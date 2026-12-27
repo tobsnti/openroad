@@ -165,9 +165,9 @@ impl SealTier {
 }
 
 /// A `(lower, upper)` white-stat column pair of RefItemData. The actual value
-/// on a concrete item lies between the two bounds, selected by the item's
-/// 5-bit-per-stat `variance` roll (see the inventory tooltip).
-#[derive(Clone, Copy, Debug)]
+/// on a concrete item lies between the two bounds, selected by the roll in its
+/// `variance` ([`ItemDataRow::white_values`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(dead_code)]
 pub enum StatRange {
     Durability, // 63/64
@@ -234,6 +234,76 @@ impl StatRange {
             _ => None,
         }
     }
+}
+
+/// A white value of a kind of equipment: the stats that one roll moves, and how
+/// the attribute stones that change it call it.
+pub struct WhiteValue {
+    pub stone: &'static str,
+    pub stats: &'static [StatRange],
+}
+
+const fn white(stone: &'static str, stats: &'static [StatRange]) -> WhiteValue {
+    WhiteValue { stone, stats }
+}
+
+const DURABILITY: WhiteValue = white("NATTR_DUR", &[StatRange::Durability]);
+const PHY_REINFORCE: WhiteValue = white("NATTR_PDSTR", &[StatRange::ArmorPhyReinforce]);
+const MAG_REINFORCE: WhiteValue = white("NATTR_MDINT", &[StatRange::ArmorMagReinforce]);
+const PHY_DEFENSE: WhiteValue = white("NATTR_PD", &[StatRange::Defense]);
+const MAG_DEFENSE: WhiteValue = white("NATTR_MD", &[StatRange::MagDefense]);
+
+/// The white values of a kind in the order of their rolls
+/// [F OpenVSRO, e404152d5].
+const WEAPON: &[WhiteValue] = &[
+    DURABILITY,
+    white(
+        "NATTR_PASTR",
+        &[StatRange::PhyReinforceMin, StatRange::PhyReinforceMax],
+    ),
+    white(
+        "NATTR_MAINT",
+        &[StatRange::MagReinforceMin, StatRange::MagReinforceMax],
+    ),
+    white("NATTR_HR", &[StatRange::AttackRate]),
+    white("NATTR_PA", &[StatRange::PhyAtkMin, StatRange::PhyAtkMax]),
+    white("NATTR_MA", &[StatRange::MagAtkMin, StatRange::MagAtkMax]),
+    white("NATTR_CRITICAL", &[StatRange::Critical]),
+];
+const SHIELD: &[WhiteValue] = &[
+    DURABILITY,
+    PHY_REINFORCE,
+    MAG_REINFORCE,
+    white("NATTR_BR", &[StatRange::BlockRate]),
+    PHY_DEFENSE,
+    MAG_DEFENSE,
+];
+const ARMOR: &[WhiteValue] = &[
+    DURABILITY,
+    PHY_REINFORCE,
+    MAG_REINFORCE,
+    PHY_DEFENSE,
+    MAG_DEFENSE,
+    white("NATTR_ER", &[StatRange::Evasion]),
+];
+const ACCESSORY: &[WhiteValue] = &[
+    white("NATTR_PAR", &[StatRange::PhyAbsorb]),
+    white("NATTR_MAR", &[StatRange::MagAbsorb]),
+];
+
+/// The highest a roll gets: it has five bits of the `variance` of an item, the
+/// first roll the lowest.
+pub const HIGHEST_ROLL: u8 = 31;
+
+/// The roll at `place` in `variance`.
+fn roll_at(variance: u64, place: usize) -> u8 {
+    (variance >> (5 * place)) as u8 & HIGHEST_ROLL
+}
+
+/// `variance` with `roll` at `place`.
+pub fn with_roll(variance: u64, place: usize, roll: u8) -> u64 {
+    let at = 5 * place;
+    variance & !(u64::from(HIGHEST_ROLL) << at) | u64::from(roll) << at
 }
 
 impl Deref for ItemData {
@@ -524,6 +594,43 @@ impl ItemDataRow {
     /// What each plus of the item adds to `stat` [F OpenVSRO, 3fd41c714].
     pub fn stat_growth(&self, stat: StatRange) -> f32 {
         stat.growth_column().map_or(0.0, |column| self.stat(column))
+    }
+
+    /// The white values a piece of this kind has, in the order of their rolls in
+    /// its `variance`. The suits of the jobs and the avatars have none.
+    pub fn white_values(&self) -> &'static [WhiteValue] {
+        match self.type_ids {
+            [3, 1, 6, _] => WEAPON,
+            [3, 1, 4, _] => SHIELD,
+            [3, 1, 5 | 12, _] => ACCESSORY,
+            [3, 1, 1..=3 | 9..=11, _] => ARMOR,
+            _ => &[],
+        }
+    }
+
+    /// The place among [`Self::white_values`] of the one that `stone`, an
+    /// attribute stone, gives another roll. `None` if this kind has no such value.
+    pub fn rolled_by(&self, stone: &ItemDataRow) -> Option<usize> {
+        let name = stone.param_desc(1)?;
+        let mut values = self.white_values().iter();
+        values.position(|value| value.stone == name)
+    }
+
+    /// How far `variance` moves `stat` of this item from its lower to its upper
+    /// bound, from 0 to 1, which its tooltip shows as `(+NN%)`. `None` where no
+    /// roll does.
+    pub fn roll(&self, stat: StatRange, variance: u64) -> Option<f32> {
+        let mut values = self.white_values().iter();
+        let place = values.position(|value| value.stats.contains(&stat))?;
+        Some(f32::from(roll_at(variance, place)) / f32::from(HIGHEST_ROLL))
+    }
+
+    /// `stat` of a piece with `variance` and `plus`, `None` as for
+    /// [`Self::stat_range`] [F OpenVSRO, e404152d5].
+    pub fn stat_value(&self, stat: StatRange, variance: u64, plus: u8) -> Option<f32> {
+        let (lower, upper) = self.stat_range(stat)?;
+        let rolled = (upper - lower) * self.roll(stat, variance).unwrap_or(0.0);
+        Some(lower + (rolled + self.stat_growth(stat) * f32::from(plus)))
     }
 
     /// The item's SRO type tuple `(TypeID1..4)`; always `Some` since the table
@@ -1029,6 +1136,62 @@ mod test {
         let r = parse_row(fields);
         assert_eq!(r.stat_range(StatRange::Evasion), Some((5.0, 7.0)));
         assert_eq!(r.stat_range(StatRange::MagDefense), Some((3.2, 3.9)));
+    }
+
+    /// A row of the user's data: its last two type ids and these columns.
+    fn piece([tid3, tid4]: [u32; 2], columns: &[(usize, &str)]) -> ItemDataRow {
+        let mut fields = zeros();
+        let tids = [3, 1, tid3, tid4].map(|tid| tid.to_string());
+        fields[9..=12].clone_from_slice(&tids);
+        for (column, value) in columns {
+            fields[*column] = String::from(*value);
+        }
+        parse_row(fields)
+    }
+
+    /// `ITEM_CH_SWORD_01_A`: one roll moves both ends of the attack, and each plus
+    /// adds to them.
+    #[test]
+    fn a_roll_moves_a_stat_from_its_lower_to_its_upper_bound() {
+        let columns = [
+            (63, "62"),
+            (64, "76"),
+            (95, "15"),
+            (96, "16"),
+            (97, "16"),
+            (98, "18"),
+            (99, "2.4"),
+        ];
+        let sword = piece([6, 2], &columns);
+        let attack = |variance, plus| {
+            [StatRange::PhyAtkMin, StatRange::PhyAtkMax]
+                .map(|stat| sword.stat_value(stat, variance, plus).unwrap())
+        };
+        let full = with_roll(0, 4, HIGHEST_ROLL);
+        assert_eq!(attack(0, 0), [15.0, 16.0]);
+        assert_eq!(attack(full, 0), [16.0, 18.0]);
+        assert_eq!(attack(full, 5), [28.0, 30.0]);
+        assert_eq!(attack(with_roll(full, 4, 0), 5), [27.0, 28.0]);
+        assert_eq!(sword.roll(StatRange::PhyAtkMax, full), Some(1.0));
+        assert_eq!(sword.roll(StatRange::Durability, full), Some(0.0));
+        assert_eq!(sword.stat_value(StatRange::Defense, full, 5), None);
+    }
+
+    /// The fourth roll is the defence of a garment and the block rate of a shield.
+    #[test]
+    fn each_kind_of_equipment_has_its_own_rolls() {
+        let columns = [(65, "2"), (66, "2.5"), (74, "10"), (75, "20")];
+        let moved = |tid3, place| {
+            let row = piece([tid3, 1], &columns);
+            let stat = |stat| row.stat_value(stat, with_roll(0, place, HIGHEST_ROLL), 0);
+            (stat(StatRange::Defense), stat(StatRange::BlockRate))
+        };
+        assert_eq!(moved(1, 3), (Some(2.5), Some(10.0)));
+        assert_eq!(moved(4, 3), (Some(2.0), Some(20.0)));
+        assert_eq!(moved(4, 4), (Some(2.5), Some(10.0)));
+        let suit = piece([7, 1], &columns);
+        assert_eq!(suit.roll(StatRange::Defense, u64::MAX), None);
+        assert_eq!(suit.stat_value(StatRange::Defense, u64::MAX, 0), Some(2.0));
     }
 
     #[test]

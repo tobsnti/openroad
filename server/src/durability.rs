@@ -8,19 +8,25 @@
 
 use packets::agent::inventory::InventoryItemDurabilityUpdate;
 use packets::Packet;
+use sro_textdata::itemdata::StatRange;
 
 use crate::refdata::RefData;
 use crate::store::{Item, BAG_START};
 use crate::values;
 use crate::world::World;
 
-/// The durability of `item` when nothing wore it down: that of its kind without
-/// what it lost for good. Reckoned in double as in the original, which cuts off
-/// what is behind the comma of the loss [F OpenVSRO, 3fd41c714].
+/// The durability of `item` when nothing wore it down: what its variance makes of
+/// that of its kind, cut off behind the comma, as the vSRO server sent it (2205 of
+/// 2358 worn items without a variance and 10 of 13 with one, the rest worn below
+/// it) [V capture, peer vSRO]. What it lost for good is off it, reckoned in double
+/// as in the original, which cuts off what is behind the comma of the loss
+/// [F OpenVSRO, 3fd41c714].
 pub(crate) fn most(item: &Item, refdata: &RefData) -> u32 {
-    let kind = refdata.max_durability(item.ref_id);
-    let lost = f64::from(item.max_durability_cut) / 100.0 * f64::from(kind);
-    kind - lost as u32
+    let row = refdata.item(item.ref_id);
+    let whole = row.and_then(|row| row.stat_value(StatRange::Durability, item.variance, item.plus));
+    let whole = whole.map_or(0, |durability| durability as u32);
+    let lost = f64::from(item.max_durability_cut) / 100.0 * f64::from(whole);
+    whole - lost as u32
 }
 
 /// What is left of the durability of `item`.
@@ -29,15 +35,21 @@ pub(crate) fn left(item: &Item, refdata: &RefData) -> u32 {
 }
 
 /// `item` loses `percent` more of the durability of its kind for good, 99 at most
-/// in all. What is left of it stays, but is no more than it can have now. An item
-/// that never had a durability loses none [F OpenVSRO, 3fd41c714].
+/// in all. An item that never had a durability loses none [F OpenVSRO, 3fd41c714].
 pub(crate) fn weaken(item: &mut Item, percent: u8, refdata: &RefData) {
-    let before = most(item, refdata);
-    if before > 0 {
-        item.max_durability_cut = item.max_durability_cut.saturating_add(percent).min(99);
-        let lost = before - most(item, refdata);
-        item.wear = item.wear.saturating_sub(lost);
+    if most(item, refdata) > 0 {
+        keep_left(item, refdata, |item| {
+            item.max_durability_cut = item.max_durability_cut.saturating_add(percent).min(99);
+        });
     }
+}
+
+/// `change` changes how much durability `item` can have. What is left of it stays,
+/// but is no more than it can have now [F OpenVSRO, 3fd41c714].
+pub(crate) fn keep_left(item: &mut Item, refdata: &RefData, change: impl FnOnce(&mut Item)) {
+    let left = left(item, refdata);
+    change(item);
+    item.wear = most(item, refdata).saturating_sub(left);
 }
 
 /// Whether nothing is left. An item that never had a durability is not broken.
@@ -77,7 +89,9 @@ mod tests {
 
     fn refdata() -> RefData {
         let mut refdata = RefData::default();
-        for (ref_id, tid3, durability) in [(BLADE, 6, 76), (SPEAR, 6, 150), (RING, 12, 0)] {
+        for (ref_id, tid3, lower, upper) in
+            [(BLADE, 6, 76, 107), (SPEAR, 6, 150, 150), (RING, 12, 0, 0)]
+        {
             let mut row = vec![String::from("0"); 161];
             let columns = [
                 (1, ref_id),
@@ -85,7 +99,8 @@ mod tests {
                 (10, 1),
                 (11, tid3),
                 (12, 1),
-                (63, durability),
+                (63, lower),
+                (64, upper),
             ];
             for (column, value) in columns {
                 row[column] = value.to_string();
@@ -129,6 +144,23 @@ mod tests {
             ..Item::one(13, SPEAR)
         };
         assert_eq!(most(&spear, &refdata()), 28);
+    }
+
+    /// Each step of the roll is one more for this blade.
+    #[test]
+    fn another_variance_keeps_what_is_left_as_long_as_there_is_room() {
+        let refdata = refdata();
+        let mut blade = Item {
+            variance: 31,
+            ..Item::one(13, BLADE)
+        };
+        let mut rolled = |roll| {
+            keep_left(&mut blade, &refdata, |blade| blade.variance = roll);
+            (most(&blade, &refdata), left(&blade, &refdata))
+        };
+        assert_eq!(rolled(31), (107, 107));
+        assert_eq!(rolled(10), (86, 86));
+        assert_eq!(rolled(20), (96, 86));
     }
 
     #[test]

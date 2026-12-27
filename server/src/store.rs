@@ -98,6 +98,11 @@ pub struct Item {
     /// How many percent of the durability of its kind it lost for good to elixirs
     /// that failed, 99 at most.
     pub max_durability_cut: u8,
+    /// The rolls of its white values ([`ItemDataRow::white_values`]). Without any,
+    /// each of them is at its lower bound.
+    ///
+    /// [`ItemDataRow::white_values`]: sro_textdata::itemdata::ItemDataRow::white_values
+    pub variance: u64,
 }
 
 /// The storage of an account: its gold and its items. The vSRO database keeps
@@ -123,6 +128,7 @@ impl Item {
             wear: 0,
             plus: 0,
             max_durability_cut: 0,
+            variance: 0,
         }
     }
 

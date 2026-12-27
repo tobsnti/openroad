@@ -13,7 +13,7 @@ use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use packets::agent::pet::CosKind;
 use sro_textdata::characterdata::{hp_factor, CharacterData, CharacterDataRow};
 use sro_textdata::climate::RefClimate;
-use sro_textdata::itemdata::{ItemData, ItemDataRow, StatRange};
+use sro_textdata::itemdata::{ItemData, ItemDataRow};
 use sro_textdata::leveldata::LevelData;
 use sro_textdata::nest::{RefObjChar, RefObjCommon};
 use sro_textdata::npcpos::NpcPos;
@@ -809,17 +809,6 @@ impl RefData {
         let mut rows = self.items.0.iter();
         let (id, _) = rows.find(|(_, row)| row.code_name() == code)?;
         u32::try_from(*id).ok()
-    }
-
-    /// The durability of an item of `ref_id` that nothing wore down: the lower
-    /// bound of its itemdata range, 0 where it has none, as the vSRO server
-    /// sends an item without variance (2205 of 2358 such worn items in 240
-    /// records, the rest worn below it) [V capture, peer vSRO].
-    pub fn max_durability(&self, ref_id: u32) -> u32 {
-        let range = self
-            .item(ref_id)
-            .and_then(|row| row.stat_range(StatRange::Durability));
-        range.map_or(0, |(lower, _)| lower as u32)
     }
 
     /// The item table, for the item records' classes (0x3013).

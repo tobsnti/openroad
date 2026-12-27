@@ -64,11 +64,16 @@ Verification: `ITEM_CH_M_HEAVY_01` has the highest phys-reinforce (82/83) and
 the defining signature of the two reinforcement columns. `ITEM_CH_SHIELD_01`
 carries block rate 10~20 at 74/75.
 
-The per-category `variance` 5-bit slot order lives in `*_WHITE_SLOTS` in
-`client/src/plugins/hud/inventory/tooltip.rs`; the armor slot order
-(durability 0, defense 1, phys-reinforce 2, mag-reinforce 3, block-rate 4) is
-best-effort and is the single knob to calibrate if a rolled value or `%`
-disagrees with the vanilla client.
+The order of these 5-bit slots differs by category too, the first the lowest
+bits [F OpenVSRO, e404152d5]. `ItemDataRow::white_values` has it for the server,
+which reckons with it, and for the client, which shows it:
+
+| category | slots 0, 1, 2, … |
+|---|---|
+| weapon | durability, phys. reinforce, mag. reinforce, attack rate, phys. attack, mag. attack, critical |
+| armor | durability, phys. reinforce, mag. reinforce, phys. defense, mag. defense, parry rate |
+| shield | durability, phys. reinforce, mag. reinforce, block rate, phys. defense, mag. defense |
+| accessory | phys. absorption, mag. absorption |
 
 There is no per-item rarity/Seal field in the 0x3013 stream; Seal-of-X items are
 separate itemdata entries distinguished by the `_RARE` code-name suffix.

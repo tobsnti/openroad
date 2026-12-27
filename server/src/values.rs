@@ -8,10 +8,9 @@
 //! that growth is reckoned in double and rounded once, and each field of the
 //! frame is truncated.
 //!
-//! An item gives the lower bound of each of its itemdata columns and, for each
-//! plus, what [`stat_growth`](sro_textdata::itemdata::ItemDataRow::stat_growth)
-//! says; the original adds the item's variance too, and this server's items
-//! carry none (`held.rs`). Every column is summed over every worn item; in the
+//! An item gives of each of its itemdata columns what its variance and its plus
+//! make of it ([`stat_value`](sro_textdata::itemdata::ItemDataRow::stat_value)).
+//! Every column is summed over every worn item; in the
 //! user's itemdata (8650 equipment rows) only armour has ER, only armour and
 //! shields have PD, MD, PDStr and MDInt, and only weapons have HR and attack,
 //! and no plus raises ER or HR.
@@ -21,7 +20,8 @@
 //! counts (5 of 5) [V capture, peer vSRO]; six of the parries also take a blue
 //! option or a passive skill, which this server does not have yet. In 12 of the
 //! pairs armour or a shield has a plus, and without what it adds none of their
-//! defences is right. With a weapon, the attack the peer server sent differs
+//! defences is right; in 12 armour or a weapon has a variance, and without it
+//! none of these has both the hit and the defences right. With a weapon, the attack the peer server sent differs
 //! from what the rules give with the user's itemdata; why is [U]. This server
 //! reckons with the user's data (ADR 0009).
 
@@ -285,27 +285,27 @@ fn worn(equipment: &[Item], refdata: &RefData) -> Worn {
             .and_then(|id| refdata.items().get(&id));
         let Some(row) = row else { continue };
         let broken = is_broken(item, refdata);
-        let low = |stat| match row.stat_range(stat) {
-            Some((lower, _)) if !broken => lower + row.stat_growth(stat) * f32::from(item.plus),
+        let value = |stat| match row.stat_value(stat, item.variance, item.plus) {
+            Some(value) if !broken => value,
             _ => 0.0,
         };
-        worn.phy_defense += low(StatRange::Defense);
-        worn.mag_defense += low(StatRange::MagDefense);
-        worn.phy_defense_str += low(StatRange::ArmorPhyReinforce);
-        worn.mag_defense_int += low(StatRange::ArmorMagReinforce);
-        worn.hit += low(StatRange::AttackRate);
-        worn.parry += low(StatRange::Evasion);
-        worn.critical += low(StatRange::Critical);
-        worn.phy_absorption += low(StatRange::PhyAbsorb);
-        worn.mag_absorption += low(StatRange::MagAbsorb);
-        worn.block += low(StatRange::BlockRate);
-        worn.phy_attack.0 += low(StatRange::PhyAtkMin);
-        worn.phy_attack.1 += low(StatRange::PhyAtkMax);
-        worn.mag_attack.0 += low(StatRange::MagAtkMin);
-        worn.mag_attack.1 += low(StatRange::MagAtkMax);
+        worn.phy_defense += value(StatRange::Defense);
+        worn.mag_defense += value(StatRange::MagDefense);
+        worn.phy_defense_str += value(StatRange::ArmorPhyReinforce);
+        worn.mag_defense_int += value(StatRange::ArmorMagReinforce);
+        worn.hit += value(StatRange::AttackRate);
+        worn.parry += value(StatRange::Evasion);
+        worn.critical += value(StatRange::Critical);
+        worn.phy_absorption += value(StatRange::PhyAbsorb);
+        worn.mag_absorption += value(StatRange::MagAbsorb);
+        worn.block += value(StatRange::BlockRate);
+        worn.phy_attack.0 += value(StatRange::PhyAtkMin);
+        worn.phy_attack.1 += value(StatRange::PhyAtkMax);
+        worn.mag_attack.0 += value(StatRange::MagAtkMin);
+        worn.mag_attack.1 += value(StatRange::MagAtkMax);
         if item.slot == WEAPON_SLOT {
             let percent = |least, most| {
-                let percent = |stat| low(stat) / THOUSANDTHS * 100.0;
+                let percent = |stat| value(stat) / THOUSANDTHS * 100.0;
                 (percent(least), percent(most))
             };
             let (phy_percent, mag_percent) = if broken {
@@ -649,6 +649,46 @@ mod tests {
         let by = |now: (f32, f32), before: (f32, f32)| whole((now.0 - before.0, now.1 - before.1));
         assert_eq!(by(raised.phy_base, plain.phy_base), (164, 164));
         assert_eq!(by(raised.mag_attack, plain.mag_attack), (244, 244));
+    }
+
+    /// A character the vSRO server sent at level 9 with STR and INT 49 and 28
+    /// (`packet_dump/0x3013.log:73` and the 0x303D after it): women's light armour
+    /// of the first degree, three pieces of it with a variance, and a shield and a
+    /// blade without. The lower bounds alone would give 24 and 32 defence.
+    #[test]
+    fn the_variance_of_worn_items_counts() {
+        // `itemdata_5000.txt:1087 :1179 :1148 :1241 :1210 :1272`, the bounds and
+        // the growth of PD, ER, MD, PDStr and MDInt, and the shield's.
+        const ROWS: &str = "
+            1295 2 1.7 2.1 0.3  4 5  2.9 3.5 0.5  36 44  60 74
+            1403 2 2.2 2.7 0.4  5 7  3.7 4.6 0.6  46 57  78 95
+            1367 2 1.4 1.7 0.2  3 4  2.4 2.9 0.4  30 36  50 61
+            1475 2 1.3 1.6 0.2  3 4  2.2 2.7 0.4  27 34  46 56
+            1439 2 1.8 2.2 0.3  4 5  3.1 3.7 0.5  38 46  64 78
+            1511 2 1.6 2.0 0.3  4 5  2.7 3.3 0.4  34 41  57 69
+            251  4 2.0 2.5 0.3  0 0  3.2 4.0 0.5  42 52  71 87";
+        let mut refdata = RefData::default();
+        for line in ROWS.trim().lines() {
+            let mut cells = line.split_whitespace();
+            let mut number = || cells.next().unwrap().parse::<u32>().unwrap();
+            let (id, tid3) = (number(), number());
+            let columns = [65, 66, 67, 68, 69, 76, 77, 78, 82, 83, 84, 85];
+            let columns: Vec<_> = columns.into_iter().zip(cells).chain(DURABILITY).collect();
+            refdata
+                .add_items(&row(id, [3, 1, tid3, 1], &columns))
+                .unwrap();
+        }
+        let blade = [(113, "24"), (114, "30"), (63, "1")];
+        refdata.add_items(&row(107, [3, 1, 6, 3], &blade)).unwrap();
+        let armour = [(0, 1295), (1, 1403), (2, 1367), (3, 1475), (4, 1439)];
+        let mut worn = wearing(&[&armour[..], &[(5, 1511), (6, 107), (7, 251)]].concat());
+        worn[1].plus = 1;
+        worn[1].variance = 0x1081_bd42;
+        worn[3].variance = 0x1247_84c3;
+        worn[4].variance = 0x08a1_09e2;
+        let v = of(9, (49, 28), &[], &worn, &Boosts::default(), &refdata);
+        assert_eq!((v.hit, v.parry), (43, 42));
+        assert_eq!(whole((v.phy_defense, v.mag_defense)), (25, 33));
     }
 
     /// Three characters the vSRO server sent without a weapon, at levels 24, 9
