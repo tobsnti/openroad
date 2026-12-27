@@ -180,6 +180,8 @@ pub const PET_ACTION_CHARM: u8 = 11;
 /// The only movement sub-type the original builds: move to a position
 /// (`PacketBuilder.cs:194`).
 const MOVEMENT_TO_POSITION: u8 = 1;
+/// The other one its server knows [F OpenVSRO, 3fd41c714].
+const MOVEMENT_TO_ANGLE: u8 = 0;
 
 /// `SRAttackPet.Settings : uint [Flags]` (`SRAttackPet.cs:34-39`). A newtype, not
 /// an enum, so an unknown bit combination cannot fail the packet.
@@ -878,6 +880,9 @@ pub enum PetActionRequest {
         y: i32,
         z: i32,
     },
+    /// `action = 1` as well: the mount goes on in this direction, as
+    /// [`crate::agent::ingame::MovementRequest::ToAngle`] has it on foot.
+    MovementToAngle { pet_unique_id: u32, angle: u16 },
     /// `action = 2` — send the COS at a target. The 9-byte `b4 b1 b4` shape of
     /// three original builders; those are the *same* functions that build the
     /// player's own 0x7074, which is the mechanism by which a commanded COS
@@ -934,19 +939,27 @@ impl TryFrom<Bytes> for PetActionRequest {
             tail: value.slice(5..),
         };
         match action {
-            PET_ACTION_MOVEMENT => {
-                if u8::read_from(&mut cursor)? != MOVEMENT_TO_POSITION {
-                    return Ok(unknown(action));
+            PET_ACTION_MOVEMENT => match u8::read_from(&mut cursor)? {
+                MOVEMENT_TO_POSITION => {
+                    let region = u16::read_from(&mut cursor)?;
+                    Ok(PetActionRequest::Movement {
+                        pet_unique_id,
+                        region,
+                        x: read_coord(&mut cursor, region)?,
+                        y: read_coord(&mut cursor, region)?,
+                        z: read_coord(&mut cursor, region)?,
+                    })
                 }
-                let region = u16::read_from(&mut cursor)?;
-                Ok(PetActionRequest::Movement {
-                    pet_unique_id,
-                    region,
-                    x: read_coord(&mut cursor, region)?,
-                    y: read_coord(&mut cursor, region)?,
-                    z: read_coord(&mut cursor, region)?,
-                })
-            }
+                MOVEMENT_TO_ANGLE => {
+                    let _moving = u8::read_from(&mut cursor)?;
+                    let angle = u16::read_from(&mut cursor)?;
+                    Ok(PetActionRequest::MovementToAngle {
+                        pet_unique_id,
+                        angle,
+                    })
+                }
+                _ => Ok(unknown(action)),
+            },
             PET_ACTION_ATTACK => Ok(PetActionRequest::Attack {
                 pet_unique_id,
                 target_unique_id: u32::read_from(&mut cursor)?,
@@ -983,6 +996,16 @@ impl From<PetActionRequest> for Bytes {
                 put_coord(&mut buf, region, x);
                 put_coord(&mut buf, region, y);
                 put_coord(&mut buf, region, z);
+            }
+            PetActionRequest::MovementToAngle {
+                pet_unique_id,
+                angle,
+            } => {
+                buf.put_u32_le(pet_unique_id);
+                buf.put_u8(PET_ACTION_MOVEMENT);
+                buf.put_u8(MOVEMENT_TO_ANGLE);
+                buf.put_u8(1); // moving, as on foot
+                buf.put_u16_le(angle);
             }
             PetActionRequest::Attack {
                 pet_unique_id,
@@ -1732,6 +1755,19 @@ mod tests {
         assert_eq!(PetActionRequest::try_from(wire).unwrap(), req);
     }
 
+    /// Witness: [F OpenVSRO, 3fd41c714], whose server reads kind 0, a byte and the
+    /// direction. The byte is the one its players send on foot [V capture, peer vSRO].
+    #[test]
+    fn a_mount_is_sent_off_in_a_direction() {
+        let north = PetActionRequest::MovementToAngle {
+            pet_unique_id: 9,
+            angle: 0x4000,
+        };
+        let wire = Bytes::from_static(&[9, 0, 0, 0, 1, 0, 1, 0x00, 0x40]);
+        assert_eq!(Bytes::from(north.clone()), wire);
+        assert_eq!(PetActionRequest::try_from(wire).unwrap(), north);
+    }
+
     #[test]
     fn pet_item_pickup_roundtrips() {
         let req = PetActionRequest::ItemPickUp {
@@ -1767,13 +1803,13 @@ mod tests {
         assert_eq!(&back[..], &wire[..]);
     }
 
-    /// A movement sub-type other than move-to-position is [U], so it degrades to
-    /// `Unknown` with the sub-type byte preserved rather than being decoded.
+    /// A movement sub-type that no server knows degrades to `Unknown` with the
+    /// sub-type byte preserved rather than being decoded.
     #[test]
     fn an_unbuilt_movement_subtype_degrades_to_unknown() {
         let mut wire = 9u32.to_le_bytes().to_vec();
         wire.push(PET_ACTION_MOVEMENT);
-        wire.push(2); // not MOVEMENT_TO_POSITION
+        wire.push(2);
         wire.extend_from_slice(&[0x01, 0x02]);
 
         let decoded = PetActionRequest::try_from(Bytes::from(wire.clone())).unwrap();

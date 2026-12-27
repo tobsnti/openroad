@@ -59,7 +59,9 @@ pub(crate) fn register(r: &mut Registrar) {
 fn command(world: &mut World, session: SessionId, request: PetActionRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
     match request {
-        PetActionRequest::Movement { .. } | PetActionRequest::Turn { .. } => {
+        PetActionRequest::Movement { .. }
+        | PetActionRequest::MovementToAngle { .. }
+        | PetActionRequest::Turn { .. } => {
             riding::ride(world, uid, request);
         }
         PetActionRequest::Attack {
