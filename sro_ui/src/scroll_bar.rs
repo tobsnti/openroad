@@ -5,6 +5,7 @@
 //! thumb, and its arrows are above and below that
 //! [F OpenVSRO, e404152d5: `CIFVerticalScroll::DrawPrimaryTexture`, `Initialize`].
 
+use bevy::input::mouse::{MouseScrollPixelsPerLine, MouseScrollUnit, MouseWheel};
 use bevy::picking::events::PointerScroll;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -50,9 +51,31 @@ fn scroll(lists: &mut Lists, list: Entity, by: f32) {
     }
 }
 
-/// The list under the pointer goes by `step` for each notch of the wheel.
+/// How far down a list goes when the wheel tells `y`: `step` for each notch. A trackpad and the
+/// Magic Mouse of a Mac tell pixels of the screen instead, and the list goes with the fingers.
+pub fn wheel_way(unit: MouseScrollUnit, y: f32, step: f32, list: &ComputedNode) -> f32 {
+    let one = match unit {
+        MouseScrollUnit::Line => step,
+        MouseScrollUnit::Pixel => list.inverse_scale_factor(),
+    };
+    -y * one
+}
+
+/// The notches the wheel has turned, for what does not move by pixels.
+pub fn notches(wheel: &MouseWheel, pixels_per_line: MouseScrollPixelsPerLine) -> f32 {
+    match wheel.unit {
+        MouseScrollUnit::Line => wheel.y,
+        MouseScrollUnit::Pixel => wheel.y / pixels_per_line,
+    }
+}
+
+/// The wheel moves the list under the pointer, see [`wheel_way`].
 pub fn turn_wheel(wheel: &mut On<PointerScroll>, lists: &mut Lists, step: f32) {
-    scroll(lists, wheel.entity, -wheel.y * step);
+    let Ok((_, list)) = lists.get(wheel.entity) else {
+        return;
+    };
+    let way = wheel_way(wheel.unit, wheel.y, step, list);
+    scroll(lists, wheel.entity, way);
     wheel.propagate(false);
 }
 
@@ -160,9 +183,14 @@ fn place_scroll_thumbs(
 mod test {
     use super::*;
     use crate::build::test::ui_app;
+    use bevy::camera::NormalizedRenderTarget;
+    use bevy::input::touch::TouchPhase;
+    use bevy::picking::backend::HitData;
+    use bevy::picking::events::Pointer;
+    use bevy::picking::pointer::{Location, PointerId};
 
-    #[test]
-    fn the_arrows_move_the_list_as_far_as_it_goes() {
+    /// A list that is 100 px high and has 180 px in it.
+    fn app_with_a_list() -> (App, Entity) {
         let mut app = ui_app();
         app.add_plugins(ScrollBarPlugin);
         let assets = app.world().resource::<AssetServer>().clone();
@@ -177,7 +205,42 @@ mod test {
         });
         app.world_mut().flush();
         app.update();
+        (app, list)
+    }
 
+    #[test]
+    fn a_trackpad_moves_the_list_as_far_as_the_fingers() {
+        let (mut app, list) = app_with_a_list();
+        let target = NormalizedRenderTarget::None {
+            width: 1,
+            height: 1,
+        };
+        let position = Vec2::ZERO;
+        let pointer = Pointer::new(PointerId::Mouse, Location { target, position });
+        let hit = HitData::new(list, 0.0, None, None);
+        for (unit, y, position) in [
+            (MouseScrollUnit::Line, -1.0, 23.0),
+            (MouseScrollUnit::Pixel, -4.0, 27.0),
+            (MouseScrollUnit::Pixel, 7.0, 20.0),
+        ] {
+            app.world_mut().trigger(PointerScroll {
+                entity: list,
+                pointer: pointer.clone(),
+                unit,
+                x: 0.0,
+                y,
+                hit: hit.clone(),
+                phase: TouchPhase::Moved,
+            });
+            app.update();
+            let world = app.world();
+            assert_eq!(world.get::<ScrollPosition>(list).unwrap().y, position);
+        }
+    }
+
+    #[test]
+    fn the_arrows_move_the_list_as_far_as_it_goes() {
+        let (mut app, list) = app_with_a_list();
         let world = app.world_mut();
         let mut arrows = world.query_filtered::<(Entity, &Node), With<Button>>();
         let mut arrow = |top| {
