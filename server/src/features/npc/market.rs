@@ -15,6 +15,7 @@ use packets::Packet;
 use sro_textdata::quotation::ItemQuotation;
 
 use crate::persist::Kept;
+use crate::placed::{options, ROBBED_GOODS};
 use crate::registrar::{Phases, Registrar};
 use crate::tick::{fires, Stage, STEPS_PER_SECOND};
 use crate::world::{Reason, SessionId, World};
@@ -35,10 +36,16 @@ pub(super) struct Stock(pub u32);
 /// How often the stocks go down, by a step of the quotation each time.
 const RUNS_DOWN: u64 = 10 * 60 * STEPS_PER_SECOND;
 
-/// What `trader` pays now for one piece of `good`, `None` without a rate for it.
-pub(super) fn paid(world: &World, trader: u32, good: u32) -> Option<u64> {
-    let quotation = world.refdata().quotations().get(&(trader, good))?;
-    Some(price(world, quotation))
+/// What `trader` pays now for `count` pieces of `good`, `None` without a rate for it. Who
+/// buys robbed goods has none, and pays 75 % of the price of any.
+pub(super) fn paid(world: &World, trader: u32, good: u32, count: u16) -> Option<u64> {
+    let refdata = world.refdata();
+    let count = u64::from(count);
+    if options(refdata, trader).contains(&ROBBED_GOODS) {
+        return Some(whole(world, good) * count * 3 / 4);
+    }
+    let quotation = refdata.quotations().get(&(trader, good))?;
+    Some(price(world, quotation) * count)
 }
 
 /// What `trader` pays now for each good it has a rate for.
@@ -134,9 +141,14 @@ fn put(world: &mut World, quotation: &ItemQuotation, pieces: u32) {
 }
 
 fn price(world: &World, quotation: &ItemQuotation) -> u64 {
-    let good = world.refdata().items().get(&(quotation.item as i32));
-    let whole = good.map_or(0, |good| good.price());
-    whole * u64::from(percent(quotation, stock(world, quotation))) / 100
+    let percent = percent(quotation, stock(world, quotation));
+    whole(world, quotation.item) * u64::from(percent) / 100
+}
+
+/// The price of `good` in the itemdata.
+fn whole(world: &World, good: u32) -> u64 {
+    let good = world.refdata().items().get(&(good as i32));
+    good.map_or(0, |good| good.price())
 }
 
 /// The rate at a stock of so many pieces, in percent. It is cut off, and so are

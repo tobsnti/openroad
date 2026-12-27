@@ -108,8 +108,8 @@ pub(super) fn offer(
     if quantity > held.count {
         return Err(TOO_MANY);
     }
-    let each = market::paid(world, store, held.ref_id).unwrap_or(usual);
-    Ok(each * u64::from(quantity))
+    let paid = market::paid(world, store, held.ref_id, quantity);
+    Ok(paid.unwrap_or(usual * u64::from(quantity)))
 }
 
 /// Takes `quantity` of what lies in `slot`, where there is as much, out of `items`.
