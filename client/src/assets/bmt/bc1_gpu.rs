@@ -1,6 +1,11 @@
 //! Render synthetic BC1 and decoded RGBA side by side through the real material
 //! shaders, then compare readback pixels. No PK2 data or window is needed.
-//! Explicitly ignored in ordinary CI: run on each supported graphics backend.
+//! Ignored in ordinary runs and behind the `gpu-tests` feature: run it on each
+//! supported graphics backend.
+use crate::assets::bmt::sheen::{
+    SheenExtension, SheenSettings, SroSheenMaterial, SHEEN_ALPHA_CUTOUT,
+};
+use crate::assets::ddj::decode_dxt1_rgba8;
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::{RenderTarget, ScalingMode};
 use bevy::image::{ImageSampler, ImageSamplerDescriptor};
@@ -10,10 +15,6 @@ use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use bevy::render::view::Tonemapping;
 use bevy::window::ExitCondition;
 use bevy::winit::WinitPlugin;
-use client::assets::bmt::sheen::{
-    SheenExtension, SheenSettings, SroSheenMaterial, SHEEN_ALPHA_CUTOUT,
-};
-use client::assets::ddj::decode_dxt1_rgba8;
 use std::time::{Duration, Instant};
 
 #[derive(Resource, Default)]

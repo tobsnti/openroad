@@ -41,7 +41,6 @@ fn seed_mock_history(mut history: ResMut<ChatHistory>) {
         ),
         named(ChatLineKind::Npc, "Storage Keeper", "Welcome, traveler."),
         named(ChatLineKind::Global, "TraderJoe", "WTS +7 spear, pm me!"),
-        named(ChatLineKind::Stall, "ShopGirl", "Cheap elixirs here"),
         named(ChatLineKind::Party, "Aellia", "pull the next pack"),
         named(ChatLineKind::Guild, "Baruk", "guild war tonight?"),
         named(ChatLineKind::Union, "Ceres", "union meeting at Jangan gate"),

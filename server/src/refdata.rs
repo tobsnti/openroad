@@ -274,6 +274,9 @@ pub struct Buff {
     /// caster.
     pub targeted: bool,
     pub on_caster: bool,
+    /// Whether that character has to be of its caster's party (TargetGroup_Party
+    /// without TargetGroup_Ally).
+    pub party_only: bool,
     /// How far it reaches past both bodies.
     pub reach: f32,
     /// Where those stand that it is on besides its target, or instead of one.
@@ -286,6 +289,11 @@ pub struct Buff {
     pub most_defense: Option<u32>,
     /// `None` for a heal that works once.
     pub dura_ms: Option<u32>,
+    /// What ties its caster to whom it is on (`'lnks'`).
+    pub link: Option<Link>,
+    /// The percent of each hit that the party of whom it is on takes for them
+    /// (`'lkdd'`) [F OpenVSRO, e404152d5].
+    pub divides: Option<u32>,
     pub heal: Option<Heal>,
     /// Whether no other of its group takes its place (`'cbuf'`).
     pub kept: bool,
@@ -297,6 +305,15 @@ pub struct Buff {
     pub places: [u8; 3],
     /// What it adds to the values of whom it is on while it runs.
     pub boosts: Boosts,
+}
+
+/// A buff that its caster holds together with whom it is on: it ends for both once one
+/// of them lost it, or once they are further than `range` apart, if that is not 0. A
+/// caster holds `most` of one row [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Link {
+    pub range: f32,
+    pub most: u32,
 }
 
 pub struct RefData {
@@ -746,8 +763,8 @@ impl RefData {
     /// `'att'`; the user's skilldata has 553 rows), or one whose parameters are all
     /// read here, so that nobody pays for a skill that does less than its row says.
     /// Column 68 is 3 for a buff [V original server]: one of what [`Boosts`] reads
-    /// (386 rows of a character: 46 ask for a target, 26 go to the party around the
-    /// caster), or one that heals over its time (41: 31 and 10, and 12 auras). It is 0
+    /// or links (391 rows of a character: 51 ask for a target, 26 go to the party around
+    /// the caster), or one that heals over its time (41: 31 and 10, and 12 auras). It is 0
     /// for a heal that works once [F OpenVSRO, e404152d5] (181: 84 and 49). Those with
     /// `'getv'` (143)
     /// would do more, last longer or cost less MP by passive skills, which is not built.
@@ -758,7 +775,7 @@ impl RefData {
         let heals = row.param("heal").is_some();
         let read = |key| match key {
             "dura" | "cbuf" | "reqi" | "getv" | "efr" | "efta" | "eshp" => true,
-            "heal" | "mwhh" | "mwmh" | "puls" => true,
+            "heal" | "mwhh" | "mwmh" | "puls" | "lnks" | "lkdd" => true,
             _ => Boosts::reads(key),
         };
         let aura = row.param("efta").is_some();
@@ -790,6 +807,13 @@ impl RefData {
             Some(_) => return None,
             None => None,
         };
+        let link = match row.param("lnks") {
+            Some(&[_, range, most, ..]) => Some(Link {
+                range: range as f32,
+                most: whole(most)?,
+            }),
+            _ => None,
+        };
         let others = row.targets_ally() && !row.targets_enemy() && !row.targets_dead();
         if !row.is_castable() || row.target_required() && !others {
             return None;
@@ -800,11 +824,14 @@ impl RefData {
             at_once,
             targeted: row.target_required(),
             on_caster: row.targets_self(),
+            party_only: row.targets_party_only(),
             reach: row.action_range().unwrap_or(0.0),
             area: area.filter(|_| !imbue),
             aura,
             most_defense: row.param_arg("defp", 2).and_then(whole).filter(|n| *n > 0),
             dura_ms,
+            link,
+            divides: row.param_after("lkdd").and_then(whole),
             heal,
             kept: row.param("cbuf").is_some(),
             group_id: row.group_id(),

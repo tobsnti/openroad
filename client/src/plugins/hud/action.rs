@@ -45,7 +45,7 @@ use crate::net::out::NetOut;
 use crate::plugins::combat::{AttackOrder, PickupOrder};
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::exchange::ui::spawn_subframe;
-use crate::plugins::hud::game_window::{abs_node, spawn_game_window};
+use crate::plugins::hud::game_window::{abs_node, box_ground, spawn_game_window};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::target_menu::{TargetAction, TargetMenuAction};
 use crate::plugins::hud::unavailable::Unavailable;
@@ -76,7 +76,6 @@ const OUTLINE_PIECE: f32 = 4.0;
 
 const LATTICE_DIR: &str = "media://interface/ifcommon/lattice_window/com_lattice_";
 const OUTLINE_DIR: &str = "media://interface/ifcommon/lattice_window/com_lattice_outline_";
-const BG_TILE_B: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_b.ddj";
 
 /// The four `CIFNormalTile` side strips, `3,65` each, flanking the two wide
 /// grids only (`ifaction.txt:1254/1273/1292/1311`).
@@ -327,15 +326,7 @@ pub fn spawn_action_window(
         }
 
         for tile in SIDE_TILES {
-            page.spawn((
-                abs_node(tile, s),
-                ImageNode {
-                    image: asset_server.load(BG_TILE_B),
-                    image_mode: NodeImageMode::Stretch,
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ));
+            page.spawn(box_ground(&asset_server, tile, s));
         }
     });
 }

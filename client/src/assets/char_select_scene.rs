@@ -3,7 +3,7 @@ use std::time::Duration;
 use crate::assets::intro_scene::CameraKeyframe;
 use bevy::asset::io::Reader;
 use bevy::asset::{AssetLoader, LoadContext};
-use bevy::math::{EulerRot, Quat};
+use bevy::math::Quat;
 use bevy::prelude::{Asset, TypePath, Vec3};
 use bevy_tweening::Sequence;
 use serde_derive::{Deserialize, Serialize};
@@ -54,17 +54,6 @@ impl AssetLoader for CharSelectScene {
 
     fn extensions(&self) -> &[&str] {
         &["selection"]
-    }
-}
-
-impl CameraKeyframe {
-    fn rotation_without_y_offset(&self) -> Quat {
-        Quat::from_euler(
-            EulerRot::XYZ,
-            self.rotation.x,
-            self.rotation.y,
-            self.rotation.z,
-        )
     }
 }
 

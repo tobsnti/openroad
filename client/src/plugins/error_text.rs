@@ -795,7 +795,7 @@ const GUILD: &[ErrorRow] = &[
         fallback: "Currently, this user is not allowed to join a guild.",
     },
     ErrorRow {
-        code: GUILD_LEVEL_TOO_LOW,
+        code: 0x4C4A,
         shown: Shown::Both,
         key: "UIIT_MSG_GUILD_WAREHOUSE_LIMIT",
         fallback: "Guild level must be 2 or higher to use guild storage.",
@@ -816,7 +816,6 @@ pub const GUILD_NAME_LENGTH: u16 = 0x4C18;
 pub const GUILD_NAME_NOT_ALLOWED: u16 = 0x4C19;
 pub const GUILD_NOT_PERMITTED: u16 = 0x4C1E;
 pub const GUILD_HIGHEST_LEVEL: u16 = 0x4C21;
-pub const GUILD_LEVEL_TOO_LOW: u16 = 0x4C4A;
 
 /// Category 25 — an object action refused by a failed 0xB074. The original's
 /// client lets the player follow while a transport is out; the server refuses

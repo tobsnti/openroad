@@ -302,7 +302,9 @@ impl Plugin for CombatPlugin {
                     send_pickup_request,
                     cancel_attack_on_move,
                     clear_attack_on_target_gone,
-                    on_object_action_response,
+                    // A refused skill brings a failed 0xB070 as well, which only
+                    // forgets the target.
+                    on_object_action_response.before(on_object_action_update),
                     action_slot::apply_action_acks,
                     // After every producer, so a press onto a free slot still
                     // reaches the wire in the frame it was made.
@@ -468,7 +470,16 @@ fn clear_attack_on_target_gone(mut active: ResMut<ActiveAttack>, entities: Query
 
 /// Log the 0xB074 ack. Its second byte is the server's action-queue length;
 /// the slot state it implies is [`action_slot::apply_action_acks`]'s job.
-fn on_object_action_response(mut reader: MessageReader<ObjectActionResponse>) {
+///
+/// A refusal that leaves the queue empty ends the engagement: the server attacks
+/// nobody, so nobody is run after ([`close_attack_gap`]). It comes wherever the
+/// state of the character forbids to act, at a stall or while it sits. A target out
+/// of reach is not refused, the server walks there itself.
+fn on_object_action_response(
+    mut reader: MessageReader<ObjectActionResponse>,
+    mut active: ResMut<ActiveAttack>,
+    mut player_commands: ResMut<PlayerCommands>,
+) {
     for msg in reader.read() {
         match msg {
             ObjectActionResponse::Started { .. } if msg.is_queued() => {
@@ -481,7 +492,10 @@ fn on_object_action_response(mut reader: MessageReader<ObjectActionResponse>) {
                 debug!("combat: action ended ({queue_len} left)")
             }
             ObjectActionResponse::Failed { queue_len, error } => {
-                warn!("combat: action refused (error {error:#06x}, {queue_len} in the queue)")
+                warn!("combat: action refused (error {error:#06x}, {queue_len} in the queue)");
+                if *queue_len == 0 && active.target.take().is_some() {
+                    player_commands.stop();
+                }
             }
             ObjectActionResponse::Unknown { result, tail } => warn!(
                 "combat: unknown 0xB074 shape (result {result} tail {}) — capture for decode",
@@ -1444,6 +1458,27 @@ mod tests {
                 .xz()
                 .distance(destination.xz()),
         )
+    }
+
+    /// A refusal ends the engagement if the server attacks nobody, and leaves the
+    /// one alone that still runs there.
+    #[test]
+    fn a_refused_attack_is_not_run_after() {
+        let mut app = gap_app(EquippedWeapon::default(), None, 0.0);
+        app.add_message::<ObjectActionResponse>()
+            .add_systems(Update, on_object_action_response);
+        let mut runs_after_refusal = |queue_len| {
+            let refused = ObjectActionResponse::Failed {
+                queue_len,
+                error: 0x4004,
+            };
+            app.world_mut().write_message(refused);
+            app.update();
+            standoff(&app).is_some()
+        };
+
+        assert!(runs_after_refusal(1));
+        assert!(!runs_after_refusal(0));
     }
 
     /// The reported defect: with a bow the gap-close walked the *rendered*

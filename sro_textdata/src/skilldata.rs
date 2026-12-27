@@ -261,6 +261,12 @@ impl SkillDataRow {
         self.target_group_ally != 0 || self.target_group_party != 0
     }
 
+    /// Whether those friendly characters are of the caster's party alone (col 28
+    /// without 27).
+    pub fn targets_party_only(&self) -> bool {
+        self.target_group_party != 0 && self.target_group_ally == 0
+    }
+
     /// Whether the target must be a dead body (col 33,
     /// TargetEtc_SelectDeadBody) — resurrection skills.
     pub fn targets_dead(&self) -> bool {
@@ -866,9 +872,10 @@ mod test {
         assert!(!row.targets_ally() && !row.targets_dead());
         row.target_group_ally = 1;
         assert!(row.targets_ally());
-        row.target_group_ally = 0;
         row.target_group_party = 1;
-        assert!(row.targets_ally());
+        assert!(!row.targets_party_only());
+        row.target_group_ally = 0;
+        assert!(row.targets_ally() && row.targets_party_only());
         row.target_select_dead_body = 1;
         assert!(row.targets_dead());
     }

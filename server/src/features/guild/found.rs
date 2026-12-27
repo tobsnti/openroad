@@ -104,6 +104,8 @@ fn disband(
         Err(PERMISSION_DENIED)
     } else if counter(world, uid, request.npc_unique_id, GUILD_OPTION).is_err() {
         Err(WRONG_NPC)
+    } else if guild(world, number).holder().is_some() {
+        Err(STORAGE_IN_USE)
     } else {
         let master = player(world, uid).character.id;
         roster::disband(world, number);

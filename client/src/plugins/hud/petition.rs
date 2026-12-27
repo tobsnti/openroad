@@ -83,6 +83,7 @@ use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::error_text::{GUILD_JOIN_REFUSED, GUILD_QUESTION_EXPIRED};
 use crate::plugins::hud::community::mailbox::PickedLetter;
+use crate::plugins::hud::game_window::box_ground;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{
     modal_plate_node, modal_scrim_node, plate_node, spawn_modal_frame,
@@ -495,18 +496,6 @@ pub fn sync_petition_dialog(
         font_size: FontSize::Px(text_px(9.0, hud_scale())),
         ..default()
     };
-    let img = |rect: (f32, f32, f32, f32), path: String| {
-        (
-            plate_node(rect),
-            ImageNode {
-                image: asset_server.load(path),
-                image_mode: NodeImageMode::Stretch,
-                ..default()
-            },
-            Pickable::IGNORE,
-        )
-    };
-
     // Captured out of the button loop so the root can point Enter at Yes
     // (`hud::focus::HudDialog`).
     let mut confirm_button = None;
@@ -523,10 +512,8 @@ pub fn sync_petition_dialog(
                 .spawn((modal_plate_node(width, PLATE.1, hud_scale()),))
                 .with_children(|plate| {
                     spawn_modal_frame(plate, &asset_server, width, PLATE.1, hud_scale());
-                    plate.spawn(img(
-                        (bg_x, bg_y, bg_w + wider, bg_h),
-                        format!("{ART}ifcommon/bg_tile/com_bg_tile_b.ddj"),
-                    ));
+                    let ground = (bg_x, bg_y, bg_w + wider, bg_h);
+                    plate.spawn(box_ground(&asset_server, ground, hud_scale()));
 
                     for (index, line) in lines.iter().enumerate() {
                         plate.spawn((

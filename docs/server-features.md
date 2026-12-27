@@ -178,6 +178,11 @@ all its timers, or the end of one session with what `on_leave` does.
   is only offered stays with its owner until the action that hands it over.
 - The storage of the account that plays a character is `world.storage(uid)`, and it is changed
   through `world.storage_mut(uid)`.
+- A storage that an NPC opens is a `Stored` of `server/src/features/inventory/api.rs`: the
+  account's (`server/src/features/npc/storage.rs`) and a guild's
+  (`server/src/features/guild/storage.rs`). Its module says who has it open, how many slots it
+  has and which item goes in for which fee. Putting in, taking out, moving and the gold come with
+  the trait, with the checks and codes of the original.
 - What passes from one character to another goes into the item log too, a line for each side,
   in the change set of the action. `inventory::api::hand_over` does it for a deal between two
   characters: it moves items and gold and writes the lines under the original's numbers, which
@@ -221,6 +226,11 @@ r.persist::<Guilds>("guild", &[include_str!("migrations/0001_guilds.sql")]);
 - Name, model and level of a character are the core's alone. A module that shows characters which
   are not in the game reads them with `tables::read_known` when it is loaded and keeps them in
   memory.
+- All items lie in one table of the core, so the store sees one that is in two places, whoever has
+  it. A module's record that has items, as a guild does, writes them with `tables::add_items` and
+  reads them with `tables::read_items`, under a place of its own (`GUILD_STORAGE`) and its number.
+  A new place is a constant beside that one and a migration of the core for the check on
+  `items.place`.
 
 `server/src/persist/tests.rs` has a small module of this kind.
 

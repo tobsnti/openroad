@@ -416,8 +416,7 @@ pub fn build_glb(bundle: &ResourceBundle, fallback_name: &str) -> Result<Vec<u8>
         let base_color_factor = if base_color_texture.is_some() {
             [1.0, 1.0, 1.0, 1.0]
         } else {
-            let c = material.ambient.to_srgba();
-            [c.red, c.green, c.blue, c.alpha]
+            material.ambient
         };
         let masked = material.has_alpha_channel() && !bundle.parsed.alpha_is_sheen;
         let emissive = material.is_emissive();

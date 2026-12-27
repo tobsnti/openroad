@@ -8,6 +8,7 @@ mod gold;
 mod hammer;
 mod moving;
 mod operation;
+mod storing;
 #[cfg(test)]
 mod tests;
 mod use_item;

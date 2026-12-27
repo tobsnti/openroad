@@ -18,21 +18,27 @@ use crate::world::{Reason, SessionId, World};
 pub(super) struct Level {
     /// How many members a guild has at most, those that are not in the game too.
     pub members: usize,
+    /// The slots of its storage. At level 1 it has none yet.
+    pub storage: u8,
     /// What the next level costs: gold of the master, and points of the guild.
     next: Option<(u64, u32)>,
 }
 
 const LEVELS: [Level; 5] = [
-    Level::new(15, Some((3_000_000, 5_400))),
-    Level::new(20, Some((9_000_000, 50_400))),
-    Level::new(25, Some((15_000_000, 135_000))),
-    Level::new(35, Some((21_000_000, 378_000))),
-    Level::new(50, None),
+    Level::new(15, 0, Some((3_000_000, 5_400))),
+    Level::new(20, 30, Some((9_000_000, 50_400))),
+    Level::new(25, 60, Some((15_000_000, 135_000))),
+    Level::new(35, 90, Some((21_000_000, 378_000))),
+    Level::new(50, 120, None),
 ];
 
 impl Level {
-    const fn new(members: usize, next: Option<(u64, u32)>) -> Self {
-        Self { members, next }
+    const fn new(members: usize, storage: u8, next: Option<(u64, u32)>) -> Self {
+        Self {
+            members,
+            storage,
+            next,
+        }
     }
 
     /// The level `number`, from 1 to 5.

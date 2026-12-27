@@ -2,6 +2,7 @@
 //! SP accounting, drag-to-underbar, and (right-click) withdrawal.
 
 pub mod model;
+pub mod practice;
 pub mod ui;
 pub mod withdrawal;
 
@@ -31,8 +32,7 @@ impl Plugin for SkillWindowPlugin {
                         .run_if(not(crate::plugins::settings::keymap::text_field_focused)),
                     model::sync_quickslots_with_book,
                     ui::apply_skill_window_visibility,
-                    ui::apply_practice_prompt,
-                    ui::practice_prompt_keys,
+                    practice::sync_practice_box,
                     ui::update_skill_tooltip,
                     ui::update_skill_scroll_thumb,
                     // before the refresh, so the frame the layout appears

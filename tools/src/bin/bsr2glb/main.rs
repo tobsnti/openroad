@@ -1,8 +1,8 @@
 // bsr2glb: converts Silkroad .bsr resources — including their .bms meshes,
 // .bmt materials, .ddj textures, .bsk skeleton and .ban animations — into
 // self-contained binary glTF (.glb) and/or binary FBX 7.4 (.fbx) files,
-// viewable in Blender or any glTF/FBX-capable tool. Reuses the client
-// crate's format parsers (via its parser-only lib target); by default
+// viewable in Blender or any glTF/FBX-capable tool. Reads the formats
+// through `sro_formats`, the client's own parsers; by default
 // bakes the client's X-mirror + winding flip so models look like in-game
 // (--raw exports as authored). Reads either straight out of Data.pk2 or
 // from an extracted directory tree.

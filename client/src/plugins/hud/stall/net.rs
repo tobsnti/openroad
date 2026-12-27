@@ -16,25 +16,25 @@
 //! [F OpenVSRO, e404152d5]. The gold comes ahead of both, on `0x304E`.
 //!
 //! **Buy carries no quantity.** `StallBuyRequest` is `{stall_slot: u8}` and
-//! nothing else — the whole row is what is bought. The price/quantity message
-//! box of `docs/re/ui/hud-stall-window.md` §3h is therefore **not** wired here:
-//! its binding is `[S]` (§9-U6/U7) and it has no field to fill on the wire.
+//! nothing else — the whole row is what is bought. The question before it shows
+//! the count and the price and has nothing to type (`stock.rs`).
 //!
 //! Error feedback: a refused request is told by its code, as [`Refusal::Stall`].
 
 use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
 
+use packets::agent::prelude::{CharacterDied, LogoutResponse};
 use packets::agent::stall::{
-    StallBuyRequest, StallBuyResponse, StallDestroyRequest, StallEntityAction, StallItemRow,
-    StallLeaveRequest, StallLeaveResponse, StallTalkResponse,
+    StallBuyResponse, StallDestroyRequest, StallEntityAction, StallItemRow, StallLeaveRequest,
+    StallLeaveResponse, StallTalkResponse,
 };
 
 use crate::net::out::NetOut;
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::stall::model::{StallRow, StallState, StallTradingState};
-use crate::plugins::hud::stall::stock::StallCarry;
+use crate::plugins::hud::stall::stock::{row_prompt, StallCarry, StockModal};
 use crate::plugins::hud::stall::ui::{StallSlot, STALL_SLOTS};
 use crate::plugins::net::entities::NetworkEntities;
 use crate::plugins::net::inventory::Inventory;
@@ -156,7 +156,7 @@ pub fn on_stall_talk_response(
 }
 
 /// `0x30B7` — a purchase went through, or another visitor came or went, which
-/// the window does not show.
+/// `chat.rs` shows.
 pub fn on_stall_entity_action(
     mut reader: MessageReader<StallEntityAction>,
     tables: Res<Tables>,
@@ -251,40 +251,41 @@ fn take_home(inventory: &mut Inventory, row: &StallRow) -> bool {
     true
 }
 
-/// `0xB0B5` — the leave ack. The window closes on the ack, never on the click,
-/// so a refused leave keeps us in the stall the server still has us in (the
-/// same rule as the exchange window's exit).
+/// `0xB0B5` — the leave ack. The window closes on the ack, never on the click, and
+/// on a refusal as well: the only one there is says that the server has us at no
+/// stall [F OpenVSRO, 3fd41c714].
 pub fn on_stall_leave_response(
     mut reader: MessageReader<StallLeaveResponse>,
     mut state: ResMut<StallState>,
-    mut refusals: MessageWriter<Refusal>,
 ) {
     for response in reader.read() {
-        if response.result == 1 {
-            info!("stall: left the stall (0xB0B5)");
-            state.open = false;
-            continue;
-        }
-        match response.error_code {
-            Some(code) => report_refusal("leave", code, &mut refusals),
-            None => warn!("stall: leave refused with no error code (0xB0B5) — window stays open"),
-        }
+        info!("stall: left, result {} (0xB0B5)", response.result);
+        state.open = false;
     }
 }
 
-/// A click on a listed row buys it. There is no confirm dialog: the price /
-/// quantity message box of `docs/re/ui/hud-stall-window.md` §3h is `[S]` and
-/// `0x70B4` has no field it could fill (see the module note), so inventing one
-/// would put a guessed dialog between the player and a modelled request.
-///
-/// Deviation, stated: the original's buy path goes through that dialog. Ours
-/// sends the row directly and reports the server's verdict.
+/// The server takes who dies or asks to log out off the stall. It does not tell a
+/// visitor so [F OpenVSRO, 3fd41c714]; that the window closes then is **Ours**.
+pub fn on_taken_off(
+    mut deaths: MessageReader<CharacterDied>,
+    mut logouts: MessageReader<LogoutResponse>,
+    mut state: ResMut<StallState>,
+) {
+    let died = deaths.read().count() > 0;
+    let leaves = logouts.read().filter(|answer| answer.result == 1).count() > 0;
+    if died || leaves {
+        *state = StallState::default();
+    }
+}
+
+/// A press on a listed row asks a visitor whether to buy it, and lifts it off
+/// the owner's own stall.
 #[allow(clippy::too_many_arguments)]
 pub fn on_stall_slot_press(
     press: On<PointerPress>,
     cells: Query<&StallSlot>,
     state: Res<StallState>,
-    out: NetOut,
+    mut modal: ResMut<StockModal>,
     inv_state: Res<InventoryState>,
     tables: Res<Tables>,
     asset_server: Res<AssetServer>,
@@ -324,14 +325,12 @@ pub fn on_stall_slot_press(
     let Ok(slot) = u8::try_from(cell.0) else {
         return;
     };
-    info!("stall: buying slot {slot} (0x70B4)");
-    out.send(StallBuyRequest { stall_slot: slot });
+    modal.prompt = row_prompt(&state, slot);
 }
 
 /// The close button is a **protocol act**, not a UI hide: leaving a stall is
-/// `0x70B5` and the window goes away on the `0xB0B5` ack, so a refused leave
-/// cannot desync us from a stall the server still has us in (the exchange
-/// window's exit rule, `hud/exchange/ui.rs::on_exit_button`).
+/// `0x70B5` and the window goes away on the `0xB0B5` ack (the exchange window's
+/// exit rule, `hud/exchange/ui.rs::on_exit_button`).
 ///
 /// With no agent connection there is nobody to ack, so the offline preview
 /// scenes close the window locally instead of hanging it open.
@@ -353,10 +352,11 @@ mod test {
     use super::*;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::error_text::refusals_told;
+    use crate::plugins::hud::window_smoke::hud_app;
     use crate::plugins::net::entities::{NetworkEntitiesPlugin, NetworkId};
     use bytes::Bytes;
     use packets::agent::character_data::{InventoryItem, ItemTypeData, RentInfo};
-    use packets::agent::stall::StallSnapshot;
+    use packets::agent::stall::{EntityStallDestroy, StallBuyRequest, StallSnapshot};
     use packets::Packet;
 
     fn row(stall_slot: u8, ref_id: u32, quantity: u16, price: u64) -> StallItemRow {
@@ -627,6 +627,84 @@ mod test {
             stall_slot,
             buyer_name: "Bela".into(),
             raw_rows: Bytes::from_static(&[0xFF]),
+        }
+    }
+
+    /// The client of who sold the last item closes the stall, so a slow frame gets the
+    /// sale and the end at once.
+    #[test]
+    fn a_sale_counts_although_the_stall_closes_behind_it() {
+        for owner in [false, true] {
+            let mut app = hud_app();
+            let mut bag = Inventory {
+                slots: vec![None; 20],
+                ..default()
+            };
+            if owner {
+                bag.slots[13] = Some(row(13, POTION as u32, 9, 0).item);
+            }
+            let world = app.world_mut();
+            let player = world.spawn((Player, bag)).id();
+            *world.resource_mut::<StallState>() = StallState {
+                open: true,
+                unique_id: Some(7),
+                owner,
+                slots: rows_to_slots(&[row(0, POTION as u32, 9, 120)], |_| "Herb".into()),
+                ..default()
+            };
+            if !owner {
+                world.write_message(StallBuyResponse {
+                    result: 1,
+                    stall_slot: Some(0),
+                    error_code: None,
+                });
+            }
+            world.write_message(sold_out(0));
+            world.write_message(EntityStallDestroy {
+                unique_id: 7,
+                error_code: 0x3C17,
+            });
+
+            app.update();
+
+            let world = app.world();
+            assert!(!world.resource::<StallState>().open);
+            let bag = world.get::<Inventory>(player).unwrap();
+            assert_eq!(bag.slots[13].is_some(), !owner);
+        }
+    }
+
+    /// Whom the server has at no stall any more is not held at the window.
+    #[test]
+    fn a_visitor_taken_off_the_stall_loses_the_window() {
+        let ends: [fn(&mut World); 3] = [
+            |world| {
+                world.write_message(CharacterDied { death_cause: 4 });
+            },
+            |world| {
+                world.write_message(LogoutResponse {
+                    result: 1,
+                    countdown: Some(5),
+                    mode: Some(1),
+                    error: None,
+                });
+            },
+            |world| {
+                world.write_message(StallLeaveResponse {
+                    result: 2,
+                    error_code: Some(0x3C0F),
+                });
+            },
+        ];
+        for end in ends {
+            let mut app = hud_app();
+            app.world_mut().resource_mut::<StallState>().open = true;
+            app.update();
+            end(app.world_mut());
+
+            app.update();
+
+            assert!(!app.world().resource::<StallState>().open);
         }
     }
 

@@ -52,7 +52,7 @@ use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::exchange::carry::on_offered_press;
 use crate::plugins::hud::exchange::model::{ExchangeSession, ExchangeState};
-use crate::plugins::hud::game_window::{self, abs_node};
+use crate::plugins::hud::game_window::{self, abs_node, tiles};
 use crate::plugins::hud::inventory::ui::format_thousands;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::storage::gold::{GoldModal, GoldMove};
@@ -312,15 +312,7 @@ pub fn sync_exchange_window(
             }
 
             // seam between the two panes (`:1175` id 28)
-            body.spawn((
-                abs_node(SEAM, s),
-                ImageNode {
-                    image: asset_server.load(BG_TILE_A),
-                    image_mode: NodeImageMode::Stretch,
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ));
+            body.spawn(tiles(&asset_server, SEAM, s, BG_TILE_A));
 
             let button_style = ImageButtonStyle {
                 normal: asset_server.load("media://interface/ifcommon/com_button.ddj"),
@@ -539,19 +531,7 @@ fn spawn_pane(
     }
 
     // gold row: backdrop, divider, money button, amount box, "Gold" caption
-    body.spawn((
-        abs_node(gold_bg, s),
-        ImageNode {
-            image: asset_server.load(BG_TILE_B),
-            image_mode: NodeImageMode::Tiled {
-                tile_x: true,
-                tile_y: true,
-                stretch_value: s,
-            },
-            ..default()
-        },
-        Pickable::IGNORE,
-    ));
+    body.spawn(tiles(asset_server, gold_bg, s, BG_TILE_B));
     body.spawn((
         abs_node(line, s),
         ImageNode {

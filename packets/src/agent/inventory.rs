@@ -104,45 +104,16 @@ pub enum InventoryOperationRequest {
     InventoryGoldToStorage(StorageGoldPutRequest),
     #[sro_packet(value = 13)]
     InventoryGoldToExchange(ExchangeGoldRequest),
-    /// Op 29 — move an item between two **guild** warehouse slots.
-    ///
-    /// `[U]`, no capture: no guild-storage op appears in any of the 99
-    /// captured `0x7034` frames. The body is the old line's reading, which
-    /// takes it as the same arm as op 1 plus a quantity. **Note the
-    /// discrepancy:** today's op 1 carries no `amount`, the line this is
-    /// ported from gave op 1 one. Neither has a frame, so op 1 is left
-    /// untouched and this is `[U]` until a capture settles the pair.
     #[sro_packet(value = 29)]
-    GuildStorageToGuildStorage {
-        source: u8,
-        target: u8,
-        amount: u16,
-        npc_unique_id: u32,
-    },
-    /// Op 30 — deposit: inventory `source` → guild `target`. Whole slot, no
-    /// quantity (same arm as op 2). `[U]`, see op 29.
+    GuildStorageToGuildStorage(GuildStorageMoveRequest),
     #[sro_packet(value = 30)]
-    InventoryToGuildStorage {
-        source: u8,
-        target: u8,
-        npc_unique_id: u32,
-    },
-    /// Op 31 — withdraw: guild `source` → inventory `target`. Whole slot
-    /// (same arm as op 3). `[U]`, see op 29.
+    InventoryToGuildStorage(GuildStoragePutRequest),
     #[sro_packet(value = 31)]
-    GuildStorageToInventory {
-        source: u8,
-        target: u8,
-        npc_unique_id: u32,
-    },
-    /// Op 32 — deposit gold into the guild account. No NPC id, same arm as
-    /// ops 11/12/13 — and that arm is measured (op 12/13), which is the one
-    /// piece of this family that does not rest on a reading alone.
+    GuildStorageToInventory(GuildStorageTakeRequest),
     #[sro_packet(value = 32)]
-    InventoryGoldToGuildStorage { amount: u64 },
-    /// Op 33 — withdraw gold from the guild account. `[U]`, see op 32.
+    InventoryGoldToGuildStorage(GuildStorageGoldPutRequest),
     #[sro_packet(value = 33)]
-    GuildStorageGoldToInventory { amount: u64 },
+    GuildStorageGoldToInventory(GuildStorageGoldTakeRequest),
     /// Op 35 (`0x23`) — take a costume **off**: avatar `source` → inventory
     /// `target`.
     ///
@@ -314,6 +285,53 @@ pub struct StorageGoldPutRequest {
 impl SubKind for StorageGoldPutRequest {
     type Whole = InventoryOperationRequest;
     const KIND: u8 = 12;
+}
+
+/// Op 29 of 0x7034: [`StorageMoveRequest`] inside the storage of the guild. The
+/// ops 29 to 33 of that storage have the bodies of the ops 1, 2, 3, 12 and 11
+/// `[F OpenVSRO, 3fd41c714]`. No capture holds one.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct GuildStorageMoveRequest(pub StorageMoveRequest);
+
+impl SubKind for GuildStorageMoveRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 29;
+}
+
+/// Op 30 of 0x7034: [`StoragePutRequest`] for the storage of the guild.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct GuildStoragePutRequest(pub StoragePutRequest);
+
+impl SubKind for GuildStoragePutRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 30;
+}
+
+/// Op 31 of 0x7034: [`StorageTakeRequest`] for the storage of the guild.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct GuildStorageTakeRequest(pub StorageTakeRequest);
+
+impl SubKind for GuildStorageTakeRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 31;
+}
+
+/// Op 32 of 0x7034: [`StorageGoldPutRequest`] for the storage of the guild.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct GuildStorageGoldPutRequest(pub StorageGoldPutRequest);
+
+impl SubKind for GuildStorageGoldPutRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 32;
+}
+
+/// Op 33 of 0x7034: [`StorageGoldTakeRequest`] for the storage of the guild.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct GuildStorageGoldTakeRequest(pub StorageGoldTakeRequest);
+
+impl SubKind for GuildStorageGoldTakeRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 33;
 }
 
 /// Op 16 of 0x7034: move the stack in `source` to `target` inside a pet's own
@@ -1268,7 +1286,7 @@ impl TryFrom<Bytes> for InventoryOperationResponse {
             // --- guild warehouse (ops 29..=33). Same four shapes as the NPC
             // storage ops above, only the container differs; the ack bodies
             // are xBot's reading (`PacketParser.cs:2142-2232`, GPL-3.0, cited)
-            // and carry no capture — see the request variants.
+            // and the server's [F OpenVSRO, 3fd41c714]; no capture holds one.
             29 if value.len() >= 6 => InventoryOperationResult::GuildStorageToGuildStorage {
                 source: value[2],
                 target: value[3],
@@ -2814,44 +2832,53 @@ mod tests {
         assert_eq!(Bytes::from(answer), wire);
     }
 
-    /// The five guild-warehouse ops. No capture holds one — none of the 99
-    /// captured 0x7034 frames carries op 29..=33 — so what is pinned here is
-    /// the shape the port claims, byte for byte, and that each op byte is the
-    /// one the enum promises.
+    /// The five guild-warehouse ops, as the server reads them
+    /// `[F OpenVSRO, 3fd41c714]`. No capture holds one: none of the 99 captured
+    /// 0x7034 frames carries op 29..=33.
     #[test]
     fn the_guild_warehouse_ops_roundtrip_their_claimed_shapes() {
         let cases: Vec<(InventoryOperationRequest, Vec<u8>)> = vec![
             (
-                InventoryOperationRequest::GuildStorageToGuildStorage {
-                    source: 0x0d,
-                    target: 0x0e,
-                    amount: 1,
-                    npc_unique_id: 0x0001_60AA,
-                },
+                InventoryOperationRequest::GuildStorageToGuildStorage(GuildStorageMoveRequest(
+                    StorageMoveRequest {
+                        source: 0x0d,
+                        target: 0x0e,
+                        amount: 1,
+                        npc_unique_id: 0x0001_60AA,
+                    },
+                )),
                 vec![29, 0x0d, 0x0e, 0x01, 0x00, 0xAA, 0x60, 0x01, 0x00],
             ),
             (
-                InventoryOperationRequest::InventoryToGuildStorage {
-                    source: 0x0d,
-                    target: 0x00,
-                    npc_unique_id: 0x0001_60AA,
-                },
+                InventoryOperationRequest::InventoryToGuildStorage(GuildStoragePutRequest(
+                    StoragePutRequest {
+                        source: 0x0d,
+                        target: 0x00,
+                        npc_unique_id: 0x0001_60AA,
+                    },
+                )),
                 vec![30, 0x0d, 0x00, 0xAA, 0x60, 0x01, 0x00],
             ),
             (
-                InventoryOperationRequest::GuildStorageToInventory {
-                    source: 0x00,
-                    target: 0x0d,
-                    npc_unique_id: 0x0001_60AA,
-                },
+                InventoryOperationRequest::GuildStorageToInventory(GuildStorageTakeRequest(
+                    StorageTakeRequest {
+                        source: 0x00,
+                        target: 0x0d,
+                        npc_unique_id: 0x0001_60AA,
+                    },
+                )),
                 vec![31, 0x00, 0x0d, 0xAA, 0x60, 0x01, 0x00],
             ),
             (
-                InventoryOperationRequest::InventoryGoldToGuildStorage { amount: 500 },
+                InventoryOperationRequest::InventoryGoldToGuildStorage(GuildStorageGoldPutRequest(
+                    StorageGoldPutRequest { amount: 500 },
+                )),
                 vec![32, 0xf4, 0x01, 0, 0, 0, 0, 0, 0],
             ),
             (
-                InventoryOperationRequest::GuildStorageGoldToInventory { amount: 500 },
+                InventoryOperationRequest::GuildStorageGoldToInventory(
+                    GuildStorageGoldTakeRequest(StorageGoldTakeRequest { amount: 500 }),
+                ),
                 vec![33, 0xf4, 0x01, 0, 0, 0, 0, 0, 0],
             ),
         ];

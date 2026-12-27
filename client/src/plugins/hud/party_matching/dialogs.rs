@@ -39,7 +39,7 @@ use packets::agent::party::{
 
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
-use crate::plugins::hud::game_window::{abs_node, spawn_nine_slice};
+use crate::plugins::hud::game_window::{abs_node, box_ground, spawn_nine_slice};
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{modal_plate_node, modal_scrim_node, spawn_modal_frame};
@@ -312,16 +312,7 @@ pub fn sync_match_dialogs(
                     // Every dialog's background is `host - 32` wide at the
                     // uniform inset; only the height differs.
                     let bg = (16.0, 40.0, plate_w - 32.0, plate_h - 56.0);
-                    plate.spawn((
-                        abs_node(bg, s),
-                        ImageNode {
-                            image: asset_server
-                                .load(format!("{ART_COMMON}bg_tile/com_bg_tile_b.ddj")),
-                            image_mode: NodeImageMode::Stretch,
-                            ..default()
-                        },
-                        Pickable::IGNORE,
-                    ));
+                    plate.spawn(box_ground(&asset_server, bg, s));
 
                     confirm_button = match &state.dialog {
                         MatchDialog::Register { editing } => build_register(
@@ -888,15 +879,7 @@ fn build_progress(
     font: &impl Fn(f32) -> TextFont,
     s: f32,
 ) -> Option<Entity> {
-    plate.spawn((
-        abs_node(PROGRESS_BG, s),
-        ImageNode {
-            image: asset_server.load(format!("{ART_COMMON}bg_tile/com_bg_tile_b.ddj")),
-            image_mode: NodeImageMode::Stretch,
-            ..default()
-        },
-        Pickable::IGNORE,
-    ));
+    plate.spawn(box_ground(asset_server, PROGRESS_BG, s));
     plate.spawn((
         Text::new(
             ui_strings

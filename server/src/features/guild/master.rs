@@ -68,6 +68,11 @@ fn grant(
     if speakers.count() > UNION_SPEAKERS {
         return Err(UNION_CHAT_FULL);
     }
+    let holder = guild(world, number).holder().map(|m| m.member_id);
+    let holder = members.iter().find(|m| Some(m.member_id) == holder);
+    if holder.is_some_and(|m| !m.permissions().can_use_storage()) {
+        return Err(RIGHT_IN_USE);
+    }
     if changes.is_empty() {
         return Ok(());
     }
