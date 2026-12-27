@@ -265,7 +265,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
-| `0x7074` | ObjectActionRequest | C→S | wired |  |
+| `0x7074` | ObjectActionRequest | C→S | wired | `01 05 u32 skill, 00` ends a buff; for a link (`'lnks'`) its `u32` instance comes before the `00` |
 | `0xB074` | ObjectActionResponse | S→C | wired |  |
 | `0xB070` | ObjectActionUpdate | S→C | wired |  |
 | `0xB071` | SkillEnd | S→C | wired |  |
@@ -279,6 +279,8 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 | `0xB203` | MasteryLevelDownResponse | S→C | wired | exact mirror of 0xB0A2; `02` + u16 code on failure |
 | `0xB0BD` | BuffAdd | S→C | wired | target, skill, instance id, then by the skill's params an u8 (`efta`), an u32 (`getv` + `RPBU`/`STDU`/`DTDR`) and an u32 (`hitm`); kept whole |
 | `0xB072` | BuffRemove | S→C | wired |  |
+| `0xB0BE` | LinkAdd | S→C | wired | the caster's end of a link, told to it alone: skill, instance id, the partner and its name; from OpenVSRO, no capture |
+| `0xB0BC` | SkillEvent | S→C | wired | after `1` the part an entity takes of the hits on another: skill, `0x80` if it dies, entity, then a u24 for each hit; any other kind is kept whole; from OpenVSRO, no capture |
 | `0x3206` | BuffRemainTime | S→C | wired | `u8` sub-type: 0 = the player's own character, 8 = a named entity ([U], no body seen); any other sub-type, and any body that does not end where its fields do, is kept whole |
 
 ## GM commands
@@ -350,8 +352,10 @@ Landed with `feat/ui-windows` (PR #81): NPC dialog, teleporter, storage, repair.
 | `0x3048` | StorageDataEnd | S→C | wired |  |
 | `0x7250` | GuildStorageOpenRequest | C→S | wired | guild warehouse open, `npc_unique_id:u32` |
 | `0x7251` | GuildStorageCloseRequest | C→S | wired | same builder/body as 0x7250 |
-| `0x7252` | GuildStorageListRequest | C→S | wired | echoes the id 0xB250 handed us — the item stream is this request's reply |
-| `0xB250` | GuildStorageResponse | S→C | wired | open ack; `0x4C48` names the member holding the guild-wide lock |
+| `0x7252` | GuildStorageListRequest | C→S | wired | the NPC again, sent as soon as 0xB250 says yes — the item stream is this request's reply |
+| `0xB250` | GuildStorageResponse | S→C | wired | open ack; `0x4C48` names the member holding the guild-wide lock. Also refuses a close of who does not hold it `[F OpenVSRO, 3fd41c714]` |
+| `0xB251` | GuildStorageCloseResponse | S→C | wired | close ack, `u8` and unless it is 1 a `u16` code; no capture |
+| `0xB252` | GuildStorageListResponse | S→C | wired | refusal of 0x7252, same form; no capture |
 | `0x3253` | GuildStorageDataBegin | S→C | wired | guild storage gold `u64` |
 | `0x3255` | GuildStorageDataChunk | S→C | wired | concatenate before parsing |
 | `0x3254` | GuildStorageDataEnd | S→C | wired | empty marker |
@@ -576,10 +580,6 @@ resolver-taking accessors — no derive list mode can express either half.
 | `0x30B9` | EntityStallDestroy | S→C | wired | uid, then a u16 the original reads too |
 | `0x30BB` | EntityStallTitleUpdate | S→C | wired | title edits arrive here, not on 0xB0BA |
 | `0xB0B3` | StallTalkResponse | S→C | experimental | the viewer's snapshot on entering a stall: header, the listing as raw rows, then the viewer id list (#759) |
-
-Not wired (#759): **`0xB0BC` / `0xB0BE`**, which are not this family at all: their
-handler VAs sit in the buff neighbourhood next to `0xB0BD BuffAdd`, not with the
-stall handlers.
 
 ## Job league (wire only — no consumer yet)
 

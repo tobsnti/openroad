@@ -468,6 +468,9 @@ packets! {
     // could not separate that from a result byte).
     0xB0BD => BuffAdd { s2c },
     0xB072 => BuffRemove { s2c },
+    // A link's end on its caster, and a skill's damage to who was not its target.
+    0xB0BE => LinkAdd { s2c },
+    0xB0BC => SkillEvent { s2c },
     // The remaining-time refresh for a running buff. A u8 sub-type selects the
     // body; an unknown one is kept whole (see BuffRemainTime).
     0x3206 => BuffRemainTime { s2c },
@@ -657,11 +660,13 @@ packets! {
     // with one structural difference: the stream is the REPLY to 0x7252,
     // which the original sends itself from the 0xB250 success arm. Bodies are
     // read from the original's builders/handlers (#266); no dump exists for
-    // any of the seven, so nothing here is capture-verified.
+    // any of the nine, so nothing here is capture-verified.
     0x7250 => GuildStorageOpenRequest { c2s, rate: Rare },
     0x7251 => GuildStorageCloseRequest { c2s, rate: Rare },
     0x7252 => GuildStorageListRequest { c2s, rate: Rare },
     0xB250 => GuildStorageResponse { s2c },
+    0xB251 => GuildStorageCloseResponse { s2c },
+    0xB252 => GuildStorageListResponse { s2c },
     0x3253 => GuildStorageDataBegin { s2c },
     0x3255 => GuildStorageDataChunk { s2c },
     0x3254 => GuildStorageDataEnd { s2c },

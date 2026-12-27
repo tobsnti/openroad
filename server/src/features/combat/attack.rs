@@ -234,11 +234,14 @@ fn request(
             ref_skill_id,
             target: ActionTarget::None,
         }) => start(world, session, uid, None, Some(ref_skill_id))?,
-        ObjectActionRequest::Execute(ActionCommand::CancelBuff { ref_skill_id, .. }) => {
+        ObjectActionRequest::Execute(ActionCommand::CancelBuff {
+            ref_skill_id,
+            instance,
+        }) => {
             let queue_len = actions(world, uid);
             let started = ObjectActionResponse::Started { queue_len };
             world.send(session, Packet::ObjectActionResponse(started));
-            buff::cancel(world, uid, ref_skill_id);
+            buff::cancel(world, uid, ref_skill_id, instance.0);
             Vec::new()
         }
         ObjectActionRequest::Execute(ActionCommand::Pickup(ActionTarget::Entity {
@@ -532,16 +535,18 @@ fn buff_of(world: &World, uid: u32, attack: Attack) -> Option<Buff> {
 
 /// Where the target of `uid`'s `attack` is, and the radius of its body, if it is
 /// there, alive and one to be aimed at: a monster, or for a buff a character,
-/// any one while characters do not fight each other yet, but `uid` only for a
-/// buff that goes on its caster [F OpenVSRO, e404152d5].
+/// any one while characters do not fight each other yet, unless it wants one of
+/// the party, but `uid` only for a buff that goes on its caster [F OpenVSRO,
+/// e404152d5].
 fn aim(world: &World, uid: u32, attack: Attack) -> Option<(Position, f32)> {
     let Some(buff) = buff_of(world, uid, attack) else {
         let (_, monster) = living(world, attack)?;
         return Some((monster.position, monster.data.radius));
     };
     let target = attack.target.filter(|t| *t != uid || buff.on_caster)?;
+    let theirs = !buff.party_only || world.comrades(uid).contains(&target);
     let character = &world.player(target)?.character;
-    (character.hp > 0).then_some((character.position, CHARACTER_RADIUS))
+    (character.hp > 0 && theirs).then_some((character.position, CHARACTER_RADIUS))
 }
 
 /// Why `uid`'s attack may not start, if it may not. The original checks an
@@ -563,7 +568,7 @@ fn refusal_at_start(world: &World, uid: u32, session: SessionId, attack: Attack)
     let there = |target| known(target) && aim(world, uid, attack).is_some();
     let lost = attack.target.is_some_and(|target| !there(target));
     let refusal = refusal.or(lost.then_some(NO_TARGET));
-    let barred = || buff::barred(world, &buff?, attack.target?);
+    let barred = || buff::barred(world, uid, &buff?, attack.target?);
     refusal.or_else(barred)
 }
 
@@ -842,7 +847,7 @@ fn strike(
         &blow,
         added.as_ref(),
         skill,
-        share,
+        |amount| (amount * share / 100).max(1),
         &mut hp,
         &mut dice,
         world.chance(),

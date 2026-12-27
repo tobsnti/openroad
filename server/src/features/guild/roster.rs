@@ -11,10 +11,11 @@ use packets::Packet;
 use super::codes::MEMBER_FULL;
 use super::level::Level;
 use super::penalty;
+use super::storage::Holder;
 use crate::persist::tables::Known;
 use crate::persist::Kept;
 use crate::registrar::Registrar;
-use crate::store::Character;
+use crate::store::{Character, Storage};
 use crate::world::{Player, SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
@@ -22,6 +23,7 @@ pub(super) fn register(r: &mut Registrar) {
         include_str!("migrations/0001_guilds.sql"),
         include_str!("migrations/0002_notice.sql"),
         include_str!("migrations/0003_points.sql"),
+        include_str!("migrations/0004_storage.sql"),
     ];
     r.persist::<Guilds>("guild", steps);
 }
@@ -45,6 +47,9 @@ pub(super) struct Guild {
     pub notice: String,
     pub message: String,
     pub members: Vec<GuildMember>,
+    pub storage: Storage,
+    /// Who has the storage open. Not stored.
+    pub open_to: Option<Holder>,
 }
 
 /// [`GuildMember::fortress_position`] of the master.
@@ -110,6 +115,8 @@ pub(super) fn found(world: &mut World, uid: u32, name: String) -> u32 {
         notice: String::new(),
         message: String::new(),
         members: vec![master],
+        storage: Storage::default(),
+        open_to: None,
     };
     guilds.open.insert(number, guild);
     number

@@ -37,6 +37,7 @@ pub(crate) const NOT_POSSIBLE: u16 = 5;
 pub(crate) const NO_SUCH_SLOT: u16 = 0x1806;
 pub(crate) const NO_ROOM: u16 = 0x1807;
 pub(crate) const NOTHING_THERE: u16 = 0x1809;
+pub(crate) const NOT_ENOUGH_GOLD: u16 = 0x180F;
 /// More than the stack holds.
 pub(crate) const TOO_MANY: u16 = 0x1814;
 pub(crate) const NO_AMOUNT: u16 = 0x1829;

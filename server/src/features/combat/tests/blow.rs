@@ -1,11 +1,16 @@
-use packets::agent::ingame::{ActionKind, ObjectActionUpdate};
+use packets::agent::ingame::{ActionKind, ObjectActionUpdate, SkillEvent};
 use packets::Packet;
 
 use super::hero;
+use crate::features::buff::api as buff;
 use crate::features::combat::blow::strike;
 use crate::features::movement::api::{dismount, mount};
-use crate::features::testing::fight::{against, lair, over, MANGNYANG};
-use crate::features::testing::{frames, horse_row, opcodes, steps, HORSE};
+use crate::features::testing::fight::{against, armed, lair, learn_aid, over, DIVIDE, MANGNYANG};
+use crate::features::testing::{
+    character, found_party, frames, horse_row, opcodes, shard, steps, HORSE,
+};
+use crate::refdata::AttackSkill;
+use crate::store::Character;
 use crate::tick::STEPS_PER_SECOND;
 use crate::world::{SessionId, World};
 
@@ -78,4 +83,119 @@ fn a_blow_at_a_horse_does_not_land_on_who_got_off() {
     steps(&mut world, STEPS_PER_SECOND);
     assert_eq!(frames(&mut world, s), []);
     assert_eq!(left(&world, uid), (239, None));
+}
+
+/// A part of two hits: which of Hero, Near and Third took it, or `None` for a horse,
+/// whether it killed, and the damage of each.
+type Part = (Option<usize>, bool, Vec<u32>);
+
+/// What Hero, Near and Third have [`left`] when Hero took two hits of `attack`, with the
+/// link [`DIVIDE`] on him that Near cast, and the parts that Third is told of after them.
+/// Their party has `setup`, and `before` is done with them first.
+fn divided(
+    attack: f32,
+    setup: u8,
+    before: fn(&mut World, [u32; 3]),
+) -> ([(u32, Option<u32>); 3], Vec<Part>) {
+    let mut refdata = lair(MANGNYANG, "0");
+    refdata.add_characters(&horse_row()).unwrap();
+    let near = Character {
+        skills: vec![learn_aid(&mut refdata, DIVIDE, false)],
+        ..armed(character("Near", 989.0, 1419.0))
+    };
+    let third = character("Third", 969.0, 1439.0);
+    let (mut world, all) = shard(refdata, |_| {}, vec![hero(), near, third]);
+    found_party(&mut world, &all, setup);
+    let uids = [0, 1, 2].map(|n| all[n].1);
+    let link = world.refdata().buff(8527).unwrap();
+    buff::finish(&mut world, uids[1], &link, 0, Some(uids[0]));
+    before(&mut world, uids);
+    frames(&mut world, all[2].0);
+
+    let bite = AttackSkill {
+        hits: 2,
+        percent: 100,
+        adds: (attack, attack),
+        critical: false,
+        ..world.refdata().monster_attacks(1933, 0)[0]
+    };
+    let mob = world.monsters().next().unwrap().0;
+    strike(&mut world, mob, uids[0], bite);
+    let told = over(&mut world, all[2].0, 1).into_iter();
+    let told = told.skip_while(|(_, packet)| !matches!(packet, Packet::ObjectActionUpdate(_)));
+    let parts = told.filter_map(|(_, packet)| match packet {
+        Packet::SkillEvent(SkillEvent::Damage {
+            ref_skill_id,
+            killing_blow,
+            target,
+            damage,
+        }) => {
+            assert_eq!(ref_skill_id, bite.cast.skill);
+            let who = uids.iter().position(|uid| *uid == target);
+            Some((who, killing_blow, damage))
+        }
+        _ => None,
+    });
+    let parts = parts.collect();
+    (uids.map(|uid| left(&world, uid)), parts)
+}
+
+fn third(world: &mut World, uids: [u32; 3]) -> &mut Character {
+    &mut world.player_mut(uids[2]).unwrap().character
+}
+
+/// The party that shares its EXP takes 35 % of each hit on who has the link, in equal
+/// parts: each who lives and is within 1000 units, or the horse under them, and who sees
+/// them is told (0xB0BC). Nobody takes less than 1, so a small hit is whole, and so is one
+/// on a horse [F OpenVSRO, e404152d5].
+#[test]
+fn the_party_takes_a_part_of_each_hit() {
+    let (whole, told) = divided(100.0, 0, |_, _| {});
+    assert_eq!((whole[1..].to_vec(), told), (vec![(239, None); 2], vec![]));
+    let hit = (239 - whole[0].0) / 2;
+    let kept = hit * 65 / 100;
+    let own = (239 - 2 * kept, None);
+    let part = |of: u32, who, kills| (who, kills, vec![(hit - kept) / of; 2]);
+    let half = |who| part(2, who, false);
+    let lost = 2 * ((hit - kept) / 2);
+    let halved = (239 - lost, None);
+    let alone = (239 - 2 * (hit - kept), None);
+
+    let cases: [(fn(&mut World, [u32; 3]), _, _); 5] = [
+        (
+            |_, _| {},
+            [own, halved, halved],
+            vec![half(Some(1)), half(Some(2))],
+        ),
+        (
+            |world, uids| third(world, uids).hp = 1,
+            [own, halved, (0, None)],
+            vec![half(Some(1)), part(2, Some(2), true)],
+        ),
+        (
+            |world, uids| mount(world, uids[2], HORSE, 983),
+            [own, halved, (239, Some(983 - lost))],
+            vec![half(Some(1)), half(None)],
+        ),
+        (
+            |world, uids| third(world, uids).hp = 0,
+            [own, alone, (0, None)],
+            vec![part(1, Some(1), false)],
+        ),
+        (
+            |world, uids| third(world, uids).position.z = 418.0,
+            [own, alone, (239, None)],
+            vec![part(1, Some(1), false)],
+        ),
+    ];
+    for (n, (before, left, parts)) in cases.into_iter().enumerate() {
+        assert_eq!(divided(100.0, 1, before), (left, parts), "{n}");
+    }
+
+    let rides: fn(&mut World, [u32; 3]) = |world, uids| mount(world, uids[0], HORSE, 983);
+    let ridden = divided(100.0, 1, rides);
+    assert!(ridden.0[0].1 < Some(983));
+    assert_eq!(ridden, divided(100.0, 0, rides));
+    let small = divided(0.0, 1, |_, _| {});
+    assert_eq!(small, ([(237, None), (239, None), (239, None)], vec![]));
 }

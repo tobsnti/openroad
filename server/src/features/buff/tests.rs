@@ -15,7 +15,7 @@ use crate::boosts::Boosts;
 use crate::durability::set_wear;
 use crate::features::combat::api::kill;
 use crate::features::testing::fight::{
-    against, arena, armed, attack, cast, lair, learn, over, MANGNYANG,
+    against, arena, armed, attack, cancel, cast, lair, learn, over, MANGNYANG,
 };
 use crate::features::testing::{
     character, frames, opcodes, record, row, send, shard, steps, teleport, REGION,
@@ -469,11 +469,7 @@ fn a_cast_keeps_the_imbue_it_began_under() {
         send(&mut world, a, ObjectActionRequest::Execute(smash));
         steps(&mut world, 2);
         if imbued {
-            let end = ActionCommand::CancelBuff {
-                ref_skill_id: 124,
-                target: ActionTarget::None,
-            };
-            send(&mut world, a, ObjectActionRequest::Execute(end));
+            send(&mut world, a, cancel(124, None));
         }
         assert_eq!(world.boosts(hero).imbue, None);
         let sent = over(&mut world, a, 20).into_iter();
@@ -571,11 +567,7 @@ fn a_buff_ends_when_its_caster_asks_while_the_attack_goes_on() {
     steps(&mut world, 10);
     frames(&mut world, a);
     frames(&mut world, b);
-    let end = ActionCommand::CancelBuff {
-        ref_skill_id: 124,
-        target: ActionTarget::None,
-    };
-    send(&mut world, a, ObjectActionRequest::Execute(end));
+    send(&mut world, a, cancel(124, None));
     let started = ObjectActionResponse::Started { queue_len: 1 };
     let started = Packet::ObjectActionResponse(started);
     let removed = Packet::BuffRemove(BuffRemove {

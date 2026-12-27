@@ -8,7 +8,7 @@ use crate::assets::ban::BanAsset;
 use crate::assets::bms::BmsAsset;
 use crate::assets::bmt::material::{
     rim_material_label, sheen_cutout_material_label, sheen_material_label, sheen_probe_textures,
-    BmtMaterialDefaults, JMXVBMT,
+    BmtMaterialDefaults, SroMaterialExt, JMXVBMT,
 };
 use crate::assets::bmt::rim::SroRimMaterial;
 use crate::assets::bmt::sheen::SroSheenMaterial;
@@ -263,7 +263,7 @@ impl SroMaterialVariants {
 
     /// What a sheen resource's `material` draws with while metallic sheen is
     /// off (`graphics.sheen.enabled`): the plain opaque material, see
-    /// `SroMaterial::to_unsheened_material`.
+    /// `SroMaterialExt::to_unsheened_material`.
     pub fn unsheened(
         &self,
         sources: &VariantSources,

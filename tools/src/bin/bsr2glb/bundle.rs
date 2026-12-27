@@ -17,10 +17,10 @@ use std::io::Cursor;
 
 use bevy::math::Quat;
 
-use client::assets::bmt::material::{SroMaterial, JMXVBMT};
 use sro_formats::ban::JMXVBAN;
 use sro_formats::bms::mesh::JMXVBMS;
 use sro_formats::bms::parse_bms;
+use sro_formats::bmt::{read_materials, SroMaterial};
 use sro_formats::bsk::JMXVBSK;
 use sro_formats::bsr::{parse_bsr, ParsedBsr};
 use sro_formats::buf_ext::BufExt;
@@ -90,8 +90,7 @@ pub fn load(source: &dyn Source, bsr_path: &str, mirror: bool) -> Result<Resourc
             .parent()
             .map(|p| p.to_path_buf())
             .unwrap_or_default();
-        let set = JMXVBMT::from(&bytes[12..], bmt_dir.clone());
-        for material in set.materials {
+        for material in read_materials(&bytes[12..], bmt_dir.clone()) {
             // same texture-path rule as `BmtLoader`: an absolute path is the
             // archive path, anything else sits next to the `.bmt`
             let map_path = material.diffuse_map_path.to_string_lossy().to_string();

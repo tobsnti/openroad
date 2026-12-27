@@ -44,5 +44,15 @@ pub(super) const NOT_ENOUGH_POINTS: u16 = 0x4C32;
 pub(super) const CANT_EXPEL_ONESELF: u16 = 0x4C36;
 /// The target left a guild less than three days ago.
 pub(super) const PENALTY: u16 = 0x4C3D;
+/// Who asks for the storage has it open. The client has no text for it.
+pub(super) const STORAGE_OPEN_ALREADY: u16 = 0x4C47;
+/// A member has the storage open.
+pub(super) use packets::agent::guild_storage::GUILD_STORAGE_IN_USE as STORAGE_IN_USE;
+/// Who closes the storage does not have it open. The client has no text for it.
+pub(super) const STORAGE_NOT_OPEN: u16 = 0x4C49;
+/// The guild has no storage yet.
+pub(super) const TOO_LOW_FOR_STORAGE: u16 = 0x4C4A;
 /// So many members may talk to the union, and no more.
 pub(super) const UNION_CHAT_FULL: u16 = 0x4C4B;
+/// Who has the storage open would lose the right for it.
+pub(super) const RIGHT_IN_USE: u16 = 0x4C4C;

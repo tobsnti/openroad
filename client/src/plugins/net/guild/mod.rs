@@ -53,8 +53,6 @@ impl GuildRoster {
         }
     }
 
-    /// Guild level — the gate `UIIT_MSG_GUILD_WAREHOUSE_LIMIT` ("Guild level
-    /// must be 2 or higher to use guild storage.") talks about.
     pub fn level(&self) -> Option<u8> {
         self.data.as_ref().map(|d| d.level)
     }

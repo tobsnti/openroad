@@ -36,7 +36,7 @@ use crate::plugins::cursor::interactions::npcs::{request_talk, TalkOption};
 use crate::plugins::hud::game_window;
 use crate::plugins::hud::npc_dialog::guild::GuildLine;
 use crate::plugins::hud::npc_dialog::model::{
-    end_talk, DialogPage, NpcDialogState, OpenGuildStorage, OpenStorage, OpenStore, GUILD, TALK,
+    end_talk, DialogPage, NpcDialogState, OpenStorage, OpenStore, GUILD, TALK,
 };
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::quest_reward::QuestRewardState;
@@ -332,21 +332,6 @@ pub fn sync_dialog_window(
                                 DialogAction::Option(TalkOption::Storage),
                                 true,
                             ));
-                            // The guild warehouse is the same NPC, a second
-                            // option. Offered unconditionally like the label
-                            // itself reads — "(level 2 or above)" — because the
-                            // guild/level/permission refusals each have their
-                            // own string and are stated at the click
-                            // (`hud::guild_storage::model::gate`), not by
-                            // hiding the line.
-                            lines.push((
-                                ui(
-                                    "UIIT_CTL_GUILD_WAREHOUSE",
-                                    "Use guild storage. (level 2 or above)",
-                                ),
-                                DialogAction::Option(TalkOption::GuildStorage),
-                                true,
-                            ));
                         }
                         for line in guild_lines {
                             let (key, fallback) = line.label();
@@ -610,7 +595,6 @@ fn on_dialog_line(
     mut state: ResMut<NpcDialogState>,
     mut store: MessageWriter<OpenStore>,
     mut storage: MessageWriter<OpenStorage>,
-    mut guild_storage: MessageWriter<OpenGuildStorage>,
     mut guild: MessageWriter<GuildLine>,
 ) {
     let Ok((action, DialogLine { enabled: true }, _)) = lines.get(activate.entity) else {
@@ -646,9 +630,6 @@ fn on_dialog_line(
         }
         DialogAction::Option(TalkOption::Storage) => {
             storage.write(OpenStorage { npc });
-        }
-        DialogAction::Option(TalkOption::GuildStorage) => {
-            guild_storage.write(OpenGuildStorage { npc });
         }
         DialogAction::Guild(line) => {
             guild.write(line);
@@ -805,7 +786,6 @@ mod test {
         let mut app = App::new();
         app.add_message::<OpenStore>()
             .add_message::<OpenStorage>()
-            .add_message::<OpenGuildStorage>()
             .add_message::<GuildLine>();
         let world = app.world_mut();
         let agent = world.spawn((connection, AgentConnection)).id();

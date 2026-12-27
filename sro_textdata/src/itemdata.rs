@@ -390,6 +390,19 @@ impl ItemDataRow {
         self.can_borrow & 0x80 != 0
     }
 
+    /// Whether the item may be put into the storage of a guild: bit 0x40 of
+    /// col 19 `CanBorrow` [F OpenVSRO, 3fd41c714]. 1,949 of the user's 12,061
+    /// items may not, 897 of them may go into the storage of an account.
+    pub fn can_be_stored_by_guild(&self) -> bool {
+        self.can_borrow & 0x40 != 0
+    }
+
+    /// Whether the item is for a quest or an event (TypeIDs 3, 3, 9): 694 of the
+    /// user's 12,061 items.
+    pub fn is_quest_item(&self) -> bool {
+        matches!(self.type_ids(), Some((3, 3, 9, _)))
+    }
+
     /// Whether a character may throw the item away: bit 1 of col 20 `CanDrop`,
     /// set on 9,328 of the user's 12,061 items.
     pub fn can_drop(&self) -> bool {

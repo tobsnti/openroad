@@ -39,7 +39,10 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::character_data::ItemTypeData;
-use packets::agent::prelude::{CloseTalkRequest, InventoryOperationRequest};
+use packets::agent::prelude::{
+    GuildStorageMoveRequest, GuildStoragePutRequest, GuildStorageTakeRequest,
+    InventoryOperationRequest, StorageMoveRequest, StoragePutRequest, StorageTakeRequest,
+};
 
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
@@ -49,12 +52,14 @@ use crate::plugins::hud::guild_storage::model::GuildStorageState;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{DragGhost, InventoryRoot};
 use crate::plugins::hud::layer;
+use crate::plugins::hud::npc_dialog::model::{end_talk, NpcDialogState};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::storage::gold::{GoldModal, GoldMove};
 use crate::plugins::hud::storage::model::StorageHoveredItem;
 use crate::plugins::hud::storage::model::STORAGE_SLOTS_PER_PAGE;
 use crate::plugins::hud::storage::ui::stack_at;
 use crate::plugins::hud::window_positions::Stand;
+use crate::plugins::net::entities::NetworkId;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
@@ -477,22 +482,16 @@ fn on_money_button(_: On<Activate>, mut modal: ResMut<GoldModal>) {
     modal.0 = Some(GoldMove::TakeFromGuild);
 }
 
-/// what sends the 0x7251 that releases it — it fires precisely because the
-/// dialog stops naming this NPC. Clearing the session in this observer would
-/// swallow the close and lock the warehouse for the whole guild
-/// (`docs/re/systems/guild-storage.md` §11/§15 S4).
+/// The storage closes while the talk goes on, which ends after it.
 fn on_close_button(
     _: On<Activate>,
     out: NetOut,
-    state: Res<GuildStorageState>,
-    mut dialog: ResMut<crate::plugins::hud::npc_dialog::model::NpcDialogState>,
+    ids: Query<&NetworkId>,
+    mut state: ResMut<GuildStorageState>,
+    mut dialog: ResMut<NpcDialogState>,
 ) {
-    if let Some(session) = state.session.as_ref() {
-        out.send(CloseTalkRequest {
-            unique_id: session.npc_id,
-        });
-    }
-    *dialog = crate::plugins::hud::npc_dialog::model::NpcDialogState::Closed;
+    state.close(&out);
+    end_talk(&out, &ids, &mut dialog);
 }
 
 fn on_page_press(
@@ -682,22 +681,20 @@ pub fn finish_guild_storage_carry(
         } else {
             // Op 29 is the one guild op that carries a quantity: the source
             // stack, as the personal warehouse names it in op 1.
-            Some(InventoryOperationRequest::GuildStorageToGuildStorage {
-                source,
-                target,
-                amount: stack_at(&state.items, source),
-                npc_unique_id: npc_id,
-            })
+            Some(InventoryOperationRequest::GuildStorageToGuildStorage(
+                GuildStorageMoveRequest(StorageMoveRequest {
+                    source,
+                    target,
+                    amount: stack_at(&state.items, source),
+                    npc_unique_id: npc_id,
+                }),
+            ))
         }
     } else if let Some(target) = inv_state
         .hovered_slot
         .filter(|&slot| slot >= BAG_FIRST_SLOT)
     {
-        Some(InventoryOperationRequest::GuildStorageToInventory {
-            source,
-            target,
-            npc_unique_id: npc_id,
-        })
+        Some(take_request(source, target, npc_id))
     } else if inv_roots.iter().any(|hovered| hovered.get()) {
         // over the inventory window but no slot: first empty bag slot
         let target = inventories
@@ -705,11 +702,7 @@ pub fn finish_guild_storage_carry(
             .ok()
             .and_then(|inv| (BAG_FIRST_SLOT..inv.size()).find(|&slot| inv.get(slot).is_none()));
         match target {
-            Some(target) => Some(InventoryOperationRequest::GuildStorageToInventory {
-                source,
-                target,
-                npc_unique_id: npc_id,
-            }),
+            Some(target) => Some(take_request(source, target, npc_id)),
             None => {
                 info!("guild storage: no free bag slot to withdraw into");
                 None
@@ -775,13 +768,26 @@ pub fn deposit_drop_on_guild_storage(
         info!("guild storage: no free guild slot to deposit into");
         return;
     };
-    let request = InventoryOperationRequest::InventoryToGuildStorage {
-        source,
-        target,
-        npc_unique_id: session.npc_id,
-    };
+    let request = InventoryOperationRequest::InventoryToGuildStorage(GuildStoragePutRequest(
+        StoragePutRequest {
+            source,
+            target,
+            npc_unique_id: session.npc_id,
+        },
+    ));
     info!("guild storage: sending {:?}", request);
     out.send(request);
+}
+
+/// Op 31: what lies in guild `source` comes into the inventory, to `target`.
+fn take_request(source: u8, target: u8, npc_unique_id: u32) -> InventoryOperationRequest {
+    InventoryOperationRequest::GuildStorageToInventory(GuildStorageTakeRequest(
+        StorageTakeRequest {
+            source,
+            target,
+            npc_unique_id,
+        },
+    ))
 }
 
 /// First empty guild slot, for a drop that named no cell.
@@ -842,8 +848,38 @@ pub fn cleanup_guild_storage(
     for entity in windows.iter() {
         commands.entity(entity).despawn();
     }
-    state.session = None;
-    state.items = Inventory::default();
-    state.synced = false;
-    state.active_page = 0;
+    *state = GuildStorageState::default();
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::net::connection::{AgentConnection, SilkroadConnection};
+    use crate::plugins::hud::guild_storage::model::GuildStorageSession;
+    use crate::plugins::hud::npc_dialog::model::DialogPage;
+
+    #[test]
+    fn the_x_closes_the_storage_and_then_ends_the_talk() {
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let mut world = World::new();
+        let agent = world.spawn((connection, AgentConnection)).id();
+        let npc = world.spawn(NetworkId(7)).id();
+        world.insert_resource(NpcDialogState::Open {
+            npc,
+            page: DialogPage::Options,
+            offers: vec![],
+        });
+        world.insert_resource(GuildStorageState {
+            session: Some(GuildStorageSession { npc, npc_id: 7 }),
+            ..default()
+        });
+        let x = world.spawn_empty().observe(on_close_button).id();
+        world.trigger(Activate { entity: x });
+
+        let sent = world.get::<SilkroadConnection>(agent).unwrap().queued();
+        let to_npc = |opcode: u16| (opcode, vec![7_u8, 0, 0, 0]);
+        assert_eq!(sent, [0x7251, 0x704B].map(to_npc));
+        assert_eq!(*world.resource::<NpcDialogState>(), NpcDialogState::Closed);
+        assert_eq!(world.resource::<GuildStorageState>().session, None);
+    }
 }
