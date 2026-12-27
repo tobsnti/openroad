@@ -22,6 +22,7 @@ use crate::plugins::dynamic_resource_loader::{
 };
 use crate::plugins::effects::spawn::DelayedEffect;
 use crate::plugins::hud::death::player_is_dead;
+use crate::plugins::hud::stall::model::is_at_a_stall;
 use crate::plugins::map::objects::{SharedClips, SroAnimationClips};
 use crate::plugins::nav::{NavLocation, NavMeshRaycast, NavStep};
 use crate::plugins::net::character_info::MovementSpeed;
@@ -430,8 +431,14 @@ impl Plugin for PlayerPlugin {
                     .run_if(in_playable_world),
             )
             // Optimistic: start moving on the click; the server response
-            // reconciles (or a rejection stops the player) in game_scene.
-            .add_systems(Update, apply_local_move_order.run_if(in_playable_world))
+            // reconciles (or a rejection stops the player) in game_scene. It takes
+            // no step of who is at a stall.
+            .add_systems(
+                Update,
+                apply_local_move_order
+                    .run_if(in_playable_world)
+                    .run_if(not(is_at_a_stall)),
+            )
             .add_systems(
                 Update,
                 text_field_focused
