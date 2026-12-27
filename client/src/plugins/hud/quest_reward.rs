@@ -46,13 +46,14 @@ use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::game_window::{
-    anchor_of, outer_size, slot_count, spawn_blacksquare, spawn_game_window,
+    anchor_of, outer_size, spawn_blacksquare, spawn_game_window,
 };
 use crate::plugins::hud::layout::{rect_of, spawn_node};
 use crate::plugins::hud::npc_dialog::model::{end_talk, NpcDialogState};
 use crate::plugins::hud::npc_dialog::ui::{NpcDialogRoot, OUTER_SIZE as DIALOG_SIZE};
 use crate::plugins::hud::quest_reward_confirm::QuestRewardConfirmState;
 use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::hud::slot::StackCount;
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::textdata::Tables;
 
@@ -344,20 +345,18 @@ pub fn sync_quest_reward_window(
                         entity.insert(Outline::new(Val::Px(2.0), Val::ZERO, SELECTED_RING));
                     }
                     let item = items.get(index);
-                    let icon = item
+                    let row = item
                         .and_then(|item| tables.item_index.id(&item.codename))
-                        .and_then(|id| tables.item_data.get(&id))
-                        .and_then(|row| row.icon_path());
-                    if let Some(icon) = icon {
+                        .and_then(|id| tables.item_data.get(&id));
+                    if let Some(icon) = row.and_then(|row| row.icon_path()) {
                         entity.insert(ImageNode {
                             image: asset_server.load(icon),
                             image_mode: NodeImageMode::Stretch,
                             ..default()
                         });
                     }
-                    if let Some(item) = item.filter(|item| item.count > 1) {
-                        entity.with_child(slot_count(item.count.to_string(), &fonts, s));
-                    }
+                    let pieces = item.and_then(|item| u16::try_from(item.count).ok());
+                    entity.with_child(StackCount::pieces(row, pieces));
                 }
                 _ => {}
             }

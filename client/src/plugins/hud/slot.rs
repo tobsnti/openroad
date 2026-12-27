@@ -5,6 +5,7 @@ use bevy::ui::UiSystems;
 
 use packets::agent::character_data::InventoryItem;
 
+use crate::assets::textdata::itemdata::ItemDataRow;
 use crate::plugins::hud::game_window::art_piece;
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::net::inventory::stack_count;
@@ -33,15 +34,16 @@ pub fn over_slot() -> Node {
 pub struct StackCount(pub Option<u16>);
 
 impl StackCount {
+    pub fn of(item: Option<&InventoryItem>, items: &ClientItemData) -> Self {
+        let row = item.and_then(|item| items.get(&(item.ref_id as i32)));
+        Self::pieces(row, item.and_then(stack_count))
+    }
+
     /// Where more than one piece may lie, a single one has its number too
     /// `[F OpenVSRO, e404152d5: CIFSlotWithHelp::CanRenderOverlapCount]`.
-    pub fn of(item: Option<&InventoryItem>, items: &ClientItemData) -> Self {
-        let lies_in_stacks = |item: &&InventoryItem| {
-            let row = items.get(&(item.ref_id as i32));
-            row.and_then(|row| row.max_stack())
-                .is_some_and(|most| most > 1)
-        };
-        Self(item.filter(lies_in_stacks).and_then(stack_count))
+    pub fn pieces(row: Option<&ItemDataRow>, pieces: Option<u16>) -> Self {
+        let most = row.and_then(|row| row.max_stack());
+        Self(pieces.filter(|_| most.is_some_and(|most| most > 1)))
     }
 }
 

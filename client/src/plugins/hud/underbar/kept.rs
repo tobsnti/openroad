@@ -93,9 +93,11 @@ impl Kept {
     }
 }
 
-/// Sends the slots that differ from what the server has of them.
+/// Takes off the bar what the character has no more of [F OpenVSRO, e404152d5:
+/// CNIFUnderMenuBar::RefreshItemShortcuts], and sends the slots that differ from what the
+/// server has of them.
 pub fn save_quickslots(
-    quickslots: Res<QuickSlots>,
+    mut quickslots: ResMut<QuickSlots>,
     players: Query<(Entity, Ref<Inventory>), With<Player>>,
     tables: Res<Tables>,
     mut kept: ResMut<Kept>,
@@ -110,6 +112,20 @@ pub fn save_quickslots(
     let Some((_, has)) = kept.0.as_mut().filter(|(of, _)| *of == player) else {
         return;
     };
+    let gone = |held: &Option<SlotAction>| match held {
+        Some(SlotAction::Item { ref_id }) => inventory.slot_of(*ref_id).is_none(),
+        _ => false,
+    };
+    let one_is = quickslots
+        .slots
+        .iter()
+        .chain([&quickslots.special])
+        .any(gone);
+    if one_is {
+        let bar = &mut *quickslots;
+        let bar = bar.slots.iter_mut().chain([&mut bar.special]);
+        bar.filter(|held| gone(held)).for_each(|held| *held = None);
+    }
     let now = wire(&quickslots, &inventory, &tables);
     for (slot, (now, has)) in (0..).zip(now.into_iter().zip(has)) {
         if now != *has {
@@ -280,6 +296,8 @@ mod tests {
         inventory.slots[20] = None;
         app.update();
         assert_eq!(sent(&mut app), [told(5, 0, 0)]);
+        let bar = app.world().resource::<QuickSlots>();
+        assert_eq!(bar.slots[4], None, "the last herb leaves the bar");
     }
 
     /// Without the mark there is nothing to take, and the client says so first.
