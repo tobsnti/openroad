@@ -5,6 +5,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use packets::agent::alchemy::{AlchemyReinforceRequest, ALCHEMY_TYPE_ELIXIR};
+use packets::agent::ingame::CelestialUpdate;
+use packets::S2c;
 
 use super::fuse::chance;
 use crate::features::combat::api::kill;
@@ -95,10 +97,13 @@ fn run(scene: &mut Scene, bag: &[Item]) {
     steps(world, 120);
 }
 
-/// The same, and what her client is sent.
+/// The same, and what her client is sent. So many fuses take longer than the
+/// time of day stays untold.
 fn fuse(scene: &mut Scene, bag: &[Item]) -> Vec<(u16, Vec<u8>)> {
     run(scene, bag);
-    frames(&mut scene.world, scene.who[A].0)
+    let mut told = frames(&mut scene.world, scene.who[A].0);
+    told.retain(|(opcode, _)| *opcode != CelestialUpdate::OP);
+    told
 }
 
 /// A fuse of `equipment` and `elixir` ran, and the client was told what came of
