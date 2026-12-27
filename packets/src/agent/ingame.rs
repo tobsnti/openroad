@@ -5010,7 +5010,10 @@ mod test {
             target: ActionTarget::Ground { place: there },
         });
         let wire: Bytes = asks.clone().into();
-        assert_eq!(wire[..], [&[1, 4, 0xc8, 0x1f, 0, 0, 2][..], &place].concat());
+        assert_eq!(
+            wire[..],
+            [&[1, 4, 0xc8, 0x1f, 0, 0, 2][..], &place].concat()
+        );
         assert_eq!(ObjectActionRequest::try_from(wire).unwrap(), asks);
 
         let brought = ObjectActionUpdate::Success {
