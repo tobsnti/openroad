@@ -521,6 +521,10 @@ Whoever comes into the world is put on the ground nearest to its height (`ground
 a teleporter brings everyone, and where a new character starts, it stands up to 30 units away
 from the place, or on it if there is a wall between (`around` in the same file).
 
+Some pieces of the ground have a name in the user's data: the gates one walks through, and
+places in the fortresses. `on_zone` gets the unique id of a character that walked into one, and
+the name. That is how a gate takes it on (`server/src/features/travel/gates.rs`).
+
 A character sees what it could walk straight up to. An attack on anything else is refused
 (0xB070 `02 10 30`, `sees` in `server/src/features/combat/attack.rs`). A monster strikes through
 a wall, as in the original.

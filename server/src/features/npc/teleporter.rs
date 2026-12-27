@@ -8,7 +8,7 @@ use packets::Packet;
 use sro_textdata::teleport::TeleportTable;
 
 use crate::features::inventory::api::tell_gold;
-use crate::features::travel::api as travel;
+use crate::features::travel::api::{self as travel, NO_TARGET};
 use crate::placed::{options, point, services};
 use crate::registrar::{Phases, Registrar};
 use crate::store::{Character, Position};
@@ -25,12 +25,9 @@ pub(crate) fn register(r: &mut Registrar) {
 /// 1 on the way to a teleport, the others refuse.
 const ACCEPTED: u16 = 1;
 const NO_OBJECT: u16 = 0;
-const NO_TARGET: u16 = 2;
 const NO_TELEPORTER: u16 = 3;
 const TOO_FAR: u16 = 4;
-const SHORT_OF_GOLD: u16 = 0x1C07;
 const UNKNOWN_KIND: u16 = 0x1C0F;
-const OUT_OF_LEVEL: u16 = 0x1C15;
 const OVER_LEVEL_20: u16 = 0x1C20;
 
 /// How far a character may stand from an NPC teleporter [V original server].
@@ -48,12 +45,6 @@ const TELEPORT_SERVICES: [u8; 4] = [0x08, 0x09, 0x1C, 0x1E];
 /// A gate building becomes a return point (0x7059) only with this service
 /// [V original server].
 const RETURN_POINT_SERVICE: u8 = 0x07;
-
-/// Up to this level a character is new to the original: a teleport costs it
-/// nothing (kind 2), and it may go back to a saved point (kind 5, else
-/// 0x1C20). Both compare the highest level the character has reached
-/// (MaxLevel), not its level now, with 20 [V original server].
-const NEWBIE_LEVEL: u8 = 20;
 
 /// 0x705A at an NPC or a gate building, checked in the original's order
 /// [V original server]: an id that names nothing is not answered; anything but
@@ -84,7 +75,7 @@ const NEWBIE_LEVEL: u8 = 20;
 /// taken with the `01`, its new gold (0x304E) before it [U].
 ///
 /// When the job comes back the original checks kind 5 once more
-/// [V original server]: past level 20 ([`NEWBIE_LEVEL`]) 0x1C20 takes the
+/// [V original server]: past level 20 ([`travel::NEWBIE_LEVEL`]) 0x1C20 takes the
 /// place of the `01` and the teleport. Of its other checks there, a service
 /// of the character's own (3), a quest's flag (0x1C17) and a trade cart
 /// (0x1C10) have nothing to meet here.
@@ -97,7 +88,7 @@ fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> R
         .player(uid)
         .expect("a character in the game has a player")
         .character;
-    let newbie = c.max_level <= NEWBIE_LEVEL;
+    let newbie = c.max_level <= travel::NEWBIE_LEVEL;
     let table = world.refdata().teleports();
     let found = match teleporter {
         None => Err(NO_TELEPORTER),
@@ -225,26 +216,7 @@ fn route(
         1 => Ok((travel::return_point(table, c).ok_or(NO_TARGET)?, 0)),
         2 => {
             let destination = destination.expect("kind 2 carries its destination");
-            let link = id
-                .and_then(|id| table.links.get(&id))
-                .and_then(|links| links.iter().find(|link| link.destination == destination))
-                .ok_or(NO_TARGET)?;
-            let to = travel::arrival(table, destination).ok_or(NO_TARGET)?;
-            let fee = if c.max_level <= NEWBIE_LEVEL {
-                0
-            } else {
-                link.fee
-            };
-            if c.gold < fee {
-                return Err(SHORT_OF_GOLD);
-            }
-            if link
-                .min_level
-                .is_some_and(|floor| u16::from(c.level) < floor)
-            {
-                return Err(OUT_OF_LEVEL);
-            }
-            Ok((to, fee))
+            travel::link(table, id.ok_or(NO_TARGET)?, destination, c)
         }
         3 => Err(NO_TARGET),
         5 => {

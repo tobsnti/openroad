@@ -26,6 +26,18 @@ pub(crate) fn register(r: &mut Registrar) {
     r.handle(reset_complete, Phases::TELEPORTING);
 }
 
+/// The original server's refusals of a link, by the re-team's reading of its
+/// GameServer [V original server] (decision 0028, addendum).
+pub(crate) const NO_TARGET: u16 = 2;
+const SHORT_OF_GOLD: u16 = 0x1C07;
+const OUT_OF_LEVEL: u16 = 0x1C15;
+
+/// Up to this level a character is new to the original: a link costs it
+/// nothing, and at a teleporter it may go back to a saved point. Both compare
+/// the highest level the character has reached (MaxLevel), not its level now,
+/// with 20 [V original server].
+pub(crate) const NEWBIE_LEVEL: u8 = 20;
+
 /// Player `uid`, in the game, leaves for `destination` (its heading stays).
 /// Whoever sees the character is told it left (0x3016); its own client is
 /// sent the empty state board, forgets what it knows and is sent 0x34B5. The
@@ -87,6 +99,36 @@ fn reset_complete(
 /// return scroll), if the user's data places the teleporter of its building.
 pub(crate) fn return_point(table: &TeleportTable, c: &Character) -> Option<Position> {
     arrival(table, point(table, c.return_point)?)
+}
+
+/// Where the link from teleport point `from` to point `to` takes character `c`,
+/// and for how much gold; or the original's refusal.
+pub(crate) fn link(
+    table: &TeleportTable,
+    from: u32,
+    to: u32,
+    c: &Character,
+) -> Result<(Position, u64), u16> {
+    let links = table.links.get(&from);
+    let link = links
+        .and_then(|links| links.iter().find(|link| link.destination == to))
+        .ok_or(NO_TARGET)?;
+    let place = arrival(table, to).ok_or(NO_TARGET)?;
+    let fee = if c.max_level <= NEWBIE_LEVEL {
+        0
+    } else {
+        link.fee
+    };
+    if c.gold < fee {
+        return Err(SHORT_OF_GOLD);
+    }
+    if link
+        .min_level
+        .is_some_and(|floor| u16::from(c.level) < floor)
+    {
+        return Err(OUT_OF_LEVEL);
+    }
+    Ok((place, fee))
 }
 
 /// Where teleport point `id` puts a character, by the user's data; `start`

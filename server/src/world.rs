@@ -817,14 +817,18 @@ impl World {
     pub fn step(&mut self) {
         self.step += 1;
         let (mut crossed, mut stopped) = (Vec::new(), Vec::new());
+        let mut entered = Vec::new();
         for (uid, player) in &mut self.players {
-            let from = sight::square(player.character.position);
+            let (walk, from) = (player.walk, player.character.position);
             if walk::advance(&mut player.walk, &mut player.character.position) {
                 stopped.push(*uid);
             }
-            if sight::square(player.character.position) != from {
+            let to = player.character.position;
+            if sight::square(to) != sight::square(from) {
                 crossed.push(*uid);
             }
+            let zone = walk.and_then(|walk| self.refdata.ground.entered(walk, from, to));
+            entered.extend(zone.map(|zone| (*uid, zone.to_owned())));
         }
         sight::update(self, &crossed);
         let mut crossed = Vec::new();
@@ -844,6 +848,9 @@ impl World {
         sight::walkers_crossed(self, crossed);
         for uid in stopped {
             self.tell_stop(uid);
+        }
+        for (uid, zone) in entered {
+            self.walked_into(uid, &zone);
         }
         self.run_timers(Stage::Movement);
         self.run_timers(Stage::Combat);
