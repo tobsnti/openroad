@@ -32,8 +32,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use packets::agent::ingame::{
     ActionCommand, ActionKind, ActionTarget, DamageContent, EntityBarsUpdate, EntityStateUpdate,
-    ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate, PerEntityDamage, SkillEnd,
-    SkillPartDamage, BARS_FLAG_BAD_STATUS, BARS_FLAG_HP, BARS_SOURCE_BAD_STATUS,
+    HitEffect, ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate, PerEntityDamage,
+    SkillEnd, SkillPartDamage, BARS_FLAG_BAD_STATUS, BARS_FLAG_HP, BARS_SOURCE_BAD_STATUS,
     BARS_SOURCE_DAMAGE, BODY_STATE_BERSERK, LIFE_STATE_DEAD, STATE_KIND_LIFE,
 };
 use packets::Packet;
@@ -42,6 +42,7 @@ use super::ailment;
 use super::blow::{self, Shares, Toll};
 use super::damage::{self, Dice};
 use super::death;
+use super::knockdown;
 use super::stance;
 use super::target;
 use super::wear;
@@ -199,7 +200,8 @@ pub(super) const NO_TARGET: u16 = 0x3006;
 /// "Cannot attack due to an obstacle." [V capture, peer vSRO].
 const OBSTACLE: u16 = 0x3010;
 
-/// Why an attack and any skill of who is frozen is refused [F OpenVSRO, e404152d5].
+/// Why an attack and any skill of who is frozen is refused [F OpenVSRO, e404152d5]. That
+/// who lies gets the same reason is [S].
 const FROZEN: u16 = 0x3009;
 
 /// 0x7074. Attacking a monster with the basic attack or a learned attack
@@ -287,7 +289,7 @@ fn start(
     mut target: Option<u32>,
     skill: Option<u32>,
 ) -> Result<Vec<Packet>, Reason> {
-    if ailment::frozen(world, uid) {
+    if ailment::frozen(world, uid) || knockdown::lies(world, uid) {
         return Ok(casting::refused(FROZEN, actions(world, uid)).into());
     }
     if let Some(buff) = skill.and_then(|id| buff::learned(world, uid, id)) {
@@ -376,6 +378,11 @@ fn queue(world: &mut World, uid: u32, target: Option<u32>, skill: Option<u32>) -
     Packet::ObjectActionResponse(ObjectActionResponse::Started { queue_len })
 }
 
+/// Whether the character `uid` can do nothing now: it is frozen, thaws or lies.
+pub(super) fn held(world: &World, uid: u32) -> bool {
+    ailment::still(world, uid) || knockdown::lies(world, uid)
+}
+
 /// Each step: every attack whose swing has ended swings again, walks on into
 /// reach, takes up the waiting request, or ends with its target's death; a
 /// cast lands its hits when they are due, and casts its chain's next step. What a
@@ -385,19 +392,17 @@ fn step(world: &mut World) {
     let fighters = world.state::<Fighters>().0.iter();
     let attackers = fighters.filter(|(_, f)| f.attack.is_some());
     let attackers = attackers.map(|(uid, _)| *uid);
-    let attackers: Vec<u32> = attackers
-        .filter(|uid| !ailment::still(world, *uid))
-        .collect();
+    let attackers: Vec<u32> = attackers.filter(|uid| !held(world, *uid)).collect();
     for uid in attackers {
         attack(world, uid);
     }
 }
 
 /// The characters whose turn it is to pick an item up, each with the item. One
-/// whose swing still runs or who is frozen is not among them.
+/// whose swing still runs or who is [`held`] is not among them.
 pub(crate) fn pickers(world: &World) -> Vec<(u32, u32)> {
     let fighters = world.state::<Fighters>().0.iter();
-    let idle = fighters.filter(|(uid, f)| f.attack.is_none() && !ailment::still(world, **uid));
+    let idle = fighters.filter(|(uid, f)| f.attack.is_none() && !held(world, **uid));
     idle.filter_map(|(uid, f)| Some((*uid, f.pickup?)))
         .collect()
 }
@@ -711,6 +716,7 @@ fn land(world: &mut World, uid: u32, attack: Attack, instance: u32) {
         return;
     }
     let there = |t| world.monster(t).is_some() || target::aim(world, uid, t).is_some();
+    let there = |t| there(t) && !knockdown::lies(world, t);
     let there = attack.target.is_none_or(there);
     let Some(skill) = resolve(world, uid, attack.skill).filter(|_| there) else {
         return;
@@ -867,6 +873,9 @@ fn strike(
     if jumped && !skill.magical {
         blow.0.class = 0.0;
     }
+    if !jumped {
+        blow.1.falls = knockdown::fall(world, uid, target, skill.cast.skill);
+    }
     let added = imbue.map(|imbue| part(&damage::imbued(skill, imbue)));
     let mut shares = Shares::of(world, target, skill);
     let mut hp = *target::hp(world, target);
@@ -888,6 +897,10 @@ fn strike(
     let imbue = imbue.map(|imbue| imbue.skill);
     for skill in imbue.into_iter().chain([skill.cast.skill]) {
         ailment::bring(world, uid, target, skill, struck);
+    }
+    let down = |hit: &SkillPartDamage| matches!(hit.effect, HitEffect::Displaced { .. });
+    if let Some(fall) = blow.1.falls.filter(|_| hits.iter().any(down)) {
+        knockdown::fell(world, target, fall, skill.cast.duration_ms);
     }
     (hits, toll)
 }

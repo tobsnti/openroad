@@ -6,6 +6,7 @@ use super::ailment;
 use super::attack::{CHARACTER_RADIUS, NO_TARGET};
 use super::damage::{self, Guard};
 use super::death;
+use super::knockdown;
 use crate::refdata::AttackSkill;
 use crate::store::Position;
 use crate::world::{Player, World};
@@ -40,9 +41,13 @@ pub(super) fn barred(world: &World, uid: u32, target: u32) -> Option<u16> {
     }
 }
 
-/// Where `target` is, and the radius of its body, if it lives and the character `uid` may
-/// attack it.
+/// Where `target` is, and the radius of its body, if it lives, stands and the character
+/// `uid` may attack it. One that lies is out of the reach of all [F OpenVSRO, e404152d5]
+/// but the skills with `'da'`, which are not told apart yet.
 pub(super) fn aim(world: &World, uid: u32, target: u32) -> Option<(Position, f32)> {
+    if knockdown::lies(world, target) {
+        return None;
+    }
     if let Some(monster) = world.monster(target) {
         return (monster.hp > 0).then_some((monster.position, monster.data.radius));
     }

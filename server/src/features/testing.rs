@@ -40,12 +40,13 @@ pub(crate) fn row(width: usize, values: &[(usize, &str)]) -> String {
 }
 
 /// The characterdata row of model `id`: its type ids behind the first, and its
-/// walk and run speeds.
+/// walk and run speeds. One that is knocked down lies for 3 s, as in the user's rows.
 pub(crate) fn model_row(id: u32, tid: [u32; 3], speeds: [u32; 2]) -> String {
     let mut row = vec![0; 105];
     row[1] = id;
     row[9..12].copy_from_slice(&tid);
     row[46..48].copy_from_slice(&speeds);
+    row[81..83].copy_from_slice(&[3, 3000]);
     let row: Vec<String> = row.iter().map(u32::to_string).collect();
     row.join("\t")
 }

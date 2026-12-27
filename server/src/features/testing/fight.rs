@@ -75,7 +75,8 @@ pub(crate) fn arena(npcpos: &str) -> RefData {
 /// and its attacks, whose hits land `casting` ms after the blow.
 pub(crate) fn lair(npcpos: &str, casting: &str) -> RefData {
     let mut refdata = arena(npcpos);
-    let own = [(77, "27"), (78, "2"), (83, "160"), (84, "161")];
+    let hits = [(77, "27"), (78, "2"), (83, "160"), (84, "161")];
+    let own = [&hits[..], &[(81, "3"), (82, "3000")]].concat();
     let mangnyang = monster_row(MONSTERS[0], &own);
     refdata.add_characters(&mangnyang).unwrap();
     for (id, duration, percent, hits) in BITES {

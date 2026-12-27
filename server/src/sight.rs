@@ -148,6 +148,19 @@ pub(crate) fn walkers_crossed(world: &mut World, crossed: Vec<(u32, Square)>) {
     }
 }
 
+/// The character on foot or the monster `uid`, which stands, is at `place` at once, and who
+/// sees it comes in line with that. It tells nobody where that is.
+pub(crate) fn put(world: &mut World, uid: u32, place: Position) {
+    if let Some(monster) = world.monster_mut(uid) {
+        let from = square(monster.position);
+        monster.position = place;
+        walkers_crossed(world, vec![(uid, from)]);
+    } else if let Some(player) = world.player_mut(uid) {
+        player.character.position = place;
+        update(world, &[uid]);
+    }
+}
+
 /// Monster `uid` came up: the clients in the game that see its square are shown
 /// it alone ([`alone`]).
 pub(crate) fn monster_returned(world: &mut World, uid: u32) {
