@@ -14,18 +14,9 @@
 //! conclusion: "the guild window is not a new window to port: it is
 //! `hud/storage/ui.rs` with a different title and data source."
 //!
-//! What it closes: the dead wire recorded in `guild-storage.md` §5. A
-//! WAREHOUSE NPC offers `UIIT_CTL_GUILD_WAREHOUSE`
-//! (`npc_dialog/ui.rs`), the model fetches the entire guild warehouse into
-//! `GuildStorageState.items` — and until this file existed the player saw
-//! nothing at all.
-//!
-//! **This lap draws and pages; it moves nothing.** The grid, the page spinner
-//! and the (X) work. Carry/drop and the money button are the next two slices;
-//! the wire they will use already exists (`0x7034` ops 29..=33, see
-//! `packets/src/agent/inventory.rs`). Nothing here is drawn dead that the
-//! player could click expecting a transfer — the money button is simply not
-//! spawned yet, rather than spawned inert.
+//! Items and gold move as at the personal warehouse, by the ops 29..=33 of
+//! `0x7034` (`packets/src/agent/inventory.rs`). Before an item goes in the
+//! player is asked, for half the fee of the personal one.
 //!
 //! Not persisted in `wndpos.dat`: the original's file has ten slots
 //! (`settings/window_positions.rs`, transcribed in file order) and none of
@@ -58,6 +49,7 @@ use crate::plugins::hud::storage::gold::{GoldModal, GoldMove};
 use crate::plugins::hud::storage::model::StorageHoveredItem;
 use crate::plugins::hud::storage::model::STORAGE_SLOTS_PER_PAGE;
 use crate::plugins::hud::storage::ui::stack_at;
+use crate::plugins::hud::store::ui::{prompt_at_storage, QuantityModal};
 use crate::plugins::hud::window_positions::Stand;
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
@@ -721,8 +713,9 @@ pub fn finish_guild_storage_carry(
     out.send(request);
 }
 
-/// Dropping a carried inventory item onto the guild window deposits it (op 30)
-/// — slot-precise on a hovered cell, else into the first free guild slot. The
+/// Dropping a carried inventory item onto the guild window asks whether to
+/// deposit it (op 30), for half the fee of the personal warehouse —
+/// slot-precise on a hovered cell, else into the first free guild slot. The
 /// inventory's carry state and ghost are taken over here, so no op-0 move goes
 /// out for this drop (the sell-drop precedent).
 #[allow(clippy::too_many_arguments)]
@@ -731,9 +724,11 @@ pub fn deposit_drop_on_guild_storage(
     state: Res<GuildStorageState>,
     guild_roots: Query<&Hovered, With<GuildStorageWindowRoot>>,
     guild_cells: Query<(&GuildStorageSlotCell, &Hovered)>,
-    out: NetOut,
+    inventories: Query<&Inventory, With<Player>>,
+    tables: Res<Tables>,
     ghosts: Query<Entity, With<DragGhost>>,
     mut inv_state: ResMut<InventoryState>,
+    mut modal: ResMut<QuantityModal>,
     mut commands: Commands,
 ) {
     if !buttons.just_released(MouseButton::Left) && !buttons.just_pressed(MouseButton::Left) {
@@ -768,6 +763,9 @@ pub fn deposit_drop_on_guild_storage(
         info!("guild storage: no free guild slot to deposit into");
         return;
     };
+    let Some(item) = inventories.single().ok().and_then(|bag| bag.get(source)) else {
+        return;
+    };
     let request = InventoryOperationRequest::InventoryToGuildStorage(GuildStoragePutRequest(
         StoragePutRequest {
             source,
@@ -775,8 +773,7 @@ pub fn deposit_drop_on_guild_storage(
             npc_unique_id: session.npc_id,
         },
     ));
-    info!("guild storage: sending {:?}", request);
-    out.send(request);
+    modal.prompt = prompt_at_storage(request, item, 2, session.npc_id, &tables);
 }
 
 /// Op 31: what lies in guild `source` comes into the inventory, to `target`.
@@ -857,6 +854,35 @@ mod test {
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::hud::guild_storage::model::GuildStorageSession;
     use crate::plugins::hud::npc_dialog::model::DialogPage;
+    use crate::plugins::hud::store::ui::testing::asks_on_drop;
+
+    /// The guild takes half of what the storage of the account does.
+    #[test]
+    fn a_dropped_item_is_asked_about_with_half_the_fee() {
+        let mut world = World::new();
+        world.insert_resource(GuildStorageState {
+            session: Some(GuildStorageSession {
+                npc: Entity::PLACEHOLDER,
+                npc_id: 7,
+            }),
+            items: Inventory {
+                slots: vec![None; 30],
+                ..default()
+            },
+            synced: true,
+            ..default()
+        });
+        world.spawn((GuildStorageWindowRoot, Hovered(true)));
+        world.spawn((GuildStorageSlotCell { cell: 4 }, Hovered(true)));
+        let put = GuildStoragePutRequest(StoragePutRequest {
+            source: 13,
+            target: 4,
+            npc_unique_id: 7,
+        });
+        let want = InventoryOperationRequest::InventoryToGuildStorage(put);
+        let asks = asks_on_drop(&mut world, deposit_drop_on_guild_storage);
+        assert_eq!(asks, Some((want, 7)));
+    }
 
     #[test]
     fn the_x_closes_the_storage_and_then_ends_the_talk() {

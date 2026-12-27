@@ -16,7 +16,6 @@ impl Plugin for StoragePlugin {
         app.init_resource::<model::StorageState>()
             .init_resource::<model::StorageDataBuffer>()
             .init_resource::<model::StorageHoveredItem>()
-            .init_resource::<model::PendingStorageOp>()
             .init_resource::<ui::StorageCarry>()
             .init_resource::<gold::GoldModal>()
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_storage)
