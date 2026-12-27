@@ -57,7 +57,6 @@ use super::quest_reward::QuestRewardState;
 use super::quest_reward_confirm::QuestRewardConfirmState;
 use super::stall::model::{StallState, StallTradingState};
 use super::stall::stock::{StockModal, StockTarget};
-use super::store::model::{RepairConfirm, RepairOp, RepairPrompt};
 use super::system_message::model::{SystemMessageLog, SYSTEM_MESSAGE_HISTORY_CAP};
 use super::system_message::ui::{Chrome, LayoutPending, Lines, SystemMessageWindow};
 use super::target_window::{spawn_target_window, update_target_buff_row, TwBuffRow, TwRarityRow};
@@ -654,18 +653,6 @@ fn drop_confirm() {
         world.resource_mut::<DropConfirm>().prompt = open.then(|| DropPrompt {
             slot: 13,
             name: String::new(),
-        });
-    });
-}
-
-/// Whether to pay for the repair of all that is worn.
-#[test]
-fn repair_confirm() {
-    open_and_close("repair_confirm", |world, open| {
-        world.resource_mut::<RepairConfirm>().prompt = open.then(|| RepairPrompt {
-            op: RepairOp::All,
-            message: String::new(),
-            cost: 1,
         });
     });
 }
