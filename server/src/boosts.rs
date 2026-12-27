@@ -61,6 +61,9 @@ pub struct Boosts {
     /// The percent that a physical and a magical hit on the character loses of
     /// its damage.
     spared: [f32; 2],
+    /// Which monsters pass the character by ([`Boosts::unseen_by`]): the bits of their
+    /// kinds, and the highest level of them (`'pola'`).
+    unseen: [i64; 2],
     /// The imbue that runs: one at most, since all of them hold one place.
     pub imbue: Option<Imbue>,
 }
@@ -137,6 +140,7 @@ impl Boosts {
                 boosts.spared[at] = arg("odar", 1) as f32;
             }
         }
+        boosts.unseen = [arg("pola", 0), arg("pola", 1)];
         let percent = row.attack_percent().filter(|_| row.activity() == 1);
         boosts.imbue = percent.map(|percent| Imbue {
             skill: row.id(),
@@ -156,7 +160,7 @@ impl Boosts {
 
     /// Whether [`Boosts::of`] reads the parameter `key`.
     pub fn reads(key: &str) -> bool {
-        matches!(key, "br" | "odar") || KEYS.iter().any(|(read, ..)| *read == key)
+        matches!(key, "br" | "odar" | "pola") || KEYS.iter().any(|(read, ..)| *read == key)
     }
 
     /// It adds to each of `values` at most `percent` of what the character `has` of it, in
@@ -193,6 +197,21 @@ impl Boosts {
     pub fn changes(&self, value: Value) -> bool {
         self.fixed[value as usize] != 0.0 || self.percent[value as usize] != 0.0
     }
+
+    /// Whether a monster of this `rarity` and `level` passes the character by while it looks
+    /// for whom to attack: a common one by the first bit, then a champion, a unique one and
+    /// one of rarity 6 [F OpenVSRO, e404152d5].
+    pub fn unseen_by(&self, rarity: u8, level: u8) -> bool {
+        let [kinds, most] = self.unseen;
+        let kind = match rarity & 0xf {
+            0 => 1,
+            1 => 2,
+            3 => 4,
+            6 => 8,
+            _ => 0,
+        };
+        kinds & kind != 0 && i64::from(level) <= most
+    }
 }
 
 impl Sum for Boosts {
@@ -207,6 +226,8 @@ impl Sum for Boosts {
             for (sum, taken) in lost.chain(sum.spared.iter_mut().zip(boosts.spared)) {
                 *sum += taken - *sum * taken / 100.0;
             }
+            let ([kinds, most], [others, higher]) = (sum.unseen, boosts.unseen);
+            sum.unseen = [kinds | others, most.max(higher)];
             sum.imbue = sum.imbue.or(boosts.imbue);
             sum
         })

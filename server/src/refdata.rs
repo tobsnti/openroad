@@ -284,6 +284,9 @@ pub struct Buff {
     /// Whether it goes on to the party as far as its area reaches while it runs on its
     /// caster, and ends for who leaves it (`'efta'` and an `'efr'` of kind 2).
     pub aura: bool,
+    /// Whether it lies on the ground where its caster stood, for its `dura_ms`, and is on
+    /// who stands in its area (an `'efr'` of kind 3).
+    pub lies: bool,
     /// The percent of the defenses its receiver has that it adds to them at most, if
     /// that is limited (the third value of `'defp'`) [F OpenVSRO, e404152d5].
     pub most_defense: Option<u32>,
@@ -829,11 +832,11 @@ impl RefData {
     /// `'att'`; the user's skilldata has 553 rows), or one whose parameters are all
     /// read here, so that nobody pays for a skill that does less than its row says.
     /// Column 68 is 3 for a buff [V original server]: one of what [`Boosts`] reads
-    /// or links (466 rows of a character: 121 ask for a target, 31 go to the party around
-    /// the caster), [`Music`] (61 auras), or one that heals over its time (41: 31 and 10,
-    /// and 12 auras). It is 0 for a heal that works once [F OpenVSRO, e404152d5] (181: 84
-    /// and 49). Those with `'getv'` (241) would do more, last longer or cost less MP by
-    /// passive skills, which is not built.
+    /// or links (496 rows of a character: 121 ask for a target, 31 go to the party around
+    /// the caster and 20 lie on the ground), [`Music`] (61 auras), or one that heals over its
+    /// time (41: 31 and 10, and 12 auras). It is 0 for a heal that works once
+    /// [F OpenVSRO, e404152d5] (181: 84 and 49). Those with `'getv'` (251) would do more, last
+    /// longer or cost less MP by passive skills, which is not built.
     pub fn buff(&self, id: u32) -> Option<Buff> {
         let row = self.skill(id)?;
         let at_once = row.activity() == 1;
@@ -847,8 +850,11 @@ impl RefData {
             _ => Boosts::reads(key),
         };
         let aura = row.param("efta").is_some();
-        let area = area(row, if aura { 2 } else { 1 });
+        let lies = !aura && matches!(row.param("efr"), Some(&[3, ..]));
+        let kind = if lies { 3 } else { 1 + i64::from(aura) };
+        let area = area(row, kind);
         let near = |a: Area| match a.shape {
+            Shape::CircleAroundCaster if lies => a.whom == 7,
             Shape::CircleAroundCaster => matches!(a.whom, 4 | 5),
             Shape::Chain => matches!(a.whom, 4 | 5 | 7),
             _ => false,
@@ -937,6 +943,7 @@ impl RefData {
             reach: row.action_range().unwrap_or(0.0),
             area: area.filter(|_| !imbue),
             aura,
+            lies,
             most_defense: most("defp", 2),
             most_stat: most("stri", 1).or_else(|| most("inti", 1)),
             dura_ms,
@@ -1257,9 +1264,10 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
     })
 }
 
-/// The area of a skill: its `'efr'` of `kind`, 1 (whom a hit or a cast takes in) or 2
-/// (an aura, whose number the original does not read), with its shape, its radius, how many it hits with the target, 0 for any number, and how
-/// much less each takes than the one before, in percent [F OpenVSRO, e404152d5].
+/// The area of a skill: its `'efr'` of `kind`, 1 (whom a hit or a cast takes in), 2 (an
+/// aura, whose number the original does not read) or 3 (what it leaves on the ground),
+/// with its shape, its radius, how many it hits with the target, 0 for any number, and
+/// how much less each takes than the one before, in percent [F OpenVSRO, e404152d5].
 pub(crate) fn area(row: &SkillDataRow, kind: i64) -> Option<Area> {
     let &[of, shape, radius, most, less, whom] = row.param("efr")? else {
         return None;

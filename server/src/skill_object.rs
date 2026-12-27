@@ -1,0 +1,79 @@
+//! What a skill leaves on the ground: a thing of the world, seen like any other there. What
+//! it does to who stands there is its feature's (`features/buff/ground.rs`).
+
+use std::collections::BTreeMap;
+
+use packets::agent::entity_spawn::{SpawnKind, SpawnedEntity, NO_MODEL};
+
+use crate::registrar::Registrar;
+use crate::sight;
+use crate::store::Position;
+use crate::world::World;
+
+pub(crate) fn register(r: &mut Registrar) {
+    r.state::<SkillObjects>();
+}
+
+/// Those there are, by unique id.
+#[derive(Default)]
+struct SkillObjects(BTreeMap<u32, SkillObject>);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SkillObject {
+    pub skill: u32,
+    /// The character that cast it.
+    pub caster: u32,
+    pub position: Position,
+    /// The step it goes at.
+    pub ends: u64,
+}
+
+/// Its record in a spawn. The 0x54 is what the original writes [F OpenVSRO, e404152d5];
+/// its meaning is [U].
+pub(crate) fn entity(uid: u32, object: &SkillObject) -> SpawnedEntity {
+    SpawnedEntity {
+        ref_id: NO_MODEL,
+        unique_id: uid,
+        position: object.position.into(),
+        name: None,
+        guild: None,
+        movement: None,
+        state: None,
+        spawn_rarity: None,
+        talk_options: Vec::new(),
+        interaction: None,
+        kind: SpawnKind::Skill {
+            unknown: 0x54,
+            skill_id: object.skill,
+        },
+    }
+}
+
+impl World {
+    /// `object` lies where it says it does, and whoever sees that place is shown it.
+    pub(crate) fn add_skill_object(&mut self, object: SkillObject) {
+        let uid = self.place(sight::square(object.position));
+        self.state_mut::<SkillObjects>().0.insert(uid, object);
+        sight::came_up(self, uid, object.position);
+    }
+
+    /// It is gone for everyone who saw it.
+    pub(crate) fn remove_skill_object(&mut self, uid: u32) {
+        let removed = self.state_mut::<SkillObjects>().0.remove(&uid);
+        if let Some(object) = removed {
+            self.unplace(uid, sight::square(object.position));
+        }
+        for session in self.observers(uid) {
+            self.hide(session, uid);
+        }
+    }
+
+    pub(crate) fn skill_objects(&self) -> impl Iterator<Item = (u32, &SkillObject)> {
+        let all = self.state::<SkillObjects>().0.iter();
+        all.map(|(uid, object)| (*uid, object))
+    }
+
+    pub(crate) fn skill_object(&self, uid: u32) -> Option<&SkillObject> {
+        self.state::<SkillObjects>().0.get(&uid)
+    }
+}

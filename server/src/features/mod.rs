@@ -41,7 +41,7 @@ use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::Store;
 use crate::world::World;
-use crate::{casting, companion, mount, outfit, question, talk};
+use crate::{casting, companion, mount, outfit, question, skill_object, talk};
 
 fn register(r: &mut Registrar) {
     alchemy::register(r);
@@ -75,6 +75,7 @@ fn register(r: &mut Registrar) {
     quest::register(r);
     question::register(r);
     settings::register(r);
+    skill_object::register(r);
     sky::register(r);
     stall::register(r);
     talk::register(r);

@@ -779,12 +779,13 @@ impl World {
     }
 
     /// The entities `session`'s client was shown that are NPCs, monsters,
-    /// companions, gate buildings or items on the ground.
+    /// companions, gate buildings, items or what skills left on the ground.
     pub(crate) fn shown_placed(&self, session: SessionId) -> Vec<u32> {
         let placed = |uid: &u32| {
             self.npcs.contains_key(uid)
                 || self.monsters.contains_key(uid)
                 || self.companion(*uid).is_some()
+                || self.skill_object(*uid).is_some()
                 || self.gates.contains_key(uid)
                 || self.ground.contains_key(uid)
         };

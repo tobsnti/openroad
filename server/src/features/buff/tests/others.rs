@@ -56,6 +56,10 @@ const BLESSING: &str = "11971 807 1 2 0 500 500 1728053250 146 dura 1800000 defp
 const SPEED: &str = "11290 728 1 2 0 2000 10000 1073741830 0 dura 600000 efr 1 1 300 8 0 5 \
     hste 20 getv BDMD getv MUER";
 
+/// SKILL_CH_WATER_HARMONY_A_01.
+const HARMONY: &str = "155 302 1 2 0 2000 300000 1224736788 193 dura 300000 \
+    efr 3 1 60 0 0 7 pola 1 33 irgc 20 20 0 0 0 0";
+
 /// SKILL_EU_CLERIC_HEALA_CYCLE_A_01, for 0 MP.
 const CYCLE: &str = "11729 779 1 2 0 1166 2000 36 0 dura 16000 puls 2000 heal 287 0 0 0 \
     mwhh 105 getv HLRU getv HLMD";
@@ -135,7 +139,7 @@ fn cast(skill: u32, target: u32) -> ObjectActionRequest {
     })
 }
 
-fn of(world: &mut World, uid: u32) -> &mut Character {
+pub(super) fn of(world: &mut World, uid: u32) -> &mut Character {
     &mut world.player_mut(uid).unwrap().character
 }
 
@@ -438,9 +442,9 @@ fn a_link_draws_the_monster() {
 /// Hero, who learned [`AROUND`], [`FROM_TARGET`], [`SPEED`], [`AURA`] and [`DIVIDE`], Near,
 /// Far and Stranger: the world and their sessions and uids. The first three are in one party
 /// if `party`, which shares nothing. Near stands 20 units from Hero, Stranger 30 and Far 255.
-fn four(party: bool) -> (World, [(SessionId, u32); 4]) {
+pub(super) fn four(party: bool) -> (World, [(SessionId, u32); 4]) {
     let mut refdata = arena(MANGNYANG);
-    let around = AROUND.iter().chain([&SPEED, &AURA]);
+    let around = AROUND.iter().chain([&SPEED, &AURA, &HARMONY]);
     let around = Vec::from_iter(around.map(|line| learn_one(&mut refdata, line, false)));
     let from = FROM_TARGET.map(|line| learn_aid(&mut refdata, line, true));
     let divide = learn_aid(&mut refdata, DIVIDE, false);

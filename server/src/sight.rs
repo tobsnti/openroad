@@ -33,7 +33,7 @@ use crate::mount::Mount;
 use crate::store::Position;
 use crate::walk::{in_region, in_world, Walk};
 use crate::world::{Player, SessionId, World};
-use crate::{companion, monster, placed};
+use crate::{companion, monster, placed, skill_object};
 
 /// Brings who sees each of the characters `moved`, and whom it sees, in line with
 /// where everyone is: what came into sight is shown, what left it is taken back,
@@ -163,7 +163,7 @@ pub(crate) fn companion_came(world: &mut World, uid: u32) {
     }
 }
 
-fn came_up(world: &mut World, uid: u32, at: Position) {
+pub(crate) fn came_up(world: &mut World, uid: u32, at: Position) {
     let (players, raw) = (in_game(world), alone(world, uid));
     show_alone(world, &players, uid, square(at), raw);
 }
@@ -212,13 +212,16 @@ fn show_alone(
     }
 }
 
-/// The monster or companion `uid` alone, as a single spawn (0x3015). Its last
+/// The monster, the companion or what a skill left on the ground `uid` alone, as a single
+/// spawn (0x3015). Its last
 /// byte follows its movement, 1 standing and 4 walking, as behind every monster
 /// the vSRO server spawned alone (878 of 878 standing, 446 of 446 walking)
 /// [V capture, peer vSRO]; what the byte means is [U].
 fn alone(world: &World, uid: u32) -> Bytes {
     let (entity, walks) = if let Some(c) = world.companion(uid) {
         (companion::entity(uid, c, world), c.walk.is_some())
+    } else if let Some(object) = world.skill_object(uid) {
+        (skill_object::entity(uid, object), false)
     } else {
         let m = world.monster(uid).expect("a placed monster");
         let entity = monster::entity(uid, m, &world.refdata().ground);
@@ -234,8 +237,8 @@ fn alone(world: &World, uid: u32) -> Bytes {
     .into()
 }
 
-/// The group spawn record of NPC, monster, companion, gate building or item on
-/// the ground `uid`.
+/// The group spawn record of NPC, monster, companion, gate building, item or what a
+/// skill left on the ground `uid`.
 fn placed_record(world: &World, uid: u32) -> Bytes {
     let entity = if let Some(npc) = world.npc(uid) {
         placed::npc_entity(uid, npc, world.refdata())
@@ -245,9 +248,11 @@ fn placed_record(world: &World, uid: u32) -> Bytes {
         companion::entity(uid, c, world)
     } else if let Some(gate) = world.gate(uid) {
         placed::gate_entity(uid, gate)
+    } else if let Some(object) = world.skill_object(uid) {
+        skill_object::entity(uid, object)
     } else {
         let item = world.ground_item(uid);
-        let item = item.expect("only these five kinds are placed");
+        let item = item.expect("only these six kinds are placed");
         placed::item_entity(uid, item, world.refdata())
     };
     let record = write_group_spawn(&[entity], &world.refdata().spawn_tables());
