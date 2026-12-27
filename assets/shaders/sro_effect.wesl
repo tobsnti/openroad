@@ -23,8 +23,8 @@ struct SroEffectUniform {
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var effect_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var effect_sampler: sampler;
 // x = color multiplier, y = alpha multiplier — the fixed-function texture-stage
-// color/alpha op scale (MODULATE2X = 2, MODULATE4X = 4) times the additive HDR
-// intensity; zw unused
+// color/alpha op scale (MODULATE2X = 2, MODULATE4X = 4; for the color as light,
+// see `in_light` in material.rs) times the additive HDR intensity; zw unused
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var<uniform> effect_params: vec4<f32>;
 
 struct Vertex {
