@@ -521,18 +521,6 @@ pub struct RawParticleMod {
     pub offset: glam::Vec3,
     /// Keytime into the owning set's animation, in milliseconds.
     pub delay_ms: u32,
-    /// Uniform scale of the spawned effect *geometry*. The f32 right after
-    /// the mod block's `0x0003 0000` tag: the original client stores it on
-    /// the effect wrapper (+0xc0, creator 0xc816c0) and applies it via the
-    /// effect's SetScale vfunc (0xcaa0b0) to every plate/instance — the
-    /// factor between effect-local and world units (talisman ward glows
-    /// author 0.5; without it they render 2x). It does NOT scale the attach
-    /// `offset`: an earlier reading of the pre-step (0xc81190) claimed it
-    /// did, but world data contradicts it (2026-07-30 — cj_lamp01's flame
-    /// offset y=16.32 sits in the lantern cage of its 19.95-unit mesh only
-    /// unscaled; halved by the ubiquitous Float0=0.5 it hangs mid-post).
-    /// Non-finite/non-positive serialized values fall back to 1.0.
-    pub scale: f32,
     /// The effect only shows at night (street/building lamps); byte 1 of
     /// the entry's trailing flag bytes per the ModData wiki, matching all
     /// observed lamp entries.
@@ -698,42 +686,6 @@ pub fn parse_particle_mods(data: &[u8], mod_palette_offset: usize) -> Vec<RawPar
             .map(|(_, typ, anim_type, name)| (*typ, *anim_type, name.clone()))
     };
 
-    // Per-mod uniform effect scale: the f32 right after each `0x0003 0000`
-    // Particle tag (see `RawParticleMod::scale`). Like the set headers,
-    // an entry's owning mod block is the nearest tag preceding it. The tag
-    // bytes also occur as data inside other palette structures, so a bare
-    // window match is not trusted: a tag counts when it sits at a validated
-    // set header's first-mod position (`header + 16 + name_len`, the
-    // position `scan_mod_set_headers` already range-checked — covers both
-    // observed layouts, with and without the 0x30 block header), or when
-    // the constant 0x30 block-size marker follows the float (later mods of
-    // a multi-mod ambient set). Out-of-range floats degrade to 1.0.
-    let structural_tags: std::collections::HashSet<usize> = set_headers
-        .iter()
-        .map(|(pos, _, _, name)| pos + 16 + name.len())
-        .collect();
-    let tag = 0x0003_0000u32.to_le_bytes();
-    let mod_scales: Vec<(usize, f32)> = region
-        .windows(4)
-        .enumerate()
-        .filter(|(_, w)| *w == tag)
-        .filter(|(pos, _)| {
-            structural_tags.contains(pos)
-                || read_u32(pos + 8) == Some(0x30)
-                || read_u32(pos + 12) == Some(0x30)
-        })
-        .filter_map(|(pos, _)| read_f32(pos + 4).map(|f| (pos, f)))
-        .collect();
-    let owning_scale = |entry_pos: usize| -> f32 {
-        mod_scales
-            .iter()
-            .take_while(|(pos, _)| *pos < entry_pos)
-            .last()
-            .map(|&(_, f)| f)
-            .filter(|f| f.is_finite() && *f > 0.01 && *f < 100.0)
-            .unwrap_or(1.0)
-    };
-
     let mut out = Vec::new();
     for path_end in region
         .windows(4)
@@ -797,7 +749,6 @@ pub fn parse_particle_mods(data: &[u8], mod_palette_offset: usize) -> Vec<RawPar
                 offset,
                 delay_ms,
                 night_only,
-                scale: owning_scale(anchor_pos),
                 set: owning_set(anchor_pos),
             })
         });
@@ -1526,7 +1477,6 @@ mod test {
         assert_eq!(mods[0].delay_ms, 2379);
         assert!((mods[0].offset.y - 44.588).abs() < 1e-3);
         assert_eq!(mods[0].set, None); // no set header in front
-        assert_eq!(mods[0].scale, 1.0); // no mod tag in front either
     }
 
     #[test]
@@ -1566,7 +1516,6 @@ mod test {
         assert_eq!(mods[0].delay_ms, 0);
         assert!(mods[0].night_only); // trailing bytes 0f 01 00 00
         assert_eq!(mods[0].set, Some((2, u32::MAX, "ambient".to_string())));
-        assert_eq!(mods[0].scale, 0.5); // the f32 after the Particle tag
     }
 
     #[test]
@@ -1608,7 +1557,6 @@ mod test {
             .all(|m| m.path == r"system\item_equip_shoulder_white.efp"));
         assert!(mods.iter().all(|m| m.offset == glam::Vec3::ZERO));
         assert!(mods.iter().all(|m| !m.night_only));
-        assert!(mods.iter().all(|m| m.scale == 0.5));
         assert!(mods
             .iter()
             .all(|m| m.set == Some((2, u32::MAX, "ambient".to_string()))));
@@ -1643,35 +1591,6 @@ mod test {
         let mods = parse_particle_mods(&data, 0);
         assert_eq!(mods.len(), 1);
         assert_eq!(mods[0].set, Some((1, 4, "default".to_string())));
-        // the animation-set layout has NO 0x30 block header between the tag
-        // float and the entry — the tag is validated structurally (it sits
-        // at the set header's first-mod position), so the scale still parses
-        assert_eq!(mods[0].scale, 0.5);
-    }
-
-    #[test]
-    fn ignores_false_particle_tags_in_palette_noise() {
-        // the 0x0003_0000 tag bytes appearing as data inside another
-        // palette structure, followed by an in-range float: neither at a
-        // set header's first-mod position nor 0x30-marked, so it must NOT
-        // be latched as the entry's scale (a false 7.7 would blow up the
-        // spawned effect's size)
-        let path = br"monster\dead\dead_bluesmog.efp";
-        let mut data: Vec<u8> = vec![0xab; 8];
-        data.extend(0x0003_0000u32.to_le_bytes()); // false tag in noise
-        data.extend(7.7f32.to_le_bytes());
-        data.extend([0xcdu8; 12]); // no 0x30 marker after the float
-        data.extend(1u32.to_le_bytes()); // anchor mode: at offset
-        data.extend((path.len() as u32).to_le_bytes());
-        data.extend_from_slice(path);
-        data.extend(0u32.to_le_bytes()); // empty bone name
-        data.extend([0.0f32; 3].iter().flat_map(|v| v.to_le_bytes()));
-        data.extend(0u32.to_le_bytes()); // delay
-        data.extend(0u32.to_le_bytes()); // trailing u32
-
-        let mods = parse_particle_mods(&data, 0);
-        assert_eq!(mods.len(), 1);
-        assert_eq!(mods[0].scale, 1.0);
     }
 
     #[test]
