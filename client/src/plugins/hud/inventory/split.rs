@@ -350,7 +350,11 @@ pub fn sync_split_modal(
                     },
                     ImageNode {
                         image: asset_server.load(MSGBOX_TILE),
-                        image_mode: NodeImageMode::Stretch,
+                        image_mode: NodeImageMode::Tiled {
+                            tile_x: true,
+                            tile_y: true,
+                            stretch_value: s,
+                        },
                         ..default()
                     },
                     Outline {

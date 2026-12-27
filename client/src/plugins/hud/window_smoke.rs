@@ -419,10 +419,22 @@ fn deaf(app: &mut App) -> Vec<(String, String)> {
     .collect()
 }
 
+/// Whether the ground of a box is stretched. Its art has a pattern, and the
+/// original repeats it.
+fn stretches_a_ground(app: &mut App) -> bool {
+    let mut pictures = app.world_mut().query::<&ImageNode>();
+    pictures.iter(app.world()).any(|picture| {
+        let art = picture.image.path().map(|art| art.path());
+        art.is_some_and(|art| art.ends_with("com_bg_tile_b.ddj"))
+            && matches!(picture.image_mode, NodeImageMode::Stretch)
+    })
+}
+
 /// Open a window, give it three frames, close it, give it one more. It must
 /// show something while open, or the test opened nothing. All it shows must lie
 /// over what stands on the screen all the time, or that takes its clicks. And
-/// nothing in it may be [`deaf`].
+/// nothing in it may be [`deaf`] or [stretch its ground](stretches_a_ground),
+/// but for the appraisal, whose ground is a `CIFStatic`.
 fn open_and_close(window: &str, set_open: impl Fn(&mut World, bool)) {
     let mut app = hud_app();
     app.update();
@@ -448,6 +460,10 @@ fn open_and_close(window: &str, set_open: impl Fn(&mut World, bool)) {
     }
     let deaf = deaf(&mut app);
     assert!(deaf.is_empty(), "`{window}` is deaf there: {deaf:?}");
+    assert!(
+        window == "academy_appraisal" || !stretches_a_ground(&mut app),
+        "`{window}` stretches the ground of a box"
+    );
     set_open(app.world_mut(), false);
     app.update();
 }

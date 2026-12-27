@@ -13,7 +13,7 @@ use crate::assets::resinfo::interface_text::layout::{MissingRect, WindowResinfo}
 use crate::assets::resinfo::interface_text::{font_index_px, Element, Value};
 use crate::assets::FontAssets;
 use crate::plugins::hud::focus::{HudDialog, HudWindow};
-use crate::plugins::hud::game_window::abs_node;
+use crate::plugins::hud::game_window::{abs_node, box_ground};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::layout::{control_by_id, spawn_controls, LayoutEntities};
 use crate::plugins::hud::modal_dialog::{
@@ -24,7 +24,6 @@ use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 pub const MESSAGE_BOX_FILE: &str = "media://resinfo/ifmessagebox.txt";
-const GROUND_TILE: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_b.ddj";
 
 /// What the boxes are drawn with.
 #[derive(SystemParam)]
@@ -88,11 +87,6 @@ impl MessageBoxes<'_, '_> {
             abs_node((10.0, 11.0, width - 21.0, 12.0), s),
             Pickable::IGNORE,
         );
-        let ground = ImageNode {
-            image: self.asset_server.load(GROUND_TILE),
-            image_mode: NodeImageMode::Stretch,
-            ..default()
-        };
         let root = self
             .commands
             .spawn((
@@ -108,8 +102,7 @@ impl MessageBoxes<'_, '_> {
             .spawn((modal_plate_node(width, height, s), ChildOf(root)))
             .with_children(|plate| {
                 spawn_modal_frame(plate, asset_server, width, height, s);
-                let interior = abs_node(modal_interior(width, height), s);
-                plate.spawn((interior, ground, Pickable::IGNORE));
+                plate.spawn(box_ground(asset_server, modal_interior(width, height), s));
                 plate.spawn(title);
             })
             .id();

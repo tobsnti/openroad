@@ -780,7 +780,7 @@ fn spawn_equipment_panel(
                     image_mode: NodeImageMode::Tiled {
                         tile_x: true,
                         tile_y: true,
-                        stretch_value: 1.0,
+                        stretch_value: s,
                     },
                     ..default()
                 },

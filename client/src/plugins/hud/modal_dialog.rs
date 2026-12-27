@@ -34,7 +34,7 @@ use bevy::ui_widgets::{Button, TextInput};
 
 use crate::assets::FontAssets;
 use crate::plugins::hud::focus::{HudDialog, HudWindow};
-use crate::plugins::hud::game_window::{abs_node, art_piece, edge_image_mode};
+use crate::plugins::hud::game_window::{abs_node, art_piece, edge_image_mode, spawn_box_grip};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::textdata::Tables;
@@ -167,7 +167,8 @@ pub fn plate_node(rect: (f32, f32, f32, f32)) -> Node {
 }
 
 /// Spawn the 8-piece `msgbox2_window_` ring as children of a plate of
-/// `width` x `height`, leaving the interior to the caller.
+/// `width` x `height`, and the band that moves the plate by its title, leaving
+/// the interior to the caller.
 ///
 /// The two side pieces **tile** vertically rather than stretch, like those of
 /// the windows (`edge_image_mode`). That is measured, not assumed:
@@ -189,6 +190,7 @@ pub fn spawn_modal_frame(
         mid_down: MODAL_BOTTOM,
     };
     ring.spawn(parent, asset_server, (0.0, 0.0, width, height), s);
+    spawn_box_grip(parent, width, s);
 }
 
 /// The `opt_inner_box_` ring over `rect`, which sets a part of a plate off. The
@@ -430,6 +432,8 @@ pub fn press(world: &mut World, confirms: bool) {
 mod tests {
     use std::collections::BTreeSet;
 
+    use bevy::camera::NormalizedRenderTarget;
+    use bevy::picking::pointer::{Location, PointerId};
     use bevy::ui::{ComputedNode, UiGlobalTransform};
 
     use super::*;
@@ -494,7 +498,8 @@ mod tests {
             });
             plate.with_children(|plate| {
                 spawn_modal_frame(plate, &server, 439.0, 271.0, 1.5);
-                plate.spawn(abs_node(modal_interior(439.0, 271.0), 1.5));
+                let interior = abs_node(modal_interior(439.0, 271.0), 1.5);
+                plate.spawn((interior, ImageNode::default()));
             });
             plate.id()
         });
@@ -505,6 +510,9 @@ mod tests {
             let world = app.world();
             let (mut across, mut down) = (BTreeSet::new(), BTreeSet::new());
             for piece in world.get::<Children>(plate).unwrap().iter() {
+                if !world.entity(piece).contains::<ImageNode>() {
+                    continue; // the grip
+                }
                 let middle = world.get::<UiGlobalTransform>(piece).unwrap().translation;
                 let half = world.get::<ComputedNode>(piece).unwrap().size() / 2.0;
                 for corner in [middle - half, middle + half] {
@@ -514,5 +522,52 @@ mod tests {
             }
             assert_eq!((across.len(), down.len()), (4, 4), "{across:?} {down:?}");
         }
+    }
+
+    /// The left button takes a box along by its title, by as much as the pointer moves.
+    #[test]
+    fn a_box_is_moved_by_its_title() {
+        let (mut app, _) = layout_app(UVec2::new(1440, 900));
+        let server = app.world().resource::<AssetServer>().clone();
+        let mut commands = app.world_mut().commands();
+        let scrim = commands.spawn(modal_scrim_node()).id();
+        let mut plate = commands.spawn((modal_plate_node(400.0, 200.0, 1.0), ChildOf(scrim)));
+        plate.with_children(|plate| spawn_modal_frame(plate, &server, 400.0, 200.0, 1.0));
+        let plate = plate.id();
+        app.world_mut().flush();
+        app.update();
+        let middle = |app: &App| {
+            let place = app.world().get::<UiGlobalTransform>(plate);
+            place.expect("the plate is laid out").translation
+        };
+        assert_eq!(middle(&app), Vec2::new(720.0, 450.0));
+
+        let world = app.world();
+        let mut children = world.get::<Children>(plate).unwrap().iter();
+        let grip = children.find(|child| !world.entity(*child).contains::<ImageNode>());
+        let grip = grip.expect("a grip on the frame");
+        let somewhere = Location {
+            target: NormalizedRenderTarget::None {
+                width: 1,
+                height: 1,
+            },
+            position: Vec2::ZERO,
+        };
+        let pointer = Pointer::new(PointerId::Mouse, somewhere);
+        for (button, delta) in [
+            (PointerButton::Primary, Vec2::new(30.0, -12.0)),
+            (PointerButton::Secondary, Vec2::new(100.0, 100.0)),
+            (PointerButton::Primary, Vec2::new(5.0, 2.0)),
+        ] {
+            app.world_mut().trigger(PointerDrag {
+                entity: grip,
+                pointer: pointer.clone(),
+                button,
+                distance: delta,
+                delta,
+            });
+        }
+        app.update();
+        assert_eq!(middle(&app), Vec2::new(755.0, 440.0));
     }
 }

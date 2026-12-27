@@ -140,7 +140,7 @@ const CLOSE_PRESS_DDJ: &str = "media://interface/ifcommon/com_windowclose_press.
 /// tile on Y instead — the same primitive the interior bg already uses. The
 /// mid pieces stay stretched: their variation is low-amplitude dither with no
 /// period to preserve, and the corners are fixed-size by construction.
-pub(super) fn edge_image_mode(piece: &str, s: f32) -> NodeImageMode {
+pub fn edge_image_mode(piece: &str, s: f32) -> NodeImageMode {
     match piece {
         "left_side" | "right_side" => NodeImageMode::Tiled {
             tile_x: false,
@@ -167,6 +167,27 @@ pub(super) fn art_piece(
         },
         Pickable::IGNORE,
     )
+}
+
+/// Art laid out in tiles over `rect`, as that of every `CIFNormalTile` of the original is.
+pub fn tiles(
+    asset_server: &AssetServer,
+    rect: (f32, f32, f32, f32),
+    s: f32,
+    path: &'static str,
+) -> impl Bundle {
+    let tiled = NodeImageMode::Tiled {
+        tile_x: true,
+        tile_y: true,
+        stretch_value: s,
+    };
+    art_piece(asset_server.load(path), tiled, rect, s)
+}
+
+/// The ground of the original's boxes over `rect`.
+pub fn box_ground(asset_server: &AssetServer, rect: (f32, f32, f32, f32), s: f32) -> impl Bundle {
+    let path = "media://interface/ifcommon/bg_tile/com_bg_tile_b.ddj";
+    tiles(asset_server, rect, s, path)
 }
 
 /// Outer window size (window units) wrapping a content area.
@@ -700,6 +721,36 @@ fn on_chrome_drag(
     };
     node.right = Val::Px(start.right - drag.distance.x);
     node.top = Val::Px(start.top + drag.distance.y);
+}
+
+/// The band over the title of a box of this width, by which the box is moved. It has no art
+/// `[F OpenVSRO, e404152d5: CIFMessageBox::LayoutChildren, CIFDragableArea]`.
+pub(super) fn spawn_box_grip(plate: &mut ChildSpawnerCommands, width: f32, s: f32) {
+    plate
+        .spawn((
+            abs_node((10.0, 0.0, width - 21.0, 34.0), s),
+            Name::from("Box Grip"),
+        ))
+        .observe(on_box_drag);
+}
+
+/// Move a box with the pointer, away from the middle of the screen where its scrim puts it.
+fn on_box_drag(drag: On<PointerDrag>, grips: Query<&ChildOf>, mut plates: Query<&mut Node>) {
+    if drag.button != PointerButton::Primary {
+        return;
+    }
+    let Ok(grip) = grips.get(drag.entity) else {
+        return;
+    };
+    let Ok(mut plate) = plates.get_mut(grip.parent()) else {
+        return;
+    };
+    let moved = |side: Val, by: f32| match side {
+        Val::Px(at) => Val::Px(at + by),
+        _ => Val::Px(by),
+    };
+    plate.left = moved(plate.left, drag.delta.x);
+    plate.top = moved(plate.top, drag.delta.y);
 }
 
 #[cfg(test)]
