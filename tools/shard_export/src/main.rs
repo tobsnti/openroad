@@ -3,8 +3,9 @@
 //!
 //! The original server keeps in its shard database what the client's
 //! `textdata` lacks: where monsters come from, how they behave and what they
-//! resist ([`sro_textdata::nest`]), what they drop ([`sro_textdata::drops`]) and
-//! what the weather is like ([`sro_textdata::climate`]).
+//! resist ([`sro_textdata::nest`]), what they drop ([`sro_textdata::drops`]),
+//! what the weather is like ([`sro_textdata::climate`]) and what a trade good is
+//! worth in another town ([`sro_textdata::quotation`]).
 //! This tool reads a backup of that database as plain data ([`backup`]) and
 //! writes those tables next to the `textdata` ones, so one reader serves
 //! both. The files are the user's game data and never go into the repository.
@@ -21,6 +22,7 @@ use backup::{Backup, Rows};
 use sro_textdata::climate::RefClimate;
 use sro_textdata::drops::*;
 use sro_textdata::nest::{RefAiSkill, RefHive, RefNest, RefObjChar, RefObjCommon, RefTactics};
+use sro_textdata::quotation::ItemQuotation;
 use sro_textdata::{Row, Table};
 
 fn main() -> ExitCode {
@@ -50,6 +52,7 @@ fn run(path: &Path, folder: &Path) -> Result<(), String> {
     let models = backup.table("_RefObjCommon")?.only(&["ID", "Link"])?;
     write::<RefObjCommon>("_RefObjCommon", &models, folder)?;
     export::<RefClimate>(&backup, "_RefClimate", folder)?;
+    export::<ItemQuotation>(&backup, "_ItemQuotation", folder)?;
     export::<RefDropGold>(&backup, "_RefDropGold", folder)?;
     export::<RefDropOptLvlSel>(&backup, "_RefDropOptLvlSel", folder)?;
     export::<RefDropClassSelEquip>(&backup, "_RefDropClassSel_Equip", folder)?;

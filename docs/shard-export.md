@@ -29,6 +29,12 @@ The weather:
 |---|---|---|---|
 | `refclimate.tsv` | `_RefClimate` | `RefClimate` | how often it rains or snows in a climate, how much and how long; `refregion.txt` says which regions have it |
 
+The trade between the towns:
+
+| File | Table | Row type (`sro_textdata::quotation`) | Holds |
+|---|---|---|---|
+| `itemquotation.tsv` | `_ItemQuotation` | `ItemQuotation` | what a special trader pays for a good of another town, and how much its stock changes that |
+
 What monsters drop:
 
 | File | Table | Row type (`sro_textdata::drops`) | Holds |
@@ -74,6 +80,8 @@ more than four times as long.
 
 With `refclimate.tsv` the weather changes (`server/src/features/sky`). Without it
 the sky is clear everywhere.
+
+The server does not read `itemquotation.tsv` yet.
 
 ## What the tool reads
 
