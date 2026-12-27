@@ -14,7 +14,9 @@ use std::f32::consts::{PI, TAU};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
-use super::{ahead, is_mid_cast, CastingWrappers, Player, PlayerCommands, PlayerMoveOrder, AHEAD};
+use super::{
+    ahead, is_mid_cast, CastingWrappers, Player, PlayerCommands, PlayerMoveOrder, Posture, AHEAD,
+};
 use crate::plugins::camera::{sight_axes, CameraRig};
 use crate::plugins::cos::RiderState;
 use crate::plugins::net::entities::{NetworkEntities, RemoteMovement};
@@ -98,17 +100,17 @@ pub fn steer(
         Res<CameraRig>,
         Res<Time>,
     ),
-    players: Query<(Entity, &Transform), With<Player>>,
+    players: Query<(Entity, &Transform, Has<Posture>), With<Player>>,
     (children, casting): (Query<&Children>, CastingWrappers),
     bound: Bound,
     mut orders: MessageWriter<PlayerMoveOrder>,
     mut last: Local<Steered>,
 ) {
-    let Ok((player, place)) = players.single() else {
+    let Ok((player, place, sits)) = players.single() else {
         return;
     };
-    // Nobody walks out of a skill. An arrow held longer counts as pressed again.
-    if is_mid_cast(player, &children, &casting) {
+    // Nobody walks out of a skill, or sitting. An arrow held longer counts as pressed again.
+    if sits || is_mid_cast(player, &children, &casting) {
         last.arrows = None;
         return;
     }
@@ -224,6 +226,18 @@ mod tests {
         app.world_mut().write_message(PlayerMoveOrder(clicked));
         assert_eq!(bound_for(&mut app, 0.0, &[UP]), Some(clicked));
         assert_eq!(bound_for(&mut app, 0.0, &[]), Some(clicked));
+    }
+
+    #[test]
+    fn an_arrow_leaves_who_sits_where_it_is() {
+        let mut app = app();
+        let world = app.world_mut();
+        let mut players = world.query_filtered::<Entity, With<Player>>();
+        let player = players.single(world).expect("the player");
+        world.entity_mut(player).insert(Posture::Sits);
+        assert_eq!(bound_for(&mut app, 0.0, &[UP]), None);
+        app.world_mut().entity_mut(player).remove::<Posture>();
+        assert!(bound_for(&mut app, 0.0, &[UP]).is_some(), "still held");
     }
 
     /// Presses Auto Run: where it sends the character.
