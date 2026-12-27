@@ -25,6 +25,9 @@
 //!   A `CIFStretchWnd` has art for six: its top and its bottom are the left
 //!   and the right side, a quarter turned
 //!   [F OpenVSRO, e404152d5: `CIFStretchWnd::LoadFrameTextures`].
+//!   A `CIFBarWnd` has three in a row: `left` and `right`, as wide as their
+//!   art, and `mid` between them. Its text is in the middle, whatever the
+//!   data says [F OpenVSRO, e404152d5: `CIFBarWnd::OnCreate`].
 //! - **Tiles.** `CIFNormalTile` repeats its art instead of stretching it.
 //! - **Buttons.** A `CIFButton` gets its state images, found next to its
 //!   base image by name ending ([`crate::skin`]).
@@ -54,7 +57,7 @@ use std::collections::HashMap;
 
 use bevy::prelude::*;
 use sro_layout::resinfo::{Element, InterfaceText, Section, Value};
-use sro_layout::tree::{self, CtlKey, LayoutNode};
+use sro_layout::tree::{self, CtlKey, IRect, LayoutNode};
 
 use crate::loader::InterfaceTextAsset;
 use crate::node::{abs_node, quarter_turned, text_px};
@@ -162,7 +165,7 @@ pub enum Art {
         path: String,
         tiled: bool,
     },
-    /// An 8-piece frame: `{prefix}left_up.ddj` … `{prefix}right_down.ddj`.
+    /// A frame of 8 pieces, `{prefix}left_up.ddj` … `{prefix}right_down.ddj`, or a strip of 3.
     Frame {
         prefix: String,
     },
@@ -194,6 +197,11 @@ const STRETCH_PIECES: [&str; 8] = [
 
 /// The places of the top and the bottom among the 8.
 const LYING: [usize; 2] = [1, 6];
+
+/// A strip: the header or a row of a list.
+const BAR_CLASS: &str = "CIFBarWnd";
+/// How far the text of a strip stays from its ends.
+const BAR_MARGIN: i32 = 5;
 
 /// A resinfo `DDJ` value as an asset path: the data spells paths with
 /// (doubled) backslashes and relative to the Media root.
@@ -350,7 +358,8 @@ pub fn spawn_node(
     // data leaves `Text` empty, because that is the control a window fills
     // with a live value (a counter, a name).
     let is_label = art == Art::None;
-    let is_frame = matches!(art, Art::Frame { .. });
+    let is_bar = node.class == BAR_CLASS;
+    let is_frame = matches!(art, Art::Frame { .. }) && !is_bar;
     match art {
         Art::None => {}
         Art::Image { path, tiled } => {
@@ -386,6 +395,33 @@ pub fn spawn_node(
                     scale: s,
                 });
             }
+        }
+        Art::Frame { prefix } if is_bar => {
+            let pieces = [
+                ("left", NodeImageMode::Auto, 0.0),
+                ("mid", NodeImageMode::Stretch, 1.0),
+                ("right", NodeImageMode::Auto, 0.0),
+            ];
+            let plate = (abs_node((0.0, 0.0, rect.2, rect.3), s), Pickable::IGNORE);
+            entity.with_children(|bar| {
+                bar.spawn(plate).with_children(|plate| {
+                    for (piece, image_mode, flex_grow) in pieces {
+                        plate.spawn((
+                            Node {
+                                height: Val::Percent(100.0),
+                                flex_grow,
+                                ..default()
+                            },
+                            ImageNode {
+                                image: asset_server.load(format!("{prefix}{piece}.ddj")),
+                                image_mode,
+                                ..default()
+                            },
+                            Pickable::IGNORE,
+                        ));
+                    }
+                });
+            });
         }
         Art::Frame { prefix } => {
             let turns_sides = node.class == "CIFStretchWnd";
@@ -425,16 +461,25 @@ pub fn spawn_node(
                 .id(),
         );
         let mut ui = abs_node(rect, s);
-        let margins = node.client_rect;
+        let (margins, halign, valign) = if is_bar {
+            let sides = IRect {
+                x: BAR_MARGIN,
+                w: BAR_MARGIN,
+                ..default()
+            };
+            (sides, 1, 1)
+        } else {
+            (node.client_rect, node.halign, node.valign)
+        };
         let [left, top, right, bottom] =
             [margins.x, margins.y, margins.w, margins.h].map(|margin| Val::Px(margin as f32 * s));
         ui.padding = UiRect::new(left, right, top, bottom);
-        ui.justify_content = match align_arm("HAlign", node.halign) {
+        ui.justify_content = match align_arm("HAlign", halign) {
             1 => JustifyContent::Center,
             2 => JustifyContent::FlexEnd,
             _ => JustifyContent::FlexStart,
         };
-        ui.align_items = match align_arm("VAlign", node.valign) {
+        ui.align_items = match align_arm("VAlign", valign) {
             1 => AlignItems::Center,
             2 => AlignItems::FlexEnd,
             _ => AlignItems::FlexStart,

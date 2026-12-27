@@ -78,7 +78,7 @@ impl Spawn<'_, '_, '_> {
 }
 
 #[cfg(test)]
-mod test {
+pub(crate) mod test {
     use std::collections::{BTreeMap, HashMap};
     use std::path::PathBuf;
 
@@ -105,7 +105,7 @@ mod test {
     /// Bevy UI without a GPU or a window: the camera is told its target size,
     /// so the layout runs (set-up of the client's inventory layout test).
     /// No image loads (there is no `media` source); [`give_art`] stands in.
-    fn ui_app() -> App {
+    pub(crate) fn ui_app() -> App {
         let mut app = App::new();
         app.add_plugins((
             HudLayoutPlugin,
@@ -216,6 +216,9 @@ mod test {
         );
         for frame in world.query::<&LayoutFrame>().iter(world) {
             handles.extend(frame.pieces.iter().cloned());
+        }
+        for node in world.query::<&ImageNode>().iter(world) {
+            handles.push(node.image.clone());
         }
         let mut images = world.resource_mut::<Assets<Image>>();
         for handle in handles {
@@ -465,6 +468,31 @@ mod test {
                 ("x_right_side", [3, 116, 282, 4]),
                 ("x_right_down", [284, 116, 4, 4]),
             ]
+        );
+    }
+
+    #[test]
+    fn a_strip_has_its_ends_as_wide_as_their_art() {
+        let mut window = fixture();
+        let strip = window.root.iter_mut().find(|n| n.name == "GDR_FRAME");
+        strip.unwrap().class = "CIFBarWnd".into();
+        let sizes = |path: &str| {
+            let piece = path.strip_prefix("interface/frame/x_")?;
+            Some(UVec2::new(if piece == "mid.ddj" { 24 } else { 12 }, 120))
+        };
+        let mut app = ui_app();
+        let (_, spawned) = spawn(&mut app, &window);
+        give_art(&mut app, &sizes);
+        let world = app.world();
+        let plate = world.get::<Children>(spawned.by_name["GDR_FRAME"]).unwrap()[0];
+        let pieces = world.get::<Children>(plate).unwrap().iter();
+        let drawn: Vec<_> = pieces
+            .map(|piece| laid_out(world, piece, Vec2::new(106.0, 79.0)))
+            .map(|IRect { x, y, w, h }| [x, y, w, h])
+            .collect();
+        assert_eq!(
+            drawn,
+            [[0, 0, 12, 120], [12, 0, 264, 120], [276, 0, 12, 120]]
         );
     }
 

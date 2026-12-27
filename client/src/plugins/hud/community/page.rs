@@ -14,7 +14,6 @@ use bevy::ecs::system::SystemParam;
 use bevy::picking::events::PointerScroll;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::{ComputedNode, ScrollPosition};
 use bevy::ui_widgets::Button;
 
 use crate::assets::resinfo::interface_text::{font_index_px, Element};
@@ -23,6 +22,7 @@ use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare, tiles};
 use crate::plugins::hud::layout::{art_of, spawn_controls, Art, LayoutEntities};
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::scroll_bar::{turn_wheel, Lists};
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
@@ -62,21 +62,12 @@ pub(super) const HEADER_CAP_RIGHT_DDJ: &str = "media://interface/guild/gil_shape
 /// prototypes' 24-tall row gives **eleven** rows at a 23-unit pitch
 /// (`11*23 + 1 = 254`), which is the same packing `guild.rs` reads out of its own
 /// manager.
-pub(super) const ROW_PITCH: f32 = 23.0;
+pub(in crate::plugins::hud) const ROW_PITCH: f32 = 23.0;
 pub(super) const ROW_HEIGHT: f32 = 24.0;
 
 /// The wheel moves what is in a box, one row for each notch.
-pub(super) fn scroll_by_wheel(
-    mut scroll: On<PointerScroll>,
-    mut boxes: Query<(&mut ScrollPosition, &ComputedNode)>,
-) {
-    let Ok((mut pos, computed)) = boxes.get_mut(scroll.entity) else {
-        return;
-    };
-    let max = ((computed.content_size().y - computed.size().y) * computed.inverse_scale_factor())
-        .max(0.0);
-    pos.y = (pos.y - scroll.y * ROW_PITCH * hud_scale()).clamp(0.0, max);
-    scroll.propagate(false);
+pub(super) fn scroll_by_wheel(mut wheel: On<PointerScroll>, mut boxes: Lists) {
+    turn_wheel(&mut wheel, &mut boxes, ROW_PITCH * hud_scale());
 }
 
 /// The race mark both slot prototypes name, **16x16**.
@@ -162,7 +153,12 @@ pub(super) fn image(
 /// The caption of a header plate or a button: all of them are 24 tall and the
 /// line 12, centred by hand because the caption is a child of an image node.
 /// The buttons' own `ClientRect` says the same 6.
-pub(super) fn caption(text: &str, font: &TextFont, color: Color, s: f32) -> impl Bundle {
+pub(in crate::plugins::hud) fn caption(
+    text: &str,
+    font: &TextFont,
+    color: Color,
+    s: f32,
+) -> impl Bundle {
     (
         Text::new(text.to_string()),
         font.clone(),
@@ -307,19 +303,21 @@ pub(super) fn bar(rect: (f32, f32, f32, f32)) -> [((f32, f32, f32, f32), &'stati
     ]
 }
 
+pub(in crate::plugins::hud) const SMALL_FONT: f32 = 7.5;
+
 /// The font of the pages of the guild and of its union, for [`spawn_tree`], which scales
 /// it. Their trees ask for 12 as the others do, but our font is wider than the original's
 /// and their captions would not fit.
-pub(super) fn small_font(fonts: &FontAssets) -> TextFont {
+pub(in crate::plugins::hud) fn small_font(fonts: &FontAssets) -> TextFont {
     TextFont {
         font: fonts.two.clone().into(),
-        font_size: FontSize::Px(7.5),
+        font_size: FontSize::Px(SMALL_FONT),
         ..default()
     }
 }
 
 /// [`spawn_controls`], with every plate of the tree black: its art is the trim alone.
-pub(super) fn spawn_tree<'a>(
+pub(in crate::plugins::hud) fn spawn_tree<'a>(
     commands: &mut Commands,
     asset_server: &AssetServer,
     ui_strings: &ClientUiStrings,
@@ -341,7 +339,7 @@ pub(super) fn spawn_tree<'a>(
 }
 
 /// Row number `row` of a list that is `width` wide; `picked` lights its plate.
-pub(super) fn spawn_row<'a>(
+pub(in crate::plugins::hud) fn spawn_row<'a>(
     commands: &'a mut Commands,
     asset_server: &AssetServer,
     (list, width): (Entity, f32),
