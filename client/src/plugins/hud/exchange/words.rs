@@ -1,5 +1,6 @@
 //! What the player reads of a trade: that it began, whether the partner is a
-//! stranger, and that it is done `[F OpenVSRO, e404152d5: CIFExchange::SetVisible,
+//! stranger, that it should look at what it gets, and that the trade is done
+//! `[F OpenVSRO, e404152d5: CIFExchange::SetVisible, CIFExchange::OnConfirmClicked,
 //! CNetProcessIn::OnExchangeCompleted]`.
 
 use bevy::prelude::*;
@@ -22,6 +23,10 @@ const BEGAN: (&str, &str) = (
 const STRANGER: (&str, &str) = (
     "UIIT_MSG_EXCHANGE_DECEPTION_COMPARE",
     "Opponent user is not listed in your Guild/Union/Friend",
+);
+const CHECK: (&str, &str) = (
+    "UIIT_MSG_EXCHANGE_DECEPTION_REAFFIRM",
+    "Please check opponet user's ID, Gold, and detail information about equipment",
 );
 const DONE: (&str, &str) = (
     "UIIT_MSG_EXCHANGE_END",
@@ -70,6 +75,24 @@ pub fn tell_trade(
     if !is_known((name, tag), &friends, &guild) {
         toasts.write(ShowToast::new(ToastKind::Warning, text(STRANGER)));
         log.tell(text(STRANGER));
+    }
+}
+
+/// Who confirms first reads that it should look at the other and what it gives.
+pub fn tell_to_check(
+    state: Res<ExchangeState>,
+    mut confirmed: Local<bool>,
+    tables: Res<Tables>,
+    (mut log, mut toasts): (ResMut<SystemMessageLog>, MessageWriter<ShowToast>),
+) {
+    let session = state.session.as_ref();
+    let before = *confirmed;
+    *confirmed = session.is_some_and(|session| session.own_confirmed);
+    let is_first = session.is_some_and(|session| !session.partner_confirmed);
+    if *confirmed && !before && is_first {
+        let text = tables.ui_strings.get_or(CHECK.0, CHECK.1).to_string();
+        toasts.write(ShowToast::new(ToastKind::Warning, text.clone()));
+        log.tell(text);
     }
 }
 
@@ -174,6 +197,33 @@ mod test {
             trade(&mut app, Some(ExchangeSession::new(PARTNER)));
             trade(&mut app, None);
             assert_eq!(lines(&app).len(), told.len() + 1 + warning.iter().count());
+        }
+    }
+
+    #[test]
+    fn who_confirms_first_reads_to_check_the_other() {
+        for partner_confirmed in [false, true] {
+            let mut app = App::new();
+            app.init_resource::<ExchangeState>()
+                .init_resource::<SystemMessageLog>()
+                .init_resource::<Tables>()
+                .add_message::<ShowToast>()
+                .add_systems(Update, tell_to_check);
+            let session = ExchangeSession {
+                partner_confirmed,
+                ..ExchangeSession::new(PARTNER)
+            };
+            app.world_mut().resource_mut::<ExchangeState>().session = Some(session);
+            app.update();
+            assert_eq!(toasts(&mut app).len(), 0);
+
+            let mut state = app.world_mut().resource_mut::<ExchangeState>();
+            state.session.as_mut().unwrap().own_confirmed = true;
+            app.update();
+            app.update();
+            let told = Vec::from_iter((!partner_confirmed).then_some(CHECK.1));
+            assert_eq!(lines(&app), told);
+            assert_eq!(toasts(&mut app), told);
         }
     }
 }

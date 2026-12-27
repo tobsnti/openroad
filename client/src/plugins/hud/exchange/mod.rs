@@ -41,6 +41,7 @@ impl Plugin for ExchangePlugin {
                     ui::sync_exchange_window,
                     // behind the end of the trade, or it would begin once more
                     words::tell_trade.after(model::on_exchange_completed),
+                    words::tell_to_check.after(model::on_confirm_response),
                 )
                     .run_if(super::hud_scenes),
             );
