@@ -6,7 +6,6 @@ use crate::assets::ban::{bone_target_id, BanAsset};
 use crate::plugins::camera::obstacle::SeeThrough;
 use crate::plugins::config::graphics::ObjectLodSettings;
 use crate::plugins::config::ClientConfig;
-use crate::plugins::dungeon::RoomLight;
 use crate::plugins::map::objects::{
     SroAnimationClips, SroBindPoses, SroMaterialVariants, SroMeshes, VariantSources,
 };
@@ -26,7 +25,7 @@ use bevy::prelude::{
     MeshMaterial3d, Mut, Name, Transform, Visibility, World,
 };
 
-use crate::assets::bms::BmsAsset;
+use crate::assets::bms::{BmsAsset, LightPicture};
 use crate::assets::bmt::material::{material_label, BmtMaterialDefaults};
 use crate::assets::bmt::rim::SroRimMaterial;
 use crate::assets::bmt::sheen::SroSheenMaterial;
@@ -87,7 +86,7 @@ type MeshPartBundle<M> = (
     Option<Handle<SkinnedMeshInverseBindposes>>,
     (VisibilityRange, PartLod),
     bool,
-    Option<RoomLight>,
+    Option<LightPicture>,
 );
 
 // Object-part distance LOD. Every object mesh part stops drawing past a distance
@@ -1030,7 +1029,7 @@ impl SpawnResource {
                     bind_poses_handle,
                     mesh_visibility_range(mesh.bounding_box, lod),
                     resource.mesh_stops_rays.get(*i as usize) != Some(&false),
-                    mesh.room_light.clone().map(RoomLight),
+                    mesh.light_picture.clone().map(LightPicture),
                 ));
             }
             group_bundles.push((group_name, bundles));
@@ -1094,7 +1093,7 @@ impl SpawnResource {
                     inverse_bindposes,
                     visibility_range,
                     stops_rays,
-                    room_light,
+                    light_picture,
                 ) in children
                 {
                     if bones.is_empty() {
@@ -1108,8 +1107,8 @@ impl SpawnResource {
                         if !stops_rays {
                             part.insert(SeeThrough);
                         }
-                        if let Some(room_light) = room_light {
-                            part.insert(room_light);
+                        if let Some(light_picture) = light_picture {
+                            part.insert(light_picture);
                         }
                         mesh_entities.insert(mesh_idx, part.id());
                     } else {
@@ -1489,9 +1488,9 @@ mod tests {
 
     /// The crossfade `ObjectLodSettings::part_range` asks for only happens if
     /// the material's fragment entry runs the dither. bevy's own `pbr.wesl`
-    /// does it for [`StandardMaterial`]; the three shaders that *replace* that
-    /// entry on a mesh part — `PreparedMeshGroups::{Rim, Sheen}` and the
-    /// TexAni swap in `plugins::texani` — have to call it themselves, and
+    /// does it for [`StandardMaterial`]; the four shaders that *replace* that
+    /// entry on a mesh part — `PreparedMeshGroups::{Rim, Sheen}` and the swaps
+    /// in `plugins::texani` and `environment::daylight` — have to call it themselves, and
     /// nothing in a unit test can watch a shader run. So the gate is the
     /// source text, the same way `assets::bmt::rim` gates `alpha_discard`.
     #[test]
@@ -1522,6 +1521,10 @@ mod tests {
             (
                 "sro_uv_scroll.wesl",
                 include_str!("../../../assets/shaders/sro_uv_scroll.wesl"),
+            ),
+            (
+                "sro_daylight.wesl",
+                include_str!("../../../assets/shaders/sro_daylight.wesl"),
             ),
         ] {
             assert!(

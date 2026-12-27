@@ -1,6 +1,8 @@
 //! The codes a refusal carries, `{2, code}` [F OpenVSRO, 3fd41c714]; the client
 //! has a text for each but the first, and they are named after its keys.
 
+/// The item can have no more blue values.
+pub(super) const NO_ROOM: u16 = 2;
 /// A slot named for the fuse is empty.
 pub(super) const NOTHING_THERE: u16 = 3;
 pub(super) const EQUIPMENT_NOT_LOADED: u16 = 0x5406;

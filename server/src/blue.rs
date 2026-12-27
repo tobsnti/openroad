@@ -1,0 +1,199 @@
+//! The blue values of equipment, which magic stones give to it.
+//!
+//! Idea: an item keeps which rows of `magicoption.txt` it has and how much of each, and
+//! nothing of what comes of them. A value of who wears the item is raised as a buff
+//! raises it ([`boosts`]), one of the item itself by a [`percent`] of it.
+
+use std::fmt;
+
+use sro_textdata::magicoption::MagicOptionRow;
+
+use crate::boosts::Boosts;
+use crate::refdata::RefData;
+use crate::store::Item;
+
+/// The most blue values an item can keep. No equipment of the user's itemdata can have
+/// more than nine (column 158).
+const MOST: usize = 12;
+
+/// The tags of the rows that raise the durability, the hit and the parry of the item
+/// itself, in percent.
+pub(crate) const DURABILITY: &str = "duru";
+pub(crate) const HIT: &str = "hr";
+pub(crate) const PARRY: &str = "er";
+
+/// One blue value: the id of its row and how much of it there is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlueValue {
+    pub option: u32,
+    pub amount: u16,
+}
+
+/// The blue values of an item in the order it got them. The option 0 is none, and so is
+/// everything behind it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct BlueValues([BlueValue; MOST]);
+
+impl BlueValues {
+    pub const NONE: BlueValues = BlueValues(
+        [BlueValue {
+            option: 0,
+            amount: 0,
+        }; MOST],
+    );
+
+    /// Those that `values` are, `None` if they are too many or one is none.
+    pub fn of(values: &[BlueValue]) -> Option<BlueValues> {
+        let mut all = BlueValues::NONE;
+        all.0.get_mut(..values.len())?.copy_from_slice(values);
+        values.iter().all(|value| value.option > 0).then_some(all)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &BlueValue> {
+        self.0.iter().take_while(|value| value.option > 0)
+    }
+}
+
+impl fmt::Debug for BlueValues {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+
+/// What the blue values of the worn `equipment` add to those of its wearer. They count
+/// even if the item is broken [F OpenVSRO, e404152d5].
+pub(crate) fn boosts(equipment: &[Item], refdata: &RefData) -> Boosts {
+    let values = equipment.iter().flat_map(|item| item.blue.iter());
+    let known = values.filter_map(|value| {
+        let row = refdata.magic_options().get(&value.option)?;
+        Some(Boosts::of_blue(row, value.amount))
+    });
+    known.sum()
+}
+
+/// By how many percent the blue values of `item` with this `tag` raise a value of it.
+pub(crate) fn percent(item: &Item, tag: &str, refdata: &RefData) -> u32 {
+    let of_the_tag = |value: &&BlueValue| {
+        let row = refdata.magic_options().get(&value.option);
+        row.is_some_and(|row| row.is(tag))
+    };
+    let values = item.blue.iter().filter(of_the_tag);
+    values.map(|value| u32::from(value.amount)).sum()
+}
+
+/// Whether anything comes of the blue value `row` on this server.
+pub(crate) fn counts(row: &MagicOptionRow) -> bool {
+    let of_the_item = [DURABILITY, HIT, PARRY].iter().any(|tag| row.is(tag));
+    of_the_item || Boosts::of_blue(row, 1).changes_any()
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+    use crate::boosts::Value;
+
+    /// Rows of the user's `magicoption.txt`: the id, the name, the degree, what it does,
+    /// the amounts and the kinds of equipment it is for.
+    const ROWS: &str = "
+        5   MATTR_INT              1  int   65538  196608  0       weapon armor shield accessory
+        11  MATTR_STR              1  str   65538  196608  0       weapon armor shield accessory
+        12  MATTR_STR              2  str   65538  196612  0       weapon armor shield accessory
+        17  MATTR_RESIST_FROSTBITE 1  fz    65539  327680  0       accessory
+        47  MATTR_ATHANASIA        1  atha  65538  196612  327686  weapon armor shield accessory
+        80  MATTR_DUR              1  duru  655380 1966140 0       weapon armor shield
+        92  MATTR_HR               1  hr    327690 1310720 0       weapon
+        104 MATTR_EVADE_BLOCK      1  evbl  196614 1179683 0       weapon
+        116 MATTR_EVADE_CRITICAL   1  evcr  196617 1179683 0       shield
+        128 MATTR_ER               1  er    327690 1310720 0       armor
+        140 MATTR_HP               1  hp    327690 1310750 0       helm mail pants
+        152 MATTR_MP               1  mp    327690 1310750 0       helm mail pants
+        257 MATTR_CRITICAL         1  cri   65537  65536   0       weapon
+        269 MATTR_BLOCKRATE        1  bri   65537  65536   0       shield
+        293 MATTR_REGENHPMP        1  hpmp  5898340 7208960 0      mail
+    ";
+
+    /// `refdata` with [`ROWS`].
+    pub(crate) fn with_rows(mut refdata: RefData) -> RefData {
+        for line in ROWS.trim().lines() {
+            let mut cells = line.split_whitespace();
+            let mut row = vec![String::from("0"); 49];
+            (row[0], row[3]) = (String::from("1"), String::from("+"));
+            for at in [1, 2, 4, 7, 8, 9, 10] {
+                row[at] = cells.next().unwrap().to_owned();
+            }
+            let tag = row[7]
+                .bytes()
+                .fold(0, |tag, letter| tag << 8 | u32::from(letter));
+            row[7] = tag.to_string();
+            for (at, kind) in (29..).step_by(2).zip(cells) {
+                (row[at], row[at + 1]) = (kind.to_owned(), String::from("1"));
+            }
+            refdata.add_magic_options(&row.join("\t")).unwrap();
+        }
+        refdata
+    }
+
+    /// An item of `ref_id` in `slot` with these blue values, by the ids of their rows.
+    pub(crate) fn blue(slot: u8, ref_id: u32, values: &[(u32, u16)]) -> Item {
+        let values = values.iter();
+        let values = values.map(|&(option, amount)| BlueValue { option, amount });
+        Item {
+            blue: BlueValues::of(&values.collect::<Vec<_>>()).unwrap(),
+            ..Item::one(slot, ref_id)
+        }
+    }
+
+    /// Those of all items add up. One that this server does not know, as one of an item
+    /// that is older than the user's data, adds nothing.
+    #[test]
+    fn what_is_worn_adds_to_the_values_of_its_wearer() {
+        let refdata = with_rows(RefData::default());
+        let worn = [
+            blue(1, 1, &[(11, 3), (5, 1), (140, 30), (293, 100)]),
+            blue(2, 1, &[(152, 20), (12, 4), (140, 10), (9999, 5)]),
+            blue(6, 1, &[(257, 2), (104, 35)]),
+            blue(7, 1, &[(269, 3), (116, 17), (80, 50)]),
+        ];
+        let boosts = boosts(&worn, &refdata);
+        let ten = |value| boosts.on(value, 10.0);
+        assert_eq!([Value::Strength, Value::Intellect].map(ten), [17.0, 11.0]);
+        assert_eq!([Value::MaxHp, Value::MaxMp].map(ten), [50.0, 30.0]);
+        assert_eq!([Value::HpRegen, Value::MpRegen].map(ten), [20.0; 2]);
+        assert_eq!([Value::PhyBlock, Value::MagBlock].map(ten), [13.0; 2]);
+        let against = [Value::Critical, Value::IgnoreBlock, Value::IgnoreCritical];
+        assert_eq!(against.map(ten), [12.0, 45.0, 27.0]);
+        assert_eq!(boosts.on(Value::Parry, 10.0), 10.0);
+    }
+
+    #[test]
+    fn what_comes_to_nothing_does_not_count() {
+        let refdata = with_rows(RefData::default());
+        let rows = refdata.magic_options().values();
+        let nothing = rows.filter(|row| !counts(row)).map(|row| row.id);
+        assert_eq!(nothing.collect::<BTreeSet<_>>(), BTreeSet::from([17, 47]));
+    }
+
+    #[test]
+    fn an_item_keeps_twelve_values() {
+        let some = |n| {
+            vec![
+                BlueValue {
+                    option: 5,
+                    amount: 1
+                };
+                n
+            ]
+        };
+        let twelve = BlueValues::of(&some(12)).unwrap();
+        assert_eq!(twelve.iter().count(), 12);
+        assert_eq!(BlueValues::of(&some(13)), None);
+        assert_eq!(BlueValues::of(&[]), Some(BlueValues::NONE));
+        let none = BlueValue {
+            option: 0,
+            amount: 1,
+        };
+        assert_eq!(BlueValues::of(&[some(1)[0], none]), None);
+    }
+}

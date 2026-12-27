@@ -712,7 +712,7 @@ static ARGUMENTS: LazyLock<HashMap<i64, (&str, usize)>> = LazyLock::new(|| {
 
 /// Encodes an ASCII tag (`att`, `dura`) as the big-endian integer the
 /// skilldata parameter stream uses.
-fn fourcc(tag: &str) -> Option<i64> {
+pub(crate) fn fourcc(tag: &str) -> Option<i64> {
     if tag.is_empty() || tag.len() > 4 || !tag.is_ascii() {
         return None;
     }

@@ -80,7 +80,7 @@ use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientItemData, ClientUiStrings, Tables};
+use crate::plugins::textdata::{ClientItemData, ClientMagicOptions, ClientUiStrings, Tables};
 
 /// `GDR_ALCHEMYBOX_DRAG` is `10,0,355,42`: the top 42 units of the window are
 /// its title strip.
@@ -295,8 +295,9 @@ fn page_description(page: AlchemyPage) -> (&'static str, &'static str) {
 fn slot_chance(
     state: &AlchemyState,
     inventory: &Inventory,
-    item_data: &ClientItemData,
+    tables: &Tables,
 ) -> Option<ReinforceChance> {
+    let item_data = &tables.item_data;
     let row_of = |page_slot: usize| {
         let item = inventory.get(state.slot(page_slot)?)?;
         item_data.get(&(item.ref_id as i32))
@@ -309,11 +310,12 @@ fn slot_chance(
         return None;
     };
     let stones: Vec<_> = (1..=STONE_SLOTS).filter_map(row_of).collect();
-    page_chance(state.page, equip, equipment.opt_level, &stones)
+    let level = equipment.opt_level;
+    page_chance(state.page, equip, level, &stones, &tables.magic_options)
 }
 
 /// The chance of what lies on the page: on **Equip Enhance** the elixir's, a step of
-/// its ladder (+ Lucky Powder), on **Att.Grant** the attribute stone's own.
+/// its ladder (+ Lucky Powder), on **Att.Grant** the stone's own.
 ///
 /// Within the page the slots are not typed in vanilla either — both page bodies
 /// give all four stone slots the same `CIFSlotWithHelp` prototype — so the elixir
@@ -325,11 +327,13 @@ fn page_chance(
     equip: &ItemDataRow,
     opt_level: u8,
     stones: &[&ItemDataRow],
+    magic_options: &ClientMagicOptions,
 ) -> Option<ReinforceChance> {
     match page {
         AlchemyPage::EquipEnhance => {}
         AlchemyPage::AttGrant => {
-            return stones.iter().find_map(|stone| stone_chance(equip, stone));
+            let mut stones = stones.iter();
+            return stones.find_map(|stone| stone_chance(equip, stone, magic_options));
         }
         AlchemyPage::Elementation => return None,
     }
@@ -502,7 +506,7 @@ pub fn sync_alchemy_window(
             .get(&(item.ref_id as i32))
             .and_then(|row| row.icon_path())
     };
-    let chance = inventory.and_then(|inventory| slot_chance(&state, inventory, &item_data));
+    let chance = inventory.and_then(|inventory| slot_chance(&state, inventory, &tables));
 
     commands.entity(window.content).with_children(|content| {
         // The window plate, with its title strip cropped off. It carries the
@@ -1005,9 +1009,12 @@ pub fn place_drop_on_alchemy(
         tables.item_data.get(&(item.ref_id as i32))
     };
     let on_page = |index: usize| row_of(state.slot(index)?);
+    let equip = on_page(EQUIP_SLOT);
     let stuff: Vec<_> = (1..=STONE_SLOTS).filter_map(on_page).collect();
-    let refused = row_of(source)
-        .and_then(|item| fits::refused(state.page, index, item, on_page(EQUIP_SLOT), &stuff));
+    let refused = row_of(source).and_then(|item| {
+        let magic_options = &tables.magic_options;
+        fits::refused(state.page, index, item, equip, &stuff, magic_options)
+    });
     match refused {
         Some(why) => log.tell(outcome::fill(&tables.ui_strings, why, &[])),
         None => state.place(index, source),
@@ -1276,6 +1283,7 @@ pub(super) mod test {
     /// the page gate and the line's composition, not the arithmetic.
     pub mod fixture {
         use super::*;
+        use crate::assets::textdata::magicoption::MagicOptionData;
 
         fn row(tid: (u32, u32, u32, u32), params: (i64, [i64; 3])) -> ItemDataRow {
             let mut fields = vec![String::from("0"); 161];
@@ -1305,20 +1313,41 @@ pub(super) mod test {
 
         /// `ITEM_ETC_ARCHEMY_MAGICSTONE_STR_01`, id 6679 — TID `3.3.11.1`.
         pub fn magic_stone() -> ItemDataRow {
-            row((3, 3, 11, 1), (0, [0, 0, 0]))
+            stone("1", "MATTR_STR")
         }
 
-        /// A stone of the first degree for the physical attack of weapons, TID
-        /// `3.3.11.2`, that takes half of the time.
+        /// A stone for the physical attack of weapons, TID `3.3.11.2`.
         pub fn attack_stone() -> ItemDataRow {
+            stone("2", "NATTR_PA")
+        }
+
+        /// A stone of the first degree for `value` that takes half of the time.
+        fn stone(tid4: &str, value: &str) -> ItemDataRow {
             let mut fields = vec![String::from("0"); 161];
-            for (index, value) in [(9, "3"), (10, "3"), (11, "11"), (12, "2")] {
+            for (index, value) in [(9, "3"), (10, "3"), (11, "11"), (12, tid4)] {
                 fields[index] = value.to_string();
             }
-            for (index, value) in [(118, "1"), (119, "NATTR_PA"), (124, "50")] {
+            for (index, value) in [(118, "1"), (119, value), (124, "50")] {
                 fields[index] = value.to_string();
             }
             crate::assets::textdata::test_row::<ItemDataRow>(fields)
+        }
+
+        /// STR of the first degree, id 11, here for weapons alone.
+        pub fn magic_options() -> ClientMagicOptions {
+            let mut fields = vec!["0"; 49];
+            for (index, value) in [
+                (0, "1"),
+                (1, "11"),
+                (2, "MATTR_STR"),
+                (3, "+"),
+                (4, "1"),
+                (29, "weapon"),
+            ] {
+                fields[index] = value;
+            }
+            let rows = MagicOptionData::parse(&fields.join("\t")).unwrap();
+            ClientMagicOptions::from_data(rows)
         }
 
         /// Equipment of `tid3`, with `ItemClass` -> degree (col 61).
@@ -1382,17 +1411,20 @@ pub(super) mod test {
     fn each_page_tells_the_chance_of_its_own_material() {
         let sword = fixture::equipment(6, 1);
         let elixir = fixture::elixir_weapon_a();
-        let stone = fixture::attack_stone();
+        let magic_options = fixture::magic_options();
         let percent = |page, equip: &ItemDataRow, material: &ItemDataRow| {
-            page_chance(page, equip, 0, &[material]).map(|chance| chance.percent)
+            let chance = page_chance(page, equip, 0, &[material], &magic_options);
+            chance.map(|chance| chance.percent)
         };
         let (enhance, grant) = (AlchemyPage::EquipEnhance, AlchemyPage::AttGrant);
         assert_eq!(percent(enhance, &sword, &elixir), Some(25));
         assert_eq!(percent(grant, &sword, &elixir), None);
-        assert_eq!(percent(enhance, &sword, &stone), None);
-        assert_eq!(percent(grant, &sword, &stone), Some(50));
-        for other in [fixture::equipment(6, 4), fixture::equipment(4, 1)] {
-            assert_eq!(percent(grant, &other, &stone), None);
+        for stone in [fixture::attack_stone(), fixture::magic_stone()] {
+            assert_eq!(percent(enhance, &sword, &stone), None);
+            assert_eq!(percent(grant, &sword, &stone), Some(50));
+            for other in [fixture::equipment(6, 4), fixture::equipment(4, 1)] {
+                assert_eq!(percent(grant, &other, &stone), None);
+            }
         }
     }
 
@@ -1401,19 +1433,20 @@ pub(super) mod test {
     #[test]
     fn a_page_without_an_elixir_shows_no_line_at_all() {
         let sword = fixture::equipment(6, 1);
-        assert_eq!(page_chance(AlchemyPage::EquipEnhance, &sword, 0, &[]), None);
+        let chance = |opt_level, stones: &[&ItemDataRow]| {
+            let none = ClientMagicOptions::default();
+            page_chance(AlchemyPage::EquipEnhance, &sword, opt_level, stones, &none)
+        };
+        assert_eq!(chance(0, &[]), None);
         let powder = fixture::powder_degree_1();
         assert_eq!(
-            page_chance(AlchemyPage::EquipEnhance, &sword, 0, &[&powder]),
+            chance(0, &[&powder]),
             None,
             "Lucky Powder on its own is not a chance"
         );
         // and an elixir whose ladder is exhausted stays silent as well
         let elixir = fixture::elixir_weapon_a();
-        assert_eq!(
-            page_chance(AlchemyPage::EquipEnhance, &sword, 12, &[&elixir]),
-            None
-        );
+        assert_eq!(chance(12, &[&elixir]), None);
     }
 
     /// Both fuse refusals are the archive's own lines, not invented sentences.
@@ -1543,8 +1576,9 @@ pub(super) mod test {
             vec![&powder, &elixir],
             vec![&powder, &powder, &elixir],
         ] {
+            let none = ClientMagicOptions::default();
             assert_eq!(
-                page_chance(AlchemyPage::EquipEnhance, &sword, 0, &stones),
+                page_chance(AlchemyPage::EquipEnhance, &sword, 0, &stones, &none),
                 expected,
                 "the elixir is the row, not the slot index"
             );

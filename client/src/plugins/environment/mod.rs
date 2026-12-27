@@ -36,6 +36,7 @@ use crate::assets::m::JMXVMAPM;
 use crate::plugins::config::graphics::RenderMode;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::environment::celestial::{CelestialMaterials, CelestialPlugin};
+use crate::plugins::environment::daylight::Daylight;
 use crate::plugins::map::assets::MapsAssets;
 use crate::plugins::map::terrain::{
     Terrain, TerrainMeshData, WaterLowMaterial, WaterNormalMaterial, REGION_SIZE,
@@ -50,6 +51,7 @@ use crate::scenes::{in_playable_world, SceneState};
 use crate::GameState;
 
 pub mod celestial;
+pub mod daylight;
 pub mod lens_flare;
 pub mod light_visibility;
 pub mod options;
@@ -541,6 +543,7 @@ impl Plugin for EnvironmentPlugin {
             .add_message::<WeatherUpdate>()
             .add_plugins((
                 CelestialPlugin,
+                daylight::DaylightPlugin,
                 lens_flare::LensFlarePlugin,
                 light_visibility::ShadowGatedLightVisibilityPlugin,
                 precipitation::PrecipitationPlugin,
@@ -869,7 +872,7 @@ fn apply_environment(
     mut fog_query: Query<&mut DistanceFog>,
     mut clear_color: ResMut<ClearColor>,
     mut materials: EnvMaterials,
-    mut terrain_ratio: ResMut<TerrainAmbientRatio>,
+    (mut terrain_ratio, mut daylight): (ResMut<TerrainAmbientRatio>, ResMut<Daylight>),
     mut applied_colors: ResMut<AppliedEnvColors>,
     mut dumped_profiles: Local<bool>,
 ) {
@@ -931,6 +934,11 @@ fn apply_environment(
     // sRGB — the same space the hardcoded defaults were authored in.
     let srgb = |v: Vec3| Color::srgb(v.x, v.y, v.z);
 
+    daylight.set_if_neq(Daylight {
+        sky: sample.ambient_color,
+        sun: sample.sun_color,
+        baked: settings.mode == RenderMode::Vanilla,
+    });
     ambient.color = srgb(sample.ambient_color);
     ambient.brightness = if settings.mode == RenderMode::Vanilla {
         settings.ambient_brightness

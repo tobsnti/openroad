@@ -9,12 +9,13 @@ use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bevy::prelude::*;
+use packets::agent::character_data::InventoryItem;
 use packets::agent::consignment::{
-    consignment_search, consignment_state, ConsignedGood, ConsignmentBuyResponse,
-    ConsignmentChange, ConsignmentListRequest, ConsignmentListResponse, ConsignmentOffer,
-    ConsignmentRegisterResponse, ConsignmentSearchRequest, ConsignmentSearchResponse,
-    ConsignmentSettleResponse, ConsignmentUnregisterResponse, ConsignmentUpdate, FoundGood,
-    RegisteredGood,
+    consignment_page, consignment_search, consignment_state, ConsignedGood, ConsignmentBuyResponse,
+    ConsignmentChange, ConsignmentItemRequest, ConsignmentListRequest, ConsignmentListResponse,
+    ConsignmentOffer, ConsignmentRegisterResponse, ConsignmentSearchRequest,
+    ConsignmentSearchResponse, ConsignmentSettleResponse, ConsignmentUnregisterResponse,
+    ConsignmentUpdate, FoundGood, RegisteredGood,
 };
 use packets::agent::prelude::CharacterDataEnd;
 
@@ -166,6 +167,8 @@ pub struct Consignment {
     /// Goods that the merchant was asked to take, until it answers.
     leaving: Vec<ConsignmentOffer>,
     pub search: Search,
+    /// All that there is to know of the goods that the player asked about, by their numbers.
+    pub known: BTreeMap<u32, InventoryItem>,
     asked: bool,
 }
 
@@ -227,6 +230,28 @@ impl Consignment {
         let good = |good: &&FoundGood| self.chosen == Some(Which::Good(good.id));
         let found = (self.page == Page::Search).then(|| self.search.shown());
         found?.iter().find(good)
+    }
+
+    /// The question for all that there is to know of a good on the page that shows. The merchant
+    /// finds one of another player by that one's name.
+    pub fn item_request(&self, line: &Line) -> Option<ConsignmentItemRequest> {
+        let Which::Good(id) = line.which else {
+            return None;
+        };
+        let mut found = self.search.shown().iter();
+        let (page, seller) = match self.page {
+            Page::Search => {
+                let good = found.find(|good| good.id == id)?;
+                (consignment_page::FOUND, good.seller.clone())
+            }
+            Page::Register | Page::Settle => (consignment_page::OWN, String::new()),
+        };
+        Some(ConsignmentItemRequest {
+            page,
+            seller,
+            id,
+            ref_id: line.ref_id,
+        })
     }
 
     /// Whether the merchant is to get what lies in this slot of the bag.
@@ -610,7 +635,7 @@ pub fn close_with_dialog(dialog: Res<NpcDialogState>, mut state: ResMut<Consignm
 mod test {
     use super::*;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
-    use packets::agent::character_data::{InventoryItem, ItemTypeData};
+    use packets::agent::character_data::ItemTypeData;
 
     fn good(id: u32, state: u8) -> ConsignedGood {
         ConsignedGood {
@@ -753,6 +778,36 @@ mod test {
         search.look_for(34, 0);
         assert_eq!(asked(&mut search), Some((2, 0, 34, 0)));
         assert!(search.shown().is_empty());
+    }
+
+    #[test]
+    fn a_question_about_a_found_good_names_its_seller() {
+        let mut state = Consignment {
+            own: vec![good(1, consignment_state::FOR_SALE)],
+            waiting: vec![offer(13)],
+            ..default()
+        };
+        state.search.look_for(3, 0);
+        state.search.next_request();
+        state.search.answered(Some(1), vec![found(7)]);
+        let mut questions = |page| {
+            state.show(page);
+            let lines = state.lines();
+            let questions = lines.iter().map(|line| state.item_request(line));
+            questions.collect::<Vec<_>>()
+        };
+        let question = |page, seller: &str, id, ref_id| {
+            Some(ConsignmentItemRequest {
+                page,
+                seller: seller.to_owned(),
+                id,
+                ref_id,
+            })
+        };
+        let of_seven = question(consignment_page::FOUND, "Seller", 7, 4);
+        assert_eq!(questions(Page::Search), [of_seven]);
+        let of_one = question(consignment_page::OWN, "", 1, 3630);
+        assert_eq!(questions(Page::Register), [of_one, None]);
     }
 
     #[test]

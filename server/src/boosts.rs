@@ -1,16 +1,17 @@
-//! What adds to a character's values besides its level, stats, masteries and
-//! items: the buffs that run on it.
+//! What adds to a character's values besides its level, stats, masteries and what its
+//! items have of their kind: the buffs that run on it and the blue values of its items.
 //!
 //! Idea: none of it is kept at the character. Whoever gives such additions says
 //! what they are now ([`Registrar::boosts`]), and whoever reckons with a value
 //! passes its base through [`Boosts::on`], so nothing has to be taken back when
-//! a buff ends. One table ([`KEYS`]) tells which parameter of a skill boosts
-//! which value.
+//! a buff ends or an item is taken off. One table ([`KEYS`]) tells which parameter of a
+//! skill boosts which value, and one ([`BLUE`]) which blue value.
 //!
 //! [`Registrar::boosts`]: crate::registrar::Registrar::boosts
 
 use std::iter::Sum;
 
+use sro_textdata::magicoption::MagicOptionRow;
 use sro_textdata::skilldata::SkillDataRow;
 
 /// A value that can be boosted.
@@ -30,6 +31,12 @@ pub enum Value {
     /// The percent of the hits that are blocked.
     PhyBlock,
     MagBlock,
+    /// The percent of its physical hits that are critical.
+    Critical,
+    /// How many percent it ignores of its target's chance to block, and of the chance
+    /// of its attacker to hit it critically.
+    IgnoreBlock,
+    IgnoreCritical,
     /// STR and INT, with all that comes of them.
     Strength,
     Intellect,
@@ -83,6 +90,7 @@ pub struct Imbue {
     pub adds: (f32, f32),
 }
 
+#[derive(Clone, Copy)]
 enum Kind {
     Fixed,
     Percent,
@@ -119,6 +127,22 @@ const KEYS: [(&str, usize, Value, Kind); 24] = [
     ("stri", 0, Value::Strength, Kind::Fixed),
 ];
 
+/// The blue values of worn items that boost a value, by the tags of their rows, and how
+/// [F OpenVSRO, e404152d5]. STR, INT, HP and MP were captured so [V capture, peer vSRO].
+const BLUE: [(&str, Value, Kind); 11] = [
+    ("bri", Value::PhyBlock, Kind::Fixed),
+    ("bri", Value::MagBlock, Kind::Fixed),
+    ("cri", Value::Critical, Kind::Fixed),
+    ("evbl", Value::IgnoreBlock, Kind::Fixed),
+    ("evcr", Value::IgnoreCritical, Kind::Fixed),
+    ("hp", Value::MaxHp, Kind::Fixed),
+    ("hpmp", Value::HpRegen, Kind::Percent),
+    ("hpmp", Value::MpRegen, Kind::Percent),
+    ("int", Value::Intellect, Kind::Fixed),
+    ("mp", Value::MaxMp, Kind::Fixed),
+    ("str", Value::Strength, Kind::Fixed),
+];
+
 /// Physical and magical hits: their bit in the first argument of `'br'` and
 /// `'odar'`, and the block that `'br'` boosts. Two more bits, 1 for near and 2 for
 /// far attacks, are both set in all rows of the user's skilldata that a buff can
@@ -131,11 +155,7 @@ impl Boosts {
         let arg = |key, at| row.param_arg(key, at).unwrap_or(0);
         let mut boosts = Boosts::default();
         for (key, at, value, kind) in KEYS {
-            let added = match kind {
-                Kind::Fixed => &mut boosts.fixed,
-                Kind::Percent => &mut boosts.percent,
-            };
-            added[value as usize] += arg(key, at) as f32;
+            boosts.add(value, kind, arg(key, at) as f32);
         }
         for (at, (bit, block)) in HITS.into_iter().enumerate() {
             if arg("br", 0) & bit != 0 {
@@ -157,6 +177,23 @@ impl Boosts {
             adds: (arg("att", 2) as f32, arg("att", 3) as f32),
         });
         boosts
+    }
+
+    /// What `amount` of the blue value `row` adds to who wears an item with it.
+    pub fn of_blue(row: &MagicOptionRow, amount: u16) -> Boosts {
+        let mut boosts = Boosts::default();
+        for (_, value, kind) in BLUE.into_iter().filter(|(tag, ..)| row.is(tag)) {
+            boosts.add(value, kind, f32::from(amount));
+        }
+        boosts
+    }
+
+    fn add(&mut self, value: Value, kind: Kind, amount: f32) {
+        let added = match kind {
+            Kind::Fixed => &mut self.fixed,
+            Kind::Percent => &mut self.percent,
+        };
+        added[value as usize] += amount;
     }
 
     /// `percent` of `value` is lost, of all that is added to it too

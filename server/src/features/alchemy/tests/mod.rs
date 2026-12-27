@@ -2,6 +2,7 @@
 //! captured; no capture has a fuse that ran, so the rest of what is expected here
 //! is the original's [F OpenVSRO, 3fd41c714].
 
+mod magic;
 mod stones;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -57,15 +58,33 @@ const ITEMS: &str = "
     25873  3 3 10 4  0  0 0    100663296 -1 -1 -1 0
 ";
 
+/// Each can have nine blue values, as almost all equipment can.
 fn refdata() -> RefData {
-    let rows = ITEMS.trim().lines().map(|line| {
-        let columns = [1, 9, 10, 11, 12, 7, 63, 64, 118, 120, 122, 124, 126];
-        let values = columns.into_iter().zip(line.split_whitespace());
-        row(161, &values.chain([(61, "1")]).collect::<Vec<_>>())
-    });
-    let mut refdata = RefData::default();
-    let rows: Vec<String> = rows.collect();
-    refdata.add_items(&rows.join("\n")).unwrap();
+    let columns = [1, 9, 10, 11, 12, 7, 63, 64, 118, 120, 122, 124, 126];
+    let all = [(61, "1"), (158, "9")];
+    with_items(RefData::default(), ITEMS, &columns, &all)
+}
+
+/// `refdata` with `stones`: of each the ref, `TypeID4`, and of `Param1`, the text by it
+/// and `Param4` the degree, the value it is for and the chance.
+fn with_stones(refdata: RefData, stones: &str) -> RefData {
+    let kind = [(9, "3"), (10, "3"), (11, "11")];
+    with_items(refdata, stones, &[1, 12, 118, 119, 124], &kind)
+}
+
+/// `refdata` with a row for each line of `items`, which has the values of `columns`,
+/// and `all` in every row.
+fn with_items(
+    mut refdata: RefData,
+    items: &str,
+    columns: &[usize],
+    all: &[(usize, &str)],
+) -> RefData {
+    for line in items.trim().lines() {
+        let values = columns.iter().copied().zip(line.split_whitespace());
+        let values: Vec<_> = values.chain(all.iter().copied()).collect();
+        refdata.add_items(&row(161, &values)).unwrap();
+    }
     refdata
 }
 
@@ -73,8 +92,12 @@ const A: usize = 0;
 
 /// Ada came into the game with `bag` just now.
 fn scene(bag: &[Item]) -> Scene {
+    scene_of(refdata(), bag)
+}
+
+fn scene_of(refdata: RefData, bag: &[Item]) -> Scene {
     let ada = with_bag("Ada", 0, 0..0, bag);
-    let (world, who) = shard(refdata(), |_| {}, vec![ada]);
+    let (world, who) = shard(refdata, |_| {}, vec![ada]);
     Scene { world, who }
 }
 

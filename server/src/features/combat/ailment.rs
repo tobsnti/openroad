@@ -33,19 +33,13 @@ pub(super) fn register(r: &mut Registrar) {
     r.state::<Ailments>();
     r.timer(Stage::Combat, step);
     r.boosts(weakened);
-    r.dimension("restraint", |world, uid| {
-        if still(world, uid) {
-            MOTION_FROZEN
-        } else {
-            0
-        }
-    });
+    r.dimension("restraint", |world, uid| motion(world, uid).unwrap_or(0));
     r.look(|world, uid, shown| {
         let Some(state) = &mut shown.state else {
             return;
         };
-        if still(world, uid) {
-            state.motion_state = MOTION_FROZEN;
+        if let Some(motion) = motion(world, uid) {
+            state.motion_state = motion;
         }
         if slowed(world, uid) {
             state.hwan_speed = 100.0 / SLOWED;
@@ -59,23 +53,31 @@ pub(super) fn register(r: &mut Registrar) {
     });
 }
 
-/// The motion of who is frozen or thaws, by its number in 0x3015 and in the dimension
-/// `restraint` of `server/data/msgfilter.tsv`.
+/// The motions of who is frozen or thaws and of who is stunned, by their numbers in 0x3015
+/// and in the dimension `restraint` of `server/data/msgfilter.tsv`.
 const MOTION_FROZEN: u8 = 10;
+const MOTION_STUNNED: u8 = 9;
 
-/// A state and the parameter of a skill row that brings it. The parameter's
-/// arguments are its strength, its chance in percent, and a third for what the
-/// state does.
+/// A state and the parameter of a skill row that brings it.
 struct Kind {
     key: &'static str,
     ailment: Ailment,
-    /// What a monster keeps off of its strength, in percent.
+    /// What a monster keeps off, in percent: of its strength, or of the chance of one with a
+    /// level.
     resist: fn(&RefObjChar) -> u32,
-    /// How long it lasts for each point of its strength, in ms.
-    point_ms: u32,
-    /// Which of the `points` of a pill are against it ([`cure`]).
-    pill: usize,
+    runs: Runs,
     effect: Effect,
+}
+
+/// What the arguments of its parameter say of a state.
+enum Runs {
+    /// Its strength, its chance in percent, and a third for what the state does. It lasts
+    /// `ms` for each point of its strength, and `pill` is which of the `points` of a pill
+    /// are against it ([`cure`]).
+    Strength { ms: u32, pill: usize },
+    /// How long it lasts in ms, its chance in percent, and its level: a tenth of that of
+    /// who brings it, if it is 0 ([`fades`]) [F OpenVSRO, e404152d5].
+    Level,
 }
 
 /// What a state does to who has it.
@@ -89,6 +91,8 @@ enum Effect {
     Slows,
     /// It has less of its parry, by the third argument in percent.
     Shocks,
+    /// It stands still, until a hit wakes it ([`rouse`]).
+    Stuns,
 }
 
 const SLOWED: f32 = 0.5;
@@ -97,46 +101,48 @@ const SLOWED: f32 = 0.5;
 /// percent off, burned 14.3 and 25.5 s, but burn 13.5 and 24.0 s here: only 36
 /// percent were kept off there, and why is not known [U]. A poison takes its
 /// argument, but never the last HP. Only fires were captured.
-static KINDS: [Kind; 5] = [
+static KINDS: [Kind; 6] = [
     Kind {
         key: "fz",
         ailment: Ailment::Freezing,
         resist: |monster| monster.freezing,
-        point_ms: 97,
-        pill: 0,
+        runs: Runs::Strength { ms: 97, pill: 0 },
         effect: Effect::Freezes,
     },
     Kind {
         key: "fb",
         ailment: Ailment::Frostbite,
         resist: |monster| monster.frostbite,
-        point_ms: 250,
-        pill: 1,
+        runs: Runs::Strength { ms: 250, pill: 1 },
         effect: Effect::Slows,
     },
     Kind {
         key: "es",
         ailment: Ailment::ElectricShock,
         resist: |monster| monster.shock,
-        point_ms: 500,
-        pill: 3,
+        runs: Runs::Strength { ms: 500, pill: 3 },
         effect: Effect::Shocks,
     },
     Kind {
         key: "bu",
         ailment: Ailment::Burn,
         resist: |monster| monster.burn,
-        point_ms: 750,
-        pill: 2,
+        runs: Runs::Strength { ms: 750, pill: 2 },
         effect: Effect::Takes(|level, absorption, _| burn(level, absorption)),
     },
     Kind {
         key: "ps",
         ailment: Ailment::Poison,
         resist: |monster| monster.poison,
-        point_ms: 1000,
-        pill: 4,
+        runs: Runs::Strength { ms: 1000, pill: 4 },
         effect: Effect::Takes(|damage, _, hp| damage.min(hp - 1)),
+    },
+    Kind {
+        key: "st",
+        ailment: Ailment::Stun,
+        resist: |monster| monster.stun,
+        runs: Runs::Level,
+        effect: Effect::Stuns,
     },
 ];
 
@@ -147,6 +153,17 @@ const TICK: u64 = 21 * STEPS_PER_SECOND / 10;
 /// How long who was frozen still stands when it is frozen no more: 1.5 s
 /// [F OpenVSRO, e404152d5].
 const THAW: u64 = 3 * STEPS_PER_SECOND / 2;
+
+/// How often a hit wakes who is stunned, in percent [F OpenVSRO, e404152d5].
+const WAKES: i32 = 25;
+
+/// How long a state of `ms` lasts, and its chance of `percent`, on a target that is `above`
+/// levels over ten times that of the state: 2.5 percent less for each, but at least a
+/// half, and 5 percent less often, but at least a tenth [F OpenVSRO, e404152d5].
+fn fades(ms: u32, percent: u32, above: u32) -> (u32, u32) {
+    let left = |each, least| 1000u32.saturating_sub(above * each).max(least);
+    (ms * left(25, 500) / 1000, percent * left(50, 100) / 1000)
+}
 
 /// What a fire of `level` takes: the original's table of 140 levels, which this
 /// formula gives exactly, less the MAR of who burns [F OpenVSRO, e404152d5].
@@ -164,7 +181,8 @@ struct Ailments {
     /// The step until which each character stands that was frozen.
     still: BTreeMap<u32, u64>,
     /// The counters of the draws ([`comes_up`]) by the character and the state:
-    /// one for all its skills [F OpenVSRO, e404152d5].
+    /// one for all its skills [F OpenVSRO, e404152d5]. Who is stunned has one for its
+    /// waking ([`rouse`]).
     counters: BTreeMap<(u32, &'static str), i32>,
 }
 
@@ -178,7 +196,9 @@ struct Sufferer {
 #[derive(Clone, Copy)]
 struct Running {
     kind: &'static Kind,
+    /// Its strength or its level.
     strength: u32,
+    lasts_ms: u32,
     /// The third argument of its parameter.
     argument: u32,
     /// The character whose hit brought it.
@@ -203,59 +223,73 @@ pub(super) fn only_brings(refdata: &RefData, skill: u32) -> bool {
 /// mount gets none.
 pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u32) {
     let (there, resists) = match world.monster(uid) {
-        Some(monster) => (monster.hp > 0, Some(monster.data.resists)),
-        None => (lives(world, uid) && !world.rides(uid), None),
+        Some(monster) => (monster.hp > 0, monster.data.resists),
+        None => (
+            lives(world, uid) && !world.rides(uid),
+            RefObjChar::default(),
+        ),
     };
     if !there {
         return;
     }
+    let now = world.steps();
     let boosts = world.boosts(uid);
+    let level = |uid| u32::from(target::level(world, uid));
     let row = world.refdata().skill(skill);
     let arguments = |kind: &'static Kind| {
         let arguments = row?.param(kind.key)?;
-        let at = |n: usize| arguments.get(n).copied().unwrap_or(0);
-        let strength = at(0) as u32;
-        let strength = match &resists {
-            Some(monster) => strength * (100 - (kind.resist)(monster).min(100)) / 100,
-            None => boosts.weakened(strength, kind.ailment as usize),
+        let at = |n: usize| arguments.get(n).map_or(0, |argument| *argument as u32);
+        let left = 100 - (kind.resist)(&resists).min(100);
+        let (strength, lasts_ms, chance) = match kind.runs {
+            Runs::Strength { ms, .. } => {
+                let strength = boosts.weakened(at(0) * left / 100, kind.ailment as usize);
+                (strength, strength * ms, at(1))
+            }
+            Runs::Level => {
+                let own = if at(2) == 0 { level(by) / 10 } else { at(2) };
+                let above = level(uid).saturating_sub(10 * own);
+                let (lasts_ms, chance) = fades(at(0), at(1), above);
+                (own, lasts_ms, chance * left / 100)
+            }
         };
-        Some((kind, strength, at(1) as i32, at(2) as u32))
+        let state = Running {
+            kind,
+            strength,
+            lasts_ms,
+            argument: at(2),
+            by,
+            ends: now + steps(lasts_ms),
+            takes_at: now + 1,
+        };
+        Some((state, chance as i32))
     };
     let states: Vec<_> = KINDS.iter().filter_map(arguments).collect();
-    let now = world.steps();
     let mut brought = false;
-    for (kind, strength, chance, argument) in states {
-        let draws = (by, kind.key);
-        let counter = world.state::<Ailments>().counters.get(&draws);
-        let mut counter = counter.copied().unwrap_or(chance);
-        let mut up = false;
-        for _ in 0..struck {
-            up |= comes_up(&mut counter, chance, world.chance());
-        }
-        let ailments = world.state_mut::<Ailments>();
-        ailments.counters.insert(draws, counter);
-        if !up || strength == 0 {
+    for (state, chance) in states {
+        let kind = state.kind;
+        if !draws(world, (by, kind.key), chance, struck) || state.strength == 0 {
             continue;
         }
+        let ailments = world.state_mut::<Ailments>();
         let running = &mut ailments.of.entry(uid).or_default().running;
         let same = |r: &Running| r.kind.key == kind.key;
-        if running.iter().any(|r| same(r) && r.strength >= strength) {
+        let holds = |r: &Running| same(r) && r.strength >= state.strength && r.ends > now;
+        if running.iter().any(holds) {
             continue;
         }
         running.retain(|r| !same(r));
-        let ends = now + steps(strength * kind.point_ms);
-        running.push(Running {
-            kind,
-            strength,
-            argument,
-            by,
-            ends,
-            takes_at: now + 1,
-        });
+        running.push(state);
         brought = true;
         match kind.effect {
             Effect::Takes(_) => {}
-            Effect::Freezes => freeze(world, uid, ends + THAW),
+            Effect::Freezes => {
+                let until = state.ends + THAW;
+                hold(world, uid, until);
+                if world.player(uid).is_some() {
+                    world.state_mut::<Ailments>().still.insert(uid, until);
+                }
+            }
+            Effect::Stuns => hold(world, uid, state.ends),
             Effect::Slows => set_pace(world, uid, SLOWED),
             Effect::Shocks => shocked(world, uid),
         }
@@ -265,13 +299,53 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
     }
 }
 
+/// Whether the counter `of` comes up in one of so many draws as `struck` ([`comes_up`]).
+fn draws(world: &mut World, of: (u32, &'static str), chance: i32, struck: u32) -> bool {
+    let counter = world.state::<Ailments>().counters.get(&of);
+    let mut counter = counter.copied().unwrap_or(chance);
+    let mut up = false;
+    for _ in 0..struck {
+        up |= comes_up(&mut counter, chance, world.chance());
+    }
+    let counters = &mut world.state_mut::<Ailments>().counters;
+    counters.insert(of, counter);
+    up
+}
+
+/// `struck` hits took HP off `uid`: if it is stunned, each may wake it.
+pub(super) fn rouse(world: &mut World, uid: u32, struck: u32) {
+    if !stunned(world, uid) || !draws(world, (uid, "wakes"), WAKES, struck) {
+        return;
+    }
+    let now = world.steps();
+    let sufferer = world.state_mut::<Ailments>().of.get_mut(&uid);
+    let mut until = now;
+    // [`step`] tells that it ends.
+    for r in &mut sufferer.expect("it suffers").running {
+        match r.kind.effect {
+            Effect::Stuns => r.ends = now,
+            Effect::Freezes => until = r.ends + THAW,
+            _ => {}
+        }
+    }
+    if let Some(monster) = world.monster_mut(uid) {
+        monster.still_until = until;
+    }
+}
+
 /// The states of `uid`, at most so many of them as `most`, end as much sooner as so many
 /// points of their strength last as there are against each in `points`, in the order of
 /// the `Param1..5` of a pill. Chance says which, if it has more [F OpenVSRO, e404152d5].
 pub(super) fn cure(world: &mut World, uid: u32, points: [u32; 5], most: usize) {
     let now = world.steps();
-    let running = world.state::<Ailments>().of.get(&uid);
-    let mut cured: Vec<usize> = (0..running.map_or(0, |s| s.running.len())).collect();
+    let curable = |(n, r): (usize, &Running)| match r.kind.runs {
+        Runs::Strength { ms, pill } => Some((n, steps(points[pill] * ms))),
+        Runs::Level => None,
+    };
+    let mut cured: Vec<_> = running(world, uid)
+        .enumerate()
+        .filter_map(curable)
+        .collect();
     if cured.len() > most {
         world.chance().shuffle(&mut cured);
         cured.truncate(most);
@@ -280,9 +354,8 @@ pub(super) fn cure(world: &mut World, uid: u32, points: [u32; 5], most: usize) {
     let Some(sufferer) = of.get_mut(&uid) else {
         return;
     };
-    for n in cured {
+    for (n, sooner) in cured {
         let r = &mut sufferer.running[n];
-        let sooner = steps(points[r.kind.pill] * r.kind.point_ms);
         r.ends = r.ends.saturating_sub(sooner).max(now);
         if matches!(r.kind.effect, Effect::Freezes) {
             still.insert(uid, r.ends + THAW);
@@ -299,17 +372,16 @@ fn lives(world: &World, uid: u32) -> bool {
     world.player(uid).is_some_and(|player| !player.dead)
 }
 
-/// `uid` stands still until the step `until`. A character breaks off what it does.
-fn freeze(world: &mut World, uid: u32, until: u64) {
+/// `uid` stops. A monster does nothing until the step `until`, and a character breaks off
+/// what it does.
+pub(super) fn hold(world: &mut World, uid: u32, until: u64) {
     if let Some(monster) = world.monster_mut(uid) {
-        monster.still_until = until;
+        monster.still_until = monster.still_until.max(until);
         world.halt_monster(uid);
         return;
     }
     break_off(world, uid);
     halt(world, uid);
-    let still = &mut world.state_mut::<Ailments>().still;
-    still.insert(uid, until);
 }
 
 /// `uid` goes and acts at `pace` of its usual speed, also on the way it is on, and who
@@ -352,15 +424,26 @@ fn running(world: &World, uid: u32) -> impl Iterator<Item = &Running> {
     suffers.into_iter().flat_map(|s| &s.running)
 }
 
-/// Whether `uid` is frozen: it does nothing then. While it thaws it only stands
+/// Whether `uid` is frozen or stunned: it does nothing then. While it thaws it only stands
 /// [F OpenVSRO, e404152d5].
-pub(super) fn frozen(world: &World, uid: u32) -> bool {
-    running(world, uid).any(|r| matches!(r.kind.effect, Effect::Freezes))
+pub(super) fn helpless(world: &World, uid: u32) -> bool {
+    running(world, uid).any(|r| matches!(r.kind.effect, Effect::Freezes | Effect::Stuns))
 }
 
-/// Whether the character `uid` stands still, frozen or thawing.
+fn stunned(world: &World, uid: u32) -> bool {
+    running(world, uid).any(|r| matches!(r.kind.effect, Effect::Stuns))
+}
+
+/// The motion of the character `uid` while it stands still: stunned, frozen or thawing.
+fn motion(world: &World, uid: u32) -> Option<u8> {
+    let thaws = world.state::<Ailments>().still.contains_key(&uid);
+    let stunned = stunned(world, uid).then_some(MOTION_STUNNED);
+    stunned.or(thaws.then_some(MOTION_FROZEN))
+}
+
+/// Whether the character `uid` stands still.
 pub(super) fn still(world: &World, uid: u32) -> bool {
-    world.state::<Ailments>().still.contains_key(&uid)
+    motion(world, uid).is_some()
 }
 
 fn slowed(world: &World, uid: u32) -> bool {
@@ -378,7 +461,7 @@ fn weakened(world: &World, uid: u32) -> Boosts {
     let loses = |r: &Running| match r.kind.effect {
         Effect::Slows => Boosts::losing(Value::Speed, ((1.0 - SLOWED) * 100.0) as u32),
         Effect::Shocks => Boosts::losing(Value::Parry, r.argument),
-        Effect::Takes(_) | Effect::Freezes => Boosts::default(),
+        Effect::Takes(_) | Effect::Freezes | Effect::Stuns => Boosts::default(),
     };
     running(world, uid).map(loses).sum()
 }
@@ -390,16 +473,20 @@ pub(super) fn parry_left(world: &World, uid: u32) -> f32 {
     shock.map_or(1.0, |r| 1.0 - r.argument.min(100) as f32 / 100.0)
 }
 
-/// The mask of the states of `uid`, for who is told it now, and whether it is another
-/// than the last time.
-pub(super) fn news(world: &mut World, uid: u32) -> (u32, bool) {
+/// The mask of the states of `uid` and the level of each that has one, for who is told
+/// them now, and whether the mask is another than the last time.
+pub(super) fn news(world: &mut World, uid: u32) -> (u32, Vec<u8>, bool) {
     let Some(sufferer) = world.state_mut::<Ailments>().of.get_mut(&uid) else {
-        return (0, false);
+        return (0, Vec::new(), false);
     };
     let running = sufferer.running.iter();
-    let mask = running.fold(0, |mask, r| mask | r.kind.ailment.bit());
+    let mask = running
+        .clone()
+        .fold(0, |mask, r| mask | r.kind.ailment.bit());
+    let leveled = running.filter(|r| matches!(r.kind.runs, Runs::Level));
+    let levels = leveled.map(|r| r.strength as u8).collect();
     let before = std::mem::replace(&mut sufferer.told, mask);
-    (mask, before != mask)
+    (mask, levels, before != mask)
 }
 
 /// The character `uid` is told its states, how long they last and how strong they are
@@ -412,8 +499,8 @@ fn tell_board(world: &mut World, uid: u32) {
     let tenths = |steps: u64| steps * 10 / STEPS_PER_SECOND;
     let slots = running(world, uid).map(|r| StateSlot {
         index: r.kind.ailment.bit().trailing_zeros() as u8,
-        lasts: r.strength * r.kind.point_ms / 100,
-        elapsed: tenths(steps(r.strength * r.kind.point_ms) - (r.ends - now)) as u16,
+        lasts: r.lasts_ms / 100,
+        elapsed: tenths(steps(r.lasts_ms) - (r.ends - now)) as u16,
         strength: r.strength as u16,
     });
     let board = StateBoard {
@@ -449,7 +536,7 @@ fn step(world: &mut World) {
             match r.kind.effect {
                 Effect::Slows => set_pace(world, uid, 1.0),
                 Effect::Shocks => shocked(world, uid),
-                Effect::Takes(_) | Effect::Freezes => {}
+                Effect::Takes(_) | Effect::Freezes | Effect::Stuns => {}
             }
         }
         if !ended.is_empty() {
@@ -509,7 +596,7 @@ fn take(world: &mut World, uid: u32, state: &Running) {
 
 #[cfg(test)]
 mod tests {
-    use super::burn;
+    use super::{burn, fades};
 
     /// The fires of SKILL_CH_FIRE_GIGONGTA_A_01 and _A_07, whose levels are 1 and
     /// 13, on monster 1956 with MAR 20, and the second one on 1943 with MAR 10
@@ -518,5 +605,14 @@ mod tests {
     fn a_fire_takes_what_the_capture_shows() {
         let taken = [burn(1, 20.0), burn(13, 20.0), burn(13, 10.0)];
         assert_eq!(taken, [6, 24, 26]);
+    }
+
+    #[test]
+    fn a_state_fades_on_who_is_above_it() {
+        let faded = [0, 1, 12, 19, 40].map(|above| fades(5000, 20, above));
+        assert_eq!(
+            faded,
+            [(5000, 20), (4875, 19), (3500, 8), (2625, 2), (2500, 2)]
+        );
     }
 }

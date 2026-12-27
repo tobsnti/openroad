@@ -4,6 +4,7 @@ use packets::agent::entity_spawn::{parse_single_spawn, SpawnKind};
 use packets::agent::inventory::PlayerPickupAnimation;
 
 use super::{bag, goods, hero, FIREWORK, FOR_A_QUEST, POTION, RARE_BLADE};
+use crate::blue::tests::blue;
 use crate::features::testing::gold::{fall, pickup};
 use crate::features::testing::{
     frames, note_items, send, shard, steps, unnumbered, wire, NotedItems,
@@ -38,7 +39,7 @@ fn finds(world: &mut World, hero: SessionId, item: Item, apart: f32) -> (u32, Ve
 /// A worn Seal blade is shown on the ground with its plus and rarity 2, and goes
 /// into the first free slot as what it was. Hero's client is told it like an item
 /// of her record: no rent, ref 4052, plus 4, its variance, 70 of its durability of
-/// 79, no magic options and two empty lists.
+/// 79, 3 of the blue value 11 and two empty lists.
 #[test]
 fn an_item_goes_into_the_first_free_slot() {
     let potions = Item::new(13, POTION, 30);
@@ -48,7 +49,7 @@ fn an_item_goes_into_the_first_free_slot() {
         wear: 9,
         plus: 4,
         variance: 0x0102_0300,
-        ..Item::one(30, RARE_BLADE)
+        ..blue(30, RARE_BLADE, &[(11, 3)])
     };
     let uid = fall(&mut world, Dropped::Item(blade), 974.0, 1419.0);
     let seen = frames(&mut world, s);
@@ -71,7 +72,7 @@ fn an_item_goes_into_the_first_free_slot() {
     };
     let mut told = vec![1, 6, 14, 0, 0, 0, 0, 0xD4, 0x0F, 0, 0, 4];
     told.extend([0, 3, 2, 1, 0, 0, 0, 0]);
-    told.extend([70, 0, 0, 0, 0, 1, 0, 2, 0]);
+    told.extend([70, 0, 0, 0, 1, 11, 0, 0, 0, 3, 0, 0, 0, 1, 0, 2, 0]);
     let picked_up = [
         (0x3016, uid.to_le_bytes().to_vec()),
         wire(bend),

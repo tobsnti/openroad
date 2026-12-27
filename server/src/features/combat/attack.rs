@@ -56,7 +56,7 @@ use crate::registrar::{Phases, Registrar};
 use crate::store::Position;
 use crate::tick::Stage;
 use crate::values::weapon;
-use crate::walk::{apart, distance, in_world, short_of, span, Point};
+use crate::walk::{apart, distance, in_world, on_one_floor, short_of, span, Point};
 use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -200,8 +200,8 @@ pub(super) const NO_TARGET: u16 = 0x3006;
 /// "Cannot attack due to an obstacle." [V capture, peer vSRO].
 const OBSTACLE: u16 = 0x3010;
 
-/// Why an attack and any skill of who is frozen is refused [F OpenVSRO, e404152d5]. That
-/// who lies gets the same reason is [S].
+/// Why an attack and any skill of who is frozen or stunned is refused [F OpenVSRO,
+/// e404152d5]. That who lies gets the same reason is [S].
 const FROZEN: u16 = 0x3009;
 
 /// 0x7074. Attacking a monster with the basic attack or a learned attack
@@ -288,7 +288,7 @@ fn start(
     mut target: Option<u32>,
     skill: Option<u32>,
 ) -> Result<Vec<Packet>, Reason> {
-    if ailment::frozen(world, uid) || knockdown::lies(world, uid) {
+    if ailment::helpless(world, uid) || knockdown::lies(world, uid) {
         return Ok(casting::refused(FROZEN, actions(world, uid)).into());
     }
     if let Some(buff) = skill.and_then(|id| buff::learned(world, uid, id)) {
@@ -377,7 +377,7 @@ fn queue(world: &mut World, uid: u32, target: Option<u32>, skill: Option<u32>) -
     Packet::ObjectActionResponse(ObjectActionResponse::Started { queue_len })
 }
 
-/// Whether the character `uid` can do nothing now: it is frozen, thaws or lies.
+/// Whether the character `uid` can do nothing now: it is frozen, thaws, is stunned or lies.
 pub(super) fn held(world: &World, uid: u32) -> bool {
     ailment::still(world, uid) || knockdown::lies(world, uid)
 }
@@ -531,7 +531,8 @@ fn locked(world: &World, uid: u32, cast: &Cast) -> bool {
 }
 
 /// Whether nothing stands between the character `uid` and `there`: it sees what
-/// it could walk straight up to [F OpenVSRO, e404152d5].
+/// it could walk straight up to [F OpenVSRO, e404152d5], and nothing on another
+/// floor.
 fn sees(world: &World, uid: u32, there: Position) -> bool {
     let ground = &world.refdata().ground;
     let player = world.player(uid).expect("an attacker is a player");
@@ -539,7 +540,7 @@ fn sees(world: &World, uid: u32, there: Position) -> bool {
     // A way is tried a GAP further than it goes, and who stands at a wall has
     // one behind it.
     let to = short_of(in_world(here), in_world(there), GAP);
-    ground.way(here, to).is_ok()
+    on_one_floor(here, there) && ground.way(here, to).is_ok()
 }
 
 /// The buff that `attack` is the cast of, if it is one.
@@ -773,10 +774,10 @@ fn reached(
 }
 
 /// Whom `uid` may attack ([`target::all`]) in `area` ([`covers`]) of a skill that reaches
-/// `reach` far and that it casts on `target`, nobody once that is dead. A wall does not
-/// shelter them: the original looks for one only on the way to the target, before
-/// the cast. A chain takes the nearest first. Otherwise the original goes by the
-/// cells of its map [F OpenVSRO, e404152d5], this server by their uids, so where
+/// `reach` far and that it casts on `target`, nobody once that is dead. Another floor
+/// shelters them, a wall does not: the original looks for one only on the way to the
+/// target, before the cast. A chain takes the nearest first. Otherwise the original goes
+/// by the cells of its map [F OpenVSRO, e404152d5], this server by their uids, so where
 /// more stand in the area than the skill hits, it may hit others.
 fn around(world: &World, uid: u32, target: Option<u32>, area: &Area, reach: f32) -> Vec<u32> {
     let player = world.player(uid).expect("an attacker is a player");
@@ -788,6 +789,7 @@ fn around(world: &World, uid: u32, target: Option<u32>, area: &Area, reach: f32)
     let way = [from, centre].map(in_world);
     let around = target::all(world, uid).filter(|&(other, at, radius)| {
         Some(other) != target
+            && on_one_floor(from, at)
             && covers(area, reach, way, in_world(at), radius)
             && world.knows(player.session, other)
     });
@@ -893,6 +895,9 @@ fn strike(
     *target::hp(world, target) = hp;
     let toll = Toll::new(dealt, &hits, shares);
     let struck = toll.counted.struck;
+    if dealt > 0 {
+        ailment::rouse(world, target, struck);
+    }
     let imbue = imbue.map(|imbue| imbue.skill);
     for skill in imbue.into_iter().chain([skill.cast.skill]) {
         ailment::bring(world, uid, target, skill, struck);
@@ -911,7 +916,7 @@ fn strike(
 /// peer vSRO].
 pub(crate) fn tell_hp(world: &mut World, uid: u32, source: u16) {
     let hp = *target::own_hp(world, uid);
-    let (mask, changed) = ailment::news(world, uid);
+    let (mask, levels, changed) = ailment::news(world, uid);
     let source = if changed {
         source | BARS_SOURCE_BAD_STATUS
     } else {
@@ -925,7 +930,7 @@ pub(crate) fn tell_hp(world: &mut World, uid: u32, source: u16) {
         mp: None,
         unknown16: None,
         bad_status: (flag & BARS_FLAG_BAD_STATUS != 0).then_some(mask),
-        bad_status_levels: Vec::new(),
+        bad_status_levels: levels.clone(),
     };
     let own = world.session_of(uid);
     let both = if own.is_some() && mask == 0 && !changed {

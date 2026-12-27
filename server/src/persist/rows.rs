@@ -37,6 +37,8 @@ pub enum Value {
     Real(f32),
     Text(String),
     Bool(bool),
+    /// A list that is written and read as one, for what no query asks for.
+    Ints(Vec<i64>),
 }
 
 impl Ord for Value {
@@ -47,12 +49,14 @@ impl Ord for Value {
             Value::Real(_) => 1,
             Value::Text(_) => 2,
             Value::Bool(_) => 3,
+            Value::Ints(_) => 4,
         };
         match (self, other) {
             (Value::Int(a), Value::Int(b)) => a.cmp(b),
             (Value::Real(a), Value::Real(b)) => a.total_cmp(b),
             (Value::Text(a), Value::Text(b)) => a.cmp(b),
             (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
+            (Value::Ints(a), Value::Ints(b)) => a.cmp(b),
             _ => kind(self).cmp(&kind(other)),
         }
     }

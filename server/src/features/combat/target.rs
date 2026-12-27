@@ -71,6 +71,14 @@ pub(super) fn all(world: &World, uid: u32) -> impl Iterator<Item = (u32, Positio
     })
 }
 
+/// The level of the monster or the character `uid`.
+pub(super) fn level(world: &World, uid: u32) -> u8 {
+    match world.monster(uid) {
+        Some(monster) => monster.data.level,
+        None => world.player(uid).map_or(0, |p| p.character.level),
+    }
+}
+
 /// How `uid` defends itself against `skill`.
 pub(super) fn guard(world: &World, uid: u32, skill: &AttackSkill) -> Guard {
     let refdata = world.refdata();

@@ -18,7 +18,7 @@ use packets::Packet;
 use super::attack::{self, seeing_both, CHARACTER_RADIUS, SWING_WORD};
 use super::damage::{self, Dice};
 use super::wear::{self, Hits};
-use super::{death, penalty, stance, target};
+use super::{ailment, death, penalty, stance, target};
 use crate::casting;
 use crate::companion::Task;
 use crate::features::buff::api as buff;
@@ -74,13 +74,19 @@ pub(crate) fn radius(world: &World, uid: u32) -> f32 {
     companion.map_or(CHARACTER_RADIUS, |companion| companion.data.radius)
 }
 
+/// The attacks of monster or companion `uid`. Most transports have none.
+fn attacks(world: &World, uid: u32) -> Vec<AttackSkill> {
+    let striker = striker(world, uid);
+    let attacks =
+        striker.map(|(ref_id, data)| world.refdata().monster_attacks(ref_id, data.rarity & 0xf));
+    attacks.unwrap_or_default()
+}
+
 /// What monster or companion `uid` strikes with next, `gap` from its target's body:
 /// drawn by the weights of its attacks, to which one that reaches further adds half of
 /// what it reaches beyond.
 pub(crate) fn choose(world: &mut World, uid: u32, gap: f32) -> Option<AttackSkill> {
-    let (ref_id, data) = striker(world, uid)?;
-    let class = data.rarity & 0xf;
-    let mut attacks = world.refdata().monster_attacks(ref_id, class);
+    let mut attacks = attacks(world, uid);
     for attack in &mut attacks {
         attack.weight += ((attack.reach - gap).max(0.0) / 2.0) as u32;
     }
@@ -291,6 +297,9 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, Toll) {
     let all = &mut world.state_mut::<Blows>().dice;
     all.entry(by).or_default().insert(skill.cast.skill, dice);
     let toll = Toll::new(dealt, &hits, shares);
+    if dealt > 0 {
+        ailment::rouse(world, target, toll.counted.struck);
+    }
     let damage = Some(DamageContent {
         instance_count: skill.hits,
         entities: vec![PerEntityDamage {
@@ -302,17 +311,18 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, Toll) {
 }
 
 /// After the hits of `blow`: what they dealt a monster counts for who struck it
-/// ([`attack::lost`]), and a companion fights who struck it, even if they dealt none,
-/// unless it fights already [F OpenVSRO, e404152d5]. A character is [`hurt`].
+/// ([`attack::lost`]), and a companion that has an attack fights who struck it, even if
+/// they dealt none, unless it fights already [F OpenVSRO, e404152d5]. One without goes on
+/// with what it is about. A character is [`hurt`].
 fn landed(world: &mut World, blow: &Blow, toll: Toll) {
     let uid = blow.target;
     if world.monster(uid).is_some() {
         if toll.dealt > 0 {
             attack::lost(world, blow.by, uid, toll.dealt, BARS_SOURCE_DAMAGE);
         }
-    } else if let Some(companion) = world.companion_mut(uid) {
-        if !matches!(companion.task, Task::Fights(_)) {
-            companion.task = Task::Fights(blow.by);
+    } else if let Some(companion) = world.companion(uid) {
+        if !matches!(companion.task, Task::Fights(_)) && !attacks(world, uid).is_empty() {
+            world.companion_mut(uid).expect("just seen").task = Task::Fights(blow.by);
         }
         if toll.dealt > 0 {
             world.tell_companion_hp(uid, BARS_SOURCE_DAMAGE);

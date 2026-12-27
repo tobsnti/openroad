@@ -15,7 +15,7 @@ use crate::world::{SessionId, World};
 /// The kind of 0xB034 for what alchemy used up or destroyed.
 const BY_ALCHEMY: u8 = 4;
 
-/// Each kind of alchemy is answered on its own opcode, with the same body.
+/// An elixir and a stone are answered on an opcode each, with the same body.
 pub(super) fn answer(
     world: &mut World,
     session: SessionId,
@@ -24,7 +24,9 @@ pub(super) fn answer(
 ) {
     let answer = match kind {
         Kind::Elixir => Packet::AlchemyReinforceResponse(answer),
-        Kind::AttributeStone => Packet::AlchemyStoneResponse(AlchemyStoneResponse(answer)),
+        Kind::AttributeStone | Kind::MagicStone => {
+            Packet::AlchemyStoneResponse(AlchemyStoneResponse(answer))
+        }
     };
     world.send(session, answer);
 }

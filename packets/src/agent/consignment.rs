@@ -403,6 +403,17 @@ impl ConsignmentItemResponse {
             item: ItemRecords(record.freeze().slice(1..)),
         })
     }
+
+    /// The good, in slot 0 for want of one. `None` for a refusal, or when the item
+    /// does not read.
+    pub fn good(&self, resolver: &impl ItemClassResolver) -> Option<GoodItem> {
+        let Self::Item { id, item, .. } = self else {
+            return None;
+        };
+        let record = [&[0], &item.0[..]].concat();
+        let item = InventoryItem::read_with(&mut Cursor::new(&record[..]), resolver).ok()?;
+        Some(GoodItem { id: *id, item })
+    }
 }
 
 #[cfg(test)]
@@ -626,10 +637,11 @@ mod tests {
         };
         both_ways(asked, b"\x01\0\0\x07\0\0\0\x05\0\0\0");
         let page = consignment_page::OWN;
-        both_ways(
-            ConsignmentItemResponse::item(page, "xyz".into(), &potions(), &Potions).unwrap(),
-            b"\x01\x01\x03\0xyz\x07\0\0\0\0\0\0\0\x05\0\0\0\x28\0",
-        );
+        let told = ConsignmentItemResponse::item(page, "xyz".into(), &potions(), &Potions).unwrap();
+        let mut good = potions();
+        good.item.slot = 0;
+        assert_eq!(told.good(&Potions), Some(good));
+        both_ways(told, b"\x01\x01\x03\0xyz\x07\0\0\0\0\0\0\0\x05\0\0\0\x28\0");
         both_ways(
             ConsignmentItemResponse::Refused { code: 0x7020 },
             &[2, 0x20, 0x70],

@@ -8,11 +8,12 @@ use packets::agent::ingame::{
 use packets::agent::prelude::{ItemUseRequest, MovementRequest};
 use packets::Packet;
 
-use super::super::ailment::{bring, still};
+use super::super::ailment::{bring, helpless, still};
 use super::ailment::{FIRE, FROST, FROSTBITE, OUT, SHOCK};
 use super::foes::{crowd, heard, hp, BLUE, OF_17, RED};
 use super::kill::levels;
 use super::skill::cast as cast_on;
+use super::stun::STUN;
 use crate::features::buff::api as buff;
 use crate::features::movement::api::mount;
 use crate::features::testing::fight::{attack, cast, learn, learn_aid, learn_one, over};
@@ -155,6 +156,40 @@ fn who_is_frozen_does_nothing_until_it_has_thawed() {
     assert!(!over(&mut world, blue, 44).iter().any(strikes));
     assert_eq!(here(&world), stands);
     assert!(over(&mut world, blue, 60).iter().any(strikes));
+}
+
+/// A stunned character stands in a motion of its own, what it asks for is refused, and no
+/// pill helps. Its board has the level of the stun as its strength. After 5 s it is free at
+/// once [F OpenVSRO, e404152d5].
+#[test]
+fn who_is_stunned_does_nothing_until_it_ends() {
+    let (mut world, [(red, a), (blue, b)], stun) = foes(STUN);
+    let mangnyang = world.monsters().next().unwrap().0;
+    heard(&mut world, blue);
+    bring(&mut world, a, b, stun, 1);
+    let ends = world.steps() + 150;
+    let slot = StateSlot {
+        index: 14,
+        lasts: 50,
+        elapsed: 0,
+        strength: 2,
+    };
+    let board = StateBoard { slots: vec![slot] };
+    assert!(heard(&mut world, blue).contains(&wire(board)));
+    teleport(&mut world, red, 969.0, 1419.0);
+    let shown = record(&mut world, red, b).state.unwrap();
+    assert_eq!(shown.motion_state, 9);
+    send(&mut world, blue, PILL);
+    send(&mut world, blue, attack(mangnyang));
+    world.step();
+    let refused = (0xB070, vec![2, 0x09, 0x30]);
+    assert!(heard(&mut world, blue).contains(&refused));
+    while world.steps() < ends - 1 {
+        world.step();
+    }
+    assert!(helpless(&world, b));
+    world.step();
+    assert!(!still(&world, b));
 }
 
 /// Under a frostbite Blue goes at half its speed and strikes half as often, which who sees
