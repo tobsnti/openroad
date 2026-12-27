@@ -14,7 +14,7 @@ use packets::agent::inventory::{
     InventoryOperationRequest as Request, StorageGoldPutRequest, StorageGoldTakeRequest,
 };
 
-use super::model::{PendingStorageOp, StorageOp, StorageState};
+use super::model::StorageState;
 use super::ui::StorageClosing;
 use crate::assets::resinfo::interface_text::Value;
 use crate::net::out::NetOut;
@@ -229,7 +229,6 @@ fn on_ok(
     out: NetOut,
     mut fields: Query<&mut EditableText, With<GoldField>>,
     mut modal: ResMut<GoldModal>,
-    mut pending: ResMut<PendingStorageOp>,
 ) {
     let Some(goes) = modal.0.take() else {
         return;
@@ -254,15 +253,7 @@ fn on_ok(
         GoldMove::Drop => Request::DropGold(GoldDropRequest { amount }),
     };
     info!("storage: sending {request:?}");
-    if out.send(request) {
-        // Only the player's own storage waits for its answer. Armed for another, it would take
-        // the next answer for its own.
-        match goes {
-            GoldMove::Store => pending.0 = Some(StorageOp::GoldDeposit),
-            GoldMove::Take => pending.0 = Some(StorageOp::GoldWithdraw),
-            _ => {}
-        }
-    }
+    out.send(request);
 }
 
 fn on_cancel(_: On<Activate>, mut modal: ResMut<GoldModal>) {
@@ -278,7 +269,9 @@ mod test {
     use crate::net::out::sent_by;
     use crate::plugins::hud::focus::{HudDialog, HudWindow};
     use crate::plugins::hud::guild_storage::model::GuildStorageSession;
-    use crate::plugins::hud::message_box::testing::{box_app, control, file_comes};
+    use crate::plugins::hud::message_box::testing::{
+        box_app, control, file_comes, text_on, type_into,
+    };
     use crate::plugins::hud::storage::model::StorageSession;
     use crate::plugins::hud::storage::ui::despawn_closing_storage;
     use crate::plugins::hud::store::model::StoreSession;
@@ -359,24 +352,10 @@ mod test {
         open(&mut app, beside);
         app.world_mut().spawn((Player, holding(bag)));
         app.insert_resource(GoldModal(Some(goes)))
-            .init_resource::<PendingStorageOp>()
             .add_systems(Update, (sync_gold_modal, watch_gold_modal).chain());
         app.update();
         file_comes(&mut app, SECTION, SHOWN);
         app
-    }
-
-    fn type_into(app: &mut App, number: &str) {
-        let world = app.world_mut();
-        let mut fields = world.query_filtered::<&mut EditableText, With<GoldField>>();
-        *fields.single_mut(world).expect("one field") = EditableText::new(number);
-    }
-
-    fn text_on(world: &mut World, id: i32) -> Option<String> {
-        let control = control(world, id)?;
-        let on_it = world.get::<Children>(control)?.iter();
-        let mut texts = on_it.filter_map(|child| world.get::<Text>(child));
-        texts.next().map(|text| text.0.clone())
     }
 
     /// `[F OpenVSRO, e404152d5: CIFInventory::SetupGoldDialog]`
@@ -416,35 +395,27 @@ mod test {
         let from_guild = StorageGoldTakeRequest { amount: 90 };
         let from_guild =
             Request::GuildStorageGoldToInventory(GuildStorageGoldTakeRequest(from_guild));
-        let (stored, taken) = (Some(StorageOp::GoldDeposit), Some(StorageOp::GoldWithdraw));
-        for (goes, bag, typed, want, waits) in [
-            (GoldMove::Store, 500, "100", Some(store(100)), stored),
-            (GoldMove::Store, 500, "900", Some(store(500)), stored),
+        for (goes, bag, typed, want) in [
+            (GoldMove::Store, 500, "100", Some(store(100))),
+            (GoldMove::Store, 500, "900", Some(store(500))),
             (
                 GoldMove::Store,
                 u64::MAX,
                 "1500000000",
                 Some(store(GOLD_MAX)),
-                stored,
             ),
-            (GoldMove::Store, 500, "0", None, None),
-            (GoldMove::Store, 500, "", None, None),
-            (GoldMove::Take, 500, "900", Some(take(70)), taken),
-            (GoldMove::StoreForGuild, 500, "900", Some(for_guild), None),
-            (GoldMove::TakeFromGuild, 500, "900", Some(from_guild), None),
-            (GoldMove::Offer, 500, "900", Some(offer(500)), None),
-            (GoldMove::Offer, 0, "1", None, None),
-            (GoldMove::Drop, 500, "900", Some(drop(500)), None),
-            (
-                GoldMove::Drop,
-                u64::MAX,
-                "900000000",
-                Some(drop(DROP_MAX)),
-                None,
-            ),
+            (GoldMove::Store, 500, "0", None),
+            (GoldMove::Store, 500, "", None),
+            (GoldMove::Take, 500, "900", Some(take(70))),
+            (GoldMove::StoreForGuild, 500, "900", Some(for_guild)),
+            (GoldMove::TakeFromGuild, 500, "900", Some(from_guild)),
+            (GoldMove::Offer, 500, "900", Some(offer(500))),
+            (GoldMove::Offer, 0, "1", None),
+            (GoldMove::Drop, 500, "900", Some(drop(500))),
+            (GoldMove::Drop, u64::MAX, "900000000", Some(drop(DROP_MAX))),
         ] {
             let mut app = asked(goes, bag);
-            type_into(&mut app, typed);
+            type_into::<GoldField>(&mut app, typed);
             let (connection, _peer) = SilkroadConnection::loopback();
             let world = app.world_mut();
             world.spawn((connection, AgentConnection));
@@ -460,7 +431,6 @@ mod test {
             });
             let case = format!("{goes:?}: {typed:?} of {bag}");
             assert_eq!(sent, want, "{case}");
-            assert_eq!(world.resource::<PendingStorageOp>().0, waits, "{case}");
             assert_eq!(world.resource::<GoldModal>().0, None, "{case}");
         }
     }
@@ -468,7 +438,7 @@ mod test {
     #[test]
     fn a_number_above_what_there_is_becomes_it() {
         let mut app = asked(GoldMove::Take, 500);
-        type_into(&mut app, "900");
+        type_into::<GoldField>(&mut app, "900");
         app.update();
 
         let world = app.world_mut();

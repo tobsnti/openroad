@@ -213,7 +213,7 @@ mod tests {
     #[test]
     fn a_click_with_alt_offers_the_item() {
         let (mut world, _peer) = trade();
-        let mut click = |world: &mut World| {
+        let click = |world: &mut World| {
             world
                 .run_system_once(|offer: Offer| offer.put_by_alt(21))
                 .expect("the system runs")

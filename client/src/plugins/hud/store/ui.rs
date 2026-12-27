@@ -15,7 +15,8 @@
 //! inventory's grid asks how many, and OK sends the 0x7034 op-8. Dragging a
 //! bag item onto the store window asks the same for a sale (op-9).
 //! Application of both is server-confirmed only (model.rs). The question is
-//! the original's own box, drawn from the player's copy of its layout file.
+//! the original's own box, drawn from the player's copy of its layout file. Both
+//! storages ask with it before an item goes in.
 //!
 //! The repurchase ("buy back") strip is live in this media
 //! (`RESTORE_SOLDITEM_INSHOP` is defined) and shows what can be bought back, the
@@ -44,9 +45,11 @@ use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::message_box::{read_number, write_number, MessageBoxes};
+use crate::plugins::hud::npc_dialog::model::NpcDialogState;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::store::model::{PendingStoreOp, StoreHover, StoreOp, StoreState};
 use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
+use crate::plugins::net::entities::NetworkId;
 use crate::plugins::net::inventory::{stack_count, Inventory};
 use crate::plugins::player::Player;
 use crate::plugins::settings::window_positions::WndPosSlot;
@@ -203,14 +206,15 @@ pub struct QuantityPrompt {
     pub ref_id: i32,
     pub name: String,
     /// What one costs, all of it due. An NPC buys and sells back for gold alone
-    /// (itemdata col 31); its goods follow their price policy.
+    /// (itemdata col 31); its goods follow their price policy. The fee of a
+    /// storage is for all of them together.
     pub prices: Vec<(ShopCurrency, u64)>,
     pub max: u16,
     pub npc_id: u32,
 }
 
 /// What the modal's OK asks for, as the wire names it.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum Trade {
     /// A good of the shop. The tab counts across its flattened tab groups.
     Buy { tab: u8, slot: u8, opt_level: u8 },
@@ -218,6 +222,8 @@ pub enum Trade {
     Sell { slot: u8 },
     /// All that lies at this place of the buyback list.
     BuyBack { index: u8 },
+    /// All that lies in an inventory slot goes into a storage, by its request.
+    Deposit(InventoryOperationRequest),
 }
 
 /// The active buy carry (a good picked up from the grid) and its ghost icon.
@@ -1259,8 +1265,6 @@ pub fn sell_drop_on_store(
     mut modal: ResMut<QuantityModal>,
     mut commands: Commands,
 ) {
-    let item_data = &tables.item_data;
-    let names = &tables.text_names;
     if !buttons.just_released(MouseButton::Left) && !buttons.just_pressed(MouseButton::Left) {
         return;
     }
@@ -1285,7 +1289,7 @@ pub fn sell_drop_on_store(
         return;
     };
     let trade = Trade::Sell { slot };
-    let prompt = prompt_at_npc_price(trade, &item, session.npc_id, &item_data, &names);
+    let prompt = prompt_at_npc_price(trade, &item, session.npc_id, &tables);
     if prompt.is_none() {
         info!("store: ref {} cannot be sold to NPCs", item.ref_id);
         return;
@@ -1300,20 +1304,51 @@ fn prompt_at_npc_price(
     trade: Trade,
     item: &InventoryItem,
     npc_id: u32,
-    item_data: &ClientItemData,
-    names: &ClientTextNames,
+    tables: &Tables,
+) -> Option<QuantityPrompt> {
+    let price = tables.item_data.get(&(item.ref_id as i32))?.sell_price()?;
+    prompt_for_gold(trade, item, price, npc_id, tables)
+}
+
+/// The prompt before all of `item` goes into a storage, here and in the one of a
+/// guild, which takes `share` of the KeepingFee: 1 for all of it, 2 for half. No
+/// deposit is free, and that is what the player reads. The original has 0 for
+/// an item without a fee in the storage of the account
+/// `[F OpenVSRO, e404152d5]`.
+pub fn prompt_at_storage(
+    request: InventoryOperationRequest,
+    item: &InventoryItem,
+    share: u64,
+    npc_id: u32,
+    tables: &Tables,
+) -> Option<QuantityPrompt> {
+    let each = tables.item_data.get(&(item.ref_id as i32))?.keeping_fee();
+    let fee = u64::from(pieces(item)) * each / share;
+    prompt_for_gold(Trade::Deposit(request), item, fee.max(1), npc_id, tables)
+}
+
+fn prompt_for_gold(
+    trade: Trade,
+    item: &InventoryItem,
+    price: u64,
+    npc_id: u32,
+    tables: &Tables,
 ) -> Option<QuantityPrompt> {
     let ref_id = item.ref_id as i32;
-    let row = item_data.get(&ref_id)?;
-    let name = row.name_key().and_then(|key| names.name(key));
+    let key = tables.item_data.get(&ref_id)?.name_key();
+    let name = key.and_then(|key| tables.text_names.name(key));
     Some(QuantityPrompt {
         trade,
         ref_id,
         name: name.unwrap_or("?").to_string(),
-        prices: vec![(ShopCurrency::Gold, row.sell_price()?)],
-        max: stack_count(item).unwrap_or(1).max(1),
+        prices: vec![(ShopCurrency::Gold, price)],
+        max: pieces(item),
         npc_id,
     })
+}
+
+fn pieces(item: &InventoryItem) -> u16 {
+    stack_count(item).unwrap_or(1).max(1)
 }
 
 /// A click on a repurchase slot asks whether to buy its item back.
@@ -1324,8 +1359,6 @@ fn on_buyback_slot(
     tables: Res<Tables>,
     mut modal: ResMut<QuantityModal>,
 ) {
-    let item_data = &tables.item_data;
-    let names = &tables.text_names;
     let (Ok(&BuybackSlot(index)), Some(session)) = (slots.get(activate.entity), &store.session)
     else {
         return;
@@ -1334,7 +1367,7 @@ fn on_buyback_slot(
         return;
     };
     let trade = Trade::BuyBack { index };
-    modal.prompt = prompt_at_npc_price(trade, item, session.npc_id, &item_data, &names);
+    modal.prompt = prompt_at_npc_price(trade, item, session.npc_id, &tables);
 }
 
 /// The section of the original's box for the question of a sale.
@@ -1436,14 +1469,19 @@ pub fn sync_quantity_modal(
     let Some(question) = boxes.open(root, size, title) else {
         return;
     };
-    // buying starts at one piece, selling at the whole stack, and buying back always takes the
-    // whole stack
+    // buying starts at one piece and selling at the whole stack; what is bought back or stored goes
+    // whole
     let (answer, initial) = match prompt.trade {
         Trade::Buy { .. } => (("UIIT_STT_BUY", "Buy"), 1),
         Trade::Sell { .. } => (("UIIT_STT_SELL", "Sell"), prompt.max),
         Trade::BuyBack { .. } => (("UIIT_STT_RE_BUY_OBJECT", "Buy back"), prompt.max),
+        Trade::Deposit(_) => (("UIIT_STT_DEPOSIT", "Deposit"), prompt.max),
     };
-    let fixed = matches!(prompt.trade, Trade::BuyBack { .. });
+    let fixed = matches!(prompt.trade, Trade::BuyBack { .. } | Trade::Deposit(_));
+    let priced = match prompt.trade {
+        Trade::Deposit(_) => 1,
+        _ => u64::from(initial),
+    };
     amount.0 = initial;
 
     let answers = boxes.draw(&question, further, &controls, |id| {
@@ -1462,7 +1500,7 @@ pub fn sync_quantity_modal(
         boxes.write(&drawn, PRICE_LABEL, label);
         boxes.write(&drawn, PRICE_UNIT, unit);
         if let Some(&total) = drawn.text_by_id.get(&PRICE) {
-            let due = Text((price * u64::from(initial)).to_string());
+            let due = Text((price * priced).to_string());
             let line = (ModalTotalText(price), due);
             boxes.commands.entity(total).insert(line);
         }
@@ -1571,6 +1609,7 @@ fn on_modal_button(
                     npc_unique_id,
                     index,
                 }),
+                Trade::Deposit(request) => out.send(request),
             };
         }
     }
@@ -1600,21 +1639,30 @@ pub fn sync_modal_amount(
     }
 }
 
-/// The quantity modal and buy-carry are bound to the store session (parity
-/// with the storage window's `end_carry_with_storage`): when the session
-/// ends with them open (walk-away, deselect, another NPC's dialog), the
-/// prompt reset lets `sync_quantity_modal` despawn the click-swallowing
-/// scrim and clear the input focus, and the carry ghost is despawned.
-pub fn clear_modal_with_store(
-    state: Res<StoreState>,
+/// What the modal asks ends with the talk to its NPC, in the shop as at a
+/// storage (walk-away, deselect, another NPC's dialog): the prompt reset lets
+/// `sync_quantity_modal` despawn the click-swallowing scrim and clear the input
+/// focus.
+pub fn clear_modal_with_talk(
+    dialog: Res<NpcDialogState>,
+    ids: Query<&NetworkId>,
     mut modal: ResMut<QuantityModal>,
+) {
+    let talks_to = dialog.npc().and_then(|npc| ids.get(npc).ok());
+    let asks = modal.prompt.as_ref().map(|prompt| prompt.npc_id);
+    if asks.is_some() && asks != talks_to.map(|id| id.0) {
+        modal.prompt = None;
+    }
+}
+
+/// The buy-carry ends with the store session (parity with the storage window's
+/// `end_carry_with_storage`).
+pub fn end_carry_with_store(
+    state: Res<StoreState>,
     mut carry: ResMut<StoreCarry>,
     mut commands: Commands,
 ) {
     if state.session.is_none() {
-        if modal.prompt.is_some() {
-            modal.prompt = None;
-        }
         if let Some(data) = carry.0.take() {
             commands.entity(data.ghost).despawn();
         }
@@ -1644,13 +1692,83 @@ pub fn cleanup_store(
     carry.0 = None;
 }
 
+/// What the tests of the shop share with those of the storages.
 #[cfg(test)]
-mod test {
-    use bevy::text::TextEdit;
+pub(crate) mod testing {
+    use bevy::ecs::system::RunSystemOnce;
+    use packets::agent::character_data::{ItemTypeData, RentInfo};
 
     use super::*;
+    use crate::assets::textdata::itemdata::ItemData;
+
+    /// `pieces` of an item, in slot 13.
+    pub(crate) fn stack(ref_id: u32, pieces: u16) -> InventoryItem {
+        InventoryItem {
+            slot: 13,
+            rent: RentInfo::default(),
+            ref_id,
+            data: ItemTypeData::Expendable {
+                stack_count: pieces,
+                assimilation_prob: None,
+                mag_params: Vec::new(),
+            },
+        }
+    }
+
+    /// The tables with item 7, of which one piece costs `fee` to store.
+    pub(crate) fn tables(fee: u64) -> Tables {
+        let mut fields = vec![String::from("0"); 161];
+        fields[30] = fee.to_string();
+        let rows = [(7, crate::assets::textdata::test_row(fields))];
+        Tables {
+            item_data: ClientItemData::from_data(ItemData(rows.into())),
+            ..default()
+        }
+    }
+
+    /// What OK sends and what it costs, once `drop` has run for a player who lets go of slot 13:
+    /// 5 pieces, each 3 gold to store.
+    pub(crate) fn asks_on_drop<M>(
+        world: &mut World,
+        drop: impl IntoSystem<(), (), M>,
+    ) -> Option<(InventoryOperationRequest, u64)> {
+        let mut slots = vec![None; 14];
+        slots[13] = Some(stack(7, 5));
+        world.spawn((Player, Inventory { slots, ..default() }));
+        world.insert_resource(tables(3));
+        world.insert_resource(InventoryState {
+            drag: Some(13),
+            ..default()
+        });
+        let mut buttons = ButtonInput::default();
+        buttons.press(MouseButton::Left);
+        world.insert_resource(buttons);
+        world.init_resource::<QuantityModal>();
+        world.run_system_once(drop).expect("the system runs");
+        assert_eq!(world.resource::<InventoryState>().drag, None);
+
+        let prompt = world.resource_mut::<QuantityModal>().prompt.take()?;
+        match prompt.trade {
+            Trade::Deposit(request) => Some((request, prompt.prices[0].1)),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::text::TextEdit;
+
+    use packets::agent::inventory::StoragePutRequest;
+
+    use super::testing::{stack, tables};
+    use super::*;
+    use crate::net::connection::{AgentConnection, SilkroadConnection};
+    use crate::net::out::sent_by;
     use crate::plugins::hud::focus::HudDialog;
-    use crate::plugins::hud::message_box::testing::{box_app, file_comes};
+    use crate::plugins::hud::message_box::testing::{box_app, control, file_comes};
+    use crate::plugins::hud::npc_dialog::model::DialogPage;
 
     /// Four `GDR_STORE` blocks exist at 370 / 317 / 360 / 317; the 370 one is
     /// gated on `RENEWAL_SHOP_SYSTEM` + `RESTORE_SOLDITEM_INSHOP`, both defined
@@ -1724,30 +1842,45 @@ mod test {
         opt_level: 0,
     };
 
-    /// The question of a trade of up to `max` pieces.
+    /// The question of a trade of up to `max` pieces with NPC 7.
+    fn question(trade: Trade, max: u16, prices: &[(ShopCurrency, u64)]) -> QuantityModal {
+        QuantityModal {
+            prompt: Some(QuantityPrompt {
+                trade,
+                ref_id: 4,
+                name: String::from("HP Recovery potion"),
+                prices: prices.to_vec(),
+                max,
+                npc_id: 7,
+            }),
+        }
+    }
+
+    /// That question in its box.
     fn asked(trade: Trade, max: u16, prices: &[(ShopCurrency, u64)]) -> App {
         let mut app = box_app();
         app.init_resource::<ModalAmount>()
-            .insert_resource(QuantityModal {
-                prompt: Some(QuantityPrompt {
-                    trade,
-                    ref_id: 4,
-                    name: String::from("HP Recovery potion"),
-                    prices: prices.to_vec(),
-                    max,
-                    npc_id: 7,
-                }),
-            })
+            .insert_resource(question(trade, max, prices))
             .add_systems(Update, (sync_quantity_modal, sync_modal_amount).chain());
         app.update();
         file_comes(&mut app, QUESTION_SECTION, ICON..=PRICE_UNIT);
         app
     }
 
-    /// Buying starts at one piece, selling at the whole stack; what is bought back comes back
+    /// What stores the whole of slot 13.
+    fn deposit() -> InventoryOperationRequest {
+        InventoryOperationRequest::InventoryToStorage(StoragePutRequest {
+            source: 13,
+            target: 4,
+            npc_unique_id: 7,
+        })
+    }
+
+    /// Buying starts at one piece, selling at the whole stack; what is bought back or stored goes
     /// whole, and nobody types there. A single piece leaves nothing to type either.
     /// `[F OpenVSRO, e404152d5: CItemMallConfirmBuy::InitializePurchaseDetails,
-    /// CIFInventory::OpenSellDialog, CIFInventory::OpenBuybackDialog]`
+    /// CIFInventory::OpenSellDialog, CIFInventory::OpenBuybackDialog,
+    /// CIFInventory::OpenStorageDepositDialog]`
     #[test]
     fn a_question_opens_with_the_amount_of_its_trade() {
         let sell = Trade::Sell { slot: 13 };
@@ -1756,11 +1889,12 @@ mod test {
         // how many buttons there are
         for (trade, max, amount, typed, focused, buttons) in [
             (BUY, 50, 1, Some("1"), true, 4),
-            (sell, 50, 50, Some("50"), true, 4),
+            (sell.clone(), 50, 50, Some("50"), true, 4),
             (sell, 1, 1, Some("1"), false, 4),
             (back, 50, 50, None, false, 2),
+            (Trade::Deposit(deposit()), 50, 50, None, false, 2),
         ] {
-            let mut app = asked(trade, max, &[(ShopCurrency::Gold, 30)]);
+            let mut app = asked(trade.clone(), max, &[(ShopCurrency::Gold, 30)]);
             let world = app.world_mut();
             assert_eq!(world.resource::<ModalAmount>().0, amount, "{trade:?}");
             let field = world
@@ -1801,6 +1935,63 @@ mod test {
         assert_eq!(world.get::<Node>(answers).map(|node| node.top), Some(lower));
     }
 
+    /// The fee is for the whole stack. The storage hears of it with the answer, once.
+    #[test]
+    fn a_deposit_costs_its_fee_and_goes_out_with_the_answer() {
+        let mut app = asked(Trade::Deposit(deposit()), 50, &[(ShopCurrency::Gold, 75)]);
+        app.init_resource::<PendingStoreOp>();
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let world = app.world_mut();
+        world.spawn((connection, AgentConnection));
+        let mut due = world.query_filtered::<&Text, With<ModalTotalText>>();
+        assert_eq!(due.single(world).expect("one line").0, "75");
+
+        let entity = control(world, OK).expect("the box is drawn");
+        for _ in 0..2 {
+            world.trigger(Activate { entity });
+        }
+        let mut servers = world.query::<&SilkroadConnection>();
+        let sent = servers.single(world).expect("one server").queued();
+        let want = sent_by(|out: NetOut| {
+            out.send(deposit());
+        });
+        assert_eq!(sent, want);
+        assert!(world.resource::<QuantityModal>().prompt.is_none());
+    }
+
+    /// The fee of a guild's storage is rounded down, and no deposit is free.
+    #[test]
+    fn a_deposit_costs_the_fee_of_every_piece() {
+        for (pieces, each, share, fee) in [(5, 3, 1, 15), (5, 3, 2, 7), (1, 1, 2, 1), (5, 0, 1, 1)]
+        {
+            let item = stack(7, pieces);
+            let prompt = prompt_at_storage(deposit(), &item, share, 7, &tables(each));
+            let prices = prompt.map(|prompt| prompt.prices);
+            let want = vec![(ShopCurrency::Gold, fee)];
+            assert_eq!(prices, Some(want), "{pieces} of {each}, share {share}");
+        }
+    }
+
+    #[test]
+    fn a_question_ends_with_the_talk_to_its_npc() {
+        for (talks_to, stays) in [(Some(7), true), (Some(8), false), (None, false)] {
+            let mut world = World::new();
+            let npc = talks_to.map(|id| world.spawn(NetworkId(id)).id());
+            world.insert_resource(match npc {
+                Some(npc) => NpcDialogState::Open {
+                    npc,
+                    page: DialogPage::Options,
+                    offers: vec![],
+                },
+                None => NpcDialogState::Closed,
+            });
+            world.insert_resource(question(BUY, 50, &[(ShopCurrency::Gold, 30)]));
+            world.run_system_once(clear_modal_with_talk).unwrap();
+            let asks = world.resource::<QuantityModal>().prompt.is_some();
+            assert_eq!(asks, stays, "talks to {talks_to:?}");
+        }
+    }
+
     #[test]
     fn a_number_above_the_stack_becomes_the_stack() {
         let mut app = asked(BUY, 50, &[(ShopCurrency::Gold, 30)]);
@@ -1823,24 +2014,13 @@ mod test {
     #[test]
     fn the_buyback_strip_starts_with_the_last_sale() {
         use crate::assets::textdata::itemdata::ItemData;
-        use packets::agent::character_data::{ItemTypeData, RentInfo};
 
         let mut fields = vec![String::from("0"); 161];
         fields[54] = String::from("item\\china\\weapon\\icon_spear.ddj");
         let rows = [(7, crate::assets::textdata::test_row(fields))];
         let item_data = ClientItemData::from_data(ItemData(rows.into()));
-        let sold = |ref_id, stack_count| InventoryItem {
-            slot: 13,
-            rent: RentInfo::default(),
-            ref_id,
-            data: ItemTypeData::Expendable {
-                stack_count,
-                assimilation_prob: None,
-                mag_params: Vec::new(),
-            },
-        };
 
-        let strip = buyback_strip(&[sold(7, 1), sold(9, 12)], &item_data);
+        let strip = buyback_strip(&[stack(7, 1), stack(9, 12)], &item_data);
         let spear = "media://icon/item/china/weapon/icon_spear.ddj";
         let first = BuybackSlotArt {
             icon: Some(spear.to_string()),

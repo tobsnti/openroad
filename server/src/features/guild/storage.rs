@@ -36,6 +36,15 @@ use crate::store::Storage;
 use crate::talk::counter;
 use crate::world::{Reason, SessionId, World};
 
+/// The storage in the item log, for gold with the original's numbers
+/// [F OpenVSRO, 3fd41c714].
+const GOLD_IN: u8 = 29;
+const GOLD_OUT: u8 = 39;
+/// Those for items are ours, as none of the original is known for them. It gives
+/// these two to nothing [F OpenVSRO, e404152d5].
+const ITEM_IN: u8 = 254;
+const ITEM_OUT: u8 = 255;
+
 pub(super) fn register(r: &mut Registrar) {
     r.handle(open, Phases::GAME);
     r.handle(list, Phases::GAME);
@@ -253,6 +262,12 @@ fn leaves(world: &mut World, uid: u32) {
     }
 }
 
+/// The character `uid` and the guild whose storage it has open.
+fn with_guild(world: &World, uid: u32) -> (u32, u32) {
+    let (number, _) = guild_of(world, uid).expect("it has its storage open");
+    (uid, number)
+}
+
 fn rearrange(
     world: &mut World,
     uid: u32,
@@ -271,8 +286,9 @@ fn put(
     uid: u32,
     GuildStoragePutRequest(request): GuildStoragePutRequest,
 ) -> Result<InventoryOperationResult, u16> {
-    let target = OfGuild::put(world, uid, &request)?;
-    let source = request.source;
+    let mut item = OfGuild::put(world, uid, &request)?;
+    world.log_item_of_guild(ITEM_IN, with_guild(world, uid), &mut item);
+    let (source, target) = (request.source, item.slot);
     Ok(InventoryOperationResult::InventoryToGuildStorage { source, target })
 }
 
@@ -281,8 +297,9 @@ fn take(
     uid: u32,
     GuildStorageTakeRequest(request): GuildStorageTakeRequest,
 ) -> Result<InventoryOperationResult, u16> {
-    let target = OfGuild::take(world, uid, &request)?;
-    let source = request.source;
+    let mut item = OfGuild::take(world, uid, &request)?;
+    world.log_item_of_guild(ITEM_OUT, with_guild(world, uid), &mut item);
+    let (source, target) = (request.source, item.slot);
     Ok(InventoryOperationResult::GuildStorageToInventory { source, target })
 }
 
@@ -292,6 +309,7 @@ fn put_gold(
     GuildStorageGoldPutRequest(request): GuildStorageGoldPutRequest,
 ) -> Result<InventoryOperationResult, u16> {
     let amount = OfGuild::put_gold(world, uid, request.amount)?;
+    world.log_gold_of_guild(GOLD_IN, with_guild(world, uid), amount);
     Ok(InventoryOperationResult::InventoryGoldToGuildStorage { amount })
 }
 
@@ -301,5 +319,6 @@ fn take_gold(
     GuildStorageGoldTakeRequest(request): GuildStorageGoldTakeRequest,
 ) -> Result<InventoryOperationResult, u16> {
     let amount = OfGuild::take_gold(world, uid, request.amount)?;
+    world.log_gold_of_guild(GOLD_OUT, with_guild(world, uid), amount);
     Ok(InventoryOperationResult::GuildStorageGoldToInventory { amount })
 }

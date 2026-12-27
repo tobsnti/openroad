@@ -68,8 +68,9 @@ outgoing hold per action and a way to keep later frames waiting.
 8. **Item log.** What passes from one character to another (a trade, a sale at a stall)
    gets a line for each side in `item_log`, in the same transaction as the action. An
    item thrown away, picked up, given by the server or handed in for a quest gets one,
-   too, with 0 for the other side. Lines are only added, and they outlive the
-   characters and items they name.
+   too, with 0 for the other side. What a member puts into the storage of its guild or
+   takes out gets one with the guild's number. Lines are only added, and they outlive
+   the characters, guilds and items they name.
 9. **One server per database.** A server holds a lock on its database as long as it
    is connected. The next one waits for it, 5 s at most, before it reads anything:
    one that was killed may have left its last transaction running there.
