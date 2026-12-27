@@ -68,10 +68,9 @@ fn striker(world: &World, uid: u32) -> Option<(u32, MonsterRef)> {
     monster.or_else(|| world.companion(uid).map(|c| (c.ref_id, c.data)))
 }
 
-/// The radius of the body of the character or companion `uid`.
+/// The radius of the body of the monster, the companion or the character `uid`.
 pub(crate) fn radius(world: &World, uid: u32) -> f32 {
-    let companion = world.companion(uid);
-    companion.map_or(CHARACTER_RADIUS, |companion| companion.data.radius)
+    striker(world, uid).map_or(CHARACTER_RADIUS, |(_, data)| data.radius)
 }
 
 /// The attacks of monster or companion `uid`. Most transports have none.
@@ -309,33 +308,34 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, Toll) {
 }
 
 /// After the hits of `blow`: what they dealt a monster counts for who struck it
-/// ([`attack::lost`]), and a companion that has an attack fights who struck it, even if
-/// they dealt none, unless it fights already [F OpenVSRO, e404152d5]. One without goes on
-/// with what it is about. A character is [`hurt`].
+/// ([`attack::lost`]), and anybody else is [`hurt`].
 fn landed(world: &mut World, blow: &Blow, toll: Toll) {
     let uid = blow.target;
-    if world.monster(uid).is_some() {
-        if toll.dealt > 0 {
-            attack::lost(world, blow.by, uid, toll.dealt, BARS_SOURCE_DAMAGE);
-        }
-    } else if let Some(companion) = world.companion(uid) {
+    if world.monster(uid).is_none() {
+        hurt(world, uid, blow.skill.cast.skill, toll, blow.by);
+    } else if toll.dealt > 0 {
+        attack::lost(world, blow.by, uid, toll.dealt, BARS_SOURCE_DAMAGE);
+    }
+}
+
+/// After hits of `by` with `skill` on `uid`, a companion or a character. A companion that has
+/// an attack fights who struck it, even if they dealt none, unless it fights already
+/// [F OpenVSRO, e404152d5]. One without goes on with what it is about.
+///
+/// A character gets up if it sits, even if they dealt none [F OpenVSRO, e404152d5], and is in
+/// a fight, in the saddle too [U]; what it wears may lose a point and what it plays may end,
+/// then it has [`lost`] what they dealt, and after it the others their parts.
+pub(super) fn hurt(world: &mut World, uid: u32, skill: u32, toll: Toll, by: u32) {
+    if let Some(companion) = world.companion(uid) {
         if !matches!(companion.task, Task::Fights(_)) && !attacks(world, uid).is_empty() {
-            world.companion_mut(uid).expect("just seen").task = Task::Fights(blow.by);
+            world.companion_mut(uid).expect("just seen").task = Task::Fights(by);
         }
         if toll.dealt > 0 {
             world.tell_companion_hp(uid, BARS_SOURCE_DAMAGE);
         }
-    } else {
-        let by = world.master(blow.by);
-        hurt(world, uid, blow.skill.cast.skill, toll, by);
+        return;
     }
-}
-
-/// After hits with `skill` on the character `uid`, those of the monster or the character
-/// `by`: it gets up if it sits, even if they dealt none [F OpenVSRO, e404152d5], and is in a
-/// fight, in the saddle too [U]; what it wears may lose a point and what it plays may end,
-/// then it has [`lost`] what they dealt, and after it the others their parts.
-pub(super) fn hurt(world: &mut World, uid: u32, skill: u32, toll: Toll, by: u32) {
+    let by = world.master(by);
     // One that shared the hits on another of the same area may have died of them.
     if world.player(uid).is_some_and(|player| player.dead) {
         return;

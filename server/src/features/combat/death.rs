@@ -103,10 +103,10 @@ pub(super) fn state(uid: u32, kind: u8, value: u8) -> Packet {
     })
 }
 
-/// Whether `uid` can be struck by who is no character: a monster that lives; a growth
-/// pet or a transport that lives, is not new ([`Companion::spared_until`]) and whose owner
-/// is not spared, never a grab pet; a character in the game, alive and neither untouchable
-/// nor an invincible or invisible game master [F OpenVSRO, e404152d5].
+/// Whether `uid` can be struck, by whomever: a monster that lives; a growth pet or a
+/// transport that lives, is not new ([`Companion::spared_until`]) and whose owner is not
+/// spared, never a grab pet; a character in the game, alive and neither untouchable nor an
+/// invincible or invisible game master [F OpenVSRO, e404152d5].
 ///
 /// [`Companion::spared_until`]: crate::companion::Companion::spared_until
 pub(crate) fn attackable(world: &World, uid: u32) -> bool {

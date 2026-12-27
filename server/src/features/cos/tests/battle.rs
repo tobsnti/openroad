@@ -1,12 +1,13 @@
 //! A wolf in a fight.
 
+use packets::agent::cape::CapeRequest;
 use packets::agent::ingame::{LIFE_STATE_DEAD, STATE_KIND_LIFE};
 use packets::agent::pet::PetActionRequest;
 
 use super::pets::{call, stored, with_pets, FLUTE};
 use crate::companion::Task;
 use crate::features::testing::fight::{add_robbers, lair, MANGNYANG, THIEF};
-use crate::features::testing::{character, frames, opcodes, row, send, shard, steps};
+use crate::features::testing::{character, frames, opcodes, row, send, shard, steps, REGION};
 use crate::store::{Character, Item};
 use crate::world::{SessionId, World};
 
@@ -18,6 +19,7 @@ pub(super) const SPARED: u64 = 180;
 pub(super) fn scene(x: f32) -> (World, [(SessionId, u32); 2], u32, u32) {
     let mut refdata = with_pets(lair(MANGNYANG, "0"));
     add_robbers(&mut refdata);
+    refdata.add_regions(&format!("{REGION}\t0\t0\tx\tx\t1\t1\t-1\n"));
     let kind = [(1, "3824"), (7, "1"), (8, "2"), (14, "1566")];
     let reach = [(21, "10"), (22, "1"), (66, "100"), (67, "80")];
     let hit = ["6386804", "5", "104", "23", "25", "104", "28003", "2", "1"];
@@ -63,6 +65,25 @@ pub(super) fn told(world: &mut World, session: SessionId, opcode: u16) -> Vec<Ve
     told.filter(|frame| frame.0 == opcode)
         .map(|frame| frame.1)
         .collect()
+}
+
+/// It goes for Ada once she wears another cape than Hero, and not before.
+#[test]
+fn a_wolf_is_sent_at_a_foe() {
+    let (mut world, [(hero, _), (ada, foe)], wolf, _) = scene(969.0);
+    steps(&mut world, SPARED);
+    let hp = |world: &World| world.player(foe).unwrap().character.hp;
+    let full = hp(&world);
+    for foes in [false, true] {
+        sends(&mut world, hero, wolf, foe);
+        assert_eq!(told(&mut world, hero, 0xB0C5).is_empty(), foes);
+        steps(&mut world, 300);
+        assert_eq!(hp(&world) < full, foes);
+        for (session, cape) in [(hero, 1), (ada, 2)] {
+            send(&mut world, session, CapeRequest { cape });
+        }
+        steps(&mut world, 300);
+    }
 }
 
 /// In its first 6 s a pet neither fights nor is fought; after them it goes for the

@@ -1,12 +1,13 @@
 //! Characters in the suits of the jobs: a thief against who is none.
 
-use super::foes::{crowd, OF_17};
+use super::foes::{crowd, refused, OF_17};
 use super::kill::levels;
 use crate::features::testing::fight::attack;
-use crate::features::testing::transport::{add_transport, SUITS};
-use crate::features::testing::{frames, send};
+use crate::features::testing::transport::{add_transport, transport_is_out, SUITS};
+use crate::features::testing::{frames, send, steps};
 use crate::outfit::SUIT_SLOT;
 use crate::store::Item;
+use crate::tick::STEPS_PER_SECOND;
 use crate::world::{SessionId, World};
 
 /// Characters 5 units apart in `suits` and in no cape, who may fight.
@@ -43,4 +44,24 @@ fn who_kills_a_foe_of_its_job_gains_by_it() {
         let exp = |uid| world.player(uid).unwrap().character.exp;
         assert_eq!([exp(a), exp(b)], [10_000 + 3 * 376, 10_000 - 6 * 376]);
     }
+}
+
+/// The transport of a trader is struck for it by a thief, until it is dead, but neither by a
+/// hunter nor by its owner.
+#[test]
+fn a_foe_strikes_the_transport_of_a_trader() {
+    let [trader, thief, hunter] = SUITS;
+    let (mut world, cast) = suited(&[trader, thief, hunter]);
+    let transport = transport_is_out(&mut world, cast[0], Vec::new());
+    let [trader, thief, hunter] = [0, 1, 2].map(|at| cast[at].0);
+    for friend in [trader, hunter] {
+        assert_eq!(refused(&mut world, friend, attack(transport)), Some(0x3006));
+    }
+    let hp = world.companion(transport).unwrap().hp;
+    assert_eq!(refused(&mut world, thief, attack(transport)), None);
+    assert!(world.companion(transport).unwrap().hp < hp);
+    world.companion_mut(transport).unwrap().hp = 1;
+    steps(&mut world, 3 * STEPS_PER_SECOND);
+    let dead = world.companion(transport).is_none_or(|pet| pet.hp == 0);
+    assert!(dead);
 }
