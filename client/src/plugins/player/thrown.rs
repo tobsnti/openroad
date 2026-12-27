@@ -39,7 +39,9 @@ pub(super) fn slide_thrown(
         }
         if there {
             let mut body = commands.entity(body);
-            body.try_remove::<Thrown>().try_insert(NeedsGroundSnap);
+            let server_y = Some(thrown.to.y);
+            body.try_remove::<Thrown>()
+                .try_insert(NeedsGroundSnap { server_y });
         }
     }
 }
