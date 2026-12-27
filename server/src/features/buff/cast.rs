@@ -421,6 +421,16 @@ pub(crate) fn divides(world: &World, uid: u32) -> Option<u32> {
     on(world, uid).find_map(|b| b.buff.divides)
 }
 
+/// Who takes a part of each hit on `uid`, a `magical` or a physical one, for a link to it
+/// ([`Buff::takes`]), and how many percent.
+pub(crate) fn taker(world: &World, uid: u32, magical: bool) -> Option<(u32, u32)> {
+    let takes = |b: &Active| (b.of.map(|of| of.0), b.buff.takes[usize::from(magical)]);
+    on(world, uid).find_map(|b| match takes(b) {
+        (Some(by), percent @ 1..) => Some((by, percent)),
+        _ => None,
+    })
+}
+
 /// Each step: an aura goes on to who of the party is in its area, and ends for who is
 /// not, or whose caster lost it. One that heals gives to who of them has the least of
 /// their HP left; it starts on its caster alone, who so gets the first of it

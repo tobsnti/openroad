@@ -294,6 +294,9 @@ pub struct Buff {
     /// The percent of each hit that the party of whom it is on takes for them
     /// (`'lkdd'`) [F OpenVSRO, e404152d5].
     pub divides: Option<u32>,
+    /// The percent of each physical and of each magical hit on whom it is on that its
+    /// caster takes for them (`'lkdr'`) [F OpenVSRO, e404152d5].
+    pub takes: [u32; 2],
     pub heal: Option<Heal>,
     pub revives: Option<Revival>,
     /// Whether no other of its group takes its place (`'cbuf'`).
@@ -803,7 +806,8 @@ impl RefData {
         let heals = row.param("heal").is_some();
         let read = |key| match key {
             "dura" | "cbuf" | "reqi" | "getv" | "efr" | "efta" | "eshp" => true,
-            "heal" | "mwhh" | "mwmh" | "puls" | "lnks" | "lkdd" | "resu" => true,
+            "heal" | "mwhh" | "mwmh" | "puls" | "resu" => true,
+            "lnks" | "lkdd" | "lkdr" => true,
             _ => Boosts::reads(key),
         };
         let aura = row.param("efta").is_some();
@@ -851,6 +855,14 @@ impl RefData {
             }),
             _ => None,
         };
+        let takes = match row.param("lkdr") {
+            Some(&[kind, percent, 0, ..]) => {
+                let percent = whole(percent)?;
+                [4, 8].map(|of| if kind & of != 0 { percent } else { 0 })
+            }
+            Some(_) => return None,
+            None => [0; 2],
+        };
         let whose = row.targets_dead() == revives.is_some();
         let others = row.targets_ally() && !row.targets_enemy() && whose;
         if !row.is_castable() || row.target_required() && !others {
@@ -870,6 +882,7 @@ impl RefData {
             dura_ms,
             link,
             divides: row.param_after("lkdd").and_then(whole),
+            takes,
             heal,
             revives,
             kept: row.param("cbuf").is_some(),
