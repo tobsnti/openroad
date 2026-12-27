@@ -44,7 +44,7 @@ use super::exchange::model::ExchangeState;
 use super::exchange::ui::ExchangeWindowRoot;
 use super::focus::{HudDialog, HudWindow};
 use super::game_window::ChromeDragTarget;
-use super::inventory::drop_item::DropConfirm;
+use super::inventory::drop_item::{DropConfirm, DropPrompt};
 use super::inventory::model::InventoryState;
 use super::inventory::ui::InventoryRoot;
 use super::minimap::{spawn_minimap, MinimapState};
@@ -644,6 +644,17 @@ fn party_form() {
 fn petition() {
     open_and_close("petition", |world, open| {
         world.resource_mut::<PendingPetition>().0 = open.then_some(Question::DeleteLetter);
+    });
+}
+
+/// Whether an item goes to the ground, where anyone may take it.
+#[test]
+fn drop_confirm() {
+    open_and_close("drop_confirm", |world, open| {
+        world.resource_mut::<DropConfirm>().prompt = open.then(|| DropPrompt {
+            slot: 13,
+            name: String::new(),
+        });
     });
 }
 

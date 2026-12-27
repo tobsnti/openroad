@@ -33,6 +33,7 @@ use packets::agent::prelude::{InventoryOperationRequest, ItemDropRequest};
 
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
+use crate::plugins::hud::focus::{HudDialog, HudWindow};
 use crate::plugins::hud::game_window::{abs_node, box_ground};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{
@@ -233,9 +234,10 @@ pub fn sync_drop_confirm(
         )
         .to_string();
 
-    // Captured out of the button loop so the root can point Enter at Confirm
-    // (`hud::focus::HudDialog`).
+    // Captured out of the button loop so the root can point Enter and Escape at
+    // them.
     let mut confirm_button = None;
+    let mut close_button = None;
     let root = commands
         .spawn((
             DropConfirmRoot,
@@ -312,6 +314,8 @@ pub fn sync_drop_confirm(
                         spawned.observe(on_drop_confirm_button);
                         if is_confirm {
                             confirm_button = Some(spawned.id());
+                        } else {
+                            close_button = Some(spawned.id());
                         }
                         spawned.with_children(|b| {
                             b.spawn((
@@ -332,10 +336,10 @@ pub fn sync_drop_confirm(
                 });
         })
         .id();
-    if let Some(confirm_button) = confirm_button {
+    if let Some((confirm_button, close_button)) = confirm_button.zip(close_button) {
         commands
             .entity(root)
-            .insert(crate::plugins::hud::focus::HudDialog { confirm_button });
+            .insert((HudDialog { confirm_button }, HudWindow { close_button }));
     }
 }
 
