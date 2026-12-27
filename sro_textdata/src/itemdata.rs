@@ -608,6 +608,14 @@ impl ItemDataRow {
         }
     }
 
+    /// The place among [`Self::white_values`] of the one that `stone`, an
+    /// attribute stone, gives another roll. `None` if this kind has no such value.
+    pub fn rolled_by(&self, stone: &ItemDataRow) -> Option<usize> {
+        let name = stone.param_desc(1)?;
+        let mut values = self.white_values().iter();
+        values.position(|value| value.stone == name)
+    }
+
     /// How far `variance` moves `stat` of this item from its lower to its upper
     /// bound, from 0 to 1, which its tooltip shows as `(+NN%)`. `None` where no
     /// roll does.
@@ -1169,7 +1177,7 @@ mod test {
         assert_eq!(sword.stat_value(StatRange::Defense, full, 5), None);
     }
 
-    /// The third roll is the defence of a garment and the block rate of a shield.
+    /// The fourth roll is the defence of a garment and the block rate of a shield.
     #[test]
     fn each_kind_of_equipment_has_its_own_rolls() {
         let columns = [(65, "2"), (66, "2.5"), (74, "10"), (75, "20")];
