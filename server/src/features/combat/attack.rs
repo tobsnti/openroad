@@ -45,6 +45,7 @@ use super::death;
 use super::knockdown;
 use super::stance;
 use super::target;
+use super::wall;
 use super::wear;
 use crate::boosts::Imbue;
 use crate::casting;
@@ -835,11 +836,8 @@ fn hits(
     let imbue = imbue.filter(|_| skill.imbued > 0);
     let (mut entities, mut tolls) = (Vec::new(), Vec::new());
     for (target, share, jumped) in reached(world, uid, target, skill, imbue) {
-        let (hits, toll) = strike(world, uid, target, share, jumped, skill, imbue);
-        entities.push(PerEntityDamage {
-            target: world.mover(target),
-            hits,
-        });
+        let (told, toll) = strike(world, uid, target, share, jumped, skill, imbue);
+        entities.extend(told);
         tolls.push((target, toll));
     }
     let instance_count = skill.hits;
@@ -851,8 +849,8 @@ fn hits(
 }
 
 /// The hits of `uid` with `skill` on `target`, which takes `share` percent of
-/// their damage ([`damage::roll`]), and their [`Toll`], under `imbue`.
-/// Of a hit that `jumped` there, it takes only what is magical
+/// their damage ([`damage::roll`]), as they are told ([`wall::told`]), and their [`Toll`],
+/// under `imbue`. Of a hit that `jumped` there, it takes only what is magical
 /// [F OpenVSRO, e404152d5].
 fn strike(
     world: &mut World,
@@ -862,7 +860,7 @@ fn strike(
     jumped: bool,
     skill: &AttackSkill,
     imbue: Option<Imbue>,
-) -> (Vec<SkillPartDamage>, Toll) {
+) -> (impl Iterator<Item = PerEntityDamage>, Toll) {
     let player = world.player(uid).expect("an attacker is a player");
     let berserk = world.body_state(uid) == BODY_STATE_BERSERK;
     let boosts = world.boosts(uid);
@@ -870,21 +868,22 @@ fn strike(
         let hitter = damage::hitter(&player.character, &boosts, berserk, skill, world.refdata());
         (hitter, target::guard(world, target, skill))
     };
-    let mut blow = part(skill);
+    let mut parts = vec![part(skill)];
+    parts.extend(imbue.map(|imbue| part(&damage::imbued(skill, imbue))));
     if jumped && !skill.magical {
-        blow.0.class = 0.0;
+        parts[0].0.class = 0.0;
     }
     if !jumped {
-        blow.1.falls = knockdown::fall(world, uid, target, skill.cast.skill);
+        parts[0].1.falls = knockdown::fall(world, uid, target, skill.cast.skill);
     }
-    let added = imbue.map(|imbue| part(&damage::imbued(skill, imbue)));
     let mut shares = Shares::of(world, target, skill);
     let mut hp = *target::hp(world, target);
     let dice = fighter(world, uid).dice.get(&skill.cast.skill).copied();
     let mut dice = dice.unwrap_or_default();
+    let walled = wall::takes(world, target, skill, &mut parts, &mut dice);
     let (hits, dealt) = damage::roll(
-        &blow,
-        added.as_ref(),
+        &parts[0],
+        parts.get(1),
         skill,
         |amount| shares.kept((amount * share / 100).max(1)),
         &mut hp,
@@ -900,13 +899,16 @@ fn strike(
     }
     let imbue = imbue.map(|imbue| imbue.skill);
     for skill in imbue.into_iter().chain([skill.cast.skill]) {
-        ailment::bring(world, uid, target, skill, struck);
+        let walled = walled.as_ref();
+        if !walled.is_some_and(|walled| walled.keeps_off(world.refdata(), skill)) {
+            ailment::bring(world, uid, target, skill, struck);
+        }
     }
     let down = |hit: &SkillPartDamage| matches!(hit.effect, HitEffect::Displaced { .. });
-    if let Some(fall) = blow.1.falls.filter(|_| hits.iter().any(down)) {
+    if let Some(fall) = parts[0].1.falls.filter(|_| hits.iter().any(down)) {
         knockdown::fell(world, target, fall, skill.cast.duration_ms);
     }
-    (hits, toll)
+    (wall::told(world.mover(target), hits, walled), toll)
 }
 
 /// `source` changed the HP of `uid`, or a state came or went. Who has that monster

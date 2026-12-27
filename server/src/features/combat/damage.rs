@@ -45,6 +45,12 @@ const LEAD_MOST: f32 = 0.3;
 /// The most a hit deals, what its three bytes on the wire hold.
 const MOST: f32 = 16_777_215.0;
 
+/// A hit that lands on nothing.
+pub(super) const NOTHING: SkillPartDamage = SkillPartDamage {
+    killing_blow: false,
+    effect: HitEffect::NoPayload { arm: 8 },
+};
+
 /// What an attacker brings to a hit.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Hitter {
@@ -89,6 +95,8 @@ pub(crate) struct Guard {
     pub taken: f32,
     /// How the hit may knock it down ([`super::knockdown::fall`]).
     pub falls: Option<Fall>,
+    /// The wall it holds takes the hit whole ([`super::wall::takes`]).
+    pub walled: bool,
 }
 
 /// What a hit that knocks down does.
@@ -118,6 +126,7 @@ pub(crate) fn monster_guard(monster: &MonsterRef, skill: &AttackSkill) -> Guard 
         ignore_critical: 0.0,
         taken: 1.0,
         falls: None,
+        walled: false,
     }
 }
 
@@ -203,7 +212,8 @@ pub(crate) struct Dice {
 /// tells both, of which the target takes what `takes` makes of it
 /// [F OpenVSRO, e404152d5]. A skill that brings states alone always lands, and takes
 /// nothing off [F OpenVSRO, e404152d5]. A hit that knocks the target down (arm 4) says
-/// where to, and those after it land on nothing [F OpenVSRO, e404152d5].
+/// where to, and those after it land on nothing [F OpenVSRO, e404152d5]. So do all behind
+/// a wall that takes them whole.
 pub(crate) fn roll(
     (h, guard): &(Hitter, Guard),
     imbue: Option<&(Hitter, Guard)>,
@@ -213,6 +223,9 @@ pub(crate) fn roll(
     dice: &mut Dice,
     rng: &mut Rng,
 ) -> (Vec<SkillPartDamage>, u32) {
+    if guard.walled {
+        return (vec![NOTHING; usize::from(skill.hits)], 0);
+    }
     let berserk = if h.berserk { DamageValue::BERSERK } else { 0 };
     if skill.harmless.is_some() {
         let kind = DamageValue::KIND_NORMAL | DamageValue::STATES_ALONE | berserk;
@@ -223,15 +236,11 @@ pub(crate) fn roll(
         };
         return (vec![hit; usize::from(skill.hits)], 0);
     }
-    let nothing = |arm| SkillPartDamage {
-        killing_blow: false,
-        effect: HitEffect::NoPayload { arm },
-    };
     let mut hits = Vec::new();
     let (mut dealt, mut fell) = (0, false);
     for _ in 0..skill.hits {
         if *hp == 0 || fell {
-            hits.push(nothing(8));
+            hits.push(NOTHING);
             continue;
         }
         let chance = lowered(h.critical, guard.ignore_critical);
@@ -240,7 +249,12 @@ pub(crate) fn roll(
         // the draw [V original server].
         let block = lowered(guard.block, h.ignore_block);
         if block > 0 && comes_up(dice.block.get_or_insert(block), block, rng) {
-            hits.push(nothing(HIT_ARM_AVOIDED));
+            hits.push(SkillPartDamage {
+                effect: HitEffect::NoPayload {
+                    arm: HIT_ARM_AVOIDED,
+                },
+                ..NOTHING
+            });
             continue;
         }
         let mut amount = hit(h, guard, critical, rng);
@@ -340,6 +354,7 @@ pub(crate) fn guard(
         ignore_critical: boosts.on(Value::IgnoreCritical, 0.0),
         taken: boosts.taken(skill.magical),
         falls: None,
+        walled: false,
     }
 }
 
@@ -681,6 +696,7 @@ mod tests {
                     ignore_critical: 0.0,
                     taken: 1.0,
                     falls: None,
+                    walled: false,
                 };
                 let hits = (0..50_000).map(|_| hit(&h, &guard, false, &mut rng));
                 hits.collect()
