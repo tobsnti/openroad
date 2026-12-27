@@ -1,6 +1,7 @@
 pub mod academy;
 pub mod alchemy;
 pub mod barena;
+pub mod cape;
 pub mod character_data;
 pub mod chat;
 pub mod consignment;
@@ -41,6 +42,7 @@ pub mod prelude {
     pub use crate::agent::academy::*;
     pub use crate::agent::alchemy::*;
     pub use crate::agent::barena::*;
+    pub use crate::agent::cape::*;
     pub use crate::agent::character_data::ClientSettingsSave;
     pub use crate::agent::chat::*;
     pub use crate::agent::consignment::*;

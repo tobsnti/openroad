@@ -179,10 +179,10 @@ position (16 B)
 movement (variable)
 character-state (variable)
 name:string
-3 × u8, riding:u8, u8, [riding == 1: riding_uid:u32], u8, interact_mode:u8, u8   (meanings [U] except riding and interact_mode)
+3 × u8, riding:u8, fighting:u8, [riding == 1: riding_uid:u32], u8, interact_mode:u8, u8   (meanings of the plain u8 [U])
 guild: name:string, guild_id:u32, nick:string, crest:u32, union_id:u32, union_crest:u32, at_peace:u8, fortress_position:u8
 [interact_mode == 4: stall_title:string, u32]
-2 × u8
+outfit_seconds:u8, u8
 ```
 
 **The captured players are all guildless.** The captures hold 199 player
@@ -321,16 +321,19 @@ but keys the badge off characterdata.
 
 - **Player `pk_flag`** — the trailing `0xFF` byte closing the player record;
   observed constant.
-- **Player `pk_state` / `pvp_cape`** — inside the skipped blocks; names inferred,
-  not decoded (see open questions).
+- **Player `pk_state`** — one of the three bytes after the name; the name is
+  inferred, not decoded (see open questions).
+- **Player `pvp_cape`** — the cape the player wears in free battle, 0 for none
+  (`Cape`), and `outfit_seconds`, how long the change of it still takes, 0 for no
+  change [F OpenVSRO, e404152d5].
 - **Item `owner_flag` / `owner`** — a u32 behind a set flag, meaning [U].
 
 ## Open questions
 
-- **Player fields without a meaning.** The 5-byte head, the byte between the
-  item lists, the three bytes after the name, the byte after the riding flag,
-  the bytes around the interact mode and the last two bytes are kept by their
-  place in the record (`PlayerBytes`); their meanings are [U].
+- **Player fields without a meaning.** The byte between the item lists, the
+  three bytes after the name, the bytes around the interact mode and the last
+  byte are kept by their place in the record (`PlayerBytes`); their meanings are
+  [U].
 - **Players in a job suit.** The original client takes another path for a
   player wearing a job suit; it is not known [U]. The reader reads such a
   record like any other.

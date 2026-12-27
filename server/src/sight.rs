@@ -337,8 +337,8 @@ pub(crate) fn walking(walk: Walk, move_type: u8) -> EntityMovement {
 /// mode is its occupation [F OpenVSRO, 3fd41c714]. What the server holds no
 /// state for yet is empty (mask) or carries what the vSRO server sends for an
 /// ordinary player (0x3015 player records) [V capture, peer vSRO]: Hwan speed
-/// 100, 5 avatar slots; no level, cape or flags before the inventory size;
-/// behind the name 0, 1 and 0; PK flag 0xFF.
+/// 100, 5 avatar slots; no level or flags before the inventory size; behind the
+/// name 0, 1 and 0; PK flag 0xFF.
 fn character(world: &World, uid: u32, p: &Player) -> SpawnedEntity {
     let c = &p.character;
     let movement = match p.walk {
@@ -389,7 +389,8 @@ fn character(world: &World, uid: u32, p: &Player) -> SpawnedEntity {
                 after_name: [0, 1, 0],
                 fighting: 0,
                 around_mode: [0, 0],
-                tail: [0, 0xFF],
+                outfit_seconds: 0,
+                tail: 0xFF,
             },
         },
     };

@@ -531,6 +531,21 @@ column below says per opcode which of the two it is.
 | `0xB06D` | PartyMatchJoinAck | S→C | wired | branches on `result == 1`, not `== 2` — both tails are `u16` |
 | `0xB067` | PartyJoinResponse | S→C | wired | the join ack, 11 frames captured; same shape as `0xB060`, and its success tail is **our own JID** — the id every `0x3864` delta names us by |
 
+## Free battle (capes)
+
+A character puts on one of five capes, and who wears one is an enemy of who wears another
+(`packets/src/agent/cape.rs`). No frame of the four is captured. They are as the original client
+reads and builds them and the original server writes them [F OpenVSRO, e404152d5].
+`packet_dump/0x3041.log` is no frame of the original: its 50 bodies carry skills with their
+*names*, which our own test peer made up and the original's handler could not read.
+
+| opcode | type | dir | status | notes |
+|---|---|---|---|---|
+| `0x7516` | CapeRequest | C→S | experimental | `u8 cape`: 1 red, 2 gray, 3 blue, 4 white, 5 yellow. 0 takes the cape off, or calls off the change that is under way |
+| `0xB516` | CapeResponse | S→C | experimental | `01`, `u32` unique id, `u8 cape`: the change is over, for everyone who sees the character. `02` and a `u16` (`0x8006` to `0x800B`): refused, for who asked |
+| `0x3041` | OutfitChangeBegin | S→C | experimental | a character begins to change its cape or its job suit: `u32` unique id, `u8 kind` (2; behind any other the original client reads nothing more), `u8 outfit` (1 cape, 2 job suit), `u8 seconds` |
+| `0x3042` | OutfitChangeCancel | S→C | experimental | it broke the change off: `u32` unique id, `u8 kind` (2 cape, 0 job suit) |
+
 ## Quests
 
 Only the two rows of the marks are **capture-verified**. The talk (`0x30D4`), the notice

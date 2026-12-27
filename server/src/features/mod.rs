@@ -5,6 +5,7 @@
 mod alchemy;
 mod berserk;
 pub(crate) mod buff;
+mod capes;
 mod chat;
 pub(crate) mod combat;
 mod consignment;
@@ -45,6 +46,7 @@ fn register(r: &mut Registrar) {
     alchemy::register(r);
     berserk::register(r);
     buff::register(r);
+    capes::register(r);
     casting::register(r);
     chat::register(r);
     combat::register(r);
