@@ -337,6 +337,7 @@ pub(super) fn decide(world: &mut World, uid: u32) {
     let leash = leash(here, home, monster.tactics);
     let target = stands(world, fight.target.uid);
     let target = target.filter(|(at, _)| span(here, in_world(*at)) <= leash);
+    let target = target.filter(|(at, _)| gets_to(world, monster.position, *at));
     let Some((target, walks)) = target else {
         return let_go(world, uid);
     };
@@ -383,6 +384,15 @@ pub(super) fn decide(world: &mut World, uid: u32) {
         follow(world, uid, to, at, fight.runs);
     }
     world.state_mut::<Fights>().set(uid, Some(fight));
+}
+
+/// Whether `to` is on the floor of `from`, or the straight way leads there, as on a ramp.
+/// The stairs are too far away to look for them at each turn: in the Donwhang cave the way
+/// between two nests above each other is 3,833 units long at least.
+fn gets_to(world: &World, from: Position, to: Position) -> bool {
+    let end = |y| Position { y, ..to };
+    let way = || world.refdata().ground.way(from, in_world(to));
+    on_one_floor(from, to) || way().is_ok_and(|y| on_one_floor(end(y), to))
 }
 
 /// Place `place` around a target at `there`, `away` from it. The first is at 22.5
