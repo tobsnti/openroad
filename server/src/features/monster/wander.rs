@@ -14,7 +14,7 @@ use std::ops::RangeInclusive;
 use super::{detour, set_out};
 use crate::monster::{rest, Monster};
 use crate::tick::STEPS_PER_SECOND;
-use crate::walk::{distance, in_world, on_one_floor, short_of, span, Point};
+use crate::walk::{in_world, short_of, span, Point};
 use crate::world::World;
 
 /// How often in 100 a monster that has rested walks a step, instead of resting
@@ -47,10 +47,10 @@ pub(super) fn idles(monster: &Monster, now: u64) -> bool {
     monster.hp == 0 || monster.rest_until > now && !(steps && strays(monster))
 }
 
-/// Whether `monster` is out of its home radius, or on another floor.
+/// Whether `monster` is out of its home radius.
 fn strays(monster: &Monster) -> bool {
-    let (here, home) = (monster.position, monster.home);
-    distance(here, home) > monster.tactics.home_radius || !on_one_floor(here, home)
+    let (here, home) = (in_world(monster.position), in_world(monster.home));
+    span(here, home) > monster.tactics.home_radius
 }
 
 /// The turn of monster `uid`, which does not fight and does not go on with what

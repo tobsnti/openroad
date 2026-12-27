@@ -540,7 +540,7 @@ fn sees(world: &World, uid: u32, there: Position) -> bool {
     // A way is tried a GAP further than it goes, and who stands at a wall has
     // one behind it.
     let to = short_of(in_world(here), in_world(there), GAP);
-    ground.straight(here, to)
+    on_one_floor(here, there) && ground.way(here, to).is_ok()
 }
 
 /// The buff that `attack` is the cast of, if it is one.

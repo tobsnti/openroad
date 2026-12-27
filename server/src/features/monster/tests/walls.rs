@@ -7,7 +7,6 @@ use packets::Packet;
 
 use super::fight::blows;
 use super::hero;
-use crate::features::monster::fight::open;
 use crate::features::monster::set_out;
 use crate::features::testing::fight::{arena, lair, over};
 use crate::features::testing::{shard, REGION};
@@ -15,7 +14,7 @@ use crate::ground::Ground;
 use crate::monster::entity;
 use crate::refdata::RefData;
 use crate::store::{Character, Position};
-use crate::walk::{in_world, on_one_floor, span, Point};
+use crate::walk::{in_world, span, Point};
 use crate::world::{SessionId, World};
 
 /// A wall north of Hero, across the whole region.
@@ -232,33 +231,6 @@ fn a_monster_lets_be_who_is_on_another_floor() {
         world.monster_mut(mob).unwrap().position.y = 180.0;
         assert_eq!(blows(&mut world, cast[0].0, mob, 10 * 30), []);
     }
-}
-
-/// From straight above Hero, on another floor, it comes down a winding stair until it can
-/// strike him. From the foot of the stair it goes home until it is on its own floor.
-#[test]
-fn a_monster_takes_the_stairs() {
-    let square = [&BEND[..], &[(-100.0, 40.0, 1459.0)]].concat();
-    let climb = (0..25u8).map(|step| f32::from(step) * 4.5);
-    let stairs = square.iter().cycle().zip(climb);
-    let stairs: Vec<_> = stairs.map(|(&(x, y, z), up)| (x, y + up, z)).collect();
-    let (refdata, hero) = dungeon(&stairs);
-    let foot = hero.position;
-    let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
-    let ((session, uid), (mob, monster)) = (cast[0], world.monsters().next().expect("it came up"));
-    let home = monster.home;
-    let is_up = |world: &World| on_one_floor(world.monster(mob).unwrap().position, home);
-    open(&mut world, mob, uid);
-    assert_ne!(blows(&mut world, session, mob, 40 * 30), []);
-    world.player_mut(uid).unwrap().character.hp = 0;
-    world.halt_monster(mob);
-    world.monster_mut(mob).unwrap().position = foot;
-    assert!(!is_up(&world));
-    let steps = (0..40 * 30).take_while(|_| {
-        world.step();
-        !is_up(&world)
-    });
-    assert!(steps.count() < 40 * 30);
 }
 
 /// A calm one wanders about there, but never to where no room is.

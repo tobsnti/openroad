@@ -552,8 +552,7 @@ A character sees what it could walk straight up to. An attack on anything else i
 a wall, as in the original.
 
 A dungeon may have floors above each other. Nobody goes for, hits or picks up what is on
-another one than its own (`on_one_floor` in `server/src/walk.rs`); a monster that is already
-after somebody takes the stairs. Everybody is still shown what is on the other floors.
+another one than its own (`on_one_floor` in `server/src/walk.rs`). Everybody is still shown it.
 
 The server reads the ground at its start from the user's `Data.pk2`, for the regions in
 `refregion.txt`: nobody gets into another one. It finds the archive and its key as the client

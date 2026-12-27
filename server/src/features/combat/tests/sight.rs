@@ -80,13 +80,11 @@ fn a_floor_hides_what_is_below_it() {
     let from = hero().position;
     for (region, hidden) in [(REGION, false), (0x8001, true)] {
         let (id, x, z) = (region as i16, from.x + 5.0, from.z);
-        let mut refdata = arena(&format!("1933\t{id}\t{x}\t-140.0\t{z}\r\n"));
-        let position = Position { region, ..from };
-        if hidden {
-            let floor = Ground::default().with_floor(position, from.y, 8);
-            refdata.ground = floor.with_floor(position, -140.0, 8);
-        }
-        let hero = Character { position, ..hero() };
+        let refdata = arena(&format!("1933\t{id}\t{x}\t-140.0\t{z}\r\n"));
+        let hero = Character {
+            position: Position { region, ..from },
+            ..hero()
+        };
         let (mut world, s, _, mob) = against(refdata, hero);
         send(&mut world, s, attack(mob));
         steps(&mut world, 2);
