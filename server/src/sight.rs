@@ -109,14 +109,20 @@ fn hide(world: &mut World, session: SessionId, uid: u32) {
     }
 }
 
-/// The character `uid` has a new mount: whoever sees the character is shown that
-/// one too, its own client among them.
+/// The character `uid` is in the saddle: whoever sees the character is shown its mount
+/// too, its own client among them, and nobody else sees that one any longer.
 pub(crate) fn mount_came(world: &mut World, uid: u32) {
     let player = world.player(uid).expect("who rides is a player");
     let mount = world.mount(uid).expect("it was just given one");
     let mut rider = character(world, uid, player);
     let spawn = single(world, &under(world, &mut rider, mount));
-    for observer in world.observers(uid) {
+    let observers = world.observers(uid);
+    for observer in world.observers(mount.uid) {
+        if !observers.contains(&observer) {
+            world.hide(observer, mount.uid);
+        }
+    }
+    for observer in observers {
         world.show(observer, mount.uid, spawn.clone());
     }
 }
@@ -429,10 +435,21 @@ pub(crate) fn character(world: &World, uid: u32, p: &Player) -> SpawnedEntity {
 /// where that one is and has its way and gait, while the rider stands
 /// [F OpenVSRO, 3fd41c714]. With an invincible or invisible game master on it, it
 /// is so too [F OpenVSRO, e404152d5]. The rest is as in the record of the captured horse:
-/// alive, Hwan speed 100, no interaction [V capture, peer vSRO].
+/// alive, Hwan speed 100, no interaction [V capture, peer vSRO]. A transport's says whose
+/// it is, a horse's does not.
 fn under(world: &World, rider: &mut SpawnedEntity, mount: Mount) -> SpawnedEntity {
     let model = world.refdata().mount(mount.ref_id);
     let model = model.expect("what is ridden has a mount's model");
+    let kind = match world.refdata().companion(mount.ref_id) {
+        Some((kind, _)) => companion::owned(kind, rider.unique_id, Some(rider)),
+        None => SpawnKind::Cos {
+            kind: CosKind::Vehicle,
+            pet_name: None,
+            owner_name: None,
+            owner_bytes: None,
+            owner_uid: None,
+        },
+    };
     let state = rider.state.as_mut().expect("a character has a state");
     let body_state = match state.body_state {
         own @ (BODY_STATE_GM_INVINCIBLE | BODY_STATE_GM_INVISIBLE) => own,
@@ -462,13 +479,7 @@ fn under(world: &World, rider: &mut SpawnedEntity, mount: Mount) -> SpawnedEntit
         spawn_rarity: None,
         talk_options: Vec::new(),
         interaction: Some(Interaction::default()),
-        kind: SpawnKind::Cos {
-            kind: CosKind::Vehicle,
-            pet_name: None,
-            owner_name: None,
-            owner_bytes: None,
-            owner_uid: None,
-        },
+        kind,
     }
 }
 

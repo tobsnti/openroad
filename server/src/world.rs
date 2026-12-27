@@ -388,8 +388,13 @@ impl World {
     /// A unique id for an entity that comes to stand in `square`, for sight.
     pub(crate) fn place(&mut self, square: Square) -> u32 {
         let uid = self.next_uid();
-        self.placed_in.entry(square).or_default().push(uid);
+        self.stand_in(square, uid);
         uid
+    }
+
+    /// The entity `uid` stands in `square` from here on, for sight.
+    pub(crate) fn stand_in(&mut self, square: Square, uid: u32) {
+        self.placed_in.entry(square).or_default().push(uid);
     }
 
     /// The entity `uid` stands in `square` no longer.
@@ -403,7 +408,7 @@ impl World {
     /// square `to`.
     pub(crate) fn move_placed(&mut self, uid: u32, from: Square, to: Square) {
         self.unplace(uid, from);
-        self.placed_in.entry(to).or_default().push(uid);
+        self.stand_in(to, uid);
     }
 
     /// Rows of `npcpos.txt` that were not placed ([`crate::placed`]).
