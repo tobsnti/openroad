@@ -95,6 +95,18 @@ fn no_monster_comes_up_behind_a_wall() {
     assert!(up.iter().all(|(y, z)| *y == 40.0 && *z < 110.0), "{up:?}");
 }
 
+/// The row of a nest on a building, 60 units above its floor and 500 above the
+/// land around it: its monsters come up on that floor.
+#[test]
+fn a_nest_on_a_building_has_its_monsters_there() {
+    let mut refdata = field(1, |nest| nest.spread = 10.0);
+    let ground = Ground::flat(25000, -500.0, vec![]);
+    refdata.ground = ground.with_floor(refdata.nests[0].position, -60.0, 0);
+    let world = empty_shard(refdata, |_| {}, vec![]);
+    let (_, monster) = world.monsters().next().unwrap();
+    assert_eq!((monster.position.y, monster.home.y), (-60.0, -60.0));
+}
+
 /// Four nests of a hive that has one monster at most: it comes back, but not
 /// always in the nest it died in.
 #[test]
