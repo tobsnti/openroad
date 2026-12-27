@@ -8,8 +8,8 @@
 //! rebuilt from `StorageState` on every change (open, close, page, every
 //! applied ack; a dragged position survives) inside the shared `game_window`
 //! chrome. Items move with the vanilla carries: dropping an inventory carry
-//! on the window deposits (slot-precise on a cell, else first free slot,
-//! fee applied silently server-side), picking a storage item up and dropping
+//! on the window asks whether to deposit for the fee (slot-precise on a cell,
+//! else first free slot), picking a storage item up and dropping
 //! it on the inventory withdraws, dropping it on another storage cell moves
 //! within storage. All of it is sent as 0x7034 storage ops and applied
 //! server-confirmed only (model.rs).
@@ -37,6 +37,7 @@ use crate::plugins::hud::storage::gold::{GoldModal, GoldModalRoot, GoldMove};
 use crate::plugins::hud::storage::model::{
     StorageHoveredItem, StorageState, STORAGE_SLOTS_PER_PAGE,
 };
+use crate::plugins::hud::store::ui::{prompt_at_storage, QuantityModal};
 use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
@@ -714,8 +715,10 @@ pub fn finish_storage_carry(
     out.send(request);
 }
 
-/// Dropping a carried inventory item onto the storage window deposits it —
-/// slot-precise on a hovered cell, else into the first free storage slot.
+/// Dropping a carried inventory item onto the storage window asks whether to
+/// deposit it, for which fee — slot-precise on a hovered cell, else into the
+/// first free storage slot. Nothing is asked before an item comes out, as in
+/// the original `[F OpenVSRO, e404152d5]`.
 /// The inventory's carry state and ghost are taken over here, so no 0x7034
 /// op-0 move goes out for this drop (the sell-drop precedent).
 #[allow(clippy::too_many_arguments)]
@@ -724,9 +727,11 @@ pub fn deposit_drop_on_storage(
     state: Res<StorageState>,
     storage_roots: Query<&Hovered, With<StorageWindowRoot>>,
     storage_cells: Query<(&StorageSlotCell, &Hovered)>,
-    out: NetOut,
+    inventories: Query<&Inventory, With<Player>>,
+    tables: Res<Tables>,
     ghosts: Query<Entity, With<DragGhost>>,
     mut inv_state: ResMut<InventoryState>,
+    mut modal: ResMut<QuantityModal>,
     mut commands: Commands,
 ) {
     if !buttons.just_released(MouseButton::Left) && !buttons.just_pressed(MouseButton::Left) {
@@ -761,13 +766,15 @@ pub fn deposit_drop_on_storage(
         info!("storage: no free storage slot to deposit into");
         return;
     };
+    let Some(item) = inventories.single().ok().and_then(|bag| bag.get(source)) else {
+        return;
+    };
     let request = InventoryOperationRequest::InventoryToStorage(StoragePutRequest {
         source,
         target,
         npc_unique_id: session.npc_id,
     });
-    info!("storage: sending {:?}", request);
-    out.send(request);
+    modal.prompt = prompt_at_storage(request, item, 1, session.npc_id, &tables);
 }
 
 /// The amount a move of the whole stack in `slot` names, here and in the guild
@@ -832,6 +839,41 @@ pub fn cleanup_storage(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::hud::storage::model::StorageSession;
+    use crate::plugins::hud::store::ui::testing::{asks_on_drop, stack};
+
+    /// An item goes to the cell it is dropped on, or to the first free slot if something lies
+    /// there. The storage hears of it once the player agreed to the fee.
+    #[test]
+    fn a_dropped_item_is_asked_about_with_its_fee() {
+        for (cell, taken, target) in [(4, None, 4), (4, Some(4), 0)] {
+            let mut world = World::new();
+            let mut slots = vec![None; 30];
+            if let Some(slot) = taken {
+                slots[slot] = Some(stack(7, 1));
+            }
+            world.insert_resource(StorageState {
+                session: Some(StorageSession {
+                    npc: Entity::PLACEHOLDER,
+                    npc_id: 7,
+                    title: default(),
+                }),
+                items: Inventory { slots, ..default() },
+                synced: true,
+                ..default()
+            });
+            world.spawn((StorageWindowRoot, Hovered(true)));
+            world.spawn((StorageSlotCell { cell }, Hovered(true)));
+            let put = StoragePutRequest {
+                source: 13,
+                target,
+                npc_unique_id: 7,
+            };
+            let want = InventoryOperationRequest::InventoryToStorage(put);
+            let asks = asks_on_drop(&mut world, deposit_drop_on_storage);
+            assert_eq!(asks, Some((want, 15)));
+        }
+    }
 
     /// Three windows independently hand-derived the content origin and all
     /// three landed on the same wrong `y = 26`, so the guard is not "is 36

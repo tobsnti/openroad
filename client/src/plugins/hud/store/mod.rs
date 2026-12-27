@@ -37,7 +37,8 @@ impl Plugin for StorePlugin {
                     ui::finish_store_carry,
                     ui::sync_quantity_modal,
                     ui::sync_modal_amount,
-                    ui::clear_modal_with_store,
+                    ui::clear_modal_with_talk,
+                    ui::end_carry_with_store,
                     ui::sync_repair_confirm,
                 )
                     .run_if(super::hud_scenes),
