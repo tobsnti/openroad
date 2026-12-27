@@ -593,7 +593,7 @@ question::ask(world, target, petition, ended)
 
 ## A chat channel
 
-A line of the chat (0x7025) goes into a channel: the local one, a party's, a guild's.
+A line of the chat (0x7025) goes into a channel: the local one, a party's, a guild's, a union's.
 `server/src/features/chat/` handles the request for all of them, and the feature that has
 the channel says who hears it. `server/src/features/party/roster.rs`:
 

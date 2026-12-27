@@ -10,6 +10,7 @@ use packets::agent::guild::{
 use packets::agent::spawn_reader::GuildTag;
 use packets::Packet;
 
+use super::codes::NO_GUILD_TO_TALK_TO;
 use super::roster::{self, guild, guild_mut, guild_of, player, tell};
 use super::union;
 use crate::registrar::Registrar;
@@ -27,11 +28,6 @@ pub(super) fn register(r: &mut Registrar) {
 /// The byte behind a member's part in a siege where its guild fights no other,
 /// as captured [V capture, peer vSRO: 18 of 18]. There is no guild war yet.
 const AT_PEACE: u8 = 1;
-
-/// The code of 0xB025 for a line to the guild from who has none. The original
-/// gives it for a line to the union [F OpenVSRO, 3fd41c714]; what it gives here
-/// is not known [U].
-const NO_GUILD_TO_TALK_TO: u16 = 0x200B;
 
 /// A character is in the game, by its login or a teleport, or it has just
 /// joined. The client of a member is sent the whole record each time, and its
@@ -151,7 +147,8 @@ fn look(world: &World, uid: u32, shown: &mut SpawnedEntity) {
 }
 
 /// Who hears a line of the character `uid` to its guild: the members that are
-/// in the game.
+/// in the game. The code for who has none is that of a line to the union; what
+/// the original gives here is not known [U].
 fn hearers(world: &World, uid: u32) -> Result<Vec<SessionId>, u16> {
     let (number, _) = guild_of(world, uid).ok_or(NO_GUILD_TO_TALK_TO)?;
     Ok(roster::present(world, number))

@@ -9,6 +9,7 @@
 //! each of its guilds has the number of the master guild ([`Guild::union`]), and
 //! that is the number of the union too. The original counts its unions.
 
+use packets::agent::chat::chat_type;
 use packets::agent::guild::GuildUpdate;
 use packets::agent::guild_union::{
     UnionData, UnionExpelAck, UnionExpelRequest, UnionGuild, UnionGuildChange, UnionInviteAck,
@@ -28,6 +29,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.handle(invite, Phases::GAME);
     r.handle(leave, Phases::GAME);
     r.handle(expel, Phases::GAME);
+    r.channel(chat_type::UNION, hearers);
 }
 
 /// How many guilds a union has at most, and the level each of them needs. Both
@@ -224,6 +226,20 @@ pub(super) fn record(world: &World, union: u32) -> UnionData {
             .map(|number| guild(world, number).brief(number))
             .collect(),
     }
+}
+
+/// Who hears a line of the character `uid` to its union: the members of all its
+/// guilds that are in the game.
+fn hearers(world: &World, uid: u32) -> Result<Vec<SessionId>, u16> {
+    let (number, place) = guild_of(world, uid).ok_or(NO_GUILD_TO_TALK_TO)?;
+    let guild = guild(world, number);
+    let union = guild.union.ok_or(NO_UNION_TO_TALK_TO)?;
+    if !guild.rights(place).can_union_chat() {
+        return Err(UNION_CHAT_DENIED);
+    }
+    let guilds = guilds(world, union).into_iter();
+    let sessions = guilds.flat_map(|number| present(world, number));
+    Ok(sessions.collect())
 }
 
 /// The numbers of the guilds in the union `union`.

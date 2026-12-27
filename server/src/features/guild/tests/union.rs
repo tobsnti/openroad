@@ -1,5 +1,6 @@
 //! Guild unions: which guild comes in, which goes, and who hears of it.
 
+use packets::agent::chat::chat_type;
 use packets::agent::guild_union::{UnionExpelRequest, UnionInviteRequest, UnionLeaveRequest};
 
 use super::master::hand_over;
@@ -279,4 +280,32 @@ fn a_login_brings_the_union() {
         (*opcode, &tag[tag.len() - 10..]),
         (0x30FF, &[1, 0, 0, 0, 0, 0, 0, 0, 1, 1][..])
     );
+}
+
+/// Rin's guild is in no union.
+#[test]
+fn a_line_to_the_union_is_heard_by_its_guilds() {
+    let (mut world, [(hero, _), (kiro, _), (rin, _)], _) = union_of(2);
+    say(&mut world, kiro, chat_type::UNION, "Hallo");
+    let line = (0x3026, b"\x0B\x04\x00Kiro\x05\x00Hallo".to_vec());
+    let to_kiro = [(0xB025, vec![1, 11, 3]), line.clone()];
+    assert_eq!(chat(&mut world, kiro), to_kiro);
+    assert_eq!(chat(&mut world, hero), [line]);
+    assert_eq!(chat(&mut world, rin), []);
+}
+
+/// Rin is in no guild, the guild of Hero is in no union, and Kiro has no right for
+/// it.
+#[test]
+fn who_cannot_talk_to_the_union_is_told_why() {
+    let (mut world, [(hero, _), (kiro, _), (rin, _)], _) = two();
+    let refuses = |world: &mut World, session: SessionId, code: u8| {
+        say(world, session, chat_type::UNION, "Hallo");
+        let refused = (0xB025, vec![2, code, 0x20, 11, 3]);
+        assert_eq!(chat(world, session), [refused]);
+    };
+    refuses(&mut world, rin, 0x0B);
+    refuses(&mut world, hero, 0x0C);
+    roster::guild_mut(&mut world, 1).union = Some(1);
+    refuses(&mut world, kiro, 0x0E);
 }

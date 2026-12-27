@@ -2,7 +2,6 @@
 
 use packets::agent::chat::chat_type;
 use packets::agent::party::PartyCreationRequest;
-use packets::agent::prelude::ChatRequest;
 
 use super::*;
 use crate::features::testing::{enter, steps, teleport};
@@ -94,30 +93,12 @@ fn a_party_is_told_the_guild_of_a_member() {
     assert!(frames.contains(&(0x3864, vec![6, 1, 0, 0, 0, 0x40, 0, 0])));
 }
 
-/// 0x7025 from `session`: `message` to the guild, the client's third line.
-fn say(world: &mut World, session: SessionId, message: &str) {
-    let line = ChatRequest {
-        chat_type: chat_type::GUILD,
-        chat_index: 3,
-        receiver: None,
-        message: message.to_owned(),
-    };
-    send(world, session, line);
-}
-
-/// The chat frames `session` was sent.
-fn chat(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
-    let mut frames = testing::frames(world, session);
-    frames.retain(|(opcode, _)| [0xB025, 0x3026].contains(opcode));
-    frames
-}
-
 /// Kiro's line reaches Hero and Kiro, whose client gets the acknowledgement
 /// before it. Rin, who stands by, hears nothing.
 #[test]
 fn a_line_to_the_guild_is_heard_by_its_members() {
     let (mut world, [(hero, _), (kiro, _), (rin, _)], _) = two();
-    say(&mut world, kiro, "Hallo");
+    say(&mut world, kiro, chat_type::GUILD, "Hallo");
     let line = (0x3026, b"\x05\x04\x00Kiro\x05\x00Hallo".to_vec());
     let to_kiro = [(0xB025, vec![1, 5, 3]), line.clone()];
     assert_eq!(chat(&mut world, kiro), to_kiro);
@@ -130,7 +111,7 @@ fn a_line_to_the_guild_is_heard_by_its_members() {
 #[test]
 fn a_line_without_a_guild_is_0x200b() {
     let (mut world, [_, (kiro, _), _], _) = guild();
-    say(&mut world, kiro, "Hallo");
+    say(&mut world, kiro, chat_type::GUILD, "Hallo");
     let refused = (0xB025, vec![2, 0x0B, 0x20, 5, 3]);
     assert_eq!(chat(&mut world, kiro), [refused]);
 }

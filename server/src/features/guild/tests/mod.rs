@@ -17,7 +17,7 @@ use packets::agent::guild::{
     GuildCreateRequest, GuildDisbandRequest, GuildKickRequest, GuildMember, GUILD_CLASS_MEMBER,
 };
 use packets::agent::ingame::GuildInviteRequest;
-use packets::agent::prelude::SelectEntityRequest;
+use packets::agent::prelude::{ChatRequest, SelectEntityRequest};
 
 use crate::features::guild::roster;
 use crate::features::testing::{self, character, npc_row, on_store, send, shard};
@@ -111,6 +111,25 @@ fn answer(world: &mut World, session: SessionId, body: &[u8]) {
 fn expel(world: &mut World, session: SessionId, name: &str) {
     let member_name = name.to_owned();
     send(world, session, GuildKickRequest { member_name });
+}
+
+/// 0x7025 from `session`: `message` to the channel `chat_type`, the client's third
+/// line.
+fn say(world: &mut World, session: SessionId, chat_type: u8, message: &str) {
+    let line = ChatRequest {
+        chat_type,
+        chat_index: 3,
+        receiver: None,
+        message: message.to_owned(),
+    };
+    send(world, session, line);
+}
+
+/// The chat frames `session` was sent.
+fn chat(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
+    let mut frames = testing::frames(world, session);
+    frames.retain(|(opcode, _)| [0xB025, 0x3026].contains(opcode));
+    frames
 }
 
 /// [`guild`] with Kiro as the second member.
