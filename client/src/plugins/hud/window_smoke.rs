@@ -512,7 +512,6 @@ open_flag! {
     item_mall: super::item_mall::ItemMallState,
     item_mall_shop: super::item_mall::shop::MallShopState,
     party: super::party::model::PartyWindowState,
-    party_mode: super::party::mode_modal::PartyModeState,
     party_matching: super::party_matching::model::PartyMatchState,
     quest: super::quest::model::QuestWindowState,
     skill_window: super::skill_window::model::SkillWindowState,

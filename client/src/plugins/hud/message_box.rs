@@ -151,6 +151,17 @@ impl MessageBoxes<'_, '_> {
         self.tables.ui_strings.get_or(key, name).to_string()
     }
 
+    /// One line of words for a box, like those that the file itself has.
+    pub fn line(&self, words: String) -> (Text, TextFont, LineHeight, TextColor, TextLayout) {
+        (
+            Text(words),
+            self.font(text_size()),
+            LineHeight::Px(text_size()),
+            TextColor(Color::WHITE),
+            TextLayout::no_wrap(),
+        )
+    }
+
     /// Write into a control. One the file has no text for gets none either.
     pub fn write(&mut self, drawn: &LayoutEntities, id: i32, text: String) {
         if let Some(&entity) = drawn.text_by_id.get(&id) {
