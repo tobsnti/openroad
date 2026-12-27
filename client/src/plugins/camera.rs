@@ -8,7 +8,7 @@ use bevy::camera::{ClearColorConfig, Hdr, ImageRenderTarget, RenderTarget};
 use bevy::camera_controller::free_camera::{FreeCamera, FreeCameraPlugin};
 use bevy::input::mouse::{MouseMotion, MouseWheel};
 use bevy::pbr::ScreenSpaceTransmission;
-use bevy::picking::hover::Hovered;
+use bevy::picking::hover::HoverMap;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
 use bevy::transform::TransformSystems;
@@ -23,7 +23,7 @@ use crate::plugins::animation_sounds::LISTENER_EAR_GAP;
 use crate::plugins::config::graphics::BloomSettings;
 use crate::plugins::config::input::MouseScheme;
 use crate::plugins::config::ClientConfig;
-use crate::plugins::cursor::GameCursorCamera;
+use crate::plugins::cursor::{pointer_over_list, GameCursorCamera};
 use crate::plugins::environment::reflections::sky_reflection_env_light;
 use crate::plugins::map::terrain::REGION_SIZE;
 use crate::plugins::map::view_range::ViewRange;
@@ -1260,14 +1260,7 @@ fn follow_player_camera(
     mut rig: ResMut<CameraRig>,
     player_query: Query<&Transform, (With<Player>, Without<PlayerCamera>)>,
     mut camera_query: Query<&mut Transform, With<PlayerCamera>>,
-    ui_hover: Query<
-        &Hovered,
-        Or<(
-            With<crate::plugins::hud::chat::ui::ChatMessageList>,
-            With<crate::plugins::hud::skill_window::ui::SkillWindowRoot>,
-            With<crate::plugins::hud::stall::ui::StallWindowRoot>,
-        )>,
-    >,
+    (hover_map, nodes, parents): (Res<HoverMap>, Query<&Node>, Query<&ChildOf>),
     system_messages: Query<
         &bevy::ui::RelativeCursorPosition,
         With<crate::plugins::hud::system_message::ui::SystemMessageWindow>,
@@ -1279,12 +1272,12 @@ fn follow_player_camera(
         options.keymap.mouse_shortcut_swapped,
     );
 
-    // Wheeling over the chat list, the skill window, a stall or the system
-    // messages scrolls that UI, not the camera.
-    let ui_hovered = ui_hover.iter().any(|hovered| hovered.get())
+    // The wheel over a list or over the system messages scrolls that, not the
+    // camera.
+    let over_list = pointer_over_list(hover_map, nodes, parents)
         || system_messages.iter().any(|cursor| cursor.cursor_over());
     for event in scroll.read() {
-        if ui_hovered || !roles.wheel_changes_view {
+        if over_list || !roles.wheel_changes_view {
             continue;
         }
         // Scrolling up (positive) pulls the camera in.

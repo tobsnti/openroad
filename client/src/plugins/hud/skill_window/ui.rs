@@ -288,20 +288,15 @@ pub fn spawn_skill_window(
         default(),
         s,
     );
-    commands
-        .entity(window.root)
-        // Hovered so the camera-zoom system can yield the wheel to the
-        // window's scroll areas
-        .insert((
-            SkillWindowRoot,
-            Hovered::default(),
-            // Shares the MainPopup wndpos slot with the other pages of the
-            // original's single frame — see `hud::main_popup`.
-            crate::plugins::hud::window_positions::PersistedWindow(
-                crate::plugins::settings::window_positions::WndPosSlot::MainPopup,
-            ),
-            crate::plugins::hud::window_positions::Stand::Right,
-        ));
+    commands.entity(window.root).insert((
+        SkillWindowRoot,
+        // Shares the MainPopup wndpos slot with the other pages of the
+        // original's single frame — see `hud::main_popup`.
+        crate::plugins::hud::window_positions::PersistedWindow(
+            crate::plugins::settings::window_positions::WndPosSlot::MainPopup,
+        ),
+        crate::plugins::hud::window_positions::Stand::Right,
+    ));
     commands.entity(window.expect_close_button()).observe(
         |_: On<Activate>, mut state: ResMut<SkillWindowState>| {
             state.open = false;
