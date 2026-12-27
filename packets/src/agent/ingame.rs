@@ -3546,7 +3546,9 @@ impl EntityStateUpdate {
 ///
 /// Two option values are now sourced:
 ///
-/// - `2` [V] present resurrection point — xBot `PacketBuilder.cs:498-503`.
+/// - `2` [V] present resurrection point — xBot `PacketBuilder.cs:498-503`. The
+///   server takes it only up to a level ([`Self::PRESENT_POINT_UP_TO`]) and after a
+///   death in free battle; else it does not answer.
 /// - `1` [U] return to the designated resurrection point (town) — the vSRO
 ///   clientless bot "Vsro Multi Tool" answers the post-death `0x30D2` push with
 ///   `new Packet(0x3053); WriteUInt8(1)` under the comment *"ress pvp or back
@@ -3554,8 +3556,7 @@ impl EntityStateUpdate {
 ///   Single source, behavioural rather than symbolic, hence [U] — but it
 ///   is the only always-available option, and it is what the present-point value
 ///   is not: `packet_dump/c2s/0x3053.log` shows five `02` sends on 2026-08-15
-///   at 10:50:00–10:50:11 that the live server answered with *nothing*, because
-///   vSRO gates present-point resurrect (level/scroll).
+///   at 10:50:00–10:50:11 that the live server answered with *nothing*.
 ///
 /// The "wait for other player's help" case sends no packet at all (it is the
 /// server's default: stay dead), so it has no option byte.
@@ -3574,6 +3575,10 @@ impl GetUpRequest {
 
     /// Free resurrect at the present resurrection point (xBot value `2`).
     pub const PRESENT_POINT: u8 = 2;
+
+    /// The highest level a character may ever have reached to be raised at the
+    /// present point [F OpenVSRO, e404152d5].
+    pub const PRESENT_POINT_UP_TO: u8 = 10;
 
     /// Resurrect at the designated resurrection point (the town return): the
     /// option a dead character always has, whatever its level.
@@ -3603,14 +3608,20 @@ pub struct EntityLevelUp {
 /// exactly one byte and stops, and all three `packet_dump/0x3011.log` samples
 /// are a single `04`.
 ///
-/// UNKNOWN: the value space of [`Self::death_cause`]. Only `0x04` has ever
-/// been observed, and the original's own comment merely guesses at it
-/// ("4 = Dead by mob?"), so the raw byte is exposed rather than branched on.
+/// The byte is the kind of the death: 1 at one's job, 2 in free battle, 3 by a
+/// character, 4 by a monster, 5 by a hostile guild, 6 in a fortress war
+/// [F OpenVSRO, e404152d5]; only `0x04` is captured.
 /// It is **not** the `LifeState` discriminator carried by spawn/state-update
 /// — do not conflate the two.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct CharacterDied {
     pub death_cause: u8,
+}
+
+impl CharacterDied {
+    /// In a fight of capes, in an arena or in a flag world.
+    pub const FREE_BATTLE: u8 = 2;
+    pub const MONSTER: u8 = 4;
 }
 
 /// 0x30D2 — server → client: the local character's state board, 32 slots.
@@ -5881,9 +5892,7 @@ mod test {
     fn character_died_decodes_live_capture() {
         let body = Bytes::from_static(&[0x04]);
         let decoded: CharacterDied = body.try_into().unwrap();
-        assert_eq!(decoded.death_cause, 0x04);
-        // the byte is passed through, not interpreted - its value space is
-        // UNKNOWN, so any other cause must survive the round trip too
+        assert_eq!(decoded.death_cause, CharacterDied::MONSTER);
         for cause in [0x00u8, 0x01, 0x7F, 0xFF] {
             let raw = Bytes::copy_from_slice(&[cause]);
             let decoded: CharacterDied = raw.try_into().unwrap();
