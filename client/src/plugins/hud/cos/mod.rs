@@ -24,6 +24,7 @@ impl Plugin for CosPlugin {
             .init_resource::<state::CosState>()
             .init_resource::<setup::CosSetupState>()
             .init_resource::<inventory::CosBagPage>()
+            .init_resource::<super::cos_command::CosBarSubject>()
             .init_resource::<unsummon_confirm::CosUnsummonConfirm>()
             .add_systems(OnEnter(SceneState::GameWorld), ui::spawn_cos_window)
             .add_systems(
@@ -54,7 +55,7 @@ impl Plugin for CosPlugin {
                             .or_else(resource_changed::<state::CosState>),
                     ),
                     name::enable_name_button,
-                    // ifcosinventory.txt page: the pick pet's bag grid
+                    inventory::draw_bag_page,
                     inventory::refresh_cos_inventory,
                     // ifcossetup.txt page: 0x30C8/0xB420 -> the flag controls
                     setup::apply_cos_settings,
