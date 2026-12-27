@@ -12,6 +12,7 @@ mod death;
 mod penalty;
 mod recovery;
 mod stance;
+mod target;
 #[cfg(test)]
 mod tests;
 mod wear;

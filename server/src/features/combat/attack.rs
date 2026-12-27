@@ -42,6 +42,7 @@ use super::ailment;
 use super::damage::{self, Dice};
 use super::death;
 use super::stance;
+use super::target;
 use super::wear::{self, Hits};
 use crate::boosts::Imbue;
 use crate::casting;
@@ -834,20 +835,16 @@ fn strike(
     let player = world.player(uid).expect("an attacker is a player");
     let berserk = world.body_state(uid) == BODY_STATE_BERSERK;
     let boosts = world.boosts(uid);
-    let monster = world.monster(target).expect("it is there to be hit");
-    let parry_left = ailment::parry_left(world, target);
     let part = |skill: &AttackSkill| {
         let hitter = damage::hitter(&player.character, &boosts, berserk, skill, world.refdata());
-        let mut guard = damage::monster_guard(&monster.data, skill);
-        guard.parry *= parry_left;
-        (hitter, guard)
+        (hitter, target::guard(world, target, skill))
     };
     let mut blow = part(skill);
     if jumped && !skill.magical {
         blow.0.class = 0.0;
     }
     let added = imbue.map(|imbue| part(&damage::imbued(skill, imbue)));
-    let mut hp = monster.hp;
+    let mut hp = *target::hp(world, target);
     let dice = fighter(world, uid).dice.get(&skill.cast.skill).copied();
     let mut dice = dice.unwrap_or_default();
     let (hits, dealt) = damage::roll(
@@ -860,7 +857,7 @@ fn strike(
         world.chance(),
     );
     fighter(world, uid).dice.insert(skill.cast.skill, dice);
-    world.monster_mut(target).expect("it was hit").hp = hp;
+    *target::hp(world, target) = hp;
     let struck = hits.iter().filter(|hit| hit.value().is_some()).count() as u32;
     let imbue = imbue.map(|imbue| imbue.skill);
     for skill in imbue.into_iter().chain([skill.cast.skill]) {
