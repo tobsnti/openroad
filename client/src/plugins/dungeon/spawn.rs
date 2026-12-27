@@ -10,12 +10,15 @@
 //! children (see the module doc in `mod.rs` for the mirror math), and finally
 //! places the local player.
 
+use std::collections::HashMap;
+
 use bevy::pbr::Lightmap;
 use bevy::prelude::*;
 
+use super::atmosphere::light_on_thing;
 use super::{
     dof_local_to_sro, in_block, mirror_matrix, raw_block_matrix, raw_prop_matrix, ActiveDungeon,
-    DungeonBlock, EnterDungeon, LeaveDungeon, RoomLight,
+    DungeonBlock, EnterDungeon, LeaveDungeon, RoomLight, ThingLight,
 };
 use crate::assets::dof::format::DofBlockLight;
 use crate::assets::dof::DofAsset;
@@ -180,6 +183,7 @@ pub fn spawn_dungeon_when_loaded(
                 Visibility::default(),
                 Name::new(format!("prop {}", obj.name)),
                 UnloadedResource(asset_server.load(data_path(&obj.path))),
+                ThingLight(light_on_thing(block, obj)),
                 ChildOf(block_entity),
             ));
             // Winding is decided by the full world-space matrix.
@@ -371,8 +375,7 @@ pub fn snap_arrival_to_floor(
 }
 
 /// Lay the light of a room over its parts as they appear. A thing in the room
-/// may bring its own light as well; one without stands in that of
-/// [`super::atmosphere`] and of the lamps.
+/// may bring its own light as well; for one without see [`light_things`].
 pub fn light_rooms(
     parts: Query<(Entity, &RoomLight), Added<RoomLight>>,
     parents: Query<&ChildOf>,
@@ -386,6 +389,47 @@ pub fn light_rooms(
                 .entity(part)
                 .insert(Lightmap { image, ..default() });
         }
+    }
+}
+
+/// Give the parts of a thing, as they appear, its own light and none of the lamps:
+/// at a torch a lamp of ours is hundreds of times as bright as where people walk.
+/// What gives off light itself shows its texture in full.
+pub fn light_things(
+    active: Option<Res<ActiveDungeon>>,
+    mut parts: Query<
+        (Entity, &mut MeshMaterial3d<StandardMaterial>),
+        (Added<MeshMaterial3d<StandardMaterial>>, Without<RoomLight>),
+    >,
+    parents: Query<&ChildOf>,
+    things: Query<&ThingLight>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    // Torches of one light share their material, and so a draw call.
+    mut lit: Local<HashMap<(AssetId<StandardMaterial>, [u32; 4]), Handle<StandardMaterial>>>,
+) {
+    if active.is_none() {
+        lit.clear();
+        return;
+    }
+    for (part, mut material) in &mut parts {
+        let mut above = parents.iter_ancestors(part);
+        let Some(ThingLight(light)) = above.find_map(|it| things.get(it).ok()) else {
+            continue;
+        };
+        let key = (
+            material.id(),
+            light.to_linear().to_f32_array().map(f32::to_bits),
+        );
+        if !lit.contains_key(&key) {
+            let Some(mut own) = materials.get(&material.0).cloned() else {
+                continue;
+            };
+            let glows = own.emissive_texture.is_some();
+            own.base_color = if glows { Color::WHITE } else { *light };
+            own.unlit = true;
+            lit.insert(key, materials.add(own));
+        }
+        material.0 = lit[&key].clone();
     }
 }
 
@@ -495,6 +539,51 @@ mod test {
         app.update();
         assert!(app.world().get::<Lightmap>(inside).is_some());
         assert!(app.world().get::<Lightmap>(outside).is_none());
+    }
+
+    #[test]
+    fn the_lamps_do_not_shine_on_the_things_of_a_room() {
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+        ))
+        .init_asset::<StandardMaterial>()
+        .insert_resource(ActiveDungeon {
+            region_id: 0x8001,
+            root: Entity::PLACEHOLDER,
+            dof: Handle::default(),
+            current_block: None,
+        })
+        .add_systems(Update, light_things);
+        let mut materials = app.world_mut().resource_mut::<Assets<StandardMaterial>>();
+        let iron = materials.add(StandardMaterial::default());
+        let light = Color::srgb(0.7, 0.7, 0.5);
+        let world = app.world_mut();
+        let part = || MeshMaterial3d(iron.clone());
+        let figure = world.spawn(part()).id();
+        let torches = [0, 1].map(|_| {
+            let thing = world.spawn(ThingLight(light)).id();
+            world.spawn((part(), ChildOf(thing))).id()
+        });
+
+        app.update();
+        let of = |part| {
+            &app.world()
+                .get::<MeshMaterial3d<StandardMaterial>>(part)
+                .unwrap()
+                .0
+        };
+        assert_eq!(
+            of(figure),
+            &iron,
+            "a figure stands in the light of the lamps"
+        );
+        assert_eq!(of(torches[0]), of(torches[1]));
+        let materials = app.world().resource::<Assets<StandardMaterial>>();
+        let torch = materials.get(of(torches[0])).unwrap();
+        assert!(torch.unlit);
+        assert_eq!(torch.base_color, light);
     }
 
     #[test]
