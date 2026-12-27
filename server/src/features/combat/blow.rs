@@ -10,15 +10,15 @@
 use std::collections::{BTreeMap, HashMap};
 
 use packets::agent::ingame::{
-    ActionKind, CharacterDied, DamageContent, ObjectActionUpdate, PerEntityDamage, SkillEnd,
-    SkillEvent, SkillPartDamage, BARS_SOURCE_DAMAGE,
+    ActionKind, CharacterDied, DamageContent, ObjectActionUpdate, SkillEnd, SkillEvent,
+    SkillPartDamage, BARS_SOURCE_DAMAGE,
 };
 use packets::Packet;
 
 use super::attack::{self, seeing_both, CHARACTER_RADIUS, SWING_WORD};
 use super::damage::{self, Dice};
 use super::wear::{self, Hits};
-use super::{ailment, death, penalty, stance, target};
+use super::{ailment, death, penalty, stance, target, wall};
 use crate::casting;
 use crate::companion::Task;
 use crate::features::buff::api as buff;
@@ -272,14 +272,15 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, Toll) {
     } = blow;
     let (_, data) = striker(world, by).expect("who strikes is there");
     let hitter = damage::monster_hitter(&data, &skill);
-    let blow = (hitter, target::guard(world, target, &skill));
+    let mut parts = [(hitter, target::guard(world, target, &skill))];
     let dice = &world.state::<Blows>().dice;
     let dice = dice.get(&by).and_then(|dice| dice.get(&skill.cast.skill));
     let mut dice = dice.copied().unwrap_or_default();
+    let walled = wall::takes(world, target, &skill, &mut parts, &mut dice);
     let mut shares = Shares::of(world, target, &skill);
     let mut hp = *target::hp(world, target);
     let (hits, dealt) = damage::roll(
-        &blow,
+        &parts[0],
         None,
         &skill,
         |amount| shares.kept(amount),
@@ -296,10 +297,7 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, Toll) {
     }
     let damage = Some(DamageContent {
         instance_count: skill.hits,
-        entities: vec![PerEntityDamage {
-            target: takes,
-            hits,
-        }],
+        entities: wall::told(takes, hits, walled).collect(),
     });
     (ActionKind::Attack { damage }, toll)
 }

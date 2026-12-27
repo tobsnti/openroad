@@ -13,6 +13,7 @@ mod sight;
 mod skill;
 mod stance;
 mod stun;
+mod wall;
 mod wear;
 
 use crate::features::testing::character;
