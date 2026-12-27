@@ -1,6 +1,7 @@
 //! The blow of a monster or a companion: [`super::attack`] the other way round, with
 //! the same frames, counters and rules of damage. When one strikes, at whom and with
 //! what is its own business (`features/monster/fight.rs`, `features/cos/battle.rs`).
+//! What hits do to a character is here too, those of a foe as well ([`hurt`]).
 //!
 //! In the saddle the mount takes the blow for its rider: the frames name the
 //! mount, and its row and its HP are what the hits reckon with [F OpenVSRO,
@@ -10,7 +11,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use packets::agent::ingame::{
     ActionKind, DamageContent, EntityBarsUpdate, ObjectActionUpdate, PerEntityDamage, SkillEnd,
-    SkillEvent, BARS_FLAG_HP, BARS_SOURCE_DAMAGE,
+    SkillEvent, SkillPartDamage, BARS_FLAG_HP, BARS_SOURCE_DAMAGE,
 };
 use packets::Packet;
 
@@ -130,7 +131,7 @@ pub(crate) fn strike(world: &mut World, by: u32, target: u32, skill: AttackSkill
     let both = seeing_both(world, target, Some(by));
     world.broadcast(&both, Packet::ObjectActionUpdate(update));
     if skill.cast.casting_ms == 0 {
-        hurt(world, &blow, toll);
+        landed(world, &blow, toll);
     }
 }
 
@@ -156,22 +157,32 @@ fn step(world: &mut World) {
         };
         let both = seeing_both(world, blow.target, Some(blow.by));
         world.broadcast(&both, Packet::SkillEnd(end));
-        hurt(world, &blow, toll);
+        landed(world, &blow, toll);
     }
 }
 
-/// What the hits of a blow deal together to who takes them and how they went, and who
+/// What the hits on a target deal together to who takes them and how they went, and who
 /// takes which parts of them for it.
 #[derive(Default)]
-struct Toll {
-    dealt: u32,
-    counted: Hits,
+pub(super) struct Toll {
+    pub dealt: u32,
+    pub counted: Hits,
     parts: Vec<(u32, Vec<u32>)>,
+}
+
+impl Toll {
+    pub(super) fn new(dealt: u32, hits: &[SkillPartDamage], shares: Shares) -> Self {
+        Toll {
+            dealt,
+            counted: Hits::from(hits),
+            parts: shares.parts(),
+        }
+    }
 }
 
 /// Who takes a part of each hit on a target for it, and which. In the saddle nobody does,
 /// for the mount takes the hits [F OpenVSRO, e404152d5].
-struct Shares {
+pub(super) struct Shares {
     /// Who holds a link to it, for how many percent ([`buff::taker`]), and the parts.
     taker: Option<(u32, u32)>,
     taken: Vec<u32>,
@@ -183,7 +194,7 @@ struct Shares {
 }
 
 impl Shares {
-    fn of(world: &World, target: u32, skill: &AttackSkill) -> Self {
+    pub(super) fn of(world: &World, target: u32, skill: &AttackSkill) -> Self {
         let on_foot = !world.rides(target);
         let taker = buff::taker(world, target, skill.magical).filter(|_| on_foot);
         let percent = buff::divides(world, target).filter(|_| on_foot);
@@ -199,7 +210,7 @@ impl Shares {
     /// What is left to the target of a hit of `amount`: who holds the link takes its part
     /// first, then the others theirs of the rest, or nobody if that is less than 1 each
     /// [F OpenVSRO, e404152d5].
-    fn kept(&mut self, amount: u32) -> u32 {
+    pub(super) fn kept(&mut self, amount: u32) -> u32 {
         let part = self.taker.map_or(0, |(_, percent)| amount * percent / 100);
         self.taken.extend((part > 0).then_some(part));
         let amount = amount - part;
@@ -260,44 +271,45 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, Toll) {
     *target::hp(world, target) = hp;
     let all = &mut world.state_mut::<Blows>().dice;
     all.entry(by).or_default().insert(skill.cast.skill, dice);
-    let damage = DamageContent {
+    let toll = Toll::new(dealt, &hits, shares);
+    let damage = Some(DamageContent {
         instance_count: skill.hits,
         entities: vec![PerEntityDamage {
             target: takes,
             hits,
         }],
-    };
-    let toll = Toll {
-        dealt,
-        counted: Hits::from(&damage),
-        parts: shares.parts(),
-    };
-    let damage = Some(damage);
+    });
     (ActionKind::Attack { damage }, toll)
 }
 
 /// After the hits of `blow`: what they dealt a monster counts for who struck it
 /// ([`attack::lost`]), and a companion fights who struck it, even if they dealt none,
-/// unless it fights already [F OpenVSRO, e404152d5].
-///
-/// A character gets up if it sits, even if they dealt none [F OpenVSRO, e404152d5], and
-/// is in a fight, in the saddle too [U]; what it wears may lose a point, then it has
-/// [`lost`] what they dealt, and after it each of the others its part.
-fn hurt(world: &mut World, blow: &Blow, toll: Toll) {
+/// unless it fights already [F OpenVSRO, e404152d5]. A character is [`hurt`].
+fn landed(world: &mut World, blow: &Blow, toll: Toll) {
     let uid = blow.target;
     if world.monster(uid).is_some() {
         if toll.dealt > 0 {
             attack::lost(world, blow.by, uid, toll.dealt, BARS_SOURCE_DAMAGE);
         }
-        return;
-    }
-    if let Some(companion) = world.companion_mut(uid) {
+    } else if let Some(companion) = world.companion_mut(uid) {
         if !matches!(companion.task, Task::Fights(_)) {
             companion.task = Task::Fights(blow.by);
         }
         if toll.dealt > 0 {
             world.tell_companion_hp(uid, BARS_SOURCE_DAMAGE);
         }
+    } else {
+        hurt(world, uid, blow.skill.cast.skill, toll, false);
+    }
+}
+
+/// After hits with `skill` on the character `uid`, those of a foe or of a monster: it gets
+/// up if it sits, even if they dealt none [F OpenVSRO, e404152d5], and is in a fight, in
+/// the saddle too [U]; what it wears may lose a point, then it has [`lost`] what they
+/// dealt, and after it the others their parts.
+pub(super) fn hurt(world: &mut World, uid: u32, skill: u32, toll: Toll, by_foe: bool) {
+    // One that shared the hits on another of the same area may have died of them.
+    if world.player(uid).is_some_and(|player| player.dead) {
         return;
     }
     rise(world, uid);
@@ -307,12 +319,12 @@ fn hurt(world: &mut World, blow: &Blow, toll: Toll) {
         wear::armour(world, uid, toll.counted);
     }
     if toll.dealt > 0 {
-        lost(world, uid);
+        lost(world, uid, by_foe);
     }
     for (uid, parts) in toll.parts {
         let lives = world.player(uid).is_some_and(|p| !p.dead);
         if lives && !parts.is_empty() {
-            take_part(world, uid, blow.skill.cast.skill, &parts);
+            take_part(world, uid, skill, &parts, by_foe);
         }
     }
 }
@@ -320,7 +332,7 @@ fn hurt(world: &mut World, blow: &Blow, toll: Toll) {
 /// Character `uid`, or the mount under it, takes the `parts` of the hits of `skill` on
 /// another, and who knows it is told (0xB0BC). It does not get up for them and is in
 /// no fight [F OpenVSRO, e404152d5].
-fn take_part(world: &mut World, uid: u32, skill: u32, parts: &[u32]) {
+fn take_part(world: &mut World, uid: u32, skill: u32, parts: &[u32], by_foe: bool) {
     let dealt: u32 = parts.iter().sum();
     let hp = target::hp(world, uid);
     *hp = hp.saturating_sub(dealt);
@@ -332,17 +344,18 @@ fn take_part(world: &mut World, uid: u32, skill: u32, parts: &[u32]) {
     };
     let observers = world.observers(uid);
     world.broadcast(&observers, Packet::SkillEvent(event));
-    lost(world, uid);
+    lost(world, uid, by_foe);
 }
 
 /// Character `uid` has lost HP: its client, and no other, is told what is left (0x3057),
-/// or it dies (3 of 3) [V capture, peer vSRO], which costs it EXP ([`penalty`]) and is
-/// told to the modules ([`Registrar::on_death`]). That it is told of the EXP before its
-/// death is [U]; both came in the same millisecond (3 of 3).
+/// or it dies (3 of 3) [V capture, peer vSRO], which costs it EXP ([`penalty`]), but not
+/// if a foe did it [F OpenVSRO, e404152d5], and is told to the modules
+/// ([`Registrar::on_death`]). That it is told of the EXP before its death is [U]; both came
+/// in the same millisecond (3 of 3).
 ///
 /// In the saddle the mount has lost them: without any left that is gone, and its rider on
 /// foot [F OpenVSRO, 3fd41c714].
-fn lost(world: &mut World, uid: u32) {
+fn lost(world: &mut World, uid: u32, by_foe: bool) {
     if let Some(mount) = world.mount(uid) {
         if mount.hp == 0 {
             dismount(world, uid);
@@ -354,7 +367,9 @@ fn lost(world: &mut World, uid: u32) {
     let player = world.player(uid).expect("it was hit");
     let (session, hp) = (player.session, player.character.hp);
     if hp == 0 {
-        penalty::lose(world, uid);
+        if !by_foe {
+            penalty::lose(world, uid);
+        }
         death::kill(world, uid);
         world.died(uid);
         return;

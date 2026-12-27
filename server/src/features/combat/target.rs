@@ -3,9 +3,63 @@
 //! [F OpenVSRO, e404152d5].
 
 use super::ailment;
+use super::attack::{CHARACTER_RADIUS, NO_TARGET};
 use super::damage::{self, Guard};
+use super::death;
 use crate::refdata::AttackSkill;
-use crate::world::World;
+use crate::store::Position;
+use crate::world::{Player, World};
+
+/// One of the two is in a town.
+const TOWN: u16 = 0x3018;
+/// The target cannot be attacked now.
+const SPARED: u16 = 0x3020;
+const SAME_PARTY: u16 = 0x3022;
+
+/// Why the character `uid` may not attack `target`, if it may not: every monster it may,
+/// and of the characters its foes ([`World::foes`]) that live, if both are outside of the
+/// towns and in no party together. In the original it may attack who wears no cape as well
+/// and becomes a murderer by it, and a swing at one in the same is refused with 0x3020
+/// [F OpenVSRO, e404152d5]; here none of them is a target (ADR-0009).
+pub(super) fn barred(world: &World, uid: u32, target: u32) -> Option<u16> {
+    let (own, other) = (world.player(uid)?, world.player(target)?);
+    let in_town = |p: &Player| {
+        let region = p.character.position.region;
+        !world.refdata().is_battlefield(region)
+    };
+    if uid == target || other.dead {
+        Some(NO_TARGET)
+    } else if !death::attackable(world, target) {
+        Some(SPARED)
+    } else if in_town(own) || in_town(other) {
+        Some(TOWN)
+    } else if world.comrades(uid).contains(&target) {
+        Some(SAME_PARTY)
+    } else {
+        (!world.foes(uid, target)).then_some(NO_TARGET)
+    }
+}
+
+/// Where `target` is, and the radius of its body, if it lives and the character `uid` may
+/// attack it.
+pub(super) fn aim(world: &World, uid: u32, target: u32) -> Option<(Position, f32)> {
+    if let Some(monster) = world.monster(target) {
+        return (monster.hp > 0).then_some((monster.position, monster.data.radius));
+    }
+    let character = &world.player(target)?.character;
+    let free = barred(world, uid, target).is_none();
+    free.then_some((character.position, CHARACTER_RADIUS))
+}
+
+/// Whoever lives and the character `uid` may attack, each as [`aim`] has it.
+pub(super) fn all(world: &World, uid: u32) -> impl Iterator<Item = (u32, Position, f32)> + '_ {
+    let monsters = world.monsters().map(|(target, _)| target);
+    let characters = world.players().map(|(target, _)| target);
+    monsters.chain(characters).filter_map(move |target| {
+        let (at, radius) = aim(world, uid, target)?;
+        Some((target, at, radius))
+    })
+}
 
 /// How `uid` defends itself against `skill`.
 pub(super) fn guard(world: &World, uid: u32, skill: &AttackSkill) -> Guard {
