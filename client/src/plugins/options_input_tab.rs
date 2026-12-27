@@ -401,10 +401,11 @@ fn refresh_mouse_radio(
     options: Res<GameOptions>,
     config: Res<ClientConfig>,
     assets: Res<AssetServer>,
+    built: Query<(), Added<MouseSwapLabel>>,
     mut boxes: Query<(&MouseSwapRadio, &mut ImageNode)>,
     mut labels: Query<&mut TextColor, With<MouseSwapLabel>>,
 ) {
-    if !options.is_changed() && !config.is_changed() {
+    if !options.is_changed() && !config.is_changed() && built.is_empty() {
         return;
     }
     let vanilla = matches!(config.input.mouse_scheme, MouseScheme::Vanilla);
@@ -451,13 +452,16 @@ fn capture_pressed_key(
 /// Repaints every row's key caption and conflict colour.
 ///
 /// Runs on change only. `GameOptions` is the single source of truth here, so a
-/// binding written by any other path shows up without extra plumbing.
+/// binding written by any other path shows up without extra plumbing. The rows
+/// are built without a caption, and opening the window changes neither the
+/// options nor the capture, so new rows count as a change.
 fn refresh_binding_labels(
     options: Res<GameOptions>,
     capture: Res<KeyCapture>,
+    built: Query<(), Added<KeyBindingLabel>>,
     mut labels: Query<(&KeyBindingLabel, &mut Text, &mut TextColor)>,
 ) {
-    if !options.is_changed() && !capture.is_changed() {
+    if !options.is_changed() && !capture.is_changed() && built.is_empty() {
         return;
     }
     for (label, mut text, mut color) in labels.iter_mut() {
@@ -649,6 +653,27 @@ mod tests {
         app.update();
 
         assert_eq!(*app.world().resource::<KeyCapture>(), KeyCapture(None));
+    }
+
+    /// The window opens long after the options were loaded. Only the new rows
+    /// themselves tell that their captions are missing.
+    #[test]
+    fn rows_built_later_show_their_keys() {
+        let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<GameOptions>()
+            .add_plugins(OptionsInputTabPlugin);
+        app.update();
+        app.update();
+
+        let row = |id| (KeyBindingLabel(id), Text::default(), TextColor(ROW_COLOR));
+        let inventory = app.world_mut().spawn(row(3002)).id();
+        let target_enemy = app.world_mut().spawn(row(3029)).id();
+        app.update();
+
+        let caption = |label| app.world().get::<Text>(label).unwrap().0.clone();
+        assert_eq!(caption(inventory), "I");
+        assert_eq!(caption(target_enemy), "-", "no key by default");
     }
 
     /// Arming a row and pressing a key binds it; Escape cancels instead.
