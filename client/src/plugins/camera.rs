@@ -952,8 +952,9 @@ fn apply_render_scale(
 
 /// Far enough back that anything else drawn on the UI camera's 2d layers (the
 /// loading screen, debug sprites) composites over the 3D view rather than
-/// under it.
-const BLIT_Z: f32 = -1000.0;
+/// under it, and still inside what that camera sees: on its far plane, at
+/// -1000, the view is clipped and every scale but 1.0 shows an empty world.
+const BLIT_Z: f32 = -999.0;
 
 /// The offscreen colour target the scaled 3D view renders into.
 ///
@@ -1610,6 +1611,11 @@ mod render_scale_tests {
                 .expect("the example path is utf-8"),
         )
         .expect("config.example.yaml matches ClientConfig")
+    }
+
+    #[test]
+    fn the_scaled_view_lies_before_the_far_plane_of_the_ui_camera() {
+        assert!(BLIT_Z > -OrthographicProjection::default_2d().far);
     }
 
     /// The invariant the whole design rests on: scaling the image *and* the
