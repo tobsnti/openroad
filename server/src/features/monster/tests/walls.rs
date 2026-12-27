@@ -213,6 +213,26 @@ fn a_monster_finds_the_way_through_the_rooms() {
     assert!(steps.count() < 30 * 30, "{}", away(&world));
 }
 
+/// From the next room it strikes him. Lifted to the floor above, 140 units up as in the
+/// Donwhang cave, it does not any more, and one that comes up there does not see him.
+#[test]
+fn a_monster_lets_be_who_is_on_another_floor() {
+    let [here, above, beside] =
+        [(-100.0, 40.0), (-100.0, 180.0), (-140.0, 40.0)].map(|(x, y)| (x, y, 1419.0));
+    for (rooms, strikes) in [(&[here, above, beside][..], true), (&[here, above], false)] {
+        let (mut refdata, hero) = dungeon(rooms);
+        let tactics = &mut refdata.nests[0].tactics;
+        (tactics.aggressive, tactics.sight) = (true, 300.0);
+        let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
+        let (mob, _) = world.monsters().next().expect("it came up");
+        let struck = blows(&mut world, cast[0].0, mob, 10 * 30);
+        assert_eq!(!struck.is_empty(), strikes, "{rooms:?}");
+        world.halt_monster(mob);
+        world.monster_mut(mob).unwrap().position.y = 180.0;
+        assert_eq!(blows(&mut world, cast[0].0, mob, 10 * 30), []);
+    }
+}
+
 /// A calm one wanders about there, but never to where no room is.
 #[test]
 fn a_calm_monster_stays_in_its_rooms() {
