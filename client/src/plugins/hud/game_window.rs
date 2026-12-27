@@ -702,6 +702,36 @@ fn on_chrome_drag(
     node.top = Val::Px(start.top + drag.distance.y);
 }
 
+/// The band over the title of a box of this width, by which the box is moved. It has no art
+/// `[F OpenVSRO, e404152d5: CIFMessageBox::LayoutChildren, CIFDragableArea]`.
+pub(super) fn spawn_box_grip(plate: &mut ChildSpawnerCommands, width: f32, s: f32) {
+    plate
+        .spawn((
+            abs_node((10.0, 0.0, width - 21.0, 34.0), s),
+            Name::from("Box Grip"),
+        ))
+        .observe(on_box_drag);
+}
+
+/// Move a box with the pointer, away from the middle of the screen where its scrim puts it.
+fn on_box_drag(drag: On<PointerDrag>, grips: Query<&ChildOf>, mut plates: Query<&mut Node>) {
+    if drag.button != PointerButton::Primary {
+        return;
+    }
+    let Ok(grip) = grips.get(drag.entity) else {
+        return;
+    };
+    let Ok(mut plate) = plates.get_mut(grip.parent()) else {
+        return;
+    };
+    let moved = |side: Val, by: f32| match side {
+        Val::Px(at) => Val::Px(at + by),
+        _ => Val::Px(by),
+    };
+    plate.left = moved(plate.left, drag.delta.x);
+    plate.top = moved(plate.top, drag.delta.y);
+}
+
 #[cfg(test)]
 mod test {
     use super::*;
