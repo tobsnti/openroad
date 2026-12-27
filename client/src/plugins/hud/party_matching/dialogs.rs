@@ -39,6 +39,7 @@ use packets::agent::party::{
 
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
+use crate::plugins::hud::focus::{HudDialog, HudWindow};
 use crate::plugins::hud::game_window::{abs_node, box_ground, spawn_nine_slice};
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
 use crate::plugins::hud::layer;
@@ -168,6 +169,16 @@ impl DialogButton {
         )
     }
 }
+
+/// The buttons of a dialog that the keys press.
+#[derive(Clone, Copy, Default)]
+struct KeyButtons {
+    /// Enter's. The progress dialog has none.
+    confirm: Option<Entity>,
+    /// Escape's.
+    cancel: Option<Entity>,
+}
+
 /// Purpose radio option on the register/auto forms.
 #[derive(Component, Clone, Copy)]
 struct PurposeOption(u8);
@@ -293,9 +304,7 @@ pub fn sync_match_dialogs(
         MatchDialog::None => return,
     };
 
-    // Each builder hands back its own affirmative button (the wait dialog has
-    // none), so the root can point Enter at it — `hud::focus::HudDialog`.
-    let mut confirm_button = None;
+    let mut keys = KeyButtons::default();
     let root = commands
         .spawn((
             MatchDialogRoot,
@@ -314,7 +323,7 @@ pub fn sync_match_dialogs(
                     let bg = (16.0, 40.0, plate_w - 32.0, plate_h - 56.0);
                     plate.spawn(box_ground(&asset_server, bg, s));
 
-                    confirm_button = match &state.dialog {
+                    keys = match &state.dialog {
                         MatchDialog::Register { editing } => build_register(
                             plate,
                             &asset_server,
@@ -348,15 +357,17 @@ pub fn sync_match_dialogs(
                             &font,
                             s,
                         ),
-                        MatchDialog::None => None,
+                        MatchDialog::None => KeyButtons::default(),
                     };
                 });
         })
         .id();
-    if let Some(confirm_button) = confirm_button {
-        commands
-            .entity(root)
-            .insert(crate::plugins::hud::focus::HudDialog { confirm_button });
+    let mut root = commands.entity(root);
+    if let Some(confirm_button) = keys.confirm {
+        root.insert(HudDialog { confirm_button });
+    }
+    if let Some(close_button) = keys.cancel {
+        root.insert(HudWindow { close_button });
     }
 }
 
@@ -442,7 +453,7 @@ fn build_register(
     setup: u8,
     font: &impl Fn(f32) -> TextFont,
     s: f32,
-) -> Option<Entity> {
+) -> KeyButtons {
     let captions = [
         ("UIIT_CTL_PARTYMATCH_RECORD_OBJECT", "Party Objective"),
         ("UIIT_CTL_PARTYMATCH_RECORD_LIMITLEVEL", "Level Restrict"),
@@ -656,7 +667,7 @@ fn build_auto(
     state: &PartyMatchState,
     font: &impl Fn(f32) -> TextFont,
     s: f32,
-) -> Option<Entity> {
+) -> KeyButtons {
     let captions = [
         ("UIIT_CTL_PARTYMATCH_RECORD_OBJECT", "Party Objective"),
         ("UIIT_CTL_PARTYMATCH_PSEARCH_LIST_RACE", "Race"),
@@ -737,7 +748,7 @@ fn build_reqjoin(
     notify: &packets::agent::party::PartyMatchJoinNotify,
     font: &impl Fn(f32) -> TextFont,
     s: f32,
-) -> Option<Entity> {
+) -> KeyButtons {
     let name = notify.applicant.name.clone().unwrap_or_default();
     let description = ui_strings
         .get_plain_or(
@@ -878,7 +889,7 @@ fn build_progress(
     elapsed: f32,
     font: &impl Fn(f32) -> TextFont,
     s: f32,
-) -> Option<Entity> {
+) -> KeyButtons {
     plate.spawn(box_ground(asset_server, PROGRESS_BG, s));
     plate.spawn((
         Text::new(
@@ -1102,8 +1113,8 @@ fn spawn_footer(
     ui_strings: &ClientUiStrings,
     buttons: [(DialogButton, (f32, f32, f32, f32), &str, &str); 2],
     s: f32,
-) -> Option<Entity> {
-    let mut confirm_button = None;
+) -> KeyButtons {
+    let mut keys = KeyButtons::default();
     for (button, rect, key, fallback) in buttons {
         if rect.2 <= 0.0 {
             continue;
@@ -1128,7 +1139,9 @@ fn spawn_footer(
         ));
         spawned.observe(on_dialog_button);
         if is_confirm {
-            confirm_button = Some(spawned.id());
+            keys.confirm = Some(spawned.id());
+        } else {
+            keys.cancel = Some(spawned.id());
         }
         spawned.with_children(|button| {
             button.spawn((
@@ -1151,7 +1164,7 @@ fn spawn_footer(
             ));
         });
     }
-    confirm_button
+    keys
 }
 
 // --- Observers --------------------------------------------------------------

@@ -42,6 +42,7 @@ use super::cos::unsummon_confirm::{CosUnsummonConfirm, CosUnsummonDialog};
 use super::death::PlayerDeath;
 use super::exchange::model::ExchangeState;
 use super::exchange::ui::ExchangeWindowRoot;
+use super::focus::{HudDialog, HudWindow};
 use super::game_window::ChromeDragTarget;
 use super::inventory::drop_item::DropConfirm;
 use super::inventory::model::InventoryState;
@@ -50,11 +51,13 @@ use super::minimap::{spawn_minimap, MinimapState};
 use super::party_matching::dialogs::MatchDialogRoot;
 use super::party_matching::model::{MatchDialog, PartyMatchState};
 use super::pet_mini_info::spawn_pet_mini_info;
+use super::petition::{PendingPetition, Question};
 use super::player_mini_info::{spawn_mini_info, PlayerVitals};
 use super::quest_reward::QuestRewardState;
 use super::quest_reward_confirm::QuestRewardConfirmState;
 use super::stall::model::{StallState, StallTradingState};
 use super::stall::stock::{StockModal, StockTarget};
+use super::store::model::{RepairConfirm, RepairOp, RepairPrompt};
 use super::system_message::model::{SystemMessageLog, SYSTEM_MESSAGE_HISTORY_CAP};
 use super::system_message::ui::{Chrome, LayoutPending, Lines, SystemMessageWindow};
 use super::target_window::{spawn_target_window, update_target_buff_row, TwBuffRow, TwRarityRow};
@@ -433,7 +436,8 @@ fn stretches_a_ground(app: &mut App) -> bool {
 /// show something while open, or the test opened nothing. All it shows must lie
 /// over what stands on the screen all the time, or that takes its clicks. And
 /// nothing in it may be [`deaf`] or [stretch its ground](stretches_a_ground),
-/// but for the appraisal, whose ground is a `CIFStatic`.
+/// but for the appraisal, whose ground is a `CIFStatic`. A question that Enter
+/// answers is one Escape takes back, or the key closes the window behind it.
 fn open_and_close(window: &str, set_open: impl Fn(&mut World, bool)) {
     let mut app = hud_app();
     app.update();
@@ -462,6 +466,14 @@ fn open_and_close(window: &str, set_open: impl Fn(&mut World, bool)) {
     assert!(
         window == "academy_appraisal" || !stretches_a_ground(&mut app),
         "`{window}` stretches the ground of a box"
+    );
+    let mut questions = app
+        .world_mut()
+        .query_filtered::<(), (With<HudDialog>, Without<HudWindow>)>();
+    assert_eq!(
+        questions.iter(app.world()).count(),
+        0,
+        "Escape does not take back the question of `{window}`"
     );
     set_open(app.world_mut(), false);
     app.update();
@@ -624,6 +636,26 @@ fn party_form() {
         } else {
             MatchDialog::None
         };
+    });
+}
+
+/// A question about what the player wishes to do.
+#[test]
+fn petition() {
+    open_and_close("petition", |world, open| {
+        world.resource_mut::<PendingPetition>().0 = open.then_some(Question::DeleteLetter);
+    });
+}
+
+/// Whether to pay for the repair of all that is worn.
+#[test]
+fn repair_confirm() {
+    open_and_close("repair_confirm", |world, open| {
+        world.resource_mut::<RepairConfirm>().prompt = open.then(|| RepairPrompt {
+            op: RepairOp::All,
+            message: String::new(),
+            cost: 1,
+        });
     });
 }
 

@@ -41,6 +41,7 @@ use crate::assets::textdata::shops::{ShopCurrency, ShopGood};
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::Carried;
+use crate::plugins::hud::focus::{HudDialog, HudWindow};
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::layer;
@@ -844,9 +845,10 @@ pub fn sync_repair_confirm(
         ui_strings.get_or("PARAM_REPAIRING_CHARGES", "Repairing cost"),
         prompt.cost
     );
-    // Captured out of the button loop so the root can point Enter at Confirm
-    // (`hud::focus::HudDialog`).
+    // Captured out of the button loop so the root can point Enter and Escape at
+    // them.
     let mut confirm_button = None;
+    let mut close_button = None;
     let root = commands
         .spawn((
             RepairConfirmRoot,
@@ -920,6 +922,8 @@ pub fn sync_repair_confirm(
                         spawned.observe(on_repair_confirm_button);
                         if is_ok {
                             confirm_button = Some(spawned.id());
+                        } else {
+                            close_button = Some(spawned.id());
                         }
                         spawned.with_children(|b| {
                             b.spawn((
@@ -940,10 +944,10 @@ pub fn sync_repair_confirm(
                 });
         })
         .id();
-    if let Some(confirm_button) = confirm_button {
+    if let Some((confirm_button, close_button)) = confirm_button.zip(close_button) {
         commands
             .entity(root)
-            .insert(crate::plugins::hud::focus::HudDialog { confirm_button });
+            .insert((HudDialog { confirm_button }, HudWindow { close_button }));
     }
 }
 
@@ -1742,7 +1746,6 @@ mod test {
     use super::*;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::net::out::sent_by;
-    use crate::plugins::hud::focus::HudDialog;
     use crate::plugins::hud::message_box::testing::{box_app, control, file_comes};
     use crate::plugins::hud::npc_dialog::model::DialogPage;
 
