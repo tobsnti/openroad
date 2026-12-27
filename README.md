@@ -1,6 +1,46 @@
 # Openroad
 
-Rust-based, cross-platform **clone** of the Silkroad Online client, built with Bevy.
+Rust-based, cross-platform **clone** of the Silkroad Online client, built with Bevy,
+and a server of its own to play on.
+
+<p align="center">
+  <a href="https://github.com/tobsnti/openroad/blob/media/gameplay.mp4"><img src="https://raw.githubusercontent.com/tobsnti/openroad/media/gameplay.webp" alt="OpenRoad in play" width="800"></a>
+</p>
+<p align="center">
+  <a href="https://github.com/tobsnti/openroad/blob/media/gameplay.mp4"><b>Watch the film</b></a> ·
+  <a href="https://github.com/tobsnti/openroad/tree/media">Pictures</a> ·
+  <a href="CHANGELOG.md">What is new</a>
+</p>
+
+Everything in the film is this client on this server, recorded in play. The art comes out
+of the player's own PK2 files; none of it is in the source. Film and pictures are renewed
+with every merge to `main`, and [the `media` branch](https://github.com/tobsnti/openroad/tree/media)
+names the commit they show.
+
+## What works today
+
+| | |
+|---|---|
+| **World** | Streamed terrain and buildings, walls that stop you, bridges to walk under, day and night, rain and snow, minimap and world map |
+| **Dungeons** | On foot through the gate and back out, room by room, with monsters that walk, hunt and go home |
+| **Characters** | Login, creation with height and build, equipment, stats, masteries and skills, a hotkey bar with automatic potions |
+| **Combat** | Weapons and skills, buffs, healing, area attacks, burning, freezing, poison and shock, levelling up, death and resurrection |
+| **Monsters** | Nests, champions and giants, party monsters, unique monsters, loot from the drop tables |
+| **Quests** | 194 of them, with log, counters, rewards and shared progress in a party |
+| **Items** | Inventory, storage, shops, repair, wear, alchemy with elixirs |
+| **Players** | Chat, parties, friends, letters, exchange, market stalls, guilds with points, five levels and a shared storage |
+| **Companions** | Horse, wolf and a pet that picks up loot |
+| **Game masters** | Commands for rights, travel, monsters, items and announcements, with a console in the client |
+
+**Not there yet:** fights between players and guild unions (both come with the next merge),
+the trader, hunter and thief jobs, the academy, consignment, alchemy with stones and
+fortress war. Dungeons are still too dark. This is early development: expect rough edges.
+
+The client is not tied to our server. Against a real vSRO server, login, character select,
+world streaming, movement, combat and a good part of the windows work as well.
+[`docs/protocol/opcodes.md`](docs/protocol/opcodes.md) lists every wired opcode, and the
+gate fails if it disagrees with the `packets!` macro. Plans live in the issue tracker, not
+in a document.
 
 ## Vision and Notes
 - **Clone, not replica** (see [ADR 0009](docs/adrs/adr-0009-clone-not-replica.md)): the
@@ -32,31 +72,28 @@ Releases, unzip it, and:
 Full walkthrough, including the Linux runtime libraries and a troubleshooting
 table: [`docs/RUNNING.md`](docs/RUNNING.md).
 
-## Status
+## Our own server
 
-Early development. Expect rough edges, incomplete scenes, and missing gameplay
-features. Login, character select, world streaming, movement, combat and a good part
-of the HUD work against a real vSRO server; large subsystems (guild, quests, storage,
-alchemy) are partly or not wired.
-
-Protocol coverage is the one number kept honest by a gate:
-[`docs/protocol/opcodes.md`](docs/protocol/opcodes.md) lists every wired opcode and CI
-fails if it disagrees with the `packets!` macro. What is planned lives in the issue
-tracker, not in a document.
-
-## Architecture Snapshot
-- Bevy app with scene-based flow and plugin-driven systems.
-- Custom PK2 asset reader registered as Bevy AssetSource.
-- Packet framing, handshake, and protocol types for client-server communication.
-- Workspace split into focused crates for assets, networking, and serialization.
+`server/` is a game server written from scratch, in one process: gateway, agent and one
+simulation thread that owns the world. It shares its packets, tables and walking rules with
+the client. Accounts live in memory or in PostgreSQL
+([`docs/server-database.md`](docs/server-database.md)). Its settings are listed at the top
+of [`server/src/main.rs`](server/src/main.rs); how a feature is built is in
+[`docs/server-features.md`](docs/server-features.md).
 
 ## Repository Layout
-- `client/` Bevy client app, scenes, UI, asset loaders, network plugin.
+- `client/` Bevy client app: scenes, UI, asset loaders, network plugin.
+- `server/` The game server; its features are folders in `server/src/features/`.
+- `launcher/` Standalone launcher window.
+- `packets/` Packet types and opcode wiring, for client and server.
+- `sro_net/` The wire codec: frames, handshake, encryption.
+- `sro_nav/` Walking on the game's nav meshes, for client and server.
+- `sro_formats/`, `sro_textdata/`, `sro_layout/` Parsers of the game's files, without Bevy.
+- `sro_ui/` The game's windows on Bevy UI.
 - `bevy_pk2/` PK2 archive reader that implements Bevy AssetReader.
-- `packets/` Packet definitions and event plumbing.
-- `sro_macro/` Serialization traits and helpers.
-- `sro_macro_derive/` Derive macros for packet structs.
-- `tools/` Auxiliary tools and experiments.
+- `sro_macro/`, `sro_macro_derive/` Serialization traits and derive macros for packets.
+- `tools/` Command-line tools; `tools/shard_export/` writes tables of your own vSRO database.
+- `xtask/` Checks of the crate layers and the server's features.
 - `assets/` Local PK2 files and extracted runtime assets, not distributed.
 - `docs/` Architecture decision records and project documentation.
 
@@ -313,9 +350,10 @@ SCREENSHOT=/tmp/world.png SCREENSHOT_AFTER=25 SCENE=game cargo run -p client
   permission, remote session).
 - Exit codes are the script contract: `0` written, `3` captured but not
   writable, `4` no frame came back within 30 s, `101` the client panicked.
-- **Do not commit the output.** A screenshot of this client is the user's own
-  PK2 art. A bare filename lands in the gitignored `screenshots/` directory for
-  that reason.
+- **Do not commit the output to the source.** A screenshot of this client is the
+  user's own PK2 art. A bare filename lands in the gitignored `screenshots/`
+  directory for that reason. The film and the pictures at the top of this page are
+  on the `media` branch, which has no history and can be deleted at any time.
 
 ## Assets and Legal
 Required PK2 files are expected under `SRO_PATH` or, if unset, `assets/`:
