@@ -30,9 +30,7 @@
 //!   a "positioned by code" sentinel — several are also wider than the window
 //!   itself — so the original's placement is not in the data we hold. [U]
 //! - `GDR_EXCHANGE_USER_NAME` (`:68`), the only guarded element with a real
-//!   rect: it is the fictitious-name warning overlay
-//!   (`UIIT_MSG_EXCHANGE_NAME_WARNING`) and there is no server signal wired to
-//!   raise it.
+//!   rect. The warning about the partner is told in words ([`super::words`]).
 //! - the top and bottom spans of the two `com_lattice_outline_` frames: that
 //!   directory ships only six pieces (four corners + two sides, all 4x4 and
 //!   all distinct art), with no `mid_up`/`mid_down`, so which piece the

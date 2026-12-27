@@ -2,6 +2,7 @@ pub mod carry;
 pub mod model;
 pub mod offer;
 pub mod ui;
+pub mod words;
 
 use bevy::prelude::*;
 
@@ -38,6 +39,8 @@ impl Plugin for ExchangePlugin {
                     model::on_exit_response,
                     carry::put_drop_on_exchange,
                     ui::sync_exchange_window,
+                    // behind the end of the trade, or it would begin once more
+                    words::tell_trade.after(model::on_exchange_completed),
                 )
                     .run_if(super::hud_scenes),
             );
