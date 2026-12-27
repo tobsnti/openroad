@@ -15,6 +15,7 @@ use sro_textdata::characterdata::{hp_factor, CharacterData, CharacterDataRow};
 use sro_textdata::climate::RefClimate;
 use sro_textdata::itemdata::{ItemData, ItemDataRow};
 use sro_textdata::leveldata::LevelData;
+use sro_textdata::magicoption::MagicOptionData;
 use sro_textdata::nest::{RefObjChar, RefObjCommon};
 use sro_textdata::npcpos::NpcPos;
 use sro_textdata::quotation::ItemQuotation;
@@ -394,6 +395,8 @@ pub struct RefData {
     /// The same of the companions.
     companions: BTreeMap<u32, MonsterRef>,
     items: ItemData,
+    /// The blue values that equipment can have.
+    magic_options: MagicOptionData,
     /// The gold a monster of a level drops, from `levelgold.txt`.
     level_gold: HashMap<u8, RangeInclusive<u32>>,
     drops: Drops,
@@ -436,6 +439,7 @@ impl Default for RefData {
             mounts: BTreeMap::new(),
             companions: BTreeMap::new(),
             items: ItemData(HashMap::new()),
+            magic_options: MagicOptionData::default(),
             level_gold: HashMap::new(),
             drops: Drops::default(),
             levels: LevelData::default(),
@@ -462,7 +466,8 @@ impl Default for RefData {
 impl RefData {
     /// Every `characterdata*.txt`, `itemdata*.txt` and plain `skilldata_*.txt`
     /// under `textdata`, `npcpos.txt`, `siegefortress.txt`, `levelgold.txt`,
-    /// `leveldata.txt`, `refregion.txt`, `fmntidgroupmapdata.txt`, the seven
+    /// `leveldata.txt`, `refregion.txt`, `fmntidgroupmapdata.txt`,
+    /// `magicoption.txt`, the seven
     /// files of the stores ([`SHOP_FILES`]), the three of the teleporters
     /// ([`TELEPORT_FILES`]), the eight of the quests ([`QUEST_FILES`]) and, if
     /// the user exported them, those of the nests ([`NEST_FILES`]), of what
@@ -502,6 +507,9 @@ impl RefData {
                 data.add_kinds(&decode_textdata(&std::fs::read(&path)?));
             } else if name == "leveldata.txt" {
                 data.add_levels(&decode_textdata(&std::fs::read(&path)?))
+                    .map_err(std::io::Error::other)?;
+            } else if name == "magicoption.txt" {
+                data.add_magic_options(&decode_textdata(&std::fs::read(&path)?))
                     .map_err(std::io::Error::other)?;
             } else if name.starts_with("skilldata_") && !name.ends_with("enc.txt") {
                 data.add_skills(&decode_textdata(&std::fs::read(&path)?))
@@ -669,6 +677,19 @@ impl RefData {
     pub fn add_items(&mut self, table: &str) -> Result<(), LoadError> {
         self.items.0.extend(ItemData::parse_shard(table)?.0);
         Ok(())
+    }
+
+    /// Rows of `magicoption.txt`.
+    pub fn add_magic_options(&mut self, table: &str) -> Result<(), LoadError> {
+        self.magic_options
+            .0
+            .extend(MagicOptionData::parse(table)?.0);
+        Ok(())
+    }
+
+    /// The blue values there are, by the ids of their rows.
+    pub fn magic_options(&self) -> &MagicOptionData {
+        &self.magic_options
     }
 
     /// The rows of `levelgold.txt`: a level, then the least and the most gold
