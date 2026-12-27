@@ -23,9 +23,10 @@ use packets::agent::guild_union::UnionGuild;
 
 use crate::assets::resinfo::interface_text::InterfaceTextAsset;
 use crate::assets::FontAssets;
-use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState};
-use crate::plugins::hud::community::page::{race_mark, small_font, spawn_row, spawn_tree};
+use crate::plugins::hud::community::page::{
+    race_mark, small_font, spawn_row, spawn_tree, SelectedPlayer,
+};
 use crate::plugins::hud::community::ui::CommunityPageRoot;
 use crate::plugins::hud::layout::{
     control, control_rect, section_with, spawn_controls, HudLayouts,
@@ -34,7 +35,6 @@ use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::system_message::model::format_template;
-use crate::plugins::net::entities::{NetworkId, RemoteEntity};
 use crate::plugins::net::guild::level::GuildLevel;
 use crate::plugins::net::guild::union::UNION_ROOM;
 use crate::plugins::net::guild::{GuildAction, GuildRoster};
@@ -304,7 +304,7 @@ fn on_union_row(mut press: On<PointerPress>, rows: Query<&UnionRow>, mut view: R
 fn on_union_button(
     press: On<Activate>,
     buttons: Query<&UnionButton>,
-    (selected, players): (Res<SelectedEntity>, Query<(&NetworkId, &RemoteEntity)>),
+    selected: SelectedPlayer,
     roster: Res<GuildRoster>,
     mut view: ResMut<UnionView>,
     mut pending: ResMut<PendingPetition>,
@@ -314,9 +314,8 @@ fn on_union_button(
         Ok(UnionButton::SortByName) => view.order = Order::Name,
         Ok(UnionButton::SortByLevel) => view.order = Order::Level,
         Ok(UnionButton::Invite) => {
-            let selected = selected.0.and_then(|entity| players.get(entity).ok());
-            if let Some((id, RemoteEntity::Player)) = selected {
-                actions.write(GuildAction::Ally(id.0));
+            if let Some(id) = selected.id() {
+                actions.write(GuildAction::Ally(id));
             }
         }
         Ok(UnionButton::Leave) => {
@@ -337,8 +336,10 @@ mod test {
     use packets::agent::guild_union::UnionData;
 
     use super::*;
+    use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
     use crate::plugins::hud::community::guild::test::{member, record};
     use crate::plugins::hud::window_smoke::{click, hud_app, plant_tree};
+    use crate::plugins::net::entities::{NetworkId, RemoteEntity};
     use crate::plugins::net::guild::union::tests::guild;
 
     const NO_UNION: i32 = 30;

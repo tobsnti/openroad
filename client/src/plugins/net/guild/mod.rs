@@ -74,6 +74,15 @@ impl GuildRoster {
         members.iter().find(|member| member.name == name)
     }
 
+    /// Everybody in the guild, the player too, in the order of their numbers
+    /// [F OpenVSRO, e404152d5].
+    pub fn members(&self) -> Vec<&GuildMember> {
+        let guild = self.data.iter();
+        let mut members: Vec<_> = guild.flat_map(|guild| &guild.members).collect();
+        members.sort_by_key(|member| member.member_id);
+        members
+    }
+
     /// The permission bits the server gave this member.
     pub fn permissions_for(&self, name: &str) -> Option<GuildPermissions> {
         self.member(name).map(GuildMember::permissions)
