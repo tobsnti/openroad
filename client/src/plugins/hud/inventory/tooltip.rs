@@ -23,11 +23,13 @@ use bevy::ui::UiTargetCamera;
 use bevy::window::PrimaryWindow;
 
 use packets::agent::character_data::{
-    EquipmentData, InventoryItem, ItemTypeData, COS_STATE_SUMMONED,
+    EquipmentData, InventoryItem, ItemTypeData, COS_STATE_DEAD, COS_STATE_NEVER_SUMMONED,
+    COS_STATE_SUMMONED,
 };
 
 use crate::assets::textdata::itemdata::{ItemDataRow, SealTier, StatRange};
 use crate::assets::FontAssets;
+use crate::plugins::hud::cos::info::rent_text;
 use crate::plugins::hud::cos::state::CosState;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{
@@ -467,6 +469,47 @@ impl PetContext<'_> {
     }
 }
 
+/// What the item of a rented pet says of its time [F OpenVSRO, e404152d5], and nothing for
+/// a pet that is not rented.
+fn rent_lines(
+    row: &ItemDataRow,
+    state: u8,
+    left: Option<u32>,
+    ui_strings: &ClientUiStrings,
+) -> Vec<(String, Color)> {
+    // The minutes that the first call rents it for; -1 for one that is not rented.
+    let Some(minutes) = row.param(1).filter(|minutes| *minutes >= 0) else {
+        return Vec::new();
+    };
+    let label = ui_strings.get_or("UIIT_STT_COSNEWUI_RENTTIME", "Rental period");
+    match (state, left) {
+        (COS_STATE_NEVER_SUMMONED, _) => {
+            let days = minutes / (24 * 60);
+            let day = ui_strings.get_or("PARAM_DAY", "Day");
+            let begins = ui_strings.get_or(
+                "UIIT_STT_COSNEWUI_ITEM_BEFORESUM",
+                "Rental period is applied when first summoned.",
+            );
+            vec![
+                (begins.to_string(), TEXT_COLOR),
+                (format!("{label}: {days}{day}"), TEXT_COLOR),
+            ]
+        }
+        (COS_STATE_DEAD, _) => {
+            let over = ui_strings.get_or(
+                "UIIT_STT_COSNEWUI_ITEM_EXPIRERENT",
+                "The pet's rental period has expired.",
+            );
+            vec![(over.to_string(), DEAD_PET_COLOR)]
+        }
+        (_, Some(left)) => {
+            let time = rent_text(left, ui_strings);
+            vec![(format!("{label}: {time}"), TEXT_COLOR)]
+        }
+        _ => Vec::new(),
+    }
+}
+
 fn tooltip_lines(
     item: &InventoryItem,
     row: Option<&ItemDataRow>,
@@ -528,7 +571,11 @@ fn tooltip_lines(
             lines.push((format!("Contains {elixir_count} elixirs"), TEXT_COLOR));
         }
         ItemTypeData::CosPet {
-            name, cos_ref_id, ..
+            state,
+            name,
+            cos_ref_id,
+            rent_seconds,
+            ..
         } => {
             // Absent for a never-summoned scroll — there is no pet to name yet.
             if let Some(name) = name.as_deref().filter(|n| !n.is_empty()) {
@@ -544,10 +591,11 @@ fn tooltip_lines(
                 let label = ui_strings.get_or("UIIT_CTL_COSNEWUI_PETINFO_LEVEL", "Level");
                 lines.push((format!("{label}: {level}"), TEXT_COLOR));
             }
+            let rent = rent_lines(row, *state, *rent_seconds, ui_strings);
             // A dead pet cannot be summoned until it is revived, and without
             // saying so the only feedback is the server refusing the scroll.
             // The word is vanilla's own tooltip string for this state.
-            if item.data.cos_is_dead() {
+            if item.data.cos_is_dead() && rent.is_empty() {
                 lines.push((
                     ui_strings
                         .get_or("UIIT_STT_COSNEWUI_TOOLTIP_PETSTATE_DEAD", "Dead")
@@ -570,6 +618,7 @@ fn tooltip_lines(
                     SUMMONED_PET_COLOR,
                 ));
             }
+            lines.extend(rent);
         }
         ItemTypeData::TransformScroll { .. } | ItemTypeData::Unknown => {}
     }
@@ -979,6 +1028,25 @@ mod test {
 
     fn roster(cos: Vec<crate::plugins::hud::cos::state::Cos>) -> CosState {
         CosState { cos }
+    }
+
+    /// In turn: before its first call, away, when its time is up, and the flute of a wolf.
+    #[test]
+    fn the_item_of_a_rented_pet_tells_its_time() {
+        let told = |minutes: &str, state, left| {
+            let mut fields = vec![String::from("0"); 161];
+            fields[118] = minutes.into();
+            let row = crate::assets::textdata::test_row(fields);
+            let lines = rent_lines(&row, state, left, &ClientUiStrings::default());
+            lines.into_iter().map(|(line, _)| line).collect::<Vec<_>>()
+        };
+        let begins = "Rental period is applied when first summoned.";
+        assert_eq!(told("40320", 1, None), [begins, "Rental period: 28Day"]);
+        let left = "Rental period: 1Day 1Hour 1Minute";
+        assert_eq!(told("40320", 3, Some(90_061)), [left]);
+        let over = "The pet's rental period has expired.";
+        assert_eq!(told("40320", 4, Some(0)), [over]);
+        assert!(told("-1", 4, None).is_empty());
     }
 
     /// Route 1: the slot's ref matches a pet on the roster, so the wire's own

@@ -110,15 +110,20 @@ pub fn on_inventory_deltas(
             debug!("inventory: slot {} cos state -> {}", msg.slot, state);
             inventory.set_cos_state(msg.slot, state);
         }
+        if let Some(seconds) = msg.duration_seconds {
+            debug!("inventory: slot {} rented for {} s", msg.slot, seconds);
+            inventory.set_rent(msg.slot, seconds);
+        }
         // The blocks the wire decodes but this component has nowhere to put:
-        // `plus`, `variance`, `magic_options`, `duration_seconds` and the u32
-        // behind bit 0x01, whose semantics are [U]. `warn!`, not `debug!`:
+        // `plus`, `variance`, `magic_options` and the u32 behind bit 0x01,
+        // whose semantics are [U]. `warn!`, not `debug!`:
         // these are the bits no capture has shown us a use for, and ammunition
         // consumption is still suspected to ride one of them.
         let unapplied = msg.mask
             & !(InventoryItemUpdate::QUANTITY
                 | InventoryItemUpdate::DURABILITY
-                | InventoryItemUpdate::COS_STATE);
+                | InventoryItemUpdate::COS_STATE
+                | InventoryItemUpdate::DURATION);
         if unapplied != 0 {
             warn!(
                 "inventory: 0x3040 slot {} carries unapplied blocks {:#04x}                  (mask {:#04x})",
@@ -132,6 +137,14 @@ pub fn on_inventory_deltas(
             debug!("inventory: bag capacity -> {}", msg.new_capacity);
             inventory.set_capacity(msg.new_capacity);
         }
+    }
+}
+
+/// A second goes by for the pets that are rented. The bag does not count as changed by it:
+/// who shows the time asks for it again.
+pub fn run_rents(mut inventories: Query<&mut Inventory, With<Player>>) {
+    for mut inventory in &mut inventories {
+        inventory.bypass_change_detection().run_rents(1);
     }
 }
 

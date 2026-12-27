@@ -373,6 +373,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Summon item cannot be sold because pet is summoned.",
     },
     ErrorRow {
+        code: 0x18B8,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_CANNOT_BE_USED",
+        fallback: "The selected item is unusable.",
+    },
+    ErrorRow {
         code: 0x18C4,
         shown: Shown::Line,
         key: "UIIT_MSG_GUILD_STORE_BUY_LIMIT",
