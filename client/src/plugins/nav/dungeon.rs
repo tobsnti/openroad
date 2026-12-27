@@ -262,7 +262,7 @@ mod test {
             rotation: Vec3::ZERO,
             scale: Vec3::ONE,
             flag: DofBlockObject::FLAG_COLLISION,
-            unk0: 0,
+            light: 0,
             radius_sqrt: 25.0,
             water_color: None,
         };

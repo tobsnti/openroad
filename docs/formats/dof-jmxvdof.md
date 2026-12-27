@@ -61,7 +61,8 @@ At `BlockOffset`: a `u32` count, then that many blocks. Each block carries
 - `RoomIndex` and `FloorIndex`, indices into the label tables
 - `ConnectedBlockIndices` and `VisibleBlockIndices`, each a counted `u32` list
 - a counted list of **objects**: name, path, position, rotation, scale, a flag
-  word (`2` = collision, `4` = water), a squared radius, and — when the water
+  word (`2` = collision, `4` = water), the index of the light of its block that
+  shines on it, a squared radius, and — when the water
   flag is set — a water colour
 - a counted list of **lights**: name, position, diffuse/ambient/specular colours
   and a three-float attenuation
@@ -156,6 +157,13 @@ enabled rows** (vs 24), plain ASCII. New findings this corpus adds:
   23/22/23, fourth 58/28/16 against 49/19/9. With `field_18` on top a room would
   be twice as bright, and blue on the third floor. So `field_18` and the lights
   are for what has no lightmap: characters, monsters and props.
+- **What has no lightmap stands in the light of the block and of one light
+  [F OpenVSRO, e404152d5]** (2026-12-27): texture × min(2, 1.2 × (`field_18` +
+  the light's ambient) + 1.18 × falloff × N·L × its diffuse), in display values.
+  A character takes the nearest light of its block, a prop the one that the file
+  names: all 9,880 props of 34 files name one that exists. Of the 9,768 drawn
+  ones 3,004 are torches and lamps with that light inside of them, which so
+  lights no face of the holder.
 - `block.IsEntrance` = 1 on 10 blocks (marked obsolete in the wiki but set in
   data) · `obj.Flag` `{0: 9600, 2: 59, 4: 53}` · `unkByte1` `{0: 816, 2: 125}`
   · height fog on 99/941 blocks · `objInfo` constant `(-1, 4, "Noname", -1,

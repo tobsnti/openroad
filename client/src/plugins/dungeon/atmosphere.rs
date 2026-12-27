@@ -21,7 +21,7 @@ use bevy::prelude::*;
 use super::spawn::DungeonLight;
 use super::{ActiveDungeon, DungeonBlock};
 use crate::assets::bmt::material::full_light;
-use crate::assets::dof::format::DofBlock;
+use crate::assets::dof::format::{DofBlock, DofBlockObject};
 use crate::assets::dof::DofAsset;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::nav::dungeon::ActiveDungeonNav;
@@ -320,22 +320,35 @@ pub fn apply_dungeon_atmosphere(
     }
     // Interiors have no sky: the clear color is the fog color.
     clear_color.0 = fog_color;
-    ambient.color = light_on_things(block);
+    ambient.color = light_on_figures(block);
     ambient.brightness = full_light();
     ambient.affects_lightmapped_meshes = false;
 }
 
-/// The light on a thing in a room before any lamp shines on it: the room's own
-/// ambient color and what a lamp of the room adds to it. The original adds the
-/// ambient part of the lamp next to the thing whatever the distance; here it is
-/// the mean of the room's lamps.
-fn light_on_things(block: &DofBlock) -> Color {
-    let room = argb(block.unk_uint1).to_srgba();
+/// The light on a figure in a room before any lamp shines on it. The original
+/// takes the ambient part of the lamp next to the figure; here it is the mean of
+/// the room's lamps.
+fn light_on_figures(block: &DofBlock) -> Color {
     let lamps = block.lights.iter().map(|light| light.ambient).sum::<Vec3>();
-    let lamp = lamps / block.lights.len().max(1) as f32;
-    let [r, g, b] = (Vec3::new(room.red, room.green, room.blue) + lamp)
-        .min(Vec3::ONE)
-        .to_array();
+    light_in(block, lamps / block.lights.len().max(1) as f32)
+}
+
+/// The light on a thing of a room. The original lets the lamp that the file names
+/// for it shine on it, too. A torch or a lantern has that lamp inside of it, where
+/// it lights no face of the holder, and most of the others are far from theirs. So
+/// no lamp shines on a thing here.
+pub fn light_on_thing(block: &DofBlock, thing: &DofBlockObject) -> Color {
+    let lamp = block.lights.get(thing.light as usize);
+    light_in(block, lamp.map_or(Vec3::ZERO, |lamp| lamp.ambient))
+}
+
+/// The light that is everywhere in a room, as a factor on the texture: the room's
+/// ambient color and that of one lamp. The original takes 0.6 of both, shows no
+/// more than all of it and doubles the result [F OpenVSRO, e404152d5].
+fn light_in(block: &DofBlock, lamp: Vec3) -> Color {
+    let room = argb(block.unk_uint1).to_srgba();
+    let light = 1.2 * (Vec3::new(room.red, room.green, room.blue) + lamp);
+    let [r, g, b] = light.min(Vec3::splat(2.0)).to_array();
     Color::srgb(r, g, b)
 }
 
@@ -402,7 +415,7 @@ mod test {
     use crate::assets::dof::format::DofBlockLight;
 
     #[test]
-    fn a_thing_stands_in_the_light_of_the_room_and_of_its_lamps() {
+    fn who_is_in_a_room_stands_in_its_light_and_that_of_its_lamps() {
         let lamp = |ambient| DofBlockLight {
             name: String::new(),
             position: Vec3::ZERO,
@@ -413,16 +426,27 @@ mod test {
         };
         let mut block = block_at(Vec3::ZERO, 0.0);
         block.unk_uint1 = 0xFF33_6600;
-        assert_eq!(light_on_things(&block), Color::srgb_u8(0x33, 0x66, 0));
         block.lights = vec![
-            lamp(Vec3::new(0.2, 0.2, 1.0)),
-            lamp(Vec3::new(0.4, 0.8, 1.0)),
+            lamp(Vec3::new(0.2, 0.2, 2.0)),
+            lamp(Vec3::new(0.4, 0.8, 2.0)),
         ];
-        let light = light_on_things(&block).to_srgba();
-        let light = Vec3::new(light.red, light.green, light.blue);
-        assert!(
-            (light - Vec3::new(0.5, 0.9, 1.0)).length() < 1e-5,
-            "{light}"
-        );
+        let torch = DofBlockObject {
+            name: String::new(),
+            path: String::new(),
+            position: Vec3::ZERO,
+            rotation: Vec3::ZERO,
+            scale: Vec3::ONE,
+            flag: 0,
+            light: 1,
+            radius_sqrt: 0.0,
+            water_color: None,
+        };
+        let is = |light: Color, factor: Vec3| {
+            let light = light.to_srgba();
+            let light = Vec3::new(light.red, light.green, light.blue);
+            assert!((light - factor).length() < 1e-5, "{light}, not {factor}");
+        };
+        is(light_on_figures(&block), Vec3::new(0.6, 1.08, 2.0));
+        is(light_on_thing(&block, &torch), Vec3::new(0.72, 1.44, 2.0));
     }
 }

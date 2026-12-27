@@ -49,6 +49,7 @@ impl Plugin for DungeonPlugin {
                     spawn::leave_dungeon,
                     crate::plugins::nav::dungeon::maintain_dungeon_nav,
                     spawn::light_rooms,
+                    spawn::light_things,
                     spawn::hide_outdoors_in_dungeon,
                     atmosphere::resolve_current_block,
                     atmosphere::portal_culling,
@@ -119,6 +120,11 @@ pub struct DungeonBlock {
 /// [`spawn::light_rooms`] lays it over the parts of a block.
 #[derive(Component)]
 pub struct RoomLight(pub Handle<Image>);
+
+/// The light that a thing of a room stands in, as a factor on its texture.
+/// [`spawn::light_things`] gives it to the parts of the thing.
+#[derive(Component)]
+pub struct ThingLight(pub Color);
 
 /// The mirror between the raw D3D frame and our render/SRO frame.
 pub const MIRROR_X: Vec3 = Vec3::new(-1.0, 1.0, 1.0);
