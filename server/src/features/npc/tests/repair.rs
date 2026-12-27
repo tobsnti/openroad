@@ -3,6 +3,7 @@
 use packets::agent::prelude::ItemRepairRequest;
 
 use super::{npc, npc_row};
+use crate::blue::tests::{blue, with_rows};
 use crate::features::testing::{character, frames, opcodes, send, shard};
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
@@ -16,7 +17,7 @@ const HERB: u32 = 5;
 /// Hero with `gold`, a smith and a potion seller next to him. The blade in his
 /// hand lost 10 points, the one in slot 13 is broken, and in 14 is a herb.
 fn at_the_smith(gold: u64) -> (World, SessionId, u32) {
-    let mut refdata = RefData::default();
+    let mut refdata = with_rows(RefData::default());
     for (id, name) in [(2003, "NPC_CH_SMITH"), (2005, "NPC_CH_POTION")] {
         refdata.add_characters(&npc_row(id, name, "xxx")).unwrap();
         let place = format!("{id}\t25000\t990.0\t0.0\t1419.0\r\n");
@@ -101,6 +102,20 @@ fn a_smith_cannot_bring_back_what_is_lost_for_good() {
     send(&mut world, s, one(6, smith));
     let told = [&repaired(6, 26, 924)[..], &[(0xB03E, vec![1])]].concat();
     assert_eq!(frames(&mut world, s), told);
+}
+
+/// The code is that of an item whose kind nobody can repair.
+#[test]
+fn a_blade_with_a_blue_value_against_it_is_not_repaired() {
+    let (mut world, s, uid) = at_the_smith(1000);
+    let smith = npc(&world, 2003);
+    let hero = &mut world.player_mut(uid).unwrap().character;
+    hero.equipment[0] = Item {
+        wear: 10,
+        ..blue(6, BLADE, &[(65, 0)])
+    };
+    send(&mut world, s, one(6, smith));
+    assert_eq!(frames(&mut world, s), [(0xB03E, vec![2, 0x11, 0x1C])]);
 }
 
 /// The refusals with the original's codes.
