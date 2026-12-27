@@ -1,3 +1,4 @@
+pub mod goods;
 pub mod model;
 pub mod stable;
 pub mod ui;
@@ -20,6 +21,9 @@ impl Plugin for StorePlugin {
             .init_resource::<ui::QuantityModal>()
             .init_resource::<ui::ModalAmount>()
             .init_resource::<ui::StoreCarry>()
+            .init_resource::<goods::GoodsPrices>()
+            .init_resource::<goods::DealPrompt>()
+            .init_resource::<goods::Trading>()
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_store)
             .add_systems(PostUpdate, ui::despawn_closing_store)
             .add_systems(
@@ -42,6 +46,21 @@ impl Plugin for StorePlugin {
                     ui::end_carry_with_store,
                     ui::sync_repair_confirm,
                 )
+                    .run_if(super::hud_scenes),
+            )
+            .add_systems(
+                Update,
+                (
+                    goods::on_goods_prices,
+                    goods::buy_drop_on_bag.before(ui::finish_store_carry),
+                    goods::sell_drop_on_store,
+                    goods::end_deal_with_store.after(model::close_store_with_dialog),
+                    goods::on_goods_traded,
+                    goods::draw_deal,
+                    goods::repaint_deal,
+                    goods::draw_progress,
+                )
+                    .chain()
                     .run_if(super::hud_scenes),
             );
     }

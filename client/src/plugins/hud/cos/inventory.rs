@@ -126,7 +126,7 @@ pub struct ShownBag<'w> {
 }
 
 impl ShownBag<'_> {
-    pub(super) fn owner(&self) -> Option<&Cos> {
+    pub fn owner(&self) -> Option<&Cos> {
         let has_bag = |cos: &&Cos| matches!(cos.kind, CosKind::GrabPet | CosKind::Transport);
         let about = bar_subject(&self.subject, &self.summons, &self.rider);
         let about = about.and_then(|cos| self.state.get(cos.unique_id));

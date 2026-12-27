@@ -221,7 +221,7 @@ pub fn on_stuck_distance_warning(
 pub const VERIFIED_ACTIONS: [u8; 2] = [PET_ACTION_ATTACK, PET_ACTION_ITEM_PICKUP];
 
 #[cfg(test)]
-pub(super) mod test {
+pub(crate) mod test {
     use super::*;
     use packets::agent::character_data::InventoryItem;
     use packets::agent::pet::CosBody;

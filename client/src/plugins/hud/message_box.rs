@@ -17,7 +17,7 @@ use crate::plugins::hud::game_window::{abs_node, box_ground};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::layout::{control_by_id, spawn_controls, LayoutEntities};
 use crate::plugins::hud::modal_dialog::{
-    modal_interior, modal_plate_node, modal_scrim_node, spawn_modal_frame,
+    modal_interior, modal_plate_node, modal_scrim_node, plate_node, spawn_modal_frame,
 };
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::textdata::Tables;
@@ -193,6 +193,16 @@ impl MessageBoxes<'_, '_> {
         let mut button = self.commands.entity(control);
         button.insert((Button, Hovered::default(), Pickable::default(), faces));
         button
+    }
+
+    /// The cross in the upper right corner of a box that is a window in the original
+    /// `[F OpenVSRO, e404152d5: CIFMainFrame::OnCreate]`.
+    pub fn cross(&mut self, on: &MessageBox) -> EntityCommands<'_> {
+        let node = plate_node((on.size.0 - 26.0, 10.0, 16.0, 16.0));
+        let cross = self.commands.spawn((node, ChildOf(on.plate))).id();
+        let art = "ifcommon/com_windowclose";
+        self.picture(cross, format!("media://interface/{art}.ddj"));
+        self.button(cross, art)
     }
 
     /// Enter gives the one answer, if any, and Escape the other.

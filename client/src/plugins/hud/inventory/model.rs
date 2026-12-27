@@ -447,7 +447,7 @@ pub fn on_inventory_operation_response(
                 ),
                 _,
             ) => {}
-            // The goods in the bag of a transport, which no window shows yet.
+            // `hud::store::goods` trades them, and knows which good it was.
             (
                 Some(
                     InventoryOperationResult::BuyIntoPet { .. }
