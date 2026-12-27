@@ -507,13 +507,16 @@ clients see it as they see a monster.
 - Who calls it, where it goes and what it does is up to a feature, for the pets
   `server/src/features/cos/`. What outlasts it, such as its name, is that feature's as well.
 - `Companion::task` says what it is about. It follows its owner, goes for an item on the ground,
-  fights a monster, or lies there dead. A module that moves one looks at this first, and only acts
+  fights a monster or a foe, or lies there dead. A module that moves one looks at this first, and only acts
   on its own task: `server/src/features/cos/follow.rs` on the first,
   `server/src/features/loot/fetch.rs` on the second, `server/src/features/cos/battle.rs` on the
   last two. Before `Companion::rests_until` it does not go after its owner again.
 - One that fights hits and is hit as a monster is, by `combat::api::strike`. What it hits and
   kills counts for its owner, but the monster goes after the companion. Nothing goes for one
   before `Companion::spared_until`.
+- The foes of its owner may strike it as they may strike him, but nobody strikes a grab pet
+  (`server/src/features/combat/target.rs`). A client tells whose foe a transport is by the job in
+  its record, which is there while its owner wears the suit.
 - `r.companion_bag(stow)` says how something gets into the bag of one, and
   `world.stow_in_companion(uid, item)` puts it there. That is how the loot fills the bag of a
   pet without knowing the pets. The item needs its serial number before (`world.number(&mut item)`).
