@@ -23,7 +23,7 @@ use packets::region::is_dungeon;
 use packets::Packet;
 
 use crate::registrar::Registrar;
-use crate::sight::{self, Square};
+use crate::sight::{self, Region, Square};
 use crate::tick::{Stage, AI_STEPS, STEPS_PER_SECOND};
 use crate::walk::{in_world, span, Point, AT_A_WALL};
 use crate::world::World;
@@ -39,6 +39,13 @@ pub(crate) fn register(r: &mut Registrar) {
 
 /// How far a monster goes aside when there is a wall in its way.
 const ASIDE: f32 = 20.0;
+
+/// How many regions from a character a monster is awake. In the original all
+/// are [F OpenVSRO, e404152d5]. One strays up to 1,500 units from its place, and
+/// one that falls asleep out there does not come back: with two squares instead,
+/// half of the monsters around a character that stood still were gone after an
+/// hour.
+const NEAR: u16 = 2;
 
 /// Who is awake, as of the last [`AI_STEPS`].
 #[derive(Default)]
@@ -80,9 +87,7 @@ fn think(world: &mut World) {
     world.state_mut::<Awake>().characters = characters;
 }
 
-/// The monsters within a square of what a character in the game sees. On the
-/// land one strays less than that from its place, so one whose place is in sight
-/// walks back in after it walked out, instead of standing just beyond. The
+/// The monsters at most [`NEAR`] regions from a character in the game. The
 /// others sleep and cost nothing: the AI's cost follows the characters, not
 /// the monsters of the user's data.
 fn awake(world: &World) -> Awake {
@@ -90,14 +95,15 @@ fn awake(world: &World) -> Awake {
     let at = players.map(|(uid, player)| (sight::square(player.character.position), uid));
     let mut characters: Vec<(Square, u32)> = at.collect();
     characters.sort_unstable();
-    let squares = characters.chunk_by(|a, b| a.0 == b.0).map(|here| here[0].0);
-    let mut near: Vec<Square> = squares.flat_map(|at| sight::within(at, 2)).collect();
+    let regions = characters.chunk_by(|a, b| a.0.region == b.0.region);
+    let regions = regions.map(|here| here[0].0.region);
+    let mut near: Vec<Region> = regions.flat_map(|at| sight::within(at, NEAR)).collect();
     near.sort_unstable();
     near.dedup();
     let near = near.into_iter();
-    let monsters = near.flat_map(|square| world.placed_in(square)).copied();
+    let monsters = near.flat_map(|region| world.placed_in_region(region));
     Awake {
-        monsters: monsters.collect(),
+        monsters: monsters.copied().collect(),
         characters,
     }
 }

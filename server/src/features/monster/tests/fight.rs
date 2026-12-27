@@ -245,7 +245,7 @@ fn monsters_from_one_side_stand_apart() {
     }
 }
 
-/// Hero walks 1,500 units away, 50 a second. After 17 s, when the Mangnyang has
+/// Hero walks 909 units away, 50 a second. After 17 s, when the Mangnyang has
 /// run 375, the gap is 500 units: it stops (0xB023) and lets go. It stands for
 /// 2 to 6 s and runs home, since that is more than 250 away.
 #[test]
@@ -253,7 +253,7 @@ fn a_monster_lets_go_of_who_gets_too_far() {
     let (mut world, cast, mob) = beside(vec![hero()], "0");
     let s = cast[0].0;
     hurt(&mut world, cast[0], mob, 0);
-    walk_to(&mut world, s, REGION - 1, 1389);
+    walk_to(&mut world, s, REGION, 60);
     let mut stopped = None;
     for (step, packet) in over(&mut world, s, 30 * 60) {
         match packet {

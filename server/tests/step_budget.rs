@@ -265,16 +265,16 @@ fn spread(name: &str, mut cost: Vec<u64>) -> (u64, u64) {
     (p99, max)
 }
 
-/// 200 characters and 1,000 monsters in one block of nine regions, where every
-/// character sees most of them, for five minutes.
+/// 200 characters and 1,000 monsters in one region, of which a character sees
+/// at most a quarter, for five minutes.
 #[test]
 fn the_step_of_a_busy_world_stays_within_its_budget() {
     let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut load = Load::new(200, regions(REGION, 3, 3), 0);
+    let mut load = Load::new(200, vec![REGION], 0);
     load.place(1_000);
     let budget = Budget {
-        allocations: (610, 1_635), // measured 508 and 1,362
-        frames: (746, 1_544),      // measured 621 and 1,286
+        allocations: (6_870, 11_756), // measured 5,725 and 9,796
+        frames: (1_648, 2_391),       // measured 1,373 and 1,992
         // The highest of fifteen runs on a shared machine (1,249), plus 20 %.
         p99_us: 1_499,
     };
@@ -291,15 +291,15 @@ fn the_step_of_the_whole_world_stays_within_its_budget() {
     let mut load = Load::new(1_000, regions(REGION - 20 * 256, 40, 35), 1);
     load.place(12_110);
     let one_a_row = Budget {
-        allocations: (9_623, 14_644), // measured 8,019 and 12,203
-        frames: (476, 521),           // measured 396 and 434
+        allocations: (948, 1_040), // measured 790 and 866
+        frames: (99, 128),         // measured 82 and 106
         p99_us: 3_300,
     };
     load.check(900, &one_a_row);
     load.place(53_895 - 12_110);
     let every_nest_full = Budget {
-        allocations: (5_829, 8_966), // measured 4,857 and 7,471
-        frames: (572, 746),          // measured 476 and 621
+        allocations: (2_672, 3_126), // measured 2,226 and 2,605
+        frames: (174, 184),          // measured 145 and 153
         p99_us: 3_300,
     };
     load.check(900, &every_nest_full);
@@ -325,14 +325,14 @@ fn the_step_among_the_users_monsters_stays_within_its_budget() {
     let mut load = Load::later(9_000, refdata, 1_000, regions, 1);
     // They come all at once and wake the whole world.
     let arriving = Budget {
-        allocations: (13_763, 14_518), // measured 11,469 and 12,098
-        frames: (22_778, 23_690),      // measured 18,981 and 19,741
+        allocations: (11_621, 12_894), // measured 9,684 and 10,745
+        frames: (786, 892),            // measured 655 and 743
         p99_us: 3_300,
     };
     load.check(900, &arriving);
     let settled = Budget {
-        allocations: (1_356, 2_164), // measured 1,130 and 1,803
-        frames: (1_757, 1_956),      // measured 1,464 and 1,630
+        allocations: (1_572, 1_808), // measured 1,310 and 1,506
+        frames: (102, 137),          // measured 85 and 114
         p99_us: 3_300,
     };
     load.check(900, &settled);

@@ -1,7 +1,7 @@
-//! Who sees whom. The original takes a leaving character back from the
-//! observers of its block and of the neighbouring blocks [V original server].
-//! In a dungeon this server has the blocks of the original, squares of 320
-//! units; on the land it takes a region for a block.
+//! Who sees whom. The world is cut into squares of 320 units, and one sees the
+//! square one is in and the eight around it, as in the original [V original
+//! server; F OpenVSRO, e404152d5]: of 3,953 monsters that the vSRO server showed,
+//! 3,938 were in these [V capture, peer vSRO].
 //!
 //! The original client asserts on the spawn of an id it knows and on any
 //! other frame about an id it does not [V original handler], so the world
@@ -12,6 +12,7 @@
 //! rider knows the mount, and the rider's own client knows it too.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::RangeInclusive;
 
 use bytes::Bytes;
 use packets::agent::character_data::{EntityMovement, EntityState};
@@ -25,69 +26,72 @@ use packets::agent::ingame::{
 use packets::agent::pet::CosKind;
 use packets::agent::prelude::SingleEntitySpawn;
 use packets::agent::spawn_writer::{write_group_spawn, write_single_spawn};
-use packets::region::is_dungeon;
 use packets::Packet;
 use sro_formats::nvm::REGION_SIZE;
 
 use crate::mount::Mount;
 use crate::store::Position;
 use crate::walk::{in_region, in_world, Walk};
-use crate::world::{Phase, Player, SessionId, World};
+use crate::world::{Player, SessionId, World};
 use crate::{companion, monster, placed};
 
-/// Brings who sees the character `uid`, and whom it sees, in line with where
-/// everyone is: what came into sight is shown, what left it is taken back,
-/// both ways. Run when it enters the game and when it crosses into another
+/// Brings who sees each of the characters `moved`, and whom it sees, in line with
+/// where everyone is: what came into sight is shown, what left it is taken back,
+/// both ways. Run when they enter the game and when they cross into another
 /// square.
-pub(crate) fn update(world: &mut World, uid: u32) {
-    let Some(me) = world.player(uid).cloned() else {
+pub(crate) fn update(world: &mut World, moved: &[u32]) {
+    if moved.is_empty() {
         return;
-    };
-    let here = square(me.character.position);
-    let others: Vec<(u32, Square)> = world
-        .players()
-        .filter(|(other, _)| *other != uid)
-        .map(|(other, p)| (other, square(p.character.position)))
-        .collect();
-    for (other, there) in others {
-        let near = in_sight(here, there);
-        if near == world.knows(me.session, other) {
-            continue;
-        }
-        let Some(player) = world.player(other).cloned() else {
+    }
+    let players = in_game(world);
+    for &uid in moved {
+        let Some(me) = world.player(uid) else {
             continue;
         };
-        if near {
-            show(world, me.session, other, &player);
-            show(world, player.session, uid, &me);
-        } else {
-            hide(world, me.session, other);
-            hide(world, player.session, uid);
+        let (session, here) = (me.session, square(me.character.position));
+        let known = world.known(session);
+        for (&theirs, &(other, there)) in &players {
+            let near = in_sight(here, there);
+            if other == uid || near == known.binary_search(&other).is_ok() {
+                continue;
+            }
+            if near {
+                show(world, session, other);
+                show(world, theirs, uid);
+            } else {
+                hide(world, session, other);
+                hide(world, theirs, uid);
+            }
         }
+        update_placed(world, session, here);
     }
-    // NPCs and monsters are only seen, and come and go in groups, as the vSRO
-    // server sends them (every NPC and monster record in 0x3019)
-    // [V capture, peer vSRO].
-    let near: BTreeSet<u32> = within(here, 1)
+}
+
+/// The same for NPCs and monsters, which are only seen, by the character of
+/// `session` in the square `here`. They come and go in groups, as the vSRO server
+/// sends them (every NPC and monster record in 0x3019) [V capture, peer vSRO].
+fn update_placed(world: &mut World, session: SessionId, here: Square) {
+    let near: BTreeSet<u32> = seen_from(here)
         .flat_map(|square| world.placed_in(square).iter().copied())
         .collect();
     let gone: Vec<u32> = world
-        .shown_placed(me.session)
+        .shown_placed(session)
         .into_iter()
         .filter(|uid| !near.contains(uid))
         .collect();
-    world.hide_group(me.session, gone);
+    world.hide_group(session, gone);
     let new: Vec<(u32, Bytes)> = near
         .into_iter()
-        .filter(|uid| !world.knows(me.session, *uid))
+        .filter(|uid| !world.knows(session, *uid))
         .map(|uid| (uid, placed_record(world, uid)))
         .collect();
-    world.show_group(me.session, new);
+    world.show_group(session, new);
 }
 
 /// Shows the character `uid` to `session`, after what it rides: its record
 /// names that one.
-fn show(world: &mut World, session: SessionId, uid: u32, player: &Player) {
+fn show(world: &mut World, session: SessionId, uid: u32) {
+    let player = world.player(uid).expect("who is shown is a player");
     let mut character = character(world, uid, player);
     if let Some(mount) = world.mount(uid) {
         let spawn = single(world, &under(world, &mut character, mount));
@@ -108,9 +112,9 @@ fn hide(world: &mut World, session: SessionId, uid: u32) {
 /// The character `uid` has a new mount: whoever sees the character is shown that
 /// one too, its own client among them.
 pub(crate) fn mount_came(world: &mut World, uid: u32) {
-    let player = world.player(uid).cloned().expect("who rides is a player");
+    let player = world.player(uid).expect("who rides is a player");
     let mount = world.mount(uid).expect("it was just given one");
-    let mut rider = character(world, uid, &player);
+    let mut rider = character(world, uid, player);
     let spawn = single(world, &under(world, &mut rider, mount));
     for observer in world.observers(uid) {
         world.show(observer, mount.uid, spawn.clone());
@@ -135,7 +139,7 @@ pub(crate) fn walkers_crossed(world: &mut World, crossed: Vec<(u32, Square)>) {
         world.move_placed(uid, from, to);
         for session in world.observers(uid) {
             let at = players.get(&session);
-            if at.is_some_and(|at| !in_sight(*at, to)) {
+            if at.is_some_and(|(_, at)| !in_sight(*at, to)) {
                 world.hide(session, uid);
             }
         }
@@ -186,24 +190,23 @@ pub(crate) fn item_dropped(world: &mut World, uid: u32) {
     show_alone(world, &players, uid, square(item.position), raw);
 }
 
-/// The sessions in the game and the square each one's character is in.
-fn in_game(world: &World) -> BTreeMap<SessionId, Square> {
-    let players = world.players().map(|(_, p)| p);
-    let players = players.map(|p| (p.session, square(p.character.position)));
-    let in_game = |session| matches!(world.phase(session), Some(Phase::Game { .. }));
-    players.filter(|(session, _)| in_game(*session)).collect()
+/// The sessions in the game, the character of each and the square that is in.
+fn in_game(world: &World) -> BTreeMap<SessionId, (u32, Square)> {
+    let place = |(uid, p): (u32, &Player)| (p.session, (uid, square(p.character.position)));
+    world.players().map(place).collect()
 }
 
 /// Shows entity `uid`, which is in square `at`, alone (`raw`, a single spawn) to
 /// those of `players` ([`in_game`]) that see that square.
 fn show_alone(
     world: &mut World,
-    players: &BTreeMap<SessionId, Square>,
+    players: &BTreeMap<SessionId, (u32, Square)>,
     uid: u32,
     at: Square,
     raw: Bytes,
 ) {
-    for (session, _) in players.iter().filter(|(_, from)| in_sight(**from, at)) {
+    let see = players.iter().filter(|(_, (_, from))| in_sight(*from, at));
+    for (session, _) in see {
         let spawn = SingleEntitySpawn { raw: raw.clone() };
         world.show(*session, uid, Packet::SingleEntitySpawn(spawn));
     }
@@ -253,35 +256,57 @@ fn placed_record(world: &World, uid: u32) -> Bytes {
         .into()
 }
 
-/// A part of the world whose inmates see it and the eight around it: a region of
-/// the land, or 320 by 320 units of a dungeon, which is one region however large
-/// it is. Its floors do not count [F OpenVSRO, e404152d5]. The squares of the
-/// land are in the order of their regions.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+/// How many squares one sees in every direction besides the one that one is in.
+const RING: u16 = 1;
+
+/// The side of a [`Square`].
+const SIDE: f32 = 320.0;
+
+/// A square of the land or of a dungeon. The floors of a dungeon do not count
+/// [F OpenVSRO, e404152d5]. In their order those of a region follow each other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Square {
+    pub(crate) region: Region,
     z: u16,
     x: u16,
 }
 
-/// The square that `at` is in.
-pub(crate) fn square(at: Position) -> Square {
-    let side = if is_dungeon(at.region) {
-        320.0
-    } else {
-        REGION_SIZE
-    };
-    let at = in_world(at);
-    Square {
-        z: (at.z / side) as u16,
-        x: (at.x / side) as u16,
+/// The row and the column of a region, or of a part of a dungeon as large as one.
+pub(crate) type Region = (u16, u16);
+
+impl Square {
+    fn new((z, x): (u16, u16)) -> Square {
+        const IN_A_ROW: u16 = (REGION_SIZE / SIDE) as u16;
+        let region = (z / IN_A_ROW, x / IN_A_ROW);
+        Square { region, z, x }
     }
 }
 
-/// The squares at most `reach` squares from `square`.
-pub(crate) fn within(square: Square, reach: u16) -> impl Iterator<Item = Square> {
+/// The squares of `region`, from the first to the last.
+pub(crate) fn squares(region: Region) -> RangeInclusive<Square> {
+    let [first, last] = [0, u16::MAX].map(|at| Square {
+        region,
+        z: at,
+        x: at,
+    });
+    first..=last
+}
+
+/// The square that `at` is in.
+pub(crate) fn square(at: Position) -> Square {
+    let at = in_world(at);
+    Square::new(((at.z / SIDE) as u16, (at.x / SIDE) as u16))
+}
+
+/// The rows and columns at most `reach` from these.
+pub(crate) fn within((z, x): (u16, u16), reach: u16) -> impl Iterator<Item = (u16, u16)> {
     let near = move |at: u16| at.saturating_sub(reach)..=at + reach;
-    let rows = near(square.z);
-    rows.flat_map(move |z| near(square.x).map(move |x| Square { z, x }))
+    near(z).flat_map(move |z| near(x).map(move |x| (z, x)))
+}
+
+/// The squares that who is in `square` sees.
+fn seen_from(square: Square) -> impl Iterator<Item = Square> {
+    within((square.z, square.x), RING).map(Square::new)
 }
 
 /// The squares with a place at most `reach` units from `at`.
@@ -295,12 +320,12 @@ pub(crate) fn around(at: Position, reach: f32) -> impl Iterator<Item = Square> {
     };
     let (low, high) = (corner(-reach), corner(reach));
     let rows = low.z..=high.z;
-    rows.flat_map(move |z| (low.x..=high.x).map(move |x| Square { z, x }))
+    rows.flat_map(move |z| (low.x..=high.x).map(move |x| Square::new((z, x))))
 }
 
 /// Whether who is in square `a` sees who is in square `b`.
 pub(crate) fn in_sight(a: Square, b: Square) -> bool {
-    a.z.abs_diff(b.z) <= 1 && a.x.abs_diff(b.x) <= 1
+    a.z.abs_diff(b.z) <= RING && a.x.abs_diff(b.x) <= RING
 }
 
 /// The movement block of a character standing, facing `heading`, as the vSRO
@@ -468,37 +493,24 @@ mod tests {
         })
     }
 
-    /// On the land, who is in one of the regions around is in sight, wherever in
-    /// it; but the rows of regions do not go on at the other end of the world.
+    /// Who is in one of the squares around is in sight, wherever in it, on the land
+    /// also over the border of a region. From a dungeon one sees neither another
+    /// one nor the land.
     #[test]
-    fn on_the_land_the_regions_around_are_in_sight() {
+    fn the_squares_around_are_in_sight() {
         for (a, b, seen) in [
-            (0x61A8, 0x62A9, true),
-            (0x61A8, 0x61AA, false),
-            (0x0000, 0x0101, true),
-            (0x00FF, 0x0100, false),
-            (0x7FFF, 0x7EFE, true),
+            (at(0x61A8, 10.0, 10.0), at(0x61A8, 639.0, 639.0), true),
+            (at(0x61A8, 10.0, 10.0), at(0x61A8, 641.0, 10.0), false),
+            (at(0x61A8, 10.0, 10.0), at(0x60A7, 1601.0, 1601.0), true),
+            (at(0x61A8, 10.0, 10.0), at(0x61A7, 1599.0, 10.0), false),
+            (at(0x0000, 10.0, 10.0), at(0x0000, 639.0, 10.0), true),
+            (at(0x8001, 10.0, 10.0), at(0x8001, 639.0, -319.0), true),
+            (at(0x8001, 10.0, 10.0), at(0x8001, 10.0, -321.0), false),
+            (at(0x8001, 10.0, 10.0), at(0x8002, 10.0, 10.0), false),
+            (at(0x8001, 10.0, 10.0), at(0x0001, 10.0, 10.0), false),
         ] {
-            let (from, to) = (at(a, 0.0, 0.0), at(b, 1919.0, 1919.0));
-            assert_eq!(in_sight(from, to), seen, "{a:#06x} sees {b:#06x}");
-            assert_eq!(within(from, 1).any(|near| near == to), seen);
-        }
-    }
-
-    /// In a dungeon it is who is in one of the squares around, and nobody in
-    /// another dungeon or on the land.
-    #[test]
-    fn in_a_dungeon_the_squares_around_are_in_sight() {
-        let from = at(0x8001, 10.0, 10.0);
-        for (to, seen) in [
-            (at(0x8001, 639.0, -319.0), true),
-            (at(0x8001, 641.0, 10.0), false),
-            (at(0x8001, 10.0, -321.0), false),
-            (at(0x8002, 10.0, 10.0), false),
-            (at(0x0001, 10.0, 10.0), false),
-        ] {
-            assert_eq!(in_sight(from, to), seen, "{from:?} sees {to:?}");
-            assert_eq!(within(from, 1).any(|near| near == to), seen);
+            assert_eq!(in_sight(a, b), seen, "{a:?} sees {b:?}");
+            assert_eq!(seen_from(a).any(|near| near == b), seen);
         }
     }
 

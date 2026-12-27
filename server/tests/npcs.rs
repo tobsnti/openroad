@@ -34,13 +34,13 @@ use common::{level_10, unnumbered};
 
 const REGION: u16 = 25000;
 
-/// Rows as `npcpos.txt` has them: the smith in the start region (4 options),
-/// a warehouse one region east (2 options), an NPC without options two
-/// regions east, one in a dungeon; and, not placed, a model characterdata
-/// does not have. Monsters have rows of their own ([`MONSTERPOS`]).
-const NPCPOS: &str = "2003\t25000\t332.73001\t0.0\t1406.7\r\n\
-                      2013\t25001\t980.79999\t-32.43\t989.13\r\n\
-                      2028\t25002\t100.0\t0.0\t100.0\r\n\
+/// Rows as `npcpos.txt` has them: the smith by the start (4 options), a
+/// warehouse one square east (2 options), an NPC without options two squares
+/// east, one in a dungeon; and, not placed, a model characterdata does not
+/// have. Monsters have rows of their own ([`MONSTERPOS`]).
+const NPCPOS: &str = "2003\t25000\t1000.0\t0.0\t1406.7\r\n\
+                      2013\t25000\t1300.0\t-32.43\t1400.0\r\n\
+                      2028\t25000\t1700.0\t0.0\t1400.0\r\n\
                       15004\t-32764\t100.0\t0.0\t200.0\r\n\
                       9252\t25000\t950.0\t0.0\t1400.0\r\n";
 
@@ -115,11 +115,11 @@ fn hero_model() -> RefData {
     refdata
 }
 
-/// Monster rows as `npcpos.txt` has them: a Mangnyang and a Tiger Woman in
-/// the start region, a Mangnyang two regions east.
+/// Monster rows as `npcpos.txt` has them: a Mangnyang and a Tiger Woman by the
+/// start, a Mangnyang two squares east.
 const MONSTERPOS: &str = "1933\t25000\t900.0\t0.0\t1400.0\r\n\
                           1954\t25000\t1000.0\t0.0\t1500.0\r\n\
-                          1933\t25002\t100.0\t0.0\t100.0\r\n";
+                          1933\t25000\t1700.0\t0.0\t1400.0\r\n";
 
 /// The monsters' characterdata rows with the values of the user's data:
 /// MOB_CH_MANGNYANG, a normal monster (1/2/1, rarity 0, level 1, speeds 8
@@ -264,9 +264,9 @@ fn npcs_stand_where_the_data_puts_them() {
     assert_eq!(
         placed,
         [
-            (2003, 25000, 332.73),
-            (2013, 25001, 980.8),
-            (2028, 25002, 100.0),
+            (2003, 25000, 1000.0),
+            (2013, 25000, 1300.0),
+            (2028, 25000, 1700.0),
             (15004, 0x8004, 100.0)
         ]
     );
@@ -331,7 +331,7 @@ fn the_npc_group_reads_back_as_the_npcs() {
     assert_eq!((read, parsed.end), (expected, data.len()));
 }
 
-/// One region east, the NPC two regions east comes into sight; back home it
+/// One square east, the NPC two squares east comes into sight; back home it
 /// goes out of it again, each time as a group of one.
 #[test]
 fn walking_brings_npcs_into_sight_and_takes_them_back() {
@@ -340,9 +340,9 @@ fn walking_brings_npcs_into_sight_and_takes_them_back() {
     let world = &mut shard.0;
     frames(world, s);
     let far = uid_of(world, 2028);
-    for (region, x, kind) in [(REGION + 1, 100, 1), (REGION, 969, 2)] {
+    for (x, kind) in [(1290, 1), (969, 2)] {
         let walk = MovementRequest::ToLocation {
-            region,
+            region: REGION,
             x,
             y: 0,
             z: 1419,
@@ -431,7 +431,7 @@ fn monsters_stand_where_the_data_puts_them() {
     let expected = [
         (1933, 25000, 900.0, 54),
         (1954, 25000, 1000.0, 598720),
-        (1933, 25002, 100.0, 54),
+        (1933, 25000, 1700.0, 54),
     ];
     assert_eq!(
         (placed.as_slice(), world.skipped_npc_rows()),
@@ -447,7 +447,7 @@ fn the_monsters_around_come_in_one_group_as_the_client_reads_it() {
     let mut shard = monster_world();
     let (s, _) = enter(&mut shard);
     let near: Vec<(u32, u32, SpawnPosition)> = (shard.0.monsters())
-        .filter(|(_, m)| m.position.region == REGION)
+        .filter(|(_, m)| m.position.x < 1600.0)
         .map(|(uid, m)| (uid, m.ref_id, m.position.into()))
         .collect();
     let seen = frames(&mut shard.0, s);
@@ -508,7 +508,7 @@ fn a_monster_is_selected_with_its_hp() {
         region: REGION,
         x: 969.0,
         y: 0.0,
-        z: 369.0,
+        z: 1369.0,
         heading: 0,
     };
     let placed = shard.0.place_monster(1933, at).unwrap();
@@ -523,7 +523,7 @@ fn a_monster_is_selected_with_its_hp() {
             .unwrap()
             .0
     };
-    let (mangnyang, far) = (at_x(900.0), at_x(100.0));
+    let (mangnyang, far) = (at_x(900.0), at_x(1700.0));
     let mut select = |uid: u32| {
         let select = SelectEntityRequest { unique_id: uid };
         send(&mut shard.0, s, Packet::SelectEntityRequest(select));
@@ -589,7 +589,7 @@ fn a_monster_walks_at_its_walk_speed_and_is_seen_walking() {
     );
 }
 
-/// A monster walking into a region the hero sees comes alone, walking, in a
+/// A monster walking into a square the hero sees comes alone, walking, in a
 /// single spawn whose last byte is 4, and is taken back alone (0x3016) when it
 /// walks out again. Before it comes, the hero is not told where it goes.
 #[test]
@@ -600,14 +600,14 @@ fn a_monster_walking_into_sight_comes_alone_and_walking() {
     frames(world, s);
     let far = world
         .monsters()
-        .find(|(_, m)| m.position.x == 100.0)
+        .find(|(_, m)| m.position.x == 1700.0)
         .unwrap()
         .0;
-    let point = |region: u16, x: f32| {
-        let (sx, sz) = sector(region);
+    let point = |x: f32| {
+        let (sx, sz) = sector(REGION);
         let (x, z) = (
             f32::from(sx) * REGION_SIZE + x,
-            f32::from(sz) * REGION_SIZE + 100.0,
+            f32::from(sz) * REGION_SIZE + 1400.0,
         );
         Point { x, y: 0.0, z }
     };
@@ -619,7 +619,7 @@ fn a_monster_walking_into_sight_comes_alone_and_walking() {
         }
         frames(world, s)
     };
-    let seen = walk(world, point(REGION + 1, 1800.0));
+    let seen = walk(world, point(1590.0));
     let codes: Vec<u16> = seen.iter().map(|f| f.0).collect();
     assert_eq!(codes, [0x3015]);
     let characters = CharacterData::parse_shard(&monster_rows()).unwrap();
@@ -631,17 +631,17 @@ fn a_monster_walking_into_sight_comes_alone_and_walking() {
     let walking = EntityMovement {
         has_destination: true,
         move_type: 0,
-        dest_region: Some(REGION + 1),
-        dest_x: Some(1800),
+        dest_region: Some(REGION),
+        dest_x: Some(1590),
         dest_y: Some(0),
-        dest_z: Some(100),
+        dest_z: Some(1400),
         ..Default::default()
     };
     let read = (entity.unique_id, entity.movement, tail);
     assert_eq!(read, (far, Some(walking), SingleTail::Figure(4)));
     assert_eq!(entity.state.unwrap().motion_state, 2);
     // Walking out, the hero is told where it goes, then sees it taken back.
-    let seen = walk(world, point(REGION + 2, 100.0));
+    let seen = walk(world, point(1700.0));
     let codes: Vec<u16> = seen.iter().map(|f| f.0).collect();
     assert_eq!(codes, [0xB021, 0x3016]);
     assert_eq!(seen[1].1[..], far.to_le_bytes());
@@ -806,7 +806,7 @@ fn the_storage_is_opened_once_at_the_warehouse() {
     };
     let mut hero = level_10("Hero");
     let at = &mut hero.position;
-    (at.region, at.x, at.z) = (25001, 970.0, 990.0);
+    (at.region, at.x, at.z) = (25000, 1290.0, 1400.0);
     seed_account(&*store, "a", "a", &[hero], stored).expect("the store takes it");
     let mut shard = (World::seeded(store.clone(), refdata, 19), store);
     let (s, _) = enter(&mut shard);
