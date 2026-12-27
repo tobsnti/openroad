@@ -307,6 +307,11 @@ impl ClientLevelData {
         self.0.as_ref().and_then(|data| data.mob_exp(level))
     }
 
+    /// The experience to advance from this rank of a job (leveldata col 6).
+    pub fn job_exp(&self, rank: u8) -> Option<u32> {
+        self.0.as_ref()?.job_exp.get(&rank).copied()
+    }
+
     /// SP cost of raising a mastery from `level` to `level + 1` (leveldata col 2).
     pub fn mastery_sp_cost(&self, level: u8) -> Option<u32> {
         self.0.as_ref().and_then(|data| data.mastery_sp_cost(level))
