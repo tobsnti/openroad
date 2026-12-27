@@ -558,6 +558,12 @@ const SKILL_USE: &[ErrorRow] = &[
         key: "UIIT_STT_SKILL_USE_FAIL_OVERLAP_COUNT",
         fallback: "The available number of people for this skill is maxed.",
     },
+    ErrorRow {
+        code: 0x3032,
+        shown: Shown::Line,
+        key: "UIIT_STT_SKILL_USE_FAIL_MUSICAL_RANGE",
+        fallback: "Can only be used within music play area.",
+    },
 ];
 
 /// The category-4 codes our cast gates raise: the ones the original's server
