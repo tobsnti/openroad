@@ -140,7 +140,7 @@ const CLOSE_PRESS_DDJ: &str = "media://interface/ifcommon/com_windowclose_press.
 /// tile on Y instead — the same primitive the interior bg already uses. The
 /// mid pieces stay stretched: their variation is low-amplitude dither with no
 /// period to preserve, and the corners are fixed-size by construction.
-pub(super) fn edge_image_mode(piece: &str, s: f32) -> NodeImageMode {
+pub fn edge_image_mode(piece: &str, s: f32) -> NodeImageMode {
     match piece {
         "left_side" | "right_side" => NodeImageMode::Tiled {
             tile_x: false,
@@ -167,6 +167,27 @@ pub(super) fn art_piece(
         },
         Pickable::IGNORE,
     )
+}
+
+/// Art laid out in tiles over `rect`, as that of every `CIFNormalTile` of the original is.
+pub fn tiles(
+    asset_server: &AssetServer,
+    rect: (f32, f32, f32, f32),
+    s: f32,
+    path: &'static str,
+) -> impl Bundle {
+    let tiled = NodeImageMode::Tiled {
+        tile_x: true,
+        tile_y: true,
+        stretch_value: s,
+    };
+    art_piece(asset_server.load(path), tiled, rect, s)
+}
+
+/// The ground of the original's boxes over `rect`.
+pub fn box_ground(asset_server: &AssetServer, rect: (f32, f32, f32, f32), s: f32) -> impl Bundle {
+    let path = "media://interface/ifcommon/bg_tile/com_bg_tile_b.ddj";
+    tiles(asset_server, rect, s, path)
 }
 
 /// Outer window size (window units) wrapping a content area.

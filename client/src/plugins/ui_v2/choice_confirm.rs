@@ -36,7 +36,7 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::FontAssets;
-use crate::plugins::hud::game_window::spawn_blacksquare;
+use crate::plugins::hud::game_window::{box_ground, spawn_blacksquare};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{
     modal_plate_node, modal_scrim_node, plate_node, spawn_modal_frame,
@@ -232,10 +232,7 @@ pub fn sync_choice_confirm(
 
                     // the three background layers, grown with the rows
                     let grown = |(x, y, w, h): (f32, f32, f32, f32)| (x, y, w, h + (ph - PLATE.1));
-                    plate.spawn(img(
-                        grown(BG_RECT),
-                        format!("{ART}ifcommon/bg_tile/com_bg_tile_b.ddj"),
-                    ));
+                    plate.spawn(box_ground(&asset_server, grown(BG_RECT), s));
                     spawn_blacksquare(plate, &asset_server, grown(BLACK_RECT), s);
                     plate.spawn(img(
                         grown(TILE_RECT),

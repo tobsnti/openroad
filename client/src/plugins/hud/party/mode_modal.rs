@@ -36,7 +36,7 @@ use bevy::ui_widgets::{Activate, Button};
 use packets::agent::party::PartySetup;
 
 use crate::assets::FontAssets;
-use crate::plugins::hud::game_window::abs_node;
+use crate::plugins::hud::game_window::{abs_node, box_ground};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{modal_plate_node, modal_scrim_node, spawn_modal_frame};
 use crate::plugins::hud::party::ui::PartyWindowRequest;
@@ -200,16 +200,7 @@ pub fn sync_party_mode_modal(
                 .with_children(|plate| {
                     spawn_modal_frame(plate, &asset_server, PLATE_W, PLATE_H, s);
 
-                    plate.spawn((
-                        abs_node(BG_RECT, s),
-                        ImageNode {
-                            image: asset_server
-                                .load(format!("{ART_COMMON}bg_tile/com_bg_tile_b.ddj")),
-                            image_mode: NodeImageMode::Stretch,
-                            ..default()
-                        },
-                        Pickable::IGNORE,
-                    ));
+                    plate.spawn(box_ground(&asset_server, BG_RECT, s));
 
                     plate.spawn((
                         Text::new(

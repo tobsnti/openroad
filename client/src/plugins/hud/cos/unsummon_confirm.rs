@@ -46,6 +46,7 @@ use crate::assets::resinfo::interface_text::{font_index_px, InterfaceText};
 use crate::assets::FontAssets;
 use crate::plugins::cos::{ActiveCosList, CosCommand};
 use crate::plugins::hud::cos::state::Cos;
+use crate::plugins::hud::game_window::box_ground;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{
     modal_plate_node, modal_scrim_node, plate_node, spawn_modal_frame, MODAL_BOTTOM, MODAL_SIDE,
@@ -187,16 +188,7 @@ pub fn sync_cos_unsummon_confirm(
                 .spawn(modal_plate_node(plate_w, plate_h, s))
                 .with_children(|plate| {
                     spawn_modal_frame(plate, &asset_server, plate_w, plate_h, s);
-                    plate.spawn((
-                        plate_node(layout.bg),
-                        ImageNode {
-                            image: asset_server
-                                .load(format!("{ART}ifcommon/bg_tile/com_bg_tile_b.ddj")),
-                            image_mode: NodeImageMode::Stretch,
-                            ..default()
-                        },
-                        Pickable::IGNORE,
-                    ));
+                    plate.spawn(box_ground(&asset_server, layout.bg, s));
 
                     // Both shipped rows, centred in the authored text box.
                     let message = format!(

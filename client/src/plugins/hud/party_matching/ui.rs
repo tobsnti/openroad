@@ -44,7 +44,9 @@ use packets::agent::party::{
 
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
-use crate::plugins::hud::game_window::{self, abs_node, spawn_blacksquare, spawn_nine_slice};
+use crate::plugins::hud::game_window::{
+    self, abs_node, box_ground, spawn_blacksquare, spawn_nine_slice,
+};
 use bevy::log::warn_once;
 
 use crate::plugins::config::chat::parse_argb;
@@ -340,18 +342,9 @@ pub fn spawn_match_window(
             16.0,
             s,
         );
-        content.spawn(img(
-            BG_TILE_1,
-            format!("{ART_COMMON}bg_tile/com_bg_tile_b.ddj"),
-        ));
-        content.spawn(img(
-            BG_TILE_2,
-            format!("{ART_COMMON}bg_tile/com_bg_tile_b.ddj"),
-        ));
-        content.spawn(img(
-            BG_TILE_3,
-            format!("{ART_COMMON}bg_tile/com_bg_tile_b.ddj"),
-        ));
+        for rect in [BG_TILE_1, BG_TILE_2, BG_TILE_3] {
+            content.spawn(box_ground(&asset_server, rect, s));
+        }
         spawn_blacksquare(content, &asset_server, BLACKSQUARE_RECT, s);
         // The scrollbar track: vanilla's own `_SCROLL` is 232 tall against a
         // 276-tall row band, and with twelve fixed rows plus server paging it
