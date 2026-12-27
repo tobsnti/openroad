@@ -140,9 +140,16 @@ pub fn name_question(name: &str, ui: &ClientUiStrings) -> Vec<String> {
     vec![format_template(row, &[name])]
 }
 
+/// The first level whose guilds have a storage [F OpenVSRO, 3fd41c714].
+const FIRST_STORAGE_LEVEL: u8 = 2;
+
+/// **Ours**: the original does not say that the storage goes with its guild. The player reads it
+/// whatever lies there, since the client knows that only of a storage it opened.
+const STORAGE_LOST: &str = "What is still in the guild storage will be lost.";
+
 /// What the box asks before the action goes out, line by line; nothing for one it does not ask
 /// about.
-pub fn question(action: &GuildAction, ui: &ClientUiStrings) -> Vec<String> {
+pub fn question(action: &GuildAction, roster: &GuildRoster, ui: &ClientUiStrings) -> Vec<String> {
     let row = |key, fallback| ui.get_or(key, fallback).to_string();
     match action {
         GuildAction::Found { name, .. } => {
@@ -156,10 +163,19 @@ pub fn question(action: &GuildAction, ui: &ClientUiStrings) -> Vec<String> {
             );
             vec![format_template(price, &[name]), ask]
         }
-        GuildAction::Disband { .. } => vec![row(
-            "UIIT_MSG_GUILD_BREAK_CONFIRM",
-            "Will you disband the guild?",
-        )],
+        GuildAction::Disband { .. } => {
+            let guild = roster.data.as_ref();
+            let stores = guild.is_some_and(|guild| guild.level >= FIRST_STORAGE_LEVEL);
+            let ask = row(
+                "UIIT_MSG_GUILD_BREAK_CONFIRM",
+                "Will you disband the guild?",
+            );
+            if stores {
+                vec![STORAGE_LOST.to_string(), ask]
+            } else {
+                vec![ask]
+            }
+        }
         GuildAction::Leave { .. } => vec![row(
             "UIIT_MSG_GUILD_SECESSION_CONFIRM",
             "Sure about leaving guild?",
@@ -174,6 +190,8 @@ pub fn question(action: &GuildAction, ui: &ClientUiStrings) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use packets::agent::guild::GuildData;
+
     use super::*;
     use crate::plugins::hud::community::guild::test::record;
 
@@ -186,5 +204,18 @@ mod tests {
         assert_eq!(GuildLine::of(&roster, "Master"), of_master);
         let of_member = [GuildLine::Leave, GuildLine::Storage];
         assert_eq!(GuildLine::of(&roster, "Grunt"), of_member);
+    }
+
+    /// The master reads what goes with the guild, once it is of a level that has a storage.
+    #[test]
+    fn a_guild_with_a_storage_loses_it() {
+        let ask = "Will you disband the guild?";
+        for (level, lines) in [(1, vec![ask]), (2, vec![STORAGE_LOST, ask])] {
+            let mut roster = GuildRoster::default();
+            roster.data = Some(GuildData { level, ..record() });
+            let disband = GuildAction::Disband { npc: 7 };
+            let asked = question(&disband, &roster, &ClientUiStrings::default());
+            assert_eq!(asked, lines, "level {level}");
+        }
     }
 }

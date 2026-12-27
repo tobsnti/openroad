@@ -94,7 +94,7 @@ use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::system_message::model::{format_template, SystemMessageLog};
 use crate::plugins::hud::unavailable::Unavailable;
 use crate::plugins::net::entities::{DisplayName, NetworkEntities};
-use crate::plugins::net::guild::GuildAction;
+use crate::plugins::net::guild::{GuildAction, GuildRoster};
 use crate::plugins::options_game::toggle_on;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
@@ -437,6 +437,7 @@ pub fn sync_petition_dialog(
     asset_server: Res<AssetServer>,
     entities: Res<NetworkEntities>,
     names: Query<(&DisplayName, Option<&GuildTag>)>,
+    roster: Res<GuildRoster>,
     cameras: Query<Entity, With<Camera2d>>,
     open: Query<Entity, With<PetitionDialog>>,
     mut commands: Commands,
@@ -485,7 +486,7 @@ pub fn sync_petition_dialog(
             .to_string()],
         Question::NamePet { .. } => rows(&NAME_PET_LINES, ui_strings),
         Question::GuildName { name, .. } => name_question(name, ui_strings),
-        Question::Guild(action) => question(action, ui_strings),
+        Question::Guild(action) => question(action, &roster, ui_strings),
     };
     let wider = asked.wider();
     let width = PLATE.0 + wider;
@@ -1052,6 +1053,7 @@ mod test {
         .init_resource::<SystemMessageLog>()
         .init_resource::<crate::plugins::textdata::Tables>()
         .init_resource::<NetworkEntities>()
+        .init_resource::<GuildRoster>()
         .insert_resource(PlayerVitals {
             name: "Me".into(),
             ..default()
@@ -1217,8 +1219,6 @@ mod test {
         assert_eq!(open_dialogs(&mut app), 0);
     }
 
-    /// A trade called off while its petition still waits takes the box with
-    /// it; a party petition is not the trade's to close.
     #[test]
     fn a_question_into_a_guild_names_it_and_closes_when_it_ran_out() {
         assert_eq!(
@@ -1255,6 +1255,8 @@ mod test {
         assert_eq!(open_dialogs(&mut app), 0, "the box outlived its question");
     }
 
+    /// A trade called off while its petition still waits takes the box with
+    /// it; a party petition is not the trade's to close.
     #[test]
     fn a_called_off_trade_closes_its_waiting_petition() {
         let mut app = petition_app();
