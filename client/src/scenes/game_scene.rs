@@ -26,8 +26,8 @@ use bytes::Bytes;
 use packets::agent::prelude::{
     CelestialPosition, CelestialUpdate, CharacterDataBegin, CharacterDataBody, CharacterDataEnd,
     EntitySpeedUpdate, GameReady, GameReset, GameResetComplete, MovementAngleResponse,
-    MovementPositionUpdate, MovementRequest, MovementResponse, SingleEntityDespawn,
-    SingleEntitySpawn, TeleportResponse, LIFE_STATE_DEAD, MOTION_STATE_WALK,
+    MovementPositionUpdate, MovementRequest, MovementResponse, PetActionRequest,
+    SingleEntityDespawn, SingleEntitySpawn, TeleportResponse, LIFE_STATE_DEAD, MOTION_STATE_WALK,
 };
 use packets::Packet;
 
@@ -67,7 +67,7 @@ use crate::plugins::net::inventory::Inventory;
 use crate::plugins::net::stall::{StallModel, StallOwner};
 use crate::plugins::player::body_shape::BodyShape;
 use crate::plugins::player::{
-    spawn_player_character, Player, PlayerCommands, PlayerConfig, PlayerMoveOrder,
+    ahead, spawn_player_character, Player, PlayerCommands, PlayerConfig, PlayerMoveOrder,
 };
 use crate::plugins::skills::ground::SkillObject;
 use crate::plugins::skills::EquippedWeapon;
@@ -628,10 +628,15 @@ fn heading_to_render_rotation(heading: u16) -> Quat {
     Quat::from_rotation_y(yaw)
 }
 
-/// The goal of one at `here` that goes on in the direction `heading` until the
-/// server says something else. The world is no wider, so it never gets there.
-fn ahead(here: Vec3, heading: u16) -> Vec3 {
-    here + heading_to_render_rotation(heading) * Vec3::NEG_Z * 256.0 * REGION_SIZE
+/// The inverse of [`heading_to_render_rotation`]: the heading of a render-space direction.
+fn render_direction_to_heading(way: Vec3) -> u16 {
+    let theta = way.z.atan2(-way.x);
+    (theta / std::f32::consts::TAU * 65536.0).round() as i32 as u16
+}
+
+/// The goal of one at `here` that goes on in the direction `heading`.
+fn ahead_in(heading: u16, here: Vec3) -> Vec3 {
+    ahead(here, heading_to_render_rotation(heading) * Vec3::NEG_Z)
 }
 
 /// Inverse of [`server_position_to_render`]: a render-space point to a region id
@@ -665,12 +670,21 @@ fn dungeon_to_server_position(
     (region, -sro.x, sro.y, sro.z)
 }
 
+/// Whether the server lets one at `here` set out for `goal`: for a place in its own
+/// region or one of the eight around it. It does not answer for one further off.
+fn in_reach(here: Vec3, goal: Vec3, origin: &WorldOrigin) -> bool {
+    let region = |at| (origin.to_sro(at).xz() / REGION_SIZE).floor();
+    (region(here) - region(goal)).abs().max_element() <= 1.0
+}
+
 /// Send a movement request for a click-to-move order (authoritative: the player
 /// only walks when the server answers with a `MovementResponse`). Coordinates go
 /// out as raw region-local units (×10 scaling made the server wrap the
-/// destination several regions over — verified against a capture).
+/// destination several regions over — verified against a capture). For a place out
+/// of the server's reach the direction it is in goes out instead.
 fn send_movement_request(
     mut orders: MessageReader<PlayerMoveOrder>,
+    players: Query<&Transform, With<Player>>,
     origin: Res<WorldOrigin>,
     dungeon: Option<Res<ActiveDungeon>>,
     out: NetOut,
@@ -678,41 +692,48 @@ fn send_movement_request(
     cos_list: Res<crate::plugins::cos::ActiveCosList>,
 ) {
     for order in orders.read() {
-        let (region, x, y, z) = match &dungeon {
-            Some(dungeon) => dungeon_to_server_position(dungeon.region_id, order.0, &origin),
-            None => render_to_server_position(order.0, &origin),
-        };
-        // Coordinates are raw region-local units (verified against a capture:
-        // ×10 scaling made the server wrap the destination several regions over).
-        let (x, y, z) = (x.round() as i32, y.round() as i32, z.round() as i32);
         // Mounted on a server-side COS: the order addresses the MOUNT via the
         // pet-action envelope; the server answers with a MovementResponse for
         // the COS uid and the rider is transform-slaved (mount.md §3). A
         // local-only dev mount is driven by cos::riding instead — send nothing.
+        let local = |mount| cos_list.get(mount).is_none_or(|status| status.local_only);
+        if rider.0.is_some_and(local) {
+            continue;
+        }
+        let here = players.single().map(|player| player.translation);
+        if let Some(here) = here.ok().filter(|&here| !in_reach(here, order.0, &origin)) {
+            let angle = render_direction_to_heading(order.0 - here);
+            debug!(
+                "network: walk in the direction {angle:#06X} mount={:?}",
+                rider.0
+            );
+            match rider.0 {
+                Some(pet_unique_id) => out.send(PetActionRequest::MovementToAngle {
+                    pet_unique_id,
+                    angle,
+                }),
+                None => out.send(MovementRequest::ToAngle { angle }),
+            }
+            continue;
+        }
+        let (region, x, y, z) = match &dungeon {
+            Some(dungeon) => dungeon_to_server_position(dungeon.region_id, order.0, &origin),
+            None => render_to_server_position(order.0, &origin),
+        };
+        let (x, y, z) = (x.round() as i32, y.round() as i32, z.round() as i32);
+        debug!(
+            "network: walk to render={} region={region:#06X} local=({x},{y},{z}) mount={:?}",
+            order.0, rider.0
+        );
         match rider.0 {
-            Some(cos_uid) => {
-                if cos_list.get(cos_uid).is_none_or(|s| s.local_only) {
-                    continue;
-                }
-                debug!(
-                    "network: PetActionRequest::Movement cos={} region={:#06X} local=({},{},{})",
-                    cos_uid, region, x, y, z
-                );
-                out.send(packets::agent::pet::PetActionRequest::Movement {
-                    pet_unique_id: cos_uid,
-                    region,
-                    x,
-                    y,
-                    z,
-                });
-            }
-            None => {
-                debug!(
-                    "network: MovementRequest click_render=({:.1},{:.1},{:.1}) region={:#06X} local=({},{},{})",
-                    order.0.x, order.0.y, order.0.z, region, x, y, z
-                );
-                out.send(MovementRequest::ToLocation { region, x, y, z });
-            }
+            Some(pet_unique_id) => out.send(PetActionRequest::Movement {
+                pet_unique_id,
+                region,
+                x,
+                y,
+                z,
+            }),
+            None => out.send(MovementRequest::ToLocation { region, x, y, z }),
         }
     }
 }
@@ -796,7 +817,7 @@ fn on_movement_response(
             let Ok(place) = transforms.get(entity) else {
                 continue;
             };
-            let goal = ahead(place.translation, res.angle);
+            let goal = ahead_in(res.angle, place.translation);
             if is_local {
                 player_commands.move_to(goal);
             } else if let Ok(mut movement) = remote_movement.get_mut(entity) {
@@ -1504,7 +1525,7 @@ fn despawn_or_die(
 /// height is the one of `here`: whoever walks finds the ground by itself.
 fn goal_of(way: &EntityMovement, here: Vec3, origin: &WorldOrigin) -> Option<Vec3> {
     if way.source == Some(1) {
-        return Some(ahead(here, way.angle?));
+        return Some(ahead_in(way.angle?, here));
     }
     let (region, x, z) = (way.dest_region?, way.dest_x?, way.dest_z?);
     let goal = server_position_to_render(region, x as f32, 0.0, z as f32, origin);
@@ -1917,6 +1938,7 @@ mod test {
 
     use bevy::ecs::system::RunSystemOnce;
     use packets::agent::entity_spawn::{RefResolver, RefType};
+    use packets::agent::pet::CosKind;
     use packets::agent::prelude::{
         GroupEntitySpawnBegin, GroupEntitySpawnData, GroupEntitySpawnEnd, GROUP_DESPAWN,
         GROUP_SPAWN,
@@ -1925,6 +1947,9 @@ mod test {
     use super::*;
     use crate::assets::bsr::resource::SroResource;
     use crate::assets::textdata::characterdata::CharacterData;
+    use crate::net::connection::SilkroadConnection;
+    use crate::net::out::queued;
+    use crate::plugins::cos::{ActiveCosList, CosStatus, RiderState};
     use crate::plugins::map::terrain::TerrainId;
 
     /// 0x34A5 drops a body left from an earlier stream, as the original
@@ -2572,6 +2597,58 @@ mod test {
             assert!(way.x > 100_000.0 && way.z.abs() < 1.0, "{way}");
         }
         assert_eq!(sent_west(false), [None, None]);
+    }
+
+    /// What goes out when the player, on foot or on `mount`, is sent `off` from where it is.
+    fn asked_for(off: Vec3, mount: Option<u32>) -> Vec<(u16, Vec<u8>)> {
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let mut world = World::new();
+        world.spawn((connection, AgentConnection));
+        world.init_resource::<WorldOrigin>();
+        world.init_resource::<Messages<PlayerMoveOrder>>();
+        world.insert_resource(RiderState(mount));
+        let horse = |unique_id| CosStatus {
+            unique_id,
+            ref_id: 2137,
+            kind: CosKind::Vehicle,
+            name: None,
+            hp: 100,
+            hp_max: 100,
+            local_only: false,
+        };
+        world.insert_resource(ActiveCosList(mount.map(horse).into_iter().collect()));
+        // 400 into the sixth region both ways; the client mirrors x
+        let here = Vec3::new(-10_000.0, 0.0, 10_000.0);
+        world.spawn((Player, Transform::from_translation(here)));
+        world.write_message(PlayerMoveOrder(here + off));
+        let sent = world.run_system_once(send_movement_request);
+        sent.expect("the system runs");
+        queued::<AgentConnection>(&mut world)
+    }
+
+    #[test]
+    fn a_place_out_of_reach_is_asked_for_as_a_direction() {
+        let place = |region_z, z| MovementRequest::ToLocation {
+            region: region_id(5, region_z),
+            x: 400,
+            y: 0,
+            z,
+        };
+        let north = MovementRequest::ToAngle { angle: 0x4000 };
+        for (off, request) in [
+            (1000.0, place(5, 1400)),
+            (3000.0, place(6, 1480)),
+            (4000.0, north),
+        ] {
+            let request = Bytes::from(request).to_vec();
+            assert_eq!(asked_for(Vec3::Z * off, None), [(0x7021, request)]);
+        }
+        let west = PetActionRequest::MovementToAngle {
+            pet_unique_id: 7,
+            angle: 0x8000,
+        };
+        let west = Bytes::from(west).to_vec();
+        assert_eq!(asked_for(Vec3::X * 4000.0, Some(7)), [(0x70C5, west)]);
     }
 
     /// What a skill leaves on the ground has the uid its despawn names, and

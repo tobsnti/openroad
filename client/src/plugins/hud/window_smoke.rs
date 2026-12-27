@@ -84,7 +84,7 @@ use crate::plugins::gm::SlashCommand;
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::net::plugin::NetworkCorePlugin;
-use crate::plugins::player::Player;
+use crate::plugins::player::{Player, PlayerCommands, PlayerMoveOrder};
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::skills::book::{SkillBook, SkillGroupIndex};
 use crate::plugins::skills::cast::{CastRequest, SkillCooldowns};
@@ -241,6 +241,9 @@ pub(super) fn hud_app() -> App {
         .add_message::<PickupOrder>()
         .add_message::<DamagePopup>()
         .add_message::<LocalAttackLanded>()
+        // PlayerPlugin
+        .init_resource::<PlayerCommands>()
+        .add_message::<PlayerMoveOrder>()
         // cos::CosPlugin
         .init_resource::<ActiveCosList>()
         .init_resource::<RiderState>()
