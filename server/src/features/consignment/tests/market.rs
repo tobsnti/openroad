@@ -10,25 +10,30 @@ use packets::agent::consignment::{
 use super::*;
 
 /// A blade of the second grade.
-const FINE_BLADE: u32 = 8;
+pub(super) const FINE_BLADE: u32 = 8;
 // The kinds of blades and potions.
-const BLADES: u32 = 2;
-const POTIONS: u32 = 42;
+pub(super) const BLADES: u32 = 2;
+pub(super) const POTIONS: u32 = 42;
 
-/// Hero left his blade as good 1 and his potions as good 2. Kiro, of another
-/// account, deals with the merchant too.
-fn market() -> (World, [(SessionId, u32); 2]) {
-    let mut refdata = refdata();
+/// With a blade more, and what kinds of items there are.
+pub(super) fn refdata() -> RefData {
+    let mut refdata = super::refdata();
     let type_ids = [(9, "3"), (10, "1"), (11, "6"), (12, "3")];
     let fine_blade = [&[(1, "8"), (16, "1"), (61, "4")][..], &type_ids].concat();
     refdata.add_items(&row(161, &fine_blade)).unwrap();
     refdata.add_kinds("1\t2\t3\t1\t6\t3\n1\t42\t3\t3\t1\t1");
+    refdata
+}
+
+/// Hero left his blade as good 1 and his potions as good 2. Kiro, of another
+/// account, deals with the merchant too.
+fn market() -> (World, [(SessionId, u32); 2]) {
     let kiro = Character {
         gold: 1_500_000,
         inventory_size: BAG_START + 2,
         ..character("Kiro", 969.0, 1419.0)
     };
-    let (mut world, cast) = shard(refdata, note_items, vec![hero(), kiro]);
+    let (mut world, cast) = shard(refdata(), note_items, vec![hero(), kiro]);
     for (session, _) in &cast {
         talk(&mut world, *session);
     }
@@ -36,7 +41,7 @@ fn market() -> (World, [(SessionId, u32); 2]) {
     (world, [cast[0], cast[1]])
 }
 
-fn search(step: u8, page: u8, kind: u32) -> ConsignmentSearchRequest {
+pub(super) fn search(step: u8, page: u8, kind: u32) -> ConsignmentSearchRequest {
     ConsignmentSearchRequest {
         step,
         page,
@@ -50,7 +55,7 @@ fn search_blades(world: &mut World, session: SessionId) {
     ask(world, session, search(consignment_search::FIRST, 0, BLADES));
 }
 
-fn buy(id: u32, seller: &str) -> ConsignmentBuyRequest {
+pub(super) fn buy(id: u32, seller: &str) -> ConsignmentBuyRequest {
     ConsignmentBuyRequest {
         seller: seller.to_owned(),
         id,
@@ -58,7 +63,7 @@ fn buy(id: u32, seller: &str) -> ConsignmentBuyRequest {
     }
 }
 
-fn fetch(ids: &[u32]) -> ConsignmentSettleRequest {
+pub(super) fn fetch(ids: &[u32]) -> ConsignmentSettleRequest {
     ConsignmentSettleRequest { ids: ids.to_vec() }
 }
 
