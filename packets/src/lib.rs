@@ -783,6 +783,7 @@ packets! {
     0xB0E2 => JobLeaveResponse { s2c },
     0xB0E3 => JobAliasResponse { s2c },
     0xB0E6 => JobHistoryResponse { s2c },
+    0x30E6 => JobProgressUpdate { s2c },
 
     // The trade between the towns (agent/market.rs).
     0x30E0 => GoodsPricesUpdate { s2c },
