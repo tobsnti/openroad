@@ -17,7 +17,6 @@ use packets::agent::prelude::{
     MovementResponse, SingleEntityDespawn,
 };
 use packets::judge::Verdict;
-use packets::region::is_dungeon;
 use packets::Packet;
 use rand_core::{OsRng, RngCore};
 
@@ -318,17 +317,12 @@ impl World {
     /// Sends monster `uid` walking to `to`, a point in world coordinates, at
     /// `speed`, facing there; the clients that know it are told where (0xB021),
     /// as for a character (4417 of 18164 monster moves carry no start position)
-    /// [V capture, peer vSRO]. False when there is no such monster, or it
-    /// stands in a dungeon, whose coordinates are outside the region grid.
+    /// [V capture, peer vSRO]. False when there is no such monster.
     pub fn walk_monster(&mut self, uid: u32, to: Point, speed: f32) -> bool {
         let Some(monster) = self.monsters.get_mut(&uid) else {
             return false;
         };
-        let at = monster.position;
-        if is_dungeon(at.region) {
-            return false;
-        }
-        let from = walk::in_world(at);
+        let from = walk::in_world(monster.position);
         monster.position.heading = walk::heading(from, to);
         monster.walk = Some(Walk {
             from,

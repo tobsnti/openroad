@@ -19,7 +19,6 @@ use std::f32::consts::TAU;
 use packets::agent::ingame::{
     EntitySpeedUpdate, EntityStateUpdate, MOTION_STATE_RUN, MOTION_STATE_WALK, STATE_KIND_MOTION,
 };
-use packets::region::is_dungeon;
 use packets::Packet;
 
 use crate::registrar::Registrar;
@@ -149,14 +148,12 @@ fn detour(world: &World, uid: u32, to: Point) -> Point {
 }
 
 /// Monster `uid` sets out for `to`, running or walking, if its row has a speed
-/// for it and it does not stand in a dungeon. A wall in the way stops it; it
-/// does not set out if it stands at one. When running or walking is not how it
-/// went last, who sees it is told its speeds (0x30D0) and then its gait (0x30BF)
-/// (240 runs) [V capture, peer vSRO]. Returns how many steps the way takes, 0 if
-/// it does not go.
+/// for it. A wall in the way stops it; it does not set out if it stands at one.
+/// When running or walking is not how it went last, who sees it is told its
+/// speeds (0x30D0) and then its gait (0x30BF) (240 runs) [V capture, peer vSRO].
+/// Returns how many steps the way takes, 0 if it does not go.
 fn set_out(world: &mut World, uid: u32, to: Point, running: bool) -> u64 {
-    let monster = world.monster(uid);
-    let Some(monster) = monster.filter(|m| !is_dungeon(m.position.region)) else {
+    let Some(monster) = world.monster(uid) else {
         return 0;
     };
     let from = in_world(monster.position);

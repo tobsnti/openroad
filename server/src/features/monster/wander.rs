@@ -11,8 +11,6 @@
 use std::f32::consts::TAU;
 use std::ops::RangeInclusive;
 
-use packets::region::is_dungeon;
-
 use super::{detour, set_out};
 use crate::monster::{rest, Monster};
 use crate::tick::STEPS_PER_SECOND;
@@ -43,11 +41,10 @@ const HOME: RangeInclusive<f32> = 1.0 / 3.0..=2.0 / 3.0;
 
 /// Whether `monster`, which does not fight, goes on with what it does at its turn
 /// at step `now`: until its rest is over, or until a step takes it out of its home
-/// radius. One in a dungeon stays where it is.
+/// radius.
 pub(super) fn idles(monster: &Monster, now: u64) -> bool {
-    let bound = monster.hp == 0 || is_dungeon(monster.position.region);
     let steps = monster.walk.is_some() && !monster.running;
-    bound || monster.rest_until > now && !(steps && strays(monster))
+    monster.hp == 0 || monster.rest_until > now && !(steps && strays(monster))
 }
 
 /// Whether `monster` is out of its home radius.

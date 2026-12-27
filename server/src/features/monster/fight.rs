@@ -1,19 +1,22 @@
 //! A monster that was hurt fights back, and one that attacks of itself goes for
 //! whom it sees. It runs after its target, strikes when that is in reach, does
-//! nothing for a while, and begins again. It takes its turns with the calm ones
-//! ([`super::think`]); a fight is only what it has to remember between them.
+//! nothing for a while, and begins again. After five seconds without a blow it
+//! only walks after a target that is far ahead. It takes its turns with the calm
+//! ones ([`super::think`]); a fight is only what it has to remember between them.
 //!
 //! The rules are the original server's as OpenVSRO rebuilt them
 //! [F OpenVSRO, e404152d5]; the captures show the run, the frames and the
 //! pauses (47 blows) [V capture, peer vSRO], but neither a change of target nor
-//! how far a monster follows. Not modelled yet: that a monster which gets no
-//! blow in takes the next one who hits it.
+//! how far and how fast a monster follows. Not modelled yet: that a monster which
+//! gets no blow in takes the next one who hits it.
 //!
 //! Several monsters do not stand in one spot: around each target there are
 //! eight places, and each of them runs for one of its own.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::f32::consts::TAU;
+
+use packets::region::is_dungeon;
 
 use super::{characters_in, detour, set_out, ASIDE};
 use crate::features::combat::api as combat;
@@ -22,7 +25,7 @@ use crate::nest::Tactics;
 use crate::refdata::AttackSkill;
 use crate::registrar::Registrar;
 use crate::sight::{self, Square};
-use crate::tick::{steps, AI_STEPS};
+use crate::tick::{steps, AI_STEPS, STEPS_PER_SECOND};
 use crate::walk::{distance, heading, in_world, short_of, span, Point};
 use crate::world::World;
 
@@ -86,17 +89,23 @@ struct Fight {
     next: Option<AttackSkill>,
     /// The step until which it does nothing after a blow.
     busy_until: u64,
+    /// The step of the last blow between the two, or when it got this target.
+    since: u64,
+    /// Whether it runs after its target, or walks.
+    runs: bool,
 }
 
 impl Fight {
-    /// One that begins, with `uid`.
-    fn with(uid: u32, threat: f32) -> Fight {
+    /// One that begins at step `since`, with `uid`.
+    fn with(uid: u32, threat: f32, since: u64) -> Fight {
         Fight {
             target: Foe { uid, threat },
             place: None,
             second: None,
             next: None,
             busy_until: 0,
+            since,
+            runs: true,
         }
     }
 }
@@ -118,6 +127,14 @@ const LEASH: f32 = 1.5;
 /// A monster that attacks of itself looks around at every fourth of its turns,
 /// every 1.2 s; the original's do every 1.0 to 1.5 s.
 const LOOKS: u64 = 4;
+
+/// So long after the last blow between the two, a monster runs on only after a
+/// target nearer than [`near`], and walks after one farther away
+/// [F OpenVSRO, e404152d5].
+const TIRES: u64 = 5 * STEPS_PER_SECOND;
+
+/// It looks how near that is at every fifth of its turns, every 1.5 s.
+const PACES: u64 = 5;
 
 /// No monster more goes for a character of itself when so many are after it.
 const MOST: usize = 6;
@@ -145,8 +162,11 @@ const TURNED: f32 = 0.996_194_7;
 /// counts more, and others join in ([`called`]), each half as much as the one
 /// before.
 fn hurt(world: &mut World, by: u32, uid: u32, damage: u32) {
-    let threat = damage as f32;
-    if fights(world, uid) {
+    let (threat, now) = (damage as f32, world.steps());
+    if let Some(fight) = world.state_mut::<Fights>().of.get_mut(&uid) {
+        if fight.target.uid == by {
+            fight.since = now;
+        }
         return threaten(world, by, uid, threat);
     }
     let mut halved = threat;
@@ -210,15 +230,17 @@ fn called(world: &World, by: u32, uid: u32) -> Vec<u32> {
 /// and either when the monster cannot attack its target any more; the old target
 /// is the second then.
 fn threaten(world: &mut World, by: u32, uid: u32, threat: f32) {
+    let now = world.steps();
     let Some(&(mut fight)) = world.state::<Fights>().of.get(&uid) else {
-        let fight = Fight::with(by, threat);
+        let fight = Fight::with(by, threat, now);
         world.state_mut::<Fights>().set(uid, Some(fight));
         return;
     };
     let here = world.monster(uid).map(|m| in_world(m.position));
     let gap = |foe: u32| Some(span(here?, stands(world, foe)?.0));
-    let (old, new) = (gap(fight.target.uid), gap(by));
-    if by == fight.target.uid {
+    let target = fight.target.uid;
+    let (old, new) = (gap(target), gap(by));
+    if by == target {
         fight.target.threat += threat;
     } else if fight.second.is_none_or(|second| second.uid == by) {
         let before = fight.second.map_or(0.0, |second| second.threat);
@@ -238,6 +260,9 @@ fn threaten(world: &mut World, by: u32, uid: u32, threat: f32) {
             uid: by,
             threat: 0.0,
         };
+    }
+    if fight.target.uid != target {
+        fight.since = now;
     }
     world.state_mut::<Fights>().set(uid, Some(fight));
 }
@@ -284,7 +309,7 @@ pub(super) fn sees(
 
 /// Monster `uid` goes for character `foe` of itself.
 pub(super) fn open(world: &mut World, uid: u32, foe: u32) {
-    let fight = Fight::with(foe, 0.0);
+    let fight = Fight::with(foe, 0.0, world.steps());
     world.state_mut::<Fights>().set(uid, Some(fight));
     decide(world, uid);
 }
@@ -296,6 +321,7 @@ pub(super) fn decide(world: &mut World, uid: u32) {
         return;
     };
     let (moving, pace) = (monster.walk.is_some(), monster.pace);
+    let region = monster.position.region;
     let radii = monster.data.radius + combat::CHARACTER_RADIUS;
     let (here, home) = (in_world(monster.position), in_world(monster.home));
     let leash = leash(here, home, monster.tactics);
@@ -322,12 +348,17 @@ pub(super) fn decide(world: &mut World, uid: u32) {
         place: Some(place),
         ..fight
     };
+    let looks = (now / AI_STEPS + u64::from(uid)) % PACES == 0;
+    if looks && now >= fight.since + TIRES {
+        fight.runs = gap < near(region, walks);
+    }
     // On its way to its place, it goes on to it, unless the target walks.
     if gap.trunc() <= reach && (walks || !moving) {
         world.halt_monster(uid);
         combat::strike(world, uid, fight.target.uid, skill);
         let lasts = (steps(skill.cast.lasts_ms()) as f32 / pace) as u64;
         fight.busy_until = now + lasts + world.chance().u64(0..=lasts);
+        fight.since = now;
         fight.next = None;
     } else {
         let at = around(there, place, CLOSE * reach);
@@ -336,7 +367,7 @@ pub(super) fn decide(world: &mut World, uid: u32) {
         } else {
             at
         };
-        run(world, uid, to);
+        follow(world, uid, to, fight.runs);
     }
     world.state_mut::<Fights>().set(uid, Some(fight));
 }
@@ -356,6 +387,17 @@ fn around(there: Point, place: u16, away: f32) -> Point {
 /// it is beyond [`LEASH`] home radii from its place.
 fn leash(here: Point, home: Point, tactics: Tactics) -> f32 {
     tactics.chase - (span(here, home) - LEASH * tactics.home_radius).max(0.0)
+}
+
+/// How near a target is that a monster in `region` keeps running after, if the
+/// target `walks` or stands [F OpenVSRO, e404152d5].
+fn near(region: u16, walks: bool) -> f32 {
+    match (is_dungeon(region), walks) {
+        (false, true) => 100.0,
+        (false, false) => 150.0,
+        (true, true) => 200.0,
+        (true, false) => 250.0,
+    }
 }
 
 /// Where character `uid` stands, and whether it walks; `None` if a monster
@@ -388,15 +430,15 @@ fn choose(world: &mut World, uid: u32, gap: f32) -> Option<AttackSkill> {
     })
 }
 
-/// Monster `uid` runs to `to`, its place or, behind a target that walks, as far
-/// in that direction as the target is away. On its way there it goes on as it
-/// goes, unless it is nearly there or `to` lies elsewhere by now. If a wall is
-/// in the way it goes aside ([`detour`]), in one go unless the way gets free.
-fn run(world: &mut World, uid: u32, to: Point) {
+/// Monster `uid` runs or walks to `to`, its place or, behind a target that walks,
+/// as far in that direction as the target is away. On its way there it goes on
+/// as it goes, unless it is nearly there or `to` lies elsewhere by now. If a wall
+/// is in the way it goes aside ([`detour`]), in one go unless the way gets free.
+fn follow(world: &mut World, uid: u32, to: Point, running: bool) {
     let next = detour(world, uid, to);
     let monster = world.monster(uid).expect("a monster that fights is there");
     let here = in_world(monster.position);
-    if let Some(walk) = monster.walk {
+    if let Some(walk) = monster.walk.filter(|_| monster.running == running) {
         let left = span(here, walk.to);
         let ways = (walk.to.x - here.x) * (to.x - here.x) + (walk.to.z - here.z) * (to.z - here.z);
         let straight = ways >= TURNED * left * span(here, to);
@@ -409,7 +451,7 @@ fn run(world: &mut World, uid: u32, to: Point) {
             return;
         }
     }
-    set_out(world, uid, next, true);
+    set_out(world, uid, next, running);
 }
 
 /// Monster `uid` fights no more and stands for a while. Its HP stay as they

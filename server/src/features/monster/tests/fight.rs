@@ -3,7 +3,7 @@
 
 use packets::agent::ingame::{
     ActionKind, DamageContent, HitEffect, ObjectActionRequest, ObjectActionUpdate, SkillEnd,
-    BARS_SOURCE_DAMAGE, MOTION_STATE_RUN, STATE_KIND_MOTION,
+    BARS_SOURCE_DAMAGE, MOTION_STATE_RUN, MOTION_STATE_WALK, STATE_KIND_MOTION,
 };
 use packets::agent::prelude::MovementRequest;
 use packets::Packet;
@@ -188,7 +188,7 @@ fn a_monster_kills_and_lets_go() {
     assert!(walks[0] - died[0] >= 60, "{died:?} {walks:?}");
 }
 
-/// Hero hits the Mangnyang and walks 300 units west. It runs after Hero, which
+/// Hero hits the Mangnyang and walks 150 units west. It runs after Hero, which
 /// it tells once (0x30D0, 0x30BF), to four fifths of its reach from where Hero
 /// stands, and strikes there.
 #[test]
@@ -196,7 +196,7 @@ fn a_monster_runs_after_who_hurt_it() {
     let (mut world, cast, mob) = beside(vec![hero()], "0");
     let (s, hero) = cast[0];
     hurt(&mut world, cast[0], mob, 0);
-    walk_to(&mut world, s, REGION, 669);
+    walk_to(&mut world, s, REGION, 819);
     let (mut gaits, mut way, mut blows) = (Vec::new(), Vec::new(), Vec::new());
     for (step, packet) in over(&mut world, s, 600) {
         match packet {
@@ -214,11 +214,42 @@ fn a_monster_runs_after_who_hurt_it() {
     let ran = way[0].0;
     assert_eq!(gaits, [(ran, mob, 22), (ran, mob, MOTION_STATE_RUN)]);
     let &(last, to) = way.last().unwrap();
-    assert_eq!(to, 669 + 14, "at 22.5 degrees");
+    assert_eq!(to, 819 + 14, "at 22.5 degrees");
     assert!(last < blows[0], "{way:?} {blows:?}");
     let here = in_world(world.monster(mob).unwrap().position);
     let there = in_world(world.player(hero).unwrap().character.position);
     assert!((span(here, there) - 16.0).abs() < 0.1, "{here:?}");
+}
+
+/// Hero runs 300 units away from a Mangnyang he hurt. Five seconds after the last
+/// blow it only walks after him, for he is farther than 100 units ahead, and
+/// farther than 150 when he stands. That he heals himself every second is no
+/// blow. It runs again once he is nearer. In a dungeon it is 100 units more, and
+/// he does not get that far ahead.
+#[test]
+fn a_monster_walks_after_who_is_far_ahead() {
+    let (run, walk) = (MOTION_STATE_RUN, MOTION_STATE_WALK);
+    for (region, gaits) in [(REGION, vec![run, walk, run]), (0x8001, vec![run])] {
+        let mut hero = armed(hero());
+        hero.position.region = region;
+        let row = format!("1933\t{}\t979.0\t0.0\t1419.0\r\n", region.cast_signed());
+        let (mut world, cast) = shard(lair(&row, "0"), |_| {}, vec![hero]);
+        let mob = world.monsters().next().expect("it is placed").0;
+        hurt(&mut world, cast[0], mob, 0);
+        walk_to(&mut world, cast[0].0, region, 669);
+        let mut seen = Vec::new();
+        for _ in 0..15 {
+            world.healed(cast[0].1, cast[0].1, 2);
+            seen.extend(over(&mut world, cast[0].0, 30));
+        }
+        let told = seen.into_iter().filter_map(|(_, packet)| match packet {
+            Packet::EntityStateUpdate(is) if is.unique_id == mob => {
+                (is.kind == STATE_KIND_MOTION).then_some(is.value)
+            }
+            _ => None,
+        });
+        assert_eq!(told.collect::<Vec<_>>(), gaits, "{region:#06x}");
+    }
 }
 
 /// Three Mangnyangs in one spot run after Hero and stop around him, each 12.2
@@ -231,8 +262,8 @@ fn monsters_from_one_side_stand_apart() {
     for mob in &mobs {
         world.hurt(hero, *mob, 1);
     }
-    walk_to(&mut world, s, REGION, 669);
-    over(&mut world, s, 450);
+    walk_to(&mut world, s, REGION, 819);
+    over(&mut world, s, 270);
     let there = in_world(world.player(hero).unwrap().character.position);
     let at: Vec<Point> = mobs
         .iter()
@@ -245,17 +276,19 @@ fn monsters_from_one_side_stand_apart() {
     }
 }
 
-/// Hero walks 909 units away, 50 a second. After 17 s, when the Mangnyang has
-/// run 375, the gap is 500 units: it stops (0xB023) and lets go. It stands for
+/// Hero walks 909 units away, 50 a second, from a Mangnyang that is 100 units
+/// from its place, and Second watches it. After 13 s, when it has run 119 and
+/// walked 62, the gap is 500 units: it stops (0xB023) and lets go. It stands for
 /// 2 to 6 s and runs home, since that is more than 250 away.
 #[test]
 fn a_monster_lets_go_of_who_gets_too_far() {
-    let (mut world, cast, mob) = beside(vec![hero()], "0");
-    let s = cast[0].0;
+    let second = character("Second", 879.0, 1419.0);
+    let (mut world, cast, mob) = beside(vec![hero(), second], "0");
+    world.monster_mut(mob).unwrap().home.x += 100.0;
     hurt(&mut world, cast[0], mob, 0);
-    walk_to(&mut world, s, REGION, 60);
+    walk_to(&mut world, cast[0].0, REGION, 60);
     let mut stopped = None;
-    for (step, packet) in over(&mut world, s, 30 * 60) {
+    for (step, packet) in over(&mut world, cast[1].0, 30 * 60) {
         match packet {
             Packet::MovementPositionUpdate(at) if at.unique_id == mob => {
                 stopped = Some((step, at.x));
@@ -265,8 +298,8 @@ fn a_monster_lets_go_of_who_gets_too_far() {
                     continue;
                 };
                 assert!((60..=180 + 18).contains(&(step - at)), "{at} {step}");
-                assert!((979.0 - x - 375.0).abs() < 10.0, "{x}");
-                assert!((812..896).contains(&to.x), "{to:?}");
+                assert!((979.0 - x - 181.0).abs() < 10.0, "{x}");
+                assert!((912..996).contains(&to.x), "{to:?}");
                 return;
             }
             _ => {}
