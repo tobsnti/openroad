@@ -130,6 +130,14 @@ impl From<&ConsignmentOffer> for Line {
     }
 }
 
+/// What the player takes back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TakeBack {
+    Chosen(Line),
+    AllWaiting,
+    AllExpired,
+}
+
 /// The gold of the sold goods.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Balance {
@@ -201,6 +209,26 @@ impl Consignment {
         self.lines().into_iter().find(|line| line.which == chosen)
     }
 
+    /// The chosen good, or else all that waits, or else all that nobody bought.
+    pub fn to_take_back(&self) -> Option<TakeBack> {
+        if let Some(line) = self.chosen_line() {
+            Some(TakeBack::Chosen(line))
+        } else if !self.waiting.is_empty() {
+            Some(TakeBack::AllWaiting)
+        } else {
+            let mut own = self.own.iter();
+            let expired = own.any(|good| good.state == consignment_state::EXPIRED);
+            expired.then_some(TakeBack::AllExpired)
+        }
+    }
+
+    /// The chosen one of the goods of all players.
+    pub fn found_good(&self) -> Option<&FoundGood> {
+        let good = |good: &&FoundGood| self.chosen == Some(Which::Good(good.id));
+        let found = (self.page == Page::Search).then(|| self.search.shown());
+        found?.iter().find(good)
+    }
+
     /// Whether the merchant is to get what lies in this slot of the bag.
     pub fn holds(&self, slot: u8) -> bool {
         let mut offers = self.leaving.iter().chain(&self.waiting);
@@ -236,10 +264,15 @@ impl Consignment {
         sold.map(|good| good.id).collect()
     }
 
-    /// All that waits, for the merchant.
-    pub fn leave(&mut self) -> Vec<ConsignmentOffer> {
+    /// Whether the merchant can be asked to take what waits. Its answer does not say which question
+    /// it belongs to, so there is one at a time.
+    pub fn can_leave(&self) -> bool {
+        self.leaving.is_empty() && !self.waiting.is_empty()
+    }
+
+    /// The merchant was asked to take all that waits.
+    pub fn leave(&mut self) {
         self.leaving.append(&mut self.waiting);
-        self.leaving.clone()
     }
 
     /// The merchant has a good now. It does not repeat the pieces and the price.
@@ -651,7 +684,9 @@ mod test {
         let all = [Good(1), Waiting(13), Waiting(14)];
         assert_eq!(rows(&mut state, Page::Register), all);
 
-        assert_eq!(state.leave(), [offer(13), offer(14)]);
+        assert!(state.can_leave());
+        state.leave();
+        assert!(!state.can_leave(), "one question at a time");
         assert_eq!(rows(&mut state, Page::Register), all);
         assert!(state.holds(13) && !state.holds(15));
 

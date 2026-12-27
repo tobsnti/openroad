@@ -35,7 +35,7 @@ use crate::plugins::hud::game_window;
 use crate::plugins::hud::npc_dialog::guild::GuildLine;
 use crate::plugins::hud::npc_dialog::job::{guild_of, JobLine};
 use crate::plugins::hud::npc_dialog::model::{
-    end_talk, DialogPage, NpcDialogState, OpenStorage, OpenStore, GUILD, TALK,
+    end_talk, DialogPage, NpcDialogState, OpenStorage, OpenStore, CONSIGNMENT, GUILD, TALK,
 };
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::quest_reward::QuestRewardState;
@@ -337,6 +337,13 @@ pub fn sync_dialog_window(
                                 DialogAction::Option(TalkOption::Storage),
                                 true,
                             ));
+                        }
+                        if offers.contains(&CONSIGNMENT) {
+                            let label = speech
+                                .get("SN_NPC_OPEN_MARKET_START")
+                                .unwrap_or("Access consignment/purchases/settlements.");
+                            let action = DialogAction::Option(TalkOption::Consignment);
+                            lines.push((label.to_owned(), action, true));
                         }
                         for line in guild_lines {
                             let (key, fallback) = line.label();
@@ -641,6 +648,11 @@ fn on_dialog_line(
         DialogAction::Option(TalkOption::Storage) => {
             storage.write(OpenStorage { npc });
         }
+        DialogAction::Option(TalkOption::Consignment) => {
+            if let Ok(id) = ids.get(npc) {
+                request_talk(&out, id.0, CONSIGNMENT);
+            }
+        }
         DialogAction::Guild(line) => {
             guild.write(line);
         }
@@ -667,6 +679,7 @@ pub fn hide_dialog_while_store_open(
     store: Res<crate::plugins::hud::store::model::StoreState>,
     storage: Res<crate::plugins::hud::storage::model::StorageState>,
     guild_storage: Res<crate::plugins::hud::guild_storage::model::GuildStorageState>,
+    consignment: Res<crate::plugins::hud::consignment::model::Consignment>,
     reward: Res<QuestRewardState>,
     dialog: Res<NpcDialogState>,
     mut dialogs: Query<&mut Visibility, With<NpcDialogRoot>>,
@@ -687,6 +700,7 @@ pub fn hide_dialog_while_store_open(
             .session
             .as_ref()
             .is_some_and(|s| open_npc == Some(s.npc))
+        || (consignment.npc.is_some() && consignment.npc == open_npc)
         || reward.quest.is_some();
     let wanted = if hide {
         Visibility::Hidden

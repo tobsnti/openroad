@@ -8,6 +8,8 @@ use bevy::prelude::*;
 use bevy::text::{EditableText, EditableTextFilter, LineHeight, TextCursorStyle, TextEdit};
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Button, SelectAllOnFocus, TextInput};
+use sro_layout::tree::LayoutWindow;
+use sro_ui::build::spawn_window;
 
 use crate::assets::resinfo::interface_text::layout::{MissingRect, WindowResinfo};
 use crate::assets::resinfo::interface_text::{font_index_px, Element, Value};
@@ -138,11 +140,27 @@ impl MessageBoxes<'_, '_> {
         let strings = &self.tables.ui_strings;
         let server = &self.asset_server;
         let drawn = spawn_controls(&mut self.commands, server, strings, &font, shown, part, s);
+        self.on_one_line(&drawn);
+        drawn
+    }
+
+    /// Draw a window of a `.2dt` on the box.
+    pub fn draw_window(&mut self, on: &MessageBox, window: &LayoutWindow) -> LayoutEntities {
+        let s = hud_scale();
+        let font = self.font(font_index_px(0));
+        let strings = &self.tables.ui_strings;
+        let server = &self.asset_server;
+        let (part, drawn) = spawn_window(&mut self.commands, server, strings, &font, window, s);
+        self.commands.entity(part).insert(ChildOf(on.plate));
+        self.on_one_line(&drawn);
+        drawn
+    }
+
+    fn on_one_line(&mut self, drawn: &LayoutEntities) {
         for &text in drawn.text_by_id.values() {
             let one_line = (LineHeight::Px(text_size()), TextLayout::no_wrap());
             self.commands.entity(text).insert(one_line);
         }
-        drawn
     }
 
     /// A key in the player's language, or its English.

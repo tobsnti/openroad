@@ -54,6 +54,8 @@ pub enum Stand {
     Left,
     /// At the left and halfway up: a shop, a storage, the window of an NPC.
     LeftMiddle,
+    /// In the middle: the goods that a merchant sells for the players.
+    Middle,
 }
 
 /// The gap to the side of the screen, in window units (`SCREEN_MARGIN`).
@@ -68,10 +70,12 @@ impl Stand {
         let at_right = SIDE_GAP * s;
         let at_left = viewport.0 - size.0 - SIDE_GAP * s;
         let low = viewport.1 - size.1 - BOTTOM_GAP * s;
+        let middle = (viewport.1 - size.1) / 2.0;
         let anchor = match self {
             Stand::Right => (at_right, low),
             Stand::Left => (at_left, low),
-            Stand::LeftMiddle => (at_left, (viewport.1 - size.1) / 2.0),
+            Stand::LeftMiddle => (at_left, middle),
+            Stand::Middle => ((viewport.0 - size.0) / 2.0, middle),
         };
         clamp_anchor(anchor, size, viewport)
     }
