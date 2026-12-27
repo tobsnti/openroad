@@ -105,6 +105,8 @@ pub struct DofBlockObject {
     /// Room prop resource, `*.bsr`. Corpus-verified order: Name first, Path
     /// second (the string ending in `.bsr`).
     pub path: String,
+    /// Counts from the dungeon's middle, not from the room that lists it, and
+    /// so does the rotation.
     pub position: Vec3,
     pub rotation: Vec3,
     pub scale: Vec3,
@@ -142,6 +144,7 @@ impl DofBlockObject {
 #[derive(Debug, Clone)]
 pub struct DofBlockLight {
     pub name: String,
+    /// Counts from the dungeon's middle, like that of a [`DofBlockObject`].
     pub position: Vec3,
     pub diffuse: Vec3,
     pub ambient: Vec3,

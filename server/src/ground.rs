@@ -19,7 +19,7 @@ use sro_formats::bms::navmesh::BmsNavMesh;
 use sro_formats::bms::parse_bms;
 use sro_formats::bsr::parse_bsr;
 use sro_formats::cpd;
-use sro_formats::dof;
+use sro_formats::dof::{self, DofBlockObject};
 use sro_formats::nvm::height_map::HeightMap;
 use sro_formats::nvm::{JMXVNVM, REGION_SIZE};
 use sro_formats::object_ifo::ObjectInfo;
@@ -179,12 +179,7 @@ impl Ground {
                 });
                 let Some(mesh) = mesh else { continue };
                 let object = Object::new(region, room.position, room.yaw, mesh, &self.meshes);
-                circles.extend(room.objects.iter().filter_map(|thing| {
-                    let radius = thing.collision_radius()?;
-                    let middle = object.transform.transform_point3(thing.position);
-                    let (center, y) = (middle.xz(), middle.y);
-                    Some(Circle { center, y, radius })
-                }));
+                circles.extend(room.objects.iter().filter_map(circle));
                 self.objects.push(object);
             }
             let rooms = first..self.objects.len() as u32;
@@ -415,6 +410,16 @@ impl Walls {
         let near = XzBuckets::build(&boxes.collect::<Vec<_>>(), 4.0 * TILE, 64);
         Walls { lines, near }
     }
+}
+
+/// The circle around a thing of a dungeon that nobody walks into, if it has
+/// one. The place of the thing counts from the dungeon's middle, not from that
+/// of the room that lists it.
+fn circle(thing: &DofBlockObject) -> Option<Circle> {
+    let radius = thing.collision_radius()?;
+    let Vec3 { x, y, z } = thing.position;
+    let center = Vec2::new(-x, z);
+    Some(Circle { center, y, radius })
 }
 
 impl Object {
@@ -900,16 +905,22 @@ mod tests {
         assert_eq!(stop, Err(in_world(outside)));
     }
 
-    /// A circle stops who would walk through it.
+    /// A thing that blocks stops who would walk through it.
     #[test]
-    fn a_way_in_a_dungeon_stops_before_a_circle() {
+    fn a_way_in_a_dungeon_stops_before_a_stone() {
         let mut ground = rooms();
         let dungeon = ground.dungeons.get_mut(&0x8001).unwrap();
-        dungeon.circles.push(Circle {
-            center: Vec2::new(-40.0, 0.0),
-            y: 42.0,
-            radius: 10.0,
-        });
+        dungeon.circles.extend(circle(&DofBlockObject {
+            name: String::new(),
+            path: String::new(),
+            position: Vec3::new(40.0, 42.0, 0.0),
+            rotation: Vec3::ZERO,
+            scale: Vec3::ONE,
+            flag: DofBlockObject::FLAG_COLLISION,
+            unk0: 0,
+            radius_sqrt: 100.0,
+            water_color: None,
+        }));
         let first = ground.nearest(inside(0.0, 0.0));
         let stop = ground.way(first, in_world(inside(55.0, 0.0)));
         let short = in_world(inside(30.0, 0.0)).x - stop.unwrap_err().x;

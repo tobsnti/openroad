@@ -66,6 +66,9 @@ At `BlockOffset`: a `u32` count, then that many blocks. Each block carries
 - a counted list of **lights**: name, position, diffuse/ambient/specular colours
   and a three-float attenuation
 
+The positions of objects and lights count from the dungeon's middle, like the
+block's own, and an object's rotation is not relative to the block's yaw either.
+
 Two block layouts exist in the corpus; the parser detects the legacy one
 (`legacy_block_layout`) rather than assuming a version.
 
@@ -144,6 +147,15 @@ enabled rows** (vs 24), plain ASCII. New findings this corpus adds:
   ambient-ish tones, 12 distinct values dominate 941 blocks). Hypothesis [S]:
   the block's ambient light color (D3D per-block ambient). Semantics still
   need an exe read to promote to [V].
+- **A room shows its texture times its lightmap under the fog, and no other
+  light [S]** (2026-12-27): 3,656 of the 3,712 meshes of all rooms name a
+  lightmap (`.bms` vertex flag `0x400`, `Prim\lightmap\dun\…`, one file is
+  missing). The floors of the Donwhang cave in footage of the original, against
+  texture × lightmap under the block's fog 150 units away: first floor 29/27/8
+  against 29/21/7, second 34/20/11 against 32/19/8, third 30/30/30 against
+  23/22/23, fourth 58/28/16 against 49/19/9. With `field_18` on top a room would
+  be twice as bright, and blue on the third floor. So `field_18` and the lights
+  are for what has no lightmap: characters, monsters and props.
 - `block.IsEntrance` = 1 on 10 blocks (marked obsolete in the wiki but set in
   data) · `obj.Flag` `{0: 9600, 2: 59, 4: 53}` · `unkByte1` `{0: 816, 2: 125}`
   · height fog on 99/941 blocks · `objInfo` constant `(-1, 4, "Noname", -1,
@@ -169,6 +181,14 @@ enabled rows** (vs 24), plain ASCII. New findings this corpus adds:
   (`plugins/nav/dungeon.rs::world_box`). The dungeon-level
   `CollisionBox0`/voxel-grid origin *is* dungeon-frame — only the per-block
   boxes are local.
+- **Objects and lights are dungeon-frame, not block-local [V]** (2026-12-27,
+  33 files): placed as stored, 9,774 of 9,880 objects and 11,960 of 12,446
+  lights lie in the lifted box of their own block (30 units to spare); lifted
+  through the block placement, 1,290 and 1,292 do. Of the 59 objects with
+  flag 2, 49 against 1 stand on their own block's floor. Where two blocks share
+  a resource and differ by a quarter turn, 497 of 625 like objects at the same
+  spot differ by that quarter turn in `rotation.y` (`RotY(+rotation.y)`), 90 not
+  at all.
 - **Stacked-floor probe** (world-lifted box centers): 6,515 voxels hold ≥2
   candidate blocks; min pairwise center-Y separation buckets:
   `<1: 536 · 1-30: 1617 · 30-100: 1128 · 100-300: 2128 · ≥300: 1106` —

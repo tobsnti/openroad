@@ -25,7 +25,7 @@ use sro_nav::Circle;
 
 use crate::assets::dof::format::{VoxelId, JMXVDOF, VOXEL_SIZE};
 use crate::assets::dof::DofAsset;
-use crate::plugins::dungeon::{mirror_matrix, raw_block_matrix, ActiveDungeon};
+use crate::plugins::dungeon::{dof_local_to_sro, raw_block_matrix, ActiveDungeon};
 use crate::plugins::dungeon::{DungeonBlock, EnterDungeon};
 use crate::plugins::world_origin::WorldOrigin;
 
@@ -80,12 +80,11 @@ impl DungeonNavData {
     pub fn from_dof(dof: &JMXVDOF, origin: &WorldOrigin) -> Self {
         let mut circles = Vec::new();
         for block in &dof.blocks {
-            let block_world = mirror_matrix(raw_block_matrix(block));
             for obj in &block.objects {
                 let Some(radius) = obj.collision_radius() else {
                     continue;
                 };
-                let center = origin.to_render(block_world.transform_point3(obj.position));
+                let center = origin.to_render(dof_local_to_sro(obj.position));
                 circles.push(Circle {
                     center: center.xz(),
                     y: center.y,
@@ -259,7 +258,7 @@ mod test {
         let obj = DofBlockObject {
             name: String::new(),
             path: String::new(),
-            position: Vec3::new(10.0, 0.0, 5.0),
+            position: Vec3::new(95.0, 0.0, 210.0),
             rotation: Vec3::ZERO,
             scale: Vec3::ONE,
             flag: DofBlockObject::FLAG_COLLISION,
@@ -323,7 +322,7 @@ mod test {
         let nav = DungeonNavData::from_dof(&dof, &origin);
         assert_eq!(nav.circles.len(), 1);
         let circle = nav.circles[0];
-        // Prop local (10, 0, 5) under the block's -90° raw rotation lands at
+        // The place of a prop is in the dungeon frame whatever its block does:
         // raw (95, 0, 210) → sro (-95, 210) → render (-45, 210).
         assert!((circle.center - Vec2::new(-45.0, 210.0)).length() < 1e-4);
         assert!((circle.radius - 5.0).abs() < 1e-6);
