@@ -91,7 +91,16 @@ const GOODS_ONLY: Refusal = Refusal::ItemOperation(0x183B);
 /// What the trader pays now for one of a good, by the good's itemdata id (0x30E0). One that is not
 /// named goes for its price in the table.
 #[derive(Resource, Default)]
-pub struct GoodsPrices(HashMap<u32, u64>);
+pub struct GoodsPrices(pub(super) HashMap<u32, u64>);
+
+impl GoodsPrices {
+    /// What the open store pays for one of an item: the price it names, or else itemdata col 31,
+    /// gated by col 17 `CanSell`. `None` for an item no NPC buys (quest/mall).
+    pub fn paid(&self, items: &ClientItemData, ref_id: u32) -> Option<u64> {
+        let named = self.0.get(&ref_id).copied();
+        named.or_else(|| items.get(&(ref_id as i32))?.sell_price())
+    }
+}
 
 /// The trade the box asks about. The box is open while there is one.
 #[derive(Resource, Default)]
@@ -271,8 +280,7 @@ impl Counter<'_, '_> {
     /// The trade of all that lies in one slot of the bag of `pet`.
     fn sale(&self, good: &InventoryItem, pet: u32) -> Option<Deal> {
         let row = self.tables.item_data.get(&(good.ref_id as i32))?;
-        let named = self.prices.0.get(&good.ref_id).copied();
-        let paid = named.or_else(|| row.sell_price())?;
+        let paid = self.prices.paid(&self.tables.item_data, good.ref_id)?;
         let stack = stack_count(good)?;
         Some(Deal {
             way: Way::Sell {
@@ -484,9 +492,14 @@ pub fn on_goods_traded(
                 number,
                 ..
             }) => {
+                let way = trading.0.as_ref().map(|agreed| agreed.deal.way);
+                let Some(Way::Sell { paid, .. }) = way else {
+                    warn!("store: a sale nobody asked for, out of slot {slot}");
+                    continue;
+                };
                 let pet = pets.get_mut(*cos_unique_id);
                 if let Some(sold) = pet.and_then(|pet| pet.bag_split(*slot, *quantity)) {
-                    record_buyback(&mut store.buyback, *number, sold);
+                    record_buyback(&mut store.buyback, *number, (sold, paid));
                 }
             }
             Some(_) => continue,
@@ -591,8 +604,7 @@ mod tests {
         box_app, control, file_comes, file_comes_in, text_on, type_into,
     };
     use crate::plugins::hud::npc_dialog::model::DialogPage;
-    use crate::plugins::hud::store::model::StoreSession;
-    use crate::plugins::hud::store::ui::testing::stack;
+    use crate::plugins::hud::store::ui::testing::{stack, store_of};
 
     /// It costs 100, and in the table a trader pays 90 for it.
     const GOOD: u32 = 7;
@@ -642,17 +654,7 @@ mod tests {
             ..stack(GOOD, 20)
         }];
         world.insert_resource(CosState { cos: vec![cos] });
-        world.insert_resource(StoreState {
-            session: Some(StoreSession {
-                npc: Entity::PLACEHOLDER,
-                npc_id: TRADER,
-                title: String::new(),
-                layout: default(),
-                tab: 0,
-                page: 0,
-            }),
-            ..default()
-        });
+        world.insert_resource(store_of(TRADER));
     }
 
     /// The same, while the left button is let go.
@@ -894,7 +896,8 @@ mod tests {
         answered(&mut app, Some(sold));
         assert_eq!(bag(&app), [(2, 15)]);
         let sold = app.world().resource::<StoreState>().buyback.iter();
-        assert_eq!(sold.map(stack_count).collect::<Vec<_>>(), [Some(5)]);
+        let sold = sold.map(|(item, paid)| (stack_count(item), *paid));
+        assert_eq!(sold.collect::<Vec<_>>(), [(Some(5), 150)]);
     }
 
     /// 35 are typed, and the 20 there are count.
