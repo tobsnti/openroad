@@ -401,10 +401,8 @@ mod test {
                 mag_params: vec![],
             },
         });
-        let mut state = AlchemyState {
-            pending: true,
-            ..default()
-        };
+        let mut state = AlchemyState::default();
+        state.pending = true;
         state.place(EQUIP_SLOT, 13);
         state.place(1, 14);
         let mut app = App::new();
