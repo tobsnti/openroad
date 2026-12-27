@@ -4,9 +4,10 @@
 
 use std::collections::BTreeMap;
 
-use super::attack::break_off;
+use super::ailment::hold;
 use super::damage::Fall;
-use crate::features::movement::api::{halt, motion, Motion};
+use super::target;
+use crate::features::movement::api::{motion, Motion};
 use crate::registrar::Registrar;
 use crate::sight;
 use crate::tick::steps;
@@ -66,21 +67,22 @@ pub(super) fn fall(world: &World, by: u32, uid: u32, skill: u32) -> Option<Fall>
     let &[level, percent] = refdata.skill(skill)?.param("ko")? else {
         return None;
     };
-    let (model, its_level, at) = match world.monster(uid) {
+    let (model, at) = match world.monster(uid) {
         Some(monster) => {
             let at = refdata.ground.place(monster.walk, monster.position);
-            (monster.ref_id, monster.data.level, at)
+            (monster.ref_id, at)
         }
         None => {
             let sits = matches!(motion(world, uid), Motion::Sits | Motion::Changes);
             let player = world.player(uid).filter(|_| !sits && !world.rides(uid))?;
             let c = &player.character;
             let at = refdata.ground.place(player.walk, c.position);
-            (c.ref_id, c.level, at)
+            (c.ref_id, at)
         }
     };
     let recovers_ms = refdata.row(model)?.knockdown_recover_ms()?;
-    let chance = 2 * level * percent / (i64::from(its_level) + level).max(1);
+    let its_level = i64::from(target::level(world, uid));
+    let chance = 2 * level * percent / (its_level + level).max(1);
     let (from, here) = (world.player(by)?.character.position, in_world(at));
     let from = in_world(from);
     let away = (here.z - from.z).atan2(here.x - from.x);
@@ -98,13 +100,7 @@ pub(super) fn fall(world: &World, by: u32, uid: u32, skill: u32) -> Option<Fall>
 pub(super) fn fell(world: &mut World, uid: u32, fall: Fall, duration_ms: u32) {
     let now = world.steps();
     let until = now + steps(fall.recovers_ms + duration_ms + LONGER_MS);
-    if let Some(monster) = world.monster_mut(uid) {
-        monster.still_until = monster.still_until.max(until);
-        world.halt_monster(uid);
-    } else {
-        break_off(world, uid);
-        halt(world, uid);
-    }
+    hold(world, uid, until);
     sight::put(world, uid, fall.to);
     let lying = &mut world.state_mut::<Lying>().0;
     lying.retain(|_, until| *until > now);
