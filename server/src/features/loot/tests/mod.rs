@@ -1,4 +1,5 @@
 mod drop;
+mod goods;
 mod ground;
 mod item;
 mod loss;

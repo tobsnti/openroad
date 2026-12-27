@@ -7,6 +7,7 @@ use packets::agent::inventory::{InventoryOperationResult, PlayerPickupAnimation}
 use packets::Packet;
 use sro_textdata::itemdata::ItemDataRow;
 
+use super::goods::load;
 use super::ground::log_gold;
 use super::share::{gold_shares, receiver, tell_others};
 use crate::features::combat::api as combat;
@@ -142,9 +143,11 @@ pub(super) fn is_kept_from(world: &World, uid: u32, owner: Option<Owner>, shared
 ///
 /// Where characters share what they pick up, another one may get it, whose
 /// client is told so then. If it has no room, both are told that
-/// [F OpenVSRO, e404152d5].
+/// [F OpenVSRO, e404152d5]. Nobody shares the goods of a trader.
 fn pick_up(world: &mut World, uid: u32, item: u32, find: GroundItem) -> Result<(), u16> {
-    let shared = !is_for_one(world, find.what.ref_id());
+    let ref_id = find.what.ref_id();
+    let is_good = world.refdata().is_trade_good(ref_id);
+    let shared = !is_good && !is_for_one(world, ref_id);
     if is_kept_from(world, uid, find.owner, shared) {
         return Err(KEPT_FOR_ANOTHER);
     }
@@ -156,6 +159,7 @@ fn pick_up(world: &mut World, uid: u32, item: u32, find: GroundItem) -> Result<(
     };
     let got = match find.what {
         Dropped::Gold { amount, .. } => gain(world, receiver, amount, PICKED_UP),
+        Dropped::Item(found) if is_good => Some(load(world, uid, found)?),
         Dropped::Item(found) => match stow(world, receiver, found, PICKED_UP) {
             Err(code) if receiver != uid => {
                 answer(world, receiver, Err(code));
@@ -169,7 +173,9 @@ fn pick_up(world: &mut World, uid: u32, item: u32, find: GroundItem) -> Result<(
         answer(world, receiver, Ok(got));
     }
     if let Dropped::Item(found) = find.what {
-        tell_others(world, receiver, &found);
+        if !is_good {
+            tell_others(world, receiver, &found);
+        }
     }
     Ok(())
 }
@@ -214,7 +220,7 @@ pub(super) fn gain(
 }
 
 /// The item log's number for gold or an item picked up [F OpenVSRO, e404152d5].
-const PICKED_UP: u8 = 30;
+pub(super) const PICKED_UP: u8 = 30;
 
 /// `found` goes into the bag of the character `uid`, and into the item log under the
 /// number `operation`. What its client is told is the item as it lies there now, a stack
