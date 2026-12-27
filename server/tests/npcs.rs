@@ -573,7 +573,7 @@ fn a_monster_walks_at_its_walk_speed_and_is_seen_walking() {
         x: 932,
         y: 0,
         z: 1400,
-        angle: 0,
+        ..Default::default()
     };
     let (opcode, body) = Packet::MovementResponse(told).into_serialize();
     assert_eq!(frames(world, s), [(opcode, body)]);

@@ -628,6 +628,12 @@ fn heading_to_render_rotation(heading: u16) -> Quat {
     Quat::from_rotation_y(yaw)
 }
 
+/// The goal of one at `here` that goes on in the direction `heading` until the
+/// server says something else. The world is no wider, so it never gets there.
+fn ahead(here: Vec3, heading: u16) -> Vec3 {
+    here + heading_to_render_rotation(heading) * Vec3::NEG_Z * 256.0 * REGION_SIZE
+}
+
 /// Inverse of [`server_position_to_render`]: a render-space point to a region id
 /// + region-local x/y/z. Used to build a movement request from a click target.
 ///
@@ -712,8 +718,7 @@ fn send_movement_request(
 }
 
 /// Apply a `MovementResponse` (0xB021): walk the addressed entity toward the
-/// server's destination. Only the local player is spawned today; other unique
-/// ids resolve via [`NetworkEntities`] once the entity-spawn phase lands.
+/// server's destination, or on in a direction.
 #[allow(clippy::too_many_arguments)]
 fn on_movement_response(
     mut reader: MessageReader<MovementResponse>,
@@ -784,8 +789,21 @@ fn on_movement_response(
                     movement.target = Some(render);
                 }
             }
+        } else if res.moving {
+            let Some(entity) = entities.get(res.unique_id) else {
+                continue;
+            };
+            let Ok(place) = transforms.get(entity) else {
+                continue;
+            };
+            let goal = ahead(place.translation, res.angle);
+            if is_local {
+                player_commands.move_to(goal);
+            } else if let Ok(mut movement) = remote_movement.get_mut(entity) {
+                movement.target = Some(goal);
+            }
         } else if is_local {
-            // No destination = the server rejected/stopped the move (a "nack").
+            // Neither a destination nor a direction: the server stopped the move.
             debug!("network: MovementResponse uid={} stop", res.unique_id);
             player_commands.stop();
         } else if let Some(entity) = entities.get(res.unique_id) {
@@ -1485,6 +1503,9 @@ fn despawn_or_die(
 /// The goal of one that comes into view at `here`, if it is on its way there. The
 /// height is the one of `here`: whoever walks finds the ground by itself.
 fn goal_of(way: &EntityMovement, here: Vec3, origin: &WorldOrigin) -> Option<Vec3> {
+    if way.source == Some(1) {
+        return Some(ahead(here, way.angle?));
+    }
     let (region, x, z) = (way.dest_region?, way.dest_x?, way.dest_z?);
     let goal = server_position_to_render(region, x as f32, 0.0, z as f32, origin);
     Some(goal.with_y(here.y))
@@ -2499,12 +2520,58 @@ mod test {
         };
         let goal = Vec3::new(-1940.0, 0.0, 30.0);
         assert_eq!(bound_for(to_the_next_region), Some(goal));
-        let stands = EntityMovement {
-            source: Some(0),
+        let north = |source| EntityMovement {
+            source: Some(source),
             angle: Some(0x4000),
             ..default()
         };
-        assert_eq!(bound_for(stands), None);
+        assert_eq!(bound_for(north(0)), None);
+        let goal = bound_for(north(1)).expect("it goes on in that direction");
+        assert!(goal.z > 100_000.0 && goal.x.abs() < 1.0, "{goal}");
+    }
+
+    /// Sent off in a direction, the character and anyone else walk on until they are told
+    /// to stand.
+    #[test]
+    fn a_direction_leads_on() {
+        let mut app = App::new();
+        app.add_message::<MovementResponse>()
+            .init_resource::<NetworkEntities>()
+            .init_resource::<WorldOrigin>()
+            .init_resource::<ActiveAttack>()
+            .init_resource::<EquippedWeapon>()
+            .init_resource::<PlayerCommands>()
+            .insert_resource(LocalPlayer {
+                unique_id: Some(1),
+                ..default()
+            })
+            .add_systems(Update, on_movement_response);
+        let here = Transform::from_xyz(5.0, 2.0, 7.0);
+        app.world_mut().spawn((Player, NetworkId(1), here));
+        let other = (NetworkId(2), RemoteMovement::default(), here);
+        let other = app.world_mut().spawn(other).id();
+        let mut sent_west = |moving| {
+            for unique_id in [1, 2] {
+                app.world_mut().write_message(MovementResponse {
+                    unique_id,
+                    angle: 0x8000,
+                    moving,
+                    ..default()
+                });
+            }
+            app.update();
+            let own = app.world().resource::<PlayerCommands>().move_destination();
+            [
+                own,
+                app.world().get::<RemoteMovement>(other).unwrap().target,
+            ]
+        };
+        for goal in sent_west(true) {
+            let way = goal.expect("it goes on in that direction") - here.translation;
+            // The client mirrors x.
+            assert!(way.x > 100_000.0 && way.z.abs() < 1.0, "{way}");
+        }
+        assert_eq!(sent_west(false), [None, None]);
     }
 
     /// What a skill leaves on the ground has the uid its despawn names, and

@@ -161,6 +161,7 @@ impl World {
             goal,
             speed,
             steps: 0,
+            onward: false,
         };
         let stuck = walk.ends_at_a_wall() && walk::span(from, to) < walk::AT_A_WALL;
         let companion = self.companion_mut(uid).expect("it was just there");

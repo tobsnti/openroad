@@ -391,6 +391,11 @@ pub(crate) fn walking(walk: Walk, move_type: u8) -> EntityMovement {
 pub(crate) fn character(world: &World, uid: u32, p: &Player) -> SpawnedEntity {
     let c = &p.character;
     let movement = match p.walk {
+        // No capture has the record of one that goes in a direction.
+        Some(walk) if walk.onward => EntityMovement {
+            source: Some(1),
+            ..standing(c.position.heading)
+        },
         Some(walk) => walking(walk, 1),
         None => standing(c.position.heading),
     };

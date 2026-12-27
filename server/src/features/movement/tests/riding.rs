@@ -70,7 +70,7 @@ fn who_rides_gets_about_as_its_mount() {
         x: 1149,
         y: 0,
         z: 1419,
-        angle: 0,
+        ..Default::default()
     };
     assert_eq!(frames(&mut world, session), [wire(answer)]);
     steps(&mut world, 2 * STEPS_PER_SECOND);

@@ -937,6 +937,7 @@ mod tests {
             goal,
             speed: 50.0,
             steps: 0,
+            onward: false,
         });
         let steps = std::iter::from_fn(|| {
             let (way, before) = (walk?, at);

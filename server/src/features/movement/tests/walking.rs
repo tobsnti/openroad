@@ -1,8 +1,9 @@
 //! Walking in-process: a character asks to go somewhere and the world moves it
 //! there at its run speed.
 
-use packets::agent::ingame::MovementAngleRequest;
+use packets::agent::ingame::{MovementAngleRequest, MovementSource, MovementStopRequest};
 use packets::agent::prelude::{MovementRequest, MovementResponse};
+use packets::Packet;
 
 use super::{entered, hero};
 use crate::features::testing::{
@@ -44,7 +45,7 @@ fn a_character_walks_to_its_destination_at_its_run_speed() {
         x: 1119,
         y: 0,
         z: 1419,
-        angle: 0,
+        ..Default::default()
     };
     assert_eq!(frames(&mut world, s), [wire(answer)]);
     steps(&mut world, 3 * STEPS_PER_SECOND - 1);
@@ -59,18 +60,72 @@ fn a_character_walks_to_its_destination_at_its_run_speed() {
     assert_eq!(world.player(uid).unwrap().walk, None);
 }
 
+/// On its way to a place Hero is sent north. He is told so once and goes 3,000
+/// units in a minute, however he turns on the way.
 #[test]
-fn a_turn_stops_the_walk_and_is_answered_with_the_heading() {
-    let (mut world, s, uid) = game();
+fn a_character_goes_on_in_a_direction() {
+    let (mut world, s, unique_id) = game();
     send(&mut world, s, to(REGION, 1119));
-    steps(&mut world, 1);
     frames(&mut world, s);
+    let north = 0x4000;
+    send(&mut world, s, MovementRequest::ToAngle { angle: north });
+    let source = MovementSource {
+        region: REGION,
+        x: 969.0,
+        y: 0.0,
+        z: 1419.0,
+    };
+    let answer = MovementResponse {
+        unique_id,
+        angle: north,
+        moving: true,
+        source: Some(source),
+        ..Default::default()
+    };
+    assert_eq!(frames(&mut world, s), [wire(answer)]);
+    send(&mut world, s, MovementAngleRequest { angle: 0x8000 });
+    steps(&mut world, 60 * STEPS_PER_SECOND);
+    assert_eq!(frames(&mut world, s), []);
+    let at = world.player(unique_id).unwrap().character.position;
+    // Two rows of regions further north, 1419 + 3000 - 2 * 1920.
+    assert_eq!(
+        (at.region, at.x, at.heading),
+        (REGION + 0x200, 969.0, north)
+    );
+    assert!((at.z - 579.0).abs() < 0.1, "{at:?}");
+}
+
+/// The client stops who goes in a direction, but not who goes to a place, even to
+/// one at the end of a leg.
+#[test]
+fn who_goes_in_a_direction_stops_at_once() {
+    let (mut world, s, uid) = game();
+    let mut told = |packet: Packet| {
+        send(&mut world, s, packet);
+        steps(&mut world, 1);
+        opcodes(&frames(&mut world, s))
+    };
+    let east = || MovementRequest::ToAngle { angle: 0 };
+    let stop = || MovementStopRequest { angle: 0 };
+    assert_eq!(told(east().into()), [0xB021]);
+    assert_eq!(told(stop().into()), [0xB023]);
+    assert!(told(stop().into()).is_empty());
+    assert_eq!(told(east().into()), [0xB021]);
+    assert_eq!(told(to(REGION + 1, 969).into()), [0xB021]);
+    assert!(told(stop().into()).is_empty());
+    assert!(world.player(uid).unwrap().walk.is_some());
+}
+
+/// North of the last row of regions there is no land.
+#[test]
+fn nobody_goes_in_a_direction_beyond_the_land() {
+    let mut hero = hero();
+    hero.position.region = 0x7FA8;
+    let (mut world, cast) = shard(RefData::default(), |_| {}, vec![hero]);
+    let (s, uid) = cast[0];
     send(&mut world, s, MovementRequest::ToAngle { angle: 0x4000 });
-    let turned = [&uid.to_le_bytes()[..], &[0x00, 0x01, 0x00, 0x40, 0x00]].concat();
-    assert_eq!(frames(&mut world, s), [(0xB021, turned)]);
-    let stopped = x_of(&world, uid);
-    steps(&mut world, 1);
-    assert_eq!(x_of(&world, uid), stopped);
+    assert_eq!(frames(&mut world, s), []);
+    assert_eq!(world.player(uid).unwrap().walk, None);
 }
 
 #[test]
@@ -127,7 +182,7 @@ fn a_place_is_told_in_the_region_it_is_in() {
         x: 19,
         y: 0,
         z: 1419,
-        angle: 0,
+        ..Default::default()
     };
     assert_eq!(frames(&mut world, s), [wire(answer)]);
 }
@@ -169,7 +224,7 @@ fn a_walk_in_a_dungeon_stays_in_its_rooms() {
         x: -140,
         y: 0,
         z: 1419,
-        angle: 0,
+        ..Default::default()
     };
     assert_eq!(frames(&mut world, s), [wire(answer)]);
     steps(&mut world, STEPS_PER_SECOND);
