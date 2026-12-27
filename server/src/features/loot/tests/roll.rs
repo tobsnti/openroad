@@ -10,6 +10,7 @@ use crate::features::testing::gold::add_piles;
 use crate::features::testing::row;
 use crate::placed::Dropped;
 use crate::refdata::RefData;
+use crate::store::Item;
 
 /// MOB_CH_TIGERWOMAN_L3, whose ref id the monster of [`data`] has too.
 const MOB: u32 = 7551;
@@ -70,6 +71,17 @@ fn fallen(data: &RefData, kills: u64, level: u8) -> BTreeMap<u32, u32> {
         }
     }
     fallen
+}
+
+/// The items that fell in `kills` for a killer of the monster's level.
+fn items(data: &RefData, kills: u64) -> Vec<Item> {
+    let monster = data.monster(MOB).unwrap();
+    let found = |seed| loot(data, Rng::with_seed(seed), MOB, &monster, 20);
+    let items = (0..kills).flat_map(found).map(|what| match what {
+        Dropped::Item(item) => item,
+        gold => panic!("{gold:?}"),
+    });
+    items.collect()
 }
 
 /// A potion and a pill that are certain: a normal monster drops one round of
@@ -169,6 +181,66 @@ fn a_monster_drops_what_is_given_to_it() {
     let potions = |name| fallen(&data(name, "0", &tables), 1, 20);
     assert_eq!(potions("MOB"), BTreeMap::from([(4, 2)]));
     assert_eq!(potions("MOB_QT_01"), BTreeMap::new());
+}
+
+/// Each white value of a piece of equipment has a roll of its own, the lowest of
+/// three draws and so 7.26 of 31 on average. A blade has seven of them, a ring two
+/// and a pill none.
+#[test]
+fn the_white_values_of_equipment_are_rolled() {
+    let equip = only(8, "1", 36);
+    let pill = only(1, "1", 14);
+    let tables = [
+        CLASSES,
+        ("refdropclasssel_equip.tsv", equip.as_str()),
+        ("refdropclasssel_cure.tsv", pill.as_str()),
+    ];
+    let items = items(&data("MOB", "5", &tables), 500);
+    for (ref_id, values) in [(11, 7), (12, 2), (5, 0)] {
+        let these = items.iter().filter(|item| item.ref_id == ref_id);
+        let variances: Vec<u64> = these.map(|item| item.variance).collect();
+        for place in 0..values {
+            let rolls = variances
+                .iter()
+                .map(|variance| (variance >> (5 * place)) % 32);
+            let average = rolls.sum::<u64>() as f32 / variances.len() as f32;
+            assert!((average - 7.26).abs() < 0.3, "{ref_id} {place}: {average}");
+        }
+        let beyond = |variance: &u64| variance >> (5 * values) == 0;
+        assert!(variances.iter().all(beyond), "{ref_id}");
+    }
+}
+
+/// A single item that is given to the monster falls as its row has it, with its plus
+/// and the lowest white values. Those of a piece from a group are rolled.
+#[test]
+fn a_single_item_falls_as_its_row_has_it() {
+    let single = [
+        (0, "7551"),
+        (1, "12"),
+        (3, "5"),
+        (4, "1"),
+        (5, "1"),
+        (6, "1"),
+    ];
+    let single = row(26, &single);
+    let tables = [
+        ("refmonster_assigneditemdrop.tsv", single.as_str()),
+        (
+            "refmonster_assigneditemrnddrop.tsv",
+            "1\t7551\t2\tGROUP\t0\t1\t1\t1\t0\t0\n",
+        ),
+        ("refdropitemgroup.tsv", "1\t2\tGROUP\t11\t1\t0\n"),
+    ];
+    let items = items(&data("MOB", "0", &tables), 1);
+    let [blade, ring] = &items[..] else {
+        panic!("{items:?}");
+    };
+    assert_eq!(
+        (blade.ref_id, blade.plus, blade.variance > 0),
+        (11, 0, true)
+    );
+    assert_eq!((ring.ref_id, ring.plus, ring.variance), (12, 5, 0));
 }
 
 /// A unique for which the tables have numbers of its own drops by these: twice
