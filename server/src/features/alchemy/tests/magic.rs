@@ -8,11 +8,11 @@ use super::*;
 use crate::blue::tests::{blue, with_rows};
 
 /// The stone for STR of the first degree, that of the second, one for MP, which no
-/// weapon has, and one against frostbite.
+/// weapon has, and one against zombies.
 const STR: u32 = 6679;
 const STR_2: u32 = 6680;
 const MP: u32 = 6775;
-const FROSTBITE: u32 = 6787;
+const ZOMBIE: u32 = 6835;
 /// Made up: stones for STR that always take, and as seldom as there is.
 const SURE: u32 = 1;
 const UNSURE: u32 = 2;
@@ -27,7 +27,7 @@ const STONES: &str = "
     6679  1  1 MATTR_STR               50
     6680  1  2 MATTR_STR               50
     6775  1  1 MATTR_MP                50
-    6787  1  1 MATTR_RESIST_FROSTBITE  50
+    6835  1  1 MATTR_RESIST_ZOMBIE     50
     1     7  1 MATTR_STR               100
     2     1  1 MATTR_STR               0
 ";
@@ -150,13 +150,14 @@ fn what_does_not_go_with_the_item() {
     assert_eq!(used(&mut scene, nine, SURE).unwrap().len(), 9);
 }
 
-/// Nothing comes of a resistance yet, so its stone is refused before it can be lost.
+/// Nothing here turns anybody into a zombie, so a stone against that is refused before it
+/// can be lost.
 #[test]
 fn a_stone_whose_value_does_not_count_is_kept() {
     let mut scene = scene(&[]);
     let blade = item(13, BLADE, 1);
     for _ in 0..20 {
-        assert_eq!(used(&mut scene, blade, FROSTBITE), Err(vec![2, 0x10, 0x54]));
+        assert_eq!(used(&mut scene, blade, ZOMBIE), Err(vec![2, 0x10, 0x54]));
     }
     run(&mut scene, &[blade], stone);
     assert_eq!(told(&mut scene), [(0xB151, vec![2, 0x07, 0x54])]);

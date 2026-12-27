@@ -106,12 +106,14 @@ pub(crate) fn unrepairable(item: &Item, refdata: &RefData) -> bool {
 /// Whether anything comes of the blue value `row` on this server.
 pub(crate) fn counts(row: &MagicOptionRow) -> bool {
     let of_the_item = row.is(HIT) || row.is(PARRY) || row.durability(1) != 0;
-    of_the_item || Boosts::of_blue(row, 1).changes_any()
+    of_the_item || Boosts::of_blue(row, 1) != Boosts::default()
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use std::collections::BTreeSet;
+
+    use packets::agent::ingame::Ailment;
 
     use super::*;
     use crate::boosts::Value;
@@ -123,6 +125,10 @@ pub(crate) mod tests {
         11  MATTR_STR              1  1   str   65538   196608  0       weapon armor shield accessory
         12  MATTR_STR              2  1   str   65538   196612  0       weapon armor shield accessory
         17  MATTR_RESIST_FROSTBITE 1  1   fz    65539   327680  0       accessory
+        23  MATTR_RESIST_ESHOCK    1  1   es    65539   327680  0       accessory
+        29  MATTR_RESIST_BURN      1  1   bu    65539   327680  0       accessory
+        35  MATTR_RESIST_POISON    1  1   ps    65539   327680  0       accessory
+        41  MATTR_RESIST_ZOMBIE    1  1   zb    65539   327680  0       accessory
         47  MATTR_ATHANASIA        1  0,3 atha  65538   196612  327686  weapon armor shield accessory
         65  MATTR_NOT_REPARABLE    1  1   nrep  6       400     0       weapon armor shield
         80  MATTR_DUR              1  1   duru  655380  1966140 0       weapon armor shield
@@ -134,6 +140,7 @@ pub(crate) mod tests {
         152 MATTR_MP               1  1   mp    327690  1310750 0       helm mail pants
         257 MATTR_CRITICAL         1  1   cri   65537   65536   0       weapon
         269 MATTR_BLOCKRATE        1  1   bri   65537   65536   0       shield
+        281 MATTR_RESIST_STUN      1  1   rsti  65537   65536   0       necklace
         293 MATTR_REGENHPMP        1  1   hpmp  5898340 7208960 0       mail
     ";
 
@@ -195,12 +202,26 @@ pub(crate) mod tests {
         assert_eq!(boosts.on(Value::Parry, 10.0), 10.0);
     }
 
+    /// What is against frostbite is against a freeze too.
+    #[test]
+    fn what_is_worn_is_against_states() {
+        let refdata = with_rows(RefData::default());
+        let worn = [
+            blue(10, 1, &[(17, 5), (23, 10), (29, 15), (281, 1)]),
+            blue(11, 1, &[(17, 5), (35, 20), (41, 25)]),
+        ];
+        let boosts = boosts(&worn, &refdata);
+        let left = |state| boosts.weakened(100, state);
+        assert_eq!(Ailment::ALL.map(left)[..6], [90, 90, 90, 85, 80, 100]);
+        assert_eq!(left(Ailment::Stun), 99);
+    }
+
     #[test]
     fn what_comes_to_nothing_does_not_count() {
         let refdata = with_rows(RefData::default());
         let rows = refdata.magic_options().values();
         let nothing = rows.filter(|row| !counts(row)).map(|row| row.id);
-        assert_eq!(nothing.collect::<BTreeSet<_>>(), BTreeSet::from([17, 47]));
+        assert_eq!(nothing.collect::<BTreeSet<_>>(), BTreeSet::from([41, 47]));
     }
 
     #[test]

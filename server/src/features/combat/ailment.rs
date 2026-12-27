@@ -243,14 +243,15 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
         let left = 100 - (kind.resist)(&resists).min(100);
         let (strength, lasts_ms, chance) = match kind.runs {
             Runs::Strength { ms, .. } => {
-                let strength = boosts.weakened(at(0) * left / 100, kind.ailment as usize);
+                let strength = boosts.weakened(at(0) * left / 100, kind.ailment);
                 (strength, strength * ms, at(1))
             }
             Runs::Level => {
                 let own = if at(2) == 0 { level(by) / 10 } else { at(2) };
                 let above = level(uid).saturating_sub(10 * own);
                 let (lasts_ms, chance) = fades(at(0), at(1), above);
-                (own, lasts_ms, chance * left / 100)
+                let chance = boosts.weakened(chance * left / 100, kind.ailment);
+                (own, lasts_ms, chance)
             }
         };
         let state = Running {
