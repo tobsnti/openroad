@@ -16,10 +16,8 @@
 //! Only whether there is something to talk about and whether the NPC is one for
 //! guilds comes from the server, and with it what the NPC then says and the
 //! answers to it ([`DialogPage::Menu`]).
-//! The window rebuilds from [`NpcDialogState`] on every state change (a
-//! dragged position survives) and tears down via the deferred
-//! `DialogClosing` PostUpdate despawn so the closing click never falls
-//! through to click-to-move.
+//! The window rebuilds from [`NpcDialogState`] on every state change; a
+//! dragged position survives.
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -93,11 +91,6 @@ pub struct NpcScrollTrack;
 #[derive(Component)]
 pub struct NpcScrollThumb;
 
-/// Deferred despawn marker (PostUpdate), so the click that closed the dialog
-/// doesn't fall through to click-to-move.
-#[derive(Component)]
-pub struct DialogClosing;
-
 /// What clicking a dialog line does.
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 enum DialogAction {
@@ -148,7 +141,7 @@ pub fn sync_dialog_window(
     let mut anchor = None;
     for (entity, node) in existing.iter() {
         anchor = game_window::anchor_of(node).or(anchor);
-        commands.entity(entity).insert(DialogClosing);
+        commands.entity(entity).despawn();
     }
     let NpcDialogState::Open { npc, page, offers } = &*state else {
         return;
@@ -643,16 +636,6 @@ fn on_dialog_line(
             }
         }
         DialogAction::EndConversation => end_talk(&out, &ids, &mut state),
-    }
-}
-
-/// PostUpdate: actually despawn windows marked [`DialogClosing`].
-pub fn despawn_closing_dialogs(
-    closing: Query<Entity, With<DialogClosing>>,
-    mut commands: Commands,
-) {
-    for entity in closing.iter() {
-        commands.entity(entity).despawn();
     }
 }
 

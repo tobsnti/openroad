@@ -19,7 +19,6 @@ impl Plugin for NpcDialogPlugin {
             .add_message::<model::OpenGuildStorage>()
             .add_message::<guild::GuildLine>()
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_npc_dialog)
-            .add_systems(PostUpdate, ui::despawn_closing_dialogs)
             .add_systems(
                 Update,
                 (
