@@ -29,6 +29,7 @@ use packets::agent::character_data::{
 
 use crate::assets::textdata::itemdata::{ItemDataRow, SealTier, StatRange};
 use crate::assets::FontAssets;
+use crate::plugins::hud::consignment::details::PointedGood;
 use crate::plugins::hud::cos::info::rent_text;
 use crate::plugins::hud::cos::state::CosState;
 use crate::plugins::hud::inventory::model::InventoryState;
@@ -149,18 +150,20 @@ pub fn on_slot_out(
 /// Rebuild the tooltip lines when the hovered slot changes; hidden when
 /// nothing (or an empty slot) is hovered, or while dragging.
 ///
-/// Serves three windows: the inventory publishes its hovered slot in
+/// Serves four windows: the inventory publishes its hovered slot in
 /// [`InventoryState`], the storage window publishes the hovered item itself in
-/// [`StorageHoveredItem`], and the NPC shop publishes a good or a sold item in
-/// [`StoreHover`] (neither of the latter two has Over/Out observers — both poll
+/// [`StorageHoveredItem`], the NPC shop publishes a good or a sold item in
+/// [`StoreHover`], and the window of the consigned goods one of those in
+/// [`PointedGood`] (none of the latter three has Over/Out observers — all poll
 /// `Hovered`). The inventory wins when several are hovered, since it draws on
 /// top. A good is a catalog row rather than a real item and renders the reduced
-/// block (see [`catalog_tooltip_lines`]) with its prices below.
+/// block (see [`catalog_tooltip_lines`]), in the shop with its prices below.
 #[allow(clippy::too_many_arguments)]
 pub fn refresh_tooltip(
     state: Res<InventoryState>,
     hovered_storage: Res<StorageHoveredItem>,
     hovered_store: Res<StoreHover>,
+    pointed_good: Res<PointedGood>,
     inventories: Query<&Inventory, With<Player>>,
     changed: Query<(), (With<Player>, Changed<Inventory>)>,
     wearer: Wearer,
@@ -179,6 +182,7 @@ pub fn refresh_tooltip(
     if !state.is_changed()
         && !hovered_storage.is_changed()
         && !hovered_store.is_changed()
+        && !pointed_good.is_changed()
         && changed.is_empty()
     {
         return;
@@ -194,6 +198,10 @@ pub fn refresh_tooltip(
         .or(match &*hovered_store {
             StoreHover::Sold(item) => Some(item),
             _ => None,
+        })
+        .or(match &*pointed_good {
+            PointedGood::Known(item) => Some(item),
+            _ => None,
         });
     // The requirement lines are reddened for the criteria *this* character
     // fails, through the same evaluator the slot wash uses — see
@@ -205,8 +213,8 @@ pub fn refresh_tooltip(
         row.map(|row| equip_criteria(row, player_level, player_gender, &item_data, inventory))
             .unwrap_or(EquipCriteria::MET)
     };
-    let lines = match (item, &*hovered_store) {
-        (Some(item), _) => {
+    let lines = match (item, &*hovered_store, &*pointed_good) {
+        (Some(item), ..) => {
             let row = item_data.get(&(item.ref_id as i32));
             // Rarity probe. Seal grade is derived purely from the code-name
             // suffix — there is no rarity column and no wire field — so when a
@@ -236,7 +244,7 @@ pub fn refresh_tooltip(
                 },
             )
         }
-        (None, StoreHover::Good { ref_id, prices }) => {
+        (None, StoreHover::Good { ref_id, prices }, _) => {
             let row = item_data.get(&(*ref_id as i32));
             let mut lines = catalog_tooltip_lines(*ref_id, row, &names, criteria(row));
             let title = ui_strings.get_or("UIIT_STT_PRICE", "Price");
@@ -246,7 +254,11 @@ pub fn refresh_tooltip(
             lines.extend(price_lines);
             lines
         }
-        (None, _) => {
+        (None, _, PointedGood::Kind(ref_id)) => {
+            let row = item_data.get(&(*ref_id as i32));
+            catalog_tooltip_lines(*ref_id, row, &names, criteria(row))
+        }
+        (None, ..) => {
             for mut visibility in visibilities.iter_mut() {
                 *visibility = Visibility::Hidden;
             }
@@ -1132,6 +1144,7 @@ mod test {
         })
         .init_resource::<StorageHoveredItem>()
         .init_resource::<StoreHover>()
+        .init_resource::<PointedGood>()
         .init_resource::<CosState>()
         .init_resource::<crate::plugins::textdata::Tables>()
         .init_resource::<PlayerProgress>()
@@ -1215,6 +1228,32 @@ mod test {
         let (visibility, lines) = tooltip_state(&app, root);
         assert_eq!(visibility, Visibility::Inherited);
         assert!(lines > 0);
+    }
+
+    /// The panel stays up while the merchant tells all of a good that so far
+    /// had only a kind, and it goes with the pointer.
+    #[test]
+    fn a_consigned_good_paints_the_same_panel() {
+        let (mut app, root) = tooltip_app(None);
+        let potion = InventoryItem {
+            slot: 0,
+            rent: RentInfo::default(),
+            ref_id: 4,
+            data: ItemTypeData::Expendable {
+                stack_count: 1,
+                assimilation_prob: None,
+                mag_params: vec![],
+            },
+        };
+        for (pointed, visibility) in [
+            (PointedGood::Kind(4), Visibility::Inherited),
+            (PointedGood::Known(potion), Visibility::Inherited),
+            (PointedGood::None, Visibility::Hidden),
+        ] {
+            *app.world_mut().resource_mut::<PointedGood>() = pointed;
+            app.update();
+            assert_eq!(tooltip_state(&app, root).0, visibility);
+        }
     }
 
     /// Nothing else in the shop window says what a good costs, so its tooltip
