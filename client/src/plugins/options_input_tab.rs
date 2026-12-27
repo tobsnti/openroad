@@ -27,6 +27,7 @@ use crate::assets::resinfo::interface_text::font_index_px;
 use crate::plugins::config::input::MouseScheme;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::game_window::{art_piece, spawn_nine_slice};
+use crate::plugins::hud::modal_dialog::spawn_inner_box;
 use crate::plugins::hud::scroll_bar::spawn_scroll_list;
 use crate::plugins::options_window::{OptionsTab, OptionsWindow};
 use crate::plugins::settings::keymap::KEY_ACTIONS;
@@ -46,12 +47,10 @@ const RADIO_ON: &str = "media://interface/ifcommon/com_radiobutton_on.ddj";
 const RADIO_OFF: &str = "media://interface/ifcommon/com_radiobutton_off.ddj";
 /// `com_radiobutton_off.ddj` is 16x16 (`options-controls.md` §5).
 const RADIO_SIZE: f32 = 16.0;
-/// Gap between the box and its caption. **Ours**: the classic control carries
-/// `Text=""` and no per-state geometry at all, so only the 39px box as a whole
-/// is sourced; splitting it into two 19.5px rows is the obvious two-state read
-/// of a two-state radio, and the 4th-gen tree's own pair (`78,160` / `78,183`,
-/// 16x16) corroborates the shape.
-const RADIO_LABEL_GAP: f32 = 6.0;
+/// How far it is from one box to the next below it, and from a box to its caption
+/// [F OpenVSRO, e404152d5: `CIFOption_Input::OnCreate`].
+const RADIO_PITCH: f32 = 22.0;
+const RADIO_LABEL_GAP: f32 = 14.0;
 
 /// How wide the bar of the key list is, and how high its arrows and its thumb
 /// (`ifverticalscroll.txt`).
@@ -151,18 +150,17 @@ pub struct MouseSwapRadio {
 #[derive(Component, Clone, Copy)]
 struct MouseSwapLabel;
 
-/// The two positions, in the 4th-gen tree's own order (entry 140 = "use skill"
-/// above entry 141 = "change sight").
+/// The two positions from the top [F OpenVSRO, e404152d5: `CIFOption_Input::OnCreate`].
 const MOUSE_ROWS: [(bool, &str, &str); 2] = [
-    (
-        true,
-        "UIIT_STT_USE_WHEEL_TO_USE_SKILL",
-        "Use the wheel for shortcuts",
-    ),
     (
         false,
         "UIIT_STT_USE_WHEEL_TO_CHANGE_SIGHT",
         "Use the wheel to change the view",
+    ),
+    (
+        true,
+        "UIIT_STT_USE_WHEEL_TO_USE_SKILL",
+        "Use the wheel for shortcuts",
     ),
 ];
 
@@ -171,7 +169,7 @@ const MOUSE_ROWS: [(bool, &str, &str); 2] = [
 /// with right button" and `_02` = "Right button is used as hot key and can
 /// change the view point with wheel button" (textuisystem :996-997). Index
 /// matches [`MOUSE_ROWS`]: `_01` describes wheel-as-shortcut, which is the
-/// `swapped = true` row.
+/// `swapped = true` row, so it comes second.
 ///
 /// The block continues with `_03..31` — **29 further strings**, one per keyboard
 /// shortcut (character window, skill window, party, community, ...), which
@@ -180,12 +178,12 @@ const MOUSE_ROWS: [(bool, &str, &str); 2] = [
 /// mapping is worse than none.
 const MOUSE_TOOLTIPS: [(&str, &str); 2] = [
     (
-        "UIIT_STT_INPUT_TTDESC_01",
-        "Use the wheel as hot key and change view point with right button.",
-    ),
-    (
         "UIIT_STT_INPUT_TTDESC_02",
         "Right button is used as hot key and can change the view point with wheel button.",
+    ),
+    (
+        "UIIT_STT_INPUT_TTDESC_01",
+        "Use the wheel as hot key and change view point with right button.",
     ),
 ];
 
@@ -305,11 +303,6 @@ fn spawn_key_row(
 }
 
 /// The mouse frame and its two-state radio, above the key list.
-///
-/// The frame is drawn as a hairline box rather than the vanilla `opt_inner_box_*`
-/// tileset: that tileset is not transcribed anywhere in this tree yet, and an
-/// untextured border is honest about it (openroad convention, see
-/// `options_game.rs`'s dimmed rows).
 fn spawn_mouse_radio(
     pane: &mut ChildSpawnerCommands,
     assets: &AssetServer,
@@ -317,54 +310,34 @@ fn spawn_mouse_radio(
     ui_strings: &ClientUiStrings,
     options: &GameOptions,
 ) {
-    pane.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(MOUSE_FRAME.0),
-            top: Val::Px(MOUSE_FRAME.1),
-            width: Val::Px(MOUSE_FRAME.2),
-            height: Val::Px(MOUSE_FRAME.3),
-            border: UiRect::all(Val::Px(1.0)),
-            ..default()
-        },
-        BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.15)),
-        Pickable::IGNORE,
-    ));
+    spawn_inner_box(pane, assets, MOUSE_FRAME, 1.0);
 
-    pane.spawn((
-        Text::new(ui_strings.get_or("UIIT_STT_MOUSE", "Mouse").to_string()),
-        TextFont {
-            font: font.clone().into(),
-            font_size: FontSize::Px(FONT_SIZE),
-            ..default()
-        },
-        TextColor(ROW_COLOR),
-        Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(MOUSE_TITLE.0),
-            top: Val::Px(MOUSE_TITLE.1),
-            ..default()
-        },
-        Pickable::IGNORE,
-    ));
+    let title = Node {
+        position_type: PositionType::Absolute,
+        left: px(MOUSE_TITLE.0),
+        top: px(MOUSE_TITLE.1),
+        ..middle(px(MOUSE_FRAME.2), px(FONT_SIZE))
+    };
+    let mouse = ui_strings.get_or("UIIT_STT_MOUSE", "Mouse");
+    pane.spawn((title, Pickable::IGNORE))
+        .with_child(text(font, mouse, HEAD_COLOR));
 
-    let row_h = MOUSE_RADIO.3 / MOUSE_ROWS.len() as f32;
-    for (index, (swapped, key, english)) in MOUSE_ROWS.iter().enumerate() {
-        let selected = *swapped == options.keymap.mouse_shortcut_swapped;
+    for (index, (swapped, key, english)) in MOUSE_ROWS.into_iter().enumerate() {
+        let selected = swapped == options.keymap.mouse_shortcut_swapped;
         let art: Handle<Image> = assets.load(if selected { RADIO_ON } else { RADIO_OFF });
         // The whole row is the hit target, not the 16x16 box (same reason as
         // `options_game.rs`: the vanilla box is under the WCAG 2.2 AA minimum
         // and widening only the click area changes no vanilla geometry).
         let mut radio_row = pane.spawn((
-            MouseSwapRadio { swapped: *swapped },
+            MouseSwapRadio { swapped },
             Button,
             Hovered::default(),
             Node {
                 position_type: PositionType::Absolute,
-                left: Val::Px(MOUSE_RADIO.0),
-                top: Val::Px(MOUSE_RADIO.1 + index as f32 * row_h),
-                width: Val::Px(MOUSE_RADIO.2),
-                height: Val::Px(row_h),
+                left: px(MOUSE_RADIO.0),
+                top: px(MOUSE_RADIO.1 + index as f32 * RADIO_PITCH),
+                width: px(MOUSE_RADIO.2),
+                height: px(RADIO_SIZE),
                 align_items: AlignItems::Center,
                 ..default()
             },
@@ -377,32 +350,22 @@ fn spawn_mouse_radio(
         attach_tooltip(&mut radio_row, ui_strings.get_or(tip_key, tip_english));
         radio_row.with_children(|row| {
             row.spawn((
-                MouseSwapRadio { swapped: *swapped },
-                ImageNode {
-                    image: art,
-                    ..default()
-                },
+                MouseSwapRadio { swapped },
+                ImageNode::new(art),
                 Node {
-                    width: Val::Px(RADIO_SIZE),
-                    height: Val::Px(RADIO_SIZE),
+                    width: px(RADIO_SIZE),
+                    height: px(RADIO_SIZE),
                     ..default()
                 },
                 Pickable::IGNORE,
             ));
             row.spawn((
                 MouseSwapLabel,
-                Text::new(ui_strings.get_or(key, english).to_string()),
-                TextFont {
-                    font: font.clone().into(),
-                    font_size: FontSize::Px(FONT_SIZE),
-                    ..default()
-                },
-                TextColor(ROW_COLOR),
+                text(font, ui_strings.get_or(key, english), ROW_COLOR),
                 Node {
-                    margin: UiRect::left(Val::Px(RADIO_LABEL_GAP)),
+                    margin: UiRect::left(px(RADIO_LABEL_GAP)),
                     ..default()
                 },
-                Pickable::IGNORE,
             ));
         });
     }
@@ -563,11 +526,11 @@ mod tests {
     #[test]
     fn the_two_mouse_rows_carry_the_first_two_input_tooltips() {
         assert_eq!(MOUSE_TOOLTIPS.len(), MOUSE_ROWS.len());
-        assert_eq!(MOUSE_TOOLTIPS[0].0, "UIIT_STT_INPUT_TTDESC_01");
-        assert_eq!(MOUSE_TOOLTIPS[1].0, "UIIT_STT_INPUT_TTDESC_02");
+        assert_eq!(MOUSE_TOOLTIPS[0].0, "UIIT_STT_INPUT_TTDESC_02");
+        assert_eq!(MOUSE_TOOLTIPS[1].0, "UIIT_STT_INPUT_TTDESC_01");
         // `_01` describes wheel-as-shortcut, which is the swapped row.
-        assert!(MOUSE_ROWS[0].0, "row 0 must be the swapped position");
-        assert!(MOUSE_TOOLTIPS[0].1.starts_with("Use the wheel as hot key"));
+        assert!(MOUSE_ROWS[1].0, "row 1 must be the swapped position");
+        assert!(MOUSE_TOOLTIPS[1].1.starts_with("Use the wheel as hot key"));
     }
 
     /// The pair must cover both values of id 3101 exactly once: a radio that
@@ -578,20 +541,19 @@ mod tests {
         states.sort_unstable();
         assert_eq!(states, vec![false, true]);
         // and both positions are labelled by the vanilla strings, not by ours
-        assert_eq!(MOUSE_ROWS[0].1, "UIIT_STT_USE_WHEEL_TO_USE_SKILL");
-        assert_eq!(MOUSE_ROWS[1].1, "UIIT_STT_USE_WHEEL_TO_CHANGE_SIGHT");
+        assert_eq!(MOUSE_ROWS[0].1, "UIIT_STT_USE_WHEEL_TO_CHANGE_SIGHT");
+        assert_eq!(MOUSE_ROWS[1].1, "UIIT_STT_USE_WHEEL_TO_USE_SKILL");
     }
 
     /// Rects are transcribed, not designed (`ifoption_input.txt:6,25,44`), and
-    /// the two rows must tile the authored 39px box exactly.
+    /// the two rows stay in the authored 39px box.
     #[test]
     fn the_mouse_rects_are_the_authored_ones() {
         assert_eq!(MOUSE_FRAME, (14.0, 13.0, 337.0, 80.0));
         assert_eq!(MOUSE_TITLE, (14.0, 20.0));
         assert_eq!(MOUSE_RADIO, (29.0, 43.0, 326.0, 39.0));
         assert_eq!(KEY_LIST, (14.0, 133.0, 336.0, 161.0));
-        let row_h = MOUSE_RADIO.3 / MOUSE_ROWS.len() as f32;
-        assert_eq!(row_h * MOUSE_ROWS.len() as f32, MOUSE_RADIO.3);
+        assert!(RADIO_PITCH + RADIO_SIZE <= MOUSE_RADIO.3);
         // the list starts below the frame it now shares the pane with
         assert!(KEY_LIST.1 >= MOUSE_FRAME.1 + MOUSE_FRAME.3);
     }
