@@ -83,8 +83,9 @@ impl BmsAsset {
     /// makes backface culling discard the front faces (walls disappear, character
     /// surfaces turn inside-out). Reversing the winding here compensates. The flag
     /// is derived from the placement transform's determinant via the single shared
-    /// rule (`util::mesh::needs_winding_reversal`); only positive-determinant
-    /// placements pass `false` and keep the source order.
+    /// rule (`util::mesh::needs_winding_reversal`); positive-determinant placements
+    /// and two-sided parts (`commands::SpawnResource`) pass `false` and keep the
+    /// source order.
     ///
     /// `with_skinning` controls whether the JOINT_INDEX/JOINT_WEIGHT attributes go
     /// in, and MUST match whether the spawning entity gets a `SkinnedMesh`: Bevy
