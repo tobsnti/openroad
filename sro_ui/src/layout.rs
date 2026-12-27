@@ -349,6 +349,8 @@ pub fn spawn_node(
             entity.insert(ImageNode {
                 image: image.clone(),
                 image_mode,
+                // the margins of its `ClientRect` move the text alone
+                visual_box: VisualBox::BorderBox,
                 ..default()
             });
             if node.class == "CIFButton" {
@@ -592,6 +594,25 @@ mod test {
                     UV_RT=POINT,"0.5,0"
                     VAlign=INTEGER,"0"
                 }
+                GDR_BUTTON:CIFButton
+                {
+                    ClientRect=RECT,"0,6,0,0"
+                    Color=COLOR,"255,255,255,255"
+                    DDJ=STRING,"interface\\ifcommon\\com_button.ddj"
+                    FontColor=COLOR,"255,255,255,255"
+                    FontIndex=INTEGER,"0"
+                    HAlign=INTEGER,"1"
+                    ID=INTEGER,"22"
+                    Rect=RECT,"20,320,76,24"
+                    Style=INTEGER,"0"
+                    SubSection=STRING,""
+                    Text=STRING,"UIIT_CTL_NO"
+                    UV_LB=POINT,"0,1"
+                    UV_LT=POINT,"0,0"
+                    UV_RB=POINT,"1,1"
+                    UV_RT=POINT,"1,0"
+                    VAlign=INTEGER,"0"
+                }
                 GDR_FRAME:CIFFrame
                 {
                     ClientRect=RECT,"0,0,0,0"
@@ -827,6 +848,7 @@ mod test {
                 [
                     control(section, "GDR_LABEL").unwrap(),
                     control(section, "GDR_BOX").unwrap(),
+                    control(section, "GDR_BUTTON").unwrap(),
                 ]
                 .into_iter(),
                 parent,
@@ -848,6 +870,17 @@ mod test {
             world.get::<ImageNode>(boxed).unwrap().color,
             Color::WHITE,
             "the editor Color is not a tint"
+        );
+
+        let button = spawned.by_id[&22];
+        assert_eq!(
+            world.get::<Node>(button).unwrap().padding.top,
+            Val::Px(12.0)
+        );
+        assert_eq!(
+            world.get::<ImageNode>(button).unwrap().visual_box,
+            VisualBox::BorderBox,
+            "the margins of a button move its text, not its art"
         );
 
         let label_node = world.get::<Node>(label).unwrap();

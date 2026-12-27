@@ -442,6 +442,8 @@ pub fn refresh_stall_window(
                     abs_node((x, y, ROW_PLATE_W, ROW_PLATE_H), s),
                     ImageNode {
                         image: asset_server.load(ROW_PLATE_DDJ),
+                        // the file is larger than its opaque plate
+                        rect: Some(Rect::new(0.0, 0.0, ROW_PLATE_W, ROW_PLATE_H)),
                         ..default()
                     },
                     StallSlot(index),
