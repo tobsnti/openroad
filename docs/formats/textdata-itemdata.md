@@ -113,7 +113,8 @@ in `sro_textdata/src/magicoption.rs` (`mattr_display`). Flag-like options
 `(TID3, TID4)`, covering 68 of the 70 pairs the player's 8650 equipment rows
 use. It was called "server-side validation, not needed for display" here until
 2026-10-26; it is both — the server still validates, and the client can say
-*before* the round trip whether a stone belongs on an item. Its origin column (0/1/3) is not part
+*before* the round trip whether a stone belongs on an item. Our server draws the
+blue values of fallen equipment from it. Its origin column (0/1/3) is not part
 of the rule: the five pairs listed twice carry identical lists, and no pair
 disagrees across origins.
 

@@ -3,12 +3,14 @@
 //!
 //! The original draws a monster's loot when it spawns, and at its death only
 //! which of it falls. Here both happen at its death, which comes to the same.
-//! Equipment has no blue values yet.
 
 use fastrand::Rng;
 use sro_textdata::itemdata::{with_roll, ItemDataRow, HIGHEST_ROLL};
+use sro_textdata::magicoption::NOT_REPARABLE;
 
+use crate::blue::BlueValue;
 use crate::drops::Kind;
+use crate::durability::keep_left;
 use crate::placed::Dropped;
 use crate::refdata::{MonsterRef, RefData};
 use crate::store::Item;
@@ -89,11 +91,14 @@ impl Share {
         if !own.is_empty() {
             share = Share::rounds(1, share.most, 1, 1);
         }
+        // The one blue value that a row gives to equipment is that nobody can repair it.
+        let unrepairable = own.iter().any(|row| (row.command, row.group) == (4, 0));
         for row in own {
             match (row.command, row.group) {
                 (1, 11) => [share.gold, share.rounds] = row.values,
                 (1, 12) => share.tries = row.values[0],
-                (2, 0) => share.unrepairable = row.values,
+                (2, 0) if unrepairable => share.unrepairable = row.values,
+                (2, 0) => share.equipment = row.values,
                 (2, 6) => share.elixirs = row.values,
                 (2, 14) if class != 8 => share.scrolls = row.values,
                 _ => {}
@@ -192,14 +197,10 @@ impl Draw<'_> {
         let chances = self.data.drops().chances(Kind::Equip, self.level);
         let mut classes = (1..).zip(chances).filter(|(_, chance)| **chance > 0.0);
         let class = classes.next().map_or(0, |(class, _)| class);
-        let no_jewellery = |item: &ItemDataRow| !matches!(item.type_ids(), Some((3, 1, 5 | 12, _)));
-        for _ in 0..self.between(share.unrepairable) + self.between(share.equipment) {
-            // Only a piece with a magic option falls, and 3 of 10 have one.
-            if self.chance.f32() < 0.3 {
-                let piece = self.item(Kind::Equip, class, no_jewellery);
-                let plus = self.chance.u8(1..=5).min(self.chance.u8(1..=5));
-                self.found
-                    .extend(piece.map(|piece| Dropped::Item(Item { plus, ..piece })));
+        for (counts, unrepairable) in [(share.unrepairable, true), (share.equipment, false)] {
+            for _ in 0..self.between(counts) {
+                let piece = self.piece(class, unrepairable);
+                self.found.extend(piece.map(Dropped::Item));
             }
         }
         for _ in 0..self.between(share.elixirs) {
@@ -211,6 +212,53 @@ impl Draw<'_> {
         for _ in 0..self.between(share.scrolls) {
             self.give(scroll);
         }
+    }
+
+    /// A piece of equipment of `class` that falls before the rounds: no jewellery, and
+    /// only one with blue values.
+    fn piece(&mut self, class: u32, unrepairable: bool) -> Option<Item> {
+        let no_jewellery = |item: &ItemDataRow| !matches!(item.type_ids(), Some((3, 1, 5 | 12, _)));
+        let mut item = self.item(Kind::Equip, class, no_jewellery)?;
+        item.plus = self.chance.u8(1..=5).min(self.chance.u8(1..=5));
+        let mut item = self.with_blue_values(item)?;
+        let options = self.data.magic_options().degrees(NOT_REPARABLE);
+        if let Some(row) = options.first().filter(|_| unrepairable) {
+            let (option, amount) = (row.id, 0);
+            item.blue = item.blue.and(BlueValue { option, amount })?;
+        }
+        Some(item)
+    }
+
+    /// `item` with the blue values it falls with, `None` if it falls without. A rare
+    /// piece always has some, and 31 of 101 others. How many is the lowest of four draws
+    /// of 1 to 6, or fewer if one comes twice or has no chance.
+    fn with_blue_values(&mut self, mut item: Item) -> Option<Item> {
+        let row = self.data.item(item.ref_id)?;
+        let names = self.data.options_of_loot(row)?;
+        if row.rarity() != 2 && self.chance.u32(0..101) > 30 {
+            return None;
+        }
+        let most = (0..4).fold(row.most_magic_options, |most, _| {
+            most.min(self.chance.u8(1..=6))
+        });
+        let (mut drawn, mut blue) = (Vec::new(), item.blue);
+        for _ in 0..most {
+            let name = self.chance.choice(names)?;
+            let degrees = self.data.magic_options().degrees(name);
+            let at = hit(self.chance.f32(), degrees.iter().map(|row| row.chance));
+            let row = at.map(|at| degrees[at]).filter(|_| !drawn.contains(&name));
+            let Some(row) = row else {
+                continue;
+            };
+            let option = row.id;
+            let amount = self.chance.choice(row.amounts())?;
+            blue = blue.and(BlueValue { option, amount })?;
+            drawn.push(name);
+        }
+        // It falls with the durability of its kind, although it can have more
+        // [V capture, peer vSRO].
+        keep_left(&mut item, self.data, |item| item.blue = blue);
+        Some(item)
     }
 
     /// One of the item `ref_id`, if there is one.
@@ -287,6 +335,7 @@ impl Draw<'_> {
                 let item = self.item(kind, class, |_| true)?;
                 self.with_plus(item)
             });
+            let item = item.map(|item| self.with_blue_values(item).unwrap_or(item));
             self.found.extend(item.map(Dropped::Item));
         }
     }

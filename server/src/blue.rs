@@ -1,4 +1,4 @@
-//! The blue values of equipment, which magic stones give to it.
+//! The blue values of equipment. Magic stones give them, and some of it falls with them.
 //!
 //! Idea: an item keeps which rows of `magicoption.txt` it has and how much of each, and
 //! nothing of what comes of them. A value of who wears the item is raised as a buff
@@ -49,6 +49,13 @@ impl BlueValues {
 
     pub fn iter(&self) -> impl Iterator<Item = &BlueValue> {
         self.0.iter().take_while(|value| value.option > 0)
+    }
+
+    /// These and `value` behind them, `None` if there is no room for it.
+    pub fn and(&self, value: BlueValue) -> Option<BlueValues> {
+        let mut values = Vec::from_iter(self.iter().copied());
+        values.push(value);
+        BlueValues::of(&values)
     }
 }
 
@@ -131,8 +138,13 @@ pub(crate) mod tests {
     ";
 
     /// `refdata` with [`ROWS`].
-    pub(crate) fn with_rows(mut refdata: RefData) -> RefData {
-        for line in ROWS.trim().lines() {
+    pub(crate) fn with_rows(refdata: RefData) -> RefData {
+        with_more_rows(refdata, ROWS)
+    }
+
+    /// `refdata` with `rows` like those of [`ROWS`].
+    pub(crate) fn with_more_rows(mut refdata: RefData, rows: &str) -> RefData {
+        for line in rows.trim().lines() {
             let mut cells = line.split_whitespace();
             let mut row = vec![String::from("0"); 49];
             (row[0], row[3]) = (String::from("1"), String::from("+"));
