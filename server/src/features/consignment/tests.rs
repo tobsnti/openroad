@@ -2,6 +2,7 @@
 //! takes back what nobody bought.
 
 mod market;
+mod traders;
 
 use std::sync::Arc;
 
