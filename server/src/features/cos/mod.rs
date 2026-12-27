@@ -24,6 +24,7 @@ mod rent;
 mod riding;
 mod scroll;
 mod settings;
+mod stable;
 mod tables;
 #[cfg(test)]
 mod tests;
@@ -48,6 +49,7 @@ pub(crate) fn register(r: &mut Registrar) {
     riding::register(r);
     scroll::register(r);
     settings::register(r);
+    stable::register(r);
     transport::register(r);
     r.handle(command, Phases::GAME);
 }

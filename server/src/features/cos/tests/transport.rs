@@ -2,7 +2,8 @@
 
 use packets::agent::entity_spawn::SpawnKind;
 use packets::agent::ingame::MovementRequest;
-use packets::agent::pet::{CosKind, PetMountRequest, PetTerminateRequest};
+use packets::agent::pet::{CosKind, PetMountRequest, PetTerminateRequest, TransportSellRequest};
+use packets::agent::prelude::{SelectEntityRequest, TalkRequest};
 
 use super::super::scroll::may_call;
 use super::super::transport::{call, send_away};
@@ -14,11 +15,11 @@ use crate::features::testing::transport::{
     add_transport, call_transport, load, transport_is_out, COW, COW_SCROLL, SUITS,
 };
 use crate::features::testing::{
-    character, enter, frames, on_store, opcodes, record, row, send, shard, steps, teleport,
-    unnumbered,
+    character, enter, frames, npc_row, on_store, opcodes, record, row, send, shard, steps,
+    teleport, unnumbered,
 };
 use crate::outfit::SUIT_SLOT;
-use crate::placed::Dropped;
+use crate::placed::{Dropped, STABLE};
 use crate::refdata::RefData;
 use crate::store::{Character, Item, Position};
 use crate::tick::STEPS_PER_SECOND;
@@ -246,6 +247,73 @@ fn the_goods_of_a_transport_that_is_sent_away_fall() {
         assert!(scene.world.cargo(uid).is_none() && !scene.world.rides(uid));
         assert!(scene.world.companion(cow).is_none());
     }
+}
+
+/// One that is empty, for the price in the user's data. Each of the reasons not to is
+/// asked before those that hold already.
+#[test]
+fn a_stable_buys_a_transport_from_who_has_its_menu_open() {
+    let mut refdata = refdata();
+    refdata
+        .add_characters(&npc_row(2007, "NPC_CH_HORSE"))
+        .unwrap();
+    let place = "2007\t25000\t980.0\t0.0\t1419.0\r\n";
+    refdata.add_npcs(place).unwrap();
+    let is = [(1, "2184"), (2, "COS_T_HORSE1"), (59, "100"), (61, "33")];
+    let type_ids = [(9, "1"), (10, "2"), (11, "3"), (12, "2")];
+    let unsalable = row(105, &[is, type_ids].concat());
+    refdata.add_characters(&unsalable).unwrap();
+    let trader = Character {
+        equipment: vec![Item::one(SUIT_SLOT, SUITS[0])],
+        ..character("Hero", 969.0, 1419.0)
+    };
+    let (mut world, who) = shard(refdata, |_| {}, vec![trader]);
+    let (hero, uid) = who[0];
+    let (stable, _) = world.npcs().next().unwrap();
+    let sells = |world: &mut World, kind: u8| {
+        let npc_unique_id = stable;
+        let sale = TransportSellRequest {
+            npc_unique_id,
+            kind,
+        };
+        send(world, hero, sale);
+        frames(world, hero)
+    };
+    let refused = |code: u16| [(0xB0C7, [&[2][..], &code.to_le_bytes()].concat())];
+
+    let cow = transport_is_out(&mut world, who[0], vec![]);
+    assert_eq!(sells(&mut world, 3), [], "without a menu");
+    send(&mut world, hero, SelectEntityRequest { unique_id: stable });
+    let menu = TalkRequest {
+        unique_id: stable,
+        talk_flag: STABLE,
+    };
+    send(&mut world, hero, menu);
+    frames(&mut world, hero);
+    let get_on = PetMountRequest {
+        mount_state: 1,
+        cos_unique_id: cow,
+    };
+    send(&mut world, hero, get_on);
+    frames(&mut world, hero);
+    assert_eq!(sells(&mut world, 3), refused(0x4409));
+    load(&mut world, uid, &goods());
+    assert_eq!(sells(&mut world, 3), refused(0x440B));
+    assert_eq!(sells(&mut world, 2), refused(5));
+
+    world.cargo_mut(uid).unwrap().clear();
+    let get_off = PetMountRequest {
+        mount_state: 0,
+        cos_unique_id: cow,
+    };
+    send(&mut world, hero, get_off);
+    let sold = sells(&mut world, 3);
+    assert_eq!(sold.last(), Some(&(0xB0C7, vec![1, 3])));
+    assert_eq!(world.player(uid).unwrap().character.gold, 1080);
+    assert_eq!(sells(&mut world, 3), refused(5));
+    call(&mut world, uid, 2184, 100);
+    frames(&mut world, hero);
+    assert_eq!(sells(&mut world, 3), refused(0x440A));
 }
 
 #[test]

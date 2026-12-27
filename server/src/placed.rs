@@ -156,7 +156,7 @@ const TOWNS: [&str; 7] = ["CH", "WC", "KT", "EU", "CA", "SD_M_AREA", "SD_T_AREA"
 const TRADES: [(&str, &[u8]); 11] = [
     ("SMITH", &[0x04, 0x20]),
     ("ARMOR", &[0x04]),
-    ("HORSE", &[STORE, 0x0B]),
+    ("HORSE", &[STORE, STABLE]),
     ("GUILD", &[STORE, 0x0F]),
     ("DOCTOR", &[0x14]),
     ("DESIGNER", &[0x14]),
@@ -178,11 +178,12 @@ const THIEVES_IN_THE_DEN: &str = "NPC_TD_THIEF_SELL";
 /// The guides, 2031 and 19497 in the user's data [V original server].
 const GUIDES: [&str; 2] = ["NPC_CH_SOLDIER_EM1", "NPC_EU_ADVICE3"];
 
-/// The options of a store, of a talk, of a warehouse, of the trade between the
-/// towns, of a guide and of the consignment.
+/// The options of a store, of a talk, of a warehouse, of a stable, of the trade
+/// between the towns, of a guide and of the consignment.
 const STORE: u8 = 0x01;
 pub(crate) const TALK: u8 = 0x02;
 const WAREHOUSE: u8 = 0x03;
+pub(crate) const STABLE: u8 = 0x0B;
 pub(crate) const TRADE: u8 = 0x0C;
 const GUIDE: u8 = 0x1E;
 pub(crate) const CONSIGNMENT: u8 = 0x23;
