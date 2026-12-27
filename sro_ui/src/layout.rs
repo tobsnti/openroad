@@ -56,7 +56,7 @@ use sro_layout::tree::{self, CtlKey, LayoutNode};
 use crate::loader::InterfaceTextAsset;
 use crate::node::{abs_node, text_px};
 use crate::properties::Properties;
-use crate::skin::{update_image_button_visuals, ImageButtonStyle};
+use crate::skin::{drawable, update_image_button_visuals, ImageButtonStyle};
 use crate::strings::UiStrings;
 
 /// Registers the layout cache, the systems that finish art-size-dependent
@@ -493,12 +493,13 @@ fn resolve_layout_frames(
 ) {
     for (entity, frame) in &pending {
         // A piece the data does not have is left out once its load has
-        // failed: `com_blacksquare_` has no `mid_up`/`mid_down`.
+        // failed or brought a stand-in: `com_blacksquare_` has no
+        // `mid_up`/`mid_down`.
         let mut sizes = [None; 8];
         let mut waiting = false;
         for (size, piece) in sizes.iter_mut().zip(&frame.pieces) {
             match images.get(piece) {
-                Some(image) => *size = Some(image.size_f32()),
+                Some(_) => *size = drawable(&images, piece).map(Image::size_f32),
                 None => waiting |= !asset_server.load_state(piece).is_failed(),
             }
         }
