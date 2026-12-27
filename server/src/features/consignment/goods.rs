@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use packets::agent::consignment::{
     consignment_state, consignment_terms, ConsignedGood, ConsignmentChange, ConsignmentUpdate,
+    FoundGood,
 };
 use packets::Packet;
 
@@ -56,6 +57,28 @@ impl Good {
             ends: self.ends,
         }
     }
+
+    /// As a search shows it.
+    pub fn found(&self, id: u32) -> FoundGood {
+        FoundGood {
+            id,
+            seller: self.seller.clone(),
+            state: self.state,
+            ref_id: self.ref_id,
+            pieces: self.pieces.into(),
+            price: self.price,
+            ends: self.ends,
+        }
+    }
+
+    pub fn change(&self, id: u32) -> ConsignmentChange {
+        ConsignmentChange {
+            id,
+            ref_id: self.ref_id,
+            state: self.state,
+            ends: self.ends,
+        }
+    }
 }
 
 /// The time so many days from now. The original counts in the local time of its
@@ -64,7 +87,7 @@ pub(super) fn in_days(days: u32) -> u32 {
     now() + in_seconds(days)
 }
 
-fn now() -> u32 {
+pub(super) fn now() -> u32 {
     u32::try_from(unix_now()).expect("the year is below 2106")
 }
 
@@ -86,31 +109,29 @@ pub(super) fn run_out(world: &mut World) {
     let mut news: BTreeMap<u32, Vec<ConsignmentChange>> = BTreeMap::new();
     for id in over {
         let good = goods.get_mut(id).expect("found above");
-        let waits = good.state == consignment_state::FOR_SALE;
-        if waits {
+        if good.state == consignment_state::FOR_SALE {
             good.state = consignment_state::EXPIRED;
             good.ends += in_seconds(consignment_terms::DAYS_TO_FETCH);
+        } else {
+            good.state = consignment_state::GONE;
         }
-        let change = ConsignmentChange {
-            id,
-            ref_id: good.ref_id,
-            state: if waits {
-                good.state
-            } else {
-                consignment_state::GONE
-            },
-            ends: good.ends,
-        };
-        news.entry(good.account).or_default().push(change);
-        if !waits {
+        let (account, change) = (good.account, good.change(id));
+        if good.state == consignment_state::GONE {
             goods.remove(id);
         }
+        news.entry(account).or_default().push(change);
     }
-    for (account, goods) in news {
-        if let Some(session) = playing(world, account) {
-            let update = ConsignmentUpdate { goods };
-            world.send(session, Packet::ConsignmentUpdate(update));
-        }
+    for (account, changes) in news {
+        tell(world, account, changes);
+    }
+}
+
+/// The player of the account, if a character of it is in the game, hears what
+/// became of its goods.
+pub(super) fn tell(world: &mut World, account: u32, goods: Vec<ConsignmentChange>) {
+    if let Some(session) = playing(world, account) {
+        let update = ConsignmentUpdate { goods };
+        world.send(session, Packet::ConsignmentUpdate(update));
     }
 }
 

@@ -7,12 +7,11 @@ use packets::agent::consignment::{
 use packets::Packet;
 
 use super::goods::Goods;
-use super::{account, at_merchant, NOT_THERE};
+use super::{account, at_merchant, NOT_THERE, NO_ROOM};
 use crate::held::held_item;
 use crate::store::Item;
 use crate::world::{Reason, SessionId, World};
 
-const NO_ROOM: u16 = 0x700E;
 /// Also when the bag has no room for what is.
 const NOTHING_EXPIRED: u16 = 0x701F;
 const IS_SOLD: u16 = 0x7020;

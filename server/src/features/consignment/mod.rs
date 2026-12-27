@@ -1,16 +1,20 @@
-//! Consignment: a character leaves goods with a merchant, and what nobody buys in
-//! time it takes back ([`packets::agent::consignment`]). Nobody can buy yet.
+//! Consignment: a character leaves goods with a merchant, every other one can search
+//! and buy them, and the seller fetches the gold, or what nobody bought in time
+//! ([`packets::agent::consignment`]).
 //!
 //! Idea: the goods of all accounts are in memory, by their numbers. What a request
 //! changes is one change set (ADR 0018): the item is in the bag or with the
-//! merchant, never in both or in none, whenever the server stops, and the deposit
-//! is paid for a good that is there.
+//! merchant, never in both or in none, whenever the server stops, and gold goes
+//! together with what it is for.
 //!
 //! What has no other mark is [F OpenVSRO, e404152d5].
 
 mod back;
+mod buy;
 mod goods;
 mod leave;
+mod search;
+mod settle;
 mod tables;
 #[cfg(test)]
 mod tests;
@@ -23,6 +27,7 @@ use crate::talk;
 use crate::tick::Stage;
 use crate::world::{Reason, SessionId, World};
 use goods::Goods;
+use search::Found;
 
 pub(crate) fn register(r: &mut Registrar) {
     let steps = &[include_str!("migrations/0001_goods.sql")];
@@ -30,6 +35,12 @@ pub(crate) fn register(r: &mut Registrar) {
     r.handle(list, Phases::GAME);
     r.handle(leave::leave, Phases::GAME);
     r.handle(back::back, Phases::GAME);
+    r.state::<Found>();
+    r.on_leave(search::forget);
+    r.handle(search::search, Phases::GAME);
+    r.handle(search::look, Phases::GAME);
+    r.handle(buy::buy, Phases::GAME);
+    r.handle(settle::settle, Phases::GAME);
     r.timer(Stage::Timers, goods::run_out);
 }
 
@@ -37,6 +48,8 @@ pub(crate) fn register(r: &mut Registrar) {
 const NO_MERCHANT: u16 = 0x7009;
 /// The item or the good is not what the client takes it for.
 const NOT_THERE: u16 = 3;
+/// The bag has no free slot.
+const NO_ROOM: u16 = 0x700E;
 
 /// Whether the character `uid` deals with the merchant, which all requests but
 /// 0x750E need.

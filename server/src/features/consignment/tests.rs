@@ -1,6 +1,8 @@
 //! Hero leaves goods with the keeper of a warehouse, who is the merchant here, and
 //! takes back what nobody bought.
 
+mod market;
+
 use std::sync::Arc;
 
 use bytes::Bytes;
