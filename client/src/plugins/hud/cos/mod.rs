@@ -1,3 +1,4 @@
+pub mod carry;
 pub mod info;
 pub mod inventory;
 pub mod model;
@@ -24,6 +25,7 @@ impl Plugin for CosPlugin {
             .init_resource::<state::CosState>()
             .init_resource::<setup::CosSetupState>()
             .init_resource::<inventory::CosBagPage>()
+            .init_resource::<carry::CosCarry>()
             .init_resource::<super::cos_command::CosBarSubject>()
             .init_resource::<unsummon_confirm::CosUnsummonConfirm>()
             .add_systems(OnEnter(SceneState::GameWorld), ui::spawn_cos_window)
@@ -34,6 +36,7 @@ impl Plugin for CosPlugin {
                     unsummon_confirm::cleanup_cos_unsummon_confirm,
                 ),
             )
+            .add_systems(PostUpdate, carry::finish_cos_carry)
             .add_systems(
                 Update,
                 (
@@ -57,6 +60,7 @@ impl Plugin for CosPlugin {
                     name::enable_name_button,
                     inventory::draw_bag_page,
                     inventory::refresh_cos_inventory,
+                    carry::put_drop_on_cos,
                     // ifcossetup.txt page: 0x30C8/0xB420 -> the flag controls
                     setup::apply_cos_settings,
                     setup::refresh_cos_setup,

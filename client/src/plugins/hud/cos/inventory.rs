@@ -13,11 +13,9 @@ use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::character_data::InventoryItem;
-use packets::agent::inventory::{
-    InventoryOperationRequest, PetBagMoveRequest, PetBagPutRequest, PetBagTakeRequest,
-};
 use packets::agent::pet::{CosKind, COS_INVENTORY_PAGE_SLOTS};
 
+use super::carry::on_cos_slot_press;
 use super::model::CosPage;
 use super::state::{Cos, CosState};
 use super::ui::CosPageRoot;
@@ -51,7 +49,7 @@ const GRID_COLS: u8 = 7;
 const GRID_ROWS: u8 = 4;
 const _: () = assert!(GRID_COLS * GRID_ROWS == COS_INVENTORY_PAGE_SLOTS);
 /// Shared with the player's inventory — and the reason 252×144 divides evenly.
-const CELL: f32 = 36.0;
+pub(super) const CELL: f32 = 36.0;
 /// The arrows of the pages, and the number between them (`resinfo/ifspincontrol.txt`).
 const ARROW: f32 = 16.0;
 const NUMBER: (f32, f32, f32) = (4.0, 18.0, 12.0);
@@ -128,7 +126,7 @@ pub struct ShownBag<'w> {
 }
 
 impl ShownBag<'_> {
-    fn owner(&self) -> Option<&Cos> {
+    pub(super) fn owner(&self) -> Option<&Cos> {
         let has_bag = |cos: &&Cos| matches!(cos.kind, CosKind::GrabPet | CosKind::Transport);
         let about = bar_subject(&self.subject, &self.summons, &self.rider);
         let about = about.and_then(|cos| self.state.get(cos.unique_id));
@@ -311,6 +309,7 @@ fn spawn_cells(
             };
             grid.spawn((
                 CosGridCell { index },
+                Hovered::default(),
                 Node {
                     width: Val::Px(CELL * s),
                     height: Val::Px(CELL * s),
@@ -322,6 +321,7 @@ fn spawn_cells(
                     ..default()
                 },
             ))
+            .observe(on_cos_slot_press)
             .with_children(|cell| {
                 cell.spawn((
                     CosSlotIcon,
@@ -459,54 +459,6 @@ fn cost(items: &[InventoryItem], item_data: &ClientItemData) -> u64 {
     items.iter().map(cost).sum()
 }
 
-/// Where a pet-bag transfer starts and ends. The three ops the pick pet
-/// supports are exactly the three combinations of these two containers, minus
-/// inventory→inventory (which is the ordinary 0x7034 move).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BagSide {
-    Pet,
-    Inventory,
-}
-
-/// Request a pet-bag transfer.
-///
-/// **Whole slots only**: ops 26/27 carry no quantity, so there is no split to
-/// offer and none is sent. The move inside the bag names the whole stack, see
-/// [`PetBagMoveRequest`].
-pub fn pet_bag_transfer(
-    cos_unique_id: u32,
-    from: (BagSide, u8),
-    to: (BagSide, u8),
-    amount: u16,
-) -> Option<InventoryOperationRequest> {
-    match (from, to) {
-        ((BagSide::Pet, source), (BagSide::Pet, target)) => {
-            (source != target).then_some(InventoryOperationRequest::PetToPet(PetBagMoveRequest {
-                cos_unique_id,
-                source,
-                target,
-                amount,
-            }))
-        }
-        ((BagSide::Pet, pet_slot), (BagSide::Inventory, inventory_slot)) => Some(
-            InventoryOperationRequest::PetToInventory(PetBagTakeRequest {
-                cos_unique_id,
-                pet_slot,
-                inventory_slot,
-            }),
-        ),
-        ((BagSide::Inventory, inventory_slot), (BagSide::Pet, pet_slot)) => Some(
-            InventoryOperationRequest::InventoryToPet(PetBagPutRequest {
-                cos_unique_id,
-                inventory_slot,
-                pet_slot,
-            }),
-        ),
-        // Inventory to inventory is not a pet op at all.
-        ((BagSide::Inventory, _), (BagSide::Inventory, _)) => None,
-    }
-}
-
 #[cfg(test)]
 mod test {
     use super::*;
@@ -600,49 +552,6 @@ mod test {
         app.update();
         let second = [format!("{title} (2/2)"), "2".into(), "77".into()];
         assert_eq!(written(&mut app), second);
-    }
-
-    /// Each container pair maps to exactly one op, and the two that cross the
-    /// boundary carry no quantity — ops 26/27 have no such field.
-    #[test]
-    fn each_container_pair_maps_to_its_own_op() {
-        use BagSide::{Inventory, Pet};
-
-        assert_eq!(
-            pet_bag_transfer(11, (Pet, 1), (Pet, 2), 5),
-            Some(InventoryOperationRequest::PetToPet(PetBagMoveRequest {
-                cos_unique_id: 11,
-                source: 1,
-                target: 2,
-                amount: 5,
-            }))
-        );
-        assert_eq!(
-            pet_bag_transfer(11, (Pet, 1), (Inventory, 13), 5),
-            Some(InventoryOperationRequest::PetToInventory(
-                PetBagTakeRequest {
-                    cos_unique_id: 11,
-                    pet_slot: 1,
-                    inventory_slot: 13,
-                }
-            ))
-        );
-        assert_eq!(
-            pet_bag_transfer(11, (Inventory, 13), (Pet, 1), 5),
-            Some(InventoryOperationRequest::InventoryToPet(
-                PetBagPutRequest {
-                    cos_unique_id: 11,
-                    inventory_slot: 13,
-                    pet_slot: 1,
-                }
-            ))
-        );
-        // Not pet ops: a plain inventory move, and a no-op onto itself.
-        assert_eq!(
-            pet_bag_transfer(11, (Inventory, 1), (Inventory, 2), 1),
-            None
-        );
-        assert_eq!(pet_bag_transfer(11, (Pet, 1), (Pet, 1), 1), None);
     }
 
     /// Capacity is the wire's byte, not the page size: a 140-slot ability pet
