@@ -565,22 +565,15 @@ pub fn is_repairable(
         .any(|info| info.is_penalty())
 }
 
-/// The rolled maximum durability of an equipment item: itemdata's durability
-/// bound pair (cols 63/64) interpolated by the item's 5-bit variance slot 0
-/// (durability is slot 0 for weapons AND armor/shields; accessories carry no
-/// durability) — the same white-stat math the inventory tooltip renders.
+/// The most durability an equipment item can have, by the rules its tooltip and
+/// the server go by. `None` for an accessory, which has none.
 pub fn max_durability(
     row: &crate::assets::textdata::itemdata::ItemDataRow,
     eq: &packets::agent::character_data::EquipmentData,
 ) -> Option<u32> {
     use crate::assets::textdata::itemdata::StatRange;
-    let (_, _, tid3, _) = row.type_ids()?;
-    if tid3 == 5 {
-        return None; // accessories
-    }
-    let (lower, upper) = row.stat_range(StatRange::Durability)?;
-    let factor = (eq.variance & 0x1F) as f32 / 31.0;
-    Some((lower + (upper - lower) * factor).round() as u32)
+    let most = row.stat_value(StatRange::Durability, eq.variance, eq.opt_level)?;
+    Some(most as u32)
 }
 
 #[cfg(test)]

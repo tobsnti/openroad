@@ -11,6 +11,7 @@ pub mod split;
 pub mod tooltip;
 pub mod ui;
 pub mod use_on_item;
+pub mod white_values;
 
 use std::time::Duration;
 
