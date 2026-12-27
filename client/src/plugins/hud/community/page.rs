@@ -14,7 +14,6 @@ use bevy::ecs::system::SystemParam;
 use bevy::picking::events::PointerScroll;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::{ComputedNode, ScrollPosition};
 use bevy::ui_widgets::Button;
 
 use crate::assets::resinfo::interface_text::{font_index_px, Element};
@@ -23,6 +22,7 @@ use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare, tiles};
 use crate::plugins::hud::layout::{art_of, spawn_controls, Art, LayoutEntities};
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::scroll_bar::{turn_wheel, Lists};
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
@@ -66,17 +66,8 @@ pub(super) const ROW_PITCH: f32 = 23.0;
 pub(super) const ROW_HEIGHT: f32 = 24.0;
 
 /// The wheel moves what is in a box, one row for each notch.
-pub(super) fn scroll_by_wheel(
-    mut scroll: On<PointerScroll>,
-    mut boxes: Query<(&mut ScrollPosition, &ComputedNode)>,
-) {
-    let Ok((mut pos, computed)) = boxes.get_mut(scroll.entity) else {
-        return;
-    };
-    let max = ((computed.content_size().y - computed.size().y) * computed.inverse_scale_factor())
-        .max(0.0);
-    pos.y = (pos.y - scroll.y * ROW_PITCH * hud_scale()).clamp(0.0, max);
-    scroll.propagate(false);
+pub(super) fn scroll_by_wheel(mut wheel: On<PointerScroll>, mut boxes: Lists) {
+    turn_wheel(&mut wheel, &mut boxes, ROW_PITCH * hud_scale());
 }
 
 /// The race mark both slot prototypes name, **16x16**.

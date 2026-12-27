@@ -55,6 +55,7 @@ pub mod hitcount;
 pub mod inventory;
 pub mod item_mall;
 pub use sro_ui::layout;
+pub use sro_ui::scroll_bar;
 pub mod layer;
 pub mod magic_state_board;
 pub mod main_popup;
@@ -228,6 +229,8 @@ impl Plugin for HudPlugin {
                 // Loads resinfo Interface Text layouts and resolves the art of
                 // controls spawned from them.
                 layout::HudLayoutPlugin,
+                // The bars of the lists that scroll.
+                scroll_bar::ScrollBarPlugin,
             ),
         ));
     }

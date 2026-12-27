@@ -78,7 +78,7 @@ impl Spawn<'_, '_, '_> {
 }
 
 #[cfg(test)]
-mod test {
+pub(crate) mod test {
     use std::collections::{BTreeMap, HashMap};
     use std::path::PathBuf;
 
@@ -105,7 +105,7 @@ mod test {
     /// Bevy UI without a GPU or a window: the camera is told its target size,
     /// so the layout runs (set-up of the client's inventory layout test).
     /// No image loads (there is no `media` source); [`give_art`] stands in.
-    fn ui_app() -> App {
+    pub(crate) fn ui_app() -> App {
         let mut app = App::new();
         app.add_plugins((
             HudLayoutPlugin,

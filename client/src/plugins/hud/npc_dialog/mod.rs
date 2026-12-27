@@ -41,7 +41,6 @@ impl Plugin for NpcDialogPlugin {
                     ui::sync_dialog_window,
                     ui::hide_dialog_while_store_open,
                     ui::tint_dialog_lines,
-                    ui::update_npc_dialog_scroll_thumb,
                     (
                         guild::on_guild_line,
                         job::on_job_line,
