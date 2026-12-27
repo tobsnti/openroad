@@ -17,6 +17,7 @@ use sro_textdata::climate::RefClimate;
 use sro_textdata::itemdata::{ItemData, ItemDataRow};
 use sro_textdata::leveldata::LevelData;
 use sro_textdata::magicoption::MagicOptionData;
+use sro_textdata::magicoptionassign::MagicOptionAssign;
 use sro_textdata::nest::{RefObjChar, RefObjCommon};
 use sro_textdata::npcpos::NpcPos;
 use sro_textdata::quotation::ItemQuotation;
@@ -415,6 +416,8 @@ pub struct RefData {
     items: ItemData,
     /// The blue values that equipment can have.
     magic_options: MagicOptionData,
+    /// Which of them each kind of equipment falls with.
+    options_of_loot: MagicOptionAssign,
     /// The gold a monster of a level drops, from `levelgold.txt`.
     level_gold: HashMap<u8, RangeInclusive<u32>>,
     drops: Drops,
@@ -460,6 +463,7 @@ impl Default for RefData {
             companions: BTreeMap::new(),
             items: ItemData(HashMap::new()),
             magic_options: MagicOptionData::default(),
+            options_of_loot: MagicOptionAssign::default(),
             level_gold: HashMap::new(),
             drops: Drops::default(),
             levels: LevelData::default(),
@@ -531,6 +535,9 @@ impl RefData {
                     .map_err(std::io::Error::other)?;
             } else if name == "magicoption.txt" {
                 data.add_magic_options(&decode_textdata(&std::fs::read(&path)?))
+                    .map_err(std::io::Error::other)?;
+            } else if name == "magicoptionassign.txt" {
+                data.add_options_of_loot(&decode_textdata(&std::fs::read(&path)?))
                     .map_err(std::io::Error::other)?;
             } else if name.starts_with("skilldata_") && !name.ends_with("enc.txt") {
                 data.add_skills(&decode_textdata(&std::fs::read(&path)?))
@@ -711,6 +718,20 @@ impl RefData {
     /// The blue values there are, by the ids of their rows.
     pub fn magic_options(&self) -> &MagicOptionData {
         &self.magic_options
+    }
+
+    /// The rows of `magicoptionassign.txt`.
+    pub fn add_options_of_loot(&mut self, table: &str) -> Result<(), LoadError> {
+        self.options_of_loot = MagicOptionAssign::parse(table)?;
+        Ok(())
+    }
+
+    /// The names of the blue values that equipment like `item` can fall with.
+    pub fn options_of_loot(&self, item: &ItemDataRow) -> Option<&[String]> {
+        match item.type_ids()? {
+            (3, 1, tid3, tid4) => self.options_of_loot.allowed(tid3, tid4),
+            _ => None,
+        }
     }
 
     /// The rows of `levelgold.txt`: a level, then the least and the most gold

@@ -6,7 +6,7 @@ use packets::Packet;
 
 use super::character;
 use super::talk::NOT_OFFERED;
-use crate::durability::{most, set_wear};
+use crate::durability::{most, repairable, set_wear};
 use crate::features::inventory::api::tell_gold;
 use crate::placed::options;
 use crate::registrar::{Phases, Registrar};
@@ -24,7 +24,7 @@ const REPAIR_OPTION: u8 = 0x04;
 const NOTHING_THERE: u16 = 3;
 const NOT_ENOUGH_GOLD: u16 = 0x1C07;
 const NOT_WORN_DOWN: u16 = 0x1C09;
-/// CanRepair is 0.
+/// CanRepair is 0, or a blue value says so.
 const NOT_REPAIRED: u16 = 0x1C11;
 /// It is broken, and CanRevive is 0.
 const LOST: u16 = 0x1C12;
@@ -73,8 +73,7 @@ fn mend(world: &mut World, uid: u32, slot: u8) -> Result<(), u16> {
     let mut items = c.equipment.iter().chain(&c.bag);
     let item = items.find(|item| item.slot == slot).ok_or(NOTHING_THERE)?;
     let refdata = world.refdata();
-    let row = refdata.item(item.ref_id).filter(|row| row.can_repair());
-    let row = row.ok_or(NOT_REPAIRED)?;
+    let row = repairable(item, refdata).ok_or(NOT_REPAIRED)?;
     let worn = Worn {
         most: most(item, refdata),
         wear: item.wear,

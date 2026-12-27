@@ -1,4 +1,4 @@
-//! The blue values of equipment, which magic stones give to it.
+//! The blue values of equipment. Magic stones give them, and some of it falls with them.
 //!
 //! Idea: an item keeps which rows of `magicoption.txt` it has and how much of each, and
 //! nothing of what comes of them. A value of who wears the item is raised as a buff
@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use sro_textdata::magicoption::MagicOptionRow;
+use sro_textdata::magicoption::{MagicOptionRow, NOT_REPARABLE};
 
 use crate::boosts::Boosts;
 use crate::refdata::RefData;
@@ -16,9 +16,7 @@ use crate::store::Item;
 /// more than nine (column 158).
 const MOST: usize = 12;
 
-/// The tags of the rows that raise the durability, the hit and the parry of the item
-/// itself, in percent.
-pub(crate) const DURABILITY: &str = "duru";
+/// The tags of the rows that raise the hit and the parry of the item itself, in percent.
 pub(crate) const HIT: &str = "hr";
 pub(crate) const PARRY: &str = "er";
 
@@ -52,6 +50,13 @@ impl BlueValues {
     pub fn iter(&self) -> impl Iterator<Item = &BlueValue> {
         self.0.iter().take_while(|value| value.option > 0)
     }
+
+    /// These and `value` behind them, `None` if there is no room for it.
+    pub fn and(&self, value: BlueValue) -> Option<BlueValues> {
+        let mut values = Vec::from_iter(self.iter().copied());
+        values.push(value);
+        BlueValues::of(&values)
+    }
 }
 
 impl fmt::Debug for BlueValues {
@@ -60,30 +65,47 @@ impl fmt::Debug for BlueValues {
     }
 }
 
+/// The rows of the blue values of `item` that the user's data knows, and their amounts.
+fn known<'a>(
+    item: &'a Item,
+    refdata: &'a RefData,
+) -> impl Iterator<Item = (&'a MagicOptionRow, u16)> {
+    let row = |value: &BlueValue| refdata.magic_options().get(&value.option);
+    let values = item.blue.iter();
+    values.filter_map(move |value| Some((row(value)?, value.amount)))
+}
+
 /// What the blue values of the worn `equipment` add to those of its wearer. They count
 /// even if the item is broken [F OpenVSRO, e404152d5].
 pub(crate) fn boosts(equipment: &[Item], refdata: &RefData) -> Boosts {
-    let values = equipment.iter().flat_map(|item| item.blue.iter());
-    let known = values.filter_map(|value| {
-        let row = refdata.magic_options().get(&value.option)?;
-        Some(Boosts::of_blue(row, value.amount))
-    });
-    known.sum()
+    let values = equipment.iter().flat_map(|item| known(item, refdata));
+    values
+        .map(|(row, amount)| Boosts::of_blue(row, amount))
+        .sum()
 }
 
 /// By how many percent the blue values of `item` with this `tag` raise a value of it.
 pub(crate) fn percent(item: &Item, tag: &str, refdata: &RefData) -> u32 {
-    let of_the_tag = |value: &&BlueValue| {
-        let row = refdata.magic_options().get(&value.option);
-        row.is_some_and(|row| row.is(tag))
-    };
-    let values = item.blue.iter().filter(of_the_tag);
-    values.map(|value| u32::from(value.amount)).sum()
+    let values = known(item, refdata).filter(|(row, _)| row.is(tag));
+    values.map(|(_, amount)| u32::from(amount)).sum()
+}
+
+/// By how many percent the blue values of `item` raise the durability it has at most.
+pub(crate) fn durability(item: &Item, refdata: &RefData) -> i64 {
+    let values = known(item, refdata);
+    values
+        .map(|(row, amount)| row.durability(amount.into()))
+        .sum()
+}
+
+/// Whether a blue value of `item` keeps everybody from repairing it.
+pub(crate) fn unrepairable(item: &Item, refdata: &RefData) -> bool {
+    known(item, refdata).any(|(row, _)| row.codename == NOT_REPARABLE)
 }
 
 /// Whether anything comes of the blue value `row` on this server.
 pub(crate) fn counts(row: &MagicOptionRow) -> bool {
-    let of_the_item = [DURABILITY, HIT, PARRY].iter().any(|tag| row.is(tag));
+    let of_the_item = row.is(HIT) || row.is(PARRY) || row.durability(1) != 0;
     of_the_item || Boosts::of_blue(row, 1).changes_any()
 }
 
@@ -94,33 +116,39 @@ pub(crate) mod tests {
     use super::*;
     use crate::boosts::Value;
 
-    /// Rows of the user's `magicoption.txt`: the id, the name, the degree, what it does,
-    /// the amounts and the kinds of equipment it is for.
+    /// Rows of the user's `magicoption.txt`: the id, the name, the degree, how often it
+    /// falls, what it does, the amounts and the kinds of equipment it is for.
     const ROWS: &str = "
-        5   MATTR_INT              1  int   65538  196608  0       weapon armor shield accessory
-        11  MATTR_STR              1  str   65538  196608  0       weapon armor shield accessory
-        12  MATTR_STR              2  str   65538  196612  0       weapon armor shield accessory
-        17  MATTR_RESIST_FROSTBITE 1  fz    65539  327680  0       accessory
-        47  MATTR_ATHANASIA        1  atha  65538  196612  327686  weapon armor shield accessory
-        80  MATTR_DUR              1  duru  655380 1966140 0       weapon armor shield
-        92  MATTR_HR               1  hr    327690 1310720 0       weapon
-        104 MATTR_EVADE_BLOCK      1  evbl  196614 1179683 0       weapon
-        116 MATTR_EVADE_CRITICAL   1  evcr  196617 1179683 0       shield
-        128 MATTR_ER               1  er    327690 1310720 0       armor
-        140 MATTR_HP               1  hp    327690 1310750 0       helm mail pants
-        152 MATTR_MP               1  mp    327690 1310750 0       helm mail pants
-        257 MATTR_CRITICAL         1  cri   65537  65536   0       weapon
-        269 MATTR_BLOCKRATE        1  bri   65537  65536   0       shield
-        293 MATTR_REGENHPMP        1  hpmp  5898340 7208960 0      mail
+        5   MATTR_INT              1  1   int   65538   196608  0       weapon armor shield accessory
+        11  MATTR_STR              1  1   str   65538   196608  0       weapon armor shield accessory
+        12  MATTR_STR              2  1   str   65538   196612  0       weapon armor shield accessory
+        17  MATTR_RESIST_FROSTBITE 1  1   fz    65539   327680  0       accessory
+        47  MATTR_ATHANASIA        1  0,3 atha  65538   196612  327686  weapon armor shield accessory
+        65  MATTR_NOT_REPARABLE    1  1   nrep  6       400     0       weapon armor shield
+        80  MATTR_DUR              1  1   duru  655380  1966140 0       weapon armor shield
+        92  MATTR_HR               1  1   hr    327690  1310720 0       weapon
+        104 MATTR_EVADE_BLOCK      1  1   evbl  196614  1179683 0       weapon
+        116 MATTR_EVADE_CRITICAL   1  1   evcr  196617  1179683 0       shield
+        128 MATTR_ER               1  1   er    327690  1310720 0       armor
+        140 MATTR_HP               1  1   hp    327690  1310750 0       helm mail pants
+        152 MATTR_MP               1  1   mp    327690  1310750 0       helm mail pants
+        257 MATTR_CRITICAL         1  1   cri   65537   65536   0       weapon
+        269 MATTR_BLOCKRATE        1  1   bri   65537   65536   0       shield
+        293 MATTR_REGENHPMP        1  1   hpmp  5898340 7208960 0       mail
     ";
 
     /// `refdata` with [`ROWS`].
-    pub(crate) fn with_rows(mut refdata: RefData) -> RefData {
-        for line in ROWS.trim().lines() {
+    pub(crate) fn with_rows(refdata: RefData) -> RefData {
+        with_more_rows(refdata, ROWS)
+    }
+
+    /// `refdata` with `rows` like those of [`ROWS`].
+    pub(crate) fn with_more_rows(mut refdata: RefData, rows: &str) -> RefData {
+        for line in rows.trim().lines() {
             let mut cells = line.split_whitespace();
             let mut row = vec![String::from("0"); 49];
             (row[0], row[3]) = (String::from("1"), String::from("+"));
-            for at in [1, 2, 4, 7, 8, 9, 10] {
+            for at in [1, 2, 4, 5, 7, 8, 9, 10] {
                 row[at] = cells.next().unwrap().to_owned();
             }
             let tag = row[7]

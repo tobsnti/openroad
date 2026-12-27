@@ -2,7 +2,7 @@
 //! user wears and carries, broken or not, and asks no gold for it
 //! [F OpenVSRO, e404152d5].
 
-use crate::durability::set_wear;
+use crate::durability::{repairable, set_wear};
 use crate::registrar::Registrar;
 use crate::store::Item;
 use crate::world::World;
@@ -31,10 +31,7 @@ fn used(world: &mut World, uid: u32, _: u32) {
 fn worn_down(world: &World, uid: u32) -> Vec<u8> {
     let c = &world.player(uid).expect("a user is a player").character;
     let refdata = world.refdata();
-    let repairable = |item: &&Item| {
-        let row = refdata.item(item.ref_id);
-        item.wear > 0 && row.is_some_and(|row| row.can_repair())
-    };
-    let items = c.equipment.iter().chain(&c.bag).filter(repairable);
+    let to_repair = |item: &&Item| item.wear > 0 && repairable(item, refdata).is_some();
+    let items = c.equipment.iter().chain(&c.bag).filter(to_repair);
     items.map(|item| item.slot).collect()
 }
