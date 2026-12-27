@@ -1,10 +1,10 @@
 //! Which HUD window Escape closes, and which dialog Enter confirms.
 //!
-//! Idea: the client had **no notion of window focus at all**. Layering is ~30
-//! hand-assigned `GlobalZIndex` literals that never change, and Escape ran a
-//! chain in `plugins::system_window` that closed the Esc menu, dropped the
-//! target, or opened the Esc menu — and never touched a HUD window, so an open
-//! inventory could only be closed by its own (X) or its own hotkey.
+//! Idea: the client had **no notion of window focus at all**. The layers of
+//! `hud::layer` never change, and Escape ran a chain in
+//! `plugins::system_window` that closed the Esc menu, dropped the target, or
+//! opened the Esc menu — and never touched a HUD window, so an open inventory
+//! could only be closed by its own (X) or its own hotkey.
 //!
 //! This adds the smallest thing that fixes that: a **recency stamp** per
 //! window. A window is stamped when it opens and re-stamped whenever a click
@@ -55,7 +55,9 @@
 //! confirm prompt is almost always the most recently opened thing on screen,
 //! which is precisely what the stamp already measures.
 
+use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::prelude::*;
+use bevy::text::EditableText;
 use bevy::ui_widgets::Activate;
 
 use crate::plugins::hud::chat::model::ChatState;
@@ -147,6 +149,10 @@ pub struct HudFocusPlugin;
 
 impl Plugin for HudFocusPlugin {
     fn build(&self, app: &mut App) {
+        // A press on a node without a `TabIndex` clears the focus
+        // (`bevy_input_focus`): in a field without one, nobody could type after
+        // a click.
+        app.register_required_components::<EditableText, TabIndex>();
         app.init_resource::<HudFocus>()
             .init_resource::<EscConsumed>()
             .init_resource::<EnterConsumed>()
@@ -359,6 +365,13 @@ mod test {
         state.apply(&mut world);
 
         assert!(world.get_entity(window).is_err(), "the window stayed gone");
+    }
+
+    #[test]
+    fn a_text_field_can_take_the_focus() {
+        let mut app = crate::plugins::hud::window_smoke::hud_app();
+        let field = app.world_mut().spawn(bevy::ui_widgets::TextInput).id();
+        assert!(app.world().get::<TabIndex>(field).is_some());
     }
 
     /// Stamps are strictly increasing, which is the whole ordering.

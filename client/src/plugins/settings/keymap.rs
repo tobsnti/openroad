@@ -367,6 +367,8 @@ pub const KEY_COMMUNITY: u16 = 3007;
 pub const KEY_HELP: u16 = 3011;
 /// Sits down or stands up, as the action panel's sit/stand slot does.
 pub const KEY_SIT_STAND: u16 = 3014;
+/// Orders the nearest item in reach (`hud::shortcuts`).
+pub const KEY_AUTO_PICKUP: u16 = 3015;
 /// Opens the chat input addressed to the last whisper's sender.
 pub const KEY_REPLY_WHISPER: u16 = 3023;
 /// Opens the academy panel (`hud::academy`).
@@ -556,9 +558,8 @@ pub(crate) mod tests {
     fn every_bound_key_is_either_consumed_or_declared_unwired() {
         /// Ids whose consumer does not exist yet. Every entry is a row the
         /// pane draws without effect; removing one means wiring it.
-        const NOT_YET_WIRED: [(u16, &str); 3] = [
+        const NOT_YET_WIRED: [(u16, &str); 2] = [
             (3013, "KeyMouseQuickSlot — no mouse quick-slot mode yet"),
-            (3015, "KeyAutoPickup — pickup is click/loot driven"),
             (
                 3025,
                 "KeyCOSSelection — bound (0x57) since the .dat was read; \

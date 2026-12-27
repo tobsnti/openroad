@@ -171,47 +171,11 @@ mod tests {
     /// at the camera and visible again.
     #[test]
     fn reopened_content_is_laid_out_and_visible_again() {
-        use bevy::camera::{ComputedCameraValues, RenderTargetInfo, Viewport};
+        use crate::plugins::hud::window_smoke::layout_app;
         use bevy::ui::{ComputedNode, ComputedUiTargetCamera};
 
-        let mut app = App::new();
-        app.add_plugins((
-            MinimalPlugins,
-            bevy::asset::AssetPlugin::default(),
-            bevy::image::ImagePlugin::default(),
-            bevy::transform::TransformPlugin,
-            bevy::camera::visibility::VisibilityPlugin,
-            bevy::text::TextPlugin,
-            bevy::window::WindowPlugin {
-                primary_window: None,
-                exit_condition: bevy::window::ExitCondition::DontExit,
-                ..default()
-            },
-            bevy::input::InputPlugin,
-            bevy::picking::DefaultPickingPlugins,
-            bevy::ui::UiPlugin,
-            UiParkingPlugin,
-        ));
-        app.init_asset::<bevy::image::TextureAtlasLayout>()
-            .init_asset::<Mesh>()
-            .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();
-        app.world_mut().spawn((
-            Camera2d,
-            Camera {
-                computed: ComputedCameraValues {
-                    target_info: Some(RenderTargetInfo {
-                        physical_size: UVec2::new(800, 600),
-                        scale_factor: 1.0,
-                    }),
-                    ..default()
-                },
-                viewport: Some(Viewport {
-                    physical_size: UVec2::new(800, 600),
-                    ..default()
-                }),
-                ..default()
-            },
-        ));
+        let (mut app, _) = layout_app(UVec2::new(800, 600));
+        app.add_plugins(UiParkingPlugin);
 
         let world = app.world_mut();
         // spawned closed, like the HUD windows: the content is parked before

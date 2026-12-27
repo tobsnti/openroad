@@ -32,6 +32,7 @@ use crate::net::out::NetOut;
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{DragGhost, InventoryRoot};
+use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::storage::model::{
     PendingStorageOp, StorageHoveredItem, StorageOp, StorageState, STORAGE_SLOTS_PER_PAGE,
@@ -247,7 +248,7 @@ pub fn sync_storage_window(
         // Hovered so deposit-drops can test "is the pointer over the storage"
         .insert((
             StorageWindowRoot,
-            GlobalZIndex(58),
+            layer::FRONT_WINDOW,
             Hovered::default(),
             PersistedWindow(WndPosSlot::StorageRoom),
         ));
@@ -630,7 +631,7 @@ fn on_storage_slot_press(
             image_mode: NodeImageMode::Stretch,
             ..default()
         },
-        GlobalZIndex(80),
+        layer::DRAGGED,
         Pickable::IGNORE,
     ));
     if let Ok(camera) = cam_query.single() {
@@ -909,7 +910,7 @@ pub fn sync_gold_modal(
                 ..default()
             },
             BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
-            GlobalZIndex(65),
+            layer::QUESTION,
             UiTargetCamera(camera),
         ))
         .with_children(|scrim| {

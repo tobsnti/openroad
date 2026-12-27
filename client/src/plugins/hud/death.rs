@@ -59,6 +59,7 @@ use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::{ray_intersects_aabb, transform_aabb_to_world};
 use crate::plugins::cursor::GameCursorCamera;
 use crate::plugins::hud::game_window;
+use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
@@ -239,7 +240,7 @@ pub fn sync_death_window(
             ..default()
         },
         BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.45)),
-        GlobalZIndex(100),
+        layer::DEATH,
         UiTargetCamera(camera),
     ));
 
@@ -280,7 +281,7 @@ pub fn sync_death_window(
     );
     commands
         .entity(window.root)
-        .insert((DeathWindowRoot, GlobalZIndex(101)));
+        .insert((DeathWindowRoot, layer::DEATH_BOX));
 
     let button_style = ImageButtonStyle {
         normal: asset_server.load(REBIRTH_BUTTON_DDJ),

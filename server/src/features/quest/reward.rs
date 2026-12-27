@@ -7,7 +7,7 @@ use packets::agent::quest::{
 use super::journal::{self, DONE};
 use super::{quest, text, Text};
 use crate::features::inventory::api::tell_gold;
-use crate::features::progress::api::gain;
+use crate::features::progress::api::{gain, gain_skill_points};
 use crate::registrar::{Phases, Registrar};
 use crate::talk;
 use crate::world::{Reason, SessionId, World};
@@ -63,11 +63,15 @@ fn pay(world: &mut World, uid: u32, npc: u32, request: &QuestRewardRequest) -> R
         return Err(WRONG_CHOICE);
     }
     let (gold, exp, skill_exp) = (quest.gold, quest.exp, quest.skill_exp);
+    let skill_points = quest.skill_points;
     gain(world, uid, npc, exp, skill_exp);
     let player = world.player_mut(uid).ok_or(NO_SUCH_QUEST)?;
     player.character.gold += gold;
     let session = player.session;
     tell_gold(world, uid, 1);
+    if skill_points > 0 {
+        gain_skill_points(world, uid, skill_points, 1);
+    }
     journal::finish(world, uid, id);
     let over = QuestNotice {
         text: QUEST_FINISHED.to_owned(),

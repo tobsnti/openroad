@@ -24,7 +24,7 @@ use sro_textdata::magicoption::MagicOptionRow;
 use sro_textdata::magicoptionassign::MagicOptionAssignRow;
 use sro_textdata::mallmenu::{MallDivision, MallTab};
 use sro_textdata::masterydata::MasteryRow;
-use sro_textdata::nest::{RefAiSkill, RefHive, RefNest, RefTactics};
+use sro_textdata::nest::{RefAiSkill, RefHive, RefNest, RefObjChar, RefObjCommon, RefTactics};
 use sro_textdata::npcchat::NpcChatRow;
 use sro_textdata::npcpos::NpcPos;
 use sro_textdata::optionalteleport::OptionalTeleport;
@@ -132,6 +132,9 @@ fn every_textdata_file_reads() {
     if dir.join(RefNest::FILES[0]).exists() {
         tables.extend([check::<RefNest>, check::<RefHive>, check::<RefTactics>]);
         tables.push(check::<RefAiSkill>);
+    }
+    if dir.join(RefObjChar::FILES[0]).exists() {
+        tables.extend([check::<RefObjChar>, check::<RefObjCommon>]);
     }
     if dir.join(RefDropGold::FILES[0]).exists() {
         tables.extend([check::<RefDropGold>, check::<RefDropOptLvlSel>]);

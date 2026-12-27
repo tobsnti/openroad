@@ -92,7 +92,9 @@ impl QuestJournal {
     /// Fold one `0x30D5` into the journal, as the original's handler does: a
     /// quest is added, or changed when it is active, or finished, which takes
     /// it out of the in-progress list and puts its id on the completed one.
-    /// What the original would crash on is dropped with a warning instead.
+    /// What the original would crash on is dropped with a warning instead. A
+    /// quest that is done again leaves the completed list, as it is after a new
+    /// login; the original has it on both until then `[F OpenVSRO, e404152d5]`.
     pub fn apply_update(&mut self, update: &QuestJournalUpdate, table: Option<&QuestTable>) {
         let id = update.quest_id;
         if update.removes_quest() {
@@ -123,6 +125,7 @@ impl QuestJournal {
         if !admits(&quest, table) {
             return;
         }
+        self.completed.retain(|done| *done != id);
         match at {
             Some(at) => active[at] = quest,
             None => active.push(quest),
@@ -285,6 +288,24 @@ pub fn quest_title<'a>(
     speech(&key).unwrap_or(&row.codename).to_string()
 }
 
+/// What the list of the window calls a quest: its title, and for one in progress
+/// how often it was done and how often it can be `[F OpenVSRO, e404152d5]`.
+pub fn row_title<'a>(
+    journal: &QuestJournal,
+    table: Option<&QuestTable>,
+    speech: impl Fn(&str) -> Option<&'a str>,
+    id: u32,
+) -> String {
+    let title = quest_title(table, speech, id);
+    match journal.active_quest(id) {
+        Some(quest) => {
+            let (done, times) = (quest.achievements & 15, quest.achievements >> 4);
+            format!("{title} ({done}/{times})")
+        }
+        None => title,
+    }
+}
+
 /// Build the detail pane for `id`.
 ///
 /// An in-progress quest (`active`, the wire's record) shows the wire's
@@ -411,7 +432,7 @@ mod test {
         let reward = QuestRewardValue {
             gold: 50,
             exp: 300,
-            skill_exp: 0,
+            ..default()
         };
         let table = table();
         let speech = speech();
@@ -639,6 +660,36 @@ mod test {
             );
             assert_eq!(journal.completed, [3, 57], "kind {finish}");
         }
+    }
+
+    #[test]
+    fn a_quest_that_is_done_again_is_only_in_progress() {
+        let mut journal = QuestJournal {
+            completed: vec![3, 57],
+            active: Some(vec![]),
+        };
+        let again = active(57, &[], &[]);
+        journal.apply_update(&update(QUEST_UPDATE_ADD, 57, Some(again)), None);
+        assert_eq!(journal.ids(QuestTab::Completed), [3]);
+        assert_eq!(journal.ids(QuestTab::InProgress), [57]);
+    }
+
+    #[test]
+    fn the_list_says_how_often_a_quest_was_done() {
+        let table = table();
+        let speech = speech();
+        let lookup = |key: &str| speech.get(key).copied();
+        let once_of_three = ActiveQuest {
+            achievements: 0x31,
+            ..active(57, &[], &[])
+        };
+        let journal = QuestJournal {
+            completed: vec![3],
+            active: Some(vec![once_of_three]),
+        };
+        let title = |id| row_title(&journal, Some(&table), lookup, id);
+        assert_eq!(title(57), "General's Request (1/3)");
+        assert_eq!(title(3), "QNO_CH_SMITH_1");
     }
 
     /// A change leaves alone what it does not name: a time, then a state, then

@@ -121,7 +121,7 @@ pub fn spawn_cos_window(
     );
     commands
         .entity(window.root)
-        .insert((CosWindowRoot, Name::from("COS Window"), GlobalZIndex(55)))
+        .insert((CosWindowRoot, Name::from("COS Window")))
         .entry::<Node>()
         .and_modify(|mut node| node.display = Display::None);
     commands

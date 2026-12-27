@@ -148,9 +148,7 @@ pub fn spawn_collection_window(
         (120.0, 120.0),
         hud_scale(),
     );
-    commands
-        .entity(window.root)
-        .insert((CollectionWindowRoot, GlobalZIndex(20)));
+    commands.entity(window.root).insert(CollectionWindowRoot);
     commands.entity(window.expect_close_button()).observe(
         |_: On<Activate>, mut state: ResMut<CollectionWindowState>| {
             state.open = false;

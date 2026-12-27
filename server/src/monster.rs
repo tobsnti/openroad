@@ -4,7 +4,7 @@
 use std::ops::RangeInclusive;
 
 use bytes::{BufMut, BytesMut};
-use packets::agent::character_data::{EntityMovement, EntityState};
+use packets::agent::character_data::EntityState;
 use packets::agent::entity_spawn::{Interaction, SpawnKind, SpawnedEntity};
 use packets::agent::ingame::{MOTION_STATE_RUN, MOTION_STATE_WALK};
 use packets::agent::prelude::SelectEntityResponse;
@@ -15,7 +15,7 @@ use crate::refdata::MonsterRef;
 use crate::sight;
 use crate::store::Position;
 use crate::tick::STEPS_PER_SECOND;
-use crate::walk::{in_region, in_world, Walk};
+use crate::walk::Walk;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Monster {
@@ -63,31 +63,6 @@ impl Monster {
         let speeds = [self.data.walk_speed, self.data.run_speed];
         speeds.map(|speed| speed * self.pace).into()
     }
-
-    /// Where it is on the `ground`, for a frame: all 3,596 monsters that the
-    /// vSRO server showed on a way stood on it [V capture, peer vSRO].
-    ///
-    /// On a way, `position` has the height of the straight line between its
-    /// ends, though a hill may be in between. The ground there is looked up only
-    /// here, as few of those that walk are told of at any one step.
-    pub(crate) fn place(&self, ground: &Ground) -> Position {
-        let Some(walk) = self.walk else {
-            return self.position;
-        };
-        let (region, from) = in_region(walk.from);
-        let from = Position {
-            region,
-            x: from.x,
-            y: from.y,
-            z: from.z,
-            heading: 0,
-        };
-        let height = ground.way(from, in_world(self.position));
-        Position {
-            y: height.unwrap_or_else(|stop| stop.y),
-            ..self.position
-        }
-    }
 }
 
 /// How long a monster is new: 3 s [F OpenVSRO, e404152d5]. One attacked 3.4 s
@@ -124,22 +99,14 @@ pub(crate) fn entity(uid: u32, monster: &Monster, ground: &Ground) -> SpawnedEnt
         Some(_) if monster.running => MOTION_STATE_RUN,
         Some(_) => MOTION_STATE_WALK,
     };
-    let movement = match monster.walk.map(|walk| in_region(walk.to)) {
-        Some((region, to)) => EntityMovement {
-            has_destination: true,
-            move_type: u8::from(monster.running),
-            dest_region: Some(region),
-            dest_x: Some(to.x as i32),
-            dest_y: Some(to.y as i32),
-            dest_z: Some(to.z as i32),
-            ..Default::default()
-        },
+    let movement = match monster.walk {
+        Some(walk) => sight::walking(walk, u8::from(monster.running)),
         None => sight::standing(monster.position.heading),
     };
     SpawnedEntity {
         ref_id: monster.ref_id,
         unique_id: uid,
-        position: monster.place(ground).into(),
+        position: ground.place(monster.walk, monster.position).into(),
         name: None,
         guild: None,
         movement: Some(movement),

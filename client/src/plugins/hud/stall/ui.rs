@@ -285,9 +285,7 @@ pub fn spawn_stall_window(
     // them is the stall (`docs/re/ui/wndpos-persistence.md` §2 — the registry
     // row it *does* carry is `GDR_STALL`'s ginterface id, not a file slot), so
     // opting in would invent an eleventh slot.
-    commands
-        .entity(window.root)
-        .insert((StallWindowRoot, GlobalZIndex(25)));
+    commands.entity(window.root).insert(StallWindowRoot);
     commands
         .entity(window.expect_close_button())
         .observe(super::net::on_stall_close_button);
@@ -400,7 +398,9 @@ pub fn refresh_stall_window(
                 },
             ));
             if state.owner {
-                trading.observe(super::owner::on_trading_state_button);
+                trading
+                    .insert(Button)
+                    .observe(super::owner::on_trading_state_button);
             } else {
                 trading.insert(Pickable::IGNORE);
             }

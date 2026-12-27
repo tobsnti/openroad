@@ -17,7 +17,7 @@ use packets::agent::ingame::GuildInviteRequest;
 use packets::agent::prelude::{CloseTalkRequest, TalkRequest};
 
 use crate::features::guild::roster;
-use crate::features::testing::{self, character, model_row, on_store, send, shard};
+use crate::features::testing::{self, character, npc_row, on_store, send, shard};
 use crate::refdata::RefData;
 use crate::store::Character;
 use crate::world::{SessionId, World};
@@ -28,7 +28,7 @@ const NPCPOS: &str = "2021\t25000\t990.0\t0.0\t1419.0\r\n";
 fn refdata() -> RefData {
     let mut refdata = RefData::default();
     refdata
-        .add_characters(&model_row(2021, [1, 2, 2], [0, 0]))
+        .add_characters(&npc_row(2021, "NPC_CH_GENARAL_SP"))
         .unwrap();
     refdata.add_npcs(NPCPOS).unwrap();
     refdata

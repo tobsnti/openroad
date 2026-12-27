@@ -5,9 +5,10 @@ use packets::agent::prelude::{CloseTalkRequest, SelectEntityRequest, TalkRequest
 use packets::agent::quest::{TalkMenu, TalkMenuAnswer};
 use packets::Packet;
 
-use super::{npc, npc_row, FORTRESS};
+use super::{npc, npc_row, open_store, FORTRESS};
 use crate::features::combat::api::kill;
 use crate::features::testing::{character, frames, opcodes, send, shard, steps, teleport, wire};
+use crate::placed::options;
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::talk::{say, talks_to, Entry};
@@ -19,6 +20,22 @@ const NPCPOS: &str = "2003\t25000\t332.73001\t0.0\t1406.7\r\n\
                       2013\t25001\t980.79999\t-32.43\t989.13\r\n\
                       2028\t25002\t100.0\t0.0\t100.0\r\n";
 
+/// The three of them, of whom the smith has a store.
+fn refdata() -> RefData {
+    let mut refdata = RefData::default();
+    for (id, name, fortress) in [
+        (2003, "NPC_CH_SMITH", "FORTRESS_JANGAN"),
+        (2013, "NPC_CH_WAREHOUSE_M", "xxx"),
+        (2028, "NPC_CH_ISLAM", "xxx"),
+    ] {
+        let row = npc_row(id, name, fortress);
+        refdata.add_characters(&row).unwrap();
+    }
+    open_store(&mut refdata, "NPC_CH_SMITH");
+    refdata.add_npcs(NPCPOS).unwrap();
+    refdata
+}
+
 /// The smith (a Jangan fortress NPC) and the warehouse, selected, talked to
 /// and closed: the selection carries the options and, for the smith only,
 /// the fortress's two bytes. There is nothing to talk about with the smith, so 02
@@ -27,12 +44,8 @@ const NPCPOS: &str = "2003\t25000\t332.73001\t0.0\t1406.7\r\n\
 /// one the client was not shown.
 #[test]
 fn an_npc_is_selected_talked_to_and_closed() {
-    let mut refdata = RefData::default();
-    for (id, fortress) in [(2003, "FORTRESS_JANGAN"), (2013, "xxx"), (2028, "xxx")] {
-        refdata.add_characters(&npc_row(id, "0", fortress)).unwrap();
-    }
+    let mut refdata = refdata();
     refdata.add_fortresses(FORTRESS).unwrap();
-    refdata.add_npcs(NPCPOS).unwrap();
     let hero = character("Hero", 350.0, 1419.0);
     let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
     let (s, _) = cast[0];
@@ -67,6 +80,29 @@ fn an_npc_is_selected_talked_to_and_closed() {
     assert_eq!(ask(close.into()), [(0xB04B, vec![0x01])]);
 }
 
+/// What an NPC offers goes by its code name and its store, in every town alike.
+#[test]
+fn an_npc_offers_its_trade_in_every_town() {
+    for (name, has_store, offered) in [
+        ("NPC_WC_SMITH", true, &[0x01, 0x04, 0x20][..]),
+        ("NPC_KT_ARMOR_SILSAMO", false, &[0x04]),
+        ("NPC_CA_POTION", true, &[0x01]),
+        ("NPC_EU_WAREHOUSE", false, &[0x01, 0x03]),
+        ("NPC_SD_M_AREA_HORSE", false, &[0x01, 0x0B]),
+        ("NPC_SD_T_AREA_GUILD2", false, &[0x01, 0x0F]),
+        ("NPC_WC_GENARAL_SP", false, &[]),
+        ("NPC_CH_FORTRESS_SMITH1", false, &[]),
+        ("NPC_WC_SPECIAL", true, &[]),
+    ] {
+        let mut refdata = RefData::default();
+        refdata.add_characters(&npc_row(1, name, "xxx")).unwrap();
+        if has_store {
+            open_store(&mut refdata, name);
+        }
+        assert_eq!(options(&refdata, 1), offered, "{name}");
+    }
+}
+
 /// An NPC offers to talk, with 02, to a character that some module has a topic
 /// for, and to no other. It lists the topics in the step after its answer. The
 /// chosen one goes to its module, and a number that is no entry ends the talk.
@@ -83,12 +119,8 @@ fn an_npc_talks_about_the_topics_of_the_modules() {
             },
         );
     };
-    let mut refdata = RefData::default();
-    let smith = npc_row(2003, "NPC_CH_SMITH", "xxx");
-    refdata.add_characters(&smith).unwrap();
-    refdata.add_npcs(NPCPOS.lines().next().unwrap()).unwrap();
     let heroes = ["Ada", "Bela"].map(|name| character(name, 350.0, 1419.0));
-    let (mut world, cast) = shard(refdata, topics, heroes.to_vec());
+    let (mut world, cast) = shard(refdata(), topics, heroes.to_vec());
     let [(ada, _), (bela, _)] = cast[..] else {
         panic!("two came into the game");
     };
@@ -131,11 +163,8 @@ fn an_npc_talks_about_the_topics_of_the_modules() {
 /// another place.
 #[test]
 fn a_talk_ends_with_its_close_or_a_teleport() {
-    let mut refdata = RefData::default();
-    refdata.add_characters(&npc_row(2003, "0", "xxx")).unwrap();
-    refdata.add_npcs(NPCPOS).unwrap();
     let hero = character("Hero", 350.0, 1419.0);
-    let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
+    let (mut world, cast) = shard(refdata(), |_| {}, vec![hero]);
     let (s, uid) = cast[0];
     let smith = npc(&world, 2003);
     let talk = TalkRequest {
@@ -156,11 +185,8 @@ fn a_talk_ends_with_its_close_or_a_teleport() {
 /// [F OpenVSRO, e404152d5]. A wish to log out does not end it.
 #[test]
 fn a_death_ends_a_menu_and_a_wish_to_log_out_does_not() {
-    let mut refdata = RefData::default();
-    refdata.add_characters(&npc_row(2003, "0", "xxx")).unwrap();
-    refdata.add_npcs(NPCPOS).unwrap();
     let hero = character("Hero", 350.0, 1419.0);
-    let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
+    let (mut world, cast) = shard(refdata(), |_| {}, vec![hero]);
     let (s, uid) = cast[0];
     let smith = npc(&world, 2003);
     let talk = TalkRequest {
@@ -182,11 +208,8 @@ fn a_death_ends_a_menu_and_a_wish_to_log_out_does_not() {
 /// [V capture, peer vSRO].
 #[test]
 fn a_menu_refuses_another_talk_until_its_close() {
-    let mut refdata = RefData::default();
-    refdata.add_characters(&npc_row(2003, "0", "xxx")).unwrap();
-    refdata.add_npcs(NPCPOS).unwrap();
     let hero = character("Hero", 350.0, 1419.0);
-    let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
+    let (mut world, cast) = shard(refdata(), |_| {}, vec![hero]);
     let (s, unique_id) = (cast[0].0, npc(&world, 2003));
     let mut ask = |packet: Packet| {
         send(&mut world, s, packet);
@@ -208,11 +231,8 @@ fn a_menu_refuses_another_talk_until_its_close() {
 /// (option 2) takes the selection along. With nothing left it is 0x1C0D.
 #[test]
 fn a_close_ends_the_menu_and_then_the_selection() {
-    let mut refdata = RefData::default();
-    refdata.add_characters(&npc_row(2003, "0", "xxx")).unwrap();
-    refdata.add_npcs(NPCPOS).unwrap();
     let hero = character("Hero", 350.0, 1419.0);
-    let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
+    let (mut world, cast) = shard(refdata(), |_| {}, vec![hero]);
     let (s, unique_id) = (cast[0].0, npc(&world, 2003));
     let mut closes = |option| {
         send(&mut world, s, SelectEntityRequest { unique_id });

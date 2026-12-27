@@ -41,6 +41,7 @@ use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
+use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{modal_plate_node, modal_scrim_node, spawn_modal_frame};
 use crate::plugins::hud::party::model::effective_setup;
 use crate::plugins::hud::party::ui::PartyWindowRequest;
@@ -299,7 +300,7 @@ pub fn sync_match_dialogs(
         .spawn((
             MatchDialogRoot,
             Name::from("Party Match Dialog"),
-            GlobalZIndex(95),
+            layer::QUESTION,
             modal_scrim_node(),
             UiTargetCamera(camera),
         ))

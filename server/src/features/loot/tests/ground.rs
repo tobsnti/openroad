@@ -1,6 +1,7 @@
 //! Items on the ground in-process: how a character picks one up, whom one is
 //! kept for and when it goes by itself.
 
+use glam::Vec2;
 use packets::agent::entity_spawn::{parse_group_spawn, SpawnKind};
 use packets::agent::ingame::CharacterPointsUpdate;
 use packets::agent::inventory::PlayerPickupAnimation;
@@ -10,6 +11,7 @@ use super::{golden, hero};
 use crate::features::testing::fight::{armed, until_dead};
 use crate::features::testing::gold::{add_piles, drop_pile, pickup, LIES};
 use crate::features::testing::{character, enter, frames, send, shard, steps, wire, REGION};
+use crate::ground::Ground;
 use crate::placed::Dropped;
 use crate::refdata::RefData;
 use crate::world::{SessionId, World};
@@ -102,6 +104,28 @@ fn a_pile_out_of_reach_is_walked_to_and_picked_up() {
     assert!((1060.0..1062.0).contains(&here), "{here}");
     assert_eq!(world.player(hero).unwrap().character.gold, 47);
     assert!(world.ground_item(pile).is_none());
+}
+
+/// Hero runs for a pile that lies behind a wall. She is told so once, and where
+/// she stands when she is at the wall.
+#[test]
+fn a_wall_stops_who_runs_for_a_pile() {
+    let mut refdata = RefData::default();
+    add_piles(&mut refdata);
+    let wall = (Vec2::new(1019.0, 0.0), Vec2::new(1019.0, 1920.0));
+    refdata.ground = Ground::flat(REGION, 0.0, vec![wall]);
+    let (mut world, cast) = shard(refdata, |_| {}, vec![hero()]);
+    let (s, hero) = cast[0];
+    let pile = drop_pile(&mut world, 47, 1070.0, 1419.0);
+    frames(&mut world, s);
+    send(&mut world, s, pickup(pile));
+    steps(&mut world, 60);
+    let told = [
+        (0xB074, vec![1, 1]),
+        walks(hero, 1068),
+        stopped(&world, hero),
+    ];
+    assert_eq!(frames(&mut world, s), told);
 }
 
 /// A pile 5 units north of Hero is picked up in the step after the request,

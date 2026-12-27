@@ -14,6 +14,8 @@ pub mod use_on_item;
 
 use bevy::prelude::*;
 
+use crate::plugins::cursor::pointer_over_ui;
+
 /// Self-registration for the inventory window (#558). The HUD registry holds one line per
 /// window, so two windows landing in the same lap no longer collide on it.
 pub struct InventoryPlugin;
@@ -75,18 +77,8 @@ impl Plugin for InventoryPlugin {
                         paperdoll::update_paperdoll_activity,
                     ),
                     // The drop-to-ground flow: detect, raise, draw, dismiss.
-                    //
-                    // `detect_drop_on_nothing` runs AFTER every window that can
-                    // accept a carried item, because clearing `InventoryState
-                    // .drag` is the only signal any of them gives that the drop
-                    // was consumed. Without this order, depositing into storage
-                    // would also ask to destroy the item.
                     (
-                        drop_item::detect_drop_on_nothing
-                            .after(crate::plugins::hud::storage::ui::deposit_drop_on_storage)
-                            .after(crate::plugins::hud::store::ui::sell_drop_on_store)
-                            .after(crate::plugins::hud::alchemy::ui::place_drop_on_alchemy)
-                            .after(crate::plugins::hud::alchemy::grant::place_drop_on_grant),
+                        drop_item::detect_drop_on_nothing.run_if(not(pointer_over_ui)),
                         drop_item::on_ground_drop_release.after(drop_item::detect_drop_on_nothing),
                         drop_item::sync_drop_confirm,
                         drop_item::cancel_drop_confirm,
@@ -106,6 +98,12 @@ impl Plugin for InventoryPlugin {
                     ),
                 )
                     .run_if(super::hud_scenes.or_else(in_state(SceneState::WorldSandbox))),
+            )
+            .add_systems(
+                PostUpdate,
+                drop_item::put_back_over_windows
+                    .run_if(super::hud_scenes.or_else(in_state(SceneState::WorldSandbox)))
+                    .run_if(pointer_over_ui),
             )
             // Ungated on purpose: it only reaps entities that already carry
             // the marker, and the split box is a root of its own, so a scene

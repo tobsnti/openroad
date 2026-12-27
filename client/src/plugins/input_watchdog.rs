@@ -17,6 +17,12 @@ pub struct InputWatchdogPlugin;
 
 impl Plugin for InputWatchdogPlugin {
     fn build(&self, app: &mut App) {
+        // A remote control (`bevy_brp_extras`) presses modifiers that no one
+        // holds down, so to the OS every one of them is stuck.
+        #[cfg(target_os = "macos")]
+        if std::env::var_os("BRP_EXTRAS_PORT").is_some() {
+            return;
+        }
         #[cfg(target_os = "macos")]
         app.add_systems(
             PreUpdate,

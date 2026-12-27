@@ -48,6 +48,7 @@ use crate::assets::FontAssets;
 use crate::plugins::hud::art::art_path;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::DragGhost;
+use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
@@ -418,7 +419,7 @@ fn rebuild_enchant_window(
                 height: Val::Px(size.y * s),
                 ..default()
             },
-            GlobalZIndex(25),
+            layer::WINDOW,
             UiTargetCamera(camera),
         ))
         .id();

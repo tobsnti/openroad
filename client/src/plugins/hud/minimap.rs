@@ -30,6 +30,7 @@ use crate::assets::FontAssets;
 use crate::plugins::assets::sro::MediaArchive;
 use crate::plugins::dungeon::ActiveDungeon;
 use crate::plugins::hud::game_window::scaled;
+use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::world_anchor::move_ui_node;
 use crate::plugins::hud::world_map::model::{MapMarkers, MarkerKind};
@@ -539,8 +540,7 @@ fn minimap(asset_server: &AssetServer, fonts: &FontAssets) -> impl Scene {
             width: px(FRAME_W * s),
             height: px(FRAME_H * s),
         }
-        // above the world, below the loading overlay (200)
-        GlobalZIndex(50)
+        layer::STANDING
         Pickable::IGNORE
         Children [
             // The map, in the two measured bands that add up to the frame's

@@ -48,7 +48,9 @@ fn hash_file(path: &Path) -> io::Result<String> {
 }
 
 /// Every file under `dir`, keyed by its path relative to `dir` with `/`;
-/// names beginning with `.` (files and folders) are left out.
+/// names beginning with `.` (files and folders) are left out. A link counts as
+/// what it points to, and one that points nowhere is an error: the server reads
+/// through links, so a file left out here would go unchecked.
 pub fn scan(dir: &Path) -> io::Result<BTreeMap<String, FileEntry>> {
     fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, FileEntry>) -> io::Result<()> {
         for entry in std::fs::read_dir(dir)? {
@@ -59,7 +61,8 @@ pub fn scan(dir: &Path) -> io::Result<BTreeMap<String, FileEntry>> {
             {
                 continue;
             }
-            let kind = std::fs::symlink_metadata(&path)?.file_type();
+            let kind = std::fs::metadata(&path)
+                .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
             if kind.is_dir() {
                 walk(root, &path, out)?;
             } else if kind.is_file() {
@@ -69,12 +72,11 @@ pub fn scan(dir: &Path) -> io::Result<BTreeMap<String, FileEntry>> {
                     .map(|c| c.as_os_str().to_string_lossy())
                     .collect::<Vec<_>>()
                     .join("/");
-                let size = std::fs::metadata(&path)?.len();
                 out.insert(
                     rel,
                     FileEntry {
                         sha256: hash_file(&path)?,
-                        size,
+                        size: kind.len(),
                     },
                 );
             }
@@ -241,6 +243,24 @@ mod tests {
             (check.files, check.differences.len(), check.extra.len()),
             (2, 0, 0)
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_counts_as_what_it_points_to() {
+        let (root, data) = folder("link");
+        let aside = root.join("aside.txt");
+        std::fs::write(&aside, "three").unwrap();
+        std::os::unix::fs::symlink(&aside, data.join("c.txt")).unwrap();
+        let (_, written) = write(&data, "").unwrap();
+        assert_eq!(written.files["c.txt"].size, 5);
+        std::fs::write(&aside, "THREE").unwrap();
+        let named = check(&data).unwrap().unwrap().differences;
+        assert!(named[0].starts_with("c.txt: expected "), "{named:?}");
+        std::fs::remove_file(&aside).unwrap();
+        let error = check(&data).unwrap_err();
+        assert!(error.contains("c.txt: "), "{error}");
         let _ = std::fs::remove_dir_all(root);
     }
 

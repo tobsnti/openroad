@@ -79,3 +79,43 @@ impl AssetLoader for TwoDtLoader {
         &["2dt"]
     }
 }
+
+/// Windows for the tests, which have no archive.
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+
+    /// One record: its control, its id, the id of its parent (0 for the root),
+    /// its rect and its art.
+    pub(crate) fn record(
+        kind: Jmxv2dtType,
+        id: u32,
+        parent: u32,
+        rect: [u32; 4],
+        art: &str,
+    ) -> [u8; 976] {
+        let mut record = [0; 976];
+        record[320..320 + art.len()].copy_from_slice(art.as_bytes());
+        let [x, y, w, h] = rect;
+        for (at, value) in [
+            (832, kind as u32),
+            (836, id),
+            (840, parent),
+            (860, x),
+            (864, y),
+            (868, w),
+            (872, h),
+            (916, u32::from(parent == 0)),
+        ] {
+            record[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        record
+    }
+
+    /// A file of these records.
+    pub(crate) fn window(records: &[[u8; 976]]) -> TwoDtAsset {
+        let count = (records.len() as u32).to_le_bytes();
+        let file = [&count[..], records.as_flattened()].concat();
+        TwoDtAsset(JMXV2DT::from_bytes(&file))
+    }
+}

@@ -26,13 +26,13 @@
 //! against everyone *including* the yellow group. We keep it as a distinct
 //! free-for-all state rather than dressing it as a team (doc §3b).
 //!
+//! The authored origin `817,76` is a point of the original's 1024x768 canvas. The
+//! original does not leave the panel there, it puts it beside the minimap,
+//! measured from the right edge of the screen ([`RIGHT_MARGIN`]). Everything
+//! inside stays as authored, panel-local.
+//!
 //! Stated deviations (ADR 0009):
 //!
-//! * **Anchored top-right instead of the authored `817,76`.** The authored
-//!   origin is a point on the original's 1024x768 canvas; the original itself
-//!   re-anchors windows at runtime, and pinning a docked panel to an absolute
-//!   coordinate would put it off-screen at other resolutions. Internal geometry
-//!   stays exactly as authored, panel-local.
 //! * **Button state art (`_focus/_press/_disable`) is resolved by suffix**, not
 //!   by four hardcoded paths — the descriptor names only the base art, and the
 //!   original resolves the states by the same convention (doc §3c).
@@ -41,6 +41,7 @@
 //!   consumes it yet. Inventing a packet would be inventing the wire.
 
 use crate::plugins::hud::art::art_path;
+use crate::plugins::hud::layer;
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
@@ -58,6 +59,11 @@ use crate::scenes::SceneState;
 const DESCRIPTOR: &str = "media://res_ui/frpvp.2dt";
 /// Where the descriptor's `Background` paths are rooted.
 const CAPTION_FONT: f32 = 9.0;
+
+/// From the right edge of the screen to the left side of the panel, and from the
+/// top of the screen to its top [F OpenVSRO, e404152d5].
+const RIGHT_MARGIN: f32 = 207.0;
+const TOP: f32 = 77.0;
 
 /// One of the four Free-PvP teams, plus the yellow free-for-all state.
 ///
@@ -289,21 +295,19 @@ fn rebuild_free_pvp_panel(
         ..default()
     };
 
-    // The panel root is the authored size, but docked top-right (see the module
-    // note); everything inside keeps the authored panel-local geometry.
     let panel = commands
         .spawn((
             FreePvpPanel,
             Name::from("Free PvP Panel"),
             Node {
                 position_type: PositionType::Absolute,
-                right: Val::Px(8.0 * s),
-                top: Val::Px(8.0 * s),
+                right: Val::Px((RIGHT_MARGIN - root_size.x) * s),
+                top: Val::Px(TOP * s),
                 width: Val::Px(root_size.x * s),
                 height: Val::Px(root_size.y * s),
                 ..default()
             },
-            GlobalZIndex(30),
+            layer::STANDING,
             UiTargetCamera(camera),
         ))
         .id();
@@ -318,8 +322,7 @@ fn rebuild_free_pvp_panel(
         let art = image(&art_path(entry.background()));
         if entry.ni_type() == Some(Jmxv2dtType::CNIFButton) {
             commands
-                .entity(panel)
-                .with_child((FreePvpCollapse, Button, node(rect), art))
+                .spawn((FreePvpCollapse, Button, node(rect), art, ChildOf(panel)))
                 .observe(|_: On<Activate>, mut state: ResMut<FreePvpState>| {
                     state.expanded = !state.expanded;
                 });
@@ -365,11 +368,11 @@ fn rebuild_free_pvp_panel(
             Some(Jmxv2dtType::CNIFButton) => {
                 let caption = ui_strings.get_or(entry.text(), "Cancel").to_string();
                 commands
-                    .entity(body)
-                    .with_child((
+                    .spawn((
                         Button,
                         node(rect),
                         image(&art_path(entry.background())),
+                        ChildOf(body),
                         children![(
                             Node {
                                 width: Val::Percent(100.0),
@@ -461,6 +464,8 @@ impl Plugin for FreePvpPlugin {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::assets::twodt::testing::{record, window};
+    use crate::plugins::hud::window_smoke::hud_app;
 
     /// `{None=0, Red=1, Gray=2, Blue=3, White=4, Yellow=5}` — the mapping four
     /// independent sources agree on. Unknown bytes read as "not in Free-PvP"
@@ -525,5 +530,33 @@ mod test {
         assert_eq!(state.team, Some(FreePvpTeam::Gray));
         state.team = FreePvpTeam::from_wire(0);
         assert!(!state.visible());
+    }
+
+    /// The button in the header folds the panel and unfolds it again.
+    #[test]
+    fn the_header_button_folds_the_panel() {
+        let mut app = hud_app();
+        let file = window(&[
+            record(Jmxv2dtType::CNIFWnd, 1, 0, [0, 0, 80, 32], ""),
+            record(Jmxv2dtType::CNIFButton, 2, 1, [2, 14, 76, 16], "button.ddj"),
+        ]);
+        let handle = app.world().resource::<FreePvpDescriptor>().0.clone();
+        app.world_mut()
+            .resource_mut::<Assets<TwoDtAsset>>()
+            .insert(&handle, file)
+            .expect("the handle is alive");
+        app.world_mut().insert_resource(FreePvpState {
+            team: Some(FreePvpTeam::Red),
+            expanded: true,
+        });
+        let mut buttons = app
+            .world_mut()
+            .query_filtered::<Entity, With<FreePvpCollapse>>();
+        for expanded in [false, true] {
+            app.update();
+            let entity = buttons.single(app.world()).expect("one button");
+            app.world_mut().trigger(Activate { entity });
+            assert_eq!(app.world().resource::<FreePvpState>().expanded, expanded);
+        }
     }
 }

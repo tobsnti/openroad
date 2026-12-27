@@ -42,10 +42,11 @@ use crate::plugins::hud::community::letter_guild::GuildLetter;
 use crate::plugins::hud::community::model::{
     CommunityPage, CommunityState, LetterSubWindow, Receivers,
 };
-use crate::plugins::hud::community::page::{caption, image, label_static, scroll_by_wheel, tiles};
+use crate::plugins::hud::community::page::{caption, label_static, scroll_by_wheel, tiles};
 use crate::plugins::hud::focus::{enter_pressed, EnterConsumed, HudWindow};
 use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare, BLACKSQUARE_PIECE};
-use crate::plugins::hud::modal_dialog::{MODAL_BOTTOM, MODAL_SCRIM, MODAL_SIDE, MODAL_TOP};
+use crate::plugins::hud::layer;
+use crate::plugins::hud::modal_dialog::{spawn_modal_frame, MODAL_SCRIM};
 use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::system_message::model::SystemMessageLog;
@@ -58,7 +59,6 @@ use crate::plugins::ui_v2::style::ImageButtonStyle;
 /// Host rect of both sub-windows (`ifletter.txt` `GDR_LETTER_READ` id 55 and
 /// `GDR_LETTER_WRITE` id 51, both `Rect="0,0,439,271"`).
 const PLATE_SIZE: (f32, f32) = (439.0, 271.0);
-const PLATE_DIR: &str = "media://interface/messagebox/msgbox2_window_";
 
 /// `GDR_LETTER_*_BG_1:CIFNormalTile` — the header field's tiled backing.
 const HEADER_BG_RECT: (f32, f32, f32, f32) = (16.0, 40.0, 407.0, 59.0);
@@ -186,7 +186,6 @@ pub fn apply_letter_sub_window(
         // updater's `normal` fallback (#640) covers it.
         ..default()
     };
-    let image = |rect, path: String| image(&asset_server, rect, s, path);
     let line = |rect: (f32, f32, f32, f32), text: &str| {
         label_static(rect, text.to_string(), LABEL_COLOR, Justify::Left, &font, s)
     };
@@ -205,8 +204,7 @@ pub fn apply_letter_sub_window(
                 ..default()
             },
             BackgroundColor(MODAL_SCRIM),
-            // Above the community shell's own GlobalZIndex(55).
-            GlobalZIndex(60),
+            layer::QUESTION,
             UiTargetCamera(camera),
         ))
         .with_children(|scrim| {
@@ -221,11 +219,7 @@ pub fn apply_letter_sub_window(
                     Pickable::default(),
                 ))
                 .with_children(|plate| {
-                    // the msgbox2_window_ ring: 16px sides, a 40px top strip
-                    // and a 16px bottom (modal_dialog's measured insets)
-                    for (rect, piece) in plate_ring(PLATE_SIZE.0, PLATE_SIZE.1) {
-                        plate.spawn(image(rect, format!("{PLATE_DIR}{piece}.ddj")));
-                    }
+                    spawn_modal_frame(plate, &asset_server, PLATE_SIZE.0, PLATE_SIZE.1, s);
                     for (rect, art) in [
                         (HEADER_BG_RECT, BG_TILE_B),
                         (BUTTONS_BG_RECT, BG_TILE_B),
@@ -456,24 +450,6 @@ fn buttons(window: &LetterSubWindow) -> Vec<(LetterSubButton, f32, &'static str,
     }
 }
 
-/// The 8 `msgbox2_window_` pieces around a `w x h` plate. The insets are the
-/// art's own extents, stated once in [`crate::plugins::hud::modal_dialog`].
-pub(super) fn plate_ring(w: f32, h: f32) -> [((f32, f32, f32, f32), &'static str); 8] {
-    let side = MODAL_SIDE;
-    let top = MODAL_TOP;
-    let bottom = MODAL_BOTTOM;
-    [
-        ((0.0, 0.0, side, top), "left_up"),
-        ((side, 0.0, w - 2.0 * side, top), "mid_up"),
-        ((w - side, 0.0, side, top), "right_up"),
-        ((0.0, top, side, h - top - bottom), "left_side"),
-        ((w - side, top, side, h - top - bottom), "right_side"),
-        ((0.0, h - bottom, side, bottom), "left_down"),
-        ((side, h - bottom, w - 2.0 * side, bottom), "mid_down"),
-        ((w - side, h - bottom, side, bottom), "right_down"),
-    ]
-}
-
 // --- Behavior ---------------------------------------------------------------
 
 /// Every button but Send leaves its window, whatever comes next.
@@ -673,21 +649,6 @@ mod test {
             ],
             "ifletterread.txt declares exactly Reply + Delete + Close"
         );
-    }
-
-    /// The plate ring covers the whole `439x271` host with no gap and no
-    /// overlap, at the insets the art measures.
-    #[test]
-    fn the_plate_ring_covers_the_host_edges() {
-        let ring = plate_ring(PLATE_SIZE.0, PLATE_SIZE.1);
-        let widths: f32 = ring[..3].iter().map(|((_, _, w, _), _)| w).sum();
-        assert_eq!(widths, PLATE_SIZE.0);
-        let (_, _, _, top_h) = ring[0].0;
-        let (_, side_y, _, side_h) = ring[3].0;
-        let (_, down_y, _, down_h) = ring[5].0;
-        assert_eq!(top_h + side_h + down_h, PLATE_SIZE.1);
-        assert_eq!(side_y, MODAL_TOP);
-        assert_eq!(down_y + down_h, PLATE_SIZE.1);
     }
 
     /// The sub-window over the open shell, with a connection to the agent server.

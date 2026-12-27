@@ -112,15 +112,49 @@ fn a_walk_across_the_region_border_ends_in_the_next_region() {
     assert_eq!(player.walk, None);
 }
 
+/// A place 19 units beyond the east border of a region is in the next one, and
+/// Hero is told it there.
+#[test]
+fn a_place_is_told_in_the_region_it_is_in() {
+    let (mut world, s, unique_id) = game();
+    send(&mut world, s, to(REGION, 1939));
+    let answer = MovementResponse {
+        unique_id,
+        has_destination: true,
+        region: REGION + 1,
+        x: 19,
+        y: 0,
+        z: 1419,
+        angle: 0,
+    };
+    assert_eq!(frames(&mut world, s), [wire(answer)]);
+}
+
 /// A refused move gets no answer, as in the original.
 #[test]
-fn a_target_off_the_grid_or_in_a_dungeon_is_refused_without_an_answer() {
+fn a_place_two_regions_away_or_in_a_dungeon_is_refused_without_an_answer() {
     let (mut world, s, uid) = game();
-    send(&mut world, s, to(REGION, 1921));
+    send(&mut world, s, to(REGION + 2, 19));
+    send(&mut world, s, to(REGION + 1, 1939));
     send(&mut world, s, to(0x8001, 100));
     assert_eq!(frames(&mut world, s), []);
     assert_eq!(world.take_events(), []);
     assert_eq!(world.player(uid).unwrap().walk, None);
+}
+
+/// On its way, a character goes on when it is asked to a place 5 units beside
+/// the one it is bound for. Once it stands, it goes there.
+#[test]
+fn a_place_beside_the_one_it_is_bound_for_changes_nothing() {
+    let (mut world, s, uid) = game();
+    send(&mut world, s, to(REGION, 1119));
+    frames(&mut world, s);
+    send(&mut world, s, to(REGION, 1124));
+    steps(&mut world, 3 * STEPS_PER_SECOND);
+    assert_eq!(frames(&mut world, s), []);
+    assert_eq!(x_of(&world, uid), 1119.0);
+    send(&mut world, s, to(REGION, 1124));
+    assert_eq!(opcodes(&frames(&mut world, s)), [0xB021]);
 }
 
 #[test]

@@ -49,6 +49,7 @@ use crate::plugins::dynamic_resource_loader::{
 use crate::plugins::effects::{rare, EffectCommandsExt};
 use crate::plugins::environment::TimeOfDay;
 use crate::plugins::error_text::Refusal;
+use crate::plugins::hud::layer;
 use crate::plugins::map::terrain::{Terrain, TerrainLoadState};
 use crate::plugins::nav::NavLocation;
 use crate::plugins::net::character_info::{CharacterInfo, MovementSpeed};
@@ -401,8 +402,7 @@ fn spawn_game_loading_overlay(
                 ..default()
             },
             BackgroundColor(Color::BLACK),
-            // above everything else the scene might draw
-            GlobalZIndex(200),
+            layer::LOADING,
             Pickable::IGNORE,
             UiTargetCamera(camera),
         ))
