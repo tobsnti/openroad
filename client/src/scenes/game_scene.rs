@@ -801,7 +801,9 @@ fn on_movement_position_update(
         } else if let Ok(mut movement) = remote_movement.get_mut(entity) {
             movement.target = None;
             // Reconcile the teleported Y with terrain (the update's Y is unreliable).
-            commands.entity(entity).insert(NeedsGroundSnap);
+            commands.entity(entity).insert(NeedsGroundSnap {
+                server_y: Some(render.y),
+            });
         }
     }
 }
@@ -1508,7 +1510,9 @@ fn spawn_remote_entity(
                 speed,
                 // Reconcile Y with the walkable surface once the region's nav
                 // mesh has loaded (the server Y floats/sinks the entity).
-                NeedsGroundSnap,
+                NeedsGroundSnap {
+                    server_y: Some(transform.translation.y),
+                },
                 // default stance; a weapon in the equipment overrides it
                 PreferredAnimationGroup("sword".to_string()),
                 transform,
@@ -1592,7 +1596,9 @@ fn spawn_remote_entity(
                 crate::plugins::net::entities::GateVolumeNeeded,
                 movement,
                 speed,
-                NeedsGroundSnap,
+                NeedsGroundSnap {
+                    server_y: Some(transform.translation.y),
+                },
                 transform,
                 Visibility::default(),
             ));
@@ -1638,7 +1644,9 @@ fn spawn_remote_entity(
                 CharacterRef(entity.ref_id),
                 movement,
                 speed,
-                NeedsGroundSnap,
+                NeedsGroundSnap {
+                    server_y: Some(transform.translation.y),
+                },
                 transform,
                 Visibility::default(),
             ));
@@ -1751,7 +1759,9 @@ fn spawn_remote_entity(
                     ref_id: entity.ref_id,
                     kept_for: *owner,
                 },
-                NeedsGroundSnap,
+                NeedsGroundSnap {
+                    server_y: Some(transform.translation.y),
+                },
                 transform,
                 Visibility::default(),
             ));

@@ -270,7 +270,9 @@ pub fn stand_after_the_ride(
     for rider in dismounted.read() {
         if let Ok(mut transform) = transforms.get_mut(rider) {
             transform.rotation = Quat::from_rotation_y(yaw_of(transform.rotation));
-            commands.entity(rider).try_insert(NeedsGroundSnap);
+            commands
+                .entity(rider)
+                .try_insert(NeedsGroundSnap::default());
         }
     }
 }

@@ -106,7 +106,9 @@ pub fn spawn_cos_entity(
         CharacterRef(params.ref_id),
         params.movement,
         params.speed,
-        NeedsGroundSnap,
+        NeedsGroundSnap {
+            server_y: Some(transform.translation.y),
+        },
         transform,
         Visibility::default(),
     ));
