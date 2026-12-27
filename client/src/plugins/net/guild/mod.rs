@@ -11,6 +11,7 @@
 
 pub mod level;
 mod news;
+pub mod union;
 mod update;
 
 use std::collections::HashSet;
@@ -26,6 +27,9 @@ use packets::agent::guild::{
     GuildPromoteRequest,
 };
 use packets::agent::guild_leadership::GuildMasterTransferAck;
+use packets::agent::guild_union::{
+    UnionData, UnionExpelRequest, UnionInviteRequest, UnionLeaveRequest,
+};
 use packets::agent::ingame::GuildInviteRequest;
 use packets::agent::spawn_reader::GuildTag;
 
@@ -39,6 +43,8 @@ use crate::plugins::net::entities::NetworkEntities;
 pub struct GuildRoster {
     /// The assembled record; `None` while the player is guildless (no push).
     pub data: Option<GuildData>,
+    /// The union that guild is in.
+    pub union: Option<UnionData>,
     /// Who joined and was not in the game since.
     newcomer: Option<u32>,
     /// Of whose login the player was told. Who logs off is struck out.
@@ -198,6 +204,25 @@ pub enum GuildAction {
     Promote { npc: u32 },
     /// 0x7258 — give the guild this many of the player's own skill points.
     Donate(u32),
+    /// 0x70FB — ask the master of another guild, by its spawn id, into the union.
+    Ally(u32),
+    /// 0x70FC — take the player's guild out of its union.
+    LeaveUnion,
+    /// 0x70FD — throw the guild of this number out of the union.
+    ExpelGuild(u32),
+}
+
+impl GuildAction {
+    /// The NPC of an action that the server takes at one only.
+    pub fn npc(&self) -> Option<u32> {
+        match self {
+            GuildAction::Found { npc, .. }
+            | GuildAction::Disband { npc }
+            | GuildAction::Leave { npc }
+            | GuildAction::Promote { npc } => Some(*npc),
+            _ => None,
+        }
+    }
 }
 
 /// Turn [`GuildAction`]s into wire packets.
@@ -236,6 +261,13 @@ fn send_guild_action(out: &NetOut, action: &GuildAction) {
             npc_unique_id: *npc,
         }),
         GuildAction::Donate(amount) => out.send(GuildDonateRequest { amount: *amount }),
+        GuildAction::Ally(unique_id) => out.send(UnionInviteRequest {
+            target_unique_id: *unique_id,
+        }),
+        GuildAction::LeaveUnion => out.send(UnionLeaveRequest),
+        GuildAction::ExpelGuild(guild_id) => out.send(UnionExpelRequest {
+            guild_id: *guild_id,
+        }),
     };
 }
 
@@ -372,6 +404,7 @@ impl Plugin for GuildPlugin {
                         on_guild_end,
                         on_guild_created,
                         on_guild_join_ack,
+                        union::on_union_data,
                         update::on_guild_update,
                     )
                         .chain(),
@@ -379,6 +412,7 @@ impl Plugin for GuildPlugin {
                     on_guild_command_acks,
                     on_guild_master_acks,
                     on_guild_level_acks,
+                    union::on_union_acks,
                     on_entity_guild,
                 ),
             )
@@ -394,6 +428,7 @@ mod tests {
     use crate::net::out::sent_by;
     use bytes::Bytes;
     use packets::agent::guild::{GuildUpdate, GUILD_CLASS_MEMBER};
+    use packets::agent::guild_union::{UnionExpelAck, UnionInviteAck, UnionLeaveAck};
 
     use crate::plugins::net::entities::NetworkId;
 
@@ -452,6 +487,10 @@ mod tests {
             .add_message::<GuildPromoteAck>()
             .add_message::<GuildDonateAck>()
             .add_message::<GuildUpdate>()
+            .add_message::<UnionData>()
+            .add_message::<UnionInviteAck>()
+            .add_message::<UnionLeaveAck>()
+            .add_message::<UnionExpelAck>()
             .add_message::<EntityGuild>()
             .add_message::<EntityGuildRemove>();
         app

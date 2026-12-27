@@ -69,12 +69,12 @@ impl GuildRoster {
                 }
                 told
             }
-            GuildUpdate::UnionJoined { .. }
-            | GuildUpdate::UnionChanged { .. }
-            | GuildUpdate::UnionLost { .. } => {
-                info!("guild: nothing reads what happens in the union yet");
+            GuildUpdate::UnionJoined { guild } => Vec::from_iter(self.guild_joins_the_union(guild)),
+            GuildUpdate::UnionChanged { change } => {
+                self.guild_of_the_union_changes(change);
                 Vec::new()
             }
+            GuildUpdate::UnionLost { loss } => Vec::from_iter(self.guild_leaves_the_union(loss)),
             GuildUpdate::Other { kind } => {
                 info!("guild: nothing reads the kind {kind} of 0x38F5 yet");
                 Vec::new()
@@ -167,7 +167,7 @@ fn change_guild(guild: &mut GuildData, change: &GuildChange) -> Vec<News> {
 }
 
 /// Gives `field` the value a change names for it, if it names one.
-fn set<T: Clone>(field: &mut T, value: &Option<T>) {
+pub(super) fn set<T: Clone>(field: &mut T, value: &Option<T>) {
     if let Some(value) = value {
         field.clone_from(value);
     }

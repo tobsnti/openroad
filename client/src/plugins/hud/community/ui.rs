@@ -14,8 +14,8 @@
 //! This is the owning shell mail needs (`docs/re/ui/mail-letter-window.md` §8
 //! step 1) and the one `docs/re/ui/hud-guild-window.md:382` prescribes; it
 //! replaces the underbar's "community window not implemented yet" stub. The
-//! guild, the friend and the letter page have a body; the guild relations, the
-//! war state and the blocking page stay empty containers.
+//! guild, the union, the friend and the letter page have a body; the war state and
+//! the blocking page stay empty containers.
 //!
 //! `ifcommunity.txt` declares **no tab strip** for the pages. The trees the
 //! original goes by do, in `res_ui`: one for the guild and one for the community
@@ -32,6 +32,7 @@ use crate::plugins::hud::community::guild::spawn_guild_page;
 use crate::plugins::hud::community::letter::spawn_letter_page;
 use crate::plugins::hud::community::letter_guild;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState};
+use crate::plugins::hud::community::union;
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::layout::HudLayouts;
 use crate::plugins::hud::scale::hud_scale;
@@ -51,24 +52,30 @@ const CONTENT_H: f32 = WINDOW_SIZE.1
 /// The rect all six page controls share (`ifcommunity.txt`), window space.
 const PAGE_RECT_WINDOW: (f32, f32, f32, f32) = (13.0, 61.0, 451.0, 320.0);
 
-/// The tabs: page, art and window rect. The art is that of `guild.2dt` 72 and
-/// of `cumunity_friend.2dt` 72 and 74. In both files the three records 72 to 74
-/// stand 12, 89 and 165 right of the page frame's corner and 22 above it.
-const TABS: [(CommunityPage, &str, (f32, f32, f32, f32)); 3] = [
+/// The tabs: page, art and window rect. The art is that of `guild.2dt` 72 and 73
+/// and of `cumunity_friend.2dt` 72 and 74. In both files the three records 72 to 74
+/// stand 12, 89 and 165 right of the page frame's corner and 22 above it. The fourth
+/// goes on from there (**ours**).
+const TABS: [(CommunityPage, &str, (f32, f32, f32, f32)); 4] = [
     (
         CommunityPage::Guild,
         "gil_info_tab",
         (31.0, 45.0, 72.0, 24.0),
     ),
     (
+        CommunityPage::GuildRelations,
+        "gil_relationship_tab",
+        (108.0, 45.0, 72.0, 24.0),
+    ),
+    (
         CommunityPage::Friend,
         "gil_friend_tab",
-        (108.0, 45.0, 72.0, 24.0),
+        (184.0, 45.0, 72.0, 24.0),
     ),
     (
         CommunityPage::Letter,
         "gil_note_tab",
-        (184.0, 45.0, 72.0, 24.0),
+        (261.0, 45.0, 72.0, 24.0),
     ),
 ];
 
@@ -134,7 +141,13 @@ pub fn spawn_community_window(
         return;
     };
     let s = hud_scale();
-    for file in [letter_guild::LIST_FILE, letter_guild::ROW_FILE] {
+    for file in [
+        letter_guild::LIST_FILE,
+        letter_guild::ROW_FILE,
+        union::PAGE_FILE,
+        union::UNION_FILE,
+        union::ROW_FILE,
+    ] {
         layouts.request(&asset_server, file);
     }
 

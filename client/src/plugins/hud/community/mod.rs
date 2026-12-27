@@ -10,6 +10,7 @@ pub mod model;
 pub mod notice_write;
 pub mod page;
 pub mod ui;
+pub mod union;
 
 use bevy::prelude::*;
 
@@ -29,6 +30,7 @@ impl Plugin for CommunityPlugin {
             .init_resource::<mailbox::Letters>()
             .init_resource::<mailbox::PickedLetter>()
             .init_resource::<notice_write::GuildNoticeWrite>()
+            .init_resource::<union::UnionView>()
             .add_systems(OnEnter(SceneState::GameWorld), ui::spawn_community_window)
             .add_systems(
                 OnExit(SceneState::GameWorld),
@@ -97,6 +99,7 @@ impl Plugin for CommunityPlugin {
                     guild::update_guild_roster,
                     guild::update_guild_notice,
                     letter::update_letter_list,
+                    union::update_union_page,
                 )
                     .run_if(
                         in_state(SceneState::GameWorld).or_else(in_state(SceneState::UiTesting)),
