@@ -596,21 +596,29 @@ resolver-taking accessors — no derive list mode can express either half.
 | `0x30BB` | EntityStallTitleUpdate | S→C | wired | title edits arrive here, not on 0xB0BA |
 | `0xB0B3` | StallTalkResponse | S→C | experimental | the viewer's snapshot on entering a stall: header, the listing as raw rows, then the viewer id list (#759) |
 
-## Job league (wire only — no consumer yet)
+## Jobs
 
-The `0x_0E_` block belongs to the job league (merchant/hunter/thief). The client
-dispatches twelve of its opcodes; **two** are wired, because only one pair's body is
-readable from frames of our own — see `packets/src/agent/job.rs` for the measured
-inventory of the rest (`0x70E2`/`0xB0E2` have the same shapes but an unknown action,
-`0x70EA` turned out to be five forms rather than one constant and is now wired, `0x34D5` is
-92 frames of one constant, and
-`0x30E0`/`0x30E6` have no frame at all).
+The guilds of the traders, the thieves and the hunters (`packets/src/agent/job.rs`). The layouts
+are as the original client builds and reads them and the original server writes them
+`[F OpenVSRO, e404152d5]`. Captured are three refusals alone, all `020300`: two of `0x70E6`, one
+of `0x70E2`. The codes are in `job_error`.
+
+| opcode | type | dir | status | notes |
+|---|---|---|---|---|
+| `0x70E1` | JobJoinRequest | C→S | experimental | `u32` unique id of the master, `u8 job`: 1 trader, 2 thief, 3 hunter |
+| `0xB0E1` | JobJoinResponse | S→C | experimental | `01`, `u8 job`, `u8` level, `u32` experience; or `02`, `u16` code |
+| `0x70E2` | JobLeaveRequest | C→S | wired | `u32` unique id of the master, captured once (`00000000`) |
+| `0xB0E2` | JobLeaveResponse | S→C | wired | `01`; or `02`, `u16` code, captured once (`020300`) |
+| `0x70E3` | JobAliasRequest | C→S | experimental | `u32` unique id of the master, `u8 kind`: 0 asks whether the alias is free, 1 takes it; the alias |
+| `0xB0E3` | JobAliasResponse | S→C | experimental | `01`, `u8 kind`, the alias; or `02`, `u16` code, `u8 kind`, the alias |
+| `0x70E6` | JobHistoryRequest | C→S | wired | `u32` unique id of the master, captured twice (`00000000`, `57010000`) |
+| `0xB0E6` | JobHistoryResponse | S→C | wired | `01`, then `u8` level and `u32` experience of the trader, the thief and the hunter `[I]` for the order; or `02`, `u16` code, captured twice (`020300`) |
+
+## Game guide
 
 | opcode | type | dir | status | notes |
 |---|---|---|---|---|
 | `0x70EA` | GameGuideFlagRequest | C→S | wired | eight bytes written as one blob (`0081eda0`: `FUN_00508fe0(&stack0x00000004, 8)`), carrying one `u64` flag word (the `0xB0EA` handler `00881690` reads it with a single 8-byte read at `008816c3` and shifts it with `__allshr`; the upper half is zero in all 177 captured frames). **Nine** forms, and in every one the word has **exactly one bit set** — 2^0, 2^1, 2^4, 2^6, 2^8, 2^9, 2^16, 2^21 and 2^24, counted as **independent** observations rather than frames: 13/11/2/33/22/41/3/11/33 = 169 of 177. The four low bits were added 2026-10-29: this row used to say byte 0 is never non-zero, which was a property of the sample (all established characters), not of the field — a freshly created character sends them. **It wants an answer**: unanswered the client repeats the same bit (14x in one session), answered with `0xB0EA` every bit goes exactly once. Which bit means which topic is [U]: the caller supplies the mask and `0081eda0` has no caller in this binary |
-| `0x70E6` | JobNpcRequest | C→S | wired | one `u32`, captured twice (`00000000`, `57010000`); the same four bytes are the whole body of the selection request `0x7045`, and 343 resolves through `0x3019` to an NPC's `unique_id` (ref 2037). What it asks of the NPC is `[U]` — both captures were refused |
-| `0xB0E6` | JobNpcResponse | S→C | wired | `u8 result` + `u16` code on the error arm; both captured frames are `02 03 00`, 43–51 ms after their request. Code 3 is **not** "no target" (a real NPC's gid got it too) and the success tail is unknown, so nothing is decoded past the code |
 
 ## Consignment (wire only — no consumer yet, see EP-17)
 

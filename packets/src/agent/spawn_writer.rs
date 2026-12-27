@@ -181,7 +181,7 @@ fn record(w: &mut Writer, e: &SpawnedEntity, resolver: &impl RefResolver) -> Opt
             w.mask(mask.as_ref(), resolver)?;
             w.character_head(e)?;
             w.string(e.name.as_deref()?);
-            w.bytes(&bytes.after_name);
+            w.bytes(&[bytes.job, bytes.job_level, bytes.after_job]);
             // The riding byte announces the mount's id, as the interaction's
             // flags announce its parts.
             w.u8(*riding);
@@ -194,9 +194,12 @@ fn record(w: &mut Writer, e: &SpawnedEntity, resolver: &impl RefResolver) -> Opt
             w.u8(bytes.around_mode[1]);
             let guild = e.guild.as_ref();
             w.string(guild.map_or("", |g| g.name.as_str()));
-            w.u32(*guild_after_name);
-            w.string(guild.map_or("", |g| g.granted_nick.as_str()));
-            w.bytes(guild_tail);
+            let mut worn = equipment.iter();
+            if !worn.any(|(ref_id, _)| resolver.item_is_suit(*ref_id)) {
+                w.u32(*guild_after_name);
+                w.string(guild.map_or("", |g| g.granted_nick.as_str()));
+                w.bytes(guild_tail);
+            }
             if *interact_mode == 4 {
                 let (title, value) = stall.as_ref()?;
                 w.string(title);

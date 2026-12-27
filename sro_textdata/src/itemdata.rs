@@ -534,6 +534,15 @@ impl ItemDataRow {
         Some((tid1, tid2, tid3, tid4))
     }
 
+    /// Whose suit this item is: 1 a trader's, 2 a thief's, 3 a hunter's
+    /// [F OpenVSRO, e404152d5].
+    pub fn suit(&self) -> Option<u8> {
+        match self.type_ids {
+            [3, 1, 7, job @ 1..=3] => Some(job as u8),
+            _ => None,
+        }
+    }
+
     /// Whether this item is equipment (`TID1/2 == 3/1`: weapons, armor,
     /// accessories, shields). Equipment carries an extra optimization-level byte
     /// in the entity-spawn stream, so the spawn parser branches on this.

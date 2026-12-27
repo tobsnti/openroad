@@ -773,16 +773,17 @@ packets! {
     0x7117 => PetRenameRequest { c2s, rate: Action },
     0x7420 => PetSettingsChangeRequest { c2s, rate: Action },
 
-    // Job league (see agent/job.rs). The one pair our own captures decode:
-    // 0x70E6 carries the gid of an NPC (the same four bytes the selection
-    // request 0x7045 sends), 0xB0E6 answers with the family's shared
-    // result/code shape. The other ten opcodes the client dispatches in this
-    // block stay unwired — three of them have frames whose fields cannot be
-    // split from one constant value, and naming the rest would mean naming an
-    // action no capture of ours shows. agent/job.rs lists each with its bodies.
-    0x70E6 => JobNpcRequest { c2s, rate: Action },
+    // The guilds of the jobs (agent/job.rs).
+    0x70E1 => JobJoinRequest { c2s, rate: Action },
+    0x70E2 => JobLeaveRequest { c2s, rate: Action },
+    0x70E3 => JobAliasRequest { c2s, rate: Action },
+    0x70E6 => JobHistoryRequest { c2s, rate: Action },
+    0xB0E1 => JobJoinResponse { s2c },
+    0xB0E2 => JobLeaveResponse { s2c },
+    0xB0E3 => JobAliasResponse { s2c },
+    0xB0E6 => JobHistoryResponse { s2c },
+
     0x70EA => GameGuideFlagRequest { c2s, rate: Action },
-    0xB0E6 => JobNpcResponse { s2c },
 
     // Consignment "avatar market" (see agent/consignment.rs,
     // docs/net-mail-consignment-0x7309.md). Spec-derived: no packet_dump exists

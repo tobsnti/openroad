@@ -156,6 +156,9 @@ impl RefResolver for TextdataResolver<'_> {
     fn item_is_equipment(&self, ref_id: u32) -> bool {
         self.tables().item_is_equipment(ref_id)
     }
+    fn item_is_suit(&self, ref_id: u32) -> bool {
+        self.tables().item_is_suit(ref_id)
+    }
 
     fn skill_is_aura(&self, skill_id: u32) -> bool {
         self.tables().skill_is_aura(skill_id)

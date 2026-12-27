@@ -2366,6 +2366,9 @@ mod test {
         fn item_is_equipment(&self, _: u32) -> bool {
             false
         }
+        fn item_is_suit(&self, _: u32) -> bool {
+            false
+        }
         fn skill_is_aura(&self, _: u32) -> bool {
             false
         }
