@@ -88,18 +88,30 @@ pub struct GroundItem {
 const TOWNS: [&str; 7] = ["CH", "WC", "KT", "EU", "CA", "SD_M_AREA", "SD_T_AREA"];
 
 /// What an NPC of a town offers by its trade, which its code name has next: the
-/// smiths repair, the stables keep animals, and the guilds are founded at the
-/// last [F OpenVSRO, e404152d5].
-const TRADES: [(&str, &[u8]); 4] = [
+/// smiths repair, the stables keep animals, the guilds are founded at the
+/// fourth, and the others are masters of the traders (0x14), the thieves and the
+/// hunters [F OpenVSRO, e404152d5].
+const TRADES: [(&str, &[u8]); 11] = [
     ("SMITH", &[0x04, 0x20]),
     ("ARMOR", &[0x04]),
     ("HORSE", &[STORE, 0x0B]),
     ("GUILD", &[STORE, 0x0F]),
+    ("DOCTOR", &[0x14]),
+    ("DESIGNER", &[0x14]),
+    ("MERCHANT", &[0x14]),
+    ("THIEF", &[0x15]),
+    ("GENARAL_SW", &[0x16]),
+    ("MINISTER", &[0x16]),
+    ("HUNTER", &[0x16]),
 ];
 
 /// Who founds the guilds in Jangan. The general of this name in Donwhang does
 /// not.
 const GUILDS_IN_JANGAN: &str = "NPC_CH_GENARAL_SP";
+
+/// The master of the thieves in their den. `NPC_TD_THIEF_BUY` and `_A` to `_D`
+/// beside it are none.
+const THIEVES_IN_THE_DEN: &str = "NPC_TD_THIEF_SELL";
 
 /// The guides, 2031 and 19497 in the user's data [V original server].
 const GUIDES: [&str; 2] = ["NPC_CH_SOLDIER_EM1", "NPC_EU_ADVICE3"];
@@ -121,7 +133,7 @@ const TALKERS: [u32; 7] = [2003, 2004, 2005, 2008, 2009, 2021, 3861];
 /// the captures have just that [V capture, peer vSRO].
 ///
 /// Who sells trade goods, a `SPECIAL` by name, opens no store here, for there is
-/// no trade yet. What the original adds for the jobs, the fortresses and the
+/// no trade yet. What the original adds for that trade, the fortresses and the
 /// arena is left out, too.
 pub(crate) fn options(refdata: &RefData, ref_id: u32) -> Vec<u8> {
     let name = refdata.code_name(ref_id).unwrap_or_default();
@@ -154,6 +166,7 @@ fn by_trade(name: &str) -> &'static [u8] {
     };
     let trade = match name {
         GUILDS_IN_JANGAN => "GUILD",
+        THIEVES_IN_THE_DEN => "THIEF",
         _ => TOWNS.iter().find_map(after).unwrap_or_default(),
     };
     let its = TRADES.iter().find(|(start, _)| trade.starts_with(start));
