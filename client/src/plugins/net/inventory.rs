@@ -337,36 +337,10 @@ impl Inventory {
         let (Some(from), Some(into)) = (self.get(source), self.get(target)) else {
             return false;
         };
-        if from.ref_id != into.ref_id {
-            return false;
-        }
-        let Some(max_stack) = item_data
-            .get(&(from.ref_id as i32))
-            .and_then(|row| row.max_stack())
-            .filter(|max| *max > 1)
-        else {
+        let Some((now, left)) = merged(from, into, amount, item_data) else {
             return false;
         };
-        let (Some(from_count), Some(into_count)) = (stack_count(from), stack_count(into)) else {
-            return false;
-        };
-
-        // The server echoes the whole source stack as `amount`; clamp to what
-        // we believe is actually there so a stale model cannot invent items.
-        let offered = amount.min(from_count);
-        let space = (max_stack as u16).saturating_sub(into_count);
-        let moved = offered.min(space);
-        if moved == 0 {
-            return false;
-        }
-        let left = from_count - moved;
-        info!(
-            "inventory: merged {moved} of ref {} from slot {source} into {target} \
-             ({into_count} -> {}, {left} left behind) [S]",
-            from.ref_id,
-            into_count + moved,
-        );
-        set_stack(self.slots[target as usize].as_mut(), into_count + moved);
+        set_stack(self.slots[target as usize].as_mut(), now);
         if left == 0 {
             self.slots[source as usize] = None;
         } else {
@@ -495,6 +469,31 @@ impl Inventory {
             .map(|item| item.slot)
             .collect()
     }
+}
+
+/// How many pieces came in where `item` lies now and `held` lay before, as an answer of
+/// the server names what a slot holds then. `None` for an item that does not stack.
+pub fn came_in(item: &InventoryItem, held: Option<&InventoryItem>) -> Option<u16> {
+    let held = held.filter(|held| held.ref_id == item.ref_id);
+    let before = held.and_then(stack_count).unwrap_or(0);
+    stack_count(item).map(|now| now.saturating_sub(before))
+}
+
+/// What `into` and `from` hold once up to `amount` of the stack `from` lie on `into`, or
+/// `None` where nothing does: they are not the same item, not stacks, or `into` is full.
+/// The server echoes the whole stack as `amount`, so what we believe is there counts.
+pub fn merged(
+    from: &InventoryItem,
+    into: &InventoryItem,
+    amount: u16,
+    item_data: &crate::plugins::textdata::ClientItemData,
+) -> Option<(u16, u16)> {
+    let row = item_data.get(&(from.ref_id as i32))?;
+    let most = row.max_stack().filter(|most| *most > 1)? as u16;
+    let (from_count, into_count) = (stack_count(from)?, stack_count(into)?);
+    let moved = amount.min(from_count).min(most.saturating_sub(into_count));
+    let merges = from.ref_id == into.ref_id && moved > 0;
+    merges.then_some((into_count + moved, from_count - moved))
 }
 
 /// The stack size of an item, or `None` for a class that has no stack.

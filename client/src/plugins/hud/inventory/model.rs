@@ -30,7 +30,7 @@ use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::system_message::lines;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
-use crate::plugins::net::inventory::{stack_count, Inventory, AMMO_SLOT};
+use crate::plugins::net::inventory::{came_in, Inventory, AMMO_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_INVENTORY;
 use crate::plugins::settings::options::GameOptions;
@@ -379,13 +379,7 @@ pub fn on_inventory_operation_response(
                         item.ref_id, item.slot
                     );
                     for mut inventory in inventories.iter_mut() {
-                        // The wire has what the slot holds now, the line tells what came in.
-                        let before = inventory
-                            .get(item.slot)
-                            .filter(|held| held.ref_id == item.ref_id)
-                            .and_then(stack_count)
-                            .unwrap_or(0);
-                        let pieces = stack_count(&item).map(|now| now.saturating_sub(before));
+                        let pieces = came_in(&item, inventory.get(item.slot));
                         let name = item_name(&item_data, &names, item.ref_id);
                         log.push(lines::item_gained(&name, pieces, &ui));
                         inventory.gain_item(item.clone());

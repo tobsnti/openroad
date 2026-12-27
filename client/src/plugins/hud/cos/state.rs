@@ -26,9 +26,13 @@ use packets::agent::pet::{
     CosBody, CosGrowth, CosKind, PetData, PetUpdate, PetUpdatePayload, PET_UPDATE_UNSUMMONED,
 };
 
-use crate::plugins::net::inventory::Inventory;
+use crate::plugins::hud::system_message::lines;
+use crate::plugins::hud::system_message::model::SystemMessageLog;
+use crate::plugins::net::inventory::{came_in, merged, set_stack, Inventory};
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientCharacterData, ClientLevelData, Tables};
+use crate::plugins::textdata::{
+    item_name, ClientCharacterData, ClientItemData, ClientLevelData, Tables,
+};
 
 /// HGP is stored per-10,000. Re-exported from `packets` rather than declared
 /// here: this used to be a second copy of the same 10,000 that the packet crate
@@ -347,20 +351,27 @@ impl Cos {
         self.body.items.push(item);
     }
 
-    /// Move a bag entry between two of the pet's own slots (op 16). Whole-slot
-    /// relocate-or-swap, exactly like [`crate::plugins::net::inventory::Inventory::apply_move`]:
-    /// the ack echoes a quantity, but the authoritative server relocates whole
-    /// slots, and splitting here would drift from it.
-    pub fn bag_move(&mut self, source: u8, target: u8) {
+    /// Move a bag entry between two of the pet's own slots (op 16). As in a chest, two
+    /// stacks of one item merge, and anything else relocates or swaps.
+    pub fn bag_move(&mut self, source: u8, target: u8, amount: u16, items: &ClientItemData) {
         if source == target {
             return;
         }
         let Some(mut moved) = self.bag_take(source) else {
             return;
         };
-        if let Some(mut swapped) = self.bag_take(target) {
-            swapped.slot = source;
-            self.body.items.push(swapped);
+        if let Some(mut held) = self.bag_take(target) {
+            if let Some((now, left)) = merged(&moved, &held, amount, items) {
+                set_stack(Some(&mut held), now);
+                self.body.items.push(held);
+                if left > 0 {
+                    set_stack(Some(&mut moved), left);
+                    self.body.items.push(moved);
+                }
+                return;
+            }
+            held.slot = source;
+            self.body.items.push(held);
         }
         moved.slot = target;
         self.body.items.push(moved);
@@ -385,6 +396,7 @@ pub fn apply_cos_bag_ops(
     tables: Res<Tables>,
     mut state: ResMut<CosState>,
     mut inventories: Query<&mut Inventory, With<Player>>,
+    mut log: ResMut<SystemMessageLog>,
 ) {
     let item_data = &tables.item_data;
     for msg in reader.read() {
@@ -399,11 +411,21 @@ pub fn apply_cos_bag_ops(
         };
         match op {
             InventoryOperationResult::GroundToPet { .. } => match op.pet_pickup_item(&*item_data) {
-                Some(item) => cos.bag_put(item),
+                Some(item) => {
+                    let pieces = came_in(&item, cos.bag_get(item.slot));
+                    let name = item_name(item_data, &tables.text_names, item.ref_id);
+                    log.push(lines::item_gained(&name, pieces, &tables.ui_strings));
+                    cos.bag_put(item);
+                }
                 None => warn!("cos bag: op 17 item payload not understood — capture 0xB034"),
             },
-            InventoryOperationResult::PetToPet { source, target, .. } => {
-                cos.bag_move(*source, *target);
+            InventoryOperationResult::PetToPet {
+                source,
+                target,
+                amount,
+                ..
+            } => {
+                cos.bag_move(*source, *target, *amount, item_data);
             }
             InventoryOperationResult::PetToInventory {
                 pet_slot,
@@ -449,6 +471,10 @@ fn cos_bag_op_target(op: &InventoryOperationResult) -> Option<u32> {
 mod test {
     use super::*;
     use packets::agent::character_data::{ItemTypeData, RentInfo};
+
+    use crate::assets::textdata::itemdata::ItemData;
+    use crate::assets::textdata::test_row;
+    use crate::plugins::net::inventory::stack_count;
 
     fn bag_item(slot: u8, ref_id: u32) -> InventoryItem {
         InventoryItem {
@@ -647,28 +673,47 @@ mod test {
         }
     }
 
-    /// Op 16 is the one pet op that stays inside the bag, and it is a
-    /// whole-slot relocate-or-swap — the same rule `Inventory::apply_move`
-    /// follows, so the client cannot drift from the authoritative server.
+    /// Op 16 is the one pet op that stays inside the bag. Whatever lies in the
+    /// two slots trades places, as in a chest.
     #[test]
     fn cos_bag_move_relocates_and_swaps_whole_slots() {
         let mut cos = pick_pet(vec![bag_item(0, 11), bag_item(3, 22)]);
+        let items = ClientItemData::default();
 
         // relocate into an empty slot
-        cos.bag_move(0, 5);
+        cos.bag_move(0, 5, 1, &items);
         assert!(cos.bag_get(0).is_none());
         assert_eq!(cos.bag_get(5).map(|i| i.ref_id), Some(11));
 
         // swap with an occupied one
-        cos.bag_move(5, 3);
+        cos.bag_move(5, 3, 1, &items);
         assert_eq!(cos.bag_get(3).map(|i| i.ref_id), Some(11));
         assert_eq!(cos.bag_get(5).map(|i| i.ref_id), Some(22));
         assert_eq!(cos.body.items.len(), 2);
 
         // a move from an empty slot changes nothing
-        cos.bag_move(7, 1);
+        cos.bag_move(7, 1, 1, &items);
         assert_eq!(cos.body.items.len(), 2);
         assert!(cos.bag_get(1).is_none());
+    }
+
+    /// Of a stack as much goes onto another one as that has room for.
+    #[test]
+    fn two_stacks_in_the_bag_of_a_pet_become_one() {
+        let mut row = vec![String::from("0"); 161];
+        row[57] = "50".into();
+        let items = ClientItemData::from_data(ItemData([(4, test_row(row))].into()));
+        let merged = |counts: [u16; 2]| {
+            let mut stacks = vec![bag_item(0, 4), bag_item(1, 4)];
+            for (stack, count) in stacks.iter_mut().zip(counts) {
+                set_stack(Some(stack), count);
+            }
+            let mut cos = pick_pet(stacks);
+            cos.bag_move(0, 1, counts[0], &items);
+            [0, 1].map(|slot| cos.bag_get(slot).and_then(stack_count))
+        };
+        assert_eq!(merged([5, 40]), [None, Some(45)]);
+        assert_eq!(merged([30, 40]), [Some(20), Some(50)]);
     }
 
     /// Ops 26/27 carry no item record, only two slot numbers — so the bag
