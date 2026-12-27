@@ -120,49 +120,10 @@ mod test {
     /// never change-flags a `Node`, which is what would re-run the layout.
     #[test]
     fn a_moved_anchor_carries_its_overlay_without_touching_any_node() {
-        use bevy::camera::{ComputedCameraValues, RenderTargetInfo, Viewport};
+        use crate::plugins::hud::window_smoke::layout_app;
         use bevy::ui::UiGlobalTransform;
 
-        let mut app = App::new();
-        app.add_plugins((
-            MinimalPlugins,
-            bevy::asset::AssetPlugin::default(),
-            bevy::image::ImagePlugin::default(),
-            bevy::transform::TransformPlugin,
-            bevy::camera::visibility::VisibilityPlugin,
-            bevy::text::TextPlugin,
-            bevy::window::WindowPlugin {
-                primary_window: None,
-                exit_condition: bevy::window::ExitCondition::DontExit,
-                ..default()
-            },
-            bevy::input::InputPlugin,
-            bevy::picking::DefaultPickingPlugins,
-            bevy::ui::UiPlugin,
-        ));
-        app.init_asset::<bevy::image::TextureAtlasLayout>()
-            .init_asset::<Mesh>()
-            .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();
-        let camera = app
-            .world_mut()
-            .spawn((
-                Camera2d,
-                Camera {
-                    computed: ComputedCameraValues {
-                        target_info: Some(RenderTargetInfo {
-                            physical_size: UVec2::new(800, 600),
-                            scale_factor: 1.0,
-                        }),
-                        ..default()
-                    },
-                    viewport: Some(Viewport {
-                        physical_size: UVec2::new(800, 600),
-                        ..default()
-                    }),
-                    ..default()
-                },
-            ))
-            .id();
+        let (mut app, camera) = layout_app(UVec2::new(800, 600));
 
         let mut commands = app.world_mut().commands();
         let root = spawn_world_anchor_root(&mut commands, camera);

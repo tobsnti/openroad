@@ -78,7 +78,7 @@ pub(crate) fn strike(world: &mut World, by: u32, target: u32, skill: AttackSkill
         target: blow.takes,
         kind,
     };
-    let both = seeing_both(world, target, by);
+    let both = seeing_both(world, target, Some(by));
     world.broadcast(&both, Packet::ObjectActionUpdate(update));
     if skill.cast.casting_ms == 0 {
         hurt(world, target, dealt, counted);
@@ -103,7 +103,7 @@ fn step(world: &mut World) {
             target: blow.takes,
             kind,
         };
-        let both = seeing_both(world, blow.target, blow.by);
+        let both = seeing_both(world, blow.target, Some(blow.by));
         world.broadcast(&both, Packet::SkillEnd(end));
         hurt(world, blow.target, dealt, counted);
     }
@@ -138,7 +138,7 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, u32, Hits) {
     let dice = dice.get(&by).and_then(|dice| dice.get(&skill.cast.skill));
     let mut dice = dice.copied().unwrap_or_default();
     let blow = (hitter, guard);
-    let (hits, dealt) = damage::roll(&blow, None, &skill, &mut hp, &mut dice, world.chance());
+    let (hits, dealt) = damage::roll(&blow, None, &skill, 100, &mut hp, &mut dice, world.chance());
     let all = &mut world.state_mut::<Blows>().dice;
     all.entry(by).or_default().insert(skill.cast.skill, dice);
     match world.mount_mut(target) {

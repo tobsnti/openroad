@@ -22,6 +22,7 @@ use packets::agent::prelude::*;
 use crate::net::out::NetOut;
 use crate::plugins::camera::CinematicCamera2;
 use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource};
+use crate::plugins::hud::modal_dialog::{modal_plate, modal_scrim};
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::{ClientCharacterData, ClientItemIndex, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::{ButtonSound, ImageButtonStyle};
@@ -1521,11 +1522,8 @@ pub fn on_check_name_response(
 /// The `Section = WCreate` confirmation modal: the name about to be created,
 /// the original's own confirmation question, and the two 76x32 buttons.
 ///
-/// Idea: this is char-select's delete-confirm shape, reused rather than
-/// re-derived — a full-screen scrim that eats the clicks behind it, carrying
-/// the warning frame at its native size. The frame's own rect is `0,0,248,128`,
-/// i.e. code-placed in the original (UNKNOWN), so centring it is our choice and
-/// matches the sibling modal already on screen one step earlier.
+/// The same shape as the question before a character is deleted. The original
+/// puts the frame in the middle of the screen too [F OpenVSRO, e404152d5].
 fn create_confirm_modal(
     character_name: &str,
     assets: &IntroV2Assets,
@@ -1552,23 +1550,12 @@ fn create_confirm_modal(
     let (cx, cy, cw, chh) = WCREATE_CANCEL_RECT;
 
     bsn! {
+        @modal_scrim()
         CreateConfirmModal
         CharCreateRoot
         Name("Character Create Confirm Modal")
-        Node {
-            position_type: PositionType::Absolute,
-            width: percent(100),
-            height: percent(100),
-        }
-        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.75))
         Children [
-            ImageNode { image: {window}, image_mode: NodeImageMode::Stretch }
-            Node {
-                position_type: PositionType::Absolute,
-                width: px(WCREATE_W),
-                height: px(WCREATE_H),
-                margin: {UiRect::all(Val::Auto)},
-            }
+            @modal_plate(window, WCREATE_W, WCREATE_H)
             Children [
                     // @label() starts transparent for the intro fade
                     // systems, which never run on this modal.

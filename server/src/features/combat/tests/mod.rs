@@ -1,9 +1,11 @@
 mod ailment;
+mod area;
 mod attack;
 mod blow;
 mod death;
 mod kill;
 mod recovery;
+mod sight;
 mod skill;
 mod stance;
 mod wear;

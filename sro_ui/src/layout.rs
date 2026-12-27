@@ -47,7 +47,7 @@ use std::collections::HashMap;
 
 use bevy::prelude::*;
 use sro_layout::resinfo::{Element, InterfaceText, Section, Value};
-use sro_layout::tree::{self, LayoutNode};
+use sro_layout::tree::{self, CtlKey, LayoutNode};
 
 use crate::loader::InterfaceTextAsset;
 use crate::node::{abs_node, text_px};
@@ -130,6 +130,8 @@ pub fn control_by_id(section: &Section, id: i32) -> Option<&Element> {
 #[derive(Debug, Default)]
 pub struct LayoutEntities {
     pub by_name: HashMap<String, Entity>,
+    /// Unique within a window, also for `.2dt`, whose `ID`s repeat.
+    pub by_key: HashMap<CtlKey, Entity>,
     pub by_id: HashMap<i32, Entity>,
     /// The `Text` child of each control that has one, by control `ID` — what
     /// a window writes its live values into.
@@ -256,7 +258,8 @@ pub fn lower_edge_node(x: f32, bottom: f32, (w, h): (f32, f32), s: f32) -> Node 
     }
 }
 
-fn rect_of(node: &LayoutNode) -> (f32, f32, f32, f32) {
+/// The rect of a control, as the node builders take it.
+pub fn rect_of(node: &LayoutNode) -> (f32, f32, f32, f32) {
     let r = node.rect;
     (r.x as f32, r.y as f32, r.w as f32, r.h as f32)
 }
@@ -280,6 +283,7 @@ pub fn spawn_controls<'a>(
         let node = LayoutNode::from_element(element);
         let (entity, text) = spawn_node(commands, asset_server, strings, font, &node, parent, s);
         out.by_name.insert(element.name.clone(), entity);
+        out.by_key.insert(node.key, entity);
         if let Some(Value::Integer(id)) = element.entries.get("ID") {
             out.by_id.insert(*id, entity);
             if let Some(text) = text {
@@ -476,13 +480,14 @@ fn resolve_layout_frames(
             continue;
         }
         let rects = frame_piece_rects(frame.size.x, frame.size.y, sizes);
-        commands
-            .entity(entity)
-            .remove::<LayoutFrame>()
-            .with_children(|parent| {
-                for (rect, image) in rects.into_iter().zip(frame.pieces.clone()) {
+        let (images, scale) = (frame.pieces.clone(), frame.scale);
+        // One command: a window built anew in the same frame has taken its frame
+        // away by then, and pieces without a parent would stay on the screen.
+        let draw = move |mut frame: EntityWorldMut| {
+            frame.remove::<LayoutFrame>().with_children(|parent| {
+                for (rect, image) in rects.into_iter().zip(images) {
                     parent.spawn((
-                        abs_node(rect, frame.scale),
+                        abs_node(rect, scale),
                         ImageNode {
                             image,
                             image_mode: NodeImageMode::Stretch,
@@ -494,6 +499,8 @@ fn resolve_layout_frames(
                     ));
                 }
             });
+        };
+        commands.entity(entity).queue_silenced(draw);
     }
 }
 
@@ -727,6 +734,28 @@ mod test {
             Some(Rect::new(0.0, 0.0, 32.0, 16.0))
         );
         assert!(app.world().get::<LayoutArt>(control).is_none());
+    }
+
+    #[test]
+    fn a_frame_that_is_gone_leaves_no_pieces() {
+        let mut app = App::new();
+        let mut images = Assets::<Image>::default();
+        let piece = images.add(Image::default());
+        app.insert_resource(images);
+        let frame = LayoutFrame {
+            pieces: std::array::from_fn(|_| piece.clone()),
+            size: Vec2::splat(64.0),
+            scale: 1.0,
+        };
+        let frame = app.world_mut().spawn(frame).id();
+        let build_anew = move |mut commands: Commands| commands.entity(frame).despawn();
+        app.add_systems(
+            Update,
+            (build_anew, resolve_layout_frames).chain_ignore_deferred(),
+        );
+        app.update();
+        let mut pieces = app.world_mut().query::<&ImageNode>();
+        assert_eq!(pieces.iter(app.world()).count(), 0);
     }
 
     /// Spawning places every control from its own rect, keys it by name and

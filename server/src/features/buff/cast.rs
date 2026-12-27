@@ -1,6 +1,5 @@
 //! The buffs a character casts on itself with 0x7074 `01 04 <id> 00`, how long
-//! they run, and what they add to its values and its hits meanwhile. The states
-//! an imbue puts on a target and the jump of lightning's come in a later change.
+//! they run, and what they add to its values and its hits meanwhile.
 //!
 //! Idea: a cast is two steps, [`begin`] and [`finish`], with the casting time
 //! between them. A buff that waits its turn is cast in the queue of the

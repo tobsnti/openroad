@@ -84,50 +84,80 @@ pub struct GroundItem {
     pub decays: u64,
 }
 
-/// What a click on these NPCs offers besides their teleport services, as the
-/// vSRO server sends it in the NPC's spawn and in its selection (0xB045)
-/// [V capture, peer vSRO]. The original gives them by the NPC's code name, except
-/// for 02, the talk, which its quests and events add [F OpenVSRO, e404152d5].
-const OPTIONS: [(u32, &[u8]); 10] = [
-    (2003, &[0x01, 0x02, 0x04, 0x20]), // NPC_CH_SMITH
-    (2004, &[0x01, 0x02, 0x04]),       // NPC_CH_ARMOR
-    (2005, &[0x01, 0x02]),             // NPC_CH_POTION
-    (2008, &[0x01, 0x02]),             // NPC_CH_ACCESSORY
-    (2009, &[0x01, 0x02, 0x0B]),       // NPC_CH_HORSE
-    (2013, &[0x01, 0x03]),             // NPC_CH_WAREHOUSE_M
-    (2014, &[0x01, 0x03]),             // NPC_CH_WAREHOUSE_W
-    (2021, &[0x01, 0x02, 0x0F]),       // NPC_CH_GENARAL_SP, selection only
-    (2037, &[0x08]),                   // NPC_CH_SOLDIER_SO1, selection only
-    (3861, &[0x02]),                   // NPC_CH_EVENT_KISAENG1, selection only
+/// The towns, as the code names of their NPCs begin after `NPC_`.
+const TOWNS: [&str; 7] = ["CH", "WC", "KT", "EU", "CA", "SD_M_AREA", "SD_T_AREA"];
+
+/// What an NPC of a town offers by its trade, which its code name has next: the
+/// smiths repair, the stables keep animals, and the guilds are founded at the
+/// last [F OpenVSRO, e404152d5].
+const TRADES: [(&str, &[u8]); 4] = [
+    ("SMITH", &[0x04, 0x20]),
+    ("ARMOR", &[0x04]),
+    ("HORSE", &[STORE, 0x0B]),
+    ("GUILD", &[STORE, 0x0F]),
 ];
 
-/// The NPCs the original server gives service 0x1E, the guides, by a part of
-/// their code name [V original server]: 2031 and 19497 in the user's data.
+/// Who founds the guilds in Jangan. The general of this name in Donwhang does
+/// not.
+const GUILDS_IN_JANGAN: &str = "NPC_CH_GENARAL_SP";
+
+/// The guides, 2031 and 19497 in the user's data [V original server].
 const GUIDES: [&str; 2] = ["NPC_CH_SOLDIER_EM1", "NPC_EU_ADVICE3"];
-const GUIDE_SERVICE: u8 = 0x1E;
 
-/// The option of a talk.
+/// The options of a store, of a talk, of a warehouse and of a guide.
+const STORE: u8 = 0x01;
 pub(crate) const TALK: u8 = 0x02;
+const WAREHOUSE: u8 = 0x03;
+const GUIDE: u8 = 0x1E;
 
-/// What NPC model `ref_id` offers, ascending, as the original writes an NPC's
-/// services [V original server]: the options of [`OPTIONS`], the services of
-/// the teleport point the model owns ([`services`]) and 0x1E for a
-/// guide. An NPC that gives a quest talks [F OpenVSRO, e404152d5]. One with none
-/// of these offers nothing.
+/// The NPCs a vSRO server's records give a talk [V capture, peer vSRO] while
+/// this one has no quest of theirs yet.
+const TALKERS: [u32; 7] = [2003, 2004, 2005, 2008, 2009, 2021, 3861];
+
+/// What a click on NPC model `ref_id` offers, ascending, as the original sends
+/// it in the NPC's spawn and in its selection (0xB045): what its code name says,
+/// its store if it has one, a talk if it gives a quest, and the services of the
+/// teleport point it owns ([`services`]) [F OpenVSRO, e404152d5]. All ten NPCs of
+/// the captures have just that [V capture, peer vSRO].
+///
+/// Who sells trade goods, a `SPECIAL` by name, opens no store here, for there is
+/// no trade yet. What the original adds for the jobs, the fortresses and the
+/// arena is left out, too.
 pub(crate) fn options(refdata: &RefData, ref_id: u32) -> Vec<u8> {
-    let captured = OPTIONS.iter().find(|(id, _)| *id == ref_id);
-    let mut options = captured.map_or(Vec::new(), |(_, options)| options.to_vec());
-    options.extend(services(refdata.teleports(), ref_id));
     let name = refdata.code_name(ref_id).unwrap_or_default();
-    if GUIDES.iter().any(|guide| name.contains(guide)) {
-        options.push(GUIDE_SERVICE);
+    let mut options = services(refdata.teleports(), ref_id);
+    options.extend(by_trade(name));
+    if refdata.has_store(ref_id) && !name.contains("SPECIAL") {
+        options.push(STORE);
     }
-    if refdata.quests().iter().any(|quest| quest.npc == ref_id) {
+    if name.contains("WAREHOUSE") {
+        options.extend([STORE, WAREHOUSE]);
+    }
+    if GUIDES.iter().any(|guide| name.contains(guide)) {
+        options.push(GUIDE);
+    }
+    let gives_a_quest = refdata.quests().iter().any(|quest| quest.npc == ref_id);
+    if gives_a_quest || TALKERS.contains(&ref_id) {
         options.push(TALK);
     }
     options.sort_unstable();
     options.dedup();
     options
+}
+
+/// What the NPC of this code name offers by its trade ([`TRADES`]).
+fn by_trade(name: &str) -> &'static [u8] {
+    let after = |town: &&str| {
+        name.strip_prefix("NPC_")?
+            .strip_prefix(*town)?
+            .strip_prefix('_')
+    };
+    let trade = match name {
+        GUILDS_IN_JANGAN => "GUILD",
+        _ => TOWNS.iter().find_map(after).unwrap_or_default(),
+    };
+    let its = TRADES.iter().find(|(start, _)| trade.starts_with(start));
+    its.map_or(&[], |(_, options)| options)
 }
 
 /// `GATE_RC_MOUNTAIN_GATE`, the one point with a link whose

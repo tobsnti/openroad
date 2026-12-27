@@ -1,12 +1,12 @@
-//! The ground that monsters walk on: the height of the land, the walls in it
-//! and what stands on it, from the user's `Data.pk2`. Which way is free is for
+//! The ground to walk on: the height of the land, the walls in it and what
+//! stands on it, from the user's `Data.pk2`. Which way is free is for
 //! `sro_nav` to say, by the rules the client walks by; this module reads the
 //! data and answers its questions.
 //!
 //! Of a region it keeps only what they are about, a third of the file. Where it
 //! has no region, as in a dungeon, the world is flat and has no walls.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 #[cfg(test)]
 use std::io::Cursor;
 use std::path::Path;
@@ -23,12 +23,11 @@ use sro_formats::nvm::{JMXVNVM, REGION_SIZE};
 use sro_formats::object_ifo::ObjectInfo;
 use sro_formats::pk2::{Archive, Pk2Key};
 use sro_formats::xz_buckets::XzBuckets;
-use sro_nav::{Location, NavMeshes, Step, Walk};
+use sro_nav::{ray_triangle_intersection, Location, NavMeshes, Step, Walk};
 use sro_textdata::decode::decode_textdata;
 
-use crate::sight;
 use crate::store::Position;
-use crate::walk::{in_world, Point};
+use crate::walk::{self, in_region, in_world, Point};
 
 /// The tiles of a region, on both axes, and the side of one.
 const TILES: usize = 96;
@@ -44,7 +43,7 @@ const PIECE: f32 = 10.0;
 
 /// How far from a wall ahead a way ends or stops: 3,553 of 6,250 halts of the
 /// vSRO server are so far from the edge of closed ground [V capture, peer vSRO].
-const GAP: f32 = 0.2;
+pub(crate) const GAP: f32 = 0.2;
 
 #[derive(Default)]
 pub struct Ground {
@@ -82,9 +81,9 @@ struct Object {
 }
 
 impl Ground {
-    /// The ground of `regions` and of those next to them, from the `Data.pk2` in
-    /// `folder` with the user's key.
-    pub fn read(folder: &Path, regions: impl Iterator<Item = u16>) -> Result<Ground, String> {
+    /// The ground of `regions`, from the `Data.pk2` in `folder` with the user's
+    /// key.
+    pub fn read(folder: &Path, regions: &[u16]) -> Result<Ground, String> {
         let key = Pk2Key::resolve().map_err(|e| e.to_string())?;
         let archive = Archive::open(folder.join("Data.pk2"), &key);
         let archive = archive.map_err(|e| format!("Data.pk2: {e:?}"))?;
@@ -99,9 +98,7 @@ impl Ground {
         // `ground.objects`: it is in the list of every region it reaches into.
         let mut meshes = HashMap::<u32, Option<u32>>::new();
         let mut placed = HashMap::<(u16, i16), Option<u32>>::new();
-        let land = regions.filter(|region| !is_dungeon(*region));
-        let wanted: BTreeSet<u16> = land.flat_map(|region| sight::within(region, 1)).collect();
-        for id in wanted {
+        for &id in regions.iter().filter(|region| !is_dungeon(**region)) {
             let name = format!("navmesh/nv_{id:04x}.nvm");
             let Some(bytes) = archive.read_file_bytes(Path::new(&name)) else {
                 continue;
@@ -130,6 +127,11 @@ impl Ground {
     /// How many regions there are, and how many objects in them.
     pub fn size(&self) -> (usize, usize) {
         (self.regions.iter().flatten().count(), self.objects.len())
+    }
+
+    /// Whether the ground and the walls of `region` are known.
+    pub(crate) fn knows(&self, region: u16) -> bool {
+        self.region(region).is_some()
     }
 
     fn region(&self, id: u16) -> Option<&Region> {
@@ -166,6 +168,77 @@ impl Ground {
         }
         let ground = walk.ground(end, at.y, on);
         Ok(ground.map_or(at.y, |(height, _)| height))
+    }
+
+    /// The place `distance` units from `at` in the direction `angle`, or the one
+    /// before the first wall on the way there, on the ground ([`Ground::way`]).
+    pub(crate) fn beside(
+        &self,
+        at: Position,
+        angle: f32,
+        distance: f32,
+    ) -> Result<Position, Position> {
+        let here = in_world(at);
+        let there = Point {
+            x: here.x + distance * angle.cos(),
+            y: here.y,
+            z: here.z + distance * angle.sin(),
+        };
+        let placed = |point: Point| {
+            let (region, local) = in_region(point);
+            Position {
+                region,
+                x: local.x,
+                y: local.y,
+                z: local.z,
+                heading: at.heading,
+            }
+        };
+        let way = self.way(at, there);
+        way.map(|y| placed(Point { y, ..there })).map_err(placed)
+    }
+
+    /// `at` on the ground nearest to its height, be it the land or an object:
+    /// there the original puts whoever comes into the world [F OpenVSRO,
+    /// e404152d5]. Where no ground is known, it stays as high as it is.
+    pub(crate) fn nearest(&self, at: Position) -> Position {
+        if !self.knows(at.region) {
+            return at;
+        }
+        let view = View::from(self, at.region);
+        let heights = view.heights(view.point(in_world(at)).xz());
+        let off = |height: &f32| (height - at.y).abs();
+        let nearest = heights.min_by(|a, b| off(a).total_cmp(&off(b)));
+        Position {
+            y: nearest.unwrap_or(at.y),
+            ..at
+        }
+    }
+
+    /// Where who is `at` a place on its `walk` stands on the ground, for a frame:
+    /// all 3,596 monsters that the vSRO server showed on a way stood on it
+    /// [V capture, peer vSRO].
+    ///
+    /// On a walk, a position has the height of the straight line between its
+    /// ends, though a hill may be in between. The ground there is looked up only
+    /// here, as few of those that walk are told of at any one step.
+    pub(crate) fn place(&self, walk: Option<walk::Walk>, at: Position) -> Position {
+        let Some(walk) = walk else {
+            return at;
+        };
+        let (region, from) = in_region(walk.from);
+        let from = Position {
+            region,
+            x: from.x,
+            y: from.y,
+            z: from.z,
+            heading: 0,
+        };
+        let height = self.way(from, in_world(at));
+        Position {
+            y: height.unwrap_or_else(|stop| stop.y),
+            ..at
+        }
     }
 }
 
@@ -314,6 +387,28 @@ impl View<'_> {
         let id = region_id(u8::try_from(x).ok()?, u8::try_from(z).ok()?);
         Some((self.corner(id), self.ground.region(id)?))
     }
+
+    /// Every height to stand at above or below `at`: on the objects there and on
+    /// the land.
+    fn heights(&self, at: Vec2) -> impl Iterator<Item = f32> + '_ {
+        let objects = self
+            .objects(at, at)
+            .filter_map(|object| self.object(object));
+        let on_objects = objects.flat_map(move |(transform, meshes)| {
+            let at = transform
+                .inverse()
+                .transform_point3(Vec3::new(at.x, 0.0, at.y));
+            meshes.flat_map(move |mesh| {
+                let above = at.with_y(mesh.bounds.1.y + 1.0);
+                mesh.cells_under(at.xz()).filter_map(move |cell| {
+                    let (a, b, c) = mesh.cell_triangle(cell);
+                    let down = ray_triangle_intersection(above, Vec3::NEG_Y, a, b, c)?;
+                    Some(transform.transform_point3(above + Vec3::NEG_Y * down).y)
+                })
+            })
+        });
+        on_objects.chain(Walk(self).surface_height(at))
+    }
 }
 
 impl NavMeshes for View<'_> {
@@ -402,7 +497,6 @@ impl Ground {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::walk::in_region;
 
     const REGION: u16 = 25000;
 
@@ -465,7 +559,7 @@ mod tests {
     #[ignore = "needs SRO_PK2_PATH, the folder of the user's Data.pk2, and its key"]
     fn jangan_has_its_stairs_and_squares() {
         let folder = std::env::var("SRO_PK2_PATH").unwrap();
-        let ground = Ground::read(Path::new(&folder), [REGION].into_iter()).unwrap();
+        let ground = Ground::read(Path::new(&folder), &[REGION - 1, REGION]).unwrap();
         for (region, x, y, z) in [
             (25000, 1235.05, -23.490, 1363.43),
             (25000, 1228.66, -25.763, 1361.58),
@@ -483,5 +577,8 @@ mod tests {
             let is_there = height.is_ok_and(|height| (height - y).abs() < 0.05);
             assert!(is_there, "{there:?} {height:?}");
         }
+        // The gate, 0.6 above the land, where `teleportdata.txt` says 0.
+        let gate = ground.nearest(at(969.0, 1369.0)).y;
+        assert!((gate + 32.609).abs() < 0.05, "{gate}");
     }
 }

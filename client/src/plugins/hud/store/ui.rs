@@ -42,6 +42,7 @@ use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::inventory::model::InventoryState;
+use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::store::model::{PendingStoreOp, StoreHover, StoreOp, StoreState};
 use crate::plugins::hud::window_positions::PersistedWindow;
@@ -405,7 +406,7 @@ pub fn sync_store_window(
         // Hovered so sell-drops can test "is the pointer over the store"
         .insert((
             StoreWindowRoot,
-            GlobalZIndex(58),
+            layer::FRONT_WINDOW,
             Hovered::default(),
             PersistedWindow(WndPosSlot::Store),
         ));
@@ -886,7 +887,7 @@ pub fn sync_repair_confirm(
                 ..default()
             },
             BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
-            GlobalZIndex(66),
+            layer::QUESTION,
             UiTargetCamera(camera),
         ))
         .with_children(|scrim| {
@@ -1165,7 +1166,7 @@ fn on_good_press(
             height: Val::Px(ICON_SIZE * hud_scale()),
             ..default()
         },
-        GlobalZIndex(80),
+        layer::DRAGGED,
         Pickable::IGNORE,
     ));
     if let Some(icon) = row.and_then(|row| row.icon_path()) {
@@ -1421,7 +1422,7 @@ pub fn sync_quantity_modal(
             },
             // scrim deliberately swallows clicks
             BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
-            GlobalZIndex(65),
+            layer::QUESTION,
             UiTargetCamera(camera),
         ))
         .with_children(|scrim| {

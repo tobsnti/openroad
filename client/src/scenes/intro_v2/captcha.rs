@@ -17,6 +17,7 @@ use packets::login::{
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
+use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{modal_plate, modal_scrim};
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
@@ -25,7 +26,6 @@ use crate::plugins::ui_v2::widgets::{image_button, label, text_input};
 
 use super::assets::IntroV2Assets;
 use super::chrome::InfoTextV2Update;
-use super::fade::FADE_Z;
 use super::IntroV2Ui;
 
 /// Upper bound on the inflated bitmap we are willing to expand, so a hostile or
@@ -120,12 +120,6 @@ const ATTEMPTS_KEY: &str = "UIIT_STT_GLOBAL_AUTHENTICATION_INPUT_ERROR";
 
 /// Native size of the captcha box art (`ifconfirmbox.txt`'s plate). Unchanged
 /// by #664 — the shared shell owns the chrome, not this dialog's geometry.
-/// The box sits above the login form and every other pre-game window, which
-/// carry no `GlobalZIndex` of their own. With none on the box either, Bevy
-/// broke the tie between the equal roots by when each was spawned or last
-/// changed, and the box sometimes came up behind the form it blocks. It stays
-/// under the fade and the loading covers above it.
-const CAPTCHA_MODAL_Z: i32 = FADE_Z - 1;
 const CAPTCHA_BOX_W: f32 = 400.0;
 const CAPTCHA_BOX_H: f32 = 180.0;
 
@@ -238,7 +232,7 @@ fn captcha_modal(
         @modal_scrim()
         CaptchaModal
         Name("Captcha Modal V2")
-        GlobalZIndex(CAPTCHA_MODAL_Z)
+        layer::QUESTION
         // MODAL tab group, not `TabGroup::new(0)`. Bevy's rule is explicit
         // (`bevy_input_focus::tab_navigation::TabGroup`): a non-modal group
         // tabs through *all* non-modal groups, so with `new(0)` a Tab in the
@@ -575,7 +569,7 @@ mod test {
             .get::<GlobalZIndex>(root)
             .map(|z| z.0)
             .expect("the captcha box carries its own GlobalZIndex");
-        assert!(0 < z && z < FADE_Z, "z {z}");
+        assert!(0 < z && z < layer::FADE.0, "z {z}");
     }
     use crate::assets::textdata::uisystem::UiSystemText;
     use crate::plugins::textdata::plain_text;

@@ -897,7 +897,7 @@ impl ClientQuestRewards {
             .is_some_and(|(modes, _, _)| modes.choose_one(quest))
     }
 
-    /// What the quest pays (`refqusetreward.txt` columns 10 to 12), `None` for
+    /// What the quest pays (`refqusetreward.txt` columns 10 to 13), `None` for
     /// an id the table does not carry.
     pub fn values(&self, quest: u32) -> Option<QuestRewardValue> {
         self.0.as_ref().and_then(|(_, values, _)| values.get(quest))

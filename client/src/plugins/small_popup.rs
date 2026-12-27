@@ -23,6 +23,7 @@ use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::Button;
 
+use crate::plugins::hud::layer;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// Window geometry, verbatim from `resinfo/ginterface.txt:306`
@@ -120,7 +121,7 @@ pub(crate) fn spawn_small_popup(
                 margin: UiRect::all(Val::Auto), // centers on screen; see WINDOW_RECT
                 ..default()
             },
-            GlobalZIndex(150),
+            layer::SYSTEM,
             UiTargetCamera(camera),
         ))
         .with_children(|w| {

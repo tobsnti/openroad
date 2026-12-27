@@ -45,25 +45,32 @@ const NPCPOS: &str = "2003\t25000\t332.73001\t0.0\t1406.7\r\n\
                       9252\t25000\t950.0\t0.0\t1400.0\r\n";
 
 /// The models' characterdata rows as far as the server reads them: the type
-/// ids, NPC (1/2/2) for the four NPCs, and the fortress column, which names
-/// Jangan for the smith only; and Jangan's row of `siegefortress.txt`.
+/// ids, NPC (1/2/2) for the four NPCs, their code names, and the fortress column,
+/// which names Jangan for the smith only; and Jangan's row of
+/// `siegefortress.txt`. The smith has a store.
 fn model_rows(refdata: &mut RefData) {
-    for (ref_id, tid3, fortress) in [
-        ("2003", "2", "FORTRESS_JANGAN"),
-        ("2013", "2", "xxx"),
-        ("2028", "2", "xxx"),
-        ("15004", "2", "xxx"),
+    for (ref_id, name, fortress) in [
+        ("2003", "NPC_CH_SMITH", "FORTRESS_JANGAN"),
+        ("2013", "NPC_CH_WAREHOUSE_M", "xxx"),
+        ("2028", "NPC_CH_ISLAM", "xxx"),
+        ("15004", "MOB_TQ_SNAKETRAP1", "xxx"),
     ] {
-        let mut row = vec![String::from("0"); 105];
-        (row[1], row[9], row[10], row[11], row[55]) = (
-            ref_id.into(),
-            "1".into(),
-            "2".into(),
-            tid3.into(),
-            fortress.into(),
-        );
+        let mut row = vec!["0"; 105];
+        (row[1], row[2], row[55]) = (ref_id, name, fortress);
+        (row[9], row[10], row[11]) = ("1", "2", "2");
         refdata.add_characters(&row.join("\t")).unwrap();
     }
+    refdata
+        .add_shops([
+            "1\t15\t978\tGROUP_STORE_CH_SMITH\tNPC_CH_SMITH",
+            "1\t15\tGROUP_STORE_CH_SMITH\tSTORE_CH_SMITH",
+            "1\t15\tSTORE_CH_SMITH\tSTORE_CH_SMITH_GROUP1",
+            "1\t15\t1\tSTORE_CH_SMITH_TAB1\tSTORE_CH_SMITH_GROUP1\tSN_TAB_WEAPON",
+            "",
+            "",
+            "",
+        ])
+        .unwrap();
     refdata.add_fortresses(
         "1\t1\tFORTRESS_JANGAN\t?\tSN_FORTRESS_JANGAN\tGATE_CH\t0\t300\t30\t25\t63\t1000000\tetc\\fort_jangan.ddj\tNPC_CH_FORTRESS_OFFICIAL",
     ).unwrap();

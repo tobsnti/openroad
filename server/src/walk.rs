@@ -9,17 +9,27 @@ use packets::region::{region_id, sector, REGION_SIZE};
 use crate::store::Position;
 use crate::tick::STEPS_PER_SECOND;
 
-/// A walk in world coordinates: from where, to where, how fast in world units
-/// per second, and the steps it has taken so far.
+/// A walk in world coordinates, its speed in world units per second, and the
+/// steps it has taken so far.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Walk {
     pub from: Point,
+    /// Where it ends: at its goal, or at a wall before that.
     pub to: Point,
+    /// Where it was said to go, which is what the clients are told.
+    pub goal: Point,
     pub speed: f32,
     pub steps: u32,
-    /// It ends at a wall, before the place it was said to go to: who sees the
-    /// walker is told where it stands then.
-    pub wall: bool,
+}
+
+/// Who has less than this between it and a wall stands at it.
+pub(crate) const AT_A_WALL: f32 = 1.0;
+
+impl Walk {
+    /// Whether a wall ends it, short of its goal.
+    pub(crate) fn ends_at_a_wall(&self) -> bool {
+        span(self.to, self.goal) > 0.0
+    }
 }
 
 /// A point in world units: in world coordinates, or in those of a region
@@ -35,16 +45,19 @@ pub struct Point {
 /// walk ends at its target. The position follows from the steps the walk has
 /// taken, not from adding up per-step moves, so the float error does not grow
 /// with the walk. Within a millionth of a unit of the target counts as there.
-pub(crate) fn advance(walk: &mut Option<Walk>, at: &mut Position) {
+/// True when a wall ends it: who sees the walker then has to be told where it
+/// stands.
+pub(crate) fn advance(walk: &mut Option<Walk>, at: &mut Position) -> bool {
     let Some(w) = walk else {
-        return;
+        return false;
     };
     w.steps += 1;
-    let (from, to) = (w.from, w.to);
+    let (from, to, at_a_wall) = (w.from, w.to, w.ends_at_a_wall());
     let (dx, dy, dz) = (to.x - from.x, to.y - from.y, to.z - from.z);
     let length = f64::from(dx).hypot(f64::from(dz));
     let covered = f64::from(w.steps) * f64::from(w.speed) / STEPS_PER_SECOND as f64;
-    let now = if covered + 1e-6 >= length {
+    let ends = covered + 1e-6 >= length;
+    let now = if ends {
         *walk = None;
         to
     } else {
@@ -57,6 +70,7 @@ pub(crate) fn advance(walk: &mut Option<Walk>, at: &mut Position) {
     };
     let (region, local) = in_region(now);
     (at.region, at.x, at.y, at.z) = (region, local.x, local.y, local.z);
+    ends && at_a_wall
 }
 
 /// A position of the overworld in world coordinates: its region's sector times

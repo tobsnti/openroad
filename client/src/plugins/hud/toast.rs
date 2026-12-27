@@ -37,6 +37,7 @@ use bevy::ui::UiTargetCamera;
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::config::ClientConfig;
+use crate::plugins::hud::layer;
 
 /// `GDR_NOTIFY_TXT` `Rect="0,0,600,60"` (`ifnotify.txt:6`) — used as the text
 /// box's *maximum* width and *minimum* height: the widget auto-sizes (all three
@@ -212,7 +213,7 @@ pub fn spawn_toasts(
                 padding: UiRect::vertical(Val::Px(padding)),
                 ..default()
             },
-            GlobalZIndex(70),
+            layer::NOTICE,
             Pickable::IGNORE,
             UiTargetCamera(camera),
         ));

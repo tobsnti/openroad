@@ -1,6 +1,7 @@
 mod motion;
 mod riding;
 mod walking;
+mod walls;
 
 use crate::features::testing::{character, shard};
 use crate::refdata::RefData;

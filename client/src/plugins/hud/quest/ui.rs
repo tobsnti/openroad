@@ -24,7 +24,7 @@ use bevy::ui_widgets::{Activate, Button};
 use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::{abs_node, spawn_game_window};
 use crate::plugins::hud::quest::model::{
-    quest_detail, quest_title, ObjectiveLine, QuestJournal, QuestTab, QuestWindowState,
+    quest_detail, row_title, ObjectiveLine, QuestJournal, QuestTab, QuestWindowState,
 };
 use crate::plugins::hud::quest_reward::pay;
 use crate::plugins::hud::scale::{hud_scale, text_px};
@@ -100,9 +100,7 @@ pub fn spawn_quest_window(
     );
     // Hidden by `apply_quest_visibility` on its first run, like the other
     // spawn-once windows.
-    commands
-        .entity(window.root)
-        .insert((QuestWindowRoot, GlobalZIndex(20)));
+    commands.entity(window.root).insert(QuestWindowRoot);
     let close_button = window.expect_close_button();
     commands.entity(close_button).observe(
         |_: On<Activate>, mut state: ResMut<QuestWindowState>| {
@@ -291,7 +289,7 @@ pub fn refresh_quest_board(
                         },
                     )
                     .with_children(|row| {
-                        row.spawn(text(quest_title(table, lookup, *id), Color::WHITE));
+                        row.spawn(text(row_title(&journal, table, lookup, *id), Color::WHITE));
                     });
                 }
             });
@@ -471,7 +469,7 @@ mod test {
             reward: Some(QuestRewardValue {
                 gold: 1,
                 exp: 2,
-                skill_exp: 0,
+                ..default()
             }),
         };
         let lines = detail_lines(&full, &strings).into_iter();

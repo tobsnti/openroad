@@ -3,7 +3,9 @@ use std::path::Path;
 use super::*;
 use crate::features::lobby::creation::{self, outfit, CHINA};
 use crate::features::testing::join;
+use crate::ground::Ground;
 use crate::store::{AccountId, Character, Item};
+use crate::walk::distance;
 
 /// A request that the original answered with `01 01`.
 const PLAYER001: &[u8] = b"\x01\x09\x00Player001\x73\x07\x00\x00\x22\
@@ -28,6 +30,35 @@ fn a_new_character_is_listed_and_enters_the_game() {
     let uid = world.uid(s).expect("it is in the game");
     let at = world.player(uid).unwrap().character.position;
     assert!([0x62A8, 0x61A8].contains(&at.region), "{at:?}");
+}
+
+/// The ground is known in one of the two regions with a place to start: there
+/// everyone stands beside it, and in the other one right on it.
+#[test]
+fn a_new_character_starts_around_a_place() {
+    let place = character("", 951.0, 170.0).position;
+    let mut refdata = refdata();
+    refdata.ground = Ground::flat(place.region, 5.0, Vec::new());
+    let accounts = ["Hero", "Kiro", "Bela", "Mia", "Ivo"];
+    let cast = accounts.map(|name| character(name, 969.0, 1419.0)).to_vec();
+    let mut world = empty_shard(refdata, |_| {}, cast);
+    let mut around = 0;
+    for name in accounts {
+        let s = choosing(&mut world, name);
+        for n in 1..=3 {
+            creation::create(&mut world, s, &wish(&format!("{name}{n}"))).unwrap();
+        }
+        for at in world.characters(s).skip(1).map(|new| new.position) {
+            if at.region != place.region {
+                assert!([(960.0, 420.0), (958.0, 1087.0)].contains(&(at.x, at.z)));
+                continue;
+            }
+            let away = distance(at, place);
+            assert!(away > 0.0 && away < 30.1 && at.y == 5.0, "{at:?}");
+            around += 1;
+        }
+    }
+    assert!(around > 0);
 }
 
 #[test]

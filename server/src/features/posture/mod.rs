@@ -1,5 +1,6 @@
-//! What a client asks for with 0x704F: that its character sits down or gets up,
-//! that it walks or runs [F OpenVSRO, e404152d5].
+//! What a client asks for with 0x704F, that its character sits down or gets up,
+//! walks or runs, and with 0x3091, that it greets or laughs
+//! [F OpenVSRO, e404152d5].
 //!
 //! Idea: what the character is at belongs to the movement ([`Motion`]). The
 //! request is a feature of its own because it has to know of a fight, which
@@ -9,8 +10,10 @@
 mod tests;
 
 use packets::agent::ingame::{
-    CharacterActionRequest, CHARACTER_ACTION_RUN, CHARACTER_ACTION_SIT_STAND, CHARACTER_ACTION_WALK,
+    CharacterActionRequest, EmoteRequest, EmoteUpdate, CHARACTER_ACTION_RUN,
+    CHARACTER_ACTION_SIT_STAND, CHARACTER_ACTION_WALK,
 };
+use packets::Packet;
 
 use crate::features::combat::api::break_off;
 use crate::features::movement::api::{change_gait, motion, rise, sit, Motion};
@@ -19,6 +22,18 @@ use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
     r.handle(request, Phases::GAME);
+    r.handle(emote, Phases::GAME);
+}
+
+/// 0x3091. Whoever sees the character is told, its own client too, which shows
+/// nothing before.
+fn emote(world: &mut World, session: SessionId, asked: EmoteRequest) -> Result<(), Reason> {
+    let unique_id = world.uid(session)?;
+    let EmoteRequest { emote } = asked;
+    let observers = world.observers(unique_id);
+    let shown = EmoteUpdate { unique_id, emote };
+    world.broadcast(&observers, Packet::EmoteUpdate(shown));
+    Ok(())
 }
 
 /// [`CharacterActionRequest::action`]: get up. The original takes it, but no

@@ -29,6 +29,7 @@ use crate::plugins::cos::{interacts_as_character, CosEntity};
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::game_window::scaled;
 use crate::plugins::hud::gauge::{gauge, gauge_fill_width, GaugeArt};
+use crate::plugins::hud::layer;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::entities::{
@@ -283,8 +284,7 @@ pub fn spawn_target_window(
             height: px(FRAME_COMMON.3 * s),
         }
         UiTransform::from_translation(Val2::new(Val::Percent(-50.0), Val::Px(0.0)))
-        // between the nameplates (10) and the HUD windows (50)
-        GlobalZIndex(30)
+        layer::STANDING
         Visibility::Hidden
         Pickable::IGNORE
         Children [

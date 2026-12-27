@@ -24,6 +24,7 @@ use crate::plugins::dynamic_resource_loader::{
     AttachmentShine, MirroredResource, PendingItemAttachment, PreferredAnimationGroup,
     UnloadedResource,
 };
+use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{modal_plate, modal_scrim};
 use crate::plugins::map::terrain::Terrain;
 use crate::plugins::settings::options::GameOptions;
@@ -1303,8 +1304,7 @@ fn join_loading_overlay(assets: &IntroV2Assets, fonts: &FontAssets) -> impl Scen
             align_items: AlignItems::Center,
         }
         BackgroundColor(Color::BLACK)
-        // above the fade screen (100) so nothing of the scene shines through
-        GlobalZIndex(200)
+        layer::LOADING
         Pickable::IGNORE
         Children [
             ImageNode { image: {background} }

@@ -18,7 +18,7 @@ use bevy::ui_widgets::Button;
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
-use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare};
+use crate::plugins::hud::game_window::{abs_node, art_piece, spawn_blacksquare};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -187,19 +187,12 @@ pub(super) fn tiles(
     s: f32,
     path: &'static str,
 ) -> impl Bundle {
-    (
-        abs_node(rect, s),
-        ImageNode {
-            image: asset_server.load(path),
-            image_mode: NodeImageMode::Tiled {
-                tile_x: true,
-                tile_y: true,
-                stretch_value: s,
-            },
-            ..default()
-        },
-        Pickable::IGNORE,
-    )
+    let tiled = NodeImageMode::Tiled {
+        tile_x: true,
+        tile_y: true,
+        stretch_value: s,
+    };
+    art_piece(asset_server.load(path), tiled, rect, s)
 }
 
 /// The frame, the command column's tiles and the list plate.
