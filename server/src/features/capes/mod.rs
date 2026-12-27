@@ -35,6 +35,7 @@ pub(crate) fn register(r: &mut Registrar) {
         |record| Some(&mut record.stats.as_mut()?.free_pvp),
         |world, c| byte(of(world, c.id).worn),
     );
+    r.foes(foes);
 }
 
 /// How long a change takes, in seconds.
@@ -186,4 +187,17 @@ fn look(world: &World, uid: u32, shown: &mut SpawnedEntity) {
     let left = change.map_or(0, |change| change.ends.saturating_sub(world.steps()));
     bytes.pvp_cape = byte(worn);
     bytes.outfit_seconds = (left / STEPS_PER_SECOND) as u8;
+}
+
+/// Whoever wears a cape is an enemy of all in another one, and in yellow also of the
+/// others in yellow.
+fn foes(world: &World, a: u32, b: u32) -> bool {
+    let cape = |uid| {
+        let player = world.player(uid)?;
+        of(world, player.character.id).worn
+    };
+    match (cape(a), cape(b)) {
+        (Some(a), Some(b)) => a != b || a == Cape::Yellow,
+        _ => false,
+    }
 }

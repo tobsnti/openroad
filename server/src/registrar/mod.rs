@@ -86,6 +86,7 @@ pub struct Registrar {
     hunters: Option<Together>,
     sharers: Option<Together>,
     comrades: Option<Together>,
+    foes: Option<Foes>,
     gainers: Option<Gainers>,
     gm_level: Option<GmLevel>,
     /// What becomes of a used item, by its TypeIDs.
@@ -110,6 +111,7 @@ type Boost = fn(&World, u32) -> Boosts;
 type Record = dyn Fn(&World, &Character, &mut ParsedCharacterInfo) + Send + Sync;
 type Together = fn(&World, u32) -> Option<Vec<u32>>;
 type Gainers = fn(&World, u32, Position) -> Option<Vec<(u32, f32)>>;
+type Foes = fn(&World, u32, u32) -> bool;
 type GmLevel = fn(&World, AccountId) -> u8;
 
 /// What a module has said of the use of an item.
@@ -453,6 +455,13 @@ impl Registrar {
         assert!(other.is_none(), "two modules say who is in a party");
     }
 
+    /// Who may hurt whom: `foes` says whether the characters `a` and `b` are
+    /// enemies, in either order. One module says so.
+    pub fn foes(&mut self, foes: fn(&World, a: u32, b: u32) -> bool) {
+        let other = self.foes.replace(foes);
+        assert!(other.is_none(), "two modules say who are enemies");
+    }
+
     /// Who shares what it picks up: `sharers` gives the unique ids of the
     /// characters in the game that share it with the character `uid`, itself
     /// among them and first who has the first turn, or `None` where it keeps it.
@@ -727,6 +736,13 @@ impl World {
     pub(crate) fn comrades(&self, uid: u32) -> Vec<u32> {
         let together = self.registrar().comrades.and_then(|of| of(self, uid));
         together.unwrap_or_else(|| vec![uid])
+    }
+
+    /// Whether the characters `a` and `b` are enemies ([`Registrar::foes`]); none is
+    /// its own. Whether they may fight where they are is another question
+    /// ([`RefData::is_battlefield`](crate::refdata::RefData::is_battlefield)).
+    pub fn foes(&self, a: u32, b: u32) -> bool {
+        a != b && self.registrar().foes.is_some_and(|foes| foes(self, a, b))
     }
 
     /// The unique ids of the characters that share what they pick up with the

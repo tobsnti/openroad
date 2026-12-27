@@ -164,3 +164,22 @@ fn a_cape_outlasts_a_teleport_and_no_logout() {
     let (ada, _) = enter(&mut world, "Ada");
     assert_eq!(own(&mut world, ada), 0);
 }
+
+/// Not without a cape, not in the same, but in yellow; and nobody is its own enemy.
+#[test]
+fn who_wears_another_cape_is_an_enemy() {
+    let (mut world, [(ada, uid), (bela, other)]) = world();
+    let mut foes = |capes: [u8; 2]| {
+        ask(&mut world, ada, capes[0]);
+        ask(&mut world, bela, capes[1]);
+        steps(&mut world, TEN_SECONDS);
+        assert!(!world.foes(uid, uid));
+        assert_eq!(world.foes(uid, other), world.foes(other, uid));
+        world.foes(uid, other)
+    };
+    assert!(!foes([1, 0]), "Bela has none");
+    assert!(foes([1, 2]));
+    assert!(!foes([2, 2]));
+    assert!(foes([5, 2]));
+    assert!(foes([5, 5]));
+}

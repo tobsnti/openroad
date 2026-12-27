@@ -323,6 +323,10 @@ asked in the same way: `r.sharers(sharers)` and `world.sharers(uid)`
 factor: `r.gainers(gainers)` and `world.gainers(uid, killer)`
 (`server/src/features/progress/kill.rs`).
 
+Who is an enemy of whom is asked of the world too: `r.foes(foes)` and `world.foes(a, b)`
+(`server/src/features/capes/mod.rs`). Whether two enemies may fight where they stand is a matter
+of the regions of both: `world.refdata().is_battlefield(region)`.
+
 ## Items for a quest or an event
 
 An item with the TypeIDs 3, 3, 9 is for one character. A party does not share it, and nobody can
