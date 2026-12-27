@@ -8,3 +8,4 @@ pub use super::death::kill;
 pub(crate) use super::penalty::SPARED_LEVEL;
 pub(crate) use super::recovery::{potion_hp, SOURCE_POTION};
 pub(crate) use super::stance::{engage, fights};
+pub(crate) use super::target::barred;

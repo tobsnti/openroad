@@ -7,6 +7,7 @@ use super::attack::{CHARACTER_RADIUS, NO_TARGET};
 use super::damage::{self, Guard};
 use super::death;
 use super::knockdown;
+use crate::outfit::is_robbed_by;
 use crate::refdata::AttackSkill;
 use crate::store::Position;
 use crate::world::{Player, World};
@@ -17,13 +18,14 @@ const TOWN: u16 = 0x3018;
 const SPARED: u16 = 0x3020;
 const SAME_PARTY: u16 = 0x3022;
 
-/// Why the character `uid` may not attack `target`, if it may not: every monster it may,
-/// and of the characters its foes ([`World::foes`]) that live, if both are outside of the
-/// towns and in no party together. Around itself, which has no `target`, it may not strike
-/// in a town [F OpenVSRO, e404152d5]. In the original it may attack who wears no cape as well
-/// and becomes a murderer by it, and a swing at one in the same is refused with 0x3020
-/// [F OpenVSRO, e404152d5]; here none of them is a target (ADR-0009).
-pub(super) fn barred(world: &World, uid: u32, target: Option<u32>) -> Option<u16> {
+/// Why the character `uid` may not attack `target`, if it may not: of the robbers it may its
+/// foes ([`is_robbed_by`]) and every other monster, and of the characters its foes
+/// ([`World::foes`]) that live, if both are outside of the towns and in no party together.
+/// Around itself, which has no `target`, it may not strike in a town [F OpenVSRO,
+/// e404152d5]. In the original it may attack who wears no cape as well and becomes a
+/// murderer by it, and a swing at one in the same is refused with 0x3020 [F OpenVSRO,
+/// e404152d5]; here none of them is a target (ADR-0009).
+pub(crate) fn barred(world: &World, uid: u32, target: Option<u32>) -> Option<u16> {
     let in_town = |p: &Player| {
         let region = p.character.position.region;
         !world.refdata().is_battlefield(region)
@@ -32,6 +34,10 @@ pub(super) fn barred(world: &World, uid: u32, target: Option<u32>) -> Option<u16
     let Some(target) = target else {
         return in_town(own).then_some(TOWN);
     };
+    if let Some(monster) = world.monster(target) {
+        let is_foe = |side| is_robbed_by(world.refdata(), &own.character, side);
+        return (!monster.data.side.is_none_or(is_foe)).then_some(NO_TARGET);
+    }
     let other = world.player(target)?;
     if uid == target || other.dead {
         Some(NO_TARGET)
@@ -53,12 +59,13 @@ pub(super) fn aim(world: &World, uid: u32, target: u32) -> Option<(Position, f32
     if knockdown::lies(world, target) {
         return None;
     }
-    if let Some(monster) = world.monster(target) {
-        return (monster.hp > 0).then_some((monster.position, monster.data.radius));
-    }
-    let character = &world.player(target)?.character;
+    let place = match world.monster(target) {
+        Some(monster) if monster.hp == 0 => return None,
+        Some(monster) => (monster.position, monster.data.radius),
+        None => (world.player(target)?.character.position, CHARACTER_RADIUS),
+    };
     let free = barred(world, uid, Some(target)).is_none();
-    free.then_some((character.position, CHARACTER_RADIUS))
+    free.then_some(place)
 }
 
 /// Whoever lives and the character `uid` may attack, each as [`aim`] has it.

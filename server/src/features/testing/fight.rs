@@ -92,6 +92,39 @@ pub(crate) fn lair(npcpos: &str, casting: &str) -> RefData {
     refdata
 }
 
+/// Robbers of level 16 of the user's data: a thief and a hunter of China, and a thief of
+/// Europe.
+pub(crate) const THIEF: u32 = 2372;
+pub(crate) const HUNTER: u32 = 7735;
+pub(crate) const THIEF_OF_EUROPE: u32 = 15160;
+
+/// Adds these to [`lair`], whose Mangnyang they strike like.
+pub(crate) fn add_robbers(refdata: &mut RefData) {
+    let robbers = [
+        (THIEF, "MOB_THIEF_NPC_0151", "2"),
+        (HUNTER, "MOB_HUNTER_NPC_0151", "3"),
+        (THIEF_OF_EUROPE, "MOB_EU_THIEF_NPC_0151", "2"),
+    ];
+    for (id, name, side) in robbers {
+        let values = [
+            &*id.to_string(),
+            "0",
+            "20",
+            "52",
+            "4",
+            "16",
+            "628",
+            "42",
+            "16",
+            "57",
+            "376",
+        ];
+        let hits = [(77, "57"), (78, "2"), (83, "160"), (84, "161")];
+        let own = [&hits[..], &[(2, name), (12, side), (81, "3"), (82, "3000")]].concat();
+        refdata.add_characters(&monster_row(values, &own)).unwrap();
+    }
+}
+
 /// `character` with the sword in its hand.
 pub(crate) fn armed(character: Character) -> Character {
     Character {

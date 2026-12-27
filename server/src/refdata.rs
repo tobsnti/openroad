@@ -10,6 +10,7 @@ use std::ops::RangeInclusive;
 use std::path::Path;
 
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
+use packets::agent::job::Job;
 use packets::agent::pet::CosKind;
 use sro_textdata::characterdata::{hp_factor, CharacterData, CharacterDataRow};
 use sro_textdata::climate::RefClimate;
@@ -111,6 +112,9 @@ pub struct MonsterRef {
     /// What it keeps off of the states that hits bring: nothing without the
     /// exported tables.
     pub resists: RefObjChar,
+    /// The side that a robber is on, a thief's or a hunter's (TypeID4 2 and 3). No other
+    /// monster has one.
+    pub side: Option<Job>,
 }
 
 /// What a party monster's rarity has besides its class.
@@ -1296,6 +1300,11 @@ fn ordinary(row: &CharacterDataRow) -> Option<MonsterRef> {
         hit: row.hit_ratio() as f32,
         critical: i32::try_from(row.critical_ratio()).unwrap_or(0),
         resists: RefObjChar::default(),
+        side: match row.type_ids() {
+            Some((1, 2, 1, 2)) => Some(Job::Thief),
+            Some((1, 2, 1, 3)) => Some(Job::Hunter),
+            _ => None,
+        },
     })
 }
 

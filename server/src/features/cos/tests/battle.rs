@@ -5,7 +5,7 @@ use packets::agent::pet::PetActionRequest;
 
 use super::pets::{call, stored, with_pets, FLUTE};
 use crate::companion::Task;
-use crate::features::testing::fight::{lair, MANGNYANG};
+use crate::features::testing::fight::{add_robbers, lair, MANGNYANG, THIEF};
 use crate::features::testing::{character, frames, opcodes, row, send, shard, steps};
 use crate::store::{Character, Item};
 use crate::world::{SessionId, World};
@@ -17,6 +17,7 @@ pub(super) const SPARED: u64 = 180;
 /// and the Mangnyang at x 979.
 pub(super) fn scene(x: f32) -> (World, [(SessionId, u32); 2], u32, u32) {
     let mut refdata = with_pets(lair(MANGNYANG, "0"));
+    add_robbers(&mut refdata);
     let kind = [(1, "3824"), (7, "1"), (8, "2"), (14, "1566")];
     let reach = [(21, "10"), (22, "1"), (66, "100"), (67, "80")];
     let hit = ["6386804", "5", "104", "23", "25", "104", "28003", "2", "1"];
@@ -80,6 +81,19 @@ fn a_wolf_fights_what_it_is_sent_at_until_that_is_dead() {
     kills(&mut world, mob);
     assert!(world.player(uid).unwrap().character.exp > exp);
     steps(&mut world, 60);
+    assert_eq!(world.companion(wolf).unwrap().task, Task::Follows);
+}
+
+/// It is not sent at whom Hero may not strike: a robber, while he wears no suit.
+#[test]
+fn a_wolf_leaves_a_robber_alone_as_hero_must() {
+    let (mut world, [(hero, _), _], wolf, _) = scene(969.0);
+    let at = world.companion(wolf).unwrap().position;
+    let robber = world.place_monster(THIEF, at).unwrap();
+    steps(&mut world, SPARED);
+    sends(&mut world, hero, wolf, robber);
+    let refused = [&[2, 2, 0x09, 0x30][..], &wolf.to_le_bytes()].concat();
+    assert_eq!(told(&mut world, hero, 0xB0C5), [refused]);
     assert_eq!(world.companion(wolf).unwrap().task, Task::Follows);
 }
 
