@@ -168,12 +168,13 @@ fn seed(store: &dyn Store, name: &str, characters: &[Character]) -> Option<Accou
 }
 
 /// What every store has to do. Each check gets an empty one.
-const CONTRACT: [fn(AnyStore); 8] = [
+const CONTRACT: [fn(AnyStore); 9] = [
     it_reads_back_what_the_seed_put_in,
     it_writes_a_change_set_whole_or_not_at_all,
     it_has_an_item_once_and_one_in_a_slot,
     it_keeps_what_a_pet_carries,
     it_keeps_what_lies_with_a_merchant,
+    it_keeps_what_a_transport_carries,
     it_adds_to_the_item_log,
     it_has_a_character_as_it_left,
     it_refuses_a_second_world,
@@ -308,8 +309,9 @@ fn it_takes_an_item_away_and_back(
     let account = seed(&*store, "Hero", &[hero()]).unwrap();
     let (table, row) = owner(account);
     let mut owners = Rows::default();
-    owners.add(table, row);
+    owners.add(table, row.clone());
     store.write(&Rows::default().changes_to(owners)).unwrap();
+    assert_eq!(store.read(table, &[]).unwrap(), [row]);
     let had = store.characters(account).unwrap();
     let mut gave = had.clone();
     let potions = Item {
@@ -390,6 +392,20 @@ fn it_keeps_what_lies_with_a_merchant(store: AnyStore) {
             u32::MAX.into(),
         ];
         (&GOODS, good)
+    });
+}
+
+fn it_keeps_what_a_transport_carries(store: AnyStore) {
+    static TRANSPORTS: Table = Table {
+        name: "transports",
+        key: 1,
+        columns: &["character_id", "ref_id", "hp"],
+        unique: &[],
+    };
+    let owner = hero().id;
+    it_takes_an_item_away_and_back(store, (tables::TRANSPORT_BAG, owner), |_| {
+        let ox = vec![owner.into(), 3915_u64.into(), 71_000_u64.into()];
+        (&TRANSPORTS, ox)
     });
 }
 
