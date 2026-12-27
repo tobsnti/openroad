@@ -38,8 +38,7 @@ use crate::plugins::ui_v2::widgets::{image_button, label, text_input};
 
 use super::model::{
     format_restriction, ChatHistory, ChatState, ChatTab, CANT_CHATTING_FALLBACK, CANT_CHATTING_KEY,
-    MAX_RENDERED_LINES, WHISPER_FROM_FALLBACK, WHISPER_FROM_KEY, WHISPER_TO_FALLBACK,
-    WHISPER_TO_KEY,
+    MAX_RENDERED_LINES,
 };
 use crate::plugins::hud::scale::{hud_scale, text_px};
 
@@ -916,8 +915,6 @@ pub fn refresh_chat_list(
     };
     let s = hud_scale();
     let font = fonts.three.clone();
-    let whisper_from = ui_strings.get_or(WHISPER_FROM_KEY, WHISPER_FROM_FALLBACK);
-    let whisper_to = ui_strings.get_or(WHISPER_TO_KEY, WHISPER_TO_FALLBACK);
 
     let visible: Vec<_> = history
         .iter()
@@ -930,7 +927,7 @@ pub fn refresh_chat_list(
         for line in visible.into_iter().skip(skip) {
             let row = (
                 ChatMessageRow,
-                Text(line.display_with(whisper_from, whisper_to)),
+                Text(line.display_with(ui_strings)),
                 TextFont {
                     font: font.clone().into(),
                     font_size: FontSize::Px(text_px(MESSAGE_FONT_SIZE, s)),
