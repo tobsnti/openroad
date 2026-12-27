@@ -134,6 +134,9 @@ pub struct ItemDataRow {
     /// Desc2_128: on laddered mount scrolls the comma-separated level-tier
     /// list (`COS_C_OSTRICH` scroll → `5,10,20,...,120`).
     param_pairs: [String; 40],
+
+    /// How many blue values it can have [F OpenVSRO, 3fd41c714].
+    pub most_magic_options: u8,
 }
 
 /// The column of `ItemDataRow::stats[0]`.

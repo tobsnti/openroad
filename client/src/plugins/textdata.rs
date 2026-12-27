@@ -17,7 +17,7 @@ use crate::assets::textdata::gameguide::{GuideIndex, GuideNode};
 use crate::assets::textdata::itemdata::{ItemData, ItemDataRow};
 use crate::assets::textdata::itemkinds::{ItemKindRow, ItemKinds};
 use crate::assets::textdata::leveldata::LevelData;
-use crate::assets::textdata::magicoption::{MagicOptionData, MagicOptionInfo};
+use crate::assets::textdata::magicoption::{MagicOptionData, MagicOptionRow};
 use crate::assets::textdata::magicoptionassign::MagicOptionAssign;
 use crate::assets::textdata::mallmenu::{MallMenuTable, MallTab};
 use crate::assets::textdata::masterydata::{MasteryData, MasteryInfo};
@@ -395,7 +395,7 @@ pub struct ClientMagicOptions(Option<MagicOptionData>);
 
 impl ClientMagicOptions {
     /// Definition of an item magic option by its id (a `MagicParam.kind`).
-    pub fn get(&self, id: u32) -> Option<&MagicOptionInfo> {
+    pub fn get(&self, id: u32) -> Option<&MagicOptionRow> {
         self.0.as_ref().and_then(|data| data.get(&id))
     }
 }
