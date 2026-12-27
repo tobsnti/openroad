@@ -250,7 +250,12 @@ thief or hunter monster (characterdata TypeID4 2 or 3) one byte more
 |---|---|---|---|
 | … | *(NPC record layout above)* | | |
 | — | spawn_rarity | u8 | per-instance rarity class (see below) |
-| — | [TypeID4 2 or 3] extra | u8 | meaning [U] |
+| — | [TypeID4 2 or 3] extra | u8 | by it a client chooses the body, see below |
+
+The rows of the thief and hunter monsters name no model. Each looks like one of the bodies
+that a player may choose, the one at `extra` modulo their number, with a weapon, clothes and
+a suit by its level, its first skill and its side [F OpenVSRO, e404152d5]. In the user's
+data that is always one of China's 26 (`client/src/scenes/robber.rs`).
 
 ### Item drop (`parse_item`)
 

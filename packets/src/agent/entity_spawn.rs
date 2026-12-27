@@ -68,7 +68,8 @@ pub enum SpawnKind {
     Npc,
     /// A monster; `extra` is the byte the original client reads after the
     /// rarity of a thief or hunter monster (TypeID4 2 and 3)
-    /// [V original handler], its meaning [U].
+    /// [V original handler]: by it a client chooses the body that monster has
+    /// [F OpenVSRO, e404152d5].
     Monster {
         extra: Option<u8>,
     },

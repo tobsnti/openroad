@@ -71,13 +71,11 @@ use crate::plugins::player::{
 };
 use crate::plugins::skills::ground::SkillObject;
 use crate::plugins::skills::EquippedWeapon;
-use crate::plugins::textdata::{
-    ClientCharacterData, ClientItemData, ClientRareEffects, ClientTextNames,
-};
-use crate::plugins::textdata::{Tables, TextdataResolver};
+use crate::plugins::textdata::{ClientItemData, ClientRareEffects, Tables, TextdataResolver};
 use crate::plugins::world_origin::{set_dungeon_origin, set_world_origin, WorldOrigin};
 use crate::scenes::intro_v2::character_select::{JoiningCharacter, PendingWorldJoin};
 use crate::scenes::loading_screen::{spawn_loading_surface, LoadingProgress};
+use crate::scenes::robber::dress;
 use crate::scenes::world_scene::{preload_starting_area, set_origin_to_spawn_point, SpawnPoints};
 use crate::scenes::SceneState;
 use crate::util::mesh::{mirrored, needs_winding_reversal};
@@ -1279,11 +1277,8 @@ fn on_group_spawn(
     mut died: MessageWriter<EntityDied>,
     mut commands: Commands,
 ) {
-    let ui_strings = &tables.ui_strings;
     let item_data = &tables.item_data;
     let char_data = &tables.character_data;
-    let names = &tables.text_names;
-    let rare_effects = &tables.rare_effects;
     let teleport = &tables.teleport;
     for packet in packets.read() {
         let Some((spawning, count, raw)) = group.read(packet) else {
@@ -1319,18 +1314,7 @@ fn on_group_spawn(
             {
                 continue;
             }
-            spawn_remote_entity(
-                &mut commands,
-                &asset_server,
-                &char_data,
-                &item_data,
-                &rare_effects,
-                &names,
-                &ui_strings,
-                &teleport,
-                &origin,
-                entity,
-            );
+            spawn_remote_entity(&mut commands, &asset_server, &tables, &origin, entity);
         }
     }
 }
@@ -1352,11 +1336,8 @@ fn on_single_spawn(
     mut died: MessageWriter<EntityDied>,
     mut commands: Commands,
 ) {
-    let ui_strings = &tables.ui_strings;
     let item_data = &tables.item_data;
     let char_data = &tables.character_data;
-    let names = &tables.text_names;
-    let rare_effects = &tables.rare_effects;
     let teleport = &tables.teleport;
     for msg in despawns.read() {
         if Some(msg.unique_id) == local.unique_id {
@@ -1388,18 +1369,7 @@ fn on_single_spawn(
             "network: single spawn uid={} ref={}",
             entity.unique_id, entity.ref_id
         );
-        spawn_remote_entity(
-            &mut commands,
-            &asset_server,
-            &char_data,
-            &item_data,
-            &rare_effects,
-            &names,
-            &ui_strings,
-            &teleport,
-            &origin,
-            entity,
-        );
+        spawn_remote_entity(&mut commands, &asset_server, &tables, &origin, entity);
     }
 }
 
@@ -1491,15 +1461,19 @@ fn despawn_or_die(
 fn spawn_remote_entity(
     commands: &mut Commands,
     asset_server: &AssetServer,
-    char_data: &ClientCharacterData,
-    item_data: &ClientItemData,
-    rare_effects: &ClientRareEffects,
-    names: &ClientTextNames,
-    ui_strings: &crate::plugins::textdata::ClientUiStrings,
-    teleport: &crate::plugins::textdata::ClientTeleport,
+    tables: &Tables,
     origin: &WorldOrigin,
     entity: SpawnedEntity,
 ) {
+    let Tables {
+        character_data: char_data,
+        item_data,
+        rare_effects,
+        text_names: names,
+        ui_strings,
+        teleport,
+        ..
+    } = tables;
     let render = server_position_to_render(
         entity.position.region,
         entity.position.x,
@@ -1699,12 +1673,17 @@ fn spawn_remote_entity(
             // minimap sign); bit 0x10 = party mob. Giants & co. render as the
             // base model scaled up.
             let rarity = MonsterRarity(entity.spawn_rarity.unwrap_or_else(|| row.rarity()));
+            let dress = match entity.kind {
+                SpawnKind::Monster { extra: Some(looks) } => dress(tables, row, looks),
+                _ => None,
+            };
             // Multiply rather than assign: the base scale carries the X
             // mirror, and overwriting it with a positive splat would flip
             // giants and champions back to the wrong handedness.
             let mut transform = transform;
             transform.scale *= row.scale_factor();
-            if matches!(marker, RemoteEntity::Monster) {
+            // A champion of the robbers is no taller than the others.
+            if matches!(marker, RemoteEntity::Monster) && dress.is_none() {
                 transform.scale *= rarity.scale();
             }
             let mut cmd = commands.spawn((
@@ -1727,11 +1706,12 @@ fn spawn_remote_entity(
             if mirror_winding {
                 cmd.insert(MirroredResource);
             }
-            if let Some(path) = char_data.model_path(row) {
+            let body = dress.as_ref().map_or(row, |dress| dress.body);
+            if let Some(path) = char_data.model_path(body) {
                 cmd.insert(UnloadedResource(asset_server.load(path)));
                 // A variant reusing a base model wears the base's `_clone`
                 // material recolor (falls back to base if the model has none).
-                if row.resource_path().is_none() {
+                if body.resource_path().is_none() {
                     cmd.insert(crate::commands::MaterialVariant::Clone);
                 }
             }
@@ -1767,6 +1747,20 @@ fn spawn_remote_entity(
                 if let Some(max_hp) = rarity.max_hp(row) {
                     cmd.insert(EntityVitals::full(max_hp));
                 }
+            }
+            if let Some(dress) = dress {
+                // default stance; a weapon overrides it
+                cmd.insert(PreferredAnimationGroup("sword".to_string()));
+                let robber = cmd.id();
+                let wears = dress.wears.into_iter().map(|item| (item, 0));
+                attach_character_equipment(
+                    commands,
+                    asset_server,
+                    item_data,
+                    rare_effects,
+                    robber,
+                    wears,
+                );
             }
         }
         SpawnKind::Cos {
@@ -2409,11 +2403,13 @@ mod test {
         (row[4], row[52]) = ("xxx".to_string(), "xxx".to_string()); // no model
         row[48] = "80".to_string(); // Scale, in percent
         row[59] = "1031".to_string(); // MaxHP
-        let char_data = ClientCharacterData::from_table(CharacterData(
-            [(REF as i32, crate::assets::textdata::test_row(row))]
-                .into_iter()
-                .collect(),
-        ));
+        let rows = [(REF as i32, crate::assets::textdata::test_row(row))];
+        let tables = Tables {
+            character_data: crate::plugins::textdata::ClientCharacterData::from_table(
+                CharacterData(rows.into_iter().collect()),
+            ),
+            ..default()
+        };
         let champion = SpawnedEntity {
             ref_id: REF,
             unique_id: 7,
@@ -2444,12 +2440,7 @@ mod test {
                 spawn_remote_entity(
                     &mut commands,
                     &assets,
-                    &char_data,
-                    &ClientItemData::default(),
-                    &ClientRareEffects::default(),
-                    &ClientTextNames::default(),
-                    &crate::plugins::textdata::ClientUiStrings::default(),
-                    &crate::plugins::textdata::ClientTeleport::default(),
+                    &tables,
                     &WorldOrigin::default(),
                     champion.clone(),
                 );
@@ -2500,12 +2491,7 @@ mod test {
                 spawn_remote_entity(
                     &mut commands,
                     &assets,
-                    &ClientCharacterData::default(),
-                    &ClientItemData::default(),
-                    &ClientRareEffects::default(),
-                    &ClientTextNames::default(),
-                    &crate::plugins::textdata::ClientUiStrings::default(),
-                    &crate::plugins::textdata::ClientTeleport::default(),
+                    &Tables::default(),
                     &WorldOrigin::default(),
                     circle.clone(),
                 );
