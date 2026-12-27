@@ -1,6 +1,9 @@
+pub mod former_jobs;
 pub mod guild;
 pub mod guild_level;
 pub mod guild_name;
+pub mod job;
+pub mod job_alias;
 pub mod model;
 pub mod ui;
 
@@ -18,6 +21,7 @@ impl Plugin for NpcDialogPlugin {
             .add_message::<model::OpenStorage>()
             .add_message::<model::OpenGuildStorage>()
             .add_message::<guild::GuildLine>()
+            .add_message::<job::JobLine>()
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_npc_dialog)
             .add_systems(
                 Update,
@@ -38,7 +42,14 @@ impl Plugin for NpcDialogPlugin {
                     ui::hide_dialog_while_store_open,
                     ui::tint_dialog_lines,
                     ui::update_npc_dialog_scroll_thumb,
-                    (guild::on_guild_line, guild::close_guild_questions).chain(),
+                    (
+                        guild::on_guild_line,
+                        job::on_job_line,
+                        former_jobs::show_former_jobs,
+                        job_alias::sync_alias_box,
+                        guild::close_guild_questions,
+                    )
+                        .chain(),
                 )
                     .run_if(super::hud_scenes),
             );

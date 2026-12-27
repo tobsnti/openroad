@@ -69,12 +69,16 @@ impl NpcDialogState {
         }
     }
 
-    /// Whether what is showing depends on the player's guild.
-    pub fn shows_a_guild_line(&self) -> bool {
-        matches!(
-            self,
-            NpcDialogState::Open { page: DialogPage::Options, offers, .. } if offers.contains(&GUILD)
-        )
+    /// What the NPC offers, while the lines for it are showing.
+    pub fn listed_offers(&self) -> &[u8] {
+        match self {
+            NpcDialogState::Open {
+                page: DialogPage::Options,
+                offers,
+                ..
+            } => offers,
+            _ => &[],
+        }
     }
 }
 

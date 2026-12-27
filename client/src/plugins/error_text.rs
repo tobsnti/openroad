@@ -12,6 +12,7 @@
 
 use bevy::prelude::*;
 use packets::agent::cape::cape_error;
+use packets::agent::job::job_error;
 
 use crate::plugins::hud::system_message::model::SystemMessageClass;
 
@@ -31,6 +32,7 @@ pub enum Refusal {
     QuestReward(u16),
     Pet(u16),
     Cape(u16),
+    Job(u16),
 }
 
 impl Refusal {
@@ -48,6 +50,7 @@ impl Refusal {
             Refusal::QuestReward(code) => (QUEST_REWARD, code),
             Refusal::Pet(code) => (PET, code),
             Refusal::Cape(code) => (CAPE, code),
+            Refusal::Job(code) => (JOB, code),
         };
         rows.iter().find(|row| row.code == code)
     }
@@ -253,6 +256,18 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "The selected item cannot be stored.",
     },
     ErrorRow {
+        code: 0x1846,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_CANT_SWAP_JOBITEM",
+        fallback: "Have to unequip the previous job item before wearing a new job item.",
+    },
+    ErrorRow {
+        code: 0x1848,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_CANT_DETACH_JOBITEM_IN_BATTLESTATE",
+        fallback: "Cannot unarm for 20 seconds after the end of combat.",
+    },
+    ErrorRow {
         code: 0x1849,
         shown: Shown::Both,
         key: "UIIT_MSG_STRGERR_YOU_CANT_ACTIVATE_CART",
@@ -337,6 +352,36 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "The selected item cannot be used together or the skill is already in use.",
     },
     ErrorRow {
+        code: 0x189E,
+        shown: Shown::Line,
+        key: "UIIT_MSG_JOBITEM_WEAR_ERR_NOJOB",
+        fallback: "Must join the corresponding job league to equip job items.",
+    },
+    ErrorRow {
+        code: 0x189F,
+        shown: Shown::Line,
+        key: "UIIT_MSG_JOBITEM_WEAR_ERR_NOALIAS",
+        fallback: "Can equip the job item after creating alias.",
+    },
+    ErrorRow {
+        code: 0x18A0,
+        shown: Shown::Line,
+        key: "UIIT_MSG_JOBITEM_WEAR_ERR_PARTY",
+        fallback: "Cannot equip/unequip job items during the party.",
+    },
+    ErrorRow {
+        code: 0x18A2,
+        shown: Shown::Line,
+        key: "UIIT_MSG_JOBITEM_WEAR_ERR_NOPOSITION",
+        fallback: "Can equip/unequip job item only in towns.",
+    },
+    ErrorRow {
+        code: 0x18A3,
+        shown: Shown::Line,
+        key: "UIIT_MSG_JOBITEM_WEAR_ERR_WEARLIMIT",
+        fallback: "Cannot equip job item.",
+    },
+    ErrorRow {
         code: 0x18A4,
         shown: Shown::Both,
         key: "UIIT_MSG_COS_STATE_IS_NOT_SUMMONABLE",
@@ -383,6 +428,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_GUILD_STORE_BUY_LIMIT",
         fallback: "You are not qualified to purchase the item.",
+    },
+    ErrorRow {
+        code: 0x18CA,
+        shown: Shown::Line,
+        key: "UIIT_MSG_JOBITEM_WEAR_ERR_RIDE",
+        fallback: "When using transport/movement methods you cannot equip/unequip job items.",
     },
     ErrorRow {
         code: 0x18D3,
@@ -1034,6 +1085,72 @@ const CAPE: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MGS_ERR_FRPVP_CHANGE_TEAM",
         fallback: "Cannot change teams right now.",
+    },
+];
+
+/// Category 24 — what the master of a job guild refuses, by 0xB0E1, 0xB0E2, 0xB0E3 and
+/// 0xB0E6. Our server's `OTHER_GUILD` and `NO_JOB`, which this client never asks for,
+/// have no text in the original either [F OpenVSRO, e404152d5].
+const JOB: &[ErrorRow] = &[
+    ErrorRow {
+        code: job_error::NOT_NEAR,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_INVALID_TARGET",
+        fallback: "Cannot find target",
+    },
+    ErrorRow {
+        code: job_error::NOT_ENOUGH_GOLD,
+        shown: Shown::Both,
+        key: "UIIT_MSG_INTERACTION_FAIL_NOT_ENOUGH_MONEY",
+        fallback: "Not enough gold",
+    },
+    ErrorRow {
+        code: job_error::LEVEL_TOO_LOW,
+        shown: Shown::Line,
+        key: "UIIT_MSG_JOBGUILD_JOIN_ERR_LEVEL",
+        fallback: "Can join the league from level 20 or above.",
+    },
+    ErrorRow {
+        code: job_error::HAS_JOB,
+        shown: Shown::Line,
+        key: "UIIT_MSG_JOBGUILD_JOIN_ERR_OVERLAP",
+        fallback: "Can only join one job league.",
+    },
+    ErrorRow {
+        code: job_error::IN_SUIT,
+        shown: Shown::Line,
+        key: "UIIT_CTL_JOBGUILD_WITHD_ERR_WEARITEM",
+        fallback: "Have not unequipped job cloth yet.",
+    },
+    ErrorRow {
+        code: job_error::NO_ALIAS,
+        shown: Shown::Line,
+        key: "UIIT_MSG_ALIAS_CREATE_ERR_NOTRULE",
+        fallback: "Name cannot be used.",
+    },
+    ErrorRow {
+        code: job_error::LEFT_LATELY,
+        shown: Shown::Line,
+        key: "UIIT_MSG_JOBGUILD_JOIN_ERR_EXPIRE",
+        fallback: "Cannot join a job league within 7 days after leaving a league.",
+    },
+    ErrorRow {
+        code: job_error::ALIAS_TAKEN,
+        shown: Shown::Line,
+        key: "UIIT_MSG_ALIAS_CREATE_ERR_NAMEDULPLICATE",
+        fallback: "Name already exists. Choose another name.",
+    },
+    ErrorRow {
+        code: job_error::NAME_TAKEN,
+        shown: Shown::Line,
+        key: "UIIT_MSG_ALIAS_CREATE_ERR_NAMEDULPLICATE",
+        fallback: "Name already exists. Choose another name.",
+    },
+    ErrorRow {
+        code: job_error::NO_FORMER_JOB,
+        shown: Shown::Line,
+        key: "UIIT_MSG_JOBINFO_OLD_NOTEXIST",
+        fallback: "There is no past job information.",
     },
 ];
 
