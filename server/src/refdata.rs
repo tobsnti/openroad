@@ -220,6 +220,9 @@ pub struct AttackSkill {
     pub weight: u32,
     /// Whether it is cast at a target. One that is not hits around its caster.
     pub targeted: bool,
+    /// How far it brings its caster at once, if it is cast at a place on the ground
+    /// (`'tele'`, second) [F OpenVSRO, e404152d5].
+    pub leaps: Option<f32>,
     /// Where it hits others than its target.
     pub area: Option<Area>,
 }
@@ -1433,6 +1436,7 @@ fn cast(skill: u32, row: &SkillDataRow) -> Cast {
 /// The attack `skill` of `row`, reaching `reach`.
 fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
     let taunt = u32::try_from(row.param_after("tant").unwrap_or(0)).ok()?;
+    let leaps = row.param_arg("tele", 1).map(|far| far as f32);
     Some(AttackSkill {
         cast: cast(u32::try_from(skill).ok()?, row),
         chain: row.chain_code().and_then(|next| u32::try_from(next).ok()),
@@ -1449,7 +1453,8 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
         masteries: row.carries("MAAT").then(|| row.masteries()),
         reach,
         weight: row.ai_attack_chance(),
-        targeted: row.target_required(),
+        targeted: row.target_required() && leaps.is_none(),
+        leaps,
         area: area(row, 1),
     })
 }

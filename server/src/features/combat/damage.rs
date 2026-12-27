@@ -26,9 +26,10 @@
 
 use fastrand::Rng;
 use packets::agent::ingame::{
-    DamageValue, HitEffect, HitPosition, SkillPartDamage, HIT_ARM_AVOIDED, HIT_ARM_DOWN,
+    DamageValue, HitEffect, SkillPartDamage, HIT_ARM_AVOIDED, HIT_ARM_DOWN,
 };
 
+use super::leap;
 use crate::boosts::{Boosts, Imbue, Value};
 use crate::refdata::{AttackSkill, MonsterRef, RefData};
 use crate::store::{Character, Position};
@@ -280,12 +281,7 @@ pub(crate) fn roll(
                 arm: HIT_ARM_DOWN,
                 value,
                 unknown: 0,
-                pos: HitPosition {
-                    region: to.region,
-                    x: to.x as i32,
-                    y: to.y as i32,
-                    z: to.z as i32,
-                },
+                pos: leap::told(to),
             },
             None => HitEffect::Damage { value, unknown: 0 },
         };

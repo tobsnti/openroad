@@ -7,6 +7,7 @@ mod death;
 mod foes;
 mod kill;
 mod knockdown;
+mod leap;
 mod recovery;
 mod revive;
 mod robber;
