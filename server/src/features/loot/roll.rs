@@ -9,7 +9,7 @@ use sro_textdata::itemdata::{with_roll, ItemDataRow, HIGHEST_ROLL};
 use sro_textdata::magicoption::NOT_REPARABLE;
 
 use crate::blue::BlueValue;
-use crate::drops::Kind;
+use crate::drops::{hit, weighted, Kind};
 use crate::durability::keep_left;
 use crate::placed::Dropped;
 use crate::refdata::{MonsterRef, RefData};
@@ -380,7 +380,7 @@ impl Draw<'_> {
             let same = |item: &ItemDataRow| type_ids.is_none_or(|ids| item.type_ids() == ids);
             let rows: Vec<_> = rows.filter(|(_, item)| fits(item) && same(item)).collect();
             let weights = rows.iter().map(|(row, _)| row.weight as f32);
-            let at = hit(self.chance.f32() * weights.clone().sum::<f32>(), weights)?;
+            let at = weighted(weights, &mut self.chance)?;
             let (row, item) = rows[at];
             if item.required_level().unwrap_or(0) <= self.level.into() {
                 let falls = self.chance.u32(0..100) < row.percent;
@@ -390,12 +390,4 @@ impl Draw<'_> {
             class = class.checked_sub(below)?;
         }
     }
-}
-
-/// Which of `shares`, laid end to end, `at` lies in; `None` past the last.
-fn hit(mut at: f32, mut shares: impl Iterator<Item = f32>) -> Option<usize> {
-    shares.position(|share| {
-        at -= share;
-        at < 0.0
-    })
 }
