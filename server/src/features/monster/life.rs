@@ -167,7 +167,8 @@ fn hatch(world: &mut World, at: usize, waited: u64) {
         let row = row.expect("only a nest of monsters waits");
         let mut up = place(&nest, row.is_unique(), world.chance());
         let ground = &world.refdata().ground;
-        let Ok(height) = ground.way(nest.position, in_world(up)) else {
+        let home = ground.nearest(nest.position);
+        let Ok(height) = ground.way(home, in_world(up)) else {
             wait_for(world, at, (waited / 2).max(STEPS_PER_SECOND));
             return;
         };
@@ -179,7 +180,7 @@ fn hatch(world: &mut World, at: usize, waited: u64) {
         let (data, tactics) = next(&nest, row, party, world.chance());
         let uid = world.place_monster(nest.ref_id, up).expect("it has a row");
         let monster = world.monster_mut(uid).expect("it was just placed");
-        (monster.home, monster.nest) = (nest.position, Some(at));
+        (monster.home, monster.nest) = (home, Some(at));
         (monster.data, monster.hp, monster.tactics) = (data, data.max_hp, tactics);
         sight::monster_returned(world, uid);
         world.appeared(uid);
