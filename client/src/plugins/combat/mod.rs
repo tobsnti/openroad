@@ -340,7 +340,8 @@ impl Plugin for CombatPlugin {
                     tell_refused_actions,
                     on_entity_state_update,
                     on_character_died,
-                    on_entity_level_up,
+                    // A pet that rises is another entity from then on.
+                    on_entity_level_up.after(crate::plugins::cos::respawn_grown_cos),
                     handle_entity_death,
                     close_attack_gap,
                     finish_dying,
