@@ -48,6 +48,10 @@ vertices, the path of the lightmap it belongs to. Each vertex carries position,
 normal and texture coordinates; see `bms/vertex.rs` for the exact ordering,
 which is what the loader actually reads.
 
+The client shows that lightmap (`LightPicture` in `client/src/assets/bms/loader.rs`): in a
+room of a dungeon as the only light, on a building outside times the light of the hour
+(`client/src/plugins/environment/daylight.rs`).
+
 ## SkinningData
 
 At `SkinOffset`: the bone table (names) followed by per-vertex bone bindings —
