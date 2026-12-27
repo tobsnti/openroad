@@ -14,6 +14,7 @@ use sro_layout::tree::{Art, LayoutDoc, LayoutNode};
 
 use super::model::{now, Consignment, Fate, Line, Page, ROWS};
 use super::{own, search};
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::twodt::TwoDtAsset;
 use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::spawn_game_window;
@@ -29,12 +30,16 @@ use crate::scenes::SceneState;
 const LAYOUT: &str = "media://res_ui/open_market_main.2dt";
 /// What the frame of the window leaves of the 662 x 476 in the file.
 const CONTENT_SIZE: (f32, f32) = (638.0, 424.0);
-pub const FONT_SIZE: f32 = 8.0;
+/// A `.2dt` names no font, so its words are in the usual one.
+const FONT_SIZE: f32 = font_index_px(0);
+/// Where the English words are too long for that.
+pub const SMALL_FONT_SIZE: f32 = 9.0;
 
 // The numbers of the controls in the file.
 const TITLE: i32 = 10;
 const FIRST_TAB: i32 = 94;
 const PLATE: i32 = 9;
+const FATE: i32 = 15;
 const PICTURE: i32 = 20;
 /// The plate of the chosen row. It is not in the file, and lies over the usual one.
 const LIT_PLATE: i32 = -1;
@@ -146,7 +151,7 @@ impl Column {
             12 => Self::Name,
             13 => Self::Pieces,
             14 => Self::Price,
-            15 => Self::Fate,
+            FATE => Self::Fate,
             _ => return None,
         })
     }
@@ -372,11 +377,12 @@ pub fn sync_window(
     };
     let mut parts = std::mem::take(&mut layout.windows[0].root[0].children);
     add_lit_plates(&mut parts);
-    let font = TextFont {
+    let font = |size| TextFont {
         font: fonts.nine.clone().into(),
-        font_size: FontSize::Px(FONT_SIZE),
+        font_size: FontSize::Px(size),
         ..default()
     };
+    let (font, small) = (font(FONT_SIZE), font(SMALL_FONT_SIZE));
     let strings = &tables.ui_strings;
     // The file counts from the corner of the window, not from its content.
     let mut open = vec![(window.root, Vec::new(), &parts)];
@@ -391,11 +397,14 @@ pub fn sync_window(
                 &mut commands,
                 &asset_server,
                 strings,
-                &font,
+                if part.id == FATE { &small } else { &font },
                 part,
                 parent,
                 s,
             );
+            if let Some(text) = text {
+                commands.entity(text).insert(TextLayout::no_wrap());
+            }
             bind(&mut commands, &path, control, text);
             search::bind(&mut commands, &asset_server, &font, &path, control, text);
             own::bind(&mut commands, &path, control);

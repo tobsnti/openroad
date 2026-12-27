@@ -9,7 +9,7 @@ use sro_textdata::itemkinds::ItemKindRow;
 
 use super::boxes::Question;
 use super::model::Consignment;
-use super::ui::{button, enable, shown_if, ConsignmentWindow, Rest, FONT_SIZE};
+use super::ui::{button, enable, shown_if, ConsignmentWindow, Rest, SMALL_FONT_SIZE};
 use crate::plugins::hud::chat::input::prefill_whisper_input;
 use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::chat::ui::ChatInputBox;
@@ -84,7 +84,7 @@ pub fn bind(
                 entity.insert(Field(field));
                 let size = (FIELDS[field].1, FIELD_HEIGHT);
                 let font = TextFont {
-                    font_size: FontSize::Px(text_px(FONT_SIZE, hud_scale())),
+                    font_size: FontSize::Px(text_px(SMALL_FONT_SIZE, hud_scale())),
                     ..font.clone()
                 };
                 spawn_combo_box(commands, asset_server, font, control, size);
