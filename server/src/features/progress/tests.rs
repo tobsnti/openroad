@@ -104,10 +104,12 @@ fn mastery_refused(code: u16) -> Vec<(u16, Vec<u8>)> {
 }
 
 /// The original's rules for a mastery level [V original server], at level 10
-/// with 5 SP: Bicheon (257) from 5 to 6 costs 4 (`leveldata.txt:6`) and leaves
-/// 1, too few for 7 (5, `leveldata.txt:7`); 258 at 10 may not pass the level;
+/// with 5 SP: Bicheon (257) from 5 to 6 costs 2 (`leveldata.txt:5`) and leaves
+/// 3, too few for 7 (4, `leveldata.txt:6`); 258 at 10 may not pass the level;
 /// 0x0D is none of the character's; a request for two levels is refused
-/// unread. A raise also sends the values, after the answer.
+/// unread. The first level of 259 is free, so nothing is sent of the SP
+/// [F OpenVSRO, e404152d5: `CGCharSkillBlock::RaiseMastery`]. A raise also
+/// sends the values, after the answer.
 #[test]
 fn a_mastery_rises_one_level_by_the_originals_rules() {
     let hero = Character {
@@ -115,14 +117,16 @@ fn a_mastery_rises_one_level_by_the_originals_rules() {
         masteries: vec![(257, 5), (258, 10), (259, 0)],
         ..hero()
     };
-    let (mut world, s, uid) = entered(hero, "6\t5640\t4\r\n7\t9048\t5\r\n", &[]);
+    let (mut world, s, uid) = entered(hero, "5\t2938\t2\r\n6\t5640\t4\r\n", &[]);
     let sp = CharacterPointsUpdate::Sp {
-        amount: 1,
+        amount: 3,
         display: 0,
     };
-    let up = MasteryLearnResponse::Success {
-        mastery_id: 257,
-        new_level: 6,
+    let up = |mastery_id, new_level| {
+        wire(MasteryLearnResponse::Success {
+            mastery_id,
+            new_level,
+        })
     };
     // Bare hands: the values stay those of level 10 with STR and INT 20.
     let values = CharacterStatsUpdate {
@@ -139,8 +143,10 @@ fn a_mastery_rises_one_level_by_the_originals_rules() {
         strength: 20,
         intelligence: 20,
     };
-    let raised = [wire(sp), wire(up), wire(values)];
+    let values = wire(values);
+    let raised = [wire(sp), up(257, 6), values.clone()];
     assert_eq!(raise(&mut world, s, 257, 1), raised);
+    assert_eq!(raise(&mut world, s, 259, 1), [up(259, 1), values]);
     assert_eq!(raise(&mut world, s, 257, 1), mastery_refused(0x3802));
     assert_eq!(raise(&mut world, s, 258, 1), mastery_refused(0x3804));
     assert_eq!(raise(&mut world, s, 0x0D, 1), mastery_refused(0x3801));
@@ -155,7 +161,7 @@ fn a_mastery_rises_one_level_by_the_originals_rules() {
     let c = &world.player(uid).unwrap().character;
     assert_eq!(
         (c.skill_points, &c.masteries[..]),
-        (1, &[(257, 6), (258, 10), (259, 0)][..])
+        (3, &[(257, 6), (258, 10), (259, 1)][..])
     );
 }
 

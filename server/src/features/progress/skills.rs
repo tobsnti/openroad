@@ -50,13 +50,14 @@ const MASTERY_TOTAL: u32 = 330;
 
 /// 0x70A2: one more level for a mastery of the character's. It must not pass
 /// the character's level nor the total, and it costs leveldata column 2 of the
-/// new level [F aegiscore, 076c63663]. On success the client hears its SP left
-/// (0x304E 2), then `01` with the mastery and its new level, and then its
-/// values (0x303D), which the weapon's mastery changes; a refusal sends no
-/// values [V original server]. The original
-/// client asks for one level (7 of 7) [V capture, peer original client]; a
-/// request for more is refused unread, because the original raises one level
-/// for it and takes the SP of all [V original server].
+/// level it has; the first level is free [F OpenVSRO, e404152d5:
+/// `CGCharSkillBlock::RaiseMastery`]. On success the client hears its SP left
+/// if it paid any (0x304E 2), then `01` with the mastery and its new level, and
+/// then its values (0x303D), which the weapon's mastery changes; a refusal
+/// sends no values [V original server]. The original client asks for one level
+/// (7 of 7) [V capture, peer original client]; a request for more is refused
+/// unread, because the original raises one level for it and takes the SP of all
+/// [V original server].
 fn raise_mastery(
     world: &mut World,
     session: SessionId,
@@ -76,13 +77,10 @@ fn raise_mastery(
         None => Err(NO_SUCH_MASTERY),
         Some(_) if total + 1 > MASTERY_TOTAL => Err(ABOVE_THE_TOTAL),
         Some((_, level)) if *level >= c.level => Err(ABOVE_THE_LEVEL),
-        Some((_, level)) => {
-            let next = level + 1;
-            match world.refdata().levels().mastery_sp_cost(next) {
-                Some(cost) if cost <= c.skill_points => Ok((next, cost)),
-                _ => Err(SP_SHORT_FOR_MASTERY),
-            }
-        }
+        Some((_, level)) => match world.refdata().levels().mastery_sp_cost(*level) {
+            Some(cost) if cost <= c.skill_points => Ok((level + 1, cost)),
+            _ => Err(SP_SHORT_FOR_MASTERY),
+        },
     };
     let answer = match raised {
         Ok((new_level, cost)) => {
@@ -98,7 +96,9 @@ fn raise_mastery(
                 amount: c.skill_points,
                 display: 0,
             };
-            world.send(session, Packet::CharacterPointsUpdate(sp));
+            if cost > 0 {
+                world.send(session, Packet::CharacterPointsUpdate(sp));
+            }
             MasteryLearnResponse::Success {
                 mastery_id: id,
                 new_level,

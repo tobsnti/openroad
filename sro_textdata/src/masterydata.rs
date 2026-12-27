@@ -20,8 +20,7 @@ pub struct MasteryInfo {
     /// table) is loaded — the window falls back to hardcoded names.
     #[allow(dead_code)]
     pub name_key: String,
-    /// Parsed-but-unconsumed until mastery tooltips land.
-    #[allow(dead_code)]
+    /// The description its practice box shows (`UIIT_*_EXPLANATION`).
     pub tooltip_key: String,
     /// Skill-window top-tab caption key (weapon/force/physical/...), consumed
     /// by `hud::skill_window::model::top_tab_labels`. Col 5 names the caption

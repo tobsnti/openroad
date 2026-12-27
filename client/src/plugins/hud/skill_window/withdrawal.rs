@@ -14,9 +14,8 @@
 //! uses.
 //!
 //! Every rect below is `ifskillremovalbox.txt`, verbatim and window-relative,
-//! converted once by [`wd`] — the same discipline the practice box uses, so a
-//! transcription error shows up against the file instead of hiding in a magic
-//! number.
+//! converted once by [`wd`], so a transcription error shows up against the file
+//! instead of hiding in a magic number.
 //!
 //! **Deviation 1 — the opener.** The data's own opener lives in `ifskill.txt`'s
 //! `Withdrawal` section, whose rects the unit doc does not transcribe, so we

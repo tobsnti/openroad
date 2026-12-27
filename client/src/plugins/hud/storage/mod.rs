@@ -10,6 +10,7 @@ pub struct StoragePlugin;
 
 impl Plugin for StoragePlugin {
     fn build(&self, app: &mut App) {
+        use crate::plugins::hud::focus::confirm_focused_dialog_on_enter;
         use crate::scenes::SceneState;
 
         app.init_resource::<model::StorageState>()
@@ -46,6 +47,12 @@ impl Plugin for StoragePlugin {
                     ui::end_carry_with_storage,
                     ui::track_storage_hover,
                 )
+                    .run_if(super::hud_scenes),
+            )
+            .add_systems(
+                Update,
+                gold::keep_enter_from_throwing
+                    .before(confirm_focused_dialog_on_enter)
                     .run_if(super::hud_scenes),
             );
     }

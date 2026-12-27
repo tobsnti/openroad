@@ -48,7 +48,18 @@ impl MessageBoxes<'_, '_> {
     /// The controls of a `section` that has those the code works with: `needed`, by their `ID`.
     /// `None` also while the file is loading, so a box that is not drawn yet is tried again.
     pub fn controls(&mut self, section: &str, needed: &[i32]) -> Option<Vec<Element>> {
-        self.resinfo.read(section, MESSAGE_BOX_FILE, |file| {
+        self.controls_in(MESSAGE_BOX_FILE, section, needed)
+    }
+
+    /// The same for a box with a layout file of its own. A system reads one file only: the first
+    /// it asks for is the one it keeps.
+    pub fn controls_in(
+        &mut self,
+        path: &str,
+        section: &str,
+        needed: &[i32],
+    ) -> Option<Vec<Element>> {
+        self.resinfo.read(section, path, |file| {
             let found = file.0.iter().find(|found| found.name == section);
             let found = found.ok_or_else(|| MissingRect::Section(section.into()))?;
             let mut needed = needed.iter();
@@ -180,11 +191,18 @@ impl MessageBoxes<'_, '_> {
         button
     }
 
-    /// Enter gives the one answer, Escape the other.
-    pub fn answers(&mut self, to: &MessageBox, confirm_button: Entity, close_button: Entity) {
-        self.commands
-            .entity(to.root)
-            .insert((HudDialog { confirm_button }, HudWindow { close_button }));
+    /// Enter gives the one answer, if any, and Escape the other.
+    pub fn answers(
+        &mut self,
+        to: &MessageBox,
+        confirm_button: impl Into<Option<Entity>>,
+        close_button: Entity,
+    ) {
+        let mut root = self.commands.entity(to.root);
+        root.insert(HudWindow { close_button });
+        if let Some(confirm_button) = confirm_button.into() {
+            root.insert(HudDialog { confirm_button });
+        }
     }
 
     /// A field in a control for a number up to `most`, with `number` to type over.
@@ -311,6 +329,16 @@ pub(crate) mod testing {
     /// The file has come that a box asked for in its first frame: one section with these
     /// controls, and nothing about them but their `ID`.
     pub(crate) fn file_comes(app: &mut App, section: &str, ids: impl IntoIterator<Item = i32>) {
+        file_comes_in(app, MESSAGE_BOX_FILE, section, ids);
+    }
+
+    /// The same for a box with a layout file of its own.
+    pub(crate) fn file_comes_in(
+        app: &mut App,
+        path: &str,
+        section: &str,
+        ids: impl IntoIterator<Item = i32>,
+    ) {
         let mut file = vec![format!("Section = {section},\"0,0,0,0\",\"0\"")];
         file.push(String::from("{"));
         for id in ids {
@@ -326,12 +354,20 @@ pub(crate) mod testing {
         let handle = app
             .world()
             .resource::<AssetServer>()
-            .get_handle::<InterfaceTextAsset>(MESSAGE_BOX_FILE)
+            .get_handle::<InterfaceTextAsset>(path)
             .expect("the box asks for its file");
         app.world_mut()
             .resource_mut::<Assets<InterfaceTextAsset>>()
             .insert(&handle, InterfaceTextAsset(file.into()))
             .expect("the file is there");
         app.update();
+    }
+
+    /// A control that is drawn on the box, by its `ID`.
+    pub(crate) fn control(world: &mut World, id: i32) -> Option<Entity> {
+        let name = Name::from(format!("CONTROL_{id}"));
+        let mut controls = world.query::<(Entity, &Name)>();
+        let found = controls.iter(world).find(|(_, found)| **found == name);
+        found.map(|(entity, _)| entity)
     }
 }

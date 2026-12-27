@@ -28,7 +28,7 @@ pub struct Level {
 pub struct LevelData {
     /// level → exp to advance from it.
     pub exp: HashMap<u8, u64>,
-    /// target mastery level → SP cost of the raise.
+    /// mastery level → SP cost of the next one.
     pub mastery_sp: HashMap<u8, u32>,
     /// level → column 5, the EXP of a monster of that level.
     pub mob_exp: HashMap<u8, u32>,
@@ -52,9 +52,13 @@ impl LevelData {
         self.exp.get(&level).copied()
     }
 
-    /// SP cost of raising a mastery to `target_level`.
-    pub fn mastery_sp_cost(&self, target_level: u8) -> Option<u32> {
-        self.mastery_sp.get(&target_level).copied()
+    /// SP cost of raising a mastery from `level` to `level + 1`; the first level is free
+    /// [F OpenVSRO, e404152d5: `CGCharSkillBlock::RaiseMastery`].
+    pub fn mastery_sp_cost(&self, level: u8) -> Option<u32> {
+        match level {
+            0 => Some(0),
+            _ => self.mastery_sp.get(&level).copied(),
+        }
     }
 
     /// The EXP of a monster of `level` (column 5).
@@ -86,7 +90,8 @@ mod test {
                     6\t5640\t4\t0\t0\t141\t240187500\t240187500\t240187500\t\r\n";
         let data = LevelData::parse(rows).unwrap();
         assert_eq!((data.max_exp(1), data.max_exp(6)), (Some(118), Some(5640)));
-        assert_eq!(data.mastery_sp_cost(6), Some(4));
+        let costs = [0, 1, 5, 6].map(|level| data.mastery_sp_cost(level));
+        assert_eq!(costs, [Some(0), Some(1), None, Some(4)]);
         assert_eq!(data.exp.len(), 2);
         assert!(LevelData::parse("x\t1\t1\r\n").is_err());
     }
