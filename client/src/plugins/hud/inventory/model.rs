@@ -27,6 +27,7 @@ use crate::plugins::dynamic_resource_loader::{
 };
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::chat::model::ChatState;
+use crate::plugins::hud::inventory::avatar::CostumeKind;
 use crate::plugins::hud::system_message::lines;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
@@ -44,6 +45,8 @@ pub struct InventoryState {
     pub active_page: u8,
     /// Wire slot currently hovered (tooltip anchor), equipment or bag.
     pub hovered_slot: Option<u8>,
+    /// The cell of the avatar view that is hovered.
+    pub hovered_costume: Option<CostumeKind>,
     /// Wire slot an in-progress drag started from (ghost icon in ui.rs).
     pub drag: Option<u8>,
     /// Equipment panel shows the avatar slots instead of the gear slots
@@ -325,31 +328,26 @@ pub fn on_inventory_operation_response(
                     }
                 }
             }
-            // The two avatar-container acks (ops 35/36). Whole-slot, no
-            // quantity, and they move between two different bands — see
-            // `Inventory::apply_avatar_move`.
+            (Some(InventoryOperationResult::InventoryToAvatar { source, target, .. }), _) => {
+                for mut inventory in inventories.iter_mut() {
+                    inventory.apply_avatar_move(*source, *target, true);
+                }
+            }
+            // A dress takes along what is attached to it.
             (
-                Some(
-                    op @ (InventoryOperationResult::AvatarToInventory { .. }
-                    | InventoryOperationResult::InventoryToAvatar { .. }),
-                ),
+                Some(InventoryOperationResult::AvatarToInventory {
+                    source,
+                    target,
+                    chained,
+                    ..
+                }),
                 _,
             ) => {
-                let (source, target, to_avatar) = match op {
-                    InventoryOperationResult::AvatarToInventory { source, target } => {
-                        (*source, *target, false)
-                    }
-                    InventoryOperationResult::InventoryToAvatar { source, target } => {
-                        (*source, *target, true)
-                    }
-                    _ => unreachable!("the arm above matches exactly these two"),
-                };
-                debug!(
-                    "inventory: avatar move {source} -> {target} ({})",
-                    if to_avatar { "on" } else { "off" }
-                );
                 for mut inventory in inventories.iter_mut() {
-                    inventory.apply_avatar_move(source, target, to_avatar);
+                    inventory.apply_avatar_move(*source, *target, false);
+                    for along in chained {
+                        inventory.apply_avatar_move(along.source, along.target, false);
+                    }
                 }
             }
             // Behind a used-up stack this names a slot that 0xB04C has already
@@ -592,7 +590,10 @@ pub fn on_entity_equip(
         // Remote players have no `Inventory`, so their swaps keep the old piece
         // until they respawn into view. The wire gives us nothing to identify it
         // with, so that gap is UNKNOWN by construction rather than unhandled.
-        if is_local {
+        //
+        // A costume replaces nothing, and `msg.slot` is an avatar slot then.
+        let is_costume = CostumeKind::of(item_row.type_ids()).is_some();
+        if is_local && !is_costume {
             let outgoing = inventories
                 .single()
                 .ok()

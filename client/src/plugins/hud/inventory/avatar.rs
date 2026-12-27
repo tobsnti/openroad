@@ -1,240 +1,260 @@
-//! The avatar container (0x7034 ops 35/36) — putting a costume item on and
-//! taking it off.
+//! The costumes of the avatar view: which cell shows which, putting one on and taking it off
+//! (0x7034 ops 36 and 35).
 //!
-//! Idea: the five avatar slots are a **second container**, not five more
-//! equipment slots. `Inventory::avatar_slots` has its own slot numbering, so a
-//! move between it and the bag is not the ordinary op-0 move the paper doll
-//! uses — the client has two dedicated ops for it, which is why the avatar
-//! panel had no gesture at all until now (it was drawn from 0x3013 and read by
-//! nothing that could change it).
+//! Idea: an avatar slot of the wire says nothing of what lies in it. The original's client
+//! names the first free one, but has a cell of the window for each kind of costume
+//! [F OpenVSRO, e404152d5]. So a cell here shows the costume of its kind ([`worn`]),
+//! whatever slot that lies in.
 //!
-//! How the wire looks (the two request variants in
-//! `packets/src/agent/inventory.rs` carry the detail): the original's
-//! item-move builder switches on the source container id and knows `0x4E` as
-//! the avatar container — `0x4E -> 0x46` is op `0x23` (35), `0x46 -> 0x4E` is
-//! op `0x24` (36) — and its inventory-op serializer writes each request as two
-//! bare slot bytes.
-//!
-//! Gestures, both taken from what this window already does rather than
-//! invented:
-//! * **Left-click while carrying a bag item** drops it on the avatar slot —
-//!   the second click of the vanilla click-carry, exactly like dropping on an
-//!   equipment slot (`ui.rs` `on_slot_press`).
-//! * **Right-click on an occupied avatar slot** takes the item off into the
-//!   first free bag slot — the rule `right_click_action` already applies to
-//!   equipment, and the same "first empty slot" target the split box uses
-//!   (`split::first_free_bag_slot`, the original's first-free-slot lookup).
-//!
-//! Nothing is mirrored locally: the containers change only when the 0xB034 ack
-//! arrives (`model::on_inventory_operation_response` ->
-//! `Inventory::apply_avatar_move`), like every other move in this window.
-//!
-//! This module registers **no systems** — it is one entity-scoped observer,
-//! attached where the avatar cells are spawned, so the scene gate of
-//! `hud/mod.rs` is not involved (the cells only exist while the window does).
-//! That is also why the cells keep the two tooltip observers they already had:
-//! the press observer is added next to them, nothing is replaced.
+//! A right-click on a costume in the bag puts it on, as in the original, and one on its cell
+//! takes it off. A costume that is carried and dropped on any of the cells is put on too,
+//! which is ours. Nothing changes here before the server's answer (0xB034,
+//! [`Inventory::apply_avatar_move`]).
 
 use bevy::prelude::*;
 
+use packets::agent::character_data::InventoryItem;
+use packets::agent::inventory::{CostumeOffRequest, CostumeOnRequest};
 use packets::agent::prelude::InventoryOperationRequest;
 
 use crate::net::out::NetOut;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::split::first_free_bag_slot;
 use crate::plugins::hud::inventory::ui::{AvatarSlotCell, DragGhost};
-use crate::plugins::net::inventory::Inventory;
+use crate::plugins::net::inventory::{Inventory, AVATAR_SLOT_COUNT};
 use crate::plugins::player::Player;
+use crate::plugins::textdata::{ClientItemData, Tables};
 
-/// What a press on an avatar slot resolves to, so the decision is testable
-/// without a pointer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AvatarClick {
-    /// Put the carried bag item on: op 36, `bag -> avatar`.
-    PutOn {
-        bag: u8,
-        avatar: u8,
-    },
-    /// Take this avatar slot off into a free bag slot: op 35.
-    TakeOff {
-        avatar: u8,
-        bag: u8,
-    },
-    /// Cancel the carry (right-click while carrying), like `on_slot_press`.
+/// What a costume is. Nobody wears two of a kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CostumeKind {
+    Hat,
+    Dress,
+    /// Wings and the like, which hang on a dress.
+    Attachment,
+    Flag,
+    DevilSpirit,
+}
+
+impl CostumeKind {
+    pub fn of(type_ids: Option<(u32, u32, u32, u32)>) -> Option<Self> {
+        match type_ids? {
+            (3, 1, 13, 1) => Some(Self::Hat),
+            (3, 1, 13, 2) => Some(Self::Dress),
+            (3, 1, 13, 3) => Some(Self::Attachment),
+            (3, 1, 13, 4) => Some(Self::Flag),
+            (3, 1, 14, 1) => Some(Self::DevilSpirit),
+            _ => None,
+        }
+    }
+
+    /// What the item `ref_id` is.
+    fn of_item(ref_id: u32, item_data: &ClientItemData) -> Option<Self> {
+        Self::of(item_data.get(&(ref_id as i32))?.type_ids())
+    }
+}
+
+/// The costume of this `kind` that the character wears.
+pub fn worn<'a>(
+    inventory: &'a Inventory,
+    item_data: &ClientItemData,
+    kind: CostumeKind,
+) -> Option<&'a InventoryItem> {
+    let mut costumes = inventory.avatar_slots.iter().flatten();
+    costumes.find(|item| CostumeKind::of_item(item.ref_id, item_data) == Some(kind))
+}
+
+/// Asks to put on what lies in slot `source` of the bag. A devil's spirit has the last avatar
+/// slot, anything else the first free one [F OpenVSRO, e404152d5].
+pub fn put_on(
+    source: u8,
+    kind: Option<CostumeKind>,
+    inventory: &Inventory,
+) -> InventoryOperationRequest {
+    let is_free = |slot: &u8| inventory.get_avatar(*slot).is_none();
+    let target = match kind {
+        Some(CostumeKind::DevilSpirit) => AVATAR_SLOT_COUNT - 1,
+        _ => (0..AVATAR_SLOT_COUNT).find(is_free).unwrap_or(0),
+    };
+    InventoryOperationRequest::InventoryToAvatar(CostumeOnRequest { source, target })
+}
+
+/// What a press on a cell comes to.
+#[derive(Debug, PartialEq)]
+enum AvatarClick {
+    Ask(InventoryOperationRequest),
+    /// As on any other slot, a right-click puts back what is carried.
     CancelCarry,
     Nothing,
 }
 
-/// The decision itself. `carried` is `InventoryState::drag`.
-pub(crate) fn avatar_click_action(
-    avatar: u8,
+/// `worn` is the avatar slot of what the cell shows, `carried` the bag slot of what is on
+/// the cursor and the kind of costume that is.
+fn avatar_click(
     primary: bool,
-    carried: Option<u8>,
+    worn: Option<u8>,
+    carried: Option<(u8, Option<CostumeKind>)>,
     inventory: &Inventory,
 ) -> AvatarClick {
-    if !primary {
-        if carried.is_some() {
-            return AvatarClick::CancelCarry;
+    match (primary, carried, worn) {
+        (true, Some((bag, kind)), _) => AvatarClick::Ask(put_on(bag, kind, inventory)),
+        (false, Some(_), _) => AvatarClick::CancelCarry,
+        (false, None, Some(source)) => {
+            let off = |target| {
+                let request = CostumeOffRequest { source, target };
+                AvatarClick::Ask(InventoryOperationRequest::AvatarToInventory(request))
+            };
+            first_free_bag_slot(inventory).map_or(AvatarClick::Nothing, off)
         }
-        // taking off needs something to take off and somewhere to put it
-        if inventory.get_avatar(avatar).is_none() {
-            return AvatarClick::Nothing;
-        }
-        return first_free_bag_slot(inventory).map_or(AvatarClick::Nothing, |bag| {
-            AvatarClick::TakeOff { avatar, bag }
-        });
+        _ => AvatarClick::Nothing,
     }
-    match carried {
-        Some(bag) => AvatarClick::PutOn { bag, avatar },
-        // A carry *out of* the avatar container would need a second drag kind
-        // in `InventoryState`; the right-click above is the take-off gesture,
-        // the same one the equipment slots use.
-        None => AvatarClick::Nothing,
+}
+
+/// The tooltip shows the costume under the pointer (`super::tooltip`).
+pub fn on_avatar_over(
+    over: On<PointerOver>,
+    cells: Query<&AvatarSlotCell>,
+    mut state: ResMut<InventoryState>,
+) {
+    if let Ok(cell) = cells.get(over.entity) {
+        state.hovered_costume = Some(cell.kind);
+    }
+}
+
+pub fn on_avatar_out(
+    out: On<PointerOut>,
+    cells: Query<&AvatarSlotCell>,
+    mut state: ResMut<InventoryState>,
+) {
+    let left = cells.get(out.entity).ok().map(|cell| cell.kind);
+    if state.hovered_costume == left {
+        state.hovered_costume = None;
     }
 }
 
 /// Press on one of the five avatar cells.
+#[allow(clippy::too_many_arguments)]
 pub fn on_avatar_press(
     mut press: On<PointerPress>,
     cells: Query<&AvatarSlotCell>,
     mut state: ResMut<InventoryState>,
     inventories: Query<&Inventory, With<Player>>,
+    tables: Res<Tables>,
     out: NetOut,
     ghosts: Query<Entity, With<DragGhost>>,
     mut commands: Commands,
 ) {
     press.propagate(false);
-    let Ok(cell) = cells.get(press.entity) else {
+    let (Ok(cell), Ok(inventory)) = (cells.get(press.entity), inventories.single()) else {
         return;
     };
-    let Ok(inventory) = inventories.single() else {
-        return;
-    };
+    let item_data = &tables.item_data;
+    let carried = state.drag.map(|slot| {
+        let item = inventory.get(slot);
+        let kind = item.and_then(|item| CostumeKind::of_item(item.ref_id, item_data));
+        (slot, kind)
+    });
+    let shown = worn(inventory, item_data, cell.kind).map(|item| item.slot);
     let primary = press.button == PointerButton::Primary;
-    let action = avatar_click_action(cell.slot, primary, state.drag, inventory);
-    let request = match action {
-        AvatarClick::PutOn { bag, avatar } => InventoryOperationRequest::InventoryToAvatar {
-            source: bag,
-            target: avatar,
-        },
-        AvatarClick::TakeOff { avatar, bag } => InventoryOperationRequest::AvatarToInventory {
-            source: avatar,
-            target: bag,
-        },
-        AvatarClick::CancelCarry => {
-            clear_carry(&mut state, &ghosts, &mut commands);
-            return;
-        }
-        AvatarClick::Nothing => return,
-    };
-    // the carry ends either way, like the bag/equipment drop does — the
-    // containers themselves wait for the 0xB034 ack
-    clear_carry(&mut state, &ghosts, &mut commands);
-    debug!("inventory: avatar op {request:?}");
-    out.send(request);
-}
-
-/// Same two lines `ui::end_carry` runs; kept here so this module does not have
-/// to widen that function's visibility.
-fn clear_carry(
-    state: &mut InventoryState,
-    ghosts: &Query<Entity, With<DragGhost>>,
-    commands: &mut Commands,
-) {
+    let action = avatar_click(primary, shown, carried, inventory);
+    if action == AvatarClick::Nothing {
+        return;
+    }
     state.drag = None;
     for ghost in ghosts.iter() {
         commands.entity(ghost).despawn();
+    }
+    if let AvatarClick::Ask(request) = action {
+        out.send(request);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use packets::agent::character_data::{InventoryItem, ItemTypeData, RentInfo};
+    use packets::agent::character_data::{ItemTypeData, RentInfo};
 
-    use crate::plugins::net::inventory::BAG_FIRST_SLOT;
+    use crate::assets::textdata::itemdata::ItemData;
+    use crate::assets::textdata::test_row;
+    use crate::plugins::net::inventory::BAG_FIRST_SLOT as BAG;
 
-    fn item(slot: u8) -> InventoryItem {
+    fn item(slot: u8, ref_id: u32) -> InventoryItem {
         InventoryItem {
             slot,
             rent: RentInfo::default(),
-            ref_id: 7,
+            ref_id,
             data: ItemTypeData::Unknown,
         }
     }
 
-    fn inventory(bag: Vec<u8>, avatar: Vec<u8>) -> Inventory {
-        let mut slots = vec![None; (BAG_FIRST_SLOT + 4) as usize];
-        for slot in bag {
-            slots[slot as usize] = Some(item(slot));
-        }
-        let mut avatar_slots = vec![None; 5];
-        for slot in avatar {
-            avatar_slots[slot as usize] = Some(item(slot));
-        }
+    /// Something lies in these slots of the bag, which has four, and of the avatar.
+    fn inventory(bag: &[u8], avatar: &[u8]) -> Inventory {
+        let filled = |size: u8, taken: &[u8]| {
+            let slots = (0..size).map(|slot| taken.contains(&slot).then(|| item(slot, 7)));
+            slots.collect()
+        };
         Inventory {
-            slots,
-            avatar_slots,
+            slots: filled(BAG + 4, bag),
+            avatar_slots: filled(AVATAR_SLOT_COUNT, avatar),
             gold: 0,
         }
     }
 
+    /// Whatever cell is pressed: the first free avatar slot, and for a devil's spirit the
+    /// last one. A right-click puts it back.
     #[test]
-    fn a_carried_bag_item_dropped_on_an_avatar_slot_puts_it_on() {
-        let inv = inventory(vec![BAG_FIRST_SLOT], vec![]);
-        assert_eq!(
-            avatar_click_action(2, true, Some(BAG_FIRST_SLOT), &inv),
-            AvatarClick::PutOn {
-                bag: BAG_FIRST_SLOT,
-                avatar: 2
-            }
-        );
-        // an occupied avatar slot is a swap, not a refusal — the server
-        // decides, and `apply_avatar_move` mirrors what it confirms
-        let inv = inventory(vec![BAG_FIRST_SLOT], vec![2]);
-        assert_eq!(
-            avatar_click_action(2, true, Some(BAG_FIRST_SLOT), &inv),
-            AvatarClick::PutOn {
-                bag: BAG_FIRST_SLOT,
-                avatar: 2
-            }
-        );
-        // idle left-click does nothing: there is no avatar-side carry
-        assert_eq!(
-            avatar_click_action(2, true, None, &inv),
-            AvatarClick::Nothing
-        );
+    fn what_is_carried_is_put_on_in_the_first_free_slot() {
+        let inventory = inventory(&[BAG], &[0, 2]);
+        let press = |primary, shown, kind| {
+            let carried = Some((BAG, Some(kind)));
+            avatar_click(primary, shown, carried, &inventory)
+        };
+        let on = |target| {
+            let request = CostumeOnRequest {
+                source: BAG,
+                target,
+            };
+            AvatarClick::Ask(InventoryOperationRequest::InventoryToAvatar(request))
+        };
+        assert_eq!(press(true, None, CostumeKind::Hat), on(1));
+        assert_eq!(press(true, Some(2), CostumeKind::Hat), on(1));
+        assert_eq!(press(true, None, CostumeKind::DevilSpirit), on(4));
+        let put_back = press(false, Some(0), CostumeKind::Hat);
+        assert_eq!(put_back, AvatarClick::CancelCarry);
     }
 
     #[test]
-    fn right_click_takes_the_avatar_item_off_into_the_first_free_bag_slot() {
-        let inv = inventory(vec![BAG_FIRST_SLOT, BAG_FIRST_SLOT + 1], vec![0]);
-        assert_eq!(
-            avatar_click_action(0, false, None, &inv),
-            AvatarClick::TakeOff {
-                avatar: 0,
-                bag: BAG_FIRST_SLOT + 2
-            }
-        );
-        // empty avatar slot: nothing to take off
-        assert_eq!(
-            avatar_click_action(1, false, None, &inv),
-            AvatarClick::Nothing
-        );
-        // right-click while carrying cancels, exactly like `on_slot_press`
-        assert_eq!(
-            avatar_click_action(0, false, Some(BAG_FIRST_SLOT), &inv),
-            AvatarClick::CancelCarry
-        );
+    fn a_right_click_takes_off_what_the_cell_shows() {
+        let with_room = inventory(&[BAG, BAG + 1], &[0]);
+        let full = inventory(&[BAG, BAG + 1, BAG + 2, BAG + 3], &[0]);
+        let request = CostumeOffRequest {
+            source: 0,
+            target: BAG + 2,
+        };
+        let off = AvatarClick::Ask(InventoryOperationRequest::AvatarToInventory(request));
+        assert_eq!(avatar_click(false, Some(0), None, &with_room), off);
+        for (primary, shown, inventory) in [
+            (false, None, &with_room),
+            (true, Some(0), &with_room),
+            (false, Some(0), &full),
+        ] {
+            let click = avatar_click(primary, shown, None, inventory);
+            assert_eq!(click, AvatarClick::Nothing);
+        }
     }
 
+    /// The captured character wore a flag, 3-1-13-4, in avatar slot 0 (vSRO, 0x3013). It is
+    /// shown in the cell of the flags and not in that of the hats.
     #[test]
-    fn a_full_bag_has_nowhere_to_put_the_avatar_item() {
-        let full: Vec<u8> = (BAG_FIRST_SLOT..BAG_FIRST_SLOT + 4).collect();
-        let inv = inventory(full, vec![0]);
-        assert_eq!(
-            avatar_click_action(0, false, None, &inv),
-            AvatarClick::Nothing
-        );
+    fn a_cell_shows_its_kind_and_not_its_slot() {
+        let mut fields = vec![String::from("0"); 161];
+        for (column, value) in [(9, 3), (10, 1), (11, 13), (12, 4)] {
+            fields[column] = value.to_string();
+        }
+        let item_data = ClientItemData::from_data(ItemData([(7, test_row(fields))].into()));
+        let inventory = inventory(&[], &[0]);
+        let shown = |kind| worn(&inventory, &item_data, kind).map(|item| item.slot);
+        assert_eq!(shown(CostumeKind::Flag), Some(0));
+        assert_eq!(shown(CostumeKind::Hat), None);
     }
 }

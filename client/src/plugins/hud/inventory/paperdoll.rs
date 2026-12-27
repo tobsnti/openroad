@@ -95,11 +95,12 @@ pub struct PaperDollAim {
     distance: f32,
 }
 
-/// The equipped ref ids (wire slots 0..12) the clone should wear.
+/// The ref ids the clone should wear: what is equipped (wire slots 0..12), and the
+/// costumes.
 fn equipment_refs(inventory: &Inventory) -> Vec<u32> {
-    (0..EQUIP_SLOT_COUNT)
-        .filter_map(|slot| inventory.get(slot).map(|item| item.ref_id))
-        .collect()
+    let equipped = (0..EQUIP_SLOT_COUNT).filter_map(|slot| inventory.get(slot));
+    let costumes = inventory.avatar_slots.iter().flatten();
+    equipped.chain(costumes).map(|item| item.ref_id).collect()
 }
 
 /// Build (and on equipment changes rebuild) the paper-doll clone: the same
