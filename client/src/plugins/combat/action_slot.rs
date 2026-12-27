@@ -321,6 +321,7 @@ pub fn drive_action_slot(
     mut slot: ResMut<ActionSlot>,
     ids: Query<&NetworkId>,
     liveness: super::TargetLiveness,
+    fallen: Query<(), With<super::Fallen>>,
     players: Query<Entity, With<crate::plugins::player::Player>>,
     children: Query<&Children>,
     casting: crate::plugins::player::CastingWrappers,
@@ -335,8 +336,9 @@ pub fn drive_action_slot(
     let mid_cast = players
         .single()
         .is_ok_and(|player| crate::plugins::player::is_mid_cast(player, &children, &casting));
+    // A cast on a dead player may be the one that raises it. The server says if not.
     let Some(pending) = slot.take_ready(now, buffer_secs, mid_cast, |entity| {
-        liveness.is_known_dead(entity)
+        liveness.is_known_dead(entity) && !fallen.contains(entity)
     }) else {
         return;
     };

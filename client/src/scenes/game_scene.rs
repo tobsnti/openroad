@@ -25,7 +25,7 @@ use packets::agent::prelude::{
     CelestialPosition, CelestialUpdate, CharacterDataBegin, CharacterDataBody, CharacterDataEnd,
     EntitySpeedUpdate, GameReady, GameReset, GameResetComplete, MovementAngleResponse,
     MovementPositionUpdate, MovementRequest, MovementResponse, SingleEntityDespawn,
-    SingleEntitySpawn, TeleportResponse, MOTION_STATE_WALK,
+    SingleEntitySpawn, TeleportResponse, LIFE_STATE_DEAD, MOTION_STATE_WALK,
 };
 use packets::Packet;
 
@@ -41,7 +41,7 @@ use crate::plugins::camera::{
     despawn_cinematic_camera, spawn_game_camera, CinematicCamera, CinematicCamera2, PlayerCamera,
 };
 use crate::plugins::capes::{wear, CapeCut, OutfitChange};
-use crate::plugins::combat::{ActiveAttack, Dying, EntityDied, Slain};
+use crate::plugins::combat::{ActiveAttack, Dying, EntityDied, Fallen, Slain};
 use crate::plugins::cursor::interactions::GameCursorTarget;
 use crate::plugins::dungeon::spawn::PendingArrivalSnap;
 use crate::plugins::dungeon::{ActiveDungeon, EnterDungeon, LeaveDungeon};
@@ -1214,7 +1214,7 @@ fn on_group_spawn(
     entities: Res<NetworkEntities>,
     tables: Res<Tables>,
     asset_server: Res<AssetServer>,
-    death_check: Query<(Has<Slain>, Option<&EntityVitals>, Has<Dying>)>,
+    death_check: DeathCheck,
     mut died: MessageWriter<EntityDied>,
     mut commands: Commands,
 ) {
@@ -1287,7 +1287,7 @@ fn on_single_spawn(
     entities: Res<NetworkEntities>,
     tables: Res<Tables>,
     asset_server: Res<AssetServer>,
-    death_check: Query<(Has<Slain>, Option<&EntityVitals>, Has<Dying>)>,
+    death_check: DeathCheck,
     mut died: MessageWriter<EntityDied>,
     mut commands: Commands,
 ) {
@@ -1370,10 +1370,23 @@ fn mark_item_drops_no_shadow(
     }
 }
 
+/// What [`despawn_or_die`] knows of an entity.
+type DeathCheck<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Has<Slain>,
+        Option<&'static EntityVitals>,
+        Has<Dying>,
+        Option<&'static RemoteEntity>,
+    ),
+>;
+
 /// Route a server despawn: entities a killing blow was seen on (or whose
 /// optimistic HP hit zero) linger as corpses — [`EntityDied`] starts the
 /// death animation and the `Dying` timer despawns them later; everything
-/// else (walked out of range) vanishes immediately as before.
+/// else (walked out of range) vanishes immediately as before. So does a
+/// player, dead or not: a dead one lies there until the server takes it away.
 ///
 /// `try_despawn` rather than `despawn` (#430): a live server sends overlapping
 /// despawns — the same unique id in two group batches, or in a group batch and
@@ -1389,18 +1402,19 @@ fn mark_item_drops_no_shadow(
 /// the first one already did exactly what the server asked.
 fn despawn_or_die(
     entity: Entity,
-    death_check: &Query<(Has<Slain>, Option<&EntityVitals>, Has<Dying>)>,
+    death_check: &DeathCheck,
     died: &mut MessageWriter<EntityDied>,
     commands: &mut Commands,
 ) {
-    let Ok((slain, vitals, dying)) = death_check.get(entity) else {
+    let Ok((slain, vitals, dying, kind)) = death_check.get(entity) else {
         commands.entity(entity).try_despawn();
         return;
     };
     if dying {
         return; // already a lingering corpse
     }
-    if slain || vitals.is_some_and(|v| v.hp == 0) {
+    let dead = slain || vitals.is_some_and(|v| v.hp == 0);
+    if dead && !matches!(kind, Some(RemoteEntity::Player)) {
         died.write(EntityDied(entity));
     } else {
         commands.entity(entity).try_despawn();
@@ -1528,8 +1542,14 @@ fn spawn_remote_entity(
             // on screen* would render right; anyone already invisible when they
             // walked into range would spawn solid. The state block is the same
             // one CHARACTER_DATA uses, and has always been parsed.
-            if let Some(body_state) = entity.state.as_ref().map(|state| state.body_state) {
-                parent_cmd.insert(crate::plugins::net::entities::RemoteBodyState(body_state));
+            if let Some(state) = entity.state.as_ref() {
+                parent_cmd.insert(crate::plugins::net::entities::RemoteBodyState(
+                    state.body_state,
+                ));
+                // one who died before it came into view
+                if state.life_state == LIFE_STATE_DEAD {
+                    parent_cmd.insert(Fallen);
+                }
             }
             // Mounted players attach to their COS once it exists (its record
             // may come later in the same batch).
@@ -2166,7 +2186,7 @@ mod test {
         }
         fn despawn_twice(
             target: Res<DespawnTarget>,
-            death_check: Query<(Has<Slain>, Option<&EntityVitals>, Has<Dying>)>,
+            death_check: DeathCheck,
             mut died: MessageWriter<EntityDied>,
             mut commands: Commands,
         ) {
@@ -2206,6 +2226,28 @@ mod test {
             reported.is_empty(),
             "the duplicate despawn was reported: {reported:?}"
         );
+    }
+
+    /// A dead player the server takes away is gone at once. A monster a killing blow
+    /// was seen on stays as a corpse.
+    #[test]
+    fn a_dead_player_leaves_no_corpse() {
+        fn despawn(
+            target: Res<DespawnTarget>,
+            death_check: DeathCheck,
+            mut died: MessageWriter<EntityDied>,
+            mut commands: Commands,
+        ) {
+            despawn_or_die(target.0, &death_check, &mut died, &mut commands);
+        }
+        for (kind, stays) in [(RemoteEntity::Player, false), (RemoteEntity::Monster, true)] {
+            let mut world = World::new();
+            world.init_resource::<Messages<EntityDied>>();
+            let entity = world.spawn((kind, Slain)).id();
+            world.insert_resource(DespawnTarget(entity));
+            world.run_system_once(despawn).expect("the system runs");
+            assert_eq!(world.get_entity(entity).is_ok(), stays);
+        }
     }
 
     /// A champion's HP bar starts at twice its row's `MaxHP`. The numbers are
