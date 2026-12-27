@@ -16,12 +16,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::f32::consts::TAU;
 
+use packets::agent::job::Job;
 use packets::region::is_dungeon;
 
-use super::{characters_in, detour, set_out, ASIDE};
+use super::{characters_in, detour, raid, set_out, ASIDE};
 use crate::features::combat::api as combat;
 use crate::monster::{rest, Monster};
 use crate::nest::Tactics;
+use crate::outfit::is_robbed_by;
 use crate::refdata::AttackSkill;
 use crate::registrar::Registrar;
 use crate::sight::{self, Square};
@@ -34,7 +36,7 @@ pub(crate) fn register(r: &mut Registrar) {
     r.state::<Fights>();
     r.on_hurt(hurt);
     r.on_heal(healed);
-    r.on_kill(|world, _, uid| world.state_mut::<Fights>().set(uid, None));
+    r.on_kill(|world, _, uid| end(world, uid));
 }
 
 /// The monsters in a fight.
@@ -120,6 +122,10 @@ struct Foe {
 
 /// What the hit that opens a fight counts more than its damage.
 const OPENING: f32 = 1.15;
+
+/// How much nearer than its target another of an owner and its pets is that a robber goes
+/// for instead.
+const NEARER: f32 = 15.0;
 
 /// How many home radii a monster goes from its place before its chase shrinks by
 /// every unit more.
@@ -269,6 +275,11 @@ fn threaten(world: &mut World, by: u32, uid: u32, threat: f32) {
     world.state_mut::<Fights>().set(uid, Some(fight));
 }
 
+/// Monster `uid` fights no more.
+pub(super) fn end(world: &mut World, uid: u32) {
+    world.state_mut::<Fights>().set(uid, None);
+}
+
 /// Whether monster `uid` fights.
 pub(super) fn fights(world: &World, uid: u32) -> bool {
     world.state::<Fights>().of.contains_key(&uid)
@@ -277,7 +288,8 @@ pub(super) fn fights(world: &World, uid: u32) -> bool {
 /// Whom the calm `monster` with `uid` goes for: the nearest of those, a pet as well as
 /// its owner [F OpenVSRO, e404152d5], whom it sees and can attack, if it attacks of
 /// itself, looks around at this turn and fewer than [`MOST`] are after that one. A buff may
-/// hide both from it while it looks ([`Boosts::unseen_by`]).
+/// hide both from it while it looks ([`Boosts::unseen_by`]). A robber looks at each turn
+/// for its prey alone ([`preys`]), however many are after that.
 ///
 /// [`Boosts::unseen_by`]: crate::boosts::Boosts::unseen_by
 pub(super) fn sees(
@@ -286,8 +298,8 @@ pub(super) fn sees(
     monster: &Monster,
     characters: &[(Square, u32)],
 ) -> Option<u32> {
-    let now = world.steps();
-    let looks = (now / AI_STEPS + u64::from(uid)) % LOOKS == 0;
+    let (now, side) = (world.steps(), monster.data.side);
+    let looks = side.is_some() || (now / AI_STEPS + u64::from(uid)) % LOOKS == 0;
     let tactics = monster.tactics;
     if !looks || !tactics.aggressive || monster.hp == 0 || monster.new_until > now {
         return None;
@@ -311,10 +323,31 @@ pub(super) fn sees(
         let boosts = world.boosts(owner);
         boosts.unseen_by(monster.data.rarity, monster.data.level)
     };
-    let seen = gaps.filter(|(gap, foe)| *gap <= sight && !hidden(*foe));
+    let wanted = |foe: u32| side.is_none_or(|side| preys(world, side, foe));
+    let seen = gaps.filter(|(gap, foe)| *gap <= sight && wanted(*foe) && !hidden(*foe));
     let (_, foe) = seen.min_by(|a, b| a.0.total_cmp(&b.0))?;
     let hunting = world.state::<Fights>().hunting(foe).count();
-    (hunting < MOST).then_some(foe)
+    (hunting < MOST || side.is_some()).then_some(foe)
+}
+
+/// Whether a robber on the side of `side` goes for the character or pet `foe` of itself
+/// ([`is_robbed_by`]).
+fn preys(world: &World, side: Job, foe: u32) -> bool {
+    let owner = world.player(world.master(foe));
+    owner.is_some_and(|owner| is_robbed_by(world.refdata(), &owner.character, side))
+}
+
+/// Whom a robber at `here` goes for that is after `foe`: another of an owner and its pets,
+/// if that is [`NEARER`] or `foe` cannot be struck [F OpenVSRO, e404152d5].
+pub(super) fn nearer(world: &World, here: Point, foe: u32) -> u32 {
+    let gap = |uid: u32| Some(span(here, in_world(stands(world, uid)?.0)));
+    let owner = world.master(foe);
+    let pets = world.companions_of(owner).map(|(pet, _)| pet);
+    let all = std::iter::once(owner).chain(pets);
+    let gaps = all.filter_map(|uid| Some((gap(uid)?, uid)));
+    let nearest = gaps.min_by(|a, b| a.0.total_cmp(&b.0));
+    let other = nearest.filter(|(near, _)| gap(foe).is_none_or(|gap| gap - near >= NEARER));
+    other.map_or(foe, |(_, uid)| uid)
 }
 
 /// Monster `uid` goes for the character or pet `foe` of itself.
@@ -327,9 +360,12 @@ pub(super) fn open(world: &mut World, uid: u32, foe: u32) {
 /// The turn of monster `uid`, which fights.
 pub(super) fn decide(world: &mut World, uid: u32) {
     let fight = world.state::<Fights>().of.get(&uid).copied();
-    let Some((fight, monster)) = fight.zip(world.monster(uid)) else {
+    let Some((mut fight, monster)) = fight.zip(world.monster(uid)) else {
         return;
     };
+    if monster.data.side.is_some() {
+        fight.target.uid = nearer(world, in_world(monster.position), fight.target.uid);
+    }
     let (moving, pace) = (monster.walk.is_some(), monster.pace);
     let region = monster.position.region;
     let radii = monster.data.radius + combat::radius(world, fight.target.uid);
@@ -370,6 +406,7 @@ pub(super) fn decide(world: &mut World, uid: u32) {
     if gap.trunc() <= reach && level && (walks || !moving) {
         world.halt_monster(uid);
         combat::strike(world, uid, fight.target.uid, skill);
+        raid::struck(world, uid);
         fight.busy_until = now + combat::pause(world, &skill, pace);
         fight.since = now;
         fight.next = None;

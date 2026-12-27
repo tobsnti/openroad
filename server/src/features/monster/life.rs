@@ -12,7 +12,7 @@ use std::f32::consts::TAU;
 
 use fastrand::Rng;
 
-use super::unique;
+use super::{fight, unique};
 use crate::features::combat::api as combat;
 use crate::nest::{Nest, Tactics};
 use crate::refdata::{MonsterRef, PARTY};
@@ -53,7 +53,7 @@ struct Nests {
 const BODY_STEPS: u64 = 150;
 
 /// The rarities of a champion and a giant.
-const CHAMPION: u8 = 1;
+pub(super) const CHAMPION: u8 = 1;
 const GIANT: u8 = 4;
 
 /// How far the members of a party may be from their best to kill together.
@@ -129,11 +129,8 @@ fn tend(world: &mut World) {
     let bodies = nests.bodies.remove(&now).unwrap_or_default();
     let due = nests.due.remove(&now).unwrap_or_default();
     for uid in bodies {
-        for session in world.observers(uid) {
-            world.hide(session, uid);
-        }
         let nest = world.monster(uid).and_then(|m| m.nest);
-        world.remove_monster(uid);
+        take_away(world, uid);
         if let Some(at) = nest {
             vacate(world, at);
         }
@@ -141,6 +138,16 @@ fn tend(world: &mut World) {
     for (at, waited) in due {
         hatch(world, at, waited);
     }
+}
+
+/// Monster `uid` is no more, dead or alive, and who knows it is told (0x3016).
+pub(super) fn take_away(world: &mut World, uid: u32) {
+    fight::end(world, uid);
+    combat::forget(world, uid);
+    for session in world.observers(uid) {
+        world.hide(session, uid);
+    }
+    world.remove_monster(uid);
 }
 
 /// Nest `at` has a place again.

@@ -9,6 +9,7 @@ mod kill;
 mod knockdown;
 mod recovery;
 mod revive;
+mod robber;
 mod sight;
 mod skill;
 mod stance;

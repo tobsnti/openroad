@@ -25,9 +25,9 @@ pub(super) fn register(r: &mut Registrar) {
     r.timer(Stage::Ai, step);
 }
 
-/// Why a pet does not attack (0xB0C5): it has only just come up, and nobody can strike
-/// it yet either [F OpenVSRO, e404152d5].
-const TOO_NEW: u16 = 0x3009;
+/// Why a pet does not attack (0xB0C5): it has only just come up, and nobody can strike it
+/// yet either, or its owner may not attack the target [F OpenVSRO, e404152d5].
+const NOT_THIS: u16 = 0x3009;
 
 /// The character `uid` sends its pet `pet` at `target`. Only monsters are fought so far.
 pub(super) fn send(world: &mut World, uid: u32, pet: u32, target: u32) {
@@ -35,11 +35,12 @@ pub(super) fn send(world: &mut World, uid: u32, pet: u32, target: u32) {
     let Some(companion) = fights.filter(|_| world.monster(target).is_some_and(|m| m.hp > 0)) else {
         return;
     };
-    if companion.spared_until > world.steps() {
+    let is_new = companion.spared_until > world.steps();
+    if is_new || combat::barred(world, uid, Some(target)).is_some() {
         let refused = PetActionResponse {
             result: 2,
             action: PET_ACTION_ATTACK,
-            error_code: Some(TOO_NEW),
+            error_code: Some(NOT_THIS),
             unique_id: pet,
             item_gid: None,
         };

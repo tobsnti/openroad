@@ -970,7 +970,7 @@ fn landed(world: &mut World, uid: u32, skill: &AttackSkill, tolls: Vec<(u32, Tol
             tell_hp(world, target, BARS_SOURCE_DAMAGE);
         }
         if world.monster(target).is_none() {
-            blow::hurt(world, target, skill.cast.skill, toll, true);
+            blow::hurt(world, target, skill.cast.skill, toll, None);
         } else if let Some(threat) = skill.harmless {
             threaten(world, uid, target, threat);
         } else if toll.dealt > 0 {

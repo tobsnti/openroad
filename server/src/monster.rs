@@ -103,6 +103,8 @@ pub(crate) fn entity(uid: u32, monster: &Monster, ground: &Ground) -> SpawnedEnt
         Some(walk) => sight::walking(walk, u8::from(monster.running)),
         None => sight::standing(monster.position.heading),
     };
+    // By this byte a client chooses whom a robber looks like.
+    let looks = monster.data.side.map(|_| uid as u8);
     SpawnedEntity {
         ref_id: monster.ref_id,
         unique_id: uid,
@@ -126,7 +128,7 @@ pub(crate) fn entity(uid: u32, monster: &Monster, ground: &Ground) -> SpawnedEnt
             flags: 2,
             ..Interaction::default()
         }),
-        kind: SpawnKind::Monster { extra: None },
+        kind: SpawnKind::Monster { extra: looks },
     }
 }
 

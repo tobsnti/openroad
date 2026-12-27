@@ -43,6 +43,7 @@ use crate::scenes::testing::world_map_ui::WorldMapUiPreviewPlugin;
 pub mod game_scene;
 pub mod intro_v2;
 pub mod loading_screen;
+mod robber;
 mod testing;
 pub mod world_debug_scene;
 pub mod world_scene;

@@ -10,6 +10,7 @@ use std::ops::RangeInclusive;
 use std::path::Path;
 
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
+use packets::agent::job::Job;
 use packets::agent::pet::CosKind;
 use sro_textdata::characterdata::{hp_factor, CharacterData, CharacterDataRow};
 use sro_textdata::climate::RefClimate;
@@ -111,6 +112,9 @@ pub struct MonsterRef {
     /// What it keeps off of the states that hits bring: nothing without the
     /// exported tables.
     pub resists: RefObjChar,
+    /// The side that a robber is on, a thief's or a hunter's (TypeID4 2 and 3). No other
+    /// monster has one.
+    pub side: Option<Job>,
 }
 
 /// What a party monster's rarity has besides its class.
@@ -424,6 +428,8 @@ pub struct RefData {
     kinds: HashMap<(u32, u32, u32, u32), u32>,
     /// The regions in which characters may fight each other.
     battlefields: HashSet<u16>,
+    /// The regions whose robbers are Europe's.
+    european: HashSet<u16>,
     /// The climates of the regions, by the regions' ids.
     region_climates: HashMap<u16, u32>,
     climates: Table<RefClimate>,
@@ -461,6 +467,7 @@ impl Default for RefData {
             regions: Vec::new(),
             kinds: HashMap::new(),
             battlefields: HashSet::new(),
+            european: HashSet::new(),
             region_climates: HashMap::new(),
             climates: Table::default(),
             quotations: BTreeMap::new(),
@@ -735,6 +742,9 @@ impl RefData {
                 continue;
             };
             self.regions.push(id);
+            if cells.get(3).is_some_and(|land| EUROPE.contains(land)) {
+                self.european.insert(id);
+            }
             if cells.get(5) == Some(&"1") {
                 self.battlefields.insert(id);
             }
@@ -1206,6 +1216,26 @@ impl RefData {
         self.monsters.get(&ref_id).copied()
     }
 
+    /// The models of the robbers on the side of `side` in `region` that are of `level`, or
+    /// of the next lower one that has any.
+    pub(crate) fn robbers(&self, side: Job, region: u16, level: u8) -> Vec<u32> {
+        /// What the names of Europe's begin with.
+        const EUROPES: &str = "MOB_EU_";
+
+        let european = self.european.contains(&region);
+        let all = self.monsters.iter();
+        let all = all.filter(|(_, row)| row.side == Some(side) && row.level <= level);
+        let mut here: Vec<(u8, u32)> = all.map(|(ref_id, row)| (row.level, *ref_id)).collect();
+        here.retain(|(_, ref_id)| {
+            let name = self.code_name(*ref_id);
+            name.is_some_and(|name| name.starts_with(EUROPES) == european)
+        });
+        here.sort_unstable();
+        let highest = here.last().map_or(0, |(level, _)| *level);
+        let highest = here.into_iter().filter(|(level, _)| *level == highest);
+        highest.map(|(_, ref_id)| ref_id).collect()
+    }
+
     /// The monster model `ref_id` with `rarity` in place of its row's.
     pub(crate) fn monster_as(&self, ref_id: u32, rarity: u8) -> Option<MonsterRef> {
         let resists = self.monster(ref_id)?.resists;
@@ -1294,6 +1324,9 @@ impl RefData {
     }
 }
 
+/// The lands of `refregion.txt` that are Europe or lie behind it [F OpenVSRO, e404152d5].
+const EUROPE: [&str; 6] = ["Eu", "Am", "Ca", "DELTA", "SD", "KingsValley"];
+
 /// What the server takes of `row`, a monster's, a mount's or a companion's.
 fn figure(row: &CharacterDataRow) -> Option<MonsterRef> {
     Some(ordinary(row)?.of_rarity(row.rarity()))
@@ -1322,6 +1355,11 @@ fn ordinary(row: &CharacterDataRow) -> Option<MonsterRef> {
         hit: row.hit_ratio() as f32,
         critical: i32::try_from(row.critical_ratio()).unwrap_or(0),
         resists: RefObjChar::default(),
+        side: match row.type_ids() {
+            Some((1, 2, 1, 2)) => Some(Job::Thief),
+            Some((1, 2, 1, 3)) => Some(Job::Hunter),
+            _ => None,
+        },
     })
 }
 

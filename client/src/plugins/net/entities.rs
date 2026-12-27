@@ -119,16 +119,14 @@ impl MonsterRarity {
         self.0 & 0x10 != 0
     }
 
-    /// Visual model scale of the class (playtest-calibrated against the
-    /// original client). Champions also swap to their `_champ.bmt` recolor;
-    /// uniques are dedicated characterdata rows and need no scaling.
+    /// How much bigger the class is than its characterdata row says [F OpenVSRO,
+    /// e404152d5]. Champions also swap to their `_champ.bmt` recolor; uniques are
+    /// dedicated rows and need no scaling.
     pub fn scale(&self) -> f32 {
         match self.kind() {
-            1 => 1.5,  // champion
-            4 => 5.0,  // giant
-            5 => 1.6,  // titan
-            6 => 1.4,  // elite
-            7 => 1.25, // strong
+            1 => 1.5, // champion
+            4 => 3.0, // giant
+            6 => 1.7, // elite
             _ => 1.0,
         }
     }

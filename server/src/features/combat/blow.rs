@@ -326,15 +326,15 @@ fn landed(world: &mut World, blow: &Blow, toll: Toll) {
             world.tell_companion_hp(uid, BARS_SOURCE_DAMAGE);
         }
     } else {
-        hurt(world, uid, blow.skill.cast.skill, toll, false);
+        hurt(world, uid, blow.skill.cast.skill, toll, Some(blow.by));
     }
 }
 
-/// After hits with `skill` on the character `uid`, those of a foe or of a monster: it gets
-/// up if it sits, even if they dealt none [F OpenVSRO, e404152d5], and is in a fight, in
+/// After hits with `skill` on the character `uid`, those of `monster` or else of a foe: it
+/// gets up if it sits, even if they dealt none [F OpenVSRO, e404152d5], and is in a fight, in
 /// the saddle too [U]; what it wears may lose a point and what it plays may end, then it
 /// has [`lost`] what they dealt, and after it the others their parts.
-pub(super) fn hurt(world: &mut World, uid: u32, skill: u32, toll: Toll, by_foe: bool) {
+pub(super) fn hurt(world: &mut World, uid: u32, skill: u32, toll: Toll, monster: Option<u32>) {
     // One that shared the hits on another of the same area may have died of them.
     if world.player(uid).is_some_and(|player| player.dead) {
         return;
@@ -348,12 +348,12 @@ pub(super) fn hurt(world: &mut World, uid: u32, skill: u32, toll: Toll, by_foe: 
     }
     casting::spend(world, uid, toll.mp);
     if toll.dealt > 0 {
-        lost(world, uid, by_foe);
+        lost(world, uid, monster);
     }
     for (uid, parts) in toll.parts {
         let lives = world.player(uid).is_some_and(|p| !p.dead);
         if lives && !parts.is_empty() {
-            take_part(world, uid, skill, &parts, by_foe);
+            take_part(world, uid, skill, &parts, monster);
         }
     }
 }
@@ -361,7 +361,7 @@ pub(super) fn hurt(world: &mut World, uid: u32, skill: u32, toll: Toll, by_foe: 
 /// Character `uid`, or the mount under it, takes the `parts` of the hits of `skill` on
 /// another, and who knows it is told (0xB0BC). It does not get up for them and is in
 /// no fight [F OpenVSRO, e404152d5].
-fn take_part(world: &mut World, uid: u32, skill: u32, parts: &[u32], by_foe: bool) {
+fn take_part(world: &mut World, uid: u32, skill: u32, parts: &[u32], monster: Option<u32>) {
     let dealt: u32 = parts.iter().sum();
     let hp = target::hp(world, uid);
     *hp = hp.saturating_sub(dealt);
@@ -373,7 +373,7 @@ fn take_part(world: &mut World, uid: u32, skill: u32, parts: &[u32], by_foe: boo
     };
     let observers = world.observers(uid);
     world.broadcast(&observers, Packet::SkillEvent(event));
-    lost(world, uid, by_foe);
+    lost(world, uid, monster);
 }
 
 /// Character `uid` has lost HP: its client, and no other, is told what is left (0x3057),
@@ -384,7 +384,7 @@ fn take_part(world: &mut World, uid: u32, skill: u32, parts: &[u32], by_foe: boo
 ///
 /// In the saddle the mount has lost them: without any left that is gone, and its rider on
 /// foot [F OpenVSRO, 3fd41c714].
-fn lost(world: &mut World, uid: u32, by_foe: bool) {
+fn lost(world: &mut World, uid: u32, monster: Option<u32>) {
     if let Some(mount) = world.mount(uid) {
         if mount.hp == 0 {
             dismount(world, uid);
@@ -393,18 +393,18 @@ fn lost(world: &mut World, uid: u32, by_foe: bool) {
         }
         return;
     }
-    bled(world, uid, by_foe, BARS_SOURCE_DAMAGE);
+    bled(world, uid, monster, BARS_SOURCE_DAMAGE);
 }
 
 /// [`lost`] for HP of its own, which the character `uid` loses by a state in the saddle too.
-pub(super) fn bled(world: &mut World, uid: u32, by_foe: bool, source: u16) {
+pub(super) fn bled(world: &mut World, uid: u32, monster: Option<u32>, source: u16) {
     let hp = *target::own_hp(world, uid);
     if hp == 0 {
-        if by_foe {
-            death::die(world, uid, CharacterDied::FREE_BATTLE);
-        } else {
-            penalty::lose(world, uid);
+        if let Some(monster) = monster {
+            penalty::lose(world, uid, monster);
             death::kill(world, uid);
+        } else {
+            death::die(world, uid, CharacterDied::FREE_BATTLE);
         }
         world.died(uid);
         return;

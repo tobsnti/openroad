@@ -1278,13 +1278,14 @@ mod test {
         assert_eq!(app.world().get::<DisplayName>(pet).unwrap().0, "No name");
     }
 
-    /// The pet of another player gets another body, under the name it had.
+    /// The pet of another player gets another body, of its own size, under the name it had.
     #[test]
     fn a_pet_that_grows_keeps_its_name() {
         let mut fields = vec![String::from("0"); 105];
         for (column, value) in [(9, "1"), (10, "2"), (11, "3"), (12, "2"), (59, "441")] {
             fields[column] = value.into();
         }
+        fields[48] = "120".into(); // Scale, in percent
         let rows = CharacterData([(6107, crate::assets::textdata::test_row(fields))].into());
         let mut app = App::new();
         app.add_plugins((
@@ -1307,7 +1308,7 @@ mod test {
             NetworkId(LOCAL_UID),
             wolf,
             DisplayName("Rex".into()),
-            Transform::default(),
+            Transform::from_scale(Vec3::splat(1.1)),
             RemoteMovement::default(),
             MovementSpeed::DEFAULT,
         ));
@@ -1320,10 +1321,14 @@ mod test {
         });
         app.update();
 
-        let mut pets = app.world_mut().query::<(&CharacterRef, &DisplayName)>();
+        let mut pets = app
+            .world_mut()
+            .query::<(&CharacterRef, &DisplayName, &Transform)>();
         let grown: Vec<_> = pets.iter(app.world()).collect();
         assert_eq!(grown.len(), 1);
-        assert_eq!((grown[0].0 .0, grown[0].1 .0.as_str()), (6107, "Rex"));
+        let (body, name, at) = grown[0];
+        assert_eq!((body.0, name.0.as_str()), (6107, "Rex"));
+        assert_eq!(at.scale.y, 1.2);
     }
 
     /// A COS that was hurt when it was put away comes back hurt, whether it appears
