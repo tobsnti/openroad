@@ -9,6 +9,7 @@ mod scroll;
 mod tables;
 #[cfg(test)]
 mod tests;
+mod wall;
 mod whom;
 
 use crate::registrar::Registrar;
@@ -16,4 +17,5 @@ use crate::registrar::Registrar;
 pub(crate) fn register(r: &mut Registrar) {
     cast::register(r);
     scroll::register(r);
+    wall::register(r);
 }

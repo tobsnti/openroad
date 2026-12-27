@@ -16,6 +16,7 @@ mod stance;
 mod target;
 #[cfg(test)]
 mod tests;
+mod wall;
 mod wear;
 
 use crate::registrar::Registrar;

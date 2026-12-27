@@ -21,6 +21,7 @@ use super::attack::{break_off, lost, tell_hp};
 use super::damage::comes_up;
 use super::{blow, target};
 use crate::boosts::{Boosts, Value};
+use crate::features::buff::api as buff;
 use crate::features::movement::api::{halt, update_speeds};
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
@@ -373,7 +374,7 @@ fn lives(world: &World, uid: u32) -> bool {
 }
 
 /// `uid` stops. A monster does nothing until the step `until`, and a character breaks off
-/// what it does.
+/// what it does and lets its wall go.
 pub(super) fn hold(world: &mut World, uid: u32, until: u64) {
     if let Some(monster) = world.monster_mut(uid) {
         monster.still_until = monster.still_until.max(until);
@@ -381,6 +382,7 @@ pub(super) fn hold(world: &mut World, uid: u32, until: u64) {
         return;
     }
     break_off(world, uid);
+    buff::let_go(world, uid);
     halt(world, uid);
 }
 
