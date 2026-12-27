@@ -25,6 +25,7 @@ use crate::nest::Tactics;
 use crate::refdata::AttackSkill;
 use crate::registrar::Registrar;
 use crate::sight::{self, Square};
+use crate::store::Position;
 use crate::tick::{AI_STEPS, STEPS_PER_SECOND};
 use crate::walk::{distance, heading, in_world, short_of, span, Point};
 use crate::world::World;
@@ -238,7 +239,7 @@ fn threaten(world: &mut World, by: u32, uid: u32, threat: f32) {
         return;
     };
     let here = world.monster(uid).map(|m| in_world(m.position));
-    let gap = |foe: u32| Some(span(here?, stands(world, foe)?.0));
+    let gap = |foe: u32| Some(span(here?, in_world(stands(world, foe)?.0)));
     let target = fight.target.uid;
     let (old, new) = (gap(target), gap(by));
     if by == target {
@@ -298,7 +299,10 @@ pub(super) fn sees(
     let sight = sight.min(leash(here, home, tactics));
     let near = sight::around(monster.position, sight);
     let near = near.flat_map(|square| characters_in(characters, square));
-    let gaps = near.filter_map(|foe| Some((span(here, stands(world, foe)?.0), foe)));
+    let gaps = near.filter_map(|foe| {
+        let there = in_world(stands(world, foe)?.0);
+        Some((span(here, there), foe))
+    });
     let seen = gaps.filter(|(gap, _)| *gap <= sight);
     let (_, foe) = seen.min_by(|a, b| a.0.total_cmp(&b.0))?;
     let hunting = world.state::<Fights>().hunting(foe).count();
@@ -324,10 +328,11 @@ pub(super) fn decide(world: &mut World, uid: u32) {
     let (here, home) = (in_world(monster.position), in_world(monster.home));
     let leash = leash(here, home, monster.tactics);
     let target = stands(world, fight.target.uid);
-    let target = target.filter(|(there, _)| span(here, *there) <= leash);
-    let Some((there, walks)) = target else {
+    let target = target.filter(|(at, _)| span(here, in_world(*at)) <= leash);
+    let Some((target, walks)) = target else {
         return let_go(world, uid);
     };
+    let there = in_world(target);
     let now = world.steps();
     if now < fight.busy_until {
         return;
@@ -348,7 +353,7 @@ pub(super) fn decide(world: &mut World, uid: u32) {
         place: Some(place),
         ..fight
     };
-    let looks = (now / AI_STEPS + u64::from(uid)) % PACES == 0;
+    let looks = (now / AI_STEPS + u64::from(uid)).is_multiple_of(PACES);
     if looks && now >= fight.since + TIRES {
         fight.runs = gap < near(region, walks);
     }
@@ -360,7 +365,7 @@ pub(super) fn decide(world: &mut World, uid: u32) {
         fight.since = now;
         fight.next = None;
     } else {
-        let at = around(there, place, CLOSE * reach);
+        let at = around(world, target, place, CLOSE * reach);
         let to = if walks {
             short_of(here, at, span(here, at) - gap)
         } else {
@@ -372,14 +377,13 @@ pub(super) fn decide(world: &mut World, uid: u32) {
 }
 
 /// Place `place` around a target at `there`, `away` from it. The first is at 22.5
-/// degrees, so each lies in the middle of its side.
-fn around(there: Point, place: u16, away: f32) -> Point {
-    let (sin, cos) = ((f32::from(place) + 0.5) / f32::from(PLACES) * TAU).sin_cos();
-    Point {
-        x: there.x + away * cos,
-        y: there.y,
-        z: there.z + away * sin,
-    }
+/// degrees, so each lies in the middle of its side. If there is a wall on the way
+/// from the target, the place is before that. The original draws one without
+/// ground towards the target [F OpenVSRO, e404152d5].
+fn around(world: &World, there: Position, place: u16, away: f32) -> Point {
+    let angle = (f32::from(place) + 0.5) / f32::from(PLACES) * TAU;
+    let (Ok(place) | Err(place)) = world.refdata().ground.beside(there, angle, away);
+    in_world(place)
 }
 
 /// How far away the target of a monster at `here` may be: its chase, less what
@@ -401,7 +405,7 @@ fn near(region: u16, walks: bool) -> f32 {
 
 /// Where the character or pet `uid` stands, and whether it walks; `None` if a monster
 /// cannot attack it.
-fn stands(world: &World, uid: u32) -> Option<(Point, bool)> {
+fn stands(world: &World, uid: u32) -> Option<(Position, bool)> {
     let (position, walk) = match world.companion(uid) {
         Some(pet) => (pet.position, pet.walk),
         None => {
@@ -409,8 +413,7 @@ fn stands(world: &World, uid: u32) -> Option<(Point, bool)> {
             (player.character.position, player.walk)
         }
     };
-    let stands = (in_world(position), walk.is_some());
-    combat::attackable(world, uid).then_some(stands)
+    combat::attackable(world, uid).then_some((position, walk.is_some()))
 }
 
 /// Monster `uid` runs or walks to `to`, its place or, behind a target that walks,
@@ -450,9 +453,32 @@ fn let_go(world: &mut World, uid: u32) {
 
 #[cfg(test)]
 mod tests {
+    use glam::Vec2;
+
     use super::*;
     use crate::features::testing::fight::{lair, MANGNYANG};
-    use crate::features::testing::{empty_shard, row};
+    use crate::features::testing::{character, empty_shard, row, REGION};
+    use crate::ground::Ground;
+    use crate::refdata::RefData;
+    use crate::walk::in_region;
+
+    /// Around a target 10 units south of a wall, the four places on that side lie
+    /// before the wall and the others 30 units away.
+    #[test]
+    fn no_place_is_behind_a_wall() {
+        let wall = 1429.0;
+        let across = (Vec2::new(0.0, wall), Vec2::new(1920.0, wall));
+        let mut refdata = RefData::default();
+        refdata.ground = Ground::flat(REGION, 0.0, vec![across]);
+        let world = empty_shard(refdata, |_| {}, vec![]);
+        let target = character("Hero", 969.0, wall - 10.0).position;
+        for place in 0..PLACES {
+            let at = around(&world, target, place, 30.0);
+            let away = span(at, in_world(target));
+            assert!(in_region(at).1.z < wall, "{place}: {at:?}");
+            assert_eq!(place < 4, away < 29.0, "{place}: {at:?}");
+        }
+    }
 
     /// An attack with `'mscc'` 18, as five monsters of the user's data have one,
     /// is for champions and giants alone.
