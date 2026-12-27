@@ -17,6 +17,7 @@ use bevy::prelude::*;
 use packets::agent::chat::chat_type;
 
 use crate::plugins::config::chat::ChatColors;
+use crate::plugins::textdata::ClientUiStrings;
 
 /// Ring buffer capacity (kept messages, all channels combined).
 pub const CHAT_HISTORY_CAP: usize = 1000;
@@ -55,6 +56,24 @@ impl ChatLineKind {
         }
     }
 
+    /// The word in brackets behind the sender: the textuisystem key and its
+    /// English text; the speech of the street and of a GM has none
+    /// [F OpenVSRO, e404152d5].
+    fn marker(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            ChatLineKind::All | ChatLineKind::AllGm | ChatLineKind::Npc | ChatLineKind::Global => {
+                None
+            }
+            ChatLineKind::Notice => Some(("UIIT_MSG_NOTIFY", "Notice")),
+            ChatLineKind::Party => Some(("UIIT_CTL_PARTY", "Party")),
+            ChatLineKind::Guild => Some(("UIIT_CTL_GUILD", "Guild")),
+            ChatLineKind::Union => Some(("UIIT_STT_GUILD_RESPECT_ALLY", "Union")),
+            ChatLineKind::Academy => Some(("UIIT_CTL_TC_TRAININGCAMP", "Academy")),
+            ChatLineKind::WhisperFrom => Some(("UIIT_CHATERR_WHISPER_FROM_MESSAGE", "FROM")),
+            ChatLineKind::WhisperTo => Some(("UIIT_CHATERR_WHISPER_TO_MESSAGE", "TO")),
+        }
+    }
+
     /// Whether clicking this line's sender starts a whisper to them.
     pub fn sender_is_whisper_target(self) -> bool {
         !matches!(self, ChatLineKind::Npc | ChatLineKind::Notice)
@@ -71,11 +90,6 @@ pub struct ChatLine {
     pub text: String,
 }
 
-/// `UIIT_CHATERR_WHISPER_FROM_MESSAGE` / `_TO_MESSAGE` (textuisystem L1733 /
-/// L1732) — the English values, used when the table is missing.
-pub const WHISPER_FROM_FALLBACK: &str = "FROM";
-pub const WHISPER_TO_FALLBACK: &str = "TO";
-pub const WHISPER_FROM_KEY: &str = "UIIT_CHATERR_WHISPER_FROM_MESSAGE";
 /// `UIIT_STT_CANT_CHATTING` (textuisystem L3065) — the chat-restriction
 /// readout's text, a `%d`-templated string.
 pub const CANT_CHATTING_KEY: &str = "UIIT_STT_CANT_CHATTING";
@@ -93,22 +107,15 @@ pub fn format_restriction(template: &str, seconds: u32) -> String {
         format!("{template} ({seconds})")
     }
 }
-pub const WHISPER_TO_KEY: &str = "UIIT_CHATERR_WHISPER_TO_MESSAGE";
 
 impl ChatLine {
-    /// The rendered line text (vanilla `sender:message` style; whispers use
-    /// the `name(FROM|TO):message` form).
-    ///
-    /// The two whisper markers are localized: `UIIT_CHATERR_WHISPER_FROM_MESSAGE`
-    /// (textuisystem L1733, "FROM") and `_TO_MESSAGE` (L1732, "TO"). They are
-    /// passed in rather than looked up here so this stays a pure function.
-    pub fn display_with(&self, from: &str, to: &str) -> String {
-        match (self.kind, &self.sender) {
-            (ChatLineKind::Notice, _) => format!("(Notice):{}", self.text),
-            (ChatLineKind::WhisperFrom, Some(name)) => format!("{name}({from}):{}", self.text),
-            (ChatLineKind::WhisperTo, Some(name)) => format!("{name}({to}):{}", self.text),
-            (_, Some(name)) => format!("{}:{}", name, self.text),
-            (_, None) => self.text.clone(),
+    /// The line as it is drawn: `sender:text`, or `sender(marker):text`.
+    pub fn display_with(&self, strings: &ClientUiStrings) -> String {
+        let sender = self.sender.as_deref().unwrap_or_default();
+        match self.kind.marker() {
+            Some((key, text)) => format!("{sender}({}):{}", strings.get_or(key, text), self.text),
+            None if self.sender.is_some() => format!("{sender}:{}", self.text),
+            None => self.text.clone(),
         }
     }
 }
@@ -159,22 +166,22 @@ impl ChatTab {
         }
     }
 
-    /// Whether a line of `kind` is visible on this tab.
+    /// Whether a line of `kind` is visible on this tab: the first one shows
+    /// every line, a channel's its own, and all of them the whispers, the
+    /// GM's lines and the notices [F OpenVSRO, e404152d5].
     pub fn shows(self, kind: ChatLineKind) -> bool {
-        let whisper = matches!(kind, ChatLineKind::WhisperFrom | ChatLineKind::WhisperTo);
-        match self {
-            ChatTab::All => !matches!(
-                kind,
-                ChatLineKind::Party
-                    | ChatLineKind::Guild
-                    | ChatLineKind::Union
-                    | ChatLineKind::Academy
-            ),
-            ChatTab::Party => kind == ChatLineKind::Party || whisper,
-            ChatTab::Guild => kind == ChatLineKind::Guild || whisper,
-            ChatTab::Alliance => kind == ChatLineKind::Union,
-            ChatTab::Academy => kind == ChatLineKind::Academy,
-        }
+        let channel = match kind {
+            ChatLineKind::WhisperFrom
+            | ChatLineKind::WhisperTo
+            | ChatLineKind::AllGm
+            | ChatLineKind::Notice => return true,
+            ChatLineKind::All | ChatLineKind::Npc | ChatLineKind::Global => ChatTab::All,
+            ChatLineKind::Party => ChatTab::Party,
+            ChatLineKind::Guild => ChatTab::Guild,
+            ChatLineKind::Union => ChatTab::Alliance,
+            ChatLineKind::Academy => ChatTab::Academy,
+        };
+        self == ChatTab::All || self == channel
     }
 
     /// The wire chat type an unprefixed message sent from this tab uses.
@@ -243,34 +250,44 @@ impl Default for ChatState {
 }
 
 #[cfg(test)]
-mod whisper_marker_tests {
+mod tests {
     use super::*;
 
-    /// The `(FROM)`/`(TO)` markers are localizable
-    /// (`UIIT_CHATERR_WHISPER_FROM_MESSAGE` L1733 / `_TO_MESSAGE` L1732), not
-    /// baked English — they used to be `format!`ed in place.
-    #[test]
-    fn whisper_markers_come_from_the_string_table() {
-        let line = ChatLine {
-            kind: ChatLineKind::WhisperFrom,
+    fn line(kind: ChatLineKind) -> ChatLine {
+        ChatLine {
+            kind,
             sender: Some("Meng".into()),
             text: "hi".into(),
-        };
-        assert_eq!(line.display_with("VON", "AN"), "Meng(VON):hi");
+        }
+    }
 
-        let to = ChatLine {
-            kind: ChatLineKind::WhisperTo,
-            sender: Some("Meng".into()),
-            text: "hi".into(),
+    #[test]
+    fn a_line_names_its_channel_behind_the_sender() {
+        let strings = ClientUiStrings::from_rows(&[("UIIT_CHATERR_WHISPER_TO_MESSAGE", "AN")]);
+        let drawn = |kind| line(kind).display_with(&strings);
+        assert_eq!(drawn(ChatLineKind::WhisperTo), "Meng(AN):hi");
+        assert_eq!(drawn(ChatLineKind::Union), "Meng(Union):hi");
+        assert_eq!(drawn(ChatLineKind::All), "Meng:hi");
+        let notice = ChatLine {
+            sender: None,
+            ..line(ChatLineKind::Notice)
         };
-        assert_eq!(to.display_with("VON", "AN"), "Meng(AN):hi");
-        // a plain line is unaffected by either marker
-        let plain = ChatLine {
-            kind: ChatLineKind::Global,
-            sender: Some("Meng".into()),
-            text: "hi".into(),
-        };
-        assert_eq!(plain.display_with("VON", "AN"), "Meng:hi");
+        assert_eq!(notice.display_with(&strings), "(Notice):hi");
+    }
+
+    #[test]
+    fn the_first_tab_shows_the_channels_too() {
+        for (kind, tab) in [
+            (ChatLineKind::Party, ChatTab::Party),
+            (ChatLineKind::Guild, ChatTab::Guild),
+            (ChatLineKind::Union, ChatTab::Alliance),
+            (ChatLineKind::Academy, ChatTab::Academy),
+        ] {
+            assert!(ChatTab::All.shows(kind) && tab.shows(kind), "{kind:?}");
+            assert!(!tab.shows(ChatLineKind::All));
+            assert!(tab.shows(ChatLineKind::WhisperFrom));
+        }
+        assert!(!ChatTab::Guild.shows(ChatLineKind::Party));
     }
 
     /// `UIIT_STT_CANT_CHATTING` is printf-templated ("Chat Restricted: %d
