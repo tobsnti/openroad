@@ -2,6 +2,7 @@
 //! captured; no capture has a fuse that ran, so the rest of what is expected here
 //! is the original's [F OpenVSRO, 3fd41c714].
 
+mod apart;
 mod magic;
 mod stones;
 
