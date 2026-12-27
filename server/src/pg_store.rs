@@ -38,6 +38,7 @@ const CORE: Migrations = Migrations {
         include_str!("../migrations/0009_items_of_consignment.sql"),
         include_str!("../migrations/0010_items_of_transports.sql"),
         include_str!("../migrations/0011_item_variance.sql"),
+        include_str!("../migrations/0012_item_blue.sql"),
     ],
 };
 
@@ -247,6 +248,7 @@ impl ToSql for Value {
             (Value::Real(value), &Type::FLOAT4) => value.to_sql(ty, out),
             (Value::Text(value), &Type::TEXT) => value.to_sql(ty, out),
             (Value::Bool(value), &Type::BOOL) => value.to_sql(ty, out),
+            (Value::Ints(value), &Type::INT8_ARRAY) => value.to_sql(ty, out),
             _ => Err(format!("{self:?} does not go into a column of type {ty}").into()),
         }
     }
@@ -266,6 +268,7 @@ impl<'a> FromSql<'a> for Value {
             Type::INT8 => Value::Int(i64::from_sql(ty, raw)?),
             Type::FLOAT4 => Value::Real(f32::from_sql(ty, raw)?),
             Type::BOOL => Value::Bool(bool::from_sql(ty, raw)?),
+            Type::INT8_ARRAY => Value::Ints(Vec::from_sql(ty, raw)?),
             _ => Value::Text(String::from_sql(ty, raw)?),
         })
     }
@@ -278,6 +281,7 @@ impl<'a> FromSql<'a> for Value {
             Type::FLOAT4,
             Type::BOOL,
             Type::TEXT,
+            Type::INT8_ARRAY,
         ];
         types.contains(ty)
     }

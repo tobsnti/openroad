@@ -19,6 +19,7 @@ use packets::agent::prelude::TalkRequest;
 use packets::Packet;
 
 use super::*;
+use crate::blue::tests::blue;
 use crate::features::testing::{enter, frames, item_log_of, teleport};
 use crate::persist::rows::Value;
 use crate::persist::tables::{read_items, GUILD_STORAGE};
@@ -293,7 +294,7 @@ fn an_open_storage_keeps_the_guild_and_the_member() {
 fn what_one_puts_in_another_takes_out() {
     let sword = Item {
         variance: 5,
-        ..Item::one(14, SWORD)
+        ..blue(14, SWORD, &[(11, 3)])
     };
     let mut scene = Scene::new(vec![Item::new(13, HERB, 10), sword]);
     let [herbs, sword] = scene.bag(HERO)[..] else {

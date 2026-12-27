@@ -6,6 +6,7 @@ use packets::agent::prelude::{
 };
 
 use super::{npc, npc_row};
+use crate::blue::tests::blue;
 use crate::features::testing::{
     character, frames, note_items, pet_is_out, pet_rows, send, shard, teleport, unnumbered,
     NotedItems,
@@ -174,7 +175,7 @@ fn refused(code: u16) -> [(u16, Vec<u8>); 1] {
 fn an_item_goes_in_for_a_fee_and_comes_out_again() {
     let sword = Item {
         variance: 5,
-        ..Item::one(14, SWORD)
+        ..blue(14, SWORD, &[(11, 3)])
     };
     let mut hero = Scene::new(vec![herbs(13, 10), sword]).opened();
     let [herbs, sword] = hero.items().0[..] else {

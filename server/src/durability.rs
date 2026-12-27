@@ -10,6 +10,7 @@ use packets::agent::inventory::InventoryItemDurabilityUpdate;
 use packets::Packet;
 use sro_textdata::itemdata::StatRange;
 
+use crate::blue;
 use crate::refdata::RefData;
 use crate::store::{Item, BAG_START};
 use crate::values;
@@ -18,15 +19,16 @@ use crate::world::World;
 /// The durability of `item` when nothing wore it down: what its variance makes of
 /// that of its kind, cut off behind the comma, as the vSRO server sent it (2205 of
 /// 2358 worn items without a variance and 10 of 13 with one, the rest worn below
-/// it) [V capture, peer vSRO]. What it lost for good is off it, reckoned in double
-/// as in the original, which cuts off what is behind the comma of the loss
-/// [F OpenVSRO, 3fd41c714].
+/// it) [V capture, peer vSRO]. Blue values raise it by some percent and what it lost for
+/// good lowers it, reckoned together and in double as in the original, which cuts off
+/// what is behind the comma of the change [F OpenVSRO, e404152d5].
 pub(crate) fn most(item: &Item, refdata: &RefData) -> u32 {
     let row = refdata.item(item.ref_id);
     let whole = row.and_then(|row| row.stat_value(StatRange::Durability, item.variance, item.plus));
-    let whole = whole.map_or(0, |durability| durability as u32);
-    let lost = f64::from(item.max_durability_cut) / 100.0 * f64::from(whole);
-    whole - lost as u32
+    let whole = whole.map_or(0.0, |durability| f64::from(durability).trunc());
+    let raised = f64::from(blue::percent(item, blue::DURABILITY, refdata));
+    let change = (raised - f64::from(item.max_durability_cut)) / 100.0 * whole;
+    (whole + change.trunc()) as u32
 }
 
 /// What is left of the durability of `item`.
@@ -82,6 +84,7 @@ pub(crate) fn set_wear(world: &mut World, uid: u32, slot: u8, wear: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::blue::tests::{blue, with_rows};
 
     const BLADE: u32 = 107;
     const SPEAR: u32 = 71;
@@ -107,7 +110,7 @@ mod tests {
             }
             refdata.add_items(&row.join("\t")).unwrap();
         }
-        refdata
+        with_rows(refdata)
     }
 
     /// The loss counts from the durability of the kind and adds up; what is left
@@ -144,6 +147,19 @@ mod tests {
             ..Item::one(13, SPEAR)
         };
         assert_eq!(most(&spear, &refdata()), 28);
+    }
+
+    /// A blue value raises only what the item can have. What it lost for good is taken off
+    /// the percent, and not off the raised durability.
+    #[test]
+    fn a_blue_value_raises_the_durability() {
+        let refdata = refdata();
+        let mut spear = Item::one(13, SPEAR);
+        let steady = blue(13, SPEAR, &[(11, 3), (80, 30)]).blue;
+        keep_left(&mut spear, &refdata, |spear| spear.blue = steady);
+        assert_eq!((most(&spear, &refdata), left(&spear, &refdata)), (195, 150));
+        weaken(&mut spear, 20, &refdata);
+        assert_eq!((most(&spear, &refdata), left(&spear, &refdata)), (165, 150));
     }
 
     /// Each step of the roll is one more for this blade.

@@ -19,6 +19,7 @@ use argon2::{Argon2, PasswordHasher, PasswordVerifier};
 use packets::agent::character_data::SpawnPosition;
 use rand_core::OsRng;
 
+use crate::blue::BlueValues;
 use crate::persist::rows::{Change, Row, Rows, Table, Value};
 use crate::persist::tables::{self, Counters, CHANGE_SET};
 
@@ -103,6 +104,7 @@ pub struct Item {
     ///
     /// [`ItemDataRow::white_values`]: sro_textdata::itemdata::ItemDataRow::white_values
     pub variance: u64,
+    pub blue: BlueValues,
 }
 
 /// The storage of an account: its gold and its items. The vSRO database keeps
@@ -129,6 +131,7 @@ impl Item {
             plus: 0,
             max_durability_cut: 0,
             variance: 0,
+            blue: BlueValues::NONE,
         }
     }
 
