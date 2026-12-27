@@ -331,9 +331,11 @@ factor: `r.gainers(gainers)` and `world.gainers(uid, killer)`
 of the EXP each of them has, for a feature that gives EXP to something of theirs, as
 `server/src/features/cos/growth.rs` does to a pet.
 
-Who is an enemy of whom is asked of the world too: `r.foes(foes)` and `world.foes(a, b)`
-(`server/src/features/capes/mod.rs`). Whether two enemies may fight where they stand is a matter
-of the regions of both: `world.refdata().is_battlefield(region)`.
+Who is an enemy of whom is asked of the world too: `r.foes(foes)` and `world.foes(a, b)`. Of
+several modules one is enough: the capes make enemies (`server/src/features/capes/mod.rs`), and so
+do the job suits, a thief's of a trader's and a hunter's (`server/src/features/jobs/rival.rs`).
+Whether two enemies may fight where they stand is a matter of the regions of both:
+`world.refdata().is_battlefield(region)`.
 
 A module that keeps a character in the game says so with `r.bars_logout(barred)`, which gives the
 code its logout is refused with, as the capes and the job suits do in a fight.
