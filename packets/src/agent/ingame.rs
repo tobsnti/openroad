@@ -1902,13 +1902,9 @@ pub enum ActionKind {
     /// Self-casts / buffs — no damage payload observed.
     None,
     /// A swing/cast that dealt damage; `None` damage = swing without payload.
-    Attack {
-        damage: Option<DamageContent>,
-    },
+    Attack { damage: Option<DamageContent> },
     /// Who casts it is at another place at once [F OpenVSRO, e404152d5].
-    Teleport {
-        to: HitPosition,
-    },
+    Teleport { to: HitPosition },
 }
 
 /// 0xB070 — server → client: one action instance executes (a basic-attack
