@@ -222,6 +222,7 @@ fn hurt(world: &mut World, blow: &Blow, toll: Toll) {
     let uid = blow.target;
     rise(world, uid);
     stance::engage(world, uid);
+    world.stir(uid);
     if world.mount(uid).is_none() {
         wear::armour(world, uid, toll.counted);
     }

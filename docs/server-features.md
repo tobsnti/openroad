@@ -277,6 +277,11 @@ notes how long it still runs, and `on_enter` starts it again for the rest
 dies, or its client asks to log out. A trade ends with either, as it does with a leaving
 (`server/src/features/exchange/mod.rs`).
 
+`on_stir` is for what lasts only while a character keeps still: it sets out, asks for an action
+(0x7074), moves an item (0x7034), or gives or takes a hit. An attack it asks for stirs it at the
+request and again at every hit, so the function has to take that nothing is left to end
+(`server/src/features/capes/mod.rs`).
+
 `on_erase` is for a character that is gone for good, 7 days after its player deleted it in the
 lobby. The function gets the character as the store had it; its account is not connected. Rows of
 a module that name the character (`REFERENCES characters`) have to go in the function. With one
@@ -321,6 +326,10 @@ asked in the same way: `r.sharers(sharers)` and `world.sharers(uid)`
 (`server/src/features/loot/pickup.rs`). So is who gains EXP by a monster's death, each with a
 factor: `r.gainers(gainers)` and `world.gainers(uid, killer)`
 (`server/src/features/progress/kill.rs`).
+
+Who is an enemy of whom is asked of the world too: `r.foes(foes)` and `world.foes(a, b)`
+(`server/src/features/capes/mod.rs`). Whether two enemies may fight where they stand is a matter
+of the regions of both: `world.refdata().is_battlefield(region)`.
 
 ## Items for a quest or an event
 

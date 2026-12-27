@@ -86,6 +86,7 @@ impl Plugin for NetworkCorePlugin {
             .add_plugins(crate::plugins::net::quest::QuestMarkPlugin)
             .add_plugins(crate::plugins::net::silk::SilkPlugin)
             .add_plugins(crate::plugins::net::stall::StallEntitiesPlugin)
+            .add_plugins(crate::plugins::capes::CapesPlugin)
             .init_resource::<NetworkState>()
             .init_resource::<crate::plugins::net::gateway::GatewayConnectionStatus>()
             .add_message::<GatewayServiceDisconnected>()

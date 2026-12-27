@@ -217,6 +217,7 @@ fn request(
     request: ObjectActionRequest,
 ) -> Result<(), Reason> {
     let uid = world.uid(session)?;
+    world.stir(uid);
     let answers = match request {
         ObjectActionRequest::Execute(
             ActionCommand::Attack(_) | ActionCommand::CastSkill { .. },
@@ -902,6 +903,7 @@ pub(crate) fn tell_hp(world: &mut World, uid: u32, source: u16) {
 fn landed(world: &mut World, uid: u32, skill: &AttackSkill, dealt: &[(u32, u32)]) {
     if !dealt.is_empty() {
         stance::engage(world, uid);
+        world.stir(uid);
     }
     for &(target, damage) in dealt.iter().filter(|(_, damage)| *damage > 0) {
         lost(world, uid, target, damage, BARS_SOURCE_DAMAGE);

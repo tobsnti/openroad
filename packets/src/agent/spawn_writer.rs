@@ -202,7 +202,8 @@ fn record(w: &mut Writer, e: &SpawnedEntity, resolver: &impl RefResolver) -> Opt
                 w.string(title);
                 w.u32(*value);
             }
-            w.bytes(&bytes.tail);
+            w.u8(bytes.outfit_seconds);
+            w.u8(bytes.tail);
         }
         (
             SpawnKind::Item {

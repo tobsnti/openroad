@@ -108,13 +108,14 @@ pub enum SpawnKind {
 /// The bytes of a player record that the original client reads
 /// [V original handler]. The first five stand before the equipment, with the
 /// names they have in the original [F OpenVSRO, e404152d5]. But for
-/// [`Self::fighting`] the meanings of the others are [U], so each is named by its
-/// place in the record.
+/// [`Self::fighting`] and [`Self::outfit_seconds`] the meanings of the others are
+/// [U], so each is named by its place in the record.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlayerBytes {
     /// The height and the volume of the body, as in `CharacterCreate::scale`.
     pub scale: u8,
     pub berserk_level: u8,
+    /// The byte of its [`Cape`](crate::agent::cape::Cape), 0 for none.
     pub pvp_cape: u8,
     pub name_flags: u8,
     pub inventory_size: u8,
@@ -128,8 +129,11 @@ pub struct PlayerBytes {
     pub fighting: u8,
     /// The bytes before and after the interact mode.
     pub around_mode: [u8; 2],
-    /// The record's last two bytes.
-    pub tail: [u8; 2],
+    /// How long the change of its cape still takes, 0 for no change
+    /// [F OpenVSRO, e404152d5].
+    pub outfit_seconds: u8,
+    /// The record's last byte.
+    pub tail: u8,
 }
 
 /// The mask a player wears [V original handler]: its ref id and, when the
@@ -682,7 +686,8 @@ fn parse_player(r: &mut Reader, ref_id: u32, resolver: &impl RefResolver) -> Opt
     } else {
         None
     };
-    bytes.tail = r.array()?;
+    bytes.outfit_seconds = r.u8()?;
+    bytes.tail = r.u8()?;
 
     Some(SpawnedEntity {
         ref_id,
@@ -2094,7 +2099,8 @@ mod test {
             after_name: [7, 8, 9],
             fighting: 10,
             around_mode: [11, 12],
-            tail: [28, 29],
+            outfit_seconds: 28,
+            tail: 29,
         };
         let player = SpawnKind::Player {
             equipment: vec![(SWORD, 7)],

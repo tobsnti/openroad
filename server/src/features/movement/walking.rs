@@ -74,6 +74,7 @@ pub(crate) fn go(world: &mut World, uid: u32, request: MovementRequest) {
             if near && !goes_there {
                 let walk = way(world, uid, goal);
                 set_out(world, uid, walk);
+                world.stir(uid);
             }
         }
         MovementRequest::ToAngle { angle } => {

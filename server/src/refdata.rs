@@ -5,7 +5,7 @@
 //! same mapping as in the client ([`SpawnTables`]); this module only finds
 //! the files. Only what the server uses so far is read.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::RangeInclusive;
 use std::path::Path;
 
@@ -334,6 +334,8 @@ pub struct RefData {
     /// The regions of `refregion.txt`: nobody gets into another one [F OpenVSRO,
     /// e404152d5].
     pub regions: Vec<u16>,
+    /// The regions in which characters may fight each other.
+    battlefields: HashSet<u16>,
     /// The climates of the regions, by the regions' ids.
     region_climates: HashMap<u16, u32>,
     climates: Table<RefClimate>,
@@ -365,6 +367,7 @@ impl Default for RefData {
             levels: LevelData::default(),
             nests: Vec::new(),
             regions: Vec::new(),
+            battlefields: HashSet::new(),
             region_climates: HashMap::new(),
             climates: Table::default(),
             fortresses: Table::default(),
@@ -595,8 +598,10 @@ impl RefData {
     }
 
     /// The rows of `refregion.txt`: in front the id of a region, signed as in
-    /// `npcpos.txt`, and in the seventh column its climate. The client does not
-    /// read the file, so its columns are named here (decision 0017).
+    /// `npcpos.txt`, in the sixth column 1 where characters may fight each other
+    /// and 0 in a town [F OpenVSRO, e404152d5], and in the seventh its climate. The
+    /// client does not read the file, so its columns are named here (decision
+    /// 0017).
     pub(crate) fn add_regions(&mut self, table: &str) {
         for row in table.lines() {
             let cells: Vec<&str> = row.split('\t').map(str::trim).collect();
@@ -604,10 +609,19 @@ impl RefData {
                 continue;
             };
             self.regions.push(id);
+            if cells.get(5) == Some(&"1") {
+                self.battlefields.insert(id);
+            }
             if let Some(climate) = cells.get(6).and_then(|cell| cell.parse().ok()) {
                 self.region_climates.insert(id, climate);
             }
         }
+    }
+
+    /// Whether characters that are enemies may fight in `region`. Both have to be in
+    /// such a one [F OpenVSRO, e404152d5].
+    pub fn is_battlefield(&self, region: u16) -> bool {
+        self.battlefields.contains(&region)
     }
 
     /// The climates, from the exported table.
@@ -1496,8 +1510,14 @@ mod tests {
     #[test]
     fn a_region_is_read_by_its_id() {
         let mut data = RefData::default();
-        data.add_regions("-32767\t0\t0\tWest_China\t?\t1\t1005\t-1\r\n25000\t168\t97\tCHINA\r\n");
+        let dungeon = "-32767\t0\t0\tWest_China\t?\t1\t1005\t-1\r\n";
+        let jangan = "25000\t168\t97\tCHINA\tTown_Jangan\t0\r\n";
+        data.add_regions(&(dungeon.to_owned() + jangan));
         assert_eq!(data.regions, [0x8001, 25000]);
+        assert_eq!(
+            [0x8001, 25000].map(|id| data.is_battlefield(id)),
+            [true, false]
+        );
         assert_eq!(
             (data.climate_of(0x8001), data.climate_of(25000)),
             (Some(1005), None)

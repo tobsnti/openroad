@@ -504,6 +504,12 @@ packets! {
     0x7515 => QuestRewardRequest { c2s, rate: Action },
     0xB515 => QuestRewardResponse { s2c },
 
+    // Free battle (agent/cape.rs).
+    0x7516 => CapeRequest { c2s, rate: Action },
+    0xB516 => CapeResponse { s2c },
+    0x3041 => OutfitChangeBegin { s2c },
+    0x3042 => OutfitChangeCancel { s2c },
+
     // Party wire family (see agent/party.rs, docs/net-party-0x3065.md).
     // Spec-derived: no packet_dump exists for any of these yet.
     0x3065 => PartyData { s2c },

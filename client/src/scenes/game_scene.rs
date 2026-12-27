@@ -40,6 +40,7 @@ use crate::net::{log_spawn_notes, read_single_spawn, GroupSpawnBuffer};
 use crate::plugins::camera::{
     despawn_cinematic_camera, spawn_game_camera, CinematicCamera, CinematicCamera2, PlayerCamera,
 };
+use crate::plugins::capes::{wear, CapeCut, OutfitChange};
 use crate::plugins::combat::{ActiveAttack, Dying, EntityDied, Slain};
 use crate::plugins::cursor::interactions::GameCursorTarget;
 use crate::plugins::dungeon::spawn::PendingArrivalSnap;
@@ -278,7 +279,7 @@ fn spawn_selected_player(
     if let Some(path) = char_row.resource_path() {
         player.insert(UnloadedResource(asset_server.load(path)));
     }
-    player.insert(StallModel::of(char_row));
+    player.insert((StallModel::of(char_row), CapeCut::of(char_row)));
     let player_entity = player.id();
 
     attach_character_equipment(
@@ -1072,6 +1073,8 @@ fn apply_pending_character_data(
             Inventory::from_character(&parsed),
             speed,
         ));
+        let cape = parsed.stats.map_or(0, |stats| stats.free_pvp);
+        wear(&mut commands, entity, cape);
         // Logged in (or teleported) while mounted: re-attach to the transport
         // once its entity spawns (0x3013's transport pair, parsed but unused
         // before EP-19.1).
@@ -1508,7 +1511,11 @@ fn spawn_remote_entity(
             if let Some(guild) = entity.guild.clone() {
                 parent_cmd.insert(guild);
             }
-            parent_cmd.insert(StallModel::of(row));
+            parent_cmd.insert((StallModel::of(row), CapeCut::of(row)));
+            // it was changing its cape when it came into view
+            if bytes.outfit_seconds > 0 {
+                parent_cmd.insert(OutfitChange::new(bytes.outfit_seconds, None));
+            }
             // a stall that was open before its owner came into view
             if let Some((title, decoration_id)) = stall.clone() {
                 parent_cmd.insert(StallOwner {
@@ -1530,6 +1537,7 @@ fn spawn_remote_entity(
                 parent_cmd.insert(crate::plugins::cos::PendingMount(*cos_uid));
             }
             let parent = parent_cmd.id();
+            wear(commands, parent, bytes.pvp_cape);
             attach_character_equipment(
                 commands,
                 asset_server,
