@@ -9,6 +9,7 @@ use packets::Packet;
 
 use super::{career, character, master, pay, serves, set_career, BEGINNER};
 use crate::clock::unix_now;
+use crate::outfit::in_suit;
 use crate::registrar::{Phases, Registrar};
 use crate::store::Character;
 use crate::world::{Reason, SessionId, World};
@@ -84,10 +85,14 @@ fn leave(world: &mut World, session: SessionId, request: JobLeaveRequest) -> Res
 
 fn left(world: &mut World, uid: u32, npc: u32) -> Result<(), u16> {
     let npc = master(world, uid, npc)?;
-    let id = character(world, uid).id;
+    let c = character(world, uid);
+    let (id, in_suit) = (c.id, in_suit(c));
     let mut career = career(world, id);
     let job = career.job.take().ok_or(job_error::NO_JOB)?;
     serves(world, npc, job)?;
+    if in_suit {
+        return Err(job_error::IN_SUIT);
+    }
     career.alias.clear();
     career.barred_until = unix_now() + WEEK;
     set_career(world, id, career);

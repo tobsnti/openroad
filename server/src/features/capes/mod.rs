@@ -68,12 +68,16 @@ fn request(world: &mut World, session: SessionId, request: CapeRequest) -> Resul
     }
     let to = Cape::from_wire(cape);
     let known = cape == byte(to);
-    if known && to != worn && !changes && keeps_still(world, uid) {
+    let possible = known && to != worn && !changes;
+    let player = world.player(uid);
+    let in_suit = player.is_some_and(|player| outfit::in_suit(&player.character));
+    if possible && !in_suit && keeps_still(world, uid) {
         let done = move |world: &mut World, uid| put_on(world, uid, to);
         outfit::begin(world, uid, outfit::CAPE, done);
         return Ok(());
     }
     let code = match (worn, cape) {
+        _ if possible && in_suit => cape_error::JOB_STATE,
         (Some(_), 0) => cape_error::OFF,
         (None, 1..) => cape_error::ON,
         _ => cape_error::CHANGE_TEAM,

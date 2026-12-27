@@ -364,7 +364,7 @@ pub(crate) fn walking(walk: Walk, move_type: u8) -> EntityMovement {
 /// ordinary player (0x3015 player records) [V capture, peer vSRO]: Hwan speed
 /// 100, 5 avatar slots; no level or flags before the inventory size; behind the
 /// name 0, 1 and 0; PK flag 0xFF.
-fn character(world: &World, uid: u32, p: &Player) -> SpawnedEntity {
+pub(crate) fn character(world: &World, uid: u32, p: &Player) -> SpawnedEntity {
     let c = &p.character;
     let movement = match p.walk {
         Some(walk) => walking(walk, 1),

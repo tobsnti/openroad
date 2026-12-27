@@ -334,7 +334,7 @@ Who is an enemy of whom is asked of the world too: `r.foes(foes)` and `world.foe
 of the regions of both: `world.refdata().is_battlefield(region)`.
 
 A module that keeps a character in the game says so with `r.bars_logout(barred)`, which gives the
-code its logout is refused with, as the capes do in a fight.
+code its logout is refused with, as the capes and the job suits do in a fight.
 
 ## Items for a quest or an event
 
@@ -616,9 +616,10 @@ question::ask(world, target, petition, ended)
 
 ## A change of clothes that takes time
 
-A cape goes on or off in ten seconds, for which its character has to keep still. Everybody who
-sees it gets a bar for them (0x3041), and is told when the change is broken off (0x3042).
-`server/src/outfit.rs` does this, and a feature begins a change with
+A cape of the free battle or the suit of a job goes on or off in ten seconds, for which its
+character has to keep still. Everybody who sees it gets a bar for them (0x3041), and is told
+when the change is broken off (0x3042). `server/src/outfit.rs` does this, and a feature begins
+a change with
 
 ```rust
 outfit::begin(world, uid, outfit::CAPE, done)
@@ -630,6 +631,8 @@ outfit::begin(world, uid, outfit::CAPE, done)
 - A character is at one change at a time. `outfit::changes(world, uid)` says whether it is at
   one, which the feature asks before it begins another.
 - What stirs the character breaks the change off, and so does `outfit::break_off(world, uid)`.
+- `outfit::in_suit(character)` says whether a character wears the suit of its job. A cape and a
+  suit exclude each other, and more is closed to who wears one.
 
 ## A chat channel
 

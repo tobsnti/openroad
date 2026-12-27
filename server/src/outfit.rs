@@ -1,5 +1,5 @@
-//! A change of clothes that takes its time, such as that of the capes of the free
-//! battle.
+//! A change of clothes that takes its time: that of the capes of the free battle and
+//! that of the suits of the jobs.
 //!
 //! Idea: a character is at one change at a time and keeps still for it; if it stirs,
 //! the change is off ([`Registrar::on_stir`]). Who sees it gets a bar for the time
@@ -14,11 +14,15 @@
 use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 
-use packets::agent::cape::{OutfitChangeBegin, OutfitChangeCancel, OUTFIT_CAPE, OUTFIT_KIND_CAPE};
+use packets::agent::cape::{
+    OutfitChangeBegin, OutfitChangeCancel, OUTFIT_CAPE, OUTFIT_KIND_CAPE, OUTFIT_KIND_SUIT,
+    OUTFIT_SUIT,
+};
 use packets::agent::entity_spawn::{SpawnKind, SpawnedEntity};
 use packets::Packet;
 
 use crate::registrar::Registrar;
+use crate::store::Character;
 use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::world::World;
 
@@ -46,6 +50,20 @@ pub(crate) const CAPE: Outfit = Outfit {
     begins: OUTFIT_CAPE,
     cancels: OUTFIT_KIND_CAPE,
 };
+
+pub(crate) const SUIT: Outfit = Outfit {
+    begins: OUTFIT_SUIT,
+    cancels: OUTFIT_KIND_SUIT,
+};
+
+/// The worn slot of the suit of a job.
+pub(crate) const SUIT_SLOT: u8 = 8;
+
+/// Whether the character wears the suit of a job.
+pub(crate) fn in_suit(character: &Character) -> bool {
+    let mut worn = character.equipment.iter();
+    worn.any(|item| item.slot == SUIT_SLOT)
+}
 
 /// The changes under way, by the ids of their characters in the store.
 #[derive(Default)]

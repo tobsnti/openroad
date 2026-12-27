@@ -8,6 +8,7 @@ use packets::Packet;
 
 use super::{career, character, master, pay, serves, set_career, Careers};
 use crate::names::is_allowed;
+use crate::outfit::in_suit;
 use crate::registrar::{Phases, Registrar};
 use crate::store::Character;
 use crate::world::{Reason, SessionId, World};
@@ -40,6 +41,9 @@ fn named(world: &mut World, uid: u32, request: &JobAliasRequest) -> Result<(), u
     } = *character(world, uid);
     let mut career = career(world, id);
     serves(world, npc, career.job.ok_or(job_error::NO_JOB)?)?;
+    if in_suit(character(world, uid)) {
+        return Err(job_error::IN_SUIT);
+    }
     if !is_allowed(alias) || !(2..=12).contains(&alias.len()) {
         return Err(job_error::NO_ALIAS);
     }

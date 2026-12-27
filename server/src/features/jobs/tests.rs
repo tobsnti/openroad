@@ -1,28 +1,38 @@
 //! The jobs in-process: Hero and Kiro by a master of the traders and one of the
 //! hunters.
 
+use packets::agent::cape::CapeRequest;
 use packets::agent::entity_spawn::SpawnKind;
+use packets::agent::ingame::LogoutRequest;
+use packets::agent::inventory::{InventoryMoveRequest, InventoryOperationRequest};
 use packets::agent::job::{
     job_error, Job, JobAliasRequest, JobAliasResponse, JobHistoryRequest, JobHistoryResponse,
     JobJoinRequest, JobJoinResponse, JobLeaveRequest, JobLeaveResponse, JobProgress,
     JOB_ALIAS_CHECK, JOB_ALIAS_TAKE,
 };
-use packets::agent::prelude::CharacterPointsUpdate;
+use packets::agent::prelude::{CharacterPointsUpdate, MovementRequest};
 use packets::Packet;
 
 use super::{Careers, BEGINNER};
+use crate::features::combat::api::engage;
 use crate::features::testing::{
-    character, enter, frames, loading, npc, npc_row, on_store, own_record, record, send, shard,
-    wire,
+    character, enter, frames, loading, npc, npc_row, of, on_store, own_record, record, row, send,
+    shard, steps, wire, REGION,
 };
 use crate::refdata::RefData;
-use crate::store::{AccountId, Character};
+use crate::store::{AccountId, Character, Item};
+use crate::tick::STEPS_PER_SECOND;
 use crate::world::{SessionId, World};
 
 type Frame = (u16, Vec<u8>);
 
 const TRADERS: u32 = 2027;
 const HUNTERS: u32 = 2020;
+const TRADERS_SUIT: u32 = 2160;
+const HUNTERS_SUIT: u32 = 2170;
+/// The worn slot of both.
+const SUIT: u8 = 8;
+const TEN_SECONDS: u64 = 10 * STEPS_PER_SECOND;
 
 fn refdata() -> RefData {
     let mut refdata = RefData::default();
@@ -31,16 +41,23 @@ fn refdata() -> RefData {
         let row = format!("{id}\t25000\t980.0\t0.0\t1419.0\r\n");
         refdata.add_npcs(&row).unwrap();
     }
+    for (id, job) in [(TRADERS_SUIT, "1"), (HUNTERS_SUIT, "3")] {
+        let (id, of_job) = (id.to_string(), [(9, "3"), (10, "1"), (11, "7"), (12, job)]);
+        let for_all = [(1, id.as_str()), (14, "3"), (57, "1"), (58, "2")];
+        let columns = [of_job, for_all].concat();
+        refdata.add_items(&row(160, &columns)).unwrap();
+    }
     refdata
 }
 
-/// Hero and Kiro at level 22 with 2000000 gold each, whose ids in the store are 1
-/// and 2.
+/// Hero and Kiro at level 22 with 2000000 gold and two suits each, whose ids in the
+/// store are 1 and 2.
 fn town() -> (World, SessionId, SessionId) {
     let rich = |name| Character {
         level: 22,
         max_level: 22,
         gold: 2_000_000,
+        bag: vec![Item::one(13, TRADERS_SUIT), Item::one(14, HUNTERS_SUIT)],
         ..character(name, 969.0, 1419.0)
     };
     let (world, entered) = shard(refdata(), |_| {}, vec![rich("Hero"), rich("Kiro")]);
@@ -112,6 +129,29 @@ fn granted(alias: &str) -> JobAliasResponse {
 fn not_named(code: u16, alias: &str) -> Vec<Frame> {
     let (kind, alias) = (JOB_ALIAS_TAKE, alias.into());
     vec![wire(JobAliasResponse::Refused { code, kind, alias })]
+}
+
+/// 0x7034 op 0.
+fn shift(world: &mut World, session: SessionId, source: u8, target: u8) -> Vec<Frame> {
+    let request = InventoryMoveRequest {
+        source,
+        target,
+        amount: 1,
+    };
+    answer(world, session, InventoryOperationRequest::Move(request))
+}
+
+fn not_shifted(code: u16) -> Vec<Frame> {
+    vec![(0xB034, [&[2], &code.to_le_bytes()[..]].concat())]
+}
+
+/// Hero is a trader called Fox.
+fn fox() -> (World, SessionId, SessionId) {
+    let (mut world, hero, kiro) = town();
+    join(&mut world, hero, TRADERS, Job::Trader);
+    take(&mut world, hero, "Fox");
+    frames(&mut world, kiro);
+    (world, hero, kiro)
 }
 
 /// 5000 gold for each of the two levels above 20.
@@ -230,13 +270,95 @@ fn the_first_alias_is_free_and_nobody_else_gets_it() {
     );
 }
 
-/// The next server finds Hero as a trader called Fox, and tells Hero so and Kiro.
-/// The store would refuse to erase Hero with a row of the jobs left.
+#[test]
+fn a_suit_goes_on_and_off_in_ten_seconds() {
+    let (mut world, hero, kiro) = fox();
+    let uid = world.uid(hero).unwrap();
+    let begins = [(0x3041, of(uid, &[2, 2, 10]))];
+    for (from, to, shown) in [(13, SUIT, 0x3038), (SUIT, 20, 0x3039)] {
+        assert_eq!(shift(&mut world, hero, from, to), begins);
+        assert_eq!(frames(&mut world, kiro), begins);
+        steps(&mut world, TEN_SECONDS - 1);
+        let told = frames(&mut world, hero);
+        assert!(told.iter().all(|(opcode, _)| *opcode != 0xB034));
+        world.step();
+        let moved = (0xB034, vec![1, 0, from, to, 1, 0, 0]);
+        assert_eq!(frames(&mut world, hero).last(), Some(&moved));
+        let told = frames(&mut world, kiro);
+        assert!(told.iter().any(|(opcode, _)| *opcode == shown));
+    }
+}
+
+#[test]
+fn who_walks_does_not_get_into_its_suit() {
+    let (mut world, hero, _) = fox();
+    let uid = world.uid(hero).unwrap();
+    shift(&mut world, hero, 13, SUIT);
+    let goal = MovementRequest::ToLocation {
+        region: REGION,
+        x: 989,
+        y: 0,
+        z: 1419,
+    };
+    let told = answer(&mut world, hero, goal);
+    assert!(told.contains(&(0x3042, of(uid, &[0]))));
+    steps(&mut world, TEN_SECONDS);
+    assert!(world.player(uid).unwrap().character.equipment.is_empty());
+}
+
+#[test]
+fn a_fight_bars_the_way_out_of_a_suit_and_of_the_game() {
+    let (mut world, hero, _) = fox();
+    let uid = world.uid(hero).unwrap();
+    shift(&mut world, hero, 13, SUIT);
+    steps(&mut world, TEN_SECONDS);
+    world.act(|world| engage(world, uid));
+    frames(&mut world, hero);
+    assert_eq!(shift(&mut world, hero, SUIT, 20), not_shifted(0x1848));
+    let logout = answer(&mut world, hero, LogoutRequest { mode: 1 });
+    assert_eq!(logout, [(0xB005, vec![2, 1, 8])]);
+}
+
+/// The suit of its own job, once it has an alias, and not over a cape. In the suit
+/// it takes no cape, keeps its alias and stays in the guild.
+#[test]
+fn a_suit_is_for_who_has_the_job_and_an_alias() {
+    let (mut world, hero, _) = town();
+    let (other_job, no_alias) = (not_shifted(0x189E), not_shifted(0x189F));
+    assert_eq!(shift(&mut world, hero, 13, SUIT), other_job);
+    join(&mut world, hero, TRADERS, Job::Trader);
+    assert_eq!(shift(&mut world, hero, 13, SUIT), no_alias);
+    take(&mut world, hero, "Fox");
+    assert_eq!(shift(&mut world, hero, 14, SUIT), other_job);
+    assert_eq!(shift(&mut world, hero, 15, SUIT), not_shifted(0x1809));
+
+    send(&mut world, hero, CapeRequest { cape: 1 });
+    steps(&mut world, TEN_SECONDS);
+    frames(&mut world, hero);
+    assert_eq!(shift(&mut world, hero, 13, SUIT), not_shifted(0x18A3));
+    send(&mut world, hero, CapeRequest { cape: 0 });
+    steps(&mut world, TEN_SECONDS);
+    shift(&mut world, hero, 13, SUIT);
+    steps(&mut world, TEN_SECONDS);
+    frames(&mut world, hero);
+    assert_eq!(shift(&mut world, hero, 14, SUIT), not_shifted(0x1846));
+    let no_cape = answer(&mut world, hero, CapeRequest { cape: 1 });
+    assert_eq!(no_cape, [(0xB516, vec![2, 0x07, 0x80])]);
+    let named = take(&mut world, hero, "Wolf");
+    assert_eq!(named, not_named(job_error::IN_SUIT, "Wolf"));
+    let code = job_error::IN_SUIT;
+    let stays = [wire(JobLeaveResponse::Refused { code })];
+    assert_eq!(leave(&mut world, hero, TRADERS), stays);
+}
+
+/// The next server finds Hero as a trader called Fox, and tells Hero so and Kiro,
+/// who does not learn her name while she wears her suit. The store would refuse to
+/// erase Hero with a row of the jobs left.
 #[test]
 fn a_job_outlives_the_server_and_goes_with_the_character() {
-    let (mut world, hero, _) = town();
-    join(&mut world, hero, TRADERS, Job::Trader);
-    take(&mut world, hero, "Fox");
+    let (mut world, hero, _) = fox();
+    shift(&mut world, hero, 13, SUIT);
+    steps(&mut world, TEN_SECONDS);
 
     let mut world = on_store(world.take_store(), refdata(), |_| {});
     let (kiro, _) = enter(&mut world, "Kiro");
@@ -247,7 +369,9 @@ fn a_job_outlives_the_server_and_goes_with_the_character() {
     assert_eq!(of_job, ("Fox", 1, 1));
     world.receive(hero, 0x3012, Default::default());
     let uid = world.uid(hero).unwrap();
-    let SpawnKind::Player { bytes, .. } = record(&mut world, kiro, uid).kind else {
+    let shown = record(&mut world, kiro, uid);
+    assert_eq!(shown.name.as_deref(), Some("Fox"));
+    let SpawnKind::Player { bytes, .. } = shown.kind else {
         panic!("a player");
     };
     assert_eq!((bytes.job, bytes.job_level), (1, 1));

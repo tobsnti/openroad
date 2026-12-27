@@ -1,10 +1,11 @@
 //! The jobs: a character joins the guild of the traders, the thieves or the
-//! hunters at one of its masters, takes an alias there, and leaves it again
-//! [F OpenVSRO, e404152d5]. What is refused, and in which order, is the
-//! original's.
+//! hunters at one of its masters, takes an alias there, wears the suit of its job,
+//! and leaves the guild again [F OpenVSRO, e404152d5]. What is refused, and in which
+//! order, is the original's.
 
 mod alias;
 mod guild;
+mod suit;
 mod tables;
 #[cfg(test)]
 mod tests;
@@ -30,6 +31,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.look(look);
     guild::register(r);
     alias::register(r);
+    suit::register(r);
 }
 
 /// By the characters' ids in the store.
