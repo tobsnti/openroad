@@ -135,3 +135,6 @@ rand_core = { version = "0.6", features = ["getrandom"] }
 # handler), so the #430 regression test captures `log` records. Already in the
 # tree via bevy — this only makes it nameable from the tests.
 log = "0.4"
+# The mixer behind bevy's spatial audio, to hear in a test which side a sound
+# comes from. Already in the tree via bevy.
+rodio = { version = "0.22.2", default-features = false }

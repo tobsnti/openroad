@@ -19,7 +19,6 @@ use obstacle::Obstacles;
 /// Marker for the debug-mode fly camera, driven by Bevy's first-party [`FreeCamera`] controller.
 #[derive(Component, Default)]
 pub struct DebugCamera;
-use crate::plugins::animation_sounds::LISTENER_EAR_GAP;
 use crate::plugins::config::graphics::BloomSettings;
 use crate::plugins::config::input::MouseScheme;
 use crate::plugins::config::ClientConfig;
@@ -378,10 +377,6 @@ pub fn spawn_player_camera(
             // DepthPrepass,
             PlayerCamera::default(),
             GameCursorCamera::default(),
-            // The ear of the game: animation sounds are emitted from their
-            // entity and panned/attenuated against this listener
-            // (`plugins::animation_sounds`).
-            SpatialListener::new(LISTENER_EAR_GAP),
             sky_reflections.clone(),
         ))
         .id();
@@ -572,10 +567,6 @@ pub fn spawn_game_camera(
             // DepthPrepass,
             PlayerCamera::default(),
             GameCursorCamera::default(),
-            // The ear of the game: animation sounds are emitted from their
-            // entity and panned/attenuated against this listener
-            // (`plugins::animation_sounds`).
-            SpatialListener::new(LISTENER_EAR_GAP),
             sky_reflections,
         ))
         .id();
