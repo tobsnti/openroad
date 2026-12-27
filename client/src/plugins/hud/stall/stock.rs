@@ -288,17 +288,18 @@ pub fn watch_price(mut fields: Query<&mut EditableText, With<StockPriceInput>>) 
 /// 3fd41c714].
 fn on_ok(
     _: On<Activate>,
-    mut fields: Query<&mut EditableText, With<StockPriceInput>>,
+    mut fields: Query<(Entity, &mut EditableText), With<StockPriceInput>>,
     out: NetOut,
     mut modal: ResMut<StockModal>,
     mut refusals: MessageWriter<Refusal>,
+    mut focus: ResMut<InputFocus>,
 ) {
     let Some(prompt) = &modal.prompt else {
         return;
     };
     let typed = fields.single_mut().ok();
     let price = typed
-        .and_then(|field| read_number(field, PRICE_MAX))
+        .and_then(|(_, field)| read_number(field, PRICE_MAX))
         .unwrap_or(0);
     let quantity = prompt.amount;
     match prompt.target {
@@ -308,6 +309,10 @@ fn on_ok(
         }
         _ if price == 0 => {
             refusals.write(Refusal::Stall(WRONG_PRICE));
+            // The click on the button took the keys away from the field.
+            if let Ok((field, _)) = fields.single() {
+                focus.set(field, FocusCause::Navigated);
+            }
             return;
         }
         StockTarget::Inventory(inventory_slot) => {
@@ -627,18 +632,24 @@ mod tests {
             let case = format!("{target:?} {typed:?}");
             let (mut app, _peer) = asked(target);
             let world = app.world_mut();
-            let mut fields = world.query_filtered::<&mut EditableText, With<StockPriceInput>>();
-            for mut field in fields.iter_mut(world) {
+            let mut fields =
+                world.query_filtered::<(Entity, &mut EditableText), With<StockPriceInput>>();
+            let mut price_field = None;
+            for (entity, mut field) in fields.iter_mut(world) {
                 *field = EditableText::new(typed);
+                price_field = Some(entity);
             }
             let mut boxes = world.query::<&HudDialog>();
             let entity = boxes.single(world).expect("one box").confirm_button;
+            world.resource_mut::<InputFocus>().clear();
             world.trigger(Activate { entity });
 
             let expected = answer.map(|(opcode, body)| (opcode, body.to_vec()));
             assert_eq!(sent(world), Vec::from_iter(expected), "{case}");
             let stays = world.resource::<StockModal>().prompt.is_some();
             assert_eq!(stays, answer.is_none(), "{case}");
+            let keys = world.resource::<InputFocus>().get();
+            assert_eq!(keys, price_field.filter(|_| stays), "{case}");
             let refused = stays.then_some(Refusal::Stall(0x3C08));
             assert_eq!(refusals_told(&mut app), Vec::from_iter(refused), "{case}");
         }

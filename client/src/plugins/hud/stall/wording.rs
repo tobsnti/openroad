@@ -173,16 +173,19 @@ pub fn on_text_button(
 /// A text the server would not take leaves the box open.
 fn on_confirm(
     _: On<Activate>,
-    fields: Query<&EditableText, With<WordingField>>,
+    fields: Query<(Entity, &EditableText), With<WordingField>>,
     mut wording: ResMut<StallWording>,
     mut openings: MessageWriter<OpenStallCommand>,
     out: NetOut,
+    mut focus: ResMut<InputFocus>,
 ) {
-    let (Some(text), Ok(field)) = (wording.0, fields.single()) else {
+    let (Some(text), Ok((field, typed))) = (wording.0, fields.single()) else {
         return;
     };
-    let words = field.value().to_string();
+    let words = typed.value().to_string();
     if words.len() > LONGEST || (words.is_empty() && text != StallText::Greeting) {
+        // The click on the button took the keys away from the field.
+        focus.set(field, FocusCause::Navigated);
         return;
     }
     match text {
@@ -213,8 +216,9 @@ mod test {
     use crate::plugins::hud::toast::ShowToast;
 
     /// The box opens with the text the stall has, or with the name of the
-    /// player for a stall that is yet to open. It stays open on an empty title
-    /// and on more than 64 bytes, which 33 letters can be.
+    /// player for a stall that is yet to open. On an empty title and on
+    /// more than 64 bytes, which 33 letters can be, it stays open, and what is
+    /// typed goes into the field again.
     #[test]
     fn the_owner_words_the_stall() {
         let umlauts = "\u{e4}".repeat(32) + "!";
@@ -274,16 +278,19 @@ mod test {
             let world = app.world_mut();
             let mut fields =
                 world.query_filtered::<(Entity, &mut EditableText), With<WordingField>>();
-            let (entity, mut field) = fields.single_mut(world).expect("one field");
-            assert_eq!(field.value().to_string(), current, "{case}");
-            *field = EditableText::new(words);
-            assert_eq!(world.resource::<InputFocus>().get(), Some(entity));
+            let (field, mut typed) = fields.single_mut(world).expect("one field");
+            assert_eq!(typed.value().to_string(), current, "{case}");
+            *typed = EditableText::new(words);
+            assert_eq!(world.resource::<InputFocus>().get(), Some(field));
             let mut boxes = world.query::<&HudDialog>();
             let entity = boxes.single(world).expect("one box").confirm_button;
+            world.resource_mut::<InputFocus>().clear();
             world.trigger(Activate { entity });
             app.update();
 
             let world = app.world_mut();
+            let keys = world.resource::<InputFocus>().get();
+            assert_eq!(keys, sent.is_none().then_some(field), "{case}");
             let mut servers = world.query::<&SilkroadConnection>();
             let queued = servers.single(world).expect("one server").queued();
             let expected = sent.map(|(opcode, body)| (opcode, body.to_vec()));
