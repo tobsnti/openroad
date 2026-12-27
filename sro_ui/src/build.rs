@@ -237,10 +237,11 @@ mod test {
         app.update();
     }
 
-    /// What Bevy laid out for `entity`, in pixels from `origin`.
+    /// What Bevy laid out for `entity`, upright or turned a quarter, in pixels from `origin`.
     fn laid_out(world: &World, entity: Entity, origin: Vec2) -> IRect {
-        let size = world.get::<ComputedNode>(entity).unwrap().size();
-        let min = world.get::<UiGlobalTransform>(entity).unwrap().translation - size / 2.0;
+        let lies = world.get::<UiGlobalTransform>(entity).unwrap();
+        let size = (lies.matrix2 * world.get::<ComputedNode>(entity).unwrap().size()).abs();
+        let min = lies.translation - size / 2.0;
         let (at, size) = ((min - origin).round(), size.round());
         IRect {
             x: at.x as i32,
@@ -388,8 +389,8 @@ mod test {
         );
     }
 
-    /// `com_blacksquare_` has 6 of the 8 pieces (no `mid_up`, no `mid_down`):
-    /// the frame draws those 6 once the other loads have failed.
+    /// A frame without its `mid_up` and its `mid_down` draws the other 6 once the loads of
+    /// these two have failed.
     #[test]
     fn a_frame_draws_the_pieces_the_data_has() {
         let window = &fixture();
@@ -414,6 +415,50 @@ mod test {
         );
         let pieces = app.world().get::<Children>(frame).map_or(0, |c| c.len());
         assert_eq!(pieces, 6);
+    }
+
+    /// `com_blacksquare_` is no such frame. Its class has no art for the top and the bottom, and
+    /// the client shows a placeholder for a file that no archive has.
+    #[test]
+    fn a_stretch_window_lays_its_sides_down_for_its_top_and_bottom() {
+        let mut window = fixture();
+        let frame = window.root.iter_mut().find(|n| n.name == "GDR_FRAME");
+        frame.unwrap().class = "CIFStretchWnd".into();
+        let sizes = |path: &str| {
+            let piece = path.strip_prefix("interface/frame/x_")?;
+            Some(UVec2::new(4, if piece.contains("side") { 64 } else { 4 }))
+        };
+        let mut app = ui_app();
+        let (_, spawned) = build(&mut app, &window);
+        give_art(&mut app, &sizes);
+        let world = app.world();
+        let pieces = world.get::<Children>(spawned.by_name["GDR_FRAME"]).unwrap();
+        let drawn: Vec<_> = pieces
+            .iter()
+            .map(|piece| {
+                let art = &world.get::<ImageNode>(piece).unwrap().image;
+                let file = art.path().unwrap().path().file_stem().unwrap();
+                let IRect { x, y, w, h } = laid_out(world, piece, Vec2::new(106.0, 79.0));
+                (file.to_string_lossy().into_owned(), [x, y, w, h])
+            })
+            .collect();
+        let drawn: Vec<_> = drawn
+            .iter()
+            .map(|(file, at)| (file.as_str(), *at))
+            .collect();
+        assert_eq!(
+            drawn,
+            [
+                ("x_left_up", [0, 0, 4, 4]),
+                ("x_left_side", [3, 0, 282, 4]),
+                ("x_right_up", [284, 0, 4, 4]),
+                ("x_left_side", [0, 3, 4, 114]),
+                ("x_right_side", [284, 3, 4, 114]),
+                ("x_left_down", [0, 116, 4, 4]),
+                ("x_right_side", [3, 116, 282, 4]),
+                ("x_right_down", [284, 116, 4, 4]),
+            ]
+        );
     }
 
     /// The image size from a DDJ's head, without decoding it: the DDS header

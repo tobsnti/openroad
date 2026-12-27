@@ -22,6 +22,9 @@
 //!   8-piece frame (`left_up … right_down`, no centre). Pieces are laid out
 //!   from their own art sizes once loaded, with the same 1-unit join overlap
 //!   as `game_window`'s chrome. A piece missing from the data is left out.
+//!   A `CIFStretchWnd` has art for six: its top and its bottom are the left
+//!   and the right side, a quarter turned
+//!   [F OpenVSRO, e404152d5: `CIFStretchWnd::LoadFrameTextures`].
 //! - **Tiles.** `CIFNormalTile` repeats its art instead of stretching it.
 //! - **Buttons.** A `CIFButton` gets its state images, found next to its
 //!   base image by name ending ([`crate::skin`]).
@@ -54,7 +57,7 @@ use sro_layout::resinfo::{Element, InterfaceText, Section, Value};
 use sro_layout::tree::{self, CtlKey, LayoutNode};
 
 use crate::loader::InterfaceTextAsset;
-use crate::node::{abs_node, text_px};
+use crate::node::{abs_node, quarter_turned, text_px};
 use crate::properties::Properties;
 use crate::skin::{update_image_button_visuals, ImageButtonStyle};
 use crate::strings::UiStrings;
@@ -176,6 +179,21 @@ pub const FRAME_PIECES: [&str; 8] = [
     "mid_down",
     "right_down",
 ];
+
+/// The pieces of a `CIFStretchWnd`, in the same order.
+const STRETCH_PIECES: [&str; 8] = [
+    "left_up",
+    "left_side",
+    "right_up",
+    "left_side",
+    "right_side",
+    "left_down",
+    "right_side",
+    "right_down",
+];
+
+/// The places of the top and the bottom among the 8.
+const LYING: [usize; 2] = [1, 6];
 
 /// A resinfo `DDJ` value as an asset path: the data spells paths with
 /// (doubled) backslashes and relative to the Media root.
@@ -368,8 +386,15 @@ pub fn spawn_node(
             }
         }
         Art::Frame { prefix } => {
+            let turns_sides = node.class == "CIFStretchWnd";
+            let pieces = if turns_sides {
+                STRETCH_PIECES
+            } else {
+                FRAME_PIECES
+            };
             entity.insert(LayoutFrame {
-                pieces: FRAME_PIECES.map(|p| asset_server.load(format!("{prefix}{p}.ddj"))),
+                pieces: pieces.map(|p| asset_server.load(format!("{prefix}{p}.ddj"))),
+                turns_sides,
                 size: Vec2::new(rect.2, rect.3),
                 scale: s,
             });
@@ -455,6 +480,8 @@ pub struct LayoutArt {
 #[derive(Component)]
 pub struct LayoutFrame {
     pub(crate) pieces: [Handle<Image>; 8],
+    /// The top and the bottom are sides that a quarter turn lays down.
+    turns_sides: bool,
     size: Vec2,
     scale: f32,
 }
@@ -493,7 +520,7 @@ fn resolve_layout_frames(
 ) {
     for (entity, frame) in &pending {
         // A piece the data does not have is left out once its load has
-        // failed: `com_blacksquare_` has no `mid_up`/`mid_down`.
+        // failed: `com_lattice_` has only the corners.
         let mut sizes = [None; 8];
         let mut waiting = false;
         for (size, piece) in sizes.iter_mut().zip(&frame.pieces) {
@@ -511,22 +538,30 @@ fn resolve_layout_frames(
                 frame.pieces[0].path()
             );
         }
-        let rects = frame_piece_rects(
-            frame.size.x,
-            frame.size.y,
-            sizes.map(Option::unwrap_or_default),
-        );
+        let turned: [bool; 8] =
+            std::array::from_fn(|nth| frame.turns_sides && LYING.contains(&nth));
+        let mut takes = sizes.map(Option::unwrap_or_default);
+        for (size, _) in takes.iter_mut().zip(turned).filter(|(_, turned)| *turned) {
+            *size = Vec2::new(size.y, size.x);
+        }
+        let rects = frame_piece_rects(frame.size.x, frame.size.y, takes);
         let (images, scale) = (frame.pieces.clone(), frame.scale);
         // One command: a window built anew in the same frame has taken its frame
         // away by then, and pieces without a parent would stay on the screen.
         let draw = move |mut frame: EntityWorldMut| {
             frame.remove::<LayoutFrame>().with_children(|parent| {
-                for ((rect, size), image) in rects.into_iter().zip(sizes).zip(images) {
-                    if size.is_none() {
+                for (nth, image) in images.into_iter().enumerate() {
+                    if sizes[nth].is_none() {
                         continue;
                     }
+                    let (node, turn) = if turned[nth] {
+                        quarter_turned(rects[nth], scale)
+                    } else {
+                        (abs_node(rects[nth], scale), UiTransform::IDENTITY)
+                    };
                     parent.spawn((
-                        abs_node(rect, scale),
+                        node,
+                        turn,
                         ImageNode {
                             image,
                             image_mode: NodeImageMode::Stretch,
@@ -783,6 +818,7 @@ mod test {
         app.insert_resource(images);
         let frame = LayoutFrame {
             pieces: std::array::from_fn(|_| piece.clone()),
+            turns_sides: false,
             size: Vec2::splat(64.0),
             scale: 1.0,
         };
