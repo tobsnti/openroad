@@ -21,6 +21,9 @@ use packets::agent::pet::{
 use crate::net::out::NetOut;
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::cos::state::CosState;
+use crate::plugins::hud::system_message::model::{format_template, SystemMessageLog};
+use crate::plugins::hud::toast::{ShowToast, ToastKind};
+use crate::plugins::textdata::Tables;
 
 /// UI → network pet orders. Kept separate from
 /// [`CosCommand`](super::CosCommand), which is the riding channel.
@@ -177,16 +180,33 @@ pub fn on_pet_settings_response(
     }
 }
 
-/// 0x30E7 — "you have wandered too far". The distances the original prints
-/// (100 / 30) are its own literals, not wire fields, so they are not echoed
-/// here; reasons the original ignores are ignored.
-pub fn on_stuck_distance_warning(mut reader: MessageReader<StuckDistanceWarning>) {
+/// 0x30E7 — the player goes no further, so as not to get too far from its transport or
+/// from the monster it caught. How far that is stands in the original's words and not in
+/// the packet [F OpenVSRO, e404152d5].
+pub fn on_stuck_distance_warning(
+    mut reader: MessageReader<StuckDistanceWarning>,
+    tables: Res<Tables>,
+    mut log: ResMut<SystemMessageLog>,
+    mut toasts: MessageWriter<ShowToast>,
+) {
     for msg in reader.read() {
-        match msg.reason {
-            STUCK_REASON_TRADE_CART => warn!("cos: too far from the trade cart"),
-            STUCK_REASON_QUEST_MONSTER => warn!("quest: too far from the quest monster"),
-            other => debug!("0x30E7 reason {other} (ignored, as the original does)"),
-        }
+        let (key, fallback, metres) = match msg.reason {
+            STUCK_REASON_TRADE_CART => (
+                "UIIT_MSG_COSERR_TOO_FAR_FROM_TRADECART",
+                "A character cannot move if he is %d m away from his transport.",
+                "100",
+            ),
+            STUCK_REASON_QUEST_MONSTER => (
+                "UIIT_MSG_QUEST_ERR_TOO_FAR_FROM_MONSTER",
+                "You cannot move if you are %d m away from captured monster.",
+                "30",
+            ),
+            _ => continue,
+        };
+        let text = tables.ui_strings.get_message_or(key, fallback);
+        let text = format_template(&text, &[metres]);
+        toasts.write(ShowToast::new(ToastKind::Warning, text.clone()));
+        log.tell(text);
     }
 }
 
