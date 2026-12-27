@@ -121,20 +121,24 @@ fn characters_in(characters: &[(Square, u32)], square: Square) -> impl Iterator<
 }
 
 /// Where monster `uid` goes to get to `to`: straight there, or if there is a wall
-/// in the way, [`ASIDE`] units in the first direction that is free for so long.
-/// It turns by 10 degrees each time, one monster left and the next one right, so
-/// that a pack parts at a wall.
+/// in the way, through the rooms of its dungeon to `goal`, a place near `to`.
+/// Without such a way it goes [`ASIDE`] units in the first direction that is free
+/// for so long. It turns by 10 degrees each time, one monster left and the next one
+/// right, so that a pack parts at a wall.
 ///
 /// The original has the same 36 directions, but when it is bound for a greater z
 /// it begins with the way back, and so hardly gets around anything
 /// [F OpenVSRO, e404152d5]. Here it begins ahead.
-fn detour(world: &World, uid: u32, to: Point) -> Point {
+fn detour(world: &World, uid: u32, to: Point, goal: Point) -> Point {
     let Some(monster) = world.monster(uid) else {
         return to;
     };
     let (ground, at) = (&world.refdata().ground, monster.position);
     if ground.way(at, to).is_ok() {
         return to;
+    }
+    if let Some(next) = ground.through_rooms(at, goal) {
+        return next;
     }
     let here = in_world(at);
     let ahead = (to.z - here.z).atan2(to.x - here.x);
