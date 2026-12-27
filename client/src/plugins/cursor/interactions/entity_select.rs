@@ -9,8 +9,8 @@
 //!    Shift is held, so the ground stays clickable), writing [`HoveredEntity`];
 //!  - [`update_selection`] promotes a left-click into the persistent
 //!    [`SelectedEntity`];
-//!  - [`apply_highlights`] drives a subtle fresnel-rim + emissive lighten on the
-//!    union of the two, cloning materials (never mutating the shared handles,
+//!  - [`apply_highlights`] drives a subtle fresnel rim and a glow on the union
+//!    of the two, cloning materials (never mutating the shared handles,
 //!    which are loaded by asset path). The nameplate underline lives in the HUD
 //!    and reads the same two resources.
 
@@ -24,6 +24,7 @@ use bevy::prelude::*;
 
 use packets::agent::prelude::SelectEntityRequest;
 
+use crate::assets::bmt::material::glow;
 use crate::assets::bmt::rim::{rim_settings, RimExtension, SroRimMaterial};
 use crate::assets::bmt::sheen::SroSheenMaterial;
 use crate::net::out::NetOut;
@@ -63,8 +64,8 @@ enum HighlightKind {
 #[derive(Component)]
 struct OriginalStandardMaterial(Handle<StandardMaterial>);
 
-/// The `SroSheenMaterial` a highlighted mesh had before its emissive-lighten
-/// clone; restored when the highlight ends.
+/// The `SroSheenMaterial` a highlighted mesh had before its glowing clone;
+/// restored when the highlight ends.
 #[derive(Component)]
 struct OriginalSheenMaterial(Handle<SroSheenMaterial>);
 
@@ -556,9 +557,9 @@ fn apply_highlights(
             // Character meshes carrying the always-on rim (`graphics.rim`):
             // the highlight is a rim-parameter override on a clone — the
             // subtle ambient rim becomes the stronger selection color, plus
-            // the usual emissive lighten. (A std mesh already swapped by the
-            // branch below also matches this query; its OriginalStandard
-            // stash marks it as handled.)
+            // the usual glow. (A std mesh already swapped by the branch below
+            // also matches this query; its OriginalStandard stash marks it as
+            // handled.)
             if let Ok(material) = rim_meshes.get(entity) {
                 if rim_originals.contains(entity) || std_originals.contains(entity) {
                     continue;
@@ -566,7 +567,7 @@ fn apply_highlights(
                 let Some(mut cloned) = rim_assets.get(&material.0).cloned() else {
                     continue;
                 };
-                cloned.base.emissive = lighten(cloned.base.emissive, colors.emissive_strength);
+                glow(&mut cloned.base, colors.glow_strength);
                 cloned.extension.settings = rim_settings(
                     rim_color,
                     colors.rim_strength,
@@ -580,8 +581,7 @@ fn apply_highlights(
                 ));
                 continue;
             }
-            // Body/cloth (StandardMaterial): swap to a rim clone with a small
-            // emissive lighten.
+            // Body/cloth (StandardMaterial): swap to a rim clone that glows.
             if let Ok(material) = std_meshes.get(entity) {
                 if std_originals.contains(entity) {
                     continue;
@@ -589,7 +589,7 @@ fn apply_highlights(
                 let Some(mut base) = std_assets.get(&material.0).cloned() else {
                     continue;
                 };
-                base.emissive = lighten(base.emissive, colors.emissive_strength);
+                glow(&mut base, colors.glow_strength);
                 let handle = rim_assets.add(SroRimMaterial {
                     base,
                     extension: RimExtension {
@@ -610,7 +610,7 @@ fn apply_highlights(
                     .remove::<MeshMaterial3d<StandardMaterial>>();
                 continue;
             }
-            // Weapons/metal (sheen): emissive lighten (keep its type), plus —
+            // Weapons/metal (sheen): the glow (keep its type), plus —
             // behind `selection.highlight.rim_boost` — the selection color on
             // the sheen material's own rim term, so the outline matches the
             // body's instead of only brightening.
@@ -621,7 +621,7 @@ fn apply_highlights(
                 let Some(mut cloned) = sheen_assets.get(&material.0).cloned() else {
                     continue;
                 };
-                cloned.base.emissive = lighten(cloned.base.emissive, colors.emissive_strength);
+                glow(&mut cloned.base, colors.glow_strength);
                 if colors.rim_boost {
                     let boost = rim_settings(
                         rim_color,
@@ -756,19 +756,6 @@ fn send_select_request(selected: Res<SelectedEntity>, ids: Query<&NetworkId>, ou
     out.send(SelectEntityRequest { unique_id: id.0 });
 }
 
-/// Add a neutral value to each emissive channel (the whole-model lighten).
-fn lighten(e: LinearRgba, strength: f32) -> LinearRgba {
-    LinearRgba::new(
-        e.red + strength,
-        e.green + strength,
-        e.blue + strength,
-        // alpha 0: bevy scales emissive by `mix(1.0, view.exposure, a)` —
-        // at the default alpha 1.0 the +0.06 lighten was multiplied by
-        // exposure (~0.001) and contributed nothing visible
-        0.0,
-    )
-}
-
 /// Re-resolves the hover/selection rim + decal palettes from `config.yaml`
 /// ([`crate::plugins::settings::live`]).
 ///
@@ -794,6 +781,32 @@ mod tests {
     use crate::plugins::cursor::interactions::npcs::TalkOrder;
     use crate::plugins::player::Player;
     use packets::agent::cape::Cape;
+
+    #[test]
+    fn a_selected_body_glows_in_the_colours_of_its_texture() {
+        let mut app = App::new();
+        app.add_plugins((bevy::app::TaskPoolPlugin::default(), AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<SroSheenMaterial>()
+            .init_asset::<SroRimMaterial>()
+            .init_resource::<HoveredEntity>()
+            .init_resource::<HighlightColors>()
+            .add_systems(Update, apply_highlights);
+        let texture = app.world().resource::<AssetServer>().load("body.png");
+        let body = StandardMaterial::from(texture.clone());
+        let world = app.world_mut();
+        let body = world.resource_mut::<Assets<StandardMaterial>>().add(body);
+        let mesh = world.spawn(MeshMaterial3d(body)).id();
+        let root = world.spawn_empty().add_child(mesh).id();
+        world.insert_resource(SelectedEntity(Some(root)));
+        app.update();
+
+        let world = app.world();
+        let shown = world.get::<MeshMaterial3d<SroRimMaterial>>(mesh).unwrap();
+        let shown = world.resource::<Assets<SroRimMaterial>>().get(&shown.0);
+        assert_eq!(shown.unwrap().base.emissive_texture, Some(texture));
+    }
 
     /// The first click on another player selects it, and the second attacks it if it
     /// wears another cape, or yellow like the player, and lives.

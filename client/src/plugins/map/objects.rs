@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use bevy::camera::Camera3d;
+use bevy::ecs::system::SystemParam;
 use bevy::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
 use bevy::prelude::*;
 
@@ -476,6 +477,35 @@ pub struct LoadingCompound(Handle<CpdAsset>);
 
 #[derive(Component, Clone)]
 pub struct LoadingResources(pub Vec<Handle<SroResource>>);
+
+/// The models that have a place in the world and are not there yet.
+#[derive(SystemParam)]
+pub struct ComingModels<'w, 's> {
+    asset_server: Res<'w, AssetServer>,
+    models: Query<'w, 's, (&'static UnloadedResource, &'static GlobalTransform)>,
+    compounds: Query<'w, 's, (&'static LoadingCompound, &'static GlobalTransform)>,
+    parts: Query<'w, 's, (&'static LoadingResources, &'static GlobalTransform)>,
+}
+
+impl ComingModels<'_, '_> {
+    /// How many there are within `reach` of `place`, without those whose files are
+    /// broken: they never come.
+    pub fn near(&self, place: Vec3, reach: f32) -> usize {
+        let near = |at: &GlobalTransform| at.translation().distance(place) < reach;
+        let models = self.models.iter();
+        let models = models.filter(|(model, at)| near(at) && self.loads(&model.0));
+        let compounds = self.compounds.iter();
+        let compounds = compounds.filter(|(compound, at)| near(at) && self.loads(&compound.0));
+        let parts = self.parts.iter();
+        let parts = parts.filter(|(parts, at)| near(at) && parts.0.iter().all(|p| self.loads(p)));
+        models.count() + compounds.count() + parts.count()
+    }
+
+    fn loads<A: Asset>(&self, file: &Handle<A>) -> bool {
+        let state = self.asset_server.recursive_dependency_load_state(file);
+        !state.is_failed()
+    }
+}
 
 /// Anchor entity of one compound (.cpd) part, parenting that part's spawned
 /// resource. Pure marker so entity-count diagnostics can attribute these

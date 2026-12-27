@@ -89,12 +89,11 @@ pub struct HighlightSettings {
     pub rim_strength: f32,
     /// Fresnel falloff exponent — higher makes the edge thinner.
     pub rim_power: f32,
-    /// Neutral emissive lighten added to the whole model while highlighted.
-    pub emissive_strength: f32,
+    /// How strongly the whole model glows in its own colours while highlighted.
+    pub glow_strength: f32,
     /// Also drive the selection rim on sheen items (weapons/metal armor)
     /// through their material's rim term, so the outline matches the body's
-    /// instead of only the emissive lighten. Additive on top of the
-    /// existing behavior; off restores the emissive-only sheen highlight.
+    /// instead of only the glow. Off leaves a sheen item with the glow alone.
     pub rim_boost: bool,
 }
 
@@ -105,7 +104,7 @@ impl Default for HighlightSettings {
             selected_rim: "FFFFD873".into(), // warm gold
             rim_strength: 0.4,
             rim_power: 3.0,
-            emissive_strength: 0.06,
+            glow_strength: 0.4,
             rim_boost: true,
         }
     }
@@ -119,7 +118,7 @@ pub struct HighlightColors {
     pub selected_rim: Color,
     pub rim_strength: f32,
     pub rim_power: f32,
-    pub emissive_strength: f32,
+    pub glow_strength: f32,
     pub rim_boost: bool,
     /// Rim application mode, mirrored from the global `graphics.rim.mode`
     /// (set by `EntitySelectionPlugin::build`, not from the selection
@@ -154,7 +153,7 @@ impl HighlightSettings {
             selected_rim: parse("selected_rim", &self.selected_rim, &defaults.selected_rim),
             rim_strength: self.rim_strength,
             rim_power: self.rim_power,
-            emissive_strength: self.emissive_strength,
+            glow_strength: self.glow_strength,
             rim_boost: self.rim_boost,
             // overridden from graphics.rim.mode by EntitySelectionPlugin
             rim_relative: true,

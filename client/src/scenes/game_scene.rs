@@ -18,6 +18,7 @@
 //! run here and in the World sandbox alike.
 
 use bevy::prelude::*;
+use bevy::transform::TransformSystems;
 use bevy::ui::UiTargetCamera;
 use bytes::Bytes;
 
@@ -53,6 +54,7 @@ use crate::plugins::effects::{rare, EffectCommandsExt};
 use crate::plugins::environment::TimeOfDay;
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::layer;
+use crate::plugins::map::objects::ComingModels;
 use crate::plugins::map::terrain::{Terrain, TerrainLoadState};
 use crate::plugins::nav::NavLocation;
 use crate::plugins::net::character_info::{CharacterInfo, MovementSpeed};
@@ -144,8 +146,14 @@ impl Plugin for GameScenePlugin {
                     on_movement_position_update,
                     on_movement_angle,
                     on_speed_update,
-                    dismiss_loading_overlay_when_ready,
                 )
+                    .run_if(in_state(SceneState::GameWorld)),
+            )
+            .add_systems(
+                PostUpdate,
+                // the models of this frame have their places only then
+                dismiss_loading_overlay_when_ready
+                    .after(TransformSystems::Propagate)
                     .run_if(in_state(SceneState::GameWorld)),
             )
             .add_systems(OnExit(SceneState::GameWorld), cleanup_game_scene);
@@ -194,6 +202,8 @@ struct GameLoadingOverlay {
     /// terrain count dips when `rearm_object_passes_on_region_unload` re-arms
     /// completed regions, and a gauge that walks backwards reads as broken.
     progress: f32,
+    /// The most models around the player that were still coming at once.
+    most_coming: usize,
 }
 
 /// Spawn the playable character from the character the user picked in
@@ -429,11 +439,17 @@ fn spawn_game_loading_overlay(
 /// overlay forever. Reaching it is a defect, so the dismissal says so.
 const MAX_WAIT_SECS: f32 = 30.0;
 
+/// How far around the player every model stands before the overlay goes, in
+/// world units. **Ours**: what fills the screen at first. The rest comes in the
+/// distance.
+const SURROUNDINGS: f32 = 600.0;
+
 /// Drive the loading gauge and remove the overlay once the world is actually
 /// ready to be shown: the server's self-spawn stream has completed (so the
 /// player is at its final position), the player's body wrapper has streamed in
-/// (a child carrying [`SpawnedFromResource`]) and no terrain region is still
-/// loading.
+/// (a child carrying [`SpawnedFromResource`]), no terrain region is still
+/// loading, and the models in the [`SURROUNDINGS`] stand. Those bring most of
+/// the render pipelines with them, whose making would stop the first steps.
 ///
 /// Idea: readiness is asked of the terrain plugin in the terms *it* maintains.
 /// A region that is still loading is a region that still carries a
@@ -461,9 +477,10 @@ fn dismiss_loading_overlay_when_ready(
     local: Res<LocalPlayer>,
     agent: Query<(), With<AgentConnection>>,
     mut overlay: Query<(Entity, &mut GameLoadingOverlay)>,
-    player: Query<&Children, With<Player>>,
+    player: Query<(&Children, &GlobalTransform), With<Player>>,
     body_wrappers: Query<(), With<SpawnedFromResource>>,
     terrain: Query<Option<&TerrainLoadState>, With<Terrain>>,
+    models: ComingModels,
     dungeon: Option<Res<ActiveDungeon>>,
     arriving: Option<Res<PendingArrivalSnap>>,
     // The overlay owns the only gauge in this scene: the boot screen's is
@@ -475,10 +492,9 @@ fn dismiss_loading_overlay_when_ready(
         return;
     }
 
+    let player = player.single().ok();
     let player_ready = player
-        .single()
-        .map(|children| children.iter().any(|child| body_wrappers.contains(child)))
-        .unwrap_or(false);
+        .is_some_and(|(children, _)| children.iter().any(|child| body_wrappers.contains(child)));
 
     let (mut total, mut done) = (0usize, 0usize);
     for load_state in terrain.iter() {
@@ -495,19 +511,28 @@ fn dismiss_loading_overlay_when_ready(
         None => total > 0 && done == total,
     };
 
+    // Before that the terrain has not sent for all of them.
+    let coming = player
+        .filter(|_| terrain_ready)
+        .map(|(_, place)| models.near(place.translation(), SURROUNDINGS));
+
     // Only wait for the server's self-spawn stream when actually connected;
     // the standalone `SCENE=game` dev path (no agent) lifts without it.
     let stream_ready = agent.is_empty() || local.stream_complete;
-
-    // The three gates the dismissal waits on, equally weighted; terrain reports
-    // its own completion fraction because it is the one that takes real time.
-    let progress =
-        (stream_ready as u8 as f32 + player_ready as u8 as f32 + done as f32 / total.max(1) as f32)
-            / 3.0;
-    let ready = stream_ready && player_ready && terrain_ready;
+    let ready = stream_ready && player_ready && coming == Some(0);
 
     for (entity, mut state) in overlay.iter_mut() {
         state.elapsed += time.delta_secs();
+        state.most_coming = state.most_coming.max(coming.unwrap_or(0));
+        // The four gates the dismissal waits on, equally weighted; the terrain
+        // and the models report a fraction because they take real time.
+        let progress = (stream_ready as u8 as f32
+            + player_ready as u8 as f32
+            + done as f32 / total.max(1) as f32
+            + coming.map_or(0.0, |coming| {
+                1.0 - coming as f32 / state.most_coming.max(1) as f32
+            }))
+            / 4.0;
         state.progress = state.progress.max(progress);
         for mut node in gauge.iter_mut() {
             // a fraction of the authored gauge rect, like the boot screen's fill
@@ -518,7 +543,8 @@ fn dismiss_loading_overlay_when_ready(
         } else if state.elapsed > MAX_WAIT_SECS {
             warn!(
                 "world-entry overlay dismissed by the {MAX_WAIT_SECS}s safety net: \
-                 stream={stream_ready} player={player_ready} terrain={done}/{total}"
+                 stream={stream_ready} player={player_ready} terrain={done}/{total} \
+                 models coming={coming:?}"
             );
             commands.entity(entity).despawn();
         }
@@ -1823,6 +1849,7 @@ mod test {
     };
 
     use super::*;
+    use crate::assets::bsr::resource::SroResource;
     use crate::assets::textdata::characterdata::CharacterData;
     use crate::plugins::map::terrain::TerrainId;
 
@@ -1930,7 +1957,8 @@ mod test {
     /// streamed in, and a completed self-spawn stream (with no
     /// `AgentConnection` spawned, `stream_ready` would hold anyway).
     fn satisfy_player_and_stream(app: &mut App) {
-        let player = app.world_mut().spawn(Player::new()).id();
+        let player = (Player::new(), GlobalTransform::default());
+        let player = app.world_mut().spawn(player).id();
         app.world_mut()
             .spawn((SpawnedFromResource(Handle::default()), ChildOf(player)));
         app.world_mut()
@@ -2010,6 +2038,35 @@ mod test {
             overlay_is_up(&mut app),
             "the overlay lifted while a region was still building"
         );
+    }
+
+    /// A house next to the player holds the picture. One far away does not, and
+    /// neither does one whose file is not there.
+    #[test]
+    fn the_overlay_waits_for_the_models_around_the_player() {
+        let mut app = overlay_app();
+        app.init_asset::<SroResource>();
+        satisfy_player_and_stream(&mut app);
+        spawn_finished_regions(&mut app, 4);
+        let server = app.world().resource::<AssetServer>().clone();
+        let missing: Handle<SroResource> = server.load("missing.bsr");
+        let mut model = |file: &Handle<SroResource>, x: f32| {
+            let place = GlobalTransform::from_xyz(x, 0.0, 0.0);
+            let model = (UnloadedResource(file.clone()), place);
+            app.world_mut().spawn(model).id()
+        };
+        model(&missing, 0.0);
+        model(&Handle::default(), SURROUNDINGS);
+        let house = model(&Handle::default(), 0.0);
+        while !server.load_state(&missing).is_failed() {
+            app.update();
+        }
+
+        run_one_frame(&mut app, Duration::from_millis(16));
+        assert!(overlay_is_up(&mut app), "the overlay lifted onto no house");
+        app.world_mut().despawn(house);
+        run_one_frame(&mut app, Duration::from_millis(16));
+        assert!(!overlay_is_up(&mut app), "the overlay waits for nothing");
     }
 
     /// No terrain spawned at all is the *opposite* of ready — it means
@@ -2093,7 +2150,7 @@ mod test {
         assert_eq!(gauge_percent(&mut app), 0.0, "the gauge starts empty");
 
         // stream ready (no agent connection), no player body, 2 of 4 regions
-        // done -> (1 + 0 + 0.5) / 3
+        // done -> (1 + 0 + 0.5 + 0) / 4
         spawn_finished_regions(&mut app, 2);
         for i in 0..2 {
             app.world_mut()
@@ -2102,8 +2159,8 @@ mod test {
         run_one_frame(&mut app, Duration::from_millis(16));
         let filled = gauge_percent(&mut app);
         assert!(
-            (filled - 50.0).abs() < 0.01,
-            "gauge at {filled}%, expected 50%"
+            (filled - 37.5).abs() < 0.01,
+            "gauge at {filled}%, expected 37.5%"
         );
         assert!(
             overlay_is_up(&mut app),
@@ -2126,10 +2183,10 @@ mod test {
 
         run_one_frame(&mut app, Duration::from_millis(16));
         let high_water = gauge_percent(&mut app);
-        // stream + terrain, no player body -> 2/3
+        // stream + terrain, no player body -> 2/4
         assert!(
-            (high_water - 200.0 / 3.0).abs() < 0.01,
-            "gauge at {high_water}%, expected 66.7%"
+            (high_water - 50.0).abs() < 0.01,
+            "gauge at {high_water}%, expected 50%"
         );
 
         app.world_mut()

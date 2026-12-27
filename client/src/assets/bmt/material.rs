@@ -472,8 +472,7 @@ impl SroMaterialExt for SroMaterial {
                     // glow in their own texture colors; always on until a
                     // day/night cycle exists to drive it. The factor keeps
                     // the glow visible under daylight tonemapping.
-                    material.emissive_texture = Some(material.base_color_texture.clone().unwrap());
-                    material.emissive = LinearRgba::WHITE * EMISSIVE_BOOST;
+                    glow(&mut material, EMISSIVE_BOOST);
                 }
                 if self.is_two_sided() {
                     // Bit1 (0x1) meshes are single-sided quads (talismans, hair,
@@ -493,6 +492,13 @@ impl SroMaterialExt for SroMaterial {
             },
         }
     }
+}
+
+/// Lets `material` give off light in the colours of its own texture. The same grey
+/// on every pixel would lie over the dark ones like a veil.
+pub fn glow(material: &mut StandardMaterial, strength: f32) {
+    material.emissive_texture = material.base_color_texture.clone();
+    material.emissive += LinearRgba::WHITE * strength;
 }
 
 /// The strength of a light in which a surface shows the very colour of its
