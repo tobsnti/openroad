@@ -14,6 +14,9 @@ use crate::itemdata::ItemDataRow;
 use crate::skilldata::fourcc;
 use crate::{LoadError, Row, Table};
 
+/// The name of the option of an item that nobody can repair.
+pub const NOT_REPARABLE: &str = "MATTR_NOT_REPARABLE";
+
 /// One magic option ("blue" stat): what it is on equipment of one degree. Column 0
 /// is `1` in every row and not read.
 #[derive(Debug, Clone, PartialEq, Row)]
@@ -26,8 +29,11 @@ pub struct MagicOptionRow {
     /// Display operator: `"+"`, `"-"`, `"-@"`.
     pub op: String,
     pub degree: u8,
+    /// With which degree an item falls, whatever its own: the first at which the chances
+    /// of the degrees so far add up to a draw between 0 and 1 [F OpenVSRO, e404152d5].
+    pub chance: f32,
     /// What it does, in up to four letters.
-    #[row(skip = 2)]
+    #[row(skip = 1)]
     tag: i64,
     /// Two amounts in each.
     amounts: [u32; 3],
@@ -61,6 +67,15 @@ const KINDS: [(&str, &[u32], Option<u32>); 18] = [
 const ARMOR: &[u32] = &[1, 2, 3, 9, 10, 11];
 const ACCESSORY: &[u32] = &[5, 12];
 
+/// The durability that an item has at most if its kind gives it `whole` and its options
+/// `percent` more ([`MagicOptionRow::durability`]). The change is reckoned in double as in
+/// the original, which cuts off what is behind its comma [F OpenVSRO, e404152d5].
+pub fn most_durability(whole: f32, percent: i64) -> u32 {
+    let whole = f64::from(whole).trunc();
+    let change = percent as f64 / 100.0 * whole;
+    (whole + change.trunc()) as u32
+}
+
 /// magicoption.txt keyed by option id (col 1).
 #[derive(Debug, Clone, Default)]
 pub struct MagicOptionData(pub HashMap<u32, MagicOptionRow>);
@@ -78,6 +93,14 @@ impl MagicOptionData {
         let (name, degree) = (stone.param_desc(1)?, stone.param(1)?);
         let mut rows = self.0.values();
         rows.find(|row| row.codename == name && i64::from(row.degree) == degree)
+    }
+
+    /// The rows of the option `name`, from the first degree on.
+    pub fn degrees(&self, name: &str) -> Vec<&MagicOptionRow> {
+        let rows = self.0.values().filter(|row| row.codename == name);
+        let mut rows = Vec::from_iter(rows);
+        rows.sort_by_key(|row| row.degree);
+        rows
     }
 }
 
@@ -117,6 +140,18 @@ impl MagicOptionRow {
         amounts.map(|amount| amount as u16).collect()
     }
 
+    /// By how many percent an `amount` of it raises or lowers the durability its item has
+    /// at most. An item that nobody can repair has much more, whatever its amount
+    /// [F OpenVSRO, e404152d5].
+    pub fn durability(&self, amount: u32) -> i64 {
+        match &self.codename[..] {
+            "MATTR_DUR" | "MATTR_DUR_SET" => amount.into(),
+            "MATTR_DEC_MAXDUR" => -i64::from(amount),
+            NOT_REPARABLE => self.amounts[1].into(),
+            _ => 0,
+        }
+    }
+
     /// Whether the option is a flag-like effect shown without a magnitude
     /// (Immortal / Steady / Lucky / Astral and their set/avatar variants).
     pub fn is_flag(&self) -> bool {
@@ -125,7 +160,7 @@ impl MagicOptionRow {
             || c.contains("SOLID")
             || c.contains("LUCK")
             || c.contains("ASTRAL")
-            || c == "MATTR_NOT_REPARABLE"
+            || c == NOT_REPARABLE
     }
 
     /// Whether the option is a **drawback** rather than a bonus — a blue line
@@ -139,7 +174,7 @@ impl MagicOptionRow {
     /// option whose own text already says "decreased", so the number carries
     /// the sign. Add codes here only when the text alone cannot.
     pub fn is_penalty(&self) -> bool {
-        self.codename == "MATTR_NOT_REPARABLE"
+        self.codename == NOT_REPARABLE
     }
 
     /// Whether the option's magnitude is a percentage ("rate"-type blues:
@@ -214,7 +249,7 @@ pub fn mattr_display(codename: &str) -> String {
         | "MATTR_AVATAR_LUCK_4" => "Lucky",
         "MATTR_ASTRAL" => "Astral",
         "MATTR_REPAIR" | "MATTR_REINFORCE_ITEM" | "MATTR_REINFORCE_ITEM_SET" => "Reinforcement",
-        "MATTR_NOT_REPARABLE" => "Not Repairable",
+        NOT_REPARABLE => "Not Repairable",
         "MATTR_RESIST_FROSTBITE" => "Frostbite Resistance",
         "MATTR_RESIST_ESHOCK" => "Electric Shock Resistance",
         "MATTR_RESIST_BURN" => "Burn Resistance",
@@ -282,17 +317,48 @@ mod test {
     /// The durability of the twelfth degree (`magicoption.txt`, id 91).
     #[test]
     fn a_row_tells_what_it_does_how_much_and_to_what() {
-        let front = "1 91 MATTR_DUR + 12 1 0 1685418613 655390 3932240 7864520";
+        let front = "1 91 MATTR_DUR + 12 0,3 0 1685418613 655390 3932240 7864520";
         let front: Vec<&str> = front.split(' ').collect();
         let durability = row(&front, &["weapon", "armor", "shield"]);
         assert!(durability.is("duru") && !durability.is("dura"));
         assert_eq!((durability.id, durability.degree), (91, 12));
+        assert_eq!(durability.chance, 0.3);
         assert_eq!(durability.amounts(), [10, 30, 60, 80, 120, 200]);
         let fits = |tid3, tid4| durability.fits(&equipment(tid3, tid4));
         assert!(fits("6", "3") && fits("9", "2") && fits("4", "1"));
         assert!(!fits("5", "1") && !fits("12", "1") && !fits("7", "1"));
         let front = ["1", "1", "", "", "1", "1", "0", "0", "65538", "196608"];
         assert_eq!(row(&front, &[]).amounts(), [1, 2, 3]);
+    }
+
+    #[test]
+    fn the_degrees_of_an_option_are_in_order() {
+        let rows = [
+            ["1", "3", "MATTR_STR", "+", "2"],
+            ["1", "2", "MATTR_INT", "+", "1"],
+            ["1", "1", "MATTR_STR", "+", "1"],
+        ];
+        let rows = rows.map(|front| row(&front, &[]));
+        let data = MagicOptionData(rows.into_iter().map(|row| (row.id, row)).collect());
+        let ids = |name| Vec::from_iter(data.degrees(name).iter().map(|row| row.id));
+        assert_eq!(ids("MATTR_STR"), [1, 3]);
+        assert!(ids("MATTR_HP").is_empty());
+    }
+
+    /// The last is row 65 of the user's `magicoption.txt`. 410 percent of 100 are a little
+    /// less in double than on paper.
+    #[test]
+    fn options_change_how_long_an_item_lasts() {
+        assert_eq!(opt("MATTR_DUR", "+").durability(30), 30);
+        assert_eq!(opt("MATTR_DEC_MAXDUR", "-@").durability(20), -20);
+        assert_eq!(opt("MATTR_HR", "+").durability(5), 0);
+        let front = "1 65 MATTR_NOT_REPARABLE - 1 1 0 1852990832 6 400 1949133172";
+        let row = row(&Vec::from_iter(front.split(' ')), &[]);
+        assert_eq!(row.durability(0), 400);
+
+        assert_eq!(most_durability(45.9, 10), 49);
+        assert_eq!(most_durability(45.9, -10), 41);
+        assert_eq!(most_durability(100.0, 410), 509);
     }
 
     /// Some options are for one piece of armour or of jewellery only.
