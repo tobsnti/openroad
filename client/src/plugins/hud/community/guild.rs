@@ -1,14 +1,12 @@
 //! The Guild page — page 10 of the Community window (`GDR_COMMUNITY_GUILD`).
 //!
-//! Idea: the whole page is transcribed from the user's own
-//! `resinfo/ifguild.txt` — §Create (the page chrome, which declares frame
-//! #25), §GuildInfo (the header block, `ifguild.txt:65-353`), and #25's own
-//! three children: the roster list (§MemberView/§SortBtn), the notice strip
-//! (§NotifySubBox) and the command column (§Command). Every rect const carries
-//! the `ifguild.txt:NNN` line it came from, so no number here was chosen.
-//!
-//! What is still missing is inside those sections rather than a section of its
-//! own: **four of the five commands** do nothing (`on_guild_invite` says why).
+//! Idea: the head of the page and its notice are transcribed from the user's own
+//! `resinfo/ifguild.txt`: §Create (the page chrome, which declares frame #25),
+//! §GuildInfo (the header block, `ifguild.txt:65-353`) and the notice strip
+//! (§NotifySubBox). Every rect const carries the `ifguild.txt:NNN` line it came from,
+//! so no number here was chosen. The members and the buttons beside them are read from
+//! the trees: see `members.rs`. They and the text of the notice have one place: see
+//! [`GuildPane`].
 //!
 //! Rects are page-local: the six community pages all share
 //! `ifcommunity.txt`'s `13,61,451,320`, and `community/ui.rs` already spawns
@@ -31,16 +29,14 @@ use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::FontAssets;
-use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
+use crate::plugins::hud::community::members::MembersHost;
 use crate::plugins::hud::community::page::label_static;
 use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare};
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
-use crate::plugins::hud::gold_amount::format_thousands;
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::net::entities::NetworkId;
 use crate::plugins::net::guild::level::GuildLevel;
-use crate::plugins::net::guild::{GuildAction, GuildRoster};
-use crate::plugins::textdata::{ClientUiStrings, Tables};
+use crate::plugins::net::guild::GuildRoster;
+use crate::plugins::textdata::ClientUiStrings;
 
 // --- §Create — page chrome, `ifguild.txt:4-63` (3 controls) -----------------
 
@@ -186,158 +182,6 @@ fn gp_ratio(data: &packets::agent::guild::GuildData) -> f32 {
     }
 }
 
-// --- §MemberView — the roster pane, `ifguild.txt:415-476` (3) ---------------
-
-/// `GDR_GUILD_MEMBER_VIEW_BLACKSQUARE:CIFStretchWnd` (`:445`, Rect
-/// `14,138,333,166`) — the list plate; `com_blacksquare_` is a 4 px trim
-/// around a flat black interior, the same family `letter.rs` uses.
-const MEMBER_PLATE_RECT: (f32, f32, f32, f32) = (14.0, 138.0, 333.0, 166.0);
-/// `GDR_GUILD_USERVIEW_SCROLLMGR:CIFScrollManager` (`:426`, Rect
-/// `17,163,328,139`) — the row area. The manager itself (its pooled rows and
-/// its `CIFVerticalScroll`) is the shared widget of #56 and is **not** built
-/// here; this row draws the fixed visible rows the manager's own height
-/// implies.
-const MEMBER_LIST_RECT: (f32, f32, f32, f32) = (17.0, 163.0, 328.0, 139.0);
-/// `GDR_GUILD_MEMBER_VIEW_BG:CIFStatic` (`:465`, Rect `328,163,102,135`) — the
-/// right gutter tile behind the command column.
-const MEMBER_VIEW_BG_RECT: (f32, f32, f32, f32) = (328.0, 163.0, 102.0, 135.0);
-
-/// Row pitch and height. **Both are sourced, not chosen**
-/// (`hud-guild-window.md` §3.5): the pitch-23/height-24 law is proven inside
-/// this very file set (`ifguildmasterelection.txt` / `ifguildmasterleave.txt`
-/// each lay out 7 rows at y 64/87/110/… inside a 164-tall manager) and
-/// `guild.2dt`'s 6 `CNIFGuildUserSlot` entries repeat it for this window.
-const ROW_PITCH: f32 = 23.0;
-const ROW_HEIGHT: f32 = 24.0;
-/// `139 = 6·23 + 1` ⇒ six visible rows. `[S]` in the doc, and the 4th-gen
-/// tree's explicit six slots agree.
-const VISIBLE_ROWS: usize = 6;
-
-// --- §SortBtn — the column header strip, `ifguild.txt:595-731` (7) ----------
-
-/// `GDR_GUILD_SORT_STATIC1` (`:720`, Rect `17,141,0,0`) — art-sized
-/// `gil_shape01.ddj`, measured 24x24, the strip's left cap.
-const SORT_CAP_LEFT: (f32, f32, f32, f32) = (17.0, 141.0, 24.0, 24.0);
-const SORT_CAP_LEFT_DDJ: &str = "media://interface/guild/gil_shape01.ddj";
-/// `GDR_GUILD_CONDITION_BUTTON` (`:606`, Rect `18,142,0,0`) — art-sized
-/// `stl_condition.ddj`, 20x20, the online/offline filter. It sits **inside**
-/// the left cap (x 18 vs 17, y 142 vs 141), which is why it is drawn after it.
-/// Presentational: sorting/filtering the roster is not on the wire and not in
-/// this row's scope.
-const SORT_CONDITION: (f32, f32, f32, f32) = (18.0, 142.0, 20.0, 20.0);
-const SORT_CONDITION_DDJ: &str = "media://interface/stall/stl_condition.ddj";
-/// `GDR_GUILD_SORT_STATIC2` (`:625`, Rect `329,141,0,0`) — art-sized
-/// `gil_shape.ddj` 16x24, the right cap.
-const SORT_CAP_RIGHT: (f32, f32, f32, f32) = (329.0, 141.0, 16.0, 24.0);
-const SORT_CAP_RIGHT_DDJ: &str = "media://interface/guild/gil_shape.ddj";
-
-/// The four sort buttons, in file order 1..4 (`:701,:682,:663,:644`). The art
-/// widths are the measured DDJ extents (`w=h=0` ⇒ art-sized), and the x-run
-/// **overlaps its neighbours on purpose**: 39+132 = 171 vs 170 (−1),
-/// 170+44 = 214 vs 211 (−3), 211+52 = 263 vs 261 (−2). Those seams are how
-/// vanilla butts the header plates together, so they are reproduced verbatim
-/// rather than "corrected" to a clean tiling.
-///
-/// The third one is `UIIT_STT_GRADE` in the tree, which the English text data
-/// calls "Level", like the second. What its column shows is the position, so it
-/// is headed by that word here.
-const SORT_BUTTONS: [(f32, f32, &str, &str, &str); 4] = [
-    (
-        39.0,
-        132.0,
-        "media://interface/guild/gil_subj_button02.ddj",
-        "UIIT_STT_GUILDSMAN",
-        "Member",
-    ),
-    (
-        170.0,
-        44.0,
-        "media://interface/guild/gil_subj_button03.ddj",
-        "UIIT_STT_LEVEL",
-        "Level",
-    ),
-    (
-        211.0,
-        52.0,
-        "media://interface/guild/gil_subj_button04.ddj",
-        "UIIT_STT_GUILD_POSITION",
-        "Position",
-    ),
-    (
-        261.0,
-        68.0,
-        "media://interface/guild/gil_subj_button05.ddj",
-        "UIIT_STT_GP_SUBSCRIPION",
-        "Donate GP",
-    ),
-];
-const SORT_BUTTON_Y: f32 = 141.0;
-const SORT_BUTTON_H: f32 = 24.0;
-
-// --- The row prototype, `ifguildmemberslot.txt` (6), slot-local ------------
-
-/// `GDR_GMS_ONOFF` (`:110`, Rect `5,6,0,0`) — art-sized `gil_contact_off.ddj`,
-/// 12x16; `_on` is the same size. This is the one cell whose **art** carries
-/// state.
-const SLOT_ONOFF: (f32, f32, f32, f32) = (5.0, 6.0, 12.0, 16.0);
-const SLOT_ONOFF_OFF_DDJ: &str = "media://interface/guild/gil_contact_off.ddj";
-const SLOT_ONOFF_ON_DDJ: &str = "media://interface/guild/gil_contact_on.ddj";
-/// `GDR_GMS_RACE_MARK` (`:91`, Rect `36,5,16,16`) — the same
-/// `com_kindred_china16.ddj` placeholder the header's leader mark uses.
-const SLOT_RACE_MARK: (f32, f32, f32, f32) = (36.0, 5.0, 16.0, 16.0);
-/// `GDR_GMS_NAME` (`:72`, `62,7,84,14`, HAlign 1).
-const SLOT_NAME: (f32, f32, f32, f32) = (62.0, 7.0, 84.0, 14.0);
-/// `GDR_GMS_LEVEL` (`:53`, `160,7,26,14`, HAlign 1).
-const SLOT_LEVEL: (f32, f32, f32, f32) = (160.0, 7.0, 26.0, 14.0);
-/// `GDR_GMS_GRADE` (`:34`, `199,7,40,14`, HAlign 1).
-const SLOT_POSITION: (f32, f32, f32, f32) = (199.0, 7.0, 40.0, 14.0);
-/// `GDR_GMS_DONATEDGP` (`:15`, `254,7,48,14`, HAlign 1).
-const SLOT_DONATED_GP: (f32, f32, f32, f32) = (254.0, 7.0, 48.0, 14.0);
-
-/// One roster cell, addressed by row index and column.
-#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
-pub struct GuildRosterCell {
-    pub row: usize,
-    pub column: RosterColumn,
-}
-
-/// The four text columns of a member row.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum RosterColumn {
-    Name,
-    Level,
-    /// Master or member `[F OpenVSRO, e404152d5]`.
-    Position,
-    DonatedGp,
-}
-
-/// The online/offline dot of a row — the only cell whose art changes.
-#[derive(Component, Clone, Copy)]
-pub struct GuildRosterOnline(pub usize);
-
-/// The per-row cells for a member, or the empty state past the roster's end.
-fn cell_text(
-    column: RosterColumn,
-    member: Option<&packets::agent::guild::GuildMember>,
-    ui_strings: &ClientUiStrings,
-) -> String {
-    let Some(member) = member else {
-        return String::new();
-    };
-    match column {
-        RosterColumn::Name => member.name.clone(),
-        RosterColumn::Level => member.level.to_string(),
-        RosterColumn::Position => {
-            let (key, fallback) = match member.is_master() {
-                true => ("UIIT_STT_LEADER", "Master"),
-                false => ("UIIT_STT_GUILDSMAN", "Member"),
-            };
-            ui_strings.get_or(key, fallback).to_string()
-        }
-        RosterColumn::DonatedGp => format_thousands(u64::from(member.guild_points)),
-    }
-}
-
 // --- §NotifySubBox — the notice strip, `ifguild.txt:354-414` (3) ------------
 
 /// `GDR_GUILD_NOTIFY_SUBJECT_STATIC` (`:365`, `24,117,53,14`, FontColor
@@ -393,92 +237,16 @@ const NOTICE_OK_DDJ: &str = "media://interface/ifcommon/com_button.ddj";
 /// `FontColor=255,255,245,218` — the read pane's Confirm caption.
 pub(super) const NOTICE_OK_COLOR: Color = Color::srgb(1.0, 245.0 / 255.0, 218.0 / 255.0);
 
-// --- §Command — the action column, `ifguild.txt:477-594` (6 in 5 slots) -----
-
-/// Every command button is `com_mid_button.ddj` (measured **88x24**) at
-/// `353,y,0,0`, HAlign 1 / VAlign 1, FontColor `255,255,245,218`.
-/// `353 + 88 = 441 <= 451`, so the column fits the page as authored.
-const COMMAND_X: f32 = 353.0;
-const COMMAND_BTN_SIZE: (f32, f32) = (88.0, 24.0);
-const COMMAND_BTN_DDJ: &str = "media://interface/ifcommon/com_mid_button.ddj";
-/// `FontColor=255,255,245,218` (`ifguild.txt:579` and its five siblings).
-const COMMAND_TEXT_COLOR: Color = Color::srgb(1.0, 245.0 / 255.0, 218.0 / 255.0);
-
-/// The five slot positions, top to bottom, on a **27** pitch
-/// (`:583,:564,:545,:526,:507`).
-const COMMAND_YS: [f32; 5] = [142.0, 169.0, 196.0, 223.0, 250.0];
-
-/// Slot index of "Join" — the only command with a wire path today.
-const COMMAND_SLOT_INVITE: usize = 0;
-
-/// The four unconditional commands, in id order 101..104.
-const COMMAND_KEYS: [(&str, &str); 4] = [
-    ("UIIT_STT_GUILD_JOIN", "Join"),
-    ("UIIT_CTL_AUTHORITY_GRANT", "Grant authority"),
-    ("UIIT_STT_GUILD_EXPULSION", "Withdraw"),
-    ("UIIT_STT_GUILD_EXIT", "Leave"),
-];
-
-/// The fifth slot's two candidates. Ids **105 and 106 share
-/// `353,250,0,0` byte-for-byte** (`:507` / `:488`), so exactly one is ever
-/// drawn — the data expresses the choice as a geometric collision and states
-/// no rule. Id 106 additionally carries `Style=64` where every sibling carries
-/// `0`, and what that bit means is `[U]` (`hud-guild-window.md` §9-U5). Hence
-/// the config flag rather than a guess: default id 105, the era-specific
-/// id 106 behind `guild.position_grant`.
-const COMMAND_SLOT5_DEFAULT: (&str, &str) = ("UIIT_STT_GUILD_NAME_GRANT", "Grant name");
-const COMMAND_SLOT5_POSITION_GRANT: (&str, &str) =
-    ("UIIT_CTL_GUILD_POSITION_GRANT", "Position allocating");
-
-/// The five captions actually drawn, for the given flag.
-fn command_keys(position_grant: bool) -> [(&'static str, &'static str); 5] {
-    let slot5 = if position_grant {
-        COMMAND_SLOT5_POSITION_GRANT
-    } else {
-        COMMAND_SLOT5_DEFAULT
-    };
-    [
-        COMMAND_KEYS[0],
-        COMMAND_KEYS[1],
-        COMMAND_KEYS[2],
-        COMMAND_KEYS[3],
-        slot5,
-    ]
-}
-
-/// The one command that works here: invite (0x70F3). It sends the click-selected
-/// entity's spawn id, which is how the original addresses it too — the guild
-/// window has no target picker of its own, the world selection is the target.
-///
-/// The other four stay presentational. Three are about one member and need a
-/// roster row selection this page does not have yet. A member leaves at an NPC,
-/// as the master disbands and promotes the guild there
-/// (`hud::npc_dialog::guild`): each of these requests names the NPC.
-fn on_guild_invite(
-    _: On<Activate>,
-    selected: Res<SelectedEntity>,
-    ids: Query<&NetworkId>,
-    mut actions: MessageWriter<GuildAction>,
-) {
-    let Some(entity) = selected.0 else {
-        info!("guild: invite clicked with nothing selected");
-        return;
-    };
-    match ids.get(entity) {
-        Ok(id) => {
-            actions.write(GuildAction::Invite(id.0));
-        }
-        // A selected world entity always carries a NetworkId; sending a zero
-        // uid instead would be a silent, server-visible mistake.
-        Err(_) => warn!("guild: invite on {entity:?}, which has no NetworkId"),
-    }
-}
-
-/// Is the notice read pane open? The three y=138 panes are mutually exclusive
-/// by construction (they share the rect), so this is a boolean today and
-/// becomes a three-way when §GrantPower lands.
+/// Which of its panes the lower half of the page shows. The original gives them one
+/// place, and only one of them stands there.
 #[derive(Resource, Default, Debug, PartialEq, Eq)]
-pub struct GuildNoticeOpen(pub bool);
+pub enum GuildPane {
+    /// The members and the buttons beside them.
+    #[default]
+    Members,
+    /// The text of the notice.
+    Notice,
+}
 
 /// The read pane's host node.
 #[derive(Component)]
@@ -504,26 +272,32 @@ fn notice_text(field: GuildNoticeField, data: Option<&packets::agent::guild::Gui
 }
 
 /// Clicking the subject strip opens the read pane.
-fn on_notice_subject(_: On<Activate>, mut open: ResMut<GuildNoticeOpen>) {
-    open.0 = true;
+fn on_notice_subject(_: On<Activate>, mut pane: ResMut<GuildPane>) {
+    *pane = GuildPane::Notice;
 }
 
 /// The pane's Confirm closes it — a read pane has nothing else to confirm.
-fn on_notice_confirm(_: On<Activate>, mut open: ResMut<GuildNoticeOpen>) {
-    open.0 = false;
+fn on_notice_confirm(_: On<Activate>, mut pane: ResMut<GuildPane>) {
+    *pane = GuildPane::Members;
 }
 
-/// Mirror [`GuildNoticeOpen`] onto the pane, and push the record's notice
-/// strings onto the two texts.
+/// Mirror [`GuildPane`] onto the read pane, and push the record's notice strings onto
+/// the two texts. Without a guild there is nothing to read.
 pub fn update_guild_notice(
     roster: Res<GuildRoster>,
-    open: Res<GuildNoticeOpen>,
+    mut pane: ResMut<GuildPane>,
     mut panes: Query<&mut Node, With<GuildNoticePane>>,
     mut fields: Query<(&GuildNoticeField, &mut Text)>,
 ) {
-    if open.is_changed() {
+    if roster.is_changed() && roster.data.is_none() {
+        pane.set_if_neq(GuildPane::Members);
+    }
+    if pane.is_changed() {
         for mut node in panes.iter_mut() {
-            node.display = if open.0 { Display::Flex } else { Display::None };
+            node.display = match *pane {
+                GuildPane::Notice => Display::Flex,
+                _ => Display::None,
+            };
         }
     }
     if !roster.is_changed() {
@@ -537,13 +311,13 @@ pub fn update_guild_notice(
     }
 }
 
-/// Fill the Guild page container with §Create + §GuildInfo + the roster.
+/// Fill the Guild page container with its head and its notice, and leave a place for the
+/// members.
 pub fn spawn_guild_page(
     page: &mut ChildSpawnerCommands,
     asset_server: &AssetServer,
     fonts: &FontAssets,
     ui_strings: &ClientUiStrings,
-    position_grant: bool,
     s: f32,
 ) {
     let text_font = |size: f32| TextFont {
@@ -737,99 +511,8 @@ pub fn spawn_guild_page(
         ));
     }
 
-    // --- §MemberView + §SortBtn --------------------------------------------
-
-    // GDR_GUILD_MEMBER_VIEW_BG: the right gutter tile.
-    page.spawn((
-        abs_node(MEMBER_VIEW_BG_RECT, s),
-        ImageNode {
-            image: asset_server.load(BG_TILE_DDJ),
-            image_mode: NodeImageMode::Tiled {
-                tile_x: true,
-                tile_y: true,
-                stretch_value: s,
-            },
-            ..default()
-        },
-        Pickable::IGNORE,
-    ));
-
-    // GDR_GUILD_MEMBER_VIEW_BLACKSQUARE: the list plate + its 4px trim.
-    page.spawn((
-        abs_node(MEMBER_PLATE_RECT, s),
-        BackgroundColor(Color::BLACK),
-        Pickable::IGNORE,
-    ));
-    spawn_blacksquare(page, asset_server, MEMBER_PLATE_RECT, s);
-
-    // The header strip: left cap, the four sort plates, right cap — then the
-    // condition button *on top of* the left cap (see SORT_CONDITION).
-    page.spawn(image(SORT_CAP_LEFT, SORT_CAP_LEFT_DDJ.to_string()));
-    for (x, w, ddj, key, fallback) in SORT_BUTTONS {
-        page.spawn(image((x, SORT_BUTTON_Y, w, SORT_BUTTON_H), ddj.to_string()))
-            .with_children(|header| {
-                header.spawn((
-                    Text::new(ui_strings.get_or(key, fallback).to_string()),
-                    text_font(7.5),
-                    TextColor(VALUE_COLOR),
-                    TextLayout::justify(Justify::Center),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        top: Val::Px(6.0 * s),
-                        width: Val::Percent(100.0),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ));
-            });
-    }
-    page.spawn(image(SORT_CAP_RIGHT, SORT_CAP_RIGHT_DDJ.to_string()));
-    page.spawn(image(SORT_CONDITION, SORT_CONDITION_DDJ.to_string()));
-
-    // The six visible member rows, each a slot-local transcription of
-    // `ifguildmemberslot.txt` translated to the manager's origin.
-    let (lx, ly, _, _) = MEMBER_LIST_RECT;
-    for row in 0..VISIBLE_ROWS {
-        let top = ly + row as f32 * ROW_PITCH;
-        page.spawn((
-            GuildRosterOnline(row),
-            {
-                let mut node = abs_node(
-                    (
-                        lx + SLOT_ONOFF.0,
-                        top + SLOT_ONOFF.1,
-                        SLOT_ONOFF.2,
-                        SLOT_ONOFF.3,
-                    ),
-                    s,
-                );
-                node.display = Display::None;
-                node
-            },
-            ImageNode {
-                image: asset_server.load(SLOT_ONOFF_OFF_DDJ),
-                image_mode: NodeImageMode::Stretch,
-                ..default()
-            },
-            Pickable::IGNORE,
-        ));
-        for (column, rect) in [
-            (RosterColumn::Name, SLOT_NAME),
-            (RosterColumn::Level, SLOT_LEVEL),
-            (RosterColumn::Position, SLOT_POSITION),
-            (RosterColumn::DonatedGp, SLOT_DONATED_GP),
-        ] {
-            page.spawn((
-                GuildRosterCell { row, column },
-                Text::new(String::new()),
-                text_font(7.5),
-                TextColor(VALUE_COLOR),
-                TextLayout::justify(Justify::Center),
-                abs_node((lx + rect.0, top + rect.1, rect.2, rect.3), s),
-                Pickable::IGNORE,
-            ));
-        }
-    }
+    let whole = abs_node((0.0, 0.0, PAGE_SIZE.0, PAGE_SIZE.1), s);
+    page.spawn((MembersHost, whole, Pickable::IGNORE));
 
     // --- §NotifySubBox ------------------------------------------------------
 
@@ -936,86 +619,12 @@ pub fn spawn_guild_page(
                 ));
             });
         });
-
-    // --- §Command — the action column ---------------------------------------
-    //
-    // Slot 1 ("Join") is live, the other four are plates with a caption: see
-    // `on_guild_invite`.
-    for (slot, (y, (key, fallback))) in COMMAND_YS
-        .iter()
-        .zip(command_keys(position_grant))
-        .enumerate()
-    {
-        let mut button = page.spawn(image(
-            (COMMAND_X, *y, COMMAND_BTN_SIZE.0, COMMAND_BTN_SIZE.1),
-            COMMAND_BTN_DDJ.to_string(),
-        ));
-        if slot == COMMAND_SLOT_INVITE {
-            button.insert((Button, Hovered::default(), Pickable::default()));
-            button.observe(on_guild_invite);
-        }
-        button.with_children(|button| {
-            button.spawn((
-                Text::new(ui_strings.get_or(key, fallback).to_string()),
-                text_font(7.5),
-                TextColor(COMMAND_TEXT_COLOR),
-                TextLayout::justify(Justify::Center),
-                Node {
-                    position_type: PositionType::Absolute,
-                    top: Val::Px(6.0 * s),
-                    width: Val::Percent(100.0),
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ));
-        });
-    }
 }
 
-/// Forget the character's guild when leaving the world.
-pub fn forget_guild(mut roster: ResMut<GuildRoster>) {
+/// Forget the character's guild when leaving the world, and what the page showed of it.
+pub fn forget_guild(mut roster: ResMut<GuildRoster>, mut pane: ResMut<GuildPane>) {
     *roster = GuildRoster::default();
-}
-
-/// Push `GuildRoster`'s members onto the six visible rows.
-///
-/// No scrolling: the `CIFScrollManager` row pool is the shared widget of #56
-/// and is not built here, so a guild with more than six members shows its
-/// first six. Stated rather than silently truncated.
-pub fn update_guild_roster(
-    roster: Res<GuildRoster>,
-    asset_server: Res<AssetServer>,
-    tables: Res<Tables>,
-    mut cells: Query<(&GuildRosterCell, &mut Text)>,
-    mut dots: Query<(&GuildRosterOnline, &mut Node, &mut ImageNode)>,
-) {
-    if !roster.is_changed() {
-        return;
-    }
-    let members = roster
-        .data
-        .as_ref()
-        .map(|data| data.members.as_slice())
-        .unwrap_or(&[]);
-    for (cell, mut text) in cells.iter_mut() {
-        let next = cell_text(cell.column, members.get(cell.row), &tables.ui_strings);
-        if text.0 != next {
-            text.0 = next;
-        }
-    }
-    for (dot, mut node, mut image) in dots.iter_mut() {
-        match members.get(dot.0) {
-            Some(member) => {
-                node.display = Display::Flex;
-                image.image = asset_server.load(if member.is_offline {
-                    SLOT_ONOFF_OFF_DDJ
-                } else {
-                    SLOT_ONOFF_ON_DDJ
-                });
-            }
-            None => node.display = Display::None,
-        }
-    }
+    *pane = GuildPane::Members;
 }
 
 /// Width of an art-sized static after clipping at the page's right edge.
@@ -1104,115 +713,6 @@ pub(crate) mod test {
         }
     }
 
-    /// The header strip is transcribed with its **overlapping** seams: the
-    /// plates butt into each other by −1/−3/−2 and the last one ends exactly
-    /// on the right cap. Reproducing that is the point — a "corrected" clean
-    /// tiling would not be vanilla's strip.
-    #[test]
-    fn sort_header_seams_overlap_exactly_as_ifguild_declares() {
-        let x: Vec<f32> = SORT_BUTTONS.iter().map(|b| b.0).collect();
-        let w: Vec<f32> = SORT_BUTTONS.iter().map(|b| b.1).collect();
-        assert_eq!(x, vec![39.0, 170.0, 211.0, 261.0]);
-        assert_eq!(w, vec![132.0, 44.0, 52.0, 68.0]);
-        assert_eq!(x[0] + w[0] - x[1], 1.0); // −1
-        assert_eq!(x[1] + w[1] - x[2], 3.0); // −3
-        assert_eq!(x[2] + w[2] - x[3], 2.0); // −2
-        assert_eq!(x[3] + w[3], SORT_CAP_RIGHT.0); // 261+68 = 329, no gap
-                                                   // the strip spans exactly the scroll manager's 17..345
-        assert_eq!(SORT_CAP_LEFT.0, MEMBER_LIST_RECT.0);
-        assert_eq!(
-            SORT_CAP_RIGHT.0 + SORT_CAP_RIGHT.2,
-            MEMBER_LIST_RECT.0 + MEMBER_LIST_RECT.2
-        );
-    }
-
-    /// Six rows at pitch 23 fit the manager's 139 height exactly
-    /// (`139 = 6·23 + 1`), and every slot-local cell fits the row's 24 px.
-    #[test]
-    fn six_member_rows_fit_the_scroll_manager() {
-        assert_eq!(VISIBLE_ROWS as f32 * ROW_PITCH + 1.0, MEMBER_LIST_RECT.3);
-        let last_top = (VISIBLE_ROWS - 1) as f32 * ROW_PITCH;
-        assert!(last_top + ROW_HEIGHT <= MEMBER_LIST_RECT.3 + ROW_PITCH - ROW_HEIGHT + 1.0);
-        for (x, y, w, h) in [
-            SLOT_ONOFF,
-            SLOT_RACE_MARK,
-            SLOT_NAME,
-            SLOT_LEVEL,
-            SLOT_POSITION,
-            SLOT_DONATED_GP,
-        ] {
-            assert!(
-                y + h <= ROW_HEIGHT,
-                "cell {x},{y},{w},{h} overflows the row"
-            );
-            assert!(
-                x + w <= MEMBER_LIST_RECT.2,
-                "cell {x},{y},{w},{h} overflows the manager width"
-            );
-        }
-        // the doc's alignment check: every cell centre falls in its column
-        assert!(SLOT_NAME.0 + SLOT_NAME.2 / 2.0 > SORT_BUTTONS[0].0 - MEMBER_LIST_RECT.0);
-        assert_eq!(SLOT_DONATED_GP.0 + SLOT_DONATED_GP.2, 302.0);
-    }
-
-    #[test]
-    fn roster_cells_bind_the_member_record() {
-        let members = record().members;
-        let ui_strings = ClientUiStrings::default();
-        let cell_text = |column, member| cell_text(column, member, &ui_strings);
-        let grunt = members.first();
-        assert_eq!(cell_text(RosterColumn::Name, grunt), "Grunt");
-        assert_eq!(cell_text(RosterColumn::Level, grunt), "40");
-        assert_eq!(cell_text(RosterColumn::Position, grunt), "Member");
-        assert_eq!(cell_text(RosterColumn::Position, members.get(1)), "Master");
-        assert_eq!(cell_text(RosterColumn::DonatedGp, grunt), "0");
-        // past the roster's end every cell is empty, not a stale row
-        for column in [
-            RosterColumn::Name,
-            RosterColumn::Level,
-            RosterColumn::Position,
-            RosterColumn::DonatedGp,
-        ] {
-            assert_eq!(cell_text(column, None), "");
-        }
-    }
-
-    /// The roster pane's own three rects stay inside the page, and the plate
-    /// contains the row area it hosts.
-    #[test]
-    fn member_view_rects_fit_the_page_and_contain_the_row_area() {
-        let (pw, ph) = PAGE_SIZE;
-        for (x, y, w, h) in [MEMBER_PLATE_RECT, MEMBER_LIST_RECT, MEMBER_VIEW_BG_RECT] {
-            assert!(x + w <= pw, "rect {x},{y},{w},{h} overflows the page width");
-            assert!(
-                y + h <= ph,
-                "rect {x},{y},{w},{h} overflows the page height"
-            );
-        }
-        assert!(MEMBER_PLATE_RECT.0 <= MEMBER_LIST_RECT.0);
-        assert!(
-            MEMBER_PLATE_RECT.1 + MEMBER_PLATE_RECT.3 >= MEMBER_LIST_RECT.1 + MEMBER_LIST_RECT.3
-        );
-    }
-
-    /// The three y=138 panes share their anchor — that shared rect *is* the
-    /// client's "if" — so the read pane must fully cover the roster plate it
-    /// replaces, and only one may be visible.
-    #[test]
-    fn the_notice_pane_covers_the_roster_plate_it_replaces() {
-        assert_eq!(NOTICE_PANE_RECT.1, MEMBER_PLATE_RECT.1); // both anchored at y=138
-        assert!(NOTICE_PANE_RECT.0 <= MEMBER_PLATE_RECT.0);
-        assert!(
-            NOTICE_PANE_RECT.0 + NOTICE_PANE_RECT.2 >= MEMBER_PLATE_RECT.0 + MEMBER_PLATE_RECT.2
-        );
-        assert!(
-            NOTICE_PANE_RECT.1 + NOTICE_PANE_RECT.3 >= MEMBER_PLATE_RECT.1 + MEMBER_PLATE_RECT.3
-        );
-        // and the pane still fits the page
-        assert!(NOTICE_PANE_RECT.0 + NOTICE_PANE_RECT.2 <= PAGE_SIZE.0);
-        assert!(NOTICE_PANE_RECT.1 + NOTICE_PANE_RECT.3 <= PAGE_SIZE.1);
-    }
-
     /// Every `ifguildnotifycontents.txt` child is host-relative and fits the
     /// `6,138,440,177` host — the reading that makes the file consistent.
     #[test]
@@ -1275,75 +775,6 @@ pub(crate) mod test {
         // the subject text starts right of the label and ends before the button
         assert!(NOTICE_SUBJECT_TEXT_RECT.0 >= NOTICE_LABEL_RECT.0 + NOTICE_LABEL_RECT.2);
         assert!(NOTICE_SUBJECT_TEXT_RECT.0 + NOTICE_SUBJECT_TEXT_RECT.2 <= NOTICE_EDIT_BTN.0);
-    }
-
-    /// The five slots are the vanilla 27-pitch column and the whole column
-
-    /// The wire path is attached to the caption the data names "Join", not to a
-    /// slot index that a later reorder could silently move.
-    #[test]
-    fn the_live_command_slot_is_the_join_button() {
-        assert_eq!(
-            command_keys(false)[COMMAND_SLOT_INVITE].0,
-            "UIIT_STT_GUILD_JOIN"
-        );
-        assert_eq!(
-            command_keys(true)[COMMAND_SLOT_INVITE].0,
-            "UIIT_STT_GUILD_JOIN"
-        );
-    }
-
-    /// fits the page (`353 + 88 = 441 <= 451`).
-    #[test]
-    fn command_column_keeps_the_vanilla_pitch_and_fits() {
-        assert_eq!(COMMAND_YS, [142.0, 169.0, 196.0, 223.0, 250.0]);
-        for pair in COMMAND_YS.windows(2) {
-            assert_eq!(pair[1] - pair[0], 27.0);
-        }
-        assert_eq!(COMMAND_X + COMMAND_BTN_SIZE.0, 441.0);
-        assert!(COMMAND_X + COMMAND_BTN_SIZE.0 <= PAGE_SIZE.0);
-        assert!(COMMAND_YS[4] + COMMAND_BTN_SIZE.1 <= PAGE_SIZE.1);
-    }
-
-    /// Six buttons, five slots: ids 105 and 106 share `353,250` byte-for-byte,
-    /// so exactly one caption is ever drawn in the last slot and the flag is
-    /// the only thing that picks it.
-    #[test]
-    fn slot_five_draws_exactly_one_of_the_two_colliding_buttons() {
-        let default = command_keys(false);
-        let flagged = command_keys(true);
-        assert_eq!(default.len(), COMMAND_YS.len());
-        assert_eq!(flagged.len(), COMMAND_YS.len());
-        // the first four are identical in both configurations
-        assert_eq!(default[..4], flagged[..4]);
-        // ...and only the fifth differs
-        assert_eq!(default[4], COMMAND_SLOT5_DEFAULT);
-        assert_eq!(flagged[4], COMMAND_SLOT5_POSITION_GRANT);
-        assert_ne!(default[4], flagged[4]);
-        // the position-grant surface is off unless asked for
-        assert!(!crate::plugins::config::guild::GuildSettings::default().position_grant);
-    }
-
-    /// The captions are the six string keys `ifguild.txt` binds, and nothing
-    /// else — no invented sixth slot, no renamed command.
-    #[test]
-    fn command_captions_are_the_ifguild_string_keys() {
-        let keys: Vec<&str> = command_keys(false)
-            .iter()
-            .chain(std::iter::once(&COMMAND_SLOT5_POSITION_GRANT))
-            .map(|(key, _)| *key)
-            .collect();
-        assert_eq!(
-            keys,
-            vec![
-                "UIIT_STT_GUILD_JOIN",           // id 101, :586
-                "UIIT_CTL_AUTHORITY_GRANT",      // id 102, :567
-                "UIIT_STT_GUILD_EXPULSION",      // id 103, :548
-                "UIIT_STT_GUILD_EXIT",           // id 104, :529
-                "UIIT_STT_GUILD_NAME_GRANT",     // id 105, :510
-                "UIIT_CTL_GUILD_POSITION_GRANT", // id 106, :491
-            ]
-        );
     }
 
     /// Transcription pin: every §GuildInfo rect is the one `ifguild.txt`

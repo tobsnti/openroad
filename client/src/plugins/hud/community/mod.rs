@@ -6,6 +6,7 @@ pub mod letter_alarm;
 pub mod letter_guild;
 pub mod letter_sub;
 pub mod mailbox;
+pub mod members;
 pub mod model;
 pub mod notice_write;
 pub mod page;
@@ -25,10 +26,11 @@ impl Plugin for CommunityPlugin {
 
         app.init_resource::<model::CommunityState>()
             .init_resource::<friend::FriendSelection>()
-            .init_resource::<guild::GuildNoticeOpen>()
+            .init_resource::<guild::GuildPane>()
             .init_resource::<letter_guild::GuildLetter>()
             .init_resource::<mailbox::Letters>()
             .init_resource::<mailbox::PickedLetter>()
+            .init_resource::<members::MembersView>()
             .init_resource::<notice_write::GuildNoticeWrite>()
             .init_resource::<union::UnionView>()
             .add_systems(OnEnter(SceneState::GameWorld), ui::spawn_community_window)
@@ -96,9 +98,9 @@ impl Plugin for CommunityPlugin {
                 (
                     friend::update_friend_list,
                     guild::update_guild_info,
-                    guild::update_guild_roster,
                     guild::update_guild_notice,
                     letter::update_letter_list,
+                    members::update_guild_members,
                     union::update_union_page,
                 )
                     .run_if(
