@@ -333,6 +333,9 @@ Who is an enemy of whom is asked of the world too: `r.foes(foes)` and `world.foe
 (`server/src/features/capes/mod.rs`). Whether two enemies may fight where they stand is a matter
 of the regions of both: `world.refdata().is_battlefield(region)`.
 
+A module that keeps a character in the game says so with `r.bars_logout(barred)`, which gives the
+code its logout is refused with, as the capes do in a fight.
+
 ## Items for a quest or an event
 
 An item with the TypeIDs 3, 3, 9 is for one character. A party does not share it, and nobody can
