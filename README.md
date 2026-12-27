@@ -4,13 +4,18 @@ Rust-based, cross-platform **clone** of the Silkroad Online client, built with B
 and a server of its own to play on.
 
 <p align="center">
-  <a href="https://github.com/tobsnti/openroad/blob/media/gameplay.mp4"><img src="https://raw.githubusercontent.com/tobsnti/openroad/media/gameplay.webp" alt="OpenRoad in play" width="800"></a>
+  <a href="https://github.com/tobsnti/openroad/tree/media#readme"><img src="https://raw.githubusercontent.com/tobsnti/openroad/media/gameplay.webp" alt="OpenRoad in play" width="800"></a>
 </p>
 <p align="center">
-  <a href="https://github.com/tobsnti/openroad/blob/media/gameplay.mp4"><b>Watch the film</b></a> ·
-  <a href="https://github.com/tobsnti/openroad/tree/media">Pictures</a> ·
+  <a href="https://github.com/tobsnti/openroad/tree/media#readme"><b>Watch the film, scene by scene</b></a> ·
+  <a href="https://github.com/tobsnti/openroad/raw/media/gameplay.mp4">Download it</a> ·
   <a href="CHANGELOG.md">What is new</a>
 </p>
+
+| | | |
+|---|---|---|
+| ![Jangan at dusk](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/jangan.jpg) | ![Creating a character](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/character.jpg) | ![A quest](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/quest.jpg) |
+| ![A new level](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/level-up.jpg) | ![Yetis in the snow](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/yetis.jpg) | ![Rain](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/rain.jpg) |
 
 Everything in the film is this client on this server, recorded in play. The art comes out
 of the player's own PK2 files; none of it is in the source. Film and pictures are renewed
