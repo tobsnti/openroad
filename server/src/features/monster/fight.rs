@@ -371,7 +371,7 @@ pub(super) fn decide(world: &mut World, uid: u32) {
         } else {
             at
         };
-        follow(world, uid, to, fight.runs);
+        follow(world, uid, to, at, fight.runs);
     }
     world.state_mut::<Fights>().set(uid, Some(fight));
 }
@@ -416,12 +416,13 @@ fn stands(world: &World, uid: u32) -> Option<(Position, bool)> {
     combat::attackable(world, uid).then_some((position, walk.is_some()))
 }
 
-/// Monster `uid` runs or walks to `to`, its place or, behind a target that walks,
+/// Monster `uid` runs or walks to `to`, its `place` or, behind a target that walks,
 /// as far in that direction as the target is away. On its way there it goes on
 /// as it goes, unless it is nearly there or `to` lies elsewhere by now. If a wall
-/// is in the way it goes aside ([`detour`]), in one go unless the way gets free.
-fn follow(world: &mut World, uid: u32, to: Point, running: bool) {
-    let next = detour(world, uid, to);
+/// is in the way it goes around it ([`detour`]), 20 units in one go unless the way
+/// gets free.
+fn follow(world: &mut World, uid: u32, to: Point, place: Point, running: bool) {
+    let next = detour(world, uid, to, place);
     let monster = world.monster(uid).expect("a monster that fights is there");
     let here = in_world(monster.position);
     if let Some(walk) = monster.walk.filter(|_| monster.running == running) {

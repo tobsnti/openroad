@@ -32,6 +32,8 @@ use sro_textdata::dungeoninfo::DungeonInfo;
 use crate::store::Position;
 use crate::walk::{self, in_region, in_world, Point};
 
+mod rooms;
+
 /// The tiles of a region, on both axes, and the side of one.
 const TILES: usize = 96;
 const TILE: f32 = REGION_SIZE / TILES as f32;
@@ -671,7 +673,7 @@ impl Ground {
     /// With a floor of 40 by 40 units around `at`, `height` high, whose outline
     /// has the flags `outline`. In a dungeon it is a room.
     pub(crate) fn with_floor(mut self, at: Position, height: f32, outline: u8) -> Ground {
-        use sro_formats::bms::navmesh::{NavCell, NavEdge, NavVertex, OutlineLookupGrid};
+        use sro_formats::bms::navmesh::{NavCell, NavEdge, NavVertex, OutlineLookupGrid, NO_CELL};
         use sro_formats::nav_mesh_edge_flag::NavMeshEdgeFlag;
 
         let half = 20.0;
@@ -679,11 +681,11 @@ impl Ground {
             position: Vec3::new(x * half, 0.0, z * half),
             bisector_index: 0,
         };
-        let edge = |src_vertex, dst_vertex| NavEdge {
+        let edge = |src_vertex, dst_vertex, src_cell| NavEdge {
             src_vertex,
             dst_vertex,
-            src_cell: 0,
-            dst_cell: u16::MAX,
+            src_cell,
+            dst_cell: NO_CELL,
             flag: NavMeshEdgeFlag(outline),
             event_zone: None,
         };
@@ -700,8 +702,12 @@ impl Ground {
                 vertex(-1.0, 1.0),
             ],
             cells: vec![cell([0, 1, 2]), cell([0, 2, 3])],
-            outline_edges: vec![edge(0, 1), edge(1, 2), edge(2, 3), edge(3, 0)],
-            inline_edges: Vec::new(),
+            outline_edges: vec![edge(0, 1, 0), edge(1, 2, 0), edge(2, 3, 1), edge(3, 0, 1)],
+            inline_edges: vec![NavEdge {
+                dst_cell: 1,
+                flag: NavMeshEdgeFlag(4),
+                ..edge(0, 2, 0)
+            }],
             events: Vec::new(),
             outline_lookup: OutlineLookupGrid {
                 origin: Vec2::ZERO,
@@ -1013,15 +1019,21 @@ mod tests {
         assert_eq!(gates.len(), 68);
     }
 
+    /// The dungeons of the user's data.
+    pub(super) fn dungeons() -> (RefData, Ground) {
+        let [textdata, folder] = user_data();
+        let mut refdata = RefData::load(&textdata).unwrap();
+        refdata.regions.retain(|region| is_dungeon(*region));
+        let ground = Ground::read(&folder, &refdata.regions).unwrap();
+        (refdata, ground)
+    }
+
     /// Every dungeon of `refregion.txt` is there, and its monsters come up in its
     /// rooms: of 1,785 nests, 1,752 are within a unit of a floor.
     #[test]
     #[ignore = "needs OPENROAD_TEXTDATA_DIR, SRO_PK2_PATH, the folder of the user's Data.pk2, and its key"]
     fn the_nests_of_the_dungeons_are_in_their_rooms() {
-        let [textdata, folder] = user_data();
-        let mut refdata = RefData::load(&textdata).unwrap();
-        refdata.regions.retain(|region| is_dungeon(*region));
-        let ground = Ground::read(&folder, &refdata.regions).unwrap();
+        let (refdata, ground) = dungeons();
         assert_eq!(ground.size().0, refdata.regions.len());
         let nests = refdata.nests.iter().map(|nest| nest.position);
         for nest in nests.filter(|nest| is_dungeon(nest.region)) {
