@@ -386,7 +386,7 @@ The record arrives chunked (BEGIN → DATA… → END) and is parsed once assemb
 | `0x3101` | GuildDataBody | S→C | experimental | one chunk, raw; assemble then `GuildData::parse` |
 | `0x34B4` | GuildDataEnd | S→C | experimental | marker |
 | `0x30FF` | EntityGuild | S→C | wired | the guild tag of a player, for all who see it: `u32 entity`, `u32 guild_id`, `u16+N guild name`, then **only if the name length ≠ 0** `u16+M grant name`, `u32 crest rev`, `u32 union id`, `u32 union crest rev`, `u8 fortress position` (a **bit-valued** enum: 1 commander, 2 sub-commander, 4 battle-manager, 8 product-manager, 0x10 trainer-manager, 0x20 engineer) and `u8 relation flag`. [V], and captured with `01 01` at the end for a master without a union |
-| `0x38F5` | GuildUpdate | S→C | wired | the first byte is the kind: 1 disbanded, 2 joined, 3 left, 5 guild fields by mask, 6 member fields by mask, 20 rights, 22 fields of several members by one mask; 5, 6, 20 and 22 are captured. Of the others (13, 14, 18 union; 25 to 31 war) only the kind is read |
+| `0x38F5` | GuildUpdate | S→C | wired | the first byte is the kind: 1 disbanded, 2 joined, 3 left, 5 guild fields by mask, 6 member fields by mask, 13, 14 and 18 a guild of the union came, changed or went, 20 rights, 22 fields of several members by one mask; 5, 6, 20 and 22 are captured. Of the others (25 to 31 war) only the kind is read |
 | `0xB0F0` | GuildCreatedData | S→C | experimental | success + the same record inline |
 | `0x70F9` | GuildNoticeEditRequest | C→S | wired | title + message |
 
@@ -423,17 +423,17 @@ original's reader *and* writer; no `packet_dump/` sample exists, so all are
 
 ### Guild union / alliance
 
-Requests and acks share the same handler
-cluster as the guild ack form above; details in
-. `0x3102` (union roster push) stays
-unwired — its record was never decoded. No `packet_dump/` sample exists.
+The acks have the guild ack form above. No request founds a union: it begins with
+the first yes to `0x70FB`. No `packet_dump/` sample exists; the meanings are
+`[F OpenVSRO, 3fd41c714]`, the record in `0x3102` is `[F OpenVSRO, e404152d5]`.
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
 | `0x70FB` | UnionInviteRequest | C→S | wired | target-addressed `u32`, like the guild invite |
 | `0x70FC` | UnionLeaveRequest | C→S | wired | **empty body** — a real layout, not a missing one |
-| `0x70FD` | UnionExpelRequest | C→S | wired | one `u32` ([U]: guild or its master) |
-| `0xB0FB` | UnionInviteAck | S→C | wired | shared guild ack form |
+| `0x70FD` | UnionExpelRequest | C→S | wired | `u32` number of the guild, not the id of its master |
+| `0x3102` | UnionData | S→C | wired | the whole union: its number, its crest, its master guild and a record per guild |
+| `0xB0FB` | UnionInviteAck | S→C | wired | shared guild ack form, only for a refusal |
 | `0xB0FC` | UnionLeaveAck | S→C | wired | shared guild ack form |
 | `0xB0FD` | UnionExpelAck | S→C | wired | shared guild ack form |
 

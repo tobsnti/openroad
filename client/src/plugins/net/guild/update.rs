@@ -69,6 +69,12 @@ impl GuildRoster {
                 }
                 told
             }
+            GuildUpdate::UnionJoined { .. }
+            | GuildUpdate::UnionChanged { .. }
+            | GuildUpdate::UnionLost { .. } => {
+                info!("guild: nothing reads what happens in the union yet");
+                Vec::new()
+            }
             GuildUpdate::Other { kind } => {
                 info!("guild: nothing reads the kind {kind} of 0x38F5 yet");
                 Vec::new()
