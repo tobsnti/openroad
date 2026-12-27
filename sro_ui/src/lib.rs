@@ -8,3 +8,4 @@ pub mod node;
 pub mod properties;
 pub mod skin;
 pub mod strings;
+pub mod widget;
