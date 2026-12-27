@@ -282,7 +282,7 @@ dies, or its client asks to log out. A trade ends with either, as it does with a
 `on_stir` is for what lasts only while a character keeps still: it sets out, asks for an action
 (0x7074), moves an item (0x7034), or gives or takes a hit. An attack it asks for stirs it at the
 request and again at every hit, so the function has to take that nothing is left to end
-(`server/src/features/capes/mod.rs`).
+(`server/src/outfit.rs`).
 
 `on_erase` is for a character that is gone for good, 7 days after its player deleted it in the
 lobby. The function gets the character as the store had it; its account is not connected. Rows of
@@ -593,6 +593,23 @@ question::ask(world, target, petition, ended)
 - `question::withdraw(world, target)` takes a question back. `ended` is not called then.
 - `question::within_reach(world, uid, target)` is what a party and a guild check alike before
   they ask: the asker's client was shown the target, it is a player in the game, and it is near.
+
+## A change of clothes that takes time
+
+A cape goes on or off in ten seconds, for which its character has to keep still. Everybody who
+sees it gets a bar for them (0x3041), and is told when the change is broken off (0x3042).
+`server/src/outfit.rs` does this, and a feature begins a change with
+
+```rust
+outfit::begin(world, uid, outfit::CAPE, done)
+```
+
+- `done` is an `FnOnce(&mut World, u32)` that is called when the time is up, with the unique id
+  the character has by then: a change outlasts a teleport. It is not called when the change is
+  broken off or the character logs out.
+- A character is at one change at a time. `outfit::changes(world, uid)` says whether it is at
+  one, which the feature asks before it begins another.
+- What stirs the character breaks the change off, and so does `outfit::break_off(world, uid)`.
 
 ## A chat channel
 
