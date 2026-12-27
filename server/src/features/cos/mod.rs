@@ -14,6 +14,7 @@
 
 mod bag;
 mod battle;
+mod cure;
 mod fetch;
 mod follow;
 mod name;
@@ -35,6 +36,7 @@ use crate::world::{Reason, SessionId, World};
 pub(crate) fn register(r: &mut Registrar) {
     bag::register(r);
     battle::register(r);
+    cure::register(r);
     follow::register(r);
     name::register(r);
     pets::register(r);

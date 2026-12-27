@@ -1,5 +1,6 @@
 mod bag;
 mod battle;
+mod cure;
 mod fetch;
 mod follow;
 mod name;

@@ -687,8 +687,11 @@ action 9), named (`0x7117`) and put away (`0x7116`). A grab pet carries items (`
 16, 26 and 27) and picks up what it is sent for (`0x70C5` action 8, answered with `0xB034` ops
 17 and 28 or with `0xB0C5`). The server keeps what a pet is set to (`0x7420`); it is the client
 that acts on it. A grab pet goes when its rent is over, and an item used on the one that calls
-it makes the rent longer (`0x704C` with its slot, `0x3040` mask `0xC0`). A pet does not fight
-yet.
+it makes the rent longer (`0x704C` with its slot, `0x3040` mask `0xC0`). A growth pet fights the
+monster it is sent for (`0x70C5` action 2) and whatever hits it. Its owner is told what it has
+left (`0x3057`), and heals it with a potion (`0x704C` with its unique id). One that dies (`0x30BF`)
+lies there for 5 s and does not come back before an item is used on the one that calls it
+(`0x704C` with its slot, `0x3040` mask `0x40`). It does not grow yet.
 
 | opcode | type | dir | status | notes |
 |---|---|---|---|---|
