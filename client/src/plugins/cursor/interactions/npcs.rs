@@ -1,18 +1,17 @@
 //! Click-to-talk: walk into range of a clicked NPC, then open its dialog.
 //!
 //! Idea: per vanilla, a single click on an NPC both selects it and starts the
-//! talk approach. The walk is purely client-side, modeled on the combat
-//! gap-close (`combat::close_attack_gap`) but with its own [`PendingTalk`]
-//! state so the combat cancel rules never fight it: the player is steered via
-//! `PlayerCommands::move_to` until within [`TALK_GAP_STOP`] of the NPC, then
+//! talk approach. The way there is ordered like a click on the ground, since the
+//! server looks where the character stands before it lets it talk. [`PendingTalk`]
+//! steers the player until within [`TALK_GAP_STOP`] of the NPC, then
 //! the close→select→talk packet sequence goes out (0x704B/0x7045/0x7046,
 //! capture-informed) and a [`TalkStarted`] message hands over to the dialog
 //! HUD (which opens immediately; the 0xB046 ack is logging-only). A manual
 //! ground click, selecting something else, or Esc cancels the approach.
 //!
 //! A click on a player with a stall is the same approach with another end: from
-//! [`STALL_REACH`] away it asks to enter (0x70B3), and the stall window opens
-//! with the answer (`hud/stall/net.rs`).
+//! [`STALL_REACH`] away, or from where the way there ends, it asks to enter
+//! (0x70B3), and the stall window opens with the answer (`hud/stall/net.rs`).
 
 use bevy::picking::mesh_picking::ray_cast::RayCastBackfaces;
 use bevy::prelude::*;
@@ -67,9 +66,13 @@ pub struct TalkStarted {
     pub npc: Entity,
 }
 
-/// The NPC currently being approached for a talk (at most one).
+/// The NPC, or the player with a stall, being approached (at most one).
 #[derive(Resource, Default)]
-pub struct PendingTalk(pub Option<Entity>);
+pub struct PendingTalk {
+    target: Option<Entity>,
+    /// Where the approach ordered the player to, if it has to walk.
+    ordered: Option<Vec3>,
+}
 
 pub struct NpcInteractionPlugin;
 
@@ -130,33 +133,37 @@ pub fn equip_gate_volumes(
 
 fn on_talk_order(mut orders: MessageReader<TalkOrder>, mut pending: ResMut<PendingTalk>) {
     for TalkOrder(npc) in orders.read() {
-        debug!("npc talk: approaching {:?}", npc);
-        pending.0 = Some(*npc);
+        // the second half of a double click changes nothing
+        if pending.target != Some(*npc) {
+            debug!("npc talk: approaching {:?}", npc);
+            *pending = PendingTalk {
+                target: Some(*npc),
+                ordered: None,
+            };
+        }
     }
 }
 
-/// A manual ground click cancels the approach (matching the combat rule; the
-/// approach's own `move_to` steering does not emit [`PlayerMoveOrder`]).
+/// A manual ground click cancels the approach (matching the combat rule), the
+/// approach's own order does not.
 fn cancel_talk_on_move(
     mut moves: MessageReader<PlayerMoveOrder>,
     mut pending: ResMut<PendingTalk>,
 ) {
-    if moves.is_empty() {
-        return;
-    }
-    moves.clear();
-    if pending.0.take().is_some() {
+    let ordered = pending.ordered;
+    let elsewhere = moves.read().filter(|order| Some(order.0) != ordered);
+    if elsewhere.count() > 0 && pending.target.take().is_some() {
         debug!("npc talk: move order cancels the approach");
     }
 }
 
 /// Deselecting the NPC (Esc, selecting something else) cancels the approach.
 fn cancel_talk_on_deselect(selected: Res<SelectedEntity>, mut pending: ResMut<PendingTalk>) {
-    let Some(npc) = pending.0 else {
+    let Some(npc) = pending.target else {
         return;
     };
     if selected.0 != Some(npc) {
-        pending.0 = None;
+        pending.target = None;
     }
 }
 
@@ -167,10 +174,11 @@ fn approach_talk_target(
     players: Query<&Transform, With<Player>>,
     targets: Query<(&Transform, &NetworkId, &RemoteEntity, Has<StallOwner>), Without<Player>>,
     mut player_commands: ResMut<PlayerCommands>,
+    mut walks: MessageWriter<PlayerMoveOrder>,
     out: NetOut,
     mut started: MessageWriter<TalkStarted>,
 ) {
-    let Some(npc) = pending.0 else {
+    let Some(npc) = pending.target else {
         return;
     };
     let Ok(player) = players.single() else {
@@ -178,36 +186,46 @@ fn approach_talk_target(
     };
     let Ok((target_tf, network_id, kind, has_stall)) = targets.get(npc) else {
         // the NPC despawned/streamed out mid-approach
-        pending.0 = None;
+        pending.target = None;
         return;
     };
-    let (gap, trigger) = if has_stall {
+    let (gap, reach) = if has_stall {
         (STALL_GAP_STOP, STALL_REACH)
     } else if matches!(kind, RemoteEntity::Player) {
         // the stall closed mid-approach
-        pending.0 = None;
+        pending.target = None;
         return;
     } else {
         (TALK_GAP_STOP, TALK_GAP_STOP + TALK_GAP_SLACK)
     };
     let target_xz = target_tf.translation.xz();
+    let arrival = gap + TALK_GAP_SLACK;
+    let on_the_way = player_commands
+        .move_destination()
+        .is_some_and(|goal| target_xz.distance(goal.xz()) <= arrival);
+    // On the way the server is a step behind, so it is asked at the end of it.
+    let trigger = if on_the_way { arrival } else { reach };
 
     if target_xz.distance(player.translation.xz()) > trigger {
         // mid-walk: leave a still-valid destination alone (NPCs don't move,
         // so no re-aiming logic is needed beyond issuing the walk once)
-        if let Some(destination) = player_commands.move_destination() {
-            if target_xz.distance(destination.xz()) <= trigger {
-                return;
-            }
+        if on_the_way {
+            return;
         }
         let delta = target_xz - player.translation.xz();
         let distance = delta.length().max(f32::EPSILON);
         let stop = target_xz - (delta / distance) * gap;
-        player_commands.move_to(Vec3::new(stop.x, player.translation.y, stop.y));
+        let stop = Vec3::new(stop.x, player.translation.y, stop.y);
+        player_commands.move_to(stop);
+        // Once: in front of a wall the line above starts over every other frame.
+        if pending.ordered.is_none() {
+            pending.ordered = Some(stop);
+            walks.write(PlayerMoveOrder(stop));
+        }
         return;
     }
 
-    pending.0 = None;
+    *pending = PendingTalk::default();
     if has_stall {
         let unique_id = network_id.0;
         info!("stall: asking to enter the stall of {unique_id} (0x70B3)");
@@ -238,17 +256,23 @@ pub fn request_talk(out: &NetOut, unique_id: u32, talk_flag: u8) -> bool {
 mod test {
     use super::*;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
+    use bevy::ecs::message::{MessageCursor, Messages};
 
-    /// The click on a player with a stall walks up to it and asks to enter once
-    /// it is near enough. A stall that closes on the way ends the approach.
+    /// The click on a player with a stall walks up to it, on the server too, and
+    /// asks to enter from the end of the way.
     #[test]
     fn a_stall_is_entered_from_within_its_reach() {
         let (connection, _peer) = SilkroadConnection::loopback();
         let mut app = App::new();
         app.init_resource::<PendingTalk>()
             .init_resource::<PlayerCommands>()
+            .add_message::<TalkOrder>()
             .add_message::<TalkStarted>()
-            .add_systems(Update, approach_talk_target);
+            .add_message::<PlayerMoveOrder>()
+            .add_systems(
+                Update,
+                (on_talk_order, cancel_talk_on_move, approach_talk_target).chain(),
+            );
         let agent = app.world_mut().spawn((connection, AgentConnection)).id();
         let player = app.world_mut().spawn((Player, Transform::default())).id();
         let shop = StallOwner {
@@ -258,30 +282,40 @@ mod test {
         let there = Transform::from_xyz(300.0, 0.0, 0.0);
         let owner = (RemoteEntity::Player, NetworkId(7), there, shop);
         let owner = app.world_mut().spawn(owner).id();
-        let sent = |app: &App| {
+        // Where the player is ordered to and what is sent as it clicks the stall at `x`.
+        let mut read = MessageCursor::<PlayerMoveOrder>::default();
+        let mut click = |app: &mut App, x: f32| {
+            let world = app.world_mut();
+            world.get_mut::<Transform>(player).unwrap().translation.x = x;
+            world.write_message(TalkOrder(owner));
+            app.update();
+            let orders = app.world().resource::<Messages<PlayerMoveOrder>>();
+            let orders: Vec<Vec3> = read.read(orders).map(|order| order.0).collect();
             let connection = app.world().get::<SilkroadConnection>(agent);
-            connection.expect("connected").queued()
+            (orders, connection.expect("connected").queued())
         };
+        let approached = |app: &App| app.world().resource::<PendingTalk>().target;
+        let entered = || vec![(0x70B3, vec![7, 0, 0, 0])];
 
-        app.world_mut().resource_mut::<PendingTalk>().0 = Some(owner);
+        let stop = Vec3::new(220.0, 0.0, 0.0);
+        assert_eq!(click(&mut app, 0.0), (vec![stop], vec![]));
+        assert_eq!(click(&mut app, 201.0), (vec![], vec![]));
+        assert_eq!(click(&mut app, 217.0), (vec![], entered()));
+        assert_eq!(approached(&app), None);
+
+        // who stands near enough asks at once
+        app.world_mut().resource_mut::<PlayerCommands>().stop();
+        assert_eq!(click(&mut app, 201.0), (vec![], entered()));
+
+        // a click on the ground ends the approach, and so does the stall's end
+        click(&mut app, 0.0);
+        assert_eq!(approached(&app), Some(owner));
+        app.world_mut().write_message(PlayerMoveOrder(Vec3::X));
         app.update();
-        assert_eq!(sent(&app), []);
-        let commands = app.world().resource::<PlayerCommands>();
-        assert_eq!(
-            commands.move_destination(),
-            Some(Vec3::new(220.0, 0.0, 0.0))
-        );
-
-        let mut at = app.world_mut().get_mut::<Transform>(player).unwrap();
-        at.translation.x = 201.0;
-        app.update();
-        assert_eq!(sent(&app), [(0x70B3, vec![7, 0, 0, 0])]);
-        assert_eq!(app.world().resource::<PendingTalk>().0, None);
-
-        app.world_mut().resource_mut::<PendingTalk>().0 = Some(owner);
+        assert_eq!(approached(&app), None);
+        click(&mut app, 0.0);
         app.world_mut().entity_mut(owner).remove::<StallOwner>();
         app.update();
-        assert_eq!(sent(&app), []);
-        assert_eq!(app.world().resource::<PendingTalk>().0, None);
+        assert_eq!(approached(&app), None);
     }
 }
