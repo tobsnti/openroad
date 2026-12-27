@@ -762,26 +762,17 @@ impl SpawnResource {
                 None => entity,
             };
             bevy::log::debug!(
-                "effect mod on {name}: {} bone={:?} offset={:?} scale={}",
+                "effect mod on {name}: {} bone={:?} offset={:?}",
                 entry.path,
                 entry.bone,
-                entry.offset,
-                entry.scale
+                entry.offset
             );
             let spawned = world
                 .spawn((
                     crate::plugins::effects::EffectInstance { handle },
                     crate::plugins::effects::EffectPendingInit,
-                    // The ModData scale applies to the effect geometry only
-                    // (exe: wrapper+0xc0 → SetScale); the attach offset is
-                    // already in resource-local units and must stay unscaled.
-                    // Verified against world data (2026-07-30): cj_lamp01's
-                    // flame is authored at y=16.32 on a 19.95-unit lamp and
-                    // cj_weap_chimn's smoke at y=57.85 on the chimney top —
-                    // multiplying by the ubiquitous Float0=0.5 put the flame
-                    // mid-post and the smoke inside the roof.
-                    Transform::from_translation(entry.offset)
-                        .with_scale(bevy::math::Vec3::splat(entry.scale)),
+                    // Its size is that of the model it hangs on.
+                    Transform::from_translation(entry.offset),
                     Visibility::Inherited,
                     Name::from(format!("effect: {}", entry.path)),
                     ChildOf(anchor),

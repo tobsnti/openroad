@@ -1436,8 +1436,8 @@ mod tests {
         // for an A/B against the exe-faithful default.
         let leaf_emit = std::env::var("EFP_LEAF").map_or(true, |v| v != "0");
         world.resource_mut::<LeafEmitPolicy>().global = leaf_emit;
-        // EFP_ROOT_SCALE emulates the BSR ModData wrapper scale (talisman
-        // authors 0.5) for a numeric A/B of how it propagates into spread.
+        // EFP_ROOT_SCALE emulates the scale of the model that the effect hangs
+        // on, for a numeric A/B of how it propagates into spread.
         let wrapper_scale: f32 = std::env::var("EFP_ROOT_SCALE")
             .ok()
             .and_then(|v| v.parse().ok())
