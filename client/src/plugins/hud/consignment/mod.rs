@@ -1,4 +1,5 @@
 pub mod boxes;
+pub mod details;
 pub mod model;
 pub mod own;
 pub mod search;
@@ -7,8 +8,8 @@ pub mod ui;
 use bevy::prelude::*;
 
 /// The merchant who sells the goods of the players for them: what the account has there and what a
-/// search finds ([`model`]), the window ([`ui`]) with its pages ([`search`], [`own`]), and what it
-/// asks before it does something ([`boxes`]).
+/// search finds ([`model`]), the window ([`ui`]) with its pages ([`search`], [`own`]), what it tells
+/// of one good ([`details`]), and what it asks before it does something ([`boxes`]).
 pub struct ConsignmentPlugin;
 
 impl Plugin for ConsignmentPlugin {
@@ -16,6 +17,7 @@ impl Plugin for ConsignmentPlugin {
         app.init_resource::<model::Consignment>()
             .init_resource::<ui::Rows>()
             .init_resource::<boxes::Question>()
+            .init_resource::<details::PointedGood>()
             .add_systems(
                 Update,
                 (
@@ -31,6 +33,7 @@ impl Plugin for ConsignmentPlugin {
                     )
                         .chain(),
                     model::on_bought,
+                    details::on_item,
                     (
                         model::open_window,
                         model::close_with_dialog,
@@ -42,6 +45,7 @@ impl Plugin for ConsignmentPlugin {
                             ui::show_page,
                             ui::list_goods,
                             ui::write_rows,
+                            details::point_at_good,
                             ui::write_amounts,
                             ui::wake_buttons,
                             search::offer_choices,
