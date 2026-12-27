@@ -274,7 +274,7 @@ mod test {
     use crate::net::out::sent_by;
     use crate::plugins::hud::focus::{HudDialog, HudWindow};
     use crate::plugins::hud::guild_storage::model::GuildStorageSession;
-    use crate::plugins::hud::message_box::testing::{box_app, file_comes};
+    use crate::plugins::hud::message_box::testing::{box_app, control, file_comes};
     use crate::plugins::hud::storage::model::StorageSession;
     use crate::plugins::hud::storage::ui::despawn_closing_storage;
     use crate::plugins::hud::store::model::StoreSession;
@@ -368,15 +368,8 @@ mod test {
         *fields.single_mut(world).expect("one field") = EditableText::new(number);
     }
 
-    fn control(world: &mut World, id: i32) -> Entity {
-        let name = Name::from(format!("CONTROL_{id}"));
-        let mut controls = world.query::<(Entity, &Name)>();
-        let found = controls.iter(world).find(|(_, found)| **found == name);
-        found.expect("the control is drawn").0
-    }
-
     fn text_on(world: &mut World, id: i32) -> Option<String> {
-        let control = control(world, id);
+        let control = control(world, id)?;
         let on_it = world.get::<Children>(control)?.iter();
         let mut texts = on_it.filter_map(|child| world.get::<Text>(child));
         texts.next().map(|text| text.0.clone())
@@ -448,7 +441,7 @@ mod test {
             let (connection, _peer) = SilkroadConnection::loopback();
             let world = app.world_mut();
             world.spawn((connection, AgentConnection));
-            let entity = control(world, OK);
+            let entity = control(world, OK).expect("the box is drawn");
             world.trigger(Activate { entity });
 
             let mut servers = world.query::<&SilkroadConnection>();
