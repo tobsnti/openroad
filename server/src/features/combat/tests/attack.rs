@@ -254,7 +254,7 @@ fn an_attacker_goes_into_reach_first() {
             x: 969,
             y: 0,
             z: 1219 + gap,
-            angle: 0,
+            ..Default::default()
         };
         assert_eq!(frames(&mut world, s), [wire(goes)]);
         let way = (200 - gap) as f32;

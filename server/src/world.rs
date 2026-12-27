@@ -330,6 +330,7 @@ impl World {
             goal: to,
             speed,
             steps: 0,
+            onward: false,
         });
         self.walking.insert(uid);
         self.tell_way(uid, to);
@@ -346,7 +347,7 @@ impl World {
             x: local.x as i32,
             y: local.y as i32,
             z: local.z as i32,
-            angle: 0,
+            ..Default::default()
         };
         let observers = self.observers(uid);
         self.broadcast(&observers, Packet::MovementResponse(answer));

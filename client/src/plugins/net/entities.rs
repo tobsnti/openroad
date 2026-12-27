@@ -235,7 +235,8 @@ impl EntityVitals {
 pub struct DisplayName(pub String);
 
 /// Server-driven movement target for a [`RemoteEntity`]: the render-space point
-/// the entity is walking toward (from a `MovementResponse`).
+/// the entity is walking toward (from a `MovementResponse`, or from the record of
+/// one that is on its way when it comes into view).
 /// [`move_remote_entities`] eases the transform toward it; `None` means standing
 /// still.
 #[derive(Component, Default, Clone, Copy, Debug)]

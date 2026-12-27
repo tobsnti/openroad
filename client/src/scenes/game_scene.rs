@@ -32,7 +32,7 @@ use packets::agent::prelude::{
 use packets::Packet;
 
 use crate::commands::SpawnedFromResource;
-use packets::agent::character_data::{parse_character_info, ItemClass};
+use packets::agent::character_data::{parse_character_info, EntityMovement, ItemClass};
 use packets::hexdump;
 
 use crate::assets::bmt::sheen::ShineColor;
@@ -628,6 +628,12 @@ fn heading_to_render_rotation(heading: u16) -> Quat {
     Quat::from_rotation_y(yaw)
 }
 
+/// The goal of one at `here` that goes on in the direction `heading` until the
+/// server says something else. The world is no wider, so it never gets there.
+fn ahead(here: Vec3, heading: u16) -> Vec3 {
+    here + heading_to_render_rotation(heading) * Vec3::NEG_Z * 256.0 * REGION_SIZE
+}
+
 /// Inverse of [`server_position_to_render`]: a render-space point to a region id
 /// + region-local x/y/z. Used to build a movement request from a click target.
 ///
@@ -712,8 +718,7 @@ fn send_movement_request(
 }
 
 /// Apply a `MovementResponse` (0xB021): walk the addressed entity toward the
-/// server's destination. Only the local player is spawned today; other unique
-/// ids resolve via [`NetworkEntities`] once the entity-spawn phase lands.
+/// server's destination, or on in a direction.
 #[allow(clippy::too_many_arguments)]
 fn on_movement_response(
     mut reader: MessageReader<MovementResponse>,
@@ -784,8 +789,21 @@ fn on_movement_response(
                     movement.target = Some(render);
                 }
             }
+        } else if res.moving {
+            let Some(entity) = entities.get(res.unique_id) else {
+                continue;
+            };
+            let Ok(place) = transforms.get(entity) else {
+                continue;
+            };
+            let goal = ahead(place.translation, res.angle);
+            if is_local {
+                player_commands.move_to(goal);
+            } else if let Ok(mut movement) = remote_movement.get_mut(entity) {
+                movement.target = Some(goal);
+            }
         } else if is_local {
-            // No destination = the server rejected/stopped the move (a "nack").
+            // Neither a destination nor a direction: the server stopped the move.
             debug!("network: MovementResponse uid={} stop", res.unique_id);
             player_commands.stop();
         } else if let Some(entity) = entities.get(res.unique_id) {
@@ -1482,6 +1500,17 @@ fn despawn_or_die(
     }
 }
 
+/// The goal of one that comes into view at `here`, if it is on its way there. The
+/// height is the one of `here`: whoever walks finds the ground by itself.
+fn goal_of(way: &EntityMovement, here: Vec3, origin: &WorldOrigin) -> Option<Vec3> {
+    if way.source == Some(1) {
+        return Some(ahead(here, way.angle?));
+    }
+    let (region, x, z) = (way.dest_region?, way.dest_x?, way.dest_z?);
+    let goal = server_position_to_render(region, x as f32, 0.0, z as f32, origin);
+    Some(goal.with_y(here.y))
+}
+
 /// Build a Bevy entity for a parsed remote spawn: the model (from characterdata /
 /// itemdata) at the server position, tagged with a [`RemoteEntity`] marker and a
 /// [`NetworkId`] so later per-entity packets resolve to it. Players also attach
@@ -1528,8 +1557,9 @@ fn spawn_remote_entity(
         .as_ref()
         .map(MovementSpeed::from_state)
         .unwrap_or(MovementSpeed::DEFAULT);
+    let way = entity.movement.as_ref();
     let movement = RemoteMovement {
-        target: None,
+        target: way.and_then(|way| goal_of(way, render, origin)),
         speed: speed.current(),
         // The spawn record's state block already carries the gait the server
         // has this entity in, so a monster that is strolling when it comes
@@ -2395,12 +2425,34 @@ mod test {
         }
     }
 
-    /// A champion's HP bar starts at twice its row's `MaxHP`. The numbers are
-    /// a captured champion's: a rarity-0 row of 1031 `MaxHP`, spawned with
-    /// byte 1, whose select answer carried 2062 HP [V capture, peer vSRO].
-    /// The row's own column says 0, so only the spawn's byte gives the factor.
-    #[test]
-    fn a_champion_spawns_with_twice_its_rows_hp() {
+    /// The world after `entity` came into view.
+    fn in_view(char_data: ClientCharacterData, entity: SpawnedEntity) -> App {
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+        ));
+        app.world_mut()
+            .run_system_once(move |mut commands: Commands, assets: Res<AssetServer>| {
+                spawn_remote_entity(
+                    &mut commands,
+                    &assets,
+                    &char_data,
+                    &ClientItemData::default(),
+                    &ClientRareEffects::default(),
+                    &ClientTextNames::default(),
+                    &crate::plugins::textdata::ClientUiStrings::default(),
+                    &crate::plugins::textdata::ClientTeleport::default(),
+                    &WorldOrigin::default(),
+                    entity.clone(),
+                );
+            })
+            .expect("the spawn runs");
+        app
+    }
+
+    /// The record of a champion, and the table with its row: 1031 `MaxHP`.
+    fn champion() -> (ClientCharacterData, SpawnedEntity) {
         const REF: u32 = 1;
         let mut row = vec![String::from("0"); 105];
         row[2] = "MOB_CH_CHAKJI".to_string();
@@ -2430,29 +2482,17 @@ mod test {
             interaction: None,
             kind: SpawnKind::Monster { extra: None },
         };
+        (char_data, champion)
+    }
 
-        let mut app = App::new();
-        app.add_plugins((
-            bevy::app::TaskPoolPlugin::default(),
-            bevy::asset::AssetPlugin::default(),
-        ));
-        app.world_mut()
-            .run_system_once(move |mut commands: Commands, assets: Res<AssetServer>| {
-                spawn_remote_entity(
-                    &mut commands,
-                    &assets,
-                    &char_data,
-                    &ClientItemData::default(),
-                    &ClientRareEffects::default(),
-                    &ClientTextNames::default(),
-                    &crate::plugins::textdata::ClientUiStrings::default(),
-                    &crate::plugins::textdata::ClientTeleport::default(),
-                    &WorldOrigin::default(),
-                    champion.clone(),
-                );
-            })
-            .expect("the spawn runs");
-
+    /// A champion's HP bar starts at twice its row's `MaxHP`. The numbers are
+    /// a captured champion's: a rarity-0 row of 1031 `MaxHP`, spawned with
+    /// byte 1, whose select answer carried 2062 HP [V capture, peer vSRO].
+    /// The row's own column says 0, so only the spawn's byte gives the factor.
+    #[test]
+    fn a_champion_spawns_with_twice_its_rows_hp() {
+        let (char_data, champion) = champion();
+        let mut app = in_view(char_data, champion);
         let mut monsters = app.world_mut().query::<&EntityVitals>();
         let vitals = monsters
             .single(app.world())
@@ -2460,53 +2500,96 @@ mod test {
         assert_eq!((vitals.hp, vitals.max_hp), (2062, 2062));
     }
 
+    /// One that is on its way when it comes into view walks on.
+    #[test]
+    fn who_comes_into_view_on_its_way_walks_on() {
+        let bound_for = |way: EntityMovement| {
+            let (char_data, mut monster) = champion();
+            monster.movement = Some(way);
+            let mut app = in_view(char_data, monster);
+            let mut walks = app.world_mut().query::<&RemoteMovement>();
+            walks.single(app.world()).expect("one monster").target
+        };
+        let to_the_next_region = EntityMovement {
+            has_destination: true,
+            dest_region: Some(0x0001),
+            dest_x: Some(20),
+            dest_y: Some(0xFFB3),
+            dest_z: Some(30),
+            ..default()
+        };
+        let goal = Vec3::new(-1940.0, 0.0, 30.0);
+        assert_eq!(bound_for(to_the_next_region), Some(goal));
+        let north = |source| EntityMovement {
+            source: Some(source),
+            angle: Some(0x4000),
+            ..default()
+        };
+        assert_eq!(bound_for(north(0)), None);
+        let goal = bound_for(north(1)).expect("it goes on in that direction");
+        assert!(goal.z > 100_000.0 && goal.x.abs() < 1.0, "{goal}");
+    }
+
+    /// Sent off in a direction, the character and anyone else walk on until they are told
+    /// to stand.
+    #[test]
+    fn a_direction_leads_on() {
+        let mut app = App::new();
+        app.add_message::<MovementResponse>()
+            .init_resource::<NetworkEntities>()
+            .init_resource::<WorldOrigin>()
+            .init_resource::<ActiveAttack>()
+            .init_resource::<EquippedWeapon>()
+            .init_resource::<PlayerCommands>()
+            .insert_resource(LocalPlayer {
+                unique_id: Some(1),
+                ..default()
+            })
+            .add_systems(Update, on_movement_response);
+        let here = Transform::from_xyz(5.0, 2.0, 7.0);
+        app.world_mut().spawn((Player, NetworkId(1), here));
+        let other = (NetworkId(2), RemoteMovement::default(), here);
+        let other = app.world_mut().spawn(other).id();
+        let mut sent_west = |moving| {
+            for unique_id in [1, 2] {
+                app.world_mut().write_message(MovementResponse {
+                    unique_id,
+                    angle: 0x8000,
+                    moving,
+                    ..default()
+                });
+            }
+            app.update();
+            let own = app.world().resource::<PlayerCommands>().move_destination();
+            [
+                own,
+                app.world().get::<RemoteMovement>(other).unwrap().target,
+            ]
+        };
+        for goal in sent_west(true) {
+            let way = goal.expect("it goes on in that direction") - here.translation;
+            // The client mirrors x.
+            assert!(way.x > 100_000.0 && way.z.abs() < 1.0, "{way}");
+        }
+        assert_eq!(sent_west(false), [None, None]);
+    }
+
     /// What a skill leaves on the ground has the uid its despawn names, and
     /// says of which skill it is.
     #[test]
     fn what_a_skill_leaves_on_the_ground_spawns() {
+        let (_, champion) = champion();
         let circle = SpawnedEntity {
             ref_id: packets::agent::entity_spawn::NO_MODEL,
             unique_id: 9,
-            position: packets::agent::character_data::SpawnPosition {
-                region: 0,
-                x: 0.0,
-                y: 0.0,
-                z: 0.0,
-                heading: 0,
-            },
-            name: None,
-            guild: None,
-            movement: None,
-            state: None,
             spawn_rarity: None,
-            talk_options: Vec::new(),
-            interaction: None,
             kind: SpawnKind::Skill {
                 unknown: 0x54,
                 skill_id: 155,
             },
+            ..champion
         };
-        let mut app = App::new();
-        app.add_plugins((
-            bevy::app::TaskPoolPlugin::default(),
-            bevy::asset::AssetPlugin::default(),
-        ));
-        app.world_mut()
-            .run_system_once(move |mut commands: Commands, assets: Res<AssetServer>| {
-                spawn_remote_entity(
-                    &mut commands,
-                    &assets,
-                    &ClientCharacterData::default(),
-                    &ClientItemData::default(),
-                    &ClientRareEffects::default(),
-                    &ClientTextNames::default(),
-                    &crate::plugins::textdata::ClientUiStrings::default(),
-                    &crate::plugins::textdata::ClientTeleport::default(),
-                    &WorldOrigin::default(),
-                    circle.clone(),
-                );
-            })
-            .expect("the spawn runs");
+        let mut app = in_view(ClientCharacterData::default(), circle);
         let mut objects = app.world_mut().query::<(&NetworkId, &SkillObject)>();
         let (uid, skill) = objects.single(app.world()).expect("one object");
         assert_eq!((uid.0, skill.0), (9, 155));

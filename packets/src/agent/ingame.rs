@@ -274,15 +274,17 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn put_coords(buf: &mut BytesMut, region: u16, x: i32, y: i32, z: i32) {
+fn put_coord(buf: &mut BytesMut, region: u16, v: i32) {
     if is_dungeon(region) {
-        buf.put_i32_le(x);
-        buf.put_i32_le(y);
-        buf.put_i32_le(z);
+        buf.put_i32_le(v);
     } else {
-        buf.put_i16_le(x as i16);
-        buf.put_i16_le(y as i16);
-        buf.put_i16_le(z as i16);
+        buf.put_i16_le(v as i16);
+    }
+}
+
+fn put_coords(buf: &mut BytesMut, region: u16, x: i32, y: i32, z: i32) {
+    for v in [x, y, z] {
+        put_coord(buf, region, v);
     }
 }
 
@@ -291,22 +293,20 @@ fn put_coords(buf: &mut BytesMut, region: u16, x: i32, y: i32, z: i32) {
 ///
 /// `1` is a destination: region plus raw region-local coordinates (a capture
 /// showed ×10 scaling made the server wrap the destination several regions
-/// over). `0` is a turn in place: a `moving` byte and a `u16` heading, no
-/// coordinates — the form the original client sends when the player steers
-/// without clicking a spot.
+/// over). `0` is a direction: a `moving` byte and a `u16` heading, no
+/// coordinates. The vSRO server leads the character on that way until it is told
+/// something else: 59 s and 2,958 units in one capture [V capture, peer vSRO].
 ///
-/// This type only had the destination form, so every turn-in-place frame failed
-/// to decode: measured with `dump_census` over 99 dump roots, **79 of 4,172**
-/// captured `0x7021` bodies are 4 bytes and were refused, **55 of them spoken
-/// by the original client**. All 79 read `00 01 <u16>`: kind 0, the same
-/// `moving` byte the response carries, and the heading. The 4,093 nine-byte
-/// bodies decode and re-encode byte-exactly.
+/// Over 99 dump roots, **79 of 4,172** captured `0x7021` bodies have this form,
+/// **55 of them spoken by the original client**. All 79 read `00 01 <u16>`:
+/// kind 0, the same `moving` byte the response carries, and the heading. The
+/// 4,093 nine-byte bodies decode and re-encode byte-exactly.
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum MovementRequest {
     /// Kind `1`: go to this spot.
     ToLocation { region: u16, x: i32, y: i32, z: i32 },
-    /// Kind `0`: turn in place to this heading. `u16` over the full circle,
-    /// like [`MovementResponse::angle`].
+    /// Kind `0`: go on in this direction. `u16` over the full circle, like
+    /// [`MovementResponse::angle`].
     ToAngle { angle: u16 },
 }
 
@@ -321,8 +321,7 @@ impl From<MovementRequest> for Bytes {
             }
             MovementRequest::ToAngle { angle } => {
                 buf.put_u8(0);
-                // Every one of the 79 captured turn frames carries `01` here,
-                // as does the response's own turn branch.
+                // All 79 captured frames of this form carry `01` here.
                 buf.put_u8(1);
                 buf.put_u16_le(angle);
             }
@@ -349,10 +348,9 @@ impl TryFrom<Bytes> for MovementRequest {
     }
 }
 
-/// 0xB021 — server → client movement update. We surface `unique_id` + the
-/// destination (or `angle` when it's a turn-in-place); the trailing source
-/// position is parsed to stay in sync but not exposed.
-#[derive(Message, Clone, Debug, PartialEq)]
+/// 0xB021 — server → client movement update: `unique_id` goes to a destination,
+/// or in the direction `angle`.
+#[derive(Message, Clone, Debug, Default, PartialEq)]
 pub struct MovementResponse {
     pub unique_id: u32,
     pub has_destination: bool,
@@ -363,6 +361,23 @@ pub struct MovementResponse {
     pub z: i32,
     /// Valid when `!has_destination`: heading.
     pub angle: u16,
+    /// Valid when `!has_destination`: it goes on in that direction, as 26 of 26
+    /// such frames say [V capture, peer vSRO]. Another server says with 0 here
+    /// that it stands (6,327 frames).
+    pub moving: bool,
+    /// Where it sets out. All 26 frames with a direction name it, and most of
+    /// those with a destination [V capture, peer vSRO].
+    pub source: Option<MovementSource>,
+}
+
+/// Where a [`MovementResponse`] starts, region-local. On the wire x and z are
+/// tenths, as wide as the region has them; tenths in a dungeon are [U].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MovementSource {
+    pub region: u16,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
 }
 
 impl TryFrom<Bytes> for MovementResponse {
@@ -374,11 +389,7 @@ impl TryFrom<Bytes> for MovementResponse {
         let mut out = MovementResponse {
             unique_id,
             has_destination,
-            region: 0,
-            x: 0,
-            y: 0,
-            z: 0,
-            angle: 0,
+            ..Default::default()
         };
         if has_destination {
             out.region = r.u16()?;
@@ -386,15 +397,17 @@ impl TryFrom<Bytes> for MovementResponse {
             out.y = r.coord(out.region)?;
             out.z = r.coord(out.region)?;
         } else {
-            let _moving = r.u8()?;
+            out.moving = r.u8()? != 0;
             out.angle = r.u16()?;
         }
-        // Optional source position: region, X (short/int), Y (always f32), Z.
-        if matches!(r.opt_u8(), Some(1)) {
-            let src_region = r.u16()?;
-            let _ = r.coord(src_region)?;
-            let _ = r.f32()?;
-            let _ = r.coord(src_region)?;
+        if r.opt_u8() == Some(1) {
+            let region = r.u16()?;
+            out.source = Some(MovementSource {
+                region,
+                x: r.coord(region)? as f32 / 10.0,
+                y: r.f32()?,
+                z: r.coord(region)? as f32 / 10.0,
+            });
         }
         Ok(out)
     }
@@ -409,10 +422,17 @@ impl From<MovementResponse> for Bytes {
             buf.put_u16_le(p.region);
             put_coords(&mut buf, p.region, p.x, p.y, p.z);
         } else {
-            buf.put_u8(1); // moving
+            buf.put_u8(p.moving as u8);
             buf.put_u16_le(p.angle);
         }
-        buf.put_u8(0); // has_source = 0
+        buf.put_u8(p.source.is_some() as u8);
+        if let Some(MovementSource { region, x, y, z }) = p.source {
+            let tenths = |v: f32| (v * 10.0).round() as i32;
+            buf.put_u16_le(region);
+            put_coord(&mut buf, region, tenths(x));
+            buf.put_f32_le(y);
+            put_coord(&mut buf, region, tenths(z));
+        }
         buf.freeze()
     }
 }
@@ -452,16 +472,17 @@ pub struct MovementAngleResponse {
     pub angle: u16,
 }
 
-/// 0x7024 — client → server: the heading the character is **actually** facing
-/// while it turns in place. `0x7021` kind 0 names the *target* of a turn; this
-/// reports the facing itself and keeps coming while the character rotates, so a
-/// peer that reads only `0x7021` sees where a turn ends but not its course.
+/// 0x7024 — client → server: the heading the character is **actually** facing.
+/// It follows an order in a direction (`0x7021` kind 0) and keeps coming while
+/// the character turns. It steers nobody: after 52 of them within 16 s a
+/// character that went in a direction was 0.2 units off its straight line, not
+/// the 6.5 that they would have led it aside [V capture, peer vSRO].
 ///
 /// 80 frames in two original-client sessions (`proxy-local/c2s` 75,
 /// `capture-orig/.../S2-progress/c2s` 5), swept over every dump root this
 /// workspace has. Every one is exactly **two bytes** — no trailing flag, no
 /// timestamp — across 49 distinct values spread over the whole circle. Each of
-/// the 24 `0x7021` turn-in-place frames in those sessions is followed by a
+/// the 24 `0x7021` frames with a direction in those sessions is followed by a
 /// `0x7024` 6–20 ms later (median 13 ms) carrying the *same* heading bytes: 22
 /// of 24 identical or within two units. That pairing, not a guess, is what
 /// fixes the width and the encoding — the same `0..=u16::MAX → 0..2π` heading
@@ -473,11 +494,20 @@ pub struct MovementAngleResponse {
 /// original client sends it in both captured sessions, and the vSRO GameServer
 /// dispatches it to a real handler (server dispatch table).
 ///
-/// `[U]` — *when* the client sends one. One session answers every turn with a
-/// `0x7024` (19 of 19), the other only 5 of 53; the condition is not settled,
-/// so nothing here should be read as "one per turn".
+/// `[U]` — *when* the client sends one. In one session a `0x7024` follows every
+/// direction (19 of 19), in the other only 5 of 53; the condition is not
+/// settled, so nothing here should be read as "one per direction".
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct MovementAngleRequest {
+    pub angle: u16,
+}
+
+/// 0x7023 — client → server: the character stands, if it goes in a direction
+/// (`0x7021` kind 0). One that goes to a destination goes on
+/// [F OpenVSRO, e404152d5]. No capture has one.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct MovementStopRequest {
+    /// As wide as the one of [`MovementAngleRequest`]; what it says is [U].
     pub angle: u16,
 }
 
@@ -6115,11 +6145,11 @@ mod test {
         assert_eq!(decoded, req);
     }
 
-    /// The form this type was missing: 79 of 4,172 captured `0x7021` bodies are
-    /// a turn in place, 55 of them from the original client, and every one reads
-    /// `00 01 <u16>`. The most frequent body in the corpus is the first case.
+    /// 79 of 4,172 captured `0x7021` bodies name a direction, 55 of them from
+    /// the original client, and every one reads `00 01 <u16>`. The most frequent
+    /// body in the corpus is the first case.
     #[test]
-    fn movement_request_turn_in_place_is_the_four_byte_form() {
+    fn movement_request_in_a_direction_is_the_four_byte_form() {
         for (wire, angle) in [
             (Bytes::from_static(&[0x00, 0x01, 0xdc, 0xce]), 52956u16),
             (Bytes::from_static(&[0x00, 0x01, 0x24, 0xc0]), 49188),
@@ -6156,11 +6186,55 @@ mod test {
             x: 10580,
             y: -77,
             z: 14260,
-            angle: 0,
+            ..Default::default()
         };
         let bytes: Bytes = resp.clone().into();
         let decoded: MovementResponse = bytes.try_into().unwrap();
         assert_eq!(decoded, resp);
+    }
+
+    /// Who goes in a direction, and who stands and looks there.
+    ///
+    /// Witness: the vSRO server, `S2-progress/0xb021.log` 09:45:28.373, and
+    /// another server for the second, `aktiv1/0xb021.log` 14:10:56.533. That one
+    /// writes the place in whole units.
+    #[test]
+    fn a_direction_comes_with_the_place_it_starts_from() {
+        for (wire, unique_id, angle, moving, region, [x, y, z]) in [
+            (
+                [
+                    0xC7, 0x05, 0x00, 0x00, 0x00, 0x01, 0xD1, 0xD0, 0x01, 0xA9, 0x5E, 0x7D, 0x29,
+                    0xCB, 0xA4, 0xC5, 0xC3, 0x6B, 0x08,
+                ],
+                1479,
+                0xD0D1,
+                true,
+                0x5EA9,
+                [1062.1, -395.28745, 215.5],
+            ),
+            (
+                [
+                    0x03, 0x20, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xBF, 0x01, 0xA8, 0x61, 0xC9, 0x03,
+                    0x00, 0x00, 0x00, 0x00, 0x71, 0x01,
+                ],
+                8195,
+                0xBFFF,
+                false,
+                0x61A8,
+                [96.9, 0.0, 36.9],
+            ),
+        ] {
+            let wire = Bytes::copy_from_slice(&wire);
+            let told = MovementResponse {
+                unique_id,
+                angle,
+                moving,
+                source: Some(MovementSource { region, x, y, z }),
+                ..Default::default()
+            };
+            assert_eq!(MovementResponse::try_from(wire.clone()).unwrap(), told);
+            assert_eq!(Bytes::from(told), wire);
+        }
     }
 
     #[test]
