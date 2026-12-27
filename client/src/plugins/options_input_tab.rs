@@ -4,10 +4,10 @@
 //! `OptionSet.csv` names — so the tab's contents are grounded in the user's own
 //! data file rather than a hand-written menu. Clicking a row's key button arms a
 //! capture; the next key press is translated to a Win32 VK code and stored in
-//! [`GameOptions`], which the settings plugin persists on change. A binding that
-//! collides with another action is shown in red on both rows rather than being
-//! rejected — two actions on one key is a state the option stream can hold, so the
-//! UI surfaces it instead of silently repairing it.
+//! [`GameOptions`], which the settings plugin persists on change. The key leaves the
+//! action that had it, and the keys of the game itself are refused, as in the
+//! original (`GameOptions::bind_key`). A file can still hold one key for two
+//! actions; both rows are red then.
 //!
 //! The pane also carries the vanilla **mouse two-state radio** (`SROptionSet`
 //! id 3101, `isMouseShortcutSwapped`): wheel-changes-view vs wheel-uses-shortcut,
@@ -18,6 +18,7 @@
 //! Labels: the CSV `Name` column is an identifier (`KeyInventory`), not a caption.
 //! The rows have the captions of the original (`KeyAction::caption`).
 
+use bevy::input::InputSystems;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
@@ -26,6 +27,7 @@ use crate::assets::resinfo::interface_text::font_index_px;
 use crate::plugins::config::input::MouseScheme;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::scroll_bar::spawn_scroll_list;
+use crate::plugins::options_window::{OptionsTab, OptionsWindow};
 use crate::plugins::settings::keymap::KEY_ACTIONS;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::settings::tooltip::{attach_tooltip, spawn_tooltip_line};
@@ -94,10 +96,12 @@ pub struct OptionsInputTabPlugin;
 
 impl Plugin for OptionsInputTabPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<KeyCapture>().add_systems(
+        app.init_resource::<KeyCapture>();
+        // before anything else hears the key
+        app.add_systems(PreUpdate, capture_pressed_key.after(InputSystems));
+        app.add_systems(
             Update,
             (
-                capture_pressed_key,
                 refresh_binding_labels,
                 // The radio repaint needs the two app-level resources the pane
                 // itself needs (the config it reports and the art it loads); the
@@ -443,27 +447,27 @@ fn refresh_mouse_radio(
     }
 }
 
-/// While a row is armed, the next press becomes its binding.
-///
-/// Escape cancels instead of binding — it is the window's own close key and is not
-/// a `KeyMap` action, so it must stay unbindable. A key with no VK code is refused
-/// (the capture stays armed) rather than stored as a value we could not read back.
+/// While a row is armed, the next press becomes its key, and nothing else hears
+/// it. Escape gives up. A key that cannot be bound leaves the row armed.
 fn capture_pressed_key(
-    keys: Res<ButtonInput<KeyCode>>,
+    windows: Query<&OptionsWindow>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
     mut capture: ResMut<KeyCapture>,
     mut options: ResMut<GameOptions>,
 ) {
     let Some(id) = capture.0 else {
         return;
     };
-    let Some(&key) = keys.get_just_pressed().next() else {
-        return;
-    };
-    if key == KeyCode::Escape {
+    let mut tabs = windows.iter().map(|window| window.active);
+    if !tabs.any(|tab| tab == OptionsTab::Input) {
         capture.0 = None;
         return;
     }
-    if options.bind_key(id, key) {
+    let Some(&key) = keys.get_just_pressed().next() else {
+        return;
+    };
+    keys.clear_just_pressed(key);
+    if key == KeyCode::Escape || options.bind_key(id, key) {
         capture.0 = None;
     }
 }
@@ -626,8 +630,8 @@ mod tests {
     #[test]
     fn resetting_all_bindings_restores_every_default() {
         let mut options = GameOptions::default();
-        assert!(options.bind_key(3002, KeyCode::F9));
-        assert!(options.bind_key(3003, KeyCode::F10));
+        assert!(options.bind_key(3002, KeyCode::KeyJ));
+        assert!(options.bind_key(3003, KeyCode::KeyK));
 
         reset_all_bindings(&mut options);
 
@@ -698,40 +702,62 @@ mod tests {
         assert!(LABEL_W + KEY_BTN_W <= list.size().x, "the bar covers a key");
     }
 
-    /// Arming a row and pressing a key binds it; Escape cancels instead.
-    #[test]
-    fn an_armed_row_binds_the_next_press_and_escape_cancels() {
+    /// An app with the Key Map page in front.
+    fn page_app() -> App {
         let mut app = App::new();
         app.init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<GameOptions>()
             .add_plugins(OptionsInputTabPlugin);
+        let active = OptionsTab::Input;
+        app.world_mut().spawn(OptionsWindow { active });
+        app
+    }
 
-        app.world_mut().resource_mut::<KeyCapture>().0 = Some(3002);
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::F7);
+    /// Arms the row of `id`, presses `key` and tells which row is armed then.
+    fn press_for(app: &mut App, id: u16, key: KeyCode) -> Option<u16> {
+        let world = app.world_mut();
+        world.resource_mut::<KeyCapture>().0 = Some(id);
+        let mut keys = world.resource_mut::<ButtonInput<KeyCode>>();
+        keys.reset_all();
+        keys.press(key);
         app.update();
+        app.world().resource::<KeyCapture>().0
+    }
 
-        assert_eq!(app.world().resource::<KeyCapture>().0, None);
-        assert_eq!(
-            app.world().resource::<GameOptions>().key_for(3002),
-            Some(KeyCode::F7)
+    fn heard(app: &App, key: KeyCode) -> bool {
+        let keys = app.world().resource::<ButtonInput<KeyCode>>();
+        keys.just_pressed(key)
+    }
+
+    #[test]
+    fn an_armed_row_takes_the_next_press() {
+        let mut app = page_app();
+        let inventory = |app: &App| app.world().resource::<GameOptions>().key_for(3002);
+
+        assert_eq!(press_for(&mut app, 3002, KeyCode::KeyJ), None);
+        assert_eq!(inventory(&app), Some(KeyCode::KeyJ));
+        assert!(
+            !heard(&app, KeyCode::KeyJ),
+            "it would do what it did before"
         );
 
-        // Escape must not become a binding — it closes the window.
-        app.world_mut().resource_mut::<KeyCapture>().0 = Some(3003);
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .clear();
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::Escape);
-        app.update();
+        let armed = press_for(&mut app, 3002, KeyCode::Digit1);
+        assert_eq!(armed, Some(3002), "the digits belong to the quick slots");
 
-        assert_eq!(app.world().resource::<KeyCapture>().0, None);
-        assert_eq!(
-            app.world().resource::<GameOptions>().key_for(3003),
-            Some(KeyCode::KeyS)
-        );
+        assert_eq!(press_for(&mut app, 3002, KeyCode::Escape), None);
+        assert!(!heard(&app, KeyCode::Escape), "it would close the window");
+        assert_eq!(inventory(&app), Some(KeyCode::KeyJ));
+    }
+
+    #[test]
+    fn an_armed_row_does_not_outlive_its_page() {
+        let mut app = page_app();
+        let mut windows = app.world_mut().query::<&mut OptionsWindow>();
+        windows.single_mut(app.world_mut()).unwrap().active = OptionsTab::Video;
+
+        assert_eq!(press_for(&mut app, 3002, KeyCode::KeyJ), None);
+        assert!(heard(&app, KeyCode::KeyJ));
+        let options = app.world().resource::<GameOptions>();
+        assert_eq!(options.key_for(3002), Some(KeyCode::KeyI));
     }
 }

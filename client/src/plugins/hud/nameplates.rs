@@ -674,7 +674,7 @@ mod tests {
     /// Alt/Shift/Ctrl entry at all, so `bind_key(_, KeyCode::AltLeft)` returns
     /// `false` and stores nothing. Binding modifiers at all is a keymap-table
     /// gap, not a nameplate one.
-    const HELD: KeyCode = KeyCode::F5;
+    const HELD: KeyCode = KeyCode::KeyJ;
 
     /// Bound to `Z` out of the box (`SROptionSet.dat` id 3012 = `0x5A`;
     /// `OptionSet.csv` alone declares no default), so the
