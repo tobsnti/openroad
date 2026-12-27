@@ -1667,7 +1667,9 @@ fn spawn_remote_entity(
                 Name::from(format!("skill {skill_id} on the ground")),
                 NetworkId(entity.unique_id),
                 SkillObject(*skill_id),
-                NeedsGroundSnap,
+                NeedsGroundSnap {
+                    server_y: Some(transform.translation.y),
+                },
                 transform,
             ));
         }
