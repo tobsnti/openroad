@@ -35,6 +35,10 @@ pub struct EffectTrail {
     /// Whether the mesh currently holds no ribbon: empty trails skip the
     /// rebuild (and the GPU reupload a `meshes.get_mut` alone would cause).
     empty: bool,
+    /// Just spawned, or armed again from the pool. Its `GlobalTransform` is that
+    /// of nothing or of its last life until the end of the frame, and a sample
+    /// of it would draw a line from there across the screen.
+    placeless: bool,
 }
 
 impl EffectTrail {
@@ -44,6 +48,7 @@ impl EffectTrail {
             history: VecDeque::new(),
             max_age,
             empty: true,
+            placeless: true,
         }
     }
 }
@@ -77,6 +82,7 @@ pub fn update_effect_trails(
         // Parked (pooled) trail particles drop their ribbon so a re-arm
         // starts clean instead of flashing the previous life's ghost.
         if pooled {
+            trail.placeless = true;
             if !trail.empty {
                 trail.history.clear();
                 trail.empty = true;
@@ -85,6 +91,9 @@ pub fn update_effect_trails(
                 }
                 *aabb = Aabb::default();
             }
+            continue;
+        }
+        if std::mem::take(&mut trail.placeless) {
             continue;
         }
         for sample in trail.history.iter_mut() {
@@ -230,6 +239,43 @@ fn clear_ribbon(mesh: &mut Mesh) {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::effects::{components::PooledParticle, EffectPlaybackSpeed};
+    use bevy::prelude::{App, Update, World};
+
+    /// The monster that died sent its two lights up with a line each from the
+    /// origin of the world.
+    #[test]
+    fn a_ribbon_begins_where_its_node_is() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<EffectPlaybackSpeed>()
+            .init_resource::<Assets<Mesh>>()
+            .add_systems(Update, update_effect_trails);
+        let trail = EffectTrail::new(Handle::default(), 1.0);
+        let node = (trail, GlobalTransform::IDENTITY, Aabb::default());
+        let node = app.world_mut().spawn(node).id();
+        let start = |world: &World| {
+            let history = &world.get::<EffectTrail>(node).unwrap().history;
+            history.front().map(|sample| sample.a.x)
+        };
+        let go = |app: &mut App, x: f32| {
+            let place = GlobalTransform::from_xyz(x, 0.0, 0.0);
+            app.world_mut().entity_mut(node).insert(place);
+            app.update();
+        };
+
+        app.update();
+        go(&mut app, 50.0);
+        go(&mut app, 51.0);
+        assert_eq!(start(app.world()), Some(50.0));
+
+        app.world_mut().entity_mut(node).insert(PooledParticle);
+        app.update();
+        app.world_mut().entity_mut(node).remove::<PooledParticle>();
+        app.update();
+        go(&mut app, 90.0);
+        assert_eq!(start(app.world()), Some(90.0));
+    }
 
     /// `MeshAllocator` warns `Mesh … contains no vertices.` (Bevy 0.20; a
     /// `slab_allocator: Use-after-free` pair in 0.19) for every
