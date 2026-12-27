@@ -1,3 +1,4 @@
+mod ailing;
 mod ailment;
 mod area;
 mod attack;

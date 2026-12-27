@@ -82,14 +82,19 @@ pub(super) fn guard(world: &World, uid: u32, skill: &AttackSkill) -> Guard {
 
 /// The HP that hits on `uid` are taken off.
 pub(super) fn hp(world: &mut World, uid: u32) -> &mut u32 {
+    if world.rides(uid) {
+        return &mut world.mount_mut(uid).expect("it rides").hp;
+    }
+    own_hp(world, uid)
+}
+
+/// The HP of `uid` itself, in the saddle too.
+pub(super) fn own_hp(world: &mut World, uid: u32) -> &mut u32 {
     if world.monster(uid).is_some() {
         return &mut world.monster_mut(uid).expect("it is there").hp;
     }
     if world.companion(uid).is_some() {
         return &mut world.companion_mut(uid).expect("it is there").hp;
-    }
-    if world.rides(uid) {
-        return &mut world.mount_mut(uid).expect("it rides").hp;
     }
     let player = world.player_mut(uid).expect("it is there to be hit");
     &mut player.character.hp
