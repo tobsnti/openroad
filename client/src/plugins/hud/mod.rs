@@ -350,7 +350,9 @@ mod test {
         // three were wrong for 955 of the 957 shipped paths; one function with
         // corpus-fed tests replaces them. Pure, no systems, no state.
         // `layer` names what lies above what: constants.
-        const HELPERS: [&str; 10] = [
+        // `message_box` builds the boxes of `ifmessagebox.txt` for whoever asks:
+        // no systems and no state.
+        const HELPERS: [&str; 11] = [
             "art",
             "game_window",
             "modal_dialog",
@@ -361,6 +363,7 @@ mod test {
             "quest_reward_confirm",
             "context_menu",
             "layer",
+            "message_box",
         ];
 
         let registry = registry();

@@ -149,6 +149,12 @@ mod test {
     }
 
     fn build(app: &mut App, window: &LayoutWindow) -> (Entity, LayoutEntities) {
+        let spawned = spawn(app, window);
+        app.update();
+        spawned
+    }
+
+    fn spawn(app: &mut App, window: &LayoutWindow) -> (Entity, LayoutEntities) {
         let world = app.world_mut();
         let server = world.resource::<AssetServer>().clone();
         let mut queue = bevy::ecs::world::CommandQueue::default();
@@ -161,7 +167,6 @@ mod test {
             window,
         );
         queue.apply(world);
-        app.update();
         spawned
     }
 
@@ -399,7 +404,9 @@ mod test {
             (!piece.starts_with("mid_")).then_some(UVec2::splat(4))
         };
         let mut app = ui_app();
-        let (_, spawned) = build(&mut app, window);
+        // The art is there before the first frame, in which all loads may have
+        // failed already.
+        let (_, spawned) = spawn(&mut app, window);
         give_art(&mut app, &sizes);
         let frame = spawned.by_name["GDR_FRAME"];
         for _ in 0..200 {

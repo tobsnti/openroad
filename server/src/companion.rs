@@ -231,14 +231,14 @@ mod tests {
     use crate::refdata::RefData;
     use crate::world::SessionId;
 
-    /// Hero with a wolf at the eastern edge of the region, and Ada two regions
+    /// Hero with a wolf at the eastern edge of the region, and Ada two squares
     /// further east, who sees neither.
     fn scene() -> (World, [(SessionId, u32); 2], u32) {
         let mut refdata = RefData::default();
         refdata.add_characters(&pet_rows()).unwrap();
-        let mut ada = character("Ada", 100.0, 1419.0);
+        let mut ada = character("Ada", 400.0, 1419.0);
         let (x, z) = sector(REGION);
-        ada.position.region = region_id(x + 2, z);
+        ada.position.region = region_id(x + 1, z);
         let cast = vec![character("Hero", 1890.0, 1419.0), ada];
         let (mut world, who) = shard(refdata, |_| {}, cast);
         let (kind, data) = world.refdata().companion(WOLF).unwrap();
@@ -304,5 +304,17 @@ mod tests {
         steps(&mut world, 60);
         assert_eq!(opcodes(&frames(&mut world, ada)), [0xB021, 0x3016]);
         assert_eq!(world.companion(wolf).unwrap().position.x, 1870.0);
+    }
+
+    #[test]
+    fn who_walks_away_from_a_companion_no_longer_sees_it() {
+        let (mut world, [_, (ada, uid)], wolf) = scene();
+        let (x, z) = sector(REGION);
+        for (east, sees) in [(1, true), (2, false)] {
+            let at = &mut world.player_mut(uid).unwrap().character.position;
+            (at.region, at.x) = (region_id(x + east, z), 100.0);
+            sight::update(&mut world, &[uid]);
+            assert_eq!(world.knows(ada, wolf), sees, "{east} regions east");
+        }
     }
 }

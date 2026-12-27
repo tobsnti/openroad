@@ -706,6 +706,14 @@ mod tests {
         }
     }
 
+    /// The strip with the class is what the taller plate has more, so a click on it does not
+    /// reach the world.
+    #[test]
+    fn the_class_of_a_monster_stands_on_its_plate() {
+        let (_, top, _, height) = RARITY_ROW;
+        assert!(FRAME_COMMON.3 <= top && top + height <= FRAME_SPECIAL.3);
+    }
+
     /// Every player and every NPC used to render with the monster frame, because
     /// the selection only looked at whether a rarity component was present.
     #[test]

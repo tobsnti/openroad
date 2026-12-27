@@ -3,8 +3,8 @@
 //! Idea: the data names only a button's base image; its other states lie
 //! next to it by name ending (`com_button.ddj`, `com_button_focus.ddj`,
 //! `com_button_press.ddj`, `com_button_disable.ddj`). There is no `_hover`
-//! art: hover shows `_focus`. A state whose image is not loaded (the file
-//! is missing, as `_disable` is for about 200 buttons) shows the base image.
+//! art: hover shows `_focus`. A state without its image (the file is missing,
+//! as `_disable` is for about 200 buttons) shows the base image.
 
 use bevy::asset::HandleTemplate;
 use bevy::log::warn_once;
@@ -27,6 +27,17 @@ pub struct ImageButtonStyle {
     pub press: Handle<Image>,
     #[template(HandleTemplate<Image>)]
     pub disable: Handle<Image>,
+}
+
+/// The label of the image that a loader gives for a file that is not there. A
+/// name that stands in the data shows it; one that the data only implies, a
+/// button's state or a piece of a frame, is left out ([`drawable`]).
+pub const MISSING: &str = "missing";
+
+/// The image of `handle`, once it is loaded and unless it is [`MISSING`].
+pub(crate) fn drawable<'a>(images: &'a Assets<Image>, handle: &Handle<Image>) -> Option<&'a Image> {
+    let image = images.get(handle)?;
+    (image.texture_descriptor.label != Some(MISSING)).then_some(image)
 }
 
 /// The name endings of a button's states, next to its base image.
@@ -69,7 +80,7 @@ pub fn update_image_button_visuals(
             (_, _, true) => &style.hover,
             _ => &style.normal,
         };
-        if !images.contains(target) {
+        if drawable(&images, target).is_none() {
             target = &style.normal;
         }
         if image.image != *target {
@@ -174,10 +185,18 @@ mod tests {
     /// their base image instead of nothing.
     #[test]
     fn a_state_without_its_image_shows_the_base_image() {
-        let (app, entity, style) = app_with_button(
+        let (mut app, entity, style) = app_with_button(
             &["x/b.ddj", "x/b_focus.ddj"],
             (Hovered(true), InteractionDisabled),
         );
+        assert_eq!(shown(&app, entity), style.normal);
+
+        // nor does the image that stands in for the file
+        let mut stand_in = Image::default();
+        stand_in.texture_descriptor.label = Some(MISSING);
+        let mut images = app.world_mut().resource_mut::<Assets<Image>>();
+        images.insert(&style.disable, stand_in).unwrap();
+        app.update();
         assert_eq!(shown(&app, entity), style.normal);
     }
 

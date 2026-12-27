@@ -59,7 +59,7 @@ use sro_layout::tree::{self, CtlKey, LayoutNode};
 use crate::loader::InterfaceTextAsset;
 use crate::node::{abs_node, quarter_turned, text_px};
 use crate::properties::Properties;
-use crate::skin::{update_image_button_visuals, ImageButtonStyle};
+use crate::skin::{drawable, update_image_button_visuals, ImageButtonStyle};
 use crate::strings::UiStrings;
 
 /// Registers the layout cache, the systems that finish art-size-dependent
@@ -367,6 +367,8 @@ pub fn spawn_node(
             entity.insert(ImageNode {
                 image: image.clone(),
                 image_mode,
+                // the margins of its `ClientRect` move the text alone
+                visual_box: VisualBox::BorderBox,
                 ..default()
             });
             if node.class == "CIFButton" {
@@ -520,12 +522,12 @@ fn resolve_layout_frames(
 ) {
     for (entity, frame) in &pending {
         // A piece the data does not have is left out once its load has
-        // failed: `com_lattice_` has only the corners.
+        // failed or brought a stand-in: `com_lattice_` has only the corners.
         let mut sizes = [None; 8];
         let mut waiting = false;
         for (size, piece) in sizes.iter_mut().zip(&frame.pieces) {
             match images.get(piece) {
-                Some(image) => *size = Some(image.size_f32()),
+                Some(_) => *size = drawable(&images, piece).map(Image::size_f32),
                 None => waiting |= !asset_server.load_state(piece).is_failed(),
             }
         }
@@ -624,6 +626,25 @@ mod test {
                     UV_LT=POINT,"0,0"
                     UV_RB=POINT,"0.5,0.5"
                     UV_RT=POINT,"0.5,0"
+                    VAlign=INTEGER,"0"
+                }
+                GDR_BUTTON:CIFButton
+                {
+                    ClientRect=RECT,"0,6,0,0"
+                    Color=COLOR,"255,255,255,255"
+                    DDJ=STRING,"interface\\ifcommon\\com_button.ddj"
+                    FontColor=COLOR,"255,255,255,255"
+                    FontIndex=INTEGER,"0"
+                    HAlign=INTEGER,"1"
+                    ID=INTEGER,"22"
+                    Rect=RECT,"20,320,76,24"
+                    Style=INTEGER,"0"
+                    SubSection=STRING,""
+                    Text=STRING,"UIIT_CTL_NO"
+                    UV_LB=POINT,"0,1"
+                    UV_LT=POINT,"0,0"
+                    UV_RB=POINT,"1,1"
+                    UV_RT=POINT,"1,0"
                     VAlign=INTEGER,"0"
                 }
                 GDR_FRAME:CIFFrame
@@ -813,9 +834,13 @@ mod test {
     #[test]
     fn a_frame_that_is_gone_leaves_no_pieces() {
         let mut app = App::new();
-        let mut images = Assets::<Image>::default();
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+        ))
+        .init_asset::<Image>();
+        let mut images = app.world_mut().resource_mut::<Assets<Image>>();
         let piece = images.add(Image::default());
-        app.insert_resource(images);
         let frame = LayoutFrame {
             pieces: std::array::from_fn(|_| piece.clone()),
             turns_sides: false,
@@ -862,6 +887,7 @@ mod test {
                 [
                     control(section, "GDR_LABEL").unwrap(),
                     control(section, "GDR_BOX").unwrap(),
+                    control(section, "GDR_BUTTON").unwrap(),
                 ]
                 .into_iter(),
                 parent,
@@ -883,6 +909,17 @@ mod test {
             world.get::<ImageNode>(boxed).unwrap().color,
             Color::WHITE,
             "the editor Color is not a tint"
+        );
+
+        let button = spawned.by_id[&22];
+        assert_eq!(
+            world.get::<Node>(button).unwrap().padding.top,
+            Val::Px(12.0)
+        );
+        assert_eq!(
+            world.get::<ImageNode>(button).unwrap().visual_box,
+            VisualBox::BorderBox,
+            "the margins of a button move its text, not its art"
         );
 
         let label_node = world.get::<Node>(label).unwrap();

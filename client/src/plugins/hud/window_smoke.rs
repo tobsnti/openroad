@@ -57,7 +57,7 @@ use super::stall::model::{StallState, StallTradingState};
 use super::stall::stock::{StockModal, StockTarget};
 use super::system_message::model::{SystemMessageLog, SYSTEM_MESSAGE_HISTORY_CAP};
 use super::system_message::ui::{Chrome, LayoutPending, Lines, SystemMessageWindow};
-use super::target_window::{spawn_target_window, update_target_buff_row, TwBuffRow};
+use super::target_window::{spawn_target_window, update_target_buff_row, TwBuffRow, TwRarityRow};
 use super::toast::{ShowToast, Toast, ToastKind};
 use super::underbar::model::{PlayerProgress, QuickSlots};
 use super::underbar::ui::spawn_underbar;
@@ -981,19 +981,25 @@ fn a_standing_surface_takes_the_click_where_it_draws() {
     app.update();
     app.update();
 
+    // the class of a monster stands only on the taller plate, which the window has not here
     let world = app.world_mut();
-    let mut hidden = world.query::<&mut Visibility>();
+    let mut hidden = world.query_filtered::<&mut Visibility, Without<TwRarityRow>>();
     for mut visibility in hidden.iter_mut(world) {
         *visibility = Visibility::Inherited;
     }
     app.update();
 
     let world = app.world_mut();
-    let mut pictures = world.query::<(&ImageNode, &UiGlobalTransform, &ComputedNode)>();
+    let mut pictures = world.query::<(
+        &ImageNode,
+        &UiGlobalTransform,
+        &ComputedNode,
+        &InheritedVisibility,
+    )>();
     let mut places: Vec<(String, Vec2)> = pictures
         .iter(world)
-        .filter(|(_, _, node)| node.size() != Vec2::ZERO)
-        .map(|(picture, transform, _)| {
+        .filter(|(_, _, node, shown)| shown.get() && node.size() != Vec2::ZERO)
+        .map(|(picture, transform, ..)| {
             (format!("{:?}", picture.image.path()), transform.translation)
         })
         .collect();

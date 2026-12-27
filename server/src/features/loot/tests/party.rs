@@ -52,9 +52,9 @@ fn gold(world: &World, cast: [(SessionId, u32); 3]) -> [u64; 3] {
     cast.map(|(_, uid)| world.player(uid).unwrap().character.gold)
 }
 
-/// Kiro picks up gold three times. Rin, 1048 units away from Hero, sees it but
-/// is too far for a part. Kiro and Hero get 50 of 101; the odd one goes first to
-/// Hero, who leads, then to Kiro. The single piece is all Hero's again. The
+/// Kiro picks up gold three times. Rin, 1048 units away from Hero, does not see
+/// it and is too far for a part. Kiro and Hero get 50 of 101; the odd one goes
+/// first to Hero, who leads, then to Kiro. The single piece is all Hero's again. The
 /// clients are told the gold of their own character and to show what came in
 /// (0x304E `01 <u64> 01`), and not even Kiro's is sent a 0xB034.
 #[test]
@@ -81,7 +81,7 @@ fn a_party_divides_the_gold_one_of_it_picks_up() {
         };
         let mut kiro = sees(kiro);
         kiro.push((0xB074, vec![2, 0]));
-        assert_eq!(told, [sees(hero), kiro, sees(None)]);
+        assert_eq!(told, [sees(hero), kiro, vec![]]);
     }
     assert_eq!(gold(&world, cast), [102, 101, 0]);
 }

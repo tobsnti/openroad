@@ -891,6 +891,7 @@ mod test {
         let mut app = App::new();
         app.init_resource::<SelectedEntity>()
             .init_resource::<Tables>()
+            .init_resource::<FreePvpState>()
             .add_message::<ActionOrder>()
             .add_message::<TargetMenuAction>()
             .add_message::<AttackOrder>()
