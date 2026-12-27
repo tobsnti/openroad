@@ -56,6 +56,9 @@ in a document.
 
 ## Running a release build
 
+> There is no release to download yet. Until there is one, build it yourself:
+> [Getting Started](#getting-started), then `make build release`.
+
 Want to *play* rather than develop? Download the zip for your platform from
 Releases, unzip it, and:
 
