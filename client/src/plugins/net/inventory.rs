@@ -495,7 +495,7 @@ impl Inventory {
                 }
                 item_data
                     .get(&(item.ref_id as i32))
-                    .and_then(|row| max_durability(row, eq))
+                    .and_then(|row| max_durability(row, eq, magic_options))
                     .is_some_and(|max| eq.durability < max)
             })
             .map(|item| item.slot)
@@ -570,10 +570,16 @@ pub fn is_repairable(
 pub fn max_durability(
     row: &crate::assets::textdata::itemdata::ItemDataRow,
     eq: &packets::agent::character_data::EquipmentData,
+    magic_options: &crate::plugins::textdata::ClientMagicOptions,
 ) -> Option<u32> {
     use crate::assets::textdata::itemdata::StatRange;
-    let most = row.stat_value(StatRange::Durability, eq.variance, eq.opt_level)?;
-    Some(most as u32)
+    use crate::assets::textdata::magicoption::most_durability;
+    let whole = row.stat_value(StatRange::Durability, eq.variance, eq.opt_level)?;
+    let raised = eq.mag_params.iter().filter_map(|param| {
+        let option = magic_options.get(param.kind)?;
+        Some(option.durability(param.value))
+    });
+    Some(most_durability(whole, raised.sum()))
 }
 
 #[cfg(test)]
