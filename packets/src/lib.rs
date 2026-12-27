@@ -783,6 +783,11 @@ packets! {
     0xB0E3 => JobAliasResponse { s2c },
     0xB0E6 => JobHistoryResponse { s2c },
 
+    // The trade between the towns (agent/market.rs).
+    0x30E0 => GoodsPricesUpdate { s2c },
+    0x74D4 => GoodsRatesRequest { c2s, rate: Action },
+    0xB4D4 => GoodsRatesResponse { s2c },
+
     0x70EA => GameGuideFlagRequest { c2s, rate: Action },
 
     // Consignment "avatar market" (see agent/consignment.rs,

@@ -6,7 +6,9 @@ use darling::{FromAttributes, FromDeriveInput};
 use proc_macro_error::{abort, proc_macro_error};
 use quote::{quote, ToTokens};
 use syn::spanned::Spanned;
-use syn::{parse_macro_input, DeriveInput, Expr, GenericArgument, PathArguments, Type, Variant};
+use syn::{
+    parse_macro_input, DeriveInput, Expr, Field, GenericArgument, PathArguments, Type, Variant,
+};
 
 use crate::deserialize::deserialize;
 use crate::serialize::serialize;
@@ -216,6 +218,16 @@ pub(crate) fn is_other(variant: &Variant) -> bool {
     PacketFieldArgs::from_attributes(&variant.attrs)
         .expect("i failed")
         .other
+}
+
+/// The type of the count ahead of a list: one byte, or two with
+/// `#[sro_packet(size = 2)]`.
+fn count_type(field: &Field, args: &PacketFieldArgs) -> proc_macro2::TokenStream {
+    match args.size.unwrap_or(1) {
+        1 => quote!(u8),
+        2 => quote!(u16),
+        _ => abort!(field, "the count of a list takes one byte or two"),
+    }
 }
 
 fn get_variant_value<T: Spanned + ToTokens>(source: &T, value: usize, size: usize) -> Expr {

@@ -614,6 +614,19 @@ of `0x70E2`. The codes are in `job_error`.
 | `0x70E6` | JobHistoryRequest | C→S | wired | `u32` unique id of the master, captured twice (`00000000`, `57010000`) |
 | `0xB0E6` | JobHistoryResponse | S→C | wired | `01`, then `u8` level and `u32` experience of the trader, the thief and the hunter `[I]` for the order; or `02`, `u16` code, captured twice (`020300`) |
 
+## Trade between the towns
+
+What the traders of the towns pay for the goods of other towns (`packets/src/agent/market.rs`).
+The layouts are as the original server writes them and the original client reads them
+`[F OpenVSRO, e404152d5]`. Captured are one `0x74D4` and its answer alone. The goods lie in the
+bag of a transport pet: `0x7034`/`0xB034` sub-op 19 buys into it and 20 sells from it.
+
+| opcode | type | dir | status | notes |
+|---|---|---|---|---|
+| `0x30E0` | GoodsPricesUpdate | S→C | experimental | `u8` count, then `u32` good and `u32` price of one piece, at the trader the player is at |
+| `0x74D4` | GoodsRatesRequest | C→S | wired | `u32` row of the trader in the characterdata, captured once (`00000000`) |
+| `0xB4D4` | GoodsRatesResponse | S→C | wired | `u16` count, then `u32` good and `u16` percent of its price; captured once (`0000`) |
+
 ## Game guide
 
 | opcode | type | dir | status | notes |

@@ -5,7 +5,8 @@ use quote::{format_ident, quote, quote_spanned};
 use syn::{spanned::Spanned, Data, Field, Fields, Index, Variant};
 
 use crate::{
-    get_type_of, get_variant_value, PacketArgs, PacketFieldArgs, UsedType, DEFAULT_LIST_TYPE,
+    count_type, get_type_of, get_variant_value, PacketArgs, PacketFieldArgs, UsedType,
+    DEFAULT_LIST_TYPE,
 };
 
 pub(crate) fn serialize(ident: &Ident, data: &Data, args: PacketArgs) -> TokenStream {
@@ -121,15 +122,9 @@ fn generate_for_field(field: &Field, ident: TokenStream) -> TokenStream {
                     #break_lit.serialize_to(buf);
                 }
             } else if length_type == "length" {
-                let size_type = match size {
-                    1 => quote!(u8),
-                    2 => quote!(u16),
-                    3 => quote!(u32),
-                    4 => quote!(u64),
-                    _ => abort!(ident, "Could not determine size for list."),
-                };
+                let count = count_type(field, &args);
                 quote_spanned! {field.span() =>
-                    (#ident.len() as #size_type).serialize_to(buf);
+                    (#ident.len() as #count).serialize_to(buf);
                     for inner in #ident.iter() {
                         #inner_ty;
                     }

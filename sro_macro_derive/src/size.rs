@@ -4,7 +4,9 @@ use proc_macro_error::abort;
 use quote::{format_ident, quote, quote_spanned};
 use syn::{spanned::Spanned, Data, Field, Fields, Index, Type};
 
-use crate::{get_type_of, is_other, PacketArgs, PacketFieldArgs, UsedType};
+use crate::{
+    count_type, get_type_of, is_other, PacketArgs, PacketFieldArgs, UsedType, DEFAULT_LIST_TYPE,
+};
 
 pub(crate) fn size(ident: &Ident, data: &Data, args: PacketArgs) -> TokenStream {
     match *data {
@@ -135,7 +137,7 @@ fn generate_size_for(field: &Field, ident: TokenStream) -> TokenStream {
         UsedType::Collection(inner) => {
             let inner_ty = get_type_of(inner);
             let inner_ts = generate_size_for_inner(inner, &inner_ty, quote!(elem));
-            let length_type = field_args.list_type.unwrap_or_else(|| "length".to_string());
+            let length_type = field_args.list_type.as_deref().unwrap_or(DEFAULT_LIST_TYPE);
             if length_type == "by-size-field" {
                 // The count lives in a separate field that is sized on its own,
                 // and the list carries neither a terminator nor per-element
@@ -150,8 +152,9 @@ fn generate_size_for(field: &Field, ident: TokenStream) -> TokenStream {
                     1 + #ident.iter().map(|elem| #inner_ts + 1).sum::<usize>()
                 }
             } else {
+                let count = count_type(field, &field_args);
                 quote_spanned! { field.span() =>
-                    1 + #ident.iter().map(|elem| #inner_ts).sum::<usize>()
+                    size_of::<#count>() + #ident.iter().map(|elem| #inner_ts).sum::<usize>()
                 }
             }
         }
