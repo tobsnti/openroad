@@ -56,7 +56,7 @@ use bevy::ui::ScrollPosition;
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::font_index_px;
-use crate::plugins::hud::layout::scroll_bar::wheel_way;
+use crate::plugins::hud::scroll_bar::wheel_way;
 use crate::plugins::settings::options::{default_toggle, GameOptions};
 use crate::plugins::settings::persistence::{sroptionset_import_path, ImportOriginalSettings};
 use crate::plugins::settings::tooltip::{attach_tooltip, spawn_tooltip_line};

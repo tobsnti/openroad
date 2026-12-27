@@ -41,12 +41,12 @@ use crate::plugins::hud::character_info::model::PlayerStats;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::game_window::spawn_game_window;
 use crate::plugins::hud::layer;
-use crate::plugins::hud::layout::scroll_bar::{turn_wheel, Lists};
 use crate::plugins::hud::layout::{
     control, control_by_id, control_rect, section_with, spawn_controls, HudLayouts,
 };
 use crate::plugins::hud::magic_state_board::BuffIcon;
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::scroll_bar::{turn_wheel, Lists};
 use crate::plugins::hud::skill_window::model::{
     mastery_group_abbrev, mastery_name, top_tab_labels, PracticeAction, SkillTreeRace,
     SkillWindowState,

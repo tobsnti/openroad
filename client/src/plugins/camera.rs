@@ -25,7 +25,7 @@ use crate::plugins::config::input::MouseScheme;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::cursor::{pointer_over_list, GameCursorCamera};
 use crate::plugins::environment::reflections::sky_reflection_env_light;
-use crate::plugins::hud::layout::scroll_bar::notches;
+use crate::plugins::hud::scroll_bar::notches;
 use crate::plugins::map::terrain::REGION_SIZE;
 use crate::plugins::map::view_range::ViewRange;
 use crate::plugins::settings::options::{GameOptions, SightMode};
