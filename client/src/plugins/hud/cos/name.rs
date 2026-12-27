@@ -12,36 +12,40 @@ use bevy::ui_widgets::{Activate, Button};
 
 use crate::plugins::error_text::{Refusal, PET_NAME_NOT_ALLOWED};
 use crate::plugins::hud::cos::state::CosState;
-use crate::plugins::hud::input_box::{Asked, InputBoxLayout, InputBoxes};
-use crate::plugins::hud::modal_dialog::plate_node;
+use crate::plugins::hud::game_window::spawn_nine_slice;
+use crate::plugins::hud::modal_dialog::{plate_node, Area, BoxBuilder, BoxButton, BoxPlan};
 use crate::plugins::hud::petition::{PendingPetition, Question};
+use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
-use crate::scenes::SceneState;
 
 /// How many letters a name has.
 const NAME_LENGTH: RangeInclusive<usize> = 2..=12;
 
-/// The original has it in its code, not in the user's `ifmessagebox.txt`
-/// [F OpenVSRO, e404152d5].
-const LAYOUT: InputBoxLayout = InputBoxLayout {
-    plate: (306.0, 151.0),
-    question: (16.0, 49.0, 275.0, 11.0),
-    frame: (12.0, 71.0, 281.0, 25.0),
-    field_ground: (16.0, 75.0, 273.0, 17.0),
-    field: (24.0, 78.0, 245.0, 16.0),
+// The original has the places in its code, not in the user's `ifmessagebox.txt`
+// [F OpenVSRO, e404152d5].
+const PLAN: BoxPlan = BoxPlan {
+    size: (306.0, 151.0),
+    // **Ours**: the place in the plate's top strip, as in the other boxes here.
+    title: (16.0, 11.0, 274.0, 13.0),
+    title_text: ("UIIT_STT_INPUT_BOX", "Input window"),
     confirm: (72.0, 114.0, 76.0, 24.0),
     cancel: (160.0, 114.0, 76.0, 24.0),
 };
+const PROMPT: Area = (16.0, 49.0, 275.0, 11.0);
+const FRAME: Area = (12.0, 71.0, 281.0, 25.0);
+const FRAME_CORNER: f32 = 8.0;
+const FIELD_GROUND: Area = (16.0, 75.0, 273.0, 17.0);
+const FIELD: Area = (24.0, 78.0, 245.0, 16.0);
+
+const FIELD_GROUND_DDJ: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_e.ddj";
+const FRAME_DIR: &str = "media://interface/frame/frame_msg_";
 
 #[derive(Component)]
 pub struct PetNameButton;
 
-/// The box, and the pet that gets the name.
+/// The field of the box, and the pet that gets the name.
 #[derive(Component)]
-struct PetNameBox(u32);
-
-#[derive(Component)]
-struct PetNameInput;
+struct PetNameInput(u32);
 
 /// The button of the info page.
 pub fn spawn_name_button(
@@ -99,25 +103,20 @@ pub fn enable_name_button(
     }
 }
 
-fn open_name_box(_: On<Activate>, state: Res<CosState>, boxes: InputBoxes, mut commands: Commands) {
+fn open_name_box(_: On<Activate>, state: Res<CosState>, boxes: BoxBuilder, mut commands: Commands) {
     let Some(pet) = unnamed_pet(&state) else {
         return;
     };
-    let asked = Asked {
-        question: ("UIIT_STT_COSPET_MAKENAME", "Name your pet."),
-        text: "",
-        longest: *NAME_LENGTH.end(),
-    };
-    let root = (
-        PetNameBox(pet),
-        Name::from("Pet Name"),
-        DespawnOnExit(SceneState::GameWorld),
-    );
-    if let Some([confirm, cancel]) = boxes.spawn(&mut commands, &LAYOUT, asked, root, PetNameInput)
-    {
-        commands.entity(confirm).observe(on_ok);
-        commands.entity(cancel).observe(on_cancel);
-    }
+    let root = Name::from("Pet Name");
+    boxes.open(&mut commands, root, &PLAN, on_name_button, |plate| {
+        plate.spawn(boxes.art(FIELD_GROUND, FIELD_GROUND_DDJ));
+        let server = &boxes.asset_server;
+        spawn_nine_slice(plate, server, FRAME_DIR, FRAME, FRAME_CORNER, hud_scale());
+        let prompt = boxes.text("UIIT_STT_COSPET_MAKENAME", "Name your pet.");
+        plate.spawn(boxes.label(PROMPT, prompt, Color::WHITE, Justify::Center));
+        let field = boxes.field(FIELD, *NAME_LENGTH.end(), Justify::Left);
+        plate.spawn((PetNameInput(pet), field));
+    });
 }
 
 /// Whether the original takes `name` for one [F OpenVSRO, e404152d5]. The server
@@ -129,33 +128,32 @@ fn is_name(name: &str) -> bool {
 }
 
 /// Asks about the name, or tells that it is none and waits for another one.
-fn on_ok(
-    _: On<Activate>,
-    boxes: Query<(Entity, &PetNameBox)>,
-    fields: Query<(Entity, &EditableText), With<PetNameInput>>,
+fn on_name_button(
+    activate: On<Activate>,
+    buttons: Query<&BoxButton>,
+    fields: Query<(Entity, &PetNameInput, &EditableText)>,
     mut pending: ResMut<PendingPetition>,
     mut refusals: MessageWriter<Refusal>,
     mut focus: ResMut<InputFocus>,
     mut commands: Commands,
 ) {
-    let (Ok((root, pet)), Ok((field, text))) = (boxes.single(), fields.single()) else {
+    let Ok(button) = buttons.get(activate.entity) else {
         return;
     };
-    let name = text.value().to_string();
-    if !is_name(&name) {
-        refusals.write(Refusal::Pet(PET_NAME_NOT_ALLOWED));
-        focus.set(field, FocusCause::Navigated);
-        return;
+    if button.confirms {
+        let Ok((field, pet, text)) = fields.single() else {
+            return;
+        };
+        let name = text.value().to_string();
+        if !is_name(&name) {
+            refusals.write(Refusal::Pet(PET_NAME_NOT_ALLOWED));
+            focus.set(field, FocusCause::Navigated);
+            return;
+        }
+        let unique_id = pet.0;
+        pending.0 = Some(Question::NamePet { unique_id, name });
     }
-    let unique_id = pet.0;
-    pending.0 = Some(Question::NamePet { unique_id, name });
-    commands.entity(root).despawn();
-}
-
-fn on_cancel(_: On<Activate>, boxes: Query<Entity, With<PetNameBox>>, mut commands: Commands) {
-    for root in &boxes {
-        commands.entity(root).despawn();
-    }
+    commands.entity(button.root).despawn();
 }
 
 #[cfg(test)]
@@ -205,7 +203,7 @@ mod test {
 
     fn boxes(app: &mut App) -> usize {
         let world = app.world_mut();
-        world.query::<&PetNameBox>().iter(world).count()
+        world.query::<&PetNameInput>().iter(world).count()
     }
 
     #[test]
