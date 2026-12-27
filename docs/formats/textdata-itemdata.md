@@ -114,8 +114,8 @@ lists, and no pair disagrees across origins.
 
 A magic stone names its own option in its generic `Desc1` column
 (`ItemDataRow::magic_stone_attribute`), measured over the player's 468 alchemy
-stone rows: 300 magic stones (`3/3/11/1`) carry a `MATTR_*` there, the 168
-attribute stones (`3/3/11/2`) an elemental `NATTR_*`.
+stone rows: the 300 magic stones (176 of `3/3/11/1`, 124 of `3/3/11/7`) carry a
+`MATTR_*` there, the 168 attribute stones (`3/3/11/2`) an elemental `NATTR_*`.
 
 Consumers: `ItemDataRow::{gender, is_rare, stat_range}`,
 `ClientMagicOptions`, and the inventory tooltip.

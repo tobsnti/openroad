@@ -28,6 +28,7 @@
 //! formats one. Showing the number is ours; the number itself stays the data's.
 
 use crate::assets::textdata::itemdata::ItemDataRow;
+use crate::plugins::textdata::ClientMagicOptions;
 
 /// `Param<n>` as the big-endian byte view of the signed int: the alchemy rows
 /// pack four values into one column. The column itself is read by
@@ -98,13 +99,27 @@ pub fn is_attribute_stone(row: &ItemDataRow) -> bool {
     row.type_ids() == Some((3, 3, 11, 2))
 }
 
-/// The chance that an attribute stone changes its white value of `equip`, out of
-/// the stone's row, or `None` for one that does not fit it: `Param1` is the degree
-/// it is for, `Param4` the chance, which the server keeps from 5 to 100
-/// `[F OpenVSRO, e404152d5]`.
-pub fn stone_chance(equip: &ItemDataRow, stone: &ItemDataRow) -> Option<ReinforceChance> {
-    let fits = stone.param(1)? == i64::from(equip.degree()?);
-    if !fits || equip.rolled_by(stone).is_none() {
+/// Whether `equip` has the white value that `stone` rolls anew, or can have the blue
+/// one that it gives.
+pub fn is_for(
+    stone: &ItemDataRow,
+    equip: &ItemDataRow,
+    magic_options: &ClientMagicOptions,
+) -> bool {
+    let blue = magic_options.given_by(stone);
+    blue.is_some_and(|option| option.fits(equip)) || equip.rolled_by(stone).is_some()
+}
+
+/// The chance that a stone takes, out of its row, or `None` for one that does not fit
+/// `equip`: `Param1` is the degree it is for, `Param4` the chance, which the server
+/// keeps from 5 to 100 `[F OpenVSRO, e404152d5]`.
+pub fn stone_chance(
+    equip: &ItemDataRow,
+    stone: &ItemDataRow,
+    magic_options: &ClientMagicOptions,
+) -> Option<ReinforceChance> {
+    let of_its_degree = stone.param(1)? == i64::from(equip.degree()?);
+    if !of_its_degree || !is_for(stone, equip, magic_options) {
         return None;
     }
     let percent = u32::try_from(stone.param(4)?.clamp(5, 100)).ok()?;

@@ -28,6 +28,7 @@ use packets::agent::alchemy::{
 };
 use packets::agent::character_data::{EquipmentData, InventoryItem, ItemTypeData};
 
+use crate::assets::textdata::magicoption::mattr_display;
 use crate::plugins::hud::alchemy::model::AlchemyState;
 use crate::plugins::hud::inventory::white_values::{white_texts, WhiteText};
 use crate::plugins::hud::system_message::model::SystemMessageLog;
@@ -80,6 +81,12 @@ const MSG_CHANGED: Row = (
     "UIIT_MSG_ALCHEMY_CHANGE_CATTR",
     "[%s]attribute of %s has been changed to [%s].",
 );
+/// A blue value that a stone gave: the value and the item, in the order that fits the
+/// English like [`MSG_CHANGED`].
+const MSG_GRANTED: Row = (
+    "UIIT_MSG_ALCHEMY_APPEND_ATTR",
+    "[%s]attribute has been granted on %s.",
+);
 /// A stone that took and changed nothing that can be read.
 const MSG_FUSED: Row = ("UIIT_MSG_ENCHANT_SUCCEED", "Fusing is successful.");
 /// A stone that did not take.
@@ -89,6 +96,12 @@ const MSG_NOT_FUSED: Row = ("UIIT_MSG_ENCHANT_FAILED", "Fusing has failed.");
 /// it has none for `[F OpenVSRO, 3fd41c714]`.
 pub fn refusal(code: u16) -> Option<Row> {
     let row = match code {
+        // The item can have no more blue values. The original says nothing; this is
+        // its line for an avatar that is full.
+        2 => (
+            "UIIT_MSG_AVATAR_MAGICOPTION_ADD_ERORR",
+            "Additional magic options cannot be granted.",
+        ),
         0x5406 => (
             "UIIT_MSG_REINFORCERR_TARGET_EQUIP_NOT_LOADED",
             "Cannot reinforce because an equipment item is missing.",
@@ -191,8 +204,8 @@ fn elixir_lines(
     }
 }
 
-/// What a stone that took did to the item `ref_id`: each white value that it
-/// changed, or that it took if there is none.
+/// What a stone that took did to the item `ref_id`: each value that it changed or
+/// gave, or that it took if there is none.
 fn stone_lines(
     tables: &Tables,
     ref_id: u32,
@@ -216,6 +229,26 @@ fn stone_lines(
             fill(ui_strings, MSG_CHANGED, &[&after.label, &name, &change])
         })
         .collect();
+    let had = before.map_or(&[][..], |before| &before.mag_params[..]);
+    let has = after.map_or(&[][..], |after| &after.mag_params[..]);
+    for blue in has {
+        let Some(option) = tables.magic_options.get(blue.kind) else {
+            continue;
+        };
+        match had.iter().find(|old| old.kind == blue.kind) {
+            None => {
+                let given = option.format(blue.value);
+                lines.push(fill(ui_strings, MSG_GRANTED, &[&given, &name]));
+            }
+            Some(old) if old.value != blue.value => {
+                let unit = if option.is_percent() { "%" } else { "" };
+                let change = format!("{}{unit} -> {}{unit}", old.value, blue.value);
+                let label = mattr_display(&option.codename);
+                lines.push(fill(ui_strings, MSG_CHANGED, &[&label, &name, &change]));
+            }
+            Some(_) => {}
+        }
+    }
     if lines.is_empty() {
         lines.push(fill(ui_strings, MSG_FUSED, &[]));
     }
@@ -305,9 +338,10 @@ mod test {
     use super::*;
     use crate::assets::textdata::itemdata::with_roll;
     use crate::plugins::hud::alchemy::model::{release_what_left, EQUIP_SLOT};
+    use crate::plugins::hud::alchemy::ui::test::fixture;
     use crate::plugins::hud::inventory::white_values::test::armour;
     use crate::plugins::textdata::ClientItemData;
-    use packets::agent::character_data::RentInfo;
+    use packets::agent::character_data::{MagicParam, RentInfo};
 
     fn piece(opt_level: u8, durability: u32) -> Option<EquipmentData> {
         let armour = armour().1;
@@ -412,6 +446,7 @@ mod test {
             .insert_resource(state)
             .insert_resource(Tables {
                 item_data: ClientItemData::from_data(items),
+                magic_options: fixture::magic_options(),
                 ..default()
             })
             .add_systems(Update, (apply_fuse_response, release_what_left).chain());
@@ -436,46 +471,66 @@ mod test {
         [EQUIP_SLOT, 1].map(|index| state.slot(index))
     }
 
+    /// A stone took, and the armour is now what `change` makes of it.
+    fn a_stone_took(app: &mut App, change: impl FnOnce(&mut EquipmentData)) -> InventoryItem {
+        let mut made = bag(app).get(13).unwrap().clone();
+        let ItemTypeData::Equipment(equipment) = &mut made.data else {
+            unreachable!("armour is equipment");
+        };
+        change(equipment);
+        let item_data = &app.world().resource::<Tables>().item_data;
+        let ack = AlchemyReinforceResponse::fused(true, &made, item_data).unwrap();
+        app.world_mut().write_message(AlchemyStoneResponse(ack));
+        app.update();
+        made
+    }
+
+    fn bag(app: &mut App) -> Mut<'_, Inventory> {
+        let world = app.world_mut();
+        let mut hers = world.query_filtered::<Entity, With<Player>>();
+        let hers = hers.single(world).unwrap();
+        world.get_mut(hers).unwrap()
+    }
+
     /// The player reads which value the stone changed, the bag has the item it made,
     /// and what is still in the bag stays on the page for the next fuse.
     #[test]
     fn a_stone_tells_which_value_it_changed() {
         let mut app = app_with_a_fuse();
-        let bag = app
-            .world_mut()
-            .query_filtered::<Entity, With<Player>>()
-            .single(app.world())
-            .unwrap();
-        let mut made = app
-            .world()
-            .get::<Inventory>(bag)
-            .unwrap()
-            .get(13)
-            .unwrap()
-            .clone();
-        let ItemTypeData::Equipment(equipment) = &mut made.data else {
-            unreachable!("armour is equipment");
-        };
-        equipment.variance = with_roll(equipment.variance, 3, 31);
-        let item_data = &app.world().resource::<Tables>().item_data;
-        let ack = AlchemyReinforceResponse::fused(true, &made, item_data).unwrap();
-        app.world_mut().write_message(AlchemyStoneResponse(ack));
-        app.update();
-
+        let made = a_stone_took(&mut app, |armour| {
+            armour.variance = with_roll(armour.variance, 3, 31);
+        });
         assert_eq!(
             told(&app),
             ["[Phy. def. pwr.]attribute of #1403 has been changed to [2.6 -> 3.1]."]
         );
-        let inventory = app.world().get::<Inventory>(bag).unwrap();
-        assert_eq!(inventory.get(13), Some(&made));
+        assert_eq!(bag(&mut app).get(13), Some(&made));
         assert!(!app.world().resource::<AlchemyState>().pending);
         assert_eq!(page(&app), [Some(13), Some(14)]);
 
         // the stone was the last of its stack
-        let mut inventory = app.world_mut().get_mut::<Inventory>(bag).unwrap();
-        inventory.take_slot(14);
+        bag(&mut app).take_slot(14);
         app.update();
         assert_eq!(page(&app), [Some(13), None]);
+    }
+
+    /// A blue value is granted once, and then a stone changes how much of it there is.
+    #[test]
+    fn a_magic_stone_tells_which_value_it_gave() {
+        let mut app = app_with_a_fuse();
+        for value in [2, 3, 3] {
+            a_stone_took(&mut app, |armour| {
+                armour.mag_params = vec![MagicParam { kind: 11, value }];
+            });
+        }
+        assert_eq!(
+            told(&app),
+            [
+                "[STR +2]attribute has been granted on #1403.",
+                "[STR]attribute of #1403 has been changed to [2 -> 3].",
+                "Fusing is successful."
+            ]
+        );
     }
 
     /// A refusal is told with the original's line for its code, one without a line
