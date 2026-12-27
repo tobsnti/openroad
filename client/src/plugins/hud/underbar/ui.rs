@@ -27,6 +27,7 @@ use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::DragGhost;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
 use crate::plugins::hud::underbar::carry::{Carry, SlotDrag};
 use crate::plugins::hud::underbar::cast::SlotUse;
 use crate::plugins::hud::underbar::menu_popup;
@@ -80,10 +81,6 @@ const SLOT_XS: [f32; 10] = [
     289.0, 325.0, 361.0, 397.0, 433.0, 469.0, 505.0, 541.0, 577.0, 613.0,
 ];
 const SLOT_Y: f32 = 11.0;
-const SLOT_SIZE: f32 = 32.0;
-/// Icon hole inside a slot socket.
-const ICON_INSET: f32 = 2.0;
-const ICON_SIZE: f32 = 28.0;
 // GDR_QS_NUMBER_1..9,0,M — the key badges at the slots' bottom-right.
 const BADGE_XS: [f32; 10] = [
     311.0, 347.0, 383.0, 418.0, 455.0, 490.0, 527.0, 563.0, 599.0, 635.0,
@@ -430,17 +427,9 @@ fn spawn_slot_icon(
     fonts: &FontAssets,
     asset_server: &AssetServer,
 ) {
-    let s = hud_scale();
     cell.spawn((
         UbSlotIcon,
-        Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(ICON_INSET * s),
-            top: Val::Px(ICON_INSET * s),
-            width: Val::Px(ICON_SIZE * s),
-            height: Val::Px(ICON_SIZE * s),
-            ..default()
-        },
+        over_slot(),
         ImageNode {
             image: Handle::default(),
             image_mode: NodeImageMode::Stretch,
@@ -453,14 +442,9 @@ fn spawn_slot_icon(
     cell.spawn((
         crate::plugins::hud::cooldown::CooldownOverlay,
         Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(0.0),
-            top: Val::Px(0.0),
-            width: Val::Px(SLOT_SIZE * s),
-            height: Val::Px(SLOT_SIZE * s),
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
-            ..default()
+            ..over_slot()
         },
         // the original's clock sweep; the frame is picked per-frame in
         // hud/cooldown.rs
@@ -481,6 +465,7 @@ fn spawn_slot_icon(
             Pickable::IGNORE,
         ));
     });
+    cell.spawn(StackCount::default());
 }
 
 fn spawn_text<'a>(
@@ -866,6 +851,40 @@ pub(super) fn icon_path(action: SlotAction, tables: &Tables) -> Option<String> {
             let command = tables.action_commands.get(command)?;
             Some(format!("media://{}", command.icon))
         }
+    }
+}
+
+/// Writes on a slot with an item how many pieces the stack has that it takes from.
+/// What is worn has no number there [F OpenVSRO, e404152d5:
+/// CIFSlotWithHelp::CanRenderOverlapCount].
+pub fn count_stacks(
+    quickslots: Res<QuickSlots>,
+    inventories: Query<&Inventory, With<Player>>,
+    tables: Res<Tables>,
+    cells: Query<(&UbSlotCell, &Children)>,
+    special_cells: Query<&Children, With<UbSpecialSlotCell>>,
+    mut counts: Query<&mut StackCount>,
+) {
+    let inventory = inventories.single().ok();
+    let stack = |action: Option<SlotAction>| {
+        let (Some(SlotAction::Item { ref_id }), Some(inventory)) = (action, inventory) else {
+            return None;
+        };
+        let slot = inventory.slot_of(ref_id)?;
+        inventory.get(slot).filter(|_| slot >= BAG_FIRST_SLOT)
+    };
+    let mut write = |children: &Children, action: Option<SlotAction>| {
+        let count = StackCount::of(stack(action), &tables.item_data);
+        let mut on_it = counts.iter_many_mut(children);
+        while let Some(mut shown) = on_it.fetch_next() {
+            shown.set_if_neq(count);
+        }
+    };
+    for (cell, children) in &cells {
+        write(children, quickslots.visible(cell.0));
+    }
+    for children in &special_cells {
+        write(children, quickslots.special);
     }
 }
 

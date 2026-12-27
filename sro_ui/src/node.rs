@@ -15,16 +15,41 @@ pub fn scaled(rect: (f32, f32, f32, f32), s: f32) -> (f32, f32, f32, f32) {
 /// Bevy rounds where a node begins from its parent, and how wide it is from where it
 /// begins and ends on the screen. Two rects that share an edge between two pixels came
 /// out a pixel apart, with the background between them.
-pub fn abs_node((x, y, w, h): (f32, f32, f32, f32), s: f32) -> Node {
-    let edge = |design: f32| (design * s).round();
+pub fn abs_node(rect: (f32, f32, f32, f32), s: f32) -> Node {
+    let (left, top, width, height) = on_pixels(rect, s);
     Node {
         position_type: PositionType::Absolute,
-        left: Val::Px(edge(x)),
-        top: Val::Px(edge(y)),
-        width: Val::Px(edge(x + w) - edge(x)),
-        height: Val::Px(edge(y + h) - edge(y)),
+        left: Val::Px(left),
+        top: Val::Px(top),
+        width: Val::Px(width),
+        height: Val::Px(height),
         ..default()
     }
+}
+
+fn on_pixels((x, y, w, h): (f32, f32, f32, f32), s: f32) -> (f32, f32, f32, f32) {
+    let edge = |design: f32| (design * s).round();
+    let (left, top) = (edge(x), edge(y));
+    (left, top, edge(x + w) - left, edge(y + h) - top)
+}
+
+/// Where upright art lies to cover `rect` after a quarter turn: what is its left edge
+/// lies at the top then, its right edge at the bottom.
+///
+/// The layout puts the corner of the upright node on a whole pixel, and the node turns
+/// about its middle. So it hangs from the corner of `rect` and is moved by half of what
+/// its two sides differ.
+pub fn quarter_turned(rect: (f32, f32, f32, f32), s: f32) -> (Node, UiTransform) {
+    let (.., width, height) = on_pixels(rect, s);
+    let mut node = abs_node(rect, s);
+    std::mem::swap(&mut node.width, &mut node.height);
+    let shift = (width - height) / 2.0;
+    let turn = UiTransform {
+        translation: Val2::px(shift, -shift),
+        rotation: Rot2::FRAC_PI_2,
+        ..default()
+    };
+    (node, turn)
 }
 
 /// Scale a **text** size the way the client's `hud_scale` scales a rect, then round to a
@@ -76,6 +101,31 @@ mod tests {
                 assert_eq!(a.1, b.0, "{x} at {s}");
                 assert_eq!([a.0, a.1, b.1].map(f32::fract), [0.0; 3], "{x} at {s}");
             }
+        }
+    }
+
+    #[test]
+    fn a_quarter_turn_lays_the_left_edge_on_top() {
+        let px = |x: Val, y: Val| {
+            let (Val::Px(x), Val::Px(y)) = (x, y) else {
+                panic!("{x:?} {y:?}");
+            };
+            Vec2::new(x, y)
+        };
+        let rect = (7.0, 11.0, 101.0, 4.0);
+        for s in [0.75, 1.0, 1.15, 1.5, 1.85] {
+            let (upright, turn) = quarter_turned(rect, s);
+            let half = px(upright.width, upright.height) / 2.0;
+            let moved = px(turn.translation.x, turn.translation.y);
+            let middle = px(upright.left, upright.top) + half + moved;
+            let lower_left = middle + turn.rotation * Vec2::new(-half.x, half.y);
+            let upper_right = middle + turn.rotation * Vec2::new(half.x, -half.y);
+
+            let covered = abs_node(rect, s);
+            let corner = px(covered.left, covered.top);
+            assert!(lower_left.abs_diff_eq(corner, 1e-3), "{lower_left} at {s}");
+            let far = corner + px(covered.width, covered.height);
+            assert!(upper_right.abs_diff_eq(far, 1e-3), "{upper_right} at {s}");
         }
     }
 }

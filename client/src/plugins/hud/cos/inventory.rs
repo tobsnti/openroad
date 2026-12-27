@@ -21,14 +21,14 @@
 
 use bevy::prelude::*;
 
-use packets::agent::character_data::ItemTypeData;
 use packets::agent::inventory::{InventoryOperationRequest, PetBagMoveRequest};
 use packets::agent::pet::{CosKind, COS_INVENTORY_PAGE_SLOTS};
 
 use crate::assets::FontAssets;
 use crate::plugins::hud::cos::state::CosState;
-use crate::plugins::hud::game_window::{abs_node, slot_count};
+use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::scale::text_px;
+use crate::plugins::hud::slot::{over_slot, StackCount};
 use crate::plugins::textdata::Tables;
 
 /// `CIFLattice com_lattice_` — the 7×4 grid's rect inside the page.
@@ -44,8 +44,6 @@ const GRID_COLS: u8 = 7;
 const GRID_ROWS: u8 = 4;
 /// Shared with the player's inventory — and the reason 252×144 divides evenly.
 const CELL: f32 = 36.0;
-const ICON_INSET: f32 = 2.0;
-const ICON_SIZE: f32 = 28.0;
 
 const LATTICE_DIR: &str = "media://interface/ifcommon/lattice_window/com_lattice_";
 /// The sunken panel is an 8-piece kit under `interface/option/` — the same one
@@ -69,10 +67,6 @@ pub struct CosGridCell {
 /// The icon inside a [`CosGridCell`].
 #[derive(Component, Clone, Copy)]
 pub struct CosSlotIcon;
-
-/// The stack-count label inside a [`CosGridCell`].
-#[derive(Component, Clone, Copy)]
-pub struct CosSlotCount;
 
 /// The dimming overlay for cells past capacity.
 #[derive(Component, Clone, Copy)]
@@ -172,14 +166,7 @@ pub fn build_inventory_page(
             .with_children(|cell| {
                 cell.spawn((
                     CosSlotIcon,
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: Val::Px(ICON_INSET * s),
-                        top: Val::Px(ICON_INSET * s),
-                        width: Val::Px(ICON_SIZE * s),
-                        height: Val::Px(ICON_SIZE * s),
-                        ..default()
-                    },
+                    over_slot(),
                     ImageNode {
                         image: Handle::default(),
                         image_mode: NodeImageMode::Stretch,
@@ -188,7 +175,7 @@ pub fn build_inventory_page(
                     Visibility::Hidden,
                     Pickable::IGNORE,
                 ));
-                cell.spawn((CosSlotCount, slot_count("", fonts, s)));
+                cell.spawn(StackCount::default());
                 cell.spawn((
                     CosSlotBlocked,
                     Node {
@@ -225,9 +212,9 @@ pub fn refresh_cos_inventory(
     asset_server: Res<AssetServer>,
     cells: Query<(&CosGridCell, &Children)>,
     mut icons: Query<(&mut ImageNode, &mut Visibility), With<CosSlotIcon>>,
-    mut counts: Query<&mut Text, With<CosSlotCount>>,
+    mut counts: Query<&mut StackCount>,
     mut blocked: Query<&mut Visibility, (With<CosSlotBlocked>, Without<CosSlotIcon>)>,
-    mut names: Query<&mut Text, (With<CosBagName>, Without<CosSlotCount>)>,
+    mut names: Query<&mut Text, With<CosBagName>>,
 ) {
     let item_data = &tables.item_data;
     if !state.is_changed() && !page.is_changed() {
@@ -264,15 +251,8 @@ pub fn refresh_cos_inventory(
                     None => *visibility = Visibility::Hidden,
                 }
             }
-            if let Ok(mut text) = counts.get_mut(child) {
-                // Only stackables carry a count, and a count of 1 is not
-                // drawn — the same rule the player's own grid follows.
-                **text = match item.map(|item| &item.data) {
-                    Some(ItemTypeData::Expendable { stack_count, .. }) if *stack_count > 1 => {
-                        stack_count.to_string()
-                    }
-                    _ => String::new(),
-                };
+            if let Ok(mut shown) = counts.get_mut(child) {
+                shown.set_if_neq(StackCount::of(item, item_data));
             }
             if let Ok(mut visibility) = blocked.get_mut(child) {
                 *visibility = if beyond {

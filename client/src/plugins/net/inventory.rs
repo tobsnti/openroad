@@ -108,6 +108,15 @@ impl Inventory {
         (BAG_FIRST_SLOT..self.size()).find(|slot| self.get(*slot).is_none())
     }
 
+    /// Where the first of these items lies, in the bag before what is worn. A quickslot
+    /// holds an item by its model, and this one is meant.
+    pub fn slot_of(&self, ref_id: u32) -> Option<u8> {
+        let holds = |slot: &u8| self.get(*slot).is_some_and(|item| item.ref_id == ref_id);
+        (BAG_FIRST_SLOT..self.size())
+            .chain(0..BAG_FIRST_SLOT)
+            .find(holds)
+    }
+
     /// Number of bag pages the inventory window can flip through.
     pub fn page_count(&self) -> u8 {
         let bag_slots = (self.size().saturating_sub(BAG_FIRST_SLOT)) as u16;
@@ -156,6 +165,8 @@ impl Inventory {
     ///
     /// So a move onto a slot holding the **same `ref_id`** now merges, capped
     /// at the item's `max_stack`, with any overflow left behind in the source.
+    /// And a move of only a part of a stack into an empty slot leaves the rest
+    /// where it is.
     ///
     /// `[S]`, and deliberately loud about it: a merge and a swap produce a
     /// byte-identical ack, and no `0x3040` quantity push ever follows a move on
@@ -186,8 +197,8 @@ impl Inventory {
     }
 
     /// Applies a server-confirmed move between two slots that are alike, as all
-    /// those of a chest are: merges two stacks of one item, else relocates or
-    /// swaps.
+    /// those of a chest are: splits a stack, merges two of one item, else relocates
+    /// or swaps.
     pub fn shift(
         &mut self,
         source: u8,
@@ -195,9 +206,33 @@ impl Inventory {
         amount: u16,
         item_data: &crate::plugins::textdata::ClientItemData,
     ) {
-        if !self.try_merge(source, target, amount, item_data) {
+        let done = self.try_split(source, target, amount)
+            || self.try_merge(source, target, amount, item_data);
+        if !done {
             self.relocate(source, target, true);
         }
+    }
+
+    /// Moves `amount` pieces off a stack into an empty slot. `true` when the move is
+    /// one: more pieces lie in `source` than go.
+    fn try_split(&mut self, source: u8, target: u8, amount: u16) -> bool {
+        if amount == 0 || self.get(target).is_some() {
+            return false;
+        }
+        let stack = self.slots.get_mut(usize::from(source));
+        let Some(stack) = stack.and_then(Option::as_mut) else {
+            return false;
+        };
+        let pieces = stack_count(stack).unwrap_or(0);
+        if pieces <= amount {
+            return false;
+        }
+        let mut part = stack.clone();
+        part.slot = target;
+        set_stack(Some(&mut part), amount);
+        set_stack(Some(stack), pieces - amount);
+        self.place(part);
+        true
     }
 
     /// Moves what lies in `source` to `target`, and what lies there back if it
@@ -689,6 +724,23 @@ mod test {
 
         assert_eq!(stack_at(&inv, 15), Some(60), "the target absorbs the stack");
         assert_eq!(inv.get(13), None, "an emptied source slot is cleared");
+    }
+
+    /// `01 00 0d 11 19 00 00`, what the server answers to 25 pieces off a stack of 200.
+    #[test]
+    fn a_part_of_a_stack_goes_into_an_empty_slot() {
+        let mut inv = inventory(45, vec![item(13, 5, Some(200))]);
+
+        inv.apply_move(13, 17, 25, &no_item_data());
+
+        assert_eq!(stack_at(&inv, 13), Some(175));
+        assert_eq!(stack_at(&inv, 17), Some(25));
+        assert_eq!(inv.get(17).unwrap().slot, 17);
+
+        inv.apply_move(17, 20, 25, &no_item_data());
+
+        assert_eq!(inv.get(17), None, "all of them went");
+        assert_eq!(stack_at(&inv, 20), Some(25));
     }
 
     /// A merge stops at `max_stack`; the remainder stays where it was rather

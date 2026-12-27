@@ -35,7 +35,7 @@ use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::community::page::label_static;
 use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare};
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
-use crate::plugins::hud::inventory::ui::format_thousands;
+use crate::plugins::hud::gold_amount::format_thousands;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::net::guild::level::GuildLevel;

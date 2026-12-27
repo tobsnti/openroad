@@ -217,19 +217,12 @@ pub fn dispatch_item_use(
             continue;
         };
         // The caller's slot when it knows one (an inventory right-click),
-        // else the first slot holding this item — fine for the consumables
-        // EP-07 targets (a stack of potions occupies a single slot).
+        // else the stack a quickslot counts.
         let Some(item) = request
             .slot
             .and_then(|slot| inventory.get(slot))
             .filter(|item| item.ref_id == request.ref_id)
-            .or_else(|| {
-                inventory
-                    .slots
-                    .iter()
-                    .flatten()
-                    .find(|item| item.ref_id == request.ref_id)
-            })
+            .or_else(|| inventory.get(inventory.slot_of(request.ref_id)?))
         else {
             debug!("underbar: item ref {} not in inventory", request.ref_id);
             continue;

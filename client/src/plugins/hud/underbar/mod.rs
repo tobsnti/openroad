@@ -66,6 +66,7 @@ impl Plugin for UnderbarPlugin {
                     // the ring is hidden, rather than one frame later.
                     ui::fade_armed_slot.before(ui::refresh_underbar),
                     ui::refresh_underbar.run_if(ui::underbar_needs_refresh),
+                    ui::count_stacks,
                 )
                     .run_if(super::hud_scenes),
             );

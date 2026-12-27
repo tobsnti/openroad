@@ -6,7 +6,7 @@
 use bevy::ecs::system::SystemParam;
 use bevy::input_focus::{FocusCause, InputFocus};
 use bevy::prelude::*;
-use bevy::text::EditableText;
+use bevy::text::{EditableText, LineHeight};
 use bevy::ui_widgets::Activate;
 
 use packets::agent::inventory::{
@@ -16,16 +16,22 @@ use packets::agent::inventory::{
 
 use super::model::StorageState;
 use super::ui::StorageClosing;
-use crate::assets::resinfo::interface_text::Value;
+use crate::assets::resinfo::interface_text::{font_index_px, Value};
+use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::exchange::model::{ExchangeSession, ExchangeState};
 use crate::plugins::hud::focus::{enter_pressed, EnterConsumed};
+use crate::plugins::hud::game_window::{abs_node, art_piece};
+use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
 use crate::plugins::hud::guild_storage::model::GuildStorageState;
 use crate::plugins::hud::message_box::{change, read_number, MessageBoxes};
+use crate::plugins::hud::modal_dialog::Area;
+use crate::plugins::hud::scale::text_px;
 use crate::plugins::hud::stall::model::StallState;
 use crate::plugins::hud::store::model::StoreState;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
+use crate::plugins::textdata::Tables;
 
 /// The most gold the original moves at once.
 const GOLD_MAX: u64 = 1_000_000_000;
@@ -260,8 +266,57 @@ fn on_cancel(_: On<Activate>, mut modal: ResMut<GoldModal>) {
     modal.0 = None;
 }
 
+/// The row below the slots of a storage, in the frame of its window. Its art has a black field for
+/// the gold.
+const ROW: Area = (9.0, 283.0, 236.0, 24.0);
+/// Where the words lie in the row: `GDR_STORAGE_TXT_MONEY_TITLE`, `GDR_STORAGE_STA_MONEY` and
+/// `GDR_STORAGE_STA_GOLD` of `ifstorageroom.txt`, inside the margins of their `ClientRect`.
+const ROW_TITLE: Area = (17.0, 287.0, 54.0, 17.0);
+const ROW_GOLD: Area = (104.0, 290.0, 97.0, 11.0);
+const ROW_UNIT: Area = (210.0, 287.0, 27.0, 17.0);
+
+/// Draw what lies in a storage: the row and its words. `(left, top)` is where the content of the
+/// window begins; the button that takes the gold out is the window's own.
+pub fn spawn_gold_row(
+    content: &mut ChildSpawnerCommands,
+    (asset_server, fonts, tables): (&AssetServer, &FontAssets, &Tables),
+    gold: u64,
+    (left, top): (f32, f32),
+    s: f32,
+) {
+    let inside = |(x, y, w, h): Area| (x - left, y - top, w, h);
+    let art = asset_server.load("media://interface/store/str_slot_01.ddj");
+    content.spawn(art_piece(art, NodeImageMode::Stretch, inside(ROW), s));
+
+    let line = font_index_px(0);
+    let word = |key, english| tables.ui_strings.get_or(key, english).to_string();
+    let title = word("UIIT_STT_DEPOSITTEDMONEY", "Total Gold");
+    let unit = word("UIIT_STT_GOLD", "Gold");
+    let amount = format_thousands(gold);
+    for (words, color, justify, (x, y, w, h)) in [
+        (title, Color::WHITE, Justify::Center, ROW_TITLE),
+        (amount, gold_color(gold), Justify::Right, ROW_GOLD),
+        (unit, Color::WHITE, Justify::Right, ROW_UNIT),
+    ] {
+        content.spawn((
+            Text(words),
+            TextFont {
+                font: fonts.two.clone().into(),
+                font_size: FontSize::Px(text_px(line, s)),
+                ..default()
+            },
+            LineHeight::Px(text_px(line, s)),
+            TextColor(color),
+            TextLayout::justify(justify).with_no_wrap(),
+            abs_node(inside((x, y + (h - line) / 2.0, w, line)), s),
+            Pickable::IGNORE,
+        ));
+    }
+}
+
 #[cfg(test)]
 mod test {
+    use bevy::ecs::system::RunSystemOnce;
     use bevy::text::TextEdit;
 
     use super::*;
@@ -338,6 +393,36 @@ mod test {
             session: (beside == Beside::Shop).then(shop),
             ..default()
         });
+    }
+
+    #[test]
+    fn a_storage_shows_its_gold_apart_from_the_word() {
+        let row = |mut commands: Commands,
+                   assets: Res<AssetServer>,
+                   fonts: Res<FontAssets>,
+                   tables: Res<Tables>| {
+            commands.spawn(Node::default()).with_children(|content| {
+                let shown_with = (&*assets, &*fonts, &*tables);
+                spawn_gold_row(content, shown_with, 12_345, (0.0, 0.0), 1.0);
+            });
+        };
+        let mut app = box_app();
+        let world = app.world_mut();
+        world.run_system_once(row).expect("the system runs");
+
+        let mut texts = world.query::<(&Text, &TextColor)>();
+        let shown: Vec<_> = texts
+            .iter(world)
+            .map(|(text, color)| (text.0.as_str(), color.0))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("Total Gold", Color::WHITE),
+                ("12,345", gold_color(12_345)),
+                ("Gold", Color::WHITE),
+            ]
+        );
     }
 
     /// The box for one move, with `bag` gold in the bag.

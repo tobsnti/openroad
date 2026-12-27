@@ -33,7 +33,8 @@ use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{DragGhost, InventoryRoot};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::storage::gold::{GoldModal, GoldModalRoot, GoldMove};
+use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
+use crate::plugins::hud::storage::gold::{spawn_gold_row, GoldModal, GoldModalRoot, GoldMove};
 use crate::plugins::hud::storage::model::{
     StorageHoveredItem, StorageState, STORAGE_SLOTS_PER_PAGE,
 };
@@ -74,34 +75,16 @@ const CONTENT_H: f32 = VANILLA_OUTER.1
 const GRID_COLS: usize = 6;
 const GRID_ROWS: usize = 5;
 const CELL: f32 = 36.0;
-const ICON_INSET: f32 = 2.0;
-const ICON_SIZE: f32 = 32.0;
 /// `GDR_STORAGE_LAT` (`ifstorageroom.txt:740`).
 const LATTICE_RECT: (f32, f32, f32, f32) = content_rect((21.0, 71.0, 216.0, 180.0));
 /// `GDR_STORAGE_SPIN_PAGE` (`:721`).
 const SPIN_RECT: (f32, f32, f32, f32) = content_rect((102.0, 254.0, 50.0, 16.0));
 /// `GDR_STORAGE_BGTILE` (`:798`).
 const STRIP_RECT: (f32, f32, f32, f32) = content_rect((25.0, 250.0, 204.0, 13.0));
-/// The money row — `GDR_STORAGE_STA_GOLD` and `_STA_MONEY` share the rect
-/// `9,283,236,24`, whose content-space x is -3. This one keeps the pre-existing
-/// clamp to `(0, CONTENT_W)` and only takes the corrected y. Not because
-/// anything would clip — the shell's content node is auto-sized with default
-/// `Overflow`, so children may overhang, and both this row and the vanilla
-/// original do reach past the content box into the frame's bottom band. It is
-/// clamped because the gold readout below is placed at a hand-chosen
-/// `MONEY_RECT.0 + 96`, with no data-verified target of its own, so moving the
-/// row's origin would shift text that has nothing to be verified against.
-const MONEY_RECT: (f32, f32, f32, f32) = (
-    0.0,
-    content_rect((9.0, 283.0, 236.0, 24.0)).1,
-    CONTENT_W,
-    24.0,
-);
 /// `GDR_STORAGE_BTN_MONEY` (`:645`).
 const MONEY_BTN_RECT: (f32, f32, f32, f32) = content_rect((78.0, 286.0, 20.0, 20.0));
 
 const LATTICE_DIR: &str = "media://interface/ifcommon/lattice_window/com_lattice_";
-const MONEY_TILE: &str = "media://interface/store/str_slot_01.ddj";
 
 const NAME_COLOR: Color = Color::srgb_u8(255, 226, 123);
 const PRICE_COLOR: Color = Color::srgb_u8(255, 217, 83);
@@ -288,25 +271,13 @@ pub fn sync_storage_window(
                     let Some(icon) = row.and_then(|row| row.icon_path()) else {
                         continue;
                     };
-                    let count = match &item.data {
-                        ItemTypeData::Expendable { stack_count, .. } => *stack_count as u32,
-                        ItemTypeData::MagicCube { elixir_count } => *elixir_count,
-                        _ => 0,
-                    };
                     let opt_level = match &item.data {
                         ItemTypeData::Equipment(eq) => eq.opt_level,
                         _ => 0,
                     };
                     cell_cmd.with_children(|slot| {
                         slot.spawn((
-                            Node {
-                                position_type: PositionType::Absolute,
-                                left: Val::Px(ICON_INSET * s),
-                                top: Val::Px(ICON_INSET * s),
-                                width: Val::Px(ICON_SIZE * s),
-                                height: Val::Px(ICON_SIZE * s),
-                                ..default()
-                            },
+                            over_slot(),
                             ImageNode {
                                 image: asset_server.load(icon),
                                 image_mode: NodeImageMode::Stretch,
@@ -314,20 +285,7 @@ pub fn sync_storage_window(
                             },
                             Pickable::IGNORE,
                         ));
-                        if count > 1 {
-                            slot.spawn((
-                                Text::new(count.to_string()),
-                                text_font(7.0),
-                                TextColor(Color::WHITE),
-                                Node {
-                                    position_type: PositionType::Absolute,
-                                    right: Val::Px(3.0 * s),
-                                    bottom: Val::Px(2.0 * s),
-                                    ..default()
-                                },
-                                Pickable::IGNORE,
-                            ));
-                        }
+                        slot.spawn(StackCount::of(Some(item), item_data));
                         if opt_level > 0 {
                             slot.spawn((
                                 Text::new(format!("+{opt_level}")),
@@ -401,39 +359,14 @@ pub fn sync_storage_window(
             Pickable::IGNORE,
         ));
 
-        // money row: "Total Gold" tile, the stored gold, the money button
-        content.spawn((
-            abs_node(MONEY_RECT, s),
-            ImageNode {
-                image: asset_server.load(MONEY_TILE),
-                image_mode: NodeImageMode::Stretch,
-                ..default()
-            },
-            Pickable::IGNORE,
-        ));
-        content.spawn((
-            Text::new(
-                ui_strings
-                    .get_or("UIIT_STT_DEPOSITTEDMONEY", "Total Gold")
-                    .to_string(),
-            ),
-            text_font(7.5),
-            TextColor(NAME_COLOR),
-            abs_node((MONEY_RECT.0 + 8.0, MONEY_RECT.1 + 6.0, 60.0, 14.0), s),
-            Pickable::IGNORE,
-        ));
-        content.spawn((
-            Text::new(format!(
-                "{} {}",
-                state.items.gold,
-                ui_strings.get_or("UIIT_STT_GOLD", "Gold")
-            )),
-            text_font(7.5),
-            TextColor(PRICE_COLOR),
-            TextLayout::justify(Justify::Right),
-            abs_node((MONEY_RECT.0 + 96.0, MONEY_RECT.1 + 6.0, 126.0, 14.0), s),
-            Pickable::IGNORE,
-        ));
+        let shown_with = (&*asset_server, &*fonts, &*tables);
+        spawn_gold_row(
+            content,
+            shown_with,
+            state.items.gold,
+            (ORIGIN_X, ORIGIN_Y),
+            s,
+        );
         // GDR_STORAGE_BTN_MONEY — no focus/press art variants exist for
         // com_moneybutton, so the style reuses the base texture
         let money_art: Handle<Image> =
@@ -569,8 +502,8 @@ fn on_storage_slot_press(
             position_type: PositionType::Absolute,
             left: Val::Px(-1000.0),
             top: Val::Px(-1000.0),
-            width: Val::Px(ICON_SIZE * hud_scale()),
-            height: Val::Px(ICON_SIZE * hud_scale()),
+            width: Val::Px(SLOT_SIZE * hud_scale()),
+            height: Val::Px(SLOT_SIZE * hud_scale()),
             ..default()
         },
         ImageNode {
@@ -602,7 +535,7 @@ pub fn update_storage_ghost(
     let Some(cursor) = windows.single().ok().and_then(|w| w.cursor_position()) else {
         return;
     };
-    let size = ICON_SIZE * hud_scale();
+    let size = SLOT_SIZE * hud_scale();
     for mut node in ghosts.iter_mut() {
         node.left = Val::Px(cursor.x - size / 2.0);
         node.top = Val::Px(cursor.y - size / 2.0);
@@ -913,14 +846,5 @@ mod test {
                 "y of vanilla {vanilla_y}"
             );
         }
-    }
-
-    /// The money row is the one clamped rect: `GDR_STORAGE_STA_GOLD`'s
-    /// `9,283,236,24` sits at content x -3, and the gold readout is placed
-    /// relative to it with a hand-chosen offset, so only its y is data-exact.
-    #[test]
-    fn the_money_row_keeps_the_data_y_and_clamps_only_x() {
-        assert_eq!(MONEY_RECT.1, 283.0 - game_window::CONTENT_TOP);
-        assert_eq!((MONEY_RECT.0, MONEY_RECT.2), (0.0, CONTENT_W));
     }
 }

@@ -31,8 +31,9 @@ use std::panic::Location;
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::{UiTargetCamera, UiTransform, Val2};
+use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::Button;
+use sro_ui::node::quarter_turned;
 pub use sro_ui::node::{abs_node, scaled};
 
 use crate::assets::FontAssets;
@@ -593,16 +594,10 @@ pub fn spawn_blacksquare(
         art_piece(art, NodeImageMode::Stretch, rect, s)
     };
     for (edge, name) in [(y, "left_side"), (y + h - p, "right_side")] {
-        // The layout rounds the upright node to whole pixels, then it turns about
-        // its middle. Hung from the corner it rounds as the corner does, and the
-        // shift along the plate is not rounded.
-        let shift = (w - p) / 2.0 * s;
-        let turned = UiTransform {
-            translation: Val2::px(shift, -shift),
-            rotation: Rot2::FRAC_PI_2,
-            ..default()
-        };
-        parent.spawn((piece((x, edge, p, w), name), turned));
+        let lying = (x, edge, w, p);
+        parent
+            .spawn(piece(lying, name))
+            .insert(quarter_turned(lying, s));
     }
     for (rect, name) in [
         ((x, y + p, p, h - 2.0 * p), "left_side"),
