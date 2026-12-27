@@ -26,13 +26,13 @@ use bevy::ui_widgets::{Activate, Button};
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::plugins::config::input::MouseScheme;
 use crate::plugins::config::ClientConfig;
+use crate::plugins::hud::game_window::{art_piece, spawn_nine_slice};
 use crate::plugins::hud::scroll_bar::spawn_scroll_list;
 use crate::plugins::options_window::{OptionsTab, OptionsWindow};
 use crate::plugins::settings::keymap::KEY_ACTIONS;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::settings::tooltip::{attach_tooltip, spawn_tooltip_line};
 use crate::plugins::textdata::ClientUiStrings;
-use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// The pane's own rects, pane-local, from `resinfo/ifoption_input.txt:6,25,44`
 /// (`docs/re/ui/options-controls.md` §2): the mouse frame, its `UIIT_STT_MOUSE`
@@ -57,9 +57,29 @@ const RADIO_LABEL_GAP: f32 = 6.0;
 /// (`ifverticalscroll.txt`).
 const BAR: f32 = 16.0;
 
-const ROW_H: f32 = 18.0;
-const LABEL_W: f32 = 200.0;
-const KEY_BTN_W: f32 = 96.0;
+/// The head of the key list and the pictures of its rows. The picture behind the key tells
+/// which row is armed.
+const TAB_AT: Vec2 = Vec2::new(13.0, 106.0);
+const TAB_SIZE: Vec2 = Vec2::new(196.0, 28.0);
+const TAB_DDJ: &str = "media://interface/option/opt_video_quality_tab.ddj";
+const LIST_FRAME: &str = "media://interface/inventory/int_window_";
+const ROW_DDJ: &str = "media://interface/option/opt_key.ddj";
+const ARMED_DDJ: &str = "media://interface/option/opt_key_select.ddj";
+
+/// The rows stand in two columns, and five of them below each other are in view: where they
+/// begin in the list, how large one is, and how far it is to the next
+/// [F OpenVSRO, e404152d5: `CIFOption_Input::OnCreate`].
+const LIST_MARGIN: Vec2 = Vec2::new(5.0, 6.0);
+const ROW: Vec2 = Vec2::new(156.0, 28.0);
+const PITCH: Vec2 = Vec2::new(155.0, 30.0);
+const COLUMNS: u16 = 2;
+const ROWS_IN_VIEW: f32 = 5.0;
+/// The two fields of a row, its key and its name (`ifkeyoptionslot.txt`).
+const FIELD_INSET: f32 = 6.0;
+const FIELD_GAP: f32 = 3.0;
+const FIELD_H: f32 = 16.0;
+const KEY_W: f32 = 56.0;
+const NAME_W: f32 = 84.0;
 const FONT: &str = crate::assets::BUNDLED_FALLBACK_FACE;
 /// One size for the whole pane, and it is the tree's: all five blocks of
 /// `ifoption_input.txt` carry `FontIndex=0` — the key list
@@ -70,16 +90,12 @@ const FONT: &str = crate::assets::BUNDLED_FALLBACK_FACE;
 /// so the resolution happens here and the four call sites stay as they are. The
 /// 11 px this replaced was not in the file.
 const FONT_SIZE: f32 = font_index_px(0);
-/// Same button art the window shell uses for its own rows.
-const COM_BUTTON_DDJ: &str = "media://interface/ifcommon/com_button.ddj";
 
+/// `FontColor` of the head, `255,240,217,165`.
+const HEAD_COLOR: Color = Color::srgb_u8(240, 217, 165);
 /// Row text; red while the row's key collides with another action.
 const ROW_COLOR: Color = Color::WHITE;
 const CONFLICT_COLOR: Color = Color::srgb(0.93, 0.31, 0.31);
-/// Gold while the row is waiting for a key press, matching the active-tab gold.
-// 0.318 is the authored gold's blue channel, not 1/PI.
-#[allow(clippy::approx_constant)]
-const CAPTURING_COLOR: Color = Color::srgb(1.0, 0.816, 0.318);
 /// openroad-only: a control whose value nothing acts on in the current scheme is
 /// dimmed rather than silently inert (the same convention as `options_game.rs`).
 const INERT_COLOR: Color = Color::srgb_u8(128, 128, 128);
@@ -88,7 +104,11 @@ const INERT_COLOR: Color = Color::srgb_u8(128, 128, 128);
 #[derive(Resource, Default, Debug, PartialEq, Eq)]
 pub struct KeyCapture(pub Option<u16>);
 
-/// The key-button caption of one action row.
+/// The field with the key of an action.
+#[derive(Component)]
+struct KeyField(u16);
+
+/// The text in it.
 #[derive(Component)]
 struct KeyBindingLabel(u16);
 
@@ -178,97 +198,91 @@ pub fn build_input_pane(
     options: &GameOptions,
 ) {
     let font = assets.load::<Font>(FONT);
-    let button_style = ImageButtonStyle {
-        normal: assets.load(COM_BUTTON_DDJ),
-        hover: assets.load(COM_BUTTON_DDJ),
-        press: assets.load(COM_BUTTON_DDJ),
-        ..Default::default()
-    };
-
     spawn_mouse_radio(pane, assets, &font, ui_strings, options);
 
     // Hover-help footer, spanning the key list's width.
     spawn_tooltip_line(pane, &font, KEY_LIST.0, KEY_LIST.2);
 
-    // The key list sits on its authored rect (`ifoption_input.txt`, the
-    // `CIFScrollManager` at `14,133,336,161`) instead of filling the pane —
-    // it has to, or it would run under the mouse frame above it. Its bar is
-    // the right edge of it. The rect of a bar is the way of its thumb, and the
-    // two arrows and the thumb come on top of that.
+    let tab = assets.load(TAB_DDJ);
+    let place = (TAB_AT.x, TAB_AT.y, TAB_SIZE.x, TAB_SIZE.y);
+    pane.spawn(art_piece(tab, NodeImageMode::Stretch, place, 1.0))
+        .with_children(|tab| {
+            let head = ui_strings.get_or("UIIT_STT_SHORTENKEY_USER_RULE", "Custom shortcut");
+            // its `ClientRect` begins 6 below the edge
+            tab.spawn(Node {
+                padding: UiRect::top(px(FIELD_INSET)),
+                ..middle(px(TAB_SIZE.x), px(TAB_SIZE.y))
+            })
+            .with_child(text(&font, head, HEAD_COLOR));
+        });
+
     let (x, y, w, h) = KEY_LIST;
-    let rows = (x, y, w - BAR, h);
-    let bar = (x + w - BAR, y + BAR, BAR, h - 3.0 * BAR);
-    let captioned = KEY_ACTIONS.map(|act| (act.id, ui_strings.get_or(act.caption, act.name)));
-    spawn_scroll_list(pane, assets, rows, bar, ROW_H, 1.0).with_children(|list| {
-        list.spawn((
-            Node {
-                width: Val::Percent(100.0),
-                flex_direction: FlexDirection::Column,
-                ..default()
-            },
-            Pickable::IGNORE,
-        ))
-        .with_children(|list| {
-            for (id, caption) in captioned {
-                spawn_key_row(list, &font, &button_style, id, caption);
+    let (left, top) = (x + LIST_MARGIN.x, y + LIST_MARGIN.y);
+    spawn_nine_slice(pane, assets, LIST_FRAME, KEY_LIST, 16.0, 1.0);
+    let size = PITCH * Vec2::new(f32::from(COLUMNS), ROWS_IN_VIEW);
+    let rows = (left, top, size.x, size.y);
+    // The rect of a bar is the way of its thumb. The two arrows and the thumb come on top.
+    let way = h - 2.0 * LIST_MARGIN.y - 3.0 * BAR;
+    let bar = (x + w - LIST_MARGIN.x - BAR, top + BAR, BAR, way);
+    let pictures = [ROW_DDJ, ARMED_DDJ].map(|path| assets.load::<Image>(path));
+    let named = KEY_ACTIONS.map(|act| (act.id, ui_strings.get_or(act.caption, act.name)));
+    spawn_scroll_list(pane, assets, rows, bar, PITCH.y, 1.0).with_children(|list| {
+        let grid = Node {
+            display: Display::Grid,
+            align_self: AlignSelf::FlexStart,
+            grid_template_columns: RepeatedGridTrack::px(COLUMNS, PITCH.x),
+            grid_auto_rows: GridTrack::px(PITCH.y),
+            ..default()
+        };
+        list.spawn((grid, Pickable::IGNORE)).with_children(|list| {
+            for (id, name) in named {
+                spawn_key_row(list, &font, &pictures, id, name);
             }
         });
     });
 }
 
-/// One action: its name, and the button with its key.
+/// A node with what is in it in its middle.
+fn middle(width: Val, height: Val) -> Node {
+    Node {
+        width,
+        height,
+        justify_content: JustifyContent::Center,
+        align_items: AlignItems::Center,
+        ..default()
+    }
+}
+
+fn text(font: &Handle<Font>, text: &str, color: Color) -> impl Bundle {
+    (
+        Text::new(text),
+        TextFont {
+            font: font.clone().into(),
+            font_size: FontSize::Px(FONT_SIZE),
+            ..default()
+        },
+        TextColor(color),
+        TextLayout::no_wrap(),
+        Pickable::IGNORE,
+    )
+}
+
+/// One action: its key and its name on the picture of a row. A click anywhere on it arms it.
 fn spawn_key_row(
     list: &mut ChildSpawnerCommands,
     font: &Handle<Font>,
-    button_style: &ImageButtonStyle,
+    [picture, armed]: &[Handle<Image>; 2],
     id: u16,
-    caption: &str,
+    name: &str,
 ) {
-    list.spawn((
-        Node {
-            width: Val::Percent(100.0),
-            height: Val::Px(ROW_H),
-            // more rows than the list is high would be pressed together
-            flex_shrink: 0.0,
-            align_items: AlignItems::Center,
-            ..default()
-        },
-        Pickable::IGNORE,
-    ))
-    .with_children(|row| {
-        row.spawn((
-            Node {
-                width: Val::Px(LABEL_W),
-                ..default()
-            },
-            Pickable::IGNORE,
-        ))
-        .with_children(|c| {
-            c.spawn((
-                Text::new(caption),
-                TextFont {
-                    font: font.clone().into(),
-                    font_size: FontSize::Px(FONT_SIZE),
-                    ..default()
-                },
-                TextColor(ROW_COLOR),
-                Pickable::IGNORE,
-            ));
-        });
-
-        row.spawn((
-            Button,
-            Hovered::default(),
-            Node {
-                width: Val::Px(KEY_BTN_W),
-                height: Val::Px(ROW_H - 2.0),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                ..default()
-            },
-            ImageNode::new(button_style.normal.clone()),
-            button_style.clone(),
-        ))
+    let place = Node {
+        width: px(ROW.x),
+        height: px(ROW.y),
+        padding: UiRect::all(px(FIELD_INSET)),
+        column_gap: px(FIELD_GAP),
+        ..default()
+    };
+    list.spawn((Button, place, ImageNode::new(picture.clone())))
         .observe(
             move |_activate: On<Activate>, mut capture: ResMut<KeyCapture>| {
                 // Clicking the armed row disarms it, so a mis-click is
@@ -280,20 +294,14 @@ fn spawn_key_row(
                 };
             },
         )
-        .with_children(|c| {
-            c.spawn((
-                Text::new(String::new()),
-                TextFont {
-                    font: font.clone().into(),
-                    font_size: FontSize::Px(FONT_SIZE),
-                    ..default()
-                },
-                TextColor(ROW_COLOR),
-                KeyBindingLabel(id),
-                Pickable::IGNORE,
-            ));
+        .with_children(|row| {
+            let armed = ImageNode::new(armed.clone()).with_color(Color::NONE);
+            let field = middle(px(KEY_W), px(FIELD_H));
+            row.spawn((KeyField(id), field, armed, Pickable::IGNORE))
+                .with_child((KeyBindingLabel(id), text(font, "", ROW_COLOR)));
+            row.spawn((middle(px(NAME_W), px(FIELD_H)), Pickable::IGNORE))
+                .with_child(text(font, name, ROW_COLOR));
         });
-    });
 }
 
 /// The mouse frame and its two-state radio, above the key list.
@@ -483,27 +491,22 @@ fn refresh_binding_labels(
     capture: Res<KeyCapture>,
     built: Query<(), Added<KeyBindingLabel>>,
     mut labels: Query<(&KeyBindingLabel, &mut Text, &mut TextColor)>,
+    mut fields: Query<(&KeyField, &mut ImageNode)>,
 ) {
     if !options.is_changed() && !capture.is_changed() && built.is_empty() {
         return;
     }
-    for (label, mut text, mut color) in labels.iter_mut() {
-        let id = label.0;
-        let armed = capture.0 == Some(id);
-        let bound = options.key_for(id);
-
-        text.0 = if armed {
-            "...".to_string()
-        } else {
-            bound.map(key_caption).unwrap_or_else(|| "-".to_string())
-        };
-        color.0 = if armed {
-            CAPTURING_COLOR
-        } else if !options.key_conflicts(id).is_empty() {
-            CONFLICT_COLOR
-        } else {
+    for (&KeyBindingLabel(id), mut text, mut color) in &mut labels {
+        text.0 = options.key_for(id).map(key_caption).unwrap_or_default();
+        color.0 = if options.key_conflicts(id).is_empty() {
             ROW_COLOR
+        } else {
+            CONFLICT_COLOR
         };
+    }
+    for (&KeyField(id), mut armed) in &mut fields {
+        let is_armed = capture.0 == Some(id);
+        armed.color = if is_armed { Color::WHITE } else { Color::NONE };
     }
 }
 
@@ -515,15 +518,35 @@ pub fn reset_all_bindings(options: &mut GameOptions) {
     }
 }
 
-/// A short caption for a key. `KeyCode`'s `Debug` is already close to what the
-/// vanilla tab shows (`KeyI` -> `I`, `F5` -> `F5`), so it is trimmed rather than
-/// given a 90-entry caption table that would duplicate the VK table.
+/// The name of a key as the original writes it [F OpenVSRO, e404152d5:
+/// `CIFOption_Input::SetKeyLabel`]. The letters, the digits and the rest have theirs
+/// in the `Debug` of `KeyCode`.
 fn key_caption(key: KeyCode) -> String {
-    let raw = format!("{key:?}");
-    raw.strip_prefix("Key")
-        .or_else(|| raw.strip_prefix("Digit"))
-        .unwrap_or(&raw)
-        .to_string()
+    let name = match key {
+        KeyCode::Backspace => "\u{2190}",
+        KeyCode::CapsLock => "C/L",
+        KeyCode::PageUp => "PgUp",
+        KeyCode::PageDown => "PgDn",
+        KeyCode::Insert => "Ins",
+        KeyCode::Delete => "Del",
+        KeyCode::Semicolon => ";",
+        KeyCode::Equal => "=",
+        KeyCode::Comma => ",",
+        KeyCode::Minus => "-",
+        KeyCode::Period => ".",
+        KeyCode::Slash => "/",
+        KeyCode::Backquote => "`",
+        KeyCode::BracketLeft => "[",
+        KeyCode::Backslash => "\\",
+        KeyCode::BracketRight => "]",
+        KeyCode::Quote => "'",
+        _ => {
+            let raw = format!("{key:?}");
+            let short = raw.strip_prefix("Key").or(raw.strip_prefix("Digit"));
+            return short.unwrap_or(&raw).to_string();
+        }
+    };
+    name.to_string()
 }
 
 #[cfg(test)]
@@ -600,7 +623,9 @@ mod tests {
     }
 
     #[test]
-    fn key_captions_drop_the_keycode_prefix() {
+    fn the_keys_have_the_names_of_the_original() {
+        assert_eq!(key_caption(KeyCode::PageDown), "PgDn");
+        assert_eq!(key_caption(KeyCode::BracketLeft), "[");
         assert_eq!(key_caption(KeyCode::KeyI), "I");
         assert_eq!(key_caption(KeyCode::Digit4), "4");
         assert_eq!(key_caption(KeyCode::F5), "F5");
@@ -674,10 +699,10 @@ mod tests {
 
         let caption = |label| app.world().get::<Text>(label).unwrap().0.clone();
         assert_eq!(caption(inventory), "I");
-        assert_eq!(caption(target_enemy), "-", "no key by default");
+        assert_eq!(caption(target_enemy), "", "no key by default");
     }
 
-    /// The list shows nine of its 32 rows. The others have to be there, at
+    /// The list shows ten of its 32 rows. The others have to be there, at
     /// their full height, for the wheel and the bar to reach them.
     #[test]
     fn the_key_list_scrolls_through_all_its_rows() {
@@ -697,9 +722,10 @@ mod tests {
             .iter(world)
             .find(|(node, _)| node.overflow == Overflow::scroll_y())
             .unwrap();
-        assert_eq!(list.size(), Vec2::new(KEY_LIST.2 - BAR, KEY_LIST.3));
-        assert_eq!(list.content_size().y, ROW_H * KEY_ACTIONS.len() as f32);
-        assert!(LABEL_W + KEY_BTN_W <= list.size().x, "the bar covers a key");
+        let columns = f32::from(COLUMNS);
+        assert_eq!(list.size(), PITCH * Vec2::new(columns, ROWS_IN_VIEW));
+        let below = KEY_ACTIONS.len().div_ceil(usize::from(COLUMNS));
+        assert_eq!(list.content_size().y, PITCH.y * below as f32);
     }
 
     /// An app with the Key Map page in front.
