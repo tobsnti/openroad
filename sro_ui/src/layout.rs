@@ -943,6 +943,6 @@ mod test {
 
         // GDR_LABEL is listed first, so it is spawned last and draws on top
         let order = &world.get::<Children>(parent).unwrap()[..];
-        assert_eq!(order, &[boxed, label]);
+        assert_eq!(order, &[button, boxed, label]);
     }
 }
