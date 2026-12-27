@@ -19,8 +19,10 @@ use packets::agent::cape::{
     OUTFIT_SUIT,
 };
 use packets::agent::entity_spawn::{SpawnKind, SpawnedEntity};
+use packets::agent::job::Job;
 use packets::Packet;
 
+use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::Character;
 use crate::tick::{Stage, STEPS_PER_SECOND};
@@ -63,6 +65,14 @@ pub(crate) const SUIT_SLOT: u8 = 8;
 pub(crate) fn in_suit(character: &Character) -> bool {
     let mut worn = character.equipment.iter();
     worn.any(|item| item.slot == SUIT_SLOT)
+}
+
+/// The job whose suit the character wears.
+pub(crate) fn worn_suit(refdata: &RefData, character: &Character) -> Option<Job> {
+    let mut worn = character.equipment.iter();
+    let suit = worn.find(|item| item.slot == SUIT_SLOT)?;
+    let row = refdata.items().get(&(suit.ref_id as i32))?;
+    Job::from_wire(row.suit()?)
 }
 
 /// The changes under way, by the ids of their characters in the store.

@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use packets::agent::prelude::{CloseTalkResponse, TALK_OPTION_WITH_EXTRA};
+use packets::agent::prelude::CloseTalkResponse;
 use packets::agent::quest::{TalkMenu, TalkMenuAnswer, TALK_FIRST_ENTRY};
 use packets::Packet;
 
@@ -30,16 +30,21 @@ pub(crate) fn register(r: &mut Registrar) {
 
 /// The value the original gives a character's occupation when an NPC agrees to
 /// talk about an option: 5 for a talk, 6 for a menu such as a store, and none
-/// for the trade rates (0x0C), which this server does not have [F OpenVSRO,
+/// for the trade between the towns with who has no rates for it [F OpenVSRO,
 /// e404152d5]. With the store of a warehouse keeper open the vSRO server left
 /// both walks (0x7021) unanswered, as the rule of 6 says, and answered the six
 /// just before and after (`c2s/0x7021.log`, 2026-08-17 12:02) [V capture, peer
 /// vSRO].
 pub(crate) fn occupation(world: &World, uid: u32) -> u8 {
     let visit = world.state::<Visits>().0.get(&uid);
+    let has_rates = |npc| {
+        let trader = world.npc(npc).map_or(0, |npc| npc.ref_id);
+        world.refdata().quotations_of(trader).next().is_some()
+    };
     match visit.and_then(|visit| visit.talk) {
-        None | Some((_, TALK_OPTION_WITH_EXTRA)) => 0,
-        Some((_, 0x02 | 0x0A)) => TALK,
+        None => 0,
+        Some((npc, placed::TRADE)) if !has_rates(npc) => 0,
+        Some((_, placed::TALK | 0x0A)) => TALK,
         Some(_) => MENU,
     }
 }

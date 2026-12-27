@@ -370,11 +370,9 @@ impl Inventory {
         let Some(item) = entry else {
             return;
         };
-        if let packets::agent::character_data::ItemTypeData::Expendable { stack_count, .. } =
-            &mut item.data
-        {
-            if *stack_count > amount {
-                *stack_count -= amount;
+        if let Some(stack) = item.data.stack_count_mut() {
+            if *stack > amount {
+                *stack -= amount;
                 return;
             }
         }
@@ -417,10 +415,8 @@ impl Inventory {
         let Some(item) = entry else {
             return;
         };
-        if let packets::agent::character_data::ItemTypeData::Expendable { stack_count, .. } =
-            &mut item.data
-        {
-            *stack_count = quantity;
+        if let Some(stack) = item.data.stack_count_mut() {
+            *stack = quantity;
         }
     }
 
@@ -538,16 +534,13 @@ pub fn merged(
 /// question asked of two `ItemTypeData` variants, and the merge path has to ask
 /// it of both slots before touching either.
 pub fn stack_count(item: &InventoryItem) -> Option<u16> {
-    match &item.data {
-        ItemTypeData::Expendable { stack_count, .. } => Some(*stack_count),
-        _ => None,
-    }
+    item.data.stack_count()
 }
 
 /// Write a new stack size, ignoring an item that has no stack.
 pub fn set_stack(item: Option<&mut InventoryItem>, count: u16) {
-    if let Some(ItemTypeData::Expendable { stack_count, .. }) = item.map(|item| &mut item.data) {
-        *stack_count = count;
+    if let Some(stack) = item.and_then(|item| item.data.stack_count_mut()) {
+        *stack = count;
     }
 }
 

@@ -89,6 +89,7 @@ pub struct Registrar {
     hunters: Option<Together>,
     sharers: Option<Together>,
     companion_bag: Option<fn(&mut World, u32, Item) -> Result<Item, u16>>,
+    cargo: Option<(CargoOf, CargoMut)>,
     comrades: Option<Together>,
     foes: Option<Foes>,
     logout_bars: Vec<fn(&World, u32) -> Option<u16>>,
@@ -121,6 +122,19 @@ type Gainers = fn(&World, u32, Position) -> Option<Vec<(u32, f32)>>;
 type Foes = fn(&World, u32, u32) -> bool;
 type GmLevel = fn(&World, AccountId) -> u8;
 type WornSlot = fn(&mut World, u32, InventoryMoveRequest) -> Result<(), u16>;
+type CargoOf = fn(&World, u32) -> Option<Cargo<'_>>;
+type CargoMut = fn(&mut World, u32) -> Option<&mut Vec<Item>>;
+
+/// The bag of a transport pet that is in the game ([`Registrar::cargo`]).
+pub struct Cargo<'a> {
+    /// The unique id of the pet.
+    pub pet: u32,
+    /// How many slots the bag has, from 0 on.
+    pub size: u8,
+    pub items: &'a [Item],
+    /// Whether the pet is near enough to its owner to trade out of its bag.
+    pub in_reach: bool,
+}
 
 /// What a module has said of the use of an item.
 #[derive(Clone, Copy)]
@@ -513,6 +527,17 @@ impl Registrar {
         assert!(other.is_none(), "two modules say what a companion carries");
     }
 
+    /// The bag of the transport pet of the character with the unique id, `None` while
+    /// it has none in the game: `of` shows it, and `of_mut` gives what lies in it, to
+    /// change it. One module says so.
+    pub fn cargo(&mut self, of: CargoOf, of_mut: CargoMut) {
+        let other = self.cargo.replace((of, of_mut));
+        assert!(
+            other.is_none(),
+            "two modules say what a transport pet carries"
+        );
+    }
+
     /// Who gains by a monster's death: `gainers` gives the unique ids of the
     /// characters that gain for the damage of the character `uid`, the killer
     /// standing at the position, and each one's factor on what the damage gives
@@ -849,6 +874,19 @@ impl World {
     pub(crate) fn stow_in_companion(&mut self, uid: u32, item: Item) -> Result<Item, u16> {
         let stow = self.registrar().companion_bag;
         stow.expect("a module says what a companion carries")(self, uid, item)
+    }
+
+    /// The bag of the transport pet of the character `uid` ([`Registrar::cargo`]).
+    /// For the trade between the towns.
+    pub(crate) fn cargo(&self, uid: u32) -> Option<Cargo<'_>> {
+        let (of, _) = self.registrar().cargo?;
+        of(self, uid)
+    }
+
+    /// What lies in [`Self::cargo`], to change it.
+    pub(crate) fn cargo_mut(&mut self, uid: u32) -> Option<&mut Vec<Item>> {
+        let (_, of_mut) = self.registrar().cargo?;
+        of_mut(self, uid)
     }
 
     /// The unique ids of the characters that gain for the damage of the character

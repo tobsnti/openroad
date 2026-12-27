@@ -6,7 +6,7 @@ use syn::spanned::Spanned;
 use syn::{Data, Expr, Field, Fields, Type};
 
 use crate::{
-    get_type_of, get_variant_value, is_other, PacketArgs, PacketFieldArgs, UsedType,
+    count_type, get_type_of, get_variant_value, is_other, PacketArgs, PacketFieldArgs, UsedType,
     DEFAULT_LIST_TYPE,
 };
 
@@ -308,8 +308,9 @@ fn generate_reader_for(field: &Field, ident: &Ident) -> TokenStream {
                     }
                 }
             } else {
+                let count = count_type(field, &args);
                 quote_spanned! { field.span() =>
-                    let size = u8::read_from(reader)?;
+                    let size = #count::read_from(reader)?;
                     let mut items = Vec::new();
                     for _ in 0..size {
                         #inner

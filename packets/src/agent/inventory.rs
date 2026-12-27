@@ -72,6 +72,10 @@ pub enum InventoryOperationRequest {
     DropGold(GoldDropRequest),
     #[sro_packet(value = 16)]
     PetToPet(PetBagMoveRequest),
+    #[sro_packet(value = 19)]
+    BuyIntoPet(CargoBuyRequest),
+    #[sro_packet(value = 20)]
+    SellFromPet(CargoSellRequest),
     #[sro_packet(value = 26)]
     PetToInventory(PetBagTakeRequest),
     #[sro_packet(value = 27)]
@@ -326,6 +330,37 @@ pub struct PetBagMoveRequest {
 impl SubKind for PetBagMoveRequest {
     type Whole = InventoryOperationRequest;
     const KIND: u8 = 16;
+}
+
+/// Op 19 of 0x7034: buy a trade good as [`StoreBuyRequest`] does, into the bag of a
+/// transport pet `[F OpenVSRO, e404152d5]`.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct CargoBuyRequest {
+    pub cos_unique_id: u32,
+    pub tab: u8,
+    pub slot: u8,
+    pub quantity: u16,
+    pub npc_unique_id: u32,
+}
+
+impl SubKind for CargoBuyRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 19;
+}
+
+/// Op 20 of 0x7034: sell `quantity` of the trade good in `slot` of a transport
+/// pet's bag to the NPC `[F OpenVSRO, e404152d5]`.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct CargoSellRequest {
+    pub cos_unique_id: u32,
+    pub slot: u8,
+    pub quantity: u16,
+    pub npc_unique_id: u32,
+}
+
+impl SubKind for CargoSellRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 20;
 }
 
 /// Op 26 of 0x7034: take what lies in `pet_slot` of a pet's bag into the
@@ -949,6 +984,25 @@ pub enum InventoryOperationResult {
         target: u8,
         amount: u16,
     },
+    /// Op 19 — `quantity` of the good at `tab` and `slot` of the store landed in the
+    /// `destinations` of the pet's bag. What op 8 has, after the pet's unique id and
+    /// without a rent `[F OpenVSRO, e404152d5]`.
+    BuyIntoPet {
+        cos_unique_id: u32,
+        tab: u8,
+        slot: u8,
+        destinations: Vec<u8>,
+        quantity: u16,
+    },
+    /// Op 20 — what op 9 has, after the pet's unique id: `number` is as in
+    /// [`Self::sold_buyback`] `[F OpenVSRO, e404152d5]`.
+    SellFromPet {
+        cos_unique_id: u32,
+        slot: u8,
+        quantity: u16,
+        npc_unique_id: u32,
+        number: u8,
+    },
     /// Op 26 — pet bag → character inventory: `cosUid:u32, petSlot:u8,
     /// invSlot:u8` (`:2094-2096`). **No quantity**: pet↔inventory moves are
     /// whole-slot only.
@@ -1331,6 +1385,23 @@ impl TryFrom<Bytes> for InventoryOperationResponse {
                 target: value[7],
                 amount: u16::from_le_bytes(value[8..10].try_into().unwrap()),
             },
+            19 if value.len() >= 9 && value.len() >= 11 + usize::from(value[8]) => {
+                let quantity = 9 + usize::from(value[8]);
+                InventoryOperationResult::BuyIntoPet {
+                    cos_unique_id: u32::from_le_bytes(value[2..6].try_into().unwrap()),
+                    tab: value[6],
+                    slot: value[7],
+                    destinations: value[9..quantity].to_vec(),
+                    quantity: u16::from_le_bytes([value[quantity], value[quantity + 1]]),
+                }
+            }
+            20 if value.len() >= 14 => InventoryOperationResult::SellFromPet {
+                cos_unique_id: u32::from_le_bytes(value[2..6].try_into().unwrap()),
+                slot: value[6],
+                quantity: u16::from_le_bytes([value[7], value[8]]),
+                npc_unique_id: u32::from_le_bytes(value[9..13].try_into().unwrap()),
+                number: value[13],
+            },
             26 if value.len() >= 8 => InventoryOperationResult::PetToInventory {
                 cos_unique_id: u32::from_le_bytes(value[2..6].try_into().unwrap()),
                 pet_slot: value[6],
@@ -1526,6 +1597,35 @@ impl From<InventoryOperationResponse> for Bytes {
                 buf.put_u8(source);
                 buf.put_u8(target);
                 buf.put_u16_le(amount);
+            }
+            Some(InventoryOperationResult::BuyIntoPet {
+                cos_unique_id,
+                tab,
+                slot,
+                destinations,
+                quantity,
+            }) => {
+                buf.put_u8(19);
+                buf.put_u32_le(cos_unique_id);
+                buf.put_u8(tab);
+                buf.put_u8(slot);
+                buf.put_u8(destinations.len() as u8);
+                buf.put_slice(&destinations);
+                buf.put_u16_le(quantity);
+            }
+            Some(InventoryOperationResult::SellFromPet {
+                cos_unique_id,
+                slot,
+                quantity,
+                npc_unique_id,
+                number,
+            }) => {
+                buf.put_u8(20);
+                buf.put_u32_le(cos_unique_id);
+                buf.put_u8(slot);
+                buf.put_u16_le(quantity);
+                buf.put_u32_le(npc_unique_id);
+                buf.put_u8(number);
             }
             Some(InventoryOperationResult::PetToInventory {
                 cos_unique_id,
@@ -3035,5 +3135,50 @@ mod tests {
         assert_eq!(written_back(0x7168, &body)[..], body);
         let refused = [2, 0xD3, 0x18];
         assert_eq!(written_back(0xB168, &refused)[..], refused);
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_trade_good_is_bought_into_a_pet_and_sold_from_it() {
+        use crate::agent::both_ways;
+        let (cos_unique_id, npc_unique_id) = (0x0102, 0x0304);
+        let answer = |operation| InventoryOperationResponse {
+            result: 1,
+            operation: Some(operation),
+            error: None,
+        };
+
+        let buy = InventoryOperationRequest::BuyIntoPet(CargoBuyRequest {
+            cos_unique_id,
+            tab: 0,
+            slot: 3,
+            quantity: 200,
+            npc_unique_id,
+        });
+        both_ways(buy, &[19, 2, 1, 0, 0, 0, 3, 200, 0, 4, 3, 0, 0]);
+        let bought = InventoryOperationResult::BuyIntoPet {
+            cos_unique_id,
+            tab: 0,
+            slot: 3,
+            destinations: vec![7],
+            quantity: 200,
+        };
+        both_ways(answer(bought), &[1, 19, 2, 1, 0, 0, 0, 3, 1, 7, 200, 0]);
+
+        let sell = InventoryOperationRequest::SellFromPet(CargoSellRequest {
+            cos_unique_id,
+            slot: 7,
+            quantity: 200,
+            npc_unique_id,
+        });
+        both_ways(sell, &[20, 2, 1, 0, 0, 7, 200, 0, 4, 3, 0, 0]);
+        let sold = InventoryOperationResult::SellFromPet {
+            cos_unique_id,
+            slot: 7,
+            quantity: 200,
+            npc_unique_id,
+            number: 1,
+        };
+        both_ways(answer(sold), &[1, 20, 2, 1, 0, 0, 7, 200, 0, 4, 3, 0, 0, 1]);
     }
 }

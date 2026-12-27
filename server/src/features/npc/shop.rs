@@ -14,7 +14,7 @@
 use packets::agent::inventory::{InventoryOperationResult, StoreBuyRequest};
 use sro_textdata::shops::{ShopCurrency, ShopGood};
 
-use super::character;
+use super::{character, trade};
 use crate::features::inventory::api::{
     operation, tell_gold, NOTHING_THERE, NOT_ENOUGH_GOLD, NO_AMOUNT, NO_ROOM, NO_SUCH_SLOT,
 };
@@ -57,16 +57,17 @@ fn buy(
     if quantity == 0 {
         return Err(NO_AMOUNT);
     }
-    let store = counter(world, uid, npc, STORE_OPTION)?;
+    let good = good_at(world, uid, npc, tab, slot)?;
     let refdata = world.refdata();
-    let goods = refdata.shop_tab(store, tab).ok_or(NO_SUCH_SLOT)?;
-    let good = refdata.shop_good(goods, slot).ok_or(NOTHING_THERE)?;
     let most = match good.per_piece {
         true => u32::from(ShopGood::MOST_PIECES),
         false => refdata.max_stack(good.item),
     };
     if u32::from(quantity) > most {
         return Err(TOO_MANY_AT_ONCE);
+    }
+    if trade::is_good(refdata, good.item) {
+        return Err(trade::OTHER_BAG);
     }
     let c = character(world, uid);
     let bought = landing(c, &good, quantity).ok_or(NO_ROOM)?;
@@ -83,6 +84,14 @@ fn buy(
     c.bag.extend(bought);
     tell_gold(world, uid, 0);
     Ok(InventoryOperationResult::buy(tab, slot, &slots, quantity))
+}
+
+/// What the store of the NPC `npc` sells the character `uid` at the tab and slot.
+pub(super) fn good_at(world: &World, uid: u32, npc: u32, tab: u8, slot: u8) -> Result<Good, u16> {
+    let store = counter(world, uid, npc, STORE_OPTION)?;
+    let refdata = world.refdata();
+    let goods = refdata.shop_tab(store, tab).ok_or(NO_SUCH_SLOT)?;
+    refdata.shop_good(goods, slot).ok_or(NOTHING_THERE)
 }
 
 /// The original's refusal of who has too little of `currency`

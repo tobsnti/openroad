@@ -563,7 +563,8 @@ fn tooltip_lines(
 
     match &item.data {
         ItemTypeData::Equipment(eq) => equipment_lines(&mut lines, row, eq, magic_options),
-        ItemTypeData::Expendable { stack_count, .. } => {
+        ItemTypeData::Expendable { stack_count, .. }
+        | ItemTypeData::TradeGood { stack_count, .. } => {
             let max = row.max_stack().unwrap_or(*stack_count as u32);
             lines.push((format!("Stack: {stack_count} / {max}"), TEXT_COLOR));
         }

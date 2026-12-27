@@ -1754,10 +1754,7 @@ fn send_move(source: u8, target: u8, inventories: &Query<&Inventory, With<Player
         .single()
         .ok()
         .and_then(|inv| inv.get(source))
-        .map(|item| match &item.data {
-            ItemTypeData::Expendable { stack_count, .. } => *stack_count,
-            _ => 1,
-        })
+        .and_then(|item| item.data.stack_count())
         .unwrap_or(1);
     debug!("inventory: requesting move {source} -> {target} (x{amount})");
     out.send(InventoryOperationRequest::Move(InventoryMoveRequest {
