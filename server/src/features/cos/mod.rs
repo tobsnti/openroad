@@ -17,6 +17,8 @@ mod battle;
 mod cure;
 mod fetch;
 mod follow;
+mod growth;
+mod hunger;
 mod name;
 mod pets;
 mod rent;
@@ -38,6 +40,8 @@ pub(crate) fn register(r: &mut Registrar) {
     battle::register(r);
     cure::register(r);
     follow::register(r);
+    growth::register(r);
+    hunger::register(r);
     name::register(r);
     pets::register(r);
     rent::register(r);

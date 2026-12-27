@@ -11,11 +11,11 @@ use crate::store::{Character, Item};
 use crate::world::{SessionId, World};
 
 /// For how many steps a pet that came up is spared.
-const SPARED: u64 = 180;
+pub(super) const SPARED: u64 = 180;
 
 /// Hero at x `x` with his wolf, which came up 20 units east of him, Ada, who sees both,
 /// and the Mangnyang at x 979.
-fn scene(x: f32) -> (World, [(SessionId, u32); 2], u32, u32) {
+pub(super) fn scene(x: f32) -> (World, [(SessionId, u32); 2], u32, u32) {
     let mut refdata = with_pets(lair(MANGNYANG, "0"));
     let kind = [(1, "3824"), (7, "1"), (8, "2"), (14, "1566")];
     let reach = [(21, "10"), (22, "1"), (66, "100"), (67, "80")];
@@ -40,7 +40,7 @@ fn scene(x: f32) -> (World, [(SessionId, u32); 2], u32, u32) {
 }
 
 /// Hero sends `pet` at `target`.
-fn sends(world: &mut World, hero: SessionId, pet: u32, target: u32) {
+pub(super) fn sends(world: &mut World, hero: SessionId, pet: u32, target: u32) {
     let attack = PetActionRequest::Attack {
         pet_unique_id: pet,
         target_unique_id: target,
@@ -49,7 +49,7 @@ fn sends(world: &mut World, hero: SessionId, pet: u32, target: u32) {
 }
 
 /// Until `mob` is dead.
-fn kills(world: &mut World, mob: u32) {
+pub(super) fn kills(world: &mut World, mob: u32) {
     while world.monster(mob).is_some_and(|monster| monster.hp > 0) {
         steps(world, 1);
         assert!(world.steps() < SPARED + 1000, "it kills it");
@@ -57,7 +57,7 @@ fn kills(world: &mut World, mob: u32) {
 }
 
 /// What `session` was sent with the opcode `opcode`.
-fn told(world: &mut World, session: SessionId, opcode: u16) -> Vec<Vec<u8>> {
+pub(super) fn told(world: &mut World, session: SessionId, opcode: u16) -> Vec<Vec<u8>> {
     let told = frames(world, session).into_iter();
     told.filter(|frame| frame.0 == opcode)
         .map(|frame| frame.1)

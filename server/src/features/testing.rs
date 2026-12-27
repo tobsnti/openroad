@@ -11,6 +11,7 @@ use packets::agent::character_data::{parse_character_info, ParsedCharacterInfo};
 use packets::agent::entity_spawn::{parse_single_spawn, SpawnedEntity};
 use packets::agent::ingame::PartyInviteRequest;
 use packets::agent::party::PartyCreationRequest;
+use packets::agent::pet::COS_HGP_FULL;
 use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, LobbyCharacter};
 use packets::Packet;
 
@@ -84,16 +85,17 @@ pub(crate) const WOLF: u32 = 6106;
 /// HP.
 pub(crate) const RABBIT: u32 = 10369;
 
-/// The characterdata rows of [`WOLF`] and [`RABBIT`].
+/// The characterdata rows of [`WOLF`] at levels 1 and 2 and of [`RABBIT`].
 pub(crate) fn pet_rows() -> String {
     let rows = [
-        ["6106", "COS_P_WOLF_001", "3", "75", "3", "360", "3824"],
-        ["10369", "COS_P_RABBIT", "4", "120", "6", "109", "0"],
+        ["6106", "COS_P_WOLF_001", "3", "75", "3", "1", "360", "3824"],
+        ["6107", "COS_P_WOLF_002", "3", "75", "3", "2", "441", "3825"],
+        ["10369", "COS_P_RABBIT", "4", "120", "6", "1", "109", "0"],
     ];
-    let rows = rows.map(|[id, name, kind, run, radius, hp, skill]| {
+    let rows = rows.map(|[id, name, kind, run, radius, level, hp, skill]| {
         let type_ids = [(9, "1"), (10, "2"), (11, "3"), (12, kind)];
-        let speeds = [(46, "50"), (47, run)];
-        let rest = [(1, id), (2, name), (50, radius), (57, "1"), (59, hp)];
+        let speeds = [(46, "50"), (47, run), (6, "COS_P_WOLF_002")];
+        let rest = [(1, id), (2, name), (50, radius), (57, level), (59, hp)];
         let fight = [(71, "8"), (75, "27"), (77, "27"), (78, "2"), (83, skill)];
         row(
             105,
@@ -119,6 +121,7 @@ pub(crate) fn pet_is_out(world: &mut World, owner: u32, slot: u8) {
         data,
         name: String::new(),
         hp: data.max_hp,
+        hgp: COS_HGP_FULL,
         spared_until: 0,
         position,
         walk: None,

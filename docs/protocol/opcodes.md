@@ -699,7 +699,9 @@ it makes the rent longer (`0x704C` with its slot, `0x3040` mask `0xC0`). A growt
 monster it is sent for (`0x70C5` action 2) and whatever hits it. Its owner is told what it has
 left (`0x3057`), and heals it with a potion (`0x704C` with its unique id). One that dies (`0x30BF`)
 lies there for 5 s and does not come back before an item is used on the one that calls it
-(`0x704C` with its slot, `0x3040` mask `0x40`). It does not grow yet.
+(`0x704C` with its slot, `0x3040` mask `0x40`). It gains EXP by what its owner kills and loses
+some when it is struck dead (`0x30C9` arm 3). With a new level it is another model (arm 7, then
+`0x3054`). It gets hungry (arm 4), is weak then and dies in the end. It is fed as it is healed.
 
 | opcode | type | dir | status | notes |
 |---|---|---|---|---|

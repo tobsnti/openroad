@@ -19,8 +19,8 @@ pub(crate) fn register(r: &mut Registrar) {
 }
 
 /// What a character has a right to of the EXP of a dead monster.
-struct Share {
-    uid: u32,
+pub(crate) struct Share {
+    pub uid: u32,
     /// The part of the monster's HP that its group took.
     damage: f32,
     /// What its group leaves it of that.
@@ -32,7 +32,7 @@ struct Share {
 /// group that did the most, not from who struck last [F OpenVSRO, 3fd41c714].
 /// A group's share is its damage, at most the monster's HP, over that HP, at
 /// least a millionth [V original server].
-fn shares(world: &World, uid: u32) -> Vec<Share> {
+pub(crate) fn shares(world: &World, uid: u32) -> Vec<Share> {
     let Some(monster) = world.monster(uid) else {
         return Vec::new();
     };
@@ -147,6 +147,12 @@ fn exp(monster: &MonsterRef, share: f32, level: u8, for_exp: f32) -> u32 {
         * f64::from(for_exp)
         * f64::from(above);
     (exp as u32).max(1)
+}
+
+/// The EXP that a growth pet of `level` gains by `monster`, in which its owner has the
+/// `share`: a pet has no masteries [F OpenVSRO, e404152d5].
+pub(crate) fn exp_of_pet(monster: &MonsterRef, share: &Share, level: u8) -> u32 {
+    times(exp(monster, share.damage, level, 1.0), share.factor)
 }
 
 /// The factor of a monster's rarity: a champion gives twice, a giant 15 times,

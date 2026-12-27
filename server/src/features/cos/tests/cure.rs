@@ -1,6 +1,6 @@
 //! What an item does for a wolf that lost HP or died.
 
-use super::pets::{call, called, play, scene_with, FLUTE, SCROLL};
+use super::pets::{call, called, play, scene_with, stored, FLUTE, SCROLL};
 use super::*;
 use crate::features::testing::scene::item;
 
@@ -44,7 +44,7 @@ fn a_potion_heals_a_wolf() {
 }
 
 /// In turn: one that lives, a flute that called none, a slot outside the bag, and a dead
-/// one. That gets up when it is called, with all its HP.
+/// one, which starved. That gets up when it is called, with all its HP, and is not weak.
 #[test]
 fn grass_of_life_wakes_a_dead_wolf_alone() {
     let mut scene = scene_with(&[item(13, GRASS, 2)]);
@@ -59,8 +59,9 @@ fn grass_of_life_wakes_a_dead_wolf_alone() {
     ";
     play(&mut scene, wolf, script);
 
-    let (hero, _) = scene.who[0];
-    scene.world.companion_mut(wolf).unwrap().hp = 0;
+    let (hero, uid) = scene.who[0];
+    let companion = scene.world.companion_mut(wolf).unwrap();
+    (companion.hp, companion.hgp) = (0, 0);
     steps(&mut scene.world, 1);
     let refused = [(0xB04C, vec![2, 0xA4, 0x18])];
     assert_eq!(call(&mut scene.world, hero, FLUTE), refused);
@@ -73,6 +74,7 @@ fn grass_of_life_wakes_a_dead_wolf_alone() {
         B< 305C {A} 801D0000
     ";
     play(&mut scene, wolf, script);
+    assert_eq!(stored(&mut scene.world, uid, FLUTE).hgp, 3_000);
     let woken = called(&mut scene, FLUTE);
     assert_eq!(scene.world.companion(woken).unwrap().hp, 360);
 }

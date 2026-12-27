@@ -21,7 +21,7 @@ use packets::agent::pet::{
 };
 use packets::Packet;
 
-use super::{bag, first_of, own, rent, settings};
+use super::{bag, first_of, hunger, own, rent, settings};
 use crate::clock::unix_now;
 use crate::companion::{Companion, Task};
 use crate::features::combat::api as combat;
@@ -40,6 +40,7 @@ pub(super) fn register(r: &mut Registrar) {
         include_str!("migrations/0001_pets.sql"),
         include_str!("migrations/0002_bag_and_settings.sql"),
         include_str!("migrations/0003_hp.sql"),
+        include_str!("migrations/0004_growth.sql"),
     ];
     r.persist::<Pets>("cos", MIGRATIONS);
     r.item_stays((3, 2, 1, 1), may_call, call);
@@ -71,6 +72,10 @@ pub(super) struct Pet {
     pub ends: Option<u64>,
     /// What it had left of its HP when it was last in the world, 0 if it died there.
     pub hp: u32,
+    /// The EXP that it has of its level.
+    pub exp: u64,
+    /// How full it was when it was last in the world ([`hunger`]).
+    pub hgp: u16,
     /// What its owner's client does with it ([`settings`]).
     pub settings: u32,
     /// What it carries ([`bag`]).
@@ -198,6 +203,8 @@ fn new(world: &mut World, item: Item) -> Pet {
         is_out: true,
         ends: rented(world, item),
         hp: data.max_hp,
+        exp: 0,
+        hgp: COS_HGP_FULL,
         settings: settings::at_first(kind),
         bag: Vec::new(),
     }
@@ -241,9 +248,10 @@ fn come_up(world: &mut World, uid: u32, item: Item) {
         summoner: item.serial,
         ref_id,
         kind,
-        data,
+        data: hunger::fit(data, pet.hgp),
         name: pet.name.clone(),
         hp,
+        hgp: pet.hgp,
         spared_until: world.steps() + SPARED,
         position: place.unwrap_or_else(|wall| wall),
         walk: None,
@@ -254,9 +262,9 @@ fn come_up(world: &mut World, uid: u32, item: Item) {
     let (growth, inventory_size) = match kind {
         CosKind::GrowthPet => {
             let growth = CosGrowth {
-                exp: 0,
+                exp: pet.exp,
                 level: data.level,
-                hgp: COS_HGP_FULL,
+                hgp: pet.hgp,
             };
             (Some(growth), 0)
         }
@@ -333,10 +341,10 @@ pub(super) fn go_back(world: &mut World, uid: u32, pet: u32) {
 /// The pet `pet` of the character `uid` is out no more: its item shows that, and whether
 /// it is dead, and it is gone from its owner's windows.
 fn is_in(world: &mut World, uid: u32, pet: u32) {
-    let companion = world.companion(pet).expect("it was out");
-    let (summoner, hp) = (companion.summoner, companion.hp);
+    keep(world, pet);
+    let summoner = world.companion(pet).expect("it was out").summoner;
     let stored = stored_mut(world, summoner);
-    (stored.is_out, stored.hp) = (false, hp);
+    stored.is_out = false;
     let state = stored.state();
     let player = world.player(uid).expect("it has a pet out");
     let mut bag = player.character.bag.iter();
@@ -344,6 +352,14 @@ fn is_in(world: &mut World, uid: u32, pet: u32) {
         tell_state(world, uid, item.slot, state);
     }
     tell_gone(world, uid, pet);
+}
+
+/// What the pet `uid` has left of its HP and how full it is get stored.
+pub(super) fn keep(world: &mut World, uid: u32) {
+    let companion = world.companion(uid).expect("it is out");
+    let (summoner, hp, hgp) = (companion.summoner, companion.hp, companion.hgp);
+    let stored = stored_mut(world, summoner);
+    (stored.hp, stored.hgp) = (hp, hgp);
 }
 
 /// The pet `uid` lost its last HP. Whoever sees it is told (0x30BF), and its body lies
@@ -384,12 +400,17 @@ fn may_put_away(world: &World, uid: u32, pet: u32) -> Result<(), u16> {
 
 /// The pet `pet` is gone from the windows of its owner `uid` (0x30C9).
 fn tell_gone(world: &mut World, uid: u32, pet: u32) {
-    let gone = PetUpdate {
-        unique_id: pet,
-        update_type: PET_UPDATE_UNSUMMONED,
-        payload: PetUpdatePayload::Unsummoned,
-    };
-    tell(world, uid, Packet::PetUpdate(gone));
+    let gone = updated(pet, PET_UPDATE_UNSUMMONED, PetUpdatePayload::Unsummoned);
+    tell(world, uid, gone);
+}
+
+/// 0x30C9 about the pet `uid`.
+pub(super) fn updated(uid: u32, update_type: u8, payload: PetUpdatePayload) -> Packet {
+    Packet::PetUpdate(PetUpdate {
+        unique_id: uid,
+        update_type,
+        payload,
+    })
 }
 
 /// The pet `uid`, or its body, is gone from the world (0x3016).
@@ -401,10 +422,10 @@ pub(super) fn vanish(world: &mut World, uid: u32) {
 /// The character `uid` leaves, and its pets with it. They stay called.
 fn leaves(world: &mut World, uid: u32) {
     let pets = world.companions_of(uid);
-    let pets = pets.map(|(pet, companion)| (pet, companion.summoner, companion.hp));
-    for (pet, summoner, hp) in pets.collect::<Vec<_>>() {
+    let pets = pets.map(|(pet, companion)| (pet, companion.hp));
+    for (pet, hp) in pets.collect::<Vec<_>>() {
         if hp > 0 {
-            stored_mut(world, summoner).hp = hp;
+            keep(world, pet);
             tell_gone(world, uid, pet);
         }
         vanish(world, pet);

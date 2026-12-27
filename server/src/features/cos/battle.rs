@@ -10,7 +10,7 @@ use packets::agent::pet::{CosKind, PetActionResponse, PET_ACTION_ATTACK};
 use packets::Packet;
 
 use super::follow::{run, LOOK_STEPS};
-use super::{own, pets};
+use super::{growth, own, pets};
 use crate::companion::Task;
 use crate::features::combat::api as combat;
 use crate::registrar::Registrar;
@@ -55,7 +55,10 @@ fn fall(world: &mut World) {
         match task {
             Task::Lies(until) if until <= now => pets::vanish(world, uid),
             Task::Lies(_) => {}
-            _ => pets::dies(world, uid),
+            _ => {
+                growth::lose(world, uid);
+                pets::dies(world, uid);
+            }
         }
     }
 }
