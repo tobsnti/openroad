@@ -4,9 +4,10 @@
 //! more than the player has [F OpenVSRO, e404152d5].
 
 use bevy::prelude::*;
-use bevy::text::{EditableText, EditableTextFilter, TextEdit, TextEditChange};
+use bevy::text::{EditableText, EditableTextFilter, TextEditChange};
 use bevy::ui_widgets::Activate;
 
+use crate::plugins::hud::message_box::read_number;
 use crate::plugins::hud::modal_dialog::{spawn_inner_box, Area, BoxBuilder, BoxButton, BoxPlan};
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::underbar::model::PlayerProgress;
@@ -110,24 +111,14 @@ pub fn on_gp_button(
     });
 }
 
-/// The number in the field, 0 for an empty one.
-fn typed(field: &EditableText) -> u64 {
-    field.value().to_string().parse().unwrap_or_default()
-}
-
 /// A number over what the player has becomes what the player has.
 fn cap_points(
     change: On<TextEditChange>,
     progress: Res<PlayerProgress>,
     mut fields: Query<&mut EditableText>,
 ) {
-    let Ok(mut field) = fields.get_mut(change.event_target()) else {
-        return;
-    };
-    let own = progress.skill_points;
-    if typed(&field) > u64::from(own) {
-        field.queue_edit(TextEdit::SelectAll);
-        field.queue_edit(TextEdit::Insert(own.to_string().into()));
+    if let Ok(field) = fields.get_mut(change.event_target()) {
+        read_number(field, progress.skill_points.into());
     }
 }
 
@@ -135,7 +126,7 @@ fn cap_points(
 fn on_points_button(
     activate: On<Activate>,
     buttons: Query<&BoxButton>,
-    fields: Query<&EditableText, With<PointsField>>,
+    mut fields: Query<&mut EditableText, With<PointsField>>,
     progress: Res<PlayerProgress>,
     mut actions: MessageWriter<GuildAction>,
     mut commands: Commands,
@@ -143,16 +134,18 @@ fn on_points_button(
     let Ok(button) = buttons.get(activate.entity) else {
         return;
     };
-    if let (true, Ok(field)) = (button.confirms, fields.single()) {
-        let own = progress.skill_points;
-        let points = u32::try_from(typed(field)).map_or(own, |typed| typed.min(own));
-        actions.write(GuildAction::Donate(points));
+    if let (true, Ok(field)) = (button.confirms, fields.single_mut()) {
+        let points = read_number(field, progress.skill_points.into());
+        let points = points.and_then(|points| u32::try_from(points).ok());
+        actions.write(GuildAction::Donate(points.unwrap_or_default()));
     }
     commands.entity(button.root).despawn();
 }
 
 #[cfg(test)]
 mod tests {
+    use bevy::text::TextEdit;
+
     use super::*;
     use crate::plugins::hud::community::guild::test::record;
     use crate::plugins::hud::modal_dialog::press;
@@ -194,26 +187,28 @@ mod tests {
         }
     }
 
+    /// The app has no font, and without one parley selects nothing: the edits are what there is
+    /// to look at, not the text they leave.
     #[test]
-    fn the_field_shows_no_more_than_the_player_has() {
+    fn a_number_over_what_the_player_has_becomes_it() {
         let (mut app, _) = layout_app(UVec2::new(1440, 900));
         app.insert_resource(PlayerProgress {
             skill_points: 500,
             ..default()
         });
-        let world = app.world_mut();
-        let field = world
-            .spawn(EditableText::default())
-            .observe(cap_points)
-            .id();
-        for (typed, shown) in [("499", "499"), ("501", "500"), ("999999999999", "500")] {
-            let mut text = app.world_mut().get_mut::<EditableText>(field).unwrap();
-            text.queue_edit(TextEdit::SelectAll);
+        let corrected = vec![TextEdit::SelectAll, TextEdit::Insert("500".into())];
+        for (typed, edits) in [
+            ("500", vec![]),
+            ("501", corrected.clone()),
+            ("999999999999", corrected),
+        ] {
+            let mut text = EditableText::default();
             text.queue_edit(TextEdit::Insert(typed.into()));
-            app.update();
+            let field = app.world_mut().spawn(text).observe(cap_points).id();
             app.update();
             let text = app.world().get::<EditableText>(field).unwrap();
-            assert_eq!(text.value().to_string(), shown);
+            assert_eq!(text.pending_edits, edits, "{typed}");
+            app.world_mut().despawn(field);
         }
     }
 }

@@ -434,7 +434,7 @@ fn region_footprint_range(ray: &Ray3d, origin: Vec3) -> Option<(f32, f32)> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::assets::bms::mesh::JMXVBMS;
     use crate::assets::bms::navmesh::{NavCell, NavEdge, NavVertex, OutlineLookupGrid};
@@ -560,7 +560,7 @@ mod tests {
     /// The deck sits at world y = `deck_y`; no terrain region is spawned, so
     /// `surface_height` finds nothing and the terrain path yields `Unknown` —
     /// which is exactly what the bridge test needs to distinguish.
-    fn app_with_deck(deck_y: f32, yaw: f32, blocked_side: bool) -> (App, Entity) {
+    pub fn app_with_deck(deck_y: f32, yaw: f32, blocked_side: bool) -> (App, Entity) {
         let mut app = App::new();
         app.add_plugins((
             bevy::app::TaskPoolPlugin::default(),

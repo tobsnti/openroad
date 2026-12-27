@@ -2,6 +2,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::picking::hover::HoverMap;
 use bevy::prelude::*;
 
 use crate::plugins::cursor::interactions::entity_select::HoveredEntity;
@@ -37,11 +38,9 @@ impl Plugin for NavMeshDecalPlugin {
             .add_systems(
                 Update,
                 (
-                    // Don't move when the click lands on a UI element (e.g. the
-                    // system window), while the player is dead (#142 input lock)
-                    // or while it stands at a stall.
+                    // Don't move while the player is dead (#142 input lock) or while
+                    // it stands at a stall.
                     place_decal_on_click
-                        .run_if(not(pointer_over_ui))
                         .run_if(not(player_is_dead))
                         .run_if(not(is_at_a_stall)),
                     drape_decals,
@@ -103,7 +102,7 @@ fn spawn_cursor_decal(
 fn place_decal_on_click(
     buttons: Res<ButtonInput<MouseButton>>,
     cursor_cameras: Query<&GameCursorCamera>,
-    hovered: Res<HoveredEntity>,
+    (hovered, hover_map, ui_nodes): (Res<HoveredEntity>, Res<HoverMap>, Query<(), With<Node>>),
     nav_raycast: NavMeshRaycast,
     carried: Query<(), With<Carried>>,
     mut put_down: RemovedComponents<Carried>,
@@ -122,7 +121,7 @@ fn place_decal_on_click(
 ) {
     // The window it came from may have put it down before this system ran.
     let carrying = put_down.read().count() > 0 || !carried.is_empty();
-    let taken = carrying || hovered.0.is_some();
+    let taken = carrying || hovered.0.is_some() || pointer_over_ui(hover_map, ui_nodes);
     if !clicked_ground(&buttons, taken, &mut began_taken) {
         return;
     }
@@ -156,11 +155,13 @@ fn place_decal_on_click(
 }
 
 /// Whether a left click on the ground ends this frame. `taken` says that the cursor is on an
-/// entity, which the click selects or attacks, or carries something, which it puts down.
+/// entity, which the click selects or attacks, or on a window, or carries something, which it
+/// puts down.
 ///
-/// Those react to the press and walking to the release (same edge as
+/// An attack reacts to the press and walking to the release (same edge as
 /// cursor/interactions/terrain.rs), so what the press was taken for counts as well: a cursor
-/// that slipped off the monster must not walk away from the attack.
+/// that slipped off the monster must not walk away from the attack, and a box that closed on
+/// the click must not leave the click to the ground under it.
 fn clicked_ground(buttons: &ButtonInput<MouseButton>, taken: bool, began_taken: &mut bool) -> bool {
     if buttons.just_pressed(MouseButton::Left) {
         *began_taken = taken;
@@ -264,7 +265,47 @@ pub fn decal_mesh() -> Mesh {
 
 #[cfg(test)]
 mod tests {
+    use bevy::picking::backend::HitData;
+    use bevy::picking::pointer::PointerId;
+
     use super::*;
+    use crate::plugins::nav::raycast::tests::app_with_deck;
+
+    #[test]
+    fn a_click_that_closes_a_window_is_no_step() {
+        let (mut app, _) = app_with_deck(0.0, 0.0, false);
+        app.add_message::<PlayerMoveOrder>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<HoverMap>()
+            .init_resource::<HoveredEntity>()
+            .init_resource::<Time>()
+            .add_systems(Update, place_decal_on_click);
+        let cursor_ray = Some(Ray3d::new(Vec3::new(5.0, 10.0, 3.0), Dir3::NEG_Y));
+        app.world_mut().spawn(GameCursorCamera { cursor_ray });
+        let mut steps = |on_window: bool| {
+            let world = app.world_mut();
+            let window = world.spawn(Node::default()).id();
+            let hits = on_window.then(|| (window, HitData::new(window, 0.0, None, None)));
+            let hits = hits.into_iter().collect();
+            world
+                .resource_mut::<HoverMap>()
+                .insert(PointerId::Mouse, hits);
+            let mut buttons = world.resource_mut::<ButtonInput<MouseButton>>();
+            buttons.clear();
+            buttons.press(MouseButton::Left);
+            app.update();
+            let world = app.world_mut();
+            world.despawn(window);
+            let mut buttons = world.resource_mut::<ButtonInput<MouseButton>>();
+            buttons.clear();
+            buttons.release(MouseButton::Left);
+            app.update();
+            let mut orders = app.world_mut().resource_mut::<Messages<PlayerMoveOrder>>();
+            orders.drain().count()
+        };
+        assert_eq!(steps(false), 1);
+        assert_eq!(steps(true), 0);
+    }
 
     #[test]
     fn a_click_on_an_entity_or_with_something_carried_is_no_step() {
