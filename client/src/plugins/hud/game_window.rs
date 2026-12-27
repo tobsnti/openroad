@@ -153,7 +153,7 @@ pub fn edge_image_mode(piece: &str, s: f32) -> NodeImageMode {
 }
 
 /// One piece of a frame over `rect`.
-pub(super) fn art_piece(
+pub(crate) fn art_piece(
     image: Handle<Image>,
     image_mode: NodeImageMode,
     rect: (f32, f32, f32, f32),
@@ -612,7 +612,7 @@ pub fn spawn_blacksquare(
 }
 
 /// A ring of eight pieces over `rect`, with square corners of `corner` units.
-pub(super) fn spawn_nine_slice(
+pub(crate) fn spawn_nine_slice(
     parent: &mut ChildSpawnerCommands,
     asset_server: &AssetServer,
     dir: &str,

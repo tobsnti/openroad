@@ -514,6 +514,16 @@ const VK_TABLE: &[(u32, KeyCode)] = &[
     (0xDE, KeyCode::Quote),
 ];
 
+/// What the option file holds for an action without a key.
+const NO_KEY: u32 = 0;
+
+/// The keys the game keeps for itself, by their VK codes: the digits, the arrows, the number
+/// pad, the F keys, Escape, Pause, Print, the locks and the keys of the Asian input methods
+/// [F OpenVSRO, e404152d5: `CIFOption_Input::AssignSelectedKey`].
+fn is_reserved(vk: u32) -> bool {
+    matches!(vk, 12 | 19 | 21 | 23..=25 | 27 | 37..=40 | 44 | 48..=57 | 95..=123 | 144 | 145 | 229)
+}
+
 /// A stored VK code as a Bevy key, or `None` if it is outside [`VK_TABLE`].
 pub fn vk_to_keycode(vk: u32) -> Option<KeyCode> {
     VK_TABLE
@@ -542,24 +552,27 @@ impl GameOptions {
     /// leaving the action dead — an unreadable binding is a data problem, not a
     /// reason to lose the shortcut.
     pub fn key_for(&self, id: u16) -> Option<KeyCode> {
-        self.keymap
-            .bindings
-            .get(&id)
-            .copied()
+        let stored = self.keymap.bindings.get(&id).copied();
+        if stored == Some(NO_KEY) {
+            return None;
+        }
+        stored
             .and_then(vk_to_keycode)
             .or_else(|| action(id).and_then(|a| a.default_key))
     }
 
-    /// Bind `key` to action `id`. Returns `false` (and changes nothing) when the
-    /// key has no VK representation, so the caller can reject the capture.
+    /// Bind `key` to action `id` and take it from the action that had it, as the
+    /// original does. Returns `false` and changes nothing for a key the game keeps
+    /// for itself and for one without a VK code.
     pub fn bind_key(&mut self, id: u16, key: KeyCode) -> bool {
-        match keycode_to_vk(key) {
-            Some(vk) => {
-                self.keymap.bindings.insert(id, vk);
-                true
-            }
-            None => false,
+        let Some(vk) = keycode_to_vk(key).filter(|vk| !is_reserved(*vk)) else {
+            return false;
+        };
+        self.keymap.bindings.insert(id, vk);
+        for other in self.key_conflicts(id) {
+            self.keymap.bindings.insert(other, NO_KEY);
         }
+        true
     }
 
     /// Drop the stored binding for `id`, so [`Self::key_for`] falls back to the
@@ -570,8 +583,8 @@ impl GameOptions {
 
     /// Every other action currently resolving to the same key as `id`.
     ///
-    /// Two actions on one key is a real state the option stream can hold (and the
-    /// UI must surface), not something to silently repair.
+    /// [`Self::bind_key`] leaves none. A file can still hold one key for two
+    /// actions, and the UI shows that.
     pub fn key_conflicts(&self, id: u16) -> Vec<u16> {
         let Some(key) = self.key_for(id) else {
             return Vec::new();
@@ -1072,8 +1085,8 @@ pub(crate) mod tests {
     #[test]
     fn a_stored_binding_overrides_the_default_and_reset_restores_it() {
         let mut opts = GameOptions::default();
-        assert!(opts.bind_key(KEY_INVENTORY, KeyCode::F5));
-        assert_eq!(opts.key_for(KEY_INVENTORY), Some(KeyCode::F5));
+        assert!(opts.bind_key(KEY_INVENTORY, KeyCode::KeyJ));
+        assert_eq!(opts.key_for(KEY_INVENTORY), Some(KeyCode::KeyJ));
 
         opts.reset_key(KEY_INVENTORY);
         assert_eq!(opts.key_for(KEY_INVENTORY), Some(KeyCode::KeyI));
@@ -1100,11 +1113,40 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn binding_two_actions_to_one_key_is_reported_as_a_conflict() {
+    fn the_keys_of_the_game_are_refused() {
+        let mut opts = GameOptions::default();
+        for key in [
+            KeyCode::Digit1,
+            KeyCode::F1,
+            KeyCode::ArrowUp,
+            KeyCode::Escape,
+        ] {
+            assert!(!opts.bind_key(KEY_INVENTORY, key), "{key:?}");
+        }
+        assert_eq!(opts.key_for(KEY_INVENTORY), Some(KeyCode::KeyI));
+
+        for act in &KEY_ACTIONS {
+            let vk = act.default_key.and_then(keycode_to_vk);
+            assert!(!vk.is_some_and(is_reserved), "{}", act.name);
+        }
+    }
+
+    #[test]
+    fn a_key_leaves_the_action_that_had_it() {
+        let mut opts = GameOptions::default();
+        assert!(opts.bind_key(KEY_INVENTORY, KeyCode::KeyS));
+
+        assert_eq!(opts.key_for(KEY_INVENTORY), Some(KeyCode::KeyS));
+        assert_eq!(opts.key_for(KEY_SKILL), None);
+    }
+
+    #[test]
+    fn one_stored_key_for_two_actions_is_reported_as_a_conflict() {
         let mut opts = GameOptions::default();
         assert!(opts.key_conflicts(KEY_INVENTORY).is_empty());
 
-        assert!(opts.bind_key(KEY_INVENTORY, KeyCode::KeyS));
+        let skill = keycode_to_vk(KeyCode::KeyS).unwrap();
+        opts.keymap.bindings.insert(KEY_INVENTORY, skill);
 
         assert_eq!(opts.key_conflicts(KEY_INVENTORY), vec![KEY_SKILL]);
         assert_eq!(opts.key_conflicts(KEY_SKILL), vec![KEY_INVENTORY]);

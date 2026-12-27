@@ -1164,13 +1164,11 @@ pub struct MouseCameraRoles {
 
 /// Resolve the mouse roles from the config knob + the persisted option.
 ///
-/// `mouse_shortcut_swapped` is the id-3101 bool. Which of its two values maps
-/// to which vanilla string is **ours to choose** — no default for id 3101
-/// exists anywhere in `resinfo/` (`docs/re/ui/options-controls.md` §9) — so we
-/// read the field's own name literally: *swapped* means the shortcut moved to
-/// the wheel, i.e. 918 `UIIT_STT_USE_WHEEL_TO_USE_SKILL`, and the right button
-/// changes the view instead. Unswapped is 917
-/// `UIIT_STT_USE_WHEEL_TO_CHANGE_SIGHT`.
+/// `mouse_shortcut_swapped` is the id-3101 bool. *Swapped* means the shortcut
+/// moved to the wheel, i.e. 918 `UIIT_STT_USE_WHEEL_TO_USE_SKILL`, and the right
+/// button changes the view instead. Unswapped is 917
+/// `UIIT_STT_USE_WHEEL_TO_CHANGE_SIGHT`, the default [F OpenVSRO, e404152d5:
+/// `CIFOption_Input::ApplySettings`, `ResetDefaults`].
 ///
 /// What is left over uses the mouse's quickslot
 /// (`hud::underbar::keys::mouse_slot_button`).
