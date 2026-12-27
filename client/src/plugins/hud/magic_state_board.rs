@@ -23,7 +23,7 @@ use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
 
 use packets::agent::prelude::{
-    ActionCommand, ActionTarget, Ailment, BadStatus, ObjectActionRequest,
+    ActionCommand, Ailment, BadStatus, LinkInstance, ObjectActionRequest,
 };
 
 use crate::net::out::NetOut;
@@ -289,22 +289,25 @@ fn on_buff_press(
         return;
     }
     let buff = active.0.iter().find(|buff| buff.codename == *codename);
-    let skill = buff.and_then(|buff| buff.skill_id);
-    if let Some(request) = skill.and_then(|skill| end_request(skill, &skill_data)) {
+    let request = buff.and_then(|b| end_request(b.skill_id?, b.instance_id, &skill_data));
+    if let Some(request) = request {
         out.send(request);
     }
 }
 
-/// The request to end the buff cast from `skill`; none for a link (`'lnks'`),
-/// whose request has a field more ([`ActionCommand::CancelBuff`]).
-fn end_request(skill: u32, skill_data: &ClientSkillData) -> Option<ObjectActionRequest> {
-    let row = skill_data.get(&(skill as i32))?;
+/// The request to end the buff cast from `skill`; that for a link (`'lnks'`) names
+/// its `instance` ([`LinkInstance`]).
+fn end_request(
+    skill: u32,
+    instance: Option<u32>,
+    skill_data: &ClientSkillData,
+) -> Option<ObjectActionRequest> {
+    let link = skill_data.get(&(skill as i32))?.param("lnks").is_some();
     let end = ActionCommand::CancelBuff {
         ref_skill_id: skill,
-        target: ActionTarget::None,
+        instance: LinkInstance(instance.filter(|_| link)),
     };
-    let link = row.param("lnks").is_some();
-    (!link).then_some(ObjectActionRequest::Execute(end))
+    Some(ObjectActionRequest::Execute(end))
 }
 
 /// Track the gauge fills against their timers every frame.
@@ -370,18 +373,18 @@ mod test {
         assert_eq!(CURSE_Y + SLOT, 47.0);
     }
 
-    /// 0x7074 `01 05 <skill> 00` ends a buff, but not a link.
+    /// 0x7074 `01 05 <skill> 00` ends a buff, `01 05 <skill> <instance> 00` a link.
     #[test]
-    fn a_click_ends_any_buff_but_a_link() {
+    fn a_click_ends_a_buff_and_a_link_by_its_instance() {
         let skill = |param: u32| {
             let mut columns = vec!["0".to_string(); 119];
             columns[69] = param.to_string();
             ClientSkillData::from_rows([(5, test_row(columns))])
         };
-        let request = end_request(5, &skill(0)).expect("a request");
-        assert_eq!(&Bytes::from(request)[..], &[1, 5, 5, 0, 0, 0, 0]);
-        let link = skill(u32::from_be_bytes(*b"lnks"));
-        assert_eq!(end_request(5, &link), None);
+        let sent = |param| Bytes::from(end_request(5, Some(7), &skill(param)).expect("one"));
+        assert_eq!(&sent(0)[..], &[1, 5, 5, 0, 0, 0, 0]);
+        let link = u32::from_be_bytes(*b"lnks");
+        assert_eq!(&sent(link)[..], &[1, 5, 5, 0, 0, 0, 7, 0, 0, 0, 0]);
     }
 }
 

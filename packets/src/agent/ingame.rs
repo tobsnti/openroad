@@ -23,9 +23,12 @@
 //! 0x7005/0xB005/0x7006/0xB006/0x300A) driving the Esc system window's
 //! Quit/Restart buttons.
 
+use std::io::Read;
+
 use crate::agent::cursor::{put_string, Cursor};
 use crate::region::is_dungeon;
 use crate::Message;
+use byteorder::ReadBytesExt;
 use bytes::{BufMut, Bytes, BytesMut};
 
 use sro_macro::ByteSize;
@@ -1114,14 +1117,52 @@ pub enum ActionCommand {
         target: ActionTarget,
     },
     /// The buff of this skill that runs on the sender is to end; no target
-    /// [F OpenVSRO, e404152d5; skrillax, 881ab28fd]. That of a link (`'lnks'`)
-    /// carries the buff's instance before the target, one more u32
-    /// [F OpenVSRO, e404152d5], and is not modelled.
+    /// [F OpenVSRO, e404152d5; skrillax, 881ab28fd].
     #[sro_packet(value = 5)]
     CancelBuff {
         ref_skill_id: u32,
-        target: ActionTarget,
+        instance: LinkInstance,
     },
+}
+
+/// Which link (`'lnks'`) of a skill is to end, by the instance it has at the sender, before
+/// the `00` of no target that is all there is for any other buff [F OpenVSRO, e404152d5].
+/// Only the length tells the two apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LinkInstance(pub Option<u32>);
+
+impl Deserialize for LinkInstance {
+    fn read_from<T: Read + ReadBytesExt>(reader: &mut T) -> Result<Self, SerializationError> {
+        let mut rest = Vec::new();
+        reader.read_to_end(&mut rest)?;
+        match rest[..] {
+            [0] => Ok(Self(None)),
+            [a, b, c, d, 0] => Ok(Self(Some(u32::from_le_bytes([a, b, c, d])))),
+            _ => Err(SerializationError::UnknownVariation(
+                rest.len(),
+                "LinkInstance",
+            )),
+        }
+    }
+}
+
+impl Serialize for LinkInstance {
+    fn serialize_to(&self, buf: &mut BytesMut) {
+        if let Some(instance) = self.0 {
+            buf.put_u32_le(instance);
+        }
+        buf.put_u8(0);
+    }
+}
+
+impl ByteSize for LinkInstance {
+    fn byte_size(&self) -> usize {
+        if self.0.is_some() {
+            5
+        } else {
+            1
+        }
+    }
 }
 
 /// Target selector: a flag byte, then the unique id when targeting an entity.
@@ -3055,6 +3096,98 @@ impl From<BuffRemove> for Bytes {
     }
 }
 
+/// 0xB0BE — server → client: a link the character cast runs from here, to it alone.
+/// Its partner has the buff itself, told with 0xB0BD; this end has an instance of its
+/// own, which its 0xB072 names. The original's client reads a `u32` more for a skill
+/// with `'getv'` RPBU or STDU, which its server never writes [F OpenVSRO, e404152d5].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct LinkAdd {
+    pub ref_skill_id: u32,
+    pub buff_instance_id: u32,
+    pub partner: u32,
+    pub partner_name: String,
+}
+
+/// 0xB0BC — server → client: what a skill does to a character besides its own frames,
+/// told to who sees the character. A leading `u8` selects the body [F OpenVSRO,
+/// e404152d5].
+#[derive(Message, Clone, Debug, PartialEq)]
+pub enum SkillEvent {
+    /// `1`: `target` lost the `damage` of each hit, a part of what `ref_skill_id` dealt
+    /// to another.
+    Damage {
+        ref_skill_id: u32,
+        killing_blow: bool,
+        target: u32,
+        damage: Vec<u32>,
+    },
+    /// A body that is not read here, whole.
+    Other { kind: u8, body: Bytes },
+}
+
+impl SkillEvent {
+    const DAMAGE: u8 = 1;
+    const KILLING_BLOW: u8 = 0x80;
+}
+
+impl TryFrom<Bytes> for SkillEvent {
+    type Error = SerializationError;
+    fn try_from(value: Bytes) -> Result<Self, Self::Error> {
+        let mut r = Reader::new(&value);
+        let kind = r.u8()?;
+        if kind != Self::DAMAGE {
+            let body = value.slice(1..);
+            return Ok(SkillEvent::Other { kind, body });
+        }
+        let ref_skill_id = r.u32()?;
+        let killing_blow = r.u8()? & Self::KILLING_BLOW != 0;
+        let target = r.u32()?;
+        let hits = r.u8()?;
+        let amount = |_| Ok(u32::from(r.u16()?) | u32::from(r.u8()?) << 16);
+        let damage = (0..hits)
+            .map(amount)
+            .collect::<Result<_, SerializationError>>()?;
+        Ok(SkillEvent::Damage {
+            ref_skill_id,
+            killing_blow,
+            target,
+            damage,
+        })
+    }
+}
+
+impl From<SkillEvent> for Bytes {
+    fn from(p: SkillEvent) -> Self {
+        let mut buf = BytesMut::new();
+        match p {
+            SkillEvent::Damage {
+                ref_skill_id,
+                killing_blow,
+                target,
+                damage,
+            } => {
+                buf.put_u8(SkillEvent::DAMAGE);
+                buf.put_u32_le(ref_skill_id);
+                buf.put_u8(if killing_blow {
+                    SkillEvent::KILLING_BLOW
+                } else {
+                    0
+                });
+                buf.put_u32_le(target);
+                buf.put_u8(damage.len() as u8);
+                for amount in damage {
+                    buf.put_uint_le(amount.into(), 3);
+                }
+            }
+            SkillEvent::Other { kind, body } => {
+                buf.put_u8(kind);
+                buf.put_slice(&body);
+            }
+        }
+        buf.freeze()
+    }
+}
+
 /// [`BuffRemainTime::Own`]: the refresh names no entity.
 pub const BUFF_REMAIN_TIME_OWN: u8 = 0;
 /// [`BuffRemainTime::Entity`]: the refresh names the entity it applies to.
@@ -4325,15 +4458,20 @@ mod test {
         let decoded: ObjectActionRequest = bytes.try_into().unwrap();
         assert_eq!(decoded, packet);
 
-        // the end of a buff: 01 05 id LE 00
-        let packet = ObjectActionRequest::Execute(ActionCommand::CancelBuff {
-            ref_skill_id: 3,
-            target: ActionTarget::None,
-        });
-        let bytes: Bytes = packet.clone().into();
-        assert_eq!(&bytes[..], &[1, 5, 3, 0, 0, 0, 0]);
-        let decoded: ObjectActionRequest = bytes.try_into().unwrap();
-        assert_eq!(decoded, packet);
+        // the end of a buff: 01 05 id LE 00, of a link 01 05 id LE instance LE 00
+        for (instance, wire) in [
+            (None, &[1, 5, 3, 0, 0, 0, 0][..]),
+            (Some(7), &[1, 5, 3, 0, 0, 0, 7, 0, 0, 0, 0]),
+        ] {
+            let packet = ObjectActionRequest::Execute(ActionCommand::CancelBuff {
+                ref_skill_id: 3,
+                instance: LinkInstance(instance),
+            });
+            let bytes: Bytes = packet.clone().into();
+            assert_eq!(&bytes[..], wire);
+            let decoded: ObjectActionRequest = bytes.try_into().unwrap();
+            assert_eq!(decoded, packet);
+        }
 
         // cancel: bare 02
         let bytes: Bytes = ObjectActionRequest::Cancel.into();
@@ -6061,6 +6199,37 @@ mod test {
         assert_eq!(bytes.len(), 4 + 8);
         let decoded: EntitySpeedUpdate = bytes.try_into().unwrap();
         assert_eq!(decoded, p);
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_link_is_told_to_its_caster() {
+        let link = LinkAdd {
+            ref_skill_id: 8527,
+            buff_instance_id: 3,
+            partner: 352808,
+            partner_name: "Near".into(),
+        };
+        let bytes: Bytes = link.into();
+        let head = [0x4F, 0x21, 0, 0, 3, 0, 0, 0, 0x28, 0x62, 0x05, 0, 4, 0];
+        assert_eq!(bytes[..], [&head[..], b"Near"].concat());
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_part_of_the_damage_is_told_hit_by_hit() {
+        let body = [
+            1, 2, 0, 0, 0, 0x80, 0x28, 0x62, 0x05, 0, 2, 7, 0, 0, 1, 0, 1,
+        ];
+        let event = SkillEvent::Damage {
+            ref_skill_id: 2,
+            killing_blow: true,
+            target: 352808,
+            damage: vec![7, 65_537],
+        };
+        assert_eq!(Bytes::from(event.clone())[..], body);
+        let read = SkillEvent::try_from(Bytes::copy_from_slice(&body));
+        assert_eq!(read.unwrap(), event);
     }
 
     /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.

@@ -178,13 +178,13 @@ pub(crate) struct Dice {
 /// two-hit swings that killed with the first) [V capture, peer vSRO]. A hit
 /// the target blocks is arm 2 alone and takes nothing off [V original server].
 /// The part of an `imbue` goes with its hit: a block stops both, and one amount
-/// tells both, of which the target takes `share` percent, 1 at least
+/// tells both, of which the target takes what `takes` makes of it
 /// [F OpenVSRO, e404152d5].
 pub(crate) fn roll(
     (h, guard): &(Hitter, Guard),
     imbue: Option<&(Hitter, Guard)>,
     skill: &AttackSkill,
-    share: u32,
+    mut takes: impl FnMut(u32) -> u32,
     hp: &mut u32,
     dice: &mut Dice,
     rng: &mut Rng,
@@ -215,7 +215,7 @@ pub(crate) fn roll(
         if let Some((h, guard)) = imbue {
             amount += hit(h, guard, false, rng) * u32::from(skill.imbued) / 100;
         }
-        let amount = (amount * share / 100).max(1);
+        let amount = takes(amount);
         *hp = hp.saturating_sub(amount);
         dealt += amount;
         let mut kind = if critical {
@@ -533,7 +533,7 @@ mod tests {
                         &blow,
                         Some(&part),
                         &spear,
-                        100,
+                        |amount| amount,
                         &mut hp,
                         &mut dice,
                         &mut rng,
