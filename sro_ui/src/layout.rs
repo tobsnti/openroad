@@ -800,9 +800,13 @@ mod test {
     #[test]
     fn a_frame_that_is_gone_leaves_no_pieces() {
         let mut app = App::new();
-        let mut images = Assets::<Image>::default();
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+        ))
+        .init_asset::<Image>();
+        let mut images = app.world_mut().resource_mut::<Assets<Image>>();
         let piece = images.add(Image::default());
-        app.insert_resource(images);
         let frame = LayoutFrame {
             pieces: std::array::from_fn(|_| piece.clone()),
             size: Vec2::splat(64.0),
