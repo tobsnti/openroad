@@ -179,7 +179,8 @@ pub(crate) struct Dice {
 /// the target blocks is arm 2 alone and takes nothing off [V original server].
 /// The part of an `imbue` goes with its hit: a block stops both, and one amount
 /// tells both, of which the target takes what `takes` makes of it
-/// [F OpenVSRO, e404152d5].
+/// [F OpenVSRO, e404152d5]. A skill that brings states alone always lands, and takes
+/// nothing off [F OpenVSRO, e404152d5].
 pub(crate) fn roll(
     (h, guard): &(Hitter, Guard),
     imbue: Option<&(Hitter, Guard)>,
@@ -189,6 +190,16 @@ pub(crate) fn roll(
     dice: &mut Dice,
     rng: &mut Rng,
 ) -> (Vec<SkillPartDamage>, u32) {
+    let berserk = if h.berserk { DamageValue::BERSERK } else { 0 };
+    if skill.harmless.is_some() {
+        let kind = DamageValue::KIND_NORMAL | DamageValue::STATES_ALONE | berserk;
+        let value = DamageValue { kind, amount: 0 };
+        let hit = SkillPartDamage {
+            killing_blow: false,
+            effect: HitEffect::Damage { value, unknown: 0 },
+        };
+        return (vec![hit; usize::from(skill.hits)], 0);
+    }
     let nothing = |arm| SkillPartDamage {
         killing_blow: false,
         effect: HitEffect::NoPayload { arm },
@@ -203,9 +214,8 @@ pub(crate) fn roll(
         let critical = comes_up(dice.critical.get_or_insert(h.critical), h.critical, rng);
         // The original draws the block after the critical, at the target's
         // chance over 1 plus a hundredth of one of the attacker's blue options
-        // [V original server], which does not exist here yet. Every attack here
-        // carries 'att', for which the original never skips the draw
-        // [V original server].
+        // [V original server], which does not exist here yet. With 'att' it never
+        // skips the draw [V original server].
         let block = guard.block;
         if block > 0 && comes_up(dice.block.get_or_insert(block), block, rng) {
             hits.push(nothing(HIT_ARM_AVOIDED));
@@ -218,14 +228,12 @@ pub(crate) fn roll(
         let amount = takes(amount);
         *hp = hp.saturating_sub(amount);
         dealt += amount;
-        let mut kind = if critical {
-            DamageValue::KIND_CRITICAL
-        } else {
-            DamageValue::KIND_NORMAL
-        };
-        if h.berserk {
-            kind |= DamageValue::BERSERK;
-        }
+        let kind = berserk
+            | if critical {
+                DamageValue::KIND_CRITICAL
+            } else {
+                DamageValue::KIND_NORMAL
+            };
         let value = DamageValue { kind, amount };
         hits.push(SkillPartDamage {
             killing_blow: *hp == 0,

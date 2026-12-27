@@ -22,6 +22,7 @@ use super::damage::comes_up;
 use super::{blow, target};
 use crate::boosts::{Boosts, Value};
 use crate::features::movement::api::{halt, update_speeds};
+use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::tick::{steps, Stage, STEPS_PER_SECOND};
 use crate::values;
@@ -185,6 +186,17 @@ struct Running {
     ends: u64,
     /// The step it takes HP next.
     takes_at: u64,
+}
+
+/// Whether the row of `skill`, which deals no damage, has a state to bring and nothing that
+/// is not read, so that nobody pays for a skill that does less than its row says.
+pub(super) fn only_brings(refdata: &RefData, skill: u32) -> bool {
+    let brings = |key| KINDS.iter().any(|kind| kind.key == key);
+    let read = |key| brings(key) || matches!(key, "tant" | "efr" | "getv" | "reqi");
+    let row = refdata.skill(skill);
+    row.is_some_and(|row| {
+        row.params().any(|(key, _)| brings(key)) && row.params().all(|(key, _)| read(key))
+    })
 }
 
 /// `struck` hits of the character `by` landed on `uid`, with the states of `skill`. A

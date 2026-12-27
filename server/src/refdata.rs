@@ -184,6 +184,9 @@ pub struct AttackSkill {
     /// The skill a chain casts next (Basic_ChainCode).
     pub chain: Option<u32>,
     pub hits: u8,
+    /// What its hits threaten a monster with, 1 and its `'tant'`, if they deal no damage but
+    /// bring states alone: it has no `'att'` [F OpenVSRO, e404152d5].
+    pub harmless: Option<u32>,
     /// The share of the attack one hit deals, in percent (`'att'`, second).
     pub percent: u16,
     /// What it adds to the least and the most attack (`'att'`, third and
@@ -796,14 +799,14 @@ impl RefData {
         attack(skill, row, self.reach(weapon, boosts))
     }
 
-    /// The attack skill `id` (a cast skill with `'att'`) of a character with
+    /// The attack skill `id` (a cast skill) of a character with
     /// `boosts` holding `weapon`. It reaches as far as its Action_Range says,
     /// and where that is 0, as the sword's skills have it, as far as the weapon
     /// does [V original server]. The original adds the attack's own 'ru', and
     /// through 'CBRA' a passive's bonus, to either [V original server]; only
     /// bow skills name them in the user's skilldata [S], so neither is added
     /// yet. A trap (`'trap'`, 25 rows) lies in wait instead of hitting, which
-    /// is not read yet.
+    /// is not read yet. What else a row without `'att'` does, combat has to know.
     pub fn attack_skill(
         &self,
         id: u32,
@@ -834,6 +837,7 @@ impl RefData {
         };
         let own = own.filter(chosen);
         own.filter_map(|id| self.attack_skill(id, None, &Boosts::default()))
+            .filter(|skill| skill.harmless.is_none())
             .collect()
     }
 
@@ -1262,14 +1266,15 @@ fn cast(skill: u32, row: &SkillDataRow) -> Cast {
     }
 }
 
-/// The attack `skill` of `row`, reaching `reach`; `None` for a row without
-/// `'att'`.
+/// The attack `skill` of `row`, reaching `reach`.
 fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
+    let taunt = u32::try_from(row.param_after("tant").unwrap_or(0)).ok()?;
     Some(AttackSkill {
         cast: cast(u32::try_from(skill).ok()?, row),
         chain: row.chain_code().and_then(|next| u32::try_from(next).ok()),
         hits: row.hit_count(),
-        percent: u16::try_from(row.attack_percent()?).ok()?,
+        harmless: row.param("att").is_none().then_some(1 + taunt),
+        percent: u16::try_from(row.attack_percent().unwrap_or(0)).ok()?,
         adds: attack_adds(row),
         critical: row.param_after("att").is_some_and(|kind| kind & 4 != 0),
         magical: row.param_after("att").is_some_and(|kind| kind & 8 != 0),
@@ -1461,6 +1466,7 @@ mod tests {
                 ..Cast::default()
             },
             hits: 2,
+            harmless: None,
             percent: 60,
             critical: true,
             dru: true,
@@ -1476,6 +1482,7 @@ mod tests {
                 ..Cast::default()
             },
             hits: 1,
+            harmless: None,
             percent: 150,
             critical: true,
             dru: true,
@@ -1532,6 +1539,7 @@ mod tests {
             },
             chain: None,
             hits: 1,
+            harmless: None,
             percent: 143,
             adds: (15.0, 18.0),
             critical: true,
@@ -1572,6 +1580,7 @@ mod tests {
                 ..Cast::default()
             },
             hits: 2,
+            harmless: None,
             percent: 60,
             critical: true,
             dru: true,
@@ -1594,6 +1603,7 @@ mod tests {
                 ..Cast::default()
             },
             hits: 1,
+            harmless: None,
             percent: 117,
             critical: true,
             dru: true,
