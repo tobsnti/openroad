@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use packets::agent::inventory::{
     InventoryOperationResponse, InventoryOperationResult, StoreBuyBackRequest,
-    StoreBuyBackResponse, StoreSellRequest,
+    StoreBuyBackResponse, StoreSellRequest, BUYBACK_SLOT_NONE,
 };
 use packets::Packet;
 
@@ -122,20 +122,23 @@ pub(super) fn take(items: &mut Vec<Item>, slot: u8, quantity: u16) -> Item {
     }
 }
 
-/// The character `uid` gets the gold for `item` and can buy it back from now on. Its
-/// number in the list of what it can.
+/// The character `uid` gets the gold for `item`, and can buy it back from now on if the
+/// item is not sold for good. Its number in the list of what the character can.
 pub(super) fn pay(world: &mut World, uid: u32, item: Item, paid: u64) -> u8 {
     let c = &mut world.player_mut(uid).expect("it sells something").character;
     c.gold += paid;
     let id = c.id;
+    tell_gold(world, uid, 0);
+    let row = world.refdata().item(item.ref_id);
+    if !row.is_some_and(|row| row.can_be_bought_back()) {
+        return BUYBACK_SLOT_NONE;
+    }
     let sold = world.state_mut::<Sold>().0.entry(id).or_default();
     if sold.len() == KEPT {
         sold.remove(0);
     }
     sold.push((item, paid));
-    let number = sold.len() as u8;
-    tell_gold(world, uid, 0);
-    number
+    sold.len() as u8
 }
 
 /// 0x7168. What went through is answered with op 34 of 0xB034, and a refusal
