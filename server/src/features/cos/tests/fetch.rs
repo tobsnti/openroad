@@ -142,7 +142,7 @@ fn a_grab_pet_brings_its_owner_gold_and_what_is_for_a_quest() {
 fn a_grab_pet_says_why_it_does_not_pick_something_up() {
     let wall = (Vec2::new(1100.0, 0.0), Vec2::new(1100.0, 1920.0));
     let (mut world, [(hero, uid), (_, kiro)], pet) = scene(vec![wall]);
-    let mut refused = |world: &mut World, item: u32, code: u16| {
+    let refused = |world: &mut World, item: u32, code: u16| {
         let answer = sends(world, hero, pet, item);
         assert_eq!(answer, [told(pet, item, Err(code))]);
     };
