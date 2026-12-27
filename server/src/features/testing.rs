@@ -78,7 +78,7 @@ pub(crate) fn horse_row() -> String {
 }
 
 /// COS_P_WOLF_001 of the user's characterdata, a growth pet: it walks 50 and runs
-/// 75 units a second and has 360 HP.
+/// 75 units a second, has 360 HP, and attacks with the skill 3824 alone.
 pub(crate) const WOLF: u32 = 6106;
 /// COS_P_RABBIT, a grab pet: it walks 50 and runs 120 units a second and has 109
 /// HP.
@@ -87,14 +87,18 @@ pub(crate) const RABBIT: u32 = 10369;
 /// The characterdata rows of [`WOLF`] and [`RABBIT`].
 pub(crate) fn pet_rows() -> String {
     let rows = [
-        ["6106", "COS_P_WOLF_001", "3", "75", "3", "360"],
-        ["10369", "COS_P_RABBIT", "4", "120", "6", "109"],
+        ["6106", "COS_P_WOLF_001", "3", "75", "3", "360", "3824"],
+        ["10369", "COS_P_RABBIT", "4", "120", "6", "109", "0"],
     ];
-    let rows = rows.map(|[id, name, kind, run, radius, hp]| {
+    let rows = rows.map(|[id, name, kind, run, radius, hp, skill]| {
         let type_ids = [(9, "1"), (10, "2"), (11, "3"), (12, kind)];
         let speeds = [(46, "50"), (47, run)];
         let rest = [(1, id), (2, name), (50, radius), (57, "1"), (59, hp)];
-        row(105, &[&type_ids[..], &speeds[..], &rest[..]].concat())
+        let fight = [(71, "8"), (75, "27"), (77, "27"), (78, "2"), (83, skill)];
+        row(
+            105,
+            &[&type_ids[..], &speeds[..], &rest[..], &fight[..]].concat(),
+        )
     });
     rows.join("\n")
 }
@@ -114,10 +118,13 @@ pub(crate) fn pet_is_out(world: &mut World, owner: u32, slot: u8) {
         kind,
         data,
         name: String::new(),
+        hp: data.max_hp,
+        spared_until: 0,
         position,
         walk: None,
         speed: 0.0,
         task: Task::Follows,
+        rests_until: 0,
     });
 }
 

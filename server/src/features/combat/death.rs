@@ -24,6 +24,7 @@ use packets::agent::ingame::{
     BODY_STATE_GM_INVISIBLE, BODY_STATE_NONE, BODY_STATE_UNTOUCHABLE, LIFE_STATE_ALIVE,
     LIFE_STATE_DEAD, PETITION_RESURRECTION, STATE_KIND_BODY, STATE_KIND_LIFE,
 };
+use packets::agent::pet::CosKind;
 use packets::Packet;
 
 use super::{attack, penalty, recovery, stance};
@@ -98,10 +99,20 @@ pub(super) fn state(uid: u32, kind: u8, value: u8) -> Packet {
     })
 }
 
-/// Whether a monster may attack character `uid`: it is in the game, alive and
-/// neither untouchable nor an invincible or invisible game master [F OpenVSRO,
-/// e404152d5].
+/// Whether `uid` can be struck by who is no character: a monster that lives; a growth
+/// pet that lives and is not new ([`Companion::spared_until`]), never a grab pet; a
+/// character in the game, alive and neither untouchable nor an invincible or invisible
+/// game master [F OpenVSRO, e404152d5].
+///
+/// [`Companion::spared_until`]: crate::companion::Companion::spared_until
 pub(crate) fn attackable(world: &World, uid: u32) -> bool {
+    if let Some(monster) = world.monster(uid) {
+        return monster.hp > 0;
+    }
+    if let Some(pet) = world.companion(uid) {
+        let new = pet.spared_until > world.steps();
+        return pet.kind == CosKind::GrowthPet && pet.hp > 0 && !new;
+    }
     let player = world.player(uid).filter(|p| !p.dead);
     let phase = player.and_then(|p| world.phase(p.session));
     let spared = matches!(

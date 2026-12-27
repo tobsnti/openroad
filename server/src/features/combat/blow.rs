@@ -1,6 +1,6 @@
-//! A monster's blow at a character: [`super::attack`] the other way round, with
-//! the same frames, counters and rules of damage. When it strikes, at whom and
-//! with what is its own business (`features/monster/fight.rs`).
+//! The blow of a monster or a companion: [`super::attack`] the other way round, with
+//! the same frames, counters and rules of damage. When one strikes, at whom and with
+//! what is its own business (`features/monster/fight.rs`, `features/cos/battle.rs`).
 //!
 //! In the saddle the mount takes the blow for its rider: the frames name the
 //! mount, and its row and its HP are what the hits reckon with [F OpenVSRO,
@@ -14,13 +14,14 @@ use packets::agent::ingame::{
 };
 use packets::Packet;
 
-use super::attack::{seeing_both, SWING_WORD};
-use super::damage::{self, Dice};
+use super::attack::{self, seeing_both, CHARACTER_RADIUS, SWING_WORD};
+use super::damage::{self, Dice, Guard};
 use super::wear::{self, Hits};
-use super::{death, penalty, stance};
+use super::{ailment, death, penalty, stance};
+use crate::companion::Task;
 use crate::features::buff::api as buff;
 use crate::features::movement::api::{dismount, rise, tell_mount_hp};
-use crate::refdata::AttackSkill;
+use crate::refdata::{AttackSkill, MonsterRef};
 use crate::registrar::Registrar;
 use crate::tick::{steps, Stage};
 use crate::walk::{in_world, span};
@@ -32,31 +33,74 @@ const SHARED_WITHIN: f32 = 1000.0;
 pub(crate) fn register(r: &mut Registrar) {
     r.state::<Blows>();
     r.timer(Stage::Combat, step);
-    r.on_kill(|world, _, uid| {
-        world.state_mut::<Blows>().dice.remove(&uid);
-    });
+    r.on_kill(|world, _, uid| forget(world, uid));
+}
+
+/// Monster or companion `uid` is gone and strikes no more.
+pub(crate) fn forget(world: &mut World, uid: u32) {
+    world.state_mut::<Blows>().dice.remove(&uid);
 }
 
 #[derive(Default)]
 struct Blows {
     /// Those with a casting time, by the step their hits land.
     landing: BTreeMap<u64, Vec<Blow>>,
-    /// The counters of each monster's skills.
+    /// The counters of the skills of each monster and companion.
     dice: HashMap<u32, HashMap<u32, Dice>>,
 }
 
 #[derive(Clone, Copy)]
 struct Blow {
     by: u32,
-    /// The character it is meant for.
+    /// The character, companion or monster it is meant for.
     target: u32,
-    /// Who takes it: the character, or the mount under it.
+    /// Who takes it: the target, or the mount under it.
     takes: u32,
     skill: AttackSkill,
     instance: u32,
 }
 
-/// Monster `by` strikes character `target` with `skill`, and who sees both is
+/// The model and the row of monster or companion `uid`.
+fn striker(world: &World, uid: u32) -> Option<(u32, MonsterRef)> {
+    let monster = world.monster(uid).map(|m| (m.ref_id, m.data));
+    monster.or_else(|| world.companion(uid).map(|c| (c.ref_id, c.data)))
+}
+
+/// The radius of the body of the character or companion `uid`.
+pub(crate) fn radius(world: &World, uid: u32) -> f32 {
+    let companion = world.companion(uid);
+    companion.map_or(CHARACTER_RADIUS, |companion| companion.data.radius)
+}
+
+/// What monster or companion `uid` strikes with next, `gap` from its target's body:
+/// drawn by the weights of its attacks, to which one that reaches further adds half of
+/// what it reaches beyond.
+pub(crate) fn choose(world: &mut World, uid: u32, gap: f32) -> Option<AttackSkill> {
+    let (ref_id, data) = striker(world, uid)?;
+    let class = data.rarity & 0xf;
+    let mut attacks = world.refdata().monster_attacks(ref_id, class);
+    for attack in &mut attacks {
+        attack.weight += ((attack.reach - gap).max(0.0) / 2.0) as u32;
+    }
+    let sum: u32 = attacks.iter().map(|attack| attack.weight).sum();
+    let mut lot = world.chance().u32(0..sum.max(1));
+    attacks.into_iter().find(|attack| {
+        let drawn = lot < attack.weight;
+        if !drawn {
+            lot -= attack.weight;
+        }
+        drawn
+    })
+}
+
+/// For how many steps a monster or companion does nothing after it struck with `skill`:
+/// while the blow lasts at its `pace`, and up to as long again.
+pub(crate) fn pause(world: &mut World, skill: &AttackSkill, pace: f32) -> u64 {
+    let lasts = (steps(skill.cast.lasts_ms()) as f32 / pace) as u64;
+    lasts + world.chance().u64(0..=lasts)
+}
+
+/// Monster or companion `by` strikes `target` with `skill`, and who sees both is
 /// told (0xB070). The hits come along, or in a 0xB071 a casting time later (18
 /// of 18) [V capture, peer vSRO].
 pub(crate) fn strike(world: &mut World, by: u32, target: u32, skill: AttackSkill) {
@@ -90,14 +134,16 @@ pub(crate) fn strike(world: &mut World, by: u32, target: u32, skill: AttackSkill
     }
 }
 
-/// Each step: the hits that are due land, unless the monster has died or froze,
-/// the character cannot be attacked any more, or it got on or off a mount since.
+/// Each step: the hits that are due land, unless who strikes has died or froze,
+/// the target cannot be attacked any more, or it got on or off a mount since.
 fn step(world: &mut World) {
     let now = world.steps();
     let due = world.state_mut::<Blows>().landing.remove(&now);
     for blow in due.unwrap_or_default() {
-        let by = world.monster(blow.by);
-        let strikes = by.is_some_and(|m| m.hp > 0 && m.still_until <= now);
+        let strikes = match world.monster(blow.by) {
+            Some(monster) => monster.hp > 0 && monster.still_until <= now,
+            None => world.companion(blow.by).is_some_and(|pet| pet.hp > 0),
+        };
         let there = world.mover(blow.target) == blow.takes;
         if !strikes || !there || !death::attackable(world, blow.target) {
             continue;
@@ -151,21 +197,9 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, Toll) {
         skill,
         ..
     } = blow;
-    let monster = world.monster(by).expect("who strikes is there");
-    let hitter = damage::monster_hitter(&monster.data, &skill);
-    let player = world.player(target).expect("it is there to be hit");
-    let (guard, mut hp) = match world.mount(target) {
-        Some(mount) => {
-            let row = world.refdata().mount(mount.ref_id);
-            let row = row.expect("a mount has its row");
-            (damage::monster_guard(&row, &skill), mount.hp)
-        }
-        None => {
-            let boosts = world.boosts(target);
-            let guard = damage::guard(&player.character, &boosts, &skill, world.refdata());
-            (guard, player.character.hp)
-        }
-    };
+    let (_, data) = striker(world, by).expect("who strikes is there");
+    let hitter = damage::monster_hitter(&data, &skill);
+    let (guard, mut hp) = guard(world, target, &skill);
     let dice = &world.state::<Blows>().dice;
     let dice = dice.get(&by).and_then(|dice| dice.get(&skill.cast.skill));
     let mut dice = dice.copied().unwrap_or_default();
@@ -198,10 +232,7 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, Toll) {
     );
     let all = &mut world.state_mut::<Blows>().dice;
     all.entry(by).or_default().insert(skill.cast.skill, dice);
-    match world.mount_mut(target) {
-        Some(mount) => mount.hp = hp,
-        None => world.player_mut(target).expect("it was hit").character.hp = hp,
-    }
+    set_hp(world, target, hp);
     let damage = DamageContent {
         instance_count: skill.hits,
         entities: vec![PerEntityDamage {
@@ -220,12 +251,65 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, Toll) {
     (ActionKind::Attack { damage }, toll)
 }
 
-/// After the hits of `blow`: its target gets up if it sits, even if they dealt none
-/// [F OpenVSRO, e404152d5], and is in a fight, in the saddle too [U]; what it wears may
-/// lose a point, then it has [`lost`] what they dealt, and after it the others their
-/// parts.
+/// What the hits of `skill` meet when they are meant for `uid`, and the HP they come off:
+/// those of the monster, companion or character, or of the mount under it.
+fn guard(world: &World, uid: u32, skill: &AttackSkill) -> (Guard, u32) {
+    if let Some(monster) = world.monster(uid) {
+        let mut guard = damage::monster_guard(&monster.data, skill);
+        guard.parry *= ailment::parry_left(world, uid);
+        return (guard, monster.hp);
+    }
+    if let Some(companion) = world.companion(uid) {
+        return (damage::monster_guard(&companion.data, skill), companion.hp);
+    }
+    if let Some(mount) = world.mount(uid) {
+        let row = world.refdata().mount(mount.ref_id);
+        let row = row.expect("a mount has its row");
+        return (damage::monster_guard(&row, skill), mount.hp);
+    }
+    let character = &world.player(uid).expect("it is there to be hit").character;
+    let boosts = world.boosts(uid);
+    let guard = damage::guard(character, &boosts, skill, world.refdata());
+    (guard, character.hp)
+}
+
+/// The hits meant for `uid` left `hp` to who has a [`guard`] against them.
+fn set_hp(world: &mut World, uid: u32, hp: u32) {
+    if let Some(monster) = world.monster_mut(uid) {
+        monster.hp = hp;
+    } else if let Some(companion) = world.companion_mut(uid) {
+        companion.hp = hp;
+    } else if let Some(mount) = world.mount_mut(uid) {
+        mount.hp = hp;
+    } else {
+        world.player_mut(uid).expect("it was hit").character.hp = hp;
+    }
+}
+
+/// After the hits of `blow`: what they dealt a monster counts for who struck it
+/// ([`attack::lost`]), and a companion fights who struck it, even if they dealt none,
+/// unless it fights already [F OpenVSRO, e404152d5].
+///
+/// A character gets up if it sits, even if they dealt none [F OpenVSRO, e404152d5], and
+/// is in a fight, in the saddle too [U]; what it wears may lose a point, then it has
+/// [`lost`] what they dealt, and after it each of the others its part.
 fn hurt(world: &mut World, blow: &Blow, toll: Toll) {
     let uid = blow.target;
+    if world.monster(uid).is_some() {
+        if toll.dealt > 0 {
+            attack::lost(world, blow.by, uid, toll.dealt, BARS_SOURCE_DAMAGE);
+        }
+        return;
+    }
+    if let Some(companion) = world.companion_mut(uid) {
+        if !matches!(companion.task, Task::Fights(_)) {
+            companion.task = Task::Fights(blow.by);
+        }
+        if toll.dealt > 0 {
+            world.tell_companion_hp(uid, BARS_SOURCE_DAMAGE);
+        }
+        return;
+    }
     rise(world, uid);
     stance::engage(world, uid);
     world.stir(uid);

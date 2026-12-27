@@ -488,9 +488,13 @@ clients see it as they see a monster.
 - Who calls it, where it goes and what it does is up to a feature, for the pets
   `server/src/features/cos/`. What outlasts it, such as its name, is that feature's as well.
 - `Companion::task` says what it is about. It follows its owner, goes for an item on the ground,
-  or waits to be sent for the next. A module that moves one looks at this first, and only acts on
-  its own task: `server/src/features/cos/follow.rs` on the first and the last,
-  `server/src/features/loot/fetch.rs` on the second.
+  fights a monster, or lies there dead. A module that moves one looks at this first, and only acts
+  on its own task: `server/src/features/cos/follow.rs` on the first,
+  `server/src/features/loot/fetch.rs` on the second, `server/src/features/cos/battle.rs` on the
+  last two. Before `Companion::rests_until` it does not go after its owner again.
+- One that fights hits and is hit as a monster is, by `combat::api::strike`. What it hits and
+  kills counts for its owner, but the monster goes after the companion. Nothing goes for one
+  before `Companion::spared_until`.
 - `r.companion_bag(stow)` says how something gets into the bag of one, and
   `world.stow_in_companion(uid, item)` puts it there. That is how the loot fills the bag of a
   pet without knowing the pets. The item needs its serial number before (`world.number(&mut item)`).
@@ -553,9 +557,10 @@ r.item_use((3, 3, 1, 1), may, used);
 - An item that is not used up is registered with `r.item_stays` instead. Both functions get
   the `Item` then, with its slot and its serial number: what calls a companion stands for that
   one companion.
-- An item that is used on another one is registered with `r.item_on`. Both functions get the
-  slot that the client names, whatever lies there: what makes the rent of a pet longer names
-  the item that calls the pet.
+- An item that is used on another one, or on somebody, is registered with `r.item_on`. Both
+  functions get the number that the client names, a slot or a unique id, whatever there is with
+  it: what makes the rent of a pet longer names the item that calls the pet, a potion for a pet
+  the pet itself.
 - Every kind has one module. An item of a kind that no module has cannot be used. Return
   scrolls do not go this way: they start working before the answer.
 

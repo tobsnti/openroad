@@ -13,7 +13,7 @@ use crate::companion::{Companion, Task};
 use crate::features::movement::api::{gait, in_reach, Motion};
 use crate::registrar::Registrar;
 use crate::tick::{fires, Stage};
-use crate::walk::{distance, heading, in_world, short_of, span};
+use crate::walk::{distance, heading, in_world, short_of, span, Point};
 use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
@@ -23,7 +23,7 @@ pub(super) fn register(r: &mut Registrar) {
 // The numbers are the original's [F OpenVSRO, e404152d5].
 
 /// How many steps there are between two looks: 100 ms.
-const LOOK_STEPS: u64 = 3;
+pub(super) const LOOK_STEPS: u64 = 3;
 /// A pet sets out for an owner that is further away than this.
 const TOO_FAR: f32 = 66.0;
 /// One that is called comes from beyond this.
@@ -37,18 +37,16 @@ fn look(world: &mut World) {
     if !fires(now, LOOK_STEPS) {
         return;
     }
-    let idle = world.companions().filter(|(_, pet)| match pet.task {
-        Task::Follows => true,
-        Task::Fetches(_) => false,
-        Task::Waits(until) => until <= now,
-    });
+    let all = world.companions();
+    let idle = all.filter(|(_, pet)| pet.task == Task::Follows && pet.rests_until <= now);
     let far = idle.filter(|(_, pet)| away(world, pet) > TOO_FAR);
     for pet in far.map(|(pet, _)| pet).collect::<Vec<_>>() {
         come(world, pet);
     }
 }
 
-/// The character `uid` calls its pet `pet` back from where it sent it.
+/// The character `uid` calls its pet `pet` back from where it sent it, or from its
+/// fight.
 pub(super) fn call_back(world: &mut World, uid: u32, pet: u32) {
     let Some(companion) = own(world, uid, pet) else {
         return;
@@ -78,10 +76,6 @@ fn come(world: &mut World, uid: u32) {
     const SIDE: f32 = 2.4;
     /// How much faster it runs that was left behind.
     const HASTE: f32 = 1.25;
-    /// How much of a way is left when the pet takes a new one, and by how much of a
-    /// full circle ([`heading`]) one may be wrong: 5 degrees.
-    const LEFT: f32 = 30.0;
-    const STRAIGHT: u16 = 910;
 
     let pet = world.companion_mut(uid).expect("it was just looked at");
     pet.task = Task::Follows;
@@ -105,10 +99,21 @@ fn come(world: &mut World, uid: u32) {
         true => owners_way,
         false => 0.0,
     };
-    let goal = short_of(here, there, side - beyond);
+    run(world, uid, short_of(here, there, side - beyond), speed);
+}
+
+/// The pet `uid` runs to `goal` at `speed`, unless the way it is on leads there already.
+pub(super) fn run(world: &mut World, uid: u32, goal: Point, speed: f32) {
+    /// How much of a way is left when the pet takes a new one, and by how much of a
+    /// full circle ([`heading`]) one may be wrong: 5 degrees.
+    const LEFT: f32 = 30.0;
+    const STRAIGHT: u16 = 910;
+
+    let pet = world.companion(uid).expect("whoever has one run has it");
+    let here = in_world(pet.position);
     let off = heading(here, goal).wrapping_sub(pet.position.heading) as i16;
     let leads_there = off.unsigned_abs() < STRAIGHT;
-    let is_on_it = |walk| leads_there && span(here, walk) > LEFT;
+    let is_on_it = |to| span(to, goal) < 1.0 || leads_there && span(here, to) > LEFT;
     if pet.speed != speed || !pet.walk.is_some_and(|walk| is_on_it(walk.goal)) {
         world.send_companion(uid, goal, speed);
     }

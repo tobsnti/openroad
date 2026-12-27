@@ -57,7 +57,7 @@ const REGEN_STEPS: u64 = 4 * STEPS_PER_SECOND;
 
 /// The 0x3057 source of a potion's heal (`0x3057.log:724`); `packets` names
 /// none for it yet.
-const SOURCE_POTION: u16 = 0x20;
+pub(crate) const SOURCE_POTION: u16 = 0x20;
 
 /// The parts a potion of a flat amount heals in.
 const PARTS: u32 = 5;
@@ -140,6 +140,15 @@ impl Cures {
         self.0.push((whole / PARTS, PARTS - 1));
         whole / PARTS
     }
+}
+
+/// The HP that the item `ref_id` gives by the values of the character `uid`, whoever
+/// takes it.
+pub(crate) fn potion_hp(world: &World, uid: u32, ref_id: u32) -> u32 {
+    let row = world.refdata().item(ref_id);
+    let param = |n| row.and_then(|row| row.param(n)).unwrap_or(0);
+    let c = &world.player(uid).expect("a user is a player").character;
+    whole(c, &world.boosts(uid), [param(1), param(2), 0, 0]).0
 }
 
 /// Whether `uid` may drink a potion of `kind` now, or the refusal.

@@ -183,7 +183,7 @@ pub(crate) fn break_off(world: &mut World, uid: u32) {
 const SWING_PAUSE: u64 = 3;
 
 /// The radius of a character's body, 4 in the row of every player model.
-pub(crate) const CHARACTER_RADIUS: f32 = 4.0;
+pub(super) const CHARACTER_RADIUS: f32 = 4.0;
 
 /// The `unknown` word of every captured basic-attack swing [V capture, peer
 /// vSRO: 4754 of 4754]; its meaning is open [U]. The captured casts of SMASH
@@ -917,13 +917,15 @@ fn landed(world: &mut World, uid: u32, skill: &AttackSkill, dealt: &[(u32, u32)]
     casting::pay(world, uid, &skill.cast);
 }
 
-/// Monster `uid` lost `damage` by `source`, which counts for the character
-/// `by`: who has the monster selected is told its HP ([`tell_hp`]), who sees it
-/// its death (0x30BF) if it died of it, and the modules either way.
+/// Monster `uid` lost `damage` by `source`, which counts for the character `by`,
+/// or whose companion that is [F OpenVSRO, e404152d5]: who has the monster selected
+/// is told its HP ([`tell_hp`]), who sees it its death (0x30BF) if it died of it,
+/// and the modules either way.
 pub(super) fn lost(world: &mut World, by: u32, uid: u32, damage: u32, source: u16) {
     tell_hp(world, uid, source);
+    let master = world.master(by);
     let monster = world.monster_mut(uid).expect("it is there to lose HP");
-    monster.hurt(by, damage);
+    monster.hurt(master, damage);
     if monster.hp > 0 {
         return world.hurt(by, uid, damage);
     }
@@ -936,7 +938,7 @@ pub(super) fn lost(world: &mut World, by: u32, uid: u32, damage: u32, source: u1
     };
     let observers = world.observers(uid);
     world.broadcast(&observers, Packet::EntityStateUpdate(dead));
-    world.killed(by, uid);
+    world.killed(master, uid);
 }
 
 /// Monster `uid` dies at once. With `by` it is of a hit of that character with
