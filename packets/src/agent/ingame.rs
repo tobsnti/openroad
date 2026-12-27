@@ -994,7 +994,8 @@ pub struct SelectEntityRequest {
 /// consumer interprets it against what it knows the entity to be. Per go-sro's
 /// `select_entity.go`:
 ///   * monster: `u8` (=1), `u32` current HP (go-sro hardcodes 0), `u8`, `u8`
-///   * player:  `u32`, `u8` trader lvl, `u8` hunter lvl, `u8` thief lvl, `u8`
+///   * player:  `u32`, `u8` trader lvl, `u8` hunter lvl, `u8` thief lvl, `u8`;
+///     the vSRO server sends `01 05 04`, 10 of 10 [V capture, peer vSRO]
 ///   * NPC:     go-sro never sends the response at all (handler bug).
 ///
 /// **The monster tail is mandatory, and the original client proves it.** On
@@ -1010,8 +1011,7 @@ pub struct SelectEntityRequest {
 /// captured `0xB045` in the corpus, **292 frames are 12 bytes** (5 + 7), every
 /// monster one ends `01 05`, and the HP word carries real values — 54, 108,
 /// 249, 2062 — not go-sro's hardcoded zero. What stays `[U]` is the meaning of
-/// the trailing `01 05` pair and the player/NPC tails, none of which any
-/// capture in this project pins down.
+/// the last byte of the player's tail.
 #[derive(Message, Clone, Debug, PartialEq)]
 pub struct SelectEntityResponse {
     /// 1 = ok, anything else = failure (tail then carries an error byte).
