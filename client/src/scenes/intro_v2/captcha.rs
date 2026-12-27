@@ -218,8 +218,7 @@ fn captcha_modal(
     // `SND_BUTTON_CLICK` -> `ui\uibutton_a.wav` (`:47`, twin `uibutton_b.wav`
     // `:48`) while `SND_ERROR` -> `ui\Error.wav` sits at `:51`. A successful
     // captcha submit is not an error, so it plays the click cue. The
-    // wrong-attempt reply keeps `sound_error` in `on_captcha_confirm_response`,
-    // which is the event that really is a failure.
+    // notice of a wrong attempt sounds as an error by itself.
     let confirm_sound = assets.sound_button_sound_a.clone();
 
     // The host entry `pstitle.txt:6` `GDR_CMB_CONFIRMBOX:CIFConfirmbox` (id 47,
@@ -415,8 +414,6 @@ pub fn on_captcha_confirm_response(
     mut events: MessageReader<LoginCaptchaConfirmResponse>,
     mut info_text_writer: MessageWriter<InfoTextV2Update>,
     mut commands: Commands,
-    assets: Res<IntroV2Assets>,
-    options: Res<GameOptions>,
     tables: Res<Tables>,
     modal_query: Query<Entity, With<CaptchaModal>>,
     mut input_query: Query<(Entity, &mut EditableText), With<CaptchaInput>>,
@@ -440,7 +437,6 @@ pub fn on_captcha_confirm_response(
                     &template,
                     wrong_attempt,
                 )));
-                super::play_error_sound(&mut commands, &assets, &options);
                 // Empty the field and put the caret back in it: the rejected
                 // code is worthless, and the user should not have to select it
                 // before retyping.
