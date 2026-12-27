@@ -206,6 +206,12 @@ pub fn art_of(element: &Element) -> Art {
     node_art(&LayoutNode::from_element(element))
 }
 
+/// Whether the control is of this class of the resinfo files. A `.2dt` has the
+/// class of the later generation in its place, `CNIFButton` for `CIFButton`.
+fn is_a(node: &LayoutNode, class: &str) -> bool {
+    node.class == class || node.class.strip_prefix("CN") == class.strip_prefix('C')
+}
+
 fn node_art(node: &LayoutNode) -> Art {
     match &node.art {
         tree::Art::None => Art::None,
@@ -214,7 +220,7 @@ fn node_art(node: &LayoutNode) -> Art {
         },
         tree::Art::Image(path) => Art::Image {
             path: media_path(path),
-            tiled: matches!(node.class.as_str(), "CIFNormalTile" | "CNIFNormalTile"),
+            tiled: is_a(node, "CIFNormalTile"),
         },
     }
 }
@@ -371,7 +377,7 @@ pub fn spawn_node(
                 visual_box: VisualBox::BorderBox,
                 ..default()
             });
-            if node.class == "CIFButton" {
+            if is_a(node, "CIFButton") {
                 if let Some(style) = ImageButtonStyle::from_base(asset_server, &path, image.clone())
                 {
                     entity.insert(style);
@@ -388,7 +394,7 @@ pub fn spawn_node(
             }
         }
         Art::Frame { prefix } => {
-            let turns_sides = node.class == "CIFStretchWnd";
+            let turns_sides = is_a(node, "CIFStretchWnd");
             let pieces = if turns_sides {
                 STRETCH_PIECES
             } else {
@@ -744,6 +750,20 @@ mod test {
             art_of(control(section, "GDR_TILE").unwrap()),
             Art::Image { tiled: true, .. }
         ));
+    }
+
+    #[test]
+    fn a_2dt_has_another_name_for_the_same_class() {
+        let text = fixture();
+        let mut tile = LayoutNode::from_element(control(&text.0[0], "GDR_TILE").unwrap());
+        for (class, is_tile) in [
+            ("CIFNormalTile", true),
+            ("CNIFNormalTile", true),
+            ("CNIFStatic", false),
+        ] {
+            tile.class = class.into();
+            assert_eq!(is_a(&tile, "CIFNormalTile"), is_tile, "{class}");
+        }
     }
 
     #[test]
