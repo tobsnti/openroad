@@ -18,12 +18,14 @@ use std::time::Duration;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
+use packets::agent::pet::CosKind;
 use packets::agent::prelude::{BadStatus, ItemUseRequest, ItemUseResponse};
 use packets::identity::Service;
 
 use crate::assets::textdata::itemdata::ItemDataRow;
 use crate::net::out::NetOut;
 use crate::plugins::config::ClientConfig;
+use crate::plugins::cos::ActiveCosList;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::effects::EffectCommandsExt;
 use crate::plugins::error_text::Refusal;
@@ -188,6 +190,17 @@ fn unpack_type_id(word: u16) -> (u32, u32, u32, u32) {
     )
 }
 
+/// The COS that a potion for one heals: the pet that grows, or else the horse. A grab
+/// pet never loses HP. The original says why there is none [F OpenVSRO, e404152d5].
+fn cos_to_heal(out: &ActiveCosList) -> Result<u32, &'static str> {
+    let of = |kind| out.0.iter().find(|cos| cos.kind == kind);
+    match of(CosKind::GrowthPet).or_else(|| of(CosKind::Vehicle)) {
+        Some(cos) => Ok(cos.unique_id),
+        None if out.0.is_empty() => Err("UIIT_MSG_COSPETERR_CANT_USEITEM"),
+        None => Err("UIIT_MSG_COSPETERR_CANT_USE_WRONGOBJECT"),
+    }
+}
+
 /// Resolve a [`UseItemRequest`] to the 0x704C ItemUseRequest and send it: find
 /// the item's current slot in the live [`Inventory`] (which tracks
 /// server-confirmed moves/consumption, so the slot stays correct after the
@@ -204,6 +217,7 @@ pub fn dispatch_item_use(
     tables: Res<Tables>,
     config: Res<ClientConfig>,
     mut gate: ResMut<ItemUseGate>,
+    summoned: Res<ActiveCosList>,
     out: NetOut,
     mut log: ResMut<SystemMessageLog>,
 ) {
@@ -254,22 +268,31 @@ pub fn dispatch_item_use(
         // Adding the bias here would land 13 slots past the item, and the same
         // holds for `target_slot`.
         //
-        // `WithSlot` when the caller named a target item (the revival flow),
-        // else `Simple` — the no-tail class the underbar can drive (potions,
-        // pills, plain scrolls). `WithTarget` / `WithName` still need a target
-        // entity or a destination name no caller carries yet (#454).
+        // `WithTarget` for what heals a COS, `WithSlot` when the caller named a
+        // target item (the revival flow), else `Simple` — the no-tail class the
+        // underbar can drive (potions, pills, plain scrolls). `WithName` still
+        // needs a destination name no caller carries yet (#454).
         let (t1, t2, t3, t4) = type_ids;
         let type_id = pack_type_id(t1, t2, t3, t4);
-        let req = match request.target_slot {
-            Some(target_slot) => ItemUseRequest::WithSlot {
-                slot: item.slot,
+        let slot = item.slot;
+        let req = match (type_ids, request.target_slot) {
+            ((3, 3, 1, 4 | 5 | 7), _) => match cos_to_heal(&summoned) {
+                Ok(target) => ItemUseRequest::WithTarget {
+                    slot,
+                    type_id,
+                    target,
+                },
+                Err(key) => {
+                    log.tell(tables.ui_strings.get_or(key, key));
+                    continue;
+                }
+            },
+            (_, Some(target_slot)) => ItemUseRequest::WithSlot {
+                slot,
                 type_id,
                 target_slot,
             },
-            None => ItemUseRequest::Simple {
-                slot: item.slot,
-                type_id,
-            },
+            (_, None) => ItemUseRequest::Simple { slot, type_id },
         };
         if config.network_settings.item_use_enabled {
             info!(
@@ -520,6 +543,7 @@ mod tests {
             .init_resource::<Time>()
             .init_resource::<SkillTreeRace>()
             .init_resource::<ItemUseGate>()
+            .init_resource::<ActiveCosList>()
             .init_resource::<SystemMessageLog>()
             .add_message::<UseItemRequest>()
             .add_message::<ItemUseResponse>()
