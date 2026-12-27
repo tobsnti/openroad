@@ -629,8 +629,10 @@ fn queue_damage_popups(
             };
             // Arm 2 is the one payload-less arm that still means something to
             // the player: the defender avoided the hit entirely. It has no
-            // damage word, so it shows the BLOCK word on its own.
-            if hit.is_avoided() {
+            // damage word, so it shows the BLOCK word on its own. So does a hit
+            // that a wall took, since it costs its holder nothing. What the
+            // original shows for that is not known [U].
+            if hit.is_avoided() || matches!(hit.effect, HitEffect::Walled { .. }) {
                 if let Some(anchor) = anchor {
                     queued.push(QueuedPopup {
                         hit_index,
@@ -1874,6 +1876,39 @@ mod tests {
         let raised = raised.drain().map(|p| (p.amount, p.anchor, p.set));
         let raised: Vec<_> = raised.collect();
         assert_eq!(raised, [(24, monster, HitcountSet::Ailment)]);
+    }
+
+    /// The hit that breaks a wall says BLOCK over its holder, who neither loses HP nor dies.
+    #[test]
+    fn a_wall_that_breaks_costs_its_holder_nothing() {
+        let mut app = damage_app(true);
+        let foe = (NetworkId(MONSTER), EntityVitals::full(100));
+        let foe = app.world_mut().spawn(foe).id();
+        let mut damage = hit_on(MONSTER, 42);
+        let hit = &mut damage.entities[0].hits[0];
+        let value = hit.value().expect("it deals damage");
+        *hit = SkillPartDamage {
+            killing_blow: true,
+            effect: HitEffect::Walled {
+                value,
+                left: 0,
+                holds: 824,
+            },
+        };
+        let mut swing = swing_on(MONSTER, 0);
+        if let ObjectActionUpdate::Success { kind, .. } = &mut swing {
+            *kind = ActionKind::Attack {
+                damage: Some(damage),
+            };
+        }
+        app.world_mut().write_message(swing);
+        app.update();
+        let mut raised = app.world_mut().resource_mut::<Messages<DamagePopup>>();
+        let raised: Vec<_> = raised.drain().map(|p| (p.anchor, p.blocked)).collect();
+        assert_eq!(raised, [(foe, true)]);
+        let holder = app.world().entity(foe);
+        assert_eq!(holder.get::<EntityVitals>().map(|v| v.hp), Some(100));
+        assert!(!holder.contains::<Slain>());
     }
 
     /// Who takes a part of two hits on another gets a number for each, the player its own.
