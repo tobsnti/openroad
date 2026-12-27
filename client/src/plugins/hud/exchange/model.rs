@@ -72,7 +72,7 @@ pub struct ExchangeSession {
 }
 
 impl ExchangeSession {
-    fn new(partner_unique_id: u32) -> Self {
+    pub(super) fn new(partner_unique_id: u32) -> Self {
         ExchangeSession {
             partner_unique_id,
             ..default()
