@@ -60,7 +60,7 @@ fn goes(world: &mut World, s: SessionId, uid: u32, n: u64) -> (Option<HitPositio
         }) if source == uid => Some(to),
         _ => None,
     };
-    let told = over(world, s, n).into_iter().find_map(told);
+    let told = over(world, s, n + 1).into_iter().find_map(told);
     let at = world.player(uid).unwrap().character.position;
     (told, (at.x, at.z))
 }
@@ -95,30 +95,31 @@ fn a_leap_ends_at_a_wall() {
     assert!((1460.0..1469.0).contains(&z), "{z}");
 }
 
-/// A leap waits behind his swing. It is refused without a place and to who holds a wall.
+/// A leap waits behind his swing.
 #[test]
-fn a_leap_waits_and_may_be_refused() {
+fn a_leap_waits_for_the_swing() {
     let (mut world, s, hero, mob) = ready(lair(MANGNYANG, "0"));
     send(&mut world, s, attack(mob));
     steps(&mut world, 2);
     send(&mut world, s, to(969, 1479));
     assert_eq!(goes(&mut world, s, hero, 5).0, None);
     assert!(goes(&mut world, s, hero, 60).0.is_some());
+}
 
-    world.monster_mut(mob).unwrap().hp = 0;
-    steps(&mut world, 150);
-    frames(&mut world, s);
-    let refused = |code| [(0xB070, vec![2, code, 0x30]), (0xB074, vec![2, 0])];
-    let taken = [(0xB074, vec![1, 1])];
-    send(&mut world, s, cast(114));
-    steps(&mut world, 1);
-    let nowhere = [&taken[..], &refused(0x06)].concat();
-    assert_eq!(frames(&mut world, s), nowhere);
-
-    send(&mut world, s, cast(99));
-    steps(&mut world, 70);
-    frames(&mut world, s);
-    send(&mut world, s, to(969, 1419));
-    steps(&mut world, 1);
-    assert_eq!(frames(&mut world, s), [&taken[..], &refused(0x09)].concat());
+/// It is refused without a place, and to who holds a wall.
+#[test]
+fn a_leap_is_refused() {
+    let (mut world, s, ..) = ready(lair(MANGNYANG, "0"));
+    let mut asks = |leap, code| {
+        frames(&mut world, s);
+        send(&mut world, s, leap);
+        steps(&mut world, 1);
+        let refused = [(0xB070, vec![2, code, 0x30]), (0xB074, vec![2, 0])];
+        let taken = [(0xB074, vec![1, 1])];
+        assert_eq!(frames(&mut world, s), [&taken[..], &refused].concat());
+        send(&mut world, s, cast(99));
+        steps(&mut world, 70);
+    };
+    asks(cast(114), 0x06);
+    asks(to(969, 1479), 0x09);
 }

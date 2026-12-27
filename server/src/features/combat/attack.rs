@@ -589,16 +589,17 @@ fn aim(world: &World, uid: u32, attack: Attack) -> Option<(Position, f32)> {
 /// the capture came after the request's `01 01`, or the `02 01` of one that waited;
 /// 33 of the targets were gone before the request [V capture, peer vSRO].
 fn refusal_at_start(world: &World, uid: u32, session: SessionId, attack: Attack) -> Option<u16> {
-    let skill = || resolve(world, uid, attack.skill);
     let buff = buff_of(world, uid, attack);
     let refusal = match &buff {
         Some(buff) => buff::refusal(world, uid, buff),
-        None => skill()
-            .and_then(|skill| {
-                let refusal = casting::refusal(world, uid, &skill.cast);
-                refusal.or_else(|| leap::refusal(world, uid, &skill, attack.place))
+        None => {
+            let skill = resolve(world, uid, attack.skill);
+            let refusal = skill.and_then(|skill| casting::refusal(world, uid, &skill.cast));
+            refusal.or_else(|| match skill.and_then(|skill| skill.leaps) {
+                Some(_) => leap::refusal(world, uid, attack.place),
+                None => target::barred(world, uid, attack.target),
             })
-            .or_else(|| target::barred(world, uid, attack.target)),
+        }
     };
     let known = |target| target == uid || world.knows(session, target);
     let there = |target| known(target) && aim(world, uid, attack).is_some();

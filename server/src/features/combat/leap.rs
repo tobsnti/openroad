@@ -11,15 +11,9 @@ use crate::store::Position;
 use crate::walk::{apart, in_world, span};
 use crate::world::World;
 
-/// Why `uid` may not leap with `skill`, if it is a leap and it may not: `place` is missing,
-/// or it holds a wall [F OpenVSRO, e404152d5].
-pub(super) fn refusal(
-    world: &World,
-    uid: u32,
-    skill: &AttackSkill,
-    place: Option<HitPosition>,
-) -> Option<u16> {
-    skill.leaps?;
+/// Why `uid` may not leap to `place`: there is none, or it holds a wall. In a town it may
+/// [F OpenVSRO, e404152d5].
+pub(super) fn refusal(world: &World, uid: u32, place: Option<HitPosition>) -> Option<u16> {
     let nowhere = place.is_none().then_some(NO_TARGET);
     nowhere.or_else(|| buff::wall(world, uid).map(|_| FROZEN))
 }
