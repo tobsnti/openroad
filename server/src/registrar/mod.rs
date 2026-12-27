@@ -61,7 +61,7 @@ pub struct Registrar {
     hurts: Vec<fn(&mut World, u32, u32, u32)>,
     heals: Vec<fn(&mut World, u32, u32, u32)>,
     kills: Vec<fn(&mut World, u32, u32)>,
-    deaths: Vec<Hook>,
+    deaths: Vec<fn(&mut World, u32, u32, u8)>,
     earns: Vec<fn(&mut World, u32, u32)>,
     regains: Vec<fn(&mut World, u32, u32)>,
     zones: Vec<fn(&mut World, u32, &str)>,
@@ -428,10 +428,13 @@ impl Registrar {
         self.kills.push(hook);
     }
 
-    /// Calls `hook` with the unique id of a character that a blow killed; the
-    /// admin's `kill` is none. It is still in the world, and who sees it was
+    /// Calls `hook` with the unique id of a character that a blow killed, that of the
+    /// monster or the character that struck it, whose companion counts for it, and
+    /// what it died of
+    /// ([`CharacterDied::death_cause`](packets::agent::ingame::CharacterDied)). The
+    /// admin's `kill` is no blow. The dead is still in the world, and who sees it was
     /// told that it died. No order is promised between the hooks.
-    pub fn on_death(&mut self, hook: fn(&mut World, uid: u32)) {
+    pub fn on_death(&mut self, hook: fn(&mut World, uid: u32, by: u32, cause: u8)) {
         self.deaths.push(hook);
     }
 
@@ -801,11 +804,11 @@ impl World {
         boosts.iter().map(|of| of(self, uid)).sum()
     }
 
-    /// Tells the modules that a blow killed the character `uid`
+    /// Tells the modules that a blow of `by` killed the character `uid`
     /// ([`Registrar::on_death`]).
-    pub(crate) fn died(&mut self, uid: u32) {
+    pub(crate) fn died(&mut self, uid: u32, by: u32, cause: u8) {
         for hook in &self.registrar().deaths {
-            hook(self, uid);
+            hook(self, uid, by, cause);
         }
     }
 

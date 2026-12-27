@@ -313,9 +313,11 @@ A module that has something to do then registers a function.
   that needs an order notes the kill and acts at a later stage of the step, as the loot does.
 - `on_hurt`: it gets the damage as well, once for all the hits of an attack that the monster
   survives. That is how a monster fights back (`server/src/features/monster/fight.rs`).
-- `on_death`: a blow killed the character whose unique id it gets. The character is still in the
-  world, and what it was at is over. That is how it may lose something from its bag
-  (`server/src/features/loot/loss.rs`).
+- `on_death`: a blow killed the character whose unique id it gets first. Then come the unique id
+  of the monster or the character that struck it, and what it died of, as 0x3011 calls it. The
+  character is still in the world, and what it was at is over. That is how it may lose something
+  from its bag (`server/src/features/loot/loss.rs`), and how a foe of its job gains EXP by it
+  (`server/src/features/jobs/rival.rs`).
 - `on_earn`: the character whose unique id it gets earned that many skill points with its
   SP-EXP, by a kill or a quest. That is how its guild gets as many
   (`server/src/features/guild/points.rs`).

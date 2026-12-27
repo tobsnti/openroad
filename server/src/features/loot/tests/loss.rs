@@ -1,5 +1,7 @@
 //! What a death costs a character from its bag.
 
+use packets::agent::ingame::CharacterDied;
+
 use super::super::loss::lost;
 use super::{add_goods, bag, goods, hero, FIREWORK, FOR_A_QUEST, POTION, RARE_BLADE};
 use crate::features::combat::api::strike;
@@ -30,6 +32,12 @@ fn a_blow_that_kills_may_cost_a_stack_of_the_bag() {
     };
     let mob = world.monsters().next().unwrap().0;
     let bite = world.refdata().monster_attacks(1933, 0)[0];
+    for cause in [CharacterDied::JOB, CharacterDied::FREE_BATTLE] {
+        for _ in 0..200 {
+            world.act(|world| world.died(hero, mob, cause));
+        }
+    }
+    assert!(!bag(&world, hero).is_empty(), "no foe takes any of it");
     let mut told = Vec::new();
     for _ in 0..200 {
         let player = world.player_mut(hero).unwrap();

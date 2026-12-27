@@ -1,0 +1,46 @@
+//! Characters in the suits of the jobs: a thief against who is none.
+
+use super::foes::{crowd, OF_17};
+use super::kill::levels;
+use crate::features::testing::fight::attack;
+use crate::features::testing::transport::{add_transport, SUITS};
+use crate::features::testing::{frames, send};
+use crate::outfit::SUIT_SLOT;
+use crate::store::Item;
+use crate::world::{SessionId, World};
+
+/// Characters 5 units apart in `suits` and in no cape, who may fight.
+fn suited(suits: &[u32]) -> (World, Vec<(SessionId, u32)>) {
+    let mut refdata = levels();
+    refdata.add_levels(OF_17).unwrap();
+    add_transport(&mut refdata, "1");
+    let (mut world, cast) = crowd(refdata, &[], &vec![0; suits.len()]);
+    for (&(_, uid), suit) in cast.iter().zip(suits) {
+        let worn = &mut world.player_mut(uid).unwrap().character.equipment;
+        worn.push(Item::one(SUIT_SLOT, *suit));
+    }
+    (world, cast)
+}
+
+/// A thief of level 16 kills a trader of level 17, and a trader of level 17 a thief of level
+/// 16: each time 6 times the 376 EXP of a monster of level 16 are lost, and 3 times won.
+#[test]
+fn who_kills_a_foe_of_its_job_gains_by_it() {
+    let [trader, thief, _] = SUITS;
+    for (suits, levels) in [([thief, trader], [16, 17]), ([trader, thief], [17, 16])] {
+        let (mut world, cast) = suited(&suits);
+        for ((_, uid), level) in cast.iter().zip(levels) {
+            let c = &mut world.player_mut(*uid).unwrap().character;
+            (c.level, c.max_level, c.exp) = (level, level, 10_000);
+        }
+        let [(winner, a), (loser, b)] = cast[..] else {
+            panic!("two characters");
+        };
+        world.player_mut(b).unwrap().character.hp = 1;
+        send(&mut world, winner, attack(b));
+        world.step();
+        assert!(frames(&mut world, loser).contains(&(0x3011, vec![1])));
+        let exp = |uid| world.player(uid).unwrap().character.exp;
+        assert_eq!([exp(a), exp(b)], [10_000 + 3 * 376, 10_000 - 6 * 376]);
+    }
+}
