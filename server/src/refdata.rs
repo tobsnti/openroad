@@ -337,6 +337,7 @@ pub struct Buff {
     /// Action_Overlap, whose fourth is the cooldown group, and that of `'ovl2'`. What is
     /// [`Buff::music`] has only that one [F OpenVSRO, e404152d5].
     pub places: [u8; 4],
+    pub wall: Option<Wall>,
     /// What it adds to the values of whom it is on while it runs.
     pub boosts: Boosts,
 }
@@ -346,6 +347,19 @@ impl Buff {
     pub fn runs(&self) -> bool {
         self.dura_ms.is_some() || self.upkeep.is_some()
     }
+}
+
+/// A wall that takes the physical or the magical hits, or both, on who holds it (`'pw'`)
+/// [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Wall {
+    pub physical: bool,
+    pub magical: bool,
+    /// How much it takes until it breaks.
+    pub holds: u32,
+    /// What it sets against a hit, the absorption in percent.
+    pub defense: f32,
+    pub absorption: f32,
 }
 
 /// The MP a buff takes of its caster each time so long has passed.
@@ -920,10 +934,11 @@ impl RefData {
     /// read here, so that nobody pays for a skill that does less than its row says.
     /// Column 68 is 3 for a buff [V original server]: one of what [`Boosts`] reads
     /// or links (537 rows of a character: 121 ask for a target, 31 go to the party around
-    /// the caster and 20 lie on the ground), [`Music`] (61 auras), or one that heals over its
-    /// time (41: 31 and 10, and 12 auras). It is 0 for what works once, a heal (181: 84 and
-    /// 49) or a cure (59: 44 and 15) [F OpenVSRO, e404152d5]. Those with `'getv'` (263) would
-    /// do more, last longer or cost less MP by passive skills, which is not built.
+    /// the caster and 20 lie on the ground), [`Music`] (61 auras), a [`Wall`] (44), or one
+    /// that heals over its time (41: 31 and 10, and 12 auras). It is 0 for what works once, a
+    /// heal (181: 84 and 49) or a cure (59: 44 and 15) [F OpenVSRO, e404152d5]. Those with
+    /// `'getv'` (263) would do more, last longer or cost less MP by passive skills, which is
+    /// not built.
     pub fn buff(&self, id: u32) -> Option<Buff> {
         let row = self.skill(id)?;
         let at_once = row.activity() == 1;
@@ -934,7 +949,7 @@ impl RefData {
             "heal" | "mwhh" | "mwmh" | "puls" | "resu" => true,
             "curt" | "curl" | "rcur" => true,
             "lnks" | "lkdd" | "lkdr" | "lkag" => true,
-            "onff" | "scls" | "reqc" | "skc" | "ovl2" => true,
+            "onff" | "scls" | "reqc" | "skc" | "ovl2" | "pw" => true,
             _ => Boosts::reads(key),
         };
         let aura = row.param("efta").is_some();
@@ -1021,6 +1036,16 @@ impl RefData {
             Some(_) => return None,
             None => [0; 2],
         };
+        let wall = match row.param("pw") {
+            Some(&[kinds, holds, defense, absorption, ..]) => Some(Wall {
+                physical: kinds & 4 != 0,
+                magical: kinds & 8 != 0,
+                holds: whole(holds)?,
+                defense: defense as f32,
+                absorption: absorption as f32,
+            }),
+            _ => None,
+        };
         let whose = row.targets_dead() == revives.is_some();
         let others = row.targets_ally() && !row.targets_enemy() && whose;
         if !row.is_castable() || row.target_required() && !others {
@@ -1058,6 +1083,7 @@ impl RefData {
             group_id: row.group_id(),
             level: row.basic_level(),
             places,
+            wall,
             boosts: Boosts::of(row),
         })
     }

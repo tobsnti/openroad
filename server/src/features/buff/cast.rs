@@ -20,7 +20,7 @@ use packets::agent::ingame::{
 use packets::Packet;
 
 use super::whom::{hp_left, whom};
-use super::{ground, music, scroll};
+use super::{ground, music, scroll, wall};
 use crate::boosts::{Boosts, Value};
 use crate::casting;
 use crate::features::movement::api::update_speeds;
@@ -91,6 +91,8 @@ pub(super) struct Active {
     /// it holds no place, adds nothing, and is shown to nobody who comes later
     /// [F OpenVSRO, e404152d5].
     to: Option<u32>,
+    /// What it still takes, if it is a wall ([`wall`]).
+    pub left: Option<u32>,
 }
 
 impl Active {
@@ -137,12 +139,13 @@ pub(crate) fn learned(world: &World, uid: u32, id: u32) -> Option<Buff> {
 }
 
 /// Why `uid` may not cast `buff` now, if it may not: as an attack skill
-/// ([`casting::refusal`]), a dance without a song ([`music::refusal`]), and then for
-/// the buffs that run ([`place`]), as the original checks [V original server]. One for a
-/// target is [`barred`] later.
+/// ([`casting::refusal`]), a dance without a song ([`music::refusal`]), a wall behind
+/// another ([`wall::refusal`]), and then for the buffs that run ([`place`]), as the
+/// original checks [V original server]. One for a target is [`barred`] later.
 pub(crate) fn refusal(world: &World, uid: u32, buff: &Buff) -> Option<u16> {
     let refusal = casting::refusal(world, uid, &buff.cast);
     let refusal = refusal.or_else(|| music::refusal(world, uid, buff));
+    let refusal = refusal.or_else(|| wall::refusal(world, uid, buff));
     let held = || place(world, uid, buff).err();
     refusal.or_else(|| held().filter(|_| !buff.targeted))
 }
@@ -297,6 +300,7 @@ pub(super) fn give(
             gives: gives.filter(|_| !buff.aura),
             of,
             to: None,
+            left: buff.wall.map(|wall| wall.holds),
         };
         let running = world.state_mut::<Running>();
         running.0.entry(uid).or_default().push(active);
@@ -332,6 +336,7 @@ fn tie(world: &mut World, uid: u32, buff: &Buff, instance: u32, partner: u32) {
         gives: None,
         of: None,
         to: Some(partner),
+        left: None,
     };
     let running = world.state_mut::<Running>();
     running.0.entry(uid).or_default().push(end);
@@ -391,7 +396,7 @@ pub(super) fn place(world: &World, uid: u32, buff: &Buff) -> Result<Option<u32>,
 /// than its `'dura'` has passed since its 0xB0BD [V original server], or when its
 /// caster no longer wears a whole piece of the gear it names
 /// ([`casting::lost_gear`]), but not one that is [`Buff::targeted`], unless it is
-/// their end of a link [F OpenVSRO, e404152d5].
+/// their end of a link, and a wall ends when it is broken [F OpenVSRO, e404152d5].
 fn step(world: &mut World) {
     let now = world.steps();
     let healing = world.state::<Running>().0.iter().flat_map(|(uid, buffs)| {
@@ -405,7 +410,7 @@ fn step(world: &mut World) {
     let over = |b: &Active| b.buff.dura_ms.is_some_and(|ms| past(b, ms));
     let own = |b: &Active| b.to.is_some() || !b.buff.targeted;
     let lost = |uid, b: &Active| own(b) && casting::lost_gear(world, uid, &b.buff.cast);
-    let ends = |uid, b: &Active| over(b) || lost(uid, b);
+    let ends = |uid, b: &Active| over(b) || lost(uid, b) || b.left == Some(0);
     let ending = |(&uid, buffs): (&u32, &Vec<Active>)| {
         let ending = buffs.iter().filter(|b| ends(uid, b));
         (uid, ending.map(|b| b.instance).collect())
@@ -509,6 +514,14 @@ fn spread(world: &mut World) {
         for uid in new {
             give(world, by, &aura.buff, (uid, 100), Some(instance));
         }
+    }
+}
+
+/// The wall that runs on `uid` takes `amount`.
+pub(crate) fn take(world: &mut World, uid: u32, amount: u32) {
+    let running = world.state_mut::<Running>().0.get_mut(&uid);
+    for b in running.into_iter().flatten() {
+        b.left = b.left.map(|left| left.saturating_sub(amount));
     }
 }
 
