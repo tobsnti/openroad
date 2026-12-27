@@ -447,6 +447,14 @@ pub fn on_inventory_operation_response(
                 ),
                 _,
             ) => {}
+            // The goods in the bag of a transport, which no window shows yet.
+            (
+                Some(
+                    InventoryOperationResult::BuyIntoPet { .. }
+                    | InventoryOperationResult::SellFromPet { .. },
+                ),
+                _,
+            ) => {}
             // the pick-pet bag ops are applied by
             // `hud::cos::state::apply_cos_bag_ops` — ops 26/27 carry only two
             // slot numbers, so the moved item record is known only to the
