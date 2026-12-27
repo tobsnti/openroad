@@ -11,6 +11,7 @@
 //! the data reads.
 
 use bevy::prelude::*;
+use packets::agent::cape::cape_error;
 
 use crate::plugins::hud::system_message::model::SystemMessageClass;
 
@@ -28,6 +29,8 @@ pub enum Refusal {
     Action(u16),
     Letter(u16),
     QuestReward(u16),
+    Pet(u16),
+    Cape(u16),
 }
 
 impl Refusal {
@@ -43,6 +46,8 @@ impl Refusal {
             Refusal::Action(code) => (ACTION, code),
             Refusal::Letter(code) => (LETTER, code),
             Refusal::QuestReward(code) => (QUEST_REWARD, code),
+            Refusal::Pet(code) => (PET, code),
+            Refusal::Cape(code) => (CAPE, code),
         };
         rows.iter().find(|row| row.code == code)
     }
@@ -74,11 +79,9 @@ pub struct ErrorRow {
 /// Category 1 — an item operation refused, by 0xB034 or, for a buy-back, by
 /// 0xB168, an item that is not used, by 0xB04C, and a trade between two players
 /// refused or called off, by 0xB081 to 0xB084 and 0x3088. The rows are the codes with
-/// a text that our server refuses with what this client can ask for, and the
-/// two that a vSRO server refused a pet's scroll with on 2026-08-18 (`0x18A4`,
-/// `0x18A5`) [V capture, peer vSRO]. The other codes of ours (`0x0002`,
-/// `0x0004`, `0x0005`, `0x1806`, `0x1809`, `0x181B`, `0x181D`, `0x1824`,
-/// `0x182D`, `0x1842`, `0x1869`, `0x1C0D`) have none in the
+/// a text that our server refuses with what this client can ask for. Our server's
+/// other codes (`0x0002`, `0x0004`, `0x0005`, `0x1806`, `0x1809`, `0x181B`,
+/// `0x181D`, `0x1824`, `0x182D`, `0x1842`, `0x1869`, `0x1C0D`) have none in the
 /// original either [F OpenVSRO, e404152d5].
 const ITEM_OPERATION: &[ErrorRow] = &[
     ErrorRow {
@@ -316,10 +319,22 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "This purchase cannot complete due to insufficient silks.",
     },
     ErrorRow {
+        code: 0x1888,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_THERE_IS_NO_ITEM_TO_REPAIR",
+        fallback: "No item needs repairing.",
+    },
+    ErrorRow {
         code: 0x1889,
         shown: Shown::Line,
         key: "UIIT_SKILL_USE_FAIL_CHAR_DEAD",
         fallback: "Cannot the use selected item while dead.",
+    },
+    ErrorRow {
+        code: 0x1894,
+        shown: Shown::Line,
+        key: "UIIT_SKILL_USE_FAIL_OVERLAP",
+        fallback: "The selected item cannot be used together or the skill is already in use.",
     },
     ErrorRow {
         code: 0x18A4,
@@ -332,6 +347,36 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_MSG_COSPETERR_CANT_PETSUM_HIGHLEVEL",
         fallback: "Cannot summon a pet because its lvl is higher than yours.",
+    },
+    ErrorRow {
+        code: 0x18A9,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COS_CANT_SUMMON_DUPLICATE_PETTYPE",
+        fallback: "Same type of summon items cannot be used.",
+    },
+    ErrorRow {
+        code: 0x18B2,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COSPETERR_CANT_MOVETO_CHEST2",
+        fallback: "Summon item cannot be stored at storage because pet is summoned.",
+    },
+    ErrorRow {
+        code: 0x18B6,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COSPETERR_CANT_TRADE",
+        fallback: "Summon item cannot be traded because pet is summoned.",
+    },
+    ErrorRow {
+        code: 0x18B7,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COSPETERR_CANT_SELL_ACTIVATED_COSITEM",
+        fallback: "Summon item cannot be sold because pet is summoned.",
+    },
+    ErrorRow {
+        code: 0x18B8,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_CANNOT_BE_USED",
+        fallback: "The selected item is unusable.",
     },
     ErrorRow {
         code: 0x18C4,
@@ -399,6 +444,18 @@ const INTERACTION: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_MSG_INTERACTION_FAIL_TELESCROLL_ALREADY_WORKING",
         fallback: "Cannot choose another teleport method because you are now being teleported.",
+    },
+    ErrorRow {
+        code: 0x1C15,
+        shown: Shown::Both,
+        key: "UIIT_MSG_INTERACTION_FAIL_OUT_OF_REQUIRED_LEVEL_FOR_TELEPORT",
+        fallback: "Cannot transport because your level is too low.",
+    },
+    ErrorRow {
+        code: 0x1C20,
+        shown: Shown::Both,
+        key: "UIIT_MSG_NEWBIE_RETURN_LV20_OVER",
+        fallback: "Cannot use because your level is over 20.",
     },
     ErrorRow {
         code: 0x1C21,
@@ -480,12 +537,26 @@ pub const SKILL_WRONG_WEAPON: u16 = 0x300D;
 pub const SKILL_NO_TARGET: u16 = 0x3011;
 pub const SKILL_NOT_ENOUGH_HP: u16 = 0x3013;
 
-/// Category 10 — a stall request refused: open, close, edit, buy or leave
-/// `[V original handler]`. The codes are the ones go-sro's stall handler
+/// Category 10 — a stall request refused: open, close, edit, visit, buy or
+/// leave `[V original handler]`. The codes are the ones go-sro's stall handler
 /// refuses with `[F go-sro agent-server, 6f2b9a94]`; each key is the one the
 /// original's category table gives the code `[V original handler]`. That table
-/// maps twelve more codes, all above 0x3C41, which go-sro never sends.
+/// maps twelve more codes, all above 0x3C41, which go-sro never sends. The two
+/// of a visit to nobody or from afar are the original's
+/// [F OpenVSRO, 3fd41c714].
 const STALL: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x0003,
+        shown: Shown::Line,
+        key: "UIIT_STT_ERR_COMMON_INVALID_TARGET",
+        fallback: "Invalid object",
+    },
+    ErrorRow {
+        code: 0x0004,
+        shown: Shown::Line,
+        key: "UIIT_STT_ERR_COMMON_TOO_FAR",
+        fallback: "The object is too far.",
+    },
     ErrorRow {
         code: 0x0005,
         shown: Shown::Line,
@@ -608,9 +679,76 @@ const LOGOUT: &[ErrorRow] = &[
     },
 ];
 
-/// Category 16 — a guild action refused, with [`GUILD_NOT_PERMITTED`] and
-/// [`GUILD_LEVEL_TOO_LOW`]: checks of ours turn these down before a request goes out.
+/// Category 16 — a guild action refused, by the codes our server sends and those a check
+/// of ours refuses with before a request goes out. The original has more, and is silent
+/// about a wrong NPC [F OpenVSRO, e404152d5].
 const GUILD: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x4C06,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_TARGET_BUSY",
+        fallback: "The current player is busy",
+    },
+    ErrorRow {
+        code: 0x4C0A,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_TOO_LOW_CREATOR_LEVEL",
+        fallback: "Cannot create a new guild because your level is too low.",
+    },
+    ErrorRow {
+        code: 0x4C0C,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_NOT_ENOUGH_GOLD",
+        fallback: "Cannot create a new guild due to insufficient gold.",
+    },
+    ErrorRow {
+        code: 0x4C12,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_EXISTING_MEMBER",
+        fallback: "The current player belongs to the same guild.",
+    },
+    ErrorRow {
+        code: 0x4C13,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_MEMBER_FULL",
+        fallback: "Cannot join the guild due to the maximum member limit.",
+    },
+    ErrorRow {
+        code: GUILD_JOIN_REFUSED,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_JOIN_GUILD_REFUSED",
+        fallback: "Canceled the application for the guild.",
+    },
+    ErrorRow {
+        code: 0x4C17,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_MEMBER_OF_ANOTHER_GUILD",
+        fallback: "The current player belongs to another guild.",
+    },
+    ErrorRow {
+        code: GUILD_NAME_LENGTH,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_INVALID_GUILDNAME_LEN",
+        fallback: "Guild name must consist of 2~12 English letters.",
+    },
+    ErrorRow {
+        code: GUILD_NAME_NOT_ALLOWED,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_NOT_ALLOWED_GUILDNAME",
+        fallback: "Cannot create a new guild due to an invalid name.",
+    },
+    ErrorRow {
+        code: 0x4C1A,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_SAME_GUILDNAME_EXIST",
+        fallback: "The selected guild name already exsists.",
+    },
+    ErrorRow {
+        code: 0x4C1D,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_CANT_FIND_MEMBER",
+        fallback: "The guild task has not been carried out.\nPlease try again.",
+    },
     ErrorRow {
         code: GUILD_NOT_PERMITTED,
         shown: Shown::Line,
@@ -618,15 +756,75 @@ const GUILD: &[ErrorRow] = &[
         fallback: "You are not authorized.",
     },
     ErrorRow {
-        code: GUILD_LEVEL_TOO_LOW,
+        code: 0x4C1F,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILD_EXPULSION_NOTEXP",
+        fallback: "You are the leader of the guild and you cannot be banned",
+    },
+    ErrorRow {
+        code: GUILD_HIGHEST_LEVEL,
+        shown: Shown::Line,
+        key: "UIIT_MSG_ERROR_GUILD_LEVEL_UP_FULL",
+        fallback: "Cannot promote the guild anymore",
+    },
+    ErrorRow {
+        code: 0x4C22,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_INVALID_MASTER_COMMENT_TITLE",
+        fallback: "The title has no entry.",
+    },
+    ErrorRow {
+        code: 0x4C23,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_INVALID_MASTER_COMMENT",
+        fallback: "The title has no entry.",
+    },
+    ErrorRow {
+        code: 0x4C31,
+        shown: Shown::Line,
+        key: "UIIT_MSG_ERROR_GUILD_LEVEL_UP_GOLD_DEFICIT",
+        fallback: "Cannot promote the guild due to insufficient gold.",
+    },
+    ErrorRow {
+        code: 0x4C32,
+        shown: Shown::Line,
+        key: "UIIT_MSG_ERROR_GUILD_LEVEL_UP_GP_DEFICIT",
+        fallback: "Cannot promote the guild due to insufficient GP.",
+    },
+    ErrorRow {
+        code: 0x4C36,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILD_EXPULSION_NOTEXP",
+        fallback: "You are the leader of the guild and you cannot be banned",
+    },
+    ErrorRow {
+        code: 0x4C3D,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_PENALTY",
+        fallback: "Currently, this user is not allowed to join a guild.",
+    },
+    ErrorRow {
+        code: 0x4C4A,
         shown: Shown::Both,
         key: "UIIT_MSG_GUILD_WAREHOUSE_LIMIT",
         fallback: "Guild level must be 2 or higher to use guild storage.",
     },
+    ErrorRow {
+        code: 0x4C4B,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_UNION_CHAT_FULL",
+        fallback: "Max allowed number of union chatting privileges is full.",
+    },
 ];
 
+/// Nobody answered the question into a guild in time.
+pub const GUILD_QUESTION_EXPIRED: u16 = 0x4C10;
+pub const GUILD_JOIN_REFUSED: u16 = 0x4C16;
+/// The name of a guild has fewer than 2 letters or more than 12.
+pub const GUILD_NAME_LENGTH: u16 = 0x4C18;
+pub const GUILD_NAME_NOT_ALLOWED: u16 = 0x4C19;
 pub const GUILD_NOT_PERMITTED: u16 = 0x4C1E;
-pub const GUILD_LEVEL_TOO_LOW: u16 = 0x4C4A;
+pub const GUILD_HIGHEST_LEVEL: u16 = 0x4C21;
 
 /// Category 25 — an object action refused by a failed 0xB074. The original's
 /// client lets the player follow while a transport is out; the server refuses
@@ -663,6 +861,48 @@ const QUEST_REWARD: &[ErrorRow] = &[ErrorRow {
     fallback: "The reward was not given due to an unknown error.",
 }];
 
+/// Category 12 — a pet that does not pick something up, by 0xB0C5, that is not put
+/// away, by 0xB116, or that gets no name, by 0xB117 or by the window it is typed in.
+/// Our server's other codes (`0x0003`, `0x0004`, `0x0005`, and with 0xB0C5 `0x1812`,
+/// `0x1839`, `0x1874`, `0x1899` and `0x189C`) have no text in the original either
+/// [F OpenVSRO, e404152d5].
+const PET: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x18B4,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COSPETERR_CANT_PICKITEM1",
+        fallback: "The grab setting of the pet has been set OFF because the pet's inventory is full, thus items cannot be grabbed anymore.",
+    },
+    ErrorRow {
+        code: 0x18B5,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COSPETERR_CANT_PICKITEM2",
+        fallback: "The grab setting has been set OFF because the character's inventory is full, thus items cannot be grabbed anymore.",
+    },
+    ErrorRow {
+        code: 0x440D,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COSPETERR_CANT_PETRE_BATTLE",
+        fallback: "Cannot restore a pet during battle.",
+    },
+    ErrorRow {
+        code: PET_NAME_NOT_ALLOWED,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COSPETERR_PETNAME_NOTPUT",
+        fallback: "Cannot use that name.",
+    },
+    ErrorRow {
+        code: 0x440F,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COSPETERR_PETNAME_SUMENESS",
+        fallback: "Name already exists.",
+    },
+];
+
+/// The category-12 code that the name window raises: what the server says of a name
+/// with a character that none may have.
+pub const PET_NAME_NOT_ALLOWED: u16 = 0x440E;
+
 /// Category 20 — a letter refused, by a failed 0xB309 or by the write window
 /// itself. The original tells the sender of a full mailbox in words meant for
 /// its owner, and has no text for a letter without a receiver
@@ -691,6 +931,37 @@ const LETTER: &[ErrorRow] = &[
 /// The category-20 code the write window raises: what the server says of a text
 /// that is too long.
 pub const LETTER_NOT_SENT: u16 = 0x6410;
+
+/// A cape of the free battle refused, by 0xB516, or by the client with one of
+/// its codes. They are no category in the original: its handler of 0xB516 names
+/// the texts itself, and those for `0x8009` and `0x800B`, which no server sends
+/// [F OpenVSRO, e404152d5].
+const CAPE: &[ErrorRow] = &[
+    ErrorRow {
+        code: cape_error::ON,
+        shown: Shown::Line,
+        key: "UIIT_MGS_ERR_FRPVP_ON",
+        fallback: "Cannot enter Free PvP mode right now.",
+    },
+    ErrorRow {
+        code: cape_error::JOB_STATE,
+        shown: Shown::Line,
+        key: "UIIT_MGS_ERR_FRPVP_JOB_STATE",
+        fallback: "Cannot enter Free PvP mode while in Job mode.",
+    },
+    ErrorRow {
+        code: cape_error::OFF,
+        shown: Shown::Line,
+        key: "UIIT_MGS_ERR_FRPVP_OFF",
+        fallback: "Cannot exit Free PvP mode right now.",
+    },
+    ErrorRow {
+        code: cape_error::CHANGE_TEAM,
+        shown: Shown::Line,
+        key: "UIIT_MGS_ERR_FRPVP_CHANGE_TEAM",
+        fallback: "Cannot change teams right now.",
+    },
+];
 
 /// What the systems of `app` refused.
 #[cfg(test)]

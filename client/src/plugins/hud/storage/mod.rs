@@ -1,3 +1,4 @@
+pub mod gold;
 pub mod model;
 pub mod ui;
 
@@ -9,15 +10,14 @@ pub struct StoragePlugin;
 
 impl Plugin for StoragePlugin {
     fn build(&self, app: &mut App) {
+        use crate::plugins::hud::focus::confirm_focused_dialog_on_enter;
         use crate::scenes::SceneState;
 
         app.init_resource::<model::StorageState>()
             .init_resource::<model::StorageDataBuffer>()
             .init_resource::<model::StorageHoveredItem>()
-            .init_resource::<model::PendingStorageOp>()
             .init_resource::<ui::StorageCarry>()
-            .init_resource::<ui::GoldModal>()
-            .init_resource::<ui::GoldAmount>()
+            .init_resource::<gold::GoldModal>()
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_storage)
             .add_systems(PostUpdate, ui::despawn_closing_storage)
             .add_systems(
@@ -41,11 +41,17 @@ impl Plugin for StoragePlugin {
                     ui::deposit_drop_on_storage,
                     ui::finish_storage_carry,
                     ui::update_storage_ghost,
-                    ui::sync_gold_modal,
-                    ui::sync_gold_amount,
-                    ui::clear_modal_with_storage,
+                    gold::sync_gold_modal,
+                    gold::watch_gold_modal,
+                    ui::end_carry_with_storage,
                     ui::track_storage_hover,
                 )
+                    .run_if(super::hud_scenes),
+            )
+            .add_systems(
+                Update,
+                gold::keep_enter_from_throwing
+                    .before(confirm_focused_dialog_on_enter)
                     .run_if(super::hud_scenes),
             );
     }

@@ -1,7 +1,7 @@
 //! Monsters and a sword to fight them with, for the tests of the modules: the
 //! rows of the user's data, as far as the server reads them.
 
-use packets::agent::ingame::{ActionCommand, ActionTarget, ObjectActionRequest};
+use packets::agent::ingame::{ActionCommand, ActionTarget, LinkInstance, ObjectActionRequest};
 use packets::Packet;
 
 use super::{frames, of, row, send, shard};
@@ -118,6 +118,11 @@ fn number(word: &str) -> String {
     number.to_string()
 }
 
+/// The link SKILL_EU_WARRIOR_GUARDA_DIVIDE_A_01, for others of the party alone
+/// ([`learn_aid`]), here with the sword of [`arena`].
+pub(crate) const DIVIDE: &str = "8527 543 1 2 0 500 2000 75 17 \
+    lnks 0 1500 2 1 dura 300000 lkdd 35 reqi 6 2";
+
 /// Puts the skill rows `skills` into `refdata` ([`learn_one`]); their ids. An
 /// attack of its own (Activity 2 with `'att'`) is cast at a target.
 pub(crate) fn learn(refdata: &mut RefData, skills: &str) -> Vec<u32> {
@@ -129,16 +134,45 @@ pub(crate) fn learn(refdata: &mut RefData, skills: &str) -> Vec<u32> {
 }
 
 /// Puts the skill row `line` into `refdata`, for any weapon, cast at a target or
-/// not; its id. It has these columns of the user's: id, GroupID, level, Activity,
-/// casting time, duration, reuse, Action_Overlap, MP and the parameters.
+/// not; its id.
 pub(crate) fn learn_one(refdata: &mut RefData, line: &str, targeted: bool) -> u32 {
+    let targeted = if targeted { "1" } else { "0" };
+    learn_for(refdata, line, &[(22, targeted)])
+}
+
+/// The same for a skill that is cast on a character within 150 units, one of the
+/// party if it divides the hits on them, a dead one if it raises it, on its caster
+/// only if `own`.
+pub(crate) fn learn_aid(refdata: &mut RefData, line: &str, own: bool) -> u32 {
+    let own = if own { "1" } else { "0" };
+    let ally = if line.contains(" lkdd ") { "0" } else { "1" };
+    let dead = if line.contains(" resu ") { "1" } else { "0" };
+    let whom = [(26, own), (27, ally), (28, "1"), (33, dead)];
+    let target = [&[(21, "150"), (22, "1")][..], &whom].concat();
+    learn_for(refdata, line, &target)
+}
+
+/// Puts the skill row `line` with the target columns `target` into `refdata`; its
+/// id. It has these columns of the user's: id, GroupID, level, Activity, casting
+/// time, duration, reuse, Action_Overlap, MP and the parameters, of which column
+/// 68 comes first: 0 for a heal that works once, 3 for any other. A heal that counts
+/// the weapon is one that monsters mind (column 67). The skill 124 has the code name
+/// `SKILL_124`.
+fn learn_for(refdata: &mut RefData, line: &str, target: &[(usize, &str)]) -> u32 {
     let words: Vec<String> = line.split(' ').map(number).collect();
     let columns = [1, 2, 7, 8, 12, 13, 14, 18, 53].into_iter().chain(69..);
-    let targeted = if targeted { "1" } else { "0" };
-    let any_weapon = [(22, targeted), (50, "255"), (51, "255"), (68, "3")];
+    let name = format!("SKILL_{}", words[0]);
+    let at_once = line.contains(" heal ") && !line.contains(" dura ");
+    let kind = if at_once { "0" } else { "3" };
+    let of_weapon = [" mwhh ", " mwmh "].iter().any(|key| line.contains(key));
+    let minded = if of_weapon { "72" } else { "0" };
+    let any_weapon = [(3, name.as_str()), (50, "255"), (51, "255")];
     let values = columns.zip(words.iter().map(String::as_str));
-    let values: Vec<_> = values.chain(any_weapon).collect();
-    refdata.add_skills(&row(119, &values)).unwrap();
+    let values = values.chain(any_weapon).chain([(67, minded), (68, kind)]);
+    let values = values.chain(target.iter().copied());
+    refdata
+        .add_skills(&row(119, &values.collect::<Vec<_>>()))
+        .unwrap();
     words[0].parse().unwrap()
 }
 
@@ -147,6 +181,14 @@ pub(crate) fn cast(skill: u32) -> ObjectActionRequest {
     ObjectActionRequest::Execute(ActionCommand::CastSkill {
         ref_skill_id: skill,
         target: ActionTarget::None,
+    })
+}
+
+/// The end of the buff of `skill`, of a link that with `instance`.
+pub(crate) fn cancel(skill: u32, instance: Option<u32>) -> ObjectActionRequest {
+    ObjectActionRequest::Execute(ActionCommand::CancelBuff {
+        ref_skill_id: skill,
+        instance: LinkInstance(instance),
     })
 }
 

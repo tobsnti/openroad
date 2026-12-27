@@ -262,11 +262,11 @@ pub(crate) fn gate_entity(uid: u32, gate: &Gate) -> SpawnedEntity {
 /// on 20 of 20 items seen again more than 30 s after their drop)
 /// [V capture, peer vSRO]. A record holds one of the amount of gold, the plus of
 /// equipment and the name of who made an event item, as its row wants it. No
-/// item here has a plus or a maker.
+/// item here has a maker.
 pub(crate) fn item_entity(uid: u32, item: &GroundItem, refdata: &RefData) -> SpawnedEntity {
-    let amount = match item.what {
-        Dropped::Gold { amount, .. } => Some(amount),
-        Dropped::Item(_) => None,
+    let (amount, plus) = match item.what {
+        Dropped::Gold { amount, .. } => (Some(amount), 0),
+        Dropped::Item(item) => (None, item.plus),
     };
     let ref_id = item.what.ref_id();
     SpawnedEntity {
@@ -283,7 +283,7 @@ pub(crate) fn item_entity(uid: u32, item: &GroundItem, refdata: &RefData) -> Spa
         kind: SpawnKind::Item {
             amount,
             name: Some(String::new()),
-            opt_level: Some(0),
+            opt_level: Some(plus),
             owner: item.owner.map(|owner| owner.jid),
         },
     }

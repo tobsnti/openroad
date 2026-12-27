@@ -23,25 +23,23 @@
 //! drop the button, and the tooltip lists every requirement (unmet ones in
 //! red). Level-ups go through the practice box (confirm/cancel + SP cost)
 //! instead of applying immediately. Left-press on a learned skill starts a
-//! vanilla click-carry toward the underbar (shared `DragGhost` + the
-//! `SkillDrag` resource, cancelled by Escape/right-click or a click that
-//! misses every slot); right-press opens the withdrawal box.
+//! vanilla click-carry toward the underbar (`underbar::carry`, cancelled by
+//! Escape/right-click or a click that misses every slot); right-press opens the
+//! withdrawal box.
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::{ComputedNode, Overflow, ScrollPosition, UiTargetCamera};
 use bevy::ui_widgets::{Activate, Button};
 
-use packets::agent::ingame::{CharacterStatsUpdate, MasteryLearnRequest, SkillLearnRequest};
+use packets::agent::ingame::CharacterStatsUpdate;
 
 use crate::assets::resinfo::interface_text::{InterfaceTextAsset, Value};
 use crate::assets::textdata::skilldata::SkillData;
 use crate::assets::FontAssets;
-use crate::net::out::NetOut;
 use crate::plugins::hud::character_info::model::PlayerStats;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::game_window::spawn_game_window;
-use crate::plugins::hud::inventory::ui::{drag_ghost_bundle, DragGhost};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::layout::{
     control, control_by_id, control_rect, section_with, spawn_controls, HudLayouts,
@@ -49,16 +47,18 @@ use crate::plugins::hud::layout::{
 use crate::plugins::hud::magic_state_board::BuffIcon;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::skill_window::model::{
-    mastery_group_abbrev, mastery_name, top_tab_labels, PracticeAction, SkillDrag, SkillTreeRace,
+    mastery_group_abbrev, mastery_name, top_tab_labels, PracticeAction, SkillTreeRace,
     SkillWindowState,
 };
+use crate::plugins::hud::skill_window::practice::{payable_raise, PracticeBoxRoot};
 use crate::plugins::hud::skill_window::withdrawal::SkillWithdrawalState;
+use crate::plugins::hud::underbar::carry::Carry;
 use crate::plugins::hud::underbar::model::{PlayerProgress, QuickSlots, SlotAction};
 use crate::plugins::hud::underbar::ui::{UbSlotCell, UbSpecialSlotCell};
 use crate::plugins::skills::book::{self, LearnBlock, LearnReq, SkillBook, SkillGroupIndex};
 use crate::plugins::skills::status::{ActiveBuffs, Frozen, Stunned};
 use crate::plugins::textdata::{
-    ClientLevelData, ClientSkillData, ClientSkillGroups, ClientTextNames, ClientUiStrings, Tables,
+    ClientSkillData, ClientSkillGroups, ClientTextNames, ClientUiStrings, Tables,
 };
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -226,10 +226,6 @@ pub struct SkillScrollThumb;
 #[derive(Component)]
 pub struct SkillScrollTrack;
 
-/// The practice (level-up confirmation) box root.
-#[derive(Component)]
-pub struct PracticeBoxRoot;
-
 /// A top-level tree tab.
 #[derive(Component)]
 struct TopTab(u8);
@@ -289,7 +285,7 @@ pub fn spawn_skill_window(
         camera,
         ui_strings.get_or("UIIT_STT_SKILL", "Skills"),
         (CONTENT_W, CONTENT_H),
-        (460.0, 60.0),
+        default(),
         s,
     );
     commands
@@ -304,6 +300,7 @@ pub fn spawn_skill_window(
             crate::plugins::hud::window_positions::PersistedWindow(
                 crate::plugins::settings::window_positions::WndPosSlot::MainPopup,
             ),
+            crate::plugins::hud::window_positions::Stand::Right,
         ));
     commands.entity(window.expect_close_button()).observe(
         |_: On<Activate>, mut state: ResMut<SkillWindowState>| {
@@ -640,11 +637,10 @@ pub fn cleanup_skill_window(
             With<SkillTooltipRoot>,
         )>,
     >,
-    mut drag: ResMut<SkillDrag>,
+    mut state: ResMut<SkillWindowState>,
     mut commands: Commands,
 ) {
-    drag.skill = None;
-    drag.from_underbar = false;
+    state.prompt = None;
     for entity in roots.iter() {
         commands.entity(entity).despawn();
     }
@@ -1068,11 +1064,7 @@ pub struct SkillHeader<'w, 's> {
     level_up: Query<
         'w,
         's,
-        (
-            &'static mut MasteryPlusButton,
-            &'static mut ImageNode,
-            &'static mut Visibility,
-        ),
+        (&'static mut MasteryPlusButton, &'static mut Visibility),
         Without<SkillHeaderIcon>,
     >,
 }
@@ -1179,17 +1171,12 @@ pub fn refresh_skill_window(
             None => *visibility = Visibility::Hidden,
         }
     }
-    // offline rule: capped by character level; the practice box confirms
-    let can_raise = level < progress.level as u32;
-    for (mut button, mut image, mut visibility) in header.level_up.iter_mut() {
-        match selected_mastery {
+    let raised =
+        selected_mastery.filter(|_| payable_raise(level, &tables.level_data, &progress).is_some());
+    for (mut button, mut visibility) in header.level_up.iter_mut() {
+        match raised {
             Some(id) => {
                 button.mastery = id;
-                image.color = if can_raise {
-                    Color::WHITE
-                } else {
-                    Color::srgb(0.45, 0.45, 0.45)
-                };
                 *visibility = Visibility::Inherited;
             }
             None => *visibility = Visibility::Hidden,
@@ -1319,19 +1306,7 @@ pub fn refresh_skill_window(
                 },
                 ScrollPosition(Vec2::new(0.0, state.scroll_y)),
             ))
-            .observe(
-                |mut scroll: On<PointerScroll>,
-                 mut lists: Query<(&mut ScrollPosition, &ComputedNode), With<SkillRowsNode>>| {
-                    let Ok((mut pos, computed)) = lists.single_mut() else {
-                        return;
-                    };
-                    let max = ((computed.content_size().y - computed.size().y)
-                        * computed.inverse_scale_factor())
-                    .max(0.0);
-                    pos.y = (pos.y - scroll.y * 30.0).clamp(0.0, max);
-                    scroll.propagate(false);
-                },
-            )
+            .observe(scroll_by_wheel(30.0))
             .with_children(|rows| {
                 // native skilldata grid (cols 57-60) when configured and
                 // authored; the derived skillgroup.txt layout otherwise
@@ -1472,6 +1447,22 @@ pub fn refresh_skill_window(
                     .observe(scroll_by(SCROLL_ARROW_STEP));
             });
     });
+}
+
+/// The wheel moves what is in a box by `step` for each notch.
+pub(super) fn scroll_by_wheel(
+    step: f32,
+) -> impl Fn(On<PointerScroll>, Query<(&mut ScrollPosition, &ComputedNode)>) {
+    move |mut scroll, mut boxes| {
+        let Ok((mut pos, computed)) = boxes.get_mut(scroll.entity) else {
+            return;
+        };
+        let max = ((computed.content_size().y - computed.size().y)
+            * computed.inverse_scale_factor())
+        .max(0.0);
+        pos.y = (pos.y - scroll.y * step).clamp(0.0, max);
+        scroll.propagate(false);
+    }
 }
 
 /// Mirror the rows list's scroll fraction onto the scrollbar thumb.
@@ -1882,20 +1873,11 @@ fn on_skill_plus(
 fn on_mastery_plus(
     activate: On<Activate>,
     buttons: Query<&MasteryPlusButton>,
-    book: Res<SkillBook>,
-    progress: Res<PlayerProgress>,
     mut state: ResMut<SkillWindowState>,
 ) {
     let Ok(button) = buttons.get(activate.entity) else {
         return;
     };
-    if book.mastery_level(button.mastery) >= progress.level as u32 {
-        info!(
-            "skills: mastery {} capped by character level",
-            button.mastery
-        );
-        return;
-    }
     state.prompt = Some(PracticeAction::RaiseMastery {
         mastery: button.mastery,
     });
@@ -1904,18 +1886,13 @@ fn on_mastery_plus(
 /// Press on a skill icon: left starts the click-carry toward the underbar
 /// (learned skills only); right opens the Cyclical Growth removal box on that
 /// ladder (#317).
-#[allow(clippy::too_many_arguments)]
 pub fn on_skill_cell_press(
     mut press: On<PointerPress>,
     cells: Query<&SkillCell>,
     tables: Res<Tables>,
     book: Res<SkillBook>,
     mut withdrawal: ResMut<SkillWithdrawalState>,
-    mut drag: ResMut<SkillDrag>,
-    ghosts: Query<Entity, With<DragGhost>>,
-    asset_server: Res<AssetServer>,
-    cam_query: Query<Entity, With<Camera2d>>,
-    mut commands: Commands,
+    mut carry: Carry,
 ) {
     let skill_data = &tables.skill_data;
     press.propagate(false);
@@ -1944,69 +1921,12 @@ pub fn on_skill_cell_press(
                 info!("skills: {} is passive", row.code_name());
                 return;
             }
-            let Some(icon) = row.icon_path() else {
-                return;
+            let action = SlotAction::Skill {
+                ref_id: learned_id as u32,
             };
-            let Ok(camera) = cam_query.single() else {
-                return;
-            };
-            // picking up another skill replaces a lingering carry ghost
-            for ghost in ghosts.iter() {
-                commands.entity(ghost).despawn();
-            }
-            drag.skill = Some(learned_id as u32);
-            drag.from_underbar = false;
-            let size = ICON_SIZE * hud_scale();
-            let cursor = press.pointer.position;
-            commands.spawn(drag_ghost_bundle(
-                "Skill Drag Ghost",
-                asset_server.load(icon),
-                cursor,
-                size,
-                camera,
-            ));
+            carry.lift(action, None, press.pointer.position);
         }
         _ => {}
-    }
-}
-
-/// End a skill carry on Escape, right-click, or a left press that missed
-/// every slot (dropping on terrain / other UI discards, like vanilla) — a
-/// click-carry otherwise survives until an underbar slot consumes it.
-pub fn cancel_skill_drag(
-    mouse: Res<ButtonInput<MouseButton>>,
-    keys: Res<ButtonInput<KeyCode>>,
-    mut drag: ResMut<SkillDrag>,
-    ghosts: Query<Entity, With<DragGhost>>,
-    mut pending_discard: Local<bool>,
-    mut commands: Commands,
-) {
-    if drag.skill.is_none() {
-        *pending_discard = false;
-        return;
-    }
-    // a carry lifted off an underbar slot is a hold-drag: releasing it
-    // outside a slot discards it (the slot observers consumed the drop in
-    // the frame the release happened, so one frame of grace suffices).
-    // A left press with the carry still live means it missed every slot —
-    // the slot/cell observers run in PreUpdate and would have consumed or
-    // rewritten the drag by now (`is_changed` also skips the frame the
-    // carry itself started).
-    let discard = *pending_discard
-        || mouse.just_pressed(MouseButton::Right)
-        || keys.just_pressed(KeyCode::Escape)
-        || (mouse.just_pressed(MouseButton::Left) && !drag.is_changed());
-    if discard {
-        drag.skill = None;
-        drag.from_underbar = false;
-        *pending_discard = false;
-        for ghost in ghosts.iter() {
-            commands.entity(ghost).despawn();
-        }
-        return;
-    }
-    if drag.from_underbar && mouse.just_released(MouseButton::Left) {
-        *pending_discard = true;
     }
 }
 
@@ -2292,13 +2212,16 @@ pub fn update_skill_tooltip(
                     let row = buff
                         .and_then(|buff| buff.skill_id)
                         .and_then(|id| skill_data.get(&(id as i32)));
+                    // whom a link of the player holds, for several look the same
+                    let partner = buff.and_then(|buff| buff.partner.as_ref());
+                    let partner = partner.map_or(String::new(), |name| format!(": {name}"));
                     let title = row
                         .map(|r| {
                             let name = r
                                 .name_key()
                                 .and_then(|key| names.name(key))
                                 .unwrap_or(r.code_name());
-                            format!("{name}  {lv} {}", r.basic_level())
+                            format!("{name}  {lv} {}{partner}", r.basic_level())
                         })
                         .unwrap_or_else(|| codename.clone());
                     (title, remaining, row)
@@ -2439,509 +2362,6 @@ pub fn update_skill_tooltip(
     }
 }
 
-// --- Practice box (level-up confirmation) -----------------------------------
-
-// Idea: the practice box's every rect is authored in `ifskillpracticebox.txt`
-// in the *window's* own coordinates, while our shell hands the caller a
-// content node that starts inside the frame. So the rects are kept here
-// verbatim as the data has them and converted once, by `pb()`, instead of
-// being pre-subtracted by hand — a transcription error then shows up against
-// the file rather than hiding in a magic number.
-//
-// The conversion origin is measured, not fitted: `msgbox2_window_`'s corner
-// art is 16 px wide and its top strip 40 px tall (DDS headers of
-// `msgbox2_window_left_up.ddj` = 16x40, `_left_down.ddj` = 16x16), and the
-// box's two background tiles begin exactly there — `GDR_SKLPB_BGTILE`
-// `16,40,288,57`. The width closes independently: 16 + 288 = 304 = 320 - 16
-// against `GDR_PRACTICEPOPUP`'s `Rect="100,100,320,310"` (`ginterface.txt:221`).
-//
-// Still drifting after this, deliberately: the frame *family*. Vanilla draws
-// `interface\messagebox\msgbox2_window_`, a modal dialog shell with no title
-// and no close button; we still draw the titled `mframe_wnd_` window. Swapping
-// it means re-cutting `spawn_game_window`'s 8-piece ring for a second family
-// (16/40/16 instead of 40/68/48) and dropping the title band — shared chrome
-// used by five other windows, and #317 lists the exact 9-piece slicing of
-// `msgbox2_window_` as an open UNKNOWN. Out of scope here; the interior is
-// what the data itemizes and what the player reads.
-
-/// Interior origin of the vanilla box in its own window coordinates.
-const PB_ORIGIN: (f32, f32) = (16.0, 40.0);
-/// Interior extent: the two `com_bg_tile_b` strips span x 16..304 and
-/// y 40..318 (`GDR_SKLPB_BGTILE` `16,40,288,57` + `GDR_SKLPB_BGTILE2`
-/// `16,217,288,101`).
-const PB_CONTENT: (f32, f32) = (288.0, 278.0);
-
-/// `ifskillpracticebox.txt` rects, exactly as authored (window-relative).
-const PB_SLOT: (f32, f32, f32, f32) = (22.0, 48.0, 32.0, 32.0);
-const PB_MNDECO: (f32, f32, f32, f32) = (54.0, 48.0, 212.0, 36.0);
-const PB_SKILLNAME: (f32, f32, f32, f32) = (76.0, 52.0, 168.0, 20.0);
-const PB_MASTERYNAME: (f32, f32, f32, f32) = (59.0, 60.0, 190.0, 12.0);
-const PB_LEVEL_LV: (f32, f32, f32, f32) = (247.0, 52.0, 19.0, 20.0);
-const PB_LEVEL_NUM: (f32, f32, f32, f32) = (269.0, 52.0, 32.0, 20.0);
-const PB_SQUARE: (f32, f32, f32, f32) = (16.0, 97.0, 288.0, 120.0);
-const PB_DESCRIPTION: (f32, f32, f32, f32) = (30.0, 106.0, 267.0, 105.0);
-const PB_NEEDSP: (f32, f32, f32, f32) = (43.0, 255.0, 119.0, 20.0);
-const PB_NEEDSP_AMOUNT: (f32, f32, f32, f32) = (170.0, 254.0, 89.0, 24.0);
-/// `GDR_SKLPB_BLACKBOX` is authored `165,254,0,0` — a zero rect means "draw
-/// the art at its native size", and `msgbox_blackbox.ddj`'s DDS header reads
-/// 100x24. That brackets the amount static (170..259) exactly, which is the
-/// cross-check that the zero-rect reading is right.
-const PB_BLACKBOX: (f32, f32, f32, f32) = (165.0, 254.0, 100.0, 24.0);
-const PB_BTN_CONFIRM: (f32, f32, f32, f32) = (81.0, 288.0, 76.0, 24.0);
-const PB_BTN_CANCEL: (f32, f32, f32, f32) = (162.0, 288.0, 76.0, 24.0);
-
-/// Window-relative resinfo rect -> content-relative, for the content node
-/// `spawn_game_window` hands back.
-const fn pb(r: (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
-    (r.0 - PB_ORIGIN.0, r.1 - PB_ORIGIN.1, r.2, r.3)
-}
-
-/// Spawn/despawn the practice box to match `state.prompt`
-/// (transcribed from ifskillpracticebox.txt: icon slot + name + level row,
-/// description square, "Need SP" row, com_button Confirm/Cancel).
-#[allow(clippy::too_many_arguments)]
-pub fn apply_practice_prompt(
-    state: Res<SkillWindowState>,
-    existing: Query<Entity, With<PracticeBoxRoot>>,
-    tables: Res<Tables>,
-    book: Res<SkillBook>,
-    progress: Res<PlayerProgress>,
-    fonts: Res<FontAssets>,
-    asset_server: Res<AssetServer>,
-    cam_query: Query<Entity, With<Camera2d>>,
-    mut commands: Commands,
-) {
-    let ui_strings = &tables.ui_strings;
-    let level_data = &tables.level_data;
-    let names = &tables.text_names;
-    let skill_data = &tables.skill_data;
-    let masteries = &tables.mastery_data;
-    if !state.is_changed() {
-        return;
-    }
-    for entity in existing.iter() {
-        commands.entity(entity).despawn();
-    }
-    let Some(action) = state.prompt else {
-        return;
-    };
-    let Ok(camera) = cam_query.single() else {
-        return;
-    };
-    let s = hud_scale();
-
-    // what the box shows, per action
-    let (icon, name, level_value, cost) = match action {
-        PracticeAction::LearnSkill { skill_id, .. } => {
-            let Some(row) = skill_data.get(&skill_id) else {
-                return;
-            };
-            let name = row
-                .name_key()
-                .and_then(|key| names.name(key))
-                .unwrap_or(row.code_name())
-                .to_string();
-            (
-                row.icon_path(),
-                name,
-                row.basic_level().to_string(),
-                row.sp_cost(),
-            )
-        }
-        PracticeAction::RaiseMastery { mastery } => {
-            let target = book.mastery_level(mastery) + 1;
-            (
-                None,
-                format!("{} Mastery", mastery_name(mastery, &masteries, &ui_strings)),
-                target.to_string(),
-                mastery_raise_cost(&level_data, target),
-            )
-        }
-    };
-
-    let window = spawn_game_window(
-        &mut commands,
-        &asset_server,
-        &fonts,
-        camera,
-        "Practice",
-        PB_CONTENT,
-        (700.0, 240.0),
-        s,
-    );
-    commands.entity(window.root).insert(PracticeBoxRoot);
-    commands.entity(window.expect_close_button()).observe(
-        |_: On<Activate>, mut state: ResMut<SkillWindowState>| {
-            state.prompt = None;
-        },
-    );
-
-    let text_font = |size: f32| TextFont {
-        font: fonts.two.clone().into(),
-        font_size: FontSize::Px(text_px(size, s)),
-        ..default()
-    };
-    commands.entity(window.content).with_children(|content| {
-        // icon + name + level row, on GDR_SKLPB_SLOT
-        let is_skill = icon.is_some();
-        if let Some(icon) = icon {
-            content.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(pb(PB_SLOT).0 * s),
-                    top: Val::Px(pb(PB_SLOT).1 * s),
-                    width: Val::Px(ICON_SIZE * s),
-                    height: Val::Px(ICON_SIZE * s),
-                    ..default()
-                },
-                ImageNode {
-                    image: asset_server.load(icon),
-                    image_mode: NodeImageMode::Stretch,
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ));
-        }
-        // A mastery raise gets vanilla's name-box decoration behind its
-        // caption (`GDR_SKLPB_MNDECO`, `npc_mastery_namebox.ddj`, whose DDS
-        // header 212x36 matches the authored rect exactly); a skill learn has
-        // no deco and sits on the wider `GDR_SKLPB_SKILLNAME` line.
-        let name_rect = if is_skill {
-            pb(PB_SKILLNAME)
-        } else {
-            content.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(pb(PB_MNDECO).0 * s),
-                    top: Val::Px(pb(PB_MNDECO).1 * s),
-                    width: Val::Px(pb(PB_MNDECO).2 * s),
-                    height: Val::Px(pb(PB_MNDECO).3 * s),
-                    ..default()
-                },
-                ImageNode {
-                    image: asset_server.load("media://interface/npc/npc_mastery_namebox.ddj"),
-                    image_mode: NodeImageMode::Stretch,
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ));
-            pb(PB_MASTERYNAME)
-        };
-        content.spawn((
-            Text::new(name.clone()),
-            text_font(9.0),
-            TextColor(Color::WHITE),
-            TextLayout::no_wrap(),
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(name_rect.0 * s),
-                top: Val::Px(name_rect.1 * s),
-                ..default()
-            },
-            Pickable::IGNORE,
-        ));
-        // vanilla splits the level row: a localized "Lv" static
-        // (`GDR_SKLPB_SKILLLEV_LV`, `UIIT_STT_LEVEL_LV`) and the number on its
-        // own rect (`GDR_SKLPB_SKILLLEV`) — not one baked English string.
-        let level_label = |rect: (f32, f32, f32, f32), text: String| {
-            (
-                Text::new(text),
-                text_font(9.0),
-                TextColor(Color::srgb(0.94, 0.85, 0.64)),
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(rect.0 * s),
-                    top: Val::Px(rect.1 * s),
-                    ..default()
-                },
-                Pickable::IGNORE,
-            )
-        };
-        content.spawn(level_label(
-            pb(PB_LEVEL_LV),
-            ui_strings.get_or("UIIT_STT_LEVEL_LV", "Lv").to_string(),
-        ));
-        content.spawn(level_label(pb(PB_LEVEL_NUM), level_value));
-        // description square (com_square_ stand-in: dark fill)
-        content
-            .spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(pb(PB_SQUARE).0 * s),
-                    top: Val::Px(pb(PB_SQUARE).1 * s),
-                    width: Val::Px(pb(PB_SQUARE).2 * s),
-                    height: Val::Px(pb(PB_SQUARE).3 * s),
-                    padding: UiRect {
-                        left: Val::Px((PB_DESCRIPTION.0 - PB_SQUARE.0) * s),
-                        top: Val::Px((PB_DESCRIPTION.1 - PB_SQUARE.1) * s),
-                        ..default()
-                    },
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.04, 0.04, 0.05, 0.9)),
-                Pickable::IGNORE,
-            ))
-            .with_children(|desc| {
-                desc.spawn((
-                    Text::new(format!("Practice {name} to the next stage?")),
-                    text_font(8.5),
-                    TextColor(Color::srgb(0.88, 0.86, 0.78)),
-                    Pickable::IGNORE,
-                ));
-            });
-        // Need SP row: label + the amount on its own dark box (vanilla's
-        // msgbox_blackbox), red when the wallet can't cover it
-        let affordable = progress.skill_points >= cost;
-        content.spawn((
-            Text::new("Need SP"),
-            text_font(8.5),
-            TextColor(Color::srgb(1.0, 0.85, 0.33)),
-            TextLayout::no_wrap(),
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(pb(PB_NEEDSP).0 * s),
-                top: Val::Px(pb(PB_NEEDSP).1 * s),
-                ..default()
-            },
-            Pickable::IGNORE,
-        ));
-        // vanilla's own dark plate behind the amount, at last wired
-        // (`GDR_SKLPB_BLACKBOX`) instead of approximated with a fill colour
-        content.spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(pb(PB_BLACKBOX).0 * s),
-                top: Val::Px(pb(PB_BLACKBOX).1 * s),
-                width: Val::Px(pb(PB_BLACKBOX).2 * s),
-                height: Val::Px(pb(PB_BLACKBOX).3 * s),
-                ..default()
-            },
-            ImageNode {
-                image: asset_server.load("media://interface/messagebox/msgbox_blackbox.ddj"),
-                image_mode: NodeImageMode::Stretch,
-                ..default()
-            },
-            Pickable::IGNORE,
-        ));
-        content
-            .spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(pb(PB_NEEDSP_AMOUNT).0 * s),
-                    top: Val::Px(pb(PB_NEEDSP_AMOUNT).1 * s),
-                    width: Val::Px(pb(PB_NEEDSP_AMOUNT).2 * s),
-                    height: Val::Px(pb(PB_NEEDSP_AMOUNT).3 * s),
-                    justify_content: JustifyContent::FlexEnd,
-                    padding: UiRect::right(Val::Px(6.0 * s)),
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ))
-            .with_children(|amount_box| {
-                amount_box.spawn((
-                    Text::new(cost.to_string()),
-                    text_font(8.5),
-                    TextColor(if affordable {
-                        Color::srgb(1.0, 0.85, 0.33)
-                    } else {
-                        Color::srgb(1.0, 0.35, 0.3)
-                    }),
-                    Node {
-                        top: Val::Px(3.0 * s),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ));
-            });
-        // Confirm / Cancel (`GDR_SKLPB_BTN_PRACTICE` / `_BTN_CANCEL`)
-        let button = |content: &mut ChildSpawnerCommands, x: f32, label: &str| -> Entity {
-            let style = ImageButtonStyle {
-                normal: asset_server.load("media://interface/ifcommon/com_button.ddj"),
-                hover: asset_server.load("media://interface/ifcommon/com_button_focus.ddj"),
-                press: asset_server.load("media://interface/ifcommon/com_button_press.ddj"),
-                ..Default::default()
-            };
-            content
-                .spawn((
-                    Button,
-                    Hovered::default(),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: Val::Px(x * s),
-                        top: Val::Px(pb(PB_BTN_CONFIRM).1 * s),
-                        width: Val::Px(PB_BTN_CONFIRM.2 * s),
-                        height: Val::Px(PB_BTN_CONFIRM.3 * s),
-                        ..default()
-                    },
-                    ImageNode {
-                        image: style.normal.clone(),
-                        image_mode: NodeImageMode::Stretch,
-                        ..default()
-                    },
-                    style,
-                ))
-                .with_children(|b| {
-                    b.spawn((
-                        Text::new(label.to_string()),
-                        text_font(8.5),
-                        TextColor(Color::srgb(1.0, 0.96, 0.85)),
-                        TextLayout::justify(Justify::Center),
-                        Node {
-                            position_type: PositionType::Absolute,
-                            top: Val::Px(6.0 * s),
-                            width: Val::Percent(100.0),
-                            ..default()
-                        },
-                        Pickable::IGNORE,
-                    ));
-                })
-                .id()
-        };
-        let confirm = button(content, pb(PB_BTN_CONFIRM).0, "Confirm");
-        let cancel = button(content, pb(PB_BTN_CANCEL).0, "Cancel");
-        content
-            .commands()
-            .entity(confirm)
-            .observe(on_practice_confirm);
-        content.commands().entity(cancel).observe(
-            |_: On<Activate>, mut state: ResMut<SkillWindowState>| {
-                state.prompt = None;
-            },
-        );
-    });
-}
-
-/// SP cost of raising a mastery to `target` (leveldata col 2; 1 SP when the
-/// table is missing the level, matching the low-level rows).
-fn mastery_raise_cost(level_data: &ClientLevelData, target: u32) -> u32 {
-    level_data
-        .mastery_sp_cost(target.min(u8::MAX as u32) as u8)
-        .unwrap_or(1)
-}
-
-/// Apply the pending practice: learn the rung / raise the mastery (SP
-/// checked and deducted here for masteries; `learn_next` does it for
-/// skills). Shared by the Confirm button and the Enter key. Online (an
-/// agent connection and no [`LocalCombat`] sim) the request goes to the
-/// server instead — vSRO opcodes 0x70A1/0x70A2; the 0xB0A1/0xB0A2 ack then
-/// updates the book (`book::apply_learn_responses`), which repaints the
-/// window and upgrades quickslots.
-fn confirm_practice(
-    state: &mut SkillWindowState,
-    skill_data: &ClientSkillData,
-    index: &SkillGroupIndex,
-    level_data: &ClientLevelData,
-    book: &mut SkillBook,
-    progress: &mut PlayerProgress,
-    online: Option<&NetOut>,
-) {
-    let Some(action) = state.prompt.take() else {
-        return;
-    };
-    match action {
-        PracticeAction::LearnSkill {
-            group_id, skill_id, ..
-        } => {
-            let request = SkillLearnRequest {
-                ref_skill_id: skill_id as u32,
-            };
-            if online.is_some_and(|out| out.send(request)) {
-                info!("skills: learn skill {skill_id} sent (experimental 0x70A1)");
-                return;
-            }
-            let Some(data) = skill_data.data() else {
-                return;
-            };
-            match book::learn_next(book, index, data, progress, group_id) {
-                Some(id) => info!("skills: learned skill {id} (group {group_id})"),
-                None => info!("skills: cannot level group {group_id} (requirements/SP)"),
-            }
-        }
-        PracticeAction::RaiseMastery { mastery } => {
-            let request = MasteryLearnRequest {
-                mastery_id: mastery,
-                amount: 1,
-            };
-            if online.is_some_and(|out| out.send(request)) {
-                info!("skills: raise mastery {mastery} sent (experimental 0x70A2)");
-                return;
-            }
-            let level = book.mastery_level(mastery);
-            if level >= progress.level as u32 {
-                return;
-            }
-            let cost = mastery_raise_cost(level_data, level + 1);
-            if progress.skill_points < cost {
-                info!("skills: not enough SP for the mastery raise ({cost})");
-                return;
-            }
-            progress.skill_points -= cost;
-            book.masteries.insert(mastery, level + 1);
-            info!(
-                "skills: mastery {mastery} raised to {} (-{cost} SP)",
-                level + 1
-            );
-        }
-    }
-}
-
-/// Confirm the pending practice from its button.
-#[allow(clippy::too_many_arguments)]
-fn on_practice_confirm(
-    _: On<Activate>,
-    mut state: ResMut<SkillWindowState>,
-    tables: Res<Tables>,
-    index: Res<SkillGroupIndex>,
-    mut book: ResMut<SkillBook>,
-    mut progress: ResMut<PlayerProgress>,
-    local: Option<Res<crate::plugins::skills::LocalCombat>>,
-    out: NetOut,
-) {
-    let level_data = &tables.level_data;
-    let skill_data = &tables.skill_data;
-    confirm_practice(
-        &mut state,
-        &skill_data,
-        &index,
-        &level_data,
-        &mut book,
-        &mut progress,
-        local.is_none().then_some(&out),
-    );
-}
-
-/// Keyboard path for the practice box: Enter confirms, Escape cancels.
-#[allow(clippy::too_many_arguments)]
-pub fn practice_prompt_keys(
-    keys: Res<ButtonInput<KeyCode>>,
-    mut state: ResMut<SkillWindowState>,
-    tables: Res<Tables>,
-    index: Res<SkillGroupIndex>,
-    mut book: ResMut<SkillBook>,
-    mut progress: ResMut<PlayerProgress>,
-    local: Option<Res<crate::plugins::skills::LocalCombat>>,
-    out: NetOut,
-) {
-    let level_data = &tables.level_data;
-    let skill_data = &tables.skill_data;
-    if state.prompt.is_none() {
-        return;
-    }
-    if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter) {
-        confirm_practice(
-            &mut state,
-            &skill_data,
-            &index,
-            &level_data,
-            &mut book,
-            &mut progress,
-            local.is_none().then_some(&out),
-        );
-    } else if keys.just_pressed(KeyCode::Escape) {
-        state.prompt = None;
-    }
-}
-
 #[cfg(test)]
 mod test {
     use super::*;
@@ -2999,63 +2419,5 @@ mod test {
         assert_eq!(BUTTON_Y, ICON_SIZE);
         assert_eq!(BUTTON_Y, 32.0);
         assert!(BUTTON_Y + 20.0 <= ROW_H);
-    }
-
-    /// The practice box is laid out from `ifskillpracticebox.txt` in the
-    /// window coordinates that file authors, so the one thing that can
-    /// silently rot is the conversion into our content node. Pin the origin
-    /// against the two independent things that fix it: `msgbox2_window_`'s
-    /// art extents (corner 16 wide, top strip 40 tall) and the background
-    /// tiles that start exactly there — and pin the width against
-    /// `GDR_PRACTICEPOPUP`'s `100,100,320,310` (`ginterface.txt:221`), which
-    /// it must close as 16 + 288 + 16 = 320.
-    #[test]
-    fn the_practice_box_interior_is_the_vanilla_one() {
-        assert_eq!(PB_ORIGIN, (16.0, 40.0), "msgbox2_window_ corner/top art");
-        assert_eq!(PB_CONTENT.0, 288.0, "GDR_SKLPB_BGTILE width");
-        assert_eq!(
-            PB_ORIGIN.0 + PB_CONTENT.0 + PB_ORIGIN.0,
-            320.0,
-            "must close against GDR_PRACTICEPOPUP's 320-wide rect"
-        );
-        // y 40..318: BGTILE starts at 40, BGTILE2 (16,217,288,101) ends at 318.
-        assert_eq!(PB_CONTENT.1, 318.0 - PB_ORIGIN.1);
-        // and the interior must actually contain the lowest element, the
-        // buttons at y 288..312 — the old 250 tall box cut them off.
-        assert!(PB_BTN_CONFIRM.1 + PB_BTN_CONFIRM.3 - PB_ORIGIN.1 <= PB_CONTENT.1);
-    }
-
-    /// Every rect is transcribed once and converted once; this is the
-    /// by-name guard that the transcription still matches the file. Values
-    /// are quoted from `ifskillpracticebox.txt` in the comment beside each.
-    #[test]
-    fn the_practice_box_rects_match_ifskillpracticebox() {
-        assert_eq!(PB_SLOT, (22.0, 48.0, 32.0, 32.0)); // GDR_SKLPB_SLOT
-        assert_eq!(PB_SKILLNAME, (76.0, 52.0, 168.0, 20.0)); // _SKILLNAME
-        assert_eq!(PB_MASTERYNAME, (59.0, 60.0, 190.0, 12.0)); // _MASTERYNAME
-        assert_eq!(PB_LEVEL_LV, (247.0, 52.0, 19.0, 20.0)); // _SKILLLEV_LV
-        assert_eq!(PB_LEVEL_NUM, (269.0, 52.0, 32.0, 20.0)); // _SKILLLEV
-        assert_eq!(PB_SQUARE, (16.0, 97.0, 288.0, 120.0)); // _SQUARE
-        assert_eq!(PB_DESCRIPTION, (30.0, 106.0, 267.0, 105.0)); // _DESCRIPTION
-        assert_eq!(PB_NEEDSP, (43.0, 255.0, 119.0, 20.0)); // _NEEDSP
-        assert_eq!(PB_NEEDSP_AMOUNT, (170.0, 254.0, 89.0, 24.0)); // _NEEDSP_AMOUNT
-        assert_eq!(PB_BTN_CONFIRM, (81.0, 288.0, 76.0, 24.0)); // _BTN_PRACTICE
-        assert_eq!(PB_BTN_CANCEL, (162.0, 288.0, 76.0, 24.0)); // _BTN_CANCEL
-                                                               // The two art-sized statics, cross-checked against their DDS headers:
-                                                               // npc_mastery_namebox.ddj is 212x36 and matches its authored rect;
-                                                               // msgbox_blackbox.ddj is 100x24 for the zero-rect `165,254,0,0`, and
-                                                               // must bracket the amount static it sits behind.
-        assert_eq!(PB_MNDECO, (54.0, 48.0, 212.0, 36.0));
-        assert_eq!((PB_BLACKBOX.2, PB_BLACKBOX.3), (100.0, 24.0));
-        assert!(PB_BLACKBOX.0 <= PB_NEEDSP_AMOUNT.0);
-        assert!(PB_BLACKBOX.0 + PB_BLACKBOX.2 >= PB_NEEDSP_AMOUNT.0 + PB_NEEDSP_AMOUNT.2);
-    }
-
-    /// `pb()` is the only place a window-relative rect becomes a
-    /// content-relative one; a sign slip here would move the whole box.
-    #[test]
-    fn pb_shifts_by_the_interior_origin_and_keeps_the_extent() {
-        assert_eq!(pb(PB_SLOT), (6.0, 8.0, 32.0, 32.0));
-        assert_eq!(pb(PB_BTN_CANCEL), (146.0, 248.0, 76.0, 24.0));
     }
 }

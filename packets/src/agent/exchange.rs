@@ -134,8 +134,8 @@ impl From<ExchangeGoldUpdate> for Bytes {
 /// ([`Self::own_items`]). vSRO sends the owner its list after every item it
 /// stages or takes back, and the list to both when the side locks
 /// (packet_dump/admin4 and admin6, 2026-08-20) `[V capture, peer vSRO]`. The
-/// original client skips the list of its own side and keeps that from 0xB034
-/// `[V original handler]`.
+/// original client fills its own side from that list and locks the bag slots it
+/// names `[F OpenVSRO, e404152d5]`.
 ///
 /// The list is kept as a raw tail because each entry's body is
 /// class-dependent: the width of an item record is only known once its

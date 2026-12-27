@@ -7,6 +7,7 @@ use sro_textdata::itemdata::ItemDataRow;
 
 use crate::features::inventory::api as inventory;
 use crate::features::travel::api as travel;
+use crate::names;
 use crate::refdata::RefData;
 use crate::store::{Character, Item, Position};
 use crate::values::WEAPON_SLOT;
@@ -45,16 +46,13 @@ const OFF_HAND_SLOT: u8 = 7;
 pub(super) const SHIELD: (&str, u16) = ("ITEM_CH_SHIELD_01_A_DEF", 1);
 pub(super) const ARROWS: (&str, u16) = ("ITEM_ETC_AMMO_ARROW_01_DEF", 250);
 
-/// Whether a new character can be called `name`. What it may consist of is the
-/// smallest of the six tables in the client's `abusefilter.txt` [V PK2]; which
-/// one the original's servers go by is [U]. Capitals make no other name here,
+/// Whether a new character can be called `name`. Capitals make no other name here,
 /// so that nobody passes for somebody else.
 pub(super) fn check_name(world: &World, name: &str) -> Result<(), u16> {
     if !(2..=12).contains(&name.len()) {
         return Err(NAME_LENGTH);
     }
-    let allowed = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
-    if !name.bytes().all(allowed) {
+    if !names::is_allowed(name) {
         return Err(NAME_NOT_ALLOWED);
     }
     match world.character_named(name) {

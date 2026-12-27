@@ -18,7 +18,6 @@ use crate::world::{Reason, SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
     r.state::<UnderWay>();
-    r.handle(ride, Phases::GAME);
     r.handle(change_seat, Phases::GAME);
     r.handle(send_away, Phases::GAME);
     r.timer(Stage::Timers, recover);
@@ -32,11 +31,10 @@ pub(super) fn register(r: &mut Registrar) {
 #[derive(Default)]
 struct UnderWay(BTreeMap<u32, Mount>);
 
-/// 0x70C5: the mount walks or turns for its rider, as a character on foot does
-/// at 0x7021 and 0x7024. Not for who trades, has or visits a stall or talks to
-/// an NPC [F OpenVSRO, 3fd41c714].
-fn ride(world: &mut World, session: SessionId, request: PetActionRequest) -> Result<(), Reason> {
-    let uid = world.uid(session)?;
+/// The mount walks or turns for its rider, as a character on foot does at 0x7021
+/// and 0x7024. Not for who trades, has or visits a stall or talks to an NPC
+/// [F OpenVSRO, 3fd41c714].
+pub(super) fn ride(world: &mut World, uid: u32, request: PetActionRequest) {
     let mount = world.mount(uid);
     let mount = mount.filter(|_| world.occupation(uid) == 0);
     let rides = |named| mount.is_some_and(|mount| mount.uid == named);
@@ -54,10 +52,8 @@ fn ride(world: &mut World, session: SessionId, request: PetActionRequest) -> Res
             pet_unique_id,
             heading,
         } if rides(pet_unique_id) => face(world, uid, heading),
-        PetActionRequest::Movement { .. } | PetActionRequest::Turn { .. } => {}
-        _ => return Err(Reason::NotHandled),
+        _ => {}
     }
-    Ok(())
 }
 
 // Why a rider does not change its seat (0xB0CB) or send its horse away (0xB0C6)

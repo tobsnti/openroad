@@ -1,7 +1,8 @@
 //! What a character did for its quests: which it took, how many of their
 //! monsters it killed, and how often it finished which.
 //!
-//! Idea: how far a quest is follows from its kills, so it is not kept.
+//! Idea: how far a quest is follows from its kills and from what lies in the
+//! character's bag, so it is not kept.
 
 use std::collections::BTreeMap;
 
@@ -16,6 +17,7 @@ use super::quest;
 use crate::persist::Kept;
 use crate::quests::{Goal, Quest};
 use crate::registrar::Registrar;
+use crate::store::{Character, Item};
 use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
@@ -49,22 +51,62 @@ impl Journal {
         self.finished.get(&id).copied().unwrap_or(0)
     }
 
-    /// `quest` as the client has it, if the character took it.
-    pub fn record(&self, quest: &Quest) -> Option<ActiveQuest> {
+    /// How far the character is with each goal of `quest`, if it took it: the
+    /// monsters it killed for it, or the pieces in its `bag`.
+    pub fn counts(&self, quest: &Quest, bag: &[Item]) -> Option<Vec<u32>> {
         let kills = self.taken.get(&quest.id)?;
-        Some(record(quest, self.times(quest.id), kills))
+        let pieces = |item| {
+            let stacks = bag.iter().filter(|held| held.ref_id == item);
+            stacks.map(|held| u32::from(held.count)).sum()
+        };
+        let count = |(number, goal): (u8, &Goal)| match goal.item {
+            Some(item) => pieces(item),
+            None => kills.get(&number).copied().unwrap_or(0),
+        };
+        Some(goals(quest).map(count).collect())
+    }
+
+    /// `quest` as the client of the character with this `bag` has it, if the
+    /// character took it.
+    pub fn record(&self, quest: &Quest, bag: &[Item]) -> Option<ActiveQuest> {
+        let counts = self.counts(quest, bag)?;
+        Some(record(quest, self.times(quest.id), &counts))
     }
 }
 
 /// How many monsters a character killed for a quest, by the number of the goal.
 pub(super) type Kills = BTreeMap<u8, u32>;
 
+/// How often the character `uid` finished the quest `id`.
+pub(super) fn times(world: &World, uid: u32, id: u32) -> u32 {
+    let journal = world
+        .player(uid)
+        .and_then(|player| world.state::<Journals>().0.get(player.character.id));
+    journal.map_or(0, |journal| journal.times(id))
+}
+
 /// The state of the quest `id`, if the character `uid` took it and has not
 /// finished it.
 pub(super) fn state(world: &World, uid: u32, id: u32) -> Option<u8> {
-    let character = world.player(uid)?.character.id;
-    let journal = world.state::<Journals>().0.get(character)?;
-    journal.record(quest(world, id)?)?.state
+    let character = &world.player(uid)?.character;
+    let journal = world.state::<Journals>().0.get(character.id)?;
+    journal.record(quest(world, id)?, &character.bag)?.state
+}
+
+/// The goals that the character `uid` has not reached, each with its quest.
+pub(super) fn open(world: &World, uid: u32) -> impl Iterator<Item = (&Quest, &Goal)> {
+    let player = world.player(uid);
+    let quests = player.into_iter().flat_map(move |player| {
+        let character = &player.character;
+        let journal = world.state::<Journals>().0.get(character.id);
+        let quests = world.refdata().quests().iter();
+        quests.filter_map(move |quest| Some((quest, journal?.counts(quest, &character.bag)?)))
+    });
+    quests.flat_map(|(quest, counts)| {
+        let goals = quest.goals.iter().zip(counts);
+        let open = goals.filter(|(goal, count)| *count < goal.count);
+        open.map(move |(goal, _)| (quest, goal))
+    })
 }
 
 /// The goals of `quest` with their numbers, which the client counts from 1.
@@ -72,16 +114,16 @@ pub(super) fn goals(quest: &Quest) -> impl Iterator<Item = (u8, &Goal)> {
     (1..).zip(&quest.goals)
 }
 
-// The states of a quest that a character took: without a kill, with one, and with
-// all that it asks for.
+// The states of a quest that a character took: with nothing yet of what it asks
+// for, with some, and with all of it.
 pub(super) const TAKEN: u8 = 1;
-pub(super) const HUNTING: u8 = 7;
+pub(super) const RUNNING: u8 = 7;
 pub(super) const DONE: u8 = 8;
 
 /// The quests the character finished, as its record has them. One that it does
 /// again is not among them.
-fn finished(world: &World, character: u32) -> Vec<u32> {
-    let Some(journal) = world.state::<Journals>().0.get(character) else {
+fn finished(world: &World, character: &Character) -> Vec<u32> {
+    let Some(journal) = world.state::<Journals>().0.get(character.id) else {
         return Vec::new();
     };
     let over = |id: &u32| !journal.taken.contains_key(id);
@@ -89,28 +131,28 @@ fn finished(world: &World, character: u32) -> Vec<u32> {
 }
 
 /// The quests the character took, as its record has them.
-fn taken(world: &World, character: u32) -> Vec<ActiveQuest> {
-    let Some(journal) = world.state::<Journals>().0.get(character) else {
+fn taken(world: &World, character: &Character) -> Vec<ActiveQuest> {
+    let Some(journal) = world.state::<Journals>().0.get(character.id) else {
         return Vec::new();
     };
     let quests = world.refdata().quests().iter();
-    quests.filter_map(|quest| journal.record(quest)).collect()
+    let taken = quests.filter_map(|quest| journal.record(quest, &character.bag));
+    taken.collect()
 }
 
-/// A quest that a character finished `times` before, with its `kills` for it now.
-/// Once these are all, it names the NPC to go to.
-pub(super) fn record(quest: &Quest, times: u32, kills: &Kills) -> ActiveQuest {
-    let killed = |number| kills.get(&number).copied().unwrap_or(0);
-    let done = |(number, goal): (u8, &Goal)| killed(number) >= goal.count;
-    let objectives = goals(quest).map(|(number, goal)| QuestObjective {
+/// A quest that a character finished `times` before, with how far it is with each
+/// goal now ([`Journal::counts`]). Once it has all, it is named the NPC to go to.
+pub(super) fn record(quest: &Quest, times: u32, counts: &[u32]) -> ActiveQuest {
+    let lines = goals(quest).zip(counts);
+    let objectives = lines.map(|((number, goal), &count)| QuestObjective {
         id: number,
-        state: match done((number, goal)) {
+        state: match count >= goal.count {
             true => OBJECTIVE_DONE,
             false => OBJECTIVE_OPEN,
         },
         name: goal.line.clone(),
         counted: true,
-        tasks: vec![killed(number)],
+        tasks: vec![count],
     });
     let mut record = ActiveQuest {
         ref_id: quest.id,
@@ -120,12 +162,13 @@ pub(super) fn record(quest: &Quest, times: u32, kills: &Kills) -> ActiveQuest {
         objectives: objectives.collect(),
         ..Default::default()
     };
-    if goals(quest).all(done) {
+    let mut lines = record.objectives.iter();
+    if lines.all(|line| line.state == OBJECTIVE_DONE) {
         record.state = Some(DONE);
         record.quest_type |= QUEST_HAS_NPCS;
         record.target_npcs = vec![quest.npc];
-    } else if goals(quest).any(|(number, _)| killed(number) > 0) {
-        record.state = Some(HUNTING);
+    } else if counts.iter().any(|&count| count > 0) {
+        record.state = Some(RUNNING);
     }
     record
 }
@@ -143,7 +186,7 @@ pub(super) fn take(world: &mut World, uid: u32, id: u32) {
     let update = QuestJournalUpdate {
         kind: QUEST_UPDATE_ADD,
         quest_id: id,
-        quest: journal.record(quest),
+        quest: journal.record(quest, &player.character.bag),
     };
     world.state_mut::<Journals>().0.insert(character, journal);
     world.send(session, Packet::QuestJournalUpdate(update));

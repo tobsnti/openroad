@@ -4,40 +4,42 @@
 //! `GDR_STORAGEROOM` (a 254x317 mframe window): a 6x5 com_lattice slot grid
 //! (32px slots on a 36px pitch — the store/inventory lattice anatomy), a page
 //! spinner, and the money row ("Total Gold" tile + stored gold + the
-//! com_moneybutton opening the gold deposit/withdraw popup). The window is
+//! com_moneybutton that takes gold out, see `gold.rs`). The window is
 //! rebuilt from `StorageState` on every change (open, close, page, every
 //! applied ack; a dragged position survives) inside the shared `game_window`
 //! chrome. Items move with the vanilla carries: dropping an inventory carry
-//! on the window deposits (slot-precise on a cell, else first free slot,
-//! fee applied silently server-side), picking a storage item up and dropping
+//! on the window asks whether to deposit for the fee (slot-precise on a cell,
+//! else first free slot), picking a storage item up and dropping
 //! it on the inventory withdraws, dropping it on another storage cell moves
 //! within storage. All of it is sent as 0x7034 storage ops and applied
 //! server-confirmed only (model.rs).
 
-use bevy::input_focus::{FocusCause, InputFocus};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::text::{EditableText, EditableTextFilter, TextCursorStyle};
 use bevy::ui::UiTargetCamera;
-use bevy::ui_widgets::{Activate, Button, TextInput};
+use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::character_data::ItemTypeData;
 use packets::agent::prelude::{
-    CloseTalkRequest, InventoryOperationRequest, StorageGoldPutRequest, StorageGoldTakeRequest,
-    StorageMoveRequest, StoragePutRequest, StorageTakeRequest,
+    CloseTalkRequest, InventoryOperationRequest, StorageMoveRequest, StoragePutRequest,
+    StorageTakeRequest,
 };
 
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
+use crate::plugins::cursor::Carried;
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{DragGhost, InventoryRoot};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
+use crate::plugins::hud::storage::gold::{spawn_gold_row, GoldModal, GoldModalRoot, GoldMove};
 use crate::plugins::hud::storage::model::{
-    PendingStorageOp, StorageHoveredItem, StorageOp, StorageState, STORAGE_SLOTS_PER_PAGE,
+    StorageHoveredItem, StorageState, STORAGE_SLOTS_PER_PAGE,
 };
-use crate::plugins::hud::window_positions::PersistedWindow;
+use crate::plugins::hud::store::ui::{prompt_at_storage, QuantityModal};
+use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::settings::window_positions::WndPosSlot;
@@ -69,41 +71,20 @@ const CONTENT_H: f32 = VANILLA_OUTER.1
     - game_window::CONTENT_TOP
     - game_window::CHROME_PAD
     - game_window::FRAME_VIS_BOTTOM;
-/// Left of the store window's spot, clear of the right-docked inventory.
-const WINDOW_RIGHT: f32 = 560.0;
-const WINDOW_TOP: f32 = 60.0;
 
 const GRID_COLS: usize = 6;
 const GRID_ROWS: usize = 5;
 const CELL: f32 = 36.0;
-const ICON_INSET: f32 = 2.0;
-const ICON_SIZE: f32 = 32.0;
 /// `GDR_STORAGE_LAT` (`ifstorageroom.txt:740`).
 const LATTICE_RECT: (f32, f32, f32, f32) = content_rect((21.0, 71.0, 216.0, 180.0));
 /// `GDR_STORAGE_SPIN_PAGE` (`:721`).
 const SPIN_RECT: (f32, f32, f32, f32) = content_rect((102.0, 254.0, 50.0, 16.0));
 /// `GDR_STORAGE_BGTILE` (`:798`).
 const STRIP_RECT: (f32, f32, f32, f32) = content_rect((25.0, 250.0, 204.0, 13.0));
-/// The money row — `GDR_STORAGE_STA_GOLD` and `_STA_MONEY` share the rect
-/// `9,283,236,24`, whose content-space x is -3. This one keeps the pre-existing
-/// clamp to `(0, CONTENT_W)` and only takes the corrected y. Not because
-/// anything would clip — the shell's content node is auto-sized with default
-/// `Overflow`, so children may overhang, and both this row and the vanilla
-/// original do reach past the content box into the frame's bottom band. It is
-/// clamped because the gold readout below is placed at a hand-chosen
-/// `MONEY_RECT.0 + 96`, with no data-verified target of its own, so moving the
-/// row's origin would shift text that has nothing to be verified against.
-const MONEY_RECT: (f32, f32, f32, f32) = (
-    0.0,
-    content_rect((9.0, 283.0, 236.0, 24.0)).1,
-    CONTENT_W,
-    24.0,
-);
 /// `GDR_STORAGE_BTN_MONEY` (`:645`).
 const MONEY_BTN_RECT: (f32, f32, f32, f32) = content_rect((78.0, 286.0, 20.0, 20.0));
 
 const LATTICE_DIR: &str = "media://interface/ifcommon/lattice_window/com_lattice_";
-const MONEY_TILE: &str = "media://interface/store/str_slot_01.ddj";
 
 const NAME_COLOR: Color = Color::srgb_u8(255, 226, 123);
 const PRICE_COLOR: Color = Color::srgb_u8(255, 217, 83);
@@ -146,54 +127,8 @@ pub struct StorageCarryData {
 
 /// The carry's cursor-following icon.
 #[derive(Component)]
+#[require(Carried)]
 pub struct StorageGhost;
-
-/// Which warehouse the gold popup is acting on.
-///
-/// One popup, two targets, rather than a second copy for the guild window:
-/// the two differ only in which state holds the stored total and which pair of
-/// `0x7034` ops the buttons send (11/12 against 32/33). A second
-/// implementation would be the same 165 lines of layout twice.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum GoldTarget {
-    #[default]
-    Storage,
-    GuildStorage,
-}
-
-/// The gold deposit/withdraw popup behind the money button.
-#[derive(Resource, Default)]
-pub struct GoldModal {
-    pub open: bool,
-    pub target: GoldTarget,
-}
-
-impl GoldModal {
-    /// Open the popup for one warehouse. The target is set together with the
-    /// flag so a popup can never be open against the window that did not ask
-    /// for it.
-    pub fn open_for(&mut self, target: GoldTarget) {
-        self.open = true;
-        self.target = target;
-    }
-}
-
-/// The typed amount, parsed from the input every frame (empty = 0).
-#[derive(Resource, Default)]
-pub struct GoldAmount(pub u64);
-
-#[derive(Component)]
-pub struct GoldModalRoot;
-
-#[derive(Component)]
-pub struct GoldAmountInput;
-
-#[derive(Component, Clone, Copy)]
-enum GoldModalButton {
-    Deposit,
-    Withdraw,
-    Cancel,
-}
 
 /// The storage wire slot a page-grid cell shows.
 fn wire_slot(state: &StorageState, cell: usize) -> u8 {
@@ -217,11 +152,9 @@ pub fn sync_storage_window(
         return;
     }
     // page flips + applied acks rebuild the window — keep a dragged position
-    let mut anchor = (WINDOW_RIGHT, WINDOW_TOP);
+    let mut anchor = None;
     for (entity, node) in existing.iter() {
-        if let (Val::Px(right), Val::Px(top)) = (node.right, node.top) {
-            anchor = (right, top);
-        }
+        anchor = game_window::anchor_of(node);
         commands.entity(entity).insert(StorageClosing);
     }
     if state.session.is_none() {
@@ -240,18 +173,15 @@ pub fn sync_storage_window(
         camera,
         ui_strings.get_or("UIIT_STT_STORAGEROOM", "Storage"),
         (CONTENT_W, CONTENT_H),
-        anchor,
+        anchor.unwrap_or_default(),
         s,
     );
     commands
         .entity(window.root)
-        // Hovered so deposit-drops can test "is the pointer over the storage"
-        .insert((
-            StorageWindowRoot,
-            layer::FRONT_WINDOW,
-            Hovered::default(),
-            PersistedWindow(WndPosSlot::StorageRoom),
-        ));
+        .insert((StorageWindowRoot, PersistedWindow(WndPosSlot::StorageRoom)));
+    if anchor.is_none() {
+        commands.entity(window.root).insert(Stand::LeftMiddle);
+    }
     commands
         .entity(window.expect_close_button())
         .observe(on_close_button);
@@ -341,25 +271,13 @@ pub fn sync_storage_window(
                     let Some(icon) = row.and_then(|row| row.icon_path()) else {
                         continue;
                     };
-                    let count = match &item.data {
-                        ItemTypeData::Expendable { stack_count, .. } => *stack_count as u32,
-                        ItemTypeData::MagicCube { elixir_count } => *elixir_count,
-                        _ => 0,
-                    };
                     let opt_level = match &item.data {
                         ItemTypeData::Equipment(eq) => eq.opt_level,
                         _ => 0,
                     };
                     cell_cmd.with_children(|slot| {
                         slot.spawn((
-                            Node {
-                                position_type: PositionType::Absolute,
-                                left: Val::Px(ICON_INSET * s),
-                                top: Val::Px(ICON_INSET * s),
-                                width: Val::Px(ICON_SIZE * s),
-                                height: Val::Px(ICON_SIZE * s),
-                                ..default()
-                            },
+                            over_slot(),
                             ImageNode {
                                 image: asset_server.load(icon),
                                 image_mode: NodeImageMode::Stretch,
@@ -367,20 +285,7 @@ pub fn sync_storage_window(
                             },
                             Pickable::IGNORE,
                         ));
-                        if count > 1 {
-                            slot.spawn((
-                                Text::new(count.to_string()),
-                                text_font(7.0),
-                                TextColor(Color::WHITE),
-                                Node {
-                                    position_type: PositionType::Absolute,
-                                    right: Val::Px(3.0 * s),
-                                    bottom: Val::Px(2.0 * s),
-                                    ..default()
-                                },
-                                Pickable::IGNORE,
-                            ));
-                        }
+                        slot.spawn(StackCount::of(Some(item), item_data));
                         if opt_level > 0 {
                             slot.spawn((
                                 Text::new(format!("+{opt_level}")),
@@ -454,39 +359,14 @@ pub fn sync_storage_window(
             Pickable::IGNORE,
         ));
 
-        // money row: "Total Gold" tile, the stored gold, the money button
-        content.spawn((
-            abs_node(MONEY_RECT, s),
-            ImageNode {
-                image: asset_server.load(MONEY_TILE),
-                image_mode: NodeImageMode::Stretch,
-                ..default()
-            },
-            Pickable::IGNORE,
-        ));
-        content.spawn((
-            Text::new(
-                ui_strings
-                    .get_or("UIIT_STT_DEPOSITTEDMONEY", "Total Gold")
-                    .to_string(),
-            ),
-            text_font(7.5),
-            TextColor(NAME_COLOR),
-            abs_node((MONEY_RECT.0 + 8.0, MONEY_RECT.1 + 6.0, 60.0, 14.0), s),
-            Pickable::IGNORE,
-        ));
-        content.spawn((
-            Text::new(format!(
-                "{} {}",
-                state.items.gold,
-                ui_strings.get_or("UIIT_STT_GOLD", "Gold")
-            )),
-            text_font(7.5),
-            TextColor(PRICE_COLOR),
-            TextLayout::justify(Justify::Right),
-            abs_node((MONEY_RECT.0 + 96.0, MONEY_RECT.1 + 6.0, 126.0, 14.0), s),
-            Pickable::IGNORE,
-        ));
+        let shown_with = (&*asset_server, &*fonts, &*tables);
+        spawn_gold_row(
+            content,
+            shown_with,
+            state.items.gold,
+            (ORIGIN_X, ORIGIN_Y),
+            s,
+        );
         // GDR_STORAGE_BTN_MONEY — no focus/press art variants exist for
         // com_moneybutton, so the style reuses the base texture
         let money_art: Handle<Image> =
@@ -547,7 +427,7 @@ fn on_storage_page_press(
 }
 
 fn on_money_button(_: On<Activate>, mut modal: ResMut<GoldModal>) {
-    modal.open_for(GoldTarget::Storage);
+    modal.0 = Some(GoldMove::Take);
 }
 
 /// Publish the hovered storage item for the shared item tooltip
@@ -622,8 +502,8 @@ fn on_storage_slot_press(
             position_type: PositionType::Absolute,
             left: Val::Px(-1000.0),
             top: Val::Px(-1000.0),
-            width: Val::Px(ICON_SIZE * hud_scale()),
-            height: Val::Px(ICON_SIZE * hud_scale()),
+            width: Val::Px(SLOT_SIZE * hud_scale()),
+            height: Val::Px(SLOT_SIZE * hud_scale()),
             ..default()
         },
         ImageNode {
@@ -655,7 +535,7 @@ pub fn update_storage_ghost(
     let Some(cursor) = windows.single().ok().and_then(|w| w.cursor_position()) else {
         return;
     };
-    let size = ICON_SIZE * hud_scale();
+    let size = SLOT_SIZE * hud_scale();
     for mut node in ghosts.iter_mut() {
         node.left = Val::Px(cursor.x - size / 2.0);
         node.top = Val::Px(cursor.y - size / 2.0);
@@ -676,7 +556,6 @@ pub fn finish_storage_carry(
     inventories: Query<&Inventory, With<Player>>,
     out: NetOut,
     mut carry: ResMut<StorageCarry>,
-    mut pending: ResMut<PendingStorageOp>,
     mut commands: Commands,
 ) {
     let Some(data) = &carry.0 else {
@@ -717,7 +596,6 @@ pub fn finish_storage_carry(
             }
             None
         } else {
-            pending.0 = Some(StorageOp::MoveInStorage);
             Some(InventoryOperationRequest::StorageToStorage(
                 StorageMoveRequest {
                     source,
@@ -731,7 +609,6 @@ pub fn finish_storage_carry(
         .hovered_slot
         .filter(|&slot| slot >= BAG_FIRST_SLOT)
     {
-        pending.0 = Some(StorageOp::Withdraw);
         Some(InventoryOperationRequest::StorageToInventory(
             StorageTakeRequest {
                 source,
@@ -746,16 +623,13 @@ pub fn finish_storage_carry(
             .ok()
             .and_then(|inv| (BAG_FIRST_SLOT..inv.size()).find(|&slot| inv.get(slot).is_none()));
         match target {
-            Some(target) => {
-                pending.0 = Some(StorageOp::Withdraw);
-                Some(InventoryOperationRequest::StorageToInventory(
-                    StorageTakeRequest {
-                        source,
-                        target,
-                        npc_unique_id: npc_id,
-                    },
-                ))
-            }
+            Some(target) => Some(InventoryOperationRequest::StorageToInventory(
+                StorageTakeRequest {
+                    source,
+                    target,
+                    npc_unique_id: npc_id,
+                },
+            )),
             None => {
                 info!("storage: no free bag slot to withdraw into");
                 None
@@ -771,13 +645,13 @@ pub fn finish_storage_carry(
         return;
     };
     info!("storage: sending {:?}", request);
-    if !out.send(request) {
-        pending.0 = None;
-    }
+    out.send(request);
 }
 
-/// Dropping a carried inventory item onto the storage window deposits it —
-/// slot-precise on a hovered cell, else into the first free storage slot.
+/// Dropping a carried inventory item onto the storage window asks whether to
+/// deposit it, for which fee — slot-precise on a hovered cell, else into the
+/// first free storage slot. Nothing is asked before an item comes out, as in
+/// the original `[F OpenVSRO, e404152d5]`.
 /// The inventory's carry state and ghost are taken over here, so no 0x7034
 /// op-0 move goes out for this drop (the sell-drop precedent).
 #[allow(clippy::too_many_arguments)]
@@ -786,10 +660,11 @@ pub fn deposit_drop_on_storage(
     state: Res<StorageState>,
     storage_roots: Query<&Hovered, With<StorageWindowRoot>>,
     storage_cells: Query<(&StorageSlotCell, &Hovered)>,
-    out: NetOut,
+    inventories: Query<&Inventory, With<Player>>,
+    tables: Res<Tables>,
     ghosts: Query<Entity, With<DragGhost>>,
     mut inv_state: ResMut<InventoryState>,
-    mut pending: ResMut<PendingStorageOp>,
+    mut modal: ResMut<QuantityModal>,
     mut commands: Commands,
 ) {
     if !buttons.just_released(MouseButton::Left) && !buttons.just_pressed(MouseButton::Left) {
@@ -824,15 +699,15 @@ pub fn deposit_drop_on_storage(
         info!("storage: no free storage slot to deposit into");
         return;
     };
+    let Some(item) = inventories.single().ok().and_then(|bag| bag.get(source)) else {
+        return;
+    };
     let request = InventoryOperationRequest::InventoryToStorage(StoragePutRequest {
         source,
         target,
         npc_unique_id: session.npc_id,
     });
-    info!("storage: sending {:?}", request);
-    if out.send(request) {
-        pending.0 = Some(StorageOp::Deposit);
-    }
+    modal.prompt = prompt_at_storage(request, item, 1, session.npc_id, &tables);
 }
 
 /// The amount a move of the whole stack in `slot` names, here and in the guild
@@ -845,306 +720,13 @@ pub fn stack_at(items: &Inventory, slot: u8) -> u16 {
     }
 }
 
-/// Rebuild the gold deposit/withdraw popup when it opens/closes.
-#[allow(clippy::too_many_arguments)]
-pub fn sync_gold_modal(
-    modal: Res<GoldModal>,
+/// The carry is bound to the storage session.
+pub fn end_carry_with_storage(
     state: Res<StorageState>,
-    guild: Res<crate::plugins::hud::guild_storage::model::GuildStorageState>,
-    existing: Query<Entity, With<GoldModalRoot>>,
-    inventories: Query<&Inventory, With<Player>>,
-    tables: Res<Tables>,
-    fonts: Res<FontAssets>,
-    asset_server: Res<AssetServer>,
-    cam_query: Query<Entity, With<Camera2d>>,
-    mut focus: ResMut<InputFocus>,
-    mut amount: ResMut<GoldAmount>,
-    mut commands: Commands,
-) {
-    let ui_strings = &tables.ui_strings;
-    if !modal.is_changed() {
-        return;
-    }
-    for entity in existing.iter() {
-        commands.entity(entity).insert(StorageClosing);
-    }
-    if !modal.open {
-        if !existing.is_empty() {
-            focus.clear();
-        }
-        return;
-    }
-    let Ok(camera) = cam_query.single() else {
-        return;
-    };
-    amount.0 = 0;
-    let player_gold = inventories.single().map(|inv| inv.gold).unwrap_or(0);
-    let stored_gold = match modal.target {
-        GoldTarget::Storage => state.items.gold,
-        GoldTarget::GuildStorage => guild.items.gold,
-    };
-    let s = hud_scale();
-    let text_font = |size: f32| TextFont {
-        font: fonts.two.clone().into(),
-        font_size: FontSize::Px(text_px(size, s)),
-        ..default()
-    };
-    let button_style = ImageButtonStyle {
-        normal: asset_server.load("media://interface/ifcommon/com_button.ddj"),
-        hover: asset_server.load("media://interface/ifcommon/com_button_focus.ddj"),
-        press: asset_server.load("media://interface/ifcommon/com_button_press.ddj"),
-        ..Default::default()
-    };
-
-    let mut input_entity = None;
-    commands
-        .spawn((
-            GoldModalRoot,
-            Name::from("Storage Gold Modal"),
-            Node {
-                position_type: PositionType::Absolute,
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
-            layer::QUESTION,
-            UiTargetCamera(camera),
-        ))
-        .with_children(|scrim| {
-            scrim
-                .spawn((
-                    Node {
-                        width: Val::Px(240.0 * s),
-                        height: Val::Px(120.0 * s),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgb(0.09, 0.08, 0.06)),
-                    Outline {
-                        width: Val::Px(1.0),
-                        color: Color::srgb(0.55, 0.45, 0.25),
-                        ..default()
-                    },
-                ))
-                .with_children(|panel| {
-                    panel.spawn((
-                        Text::new(
-                            ui_strings
-                                .get_or("UIIT_STT_DEPOSITMONEY", "Deposit Amount")
-                                .to_string(),
-                        ),
-                        text_font(8.5),
-                        TextColor(NAME_COLOR),
-                        TextLayout::justify(Justify::Center),
-                        abs_node((0.0, 10.0, 240.0, 14.0), s),
-                        Pickable::IGNORE,
-                    ));
-                    panel.spawn((
-                        Text::new(format!(
-                            "Inventory: {player_gold}   {}: {stored_gold}",
-                            match modal.target {
-                                GoldTarget::Storage => "Storage",
-                                GoldTarget::GuildStorage => "Guild",
-                            }
-                        )),
-                        text_font(7.5),
-                        TextColor(PRICE_COLOR),
-                        TextLayout::justify(Justify::Center),
-                        abs_node((0.0, 28.0, 240.0, 12.0), s),
-                        Pickable::IGNORE,
-                    ));
-                    let mut input_box = abs_node((60.0, 44.0, 120.0, 18.0), s);
-                    input_box.padding = UiRect::top(Val::Px(2.0 * s));
-                    input_entity = Some(
-                        panel
-                            .spawn((
-                                GoldAmountInput,
-                                TextInput,
-                                EditableText {
-                                    visible_lines: Some(1.0),
-                                    allow_newlines: false,
-                                    max_characters: Some(12),
-                                    ..default()
-                                },
-                                EditableTextFilter::new(|c: char| c.is_ascii_digit()),
-                                input_box,
-                                text_font(9.0),
-                                TextColor(Color::WHITE),
-                                TextLayout::justify(Justify::Center),
-                                TextCursorStyle {
-                                    color: Color::WHITE,
-                                    ..default()
-                                },
-                                BackgroundColor(Color::srgb(0.16, 0.14, 0.1)),
-                            ))
-                            .id(),
-                    );
-                    for (button, key, fallback, x) in [
-                        (GoldModalButton::Deposit, "UIIT_STT_DEPOSIT", "Store", 10.0),
-                        (GoldModalButton::Withdraw, "UIIT_STT_WITHDRAW", "Take", 85.0),
-                        (GoldModalButton::Cancel, "UIIT_CTL_CANCEL", "Cancel", 160.0),
-                    ] {
-                        panel
-                            .spawn((
-                                button,
-                                Button,
-                                Hovered::default(),
-                                abs_node((x, 76.0, 70.0, 24.0), s),
-                                ImageNode {
-                                    image: button_style.normal.clone(),
-                                    image_mode: NodeImageMode::Stretch,
-                                    ..default()
-                                },
-                                button_style.clone(),
-                            ))
-                            .observe(on_gold_modal_button)
-                            .with_children(|b| {
-                                b.spawn((
-                                    Text::new(ui_strings.get_or(key, fallback).to_string()),
-                                    text_font(8.0),
-                                    TextColor(Color::WHITE),
-                                    TextLayout::justify(Justify::Center),
-                                    Node {
-                                        position_type: PositionType::Absolute,
-                                        top: Val::Px(6.0 * s),
-                                        width: Val::Percent(100.0),
-                                        ..default()
-                                    },
-                                    Pickable::IGNORE,
-                                ));
-                            });
-                    }
-                });
-        });
-    if let Some(input) = input_entity {
-        focus.set(input, FocusCause::Navigated);
-    }
-}
-
-/// Parse the typed gold amount into [`GoldAmount`] (empty = 0).
-pub fn sync_gold_amount(
-    modal: Res<GoldModal>,
-    inputs: Query<&EditableText, With<GoldAmountInput>>,
-    mut amount: ResMut<GoldAmount>,
-) {
-    if !modal.open {
-        return;
-    }
-    let Ok(editable) = inputs.single() else {
-        return;
-    };
-    let parsed = editable
-        .value()
-        .to_string()
-        .trim()
-        .parse::<u64>()
-        .unwrap_or(0);
-    if amount.0 != parsed {
-        amount.0 = parsed;
-    }
-}
-
-/// Store/Take send the 0x7034 gold ops (clamped to what the
-/// respective side actually holds); Cancel just closes.
-#[allow(clippy::too_many_arguments)]
-fn on_gold_modal_button(
-    activate: On<Activate>,
-    buttons: Query<&GoldModalButton>,
-    state: Res<StorageState>,
-    guild: Res<crate::plugins::hud::guild_storage::model::GuildStorageState>,
-    inventories: Query<&Inventory, With<Player>>,
-    out: NetOut,
-    amount: Res<GoldAmount>,
-    mut modal: ResMut<GoldModal>,
-    mut pending: ResMut<PendingStorageOp>,
-) {
-    let Ok(button) = buttons.get(activate.entity) else {
-        return;
-    };
-    if matches!(button, GoldModalButton::Cancel) {
-        modal.open = false;
-        return;
-    }
-    // The gold ops carry no NPC id, but they still need an open session: the
-    // server books them against the one 0x703C (or 0x7250) opened.
-    let (has_session, stored_gold) = match modal.target {
-        GoldTarget::Storage => (state.session.is_some(), state.items.gold),
-        GoldTarget::GuildStorage => (guild.session.is_some(), guild.items.gold),
-    };
-    if !has_session {
-        modal.open = false;
-        return;
-    }
-    let player_gold = inventories.single().map(|inv| inv.gold).unwrap_or(0);
-    let (amount, request) = match (button, modal.target) {
-        (GoldModalButton::Deposit, GoldTarget::Storage) => {
-            let amount = amount.0.min(player_gold);
-            (
-                amount,
-                // No NPC id on the wire: the server books the gold against
-                // the session 0x703C opened (measured, see the type).
-                InventoryOperationRequest::InventoryGoldToStorage(StorageGoldPutRequest { amount }),
-            )
-        }
-        (GoldModalButton::Withdraw, GoldTarget::Storage) => {
-            let amount = amount.0.min(stored_gold);
-            (
-                amount,
-                InventoryOperationRequest::StorageGoldToInventory(StorageGoldTakeRequest {
-                    amount,
-                }),
-            )
-        }
-        // The guild pair, ops 32/33 — same arm as 11/12 and likewise without
-        // an NPC id.
-        (GoldModalButton::Deposit, GoldTarget::GuildStorage) => {
-            let amount = amount.0.min(player_gold);
-            (
-                amount,
-                InventoryOperationRequest::InventoryGoldToGuildStorage { amount },
-            )
-        }
-        (GoldModalButton::Withdraw, GoldTarget::GuildStorage) => {
-            let amount = amount.0.min(stored_gold);
-            (
-                amount,
-                InventoryOperationRequest::GuildStorageGoldToInventory { amount },
-            )
-        }
-        (GoldModalButton::Cancel, _) => unreachable!(),
-    };
-    if amount == 0 {
-        info!("storage: gold amount is 0, nothing to send");
-        return;
-    }
-    modal.open = false;
-    info!("storage: sending {:?}", request);
-    // `PendingStorageOp` guards the PERSONAL warehouse's ack application; the
-    // guild side has no such guard and applies its own acks, so arming it for
-    // a guild request would make the personal window swallow the next ack it
-    // did not cause.
-    if out.send(request) && modal.target == GoldTarget::Storage {
-        pending.0 = Some(match button {
-            GoldModalButton::Deposit => StorageOp::GoldDeposit,
-            GoldModalButton::Withdraw => StorageOp::GoldWithdraw,
-            GoldModalButton::Cancel => unreachable!(),
-        });
-    }
-}
-
-/// The gold popup and carry are bound to the storage session.
-pub fn clear_modal_with_storage(
-    state: Res<StorageState>,
-    mut modal: ResMut<GoldModal>,
     mut carry: ResMut<StorageCarry>,
     mut commands: Commands,
 ) {
     if state.session.is_none() {
-        if modal.open {
-            modal.open = false;
-        }
         if let Some(data) = carry.0.take() {
             commands.entity(data.ghost).despawn();
         }
@@ -1183,13 +765,48 @@ pub fn cleanup_storage(
     state.session = None;
     state.items = Inventory::default();
     state.synced = false;
-    modal.open = false;
+    modal.0 = None;
     carry.0 = None;
 }
 
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::hud::storage::model::StorageSession;
+    use crate::plugins::hud::store::ui::testing::{asks_on_drop, stack};
+
+    /// An item goes to the cell it is dropped on, or to the first free slot if something lies
+    /// there. The storage hears of it once the player agreed to the fee.
+    #[test]
+    fn a_dropped_item_is_asked_about_with_its_fee() {
+        for (cell, taken, target) in [(4, None, 4), (4, Some(4), 0)] {
+            let mut world = World::new();
+            let mut slots = vec![None; 30];
+            if let Some(slot) = taken {
+                slots[slot] = Some(stack(7, 1));
+            }
+            world.insert_resource(StorageState {
+                session: Some(StorageSession {
+                    npc: Entity::PLACEHOLDER,
+                    npc_id: 7,
+                    title: default(),
+                }),
+                items: Inventory { slots, ..default() },
+                synced: true,
+                ..default()
+            });
+            world.spawn((StorageWindowRoot, Hovered(true)));
+            world.spawn((StorageSlotCell { cell }, Hovered(true)));
+            let put = StoragePutRequest {
+                source: 13,
+                target,
+                npc_unique_id: 7,
+            };
+            let want = InventoryOperationRequest::InventoryToStorage(put);
+            let asks = asks_on_drop(&mut world, deposit_drop_on_storage);
+            assert_eq!(asks, Some((want, 15)));
+        }
+    }
 
     /// Three windows independently hand-derived the content origin and all
     /// three landed on the same wrong `y = 26`, so the guard is not "is 36
@@ -1229,14 +846,5 @@ mod test {
                 "y of vanilla {vanilla_y}"
             );
         }
-    }
-
-    /// The money row is the one clamped rect: `GDR_STORAGE_STA_GOLD`'s
-    /// `9,283,236,24` sits at content x -3, and the gold readout is placed
-    /// relative to it with a hand-chosen offset, so only its y is data-exact.
-    #[test]
-    fn the_money_row_keeps_the_data_y_and_clamps_only_x() {
-        assert_eq!(MONEY_RECT.1, 283.0 - game_window::CONTENT_TOP);
-        assert_eq!((MONEY_RECT.0, MONEY_RECT.2), (0.0, CONTENT_W));
     }
 }

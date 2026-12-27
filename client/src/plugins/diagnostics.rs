@@ -28,6 +28,7 @@ use bevy::remote::BrpResult;
 use bevy::render::render_phase::{
     BinnedPhaseItem, SortedPhaseItem, ViewBinnedRenderPhases, ViewSortedRenderPhases,
 };
+use bevy::render::render_resource::{CachedPipeline, PipelineCache, PipelineDescriptor};
 use bevy::render::renderer::RenderAdapterInfo;
 use bevy::render::{Render, RenderApp, RenderSystems};
 use std::collections::VecDeque;
@@ -127,6 +128,9 @@ pub const FRAME_TIME_JITTER: DiagnosticPath = DiagnosticPath::const_new("frame_t
 /// reads it as the GPU-bound signal.
 pub const PIPELINE_ACQUIRE: DiagnosticPath =
     DiagnosticPath::const_new("render/pipeline/acquire_ms");
+/// How many pipelines there are. On macOS Bevy compiles a new one on the render
+/// thread, and the frame that needs it waits: a hitch while this rises is that.
+pub const PIPELINE_COUNT: DiagnosticPath = DiagnosticPath::const_new("render/pipeline/count");
 pub const FRAME_TIME_STUTTER_RATE: DiagnosticPath =
     DiagnosticPath::const_new("frame_time/stutter_rate");
 
@@ -861,6 +865,7 @@ struct PipelineTimings {
     render_cpu_ns: AtomicU64,
     main_ns: AtomicU64,
     extract_wait_ns: AtomicU64,
+    count: AtomicUsize,
 }
 
 /// The shared atomics, under one resource identity per world.
@@ -898,6 +903,7 @@ impl Plugin for PipelineDiagnosticsPlugin {
                 Diagnostic::new(pipeline_path(metric)).with_smoothing_factor(0.0),
             );
         }
+        app.register_diagnostic(Diagnostic::new(PIPELINE_COUNT).with_smoothing_factor(0.0));
         app.insert_resource(PipelineMeasurements(timings.clone()))
             .insert_resource(MainMarks {
                 main_start: Instant::now(),
@@ -930,6 +936,7 @@ impl Plugin for PipelineDiagnosticsPlugin {
                     mark_acquire_start.before(bevy::render::view::prepare_windows),
                     mark_acquire_end.after(bevy::render::view::prepare_windows),
                     mark_render_end.after(RenderSystems::Render),
+                    count_pipelines.after(RenderSystems::Render),
                 ),
             );
     }
@@ -979,6 +986,30 @@ fn mark_render_end(marks: Res<RenderMarks>, m: Res<PipelineMeasurements>) {
         .store(total.saturating_sub(acquire), Ordering::Relaxed);
 }
 
+/// Names the pipelines this frame added in the log: they are what a hitch waited
+/// for, and what to compile behind the loading screen.
+fn count_pipelines(
+    cache: Res<PipelineCache>,
+    marks: Res<RenderMarks>,
+    m: Res<PipelineMeasurements>,
+) {
+    let count = cache.pipelines().count();
+    let before = m.0.count.swap(count, Ordering::Relaxed);
+    if count == before {
+        return;
+    }
+    let label = |pipeline: &CachedPipeline| match &pipeline.descriptor {
+        PipelineDescriptor::RenderPipelineDescriptor(d) => d.label.clone(),
+        PipelineDescriptor::ComputePipelineDescriptor(d) => d.label.clone(),
+        PipelineDescriptor::MeshPipelineDescriptor(d) => d.label.clone(),
+    };
+    let added: Vec<_> = cache.pipelines().skip(before).filter_map(label).collect();
+    debug!(
+        "render: new pipelines in a frame of {:?}: {added:?}",
+        marks.schedule_start.elapsed()
+    );
+}
+
 fn publish_pipeline_timings(mut diagnostics: Diagnostics, m: Res<PipelineMeasurements>) {
     let ms = |ns: u64| ns as f64 / 1e6;
     let t = &m.0;
@@ -994,6 +1025,7 @@ fn publish_pipeline_timings(mut diagnostics: Diagnostics, m: Res<PipelineMeasure
     diagnostics.add_measurement(&pipeline_path("extract_wait_ms"), || {
         ms(t.extract_wait_ns.load(Ordering::Relaxed))
     });
+    diagnostics.add_measurement(&PIPELINE_COUNT, || t.count.load(Ordering::Relaxed) as f64);
 }
 
 #[derive(Default)]

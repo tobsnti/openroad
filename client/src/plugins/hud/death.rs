@@ -57,7 +57,7 @@ use packets::agent::prelude::GetUpRequest;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::{ray_intersects_aabb, transform_aabb_to_world};
-use crate::plugins::cursor::GameCursorCamera;
+use crate::plugins::cursor::{pointer_over_ui, GameCursorCamera};
 use crate::plugins::hud::game_window;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
@@ -692,7 +692,7 @@ impl Plugin for DeathPlugin {
                 Update,
                 (
                     sync_death_window,
-                    reopen_death_window_on_corpse_click,
+                    reopen_death_window_on_corpse_click.run_if(not(pointer_over_ui)),
                     notice_unanswered_resurrect,
                 )
                     .run_if(in_state(SceneState::GameWorld)),

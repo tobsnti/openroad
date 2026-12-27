@@ -287,6 +287,24 @@ pub struct GuildChange {
 }
 
 impl GuildChange {
+    pub fn points(guild_points: u32) -> Self {
+        Self {
+            mask: 0x08,
+            guild_points: Some(guild_points),
+            ..Self::default()
+        }
+    }
+
+    /// The guild has another level, and has paid points for it.
+    pub fn level(level: u8, guild_points: u32) -> Self {
+        Self {
+            mask: 0x0C,
+            level: Some(level),
+            guild_points: Some(guild_points),
+            ..Self::default()
+        }
+    }
+
     pub fn notice(title: String, message: String) -> Self {
         Self {
             mask: 0x10,
@@ -330,6 +348,14 @@ impl GuildMemberChange {
         Self {
             mask: 0x02,
             is_offline: Some(is_offline),
+            ..Self::default()
+        }
+    }
+
+    pub fn points(guild_points: u32) -> Self {
+        Self {
+            mask: 0x08,
+            guild_points: Some(guild_points),
             ..Self::default()
         }
     }
@@ -549,14 +575,12 @@ guild_op_ack! {
     GuildPermissionUpdateAck when "result == 2"
 }
 
-/// 0xB0F6 — ack for the guild **GP donation** (C→S `0x70F6`); SilkroadDoc
-/// calls it `AGENT_GUILD_DONATE_OBSOLETE`.
+/// 0xB258 — ack for a gift of points to the guild ([`GuildDonateRequest`], C→S
+/// `0x7258`) `[F OpenVSRO, 3fd41c714]`.
 ///
 /// The one member of the cluster whose success arm is not empty: it carries the
-/// donated guild points, which the original formats into
+/// points that were given, not the sum of them, which the original formats into
 /// `UIIT_MSG_GUILD_GP_SUBSCRIPION_RESULT` (the misspelling is the original's).
-/// The string literal is resolved inside the decompiled handler, so the `u32`
-/// is unambiguously the contributed amount rather than a running total.
 /// 5 bytes on success, 3 on failure.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct GuildDonateAck {
@@ -568,6 +592,15 @@ pub struct GuildDonateAck {
 }
 
 impl GuildDonateAck {
+    /// The answer that tells `outcome`: 1 and the points, or 2 and the code.
+    pub fn of(outcome: Result<u32, u16>) -> Self {
+        Self {
+            result: if outcome.is_ok() { 1 } else { 2 },
+            donated_gp: outcome.ok(),
+            error_code: outcome.err(),
+        }
+    }
+
     pub fn is_success(&self) -> bool {
         self.result == 1
     }
@@ -633,6 +666,13 @@ pub struct GuildKickRequest {
 pub struct GuildPromoteRequest {
     /// The NPC the client talks to, as in [`GuildDisbandRequest`].
     pub npc_unique_id: u32,
+}
+
+/// 0x7258 — client → server: a member gives the guild this many of its skill
+/// points, and each is a guild point `[F OpenVSRO, 3fd41c714]`.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct GuildDonateRequest {
+    pub amount: u32,
 }
 
 /// 0x7104 — client → server: the guild master sets the rights of members. Its
@@ -962,7 +1002,7 @@ mod tests {
         );
     }
 
-    /// 0xB0F6 is the exception: its success arm carries the donated GP.
+    /// 0xB258 is the exception: its success arm carries the donated GP.
     #[test]
     fn the_donate_ack_carries_the_contributed_gp_only_on_success() {
         let mut body = vec![0x01u8];
@@ -1031,18 +1071,19 @@ mod tests {
     }
 
     /// A result other than 1 and 2 ends most guild acks: their code follows
-    /// result 2 only. Invite, kick and notice edit read it after any result
-    /// but 1. Each frame is exactly as long as the original reads it.
+    /// result 2 only. Invite, kick, notice edit and the two of the storage read
+    /// it after any result but 1. Each frame is exactly as long as the original
+    /// reads it.
     #[test]
     fn each_ack_reads_its_code_under_its_own_condition() {
         use crate::judge::{judge, Verdict};
         for opcode in [
-            0xB0F1, 0xB0F2, 0xB0F6, 0xB0FA, 0xB0FB, 0xB0FC, 0xB0FD, 0xB103, 0xB104, 0xB105, 0xB107,
-            0xB110, 0xB112, 0xB114,
+            0xB0F1, 0xB0F2, 0xB0FA, 0xB0FB, 0xB0FC, 0xB0FD, 0xB103, 0xB104, 0xB105, 0xB107, 0xB110,
+            0xB112, 0xB114, 0xB258,
         ] {
             assert_eq!(judge(opcode, &[0x03]), Verdict::Exact, "{opcode:#06X}");
         }
-        for opcode in [0xB0F3, 0xB0F4, 0xB0F9] {
+        for opcode in [0xB0F3, 0xB0F4, 0xB0F9, 0xB251, 0xB252] {
             assert_eq!(
                 judge(opcode, &[0x03, 0x0E, 0x1C]),
                 Verdict::Exact,

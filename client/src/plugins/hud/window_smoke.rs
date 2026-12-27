@@ -13,44 +13,69 @@
 //! Everything [`hud_app`] adds must be something the game always has. A window
 //! that needs more than that is the finding, not a gap in this fixture.
 
+use bevy::camera::{NormalizedRenderTarget, RenderTarget};
 use bevy::ecs::entity::EntityHashMap;
 use bevy::ecs::error::{BevyError, ErrorContext, FallbackErrorHandler, Severity};
+use bevy::ecs::observer::ObservedBy;
+use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
 use bevy::input::mouse::MouseButtonInput;
 use bevy::input::{ButtonState, InputPlugin};
 use bevy::input_focus::InputFocus;
 use bevy::picking::backend::HitData;
+use bevy::picking::events::Pointer;
 use bevy::picking::hover::{update_is_hovered, HoverMap};
-use bevy::picking::pointer::PointerId;
+use bevy::picking::pointer::{Location, PointerId, PointerLocation};
 use bevy::prelude::*;
 use bevy::scene::ScenePlugin;
 use bevy::state::app::StatesPlugin;
-use bevy::ui::RelativeCursorPosition;
+use bevy::text::EditableText;
+use bevy::ui::{RelativeCursorPosition, UiGlobalTransform};
+use bevy::ui_widgets::{Activate, Button, TextInput};
 use bevy::window::PrimaryWindow;
 use packets::agent::character_data::{InventoryItem, ItemTypeData};
 
+use super::community::letter_sub::LetterSubRoot;
+use super::community::model::{CommunityState, LetterSubWindow, Receivers};
+use super::community::notice_write::{GuildNoticeWrite, GuildNoticeWriteRoot};
 use super::context_menu::{ContextMenuOwner, ContextMenuRoot};
 use super::cos::unsummon_confirm::{CosUnsummonConfirm, CosUnsummonDialog};
 use super::death::PlayerDeath;
-use super::inventory::drop_item::DropConfirm;
+use super::exchange::model::ExchangeState;
+use super::exchange::ui::ExchangeWindowRoot;
+use super::focus::{HudDialog, HudWindow};
+use super::game_window::ChromeDragTarget;
+use super::inventory::drop_item::{DropConfirm, DropPrompt};
 use super::inventory::model::InventoryState;
+use super::inventory::ui::InventoryRoot;
+use super::minimap::{spawn_minimap, MinimapState};
+use super::party_matching::dialogs::MatchDialogRoot;
+use super::party_matching::model::{MatchDialog, PartyMatchState};
+use super::pet_mini_info::spawn_pet_mini_info;
+use super::petition::{PendingPetition, Question};
+use super::player_mini_info::{spawn_mini_info, PlayerVitals};
 use super::quest_reward::QuestRewardState;
 use super::quest_reward_confirm::QuestRewardConfirmState;
 use super::stall::model::{StallState, StallTradingState};
 use super::stall::stock::{StockModal, StockTarget};
 use super::system_message::model::{SystemMessageLog, SYSTEM_MESSAGE_HISTORY_CAP};
 use super::system_message::ui::{Chrome, LayoutPending, Lines, SystemMessageWindow};
+use super::target_window::{spawn_target_window, update_target_buff_row, TwBuffRow, TwRarityRow};
 use super::toast::{ShowToast, Toast, ToastKind};
+use super::underbar::model::{PlayerProgress, QuickSlots};
+use super::underbar::ui::spawn_underbar;
 use super::HudPlugin;
 use crate::assets::bsr::resource::SroResource;
 use crate::assets::dof::DofAsset;
 use crate::assets::resinfo::interface_text::{InterfaceText, InterfaceTextAsset};
 use crate::assets::twodt::TwoDtAsset;
 use crate::assets::FontAssets;
+use crate::net::connection::{AgentConnection, SilkroadConnection};
 use crate::plugins::combat::{AttackOrder, DamagePopup, LocalAttackLanded, PickupOrder};
 use crate::plugins::config::ClientConfig;
 use crate::plugins::cos::{pet::PetCommand, ActiveCosList, CosCommand, CosStatus, RiderState};
 use crate::plugins::cursor::interactions::entity_select::{HoveredEntity, SelectedEntity};
 use crate::plugins::cursor::interactions::npcs::TalkStarted;
+use crate::plugins::cursor::pointer_over_ui;
 use crate::plugins::gm::SlashCommand;
 use crate::plugins::net::entities::RemoteEntity;
 use crate::plugins::net::inventory::Inventory;
@@ -59,8 +84,9 @@ use crate::plugins::player::Player;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::skills::book::{SkillBook, SkillGroupIndex};
 use crate::plugins::skills::cast::{CastRequest, SkillCooldowns};
+use crate::plugins::skills::status::{ActiveBuffs, BuffInstance};
 use crate::plugins::skills::EquippedWeapon;
-use crate::plugins::textdata::TextdataPlugin;
+use crate::plugins::textdata::{Tables, TextdataPlugin};
 use crate::plugins::world_origin::WorldOrigin;
 use crate::scenes::SceneState;
 
@@ -131,6 +157,19 @@ pub(crate) fn layout_app(size: UVec2) -> (App, Entity) {
     (app, camera)
 }
 
+/// One frame with `key_code` going down or up, as the window reports it.
+pub(super) fn key(app: &mut App, key_code: KeyCode, state: ButtonState) {
+    app.world_mut().write_message(KeyboardInput {
+        key_code,
+        logical_key: Key::Unidentified(NativeKey::Unidentified),
+        state,
+        text: None,
+        repeat: false,
+        window: Entity::PLACEHOLDER,
+    });
+    app.update();
+}
+
 /// The HUD as the game runs it, one frame into `GameWorld`.
 pub(super) fn hud_app() -> App {
     let mut config = ClientConfig::from_file(
@@ -143,6 +182,8 @@ pub(super) fn hud_app() -> App {
     // `hud::scale`'s test asserts on the process-global HUD scale. An invalid
     // value is refused by `set_hud_scale`, so these tests never write it.
     config.hud.hud_scale = 0.0;
+    // a test writes no files
+    config.network_settings.packet_dump = false;
 
     let mut app = App::new();
     // the DefaultPlugins members the HUD reaches, minus window and renderer
@@ -214,6 +255,107 @@ pub(super) fn hud_app() -> App {
     app
 }
 
+/// A click of the left button on `entity`, as picking reports it: a frame with
+/// the button down, then one with the click.
+pub(crate) fn click(app: &mut App, entity: Entity) {
+    use bevy::camera::NormalizedRenderTarget;
+    use bevy::picking::events::{Pointer, PointerClick, PointerPress};
+    use bevy::picking::pointer::Location;
+
+    let somewhere = Location {
+        target: NormalizedRenderTarget::None {
+            width: 1,
+            height: 1,
+        },
+        position: Vec2::ZERO,
+    };
+    let pointer = Pointer::new(PointerId::Mouse, somewhere);
+    let hit = HitData::new(entity, 0.0, None, None);
+    app.world_mut().trigger(PointerPress {
+        entity,
+        pointer: pointer.clone(),
+        button: PointerButton::Primary,
+        hit: hit.clone(),
+        count: 1,
+    });
+    app.update();
+    app.world_mut().trigger(PointerClick {
+        entity,
+        pointer,
+        button: PointerButton::Primary,
+        hit,
+        duration: std::time::Duration::ZERO,
+        count: 1,
+    });
+    app.update();
+}
+
+/// An app that runs bevy's text fields: what [`type_text`] types goes into the one
+/// with the focus.
+///
+/// The plugin list is the minimum that makes bevy's own text-input observers
+/// runnable headless: Bevy fails parameter validation rather than skipping a
+/// system, so every `Res` and message they take has to be here.
+pub(crate) fn typing_app() -> App {
+    use bevy::app::TaskPoolPlugin;
+    use bevy::clipboard::ClipboardPlugin;
+    use bevy::input_focus::InputDispatchPlugin;
+    use bevy::picking::events::{PointerRelease, PointerState};
+    use bevy::text::{apply_text_edits, FontCx, LayoutCx};
+    use bevy::time::TimePlugin;
+    use bevy::ui::UiScale;
+    use bevy::ui_widgets::TextInputPlugin;
+    use bevy::window::Ime;
+
+    let mut app = App::new();
+    app.add_plugins((
+        TaskPoolPlugin::default(),
+        TimePlugin,
+        AssetPlugin::default(),
+        ScenePlugin,
+        InputPlugin,
+        InputDispatchPlugin,
+        ClipboardPlugin,
+        TextInputPlugin,
+    ))
+    .add_message::<Ime>()
+    .add_message::<PointerRelease>()
+    .init_resource::<InputFocus>()
+    .init_resource::<PointerState>()
+    .init_resource::<UiScale>()
+    .init_resource::<FontCx>()
+    .init_resource::<LayoutCx>()
+    .add_systems(PostUpdate, apply_text_edits);
+    app.world_mut().spawn((Window::default(), PrimaryWindow));
+    app
+}
+
+/// `text` typed on the keyboard, a key a frame.
+pub(crate) fn type_text(app: &mut App, text: &str) {
+    use bevy::input::keyboard::NativeKeyCode;
+
+    for typed in text.chars().map(String::from) {
+        let (key_code, logical_key) = match typed.as_str() {
+            "\n" => (KeyCode::Enter, Key::Enter),
+            typed => (
+                KeyCode::Unidentified(NativeKeyCode::Unidentified),
+                Key::Character(typed.into()),
+            ),
+        };
+        for state in [ButtonState::Pressed, ButtonState::Released] {
+            app.world_mut().write_message(KeyboardInput {
+                key_code,
+                logical_key: logical_key.clone(),
+                state,
+                text: Some(typed.as_str().into()),
+                repeat: false,
+                window: Entity::PLACEHOLDER,
+            });
+        }
+        app.update();
+    }
+}
+
 /// UI roots that are laid out, what a player sees as open surfaces: the name and
 /// the layer of each.
 fn shown_roots(app: &mut App) -> Vec<(String, i32)> {
@@ -241,9 +383,60 @@ const STANDING: [&str; 5] = [
     "Underbar",
 ];
 
+/// What a player uses in vain: what waits for a press and is no [`Button`], which
+/// alone reports one, and a field that is no [`TextInput`], which alone takes a
+/// key. The window each is in, and what it is.
+fn deaf(app: &mut App) -> Vec<(String, String)> {
+    let mut waiting = app
+        .world_mut()
+        .query_filtered::<(Entity, &ObservedBy), Without<Button>>();
+    let mut fields = app
+        .world_mut()
+        .query_filtered::<Entity, (With<EditableText>, Without<TextInput>)>();
+    let world = app.world();
+    let press = world.event_key::<Activate>();
+    let waits = |observer: &Entity| {
+        let observer = world.get::<Observer>(*observer);
+        let watched = observer.map_or(&[][..], |observer| observer.descriptor().event_keys());
+        press.is_some_and(|press| watched.contains(&press))
+    };
+    let waiting = waiting.iter(world);
+    let waiting = waiting.filter(|(_, observers)| observers.get().iter().any(waits));
+    let waiting = waiting.map(|(entity, _)| {
+        let picture = world.get::<ImageNode>(entity);
+        let picture = picture.and_then(|picture| picture.image.path());
+        (entity, picture.map(ToString::to_string).unwrap_or_default())
+    });
+    let fields = fields.iter(world);
+    let fields = fields.map(|entity| (entity, "a text field".to_string()));
+    let deaf = waiting.chain(fields);
+    deaf.map(|(entity, what)| {
+        let ways_up = std::iter::successors(Some(entity), |at| {
+            world.get::<ChildOf>(*at).map(ChildOf::parent)
+        });
+        let window = ways_up.last().and_then(|root| world.get::<Name>(root));
+        (window.map(Name::to_string).unwrap_or_default(), what)
+    })
+    .collect()
+}
+
+/// Whether the ground of a box is stretched. Its art has a pattern, and the
+/// original repeats it.
+fn stretches_a_ground(app: &mut App) -> bool {
+    let mut pictures = app.world_mut().query::<&ImageNode>();
+    pictures.iter(app.world()).any(|picture| {
+        let art = picture.image.path().map(|art| art.path());
+        art.is_some_and(|art| art.ends_with("com_bg_tile_b.ddj"))
+            && matches!(picture.image_mode, NodeImageMode::Stretch)
+    })
+}
+
 /// Open a window, give it three frames, close it, give it one more. It must
 /// show something while open, or the test opened nothing. All it shows must lie
-/// over what stands on the screen all the time, or that takes its clicks.
+/// over what stands on the screen all the time, or that takes its clicks. And
+/// nothing in it may be [`deaf`] or [stretch its ground](stretches_a_ground),
+/// but for the appraisal, whose ground is a `CIFStatic`. A question that Enter
+/// answers is one Escape takes back, or the key closes the window behind it.
 fn open_and_close(window: &str, set_open: impl Fn(&mut World, bool)) {
     let mut app = hud_app();
     app.update();
@@ -267,8 +460,35 @@ fn open_and_close(window: &str, set_open: impl Fn(&mut World, bool)) {
             );
         }
     }
+    let deaf = deaf(&mut app);
+    assert!(deaf.is_empty(), "`{window}` is deaf there: {deaf:?}");
+    assert!(
+        window == "academy_appraisal" || !stretches_a_ground(&mut app),
+        "`{window}` stretches the ground of a box"
+    );
+    let mut questions = app
+        .world_mut()
+        .query_filtered::<(), (With<HudDialog>, Without<HudWindow>)>();
+    assert_eq!(
+        questions.iter(app.world()).count(),
+        0,
+        "Escape does not take back the question of `{window}`"
+    );
     set_open(app.world_mut(), false);
     app.update();
+}
+
+/// The same for a box that belongs to a window and only opens over it.
+fn open_and_close_over<Root: Component>(window: &str, set_open: impl Fn(&mut World, bool)) {
+    open_and_close(window, |world, open| {
+        let boxes = world.query::<&Root>().iter(world).count();
+        assert_eq!(
+            boxes,
+            usize::from(!open),
+            "`{window}` stands from open to close"
+        );
+        set_open(world, open);
+    });
 }
 
 /// One test per window, named after it, opened through its state's `open`.
@@ -284,8 +504,8 @@ macro_rules! open_flag {
 }
 
 // Not here, though they carry `open` too: the enchant box and the world map
-// draw only from PK2 data (their 2dt descriptor, `worldmap_mapinfo`), and the
-// storage gold box closes itself outside a storage session.
+// draw only from PK2 data (their 2dt descriptor, `worldmap_mapinfo`). The boxes
+// of `message_box.rs` do too (`ifmessagebox.txt`) and have tests of their own.
 open_flag! {
     academy: super::academy::AcademyWindowState,
     academy_appraisal: super::academy_appraisal::AcademyAppraisalState,
@@ -303,12 +523,24 @@ open_flag! {
     item_mall: super::item_mall::ItemMallState,
     item_mall_shop: super::item_mall::shop::MallShopState,
     party: super::party::model::PartyWindowState,
-    party_mode: super::party::mode_modal::PartyModeState,
     party_matching: super::party_matching::model::PartyMatchState,
     quest: super::quest::model::QuestWindowState,
     skill_window: super::skill_window::model::SkillWindowState,
     stall: super::stall::model::StallState,
     stall_network: super::stall_network::StallNetworkState,
+}
+
+/// One's own stall has buttons that a visitor's does not.
+#[test]
+fn own_stall() {
+    open_and_close("own_stall", |world, open| {
+        *world.resource_mut::<StallState>() = StallState {
+            open,
+            owner: true,
+            trading: StallTradingState::Modifying,
+            ..default()
+        };
+    });
 }
 
 /// The death box, through the calls the death packets make.
@@ -368,6 +600,63 @@ fn quest_reward_confirm() {
     });
 }
 
+#[test]
+fn guild_notice() {
+    open_and_close_over::<GuildNoticeWriteRoot>("guild_notice", |world, open| {
+        world.resource_mut::<CommunityState>().open = open;
+        world.resource_mut::<GuildNoticeWrite>().0 = open;
+    });
+}
+
+#[test]
+fn letter() {
+    open_and_close_over::<LetterSubRoot>("letter", |world, open| {
+        let mut community = world.resource_mut::<CommunityState>();
+        community.open = open;
+        community.letter_sub = if open {
+            LetterSubWindow::Write {
+                to: Receivers::One(String::new()),
+                text: String::new(),
+            }
+        } else {
+            LetterSubWindow::None
+        };
+    });
+}
+
+/// The form a party is advertised with.
+#[test]
+fn party_form() {
+    open_and_close_over::<MatchDialogRoot>("party_form", |world, open| {
+        let mut board = world.resource_mut::<PartyMatchState>();
+        board.open = open;
+        board.dialog = if open {
+            MatchDialog::Register { editing: None }
+        } else {
+            MatchDialog::None
+        };
+    });
+}
+
+/// A question about what the player wishes to do.
+#[test]
+fn petition() {
+    open_and_close("petition", |world, open| {
+        world.resource_mut::<PendingPetition>().0 = open.then_some(Question::DeleteLetter);
+    });
+}
+
+/// Whether an item goes to the ground, where anyone may take it.
+#[test]
+fn drop_confirm() {
+    open_and_close("drop_confirm", |world, open| {
+        world.resource_mut::<DropConfirm>().prompt = open.then(|| DropPrompt {
+            slot: 13,
+            name: String::new(),
+        });
+    });
+}
+
 /// A right-click that did not drag opens the target menu on a selected player
 /// and first closes whatever popup was open. Over the UI it does neither: the
 /// click belongs to the window under it, as a potion's right-click in the
@@ -418,6 +707,10 @@ fn a_right_click_on_the_ui_leaves_the_popups_to_the_ui() {
     }
 }
 
+/// Opcode and body of every frame the HUD sent.
+#[derive(Resource, Default)]
+struct Sent(Vec<(u16, Vec<u8>)>);
+
 /// An item let go goes to the window under the pointer, or back to the bag if that window
 /// does not take it. Only over the world does the game ask to throw it away.
 #[test]
@@ -425,15 +718,27 @@ fn an_item_let_go_goes_to_what_is_under_the_pointer() {
     for (under, want) in [
         (
             Some("Stall Window"),
-            (Some(StockTarget::Inventory(13)), None),
+            (Some(StockTarget::Inventory(13)), None, None),
         ),
-        (Some("Minimap"), (None, None)),
-        (None, (None, Some(13))),
+        (Some("Exchange Window"), (None, None, Some(vec![4, 13]))),
+        (Some("Minimap"), (None, None, None)),
+        (None, (None, Some(13), None)),
     ] {
         let mut app = hud_app();
         // PickingPlugin
         app.add_systems(PreUpdate, update_is_hovered);
+        // off the queue before `PostUpdate` writes it to the socket
+        app.init_resource::<Sent>().add_systems(
+            SpawnScene,
+            |connections: Query<&SilkroadConnection>, mut sent: ResMut<Sent>| {
+                let queued = connections.iter().flat_map(SilkroadConnection::queued);
+                sent.0.extend(queued);
+            },
+        );
+        let (connection, _peer) = SilkroadConnection::loopback();
         let world = app.world_mut();
+        world.spawn((connection, AgentConnection));
+        world.resource_mut::<ExchangeState>().session = Some(default());
         *world.resource_mut::<StallState>() = StallState {
             open: true,
             owner: true,
@@ -480,10 +785,13 @@ fn an_item_let_go_goes_to_what_is_under_the_pointer() {
         let world = app.world();
         let price = world.resource::<StockModal>().prompt.as_ref();
         let throw = world.resource::<DropConfirm>().prompt.as_ref();
+        let mut sent = world.resource::<Sent>().0.iter();
+        let moved = sent.find(|(opcode, _)| *opcode == 0x7034);
         assert_eq!(
             (
                 price.map(|asked| asked.target),
-                throw.map(|asked| asked.slot)
+                throw.map(|asked| asked.slot),
+                moved.map(|(_, body)| body.clone()),
             ),
             want,
             "let go over {under:?}"
@@ -491,6 +799,53 @@ fn an_item_let_go_goes_to_what_is_under_the_pointer() {
         let carried = world.resource::<InventoryState>().drag;
         assert_eq!(carried, None, "still carried over {under:?}");
     }
+}
+
+/// The bag opens behind the trade window, and its title bar brings it to the front. There it
+/// stays when the trade window is built anew.
+#[test]
+fn a_window_taken_by_its_title_bar_comes_to_the_front() {
+    fn place<R: Component>(app: &mut App) -> (Entity, i32) {
+        let mut roots = app
+            .world_mut()
+            .query_filtered::<(Entity, &ZIndex), With<R>>();
+        let (root, z) = roots.single(app.world()).expect("one root");
+        (root, z.0)
+    }
+    let mut app = hud_app();
+    let world = app.world_mut();
+    world.resource_mut::<ExchangeState>().session = Some(default());
+    world.resource_mut::<InventoryState>().open = true;
+    for _ in 0..3 {
+        app.update();
+    }
+    let (trade, in_front) = place::<ExchangeWindowRoot>(&mut app);
+    let (bag, behind) = place::<InventoryRoot>(&mut app);
+    assert!(behind < in_front);
+
+    let mut bars = app.world_mut().query::<(Entity, &ChromeDragTarget)>();
+    let mut bars = bars.iter(app.world());
+    let (entity, _) = bars.find(|(_, bar)| bar.0 == bag).expect("a title bar");
+    let somewhere = Location {
+        target: NormalizedRenderTarget::None {
+            width: 1,
+            height: 1,
+        },
+        position: Vec2::ZERO,
+    };
+    let world = app.world_mut();
+    world.trigger(PointerPress {
+        entity,
+        pointer: Pointer::new(PointerId::Mouse, somewhere),
+        button: PointerButton::Primary,
+        hit: HitData::new(entity, 0.0, None, None),
+        count: 1,
+    });
+    world.resource_mut::<ExchangeState>().set_changed();
+    app.update();
+    let (built_anew, behind) = place::<ExchangeWindowRoot>(&mut app);
+    assert_ne!(built_anew, trade);
+    assert!(behind < place::<InventoryRoot>(&mut app).1);
 }
 
 /// The system messages draw a line of the log once the window's file has loaded and drop the
@@ -611,6 +966,102 @@ fn a_standing_surface_takes_no_click_where_it_draws_nothing() {
         .map(|(name, ..)| name.to_string())
         .collect();
     assert!(catchers.is_empty(), "these take the click: {catchers:?}");
+}
+
+/// The other way round, what a standing surface draws is its own: a click on it must not walk the
+/// character. The pointer goes to the middle of every picture, also of those shown only at times.
+#[test]
+fn a_standing_surface_takes_the_click_where_it_draws() {
+    let size = UVec2::new(1600, 900);
+    let (mut app, camera) = layout_app(size);
+    app.add_plugins(ScenePlugin)
+        .init_resource::<MinimapState>()
+        .init_resource::<PlayerProgress>()
+        .init_resource::<PlayerVitals>()
+        .init_resource::<QuickSlots>()
+        .init_resource::<Tables>()
+        .insert_resource(FontAssets {
+            one: default(),
+            two: default(),
+            three: default(),
+            nine: default(),
+        })
+        .add_systems(
+            Startup,
+            (
+                spawn_mini_info,
+                spawn_minimap,
+                spawn_target_window,
+                spawn_underbar,
+            ),
+        )
+        .add_systems(Update, (spawn_pet_mini_info, update_target_buff_row));
+    let world = app.world_mut();
+    world.entity_mut(camera).insert(RenderTarget::None { size });
+    let buff = BuffInstance {
+        codename: String::new(),
+        timer: Timer::default(),
+        loop_effects: Vec::new(),
+        icon: Some("media://icon/buff.ddj".to_string()),
+        instance_id: None,
+        skill_id: None,
+        partner: None,
+    };
+    let target = world.spawn(ActiveBuffs(vec![buff])).id();
+    world.insert_resource(SelectedEntity(Some(target)));
+    app.update();
+    app.update();
+
+    // the class of a monster stands only on the taller plate, which the window has not here
+    let world = app.world_mut();
+    let mut hidden = world.query_filtered::<&mut Visibility, Without<TwRarityRow>>();
+    for mut visibility in hidden.iter_mut(world) {
+        *visibility = Visibility::Inherited;
+    }
+    app.update();
+
+    let world = app.world_mut();
+    let mut pictures = world.query::<(
+        &ImageNode,
+        &UiGlobalTransform,
+        &ComputedNode,
+        &InheritedVisibility,
+    )>();
+    let mut places: Vec<(String, Vec2)> = pictures
+        .iter(world)
+        .filter(|(_, _, node, shown)| shown.get() && node.size() != Vec2::ZERO)
+        .map(|(picture, transform, ..)| {
+            (format!("{:?}", picture.image.path()), transform.translation)
+        })
+        .collect();
+    // a buff hangs over the lower edge of the plate
+    let mut rows = world.query_filtered::<&Children, With<TwBuffRow>>();
+    let buff = rows.single(world).expect("one buff row")[0];
+    let middle = world.get::<UiGlobalTransform>(buff).unwrap().translation;
+    let half = world.get::<ComputedNode>(buff).unwrap().size().y / 2.0;
+    places.push(("a buff".to_string(), middle + Vec2::Y * (half - 1.0)));
+
+    let mut taken = |position: Vec2| {
+        let world = app.world_mut();
+        let target = NormalizedRenderTarget::None {
+            width: size.x,
+            height: size.y,
+        };
+        let mut pointers = world.query::<&mut PointerLocation>();
+        *pointers.single_mut(world).expect("one mouse") =
+            PointerLocation::new(Location { target, position });
+        app.update();
+        app.world_mut()
+            .run_system_cached(pointer_over_ui)
+            .expect("pointer_over_ui failed")
+    };
+    assert!(!taken(size.as_vec2() / 2.0), "nothing stands in the middle");
+    let through: Vec<String> = places
+        .into_iter()
+        .filter(|(_, place)| !taken(*place))
+        .map(|(picture, _)| picture)
+        .collect();
+    assert!(through.is_empty(), "a click goes through {through:?}");
 }
 
 /// A toast takes the place of the one its instance showed before, also within a frame, and leaves

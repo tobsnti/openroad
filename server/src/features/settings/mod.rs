@@ -28,27 +28,27 @@ pub(crate) fn register(r: &mut Registrar) {
     r.handle(keep, Phases::GAME);
     r.record(
         |record| extras(record).map(|e| &mut e.settings_mark),
-        |world, id| of(world, id).mark,
+        |world, c| of(world, c.id).mark,
     );
     r.record(
         |record| extras(record).map(|e| &mut e.hotkeys),
-        |world, id| of(world, id).slots(),
+        |world, c| of(world, c.id).slots(),
     );
     r.record(
         |record| extras(record).map(|e| &mut e.auto_hp),
-        |world, id| of(world, id).potions.0,
+        |world, c| of(world, c.id).potions.0,
     );
     r.record(
         |record| extras(record).map(|e| &mut e.auto_mp),
-        |world, id| of(world, id).potions.1,
+        |world, c| of(world, c.id).potions.1,
     );
     r.record(
         |record| extras(record).map(|e| &mut e.auto_universal),
-        |world, id| of(world, id).potions.2,
+        |world, c| of(world, c.id).potions.2,
     );
     r.record(
         |record| extras(record).map(|e| &mut e.auto_potion_delay),
-        |world, id| of(world, id).delay,
+        |world, c| of(world, c.id).delay,
     );
     r.on_erase(|world, character| {
         world.state_mut::<Settings>().0.remove(character.id);

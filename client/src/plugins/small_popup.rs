@@ -23,6 +23,7 @@ use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::Button;
 
+use crate::plugins::hud::game_window::edge_image_mode;
 use crate::plugins::hud::layer;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -71,7 +72,7 @@ const TITLE_COLOR: Color = Color::WHITE;
 // The window frame is a 9-slice built from 8 `mframe_wnd_*` border pieces around
 // a tiled centre (`com_bg_tile_b`). Border track sizes are the texture
 // dimensions: left/right columns 40px, top row 68px, bottom row 48px.
-const FRAME_DIR: &str = "media://interface/frame/";
+const FRAME_DIR: &str = "media://interface/frame/mframe_wnd_";
 const BG_TILE_DDJ: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_b.ddj";
 const FRAME_L: f32 = 40.0;
 const FRAME_R: f32 = 40.0;
@@ -167,14 +168,27 @@ pub(crate) fn spawn_small_popup(
 }
 
 /// The 9-slice window frame: 8 `mframe_wnd_*` border pieces laid out in a 3x3
-/// CSS grid (corners fixed to their texture size, edges stretched along one
-/// axis) around a stretched `com_bg_tile_b` centre. `pub(crate)`: the options
-/// window reuses the same vanilla frame at its own size.
+/// CSS grid (corners fixed to their texture size, edges filled as on every
+/// other window) around a `com_bg_tile_b` centre that repeats. `pub(crate)`:
+/// the options window reuses the same vanilla frame at its own size.
 pub(crate) fn spawn_frame(
     parent: &mut RelatedSpawnerCommands<ChildOf>,
     asset_server: &AssetServer,
 ) {
-    let piece = |name: &str| asset_server.load::<Image>(format!("{FRAME_DIR}{name}.ddj"));
+    let piece = |name: &str| ImageNode {
+        image: asset_server.load(format!("{FRAME_DIR}{name}.ddj")),
+        image_mode: edge_image_mode(name, 1.0),
+        ..default()
+    };
+    let ground = ImageNode {
+        image: asset_server.load(BG_TILE_DDJ),
+        image_mode: NodeImageMode::Tiled {
+            tile_x: true,
+            tile_y: true,
+            stretch_value: 1.0,
+        },
+        ..default()
+    };
     parent
         .spawn((
             Node {
@@ -200,31 +214,27 @@ pub(crate) fn spawn_frame(
         ))
         .with_children(|g| {
             // Row-major: TL, T, TR, L, centre, R, BL, B, BR.
-            slice(g, piece("mframe_wnd_left_up"));
-            slice(g, piece("mframe_wnd_mid_up"));
-            slice(g, piece("mframe_wnd_right_up"));
-            slice(g, piece("mframe_wnd_left_side"));
-            slice(g, asset_server.load::<Image>(BG_TILE_DDJ));
-            slice(g, piece("mframe_wnd_right_side"));
-            slice(g, piece("mframe_wnd_left_down"));
-            slice(g, piece("mframe_wnd_mid_down"));
-            slice(g, piece("mframe_wnd_right_down"));
+            slice(g, piece("left_up"));
+            slice(g, piece("mid_up"));
+            slice(g, piece("right_up"));
+            slice(g, piece("left_side"));
+            slice(g, ground);
+            slice(g, piece("right_side"));
+            slice(g, piece("left_down"));
+            slice(g, piece("mid_down"));
+            slice(g, piece("right_down"));
         });
 }
 
-/// One grid cell of the frame: an image stretched to fill its cell.
-fn slice(grid: &mut RelatedSpawnerCommands<ChildOf>, image: Handle<Image>) {
+/// One grid cell of the frame, filled with its art.
+fn slice(grid: &mut RelatedSpawnerCommands<ChildOf>, art: ImageNode) {
     grid.spawn((
         Node {
             width: Val::Percent(100.0),
             height: Val::Percent(100.0),
             ..default()
         },
-        ImageNode {
-            image,
-            image_mode: NodeImageMode::Stretch,
-            ..default()
-        },
+        art,
         Pickable::IGNORE,
     ));
 }

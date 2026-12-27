@@ -30,7 +30,7 @@ use bevy::text::LineHeight;
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::FontAssets;
-use crate::plugins::hud::game_window::{abs_node, spawn_game_window};
+use crate::plugins::hud::game_window::{abs_node, box_ground, spawn_game_window, tiles};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::textdata::Tables;
 
@@ -44,7 +44,8 @@ const CONTENT_H: f32 = 363.0;
 const BGTILE_0: (f32, f32, f32, f32) = (16.0, 36.0, 332.0, 33.0);
 const BGTILE_1: (f32, f32, f32, f32) = (27.0, 300.0, 308.0, 4.0);
 
-/// The leader band, from the main tree: portrait/status (`:137`/`:156`), rank
+/// The leader band, from the main tree: the frame of its icon
+/// (`GDR_APPRENTICESHIP_DECO_ICON_FRAME`, as large as its art), rank
 /// mark (`:4`), name (`:118`), the `Lv` caption (`:99`), its value (`:80`),
 /// and the rank name (`:61`).
 ///
@@ -53,7 +54,7 @@ const BGTILE_1: (f32, f32, f32, f32) = (27.0, 300.0, 308.0, 4.0);
 /// `com_button.ddj`, and dissolving an academy is a protocol act with no
 /// decoded opcode here. Drawing it would have meant inventing a width and
 /// wiring a button to nothing.
-const LEADER_PICTURE: (f32, f32, f32, f32) = (9.0, 33.0, 28.0, 28.0);
+const LEADER_FRAME: (f32, f32, f32, f32) = (6.0, 30.0, 36.0, 36.0);
 const LEADER_RANK_MARK: (f32, f32, f32, f32) = (53.0, 46.0, 16.0, 16.0);
 const LEADER_NAME: (f32, f32, f32, f32) = (71.0, 46.0, 83.0, 17.0);
 const LEADER_LEVEL_CAPTION: (f32, f32, f32, f32) = (156.0, 46.0, 14.0, 17.0);
@@ -70,21 +71,21 @@ const SLOT_H: f32 = 36.0;
 const SLOT_PITCH: f32 = 33.0;
 pub const SLOT_COUNT: usize = 7;
 
-/// Row-local columns, from `ifapprenticeshipslot.txt`: portrait/status
-/// (`:20`/`:9`), rank mark (`:10`), name (`:11`), `Lv` (`:12`), level (`:13`),
-/// rank name (`:14`), leave button (`:18`).
-const ROW_PICTURE: (f32, f32, f32, f32) = (2.0, 4.0, 28.0, 28.0);
+/// Row-local columns, from `ifapprenticeshipslot.txt`: rank mark (`:10`), name
+/// (`:11`), `Lv` (`:12`), level (`:13`), rank name (`:14`), leave button
+/// (`:18`). Its portrait has no art in the files.
 const ROW_RANK_MARK: (f32, f32, f32, f32) = (44.0, 14.0, 16.0, 16.0);
 const ROW_NAME: (f32, f32, f32, f32) = (63.0, 14.0, 80.0, 17.0);
 const ROW_LEVEL_CAPTION: (f32, f32, f32, f32) = (145.0, 14.0, 14.0, 17.0);
 const ROW_LEVEL_DATA: (f32, f32, f32, f32) = (161.0, 14.0, 19.0, 17.0);
 const ROW_RANK_NAME: (f32, f32, f32, f32) = (199.0, 14.0, 104.0, 17.0);
 
-/// The notice strip (`:444` caption, `:306` area) and the two footer buttons
+/// The notice strip (`:444` caption, `GDR_APPRENTICESHIP_SLOT_MSGBOARD` as
+/// large as its art) and the two footer buttons
 /// (`:346` invite, `:327` match). The buttons carry no size in the tree; 76x24
 /// is `com_button.ddj`'s own, the same size the appraisal footer uses.
 const NOTICE_CAPTION: (f32, f32, f32, f32) = (12.0, 315.0, 38.0, 13.0);
-const NOTICE_AREA: (f32, f32, f32, f32) = (4.0, 306.0, 358.0, 28.0);
+const NOTICE_BOARD: (f32, f32, f32, f32) = (0.0, 304.0, 364.0, 36.0);
 const BTN_INVITE: (f32, f32) = (56.0, 339.0);
 const BTN_MATCH: (f32, f32) = (230.0, 339.0);
 const BTN_SIZE: (f32, f32) = (76.0, 24.0);
@@ -225,20 +226,20 @@ pub fn refresh_academy_window(
         .entity(board)
         .despawn_related::<Children>()
         .with_children(|content| {
-            for rect in [BGTILE_0, BGTILE_1] {
-                content.spawn((
-                    abs_node(rect, s),
-                    tile("media://interface/ifcommon/com_bg_tile_e.ddj"),
-                    Pickable::IGNORE,
-                ));
-            }
+            content.spawn(box_ground(&asset_server, BGTILE_0, s));
+            content.spawn(tiles(
+                &asset_server,
+                BGTILE_1,
+                s,
+                "media://interface/ifcommon/bg_tile/com_bg_tile_a.ddj",
+            ));
 
             // The leader band: drawn whether or not it is filled, because the
             // original pins it above the slot list rather than folding it in.
             let leader = state.leader.clone().unwrap_or_default();
             content.spawn((
-                abs_node(LEADER_PICTURE, s),
-                tile("media://interface/ifcommon/com_slot_01.ddj"),
+                abs_node(LEADER_FRAME, s),
+                tile("media://interface/party/pt_icon_frame.ddj"),
                 Pickable::IGNORE,
             ));
             spawn_band(
@@ -265,11 +266,11 @@ pub fn refresh_academy_window(
                         Pickable::IGNORE,
                     ))
                     .with_children(|row| {
-                        row.spawn((
-                            abs_node(ROW_PICTURE, s),
-                            tile("media://interface/ifcommon/com_slot_01.ddj"),
-                            Pickable::IGNORE,
-                        ));
+                        let band = match AcademyRole::for_slot(index) {
+                            AcademyRole::SubMentor => "media://interface/party/pt_slot_co.ddj",
+                            _ => "media://interface/party/pt_slot_re.ddj",
+                        };
+                        row.spawn((abs_node((0.0, 0.0, w, h), s), tile(band), Pickable::IGNORE));
                         let Some(member) = state.members.get(index) else {
                             return;
                         };
@@ -292,8 +293,8 @@ pub fn refresh_academy_window(
             }
 
             content.spawn((
-                abs_node(NOTICE_AREA, s),
-                tile("media://interface/ifcommon/com_bg_tile_e.ddj"),
+                abs_node(NOTICE_BOARD, s),
+                tile("media://interface/party/pt_msg.ddj"),
                 Pickable::IGNORE,
             ));
             let (tf, lh) = font(LABEL_FONT);

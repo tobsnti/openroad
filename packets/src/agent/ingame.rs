@@ -23,8 +23,12 @@
 //! 0x7005/0xB005/0x7006/0xB006/0x300A) driving the Esc system window's
 //! Quit/Restart buttons.
 
+use std::io::Read;
+
+use crate::agent::cursor::{put_string, Cursor};
 use crate::region::is_dungeon;
 use crate::Message;
+use byteorder::ReadBytesExt;
 use bytes::{BufMut, Bytes, BytesMut};
 
 use sro_macro::ByteSize;
@@ -930,19 +934,21 @@ pub struct SilkUpdate {
     pub point: u32,
 }
 
-/// 0x3809 — SERVER_AGENT_ENVIRONMENT_WEATHER_UPDATE: the zone weather sent on
-/// world-enter. Captured body was exactly 2 bytes (`01 B4` → type 1 = clear,
-/// intensity 180 in the Jangan start zone). The `weather_type` enum and the
-/// `intensity` scale need weather-change captures to confirm; relevant to
-/// EP-27 (environment / weather). Confidence: HIGH on name/direction, field
-/// semantics SPEC-derived.
-#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+/// 0x3809 — SERVER_AGENT_ENVIRONMENT_WEATHER_UPDATE: the weather where the
+/// character is, on world-enter and whenever it changes. All 4722 captured
+/// bodies were 2 bytes, of the types 1 and 2 [V capture, peer vSRO].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Copy, Debug, PartialEq)]
 pub struct WeatherUpdate {
-    /// 1 = clear/fine (only value observed).
+    /// One of [`WEATHER_CLEAR`], [`WEATHER_RAIN`] and [`WEATHER_SNOW`].
     pub weather_type: u8,
-    /// Severity / particle amount (only 180 observed).
+    /// How much of it there is; at most 200 in the captures.
     pub intensity: u8,
 }
+
+/// What the types of [`WeatherUpdate`] mean [F OpenVSRO, e404152d5].
+pub const WEATHER_CLEAR: u8 = 1;
+pub const WEATHER_RAIN: u8 = 2;
+pub const WEATHER_SNOW: u8 = 3;
 
 /// 0x3077 — CharacterFinished: the join-time cooldown replay. Two
 /// count-prefixed lists — item cooldowns then skill cooldowns, keyed by ref-id
@@ -1111,14 +1117,52 @@ pub enum ActionCommand {
         target: ActionTarget,
     },
     /// The buff of this skill that runs on the sender is to end; no target
-    /// [F OpenVSRO, e404152d5; skrillax, 881ab28fd]. That of a link (`'lnks'`)
-    /// carries the buff's instance before the target, one more u32
-    /// [F OpenVSRO, e404152d5], and is not modelled.
+    /// [F OpenVSRO, e404152d5; skrillax, 881ab28fd].
     #[sro_packet(value = 5)]
     CancelBuff {
         ref_skill_id: u32,
-        target: ActionTarget,
+        instance: LinkInstance,
     },
+}
+
+/// Which link (`'lnks'`) of a skill is to end, by the instance it has at the sender, before
+/// the `00` of no target that is all there is for any other buff [F OpenVSRO, e404152d5].
+/// Only the length tells the two apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LinkInstance(pub Option<u32>);
+
+impl Deserialize for LinkInstance {
+    fn read_from<T: Read + ReadBytesExt>(reader: &mut T) -> Result<Self, SerializationError> {
+        let mut rest = Vec::new();
+        reader.read_to_end(&mut rest)?;
+        match rest[..] {
+            [0] => Ok(Self(None)),
+            [a, b, c, d, 0] => Ok(Self(Some(u32::from_le_bytes([a, b, c, d])))),
+            _ => Err(SerializationError::UnknownVariation(
+                rest.len(),
+                "LinkInstance",
+            )),
+        }
+    }
+}
+
+impl Serialize for LinkInstance {
+    fn serialize_to(&self, buf: &mut BytesMut) {
+        if let Some(instance) = self.0 {
+            buf.put_u32_le(instance);
+        }
+        buf.put_u8(0);
+    }
+}
+
+impl ByteSize for LinkInstance {
+    fn byte_size(&self) -> usize {
+        if self.0.is_some() {
+            5
+        } else {
+            1
+        }
+    }
 }
 
 /// Target selector: a flag byte, then the unique id when targeting an entity.
@@ -1150,6 +1194,7 @@ pub const ACTION_ERROR_INVALID_DISTANCE: u16 = 0x07;
 /// 0x7010 — client → server GM command: a **u16 LE sub-command selector**,
 /// then per-command **typed** args. Only the account-privileged commands the
 /// server honours do anything; a normal account gets a failure [`GmResponse`].
+/// The variants bear the words of the original's console.
 ///
 /// The original binds each command *name* to its own builder in a registry,
 /// and each builder writes its fields individually,
@@ -1163,6 +1208,17 @@ pub const ACTION_ERROR_INVALID_DISTANCE: u16 = 0x07;
 /// as a 0x30BF body-state update rather than in the ack.
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum GmCommand {
+    /// `/finduser` (0x01) — where the character `name` is. This and the other
+    /// commands without a note of their own are `[F OpenVSRO, e404152d5]`.
+    FindUser { name: String },
+    /// `/gotown` (0x02) — the GM goes to its return point.
+    GoTown,
+    /// `/totown` (0x03) — the character `name` goes to its return point.
+    ToTown { name: String },
+    /// `/worldstatus` (0x04) — how many players, others and items there are.
+    WorldStatus,
+    /// `/stat` (0x05) — the level and the values of the character `name`.
+    Stat { name: String },
     /// `/loadmonster` (0x06) — spawn `count` of `ref_id` at the caller.
     /// 8-byte body `{u16, u32, u8, u8}` [V original builder].
     ///
@@ -1171,8 +1227,9 @@ pub enum GmCommand {
     /// every "make item" we sent was a *monster spawn* one byte short of its
     /// own layout.
     LoadMonster { ref_id: u32, count: u8, rarity: u8 },
-    /// `/makeitem` (0x07) — create an item in the GM's inventory, 7-byte body
-    /// `{u16, u32, u8}` [V original builder].
+    /// `/makeitem` (0x07) — lay an item on the ground beside the GM, 7-byte body
+    /// `{u16, u32, u8}` [V original builder]. A vSRO server answered each of four
+    /// with a 0x3015 at the GM's place and no 0xB034 [V capture, peer vSRO].
     ///
     /// `value` stays a neutral name because the one byte means two different
     /// things by item class. The original parses argument 2 with
@@ -1183,13 +1240,15 @@ pub enum GmCommand {
     /// The server's reading was `[U]` here until a live test settled it
     /// (2026-08-18): for **equipment it is the enchantment level**, and for a
     /// stackable it is the quantity — which is what the client's own two-branch
-    /// clamp already implied. It is a *request*, not a guarantee: the server
-    /// clamps to the item's own ceiling, and a sent `255` came back as `+8`.
+    /// clamp already implied. It is a *request*, not a guarantee: a sent `255`
+    /// came back as `+8`, where `[F OpenVSRO, e404152d5]` has 12 at most.
     ///
     /// `ref_id` is resolved client-side: the original looks argument 1 up in
     /// the item ref-object table by codename and puts the resulting u32 on the
     /// wire, so a codename never reaches the server.
     MakeItem { ref_id: u32, value: u8 },
+    /// `/movetouser` (0x08) — the GM goes to where the character `name` is.
+    MoveToUser { name: String },
     /// `/zoe` **and** `/zoe2` (0x0C) — spawn `count` of a monster. Both
     /// builders write the 7-byte body `{u16,u32,u8}` [V original builder].
     ///
@@ -1202,10 +1261,12 @@ pub enum GmCommand {
     /// same unified ref-object map `MakeItem` uses; the gate is `TypeID 1/2/1`
     /// (character / NPC / monster) where `MakeItem`'s is `TypeID1 == 3`.
     ///
-    /// That the server then *kills* what it spawned is `[U]` — the client only
-    /// builds this body. The suggestion comes from the drain routine's own log
-    /// strings (`[CF Kill]`), which is not proof.
+    /// The server kills each at once, as by a hit of the GM
+    /// `[F OpenVSRO, e404152d5]`.
     Zoe { ref_id: u32, count: u8 },
+    /// `/ban` (0x0D) — ends the connection of the character `name`. Its account
+    /// is not barred.
+    Ban { name: String },
     /// `/invisible` (0x0E) — toggle GM invisibility, 2-byte body
     /// [V original builder], and the only sub-command we have ever captured
     /// (`packet_dump/c2s/0x7010.log`).
@@ -1213,6 +1274,27 @@ pub enum GmCommand {
     /// `/invincible` (0x0F) — toggle GM invincibility, 2-byte body
     /// [V original builder].
     Invincible,
+    /// `/posto` and `/wp` (0x10) — the GM goes to a place.
+    PosTo { to: GmPlace },
+    /// `/recalluser` (0x11) — the character `name` comes to a place, or to where
+    /// the GM is.
+    RecallUser { name: String, to: Option<GmPlace> },
+    /// `/mobkill` (0x14) — the monster `unique_id` dies, by a hit of the GM or, if
+    /// the low byte of `silent` is not 0, by nobody's. The client writes a u16,
+    /// of which the server reads that byte.
+    MobKill { unique_id: u32, silent: u16 },
+    /// Any other command, unread.
+    Other { command: u16, args: Bytes },
+}
+
+/// A place a [`GmCommand`] names, in the world `world`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GmPlace {
+    pub region: u16,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub world: u16,
 }
 
 impl GmCommand {
@@ -1220,11 +1302,22 @@ impl GmCommand {
     /// registry, not from a bot table — see the variant docs.
     pub fn code(&self) -> u16 {
         match self {
+            GmCommand::FindUser { .. } => 0x01,
+            GmCommand::GoTown => 0x02,
+            GmCommand::ToTown { .. } => 0x03,
+            GmCommand::WorldStatus => 0x04,
+            GmCommand::Stat { .. } => 0x05,
             GmCommand::LoadMonster { .. } => 0x06,
             GmCommand::MakeItem { .. } => 0x07,
+            GmCommand::MoveToUser { .. } => 0x08,
             GmCommand::Zoe { .. } => 0x0C,
+            GmCommand::Ban { .. } => 0x0D,
             GmCommand::Invisible => 0x0E,
             GmCommand::Invincible => 0x0F,
+            GmCommand::PosTo { .. } => 0x10,
+            GmCommand::RecallUser { .. } => 0x11,
+            GmCommand::MobKill { .. } => 0x14,
+            GmCommand::Other { command, .. } => *command,
         }
     }
 }
@@ -1232,29 +1325,67 @@ impl GmCommand {
 impl TryFrom<Bytes> for GmCommand {
     type Error = SerializationError;
     fn try_from(value: Bytes) -> Result<Self, SerializationError> {
-        let mut r = Reader::new(&value);
-        match r.u16()? {
-            0x06 => Ok(GmCommand::LoadMonster {
+        let mut r = Cursor::new(&value, "GmCommand");
+        Ok(match r.u16()? {
+            0x01 => GmCommand::FindUser { name: r.string()? },
+            0x02 => GmCommand::GoTown,
+            0x03 => GmCommand::ToTown { name: r.string()? },
+            0x04 => GmCommand::WorldStatus,
+            0x05 => GmCommand::Stat { name: r.string()? },
+            0x06 => GmCommand::LoadMonster {
                 ref_id: r.u32()?,
                 count: r.u8()?,
                 rarity: r.u8()?,
-            }),
-            0x07 => Ok(GmCommand::MakeItem {
+            },
+            0x07 => GmCommand::MakeItem {
                 ref_id: r.u32()?,
                 value: r.u8()?,
-            }),
-            0x0C => Ok(GmCommand::Zoe {
+            },
+            0x08 => GmCommand::MoveToUser { name: r.string()? },
+            0x0C => GmCommand::Zoe {
                 ref_id: r.u32()?,
                 count: r.u8()?,
-            }),
-            0x0E => Ok(GmCommand::Invisible),
-            0x0F => Ok(GmCommand::Invincible),
-            other => Err(SerializationError::UnknownVariation(
-                other as usize,
-                "GmCommand",
-            )),
-        }
+            },
+            0x0D => GmCommand::Ban { name: r.string()? },
+            0x0E => GmCommand::Invisible,
+            0x0F => GmCommand::Invincible,
+            0x10 => GmCommand::PosTo {
+                to: gm_place(&mut r)?,
+            },
+            0x11 => {
+                let name = r.string()?;
+                let named = !r.at_end();
+                let to = named.then(|| gm_place(&mut r)).transpose()?;
+                GmCommand::RecallUser { name, to }
+            }
+            0x14 => GmCommand::MobKill {
+                unique_id: r.u32()?,
+                silent: r.u16()?,
+            },
+            command => GmCommand::Other {
+                command,
+                args: value.slice(r.pos..),
+            },
+        })
     }
+}
+
+fn gm_place(r: &mut Cursor) -> Result<GmPlace, SerializationError> {
+    Ok(GmPlace {
+        region: r.u16()?,
+        x: f32::from_bits(r.u32()?),
+        y: f32::from_bits(r.u32()?),
+        z: f32::from_bits(r.u32()?),
+        world: r.u16()?,
+    })
+}
+
+fn put_gm_place(buf: &mut BytesMut, place: GmPlace) {
+    buf.put_u16_le(place.region);
+    buf.put_f32_le(place.x);
+    buf.put_f32_le(place.y);
+    buf.put_f32_le(place.z);
+    buf.put_u16_le(place.world);
 }
 
 impl From<GmCommand> for Bytes {
@@ -1262,6 +1393,11 @@ impl From<GmCommand> for Bytes {
         let mut buf = BytesMut::new();
         buf.put_u16_le(p.code());
         match p {
+            GmCommand::FindUser { name }
+            | GmCommand::ToTown { name }
+            | GmCommand::Stat { name }
+            | GmCommand::MoveToUser { name }
+            | GmCommand::Ban { name } => put_string(&mut buf, &name),
             GmCommand::LoadMonster {
                 ref_id,
                 count,
@@ -1279,7 +1415,22 @@ impl From<GmCommand> for Bytes {
                 buf.put_u32_le(ref_id);
                 buf.put_u8(count);
             }
-            GmCommand::Invisible | GmCommand::Invincible => {}
+            GmCommand::PosTo { to } => put_gm_place(&mut buf, to),
+            GmCommand::RecallUser { name, to } => {
+                put_string(&mut buf, &name);
+                if let Some(to) = to {
+                    put_gm_place(&mut buf, to);
+                }
+            }
+            GmCommand::MobKill { unique_id, silent } => {
+                buf.put_u32_le(unique_id);
+                buf.put_u16_le(silent);
+            }
+            GmCommand::Other { args, .. } => buf.extend_from_slice(&args),
+            GmCommand::GoTown
+            | GmCommand::WorldStatus
+            | GmCommand::Invisible
+            | GmCommand::Invincible => {}
         }
         buf.freeze()
     }
@@ -1288,14 +1439,13 @@ impl From<GmCommand> for Bytes {
 /// 0xB010 — server → client GM command result ([V original handler];
 /// `docs/re/net/inbound/misc-debug.md` §0xb010).
 ///
-/// `result` is 1 = ok / 2 = fail, and the `u16` after it is an **echo of the
-/// request's sub-command**, read on *both* arms — not an error code. The proof
-/// is that command 0x20 appears in both and yields "SiegeManager MSG Result -
-/// Ok." / "…- Fail." from the same value. That echo is what makes this packet
-/// a usable probe: it says which [`GmCommand`] the server just judged.
+/// `result` is 1 = ok / 2 = fail. The `u16` after it echoes the request's
+/// sub-command on success. On failure it is a code ([`gm_error`]) or, for some
+/// commands (0x06, 0x0C and 0x20 among them), the sub-command here too
+/// `[F OpenVSRO, e404152d5]`: a vSRO server answered command 0x0B with
+/// `02 05 00` [V capture, peer vSRO].
 ///
-/// The per-command payload after the echo is still kept raw. Only a handful of
-/// ids carry one (0x01 and 0x19/0x1a a string, 0x04 three u32s), and neither
+/// What follows is a [`GmReport`]. Only a handful of ids carry one, and neither
 /// [`GmCommand::MakeItem`] nor [`GmCommand::LoadMonster`] is among them — for
 /// those the whole body is the 3-byte head.
 ///
@@ -1304,10 +1454,34 @@ impl From<GmCommand> for Bytes {
 #[derive(Message, Clone, Debug, PartialEq)]
 pub struct GmResponse {
     pub result: u8,
-    /// Echo of the [`GmCommand::code`] this answers; 0, and not written, for
-    /// a `result` other than ok and fail.
+    /// The [`GmCommand::code`] this answers, or after a failure one of
+    /// [`gm_error`]; 0, and not written, for a `result` other than ok and fail.
     pub gm_command_id: u16,
-    pub tail: Bytes,
+    pub report: GmReport,
+}
+
+/// What a GM command that succeeded found out `[F OpenVSRO, e404152d5]`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GmReport {
+    /// To 0x01 where the character is, and to 0x05 its values. The original
+    /// client shows the first and reads nothing of the second.
+    Line(String),
+    /// To 0x04, how many there are: characters, other figures, and items on
+    /// the ground, of which the original server always says 0.
+    Counts {
+        characters: u32,
+        others: u32,
+        items: u32,
+    },
+    /// Behind any other number, still raw: a name for 0x19 and 0x1A, and
+    /// nothing for the most.
+    Other(Bytes),
+}
+
+impl Default for GmReport {
+    fn default() -> Self {
+        GmReport::Other(Bytes::new())
+    }
 }
 
 impl GmResponse {
@@ -1319,6 +1493,21 @@ impl GmResponse {
 /// `result` values the original branches on; anything else reads nothing.
 pub const GM_RESULT_OK: u8 = 1;
 pub const GM_RESULT_FAIL: u8 = 2;
+
+/// Why a GM command failed `[F OpenVSRO, e404152d5]`. The original client has a
+/// text for [`gm_error::NO_COMMAND`] and none for the others.
+pub mod gm_error {
+    /// Nobody carries this command out.
+    pub const NO_COMMAND: u16 = 5;
+    /// The place cannot be reached.
+    pub const PLACE: u16 = 0x1402;
+    /// The account may not.
+    pub const NOT_ALLOWED: u16 = 0x1403;
+    /// The character is not in the game.
+    pub const NOBODY: u16 = 0x1404;
+    /// The body is in a state that the command cannot change.
+    pub const BODY_STATE: u16 = 0x1405;
+}
 
 impl TryFrom<Bytes> for GmResponse {
     type Error = SerializationError;
@@ -1332,10 +1521,21 @@ impl TryFrom<Bytes> for GmResponse {
             GM_RESULT_OK | GM_RESULT_FAIL => r.u16().unwrap_or(0),
             _ => 0,
         };
+        let rest = value.slice(r.pos.min(value.len())..);
+        let mut r = Cursor::new(&rest, "GmReport");
+        let report = match (result, gm_command_id) {
+            (GM_RESULT_OK, 0x01 | 0x05) => GmReport::Line(r.string()?),
+            (GM_RESULT_OK, 0x04) => GmReport::Counts {
+                characters: r.u32()?,
+                others: r.u32()?,
+                items: r.u32()?,
+            },
+            _ => GmReport::Other(rest),
+        };
         Ok(GmResponse {
             result,
             gm_command_id,
-            tail: value.slice(r.pos.min(value.len())..),
+            report,
         })
     }
 }
@@ -1347,7 +1547,19 @@ impl From<GmResponse> for Bytes {
         if matches!(p.result, GM_RESULT_OK | GM_RESULT_FAIL) {
             buf.put_u16_le(p.gm_command_id);
         }
-        buf.extend_from_slice(&p.tail);
+        match p.report {
+            GmReport::Line(line) => put_string(&mut buf, &line),
+            GmReport::Counts {
+                characters,
+                others,
+                items,
+            } => {
+                buf.put_u32_le(characters);
+                buf.put_u32_le(others);
+                buf.put_u32_le(items);
+            }
+            GmReport::Other(rest) => buf.extend_from_slice(&rest),
+        }
         buf.freeze()
     }
 }
@@ -2884,6 +3096,98 @@ impl From<BuffRemove> for Bytes {
     }
 }
 
+/// 0xB0BE — server → client: a link the character cast runs from here, to it alone.
+/// Its partner has the buff itself, told with 0xB0BD; this end has an instance of its
+/// own, which its 0xB072 names. The original's client reads a `u32` more for a skill
+/// with `'getv'` RPBU or STDU, which its server never writes [F OpenVSRO, e404152d5].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct LinkAdd {
+    pub ref_skill_id: u32,
+    pub buff_instance_id: u32,
+    pub partner: u32,
+    pub partner_name: String,
+}
+
+/// 0xB0BC — server → client: what a skill does to a character besides its own frames,
+/// told to who sees the character. A leading `u8` selects the body [F OpenVSRO,
+/// e404152d5].
+#[derive(Message, Clone, Debug, PartialEq)]
+pub enum SkillEvent {
+    /// `1`: `target` lost the `damage` of each hit, a part of what `ref_skill_id` dealt
+    /// to another.
+    Damage {
+        ref_skill_id: u32,
+        killing_blow: bool,
+        target: u32,
+        damage: Vec<u32>,
+    },
+    /// A body that is not read here, whole.
+    Other { kind: u8, body: Bytes },
+}
+
+impl SkillEvent {
+    const DAMAGE: u8 = 1;
+    const KILLING_BLOW: u8 = 0x80;
+}
+
+impl TryFrom<Bytes> for SkillEvent {
+    type Error = SerializationError;
+    fn try_from(value: Bytes) -> Result<Self, Self::Error> {
+        let mut r = Reader::new(&value);
+        let kind = r.u8()?;
+        if kind != Self::DAMAGE {
+            let body = value.slice(1..);
+            return Ok(SkillEvent::Other { kind, body });
+        }
+        let ref_skill_id = r.u32()?;
+        let killing_blow = r.u8()? & Self::KILLING_BLOW != 0;
+        let target = r.u32()?;
+        let hits = r.u8()?;
+        let amount = |_| Ok(u32::from(r.u16()?) | u32::from(r.u8()?) << 16);
+        let damage = (0..hits)
+            .map(amount)
+            .collect::<Result<_, SerializationError>>()?;
+        Ok(SkillEvent::Damage {
+            ref_skill_id,
+            killing_blow,
+            target,
+            damage,
+        })
+    }
+}
+
+impl From<SkillEvent> for Bytes {
+    fn from(p: SkillEvent) -> Self {
+        let mut buf = BytesMut::new();
+        match p {
+            SkillEvent::Damage {
+                ref_skill_id,
+                killing_blow,
+                target,
+                damage,
+            } => {
+                buf.put_u8(SkillEvent::DAMAGE);
+                buf.put_u32_le(ref_skill_id);
+                buf.put_u8(if killing_blow {
+                    SkillEvent::KILLING_BLOW
+                } else {
+                    0
+                });
+                buf.put_u32_le(target);
+                buf.put_u8(damage.len() as u8);
+                for amount in damage {
+                    buf.put_uint_le(amount.into(), 3);
+                }
+            }
+            SkillEvent::Other { kind, body } => {
+                buf.put_u8(kind);
+                buf.put_slice(&body);
+            }
+        }
+        buf.freeze()
+    }
+}
+
 /// [`BuffRemainTime::Own`]: the refresh names no entity.
 pub const BUFF_REMAIN_TIME_OWN: u8 = 0;
 /// [`BuffRemainTime::Entity`]: the refresh names the entity it applies to.
@@ -4154,15 +4458,20 @@ mod test {
         let decoded: ObjectActionRequest = bytes.try_into().unwrap();
         assert_eq!(decoded, packet);
 
-        // the end of a buff: 01 05 id LE 00
-        let packet = ObjectActionRequest::Execute(ActionCommand::CancelBuff {
-            ref_skill_id: 3,
-            target: ActionTarget::None,
-        });
-        let bytes: Bytes = packet.clone().into();
-        assert_eq!(&bytes[..], &[1, 5, 3, 0, 0, 0, 0]);
-        let decoded: ObjectActionRequest = bytes.try_into().unwrap();
-        assert_eq!(decoded, packet);
+        // the end of a buff: 01 05 id LE 00, of a link 01 05 id LE instance LE 00
+        for (instance, wire) in [
+            (None, &[1, 5, 3, 0, 0, 0, 0][..]),
+            (Some(7), &[1, 5, 3, 0, 0, 0, 7, 0, 0, 0, 0]),
+        ] {
+            let packet = ObjectActionRequest::Execute(ActionCommand::CancelBuff {
+                ref_skill_id: 3,
+                instance: LinkInstance(instance),
+            });
+            let bytes: Bytes = packet.clone().into();
+            assert_eq!(&bytes[..], wire);
+            let decoded: ObjectActionRequest = bytes.try_into().unwrap();
+            assert_eq!(decoded, packet);
+        }
 
         // cancel: bare 02
         let bytes: Bytes = ObjectActionRequest::Cancel.into();
@@ -4930,9 +5239,80 @@ mod test {
 
         let bytes: Bytes = GmCommand::Invincible.into();
         assert_eq!(&bytes[..], &[0x0F, 0x00]);
+    }
 
-        // unknown sub-command fails to decode (not silently mismatched)
-        assert!(GmCommand::try_from(Bytes::from_static(&[0x99, 0x00])).is_err());
+    /// A command that nobody reads keeps its number, for the answer, and its
+    /// bytes. Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn gm_command_without_a_layout_stays_raw() {
+        let wire = Bytes::from_static(&[0x99, 0x00, 0x01, 0x02]);
+        let command = GmCommand::try_from(wire.clone()).unwrap();
+        assert_eq!(command.code(), 0x99);
+        assert!(matches!(&command, GmCommand::Other { args, .. } if args[..] == wire[2..]));
+        assert_eq!(Bytes::from(command), wire);
+        assert!(GmCommand::try_from(Bytes::from_static(&[0x02])).is_err());
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn gm_commands_name_a_character_and_a_place() {
+        let place = [
+            0xA8, 0x61, 0x00, 0x00, 0x80, 0x3F, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x40, 0x40,
+            0x01, 0x00,
+        ];
+        let to = GmPlace {
+            region: 0x61A8,
+            x: 1.0,
+            y: 2.0,
+            z: 3.0,
+            world: 1,
+        };
+        let name = || "Abc".to_string();
+        let named = |command: u8, rest: &[u8]| {
+            let mut wire = vec![command, 0x00, 0x03, 0x00, b'A', b'b', b'c'];
+            wire.extend_from_slice(rest);
+            wire
+        };
+        let bare = |command: u8, rest: &[u8]| {
+            let mut wire = vec![command, 0x00];
+            wire.extend_from_slice(rest);
+            wire
+        };
+        for (command, wire) in [
+            (GmCommand::FindUser { name: name() }, named(0x01, &[])),
+            (GmCommand::GoTown, bare(0x02, &[])),
+            (GmCommand::ToTown { name: name() }, named(0x03, &[])),
+            (GmCommand::WorldStatus, bare(0x04, &[])),
+            (GmCommand::Stat { name: name() }, named(0x05, &[])),
+            (GmCommand::MoveToUser { name: name() }, named(0x08, &[])),
+            (GmCommand::Ban { name: name() }, named(0x0D, &[])),
+            (GmCommand::PosTo { to }, bare(0x10, &place)),
+            (
+                GmCommand::RecallUser {
+                    name: name(),
+                    to: None,
+                },
+                named(0x11, &[]),
+            ),
+            (
+                GmCommand::RecallUser {
+                    name: name(),
+                    to: Some(to),
+                },
+                named(0x11, &place),
+            ),
+            (
+                GmCommand::MobKill {
+                    unique_id: 0x0102,
+                    silent: 1,
+                },
+                bare(0x14, &[0x02, 0x01, 0x00, 0x00, 0x01, 0x00]),
+            ),
+        ] {
+            let bytes = Bytes::from(command.clone());
+            assert_eq!(bytes, wire, "{command:?}");
+            assert_eq!(GmCommand::try_from(bytes).unwrap(), command);
+        }
     }
 
     /// Pins the recovered sub-id against the regression that motivated it:
@@ -4990,8 +5370,8 @@ mod test {
         assert_eq!(GmCommand::try_from(bytes).unwrap(), command);
     }
 
-    /// The u16 after `result` is an **echo of the sub-command**, read on both
-    /// the ok and fail arms — not an error code.
+    /// The u16 after `result` is on both the ok and the fail arm: the sub-command,
+    /// or why it failed.
     #[test]
     fn gm_response_decodes_the_command_echo() {
         // every body in packet_dump/0xb010.log is exactly this: ok, /invisible
@@ -4999,7 +5379,7 @@ mod test {
         let decoded: GmResponse = captured.clone().try_into().unwrap();
         assert!(decoded.is_success());
         assert_eq!(decoded.gm_command_id, 0x000E);
-        assert!(decoded.tail.is_empty());
+        assert_eq!(decoded.report, GmReport::default());
         assert_eq!(Bytes::from(decoded), captured);
 
         // a refused /makeitem is the same shape with result 2 — which is what
@@ -5011,17 +5391,43 @@ mod test {
         assert_eq!(decoded.gm_command_id, 0x0007);
         assert_eq!(Bytes::from(decoded), refused);
 
-        // a per-command payload after the echo is kept raw
-        let with_tail = Bytes::from_static(&[0x01, 0x01, 0x00, 0x68, 0x69]);
-        let decoded: GmResponse = with_tail.clone().try_into().unwrap();
-        assert_eq!(decoded.gm_command_id, 0x0001);
-        assert_eq!(decoded.tail.len(), 2);
-        assert_eq!(Bytes::from(decoded), with_tail);
-
         // `result` alone is legal: the original reads nothing further for a
         // result it does not branch on
         let bare: GmResponse = Bytes::from_static(&[0x09]).try_into().unwrap();
         assert_eq!(bare.gm_command_id, 0);
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn gm_response_reports_a_line_or_three_counts() {
+        let counts = GmReport::Counts {
+            characters: 2,
+            others: 300,
+            items: 1,
+        };
+        let rest = Bytes::from_static(&[0x02, 0x00, 0x68, 0x69]);
+        for (wire, report) in [
+            (
+                &[1, 0x01, 0, 0x02, 0x00, 0x68, 0x69][..],
+                GmReport::Line("hi".into()),
+            ),
+            (
+                &[1, 0x05, 0, 0x02, 0x00, 0x68, 0x69],
+                GmReport::Line("hi".into()),
+            ),
+            (
+                &[1, 0x04, 0, 2, 0, 0, 0, 0x2C, 0x01, 0, 0, 1, 0, 0, 0],
+                counts,
+            ),
+            (&[1, 0x19, 0, 0x02, 0x00, 0x68, 0x69], GmReport::Other(rest)),
+        ] {
+            let wire = Bytes::from_static(wire);
+            let decoded: GmResponse = wire.clone().try_into().unwrap();
+            assert_eq!(decoded.report, report);
+            assert_eq!(Bytes::from(decoded), wire);
+        }
+        let cut = Bytes::from_static(&[1, 0x04, 0, 2, 0, 0, 0]);
+        assert!(GmResponse::try_from(cut).is_err());
     }
 
     /// Contract case r=3 `[V original client]`: for a `result` other than 1 and
@@ -5793,6 +6199,37 @@ mod test {
         assert_eq!(bytes.len(), 4 + 8);
         let decoded: EntitySpeedUpdate = bytes.try_into().unwrap();
         assert_eq!(decoded, p);
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_link_is_told_to_its_caster() {
+        let link = LinkAdd {
+            ref_skill_id: 8527,
+            buff_instance_id: 3,
+            partner: 352808,
+            partner_name: "Near".into(),
+        };
+        let bytes: Bytes = link.into();
+        let head = [0x4F, 0x21, 0, 0, 3, 0, 0, 0, 0x28, 0x62, 0x05, 0, 4, 0];
+        assert_eq!(bytes[..], [&head[..], b"Near"].concat());
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_part_of_the_damage_is_told_hit_by_hit() {
+        let body = [
+            1, 2, 0, 0, 0, 0x80, 0x28, 0x62, 0x05, 0, 2, 7, 0, 0, 1, 0, 1,
+        ];
+        let event = SkillEvent::Damage {
+            ref_skill_id: 2,
+            killing_blow: true,
+            target: 352808,
+            damage: vec![7, 65_537],
+        };
+        assert_eq!(Bytes::from(event.clone())[..], body);
+        let read = SkillEvent::try_from(Bytes::copy_from_slice(&body));
+        assert_eq!(read.unwrap(), event);
     }
 
     /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.

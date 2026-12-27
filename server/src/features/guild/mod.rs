@@ -1,7 +1,8 @@
 //! Guilds: found one at the NPC for guilds (0x70F0) and disband it there
 //! (0x70F1), ask others in (0x70F3), leave (0x70F2) or throw one out (0x70F4),
 //! set what a member may do (0x7104), hand the guild over (0x7103), write a
-//! notice (0x70F9), talk to the members, and write them all one letter
+//! notice (0x70F9), give it points (0x7258), raise its level (0x70FA), share a
+//! storage ([`storage`]), talk to the members, and write them all one letter
 //! ([`letters`]).
 //!
 //! Idea: a guild is the list of its members, and each is kept as the record the
@@ -16,11 +17,14 @@ mod found;
 mod invite;
 mod leave;
 mod letters;
+mod level;
 mod master;
 mod notice;
 mod penalty;
+mod points;
 mod presence;
 mod roster;
+mod storage;
 mod tables;
 #[cfg(test)]
 mod tests;
@@ -37,4 +41,7 @@ pub(crate) fn register(r: &mut Registrar) {
     master::register(r);
     notice::register(r);
     letters::register(r);
+    points::register(r);
+    level::register(r);
+    storage::register(r);
 }

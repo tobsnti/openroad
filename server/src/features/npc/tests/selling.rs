@@ -5,7 +5,10 @@ use packets::agent::prelude::{
 };
 
 use super::{npc, npc_row, open_store};
-use crate::features::testing::{character, frames, send, shard, teleport, unnumbered};
+use crate::features::testing::{
+    character, frames, note_items, pet_is_out, pet_rows, send, shard, teleport, unnumbered,
+    NotedItems,
+};
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
 use crate::world::{SessionId, World};
@@ -29,6 +32,7 @@ impl Scene {
         let mut refdata = RefData::default();
         let merchant = npc_row(2005, "NPC_CH_POTION", "xxx");
         refdata.add_characters(&merchant).unwrap();
+        refdata.add_characters(&pet_rows()).unwrap();
         open_store(&mut refdata, "NPC_CH_POTION");
         refdata
             .add_npcs("2005\t25000\t990.0\t0.0\t1419.0\r\n")
@@ -50,7 +54,7 @@ impl Scene {
             inventory_size: 18,
             ..character("Hero", 969.0, 1419.0)
         };
-        let (world, cast) = shard(refdata, |_| {}, vec![hero]);
+        let (world, cast) = shard(refdata, note_items, vec![hero]);
         let mut scene = Scene {
             merchant: npc(&world, 2005),
             world,
@@ -114,7 +118,7 @@ fn refused(opcode: u16, code: u16) -> [(u16, Vec<u8>); 1] {
 /// Ten of forty herbs bring ten times their price: the new gold, then the
 /// answer, as the vSRO server's sale (2026-08-11, `0xb034.log:5`). They come
 /// back for the same gold to the first free slot, and not to the stack, as an
-/// item with a number of its own.
+/// item with a number of its own. The modules hear of both.
 #[test]
 fn what_is_sold_can_be_bought_back() {
     let mut hero = Scene::new(vec![herbs(13, 40)]);
@@ -127,6 +131,8 @@ fn what_is_sold_can_be_bought_back() {
     assert_eq!(unnumbered(hero.bag()), [herbs(13, 30), herbs(14, 10)]);
     assert_eq!([0, 1].map(|n| hero.bag()[n].serial), [1, 2]);
     assert_eq!(hero.buy_back(0), refused(0xB168, 0x18D3));
+    let noted = &hero.world.state::<NotedItems>().0;
+    assert_eq!(noted, &[(HERB, -10), (HERB, 10)]);
 }
 
 /// The list keeps the last five, and a teleport does not end it. The first of
@@ -147,13 +153,15 @@ fn the_last_five_sales_can_be_bought_back() {
 /// The refusals of a sale and of buying back, with the original's codes.
 #[test]
 fn a_sale_that_cannot_be_is_refused_with_its_code() {
-    let keepsake = Item::one(14, KEEPSAKE);
-    let mut hero = Scene::new(vec![herbs(13, 40), keepsake]);
+    let (keepsake, caller) = (Item::one(14, KEEPSAKE), Item::one(16, SWORD));
+    let mut hero = Scene::new(vec![herbs(13, 40), keepsake, caller]);
+    pet_is_out(&mut hero.world, hero.uid, 16);
     for (slot, quantity, code) in [
         (13, 0, 0x1829),
         (6, 1, 0x183F),
         (18, 1, 0x1806),
         (15, 1, 0x1809),
+        (16, 1, 0x18B7),
         (14, 1, 0x183B),
         (13, 51, 0x1815),
         (13, 41, 0x1814),
@@ -161,7 +169,7 @@ fn a_sale_that_cannot_be_is_refused_with_its_code() {
         let answer = hero.sell(slot, quantity);
         assert_eq!(answer, refused(0xB034, code), "{quantity} of {slot}");
     }
-    assert_eq!(unnumbered(hero.bag()), [herbs(13, 40), keepsake]);
+    assert_eq!(unnumbered(hero.bag()), [herbs(13, 40), keepsake, caller]);
 
     hero.sell(13, 40);
     hero.character().gold = 359;

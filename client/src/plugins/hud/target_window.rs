@@ -286,7 +286,6 @@ pub fn spawn_target_window(
         UiTransform::from_translation(Val2::new(Val::Percent(-50.0), Val::Px(0.0)))
         layer::STANDING
         Visibility::Hidden
-        Pickable::IGNORE
         Children [
             // the gem in the gold ring socket (level gap / npc / player)
             TwGemIcon
@@ -628,6 +627,8 @@ fn buff_icons(icons: impl IntoIterator<Item = Option<String>>) -> Vec<String> {
 /// no slot count, no maximum, no placeholder — the descriptor's `0,0` size is
 /// the data refusing to name a limit. A buff whose skilldata row supplies no
 /// icon contributes no node, so nothing is drawn that we cannot source.
+///
+/// The icons take the pointer themselves: they stick out below the plate.
 pub fn update_target_buff_row(
     selected: Res<SelectedEntity>,
     asset_server: Res<AssetServer>,
@@ -680,7 +681,6 @@ pub fn update_target_buff_row(
                         image_mode: NodeImageMode::Stretch,
                         ..default()
                     },
-                    Pickable::IGNORE,
                 ));
             }
         });
@@ -704,6 +704,14 @@ mod tests {
             assert_eq!(frame.0, 543.0);
             assert_eq!(frame.2, FRAME_W);
         }
+    }
+
+    /// The strip with the class is what the taller plate has more, so a click on it does not
+    /// reach the world.
+    #[test]
+    fn the_class_of_a_monster_stands_on_its_plate() {
+        let (_, top, _, height) = RARITY_ROW;
+        assert!(FRAME_COMMON.3 <= top && top + height <= FRAME_SPECIAL.3);
     }
 
     /// Every player and every NPC used to render with the monster frame, because

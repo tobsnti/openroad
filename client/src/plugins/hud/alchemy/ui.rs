@@ -75,7 +75,6 @@ use crate::plugins::hud::alchemy::probability::{
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::DragGhost;
-use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::inventory::Inventory;
@@ -492,9 +491,7 @@ pub fn sync_alchemy_window(
         anchor,
         s,
     );
-    commands
-        .entity(window.root)
-        .insert((AlchemyWindowRoot, layer::FRONT_WINDOW));
+    commands.entity(window.root).insert(AlchemyWindowRoot);
     commands
         .entity(window.expect_close_button())
         .observe(on_close_button);

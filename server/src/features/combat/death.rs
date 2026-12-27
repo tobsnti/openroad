@@ -13,20 +13,24 @@
 //! state 2) for 6.2 s, as after the vSRO server's three revivals on the spot,
 //! which lasted 6.13 to 6.29 s [V capture, peer vSRO]. Option 2, on the spot,
 //! the vSRO server left unanswered without an item (5 of 5), and so does this
-//! server.
+//! server. Another character's skill raises the dead there too, if they say yes
+//! ([`offer`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use packets::agent::ingame::{
-    CharacterDied, EntityBarsUpdate, EntityStateUpdate, GetUpRequest, ObjectActionResponse,
-    StateBoard, BARS_FLAG_HP, BARS_SOURCE_DAMAGE, BODY_STATE_NONE, BODY_STATE_UNTOUCHABLE,
-    LIFE_STATE_ALIVE, LIFE_STATE_DEAD, STATE_KIND_BODY, STATE_KIND_LIFE,
+    CharacterDied, EntityBarsUpdate, EntityStateUpdate, GetUpRequest, InvitePetition,
+    ObjectActionResponse, StateBoard, BARS_FLAG_HP, BARS_SOURCE_DAMAGE, BODY_STATE_GM_INVINCIBLE,
+    BODY_STATE_GM_INVISIBLE, BODY_STATE_NONE, BODY_STATE_UNTOUCHABLE, LIFE_STATE_ALIVE,
+    LIFE_STATE_DEAD, PETITION_RESURRECTION, STATE_KIND_BODY, STATE_KIND_LIFE,
 };
 use packets::Packet;
 
-use super::{attack, recovery, stance};
+use super::{attack, penalty, recovery, stance};
 use crate::features::buff::api as buff;
 use crate::features::travel::api as travel;
+use crate::question::{self, End, Question};
+use crate::refdata::Revival;
 use crate::registrar::{Phases, Registrar};
 use crate::store::Position;
 use crate::tick::{Stage, STEPS_PER_SECOND};
@@ -62,11 +66,25 @@ struct Risen {
     under_way: BTreeSet<u32>,
     /// The step the untouchability of each ends, by uid.
     untouchable: BTreeMap<u32, u64>,
+    /// What each of the dead was asked to stand up with ([`offer`]), by uid.
+    offered: BTreeMap<u32, Offer>,
+}
+
+/// What a dead character gets when it stands up where it lies.
+#[derive(Clone, Copy)]
+struct Offer {
+    hp: u32,
+    mp: u32,
+    exp: u32,
 }
 
 /// The cause the vSRO server named at all six captured deaths; what the byte
 /// means is [U].
 const CAUSE: u8 = 4;
+
+/// The 0x3057 source of the HP a character stands up with where it died (3 of 3)
+/// [V capture, peer vSRO].
+const SOURCE_RISEN: u16 = 0x0108;
 
 /// How long a risen character stays untouchable: 6.2 s.
 const UNTOUCHABLE_STEPS: u64 = 62 * STEPS_PER_SECOND / 10;
@@ -81,12 +99,16 @@ pub(super) fn state(uid: u32, kind: u8, value: u8) -> Packet {
 }
 
 /// Whether a monster may attack character `uid`: it is in the game, alive and
-/// not untouchable [F OpenVSRO, e404152d5].
+/// neither untouchable nor an invincible or invisible game master [F OpenVSRO,
+/// e404152d5].
 pub(crate) fn attackable(world: &World, uid: u32) -> bool {
     let player = world.player(uid).filter(|p| !p.dead);
     let phase = player.and_then(|p| world.phase(p.session));
-    let untouchable = &world.state::<Risen>().untouchable;
-    matches!(phase, Some(Phase::Game { .. })) && !untouchable.contains_key(&uid)
+    let spared = matches!(
+        world.body_state(uid),
+        BODY_STATE_UNTOUCHABLE | BODY_STATE_GM_INVINCIBLE | BODY_STATE_GM_INVISIBLE
+    );
+    matches!(phase, Some(Phase::Game { .. })) && !spared
 }
 
 /// Player `uid`, in the game and alive, dies. It keeps where it died
@@ -153,27 +175,73 @@ fn get_up(world: &mut World, session: SessionId, request: GetUpRequest) -> Resul
     let (true, GetUpRequest::RETURN_TO_TOWN, Some(to)) = (player.dead, request.option, to) else {
         return Err(Reason::NotHandled);
     };
+    let boosts = world.boosts(uid);
     let player = world.player_mut(uid).expect("checked above");
-    (player.character.hp, player.character.mp) = values::maxima(&player.character);
+    (player.character.hp, player.character.mp) = values::maxima(&player.character, &boosts);
     let id = player.character.id;
     world.state_mut::<Risen>().under_way.insert(id);
     travel::start_teleport(world, uid, to);
     Ok(())
 }
 
-/// The client of a risen character has loaded the world (0x3012): whoever
-/// sees the character is told it lives (life state 1) and is untouchable
-/// (body state 2).
+/// The character `by` offers to raise the character `uid`, if that is dead: its client is
+/// asked (0x3080 4), and `by` is told nothing, nor asks it who is asked something else.
+/// What `uid` is to get is reckoned here already [F OpenVSRO, e404152d5].
+pub(super) fn offer(world: &mut World, by: u32, uid: u32, revival: &Revival) {
+    let Some(player) = world.player(uid).filter(|p| p.dead) else {
+        return;
+    };
+    let (max_hp, max_mp) = values::maxima(&player.character, &world.boosts(uid));
+    let gives = |n: usize, max: u32| revival.fixed[n] + max * revival.of_max[n] / 100;
+    let offer = Offer {
+        hp: gives(0, max_hp),
+        mp: gives(1, max_mp),
+        exp: penalty::part(world, uid, revival.exp),
+    };
+    let petition = InvitePetition {
+        petition: PETITION_RESURRECTION,
+        unique_id: by,
+        setup: None,
+        academy_text: None,
+    };
+    if question::ask(world, uid, petition, answered).is_ok() {
+        world.state_mut::<Risen>().offered.insert(uid, offer);
+    }
+}
+
+/// The end of an [`offer`]. Who says yes stands up where it lies, with 1 HP, and then gets
+/// the EXP back and the HP and MP [F OpenVSRO, e404152d5].
+fn answered(world: &mut World, question: Question, end: End) {
+    let uid = question.target;
+    let offer = world.state_mut::<Risen>().offered.remove(&uid);
+    let (Some(offer), End::Answer(1)) = (offer, end) else {
+        return;
+    };
+    world.player_mut(uid).expect("it answered").dead = false;
+    lives(world, uid);
+    penalty::settle(world, uid, offer.exp);
+    values::heal(world, uid, (1 + offer.hp, offer.mp), SOURCE_RISEN);
+}
+
+/// The client of a risen character has loaded the world (0x3012), and it lives.
 fn arrived(world: &mut World, uid: u32) {
     let id = world.player(uid).expect("it has come").character.id;
-    let until = world.steps() + UNTOUCHABLE_STEPS;
-    let risen = world.state_mut::<Risen>();
-    if !risen.under_way.remove(&id) {
-        return;
+    if world.state_mut::<Risen>().under_way.remove(&id) {
+        lives(world, uid);
     }
-    risen.untouchable.insert(uid, until);
+}
+
+/// Whoever sees the character `uid` is told that it lives (life state 1) and is
+/// untouchable (body state 2). A game master's body has a state of its own and keeps it.
+fn lives(world: &mut World, uid: u32) {
     let observers = world.observers(uid);
     world.broadcast(&observers, state(uid, STATE_KIND_LIFE, LIFE_STATE_ALIVE));
+    if world.body_state(uid) != BODY_STATE_NONE {
+        return;
+    }
+    let until = world.steps() + UNTOUCHABLE_STEPS;
+    let untouchable = &mut world.state_mut::<Risen>().untouchable;
+    untouchable.insert(uid, until);
     world.broadcast(
         &observers,
         state(uid, STATE_KIND_BODY, BODY_STATE_UNTOUCHABLE),
@@ -200,6 +268,7 @@ fn left(world: &mut World, uid: u32) {
     let id = world.player(uid).map(|p| p.character.id);
     let risen = world.state_mut::<Risen>();
     risen.untouchable.remove(&uid);
+    risen.offered.remove(&uid);
     if let Some(id) = id.filter(|_| gone) {
         risen.under_way.remove(&id);
     }

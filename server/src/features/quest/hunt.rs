@@ -1,15 +1,9 @@
 //! The hunt for the monsters a quest asks for.
 
-use packets::agent::character_data::{
-    ActiveQuest, OBJECTIVE_COMPLETED, OBJECTIVE_DONE, QUEST_HAS_NPCS, QUEST_HAS_OBJECTIVES,
-    QUEST_HAS_STATE,
-};
-use packets::agent::quest::{QuestJournalUpdate, QuestNotice, QUEST_UPDATE_CHANGE};
-use packets::Packet;
-
-use super::journal::{goals, record, Journals, Kills, DONE, HUNTING, TAKEN};
-use super::{text, Text};
-use crate::quests::Quest;
+use super::journal::{goals, open, Journals};
+use super::news::news;
+use super::{quest, turns};
+use crate::quests::Goal;
 use crate::registrar::Registrar;
 use crate::world::World;
 
@@ -17,88 +11,58 @@ pub(super) fn register(r: &mut Registrar) {
     r.on_kill(killed);
 }
 
-/// The last hit of the character `killer` killed `monster`. This counts for the
-/// killer alone, whoever else hurt it.
+/// The last hit of the character `killer` killed `monster`, whoever else hurt it.
+/// For a quest this counts for who is next in turn. If that one needs no more of
+/// them then, it counts for the one after it, too.
 fn killed(world: &mut World, killer: u32, monster: u32) {
-    let (Some(player), Some(monster)) = (world.player(killer), world.monster(monster)) else {
+    let Some(monster) = world.monster(monster) else {
         return;
     };
-    let (character, session) = (player.character.id, player.session);
-    let Some(journal) = world.state::<Journals>().0.get(character) else {
-        return;
-    };
-    let mut journal = journal.clone();
-    let mut news = Vec::new();
-    for quest in world.refdata().quests() {
-        let times = journal.times(quest.id);
-        if let Some(kills) = journal.taken.get_mut(&quest.id) {
-            news.extend(count(quest, times, kills, monster.ref_id));
+    let monster = (monster.ref_id, monster.data.rarity);
+    let asks = |goal: &Goal| asks(goal, monster);
+    for (quest, hunters) in turns::in_turn(world, killer, asks) {
+        for uid in hunters {
+            count(world, uid, quest, monster);
+            turns::had_turn(world, quest, uid);
+            if open(world, uid).any(|(open, goal)| open.id == quest && asks(goal)) {
+                break;
+            }
         }
-    }
-    if news.is_empty() {
-        return;
-    }
-    world.state_mut::<Journals>().0.insert(character, journal);
-    for packet in news {
-        world.send(session, packet);
     }
 }
 
-/// Adds a kill of `monster` to the `kills` for `quest`, which the character finished
-/// `times` before, and says what the client is told: only what changed, in the
-/// order of the original.
-fn count(quest: &Quest, times: u32, kills: &mut Kills, monster: u32) -> Vec<Packet> {
-    let before = record(quest, times, kills);
-    for (number, goal) in goals(quest) {
-        let kills = kills.entry(number).or_default();
-        if goal.monsters.contains(&monster) && *kills < goal.count {
-            *kills += 1;
-        }
-    }
-    let after = record(quest, times, kills);
-    let mut objectives = after.objectives;
-    objectives.retain(|objective| !before.objectives.contains(objective));
-    if objectives.is_empty() {
-        return Vec::new();
-    }
-    for objective in &mut objectives {
-        if objective.state == OBJECTIVE_DONE {
-            objective.state = OBJECTIVE_COMPLETED;
-        }
-    }
-    let change = |blocks: ActiveQuest| {
-        Packet::QuestJournalUpdate(QuestJournalUpdate {
-            kind: QUEST_UPDATE_CHANGE,
-            quest_id: quest.id,
-            quest: Some(ActiveQuest {
-                ref_id: quest.id,
-                achievements: after.achievements,
-                ..blocks
-            }),
-        })
+/// Whether a kill of `monster`, its ref and its rarity, counts for `goal`. That it
+/// was a party monster does not matter [F OpenVSRO, e404152d5].
+fn asks(goal: &Goal, (monster, rarity): (u32, u8)) -> bool {
+    goal.item.is_none()
+        && goal.monsters.contains(&monster)
+        && goal.rarity.is_none_or(|asked| asked == rarity & 0x0F)
+}
+
+/// Adds a kill of `monster` to each goal of the quest `id` that asks for it, for
+/// the character `uid`, and tells its client.
+fn count(world: &mut World, uid: u32, id: u32, monster: (u32, u8)) {
+    let (Some(player), Some(quest)) = (world.player(uid), quest(world, id)) else {
+        return;
     };
-    let mut news = Vec::new();
-    if before.state == Some(TAKEN) && after.state == Some(HUNTING) {
-        news.push(change(ActiveQuest {
-            quest_type: QUEST_HAS_STATE,
-            state: after.state,
-            ..Default::default()
-        }));
+    let (session, character) = (player.session, &player.character);
+    let Some(journal) = world.state::<Journals>().0.get(character.id) else {
+        return;
+    };
+    let mut journal = journal.clone();
+    let before = journal.counts(quest, &character.bag);
+    if let Some(kills) = journal.taken.get_mut(&id) {
+        for (number, goal) in goals(quest).filter(|(_, goal)| asks(goal, monster)) {
+            let kills = kills.entry(number).or_default();
+            *kills = goal.count.min(*kills + 1);
+        }
     }
-    news.push(change(ActiveQuest {
-        quest_type: QUEST_HAS_OBJECTIVES,
-        objectives,
-        ..Default::default()
-    }));
-    if after.state == Some(DONE) {
-        let text = text(quest, Text::Done);
-        news.push(QuestNotice { text }.into());
-        news.push(change(ActiveQuest {
-            quest_type: QUEST_HAS_STATE | QUEST_HAS_NPCS,
-            state: after.state,
-            target_npcs: after.target_npcs,
-            ..Default::default()
-        }));
+    let after = journal.counts(quest, &character.bag);
+    let told = before.zip(after);
+    let told = told.map(|(before, after)| news(quest, journal.times(id), &before, &after));
+    let character = character.id;
+    world.state_mut::<Journals>().0.insert(character, journal);
+    for packet in told.into_iter().flatten() {
+        world.send(session, packet);
     }
-    news
 }

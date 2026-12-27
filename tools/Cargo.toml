@@ -77,7 +77,6 @@ futures-lite = "2.5"
 bevy_pk2 = { path = "../bevy_pk2" }
 sro_formats = { path = "../sro_formats" }
 sro_textdata = { path = "../sro_textdata" }
-client = { path = "../client" }
 # `dump_census` reads captured frames back through the client's own opcode registry.
 packets = { path = "../packets" }
 gltf-json = { version = "1.4", features = ["names", "extras"] }

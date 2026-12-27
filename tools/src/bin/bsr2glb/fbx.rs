@@ -684,8 +684,8 @@ pub fn build_fbx(bundle: &ResourceBundle, fallback_name: &str) -> Result<Vec<u8>
     // materials + textures
     for (name, &material_id) in &material_ids {
         let entry = &bundle.materials[name];
-        let ambient = entry.material.ambient.to_srgba();
-        let diffuse = entry.material.diffuse.to_srgba();
+        let [ar, ag, ab, _] = entry.material.ambient;
+        let [dr, dg, db, _] = entry.material.diffuse;
         fbx.open_object(
             "Material",
             material_id,
@@ -697,22 +697,8 @@ pub fn build_fbx(bundle: &ResourceBundle, fallback_name: &str) -> Result<Vec<u8>
         fbx.leaf("ShadingModel", |a| a.append_string_direct("phong"))?;
         fbx.leaf("MultiLayer", |a| a.append_i32(0))?;
         fbx.open("Properties70")?;
-        fbx.prop_color(
-            "DiffuseColor",
-            [
-                diffuse.red as f64,
-                diffuse.green as f64,
-                diffuse.blue as f64,
-            ],
-        )?;
-        fbx.prop_color(
-            "AmbientColor",
-            [
-                ambient.red as f64,
-                ambient.green as f64,
-                ambient.blue as f64,
-            ],
-        )?;
+        fbx.prop_color("DiffuseColor", [dr as f64, dg as f64, db as f64])?;
+        fbx.prop_color("AmbientColor", [ar as f64, ag as f64, ab as f64])?;
         fbx.prop_f64("SpecularFactor", 0.0)?;
         fbx.prop_f64(
             "EmissiveFactor",

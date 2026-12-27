@@ -10,7 +10,9 @@
 
 use bevy::prelude::*;
 
-use packets::agent::character_data::{InventoryItem, ItemTypeData, ParsedCharacterInfo};
+use packets::agent::character_data::{
+    InventoryItem, ItemTypeData, ParsedCharacterInfo, COS_STATE_SUMMONED,
+};
 
 /// Wire slots 0..12 are the equipment slots; the bag starts at 13.
 pub const EQUIP_SLOT_COUNT: u8 = 13;
@@ -102,6 +104,21 @@ impl Inventory {
         self.slots.get(slot as usize)?.as_ref()
     }
 
+    /// The first empty slot of the bag. What a stall sells lands there, on both
+    /// sides of the wire [F OpenVSRO, e404152d5].
+    pub fn first_free_bag_slot(&self) -> Option<u8> {
+        (BAG_FIRST_SLOT..self.size()).find(|slot| self.get(*slot).is_none())
+    }
+
+    /// Where the first of these items lies, in the bag before what is worn. A quickslot
+    /// holds an item by its model, and this one is meant.
+    pub fn slot_of(&self, ref_id: u32) -> Option<u8> {
+        let holds = |slot: &u8| self.get(*slot).is_some_and(|item| item.ref_id == ref_id);
+        (BAG_FIRST_SLOT..self.size())
+            .chain(0..BAG_FIRST_SLOT)
+            .find(holds)
+    }
+
     /// Number of bag pages the inventory window can flip through.
     pub fn page_count(&self) -> u8 {
         let bag_slots = (self.size().saturating_sub(BAG_FIRST_SLOT)) as u16;
@@ -125,6 +142,12 @@ impl Inventory {
                 item.ref_id, item.slot
             );
         }
+        self.place(item);
+    }
+
+    /// Puts the item into the slot it names, in place of what lies there. The
+    /// slots of a chest start at 0, and none of them is worn.
+    pub fn place(&mut self, item: InventoryItem) {
         let index = item.slot as usize;
         if index >= self.slots.len() {
             self.slots.resize(index + 1, None);
@@ -144,6 +167,8 @@ impl Inventory {
     ///
     /// So a move onto a slot holding the **same `ref_id`** now merges, capped
     /// at the item's `max_stack`, with any overflow left behind in the source.
+    /// And a move of only a part of a stack into an empty slot leaves the rest
+    /// where it is.
     ///
     /// `[S]`, and deliberately loud about it: a merge and a swap produce a
     /// byte-identical ack, and no `0x3040` quantity push ever follows a move on
@@ -159,7 +184,8 @@ impl Inventory {
         amount: u16,
         item_data: &crate::plugins::textdata::ClientItemData,
     ) {
-        if self.try_merge(source, target, amount, item_data) {
+        if source.min(target) >= BAG_FIRST_SLOT {
+            self.shift(source, target, amount, item_data);
             return;
         }
         // An UNEQUIP never swaps. The server accepts an equip→bag move only
@@ -169,7 +195,51 @@ impl Inventory {
         // pushed the bag slot's occupant back into the equipment band, which
         // is how a potion ended up drawn in the weapon hole after unequipping
         // a sword: `refresh_inventory` reads nothing but this model.
-        let unequip = source < BAG_FIRST_SLOT;
+        self.relocate(source, target, source >= BAG_FIRST_SLOT);
+    }
+
+    /// Applies a server-confirmed move between two slots that are alike, as all
+    /// those of a chest are: splits a stack, merges two of one item, else relocates
+    /// or swaps.
+    pub fn shift(
+        &mut self,
+        source: u8,
+        target: u8,
+        amount: u16,
+        item_data: &crate::plugins::textdata::ClientItemData,
+    ) {
+        let done = self.try_split(source, target, amount)
+            || self.try_merge(source, target, amount, item_data);
+        if !done {
+            self.relocate(source, target, true);
+        }
+    }
+
+    /// Moves `amount` pieces off a stack into an empty slot. `true` when the move is
+    /// one: more pieces lie in `source` than go.
+    fn try_split(&mut self, source: u8, target: u8, amount: u16) -> bool {
+        if amount == 0 || self.get(target).is_some() {
+            return false;
+        }
+        let stack = self.slots.get_mut(usize::from(source));
+        let Some(stack) = stack.and_then(Option::as_mut) else {
+            return false;
+        };
+        let pieces = stack_count(stack).unwrap_or(0);
+        if pieces <= amount {
+            return false;
+        }
+        let mut part = stack.clone();
+        part.slot = target;
+        set_stack(Some(&mut part), amount);
+        set_stack(Some(stack), pieces - amount);
+        self.place(part);
+        true
+    }
+
+    /// Moves what lies in `source` to `target`, and what lies there back if it
+    /// `swaps`.
+    fn relocate(&mut self, source: u8, target: u8, swaps: bool) {
         let (source, target) = (source as usize, target as usize);
         if source == target || source >= self.slots.len() {
             return;
@@ -182,7 +252,10 @@ impl Inventory {
         };
         moved.slot = target as u8;
         if let Some(mut swapped) = self.slots[target].take() {
-            if unequip {
+            if swaps {
+                swapped.slot = source as u8;
+                self.slots[source] = Some(swapped);
+            } else {
                 // Our model already disagrees with the server's: it acked a
                 // move into a slot we believe is occupied. Keep the occupant
                 // where the server put it rather than inventing an equip.
@@ -191,9 +264,6 @@ impl Inventory {
                      (ref {}) — local state had drifted; not swapping into the equipment band",
                     swapped.ref_id
                 );
-            } else {
-                swapped.slot = source as u8;
-                self.slots[source] = Some(swapped);
             }
         }
         self.slots[target] = Some(moved);
@@ -250,13 +320,12 @@ impl Inventory {
 
     /// Combine two stacks of the same item, if that is what this move is.
     ///
-    /// Returns `true` when it handled the move, so [`apply_move`] falls through
+    /// Returns `true` when it handled the move, so [`shift`] falls through
     /// to its relocate/swap for everything else. A move is a merge only when
     /// both slots hold the same `ref_id` **and** the item is stackable
-    /// (`max_stack > 1`) — an equipment swap between two identical swords is
-    /// not a merge, and neither is anything involving the equipment band.
+    /// (`max_stack > 1`) — a swap between two identical swords is not a merge.
     ///
-    /// [`apply_move`]: Self::apply_move
+    /// [`shift`]: Self::shift
     fn try_merge(
         &mut self,
         source: u8,
@@ -264,42 +333,16 @@ impl Inventory {
         amount: u16,
         item_data: &crate::plugins::textdata::ClientItemData,
     ) -> bool {
-        if source == target || source < BAG_FIRST_SLOT || target < BAG_FIRST_SLOT {
+        if source == target {
             return false;
         }
         let (Some(from), Some(into)) = (self.get(source), self.get(target)) else {
             return false;
         };
-        if from.ref_id != into.ref_id {
-            return false;
-        }
-        let Some(max_stack) = item_data
-            .get(&(from.ref_id as i32))
-            .and_then(|row| row.max_stack())
-            .filter(|max| *max > 1)
-        else {
+        let Some((now, left)) = merged(from, into, amount, item_data) else {
             return false;
         };
-        let (Some(from_count), Some(into_count)) = (stack_count(from), stack_count(into)) else {
-            return false;
-        };
-
-        // The server echoes the whole source stack as `amount`; clamp to what
-        // we believe is actually there so a stale model cannot invent items.
-        let offered = amount.min(from_count);
-        let space = (max_stack as u16).saturating_sub(into_count);
-        let moved = offered.min(space);
-        if moved == 0 {
-            return false;
-        }
-        let left = from_count - moved;
-        info!(
-            "inventory: merged {moved} of ref {} from slot {source} into {target} \
-             ({into_count} -> {}, {left} left behind) [S]",
-            from.ref_id,
-            into_count + moved,
-        );
-        set_stack(self.slots[target as usize].as_mut(), into_count + moved);
+        set_stack(self.slots[target as usize].as_mut(), now);
         if left == 0 {
             self.slots[source as usize] = None;
         } else {
@@ -392,6 +435,40 @@ impl Inventory {
         }
     }
 
+    /// Apply 0x3040 block 0x80: the seconds that the pet of this item is rented for yet.
+    pub fn set_rent(&mut self, slot: u8, seconds: u32) {
+        let item = self.slots.get_mut(slot as usize).and_then(Option::as_mut);
+        if let Some(ItemTypeData::CosPet { rent_seconds, .. }) = item.map(|item| &mut item.data) {
+            *rent_seconds = Some(seconds);
+        }
+    }
+
+    /// `seconds` go by for every pet that is rented.
+    pub fn run_rents(&mut self, seconds: u32) {
+        for item in self.slots.iter_mut().flatten() {
+            if let ItemTypeData::CosPet {
+                rent_seconds: Some(left),
+                ..
+            } = &mut item.data
+            {
+                *left = left.saturating_sub(seconds);
+            }
+        }
+    }
+
+    /// For how many seconds the pet that is out is rented yet.
+    pub fn rent_left(&self) -> Option<u32> {
+        let mut items = self.slots.iter().flatten();
+        items.find_map(|item| match item.data {
+            ItemTypeData::CosPet {
+                state: COS_STATE_SUMMONED,
+                rent_seconds,
+                ..
+            } => rent_seconds,
+            _ => None,
+        })
+    }
+
     /// Apply 0x3092: the bag's new slot count. Grow only — SRO has no
     /// bag-shrink operation, and honouring one would silently drop the items
     /// the server still believes we hold.
@@ -428,6 +505,31 @@ impl Inventory {
             .map(|item| item.slot)
             .collect()
     }
+}
+
+/// How many pieces came in where `item` lies now and `held` lay before, as an answer of
+/// the server names what a slot holds then. `None` for an item that does not stack.
+pub fn came_in(item: &InventoryItem, held: Option<&InventoryItem>) -> Option<u16> {
+    let held = held.filter(|held| held.ref_id == item.ref_id);
+    let before = held.and_then(stack_count).unwrap_or(0);
+    stack_count(item).map(|now| now.saturating_sub(before))
+}
+
+/// What `into` and `from` hold once up to `amount` of the stack `from` lie on `into`, or
+/// `None` where nothing does: they are not the same item, not stacks, or `into` is full.
+/// The server echoes the whole stack as `amount`, so what we believe is there counts.
+pub fn merged(
+    from: &InventoryItem,
+    into: &InventoryItem,
+    amount: u16,
+    item_data: &crate::plugins::textdata::ClientItemData,
+) -> Option<(u16, u16)> {
+    let row = item_data.get(&(from.ref_id as i32))?;
+    let most = row.max_stack().filter(|most| *most > 1)? as u16;
+    let (from_count, into_count) = (stack_count(from)?, stack_count(into)?);
+    let moved = amount.min(from_count).min(most.saturating_sub(into_count));
+    let merges = from.ref_id == into.ref_id && moved > 0;
+    merges.then_some((into_count + moved, from_count - moved))
 }
 
 /// The stack size of an item, or `None` for a class that has no stack.
@@ -492,6 +594,39 @@ pub fn max_durability(
 mod test {
     use super::*;
     use packets::agent::character_data::{ItemTypeData, RentInfo};
+
+    /// A flute has no time to run out, and only the pet that is out is asked for.
+    #[test]
+    fn the_rent_of_a_pet_runs_out() {
+        let pet = |slot, state, rent_seconds| InventoryItem {
+            slot,
+            rent: RentInfo::default(),
+            ref_id: 10365,
+            data: ItemTypeData::CosPet {
+                state,
+                cos_ref_id: Some(10369),
+                name: None,
+                rent_seconds,
+                unk: None,
+            },
+        };
+        let mut inventory = Inventory {
+            slots: vec![
+                Some(pet(0, 2, None)),
+                Some(pet(1, 3, Some(10))),
+                Some(pet(2, 3, None)),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(inventory.rent_left(), None);
+        inventory.set_cos_state(2, COS_STATE_SUMMONED);
+        inventory.set_rent(2, 3);
+        assert_eq!(inventory.rent_left(), Some(3));
+        inventory.run_rents(1);
+        assert_eq!(inventory.rent_left(), Some(2));
+        inventory.run_rents(5);
+        assert_eq!(inventory.rent_left(), Some(0));
+    }
 
     fn item(slot: u8, ref_id: u32, stack: Option<u16>) -> InventoryItem {
         InventoryItem {
@@ -659,6 +794,23 @@ mod test {
         assert_eq!(inv.get(13), None, "an emptied source slot is cleared");
     }
 
+    /// `01 00 0d 11 19 00 00`, what the server answers to 25 pieces off a stack of 200.
+    #[test]
+    fn a_part_of_a_stack_goes_into_an_empty_slot() {
+        let mut inv = inventory(45, vec![item(13, 5, Some(200))]);
+
+        inv.apply_move(13, 17, 25, &no_item_data());
+
+        assert_eq!(stack_at(&inv, 13), Some(175));
+        assert_eq!(stack_at(&inv, 17), Some(25));
+        assert_eq!(inv.get(17).unwrap().slot, 17);
+
+        inv.apply_move(17, 20, 25, &no_item_data());
+
+        assert_eq!(inv.get(17), None, "all of them went");
+        assert_eq!(stack_at(&inv, 20), Some(25));
+    }
+
     /// A merge stops at `max_stack`; the remainder stays where it was rather
     /// than being silently destroyed or overflowing the target.
     #[test]
@@ -711,6 +863,17 @@ mod test {
 
         assert_eq!(inv.get(6), None, "unequip relocates, as before");
         assert_eq!(stack_at(&inv, 20), Some(1), "no absorption happened");
+    }
+
+    #[test]
+    fn stacks_merge_in_the_first_slots_of_a_chest_too() {
+        let data = stackable(5, 100);
+        let mut chest = inventory(45, vec![item(2, 5, Some(50)), item(6, 5, Some(10))]);
+
+        chest.shift(2, 6, 50, &data);
+
+        assert_eq!(stack_at(&chest, 6), Some(60));
+        assert_eq!(chest.get(2), None);
     }
 
     /// A missing itemdata row means `max_stack` is unknown, and an unknown cap

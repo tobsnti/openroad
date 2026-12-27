@@ -17,11 +17,15 @@ fn opcodes(frames: &[(u16, Vec<u8>)]) -> Vec<u16> {
 /// frames, their order and their number are those of the vSRO server in nine
 /// changes (2026-08-25 12:11:04 to 45); the first 0x303D of the second and of
 /// the third change tells the values without the old helmet. What is taken off
-/// goes to the first free slot and not to the one asked for.
+/// goes to the first free slot and not to the one asked for. The other helmet is
+/// seen with its plus, and keeps it.
 #[test]
 fn a_change_of_armour_is_told_as_the_vsro_server_told_it() {
-    let bag = vec![item(13, HELMET, 1), item(14, OTHER_HELMET, 1)];
-    let mut s = Scene::new(45, vec![], bag);
+    let other = |slot| Item {
+        plus: 3,
+        ..item(slot, OTHER_HELMET, 1)
+    };
+    let mut s = Scene::new(45, vec![], vec![item(13, HELMET, 1), other(14)]);
     let told = |s: &mut Scene, source, target| {
         let own = s.ask(source, target, 1);
         let seen = frames(&mut s.world, s.kiro);
@@ -45,15 +49,14 @@ fn a_change_of_armour_is_told_as_the_vsro_server_told_it() {
     let without = with_helmet - 100;
     assert_eq!(defence, [without, without + 200]);
     assert_eq!(answer, [1, 0, 14, 0, 1, 0, 0]);
-    assert_eq!(equip, [seen(&s, 0, OTHER_HELMET), vec![0]].concat());
+    assert_eq!(equip, [seen(&s, 0, OTHER_HELMET), vec![3]].concat());
 
     let (order, defence, answer, unequip) = told(&mut s, 0, 40);
     assert_eq!(order, [0x3039, 0x303D, 0x30D0, 0x303D, 0xB034]);
     assert_eq!(defence, [without, without]);
     assert_eq!(answer, [1, 0, 0, 13, 1, 0, 0]);
     assert_eq!(unequip, seen(&s, 0, OTHER_HELMET));
-    let bag = [item(13, OTHER_HELMET, 1), item(14, HELMET, 1)];
-    assert_eq!(s.inventory(), bag);
+    assert_eq!(s.inventory(), [other(13), item(14, HELMET, 1)]);
 }
 
 /// What the other hand cannot hold beside the item put on goes to the bag, and

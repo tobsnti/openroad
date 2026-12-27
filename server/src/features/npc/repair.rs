@@ -6,7 +6,7 @@ use packets::Packet;
 
 use super::character;
 use super::talk::NOT_OFFERED;
-use crate::durability::set_wear;
+use crate::durability::{most, set_wear};
 use crate::features::inventory::api::tell_gold;
 use crate::placed::options;
 use crate::registrar::{Phases, Registrar};
@@ -76,7 +76,7 @@ fn mend(world: &mut World, uid: u32, slot: u8) -> Result<(), u16> {
     let row = refdata.item(item.ref_id).filter(|row| row.can_repair());
     let row = row.ok_or(NOT_REPAIRED)?;
     let worn = Worn {
-        most: refdata.max_durability(item.ref_id),
+        most: most(item, refdata),
         wear: item.wear,
         full: row.cost_repair().unwrap_or(0),
         revive: row.revive_cost(),

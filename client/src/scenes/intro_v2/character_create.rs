@@ -23,12 +23,13 @@ use crate::net::out::NetOut;
 use crate::plugins::camera::CinematicCamera2;
 use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource};
 use crate::plugins::hud::modal_dialog::{modal_plate, modal_scrim};
+use crate::plugins::player::body_shape::BodyShape;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::{ClientCharacterData, ClientItemIndex, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::{ButtonSound, ImageButtonStyle};
 use crate::plugins::ui_v2::widgets::{image_button, label, text_input};
 use crate::plugins::world_origin::WorldOrigin;
-use crate::util::mesh::needs_winding_reversal;
+use crate::util::mesh::mirrored;
 
 use super::assets::IntroV2Assets;
 use super::character_select;
@@ -70,15 +71,28 @@ pub struct CharCreateSelection {
     pub figure: usize,
     pub weapon: usize,
     pub garment: Garment,
+    pub shape: BodyShape,
+}
+
+impl CharCreateSelection {
+    fn set_row(&mut self, row: SliderRow, index: usize) {
+        match row {
+            SliderRow::Figure => self.figure = index,
+            SliderRow::Height => self.shape.0 = (self.shape.0 & 0xF0) | index as u8,
+            SliderRow::Volume => self.shape.0 = ((index as u8) << 4) | (self.shape.0 & 0x0F),
+            SliderRow::Protector => self.garment = Garment::ALL[index],
+            SliderRow::Weapon => self.weapon = index,
+        }
+    }
 }
 
 /// Root marker of the creation UI (left panel + bottom button row).
 #[derive(Component, Default, Clone)]
 pub struct CharCreateRoot;
 
-/// The 3d body preview reflecting the current selection.
-#[derive(Component, Default, Clone)]
-pub struct CharCreatePreview;
+/// The 3d body preview reflecting the current selection, with what it was built of.
+#[derive(Component)]
+pub struct CharCreatePreview(StarterRefs);
 
 /// How the preview is being looked at, driven by the original's
 /// `Section = Rotate` controls: an accumulated yaw and the zoom toggle.
@@ -131,6 +145,8 @@ pub struct GenderOption(pub Gender);
 pub enum SliderRow {
     #[default]
     Figure,
+    Height,
+    Volume,
     Protector,
     Weapon,
 }
@@ -165,8 +181,6 @@ const TITLE_CUSTOM_DDJ: &str = "media://interface/outer/text-custom.ddj";
 const TITLE_ART_W: f32 = 428.0;
 const TITLE_ART_H: f32 = 36.0;
 
-const DISABLED_COLOR: Color = Color::srgb(0.45, 0.45, 0.45);
-
 // --- `GDR_STA_CUSTOM` and its `Section = Custom` children --------------------
 //
 // Idea: the customize panel is a fixed-size baked sprite
@@ -192,11 +206,10 @@ const CHECK_RECT: (f32, f32, f32, f32) = (156.0, 57.0, 75.0, 25.0);
 const SEX_LABEL_RECT: (f32, f32, f32, f32) = (32.0, 100.0, 45.0, 15.0);
 const MALE_RECT: (f32, f32, f32, f32) = (87.0, 95.0, 70.0, 25.0);
 const FEMALE_RECT: (f32, f32, f32, f32) = (166.0, 95.0, 70.0, 25.0);
-/// The five `CIFSliderCtrl` rows all share `x=88, w=120, h=24` and step by 31:
+/// The five `CIFSliderCtrl` rows all share `x=88, h=24` and step by 31:
 /// `GDR_SLI_FIGURE :352-370`, `_HEIGHT :333-351`, `_VOLUME :314-332`, and the
 /// two gear rows (see [`gear_row_tops`]).
 const ROW_X: f32 = 88.0;
-const ROW_W: f32 = 120.0;
 const ROW_H: f32 = 24.0;
 const ROW_FIGURE_TOP: f32 = 131.0;
 const ROW_HEIGHT_TOP: f32 = 162.0;
@@ -339,12 +352,8 @@ const PREVIEW_ROTATE_STEP: f32 = PI / 12.0;
 /// readable close-up that cannot pass through the body.
 const PREVIEW_ZOOM_DOLLY: f32 = 15.0;
 
-/// Default body-scale byte sent on create: a live capture of an original-made
-/// character carries 0x22 (packet_dump/0xb007.log), the untouched
-/// height/volume slider default. The nibble packing behind the original
-/// GDR_SLI_HEIGHT/GDR_SLI_VOLUME sliders is UNKNOWN; the sliders themselves
-/// are tracked EP-10.1 remainder.
-const DEFAULT_SCALE: u8 = 0x22;
+/// The height and the volume slider go from 0 to 4 [F OpenVSRO, e404152d5].
+const SHAPE_STEPS: usize = 5;
 
 /// Client-side name cap mirroring the original's pre-send validation
 /// (UIO_MSG_ERROR_CHARACTER_NAME_STRING: "Only 12 English letters are
@@ -370,11 +379,6 @@ const MAX_NAME_LEN: usize = 12;
 // - Protector: the three `_DEF` garment sets (CLOTHES / LIGHT / HEAVY) per
 //   race/gender, again resolved by codename.
 //
-// The height/volume sliders stay display-only: the nibble packing of the
-// scale byte is UNKNOWN (only the untouched-slider default 0x22 is
-// capture-verified), and guessing wire values against the live server would
-// mint permanently mis-scaled characters.
-
 /// The three `_DEF` starter garment sets (original `GDR_SLI_PROTECTOR`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Garment {
@@ -386,14 +390,6 @@ pub enum Garment {
 
 impl Garment {
     pub const ALL: [Garment; 3] = [Garment::Clothes, Garment::Light, Garment::Heavy];
-
-    /// Next/previous set, wrapping — the row is one cycling control, the way
-    /// the original's single `GDR_SLI_PROTECTOR` slider is.
-    fn cycle(self, step: isize) -> Garment {
-        let len = Self::ALL.len() as isize;
-        let index = Self::ALL.iter().position(|g| *g == self).unwrap_or(0) as isize;
-        Self::ALL[(index + step).rem_euclid(len) as usize]
-    }
 
     /// Codename segment in `ITEM_{race}_{gender}_<SEGMENT>_01_<slot>_A_DEF`.
     fn segment(self) -> &'static str {
@@ -561,6 +557,7 @@ fn garment_codename(race: Race, gender: Gender, set: Garment, slot: &str) -> Str
 }
 
 /// Ref-obj-ids for the create request + preview.
+#[derive(PartialEq)]
 struct StarterRefs {
     body: u32,
     chest: u32,
@@ -648,9 +645,7 @@ fn create_panel(
     let weapon_caption_font = fonts.nine.clone();
     let garment_caption_font = fonts.nine.clone();
     let height_font = fonts.nine.clone();
-    let height_value_font = fonts.nine.clone();
     let volume_font = fonts.nine.clone();
-    let volume_value_font = fonts.nine.clone();
 
     let (nlx, nly, nlw, nlh) = NAME_LABEL_RECT;
     let (nex, ney, new_, neh) = NAME_EDIT_RECT;
@@ -721,24 +716,15 @@ fn create_panel(
             Node { position_type: PositionType::Absolute, left: px(LABEL_X), top: px(LABEL_FIGURE_TOP), width: px(LABEL_W), height: px(LABEL_H) }
         --
              @slider_row(assets, SliderRow::Figure, ROW_FIGURE_TOP) --
-            // Rows 2 and 3 — `GDR_SLI_HEIGHT` / `_VOLUME`. The slider CHROME is
-            // data, but the wire encoding is not: the nibble packing of the
-            // scale byte is UNKNOWN and blocked on #241, so the request keeps
-            // sending the capture-verified default (see DEFAULT_SCALE). A
-            // working-looking slider that cannot be transmitted would be worse
-            // than an honest stub, so these two rows stay the dimmed readout.
+            // Rows 2 and 3 — `GDR_SLI_HEIGHT` / `_VOLUME`.
             @label(height_text, height_font, 12.0) TextColor(Color::WHITE)
             Node { position_type: PositionType::Absolute, left: px(LABEL_X), top: px(LABEL_HEIGHT_TOP), width: px(LABEL_W), height: px(LABEL_H) }
         --
-            @label("\u{b7} default \u{b7}", height_value_font, 11.0) TextColor(DISABLED_COLOR)
-            Node { position_type: PositionType::Absolute, left: px(ROW_X), top: px(ROW_HEIGHT_TOP), width: px(ROW_W), height: px(ROW_H) }
-        --
+             @slider_row(assets, SliderRow::Height, ROW_HEIGHT_TOP) --
             @label(volume_text, volume_font, 12.0) TextColor(Color::WHITE)
             Node { position_type: PositionType::Absolute, left: px(LABEL_X), top: px(LABEL_VOLUME_TOP), width: px(LABEL_W), height: px(LABEL_H) }
         --
-            @label("\u{b7} default \u{b7}", volume_value_font, 11.0) TextColor(DISABLED_COLOR)
-            Node { position_type: PositionType::Absolute, left: px(ROW_X), top: px(ROW_VOLUME_TOP), width: px(ROW_W), height: px(ROW_H) }
-        --
+             @slider_row(assets, SliderRow::Volume, ROW_VOLUME_TOP) --
             // The two gear rows: `protector_row`/`weapon_row` carry the race's
             // authored order, so CH reads Protector-then-Weapon and EU reads
             // Weapon-then-Protector without a second layout.
@@ -834,6 +820,8 @@ fn slider_row_state(
             selection.figure,
             figure_variants(char_data, selection.race, selection.gender).len(),
         ),
+        SliderRow::Height => (usize::from(selection.shape.0 & 0x0F), SHAPE_STEPS),
+        SliderRow::Volume => (usize::from(selection.shape.0 >> 4), SHAPE_STEPS),
         SliderRow::Protector => (
             Garment::ALL
                 .iter()
@@ -849,8 +837,9 @@ fn slider_row_state(
     (index.min(count.saturating_sub(1)), count)
 }
 
-/// `Activate` observer shared by every slider arrow: steps its row and focuses
-/// it, so the Explain box follows the control the user just touched.
+/// `Activate` observer shared by every slider arrow: steps its row, which stops at
+/// both ends like the original's, and focuses it, so the Explain box follows the
+/// control the user just touched.
 pub fn on_slider_step(
     activate: On<Activate>,
     steps: Query<&SliderStep>,
@@ -863,19 +852,9 @@ pub fn on_slider_step(
     let Ok(SliderStep(row, step)) = steps.get(activate.entity) else {
         return;
     };
-    let (_, count) = slider_row_state(*row, &selection, &char_data, &item_index);
-    if count > 1 {
-        let advance = |current: usize| {
-            (current as isize + *step as isize).rem_euclid(count as isize) as usize
-        };
-        match row {
-            SliderRow::Figure => selection.figure = advance(selection.figure),
-            SliderRow::Weapon => selection.weapon = advance(selection.weapon),
-            SliderRow::Protector => {
-                selection.garment = selection.garment.cycle(*step as isize);
-            }
-        }
-    }
+    let (index, count) = slider_row_state(*row, &selection, &char_data, &item_index);
+    let index = index.saturating_add_signed(*step as isize);
+    selection.set_row(*row, index.min(count.saturating_sub(1)));
     if focus.0 != *row {
         focus.0 = *row;
     } else {
@@ -1270,9 +1249,10 @@ fn preview_rotation(yaw: f32) -> Quat {
     Quat::from_rotation_y(PI + yaw)
 }
 
-/// Re-spawns the 3d preview whenever the selection changes (and once on enter,
-/// via the resource-added change). Centers a single body like a one-entry
-/// char-select lineup, reusing the same mirroring + equipment path.
+/// Re-spawns the 3d preview whenever another model or other gear is picked (and
+/// once on enter, via the resource-added change); a new shape goes on the one that
+/// stands there. Centers a single body like a one-entry char-select lineup, reusing
+/// the same mirroring + equipment path.
 pub fn update_preview(
     selection: Res<CharCreateSelection>,
     view: Res<CharCreatePreviewView>,
@@ -1280,7 +1260,7 @@ pub fn update_preview(
     tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     origin: Res<WorldOrigin>,
-    existing: Query<Entity, With<CharCreatePreview>>,
+    mut existing: Query<(Entity, &CharCreatePreview, &mut BodyShape)>,
     mut feedback: Query<&mut Text, With<NameFeedback>>,
     mut commands: Commands,
 ) {
@@ -1301,7 +1281,11 @@ pub fn update_preview(
         return;
     };
 
-    for entity in existing.iter() {
+    for (entity, preview, mut shape) in &mut existing {
+        if preview.0 == refs {
+            shape.set_if_neq(selection.shape);
+            return;
+        }
         commands.entity(entity).despawn();
     }
     let Some(path) = char_data
@@ -1315,32 +1299,28 @@ pub fn update_preview(
     let end = scene.0.char_end_offset() * Vec3::new(-1.0, 1.0, 1.0);
     let base = origin.to_render(scene.0.cam_base() * Vec3::new(-1.0, 1.0, 1.0)) + begin;
     let pos = base + (end - begin) / 2.0;
-    let scale = 1.0 + DEFAULT_SCALE as f32 / 255.0;
     // The re-spawn keeps whatever the rotate buttons have set, so changing
     // gender or gear does not snap the body back to the podium pose.
-    let transform = Transform::from_translation(pos)
-        .with_scale(Vec3::new(-scale, scale, scale))
-        .with_rotation(preview_rotation(view.yaw));
+    let transform = Transform::from_translation(pos).with_rotation(preview_rotation(view.yaw));
 
-    let mut root = commands.spawn((
-        transform,
-        Visibility::default(),
-        CharCreatePreview,
-        UnloadedResource(asset_server.load(path)),
-        Name::from("Character Create Preview"),
-    ));
-    if needs_winding_reversal(&transform.to_matrix()) {
-        root.insert(MirroredResource);
-    }
-    let char_entity = root.id();
+    let gear = [refs.chest, refs.pants, refs.boots, refs.weapon];
+    let char_entity = commands
+        .spawn((
+            mirrored(transform),
+            MirroredResource,
+            selection.shape,
+            Visibility::default(),
+            CharCreatePreview(refs),
+            UnloadedResource(asset_server.load(path)),
+            Name::from("Character Create Preview"),
+        ))
+        .id();
     character_select::attach_equipment(
         &mut commands,
         &asset_server,
         &item_data,
         char_entity,
-        [refs.chest, refs.pants, refs.boots, refs.weapon]
-            .into_iter()
-            .map(|id| (id, None)),
+        gear.into_iter().map(|id| (id, None)),
     );
 }
 
@@ -1385,6 +1365,12 @@ pub fn update_explain_panel(
     if !selection.is_changed() && !focus.is_changed() {
         return;
     }
+    let described = |key: &str, fallback: &str| {
+        (
+            ui_strings.get_or(key, fallback).to_string(),
+            explanation(&ui_strings, key).to_string(),
+        )
+    };
     let (name, body) = match focus.0 {
         SliderRow::Figure => {
             let figures = figure_variants(&char_data, selection.race, selection.gender);
@@ -1403,20 +1389,16 @@ pub fn update_explain_panel(
                 None => ("—".to_string(), String::new()),
             }
         }
+        SliderRow::Height => described("UIO_NEWCHAR_STT_HEIGHT", "Height"),
+        SliderRow::Volume => described("UIO_NEWCHAR_STT_VOLUME", "Volume"),
         SliderRow::Protector => {
             let (key, fallback) = selection.garment.label(selection.race);
-            (
-                ui_strings.get_or(key, fallback).to_string(),
-                explanation(&ui_strings, key).to_string(),
-            )
+            described(key, fallback)
         }
         SliderRow::Weapon => {
             let weapons = weapon_choices(selection.race, &item_index);
             match weapons.get(selection.weapon.min(weapons.len().saturating_sub(1))) {
-                Some((_, key, fallback)) => (
-                    ui_strings.get_or(key, fallback).to_string(),
-                    explanation(&ui_strings, key).to_string(),
-                ),
+                Some((_, key, fallback)) => described(key, fallback),
                 None => ("—".to_string(), String::new()),
             }
         }
@@ -1651,7 +1633,7 @@ pub fn on_create_confirm_activate(
         create: Some(CharacterCreate {
             name,
             ref_obj_id: refs.body,
-            scale: DEFAULT_SCALE,
+            scale: selection.shape.0,
             chest: refs.chest,
             pants: refs.pants,
             boots: refs.boots,
@@ -1899,7 +1881,7 @@ mod tests {
         for pair in rows.windows(2) {
             assert_eq!(pair[1] - pair[0], 31.0);
         }
-        assert_eq!((ROW_X, ROW_W, ROW_H), (88.0, 120.0, 24.0));
+        assert_eq!((ROW_X, ROW_H), (88.0, 24.0));
         assert_eq!((LABEL_X, LABEL_W, LABEL_H), (32.0, 45.0, 15.0));
         assert_eq!(
             [
@@ -1948,17 +1930,15 @@ mod tests {
         assert_eq!(EXPLAIN_EU_ART, (220.0, 236.0));
     }
 
-    /// The protector row is one cycling control (the original is one slider),
-    /// so stepping through it wraps and returns to where it started.
+    /// Both sliders of the body are in one byte, and each leaves the other alone.
     #[test]
-    fn the_protector_row_cycles_through_all_three_sets() {
-        let mut set = Garment::Clothes;
-        for _ in 0..Garment::ALL.len() {
-            set = set.cycle(1);
-        }
-        assert_eq!(set, Garment::Clothes);
-        assert_eq!(Garment::Clothes.cycle(-1), Garment::Heavy);
-        assert_eq!(Garment::Clothes.cycle(1), Garment::Light);
+    fn the_height_and_the_volume_go_into_one_byte() {
+        let mut selection = CharCreateSelection::default();
+        assert_eq!(selection.shape, BodyShape(0x22));
+        selection.set_row(SliderRow::Height, 4);
+        assert_eq!(selection.shape, BodyShape(0x24));
+        selection.set_row(SliderRow::Volume, 1);
+        assert_eq!(selection.shape, BodyShape(0x14));
     }
 
     /// `GDR_STA_TITLE` (`pscharactercreate{china,_europe}.txt:215`) is a baked

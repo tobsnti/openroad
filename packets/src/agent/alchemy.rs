@@ -13,13 +13,13 @@
 //! their last slot. The rest is listed with the reason it stays unwired in the
 //! `packets!` block's own comment (`lib.rs`). Inventing a missing body is the
 //! one defect this whole effort exists to avoid, so the requests below carry
-//! their byte layout in a test and their **answers are not modelled here at
-//! all** — nothing has been seen to answer them.
+//! their byte layout in a test. The two fuse requests have their answers here
+//! ([`AlchemyReinforceResponse`], [`AlchemyStoneResponse`]); nothing has been
+//! seen to answer `0x7155`.
 //!
-//! When those layouts do arrive, the ack shape is already decided by the item
-//! half: `character_data::EquipmentData` is byte-for-byte the original's item
-//! blob, and every `0xB15x` ack re-emits the mutated item
-//! (`alchemy.md:135-137`) — reuse that type rather than adding a second one.
+//! `character_data::EquipmentData` is byte-for-byte the original's item blob,
+//! and every `0xB15x` ack re-emits the mutated item (`alchemy.md:135-137`) —
+//! reuse that type rather than adding a second one.
 
 use crate::Message;
 use bytes::{BufMut, Bytes, BytesMut};
@@ -206,7 +206,10 @@ pub const ALCHEMY_ACTION_CANCEL: u8 = 1;
 /// rather than fixing one — which is the direction the cancel builder shows
 /// from the other side: `@008210f0` is one function that picks 0x7150 or
 /// 0x7151 **from its kind argument**.
-pub const ALCHEMY_REINFORCE_OP_FUSE: u8 = 3;
+pub const ALCHEMY_TYPE_ELIXIR: u8 = 3;
+/// Second byte of `0x7150`: an advanced elixir (TypeID 3/3/10/4)
+/// `[F OpenVSRO, 3fd41c714]`.
+pub const ALCHEMY_TYPE_ADVANCED_ELIXIR: u8 = 8;
 
 /// Second byte of `0x7151`: a magic stone. Which of the two kinds the player is
 /// holding is a **client-side classification of the item in the slot**, read off
@@ -238,42 +241,34 @@ pub const ALCHEMY_TYPE_MANUFACTURE: u8 = 2;
 /// relying on the caller.
 pub const ALCHEMY_MIN_FUSE_SLOTS: usize = 2;
 
-/// The body both fuse requests share: `{u8 tag, u8 selector, u8 count,
-/// count × u8 inventory slot}`. The selector is the only difference between the
-/// two opcodes — `op` on `0x7150`, `AlchemyType` on `0x7151`.
+/// The body both fuse requests share: `{u8 tag, u8 AlchemyType, u8 count,
+/// count × u8 inventory slot}`. The type is the only difference between the
+/// two opcodes.
 ///
 /// The slot list leads with the **equipment** slot and continues with the
 /// materials in the window's own `CommandID` order. The slots are ordinary
 /// inventory slots, the same numbering `character_data::InventoryItem::slot`
 /// uses; the bag starts at 13, and the server refuses anything below that.
-fn write_fuse_body(selector: u8, slots: &[u8]) -> Bytes {
+fn write_fuse_body(alchemy_type: u8, slots: &[u8]) -> Bytes {
     let mut out = Vec::with_capacity(slots.len() + 3);
     out.push(ALCHEMY_REQUEST_TAG);
-    out.push(selector);
+    out.push(alchemy_type);
     out.push(slots.len() as u8);
     out.extend_from_slice(slots);
     Bytes::from(out)
 }
 
-/// Reads [`write_fuse_body`] back in the server's order: tag, selector, count,
+/// Reads [`write_fuse_body`] back in the server's order: tag, type, count,
 /// slots. Reading the tag as a count is what makes a three-field body
 /// unreadable — `02 03 00` then parses "successfully" as a two-slot fuse.
-fn read_fuse_body(value: &Bytes, expected_selector: u8) -> Result<Vec<u8>, SerializationError> {
-    let (&tag, rest) = value.split_first().ok_or_else(short_packet)?;
-    if tag != ALCHEMY_REQUEST_TAG {
+fn read_fuse_body(value: &Bytes) -> Result<(u8, Vec<u8>), SerializationError> {
+    let [ALCHEMY_REQUEST_TAG, alchemy_type, count, slots @ ..] = &value[..] else {
+        return Err(short_packet());
+    };
+    if usize::from(*count) != slots.len() {
         return Err(short_packet());
     }
-    let (&selector, rest) = rest.split_first().ok_or_else(short_packet)?;
-    if selector != expected_selector {
-        // other selectors are other workers with other answers; refusing beats
-        // guessing a variant
-        return Err(short_packet());
-    }
-    let (&count, rest) = rest.split_first().ok_or_else(short_packet)?;
-    if count as usize != rest.len() {
-        return Err(short_packet());
-    }
-    bounded_slots(rest)
+    Ok((*alchemy_type, bounded_slots(slots)?))
 }
 
 /// The slots of a request, refused above [`ALCHEMY_MAX_SLOTS`].
@@ -303,21 +298,30 @@ fn short_packet() -> SerializationError {
 /// 0x7150 — client → server "fuse what is in the Equip Enhance page", or
 /// "cancel the fusing".
 ///
-/// Body `{u8 tag = 2, u8 op = 3, u8 count, count × u8 inventory slot}` for a
-/// fuse, and a lone `{u8 1}` for a cancel. The cancel form is not a shorter
+/// Body `{u8 tag = 2, u8 AlchemyType, u8 count, count × u8 inventory slot}` for
+/// a fuse, and a lone `{u8 1}` for a cancel. The cancel form is not a shorter
 /// fuse: it is *anything whose first byte is not the tag*.
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum AlchemyReinforceRequest {
     /// Fuse these inventory slots, equipment first.
-    Fuse { slots: Vec<u8> },
+    Fuse {
+        /// [`ALCHEMY_TYPE_ELIXIR`] or [`ALCHEMY_TYPE_ADVANCED_ELIXIR`]. Kept as
+        /// it arrived: which types there are is the server's to say.
+        alchemy_type: u8,
+        slots: Vec<u8>,
+    },
     /// Abort a running fuse — the one-byte form.
     Cancel,
 }
 
 impl AlchemyReinforceRequest {
-    /// A fuse of `slots`, or `None` below [`ALCHEMY_MIN_FUSE_SLOTS`].
+    /// A fuse of `slots` with an elixir, or `None` below
+    /// [`ALCHEMY_MIN_FUSE_SLOTS`].
     pub fn fuse(slots: Vec<u8>) -> Option<Self> {
-        (slots.len() >= ALCHEMY_MIN_FUSE_SLOTS).then_some(Self::Fuse { slots })
+        (slots.len() >= ALCHEMY_MIN_FUSE_SLOTS).then_some(Self::Fuse {
+            alchemy_type: ALCHEMY_TYPE_ELIXIR,
+            slots,
+        })
     }
 }
 
@@ -325,9 +329,10 @@ impl From<AlchemyReinforceRequest> for Bytes {
     fn from(value: AlchemyReinforceRequest) -> Self {
         match value {
             AlchemyReinforceRequest::Cancel => Bytes::from_static(&[ALCHEMY_ACTION_CANCEL]),
-            AlchemyReinforceRequest::Fuse { slots } => {
-                write_fuse_body(ALCHEMY_REINFORCE_OP_FUSE, &slots)
-            }
+            AlchemyReinforceRequest::Fuse {
+                alchemy_type,
+                slots,
+            } => write_fuse_body(alchemy_type, &slots),
         }
     }
 }
@@ -338,8 +343,10 @@ impl TryFrom<Bytes> for AlchemyReinforceRequest {
         if read_cancel(&value).is_some() {
             return Ok(Self::Cancel);
         }
+        let (alchemy_type, slots) = read_fuse_body(&value)?;
         Ok(Self::Fuse {
-            slots: read_fuse_body(&value, ALCHEMY_REINFORCE_OP_FUSE)?,
+            alchemy_type,
+            slots,
         })
     }
 }
@@ -382,15 +389,8 @@ impl TryFrom<Bytes> for AlchemyStoneRequest {
         if read_cancel(&value).is_some() {
             return Ok(Self::Cancel);
         }
-        let (&tag, rest) = value.split_first().ok_or_else(short_packet)?;
-        if tag != ALCHEMY_REQUEST_TAG {
-            return Err(short_packet());
-        }
-        let &stone_type = rest.first().ok_or_else(short_packet)?;
-        Ok(Self::Fuse {
-            stone_type,
-            slots: read_fuse_body(&value, stone_type)?,
-        })
+        let (stone_type, slots) = read_fuse_body(&value)?;
+        Ok(Self::Fuse { stone_type, slots })
     }
 }
 
@@ -422,11 +422,11 @@ pub const ALCHEMY_ACTION_FUSE_ACK: u8 = 2;
 ///       A == 0 : u8 C ; C == 0 -> <ITEM RECORD>
 ///       A != 0 :          <ITEM RECORD>
 /// ```
-/// **Only the refusal arm has ever been seen on the wire**; the rest of this
-/// layout is read off the client that answers it, so the success and breakdown
-/// arms are unconfirmed. The ack carries **no** level delta and **no**
-/// durability delta — a caller recomputes both by diffing against the item that
-/// was in the slot.
+/// The refusal, the success and the failure have been seen on the wire; the
+/// breakdown and the cancel are read off the client that answers them, and the
+/// server's source writes them alike `[F OpenVSRO, 3fd41c714]`. The ack carries
+/// **no** level delta and **no** durability delta — a caller recomputes both by
+/// diffing against the item that was in the slot.
 #[derive(Message, Clone, Debug, PartialEq)]
 pub struct AlchemyReinforceResponse {
     pub result: u8,
@@ -447,6 +447,61 @@ pub struct AlchemyReinforceResponse {
 pub const ALCHEMY_ERROR_STONE_FAILED: u16 = 0x5423;
 
 impl AlchemyReinforceResponse {
+    /// The request is refused with `code`, or the fuse was when its time came.
+    pub fn refused(code: u16) -> Self {
+        Self {
+            result: ALCHEMY_RESULT_ERROR,
+            error_code: Some(code),
+            action: None,
+            outcome: None,
+            item_tail: Bytes::new(),
+        }
+    }
+
+    /// The fuse was dropped before it ran.
+    pub fn cancelled() -> Self {
+        Self {
+            result: 1,
+            error_code: None,
+            action: Some(ALCHEMY_ACTION_CANCEL_ACK),
+            outcome: None,
+            item_tail: Bytes::new(),
+        }
+    }
+
+    /// The fuse ran and destroyed the item in `slot`.
+    pub fn broken(slot: u8) -> Self {
+        Self::ran(AlchemyOutcome::Breakdown, slot, Bytes::new())
+    }
+
+    /// The fuse ran, and `item` is what it made of the equipment. `None` when
+    /// the item's data does not fit its class.
+    pub fn fused(
+        succeeded: bool,
+        item: &InventoryItem,
+        resolver: &impl ItemClassResolver,
+    ) -> Option<Self> {
+        let mut record = BytesMut::new();
+        item.write_with(&mut record, resolver)?;
+        let outcome = if succeeded {
+            AlchemyOutcome::Success
+        } else {
+            AlchemyOutcome::Failure
+        };
+        // The slot leads the record, and the ack has named it already.
+        Some(Self::ran(outcome, item.slot, record.freeze().slice(1..)))
+    }
+
+    fn ran(outcome: AlchemyOutcome, slot: u8, item_tail: Bytes) -> Self {
+        Self {
+            result: 1,
+            error_code: None,
+            action: Some(ALCHEMY_ACTION_FUSE_ACK),
+            outcome: Some((outcome, slot)),
+            item_tail,
+        }
+    }
+
     pub fn is_success(&self) -> bool {
         self.result != ALCHEMY_RESULT_ERROR
     }
@@ -524,10 +579,37 @@ fn read_fuse_ack(
     Ok(out)
 }
 
+/// Writes what [`read_fuse_ack`] reads.
+fn write_fuse_ack(ack: AlchemyReinforceResponse, has_breakdown_flag: bool) -> Bytes {
+    let mut buf = BytesMut::new();
+    buf.put_u8(ack.result);
+    if let Some(code) = ack.error_code {
+        buf.put_u16_le(code);
+    }
+    if let Some(action) = ack.action {
+        buf.put_u8(action);
+    }
+    if let Some((outcome, slot)) = ack.outcome {
+        buf.put_u8((outcome == AlchemyOutcome::Success).into());
+        buf.put_u8(slot);
+        if has_breakdown_flag && outcome != AlchemyOutcome::Success {
+            buf.put_u8((outcome == AlchemyOutcome::Breakdown).into());
+        }
+        buf.put_slice(&ack.item_tail);
+    }
+    buf.freeze()
+}
+
 impl TryFrom<Bytes> for AlchemyReinforceResponse {
     type Error = SerializationError;
     fn try_from(value: Bytes) -> Result<Self, SerializationError> {
         read_fuse_ack(value, true)
+    }
+}
+
+impl From<AlchemyReinforceResponse> for Bytes {
+    fn from(ack: AlchemyReinforceResponse) -> Self {
+        write_fuse_ack(ack, true)
     }
 }
 
@@ -543,25 +625,27 @@ impl TryFrom<Bytes> for AlchemyStoneResponse {
     }
 }
 
-/// Server → client only. The macro wants both directions for every registered
-/// opcode; building this ack is not a thing a client does.
 impl From<AlchemyStoneResponse> for Bytes {
-    fn from(_: AlchemyStoneResponse) -> Self {
-        unreachable!("0xB151 is server -> client only")
-    }
-}
-
-/// Server → client only, same reason.
-impl From<AlchemyReinforceResponse> for Bytes {
-    fn from(_: AlchemyReinforceResponse) -> Self {
-        unreachable!("0xB150 is server -> client only")
+    fn from(ack: AlchemyStoneResponse) -> Self {
+        write_fuse_ack(ack.0, false)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::character_data::{EquipmentData, ItemClass, ItemTypeData, RentInfo};
+    use crate::judge::{judge, Verdict};
     use bytes::Bytes;
+
+    /// The acks of the two frames below, up to the shield's plus: a failure,
+    /// and the success of the retry.
+    const CAPTURED_FAILURE: [u8; 14] = [
+        0x01, 0x02, 0x00, 0x32, 0x00, 0x00, 0x00, 0x00, 0x00, 0x06, 0x01, 0x00, 0x00, 0x00,
+    ];
+    const CAPTURED_SUCCESS: [u8; 13] = [
+        0x01, 0x02, 0x01, 0x32, 0x00, 0x00, 0x00, 0x00, 0x06, 0x01, 0x00, 0x00, 0x01,
+    ];
 
     /// Two frames of a real 1.188 elixir fuse, recorded on a proxy between an
     /// original client and a private 1.188 server (source and licence class in
@@ -607,10 +691,8 @@ mod tests {
     #[test]
     fn the_captured_acks_put_the_record_where_the_breakdown_flag_says() {
         // failure: delivery 0, flag 0, record follows
-        let failed = AlchemyReinforceResponse::try_from(Bytes::from_static(&[
-            0x01, 0x02, 0x00, 0x32, 0x00, 0x00, 0x00, 0x00, 0x00, 0x06, 0x01, 0x00, 0x00, 0x00,
-        ]))
-        .unwrap();
+        let failed =
+            AlchemyReinforceResponse::try_from(Bytes::from_static(&CAPTURED_FAILURE)).unwrap();
         assert_eq!(failed.outcome, Some((AlchemyOutcome::Failure, 0x32)));
         assert_eq!(
             failed.item_tail.as_ref(),
@@ -619,10 +701,8 @@ mod tests {
         );
 
         // success: delivery 1, no flag, the same record one byte earlier
-        let succeeded = AlchemyReinforceResponse::try_from(Bytes::from_static(&[
-            0x01, 0x02, 0x01, 0x32, 0x00, 0x00, 0x00, 0x00, 0x06, 0x01, 0x00, 0x00, 0x01,
-        ]))
-        .unwrap();
+        let succeeded =
+            AlchemyReinforceResponse::try_from(Bytes::from_static(&CAPTURED_SUCCESS)).unwrap();
         assert_eq!(succeeded.outcome, Some((AlchemyOutcome::Success, 0x32)));
         assert_eq!(
             succeeded.item_tail.as_ref(),
@@ -630,9 +710,74 @@ mod tests {
         );
     }
 
+    /// What the server builds is what the capture shows, as far as that goes:
+    /// the shield came back at +0 and at +1. The client reads the item whole,
+    /// and the arms without one are nothing but their codes.
+    ///
+    /// Witness: the two captured acks above, for the arms with an item; for the
+    /// others OpenVSRO alone, `[F OpenVSRO, 3fd41c714]`.
+    #[test]
+    fn the_acks_the_server_builds_are_the_captured_ones() {
+        struct Equipment;
+        impl ItemClassResolver for Equipment {
+            fn item_class(&self, _ref_id: u32) -> ItemClass {
+                ItemClass::Equipment
+            }
+        }
+        for (succeeded, captured) in [(false, &CAPTURED_FAILURE[..]), (true, &CAPTURED_SUCCESS)] {
+            let shield = InventoryItem {
+                slot: 0x32,
+                rent: RentInfo::default(),
+                ref_id: 262,
+                data: ItemTypeData::Equipment(EquipmentData {
+                    opt_level: succeeded.into(),
+                    variance: 0,
+                    durability: 40,
+                    mag_params: Vec::new(),
+                    socket_tag: 1,
+                    sockets: Vec::new(),
+                    elixir_tag: 2,
+                    adv_elixirs: Vec::new(),
+                }),
+            };
+            let ack = AlchemyReinforceResponse::fused(succeeded, &shield, &Equipment);
+            let wire = Bytes::from(ack.expect("a shield is equipment"));
+            assert!(wire.starts_with(captured), "{wire:02X?}");
+            let read = AlchemyReinforceResponse::try_from(wire).unwrap();
+            assert_eq!(read.item(&Equipment), Some(shield));
+        }
+        let wire = |ack: AlchemyReinforceResponse| Bytes::from(ack).to_vec();
+        assert_eq!(
+            wire(AlchemyReinforceResponse::refused(0x5413)),
+            [2, 0x13, 0x54]
+        );
+        assert_eq!(wire(AlchemyReinforceResponse::cancelled()), [1, 1]);
+        assert_eq!(
+            wire(AlchemyReinforceResponse::broken(0x32)),
+            [1, 2, 0, 0x32, 1]
+        );
+    }
+
+    /// Every arm of both acks is written as it is read.
+    ///
+    /// Witness: the two captured acks above; for the other arms OpenVSRO alone,
+    /// `[F OpenVSRO, 3fd41c714]`.
+    #[test]
+    fn both_acks_are_written_as_they_are_read() {
+        for arm in [
+            &CAPTURED_FAILURE[..],
+            &CAPTURED_SUCCESS,
+            &[0x01, 0x02, 0x00, 0x0D, 0x01],
+            &[0x01, 0x01],
+            &[0x02, 0x13, 0x54],
+        ] {
+            assert_eq!(judge(0xB150, arm), Verdict::Exact, "{arm:02X?}");
+            assert_eq!(judge(0xB151, arm), Verdict::Exact, "{arm:02X?}");
+        }
+    }
+
     /// The ack classifies by its two discriminators, not by the item that
-    /// follows. Both bodies are built here from the layout, because only the
-    /// refusal arm has ever been seen on the wire.
+    /// follows.
     #[test]
     fn the_reinforce_ack_classifies_by_a_and_c_not_by_the_item() {
         // A != 0 -> success, and a record follows
@@ -728,20 +873,19 @@ mod tests {
         assert_eq!(bytes.as_ref(), &[0x02, 0x05, 0x02, 0x13, 0x0F]);
     }
 
-    /// The elixir fuse has the same four fields, with the worker selector in the
-    /// kind's place.
+    /// The elixir fuse has the same four fields, with its own type.
     #[test]
-    fn the_elixir_fuse_has_the_same_shape_with_its_own_selector() {
+    fn the_elixir_fuse_has_the_same_shape_with_its_own_type() {
         let request = AlchemyReinforceRequest::fuse(vec![19, 15, 16]).unwrap();
         let bytes: Bytes = request.clone().into();
         assert_eq!(bytes.as_ref(), &[0x02, 0x03, 0x03, 0x13, 0x0F, 0x10]);
         assert_eq!(AlchemyReinforceRequest::try_from(bytes).unwrap(), request);
     }
 
-    /// Both bodies are byte-identical apart from the selector — the structural
+    /// Both bodies are byte-identical apart from the type — the structural
     /// fact that lets one writer serve both opcodes.
     #[test]
-    fn both_fuse_bodies_differ_only_in_the_selector() {
+    fn both_fuse_bodies_differ_only_in_the_type() {
         let slots = vec![19, 15];
         let elixir: Bytes = AlchemyReinforceRequest::fuse(slots.clone()).unwrap().into();
         let stone: Bytes = AlchemyStoneRequest::fuse(ALCHEMY_TYPE_MAGIC_STONE, slots)
@@ -749,7 +893,7 @@ mod tests {
             .into();
         assert_eq!(elixir.len(), stone.len());
         assert_eq!(elixir[0], stone[0], "the same tag leads both");
-        assert_ne!(elixir[1], stone[1], "only the selector differs");
+        assert_ne!(elixir[1], stone[1], "only the type differs");
         assert_eq!(elixir[2..], stone[2..], "count and slots are the same");
     }
 
@@ -791,11 +935,6 @@ mod tests {
         // says three slots, carries two
         assert!(AlchemyReinforceRequest::try_from(Bytes::from_static(&[
             0x02, 0x03, 0x03, 0x13, 0x0F
-        ]))
-        .is_err());
-        // a foreign selector is another worker, not this request
-        assert!(AlchemyReinforceRequest::try_from(Bytes::from_static(&[
-            0x02, 0x06, 0x02, 0x13, 0x0F
         ]))
         .is_err());
     }
@@ -920,27 +1059,20 @@ mod tests {
     /// produce at three bytes total.
     #[test]
     fn the_recorded_requests_show_two_types_on_the_one_opcode() {
-        for (frame, slots) in [
-            (&[0x02, 0x03, 0x00][..], &[][..]),
-            (&[0x02, 0x03, 0x01, 0x0C][..], &[0x0C][..]),
-            (&[0x02, 0x03, 0x01, 0x46][..], &[0x46][..]),
+        for (frame, alchemy_type, slots) in [
+            (&[0x02, 0x03, 0x00][..], ALCHEMY_TYPE_ELIXIR, &[][..]),
+            (&[0x02, 0x03, 0x01, 0x0C], ALCHEMY_TYPE_ELIXIR, &[0x0C]),
+            (&[0x02, 0x03, 0x01, 0x46], ALCHEMY_TYPE_ELIXIR, &[0x46]),
+            (&[0x02, 0x06, 0x01, 0x46], 6, &[0x46]),
         ] {
             let decoded = AlchemyReinforceRequest::try_from(Bytes::copy_from_slice(frame)).unwrap();
             assert_eq!(
                 decoded,
                 AlchemyReinforceRequest::Fuse {
+                    alchemy_type,
                     slots: slots.to_vec()
                 }
             );
         }
-
-        // The fourth frame is type 6 on this opcode. This reader is the elixir
-        // arm and refuses it rather than guessing a variant — the refusal is
-        // the point, because it is what "the opcode does not decide the type"
-        // costs us.
-        assert!(
-            AlchemyReinforceRequest::try_from(Bytes::from_static(&[0x02, 0x06, 0x01, 0x46]))
-                .is_err()
-        );
     }
 }

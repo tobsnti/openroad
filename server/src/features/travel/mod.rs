@@ -1,7 +1,8 @@
 //! How a character comes into the world, from the lobby or from another place,
-//! and what takes it there: a teleport or a return scroll.
+//! and what takes it there: a teleport, a gate or a return scroll.
 
 pub(crate) mod api;
+mod gates;
 mod loading;
 mod scroll;
 mod teleport;
@@ -11,6 +12,7 @@ mod tests;
 use crate::registrar::Registrar;
 
 pub(crate) fn register(r: &mut Registrar) {
+    gates::register(r);
     loading::register(r);
     scroll::register(r);
     teleport::register(r);

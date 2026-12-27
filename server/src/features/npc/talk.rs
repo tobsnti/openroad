@@ -12,7 +12,7 @@ use super::gate;
 use crate::monster;
 use crate::placed::{self, options};
 use crate::registrar::{Phases, Registrar};
-use crate::talk::{self, near, NO_NPC, UNKNOWN};
+use crate::talk::{self, near, NOT_TALKING, UNKNOWN};
 use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -120,20 +120,6 @@ fn close(world: &mut World, session: SessionId, _: CloseTalkRequest) -> Result<(
 
 /// The code for what the NPC does not offer [F OpenVSRO, e404152d5].
 pub(super) const NOT_OFFERED: u16 = 5;
-const NOT_TALKING: u16 = 0x1C0D;
-
-/// The model of the NPC `npc`, if the character `uid` may trade or store with
-/// it, or the code of the refusal: it stands near it and has it selected, and
-/// the NPC offers `option` [F OpenVSRO, e404152d5].
-pub(super) fn counter(world: &World, uid: u32, npc: u32, option: u8) -> Result<u32, u16> {
-    let ref_id = near(world, uid, npc)?.ref_id;
-    let session = world.session_of(uid);
-    if session.and_then(|session| world.selected(session)) != Some(npc) {
-        return Err(NOT_TALKING);
-    }
-    let offers = options(world.refdata(), ref_id).contains(&option);
-    offers.then_some(ref_id).ok_or(NO_NPC)
-}
 
 /// The model of NPC `uid`, if the client of `session` is in the game and
 /// was shown it.

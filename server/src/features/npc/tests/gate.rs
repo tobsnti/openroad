@@ -105,8 +105,8 @@ fn entered(hero: Character) -> (World, SessionId, u32, Vec<(u16, Vec<u8>)>) {
         .add_characters(&model_row(2003, [1, 2, 2], [0, 0]))
         .unwrap();
     refdata.add_npcs(NPCPOS).unwrap();
-    // The tomb's gate, `STORE_TD_GATE` and the Roc's two gates stand one
-    // region east here, in sight from both regions the hero walks to.
+    // The tomb's gate, `STORE_TD_GATE` and the Roc's two gates stand together
+    // here, one region east.
     let buildings = [
         building(
             TOMB_GATE,
@@ -216,16 +216,16 @@ fn a_gate_building_stands_where_its_row_places_it() {
     assert!(shows_jangan(&entry, jangan), "{entry:02x?}");
 }
 
-/// Two regions east the Jangan gate goes out of sight with the smith; one
-/// region back it comes into sight again.
+/// Three squares east the Jangan gate goes out of sight with the smith; one
+/// square back it comes into sight again.
 #[test]
 fn a_gate_building_goes_out_of_sight_and_comes_back() {
-    let (mut world, s, hero, _) = entered(hero(1000.0, 1300.0));
+    let (mut world, s, hero, _) = entered(hero(800.0, 1300.0));
     let smith = world.npcs().next().unwrap().0;
     let jangan = gate(&world, JANGAN_GATE);
-    let mut walk = |region, x| {
+    let mut walk = |x| {
         let to = MovementRequest::ToLocation {
-            region,
+            region: 25000,
             x,
             y: 0,
             z: 1300,
@@ -236,9 +236,8 @@ fn a_gate_building_goes_out_of_sight_and_comes_back() {
         }
         frames(&mut world, s)
     };
-    walk(25001, 1000);
-    assert_eq!(hidden(&walk(25002, 100)), [smith, jangan]);
-    assert!(shows_jangan(&walk(25001, 1000), jangan));
+    assert_eq!(hidden(&walk(1650)), [smith, jangan]);
+    assert!(shows_jangan(&walk(1300), jangan));
 }
 
 /// Selecting the Jangan gate answers `01 <uid> 02 07 08 0000`, as the vSRO
@@ -270,7 +269,7 @@ fn selecting_a_gate_answers_its_options() {
 /// [V Shard, _RefTeleport.BindInteractionMask].
 #[test]
 fn a_gates_options_come_from_its_teleporter() {
-    let (mut world, s, _, _) = entered(hero(1000.0, 1300.0));
+    let (mut world, s, _, _) = entered(by_the_tomb());
     for (building, offered) in [
         (TD_GATE, &[1u8, 9][..]),
         (ROC_GATE, &[0][..]),
@@ -312,7 +311,7 @@ fn a_gate_without_a_teleport_service_refuses_with_3() {
 /// for it is [U].
 #[test]
 fn a_gate_of_the_four_read_further_is_not_answered() {
-    let (mut world, s, _, _) = entered(hero(1000.0, 1300.0));
+    let (mut world, s, _, _) = entered(by_the_tomb());
     let tomb = gate(&world, TOMB_GATE);
     let select = SelectEntityRequest { unique_id: tomb };
     send(&mut world, s, Packet::SelectEntityRequest(select));

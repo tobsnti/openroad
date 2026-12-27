@@ -8,19 +8,14 @@
 //! the `ifguild.txt:NNN` line it came from, so no number here was chosen.
 //!
 //! What is still missing is inside those sections rather than a section of its
-//! own, and each piece is missing for a stated reason: the **GP gauge fill**
-//! stays at zero (the required-GP threshold is server-authoritative — see
-//! below), the roster's **Grade column** stays blank (the `0x3101` record
-//! carries no grade), and **four of the five command verbs** have no wire
-//! (only Join sends `0x70F3`; the rest would each need an invented value, per
-//! §Command's own note).
+//! own: **four of the five commands** do nothing (`on_guild_invite` says why).
 //!
 //! Rects are page-local: the six community pages all share
 //! `ifcommunity.txt`'s `13,61,451,320`, and `community/ui.rs` already spawns
 //! that container — exactly the frame `letter.rs` draws into.
 //!
-//! Two things the original leaves us to decide, both stated rather than
-//! silently done (`docs/re/ui/hud-guild-window.md` §3.10 / §9-U4):
+//! One thing the original leaves us to decide, stated rather than silently done
+//! (`docs/re/ui/hud-guild-window.md` §3.10 / §9-U4):
 //!
 //! * **The two art overflows.** `gil_windo01.ddj` is 588x108 at x=6 (right
 //!   edge 594) and `gil_bar01.ddj` is 376x28 at x=120 (right edge 496), both
@@ -30,12 +25,6 @@
 //!   screenshot), so we **clip at the page's right edge**: the art is drawn at
 //!   its native size inside a clipping node, which keeps the bitmap 1:1 (no
 //!   squash) and keeps the page from painting over the Community frame.
-//! * **The GP gauge fill.** The record carries `guild_points`, but nothing in
-//!   the client's data carries the GP a level *requires* — that threshold is
-//!   server-authoritative and arrives only with the `ifguildlevelup` flow. So
-//!   the gauge track is drawn and the fill stays at zero, and the percent
-//!   readout shows the empty marker, rather than us inventing a maximum.
-//!   [`GuildGpFill`] is the one node a later ticket writes to.
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -46,11 +35,12 @@ use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::community::page::label_static;
 use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare};
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
-use crate::plugins::hud::inventory::ui::format_thousands;
-use crate::plugins::hud::scale::text_px;
+use crate::plugins::hud::gold_amount::format_thousands;
+use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::entities::NetworkId;
+use crate::plugins::net::guild::level::GuildLevel;
 use crate::plugins::net::guild::{GuildAction, GuildRoster};
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 // --- §Create — page chrome, `ifguild.txt:4-63` (3 controls) -----------------
 
@@ -124,9 +114,8 @@ const GP_PERCENT_RECT: (f32, f32, f32, f32) = (168.0, 75.0, 64.0, 14.0);
 /// `GDR_GUILD_INFO_GUILD_POINT_GP` (`:86`, Rect `276,75,129,14`, HAlign 1).
 const GP_VALUE_RECT: (f32, f32, f32, f32) = (276.0, 75.0, 129.0, 14.0);
 /// `GDR_GUILD_INFO_GUILD_POINT_BTN:CIFButton` (`:67`, Rect `410,72,0,0`) —
-/// art-sized `com_donation_button.ddj`, measured 16x16. Drawn as art only: the
-/// GP donation flow is `ifguildpointup.txt`, a separate child of #25, and a
-/// button that opens nothing would be a dead wire.
+/// art-sized `com_donation_button.ddj`, measured 16x16. It opens the box of
+/// `super::guild_points`.
 const GP_BUTTON_POS: (f32, f32) = (410.0, 72.0);
 const GP_BUTTON_SIZE: (f32, f32) = (16.0, 16.0);
 const GP_BUTTON_DDJ: &str = "media://interface/ifcommon/com_donation_button.ddj";
@@ -173,12 +162,27 @@ fn field_text(field: GuildInfoField, data: Option<&packets::agent::guild::GuildD
             .find(|m| m.is_master())
             .map(|m| m.name.clone())
             .unwrap_or_else(|| EMPTY.to_string()),
-        // Count only — the per-level member *cap* is server-side (it never
-        // reaches the client), so no "n/max" is rendered.
-        GuildInfoField::MemberCount => data.member_count.to_string(),
-        // See the module doc: no GP threshold exists client-side.
-        GuildInfoField::GpPercent => EMPTY.to_string(),
-        GuildInfoField::GpValue => format_thousands(u64::from(data.guild_points)),
+        GuildInfoField::MemberCount => {
+            let room = GuildLevel::of(data.level).map_or(0, |level| level.members);
+            format!("{} / {room}", data.members.len())
+        }
+        GuildInfoField::GpPercent => format!("{}%", (gp_ratio(data) * 100.0) as u32),
+        GuildInfoField::GpValue => format!("{} / {}", data.guild_points, gp_needed(data)),
+    }
+}
+
+/// The points the guild's next level costs. Where there is none, the original
+/// shows 0 as well [F OpenVSRO, e404152d5].
+fn gp_needed(data: &packets::agent::guild::GuildData) -> u32 {
+    let next = GuildLevel::of(data.level).and_then(|level| level.next.as_ref());
+    next.map_or(0, |price| price.points)
+}
+
+/// The points the guild has, of those its next level costs. It can have more.
+fn gp_ratio(data: &packets::agent::guild::GuildData) -> f32 {
+    match gp_needed(data) {
+        0 => 0.0,
+        needed => data.guild_points as f32 / needed as f32,
     }
 }
 
@@ -233,6 +237,10 @@ const SORT_CAP_RIGHT_DDJ: &str = "media://interface/guild/gil_shape.ddj";
 /// 170+44 = 214 vs 211 (−3), 211+52 = 263 vs 261 (−2). Those seams are how
 /// vanilla butts the header plates together, so they are reproduced verbatim
 /// rather than "corrected" to a clean tiling.
+///
+/// The third one is `UIIT_STT_GRADE` in the tree, which the English text data
+/// calls "Level", like the second. What its column shows is the position, so it
+/// is headed by that word here.
 const SORT_BUTTONS: [(f32, f32, &str, &str, &str); 4] = [
     (
         39.0,
@@ -252,8 +260,8 @@ const SORT_BUTTONS: [(f32, f32, &str, &str, &str); 4] = [
         211.0,
         52.0,
         "media://interface/guild/gil_subj_button04.ddj",
-        "UIIT_STT_GRADE",
-        "Grade",
+        "UIIT_STT_GUILD_POSITION",
+        "Position",
     ),
     (
         261.0,
@@ -282,7 +290,7 @@ const SLOT_NAME: (f32, f32, f32, f32) = (62.0, 7.0, 84.0, 14.0);
 /// `GDR_GMS_LEVEL` (`:53`, `160,7,26,14`, HAlign 1).
 const SLOT_LEVEL: (f32, f32, f32, f32) = (160.0, 7.0, 26.0, 14.0);
 /// `GDR_GMS_GRADE` (`:34`, `199,7,40,14`, HAlign 1).
-const SLOT_GRADE: (f32, f32, f32, f32) = (199.0, 7.0, 40.0, 14.0);
+const SLOT_POSITION: (f32, f32, f32, f32) = (199.0, 7.0, 40.0, 14.0);
 /// `GDR_GMS_DONATEDGP` (`:15`, `254,7,48,14`, HAlign 1).
 const SLOT_DONATED_GP: (f32, f32, f32, f32) = (254.0, 7.0, 48.0, 14.0);
 
@@ -298,13 +306,8 @@ pub struct GuildRosterCell {
 pub enum RosterColumn {
     Name,
     Level,
-    /// `UIIT_STT_GRADE`. **Deliberately blank**: the `0x3101` roster record
-    /// (`packets::agent::guild::GuildMember`) carries no grade/rank field —
-    /// it has the character level, the guild points, the permission bits and
-    /// the grant-name `nickname`, none of which *is* a grade. Filling this
-    /// from `nickname` or from the permission bits would be inventing the
-    /// column's meaning, so it renders empty until a capture names it.
-    Grade,
+    /// Master or member `[F OpenVSRO, e404152d5]`.
+    Position,
     DonatedGp,
 }
 
@@ -313,14 +316,24 @@ pub enum RosterColumn {
 pub struct GuildRosterOnline(pub usize);
 
 /// The per-row cells for a member, or the empty state past the roster's end.
-fn cell_text(column: RosterColumn, member: Option<&packets::agent::guild::GuildMember>) -> String {
+fn cell_text(
+    column: RosterColumn,
+    member: Option<&packets::agent::guild::GuildMember>,
+    ui_strings: &ClientUiStrings,
+) -> String {
     let Some(member) = member else {
         return String::new();
     };
     match column {
         RosterColumn::Name => member.name.clone(),
         RosterColumn::Level => member.level.to_string(),
-        RosterColumn::Grade => String::new(),
+        RosterColumn::Position => {
+            let (key, fallback) = match member.is_master() {
+                true => ("UIIT_STT_LEADER", "Master"),
+                false => ("UIIT_STT_GUILDSMAN", "Member"),
+            };
+            ui_strings.get_or(key, fallback).to_string()
+        }
         RosterColumn::DonatedGp => format_thousands(u64::from(member.guild_points)),
     }
 }
@@ -378,7 +391,7 @@ const NOTICE_BG01_RECT: (f32, f32, f32, f32) = (16.0, 140.0, 408.0, 21.0);
 const NOTICE_OK_RECT: (f32, f32, f32, f32) = (182.0, 145.0, 76.0, 24.0);
 const NOTICE_OK_DDJ: &str = "media://interface/ifcommon/com_button.ddj";
 /// `FontColor=255,255,245,218` — the read pane's Confirm caption.
-pub(super) const NOTICE_OK_COLOR: Color = Color::srgb(1.0, 1.0, 218.0 / 255.0);
+pub(super) const NOTICE_OK_COLOR: Color = Color::srgb(1.0, 245.0 / 255.0, 218.0 / 255.0);
 
 // --- §Command — the action column, `ifguild.txt:477-594` (6 in 5 slots) -----
 
@@ -389,7 +402,7 @@ const COMMAND_X: f32 = 353.0;
 const COMMAND_BTN_SIZE: (f32, f32) = (88.0, 24.0);
 const COMMAND_BTN_DDJ: &str = "media://interface/ifcommon/com_mid_button.ddj";
 /// `FontColor=255,255,245,218` (`ifguild.txt:579` and its five siblings).
-const COMMAND_TEXT_COLOR: Color = Color::srgb(1.0, 1.0, 218.0 / 255.0);
+const COMMAND_TEXT_COLOR: Color = Color::srgb(1.0, 245.0 / 255.0, 218.0 / 255.0);
 
 /// The five slot positions, top to bottom, on a **27** pitch
 /// (`:583,:564,:545,:526,:507`).
@@ -433,16 +446,14 @@ fn command_keys(position_grant: bool) -> [(&'static str, &'static str); 5] {
     ]
 }
 
-/// The one command with a fully sourced request *and* an addressable target:
-/// invite (0x70F3). It sends the click-selected entity's spawn id, which is how
-/// the original addresses it too — the guild window has no target picker of its
-/// own, the world selection is the target.
+/// The one command that works here: invite (0x70F3). It sends the click-selected
+/// entity's spawn id, which is how the original addresses it too — the guild
+/// window has no target picker of its own, the world selection is the target.
 ///
-/// The other four stay presentational. Not for lack of an opcode: expel
-/// (0x70F4) is addressed **by name** and needs a roster row selection this page
-/// does not have yet, and leave/disband/promote each carry one `u32` whose
-/// meaning the decompile does not give (`docs/net-guild-lifecycle.md`), so
-/// sending one would mean inventing its value.
+/// The other four stay presentational. Three are about one member and need a
+/// roster row selection this page does not have yet. A member leaves at an NPC,
+/// as the master disbands and promotes the guild there
+/// (`hud::npc_dialog::guild`): each of these requests names the NPC.
 fn on_guild_invite(
     _: On<Activate>,
     selected: Res<SelectedEntity>,
@@ -540,7 +551,7 @@ pub fn spawn_guild_page(
         font_size: FontSize::Px(text_px(size, s)),
         ..default()
     };
-    let image = |rect: (f32, f32, f32, f32), path: String| {
+    let art = |rect: (f32, f32, f32, f32), path: String| {
         (
             abs_node(rect, s),
             ImageNode {
@@ -548,9 +559,9 @@ pub fn spawn_guild_page(
                 image_mode: NodeImageMode::Stretch,
                 ..default()
             },
-            Pickable::IGNORE,
         )
     };
+    let image = |rect, path| (art(rect, path), Pickable::IGNORE);
 
     // --- §Create -----------------------------------------------------------
 
@@ -624,15 +635,16 @@ pub fn spawn_guild_page(
         MARK_DDJ.to_string(),
     ));
     page.spawn(image(LEADER_RACE_RECT, LEADER_RACE_DDJ.to_string()));
-    page.spawn(image(
-        (
-            GP_BUTTON_POS.0,
-            GP_BUTTON_POS.1,
-            GP_BUTTON_SIZE.0,
-            GP_BUTTON_SIZE.1,
+    let (gp_x, gp_y) = GP_BUTTON_POS;
+    page.spawn((
+        art(
+            (gp_x, gp_y, GP_BUTTON_SIZE.0, GP_BUTTON_SIZE.1),
+            GP_BUTTON_DDJ.to_string(),
         ),
-        GP_BUTTON_DDJ.to_string(),
-    ));
+        Button,
+        Hovered::default(),
+    ))
+    .observe(super::guild_points::on_gp_button);
 
     // GDR_GUILD_INFO_GP_GAUGE — the shared three-node gauge recipe
     // (`hud/gauge.rs`): track (authored rect) / crop (the fill) / art (native).
@@ -804,7 +816,7 @@ pub fn spawn_guild_page(
         for (column, rect) in [
             (RosterColumn::Name, SLOT_NAME),
             (RosterColumn::Level, SLOT_LEVEL),
-            (RosterColumn::Grade, SLOT_GRADE),
+            (RosterColumn::Position, SLOT_POSITION),
             (RosterColumn::DonatedGp, SLOT_DONATED_GP),
         ] {
             page.spawn((
@@ -851,7 +863,7 @@ pub fn spawn_guild_page(
     // The edit button now leads somewhere: the write modal is its own child of
     // #97 (`ifguildnotifywrite.txt`), opened by `notice_write::on_notice_edit`.
     page.spawn((
-        image(NOTICE_EDIT_BTN, NOTICE_EDIT_BTN_DDJ.to_string()),
+        art(NOTICE_EDIT_BTN, NOTICE_EDIT_BTN_DDJ.to_string()),
         Button,
         Hovered::default(),
     ))
@@ -927,13 +939,8 @@ pub fn spawn_guild_page(
 
     // --- §Command — the action column ---------------------------------------
     //
-    // Slot 1 ("Join") is live: it invites the click-selected player via
-    // 0x70F3. The other four stay presentational, and not for lack of an
-    // opcode — expel is name-addressed and needs a roster-row selection this
-    // page does not have, and leave/disband/promote each carry one `u32` whose
-    // meaning the decompile does not give. `letter.rs` set the precedent: draw
-    // the plate and its caption rather than attach an observer that would send
-    // an invented value.
+    // Slot 1 ("Join") is live, the other four are plates with a caption: see
+    // `on_guild_invite`.
     for (slot, (y, (key, fallback))) in COMMAND_YS
         .iter()
         .zip(command_keys(position_grant))
@@ -965,6 +972,11 @@ pub fn spawn_guild_page(
     }
 }
 
+/// Forget the character's guild when leaving the world.
+pub fn forget_guild(mut roster: ResMut<GuildRoster>) {
+    *roster = GuildRoster::default();
+}
+
 /// Push `GuildRoster`'s members onto the six visible rows.
 ///
 /// No scrolling: the `CIFScrollManager` row pool is the shared widget of #56
@@ -973,6 +985,7 @@ pub fn spawn_guild_page(
 pub fn update_guild_roster(
     roster: Res<GuildRoster>,
     asset_server: Res<AssetServer>,
+    tables: Res<Tables>,
     mut cells: Query<(&GuildRosterCell, &mut Text)>,
     mut dots: Query<(&GuildRosterOnline, &mut Node, &mut ImageNode)>,
 ) {
@@ -985,7 +998,7 @@ pub fn update_guild_roster(
         .map(|data| data.members.as_slice())
         .unwrap_or(&[]);
     for (cell, mut text) in cells.iter_mut() {
-        let next = cell_text(cell.column, members.get(cell.row));
+        let next = cell_text(cell.column, members.get(cell.row), &tables.ui_strings);
         if text.0 != next {
             text.0 = next;
         }
@@ -1013,10 +1026,12 @@ fn clipped_width(x: f32, art_w: f32) -> f32 {
     (PAGE_SIZE.0 - x).min(art_w).max(0.0)
 }
 
-/// Push `GuildRoster` onto the six runtime statics whenever the record moves.
+/// Push `GuildRoster` onto the six runtime statics and the gauge whenever the
+/// record moves.
 pub fn update_guild_info(
     roster: Res<GuildRoster>,
     mut fields: Query<(&GuildInfoField, &mut Text)>,
+    mut gauge: Query<&mut Node, With<GuildGpFill>>,
 ) {
     if !roster.is_changed() {
         return;
@@ -1026,6 +1041,10 @@ pub fn update_guild_info(
         if text.0 != next {
             text.0 = next;
         }
+    }
+    let filled = roster.data.as_ref().map_or(0.0, gp_ratio);
+    for mut fill in &mut gauge {
+        fill.width = gauge_fill_width(filled, GP_GAUGE_ART.0 * hud_scale());
     }
 }
 
@@ -1044,7 +1063,7 @@ fn ring(w: f32, h: f32, p: f32) -> [((f32, f32, f32, f32), &'static str); 8] {
 }
 
 #[cfg(test)]
-pub(super) mod test {
+pub(crate) mod test {
     use super::*;
     use packets::agent::guild::{GuildData, GuildMember, GUILD_CLASS_MASTER, GUILD_CLASS_MEMBER};
 
@@ -1119,7 +1138,7 @@ pub(super) mod test {
             SLOT_RACE_MARK,
             SLOT_NAME,
             SLOT_LEVEL,
-            SLOT_GRADE,
+            SLOT_POSITION,
             SLOT_DONATED_GP,
         ] {
             assert!(
@@ -1136,22 +1155,22 @@ pub(super) mod test {
         assert_eq!(SLOT_DONATED_GP.0 + SLOT_DONATED_GP.2, 302.0);
     }
 
-    /// The roster cells bind the record, and the Grade column stays blank:
-    /// `GuildMember` carries no grade field, so filling it would be inventing
-    /// the column's meaning.
     #[test]
-    fn roster_cells_bind_the_member_record_and_leave_grade_blank() {
+    fn roster_cells_bind_the_member_record() {
         let members = record().members;
+        let ui_strings = ClientUiStrings::default();
+        let cell_text = |column, member| cell_text(column, member, &ui_strings);
         let grunt = members.first();
         assert_eq!(cell_text(RosterColumn::Name, grunt), "Grunt");
         assert_eq!(cell_text(RosterColumn::Level, grunt), "40");
+        assert_eq!(cell_text(RosterColumn::Position, grunt), "Member");
+        assert_eq!(cell_text(RosterColumn::Position, members.get(1)), "Master");
         assert_eq!(cell_text(RosterColumn::DonatedGp, grunt), "0");
-        assert_eq!(cell_text(RosterColumn::Grade, grunt), "");
         // past the roster's end every cell is empty, not a stale row
         for column in [
             RosterColumn::Name,
             RosterColumn::Level,
-            RosterColumn::Grade,
+            RosterColumn::Position,
             RosterColumn::DonatedGp,
         ] {
             assert_eq!(cell_text(column, None), "");
@@ -1416,16 +1435,23 @@ pub(super) mod test {
         }
     }
 
-    /// The header binds `GuildRoster`: name, level, the master's name and the
-    /// member count all come from the record, GP is thousands-grouped.
+    /// Name, level and the master's name come from the record, and the members
+    /// and the points stand beside what the level has room for and the next costs.
     #[test]
     fn guild_header_binds_the_guild_record() {
         let data = record();
         assert_eq!(field_text(GuildInfoField::Name, Some(&data)), "Roadmen");
         assert_eq!(field_text(GuildInfoField::Level, Some(&data)), "3");
         assert_eq!(field_text(GuildInfoField::Leader, Some(&data)), "Master");
-        assert_eq!(field_text(GuildInfoField::MemberCount, Some(&data)), "2");
-        assert_eq!(field_text(GuildInfoField::GpValue, Some(&data)), "12,345");
+        assert_eq!(
+            field_text(GuildInfoField::MemberCount, Some(&data)),
+            "2 / 25"
+        );
+        assert_eq!(
+            field_text(GuildInfoField::GpValue, Some(&data)),
+            "12345 / 135000"
+        );
+        assert_eq!(field_text(GuildInfoField::GpPercent, Some(&data)), "9%");
     }
 
     /// A record without a master must not invent one.
@@ -1438,13 +1464,17 @@ pub(super) mod test {
         assert_eq!(field_text(GuildInfoField::Leader, Some(&data)), EMPTY);
     }
 
-    /// No GP threshold exists client-side, so the percent readout stays empty
-    /// and the gauge fill stays at zero even for a guild with points — the
-    /// alternative is inventing a maximum (module doc).
+    /// A guild can have more points than its next level costs, and the highest
+    /// level has no next.
     #[test]
-    fn gp_gauge_stays_empty_until_a_threshold_exists() {
-        let data = record();
-        assert_eq!(field_text(GuildInfoField::GpPercent, Some(&data)), EMPTY);
-        assert_eq!(gauge_fill_width(0.0, GP_GAUGE_ART.0), Val::Px(0.0));
+    fn the_gauge_is_full_at_the_price_and_empty_at_the_highest_level() {
+        let mut data = record();
+        data.guild_points = 202_500;
+        assert_eq!(field_text(GuildInfoField::GpPercent, Some(&data)), "150%");
+        assert_eq!(gauge_fill_width(gp_ratio(&data), 144.0), Val::Px(144.0));
+
+        data.level = 5;
+        assert_eq!(field_text(GuildInfoField::GpPercent, Some(&data)), "0%");
+        assert_eq!(gauge_fill_width(gp_ratio(&data), 144.0), Val::Px(0.0));
     }
 }

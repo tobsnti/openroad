@@ -6,4 +6,5 @@ pub mod layout;
 pub mod loader;
 pub mod node;
 pub mod properties;
+pub mod skin;
 pub mod strings;

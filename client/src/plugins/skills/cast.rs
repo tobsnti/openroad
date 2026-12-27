@@ -29,7 +29,7 @@ use crate::plugins::error_text::{
     Refusal, SKILL_NOT_ENOUGH_HP, SKILL_NOT_ENOUGH_MP, SKILL_NO_TARGET, SKILL_WRONG_WEAPON,
 };
 use crate::plugins::hud::player_mini_info::PlayerVitals;
-use crate::plugins::net::entities::EntityVitals;
+use crate::plugins::net::entities::{EntityVitals, RemoteEntity};
 use crate::plugins::player::Player;
 use crate::plugins::skills::book::SkillBook;
 use crate::plugins::skills::status::{apply_status_effects, IncapacitatedFilter};
@@ -1110,6 +1110,29 @@ pub struct CastLookups<'w, 's> {
     children: Query<'w, 's, &'static Children>,
     busy_wrappers: crate::plugins::player::BusyWrappers<'w, 's>,
     liveness: crate::plugins::combat::TargetLiveness<'w, 's>,
+    kinds: Query<'w, 's, &'static RemoteEntity>,
+}
+
+/// Whom the server is told a cast of `row` is for. An attack is for what is
+/// `selected`; a skill that helps others is for the selected player, else for its
+/// `caster` if it may be. The original refuses that cast with nothing selected
+/// (0x3011) [F OpenVSRO, e404152d5]; here nobody can select their own character,
+/// so it goes to them (ADR-0009). What asks for no target gets none: a self-buff
+/// or an imbue aimed at the selected monster is plausibly refused.
+fn wire_target(
+    row: &SkillDataRow,
+    selected: Option<Entity>,
+    is_player: impl Fn(Entity) -> bool,
+    caster: Option<Entity>,
+) -> Option<Entity> {
+    if row.targets_enemy() {
+        return selected;
+    }
+    if !row.target_required() || !row.targets_ally() {
+        return None;
+    }
+    let own = caster.filter(|_| row.targets_self());
+    selected.filter(|&target| is_player(target)).or(own)
 }
 
 /// Turn [`CastRequest`]s into either the 0x7074 packet (online) or the local
@@ -1151,20 +1174,18 @@ pub fn dispatch_casts(
         children,
         busy_wrappers,
         liveness,
+        kinds,
     } = lookups;
     for request in requests.read() {
         // Any press is newer than the one held for its cooldown.
         queued.clear();
         let Some(local) = local.as_deref() else {
-            // self-buffs/imbues must go out untargeted: aiming them at the
-            // selected monster is a plausible server-side rejection cause
-            // (imbues carry all-zero target columns, `targets_enemy` false)
-            let wire_target = request.target.filter(|_| {
-                skill_data
-                    .get(&(request.skill_id as i32))
-                    .is_none_or(|row| row.targets_enemy())
+            let row = skill_data.get(&(request.skill_id as i32));
+            let is_player = |entity| matches!(kinds.get(entity), Ok(RemoteEntity::Player));
+            let wire_target = row.map_or(request.target, |row| {
+                wire_target(row, request.target, is_player, players.single().ok())
             });
-            if let Some(row) = skill_data.get(&(request.skill_id as i32)) {
+            if let Some(row) = row {
                 // the cooldown gate reads the mirror that on_object_action_
                 // update records at EXECUTION time (our cast's 0xB070) — the
                 // server sends no cooldown packet and enforces silently
@@ -1197,10 +1218,15 @@ pub fn dispatch_casts(
                         info!("skills: {} — target is already dead", row.code_name());
                         continue;
                     }
-                } else if row.targets_enemy() && row.target_required() {
+                } else if row.target_required() && (row.targets_enemy() || row.targets_ally()) {
                     info!("skills: {} needs a target", row.code_name());
                     refusals.write(Refusal::SkillUse(SKILL_NO_TARGET));
                     continue;
+                }
+                // The server ends the running attack for a cast on a player and
+                // walks us to them: stop following the monster.
+                if wire_target.is_some() && !row.targets_enemy() {
+                    active.target = None;
                 }
                 if let Some(target) = request.target {
                     if row.targets_enemy() {
@@ -1285,11 +1311,6 @@ pub fn dispatch_casts(
             // but its damage numbers and hit effects still appear" report,
             // those being timed off the clip that was killed underneath them.
             // The same guard `combat::send_attack_request` already uses.
-            let predict_target = request.target.filter(|_| {
-                skill_data
-                    .get(&(request.skill_id as i32))
-                    .is_some_and(|row| row.targets_enemy())
-            });
             if let (Ok(caster), Some(spec)) = (
                 players.single(),
                 resolve_online_swing(request.skill_id, &skill_data, &skill_effects),
@@ -1302,8 +1323,8 @@ pub fn dispatch_casts(
                 } else if !slot.occupied()
                     && within_cast_range(
                         caster,
-                        predict_target,
-                        weapon.engagement_reach(active.stop_range),
+                        wire_target,
+                        weapon.engagement_reach(row.and_then(SkillDataRow::action_range)),
                         &transforms,
                     )
                 {
@@ -1322,7 +1343,7 @@ pub fn dispatch_casts(
                         damage: None,
                         // The victim still travels, so the cast's projectile
                         // and impact effects have somewhere to fly.
-                        target: predict_target,
+                        target: wire_target,
                         popups: Vec::new(),
                         // No packet yet — SkillSwingStarted files this under
                         // its skill id, claimed once the server's 0xB070
@@ -3058,6 +3079,16 @@ mod tests {
         attack
     }
 
+    /// A skill that helps another, and its caster if `own` is 1.
+    fn aid_columns(own: &str) -> Vec<String> {
+        let mut aid = vec![String::from("0"); 119];
+        aid[8] = "2".into(); // castable
+        aid[22] = "1".into(); // needs a target
+        aid[26] = own.into(); // may target its caster
+        aid[27] = "1".into(); // targets allies
+        aid
+    }
+
     /// Offline the cast gates tell what they turn down: a skill costing more MP
     /// than the player has, and an attack with nothing selected.
     #[test]
@@ -3081,20 +3112,54 @@ mod tests {
     }
 
     /// In the game too: an attack with nothing selected is told, and neither
-    /// swings nor asks the server, which leaves such a request unanswered.
+    /// swings nor asks the server, which leaves such a request unanswered. So is a
+    /// skill for others alone.
     #[test]
-    fn an_attack_without_a_target_stays_here() {
-        let mut app = cast_app([attack_columns()]);
-        app.world_mut().write_message(CastRequest {
-            skill_id: 1,
-            target: None,
-        });
+    fn a_cast_without_a_target_stays_here() {
+        let mut app = cast_app([attack_columns(), aid_columns("0")]);
+        for skill_id in [1, 2] {
+            app.world_mut().write_message(CastRequest {
+                skill_id,
+                target: None,
+            });
+        }
         app.update();
 
         assert_eq!(
             refusals_told(&mut app),
-            [Refusal::SkillUse(SKILL_NO_TARGET)]
+            [Refusal::SkillUse(SKILL_NO_TARGET); 2]
         );
         assert!(app.world().resource::<Messages<SkillSwing>>().is_empty());
+    }
+
+    /// A skill that helps others goes to the selected player. With a monster or
+    /// nothing selected it goes to its caster, if it may.
+    #[test]
+    fn a_skill_that_helps_others_goes_to_a_player() {
+        let mut world = World::new();
+        let [caster, player, monster] = std::array::from_fn(|_| world.spawn_empty().id());
+        for (own, otherwise) in [("1", Some(caster)), ("0", None)] {
+            let row = skill_row(aid_columns(own));
+            let targets = [Some(player), Some(monster), None]
+                .map(|selected| wire_target(&row, selected, |e| e == player, Some(caster)));
+            assert_eq!(targets, [Some(player), otherwise, otherwise]);
+        }
+    }
+
+    /// The server ends the attack for a cast on a player, so the client no longer
+    /// follows the monster.
+    #[test]
+    fn a_cast_on_a_player_ends_the_attack() {
+        let mut app = cast_app([aid_columns("0")]);
+        let [monster, player] = [RemoteEntity::Monster, RemoteEntity::Player]
+            .map(|kind| app.world_mut().spawn(kind).id());
+        app.world_mut().resource_mut::<ActiveAttack>().target = Some(monster);
+        app.world_mut().write_message(CastRequest {
+            skill_id: 1,
+            target: Some(player),
+        });
+        app.update();
+
+        assert_eq!(app.world().resource::<ActiveAttack>().target, None);
     }
 }

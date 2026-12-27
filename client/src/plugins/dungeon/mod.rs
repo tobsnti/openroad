@@ -63,7 +63,8 @@ impl Plugin for DungeonPlugin {
                     .run_if(in_state(GameState::Game))
                     .run_if(gates::offline_gate_scene),
             )
-            .add_systems(OnExit(SceneState::Dungeons), spawn::cleanup_dungeon);
+            .add_systems(OnExit(SceneState::Dungeons), spawn::cleanup_dungeon)
+            .add_systems(OnExit(SceneState::GameWorld), spawn::cleanup_dungeon);
     }
 }
 

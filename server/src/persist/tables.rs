@@ -78,16 +78,26 @@ pub static ITEMS: Table = Table {
     name: "items",
     key: 1,
     columns: &[
-        "serial", "place", "owner", "slot", "ref_id", "count", "wear",
+        "serial",
+        "place",
+        "owner",
+        "slot",
+        "ref_id",
+        "count",
+        "wear",
+        "plus",
+        "max_durability_cut",
     ],
     unique: &["place", "owner", "slot"],
 };
 
-/// The places an item can be in: a character's inventory and avatar slots, and
-/// an account's storage.
+/// The places an item can be in: a character's inventory and avatar slots, an
+/// account's storage, a guild's, and the bag of a pet.
 const INVENTORY: u8 = 0;
 const AVATAR: u8 = 1;
 const STORAGE: u8 = 2;
+pub const GUILD_STORAGE: u8 = 3;
+pub const PET_BAG: u8 = 4;
 
 pub static ITEM_LOG: Table = Table {
     name: "item_log",
@@ -101,6 +111,7 @@ pub static ITEM_LOG: Table = Table {
         "serial",
         "ref_id",
         "amount",
+        "guild_id",
     ],
     unique: &[],
 };
@@ -303,19 +314,21 @@ fn add_lists(rows: &mut Rows, id: u32, lists: Lists) {
     add_items(rows, (AVATAR, id), lists.avatar);
 }
 
-/// A line of the item log: what a character gave to another or got from it, or
-/// threw away or picked up.
+/// A line of the item log: what a character gave to another or to a guild or got
+/// from it, or threw away or picked up.
 pub struct Passed {
-    /// The original's number of the deed.
+    /// The original's number of the deed, or one that it does not have.
     pub operation: u8,
     /// The ids of the character whose line it is and of the other one, 0 for the
-    /// ground.
+    /// ground and for a guild.
     pub character: u32,
     pub other: u32,
     /// The item's serial number and ref, 0 and 0 for gold.
     pub serial: u64,
     pub ref_id: u32,
     pub amount: u64,
+    /// The id of the guild on the other side, or 0.
+    pub guild: u32,
 }
 
 /// The rows of what passed in a change set, in the order it did.
@@ -330,13 +343,14 @@ pub fn add_passed(rows: &mut Rows, change_set: u64, passed: &[Passed]) {
             passed.serial.into(),
             passed.ref_id.into(),
             passed.amount.into(),
+            passed.guild.into(),
         ];
         rows.add(&ITEM_LOG, row);
     }
 }
 
 /// The rows of the items in a place, which is its kind and its owner's id.
-fn add_items(rows: &mut Rows, (place, owner): (u8, u32), items: &[Item]) {
+pub fn add_items(rows: &mut Rows, (place, owner): (u8, u32), items: &[Item]) {
     for item in items {
         let row = vec![
             item.serial.into(),
@@ -346,13 +360,15 @@ fn add_items(rows: &mut Rows, (place, owner): (u8, u32), items: &[Item]) {
             item.ref_id.into(),
             item.count.into(),
             item.wear.into(),
+            item.plus.into(),
+            item.max_durability_cut.into(),
         ];
         rows.add(&ITEMS, row);
     }
 }
 
 /// The items in a place, by their slots.
-fn read_items(
+pub fn read_items(
     store: &(impl Store + ?Sized),
     (place, owner): (u8, u32),
 ) -> Result<Vec<Item>, String> {
@@ -369,6 +385,8 @@ fn read_items(
             ref_id: row.take()?,
             count: row.take()?,
             wear: row.take()?,
+            plus: row.take()?,
+            max_durability_cut: row.take()?,
         });
     }
     items.sort_unstable_by_key(|item| item.slot);

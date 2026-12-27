@@ -29,6 +29,7 @@ pub mod arena;
 pub mod art;
 pub mod autopotion;
 pub mod cast_gauge;
+pub mod change_bar;
 pub mod character_info;
 pub mod chat;
 pub mod chat_bubble;
@@ -47,7 +48,9 @@ pub mod free_pvp;
 pub mod game_guide;
 pub mod game_window;
 pub mod gauge;
+pub mod gold_amount;
 pub mod guild_storage;
+pub mod hide_all;
 pub mod hitcount;
 pub mod inventory;
 pub mod item_mall;
@@ -55,6 +58,7 @@ pub use sro_ui::layout;
 pub mod layer;
 pub mod magic_state_board;
 pub mod main_popup;
+pub mod message_box;
 pub mod minimap;
 pub mod modal_dialog;
 pub mod nameplates;
@@ -73,6 +77,7 @@ pub mod region_banner;
 pub mod scale;
 pub mod shortcuts;
 pub mod skill_window;
+pub mod slot;
 pub mod stall;
 pub mod stall_network;
 pub mod storage;
@@ -84,6 +89,7 @@ pub mod toast;
 pub mod ui_parking;
 pub mod unavailable;
 pub mod underbar;
+pub mod window_order;
 pub mod window_positions;
 pub mod world_anchor;
 pub mod world_map;
@@ -129,6 +135,7 @@ impl Plugin for HudPlugin {
                 appearance_change::AppearanceChangePlugin,
                 arena::ArenaPlugin,
                 autopotion::AutoPotionPlugin,
+                change_bar::ChangeBarPlugin,
                 character_info::CharacterInfoPlugin,
                 chat::ChatPlugin,
                 chat_bubble::ChatBubblePlugin,
@@ -137,9 +144,9 @@ impl Plugin for HudPlugin {
                 cooldown::CooldownPlugin,
                 cos::CosPlugin,
                 cos_command::CosCommandPlugin,
-                cos_status::CosStatusPlugin,
             ),
             (
+                cos_status::CosStatusPlugin,
                 death::DeathPlugin,
                 exchange::ExchangePlugin,
                 free_pvp::FreePvpPlugin,
@@ -154,9 +161,9 @@ impl Plugin for HudPlugin {
                 npc_dialog::NpcDialogPlugin,
                 petition::PetitionPlugin,
                 player_mini_info::PlayerMiniInfoPlugin,
-                quest_reward::QuestRewardPlugin,
             ),
             (
+                quest_reward::QuestRewardPlugin,
                 region_banner::RegionBannerPlugin,
                 scale::HudScalePlugin,
                 skill_window::SkillWindowPlugin,
@@ -201,16 +208,25 @@ impl Plugin for HudPlugin {
                 // The academy member panel. Group 4 for the same arity reason;
                 // the appraisal dialog stays in group 1 where it already sits.
                 academy::AcademyPlugin,
-                // Not a window: parks closed windows' content out of the UI
-                // tree so Bevy's per-frame UI passes skip it.
+            ),
+            (
+                // What serves all windows and is none itself.
+                // Parks closed windows' content out of the UI tree so Bevy's
+                // per-frame UI passes skip it.
                 ui_parking::UiParkingPlugin,
-                // Not a window: the one reader that tells the player a control
-                // does nothing in openroad yet.
+                // The number of pieces on every slot.
+                slot::SlotPlugin,
+                // Which windows are open, and in which order.
+                window_order::WindowOrderPlugin,
+                // The one reader that tells the player a control does nothing
+                // in openroad yet.
                 unavailable::UnavailablePlugin,
-                // Not a window: the Key Map keys whose targets other modules own.
+                // The Key Map keys whose targets other modules own.
                 shortcuts::ShortcutsPlugin,
-                // Not a window: loads resinfo Interface Text layouts and
-                // resolves the art of controls spawned from them.
+                // Takes all windows away and brings them back.
+                hide_all::HideAllPlugin,
+                // Loads resinfo Interface Text layouts and resolves the art of
+                // controls spawned from them.
                 layout::HudLayoutPlugin,
             ),
         ));
@@ -337,7 +353,10 @@ mod test {
         // three were wrong for 955 of the 957 shipped paths; one function with
         // corpus-fed tests replaces them. Pure, no systems, no state.
         // `layer` names what lies above what: constants.
-        const HELPERS: [&str; 10] = [
+        // `message_box` builds the boxes of `ifmessagebox.txt` for whoever asks:
+        // no systems and no state.
+        // `gold_amount` writes an amount of gold and picks its color: two functions.
+        const HELPERS: [&str; 12] = [
             "art",
             "game_window",
             "modal_dialog",
@@ -348,6 +367,8 @@ mod test {
             "quest_reward_confirm",
             "context_menu",
             "layer",
+            "message_box",
+            "gold_amount",
         ];
 
         let registry = registry();

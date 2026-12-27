@@ -13,6 +13,7 @@ use packets::agent::prelude::{EntityEquip, EntityUnequip};
 use packets::Packet;
 use sro_textdata::itemdata::ItemDataRow;
 
+use super::moving::in_slot;
 use super::operation::{NOTHING_THERE, NO_ROOM, NO_SUCH_SLOT};
 use crate::durability::is_broken;
 use crate::features::combat::api as combat;
@@ -285,11 +286,11 @@ fn carry_out(world: &mut World, uid: u32, exchanges: &[Exchange]) {
             let row = new.and_then(|item| row(item, world.refdata()));
             let equipment = row.is_some_and(|row| row.is_equipment());
             let told = match new {
-                Some(_) => Packet::EntityEquip(EntityEquip {
+                Some(item) => Packet::EntityEquip(EntityEquip {
                     unique_id: uid,
                     slot: worn,
                     ref_id,
-                    opt_level: equipment.then_some(0),
+                    opt_level: equipment.then_some(item.plus),
                 }),
                 None => Packet::EntityUnequip(EntityUnequip {
                     unique_id: uid,
@@ -323,10 +324,6 @@ fn tell_speeds(world: &mut World, uid: u32, item: Item) {
     if matches!(kind, Some(Kind::Cloth | Kind::Armour)) {
         update_speeds(world, uid);
     }
-}
-
-fn in_slot(items: &[Item], slot: u8) -> Option<Item> {
-    items.iter().find(|item| item.slot == slot).copied()
 }
 
 fn row(item: Item, refdata: &RefData) -> Option<&ItemDataRow> {

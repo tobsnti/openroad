@@ -44,8 +44,9 @@ use packets::agent::party::{
 
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
-use crate::plugins::hud::game_window::{self, abs_node, spawn_blacksquare};
-use crate::plugins::hud::layer;
+use crate::plugins::hud::game_window::{
+    self, abs_node, box_ground, spawn_blacksquare, spawn_nine_slice,
+};
 use bevy::log::warn_once;
 
 use crate::plugins::config::chat::parse_argb;
@@ -298,7 +299,7 @@ pub fn spawn_match_window(
     );
     commands
         .entity(window.root)
-        .insert((MatchWindowRoot, layer::FRONT_WINDOW))
+        .insert(MatchWindowRoot)
         .entry::<Node>()
         .and_modify(|mut node| node.display = Display::None);
     commands
@@ -341,18 +342,9 @@ pub fn spawn_match_window(
             16.0,
             s,
         );
-        content.spawn(img(
-            BG_TILE_1,
-            format!("{ART_COMMON}bg_tile/com_bg_tile_b.ddj"),
-        ));
-        content.spawn(img(
-            BG_TILE_2,
-            format!("{ART_COMMON}bg_tile/com_bg_tile_b.ddj"),
-        ));
-        content.spawn(img(
-            BG_TILE_3,
-            format!("{ART_COMMON}bg_tile/com_bg_tile_b.ddj"),
-        ));
+        for rect in [BG_TILE_1, BG_TILE_2, BG_TILE_3] {
+            content.spawn(box_ground(&asset_server, rect, s));
+        }
         spawn_blacksquare(content, &asset_server, BLACKSQUARE_RECT, s);
         // The scrollbar track: vanilla's own `_SCROLL` is 232 tall against a
         // 276-tall row band, and with twelve fixed rows plus server paging it
@@ -642,44 +634,6 @@ pub fn spawn_match_window(
             );
         }
     });
-}
-
-/// An 8-piece ring with square corners of `corner` px. The mids butt against the
-/// corners rather than overlapping them, so drawing them last changes nothing.
-fn spawn_nine_slice(
-    parent: &mut RelatedSpawnerCommands<ChildOf>,
-    asset_server: &AssetServer,
-    dir: &str,
-    rect: (f32, f32, f32, f32),
-    corner: f32,
-    s: f32,
-) {
-    let (x, y, w, h) = rect;
-    let (iw, ih) = ((w - 2.0 * corner).max(0.0), (h - 2.0 * corner).max(0.0));
-    let pieces = [
-        ("left_up", (x, y, corner, corner)),
-        ("right_up", (x + w - corner, y, corner, corner)),
-        ("left_side", (x, y + corner, corner, ih)),
-        ("right_side", (x + w - corner, y + corner, corner, ih)),
-        ("left_down", (x, y + h - corner, corner, corner)),
-        (
-            "right_down",
-            (x + w - corner, y + h - corner, corner, corner),
-        ),
-        ("mid_up", (x + corner, y, iw, corner)),
-        ("mid_down", (x + corner, y + h - corner, iw, corner)),
-    ];
-    for (piece, piece_rect) in pieces {
-        parent.spawn((
-            abs_node(piece_rect, s),
-            ImageNode {
-                image: asset_server.load(format!("{dir}{piece}.ddj")),
-                image_mode: NodeImageMode::Stretch,
-                ..default()
-            },
-            Pickable::IGNORE,
-        ));
-    }
 }
 
 /// A horizontal 3-piece bar (`com_bar01_` / `com_bar02_`): fixed caps, stretched

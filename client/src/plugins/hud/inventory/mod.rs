@@ -12,7 +12,10 @@ pub mod tooltip;
 pub mod ui;
 pub mod use_on_item;
 
+use std::time::Duration;
+
 use bevy::prelude::*;
+use bevy::time::common_conditions::on_timer;
 
 use crate::plugins::cursor::pointer_over_ui;
 
@@ -30,7 +33,6 @@ impl Plugin for InventoryPlugin {
             .init_resource::<use_on_item::UseOnItemConfirm>()
             .init_resource::<drop_item::DropConfirm>()
             .init_resource::<split::SplitPrompt>()
-            .init_resource::<split::SplitAmount>()
             .add_message::<drop_item::DroppedOnNothing>()
             .add_systems(OnEnter(SceneState::GameWorld), ui::spawn_inventory_window)
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_inventory_window)
@@ -85,16 +87,13 @@ impl Plugin for InventoryPlugin {
                     ),
                     // Its own group: the first is at Bevy's 20-system tuple
                     // limit and the second is the drop-to-ground flow, which
-                    // this has nothing to do with. The split box joins here
-                    // for the arity, not for an order — `sync_split_amount`
-                    // reads the box `sync_split_modal` spawned and
-                    // `close_split_with_window` follows the window's own open
-                    // flag, both of which hold whichever way round they run.
+                    // this has nothing to do with.
                     (
                         model::predict_ammo_consumption,
+                        model::run_rents.run_if(on_timer(Duration::from_secs(1))),
+                        paperdoll::turn_paperdoll,
                         split::sync_split_modal,
-                        split::sync_split_amount,
-                        split::close_split_with_window,
+                        split::watch_split_modal,
                     ),
                 )
                     .run_if(super::hud_scenes.or_else(in_state(SceneState::WorldSandbox))),

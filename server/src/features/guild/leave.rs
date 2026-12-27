@@ -31,6 +31,8 @@ fn leave(world: &mut World, session: SessionId, request: GuildLeaveRequest) -> R
         Err(WRONG_NPC)
     } else if guild(world, number).is_master(place) {
         return Err(Reason::NotHandled);
+    } else if guild(world, number).is_holder(place) {
+        Err(STORAGE_IN_USE)
     } else {
         roster::leave(world, number, place, GUILD_LEFT);
         Ok(())
@@ -52,6 +54,7 @@ fn expel(world: &mut World, session: SessionId, request: GuildKickRequest) -> Re
         Err(PERMISSION_DENIED)
     } else {
         match target.ok_or(Reason::NotHandled)? {
+            target if guild.is_holder(target) => Err(STORAGE_IN_USE),
             target if target == place => Err(CANT_EXPEL_ONESELF),
             target if guild.is_master(target) => Err(CANT_EXPEL_MASTER),
             target => {

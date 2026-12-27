@@ -130,6 +130,9 @@ pub struct SheenSettings {
     /// onto every EnvMap resource, most visibly the garment paper
     /// talismans. The chrome term is the faithful exe stage only.)
     pub rim_mode: f32,
+    /// How opaque the surface is; below 1 it needs `AlphaMode::Blend`. The
+    /// base's own alpha cannot say it, that is the sheen mask.
+    pub opacity: f32,
 }
 
 impl Default for SheenSettings {
@@ -148,6 +151,7 @@ impl Default for SheenSettings {
             rim_power: 3.0,
             shine_pow: 1.0,
             rim_mode: 0.0,
+            opacity: 1.0,
         }
     }
 }

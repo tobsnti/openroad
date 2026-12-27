@@ -14,18 +14,24 @@ use super::model::{QuickSlots, SlotAction, PAGES, SLOTS_PER_PAGE};
 use crate::net::out::NetOut;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
-use crate::plugins::textdata::ClientSkillData;
+use crate::plugins::textdata::Tables;
 
 /// The mark of a record whose quickslots the client takes. With any other the
 /// original lays out the bar anew and sends this one first
 /// [F OpenVSRO, e404152d5].
 pub(super) const MARK: u8 = 7;
 
-/// What a slot holds, on the wire: a skill, what lies in a slot of the bag, or
-/// what is worn in one [F OpenVSRO, e404152d5].
+/// What a slot holds, on the wire: a skill, what lies in a slot of the bag, what
+/// is worn in one, or an action [F OpenVSRO, e404152d5].
 const SKILL: u8 = 73;
 const IN_THE_BAG: u8 = 70;
 const WORN: u8 = 71;
+const ACTION: u8 = 74;
+
+/// The command id in the data of an [`ACTION`]. The byte above is 100 for the
+/// first panel of the action window, one more for the next [F OpenVSRO,
+/// e404152d5].
+const COMMAND: u32 = 0xFF_FFFF;
 
 /// The slot of the right mouse button comes first on the wire, then the pages.
 const SLOTS: usize = 1 + (PAGES * SLOTS_PER_PAGE) as usize;
@@ -46,13 +52,13 @@ impl Kept {
 
     /// The server has `hotkeys`. Also gives what they are here, the slot of the
     /// right mouse button first. A slot whose item is gone is empty here, and the
-    /// next [`save_quickslots`] says so. One with an action or a command for a pet
-    /// looks empty, for this bar cannot hold them yet, and is left as it is.
+    /// next [`save_quickslots`] says so. One with a command for a pet looks empty,
+    /// for this bar cannot hold them yet, and is left as it is.
     pub(super) fn hotkeys(
         player: Entity,
         hotkeys: &[Hotkey],
         inventory: &[InventoryItem],
-        skill_data: &ClientSkillData,
+        tables: &Tables,
     ) -> (Kept, [Option<SlotAction>; SLOTS]) {
         let mut has = [EMPTY; SLOTS];
         let mut actions = [None; SLOTS];
@@ -60,8 +66,14 @@ impl Kept {
             let (slot, data) = (usize::from(hotkey.slot), hotkey.data);
             let action = match hotkey.kind {
                 SKILL => {
-                    let known = skill_data.get(&(data as i32));
+                    let known = tables.skill_data.get(&(data as i32));
                     known.map(|_| SlotAction::Skill { ref_id: data })
+                }
+                ACTION => {
+                    let known = tables.action_commands.get(data & COMMAND);
+                    known.map(|row| SlotAction::Action {
+                        command: row.command_id,
+                    })
                 }
                 IN_THE_BAG | WORN => {
                     let mut items = inventory.iter();
@@ -81,10 +93,13 @@ impl Kept {
     }
 }
 
-/// Sends the slots that differ from what the server has of them.
+/// Takes off the bar what the character has no more of [F OpenVSRO, e404152d5:
+/// CNIFUnderMenuBar::RefreshItemShortcuts], and sends the slots that differ from what the
+/// server has of them.
 pub fn save_quickslots(
-    quickslots: Res<QuickSlots>,
+    mut quickslots: ResMut<QuickSlots>,
     players: Query<(Entity, Ref<Inventory>), With<Player>>,
+    tables: Res<Tables>,
     mut kept: ResMut<Kept>,
     out: NetOut,
 ) {
@@ -97,7 +112,21 @@ pub fn save_quickslots(
     let Some((_, has)) = kept.0.as_mut().filter(|(of, _)| *of == player) else {
         return;
     };
-    let now = wire(&quickslots, &inventory);
+    let gone = |held: &Option<SlotAction>| match held {
+        Some(SlotAction::Item { ref_id }) => inventory.slot_of(*ref_id).is_none(),
+        _ => false,
+    };
+    let one_is = quickslots
+        .slots
+        .iter()
+        .chain([&quickslots.special])
+        .any(gone);
+    if one_is {
+        let bar = &mut *quickslots;
+        let bar = bar.slots.iter_mut().chain([&mut bar.special]);
+        bar.filter(|held| gone(held)).for_each(|held| *held = None);
+    }
+    let now = wire(&quickslots, &inventory, &tables);
     for (slot, (now, has)) in (0..).zip(now.into_iter().zip(has)) {
         if now != *has {
             let (content_kind, data) = now;
@@ -113,22 +142,25 @@ pub fn save_quickslots(
 
 /// The bar in the wire's words. A slot whose item the character has no more of is
 /// empty there.
-fn wire(quickslots: &QuickSlots, inventory: &Inventory) -> [Held; SLOTS] {
+fn wire(quickslots: &QuickSlots, inventory: &Inventory, tables: &Tables) -> [Held; SLOTS] {
     let lies = |ref_id: u32| -> Option<Held> {
-        let holds = |slot: &u8| {
-            inventory
-                .get(*slot)
-                .is_some_and(|item| item.ref_id == ref_id)
+        let slot = inventory.slot_of(ref_id)?;
+        let kind = if slot < BAG_FIRST_SLOT {
+            WORN
+        } else {
+            IN_THE_BAG
         };
-        let bag = (BAG_FIRST_SLOT..inventory.size()).find(holds);
-        let worn = (0..BAG_FIRST_SLOT).find(holds);
-        let bag = bag.map(|slot| (IN_THE_BAG, slot.into()));
-        bag.or(worn.map(|slot| (WORN, slot.into())))
+        Some((kind, slot.into()))
     };
-    let held = |action| match action {
-        Some(SlotAction::Skill { ref_id }) => Some((SKILL, ref_id)),
-        Some(SlotAction::Item { ref_id }) => lies(ref_id),
-        None => None,
+    let held = |action: Option<SlotAction>| -> Option<Held> {
+        match action? {
+            SlotAction::Skill { ref_id } => Some((SKILL, ref_id)),
+            SlotAction::Item { ref_id } => lies(ref_id),
+            SlotAction::Action { command } => {
+                let panel = tables.action_commands.get(command)?.group;
+                Some((ACTION, ((99 + u32::from(panel)) << 24) | command))
+            }
+        }
     };
     let mut slots = [EMPTY; SLOTS];
     slots[0] = held(quickslots.special).unwrap_or(EMPTY);
@@ -141,13 +173,14 @@ fn wire(quickslots: &QuickSlots, inventory: &Inventory) -> [Held; SLOTS] {
 #[cfg(test)]
 mod tests {
     use packets::agent::character_data::{ItemTypeData, PlayerExtras, RentInfo};
+    use sro_textdata::actionwnddata::ActionWndData;
 
     use super::super::model::seed_quickslots_from_character_info;
     use super::*;
     use crate::assets::textdata::skilldata::SkillDataRow;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::net::character_info::CharacterInfo;
-    use crate::plugins::textdata::Tables;
+    use crate::plugins::textdata::{ClientActionCommands, ClientSkillData};
 
     const HERB: u32 = 5;
     const SMASH: u32 = 1374;
@@ -170,8 +203,11 @@ mod tests {
         columns[1] = SMASH.to_string();
         let row = sro_textdata::Table::<SkillDataRow>::parse(&columns.join("\t")).unwrap();
         let rows = row.into_rows().into_iter();
+        let actions = [1002, 1006, 1008, 1016].map(|id| format!("{id}\t1\t\t\t\t1\t0"));
+        let actions = ActionWndData::parse(&actions.join("\r\n")).unwrap();
         let tables = Tables {
             skill_data: ClientSkillData::from_rows(rows.map(|row| (SMASH as i32, row))),
+            action_commands: ClientActionCommands::from_table(actions),
             ..default()
         };
         let extras = PlayerExtras {
@@ -219,20 +255,23 @@ mod tests {
     }
 
     /// The first slot of the wire is that of the right mouse button. The slot
-    /// whose item is gone is emptied, the one with an action is not touched.
+    /// whose item is gone is emptied, the one with a command for a pet is not
+    /// touched.
     #[test]
     fn what_the_server_kept_lies_on_the_bar_again() {
         let kept = vec![
             on(0, SKILL, SMASH),
             on(1, IN_THE_BAG, 13),
             on(2, IN_THE_BAG, 20),
-            on(3, 74, 0x6400_03EA),
+            on(3, ACTION, 0x6400_03EA),
+            on(4, 37, 1),
             on(40, SKILL, SMASH),
         ];
         let mut app = entered(MARK, kept);
         let bar = app.world().resource::<QuickSlots>();
         assert_eq!(bar.special, Some(SKILL_ON_IT));
-        assert_eq!(bar.slots[..3], [Some(HERB_ON_IT), None, None]);
+        let attack = Some(SlotAction::Action { command: 1002 });
+        assert_eq!(bar.slots[..4], [Some(HERB_ON_IT), None, attack, None]);
         assert_eq!(bar.slots[39], Some(SKILL_ON_IT));
         assert_eq!(sent(&mut app), [told(2, 0, 0)]);
         app.update();
@@ -257,13 +296,22 @@ mod tests {
         inventory.slots[20] = None;
         app.update();
         assert_eq!(sent(&mut app), [told(5, 0, 0)]);
+        let bar = app.world().resource::<QuickSlots>();
+        assert_eq!(bar.slots[4], None, "the last herb leaves the bar");
     }
 
     /// Without the mark there is nothing to take, and the client says so first.
+    /// Then it lays out the four actions a new character has.
     #[test]
     fn a_bar_without_the_mark_is_laid_out_anew() {
         let mut app = entered(0, vec![on(1, SKILL, SMASH)]);
-        assert_eq!(sent(&mut app), [(0x7158, vec![0, MARK])]);
-        assert_eq!(app.world().resource::<QuickSlots>().slots[0], None);
+        let anew = [
+            (0x7158, vec![0, MARK]),
+            told(1, ACTION, 0x6400_03EA),
+            told(2, ACTION, 0x6400_03F0),
+            told(3, ACTION, 0x6400_03EE),
+            told(4, ACTION, 0x6400_03F8),
+        ];
+        assert_eq!(sent(&mut app), anew);
     }
 }

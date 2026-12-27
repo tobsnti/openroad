@@ -7,15 +7,18 @@
 //! [`WndPosSlot`] and store the anchor in `user_settings.yaml` instead of the
 //! original's file (see `settings::window_positions` for why).
 //!
-//! A window opts in by carrying [`PersistedWindow`] on its root. Everything
-//! else here is two systems:
+//! A window opts in by carrying [`PersistedWindow`] on its root. A window that
+//! carries a [`Stand`] has a place of its own until the player drags it. The rest
+//! is two systems and an observer:
 //!
+//! * **stand** — put a new window where the original has it, and again when the
+//!   resolution changes.
 //! * **restore** — on spawn, apply the saved anchor if there is one. It rides
 //!   `Added<PersistedWindow>` rather than a load-time latch, so a window that
 //!   opens after the settings file loads still gets its position (#647: the
 //!   apply mechanism is change detection, never `Plugin::build`).
-//! * **record** — on mouse-button *release*, copy each persisted window's
-//!   current anchor into [`GameOptions`]. Writing during the drag would push a
+//! * **record** — when the player lets go of a title bar, copy the anchor of
+//!   *that* window into [`GameOptions`]. Writing during the drag would push a
 //!   new value every frame, and `persistence::save_on_change` would rewrite
 //!   the settings file every frame with it.
 //!
@@ -29,14 +32,50 @@
 //! the original's file, so its legal negative offsets never reach this code.
 
 use bevy::prelude::*;
+use bevy::ui::UiSystems;
 use bevy::window::PrimaryWindow;
 
+use crate::plugins::hud::game_window::{anchor_of, ChromeDragTarget};
+use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::settings::window_positions::WndPosSlot;
 
 /// Marks a window root whose position is remembered, and which slot it is.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct PersistedWindow(pub WndPosSlot);
+
+/// Where the original puts a window, for as long as the player has not dragged it
+/// [F OpenVSRO, e404152d5: `CGInterface::ArrangeWindows`, `CIFMainPopup::SetPanel`].
+#[derive(Component, Debug, Clone, Copy)]
+pub enum Stand {
+    /// At the right: the bag and the pages that share its frame.
+    Right,
+    /// At the left: the character page of that frame.
+    Left,
+    /// At the left and halfway up: a shop, a storage, the window of an NPC.
+    LeftMiddle,
+}
+
+/// The gap to the side of the screen, in window units (`SCREEN_MARGIN`).
+const SIDE_GAP: f32 = 80.0;
+
+/// The room below the pages of the main window, in window units.
+const BOTTOM_GAP: f32 = 200.0;
+
+impl Stand {
+    /// The `(right, top)` anchor of a window of `size` in a `viewport`, at HUD scale `s`.
+    fn anchor(self, size: (f32, f32), viewport: (f32, f32), s: f32) -> (f32, f32) {
+        let at_right = SIDE_GAP * s;
+        let at_left = viewport.0 - size.0 - SIDE_GAP * s;
+        let low = viewport.1 - size.1 - BOTTOM_GAP * s;
+        let anchor = match self {
+            Stand::Right => (at_right, low),
+            Stand::Left => (at_left, low),
+            Stand::LeftMiddle => (at_left, (viewport.1 - size.1) / 2.0),
+        };
+        clamp_anchor(anchor, size, viewport)
+    }
+}
 
 /// How much of a restored window must stay inside the viewport for its title
 /// bar to remain grabbable. One title-bar height's worth of chrome.
@@ -46,7 +85,13 @@ pub struct WindowPositionsPlugin;
 
 impl Plugin for WindowPositionsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (restore_window_positions, record_window_positions));
+        // before the layout, so that a window is never drawn anywhere else first
+        app.add_systems(
+            PostUpdate,
+            (stand_windows, restore_window_positions)
+                .chain()
+                .before(UiSystems::Layout),
+        );
     }
 }
 
@@ -67,20 +112,46 @@ pub fn clamp_anchor(anchor: (f32, f32), size: (f32, f32), viewport: (f32, f32)) 
     (right.clamp(right_min, right_max), top.clamp(0.0, top_max))
 }
 
+fn viewport_size(primary: &Query<&Window, With<PrimaryWindow>>) -> (f32, f32) {
+    primary
+        .single()
+        .map(|w| (w.width(), w.height()))
+        .unwrap_or((1280.0, 720.0))
+}
+
+/// Put the windows nobody has dragged where they stand.
+fn stand_windows(
+    primary: Query<&Window, With<PrimaryWindow>>,
+    mut windows: Query<(Ref<Stand>, &mut Node)>,
+    mut last: Local<(f32, f32)>,
+) {
+    let viewport = viewport_size(&primary);
+    let resized = std::mem::replace(&mut *last, viewport) != viewport;
+    for (stand, mut node) in windows.iter_mut() {
+        if !resized && !stand.is_added() {
+            continue;
+        }
+        let (Val::Px(w), Val::Px(h)) = (node.width, node.height) else {
+            continue;
+        };
+        let (right, top) = stand.anchor((w, h), viewport, hud_scale());
+        node.right = Val::Px(right);
+        node.top = Val::Px(top);
+    }
+}
+
 /// Apply the saved anchor to a window that just spawned.
 fn restore_window_positions(
     options: Res<GameOptions>,
     primary: Query<&Window, With<PrimaryWindow>>,
-    mut windows: Query<(&PersistedWindow, &mut Node), Added<PersistedWindow>>,
+    mut windows: Query<(Entity, &PersistedWindow, &mut Node), Added<PersistedWindow>>,
+    mut commands: Commands,
 ) {
     if windows.is_empty() {
         return;
     }
-    let viewport = primary
-        .single()
-        .map(|w| (w.width(), w.height()))
-        .unwrap_or((1280.0, 720.0));
-    for (persisted, mut node) in windows.iter_mut() {
+    let viewport = viewport_size(&primary);
+    for (root, persisted, mut node) in windows.iter_mut() {
         let Some(anchor) = options.windows.get(persisted.0) else {
             continue;
         };
@@ -90,31 +161,34 @@ fn restore_window_positions(
         let (right, top) = clamp_anchor(anchor, (w, h), viewport);
         node.right = Val::Px(right);
         node.top = Val::Px(top);
+        commands.entity(root).remove::<Stand>();
     }
 }
 
-/// Record where the player let go of a window.
-fn record_window_positions(
-    buttons: Res<ButtonInput<MouseButton>>,
-    mut options: ResMut<GameOptions>,
+/// Record where the player let go of a window. An observer on its title bar: the pages
+/// of the main window share a slot, so the ones that were not dragged must not write it.
+pub(super) fn record_dragged_window(
+    drag: On<PointerDragEnd>,
+    targets: Query<&ChromeDragTarget>,
     windows: Query<(&PersistedWindow, &Node)>,
+    mut options: ResMut<GameOptions>,
 ) {
-    if !buttons.just_released(MouseButton::Left) {
+    let Ok(target) = targets.get(drag.entity) else {
         return;
-    }
-    let mut changed = false;
-    for (persisted, node) in windows.iter() {
-        let (Val::Px(right), Val::Px(top)) = (node.right, node.top) else {
-            continue;
-        };
-        // bypass_change_detection: writing the map is what decides whether the
-        // settings file is rewritten, so only a real move may mark it changed
-        changed |= options
-            .bypass_change_detection()
-            .windows
-            .set(persisted.0, (right, top));
-    }
-    if changed {
+    };
+    let Ok((persisted, node)) = windows.get(target.0) else {
+        return;
+    };
+    let Some(anchor) = anchor_of(node) else {
+        return;
+    };
+    // bypass_change_detection: writing the map is what decides whether the
+    // settings file is rewritten, so only a real move may mark it changed
+    let moved = options
+        .bypass_change_detection()
+        .windows
+        .set(persisted.0, anchor);
+    if moved {
         options.set_changed();
     }
 }
@@ -122,6 +196,61 @@ fn record_window_positions(
 #[cfg(test)]
 mod test {
     use super::*;
+
+    /// The bag stands at the right and the shop at the left, so what is bought or sold
+    /// can be dragged from one to the other.
+    #[test]
+    fn the_bag_and_the_shop_never_overlap() {
+        let screen = (1440.0, 900.0);
+        for s in [1.0, 1.5] {
+            let (bag, shop) = ((388.0 * s, 408.0 * s), (254.0 * s, 370.0 * s));
+            let (bag_right, _) = Stand::Right.anchor(bag, screen, s);
+            let (shop_right, _) = Stand::LeftMiddle.anchor(shop, screen, s);
+            assert_eq!(bag_right, 80.0 * s);
+            assert_eq!(screen.0 - shop_right - shop.0, 80.0 * s);
+            assert!(bag_right + bag.0 < shop_right);
+        }
+        assert_eq!(
+            Stand::Right.anchor((388.0, 408.0), screen, 1.0),
+            (80.0, 900.0 - 408.0 - 200.0)
+        );
+    }
+
+    /// A window follows the resolution until the player drags it.
+    #[test]
+    fn a_dragged_window_keeps_its_place() {
+        let mut app = App::new();
+        app.add_systems(Update, stand_windows);
+        let screen = app
+            .world_mut()
+            .spawn((
+                Window {
+                    resolution: (1440, 900).into(),
+                    ..default()
+                },
+                PrimaryWindow,
+            ))
+            .id();
+        let bag = Node {
+            width: Val::Px(388.0),
+            height: Val::Px(408.0),
+            ..default()
+        };
+        let still = app.world_mut().spawn((bag.clone(), Stand::Right)).id();
+        let dragged = app.world_mut().spawn((bag, Stand::Right)).id();
+        let anchor = |app: &App, root| anchor_of(app.world().get::<Node>(root).unwrap());
+        app.update();
+        let before = anchor(&app, dragged);
+        app.world_mut().entity_mut(dragged).remove::<Stand>();
+        app.world_mut()
+            .get_mut::<Window>(screen)
+            .unwrap()
+            .resolution
+            .set(1024.0, 768.0);
+        app.update();
+        assert_eq!(anchor(&app, dragged), before);
+        assert_ne!(anchor(&app, still), before);
+    }
 
     /// A window saved at a sane position is restored verbatim.
     #[test]

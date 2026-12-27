@@ -25,7 +25,7 @@ use packets::agent::prelude::{
     CelestialPosition, CelestialUpdate, CharacterDataBegin, CharacterDataBody, CharacterDataEnd,
     EntitySpeedUpdate, GameReady, GameReset, GameResetComplete, MovementAngleResponse,
     MovementPositionUpdate, MovementRequest, MovementResponse, SingleEntityDespawn,
-    SingleEntitySpawn, TeleportResponse, MOTION_STATE_WALK,
+    SingleEntitySpawn, TeleportResponse, LIFE_STATE_DEAD, MOTION_STATE_WALK,
 };
 use packets::Packet;
 
@@ -40,8 +40,11 @@ use crate::net::{log_spawn_notes, read_single_spawn, GroupSpawnBuffer};
 use crate::plugins::camera::{
     despawn_cinematic_camera, spawn_game_camera, CinematicCamera, CinematicCamera2, PlayerCamera,
 };
-use crate::plugins::combat::{ActiveAttack, Dying, EntityDied, Slain};
+use crate::plugins::capes::{wear, CapeCut, OutfitChange};
+use crate::plugins::combat::{ActiveAttack, Dying, EntityDied, Fallen, Slain};
 use crate::plugins::cursor::interactions::GameCursorTarget;
+use crate::plugins::dungeon::spawn::PendingArrivalSnap;
+use crate::plugins::dungeon::{ActiveDungeon, EnterDungeon, LeaveDungeon};
 use crate::plugins::dynamic_resource_loader::{
     AttachmentRareAura, AttachmentShine, MirroredResource, PendingItemAttachment,
     PreferredAnimationGroup, UnloadedResource,
@@ -54,10 +57,12 @@ use crate::plugins::map::terrain::{Terrain, TerrainLoadState};
 use crate::plugins::nav::NavLocation;
 use crate::plugins::net::character_info::{CharacterInfo, MovementSpeed};
 use crate::plugins::net::entities::{
-    CharacterRef, DisplayName, DropRarity, EntityVitals, MonsterRarity, NeedsGroundSnap,
+    CharacterRef, DisplayName, DropRarity, EntityVitals, Loot, MonsterRarity, NeedsGroundSnap,
     NetworkEntities, NetworkId, RemoteEntity, RemoteMovement, SealDrop, UniqueMonster,
 };
 use crate::plugins::net::inventory::Inventory;
+use crate::plugins::net::stall::{StallModel, StallOwner};
+use crate::plugins::player::body_shape::BodyShape;
 use crate::plugins::player::{
     spawn_player_character, Player, PlayerCommands, PlayerConfig, PlayerMoveOrder,
 };
@@ -265,6 +270,7 @@ fn spawn_selected_player(
         // equipped weapon overrides it below.
         PreferredAnimationGroup("sword".to_string()),
         transform,
+        BodyShape(char.scale),
         Visibility::default(),
     ));
     if needs_winding_reversal(&transform.to_matrix()) {
@@ -273,6 +279,7 @@ fn spawn_selected_player(
     if let Some(path) = char_row.resource_path() {
         player.insert(UnloadedResource(asset_server.load(path)));
     }
+    player.insert((StallModel::of(char_row), CapeCut::of(char_row)));
     let player_entity = player.id();
 
     attach_character_equipment(
@@ -457,6 +464,8 @@ fn dismiss_loading_overlay_when_ready(
     player: Query<&Children, With<Player>>,
     body_wrappers: Query<(), With<SpawnedFromResource>>,
     terrain: Query<Option<&TerrainLoadState>, With<Terrain>>,
+    dungeon: Option<Res<ActiveDungeon>>,
+    arriving: Option<Res<PendingArrivalSnap>>,
     // The overlay owns the only gauge in this scene: the boot screen's is
     // despawned by `teardown_loading_screen` on `OnExit(SceneState::Loading)`,
     // and the board->creation cut spawns its chrome gaugeless.
@@ -480,7 +489,11 @@ fn dismiss_loading_overlay_when_ready(
     }
     // `total == 0` is not readiness but its opposite: no region has been spawned
     // yet (or `preload_starting_area` bailed on an unresolved `.mfo`).
-    let terrain_ready = total > 0 && done == total;
+    // A dungeon has no regions: there the floor under the player counts.
+    let terrain_ready = match dungeon {
+        Some(_) => arriving.is_none(),
+        None => total > 0 && done == total,
+    };
 
     // Only wait for the server's self-spawn stream when actually connected;
     // the standalone `SCENE=game` dev path (no agent) lifts without it.
@@ -564,10 +577,8 @@ fn heading_to_render_rotation(heading: u16) -> Quat {
 /// + region-local x/y/z. Used to build a movement request from a click target.
 ///
 /// Overworld only: this can never produce a dungeon region id (the sector
-/// derivation assumes 1920-unit tiling). Movement requests from inside a
-/// dungeon must instead pass the dungeon's own region id with dungeon-local
-/// coordinates (`-sro.x, y, z` — the inverse of the dungeon branch in
-/// [`server_position_to_sro`]); wired up with the dungeon nav runtime.
+/// derivation assumes 1920-unit tiling). In a dungeon it is
+/// [`dungeon_to_server_position`].
 pub(crate) fn render_to_server_position(
     render: Vec3,
     origin: &WorldOrigin,
@@ -582,6 +593,17 @@ pub(crate) fn render_to_server_position(
     (region, local_x, sro.y, local_z)
 }
 
+/// The same in the dungeon `region`: its coordinates count from its own middle,
+/// only mirrored.
+fn dungeon_to_server_position(
+    region: u16,
+    render: Vec3,
+    origin: &WorldOrigin,
+) -> (u16, f32, f32, f32) {
+    let sro = origin.to_sro(render);
+    (region, -sro.x, sro.y, sro.z)
+}
+
 /// Send a movement request for a click-to-move order (authoritative: the player
 /// only walks when the server answers with a `MovementResponse`). Coordinates go
 /// out as raw region-local units (×10 scaling made the server wrap the
@@ -589,12 +611,16 @@ pub(crate) fn render_to_server_position(
 fn send_movement_request(
     mut orders: MessageReader<PlayerMoveOrder>,
     origin: Res<WorldOrigin>,
+    dungeon: Option<Res<ActiveDungeon>>,
     out: NetOut,
     rider: Res<crate::plugins::cos::RiderState>,
     cos_list: Res<crate::plugins::cos::ActiveCosList>,
 ) {
     for order in orders.read() {
-        let (region, x, y, z) = render_to_server_position(order.0, &origin);
+        let (region, x, y, z) = match &dungeon {
+            Some(dungeon) => dungeon_to_server_position(dungeon.region_id, order.0, &origin),
+            None => render_to_server_position(order.0, &origin),
+        };
         // Coordinates are raw region-local units (verified against a capture:
         // ×10 scaling made the server wrap the destination several regions over).
         let (x, y, z) = (x.round() as i32, y.round() as i32, z.round() as i32);
@@ -919,6 +945,7 @@ fn apply_pending_character_data(
         char_data: &char_data,
         item_data: &item_data,
         teleport: &teleport,
+        skill_data: &tables.skill_data,
     };
     let parsed = parse_character_info(&raw, known_id, &resolver);
     let Some(spawn) = parsed.spawn else {
@@ -1027,8 +1054,13 @@ fn apply_pending_character_data(
     let sro = server_position_to_sro(spawn.region, spawn.x, spawn.y, spawn.z);
     if spawn.region.is_dungeon() {
         set_dungeon_origin(sro, &mut origin, &mut terrain);
+        commands.write_message(EnterDungeon {
+            region_id: spawn.region,
+            arrival: Some(Vec3::new(spawn.x, spawn.y, spawn.z)),
+        });
     } else {
         set_world_origin(sro, &mut origin, &mut terrain);
+        commands.write_message(LeaveDungeon { arrival_sro: sro });
     }
     if let Ok((entity, mut transform, mut nav_location)) = player.single_mut() {
         transform.translation = origin.to_render(sro);
@@ -1041,6 +1073,8 @@ fn apply_pending_character_data(
             Inventory::from_character(&parsed),
             speed,
         ));
+        let cape = parsed.stats.map_or(0, |stats| stats.free_pvp);
+        wear(&mut commands, entity, cape);
         // Logged in (or teleported) while mounted: re-attach to the transport
         // once its entity spawns (0x3013's transport pair, parsed but unused
         // before EP-19.1).
@@ -1180,7 +1214,7 @@ fn on_group_spawn(
     entities: Res<NetworkEntities>,
     tables: Res<Tables>,
     asset_server: Res<AssetServer>,
-    death_check: Query<(Has<Slain>, Option<&EntityVitals>, Has<Dying>)>,
+    death_check: DeathCheck,
     mut died: MessageWriter<EntityDied>,
     mut commands: Commands,
 ) {
@@ -1198,6 +1232,7 @@ fn on_group_spawn(
             char_data: &char_data,
             item_data: &item_data,
             teleport: &teleport,
+            skill_data: &tables.skill_data,
         };
         let parsed = parse_group_spawn(raw, spawning, count, &resolver);
         log_spawn_notes(&parsed);
@@ -1252,7 +1287,7 @@ fn on_single_spawn(
     entities: Res<NetworkEntities>,
     tables: Res<Tables>,
     asset_server: Res<AssetServer>,
-    death_check: Query<(Has<Slain>, Option<&EntityVitals>, Has<Dying>)>,
+    death_check: DeathCheck,
     mut died: MessageWriter<EntityDied>,
     mut commands: Commands,
 ) {
@@ -1277,6 +1312,7 @@ fn on_single_spawn(
             char_data: &char_data,
             item_data: &item_data,
             teleport: &teleport,
+            skill_data: &tables.skill_data,
         };
         // One record and the tail only a single spawn has; its own reader
         // takes both, so the frame is read to its end.
@@ -1334,10 +1370,23 @@ fn mark_item_drops_no_shadow(
     }
 }
 
+/// What [`despawn_or_die`] knows of an entity.
+type DeathCheck<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Has<Slain>,
+        Option<&'static EntityVitals>,
+        Has<Dying>,
+        Option<&'static RemoteEntity>,
+    ),
+>;
+
 /// Route a server despawn: entities a killing blow was seen on (or whose
 /// optimistic HP hit zero) linger as corpses — [`EntityDied`] starts the
 /// death animation and the `Dying` timer despawns them later; everything
-/// else (walked out of range) vanishes immediately as before.
+/// else (walked out of range) vanishes immediately as before. So does a
+/// player, dead or not: a dead one lies there until the server takes it away.
 ///
 /// `try_despawn` rather than `despawn` (#430): a live server sends overlapping
 /// despawns — the same unique id in two group batches, or in a group batch and
@@ -1353,18 +1402,19 @@ fn mark_item_drops_no_shadow(
 /// the first one already did exactly what the server asked.
 fn despawn_or_die(
     entity: Entity,
-    death_check: &Query<(Has<Slain>, Option<&EntityVitals>, Has<Dying>)>,
+    death_check: &DeathCheck,
     died: &mut MessageWriter<EntityDied>,
     commands: &mut Commands,
 ) {
-    let Ok((slain, vitals, dying)) = death_check.get(entity) else {
+    let Ok((slain, vitals, dying, kind)) = death_check.get(entity) else {
         commands.entity(entity).try_despawn();
         return;
     };
     if dying {
         return; // already a lingering corpse
     }
-    if slain || vitals.is_some_and(|v| v.hp == 0) {
+    let dead = slain || vitals.is_some_and(|v| v.hp == 0);
+    if dead && !matches!(kind, Some(RemoteEntity::Player)) {
         died.write(EntityDied(entity));
     } else {
         commands.entity(entity).try_despawn();
@@ -1434,6 +1484,8 @@ fn spawn_remote_entity(
             equipment,
             avatar,
             riding_uid,
+            bytes,
+            stall,
             ..
         } => {
             let Some(row) = char_data.get(&(entity.ref_id as i32)) else {
@@ -1460,6 +1512,7 @@ fn spawn_remote_entity(
                 // default stance; a weapon in the equipment overrides it
                 PreferredAnimationGroup("sword".to_string()),
                 transform,
+                BodyShape(bytes.scale),
                 Visibility::default(),
             ));
             if mirror_winding {
@@ -1472,13 +1525,31 @@ fn spawn_remote_entity(
             if let Some(guild) = entity.guild.clone() {
                 parent_cmd.insert(guild);
             }
+            parent_cmd.insert((StallModel::of(row), CapeCut::of(row)));
+            // it was changing its cape when it came into view
+            if bytes.outfit_seconds > 0 {
+                parent_cmd.insert(OutfitChange::new(bytes.outfit_seconds, None));
+            }
+            // a stall that was open before its owner came into view
+            if let Some((title, decoration_id)) = stall.clone() {
+                parent_cmd.insert(StallOwner {
+                    title,
+                    decoration_id,
+                });
+            }
             // The body state the character already carries when they come into
             // view. Without this only somebody who toggles invisibility *while
             // on screen* would render right; anyone already invisible when they
             // walked into range would spawn solid. The state block is the same
             // one CHARACTER_DATA uses, and has always been parsed.
-            if let Some(body_state) = entity.state.as_ref().map(|state| state.body_state) {
-                parent_cmd.insert(crate::plugins::net::entities::RemoteBodyState(body_state));
+            if let Some(state) = entity.state.as_ref() {
+                parent_cmd.insert(crate::plugins::net::entities::RemoteBodyState(
+                    state.body_state,
+                ));
+                // one who died before it came into view
+                if state.life_state == LIFE_STATE_DEAD {
+                    parent_cmd.insert(Fallen);
+                }
             }
             // Mounted players attach to their COS once it exists (its record
             // may come later in the same batch).
@@ -1486,6 +1557,7 @@ fn spawn_remote_entity(
                 parent_cmd.insert(crate::plugins::cos::PendingMount(*cos_uid));
             }
             let parent = parent_cmd.id();
+            wear(commands, parent, bytes.pvp_cape);
             attach_character_equipment(
                 commands,
                 asset_server,
@@ -1648,7 +1720,7 @@ fn spawn_remote_entity(
                 warn!("network: no characterdata for COS ref {}", entity.ref_id);
             }
         }
-        SpawnKind::Item { amount, .. } => {
+        SpawnKind::Item { amount, owner, .. } => {
             // Items don't move, so no RemoteMovement. Ground drops render the
             // itemdata *drop* model (gold piles / category drop bags) rather
             // than the inventory model, which is "xxx" for etc items; when a
@@ -1675,6 +1747,10 @@ fn spawn_remote_entity(
                 // hover label's colour (a drop has no item body — see
                 // [`DropRarity`]).
                 DropRarity(entity.spawn_rarity.unwrap_or(0)),
+                Loot {
+                    ref_id: entity.ref_id,
+                    kept_for: *owner,
+                },
                 NeedsGroundSnap,
                 transform,
                 Visibility::default(),
@@ -1941,6 +2017,40 @@ mod test {
         assert!(!overlay_is_up(&mut app), "the safety net did not fire");
     }
 
+    /// In a dungeon no terrain is spawned: the overlay waits for the floor under
+    /// the player.
+    #[test]
+    fn a_dungeon_is_ready_once_the_player_has_a_floor() {
+        let mut app = overlay_app();
+        satisfy_player_and_stream(&mut app);
+        let root = app.world_mut().spawn_empty().id();
+        app.insert_resource(ActiveDungeon {
+            region_id: 0x8001,
+            root,
+            dof: Handle::default(),
+            current_block: None,
+        });
+        app.insert_resource(PendingArrivalSnap {
+            center: Vec3::ZERO,
+            attempts: 0,
+        });
+        run_one_frame(&mut app, Duration::from_millis(16));
+        assert!(overlay_is_up(&mut app), "the overlay lifted onto no floor");
+
+        app.world_mut().remove_resource::<PendingArrivalSnap>();
+        run_one_frame(&mut app, Duration::from_millis(16));
+        assert!(!overlay_is_up(&mut app), "the overlay waits for terrain");
+    }
+
+    /// A place in a dungeon goes out to the server as one comes in.
+    #[test]
+    fn a_place_in_a_dungeon_is_told_in_its_own_coordinates() {
+        let (origin, place) = (WorldOrigin::default(), (0x8001, -20_000.5, 140.0, 1419.0));
+        let (region, x, y, z) = place;
+        let render = server_position_to_render(region, x, y, z, &origin);
+        assert_eq!(dungeon_to_server_position(region, render, &origin), place);
+    }
+
     /// The timer used to be a `Local<f32>`, which survives the scene exit. Once
     /// the first entry had left it at the 30 s cap, the *next* entry's overlay
     /// was dismissed on its very first frame, dropping the player into an
@@ -2080,7 +2190,7 @@ mod test {
         }
         fn despawn_twice(
             target: Res<DespawnTarget>,
-            death_check: Query<(Has<Slain>, Option<&EntityVitals>, Has<Dying>)>,
+            death_check: DeathCheck,
             mut died: MessageWriter<EntityDied>,
             mut commands: Commands,
         ) {
@@ -2120,6 +2230,28 @@ mod test {
             reported.is_empty(),
             "the duplicate despawn was reported: {reported:?}"
         );
+    }
+
+    /// A dead player the server takes away is gone at once. A monster a killing blow
+    /// was seen on stays as a corpse.
+    #[test]
+    fn a_dead_player_leaves_no_corpse() {
+        fn despawn(
+            target: Res<DespawnTarget>,
+            death_check: DeathCheck,
+            mut died: MessageWriter<EntityDied>,
+            mut commands: Commands,
+        ) {
+            despawn_or_die(target.0, &death_check, &mut died, &mut commands);
+        }
+        for (kind, stays) in [(RemoteEntity::Player, false), (RemoteEntity::Monster, true)] {
+            let mut world = World::new();
+            world.init_resource::<Messages<EntityDied>>();
+            let entity = world.spawn((kind, Slain)).id();
+            world.insert_resource(DespawnTarget(entity));
+            world.run_system_once(despawn).expect("the system runs");
+            assert_eq!(world.get_entity(entity).is_ok(), stays);
+        }
     }
 
     /// A champion's HP bar starts at twice its row's `MaxHP`. The numbers are
@@ -2232,6 +2364,9 @@ mod test {
             }
         }
         fn item_is_equipment(&self, _: u32) -> bool {
+            false
+        }
+        fn skill_is_aura(&self, _: u32) -> bool {
             false
         }
     }

@@ -33,7 +33,8 @@ use packets::agent::prelude::{InventoryOperationRequest, ItemDropRequest};
 
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
-use crate::plugins::hud::game_window::abs_node;
+use crate::plugins::hud::focus::{HudDialog, HudWindow};
+use crate::plugins::hud::game_window::{abs_node, box_ground};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{
     modal_interior, modal_plate_node, modal_scrim_node, spawn_modal_frame,
@@ -56,7 +57,7 @@ pub struct DroppedOnNothing;
 
 /// Both edges, like every catcher: a hold-drag ends on release, and the vanilla click-carry
 /// ends on the next press.
-fn let_go(buttons: &ButtonInput<MouseButton>) -> bool {
+pub fn let_go(buttons: &ButtonInput<MouseButton>) -> bool {
     buttons.just_released(MouseButton::Left) || buttons.just_pressed(MouseButton::Left)
 }
 
@@ -233,9 +234,10 @@ pub fn sync_drop_confirm(
         )
         .to_string();
 
-    // Captured out of the button loop so the root can point Enter at Confirm
-    // (`hud::focus::HudDialog`).
+    // Captured out of the button loop so the root can point Enter and Escape at
+    // them.
     let mut confirm_button = None;
+    let mut close_button = None;
     let root = commands
         .spawn((
             DropConfirmRoot,
@@ -261,15 +263,10 @@ pub fn sync_drop_confirm(
                     // (`GDR_MSGBOX_BG:CIFNormalTile`), and both sibling callers
                     // — `party::mode_modal` and `party_matching::dialogs` —
                     // spawn it here too.
-                    plate.spawn((
-                        abs_node(modal_interior(PLATE.0, PLATE.1), s),
-                        ImageNode {
-                            image: asset_server
-                                .load("media://interface/ifcommon/bg_tile/com_bg_tile_b.ddj"),
-                            image_mode: NodeImageMode::Stretch,
-                            ..default()
-                        },
-                        Pickable::IGNORE,
+                    plate.spawn(box_ground(
+                        &asset_server,
+                        modal_interior(PLATE.0, PLATE.1),
+                        s,
                     ));
                     plate.spawn((
                         Text::new(warning),
@@ -317,6 +314,8 @@ pub fn sync_drop_confirm(
                         spawned.observe(on_drop_confirm_button);
                         if is_confirm {
                             confirm_button = Some(spawned.id());
+                        } else {
+                            close_button = Some(spawned.id());
                         }
                         spawned.with_children(|b| {
                             b.spawn((
@@ -337,10 +336,10 @@ pub fn sync_drop_confirm(
                 });
         })
         .id();
-    if let Some(confirm_button) = confirm_button {
+    if let Some((confirm_button, close_button)) = confirm_button.zip(close_button) {
         commands
             .entity(root)
-            .insert(crate::plugins::hud::focus::HudDialog { confirm_button });
+            .insert((HudDialog { confirm_button }, HudWindow { close_button }));
     }
 }
 

@@ -39,22 +39,31 @@
 //!   original stretches across those spans is [U]. The six that do exist are
 //!   drawn where the data places them unambiguously.
 
+use bevy::ecs::system::SystemParam;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use bevy::text::LineHeight;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::character_data::{InventoryItem, ItemTypeData};
 use packets::agent::exchange::{
     ExchangeApproveRequest, ExchangeConfirmRequest, ExchangeExitRequest,
 };
+use packets::agent::spawn_reader::GuildTag;
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
+use crate::plugins::hud::exchange::carry::on_offered_press;
 use crate::plugins::hud::exchange::model::{ExchangeSession, ExchangeState};
-use crate::plugins::hud::game_window::{self, abs_node};
-use crate::plugins::hud::inventory::ui::format_thousands;
-use crate::plugins::hud::layer;
+use crate::plugins::hud::game_window::{self, abs_node, art_piece, tiles};
+use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
+use crate::plugins::hud::storage::gold::{GoldModal, GoldMove};
+use crate::plugins::net::entities::{DisplayName, NetworkEntities};
+use crate::plugins::net::guild::GuildRoster;
+use crate::plugins::player::Player;
 use crate::plugins::textdata::{ClientItemData, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -125,7 +134,6 @@ const BTN_CANCEL: (f32, f32, f32, f32) = (130.0, 328.0, 76.0, 24.0);
 /// Slot grid: 12 per pane, 32x32 art on a 36px pitch from x=21.
 const SLOT_COLS: usize = 6;
 const SLOT_ROWS: usize = 2;
-const SLOT_SIZE: f32 = 32.0;
 const SLOT_PITCH: f32 = 36.0;
 const SLOT_X0: f32 = 21.0;
 /// Row origins, straight from the slot blocks. Note the panes are NOT
@@ -199,9 +207,7 @@ impl ExchangeSide {
 
 #[derive(Component)]
 pub struct ExchangeSlotCell {
-    #[allow(dead_code)]
-    pub side: ExchangeSide,
-    #[allow(dead_code)]
+    /// The number in the offer of the item it shows.
     pub index: usize,
 }
 
@@ -224,13 +230,54 @@ fn slot_rect(side: ExchangeSide, index: usize) -> (f32, f32, f32, f32) {
     )
 }
 
+/// The two who trade.
+#[derive(SystemParam)]
+pub struct Traders<'w, 's> {
+    entities: Res<'w, NetworkEntities>,
+    near: Query<'w, 's, (&'static DisplayName, Option<&'static GuildTag>)>,
+    own: Query<'w, 's, &'static DisplayName, With<Player>>,
+    roster: Res<'w, GuildRoster>,
+}
+
+impl Traders<'_, '_> {
+    /// Whose things lie in a pane. No words for one who is not there.
+    fn line(&self, side: ExchangeSide, partner: u32, ui_strings: &ClientUiStrings) -> String {
+        let (name, guild) = match side {
+            ExchangeSide::Own => {
+                let guild = self.roster.data.as_ref();
+                (self.own.single().ok(), guild.map(|guild| &*guild.name))
+            }
+            ExchangeSide::Partner => {
+                let there = self.entities.get(partner);
+                let there = there.and_then(|entity| self.near.get(entity).ok());
+                let guild = there.and_then(|(_, tag)| tag);
+                (there.map(|(name, _)| name), guild.map(|tag| &*tag.name))
+            }
+        };
+        name.map_or_else(String::new, |name| owner_line(&name.0, guild, ui_strings))
+    }
+}
+
+/// Where the title of a `CIFSubFrame` lies: 10 in from both sides, 7 down, one line high.
+fn title_of((x, y, w, _): (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
+    (x + 10.0, y + 7.0, w - 20.0, font_index_px(0))
+}
+
+/// `[F OpenVSRO, e404152d5: CIFExchange::BuildNameLine]`
+fn owner_line(name: &str, guild: Option<&str>, ui_strings: &ClientUiStrings) -> String {
+    let none = ui_strings.get_or("UIIT_STT_WITH_OUT_GUILD", "Did not join any guild");
+    ui_strings
+        .get_or("UIIT_STT_SOMEONESITEM_GUILD", "[%s - %s]'s item")
+        .replacen("%s", name, 1)
+        .replacen("%s", guild.unwrap_or(none), 1)
+}
+
 /// Rebuild the window whenever the trade state changes.
-#[allow(clippy::too_many_arguments)]
 pub fn sync_exchange_window(
     state: Res<ExchangeState>,
+    traders: Traders,
     existing: Query<(Entity, &Node), With<ExchangeWindowRoot>>,
-    tables: Res<Tables>,
-    fonts: Res<FontAssets>,
+    (tables, fonts): (Res<Tables>, Res<FontAssets>),
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
@@ -267,9 +314,7 @@ pub fn sync_exchange_window(
         anchor,
         s,
     );
-    commands
-        .entity(window.root)
-        .insert((ExchangeWindowRoot, layer::FRONT_WINDOW));
+    commands.entity(window.root).insert(ExchangeWindowRoot);
     // The X is a protocol act, not a hide: it sends 0x7084 like Cancel does.
     commands
         .entity(window.expect_close_button())
@@ -291,13 +336,14 @@ pub fn sync_exchange_window(
             Name::from("Exchange Body"),
         ))
         .with_children(|body| {
+            let own_items = session.own_items.iter().map(|own| &own.item).collect();
             for (side, items, gold) in [
                 (
                     ExchangeSide::Partner,
-                    &session.partner_items,
+                    session.partner_items.iter().collect(),
                     session.partner_gold,
                 ),
-                (ExchangeSide::Own, &session.own_items, session.own_gold),
+                (ExchangeSide::Own, own_items, session.own_gold),
             ] {
                 spawn_pane(
                     body,
@@ -311,18 +357,24 @@ pub fn sync_exchange_window(
                     gold,
                     s,
                 );
+                let subframe = match side {
+                    ExchangeSide::Partner => OTHER_SUBFRAME,
+                    ExchangeSide::Own => MY_SUBFRAME,
+                };
+                let line = font_index_px(0);
+                body.spawn((
+                    Text(traders.line(side, session.partner_unique_id, ui_strings)),
+                    text_font(line),
+                    LineHeight::Px(text_px(line, s)),
+                    TextColor(Color::WHITE),
+                    TextLayout::justify(Justify::Center).with_no_wrap(),
+                    abs_node(title_of(subframe), s),
+                    Pickable::IGNORE,
+                ));
             }
 
             // seam between the two panes (`:1175` id 28)
-            body.spawn((
-                abs_node(SEAM, s),
-                ImageNode {
-                    image: asset_server.load(BG_TILE_A),
-                    image_mode: NodeImageMode::Stretch,
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ));
+            body.spawn(tiles(&asset_server, SEAM, s, BG_TILE_A));
 
             let button_style = ImageButtonStyle {
                 normal: asset_server.load("media://interface/ifcommon/com_button.ddj"),
@@ -432,7 +484,7 @@ fn spawn_pane(
     text_font: &impl Fn(f32) -> TextFont,
     session: &ExchangeSession,
     side: ExchangeSide,
-    items: &[InventoryItem],
+    items: Vec<&InventoryItem>,
     gold: u64,
     s: f32,
 ) {
@@ -465,17 +517,18 @@ fn spawn_pane(
     // slots at their exact vanilla rects, over the lattice chrome
     for index in 0..(SLOT_COLS * SLOT_ROWS) {
         let mut cell = body.spawn((
-            ExchangeSlotCell { side, index },
+            ExchangeSlotCell { index },
             Hovered::default(),
             abs_node(slot_rect(side, index), s),
             // the vanilla control id, so the two panes stay tellable apart in
             // an entity inspector
             Name::from(format!("Exchange Slot {}", side.slot_id(index))),
         ));
-        // The staged list is add-ordered, not slot-indexed: the partner's
-        // 0x308C carries each record's *inventory* slot, which says nothing
-        // about which exchange cell it occupies. So fill left to right.
-        let Some(item) = items.get(index) else {
+        if !partner {
+            cell.observe(on_offered_press);
+        }
+        // in the cell of its number in the offer
+        let Some(item) = items.iter().find(|item| usize::from(item.slot) == index) else {
             continue;
         };
         let Some(icon) = item_data
@@ -484,23 +537,13 @@ fn spawn_pane(
         else {
             continue;
         };
-        let count = match &item.data {
-            ItemTypeData::Expendable { stack_count, .. } => *stack_count as u32,
-            ItemTypeData::MagicCube { elixir_count } => *elixir_count,
-            _ => 0,
-        };
         let opt_level = match &item.data {
             ItemTypeData::Equipment(equipment) => equipment.opt_level,
             _ => 0,
         };
         cell.with_children(|slot| {
             slot.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    width: Val::Px(SLOT_SIZE * s),
-                    height: Val::Px(SLOT_SIZE * s),
-                    ..default()
-                },
+                over_slot(),
                 ImageNode {
                     image: asset_server.load(icon),
                     image_mode: NodeImageMode::Stretch,
@@ -508,20 +551,7 @@ fn spawn_pane(
                 },
                 Pickable::IGNORE,
             ));
-            if count > 1 {
-                slot.spawn((
-                    Text::new(count.to_string()),
-                    text_font(7.0),
-                    TextColor(GOLD_TEXT),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        right: Val::Px(2.0 * s),
-                        bottom: Val::Px(1.0 * s),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ));
-            }
+            slot.spawn(StackCount::of(Some(item), item_data));
             if opt_level > 0 {
                 slot.spawn((
                     Text::new(format!("+{opt_level}")),
@@ -540,19 +570,7 @@ fn spawn_pane(
     }
 
     // gold row: backdrop, divider, money button, amount box, "Gold" caption
-    body.spawn((
-        abs_node(gold_bg, s),
-        ImageNode {
-            image: asset_server.load(BG_TILE_B),
-            image_mode: NodeImageMode::Tiled {
-                tile_x: true,
-                tile_y: true,
-                stretch_value: s,
-            },
-            ..default()
-        },
-        Pickable::IGNORE,
-    ));
+    body.spawn(tiles(asset_server, gold_bg, s, BG_TILE_B));
     body.spawn((
         abs_node(line, s),
         ImageNode {
@@ -564,37 +582,40 @@ fn spawn_pane(
     ));
     // The partner's money control is a CIFStatic wearing the *disabled* art
     // (`:612`), not a button — you can never edit the other side's gold.
-    // Ours is a real CIFButton (`:593`), but staging rides 0x7034 sub-op 13,
-    // which is not wired yet (#36), so it is drawn disabled until it is.
-    let own_editable = !partner && session.gold_editable();
-    body.spawn((
+    // Ours is a real CIFButton (`:593`), until we lock our offer.
+    let editable = !partner && session.offer_open();
+    let money_art = asset_server.load(if editable {
+        MONEY_BTN_DDJ
+    } else {
+        MONEY_BTN_DISABLED_DDJ
+    });
+    let mut money = body.spawn((
         abs_node(money_btn, s),
         ImageNode {
-            image: asset_server.load(if own_editable {
-                MONEY_BTN_DDJ
-            } else {
-                MONEY_BTN_DISABLED_DDJ
-            }),
+            image: money_art,
             image_mode: NodeImageMode::Stretch,
             ..default()
         },
-        Pickable::IGNORE,
     ));
-    body.spawn((
-        abs_node((money_box.0, money_box.1, EXC_BOX_W, EXC_BOX_H), s),
-        ImageNode {
-            image: asset_server.load(EXC_BOX_DDJ),
-            image_mode: NodeImageMode::Stretch,
-            ..default()
-        },
-        Pickable::IGNORE,
+    if editable {
+        money
+            .insert((Button, Hovered::default()))
+            .observe(on_money_button);
+    } else {
+        money.insert(Pickable::IGNORE);
+    }
+    body.spawn(art_piece(
+        asset_server.load(EXC_BOX_DDJ),
+        NodeImageMode::Stretch,
+        (money_box.0, money_box.1, EXC_BOX_W, EXC_BOX_H),
+        s,
     ))
     .with_children(|box_node| {
         // HAlign=2 on both amount statics (`:637`, `:656`) — right aligned.
         box_node.spawn((
             Text::new(format_thousands(gold)),
             text_font(8.0),
-            TextColor(GOLD_TEXT),
+            TextColor(gold_color(gold)),
             TextLayout::justify(Justify::Right),
             Node {
                 position_type: PositionType::Absolute,
@@ -768,6 +789,10 @@ fn on_action_button(_: On<Activate>, state: Res<ExchangeState>, out: NetOut) {
     }
 }
 
+fn on_money_button(_: On<Activate>, mut modal: ResMut<GoldModal>) {
+    modal.0 = Some(GoldMove::Offer);
+}
+
 /// Cancel and the title bar's X both back out of the trade. Neither clears the
 /// session: that happens on the 0xB084 ack, so a refused exit cannot leave us
 /// showing no window for a trade the server still has open.
@@ -800,6 +825,14 @@ pub fn cleanup_exchange(
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn a_pane_names_its_owner_and_the_guild() {
+        let strings = ClientUiStrings::default();
+        let ann = |guild| owner_line("Ann", guild, &strings);
+        assert_eq!(ann(Some("Foxes")), "[Ann - Foxes]'s item");
+        assert_eq!(ann(None), "[Ann - Did not join any guild]'s item");
+    }
 
     /// The window must measure the vanilla `ginterface.txt:525` 254x361. The
     /// content box is derived from the chrome's own margins for exactly this

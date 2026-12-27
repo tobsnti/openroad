@@ -9,17 +9,21 @@ use packets::agent::guild::{
 use packets::Packet;
 
 use super::codes::MEMBER_FULL;
+use super::level::Level;
 use super::penalty;
+use super::storage::Holder;
 use crate::persist::tables::Known;
 use crate::persist::Kept;
 use crate::registrar::Registrar;
-use crate::store::Character;
+use crate::store::{Character, Storage};
 use crate::world::{Player, SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
     let steps = &[
         include_str!("migrations/0001_guilds.sql"),
         include_str!("migrations/0002_notice.sql"),
+        include_str!("migrations/0003_points.sql"),
+        include_str!("migrations/0004_storage.sql"),
     ];
     r.persist::<Guilds>("guild", steps);
 }
@@ -43,11 +47,10 @@ pub(super) struct Guild {
     pub notice: String,
     pub message: String,
     pub members: Vec<GuildMember>,
+    pub storage: Storage,
+    /// Who has the storage open. Not stored.
+    pub open_to: Option<Holder>,
 }
-
-/// How many members a guild has at most at levels 1 to 5, those that are not in
-/// the game too [F OpenVSRO, 3fd41c714].
-const ROOM: [usize; 5] = [15, 20, 25, 35, 50];
 
 /// [`GuildMember::fortress_position`] of the master.
 const COMMANDER: u8 = 1;
@@ -112,6 +115,8 @@ pub(super) fn found(world: &mut World, uid: u32, name: String) -> u32 {
         notice: String::new(),
         message: String::new(),
         members: vec![master],
+        storage: Storage::default(),
+        open_to: None,
     };
     guilds.open.insert(number, guild);
     number
@@ -259,7 +264,7 @@ impl Guild {
 
     /// Whether one more may come in, or the code of a full guild.
     pub fn room(&self) -> Result<(), u16> {
-        let room = ROOM[usize::from(self.level) - 1];
+        let room = Level::of(self.level).members;
         (self.members.len() < room).then_some(()).ok_or(MEMBER_FULL)
     }
 

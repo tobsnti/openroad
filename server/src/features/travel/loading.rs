@@ -139,7 +139,7 @@ fn game_ready(world: &mut World, session: SessionId, _: GameReady) -> Result<(),
     };
     world.enter(session, Phase::Game { account, uid });
     values::tell(world, uid);
-    sight::update(world, uid);
+    sight::update(world, &[uid]);
     world.entered(uid);
     world.report(Event::Joined { session, uid });
     Ok(())
@@ -152,7 +152,6 @@ fn record(
     speeds: CharacterRef,
     account: AccountId,
 ) -> ParsedCharacterInfo {
-    let refdata = world.refdata();
     let at = c.position;
     let stats = CharacterStats {
         server_time: server_time(unix_now()),
@@ -221,7 +220,7 @@ fn record(
         pvp_flag: 255,  // 243 of 243
         guide_flag: 0,  // no guide seen yet [U]
         jid: account.0, // the account; the captures carry 1 to 8 [U]
-        gm: false,
+        gm: world.gm_level(account) > 0,
         settings_mark: 0, // with the next five, what the client left (`features/settings`)
         hotkeys: Vec::new(),
         auto_hp: 0,
@@ -236,7 +235,7 @@ fn record(
     let shown = |mut items: Vec<Item>| -> Vec<InventoryItem> {
         items.sort_unstable_by_key(|item| item.slot);
         let items = items.iter();
-        items.filter_map(|item| held_item(item, refdata)).collect()
+        items.filter_map(|item| held_item(item, world)).collect()
     };
     let mut record = ParsedCharacterInfo {
         stats: Some(stats),
@@ -244,7 +243,7 @@ fn record(
         inventory: Some(
             shown(c.equipment.clone())
                 .into_iter()
-                .chain(c.bag.iter().filter_map(|item| held_item(item, refdata)))
+                .chain(c.bag.iter().filter_map(|item| held_item(item, world)))
                 .collect(),
         ),
         avatar_inventory_size: Some(5), // 243 of 243
@@ -263,7 +262,6 @@ fn record(
         ),
         mastery_skill_unknown: Some([0, 0]), // 243 of 243
         completed_quests: Some(Vec::new()),
-        // Active quests stay out until their layout is read [U].
         active_quests: Some(Vec::new()),
         collection: Some(CollectionBook::default()), // 243 of 243 have none started
         spawn: Some(spawn),
@@ -274,7 +272,7 @@ fn record(
         extras: Some(extras),
         ..Default::default()
     };
-    world.complete_record(c.id, &mut record);
+    world.complete_record(c, &mut record);
     record
 }
 

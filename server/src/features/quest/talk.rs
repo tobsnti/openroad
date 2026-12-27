@@ -15,17 +15,22 @@ pub(super) fn register(r: &mut Registrar) {
 }
 
 /// The quests the NPC `npc` has for the character `uid`: those it took, and those
-/// it is of the level for and can do again or for the first time.
+/// it is of the level for and can do again or for the first time, once it has done
+/// those that come before.
 fn topics(world: &World, uid: u32, npc: u32) -> Vec<Entry> {
     let (Some(player), Some(npc)) = (world.player(uid), world.npc(npc)) else {
         return Vec::new();
     };
     let journal = world.state::<Journals>().0.get(player.character.id);
+    let times = |id| journal.map_or(0, |journal| journal.times(id));
+    let can_take = |quest: &Quest| {
+        let left = quest.times == 0 || times(quest.id) < quest.times.into();
+        let next = quest.after.iter().all(|before| times(*before) > 0);
+        left && next && player.character.level >= quest.level
+    };
     let has = |quest: &&Quest| {
-        let times = journal.map_or(0, |journal| journal.times(quest.id));
         let taken = journal.is_some_and(|journal| journal.taken.contains_key(&quest.id));
-        let left = quest.times == 0 || times < quest.times.into();
-        quest.npc == npc.ref_id && (taken || left && player.character.level >= quest.level)
+        quest.npc == npc.ref_id && (taken || can_take(quest))
     };
     let quests = world.refdata().quests().iter().filter(has);
     let entries = quests.map(|quest| Entry::new(format!("SN_{}", quest.code), open, quest.id));
@@ -36,13 +41,19 @@ fn topics(world: &World, uid: u32, npc: u32) -> Vec<Entry> {
 fn open(world: &mut World, uid: u32, id: u32) {
     match journal::state(world, uid, id) {
         None => {
+            let words = if journal::times(world, uid, id) > 0 {
+                Text::Again
+            } else {
+                Text::Offer
+            };
             let entries = vec![
                 Entry::new("SN_TALK_COMMON_ACCEPT", accept, id),
                 Entry::new("SN_TALK_COMMON_DENY", deny, id),
             ];
-            say(world, uid, id, Text::Offer, entries);
+            say(world, uid, id, words, entries);
         }
-        Some(DONE) => reward::show(world, uid, id),
+        Some(DONE) if reward::has_room(world, uid, id) => reward::show(world, uid, id),
+        Some(DONE) => last_word(world, uid, id, Text::NoRoom),
         Some(_) => last_word(world, uid, id, Text::Running),
     }
 }

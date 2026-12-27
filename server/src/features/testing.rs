@@ -15,8 +15,9 @@ use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, LobbyChar
 use packets::Packet;
 
 use super::travel::api::start_teleport;
+use crate::companion::{Companion, Task};
 use crate::persist::ask_account;
-use crate::persist::rows::Row;
+use crate::persist::rows::{Row, Value};
 use crate::persist::tables::ITEM_LOG;
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
@@ -74,6 +75,50 @@ pub(crate) fn horse_row() -> String {
         (75, "65"),
     ];
     row(105, &[&type_ids[..], &rest[..]].concat())
+}
+
+/// COS_P_WOLF_001 of the user's characterdata, a growth pet: it walks 50 and runs
+/// 75 units a second and has 360 HP.
+pub(crate) const WOLF: u32 = 6106;
+/// COS_P_RABBIT, a grab pet: it walks 50 and runs 120 units a second and has 109
+/// HP.
+pub(crate) const RABBIT: u32 = 10369;
+
+/// The characterdata rows of [`WOLF`] and [`RABBIT`].
+pub(crate) fn pet_rows() -> String {
+    let rows = [
+        ["6106", "COS_P_WOLF_001", "3", "75", "3", "360"],
+        ["10369", "COS_P_RABBIT", "4", "120", "6", "109"],
+    ];
+    let rows = rows.map(|[id, name, kind, run, radius, hp]| {
+        let type_ids = [(9, "1"), (10, "2"), (11, "3"), (12, kind)];
+        let speeds = [(46, "50"), (47, run)];
+        let rest = [(1, id), (2, name), (50, radius), (57, "1"), (59, hp)];
+        row(105, &[&type_ids[..], &speeds[..], &rest[..]].concat())
+    });
+    rows.join("\n")
+}
+
+/// Has a wolf be out that the item in `slot` of `owner`'s bag called, in a world that
+/// knows [`pet_rows`]. It stands where nobody sees it, so that nobody is sent anything.
+pub(crate) fn pet_is_out(world: &mut World, owner: u32, slot: u8) {
+    let (kind, data) = world.refdata().companion(WOLF).unwrap();
+    let mut bag = world.player(owner).unwrap().character.bag.iter();
+    let summoner = bag.find(|item| item.slot == slot).unwrap().serial;
+    let mut position = character("", 0.0, 0.0).position;
+    position.region = 1;
+    world.add_companion(Companion {
+        owner,
+        summoner,
+        ref_id: WOLF,
+        kind,
+        data,
+        name: String::new(),
+        position,
+        walk: None,
+        speed: 0.0,
+        task: Task::Follows,
+    });
 }
 
 /// A level 10 character at (`x`, `z`) of [`REGION`]. Its 20 STR and INT make
@@ -302,11 +347,29 @@ pub(crate) fn unnumbered(items: &[Item]) -> Vec<Item> {
     items.map(|item| Item { serial: 0, ..*item }).collect()
 }
 
-/// The lines of the item log, each without its change set and its place in it.
-/// The store goes with them, so this is the end of `world`.
-pub(crate) fn item_log(mut world: World) -> Vec<Row> {
-    let lines = world.take_store().read(&ITEM_LOG, &[]).unwrap();
-    lines.into_iter().map(|line| line[2..].to_vec()).collect()
+/// What [`note_items`] noted: the item, and how many more of it there were.
+#[derive(Default)]
+pub(crate) struct NotedItems(pub Vec<(u32, i32)>);
+
+/// Notes what the hooks of [`Registrar::on_items`] are told.
+pub(crate) fn note_items(r: &mut Registrar) {
+    r.state::<NotedItems>();
+    r.on_items(|world, _, ref_id, more| {
+        world.state_mut::<NotedItems>().0.push((ref_id, more));
+    });
+}
+
+/// The lines of the item log that name no guild, each without its change set and
+/// its place in it. The store goes with them, so this is the end of `world`.
+pub(crate) fn item_log(world: World) -> Vec<Row> {
+    item_log_of(world, 0)
+}
+
+/// [`item_log`] of the lines that name the guild `guild`.
+pub(crate) fn item_log_of(mut world: World, guild: u32) -> Vec<Row> {
+    let mut lines = world.take_store().read(&ITEM_LOG, &[]).unwrap();
+    lines.retain(|line| line[8] == Value::from(guild));
+    lines.into_iter().map(|line| line[2..8].to_vec()).collect()
 }
 
 /// `n` steps go by.

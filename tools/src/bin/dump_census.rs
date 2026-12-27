@@ -13,9 +13,9 @@
 //! not a prefix: a tail the decoder reads and drops on purpose), `differs`
 //! (same length or longer and not equal — the shape that needs a look), `error`
 //! (the decoder refused), `panic` (it crashed on a captured body — a finding of
-//! its own), `no_encoder` (two acks deliberately cannot be re-encoded) and
-//! `unwired` (no type bound to this opcode). The last column is the working
-//! list: an opcode with frames and no type is work only nobody has looked at.
+//! its own) and `unwired` (no type bound to this opcode). The last column is the
+//! working list: an opcode with frames and no type is work only nobody has
+//! looked at.
 //!
 //! **Where a frame came from decides what it can prove.** A body under
 //! `proxy/**` was spoken to the *original* client; everything else came from our
@@ -319,7 +319,6 @@ struct Tally {
     differs: usize,
     error: usize,
     panics: usize,
-    no_encoder: usize,
     unwired: usize,
     lengths: BTreeMap<usize, usize>,
     /// First body byte — the discriminator most bodies in this protocol lead
@@ -350,7 +349,6 @@ impl Tally {
             Some(Verdict::Lossy) => self.lossy += 1,
             Some(Verdict::Differs) => self.differs += 1,
             Some(Verdict::Error) => self.error += 1,
-            Some(Verdict::NoEncoder) => self.no_encoder += 1,
             Some(Verdict::Unwired) => self.unwired += 1,
             None => self.panics += 1,
         }
@@ -559,7 +557,7 @@ fn main() {
         println!("# root\t{}\t{frames}", root.display());
     }
     println!(
-        "opcode\torigin\twriter\tdir\tframes\tdistinct\tempty\tenc\tunflagged\texact\tshort\tshort_bytes\tlossy\tdiffers\terror\tpanic\tno_encoder\tunwired\tlengths\tfirst_bytes"
+        "opcode\torigin\twriter\tdir\tframes\tdistinct\tempty\tenc\tunflagged\texact\tshort\tshort_bytes\tlossy\tdiffers\terror\tpanic\tunwired\tlengths\tfirst_bytes"
     );
     // Row order: the deterministic key order by default, and for the working
     // list the order that produces work — biggest opcode first, its
@@ -599,7 +597,7 @@ fn main() {
             format!("{byte:02x}")
         });
         println!(
-            "{opcode:#06x}\t{origin:?}\t{writer:?}\t{direction:?}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{lengths}\t{first_bytes}",
+            "{opcode:#06x}\t{origin:?}\t{writer:?}\t{direction:?}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{lengths}\t{first_bytes}",
             tally.frames,
             tally.bodies.len(),
             tally.empty,
@@ -612,7 +610,6 @@ fn main() {
             tally.differs,
             tally.error,
             tally.panics,
-            tally.no_encoder,
             tally.unwired,
         );
     }

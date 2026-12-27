@@ -14,18 +14,9 @@
 //! conclusion: "the guild window is not a new window to port: it is
 //! `hud/storage/ui.rs` with a different title and data source."
 //!
-//! What it closes: the dead wire recorded in `guild-storage.md` §5. A
-//! WAREHOUSE NPC offers `UIIT_CTL_GUILD_WAREHOUSE`
-//! (`npc_dialog/ui.rs`), the model fetches the entire guild warehouse into
-//! `GuildStorageState.items` — and until this file existed the player saw
-//! nothing at all.
-//!
-//! **This lap draws and pages; it moves nothing.** The grid, the page spinner
-//! and the (X) work. Carry/drop and the money button are the next two slices;
-//! the wire they will use already exists (`0x7034` ops 29..=33, see
-//! `packets/src/agent/inventory.rs`). Nothing here is drawn dead that the
-//! player could click expecting a transfer — the money button is simply not
-//! spawned yet, rather than spawned inert.
+//! Items and gold move as at the personal warehouse, by the ops 29..=33 of
+//! `0x7034` (`packets/src/agent/inventory.rs`). Before an item goes in the
+//! player is asked, for half the fee of the personal one.
 //!
 //! Not persisted in `wndpos.dat`: the original's file has ten slots
 //! (`settings/window_positions.rs`, transcribed in file order) and none of
@@ -39,19 +30,29 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::character_data::ItemTypeData;
-use packets::agent::prelude::{CloseTalkRequest, InventoryOperationRequest};
+use packets::agent::prelude::{
+    GuildStorageMoveRequest, GuildStoragePutRequest, GuildStorageTakeRequest,
+    InventoryOperationRequest, StorageMoveRequest, StoragePutRequest, StorageTakeRequest,
+};
 
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
+use crate::plugins::cursor::Carried;
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::guild_storage::model::GuildStorageState;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{DragGhost, InventoryRoot};
 use crate::plugins::hud::layer;
+use crate::plugins::hud::npc_dialog::model::{end_talk, NpcDialogState};
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
+use crate::plugins::hud::storage::gold::{spawn_gold_row, GoldModal, GoldMove};
 use crate::plugins::hud::storage::model::StorageHoveredItem;
 use crate::plugins::hud::storage::model::STORAGE_SLOTS_PER_PAGE;
-use crate::plugins::hud::storage::ui::{stack_at, GoldModal, GoldTarget};
+use crate::plugins::hud::storage::ui::stack_at;
+use crate::plugins::hud::store::ui::{prompt_at_storage, QuantityModal};
+use crate::plugins::hud::window_positions::Stand;
+use crate::plugins::net::entities::NetworkId;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
@@ -79,36 +80,16 @@ const CONTENT_H: f32 = VANILLA_OUTER.1
     - game_window::CHROME_PAD
     - game_window::FRAME_VIS_BOTTOM;
 
-/// Both warehouses are offered by the *same* NPC as two dialog lines, so both
-/// sessions can be open at once and an identical anchor would hide one under
-/// the other. Cascaded by 24 px from `storage/ui.rs`'s `(560, 60)` — a
-/// placement choice, not a transcribed number: `wndpos.dat` has no slot for
-/// this window (see the module note), so the original has nothing to copy here.
-const WINDOW_RIGHT: f32 = 536.0;
-const WINDOW_TOP: f32 = 84.0;
-
 const GRID_COLS: usize = 6;
 const GRID_ROWS: usize = 5;
 /// 6x5 = 30 = `STORAGE_SLOTS_PER_PAGE`, asserted below rather than assumed.
 const CELL: f32 = 36.0;
-const ICON_INSET: f32 = 2.0;
-const ICON_SIZE: f32 = 32.0;
 /// `GDR_STORAGE_LAT` (`ifstorageroom.txt:740`).
 const LATTICE_RECT: (f32, f32, f32, f32) = content_rect((21.0, 71.0, 216.0, 180.0));
 /// `GDR_STORAGE_SPIN_PAGE` (`:721`).
 const SPIN_RECT: (f32, f32, f32, f32) = content_rect((102.0, 254.0, 50.0, 16.0));
 /// `GDR_STORAGE_BGTILE` (`:798`).
 const STRIP_RECT: (f32, f32, f32, f32) = content_rect((25.0, 250.0, 204.0, 13.0));
-/// The money row — `GDR_STORAGE_STA_GOLD` / `_STA_MONEY` share `9,283,236,24`
-/// (`:664` / `:683`), whose content-space x is -3. Clamped to the content box
-/// for the reason `storage/ui.rs` states: the readout beside it is placed at a
-/// hand-chosen offset with no data target of its own, so only the y is exact.
-const MONEY_RECT: (f32, f32, f32, f32) = (
-    0.0,
-    content_rect((9.0, 283.0, 236.0, 24.0)).1,
-    CONTENT_W,
-    24.0,
-);
 /// `GDR_STORAGE_BTN_MONEY` (`ifstorageroom.txt:645`) — the button itself.
 const MONEY_BTN_RECT: (f32, f32, f32, f32) = content_rect((78.0, 286.0, 20.0, 20.0));
 /// `GDR_STORAGE_BTN_MONEY` (`ifstorageroom.txt:645`) — the same rect the
@@ -116,7 +97,6 @@ const MONEY_BTN_RECT: (f32, f32, f32, f32) = content_rect((78.0, 286.0, 20.0, 20
 /// `CIFStorageRoom` class (module note).
 
 const LATTICE_DIR: &str = "media://interface/ifcommon/lattice_window/com_lattice_";
-const MONEY_TILE: &str = "media://interface/store/str_slot_01.ddj";
 
 /// The two text colours the personal warehouse uses, kept identical because
 /// this is the same `CIFStorageRoom` window with another title.
@@ -165,11 +145,9 @@ pub fn sync_guild_storage_window(
     if !state.is_changed() {
         return;
     }
-    let mut anchor = (WINDOW_RIGHT, WINDOW_TOP);
+    let mut anchor = None;
     for (entity, node) in existing.iter() {
-        if let (Val::Px(right), Val::Px(top)) = (node.right, node.top) {
-            anchor = (right, top);
-        }
+        anchor = game_window::anchor_of(node);
         commands.entity(entity).insert(GuildStorageClosing);
     }
     if state.session.is_none() {
@@ -190,14 +168,13 @@ pub fn sync_guild_storage_window(
         // `textuisystem.txt:1426` "Guild storage".
         ui_strings.get_or("UIIT_STT_GUILD_WAREHOUSE", "Guild storage"),
         (CONTENT_W, CONTENT_H),
-        anchor,
+        anchor.unwrap_or_default(),
         s,
     );
-    commands.entity(window.root).insert((
-        GuildStorageWindowRoot,
-        layer::FRONT_WINDOW,
-        Hovered::default(),
-    ));
+    commands.entity(window.root).insert(GuildStorageWindowRoot);
+    if anchor.is_none() {
+        commands.entity(window.root).insert(Stand::LeftMiddle);
+    }
     commands
         .entity(window.expect_close_button())
         .observe(on_close_button);
@@ -305,25 +282,13 @@ pub fn sync_guild_storage_window(
                     let Some(icon) = row.and_then(|row| row.icon_path()) else {
                         continue;
                     };
-                    let count = match &item.data {
-                        ItemTypeData::Expendable { stack_count, .. } => *stack_count as u32,
-                        ItemTypeData::MagicCube { elixir_count } => *elixir_count,
-                        _ => 0,
-                    };
                     let opt_level = match &item.data {
                         ItemTypeData::Equipment(eq) => eq.opt_level,
                         _ => 0,
                     };
                     cell_cmd.with_children(|slot| {
                         slot.spawn((
-                            Node {
-                                position_type: PositionType::Absolute,
-                                left: Val::Px(ICON_INSET * s),
-                                top: Val::Px(ICON_INSET * s),
-                                width: Val::Px(ICON_SIZE * s),
-                                height: Val::Px(ICON_SIZE * s),
-                                ..default()
-                            },
+                            over_slot(),
                             ImageNode {
                                 image: asset_server.load(icon),
                                 image_mode: NodeImageMode::Stretch,
@@ -331,20 +296,7 @@ pub fn sync_guild_storage_window(
                             },
                             Pickable::IGNORE,
                         ));
-                        if count > 1 {
-                            slot.spawn((
-                                Text::new(count.to_string()),
-                                text_font(7.0),
-                                TextColor(Color::WHITE),
-                                Node {
-                                    position_type: PositionType::Absolute,
-                                    right: Val::Px(3.0 * s),
-                                    bottom: Val::Px(2.0 * s),
-                                    ..default()
-                                },
-                                Pickable::IGNORE,
-                            ));
-                        }
+                        slot.spawn(StackCount::of(Some(item), item_data));
                         if opt_level > 0 {
                             slot.spawn((
                                 Text::new(format!("+{opt_level}")),
@@ -418,41 +370,15 @@ pub fn sync_guild_storage_window(
             Pickable::IGNORE,
         ));
 
-        // money row: the guild account's gold (0x3253's `u64`) plus
-        // `GDR_STORAGE_BTN_MONEY` (`:645`), which now opens the shared gold
-        // popup for the guild side (ops 32/33) — see the module note.
-        content.spawn((
-            abs_node(MONEY_RECT, s),
-            ImageNode {
-                image: asset_server.load(MONEY_TILE),
-                image_mode: NodeImageMode::Stretch,
-                ..default()
-            },
-            Pickable::IGNORE,
-        ));
-        content.spawn((
-            Text::new(
-                ui_strings
-                    .get_or("UIIT_STT_DEPOSITTEDMONEY", "Total Gold")
-                    .to_string(),
-            ),
-            text_font(7.5),
-            TextColor(NAME_COLOR),
-            abs_node((MONEY_RECT.0 + 8.0, MONEY_RECT.1 + 6.0, 60.0, 14.0), s),
-            Pickable::IGNORE,
-        ));
-        content.spawn((
-            Text::new(format!(
-                "{} {}",
-                state.items.gold,
-                ui_strings.get_or("UIIT_STT_GOLD", "Gold")
-            )),
-            text_font(7.5),
-            TextColor(PRICE_COLOR),
-            TextLayout::justify(Justify::Right),
-            abs_node((MONEY_RECT.0 + 96.0, MONEY_RECT.1 + 6.0, 126.0, 14.0), s),
-            Pickable::IGNORE,
-        ));
+        // the guild account's gold (0x3253's `u64`)
+        let shown_with = (&*asset_server, &*fonts, &*tables);
+        spawn_gold_row(
+            content,
+            shown_with,
+            state.items.gold,
+            (ORIGIN_X, ORIGIN_Y),
+            s,
+        );
         // com_moneybutton ships no focus/press art variants (the personal
         // warehouse's own note), so the style reuses the base texture.
         let money_art: Handle<Image> =
@@ -479,31 +405,22 @@ pub fn sync_guild_storage_window(
     });
 }
 
-/// The money button names its own warehouse and nothing else: the popup is the
-/// shared one in `storage::gold_modal`-less `storage/ui.rs`, parameterised over
-/// a [`GoldTarget`], which turns Store/Take into ops 32/33 for this side.
-/// Nothing is applied here — the `0xB034` ack moves the gold, and it moves it
-/// on the guild side only (`model::on_guild_storage_operation`).
+/// The box is the one of all gold (`storage::gold`). Nothing is applied here — the `0xB034` ack
+/// moves the gold, and it moves it on the guild side only (`model::on_guild_storage_operation`).
 fn on_money_button(_: On<Activate>, mut modal: ResMut<GoldModal>) {
-    modal.open_for(GoldTarget::GuildStorage);
+    modal.0 = Some(GoldMove::TakeFromGuild);
 }
 
-/// what sends the 0x7251 that releases it — it fires precisely because the
-/// dialog stops naming this NPC. Clearing the session in this observer would
-/// swallow the close and lock the warehouse for the whole guild
-/// (`docs/re/systems/guild-storage.md` §11/§15 S4).
+/// The storage closes while the talk goes on, which ends after it.
 fn on_close_button(
     _: On<Activate>,
     out: NetOut,
-    state: Res<GuildStorageState>,
-    mut dialog: ResMut<crate::plugins::hud::npc_dialog::model::NpcDialogState>,
+    ids: Query<&NetworkId>,
+    mut state: ResMut<GuildStorageState>,
+    mut dialog: ResMut<NpcDialogState>,
 ) {
-    if let Some(session) = state.session.as_ref() {
-        out.send(CloseTalkRequest {
-            unique_id: session.npc_id,
-        });
-    }
-    *dialog = crate::plugins::hud::npc_dialog::model::NpcDialogState::Closed;
+    state.close(&out);
+    end_talk(&out, &ids, &mut dialog);
 }
 
 fn on_page_press(
@@ -550,6 +467,7 @@ pub struct GuildStorageCarryData {
 
 /// The carry's cursor-following icon.
 #[derive(Component)]
+#[require(Carried)]
 pub struct GuildStorageGhost;
 
 /// Press on a guild cell: begin the guild carry (a ghost sticks to the cursor;
@@ -597,8 +515,8 @@ fn on_guild_slot_press(
             position_type: PositionType::Absolute,
             left: Val::Px(-1000.0),
             top: Val::Px(-1000.0),
-            width: Val::Px(ICON_SIZE * hud_scale()),
-            height: Val::Px(ICON_SIZE * hud_scale()),
+            width: Val::Px(SLOT_SIZE * hud_scale()),
+            height: Val::Px(SLOT_SIZE * hud_scale()),
             ..default()
         },
         ImageNode {
@@ -630,7 +548,7 @@ pub fn update_guild_storage_ghost(
     let Some(cursor) = windows.single().ok().and_then(|w| w.cursor_position()) else {
         return;
     };
-    let size = ICON_SIZE * hud_scale();
+    let size = SLOT_SIZE * hud_scale();
     for mut node in ghosts.iter_mut() {
         node.left = Val::Px(cursor.x - size / 2.0);
         node.top = Val::Px(cursor.y - size / 2.0);
@@ -692,22 +610,20 @@ pub fn finish_guild_storage_carry(
         } else {
             // Op 29 is the one guild op that carries a quantity: the source
             // stack, as the personal warehouse names it in op 1.
-            Some(InventoryOperationRequest::GuildStorageToGuildStorage {
-                source,
-                target,
-                amount: stack_at(&state.items, source),
-                npc_unique_id: npc_id,
-            })
+            Some(InventoryOperationRequest::GuildStorageToGuildStorage(
+                GuildStorageMoveRequest(StorageMoveRequest {
+                    source,
+                    target,
+                    amount: stack_at(&state.items, source),
+                    npc_unique_id: npc_id,
+                }),
+            ))
         }
     } else if let Some(target) = inv_state
         .hovered_slot
         .filter(|&slot| slot >= BAG_FIRST_SLOT)
     {
-        Some(InventoryOperationRequest::GuildStorageToInventory {
-            source,
-            target,
-            npc_unique_id: npc_id,
-        })
+        Some(take_request(source, target, npc_id))
     } else if inv_roots.iter().any(|hovered| hovered.get()) {
         // over the inventory window but no slot: first empty bag slot
         let target = inventories
@@ -715,11 +631,7 @@ pub fn finish_guild_storage_carry(
             .ok()
             .and_then(|inv| (BAG_FIRST_SLOT..inv.size()).find(|&slot| inv.get(slot).is_none()));
         match target {
-            Some(target) => Some(InventoryOperationRequest::GuildStorageToInventory {
-                source,
-                target,
-                npc_unique_id: npc_id,
-            }),
+            Some(target) => Some(take_request(source, target, npc_id)),
             None => {
                 info!("guild storage: no free bag slot to withdraw into");
                 None
@@ -738,8 +650,9 @@ pub fn finish_guild_storage_carry(
     out.send(request);
 }
 
-/// Dropping a carried inventory item onto the guild window deposits it (op 30)
-/// — slot-precise on a hovered cell, else into the first free guild slot. The
+/// Dropping a carried inventory item onto the guild window asks whether to
+/// deposit it (op 30), for half the fee of the personal warehouse —
+/// slot-precise on a hovered cell, else into the first free guild slot. The
 /// inventory's carry state and ghost are taken over here, so no op-0 move goes
 /// out for this drop (the sell-drop precedent).
 #[allow(clippy::too_many_arguments)]
@@ -748,9 +661,11 @@ pub fn deposit_drop_on_guild_storage(
     state: Res<GuildStorageState>,
     guild_roots: Query<&Hovered, With<GuildStorageWindowRoot>>,
     guild_cells: Query<(&GuildStorageSlotCell, &Hovered)>,
-    out: NetOut,
+    inventories: Query<&Inventory, With<Player>>,
+    tables: Res<Tables>,
     ghosts: Query<Entity, With<DragGhost>>,
     mut inv_state: ResMut<InventoryState>,
+    mut modal: ResMut<QuantityModal>,
     mut commands: Commands,
 ) {
     if !buttons.just_released(MouseButton::Left) && !buttons.just_pressed(MouseButton::Left) {
@@ -785,13 +700,28 @@ pub fn deposit_drop_on_guild_storage(
         info!("guild storage: no free guild slot to deposit into");
         return;
     };
-    let request = InventoryOperationRequest::InventoryToGuildStorage {
-        source,
-        target,
-        npc_unique_id: session.npc_id,
+    let Some(item) = inventories.single().ok().and_then(|bag| bag.get(source)) else {
+        return;
     };
-    info!("guild storage: sending {:?}", request);
-    out.send(request);
+    let request = InventoryOperationRequest::InventoryToGuildStorage(GuildStoragePutRequest(
+        StoragePutRequest {
+            source,
+            target,
+            npc_unique_id: session.npc_id,
+        },
+    ));
+    modal.prompt = prompt_at_storage(request, item, 2, session.npc_id, &tables);
+}
+
+/// Op 31: what lies in guild `source` comes into the inventory, to `target`.
+fn take_request(source: u8, target: u8, npc_unique_id: u32) -> InventoryOperationRequest {
+    InventoryOperationRequest::GuildStorageToInventory(GuildStorageTakeRequest(
+        StorageTakeRequest {
+            source,
+            target,
+            npc_unique_id,
+        },
+    ))
 }
 
 /// First empty guild slot, for a drop that named no cell.
@@ -852,8 +782,67 @@ pub fn cleanup_guild_storage(
     for entity in windows.iter() {
         commands.entity(entity).despawn();
     }
-    state.session = None;
-    state.items = Inventory::default();
-    state.synced = false;
-    state.active_page = 0;
+    *state = GuildStorageState::default();
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::net::connection::{AgentConnection, SilkroadConnection};
+    use crate::plugins::hud::guild_storage::model::GuildStorageSession;
+    use crate::plugins::hud::npc_dialog::model::DialogPage;
+    use crate::plugins::hud::store::ui::testing::asks_on_drop;
+
+    /// The guild takes half of what the storage of the account does.
+    #[test]
+    fn a_dropped_item_is_asked_about_with_half_the_fee() {
+        let mut world = World::new();
+        world.insert_resource(GuildStorageState {
+            session: Some(GuildStorageSession {
+                npc: Entity::PLACEHOLDER,
+                npc_id: 7,
+            }),
+            items: Inventory {
+                slots: vec![None; 30],
+                ..default()
+            },
+            synced: true,
+            ..default()
+        });
+        world.spawn((GuildStorageWindowRoot, Hovered(true)));
+        world.spawn((GuildStorageSlotCell { cell: 4 }, Hovered(true)));
+        let put = GuildStoragePutRequest(StoragePutRequest {
+            source: 13,
+            target: 4,
+            npc_unique_id: 7,
+        });
+        let want = InventoryOperationRequest::InventoryToGuildStorage(put);
+        let asks = asks_on_drop(&mut world, deposit_drop_on_guild_storage);
+        assert_eq!(asks, Some((want, 7)));
+    }
+
+    #[test]
+    fn the_x_closes_the_storage_and_then_ends_the_talk() {
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let mut world = World::new();
+        let agent = world.spawn((connection, AgentConnection)).id();
+        let npc = world.spawn(NetworkId(7)).id();
+        world.insert_resource(NpcDialogState::Open {
+            npc,
+            page: DialogPage::Options,
+            offers: vec![],
+        });
+        world.insert_resource(GuildStorageState {
+            session: Some(GuildStorageSession { npc, npc_id: 7 }),
+            ..default()
+        });
+        let x = world.spawn_empty().observe(on_close_button).id();
+        world.trigger(Activate { entity: x });
+
+        let sent = world.get::<SilkroadConnection>(agent).unwrap().queued();
+        let to_npc = |opcode: u16| (opcode, vec![7_u8, 0, 0, 0]);
+        assert_eq!(sent, [0x7251, 0x704B].map(to_npc));
+        assert_eq!(*world.resource::<NpcDialogState>(), NpcDialogState::Closed);
+        assert_eq!(world.resource::<GuildStorageState>().session, None);
+    }
 }

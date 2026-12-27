@@ -38,7 +38,7 @@ fn a_disbanded_guild_is_gone_for_good() {
     let mut world = restart(world);
     let (kiro, _) = enter(&mut world, "Kiro");
     let npc = general(&world);
-    talk(&mut world, kiro, npc);
+    select(&mut world, kiro, npc);
     world.take_frames(kiro);
     found(&mut world, kiro, npc, "OpenRoad");
     let answer = &told(&mut world, kiro)[1];

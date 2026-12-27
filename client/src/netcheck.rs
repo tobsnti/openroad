@@ -50,6 +50,7 @@ use packets::agent::prelude::{
 use crate::assets::textdata::characterdata::CharacterData;
 use crate::assets::textdata::decode::decode_textdata;
 use crate::assets::textdata::itemdata::ItemData;
+use crate::assets::textdata::skilldata::SkillData;
 use crate::assets::textdata::teleport::TeleportTable;
 use crate::net::{log_spawn_notes, read_single_spawn, GroupSpawnBuffer};
 use crate::plugins::textdata::TextdataResolver;
@@ -76,7 +77,9 @@ use crate::plugins::net::gateway::shard_list::{
 };
 use crate::plugins::net::gateway::systems::{init_gateway_service, poll_gateway_connection};
 use crate::plugins::net::plugin::{ArrivedOpcodes, NetworkCorePlugin, NetworkState};
-use crate::plugins::textdata::{ClientCharacterData, ClientItemData, ClientTeleport};
+use crate::plugins::textdata::{
+    ClientCharacterData, ClientItemData, ClientSkillData, ClientTeleport,
+};
 use packets::hexdump;
 use packets::region::{is_dungeon, sector, REGION_SIZE};
 
@@ -444,7 +447,7 @@ struct ActionDriver {
     pending_body: Option<Bytes>,
 }
 
-/// The user's own characterdata, itemdata and teleport tables, read straight
+/// The user's own characterdata, itemdata, skilldata and teleport tables, read straight
 /// out of their Media.pk2 when there is one (decision 0007): spawn records then
 /// resolve through the same [`TextdataResolver`] the game uses, so NPCs,
 /// players and every drop read as they do on screen. Without data the harness
@@ -456,6 +459,7 @@ struct Tables {
     characters: ClientCharacterData,
     items: ClientItemData,
     teleport: ClientTeleport,
+    skills: ClientSkillData,
 }
 
 impl GameData {
@@ -480,13 +484,14 @@ impl GameData {
                 char_data: &t.characters,
                 item_data: &t.items,
                 teleport: &t.teleport,
+                skill_data: &t.skills,
             }),
             None => SpawnResolver::Headless(HeadlessResolver),
         }
     }
 }
 
-/// The three tables as the asset loader assembles them: each master list names
+/// The four tables as the asset loader assembles them: each master list names
 /// its shards, and a missing file fails the whole read rather than leaving a
 /// table that silently misclassifies.
 fn read_tables() -> Result<(Tables, String), String> {
@@ -524,6 +529,14 @@ fn read_tables() -> Result<(Tables, String), String> {
                 .0,
         );
     }
+    let mut skills = SkillData(Default::default());
+    for shard in shards("skilldata.txt")? {
+        skills.0.extend(
+            SkillData::parse_shard(&text(&shard)?)
+                .map_err(|e| e.to_string())?
+                .0,
+        );
+    }
     let teleport = TeleportTable::parse(
         &text("teleportdata.txt")?,
         &text("teleportlink.txt")?,
@@ -531,10 +544,11 @@ fn read_tables() -> Result<(Tables, String), String> {
     )
     .map_err(|error| error.to_string())?;
     let report = format!(
-        "from {}: characterdata {} rows, itemdata {} rows, {} bytes of textdata",
+        "from {}: characterdata {} rows, itemdata {} rows, skilldata {} rows, {} bytes of textdata",
         path.display(),
         characters.0.len(),
         items.0.len(),
+        skills.0.len(),
         read.get()
     );
     Ok((
@@ -542,6 +556,7 @@ fn read_tables() -> Result<(Tables, String), String> {
             characters: ClientCharacterData::from_table(characters),
             items: ClientItemData::from_data(items),
             teleport: ClientTeleport::from_table(teleport),
+            skills: ClientSkillData::from_data(skills),
         },
         report,
     ))
@@ -564,6 +579,12 @@ impl RefResolver for SpawnResolver<'_> {
         match self {
             Self::Data(r) => r.item_is_equipment(ref_id),
             Self::Headless(r) => r.item_is_equipment(ref_id),
+        }
+    }
+    fn skill_is_aura(&self, skill_id: u32) -> bool {
+        match self {
+            Self::Data(r) => r.skill_is_aura(skill_id),
+            Self::Headless(r) => r.skill_is_aura(skill_id),
         }
     }
 }
@@ -594,6 +615,9 @@ impl RefResolver for HeadlessResolver {
         RefType::Character
     }
     fn item_is_equipment(&self, _ref_id: u32) -> bool {
+        false
+    }
+    fn skill_is_aura(&self, _skill_id: u32) -> bool {
         false
     }
 }
@@ -1079,6 +1103,7 @@ mod tests {
                 .map(|(opcode, tag)| ProbeFrame {
                     opcode,
                     body: Bytes::from(vec![tag]),
+                    drop: false,
                     wait: None,
                 })
                 .collect(),
@@ -1230,6 +1255,23 @@ mod tests {
         assert!(
             lines[0].contains("PROBE wait for 0xB060 timed out after 35 s"),
             "{lines:?}"
+        );
+    }
+
+    /// Nobody knows the uid of a drop beforehand, so the frame takes the one
+    /// of the last drop as it goes out.
+    #[test]
+    fn a_body_takes_the_uid_of_the_last_drop() {
+        let mut probe = OpcodeProbe::parse("7045:drop,wait:B045:5,7074:010201drop");
+        let lock = ResponseLock::default();
+        assert_eq!(
+            probe.take_ready(&lock, 0.0, &[]),
+            [(0x7045, Bytes::from_static(&[0; 4]))]
+        );
+        probe.last_drop = 0x0102_0304;
+        assert_eq!(
+            probe.take_ready(&lock, 1.0, &[0xB045]),
+            [(0x7074, Bytes::from_static(&[1, 2, 1, 4, 3, 2, 1]))]
         );
     }
 
@@ -1539,6 +1581,9 @@ mod tests {
 // counts, so a question asked while the probe waits out its delay is not lost:
 // `7060:<body>,wait:B060:35,7062:<body>` sends the second invitation after the
 // first one's answer, `wait:3080:90,3080:0101` accepts a petition once it comes.
+//
+// `drop` at the end of a body stands for the uid of the item that fell last, or
+// 0 before one did: `7074:010201drop` picks it up.
 // ---------------------------------------------------------------------------
 
 /// A `wait:<opcode-hex>:<seconds>` entry: the frames behind it go out once
@@ -1568,6 +1613,8 @@ impl Wait {
 struct ProbeFrame {
     opcode: u16,
     body: Bytes,
+    /// Whether the uid of the last drop goes behind the body.
+    drop: bool,
     wait: Option<Wait>,
 }
 
@@ -1592,6 +1639,8 @@ struct OpcodeProbe {
     waiting_on: Option<u16>,
     /// The wait the rest is held behind, and the time it began, in seconds.
     waiting_for: Option<(Wait, f64)>,
+    /// The uid of the item that fell last.
+    last_drop: u32,
 }
 
 impl OpcodeProbe {
@@ -1627,6 +1676,10 @@ impl OpcodeProbe {
             let (op, body) = entry.split_once(':').unwrap_or((entry, ""));
             let opcode = probe_opcode(op);
             let body = body.trim();
+            let (body, drop) = match body.strip_suffix("drop") {
+                Some(body) => (body, true),
+                None => (body, false),
+            };
             let bytes: Vec<u8> = (0..body.len())
                 .step_by(2)
                 .map(|i| {
@@ -1637,6 +1690,7 @@ impl OpcodeProbe {
             frames.push(ProbeFrame {
                 opcode,
                 body: Bytes::from(bytes),
+                drop,
                 wait: None,
             });
         }
@@ -1680,8 +1734,13 @@ impl OpcodeProbe {
             if lock.held(frame.opcode) {
                 break;
             }
-            let ProbeFrame { opcode, body, wait } = self.frames.remove(0);
-            ready.push((opcode, body));
+            let frame = self.frames.remove(0);
+            let ProbeFrame { opcode, wait, .. } = frame;
+            let mut body = Vec::from(frame.body);
+            if frame.drop {
+                body.extend(self.last_drop.to_le_bytes());
+            }
+            ready.push((opcode, body.into()));
             self.waiting_for = wait.map(|wait| (wait, now));
             let waiting = !self.wait_over(now, arrived);
             if ResponseLock::is_request(opcode) {
@@ -1731,10 +1790,20 @@ impl OpcodeProbe {
 fn netcheck_fire_probe(
     mut probe: ResMut<OpcodeProbe>,
     mut arrivals: ResMut<ArrivedOpcodes>,
+    mut spawns: MessageReader<SingleEntitySpawn>,
+    game_data: Res<GameData>,
     time: Res<Time>,
     conn: Query<&SilkroadConnection, With<AgentConnection>>,
     out: NetOut,
 ) {
+    if probe.frames.iter().any(|frame| frame.drop) {
+        let resolver = game_data.resolver();
+        let spawns = spawns.read();
+        let spawned = spawns.filter_map(|spawn| read_single_spawn(&spawn.raw, &resolver));
+        if let Some(drop) = spawned.filter(|entity| is_drop(entity, None)).last() {
+            probe.last_drop = drop.unique_id;
+        }
+    }
     let arrived = std::mem::take(&mut arrivals.0);
     if probe.frames.is_empty() {
         return;

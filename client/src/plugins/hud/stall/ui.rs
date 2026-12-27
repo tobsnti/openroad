@@ -38,11 +38,10 @@
 //! Deliberately **not** here, per the ticket and §8 step 7: no colour picker
 //! (the strings and art ship but no control declares them), and none of the
 //! `stl_purchase_tab_*` / `stl_sale_tab_*` family (dead `FleaMarketMode`
-//! content). The embedded chat module (`GDR_STALL_CHAT`, chat channel 9) and
-//! the wire are their own tickets. The buyer half of the wire lives in
-//! `net.rs` (#780); the shell itself still renders purely from
-//! [`StallState`], and the only thing it sends is the buy that a click on a
-//! listed row asks for.
+//! content). The chat under the grid (`GDR_STALL_CHAT`) is `chat.rs`, the
+//! buyer half of the wire `net.rs` (#780); the shell itself still renders purely
+//! from [`StallState`], and a click on a listed row asks whether to buy it
+//! (`stock.rs`).
 //!
 //! Accessibility (§8 step 8): the state badge is an icon *and* a text plate
 //! whose string is runtime-swapped between `UIIT_STT_TRADING_NOW` and
@@ -52,13 +51,18 @@
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::{FontSize, LineHeight};
+use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
-use crate::plugins::hud::game_window::{self, abs_node, spawn_game_window_with};
+use crate::plugins::hud::game_window::{self, abs_node, spawn_game_window_with, tiles};
+use crate::plugins::hud::modal_dialog::plate_node;
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::stall::chat::ChatPending;
 use crate::plugins::hud::stall::model::{StallState, StallTradingState};
+use crate::plugins::hud::stall::stock::{row_prompt, StockModal, StockModalRoot};
+use crate::plugins::hud::stall::wording::{on_text_button, StallText, StallWording, WordingBox};
 use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -116,16 +120,15 @@ pub const STALL_SLOTS: usize = GRID_ROWS * GRID_COLS;
 const ROW_PLATE_W: f32 = 205.0;
 const ROW_PLATE_H: f32 = 41.0;
 
-/// `GDR_STALL_CHAT` `22,357,423,110` — drawn as its background only; the chat
-/// module itself is a separate ticket (channel 9, §3g).
+/// `GDR_STALL_CHAT` `22,357,423,110`, the place of the chat (§3g).
 const CHAT_HOST: (f32, f32, f32, f32) = (22.0, 357.0, 423.0, 110.0);
 
-const TITLE_BUTTON_DDJ: &str = "media://interface/stall/stl_titlebutton.ddj";
-const WORD_BUTTON_DDJ: &str = "media://interface/stall/stl_wordbutton.ddj";
+const TITLE_BUTTON_ART: &str = "media://interface/stall/stl_titlebutton";
+const WORD_BUTTON_ART: &str = "media://interface/stall/stl_wordbutton";
 const TITLE_PLATE_DDJ: &str = "media://interface/stall/stl_slot_01.ddj";
 const GREETING_PLATE_DDJ: &str = "media://interface/stall/stl_slot_03.ddj";
 const BADGE_DDJ: &str = "media://interface/stall/stl_slot_04.ddj";
-const COM_BUTTON_DDJ: &str = "media://interface/ifcommon/com_button.ddj";
+const COM_BUTTON_ART: &str = "media://interface/ifcommon/com_button";
 /// `ifstall.txt:10` names `stl_condition_icon_1.ddj`, which **is not on disk**
 /// (only `_01` and `_02` ship) — a dangling reference in the shipped data
 /// (§9-U2). We draw `_01` for open and `_02` for modifying, which is the only
@@ -157,9 +160,9 @@ const MODIFY_BUTTON: (f32, f32, f32, f32) = (183.0, 0.0, 24.0, 24.0);
 /// (`evidence/gallery-2026-10-23/stall.png`). The price moves with it: the
 /// data puts it on the row's **second** line (`y = 26`), right-aligned
 /// (`HAlign=2`), not beside the name.
-/// `GDR_STALLSLOT_ICON` (`ifstallslot.txt:82`, rect `:93`) — not spawned (the
-/// socket is baked into the row plate art), but it is the box the name has to
-/// clear, and its **class** is what makes the row draggable:
+/// `GDR_STALLSLOT_ICON` (`ifstallslot.txt:82`, rect `:93`) — the item's
+/// picture, in the socket baked into the row plate art. It is the box the name
+/// has to clear, and its **class** is what makes the row draggable:
 /// `CIFSlotWithHelp`, the corpus's drag-and-drop socket
 /// (`stock::StallCarry`).
 pub const SLOT_ICON: (f32, f32, f32, f32) = (3.0, 3.0, 32.0, 32.0);
@@ -171,7 +174,17 @@ const SLOT_NAME: (f32, f32, f32, f32) = (46.0, 6.0, 132.0, 14.0);
 /// 86..200 for the price, which is why the two never collide.
 const SLOT_AMOUNT: (f32, f32, f32, f32) = (42.0, 26.0, 41.0, 12.0);
 const SLOT_PRICE: (f32, f32, f32, f32) = (86.0, 26.0, 114.0, 12.0);
-const MODIFY_BUTTON_DDJ: &str = "media://interface/stall/stl_edit_button.ddj";
+const MODIFY_BUTTON_ART: &str = "media://interface/stall/stl_edit_button";
+
+/// `HAlign` and `VAlign` of a text block: 0 is the start, 1 the middle, 2 the
+/// end.
+type TextAlign = (JustifyContent, AlignItems);
+/// The title, the greeting, the badge and the trading button (1 and 1).
+const CENTERED: TextAlign = (JustifyContent::Center, AlignItems::Center);
+/// A row's name (1 and 0).
+const NAME_ALIGN: TextAlign = (JustifyContent::Center, AlignItems::FlexStart);
+/// A row's amount and price (2 and 0).
+const NUMBER_ALIGN: TextAlign = (JustifyContent::FlexEnd, AlignItems::FlexStart);
 
 /// Font sizes: the tree carries `FontIndex=0` everywhere, and this lane draws
 /// that index at 9 px (see the sibling windows).
@@ -185,11 +198,6 @@ const FONT: f32 = font_index_px(0);
 /// `GDR_BTN_TRADINGSTATE` is the one cream label in the file
 /// (`FontColor="255,254,251,216"`, ARGB).
 const TRADING_LABEL_COLOR: Color = Color::srgb_u8(254, 251, 216);
-
-/// Expanded hit area for the two 25-px-opaque edit buttons (§8 step 8): the
-/// *art* stays 28x28 as authored, the pickable node is padded out to the WCAG
-/// 2.2 AA 24x24 minimum measured on the opaque bbox. Nothing visible moves.
-const EDIT_HIT_PAD: f32 = 2.0;
 
 #[derive(Component)]
 pub struct StallWindowRoot;
@@ -206,20 +214,13 @@ pub struct StallSlot(pub usize);
 #[derive(Component)]
 pub struct StallModifyButton(pub usize);
 
-/// The row's edit button opens the stocking box on that row's own numbers —
-/// `0x70BA` type 1 once the player confirms (`stock::on_stock_button`).
-///
-/// This is the entry the stall was missing: `net::on_stall_slot_press`
-/// answered the owner's click with "belongs to the stocking path, not wired
-/// yet", and the path it meant is this one. The click on the row itself stays
-/// what it is (a buy, and nothing at all on your own stall), because the data
-/// puts the edit on a button and inventing a second meaning for the same
-/// click would be our gesture, not the original's.
+/// The row's edit button asks for a new price (`stock.rs`). The data puts it on
+/// a button; the row itself is what the owner drags out of the stall.
 fn on_stall_modify_button(
     activate: On<Activate>,
     buttons: Query<&StallModifyButton>,
     state: Res<StallState>,
-    mut modal: ResMut<super::stock::StockModal>,
+    mut modal: ResMut<StockModal>,
 ) {
     let Ok(button) = buttons.get(activate.entity) else {
         return;
@@ -227,11 +228,7 @@ fn on_stall_modify_button(
     let Ok(slot) = u8::try_from(button.0) else {
         return;
     };
-    let Some(prompt) = super::stock::reprice_prompt(&state, slot) else {
-        return;
-    };
-    info!("stall: re-pricing slot {slot} (0x70BA type 1)");
-    modal.prompt = Some(prompt);
+    modal.prompt = row_prompt(&state, slot);
 }
 
 /// Window-space rect of grid cell `index`, row-major: `(0,0)` is the top-left
@@ -289,14 +286,15 @@ pub fn spawn_stall_window(
     commands
         .entity(window.expect_close_button())
         .observe(super::net::on_stall_close_button);
-    commands
-        .entity(window.content)
-        .insert(StallBoard)
-        .despawn_related::<Children>();
+    commands.entity(window.content).with_children(|content| {
+        let whole = plate_node((0.0, 0.0, OUTER.0, OUTER.1));
+        content.spawn((StallBoard, whole, Pickable::IGNORE));
+        content.spawn((ChatPending, plate_node(CHAT_HOST), Pickable::IGNORE));
+    });
 }
 
 /// Rebuilds the board from [`StallState`]: the four tiles, the header band,
-/// the 2x5 grid, the greeting band and the chat host's background.
+/// the 2x5 grid and the greeting band.
 pub fn refresh_stall_window(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
@@ -311,22 +309,9 @@ pub fn refresh_stall_window(
     }
     let s = hud_scale();
     let font = fonts.nine.clone();
-    let tile = |path: &'static str| {
+    let art = |rect: (f32, f32, f32, f32), path: &str| {
         (
-            ImageNode {
-                image: asset_server.load(path),
-                image_mode: NodeImageMode::Tiled {
-                    tile_x: true,
-                    tile_y: true,
-                    stretch_value: 1.0,
-                },
-                ..default()
-            },
-            Pickable::IGNORE,
-        )
-    };
-    let art = |path: &str| {
-        (
+            abs_node(rect, s),
             ImageNode {
                 image: asset_server.load(path.to_string()),
                 ..default()
@@ -334,24 +319,61 @@ pub fn refresh_stall_window(
             Pickable::IGNORE,
         )
     };
+    // Each button has four pictures.
+    let button = |rect: (f32, f32, f32, f32), art: &str| {
+        let picture = |state: &str| asset_server.load(format!("{art}{state}.ddj"));
+        (
+            Button,
+            Hovered::default(),
+            abs_node(rect, s),
+            ImageNode {
+                image: picture(""),
+                image_mode: NodeImageMode::Stretch,
+                ..default()
+            },
+            ImageButtonStyle {
+                normal: picture(""),
+                hover: picture("_focus"),
+                press: picture("_press"),
+                disable: picture("_disable"),
+            },
+        )
+    };
     // Every label in this window is one authored line in a box as tall as the
     // font (the row cells are 12..14 with `FontIndex=0` = 12 px), so the line
     // box is the rounded size itself rather than bevy's 1.2 — the same pairing
     // the line-height slice gave `minimap`, `underbar` and `item_mall`.
     // `LineHeight` is its own component in bevy 0.20, not a `TextFont` field.
-    let label = |content: String, rect: (f32, f32, f32, f32), color: Color| {
+    //
+    // A text wider than its box shows its beginning. The box is a node of its
+    // own because `Overflow::clip` cuts a node's children, not its own text,
+    // and because an unwrapped text ignores its `Justify`.
+    let label = |content: String, rect: (f32, f32, f32, f32), align: TextAlign, color: Color| {
         let size = text_px(FONT, s);
         (
-            Text::new(content),
-            TextFont {
-                font: font.clone().into(),
-                font_size: FontSize::Px(size),
-                ..default()
+            Node {
+                justify_content: align.0,
+                align_items: align.1,
+                overflow: Overflow::clip(),
+                ..abs_node(rect, s)
             },
-            LineHeight::Px(size),
-            TextColor(color),
-            abs_node(rect, s),
             Pickable::IGNORE,
+            children![(
+                Text::new(content),
+                TextLayout::new(Justify::Left, LineBreak::NoWrap),
+                TextFont {
+                    font: font.clone().into(),
+                    font_size: FontSize::Px(size),
+                    ..default()
+                },
+                LineHeight::Px(size),
+                TextColor(color),
+                Node {
+                    max_width: Val::Percent(100.0),
+                    ..default()
+                },
+                Pickable::IGNORE,
+            )],
         )
     };
 
@@ -373,50 +395,42 @@ pub fn refresh_stall_window(
         commands.entity(board).with_children(|window| {
             // --- background tiles (ids 100..103) -------------------------
             for rect in [BGTILE_1, BGTILE_2, BGTILE_3] {
-                window.spawn((abs_node(rect, s), tile(BG_TILE_B)));
+                window.spawn(tiles(&asset_server, rect, s, BG_TILE_B));
             }
-            window.spawn((abs_node(BGTILE_4, s), tile(BG_TILE_E)));
-            window.spawn((abs_node(CHAT_HOST, s), tile(BG_TILE_B)));
+            window.spawn(tiles(&asset_server, BGTILE_4, s, BG_TILE_E));
 
             // --- header band ---------------------------------------------
-            window.spawn((abs_node(TITLE_PLATE, s), art(TITLE_PLATE_DDJ)));
+            window.spawn(art(TITLE_PLATE, TITLE_PLATE_DDJ));
             window.spawn(label(
                 state.title.clone(),
                 inset(TITLE_PLATE, 6.0),
+                CENTERED,
                 Color::WHITE,
             ));
-            window.spawn((abs_node(hit_area(TITLE_BUTTON), s), art(TITLE_BUTTON_DDJ)));
+            let title = window
+                .spawn((StallText::Title, button(TITLE_BUTTON, TITLE_BUTTON_ART)))
+                .observe(on_text_button)
+                .id();
 
-            // The on-sale switch is the owner's control; a visitor sees the
-            // button (one shell serves both roles) but it is not a target for
-            // them (#781).
-            let mut trading = window.spawn((
-                abs_node(TRADING_BUTTON, s),
-                ImageNode {
-                    image: asset_server.load(COM_BUTTON_DDJ),
-                    ..default()
-                },
-            ));
-            if state.owner {
-                trading
-                    .insert(Button)
-                    .observe(super::owner::on_trading_state_button);
-            } else {
-                trading.insert(Pickable::IGNORE);
-            }
+            let trading = window
+                .spawn(button(TRADING_BUTTON, COM_BUTTON_ART))
+                .observe(super::owner::on_trading_state_button)
+                .id();
             window.spawn(label(
                 ui_strings.get_or(toggle_key.0, toggle_key.1).to_string(),
                 inset(TRADING_BUTTON, 4.0),
+                CENTERED,
                 TRADING_LABEL_COLOR,
             ));
 
             // The badge is an icon PLUS text, so the state reaches a screen
             // reader as words and not only as a swapped icon (§8 step 8).
-            window.spawn((abs_node(STATE_BADGE, s), art(BADGE_DDJ)));
-            window.spawn((abs_node(STATE_ICON, s), art(state_icon)));
+            window.spawn(art(STATE_BADGE, BADGE_DDJ));
+            window.spawn(art(STATE_ICON, state_icon));
             window.spawn(label(
                 ui_strings.get_or(state_key, state_fallback).to_string(),
                 STATE_TEXT,
+                CENTERED,
                 Color::WHITE,
             ));
 
@@ -428,6 +442,8 @@ pub fn refresh_stall_window(
                     abs_node((x, y, ROW_PLATE_W, ROW_PLATE_H), s),
                     ImageNode {
                         image: asset_server.load(ROW_PLATE_DDJ),
+                        // the file is larger than its opaque plate
+                        rect: Some(Rect::new(0.0, 0.0, ROW_PLATE_W, ROW_PLATE_H)),
                         ..default()
                     },
                     StallSlot(index),
@@ -445,9 +461,20 @@ pub fn refresh_stall_window(
                     cell.insert(Pickable::IGNORE);
                 }
                 if let Some(row) = state.slots.get(index).and_then(Option::as_ref) {
+                    let icon = tables
+                        .item_data
+                        .get(&(row.item.ref_id as i32))
+                        .and_then(|item| item.icon_path());
+                    if let Some(icon) = icon {
+                        window.spawn(art(
+                            (x + SLOT_ICON.0, y + SLOT_ICON.1, SLOT_ICON.2, SLOT_ICON.3),
+                            &icon,
+                        ));
+                    }
                     window.spawn(label(
                         row.name.clone(),
                         (x + SLOT_NAME.0, y + SLOT_NAME.1, SLOT_NAME.2, SLOT_NAME.3),
+                        NAME_ALIGN,
                         Color::WHITE,
                     ));
                     window.spawn(label(
@@ -458,6 +485,7 @@ pub fn refresh_stall_window(
                             SLOT_AMOUNT.2,
                             SLOT_AMOUNT.3,
                         ),
+                        NUMBER_ALIGN,
                         Color::WHITE,
                     ));
                     window.spawn(label(
@@ -468,53 +496,42 @@ pub fn refresh_stall_window(
                             SLOT_PRICE.2,
                             SLOT_PRICE.3,
                         ),
+                        NUMBER_ALIGN,
                         Color::WHITE,
                     ));
-                    // The row's own edit button, owner only: a visitor has
-                    // nothing to modify, and the data gives the control no
-                    // disabled state of its own on this window.
+                    // a visitor has nothing to modify
                     if state.owner {
+                        let (dx, dy, w, h) = MODIFY_BUTTON;
+                        let place = (x + dx, y + dy, w, h);
                         window
-                            .spawn((
-                                StallModifyButton(index),
-                                Button,
-                                Hovered::default(),
-                                abs_node(
-                                    (
-                                        x + MODIFY_BUTTON.0,
-                                        y + MODIFY_BUTTON.1,
-                                        MODIFY_BUTTON.2,
-                                        MODIFY_BUTTON.3,
-                                    ),
-                                    s,
-                                ),
-                                ImageNode {
-                                    image: asset_server.load(MODIFY_BUTTON_DDJ),
-                                    image_mode: NodeImageMode::Stretch,
-                                    ..default()
-                                },
-                                ImageButtonStyle {
-                                    normal: asset_server.load(MODIFY_BUTTON_DDJ),
-                                    hover: asset_server
-                                        .load("media://interface/stall/stl_edit_button_focus.ddj"),
-                                    press: asset_server
-                                        .load("media://interface/stall/stl_edit_button_press.ddj"),
-                                    ..Default::default()
-                                },
-                            ))
+                            .spawn((StallModifyButton(index), button(place, MODIFY_BUTTON_ART)))
                             .observe(on_stall_modify_button);
                     }
                 }
             }
 
             // --- greeting band -------------------------------------------
-            window.spawn((abs_node(GREETING_PLATE, s), art(GREETING_PLATE_DDJ)));
+            window.spawn(art(GREETING_PLATE, GREETING_PLATE_DDJ));
             window.spawn(label(
                 state.greeting.clone(),
                 inset(GREETING_PLATE, 6.0),
+                CENTERED,
                 Color::WHITE,
             ));
-            window.spawn((abs_node(hit_area(GREETING_BUTTON), s), art(WORD_BUTTON_DDJ)));
+            let greeting = window
+                .spawn((
+                    StallText::Greeting,
+                    button(GREETING_BUTTON, WORD_BUTTON_ART),
+                ))
+                .observe(on_text_button)
+                .id();
+
+            // A visitor sees the owner's buttons locked.
+            if !state.owner {
+                for button in [trading, title, greeting] {
+                    window.commands().entity(button).insert(InteractionDisabled);
+                }
+            }
         });
     }
 }
@@ -526,18 +543,6 @@ fn inset(rect: (f32, f32, f32, f32), pad: f32) -> (f32, f32, f32, f32) {
         rect.1 + pad,
         rect.2 - 2.0 * pad,
         rect.3 - 2.0 * pad,
-    )
-}
-
-/// The pickable box of an edit button: the art's rect grown by
-/// [`EDIT_HIT_PAD`] on every side. The art is unchanged (§8 step 8 forbids
-/// enlarging it), only the target grows.
-fn hit_area(rect: (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
-    (
-        rect.0 - EDIT_HIT_PAD,
-        rect.1 - EDIT_HIT_PAD,
-        rect.2 + 2.0 * EDIT_HIT_PAD,
-        rect.3 + 2.0 * EDIT_HIT_PAD,
     )
 }
 
@@ -564,17 +569,38 @@ pub fn open_pending_stall(state: Res<StallState>, roots: Query<(), With<StallWin
 pub fn cleanup_stall(
     mut commands: Commands,
     mut state: ResMut<StallState>,
-    roots: Query<Entity, With<StallWindowRoot>>,
+    mut wording: ResMut<StallWording>,
+    mut stock: ResMut<StockModal>,
+    roots: Query<
+        Entity,
+        Or<(
+            With<StallWindowRoot>,
+            With<WordingBox>,
+            With<StockModalRoot>,
+        )>,
+    >,
 ) {
     for root in roots.iter() {
         commands.entity(root).despawn();
     }
     *state = StallState::default();
+    wording.0 = None;
+    stock.prompt = None;
 }
 
 #[cfg(test)]
 mod test {
+    use packets::agent::character_data::{InventoryItem, ItemTypeData, RentInfo};
+
     use super::*;
+    use crate::assets::textdata::itemdata::ItemData;
+    use crate::assets::textdata::test_row;
+    use crate::net::connection::{AgentConnection, SilkroadConnection};
+    use crate::plugins::hud::inventory::model::InventoryState;
+    use crate::plugins::hud::stall::model::{self, StallRow};
+    use crate::plugins::hud::stall::stock::{StallCarry, StockTarget};
+    use crate::plugins::hud::window_smoke::click;
+    use crate::plugins::textdata::ClientItemData;
 
     /// The edit button sits where the row template puts it, at the size its
     /// art measures: `183 + 24 = 207`, one pixel inside the 208-wide plate
@@ -587,6 +613,128 @@ mod test {
         assert!(MODIFY_BUTTON.0 + MODIFY_BUTTON.2 > CELL_W);
         assert!(MODIFY_BUTTON.0 + MODIFY_BUTTON.2 <= 208.0);
         assert!(MODIFY_BUTTON.1 + MODIFY_BUTTON.3 <= ROW_PLATE_H);
+    }
+
+    /// The board of a stall that is not on sale, as the owner or a visitor sees it.
+    fn board(owner: bool) -> (App, std::net::TcpStream) {
+        let (connection, peer) = SilkroadConnection::loopback();
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+            bevy::ui_widgets::ButtonPlugin,
+        ))
+        .init_asset::<Image>()
+        .init_resource::<Tables>()
+        .init_resource::<StallWording>()
+        .insert_resource(FontAssets {
+            one: Handle::default(),
+            two: Handle::default(),
+            three: Handle::default(),
+            nine: Handle::default(),
+        })
+        .insert_resource(StallState {
+            open: true,
+            owner,
+            trading: StallTradingState::Modifying,
+            ..default()
+        });
+        let world = app.world_mut();
+        world.spawn((connection, AgentConnection));
+        world.spawn((StallBoard, Node::default()));
+        world
+            .run_system_cached(refresh_stall_window)
+            .expect("refresh_stall_window failed");
+        (app, peer)
+    }
+
+    #[test]
+    fn a_visitor_is_asked_before_it_buys() {
+        let (mut app, _peer) = board(false);
+        app.init_resource::<StockModal>()
+            .init_resource::<StallCarry>()
+            .init_resource::<InventoryState>();
+        let world = app.world_mut();
+        world.resource_mut::<StallState>().slots[2] = Some(model::test_row("Potion", 5, 70));
+        world
+            .run_system_cached(refresh_stall_window)
+            .expect("refresh_stall_window failed");
+        let mut cells = world.query::<(Entity, &StallSlot)>();
+        let cell = cells.iter(world).find(|(_, slot)| slot.0 == 2);
+        let (cell, _) = cell.expect("the row is there");
+
+        click(&mut app, cell);
+
+        let world = app.world_mut();
+        let asked = world.resource::<StockModal>().prompt.as_ref();
+        let asked = asked.map(|prompt| prompt.target);
+        assert_eq!(asked, Some(StockTarget::Purchase(2)));
+        let mut servers = world.query::<&SilkroadConnection>();
+        let sent = servers.single(world).expect("one server").queued();
+        assert!(sent.is_empty(), "{sent:?}");
+    }
+
+    /// The owner's click puts the stall on sale. A visitor sees the same button,
+    /// and it asks for nothing.
+    #[test]
+    fn only_the_owners_click_puts_the_stall_on_sale() {
+        for owner in [true, false] {
+            let (mut app, _peer) = board(owner);
+            let world = app.world_mut();
+            let mut nodes = world.query::<(Entity, &Node)>();
+            let place = abs_node(TRADING_BUTTON, hud_scale());
+            let (button, _) = nodes
+                .iter(world)
+                .find(|(_, node)| **node == place)
+                .expect("the trading button");
+
+            click(&mut app, button);
+
+            let world = app.world_mut();
+            let mut connections = world.query::<&SilkroadConnection>();
+            let sent = connections.single(world).expect("one").queued();
+            let on_sale = (0x70BA, vec![5, 1, 0, 0]);
+            assert_eq!(sent, Vec::from_iter(owner.then_some(on_sale)));
+        }
+    }
+
+    /// A box covers the whole screen: one that outlived the world would keep
+    /// every click from the login window.
+    #[test]
+    fn leaving_the_world_closes_the_boxes() {
+        let mut world = World::new();
+        world.init_resource::<StallState>();
+        world.insert_resource(StallWording(Some(StallText::Title)));
+        world.init_resource::<StockModal>();
+        let boxes = [
+            world.spawn(WordingBox).id(),
+            world.spawn(StockModalRoot).id(),
+        ];
+        world
+            .run_system_cached(cleanup_stall)
+            .expect("cleanup_stall failed");
+        assert!(boxes.iter().all(|left| world.get_entity(*left).is_err()));
+        assert_eq!(world.resource::<StallWording>().0, None);
+    }
+
+    #[test]
+    fn only_the_owners_click_opens_the_box_for_a_text() {
+        for owner in [true, false] {
+            for text in [StallText::Title, StallText::Greeting] {
+                let (mut app, _peer) = board(owner);
+                let world = app.world_mut();
+                let mut buttons = world.query::<(Entity, &StallText)>();
+                let (button, _) = buttons
+                    .iter(world)
+                    .find(|(_, of)| **of == text)
+                    .expect("the text's button");
+
+                click(&mut app, button);
+
+                let asked = app.world().resource::<StallWording>().0;
+                assert_eq!(asked, owner.then_some(text));
+            }
+        }
     }
 
     /// The grid arithmetic of §3f, re-derived from the transcribed numbers so
@@ -661,22 +809,6 @@ mod test {
         assert_eq!(BGTILE_1.1 + BGTILE_1.3, 108.0);
     }
 
-    /// The edit buttons keep their authored art and grow only their target
-    /// (§8 step 8) — enlarging the art would be the forbidden change.
-    #[test]
-    fn edit_buttons_grow_their_hit_area_and_not_their_art() {
-        assert_eq!(TITLE_BUTTON.2, 28.0);
-        let hit = hit_area(TITLE_BUTTON);
-        assert_eq!(hit.2, 32.0);
-        assert_eq!(hit.3, 32.0);
-        // It grows into the title plate by 4 px, which is deliberate and
-        // harmless: the plate is a static label with no target of its own, so
-        // the pad steals nothing. What it must not do is reach the *next*
-        // interactive control, the trading toggle at x=369.
-        assert!(hit.0 + hit.2 < TRADING_BUTTON.0);
-        assert!(hit.0 < TITLE_PLATE.0);
-    }
-
     /// The reported overlap: the name was drawn at `x + 6`, i.e. straight over
     /// the icon socket the row plate bakes in at `3,3,32,32`. The authored
     /// name box starts at 46 and clears it with room to spare.
@@ -712,5 +844,76 @@ mod test {
         assert!(SLOT_AMOUNT.0 >= SLOT_ICON_RIGHT);
         assert!(SLOT_AMOUNT.0 + SLOT_AMOUNT.2 <= CELL_W);
         assert!(SLOT_AMOUNT.1 + SLOT_AMOUNT.3 <= CELL_H);
+    }
+
+    /// Player report: a long name wrapped onto the amount and the price, and
+    /// no row showed its item.
+    #[test]
+    fn a_long_name_keeps_to_its_line_and_the_row_shows_its_item() {
+        const NAME: &str = "HP Recovery Potion (Small)";
+        let mut potion = vec![String::from("0"); 161];
+        potion[54] = "item\\etc\\hp_potion.ddj".into();
+        let mut state = StallState {
+            open: true,
+            owner: true,
+            slots: vec![None; STALL_SLOTS],
+            ..default()
+        };
+        state.slots[0] = Some(StallRow {
+            item: InventoryItem {
+                slot: 0,
+                rent: RentInfo::default(),
+                ref_id: 4,
+                data: ItemTypeData::Expendable {
+                    stack_count: 50,
+                    assimilation_prob: None,
+                    mag_params: vec![],
+                },
+            },
+            inventory_slot: 13,
+            name: NAME.into(),
+            quantity: 50,
+            price: 100,
+        });
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+        ))
+        .init_asset::<Image>()
+        .insert_resource(FontAssets {
+            one: Handle::default(),
+            two: Handle::default(),
+            three: Handle::default(),
+            nine: Handle::default(),
+        })
+        .insert_resource(Tables {
+            item_data: ClientItemData::from_data(ItemData([(4, test_row(potion))].into())),
+            ..default()
+        })
+        .insert_resource(state);
+        let world = app.world_mut();
+        world.spawn((StallBoard, Node::default()));
+        world
+            .run_system_cached(refresh_stall_window)
+            .expect("refresh_stall_window failed");
+
+        let (x, y, ..) = slot_rect(0);
+        let at = |(dx, dy, w, h)| abs_node((x + dx, y + dy, w, h), hud_scale());
+        let mut texts = world.query::<(&Text, &TextLayout, &ChildOf)>();
+        let (_, layout, line) = texts
+            .iter(world)
+            .find(|(text, ..)| text.0 == NAME)
+            .expect("the name");
+        assert_eq!(layout.linebreak, LineBreak::NoWrap);
+        let line = world.get::<Node>(line.parent()).expect("the name's box");
+        assert_eq!(line.overflow, Overflow::clip());
+        assert_eq!(
+            (line.left, line.width),
+            (at(SLOT_NAME).left, at(SLOT_NAME).width)
+        );
+
+        let mut pictures = world.query::<(&Node, &ImageNode)>();
+        assert!(pictures.iter(world).any(|(node, _)| *node == at(SLOT_ICON)));
     }
 }

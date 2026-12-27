@@ -58,6 +58,8 @@ const BUFF_FALLBACK_SECS: f32 = 10.0;
 
 /// One active self-buff on an entity, owning its aura effect wrappers.
 pub struct BuffInstance {
+    /// The skill's group, one buff whatever its level. The entity's own end of a link
+    /// has its instance after it, for the ends of a skill run beside each other.
     pub codename: String,
     pub timer: Timer,
     /// Spawned ACT_L loop wrappers, despawned when the buff expires
@@ -72,6 +74,8 @@ pub struct BuffInstance {
     /// The skill it was cast from, which a request to end it names. The
     /// codename does not tell: all levels of a skill share it.
     pub skill_id: Option<u32>,
+    /// Whom the entity holds with its end of a link (0xB0BE).
+    pub partner: Option<String>,
 }
 
 /// An entity's active buffs: the local player's and, online, every networked
@@ -209,8 +213,8 @@ fn spawn_buff_auras(
 }
 
 /// Self-buff application, piggybacking on the swing-start report so the
-/// aura effects anchor on the caster's loaded body wrapper: skills without
-/// an enemy target hold an [`AppliedBuff`]-style entry for their `'dura'`
+/// aura effects anchor on the caster's loaded body wrapper: skills that run on
+/// their caster hold an [`AppliedBuff`]-style entry for their `'dura'`
 /// and spawn their ACT_S burst + ACT_L loop emissions. Re-casting an
 /// active buff refreshes its timer.
 pub fn apply_self_buffs(
@@ -227,12 +231,13 @@ pub fn apply_self_buffs(
         let Some(entry) = skill_effects.get(&swing.codename) else {
             continue;
         };
-        // enemy-targeted swings were damage casts; buffs are the self casts
-        // anything non-offensive that got this far is a self-buff — imbues
-        // (activity 1) carry all-zero target columns, so a positive
-        // `targets_self` requirement would miss them. The EXACT row (via the
-        // swing's skill id) wins: the codename scan lands on an arbitrary
-        // level of the group, giving the wrong 'dura'/icon for leveled buffs.
+        // A buff has 3 in column 68, and one on its caster asks for no target —
+        // imbues (activity 1) carry all-zero target columns, so a positive
+        // `targets_self` requirement would miss them. Any other skill, like a
+        // heal, is shown on whom its 0xB0BD names, when that comes. The EXACT
+        // row (via the swing's skill id) wins: the codename scan lands on an
+        // arbitrary level of the group, giving the wrong 'dura'/icon for
+        // leveled buffs.
         let row = swing
             .skill_id
             .and_then(|id| skill_data.get(&(id as i32)))
@@ -242,7 +247,7 @@ pub fn apply_self_buffs(
                         .find(|r| r.basic_group() == Some(swing.codename.as_str()))
                 })
             });
-        let is_buff = row.is_some_and(|r| !r.targets_enemy());
+        let is_buff = row.is_some_and(|r| r.column_68() == 3 && !r.target_required());
         if !is_buff {
             continue;
         }
@@ -282,6 +287,7 @@ pub fn apply_self_buffs(
             icon: row.and_then(|r| r.icon_path()),
             instance_id: None,
             skill_id: swing.skill_id,
+            partner: None,
         };
         push_buff_instance(&mut buffs, &mut commands, swing.owner, instance);
     }
@@ -379,6 +385,8 @@ pub fn apply_network_buffs(
     mut adds: MessageReader<packets::agent::prelude::BuffAdd>,
     mut removes: MessageReader<packets::agent::prelude::BuffRemove>,
     mut refreshes: MessageReader<BuffRemainTime>,
+    mut links: MessageReader<packets::agent::prelude::LinkAdd>,
+    player: Query<Entity, With<Player>>,
     spawned: Query<
         (Entity, &crate::plugins::net::entities::RemoteBuffs),
         Added<crate::plugins::net::entities::RemoteBuffs>,
@@ -421,7 +429,7 @@ pub fn apply_network_buffs(
         }
     }
 
-    let mut adopt = |owner: Entity, skill_id: u32, instance_id: u32| {
+    let mut adopt = |owner: Entity, skill_id: u32, instance_id: u32, partner: Option<&str>| {
         let Some(row) = skill_data.get(&(skill_id as i32)) else {
             debug!("skills: buff add for unknown skill {skill_id}");
             return;
@@ -434,7 +442,10 @@ pub fn apply_network_buffs(
             .remove(&instance_id)
             .or_else(|| row.duration_ms())
             .map_or(PERMANENT_BUFF_SECS, buff_timer_secs);
-        let codename = row.basic_group().unwrap_or(row.code_name()).to_string();
+        let mut codename = row.basic_group().unwrap_or(row.code_name()).to_string();
+        if partner.is_some() {
+            codename = format!("{codename} {instance_id}");
+        }
         let already_shown = buffs
             .get(owner)
             .is_ok_and(|active| active.0.iter().any(|buff| buff.codename == codename));
@@ -455,6 +466,11 @@ pub fn apply_network_buffs(
                 })
                 .unwrap_or_default()
         };
+        // What works once, like a heal, has the instance 0: its burst is all
+        // there is to see of it, and it has no icon [F OpenVSRO, e404152d5].
+        if instance_id == 0 {
+            return;
+        }
         push_buff_instance(
             &mut buffs,
             &mut commands,
@@ -466,6 +482,7 @@ pub fn apply_network_buffs(
                 icon: row.icon_path(),
                 instance_id: Some(instance_id),
                 skill_id: Some(skill_id),
+                partner: partner.map(str::to_string),
             },
         );
     };
@@ -476,7 +493,13 @@ pub fn apply_network_buffs(
             debug!("skills: buff add for unknown uid {}", add.unique_id);
             continue;
         };
-        adopt(owner, add.ref_skill_id, add.buff_instance_id);
+        adopt(owner, add.ref_skill_id, add.buff_instance_id, None);
+    }
+    for link in links.read() {
+        if let Ok(owner) = player.single() {
+            let partner = Some(link.partner_name.as_str());
+            adopt(owner, link.ref_skill_id, link.buff_instance_id, partner);
+        }
     }
     // Buffs an entity already carries when it comes into view arrive in its
     // spawn record, not as 0xB0BD, and join the same live list. The record does
@@ -484,7 +507,7 @@ pub fn apply_network_buffs(
     // until its 0xB072.
     for (owner, remote) in spawned.iter() {
         for buff in &remote.0 {
-            adopt(owner, buff.ref_skill_id, buff.buff_instance_id);
+            adopt(owner, buff.ref_skill_id, buff.buff_instance_id, None);
         }
     }
     // Whatever is left names a buff that was added in an earlier frame. No
@@ -797,10 +820,10 @@ pub fn tint_ailing_bodies(
 mod tests {
     use super::*;
     use crate::assets::textdata::test_row;
-    use crate::plugins::net::entities::{NetworkEntities, RemoteBuffs};
+    use crate::plugins::net::entities::{NetworkEntities, NetworkId, RemoteBuffs};
     use bevy::ecs::system::RunSystemOnce;
     use packets::agent::character_data::ActiveBuff;
-    use packets::agent::prelude::{BuffAdd, BuffRemove};
+    use packets::agent::prelude::{BuffAdd, BuffRemove, LinkAdd};
 
     #[test]
     fn a_body_moves_at_the_tempo_of_its_ailments() {
@@ -870,6 +893,7 @@ mod tests {
         .add_message::<BuffAdd>()
         .add_message::<BuffRemove>()
         .add_message::<BuffRemainTime>()
+        .add_message::<LinkAdd>()
         .add_systems(Update, apply_network_buffs);
         app.world_mut().spawn(ActiveBuffs(vec![BuffInstance {
             codename: "SKILL_SERVER_AUTO_BUFF".to_string(),
@@ -878,6 +902,7 @@ mod tests {
             icon: None,
             instance_id,
             skill_id: None,
+            partner: None,
         }]));
         app
     }
@@ -971,6 +996,7 @@ mod tests {
         let casts = [(5, 100), (6, 101)].map(|(ref_skill_id, buff_instance_id)| ActiveBuff {
             ref_skill_id,
             buff_instance_id,
+            holder: None,
         });
         let holder = (ActiveBuffs::default(), RemoteBuffs(casts.to_vec()));
         let holder = app.world_mut().spawn(holder).id();
@@ -978,6 +1004,57 @@ mod tests {
         let buffs = app.world().get::<ActiveBuffs>(holder).unwrap().0.iter();
         let known: Vec<_> = buffs.map(|b| (b.instance_id, b.skill_id)).collect();
         assert_eq!(known, [(Some(101), Some(6))]);
+    }
+
+    /// What works once, like a heal, has the instance 0 and is no buff to the
+    /// board.
+    #[test]
+    fn a_skill_that_does_not_run_has_no_icon() {
+        let mut app = app_holding(None);
+        app.world_mut()
+            .resource_mut::<crate::plugins::textdata::Tables>()
+            .skill_data = levels([143]);
+        let healed = (NetworkId(7), ActiveBuffs::default());
+        let healed = app.world_mut().spawn(healed).id();
+        app.world_mut().write_message(BuffAdd {
+            unique_id: 7,
+            ref_skill_id: 143,
+            buff_instance_id: 0,
+            skill_fields: Default::default(),
+        });
+        app.update();
+        assert!(app.world().get::<ActiveBuffs>(healed).unwrap().0.is_empty());
+    }
+
+    /// Who holds two others with one skill has an icon for each, and loses the one whose
+    /// link ended.
+    #[test]
+    fn each_link_of_the_player_has_an_icon_of_its_own() {
+        let mut app = app_holding(None);
+        app.world_mut()
+            .resource_mut::<crate::plugins::textdata::Tables>()
+            .skill_data = levels([5]);
+        let holder = (Player, ActiveBuffs::default());
+        let holder = app.world_mut().spawn(holder).id();
+        for (buff_instance_id, name) in [(100, "Near"), (102, "Third")] {
+            app.world_mut().write_message(LinkAdd {
+                ref_skill_id: 5,
+                buff_instance_id,
+                partner: buff_instance_id + 1,
+                partner_name: name.to_string(),
+            });
+        }
+        app.update();
+        let partners = |app: &App| {
+            let buffs = app.world().get::<ActiveBuffs>(holder).unwrap().0.iter();
+            Vec::from_iter(buffs.map(|b| b.partner.clone().unwrap()))
+        };
+        assert_eq!(partners(&app), ["Near", "Third"]);
+        app.world_mut().write_message(BuffRemove {
+            buff_instance_ids: vec![100],
+        });
+        app.update();
+        assert_eq!(partners(&app), ["Third"]);
     }
 
     /// Who comes into view with a buff running loses it by the instance its
@@ -991,6 +1068,7 @@ mod tests {
         let buff = ActiveBuff {
             ref_skill_id: 5,
             buff_instance_id: CAPTURED_INSTANCE,
+            holder: None,
         };
         let holder = app.world_mut().spawn(RemoteBuffs(vec![buff])).id();
         app.update();

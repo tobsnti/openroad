@@ -8,7 +8,9 @@ use super::{entered, hero};
 use crate::features::testing::{
     character, empty_shard, frames, loading, opcodes, send, shard, steps, wire, REGION,
 };
+use crate::ground::Ground;
 use crate::refdata::RefData;
+use crate::store::Position;
 use crate::tick::STEPS_PER_SECOND;
 use crate::world::{Event, Reason, SessionId, World};
 
@@ -140,6 +142,46 @@ fn a_place_two_regions_away_or_in_a_dungeon_is_refused_without_an_answer() {
     assert_eq!(frames(&mut world, s), []);
     assert_eq!(world.take_events(), []);
     assert_eq!(world.player(uid).unwrap().walk, None);
+}
+
+/// In a dungeon a walk leads from room to room, but not to where no room is and
+/// not out of the dungeon.
+#[test]
+fn a_walk_in_a_dungeon_stays_in_its_rooms() {
+    let mut hero = hero();
+    let room = |x| Position {
+        region: 0x8001,
+        x,
+        ..hero.position
+    };
+    let mut refdata = RefData::default();
+    refdata.ground = Ground::default()
+        .with_floor(room(-100.0), 40.0, 8)
+        .with_floor(room(-140.0), 42.0, 8);
+    hero.position = room(-100.0);
+    let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
+    let (s, unique_id) = cast[0];
+    send(&mut world, s, to(0x8001, -140));
+    let answer = MovementResponse {
+        unique_id,
+        has_destination: true,
+        region: 0x8001,
+        x: -140,
+        y: 0,
+        z: 1419,
+        angle: 0,
+    };
+    assert_eq!(frames(&mut world, s), [wire(answer)]);
+    steps(&mut world, STEPS_PER_SECOND);
+    let at = world.player(unique_id).unwrap().character.position;
+    assert_eq!((at.region, at.x, at.y), (0x8001, -140.0, 42.0));
+    send(&mut world, s, to(0x8001, -200));
+    steps(&mut world, STEPS_PER_SECOND);
+    assert_eq!(opcodes(&frames(&mut world, s)), [0xB021, 0xB023]);
+    let left = x_of(&world, unique_id) + 160.0;
+    assert!((0.0..0.5).contains(&left), "{left}");
+    send(&mut world, s, to(REGION, -140));
+    assert_eq!(frames(&mut world, s), []);
 }
 
 /// On its way, a character goes on when it is asked to a place 5 units beside

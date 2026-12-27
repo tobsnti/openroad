@@ -36,6 +36,10 @@ pub struct NameplateColorSettings {
     pub local_player: String,
     /// Other players.
     pub player: String,
+    /// Over a player of your own guild, and over yourself.
+    pub own_guild: String,
+    /// Any other guild.
+    pub guild: String,
     pub npc: String,
     pub monster: String,
     /// Unique/world-boss monsters.
@@ -56,6 +60,9 @@ impl Default for NameplateColorSettings {
         Self {
             local_player: "FFFFFFFF".into(),
             player: "FFB2D9FF".into(),
+            // [F OpenVSRO, e404152d5]
+            own_guild: "FFFEAD2E".into(),
+            guild: "FF66B9FF".into(),
             npc: "FFB2D9FF".into(),
             monster: "FFFFFFFF".into(),
             unique_monster: "FFFF8C1A".into(),
@@ -74,6 +81,8 @@ impl Default for NameplateColorSettings {
 pub struct NameplateColors {
     pub local_player: Color,
     pub player: Color,
+    pub own_guild: Color,
+    pub guild: Color,
     pub npc: Color,
     pub monster: Color,
     pub unique_monster: Color,
@@ -106,6 +115,8 @@ impl NameplateColorSettings {
         NameplateColors {
             local_player: parse("local_player", &self.local_player, &defaults.local_player),
             player: parse("player", &self.player, &defaults.player),
+            own_guild: parse("own_guild", &self.own_guild, &defaults.own_guild),
+            guild: parse("guild", &self.guild, &defaults.guild),
             npc: parse("npc", &self.npc, &defaults.npc),
             monster: parse("monster", &self.monster, &defaults.monster),
             unique_monster: parse(

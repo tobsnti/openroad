@@ -7,12 +7,26 @@
 //! the party and by way of it the fight, and the uses must not go round in a
 //! circle (ADR 0016).
 
+use std::collections::BTreeMap;
+
 use packets::agent::ingame::ReceiveExperience;
 use packets::Packet;
 use sro_textdata::leveldata::LevelData;
 
+use crate::registrar::Registrar;
 use crate::values;
 use crate::world::World;
+
+pub(crate) fn register(r: &mut Registrar) {
+    r.state::<Lost>();
+    r.on_leave(|world, uid| {
+        world.state_mut::<Lost>().0.remove(&uid);
+    });
+}
+
+/// The EXP that its death took from each of the dead, by uid.
+#[derive(Default)]
+struct Lost(BTreeMap<u32, u64>);
 
 /// Up to this level a death costs nothing.
 pub(crate) const SPARED_LEVEL: u8 = 10;
@@ -48,6 +62,7 @@ pub(super) fn lose(world: &mut World, uid: u32) {
     };
     let c = &mut world.player_mut(uid).expect("looked up above").character;
     (c.level, c.exp) = (level, exp);
+    world.state_mut::<Lost>().0.insert(uid, loss);
     let lost = ReceiveExperience {
         exp_origin: uid,
         experience: -(loss as i64),
@@ -60,6 +75,22 @@ pub(super) fn lose(world: &mut World, uid: u32) {
     world.send(session, Packet::ReceiveExperience(lost));
     if level < before {
         values::tell(world, uid);
+    }
+}
+
+/// `percent` of the EXP that its death took from `uid`, rounded up. The original halves
+/// that for a murderer [F OpenVSRO, e404152d5], which nobody is here yet.
+pub(super) fn part(world: &World, uid: u32, percent: u32) -> u32 {
+    let lost = world.state::<Lost>().0.get(&uid).copied().unwrap_or(0);
+    let part = (lost * u64::from(percent)).div_ceil(100);
+    u32::try_from(part).unwrap_or(u32::MAX)
+}
+
+/// `uid` stood up where it died, and gets `exp` EXP back.
+pub(super) fn settle(world: &mut World, uid: u32, exp: u32) {
+    world.state_mut::<Lost>().0.remove(&uid);
+    if exp > 0 {
+        world.regained(uid, exp);
     }
 }
 

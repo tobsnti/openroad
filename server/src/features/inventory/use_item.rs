@@ -14,7 +14,7 @@ use packets::Packet;
 use crate::features::movement::api::{motion, Motion};
 use crate::features::travel::api as travel;
 use crate::registrar::{ItemUse, Phases, Registrar};
-use crate::store::BAG_START;
+use crate::store::{Item, BAG_START};
 use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -43,12 +43,16 @@ const DEAD: u16 = 0x1889;
 enum Use {
     /// A return scroll, working its `Param1` in milliseconds.
     Scroll(u64),
-    /// What the module does with it that has its kind ([`ItemUse::used`]).
+    /// What the module does with it that has its kind.
     Module(fn(&mut World, u32, u32)),
+    /// The same for an item that stays in the bag.
+    Stays(fn(&mut World, u32, Item), Item),
+    /// The same for an item that is used on what lies in this slot.
+    On(fn(&mut World, u32, u32, u8), u8),
 }
 
-/// 0x704C. An item in the bag that can be used loses one; anything else is
-/// refused with the client's code for it. A return scroll starts working before
+/// 0x704C. An item in the bag that can be used loses one, unless it is of a kind
+/// that stays; anything else is refused with the client's code for it. A return scroll starts working before
 /// the answer, a potion heals after the effect, as at the vSRO server
 /// (`0x305c.log:13`, `0x3057.log:724`). The effect goes to every client that
 /// knows the user; the captures show only the user's own [U]. Behind it the
@@ -57,7 +61,7 @@ enum Use {
 fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
     let (slot, type_id) = (request.slot(), request.type_id());
-    match take(world, uid, slot) {
+    match take(world, uid, slot, request.target_slot()) {
         Ok((ref_id, remaining, usage)) => {
             if let Use::Scroll(ms) = usage {
                 travel::start_scroll(world, uid, ms);
@@ -82,8 +86,11 @@ fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> R
                 };
                 world.send(session, Packet::InventoryOperationResponse(gone));
             }
-            if let Use::Module(used) = usage {
-                used(world, uid, ref_id);
+            match usage {
+                Use::Scroll(_) => {}
+                Use::Module(used) => used(world, uid, ref_id),
+                Use::Stays(used, item) => used(world, uid, item),
+                Use::On(used, on) => used(world, uid, ref_id, on),
             }
         }
         Err(code) => world.send(
@@ -97,16 +104,17 @@ fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> R
 /// Takes one from the stack in `slot` of `uid`'s bag if its module lets it be
 /// used now, or if it is a return scroll while none works and the character does
 /// not sit: the item's ref, what is left, the slot emptied at 0, and what it
-/// does; or the code of the refusal. A second return scroll while one works is
-/// refused [U].
-fn take(world: &mut World, uid: u32, slot: u8) -> Result<(u32, u16, Use), u16> {
+/// does; or the code of the refusal. An item that stays loses none. A second
+/// return scroll while one works is refused [U].
+fn take(world: &mut World, uid: u32, slot: u8, on: Option<u8>) -> Result<(u32, u16, Use), u16> {
     let player = world.player(uid).ok_or(NOT_IN_BAG)?;
     let character = &player.character;
     if !(BAG_START..character.inventory_size).contains(&slot) {
         return Err(NOT_IN_BAG);
     }
     let held = character.bag.iter().find(|item| item.slot == slot);
-    let ref_id = held.ok_or(ITEM_USE_ERROR_ITEM_GONE)?.ref_id;
+    let held = *held.ok_or(ITEM_USE_ERROR_ITEM_GONE)?;
+    let ref_id = held.ref_id;
     if player.dead {
         return Err(DEAD);
     }
@@ -118,11 +126,21 @@ fn take(world: &mut World, uid: u32, slot: u8) -> Result<(u32, u16, Use), u16> {
         Some(_) if motion(world, uid) == Motion::Sits => return Err(SITS),
         Some(_) if world.scroll_works(uid) => return Err(CANNOT_BE_USED),
         Some(ms) => Use::Scroll(ms),
-        None => {
-            let ItemUse { may, used } = world.item_use(ref_id).ok_or(CANNOT_BE_USED)?;
-            may(world, uid, ref_id)?;
-            Use::Module(used)
-        }
+        None => match world.item_use(ref_id).ok_or(CANNOT_BE_USED)? {
+            ItemUse::Up { may, used } => {
+                may(world, uid, ref_id)?;
+                Use::Module(used)
+            }
+            ItemUse::Stays { may, used } => {
+                may(world, uid, held)?;
+                return Ok((ref_id, held.count, Use::Stays(used, held)));
+            }
+            ItemUse::On { may, used } => {
+                let on = on.ok_or(CANNOT_BE_USED)?;
+                may(world, uid, ref_id, on)?;
+                Use::On(used, on)
+            }
+        },
     };
     let bag = &mut world.player_mut(uid).ok_or(NOT_IN_BAG)?.character.bag;
     let at = bag.iter().position(|item| item.slot == slot);

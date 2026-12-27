@@ -10,6 +10,7 @@ use packets::Packet;
 
 use crate::persist::Kept;
 use crate::registrar::{Phases, Registrar};
+use crate::store::Character;
 use crate::world::{Reason, SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
@@ -91,9 +92,9 @@ fn is_name(name: &str) -> bool {
     (1..128).contains(&name.len()) && !name.contains('\0')
 }
 
-/// The names that the character with the id `character` in the store blocks.
-fn names(world: &World, character: u32) -> Vec<String> {
-    let names = world.state::<Blocked>().0.get(character).into_iter();
+/// The names that `character` blocks.
+fn names(world: &World, character: &Character) -> Vec<String> {
+    let names = world.state::<Blocked>().0.get(character.id).into_iter();
     names.flat_map(|names| names.0.iter().cloned()).collect()
 }
 

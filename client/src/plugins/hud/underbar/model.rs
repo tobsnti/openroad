@@ -11,13 +11,17 @@ use packets::agent::prelude::{CharacterPointsUpdate, ClientSettingsSave, Receive
 
 use super::kept::{Kept, MARK};
 use crate::net::out::NetOut;
+use crate::plugins::hud::action::{
+    ACTION_COMMAND_AUTO_ATTACK, ACTION_COMMAND_AUTO_GET, ACTION_COMMAND_EXCHANGE,
+    ACTION_COMMAND_PARTY_MATCHING,
+};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::system_message::lines;
 use crate::plugins::hud::system_message::model::{format_template, SystemMessageLog};
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientLevelData, ClientSkillData, Tables};
+use crate::plugins::textdata::{ClientLevelData, Tables};
 
 /// Number of quickslot pages and visible slots per page. Vanilla has 4 pages:
 /// `ifunderbar.txt`'s `TMPQS_1..40` occupy exactly 10 distinct rects
@@ -43,8 +47,16 @@ pub const SLOTS_PER_PAGE: u8 = 10;
 /// What a quickslot triggers.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SlotAction {
-    Skill { ref_id: u32 },
-    Item { ref_id: u32 },
+    Skill {
+        ref_id: u32,
+    },
+    Item {
+        ref_id: u32,
+    },
+    /// What a slot of the action window does, by its command id.
+    Action {
+        command: u32,
+    },
 }
 
 /// The quickslot bar: 4 pages x 10 slots plus the special leftmost "M" slot.
@@ -52,10 +64,9 @@ pub enum SlotAction {
 pub struct QuickSlots {
     /// Absolute slot index = page * 10 + column.
     pub slots: [Option<SlotAction>; (PAGES * SLOTS_PER_PAGE) as usize],
-    /// The special slot left of the bar. Not unknown: `UIIT_STT_MOUSE_RIGHT_BUTTON`
-    /// (textuisystem L916) reads "Mouse quickslot", i.e. this is the
-    /// right-mouse-button slot. Only click-to-cast is wired — binding it to RMB
-    /// needs a video check of the original's behaviour first (#281).
+    /// The special slot left of the bar, the mouse's own: `UIIT_STT_MOUSE_RIGHT_BUTTON`
+    /// (textuisystem L916) reads "Mouse quickslot". What uses it is in
+    /// `super::keys`.
     pub special: Option<SlotAction>,
     /// Visible page, 0-based.
     pub page: u8,
@@ -90,6 +101,19 @@ impl QuickSlots {
     /// The action in the given column of the visible page.
     pub fn visible(&self, column: u8) -> Option<SlotAction> {
         self.slots[(self.page * SLOTS_PER_PAGE + column) as usize]
+    }
+
+    /// Puts `action` on a slot, `None` being the mouse slot. What lies there moves to
+    /// the slot `action` was lifted `from`: the two change places, as in the original.
+    pub fn put(&mut self, slot: Option<u8>, action: SlotAction, from: Option<u8>) {
+        let slot = match slot {
+            Some(slot) => &mut self.slots[usize::from(slot)],
+            None => &mut self.special,
+        };
+        let other = slot.replace(action);
+        if let (Some(from), Some(_)) = (from, other) {
+            self.slots[usize::from(from)] = other;
+        }
     }
 
     /// Arm `index`, stamping the moment so the indicator can expire.
@@ -183,11 +207,10 @@ pub fn seed_quickslots_from_character_info(
     mut kept: ResMut<Kept>,
     mut seeded: Local<bool>,
 ) {
-    let skill_data = &tables.skill_data;
     if !added.is_empty() {
         *seeded = false;
     }
-    if *seeded || !skill_data.is_loaded() {
+    if *seeded || !tables.skill_data.is_loaded() {
         return;
     }
     let Ok((player, info)) = players.single() else {
@@ -197,7 +220,7 @@ pub fn seed_quickslots_from_character_info(
     match &info.extras {
         Some(extras) if extras.settings_mark == MARK => {
             let (of_server, actions) =
-                Kept::hotkeys(player, &extras.hotkeys, &info.inventory, skill_data);
+                Kept::hotkeys(player, &extras.hotkeys, &info.inventory, &tables);
             *kept = of_server;
             quickslots.special = actions[0];
             quickslots.slots.copy_from_slice(&actions[1..]);
@@ -205,12 +228,12 @@ pub fn seed_quickslots_from_character_info(
         Some(_) => {
             out.send(ClientSettingsSave::Reset { mark: MARK });
             *kept = Kept::nothing(player);
-            quickslots.slots = known_skills(info, skill_data);
+            quickslots.slots = first_bar();
         }
         // Without the end of the record nobody knows what the server has.
         None => {
             *kept = Kept::default();
-            quickslots.slots = known_skills(info, skill_data);
+            quickslots.slots = first_bar();
         }
     }
     *seeded = true;
@@ -220,22 +243,18 @@ pub fn seed_quickslots_from_character_info(
     );
 }
 
-/// The bar of a character the server has none of: the active skills it knows on
-/// the first page. The original puts four actions there, which a slot here cannot
-/// hold yet.
-fn known_skills(
-    info: &CharacterInfo,
-    skill_data: &ClientSkillData,
-) -> [Option<SlotAction>; (PAGES * SLOTS_PER_PAGE) as usize] {
-    let castable = |id: u32| {
-        let row = skill_data.get(&(id as i32));
-        row.is_some_and(|row| row.is_castable() && row.icon_path().is_some())
-    };
-    let known = info.skills.iter().filter(|skill| skill.enabled == 1);
-    let known = known.map(|skill| skill.id).filter(|id| castable(*id));
+/// The bar of a character the server has none of, as the original lays it out:
+/// attack, pick up, exchange and party matching [F OpenVSRO, e404152d5].
+fn first_bar() -> [Option<SlotAction>; (PAGES * SLOTS_PER_PAGE) as usize] {
     let mut slots = [None; (PAGES * SLOTS_PER_PAGE) as usize];
-    for (slot, ref_id) in slots[..SLOTS_PER_PAGE as usize].iter_mut().zip(known) {
-        *slot = Some(SlotAction::Skill { ref_id });
+    let commands = [
+        ACTION_COMMAND_AUTO_ATTACK,
+        ACTION_COMMAND_AUTO_GET,
+        ACTION_COMMAND_EXCHANGE,
+        ACTION_COMMAND_PARTY_MATCHING,
+    ];
+    for (slot, command) in slots.iter_mut().zip(commands) {
+        *slot = Some(SlotAction::Action { command });
     }
     slots
 }
@@ -256,23 +275,26 @@ fn known_skills(
 /// custom-rate server the real requirement was lower, so it floors at 0 rather
 /// than wrapping.
 ///
-/// APPROX: one signal counts as one level. Whether a single gain crossing
-/// several levels sends one 0x3056 or several is UNKNOWN — resolving it needs a
-/// high-rate-server capture (docs/net-object-action-0x7074.md).
+/// One signal may be several levels: the original goes on for as long as what is
+/// left is enough for the next [F OpenVSRO, e404152d5].
 fn apply_exp_gain(
     level: u8,
     exp_offset: u64,
     leveled_up: bool,
-    threshold: Option<u64>,
+    threshold: impl Fn(u8) -> Option<u64>,
 ) -> (u8, u64) {
     if !leveled_up {
         return (level, exp_offset);
     }
-    let exp_offset = match threshold {
-        Some(need) => exp_offset.saturating_sub(need),
-        None => exp_offset,
-    };
-    (level.saturating_add(1), exp_offset)
+    let mut left = exp_offset.saturating_sub(threshold(level).unwrap_or(0));
+    let mut level = level.saturating_add(1);
+    while let Some(need) = threshold(level).filter(|need| (1..=left).contains(need)) {
+        if level == u8::MAX {
+            break;
+        }
+        (level, left) = (level + 1, left - need);
+    }
+    (level, left)
 }
 
 /// The level and its EXP after a death took `lost` of it. With less than that
@@ -331,7 +353,7 @@ pub fn on_experience_gain(
                 progress.level,
                 progress.exp_offset.saturating_add_signed(msg.experience),
                 msg.stat_points.is_some(),
-                level_data.max_exp(progress.level),
+                |level| level_data.max_exp(level),
             )
         };
         if level != progress.level {
@@ -386,6 +408,35 @@ pub fn on_sp_update(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_slots_change_places() {
+        let skill = SlotAction::Skill { ref_id: 1 };
+        let [herb, pill] = [2, 3].map(|ref_id| SlotAction::Item { ref_id });
+        let mut bar = QuickSlots::default();
+        bar.slots[0] = Some(skill);
+        bar.slots[39] = Some(pill);
+
+        // the herb was lifted from slot 12, which is empty since
+        bar.put(Some(0), herb, Some(12));
+        assert_eq!((bar.slots[0], bar.slots[12]), (Some(herb), Some(skill)));
+
+        // back on its own slot
+        let lifted = bar.slots[39].take().unwrap();
+        bar.put(Some(39), lifted, Some(39));
+        assert_eq!(bar.slots[39], Some(pill));
+
+        // the mouse slot takes part
+        bar.special = Some(skill);
+        let lifted = bar.slots[39].take().unwrap();
+        bar.put(None, lifted, Some(39));
+        assert_eq!((bar.special, bar.slots[39]), (Some(pill), Some(skill)));
+
+        // nothing to change places with: it comes from the skill window
+        bar.put(Some(0), skill, None);
+        assert_eq!(bar.slots[0], Some(skill));
+        assert!(!bar.slots.contains(&Some(herb)));
+    }
 
     /// Nothing armed means nothing to age out — the ring is already hidden.
     #[test]
@@ -448,7 +499,7 @@ mod tests {
     #[test]
     fn exp_past_the_media_threshold_does_not_level_without_the_server_signal() {
         // 10x the media requirement, no level-up flag on the packet
-        let (level, exp) = apply_exp_gain(5, 1_180, false, Some(118));
+        let (level, exp) = apply_exp_gain(5, 1_180, false, |_| Some(118));
         assert_eq!(level, 5, "level must come from the server, not the curve");
         assert_eq!(exp, 1_180, "exp keeps accumulating within the level");
     }
@@ -457,7 +508,7 @@ mod tests {
     /// less exp than the curve wants. The signal still wins.
     #[test]
     fn level_advances_on_the_signal_even_below_the_media_threshold() {
-        let (level, exp) = apply_exp_gain(5, 10, true, Some(118));
+        let (level, exp) = apply_exp_gain(5, 10, true, |_| Some(118));
         assert_eq!(level, 6);
         // the threshold was higher than what was actually earned -> floor at 0,
         // never wrap around
@@ -468,16 +519,24 @@ mod tests {
     /// remainder carried into the new level.
     #[test]
     fn retail_curve_carries_the_remainder_into_the_new_level() {
-        let (level, exp) = apply_exp_gain(1, 130, true, Some(118));
+        let (level, exp) = apply_exp_gain(1, 130, true, |_| Some(118));
         assert_eq!(level, 2);
         assert_eq!(exp, 12);
+    }
+
+    /// The reward of a quest may be worth three levels at once.
+    #[test]
+    fn one_signal_goes_up_as_far_as_the_exp_does() {
+        let curve = |level| Some(100 * u64::from(level));
+        assert_eq!(apply_exp_gain(1, 650, true, curve), (4, 50));
+        assert_eq!(apply_exp_gain(1, 600, true, curve), (4, 0));
     }
 
     /// Past the end of the leveldata table (max level) there is no threshold to
     /// consume, and the exp offset must survive.
     #[test]
     fn a_missing_threshold_still_levels_and_keeps_the_offset() {
-        let (level, exp) = apply_exp_gain(140, 500, true, None);
+        let (level, exp) = apply_exp_gain(140, 500, true, |_| None);
         assert_eq!(level, 141);
         assert_eq!(exp, 500);
     }
@@ -485,7 +544,7 @@ mod tests {
     /// Bogus server values must never panic the client in debug builds (#218).
     #[test]
     fn saturates_instead_of_overflowing() {
-        let (level, exp) = apply_exp_gain(u8::MAX, u64::MAX, true, Some(1));
+        let (level, exp) = apply_exp_gain(u8::MAX, u64::MAX, true, |_| Some(1));
         assert_eq!(level, u8::MAX);
         assert_eq!(exp, u64::MAX - 1);
     }

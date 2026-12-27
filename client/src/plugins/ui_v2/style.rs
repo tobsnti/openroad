@@ -1,25 +1,7 @@
 use bevy::asset::HandleTemplate;
 use bevy::prelude::*;
 
-/// Image handles for the four visual states of an image button.
-///
-/// The original's shared button ships `com_button`, `com_button_focus`,
-/// `com_button_press` and `com_button_disable`; there is no `_hover` art, so
-/// our `hover` slot is loaded from `_focus` at every call site. `disable` may
-/// be left unset (`Handle::default()`) for call sites whose art has no
-/// `_disable` frame — `update_image_button_visuals` then falls back
-/// to `normal` and says so once in the log, rather than silently.
-#[derive(Component, Default, Clone, FromTemplate)]
-pub struct ImageButtonStyle {
-    #[template(HandleTemplate<Image>)]
-    pub normal: Handle<Image>,
-    #[template(HandleTemplate<Image>)]
-    pub hover: Handle<Image>,
-    #[template(HandleTemplate<Image>)]
-    pub press: Handle<Image>,
-    #[template(HandleTemplate<Image>)]
-    pub disable: Handle<Image>,
-}
+pub use sro_ui::skin::ImageButtonStyle;
 
 /// Sound played when the button is pressed.
 #[derive(Component, Default, Clone, FromTemplate)]

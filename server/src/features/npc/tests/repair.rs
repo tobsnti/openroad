@@ -53,9 +53,9 @@ fn one(slot: u8, npc_unique_id: u32) -> ItemRepairRequest {
 
 /// What an item that is repaired is told with: its durability, then the gold
 /// that is left.
-fn repaired(slot: u8, gold: u64) -> [(u16, Vec<u8>); 2] {
+fn repaired(slot: u8, durability: u8, gold: u64) -> [(u16, Vec<u8>); 2] {
     [
-        (0x3052, vec![slot, 42, 0, 0, 0]),
+        (0x3052, vec![slot, durability, 0, 0, 0]),
         (0x304E, [&[1], &gold.to_le_bytes()[..], &[0]].concat()),
     ]
 }
@@ -72,11 +72,12 @@ fn a_smith_repairs_one_item_or_all() {
         frames(&mut world, s)
     };
     let done = [(0xB03E, vec![1])];
-    assert_eq!(ask(one(6, smith)), [&repaired(6, 953)[..], &done].concat());
+    let one_blade = [&repaired(6, 42, 953)[..], &done].concat();
+    assert_eq!(ask(one(6, smith)), one_blade);
     let all = ItemRepairRequest::All {
         npc_unique_id: smith,
     };
-    let everything = [&repaired(13, 463)[..], &done].concat();
+    let everything = [&repaired(13, 42, 463)[..], &done].concat();
     assert_eq!(ask(all.clone()), everything);
     assert_eq!(ask(all), done, "nothing is worn down any more");
 
@@ -87,6 +88,19 @@ fn a_smith_repairs_one_item_or_all() {
     send(&mut world, s, one(6, smith));
     let told = opcodes(&frames(&mut world, s));
     assert_eq!(told, [0x303D, 0x3052, 0x304E, 0xB03E]);
+}
+
+/// A blade that lost 40 percent of its 42 points for good has 26 when it is whole,
+/// and those cost as much as the 42 did, so 10 of them 76 gold.
+#[test]
+fn a_smith_cannot_bring_back_what_is_lost_for_good() {
+    let (mut world, s, uid) = at_the_smith(1000);
+    let smith = npc(&world, 2003);
+    let hero = &mut world.player_mut(uid).unwrap().character;
+    hero.equipment[0].max_durability_cut = 40;
+    send(&mut world, s, one(6, smith));
+    let told = [&repaired(6, 26, 924)[..], &[(0xB03E, vec![1])]].concat();
+    assert_eq!(frames(&mut world, s), told);
 }
 
 /// The refusals with the original's codes.

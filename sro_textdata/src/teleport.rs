@@ -1,5 +1,5 @@
 //! Teleporter network, from `teleportdata.txt` + `teleportlink.txt`, shared
-//! by the client (teleport board, gates, world map) and the server (decision
+//! by the client (the NPC's window, gates, world map) and the server (decision
 //! 0028 E10). The caller hands over the files already decoded from UTF-16.
 //!
 //! Idea: teleportdata declares every teleporter (an id, the characterdata ref
@@ -89,7 +89,7 @@ pub struct TeleportLink {
     /// Minimum level, when the link declares one (type-1 rows, min > 0).
     pub min_level: Option<u16>,
     /// Gold charged for the hop (`teleportlink.txt` col 3), `0` = free.
-    /// The board renders it through `UIIT_CTL_TELEPORT_RESULT` and picks
+    /// The client renders it through `UIIT_CTL_TELEPORT_RESULT` and picks
     /// `_FREE_RESULT` when this is 0.
     pub fee: u64,
 }

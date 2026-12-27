@@ -444,8 +444,9 @@ pub struct GameOptions {
     /// Where the player left each of the ten windows the original persists
     /// (#302). Not an `OptionSet.csv` group at all — vanilla keeps this in its
     /// own `wndpos.dat`, which we deliberately never read or write; see
-    /// [`super::window_positions`].
-    #[serde(default)]
+    /// [`super::window_positions`]. The key is not `windows`: under that name older
+    /// builds kept where every window stood at any click, dragged or not.
+    #[serde(default, rename = "dragged_windows")]
     pub windows: WindowPositions,
     /// Login-screen memory (`RECENTSERVER`); see [`LoginOptions`].
     #[serde(default)]

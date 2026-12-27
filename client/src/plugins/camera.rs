@@ -13,6 +13,9 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
 use bevy::transform::TransformSystems;
 
+pub mod obstacle;
+use obstacle::Obstacles;
+
 /// Marker for the debug-mode fly camera, driven by Bevy's first-party [`FreeCamera`] controller.
 #[derive(Component, Default)]
 pub struct DebugCamera;
@@ -1184,10 +1187,8 @@ pub struct MouseCameraRoles {
 /// changes the view instead. Unswapped is 917
 /// `UIIT_STT_USE_WHEEL_TO_CHANGE_SIGHT`.
 ///
-/// UNKNOWN, deliberately not guessed: openroad has no "use shortcut" mouse
-/// action at all, so in either vanilla state the device that vanilla gives to
-/// shortcuts currently does nothing. Wiring that half needs a mouse-quickslot
-/// feature, which is not in this change.
+/// What is left over uses the mouse's quickslot
+/// (`hud::underbar::keys::mouse_slot_button`).
 pub fn mouse_camera_roles(scheme: MouseScheme, mouse_shortcut_swapped: bool) -> MouseCameraRoles {
     match scheme {
         // Non-original: both devices drive the camera (see `config::input`).
@@ -1280,20 +1281,22 @@ fn follow_player_camera(
         Or<(
             With<crate::plugins::hud::chat::ui::ChatMessageList>,
             With<crate::plugins::hud::skill_window::ui::SkillWindowRoot>,
+            With<crate::plugins::hud::stall::ui::StallWindowRoot>,
         )>,
     >,
     system_messages: Query<
         &bevy::ui::RelativeCursorPosition,
         With<crate::plugins::hud::system_message::ui::SystemMessageWindow>,
     >,
+    obstacles: Obstacles,
 ) {
     let roles = mouse_camera_roles(
         config.input.mouse_scheme,
         options.keymap.mouse_shortcut_swapped,
     );
 
-    // Wheeling over the chat list, the skill window or the system messages
-    // scrolls that UI, not the camera.
+    // Wheeling over the chat list, the skill window, a stall or the system
+    // messages scrolls that UI, not the camera.
     let ui_hovered = ui_hover.iter().any(|hovered| hovered.get())
         || system_messages.iter().any(|cursor| cursor.cursor_over());
     for event in scroll.read() {
@@ -1347,7 +1350,9 @@ fn follow_player_camera(
     let desired = target + offset * rig.distance;
 
     let t = (CAMERA_FOLLOW_SPEED * time.delta_secs()).min(1.0);
-    camera.translation = camera.translation.lerp(desired, t);
+    let seat = camera.translation.lerp(desired, t);
+    // Closer at once when something comes between, out again at the follow speed.
+    camera.translation = target + obstacles.free(target, seat - target);
     camera.look_at(target, Vec3::Y);
 }
 

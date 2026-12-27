@@ -12,11 +12,12 @@
 use bevy::prelude::*;
 
 pub mod action_slot;
+mod orbs;
 
 use packets::agent::prelude::{
     ActionKind, AilmentDamage, CharacterDied, DamageContent, EntityLevelUp, EntityStateUpdate,
     HitEffect, HitPosition, ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate,
-    SkillEnd,
+    SkillEnd, SkillEvent,
 };
 
 use crate::commands::SpawnedFromResource;
@@ -27,7 +28,7 @@ use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::death::PlayerDeath;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::net::entities::{
-    EntityVitals, NetworkEntities, NetworkId, RemoteMovement, VitalsSet,
+    EntityVitals, NetworkEntities, NetworkId, RemoteEntity, RemoteMovement, VitalsSet,
 };
 use crate::plugins::player::{Player, PlayerCommands, PlayerMoveOrder};
 use crate::plugins::skills::cast::{
@@ -101,6 +102,9 @@ pub enum HitcountSet {
     Other,
     /// What an ailment took off a monster (the neutral digits, tinted).
     Ailment,
+    /// The part somebody takes of a hit on another: the red digits for the local
+    /// player's `own`, the gray ones for the rest.
+    Part { own: bool },
 }
 
 /// One damage number to float above `anchor`, `delay` seconds from now.
@@ -224,6 +228,11 @@ impl Dying {
 /// clip plus the death smoke (fires ~2.4s in on classic monsters).
 const CORPSE_LINGER_SECS: f32 = 4.0;
 
+/// A player who lies dead. It is no [`Dying`] corpse: it stays, and can be clicked, until
+/// the server takes it away or somebody raises it.
+#[derive(Component)]
+pub struct Fallen;
+
 /// "Is this entity dead, as far as this client knows?"
 ///
 /// The one place that question is answered, because the codebase had been
@@ -238,12 +247,21 @@ const CORPSE_LINGER_SECS: f32 = 4.0;
 /// already uses to decide whether a despawn plays a death or just vanishes.
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct TargetLiveness<'w, 's> {
-    dead: Query<'w, 's, (Has<Slain>, Option<&'static EntityVitals>, Has<Dying>)>,
+    dead: Query<
+        'w,
+        's,
+        (
+            Has<Slain>,
+            Option<&'static EntityVitals>,
+            Has<Dying>,
+            Has<Fallen>,
+        ),
+    >,
 }
 
 impl TargetLiveness<'_, '_> {
-    /// Known dead: a killing blow has landed, the corpse is lingering, or its
-    /// HP has reached zero.
+    /// Known dead: a killing blow has landed, the corpse is lingering, a player
+    /// lies there, or its HP has reached zero.
     ///
     /// Fail-**open** on the unknown. An entity we cannot see at all (already
     /// despawned) is not "dead" here either — the caller's own id lookup is
@@ -251,7 +269,9 @@ impl TargetLiveness<'_, '_> {
     /// "a corpse", which want different messages.
     pub fn is_known_dead(&self, entity: Entity) -> bool {
         match self.dead.get(entity) {
-            Ok((slain, vitals, dying)) => slain || dying || vitals.is_some_and(|v| v.hp == 0),
+            Ok((slain, vitals, dying, fallen)) => {
+                slain || dying || fallen || vitals.is_some_and(|v| v.hp == 0)
+            }
             Err(_) => false,
         }
     }
@@ -284,7 +304,8 @@ pub struct CombatPlugin;
 
 impl Plugin for CombatPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<ActiveAttack>()
+        app.add_plugins(orbs::OrbsPlugin)
+            .init_resource::<ActiveAttack>()
             .init_resource::<action_slot::ActionSlot>()
             .add_message::<action_slot::ActionRefused>()
             .add_message::<AttackOrder>()
@@ -300,7 +321,9 @@ impl Plugin for CombatPlugin {
                     send_pickup_request,
                     cancel_attack_on_move,
                     clear_attack_on_target_gone,
-                    on_object_action_response,
+                    // A refused skill brings a failed 0xB070 as well, which only
+                    // forgets the target.
+                    on_object_action_response.before(on_object_action_update),
                     action_slot::apply_action_acks,
                     // After every producer, so a press onto a free slot still
                     // reaches the wire in the frame it was made.
@@ -323,6 +346,7 @@ impl Plugin for CombatPlugin {
                     finish_dying,
                     on_skill_end.in_set(VitalsSet::Predicted),
                     on_ailment_damage,
+                    on_part_taken,
                 )
                     .run_if(in_state(SceneState::GameWorld)),
             )
@@ -466,7 +490,16 @@ fn clear_attack_on_target_gone(mut active: ResMut<ActiveAttack>, entities: Query
 
 /// Log the 0xB074 ack. Its second byte is the server's action-queue length;
 /// the slot state it implies is [`action_slot::apply_action_acks`]'s job.
-fn on_object_action_response(mut reader: MessageReader<ObjectActionResponse>) {
+///
+/// A refusal that leaves the queue empty ends the engagement: the server attacks
+/// nobody, so nobody is run after ([`close_attack_gap`]). It comes wherever the
+/// state of the character forbids to act, at a stall or while it sits. A target out
+/// of reach is not refused, the server walks there itself.
+fn on_object_action_response(
+    mut reader: MessageReader<ObjectActionResponse>,
+    mut active: ResMut<ActiveAttack>,
+    mut player_commands: ResMut<PlayerCommands>,
+) {
     for msg in reader.read() {
         match msg {
             ObjectActionResponse::Started { .. } if msg.is_queued() => {
@@ -479,7 +512,10 @@ fn on_object_action_response(mut reader: MessageReader<ObjectActionResponse>) {
                 debug!("combat: action ended ({queue_len} left)")
             }
             ObjectActionResponse::Failed { queue_len, error } => {
-                warn!("combat: action refused (error {error:#06x}, {queue_len} in the queue)")
+                warn!("combat: action refused (error {error:#06x}, {queue_len} in the queue)");
+                if *queue_len == 0 && active.target.take().is_some() {
+                    player_commands.stop();
+                }
             }
             ObjectActionResponse::Unknown { result, tail } => warn!(
                 "combat: unknown 0xB074 shape (result {result} tail {}) — capture for decode",
@@ -995,9 +1031,11 @@ fn on_object_action_update(
 /// A slain entity's despawn arrived: keep the corpse for a few seconds (the
 /// animation layer plays the die clip), stop its movement, and drop every
 /// reference the UI holds on it — vanilla closes the target window on death.
+/// A player only falls ([`Fallen`]), and who has it selected can still raise it.
 fn handle_entity_death(
     mut deaths: MessageReader<EntityDied>,
     players: Query<(), With<Player>>,
+    kinds: Query<&RemoteEntity>,
     mut movement: Query<&mut RemoteMovement>,
     mut selected: ResMut<SelectedEntity>,
     mut active: ResMut<ActiveAttack>,
@@ -1014,13 +1052,17 @@ fn handle_entity_death(
         // The local player must NOT despawn (#141): it enters the death window /
         // resurrect flow instead of the monster-corpse pipeline. Everything else
         // lingers as a corpse and the `Dying` timer despawns it.
-        if !players.contains(*entity) {
+        let is_player =
+            players.contains(*entity) || matches!(kinds.get(*entity), Ok(RemoteEntity::Player));
+        if is_player {
+            cmds.try_insert(Fallen);
+        } else {
             cmds.try_insert(Dying::lingering());
         }
         if let Ok(mut movement) = movement.get_mut(*entity) {
             movement.target = None;
         }
-        if selected.0 == Some(*entity) {
+        if selected.0 == Some(*entity) && !is_player {
             selected.0 = None;
         }
         if active.target == Some(*entity) {
@@ -1085,19 +1127,20 @@ fn close_attack_gap(
 /// [`PlayerDeath`] flag (driving the death window + input lock) but still plays
 /// the die clip via [`EntityDied`] — `handle_entity_death` skips the corpse
 /// `Dying`/despawn for it. A later life→Alive (the SPEC-derived revive signal,
-/// see docs/re/notes/death-resurrect.md) clears the flag.
+/// see docs/re/notes/death-resurrect.md) clears the flag. It raises any player.
 ///
 /// An update whose entity has not spawned yet is **retried**, not dropped:
 /// see [`STATE_UPDATE_RETRY_FRAMES`] for the race that makes that necessary.
 fn on_entity_state_update(
     mut reader: MessageReader<EntityStateUpdate>,
     net: Res<NetworkEntities>,
-    dying: Query<(), With<Dying>>,
+    dead: Query<(), Or<(With<Dying>, With<Fallen>)>>,
     players: Query<(), With<Player>>,
     mut pending: Local<Vec<(EntityStateUpdate, u8)>>,
     mut movement: Query<&mut RemoteMovement>,
     mut death: ResMut<PlayerDeath>,
     mut died: MessageWriter<EntityDied>,
+    mut commands: Commands,
 ) {
     pending.extend(reader.read().map(|msg| (msg.clone(), 0)));
     pending.retain_mut(|(msg, attempts)| {
@@ -1119,11 +1162,14 @@ fn on_entity_state_update(
             if is_local {
                 death.set_dead();
             }
-            if !dying.contains(entity) {
+            if !dead.contains(entity) {
                 died.write(EntityDied(entity));
             }
-        } else if is_local && msg.is_revive() {
-            death.set_alive();
+        } else if msg.is_revive() {
+            commands.entity(entity).try_remove::<(Fallen, Slain)>();
+            if is_local {
+                death.set_alive();
+            }
         }
         false
     });
@@ -1155,7 +1201,7 @@ fn on_character_died(
 
 /// Slerp each [`FaceTarget`] holder's yaw toward its victim whenever it isn't
 /// actively path-following (walking rotation wins while moving). Ends when
-/// the victim despawns or becomes a corpse.
+/// the victim despawns or dies.
 #[allow(clippy::too_many_arguments)]
 fn face_attack_targets(
     time: Res<Time>,
@@ -1163,7 +1209,7 @@ fn face_attack_targets(
     players: Query<(), With<Player>>,
     movement: Query<&RemoteMovement>,
     targets: Query<&GlobalTransform>,
-    dying: Query<(), With<Dying>>,
+    dead: Query<(), Or<(With<Dying>, With<Fallen>)>>,
     mut facing: Query<(Entity, &FaceTarget, &mut Transform)>,
     mut commands: Commands,
 ) {
@@ -1172,7 +1218,7 @@ fn face_attack_targets(
             commands.entity(entity).remove::<FaceTarget>();
             continue;
         };
-        if dying.contains(*target) {
+        if dead.contains(*target) {
             commands.entity(entity).remove::<FaceTarget>();
             continue;
         }
@@ -1397,6 +1443,52 @@ fn on_ailment_damage(
     }
 }
 
+/// The part somebody takes of each hit on another (0xB0BC) becomes a number over them.
+/// It shows at once, for the packet does not name the cast it belongs to. The HP itself
+/// comes with 0x3057.
+fn on_part_taken(
+    mut told: MessageReader<SkillEvent>,
+    net: Res<NetworkEntities>,
+    transforms: Query<&GlobalTransform>,
+    player: Query<(), With<Player>>,
+    mut popups: MessageWriter<DamagePopup>,
+    mut commands: Commands,
+) {
+    for told in told.read() {
+        let SkillEvent::Damage {
+            killing_blow,
+            target,
+            damage,
+            ..
+        } = told
+        else {
+            continue;
+        };
+        let Some(anchor) = net.get(*target) else {
+            continue;
+        };
+        if *killing_blow {
+            commands.entity(anchor).try_insert(Slain);
+        }
+        let place = transforms.get(anchor).map(|at| at.translation());
+        let world = place.unwrap_or_default();
+        let own = player.contains(anchor);
+        for amount in damage {
+            popups.write(DamagePopup {
+                anchor,
+                world,
+                delay: 0.0,
+                amount: *amount,
+                critical: false,
+                blocked: false,
+                killing_blow: *killing_blow,
+                set: HitcountSet::Part { own },
+                knockdown: None,
+            });
+        }
+    }
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -1407,7 +1499,8 @@ mod tests {
     use crate::plugins::error_text::refusals_told;
     use crate::plugins::net::entities::NetworkEntitiesPlugin;
     use packets::agent::prelude::{
-        DamageValue, PerEntityDamage, SkillPartDamage, LIFE_STATE_DEAD, STATE_KIND_LIFE,
+        DamageValue, PerEntityDamage, SkillPartDamage, LIFE_STATE_ALIVE, LIFE_STATE_DEAD,
+        STATE_KIND_LIFE,
     };
 
     /// A player at `player_x` engaged with a target at [`TARGET_X`] on +X.
@@ -1442,6 +1535,27 @@ mod tests {
                 .xz()
                 .distance(destination.xz()),
         )
+    }
+
+    /// A refusal ends the engagement if the server attacks nobody, and leaves the
+    /// one alone that still runs there.
+    #[test]
+    fn a_refused_attack_is_not_run_after() {
+        let mut app = gap_app(EquippedWeapon::default(), None, 0.0);
+        app.add_message::<ObjectActionResponse>()
+            .add_systems(Update, on_object_action_response);
+        let mut runs_after_refusal = |queue_len| {
+            let refused = ObjectActionResponse::Failed {
+                queue_len,
+                error: 0x4004,
+            };
+            app.world_mut().write_message(refused);
+            app.update();
+            standoff(&app).is_some()
+        };
+
+        assert!(runs_after_refusal(1));
+        assert!(!runs_after_refusal(0));
     }
 
     /// The reported defect: with a bow the gap-close walked the *rendered*
@@ -1603,6 +1717,39 @@ mod tests {
         assert_eq!(deaths_seen(&mut app), 1);
     }
 
+    /// A dead monster is a corpse and nobody has it selected any more. A dead player
+    /// lies there, selected as before, until it is told to live.
+    #[test]
+    fn a_dead_player_lies_there_until_it_is_raised() {
+        let mut app = race_app();
+        app.init_resource::<SelectedEntity>()
+            .init_resource::<ActiveAttack>()
+            .init_resource::<action_slot::ActionSlot>()
+            .add_systems(Update, handle_entity_death.after(on_entity_state_update));
+        for (uid, kind, lies) in [
+            (7, RemoteEntity::Player, true),
+            (8, RemoteEntity::Monster, false),
+        ] {
+            let entity = app.world_mut().spawn((NetworkId(uid), kind, Slain)).id();
+            app.world_mut().resource_mut::<SelectedEntity>().0 = Some(entity);
+            app.world_mut().write_message(death_of(uid));
+            app.update();
+            let selected = app.world().resource::<SelectedEntity>().0 == Some(entity);
+            let it = app.world().entity(entity);
+            let is = (selected, it.contains::<Fallen>(), it.contains::<Dying>());
+            assert_eq!(is, (lies, lies, !lies), "uid {uid}");
+        }
+
+        app.world_mut().write_message(EntityStateUpdate {
+            value: LIFE_STATE_ALIVE,
+            ..death_of(7)
+        });
+        app.update();
+        let player = app.world().resource::<NetworkEntities>().get(7).unwrap();
+        let it = app.world().entity(player);
+        assert!(!it.contains::<Fallen>() && !it.contains::<Slain>());
+    }
+
     /// Stands in for the spawn consumers (`game_scene::on_single_spawn` and
     /// `on_group_spawn`): a spawn record read becomes an entity through
     /// deferred `Commands`, which is all that matters here.
@@ -1729,6 +1876,31 @@ mod tests {
         let raised = raised.drain().map(|p| (p.amount, p.anchor, p.set));
         let raised: Vec<_> = raised.collect();
         assert_eq!(raised, [(24, monster, HitcountSet::Ailment)]);
+    }
+
+    /// Who takes a part of two hits on another gets a number for each, the player its own.
+    #[test]
+    fn a_part_of_the_hits_on_another_pops_over_who_takes_it() {
+        let mut app = damage_app(true);
+        app.add_message::<SkillEvent>()
+            .add_systems(Update, on_part_taken);
+        let player = app.world_mut().spawn((NetworkId(5), Player)).id();
+        let other = app.world_mut().spawn(NetworkId(6)).id();
+        for (target, damage) in [(5, vec![30, 31]), (6, vec![12])] {
+            app.world_mut().write_message(SkillEvent::Damage {
+                ref_skill_id: 1,
+                killing_blow: false,
+                target,
+                damage,
+            });
+        }
+        app.update();
+        let mut raised = app.world_mut().resource_mut::<Messages<DamagePopup>>();
+        let raised = raised.drain().map(|p| (p.amount, p.anchor, p.set));
+        let raised: Vec<_> = raised.collect();
+        let [mine, theirs] = [true, false].map(|own| HitcountSet::Part { own });
+        let parts = [(30, player, mine), (31, player, mine), (12, other, theirs)];
+        assert_eq!(raised, parts);
     }
 
     /// The defect: a monster comes into view and is hit in the same read. Its

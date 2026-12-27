@@ -144,6 +144,14 @@ impl MonsterRarity {
     }
 }
 
+/// What a [`RemoteEntity::Item`] is, and the JID of the player it is kept for, as its
+/// record says. A grab pet goes by them (`cos::grab`).
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Loot {
+    pub ref_id: u32,
+    pub kept_for: Option<u32>,
+}
+
 /// The rarity class of a [`RemoteEntity::Item`] ground drop, from the 0x3015
 /// item record's rarity byte (`packets::agent::entity_spawn::parse_item`).
 ///

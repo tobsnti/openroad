@@ -21,13 +21,20 @@
 //! - **Frames.** A `DDJ` ending in `_` is not a file but the prefix of an
 //!   8-piece frame (`left_up … right_down`, no centre). Pieces are laid out
 //!   from their own art sizes once loaded, with the same 1-unit join overlap
-//!   as `game_window`'s chrome.
+//!   as `game_window`'s chrome. A piece missing from the data is left out.
+//!   A `CIFStretchWnd` has art for six: its top and its bottom are the left
+//!   and the right side, a quarter turned
+//!   [F OpenVSRO, e404152d5: `CIFStretchWnd::LoadFrameTextures`].
 //! - **Tiles.** `CIFNormalTile` repeats its art instead of stretching it.
+//! - **Buttons.** A `CIFButton` gets its state images, found next to its
+//!   base image by name ending ([`crate::skin`]).
 //! - **Atlas cut-outs.** `UV_LT`/`UV_RB` other than the full `0,0`-`1,1`
 //!   select a sub-rect of the art; it is converted to pixels once the image's
 //!   size is known.
 //! - **Text.** `Text` is a `textuisystem` key, drawn in the control's
-//!   `FontColor` with its `HAlign`/`VAlign`.
+//!   `FontColor` with its `HAlign`/`VAlign`, inside the margins its
+//!   `ClientRect` gives (left, top, right, bottom)
+//!   [F OpenVSRO, e404152d5: `SetClientMargins`].
 //! - **Art-sized controls.** A `Rect` with a zero width or height (`0,299,0,0`
 //!   for the skill window's SP box, `56,339,0,0` for every party button) means
 //!   "as big as the art": the size is taken from the image (or its UV cut)
@@ -50,18 +57,26 @@ use sro_layout::resinfo::{Element, InterfaceText, Section, Value};
 use sro_layout::tree::{self, CtlKey, LayoutNode};
 
 use crate::loader::InterfaceTextAsset;
-use crate::node::{abs_node, text_px};
+use crate::node::{abs_node, quarter_turned, text_px};
 use crate::properties::Properties;
+use crate::skin::{drawable, update_image_button_visuals, ImageButtonStyle};
 use crate::strings::UiStrings;
 
-/// Registers the layout cache and the systems that finish art-size-dependent
-/// controls (atlas cut-outs and frames) once their images have loaded.
+/// Registers the layout cache, the systems that finish art-size-dependent
+/// controls (atlas cut-outs and frames) once their images have loaded, and
+/// the one system that shows each button's state image, in every scene.
 pub struct HudLayoutPlugin;
 
 impl Plugin for HudLayoutPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<HudLayouts>()
-            .add_systems(Update, (resolve_layout_art, resolve_layout_frames));
+        app.init_resource::<HudLayouts>().add_systems(
+            Update,
+            (
+                resolve_layout_art,
+                resolve_layout_frames,
+                update_image_button_visuals,
+            ),
+        );
     }
 }
 
@@ -164,6 +179,21 @@ pub const FRAME_PIECES: [&str; 8] = [
     "mid_down",
     "right_down",
 ];
+
+/// The pieces of a `CIFStretchWnd`, in the same order.
+const STRETCH_PIECES: [&str; 8] = [
+    "left_up",
+    "left_side",
+    "right_up",
+    "left_side",
+    "right_side",
+    "left_down",
+    "right_side",
+    "right_down",
+];
+
+/// The places of the top and the bottom among the 8.
+const LYING: [usize; 2] = [1, 6];
 
 /// A resinfo `DDJ` value as an asset path: the data spells paths with
 /// (doubled) backslashes and relative to the Media root.
@@ -333,12 +363,20 @@ pub fn spawn_node(
             } else {
                 NodeImageMode::Stretch
             };
-            let image = asset_server.load(path);
+            let image = asset_server.load(&path);
             entity.insert(ImageNode {
                 image: image.clone(),
                 image_mode,
+                // the margins of its `ClientRect` move the text alone
+                visual_box: VisualBox::BorderBox,
                 ..default()
             });
+            if node.class == "CIFButton" {
+                if let Some(style) = ImageButtonStyle::from_base(asset_server, &path, image.clone())
+                {
+                    entity.insert(style);
+                }
+            }
             let cut = node.uv.map(|[lt, rb]| (Vec2::from(lt), Vec2::from(rb)));
             if cut.is_some() || art_sized {
                 entity.insert(LayoutArt {
@@ -350,8 +388,15 @@ pub fn spawn_node(
             }
         }
         Art::Frame { prefix } => {
+            let turns_sides = node.class == "CIFStretchWnd";
+            let pieces = if turns_sides {
+                STRETCH_PIECES
+            } else {
+                FRAME_PIECES
+            };
             entity.insert(LayoutFrame {
-                pieces: FRAME_PIECES.map(|p| asset_server.load(format!("{prefix}{p}.ddj"))),
+                pieces: pieces.map(|p| asset_server.load(format!("{prefix}{p}.ddj"))),
+                turns_sides,
                 size: Vec2::new(rect.2, rect.3),
                 scale: s,
             });
@@ -380,6 +425,10 @@ pub fn spawn_node(
                 .id(),
         );
         let mut ui = abs_node(rect, s);
+        let margins = node.client_rect;
+        let [left, top, right, bottom] =
+            [margins.x, margins.y, margins.w, margins.h].map(|margin| Val::Px(margin as f32 * s));
+        ui.padding = UiRect::new(left, right, top, bottom);
         ui.justify_content = match align_arm("HAlign", node.halign) {
             1 => JustifyContent::Center,
             2 => JustifyContent::FlexEnd,
@@ -423,7 +472,7 @@ fn argb(color: u32) -> Color {
 /// or both.
 #[derive(Component)]
 pub struct LayoutArt {
-    image: Handle<Image>,
+    pub(crate) image: Handle<Image>,
     cut: Option<(Vec2, Vec2)>,
     art_sized: bool,
     scale: f32,
@@ -432,7 +481,9 @@ pub struct LayoutArt {
 /// A frame control waiting for its 8 pieces' art sizes.
 #[derive(Component)]
 pub struct LayoutFrame {
-    pieces: [Handle<Image>; 8],
+    pub(crate) pieces: [Handle<Image>; 8],
+    /// The top and the bottom are sides that a quarter turn lays down.
+    turns_sides: bool,
     size: Vec2,
     scale: f32,
 }
@@ -465,29 +516,54 @@ fn resolve_layout_art(
 
 fn resolve_layout_frames(
     mut commands: Commands,
+    asset_server: Res<AssetServer>,
     images: Res<Assets<Image>>,
     pending: Query<(Entity, &LayoutFrame)>,
 ) {
     for (entity, frame) in &pending {
-        let mut sizes = [Vec2::ZERO; 8];
+        // A piece the data does not have is left out once its load has
+        // failed or brought a stand-in: `com_lattice_` has only the corners.
+        let mut sizes = [None; 8];
+        let mut waiting = false;
         for (size, piece) in sizes.iter_mut().zip(&frame.pieces) {
             match images.get(piece) {
-                Some(image) => *size = image.size_f32(),
-                None => break,
+                Some(_) => *size = drawable(&images, piece).map(Image::size_f32),
+                None => waiting |= !asset_server.load_state(piece).is_failed(),
             }
         }
-        if sizes.contains(&Vec2::ZERO) {
+        if waiting {
             continue;
         }
-        let rects = frame_piece_rects(frame.size.x, frame.size.y, sizes);
+        if sizes.iter().all(Option::is_none) {
+            warn!(
+                "resinfo: frame {:?} has none of its 8 pieces",
+                frame.pieces[0].path()
+            );
+        }
+        let turned: [bool; 8] =
+            std::array::from_fn(|nth| frame.turns_sides && LYING.contains(&nth));
+        let mut takes = sizes.map(Option::unwrap_or_default);
+        for (size, _) in takes.iter_mut().zip(turned).filter(|(_, turned)| *turned) {
+            *size = Vec2::new(size.y, size.x);
+        }
+        let rects = frame_piece_rects(frame.size.x, frame.size.y, takes);
         let (images, scale) = (frame.pieces.clone(), frame.scale);
         // One command: a window built anew in the same frame has taken its frame
         // away by then, and pieces without a parent would stay on the screen.
         let draw = move |mut frame: EntityWorldMut| {
             frame.remove::<LayoutFrame>().with_children(|parent| {
-                for (rect, image) in rects.into_iter().zip(images) {
+                for (nth, image) in images.into_iter().enumerate() {
+                    if sizes[nth].is_none() {
+                        continue;
+                    }
+                    let (node, turn) = if turned[nth] {
+                        quarter_turned(rects[nth], scale)
+                    } else {
+                        (abs_node(rects[nth], scale), UiTransform::IDENTITY)
+                    };
                     parent.spawn((
-                        abs_node(rect, scale),
+                        node,
+                        turn,
                         ImageNode {
                             image,
                             image_mode: NodeImageMode::Stretch,
@@ -516,7 +592,7 @@ mod test {
             {
                 GDR_LABEL:CIFStatic
                 {
-                    ClientRect=RECT,"0,0,0,0"
+                    ClientRect=RECT,"1,6,3,2"
                     Color=COLOR,"255,255,255,255"
                     DDJ=STRING,""
                     FontColor=COLOR,"255,255,217,83"
@@ -550,6 +626,25 @@ mod test {
                     UV_LT=POINT,"0,0"
                     UV_RB=POINT,"0.5,0.5"
                     UV_RT=POINT,"0.5,0"
+                    VAlign=INTEGER,"0"
+                }
+                GDR_BUTTON:CIFButton
+                {
+                    ClientRect=RECT,"0,6,0,0"
+                    Color=COLOR,"255,255,255,255"
+                    DDJ=STRING,"interface\\ifcommon\\com_button.ddj"
+                    FontColor=COLOR,"255,255,255,255"
+                    FontIndex=INTEGER,"0"
+                    HAlign=INTEGER,"1"
+                    ID=INTEGER,"22"
+                    Rect=RECT,"20,320,76,24"
+                    Style=INTEGER,"0"
+                    SubSection=STRING,""
+                    Text=STRING,"UIIT_CTL_NO"
+                    UV_LB=POINT,"0,1"
+                    UV_LT=POINT,"0,0"
+                    UV_RB=POINT,"1,1"
+                    UV_RT=POINT,"1,0"
                     VAlign=INTEGER,"0"
                 }
                 GDR_FRAME:CIFFrame
@@ -739,11 +834,16 @@ mod test {
     #[test]
     fn a_frame_that_is_gone_leaves_no_pieces() {
         let mut app = App::new();
-        let mut images = Assets::<Image>::default();
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+        ))
+        .init_asset::<Image>();
+        let mut images = app.world_mut().resource_mut::<Assets<Image>>();
         let piece = images.add(Image::default());
-        app.insert_resource(images);
         let frame = LayoutFrame {
             pieces: std::array::from_fn(|_| piece.clone()),
+            turns_sides: false,
             size: Vec2::splat(64.0),
             scale: 1.0,
         };
@@ -787,6 +887,7 @@ mod test {
                 [
                     control(section, "GDR_LABEL").unwrap(),
                     control(section, "GDR_BOX").unwrap(),
+                    control(section, "GDR_BUTTON").unwrap(),
                 ]
                 .into_iter(),
                 parent,
@@ -810,8 +911,21 @@ mod test {
             "the editor Color is not a tint"
         );
 
+        let button = spawned.by_id[&22];
+        assert_eq!(
+            world.get::<Node>(button).unwrap().padding.top,
+            Val::Px(12.0)
+        );
+        assert_eq!(
+            world.get::<ImageNode>(button).unwrap().visual_box,
+            VisualBox::BorderBox,
+            "the margins of a button move its text, not its art"
+        );
+
         let label_node = world.get::<Node>(label).unwrap();
         assert_eq!(label_node.align_items, AlignItems::Center);
+        let [left, top, right, bottom] = [2.0, 12.0, 6.0, 4.0].map(Val::Px);
+        assert_eq!(label_node.padding, UiRect::new(left, right, top, bottom));
         let child = world.get::<Children>(label).unwrap()[0];
         assert_eq!(world.get::<Text>(child).unwrap().0, "Skill point");
         assert_eq!(
@@ -829,6 +943,6 @@ mod test {
 
         // GDR_LABEL is listed first, so it is spawned last and draws on top
         let order = &world.get::<Children>(parent).unwrap()[..];
-        assert_eq!(order, &[boxed, label]);
+        assert_eq!(order, &[button, boxed, label]);
     }
 }

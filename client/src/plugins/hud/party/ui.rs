@@ -64,8 +64,6 @@ const CONTENT_W: f32 = 364.0;
 /// The page is 337 tall; its three buttons sit at y 339..363 and overhang it,
 /// so the content area we hand the shell reaches through them.
 const CONTENT_H: f32 = 363.0;
-const WINDOW_RIGHT: f32 = 660.0;
-const WINDOW_TOP: f32 = 80.0;
 
 const ART_PARTY: &str = "media://interface/party/";
 const ART_COMMON: &str = "media://interface/ifcommon/";
@@ -237,7 +235,7 @@ pub fn spawn_party_window(
         camera,
         ui_strings.get_or("UIIT_PAG_PARTY", "Party"),
         (CONTENT_W, CONTENT_H),
-        (WINDOW_RIGHT, WINDOW_TOP),
+        default(),
         s,
     );
     commands
@@ -249,6 +247,7 @@ pub fn spawn_party_window(
             crate::plugins::hud::window_positions::PersistedWindow(
                 crate::plugins::settings::window_positions::WndPosSlot::MainPopup,
             ),
+            crate::plugins::hud::window_positions::Stand::Right,
         ))
         .entry::<Node>()
         .and_modify(|mut node| node.display = Display::None);

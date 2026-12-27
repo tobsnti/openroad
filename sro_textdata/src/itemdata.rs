@@ -68,7 +68,10 @@ pub struct ItemDataRow {
     code_name: String,
     #[row(skip = 2)]
     name_str_id: String,
-    #[row(skip = 3)]
+    /// 1 = the item is sold in the item mall.
+    #[row(skip = 1)]
+    cash: u8,
+    #[row(skip = 1)]
     type_ids: [u32; 4],
     /// RefObjCommon DecayTime: how long the item lies on the ground, in ms.
     decay_time: u32,
@@ -215,6 +218,22 @@ impl StatRange {
             StatRange::MagAbsorb => (79, 80),
         }
     }
+
+    /// The column of what each plus adds, `None` for a stat no plus raises. The
+    /// least and the most of an attack share theirs.
+    fn growth_column(self) -> Option<usize> {
+        match self {
+            StatRange::Defense => Some(67),
+            StatRange::Evasion => Some(70),
+            StatRange::PhyAbsorb => Some(73),
+            StatRange::MagDefense => Some(78),
+            StatRange::MagAbsorb => Some(81),
+            StatRange::PhyAtkMin | StatRange::PhyAtkMax => Some(99),
+            StatRange::MagAtkMin | StatRange::MagAtkMax => Some(104),
+            StatRange::AttackRate => Some(115),
+            _ => None,
+        }
+    }
 }
 
 impl Deref for ItemData {
@@ -353,6 +372,12 @@ impl ItemDataRow {
         (self.can_revive != 0).then_some(self.cost_revive)
     }
 
+    /// Whether the item is one of the item mall (col 7 `CashItem`): 717 of the
+    /// user's 12,061 items, of the equipment only avatars.
+    pub fn is_cash(&self) -> bool {
+        self.cash == 1
+    }
+
     /// Whether players may trade the item with each other (col 16 `CanTrade`):
     /// 10,170 of the user's 12,061 items, and none of the 55 trade goods.
     pub fn can_trade(&self) -> bool {
@@ -363,6 +388,19 @@ impl ItemDataRow {
     /// `CanBorrow`. 1,052 of the user's 12,061 items may not.
     pub fn can_be_stored(&self) -> bool {
         self.can_borrow & 0x80 != 0
+    }
+
+    /// Whether the item may be put into the storage of a guild: bit 0x40 of
+    /// col 19 `CanBorrow` [F OpenVSRO, 3fd41c714]. 1,949 of the user's 12,061
+    /// items may not, 897 of them may go into the storage of an account.
+    pub fn can_be_stored_by_guild(&self) -> bool {
+        self.can_borrow & 0x40 != 0
+    }
+
+    /// Whether the item is for a quest or an event (TypeIDs 3, 3, 9): 694 of the
+    /// user's 12,061 items.
+    pub fn is_quest_item(&self) -> bool {
+        matches!(self.type_ids(), Some((3, 3, 9, _)))
     }
 
     /// Whether a character may throw the item away: bit 1 of col 20 `CanDrop`,
@@ -483,6 +521,11 @@ impl ItemDataRow {
         (bounds != (0.0, 0.0)).then_some(bounds)
     }
 
+    /// What each plus of the item adds to `stat` [F OpenVSRO, 3fd41c714].
+    pub fn stat_growth(&self, stat: StatRange) -> f32 {
+        stat.growth_column().map_or(0.0, |column| self.stat(column))
+    }
+
     /// The item's SRO type tuple `(TypeID1..4)`; always `Some` since the table
     /// reads whole rows. `TID1 == 3` is the item family; `TID2` splits it into
     /// equipment (1) / summon (2) / expendable (3).
@@ -520,7 +563,7 @@ impl ItemDataRow {
     /// predicate rather than a revive special-case, because the wire shape is
     /// what they have in common.
     ///
-    /// The tail itself is `[U]` — see
+    /// For the tail itself see
     /// [`ItemUseRequest::WithSlot`](packets::agent::inventory::ItemUseRequest).
     pub fn needs_target_slot(&self) -> bool {
         matches!(
@@ -915,6 +958,31 @@ mod test {
         assert_eq!(r.stat_range(StatRange::PhyAtkMin), Some((15.0, 16.0)));
         // both-zero columns mean "stat not present"
         assert_eq!(r.stat_range(StatRange::Defense), None);
+    }
+
+    /// ITEM_CH_SWORD_01_A_DEF, `itemdata_5000.txt:1683`: 2.4 and 4.1 attack for
+    /// each plus. Its hit rate has the column and nothing in it, its durability
+    /// has none.
+    #[test]
+    fn a_plus_raises_both_ends_of_an_attack_alike() {
+        let mut fields = zeros();
+        for (column, value) in [(63, "62"), (99, "2.4"), (104, "4.1"), (113, "24")] {
+            fields[column] = String::from(value);
+        }
+        let sword = parse_row(fields);
+        let growth = |stats: [StatRange; 2]| stats.map(|stat| sword.stat_growth(stat));
+        assert_eq!(
+            growth([StatRange::PhyAtkMin, StatRange::PhyAtkMax]),
+            [2.4; 2]
+        );
+        assert_eq!(
+            growth([StatRange::MagAtkMin, StatRange::MagAtkMax]),
+            [4.1; 2]
+        );
+        assert_eq!(
+            growth([StatRange::AttackRate, StatRange::Durability]),
+            [0.0; 2]
+        );
     }
 
     #[test]

@@ -2,9 +2,9 @@
 //!
 //! Idea: a few item classes do not act on the user or on a world entity but on
 //! a second *inventory item*, and their `0x704C` body carries that item's slot
-//! (`ItemUseRequest::WithSlot`). The pet-revival item is the one that matters
-//! today: a dead pet has no entity to click, so "revive the pet" means "use the
-//! Grass of life on the pet's summon scroll".
+//! (`ItemUseRequest::WithSlot`). A dead pet has no entity to click, so "revive
+//! the pet" means "use the Grass of life on the pet's summon scroll", and the
+//! rent of a grab pet gets longer the same way.
 //!
 //! Vanilla's interaction for this is a cursor mode — right-click the item, the
 //! cursor changes, the next click picks the target. This repo already has that
@@ -13,11 +13,13 @@
 //! module is the same pattern with the cursor half added, and the two live
 //! side by side in `on_slot_press`.
 //!
-//! ⚠️ The wire tail is `[U]` — see [`ItemUseRequest::WithSlot`]. Everything
-//! here is arranged so that a mis-click cannot reach the wire: only a dead
-//! pet's scroll is an accepted target, and the confirm is a second gate.
+//! Everything here is arranged so that a mis-click cannot reach the wire: only
+//! the scroll of a dead or of a rented pet is an accepted target, each for its
+//! own item, and the confirm is a second gate.
 
 use bevy::prelude::*;
+
+use packets::agent::character_data::ItemTypeData;
 
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::text_px;
@@ -64,10 +66,9 @@ pub struct UseOnItemPrompt {
 
 /// Whether `slot` is a legal target for the armed item.
 ///
-/// Today the only armed class we build is the COS revive, whose target must be
-/// a summon scroll **whose pet is dead** — the state the inventory already
-/// tints and labels. Refusing anything else is what keeps a stray click off a
-/// wire whose tail shape is still unverified.
+/// The COS revive is for a summon scroll **whose pet is dead**, the state the
+/// inventory already tints and labels, and what makes the rent longer for one
+/// whose pet is rented.
 pub fn is_valid_target(
     armed: &ArmedItem,
     target_slot: u8,
@@ -81,15 +82,22 @@ pub fn is_valid_target(
     if target_slot == armed.source_slot {
         return false;
     }
-    let is_revive = item_data
-        .get(&(armed.ref_id as i32))
-        .is_some_and(|row| row.is_cos_revive());
-    if is_revive {
-        return target.data.cos_is_dead();
+    let row = item_data.get(&(armed.ref_id as i32));
+    match row.and_then(|row| row.type_ids()) {
+        Some((3, 3, 1, 6)) => target.data.cos_is_dead(),
+        // What makes the rent of a pet longer.
+        Some((3, 3, 13, 12)) => {
+            matches!(
+                target.data,
+                ItemTypeData::CosPet {
+                    rent_seconds: Some(_),
+                    ..
+                }
+            )
+        }
+        // The other `needs_target_slot` classes (reinforce, …) are not built yet.
+        _ => false,
     }
-    // The other `needs_target_slot` classes (rent extension, reinforce, …) are
-    // not built yet; until one is, nothing else arms, so nothing else targets.
-    false
 }
 
 /// Consume a click on `target_slot` while an item is armed.
@@ -336,6 +344,8 @@ mod test {
 
     const GRASS_REF: i32 = 7552;
     const SCROLL_REF: i32 = 100;
+    /// ITEM_COS_P_EXTENSION.
+    const EXTENSION_REF: i32 = 8985;
 
     fn row(type_ids: (u32, u32, u32, u32)) -> ItemDataRow {
         let mut fields = vec![String::from("0"); 161];
@@ -351,6 +361,7 @@ mod test {
             // Grass of life — the COS revive class.
             (GRASS_REF, row((3, 3, 1, 6))),
             (SCROLL_REF, row((3, 2, 1, 1))),
+            (EXTENSION_REF, row((3, 3, 13, 12))),
         ])))
     }
 
@@ -381,8 +392,26 @@ mod test {
         }
     }
 
-    /// The guard that keeps a mis-click off a wire whose tail is unverified:
-    /// only a **dead** pet's scroll is a legal revive target.
+    #[test]
+    fn the_rent_gets_longer_for_a_rented_pet() {
+        let armed = ArmedItem {
+            source_slot: 13,
+            ref_id: EXTENSION_REF as u32,
+        };
+        let scroll = |left| {
+            let mut scroll = pet_scroll(14, COS_STATE_DEAD);
+            if let ItemTypeData::CosPet { rent_seconds, .. } = &mut scroll.data {
+                *rent_seconds = left;
+            }
+            inventory_with(vec![scroll])
+        };
+        let data = item_data();
+        assert!(is_valid_target(&armed, 14, &scroll(Some(0)), &data));
+        assert!(!is_valid_target(&armed, 14, &scroll(None), &data));
+    }
+
+    /// The guard that keeps a mis-click off the wire: only a **dead** pet's scroll is
+    /// a legal revive target.
     #[test]
     fn only_a_dead_pets_scroll_is_a_revive_target() {
         let armed = ArmedItem {

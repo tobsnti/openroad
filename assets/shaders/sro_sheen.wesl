@@ -64,6 +64,8 @@ struct SheenSettings {
     // rim application: 0 = absolute add, 1 = relative (lit x (1 + rim)),
     // which survives HDR exposure and the tonemap shoulder
     rim_mode: f32,
+    // 1 = opaque; below, the material has to blend
+    opacity: f32,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100)
@@ -108,8 +110,8 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
         mix(pbr_input.material.perceptual_roughness, sheen_settings.shiny_roughness, mask);
     pbr_input.material.reflectance =
         mix(pbr_input.material.reflectance, vec3<f32>(sheen_settings.reflectance), mask);
-    // the alpha carried its mask duty; render fully opaque
-    pbr_input.material.base_color.a = 1.0;
+    // the alpha carried its mask duty; the setting says how opaque it is
+    pbr_input.material.base_color.a = sheen_settings.opacity;
     pbr_input.material.base_color *= ailment_tint(in.instance_index);
 
     // the original's env-map coordinate: the surface normal in view

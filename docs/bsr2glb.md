@@ -3,10 +3,9 @@
 Converts a Silkroad `.bsr` resource — including its `.bms` meshes, `.bmt`
 materials, `.ddj` textures, `.bsk` skeleton and `.ban` animations — into a
 single self-contained binary glTF (`.glb`) and/or binary FBX 7.4 (`.fbx`)
-file, viewable in Blender or any glTF/FBX-capable tool. It reuses the
-client crate's format parsers through the client's parser-only lib target
-(`client/src/lib.rs`), so there is exactly one implementation of each byte
-layout in the repo.
+file, viewable in Blender or any glTF/FBX-capable tool. It reads the formats
+through `sro_formats`, the same parsers the client uses, so there is exactly
+one implementation of each byte layout in the repo.
 
 ## Usage
 

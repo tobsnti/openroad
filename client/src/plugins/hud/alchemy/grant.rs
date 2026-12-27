@@ -37,7 +37,6 @@ use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::{self, abs_node, spawn_blacksquare};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::DragGhost;
-use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{MODAL_BOTTOM, MODAL_SIDE, MODAL_TOP};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::inventory::Inventory;
@@ -262,9 +261,7 @@ pub fn sync_grant_window(
         anchor,
         s,
     );
-    commands
-        .entity(window.root)
-        .insert((GrantWindowRoot, layer::FRONT_WINDOW));
+    commands.entity(window.root).insert(GrantWindowRoot);
     commands
         .entity(window.expect_close_button())
         .observe(on_close_button);

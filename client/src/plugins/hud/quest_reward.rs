@@ -53,6 +53,7 @@ use crate::plugins::hud::npc_dialog::model::{end_talk, NpcDialogState};
 use crate::plugins::hud::npc_dialog::ui::{NpcDialogRoot, OUTER_SIZE as DIALOG_SIZE};
 use crate::plugins::hud::quest_reward_confirm::QuestRewardConfirmState;
 use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::hud::slot::StackCount;
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::textdata::Tables;
 
@@ -343,18 +344,19 @@ pub fn sync_quest_reward_window(
                     if picked == Some(index) {
                         entity.insert(Outline::new(Val::Px(2.0), Val::ZERO, SELECTED_RING));
                     }
-                    let icon = items
-                        .get(index)
+                    let item = items.get(index);
+                    let row = item
                         .and_then(|item| tables.item_index.id(&item.codename))
-                        .and_then(|id| tables.item_data.get(&id))
-                        .and_then(|row| row.icon_path());
-                    if let Some(icon) = icon {
+                        .and_then(|id| tables.item_data.get(&id));
+                    if let Some(icon) = row.and_then(|row| row.icon_path()) {
                         entity.insert(ImageNode {
                             image: asset_server.load(icon),
                             image_mode: NodeImageMode::Stretch,
                             ..default()
                         });
                     }
+                    let pieces = item.and_then(|item| u16::try_from(item.count).ok());
+                    entity.with_child(StackCount::pieces(row, pieces));
                 }
                 _ => {}
             }
@@ -451,7 +453,7 @@ mod test {
         world.insert_resource(NpcDialogState::Open {
             npc,
             page: DialogPage::Options,
-            talks: true,
+            offers: Vec::new(),
         });
         world.insert_resource(QuestRewardState {
             quest: Some(5),
@@ -491,7 +493,7 @@ mod test {
             .insert_resource(NpcDialogState::Open {
                 npc,
                 page: DialogPage::Options,
-                talks: true,
+                offers: Vec::new(),
             });
         app.update();
         app.world_mut().resource_mut::<QuestRewardState>().quest = Some(5);

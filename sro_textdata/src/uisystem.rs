@@ -43,6 +43,17 @@ mod test {
         assert_eq!(strings.0.len(), 2);
     }
 
+    /// Verbatim row.
+    #[test]
+    fn the_quotes_around_a_text_are_not_shown() {
+        let row = "1\tUIIT_MSG_GUILD_CONNECT_NOTICE\t\t\t\t\t\t\t\t\"Guild post \"\"%s\"\"\"\r\n";
+        let strings = UiSystemText::parse(row).unwrap();
+        assert_eq!(
+            strings.get("UIIT_MSG_GUILD_CONNECT_NOTICE"),
+            Some("Guild post \"\"%s\"\"")
+        );
+    }
+
     #[test]
     fn a_row_without_the_english_column_is_an_error() {
         assert!(UiSystemText::parse("1\tUIIT_STT_SHORT\t\t\t\t\t\t\tShort\r\n").is_err());

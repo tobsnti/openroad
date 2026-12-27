@@ -24,7 +24,6 @@ use crate::assets::textdata::worldmap::{
 };
 use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::{self, abs_node};
-use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::window_positions::PersistedWindow;
 use crate::plugins::hud::world_map::model::{
@@ -227,11 +226,9 @@ pub fn sync_world_map_window(
         (WINDOW_RIGHT, WINDOW_TOP),
         s,
     );
-    commands.entity(window.root).insert((
-        WmWindowRoot,
-        layer::FRONT_WINDOW,
-        PersistedWindow(WndPosSlot::WorldMap),
-    ));
+    commands
+        .entity(window.root)
+        .insert((WmWindowRoot, PersistedWindow(WndPosSlot::WorldMap)));
     commands
         .entity(window.expect_close_button())
         .observe(on_close_button);

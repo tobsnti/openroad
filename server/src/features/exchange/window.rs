@@ -40,6 +40,7 @@ const MOST_GOLD: i64 = 1_000_000_000;
 const NO_TRADE: u16 = 0x181B;
 const NO_GOLD: u16 = 0x1829;
 const NOT_TRADABLE: u16 = 0x183A;
+const ITS_PET_IS_OUT: u16 = 0x18B6;
 
 /// A trade in the item log [F OpenVSRO, 3fd41c714]; which of the two for gold is
 /// whose is [U]. The original writes those only for an amount below 0, so never.
@@ -73,6 +74,9 @@ fn offer_item(world: &mut World, uid: u32, source: u8) -> Result<u8, u16> {
     let item = *bag.find(|held| held.slot == source).ok_or(NOTHING_THERE)?;
     if !world.refdata().can_trade(item.ref_id) {
         return Err(NOT_TRADABLE);
+    }
+    if world.is_out(&item) {
+        return Err(ITS_PET_IS_OUT);
     }
     let (_, partner) = sides(world, uid)?;
     let partner = world.player(partner.uid).ok_or(NO_TRADE)?;
@@ -228,7 +232,7 @@ fn listed(world: &World, side: &Side) -> Option<Vec<StagedItem>> {
                     slot: number,
                     ..*item
                 },
-                world.refdata(),
+                world,
             )?,
         })
     });

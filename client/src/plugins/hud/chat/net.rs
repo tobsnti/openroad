@@ -116,7 +116,8 @@ pub fn on_chat_update(
             ChatUpdate::Party { sender, message } => named(ChatLineKind::Party, sender, message),
             ChatUpdate::Guild { sender, message } => named(ChatLineKind::Guild, sender, message),
             ChatUpdate::Global { sender, message } => named(ChatLineKind::Global, sender, message),
-            ChatUpdate::Stall { sender, message } => named(ChatLineKind::Stall, sender, message),
+            // Only its window shows it (`stall::chat`) [F OpenVSRO, e404152d5].
+            ChatUpdate::Stall { .. } => continue,
             ChatUpdate::Union { sender, message } => named(ChatLineKind::Union, sender, message),
             ChatUpdate::Academy { sender, message } => {
                 named(ChatLineKind::Academy, sender, message)

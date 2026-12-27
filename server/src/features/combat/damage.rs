@@ -31,7 +31,7 @@ use packets::agent::ingame::{DamageValue, HitEffect, SkillPartDamage, HIT_ARM_AV
 use crate::boosts::{Boosts, Imbue, Value};
 use crate::refdata::{AttackSkill, MonsterRef, RefData};
 use crate::store::Character;
-use crate::values;
+use crate::values::{self, int_balance};
 
 /// The original's draws are `rand()`, 0 to 32767.
 const RAND_MAX: u32 = 32767;
@@ -80,6 +80,8 @@ pub(crate) struct Guard {
     pub defense: f32,
     /// The chance of a block ([`comes_up`]).
     pub block: i32,
+    /// The share of its damage that the hit keeps.
+    pub taken: f32,
 }
 
 /// What `monster`, or a mount, sets against a hit with `skill` ([`guard`]).
@@ -95,6 +97,7 @@ pub(crate) fn monster_guard(monster: &MonsterRef, skill: &AttackSkill) -> Guard 
         absorption,
         defense,
         block: monster.block,
+        taken: 1.0,
     }
 }
 
@@ -175,13 +178,13 @@ pub(crate) struct Dice {
 /// two-hit swings that killed with the first) [V capture, peer vSRO]. A hit
 /// the target blocks is arm 2 alone and takes nothing off [V original server].
 /// The part of an `imbue` goes with its hit: a block stops both, and one amount
-/// tells both, of which the target takes `share` percent, 1 at least
+/// tells both, of which the target takes what `takes` makes of it
 /// [F OpenVSRO, e404152d5].
 pub(crate) fn roll(
     (h, guard): &(Hitter, Guard),
     imbue: Option<&(Hitter, Guard)>,
     skill: &AttackSkill,
-    share: u32,
+    mut takes: impl FnMut(u32) -> u32,
     hp: &mut u32,
     dice: &mut Dice,
     rng: &mut Rng,
@@ -212,7 +215,7 @@ pub(crate) fn roll(
         if let Some((h, guard)) = imbue {
             amount += hit(h, guard, false, rng) * u32::from(skill.imbued) / 100;
         }
-        let amount = (amount * share / 100).max(1);
+        let amount = takes(amount);
         *hp = hp.saturating_sub(amount);
         dealt += amount;
         let mut kind = if critical {
@@ -285,6 +288,7 @@ pub(crate) fn guard(
         absorption,
         defense,
         block: boosts.on(block, v.block as f32) as i32,
+        taken: boosts.taken(skill.magical),
     }
 }
 
@@ -320,6 +324,7 @@ fn hit(h: &Hitter, guard: &Guard, critical: bool, rng: &mut Rng) -> u32 {
     let mut x = (base / (guard.absorption / 100.0 + 1.0) - guard.defense).max(0.0);
     x = h.percent * x / 100.0;
     x *= 1.0 + h.bonus / 100.0;
+    x *= guard.taken;
     if critical {
         x *= 2.0;
     }
@@ -351,14 +356,6 @@ fn balance(strength: f32, max_level: u8) -> f32 {
     let past = f32::from(max_level) - 1.0;
     let due = (past * 7.0 + 56.0) * (6.0 / 7.0);
     ((strength + 16.0 + 2.0 * past) / due).clamp(0.0, 1.2)
-}
-
-/// The INT balance of a character with `intellect` whose highest level is
-/// `max_level`: INT over 4/5 of 40 plus 5 a level past the first, 1.2 at most
-/// [F OpenVSRO, e404152d5].
-fn int_balance(intellect: f32, max_level: u8) -> f32 {
-    let due = ((f32::from(max_level) - 1.0) * 5.0 + 40.0) * 0.8;
-    (intellect / due).clamp(0.0, 1.2)
 }
 
 #[cfg(test)]
@@ -536,7 +533,7 @@ mod tests {
                         &blow,
                         Some(&part),
                         &spear,
-                        100,
+                        |amount| amount,
                         &mut hp,
                         &mut dice,
                         &mut rng,
@@ -591,6 +588,7 @@ mod tests {
                     absorption: 0.0,
                     defense: whole + fraction,
                     block: 0,
+                    taken: 1.0,
                 };
                 let hits = (0..50_000).map(|_| hit(&h, &guard, false, &mut rng));
                 hits.collect()
@@ -760,6 +758,31 @@ mod tests {
         let imbue = imbued(&magical, imbue);
         let bonus = |skill| hitter(&c, &buff, false, &skill, &refdata).bonus;
         assert_eq!([physical, magical, imbue].map(bonus), [8.0, 7.0, 0.0]);
+    }
+
+    /// `'odar' 15 20`, as in SKILL_QNO_EU_EASTEU_6_02_01, takes a fifth off a hit
+    /// of 1000.
+    #[test]
+    fn who_is_spared_takes_less_of_a_hit() {
+        let mut refdata = RefData::default();
+        let columns = [(1, "7105"), (69, "1868849522"), (70, "15"), (71, "20")];
+        refdata.add_skills(&row(119, &columns)).unwrap();
+        let buff = Boosts::of(refdata.skill(7105).unwrap());
+        let c = Character {
+            level: 99,
+            ..character("Hero", 969.0, 1419.0)
+        };
+        let skill = AttackSkill {
+            percent: 100,
+            adds: (1000.0, 1000.0),
+            ..AttackSkill::default()
+        };
+        let h = monster_hitter(&monster(1933), &skill);
+        let taken = |boosts| {
+            let guard = guard(&c, &boosts, &skill, &refdata);
+            hit(&h, &guard, false, &mut Rng::with_seed(7))
+        };
+        assert_eq!([Boosts::default(), buff].map(taken), [1000, 800]);
     }
 
     /// A magical skill hits with the magical attack, for bare hands 49 to

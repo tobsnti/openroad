@@ -429,7 +429,7 @@ impl MenuRowTargets<'_> {
                 true
             }
             STALL_ROW_ID => {
-                // `/Stall` without a title, so the vanilla default title
+                // `/Stall` without a title, so the player is asked for it
                 self.open_stall.write(OpenStallCommand { title: None });
                 true
             }

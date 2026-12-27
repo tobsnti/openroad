@@ -1,4 +1,6 @@
+pub mod carry;
 pub mod model;
+pub mod offer;
 pub mod ui;
 
 use bevy::prelude::*;
@@ -12,8 +14,12 @@ impl Plugin for ExchangePlugin {
         use crate::scenes::SceneState;
 
         app.init_resource::<model::ExchangeState>()
+            .init_resource::<carry::TakeBack>()
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_exchange)
-            .add_systems(PostUpdate, ui::despawn_closing_exchange)
+            .add_systems(
+                PostUpdate,
+                (ui::despawn_closing_exchange, carry::finish_take_back),
+            )
             // server-driven throughout: it opens on 0x3085 and closes only on
             // an ack/cancel, never on a click (docs/re/systems/exchange.md §3)
             .add_systems(
@@ -21,14 +27,16 @@ impl Plugin for ExchangePlugin {
                 (
                     model::on_invite_response,
                     model::on_exchange_started,
-                    model::on_partner_items,
+                    model::on_items,
                     model::on_partner_gold,
+                    model::on_own_gold,
                     model::on_partner_confirmed,
                     model::on_confirm_response,
                     model::on_approve_response,
                     model::on_exchange_completed,
                     model::on_exchange_canceled,
                     model::on_exit_response,
+                    carry::put_drop_on_exchange,
                     ui::sync_exchange_window,
                 )
                     .run_if(super::hud_scenes),
