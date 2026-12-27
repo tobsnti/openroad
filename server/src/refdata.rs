@@ -387,6 +387,8 @@ pub struct RefData {
     /// The regions of `refregion.txt`: nobody gets into another one [F OpenVSRO,
     /// e404152d5].
     pub regions: Vec<u16>,
+    /// The kinds of goods that a client searches by, by the type ids of the items.
+    kinds: HashMap<(u32, u32, u32, u32), u32>,
     /// The regions in which characters may fight each other.
     battlefields: HashSet<u16>,
     /// The climates of the regions, by the regions' ids.
@@ -423,6 +425,7 @@ impl Default for RefData {
             levels: LevelData::default(),
             nests: Vec::new(),
             regions: Vec::new(),
+            kinds: HashMap::new(),
             battlefields: HashSet::new(),
             region_climates: HashMap::new(),
             climates: Table::default(),
@@ -441,10 +444,10 @@ impl Default for RefData {
 }
 
 impl RefData {
-    /// Every `characterdata*.txt`, `itemdata*.txt` and plain
-    /// `skilldata_*.txt` under `textdata`, `npcpos.txt`, `siegefortress.txt`,
-    /// `levelgold.txt`, `leveldata.txt`, `refregion.txt`, the seven files of the
-    /// stores ([`SHOP_FILES`]), the three of the teleporters
+    /// Every `characterdata*.txt`, `itemdata*.txt` and plain `skilldata_*.txt`
+    /// under `textdata`, `npcpos.txt`, `siegefortress.txt`, `levelgold.txt`,
+    /// `leveldata.txt`, `refregion.txt`, `fmntidgroupmapdata.txt`, the seven
+    /// files of the stores ([`SHOP_FILES`]), the three of the teleporters
     /// ([`TELEPORT_FILES`]), the eight of the quests ([`QUEST_FILES`]) and, if
     /// the user exported them, those of the nests ([`NEST_FILES`]), of what
     /// monsters drop ([`Drops`]), of what they resist ([`RefObjChar`]), of the
@@ -479,6 +482,8 @@ impl RefData {
                 data.add_level_gold(&decode_textdata(&std::fs::read(&path)?));
             } else if name == "refregion.txt" {
                 data.add_regions(&decode_textdata(&std::fs::read(&path)?));
+            } else if name == "fmntidgroupmapdata.txt" {
+                data.add_kinds(&decode_textdata(&std::fs::read(&path)?));
             } else if name == "leveldata.txt" {
                 data.add_levels(&decode_textdata(&std::fs::read(&path)?))
                     .map_err(std::io::Error::other)?;
@@ -676,6 +681,26 @@ impl RefData {
                 self.region_climates.insert(id, climate);
             }
         }
+    }
+
+    /// The rows of `fmntidgroupmapdata.txt`: 1, a kind of goods from the tree of
+    /// kinds (`fmncategorytreedata.txt`), and the four type ids of the items that
+    /// are of it. The client does not read the file, so its columns are named here
+    /// (decision 0017).
+    pub(crate) fn add_kinds(&mut self, table: &str) {
+        for row in table.lines() {
+            let cells = row.split('\t').map(|cell| cell.trim().parse().ok());
+            let cells: Option<Vec<u32>> = cells.collect();
+            if let Some([1, kind, tid1, tid2, tid3, tid4]) = cells.as_deref() {
+                self.kinds.insert((*tid1, *tid2, *tid3, *tid4), *kind);
+            }
+        }
+    }
+
+    /// The kind of goods that item `ref_id` is of.
+    pub(crate) fn kind(&self, ref_id: u32) -> Option<u32> {
+        let type_ids = self.item(ref_id)?.type_ids()?;
+        self.kinds.get(&type_ids).copied()
     }
 
     /// Whether characters that are enemies may fight in `region`. Both have to be in
