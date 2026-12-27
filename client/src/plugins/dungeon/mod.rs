@@ -35,12 +35,17 @@ impl Plugin for DungeonPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<EnterDungeon>()
             .add_message::<LeaveDungeon>()
+            // Before anything comes in: by then the last room, too, has left the
+            // origin and is known as a floor.
+            .add_systems(
+                PreUpdate,
+                spawn::snap_arrival_to_floor.run_if(in_state(GameState::Game)),
+            )
             .add_systems(
                 Update,
                 (
                     spawn::begin_enter_dungeon,
                     spawn::spawn_dungeon_when_loaded,
-                    spawn::snap_arrival_to_floor,
                     spawn::leave_dungeon,
                     crate::plugins::nav::dungeon::maintain_dungeon_nav,
                     spawn::light_rooms,
