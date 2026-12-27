@@ -10,8 +10,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use packets::agent::ingame::{
-    ActionKind, DamageContent, ObjectActionUpdate, PerEntityDamage, SkillEnd, SkillEvent,
-    SkillPartDamage, BARS_SOURCE_DAMAGE,
+    ActionKind, CharacterDied, DamageContent, ObjectActionUpdate, PerEntityDamage, SkillEnd,
+    SkillEvent, SkillPartDamage, BARS_SOURCE_DAMAGE,
 };
 use packets::Packet;
 
@@ -372,10 +372,12 @@ fn lost(world: &mut World, uid: u32, by_foe: bool) {
 pub(super) fn bled(world: &mut World, uid: u32, by_foe: bool, source: u16) {
     let hp = *target::own_hp(world, uid);
     if hp == 0 {
-        if !by_foe {
+        if by_foe {
+            death::die(world, uid, CharacterDied::FREE_BATTLE);
+        } else {
             penalty::lose(world, uid);
+            death::kill(world, uid);
         }
-        death::kill(world, uid);
         world.died(uid);
         return;
     }

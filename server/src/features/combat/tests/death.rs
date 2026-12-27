@@ -208,10 +208,11 @@ fn the_dead_do_not_act_and_the_untouchable_do_not_strike() {
     assert_eq!(opcodes(&frames(&mut world, a)), [0xB021]);
 }
 
-/// The death window is a dead character's, and only its option 1 is taken:
-/// option 2, on the spot, the vSRO server left unanswered (5 of 5).
+/// The death window is a dead character's. Option 2 raises it on the spot, with 1 HP and
+/// 40 % of its 239 HP and MP, if it never rose above level 10 [F OpenVSRO, e404152d5];
+/// else the vSRO server left it unanswered (5 of 5).
 #[test]
-fn the_death_window_acts_on_option_1_of_the_dead_only() {
+fn the_death_window_raises_on_the_spot_up_to_level_10() {
     let (mut world, a, _, hero) = entered();
     let refused = || Event::Rejected {
         session: a,
@@ -225,10 +226,19 @@ fn the_death_window_acts_on_option_1_of_the_dead_only() {
 
     kill(&mut world, hero);
     frames(&mut world, a);
+    world.player_mut(hero).unwrap().character.max_level = 11;
     send(&mut world, a, GetUpRequest { option: 2 });
     assert!(frames(&mut world, a).is_empty());
     assert_eq!(world.take_events(), [refused()]);
-    assert!(world.player(hero).is_some_and(|p| p.character.hp == 0));
+
+    world.player_mut(hero).unwrap().character.max_level = 10;
+    send(&mut world, a, GetUpRequest { option: 2 });
+    let risen = [
+        (0x30BF, of(hero, &[0, 1])),
+        (0x30BF, of(hero, &[4, 2])),
+        (0x3057, of(hero, &[8, 1, 3, 96, 0, 0, 0, 145, 0, 0, 0])),
+    ];
+    assert_eq!(frames(&mut world, a), risen);
 }
 
 /// A character that enters with HP 0 is alive, as in the original (atlas

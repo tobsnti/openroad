@@ -12,9 +12,10 @@
 //! loaded the world, the character lives again and stands untouchable (body
 //! state 2) for 6.2 s, as after the vSRO server's three revivals on the spot,
 //! which lasted 6.13 to 6.29 s [V capture, peer vSRO]. Option 2, on the spot,
-//! the vSRO server left unanswered without an item (5 of 5), and so does this
-//! server. Another character's skill raises the dead there too, if they say yes
-//! ([`offer`]).
+//! is for who never rose above level 10, and who fell in free battle stands up
+//! there whatever it chose [F OpenVSRO, e404152d5]; else the vSRO server left it
+//! unanswered (5 of 5) [V capture, peer vSRO], and so does this server. Another
+//! character's skill raises the dead there too, if they say yes ([`offer`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -69,6 +70,8 @@ struct Risen {
     untouchable: BTreeMap<u32, u64>,
     /// What each of the dead was asked to stand up with ([`offer`]), by uid.
     offered: BTreeMap<u32, Offer>,
+    /// The kind of the last death of each (0x3011), by uid.
+    died_of: BTreeMap<u32, u8>,
 }
 
 /// What a dead character gets when it stands up where it lies.
@@ -79,9 +82,9 @@ struct Offer {
     exp: u32,
 }
 
-/// The cause the vSRO server named at all six captured deaths; what the byte
-/// means is [U].
-const CAUSE: u8 = 4;
+/// What a character gets of its maximum HP and MP that stands up on the spot by the death
+/// window, in percent [F OpenVSRO, e404152d5].
+const ON_THE_SPOT: u32 = 40;
 
 /// The 0x3057 source of the HP a character stands up with where it died (3 of 3)
 /// [V capture, peer vSRO].
@@ -133,6 +136,11 @@ pub(crate) fn attackable(world: &World, uid: u32) -> bool {
 /// (0xB04B `01`) [F OpenVSRO, e404152d5], and so does a trade; that these two
 /// end first is [U]. Whether there was such a player.
 pub fn kill(world: &mut World, uid: u32) -> bool {
+    die(world, uid, CharacterDied::MONSTER)
+}
+
+/// [`kill`] by what 0x3011 calls `cause`: 4 at all six captured deaths, the admin's too.
+pub(super) fn die(world: &mut World, uid: u32, cause: u8) -> bool {
     let alive = world.player(uid).filter(|p| !p.dead);
     let Some(session) = alive.map(|p| p.session) else {
         return false;
@@ -150,7 +158,8 @@ pub fn kill(world: &mut World, uid: u32) -> bool {
     attack::stop(world, uid);
     recovery::stop(world, uid);
     world.interrupt(uid);
-    let died = CharacterDied { death_cause: CAUSE };
+    world.state_mut::<Risen>().died_of.insert(uid, cause);
+    let died = CharacterDied { death_cause: cause };
     world.send(session, Packet::CharacterDied(died));
     buff::died(world, uid);
     stance::end(world, uid);
@@ -175,20 +184,33 @@ pub fn kill(world: &mut World, uid: u32) -> bool {
     true
 }
 
-/// 0x3053, the death window: option 1 takes the dead character to its return
-/// point with HP and MP full. Anything else is not acted on.
+/// 0x3053, the death window: the dead character stands up on the spot, if it fell in free
+/// battle or may choose that, and else option 1 takes it to its return point with HP and
+/// MP full. Anything else is not acted on.
 fn get_up(world: &mut World, session: SessionId, request: GetUpRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
     let player = world
         .player(uid)
         .expect("a character in the game has a player");
-    let to = travel::return_point(world.refdata().teleports(), &player.character);
+    let c = &player.character;
+    let full = values::maxima(c, &world.boosts(uid));
+    let to = travel::return_point(world.refdata().teleports(), c);
+    let may_choose = c.max_level <= GetUpRequest::PRESENT_POINT_UP_TO;
+    let died_of = world.state::<Risen>().died_of.get(&uid);
+    let here = died_of == Some(&CharacterDied::FREE_BATTLE)
+        || (may_choose && request.option == GetUpRequest::PRESENT_POINT);
+    if player.dead && here {
+        let [hp, mp] = [full.0, full.1].map(|max| max * ON_THE_SPOT / 100);
+        // What another character offered it is void then.
+        world.state_mut::<Risen>().offered.remove(&uid);
+        stand_up(world, uid, Offer { hp, mp, exp: 0 });
+        return Ok(());
+    }
     let (true, GetUpRequest::RETURN_TO_TOWN, Some(to)) = (player.dead, request.option, to) else {
         return Err(Reason::NotHandled);
     };
-    let boosts = world.boosts(uid);
     let player = world.player_mut(uid).expect("checked above");
-    (player.character.hp, player.character.mp) = values::maxima(&player.character, &boosts);
+    (player.character.hp, player.character.mp) = full;
     let id = player.character.id;
     world.state_mut::<Risen>().under_way.insert(id);
     travel::start_teleport(world, uid, to);
@@ -220,18 +242,22 @@ pub(super) fn offer(world: &mut World, by: u32, uid: u32, revival: &Revival) {
     }
 }
 
-/// The end of an [`offer`]. Who says yes stands up where it lies, with 1 HP, and then gets
-/// the EXP back and the HP and MP [F OpenVSRO, e404152d5].
+/// The end of an [`offer`]: who says yes stands up.
 fn answered(world: &mut World, question: Question, end: End) {
     let uid = question.target;
     let offer = world.state_mut::<Risen>().offered.remove(&uid);
-    let (Some(offer), End::Answer(1)) = (offer, end) else {
-        return;
-    };
-    world.player_mut(uid).expect("it answered").dead = false;
+    if let (Some(offer), End::Answer(1)) = (offer, end) {
+        stand_up(world, uid, offer);
+    }
+}
+
+/// The dead character `uid` stands up where it lies, with 1 HP, and then gets the EXP of
+/// `gets` back and its HP and MP [F OpenVSRO, e404152d5].
+fn stand_up(world: &mut World, uid: u32, gets: Offer) {
+    world.player_mut(uid).expect("it is dead").dead = false;
     lives(world, uid);
-    penalty::settle(world, uid, offer.exp);
-    values::heal(world, uid, (1 + offer.hp, offer.mp), SOURCE_RISEN);
+    penalty::settle(world, uid, gets.exp);
+    values::heal(world, uid, (1 + gets.hp, gets.mp), SOURCE_RISEN);
 }
 
 /// The client of a risen character has loaded the world (0x3012), and it lives.
@@ -280,6 +306,7 @@ fn left(world: &mut World, uid: u32) {
     let risen = world.state_mut::<Risen>();
     risen.untouchable.remove(&uid);
     risen.offered.remove(&uid);
+    risen.died_of.remove(&uid);
     if let Some(id) = id.filter(|_| gone) {
         risen.under_way.remove(&id);
     }
