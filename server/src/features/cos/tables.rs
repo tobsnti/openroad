@@ -11,7 +11,7 @@ static PETS: Table = Table {
     name: "pets",
     key: 1,
     columns: &[
-        "serial", "number", "ref_id", "name", "is_out", "ends", "settings",
+        "serial", "number", "ref_id", "name", "is_out", "ends", "settings", "hp",
     ],
     unique: &["number"],
 };
@@ -26,6 +26,7 @@ impl Record<u64> for Pet {
             self.is_out.into(),
             self.ends.unwrap_or(0).into(),
             self.settings.into(),
+            self.hp.into(),
         ];
         rows.add(&PETS, row);
         add_items(rows, (PET_BAG, self.number), &self.bag);
@@ -46,6 +47,7 @@ impl Persist for Pets {
                 is_out: row.take()?,
                 ends: Some(row.take()?).filter(|ends| *ends > 0),
                 settings: row.take()?,
+                hp: row.take()?,
                 bag: read_items(store, (PET_BAG, number))?,
             };
             Ok((serial, pet))

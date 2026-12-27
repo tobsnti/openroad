@@ -10,7 +10,10 @@ use std::collections::BTreeMap;
 
 use packets::agent::character_data::EntityState;
 use packets::agent::entity_spawn::{Interaction, SpawnKind, SpawnedEntity};
-use packets::agent::ingame::{EntitySpeedUpdate, LIFE_STATE_ALIVE, MOTION_STATE_RUN};
+use packets::agent::ingame::{
+    EntityBarsUpdate, EntitySpeedUpdate, BARS_FLAG_BAD_STATUS, BARS_FLAG_HP, LIFE_STATE_ALIVE,
+    LIFE_STATE_DEAD, MOTION_STATE_RUN,
+};
 use packets::agent::pet::{CosKind, PetActionResponse, PET_ACTION_ITEM_PICKUP};
 use packets::region::is_dungeon;
 use packets::Packet;
@@ -40,8 +43,10 @@ pub(crate) enum Task {
     Follows,
     /// It goes for the item on the ground with this unique id.
     Fetches(u32),
-    /// It picked something up, and waits up to this step to be sent for more.
-    Waits(u64),
+    /// It fights the monster with this unique id.
+    Fights(u32),
+    /// It is dead, and its body lies there up to this step.
+    Lies(u64),
 }
 
 #[derive(Clone, Debug)]
@@ -55,12 +60,18 @@ pub(crate) struct Companion {
     pub data: MonsterRef,
     /// Empty until its owner gives it one.
     pub name: String,
+    pub hp: u32,
+    /// The step until which it cannot be hurt.
+    pub spared_until: u64,
     pub position: Position,
     pub walk: Option<Walk>,
     /// How fast it runs, in world units per second: it never walks [F OpenVSRO,
     /// e404152d5].
     pub speed: f32,
     pub task: Task,
+    /// The step up to which it stays where it is of itself: after a blow, and after it
+    /// picked something up, to be sent for more.
+    pub rests_until: u64,
 }
 
 impl World {
@@ -82,6 +93,12 @@ impl World {
     pub(crate) fn companions_of(&self, owner: u32) -> impl Iterator<Item = (u32, &Companion)> {
         let own = move |(_, companion): &(u32, &Companion)| companion.owner == owner;
         self.companions().filter(own)
+    }
+
+    /// The character that `uid` is, or that the companion `uid` belongs to: what a
+    /// companion does counts for it.
+    pub(crate) fn master(&self, uid: u32) -> u32 {
+        self.companion(uid).map_or(uid, |companion| companion.owner)
     }
 
     /// Whether what `item` calls is in the world: as long as it is, its owner
@@ -175,6 +192,40 @@ impl World {
         }
     }
 
+    /// The companion `uid` stops where it is, as [`Self::halt_monster`].
+    pub(crate) fn halt_companion(&mut self, uid: u32) {
+        let companion = self.companion(uid).filter(|c| c.walk.is_some());
+        let Some(companion) = companion else {
+            return;
+        };
+        let ground = &self.refdata().ground;
+        let at = ground.place(companion.walk, companion.position);
+        let companion = self.companion_mut(uid).expect("just seen");
+        (companion.position, companion.walk) = (at, None);
+        self.tell_stop(uid);
+    }
+
+    /// The owner of the companion `uid`, and nobody else, is told its HP after `source`
+    /// changed them (0x3057), and that no bad state is on it, but not its MP
+    /// [F OpenVSRO, 3fd41c714].
+    pub(crate) fn tell_companion_hp(&mut self, uid: u32, source: u16) {
+        let companion = self.companion(uid).expect("it was just hurt or healed");
+        let (owner, hp) = (companion.owner, companion.hp);
+        let bars = EntityBarsUpdate {
+            unique_id: uid,
+            source,
+            flag: BARS_FLAG_HP | BARS_FLAG_BAD_STATUS,
+            hp: Some(hp),
+            mp: None,
+            unknown16: None,
+            bad_status: Some(0),
+            bad_status_levels: Vec::new(),
+        };
+        if let Some(session) = self.session_of(owner) {
+            self.send(session, Packet::EntityBarsUpdate(bars));
+        }
+    }
+
     /// The companion `uid` is at `place` at once. Whoever sees that place is shown
     /// it, or told where it stands (0xB023).
     pub(crate) fn bring_companion(&mut self, uid: u32, place: Position) {
@@ -227,7 +278,10 @@ pub(crate) fn entity(uid: u32, companion: &Companion, world: &World) -> SpawnedE
         guild: None,
         movement: Some(movement),
         state: Some(EntityState {
-            life_state: LIFE_STATE_ALIVE,
+            life_state: match companion.hp {
+                0 => LIFE_STATE_DEAD,
+                _ => LIFE_STATE_ALIVE,
+            },
             unk: 0,
             motion_state,
             body_state: 0,
@@ -278,10 +332,13 @@ mod tests {
             kind,
             data,
             name: "Rex".to_owned(),
+            hp: data.max_hp,
+            spared_until: 0,
             position: character("", 1910.0, 1419.0).position,
             walk: None,
             speed: data.run_speed,
             task: Task::Follows,
+            rests_until: 0,
         });
         (world, [who[0], who[1]], wolf)
     }

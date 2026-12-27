@@ -13,6 +13,7 @@
 //! [`Mount`]: crate::mount::Mount
 
 mod bag;
+mod battle;
 mod fetch;
 mod follow;
 mod name;
@@ -33,6 +34,7 @@ use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
     bag::register(r);
+    battle::register(r);
     follow::register(r);
     name::register(r);
     pets::register(r);
@@ -51,6 +53,10 @@ fn command(world: &mut World, session: SessionId, request: PetActionRequest) -> 
         PetActionRequest::Movement { .. } | PetActionRequest::Turn { .. } => {
             riding::ride(world, uid, request);
         }
+        PetActionRequest::Attack {
+            pet_unique_id: pet,
+            target_unique_id: target,
+        } => battle::send(world, uid, pet, target),
         PetActionRequest::ItemPickUp {
             pet_unique_id: pet,
             item_unique_id: item,
@@ -61,9 +67,10 @@ fn command(world: &mut World, session: SessionId, request: PetActionRequest) -> 
     Ok(())
 }
 
-/// The companion `pet`, if it is one of the character `uid`.
+/// The companion `pet`, if it is one of the character `uid` and lives.
 fn own(world: &World, uid: u32, pet: u32) -> Option<&Companion> {
-    world.companion(pet).filter(|pet| pet.owner == uid)
+    let pet = world.companion(pet)?;
+    (pet.owner == uid && pet.hp > 0).then_some(pet)
 }
 
 /// The code of the first of `refusals` that applies.

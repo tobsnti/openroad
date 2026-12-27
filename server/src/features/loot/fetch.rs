@@ -49,15 +49,17 @@ fn step(world: &mut World) {
     });
     let sent: Vec<(u32, u32, u32)> = sent.collect();
     for (pet, owner, item) in sent {
-        let task = match fetch(world, pet, owner, item) {
-            Ok(true) => Task::Waits(world.steps() + WAIT),
+        let rests = match fetch(world, pet, owner, item) {
+            Ok(true) => WAIT,
             Ok(false) => continue,
             Err(code) => {
                 world.tell_fetched(pet, item, Err(code));
-                Task::Follows
+                0
             }
         };
-        world.companion_mut(pet).expect("it was sent").task = task;
+        let until = world.steps() + rests;
+        let companion = world.companion_mut(pet).expect("it was sent");
+        (companion.task, companion.rests_until) = (Task::Follows, until);
     }
 }
 

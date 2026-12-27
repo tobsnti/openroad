@@ -302,7 +302,7 @@ fn it_keeps_what_a_pet_carries(store: AnyStore) {
         name: "pets",
         key: 1,
         columns: &[
-            "serial", "number", "ref_id", "name", "is_out", "ends", "settings",
+            "serial", "number", "ref_id", "name", "is_out", "ends", "settings", "hp",
         ],
         unique: &["number"],
     };
@@ -315,6 +315,7 @@ fn it_keeps_what_a_pet_carries(store: AnyStore) {
         true.into(),
         0_u64.into(),
         7_u64.into(),
+        360_u64.into(),
     ];
     pets.add(&PETS, pet);
     store.write(&Rows::default().changes_to(pets)).unwrap();
