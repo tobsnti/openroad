@@ -200,8 +200,8 @@ pub(super) const NO_TARGET: u16 = 0x3006;
 /// "Cannot attack due to an obstacle." [V capture, peer vSRO].
 const OBSTACLE: u16 = 0x3010;
 
-/// Why an attack and any skill of who is frozen is refused [F OpenVSRO, e404152d5]. That
-/// who lies gets the same reason is [S].
+/// Why an attack and any skill of who is frozen or stunned is refused [F OpenVSRO,
+/// e404152d5]. That who lies gets the same reason is [S].
 const FROZEN: u16 = 0x3009;
 
 /// 0x7074. Attacking a monster with the basic attack or a learned attack
@@ -288,7 +288,7 @@ fn start(
     mut target: Option<u32>,
     skill: Option<u32>,
 ) -> Result<Vec<Packet>, Reason> {
-    if ailment::frozen(world, uid) || knockdown::lies(world, uid) {
+    if ailment::helpless(world, uid) || knockdown::lies(world, uid) {
         return Ok(casting::refused(FROZEN, actions(world, uid)).into());
     }
     if let Some(buff) = skill.and_then(|id| buff::learned(world, uid, id)) {
@@ -377,7 +377,7 @@ fn queue(world: &mut World, uid: u32, target: Option<u32>, skill: Option<u32>) -
     Packet::ObjectActionResponse(ObjectActionResponse::Started { queue_len })
 }
 
-/// Whether the character `uid` can do nothing now: it is frozen, thaws or lies.
+/// Whether the character `uid` can do nothing now: it is frozen, thaws, is stunned or lies.
 pub(super) fn held(world: &World, uid: u32) -> bool {
     ailment::still(world, uid) || knockdown::lies(world, uid)
 }
@@ -893,6 +893,9 @@ fn strike(
     *target::hp(world, target) = hp;
     let toll = Toll::new(dealt, &hits, shares);
     let struck = toll.counted.struck;
+    if dealt > 0 {
+        ailment::rouse(world, target, struck);
+    }
     let imbue = imbue.map(|imbue| imbue.skill);
     for skill in imbue.into_iter().chain([skill.cast.skill]) {
         ailment::bring(world, uid, target, skill, struck);
@@ -911,7 +914,7 @@ fn strike(
 /// peer vSRO].
 pub(crate) fn tell_hp(world: &mut World, uid: u32, source: u16) {
     let hp = *target::own_hp(world, uid);
-    let (mask, changed) = ailment::news(world, uid);
+    let (mask, levels, changed) = ailment::news(world, uid);
     let source = if changed {
         source | BARS_SOURCE_BAD_STATUS
     } else {
@@ -925,7 +928,7 @@ pub(crate) fn tell_hp(world: &mut World, uid: u32, source: u16) {
         mp: None,
         unknown16: None,
         bad_status: (flag & BARS_FLAG_BAD_STATUS != 0).then_some(mask),
-        bad_status_levels: Vec::new(),
+        bad_status_levels: levels.clone(),
     };
     let own = world.session_of(uid);
     let both = if own.is_some() && mask == 0 && !changed {

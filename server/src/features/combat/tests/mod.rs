@@ -12,6 +12,7 @@ mod revive;
 mod sight;
 mod skill;
 mod stance;
+mod stun;
 mod wear;
 
 use crate::features::testing::character;

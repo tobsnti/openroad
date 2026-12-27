@@ -18,7 +18,7 @@ use packets::Packet;
 use super::attack::{self, seeing_both, CHARACTER_RADIUS, SWING_WORD};
 use super::damage::{self, Dice};
 use super::wear::{self, Hits};
-use super::{death, penalty, stance, target};
+use super::{ailment, death, penalty, stance, target};
 use crate::casting;
 use crate::companion::Task;
 use crate::features::buff::api as buff;
@@ -291,6 +291,9 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, Toll) {
     let all = &mut world.state_mut::<Blows>().dice;
     all.entry(by).or_default().insert(skill.cast.skill, dice);
     let toll = Toll::new(dealt, &hits, shares);
+    if dealt > 0 {
+        ailment::rouse(world, target, toll.counted.struck);
+    }
     let damage = Some(DamageContent {
         instance_count: skill.hits,
         entities: vec![PerEntityDamage {

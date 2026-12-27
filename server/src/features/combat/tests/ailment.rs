@@ -96,7 +96,7 @@ fn until_brought(world: &mut World, [a, b]: [SessionId; 2], mob: u32) {
 }
 
 /// The bars (0x3057) among `seen`, with the step they came in.
-fn bars(seen: &[(u64, Packet)]) -> Vec<(u64, EntityBarsUpdate)> {
+pub(super) fn bars(seen: &[(u64, Packet)]) -> Vec<(u64, EntityBarsUpdate)> {
     let bars = |(step, packet): &(u64, Packet)| match packet {
         Packet::EntityBarsUpdate(bars) => Some((*step, bars.clone())),
         _ => None,
