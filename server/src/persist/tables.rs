@@ -110,6 +110,7 @@ pub static ITEM_LOG: Table = Table {
         "serial",
         "ref_id",
         "amount",
+        "guild_id",
     ],
     unique: &[],
 };
@@ -312,19 +313,21 @@ fn add_lists(rows: &mut Rows, id: u32, lists: Lists) {
     add_items(rows, (AVATAR, id), lists.avatar);
 }
 
-/// A line of the item log: what a character gave to another or got from it, or
-/// threw away or picked up.
+/// A line of the item log: what a character gave to another or to a guild or got
+/// from it, or threw away or picked up.
 pub struct Passed {
-    /// The original's number of the deed.
+    /// The original's number of the deed, or one that it does not have.
     pub operation: u8,
     /// The ids of the character whose line it is and of the other one, 0 for the
-    /// ground.
+    /// ground and for a guild.
     pub character: u32,
     pub other: u32,
     /// The item's serial number and ref, 0 and 0 for gold.
     pub serial: u64,
     pub ref_id: u32,
     pub amount: u64,
+    /// The id of the guild on the other side, or 0.
+    pub guild: u32,
 }
 
 /// The rows of what passed in a change set, in the order it did.
@@ -339,6 +342,7 @@ pub fn add_passed(rows: &mut Rows, change_set: u64, passed: &[Passed]) {
             passed.serial.into(),
             passed.ref_id.into(),
             passed.amount.into(),
+            passed.guild.into(),
         ];
         rows.add(&ITEM_LOG, row);
     }

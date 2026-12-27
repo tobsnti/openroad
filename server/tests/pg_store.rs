@@ -304,6 +304,7 @@ fn it_adds_to_the_item_log(store: AnyStore) {
         serial: 0,
         ref_id: 0,
         amount,
+        guild: 3,
     };
     for (set, amount) in [(1, 100), (2, 200)] {
         let mut lines = Rows::default();
@@ -311,8 +312,9 @@ fn it_adds_to_the_item_log(store: AnyStore) {
         store.write(&Rows::default().changes_to(lines)).unwrap();
     }
     let log = store.read(&ITEM_LOG, &[]).unwrap();
-    let amounts: Vec<Value> = log.into_iter().map(|mut line| line.remove(7)).collect();
-    assert_eq!(amounts, [100_u64, 100, 200, 200].map(Value::from));
+    let written = [100_u64, 100, 200, 200].map(|amount| [amount, 3].map(Value::from));
+    let read: Vec<&[Value]> = log.iter().map(|line| &line[7..]).collect();
+    assert_eq!(read, written);
 }
 
 /// What a session did is in the store when it has ended.

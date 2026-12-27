@@ -1033,23 +1033,48 @@ impl World {
     pub(crate) fn log_item(&mut self, operation: u8, who: (u32, Option<u32>), item: &mut Item) {
         self.saving.number(item);
         let what = (item.serial, item.ref_id, item.count.into());
-        self.log_passed(operation, who, what);
+        self.log_passed(operation, who, 0, what);
     }
 
     /// [`World::log_item`] for gold.
     pub(crate) fn log_gold(&mut self, operation: u8, who: (u32, Option<u32>), gold: u64) {
-        self.log_passed(operation, who, (0, 0, gold));
+        self.log_passed(operation, who, 0, (0, 0, gold));
     }
 
-    fn log_passed(&mut self, operation: u8, who: (u32, Option<u32>), what: (u64, u32, u64)) {
+    /// [`World::log_item`] between the character `uid` and the guild `guild`, for a
+    /// deed that can have a number of ours.
+    pub(crate) fn log_item_of_guild(
+        &mut self,
+        operation: u8,
+        (uid, guild): (u32, u32),
+        item: &mut Item,
+    ) {
+        self.saving.number(item);
+        let what = (item.serial, item.ref_id, item.count.into());
+        self.log_passed(operation, (uid, None), guild, what);
+    }
+
+    /// [`World::log_item_of_guild`] for gold.
+    pub(crate) fn log_gold_of_guild(&mut self, operation: u8, (uid, guild): (u32, u32), gold: u64) {
+        self.log_passed(operation, (uid, None), guild, (0, 0, gold));
+    }
+
+    fn log_passed(
+        &mut self,
+        operation: u8,
+        who: (u32, Option<u32>),
+        guild: u32,
+        (serial, ref_id, amount): (u64, u32, u64),
+    ) {
         let id = |uid| self.players[&uid].character.id;
         self.saving.log(Passed {
             operation,
             character: id(who.0),
             other: who.1.map_or(0, id),
-            serial: what.0,
-            ref_id: what.1,
-            amount: what.2,
+            serial,
+            ref_id,
+            amount,
+            guild,
         });
     }
 
