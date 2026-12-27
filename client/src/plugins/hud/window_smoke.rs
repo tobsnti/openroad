@@ -199,7 +199,8 @@ pub(super) fn hud_app() -> App {
         ScenePlugin,
     ));
     app.insert_resource(FallbackErrorHandler(panic_naming_the_system))
-        // ImagePlugin, MeshPlugin, TextPlugin and SroAssetStructsPlugin
+        // RenderPlugin, ImagePlugin, MeshPlugin, TextPlugin and SroAssetStructsPlugin
+        .init_asset::<bevy::shader::Shader>()
         .init_asset::<Image>()
         .init_asset::<Mesh>()
         .init_asset::<Font>()

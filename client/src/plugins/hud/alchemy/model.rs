@@ -5,18 +5,23 @@
 //! reference to an inventory slot (`CommandID` 0 = the equipment, 1..4 = the
 //! stones — `resinfo/ifalchemyenchant.txt`), and the inventory only changes
 //! when the server acks a fuse. So placement is pure client state and needs no
-//! wire support; only the fuse action does, and that opcode map
-//! (`docs/re/systems/alchemy.md`) is still `[S]`-inferred rather than
-//! captured, so nothing is sent from here yet.
+//! wire support; only a fuse and its cancel do. A reference ends when its item
+//! leaves the bag, not when a fuse does: the same equipment can be fused again
+//! with what is left of its stones. The original empties the page instead.
 //!
 //! The shell hosts two pages at the same rect, so exactly one is visible at a
 //! time and each keeps its own placements.
 
 use bevy::prelude::*;
 
-use packets::agent::alchemy::ALCHEMY_MIN_FUSE_SLOTS;
+use packets::agent::alchemy::{
+    AlchemyReinforceRequest, AlchemyStoneRequest, ALCHEMY_MIN_FUSE_SLOTS,
+};
 
+use crate::net::out::NetOut;
 use crate::plugins::hud::chat::model::ChatState;
+use crate::plugins::net::inventory::Inventory;
+use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_ALCHEMY;
 use crate::plugins::settings::options::GameOptions;
 
@@ -102,9 +107,8 @@ pub struct AlchemyState {
     pub open: bool,
     /// The page host that is in front.
     pub page: AlchemyPage,
-    /// A fuse request is out. The button keeps its enabled face but refuses,
-    /// because sending the *same* slot references twice is what a double press
-    /// would do.
+    /// A fuse is out, sent from [`Self::page`]. Until its answer comes the page
+    /// stays as it is, and its button cancels.
     pub pending: bool,
     /// Inventory wire slots per page, indexed like the vanilla `CommandID`s:
     /// 0 = equipment, 1..=4 = the stone slots.
@@ -150,7 +154,17 @@ impl AlchemyState {
     /// references, and it closes both pages at once).
     pub fn clear(&mut self) {
         self.slots = [[None; STONE_SLOTS + 1]; AlchemyPage::ALL.len()];
-        self.pending = false;
+    }
+
+    /// Asks the server to drop the fuse that is out. It answers for one that it
+    /// still can drop; any other runs, and its answer comes.
+    pub fn cancel(&self, out: &NetOut) {
+        match self.page {
+            AlchemyPage::EquipEnhance => out.send(AlchemyReinforceRequest::Cancel),
+            AlchemyPage::AttGrant => out.send(AlchemyStoneRequest::Cancel),
+            // It sends no fuse (`AlchemyPage::can_act`).
+            AlchemyPage::Elementation => false,
+        };
     }
 
     /// The slots a fuse request carries: the **equipment first**, then the
@@ -164,6 +178,31 @@ impl AlchemyState {
         let mut slots = vec![equip];
         slots.extend((1..=STONE_SLOTS).filter_map(|index| self.slot(index)));
         (slots.len() >= ALCHEMY_MIN_FUSE_SLOTS).then_some(slots)
+    }
+}
+
+/// What left the bag leaves the pages too, above all what a fuse used up.
+pub fn release_what_left(
+    bags: Query<&Inventory, (With<Player>, Changed<Inventory>)>,
+    mut state: ResMut<AlchemyState>,
+) {
+    let Ok(bag) = bags.single() else {
+        return;
+    };
+    let gone = |slot: &Option<u8>| slot.is_some_and(|slot| bag.get(slot).is_none());
+    if state.slots.as_flattened().iter().any(gone) {
+        for slot in state.slots.as_flattened_mut() {
+            slot.take_if(|slot| bag.get(*slot).is_none());
+        }
+    }
+}
+
+/// A closed window fuses nothing: whatever closed it, the server is told to drop
+/// the fuse, as in the original `[F OpenVSRO, 3fd41c714]`.
+pub fn cancel_when_closed(out: NetOut, mut state: ResMut<AlchemyState>) {
+    if state.pending && !state.open {
+        state.pending = false;
+        state.cancel(&out);
     }
 }
 

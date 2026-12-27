@@ -1,0 +1,257 @@
+//! The light on the equipment while it is fused, and the one that tells how that ended.
+//!
+//! Idea: the pages of the original have a control that is empty at rest around the slot
+//! of the equipment, `GDR_AB_*_PROCESS_DECO`. As long as a fuse is out it runs through
+//! the sixteen pictures of one sheet, again and again and with a sound each time; the
+//! answer runs through another sheet once. The sheets of the work and of a success are
+//! light on black, which is added to what is behind it, and that of a failure is a
+//! shadow, which covers it `[F OpenVSRO, e404152d5]`. Bevy's `ImageNode` can only
+//! cover, hence the material.
+
+use std::time::Duration;
+
+use bevy::prelude::*;
+use bevy::render::render_resource::{AsBindGroup, BlendState, RenderPipelineDescriptor};
+use bevy::shader::ShaderRef;
+
+use packets::agent::alchemy::{
+    AlchemyOutcome, AlchemyReinforceResponse, AlchemyStoneResponse, ALCHEMY_ERROR_STONE_FAILED,
+};
+
+use crate::assets::textdata::effectsound::SoundAddress;
+use crate::plugins::audio_events;
+use crate::plugins::hud::alchemy::model::AlchemyState;
+use crate::plugins::hud::flipbook::Flipbook;
+use crate::plugins::settings::options::GameOptions;
+use crate::plugins::textdata::Tables;
+
+/// All the sheets are alike: four rows of four pictures, 50 ms each.
+const SHEET: Flipbook = Flipbook {
+    frame_count: 16,
+    cols: 4,
+    rows: 4,
+    frame_ms: 50.0,
+    sheet: (256.0, 256.0),
+};
+/// One run through a sheet.
+const RUN: Duration = Duration::from_millis(16 * 50);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Light {
+    /// A fuse is out.
+    Working,
+    Fused,
+    Failed,
+}
+
+impl Light {
+    const ALL: [Self; 3] = [Self::Working, Self::Fused, Self::Failed];
+
+    /// The light of a fuse that ran. One that was refused or cancelled has none.
+    fn of(answer: &AlchemyReinforceResponse) -> Option<Self> {
+        match (answer.outcome, answer.error_code) {
+            (Some((AlchemyOutcome::Success, _)), _) => Some(Self::Fused),
+            (Some(_), _) | (None, Some(ALCHEMY_ERROR_STONE_FAILED)) => Some(Self::Failed),
+            _ => None,
+        }
+    }
+
+    fn sheet(self) -> &'static str {
+        match self {
+            Self::Working => "media://interface/alchemy/alcm_effect_prepare.ddj",
+            Self::Fused => "media://interface/alchemy/alcm_effect_success.ddj",
+            Self::Failed => "media://interface/alchemy/alcm_effect_fail_1.ddj",
+        }
+    }
+
+    fn sound(self) -> SoundAddress {
+        let handle = match self {
+            Self::Working => "SND_ELIXIR_USE",
+            Self::Fused => "SND_ELIXIR_SUCCESS",
+            Self::Failed => "SND_ELIXIR_FAILURE",
+        };
+        SoundAddress::new("UI", handle)
+    }
+}
+
+/// A light and when it was lit, by the clock of the app.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Lit {
+    light: Light,
+    since: Duration,
+}
+
+/// The light that is lit. It is not part of the window, which is built anew with every
+/// change of what lies on it.
+#[derive(Resource, Default)]
+pub struct AlchemyGlow(Option<Lit>);
+
+/// What is lit after `lit`, when a fuse is out or its `answer` has come.
+fn next(
+    lit: Option<Lit>,
+    fusing: bool,
+    answer: Option<&AlchemyReinforceResponse>,
+    now: Duration,
+) -> Option<Lit> {
+    let new = |light| Lit { light, since: now };
+    let running = lit.filter(|lit| now < lit.since + RUN);
+    match answer {
+        Some(answer) => Light::of(answer).map(new),
+        None if fusing => running
+            .filter(|lit| lit.light == Light::Working)
+            .or_else(|| Some(new(Light::Working))),
+        None => running.filter(|lit| lit.light != Light::Working),
+    }
+}
+
+/// Lights the next light, with its sound.
+#[allow(clippy::too_many_arguments)]
+pub fn light_the_fuse(
+    mut elixirs: MessageReader<AlchemyReinforceResponse>,
+    mut stones: MessageReader<AlchemyStoneResponse>,
+    state: Res<AlchemyState>,
+    time: Res<Time>,
+    tables: Res<Tables>,
+    options: Res<GameOptions>,
+    asset_server: Res<AssetServer>,
+    mut glow: ResMut<AlchemyGlow>,
+    mut commands: Commands,
+) {
+    let answer = elixirs.read().chain(stones.read().map(|ack| &ack.0)).last();
+    let lit = next(glow.0, state.pending, answer, time.elapsed());
+    if lit == glow.0 {
+        return;
+    }
+    glow.0 = lit;
+    if let Some(lit) = lit {
+        audio_events::play(
+            &mut commands,
+            &asset_server,
+            &tables.effect_sounds,
+            &options.audio,
+            &lit.light.sound(),
+        );
+    }
+}
+
+/// One picture of a sheet.
+#[derive(Asset, TypePath, AsBindGroup, Clone)]
+pub struct GlowMaterial {
+    /// Its corners on the sheet in pixels, `min` and `max`.
+    #[uniform(0)]
+    picture: Vec4,
+    /// 1 covers what is behind the picture as far as this is opaque, 0 is added to it.
+    #[uniform(0)]
+    cover: f32,
+    #[texture(1)]
+    #[sampler(2)]
+    sheet: Handle<Image>,
+}
+
+impl UiMaterial for GlowMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/alchemy_glow.wesl".into()
+    }
+
+    fn specialize(descriptor: &mut RenderPipelineDescriptor, _: UiMaterialKey<Self>) {
+        let targets = descriptor
+            .fragment
+            .iter_mut()
+            .flat_map(|it| &mut it.targets);
+        for target in targets.flatten() {
+            target.blend = Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+        }
+    }
+}
+
+/// Where a window shows the light. It holds the sheet of each, for none is to be loaded
+/// only when it is lit.
+#[derive(Component)]
+pub struct GlowPlace([Handle<Image>; Light::ALL.len()]);
+
+/// The place of the light in a new window, dark for now.
+pub fn place(asset_server: &AssetServer, materials: &mut Assets<GlowMaterial>) -> impl Bundle {
+    let sheets = Light::ALL.map(|light| asset_server.load::<Image>(light.sheet()));
+    let material = GlowMaterial {
+        picture: Vec4::ZERO,
+        cover: 0.0,
+        sheet: sheets[0].clone(),
+    };
+    (
+        GlowPlace(sheets),
+        MaterialNode(materials.add(material)),
+        Visibility::Hidden,
+        Pickable::IGNORE,
+    )
+}
+
+/// Shows the picture of the light that is due.
+pub fn draw_glow(
+    glow: Res<AlchemyGlow>,
+    time: Res<Time>,
+    mut materials: ResMut<Assets<GlowMaterial>>,
+    mut places: Query<(&GlowPlace, &MaterialNode<GlowMaterial>, &mut Visibility)>,
+) {
+    for (GlowPlace(sheets), material, mut visibility) in &mut places {
+        let Some(Lit { light, since }) = glow.0 else {
+            visibility.set_if_neq(Visibility::Hidden);
+            continue;
+        };
+        visibility.set_if_neq(Visibility::Inherited);
+        if let Some(mut material) = materials.get_mut(&material.0) {
+            let picture = SHEET.rect_at((time.elapsed() - since).as_secs_f32());
+            material.picture = picture.min.extend(picture.max.x).extend(picture.max.y);
+            material.cover = f32::from(u8::from(light == Light::Failed));
+            material.sheet = sheets[light as usize].clone();
+        }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    fn lit(light: Light, ms: u64) -> Option<Lit> {
+        let since = Duration::from_millis(ms);
+        Some(Lit { light, since })
+    }
+
+    /// The light works as long as the fuse is out, and is lit anew for each run, which
+    /// is when it is heard. The one of the answer runs once.
+    #[test]
+    fn the_light_goes_by_the_fuse() {
+        let at = |lit, fusing, ms| next(lit, fusing, None, Duration::from_millis(ms));
+        let working = at(None, true, 100);
+        assert_eq!(working, lit(Light::Working, 100));
+        assert_eq!(at(working, true, 899), working);
+        assert_eq!(at(working, true, 900), lit(Light::Working, 900));
+        assert_eq!(at(working, false, 200), None, "cancelled");
+
+        let fused = lit(Light::Fused, 300);
+        assert_eq!(at(fused, false, 1099), fused);
+        assert_eq!(at(fused, false, 1100), None);
+        assert_eq!(at(fused, true, 400), lit(Light::Working, 400));
+    }
+
+    /// Whatever ran shows how it ended, also a stone that did not take, which the
+    /// server tells with an error. What was refused or cancelled did not run.
+    #[test]
+    fn the_answer_shows_how_the_fuse_ended() {
+        let answered = |answer: AlchemyReinforceResponse| {
+            let now = Duration::from_millis(300);
+            next(lit(Light::Working, 100), true, Some(&answer), now)
+        };
+        let ran = |outcome| AlchemyReinforceResponse {
+            outcome: Some((outcome, 13)),
+            ..AlchemyReinforceResponse::cancelled()
+        };
+        let (fused, failed) = (lit(Light::Fused, 300), lit(Light::Failed, 300));
+        assert_eq!(answered(ran(AlchemyOutcome::Success)), fused);
+        assert_eq!(answered(ran(AlchemyOutcome::Failure)), failed);
+        assert_eq!(answered(ran(AlchemyOutcome::Breakdown)), failed);
+        let refused = |code| answered(AlchemyReinforceResponse::refused(code));
+        assert_eq!(refused(ALCHEMY_ERROR_STONE_FAILED), failed);
+        assert_eq!(refused(0x5421), None);
+        assert_eq!(answered(AlchemyReinforceResponse::cancelled()), None);
+    }
+}

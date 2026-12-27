@@ -11,12 +11,8 @@
 //!
 //! Idea: a single hidden panel (own root, above the window) is rebuilt when
 //! `InventoryState.hovered_slot` changes and follows the cursor clamped to
-//! the window. Stats reproduce the vanilla item info: itemdata carries each
-//! white stat as a `(lower, upper)` column pair and the item's `variance`
-//! (0x3013) selects the concrete roll — 5 bits per stat slot,
-//! `value = lower + (upper - lower) * bits / 31`. The per-category stat-slot
-//! order lives in the `*_WHITE_SLOTS` tables; if a live value ever disagrees
-//! with the vanilla client, fix the slot order there (the math is verified).
+//! the window. What the item's `variance` and its plus make of its stats is
+//! [`white_texts`]'s.
 
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
@@ -27,7 +23,7 @@ use packets::agent::character_data::{
     COS_STATE_SUMMONED,
 };
 
-use crate::assets::textdata::itemdata::{ItemDataRow, SealTier, StatRange};
+use crate::assets::textdata::itemdata::{ItemDataRow, SealTier};
 use crate::assets::FontAssets;
 use crate::plugins::hud::cos::info::rent_text;
 use crate::plugins::hud::cos::state::CosState;
@@ -35,6 +31,7 @@ use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{
     equip_criteria, EquipCriteria, EquipSlotCell, InventoryGridCell, Wearer,
 };
+use crate::plugins::hud::inventory::white_values::{white_texts, DURABILITY};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::storage::model::StorageHoveredItem;
@@ -238,7 +235,7 @@ pub fn refresh_tooltip(
         }
         (None, StoreHover::Good { ref_id, prices }) => {
             let row = item_data.get(&(*ref_id as i32));
-            let mut lines = catalog_tooltip_lines(*ref_id, row, &names, criteria(row));
+            let mut lines = catalog_tooltip_lines(*ref_id, row, &names, criteria(row), &ui_strings);
             let title = ui_strings.get_or("UIIT_STT_PRICE", "Price");
             lines.push((String::new(), TEXT_COLOR));
             lines.push((format!("<{title}>"), NAME_COLOR));
@@ -318,83 +315,6 @@ pub fn position_tooltip(
         let y = (cursor.y + CURSOR_OFFSET).min(max_y);
         node.left = Val::Px(x);
         node.top = Val::Px(y);
-    }
-}
-
-/// White-stat slot order in `variance` per equipment category (5 bits each).
-const WEAPON_WHITE_SLOTS: WhiteSlots = WhiteSlots {
-    durability: Some(0),
-    phy_reinforce: Some(1),
-    mag_reinforce: Some(2),
-    attack_rate: Some(3),
-    phy_atk: Some(4),
-    mag_atk: Some(5),
-    critical: Some(6),
-    defense: None,
-    block_rate: None,
-    phy_absorb: None,
-    mag_absorb: None,
-};
-const ARMOR_WHITE_SLOTS: WhiteSlots = WhiteSlots {
-    durability: Some(0),
-    defense: Some(1),
-    phy_reinforce: Some(2),
-    mag_reinforce: Some(3),
-    block_rate: Some(4),
-    attack_rate: None,
-    phy_atk: None,
-    mag_atk: None,
-    critical: None,
-    phy_absorb: None,
-    mag_absorb: None,
-};
-const ACCESSORY_WHITE_SLOTS: WhiteSlots = WhiteSlots {
-    phy_absorb: Some(0),
-    mag_absorb: Some(1),
-    durability: None,
-    phy_reinforce: None,
-    mag_reinforce: None,
-    attack_rate: None,
-    phy_atk: None,
-    mag_atk: None,
-    critical: None,
-    defense: None,
-    block_rate: None,
-};
-
-struct WhiteSlots {
-    durability: Option<u32>,
-    phy_reinforce: Option<u32>,
-    mag_reinforce: Option<u32>,
-    attack_rate: Option<u32>,
-    phy_atk: Option<u32>,
-    mag_atk: Option<u32>,
-    critical: Option<u32>,
-    defense: Option<u32>,
-    block_rate: Option<u32>,
-    phy_absorb: Option<u32>,
-    mag_absorb: Option<u32>,
-}
-
-/// The variance roll factor (0..=1) of a stat's 5-bit slot, i.e. the item's
-/// enhancement of that stat where `1.0` (+100%) is the maximum roll. `None`
-/// for stats that carry no variance slot (shown without a percentage).
-fn variance_roll(variance: u64, slot: Option<u32>) -> Option<f32> {
-    slot.map(|slot| ((variance >> (5 * slot)) & 0x1F) as f32 / 31.0)
-}
-
-/// The concrete white value of one `(lower, upper)` bound pair at a roll
-/// factor; a slot-less stat (`factor == None`) shows the mid of the range.
-fn white_value(bounds: (f32, f32), factor: Option<f32>) -> f32 {
-    bounds.0 + (bounds.1 - bounds.0) * factor.unwrap_or(0.5)
-}
-
-/// The ` (+NN%)` enhancement suffix for a stat's roll factor (empty for
-/// slot-less stats).
-fn pct_suffix(factor: Option<f32>) -> String {
-    match factor {
-        Some(f) => format!(" (+{:.0}%)", f * 100.0),
-        None => String::new(),
     }
 }
 
@@ -562,7 +482,9 @@ fn tooltip_lines(
     lines.push((String::new(), TEXT_COLOR));
 
     match &item.data {
-        ItemTypeData::Equipment(eq) => equipment_lines(&mut lines, row, eq, magic_options),
+        ItemTypeData::Equipment(eq) => {
+            equipment_lines(&mut lines, row, eq, magic_options, ui_strings)
+        }
         ItemTypeData::Expendable { stack_count, .. }
         | ItemTypeData::TradeGood { stack_count, .. } => {
             let max = row.max_stack().unwrap_or(*stack_count as u32);
@@ -658,21 +580,15 @@ fn tooltip_lines(
 /// Tooltip lines for a CATALOG row — a shop good, which is an item *type* and
 /// not an instance.
 ///
-/// The difference from [`tooltip_lines`] is what a catalog row cannot know:
-/// there is no opt level, no variance roll, no current durability and no magic
-/// options until the server rolls them at purchase. So the per-instance block
-/// is absent by construction rather than faked, and the stats that itemdata
-/// declares as a range are printed AS a range (`lower ~ upper`) instead of one
-/// rolled value with a `(+NN%)` suffix that would be an invention.
-///
-/// Everything else — name and its rarity colour, the sort/sex/degree header,
-/// the required-level footer and the Seal-grade line — is a property of the
-/// type and is shared with the instance tooltip.
+/// It reads like the item that the player gets for it: a shop sells every piece of
+/// equipment without a plus, with a variance of 0 (all 453 of them in the user's
+/// `refscrapofpackageitem.txt`) and with its whole durability.
 fn catalog_tooltip_lines(
     ref_id: u32,
     row: Option<&ItemDataRow>,
     names: &ClientTextNames,
     criteria: EquipCriteria,
+    ui_strings: &ClientUiStrings,
 ) -> Vec<(String, Color)> {
     let mut lines: Vec<(String, Color)> = Vec::new();
 
@@ -706,33 +622,7 @@ fn catalog_tooltip_lines(
     }
 
     let before_stats = lines.len();
-    let mut range = |label: &str, low: StatRange, high: StatRange, unit: &str| {
-        if let (Some((min, _)), Some((_, max))) = (row.stat_range(low), row.stat_range(high)) {
-            lines.push((format!("{label} {min:.1} ~ {max:.1}{unit}"), TEXT_COLOR));
-        }
-    };
-    range(
-        "Phy. atk. pwr",
-        StatRange::PhyAtkMin,
-        StatRange::PhyAtkMax,
-        "",
-    );
-    range(
-        "Mag. atk. pwr",
-        StatRange::MagAtkMin,
-        StatRange::MagAtkMax,
-        "",
-    );
-    range("Phy. def. pwr", StatRange::Defense, StatRange::Defense, "");
-    range(
-        "Durability",
-        StatRange::Durability,
-        StatRange::Durability,
-        "",
-    );
-    if let Some(distance) = row.attack_distance() {
-        lines.push((format!("Attack distance {distance:.1} m"), TEXT_COLOR));
-    }
+    white_lines(&mut lines, row, (0, 0), None, ui_strings);
     if lines.len() > before_stats {
         lines.insert(before_stats, (String::new(), TEXT_COLOR));
     }
@@ -778,150 +668,41 @@ fn has_magic_options(data: &ItemTypeData) -> bool {
     }
 }
 
+/// The white values of a piece of equipment with a variance and a plus, `left` of
+/// its durability, all of it if `None`, and how far a weapon reaches.
+fn white_lines(
+    lines: &mut Vec<(String, Color)>,
+    row: &ItemDataRow,
+    (variance, plus): (u64, u8),
+    left: Option<u32>,
+    ui_strings: &ClientUiStrings,
+) {
+    for white in white_texts(row, variance, plus, ui_strings) {
+        let roll = white.roll * 100.0;
+        if white.stone != DURABILITY {
+            let line = format!("{} {} (+{roll:.0}%)", white.label, white.value);
+            lines.push((line, TEXT_COLOR));
+            continue;
+        }
+        let left = left.map_or_else(|| white.value.clone(), |left| left.to_string());
+        let line = format!("{} {left}/{} (+{roll:.0}%)", white.label, white.value);
+        lines.push((line, TEXT_COLOR));
+        if let Some(distance) = row.attack_distance() {
+            let label = ui_strings.get_or("PARAM_RANGE", "Attack distance");
+            lines.push((format!("{label} {distance:.1} m"), TEXT_COLOR));
+        }
+    }
+}
+
 fn equipment_lines(
     lines: &mut Vec<(String, Color)>,
     row: &ItemDataRow,
     eq: &EquipmentData,
     magic_options: &ClientMagicOptions,
+    ui_strings: &ClientUiStrings,
 ) {
-    let (_, _, tid3, _) = row.type_ids().unwrap_or((0, 0, 0, 0));
-    let is_weapon = tid3 == 6;
-    let is_shield = tid3 == 4;
-    let is_accessory = tid3 == 5;
-    let slots = if is_weapon {
-        &WEAPON_WHITE_SLOTS
-    } else if is_accessory {
-        &ACCESSORY_WHITE_SLOTS
-    } else {
-        &ARMOR_WHITE_SLOTS
-    };
-    // A stat's rolled value plus the roll factor that drives its `(+NN%)`.
-    let value = |range: StatRange, slot: Option<u32>| -> Option<(f32, Option<f32>)> {
-        row.stat_range(range).map(|bounds| {
-            let factor = variance_roll(eq.variance, slot);
-            (white_value(bounds, factor), factor)
-        })
-    };
-
-    // Accessories (earring/necklace/ring): physical & magical absorption.
-    if is_accessory {
-        if let Some((absorb, f)) = value(StatRange::PhyAbsorb, slots.phy_absorb) {
-            lines.push((
-                format!("Phy. absorption {absorb:.1} %{}", pct_suffix(f)),
-                TEXT_COLOR,
-            ));
-        }
-        if let Some((absorb, f)) = value(StatRange::MagAbsorb, slots.mag_absorb) {
-            lines.push((
-                format!("Mag. absorption {absorb:.1} %{}", pct_suffix(f)),
-                TEXT_COLOR,
-            ));
-        }
-    }
-
-    if let (Some((min, _)), Some((max, f))) = (
-        value(StatRange::PhyAtkMin, slots.phy_atk),
-        value(StatRange::PhyAtkMax, slots.phy_atk),
-    ) {
-        lines.push((
-            format!("Phy. atk. pwr {min:.1} ~ {max:.1}{}", pct_suffix(f)),
-            TEXT_COLOR,
-        ));
-    }
-    if let (Some((min, _)), Some((max, f))) = (
-        value(StatRange::MagAtkMin, slots.mag_atk),
-        value(StatRange::MagAtkMax, slots.mag_atk),
-    ) {
-        lines.push((
-            format!("Mag. atk. pwr {min:.1} ~ {max:.1}{}", pct_suffix(f)),
-            TEXT_COLOR,
-        ));
-    }
-    if let Some((def, f)) = value(StatRange::Defense, slots.defense) {
-        lines.push((
-            format!("Phy. def. pwr {def:.1}{}", pct_suffix(f)),
-            TEXT_COLOR,
-        ));
-    }
-    if is_shield {
-        if let Some((block, f)) = value(StatRange::BlockRate, slots.block_rate) {
-            lines.push((
-                format!("Blocking rate {block:.0}{}", pct_suffix(f)),
-                TEXT_COLOR,
-            ));
-        }
-    }
-    if let Some((max_dur, f)) = value(StatRange::Durability, slots.durability) {
-        lines.push((
-            format!(
-                "Durability {}/{}{}",
-                eq.durability,
-                max_dur.round() as u32,
-                pct_suffix(f)
-            ),
-            TEXT_COLOR,
-        ));
-    }
-    if let Some(distance) = row.attack_distance() {
-        lines.push((format!("Attack distance {distance:.1} m"), TEXT_COLOR));
-    }
-    if let Some((rate, f)) = value(StatRange::AttackRate, slots.attack_rate) {
-        lines.push((
-            format!("Attack rate {rate:.0}{}", pct_suffix(f)),
-            TEXT_COLOR,
-        ));
-    }
-    if let Some((critical, f)) = value(StatRange::Critical, slots.critical) {
-        lines.push((
-            format!("Critical {critical:.0}{}", pct_suffix(f)),
-            TEXT_COLOR,
-        ));
-    }
-    // Weapons carry a phys/mag reinforce range (4 columns each); armor & shields
-    // a single rolled value from their own columns (weapon columns are zero).
-    if is_weapon {
-        if let (Some((min, _)), Some((max, f))) = (
-            value(StatRange::PhyReinforceMin, slots.phy_reinforce),
-            value(StatRange::PhyReinforceMax, slots.phy_reinforce),
-        ) {
-            lines.push((
-                format!(
-                    "Phy. reinforce {:.1} % ~ {:.1} %{}",
-                    min / 10.0,
-                    max / 10.0,
-                    pct_suffix(f)
-                ),
-                TEXT_COLOR,
-            ));
-        }
-        if let (Some((min, _)), Some((max, f))) = (
-            value(StatRange::MagReinforceMin, slots.mag_reinforce),
-            value(StatRange::MagReinforceMax, slots.mag_reinforce),
-        ) {
-            lines.push((
-                format!(
-                    "Mag. reinforce {:.1} % ~ {:.1} %{}",
-                    min / 10.0,
-                    max / 10.0,
-                    pct_suffix(f)
-                ),
-                TEXT_COLOR,
-            ));
-        }
-    } else {
-        if let Some((rein, f)) = value(StatRange::ArmorPhyReinforce, slots.phy_reinforce) {
-            lines.push((
-                format!("Phy. reinforce {:.1} %{}", rein / 10.0, pct_suffix(f)),
-                TEXT_COLOR,
-            ));
-        }
-        if let Some((rein, f)) = value(StatRange::ArmorMagReinforce, slots.mag_reinforce) {
-            lines.push((
-                format!("Mag. reinforce {:.1} %{}", rein / 10.0, pct_suffix(f)),
-                TEXT_COLOR,
-            ));
-        }
-    }
+    let rolls = (eq.variance, eq.opt_level);
+    white_lines(lines, row, rolls, Some(eq.durability), ui_strings);
     // Blue "magic options": one decoded line each, falling back to the raw id
     // so an unmapped option is still visible rather than silently dropped.
     //
@@ -994,6 +775,7 @@ fn sort_of_item(row: &ItemDataRow) -> Option<&'static str> {
 mod test {
     use super::*;
     use crate::assets::textdata::shops::ShopCurrency;
+    use crate::plugins::hud::inventory::white_values::test::armour;
     use crate::plugins::hud::underbar::model::PlayerProgress;
     use crate::plugins::textdata::ClientItemData;
     use packets::agent::character_data::RentInfo;
@@ -1273,21 +1055,28 @@ mod test {
     }
 
     #[test]
-    fn white_value_interpolates_five_bit_rolls() {
-        // slot 3 roll = 31 -> upper bound; slot 4 roll = 0 -> lower bound
-        let variance: u64 = 31 << (5 * 3);
-        let roll = |slot| variance_roll(variance, slot);
-        assert_eq!(white_value((24.0, 30.0), roll(Some(3))), 30.0);
-        assert_eq!(white_value((15.0, 16.0), roll(Some(4))), 15.0);
-        assert_eq!(white_value((10.0, 20.0), roll(None)), 15.0);
-    }
-
-    #[test]
-    fn variance_roll_maps_to_enhancement_percent() {
-        let variance: u64 = 31 << (5 * 3);
-        // full roll -> +100%, empty roll -> +0%, slot-less -> no percentage.
-        assert_eq!(pct_suffix(variance_roll(variance, Some(3))), " (+100%)");
-        assert_eq!(pct_suffix(variance_roll(variance, Some(4))), " (+0%)");
-        assert_eq!(pct_suffix(variance_roll(variance, None)), "");
+    fn an_item_shows_what_its_variance_and_its_plus_make_of_it() {
+        let (items, armour) = armour();
+        let mut lines = Vec::new();
+        equipment_lines(
+            &mut lines,
+            &items[&1403],
+            &armour,
+            &ClientMagicOptions::default(),
+            &ClientUiStrings::default(),
+        );
+        let lines: Vec<&str> = lines.iter().map(|(line, _)| line.as_str()).collect();
+        assert_eq!(
+            lines,
+            [
+                "Phy. def. pwr. 2.6 (+10%)",
+                "Mag. def. pwr. 4.5 (+26%)",
+                "Parry rate 5 (+26%)",
+                "Durability 44/44 (+6%)",
+                "Phy. reinforce 5.0 % (+32%)",
+                "Mag. reinforce 8.6 % (+48%)",
+                ""
+            ]
+        );
     }
 }
