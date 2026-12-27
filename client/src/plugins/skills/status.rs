@@ -168,7 +168,7 @@ pub fn expire_status_effects(
 /// the wrapper when the bone is unnamed. Returns the loop wrappers (the
 /// caller despawns them when the buff ends); ACT_S bursts clean themselves
 /// up via [`TimedEffect`] and play once ([`OneShotEffect`]).
-fn spawn_buff_auras(
+pub(super) fn spawn_buff_auras(
     entry: &SkillEntry,
     wrapper: Entity,
     skeletons: &Query<&SkeletonBinding>,

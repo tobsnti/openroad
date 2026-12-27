@@ -27,7 +27,8 @@ use packets::agent::prelude::{
     CelestialPosition, CelestialUpdate, CharacterDataBegin, CharacterDataBody, CharacterDataEnd,
     EntitySpeedUpdate, GameReady, GameReset, GameResetComplete, MovementAngleResponse,
     MovementPositionUpdate, MovementRequest, MovementResponse, PetActionRequest,
-    SingleEntityDespawn, SingleEntitySpawn, TeleportResponse, LIFE_STATE_DEAD, MOTION_STATE_WALK,
+    SingleEntityDespawn, SingleEntitySpawn, TeleportResponse, BODY_STATE_NONE, LIFE_STATE_DEAD,
+    MOTION_STATE_WALK,
 };
 use packets::Packet;
 
@@ -60,8 +61,9 @@ use crate::plugins::map::terrain::{RegionUnloading, Terrain, TerrainLoadState};
 use crate::plugins::nav::NavLocation;
 use crate::plugins::net::character_info::{CharacterInfo, MovementSpeed};
 use crate::plugins::net::entities::{
-    CharacterRef, DisplayName, DropRarity, EntityVitals, Loot, MonsterRarity, NeedsGroundSnap,
-    NetworkEntities, NetworkId, RemoteEntity, RemoteMovement, SealDrop, UniqueMonster,
+    BodyState, CharacterRef, DisplayName, DropRarity, EntityVitals, Loot, MonsterRarity,
+    NeedsGroundSnap, NetworkEntities, NetworkId, RemoteEntity, RemoteMovement, SealDrop,
+    UniqueMonster,
 };
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::net::stall::{StallModel, StallOwner};
@@ -1161,8 +1163,10 @@ fn apply_pending_character_data(
         // The server just teleported us: whatever surface we were tracking has
         // nothing to do with the new position.
         *nav_location = NavLocation::Unresolved;
+        let body_state = parsed.state.as_ref().map(|state| state.body_state);
         commands.entity(entity).insert((
             NetworkId(spawn.unique_id),
+            BodyState(body_state.unwrap_or(BODY_STATE_NONE)),
             CharacterInfo::from(&parsed),
             Inventory::from_character(&parsed),
             speed,
@@ -1631,9 +1635,7 @@ fn spawn_remote_entity(
             // walked into range would spawn solid. The state block is the same
             // one CHARACTER_DATA uses, and has always been parsed.
             if let Some(state) = entity.state.as_ref() {
-                parent_cmd.insert(crate::plugins::net::entities::RemoteBodyState(
-                    state.body_state,
-                ));
+                parent_cmd.insert(BodyState(state.body_state));
                 // one who died before it came into view
                 if state.life_state == LIFE_STATE_DEAD {
                     parent_cmd.insert(Fallen);

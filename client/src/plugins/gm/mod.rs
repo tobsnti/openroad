@@ -28,7 +28,7 @@ use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::character_info::CharacterInfo;
-use crate::plugins::net::entities::{NetworkEntities, NetworkId, RemoteBodyState, RemoteEntity};
+use crate::plugins::net::entities::{BodyState, NetworkEntities, NetworkId, RemoteEntity};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::{
     ClientCharacterData, ClientCharacterIndex, ClientItemData, ClientItemIndex, Tables,
@@ -79,7 +79,7 @@ impl Plugin for GmPlugin {
                     on_gm_response,
                     invisibility_from_state_update,
                     invisibility_from_character_data,
-                    remote_body_state_from_updates,
+                    body_state_from_updates,
                     render_invisibility,
                     render_remote_invisibility,
                 )
@@ -509,22 +509,23 @@ fn invisibility_from_character_data(
     }
 }
 
-/// Track other **characters'** body state from 0x30BF kind 4.
+/// Track the **characters'** body state from 0x30BF kind 4.
 ///
 /// `combat`'s reader takes kinds 0 and 1 off the same message and has no
 /// business with this one; the render policy lives here, so the tracking does
-/// too. Scoped to `RemoteEntity::Player` — see [`RemoteBodyState`] for why that
-/// scope is load-bearing rather than tidiness.
+/// too. Scoped to the player and `RemoteEntity::Player` — see [`BodyState`] for
+/// why that scope is load-bearing rather than tidiness.
 ///
 /// An update whose entity has not spawned yet is retried rather than dropped,
 /// for the same reason and on the same budget as `combat`'s reader
 /// (`STATE_UPDATE_RETRY_FRAMES`): a character can be announced invisible in the
 /// same breath as their spawn record, and the uid does not enter
 /// `NetworkEntities` until the deferred spawn command applies.
-fn remote_body_state_from_updates(
+fn body_state_from_updates(
     mut reader: MessageReader<EntityStateUpdate>,
     net: Res<NetworkEntities>,
-    kinds: Query<&RemoteEntity, Without<Player>>,
+    player: Query<(), With<Player>>,
+    kinds: Query<&RemoteEntity>,
     mut pending: Local<Vec<(EntityStateUpdate, u8)>>,
     mut commands: Commands,
 ) {
@@ -539,11 +540,12 @@ fn remote_body_state_from_updates(
             *attempts += 1;
             return *attempts < crate::plugins::combat::STATE_UPDATE_RETRY_FRAMES;
         };
-        if let (Ok(RemoteEntity::Player), Some(state)) = (kinds.get(entity), msg.body_state_value())
-        {
+        let character =
+            player.contains(entity) || matches!(kinds.get(entity), Ok(RemoteEntity::Player));
+        if let Some(state) = msg.body_state_value().filter(|_| character) {
             // `try_insert`: the entity came from the network and can despawn
             // between the message and the command applying.
-            commands.entity(entity).try_insert(RemoteBodyState(state));
+            commands.entity(entity).try_insert(BodyState(state));
         }
         false
     });
@@ -675,7 +677,7 @@ fn render_invisibility(
 fn render_remote_invisibility(
     gm: Res<GmState>,
     mut remotes: Query<
-        (Entity, &RemoteBodyState, &mut Visibility),
+        (Entity, &BodyState, &mut Visibility),
         (With<RemoteEntity>, Without<Player>),
     >,
     kinds: Query<&RemoteEntity>,
@@ -683,7 +685,7 @@ fn render_remote_invisibility(
     mut commands: Commands,
 ) {
     for (entity, body, mut visibility) in remotes.iter_mut() {
-        // Characters only. `RemoteBodyState` is only inserted on players, but
+        // Characters only. `BodyState` is only inserted on players, but
         // the query cannot say so, and the census in `hidden_render` is why
         // this must not widen by accident.
         if !matches!(kinds.get(entity), Ok(RemoteEntity::Player)) {
@@ -1033,6 +1035,33 @@ mod test {
             }
         );
         assert!(parse_load_monster(&["1907"], None, None).is_err());
+    }
+
+    /// What a body state means for a monster is not known.
+    #[test]
+    fn characters_keep_their_body_state() {
+        use packets::agent::prelude::{BODY_STATE_BERSERK, STATE_KIND_BODY};
+
+        let mut app = App::new();
+        app.init_resource::<NetworkEntities>()
+            .add_message::<EntityStateUpdate>()
+            .add_systems(Update, body_state_from_updates);
+        let world = app.world_mut();
+        let own = world.spawn((Player::new(), NetworkId(1))).id();
+        let other = world.spawn((RemoteEntity::Player, NetworkId(2))).id();
+        let monster = world.spawn((RemoteEntity::Monster, NetworkId(3))).id();
+        for unique_id in 1..=3 {
+            world.write_message(EntityStateUpdate {
+                unique_id,
+                kind: STATE_KIND_BODY,
+                value: BODY_STATE_BERSERK,
+                unk_u8_00: Some(0),
+            });
+        }
+        app.update();
+        let states = [own, other, monster].map(|who| app.world().get::<BodyState>(who));
+        let berserk = BodyState(BODY_STATE_BERSERK);
+        assert_eq!(states, [Some(&berserk), Some(&berserk), None]);
     }
 
     /// The original's words for the rarity; without one it is the model's own

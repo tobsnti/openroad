@@ -88,16 +88,16 @@ pub struct RemoteBuffs(pub Vec<ActiveBuff>);
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EntityAilments(pub BadStatus);
 
-/// A remote **character's** body state (0x30BF kind 4, or the spawn record's
-/// state block): GM invisibility, stealth, untouchable and so on.
+/// A **character's** body state (0x30BF kind 4, or the state block of its
+/// record): berserk, GM invisibility, stealth, untouchable and so on.
 ///
-/// Deliberately kept only on `RemoteEntity::Player`. `packets`'
+/// Deliberately kept only on the player and `RemoteEntity::Player`. `packets`'
 /// [`packets::agent::prelude::hidden_render`] carries the reason in full: a
 /// census of `packet_dump/0x30bf.log` finds body-state 4 on 217 distinct unique
 /// ids, so what that value means for a **non-character** entity is UNKNOWN, and
 /// acting on it world-wide could hide most of the world.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct RemoteBodyState(pub u8);
+pub struct BodyState(pub u8);
 
 /// The per-instance rarity class of a [`RemoteEntity::Monster`], from the
 /// spawn packet's rarity byte (characterdata's column as fallback): 0 normal,
