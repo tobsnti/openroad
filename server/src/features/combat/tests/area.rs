@@ -6,7 +6,7 @@ use packets::Packet;
 use super::kill::{levels, novice};
 use super::skill::cast;
 use crate::features::testing::fight::{self, against, lair, learn_one, over, MANGNYANG};
-use crate::features::testing::{frames, opcodes, send, steps};
+use crate::features::testing::{frames, opcodes, send, steps, REGION};
 use crate::refdata::RefData;
 use crate::store::Character;
 use crate::world::{Event, Reason, SessionId, World};
@@ -23,8 +23,10 @@ const AROUND: &str = "1933\t25000\t979.0\t0.0\t1439.0\r\n\
                       1933\t25000\t974.0\t0.0\t1424.0\r\n\
                       1933\t25000\t965.0\t0.0\t1434.0\r\n";
 
-/// `novice` with a skill of `params`, which is cast at a target or not.
+/// `novice` with a skill of `params`, which is cast at a target or not, outside of
+/// the towns.
 fn versed(refdata: &mut RefData, params: &str, targeted: bool) -> Character {
+    refdata.add_regions(&format!("{REGION}\t0\t0\tx\tx\t1\t1\t-1\n"));
     let row = format!("1 0 1 2 0 1000 0 0 1 {params}");
     Character {
         skills: vec![learn_one(refdata, &row, targeted)],
@@ -205,6 +207,21 @@ fn a_circle_with_nobody_in_it_is_cast_all_the_same() {
     let nobody = [0, 0, 0, 0, 1, 1, 0];
     assert!(sent[1].1.ends_with(&nobody), "{:?}", sent[1]);
     assert_eq!(world.player(hero).unwrap().character.mp, mp - 1);
+}
+
+/// In a town nobody strikes around itself: it is refused when it starts, and costs
+/// nothing [F OpenVSRO, e404152d5].
+#[test]
+fn a_circle_is_not_cast_in_a_town() {
+    let (mut world, s, hero) = cast_alone("att 1 1 0 0 0 efr 1 1 10 5 35 24", false);
+    let character = &mut world.player_mut(hero).unwrap().character;
+    character.position.region = REGION + 1;
+    let mp = character.mp;
+    steps(&mut world, 40);
+    let sent = frames(&mut world, s);
+    assert_eq!(opcodes(&sent), [0xB074, 0xB070, 0xB074]);
+    assert_eq!(sent[1].1, [2, 0x18, 0x30]);
+    assert_eq!(world.player(hero).unwrap().character.mp, mp);
 }
 
 /// A skill that needs a target is not cast without one, nor is a trap yet.
