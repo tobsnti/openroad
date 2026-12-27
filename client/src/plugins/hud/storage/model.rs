@@ -17,6 +17,7 @@
 //! takes the fee of a deposit; the player's gold total arrives via the
 //! already-consumed 0x304E. Layouts: `docs/net-storage-0x3047-0x3049.md`.
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use packets::agent::character_data::{InventoryItem, ItemSection};
@@ -37,14 +38,34 @@ use crate::plugins::textdata::Tables;
 /// Storage pages are the vanilla 6x5 grid.
 pub const STORAGE_SLOTS_PER_PAGE: u8 = 30;
 
-/// The storage item currently under the cursor, as a clone so the tooltip can
-/// render it without reaching into the window.
+/// The item under the cursor in a storage or in the bag of a COS, as a clone so
+/// the tooltip can render it without reaching into the window.
 ///
 /// Deliberately NOT a field of [`StorageState`]: `sync_storage_window`
 /// rebuilds the whole window whenever that resource changes, so hover state
 /// living there would despawn and respawn the grid on every mouse move.
 #[derive(Resource, Default)]
 pub struct StorageHoveredItem(pub Option<InventoryItem>);
+
+/// How a window tells the tooltip which of its items is under the pointer.
+#[derive(SystemParam)]
+pub struct HoverTeller<'w, 's> {
+    hovered: ResMut<'w, StorageHoveredItem>,
+    /// Whether the window told of an item last.
+    told: Local<'s, bool>,
+}
+
+impl HoverTeller<'_, '_> {
+    /// Every window tells in every frame, and with nothing under the pointer it leaves the item
+    /// of another window alone.
+    pub fn tell(&mut self, item: Option<&InventoryItem>) {
+        let is_ours = item.is_some() || *self.told;
+        if is_ours && self.hovered.0.as_ref() != item {
+            self.hovered.0 = item.cloned();
+        }
+        *self.told = item.is_some();
+    }
+}
 
 /// The 0x3049 chunks between a 0x3047 begin and its 0x3048 end. The server
 /// may split the item section across several packets, so nothing can be
@@ -378,6 +399,27 @@ mod test {
         assert_eq!(state.first_free_slot(), Some(1));
         state.items.slots = vec![Some(item(0, 5))];
         assert_eq!(state.first_free_slot(), None);
+    }
+
+    #[test]
+    fn a_window_without_the_pointer_leaves_the_item_of_another() {
+        #[derive(Resource)]
+        struct Pointed(Option<InventoryItem>);
+
+        let mut app = App::new();
+        app.init_resource::<StorageHoveredItem>().add_systems(
+            Update,
+            (
+                |pointed: Res<Pointed>, mut tooltip: HoverTeller| tooltip.tell(pointed.0.as_ref()),
+                |mut tooltip: HoverTeller| tooltip.tell(None),
+            )
+                .chain(),
+        );
+        for pointed in [Some(item(0, 5)), None] {
+            app.insert_resource(Pointed(pointed.clone()));
+            app.update();
+            assert_eq!(app.world().resource::<StorageHoveredItem>().0, pointed);
+        }
     }
 
     /// The first thirteen slots of a bag are what the character wears. Those of a
