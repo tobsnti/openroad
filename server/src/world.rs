@@ -778,12 +778,13 @@ impl World {
         self.send(session, Packet::GroupEntitySpawnEnd(GroupEntitySpawnEnd));
     }
 
-    /// The entities `session`'s client was shown that are NPCs, monsters, gate
-    /// buildings or items on the ground.
+    /// The entities `session`'s client was shown that are NPCs, monsters,
+    /// companions, gate buildings or items on the ground.
     pub(crate) fn shown_placed(&self, session: SessionId) -> Vec<u32> {
         let placed = |uid: &u32| {
             self.npcs.contains_key(uid)
                 || self.monsters.contains_key(uid)
+                || self.companion(*uid).is_some()
                 || self.gates.contains_key(uid)
                 || self.ground.contains_key(uid)
         };

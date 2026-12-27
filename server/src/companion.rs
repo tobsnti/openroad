@@ -305,4 +305,16 @@ mod tests {
         assert_eq!(opcodes(&frames(&mut world, ada)), [0xB021, 0x3016]);
         assert_eq!(world.companion(wolf).unwrap().position.x, 1870.0);
     }
+
+    #[test]
+    fn who_walks_away_from_a_companion_no_longer_sees_it() {
+        let (mut world, [_, (ada, uid)], wolf) = scene();
+        let (x, z) = sector(REGION);
+        for (east, sees) in [(1, true), (2, false)] {
+            let at = &mut world.player_mut(uid).unwrap().character.position;
+            (at.region, at.x) = (region_id(x + east, z), 100.0);
+            sight::update(&mut world, uid);
+            assert_eq!(world.knows(ada, wolf), sees, "{east} regions east");
+        }
+    }
 }
