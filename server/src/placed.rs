@@ -30,6 +30,7 @@ use packets::agent::entity_spawn::{Interaction, SpawnKind, SpawnedEntity};
 use sro_textdata::itemdata::ItemDataRow;
 use sro_textdata::teleport::TeleportTable;
 
+use crate::blue::BlueValues;
 use crate::refdata::RefData;
 use crate::sight;
 use crate::store::{Item, Position};
@@ -342,18 +343,22 @@ pub(crate) fn gate_entity(uid: u32, gate: &Gate) -> SpawnedEntity {
 }
 
 /// The item as its record in a spawn shows it: the rarity of its row, which one
-/// with magic options has 1 above it (no item here has any yet)
+/// with blue values has 1 above it (what it lost for good is one to the client)
 /// [F OpenVSRO, e404152d5], and its owner's JID while it is kept for one (none
 /// on 20 of 20 items seen again more than 30 s after their drop)
 /// [V capture, peer vSRO]. A record holds one of the amount of gold, the plus of
 /// equipment and the name of who made an event item, as its row wants it. No
 /// item here has a maker.
 pub(crate) fn item_entity(uid: u32, item: &GroundItem, refdata: &RefData) -> SpawnedEntity {
-    let (amount, plus) = match item.what {
-        Dropped::Gold { amount, .. } => (Some(amount), 0),
-        Dropped::Item(item) => (None, item.plus),
+    let (amount, plus, blue) = match item.what {
+        Dropped::Gold { amount, .. } => (Some(amount), 0, false),
+        Dropped::Item(item) => {
+            let blue = item.max_durability_cut > 0 || item.blue != BlueValues::NONE;
+            (None, item.plus, blue)
+        }
     };
     let ref_id = item.what.ref_id();
+    let rarity = refdata.item(ref_id).map(ItemDataRow::rarity);
     SpawnedEntity {
         ref_id,
         unique_id: uid,
@@ -362,7 +367,7 @@ pub(crate) fn item_entity(uid: u32, item: &GroundItem, refdata: &RefData) -> Spa
         guild: None,
         movement: None,
         state: None,
-        spawn_rarity: refdata.item(ref_id).map(ItemDataRow::rarity),
+        spawn_rarity: rarity.map(|rarity| rarity + u8::from(blue)),
         talk_options: Vec::new(),
         interaction: None,
         kind: SpawnKind::Item {

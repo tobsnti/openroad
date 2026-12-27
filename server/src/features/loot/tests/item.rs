@@ -36,7 +36,7 @@ fn finds(world: &mut World, hero: SessionId, item: Item, apart: f32) -> (u32, Ve
     (uid, frames(world, hero))
 }
 
-/// A worn Seal blade is shown on the ground with its plus and rarity 2, and goes
+/// A worn Seal blade is shown on the ground with its plus and rarity 3, and goes
 /// into the first free slot as what it was. Hero's client is told it like an item
 /// of her record: no rent, ref 4052, plus 4, its variance, 70 of its durability of
 /// 79, 3 of the blue value 11 and two empty lists.
@@ -55,7 +55,7 @@ fn an_item_goes_into_the_first_free_slot() {
     let seen = frames(&mut world, s);
     let client = world.refdata().spawn_tables();
     let (shown, _) = parse_single_spawn(&seen[0].1, &client).unwrap();
-    assert_eq!((shown.ref_id, shown.spawn_rarity), (RARE_BLADE, Some(2)));
+    assert_eq!((shown.ref_id, shown.spawn_rarity), (RARE_BLADE, Some(3)));
     let kind = SpawnKind::Item {
         amount: None,
         name: None,
@@ -83,6 +83,25 @@ fn an_item_goes_into_the_first_free_slot() {
     let blade = Item { slot: 14, ..blade };
     let held = bag(&world, hero);
     assert_eq!((held[0].ref_id, held[1]), (POTION, blade));
+}
+
+/// Its rarity is that of its row, or 1 more if it has blue values, which a loss of
+/// durability for good is to the client.
+#[test]
+fn the_ground_shows_which_items_have_blue_values() {
+    let (mut world, s, _) = with_bag(45, Vec::new());
+    let plain = Item::one(0, RARE_BLADE);
+    let weakened = Item {
+        max_durability_cut: 20,
+        ..plain
+    };
+    for (item, rarity) in [(plain, 2), (weakened, 3)] {
+        fall(&mut world, Dropped::Item(item), 974.0, 1419.0);
+        let seen = frames(&mut world, s);
+        let client = world.refdata().spawn_tables();
+        let (shown, _) = parse_single_spawn(&seen[0].1, &client).unwrap();
+        assert_eq!(shown.spawn_rarity, Some(rarity));
+    }
 }
 
 /// A find goes onto the first stack that takes all of it, a stack holding 1000:
