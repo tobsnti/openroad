@@ -253,7 +253,7 @@ pub fn refresh_tooltip(
         }
         (None, _, PointedGood::Kind(ref_id)) => {
             let row = item_data.get(&(*ref_id as i32));
-            catalog_tooltip_lines(*ref_id, row, &names, criteria(row))
+            catalog_tooltip_lines(*ref_id, row, &names, criteria(row), &ui_strings)
         }
         (None, ..) => {
             for mut visibility in visibilities.iter_mut() {
