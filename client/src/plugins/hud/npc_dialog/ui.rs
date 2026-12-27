@@ -483,6 +483,10 @@ fn on_dialog_line(
             }
         }
         DialogAction::Option(TalkOption::Store) => {
+            // A trader of goods names its prices to who asks for the trade.
+            if let (Ok(id), true) = (ids.get(npc), state.listed_offers().contains(&TRADE)) {
+                request_talk(&out, id.0, TRADE);
+            }
             store.write(OpenStore { npc });
         }
         DialogAction::Option(TalkOption::Teleport) => {
@@ -646,10 +650,13 @@ mod test {
         assert_eq!(numbers(&TalkMenu::Confirm { text: text() }), [1]);
     }
 
-    /// The server would take a second click for the answer to what the NPC says
-    /// next.
-    #[test]
-    fn what_the_npc_says_is_answered_once() {
+    /// What the server hears when these of the `lines` of the NPC 7 are clicked, in this order.
+    fn heard(
+        page: DialogPage,
+        offers: Vec<u8>,
+        lines: &[DialogAction],
+        clicks: &[usize],
+    ) -> Vec<(u16, Vec<u8>)> {
         let (connection, _peer) = SilkroadConnection::loopback();
         let mut app = App::new();
         app.add_message::<OpenStore>()
@@ -660,26 +667,41 @@ mod test {
         let world = app.world_mut();
         let agent = world.spawn((connection, AgentConnection)).id();
         let npc = world.spawn(NetworkId(7)).id();
-        world.insert_resource(NpcDialogState::Open {
-            npc,
-            page: DialogPage::Menu(TalkMenu::Confirm {
-                text: "SN_TALK".to_owned(),
-            }),
-            offers: Vec::new(),
+        world.insert_resource(NpcDialogState::Open { npc, page, offers });
+        let lines = lines.iter().map(|&action| {
+            let enabled = DialogLine { enabled: true };
+            let line = (action, enabled, TextColor(OPTION_COLOR));
+            world.spawn(line).observe(on_dialog_line).id()
         });
-        let line = |answer| {
-            (
-                DialogAction::Answer(answer),
-                DialogLine { enabled: true },
-                TextColor(OPTION_COLOR),
-            )
-        };
-        let [yes, no] = [2, 3].map(|n| world.spawn(line(n)).observe(on_dialog_line).id());
-        for entity in [yes, yes, no] {
+        let lines: Vec<Entity> = lines.collect();
+        for &click in clicks {
+            let entity = lines[click];
             world.trigger(Activate { entity });
         }
         let connection = world.get::<SilkroadConnection>(agent).unwrap();
-        assert_eq!(connection.queued(), [(0x30D4_u16, vec![2_u8])]);
+        connection.queued()
+    }
+
+    /// The server would take a second click for the answer to what the NPC says
+    /// next.
+    #[test]
+    fn what_the_npc_says_is_answered_once() {
+        let text = "SN_TALK".to_owned();
+        let menu = DialogPage::Menu(TalkMenu::Confirm { text });
+        let lines = [2, 3].map(DialogAction::Answer);
+        let heard = heard(menu, Vec::new(), &lines, &[0, 0, 1]);
+        assert_eq!(heard, [(0x30D4, vec![2])]);
+    }
+
+    /// Without the talk about the trade it does not name its prices.
+    #[test]
+    fn the_store_of_a_trader_comes_with_the_talk_about_the_trade() {
+        const STORE: u8 = 1;
+        let line = [DialogAction::Option(TalkOption::Store)];
+        let hears = |offers| heard(DialogPage::Options, offers, &line, &[0]);
+        let talk = (0x7046, vec![7, 0, 0, 0, TRADE]);
+        assert_eq!(hears(vec![STORE, TRADE]).last(), Some(&talk));
+        assert!(hears(vec![STORE]).is_empty());
     }
 
     /// The places are lines of the window the NPC talks in, and one of them asks the

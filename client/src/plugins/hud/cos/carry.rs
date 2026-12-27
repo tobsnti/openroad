@@ -36,7 +36,7 @@ const NOT_STORED: Refusal = Refusal::ItemOperation(0x1843);
 /// A window that takes it does so in `Update` and calls [`CosCarry::end`]. What nobody took,
 /// [`finish_cos_carry`] puts down.
 #[derive(Resource, Default)]
-pub struct CosCarry(Option<(u32, u8)>);
+pub struct CosCarry(pub Option<(u32, u8)>);
 
 impl CosCarry {
     /// The item and whose it is, as long as both are there.

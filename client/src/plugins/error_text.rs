@@ -100,6 +100,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "The inventory is full.",
     },
     ErrorRow {
+        code: 0x180B,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_CANT_BE_STORED",
+        fallback: "The selected item cannot be saved at the designated place.",
+    },
+    ErrorRow {
         code: 0x180E,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_EQUIPITEM",
@@ -256,6 +262,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "The selected item cannot be stored.",
     },
     ErrorRow {
+        code: 0x1845,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_DEALER_DONT_TREAT_THIS_ITEM",
+        fallback: "Cannot trade the selected item at the current shop.",
+    },
+    ErrorRow {
         code: 0x1846,
         shown: Shown::Both,
         key: "UIIT_MSG_STRGERR_CANT_SWAP_JOBITEM",
@@ -286,6 +298,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Not enough coin to purchase that item",
     },
     ErrorRow {
+        code: 0x184E,
+        shown: Shown::Line,
+        key: "UIIT_MSG_SPECIALTY_ERR_NOTTRADE",
+        fallback: "Unable to buy from current level.",
+    },
+    ErrorRow {
         code: 0x185B,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_WAIT_FOR_REUSE_DELAY",
@@ -304,6 +322,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Cannot teleport in the case of having already summoned a transport. (Can use a ferry)",
     },
     ErrorRow {
+        code: 0x1860,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_ONLY_TRADER_CAN_BUY_SPECIALTY",
+        fallback: "Can use special products only when the trader job is activated.",
+    },
+    ErrorRow {
         code: 0x1861,
         shown: Shown::Both,
         key: "UIIT_MSG_STRGERR_DONT_HAVE_ANY_TRADECART_TO_PICK_SPECIALTY",
@@ -314,6 +338,18 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_YOU_ARENT_BUYER_OF_THIS_SPECIALTY",
         fallback: "You cannot obtain another players' special trade items.",
+    },
+    ErrorRow {
+        code: 0x1865,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_CANT_DEAL_SPECIALTY_SINCE_TOO_FAR_FROM_CART",
+        fallback: "Cannot trade special products because you are too far from your transport.",
+    },
+    ErrorRow {
+        code: 0x1868,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_DEALER_DONT_TREAT_STOLEN_ITEM",
+        fallback: "Cannot trade the stolen goods at the special products shop. They can only be traded at the swag shop.",
     },
     ErrorRow {
         code: 0x186C,
@@ -422,6 +458,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_MSG_COS_CANT_SUMMON_DUPLICATE_PETTYPE",
         fallback: "Same type of summon items cannot be used.",
+    },
+    ErrorRow {
+        code: 0x18AF,
+        shown: Shown::Line,
+        key: "UIIT_MSG_SPECIALTY_ERR_NOTSELL",
+        fallback: "At the moment there is no selling of bargain priced special goods.",
     },
     ErrorRow {
         code: 0x18B2,

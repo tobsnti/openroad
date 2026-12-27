@@ -337,6 +337,7 @@ mod tests {
     use crate::assets::textdata::test_row;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
+    use crate::plugins::hud::store::ui::testing::store;
     use crate::plugins::hud::window_smoke::{hud_app, plant_tree};
     use crate::plugins::textdata::{
         ClientCharacterData, ClientItemData, ClientShops, ClientTextNames,
@@ -344,7 +345,7 @@ mod tests {
     use sro_textdata::characterdata::CharacterData;
     use sro_textdata::itemdata::ItemData;
     use sro_textdata::names::TextdataNames;
-    use sro_textdata::shops::{ShopCurrency, ShopGood, ShopLayout, ShopPage, ShopTab, ShopTable};
+    use sro_textdata::shops::ShopTable;
 
     /// A row of the common columns: the code name `code` and the name's key `SN_{code}`.
     fn columns(count: usize, code: &str) -> Vec<String> {
@@ -352,25 +353,6 @@ mod tests {
         columns[2] = code.to_owned();
         columns[5] = format!("SN_{code}");
         columns
-    }
-
-    fn store(goods: &[&str]) -> ShopLayout {
-        let goods = goods.iter().zip(0..).map(|(code, slot)| ShopGood {
-            slot,
-            item_codename: code.to_string(),
-            opt_level: 0,
-            price: 100,
-            currency: ShopCurrency::Gold,
-            besides: Vec::new(),
-            data: 0,
-        });
-        let tab = ShopTab {
-            name_key: String::new(),
-            goods: goods.collect(),
-        };
-        ShopLayout {
-            pages: vec![ShopPage { tabs: vec![tab] }],
-        }
     }
 
     /// Two traders with a title, one without, and a smith; both of the first sell the tea.

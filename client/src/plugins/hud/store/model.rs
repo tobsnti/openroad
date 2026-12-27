@@ -22,6 +22,7 @@ use packets::agent::inventory::{
     BUYBACK_SLOT_NONE,
 };
 
+use super::goods::is_for_a_sale;
 use crate::assets::textdata::shops::{ShopCurrency, ShopLayout};
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::npc_dialog::model::{NpcDialogState, OpenStore};
@@ -237,11 +238,18 @@ pub fn open_store(
             warn!("store: no shop data for {codename}");
             continue;
         };
+        let mut layout = layout.clone();
+        for tab in layout.pages.iter_mut().flat_map(|page| &mut page.tabs) {
+            tab.goods.retain(|good| {
+                let ref_id = tables.item_index.id(&good.item_codename);
+                !ref_id.is_some_and(|ref_id| is_for_a_sale(&tables.item_data, ref_id as u32))
+            });
+        }
         state.session = Some(StoreSession {
             npc: *npc,
             npc_id: network_id.0,
             title: display_name.map(|n| n.0.clone()).unwrap_or_default(),
-            layout: layout.clone(),
+            layout,
             tab: 0,
             page: 0,
         });
@@ -371,7 +379,7 @@ pub fn on_store_response(
 /// Put a sold stack at the end of the list; out of a full one the oldest goes
 /// first, as in the server's. The `number` of the sell ack only tells whether
 /// that one took it ([`BUYBACK_SLOT_NONE`] if not).
-fn record_buyback(list: &mut Vec<InventoryItem>, number: u8, sold: InventoryItem) {
+pub(super) fn record_buyback(list: &mut Vec<InventoryItem>, number: u8, sold: InventoryItem) {
     if number == BUYBACK_SLOT_NONE {
         return;
     }
@@ -394,12 +402,63 @@ pub fn on_buyback_refused(
 
 #[cfg(test)]
 mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+
     use super::*;
+    use crate::assets::textdata::characterdata::CharacterData;
     use crate::assets::textdata::itemdata::ItemData;
+    use crate::assets::textdata::shops::ShopTable;
+    use crate::assets::textdata::test_row;
     use crate::plugins::error_text::refusals_told;
+    use crate::plugins::hud::inventory::model::InventoryState;
+    use crate::plugins::hud::store::ui::testing::store;
+    use crate::plugins::textdata::{ClientCharacterData, ClientItemIndex, ClientShops};
 
     const BLADE: u32 = 107;
     const POTION: u32 = 4;
+
+    #[test]
+    fn the_goods_of_a_sale_are_not_in_the_store_without_one() {
+        let good = |tid4: &str| {
+            let mut fields = vec![String::from("0"); 161];
+            for (column, value) in [(9, "3"), (10, "3"), (11, "8"), (12, tid4)] {
+                fields[column] = value.into();
+            }
+            test_row(fields)
+        };
+        let goods = ItemData([(1, good("1")), (2, good("2"))].into());
+        let ids = [("ITEM_SILK", 1), ("ITEM_SALE", 2)];
+        let ids = ids.map(|(code, id)| (code.to_owned(), id));
+        let mut trader = vec![String::from("0"); 105];
+        trader[2] = "NPC_CH_SPECIAL".into();
+        let traders = CharacterData([(3, test_row(trader))].into());
+        let stores = [(
+            "NPC_CH_SPECIAL".to_owned(),
+            store(&["ITEM_SILK", "ITEM_SALE"]),
+        )];
+        let mut world = World::new();
+        world.insert_resource(Tables {
+            character_data: ClientCharacterData::from_table(traders),
+            item_data: ClientItemData::from_data(goods),
+            item_index: ClientItemIndex::from_pairs(ids),
+            shops: ClientShops::from_table(ShopTable {
+                by_npc: stores.into(),
+                ..default()
+            }),
+            ..default()
+        });
+        world.init_resource::<StoreState>();
+        world.init_resource::<InventoryState>();
+        world.init_resource::<Messages<OpenStore>>();
+        let npc = world.spawn((CharacterRef(3), NetworkId(7))).id();
+        world.write_message(OpenStore { npc });
+
+        world.run_system_once(open_store).expect("the system runs");
+        let session = world.resource::<StoreState>().session.as_ref();
+        let goods = &session.expect("the store").layout.pages[0].tabs[0].goods;
+        let goods = goods.iter().map(|good| good.item_codename.as_str());
+        assert_eq!(goods.collect::<Vec<_>>(), ["ITEM_SILK"]);
+    }
 
     /// A blade of 42 durability that costs 198 gold to repair and 297 on top
     /// once it is broken, and a potion.
@@ -420,7 +479,7 @@ mod tests {
             for (column, value) in values {
                 columns[*column] = value.to_string();
             }
-            crate::assets::textdata::test_row(columns)
+            test_row(columns)
         };
         let rows = [
             (BLADE as i32, row(&of_the_blade)),

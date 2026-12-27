@@ -1695,6 +1695,7 @@ pub(crate) mod testing {
 
     use super::*;
     use crate::assets::textdata::itemdata::ItemData;
+    use crate::assets::textdata::shops::{ShopLayout, ShopPage, ShopTab};
 
     /// `pieces` of an item, in slot 13.
     pub(crate) fn stack(ref_id: u32, pieces: u16) -> InventoryItem {
@@ -1707,6 +1708,26 @@ pub(crate) mod testing {
                 assimilation_prob: None,
                 mag_params: Vec::new(),
             },
+        }
+    }
+
+    /// A store with these goods, by their code names, for 100 gold each.
+    pub(crate) fn store(goods: &[&str]) -> ShopLayout {
+        let goods = goods.iter().zip(0..).map(|(code, slot)| ShopGood {
+            slot,
+            item_codename: code.to_string(),
+            opt_level: 0,
+            price: 100,
+            currency: ShopCurrency::Gold,
+            besides: Vec::new(),
+            data: 0,
+        });
+        let tab = ShopTab {
+            name_key: String::new(),
+            goods: goods.collect(),
+        };
+        ShopLayout {
+            pages: vec![ShopPage { tabs: vec![tab] }],
         }
     }
 
