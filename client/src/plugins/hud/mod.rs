@@ -34,6 +34,7 @@ pub mod character_info;
 pub mod chat;
 pub mod chat_bubble;
 pub mod collection;
+pub mod combo_box;
 pub mod community;
 pub mod consignment;
 pub mod context_menu;
@@ -64,6 +65,7 @@ pub mod minimap;
 pub mod modal_dialog;
 pub mod nameplates;
 pub mod npc_dialog;
+pub mod page_strip;
 pub mod party;
 pub mod party_matching;
 pub mod pet_mini_info;
@@ -209,7 +211,9 @@ impl Plugin for HudPlugin {
                 // The academy member panel. Group 4 for the same arity reason;
                 // the appraisal dialog stays in group 1 where it already sits.
                 academy::AcademyPlugin,
+                combo_box::ComboBoxPlugin,
                 consignment::ConsignmentPlugin,
+                page_strip::PageStripPlugin,
             ),
             (
                 // What serves all windows and is none itself.
