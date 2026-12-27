@@ -33,6 +33,7 @@ pub enum Refusal {
     Pet(u16),
     Cape(u16),
     Job(u16),
+    Consignment(u16),
 }
 
 impl Refusal {
@@ -51,6 +52,7 @@ impl Refusal {
             Refusal::Pet(code) => (PET, code),
             Refusal::Cape(code) => (CAPE, code),
             Refusal::Job(code) => (JOB, code),
+            Refusal::Consignment(code) => (CONSIGNMENT, code),
         };
         rows.iter().find(|row| row.code == code)
     }
@@ -1157,6 +1159,85 @@ const JOB: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_JOBINFO_OLD_NOTEXIST",
         fallback: "There is no past job information.",
+    },
+];
+
+/// Category 34 — the merchant for consigned goods refuses, by 0xB506 to 0xB50E. The
+/// rows are the codes with a text that our server refuses with. Its other codes
+/// (`0x0002`, `0x0003`, `0x7009`, `0x700C`, `0x700F`, `0x7010`, `0x7017`, `0x7018`)
+/// have none in the original either [F OpenVSRO, e404152d5].
+const CONSIGNMENT: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x7008,
+        shown: Shown::Line,
+        key: "UIIT_STT_OPEN_MARKET_ENTER_ERROR",
+        fallback: "You have no or insufficient deposit to register the item(s).",
+    },
+    ErrorRow {
+        code: 0x700A,
+        shown: Shown::Line,
+        key: "UIIT_STT_OPEN_MARKET_SELL_IMPOSSIBLE",
+        fallback: "This item cannot be consigned.",
+    },
+    ErrorRow {
+        code: 0x700D,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILD_LACK_GOLD",
+        fallback: "Item cannot be purchased due to lack of gold.",
+    },
+    ErrorRow {
+        code: 0x700E,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_INVENTORY_FULL",
+        fallback: "The inventory is full.",
+    },
+    ErrorRow {
+        code: 0x7019,
+        shown: Shown::Line,
+        key: "UIIT_STT_OPEN_MARKET_BUYING_ERROR",
+        fallback: "The item has expired or already sold and cannot be purchased.",
+    },
+    ErrorRow {
+        code: 0x701A,
+        shown: Shown::Line,
+        key: "UIIT_STT_OPEN_MARKET_BUYING_ERROR",
+        fallback: "The item has expired or already sold and cannot be purchased.",
+    },
+    ErrorRow {
+        code: 0x701B,
+        shown: Shown::Line,
+        key: "UIIT_STT_OPEN_MARKET_FIND_ERROR",
+        fallback: "Invalid search criteria.  Cannot search items.",
+    },
+    ErrorRow {
+        code: 0x701C,
+        shown: Shown::Line,
+        key: "UIIT_STT_OPEN_MARKET_COST_OVER_ERROR",
+        fallback: "The price range has been exceeded.",
+    },
+    ErrorRow {
+        code: 0x701E,
+        shown: Shown::Line,
+        key: "UIIT_STT_OPEN_MARKET_RECEIPTED_ITEM_ERROR",
+        fallback: "Settlement is in progress, or settlement has already been completed.",
+    },
+    ErrorRow {
+        code: 0x701F,
+        shown: Shown::Line,
+        key: "UIIT_STT_OPEN_MARKET_CANCEL_ITEM_ERROR",
+        fallback: "There are no items to cancel, or there is insufficient space in the inventory.",
+    },
+    ErrorRow {
+        code: 0x7020,
+        shown: Shown::Line,
+        key: "UIIT_STT_OPEN_MARKET_CANCEL_ITEM_ERROR",
+        fallback: "There are no items to cancel, or there is insufficient space in the inventory.",
+    },
+    ErrorRow {
+        code: 0x7022,
+        shown: Shown::Line,
+        key: "UIIT_STT_OPEN_MARKET_ENTERD_PET_ERROR",
+        fallback: "A pet that is being summoned cannot be registered.",
     },
 ];
 

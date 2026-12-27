@@ -35,6 +35,7 @@ pub mod chat;
 pub mod chat_bubble;
 pub mod collection;
 pub mod community;
+pub mod consignment;
 pub mod context_menu;
 pub mod cooldown;
 pub mod cos;
@@ -208,6 +209,7 @@ impl Plugin for HudPlugin {
                 // The academy member panel. Group 4 for the same arity reason;
                 // the appraisal dialog stays in group 1 where it already sits.
                 academy::AcademyPlugin,
+                consignment::ConsignmentPlugin,
             ),
             (
                 // What serves all windows and is none itself.

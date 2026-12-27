@@ -18,6 +18,7 @@ pub mod dungeoninfo;
 pub mod effectsound;
 pub mod gameguide;
 pub mod itemdata;
+pub mod itemkinds;
 pub mod leveldata;
 pub mod magicoption;
 pub mod magicoptionassign;
