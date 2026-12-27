@@ -1747,12 +1747,13 @@ pub enum HitEffect {
         unknown: u32,
         pos: HitPosition,
     },
-    /// Arm 7 — the packed damage word plus two unnamed `u16`s. The original
-    /// force-clears its killing-blow flag on this arm [V original handler].
-    Arm7 {
+    /// Arm 7 — the wall that the target holds took the hit: how much, how much it still
+    /// takes and how much it took when it was new [F OpenVSRO, e404152d5]. Here 0x80 says
+    /// that it broke, and the original clears it as a killing blow [V original handler].
+    Walled {
         value: DamageValue,
-        unknown_a: u16,
-        unknown_b: u16,
+        left: u16,
+        holds: u16,
     },
     /// Any other arm: the record is the flag byte alone, no damage is read
     /// and the original zeroes its damage field.
@@ -1793,7 +1794,7 @@ impl SkillPartDamage {
         match self.effect {
             HitEffect::Damage { value, .. }
             | HitEffect::Displaced { value, .. }
-            | HitEffect::Arm7 { value, .. } => Some(value),
+            | HitEffect::Walled { value, .. } => Some(value),
             HitEffect::NoPayload { .. } => None,
         }
     }
@@ -1988,10 +1989,10 @@ impl ObjectActionUpdate {
                     pos,
                 }
             }
-            7 => HitEffect::Arm7 {
+            7 => HitEffect::Walled {
                 value: Self::parse_damage_word(r)?,
-                unknown_a: r.u16().ok()?,
-                unknown_b: r.u16().ok()?,
+                left: r.u16().ok()?,
+                holds: r.u16().ok()?,
             },
             _ => HitEffect::NoPayload { arm },
         };
@@ -2016,7 +2017,7 @@ fn write_hit(buf: &mut BytesMut, hit: &SkillPartDamage) {
     let arm = match hit.effect {
         HitEffect::Damage { .. } => 0,
         HitEffect::Displaced { arm, .. } | HitEffect::NoPayload { arm } => arm & 0x7F,
-        HitEffect::Arm7 { .. } => 7,
+        HitEffect::Walled { .. } => 7,
     };
     buf.put_u8(arm | if hit.killing_blow { 0x80 } else { 0 });
     let word = |v: &DamageValue| (v.amount & 0x00FF_FFFF) << 8 | v.kind as u32;
@@ -2038,14 +2039,10 @@ fn write_hit(buf: &mut BytesMut, hit: &SkillPartDamage) {
             buf.put_i32_le(pos.y);
             buf.put_i32_le(pos.z);
         }
-        HitEffect::Arm7 {
-            value,
-            unknown_a,
-            unknown_b,
-        } => {
+        HitEffect::Walled { value, left, holds } => {
             buf.put_u32_le(word(value));
-            buf.put_u16_le(*unknown_a);
-            buf.put_u16_le(*unknown_b);
+            buf.put_u16_le(*left);
+            buf.put_u16_le(*holds);
         }
         HitEffect::NoPayload { .. } => {}
     }
