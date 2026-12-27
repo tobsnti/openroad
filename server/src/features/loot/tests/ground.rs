@@ -195,6 +195,20 @@ fn a_pickup_of_nothing_is_refused() {
     assert_eq!(frames(&mut world, s), refused);
 }
 
+/// In a dungeon neither is a pile on the floor below.
+#[test]
+fn a_pile_on_another_floor_is_not_there() {
+    for (below, taken) in [(0.0, true), (140.0, false)] {
+        let (mut world, s, hero, pile) = beside_gold(974.0, 1419.0);
+        let here = &mut world.player_mut(hero).unwrap().character.position;
+        (here.region, here.y) = (0x8001, below);
+        world.ground_item_mut(pile).unwrap().position.region = 0x8001;
+        send(&mut world, s, pickup(pile));
+        steps(&mut world, 1);
+        assert_eq!(world.ground_item(pile).is_none(), taken, "{below}");
+    }
+}
+
 /// Hero has just killed the Mangnyang, next to which Second stands too: the
 /// world, the session and uid of both, and the uid of its gold.
 fn spoils() -> (World, [(SessionId, u32); 2], u32) {

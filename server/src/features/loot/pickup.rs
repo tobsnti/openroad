@@ -18,7 +18,7 @@ use crate::placed::{Dropped, GroundItem, Owner};
 use crate::registrar::Registrar;
 use crate::store::{Item, Position, BAG_START};
 use crate::tick::Stage;
-use crate::walk::{distance, in_world, span, Walk};
+use crate::walk::{distance, in_world, on_one_floor, span, Walk};
 use crate::world::World;
 
 /// The pickups run in the stage after the fight's, so that one that waited
@@ -77,13 +77,15 @@ const NOT_NEEDED: u16 = 0x1874;
 const NO_ROOM_AT_RECEIVER: u16 = 0x18DA;
 
 /// The item `item`, if the character `uid` may go for it or send its pet, or the code
-/// of the refusal. One that its client was not shown is not there for it. The original
-/// also refuses more of an item than a character may have (0x1872), which three
-/// items of the user's data limit, none of which falls to the ground yet.
+/// of the refusal. One that its client was not shown is not there for it, nor is one on
+/// another floor. The original also refuses more of an item than a character may have
+/// (0x1872), which three items of the user's data limit, none of which falls to the
+/// ground yet.
 pub(super) fn pickable(world: &World, uid: u32, item: u32) -> Result<GroundItem, u16> {
-    let session = world.player(uid).expect("a picker is a player").session;
-    let shown = world.knows(session, item);
-    let find = world.ground_item(item).filter(|_| shown);
+    let player = world.player(uid).expect("a picker is a player");
+    let (here, shown) = (player.character.position, world.knows(player.session, item));
+    let find = world.ground_item(item);
+    let find = find.filter(|find| shown && on_one_floor(here, find.position));
     let find = find.ok_or(NO_SUCH_ITEM)?;
     let row = world.refdata().item(find.what.ref_id());
     if !row.is_some_and(ItemDataRow::can_pick) {

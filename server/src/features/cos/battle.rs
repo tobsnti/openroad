@@ -15,7 +15,7 @@ use crate::companion::Task;
 use crate::features::combat::api as combat;
 use crate::registrar::Registrar;
 use crate::tick::{fires, Stage, STEPS_PER_SECOND};
-use crate::walk::{in_world, short_of, span};
+use crate::walk::{in_world, on_one_floor, short_of, span};
 use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
@@ -98,13 +98,15 @@ fn step(world: &mut World) {
 }
 
 /// The pet `uid` strikes `target` if it is in reach, or runs there, straight. It lets go
-/// of one that is dead or gone.
+/// of one that is dead or gone, or on another floor.
 fn decide(world: &mut World, uid: u32, target: u32) {
     /// It stops at this part of its reach, as monsters do.
     const CLOSE: f32 = 0.8;
 
     let pet = world.companion(uid).expect("it was just looked at");
-    let Some(monster) = world.monster(target).filter(|monster| monster.hp > 0) else {
+    let monster = world.monster(target).filter(|monster| monster.hp > 0);
+    let monster = monster.filter(|monster| on_one_floor(pet.position, monster.position));
+    let Some(monster) = monster else {
         world.companion_mut(uid).expect("just seen").task = Task::Follows;
         return world.halt_companion(uid);
     };

@@ -27,7 +27,7 @@ use crate::registrar::Registrar;
 use crate::sight::{self, Square};
 use crate::store::Position;
 use crate::tick::{AI_STEPS, STEPS_PER_SECOND};
-use crate::walk::{distance, heading, in_world, short_of, span, Point};
+use crate::walk::{distance, heading, in_world, on_one_floor, short_of, span, Point};
 use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -213,8 +213,8 @@ fn called(world: &World, by: u32, uid: u32) -> Vec<u32> {
     let others = squares.flat_map(|square| world.placed_in(square));
     let others = others.filter(|other| **other != uid);
     let gaps = others.filter_map(|other| {
-        let other_at = in_world(world.monster(*other).filter(|m| m.hp > 0)?.position);
-        Some((span(here, other_at), *other))
+        let at = world.monster(*other).filter(|m| m.hp > 0)?.position;
+        on_one_floor(at, monster.position).then_some((span(here, in_world(at)), *other))
     });
     let mut near: Vec<(f32, u32)> = gaps.filter(|(gap, _)| *gap <= sight).collect();
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -303,8 +303,8 @@ pub(super) fn sees(
     let near = sight::around(monster.position, sight);
     let near = near.flat_map(|square| characters_in(characters, square));
     let gaps = near.filter_map(|foe| {
-        let there = in_world(stands(world, foe)?.0);
-        Some((span(here, there), foe))
+        let at = stands(world, foe)?.0;
+        on_one_floor(at, monster.position).then_some((span(here, in_world(at)), foe))
     });
     let hidden = |foe: u32| {
         let owner = world.companion(foe).map_or(foe, |pet| pet.owner);
@@ -341,6 +341,7 @@ pub(super) fn decide(world: &mut World, uid: u32) {
         return let_go(world, uid);
     };
     let there = in_world(target);
+    let level = on_one_floor(target, monster.position);
     let now = world.steps();
     if now < fight.busy_until {
         return;
@@ -366,7 +367,7 @@ pub(super) fn decide(world: &mut World, uid: u32) {
         fight.runs = gap < near(region, walks);
     }
     // On its way to its place, it goes on to it, unless the target walks.
-    if gap.trunc() <= reach && (walks || !moving) {
+    if gap.trunc() <= reach && level && (walks || !moving) {
         world.halt_monster(uid);
         combat::strike(world, uid, fight.target.uid, skill);
         fight.busy_until = now + combat::pause(world, &skill, pace);
