@@ -11,7 +11,8 @@
 //!   unless the database has an account of that name: that one stays as it is.
 //!   As the fixture's own rule says, a suffixed entry names only what differs:
 //!   it is laid over its unsuffixed one. A character wears the items its
-//!   `ausruestung` and `avatar` name by itemdata code name. Each of the
+//!   `ausruestung` and `avatar` name by itemdata code name. The `abnutzung` of
+//!   a piece of equipment is what is gone of its durability. Each of the
 //!   `mobs` stands as a monster of its `ref` at its `region`, `x`, `y` and
 //!   `z`; its uid and HP are the server's (decision 0019), so the entry's
 //!   `uid` and `hp` are left to the frozen stub.
@@ -666,6 +667,7 @@ fn held(entry: &Value, at: &str, refdata: &RefData, slot: u8) -> Result<Item, St
             let plus = number(entry, at, "plus")?;
             return Ok(Item {
                 plus,
+                wear: wear(entry, at)?,
                 ..Item::one(slot, ref_id)
             });
         }
@@ -724,9 +726,21 @@ fn worn(
                 "BENCH_FIXTURE {at}.codename {code} is no equipment"
             ));
         }
-        worn.push(Item::one(slot, ref_id));
+        worn.push(Item {
+            wear: wear(entry, &at)?,
+            ..Item::one(slot, ref_id)
+        });
     }
     Ok(worn)
+}
+
+/// What is gone of the durability of the item of the fixture entry `at`
+/// (`abnutzung`). Without the field it is whole.
+fn wear(entry: &Value, at: &str) -> Result<u32, String> {
+    match entry.get("abnutzung") {
+        Some(_) => number(entry, at, "abnutzung"),
+        None => Ok(0),
+    }
 }
 
 /// The fixture's `mobs`, each placed as a monster; one whose `ref` is no
@@ -887,16 +901,30 @@ mod tests {
     fn the_storage_takes_stacks_and_equipment_with_its_plus() {
         let entries = serde_json::json!({ "lager": { "gold": 1234, "inhalt": [
             { "fach": 0, "ref": 4, "anzahl": 1 },
-            { "fach": 1, "ref": 71, "plus": 3 }
+            { "fach": 1, "ref": 71, "plus": 3, "abnutzung": 5 }
         ] } });
         let entries = entries.as_object().unwrap();
         let mut sword = Item::one(1, 71);
-        sword.plus = 3;
+        (sword.plus, sword.wear) = (3, 5);
         let expected = Storage {
             gold: 1234,
             items: vec![Item::one(0, 4), sword],
         };
         assert_eq!(storage(entries, "", &potion_and_sword()), Ok(expected));
+    }
+
+    #[test]
+    fn what_a_character_wears_can_be_worn_down() {
+        let sword = |wear: Value| {
+            let mut entry = serde_json::json!({ "platz": 6, "codename": "ITEM_CH_SWORD_01_A" });
+            entry["abnutzung"] = wear;
+            let c = serde_json::json!({ "ausruestung": [entry] });
+            worn(&c, "charakter", "ausruestung", &potion_and_sword(), 0..=7)
+        };
+        let mut expected = Item::one(6, 71);
+        expected.wear = 40;
+        assert_eq!(sword(40.into()), Ok(vec![expected]));
+        assert!(sword("much".into()).is_err());
     }
 
     #[test]
