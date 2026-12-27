@@ -62,6 +62,7 @@ pub struct Registrar {
     kills: Vec<fn(&mut World, u32, u32)>,
     deaths: Vec<Hook>,
     earns: Vec<fn(&mut World, u32, u32)>,
+    zones: Vec<fn(&mut World, u32, &str)>,
     drops: Vec<Drops>,
     wants: Vec<Wants>,
     items: Vec<fn(&mut World, u32, u32, i32)>,
@@ -405,6 +406,14 @@ impl Registrar {
         self.earns.push(hook);
     }
 
+    /// Calls `hook` with the unique id of a character that walked into a zone,
+    /// and the name the zone has in the ground's files: a gate, or a place in a
+    /// fortress. It is there by then, and may still be on its way. Who is put
+    /// into a zone does not count.
+    pub fn on_zone(&mut self, hook: fn(&mut World, uid: u32, zone: &str)) {
+        self.zones.push(hook);
+    }
+
     /// What falls from a monster besides its loot: `drops` gives it for the
     /// `monster` that the last hit of the character `killer` killed, each item
     /// with the unique id of the character it is kept for. The quests do so;
@@ -713,6 +722,14 @@ impl World {
     pub(crate) fn earned(&mut self, uid: u32, points: u32) {
         for hook in &self.registrar().earns {
             hook(self, uid, points);
+        }
+    }
+
+    /// Tells the modules that the character `uid` walked into `zone`
+    /// ([`Registrar::on_zone`]).
+    pub(crate) fn walked_into(&mut self, uid: u32, zone: &str) {
+        for hook in &self.registrar().zones {
+            hook(self, uid, zone);
         }
     }
 
