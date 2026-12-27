@@ -1071,8 +1071,9 @@ mod tests {
     }
 
     /// A result other than 1 and 2 ends most guild acks: their code follows
-    /// result 2 only. Invite, kick and notice edit read it after any result
-    /// but 1. Each frame is exactly as long as the original reads it.
+    /// result 2 only. Invite, kick, notice edit and the two of the storage read
+    /// it after any result but 1. Each frame is exactly as long as the original
+    /// reads it.
     #[test]
     fn each_ack_reads_its_code_under_its_own_condition() {
         use crate::judge::{judge, Verdict};
@@ -1082,7 +1083,7 @@ mod tests {
         ] {
             assert_eq!(judge(opcode, &[0x03]), Verdict::Exact, "{opcode:#06X}");
         }
-        for opcode in [0xB0F3, 0xB0F4, 0xB0F9] {
+        for opcode in [0xB0F3, 0xB0F4, 0xB0F9, 0xB251, 0xB252] {
             assert_eq!(
                 judge(opcode, &[0x03, 0x0E, 0x1C]),
                 Verdict::Exact,

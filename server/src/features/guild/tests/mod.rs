@@ -8,6 +8,7 @@ mod members;
 mod notice;
 mod points;
 mod presence;
+mod storage;
 mod stored;
 
 use bytes::Bytes;
@@ -32,6 +33,7 @@ fn refdata() -> RefData {
         .add_characters(&npc_row(2021, "NPC_CH_GENARAL_SP"))
         .unwrap();
     refdata.add_npcs(NPCPOS).unwrap();
+    storage::add_items(&mut refdata);
     refdata
 }
 

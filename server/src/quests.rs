@@ -290,7 +290,7 @@ impl Tables<'_> {
         let numbered = |(id, row): (&i32, &ItemDataRow)| {
             let rest = row.code_name().strip_prefix("ITEM_")?.strip_prefix(code)?;
             let number = if rest.is_empty() { 0 } else { number(rest)? };
-            let dropped = matches!(row.type_ids(), Some((3, 3, 9, _)));
+            let dropped = row.is_quest_item();
             dropped.then_some((number, u32::try_from(*id).ok()?))
         };
         let mut items: Vec<_> = self.items.0.iter().filter_map(numbered).collect();

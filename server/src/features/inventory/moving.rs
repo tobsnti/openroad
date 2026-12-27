@@ -71,7 +71,7 @@ fn relocate(
 /// too. A stack of the same item takes what it has room for, whatever the
 /// amount. Anything else in `target` changes places with it, and an item that
 /// does not stack always goes whole.
-pub(crate) fn shift(
+pub(super) fn shift(
     items: &mut Vec<Item>,
     source: u8,
     target: u8,

@@ -124,10 +124,6 @@ pub enum GuildNoticeWriteButton {
 
 /// The edit button on the notice strip: open the modal if this member may edit
 /// the notice, and refuse it if not.
-///
-/// Name-matched against the roster because the guild record carries no "this
-/// is you" marker — the same lookup, for the same reason, that guild storage
-/// makes before it asks the server to open (`GuildRoster::permissions_for`).
 pub fn on_notice_edit(
     _: On<Activate>,
     roster: Res<GuildRoster>,
