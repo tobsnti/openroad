@@ -177,6 +177,13 @@ pub fn question(action: &GuildAction, roster: &GuildRoster, ui: &ClientUiStrings
                 vec![ask]
             }
         }
+        GuildAction::Kick(name) => {
+            let ask = ui.get_or(
+                "UIIT_MSG_GUILD_QUESTION_EXPULSION_ANYONE",
+                "Will you ban [%s]from the guild?",
+            );
+            vec![format_template(ask, &[name])]
+        }
         GuildAction::Leave { .. } => vec![row(
             "UIIT_MSG_GUILD_SECESSION_CONFIRM",
             "Sure about leaving guild?",
@@ -198,7 +205,7 @@ pub fn question(action: &GuildAction, roster: &GuildRoster, ui: &ClientUiStrings
         }
         GuildAction::Invite(_)
         | GuildAction::Ally(_)
-        | GuildAction::Kick(_)
+        | GuildAction::Grant(_)
         | GuildAction::EditNotice { .. }
         | GuildAction::Promote { .. }
         | GuildAction::Donate(_) => Vec::new(),

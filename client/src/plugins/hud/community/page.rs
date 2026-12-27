@@ -10,6 +10,7 @@
 //! Rects are page-local: the six community pages share `ifcommunity.txt`'s
 //! `13,61,451,320`, which `community/ui.rs` spawns.
 
+use bevy::ecs::system::SystemParam;
 use bevy::picking::events::PointerScroll;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -18,9 +19,11 @@ use bevy::ui_widgets::Button;
 
 use crate::assets::resinfo::interface_text::{font_index_px, Element};
 use crate::assets::FontAssets;
+use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare, tiles};
 use crate::plugins::hud::layout::{art_of, spawn_controls, Art, LayoutEntities};
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::net::entities::{NetworkId, RemoteEntity};
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -119,6 +122,22 @@ pub(super) fn text_font(fonts: &FontAssets, s: f32) -> TextFont {
         font: fonts.two.clone().into(),
         font_size: FontSize::Px(text_px(font_index_px(TEXT_FONT_INDEX), s)),
         ..default()
+    }
+}
+
+/// The player whom a press in the world picked, for a button that asks somebody.
+#[derive(SystemParam)]
+pub(super) struct SelectedPlayer<'w, 's> {
+    selected: Res<'w, SelectedEntity>,
+    others: Query<'w, 's, (&'static NetworkId, &'static RemoteEntity)>,
+}
+
+impl SelectedPlayer<'_, '_> {
+    pub(super) fn id(&self) -> Option<u32> {
+        match self.others.get(self.selected.0?) {
+            Ok((id, RemoteEntity::Player)) => Some(id.0),
+            _ => None,
+        }
     }
 }
 

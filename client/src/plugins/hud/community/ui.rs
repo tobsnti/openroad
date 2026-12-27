@@ -26,13 +26,12 @@ use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::FontAssets;
-use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::community::friend::spawn_friend_page;
 use crate::plugins::hud::community::guild::spawn_guild_page;
 use crate::plugins::hud::community::letter::spawn_letter_page;
 use crate::plugins::hud::community::letter_guild;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState};
-use crate::plugins::hud::community::union;
+use crate::plugins::hud::community::{members, rights, union};
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::layout::HudLayouts;
 use crate::plugins::hud::scale::hud_scale;
@@ -132,7 +131,6 @@ pub fn spawn_community_window(
     fonts: Res<FontAssets>,
     tables: Res<Tables>,
     state: Res<CommunityState>,
-    config: Res<ClientConfig>,
     cam_query: Query<Entity, With<Camera2d>>,
 ) {
     let ui_strings = &tables.ui_strings;
@@ -144,6 +142,10 @@ pub fn spawn_community_window(
     for file in [
         letter_guild::LIST_FILE,
         letter_guild::ROW_FILE,
+        members::PAGE_FILE,
+        members::ROW_FILE,
+        rights::TABLE_FILE,
+        rights::ROW_FILE,
         union::PAGE_FILE,
         union::UNION_FILE,
         union::ROW_FILE,
@@ -204,14 +206,7 @@ pub fn spawn_community_window(
             }
             if page == CommunityPage::Guild {
                 entity.with_children(|guild| {
-                    spawn_guild_page(
-                        guild,
-                        &asset_server,
-                        &fonts,
-                        &ui_strings,
-                        config.guild.position_grant,
-                        s,
-                    );
+                    spawn_guild_page(guild, &asset_server, &fonts, &ui_strings, s);
                 });
             }
         }

@@ -67,7 +67,8 @@ impl GuildLetter {
     /// Whom the next letter goes to: those that are ticked, or else one whose name
     /// is still to be typed.
     pub fn receivers(&self, roster: &GuildRoster) -> Receivers {
-        let names: Vec<_> = members(roster)
+        let names: Vec<_> = roster
+            .members()
             .into_iter()
             .filter(|member| self.is_ticked(member))
             .map(|member| member.name.clone())
@@ -82,15 +83,6 @@ impl GuildLetter {
         let ticked = self.0.as_ref();
         ticked.is_some_and(|ticked| ticked.contains(&member.member_id))
     }
-}
-
-/// Everybody in the guild, the player too, in the order of their numbers
-/// [F OpenVSRO, e404152d5].
-fn members(roster: &GuildRoster) -> Vec<&GuildMember> {
-    let guild = roster.data.iter();
-    let mut members: Vec<_> = guild.flat_map(|guild| &guild.members).collect();
-    members.sort_by_key(|member| member.member_id);
-    members
 }
 
 /// The page's "Guild msg".
@@ -182,7 +174,7 @@ fn tick_everybody(
     roster: Res<GuildRoster>,
     mut guild_letter: ResMut<GuildLetter>,
 ) {
-    let members = members(&roster);
+    let members = roster.members();
     let ticked = match members.iter().all(|member| guild_letter.is_ticked(member)) {
         true => default(),
         false => members.iter().map(|member| member.member_id).collect(),
@@ -258,7 +250,7 @@ pub fn update_guild_letter(
     let s = hud_scale();
     let font = text_font(&fonts, s);
     commands.entity(rows).despawn_related::<Children>();
-    for (row, member) in members(&roster).into_iter().enumerate() {
+    for (row, member) in roster.members().into_iter().enumerate() {
         let tick = match guild_letter.is_ticked(member) {
             true => TICK_ON_DDJ,
             false => TICK_OFF_DDJ,

@@ -327,18 +327,6 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
                would be miserable behind a restart",
     },
     SettingsGroup {
-        field: "guild",
-        liveness: Liveness::Restart,
-        note: "restart: `position_grant` picks which of the two byte-identically \
-               placed §Command buttons (ifguild.txt ids 105/106) the guild page \
-               spawns, and that page is built once by \
-               hud::community::ui::spawn_community_window on \
-               OnEnter(SceneState::GameWorld) — the caption is baked into a \
-               spawned Text at that moment, so a change lands on the next world \
-               entry. Making it live would mean re-spawning the page for a knob \
-               that selects a server era, which does not change mid-session",
-    },
-    SettingsGroup {
         field: "combat",
         liveness: Liveness::Live,
         note: "live: `knockdown_hold_seconds` is read from Res<ClientConfig> in \

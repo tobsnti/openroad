@@ -14,7 +14,7 @@ mod news;
 pub mod union;
 mod update;
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use bevy::prelude::*;
 
@@ -23,8 +23,8 @@ use packets::agent::guild::{
     GuildDataBegin, GuildDataBody, GuildDataEnd, GuildDisbandAck, GuildDisbandRequest,
     GuildDonateAck, GuildDonateRequest, GuildInviteAck, GuildJoinAck, GuildKickAck,
     GuildKickRequest, GuildLeaveAck, GuildLeaveRequest, GuildMember, GuildNoticeEditAck,
-    GuildNoticeEditRequest, GuildPermissionUpdateAck, GuildPermissions, GuildPromoteAck,
-    GuildPromoteRequest,
+    GuildNoticeEditRequest, GuildPermissionChange, GuildPermissionUpdateAck,
+    GuildPermissionUpdateRequest, GuildPermissions, GuildPromoteAck, GuildPromoteRequest,
 };
 use packets::agent::guild_leadership::GuildMasterTransferAck;
 use packets::agent::guild_union::{
@@ -72,6 +72,15 @@ impl GuildRoster {
     pub fn member(&self, name: &str) -> Option<&GuildMember> {
         let members = &self.data.as_ref()?.members;
         members.iter().find(|member| member.name == name)
+    }
+
+    /// Everybody in the guild, the player too, in the order of their numbers
+    /// [F OpenVSRO, e404152d5].
+    pub fn members(&self) -> Vec<&GuildMember> {
+        let guild = self.data.iter();
+        let mut members: Vec<_> = guild.flat_map(|guild| &guild.members).collect();
+        members.sort_by_key(|member| member.member_id);
+        members
     }
 
     /// The permission bits the server gave this member.
@@ -196,6 +205,8 @@ pub enum GuildAction {
     /// 0x70F4 — expel a member, addressed **by name**: the only membership op
     /// in the family that is not id-addressed.
     Kick(String),
+    /// 0x7104 — the new rights of members, by their numbers: the master's alone.
+    Grant(BTreeMap<u32, u32>),
     /// 0x70F9 — rewrite the guild notice. Both halves are named on the wire,
     /// so this is the one guild command with no unknown field: `title` is the
     /// strip, `message` is the pane behind it.
@@ -253,6 +264,15 @@ fn send_guild_action(out: &NetOut, action: &GuildAction) {
         GuildAction::Kick(member_name) => out.send(GuildKickRequest {
             member_name: member_name.clone(),
         }),
+        GuildAction::Grant(rights) => {
+            let changes = rights.iter().map(|(id, rights)| GuildPermissionChange {
+                member_id: *id,
+                permissions: *rights,
+            });
+            out.send(GuildPermissionUpdateRequest {
+                changes: changes.collect(),
+            })
+        }
         GuildAction::EditNotice { title, message } => out.send(GuildNoticeEditRequest {
             title: title.clone(),
             message: message.clone(),
@@ -561,6 +581,10 @@ mod tests {
                 message: "8pm".into(),
             }),
             [(0x70F9, b"\x04\x00Raid\x03\x008pm".to_vec())]
+        );
+        assert_eq!(
+            sent(GuildAction::Grant([(2, 8)].into())),
+            [(0x7104, vec![1, 2, 0, 0, 0, 8, 0, 0, 0])]
         );
         assert_eq!(
             sent(GuildAction::Promote { npc: 7 }),
