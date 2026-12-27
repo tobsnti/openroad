@@ -327,7 +327,9 @@ Who hunts together counts as one there. The party says who that is, with
 asked in the same way: `r.sharers(sharers)` and `world.sharers(uid)`
 (`server/src/features/loot/pickup.rs`). So is who gains EXP by a monster's death, each with a
 factor: `r.gainers(gainers)` and `world.gainers(uid, killer)`
-(`server/src/features/progress/kill.rs`).
+(`server/src/features/progress/kill.rs`). `progress::api::shares(world, monster)` says what part
+of the EXP each of them has, for a feature that gives EXP to something of theirs, as
+`server/src/features/cos/growth.rs` does to a pet.
 
 Who is an enemy of whom is asked of the world too: `r.foes(foes)` and `world.foes(a, b)`
 (`server/src/features/capes/mod.rs`). Whether two enemies may fight where they stand is a matter

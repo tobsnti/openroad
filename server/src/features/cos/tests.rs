@@ -3,6 +3,8 @@ mod battle;
 mod cure;
 mod fetch;
 mod follow;
+mod growth;
+mod hunger;
 mod name;
 mod pets;
 mod rent;

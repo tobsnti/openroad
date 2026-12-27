@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use packets::agent::pet::CosKind;
 use packets::agent::prelude::ITEM_USE_ERROR_REUSE_DELAY;
 
+use super::hunger::WEAK;
 use super::pets::{stored_mut, tell_state, Pets};
 use super::rent::{in_bag, summoner};
 use super::{first_of, own};
@@ -81,13 +82,15 @@ fn may_wake(world: &World, uid: u32, _: u32, slot: u32) -> Result<(), u16> {
     ])
 }
 
-/// The pet of the item in `slot` has all its HP again, and is called as before.
+/// The pet of the item in `slot` has all its HP again, is no longer weak from hunger, and
+/// is called as before.
 fn wake(world: &mut World, uid: u32, _: u32, slot: u32) {
     let item = summoner(world, uid, slot).expect("it was asked for");
     let pet = stored_mut(world, item.serial).ref_id;
     let (_, data) = world.refdata().companion(pet).expect("it was called");
     let pet = stored_mut(world, item.serial);
     pet.hp = data.max_hp;
+    pet.hgp = pet.hgp.max(WEAK);
     let state = pet.state();
     tell_state(world, uid, item.slot, state);
 }

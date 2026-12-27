@@ -60,6 +60,8 @@ pub(crate) struct Companion {
     /// Empty until its owner gives it one.
     pub name: String,
     pub hp: u32,
+    /// How full a growth pet is, of 10,000: with 0 it dies.
+    pub hgp: u16,
     /// The step until which it cannot be hurt.
     pub spared_until: u64,
     pub position: Position,
@@ -300,6 +302,7 @@ pub(crate) fn entity(uid: u32, companion: &Companion, world: &World) -> SpawnedE
 
 #[cfg(test)]
 mod tests {
+    use packets::agent::pet::COS_HGP_FULL;
     use packets::region::{region_id, sector};
 
     use super::*;
@@ -328,6 +331,8 @@ mod tests {
             data,
             name: "Rex".to_owned(),
             hp: data.max_hp,
+            // The pets do not know this one, and look it up whenever a tenth is gone.
+            hgp: COS_HGP_FULL / 20,
             spared_until: 0,
             position: character("", 1910.0, 1419.0).position,
             walk: None,

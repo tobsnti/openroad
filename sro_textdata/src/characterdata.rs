@@ -61,9 +61,12 @@ pub struct CharacterDataRow {
     /// RefObjCommon NameStrID: the `SN_*` key resolved against textdataname to a
     /// localized display name (shared column with itemdata, see `itemdata.rs`).
     name_str_id: String,
+    /// RefObjCommon DescStrID: for a growth pet the code name of its next level,
+    /// which is a row of its own, and `xxx` for the last.
+    desc_str_id: String,
     /// TypeID1..4 (RefObjCommon schema, shared with itemdata): the character
     /// family and its subtype. TID1 == 1 is the bionic/character family.
-    #[row(skip = 3)]
+    #[row(skip = 2)]
     type_ids: [u32; 4],
     /// RefObjCommon: ... DecayTime(13), Country(14), Rarity(15)
     #[row(skip = 1)]
@@ -264,6 +267,12 @@ impl CharacterDataRow {
     /// clone / variant), or `None` for a base object (`xxx`/blank).
     pub fn org_obj_code(&self) -> Option<&str> {
         let code = &self.org_obj_code;
+        (!code.is_empty() && code != "xxx").then_some(code.as_str())
+    }
+
+    /// The code name of what a growth pet is at its next level, or `None` at the last.
+    pub fn next_level(&self) -> Option<&str> {
+        let code = &self.desc_str_id;
         (!code.is_empty() && code != "xxx").then_some(code.as_str())
     }
 

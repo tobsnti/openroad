@@ -1105,6 +1105,11 @@ impl RefData {
         Some((self.row(ref_id)?.cos_kind()?, data))
     }
 
+    /// What the companion `ref_id` is at its next level; `None` at the last.
+    pub fn next_level(&self, ref_id: u32) -> Option<u32> {
+        self.companion_named(self.row(ref_id)?.next_level()?)
+    }
+
     /// The companion with the code name `name`.
     pub fn companion_named(&self, name: &str) -> Option<u32> {
         let mut models = self.companions.keys().copied();
