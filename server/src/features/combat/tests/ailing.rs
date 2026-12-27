@@ -5,31 +5,46 @@ use packets::agent::ingame::{
     AilmentDamage, EntityHwanSpeedUpdate, EntitySpeedUpdate, ObjectActionRequest,
     ObjectActionUpdate, StateBoard, StateSlot,
 };
-use packets::agent::prelude::MovementRequest;
+use packets::agent::prelude::{ItemUseRequest, MovementRequest};
 use packets::Packet;
 
-use super::super::ailment::bring;
+use super::super::ailment::{bring, still};
 use super::ailment::{FIRE, FROST, FROSTBITE, OUT, SHOCK};
 use super::foes::{crowd, heard, hp, BLUE, OF_17, RED};
 use super::kill::levels;
 use crate::features::movement::api::mount;
 use crate::features::testing::fight::{attack, cast, learn, over};
 use crate::features::testing::{
-    horse_row, of, opcodes, record, send, steps, teleport, wire, HORSE, REGION,
+    horse_row, of, opcodes, record, row, send, steps, teleport, wire, HORSE, REGION,
 };
+use crate::store::Item;
 use crate::values;
 use crate::world::{SessionId, World};
 
-/// Red and Blue, foes 5 units apart who can use the imbue `row`, which is the skill: the
-/// world, their sessions and uids, and the skill.
-fn foes(row: &str) -> (World, [(SessionId, u32); 2], u32) {
+/// Red and Blue, foes 5 units apart who can use the imbue `line`, which is the skill: the
+/// world, their sessions and uids, and the skill. Blue has two of a pill with 36 points
+/// against a frost and a fire and 1 against else; ITEM_ETC_CURE_ALL_01 has 36 against all.
+fn foes(line: &str) -> (World, [(SessionId, u32); 2], u32) {
     let mut refdata = levels();
     refdata.add_levels(OF_17).unwrap();
     refdata.add_characters(&horse_row()).unwrap();
-    let imbue = learn(&mut refdata, row)[0];
-    let (world, cast) = crowd(refdata, &[imbue], &[RED, BLUE]);
+    let named = [(0, "1"), (1, "55"), (2, "PILL")];
+    let kind = [(9, "3"), (10, "3"), (11, "2"), (12, "6")];
+    let points = [(118, "36"), (120, "1"), (122, "36"), (124, "1"), (126, "1")];
+    let pill = row(161, &[&named[..], &kind, &points].concat());
+    refdata.add_items(&pill).unwrap();
+    let imbue = learn(&mut refdata, line)[0];
+    let (mut world, cast) = crowd(refdata, &[imbue], &[RED, BLUE]);
+    let blue = &mut world.player_mut(cast[1].1).unwrap().character;
+    blue.bag.push(Item::new(13, 55, 2));
     (world, [cast[0], cast[1]], imbue)
 }
+
+/// Blue's use of a pill.
+const PILL: ItemUseRequest = ItemUseRequest::Simple {
+    slot: 13,
+    type_id: 0x316C,
+};
 
 /// Red's blow lights a fire on Blue, whose client is told how long it lasts and how strong
 /// it is, and both clients what it takes. Who burns to death loses no EXP and burns no
@@ -175,6 +190,42 @@ fn a_shocked_character_parries_half_as_well() {
     steps(&mut world, 450);
     assert_eq!(parry(&world), usual);
     assert!(opcodes(&heard(&mut world, blue)).contains(&0x303D));
+}
+
+/// A pill takes 27 s off a fire of 54 points, which lasts 40.5 s. It ends a frost of 30 at
+/// once, and Blue thaws from then on. The next pill waits [F OpenVSRO, e404152d5].
+#[test]
+fn a_pill_ends_states_sooner() {
+    let (mut world, [(_, a), (blue, b)], fire) = foes(&FIRE.replace("bu 30", "bu 54"));
+    bring(&mut world, a, b, fire, 1);
+    steps(&mut world, 30);
+    heard(&mut world, blue);
+    send(&mut world, blue, PILL);
+    send(&mut world, blue, PILL);
+    let burns = StateSlot {
+        index: 3,
+        lasts: 405,
+        elapsed: 280,
+        strength: 54,
+    };
+    let board = StateBoard { slots: vec![burns] };
+    let told = heard(&mut world, blue);
+    assert_eq!(opcodes(&told), [0xB04C, 0x305C, 0x30D2, 0xB04C]);
+    assert_eq!(told[2], wire(board));
+    assert_eq!(told[3].1, [2, 0x5B, 0x18]);
+    let empty = wire(StateBoard::default());
+    steps(&mut world, 374);
+    assert!(!heard(&mut world, blue).contains(&empty));
+    world.step();
+    assert!(heard(&mut world, blue).contains(&empty));
+
+    let (mut world, [(_, a), (blue, b)], frost) = foes(FROST);
+    bring(&mut world, a, b, frost, 1);
+    send(&mut world, blue, PILL);
+    steps(&mut world, 44);
+    assert!(still(&world, b));
+    world.step();
+    assert!(!still(&world, b));
 }
 
 /// Who rides gets no state, and neither does what it rides [F OpenVSRO, e404152d5].

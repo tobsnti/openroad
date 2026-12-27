@@ -289,8 +289,14 @@ pub struct Buff {
     pub most_defense: Option<u32>,
     /// The same for the STR or the INT it adds (the second value of `'stri'` or `'inti'`).
     pub most_stat: Option<u32>,
-    /// `None` for a heal that works once.
+    /// `None` for a heal that works once, and for what has an [`Upkeep`].
     pub dura_ms: Option<u32>,
+    /// It runs until its caster ends it or has too few MP for this (`'onff'`).
+    pub upkeep: Option<Upkeep>,
+    pub music: Option<Music>,
+    /// The percent of the hits on its caster that end it (`'skc'`, which has the rest of
+    /// them) [F OpenVSRO, e404152d5].
+    pub breaks: u32,
     /// What ties its caster to whom it is on (`'lnks'`).
     pub link: Option<Link>,
     /// The percent of each hit that the party of whom it is on takes for them
@@ -309,11 +315,35 @@ pub struct Buff {
     /// Basic_GroupID and Basic_Level (columns 2 and 7).
     pub group_id: i32,
     pub level: u8,
-    /// The places it holds, 0 for none: the numbers in the three lower bytes
-    /// of Action_Overlap; the fourth is the cooldown group.
-    pub places: [u8; 3],
+    /// The places it holds, 0 for none: the numbers in the three lower bytes of
+    /// Action_Overlap, whose fourth is the cooldown group, and that of `'ovl2'`. What is
+    /// [`Buff::music`] has only that one [F OpenVSRO, e404152d5].
+    pub places: [u8; 4],
     /// What it adds to the values of whom it is on while it runs.
     pub boosts: Boosts,
+}
+
+impl Buff {
+    /// Whether it runs on whom it is on, or works once.
+    pub fn runs(&self) -> bool {
+        self.dura_ms.is_some() || self.upkeep.is_some()
+    }
+}
+
+/// The MP a buff takes of its caster each time so long has passed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Upkeep {
+    pub every_ms: u32,
+    pub mp: u32,
+}
+
+/// What a bard plays for their party.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Music {
+    /// `'scls'` 1.
+    Song,
+    /// `'reqc'` 0x20: it needs a song on its dancer, their own or another's.
+    Dance,
 }
 
 /// What a skill offers a dead character for standing up where it lies (`'resu'`)
@@ -799,11 +829,11 @@ impl RefData {
     /// `'att'`; the user's skilldata has 553 rows), or one whose parameters are all
     /// read here, so that nobody pays for a skill that does less than its row says.
     /// Column 68 is 3 for a buff [V original server]: one of what [`Boosts`] reads
-    /// or links (391 rows of a character: 51 ask for a target, 26 go to the party around
-    /// the caster), or one that heals over its time (41: 31 and 10, and 12 auras). It is 0
-    /// for a heal that works once [F OpenVSRO, e404152d5] (181: 84 and 49). Those with
-    /// `'getv'` (143)
-    /// would do more, last longer or cost less MP by passive skills, which is not built.
+    /// or links (466 rows of a character: 121 ask for a target, 31 go to the party around
+    /// the caster), [`Music`] (61 auras), or one that heals over its time (41: 31 and 10,
+    /// and 12 auras). It is 0 for a heal that works once [F OpenVSRO, e404152d5] (181: 84
+    /// and 49). Those with `'getv'` (241) would do more, last longer or cost less MP by
+    /// passive skills, which is not built.
     pub fn buff(&self, id: u32) -> Option<Buff> {
         let row = self.skill(id)?;
         let at_once = row.activity() == 1;
@@ -813,6 +843,7 @@ impl RefData {
             "dura" | "cbuf" | "reqi" | "getv" | "efr" | "efta" | "eshp" => true,
             "heal" | "mwhh" | "mwmh" | "puls" | "resu" => true,
             "lnks" | "lkdd" | "lkdr" | "lkag" => true,
+            "onff" | "scls" | "reqc" | "skc" | "ovl2" => true,
             _ => Boosts::reads(key),
         };
         let aura = row.param("efta").is_some();
@@ -827,12 +858,31 @@ impl RefData {
         if !imbue && !(all_read && near) {
             return None;
         }
+        let whole = |n: i64| u32::try_from(n).ok();
+        let upkeep = match row.param("onff") {
+            Some(&[every_ms, mp, ..]) => Some(Upkeep {
+                every_ms: whole(every_ms)?,
+                mp: whole(mp)?,
+            }),
+            _ => None,
+        };
         let dura_ms = match row.column_68() {
+            3 if upkeep.is_some() => None,
             3 => Some(row.duration_ms()?),
             0 if heals => None,
             _ => return None,
         };
-        let whole = |n: i64| u32::try_from(n).ok();
+        let music = match (row.param_after("scls"), row.param_after("reqc")) {
+            (None, None) => None,
+            (Some(1), None) => Some(Music::Song),
+            (None, Some(0x20)) => Some(Music::Dance),
+            _ => return None,
+        };
+        let breaks = match row.param("skc") {
+            Some(&[15, 0, kept, ..]) => 100u32.checked_sub(whole(kept)?)?,
+            Some(_) => return None,
+            None => 0,
+        };
         let of_weapon = |key| whole(row.param_after(key).unwrap_or(0));
         let revives = match (row.param("resu"), row.param("heal")) {
             (Some(&[level, exp, ..]), Some(&[hp, of_hp, mp, of_mp])) => Some(Revival {
@@ -873,7 +923,10 @@ impl RefData {
         if !row.is_castable() || row.target_required() && !others {
             return None;
         }
-        let [places @ .., _] = row.action_overlap().to_le_bytes();
+        let [a, b, c, _] = row.action_overlap().to_le_bytes();
+        let own = if music.is_some() { [0; 3] } else { [a, b, c] };
+        let second = row.param_after("ovl2").unwrap_or(0);
+        let places = [own[0], own[1], own[2], u8::try_from(second).ok()?];
         let most = |key, at| row.param_arg(key, at).and_then(whole).filter(|n| *n > 0);
         Some(Buff {
             cast: cast(id, row),
@@ -887,6 +940,9 @@ impl RefData {
             most_defense: most("defp", 2),
             most_stat: most("stri", 1).or_else(|| most("inti", 1)),
             dura_ms,
+            upkeep,
+            music,
+            breaks,
             link,
             divides: row.param_after("lkdd").and_then(whole),
             takes,

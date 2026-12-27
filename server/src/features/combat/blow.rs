@@ -10,8 +10,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use packets::agent::ingame::{
-    ActionKind, DamageContent, ObjectActionUpdate, PerEntityDamage, SkillEnd, SkillEvent,
-    SkillPartDamage, BARS_SOURCE_DAMAGE,
+    ActionKind, CharacterDied, DamageContent, ObjectActionUpdate, PerEntityDamage, SkillEnd,
+    SkillEvent, SkillPartDamage, BARS_SOURCE_DAMAGE,
 };
 use packets::Packet;
 
@@ -305,8 +305,8 @@ fn landed(world: &mut World, blow: &Blow, toll: Toll) {
 
 /// After hits with `skill` on the character `uid`, those of a foe or of a monster: it gets
 /// up if it sits, even if they dealt none [F OpenVSRO, e404152d5], and is in a fight, in
-/// the saddle too [U]; what it wears may lose a point, then it has [`lost`] what they
-/// dealt, and after it the others their parts.
+/// the saddle too [U]; what it wears may lose a point and what it plays may end, then it
+/// has [`lost`] what they dealt, and after it the others their parts.
 pub(super) fn hurt(world: &mut World, uid: u32, skill: u32, toll: Toll, by_foe: bool) {
     // One that shared the hits on another of the same area may have died of them.
     if world.player(uid).is_some_and(|player| player.dead) {
@@ -317,6 +317,7 @@ pub(super) fn hurt(world: &mut World, uid: u32, skill: u32, toll: Toll, by_foe: 
     world.stir(uid);
     if world.mount(uid).is_none() {
         wear::armour(world, uid, toll.counted);
+        buff::struck(world, uid, toll.counted.struck);
     }
     if toll.dealt > 0 {
         lost(world, uid, by_foe);
@@ -371,10 +372,12 @@ fn lost(world: &mut World, uid: u32, by_foe: bool) {
 pub(super) fn bled(world: &mut World, uid: u32, by_foe: bool, source: u16) {
     let hp = *target::own_hp(world, uid);
     if hp == 0 {
-        if !by_foe {
+        if by_foe {
+            death::die(world, uid, CharacterDied::FREE_BATTLE);
+        } else {
             penalty::lose(world, uid);
+            death::kill(world, uid);
         }
-        death::kill(world, uid);
         world.died(uid);
         return;
     }

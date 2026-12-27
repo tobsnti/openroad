@@ -39,6 +39,12 @@ pub enum Value {
     /// How much of these it regains.
     HpRegen,
     MpRegen,
+    /// The percent by which the HP and MP grow that its heals give, but for what they
+    /// have of its weapon.
+    HealHp,
+    HealMp,
+    /// How many percent less MP its skills cost.
+    MpSaved,
     /// Walking and running.
     Speed,
 }
@@ -78,9 +84,10 @@ enum Kind {
 /// that adds to [F OpenVSRO, e404152d5]. `'br'` and `'odar'` are not among them,
 /// since their first argument tells which hits their second one is for
 /// ([`Boosts::of`]).
-const KEYS: [(&str, usize, Value, Kind); 21] = [
+const KEYS: [(&str, usize, Value, Kind); 24] = [
     ("apau", 0, Value::PhyAttack, Kind::Fixed),
     ("apau", 1, Value::MagAttack, Kind::Fixed),
+    ("dcmp", 0, Value::MpSaved, Kind::Fixed),
     ("defp", 0, Value::PhyDefense, Kind::Fixed),
     ("defp", 1, Value::MagDefense, Kind::Fixed),
     ("dru", 0, Value::PhyDamage, Kind::Fixed),
@@ -98,6 +105,8 @@ const KEYS: [(&str, usize, Value, Kind); 21] = [
     ("irgc", 1, Value::MpRegen, Kind::Percent),
     ("mpi", 0, Value::MaxMp, Kind::Fixed),
     ("mpi", 1, Value::MaxMp, Kind::Percent),
+    ("rhru", 0, Value::HealHp, Kind::Fixed),
+    ("rhru", 1, Value::HealMp, Kind::Fixed),
     ("ru", 0, Value::Reach, Kind::Fixed),
     ("stri", 0, Value::Strength, Kind::Fixed),
 ];
@@ -105,7 +114,7 @@ const KEYS: [(&str, usize, Value, Kind); 21] = [
 /// Physical and magical hits: their bit in the first argument of `'br'` and
 /// `'odar'`, and the block that `'br'` boosts. Two more bits, 1 for near and 2 for
 /// far attacks, are both set in all rows of the user's skilldata that a buff can
-/// come from.
+/// come from, or neither is, which is the same [F OpenVSRO, e404152d5].
 const HITS: [(i64, Value); 2] = [(4, Value::PhyBlock), (8, Value::MagBlock)];
 
 impl Boosts {

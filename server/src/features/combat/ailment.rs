@@ -72,6 +72,8 @@ struct Kind {
     resist: fn(&RefObjChar) -> u32,
     /// How long it lasts for each point of its strength, in ms.
     point_ms: u32,
+    /// Which of the `points` of a pill are against it ([`cure`]).
+    pill: usize,
     effect: Effect,
 }
 
@@ -100,6 +102,7 @@ static KINDS: [Kind; 5] = [
         ailment: Ailment::Freezing,
         resist: |monster| monster.freezing,
         point_ms: 97,
+        pill: 0,
         effect: Effect::Freezes,
     },
     Kind {
@@ -107,6 +110,7 @@ static KINDS: [Kind; 5] = [
         ailment: Ailment::Frostbite,
         resist: |monster| monster.frostbite,
         point_ms: 250,
+        pill: 1,
         effect: Effect::Slows,
     },
     Kind {
@@ -114,6 +118,7 @@ static KINDS: [Kind; 5] = [
         ailment: Ailment::ElectricShock,
         resist: |monster| monster.shock,
         point_ms: 500,
+        pill: 3,
         effect: Effect::Shocks,
     },
     Kind {
@@ -121,6 +126,7 @@ static KINDS: [Kind; 5] = [
         ailment: Ailment::Burn,
         resist: |monster| monster.burn,
         point_ms: 750,
+        pill: 2,
         effect: Effect::Takes(|level, absorption, _| burn(level, absorption)),
     },
     Kind {
@@ -128,6 +134,7 @@ static KINDS: [Kind; 5] = [
         ailment: Ailment::Poison,
         resist: |monster| monster.poison,
         point_ms: 1000,
+        pill: 4,
         effect: Effect::Takes(|damage, _, hp| damage.min(hp - 1)),
     },
 ];
@@ -238,6 +245,27 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
         }
     }
     if brought {
+        tell_board(world, uid);
+    }
+}
+
+/// Each state of `uid` ends as much sooner as so many points of its strength last as a
+/// pill has against it in `points`, its `Param1..5` [F OpenVSRO, e404152d5].
+pub(super) fn cure(world: &mut World, uid: u32, points: [u32; 5]) {
+    let now = world.steps();
+    let Ailments { of, still, .. } = world.state_mut();
+    let Some(sufferer) = of.get_mut(&uid) else {
+        return;
+    };
+    for r in &mut sufferer.running {
+        let sooner = steps(points[r.kind.pill] * r.kind.point_ms);
+        r.ends = r.ends.saturating_sub(sooner).max(now);
+        if matches!(r.kind.effect, Effect::Freezes) {
+            still.insert(uid, r.ends + THAW);
+        }
+    }
+    // Of those that end now, [`step`] tells.
+    if sufferer.running.iter().all(|r| r.ends > now) {
         tell_board(world, uid);
     }
 }
@@ -361,7 +389,7 @@ fn tell_board(world: &mut World, uid: u32) {
     let slots = running(world, uid).map(|r| StateSlot {
         index: r.kind.ailment.bit().trailing_zeros() as u8,
         lasts: r.strength * r.kind.point_ms / 100,
-        elapsed: tenths(now.saturating_sub(r.ends - steps(r.strength * r.kind.point_ms))) as u16,
+        elapsed: tenths(steps(r.strength * r.kind.point_ms) - (r.ends - now)) as u16,
         strength: r.strength as u16,
     });
     let board = StateBoard {

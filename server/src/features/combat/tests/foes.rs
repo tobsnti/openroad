@@ -2,7 +2,7 @@
 
 use packets::agent::cape::CapeRequest;
 use packets::agent::ingame::{
-    ActionKind, ObjectActionRequest, ObjectActionUpdate, BODY_STATE_UNTOUCHABLE,
+    ActionKind, GetUpRequest, ObjectActionRequest, ObjectActionUpdate, BODY_STATE_UNTOUCHABLE,
 };
 use packets::Packet;
 
@@ -130,6 +130,29 @@ fn a_foe_is_hit_and_dies_without_a_loss() {
     assert_eq!((player.character.level, player.character.exp), (17, 35));
     steps(&mut world, 39);
     assert_eq!(heard(&mut world, red), [(0xB074, vec![2, 0])]);
+}
+
+/// Who falls to a foe stands up where it lies, whatever its level and its choice; not so
+/// the next time, by a monster [F OpenVSRO, e404152d5].
+#[test]
+fn who_falls_to_a_foe_stands_up_where_it_lies() {
+    let (mut world, cast) = crowd(levels(), &[], &[RED, BLUE]);
+    let [(red, _), (blue, b)] = cast[..] else {
+        panic!("two characters");
+    };
+    let c = &mut world.player_mut(b).unwrap().character;
+    (c.hp, c.max_level) = (1, 17);
+    send(&mut world, red, attack(b));
+    world.step();
+    assert!(frames(&mut world, blue).contains(&(0x3011, vec![2])));
+    send(&mut world, blue, GetUpRequest::return_to_town());
+    assert_eq!(opcodes(&frames(&mut world, blue)), [0x30BF, 0x30BF, 0x3057]);
+    assert_eq!(hp(&world, b), 96);
+
+    kill(&mut world, b);
+    frames(&mut world, blue);
+    send(&mut world, blue, GetUpRequest::present_point());
+    assert!(frames(&mut world, blue).is_empty());
 }
 
 /// Why the attack of the first of two in `capes` on the other is refused when it starts,
