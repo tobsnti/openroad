@@ -363,4 +363,19 @@ pub(crate) mod testing {
         let found = controls.iter(world).find(|(_, found)| **found == name);
         found.map(|(entity, _)| entity)
     }
+
+    /// What stands on the control with this `ID`.
+    pub(crate) fn text_on(world: &mut World, id: i32) -> Option<String> {
+        let control = control(world, id)?;
+        let on_it = world.get::<Children>(control)?.iter();
+        let mut texts = on_it.filter_map(|child| world.get::<Text>(child));
+        texts.next().map(|text| text.0.clone())
+    }
+
+    /// The player has typed this into the one field that carries `F`.
+    pub(crate) fn type_into<F: Component>(app: &mut App, typed: &str) {
+        let world = app.world_mut();
+        let mut fields = world.query_filtered::<&mut EditableText, With<F>>();
+        *fields.single_mut(world).expect("one field") = EditableText::new(typed);
+    }
 }
