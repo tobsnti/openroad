@@ -142,6 +142,14 @@ If you need such material to justify a change, keep it locally and summarise the
 Update `README.md` and `docs/*.md` when behaviour or workflows change. Architecture
 decisions go to `docs/adrs/adr-xxxx-*.md` with Date and Status.
 
+Every merge to `main` that changes the game also renews what a visitor sees first:
+
+- "What works today" and "Not there yet" in `README.md`, and an entry in `CHANGELOG.md`.
+- The film and the pictures. They are recorded in play from the merged commit and pushed
+  to the branch `media` as its only commit, never to the source: they show the player's
+  own PK2 art, and a branch without history can be deleted. Its `README.md` names the
+  commit and the date.
+
 ### Citations that point at documents this repository does not carry
 
 Many comments cite `docs/re/…` or `docs/net-*.md`. **Those files are not here, and that is
