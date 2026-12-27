@@ -6,9 +6,13 @@
 //! player's block is resolved from the DOF block collision boxes (a
 //! provisional resolve until the nav runtime provides the surface-accurate
 //! one), block roots toggle `Visibility`, and the camera's `DistanceFog` +
-//! the clear color + the global ambient follow the current block. `field_18`
-//! (`block.unk_uint1`) is applied as the block's ambient color — a corpus
-//! observation (0xFF-alpha packed dark tones), still [S] semantics
+//! the clear color + the global ambient follow the current block.
+//!
+//! A room is not lit here. It brings its light along as a picture
+//! (`spawn::light_rooms`) and shows its texture times that picture under the
+//! fog, nothing else. Lamps and ambient light are for what stands in it.
+//! `field_18` (`block.unk_uint1`) is applied as the block's ambient color — a
+//! corpus observation (0xFF-alpha packed dark tones), still [S] semantics
 //! (`docs/formats/dof-jmxvdof.md`).
 
 use bevy::pbr::DistanceFog;
@@ -16,16 +20,14 @@ use bevy::prelude::*;
 
 use super::spawn::DungeonLight;
 use super::{ActiveDungeon, DungeonBlock};
+use crate::assets::bmt::material::full_light;
+use crate::assets::dof::format::DofBlock;
 use crate::assets::dof::DofAsset;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::nav::dungeon::ActiveDungeonNav;
 use crate::plugins::nav::NavLocation;
 use crate::plugins::player::Player;
 use crate::plugins::world_origin::WorldOrigin;
-
-/// Ambient brightness inside dungeons — calibration constant; the color is
-/// PK2-sourced (`field_18`).
-const DUNGEON_AMBIENT_BRIGHTNESS: f32 = 250.0;
 
 /// Resolve which block the player currently stands in. Best source: the nav
 /// location — the block whose `BmsNavMesh` the player is standing on (exact,
@@ -131,7 +133,7 @@ const FOG_CULL_MARGIN: f32 = 200.0;
 const FOG_FALLBACK_FAR: f32 = 5000.0;
 
 /// The block's effective fog far plane.
-fn fog_far(block: &crate::assets::dof::format::DofBlock) -> f32 {
+fn fog_far(block: &DofBlock) -> f32 {
     if block.fog.far_plane > block.fog.near_plane {
         block.fog.far_plane
     } else {
@@ -318,8 +320,23 @@ pub fn apply_dungeon_atmosphere(
     }
     // Interiors have no sky: the clear color is the fog color.
     clear_color.0 = fog_color;
-    ambient.color = argb(block.unk_uint1);
-    ambient.brightness = DUNGEON_AMBIENT_BRIGHTNESS;
+    ambient.color = light_on_things(block);
+    ambient.brightness = full_light();
+    ambient.affects_lightmapped_meshes = false;
+}
+
+/// The light on a thing in a room before any lamp shines on it: the room's own
+/// ambient color and what a lamp of the room adds to it. The original adds the
+/// ambient part of the lamp next to the thing whatever the distance; here it is
+/// the mean of the room's lamps.
+fn light_on_things(block: &DofBlock) -> Color {
+    let room = argb(block.unk_uint1).to_srgba();
+    let lamps = block.lights.iter().map(|light| light.ambient).sum::<Vec3>();
+    let lamp = lamps / block.lights.len().max(1) as f32;
+    let [r, g, b] = (Vec3::new(room.red, room.green, room.blue) + lamp)
+        .min(Vec3::ONE)
+        .to_array();
+    Color::srgb(r, g, b)
 }
 
 /// Periodic one-line perf digest while a dungeon is active, so playtest
@@ -376,4 +393,36 @@ fn argb(packed: u32) -> Color {
         ((packed >> 8) & 0xFF) as u8,
         (packed & 0xFF) as u8,
     )
+}
+
+#[cfg(test)]
+mod test {
+    use super::super::test::block_at;
+    use super::*;
+    use crate::assets::dof::format::DofBlockLight;
+
+    #[test]
+    fn a_thing_stands_in_the_light_of_the_room_and_of_its_lamps() {
+        let lamp = |ambient| DofBlockLight {
+            name: String::new(),
+            position: Vec3::ZERO,
+            diffuse: Vec3::ONE,
+            ambient,
+            specular: Vec3::ZERO,
+            attenuation: [1.0, 0.008, 3e-5],
+        };
+        let mut block = block_at(Vec3::ZERO, 0.0);
+        block.unk_uint1 = 0xFF33_6600;
+        assert_eq!(light_on_things(&block), Color::srgb_u8(0x33, 0x66, 0));
+        block.lights = vec![
+            lamp(Vec3::new(0.2, 0.2, 1.0)),
+            lamp(Vec3::new(0.4, 0.8, 1.0)),
+        ];
+        let light = light_on_things(&block).to_srgba();
+        let light = Vec3::new(light.red, light.green, light.blue);
+        assert!(
+            (light - Vec3::new(0.5, 0.9, 1.0)).length() < 1e-5,
+            "{light}"
+        );
+    }
 }

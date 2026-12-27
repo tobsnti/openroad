@@ -10,18 +10,21 @@
 //! children (see the module doc in `mod.rs` for the mirror math), and finally
 //! places the local player.
 
+use bevy::pbr::Lightmap;
 use bevy::prelude::*;
 
 use super::{
     dof_local_to_sro, in_block, mirror_matrix, raw_block_matrix, raw_prop_matrix, ActiveDungeon,
-    DungeonBlock, EnterDungeon, LeaveDungeon,
+    DungeonBlock, EnterDungeon, LeaveDungeon, RoomLight,
 };
 use crate::assets::dof::format::DofBlockLight;
 use crate::assets::dof::DofAsset;
 use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource};
+use crate::plugins::environment::celestial::CelestialBody;
 use crate::plugins::map::terrain::Terrain;
 use crate::plugins::nav::NavLocation;
 use crate::plugins::player::{Player, PlayerCommands};
+use crate::plugins::skybox::Skybox;
 use crate::plugins::textdata::Tables;
 use crate::plugins::world_origin::{set_dungeon_origin, set_world_origin, WorldOrigin};
 use crate::util::mesh::needs_winding_reversal;
@@ -353,28 +356,47 @@ pub fn snap_arrival_to_floor(
     }
 }
 
-/// Hide overworld terrain roots while a dungeon is active (their render
-/// positions are hundreds of kilo-units off after the dungeon origin
-/// re-anchor; fog mostly swallows them but hiding is exact) and restore them
-/// on leave — the resumed streamer re-evaluates their visibility anyway.
-pub fn hide_terrain_in_dungeon(
+/// Lay the light of a room over its parts as they appear. A thing in the room
+/// may bring its own light as well; one without stands in that of
+/// [`super::atmosphere`] and of the lamps.
+pub fn light_rooms(
+    parts: Query<(Entity, &RoomLight), Added<RoomLight>>,
+    parents: Query<&ChildOf>,
+    blocks: Query<(), With<DungeonBlock>>,
+    mut commands: Commands,
+) {
+    for (part, light) in &parts {
+        if parents.iter_ancestors(part).any(|it| blocks.contains(it)) {
+            let image = light.0.clone();
+            commands
+                .entity(part)
+                .insert(Lightmap { image, ..default() });
+        }
+    }
+}
+
+/// Hide the land and the sky while a dungeon is active, and show them again on
+/// leave. The land lies hundreds of kilo-units off after the dungeon origin
+/// re-anchor; the sky would show wherever a room ends.
+pub fn hide_outdoors_in_dungeon(
     active: Option<Res<ActiveDungeon>>,
-    mut terrain: Query<&mut Visibility, With<Terrain>>,
+    mut outdoors: Query<&mut Visibility, Or<(With<Terrain>, With<Skybox>, With<CelestialBody>)>>,
     mut was_active: Local<bool>,
 ) {
     let is_active = active.is_some();
-    if is_active == *was_active {
-        return;
-    }
-    *was_active = is_active;
     let target = if is_active {
         Visibility::Hidden
     } else {
         Visibility::Inherited
     };
-    for mut visibility in terrain.iter_mut() {
-        *visibility = target;
+    // Every frame, not once: what shows the sky outside may still run in the
+    // frame that the dungeon begins with.
+    if is_active || *was_active {
+        for mut visibility in &mut outdoors {
+            visibility.set_if_neq(target);
+        }
     }
+    *was_active = is_active;
 }
 
 /// A DOF-stored path (`Dungeon\china\room.bsr`) as a `data://` asset path.
@@ -387,8 +409,8 @@ fn data_path(dof_path: &str) -> String {
 /// Approximation (documented in ADR-0008): D3D lights attenuate as
 /// `1 / (a0 + a1·d + a2·d²)` with no hard range; Bevy point lights need one.
 /// The range is where attenuation falls to [`ATTENUATION_CUTOFF`], solved
-/// from the stored coefficients; intensity scales with the diffuse color's
-/// magnitude. Constants are calibration points, not PK2 data.
+/// from the stored coefficients. How bright a lamp is lies in its diffuse
+/// color; a room has its light in it already and takes none from the lamp.
 fn point_light(light: &DofBlockLight) -> PointLight {
     let color = Color::srgb(
         light.diffuse.x.clamp(0.0, 1.0),
@@ -397,17 +419,20 @@ fn point_light(light: &DofBlockLight) -> PointLight {
     );
     PointLight {
         color,
-        intensity: LIGHT_INTENSITY * light.diffuse.length().min(2.0),
+        intensity: LIGHT_INTENSITY,
         range: attenuation_range(light.attenuation),
         shadow_maps_enabled: false,
+        affects_lightmapped_mesh_diffuse: false,
         ..default()
     }
 }
 
 /// Attenuation value below which a light no longer contributes visibly.
 const ATTENUATION_CUTOFF: f32 = 0.02;
-/// Base lumen output per unit of diffuse magnitude — visual calibration.
-const LIGHT_INTENSITY: f32 = 400_000.0;
+/// The lumens of a lamp of full diffuse color. With them the median place on
+/// the floors of the Donwhang cave, 93 units from the next lamp, gets the light
+/// that the original's falloff gives it.
+const LIGHT_INTENSITY: f32 = 3.2e7;
 const LIGHT_RANGE_FALLBACK: f32 = 600.0;
 
 fn attenuation_range([a0, a1, a2]: [f32; 3]) -> f32 {
@@ -438,6 +463,44 @@ mod test {
             data_path(r"Dungeon\wchina\Dunhwang_Cv.bsr"),
             "data://dungeon/wchina/dunhwang_cv.bsr"
         );
+    }
+
+    #[test]
+    fn only_the_parts_of_a_room_get_its_light() {
+        let mut app = App::new();
+        app.add_systems(Update, light_rooms);
+        let world = app.world_mut();
+        let light = || RoomLight(Handle::default());
+        let room = world.spawn(DungeonBlock { index: 0 }).id();
+        let prop = world.spawn(ChildOf(room)).id();
+        let [inside, outside] = [
+            world.spawn((light(), ChildOf(prop))).id(),
+            world.spawn(light()).id(),
+        ];
+        app.update();
+        assert!(app.world().get::<Lightmap>(inside).is_some());
+        assert!(app.world().get::<Lightmap>(outside).is_none());
+    }
+
+    #[test]
+    fn a_dungeon_has_no_sky() {
+        let mut app = App::new();
+        app.add_systems(Update, hide_outdoors_in_dungeon);
+        let sky = app.world_mut().spawn((Skybox, Visibility::Inherited)).id();
+        let shown = |app: &mut App| {
+            app.update();
+            *app.world().get::<Visibility>(sky).unwrap()
+        };
+        assert_eq!(shown(&mut app), Visibility::Inherited);
+        app.insert_resource(ActiveDungeon {
+            region_id: 0x8001,
+            root: Entity::PLACEHOLDER,
+            dof: Handle::default(),
+            current_block: None,
+        });
+        assert_eq!(shown(&mut app), Visibility::Hidden);
+        app.world_mut().remove_resource::<ActiveDungeon>();
+        assert_eq!(shown(&mut app), Visibility::Inherited);
     }
 
     #[test]

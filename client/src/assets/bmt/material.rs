@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use bevy::asset::{io::Reader, Asset, AssetLoader, AssetServer, LoadContext};
+use bevy::camera::Exposure;
 use bevy::color::LinearRgba;
 use bevy::pbr::ExtendedMaterial;
 use bevy::prelude::{trace, AlphaMode, Color, Handle, Image, StandardMaterial};
@@ -431,6 +432,7 @@ impl SroMaterialExt for SroMaterial {
         match texture {
             Some(texture) => {
                 let mut material = StandardMaterial::from(texture);
+                material.lightmap_exposure = full_light();
                 material.alpha_mode =
                     if self.has_alpha_channel() && variant == MaterialVariant::Masked {
                         // the original engine's alpha test uses ref 0x80 with
@@ -483,9 +485,19 @@ impl SroMaterialExt for SroMaterial {
                 }
                 material
             }
-            None => StandardMaterial::from(color(self.ambient)),
+            None => StandardMaterial {
+                lightmap_exposure: full_light(),
+                ..color(self.ambient).into()
+            },
         }
     }
+}
+
+/// The strength of a light in which a surface shows the very colour of its
+/// texture: what the camera's exposure takes away. The original has no
+/// exposure, its lights go up to there.
+pub fn full_light() -> f32 {
+    1.0 / Exposure::default().exposure()
 }
 
 /// A `.bmt` colour as Bevy's: the file's RGBA, read as sRGB.

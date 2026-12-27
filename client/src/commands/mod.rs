@@ -6,6 +6,7 @@ use crate::assets::ban::{bone_target_id, BanAsset};
 use crate::plugins::camera::obstacle::SeeThrough;
 use crate::plugins::config::graphics::ObjectLodSettings;
 use crate::plugins::config::ClientConfig;
+use crate::plugins::dungeon::RoomLight;
 use crate::plugins::map::objects::{
     SroAnimationClips, SroBindPoses, SroMaterialVariants, SroMeshes, VariantSources,
 };
@@ -76,8 +77,8 @@ pub struct MeshIndexMap(pub HashMap<u32, Entity>);
 
 /// One prepared mesh part: mesh index within its group, the mesh + material, the
 /// bone names for skinning (empty if unskinned), the bind poses, the
-/// per-part LOD cull range (see `mesh_visibility_range`), and whether a ray
-/// stops at it (`SroResource::mesh_stops_rays`).
+/// per-part LOD cull range (see `mesh_visibility_range`), whether a ray stops at
+/// it (`SroResource::mesh_stops_rays`), and the light that came with it.
 type MeshPartBundle<M> = (
     u32,
     Mesh3d,
@@ -86,6 +87,7 @@ type MeshPartBundle<M> = (
     Option<Handle<SkinnedMeshInverseBindposes>>,
     (VisibilityRange, PartLod),
     bool,
+    Option<RoomLight>,
 );
 
 // Object-part distance LOD. Every object mesh part stops drawing past a distance
@@ -1025,6 +1027,7 @@ impl SpawnResource {
                     bind_poses_handle,
                     mesh_visibility_range(mesh.bounding_box, lod),
                     resource.mesh_stops_rays.get(*i as usize) != Some(&false),
+                    mesh.room_light.clone().map(RoomLight),
                 ));
             }
             group_bundles.push((group_name, bundles));
@@ -1088,6 +1091,7 @@ impl SpawnResource {
                     inverse_bindposes,
                     visibility_range,
                     stops_rays,
+                    room_light,
                 ) in children
                 {
                     if bones.is_empty() {
@@ -1100,6 +1104,9 @@ impl SpawnResource {
                         ));
                         if !stops_rays {
                             part.insert(SeeThrough);
+                        }
+                        if let Some(room_light) = room_light {
+                            part.insert(room_light);
                         }
                         mesh_entities.insert(mesh_idx, part.id());
                     } else {

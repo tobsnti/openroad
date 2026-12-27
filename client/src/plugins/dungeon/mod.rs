@@ -43,7 +43,8 @@ impl Plugin for DungeonPlugin {
                     spawn::snap_arrival_to_floor,
                     spawn::leave_dungeon,
                     crate::plugins::nav::dungeon::maintain_dungeon_nav,
-                    spawn::hide_terrain_in_dungeon,
+                    spawn::light_rooms,
+                    spawn::hide_outdoors_in_dungeon,
                     atmosphere::resolve_current_block,
                     atmosphere::portal_culling,
                     atmosphere::light_budget,
@@ -109,6 +110,11 @@ pub struct DungeonBlock {
     pub index: usize,
 }
 
+/// The light of the room that a mesh part belongs to, from its `.bms`.
+/// [`spawn::light_rooms`] lays it over the parts of a block.
+#[derive(Component)]
+pub struct RoomLight(pub Handle<Image>);
+
 /// The mirror between the raw D3D frame and our render/SRO frame.
 pub const MIRROR_X: Vec3 = Vec3::new(-1.0, 1.0, 1.0);
 
@@ -152,7 +158,7 @@ mod test {
     use super::*;
     use crate::assets::dof::format::FogParam;
 
-    fn block_at(position: Vec3, yaw: f32) -> DofBlock {
+    pub(super) fn block_at(position: Vec3, yaw: f32) -> DofBlock {
         DofBlock {
             path: String::new(),
             name: String::new(),
