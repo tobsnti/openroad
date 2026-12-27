@@ -29,7 +29,7 @@ use bevy::input_focus::AutoFocus;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::{EditableText, TextCursorStyle};
-use bevy::ui::UiTargetCamera;
+use bevy::ui::{InteractionDisabled, UiTargetCamera};
 use bevy::ui_widgets::{Button, TextInput};
 
 use crate::assets::FontAssets;
@@ -260,19 +260,21 @@ impl Ring {
 
 const GROUND_DDJ: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_b.ddj";
 const BUTTON_DDJ: &str = "media://interface/ifcommon/com_button.ddj";
+const GREY_BUTTON_DDJ: &str = "media://interface/ifcommon/com_button_disable.ddj";
 const BUTTON_TEXT: Color = Color::srgb(1.0, 245.0 / 255.0, 218.0 / 255.0);
 
-/// The places and the title of a box that has two buttons.
+/// The places and the title of a box.
 pub struct BoxPlan {
     pub size: (f32, f32),
     pub title: Area,
     /// The key of the title's text, and what to show without one.
     pub title_text: (&'static str, &'static str),
     pub confirm: Area,
-    pub cancel: Area,
+    /// A box that only tells something has none: Escape presses its one button.
+    pub cancel: Option<Area>,
 }
 
-/// On both buttons of a box, for the observer that answers them.
+/// On the buttons of the plan of a box, for the observer that answers them.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct BoxButton {
     /// The box, for the answer to close it.
@@ -280,7 +282,7 @@ pub struct BoxButton {
     pub confirms: bool,
 }
 
-/// Builds the boxes on this plate that have a title and two buttons.
+/// Builds the boxes on this plate that have a title and a button or two.
 #[derive(SystemParam)]
 pub struct BoxBuilder<'w, 's> {
     pub asset_server: Res<'w, AssetServer>,
@@ -330,34 +332,50 @@ impl BoxBuilder<'_, '_> {
         });
         let plate = plate.id();
 
-        let [confirm_button, close_button] = [
-            (true, plan.confirm, "UIIT_CTL_CONFIRM", "Confirm"),
-            (false, plan.cancel, "UIIT_CTL_CANCEL", "Cancel"),
-        ]
-        .map(|(confirms, area, key, english)| {
-            let inside = (0.0, 6.0, area.2, 12.0);
-            let text = self.text(key, english);
-            let label = self.label(inside, text, BUTTON_TEXT, Justify::Center);
-            commands
-                .spawn((
-                    BoxButton { root, confirms },
-                    Button,
-                    Hovered::default(),
-                    ImageNode {
-                        image: self.asset_server.load(BUTTON_DDJ),
-                        image_mode: NodeImageMode::Stretch,
-                        ..default()
-                    },
-                    plate_node(area),
-                    ChildOf(plate),
-                    children![label],
-                ))
-                .observe(answer)
-                .id()
+        let mut button = |confirms, area, key, english| {
+            let button = self.button(area, key, english);
+            let button = (BoxButton { root, confirms }, button, ChildOf(plate));
+            commands.spawn(button).observe(answer).id()
+        };
+        let confirm_button = button(true, plan.confirm, "UIIT_CTL_CONFIRM", "Confirm");
+        let close_button = plan.cancel.map_or(confirm_button, |area| {
+            button(false, area, "UIIT_CTL_CANCEL", "Cancel")
         });
         commands
             .entity(root)
             .insert((HudDialog { confirm_button }, HudWindow { close_button }));
+    }
+
+    /// A button with the text of `key`.
+    pub fn button(&self, area: Area, key: &str, english: &str) -> impl Bundle {
+        let inside = (0.0, 6.0, area.2, 12.0);
+        let text = self.text(key, english);
+        let label = self.label(inside, text, BUTTON_TEXT, Justify::Center);
+        (
+            Button,
+            Hovered::default(),
+            self.button_art(BUTTON_DDJ),
+            plate_node(area),
+            children![label],
+        )
+    }
+
+    /// Lets the button take a press, or draws it grey, if its box is still open.
+    pub fn enable(&self, button: &mut EntityCommands, on: bool) {
+        if on {
+            let art = self.button_art(BUTTON_DDJ);
+            button.try_insert(art).try_remove::<InteractionDisabled>();
+        } else {
+            button.try_insert((self.button_art(GREY_BUTTON_DDJ), InteractionDisabled));
+        }
+    }
+
+    fn button_art(&self, path: &'static str) -> ImageNode {
+        ImageNode {
+            image: self.asset_server.load(path),
+            image_mode: NodeImageMode::Stretch,
+            ..default()
+        }
     }
 
     /// The text of `key` in the player's language, `english` without one.
@@ -414,6 +432,28 @@ impl BoxBuilder<'_, '_> {
             ..default()
         }
     }
+}
+
+/// An app in which a box can open.
+#[cfg(test)]
+pub fn box_app() -> App {
+    let mut app = App::new();
+    app.add_plugins((
+        bevy::app::TaskPoolPlugin::default(),
+        bevy::asset::AssetPlugin::default(),
+    ))
+    .init_asset::<Image>()
+    .init_resource::<bevy::input_focus::InputFocus>()
+    .init_resource::<crate::plugins::hud::petition::PendingPetition>()
+    .init_resource::<Tables>()
+    .insert_resource(FontAssets {
+        one: Handle::default(),
+        two: Handle::default(),
+        three: Handle::default(),
+        nine: Handle::default(),
+    });
+    app.world_mut().spawn(Camera2d);
+    app
 }
 
 /// Presses a button of the box that is open.

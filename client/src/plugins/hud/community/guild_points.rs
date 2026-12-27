@@ -18,7 +18,7 @@ const PLAN: BoxPlan = BoxPlan {
     title: (99.0, 12.0, 162.0, 14.0),
     title_text: ("UIIT_STT_GP_SUBSCRIPION_ADD", "Donate GP"),
     confirm: (97.0, 200.0, 76.0, 24.0),
-    cancel: (177.0, 200.0, 76.0, 24.0),
+    cancel: Some((177.0, 200.0, 76.0, 24.0)),
 };
 const GUILD: Area = (30.0, 51.0, 80.0, 14.0);
 const INNER_BOX: Area = (16.0, 132.0, 328.0, 62.0);
