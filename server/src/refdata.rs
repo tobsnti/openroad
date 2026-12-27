@@ -1607,6 +1607,7 @@ mod tests {
             imbued: 60,
             masteries: Some((257, 0)),
             reach: 6.0,
+            targeted: true,
             ..AttackSkill::default()
         };
         assert_eq!(sword, Some(expected));
@@ -1629,6 +1630,7 @@ mod tests {
             imbued: 117,
             masteries: Some((258, 0)),
             reach: 18.0,
+            targeted: true,
             ..AttackSkill::default()
         };
         assert_eq!(glaive, Some(expected));
