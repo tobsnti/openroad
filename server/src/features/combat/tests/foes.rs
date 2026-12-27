@@ -22,9 +22,13 @@ use crate::store::Character;
 use crate::tick::STEPS_PER_SECOND;
 use crate::world::{SessionId, World};
 
-const RED: u8 = 1;
-const BLUE: u8 = 3;
+pub(super) const RED: u8 = 1;
+pub(super) const BLUE: u8 = 3;
 const YELLOW: u8 = 5;
+
+/// The first six columns of `leveldata.txt` for the levels 16 and 17: who dies at 17 by a
+/// monster loses EXP.
+pub(super) const OF_17: &str = "16\t127840\t1\t0\t0\t376\r\n17\t161798\t1\t0\t0\t400";
 
 /// Who is untouchable.
 #[derive(Default)]
@@ -32,7 +36,11 @@ struct Untouchable(Option<u32>);
 
 /// Characters who can `skills`, 5 units apart from (969, 1419) on, in `capes`, 0 for
 /// none, where characters may fight: their sessions and uids.
-fn crowd(mut refdata: RefData, skills: &[u32], capes: &[u8]) -> (World, Vec<(SessionId, u32)>) {
+pub(super) fn crowd(
+    mut refdata: RefData,
+    skills: &[u32],
+    capes: &[u8],
+) -> (World, Vec<(SessionId, u32)>) {
     refdata.add_regions(&format!("{REGION}\t0\t0\tx\tx\t1\t1\t-1\n"));
     let extra = |r: &mut Registrar| {
         r.state::<Untouchable>();
@@ -64,7 +72,13 @@ fn crowd(mut refdata: RefData, skills: &[u32], capes: &[u8]) -> (World, Vec<(Ses
     (world, cast)
 }
 
-fn hp(world: &World, uid: u32) -> u32 {
+/// What the client of `session` is sent, but for where the Mangnyang walks (0xB021).
+pub(super) fn heard(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
+    let sent = frames(world, session).into_iter();
+    sent.filter(|(opcode, _)| *opcode != 0xB021).collect()
+}
+
+pub(super) fn hp(world: &World, uid: u32) -> u32 {
     world.player(uid).unwrap().character.hp
 }
 
@@ -89,8 +103,7 @@ fn hit(world: &mut World, session: SessionId) -> Vec<u32> {
 #[test]
 fn a_foe_is_hit_and_dies_without_a_loss() {
     let mut refdata = levels();
-    let of_17 = "16\t127840\t1\t0\t0\t376\r\n17\t161798\t1\t0\t0\t400";
-    refdata.add_levels(of_17).unwrap();
+    refdata.add_levels(OF_17).unwrap();
     let (mut world, cast) = crowd(refdata, &[], &[RED, BLUE, 0]);
     let [(red, a), (blue, b), (other, _)] = cast[..] else {
         panic!("three characters");
@@ -116,10 +129,7 @@ fn a_foe_is_hit_and_dies_without_a_loss() {
     assert!(player.dead);
     assert_eq!((player.character.level, player.character.exp), (17, 35));
     steps(&mut world, 39);
-    let sent = frames(&mut world, red).into_iter();
-    // The Mangnyang may walk.
-    let ended = Vec::from_iter(sent.filter(|(opcode, _)| *opcode != 0xB021));
-    assert_eq!(ended, [(0xB074, vec![2, 0])]);
+    assert_eq!(heard(&mut world, red), [(0xB074, vec![2, 0])]);
 }
 
 /// Why the attack of the first of two in `capes` on the other is refused when it starts,

@@ -53,7 +53,7 @@ use crate::ground::GAP;
 use crate::refdata::{self, Area, AttackSkill, Buff, Cast, Shape};
 use crate::registrar::{Phases, Registrar};
 use crate::store::Position;
-use crate::tick::{steps, Stage};
+use crate::tick::Stage;
 use crate::values::weapon;
 use crate::walk::{apart, distance, in_world, short_of, span, Point};
 use crate::world::{Reason, SessionId, World};
@@ -199,6 +199,9 @@ pub(super) const NO_TARGET: u16 = 0x3006;
 /// "Cannot attack due to an obstacle." [V capture, peer vSRO].
 const OBSTACLE: u16 = 0x3010;
 
+/// Why an attack and any skill of who is frozen is refused [F OpenVSRO, e404152d5].
+const FROZEN: u16 = 0x3009;
+
 /// 0x7074. Attacking a monster with the basic attack or a learned attack
 /// skill is answered `01 01` and runs, or waits as `01 02` behind a swing or a
 /// cast ([`Fighter::swings`]); a skill may be refused first
@@ -276,7 +279,7 @@ fn request(
 /// the basic attack, or to cast the buff `skill` ([`start_buff`]). A skill that
 /// needs no target drops the one it is asked for with, and an attack then hits
 /// around `uid` [F OpenVSRO, e404152d5]. In a town the original refuses that
-/// (0x3018); here it is not yet.
+/// (0x3018); here it is not yet. While `uid` is frozen all are refused.
 fn start(
     world: &mut World,
     session: SessionId,
@@ -284,6 +287,9 @@ fn start(
     mut target: Option<u32>,
     skill: Option<u32>,
 ) -> Result<Vec<Packet>, Reason> {
+    if ailment::frozen(world, uid) {
+        return Ok(casting::refused(FROZEN, actions(world, uid)).into());
+    }
     if let Some(buff) = skill.and_then(|id| buff::learned(world, uid, id)) {
         return start_buff(world, session, uid, target, &buff);
     }
@@ -372,21 +378,26 @@ fn queue(world: &mut World, uid: u32, target: Option<u32>, skill: Option<u32>) -
 
 /// Each step: every attack whose swing has ended swings again, walks on into
 /// reach, takes up the waiting request, or ends with its target's death; a
-/// cast lands its hits when they are due, and casts its chain's next step.
+/// cast lands its hits when they are due, and casts its chain's next step. What a
+/// character asks for while it thaws waits until it has; the original lets it strike
+/// before it can walk [F OpenVSRO, e404152d5].
 fn step(world: &mut World) {
     let fighters = world.state::<Fighters>().0.iter();
     let attackers = fighters.filter(|(_, f)| f.attack.is_some());
-    let attackers: Vec<u32> = attackers.map(|(uid, _)| *uid).collect();
+    let attackers = attackers.map(|(uid, _)| *uid);
+    let attackers: Vec<u32> = attackers
+        .filter(|uid| !ailment::still(world, *uid))
+        .collect();
     for uid in attackers {
         attack(world, uid);
     }
 }
 
 /// The characters whose turn it is to pick an item up, each with the item. One
-/// whose swing still runs is not among them.
+/// whose swing still runs or who is frozen is not among them.
 pub(crate) fn pickers(world: &World) -> Vec<(u32, u32)> {
     let fighters = world.state::<Fighters>().0.iter();
-    let idle = fighters.filter(|(_, f)| f.attack.is_none());
+    let idle = fighters.filter(|(uid, f)| f.attack.is_none() && !ailment::still(world, **uid));
     idle.filter_map(|(uid, f)| Some((*uid, f.pickup?)))
         .collect()
 }
@@ -625,7 +636,10 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
             damage: Some(damage),
         }
     } else {
-        attack.hits_at = Some((instance, now + steps(skill.cast.casting_ms)));
+        attack.hits_at = Some((
+            instance,
+            now + ailment::steps_of(world, uid, skill.cast.casting_ms),
+        ));
         ActionKind::None
     };
     let update = ObjectActionUpdate::Success {
@@ -642,8 +656,8 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
         landed(world, uid, &skill, tolls);
     }
     let lasts = match attack.skill {
-        None => steps(skill.cast.duration_ms) + SWING_PAUSE,
-        Some(_) => steps(skill.cast.lasts_ms()),
+        None => ailment::steps_of(world, uid, skill.cast.duration_ms) + SWING_PAUSE,
+        Some(_) => ailment::steps_of(world, uid, skill.cast.lasts_ms()),
     };
     attack.swing_ends = Some(now + lasts);
     occupy(world, uid, attack, &skill.cast);
@@ -655,10 +669,10 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
 /// `uid` is busy with `attack`, which casts `cast` from here and so bars the
 /// next ([`locked`]).
 fn occupy(world: &mut World, uid: u32, attack: Attack, cast: &Cast) {
-    let now = world.steps();
+    let ends = world.steps() + ailment::steps_of(world, uid, cast.lasts_ms());
     let f = fighter(world, uid);
     if cast.duration_ms > 0 {
-        f.locked_until = now + steps(cast.lasts_ms());
+        f.locked_until = ends;
     }
     f.attack = Some(attack);
 }
@@ -668,8 +682,11 @@ fn occupy(world: &mut World, uid: u32, attack: Attack, cast: &Cast) {
 fn cast_buff(world: &mut World, uid: u32, mut attack: Attack, buff: &Buff) {
     let now = world.steps();
     let instance = buff::begin(world, uid, buff, attack.target);
-    attack.hits_at = Some((instance, now + steps(buff.cast.casting_ms)));
-    attack.swing_ends = Some(now + steps(buff.cast.lasts_ms()));
+    attack.hits_at = Some((
+        instance,
+        now + ailment::steps_of(world, uid, buff.cast.casting_ms),
+    ));
+    attack.swing_ends = Some(now + ailment::steps_of(world, uid, buff.cast.lasts_ms()));
     occupy(world, uid, attack, &buff.cast);
 }
 
@@ -868,12 +885,13 @@ fn strike(
     (hits, toll)
 }
 
-/// Who has monster `uid` selected is told its HP and its states after `source`
-/// changed its HP or a state came or went (0x3057). Who sees it is told the
-/// states when they changed, and both when it dies in one (2 of 2) [V capture,
+/// `source` changed the HP of `uid`, or a state came or went. Who has that monster
+/// selected is told its HP and its states (0x3057), as is that character itself, but
+/// that it has no state only when it changes [F OpenVSRO, e404152d5]. Who sees it is
+/// told the states when they changed, and both when it dies in one (2 of 2) [V capture,
 /// peer vSRO].
 pub(crate) fn tell_hp(world: &mut World, uid: u32, source: u16) {
-    let hp = world.monster(uid).map_or(0, |m| m.hp);
+    let hp = *target::own_hp(world, uid);
     let (mask, changed) = ailment::news(world, uid);
     let source = if changed {
         source | BARS_SOURCE_BAD_STATUS
@@ -887,12 +905,17 @@ pub(crate) fn tell_hp(world: &mut World, uid: u32, source: u16) {
         hp: (flag & BARS_FLAG_HP != 0).then_some(hp),
         mp: None,
         unknown16: None,
-        bad_status: Some(mask),
+        bad_status: (flag & BARS_FLAG_BAD_STATUS != 0).then_some(mask),
         bad_status_levels: Vec::new(),
     };
-    let both = bars(BARS_FLAG_HP | BARS_FLAG_BAD_STATUS);
-    let selecting = world.selecting(uid);
-    world.broadcast(&selecting, Packet::EntityBarsUpdate(both.clone()));
+    let own = world.session_of(uid);
+    let both = if own.is_some() && mask == 0 && !changed {
+        bars(BARS_FLAG_HP)
+    } else {
+        bars(BARS_FLAG_HP | BARS_FLAG_BAD_STATUS)
+    };
+    let told = own.map_or_else(|| world.selecting(uid), |own| vec![own]);
+    world.broadcast(&told, Packet::EntityBarsUpdate(both.clone()));
     let observers = world.observers(uid);
     if changed {
         let states = bars(BARS_FLAG_BAD_STATUS);

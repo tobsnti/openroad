@@ -50,6 +50,8 @@ const VALUES: usize = Value::Speed as usize + 1;
 pub struct Boosts {
     fixed: [f32; VALUES],
     percent: [f32; VALUES],
+    /// The percent of each value, with all that is added to it, that is lost.
+    lost: [f32; VALUES],
     /// The percent that a physical and a magical hit on the character loses of
     /// its damage.
     spared: [f32; 2],
@@ -135,6 +137,14 @@ impl Boosts {
         boosts
     }
 
+    /// `percent` of `value` is lost, of all that is added to it too
+    /// [F OpenVSRO, e404152d5].
+    pub fn losing(value: Value, percent: u32) -> Boosts {
+        let mut boosts = Boosts::default();
+        boosts.lost[value as usize] = percent.min(100) as f32;
+        boosts
+    }
+
     /// Whether [`Boosts::of`] reads the parameter `key`.
     pub fn reads(key: &str) -> bool {
         matches!(key, "br" | "odar") || KEYS.iter().any(|(read, ..)| *read == key)
@@ -155,7 +165,8 @@ impl Boosts {
     pub fn on(&self, value: Value, base: f32) -> f32 {
         let fixed = f64::from(base) + f64::from(self.fixed[value as usize]);
         let percent = f64::from(self.percent[value as usize]) + 100.0;
-        (percent * fixed / 100.0) as f32
+        let left = 1.0 - f64::from(self.lost[value as usize]) / 100.0;
+        (percent * fixed / 100.0 * left) as f32
     }
 
     /// The share of its damage that a hit on the character keeps.
@@ -182,9 +193,10 @@ impl Sum for Boosts {
                 sum.fixed[at] += boosts.fixed[at];
                 sum.percent[at] += boosts.percent[at];
             }
-            // Each spares its percent of what the others leave.
-            for (sum, spared) in sum.spared.iter_mut().zip(boosts.spared) {
-                *sum += spared - *sum * spared / 100.0;
+            // Each takes its percent of what the others leave.
+            let lost = sum.lost.iter_mut().zip(boosts.lost);
+            for (sum, taken) in lost.chain(sum.spared.iter_mut().zip(boosts.spared)) {
+                *sum += taken - *sum * taken / 100.0;
             }
             sum.imbue = sum.imbue.or(boosts.imbue);
             sum

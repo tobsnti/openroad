@@ -10,8 +10,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use packets::agent::ingame::{
-    ActionKind, DamageContent, EntityBarsUpdate, ObjectActionUpdate, PerEntityDamage, SkillEnd,
-    SkillEvent, SkillPartDamage, BARS_FLAG_HP, BARS_SOURCE_DAMAGE,
+    ActionKind, DamageContent, ObjectActionUpdate, PerEntityDamage, SkillEnd, SkillEvent,
+    SkillPartDamage, BARS_SOURCE_DAMAGE,
 };
 use packets::Packet;
 
@@ -364,8 +364,12 @@ fn lost(world: &mut World, uid: u32, by_foe: bool) {
         }
         return;
     }
-    let player = world.player(uid).expect("it was hit");
-    let (session, hp) = (player.session, player.character.hp);
+    bled(world, uid, by_foe, BARS_SOURCE_DAMAGE);
+}
+
+/// [`lost`] for HP of its own, which the character `uid` loses by a state in the saddle too.
+pub(super) fn bled(world: &mut World, uid: u32, by_foe: bool, source: u16) {
+    let hp = *target::own_hp(world, uid);
     if hp == 0 {
         if !by_foe {
             penalty::lose(world, uid);
@@ -374,15 +378,5 @@ fn lost(world: &mut World, uid: u32, by_foe: bool) {
         world.died(uid);
         return;
     }
-    let bars = EntityBarsUpdate {
-        unique_id: uid,
-        source: BARS_SOURCE_DAMAGE,
-        flag: BARS_FLAG_HP,
-        hp: Some(hp),
-        mp: None,
-        unknown16: None,
-        bad_status: None,
-        bad_status_levels: Vec::new(),
-    };
-    world.send(session, Packet::EntityBarsUpdate(bars));
+    attack::tell_hp(world, uid, source);
 }

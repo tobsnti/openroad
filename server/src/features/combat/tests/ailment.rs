@@ -25,7 +25,7 @@ use crate::world::{SessionId, World};
 /// The imbue SKILL_CH_FIRE_GIGONGTA_A_01, with a fire that every hit lights
 /// instead of 25 in 100: it burns 22.5 s and takes 8 HP, as these monsters have
 /// no MAR.
-const FIRE: &str = "124 271 1 1 0 0 5000 1 52 dura 5000 att 8 100 16 26 100 bu 30 100 1";
+pub(super) const FIRE: &str = "124 271 1 1 0 0 5000 1 52 dura 5000 att 8 100 16 26 100 bu 30 100 1";
 
 /// The imbue SKILL_EU_ROG_POISONA_BLADE_A_01, with a poison in every hit instead
 /// of 20 in 100.
@@ -33,13 +33,14 @@ const POISON: &str = "9402 594 1 1 0 0 6000 1 26 dura 6000 att 8 0 0 0 0 ps 48 1
 
 /// The imbue SKILL_CH_COLD_GIGONGTA_A_01 with one of its two states each, in
 /// every hit instead of 5 and 25 in 100.
-const FROST: &str = "90 237 1 1 0 0 5000 1 52 dura 5000 att 8 100 13 19 100 fz 30 100 5";
-const FROSTBITE: &str = "90 237 1 1 0 0 5000 1 52 dura 5000 att 8 100 13 19 100 fb 30 100";
+pub(super) const FROST: &str = "90 237 1 1 0 0 5000 1 52 dura 5000 att 8 100 13 19 100 fz 30 100 5";
+pub(super) const FROSTBITE: &str =
+    "90 237 1 1 0 0 5000 1 52 dura 5000 att 8 100 13 19 100 fb 30 100";
 
 /// The imbue SKILL_CH_LIGHTNING_GIGONGTA_A_01, with a shock in every hit instead
 /// of 20 in 100, but for the last argument: how much of the parry it takes, in
 /// percent.
-const SHOCK: &str = "107 254 1 1 0 0 5000 1 52 dura 5000 att 8 100 12 23 100 es 30 100";
+pub(super) const SHOCK: &str = "107 254 1 1 0 0 5000 1 52 dura 5000 att 8 100 12 23 100 es 30 100";
 
 /// The wave SKILL_CH_FIRE_GIGONGSUL_E_01, as weak as [`FIRE`] and with its fire.
 const WAVE: &str = "8278 411 1 2 0 1000 0 0 1 att 10 100 16 26 100 bu 30 100 1";
@@ -47,7 +48,7 @@ const WAVE: &str = "8278 411 1 2 0 1000 0 0 1 att 10 100 16 26 100 bu 30 100 1";
 /// What tells the states only (0x3057 with flag 4), after its unique id: a fire
 /// was lit by a hit, and it went out.
 const LIT: [u8; 7] = [1, 1, 4, 8, 0, 0, 0];
-const OUT: [u8; 7] = [0, 1, 4, 0, 0, 0, 0];
+pub(super) const OUT: [u8; 7] = [0, 1, 4, 0, 0, 0, 0];
 
 /// Hero under `imbue` attacks the monster of `refdata`, which it has selected;
 /// Second looks on, and Third has yet to come into the game. The two sessions
