@@ -27,7 +27,8 @@ use bevy::ui_widgets::{Activate, Button};
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::plugins::config::input::MouseScheme;
 use crate::plugins::config::ClientConfig;
-use crate::plugins::settings::keymap::KEY_ACTIONS;
+use crate::plugins::hud::scroll_bar::spawn_scroll_list;
+use crate::plugins::settings::keymap::{KeyAction, KEY_ACTIONS};
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::settings::tooltip::{attach_tooltip, spawn_tooltip_line};
 use crate::plugins::textdata::ClientUiStrings;
@@ -51,6 +52,10 @@ const RADIO_SIZE: f32 = 16.0;
 /// of a two-state radio, and the 4th-gen tree's own pair (`78,160` / `78,183`,
 /// 16x16) corroborates the shape.
 const RADIO_LABEL_GAP: f32 = 6.0;
+
+/// How wide the bar of the key list is, and how high its arrows and its thumb
+/// (`ifverticalscroll.txt`).
+const BAR: f32 = 16.0;
 
 const ROW_H: f32 = 18.0;
 const LABEL_W: f32 = 200.0;
@@ -185,91 +190,105 @@ pub fn build_input_pane(
 
     // The key list sits on its authored rect (`ifoption_input.txt`, the
     // `CIFScrollManager` at `14,133,336,161`) instead of filling the pane —
-    // it has to, or it would run under the mouse frame above it.
-    pane.spawn((
+    // it has to, or it would run under the mouse frame above it. Its bar is
+    // the right edge of it. The rect of a bar is the way of its thumb, and the
+    // two arrows and the thumb come on top of that.
+    let (x, y, w, h) = KEY_LIST;
+    let rows = (x, y, w - BAR, h);
+    let bar = (x + w - BAR, y + BAR, BAR, h - 3.0 * BAR);
+    spawn_scroll_list(pane, assets, rows, bar, ROW_H, 1.0).with_children(|list| {
+        list.spawn((
+            Node {
+                width: Val::Percent(100.0),
+                flex_direction: FlexDirection::Column,
+                ..default()
+            },
+            Pickable::IGNORE,
+        ))
+        .with_children(|list| {
+            for act in KEY_ACTIONS {
+                spawn_key_row(list, &font, &button_style, act);
+            }
+        });
+    });
+}
+
+/// One action: its name, and the button with its key.
+fn spawn_key_row(
+    list: &mut ChildSpawnerCommands,
+    font: &Handle<Font>,
+    button_style: &ImageButtonStyle,
+    act: KeyAction,
+) {
+    list.spawn((
         Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(KEY_LIST.0),
-            top: Val::Px(KEY_LIST.1),
-            width: Val::Px(KEY_LIST.2),
-            height: Val::Px(KEY_LIST.3),
-            flex_direction: FlexDirection::Column,
-            overflow: Overflow::scroll_y(),
+            width: Val::Percent(100.0),
+            height: Val::Px(ROW_H),
+            // more rows than the list is high would be pressed together
+            flex_shrink: 0.0,
+            align_items: AlignItems::Center,
             ..default()
         },
         Pickable::IGNORE,
     ))
-    .with_children(|list| {
-        for act in KEY_ACTIONS {
-            list.spawn((
-                Node {
-                    width: Val::Percent(100.0),
-                    height: Val::Px(ROW_H),
-                    align_items: AlignItems::Center,
+    .with_children(|row| {
+        row.spawn((
+            Node {
+                width: Val::Px(LABEL_W),
+                ..default()
+            },
+            Pickable::IGNORE,
+        ))
+        .with_children(|c| {
+            c.spawn((
+                Text::new(humanize(act.name)),
+                TextFont {
+                    font: font.clone().into(),
+                    font_size: FontSize::Px(FONT_SIZE),
                     ..default()
                 },
+                TextColor(ROW_COLOR),
                 Pickable::IGNORE,
-            ))
-            .with_children(|row| {
-                row.spawn((
-                    Node {
-                        width: Val::Px(LABEL_W),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ))
-                .with_children(|c| {
-                    c.spawn((
-                        Text::new(humanize(act.name)),
-                        TextFont {
-                            font: font.clone().into(),
-                            font_size: FontSize::Px(FONT_SIZE),
-                            ..default()
-                        },
-                        TextColor(ROW_COLOR),
-                        Pickable::IGNORE,
-                    ));
-                });
+            ));
+        });
 
-                row.spawn((
-                    Button,
-                    Hovered::default(),
-                    Node {
-                        width: Val::Px(KEY_BTN_W),
-                        height: Val::Px(ROW_H - 2.0),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        ..default()
-                    },
-                    ImageNode::new(button_style.normal.clone()),
-                    button_style.clone(),
-                ))
-                .observe(
-                    move |_activate: On<Activate>, mut capture: ResMut<KeyCapture>| {
-                        // Clicking the armed row disarms it, so a mis-click is
-                        // undoable without binding something.
-                        capture.0 = if capture.0 == Some(act.id) {
-                            None
-                        } else {
-                            Some(act.id)
-                        };
-                    },
-                )
-                .with_children(|c| {
-                    c.spawn((
-                        Text::new(String::new()),
-                        TextFont {
-                            font: font.clone().into(),
-                            font_size: FontSize::Px(FONT_SIZE),
-                            ..default()
-                        },
-                        TextColor(ROW_COLOR),
-                        KeyBindingLabel(act.id),
-                        Pickable::IGNORE,
-                    ));
-                });
-            });
-        }
+        row.spawn((
+            Button,
+            Hovered::default(),
+            Node {
+                width: Val::Px(KEY_BTN_W),
+                height: Val::Px(ROW_H - 2.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            ImageNode::new(button_style.normal.clone()),
+            button_style.clone(),
+        ))
+        .observe(
+            move |_activate: On<Activate>, mut capture: ResMut<KeyCapture>| {
+                // Clicking the armed row disarms it, so a mis-click is
+                // undoable without binding something.
+                capture.0 = if capture.0 == Some(act.id) {
+                    None
+                } else {
+                    Some(act.id)
+                };
+            },
+        )
+        .with_children(|c| {
+            c.spawn((
+                Text::new(String::new()),
+                TextFont {
+                    font: font.clone().into(),
+                    font_size: FontSize::Px(FONT_SIZE),
+                    ..default()
+                },
+                TextColor(ROW_COLOR),
+                KeyBindingLabel(act.id),
+                Pickable::IGNORE,
+            ));
+        });
     });
 }
 
@@ -524,6 +543,7 @@ fn humanize(name: &str) -> String {
 mod tests {
     use super::*;
     use crate::plugins::camera::{mouse_camera_roles, MouseCameraRoles};
+    use crate::plugins::hud::window_smoke::layout_app;
     use crate::plugins::settings::keymap::{action, keycode_to_vk};
 
     /// The two mouse rows carry `UIIT_STT_INPUT_TTDESC_01/02` (:996-997),
@@ -674,6 +694,31 @@ mod tests {
         let caption = |label| app.world().get::<Text>(label).unwrap().0.clone();
         assert_eq!(caption(inventory), "I");
         assert_eq!(caption(target_enemy), "-", "no key by default");
+    }
+
+    /// The list shows nine of its 32 rows. The others have to be there, at
+    /// their full height, for the wheel and the bar to reach them.
+    #[test]
+    fn the_key_list_scrolls_through_all_its_rows() {
+        let (mut app, _) = layout_app(UVec2::new(800, 600));
+        let assets = app.world().resource::<AssetServer>().clone();
+        let (strings, options) = (ClientUiStrings::default(), GameOptions::default());
+        let mut commands = app.world_mut().commands();
+        commands
+            .spawn(Node::default())
+            .with_children(|pane| build_input_pane(pane, &assets, &strings, &options));
+        app.world_mut().flush();
+        app.update();
+
+        let world = app.world_mut();
+        let mut nodes = world.query::<(&Node, &ComputedNode)>();
+        let (_, list) = nodes
+            .iter(world)
+            .find(|(node, _)| node.overflow == Overflow::scroll_y())
+            .unwrap();
+        assert_eq!(list.size(), Vec2::new(KEY_LIST.2 - BAR, KEY_LIST.3));
+        assert_eq!(list.content_size().y, ROW_H * KEY_ACTIONS.len() as f32);
+        assert!(LABEL_W + KEY_BTN_W <= list.size().x, "the bar covers a key");
     }
 
     /// Arming a row and pressing a key binds it; Escape cancels instead.
