@@ -287,6 +287,7 @@ mod test {
                 vec![TeleportLink {
                     destination: dst,
                     min_level: None,
+                    refuses_transports: false,
                     // Dungeon gates in this fixture are free; the fee column
                     // only matters to the line in the NPC's window.
                     fee: 0,

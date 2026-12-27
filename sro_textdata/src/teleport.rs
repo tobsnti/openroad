@@ -88,6 +88,10 @@ pub struct TeleportLink {
     pub destination: u32,
     /// Minimum level, when the link declares one (type-1 rows, min > 0).
     pub min_level: Option<u16>,
+    /// Whether it takes nobody who has a transport out: one of its five
+    /// restrictions is of type 2 [F OpenVSRO, e404152d5]. So it is with 192 of the
+    /// 231 links in the user's data, and not with the ferries and airships.
+    pub refuses_transports: bool,
     /// Gold charged for the hop (`teleportlink.txt` col 3), `0` = free.
     /// The client renders it through `UIIT_CTL_TELEPORT_RESULT` and picks
     /// `_FREE_RESULT` when this is 0.
@@ -115,7 +119,8 @@ pub struct TeleportDataRow {
     can_goto_resurrect_pos: bool,
 }
 
-/// One row of `teleportlink.txt`: `service|source|dest|fee|0|0|0|type|min|max|…`.
+/// One row of `teleportlink.txt`: `service|source|dest|fee|0|0|0`, and then
+/// `type|min|max` five times.
 #[derive(Debug, Clone, Row)]
 #[row(files = ["teleportlink.txt"], columns = 22, service)]
 pub struct TeleportLinkRow {
@@ -125,6 +130,14 @@ pub struct TeleportLinkRow {
     #[row(skip = 3)]
     kind: u8,
     min: u16,
+    #[row(skip = 1)]
+    kind_2: u8,
+    #[row(skip = 2)]
+    kind_3: u8,
+    #[row(skip = 2)]
+    kind_4: u8,
+    #[row(skip = 2)]
+    kind_5: u8,
 }
 
 fn flag(raw: &str) -> Option<bool> {
@@ -178,6 +191,7 @@ impl TeleportTable {
             );
         }
         for row in links.into_rows() {
+            let kinds = [row.kind, row.kind_2, row.kind_3, row.kind_4, row.kind_5];
             table
                 .links
                 .entry(row.source)
@@ -185,6 +199,7 @@ impl TeleportTable {
                 .push(TeleportLink {
                     destination: row.destination,
                     min_level: (row.kind == 1 && row.min > 0).then_some(row.min),
+                    refuses_transports: kinds.contains(&2),
                     fee: row.fee,
                 });
         }
@@ -215,10 +230,12 @@ mod test {
         // real 23-column rows: type 2 (plain, priced 5000), type 1 with min 0
         // (ungated, free), type 1 with min 90, and a disabled row
         let plain = "\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0";
+        // no transports, as the second of its restrictions
+        let second = format!("\t2{}", &plain[2..]);
         let links = format!(
             "1\t1\t3\t5000\t0\t0\t0\t2\t0\t0{plain}\n\
              1\t1\t8\t0\t0\t0\t0\t1\t0\t999{plain}\n\
-             1\t1\t175\t500\t0\t0\t0\t1\t90\t999{plain}\n\
+             1\t1\t175\t500\t0\t0\t0\t1\t90\t999{second}\n\
              0\t1\t9\t0\t0\t0\t0\t2\t0\t0{plain}\n"
         );
         let buildings = "1\t2094\tSTORE_CH_GATE\t????\txxx\tSN_NPC_CH_GATE\txxx\t0\n";
@@ -234,6 +251,8 @@ mod test {
         // type-1 with min 0 must NOT surface a "[Lv 0+]" gate
         assert_eq!(dests[1].min_level, None);
         assert_eq!(dests[2].min_level, Some(90));
+        let refuse = [0, 1, 2].map(|link: usize| dests[link].refuses_transports);
+        assert_eq!(refuse, [true, false, true]);
         // col 3 is the gold fee, not another zero column: 5,000 for the
         // continent hop, free for the second link, 500 for the gated one
         assert_eq!(dests[0].fee, 5000);
