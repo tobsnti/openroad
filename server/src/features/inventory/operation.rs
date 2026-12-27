@@ -52,12 +52,30 @@ pub(crate) fn operation<P>(
 ) where
     P: SubKind<Whole = InventoryOperationRequest> + Body,
 {
+    lasting_operation(r, move |world, uid, request| {
+        handler(world, uid, request).map(Some)
+    });
+}
+
+/// As [`operation`], for one that is not always over at once: with `None`, the
+/// client gets its answer from whoever ends it.
+pub(super) fn lasting_operation<P>(
+    r: &mut Registrar,
+    handler: impl Fn(&mut World, u32, P) -> Result<Option<InventoryOperationResult>, u16>
+        + Send
+        + Sync
+        + 'static,
+) where
+    P: SubKind<Whole = InventoryOperationRequest> + Body,
+{
     let run = move |world: &mut World, session, request| {
         let uid = world.uid(session)?;
         movement::halt(world, uid);
         let allowed = allowed(world, uid, P::KIND).map(|()| world.stir(uid));
         let done = allowed.and_then(|()| handler(world, uid, request));
-        world.send(session, answer(done));
+        if let Some(done) = done.transpose() {
+            world.send(session, answer(done));
+        }
         Ok(())
     };
     r.handle_sub(run, Phases::GAME);

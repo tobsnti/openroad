@@ -567,6 +567,26 @@ r.item_use((3, 3, 1, 1), may, used);
 - Every kind has one module. An item of a kind that no module has cannot be used. Return
   scrolls do not go this way: they start working before the answer.
 
+## A worn slot that is a module's
+
+Slots 0 to 12 of the inventory are worn, and `server/src/features/inventory/wearing.rs` says
+what goes into them. A module that decides over one of them itself has it with
+
+```rust
+r.worn_slot(8, change);
+// change: fn(&mut World, uid: u32, request: InventoryMoveRequest) -> Result<(), u16>
+```
+
+- `change` is given every move into the slot and out of it (0x7034 op 0), after the checks that
+  all operations share. With a code it refuses the move, and the client is told at once.
+- With `Ok(())` the move is in the module's hand, and the client waits for its answer. The module
+  gives it with `inventory::api::finish_move(world, uid, request)`: the move, which is done and
+  told then as any other change, or the code of a refusal.
+- `inventory::api::exchange` says before that whether the character may wear the item: by its sex,
+  its level and its race, and whether it is broken. Whether it belongs into the slot is the
+  module's to say.
+- A slot has one module.
+
 ## Asking another player
 
 Every invitation goes through one popup, 0x3080, to a party, a trade, a guild or a union. Its
