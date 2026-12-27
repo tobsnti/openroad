@@ -347,7 +347,7 @@ pub(crate) mod testing {
         let handle = app
             .world()
             .resource::<AssetServer>()
-            .get_handle::<InterfaceTextAsset>(path)
+            .get_handle::<InterfaceTextAsset>(path.to_owned())
             .expect("the box asks for its file");
         app.world_mut()
             .resource_mut::<Assets<InterfaceTextAsset>>()
