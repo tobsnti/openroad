@@ -103,7 +103,17 @@ pub enum SpawnKind {
     Structure {
         tail: [u8; 12],
     },
+    /// What a skill leaves on the ground, a trap or a circle; its `ref_id` is
+    /// [`NO_MODEL`]. The original writes 0x54 as `unknown` [F OpenVSRO, e404152d5],
+    /// its meaning is [U].
+    Skill {
+        unknown: u16,
+        skill_id: u32,
+    },
 }
+
+/// The `ref_id` of what has no model [F OpenVSRO, e404152d5].
+pub const NO_MODEL: u32 = u32::MAX;
 
 /// The bytes of a player record that the original client reads
 /// [V original handler]. The first five stand before the equipment, with the
@@ -607,6 +617,9 @@ fn settle_character<R: RefResolver>(
 
 fn parse_spawn_record(r: &mut Reader, resolver: &impl RefResolver) -> Option<SpawnedEntity> {
     let ref_id = r.u32()?;
+    if ref_id == NO_MODEL {
+        return parse_skill(r);
+    }
     match resolver.resolve(ref_id) {
         RefType::Player => parse_player(r, ref_id, resolver),
         RefType::Monster { extra } => parse_character(r, ref_id, Some(extra), resolver),
@@ -648,6 +661,27 @@ fn parse_structure(r: &mut Reader, ref_id: u32) -> Option<SpawnedEntity> {
         talk_options: Vec::new(),
         interaction: None,
         kind: SpawnKind::Structure { tail },
+    })
+}
+
+/// The record of what a skill leaves on the ground [F OpenVSRO, e404152d5].
+fn parse_skill(r: &mut Reader) -> Option<SpawnedEntity> {
+    let kind = SpawnKind::Skill {
+        unknown: r.u16()?,
+        skill_id: r.u32()?,
+    };
+    Some(SpawnedEntity {
+        ref_id: NO_MODEL,
+        unique_id: r.u32()?,
+        position: r.position()?,
+        name: None,
+        guild: None,
+        movement: None,
+        state: None,
+        spawn_rarity: None,
+        talk_options: Vec::new(),
+        interaction: None,
+        kind,
     })
 }
 
@@ -1812,6 +1846,36 @@ mod test {
                 tail: [1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
             }
         );
+    }
+
+    /// Harmony Therapy (skill 155) on the ground.
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture has one.
+    #[test]
+    fn reads_and_writes_what_a_skill_leaves_on_the_ground() {
+        let raw = [
+            0xff, 0xff, 0xff, 0xff, // no model
+            0x54, 0x00, // [U]
+            0x9b, 0x00, 0x00, 0x00, // skill 155
+            0x09, 0x00, 0x00, 0x00, // uid 9
+            0xa8, 0x61, // region 25000
+            0x00, 0xc0, 0x9c, 0x44, // x 1254.0
+            0x00, 0x00, 0xc0, 0xc0, // y -6.0
+            0x00, 0xc0, 0xab, 0x44, // z 1374.0
+            0x00, 0x00, // heading 0
+            0x01, // the byte behind every record that is no item's
+        ];
+        let res = resolver(&[]);
+        let (circle, tail) = parse_single_spawn(&raw, &res).unwrap();
+        assert_eq!((circle.ref_id, circle.unique_id), (NO_MODEL, 9));
+        assert_eq!((circle.position.region, circle.position.z), (25000, 1374.0));
+        let kind = SpawnKind::Skill {
+            unknown: 0x54,
+            skill_id: 155,
+        };
+        assert_eq!(circle.kind, kind);
+        assert_eq!(tail, SingleTail::Figure(1));
+        let written = write_single_spawn(&circle, &tail, &res);
+        assert_eq!(written.as_deref(), Some(&raw[..]));
     }
 
     /// The shared NPC head of a COS record (uid + position/movement/state +

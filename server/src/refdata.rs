@@ -185,6 +185,9 @@ pub struct AttackSkill {
     /// The skill a chain casts next (Basic_ChainCode).
     pub chain: Option<u32>,
     pub hits: u8,
+    /// What its hits threaten a monster with, 1 and its `'tant'`, if they deal no damage but
+    /// bring states alone: it has no `'att'` [F OpenVSRO, e404152d5].
+    pub harmless: Option<u32>,
     /// The share of the attack one hit deals, in percent (`'att'`, second).
     pub percent: u16,
     /// What it adds to the least and the most attack (`'att'`, third and
@@ -246,6 +249,15 @@ pub struct Heal {
     pub minded: bool,
 }
 
+/// What a skill takes off of the states of whom it is on [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cure {
+    /// The points of its strength that each loses (`'curt'`).
+    pub points: u32,
+    /// How many of them lose any (`'rcur'`).
+    pub most: usize,
+}
+
 /// Where the others stand that an attack hits.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shape {
@@ -285,6 +297,9 @@ pub struct Buff {
     /// Whether it goes on to the party as far as its area reaches while it runs on its
     /// caster, and ends for who leaves it (`'efta'` and an `'efr'` of kind 2).
     pub aura: bool,
+    /// Whether it lies on the ground where its caster stood, for its `dura_ms`, and is on
+    /// who stands in its area (an `'efr'` of kind 3).
+    pub lies: bool,
     /// The percent of the defenses its receiver has that it adds to them at most, if
     /// that is limited (the third value of `'defp'`) [F OpenVSRO, e404152d5].
     pub most_defense: Option<u32>,
@@ -311,6 +326,7 @@ pub struct Buff {
     pub draws: Option<u32>,
     pub heal: Option<Heal>,
     pub revives: Option<Revival>,
+    pub cures: Option<Cure>,
     /// Whether no other of its group takes its place (`'cbuf'`).
     pub kept: bool,
     /// Basic_GroupID and Basic_Level (columns 2 and 7).
@@ -835,14 +851,14 @@ impl RefData {
         attack(skill, row, self.reach(weapon, boosts))
     }
 
-    /// The attack skill `id` (a cast skill with `'att'`) of a character with
+    /// The attack skill `id` (a cast skill) of a character with
     /// `boosts` holding `weapon`. It reaches as far as its Action_Range says,
     /// and where that is 0, as the sword's skills have it, as far as the weapon
     /// does [V original server]. The original adds the attack's own 'ru', and
     /// through 'CBRA' a passive's bonus, to either [V original server]; only
     /// bow skills name them in the user's skilldata [S], so neither is added
     /// yet. A trap (`'trap'`, 25 rows) lies in wait instead of hitting, which
-    /// is not read yet.
+    /// is not read yet. What else a row without `'att'` does, combat has to know.
     pub fn attack_skill(
         &self,
         id: u32,
@@ -873,6 +889,7 @@ impl RefData {
         };
         let own = own.filter(chosen);
         own.filter_map(|id| self.attack_skill(id, None, &Boosts::default()))
+            .filter(|skill| skill.harmless.is_none())
             .collect()
     }
 
@@ -881,11 +898,11 @@ impl RefData {
     /// `'att'`; the user's skilldata has 553 rows), or one whose parameters are all
     /// read here, so that nobody pays for a skill that does less than its row says.
     /// Column 68 is 3 for a buff [V original server]: one of what [`Boosts`] reads
-    /// or links (466 rows of a character: 121 ask for a target, 31 go to the party around
-    /// the caster), [`Music`] (61 auras), or one that heals over its time (41: 31 and 10,
-    /// and 12 auras). It is 0 for a heal that works once [F OpenVSRO, e404152d5] (181: 84
-    /// and 49). Those with `'getv'` (241) would do more, last longer or cost less MP by
-    /// passive skills, which is not built.
+    /// or links (537 rows of a character: 121 ask for a target, 31 go to the party around
+    /// the caster and 20 lie on the ground), [`Music`] (61 auras), or one that heals over its
+    /// time (41: 31 and 10, and 12 auras). It is 0 for what works once, a heal (181: 84 and
+    /// 49) or a cure (59: 44 and 15) [F OpenVSRO, e404152d5]. Those with `'getv'` (263) would
+    /// do more, last longer or cost less MP by passive skills, which is not built.
     pub fn buff(&self, id: u32) -> Option<Buff> {
         let row = self.skill(id)?;
         let at_once = row.activity() == 1;
@@ -894,13 +911,17 @@ impl RefData {
         let read = |key| match key {
             "dura" | "cbuf" | "reqi" | "getv" | "efr" | "efta" | "eshp" => true,
             "heal" | "mwhh" | "mwmh" | "puls" | "resu" => true,
+            "curt" | "curl" | "rcur" => true,
             "lnks" | "lkdd" | "lkdr" | "lkag" => true,
             "onff" | "scls" | "reqc" | "skc" | "ovl2" => true,
             _ => Boosts::reads(key),
         };
         let aura = row.param("efta").is_some();
-        let area = area(row, if aura { 2 } else { 1 });
+        let lies = !aura && matches!(row.param("efr"), Some(&[3, ..]));
+        let kind = if lies { 3 } else { 1 + i64::from(aura) };
+        let area = area(row, kind);
         let near = |a: Area| match a.shape {
+            Shape::CircleAroundCaster if lies => a.whom == 7,
             Shape::CircleAroundCaster => matches!(a.whom, 4 | 5),
             Shape::Chain => matches!(a.whom, 4 | 5 | 7),
             _ => false,
@@ -918,10 +939,19 @@ impl RefData {
             }),
             _ => None,
         };
+        // With the states that `'curl'` ends, which the server does not have.
+        let cures = match (row.param("curt"), row.param("curl")) {
+            (Some(&[63, points, ..]), _) => Some(Cure {
+                points: whole(points)?,
+                most: usize::try_from(row.param_after("rcur")?).ok()?,
+            }),
+            (None, None) => None,
+            _ => return None,
+        };
         let dura_ms = match row.column_68() {
             3 if upkeep.is_some() => None,
             3 => Some(row.duration_ms()?),
-            0 if heals => None,
+            0 if heals || cures.is_some() => None,
             _ => return None,
         };
         let music = match (row.param_after("scls"), row.param_after("reqc")) {
@@ -989,6 +1019,7 @@ impl RefData {
             reach: row.action_range().unwrap_or(0.0),
             area: area.filter(|_| !imbue),
             aura,
+            lies,
             most_defense: most("defp", 2),
             most_stat: most("stri", 1).or_else(|| most("inti", 1)),
             dura_ms,
@@ -1001,6 +1032,7 @@ impl RefData {
             draws: row.param_after("lkag").and_then(whole),
             heal,
             revives,
+            cures,
             kept: row.param("cbuf").is_some(),
             group_id: row.group_id(),
             level: row.basic_level(),
@@ -1292,14 +1324,15 @@ fn cast(skill: u32, row: &SkillDataRow) -> Cast {
     }
 }
 
-/// The attack `skill` of `row`, reaching `reach`; `None` for a row without
-/// `'att'`.
+/// The attack `skill` of `row`, reaching `reach`.
 fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
+    let taunt = u32::try_from(row.param_after("tant").unwrap_or(0)).ok()?;
     Some(AttackSkill {
         cast: cast(u32::try_from(skill).ok()?, row),
         chain: row.chain_code().and_then(|next| u32::try_from(next).ok()),
         hits: row.hit_count(),
-        percent: u16::try_from(row.attack_percent()?).ok()?,
+        harmless: row.param("att").is_none().then_some(1 + taunt),
+        percent: u16::try_from(row.attack_percent().unwrap_or(0)).ok()?,
         adds: attack_adds(row),
         critical: row.param_after("att").is_some_and(|kind| kind & 4 != 0),
         magical: row.param_after("att").is_some_and(|kind| kind & 8 != 0),
@@ -1315,9 +1348,10 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
     })
 }
 
-/// The area of a skill: its `'efr'` of `kind`, 1 (whom a hit or a cast takes in) or 2
-/// (an aura, whose number the original does not read), with its shape, its radius, how many it hits with the target, 0 for any number, and how
-/// much less each takes than the one before, in percent [F OpenVSRO, e404152d5].
+/// The area of a skill: its `'efr'` of `kind`, 1 (whom a hit or a cast takes in), 2 (an
+/// aura, whose number the original does not read) or 3 (what it leaves on the ground),
+/// with its shape, its radius, how many it hits with the target, 0 for any number, and
+/// how much less each takes than the one before, in percent [F OpenVSRO, e404152d5].
 pub(crate) fn area(row: &SkillDataRow, kind: i64) -> Option<Area> {
     let &[of, shape, radius, most, less, whom] = row.param("efr")? else {
         return None;
@@ -1490,6 +1524,7 @@ mod tests {
                 ..Cast::default()
             },
             hits: 2,
+            harmless: None,
             percent: 60,
             critical: true,
             dru: true,
@@ -1505,6 +1540,7 @@ mod tests {
                 ..Cast::default()
             },
             hits: 1,
+            harmless: None,
             percent: 150,
             critical: true,
             dru: true,
@@ -1561,6 +1597,7 @@ mod tests {
             },
             chain: None,
             hits: 1,
+            harmless: None,
             percent: 143,
             adds: (15.0, 18.0),
             critical: true,
@@ -1601,6 +1638,7 @@ mod tests {
                 ..Cast::default()
             },
             hits: 2,
+            harmless: None,
             percent: 60,
             critical: true,
             dru: true,
@@ -1624,6 +1662,7 @@ mod tests {
                 ..Cast::default()
             },
             hits: 1,
+            harmless: None,
             percent: 117,
             critical: true,
             dru: true,

@@ -610,7 +610,11 @@ fn resolve(world: &World, uid: u32, skill: Option<u32>) -> Option<AttackSkill> {
     let held = weapon(&world.player(uid)?.character);
     let boosts = world.boosts(uid);
     match skill {
-        Some(id) => world.refdata().attack_skill(id, held, &boosts),
+        Some(id) => {
+            let skill = world.refdata().attack_skill(id, held, &boosts)?;
+            let whole = skill.harmless.is_none() || ailment::only_brings(world.refdata(), id);
+            whole.then_some(skill)
+        }
         None => world.refdata().basic_attack(held, &boosts),
     }
 }
@@ -698,6 +702,9 @@ fn land(world: &mut World, uid: u32, attack: Attack, instance: u32) {
         for on in buff::finish(world, uid, &buff, instance, on) {
             if let Some(revival) = &buff.revives {
                 death::offer(world, uid, on, revival);
+            }
+            if let Some(cure) = &buff.cures {
+                ailment::cure(world, on, [cure.points; 5], cure.most);
             }
         }
         return;
@@ -938,8 +945,14 @@ fn landed(world: &mut World, uid: u32, skill: &AttackSkill, tolls: Vec<(u32, Tol
         world.stir(uid);
     }
     for (target, toll) in tolls {
+        if skill.harmless.is_some() {
+            // It tells the states, which else go with what a hit took.
+            tell_hp(world, target, BARS_SOURCE_DAMAGE);
+        }
         if world.monster(target).is_none() {
             blow::hurt(world, target, skill.cast.skill, toll, true);
+        } else if let Some(threat) = skill.harmless {
+            threaten(world, uid, target, threat);
         } else if toll.dealt > 0 {
             lost(world, uid, target, toll.dealt, BARS_SOURCE_DAMAGE);
         }
@@ -948,20 +961,17 @@ fn landed(world: &mut World, uid: u32, skill: &AttackSkill, tolls: Vec<(u32, Tol
 }
 
 /// Monster `uid` lost `damage` by `source`, which counts for the character `by`,
-/// or whose companion that is, and its threat for whom [`buff::threats`] says, that of a
-/// burn too, unlike in the original [F OpenVSRO, e404152d5]: who has the monster selected
-/// is told its HP ([`tell_hp`]), who sees it its death (0x30BF) if it died of it, and the
-/// modules either way.
+/// or whose companion that is, and threatens it as much, a burn too, unlike in the
+/// original [F OpenVSRO, e404152d5]: who has the monster selected is told its HP
+/// ([`tell_hp`]), who sees it its death (0x30BF) if it died of it, and the modules either
+/// way.
 pub(super) fn lost(world: &mut World, by: u32, uid: u32, damage: u32, source: u16) {
     tell_hp(world, uid, source);
     let master = world.master(by);
     let monster = world.monster_mut(uid).expect("it is there to lose HP");
     monster.hurt(master, damage);
     if monster.hp > 0 {
-        for (by, part) in buff::threats(world, by, damage) {
-            world.hurt(by, uid, part);
-        }
-        return;
+        return threaten(world, by, uid, damage);
     }
     monster.walk = None;
     let dead = EntityStateUpdate {
@@ -973,6 +983,13 @@ pub(super) fn lost(world: &mut World, by: u32, uid: u32, damage: u32, source: u1
     let observers = world.observers(uid);
     world.broadcast(&observers, Packet::EntityStateUpdate(dead));
     world.killed(master, uid);
+}
+
+/// The character or companion `by` threatens monster `uid`, for whom [`buff::threats`] says.
+fn threaten(world: &mut World, by: u32, uid: u32, threat: u32) {
+    for (by, part) in buff::threats(world, by, threat) {
+        world.hurt(by, uid, part);
+    }
 }
 
 /// Monster `uid` dies at once. With `by` it is of a hit of that character with

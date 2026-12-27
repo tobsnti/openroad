@@ -80,6 +80,7 @@ and the resolved type selects the per-record parser:
 
 | Resolves via | Type | Record parser |
 |---|---|---|
+| the id `0xFFFFFFFF`, in no table | Skill object | `parse_skill` |
 | itemdata, `is_equipment()` | Item (equipment) | `parse_item` (opt level) |
 | itemdata, TypeID 3/3/8 or 3/3/9 | Item (named) | `parse_item` (name) |
 | itemdata, `is_gold()` | Item (gold) | `parse_item` (amount) |
@@ -293,6 +294,19 @@ otherwise abort the batch as `Unknown`.
 | +0x04 | unique_id | u32 | |
 | +0x08 | position | 16 B | matches the teleportbuilding.txt row exactly |
 | +0x18 | tail | 12 B | **layout unknown**, kept whole (`SpawnKind::Structure { tail }`) |
+
+### Skill object — a trap or a healing circle (`parse_skill`)
+
+What a skill leaves on the ground: no table row, no model, only the effect of
+its skill. 30 bytes [F OpenVSRO, e404152d5]; no capture has one yet.
+
+| Offset | Field | Type | Notes |
+|---|---|---|---|
+| +0x00 | ref_id | u32 | `0xFFFFFFFF` (`NO_MODEL`) |
+| +0x04 | unknown | u16 | 0x54, meaning [U] |
+| +0x06 | skill_id | u32 | skilldata id; the effect is "Skill Object" in `skilleffect.txt` |
+| +0x0A | unique_id | u32 | |
+| +0x0E | position | 16 B | |
 
 ## Despawn payload
 

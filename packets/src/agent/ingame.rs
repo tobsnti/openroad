@@ -1676,7 +1676,7 @@ impl From<ObjectActionResponse> for Bytes {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DamageValue {
     /// Wire `kind` byte: 1 = standard, 2 = critical, either with 4 in berserk,
-    /// other = UNKNOWN outcome.
+    /// 1 with 0x10 for a hit that only brings states, other = UNKNOWN outcome.
     pub kind: u8,
     /// 24-bit on the wire; values above `0xFF_FFFF` cannot be encoded.
     pub amount: u32,
@@ -1691,16 +1691,24 @@ impl DamageValue {
     /// Joins either of the two when the attacker is in berserk
     /// `[F OpenVSRO, e404152d5]`.
     pub const BERSERK: u8 = 4;
+    /// Joins the ordinary one of a skill that deals no damage but brings states
+    /// `[F OpenVSRO, e404152d5]`.
+    pub const STATES_ALONE: u8 = 0x10;
 
     pub fn is_critical(&self) -> bool {
         self.kind & !Self::BERSERK == Self::KIND_CRITICAL
+    }
+
+    /// Whether it says of no damage at all, not even of 0.
+    pub fn is_states_alone(&self) -> bool {
+        self.kind & Self::STATES_ALONE != 0
     }
 
     /// True for a `kind` that is neither an ordinary nor a critical hit — an
     /// outcome the presentation layer must treat as log-only rather than as
     /// a plain hit.
     pub fn is_unknown_kind(&self) -> bool {
-        let kind = self.kind & !Self::BERSERK;
+        let kind = self.kind & !(Self::BERSERK | Self::STATES_ALONE);
         !matches!(kind, Self::KIND_NORMAL | Self::KIND_CRITICAL)
     }
 }

@@ -761,8 +761,8 @@ impl World {
         }
     }
 
-    /// Tells the modules that the character `by` took `damage` off `monster`,
-    /// which lives on ([`Registrar::on_hurt`]).
+    /// Tells the modules that the character `by` took `damage` off `monster`, or
+    /// threatens it as much, which lives on ([`Registrar::on_hurt`]).
     pub(crate) fn hurt(&mut self, by: u32, monster: u32, damage: u32) {
         for hook in &self.registrar().hurts {
             hook(self, by, monster, damage);

@@ -22,6 +22,7 @@ use super::damage::comes_up;
 use super::{blow, target};
 use crate::boosts::{Boosts, Value};
 use crate::features::movement::api::{halt, update_speeds};
+use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::tick::{steps, Stage, STEPS_PER_SECOND};
 use crate::values;
@@ -187,22 +188,37 @@ struct Running {
     takes_at: u64,
 }
 
+/// Whether the row of `skill`, which deals no damage, has a state to bring and nothing that
+/// is not read, so that nobody pays for a skill that does less than its row says.
+pub(super) fn only_brings(refdata: &RefData, skill: u32) -> bool {
+    let brings = |key| KINDS.iter().any(|kind| kind.key == key);
+    let read = |key| brings(key) || matches!(key, "tant" | "efr" | "getv" | "reqi");
+    let row = refdata.skill(skill);
+    row.is_some_and(|row| {
+        row.params().any(|(key, _)| brings(key)) && row.params().all(|(key, _)| read(key))
+    })
+}
+
 /// `struck` hits of the character `by` landed on `uid`, with the states of `skill`. A
 /// mount gets none.
 pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u32) {
-    let resists = match world.monster(uid) {
-        Some(monster) => (monster.hp > 0).then_some(monster.data.resists),
-        None => (lives(world, uid) && !world.rides(uid)).then(RefObjChar::default),
+    let (there, resists) = match world.monster(uid) {
+        Some(monster) => (monster.hp > 0, Some(monster.data.resists)),
+        None => (lives(world, uid) && !world.rides(uid), None),
     };
-    let Some(resists) = resists else {
+    if !there {
         return;
-    };
+    }
+    let boosts = world.boosts(uid);
     let row = world.refdata().skill(skill);
     let arguments = |kind: &'static Kind| {
         let arguments = row?.param(kind.key)?;
         let at = |n: usize| arguments.get(n).copied().unwrap_or(0);
-        let comes_through = 100 - (kind.resist)(&resists).min(100);
-        let strength = at(0) as u32 * comes_through / 100;
+        let strength = at(0) as u32;
+        let strength = match &resists {
+            Some(monster) => strength * (100 - (kind.resist)(monster).min(100)) / 100,
+            None => boosts.weakened(strength, kind.ailment as usize),
+        };
         Some((kind, strength, at(1) as i32, at(2) as u32))
     };
     let states: Vec<_> = KINDS.iter().filter_map(arguments).collect();
@@ -249,15 +265,23 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
     }
 }
 
-/// Each state of `uid` ends as much sooner as so many points of its strength last as a
-/// pill has against it in `points`, its `Param1..5` [F OpenVSRO, e404152d5].
-pub(super) fn cure(world: &mut World, uid: u32, points: [u32; 5]) {
+/// The states of `uid`, at most so many of them as `most`, end as much sooner as so many
+/// points of their strength last as there are against each in `points`, in the order of
+/// the `Param1..5` of a pill. Chance says which, if it has more [F OpenVSRO, e404152d5].
+pub(super) fn cure(world: &mut World, uid: u32, points: [u32; 5], most: usize) {
     let now = world.steps();
+    let running = world.state::<Ailments>().of.get(&uid);
+    let mut cured: Vec<usize> = (0..running.map_or(0, |s| s.running.len())).collect();
+    if cured.len() > most {
+        world.chance().shuffle(&mut cured);
+        cured.truncate(most);
+    }
     let Ailments { of, still, .. } = world.state_mut();
     let Some(sufferer) = of.get_mut(&uid) else {
         return;
     };
-    for r in &mut sufferer.running {
+    for n in cured {
+        let r = &mut sufferer.running[n];
         let sooner = steps(points[r.kind.pill] * r.kind.point_ms);
         r.ends = r.ends.saturating_sub(sooner).max(now);
         if matches!(r.kind.effect, Effect::Freezes) {

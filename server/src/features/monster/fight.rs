@@ -276,7 +276,10 @@ pub(super) fn fights(world: &World, uid: u32) -> bool {
 
 /// Whom the calm `monster` with `uid` goes for: the nearest of those, a pet as well as
 /// its owner [F OpenVSRO, e404152d5], whom it sees and can attack, if it attacks of
-/// itself, looks around at this turn and fewer than [`MOST`] are after that one.
+/// itself, looks around at this turn and fewer than [`MOST`] are after that one. A buff may
+/// hide both from it while it looks ([`Boosts::unseen_by`]).
+///
+/// [`Boosts::unseen_by`]: crate::boosts::Boosts::unseen_by
 pub(super) fn sees(
     world: &World,
     uid: u32,
@@ -303,7 +306,12 @@ pub(super) fn sees(
         let there = in_world(stands(world, foe)?.0);
         Some((span(here, there), foe))
     });
-    let seen = gaps.filter(|(gap, _)| *gap <= sight);
+    let hidden = |foe: u32| {
+        let owner = world.companion(foe).map_or(foe, |pet| pet.owner);
+        let boosts = world.boosts(owner);
+        boosts.unseen_by(monster.data.rarity, monster.data.level)
+    };
+    let seen = gaps.filter(|(gap, foe)| *gap <= sight && !hidden(*foe));
     let (_, foe) = seen.min_by(|a, b| a.0.total_cmp(&b.0))?;
     let hunting = world.state::<Fights>().hunting(foe).count();
     (hunting < MOST).then_some(foe)

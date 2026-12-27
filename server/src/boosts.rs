@@ -61,6 +61,14 @@ pub struct Boosts {
     /// The percent that a physical and a magical hit on the character loses of
     /// its damage.
     spared: [f32; 2],
+    /// Which monsters pass the character by ([`Boosts::unseen_by`]): the bits of their
+    /// kinds, and the highest level of them (`'pola'`).
+    unseen: [i64; 2],
+    /// The percent of its strength that each state loses which comes onto the character, in
+    /// the order of the bits of `'bgra'` ([`Boosts::weakened`]).
+    resists: [u32; 6],
+    /// The percent of each hit on the character that costs it MP instead (`'dgmp'`).
+    pub by_mp: u32,
     /// The imbue that runs: one at most, since all of them hold one place.
     pub imbue: Option<Imbue>,
 }
@@ -137,6 +145,11 @@ impl Boosts {
                 boosts.spared[at] = arg("odar", 1) as f32;
             }
         }
+        boosts.unseen = [arg("pola", 0), arg("pola", 1)];
+        let percent = |key, at| u32::try_from(arg(key, at)).unwrap_or(0).min(100);
+        let resists = |n: i64| ((arg("bgra", 0) >> n) & 1) as u32 * percent("bgra", 1);
+        boosts.resists = [0, 1, 2, 3, 4, 5].map(resists);
+        boosts.by_mp = percent("dgmp", 0);
         let percent = row.attack_percent().filter(|_| row.activity() == 1);
         boosts.imbue = percent.map(|percent| Imbue {
             skill: row.id(),
@@ -156,7 +169,8 @@ impl Boosts {
 
     /// Whether [`Boosts::of`] reads the parameter `key`.
     pub fn reads(key: &str) -> bool {
-        matches!(key, "br" | "odar") || KEYS.iter().any(|(read, ..)| *read == key)
+        let read = matches!(key, "br" | "odar" | "pola" | "bgra" | "dgmp");
+        read || KEYS.iter().any(|(read, ..)| *read == key)
     }
 
     /// It adds to each of `values` at most `percent` of what the character `has` of it, in
@@ -183,6 +197,12 @@ impl Boosts {
         1.0 - self.spared[usize::from(magical)] / 100.0
     }
 
+    /// What is left of the `strength` of the state with the bit `n` of `'bgra'` for the
+    /// character [F OpenVSRO, e404152d5].
+    pub fn weakened(&self, strength: u32, n: usize) -> u32 {
+        strength * 100u32.saturating_sub(self.resists[n]) / 100
+    }
+
     /// Whether anything is added to a value; an imbue adds to none.
     pub fn changes_any(&self) -> bool {
         let values = self.fixed.iter().chain(&self.percent);
@@ -192,6 +212,21 @@ impl Boosts {
     /// Whether anything is added to `value`.
     pub fn changes(&self, value: Value) -> bool {
         self.fixed[value as usize] != 0.0 || self.percent[value as usize] != 0.0
+    }
+
+    /// Whether a monster of this `rarity` and `level` passes the character by while it looks
+    /// for whom to attack: a common one by the first bit, then a champion, a unique one and
+    /// one of rarity 6 [F OpenVSRO, e404152d5].
+    pub fn unseen_by(&self, rarity: u8, level: u8) -> bool {
+        let [kinds, most] = self.unseen;
+        let kind = match rarity & 0xf {
+            0 => 1,
+            1 => 2,
+            3 => 4,
+            6 => 8,
+            _ => 0,
+        };
+        kinds & kind != 0 && i64::from(level) <= most
     }
 }
 
@@ -207,6 +242,12 @@ impl Sum for Boosts {
             for (sum, taken) in lost.chain(sum.spared.iter_mut().zip(boosts.spared)) {
                 *sum += taken - *sum * taken / 100.0;
             }
+            let ([kinds, most], [others, higher]) = (sum.unseen, boosts.unseen);
+            sum.unseen = [kinds | others, most.max(higher)];
+            for (sum, resists) in sum.resists.iter_mut().zip(boosts.resists) {
+                *sum += resists;
+            }
+            sum.by_mp = sum.by_mp.max(boosts.by_mp);
             sum.imbue = sum.imbue.or(boosts.imbue);
             sum
         })
@@ -250,6 +291,16 @@ mod tests {
         assert_eq!(blocks("7"), [10.0, 0.0]);
         assert_eq!(blocks("11"), [0.0, 10.0]);
         assert_eq!(blocks("15"), [10.0, 10.0]);
+    }
+
+    /// `'bgra' 9 18` takes 18 % off the strength of the states 0 and 3, and two such 36 %.
+    #[test]
+    fn a_resistance_is_for_the_states_its_mask_names() {
+        let one = boosts(&["1650946657", "9", "18"]);
+        let both: Boosts = [one, one].into_iter().sum();
+        let left = |boosts: Boosts| [0, 1, 2, 3, 4, 5].map(|n| boosts.weakened(100, n));
+        assert_eq!(left(one), [82, 100, 100, 82, 100, 100]);
+        assert_eq!(left(both), [64, 100, 100, 64, 100, 100]);
     }
 
     /// `'odar' 7 20` takes a fifth off a physical hit and nothing off a magical

@@ -652,8 +652,10 @@ fn queue_damage_popups(
                 }
                 continue;
             }
-            // every other payload-less arm carries no popup (#547)
-            let Some(value) = hit.value() else { continue };
+            // every other payload-less arm carries no popup (#547), nor does a hit that
+            // brings states alone: a 0 would say that it did nothing [assumed].
+            let value = hit.value().filter(|value| !value.is_states_alone());
+            let Some(value) = value else { continue };
             let killing_blow = hit.killing_blow;
             total += value.amount;
             let Some(anchor) = anchor else {

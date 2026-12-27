@@ -10,14 +10,18 @@ use packets::Packet;
 
 use super::fight::{walk_to, BESIDE};
 use super::hero;
-use crate::features::testing::fight::{lair, over};
-use crate::features::testing::{character, send, shard, REGION};
+use crate::features::testing::fight::{cast, lair, learn_one, over};
+use crate::features::testing::{character, send, shard, steps, REGION};
+use crate::refdata::RefData;
 use crate::store::Character;
 use crate::world::{SessionId, World};
 
 /// The characters of `cast` in the game with those of the rows `npcpos`.
 fn hunted(npcpos: &str, cast: Vec<Character>) -> (World, Vec<(SessionId, u32)>) {
-    let mut refdata = lair(npcpos, "0");
+    hunted_in(lair(npcpos, "0"), cast)
+}
+
+fn hunted_in(mut refdata: RefData, cast: Vec<Character>) -> (World, Vec<(SessionId, u32)>) {
     for nest in &mut refdata.nests {
         nest.tactics.sight = 100.0;
         nest.tactics.aggressive = true;
@@ -52,6 +56,24 @@ fn a_monster_attacks_who_comes_in_sight() {
     assert_eq!(blows(&mut world, s, 300), []);
     walk_to(&mut world, s, REGION, 1029);
     assert!(!blows(&mut world, s, 300).is_empty());
+}
+
+/// It passes Hero by while a buff hides him from its kind, 1 for a common one, up to its
+/// level.
+#[test]
+fn a_monster_passes_by_who_is_hidden_from_it() {
+    for (from, hidden) in [("1 1", true), ("1 0", false), ("2 1", false)] {
+        let mut refdata = lair("1933\t25000\t1119.0\t0.0\t1419.0\r\n", "0");
+        let hides = format!("155 302 1 2 0 0 0 0 0 dura 60000 pola {from}");
+        let skills = vec![learn_one(&mut refdata, &hides, false)];
+        let (mut world, all) = hunted_in(refdata, vec![Character { skills, ..hero() }]);
+        let (s, hero) = all[0];
+        send(&mut world, s, cast(155));
+        steps(&mut world, 30);
+        walk_to(&mut world, s, REGION, 1029);
+        let struck = blows(&mut world, s, 300).iter().any(|(_, by)| *by != hero);
+        assert_eq!(struck, !hidden, "{from}");
+    }
 }
 
 /// Eight come up beside Hero. For 3 s they do nothing; then, as each looks

@@ -20,7 +20,7 @@ use packets::agent::ingame::{
 use packets::Packet;
 
 use super::whom::{hp_left, whom};
-use super::{music, scroll};
+use super::{ground, music, scroll};
 use crate::boosts::{Boosts, Value};
 use crate::casting;
 use crate::features::movement::api::update_speeds;
@@ -84,7 +84,8 @@ pub(super) struct Active {
     pub since: u64,
     /// The HP and MP it gives each time, if it heals and is no aura ([`spread`]).
     gives: Option<(u32, u32)>,
-    /// Whose aura or link it is, if it came from another, and the instance it has there.
+    /// Whose aura or link it is, if it came from another, and the instance it has there, or
+    /// the object on the ground it came from ([`ground`]).
     pub of: Option<(u32, u32)>,
     /// Whom its caster tied to them with it. This end of a link only says that it runs:
     /// it holds no place, adds nothing, and is shown to nobody who comes later
@@ -201,7 +202,7 @@ pub(crate) fn begin(world: &mut World, uid: u32, buff: &Buff, target: Option<u32
 /// the buffs cast here only FRENZYA_DAMAGE has both a casting time, 500 ms, and
 /// one that gives way.
 ///
-/// Whom it was on, for what else it does to them ([`Buff::revives`]).
+/// Whom it was on, for what else it does to them ([`Buff::revives`], [`Buff::cures`]).
 pub(crate) fn finish(
     world: &mut World,
     uid: u32,
@@ -226,12 +227,13 @@ pub(crate) fn finish(
         };
         world.broadcast(&observers, Packet::SkillEnd(ended));
     }
-    let on = match buff.aura {
+    let on = match buff.aura || buff.lies {
         true => vec![(uid, 100)],
         false => whom(world, uid, buff, on),
     };
-    for on in &on {
-        give(world, uid, buff, *on, None);
+    match buff.lies {
+        true => ground::lay(world, uid, buff),
+        false => on.iter().for_each(|on| give(world, uid, buff, *on, None)),
     }
     casting::pay(world, uid, &buff.cast);
     on.into_iter().map(|(uid, _)| uid).collect()
@@ -244,7 +246,13 @@ pub(crate) fn finish(
 /// what raises the dead on the living [F OpenVSRO, e404152d5]) and then of the end of the
 /// one it takes the place of (0xB072 0 to 2 ms after the 0xB0BD of an imbue, 12 of 12)
 /// [V capture, peer vSRO].
-fn give(world: &mut World, by: u32, buff: &Buff, (uid, share): (u32, u32), aura: Option<u32>) {
+pub(super) fn give(
+    world: &mut World,
+    by: u32,
+    buff: &Buff,
+    (uid, share): (u32, u32),
+    aura: Option<u32>,
+) {
     let Ok(replaced) = place(world, uid, buff) else {
         return;
     };
@@ -368,7 +376,7 @@ fn restore(world: &mut World, by: u32, heal: &Heal, uid: u32, (hp, mp): (u32, u3
 /// GroupID that is not [`Buff::kept`] refuses it if of a higher level, or else
 /// gives way to it; any other must leave it its places. The instance of the
 /// buff it takes the place of, or the refusal.
-fn place(world: &World, uid: u32, buff: &Buff) -> Result<Option<u32>, u16> {
+pub(super) fn place(world: &World, uid: u32, buff: &Buff) -> Result<Option<u32>, u16> {
     let same = |b: &&Active| b.buff.group_id == buff.group_id && !b.buff.kept;
     let held = on(world, uid).flat_map(|b| b.buff.places);
     match on(world, uid).find(same) {
@@ -407,6 +415,7 @@ fn step(world: &mut World) {
         end(world, uid, |b| ending.contains(&b.instance));
     }
     music::step(world);
+    ground::step(world);
     spread(world);
     part(world);
 }

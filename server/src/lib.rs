@@ -37,6 +37,7 @@ mod registrar;
 pub mod runtime;
 mod shown;
 mod sight;
+mod skill_object;
 pub mod store;
 mod talk;
 pub mod tick;
