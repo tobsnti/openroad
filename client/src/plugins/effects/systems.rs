@@ -233,8 +233,8 @@ pub fn tick_effect_nodes(
                         // dedicated ribbon mesh every particle lifetime,
                         // grinding the render mesh allocator (slab-allocator
                         // use-after-free error spam); the pooled entity
-                        // keeps its mesh and update_effect_trails clears
-                        // the parked ribbon.
+                        // keeps its mesh, and reset_pooled_particle starts
+                        // the ribbon anew.
                         //
                         // try_insert, NOT insert: under a one-shot wrapper
                         // the parent emitter is Once too, and its recursive
