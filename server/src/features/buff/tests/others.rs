@@ -81,13 +81,20 @@ const FROM_TARGET: [&str; 2] = [
     "11449 750 1 2 0 2000 2000 0 0 efr 1 6 100 3 50 4 heal 0 0 100 0 mwmh 150",
 ];
 
-/// Hero, who learned [`HEAL`], [`GUARDS`], [`CLERIC`], [`CYCLE`], [`BLESSING`], [`AURA`]
-/// and [`DRAWING`], and Second, `away` units east of him, with a wall across the region
-/// `wall` units east of him, if any, and the Mangnyang: the world and the sessions and
-/// uids of the two.
+/// SKILL_EU_CLERIC_BLESSA_STR_B_09 and SKILL_EU_CLERIC_BLESSA_INT_A_01, here with the
+/// sword and for 1 MP.
+const STATS: [&str; 2] = [
+    "11952 804 9 2 0 500 500 1694498854 1 lnks 5 1500 4 1 dura 1800000 stri 48 50 reqi 6 2",
+    "11954 805 1 2 0 500 500 1711276071 1 lnks 6 1500 4 1 dura 1800000 inti 9 50 reqi 6 2",
+];
+
+/// Hero, who learned [`HEAL`], [`GUARDS`], [`CLERIC`], [`CYCLE`], [`BLESSING`], [`AURA`],
+/// [`DRAWING`] and [`STATS`], and Second, `away` units east of him, with a wall across the
+/// region `wall` units east of him, if any, and the Mangnyang: the world and the sessions
+/// and uids of the two.
 fn pair(away: f32, wall: Option<f32>) -> (World, [SessionId; 2], [u32; 2]) {
     let mut refdata = lair(MANGNYANG, "0");
-    let guards = [GUARDS, DRAWING].concat();
+    let guards = [GUARDS, DRAWING, STATS].concat();
     let guards = guards.into_iter();
     let guards = Vec::from_iter(guards.map(|guard| learn_aid(&mut refdata, guard, false)));
     let others = [HEAL, CLERIC[0], CLERIC[1], CYCLE, BLESSING];
@@ -534,6 +541,42 @@ fn a_blessing_adds_no_more_than_the_defense() {
         let boosts = world.boosts(second);
         assert_eq!(boosts.on(Value::PhyDefense, 0.0), defense);
     }
+}
+
+/// [`STATS`] add 48 STR, but no more than half of the 20 there are, and 9 INT. Who gets
+/// them is told, with the HP and MP that come of them, and again when one ends
+/// [F OpenVSRO, e404152d5].
+#[test]
+fn a_blessing_adds_str_or_int() {
+    let (mut world, [a, b], [hero, second]) = pair(20.0, None);
+    let had = of(&mut world, second).clone();
+    let with = |strength, intellect| {
+        let c = Character {
+            strength,
+            intellect,
+            ..had.clone()
+        };
+        let (max_hp, max_mp) = maxima(&c, &Boosts::default());
+        (strength, intellect, max_hp, max_mp)
+    };
+    let mut told = vec![];
+    for (session, request) in [
+        (a, cast(11952, second)),
+        (a, cast(11954, second)),
+        (b, cancel(11952, None)),
+    ] {
+        send(&mut world, session, request);
+        let sent = over(&mut world, b, 20).into_iter();
+        let stats = sent.filter_map(|(_, packet)| match packet {
+            Packet::CharacterStatsUpdate(v) => {
+                Some((v.strength, v.intelligence, v.max_hp, v.max_mp))
+            }
+            _ => None,
+        });
+        told.extend(stats.last());
+    }
+    assert_eq!(told, [with(30, 20), with(30, 29), with(20, 29)]);
+    assert!(!world.boosts(hero).changes_any());
 }
 
 /// What `session` is told of auras over `steps` steps: whom they are on, and the byte
