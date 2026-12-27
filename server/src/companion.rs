@@ -12,7 +12,6 @@ use packets::agent::character_data::EntityState;
 use packets::agent::entity_spawn::{Interaction, SpawnKind, SpawnedEntity};
 use packets::agent::ingame::{EntitySpeedUpdate, LIFE_STATE_ALIVE, MOTION_STATE_RUN};
 use packets::agent::pet::CosKind;
-use packets::region::is_dungeon;
 use packets::Packet;
 
 use crate::refdata::MonsterRef;
@@ -99,13 +98,9 @@ impl World {
 
     /// The companion `uid` runs to `goal` at `speed`, or up to the first wall on
     /// the way. Whoever sees it is told a new speed (0x30D0) and the whole way, as
-    /// with a monster. At a wall it stands until there is a way, and nothing walks
-    /// in a dungeon ([`crate::walk`]).
+    /// with a monster. At a wall it stands until there is a way.
     pub(crate) fn send_companion(&mut self, uid: u32, goal: Point, speed: f32) {
         let companion = self.companion(uid).expect("whoever sends one has it");
-        if is_dungeon(companion.position.region) {
-            return;
-        }
         let ground = &self.refdata().ground;
         let at = ground.place(companion.walk, companion.position);
         let from = walk::in_world(at);

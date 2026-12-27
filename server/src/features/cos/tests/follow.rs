@@ -90,6 +90,28 @@ fn a_pet_goes_around_corners_after_its_owner() {
     assert!(stands && away <= 66.0, "it is at {x}, {z}");
 }
 
+/// The wolf comes through three rooms of 40 units each.
+#[test]
+fn a_pet_runs_after_its_owner_in_a_dungeon() {
+    let inside = |name, x| {
+        let mut character = character(name, x, 1419.0);
+        character.position.region = 0x8001;
+        character
+    };
+    let mut hero = inside("Hero", 100.0);
+    hero.bag = vec![Item::one(FLUTE, 7488)];
+    let mut refdata = refdata();
+    for x in [100.0, 60.0, 20.0] {
+        let room = Position { x, ..hero.position };
+        refdata.ground = refdata.ground.with_floor(room, 0.0, 8);
+    }
+    let (mut world, who) = shard(refdata, |_| {}, vec![hero, inside("Ada", 90.0)]);
+    let wolf = called(&mut world, [who[0], who[1]]);
+    world.player_mut(who[0].1).unwrap().character.position.x = 20.0;
+    steps(&mut world, 90);
+    assert_eq!(at(&world, wolf), (27.2, 1419.0, true));
+}
+
 /// From 80 units on it is faster than an owner who runs, and runs after one who
 /// walks.
 #[test]
