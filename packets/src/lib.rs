@@ -790,19 +790,24 @@ packets! {
 
     0x70EA => GameGuideFlagRequest { c2s, rate: Action },
 
-    // Consignment "avatar market" (see agent/consignment.rs,
-    // docs/net-mail-consignment-0x7309.md). Spec-derived: no packet_dump exists
-    // for any of these yet. 0xB509's records are variable-length and their width
-    // depends on the client's itemdata, so its list stays raw behind a
-    // resolver-taking accessor.
-    //
-    // Two siblings stay unwired because their bodies are entirely unverified —
-    // the consignment register/unregister REQUESTS. Wiring them needs
-    // packet_dump/0x7508.log and 0x7509.log respectively.
+    // Consignment (see agent/consignment.rs). The empty 0x7507, with which the
+    // original client tells that its window closed, has no reader in the
+    // original server either.
+    0x7506 => ConsignmentItemRequest { c2s, rate: Action },
+    0x7508 => ConsignmentRegisterRequest { c2s, rate: Action },
+    0x7509 => ConsignmentUnregisterRequest { c2s, rate: Action },
+    0x750A => ConsignmentBuyRequest { c2s, rate: Action },
+    0x750B => ConsignmentSettleRequest { c2s, rate: Action },
+    0x750C => ConsignmentSearchRequest { c2s, rate: Action },
     0x750E => ConsignmentListRequest { c2s, rate: Action },
-    0xB50E => ConsignmentListResponse { s2c },
+    0x350D => ConsignmentUpdate { s2c },
+    0xB506 => ConsignmentItemResponse { s2c },
     0xB508 => ConsignmentRegisterResponse { s2c },
     0xB509 => ConsignmentUnregisterResponse { s2c },
+    0xB50A => ConsignmentBuyResponse { s2c },
+    0xB50B => ConsignmentSettleResponse { s2c },
+    0xB50C => ConsignmentSearchResponse { s2c },
+    0xB50E => ConsignmentListResponse { s2c },
 
     // Letters (agent/letter.rs). Of a new one tells 0x3B07, by the friends.
     0x730B => LetterListRequest { c2s, rate: Rare },

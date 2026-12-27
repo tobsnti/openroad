@@ -29,12 +29,12 @@ pub(crate) fn register(r: &mut Registrar) {
 }
 
 /// The value the original gives a character's occupation when an NPC agrees to
-/// talk about an option: 5 for a talk, 6 for a menu such as a store, and none
-/// for the trade between the towns with who has no rates for it [F OpenVSRO,
-/// e404152d5]. With the store of a warehouse keeper open the vSRO server left
-/// both walks (0x7021) unanswered, as the rule of 6 says, and answered the six
-/// just before and after (`c2s/0x7021.log`, 2026-08-17 12:02) [V capture, peer
-/// vSRO].
+/// talk about an option: 5 for a talk, 9 for the consignment, 6 for any other
+/// menu such as a store, and none for the trade between the towns with who has no
+/// rates for it [F OpenVSRO, e404152d5]. With the store of a warehouse keeper
+/// open the vSRO server left both walks (0x7021) unanswered, as the rule of 6
+/// says, and answered the six just before and after (`c2s/0x7021.log`,
+/// 2026-08-17 12:02) [V capture, peer vSRO].
 pub(crate) fn occupation(world: &World, uid: u32) -> u8 {
     let visit = world.state::<Visits>().0.get(&uid);
     let has_rates = |npc| {
@@ -45,6 +45,7 @@ pub(crate) fn occupation(world: &World, uid: u32) -> u8 {
         None => 0,
         Some((npc, placed::TRADE)) if !has_rates(npc) => 0,
         Some((_, placed::TALK | 0x0A)) => TALK,
+        Some((_, placed::CONSIGNMENT)) => CONSIGNMENT,
         Some(_) => MENU,
     }
 }
@@ -54,6 +55,9 @@ const TALK: u8 = 5;
 
 /// The occupation while an NPC's menu is open.
 pub(crate) const MENU: u8 = 6;
+
+/// The occupation while the merchant of the consignment deals with the character.
+pub(crate) const CONSIGNMENT: u8 = 9;
 
 /// What each character began with an NPC, by its uid.
 #[derive(Default)]
@@ -159,7 +163,8 @@ pub(crate) fn greet(world: &mut World, uid: u32) {
 
 /// Ends what the character `uid` began with an NPC: its talk or menu, and with a
 /// talk also the selection before it. After a menu that is left for the next
-/// close [F OpenVSRO, e404152d5]. Whether there was anything.
+/// close [F OpenVSRO, e404152d5]; whether after the consignment, too, is [U].
+/// Whether there was anything.
 pub(crate) fn end(world: &mut World, uid: u32) -> bool {
     let occupation = occupation(world, uid);
     let visit = visit(world, uid);

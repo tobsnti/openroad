@@ -1,31 +1,20 @@
-//! The consignment / "avatar market" flow (0x750E list request, 0xB508 register
-//! response, 0xB509 unregister response).
+//! Consignment: a character leaves goods with a merchant, every other one can
+//! search and buy them, and the seller fetches the gold. The goods belong to the
+//! account, so each of its characters has them. A good goes by the number the
+//! server gave it.
 //!
-//! **Spec-derived, not capture-verified.** No `packet_dump/` sample exists for
-//! any opcode in this family. Byte-level notes, per-field [V]/[S]/[U] tags and the
-//! resolving capture for each unknown live in
-//! `docs/net-mail-consignment-0x7309.md`.
-//!
-//! Sourcing note: that doc reads the original through xBot, which is **not** on
-//! this machine, so its citations cannot be re-checked here. The layouts below are
-//! therefore taken from `sro-refs/SilkroadDoc-wiki`
-//! (`AGENT_CONSIGNMENT_REGISTER.md`, `AGENT_CONSIGNMENT_UNREGISTER.md`,
-//! `AGENT_CONSIGNMENT_LIST.md`), an independent client-binary RE that agrees with
-//! the doc on every field order and width — and additionally documents a
-//! `result == 2` error branch the doc omits on both responses, plus the
-//! `sale_status` enum the doc marks [U]. Where they differ, the checkable source
-//! wins; the divergences are recorded in the doc.
-//!
-//! Two siblings are deliberately **not** wired, per this issue's acceptance
-//! criteria: `0x7508` and `0x7509` (the consignment register/unregister
-//! *requests*). See `docs/protocol/opcodes.md` for each one's resolving read.
+//! The original client asks for its own goods (0x750E) when it enters the world,
+//! and hears of every change after that. This request and the answer without a
+//! good are captured `[V capture, peer vSRO]`. All else here is
+//! `[F OpenVSRO, e404152d5]`, which calls it the "open market". It has tickets of
+//! the item mall for more goods, a longer sale and a lower fee, and ours has not.
 
-use std::io::Cursor;
-
-use crate::Message;
-use bytes::{BufMut, Bytes, BytesMut};
+use std::io::{Cursor, Read};
 
 use crate::agent::character_data::{InventoryItem, ItemClassResolver};
+use crate::Message;
+use byteorder::ReadBytesExt;
+use bytes::{BufMut, Bytes, BytesMut};
 
 use sro_macro::ByteSize;
 use sro_macro::Deserialize;
@@ -33,413 +22,617 @@ use sro_macro::SerializationError;
 use sro_macro::Serialize;
 use sro_macro_derive::*;
 
-/// The SRO result convention shared by both consignment responses: 1 succeeded,
-/// 2 failed and carries a `u16` error code.
-pub const CONSIGNMENT_RESULT_SUCCESS: u8 = 1;
-pub const CONSIGNMENT_RESULT_ERROR: u8 = 2;
+/// The terms on which the merchant takes a good.
+pub mod consignment_terms {
+    /// How many goods an account can have here, whatever became of them.
+    pub const MOST_GOODS: usize = 10;
+    pub const HIGHEST_PRICE: u64 = 9_999_999_999;
+    pub const DAYS_FOR_SALE: u32 = 3;
+    /// How long the gold of a sold good, or a good nobody bought, waits for the
+    /// seller.
+    pub const DAYS_TO_FETCH: u32 = 28;
 
-/// `ConsignmentSaleStatus : byte` (SilkroadDoc-wiki `ConsignmentSaleStatus.md`).
-/// The RE doc marks these semantics [U]; this resolves them. Kept as constants,
-/// not a wire enum, so an unlisted value cannot fail the packet.
-pub const CONSIGNMENT_SALE_REGISTERED: u8 = 0;
-pub const CONSIGNMENT_SALE_SOLD: u8 = 1;
-pub const CONSIGNMENT_SALE_EXPIRED: u8 = 2;
-pub const CONSIGNMENT_SALE_DELETED: u8 = 255;
+    /// What the seller pays when it leaves a good. It comes back with the gold.
+    pub fn deposit(price: u64) -> u64 {
+        percent_of(price, 1)
+    }
 
-/// 0x750E — client → server: send me the consignment listing. Empty body.
+    /// What the merchant keeps of the price.
+    pub fn selling_fee(price: u64) -> u64 {
+        percent_of(price, 3)
+    }
+
+    /// Nothing for a price below a million.
+    fn percent_of(price: u64, percent: u64) -> u64 {
+        if price < 1_000_000 {
+            0
+        } else {
+            price / 100 * percent
+        }
+    }
+}
+
+/// What became of a good.
+pub mod consignment_state {
+    pub const FOR_SALE: u8 = 0;
+    pub const SOLD: u8 = 1;
+    /// Nobody bought it in time.
+    pub const EXPIRED: u8 = 2;
+    /// The seller did not fetch it, or its gold, in time.
+    pub const GONE: u8 = 0xFF;
+}
+
+/// 0x750E — client → server: the goods of the own account. The only request that
+/// needs no merchant.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct ConsignmentListRequest;
 
-/// One row of 0xB50E, 41 bytes in the order the original client reads them
-/// [V original handler]. For `status` 1 and 2 the client looks `item_ref` up in
-/// itemdata; what the other fields mean is not established [U].
-#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
-pub struct ConsignmentListing {
-    pub unk_00: u32,
-    pub status: u8,
-    pub item_ref: u32,
-    pub unk_09: u32,
-    pub unk_0d: u64,
-    pub unk_15: u64,
-    pub unk_1d: u64,
-    pub unk_25: u32,
-}
-
-/// 0xB50E — server → client: the answer to 0x750E. The vSRO server answered
-/// both captured requests with success and no rows, `01 00`
-/// [V capture, peer vSRO]; `result == 2` carries a `u16` error code instead
-/// [V original handler].
+/// 0xB50E — server → client: the answer to a [`ConsignmentListRequest`].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
-pub struct ConsignmentListResponse {
-    pub result: u8,
-    #[sro_packet(when = "result == 1")]
-    pub count: Option<u8>,
-    #[sro_packet(list_type = "by-size-field", size_field = "count.unwrap_or(0)")]
-    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
-    pub listings: Vec<ConsignmentListing>,
-    #[sro_packet(when = "result == 2")]
-    pub error: Option<u16>,
+pub enum ConsignmentListResponse {
+    #[sro_packet(value = 1)]
+    Goods {
+        #[sro_packet(max = none, reason = "s2c: only the server builds it")]
+        goods: Vec<ConsignedGood>,
+    },
+    #[sro_packet(value = 2)]
+    Refused { code: u16 },
 }
 
-/// One registered-listing record in 0xB508 — a fixed 30-byte record.
+/// A good of the own account.
 #[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
-pub struct ConsignmentRegisteredItem {
-    /// The inventory slot the listed item left.
-    pub slot_inventory: u8,
-    /// See the `CONSIGNMENT_SALE_*` constants.
-    pub sale_status: u8,
-    /// The market-side id of the listing (the wiki's `PersonalID`).
-    pub slot_consignment: u32,
-    /// Ref-object id of the listed item.
-    pub item_id: u32,
-    pub gold_deposited: u64,
-    pub gold_selling_fee: u64,
-    /// Listing expiry, epoch seconds.
-    pub end_date: u32,
+pub struct ConsignedGood {
+    pub id: u32,
+    /// Of [`consignment_state`].
+    pub state: u8,
+    pub ref_id: u32,
+    pub pieces: u32,
+    pub price: u64,
+    pub deposit: u64,
+    pub selling_fee: u64,
+    /// When the state ends, in seconds since 1970.
+    pub ends: u32,
 }
 
-/// 0xB508 — server → client: the register request's outcome, with the resulting
-/// listing rows on success.
-///
-/// `result` is a raw byte, not a bool: the failure case carries a `u16` error
-/// code, and a bool would both discard it and fail to round-trip (any non-1 byte
-/// decodes as `false` and re-encodes as `0`). Same shape as `StorageDataResponse`
-/// and `ItemRepairResponse`.
+/// 0x350D — server → client: what became of goods of the own account, unasked.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
-pub struct ConsignmentRegisterResponse {
-    pub result: u8,
-    #[sro_packet(when = "result == 1")]
-    pub item_count: Option<u8>,
-    #[sro_packet(list_type = "by-size-field", size_field = "item_count.unwrap_or(0)")]
+pub struct ConsignmentUpdate {
     #[sro_packet(max = none, reason = "s2c: only the server builds it")]
-    pub listings: Vec<ConsignmentRegisteredItem>,
-    /// `ConsignmentErrorCodes` (a `u16`; the wiki enumerates the values against
-    /// client disassembly addresses). Kept raw so an unlisted code is not fatal.
-    #[sro_packet(when = "result == 2")]
-    pub error: Option<u16>,
+    pub goods: Vec<ConsignmentChange>,
 }
 
-impl ConsignmentRegisterResponse {
-    pub fn succeeded(&self) -> bool {
-        self.result == CONSIGNMENT_RESULT_SUCCESS
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct ConsignmentChange {
+    pub id: u32,
+    pub ref_id: u32,
+    /// As in [`ConsignedGood`], like `ends`.
+    pub state: u8,
+    pub ends: u32,
+}
+
+/// 0x7508 — client → server: leave goods from the bag for sale.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct ConsignmentRegisterRequest {
+    #[sro_packet(max = consignment_terms::MOST_GOODS)]
+    pub offers: Vec<ConsignmentOffer>,
+}
+
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct ConsignmentOffer {
+    pub slot: u8,
+    pub pieces: u32,
+    pub ref_id: u32,
+    /// The original client has no sense in it, so the server takes the kind from
+    /// the item.
+    pub kind: u32,
+    pub price: u64,
+}
+
+/// 0xB508 — server → client: the answer to a [`ConsignmentRegisterRequest`].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub enum ConsignmentRegisterResponse {
+    #[sro_packet(value = 1)]
+    Registered {
+        #[sro_packet(max = none, reason = "s2c: only the server builds it")]
+        goods: Vec<RegisteredGood>,
+    },
+    #[sro_packet(value = 2)]
+    Refused { code: u16 },
+}
+
+/// A good that left the bag.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct RegisteredGood {
+    /// Where in the bag it was.
+    pub slot: u8,
+    /// As in [`ConsignedGood`], like all that follows.
+    pub state: u8,
+    pub id: u32,
+    pub ref_id: u32,
+    pub deposit: u64,
+    pub selling_fee: u64,
+    pub ends: u32,
+}
+
+/// 0x7509 — client → server: goods back into the bag.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub enum ConsignmentUnregisterRequest {
+    #[sro_packet(value = 0)]
+    AllExpired,
+    /// One that is expired or still for sale.
+    #[sro_packet(value = 1)]
+    One { id: u32 },
+}
+
+/// 0xB509 — server → client: the answer to a [`ConsignmentUnregisterRequest`].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub enum ConsignmentUnregisterResponse {
+    #[sro_packet(value = 1)]
+    Returned { count: u8, goods: ItemRecords },
+    #[sro_packet(value = 2)]
+    Refused { code: u16 },
+}
+
+/// 0x750C — client → server: search the goods of all, or turn the page of what
+/// the last search found.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct ConsignmentSearchRequest {
+    /// Of [`consignment_search`].
+    pub step: u8,
+    /// From 0.
+    pub page: u8,
+    /// The kind of item, from the tree of kinds (`fmncategorytreedata.txt`).
+    pub kind: u32,
+    /// 0 for every grade.
+    pub grade: u8,
+    /// The original server reads it and does not look at it.
+    pub name: String,
+}
+
+/// What a [`ConsignmentSearchRequest`] is for.
+pub mod consignment_search {
+    /// The first search since the client started.
+    pub const FIRST: u8 = 1;
+    pub const AGAIN: u8 = 2;
+    /// Another page. The rest of the request says nothing then.
+    pub const PAGE: u8 = 3;
+}
+
+/// 0xB50C — server → client: the answer to a [`ConsignmentSearchRequest`].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub enum ConsignmentSearchResponse {
+    #[sro_packet(value = 1)]
+    Found {
+        count: u8,
+        pages: u8,
+        #[sro_packet(list_type = "by-size-field", size_field = "count")]
+        #[sro_packet(max = none, reason = "s2c: only the server builds it")]
+        goods: Vec<FoundGood>,
+    },
+    #[sro_packet(value = 2)]
+    Refused { code: u16 },
+}
+
+/// A good on a page of a search.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct FoundGood {
+    pub id: u32,
+    pub seller: String,
+    /// As in [`ConsignedGood`], like all that follows.
+    pub state: u8,
+    pub ref_id: u32,
+    pub pieces: u32,
+    pub price: u64,
+    pub ends: u32,
+}
+
+/// 0x750A — client → server: buy a good that the last search found.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct ConsignmentBuyRequest {
+    pub seller: String,
+    pub id: u32,
+    /// The original server does not look at it.
+    pub ref_id: u32,
+}
+
+/// 0xB50A — server → client: the answer to a [`ConsignmentBuyRequest`].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub enum ConsignmentBuyResponse {
+    #[sro_packet(value = 1)]
+    Bought { good: ItemRecords },
+    #[sro_packet(value = 2)]
+    Refused { code: u16 },
+}
+
+/// 0x750B — client → server: the gold of sold goods.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct ConsignmentSettleRequest {
+    #[sro_packet(max = consignment_terms::MOST_GOODS)]
+    pub ids: Vec<u32>,
+}
+
+/// 0xB50B — server → client: the answer to a [`ConsignmentSettleRequest`].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub enum ConsignmentSettleResponse {
+    #[sro_packet(value = 1)]
+    Settled {
+        #[sro_packet(max = none, reason = "s2c: only the server builds it")]
+        ids: Vec<u32>,
+    },
+    #[sro_packet(value = 2)]
+    Refused { code: u16 },
+}
+
+/// 0x7506 — client → server: the item of a good, with its bonuses and the like.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct ConsignmentItemRequest {
+    /// Of [`consignment_page`], and the answer repeats it.
+    pub page: u8,
+    /// Empty for an own good.
+    pub seller: String,
+    pub id: u32,
+    pub ref_id: u32,
+}
+
+/// On which page of the client a good stands.
+pub mod consignment_page {
+    pub const FOUND: u8 = 0;
+    pub const OWN: u8 = 1;
+}
+
+/// 0xB506 — server → client: the answer to a [`ConsignmentItemRequest`].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub enum ConsignmentItemResponse {
+    #[sro_packet(value = 1)]
+    Item {
+        page: u8,
+        seller: String,
+        id: u32,
+        /// Without the bag slot in front.
+        item: ItemRecords,
+    },
+    #[sro_packet(value = 2)]
+    Refused { code: u16 },
+}
+
+/// The end of an answer, from its first item on. How wide an item is depends on
+/// its class, which only the itemdata tells.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ItemRecords(Bytes);
+
+impl Serialize for ItemRecords {
+    fn serialize_to(&self, buf: &mut BytesMut) {
+        buf.put_slice(&self.0);
     }
 }
 
-/// One returned-item record in 0xB509: the freed market slot plus the item as it
-/// goes back to inventory.
-///
-/// The item is the shared item body, and our [`InventoryItem`] already covers it
-/// exactly — its leading `slot` **is** this record's inventory slot, and
-/// everything after it is the same rent + ref-id + subtype blob the inventory and
-/// storage families read. So no item parsing is written here.
+impl ByteSize for ItemRecords {
+    fn byte_size(&self) -> usize {
+        self.0.len()
+    }
+}
+
+impl Deserialize for ItemRecords {
+    fn read_from<T: Read + ReadBytesExt>(reader: &mut T) -> Result<Self, SerializationError> {
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes)?;
+        Ok(Self(bytes.into()))
+    }
+}
+
+/// The item of a good. Its slot is the place it has in the bag now.
 #[derive(Clone, Debug, PartialEq)]
-pub struct ConsignmentReturnedItem {
-    /// The market-side id of the listing being cancelled (`PersonalID`).
-    pub slot_consignment: u32,
-    /// Destination inventory slot + the item body.
+pub struct GoodItem {
+    pub id: u32,
     pub item: InventoryItem,
 }
 
-/// 0xB509 — server → client: the unregister request's outcome; on success the
-/// items come back to the inventory.
-///
-/// Hand-written with the record list kept raw. Each record's length depends on the
-/// item's class, which lives in the client's itemdata tables — so decoding needs
-/// an [`ItemClassResolver`] that `TryFrom<Bytes>` has no way to receive. Read the
-/// records with [`Self::records`] once itemdata is available; the same deferral
-/// `parse_storage_items` and `InventoryOperationResult::pickup_item` use.
-#[derive(Message, Clone, Debug, PartialEq)]
-pub struct ConsignmentUnregisterResponse {
-    pub result: u8,
-    /// Present on success.
-    pub item_count: Option<u8>,
-    /// Present on failure — see [`ConsignmentRegisterResponse::error`].
-    pub error: Option<u16>,
-    /// The `item_count` undecoded records; read them with [`Self::records`].
-    pub raw: Bytes,
+impl ItemRecords {
+    /// `None` when an item's data does not fit its class.
+    fn of(goods: &[GoodItem], resolver: &impl ItemClassResolver) -> Option<Self> {
+        let mut records = BytesMut::new();
+        for good in goods {
+            records.put_u32_le(good.id);
+            good.item.write_with(&mut records, resolver)?;
+        }
+        Some(Self(records.freeze()))
+    }
+
+    /// `None` when one of the `count` goods does not read.
+    fn read(&self, count: u8, resolver: &impl ItemClassResolver) -> Option<Vec<GoodItem>> {
+        let mut reader = Cursor::new(&self.0[..]);
+        let mut good = || {
+            Some(GoodItem {
+                id: u32::read_from(&mut reader).ok()?,
+                item: InventoryItem::read_with(&mut reader, resolver).ok()?,
+            })
+        };
+        (0..count).map(|_| good()).collect()
+    }
 }
 
 impl ConsignmentUnregisterResponse {
-    pub fn succeeded(&self) -> bool {
-        self.result == CONSIGNMENT_RESULT_SUCCESS
-    }
-
-    /// Decode the returned items. `None` if the records do not fit the layout.
-    ///
-    /// Note the resolver must actually be loaded: an unresolvable ref id is a hard
-    /// error by design (its record width would be unknown), so calling this before
-    /// itemdata is ready yields `None` for the whole list rather than a partial
-    /// one. Keep [`Self::raw`] and retry if that happens.
-    pub fn records(
-        &self,
-        resolver: &impl ItemClassResolver,
-    ) -> Option<Vec<ConsignmentReturnedItem>> {
-        let count = self.item_count?;
-        let mut cursor = Cursor::new(&self.raw[..]);
-        let mut records = Vec::with_capacity(count as usize);
-        for _ in 0..count {
-            records.push(ConsignmentReturnedItem {
-                slot_consignment: u32::read_from(&mut cursor).ok()?,
-                item: InventoryItem::read_with(&mut cursor, resolver).ok()?,
-            });
-        }
-        Some(records)
-    }
-}
-
-impl TryFrom<Bytes> for ConsignmentUnregisterResponse {
-    type Error = SerializationError;
-    fn try_from(value: Bytes) -> Result<Self, SerializationError> {
-        let mut cursor = Cursor::new(&value[..]);
-        let result = u8::read_from(&mut cursor)?;
-        let item_count = if result == CONSIGNMENT_RESULT_SUCCESS {
-            Some(u8::read_from(&mut cursor)?)
-        } else {
-            None
-        };
-        let error = if result == CONSIGNMENT_RESULT_ERROR {
-            Some(u16::read_from(&mut cursor)?)
-        } else {
-            None
-        };
-        let read = cursor.position() as usize;
-        Ok(ConsignmentUnregisterResponse {
-            result,
-            item_count,
-            error,
-            raw: value.slice(read..),
+    /// `None` when an item's data does not fit its class.
+    pub fn returned(goods: &[GoodItem], resolver: &impl ItemClassResolver) -> Option<Self> {
+        Some(Self::Returned {
+            count: goods.len().try_into().ok()?,
+            goods: ItemRecords::of(goods, resolver)?,
         })
     }
+
+    /// `None` for a refusal, or when one of the goods does not read.
+    pub fn goods(&self, resolver: &impl ItemClassResolver) -> Option<Vec<GoodItem>> {
+        match self {
+            Self::Returned { count, goods } => goods.read(*count, resolver),
+            Self::Refused { .. } => None,
+        }
+    }
 }
 
-impl From<ConsignmentUnregisterResponse> for Bytes {
-    fn from(p: ConsignmentUnregisterResponse) -> Self {
-        let mut buf = BytesMut::new();
-        buf.put_u8(p.result);
-        if let Some(count) = p.item_count {
-            buf.put_u8(count);
+impl ConsignmentBuyResponse {
+    /// `None` when the item's data does not fit its class.
+    pub fn bought(good: GoodItem, resolver: &impl ItemClassResolver) -> Option<Self> {
+        let good = ItemRecords::of(&[good], resolver)?;
+        Some(Self::Bought { good })
+    }
+
+    /// `None` for a refusal, or when the good does not read.
+    pub fn good(&self, resolver: &impl ItemClassResolver) -> Option<GoodItem> {
+        match self {
+            Self::Bought { good } => good.read(1, resolver)?.pop(),
+            Self::Refused { .. } => None,
         }
-        if let Some(error) = p.error {
-            buf.put_u16_le(error);
-        }
-        buf.extend_from_slice(&p.raw);
-        buf.freeze()
+    }
+}
+
+impl ConsignmentItemResponse {
+    /// The item of a good that is not in the bag, so its slot stays here. `None`
+    /// when the item's data does not fit its class.
+    pub fn item(
+        page: u8,
+        seller: String,
+        good: &GoodItem,
+        resolver: &impl ItemClassResolver,
+    ) -> Option<Self> {
+        let mut record = BytesMut::new();
+        good.item.write_with(&mut record, resolver)?;
+        Some(Self::Item {
+            page,
+            seller,
+            id: good.id,
+            item: ItemRecords(record.freeze().slice(1..)),
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::character_data::{ItemClass, ItemTypeData};
+    use crate::agent::both_ways;
+    use crate::agent::character_data::{ItemClass, ItemTypeData, RentInfo};
 
-    struct MockResolver(ItemClass);
+    struct Potions;
 
-    impl ItemClassResolver for MockResolver {
+    impl ItemClassResolver for Potions {
         fn item_class(&self, _ref_id: u32) -> ItemClass {
-            self.0
+            ItemClass::Expendable { tid3: 1, tid4: 1 }
         }
     }
 
-    fn expendable() -> MockResolver {
-        MockResolver(ItemClass::Expendable { tid3: 1, tid4: 1 })
+    /// Good 7: 40 potions of kind 5, in slot 13.
+    fn potions() -> GoodItem {
+        GoodItem {
+            id: 7,
+            item: InventoryItem {
+                slot: 13,
+                rent: RentInfo::default(),
+                ref_id: 5,
+                data: ItemTypeData::Expendable {
+                    stack_count: 40,
+                    assimilation_prob: None,
+                    mag_params: vec![],
+                },
+            },
+        }
     }
 
+    /// Below a million nothing, then 1 and 3 of every full hundred of the price.
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
     #[test]
-    fn consignment_list_request_has_an_empty_body() {
-        let wire: Bytes = ConsignmentListRequest.into();
-
-        assert!(wire.is_empty());
-        assert_eq!(
-            ConsignmentListRequest::try_from(wire).unwrap(),
-            ConsignmentListRequest
-        );
+    fn what_a_sale_costs() {
+        use consignment_terms::{deposit, selling_fee};
+        for (price, both) in [
+            (999_999, (0, 0)),
+            (1_000_000, (10_000, 30_000)),
+            (1_000_099, (10_000, 30_000)),
+            (9_999_999_999, (99_999_999, 299_999_997)),
+        ] {
+            assert_eq!((deposit(price), selling_fee(price)), both, "{price}");
+        }
     }
 
-    /// The vSRO server's answer to both captured 0x750E: success, no rows.
+    /// Witness: the captured request and its answer without a good; for the rows
+    /// OpenVSRO alone, `[F OpenVSRO, e404152d5]`.
     #[test]
-    fn list_response_reads_the_captured_answer_and_writes_it_back() {
-        let wire = Bytes::from_static(&[0x01, 0x00]);
-        let decoded = ConsignmentListResponse::try_from(wire.clone()).unwrap();
-        assert_eq!(
-            (decoded.result, decoded.count, decoded.listings.len()),
-            (1, Some(0), 0)
-        );
-        let back: Bytes = decoded.into();
-        assert_eq!(back, wire);
-    }
-
-    /// A row is 41 bytes, read in the client's order: the fields are filled
-    /// with distinct values so a swapped pair does not round-trip unnoticed.
-    #[test]
-    fn list_response_rows_are_41_bytes() {
-        let row = ConsignmentListing {
-            unk_00: 1,
-            status: 2,
-            item_ref: 3,
-            unk_09: 4,
-            unk_0d: 5,
-            unk_15: 6,
-            unk_1d: 7,
-            unk_25: 8,
+    fn the_own_goods() {
+        both_ways(ConsignmentListRequest, &[]);
+        both_ways(ConsignmentListResponse::Goods { goods: vec![] }, &[1, 0]);
+        let good = ConsignedGood {
+            id: 7,
+            state: consignment_state::SOLD,
+            ref_id: 5,
+            pieces: 40,
+            price: 6,
+            deposit: 8,
+            selling_fee: 9,
+            ends: 10,
         };
-        let response = ConsignmentListResponse {
-            result: 1,
-            count: Some(1),
-            listings: vec![row],
-            error: None,
-        };
-        let wire: Bytes = response.clone().into();
-        assert_eq!(wire.len(), 2 + 41);
-        assert_eq!(wire[6], 2, "status behind the first u32");
-        assert_eq!(ConsignmentListResponse::try_from(wire).unwrap(), response);
-    }
-
-    /// One 30-byte record, the width the layout claims.
-    #[test]
-    fn register_response_reads_a_listing_row() {
-        let mut wire = vec![CONSIGNMENT_RESULT_SUCCESS, 1];
-        wire.push(7); // slot_inventory
-        wire.push(CONSIGNMENT_SALE_REGISTERED);
-        wire.extend_from_slice(&4321u32.to_le_bytes()); // slot_consignment
-        wire.extend_from_slice(&11_000u32.to_le_bytes()); // item_id
-        wire.extend_from_slice(&500_000u64.to_le_bytes()); // gold_deposited
-        wire.extend_from_slice(&25_000u64.to_le_bytes()); // gold_selling_fee
-        wire.extend_from_slice(&1_700_000_000u32.to_le_bytes()); // end_date
-
-        // header(2) + one fixed record(30)
-        assert_eq!(wire.len(), 32);
-
-        let decoded = ConsignmentRegisterResponse::try_from(Bytes::from(wire.clone())).unwrap();
-
-        assert!(decoded.succeeded());
-        assert_eq!(decoded.item_count, Some(1));
-        assert_eq!(decoded.error, None);
-        assert_eq!(decoded.listings.len(), 1);
-        let row = &decoded.listings[0];
-        assert_eq!(row.slot_inventory, 7);
-        assert_eq!(row.sale_status, CONSIGNMENT_SALE_REGISTERED);
-        assert_eq!(row.slot_consignment, 4321);
-        assert_eq!(row.item_id, 11_000);
-        assert_eq!(row.gold_deposited, 500_000);
-        assert_eq!(row.gold_selling_fee, 25_000);
-        assert_eq!(row.end_date, 1_700_000_000);
-
-        let back: Bytes = decoded.into();
-        assert_eq!(&back[..], &wire[..]);
-    }
-
-    /// The failure case carries a u16 error code, which is why `result` is a raw
-    /// byte and not a bool — a bool would drop the code and re-encode 2 as 0.
-    #[test]
-    fn register_response_failure_carries_the_error_code_and_roundtrips() {
-        let mut wire = vec![CONSIGNMENT_RESULT_ERROR];
-        wire.extend_from_slice(&0x7008u16.to_le_bytes());
-
-        let decoded = ConsignmentRegisterResponse::try_from(Bytes::from(wire.clone())).unwrap();
-
-        assert!(!decoded.succeeded());
-        assert_eq!(decoded.error, Some(0x7008));
-        assert_eq!(decoded.item_count, None);
-        assert!(decoded.listings.is_empty());
-
-        let back: Bytes = decoded.into();
-        assert_eq!(&back[..], &wire[..]);
-    }
-
-    /// A success with nothing registered: the count is present but zero.
-    #[test]
-    fn register_response_success_with_no_rows_reads_an_empty_list() {
-        let decoded = ConsignmentRegisterResponse::try_from(Bytes::from_static(&[1, 0])).unwrap();
-
-        assert_eq!(decoded.item_count, Some(0));
-        assert!(decoded.listings.is_empty());
-        assert_eq!(decoded.error, None);
-    }
-
-    /// The record is `u32` + exactly one `InventoryItem`, whose leading `slot` is
-    /// the destination inventory slot.
-    #[test]
-    fn unregister_response_reads_returned_items_through_the_resolver() {
-        let mut wire = vec![CONSIGNMENT_RESULT_SUCCESS, 1];
-        wire.extend_from_slice(&4321u32.to_le_bytes()); // slot_consignment
-        wire.push(9); // InventoryItem::slot (the destination inventory slot)
-        wire.extend_from_slice(&0u32.to_le_bytes()); // RentInfo: rent_type = None
-        wire.extend_from_slice(&5000u32.to_le_bytes()); // ref_id
-        wire.extend_from_slice(&40u16.to_le_bytes()); // expendable stack
-
-        let decoded = ConsignmentUnregisterResponse::try_from(Bytes::from(wire.clone())).unwrap();
-
-        assert!(decoded.succeeded());
-        assert_eq!(decoded.item_count, Some(1));
-
-        let records = decoded
-            .records(&expendable())
-            .expect("records should decode");
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].slot_consignment, 4321);
-        assert_eq!(records[0].item.slot, 9);
-        assert_eq!(records[0].item.ref_id, 5000);
-        assert_eq!(
-            records[0].item.data,
-            ItemTypeData::Expendable {
-                stack_count: 40,
-                assimilation_prob: None,
-                mag_params: vec![],
-            }
+        both_ways(
+            ConsignmentListResponse::Goods { goods: vec![good] },
+            b"\x01\x01\x07\0\0\0\x01\x05\0\0\0\x28\0\0\0\
+              \x06\0\0\0\0\0\0\0\x08\0\0\0\0\0\0\0\x09\0\0\0\0\0\0\0\x0A\0\0\0",
         );
-
-        let back: Bytes = decoded.into();
-        assert_eq!(&back[..], &wire[..]);
+        both_ways(ConsignmentListResponse::Refused { code: 2 }, &[2, 2, 0]);
+        let change = ConsignmentChange {
+            id: 7,
+            ref_id: 5,
+            state: consignment_state::GONE,
+            ends: 10,
+        };
+        both_ways(
+            ConsignmentUpdate {
+                goods: vec![change],
+            },
+            b"\x01\x07\0\0\0\x05\0\0\0\xFF\x0A\0\0\0",
+        );
     }
 
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
     #[test]
-    fn unregister_response_failure_carries_the_error_code_and_roundtrips() {
-        let mut wire = vec![CONSIGNMENT_RESULT_ERROR];
-        wire.extend_from_slice(&0x701Fu16.to_le_bytes());
-
-        let decoded = ConsignmentUnregisterResponse::try_from(Bytes::from(wire.clone())).unwrap();
-
-        assert!(!decoded.succeeded());
-        assert_eq!(decoded.error, Some(0x701F));
-        assert_eq!(decoded.item_count, None);
-        assert!(decoded.records(&expendable()).is_none());
-
-        let back: Bytes = decoded.into();
-        assert_eq!(&back[..], &wire[..]);
+    fn a_good_is_left_for_sale() {
+        let offer = ConsignmentOffer {
+            slot: 13,
+            pieces: 40,
+            ref_id: 5,
+            kind: 3,
+            price: 6,
+        };
+        both_ways(
+            ConsignmentRegisterRequest {
+                offers: vec![offer],
+            },
+            b"\x01\x0D\x28\0\0\0\x05\0\0\0\x03\0\0\0\x06\0\0\0\0\0\0\0",
+        );
+        let good = RegisteredGood {
+            slot: 13,
+            state: consignment_state::FOR_SALE,
+            id: 7,
+            ref_id: 5,
+            deposit: 8,
+            selling_fee: 9,
+            ends: 10,
+        };
+        both_ways(
+            ConsignmentRegisterResponse::Registered { goods: vec![good] },
+            b"\x01\x01\x0D\0\x07\0\0\0\x05\0\0\0\
+              \x08\0\0\0\0\0\0\0\x09\0\0\0\0\0\0\0\x0A\0\0\0",
+        );
+        both_ways(
+            ConsignmentRegisterResponse::Refused { code: 0x7008 },
+            &[2, 0x08, 0x70],
+        );
     }
 
-    /// A truncated record must not yield half a list — a short record shifts every
-    /// later one.
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
     #[test]
-    fn a_truncated_returned_item_list_is_none_not_partial() {
-        let mut wire = vec![CONSIGNMENT_RESULT_SUCCESS, 2]; // claims two, supplies one
-        wire.extend_from_slice(&4321u32.to_le_bytes());
-        wire.push(9);
-        wire.extend_from_slice(&0u32.to_le_bytes());
-        wire.extend_from_slice(&5000u32.to_le_bytes());
-        wire.extend_from_slice(&40u16.to_le_bytes());
-
-        let decoded = ConsignmentUnregisterResponse::try_from(Bytes::from(wire)).unwrap();
-
-        assert_eq!(decoded.item_count, Some(2));
-        assert!(decoded.records(&expendable()).is_none());
+    fn a_good_comes_back() {
+        both_ways(ConsignmentUnregisterRequest::AllExpired, &[0]);
+        both_ways(
+            ConsignmentUnregisterRequest::One { id: 7 },
+            &[1, 7, 0, 0, 0],
+        );
+        let returned = ConsignmentUnregisterResponse::returned(&[potions()], &Potions).unwrap();
+        assert_eq!(returned.goods(&Potions), Some(vec![potions()]));
+        both_ways(returned, b"\x01\x01\x07\0\0\0\x0D\0\0\0\0\x05\0\0\0\x28\0");
+        let refused = ConsignmentUnregisterResponse::Refused { code: 0x701F };
+        assert_eq!(refused.goods(&Potions), None);
+        both_ways(refused, &[2, 0x1F, 0x70]);
     }
 
-    /// An unresolvable ref id is a hard error by design (the record width would be
-    /// unknown), so an unloaded itemdata table costs the whole list, not a partial
-    /// one. The raw bytes survive for a retry.
+    /// Half a list would leave the bag and the server's apart.
     #[test]
-    fn returned_items_are_none_while_itemdata_is_unresolvable() {
-        let mut wire = vec![CONSIGNMENT_RESULT_SUCCESS, 1];
-        wire.extend_from_slice(&4321u32.to_le_bytes());
-        wire.push(9);
-        wire.extend_from_slice(&0u32.to_le_bytes());
-        wire.extend_from_slice(&5000u32.to_le_bytes());
-        wire.extend_from_slice(&40u16.to_le_bytes());
+    fn a_list_that_breaks_off_is_none() {
+        let one = ConsignmentUnregisterResponse::returned(&[potions()], &Potions).unwrap();
+        let ConsignmentUnregisterResponse::Returned { goods, .. } = one else {
+            unreachable!("goods came back");
+        };
+        let two = ConsignmentUnregisterResponse::Returned { count: 2, goods };
+        assert_eq!(two.goods(&Potions), None);
+    }
 
-        let decoded = ConsignmentUnregisterResponse::try_from(Bytes::from(wire)).unwrap();
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_search_finds_a_good() {
+        let search = ConsignmentSearchRequest {
+            step: consignment_search::AGAIN,
+            page: 0,
+            kind: 3,
+            grade: 4,
+            name: "ab".into(),
+        };
+        both_ways(search, b"\x02\0\x03\0\0\0\x04\x02\0ab");
+        let good = FoundGood {
+            id: 7,
+            seller: "xyz".into(),
+            state: consignment_state::FOR_SALE,
+            ref_id: 5,
+            pieces: 40,
+            price: 6,
+            ends: 10,
+        };
+        both_ways(
+            ConsignmentSearchResponse::Found {
+                count: 1,
+                pages: 2,
+                goods: vec![good],
+            },
+            b"\x01\x01\x02\x07\0\0\0\x03\0xyz\0\x05\0\0\0\x28\0\0\0\
+              \x06\0\0\0\0\0\0\0\x0A\0\0\0",
+        );
+        both_ways(
+            ConsignmentSearchResponse::Refused { code: 0x701B },
+            &[2, 0x1B, 0x70],
+        );
+    }
 
-        assert!(decoded.records(&MockResolver(ItemClass::Unknown)).is_none());
-        assert!(!decoded.raw.is_empty());
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_good_is_bought_and_its_gold_fetched() {
+        let buy = ConsignmentBuyRequest {
+            seller: "xyz".into(),
+            id: 7,
+            ref_id: 5,
+        };
+        both_ways(buy, b"\x03\0xyz\x07\0\0\0\x05\0\0\0");
+        let bought = ConsignmentBuyResponse::bought(potions(), &Potions).unwrap();
+        assert_eq!(bought.good(&Potions), Some(potions()));
+        both_ways(bought, b"\x01\x07\0\0\0\x0D\0\0\0\0\x05\0\0\0\x28\0");
+        both_ways(
+            ConsignmentBuyResponse::Refused { code: 0x701A },
+            &[2, 0x1A, 0x70],
+        );
+        both_ways(
+            ConsignmentSettleRequest { ids: vec![7, 8] },
+            &[2, 7, 0, 0, 0, 8, 0, 0, 0],
+        );
+        both_ways(
+            ConsignmentSettleResponse::Settled { ids: vec![7] },
+            &[1, 1, 7, 0, 0, 0],
+        );
+        both_ways(
+            ConsignmentSettleResponse::Refused { code: 0x701E },
+            &[2, 0x1E, 0x70],
+        );
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn the_item_of_a_good() {
+        let asked = ConsignmentItemRequest {
+            page: consignment_page::OWN,
+            seller: String::new(),
+            id: 7,
+            ref_id: 5,
+        };
+        both_ways(asked, b"\x01\0\0\x07\0\0\0\x05\0\0\0");
+        let page = consignment_page::OWN;
+        both_ways(
+            ConsignmentItemResponse::item(page, "xyz".into(), &potions(), &Potions).unwrap(),
+            b"\x01\x01\x03\0xyz\x07\0\0\0\0\0\0\0\x05\0\0\0\x28\0",
+        );
+        both_ways(
+            ConsignmentItemResponse::Refused { code: 0x7020 },
+            &[2, 0x20, 0x70],
+        );
     }
 }

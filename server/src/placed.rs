@@ -117,12 +117,13 @@ const THIEVES_IN_THE_DEN: &str = "NPC_TD_THIEF_SELL";
 const GUIDES: [&str; 2] = ["NPC_CH_SOLDIER_EM1", "NPC_EU_ADVICE3"];
 
 /// The options of a store, of a talk, of a warehouse, of the trade between the
-/// towns and of a guide.
+/// towns, of a guide and of the consignment.
 const STORE: u8 = 0x01;
 pub(crate) const TALK: u8 = 0x02;
 const WAREHOUSE: u8 = 0x03;
 pub(crate) const TRADE: u8 = 0x0C;
 const GUIDE: u8 = 0x1E;
+pub(crate) const CONSIGNMENT: u8 = 0x23;
 
 /// The NPCs a vSRO server's records give a talk [V capture, peer vSRO] while
 /// this one has no quest of theirs yet.
@@ -133,6 +134,10 @@ const TALKERS: [u32; 7] = [2003, 2004, 2005, 2008, 2009, 2021, 3861];
 /// its store if it has one, a talk if it gives a quest, and the services of the
 /// teleport point it owns ([`services`]) [F OpenVSRO, e404152d5]. All ten NPCs of
 /// the captures have just that [V capture, peer vSRO].
+///
+/// The keepers of the warehouses have the consignment here. The original gives it
+/// to a merchant of its own, Juel, who has neither a model nor a place in the
+/// user's data.
 ///
 /// Who sells trade goods is a `SPECIAL` by name. What the original adds for the
 /// buyers of robbed goods, the fortresses and the arena is left out.
@@ -147,7 +152,7 @@ pub(crate) fn options(refdata: &RefData, ref_id: u32) -> Vec<u8> {
         options.push(TRADE);
     }
     if name.contains("WAREHOUSE") {
-        options.extend([STORE, WAREHOUSE]);
+        options.extend([STORE, WAREHOUSE, CONSIGNMENT]);
     }
     if GUIDES.iter().any(|guide| name.contains(guide)) {
         options.push(GUIDE);

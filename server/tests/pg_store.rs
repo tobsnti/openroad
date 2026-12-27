@@ -167,11 +167,12 @@ fn seed(store: &dyn Store, name: &str, characters: &[Character]) -> Option<Accou
 }
 
 /// What every store has to do. Each check gets an empty one.
-const CONTRACT: [fn(AnyStore); 7] = [
+const CONTRACT: [fn(AnyStore); 8] = [
     it_reads_back_what_the_seed_put_in,
     it_writes_a_change_set_whole_or_not_at_all,
     it_has_an_item_once_and_one_in_a_slot,
     it_keeps_what_a_pet_carries,
+    it_keeps_what_lies_with_a_merchant,
     it_adds_to_the_item_log,
     it_has_a_character_as_it_left,
     it_refuses_a_second_world,
@@ -296,7 +297,40 @@ fn it_has_an_item_once_and_one_in_a_slot(store: AnyStore) {
     assert_eq!(store.characters(account).unwrap(), [without, swapped]);
 }
 
-/// An item goes from a character into the bag of a pet that is there.
+/// The potions of a character go to `place` and back, where they are what `owner`
+/// has, a row of the table of a module.
+fn it_takes_an_item_away_and_back(
+    store: AnyStore,
+    place: (u8, u32),
+    owner: impl Fn(AccountId) -> (&'static Table, Vec<Value>),
+) {
+    let account = seed(&*store, "Hero", &[hero()]).unwrap();
+    let (table, row) = owner(account);
+    let mut owners = Rows::default();
+    owners.add(table, row);
+    store.write(&Rows::default().changes_to(owners)).unwrap();
+    let had = store.characters(account).unwrap();
+    let mut gave = had.clone();
+    let potions = Item {
+        slot: 0,
+        ..gave[0].bag.remove(0)
+    };
+    let rows = |character: &Character, given: &[Item]| {
+        let mut rows = Rows::default();
+        tables::add_character(&mut rows, account, character);
+        tables::add_items(&mut rows, place, given);
+        rows
+    };
+    let home = || rows(&had[0], &[]);
+    let away = || rows(&gave[0], &[potions]);
+    store.write(&home().changes_to(away())).unwrap();
+    assert_eq!(store.characters(account).unwrap(), gave);
+    assert_eq!(tables::read_items(&*store, place).unwrap(), [potions]);
+    store.write(&away().changes_to(home())).unwrap();
+    assert_eq!(store.characters(account).unwrap(), had);
+    assert_eq!(tables::read_items(&*store, place).unwrap(), []);
+}
+
 fn it_keeps_what_a_pet_carries(store: AnyStore) {
     static PETS: Table = Table {
         name: "pets",
@@ -306,39 +340,56 @@ fn it_keeps_what_a_pet_carries(store: AnyStore) {
         ],
         unique: &["number"],
     };
-    let mut pets = Rows::default();
-    let pet = vec![
-        1_u64.into(),
-        7_u64.into(),
-        7493_u64.into(),
-        "".into(),
-        true.into(),
-        0_u64.into(),
-        7_u64.into(),
-        360_u64.into(),
-        0_u64.into(),
-        10_000_u64.into(),
-    ];
-    pets.add(&PETS, pet);
-    store.write(&Rows::default().changes_to(pets)).unwrap();
-    let account = seed(&*store, "Hero", &[hero()]).unwrap();
-    let had = store.characters(account).unwrap();
-    let mut gave = had.clone();
-    let potions = Item {
-        slot: 0,
-        ..gave[0].bag.remove(0)
+    it_takes_an_item_away_and_back(store, (tables::PET_BAG, 7), |_| {
+        let pet = vec![
+            1_u64.into(),
+            7_u64.into(),
+            7493_u64.into(),
+            "".into(),
+            true.into(),
+            0_u64.into(),
+            7_u64.into(),
+            360_u64.into(),
+            0_u64.into(),
+            10_000_u64.into(),
+        ];
+        (&PETS, pet)
+    });
+}
+
+fn it_keeps_what_lies_with_a_merchant(store: AnyStore) {
+    static GOODS: Table = Table {
+        name: "consignment_goods",
+        key: 1,
+        columns: &[
+            "number",
+            "account_id",
+            "seller",
+            "ref_id",
+            "pieces",
+            "price",
+            "deposit",
+            "selling_fee",
+            "state",
+            "ends",
+        ],
+        unique: &[],
     };
-    let place = (tables::PET_BAG, 7);
-    let rows = |character: &Character, carried: &[Item]| {
-        let mut rows = Rows::default();
-        tables::add_character(&mut rows, account, character);
-        tables::add_items(&mut rows, place, carried);
-        rows
-    };
-    let given = rows(&had[0], &[]).changes_to(rows(&gave[0], &[potions]));
-    store.write(&given).unwrap();
-    assert_eq!(store.characters(account).unwrap(), gave);
-    assert_eq!(tables::read_items(&*store, place).unwrap(), [potions]);
+    it_takes_an_item_away_and_back(store, (tables::CONSIGNMENT, 7), |account| {
+        let good = vec![
+            7_u64.into(),
+            account.0.into(),
+            "Hero".into(),
+            4_u64.into(),
+            9_u64.into(),
+            9_999_999_999_u64.into(),
+            99_999_999_u64.into(),
+            299_999_999_u64.into(),
+            0_u64.into(),
+            u32::MAX.into(),
+        ];
+        (&GOODS, good)
+    });
 }
 
 /// The lines of a change set stand behind those of the one before.
