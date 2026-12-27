@@ -27,6 +27,7 @@ use crate::plugins::config::nameplates::NameplateColors;
 use crate::plugins::cos::CosOwner;
 use crate::plugins::cursor::interactions::entity_select::{HoveredEntity, SelectedEntity};
 use crate::plugins::hud::chat::model::ChatState;
+use crate::plugins::hud::head::Head;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::world_anchor::{move_ui_node, spawn_world_anchor_root, WorldAnchorRoot};
 use crate::plugins::net::entities::{
@@ -41,10 +42,8 @@ use packets::agent::spawn_reader::GuildTag;
 
 /// Pooled nameplate nodes; labels beyond this many on screen at once are dropped.
 const POOL_SIZE: usize = 96;
-/// Height above an entity's origin (its feet) to anchor the label, in render
-/// units. The follow camera targets height 20 (`CAMERA_TARGET_HEIGHT` in
-/// `camera.rs`), so a head sits a little above that — tune visually.
-pub(super) const HEAD_OFFSET: f32 = 23.0;
+/// How far over the top of a character its name hangs, in world units. **Ours**.
+pub(super) const NAME_GAP: f32 = 5.0;
 /// Label anchor above a ground item (a small pile, not a standing body).
 const ITEM_OFFSET: f32 = 8.0;
 /// Labels farther than this from the camera are hidden.
@@ -389,8 +388,7 @@ pub fn update_nameplates(
     camera: Query<(&Camera, &GlobalTransform), With<PlayerCamera>>,
     remotes: Query<(
         Entity,
-        &GlobalTransform,
-        &Transform,
+        Head,
         &DisplayName,
         &RemoteEntity,
         Has<UniqueMonster>,
@@ -400,7 +398,7 @@ pub fn update_nameplates(
         Option<&DropRarity>,
         Has<SealDrop>,
     )>,
-    local: Query<(Entity, &GlobalTransform, &DisplayName), With<Player>>,
+    local: Query<(Entity, Head, &DisplayName), With<Player>>,
     // The mount the local player is sitting on, so it can be skipped below.
     rider: Query<&crate::plugins::cos::RiderOf, With<Player>>,
     mut lines: NameplateLines,
@@ -429,10 +427,6 @@ pub fn update_nameplates(
     };
     let cam_pos = cam_gt.translation();
     let viewport = camera.logical_viewport_size().unwrap_or(Vec2::ZERO);
-
-    // Head anchor above the feet, tracking the model scale (giants & co.).
-    let head =
-        |gt: &GlobalTransform, scale_y: f32| gt.translation() + Vec3::Y * HEAD_OFFSET * scale_y;
 
     // World head point → viewport px, or None if too far, behind the camera, or
     // off-screen.
@@ -510,9 +504,7 @@ pub fn update_nameplates(
     };
 
     let mut visible: Vec<Label> = Vec::new();
-    for (entity, gt, transform, name, kind, unique, guild, stall, cos_owner, drop, seal) in
-        remotes.iter()
-    {
+    for (entity, head, name, kind, unique, guild, stall, cos_owner, drop, seal) in remotes.iter() {
         if Some(entity) == ridden {
             continue;
         }
@@ -528,9 +520,9 @@ pub fn update_nameplates(
             if !show_dropped_items && hovered.0 != Some(entity) {
                 continue;
             }
-            gt.translation() + Vec3::Y * ITEM_OFFSET
+            head.feet.translation() + Vec3::Y * ITEM_OFFSET
         } else {
-            head(gt, transform.scale.y)
+            head.over(NAME_GAP)
         };
         let Some(at) = project(world) else {
             continue;
@@ -557,14 +549,14 @@ pub fn update_nameplates(
         }
     }
     // our own character's plate, if there's still room (never a hover target)
-    if let (true, Ok((entity, gt, name))) = (visible.len() < POOL_SIZE, local.single()) {
+    if let (true, Ok((entity, head, name))) = (visible.len() < POOL_SIZE, local.single()) {
         let guild = guild_over(input.roster.tag(&name.0).as_ref());
         let name = if toggle_on(&options, OPT_OWN_NAME) {
             name.0.clone()
         } else {
             String::new()
         };
-        let world = head(gt, 1.0);
+        let world = head.over(NAME_GAP);
         let at = project(world).filter(|_| !(name.is_empty() && guild.0.is_empty()));
         if let Some(at) = at.filter(|_| !occluded(entity, world)) {
             visible.push(Label {

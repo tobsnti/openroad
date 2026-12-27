@@ -7,8 +7,9 @@
 use bevy::prelude::*;
 use bevy::ui::{UiTransform, Val2};
 
+use super::head::Head;
 use super::layer;
-use super::nameplates::HEAD_OFFSET;
+use super::nameplates::NAME_GAP;
 use super::world_anchor::{
     move_ui_node, project_world_anchor, spawn_world_anchor_root, WorldAnchorRoot,
 };
@@ -68,7 +69,7 @@ type Bars<'w, 's> = Query<
 >;
 
 fn show_change_bars(
-    changes: Query<(Entity, &OutfitChange, &GlobalTransform)>,
+    changes: Query<(Entity, &OutfitChange, Head)>,
     mut bars: Bars,
     mut roots: Query<&mut UiTransform, With<WorldAnchorRoot>>,
     camera: Query<(&Camera, &GlobalTransform), With<PlayerCamera>>,
@@ -77,17 +78,17 @@ fn show_change_bars(
 ) {
     let camera = camera.iter().find(|(camera, _)| camera.is_active);
     for (bar, root, mut cut, mut visibility) in bars.iter_mut() {
-        let Ok((_, change, at)) = changes.get(bar.0) else {
+        let Ok((_, change, head)) = changes.get(bar.0) else {
             commands.entity(root.parent()).despawn();
             continue;
         };
-        let head = at.translation() + Vec3::Y * HEAD_OFFSET;
-        let head = camera.and_then(|(camera, eye)| project_world_anchor(camera, eye, head));
-        let (Some(head), Ok(mut root)) = (head, roots.get_mut(root.parent())) else {
+        let name = head.over(NAME_GAP);
+        let name = camera.and_then(|(camera, eye)| project_world_anchor(camera, eye, name));
+        let (Some(name), Ok(mut root)) = (name, roots.get_mut(root.parent())) else {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         };
-        move_ui_node(&mut root, head);
+        move_ui_node(&mut root, name);
         *cut = cut_to(change.left.remaining_secs());
         visibility.set_if_neq(Visibility::Inherited);
     }
