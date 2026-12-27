@@ -26,6 +26,8 @@
 
 use bevy::prelude::*;
 
+use crate::plugins::settings::options::GameOptions;
+
 use super::assets::IntroV2Assets;
 use super::IntroV2State;
 
@@ -62,6 +64,9 @@ const DESIGN_W: f32 = 1600.0;
 /// Left inset of the notice in that space. The notice reads as a status line
 /// at the bar's left edge, not as a centred banner.
 const NOTICE_LEFT_PCT: f32 = 100.0 * 24.0 / DESIGN_W;
+
+/// How long a notice stands [F OpenVSRO, e404152d5].
+const NOTICE_SECONDS: f32 = 15.0;
 
 /// Marker for the top bar.
 #[derive(Component, Default, Clone)]
@@ -192,16 +197,32 @@ pub fn update_chrome_art(
     }
 }
 
+/// Shows the newest notice for [`NOTICE_SECONDS`]. The original sounds with each
+/// one, whether it is good news or bad [F OpenVSRO, e404152d5].
 pub fn update_info_text(
+    time: Res<Time>,
     mut reader: MessageReader<InfoTextV2Update>,
     mut query: Query<&mut Text, With<InfoTextV2>>,
+    assets: Option<Res<IntroV2Assets>>,
+    options: Res<GameOptions>,
+    mut seconds_left: Local<f32>,
+    mut commands: Commands,
 ) {
     let Ok(mut text) = query.single_mut() else {
         return;
     };
-
-    for update in reader.read() {
-        text.0 = update.0.clone();
+    if let Some(InfoTextV2Update(notice)) = reader.read().last() {
+        text.0.clone_from(notice);
+        *seconds_left = NOTICE_SECONDS;
+        let sound = assets.zip(options.audio.fx_playback());
+        if let (Some((assets, playback)), false) = (sound, notice.is_empty()) {
+            commands.spawn((AudioPlayer::new(assets.sound_error.clone()), playback));
+        }
+    } else if *seconds_left > 0.0 {
+        *seconds_left -= time.delta_secs();
+        if *seconds_left <= 0.0 {
+            text.0.clear();
+        }
     }
 }
 
@@ -268,5 +289,37 @@ mod test {
         assert_eq!(NOTICE_COLOR, Color::srgb_u8(255, 103, 29));
         // Color="255,23,9,242" on the same block is editor scratch
         assert_ne!(NOTICE_COLOR, Color::srgb_u8(23, 9, 242));
+    }
+
+    #[test]
+    fn a_notice_sounds_and_goes_after_fifteen_seconds() {
+        let mut app = App::new();
+        app.add_message::<InfoTextV2Update>()
+            .init_resource::<Time>()
+            .init_resource::<GameOptions>()
+            .init_resource::<IntroV2Assets>()
+            .add_systems(Update, update_info_text);
+        let line = app.world_mut().spawn((InfoTextV2, Text::default())).id();
+        let mut after = |seconds: u64, said: Option<&str>| {
+            if let Some(said) = said {
+                app.world_mut()
+                    .write_message(InfoTextV2Update(said.to_string()));
+            }
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(std::time::Duration::from_secs(seconds));
+            app.update();
+            let mut sounds = app.world_mut().query::<&AudioPlayer>();
+            let sounds = sounds.iter(app.world()).count();
+            (app.world().get::<Text>(line).unwrap().0.clone(), sounds)
+        };
+        let shows = |line: &str, sounds: usize| (line.to_string(), sounds);
+
+        assert_eq!(after(0, Some("Taken")), shows("Taken", 1));
+        assert_eq!(after(14, None), shows("Taken", 1));
+        assert_eq!(after(0, Some("Valid ID")), shows("Valid ID", 2));
+        assert_eq!(after(14, None), shows("Valid ID", 2));
+        assert_eq!(after(1, None), shows("", 2));
+        assert_eq!(after(0, Some("")), shows("", 2));
     }
 }

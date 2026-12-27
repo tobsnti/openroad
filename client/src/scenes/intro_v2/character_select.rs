@@ -28,7 +28,6 @@ use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{modal_plate, modal_scrim};
 use crate::plugins::map::terrain::Terrain;
 use crate::plugins::player::body_shape::BodyShape;
-use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::{ClientItemData, ClientLevelData, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::{ButtonSound, ImageButtonStyle};
 use crate::plugins::ui_v2::widgets::{image_button, label};
@@ -1235,9 +1234,7 @@ pub fn on_character_delete_response(
     out: NetOut,
     cam_query: Query<(Entity, &Transform), With<CinematicCamera2>>,
     char_select_scene: Res<ActiveCharSelectSceneV2>,
-    assets: Res<IntroV2Assets>,
     origin: Res<WorldOrigin>,
-    options: Res<GameOptions>,
     tables: Res<Tables>,
     mut commands: Commands,
 ) {
@@ -1264,7 +1261,6 @@ pub fn on_character_delete_response(
             if let Some(line) = lobby_failure_line(&ui_strings, code) {
                 info_text_writer.write(InfoTextV2Update(line));
             }
-            super::play_error_sound(&mut commands, &assets, &options);
         }
     }
 }
@@ -1360,8 +1356,6 @@ pub fn on_character_join_response(
     mut next_scene: ResMut<NextState<SceneState>>,
     overlay_query: Query<Entity, With<JoinLoadingOverlay>>,
     start_buttons: Query<Entity, (With<StartButton>, With<InteractionDisabled>)>,
-    assets: Res<IntroV2Assets>,
-    options: Res<GameOptions>,
     tables: Res<Tables>,
     mut commands: Commands,
 ) {
@@ -1387,7 +1381,6 @@ pub fn on_character_join_response(
                 commands.entity(entity).remove::<InteractionDisabled>();
             }
             commands.remove_resource::<PendingWorldJoin>();
-            super::play_error_sound(&mut commands, &assets, &options);
         }
     }
 }

@@ -24,7 +24,6 @@ use crate::plugins::camera::CinematicCamera2;
 use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource};
 use crate::plugins::hud::modal_dialog::{modal_plate, modal_scrim};
 use crate::plugins::player::body_shape::BodyShape;
-use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::{ClientCharacterData, ClientItemIndex, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::{ButtonSound, ImageButtonStyle};
 use crate::plugins::ui_v2::widgets::{image_button, label, text_input};
@@ -1654,16 +1653,14 @@ pub fn on_create_confirm_activate(
 
 /// Handles the create response: success returns to a refreshed `CharacterList`;
 /// a server rejection (e.g. the same server gap seen on item-use) shows the
-/// info text + error sound and keeps the screen so no panic/disconnect occurs.
+/// notice and keeps the screen so no panic/disconnect occurs.
 pub fn on_character_create_response(
     mut reader: MessageReader<CharacterSelectionActionResponse>,
     mut info_text_writer: MessageWriter<InfoTextV2Update>,
     mut next_state: ResMut<NextState<IntroV2State>>,
     create_buttons: Query<Entity, (With<CreateButton>, With<InteractionDisabled>)>,
     modal_query: Query<Entity, With<CreateConfirmModal>>,
-    assets: Res<IntroV2Assets>,
     tables: Res<Tables>,
-    options: Res<GameOptions>,
     mut commands: Commands,
 ) {
     let ui_strings = &tables.ui_strings;
@@ -1692,7 +1689,6 @@ pub fn on_character_create_response(
             for modal in modal_query.iter() {
                 commands.entity(modal).despawn();
             }
-            super::play_error_sound(&mut commands, &assets, &options);
         }
     }
 }
