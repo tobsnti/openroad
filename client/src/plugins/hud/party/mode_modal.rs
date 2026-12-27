@@ -90,6 +90,7 @@ pub struct PartyModeRoot;
 
 /// The round mark that shows whether a choice is made.
 #[derive(Component)]
+#[require(ImageNode)]
 struct Mark(Choice);
 
 /// Open the modal when the roster page's "Set" button asks for it, seeded from
@@ -205,7 +206,7 @@ fn spawn_choice(boxes: &mut MessageBoxes, group: Entity, line: f32, choice: Choi
         .observe(on_choice)
         .with_children(|line| {
             let mark = abs_node((0.0, 0.0, 16.0, 16.0), s);
-            line.spawn((Mark(choice), mark, ImageNode::default(), Pickable::IGNORE));
+            line.spawn((Mark(choice), mark, Pickable::IGNORE));
             line.spawn((words, Pickable::IGNORE));
         });
 }
