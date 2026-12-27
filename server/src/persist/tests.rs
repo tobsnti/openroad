@@ -168,7 +168,7 @@ fn a_move_into_the_storage_is_one_change_set() {
 
 /// What passes from hand to hand is in the item log with the change set that
 /// moved it: an item under its number, here one that was split off a stack in
-/// the same action, and gold.
+/// the same action, and gold. The other hand can be a guild's.
 #[test]
 fn what_changes_hands_is_in_the_item_log() {
     let (mut world, disk, [(_, ada), (_, bela)]) = two();
@@ -187,6 +187,8 @@ fn what_changes_hands_is_in_the_item_log() {
         world.log_item(58, (bela, Some(ada)), &mut part);
         world.log_gold(59, (ada, Some(bela)), 100);
         world.log_gold(60, (bela, Some(ada)), 100);
+        world.log_item_of_guild(254, (bela, 7), &mut part);
+        world.log_gold_of_guild(39, (ada, 7), 50);
         change(world, bela, |c| {
             c.gold += 100;
             c.bag.push(part);
@@ -201,10 +203,12 @@ fn what_changes_hands_is_in_the_item_log() {
     assert_eq!((stored.gold, stored.bag), (100, vec![part]));
     let set = Counters::read(&*disk.0).unwrap().last(CHANGE_SET);
     let lines = [
-        [set, 1, 57, 1, 2, 2, 4, 30],
-        [set, 2, 58, 2, 1, 2, 4, 30],
-        [set, 3, 59, 1, 2, 0, 0, 100],
-        [set, 4, 60, 2, 1, 0, 0, 100],
+        [set, 1, 57, 1, 2, 2, 4, 30, 0],
+        [set, 2, 58, 2, 1, 2, 4, 30, 0],
+        [set, 3, 59, 1, 2, 0, 0, 100, 0],
+        [set, 4, 60, 2, 1, 0, 0, 100, 0],
+        [set, 5, 254, 2, 0, 2, 4, 30, 7],
+        [set, 6, 39, 1, 0, 0, 0, 50, 7],
     ];
     let lines = lines.map(|line| line.map(rows::Value::from).to_vec());
     assert_eq!(disk.0.read(&tables::ITEM_LOG, &[]).unwrap(), lines);

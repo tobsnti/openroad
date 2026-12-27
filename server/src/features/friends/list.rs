@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use packets::agent::friend::{
     FriendEntry, FriendListInfo, FriendRemoveRequest, FriendRemoveResponse, FriendUpdate,
+    MOST_FRIENDS,
 };
 use packets::Packet;
 
@@ -22,9 +23,6 @@ pub(super) fn register(r: &mut Registrar) {
     r.on_leave(leaves);
     r.on_erase(erased);
 }
-
-/// How many friends a character can have.
-const MOST: usize = 20;
 
 pub(super) struct Friends {
     /// Whoever has a friend is one of that friend's too.
@@ -56,7 +54,7 @@ impl Friends {
     }
 
     pub fn is_full(&self, character: u32) -> bool {
-        self.of(character).count() >= MOST
+        self.of(character).count() >= MOST_FRIENDS
     }
 
     fn add(&mut self, character: u32, friend: u32, shown: Friend) {

@@ -62,6 +62,11 @@ impl ActionWndData {
         Ok(Self(rows))
     }
 
+    /// The command with this id.
+    pub fn get(&self, command_id: u32) -> Option<&ActionCommand> {
+        self.0.iter().find(|row| row.command_id == command_id)
+    }
+
     /// The command occupying `index` of `group`, if any. A commented-out
     /// row's slot is taken by the live row that follows.
     pub fn slot(&self, group: u8, index: u8) -> Option<&ActionCommand> {

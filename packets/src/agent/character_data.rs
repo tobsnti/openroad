@@ -587,6 +587,11 @@ pub struct ActiveBuff {
     /// The id 0xB0BD gave the buff and 0xB072 ends it by: in all 7 captured
     /// records whose buff was seen to begin [V capture, peer vSRO].
     pub buff_instance_id: u32,
+    /// Of an aura alone: 1 on its caster, 2 on who has it from them. Only the
+    /// skill says that it is there, so a derived reader does not know of it
+    /// [F OpenVSRO, e404152d5].
+    #[sro_packet(when = "false")]
+    pub holder: Option<u8>,
 }
 
 /// The character-state block shared by spawn records and CHARACTER_DATA:
@@ -813,11 +818,23 @@ pub struct ItemReadTrace {
     pub class: ItemClass,
 }
 
+/// How far from the middle of a dungeon a place may be. The furthest door between
+/// two rooms is 22,270 units away [V Data.pk2].
+const DUNGEON_REACH: f32 = 16.0 * REGION_SIZE;
+
 /// Region-local coordinates span one [`REGION_SIZE`] tile; a real spawn is never at
-/// region 0, and its height stays within a sane band. Used to reject a stray
-/// byte sequence that happens to look like a position during the scan.
+/// region 0, and its height stays within a sane band. In a dungeon they count from
+/// its middle and may be negative; the low byte alone says which one it is, from 1
+/// on. Used to reject a stray byte sequence that happens to look like a position
+/// during the scan.
 fn plausible(region: u16, x: f32, y: f32, z: f32) -> bool {
-    region != 0 && sane_coord(x) && sane_coord(z) && y.is_finite() && y.abs() <= 5000.0
+    let sane = if is_dungeon(region) {
+        let near = |v: f32| v == 0.0 || (0.01..=DUNGEON_REACH).contains(&v.abs());
+        (1..=0xFF).contains(&(region & 0x7FFF)) && near(x) && near(z)
+    } else {
+        region != 0 && sane_coord(x) && sane_coord(z)
+    };
+    sane && y.is_finite() && y.abs() <= 5000.0
 }
 
 /// A region-local horizontal coordinate lies in `[0, REGION_SIZE]`. Reject sub-unit
@@ -1955,6 +1972,24 @@ mod test {
         assert_eq!(parsed.y, -7.68);
         assert_eq!(parsed.z, 1426.0);
         assert_eq!(parsed.heading, 12268);
+    }
+
+    /// Where one comes into the cave of Dunhuang, and a place far out on the middle
+    /// line of a tomb. On the land no place is like these. There is no dungeon 0,
+    /// and next to nothing is no place.
+    #[test]
+    fn finds_who_is_in_a_dungeon() {
+        let found = |region, x, z| {
+            let raw = body(352808, region, x, 0.0, z, 0);
+            let parsed = parse_character_data(&raw, Some(352808));
+            parsed.map(|parsed| (parsed.region, parsed.x, parsed.z))
+        };
+        for (region, x, z) in [(0x8001, 1011.0, -862.0), (0x8004, 0.25, 20406.0)] {
+            assert_eq!(found(region, x, z), Some((region, x, z)));
+            assert_eq!(found(0x60A8, x, z), None);
+        }
+        assert_eq!(found(0x8000, 1011.0, -862.0), None);
+        assert_eq!(found(0x8001, 1e-30, -862.0), None);
     }
 
     #[test]

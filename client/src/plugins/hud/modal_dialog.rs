@@ -22,11 +22,26 @@
 //! `16,40,282,317` — `314 - 32 == 282` and `373 - 40 - 16 == 317`
 //! (`docs/re/ui/hud-party-matching.md` §3.10).
 
+use bevy::ecs::observer::IntoEntityObserver;
 use bevy::ecs::relationship::RelatedSpawnerCommands;
+use bevy::ecs::system::SystemParam;
+use bevy::input_focus::AutoFocus;
+use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use bevy::text::{EditableText, TextCursorStyle};
+use bevy::ui::UiTargetCamera;
+use bevy::ui_widgets::{Button, TextInput};
 
-use crate::plugins::hud::game_window::{abs_node, art_piece, edge_image_mode};
-use crate::plugins::hud::scale::hud_scale;
+use crate::assets::FontAssets;
+use crate::plugins::hud::focus::{HudDialog, HudWindow};
+use crate::plugins::hud::game_window::{abs_node, art_piece, edge_image_mode, spawn_box_grip};
+use crate::plugins::hud::layer;
+use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::textdata::Tables;
+use crate::scenes::SceneState;
+
+/// Left, top, width and height, in units of the plate.
+pub type Area = (f32, f32, f32, f32);
 
 /// The 8 pieces of the `msgbox2_window_` ring, measured from their DDS headers:
 /// the corners are 16 wide with a 40-tall top row and a 16-tall bottom row, the
@@ -152,7 +167,8 @@ pub fn plate_node(rect: (f32, f32, f32, f32)) -> Node {
 }
 
 /// Spawn the 8-piece `msgbox2_window_` ring as children of a plate of
-/// `width` x `height`, leaving the interior to the caller.
+/// `width` x `height`, and the band that moves the plate by its title, leaving
+/// the interior to the caller.
 ///
 /// The two side pieces **tile** vertically rather than stretch, like those of
 /// the windows (`edge_image_mode`). That is measured, not assumed:
@@ -165,45 +181,259 @@ pub fn spawn_modal_frame(
     height: f32,
     s: f32,
 ) {
-    let inner_w = (width - 2.0 * MODAL_SIDE).max(0.0);
-    let inner_h = (height - MODAL_TOP - MODAL_BOTTOM).max(0.0);
-    let pieces: [(&str, (f32, f32, f32, f32)); 8] = [
-        ("left_up", (0.0, 0.0, MODAL_SIDE, MODAL_TOP)),
-        ("mid_up", (MODAL_SIDE, 0.0, inner_w, MODAL_TOP)),
-        ("right_up", (width - MODAL_SIDE, 0.0, MODAL_SIDE, MODAL_TOP)),
-        ("left_side", (0.0, MODAL_TOP, MODAL_SIDE, inner_h)),
-        (
-            "right_side",
-            (width - MODAL_SIDE, MODAL_TOP, MODAL_SIDE, inner_h),
-        ),
-        (
-            "left_down",
-            (0.0, height - MODAL_BOTTOM, MODAL_SIDE, MODAL_BOTTOM),
-        ),
-        (
-            "mid_down",
-            (MODAL_SIDE, height - MODAL_BOTTOM, inner_w, MODAL_BOTTOM),
-        ),
-        (
-            "right_down",
+    let ring = Ring {
+        dir: MODAL_FRAME_DIR,
+        side: MODAL_SIDE,
+        top: MODAL_TOP,
+        bottom: MODAL_BOTTOM,
+        mid_up: MODAL_TOP,
+        mid_down: MODAL_BOTTOM,
+    };
+    ring.spawn(parent, asset_server, (0.0, 0.0, width, height), s);
+    spawn_box_grip(parent, width, s);
+}
+
+/// The `opt_inner_box_` ring over `rect`, which sets a part of a plate off. The
+/// sizes are those of its art: the upper edge is taller than the corners beside
+/// it, the lower one less tall.
+pub fn spawn_inner_box(
+    parent: &mut RelatedSpawnerCommands<ChildOf>,
+    asset_server: &AssetServer,
+    rect: Area,
+    s: f32,
+) {
+    let ring = Ring {
+        dir: "media://interface/option/opt_inner_box_",
+        side: 20.0,
+        top: 24.0,
+        bottom: 24.0,
+        mid_up: 28.0,
+        mid_down: 12.0,
+    };
+    ring.spawn(parent, asset_server, rect, s);
+}
+
+/// The art of a frame and how its pieces measure.
+struct Ring {
+    dir: &'static str,
+    /// The width of the corners and the sides.
+    side: f32,
+    /// The heights of the upper and the lower corners.
+    top: f32,
+    bottom: f32,
+    /// The heights of the edges between them.
+    mid_up: f32,
+    mid_down: f32,
+}
+
+impl Ring {
+    fn spawn(
+        &self,
+        parent: &mut RelatedSpawnerCommands<ChildOf>,
+        asset_server: &AssetServer,
+        (x, y, width, height): Area,
+        s: f32,
+    ) {
+        let (side, top, bottom) = (self.side, self.top, self.bottom);
+        let inner_w = (width - 2.0 * side).max(0.0);
+        let inner_h = (height - top - bottom).max(0.0);
+        let (right, end) = (x + width - side, y + height);
+        let pieces = [
+            ("left_up", (x, y, side, top)),
+            ("mid_up", (x + side, y, inner_w, self.mid_up)),
+            ("right_up", (right, y, side, top)),
+            ("left_side", (x, y + top, side, inner_h)),
+            ("right_side", (right, y + top, side, inner_h)),
+            ("left_down", (x, end - bottom, side, bottom)),
             (
-                width - MODAL_SIDE,
-                height - MODAL_BOTTOM,
-                MODAL_SIDE,
-                MODAL_BOTTOM,
+                "mid_down",
+                (x + side, end - self.mid_down, inner_w, self.mid_down),
             ),
-        ),
-    ];
-    for (piece, rect) in pieces {
-        let image = asset_server.load(format!("{MODAL_FRAME_DIR}{piece}.ddj"));
-        parent.spawn(art_piece(image, edge_image_mode(piece, s), rect, s));
+            ("right_down", (right, end - bottom, side, bottom)),
+        ];
+        for (piece, rect) in pieces {
+            let image = asset_server.load(format!("{}{piece}.ddj", self.dir));
+            parent.spawn(art_piece(image, edge_image_mode(piece, s), rect, s));
+        }
     }
+}
+
+const GROUND_DDJ: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_b.ddj";
+const BUTTON_DDJ: &str = "media://interface/ifcommon/com_button.ddj";
+const BUTTON_TEXT: Color = Color::srgb(1.0, 245.0 / 255.0, 218.0 / 255.0);
+
+/// The places and the title of a box that has two buttons.
+pub struct BoxPlan {
+    pub size: (f32, f32),
+    pub title: Area,
+    /// The key of the title's text, and what to show without one.
+    pub title_text: (&'static str, &'static str),
+    pub confirm: Area,
+    pub cancel: Area,
+}
+
+/// On both buttons of a box, for the observer that answers them.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct BoxButton {
+    /// The box, for the answer to close it.
+    pub root: Entity,
+    pub confirms: bool,
+}
+
+/// Builds the boxes on this plate that have a title and two buttons.
+#[derive(SystemParam)]
+pub struct BoxBuilder<'w, 's> {
+    pub asset_server: Res<'w, AssetServer>,
+    tables: Res<'w, Tables>,
+    fonts: Res<'w, FontAssets>,
+    cameras: Query<'w, 's, Entity, With<Camera2d>>,
+}
+
+impl BoxBuilder<'_, '_> {
+    /// Opens a box with `root` on its root. `answer` observes the press of its buttons, which
+    /// Enter and Escape make too, and `fill` puts on the plate what is not in the plan.
+    pub fn open<M>(
+        &self,
+        commands: &mut Commands,
+        root: impl Bundle,
+        plan: &BoxPlan,
+        answer: impl IntoEntityObserver<M> + Copy,
+        fill: impl FnOnce(&mut ChildSpawnerCommands),
+    ) {
+        let Some(camera) = self.cameras.iter().next() else {
+            return;
+        };
+        let s = hud_scale();
+        let (width, height) = plan.size;
+        let root = commands
+            .spawn((
+                root,
+                DespawnOnExit(SceneState::GameWorld),
+                UiTargetCamera(camera),
+                layer::QUESTION,
+                modal_scrim_node(),
+            ))
+            .id();
+        let mut plate = commands.spawn((modal_plate_node(width, height, s), ChildOf(root)));
+        plate.with_children(|plate| {
+            spawn_modal_frame(plate, &self.asset_server, width, height, s);
+            let tiled = NodeImageMode::Tiled {
+                tile_x: true,
+                tile_y: true,
+                stretch_value: s,
+            };
+            let ground = self.asset_server.load(GROUND_DDJ);
+            plate.spawn(art_piece(ground, tiled, modal_interior(width, height), s));
+            let title = self.text(plan.title_text.0, plan.title_text.1);
+            plate.spawn(self.label(plan.title, title, Color::WHITE, Justify::Center));
+            fill(plate);
+        });
+        let plate = plate.id();
+
+        let [confirm_button, close_button] = [
+            (true, plan.confirm, "UIIT_CTL_CONFIRM", "Confirm"),
+            (false, plan.cancel, "UIIT_CTL_CANCEL", "Cancel"),
+        ]
+        .map(|(confirms, area, key, english)| {
+            let inside = (0.0, 6.0, area.2, 12.0);
+            let text = self.text(key, english);
+            let label = self.label(inside, text, BUTTON_TEXT, Justify::Center);
+            commands
+                .spawn((
+                    BoxButton { root, confirms },
+                    Button,
+                    Hovered::default(),
+                    ImageNode {
+                        image: self.asset_server.load(BUTTON_DDJ),
+                        image_mode: NodeImageMode::Stretch,
+                        ..default()
+                    },
+                    plate_node(area),
+                    ChildOf(plate),
+                    children![label],
+                ))
+                .observe(answer)
+                .id()
+        });
+        commands
+            .entity(root)
+            .insert((HudDialog { confirm_button }, HudWindow { close_button }));
+    }
+
+    /// The text of `key` in the player's language, `english` without one.
+    pub fn text(&self, key: &str, english: &str) -> String {
+        self.tables.ui_strings.get_or(key, english).to_string()
+    }
+
+    pub fn label(&self, area: Area, text: String, color: Color, justify: Justify) -> impl Bundle {
+        (plate_node(area), self.words(text, color, justify))
+    }
+
+    /// A label without its place.
+    pub fn words(&self, text: String, color: Color, justify: Justify) -> impl Bundle {
+        (
+            Text::new(text),
+            self.font(),
+            TextColor(color),
+            TextLayout::justify(justify),
+            Pickable::IGNORE,
+        )
+    }
+
+    pub fn art(&self, area: Area, path: &'static str) -> impl Bundle {
+        let image = self.asset_server.load(path);
+        art_piece(image, NodeImageMode::Stretch, area, hud_scale())
+    }
+
+    /// A field for one line of up to `longest` characters. It has the focus as the box opens.
+    pub fn field(&self, area: Area, longest: usize, justify: Justify) -> impl Bundle {
+        (
+            TextInput,
+            AutoFocus,
+            EditableText {
+                visible_lines: Some(1.0),
+                allow_newlines: false,
+                max_characters: Some(longest),
+                ..default()
+            },
+            plate_node(area),
+            self.font(),
+            TextColor(Color::WHITE),
+            TextLayout::justify(justify),
+            TextCursorStyle {
+                color: Color::WHITE,
+                ..default()
+            },
+        )
+    }
+
+    fn font(&self) -> TextFont {
+        TextFont {
+            font: self.fonts.nine.clone().into(),
+            font_size: FontSize::Px(text_px(9.0, hud_scale())),
+            ..default()
+        }
+    }
+}
+
+/// Presses a button of the box that is open.
+#[cfg(test)]
+pub fn press(world: &mut World, confirms: bool) {
+    let mut buttons = world.query::<(Entity, &BoxButton)>();
+    let (entity, _) = buttons
+        .iter(world)
+        .find(|(_, button)| button.confirms == confirms)
+        .expect("a box is open");
+    world.trigger(bevy::ui_widgets::Activate { entity });
+    world.flush();
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
 
+    use bevy::camera::NormalizedRenderTarget;
+    use bevy::picking::pointer::{Location, PointerId};
     use bevy::ui::{ComputedNode, UiGlobalTransform};
 
     use super::*;
@@ -268,7 +498,8 @@ mod tests {
             });
             plate.with_children(|plate| {
                 spawn_modal_frame(plate, &server, 439.0, 271.0, 1.5);
-                plate.spawn(abs_node(modal_interior(439.0, 271.0), 1.5));
+                let interior = abs_node(modal_interior(439.0, 271.0), 1.5);
+                plate.spawn((interior, ImageNode::default()));
             });
             plate.id()
         });
@@ -279,6 +510,9 @@ mod tests {
             let world = app.world();
             let (mut across, mut down) = (BTreeSet::new(), BTreeSet::new());
             for piece in world.get::<Children>(plate).unwrap().iter() {
+                if !world.entity(piece).contains::<ImageNode>() {
+                    continue; // the grip
+                }
                 let middle = world.get::<UiGlobalTransform>(piece).unwrap().translation;
                 let half = world.get::<ComputedNode>(piece).unwrap().size() / 2.0;
                 for corner in [middle - half, middle + half] {
@@ -288,5 +522,52 @@ mod tests {
             }
             assert_eq!((across.len(), down.len()), (4, 4), "{across:?} {down:?}");
         }
+    }
+
+    /// The left button takes a box along by its title, by as much as the pointer moves.
+    #[test]
+    fn a_box_is_moved_by_its_title() {
+        let (mut app, _) = layout_app(UVec2::new(1440, 900));
+        let server = app.world().resource::<AssetServer>().clone();
+        let mut commands = app.world_mut().commands();
+        let scrim = commands.spawn(modal_scrim_node()).id();
+        let mut plate = commands.spawn((modal_plate_node(400.0, 200.0, 1.0), ChildOf(scrim)));
+        plate.with_children(|plate| spawn_modal_frame(plate, &server, 400.0, 200.0, 1.0));
+        let plate = plate.id();
+        app.world_mut().flush();
+        app.update();
+        let middle = |app: &App| {
+            let place = app.world().get::<UiGlobalTransform>(plate);
+            place.expect("the plate is laid out").translation
+        };
+        assert_eq!(middle(&app), Vec2::new(720.0, 450.0));
+
+        let world = app.world();
+        let mut children = world.get::<Children>(plate).unwrap().iter();
+        let grip = children.find(|child| !world.entity(*child).contains::<ImageNode>());
+        let grip = grip.expect("a grip on the frame");
+        let somewhere = Location {
+            target: NormalizedRenderTarget::None {
+                width: 1,
+                height: 1,
+            },
+            position: Vec2::ZERO,
+        };
+        let pointer = Pointer::new(PointerId::Mouse, somewhere);
+        for (button, delta) in [
+            (PointerButton::Primary, Vec2::new(30.0, -12.0)),
+            (PointerButton::Secondary, Vec2::new(100.0, 100.0)),
+            (PointerButton::Primary, Vec2::new(5.0, 2.0)),
+        ] {
+            app.world_mut().trigger(PointerDrag {
+                entity: grip,
+                pointer: pointer.clone(),
+                button,
+                distance: delta,
+                delta,
+            });
+        }
+        app.update();
+        assert_eq!(middle(&app), Vec2::new(755.0, 440.0));
     }
 }

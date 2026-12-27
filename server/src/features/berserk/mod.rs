@@ -20,8 +20,9 @@ mod tests;
 use std::collections::BTreeMap;
 
 use packets::agent::ingame::{
-    EntityStateUpdate, HwanActionRequest, HwanActionResponse, BODY_STATE_BERSERK, BODY_STATE_NONE,
-    BODY_STATE_UNTOUCHABLE, HWAN_ACTION_BERSERK, STATE_KIND_BODY,
+    EntityStateUpdate, HwanActionRequest, HwanActionResponse, BODY_STATE_BERSERK,
+    BODY_STATE_GM_INVINCIBLE, BODY_STATE_GM_INVISIBLE, BODY_STATE_NONE, BODY_STATE_UNTOUCHABLE,
+    HWAN_ACTION_BERSERK, STATE_KIND_BODY,
 };
 use packets::Packet;
 
@@ -69,6 +70,7 @@ fn request(
     let refused = match (world.body_state(uid), request.action) {
         (BODY_STATE_UNTOUCHABLE, _) => UNTOUCHABLE,
         (_, 0) | (BODY_STATE_BERSERK, _) => NOT_NOW,
+        (BODY_STATE_GM_INVINCIBLE | BODY_STATE_GM_INVISIBLE, _) => NOT_NOW,
         _ if api::points(world, character) < points::FULL => TOO_FEW_POINTS,
         (_, HWAN_ACTION_BERSERK) => {
             start(world, uid);

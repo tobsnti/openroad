@@ -32,16 +32,6 @@ pub const INVENTORY_SLOT_GOLD: u8 = 0xFE;
 /// (`docs/re/systems/npc-shop.md` §3).
 pub const BUYBACK_SLOT_NONE: u8 = 0xFF;
 
-/// Op 28's `slot` sentinel: the pick pet grabbed the item, but it did **not**
-/// land in the character's inventory — and the body **ends there**, with no
-/// item record behind it (`docs/re/systems/pet-pick-cos.md` §3, xBot
-/// `PacketParser.cs:2122-2127`). It pairs with the client's own
-/// `UIIT_MSG_COSPETERR_CANT_PICKITEM2` ("grab setting turned OFF because the
-/// character's inventory is full"). A decoder that reads an item body
-/// unconditionally after op 28 desyncs the stream, which is why this is a
-/// named constant and not an inline `254`.
-pub const PET_PICKUP_SLOT_NONE: u8 = 0xFE;
-
 /// 0x7034 — client → server inventory operation, discriminated on the leading
 /// op byte. `amount` is the moved stack size (full stack when not splitting);
 /// the server clamps it to what is actually present.
@@ -82,67 +72,26 @@ pub enum InventoryOperationRequest {
     DropGold(GoldDropRequest),
     #[sro_packet(value = 16)]
     PetToPet(PetBagMoveRequest),
-    /// Take out of the pet bag into the character's inventory, a whole slot:
-    /// neither this op nor 27 names a quantity `[F OpenVSRO, e404152d5]`.
     #[sro_packet(value = 26)]
-    PetToInventory {
-        cos_unique_id: u32,
-        pet_slot: u8,
-        inventory_slot: u8,
-    },
-    /// Put an inventory item into the pet bag, a whole slot
-    /// `[F OpenVSRO, e404152d5]`.
+    PetToInventory(PetBagTakeRequest),
     #[sro_packet(value = 27)]
-    InventoryToPet {
-        cos_unique_id: u32,
-        inventory_slot: u8,
-        pet_slot: u8,
-    },
+    InventoryToPet(PetBagPutRequest),
     #[sro_packet(value = 11)]
     StorageGoldToInventory(StorageGoldTakeRequest),
     #[sro_packet(value = 12)]
     InventoryGoldToStorage(StorageGoldPutRequest),
     #[sro_packet(value = 13)]
     InventoryGoldToExchange(ExchangeGoldRequest),
-    /// Op 29 — move an item between two **guild** warehouse slots.
-    ///
-    /// `[U]`, no capture: no guild-storage op appears in any of the 99
-    /// captured `0x7034` frames. The body is the old line's reading, which
-    /// takes it as the same arm as op 1 plus a quantity. **Note the
-    /// discrepancy:** today's op 1 carries no `amount`, the line this is
-    /// ported from gave op 1 one. Neither has a frame, so op 1 is left
-    /// untouched and this is `[U]` until a capture settles the pair.
     #[sro_packet(value = 29)]
-    GuildStorageToGuildStorage {
-        source: u8,
-        target: u8,
-        amount: u16,
-        npc_unique_id: u32,
-    },
-    /// Op 30 — deposit: inventory `source` → guild `target`. Whole slot, no
-    /// quantity (same arm as op 2). `[U]`, see op 29.
+    GuildStorageToGuildStorage(GuildStorageMoveRequest),
     #[sro_packet(value = 30)]
-    InventoryToGuildStorage {
-        source: u8,
-        target: u8,
-        npc_unique_id: u32,
-    },
-    /// Op 31 — withdraw: guild `source` → inventory `target`. Whole slot
-    /// (same arm as op 3). `[U]`, see op 29.
+    InventoryToGuildStorage(GuildStoragePutRequest),
     #[sro_packet(value = 31)]
-    GuildStorageToInventory {
-        source: u8,
-        target: u8,
-        npc_unique_id: u32,
-    },
-    /// Op 32 — deposit gold into the guild account. No NPC id, same arm as
-    /// ops 11/12/13 — and that arm is measured (op 12/13), which is the one
-    /// piece of this family that does not rest on a reading alone.
+    GuildStorageToInventory(GuildStorageTakeRequest),
     #[sro_packet(value = 32)]
-    InventoryGoldToGuildStorage { amount: u64 },
-    /// Op 33 — withdraw gold from the guild account. `[U]`, see op 32.
+    InventoryGoldToGuildStorage(GuildStorageGoldPutRequest),
     #[sro_packet(value = 33)]
-    GuildStorageGoldToInventory { amount: u64 },
+    GuildStorageGoldToInventory(GuildStorageGoldTakeRequest),
     /// Op 35 (`0x23`) — take a costume **off**: avatar `source` → inventory
     /// `target`.
     ///
@@ -316,6 +265,53 @@ impl SubKind for StorageGoldPutRequest {
     const KIND: u8 = 12;
 }
 
+/// Op 29 of 0x7034: [`StorageMoveRequest`] inside the storage of the guild. The
+/// ops 29 to 33 of that storage have the bodies of the ops 1, 2, 3, 12 and 11
+/// `[F OpenVSRO, 3fd41c714]`. No capture holds one.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct GuildStorageMoveRequest(pub StorageMoveRequest);
+
+impl SubKind for GuildStorageMoveRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 29;
+}
+
+/// Op 30 of 0x7034: [`StoragePutRequest`] for the storage of the guild.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct GuildStoragePutRequest(pub StoragePutRequest);
+
+impl SubKind for GuildStoragePutRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 30;
+}
+
+/// Op 31 of 0x7034: [`StorageTakeRequest`] for the storage of the guild.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct GuildStorageTakeRequest(pub StorageTakeRequest);
+
+impl SubKind for GuildStorageTakeRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 31;
+}
+
+/// Op 32 of 0x7034: [`StorageGoldPutRequest`] for the storage of the guild.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct GuildStorageGoldPutRequest(pub StorageGoldPutRequest);
+
+impl SubKind for GuildStorageGoldPutRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 32;
+}
+
+/// Op 33 of 0x7034: [`StorageGoldTakeRequest`] for the storage of the guild.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct GuildStorageGoldTakeRequest(pub StorageGoldTakeRequest);
+
+impl SubKind for GuildStorageGoldTakeRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 33;
+}
+
 /// Op 16 of 0x7034: move the stack in `source` to `target` inside a pet's own
 /// bag, by the rules of [`StorageMoveRequest`]. The original has no op 25
 /// `[F OpenVSRO, e404152d5]`. No capture holds one.
@@ -330,6 +326,35 @@ pub struct PetBagMoveRequest {
 impl SubKind for PetBagMoveRequest {
     type Whole = InventoryOperationRequest;
     const KIND: u8 = 16;
+}
+
+/// Op 26 of 0x7034: take what lies in `pet_slot` of a pet's bag into the
+/// inventory, to `inventory_slot` as in [`StoragePutRequest`]. A whole slot:
+/// neither this op nor 27 names a quantity `[F OpenVSRO, e404152d5]`.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct PetBagTakeRequest {
+    pub cos_unique_id: u32,
+    pub pet_slot: u8,
+    pub inventory_slot: u8,
+}
+
+impl SubKind for PetBagTakeRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 26;
+}
+
+/// Op 27 of 0x7034: put what lies in `inventory_slot` into a pet's bag, to
+/// `pet_slot` as in [`StoragePutRequest`] `[F OpenVSRO, e404152d5]`.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct PetBagPutRequest {
+    pub cos_unique_id: u32,
+    pub inventory_slot: u8,
+    pub pet_slot: u8,
+}
+
+impl SubKind for PetBagPutRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 27;
 }
 
 /// Op 4 of 0x7034: put the item in inventory `source` into our side of a
@@ -560,23 +585,11 @@ pub enum ItemUseRequest {
     /// (`3,3,13,{8,11,12,15,16}`). See
     /// [`ItemDataRow::needs_target_slot`](../../../sro_textdata/src/itemdata.rs).
     ///
-    /// ⚠️ **`[U]` — the tail is spec-derived, not recovered.** `u8 targetSlot`
-    /// comes from Hyperbot's TID table (`docs/re/notes/item-use.md:78-92`),
-    /// which is explicitly uncaptured. It has *not* been read off the
-    /// original's own builder, and the precedent for trusting a table like this
-    /// is bad: `0x70CB` was wired the same way and the recovered builder later
-    /// showed it wrong in both width and field order.
-    ///
-    /// A wrong body here does not fail quietly — the server reads past the end
-    /// and drops the connection, which is the behaviour that motivated this
-    /// variant in the first place (we were sending a 3-byte [`Self::Simple`]
-    /// for a class that wants four). Recovering the general builder's tail
-    /// switch is what turns this `[U]` into `[V original builder]`.
-    ///
-    /// `target_slot` is in the **server's own slot numbering**, exactly like
-    /// `slot` — the `+0x0D` equipment bias is already baked into our slot
-    /// numbers, so nothing may re-add it. Whether the *original* biases this
-    /// second byte too is one of the things the RE has to confirm.
+    /// The original's server reads one byte behind the type, but for `3,3,13,11`, which
+    /// it always refuses: the slot of the other item in its own numbering, 13 and up for
+    /// the bag, so nothing may add the `+0x0D` of the equipment to it
+    /// [F OpenVSRO, e404152d5]. One byte too few and it drops the connection. No capture
+    /// shows it.
     WithSlot {
         slot: u8,
         type_id: u16,
@@ -609,6 +622,14 @@ impl ItemUseRequest {
             | ItemUseRequest::WithTarget { type_id, .. }
             | ItemUseRequest::WithSlot { type_id, .. }
             | ItemUseRequest::WithName { type_id, .. } => *type_id,
+        }
+    }
+
+    /// The slot of the item that it is used on.
+    pub fn target_slot(&self) -> Option<u8> {
+        match self {
+            ItemUseRequest::WithSlot { target_slot, .. } => Some(*target_slot),
+            _ => None,
         }
     }
 }
@@ -883,8 +904,14 @@ pub enum InventoryOperationResult {
     /// Op 15 — the item in `slot` is gone. vSRO sends it behind the effect of
     /// an item whose last piece was used, seven of seven times with `kind` 2
     /// (`01 0f 19 02`, packet_dump/0xb034.log, 2026-08-17)
-    /// `[V capture, peer vSRO]`. What `kind` tells is `[U]`.
+    /// `[V capture, peer vSRO]`; `kind` 4 is for what alchemy used up or
+    /// destroyed `[F OpenVSRO, 3fd41c714]`.
     Removed { slot: u8, kind: u8 },
+    /// Op 14 — the server gave an item, such as the reward of a quest, and it is
+    /// in `slot` now. Behind `kind` comes what a pickup has there; `kind` is 0 for
+    /// such a reward `[F OpenVSRO, e404152d5]`. What it tells is `[U]`. No capture
+    /// holds one.
+    Given { slot: u8, kind: u8, tail: Bytes },
     /// Op 11 — gold moved storage → inventory; `amount` is subtracted from
     /// the storage total.
     StorageGoldToInventory { amount: u64 },
@@ -956,10 +983,9 @@ pub enum InventoryOperationResult {
     /// Op 36 — the bag item moved into the avatar container. Same arm and
     /// layout as op 35. `[U]`.
     InventoryToAvatar { source: u8, target: u8 },
-    /// Op 28 — the pick pet grabbed an item and passed it through to the
-    /// character's inventory: `cosUid:u32, slot:u8, [<item body> only if
-    /// slot != 254]` (`:2122-2127`). See [`PET_PICKUP_SLOT_NONE`] — on the
-    /// sentinel the body ends at the slot byte and `tail` is empty.
+    /// Op 28 — a pet picked something up for the character's inventory:
+    /// `cosUid:u32`, then what op 6 has, for gold too (slot 0xFE, amount `u32`)
+    /// `[F OpenVSRO, e404152d5]`. xBot reads nothing behind slot 0xFE.
     GroundToPetToInventory {
         cos_unique_id: u32,
         slot: u8,
@@ -970,17 +996,23 @@ pub enum InventoryOperationResult {
 }
 
 impl InventoryOperationResult {
+    /// The slot and the payload of what came into the bag, from the ground or
+    /// from the server.
+    fn gained(&self) -> Option<(u8, &Bytes)> {
+        match self {
+            InventoryOperationResult::Pickup { slot, tail }
+            | InventoryOperationResult::GroundToPetToInventory { slot, tail, .. }
+            | InventoryOperationResult::Given { slot, tail, .. } => Some((*slot, tail)),
+            _ => None,
+        }
+    }
+
     /// Pickup of a gold pile: the amount (slot is the gold pseudo-slot,
     /// payload leads with the u32 amount).
     pub fn pickup_gold(&self) -> Option<u32> {
-        match self {
-            InventoryOperationResult::Pickup { slot, tail }
-                if *slot == INVENTORY_SLOT_GOLD && tail.len() >= 4 =>
-            {
-                Some(u32::from_le_bytes(tail[0..4].try_into().unwrap()))
-            }
-            _ => None,
-        }
+        let (slot, tail) = self.gained()?;
+        let amount = tail.get(0..4)?.try_into().unwrap();
+        (slot == INVENTORY_SLOT_GOLD).then(|| u32::from_le_bytes(amount))
     }
 
     /// A store buy's destination slots + stack size. Tail shape
@@ -1067,44 +1099,62 @@ impl InventoryOperationResult {
         Some((u32::from_le_bytes(tail[3..7].try_into().unwrap()), tail[7]))
     }
 
-    /// The item a pick-pet grab landed (op 17 into the pet's bag, op 28 passed
-    /// through to the character's inventory), parsed exactly like
+    /// The item a pet took into its bag (op 17), parsed exactly like
     /// [`Self::pickup_item`] — slot byte + the type-dependent record.
-    ///
-    /// `None` on op 28's [`PET_PICKUP_SLOT_NONE`] sentinel, because there is
-    /// no item body to parse there; that is the whole point of the sentinel.
     pub fn pet_pickup_item(&self, resolver: &impl ItemClassResolver) -> Option<InventoryItem> {
-        let (slot, tail) = match self {
-            InventoryOperationResult::GroundToPet { slot, tail, .. } => (*slot, tail),
-            InventoryOperationResult::GroundToPetToInventory { slot, tail, .. } => {
-                if *slot == PET_PICKUP_SLOT_NONE {
-                    return None;
-                }
-                (*slot, tail)
-            }
-            _ => return None,
-        };
-        if tail.is_empty() {
+        let InventoryOperationResult::GroundToPet { slot, tail, .. } = self else {
             return None;
+        };
+        read_record(*slot, tail, resolver)
+    }
+
+    /// The answer to a pickup into the bag of the pet `cos_unique_id`, as
+    /// [`Self::pickup`] is that into the inventory.
+    pub fn pet_pickup(
+        cos_unique_id: u32,
+        item: &InventoryItem,
+        resolver: &impl ItemClassResolver,
+    ) -> Option<Self> {
+        let (slot, tail) = record(item, resolver)?;
+        Some(InventoryOperationResult::GroundToPet {
+            cos_unique_id,
+            slot,
+            tail,
+        })
+    }
+
+    /// A pickup into the inventory (op 6) as the one that the pet
+    /// `cos_unique_id` does for its owner (op 28).
+    pub fn by_pet(self, cos_unique_id: u32) -> Self {
+        match self {
+            InventoryOperationResult::Pickup { slot, tail } => {
+                InventoryOperationResult::GroundToPetToInventory {
+                    cos_unique_id,
+                    slot,
+                    tail,
+                }
+            }
+            other => other,
         }
-        let mut buf = Vec::with_capacity(tail.len() + 1);
-        buf.push(slot);
-        buf.extend_from_slice(tail);
-        InventoryItem::read_with(&mut std::io::Cursor::new(buf.as_slice()), resolver).ok()
     }
 
     /// The answer to the pickup of `item`, in the shape [`Self::pickup_item`]
     /// reads; its slot is where the item is now. `None` when its data does not
     /// fit its class.
     pub fn pickup(item: &InventoryItem, resolver: &impl ItemClassResolver) -> Option<Self> {
-        let mut record = BytesMut::new();
-        item.write_with(&mut record, resolver)?;
-        let slot = record.get_u8();
-        let tail = record.freeze();
+        let (slot, tail) = record(item, resolver)?;
         Some(InventoryOperationResult::Pickup { slot, tail })
     }
 
-    /// Pickup of a (non-gold) item, parsed into a full [`InventoryItem`].
+    /// [`Self::pickup`] for an item that nobody picked up: the server gives it.
+    pub fn given(item: &InventoryItem, resolver: &impl ItemClassResolver) -> Option<Self> {
+        let (slot, tail) = record(item, resolver)?;
+        let kind = 0;
+        Some(InventoryOperationResult::Given { slot, kind, tail })
+    }
+
+    /// Pickup of a (non-gold) item, parsed into a full [`InventoryItem`], or
+    /// an item that the server gave.
     ///
     /// The payload after the slot is `rent, ref_id, content` — the exact tail
     /// of an item record (skrillax `ItemPickupData::Item`), where `content` is
@@ -1114,17 +1164,29 @@ impl InventoryOperationResult {
     /// the same resolver-driven [`InventoryItem`] parser as CHARACTER_DATA by
     /// prepending the slot byte.
     pub fn pickup_item(&self, resolver: &impl ItemClassResolver) -> Option<InventoryItem> {
-        let InventoryOperationResult::Pickup { slot, tail } = self else {
-            return None;
-        };
-        if *slot == INVENTORY_SLOT_GOLD {
+        let (slot, tail) = self.gained()?;
+        if slot == INVENTORY_SLOT_GOLD {
             return None;
         }
-        let mut buf = Vec::with_capacity(tail.len() + 1);
-        buf.push(*slot);
-        buf.extend_from_slice(tail);
-        InventoryItem::read_with(&mut std::io::Cursor::new(buf.as_slice()), resolver).ok()
+        read_record(slot, tail, resolver)
     }
+}
+
+/// An item from its slot and the rest of its record, as [`record`] splits it.
+fn read_record(slot: u8, tail: &Bytes, resolver: &impl ItemClassResolver) -> Option<InventoryItem> {
+    let mut buf = Vec::with_capacity(tail.len() + 1);
+    buf.push(slot);
+    buf.extend_from_slice(tail);
+    InventoryItem::read_with(&mut std::io::Cursor::new(buf.as_slice()), resolver).ok()
+}
+
+/// The slot of `item` and the rest of its record. `None` when its data does not
+/// fit its class.
+fn record(item: &InventoryItem, resolver: &impl ItemClassResolver) -> Option<(u8, Bytes)> {
+    let mut record = BytesMut::new();
+    item.write_with(&mut record, resolver)?;
+    let slot = record.get_u8();
+    Some((slot, record.freeze()))
 }
 
 /// 0xB034 — server → client result of an inventory operation (a 0x7034 move
@@ -1231,6 +1293,11 @@ impl TryFrom<Bytes> for InventoryOperationResponse {
                 slot: value[2],
                 kind: value[3],
             },
+            14 if value.len() >= 4 => InventoryOperationResult::Given {
+                slot: value[2],
+                kind: value[3],
+                tail: value.slice(4..),
+            },
             11 if value.len() >= 10 => InventoryOperationResult::StorageGoldToInventory {
                 amount: u64::from_le_bytes(value[2..10].try_into().unwrap()),
             },
@@ -1240,7 +1307,7 @@ impl TryFrom<Bytes> for InventoryOperationResponse {
             // --- guild warehouse (ops 29..=33). Same four shapes as the NPC
             // storage ops above, only the container differs; the ack bodies
             // are xBot's reading (`PacketParser.cs:2142-2232`, GPL-3.0, cited)
-            // and carry no capture — see the request variants.
+            // and the server's [F OpenVSRO, 3fd41c714]; no capture holds one.
             29 if value.len() >= 6 => InventoryOperationResult::GuildStorageToGuildStorage {
                 source: value[2],
                 target: value[3],
@@ -1292,10 +1359,6 @@ impl TryFrom<Bytes> for InventoryOperationResponse {
                 source: value[2],
                 target: value[3],
             },
-            // The sentinel is not a special case *here*: `slice(7..)` is empty
-            // exactly when the body ended at the slot byte, which is what the
-            // sentinel produces. Reading an item body unconditionally is what
-            // desyncs (`pet-pick-cos.md` §3), and this never does.
             28 if value.len() >= 7 => InventoryOperationResult::GroundToPetToInventory {
                 cos_unique_id: u32::from_le_bytes(value[2..6].try_into().unwrap()),
                 slot: value[6],
@@ -1405,6 +1468,12 @@ impl From<InventoryOperationResponse> for Bytes {
                 buf.put_u8(15);
                 buf.put_u8(slot);
                 buf.put_u8(kind);
+            }
+            Some(InventoryOperationResult::Given { slot, kind, tail }) => {
+                buf.put_u8(14);
+                buf.put_u8(slot);
+                buf.put_u8(kind);
+                buf.extend_from_slice(&tail);
             }
             Some(InventoryOperationResult::StorageGoldToInventory { amount }) => {
                 buf.put_u8(11);
@@ -1794,7 +1863,7 @@ mod tests {
     use bytes::Bytes;
 
     use super::*;
-    use crate::agent::character_data::{ItemClass, ItemTypeData};
+    use crate::agent::character_data::{ItemClass, ItemTypeData, RentInfo};
 
     /// The last byte is the item's level, read only when it is there: the
     /// original reads it for equipment alone. Witness: capture
@@ -2191,7 +2260,8 @@ mod tests {
 
     /// Op 17 grabs straight into the pet's bag and carries a full item record
     /// behind the slot (:1983-1986), decoded through the same resolver-driven
-    /// parser as op 6.
+    /// parser as op 6. Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no
+    /// capture.
     #[test]
     fn ground_to_pet_carries_an_item_record() {
         // 01 11 <cosUid u32> <slot> | rent 0, ref 4, stack 2
@@ -2208,54 +2278,64 @@ mod tests {
                 ..
             }
         ));
-        let item = op
-            .pet_pickup_item(&MockResolver(ItemClass::Expendable { tid3: 0, tid4: 0 }))
-            .unwrap();
+        let resolver = MockResolver(ItemClass::Expendable { tid3: 0, tid4: 0 });
+        let item = op.pet_pickup_item(&resolver).unwrap();
         assert_eq!(item.slot, 5);
         assert_eq!(item.ref_id, 4);
+        let written = InventoryOperationResult::pet_pickup(0x539, &item, &resolver);
+        assert_eq!(written, Some(op));
         let back: Bytes = response.into();
         assert_eq!(back, bytes);
     }
 
-    /// The op-28 trap: `slot == 254` means the grab did **not** land in the
-    /// character's inventory and the body **ends at the slot byte**. Reading
-    /// an item record there is what desyncs the stream
-    /// (`pet-pick-cos.md` §3, first trap), so the sentinel path must consume
-    /// nothing and yield no item.
+    /// A pet picks up for its owner what that one would get itself (op 6), gold
+    /// under the gold slot as well. Witness: OpenVSRO alone,
+    /// `[F OpenVSRO, e404152d5]`; no capture.
     #[test]
-    fn op28_slot_254_sentinel_reads_no_item_body() {
-        let bytes = Bytes::from_static(&[0x01, 28, 0x39, 0x05, 0, 0, PET_PICKUP_SLOT_NONE]);
-        let response = InventoryOperationResponse::try_from(bytes.clone()).unwrap();
-        let op = response.operation.clone().unwrap();
-        assert_eq!(
-            op,
-            InventoryOperationResult::GroundToPetToInventory {
-                cos_unique_id: 0x539,
-                slot: PET_PICKUP_SLOT_NONE,
-                tail: Bytes::new(),
-            }
-        );
-        assert!(op
-            .pet_pickup_item(&MockResolver(ItemClass::Equipment))
-            .is_none());
-        // the whole body is exactly 7 bytes — nothing was consumed past it
-        let back: Bytes = response.into();
-        assert_eq!(back, bytes);
-        assert_eq!(back.len(), 7);
+    fn a_pet_picks_up_for_its_owner() {
+        let resolver = MockResolver(ItemClass::Expendable { tid3: 0, tid4: 0 });
+        let read = |bytes: &'static [u8]| {
+            let response = InventoryOperationResponse::try_from(Bytes::from_static(bytes)).unwrap();
+            let op = response.operation.clone().unwrap();
+            let back: Bytes = response.into();
+            assert_eq!(back, bytes);
+            op
+        };
+        let gold = read(&[0x01, 28, 0x39, 0x05, 0, 0, 0xFE, 0x2C, 0, 0, 0]);
+        assert_eq!(gold.pickup_gold(), Some(44));
+        assert_eq!(gold.pickup_item(&resolver), None);
 
-        // ...and the non-sentinel form of the same op does carry the record
-        let bytes = Bytes::from_static(&[
+        let grabbed = read(&[
             0x01, 28, 0x39, 0x05, 0, 0, 13, 0, 0, 0, 0, 0x04, 0, 0, 0, 0x02, 0,
         ]);
-        let op = InventoryOperationResponse::try_from(bytes.clone())
-            .unwrap()
-            .operation
-            .unwrap();
-        let item = op
-            .pet_pickup_item(&MockResolver(ItemClass::Expendable { tid3: 0, tid4: 0 }))
-            .unwrap();
-        assert_eq!(item.slot, 13);
-        assert_eq!(item.ref_id, 4);
+        assert_eq!(grabbed.pickup_gold(), None);
+        let item = grabbed.pickup_item(&resolver).unwrap();
+        assert_eq!((item.slot, item.ref_id), (13, 4));
+        let own = InventoryOperationResult::pickup(&item, &resolver).unwrap();
+        assert_eq!(own.by_pet(0x539), grabbed);
+    }
+
+    /// An item that changes its bag goes whole, so none of the two names a
+    /// quantity. Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_slot_goes_into_a_pets_bag_and_out_of_it() {
+        let put = InventoryOperationRequest::InventoryToPet(PetBagPutRequest {
+            cos_unique_id: 0x539,
+            inventory_slot: 13,
+            pet_slot: 4,
+        });
+        let bytes: Bytes = put.clone().into();
+        assert_eq!(bytes.as_ref(), &[27, 0x39, 0x05, 0, 0, 13, 4]);
+        assert_eq!(InventoryOperationRequest::try_from(bytes).unwrap(), put);
+
+        let take = InventoryOperationRequest::PetToInventory(PetBagTakeRequest {
+            cos_unique_id: 0x539,
+            pet_slot: 4,
+            inventory_slot: 13,
+        });
+        let bytes: Bytes = take.clone().into();
+        assert_eq!(bytes.as_ref(), &[26, 0x39, 0x05, 0, 0, 4, 13]);
+        assert_eq!(InventoryOperationRequest::try_from(bytes).unwrap(), take);
     }
 
     #[test]
@@ -2756,44 +2836,77 @@ mod tests {
         assert_eq!(Bytes::from(answer), wire);
     }
 
-    /// The five guild-warehouse ops. No capture holds one — none of the 99
-    /// captured 0x7034 frames carries op 29..=33 — so what is pinned here is
-    /// the shape the port claims, byte for byte, and that each op byte is the
-    /// one the enum promises.
+    /// An item that the server gives is read like one from the ground. Here it
+    /// gives 50 pieces of item 4, which are in slot 13 now.
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture has one.
+    #[test]
+    fn a_given_item_is_read_like_a_pickup() {
+        let resolver = MockResolver(ItemClass::Expendable { tid3: 0, tid4: 0 });
+        let potions = InventoryItem {
+            slot: 13,
+            rent: RentInfo::default(),
+            ref_id: 4,
+            data: ItemTypeData::Expendable {
+                stack_count: 50,
+                assimilation_prob: None,
+                mag_params: Vec::new(),
+            },
+        };
+        let wire = Bytes::from_static(&[1, 14, 13, 0, 0, 0, 0, 0, 4, 0, 0, 0, 50, 0]);
+        let answer = InventoryOperationResponse::try_from(wire.clone()).unwrap();
+        let given = InventoryOperationResult::given(&potions, &resolver).unwrap();
+        assert_eq!(given.pickup_item(&resolver), Some(potions));
+        assert_eq!(answer.operation, Some(given));
+        assert_eq!(Bytes::from(answer), wire);
+    }
+
+    /// The five guild-warehouse ops, as the server reads them
+    /// `[F OpenVSRO, 3fd41c714]`. No capture holds one: none of the 99 captured
+    /// 0x7034 frames carries op 29..=33.
     #[test]
     fn the_guild_warehouse_ops_roundtrip_their_claimed_shapes() {
         let cases: Vec<(InventoryOperationRequest, Vec<u8>)> = vec![
             (
-                InventoryOperationRequest::GuildStorageToGuildStorage {
-                    source: 0x0d,
-                    target: 0x0e,
-                    amount: 1,
-                    npc_unique_id: 0x0001_60AA,
-                },
+                InventoryOperationRequest::GuildStorageToGuildStorage(GuildStorageMoveRequest(
+                    StorageMoveRequest {
+                        source: 0x0d,
+                        target: 0x0e,
+                        amount: 1,
+                        npc_unique_id: 0x0001_60AA,
+                    },
+                )),
                 vec![29, 0x0d, 0x0e, 0x01, 0x00, 0xAA, 0x60, 0x01, 0x00],
             ),
             (
-                InventoryOperationRequest::InventoryToGuildStorage {
-                    source: 0x0d,
-                    target: 0x00,
-                    npc_unique_id: 0x0001_60AA,
-                },
+                InventoryOperationRequest::InventoryToGuildStorage(GuildStoragePutRequest(
+                    StoragePutRequest {
+                        source: 0x0d,
+                        target: 0x00,
+                        npc_unique_id: 0x0001_60AA,
+                    },
+                )),
                 vec![30, 0x0d, 0x00, 0xAA, 0x60, 0x01, 0x00],
             ),
             (
-                InventoryOperationRequest::GuildStorageToInventory {
-                    source: 0x00,
-                    target: 0x0d,
-                    npc_unique_id: 0x0001_60AA,
-                },
+                InventoryOperationRequest::GuildStorageToInventory(GuildStorageTakeRequest(
+                    StorageTakeRequest {
+                        source: 0x00,
+                        target: 0x0d,
+                        npc_unique_id: 0x0001_60AA,
+                    },
+                )),
                 vec![31, 0x00, 0x0d, 0xAA, 0x60, 0x01, 0x00],
             ),
             (
-                InventoryOperationRequest::InventoryGoldToGuildStorage { amount: 500 },
+                InventoryOperationRequest::InventoryGoldToGuildStorage(GuildStorageGoldPutRequest(
+                    StorageGoldPutRequest { amount: 500 },
+                )),
                 vec![32, 0xf4, 0x01, 0, 0, 0, 0, 0, 0],
             ),
             (
-                InventoryOperationRequest::GuildStorageGoldToInventory { amount: 500 },
+                InventoryOperationRequest::GuildStorageGoldToInventory(
+                    GuildStorageGoldTakeRequest(StorageGoldTakeRequest { amount: 500 }),
+                ),
                 vec![33, 0xf4, 0x01, 0, 0, 0, 0, 0, 0],
             ),
         ];

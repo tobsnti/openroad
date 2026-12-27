@@ -527,7 +527,6 @@ fn mini_info(
             height: px(FRAME_H * s),
         }
         layer::STANDING
-        Pickable::IGNORE
         Children [
             // hwan aura (id 46). Declared first so it sits under the portrait,
             // the name and the gauges: the descriptor states no z-order for it,
@@ -777,7 +776,6 @@ fn stat_drawer(
             height: px(bg_h),
         }
         Visibility::Hidden
-        Pickable::IGNORE
         Children [
             // y=65: the STR/INT pair, the only centre-aligned labels
             @stat_label(f.clone(), ui_strings.get_or("PARAM_STR", "Str"), CINFO_STR_LABEL_RECT, Justify::Center)--
@@ -1194,7 +1192,7 @@ pub fn refresh_mini_info(
 ///
 /// Bevy 0.20 retired `Interaction` for the pair `Hovered` + `Pressed`, which
 /// are states, not transitions: the art follows them every frame the way
-/// ui_v2's `update_image_button_visuals` does, and the packet hangs off
+/// `sro_ui::skin::update_image_button_visuals` does, and the packet hangs off
 /// `Added<Pressed>`, because a marker insertion happens exactly once per press
 /// where `Changed<Interaction>` used to.
 pub fn update_jahwan_button(

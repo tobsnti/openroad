@@ -15,13 +15,13 @@ use packets::agent::inventory::{InventoryOperationResult, StoreBuyRequest};
 use sro_textdata::shops::{ShopCurrency, ShopGood};
 
 use super::character;
-use super::talk::counter;
 use crate::features::inventory::api::{
-    operation, tell_gold, NOTHING_THERE, NO_AMOUNT, NO_ROOM, NO_SUCH_SLOT,
+    operation, tell_gold, NOTHING_THERE, NOT_ENOUGH_GOLD, NO_AMOUNT, NO_ROOM, NO_SUCH_SLOT,
 };
 use crate::refdata::Good;
 use crate::registrar::Registrar;
 use crate::store::{Character, Item};
+use crate::talk::counter;
 use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -34,7 +34,6 @@ pub(crate) fn register(r: &mut Registrar) {
 /// offer it too ([`crate::placed::options`]).
 pub(super) const STORE_OPTION: u8 = 0x01;
 
-pub(super) const NOT_ENOUGH_GOLD: u16 = 0x180F;
 /// More than one buy gives.
 const TOO_MANY_AT_ONCE: u16 = 2;
 

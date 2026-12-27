@@ -138,6 +138,8 @@ pub struct SroResource {
     pub collision_mesh: CollisionMesh,
     pub materials: Vec<Handle<JMXVBMT>>,
     pub mesh: Vec<Handle<BmsAsset>>,
+    /// `ParsedBsr::mesh_stops_rays`, one per [`Self::mesh`].
+    pub mesh_stops_rays: Vec<bool>,
     pub animation: AnimationData,
     pub skeleton: Option<Handle<BskAsset>>,
     /// Bone name of the *target* skeleton this resource gets attached to
@@ -211,6 +213,10 @@ pub const ANIM_TYPE_DIE: u32 = 4;
 /// Animation type id of the item pickup bow-down (verified: chinaman's
 /// default group maps 38 → `chinaman_pickup.ban`).
 pub const ANIM_TYPE_PICKUP: u32 = 38;
+
+/// The first of the emotes; the one with the code n of 0x3091 is `50 + n`
+/// `[F OpenVSRO, e404152d5]`. The playable bodies carry all of them in "default".
+pub const ANIM_TYPE_EMOTE: u32 = 50;
 
 /// Animation type id of the stun/dizzy reaction loop. Ships in 181 of the
 /// corpus's AniGroup tables (`docs/re/formats/anim-state-coverage.md` §2),

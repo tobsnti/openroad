@@ -1,10 +1,11 @@
 //! The walks of characters and monsters. A walk may cross into other regions,
-//! so it runs in world coordinates (`packets::region`). A dungeon has none: its
-//! coordinates are its own, outside the region grid.
+//! so it runs in world coordinates (`packets::region`). A dungeon has
+//! coordinates of its own, outside the region grid: here it lies beyond the
+//! land ([`corner`]).
 
 use std::f32::consts::TAU;
 
-use packets::region::{region_id, sector, REGION_SIZE};
+use packets::region::{is_dungeon, region_id, sector, REGION_SIZE};
 
 use crate::store::Position;
 use crate::tick::STEPS_PER_SECOND;
@@ -73,29 +74,53 @@ pub(crate) fn advance(walk: &mut Option<Walk>, at: &mut Position) -> bool {
     ends && at_a_wall
 }
 
-/// A position of the overworld in world coordinates: its region's sector times
+/// The rows of sectors that the land has.
+pub(crate) const LAND: i32 = 128;
+
+/// Beyond the land each dungeon has a square of so many sectors a side, eight
+/// squares to a row. Its places are within 21,000 units of its middle.
+const SQUARE: i32 = 32;
+
+/// The sector from whose corner the places in `region` count. For a dungeon it
+/// is the middle one of its square.
+pub(crate) fn corner(region: u16) -> (i32, i32) {
+    if !is_dungeon(region) {
+        let (x, z) = sector(region);
+        return (x.into(), z.into());
+    }
+    let dungeon = i32::from(region & 0x7FFF);
+    let middle = |square: i32| square * SQUARE + SQUARE / 2;
+    (middle(dungeon % 8), LAND + middle(dungeon / 8))
+}
+
+/// A position in world coordinates: the [`corner`] of its region times
 /// [`REGION_SIZE`], plus where it is in the region.
 pub(crate) fn in_world(at: Position) -> Point {
-    let (x, z) = sector(at.region);
+    let (x, z) = corner(at.region);
     Point {
-        x: f32::from(x) * REGION_SIZE + at.x,
+        x: x as f32 * REGION_SIZE + at.x,
         y: at.y,
-        z: f32::from(z) * REGION_SIZE + at.z,
+        z: z as f32 * REGION_SIZE + at.z,
     }
 }
 
 /// The region a world point lies in, and the point in it.
 pub(crate) fn in_region(world: Point) -> (u16, Point) {
-    let (x, z) = (
-        (world.x / REGION_SIZE).floor(),
-        (world.z / REGION_SIZE).floor(),
-    );
-    let local = Point {
-        x: world.x - x * REGION_SIZE,
-        y: world.y,
-        z: world.z - z * REGION_SIZE,
+    let sector = |v: f32| (v / REGION_SIZE).floor();
+    let (x, z) = (sector(world.x), sector(world.z));
+    let beyond = z as i32 - LAND;
+    let region = if beyond < 0 {
+        region_id(x as u8, z as u8)
+    } else {
+        0x8000 | (beyond / SQUARE * 8 + (x as i32).div_euclid(SQUARE)) as u16
     };
-    (region_id(x as u8, z as u8), local)
+    let (x, z) = corner(region);
+    let local = Point {
+        x: world.x - x as f32 * REGION_SIZE,
+        y: world.y,
+        z: world.z - z as f32 * REGION_SIZE,
+    };
+    (region, local)
 }
 
 /// The distance between two positions on the ground, across regions.
@@ -108,6 +133,11 @@ pub(crate) fn span(a: Point, b: Point) -> f32 {
     (b.x - a.x).hypot(b.z - a.z)
 }
 
+/// The distance between two points, their heights counted.
+pub(crate) fn apart(a: Point, b: Point) -> f32 {
+    span(a, b).hypot(b.y - a.y)
+}
+
 /// The heading of a way from `from` to `to`, a full circle being 65,536: 0
 /// looks along x, a quarter along z (326 of 326 halts on a way)
 /// [V capture, peer vSRO].
@@ -116,13 +146,60 @@ pub(crate) fn heading(from: Point, to: Point) -> u16 {
     (turn.rem_euclid(1.0) * 65_536.0) as u16
 }
 
-/// Where a straight way from `here` ends `short` units before `there`.
+/// Where a straight way from `here` ends `short` units before `there`; `here` if
+/// both are one place.
 pub(crate) fn short_of(here: Point, there: Point, short: f32) -> Point {
     let (dx, dz) = (there.x - here.x, there.z - here.z);
-    let share = 1.0 - short / dx.hypot(dz);
+    let way = dx.hypot(dz);
+    let share = if way > 0.0 { 1.0 - short / way } else { 0.0 };
     Point {
         x: here.x + dx * share,
         y: there.y,
         z: here.z + dz * share,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(region: u16, x: f32, z: f32) -> Position {
+        Position {
+            region,
+            x,
+            y: 7.0,
+            z,
+            heading: 0,
+        }
+    }
+
+    /// A place in the world is one of its region again, also in the first and
+    /// the last dungeon there is room for, and none is so far out that an `f32`
+    /// has coarser steps than on the land.
+    #[test]
+    fn a_dungeon_lies_beyond_the_land() {
+        for (region, x, z) in [
+            (25000, 1919.5, 0.5),
+            (0x8001, -20_000.5, 20_000.25),
+            (0x8001, 0.0, 0.0),
+            (0x801F, 30_000.0, 30_000.0),
+        ] {
+            let world = in_world(at(region, x, z));
+            assert!(world.x.max(world.z) < 491_520.0, "{world:?}");
+            assert_eq!(in_region(world), (region, Point { x, y: 7.0, z }));
+        }
+        let (land, dungeon) = (at(1, 0.0, 0.0), at(0x8001, 0.0, 0.0));
+        assert!(distance(land, dungeon) > 128.0 * REGION_SIZE);
+    }
+
+    /// A place outside its square is not one of the dungeon.
+    #[test]
+    fn a_dungeon_ends_at_its_square() {
+        let side = SQUARE as f32 / 2.0 * REGION_SIZE;
+        for dungeon in [0x8007, 0x8009, 0x8010] {
+            for (x, z) in [(side, 0.0), (-side - 1.0, 0.0), (0.0, side)] {
+                assert_ne!(in_region(in_world(at(dungeon, x, z))).0, dungeon);
+            }
+        }
     }
 }

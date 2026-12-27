@@ -158,12 +158,18 @@ pub fn draw_debug_lines_for_nav_mesh(
     }
 }
 
+/// Whether the movement query tests an object's blocked edge whose middle is
+/// `dy` above the player: `blocked_edge_crossed` in `sro_nav`.
+fn is_tested(dy: f32, is_outline: bool, location: NavLocation) -> bool {
+    is_outline && location == NavLocation::Terrain || dy.abs() <= OBJECT_BLOCK_Y_BAND
+}
+
 /// Draws every loaded map object's nav mesh: walkable triangles plus every
 /// outline and inline edge, coloured by whether it blocks movement.
 ///
 /// - **blue** — passable, movement crosses it freely
-/// - **red** — blocks, and is close enough to the player's height that the
-///   movement query will actually test it
+/// - **red** — blocks, and the movement query will actually test it
+///   ([`is_tested`])
 /// - **dark red** — blocks in the data, but sits outside
 ///   [`OBJECT_BLOCK_Y_BAND`] of the player and is therefore *skipped* right now
 ///
@@ -178,7 +184,7 @@ pub fn draw_object_nav_meshes(
     // resource *root*, which carries no mesh of its own, so the render-side
     // visibility check never marks it visible and the gizmo drew nothing.
     objects: Query<(&ObjectNavMesh, &InheritedVisibility, &GlobalTransform)>,
-    players: Query<&GlobalTransform, With<Player>>,
+    players: Query<(&GlobalTransform, &NavLocation), With<Player>>,
     bms_meshes: Res<Assets<BmsAsset>>,
 ) {
     if keys.just_pressed(KeyCode::KeyY) {
@@ -189,7 +195,7 @@ pub fn draw_object_nav_meshes(
         return;
     }
 
-    let player_y = players.single().map(|t| t.translation().y).ok();
+    let player = players.single().ok();
 
     for (object_nav, visibility, transform) in objects.iter() {
         if !visibility.get() {
@@ -214,18 +220,20 @@ pub fn draw_object_nav_meshes(
                 gizmos.line(c, a, CELL_COLOR);
             }
 
-            for edge in nav.outline_edges.iter().chain(nav.inline_edges.iter()) {
+            let outline = nav.outline_edges.iter().map(|edge| (edge, true));
+            let inline = nav.inline_edges.iter().map(|edge| (edge, false));
+            for (edge, is_outline) in outline.chain(inline) {
                 let src = to_world(nav.vertices[edge.src_vertex as usize].position);
                 let dst = to_world(nav.vertices[edge.dst_vertex as usize].position);
 
                 let color = if !edge.flag.is_blocked() {
                     PASSABLE_COLOR
                 } else {
-                    // Mirrors the filter in `blocked_edge_crossed`, which keeps
-                    // an upper storey's walls from blocking the floor below.
-                    let in_band = player_y
-                        .is_none_or(|y| (0.5 * (src.y + dst.y) - y).abs() <= OBJECT_BLOCK_Y_BAND);
-                    if in_band {
+                    let mid_y = 0.5 * (src.y + dst.y);
+                    let tested = player.is_none_or(|(at, location)| {
+                        is_tested(mid_y - at.translation().y, is_outline, *location)
+                    });
+                    if tested {
                         BLOCKING_COLOR
                     } else {
                         BLOCKING_IGNORED_COLOR
@@ -521,7 +529,7 @@ pub fn dump_nav_snapshot(
                         mid_y,
                         mid_y - player.y,
                         a2.distance(b2),
-                        if (mid_y - player.y).abs() <= OBJECT_BLOCK_Y_BAND { "TESTED " } else { "skipped" },
+                        if is_tested(mid_y - player.y, kind == "outline", *location) { "TESTED " } else { "skipped" },
                         name.map_or_else(String::new, |n| n.to_string()),
                     ),
                 ));
@@ -584,9 +592,10 @@ pub fn dump_nav_snapshot(
                         mid_y,
                         mid_y - player.y,
                         a2.distance(b2),
-                        // Same storey filter `passable_outline_crossed` applies:
-                        // an edge outside the band is not a door from here.
-                        if (mid_y - player.y).abs() <= OBJECT_BLOCK_Y_BAND { "TESTED " } else { "skipped" },
+                        // Same filter `passable_outline_crossed` applies: an
+                        // edge outside the band is not a door from here, and an
+                        // `Underpass` one never is.
+                        if !edge.flag.is_underpass() && (mid_y - player.y).abs() <= OBJECT_BLOCK_Y_BAND { "TESTED " } else { "skipped" },
                         if edge.flag.is_global() { "GLOBAL" } else { "      " },
                         name.map_or_else(String::new, |n| n.to_string()),
                     ),
@@ -847,10 +856,9 @@ pub fn log_nav_diagnostics(
     let mut near_objects = 0;
     let mut near_cells = 0;
     let mut near_blocked_edges = 0;
-    // How many of those blocked edges survive the storey-band filter that
-    // `blocked_edge_crossed` applies — the difference between "there is a wall
-    // here" and "the wall is even considered".
-    let mut in_band = 0;
+    // How many of those blocked edges the movement query tests — the difference
+    // between "there is a wall here" and "the wall is even considered".
+    let mut tested = 0;
     // Outline edges and how many carry the `Global` flag, plus every distinct
     // flag byte seen. "No yellow lines on screen" only says this object has no
     // global edges; the histogram says whether the flag is used *at all*, which
@@ -893,11 +901,11 @@ pub fn log_nav_diagnostics(
                 }
             }
 
-            for edge in nav_mesh
-                .outline_edges
-                .iter()
-                .chain(nav_mesh.inline_edges.iter())
-                .filter(|edge| edge.flag.is_blocked())
+            let outline = nav_mesh.outline_edges.iter().map(|edge| (edge, true));
+            let inline = nav_mesh.inline_edges.iter().map(|edge| (edge, false));
+            for (edge, is_outline) in outline
+                .chain(inline)
+                .filter(|(edge, _)| edge.flag.is_blocked())
             {
                 near_blocked_edges += 1;
                 let v0 = nav_mesh.vertices[edge.src_vertex as usize].position;
@@ -906,8 +914,8 @@ pub fn log_nav_diagnostics(
                     0.5 * (transform.transform_point(v0).y + transform.transform_point(v1).y);
                 nav_y_lo = nav_y_lo.min(edge_y);
                 nav_y_hi = nav_y_hi.max(edge_y);
-                if (edge_y - player.y).abs() <= OBJECT_BLOCK_Y_BAND {
-                    in_band += 1;
+                if is_tested(edge_y - player.y, is_outline, *location) {
+                    tested += 1;
                 }
             }
         }
@@ -962,8 +970,7 @@ pub fn log_nav_diagnostics(
     info!(
         "nav: loc={:?} pos=({:.0},{:.1},{:.0}) ground={:.1} | probes@{PROBE_STEP:.0}u: {} \
          on={} | objects<{DIAGNOSTIC_RADIUS:.0}: {} ({} cells, {} outline edges, {} global, \
-         {} blocked edges, {} within Y band \
-         {OBJECT_BLOCK_Y_BAND:.0}, edge Y {:.0}..{:.0}, flags {:?}) | terrain: {}, blocked edges<{DIAGNOSTIC_RADIUS:.0}: {} | {}",
+         {} blocked edges, {} tested, edge Y {:.0}..{:.0}, flags {:?}) | terrain: {}, blocked edges<{DIAGNOSTIC_RADIUS:.0}: {} | {}",
         location,
         player.x,
         player.y,
@@ -976,7 +983,7 @@ pub fn log_nav_diagnostics(
         near_outline_edges,
         near_global_edges,
         near_blocked_edges,
-        in_band,
+        tested,
         if nav_y_lo == f32::MAX { 0.0 } else { nav_y_lo },
         if nav_y_hi == f32::MIN { 0.0 } else { nav_y_hi },
         flag_bytes,

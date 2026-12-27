@@ -17,8 +17,8 @@
 //!   `leveldata.txt` columns 6/7/8 (JL1…JL7, `-1` from row 8 on).
 //!
 //! Deliberately not here: the job-suit predicate. It needs the spawn packet,
-//! and `assets/textdata/**` is a closed surface whose `use crate::` may point
-//! at `assets` only, never at `net`/`plugins` (see `client/src/lib.rs:39`). It
+//! and `assets/textdata/**` reads data only: its `use crate::` points at
+//! `assets`, never at `net`/`plugins`. It
 //! belongs on the `net` side and is not written yet.
 //!
 //! Deliberately **not** here: anything that needs a server (the player's own

@@ -17,7 +17,6 @@ use packets::agent::prelude::{
     MovementResponse, SingleEntityDespawn,
 };
 use packets::judge::Verdict;
-use packets::region::is_dungeon;
 use packets::Packet;
 use rand_core::{OsRng, RngCore};
 
@@ -30,7 +29,7 @@ use crate::placed::{Gate, GroundItem, Npc};
 use crate::refdata::RefData;
 use crate::registrar::{Outcome, Registrar, States};
 use crate::shown::Shown;
-use crate::sight;
+use crate::sight::{self, Region, Square};
 use crate::store::{AccountId, Character, Item, Position, Storage, Store};
 use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::transport::MAX_BODY;
@@ -183,9 +182,9 @@ pub struct World {
     walking: BTreeSet<u32>,
     /// Items on the ground by unique id.
     ground: BTreeMap<u32, GroundItem>,
-    /// The NPCs, monsters, gate buildings and items on the ground of each
-    /// region, for sight.
-    placed_in: HashMap<u16, Vec<u32>>,
+    /// The NPCs, monsters, companions, gate buildings and items on the ground of
+    /// each square, for sight.
+    placed_in: BTreeMap<Square, Vec<u32>>,
     /// Rows of `npcpos.txt` that name neither an NPC nor a monster model.
     skipped_npc_rows: usize,
     tickets: HashMap<u32, Ticket>,
@@ -228,7 +227,7 @@ impl World {
             monsters: BTreeMap::new(),
             walking: BTreeSet::new(),
             ground: BTreeMap::new(),
-            placed_in: HashMap::new(),
+            placed_in: BTreeMap::new(),
             skipped_npc_rows: 0,
             tickets: HashMap::new(),
             last_session: 0,
@@ -244,7 +243,7 @@ impl World {
             let (ref_id, position) = (nest.ref_id, nest.position);
             if world.refdata.is_npc(ref_id) {
                 let uid = world.next_uid();
-                let placed = world.placed_in.entry(position.region).or_default();
+                let placed = world.placed_in.entry(sight::square(position)).or_default();
                 placed.push(uid);
                 world.npcs.insert(uid, Npc { ref_id, position });
             } else if world.refdata.monster(ref_id).is_none() {
@@ -280,7 +279,10 @@ impl World {
         placed.sort_by_key(|(ref_id, _)| *ref_id);
         for (ref_id, position) in placed {
             let uid = self.next_uid();
-            self.placed_in.entry(position.region).or_default().push(uid);
+            self.placed_in
+                .entry(sight::square(position))
+                .or_default()
+                .push(uid);
             self.gates.insert(uid, Gate { ref_id, position });
         }
     }
@@ -291,8 +293,7 @@ impl World {
     pub fn place_monster(&mut self, ref_id: u32, position: Position) -> Option<u32> {
         let data = self.refdata.monster(ref_id)?;
         let new_until = self.step + monster::NEW_STEPS;
-        let uid = self.next_uid();
-        self.placed_in.entry(position.region).or_default().push(uid);
+        let uid = self.place(sight::square(position));
         let monster = Monster {
             ref_id,
             data,
@@ -316,17 +317,12 @@ impl World {
     /// Sends monster `uid` walking to `to`, a point in world coordinates, at
     /// `speed`, facing there; the clients that know it are told where (0xB021),
     /// as for a character (4417 of 18164 monster moves carry no start position)
-    /// [V capture, peer vSRO]. False when there is no such monster, or it
-    /// stands in a dungeon, whose coordinates are outside the region grid.
+    /// [V capture, peer vSRO]. False when there is no such monster.
     pub fn walk_monster(&mut self, uid: u32, to: Point, speed: f32) -> bool {
         let Some(monster) = self.monsters.get_mut(&uid) else {
             return false;
         };
-        let at = monster.position;
-        if is_dungeon(at.region) {
-            return false;
-        }
-        let from = walk::in_world(at);
+        let from = walk::in_world(monster.position);
         monster.position.heading = walk::heading(from, to);
         monster.walk = Some(Walk {
             from,
@@ -336,6 +332,12 @@ impl World {
             steps: 0,
         });
         self.walking.insert(uid);
+        self.tell_way(uid, to);
+        true
+    }
+
+    /// Who sees the monster or companion `uid` is told where it walks to (0xB021).
+    pub(crate) fn tell_way(&mut self, uid: u32, to: Point) {
         let (region, local) = walk::in_region(to);
         let answer = MovementResponse {
             unique_id: uid,
@@ -348,7 +350,6 @@ impl World {
         };
         let observers = self.observers(uid);
         self.broadcast(&observers, Packet::MovementResponse(answer));
-        true
     }
 
     /// Monster `uid` stops where it is. If it was on its way, whoever sees it is
@@ -363,12 +364,13 @@ impl World {
         }
     }
 
-    /// Who sees the character or monster `uid` is told where it stopped (0xB023),
-    /// or the mount under it.
+    /// Who sees the character, monster or companion `uid` is told where it stopped
+    /// (0xB023), or the mount under it.
     pub(crate) fn tell_stop(&mut self, uid: u32) {
         let player = self.players.get(&uid).map(|p| p.character.position);
         let monster = self.monsters.get(&uid).map(|m| m.position);
-        let Some(at) = player.or(monster) else {
+        let companion = self.companion(uid).map(|c| c.position);
+        let Some(at) = player.or(monster).or(companion) else {
             return;
         };
         let stopped = MovementPositionUpdate {
@@ -383,12 +385,24 @@ impl World {
         self.broadcast(&observers, Packet::MovementPositionUpdate(stopped));
     }
 
-    /// Moves NPC or monster `uid` from the index of region `from` to that of
-    /// region `to`.
-    pub(crate) fn move_placed(&mut self, uid: u32, from: u16, to: u16) {
-        if let Some(uids) = self.placed_in.get_mut(&from) {
+    /// A unique id for an entity that comes to stand in `square`, for sight.
+    pub(crate) fn place(&mut self, square: Square) -> u32 {
+        let uid = self.next_uid();
+        self.placed_in.entry(square).or_default().push(uid);
+        uid
+    }
+
+    /// The entity `uid` stands in `square` no longer.
+    pub(crate) fn unplace(&mut self, uid: u32, square: Square) {
+        if let Some(uids) = self.placed_in.get_mut(&square) {
             uids.retain(|placed| *placed != uid);
         }
+    }
+
+    /// Moves what walks, `uid`, from the index of square `from` to that of
+    /// square `to`.
+    pub(crate) fn move_placed(&mut self, uid: u32, from: Square, to: Square) {
+        self.unplace(uid, from);
         self.placed_in.entry(to).or_default().push(uid);
     }
 
@@ -407,19 +421,14 @@ impl World {
 
     /// Puts `item` on the ground; its unique id.
     pub(crate) fn place_ground_item(&mut self, item: GroundItem) -> u32 {
-        let uid = self.next_uid();
-        self.placed_in
-            .entry(item.position.region)
-            .or_default()
-            .push(uid);
+        let uid = self.place(sight::square(item.position));
         self.ground.insert(uid, item);
         uid
     }
 
     pub(crate) fn remove_ground_item(&mut self, uid: u32) {
         if let Some(item) = self.ground.remove(&uid) {
-            let placed = self.placed_in.entry(item.position.region).or_default();
-            placed.retain(|placed| *placed != uid);
+            self.unplace(uid, sight::square(item.position));
         }
     }
 
@@ -438,8 +447,7 @@ impl World {
 
     pub(crate) fn remove_monster(&mut self, uid: u32) {
         if let Some(m) = self.monsters.remove(&uid) {
-            let placed = self.placed_in.entry(m.position.region).or_default();
-            placed.retain(|placed| *placed != uid);
+            self.unplace(uid, sight::square(m.position));
         }
     }
 
@@ -518,9 +526,15 @@ impl World {
     }
 
     /// The NPCs, monsters, gate buildings and items on the ground standing in
-    /// `region`.
-    pub(crate) fn placed_in(&self, region: u16) -> &[u32] {
-        self.placed_in.get(&region).map_or(&[], Vec::as_slice)
+    /// `square`.
+    pub(crate) fn placed_in(&self, square: Square) -> &[u32] {
+        self.placed_in.get(&square).map_or(&[], Vec::as_slice)
+    }
+
+    /// Those in all the squares of `region`.
+    pub(crate) fn placed_in_region(&self, region: Region) -> impl Iterator<Item = &u32> {
+        let squares = self.placed_in.range(sight::squares(region));
+        squares.flat_map(|(_, placed)| placed)
     }
 
     /// Let `account` in after the gateway checked its password: the returned
@@ -764,12 +778,13 @@ impl World {
         self.send(session, Packet::GroupEntitySpawnEnd(GroupEntitySpawnEnd));
     }
 
-    /// The entities `session`'s client was shown that are NPCs, monsters, gate
-    /// buildings or items on the ground.
+    /// The entities `session`'s client was shown that are NPCs, monsters,
+    /// companions, gate buildings or items on the ground.
     pub(crate) fn shown_placed(&self, session: SessionId) -> Vec<u32> {
         let placed = |uid: &u32| {
             self.npcs.contains_key(uid)
                 || self.monsters.contains_key(uid)
+                || self.companion(*uid).is_some()
                 || self.gates.contains_key(uid)
                 || self.ground.contains_key(uid)
         };
@@ -802,35 +817,40 @@ impl World {
     pub fn step(&mut self) {
         self.step += 1;
         let (mut crossed, mut stopped) = (Vec::new(), Vec::new());
+        let mut entered = Vec::new();
         for (uid, player) in &mut self.players {
-            let region = player.character.position.region;
+            let (walk, from) = (player.walk, player.character.position);
             if walk::advance(&mut player.walk, &mut player.character.position) {
                 stopped.push(*uid);
             }
-            if player.character.position.region != region {
+            let to = player.character.position;
+            if sight::square(to) != sight::square(from) {
                 crossed.push(*uid);
             }
+            let zone = walk.and_then(|walk| self.refdata.ground.entered(walk, from, to));
+            entered.extend(zone.map(|zone| (*uid, zone.to_owned())));
         }
-        for uid in crossed {
-            sight::update(self, uid);
-        }
+        sight::update(self, &crossed);
         let mut crossed = Vec::new();
         self.walking.retain(|uid| {
             let Some(monster) = self.monsters.get_mut(uid) else {
                 return false;
             };
-            let from = monster.position.region;
+            let from = sight::square(monster.position);
             if walk::advance(&mut monster.walk, &mut monster.position) {
                 stopped.push(*uid);
             }
-            if monster.position.region != from {
+            if sight::square(monster.position) != from {
                 crossed.push((*uid, from));
             }
             monster.walk.is_some()
         });
-        sight::monsters_crossed(self, crossed);
+        sight::walkers_crossed(self, crossed);
         for uid in stopped {
             self.tell_stop(uid);
+        }
+        for (uid, zone) in entered {
+            self.walked_into(uid, &zone);
         }
         self.run_timers(Stage::Movement);
         self.run_timers(Stage::Combat);
@@ -913,7 +933,7 @@ impl World {
     }
 
     /// The step on which the character `uid`'s own one-second timer fires for
-    /// the `beats`th time from now. For the logout.
+    /// the `beats`th time from now. For the logout and the alchemy.
     pub(crate) fn beat_after(&self, uid: u32, beats: u8) -> u64 {
         let player = self.players.get(&uid);
         let started = player.expect("a character in the game has a player").beat;
@@ -1011,6 +1031,13 @@ impl World {
         self.saving.next_number(name)
     }
 
+    /// Gives `item` its serial number now, if it is new. One that a character or an
+    /// account has gets it when the action ends, but nobody looks into what a module
+    /// keeps.
+    pub(crate) fn number(&mut self, item: &mut Item) {
+        self.saving.number(item);
+    }
+
     /// Writes into the item log that `item` goes from the first of the two
     /// characters to the second or the other way, `None` standing for the ground:
     /// `operation` is the original's number of the deed, which the first one did.
@@ -1019,23 +1046,48 @@ impl World {
     pub(crate) fn log_item(&mut self, operation: u8, who: (u32, Option<u32>), item: &mut Item) {
         self.saving.number(item);
         let what = (item.serial, item.ref_id, item.count.into());
-        self.log_passed(operation, who, what);
+        self.log_passed(operation, who, 0, what);
     }
 
     /// [`World::log_item`] for gold.
     pub(crate) fn log_gold(&mut self, operation: u8, who: (u32, Option<u32>), gold: u64) {
-        self.log_passed(operation, who, (0, 0, gold));
+        self.log_passed(operation, who, 0, (0, 0, gold));
     }
 
-    fn log_passed(&mut self, operation: u8, who: (u32, Option<u32>), what: (u64, u32, u64)) {
+    /// [`World::log_item`] between the character `uid` and the guild `guild`, for a
+    /// deed that can have a number of ours.
+    pub(crate) fn log_item_of_guild(
+        &mut self,
+        operation: u8,
+        (uid, guild): (u32, u32),
+        item: &mut Item,
+    ) {
+        self.saving.number(item);
+        let what = (item.serial, item.ref_id, item.count.into());
+        self.log_passed(operation, (uid, None), guild, what);
+    }
+
+    /// [`World::log_item_of_guild`] for gold.
+    pub(crate) fn log_gold_of_guild(&mut self, operation: u8, (uid, guild): (u32, u32), gold: u64) {
+        self.log_passed(operation, (uid, None), guild, (0, 0, gold));
+    }
+
+    fn log_passed(
+        &mut self,
+        operation: u8,
+        who: (u32, Option<u32>),
+        guild: u32,
+        (serial, ref_id, amount): (u64, u32, u64),
+    ) {
         let id = |uid| self.players[&uid].character.id;
         self.saving.log(Passed {
             operation,
             character: id(who.0),
             other: who.1.map_or(0, id),
-            serial: what.0,
-            ref_id: what.1,
-            amount: what.2,
+            serial,
+            ref_id,
+            amount,
+            guild,
         });
     }
 

@@ -98,7 +98,7 @@ fn shown(world: &World, owner: u32) -> StallTalkResponse {
     let stall = world.state::<Stalls>().of(owner);
     let stall = stall.expect("it may be entered");
     let snapshot = StallSnapshot {
-        rows: rows(stall, world.refdata()),
+        rows: rows(stall, world),
         viewers: stall.visitors().to_vec(),
     };
     StallTalkResponse::Success {

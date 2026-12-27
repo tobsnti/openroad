@@ -1,0 +1,172 @@
+//! A character gathers what a quest asks for: seven molars of tigers.
+
+use packets::agent::character_data::{
+    ActiveQuest, QuestObjective, OBJECTIVE_COMPLETED, OBJECTIVE_DONE, OBJECTIVE_OPEN,
+};
+use packets::agent::quest::{QuestNotice, QuestRewardOffer};
+
+use super::{
+    choose, claim, done, hero, hunt, kill, line, refdata, state, take_from, talk_to, MERCHANT,
+};
+use crate::features::testing::gold::{fall, pickup};
+use crate::features::testing::{
+    frames, loading, on_store, opcodes, own_record, send, steps, unnumbered, wire,
+};
+use crate::placed::Dropped;
+use crate::store::Item;
+use crate::world::{SessionId, World};
+
+const MOLAR: u32 = 3955;
+
+/// A hero that took the quest and has `bag` in the bag.
+fn gatherer(bag: Vec<Item>) -> (World, SessionId, u32) {
+    let (mut world, s, uid) = hero(13);
+    take_from(&mut world, s, MERCHANT);
+    world.player_mut(uid).unwrap().character.bag = bag;
+    (world, s, uid)
+}
+
+/// The quest with `molars` in the bag, whose line has the state `line`.
+fn gathered(molars: u32, line: u8) -> ActiveQuest {
+    ActiveQuest {
+        ref_id: 48,
+        objectives: vec![QuestObjective {
+            id: 1,
+            state: line,
+            name: "SN_CON_QNO_CH_SPECIAL_1".to_owned(),
+            counted: true,
+            tasks: vec![molars],
+        }],
+        ..hunt()
+    }
+}
+
+/// What the client of `session` is told when its character picks up a molar that
+/// is kept for nobody.
+fn find(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
+    let molar = fall(world, Dropped::Item(Item::one(0, MOLAR)), 350.0, 1419.0);
+    send(world, session, pickup(molar));
+    steps(world, 1);
+    let mut told = frames(world, session);
+    told.retain(|(opcode, _)| [0x30D5, 0x30EC, 0xB034].contains(opcode));
+    told
+}
+
+/// Either tiger drops a molar about every second time, for who killed it, and no
+/// more once there are seven. A wolf drops none. A kill alone is no progress.
+#[test]
+fn every_second_tiger_drops_a_molar() {
+    const TIGERS: [u32; 2] = [1946, 1947];
+    const WOLF: u32 = 5854;
+    let (mut world, s, uid) = gatherer(vec![Item::new(13, MOLAR, 6)]);
+    assert_eq!(kill(&mut world, s, uid, TIGERS[0]), []);
+
+    let beside = world.player(uid).unwrap().character.position;
+    let drops = |world: &mut World, kind| {
+        let monster = world.place_monster(kind, beside).unwrap();
+        let drops = (0..1000).flat_map(|_| world.more_drops(uid, monster));
+        drops.collect::<Vec<_>>()
+    };
+    for tiger in TIGERS {
+        let molars = drops(&mut world, tiger);
+        assert!((400..600).contains(&molars.len()), "{}", molars.len());
+        assert!(molars
+            .iter()
+            .all(|drop| *drop == (uid, Item::one(0, MOLAR))));
+    }
+    assert_eq!(drops(&mut world, WOLF), []);
+    find(&mut world, s);
+    assert_eq!(drops(&mut world, TIGERS[1]), []);
+}
+
+/// The client is told how many there are before it is given the molar, as by the
+/// original, and with the seventh that the quest is done. An eighth is refused.
+#[test]
+fn the_molars_in_the_bag_count() {
+    let (mut world, s, _) = gatherer(vec![]);
+    let mut news = Vec::new();
+    for _ in 0..7 {
+        let mut told = find(&mut world, s);
+        let (opcode, answer) = told.pop().unwrap();
+        assert_eq!((opcode, answer[0]), (0xB034, 1));
+        news.push(told);
+    }
+    assert_eq!(news[0], [state(48, 7), line(gathered(1, OBJECTIVE_OPEN))]);
+    for (molars, told) in (1..).zip(&news).take(6).skip(1) {
+        assert_eq!(*told, [line(gathered(molars, OBJECTIVE_OPEN))]);
+    }
+    let last = [
+        line(gathered(7, OBJECTIVE_COMPLETED)),
+        wire(QuestNotice {
+            text: "SN_TALK_QNO_CH_SPECIAL_1_07".to_owned(),
+        }),
+        done(48, MERCHANT),
+    ];
+    assert_eq!(news[6], last);
+    assert_eq!(find(&mut world, s), [(0xB034, vec![2, 0x74, 0x18])]);
+}
+
+/// Without the last the quest is not done any more, which the client is told
+/// first. Without any it is as after it was taken.
+#[test]
+fn a_molar_that_is_gone_does_not_count() {
+    let (mut world, s, uid) = gatherer(vec![Item::new(13, MOLAR, 7)]);
+    let mut lose = |lost: u16| {
+        let bag = &mut world.player_mut(uid).unwrap().character.bag;
+        bag[0].count -= lost;
+        bag.retain(|held| held.count > 0);
+        world.act(|world| world.items_changed(uid, MOLAR, -i32::from(lost)));
+        frames(&mut world, s)
+    };
+    let open = |molars| line(gathered(molars, OBJECTIVE_OPEN));
+    assert_eq!(lose(1), [state(48, 7), open(6)]);
+    assert_eq!(lose(6), [state(48, 1), open(0)]);
+}
+
+/// The merchant gets every stack of them before he pays, and nothing else.
+#[test]
+fn the_molars_are_handed_in() {
+    const POTION: u32 = 4;
+    let potions = Item::new(14, POTION, 30);
+    let molars = [Item::new(20, MOLAR, 3), Item::new(13, MOLAR, 4)];
+    let (mut world, s, uid) = gatherer(vec![molars[0], potions, molars[1]]);
+    talk_to(&mut world, s, MERCHANT);
+    let ready = QuestRewardOffer {
+        quest: 48,
+        unused: 4,
+        text: "SN_TALK_QNO_CH_SPECIAL_1_06".to_owned(),
+    };
+    assert_eq!(choose(&mut world, s, 0), [wire(ready)]);
+
+    let paid = claim(&mut world, s, 48, vec![]);
+    let gone = [13, 20].map(|slot| (0xB034, vec![1, 0x0F, slot, 0]));
+    assert_eq!(paid[..2], gone);
+    let reward = [0x3056, 0x304E, 0x304E, 0x30D5, 0x30EC, 0xB04B, 0xB515];
+    assert_eq!(opcodes(&paid[2..]), reward);
+    let bag = &world.player(uid).unwrap().character.bag;
+    assert_eq!(unnumbered(bag), [potions]);
+}
+
+/// The journal of a client that comes into the game counts what is in the bag.
+#[test]
+fn the_molars_count_after_a_restart() {
+    let running = ActiveQuest {
+        state: Some(7),
+        ..gathered(3, OBJECTIVE_OPEN)
+    };
+    let done = ActiveQuest {
+        quest_type: 0x58,
+        state: Some(8),
+        target_npcs: vec![MERCHANT],
+        ..gathered(7, OBJECTIVE_DONE)
+    };
+    for (molars, quest) in [(3, running), (7, done)] {
+        let (mut world, s, _) = gatherer(vec![Item::new(13, MOLAR, molars)]);
+        world.disconnect(s);
+        let mut world = on_store(world.take_store(), refdata(), |_| {});
+        let s = loading(&mut world, "Hero");
+        let sent = frames(&mut world, s);
+        let record = own_record(&world, &sent);
+        assert_eq!(record.active_quests, Some(vec![quest]));
+    }
+}

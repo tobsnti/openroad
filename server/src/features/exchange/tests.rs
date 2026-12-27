@@ -11,15 +11,16 @@ use crate::features::testing::scene::{
     item, itemdata, with_bag, Scene, BLADE, BOLTS, POTION, RARE_BLADE, TRADE_GOOD,
 };
 use crate::features::testing::{
-    character, enter, frames, opcodes, send, shard, steps, teleport, unnumbered,
+    character, enter, frames, opcodes, pet_is_out, pet_rows, send, shard, steps, teleport,
+    unnumbered,
 };
-use crate::store::Character;
+use crate::store::{Character, Item};
 
 /// Ada and Bela are the two of 2026-08-20: their gold, what they traded, and
 /// the first free slots of their bags, 46 and 65. Cleo and Dora stand by.
 fn cast() -> Vec<Character> {
     let ada = [item(0x29, BLADE, 1), item(0x2A, BOLTS, 19)];
-    let bela = [item(0x18, POTION, 1), item(0x19, RARE_BLADE, 1)];
+    let bela = [item(0x18, POTION, 1), rare_blade(0x19)];
     vec![
         with_bag("Ada", 79_262, 13..46, &ada),
         with_bag("Bela", 16_002, 13..65, &bela),
@@ -28,8 +29,17 @@ fn cast() -> Vec<Character> {
     ]
 }
 
+fn rare_blade(slot: u8) -> Item {
+    Item {
+        plus: 8,
+        ..item(slot, RARE_BLADE, 1)
+    }
+}
+
 fn scene() -> Scene {
-    let (world, who) = shard(itemdata(), |_| {}, cast());
+    let mut refdata = itemdata();
+    refdata.add_characters(&pet_rows()).unwrap();
+    let (world, who) = shard(refdata, |_| {}, cast());
     Scene { world, who }
 }
 
@@ -47,10 +57,9 @@ const C: usize = 2;
 const D: usize = 3;
 
 /// The whole trade, from the question to both 0x3087 and the requests A sent
-/// behind it, in the captured bytes. The one difference: the captured blade of
-/// B is +8, and the server keeps no plus yet. The items lie then where the
-/// next character records (0x3013) of the two had them: A's in 46 and 47, B's
-/// in 65, and the slots of what they gave are empty.
+/// behind it, in the captured bytes. The items lie then where the next character
+/// records (0x3013) of the two had them: A's in 46 and 47, B's in 65, and the
+/// slots of what they gave are empty.
 #[test]
 fn a_trade_goes_byte_for_byte_as_at_the_vsro_server() {
     let mut scene = scene();
@@ -76,12 +85,12 @@ fn a_trade_goes_byte_for_byte_as_at_the_vsro_server() {
         B> 7034 0d 8813000000000000
         B< B034 01 0d 8813000000000000
         B> 7034 04 19 01
-        B< 308C {B} 02 18 00 00000000 04000000 0100 19 01 00000000 d40f0000 00 0000000000000000 4f000000 00 0100 0200
+        B< 308C {B} 02 18 00 00000000 04000000 0100 19 01 00000000 d40f0000 08 0000000000000000 4f000000 00 0100 0200
         B< B034 01 04 19 01
         B> 7082
-        B< 308C {B} 02 18 00 00000000 04000000 0100 19 01 00000000 d40f0000 00 0000000000000000 4f000000 00 0100 0200
+        B< 308C {B} 02 18 00 00000000 04000000 0100 19 01 00000000 d40f0000 08 0000000000000000 4f000000 00 0100 0200
         B< B082 01
-        A< 308C {B} 02 00 00000000 04000000 0100 01 00000000 d40f0000 00 0000000000000000 4f000000 00 0100 0200
+        A< 308C {B} 02 00 00000000 04000000 0100 01 00000000 d40f0000 08 0000000000000000 4f000000 00 0100 0200
         A< 3089 02 8813000000000000
         A< 3086
 
@@ -111,7 +120,7 @@ fn a_trade_goes_byte_for_byte_as_at_the_vsro_server() {
         bag.into_iter().find(|held| held.slot == slot)
     };
     assert_eq!(lies(A, 46), Some(item(46, POTION, 1)));
-    assert_eq!(lies(A, 47), Some(item(47, RARE_BLADE, 1)));
+    assert_eq!(lies(A, 47), Some(rare_blade(47)));
     assert_eq!(lies(B, 65), Some(item(65, BLADE, 1)));
     for (at, slot) in [(A, 41), (A, 48), (B, 24), (B, 25), (B, 66)] {
         assert_eq!(lies(at, slot), None, "{at} {slot}");
@@ -261,6 +270,7 @@ fn an_offer_takes_only_what_the_original_takes() {
     let mut scene = scene();
     scene.character_mut(A).bag[3] = item(16, TRADE_GOOD, 1);
     scene.character_mut(B).inventory_size = 67;
+    pet_is_out(&mut scene.world, scene.who[A].1, 17);
     scene.play(ASK);
     scene.play(
         "
@@ -270,6 +280,8 @@ fn an_offer_takes_only_what_the_original_takes() {
         A< B034 02 0918
         A> 7034 04 10
         A< B034 02 3a18
+        A> 7034 04 11
+        A< B034 02 b618
         A> 7034 05 00
         A< B034 02 2418
         A> 7034 04 29

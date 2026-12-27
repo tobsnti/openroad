@@ -9420,7 +9420,6 @@ dependencies = [
  "bevy_pk2",
  "bytes",
  "clap",
- "client",
  "fbxcel",
  "futures-lite",
  "gltf",

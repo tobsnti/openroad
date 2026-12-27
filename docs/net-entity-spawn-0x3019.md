@@ -152,11 +152,13 @@ movement speeds, and a buff list.
 ```text
 life_state:u8, unk:u8, motion_state:u8, body_state:u8,
 walk_speed:f32, run_speed:f32, hwan_speed:f32,
-buff_count:u8, buff_count × { ref_skill_id:u32, duration:u32 }
+buff_count:u8, buff_count × { ref_skill_id:u32, instance:u32, [holder:u8] }
 ```
 
-A buff entry is read as 8 bytes; its width in the original depends on skilldata
-[U]. All 138 captured buffs are 8 bytes, all of skill 39110.
+`instance` is the one 0xB0BD gave the buff. `holder` is there only if the skill is an
+aura (its skilldata row has `efta`): 1 on its caster, 2 on who has it from them
+[F OpenVSRO, e404152d5]. No capture has one: all 138 captured buffs are 8 bytes, all of
+skill 39110.
 
 ## Spawn records by kind
 
@@ -167,7 +169,7 @@ first variable block (marked ► below); everything after runs sequentially.
 
 ```text
 ref_id:u32
-5 × u8   (meanings [U])
+scale:u8, berserk_level:u8, pvp_cape:u8, name_flags:u8, inventory_size:u8
 ► inventory (equipped gear):  count:u8, count × { ref_id:u32, [item is equipment: opt_level:u8] }
 between_lists:u8
 ► avatar items:               count:u8, count × { ref_id:u32, [item is equipment: opt_level:u8] }
@@ -177,10 +179,10 @@ position (16 B)
 movement (variable)
 character-state (variable)
 name:string
-3 × u8, riding:u8, u8, [riding == 1: riding_uid:u32], u8, interact_mode:u8, u8   (meanings [U] except riding and interact_mode)
+3 × u8, riding:u8, fighting:u8, [riding == 1: riding_uid:u32], u8, interact_mode:u8, u8   (meanings of the plain u8 [U])
 guild: name:string, guild_id:u32, nick:string, crest:u32, union_id:u32, union_crest:u32, at_peace:u8, fortress_position:u8
 [interact_mode == 4: stall_title:string, u32]
-2 × u8
+outfit_seconds:u8, u8
 ```
 
 **The captured players are all guildless.** The captures hold 199 player
@@ -319,16 +321,19 @@ but keys the badge off characterdata.
 
 - **Player `pk_flag`** — the trailing `0xFF` byte closing the player record;
   observed constant.
-- **Player `pk_state` / `pvp_cape`** — inside the skipped blocks; names inferred,
-  not decoded (see open questions).
+- **Player `pk_state`** — one of the three bytes after the name; the name is
+  inferred, not decoded (see open questions).
+- **Player `pvp_cape`** — the cape the player wears in free battle, 0 for none
+  (`Cape`), and `outfit_seconds`, how long the change of it still takes, 0 for no
+  change [F OpenVSRO, e404152d5].
 - **Item `owner_flag` / `owner`** — a u32 behind a set flag, meaning [U].
 
 ## Open questions
 
-- **Player fields without a meaning.** The 5-byte head, the byte between the
-  item lists, the three bytes after the name, the byte after the riding flag,
-  the bytes around the interact mode and the last two bytes are kept by their
-  place in the record (`PlayerBytes`); their meanings are [U].
+- **Player fields without a meaning.** The byte between the item lists, the
+  three bytes after the name, the bytes around the interact mode and the last
+  byte are kept by their place in the record (`PlayerBytes`); their meanings are
+  [U].
 - **Players in a job suit.** The original client takes another path for a
   player wearing a job suit; it is not known [U]. The reader reads such a
   record like any other.

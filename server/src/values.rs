@@ -8,22 +8,24 @@
 //! that growth is reckoned in double and rounded once, and each field of the
 //! frame is truncated.
 //!
-//! An item gives the lower bound of each of its itemdata columns: the
-//! original adds the item's variance and plus to it, and this server's items
-//! carry neither (`features/travel/loading.rs`). Every column is summed over every worn
-//! item; in the user's itemdata (8650 equipment rows) only armour has ER, only
-//! armour and shields have PD, MD, PDStr and MDInt, and only weapons have HR
-//! and attack.
+//! An item gives the lower bound of each of its itemdata columns and, for each
+//! plus, what [`stat_growth`](sro_textdata::itemdata::ItemDataRow::stat_growth)
+//! says; the original adds the item's variance too, and this server's items
+//! carry none (`held.rs`). Every column is summed over every worn item; in the
+//! user's itemdata (8650 equipment rows) only armour has ER, only armour and
+//! shields have PD, MD, PDStr and MDInt, and only weapons have HR and attack,
+//! and no plus raises ER or HR.
 //!
 //! Against 22 captured pairs of 0x3013 and the 0x303D after it, these rules
 //! give hit, parry and defence (22 of 22) and the attack without a weapon that
 //! counts (5 of 5) [V capture, peer vSRO]; six of the parries also take a blue
-//! option or a passive skill, which this server does not have yet. With a
-//! weapon, the attack the peer server sent differs from what the rules give
-//! with the user's itemdata; why is [U]. This server reckons with the user's
-//! data (ADR 0009).
+//! option or a passive skill, which this server does not have yet. In 12 of the
+//! pairs armour or a shield has a plus, and without what it adds none of their
+//! defences is right. With a weapon, the attack the peer server sent differs
+//! from what the rules give with the user's itemdata; why is [U]. This server
+//! reckons with the user's data (ADR 0009).
 
-use packets::agent::ingame::CharacterStatsUpdate;
+use packets::agent::ingame::{CharacterStatsUpdate, EntityBarsUpdate, BARS_FLAG_HP, BARS_FLAG_MP};
 use packets::Packet;
 use sro_textdata::itemdata::StatRange;
 use sro_textdata::leveldata::max_hp_or_mp;
@@ -151,31 +153,33 @@ pub(crate) fn of(
     }
 }
 
-/// The character's maximum HP and MP ([`max_hp_or_mp`]).
-pub(crate) fn maxima(c: &Character) -> (u32, u32) {
-    let max = |stat| max_hp_or_mp(c.level, stat);
-    (max(c.strength), max(c.intellect))
+/// The maximum HP and MP of `c` ([`max_hp_or_mp`]) with `boosts`.
+pub(crate) fn maxima(c: &Character, boosts: &Boosts) -> (u32, u32) {
+    let max = |stat, value| boosts.on(value, max_hp_or_mp(c.level, stat) as f32) as u32;
+    (
+        max(c.strength, Value::MaxHp),
+        max(c.intellect, Value::MaxMp),
+    )
+}
+
+/// The values of the character `uid`, which is in the game, now: by its level, stats,
+/// masteries, items and [`Boosts`] ([`of`]).
+pub(crate) fn now(world: &World, uid: u32) -> Values {
+    let c = &world.player(uid).expect("it is in the game").character;
+    let (stats, boosts) = ((c.strength, c.intellect), world.boosts(uid));
+    let refdata = world.refdata();
+    of(c.level, stats, &c.masteries, &c.equipment, &boosts, refdata)
 }
 
 /// The client of the character `uid`, which is in the game, is told its values
 /// (0x303D). The vSRO server sends them after the entry (388 frames)
 /// [V capture, peer vSRO]; without them the original client shows its HP and MP
-/// as 0/0. Attack, defence, hit and parry come from its level, stats, masteries,
-/// items and [`Boosts`] ([`of`]).
+/// as 0/0. Attack, defence, hit and parry are those it has [`now`].
 pub(crate) fn tell(world: &mut World, uid: u32) {
     let player = world.player(uid).expect("it is in the game");
     let (session, c) = (player.session, &player.character);
-    let (max_hp, max_mp) = maxima(c);
-    let stats = (c.strength, c.intellect);
-    let boosts = world.boosts(uid);
-    let v = of(
-        c.level,
-        stats,
-        &c.masteries,
-        &c.equipment,
-        &boosts,
-        world.refdata(),
-    );
+    let (max_hp, max_mp) = maxima(c, &world.boosts(uid));
+    let v = now(world, uid);
     let values = CharacterStatsUpdate {
         phys_attack_min: v.phy_attack.0 as u32,
         phys_attack_max: v.phy_attack.1 as u32,
@@ -191,6 +195,64 @@ pub(crate) fn tell(world: &mut World, uid: u32) {
         intelligence: c.intellect,
     };
     world.send(session, Packet::CharacterStatsUpdate(values));
+}
+
+/// The INT balance of a character with `intellect` whose highest level is
+/// `max_level`: INT over 4/5 of 40 plus 5 a level past the first, 1.2 at most
+/// [F OpenVSRO, e404152d5].
+pub(crate) fn int_balance(intellect: f32, max_level: u8) -> f32 {
+    let due = ((f32::from(max_level) - 1.0) * 5.0 + 40.0) * 0.8;
+    (intellect / due).clamp(0.0, 1.2)
+}
+
+/// The HP that `percent` of the weapon of the character `uid` heals: of the
+/// middle of the magical attack it has without the INT of who holds it, times
+/// their INT balance. Bare hands heal nothing [F OpenVSRO, e404152d5].
+pub(crate) fn weapon_heal(world: &World, uid: u32, percent: u32) -> u32 {
+    let c = &world.player(uid).expect("a player").character;
+    let (least, most) = worn(&c.equipment, world.refdata()).mag_attack;
+    let balance = int_balance(f32::from(c.intellect), c.max_level);
+    ((least + most) / 2.0 * balance * percent as f32 / 100.0) as u32
+}
+
+/// Adds `hp` and `mp` to `uid`'s, up to its maxima, and tells whoever sees
+/// it what changed, as 0x3057 from `source`.
+pub(crate) fn heal(world: &mut World, uid: u32, (hp, mp): (u32, u32), source: u16) {
+    let boosts = world.boosts(uid);
+    let c = &mut world.player_mut(uid).expect("a player").character;
+    let (max_hp, max_mp) = maxima(c, &boosts);
+    let mut flag = 0;
+    if raise(&mut c.hp, hp, max_hp) {
+        flag |= BARS_FLAG_HP;
+    }
+    if raise(&mut c.mp, mp, max_mp) {
+        flag |= BARS_FLAG_MP;
+    }
+    if flag == 0 {
+        return;
+    }
+    let bars = EntityBarsUpdate {
+        unique_id: uid,
+        source,
+        flag,
+        hp: (flag & BARS_FLAG_HP != 0).then_some(c.hp),
+        mp: (flag & BARS_FLAG_MP != 0).then_some(c.mp),
+        unknown16: None,
+        bad_status: None,
+        bad_status_levels: Vec::new(),
+    };
+    let observers = world.observers(uid);
+    world.broadcast(&observers, Packet::EntityBarsUpdate(bars));
+}
+
+/// Raises `value` by `by` up to `max`; true if it changed. If it is above, since a
+/// buff that raised the maximum ended, it falls to it [F OpenVSRO, e404152d5].
+fn raise(value: &mut u32, by: u32, max: u32) -> bool {
+    let old = *value;
+    if by > 0 {
+        *value = max.min(old.saturating_add(by));
+    }
+    *value != old
 }
 
 /// The weapon `c` holds, `None` for bare hands.
@@ -214,7 +276,7 @@ fn worn(equipment: &[Item], refdata: &RefData) -> Worn {
         let Some(row) = row else { continue };
         let broken = is_broken(item, refdata);
         let low = |stat| match row.stat_range(stat) {
-            Some((lower, _)) if !broken => lower,
+            Some((lower, _)) if !broken => lower + row.stat_growth(stat) * f32::from(item.plus),
             _ => 0.0,
         };
         worn.phy_defense += low(StatRange::Defense);
@@ -512,6 +574,71 @@ mod tests {
             )),
             (39, 38, 19, 21)
         );
+    }
+
+    /// A character the vSRO server sent at level 68 with STR and INT 91 and 134
+    /// (`packet_dump/0x3013.log`, 2026-08-25T08:29:37, and the 0x303D after it):
+    /// women's clothes of the third degree without plus and variance, a shield
+    /// on +7 and a blade on +8. Without the shield's plus the defence would be 90
+    /// and 211. A blade's plus raises both ends of its attack and not its hit.
+    /// The accessories add none of these values, and of the parry of 144 the
+    /// peer sent, 9 come from a passive skill, which this server does not have.
+    #[test]
+    fn a_plus_raises_defence_and_attack() {
+        let mut refdata = RefData::default();
+        let [durability] = DURABILITY;
+        let blade = [
+            durability,
+            (95, "549"),
+            (97, "631"),
+            (99, "20.5"),
+            (100, "825"),
+            (102, "930"),
+            (104, "30.5"),
+            (113, "135"),
+        ];
+        let shield = [
+            durability,
+            (65, "17.4"),
+            (67, "0.9"),
+            (76, "27.9"),
+            (78, "1.5"),
+            (82, "76"),
+            (84, "128"),
+        ];
+        let rows = [
+            // ITEM_CH_W_CLOTHES_03_CA_A to _FA_A, `itemdata_5000.txt:1340`
+            // :1401 :1370 :1463 :1432 :1494
+            armour(1589, 1, ["7.2", "10", "15.3", "46", "98"]),
+            armour(1661, 1, ["10.4", "13", "22.2", "62", "132"]),
+            armour(1625, 1, ["5.3", "7", "11.2", "37", "78"]),
+            armour(1733, 1, ["4.6", "7", "9.8", "33", "71"]),
+            armour(1697, 1, ["8.1", "11", "17.2", "50", "106"]),
+            armour(1769, 1, ["6.4", "9", "13.6", "43", "91"]),
+            // ITEM_CH_BLADE_08_B and ITEM_CH_SHIELD_03_C_RARE, :90 :2138
+            row(129, [3, 1, 6, 3], &blade),
+            row(4202, [3, 1, 4, 1], &shield),
+        ];
+        refdata.add_items(&rows.join("\n")).unwrap();
+        let clothes = [(0, 1589), (1, 1661), (2, 1625), (3, 1733), (4, 1697)];
+        let mut worn = wearing(&[&clothes[..], &[(5, 1769), (6, 129), (7, 4202)]].concat());
+        let values = |worn: &[Item]| of(68, (91, 134), &[], worn, &Boosts::default(), &refdata);
+        let defence = |v: &Values| whole((v.phy_defense, v.mag_defense));
+        let plain = values(&worn);
+        assert_eq!(
+            (defence(&plain), plain.hit, plain.parry),
+            ((90, 211), 213, 135)
+        );
+        worn[6].plus = 8;
+        worn[7].plus = 7;
+        let raised = values(&worn);
+        assert_eq!(
+            (defence(&raised), raised.hit, raised.parry),
+            ((97, 222), 213, 135)
+        );
+        let by = |now: (f32, f32), before: (f32, f32)| whole((now.0 - before.0, now.1 - before.1));
+        assert_eq!(by(raised.phy_base, plain.phy_base), (164, 164));
+        assert_eq!(by(raised.mag_attack, plain.mag_attack), (244, 244));
     }
 
     /// Three characters the vSRO server sent without a weapon, at levels 24, 9

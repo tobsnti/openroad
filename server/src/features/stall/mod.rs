@@ -25,7 +25,6 @@ use packets::Packet;
 
 use crate::held::held_item;
 use crate::question;
-use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::Item;
 use crate::world::{SessionId, World};
@@ -107,9 +106,9 @@ fn everyone_at(world: &World, uid: u32) -> Option<Vec<SessionId>> {
 }
 
 /// What `stall` sells, as the wire lists it.
-fn rows(stall: &Stall, refdata: &RefData) -> Vec<StallItemRow> {
+fn rows(stall: &Stall, world: &World) -> Vec<StallItemRow> {
     let rows = stall.wares().map(|(slot, ware)| StallItemRow {
-        item: held_item(&Item { slot, ..ware.item }, refdata).expect(SHOWN),
+        item: held_item(&Item { slot, ..ware.item }, world).expect(SHOWN),
         inventory_slot: ware.item.slot,
         quantity: ware.item.count,
         price: ware.price,
@@ -120,7 +119,7 @@ fn rows(stall: &Stall, refdata: &RefData) -> Vec<StallItemRow> {
 /// [`rows`] of the stall of `owner` as 0xB0BA and 0x30B7 carry them.
 fn listing(world: &World, owner: u32) -> Bytes {
     let stall = world.state::<Stalls>().of(owner);
-    let rows = stall.map_or(Vec::new(), |stall| rows(stall, world.refdata()));
+    let rows = stall.map_or(Vec::new(), |stall| rows(stall, world));
     write_rows(&rows, world.refdata().items()).expect(SHOWN)
 }
 

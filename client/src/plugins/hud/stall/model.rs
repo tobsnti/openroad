@@ -1,22 +1,17 @@
 //! State the stall window renders from (#779).
 //!
-//! There is no wire in this ticket: the window is driven entirely from this
-//! resource, the way `stall_network.rs` handles its own not-yet-known
-//! opcodes. The stall wire is modelled in `packets/src/agent/stall.rs` and its
-//! remainder is #759 — a layout invented here to "fill in" would be exactly
-//! what that ticket exists to prevent.
+//! The window is driven entirely from this resource, and only what the server
+//! sends changes it (`net.rs`, `owner.rs`). The wire itself is modelled in
+//! `packets/src/agent/stall.rs`.
 
 use bevy::prelude::*;
 
+use packets::agent::character_data::InventoryItem;
+
 /// The two states of `GDR_STALL_OWNERSTATE_*`. Both strings and both icons
 /// ship (`UIIT_STT_TRADING_NOW` / `UIIT_STT_STALL_MODIFYING`,
-/// `stl_condition_icon_01/_02.ddj`); **what drives the swap on the wire is
-/// UNKNOWN** (`docs/re/ui/hud-stall-window.md` §9-U4), so it is a local state
-/// here and not a decoded field.
+/// `stl_condition_icon_01/_02.ddj`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-// `Modifying` is constructed by the wire half (#759) and by the preview scene;
-// the shell renders both states today.
-#[allow(dead_code)]
 pub enum StallTradingState {
     /// "Trading now" — the stall is open for business.
     #[default]
@@ -25,17 +20,15 @@ pub enum StallTradingState {
     Modifying,
 }
 
-/// One occupied grid cell. Deliberately minimal: the row template
-/// (`ifstallslot.txt`) has a slot, a name, a quantity and a price, and every
-/// value cell in the tree is `Text=""` — server-authoritative.
+/// One occupied grid cell: the wire's row (`StallItemRow`) and the item's name.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StallRow {
-    /// itemdata ref id of the listed item, straight from the wire row
-    /// (`StallItemRow::item.ref_id`). The listing carries the whole item body,
-    /// so the icon is available — the row kept only the *name* derived from
-    /// this id and threw the id itself away, which left the take-down carry
-    /// with nothing to draw.
-    pub ref_id: u32,
+    /// The item as the listing carries it; its `slot` is the **stall** slot. The
+    /// take-down carry draws it, and a buyer's client puts this very item into
+    /// its own bag (`net::on_stall_buy_response`).
+    pub item: InventoryItem,
+    /// Where the item lies in the owner's bag until it is sold.
+    pub inventory_slot: u8,
     pub name: String,
     /// Drawn by the row template's quantity cell `GDR_STALLSLOT_AMOUNT`
     /// (`ifstallslot.txt:44`).
@@ -47,6 +40,8 @@ pub struct StallRow {
 #[derive(Resource, Debug, Clone, PartialEq)]
 pub struct StallState {
     pub open: bool,
+    /// The character whose stall the window shows, ours or another's.
+    pub unique_id: Option<u32>,
     /// True while the stall on screen is **ours** (`0xB0B1` accepted our
     /// create, #781). The window is one shell for both roles — owner-only
     /// controls are runtime-toggled, not a second window
@@ -68,12 +63,41 @@ impl Default for StallState {
     fn default() -> Self {
         Self {
             open: false,
+            unique_id: None,
             owner: false,
             title: String::new(),
             greeting: String::new(),
             trading: StallTradingState::Open,
             slots: vec![None; super::ui::STALL_SLOTS],
         }
+    }
+}
+
+/// Whether the player stands at a stall, its own or another's. The server
+/// takes no step of it until the stall is closed or left
+/// [F OpenVSRO, 3fd41c714].
+pub fn is_at_a_stall(state: Option<Res<StallState>>) -> bool {
+    state.is_some_and(|state| state.open)
+}
+
+#[cfg(test)]
+pub(super) fn test_row(name: &str, quantity: u16, price: u64) -> StallRow {
+    use packets::agent::character_data::{ItemTypeData, RentInfo};
+    StallRow {
+        item: InventoryItem {
+            slot: 0,
+            rent: RentInfo::default(),
+            ref_id: 4,
+            data: ItemTypeData::Expendable {
+                stack_count: quantity,
+                assimilation_prob: None,
+                mag_params: vec![],
+            },
+        },
+        inventory_slot: 13,
+        name: name.into(),
+        quantity,
+        price,
     }
 }
 

@@ -7,12 +7,12 @@
 //! byte offset for diagnostics) instead of erroring through `std::io`.
 
 use crate::agent::character_data::{ActiveBuff, EntityMovement, EntityState, SpawnPosition};
+use crate::agent::entity_spawn::RefResolver;
 #[cfg(feature = "bevy")]
 use bevy::prelude::Component;
 
 /// A player's guild affiliation, from the spawn record's guild block. Attached
-/// to the spawned entity so the nameplate can draw the guild line under the
-/// name.
+/// to the spawned entity so the nameplate can draw the guild over the name.
 ///
 /// Only constructed for a **non-empty** guild name: guildless players are on
 /// the wire as an empty string, not as an absent block.
@@ -20,8 +20,7 @@ use bevy::prelude::Component;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GuildTag {
     pub name: String,
-    /// The guild-granted nickname. Parsed and carried because the record
-    /// provides it; no consumer yet.
+    /// The name the guild gave the player, shown with the guild's.
     pub granted_nick: String,
 }
 
@@ -107,8 +106,8 @@ impl<'a> Reader<'a> {
 
     /// Read the character-state block: `life, unk, motion, body` (4×u8),
     /// walk/run/berserk speeds (3×f32), then a `u8` buff count and that many
-    /// 8-byte active-buff entries.
-    pub fn character_state(&mut self) -> Option<EntityState> {
+    /// active-buff entries of 8 bytes, an aura's of 9.
+    pub fn character_state(&mut self, resolver: &impl RefResolver) -> Option<EntityState> {
         let life_state = self.u8()?;
         let unk = self.u8()?;
         let motion_state = self.u8()?;
@@ -119,9 +118,16 @@ impl<'a> Reader<'a> {
         let buff_count = self.u8()?;
         let mut buffs = Vec::with_capacity(buff_count as usize);
         for _ in 0..buff_count {
+            let ref_skill_id = self.u32()?;
+            let buff_instance_id = self.u32()?;
+            let holder = match resolver.skill_is_aura(ref_skill_id) {
+                true => Some(self.u8()?),
+                false => None,
+            };
             buffs.push(ActiveBuff {
-                ref_skill_id: self.u32()?,
-                buff_instance_id: self.u32()?,
+                ref_skill_id,
+                buff_instance_id,
+                holder,
             });
         }
         Some(EntityState {

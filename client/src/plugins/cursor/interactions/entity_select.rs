@@ -35,6 +35,7 @@ use crate::plugins::cos::{interacts_as_character, CosEntity};
 use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::nav::decal::{decal_mesh, NavMeshDecal};
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
+use crate::plugins::net::stall::StallOwner;
 use crate::scenes::SceneState;
 
 // --- Selection state --------------------------------------------------------
@@ -105,8 +106,11 @@ impl Plugin for EntitySelectionPlugin {
                     untarget_dying_entities,
                     update_hover_target,
                     // No world select/attack/pickup while the local player is
-                    // dead (#142 input lock).
-                    update_selection.run_if(not(crate::plugins::hud::death::player_is_dead)),
+                    // dead (#142 input lock) or at a stall: it would walk there,
+                    // and the server answers no step from a stall.
+                    update_selection
+                        .run_if(not(crate::plugins::hud::death::player_is_dead))
+                        .run_if(not(crate::plugins::hud::stall::model::is_at_a_stall)),
                     clear_dangling_selection,
                     apply_highlights,
                     update_selection_decal,
@@ -372,8 +376,8 @@ fn untarget_dying_entities(
 }
 
 /// Resolve which hovered root is the effective target: NPCs/monsters always
-/// count, characters only while Shift is held; nothing while the chat input is
-/// focused.
+/// count, characters only while Shift is held or if they have a stall, which is
+/// there to be clicked; nothing while the chat input is focused.
 ///
 /// "Character" is [`interacts_as_character`], which counts a COS as one — a pet
 /// grabbing the hover as you walk past it is the same nuisance a player would
@@ -381,22 +385,30 @@ fn untarget_dying_entities(
 fn update_hover_target(
     keys: Res<ButtonInput<KeyCode>>,
     chat: Res<ChatState>,
-    entities: Query<(Entity, &Hovered, &RemoteEntity, Has<CosEntity>)>,
+    entities: Query<(
+        Entity,
+        &Hovered,
+        &RemoteEntity,
+        Has<CosEntity>,
+        Has<StallOwner>,
+    )>,
     mut hovered: ResMut<HoveredEntity>,
 ) {
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     let target = if chat.input_open {
         None
     } else {
-        entities.iter().find_map(|(entity, hov, kind, is_cos)| {
-            if !hov.0 {
-                return None;
-            }
-            if interacts_as_character(kind, is_cos) {
-                return shift.then_some(entity);
-            }
-            Some(entity)
-        })
+        entities
+            .iter()
+            .find_map(|(entity, hov, kind, is_cos, has_stall)| {
+                if !hov.0 {
+                    return None;
+                }
+                if interacts_as_character(kind, is_cos) && !has_stall {
+                    return shift.then_some(entity);
+                }
+                Some(entity)
+            })
     };
     if hovered.0 != target {
         hovered.0 = target;
@@ -417,6 +429,7 @@ fn update_selection(
     mut selected: ResMut<SelectedEntity>,
     kinds: Query<&RemoteEntity>,
     cos: Query<(), With<CosEntity>>,
+    stalls: Query<(), With<StallOwner>>,
     mut attacks: MessageWriter<AttackOrder>,
     mut pickups: MessageWriter<PickupOrder>,
     mut talks: MessageWriter<super::npcs::TalkOrder>,
@@ -432,7 +445,8 @@ fn update_selection(
             return;
         }
         // Per vanilla, ANY click on an NPC (first or repeat) also starts the
-        // walk-up-and-talk interaction; player re-clicks need PVP state.
+        // walk-up-and-talk interaction, and one on a player with a stall the
+        // way into it; other player re-clicks need PVP state.
         //
         // A COS spawns as an NPC and must never talk. This used to exempt only
         // the COS you were *riding* — enough to stop the rider walking up to
@@ -441,7 +455,8 @@ fn update_selection(
         // mount falls out of it.
         let is_cos = cos.contains(target);
         if let Ok(kind) = kinds.get(target) {
-            if matches!(kind, RemoteEntity::Npc) && !interacts_as_character(kind, is_cos) {
+            let is_npc = matches!(kind, RemoteEntity::Npc) && !interacts_as_character(kind, is_cos);
+            if is_npc || stalls.contains(target) {
                 talks.write(super::npcs::TalkOrder(target));
             }
         }

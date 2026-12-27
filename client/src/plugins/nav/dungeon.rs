@@ -8,8 +8,8 @@
 //! DOF adds on top — and what this module models — is:
 //!
 //! - **collision circles**: `Flag & 2` props are invisible obstacles with a
-//!   radius (`sqrt(RadiusSqrt)`), not meshes; the step test consults them
-//!   ([`DungeonNavData::step_blocked_by_circle`]).
+//!   radius (`sqrt(RadiusSqrt)`), not meshes; the walking rules ask for them
+//!   ([`Circle`]).
 //! - **the 200³ voxel grid**: position → candidate block indices, used by
 //!   the current-block resolver (portal culling / per-block atmosphere) as
 //!   the authoritative narrow phase.
@@ -21,23 +21,13 @@
 use std::collections::HashMap;
 
 use bevy::prelude::*;
+use sro_nav::Circle;
 
-use crate::assets::dof::format::{DofBlockObject, VoxelId, JMXVDOF, VOXEL_SIZE};
+use crate::assets::dof::format::{VoxelId, JMXVDOF, VOXEL_SIZE};
 use crate::assets::dof::DofAsset;
-use crate::plugins::dungeon::{mirror_matrix, raw_block_matrix, raw_prop_matrix, ActiveDungeon};
+use crate::plugins::dungeon::{mirror_matrix, raw_block_matrix, ActiveDungeon};
 use crate::plugins::dungeon::{DungeonBlock, EnterDungeon};
 use crate::plugins::world_origin::WorldOrigin;
-
-use super::OBJECT_BLOCK_Y_BAND;
-
-/// An invisible collision obstacle (a `Flag & 2` prop), render-space XZ.
-#[derive(Debug, Clone, Copy)]
-pub struct CollisionCircle {
-    pub center: Vec2,
-    /// Render-space height of the prop's origin — the floor it stands on.
-    pub y: f32,
-    pub radius: f32,
-}
 
 /// The active dungeon's nav-side data, plus the entity ↔ block-index mapping
 /// the current-block resolver needs.
@@ -56,7 +46,7 @@ pub struct DungeonNavData {
     grid_origin: Vec3,
     grid_dims: (u32, u32, u32),
     voxels: HashMap<VoxelId, Vec<u32>>,
-    circles: Vec<CollisionCircle>,
+    circles: Vec<Circle>,
     /// Per-block AABB in the raw dungeon frame. `Block.CollisionBox0` is
     /// stored **block-local** (measured: 0/151 Donwhang boxes sit near their
     /// block's position), so each box is lifted through the block placement
@@ -91,13 +81,15 @@ impl DungeonNavData {
         let mut circles = Vec::new();
         for block in &dof.blocks {
             let block_world = mirror_matrix(raw_block_matrix(block));
-            for obj in block.objects.iter().filter(|o| o.is_collision_only()) {
-                let center_sro = (block_world * raw_prop_matrix(obj)).transform_point3(Vec3::ZERO);
-                let center = origin.to_render(center_sro);
-                circles.push(CollisionCircle {
+            for obj in &block.objects {
+                let Some(radius) = obj.collision_radius() else {
+                    continue;
+                };
+                let center = origin.to_render(block_world.transform_point3(obj.position));
+                circles.push(Circle {
                     center: center.xz(),
                     y: center.y,
-                    radius: circle_radius(obj),
+                    radius,
                 });
             }
         }
@@ -142,35 +134,16 @@ impl DungeonNavData {
             .unwrap_or(&[])
     }
 
-    /// Whether a step (render-space XZ) is stopped by a collision circle.
-    /// Outside a circle, entering or crossing it blocks; already inside
-    /// (mis-resolve, spawn overlap), only moves that don't go deeper pass —
-    /// missing data must never wall a mover in.
-    ///
-    /// Only circles on the mover's own storey apply: a prop on the floor
-    /// above or below is not in the way, the same storey rule object edges
-    /// use ([`OBJECT_BLOCK_Y_BAND`]).
-    pub fn step_blocked_by_circle(&self, from: Vec3, to: Vec2) -> bool {
-        let from_y = from.y;
-        let from = from.xz();
-        self.circles.iter().any(|circle| {
-            if (circle.y - from_y).abs() > OBJECT_BLOCK_Y_BAND {
-                return false;
-            }
-            let d_from = from.distance(circle.center);
-            let d_to = to.distance(circle.center);
-            if d_from < circle.radius {
-                return d_to < d_from;
-            }
-            d_to < circle.radius || segment_distance(from, to, circle.center) < circle.radius
-        })
+    /// The circles nobody walks into, in render space.
+    pub fn circles(&self) -> &[Circle] {
+        &self.circles
     }
 }
 
 impl DungeonNavData {
     /// Test-only bare data: just circles, no grid.
     #[cfg(test)]
-    pub(crate) fn from_circles(circles: Vec<CollisionCircle>) -> Self {
+    pub(crate) fn from_circles(circles: Vec<Circle>) -> Self {
         DungeonNavData {
             world_origin: Vec3::ZERO,
             grid_origin: Vec3::ZERO,
@@ -180,28 +153,6 @@ impl DungeonNavData {
             world_boxes: Vec::new(),
         }
     }
-}
-
-/// Collision radius of a prop: `sqrt(RadiusSqrt)` per the format doc, with
-/// non-finite/zero data treated as no obstacle.
-fn circle_radius(obj: &DofBlockObject) -> f32 {
-    let r = obj.radius_sqrt.max(0.0).sqrt();
-    if r.is_finite() {
-        r
-    } else {
-        0.0
-    }
-}
-
-/// Distance from point `p` to segment `a`→`b`.
-fn segment_distance(a: Vec2, b: Vec2, p: Vec2) -> f32 {
-    let ab = b - a;
-    let len_sq = ab.length_squared();
-    if len_sq <= f32::EPSILON {
-        return a.distance(p);
-    }
-    let t = ((p - a).dot(ab) / len_sq).clamp(0.0, 1.0);
-    (a + ab * t).distance(p)
 }
 
 /// Keep [`ActiveDungeonNav`] in sync with the active dungeon: build it once
@@ -255,7 +206,7 @@ mod test {
     use super::*;
     use crate::assets::dof::format::{DofGrid, DofVoxel};
 
-    fn data(voxels: Vec<DofVoxel>, circles: Vec<CollisionCircle>) -> DungeonNavData {
+    fn data(voxels: Vec<DofVoxel>) -> DungeonNavData {
         DungeonNavData {
             world_origin: Vec3::ZERO,
             grid_origin: Vec3::new(0.0, 0.0, 0.0),
@@ -264,7 +215,7 @@ mod test {
                 .into_iter()
                 .map(|v| (v.id, v.block_indices))
                 .collect(),
-            circles,
+            circles: Vec::new(),
             world_boxes: Vec::new(),
         }
     }
@@ -273,19 +224,16 @@ mod test {
     /// outside the grid. Raw x=250 → voxel x=1 lives at render x=-250.
     #[test]
     fn voxel_candidates_lookup() {
-        let nav = data(
-            vec![
-                DofVoxel {
-                    id: VoxelId::pack(1, 0, 2),
-                    block_indices: vec![3, 7],
-                },
-                DofVoxel {
-                    id: VoxelId::pack(0, 1, 0),
-                    block_indices: vec![1],
-                },
-            ],
-            vec![],
-        );
+        let nav = data(vec![
+            DofVoxel {
+                id: VoxelId::pack(1, 0, 2),
+                block_indices: vec![3, 7],
+            },
+            DofVoxel {
+                id: VoxelId::pack(0, 1, 0),
+                block_indices: vec![1],
+            },
+        ]);
         // (raw 250, 50, 450) = voxel (1, 0, 2), reached from render x = -250.
         assert_eq!(
             nav.voxel_candidates(Vec3::new(-250.0, 50.0, 450.0)),
@@ -301,56 +249,6 @@ mod test {
         assert!(nav
             .voxel_candidates(Vec3::new(-10.0, 500.0, 10.0))
             .is_empty()); // above the grid
-    }
-
-    #[test]
-    fn circles_block_entry_and_crossing_but_allow_escape() {
-        let nav = data(
-            vec![],
-            vec![CollisionCircle {
-                center: Vec2::new(0.0, 0.0),
-                y: 0.0,
-                radius: 10.0,
-            }],
-        );
-        // Entering from outside.
-        assert!(
-            nav.step_blocked_by_circle(Vec2::new(20.0, 0.0).extend(0.0).xzy(), Vec2::new(5.0, 0.0))
-        );
-        // Passing clean through.
-        assert!(nav.step_blocked_by_circle(
-            Vec2::new(20.0, 0.0).extend(0.0).xzy(),
-            Vec2::new(-20.0, 0.0)
-        ));
-        // Skirting past outside the radius.
-        assert!(!nav.step_blocked_by_circle(
-            Vec2::new(20.0, 15.0).extend(0.0).xzy(),
-            Vec2::new(-20.0, 15.0)
-        ));
-        // Inside: moving outward is allowed, deeper is not.
-        assert!(
-            !nav.step_blocked_by_circle(Vec2::new(5.0, 0.0).extend(0.0).xzy(), Vec2::new(8.0, 0.0))
-        );
-        assert!(
-            nav.step_blocked_by_circle(Vec2::new(5.0, 0.0).extend(0.0).xzy(), Vec2::new(1.0, 0.0))
-        );
-    }
-
-    /// A collision prop on another storey is not in the way.
-    #[test]
-    fn circles_on_another_storey_do_not_block() {
-        let nav = data(
-            vec![],
-            vec![CollisionCircle {
-                center: Vec2::new(0.0, 0.0),
-                y: 200.0,
-                radius: 10.0,
-            }],
-        );
-        let below = Vec3::new(20.0, 0.0, 0.0);
-        assert!(!nav.step_blocked_by_circle(below, Vec2::new(-20.0, 0.0)));
-        let level = Vec3::new(20.0, 200.0, 0.0);
-        assert!(nav.step_blocked_by_circle(level, Vec2::new(-20.0, 0.0)));
     }
 
     #[test]

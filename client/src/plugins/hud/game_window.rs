@@ -27,15 +27,20 @@
 //! an empty one) and whether there is a close button (the bag and equipment
 //! trees declare none).
 
+use std::panic::Location;
+
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::{UiTargetCamera, UiTransform, Val2};
+use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::Button;
+use sro_ui::node::quarter_turned;
 pub use sro_ui::node::{abs_node, scaled};
 
 use crate::assets::FontAssets;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::text_px;
+use crate::plugins::hud::window_order::raise_by_title_bar;
+use crate::plugins::hud::window_positions::{record_dragged_window, Stand};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// Art extents of the frame pieces.
@@ -136,7 +141,7 @@ const CLOSE_PRESS_DDJ: &str = "media://interface/ifcommon/com_windowclose_press.
 /// tile on Y instead — the same primitive the interior bg already uses. The
 /// mid pieces stay stretched: their variation is low-amplitude dither with no
 /// period to preserve, and the corners are fixed-size by construction.
-pub(super) fn edge_image_mode(piece: &str, s: f32) -> NodeImageMode {
+pub fn edge_image_mode(piece: &str, s: f32) -> NodeImageMode {
     match piece {
         "left_side" | "right_side" => NodeImageMode::Tiled {
             tile_x: false,
@@ -163,6 +168,27 @@ pub(super) fn art_piece(
         },
         Pickable::IGNORE,
     )
+}
+
+/// Art laid out in tiles over `rect`, as that of every `CIFNormalTile` of the original is.
+pub fn tiles(
+    asset_server: &AssetServer,
+    rect: (f32, f32, f32, f32),
+    s: f32,
+    path: &'static str,
+) -> impl Bundle {
+    let tiled = NodeImageMode::Tiled {
+        tile_x: true,
+        tile_y: true,
+        stretch_value: s,
+    };
+    art_piece(asset_server.load(path), tiled, rect, s)
+}
+
+/// The ground of the original's boxes over `rect`.
+pub fn box_ground(asset_server: &AssetServer, rect: (f32, f32, f32, f32), s: f32) -> impl Bundle {
+    let path = "media://interface/ifcommon/bg_tile/com_bg_tile_b.ddj";
+    tiles(asset_server, rect, s, path)
 }
 
 /// Outer window size (window units) wrapping a content area.
@@ -242,20 +268,24 @@ impl GameWindow {
 }
 
 /// Marks the root of every shell this module spawns, so a system can watch
-/// windows appear and disappear without knowing any of them.
+/// windows appear and disappear without knowing any of them
+/// ([`crate::plugins::hud::window_order`]).
 ///
-/// The one consumer today is the open/close sound
-/// ([`crate::plugins::audio_events`]): the original raises one handle,
-/// `snd_window_close`, from 30 different window classes, so the matching shape
-/// here is one marker on the shared shell rather than 24 hand-wired call
-/// sites. Our windows are spawned and despawned by their toggles, so
-/// `Added`/`RemovedComponents` on this marker *is* the open/close signal.
-#[derive(Component)]
-pub struct WindowAnchor;
+/// It tells them apart by the place in the code that builds them: a title will not
+/// do, a shop and the person who keeps it carry the same one.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowAnchor(&'static Location<'static>);
+
+impl WindowAnchor {
+    #[track_caller]
+    pub fn here() -> Self {
+        Self(Location::caller())
+    }
+}
 
 /// The window a title-bar drag moves, stored on the title bar.
 #[derive(Component)]
-struct ChromeDragTarget(Entity);
+pub(super) struct ChromeDragTarget(pub(super) Entity);
 
 /// Drag bookkeeping on the title bar: the root's anchor at drag start.
 #[derive(Component)]
@@ -266,8 +296,9 @@ struct ChromeDragStart {
 
 /// Build the framed-window shell. The root is anchored by its right/top
 /// corner (`anchor_right_top`, physical px) — the drag observers rely on
-/// that anchoring.
+/// that anchoring. A window that gets a [`Stand`] passes `default()`.
 #[allow(clippy::too_many_arguments)]
+#[track_caller]
 pub fn spawn_game_window(
     commands: &mut Commands,
     asset_server: &AssetServer,
@@ -294,6 +325,7 @@ pub fn spawn_game_window(
 /// [`spawn_game_window`] with the per-window parts spelled out. See
 /// [`GameWindowStyle`].
 #[allow(clippy::too_many_arguments)]
+#[track_caller]
 pub fn spawn_game_window_styled(
     commands: &mut Commands,
     asset_server: &AssetServer,
@@ -323,6 +355,7 @@ pub fn spawn_game_window_styled(
 /// plus the optional nested frame drawn under the content. This is the full
 /// shell; the other two are the common defaults of it.
 #[allow(clippy::too_many_arguments)]
+#[track_caller]
 pub fn spawn_game_window_with(
     commands: &mut Commands,
     asset_server: &AssetServer,
@@ -342,7 +375,7 @@ pub fn spawn_game_window_with(
     let root = commands
         .spawn((
             Name::from(format!("{title} Window")),
-            WindowAnchor,
+            WindowAnchor::here(),
             layer::WINDOW,
             Node {
                 position_type: PositionType::Absolute,
@@ -423,8 +456,10 @@ pub fn spawn_game_window_with(
                 Name::from(format!("{title} Title Bar")),
                 ChromeDragTarget(root),
             ))
+            .observe(raise_by_title_bar)
             .observe(on_chrome_drag_start)
             .observe(on_chrome_drag)
+            .observe(record_dragged_window)
             .with_children(|bar| {
                 // an empty caption is real data, not a missing string:
                 // `GDR_MAINPOPUP` declares one, so it gets no text node
@@ -559,16 +594,10 @@ pub fn spawn_blacksquare(
         art_piece(art, NodeImageMode::Stretch, rect, s)
     };
     for (edge, name) in [(y, "left_side"), (y + h - p, "right_side")] {
-        // The layout rounds the upright node to whole pixels, then it turns about
-        // its middle. Hung from the corner it rounds as the corner does, and the
-        // shift along the plate is not rounded.
-        let shift = (w - p) / 2.0 * s;
-        let turned = UiTransform {
-            translation: Val2::px(shift, -shift),
-            rotation: Rot2::FRAC_PI_2,
-            ..default()
-        };
-        parent.spawn((piece((x, edge, p, w), name), turned));
+        let lying = (x, edge, w, p);
+        parent
+            .spawn(piece(lying, name))
+            .insert(quarter_turned(lying, s));
     }
     for (rect, name) in [
         ((x, y + p, p, h - 2.0 * p), "left_side"),
@@ -579,6 +608,32 @@ pub fn spawn_blacksquare(
         ((x + w - p, y + h - p, p, p), "right_down"),
     ] {
         parent.spawn(piece(rect, name));
+    }
+}
+
+/// A ring of eight pieces over `rect`, with square corners of `corner` units.
+pub(super) fn spawn_nine_slice(
+    parent: &mut ChildSpawnerCommands,
+    asset_server: &AssetServer,
+    dir: &str,
+    (x, y, w, h): (f32, f32, f32, f32),
+    corner: f32,
+    s: f32,
+) {
+    let c = corner;
+    let (inner_w, inner_h) = ((w - 2.0 * c).max(0.0), (h - 2.0 * c).max(0.0));
+    for (name, rect) in [
+        ("left_up", (x, y, c, c)),
+        ("mid_up", (x + c, y, inner_w, c)),
+        ("right_up", (x + w - c, y, c, c)),
+        ("left_side", (x, y + c, c, inner_h)),
+        ("right_side", (x + w - c, y + c, c, inner_h)),
+        ("left_down", (x, y + h - c, c, c)),
+        ("mid_down", (x + c, y + h - c, inner_w, c)),
+        ("right_down", (x + w - c, y + h - c, c, c)),
+    ] {
+        let art = asset_server.load(format!("{dir}{name}.ddj"));
+        parent.spawn(art_piece(art, NodeImageMode::Stretch, rect, s));
     }
 }
 
@@ -604,7 +659,8 @@ pub fn anchor_of(root: &Node) -> Option<(f32, f32)> {
     }
 }
 
-/// Start a window drag from the title bar: remember the root's anchor.
+/// Start a window drag from the title bar: remember the root's anchor. From here on the
+/// window is where the player wants it, so it gives up its [`Stand`].
 fn on_chrome_drag_start(
     drag: On<PointerDragStart>,
     targets: Query<&ChromeDragTarget>,
@@ -623,6 +679,7 @@ fn on_chrome_drag_start(
     commands
         .entity(drag.entity)
         .insert(ChromeDragStart { right, top });
+    commands.entity(target.0).remove::<Stand>();
 }
 
 /// Move the window with the pointer (the root is right/top-anchored).
@@ -639,6 +696,36 @@ fn on_chrome_drag(
     };
     node.right = Val::Px(start.right - drag.distance.x);
     node.top = Val::Px(start.top + drag.distance.y);
+}
+
+/// The band over the title of a box of this width, by which the box is moved. It has no art
+/// `[F OpenVSRO, e404152d5: CIFMessageBox::LayoutChildren, CIFDragableArea]`.
+pub(super) fn spawn_box_grip(plate: &mut ChildSpawnerCommands, width: f32, s: f32) {
+    plate
+        .spawn((
+            abs_node((10.0, 0.0, width - 21.0, 34.0), s),
+            Name::from("Box Grip"),
+        ))
+        .observe(on_box_drag);
+}
+
+/// Move a box with the pointer, away from the middle of the screen where its scrim puts it.
+fn on_box_drag(drag: On<PointerDrag>, grips: Query<&ChildOf>, mut plates: Query<&mut Node>) {
+    if drag.button != PointerButton::Primary {
+        return;
+    }
+    let Ok(grip) = grips.get(drag.entity) else {
+        return;
+    };
+    let Ok(mut plate) = plates.get_mut(grip.parent()) else {
+        return;
+    };
+    let moved = |side: Val, by: f32| match side {
+        Val::Px(at) => Val::Px(at + by),
+        _ => Val::Px(by),
+    };
+    plate.left = moved(plate.left, drag.delta.x);
+    plate.top = moved(plate.top, drag.delta.y);
 }
 
 #[cfg(test)]

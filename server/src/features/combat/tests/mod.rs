@@ -5,6 +5,7 @@ mod blow;
 mod death;
 mod kill;
 mod recovery;
+mod revive;
 mod sight;
 mod skill;
 mod stance;

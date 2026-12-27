@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use postgres::{Client, Config, NoTls};
 use server::grant_exp;
-use server::persist::rows::{Change, Rows, Value};
+use server::persist::rows::{Change, Rows, Table, Value};
 use server::persist::tables::{self, Counters, Passed, CHANGE_SET, ITEM_LOG};
 use server::persist::{Migrations, Order};
 use server::pg_store::PgStore;
@@ -134,6 +134,8 @@ fn item(serial: u64, slot: u8, ref_id: u32, count: u16) -> Item {
         ref_id,
         count,
         wear: u32::from(slot),
+        plus: slot,
+        max_durability_cut: slot % 100,
     }
 }
 
@@ -165,10 +167,11 @@ fn seed(store: &dyn Store, name: &str, characters: &[Character]) -> Option<Accou
 }
 
 /// What every store has to do. Each check gets an empty one.
-const CONTRACT: [fn(AnyStore); 6] = [
+const CONTRACT: [fn(AnyStore); 7] = [
     it_reads_back_what_the_seed_put_in,
     it_writes_a_change_set_whole_or_not_at_all,
     it_has_an_item_once_and_one_in_a_slot,
+    it_keeps_what_a_pet_carries,
     it_adds_to_the_item_log,
     it_has_a_character_as_it_left,
     it_refuses_a_second_world,
@@ -293,6 +296,48 @@ fn it_has_an_item_once_and_one_in_a_slot(store: AnyStore) {
     assert_eq!(store.characters(account).unwrap(), [without, swapped]);
 }
 
+/// An item goes from a character into the bag of a pet that is there.
+fn it_keeps_what_a_pet_carries(store: AnyStore) {
+    static PETS: Table = Table {
+        name: "pets",
+        key: 1,
+        columns: &[
+            "serial", "number", "ref_id", "name", "is_out", "ends", "settings",
+        ],
+        unique: &["number"],
+    };
+    let mut pets = Rows::default();
+    let pet = vec![
+        1_u64.into(),
+        7_u64.into(),
+        7493_u64.into(),
+        "".into(),
+        true.into(),
+        0_u64.into(),
+        7_u64.into(),
+    ];
+    pets.add(&PETS, pet);
+    store.write(&Rows::default().changes_to(pets)).unwrap();
+    let account = seed(&*store, "Hero", &[hero()]).unwrap();
+    let had = store.characters(account).unwrap();
+    let mut gave = had.clone();
+    let potions = Item {
+        slot: 0,
+        ..gave[0].bag.remove(0)
+    };
+    let place = (tables::PET_BAG, 7);
+    let rows = |character: &Character, carried: &[Item]| {
+        let mut rows = Rows::default();
+        tables::add_character(&mut rows, account, character);
+        tables::add_items(&mut rows, place, carried);
+        rows
+    };
+    let given = rows(&had[0], &[]).changes_to(rows(&gave[0], &[potions]));
+    store.write(&given).unwrap();
+    assert_eq!(store.characters(account).unwrap(), gave);
+    assert_eq!(tables::read_items(&*store, place).unwrap(), [potions]);
+}
+
 /// The lines of a change set stand behind those of the one before.
 fn it_adds_to_the_item_log(store: AnyStore) {
     let gold = |operation, amount| Passed {
@@ -302,6 +347,7 @@ fn it_adds_to_the_item_log(store: AnyStore) {
         serial: 0,
         ref_id: 0,
         amount,
+        guild: 3,
     };
     for (set, amount) in [(1, 100), (2, 200)] {
         let mut lines = Rows::default();
@@ -309,8 +355,9 @@ fn it_adds_to_the_item_log(store: AnyStore) {
         store.write(&Rows::default().changes_to(lines)).unwrap();
     }
     let log = store.read(&ITEM_LOG, &[]).unwrap();
-    let amounts: Vec<Value> = log.into_iter().map(|mut line| line.remove(7)).collect();
-    assert_eq!(amounts, [100_u64, 100, 200, 200].map(Value::from));
+    let written = [100_u64, 100, 200, 200].map(|amount| [amount, 3].map(Value::from));
+    let read: Vec<&[Value]> = log.iter().map(|line| &line[7..]).collect();
+    assert_eq!(read, written);
 }
 
 /// What a session did is in the store when it has ended.
@@ -512,6 +559,8 @@ const POTIONS: Item = Item {
     ref_id: 4,
     count: 50,
     wear: 0,
+    plus: 0,
+    max_durability_cut: 0,
 };
 
 /// The same with trades: the twins trade a stack of potions and 100 gold back

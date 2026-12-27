@@ -774,6 +774,9 @@ impl AssetLoader for DDJLoader {
                     return Ok(ground_tile_placeholder());
                 }
                 let mut image = image;
+                if *bytes == placeholder_ddj_bytes() {
+                    image.texture_descriptor.label = Some(sro_ui::skin::MISSING);
+                }
                 if crate::assets::texture_detail::applies_to(load_context.path()) {
                     crate::assets::texture_detail::drop_top_mips(
                         &mut image,
@@ -1019,6 +1022,42 @@ mod tests {
         assert_eq!(image.texture_descriptor.size.width, 1);
         assert_eq!(image.texture_descriptor.size.height, 1);
         assert_eq!(image.data.as_deref(), Some([255, 0, 255, 255].as_slice()));
+    }
+
+    /// A stand-in says that it is one, so that the skin leaves out what the data
+    /// only implies: the magenta was seen in the upper edge of every box.
+    #[test]
+    fn the_loader_labels_a_stand_in() {
+        use bevy::asset::io::memory::{Dir, MemoryAssetReader};
+        use bevy::asset::io::AssetSourceBuilder;
+        use bevy::prelude::{App, AssetApp, AssetServer, Assets};
+
+        let dir = Dir::default();
+        dir.insert_asset(std::path::Path::new("x.ddj"), placeholder_ddj_bytes());
+        let mut app = App::new();
+        app.register_asset_source(
+            "media",
+            AssetSourceBuilder::new(move || Box::new(MemoryAssetReader { root: dir.clone() })),
+        )
+        .add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+        ))
+        .init_asset::<Image>()
+        .init_asset_loader::<DDJLoader>();
+        let handle = app
+            .world()
+            .resource::<AssetServer>()
+            .load::<Image>("media://x.ddj");
+        for _ in 0..400 {
+            app.update();
+            if let Some(image) = app.world().resource::<Assets<Image>>().get(&handle) {
+                assert_eq!(image.texture_descriptor.label, Some(sro_ui::skin::MISSING));
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("the image did not come");
     }
 
     /// The two halves of the CPU path tools use: strip the container, then

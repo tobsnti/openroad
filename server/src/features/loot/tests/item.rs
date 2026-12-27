@@ -5,8 +5,11 @@ use packets::agent::inventory::PlayerPickupAnimation;
 
 use super::{bag, goods, hero, FIREWORK, FOR_A_QUEST, POTION, RARE_BLADE};
 use crate::features::testing::gold::{fall, pickup};
-use crate::features::testing::{frames, send, shard, steps, wire};
+use crate::features::testing::{
+    frames, note_items, send, shard, steps, unnumbered, wire, NotedItems,
+};
 use crate::placed::Dropped;
+use crate::registrar::Registrar;
 use crate::store::{Character, Item};
 use crate::world::{SessionId, World};
 
@@ -32,9 +35,9 @@ fn finds(world: &mut World, hero: SessionId, item: Item, apart: f32) -> (u32, Ve
     (uid, frames(world, hero))
 }
 
-/// A worn Seal blade is shown on the ground with plus 0 and rarity 2, and goes
+/// A worn Seal blade is shown on the ground with its plus and rarity 2, and goes
 /// into the first free slot as what it was. Hero's client is told it like an item
-/// of her record: no rent, ref 4052, plus 0, variance 0, 70 of its durability of
+/// of her record: no rent, ref 4052, plus 4, variance 0, 70 of its durability of
 /// 79, no magic options and two empty lists.
 #[test]
 fn an_item_goes_into_the_first_free_slot() {
@@ -43,6 +46,7 @@ fn an_item_goes_into_the_first_free_slot() {
     let blade = Item {
         serial: 77,
         wear: 9,
+        plus: 4,
         ..Item::one(30, RARE_BLADE)
     };
     let uid = fall(&mut world, Dropped::Item(blade), 974.0, 1419.0);
@@ -53,7 +57,7 @@ fn an_item_goes_into_the_first_free_slot() {
     let kind = SpawnKind::Item {
         amount: None,
         name: None,
-        opt_level: Some(0),
+        opt_level: Some(4),
         owner: None,
     };
     assert_eq!(shown.kind, kind);
@@ -64,7 +68,7 @@ fn an_item_goes_into_the_first_free_slot() {
         unique_id: hero,
         rotation: 0,
     };
-    let mut told = vec![1, 6, 14, 0, 0, 0, 0, 0xD4, 0x0F, 0, 0, 0];
+    let mut told = vec![1, 6, 14, 0, 0, 0, 0, 0xD4, 0x0F, 0, 0, 4];
     told.extend([0; 8]);
     told.extend([70, 0, 0, 0, 0, 1, 0, 2, 0]);
     let picked_up = [
@@ -95,6 +99,34 @@ fn a_stack_goes_onto_one_that_takes_all_of_it() {
         assert!(held.iter().any(|i| (i.slot, i.count) == (slot, now)));
     }
     assert_eq!(bag(&world, hero).len(), 3);
+}
+
+/// Of three pieces for a quest that needs two, Hero gets two, and the third is
+/// refused like one that no quest asks for. The modules hear of what she got.
+#[test]
+fn an_item_for_a_quest_goes_to_who_needs_it() {
+    let needs_two = |world: &World, uid, ref_id| {
+        let held = bag(world, uid).iter().map(|item| item.count).sum::<u16>();
+        ref_id == FOR_A_QUEST && held < 2
+    };
+    let quest = |r: &mut Registrar| {
+        r.wants(needs_two);
+        note_items(r);
+    };
+    let (mut world, cast) = shard(goods(), quest, vec![hero()]);
+    let (s, uid) = cast[0];
+    let mut answers = Vec::new();
+    for _ in 0..3 {
+        let (_, told) = finds(&mut world, s, Item::one(0, FOR_A_QUEST), 5.0);
+        let answer = told.into_iter().find(|(opcode, _)| *opcode == 0xB034);
+        answers.push(answer.expect("each is answered").1);
+    }
+    assert_eq!([answers[0][0], answers[1][0]], [1, 1]);
+    assert_eq!(answers[2], [2, 0x74, 0x18]);
+    let held = Item::new(13, FOR_A_QUEST, 2);
+    assert_eq!(unnumbered(&bag(&world, uid)), [held]);
+    let noted = &world.state::<NotedItems>().0;
+    assert_eq!(noted, &[(FOR_A_QUEST, 1), (FOR_A_QUEST, 1)]);
 }
 
 /// The refusals of an item, which stays where it is: one for a quest without that

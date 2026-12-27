@@ -9,6 +9,9 @@
 //! world-origin conversion here. The label source is the uniform [`DisplayName`]
 //! component, set at spawn for players (packet name) and NPCs/monsters
 //! (localized characterdata name).
+//!
+//! A player's guild stands over the name. For the others it is the
+//! [`GuildTag`] on them, for the own character the [`GuildRoster`].
 
 use bevy::ecs::system::SystemParam;
 use bevy::light::NotShadowCaster;
@@ -29,6 +32,7 @@ use crate::plugins::hud::world_anchor::{move_ui_node, spawn_world_anchor_root, W
 use crate::plugins::net::entities::{
     DisplayName, DropRarity, RemoteEntity, SealDrop, UniqueMonster,
 };
+use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::net::stall::StallOwner;
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_VIEW_DROP_ITEM;
@@ -40,7 +44,7 @@ const POOL_SIZE: usize = 96;
 /// Height above an entity's origin (its feet) to anchor the label, in render
 /// units. The follow camera targets height 20 (`CAMERA_TARGET_HEIGHT` in
 /// `camera.rs`), so a head sits a little above that — tune visually.
-const HEAD_OFFSET: f32 = 23.0;
+pub(super) const HEAD_OFFSET: f32 = 23.0;
 /// Label anchor above a ground item (a small pile, not a standing body).
 const ITEM_OFFSET: f32 = 8.0;
 /// Labels farther than this from the camera are hidden.
@@ -82,6 +86,8 @@ impl OcclusionCache {
     }
 }
 const FONT_SIZE: f32 = 13.0;
+/// How far the guild stands over the name [F OpenVSRO, e404152d5].
+const GUILD_RISE: f32 = 20.0;
 
 /// `SROptionSet` display toggles that gate the plates (docs/formats/sroptionset.md,
 /// `UIIT_STT_*_SIGN`): own name, other players, monsters, NPCs — and the guild
@@ -93,16 +99,38 @@ const OPT_MONSTER_NAME: u16 = 2012;
 const OPT_NPC_NAME: u16 = 2013;
 const OPT_GUILD_NAME: u16 = 2014;
 
-/// One slot of the nameplate pool.
+/// One slot of the nameplate pool: the text with the name.
 #[derive(Component)]
-pub struct Nameplate;
+pub struct Nameplate {
+    /// What moves with the head.
+    anchor: Entity,
+    /// The text over the name.
+    guild: Entity,
+}
+
+/// The text of a plate that shows the guild. It is a text of its own because
+/// it has its own colour and stays when the name is switched off.
+#[derive(Component)]
+pub struct NameplateGuild;
 
 /// Marks the sub-line span child of a pooled plate: the lines *under* the
-/// name. Today that is the guild tag and, since #782, the stall title of a
-/// player running a stall — one span, so the pool stays one text entity per
-/// plate instead of one per possible line.
+/// name, like the stall title of a player running a stall (#782). One span, so
+/// a plate has one of them instead of one per possible line.
 #[derive(Component)]
 pub struct NameplateSubLines;
+
+/// What a slot shows this frame.
+struct Label {
+    /// In pixels of the viewport.
+    at: Vec2,
+    name: String,
+    color: Color,
+    underlined: bool,
+    /// See [`sub_lines_text`].
+    below: String,
+    /// See [`guild_line`]; empty over who is in none.
+    guild: (String, Color),
+}
 
 /// Whether a display toggle is on. Ids we have never been told about default to
 /// enabled, so a stock client shows everything (docs/re/ui/hud-nameplates.md §9-U3).
@@ -122,6 +150,61 @@ fn plate_toggle(kind: RemoteEntity) -> Option<u16> {
     }
 }
 
+/// Resources [`update_nameplates`] reads, bundled into one `SystemParam`: as
+/// loose arguments they would exceed Bevy's 16.
+#[derive(SystemParam)]
+pub struct NameplateInput<'w> {
+    keys: Res<'w, ButtonInput<KeyCode>>,
+    chat: Res<'w, ChatState>,
+    config: Res<'w, crate::plugins::config::ClientConfig>,
+    time: Res<'w, Time>,
+    roster: Res<'w, GuildRoster>,
+}
+
+/// The texts of a plate besides the name. The filters keep them apart from the
+/// names and from each other.
+#[derive(SystemParam)]
+pub struct NameplateLines<'w, 's> {
+    children: Query<'w, 's, &'static Children>,
+    below: Query<'w, 's, (&'static mut TextSpan, &'static mut TextColor), With<NameplateSubLines>>,
+    guild: Query<
+        'w,
+        's,
+        (&'static mut Text, &'static mut TextColor),
+        (
+            With<NameplateGuild>,
+            Without<Nameplate>,
+            Without<NameplateSubLines>,
+        ),
+    >,
+}
+
+impl NameplateLines<'_, '_> {
+    /// See [`sub_lines_text`].
+    fn show_below(&mut self, plate: Entity, lines: String, color: Color) {
+        let children = self.children.get(plate).ok();
+        let span = children.and_then(|kids| kids.iter().find(|kid| self.below.contains(*kid)));
+        let Some((mut span, mut span_color)) = span.and_then(|kid| self.below.get_mut(kid).ok())
+        else {
+            return;
+        };
+        if span.0 != lines {
+            span.0 = lines;
+        }
+        span_color.set_if_neq(TextColor(color));
+    }
+
+    fn show_guild(&mut self, text: Entity, (line, color): (String, Color)) {
+        let Ok((mut text, mut text_color)) = self.guild.get_mut(text) else {
+            return;
+        };
+        if text.0 != line {
+            text.0 = line;
+        }
+        text_color.set_if_neq(TextColor(color));
+    }
+}
+
 /// Whether the **held** `KeyViewDropItem` binding (id 3012) is labelling every
 /// dropped item in range at once — the original's bulk read, so a player can
 /// take in a whole drop pile in one look (`docs/re/ui/hud-nameplates.md` §1 —
@@ -133,17 +216,6 @@ fn plate_toggle(kind: RemoteEntity) -> Option<u16> {
 ///
 /// Typing in chat must not reveal the pile, hence the `input_open` guard the
 /// six other keyed HUD modules use.
-/// Keyboard/chat/config inputs of [`update_nameplates`], bundled into one
-/// `SystemParam`: the system already sits at Bevy's 16-parameter ceiling, so
-/// three loose `Res` arguments would not compile.
-#[derive(SystemParam)]
-pub struct NameplateInput<'w> {
-    keys: Res<'w, ButtonInput<KeyCode>>,
-    chat: Res<'w, ChatState>,
-    config: Res<'w, crate::plugins::config::ClientConfig>,
-    time: Res<'w, Time>,
-}
-
 fn drop_item_names_held(
     keys: &ButtonInput<KeyCode>,
     options: &GameOptions,
@@ -155,29 +227,39 @@ fn drop_item_names_held(
             .is_some_and(|k| keys.pressed(k))
 }
 
+/// The guild over a head, `[Guild]` or `[Guild * Nickname]`, and its colour
+/// [F OpenVSRO, e404152d5].
+fn guild_line(
+    tag: &GuildTag,
+    own_guild: Option<&str>,
+    colors: &NameplateColors,
+) -> (String, Color) {
+    let line = match tag.granted_nick.as_str() {
+        "" => format!("[{}]", tag.name),
+        nickname => format!("[{} * {nickname}]", tag.name),
+    };
+    let color = match own_guild {
+        Some(own) if own == tag.name => colors.own_guild,
+        _ => colors.guild,
+    };
+    (line, color)
+}
+
 /// The lines under an entity's name, newline-prefixed so they append to the
-/// name span: the guild tag first (when the toggle allows it), then the stall
-/// title of a player running a stall (#782), then the summoner of a COS.
+/// name span: the stall title of a player running a stall (#782), then the
+/// summoner of a COS.
 ///
-/// All are one span, and all are plain text — the stall title reaches a screen
+/// Both are one span, and plain text — the stall title reaches a screen
 /// reader as words for exactly that reason. **No stall toggle exists**: the
 /// NAMEVIEW tab has six rows and only five ids are known
 /// (`docs/re/ui/hud-nameplates.md` §9-U3), so gating this on an id would mean
-/// inventing one. The guild toggle is untouched.
+/// inventing one.
 ///
 /// The COS owner is `[S]`: the spawn record carries `OwnerName` for every
 /// non-horse COS (`docs/re/systems/pet-growth-cos.md` §3) and nothing else
 /// consumes it, which is the whole of the evidence that vanilla draws it.
-fn sub_lines_text(
-    guild: Option<&GuildTag>,
-    stall: Option<&StallOwner>,
-    cos_owner: Option<&CosOwner>,
-) -> String {
+fn sub_lines_text(stall: Option<&StallOwner>, cos_owner: Option<&CosOwner>) -> String {
     let mut out = String::new();
-    if let Some(tag) = guild {
-        out.push('\n');
-        out.push_str(&tag.name);
-    }
     if let Some(stall) = stall.filter(|s| !s.title.trim().is_empty()) {
         out.push('\n');
         out.push_str(&stall.title);
@@ -226,56 +308,71 @@ pub fn spawn_nameplate_pool(
         return;
     };
 
+    let font = TextFont {
+        font: fonts.nine.clone().into(),
+        font_size: FontSize::Px(FONT_SIZE),
+        ..default()
+    };
+    // a 1px dark drop shadow keeps light text legible over the 3d scene
+    let shadow = TextShadow {
+        offset: Vec2::splat(1.0),
+        color: Color::BLACK,
+    };
+    // the anchor is 0 wide, so a line that may break does at every space
+    let layout = TextLayout::new(Justify::Center, LineBreak::NoWrap);
     for _ in 0..POOL_SIZE {
-        // moved by its root's UiTransform, never by its own Node (world_anchor)
-        let root = spawn_world_anchor_root(&mut commands, camera);
-        commands
+        // moved by its UiTransform, never by its own Node (world_anchor)
+        let anchor = spawn_world_anchor_root(&mut commands, camera);
+        let guild = commands
             .spawn((
-                Nameplate,
-                ChildOf(root),
+                NameplateGuild,
                 Text::default(),
-                TextFont {
-                    font: fonts.nine.clone().into(),
-                    font_size: FontSize::Px(FONT_SIZE),
-                    ..default()
-                },
-                TextColor(Color::WHITE),
-                TextLayout::justify(Justify::Center),
-                // a 1px dark drop shadow keeps light text legible over the 3d scene
-                TextShadow {
-                    offset: Vec2::splat(1.0),
-                    color: Color::BLACK,
-                },
+                font.clone(),
+                layout,
+                shadow,
                 Node {
-                    position_type: PositionType::Absolute,
+                    height: Val::Px(GUILD_RISE),
                     ..default()
                 },
-                // anchor the text's bottom-centre on the projected head point:
-                // shift left by half its width and up by its full height
-                UiTransform::from_translation(Val2::new(Val::Percent(-50.0), Val::Percent(-100.0))),
-                layer::NAMEPLATE,
+                Pickable::IGNORE,
+            ))
+            .id();
+        let name = commands
+            .spawn((
+                Nameplate { anchor, guild },
+                Text::default(),
+                font.clone(),
+                layout,
+                shadow,
                 Visibility::Hidden,
                 Pickable::IGNORE,
             ))
-            // the sub-lines: an empty second span, filled per frame with the
-            // guild tag and/or the stall title and blanked for everyone else
-            .with_child((
-                NameplateSubLines,
-                TextSpan::default(),
-                TextFont {
-                    font: fonts.nine.clone().into(),
-                    font_size: FontSize::Px(FONT_SIZE),
+            // filled per frame, and blanked for who has none
+            .with_child((NameplateSubLines, TextSpan::default(), font.clone()))
+            .id();
+        commands
+            .spawn((
+                ChildOf(anchor),
+                Node {
+                    position_type: PositionType::Absolute,
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
                     ..default()
                 },
-                TextColor(Color::WHITE),
-            ));
+                // anchor the plate's bottom-centre on the projected head point:
+                // shift left by half its width and up by its full height
+                UiTransform::from_translation(Val2::new(Val::Percent(-50.0), Val::Percent(-100.0))),
+                layer::NAMEPLATE,
+                Pickable::IGNORE,
+            ))
+            .add_children(&[guild, name]);
     }
 }
 
-pub fn cleanup_nameplates(mut commands: Commands, plates: Query<&ChildOf, With<Nameplate>>) {
-    // each plate's anchor root, and the plate with it
-    for root in plates.iter() {
-        commands.entity(root.parent()).despawn();
+pub fn cleanup_nameplates(mut commands: Commands, plates: Query<&Nameplate>) {
+    // each anchor, and the plate with it
+    for plate in plates.iter() {
+        commands.entity(plate.anchor).despawn();
     }
 }
 
@@ -305,24 +402,21 @@ pub fn update_nameplates(
     local: Query<(Entity, &GlobalTransform, &DisplayName), With<Player>>,
     // The mount the local player is sitting on, so it can be skipped below.
     rider: Query<&crate::plugins::cos::RiderOf, With<Player>>,
-    children: Query<&Children>,
-    mut sub_line_spans: Query<(&mut TextSpan, &mut TextColor), With<NameplateSubLines>>,
+    mut lines: NameplateLines,
     occlusion: Occlusion,
     mut plates: Query<
         (
             Entity,
-            &ChildOf,
+            &Nameplate,
             &mut Text,
             &mut TextFont,
             &mut TextColor,
             &mut Visibility,
             Has<Underline>,
         ),
-        // The guild line is a CHILD entity of the plate (`.with_child` above), so
-        // the two &mut TextColor queries never touch the same entity — but Bevy
-        // cannot infer that from `With<Nameplate>` alone and panics at runtime
-        // (B0001). Excluding the child archetype makes the disjointness explicit.
-        (With<Nameplate>, Without<NameplateSubLines>),
+        // Bevy panics (B0001) unless this and [`NameplateLines`], which writes
+        // text colours too, exclude each other.
+        Without<NameplateSubLines>,
     >,
     mut roots: Query<&mut UiTransform, With<WorldAnchorRoot>>,
     mut commands: Commands,
@@ -408,14 +502,23 @@ pub fn update_nameplates(
     // camera. Skipped before projection so it doesn't consume a pool slot.
     let ridden = rider.single().ok().map(|rider| rider.0);
 
-    let mut visible: Vec<(Vec2, String, Color, bool, String)> = Vec::new();
+    let own_guild = input.roster.data.as_ref().map(|guild| &*guild.name);
+    let guild_over = |tag: Option<&GuildTag>| {
+        let tag = tag.filter(|_| show_guild);
+        tag.map(|tag| guild_line(tag, own_guild, &colors))
+            .unwrap_or_default()
+    };
+
+    let mut visible: Vec<Label> = Vec::new();
     for (entity, gt, transform, name, kind, unique, guild, stall, cos_owner, drop, seal) in
         remotes.iter()
     {
         if Some(entity) == ridden {
             continue;
         }
-        if plate_toggle(*kind).is_some_and(|id| !toggle_on(&options, id)) {
+        let shows_name = plate_toggle(*kind).is_none_or(|id| toggle_on(&options, id));
+        let guild = guild_over(guild);
+        if !shows_name && guild.0.is_empty() {
             continue;
         }
         // Ground items label under the cursor, and — while the KeyViewDropItem
@@ -429,124 +532,105 @@ pub fn update_nameplates(
         } else {
             head(gt, transform.scale.y)
         };
-        let Some(px) = project(world) else {
+        let Some(at) = project(world) else {
             continue;
         };
         if occluded(entity, world) {
             continue;
         }
-        visible.push((
-            px,
-            name.0.clone(),
-            label_color(&colors, *kind, unique, drop, seal),
-            underlined(entity),
-            sub_lines_text(guild.filter(|_| show_guild), stall, cos_owner),
-        ));
+        let (name, below) = if shows_name {
+            (name.0.clone(), sub_lines_text(stall, cos_owner))
+        } else {
+            default()
+        };
+        visible.push(Label {
+            at,
+            name,
+            color: label_color(&colors, *kind, unique, drop, seal),
+            underlined: underlined(entity),
+            below,
+            guild,
+        });
         if visible.len() >= POOL_SIZE {
             warn_once!("nameplates: more than {POOL_SIZE} labels in view, dropping overflow");
             break;
         }
     }
-    // our own character's name, if there's still room (never a hover target)
-    if visible.len() < POOL_SIZE && toggle_on(&options, OPT_OWN_NAME) {
-        if let Ok((entity, gt, name)) = local.single() {
-            let world = head(gt, 1.0);
-            if let Some(px) = project(world) {
-                if !occluded(entity, world) {
-                    // our own guild is not on the wire in the spawn path
-                    visible.push((
-                        px,
-                        name.0.clone(),
-                        colors.local_player,
-                        false,
-                        String::new(),
-                    ));
-                }
-            }
+    // our own character's plate, if there's still room (never a hover target)
+    if let (true, Ok((entity, gt, name))) = (visible.len() < POOL_SIZE, local.single()) {
+        let guild = guild_over(input.roster.tag(&name.0).as_ref());
+        let name = if toggle_on(&options, OPT_OWN_NAME) {
+            name.0.clone()
+        } else {
+            String::new()
+        };
+        let world = head(gt, 1.0);
+        let at = project(world).filter(|_| !(name.is_empty() && guild.0.is_empty()));
+        if let Some(at) = at.filter(|_| !occluded(entity, world)) {
+            visible.push(Label {
+                at,
+                name,
+                color: colors.local_player,
+                underlined: false,
+                below: String::new(),
+                guild,
+            });
         }
     }
 
     let mut pending = visible.into_iter();
-    for (slot, root, mut text, mut font, mut color, mut visibility, has_underline) in
+    for (slot, plate, mut text, mut font, mut color, mut visibility, has_underline) in
         plates.iter_mut()
     {
-        // the plate's guild-line span child
-        let sub_span = children
-            .get(slot)
-            .ok()
-            .and_then(|kids| kids.iter().find(|kid| sub_line_spans.contains(*kid)));
-        match pending.next() {
-            Some((px, label, c, underline, sub_lines)) => {
-                if let Ok(mut transform) = roots.get_mut(root.parent()) {
-                    move_ui_node(&mut transform, px);
-                }
-                if text.0 != label {
-                    text.0 = label;
-                }
-                if color.0 != c {
-                    color.0 = c;
-                }
-                if *visibility != Visibility::Inherited {
-                    *visibility = Visibility::Inherited;
-                }
-                if underline && !has_underline {
-                    commands.entity(slot).insert(Underline);
-                } else if !underline && has_underline {
-                    commands.entity(slot).remove::<Underline>();
-                }
-                // Deviation from the original: hovered/selected labels read
-                // bold. It is a readability improvement, config-gated per ADR
-                // 0009 (`nameplates.hover_bold`, default on). The underline in
-                // the same block is original-shaped and needs no flag.
-                //
-                // The weight rides the UI face's own `wght` axis rather than a
-                // second font file — the bundled Arimo is variable, so bold no
-                // longer means "a different typeface appears" (it used to swap
-                // to Fira Sans Bold beside a non-Fira body face). A PK2 face
-                // with no variable axis simply renders both states at its own
-                // single weight, which is the original's look anyway.
-                let wanted = if underline && hover_bold {
-                    FontWeight::BOLD
-                } else {
-                    FontWeight::NORMAL
-                };
-                if font.weight != wanted {
-                    font.weight = wanted;
-                }
-                let face: FontSource = fonts.nine.clone().into();
-                if font.font != face {
-                    font.font = face;
-                }
-                // sub-lines: same size and colour as the name (§9-U4), empty
-                // for an entity with neither a guild nor a stall
-                if let Some((mut span, mut span_color)) =
-                    sub_span.and_then(|kid| sub_line_spans.get_mut(kid).ok())
-                {
-                    if span.0 != sub_lines {
-                        span.0 = sub_lines;
-                    }
-                    if span_color.0 != c {
-                        span_color.0 = c;
-                    }
-                }
+        let Some(label) = pending.next() else {
+            visibility.set_if_neq(Visibility::Hidden);
+            if has_underline {
+                commands.entity(slot).remove::<Underline>();
             }
-            None => {
-                if *visibility != Visibility::Hidden {
-                    *visibility = Visibility::Hidden;
-                }
-                if has_underline {
-                    commands.entity(slot).remove::<Underline>();
-                }
-                // a freed slot must not keep the previous entity's sub-lines
-                if let Some((mut span, _)) =
-                    sub_span.and_then(|kid| sub_line_spans.get_mut(kid).ok())
-                {
-                    if !span.0.is_empty() {
-                        span.0.clear();
-                    }
-                }
-            }
+            // a freed slot must not keep what else the previous entity had
+            lines.show_below(slot, String::new(), Color::WHITE);
+            lines.show_guild(plate.guild, default());
+            continue;
+        };
+        if let Ok(mut transform) = roots.get_mut(plate.anchor) {
+            move_ui_node(&mut transform, label.at);
         }
+        if text.0 != label.name {
+            text.0 = label.name;
+        }
+        color.set_if_neq(TextColor(label.color));
+        visibility.set_if_neq(Visibility::Inherited);
+        if label.underlined && !has_underline {
+            commands.entity(slot).insert(Underline);
+        } else if !label.underlined && has_underline {
+            commands.entity(slot).remove::<Underline>();
+        }
+        // Deviation from the original: hovered/selected labels read
+        // bold. It is a readability improvement, config-gated per ADR
+        // 0009 (`nameplates.hover_bold`, default on). The underline in
+        // the same block is original-shaped and needs no flag.
+        //
+        // The weight rides the UI face's own `wght` axis rather than a
+        // second font file — the bundled Arimo is variable, so bold no
+        // longer means "a different typeface appears" (it used to swap
+        // to Fira Sans Bold beside a non-Fira body face). A PK2 face
+        // with no variable axis simply renders both states at its own
+        // single weight, which is the original's look anyway.
+        let wanted = if label.underlined && hover_bold {
+            FontWeight::BOLD
+        } else {
+            FontWeight::NORMAL
+        };
+        if font.weight != wanted {
+            font.weight = wanted;
+        }
+        let face: FontSource = fonts.nine.clone().into();
+        if font.font != face {
+            font.font = face;
+        }
+        // same size and colour as the name (§9-U4)
+        lines.show_below(slot, label.below, label.color);
+        lines.show_guild(plate.guild, label.guild);
     }
 }
 
@@ -666,26 +750,34 @@ mod tests {
         );
     }
 
-    /// The stall title is a second line on the *existing* plate, not a second
-    /// text system — and it composes with the guild tag rather than replacing
-    /// it (#782).
+    /// The stall title is a line of the *existing* plate, not a second text
+    /// system (#782).
     #[test]
-    fn sub_lines_stack_the_guild_tag_and_then_the_stall_title() {
-        let guild = GuildTag {
-            name: "Nomads".to_string(),
-            granted_nick: String::new(),
-        };
+    fn a_stall_title_is_a_line_under_the_name() {
         let stall = StallOwner {
             title: "Cheap elixirs".to_string(),
             decoration_id: 0,
         };
+        assert_eq!(sub_lines_text(None, None), "");
+        assert_eq!(sub_lines_text(Some(&stall), None), "\nCheap elixirs");
+    }
 
-        assert_eq!(sub_lines_text(None, None, None), "");
-        assert_eq!(sub_lines_text(Some(&guild), None, None), "\nNomads");
-        assert_eq!(sub_lines_text(None, Some(&stall), None), "\nCheap elixirs");
+    #[test]
+    fn a_guild_shows_its_nickname_and_whether_it_is_the_own_one() {
+        let colors = NameplateColors::default();
+        let tag = |granted_nick: &str| GuildTag {
+            name: "Dawn".to_string(),
+            granted_nick: granted_nick.to_string(),
+        };
+        let line = |nick, own| guild_line(&tag(nick), own, &colors);
+        assert_eq!(line("", None), ("[Dawn]".to_string(), colors.guild));
         assert_eq!(
-            sub_lines_text(Some(&guild), Some(&stall), None),
-            "\nNomads\nCheap elixirs"
+            line("Smith", Some("Dusk")),
+            ("[Dawn * Smith]".to_string(), colors.guild)
+        );
+        assert_eq!(
+            line("", Some("Dawn")),
+            ("[Dawn]".to_string(), colors.own_guild)
         );
     }
 
@@ -697,7 +789,7 @@ mod tests {
             title: "   ".to_string(),
             decoration_id: 3,
         };
-        assert_eq!(sub_lines_text(None, Some(&blank), None), "");
+        assert_eq!(sub_lines_text(Some(&blank), None), "");
     }
 
     /// A COS carries its summoner's name under its own. Same blank rule as the
@@ -706,8 +798,7 @@ mod tests {
     #[test]
     fn a_cos_shows_its_summoner_under_its_name() {
         let owner = CosOwner("Roland".to_string());
-        assert_eq!(sub_lines_text(None, None, Some(&owner)), "\nRoland");
-        assert_eq!(sub_lines_text(None, None, Some(&CosOwner(" ".into()))), "");
-        assert_eq!(sub_lines_text(None, None, None), "");
+        assert_eq!(sub_lines_text(None, Some(&owner)), "\nRoland");
+        assert_eq!(sub_lines_text(None, Some(&CosOwner(" ".into()))), "");
     }
 }

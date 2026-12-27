@@ -2,14 +2,17 @@
 //! (ADR 0016). The world does not know this list: [`World::new`] is here and
 //! not with it.
 
+mod alchemy;
 mod berserk;
 pub(crate) mod buff;
+mod capes;
 mod chat;
 pub(crate) mod combat;
 mod consignment;
 mod cos;
 mod exchange;
 mod friends;
+pub(crate) mod gm;
 mod guild;
 pub(crate) mod inventory;
 mod letters;
@@ -24,6 +27,7 @@ mod posture;
 pub(crate) mod progress;
 mod quest;
 mod settings;
+mod sky;
 mod stall;
 #[cfg(test)]
 pub(crate) mod testing;
@@ -36,18 +40,22 @@ use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::Store;
 use crate::world::World;
-use crate::{casting, mount, question, talk};
+use crate::{casting, companion, mount, question, talk};
 
 fn register(r: &mut Registrar) {
+    alchemy::register(r);
     berserk::register(r);
     buff::register(r);
+    capes::register(r);
     casting::register(r);
     chat::register(r);
     combat::register(r);
+    companion::register(r);
     consignment::register(r);
     cos::register(r);
     exchange::register(r);
     friends::register(r);
+    gm::register(r);
     guild::register(r);
     inventory::register(r);
     letters::register(r);
@@ -64,6 +72,7 @@ fn register(r: &mut Registrar) {
     quest::register(r);
     question::register(r);
     settings::register(r);
+    sky::register(r);
     stall::register(r);
     talk::register(r);
     travel::register(r);

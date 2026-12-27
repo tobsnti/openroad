@@ -11,7 +11,8 @@ use super::state::Stalls;
 use crate::features::combat::api::kill;
 use crate::features::testing::scene::{item, itemdata, with_bag, Scene, BLADE, POTION, TRADE_GOOD};
 use crate::features::testing::{
-    character, enter, frames, item_log, send, shard, steps, teleport, unnumbered,
+    character, enter, frames, item_log, pet_is_out, pet_rows, send, shard, steps, teleport,
+    unnumbered,
 };
 use crate::persist::rows::Value;
 use crate::store::{Character, Item};
@@ -39,7 +40,9 @@ fn cast() -> Vec<Character> {
 }
 
 fn scene() -> Scene {
-    let (world, who) = shard(itemdata(), |_| {}, cast());
+    let mut refdata = itemdata();
+    refdata.add_characters(&pet_rows()).unwrap();
+    let (world, who) = shard(refdata, |_| {}, cast());
     Scene { world, who }
 }
 
@@ -157,11 +160,14 @@ fn a_refused_change_is_told_to_the_owner_alone() {
     let mut scene = scene();
     scene.play(OPEN);
     scene.play(ENTER_EMPTY);
+    pet_is_out(&mut scene.world, scene.who[A].1, 13);
     for (request, code) in [
-        // No such slot; a worn item; nothing there; a trade good.
+        // No such slot; a worn item; nothing there; what called a pet that is out; a
+        // trade good.
         ("02 0A 0E 0500 0000000000000000 01000000 0000", 0x3C10),
         ("02 00 06 0100 0000000000000000 01000000 0000", 0x3C06),
         ("02 00 20 0100 0000000000000000 01000000 0000", 0x3C06),
+        ("02 00 0D 0100 0000000000000000 01000000 0000", 0x3C3A),
         ("02 00 0F 0100 0000000000000000 01000000 0000", 0x3C2D),
         // A part of the stack; a price too high; no group.
         ("02 00 0E 0400 0000000000000000 01000000 0000", 0x3C07),

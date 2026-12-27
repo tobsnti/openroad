@@ -1,8 +1,10 @@
 use std::path::Path;
 
+use packets::agent::entity_spawn::{parse_single_spawn, SpawnKind};
+
 use super::*;
 use crate::features::lobby::creation::{self, outfit, CHINA};
-use crate::features::testing::join;
+use crate::features::testing::{enter, join, teleport};
 use crate::ground::Ground;
 use crate::store::{AccountId, Character, Item};
 use crate::walk::distance;
@@ -217,6 +219,40 @@ fn a_later_server_has_the_character() {
     frames(&mut later, s);
     assert_eq!(later.characters(s).nth(1), Some(&bela));
     assert_eq!(ask(&mut later, s, &named(4, "Bela")), [4, 2, 0x10, 0x04]);
+}
+
+/// The height and the volume are the player's choice. The list tells them, and the
+/// game tells them to the character's client and to everyone in sight.
+#[test]
+fn a_character_keeps_the_shape_it_was_made_with() {
+    let (mut world, s) = lobby();
+    let bela = CharacterCreate {
+        scale: 0x31,
+        ..wish("Bela")
+    };
+    assert_eq!(create(&mut world, s, bela), [1, 1]);
+
+    let mut world = later(&mut world);
+    let s = choosing(&mut world, "Hero");
+    assert_eq!(testing::listed(&frames(&mut world, s))[1].scale, 0x31);
+
+    join(&mut world, s, "Bela");
+    let sent = frames(&mut world, s);
+    let (_, own) = sent.iter().find(|frame| frame.0 == 0x3013).unwrap();
+    let behind_time_and_model = own[8];
+    assert_eq!(behind_time_and_model, 0x31);
+
+    world.receive(s, 0x3012, Bytes::new());
+    teleport(&mut world, s, 1000.0, 1419.0);
+    let (kiro, _) = enter(&mut world, "Kiro");
+    let sent = frames(&mut world, kiro);
+    let (_, record) = sent.iter().find(|frame| frame.0 == 0x3015).unwrap();
+    let tables = world.refdata().spawn_tables();
+    let (seen, _) = parse_single_spawn(record, &tables).unwrap();
+    let SpawnKind::Player { bytes, .. } = seen.kind else {
+        panic!("Bela is a player");
+    };
+    assert_eq!(bytes.scale, 0x31);
 }
 
 /// Each set that the client offers can be chosen, in the user's own data.

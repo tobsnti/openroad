@@ -79,7 +79,7 @@ mod tests {
     /// makes an opaque character material read as see-through (#427).
     ///
     /// `sro_sheen.wesl` is the one deliberate exception: it consumes the
-    /// sampled alpha as its sheen mask and sets `base_color.a = 1.0` itself, so
+    /// sampled alpha as its sheen mask and sets `base_color.a` itself, so
     /// it is asserted on that instead.
     #[test]
     fn character_shaders_handle_alpha_instead_of_leaking_it() {
@@ -95,8 +95,8 @@ mod tests {
             "sro_rim.wesl must import alpha_discard"
         );
         assert!(
-            SHEEN.contains("pbr_input.material.base_color.a = 1.0"),
-            "sro_sheen.wesl consumes the alpha as its mask, so it must set it to 1.0 itself"
+            SHEEN.contains("pbr_input.material.base_color.a = sheen_settings.opacity"),
+            "sro_sheen.wesl consumes the alpha as its mask, so it must set it itself"
         );
     }
 }

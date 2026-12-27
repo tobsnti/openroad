@@ -185,8 +185,8 @@ pub enum SlashRoute {
     /// `/Stall [title]` (`UIIT_STT_CHAT_COMMAND_STREETSTORE`, L669): open a
     /// player stall. It left [`SlashRoute::Unsupported`] the moment its
     /// request path existed — `0x70B1 StallCreateRequest{title}` (#781).
-    /// `None` means the command carried no title and the vanilla default
-    /// applies.
+    /// `None` means the command carried no title, and the player is asked for
+    /// it.
     OpenStall(Option<String>),
 }
 
@@ -886,7 +886,7 @@ mod tests {
             route_slash("/Stall Cheap potions", None),
             SlashRoute::OpenStall(Some("Cheap potions".into()))
         );
-        // no title -> the caller fills in the vanilla default
+        // no title -> the player is asked for it
         assert_eq!(route_slash("/Stall", None), SlashRoute::OpenStall(None));
         assert_eq!(route_slash("/Stall   ", None), SlashRoute::OpenStall(None));
         // the original's table is case-sensitive (see WHISPER_COMMANDS), so

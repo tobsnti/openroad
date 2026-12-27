@@ -5,12 +5,11 @@
 //! shows is client-side data, and gating on the 0xB046 ack proved fragile in
 //! captures (the reference server answers `02 0500` when too far and
 //! `02 0b1c` when it thinks a session is already open, while a stale session
-//! it never closed would otherwise lock the dialog shut). The ack is
-//! logging-only. Deselecting the NPC (Esc, clicking another target) or
-//! walking away ends the session with a 0x704B close. The Store/Teleport
-//! dialog options only emit [`OpenStore`] / [`OpenTeleport`] messages — the
-//! store and teleport windows consume them, keeping the dialog decoupled
-//! from what the options open.
+//! it never closed would otherwise lock the dialog shut). Only the storage of a
+//! guild waits for the ack. Deselecting the NPC (Esc, clicking another target) or
+//! walking away ends the session with a 0x704B close. The options for the store
+//! and the storages only emit messages like [`OpenStore`] — their windows consume
+//! them, keeping the dialog decoupled from what the options open.
 //!
 //! What an NPC has to talk about only the server knows: whether there is
 //! something, it says when the NPC is selected (0xB045), and each thing the NPC
@@ -36,12 +35,16 @@ const WALK_AWAY_DISTANCE: f32 = 80.0;
 /// The option of an NPC that has something to talk about
 /// [F OpenVSRO, e404152d5].
 pub const TALK: u8 = 2;
+/// The option of an NPC for guilds [F OpenVSRO, e404152d5].
+pub const GUILD: u8 = 0x0F;
 
 /// Which page of the dialog is showing.
 #[derive(Clone, Debug, PartialEq)]
 pub enum DialogPage {
     /// Greeting + option list.
     Options,
+    /// Greeting + the places the teleporter leads to.
+    Teleport,
     /// What the NPC says, which waits for an answer.
     Menu(TalkMenu),
 }
@@ -53,8 +56,8 @@ pub enum NpcDialogState {
     Open {
         npc: Entity,
         page: DialogPage,
-        /// Whether the NPC offers this character to [`TALK`].
-        talks: bool,
+        /// What the NPC offers this character: [`TALK`], [`GUILD`] and others.
+        offers: Vec<u8>,
     },
 }
 
@@ -65,17 +68,19 @@ impl NpcDialogState {
             NpcDialogState::Open { npc, .. } => Some(*npc),
         }
     }
+
+    /// Whether what is showing depends on the player's guild.
+    pub fn shows_a_guild_line(&self) -> bool {
+        matches!(
+            self,
+            NpcDialogState::Open { page: DialogPage::Options, offers, .. } if offers.contains(&GUILD)
+        )
+    }
 }
 
 /// "Open this NPC's store window" — consumed by `hud::store`.
 #[derive(Message)]
 pub struct OpenStore {
-    pub npc: Entity,
-}
-
-/// "Open this NPC's teleport window" — consumed by the teleport dialog.
-#[derive(Message)]
-pub struct OpenTeleport {
     pub npc: Entity,
 }
 
@@ -85,11 +90,9 @@ pub struct OpenStorage {
     pub npc: Entity,
 }
 
-/// "Open this NPC's GUILD storage" — consumed by `hud::guild_storage`.
-/// A separate message rather than a flag on [`OpenStorage`]: the two are
-/// different opcode families (0x703C vs 0x7250) with different gates, and the
-/// warehouse NPC offers both options side by side.
-#[derive(Message)]
+/// The NPC for guilds agreed to open the storage of the player's guild: consumed by
+/// `hud::guild_storage`.
+#[derive(Message, Debug, PartialEq)]
 pub struct OpenGuildStorage {
     pub npc: Entity,
 }
@@ -101,7 +104,7 @@ pub fn on_talk_started(mut started: MessageReader<TalkStarted>, mut state: ResMu
         *state = NpcDialogState::Open {
             npc: msg.npc,
             page: DialogPage::Options,
-            talks: false,
+            offers: Vec::new(),
         };
     }
 }
@@ -114,9 +117,9 @@ pub fn on_select_answer(
 ) {
     for answer in answers.read() {
         let mut open = state.clone();
-        if let NpcDialogState::Open { npc, talks, .. } = &mut open {
+        if let NpcDialogState::Open { npc, offers, .. } = &mut open {
             if ids.get(*npc).is_ok_and(|id| id.0 == answer.unique_id) {
-                *talks = answer.talk_options().contains(&TALK);
+                *offers = answer.talk_options().to_vec();
             }
         }
         state.set_if_neq(open);
@@ -132,14 +135,21 @@ pub fn on_talk_menu(mut menus: MessageReader<TalkMenu>, mut state: ResMut<NpcDia
     }
 }
 
-/// Log the 0xB046 answer. The vSRO server answers `01 01` (the echoed option),
+/// 0xB046: whether the NPC agrees. The vSRO server answers `01 01` (the echoed option),
 /// `02 0500` (too far away) or `02 0b1c` (a talk is already open server-side)
-/// [V capture, peer vSRO].
-pub fn on_talk_response(mut acks: MessageReader<TalkResponse>) {
+/// [V capture, peer vSRO]. Only the storage of the guild waits for it
+/// [F OpenVSRO, e404152d5].
+pub fn on_talk_response(
+    mut acks: MessageReader<TalkResponse>,
+    state: Res<NpcDialogState>,
+    mut guild_storage: MessageWriter<OpenGuildStorage>,
+) {
     for ack in acks.read() {
         match ack {
             TalkResponse::Success { talk_id, extra } => {
                 debug!("npc talk: 0xB046 success (option {talk_id:#04x}, extra {extra:?})");
+                let opens = state.npc().filter(|_| *talk_id == GUILD);
+                guild_storage.write_batch(opens.map(|npc| OpenGuildStorage { npc }));
             }
             TalkResponse::Failure(code) => {
                 debug!("npc talk: 0xB046 rejection (code {code:#06x})");
@@ -267,10 +277,10 @@ mod test {
             });
             app.update();
             let state = app.world().resource::<NpcDialogState>();
-            let NpcDialogState::Open { talks, .. } = state else {
+            let NpcDialogState::Open { offers: read, .. } = state else {
                 panic!("the dialog closed");
             };
-            assert_eq!(*talks, offers, "{unique_id} offers {options:?}");
+            assert_eq!(read.contains(&TALK), offers, "{unique_id}: {options:?}");
         }
     }
 
@@ -291,5 +301,23 @@ mod test {
         app.update();
         let state = app.world().resource::<NpcDialogState>();
         assert_eq!(*state, NpcDialogState::Closed);
+    }
+
+    /// The NPC agrees to every option, and only the storage of a guild waits for that.
+    #[test]
+    fn the_storage_of_a_guild_opens_once_the_npc_agrees() {
+        let mut app = app();
+        app.add_message::<TalkResponse>()
+            .add_message::<OpenGuildStorage>()
+            .add_systems(Update, on_talk_response);
+        let npc = app.world().resource::<NpcDialogState>().npc().unwrap();
+        for (talk_id, opens) in [(TALK, vec![]), (GUILD, vec![OpenGuildStorage { npc }])] {
+            let extra = None;
+            app.world_mut()
+                .write_message(TalkResponse::Success { talk_id, extra });
+            app.update();
+            let mut asked = app.world_mut().resource_mut::<Messages<OpenGuildStorage>>();
+            assert_eq!(asked.drain().collect::<Vec<_>>(), opens);
+        }
     }
 }

@@ -195,6 +195,7 @@ impl AssetLoader for BsrLoaderV2 {
             object_info: parsed.object_info,
             collision_mesh: parsed.collision_mesh,
             mesh,
+            mesh_stops_rays: parsed.mesh_stops_rays,
             animation,
             materials,
             skeleton,

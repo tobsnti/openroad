@@ -18,7 +18,7 @@ use bevy::ui_widgets::Button;
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
-use crate::plugins::hud::game_window::{abs_node, art_piece, spawn_blacksquare};
+use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare, tiles};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -39,9 +39,9 @@ const BG_TILE_DDJ: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_b.ddj"
 
 /// `GDR_FRIEND_NUMBER_STA:CIFStatic` (`:25`, Rect `353,27,33,15`) and
 /// `GDR_FRIEND_NUMBER:CIFStatic` (`:6`, Rect `380,27,40,15`) — the count and the
-/// word before it.
-pub(super) const COUNT_LABEL_RECT: (f32, f32, f32, f32) = (353.0, 27.0, 33.0, 15.0);
-pub(super) const COUNT_VALUE_RECT: (f32, f32, f32, f32) = (380.0, 27.0, 40.0, 15.0);
+/// word before it. "Friend" is 34 units long, 7 more than the tree leaves it, so
+/// the two are one line here, up to the right edge of the buttons.
+pub(super) const COUNT_RECT: (f32, f32, f32, f32) = (353.0, 27.0, 87.0, 15.0);
 
 /// `GDR_FRIEND_LIST_SCROLLMGR:CIFScrollManager` (`:106`, Rect `17,43,328,256`).
 pub(super) const LIST_RECT: (f32, f32, f32, f32) = (17.0, 43.0, 328.0, 256.0);
@@ -180,21 +180,6 @@ pub(super) fn value(
     )
 }
 
-/// Art laid out in tiles over `rect`, deaf to the pointer.
-pub(super) fn tiles(
-    asset_server: &AssetServer,
-    rect: (f32, f32, f32, f32),
-    s: f32,
-    path: &'static str,
-) -> impl Bundle {
-    let tiled = NodeImageMode::Tiled {
-        tile_x: true,
-        tile_y: true,
-        stretch_value: s,
-    };
-    art_piece(asset_server.load(path), tiled, rect, s)
-}
-
 /// The frame, the command column's tiles and the list plate.
 pub(super) fn spawn_base(page: &mut ChildSpawnerCommands, asset_server: &AssetServer, s: f32) {
     let (fx, fy, fw, fh) = FRAME_RECT;
@@ -224,8 +209,13 @@ pub(super) fn spawn_list_plate<'a>(
     plate
 }
 
-/// The count over the command column, after its label. `marker` is what the page
-/// finds the count by; the text may run past its 40 units, on one line.
+/// `: 12 / 20`: how many there are and may be `[F OpenVSRO, e404152d5]`.
+pub(super) fn count_text(count: usize, most: usize) -> String {
+    format!(": {count} / {most}")
+}
+
+/// The count over the command column, behind its label. `marker` is what the page
+/// finds the [`TextSpan`] of the count by.
 pub(super) fn spawn_count(
     page: &mut ChildSpawnerCommands,
     marker: impl Component,
@@ -234,16 +224,17 @@ pub(super) fn spawn_count(
     font: &TextFont,
     s: f32,
 ) {
-    let label = label.to_string();
+    let count = (TextSpan::new(count), font.clone(), TextColor(VALUE_COLOR));
+    let label = format!("{label} ");
     page.spawn(label_static(
-        COUNT_LABEL_RECT,
+        COUNT_RECT,
         label,
         LABEL_COLOR,
         Justify::Left,
         font,
         s,
-    ));
-    page.spawn((marker, value(COUNT_VALUE_RECT, count, font, s)));
+    ))
+    .with_child((marker, count));
 }
 
 /// One button of the command column with its caption. The page says what a press
@@ -323,8 +314,7 @@ mod tests {
             LIST_RECT,
             HEADER_CAP_RIGHT,
             COMMAND_BG_RECT,
-            COUNT_LABEL_RECT,
-            COUNT_VALUE_RECT,
+            COUNT_RECT,
             (COMMAND_X, 171.0, bw, bh),
         ] {
             assert!(x + w <= pw, "rect {x},{y},{w},{h} overflows width");

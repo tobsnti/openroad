@@ -32,7 +32,7 @@ use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::underbar::model::PlayerProgress;
-use crate::plugins::hud::window_positions::PersistedWindow;
+use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::player::Player;
 use crate::plugins::settings::window_positions::WndPosSlot;
@@ -51,9 +51,6 @@ const CONTENT_W: f32 = 340.0;
 /// ornament reaches content y 320 and so overhangs this box into the frame's
 /// bottom band — deliberate, and what vanilla does over its own sframe edge.
 const CONTENT_H: f32 = 304.0;
-/// Right/top anchor of the (draggable) window on spawn.
-const WINDOW_RIGHT: f32 = 620.0;
-const WINDOW_TOP: f32 = 60.0;
 
 const ART: &str = "media://interface/character/";
 
@@ -223,7 +220,7 @@ pub fn spawn_character_info_window(
         camera,
         &title,
         (CONTENT_W, CONTENT_H),
-        (WINDOW_RIGHT, WINDOW_TOP),
+        default(),
         s,
     );
     commands
@@ -233,6 +230,7 @@ pub fn spawn_character_info_window(
             // Shares the MainPopup wndpos slot with the other pages of the
             // original's single frame — see `hud::main_popup`.
             PersistedWindow(WndPosSlot::MainPopup),
+            Stand::Left,
         ))
         .entry::<Node>()
         .and_modify(|mut node| node.display = Display::None);

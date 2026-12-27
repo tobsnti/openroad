@@ -9,7 +9,7 @@
 use bevy::prelude::*;
 
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
-use crate::plugins::hud::npc_dialog::model::{DialogPage, NpcDialogState};
+use crate::plugins::hud::npc_dialog::model::{DialogPage, NpcDialogState, TALK};
 use crate::plugins::net::entities::{
     CharacterRef, DisplayName, NetworkId, NpcTalkOptions, RemoteEntity,
 };
@@ -50,6 +50,6 @@ fn seed_mock_npc(
     *dialog = NpcDialogState::Open {
         npc,
         page: DialogPage::Options,
-        talks: true,
+        offers: vec![TALK],
     };
 }

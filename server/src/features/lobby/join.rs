@@ -6,6 +6,7 @@ use packets::agent::prelude::{CharacterJoinRequest, CharacterJoinResponse};
 use packets::Packet;
 
 use super::{deletion, NO_SUCH_CHARACTER};
+use crate::boosts::Boosts;
 use crate::features::travel::api as travel;
 use crate::held::report_unknown;
 use crate::values;
@@ -43,8 +44,8 @@ pub(super) fn join(
         return Ok(());
     };
     // A stored HP or MP above the maximum, as the bench's 1000 at level 10,
-    // enters as the maximum (decision 0025 E2).
-    let (max_hp, max_mp) = values::maxima(&character);
+    // enters as the maximum (decision 0025 E2). No buff runs yet.
+    let (max_hp, max_mp) = values::maxima(&character, &Boosts::default());
     (character.hp, character.mp) = (character.hp.min(max_hp), character.mp.min(max_mp));
     let worn = character.equipment.iter().map(|item| item.ref_id);
     let avatar = character.avatar.iter().map(|item| item.ref_id);

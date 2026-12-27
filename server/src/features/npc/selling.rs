@@ -15,13 +15,14 @@ use packets::Packet;
 
 use super::character;
 use super::price;
-use super::shop::{NOT_ENOUGH_GOLD, STORE_OPTION};
-use super::talk::counter;
+use super::shop::STORE_OPTION;
 use crate::features::inventory::api::{
-    operation, tell_gold, NOTHING_THERE, NO_AMOUNT, NO_ROOM, NO_SUCH_SLOT, TOO_MANY,
+    operation, tell_gold, NOTHING_THERE, NOT_ENOUGH_GOLD, NO_AMOUNT, NO_ROOM, NO_SUCH_SLOT,
+    TOO_MANY,
 };
 use crate::registrar::{Phases, Registrar};
 use crate::store::{Item, BAG_START};
+use crate::talk::counter;
 use crate::world::{Reason, SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
@@ -40,6 +41,7 @@ pub(super) fn register(r: &mut Registrar) {
 const MORE_THAN_A_STACK: u16 = 0x1815;
 /// CanSell is 0.
 const NOT_FOR_SALE: u16 = 0x183B;
+const ITS_PET_IS_OUT: u16 = 0x18B7;
 const STILL_WORN: u16 = 0x183F;
 const NOT_IN_THE_LIST: u16 = 0x18D3;
 
@@ -77,6 +79,9 @@ fn sell(
     counter(world, uid, npc, STORE_OPTION)?;
     let held = c.bag.iter().find(|item| item.slot == slot).copied();
     let held = held.ok_or(NOTHING_THERE)?;
+    if world.is_out(&held) {
+        return Err(ITS_PET_IS_OUT);
+    }
     let refdata = world.refdata();
     let price = price::paid(refdata, held.ref_id).ok_or(NOT_FOR_SALE)?;
     if u32::from(quantity) > refdata.max_stack(held.ref_id) {
@@ -102,6 +107,7 @@ fn sell(
     sold.push((item, paid));
     let number = sold.len() as u8;
     tell_gold(world, uid, 0);
+    world.items_changed(uid, item.ref_id, -i32::from(quantity));
     Ok(InventoryOperationResult::sell(slot, quantity, npc, number))
 }
 
@@ -154,6 +160,7 @@ fn bring_back(
     c.gold -= price;
     c.bag.push(Item { slot, ..item });
     tell_gold(world, uid, 0);
+    world.items_changed(uid, item.ref_id, item.count.into());
     Ok(InventoryOperationResult::BuyBack {
         slot,
         slot_buyback: request.index,

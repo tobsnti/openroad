@@ -129,6 +129,14 @@ impl DofBlockObject {
     pub fn is_water(&self) -> bool {
         self.flag & Self::FLAG_WATER != 0
     }
+
+    /// The radius of the circle around it that nobody walks into, if it has
+    /// one.
+    pub fn collision_radius(&self) -> Option<f32> {
+        let radius = self.radius_sqrt.sqrt();
+        let holds = self.is_collision_only() && radius > 0.0 && radius.is_finite();
+        holds.then_some(radius)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -698,6 +706,7 @@ mod test {
         assert_eq!(obj.path, "dungeon\\china\\water.bsr");
         assert_eq!(obj.water_color, Some(0xAABBCCDD));
         assert_eq!(obj.radius_sqrt, 400.0);
+        assert_eq!(obj.collision_radius(), None);
 
         assert_eq!(block.lights.len(), 1);
         assert_eq!(block.lights[0].position, Vec3::new(0.0, 2.0, 0.0));

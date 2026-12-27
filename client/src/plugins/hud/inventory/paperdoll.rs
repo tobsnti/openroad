@@ -19,6 +19,7 @@ use bevy::camera::RenderTarget;
 use bevy::light::AmbientLight;
 use bevy::math::Vec3A;
 use bevy::prelude::*;
+use bevy::ui::Pressed;
 
 use crate::plugins::animation_culling::AnimationHeld;
 use crate::plugins::camera::CameraLayers;
@@ -28,6 +29,7 @@ use crate::plugins::dynamic_resource_loader::{
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::inventory::{Inventory, EQUIP_SLOT_COUNT};
+use crate::plugins::player::body_shape::BodyShape;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
 use crate::util::mesh::{camera_on_mirrored, mirrored, needs_winding_reversal};
@@ -50,8 +52,25 @@ pub struct PaperDollTarget(pub Handle<Image>);
 #[derive(Resource, Default)]
 pub struct PaperDollYaw(pub f32);
 
-impl PaperDollYaw {
-    pub const STEP: f32 = std::f32::consts::FRAC_PI_4 / 2.0;
+/// A button that turns the character while it is held, by this many radians in a
+/// second.
+#[derive(Component)]
+pub struct TurnsPaperDoll(pub f32);
+
+impl TurnsPaperDoll {
+    /// [F OpenVSRO, e404152d5: `CIFEquipment::OnRotateLeft`, 0.0015 in a
+    /// millisecond].
+    pub const SPEED: f32 = 1.5;
+}
+
+pub fn turn_paperdoll(
+    time: Res<Time>,
+    held: Query<&TurnsPaperDoll, With<Pressed>>,
+    mut yaw: ResMut<PaperDollYaw>,
+) {
+    for turns in &held {
+        yaw.0 += turns.0 * time.delta_secs();
+    }
 }
 
 /// The UI node showing the render target (in the equipment panel).
@@ -104,7 +123,7 @@ pub fn maintain_paperdoll_clone(
     let Ok((info, inventory, player_transform)) = players.single() else {
         return;
     };
-    let Some(ref_id) = info.stats.as_ref().map(|stats| stats.ref_id) else {
+    let Some(stats) = &info.stats else {
         return;
     };
     let equipment = equipment_refs(inventory);
@@ -114,7 +133,7 @@ pub fn maintain_paperdoll_clone(
         Err(_) => {}
     }
 
-    let Some(char_row) = char_data.get(&(ref_id as i32)) else {
+    let Some(char_row) = char_data.get(&(stats.ref_id as i32)) else {
         return;
     };
     // Mirrored like the body it echoes (`util::mesh`). Without this the doll
@@ -132,6 +151,7 @@ pub fn maintain_paperdoll_clone(
         // stand stance fallback; the equipped weapon overrides it below
         PreferredAnimationGroup("sword".to_string()),
         transform,
+        BodyShape(stats.scale),
         Visibility::default(),
     ));
     if needs_winding_reversal(&transform.to_matrix()) {
@@ -302,9 +322,11 @@ pub fn aim_paperdoll_camera(
             aim.distance = height * MARGIN * 0.5 / (FOV * 0.5).tan();
         }
 
-        // orbit pose: in front of the body (it faces -Z), rotated by yaw
+        // orbit pose: in front of the body (it faces -Z), rotated by yaw. The body
+        // scales its camera too, which would hide its height.
+        let height = clone_gt.scale().y;
         let offset = Quat::from_rotation_y(yaw.0) * Vec3::new(0.0, 0.0, -aim.distance);
-        *transform = camera_on_mirrored(aim.focus + offset, aim.focus);
+        *transform = camera_on_mirrored((aim.focus + offset) / height, aim.focus / height);
     }
 }
 
@@ -332,5 +354,33 @@ pub fn update_paperdoll_activity(
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn the_character_turns_as_long_as_an_arrow_is_held() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<PaperDollYaw>()
+            .add_systems(Update, turn_paperdoll);
+        let left = TurnsPaperDoll(-TurnsPaperDoll::SPEED);
+        let arrow = app.world_mut().spawn((left, Pressed)).id();
+        let mut turned = |held: bool| {
+            if !held {
+                app.world_mut().entity_mut(arrow).remove::<Pressed>();
+            }
+            let mut time = app.world_mut().resource_mut::<Time>();
+            time.advance_by(Duration::from_millis(500));
+            app.update();
+            app.world().resource::<PaperDollYaw>().0
+        };
+        assert_eq!([turned(true), turned(true)], [-0.75, -1.5]);
+        assert_eq!(turned(false), -1.5);
     }
 }

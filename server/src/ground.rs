@@ -3,28 +3,31 @@
 //! `sro_nav` to say, by the rules the client walks by; this module reads the
 //! data and answers its questions.
 //!
-//! Of a region it keeps only what they are about, a third of the file. Where it
-//! has no region, as in a dungeon, the world is flat and has no walls.
+//! Of a region it keeps only what they are about, a third of the file. A
+//! dungeon has no land, only rooms, which are objects to it as buildings are.
+//! Where it knows no region, the world is flat and has no walls.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 #[cfg(test)]
 use std::io::Cursor;
+use std::ops::Range;
 use std::path::Path;
 
 use glam::{Affine3A, Quat, Vec2, Vec3, Vec3A, Vec3Swizzles};
-use packets::region::{is_dungeon, region_id, sector};
+use packets::region::{is_dungeon, region_id};
 use sro_formats::bms::navmesh::BmsNavMesh;
 use sro_formats::bms::parse_bms;
 use sro_formats::bsr::parse_bsr;
 use sro_formats::cpd;
+use sro_formats::dof;
 use sro_formats::nvm::height_map::HeightMap;
-use sro_formats::nvm::map_object::MapObject;
 use sro_formats::nvm::{JMXVNVM, REGION_SIZE};
 use sro_formats::object_ifo::ObjectInfo;
 use sro_formats::pk2::{Archive, Pk2Key};
 use sro_formats::xz_buckets::XzBuckets;
-use sro_nav::{ray_triangle_intersection, Location, NavMeshes, Step, Walk};
+use sro_nav::{ray_triangle_intersection, Circle, Location, NavMeshes, Step, Walk};
 use sro_textdata::decode::decode_textdata;
+use sro_textdata::dungeoninfo::DungeonInfo;
 
 use crate::store::Position;
 use crate::walk::{self, in_region, in_world, Point};
@@ -49,9 +52,12 @@ pub(crate) const GAP: f32 = 0.2;
 pub struct Ground {
     /// By region id.
     regions: Vec<Option<Box<Region>>>,
+    dungeons: HashMap<u16, Dungeon>,
     objects: Vec<Object>,
     /// The mesh of each object file that is in the world.
     meshes: Vec<BmsNavMesh>,
+    /// By the region one walks into them from or in.
+    zones: BTreeMap<u16, Vec<Zone>>,
 }
 
 struct Region {
@@ -71,13 +77,28 @@ struct Walls {
     near: XzBuckets,
 }
 
-/// A building, a bridge or whatever else can be walked on or into.
+struct Dungeon {
+    /// Which of the objects are its rooms.
+    rooms: Range<u32>,
+    circles: Vec<Circle>,
+}
+
+/// A building, a bridge, a room of a dungeon or whatever else can be walked on
+/// or into.
 struct Object {
     region: u16,
     /// From the mesh to the region, as [`View`] sees it.
     transform: Affine3A,
     footprint: (Vec2, Vec2),
     mesh: u32,
+}
+
+/// A piece of the ground with a name. The gates one walks through have one, each
+/// a square of two triangles, and places in the fortresses.
+struct Zone {
+    name: String,
+    /// As [`View`] sees them from the region.
+    triangles: Vec<[Vec3; 3]>,
 }
 
 impl Ground {
@@ -110,10 +131,14 @@ impl Ground {
                 let known = placed.entry((object.region_id, object.local_uid));
                 let at = *known.or_insert_with(|| {
                     let mesh = *meshes.entry(file).or_insert_with(|| {
-                        ground.meshes.push(mesh_of(&archive, files.get(&file)?)?);
+                        let mesh = mesh_of(&archive, &files.get(&file)?.path)?;
+                        ground.meshes.push(mesh);
                         Some(ground.meshes.len() as u32 - 1)
                     });
-                    let object = Object::of(object, id, mesh?, &ground.meshes);
+                    // The file has its place from the corner of this region,
+                    // whichever it belongs to.
+                    let (place, yaw) = (object.local_position, object.local_yaw);
+                    let object = Object::new(id, place, yaw, mesh?, &ground.meshes);
                     ground.objects.push(object);
                     Some(ground.objects.len() as u32 - 1)
                 });
@@ -121,17 +146,60 @@ impl Ground {
             }
             ground.regions[usize::from(id)] = Some(Box::new(region));
         }
+        ground.read_dungeons(&archive, regions)?;
+        ground.zones = ground.find_zones();
         Ok(ground)
     }
 
-    /// How many regions there are, and how many objects in them.
+    /// The dungeons among `regions`: each has a file that places its rooms.
+    fn read_dungeons(&mut self, archive: &Archive, regions: &[u16]) -> Result<(), String> {
+        let bytes = |path: &str| {
+            let bytes = archive.read_file_bytes(Path::new(path));
+            bytes.ok_or_else(|| format!("{path} is missing"))
+        };
+        let table = "dungeon/dungeoninfo.txt";
+        let files = DungeonInfo::parse(&decode_textdata(&bytes(table)?));
+        let files = files.map_err(|e| format!("{table}: {e}"))?;
+        let mut meshes = HashMap::<String, Option<u32>>::new();
+        for &region in regions.iter().filter(|region| is_dungeon(**region)) {
+            let Some(file) = files.by_region(region) else {
+                continue;
+            };
+            let path = file.dof_path.replace('\\', "/");
+            let dungeon = dof::parse(&bytes(&path)?).map_err(|e| format!("{path}: {e}"))?;
+            let first = self.objects.len() as u32;
+            let mut circles = Vec::new();
+            for room in dungeon.blocks {
+                let mesh = *meshes.entry(room.path).or_insert_with_key(|path| {
+                    let mesh = mesh_of(archive, Path::new(&path.replace('\\', "/")))?;
+                    self.meshes.push(mesh);
+                    Some(self.meshes.len() as u32 - 1)
+                });
+                let Some(mesh) = mesh else { continue };
+                let object = Object::new(region, room.position, room.yaw, mesh, &self.meshes);
+                circles.extend(room.objects.iter().filter_map(|thing| {
+                    let radius = thing.collision_radius()?;
+                    let middle = object.transform.transform_point3(thing.position);
+                    let (center, y) = (middle.xz(), middle.y);
+                    Some(Circle { center, y, radius })
+                }));
+                self.objects.push(object);
+            }
+            let rooms = first..self.objects.len() as u32;
+            self.dungeons.insert(region, Dungeon { rooms, circles });
+        }
+        Ok(())
+    }
+
+    /// How many regions there are, dungeons too, and how many objects in them.
     pub fn size(&self) -> (usize, usize) {
-        (self.regions.iter().flatten().count(), self.objects.len())
+        let land = self.regions.iter().flatten().count();
+        (land + self.dungeons.len(), self.objects.len())
     }
 
     /// Whether the ground and the walls of `region` are known.
     pub(crate) fn knows(&self, region: u16) -> bool {
-        self.region(region).is_some()
+        self.region(region).is_some() || self.dungeons.contains_key(&region)
     }
 
     fn region(&self, id: u16) -> Option<&Region> {
@@ -139,18 +207,19 @@ impl Ground {
     }
 
     /// The height at which a straight way from `from` to `to` ends, or where it
-    /// stops before the first wall in it. Where no ground is known, as in a
-    /// dungeon, a way is free and flat.
+    /// stops before the first wall in it. Where no ground is known a way is free
+    /// and flat, but in a dungeon nobody walks where no room is.
     pub(crate) fn way(&self, from: Position, to: Point) -> Result<f32, Point> {
         let view = View::from(self, from.region);
         let walk = Walk(&view);
         let start = view.point(in_world(from));
-        let land = self.region(from.region);
-        let ground = land.and_then(|_| walk.ground(start.xz(), start.y, Location::Unresolved));
-        let Some((height, mut on)) = ground else {
-            return Ok(to.y);
+        let known = self.knows(from.region);
+        let ground = known.then(|| walk.ground(start.xz(), start.y, Location::Unresolved));
+        let Some((height, mut on)) = ground.flatten() else {
+            return view.dungeon.map_or(Ok(to.y), |_| Err(in_world(from)));
         };
-        let mut at = start.with_y(height);
+        let start = start.with_y(height);
+        let mut at = start;
         // It does not end at a wall either: from the wall itself, the next way
         // would be free to the other side.
         let end = view.point(to).xz();
@@ -162,7 +231,7 @@ impl Ground {
             match walk.step(at, next, on) {
                 Step::Moved { position, location } => (at, on) = (position, location),
                 Step::Blocked | Step::Unknown => {
-                    return Err(view.world(before_wall(&walk, at, next, on)));
+                    return Err(view.world(before_wall(&view, start, at, next, on)));
                 }
             }
         }
@@ -240,6 +309,69 @@ impl Ground {
             ..at
         }
     }
+
+    /// The zone that the step from `from` to `to` on `walk` leads into. Who
+    /// walks about in one, or out of it, enters none.
+    pub(crate) fn entered(&self, walk: walk::Walk, from: Position, to: Position) -> Option<&str> {
+        let zone = self.zone(walk, to)?;
+        (self.zone(walk, from) != Some(zone)).then_some(zone)
+    }
+
+    /// The zone at `at`, a place on `walk`.
+    fn zone(&self, walk: walk::Walk, at: Position) -> Option<&str> {
+        let zones = self.zones.get(&at.region)?;
+        let point = View::from(self, at.region).point(in_world(at)).xz();
+        let here = zones
+            .iter()
+            .filter_map(|zone| Some((zone, zone.height(point)?)));
+        let mut here = here.peekable();
+        here.peek()?;
+        let ground = self.place(Some(walk), at).y;
+        let zone = here.find(|(_, height)| (height - ground).abs() < 1.0);
+        zone.map(|(zone, _)| zone.name.as_str())
+    }
+
+    fn find_zones(&self) -> BTreeMap<u16, Vec<Zone>> {
+        let regions = self.regions.iter().enumerate();
+        let on_land = regions.flat_map(|(id, region)| {
+            let objects = region.iter().flat_map(|region| &region.objects);
+            objects.map(move |object| (id as u16, *object))
+        });
+        let dungeons = self.dungeons.iter();
+        let rooms = dungeons.flat_map(|(id, it)| it.rooms.clone().map(move |room| (*id, room)));
+        let mut zones = BTreeMap::<u16, Vec<Zone>>::new();
+        for (region, object) in on_land.chain(rooms) {
+            let mesh = &self.meshes[self.objects[object as usize].mesh as usize];
+            for (zone, name) in mesh.events.iter().enumerate() {
+                let view = View::from(self, region);
+                let Some((transform, _)) = view.object(object) else {
+                    continue;
+                };
+                let triangles = cells_of(mesh, zone).into_iter().map(|cell| {
+                    let (a, b, c) = mesh.cell_triangle(&mesh.cells[cell]);
+                    [a, b, c].map(|corner| transform.transform_point3(corner))
+                });
+                let triangles: Vec<_> = triangles.collect();
+                if !triangles.is_empty() {
+                    let name = name.clone();
+                    let zone = Zone { name, triangles };
+                    zones.entry(region).or_default().push(zone);
+                }
+            }
+        }
+        zones
+    }
+}
+
+impl Zone {
+    /// How high it is at `at`, if it reaches there.
+    fn height(&self, at: Vec2) -> Option<f32> {
+        self.triangles.iter().find_map(|[a, b, c]| {
+            let above = Vec3::new(at.x, a.y.max(b.y).max(c.y) + 1.0, at.y);
+            let down = ray_triangle_intersection(above, Vec3::NEG_Y, *a, *b, *c)?;
+            Some(above.y - down)
+        })
+    }
 }
 
 impl Region {
@@ -284,13 +416,11 @@ impl Walls {
 }
 
 impl Object {
-    /// `object` as the file of region `listed` has it: its place there counts
-    /// from the corner of that region, whichever it belongs to.
-    fn of(object: &MapObject, listed: u16, mesh: u32, meshes: &[BmsNavMesh]) -> Object {
-        let at = object.local_position;
+    /// The object that stands turned by `yaw` at the place `at` in `region`.
+    fn new(region: u16, at: Vec3, yaw: f32, mesh: u32, meshes: &[BmsNavMesh]) -> Object {
         let transform = Affine3A::from_scale_rotation_translation(
             Vec3::new(-1.0, 1.0, 1.0),
-            Quat::from_rotation_y(object.local_yaw),
+            Quat::from_rotation_y(yaw),
             Vec3::new(-at.x, at.y, at.z),
         );
         let (lo, hi) = meshes[mesh as usize].bounds;
@@ -303,7 +433,7 @@ impl Object {
             (min.min(corner), max.max(corner))
         });
         Object {
-            region: listed,
+            region,
             transform,
             footprint: (min, max),
             mesh,
@@ -311,29 +441,58 @@ impl Object {
     }
 }
 
-/// Where a way stops that a wall crosses between `at` and `next`.
-fn before_wall(walk: &Walk<View>, at: Vec3, next: Vec2, on: Location<u32>) -> Vec3 {
+/// Where a way from `start` stops that a wall crosses between `at` and `next`.
+fn before_wall(view: &View, start: Vec3, at: Vec3, next: Vec2, on: Location<u32>) -> Vec3 {
+    let walk = Walk(view);
     let way = next - at.xz();
     let (mut free, mut shut) = (0.0, way.length());
-    let step = |to: f32| match walk.step(at, at.xz() + way.normalize_or_zero() * to, on) {
-        Step::Moved { position, .. } => Some(position),
+    let along = |to: f32| at.xz() + way.normalize_or_zero() * to;
+    let step = |from: Vec3, to: Vec2, on| match walk.step(from, to, on) {
+        Step::Moved { position, location } => Some((position, location)),
         Step::Blocked | Step::Unknown => None,
     };
     while shut - free > GAP / 4.0 {
         let half = (free + shut) / 2.0;
-        if step(half).is_some() {
+        if step(at, along(half), on).is_some() {
             free = half;
         } else {
             shut = half;
         }
     }
-    step((free - GAP).max(0.0)).unwrap_or(at)
+    // A way that meets the wall at a flat angle is closer to it there than world
+    // coordinates are exact. So it is the place they give that has to be on this
+    // side, and it is farther back if need be, even before `at`.
+    let behind = at.xz().distance(start.xz());
+    let gaps = std::iter::successors(Some(GAP), |gap| Some(gap * 2.0));
+    let mut places = gaps.map(|gap| free - gap).take_while(|to| -to < behind);
+    let stop = places.find_map(|to| {
+        let (place, on) = step(at, view.told(along(to)), on)?;
+        step(place, along(shut), on).is_none().then_some(place)
+    });
+    stop.unwrap_or(start)
 }
 
-/// The mesh that says where the object of `file` can be walked, if it has one.
-fn mesh_of(archive: &Archive, file: &ObjectInfo) -> Option<BmsNavMesh> {
-    let bytes = archive.read_file_bytes(&file.path)?;
-    let mesh = if file.is_compound() {
+/// The cells one comes into the zone number `zone` of `mesh` on. A cell names its
+/// zone in the low six bits of a byte, and 0x40 says that stepping on it leads
+/// in. An edge between two cells with such a byte leads into the one with the
+/// higher number [F OpenVSRO, e404152d5].
+fn cells_of(mesh: &BmsNavMesh, zone: usize) -> BTreeSet<usize> {
+    let leads_in = |byte: Option<u8>| {
+        byte.is_some_and(|byte| byte & 0x40 != 0 && usize::from(byte & 0x3F) == zone)
+    };
+    let cells = mesh.cells.iter().enumerate();
+    let cells = cells.filter(|(_, cell)| leads_in(cell.event_zone));
+    let edges = mesh.inline_edges.iter();
+    let edges = edges.filter(|edge| leads_in(edge.event_zone));
+    let behind = edges.map(|edge| usize::from(edge.src_cell.max(edge.dst_cell)));
+    cells.map(|(cell, _)| cell).chain(behind).collect()
+}
+
+/// The mesh that says where the object in the file `path` can be walked, if it
+/// has one.
+fn mesh_of(archive: &Archive, path: &Path) -> Option<BmsNavMesh> {
+    let bytes = archive.read_file_bytes(path)?;
+    let mesh = if path.extension().is_some_and(|end| end == "cpd") {
         cpd::parse(&bytes).ok()?.collision_mesh
     } else {
         parse_bsr(&bytes).ok()?.collision_mesh.mesh_file
@@ -346,15 +505,19 @@ fn mesh_of(archive: &Archive, file: &ObjectInfo) -> Option<BmsNavMesh> {
 /// `f32` near 490,000 has steps of 0.03.
 struct View<'a> {
     ground: &'a Ground,
-    /// The sector of the region it is seen from.
+    /// The [`walk::corner`] of the region it is seen from.
     home: (i32, i32),
+    /// The dungeon it is seen from.
+    dungeon: Option<&'a Dungeon>,
 }
 
 impl View<'_> {
     fn from(ground: &Ground, region: u16) -> View<'_> {
-        let (x, z) = sector(region);
-        let home = (i32::from(x), i32::from(z));
-        View { ground, home }
+        View {
+            ground,
+            home: walk::corner(region),
+            dungeon: ground.dungeons.get(&region),
+        }
     }
 
     fn point(&self, world: Point) -> Vec3 {
@@ -375,16 +538,23 @@ impl View<'_> {
         }
     }
 
+    /// `at` as exact as world coordinates give it.
+    fn told(&self, at: Vec2) -> Vec2 {
+        let at = Vec3::new(at.x, 0.0, at.y);
+        self.point(self.world(at)).xz()
+    }
+
     fn corner(&self, region: u16) -> Vec3 {
-        let (x, z) = sector(region);
-        let (x, z) = (i32::from(x) - self.home.0, i32::from(z) - self.home.1);
+        let (x, z) = walk::corner(region);
+        let (x, z) = (x - self.home.0, z - self.home.1);
         Vec3::new(-x as f32, 0.0, z as f32) * REGION_SIZE
     }
 
     /// The region `x` and `z` regions away from home.
     fn region(&self, x: i32, z: i32) -> Option<(Vec3, &Region)> {
         let (x, z) = (self.home.0 + x, self.home.1 + z);
-        let id = region_id(u8::try_from(x).ok()?, u8::try_from(z).ok()?);
+        let z = u8::try_from(z).ok().filter(|_| z < walk::LAND)?;
+        let id = region_id(u8::try_from(x).ok()?, z);
         Some((self.corner(id), self.ground.region(id)?))
     }
 
@@ -444,10 +614,11 @@ impl NavMeshes for View<'_> {
     }
 
     fn objects(&self, min: Vec2, max: Vec2) -> impl Iterator<Item = u32> {
-        let listed = self
+        let on_land = self
             .regions(min, max)
             .flat_map(|(_, region)| &region.objects);
-        listed.copied().filter(move |at| {
+        let rooms = self.dungeon.iter().flat_map(|it| it.rooms.clone());
+        on_land.copied().chain(rooms).filter(move |at| {
             let object = &self.ground.objects[*at as usize];
             let corner = self.corner(object.region).xz();
             let (lo, hi) = (corner + object.footprint.0, corner + object.footprint.1);
@@ -461,6 +632,10 @@ impl NavMeshes for View<'_> {
         transform.translation += Vec3A::from(self.corner(object.region));
         let mesh = &self.ground.meshes[object.mesh as usize];
         Some((transform, std::iter::once(mesh)))
+    }
+
+    fn circles(&self) -> impl Iterator<Item = Circle> {
+        self.dungeon.iter().flat_map(|it| &it.circles).copied()
     }
 }
 
@@ -492,11 +667,95 @@ impl Ground {
         }));
         ground
     }
+
+    /// With a floor of 40 by 40 units around `at`, `height` high, whose outline
+    /// has the flags `outline`. In a dungeon it is a room.
+    pub(crate) fn with_floor(mut self, at: Position, height: f32, outline: u8) -> Ground {
+        use sro_formats::bms::navmesh::{NavCell, NavEdge, NavVertex, OutlineLookupGrid};
+        use sro_formats::nav_mesh_edge_flag::NavMeshEdgeFlag;
+
+        let half = 20.0;
+        let vertex = |x: f32, z: f32| NavVertex {
+            position: Vec3::new(x * half, 0.0, z * half),
+            bisector_index: 0,
+        };
+        let edge = |src_vertex, dst_vertex| NavEdge {
+            src_vertex,
+            dst_vertex,
+            src_cell: 0,
+            dst_cell: u16::MAX,
+            flag: NavMeshEdgeFlag(outline),
+            event_zone: None,
+        };
+        let cell = |vertices| NavCell {
+            vertices,
+            flag: 0,
+            event_zone: None,
+        };
+        let mesh = BmsNavMesh {
+            vertices: vec![
+                vertex(-1.0, -1.0),
+                vertex(1.0, -1.0),
+                vertex(1.0, 1.0),
+                vertex(-1.0, 1.0),
+            ],
+            cells: vec![cell([0, 1, 2]), cell([0, 2, 3])],
+            outline_edges: vec![edge(0, 1), edge(1, 2), edge(2, 3), edge(3, 0)],
+            inline_edges: Vec::new(),
+            events: Vec::new(),
+            outline_lookup: OutlineLookupGrid {
+                origin: Vec2::ZERO,
+                width: 0,
+                height: 0,
+                cells: Vec::new(),
+            },
+            bounds: (Vec3::new(-half, 0.0, -half), Vec3::new(half, 0.0, half)),
+            index: None,
+        };
+        let middle = Vec3::new(-at.x, height, at.z);
+        self.objects.push(Object {
+            region: at.region,
+            transform: Affine3A::from_translation(middle),
+            footprint: (middle.xz() - half, middle.xz() + half),
+            mesh: self.meshes.len() as u32,
+        });
+        self.meshes.push(mesh);
+        let object = self.objects.len() as u32 - 1;
+        if is_dungeon(at.region) {
+            let dungeon = self.dungeons.entry(at.region).or_insert(Dungeon {
+                rooms: object..object,
+                circles: Vec::new(),
+            });
+            dungeon.rooms.end = object + 1;
+        } else {
+            let region = self.regions[usize::from(at.region)].as_mut().unwrap();
+            region.objects.push(object);
+        }
+        self
+    }
+
+    /// With the last floor ([`Ground::with_floor`]) as the zone `name`.
+    pub(crate) fn with_zone(mut self, name: &str) -> Ground {
+        let floor = self.meshes.last_mut().unwrap();
+        floor.events.push(name.to_owned());
+        for cell in &mut floor.cells {
+            cell.event_zone = Some(0xC0);
+        }
+        self.zones = self.find_zones();
+        self
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
+    use std::path::PathBuf;
+
+    use sro_formats::bms::navmesh::NavEdge;
+    use sro_formats::nav_mesh_edge_flag::NavMeshEdgeFlag;
+
     use super::*;
+    use crate::refdata::RefData;
 
     const REGION: u16 = 25000;
 
@@ -517,8 +776,10 @@ mod tests {
     }
 
     /// A way ends on the ground, but one through the wall stops just before it,
-    /// from either side. Past the end of the wall and beside it the way is free;
-    /// one of no length ends where it starts.
+    /// from either side, and also if a piece of it ends still closer, as the
+    /// fifth does in the last two. Who is so close already stays there. Past the
+    /// end of the wall and beside it the way is free; one of no length ends where
+    /// it starts.
     #[test]
     fn a_way_stops_before_a_wall() {
         let ground = walled();
@@ -526,7 +787,19 @@ mod tests {
         assert_eq!(way(at(400.0, 1100.0), at(600.0, 1100.0)), Ok(40.0));
         assert_eq!(way(at(400.0, 100.0), at(400.0, 900.0)), Ok(40.0));
         assert_eq!(way(at(400.0, 900.0), at(400.0, 900.0)), Ok(40.0));
-        for (from, to) in [(400.0, 600.0), (600.0, 400.0)] {
+        let close = at(499.9, 900.0);
+        let there = Point {
+            y: 40.0,
+            ..in_world(close)
+        };
+        assert_eq!(way(close, at(600.0, 900.0)), Err(there));
+        let ways = [
+            (400.0, 600.0),
+            (600.0, 400.0),
+            (449.9, 549.6),
+            (550.1, 450.4),
+        ];
+        for (from, to) in ways {
             let stop = way(at(from, 900.0), at(to, 900.0)).unwrap_err();
             let short = (stop.x - in_world(at(500.0, 900.0)).x).abs();
             assert!((GAP - 0.05..GAP + 0.1).contains(&short), "{stop:?}");
@@ -534,9 +807,48 @@ mod tests {
         }
     }
 
+    /// One along the wall that meets it at a flat angle stops on its side of it as
+    /// well, though world coordinates are only exact to 0.02 there: the way across
+    /// is still shut.
+    #[test]
+    fn a_way_along_a_wall_stops_on_its_side() {
+        let ground = walled();
+        for step in 2..=200 {
+            let angle = FRAC_PI_2 - step as f32 * 0.001;
+            let stop = ground.beside(at(499.0, 100.0), angle, 890.0).unwrap_err();
+            assert!(ground.beside(stop, 0.0, 10.0).is_err(), "{stop:?}");
+        }
+    }
+
+    /// A building stops who walks on the land at its outline, however far its
+    /// floor is above or below: that of a town wall is the walkway on top.
+    #[test]
+    fn a_way_stops_before_a_building() {
+        for height in [-160.0, 40.0, 240.0] {
+            let land = Ground::flat(REGION, 40.0, Vec::new());
+            let ground = land.with_floor(at(500.0, 900.0), height, 3);
+            let through = ground.way(at(400.0, 900.0), in_world(at(600.0, 900.0)));
+            let stop = through.unwrap_err();
+            let short = in_world(at(480.0, 900.0)).x - stop.x;
+            assert!((GAP - 0.05..GAP + 0.1).contains(&short), "{stop:?}");
+            assert_eq!(stop.y, 40.0);
+        }
+    }
+
+    /// Who walks on the land goes through under a bridge and does not come out on
+    /// it.
+    #[test]
+    fn a_way_leads_under_a_bridge() {
+        let land = Ground::flat(REGION, 40.0, Vec::new());
+        let ground = land.with_floor(at(500.0, 900.0), 100.0, 16);
+        for x in [500.0, 600.0] {
+            let end = ground.way(at(400.0, 900.0), in_world(at(x, 900.0)));
+            assert_eq!(end, Ok(40.0));
+        }
+    }
+
     /// The world ends where no region is known, but where there never was one,
-    /// as in a dungeon or without the user's archive, every way is free and
-    /// flat.
+    /// as without the user's archive, every way is free and flat.
     #[test]
     fn a_way_ends_with_the_ground() {
         let west = |x| Position {
@@ -550,6 +862,176 @@ mod tests {
         let none = Ground::default();
         let through = none.way(at(400.0, 900.0), in_world(at(600.0, 900.0)));
         assert_eq!(through, Ok(0.0));
+    }
+
+    fn inside(x: f32, z: f32) -> Position {
+        Position {
+            region: 0x8001,
+            ..at(x, z)
+        }
+    }
+
+    /// Two rooms of a dungeon with a door between them, all along x = 20.
+    fn rooms() -> Ground {
+        let first = Ground::default().with_floor(inside(0.0, 0.0), 40.0, 8);
+        first.with_floor(inside(40.0, 0.0), 42.0, 8)
+    }
+
+    /// In a dungeon a way leads from room to room and stops where there is none.
+    /// Who is in no room goes nowhere.
+    #[test]
+    fn a_way_in_a_dungeon_stays_in_its_rooms() {
+        let ground = rooms();
+        let [first, second] = [0.0, 40.0].map(|x| ground.nearest(inside(x, 0.0)));
+        assert_eq!((first.y, second.y), (40.0, 42.0));
+        assert_eq!(ground.way(first, in_world(second)), Ok(42.0));
+        assert_eq!(ground.way(second, in_world(first)), Ok(40.0));
+        let stop = ground.way(first, in_world(inside(100.0, 0.0)));
+        let short = in_world(inside(60.0, 0.0)).x - stop.unwrap_err().x;
+        assert!((GAP - 0.05..GAP + 0.1).contains(&short), "{short}");
+        let outside = inside(0.0, 100.0);
+        let stop = ground.way(outside, in_world(first));
+        assert_eq!(stop, Err(in_world(outside)));
+    }
+
+    /// A circle stops who would walk through it.
+    #[test]
+    fn a_way_in_a_dungeon_stops_before_a_circle() {
+        let mut ground = rooms();
+        let dungeon = ground.dungeons.get_mut(&0x8001).unwrap();
+        dungeon.circles.push(Circle {
+            center: Vec2::new(-40.0, 0.0),
+            y: 42.0,
+            radius: 10.0,
+        });
+        let first = ground.nearest(inside(0.0, 0.0));
+        let stop = ground.way(first, in_world(inside(55.0, 0.0)));
+        let short = in_world(inside(30.0, 0.0)).x - stop.unwrap_err().x;
+        assert!((GAP - 0.05..GAP + 0.1).contains(&short), "{short}");
+    }
+
+    /// The zones that who walks from `from` to `to` enters.
+    fn zones(ground: &Ground, from: Position, to: Position) -> Vec<&str> {
+        let mut at = ground.nearest(from);
+        let goal = in_world(to);
+        let mut walk = Some(walk::Walk {
+            from: in_world(at),
+            to: goal,
+            goal,
+            speed: 50.0,
+            steps: 0,
+        });
+        let steps = std::iter::from_fn(|| {
+            let (way, before) = (walk?, at);
+            walk::advance(&mut walk, &mut at);
+            Some(ground.entered(way, before, at))
+        });
+        steps.flatten().collect()
+    }
+
+    /// Who walks into a zone enters it once, on the land and in a dungeon. Who
+    /// walks out of it or through below it does not.
+    #[test]
+    fn a_zone_is_entered_once() {
+        let zone = |height, outline| {
+            let land = Ground::flat(REGION, 40.0, Vec::new());
+            let floor = land.with_floor(at(500.0, 900.0), height, outline);
+            floor.with_zone("gate")
+        };
+        let [west, within, east] = [400.0, 500.0, 600.0].map(|x| at(x, 900.0));
+        let gate = zone(40.0, 8);
+        assert_eq!(zones(&gate, west, east), ["gate"]);
+        assert_eq!(zones(&gate, west, within), ["gate"]);
+        assert!(zones(&gate, within, east).is_empty());
+        assert!(zones(&zone(100.0, 16), west, east).is_empty());
+
+        let gate = rooms().with_zone("gate");
+        let [first, second] = [0.0, 40.0].map(|x| inside(x, 0.0));
+        assert_eq!(zones(&gate, first, second), ["gate"]);
+        assert!(zones(&gate, second, first).is_empty());
+    }
+
+    /// An edge with the byte 0x41 leads into zone 1, on the cell with the higher
+    /// number. One with 0x82 only leads out of zone 2.
+    #[test]
+    fn an_edge_leads_into_the_higher_cell() {
+        let diagonal = |event_zone| NavEdge {
+            src_vertex: 0,
+            dst_vertex: 2,
+            src_cell: 1,
+            dst_cell: 0,
+            flag: NavMeshEdgeFlag(4),
+            event_zone: Some(event_zone),
+        };
+        let mut mesh = rooms().meshes.remove(0);
+        mesh.inline_edges = vec![diagonal(0x41), diagonal(0x82)];
+        let cells = [0, 1, 2].map(|zone| cells_of(&mesh, zone));
+        assert_eq!(cells, [vec![], vec![1], vec![]].map(BTreeSet::from_iter));
+    }
+
+    /// The folders of the user's textdata and of its `Data.pk2`.
+    fn user_data() -> [PathBuf; 2] {
+        let folders = ["OPENROAD_TEXTDATA_DIR", "SRO_PK2_PATH"];
+        folders.map(|name| std::env::var(name).unwrap().into())
+    }
+
+    /// Of the teleport points of the user's data 68 are gates with a link that
+    /// leads on, one from each, and one can walk into the zone of each.
+    #[test]
+    #[ignore = "needs OPENROAD_TEXTDATA_DIR, SRO_PK2_PATH, the folder of the user's Data.pk2, and its key"]
+    fn every_gate_can_be_walked_into() {
+        let [textdata, folder] = user_data();
+        let refdata = RefData::load(&textdata).unwrap();
+        let ground = Ground::read(&folder, &refdata.regions).unwrap();
+        let table = refdata.teleports();
+        let mut gates = BTreeSet::new();
+        for (region, zone) in &ground.zones {
+            for Zone { name, triangles } in zone {
+                let mut points = table.info.iter();
+                let point = points.find(|(_, point)| point.codename.eq_ignore_ascii_case(name));
+                let links = point.and_then(|(id, _)| table.links.get(id));
+                let Some(links) = links else { continue };
+                assert_eq!(links.len(), 1, "{name}");
+                let corners = triangles.concat();
+                let middle = corners.iter().sum::<Vec3>() / corners.len() as f32;
+                let (region, middle) = in_region(View::from(&ground, *region).world(middle));
+                let middle = Position {
+                    region,
+                    x: middle.x,
+                    y: middle.y,
+                    z: middle.z,
+                    heading: 0,
+                };
+                let ways_in = (0..8).filter(|eighth| {
+                    let away = ground.beside(middle, *eighth as f32 * FRAC_PI_4, 40.0);
+                    zones(&ground, away.unwrap_or_else(|stop| stop), middle) == [name]
+                });
+                assert!(ways_in.count() > 0, "{name}");
+                gates.insert(name);
+            }
+        }
+        assert_eq!(gates.len(), 68);
+    }
+
+    /// Every dungeon of `refregion.txt` is there, and its monsters come up in its
+    /// rooms: of 1,785 nests, 1,752 are within a unit of a floor.
+    #[test]
+    #[ignore = "needs OPENROAD_TEXTDATA_DIR, SRO_PK2_PATH, the folder of the user's Data.pk2, and its key"]
+    fn the_nests_of_the_dungeons_are_in_their_rooms() {
+        let [textdata, folder] = user_data();
+        let mut refdata = RefData::load(&textdata).unwrap();
+        refdata.regions.retain(|region| is_dungeon(*region));
+        let ground = Ground::read(&folder, &refdata.regions).unwrap();
+        assert_eq!(ground.size().0, refdata.regions.len());
+        let nests = refdata.nests.iter().map(|nest| nest.position);
+        for nest in nests.filter(|nest| is_dungeon(nest.region)) {
+            let up = ground.nearest(nest);
+            let on_a_floor = ground.way(up, in_world(up)).is_ok();
+            assert!(
+                on_a_floor && (up.y - nest.y).abs() < 20.0,
+                "{nest:?} {up:?}"
+            );
+        }
     }
 
     /// Where characters and Mangnyangs of the vSRO server stood on the stairs
@@ -580,5 +1062,26 @@ mod tests {
         // The gate, 0.6 above the land, where `teleportdata.txt` says 0.
         let gate = ground.nearest(at(969.0, 1369.0)).y;
         assert!((gate + 32.609).abs() < 0.05, "{gate}");
+    }
+
+    /// Where characters of the vSRO server stopped that were sent through the
+    /// walls of Jangan's south gate [V capture, peer vSRO].
+    #[test]
+    #[ignore = "needs SRO_PK2_PATH, the folder of the user's Data.pk2, and its key"]
+    fn the_south_gate_of_jangan_stops_who_walks_against_it() {
+        let folder = std::env::var("SRO_PK2_PATH").unwrap();
+        let region = REGION - 256;
+        let ground = Ground::read(Path::new(&folder), &[region]).unwrap();
+        let there = |(x, z)| Position { region, ..at(x, z) };
+        for (from, to, halt) in [
+            ((1273.5, 1686.9), (1280.0, 1622.0), (1274.21, 1679.86)),
+            ((1271.0, 1686.9), (1389.0, 1680.0), (1301.48, 1685.18)),
+            ((1301.4, 1684.6), (1260.0, 1737.0), (1299.64, 1686.99)),
+            ((1273.0, 1620.1), (1236.0, 1708.0), (1271.85, 1623.0)),
+        ] {
+            let stop = ground.way(there(from), in_world(there(to))).unwrap_err();
+            let off = walk::span(stop, in_world(there(halt)));
+            assert!(off < 0.5, "{from:?} {stop:?}");
+        }
     }
 }

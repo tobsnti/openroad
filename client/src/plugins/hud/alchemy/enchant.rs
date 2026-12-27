@@ -46,6 +46,7 @@ use bevy::ui_widgets::{Activate, Button};
 use crate::assets::twodt::{EntryExt, Jmxv2dtEntry, Jmxv2dtType, TwoDtAsset, TwoDtExt, JMXV2DT};
 use crate::assets::FontAssets;
 use crate::plugins::hud::art::art_path;
+use crate::plugins::hud::game_window::WindowAnchor;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::DragGhost;
 use crate::plugins::hud::layer;
@@ -411,6 +412,7 @@ fn rebuild_enchant_window(
         .spawn((
             EnchantWindow,
             Name::from("Enchant Window"),
+            WindowAnchor::here(),
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(root.rect().min.x * s),

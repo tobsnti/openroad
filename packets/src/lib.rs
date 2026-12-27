@@ -468,6 +468,9 @@ packets! {
     // could not separate that from a result byte).
     0xB0BD => BuffAdd { s2c },
     0xB072 => BuffRemove { s2c },
+    // A link's end on its caster, and a skill's damage to who was not its target.
+    0xB0BE => LinkAdd { s2c },
+    0xB0BC => SkillEvent { s2c },
     // The remaining-time refresh for a running buff. A u8 sub-type selects the
     // body; an unknown one is kept whole (see BuffRemainTime).
     0x3206 => BuffRemainTime { s2c },
@@ -500,6 +503,12 @@ packets! {
     0x3514 => QuestRewardOffer { s2c },
     0x7515 => QuestRewardRequest { c2s, rate: Action },
     0xB515 => QuestRewardResponse { s2c },
+
+    // Free battle (agent/cape.rs).
+    0x7516 => CapeRequest { c2s, rate: Action },
+    0xB516 => CapeResponse { s2c },
+    0x3041 => OutfitChangeBegin { s2c },
+    0x3042 => OutfitChangeCancel { s2c },
 
     // Party wire family (see agent/party.rs, docs/net-party-0x3065.md).
     // Spec-derived: no packet_dump exists for any of these yet.
@@ -552,7 +561,7 @@ packets! {
 
     // Guild lifecycle & membership acks (see agent/guild.rs,
     // docs/net-guild-lifecycle.md). One shared body form for the whole
-    // 00881820-00881e70 handler cluster; 0xB0F6 is the only one with a
+    // 00881820-00881e70 handler cluster; 0xB258 is the only one with a
     // success payload. Still not wired here, deliberately: the union acks
     // 0xB0FB/0xB0FC/0xB0FD (guild union, #809) and the leadership acks
     // 0xB103/0xB105/0xB106/0xB107 (#811) — same cluster, different tickets.
@@ -561,22 +570,24 @@ packets! {
     0xB0F2 => GuildLeaveAck { s2c },
     0xB0F3 => GuildInviteAck { s2c },
     0xB0F4 => GuildKickAck { s2c },
-    0xB0F6 => GuildDonateAck { s2c },
     0xB0F8 => GuildJoinAck { s2c },
     0xB0F9 => GuildNoticeEditAck { s2c },
     0xB0FA => GuildPromoteAck { s2c },
     0xB104 => GuildPermissionUpdateAck { s2c },
+    0xB258 => GuildDonateAck { s2c },
 
     // The C->S half of the same family (builders in
     // docs/re/net/outbound/guild-union.md, all [V]). Deliberately absent:
-    // 0x70F6 (GP donation) — it has a builder but no UI path reaches it in
-    // v1.188, so sending it would be inventing a feature, not cloning one.
+    // 0x70F6 and its answer 0xB0F6. The client can still build the one and read
+    // the other, but no UI path in v1.188 sends it and the server has neither;
+    // points are given with 0x7258 [F OpenVSRO, 3fd41c714].
     0x70F0 => GuildCreateRequest { c2s, rate: Rare },
     0x70F1 => GuildDisbandRequest { c2s, rate: Rare },
     0x70F2 => GuildLeaveRequest { c2s, rate: Rare },
     0x70F4 => GuildKickRequest { c2s, rate: Rare },
     0x70FA => GuildPromoteRequest { c2s, rate: Rare },
     0x7104 => GuildPermissionUpdateRequest { c2s, rate: Rare },
+    0x7258 => GuildDonateRequest { c2s, rate: Rare },
 
     // Guild union / alliance (see agent/guild_union.rs, docs/net-guild-union.md).
     // The acks are the same body form as the guild cluster above. 0x3102
@@ -655,11 +666,13 @@ packets! {
     // with one structural difference: the stream is the REPLY to 0x7252,
     // which the original sends itself from the 0xB250 success arm. Bodies are
     // read from the original's builders/handlers (#266); no dump exists for
-    // any of the seven, so nothing here is capture-verified.
+    // any of the nine, so nothing here is capture-verified.
     0x7250 => GuildStorageOpenRequest { c2s, rate: Rare },
     0x7251 => GuildStorageCloseRequest { c2s, rate: Rare },
     0x7252 => GuildStorageListRequest { c2s, rate: Rare },
     0xB250 => GuildStorageResponse { s2c },
+    0xB251 => GuildStorageCloseResponse { s2c },
+    0xB252 => GuildStorageListResponse { s2c },
     0x3253 => GuildStorageDataBegin { s2c },
     0x3255 => GuildStorageDataChunk { s2c },
     0x3254 => GuildStorageDataEnd { s2c },

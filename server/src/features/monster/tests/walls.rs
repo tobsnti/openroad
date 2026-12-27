@@ -1,5 +1,7 @@
 //! Monsters, walls and a hill near Hero, who stands at 969 and 1419.
 
+use std::collections::BTreeSet;
+
 use glam::Vec2;
 use packets::Packet;
 
@@ -10,6 +12,8 @@ use crate::features::testing::fight::{arena, lair, over};
 use crate::features::testing::{shard, REGION};
 use crate::ground::Ground;
 use crate::monster::entity;
+use crate::refdata::RefData;
+use crate::store::{Character, Position};
 use crate::walk::{in_world, span, Point};
 use crate::world::{SessionId, World};
 
@@ -127,6 +131,59 @@ fn a_monster_goes_around_a_wall_to_its_target() {
         "{:?}",
         world.monster(mob).unwrap().position
     );
+}
+
+/// Three rooms of a dungeon in a row, 40 units long each, the middle one lower.
+/// Hero stands in the first and a Mangnyang in the last, 80 units away.
+fn rooms() -> (RefData, Character) {
+    let room = |x| Position {
+        region: 0x8001,
+        x,
+        y: 40.0,
+        ..hero().position
+    };
+    let mut refdata = lair("1933\t-32767\t-180.0\t40.0\t1419.0\r\n", "0");
+    refdata.ground = Ground::default()
+        .with_floor(room(-100.0), 40.0, 8)
+        .with_floor(room(-140.0), 38.0, 8)
+        .with_floor(room(-180.0), 40.0, 8);
+    let hero = Character {
+        position: room(-100.0),
+        ..hero()
+    };
+    (refdata, hero)
+}
+
+/// In a dungeon a Mangnyang that attacks of itself runs through the rooms to Hero
+/// and strikes him.
+#[test]
+fn a_monster_goes_from_room_to_room_to_its_target() {
+    let (mut refdata, hero) = rooms();
+    let tactics = &mut refdata.nests[0].tactics;
+    (tactics.aggressive, tactics.sight) = (true, 300.0);
+    let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
+    let (mob, _) = world.monsters().next().expect("it came up");
+    let blows = blows(&mut world, cast[0].0, mob, 20 * 30);
+    let at = world.monster(mob).unwrap().position;
+    assert!(!blows.is_empty(), "{at:?}");
+    assert_eq!(at.region, 0x8001);
+}
+
+/// A calm one wanders about there, but never to where no room is.
+#[test]
+fn a_calm_monster_stays_in_its_rooms() {
+    let (refdata, hero) = rooms();
+    let (mut world, _) = shard(refdata, |_| {}, vec![hero]);
+    let (mob, _) = world.monsters().next().expect("it came up");
+    let mut seen = BTreeSet::new();
+    for _ in 0..300 * 30 {
+        world.step();
+        let at = world.monster(mob).unwrap().position;
+        let inside = (-200.0..=-80.0).contains(&at.x) && (1399.0..=1439.0).contains(&at.z);
+        assert!(inside && at.region == 0x8001, "{at:?}");
+        seen.insert(at.x as i32 / 40);
+    }
+    assert!(seen.len() > 1, "{seen:?}");
 }
 
 /// A Mangnyang 300 units north of its place, with a wall of 80 units across the

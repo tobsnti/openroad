@@ -19,11 +19,10 @@ use std::f32::consts::TAU;
 use packets::agent::ingame::{
     EntitySpeedUpdate, EntityStateUpdate, MOTION_STATE_RUN, MOTION_STATE_WALK, STATE_KIND_MOTION,
 };
-use packets::region::is_dungeon;
 use packets::Packet;
 
 use crate::registrar::Registrar;
-use crate::sight;
+use crate::sight::{self, Region, Square};
 use crate::tick::{Stage, AI_STEPS, STEPS_PER_SECOND};
 use crate::walk::{in_world, span, Point, AT_A_WALL};
 use crate::world::World;
@@ -34,10 +33,18 @@ pub(crate) fn register(r: &mut Registrar) {
     fight::register(r);
     life::register(r);
     recovery::register(r);
+    unique::register(r);
 }
 
 /// How far a monster goes aside when there is a wall in its way.
 const ASIDE: f32 = 20.0;
+
+/// How many regions from a character a monster is awake. In the original all
+/// are [F OpenVSRO, e404152d5]. One strays up to 1,500 units from its place, and
+/// one that falls asleep out there does not come back: with two squares instead,
+/// half of the monsters around a character that stood still were gone after an
+/// hour.
+const NEAR: u16 = 2;
 
 /// Who is awake, as of the last [`AI_STEPS`].
 #[derive(Default)]
@@ -45,9 +52,9 @@ struct Awake {
     /// The monsters near a character, and what else stands among them, which
     /// decides nothing.
     monsters: Vec<u32>,
-    /// The characters in the game, each after its region and in the order of
+    /// The characters in the game, each after its square and in the order of
     /// these ([`characters_in`]).
-    characters: Vec<(u16, u32)>,
+    characters: Vec<(Square, u32)>,
 }
 
 /// The AI timer (A10): each awake monster decides once in [`AI_STEPS`]. They
@@ -79,35 +86,33 @@ fn think(world: &mut World) {
     world.state_mut::<Awake>().characters = characters;
 }
 
-/// The monsters within a region of what a character in the game sees. One
-/// strays less than a region from its place, so one whose place is in sight
-/// walks back in after it walked out, instead of standing just beyond. The
+/// The monsters at most [`NEAR`] regions from a character in the game. The
 /// others sleep and cost nothing: the AI's cost follows the characters, not
 /// the monsters of the user's data.
 fn awake(world: &World) -> Awake {
     let players = world.players();
-    let at = players.map(|(uid, player)| (player.character.position.region, uid));
-    let mut characters: Vec<(u16, u32)> = at.collect();
+    let at = players.map(|(uid, player)| (sight::square(player.character.position), uid));
+    let mut characters: Vec<(Square, u32)> = at.collect();
     characters.sort_unstable();
-    let mut is_near = vec![false; 1 << u16::BITS];
-    let regions = characters.chunk_by(|a, b| a.0 == b.0).map(|here| here[0].0);
-    for region in regions.flat_map(|region| sight::within(region, 2)) {
-        is_near[usize::from(region)] = true;
-    }
-    let near = (0..=u16::MAX).filter(|region| is_near[usize::from(*region)]);
-    let monsters = near.flat_map(|region| world.placed_in(region)).copied();
+    let regions = characters.chunk_by(|a, b| a.0.region == b.0.region);
+    let regions = regions.map(|here| here[0].0.region);
+    let mut near: Vec<Region> = regions.flat_map(|at| sight::within(at, NEAR)).collect();
+    near.sort_unstable();
+    near.dedup();
+    let near = near.into_iter();
+    let monsters = near.flat_map(|region| world.placed_in_region(region));
     Awake {
-        monsters: monsters.collect(),
+        monsters: monsters.copied().collect(),
         characters,
     }
 }
 
-/// Those of `characters` ([`Awake`]) that are in `region`.
-fn characters_in(characters: &[(u16, u32)], region: u16) -> impl Iterator<Item = u32> + '_ {
-    let from = characters.partition_point(|(at, _)| *at < region);
+/// Those of `characters` ([`Awake`]) that are in `square`.
+fn characters_in(characters: &[(Square, u32)], square: Square) -> impl Iterator<Item = u32> + '_ {
+    let from = characters.partition_point(|(at, _)| *at < square);
     let here = characters[from..]
         .iter()
-        .take_while(move |(at, _)| *at == region);
+        .take_while(move |(at, _)| *at == square);
     here.map(|(_, uid)| *uid)
 }
 
@@ -143,14 +148,12 @@ fn detour(world: &World, uid: u32, to: Point) -> Point {
 }
 
 /// Monster `uid` sets out for `to`, running or walking, if its row has a speed
-/// for it and it does not stand in a dungeon. A wall in the way stops it; it
-/// does not set out if it stands at one. When running or walking is not how it
-/// went last, who sees it is told its speeds (0x30D0) and then its gait (0x30BF)
-/// (240 runs) [V capture, peer vSRO]. Returns how many steps the way takes, 0 if
-/// it does not go.
+/// for it. A wall in the way stops it; it does not set out if it stands at one.
+/// When running or walking is not how it went last, who sees it is told its
+/// speeds (0x30D0) and then its gait (0x30BF) (240 runs) [V capture, peer vSRO].
+/// Returns how many steps the way takes, 0 if it does not go.
 fn set_out(world: &mut World, uid: u32, to: Point, running: bool) -> u64 {
-    let monster = world.monster(uid);
-    let Some(monster) = monster.filter(|m| !is_dungeon(m.position.region)) else {
+    let Some(monster) = world.monster(uid) else {
         return 0;
     };
     let from = in_world(monster.position);

@@ -1,29 +1,33 @@
 //! What a killed monster drops lands around it, for who did the most to kill it.
+//! What the modules let fall besides that is for whom they say.
 
 use super::ground::lay;
 use super::roll::roll;
 use crate::features::combat::api as combat;
+use crate::placed::Dropped;
 use crate::registrar::Registrar;
 use crate::tick::Stage;
 use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
     r.state::<Fallen>();
-    r.on_kill(|world, _, uid| world.state_mut::<Fallen>().0.push(uid));
+    r.on_kill(|world, killer, uid| world.state_mut::<Fallen>().0.push((killer, uid)));
     r.timer(Stage::World, step);
 }
 
-/// The monsters that died and have not dropped anything yet.
+/// The monsters that died and have not dropped anything yet, each behind the
+/// character whose last hit killed it.
 #[derive(Default)]
-struct Fallen(Vec<u32>);
+struct Fallen(Vec<(u32, u32)>);
 
 /// Each step: what the monsters drop that died in it. This stage follows the
 /// fight's, so a client is told of its EXP first, as by the vSRO server (in 24
 /// of the 24 pairs of frames that came a millisecond apart)
 /// [V capture, peer vSRO].
 fn step(world: &mut World) {
-    for uid in std::mem::take(&mut world.state_mut::<Fallen>().0) {
+    for (killer, uid) in std::mem::take(&mut world.state_mut::<Fallen>().0) {
         drop_loot(world, uid);
+        drop_more(world, killer, uid);
     }
 }
 
@@ -45,5 +49,17 @@ fn drop_loot(world: &mut World, uid: u32) {
     let level = player.character.max_level;
     for what in roll(world, ref_id, &data, level) {
         lay(world, what, uid, at, Some(jid));
+    }
+}
+
+/// The dead monster `uid`, which the character `killer` killed, drops what the
+/// modules say, which is not loot ([`World::more_drops`]).
+fn drop_more(world: &mut World, killer: u32, uid: u32) {
+    let Some(at) = world.monster(uid).map(|monster| monster.position) else {
+        return;
+    };
+    for (owner, item) in world.more_drops(killer, uid) {
+        let jid = world.jid(owner);
+        lay(world, Dropped::Item(item), uid, at, jid);
     }
 }

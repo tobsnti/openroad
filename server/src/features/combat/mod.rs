@@ -23,6 +23,7 @@ pub(crate) fn register(r: &mut Registrar) {
     ailment::register(r);
     blow::register(r);
     death::register(r);
+    penalty::register(r);
     recovery::register(r);
     stance::register(r);
 }

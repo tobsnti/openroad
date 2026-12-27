@@ -1,5 +1,6 @@
 //! Hero with things on and in the bag, and Kiro who sees it.
 
+mod hammer;
 mod moving;
 mod wearing;
 
@@ -11,6 +12,7 @@ use crate::store::{Character, Item};
 use crate::world::{SessionId, World};
 
 const POTION: u32 = 11;
+const HAMMER: u32 = 12;
 const ARROWS: u32 = 62;
 const SWORD: u32 = 107;
 const OTHER_SWORD: u32 = 108;
@@ -28,9 +30,11 @@ const FOR_ROGUES_OR_CLERICS: u32 = 143;
 
 /// The itemdata columns of what an item takes and is.
 const RACE: usize = 14;
+const REPAIRED: usize = 22;
 const LEVEL_KIND: usize = 32;
 const STACK: usize = 57;
 const SEX: usize = 58;
+const DURABILITY: usize = 63;
 const DEFENCE: usize = 65;
 const TWO_HANDED: usize = 93;
 
@@ -38,10 +42,11 @@ type Columns = &'static [(usize, u32)];
 
 /// An item, its TypeIDs 2 to 4, and the columns that set it apart. Every race
 /// and both sexes may wear it unless they say otherwise.
-const ITEMS: [(u32, [u32; 3], Columns); 15] = [
+const ITEMS: [(u32, [u32; 3], Columns); 16] = [
     (POTION, [3, 1, 1], &[(STACK, 50)]),
+    (HAMMER, [3, 13, 7], &[(STACK, 50)]),
     (ARROWS, [3, 4, 1], &[(STACK, 250)]),
-    (SWORD, [1, 6, 2], &[]),
+    (SWORD, [1, 6, 2], &[(REPAIRED, 1), (DURABILITY, 42)]),
     (OTHER_SWORD, [1, 6, 2], &[]),
     (SPEAR, [1, 6, 4], &[(TWO_HANDED, 1)]),
     (BOW, [1, 6, 6], &[(TWO_HANDED, 1)]),

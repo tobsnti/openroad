@@ -5,13 +5,14 @@ use packets::agent::entity_spawn::{parse_single_spawn, SpawnKind, SpawnedEntity}
 use packets::agent::ingame::{
     LogoutRequest, LogoutResponse, LogoutSuccess, MovementRequest, TalkRequest, TalkResponse,
 };
-use packets::agent::inventory::InventoryOperationRequest;
+use packets::agent::inventory::{InventoryMoveRequest, InventoryOperationRequest};
 use packets::agent::spawn_reader::GuildTag;
 use packets::global::KeepAlive;
 
 use super::*;
-use crate::features::combat::api::kill;
+use crate::features::combat::api::{kill, strike};
 use crate::features::testing;
+use crate::features::testing::fight::{arena, armed, attack, MANGNYANG};
 use crate::features::travel::api::start_teleport;
 use crate::refdata::RefData;
 use crate::store::{AccountId, MemoryStore};
@@ -393,6 +394,50 @@ fn a_logout_and_a_death_interrupt_a_character() {
     assert_eq!(world.state::<Interrupted>().0, [uid, uid]);
 }
 
+#[derive(Default)]
+struct Stirred(Vec<u32>);
+
+/// A character stirs when it sets out, moves an item or asks for an action, even
+/// for one that is refused, and with each hit it gives or takes; not when it turns.
+#[test]
+fn a_character_stirs_with_all_it_does() {
+    let extra = |r: &mut Registrar| {
+        r.state::<Stirred>();
+        r.on_stir(|world, uid| world.state_mut::<Stirred>().0.push(uid));
+    };
+    let ada = armed(testing::character("Ada", 969.0, 1419.0));
+    let (mut world, entered) = testing::shard(arena(MANGNYANG), extra, vec![ada]);
+    let (s, uid) = entered[0];
+    let monster = world.monsters().next().expect("it is placed").0;
+    let stirred = |world: &mut World| std::mem::take(&mut world.state_mut::<Stirred>().0);
+
+    testing::send(&mut world, s, MovementRequest::ToAngle { angle: 9 });
+    assert!(stirred(&mut world).is_empty());
+    let goal = MovementRequest::ToLocation {
+        region: testing::REGION,
+        x: 970,
+        y: 0,
+        z: 1419,
+    };
+    testing::send(&mut world, s, goal);
+    assert_eq!(stirred(&mut world), [uid]);
+    let nothing = InventoryMoveRequest {
+        source: 14,
+        target: 15,
+        amount: 0,
+    };
+    testing::send(&mut world, s, InventoryOperationRequest::Move(nothing));
+    assert_eq!(stirred(&mut world), [uid]);
+    testing::send(&mut world, s, attack(0));
+    assert_eq!(stirred(&mut world), [uid]);
+    world.act(|world| strike(world, monster, uid, Default::default()));
+    assert_eq!(stirred(&mut world), [uid]);
+    testing::send(&mut world, s, attack(monster));
+    assert_eq!(stirred(&mut world), [uid]);
+    testing::steps(&mut world, 90);
+    assert!(!stirred(&mut world).is_empty(), "its blows stir it too");
+}
+
 fn is_ada(world: &World, uid: u32) -> bool {
     let player = world.player(uid);
     player.is_some_and(|p| p.character.name == "Ada")
@@ -457,16 +502,16 @@ fn the_modules_complete_the_look_of_a_character() {
     assert_eq!(guild_after_name, bela);
 }
 
-/// The record a character's own client is sent has what each module keeps of it,
-/// by its id in the store.
+/// The record a character's own client is sent has what each module keeps of it.
 #[test]
 fn the_modules_complete_a_characters_own_record() {
     let parts = |r: &mut Registrar| {
         r.record(
             |record| Some(&mut record.extras.as_mut()?.auto_hp),
-            |_, id| 100 + id as u16,
+            |_, character| 100 + character.id as u16,
         );
-        r.record(|record| record.completed_quests.as_mut(), |_, id| vec![id]);
+        let finished = |_: &World, character: &Character| vec![character.id];
+        r.record(|record| record.completed_quests.as_mut(), finished);
     };
     let cast = ["Ada", "Bela"].map(|name| testing::character(name, 100.0, 100.0));
     let mut world = testing::empty_shard(RefData::default(), parts, cast.to_vec());

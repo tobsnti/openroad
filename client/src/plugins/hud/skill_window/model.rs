@@ -1,6 +1,5 @@
-//! Skill window state: open/close toggle, tab selection, the skill-icon
-//! drag carry, the practice (level-up confirmation) prompt, and quickslot
-//! synchronization.
+//! Skill window state: open/close toggle, tab selection, the practice
+//! (level-up confirmation) prompt, and quickslot synchronization.
 
 use bevy::prelude::*;
 
@@ -110,18 +109,6 @@ pub struct SkillWindowState {
     /// Preserved scroll offset of the branch-row list, so a learn/level-up
     /// rebuild keeps the view where it was (reset on tab/mastery change).
     pub scroll_y: f32,
-}
-
-/// A skill icon being carried (skilldata id). From the window it's a
-/// vanilla click-carry toward the underbar (survives stray releases;
-/// Escape/right-click cancels); lifted *from* an underbar slot it's a
-/// hold-drag — releasing outside a slot discards it (vanilla drag-out).
-/// Parallel to the inventory's `InventoryState.drag`, sharing the same
-/// `DragGhost` cursor icon.
-#[derive(Resource, Default)]
-pub struct SkillDrag {
-    pub skill: Option<u32>,
-    pub from_underbar: bool,
 }
 
 /// The `KeySkill` shortcut toggles the window (unless the chat input is capturing

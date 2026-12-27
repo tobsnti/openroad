@@ -5,7 +5,7 @@ use packets::agent::party::PartyDistribution;
 use packets::Packet;
 
 use crate::registrar::Registrar;
-use crate::store::Item;
+use crate::store::{Item, Position};
 use crate::walk::distance;
 use crate::world::{SessionId, World};
 
@@ -30,22 +30,19 @@ fn gone(world: &mut World, uid: u32) {
 /// [F OpenVSRO, 3fd41c714].
 const REACH: f32 = 1000.0;
 
-/// Whether the character `other` is in [`REACH`] of the character `uid`. Height
-/// counts [F OpenVSRO, 3fd41c714].
-fn is_near(world: &World, uid: u32, other: u32) -> bool {
-    let place = |uid| {
-        let player = world.player(uid).expect("who shares is in the game");
-        player.character.position
-    };
-    let (a, b) = (place(uid), place(other));
-    distance(a, b).hypot(b.y - a.y) <= REACH
+/// Whether the character `other` is in [`REACH`] of `at`. Height counts
+/// [F OpenVSRO, 3fd41c714].
+fn is_near(world: &World, at: Position, other: u32) -> bool {
+    let player = world.player(other).expect("who shares is in the game");
+    let there = player.character.position;
+    distance(at, there).hypot(there.y - at.y) <= REACH
 }
 
-/// Who gets what the character `uid` picks up: itself, or the next in turn of
-/// those it shares it with. Who is dead or not near is passed over and has its
-/// next turn after the others. A turn is over even if the item then stays where
-/// it is [F OpenVSRO, e404152d5].
-pub(super) fn receiver(world: &mut World, uid: u32) -> u32 {
+/// Who gets what is picked up at `at` by the character `uid` or for it: itself, or
+/// the next in turn of those it shares it with. Who is dead or not near is passed
+/// over and has its next turn after the others. A turn is over even if the item then
+/// stays where it is [F OpenVSRO, e404152d5].
+pub(super) fn receiver(world: &mut World, uid: u32, at: Position) -> u32 {
     let sharers = world.sharers(uid);
     if sharers.len() == 1 {
         return uid;
@@ -56,7 +53,7 @@ pub(super) fn receiver(world: &mut World, uid: u32) -> u32 {
     let mut order: Vec<u32> = known.chain(new).copied().collect();
     let gets = |&sharer: &u32| {
         let lives = world.player(sharer).is_some_and(|player| !player.dead);
-        lives && is_near(world, uid, sharer)
+        lives && is_near(world, at, sharer)
     };
     let Some(next) = order.iter().position(gets) else {
         return uid;
@@ -73,8 +70,10 @@ pub(super) fn receiver(world: &mut World, uid: u32) -> u32 {
 /// [`receiver`]: an equal part to each that shares it and is near, dead or
 /// alive, and what is left over to `uid` [F OpenVSRO, e404152d5].
 pub(super) fn gold_shares(world: &World, uid: u32, amount: u32) -> Vec<(u32, u32)> {
+    let player = world.player(uid).expect("who gets gold is a player");
+    let at = player.character.position;
     let mut near = world.sharers(uid);
-    near.retain(|&sharer| is_near(world, uid, sharer));
+    near.retain(|&sharer| is_near(world, at, sharer));
     let count = near.len() as u32;
     let share = |sharer| match sharer == uid {
         true => amount / count + amount % count,

@@ -18,6 +18,11 @@ pub struct GameCursorCamera {
     pub(crate) cursor_ray: Option<Ray3d>,
 }
 
+/// What the player carries on the cursor: an item, a skill. The click that puts it down is no
+/// step (`plugins::nav::decal`).
+#[derive(Component, Default)]
+pub struct Carried;
+
 /// True when the pointer is over a pickable UI node. A click there belongs to
 /// the window under it, so it must not also reach the world: neither as a move
 /// order (`plugins::nav::decal`) nor as the target menu (`hud::target_menu`).

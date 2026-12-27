@@ -30,6 +30,8 @@ use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
+use crate::plugins::hud::focus::{HudDialog, HudWindow};
+use crate::plugins::hud::game_window::{box_ground, spawn_blacksquare, tiles};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{
     modal_plate_node, modal_scrim_node, plate_node, spawn_modal_frame,
@@ -46,6 +48,7 @@ use crate::plugins::textdata::Tables;
 const PLATE: (f32, f32) = (379.0, 250.0);
 
 const ART: &str = "media://interface/";
+const BG_TILE_A: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_a.ddj";
 
 /// idx 1, id 2 — `com_bg_tile_b.ddj` over the plate's interior.
 const BG_B_RECT: (f32, f32, f32, f32) = (16.0, 40.0, 348.0, 196.0);
@@ -139,9 +142,10 @@ pub fn sync_quest_reward_confirm(
         (0..items.len().min(SLOT_COUNT)).collect()
     };
 
+    let s = hud_scale();
     let text_font = TextFont {
         font: fonts.nine.clone().into(),
-        font_size: FontSize::Px(text_px(9.0, hud_scale())),
+        font_size: FontSize::Px(text_px(9.0, s)),
         ..default()
     };
     let img = |rect: (f32, f32, f32, f32), path: String| {
@@ -156,9 +160,10 @@ pub fn sync_quest_reward_confirm(
         )
     };
 
-    // Captured out of the button loop so the root can point Enter at Confirm
-    // (`hud::focus::HudDialog`).
+    // Captured out of the button loop so the root can point Enter and Escape at
+    // them.
     let mut confirm_button = None;
+    let mut close_button = None;
     let root = commands
         .spawn((
             QuestRewardConfirmDialog,
@@ -169,24 +174,13 @@ pub fn sync_quest_reward_confirm(
         ))
         .with_children(|scrim| {
             scrim
-                .spawn((modal_plate_node(PLATE.0, PLATE.1, hud_scale()),))
+                .spawn(modal_plate_node(PLATE.0, PLATE.1, s))
                 .with_children(|plate| {
-                    spawn_modal_frame(plate, &asset_server, PLATE.0, PLATE.1, hud_scale());
+                    spawn_modal_frame(plate, &asset_server, PLATE.0, PLATE.1, s);
 
-                    plate.spawn(img(
-                        BG_B_RECT,
-                        format!("{ART}ifcommon/bg_tile/com_bg_tile_b.ddj"),
-                    ));
-                    crate::plugins::hud::game_window::spawn_blacksquare(
-                        plate,
-                        &asset_server,
-                        BLACK_RECT,
-                        hud_scale(),
-                    );
-                    plate.spawn(img(
-                        BG_A_RECT,
-                        format!("{ART}ifcommon/bg_tile/com_bg_tile_a.ddj"),
-                    ));
+                    plate.spawn(box_ground(&asset_server, BG_B_RECT, s));
+                    spawn_blacksquare(plate, &asset_server, BLACK_RECT, s);
+                    plate.spawn(tiles(&asset_server, BG_A_RECT, s, BG_TILE_A));
 
                     // the five mirror frames and their slots
                     for index in 0..SLOT_COUNT {
@@ -240,6 +234,7 @@ pub fn sync_quest_reward_confirm(
                             confirm_button = Some(button.id());
                         } else {
                             button.observe(on_cancel);
+                            close_button = Some(button.id());
                         }
                         button.with_children(|button| {
                             button.spawn((
@@ -259,10 +254,10 @@ pub fn sync_quest_reward_confirm(
                 });
         })
         .id();
-    if let Some(confirm_button) = confirm_button {
+    if let Some((confirm_button, close_button)) = confirm_button.zip(close_button) {
         commands
             .entity(root)
-            .insert(crate::plugins::hud::focus::HudDialog { confirm_button });
+            .insert((HudDialog { confirm_button }, HudWindow { close_button }));
     }
 }
 

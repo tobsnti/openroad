@@ -3,18 +3,18 @@ use bevy::animation::transition::AnimationTransitions;
 use bevy::animation::ActiveAnimation;
 use bevy::prelude::*;
 
-use packets::agent::prelude::PlayerPickupAnimation;
+use packets::agent::prelude::{EmoteUpdate, PlayerPickupAnimation};
 
 use crate::assets::ban::BanAsset;
 use crate::assets::bsk::BskAsset;
 use crate::assets::bsr::resource::{
     SroResource, ANIM_GROUP_RIDING, ANIM_TYPE_ATTACKS, ANIM_TYPE_DAMAGE, ANIM_TYPE_DIE,
     ANIM_TYPE_DOWN_DAMAGE, ANIM_TYPE_DOWN_DIE, ANIM_TYPE_DOWN_ENTER, ANIM_TYPE_DOWN_LOOP,
-    ANIM_TYPE_DOWN_UP, ANIM_TYPE_PICKUP, ANIM_TYPE_RUN, ANIM_TYPE_STAND, ANIM_TYPE_STUN,
-    ANIM_TYPE_WALK,
+    ANIM_TYPE_DOWN_UP, ANIM_TYPE_EMOTE, ANIM_TYPE_PICKUP, ANIM_TYPE_RUN, ANIM_TYPE_STAND,
+    ANIM_TYPE_STUN, ANIM_TYPE_WALK,
 };
 use crate::commands::{animation_events, AnimEvent, SpawnedFromResource};
-use crate::plugins::combat::{AttackSwing, DamagePopup, EntityDied, HitcountSet};
+use crate::plugins::combat::{AttackSwing, DamagePopup, EntityDied, Fallen, HitcountSet};
 use crate::plugins::cursor::interactions::GameCursorTarget;
 use crate::plugins::dynamic_resource_loader::MirroredResource;
 use crate::plugins::dynamic_resource_loader::{
@@ -34,6 +34,7 @@ use crate::scenes::world_scene::SpawnPoints;
 use crate::scenes::{in_playable_world, SceneState};
 use crate::util::mesh::{mirrored, needs_winding_reversal};
 
+pub mod body_shape;
 pub mod collisions;
 pub mod motion_lock;
 
@@ -378,6 +379,7 @@ impl Plugin for PlayerPlugin {
             .init_resource::<SroAnimationClips>()
             .add_message::<PlayerMoveOrder>()
             .init_resource::<motion_lock::HeldMoveOrder>()
+            .add_plugins(body_shape::plugin)
             .add_systems(OnEnter(SceneState::WorldSandbox), setup_player)
             .add_systems(
                 Update,
@@ -402,12 +404,14 @@ impl Plugin for PlayerPlugin {
                     play_skill_swings,
                     advance_charging_casts,
                     play_pickup_animations,
+                    play_emotes,
                     // Before the flinch: a body going down must not also play
                     // the standing hit reaction from the very same packet.
                     play_knockdowns,
                     play_hit_reactions,
                     advance_knockdowns,
                     play_death_animations,
+                    lay_out_fallen_bodies,
                     revive_player_animation,
                     interrupt_incapacitated_casts,
                     cancel_swings,
@@ -765,6 +769,8 @@ struct AttackAnim {
 /// knockdowns.
 #[derive(Component, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(crate) enum ClipPriority {
+    /// An emote. Everything ends it, the first step too ([`holds_the_body`]).
+    Emote,
     /// A flinch — the shortest and most interruptible thing a body plays.
     Reaction,
     /// A basic-attack swing, a pickup, a mount pose: the body's own doing, but
@@ -783,6 +789,13 @@ pub(crate) enum ClipPriority {
 /// movement animation switching pauses until the player reports it finished.
 #[derive(Component)]
 pub(crate) struct OneShotAttack(pub(crate) ClipPriority);
+
+/// Whether the one-shot clip `running` still keeps the movement path off the
+/// body. An emote lets go of one that sets off `[F OpenVSRO, e404152d5]`.
+fn holds_the_body(running: ClipPriority, finished: bool, gait: Gait) -> bool {
+    let left = running == ClipPriority::Emote && gait != Gait::Standing;
+    !finished && !left
+}
 
 /// Whether a clip of rank `want` may take a body currently owned by `running`.
 ///
@@ -863,8 +876,8 @@ pub(crate) fn is_mid_cast(
 pub(crate) type CastingWrappers<'w, 's> =
     Query<'w, 's, (Option<&'static OneShotAttack>, Has<ChargingCast>)>;
 
-/// Marks a dead body wrapper: the die clip owns the player permanently, the
-/// movement path never touches it again (the root despawns via `Dying`).
+/// Marks a dead body wrapper: the die clip owns the player, the movement path does
+/// not touch it until the root despawns (via `Dying`) or gets up (via `Fallen`).
 #[derive(Component)]
 struct DeadWrapper;
 
@@ -1037,8 +1050,8 @@ fn drive_character_animation(
         if let Some(mut movement) = movement {
             // A one-shot attack owns the player until it finishes; `current`
             // is parked at the sentinel, so the switch below then fires.
-            if running.is_some() {
-                if !anim_player.all_finished() {
+            if let Some(running) = running {
+                if holds_the_body(running.0, anim_player.all_finished(), gait) {
                     continue;
                 }
                 commands.entity(entity).try_remove::<OneShotAttack>();
@@ -2267,6 +2280,70 @@ fn play_pickup_animations(
     }
 }
 
+/// Play the emote of 0x3091 on whoever it names, our own character too: once, and
+/// only on a body that stands `[F OpenVSRO, e404152d5]`. The original hides the
+/// weapon meanwhile, here it stays in the hand.
+#[allow(clippy::too_many_arguments)]
+fn play_emotes(
+    mut commands: Commands,
+    mut reader: MessageReader<EmoteUpdate>,
+    net: Res<NetworkEntities>,
+    children_query: Query<&Children>,
+    mut wrapper_query: CharacterWrapperQuery,
+    mut libraries: Query<&mut crate::commands::AnimationLibrary>,
+    sro_resources: Res<Assets<SroResource>>,
+    bsk_assets: Res<Assets<BskAsset>>,
+    ban_assets: Res<Assets<BanAsset>>,
+    mut animation_clips: SharedClips,
+    mut animation_graphs: ResMut<Assets<AnimationGraph>>,
+) {
+    for msg in reader.read() {
+        let Some(owner) = net.get(msg.unique_id) else {
+            continue;
+        };
+        for child in children_query
+            .get(owner)
+            .into_iter()
+            .flat_map(|children| children.iter())
+        {
+            let Ok((entity, spawned, mut anim_player, graph_handle, movement, _, dead, _)) =
+                wrapper_query.get_mut(child)
+            else {
+                continue;
+            };
+            let Some(mut movement) = movement else {
+                continue;
+            };
+            // Whatever else a living body does has moved `current` off the stand.
+            if dead || movement.current != ANIM_TYPE_STAND {
+                continue;
+            }
+            let Some((emote, _)) = resolve_or_add_clip(
+                ANIM_TYPE_EMOTE + u32::from(msg.emote),
+                movement.group.as_deref(),
+                false,
+                entity,
+                &spawned.0,
+                &graph_handle,
+                &mut libraries,
+                &sro_resources,
+                &bsk_assets,
+                &ban_assets,
+                &mut animation_clips,
+                &mut animation_graphs,
+            ) else {
+                continue;
+            };
+            anim_player.switch_to(emote);
+            movement.current = u32::MAX;
+            commands
+                .entity(entity)
+                .try_insert(OneShotAttack(ClipPriority::Emote));
+            break;
+        }
+    }
+}
+
 /// Hit reactions still waiting out their popup's delay: `(body owner, seconds
 /// left)`. The flinch has to land *with* the number, and auto-attack damage is
 /// deliberately deferred to the swing clip's hit keytimes
@@ -2276,7 +2353,7 @@ fn play_pickup_animations(
 struct PendingHitReactions(Vec<(Entity, f32)>);
 
 /// How long a popup's hit reaction waits, or `None` when this hit gets no
-/// flinch. Four hits get none:
+/// flinch. Five hits get none:
 ///
 /// - a **killing blow**, answered by the die clip ([`play_death_animations`]);
 ///   playing a reaction first would cut the death animation into a twitch.
@@ -2291,12 +2368,13 @@ struct PendingHitReactions(Vec<(Entity, f32)>);
 ///   the interruption this pass is here to remove.
 /// - what an **ailment** takes, which is no blow: the original only shows the
 ///   number [F OpenVSRO, e404152d5].
+/// - a **part** of a hit on another, which no blow at this body went with [U].
 ///
 /// Deciding it here is what keeps them in step: the knockdown rides the very
 /// popup this reads, so both are queued from one place with one delay and
 /// cannot drift apart.
 fn reaction_delay(popup: &DamagePopup) -> Option<f32> {
-    let blow = popup.set != HitcountSet::Ailment;
+    let blow = !matches!(popup.set, HitcountSet::Ailment | HitcountSet::Part { .. });
     (blow && !popup.killing_blow && !popup.blocked && popup.knockdown.is_none())
         .then(|| popup.delay.max(0.0))
 }
@@ -2759,23 +2837,44 @@ fn play_death_animations(
     }
 }
 
-/// Local-player revive (#143): once the death flag clears, drop the frozen die
-/// pose — remove [`DeadWrapper`] from the player's body wrapper and re-arm the
+/// Who was dead already when it came into view lies there: its die clip starts at
+/// the end.
+fn lay_out_fallen_bodies(
+    fallen: Query<&Children, With<Fallen>>,
+    mut bodies: Query<
+        (Entity, BodyAnim, &MovementAnims, &AnimationGraphHandle),
+        (Added<MovementAnims>, Without<DeadWrapper>),
+    >,
+    graphs: Res<Assets<AnimationGraph>>,
+    clips: Res<Assets<AnimationClip>>,
+    mut commands: Commands,
+) {
+    for child in fallen.iter().flat_map(|children| children.iter()) {
+        let Ok((body, mut anim_player, anims, graph)) = bodies.get_mut(child) else {
+            continue;
+        };
+        if let Some(die) = anims.die {
+            let end = clip_duration(die, graph, &graphs, &clips).unwrap_or_default();
+            anim_player.reset();
+            anim_player.switch_to(die).seek_to(end);
+        }
+        commands.entity(body).try_insert(DeadWrapper);
+    }
+}
+
+/// A player who gets up (#143): once it is no longer [`Fallen`], drop the frozen die
+/// pose — remove [`DeadWrapper`] from its body wrapper and re-arm the
 /// movement path (`current` sentinel) so it plays stand/run again next frame.
-/// Only the local player's die pose is ever un-frozen this way; monster corpses
-/// keep theirs until they despawn.
+/// Monster corpses keep theirs until they despawn.
 fn revive_player_animation(
-    death: Res<crate::plugins::hud::death::PlayerDeath>,
-    players: Query<&Children, With<Player>>,
+    mut raised: RemovedComponents<Fallen>,
+    owners: Query<&Children>,
     dead_wrappers: Query<(), With<DeadWrapper>>,
     mut anims: Query<&mut MovementAnims>,
     mut commands: Commands,
 ) {
-    if !death.is_changed() || death.dead {
-        return;
-    }
-    for children in players.iter() {
-        for child in children.iter() {
+    for root in raised.read() {
+        for child in owners.get(root).into_iter().flat_map(|it| it.iter()) {
             if !dead_wrappers.contains(child) {
                 continue;
             }
@@ -3062,6 +3161,65 @@ mod test {
         }
     }
 
+    /// Who was dead when it came into view lies there, and takes a stance again once
+    /// it is raised.
+    #[test]
+    fn a_fallen_body_lies_there_and_gets_up() {
+        let mut app = App::new();
+        app.init_resource::<Assets<AnimationGraph>>()
+            .init_resource::<Assets<AnimationClip>>()
+            .add_systems(
+                Update,
+                (lay_out_fallen_bodies, revive_player_animation).chain(),
+            );
+        let world = app.world_mut();
+        let mut clip = AnimationClip::default();
+        clip.set_duration(2.0);
+        let clip = world.resource_mut::<Assets<AnimationClip>>().add(clip);
+        let (graph, die) = AnimationGraph::from_clip(clip);
+        let graph = world.resource_mut::<Assets<AnimationGraph>>().add(graph);
+        let anims = MovementAnims {
+            stand: die,
+            run: die,
+            walk: None,
+            attacks: Vec::new(),
+            damage: Vec::new(),
+            die: Some(die),
+            pickup: None,
+            stun: None,
+            current: ANIM_TYPE_STAND,
+            group: None,
+        };
+        let body = (
+            anims,
+            AnimationPlayer::default(),
+            AnimationGraphHandle(graph),
+        );
+        let body = world.spawn(body).id();
+        let root = world.spawn(Fallen).add_child(body).id();
+        app.update();
+        let lies = app.world().entity(body);
+        assert!(lies.contains::<DeadWrapper>());
+        let clip = lies.get::<AnimationPlayer>().unwrap().animation(die);
+        assert_eq!(clip.map(|clip| clip.seek_time()), Some(2.0));
+
+        app.world_mut().entity_mut(root).remove::<Fallen>();
+        app.update();
+        let stands = app.world().entity(body);
+        assert!(!stands.contains::<DeadWrapper>());
+        assert_eq!(stands.get::<MovementAnims>().unwrap().current, u32::MAX);
+    }
+
+    #[test]
+    fn an_emote_ends_with_the_first_step() {
+        let holds = holds_the_body;
+        assert!(holds(ClipPriority::Emote, false, Gait::Standing));
+        assert!(!holds(ClipPriority::Emote, false, Gait::Running));
+        assert!(!holds(ClipPriority::Emote, true, Gait::Standing));
+        // A swing goes on over a step.
+        assert!(holds(ClipPriority::Action, false, Gait::Running));
+    }
+
     /// An avoided hit landed nothing, so it gets no flinch — otherwise every
     /// blocked blow would twitch the body mid-combo, which is the interruption
     /// the ranking above is here to stop.
@@ -3077,12 +3235,11 @@ mod test {
             ..hit.clone()
         };
         assert_eq!(reaction_delay(&blocked), None);
-        // ...nor does what an ailment takes.
-        let burnt = DamagePopup {
-            set: HitcountSet::Ailment,
-            ..hit
-        };
-        assert_eq!(reaction_delay(&burnt), None);
+        // ...nor does what an ailment takes, or a part of a hit on another.
+        for set in [HitcountSet::Ailment, HitcountSet::Part { own: true }] {
+            let taken = DamagePopup { set, ..hit.clone() };
+            assert_eq!(reaction_delay(&taken), None);
+        }
     }
 }
 

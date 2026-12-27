@@ -1,5 +1,9 @@
 //! A character plays a quest in-process.
 
+mod gather;
+mod gifts;
+mod party;
+
 use packets::agent::character_data::{
     ActiveQuest, QuestObjective, OBJECTIVE_COMPLETED, OBJECTIVE_DONE, OBJECTIVE_OPEN,
 };
@@ -14,8 +18,8 @@ use super::journal::Journals;
 use crate::features::testing::{
     character, enter, frames, loading, npc, on_store, own_record, send, shard, steps, wire,
 };
-use crate::quests::tests::{given, given_with};
-use crate::refdata::RefData;
+use crate::quests::tests::{given, given_again, given_apart, given_with};
+use crate::refdata::{RefData, PARTY};
 use crate::store::{AccountId, Character};
 use crate::world::{SessionId, World};
 
@@ -25,13 +29,16 @@ const SOLDIER: u32 = 2033;
 /// Who gives the hunt for wolves from level 5 on.
 const HUNTRESS: u32 = 7500;
 
-/// The quests that are given, with the two that give them by the hero.
+/// Who asks for the molars of tigers from level 13 on.
+const MERCHANT: u32 = 2010;
+
+/// The quests that are given, with the three that give them by the hero.
 fn refdata() -> RefData {
     with_givers(given())
 }
 
 fn with_givers(mut refdata: RefData) -> RefData {
-    for model in [SOLDIER, HUNTRESS] {
+    for model in [SOLDIER, HUNTRESS, MERCHANT] {
         let row = format!("{model}\t25000\t350.0\t0.0\t1400.0");
         refdata.add_npcs(&row).unwrap();
     }
@@ -180,7 +187,12 @@ fn a_denied_quest_is_offered_again() {
 /// The character takes the hunt for weasels. What its client is sent for that,
 /// before it ends the talk.
 fn take(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
-    talk(world, session);
+    take_from(world, session, SOLDIER)
+}
+
+/// [`take`] with the first quest of the NPC `model`.
+fn take_from(world: &mut World, session: SessionId, model: u32) -> Vec<(u16, Vec<u8>)> {
+    talk_to(world, session, model);
     choose(world, session, 0);
     let taken = choose(world, session, 0);
     choose(world, session, 0);
@@ -223,18 +235,44 @@ fn hunted(kills: u32, line: u8) -> ActiveQuest {
     quest
 }
 
-/// The blocks of the type `quest_type` of the hunt changed.
-fn change(quest_type: u8, blocks: ActiveQuest) -> (u16, Vec<u8>) {
+/// The blocks of the type `quest_type` of the quest `id` changed.
+fn change(id: u32, quest_type: u8, blocks: ActiveQuest) -> (u16, Vec<u8>) {
     wire(QuestJournalUpdate {
         kind: QUEST_UPDATE_CHANGE,
-        quest_id: 5,
+        quest_id: id,
         quest: Some(ActiveQuest {
-            ref_id: 5,
+            ref_id: id,
             achievements: 0x10,
             quest_type,
             ..blocks
         }),
     })
+}
+
+fn state(id: u32, state: u8) -> (u16, Vec<u8>) {
+    let blocks = ActiveQuest {
+        state: Some(state),
+        ..Default::default()
+    };
+    change(id, 0x08, blocks)
+}
+
+fn line(quest: ActiveQuest) -> (u16, Vec<u8>) {
+    let blocks = ActiveQuest {
+        objectives: quest.objectives,
+        ..Default::default()
+    };
+    change(quest.ref_id, 0x10, blocks)
+}
+
+/// The quest `id` is done, and the NPC to go to is `npc`.
+fn done(id: u32, npc: u32) -> (u16, Vec<u8>) {
+    let blocks = ActiveQuest {
+        state: Some(8),
+        target_npcs: vec![npc],
+        ..Default::default()
+    };
+    change(id, 0x48, blocks)
 }
 
 /// Fourteen weasels of either kind. The client learns that the hunt runs with the
@@ -244,38 +282,51 @@ fn change(quest_type: u8, blocks: ActiveQuest) -> (u16, Vec<u8>) {
 fn the_kills_that_a_quest_asks_for_count() {
     const WEASELS: [u32; 2] = [1936, 1937];
     const WOLF: u32 = 5854;
-    let state = |state| ActiveQuest {
-        state: Some(state),
-        ..Default::default()
-    };
-    let line = |kills, line| ActiveQuest {
-        objectives: hunted(kills, line).objectives,
-        ..Default::default()
-    };
     let (mut world, s, uid) = hunter();
     assert_eq!(kill(&mut world, s, uid, WOLF), []);
-    let first = [
-        change(0x08, state(7)),
-        change(0x10, line(1, OBJECTIVE_OPEN)),
-    ];
+    let first = [state(5, 7), line(hunted(1, OBJECTIVE_OPEN))];
     assert_eq!(kill(&mut world, s, uid, WEASELS[0]), first);
     for kills in 2..14 {
-        let more = [change(0x10, line(kills, OBJECTIVE_OPEN))];
+        let more = [line(hunted(kills, OBJECTIVE_OPEN))];
         assert_eq!(kill(&mut world, s, uid, WEASELS[kills as usize % 2]), more);
     }
-    let soldier = ActiveQuest {
-        target_npcs: vec![SOLDIER],
-        ..state(8)
-    };
     let last = [
-        change(0x10, line(14, OBJECTIVE_COMPLETED)),
+        line(hunted(14, OBJECTIVE_COMPLETED)),
         wire(QuestNotice {
             text: "SN_TALK_QNO_CH_SOLDIER_EA1_1_06".to_owned(),
         }),
-        change(0x48, soldier),
+        done(5, SOLDIER),
     ];
     assert_eq!(kill(&mut world, s, uid, WEASELS[0]), last);
     assert_eq!(kill(&mut world, s, uid, WEASELS[1]), []);
+}
+
+/// How many weasels count for each of two lines of the hunt when a hero killed one
+/// of each of these `rarities`.
+fn counted(refdata: RefData, rarities: [u8; 5]) -> [u32; 2] {
+    let (mut world, s, uid) = hero_among(with_givers(refdata), 5);
+    take(&mut world, s);
+    let hero = world.player(uid).unwrap().character.clone();
+    for rarity in rarities {
+        let prey = world.place_monster(1937, hero.position).unwrap();
+        let monster = world.monster_mut(prey).unwrap();
+        monster.data = monster.data.of_rarity(rarity);
+        monster.hurt(uid, 1);
+        world.act(|world| world.killed(uid, prey));
+    }
+    let journal = world.state::<Journals>().0.get(hero.id).unwrap();
+    [1, 2].map(|line| journal.taken[&5].get(&line).copied().unwrap_or(0))
+}
+
+/// Where a quest tells champions from ordinary monsters, each counts for its own
+/// line and a giant for neither. That it came up for a party does not matter. For
+/// any other quest all of them count.
+#[test]
+fn a_champion_counts_for_its_own_line() {
+    let (champion, giant) = (1, 4);
+    let killed = [0, PARTY, champion, champion | PARTY, giant];
+    assert_eq!(counted(given_apart(), killed), [2, 2]);
+    assert_eq!(counted(given(), killed), [5, 0]);
 }
 
 /// The reward is paid before the quest ends, and that before the talk. The
@@ -389,6 +440,50 @@ fn a_quest_can_be_done_as_often_as_its_text_says() {
         }
         assert_eq!(talk(&mut world, s) == [nothing()], times == 3, "{text}");
     }
+}
+
+/// To a hero who has done the quest before it says something else.
+#[test]
+fn an_npc_knows_who_did_its_quest() {
+    let (mut world, s, uid) = hero_among(with_givers(given_again()), 3);
+    talk(&mut world, s);
+    assert_eq!(choose(&mut world, s, 0), [offer()]);
+
+    choose(&mut world, s, 0);
+    choose(&mut world, s, 0);
+    for _ in 0..14 {
+        kill(&mut world, s, uid, 1936);
+    }
+    talk(&mut world, s);
+    choose(&mut world, s, 0);
+    claim(&mut world, s, 5, vec![]);
+
+    talk(&mut world, s);
+    let again = menu(
+        "SN_TALK_QNO_CH_SOLDIER_EA1_1_07",
+        &["SN_TALK_COMMON_ACCEPT", "SN_TALK_COMMON_DENY"],
+    );
+    assert_eq!(choose(&mut world, s, 0), [again]);
+}
+
+/// The wolves come after the weasels here, for which the hero has to be paid.
+#[test]
+fn a_quest_waits_for_the_one_before_it() {
+    let (mut world, s, _) = after(14);
+    world.disconnect(s);
+    let row = |next: &str| format!("QNO_CH_SOLDIER_EA1_1\t<KOR>\t0\t{next}\t");
+    let refdata = with_givers(given_with(&row("xxx"), &row("QNO_EU_CONS_5")));
+    let mut world = on_store(world.take_store(), refdata, |_| {});
+    let (s, _) = enter(&mut world, "Hero");
+    frames(&mut world, s);
+    assert_eq!(talk_to(&mut world, s, HUNTRESS), [nothing()]);
+
+    talk(&mut world, s);
+    choose(&mut world, s, 0);
+    claim(&mut world, s, 5, vec![]);
+    let wolves = menu("SN_NPC_EU_SPECIAL_QS", &["SN_QNO_EU_CONS_5"]);
+    let offered = [(0xB046, vec![1, 2]), wolves];
+    assert_eq!(talk_to(&mut world, s, HUNTRESS), offered);
 }
 
 /// Neither before the quest is done, nor from another NPC, nor for a quest that

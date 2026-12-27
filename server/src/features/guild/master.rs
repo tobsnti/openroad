@@ -43,7 +43,7 @@ fn set_rights(
 
 /// The number of the guild the character `uid` is the master of, and its place
 /// in it.
-fn mastered_by(world: &World, uid: u32) -> Result<(u32, usize), u16> {
+pub(super) fn mastered_by(world: &World, uid: u32) -> Result<(u32, usize), u16> {
     let (number, place) = guild_of(world, uid).ok_or(NOT_IN_A_GUILD)?;
     let is_master = guild(world, number).is_master(place);
     is_master
@@ -67,6 +67,11 @@ fn grant(
     let speakers = members.iter().filter(|m| m.permissions().can_union_chat());
     if speakers.count() > UNION_SPEAKERS {
         return Err(UNION_CHAT_FULL);
+    }
+    let holder = guild(world, number).holder().map(|m| m.member_id);
+    let holder = members.iter().find(|m| Some(m.member_id) == holder);
+    if holder.is_some_and(|m| !m.permissions().can_use_storage()) {
+        return Err(RIGHT_IN_USE);
     }
     if changes.is_empty() {
         return Ok(());

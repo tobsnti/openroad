@@ -30,7 +30,7 @@ use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::system_message::lines;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
-use crate::plugins::net::inventory::{stack_count, Inventory, AMMO_SLOT};
+use crate::plugins::net::inventory::{came_in, Inventory, AMMO_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_INVENTORY;
 use crate::plugins::settings::options::GameOptions;
@@ -110,15 +110,20 @@ pub fn on_inventory_deltas(
             debug!("inventory: slot {} cos state -> {}", msg.slot, state);
             inventory.set_cos_state(msg.slot, state);
         }
+        if let Some(seconds) = msg.duration_seconds {
+            debug!("inventory: slot {} rented for {} s", msg.slot, seconds);
+            inventory.set_rent(msg.slot, seconds);
+        }
         // The blocks the wire decodes but this component has nowhere to put:
-        // `plus`, `variance`, `magic_options`, `duration_seconds` and the u32
-        // behind bit 0x01, whose semantics are [U]. `warn!`, not `debug!`:
+        // `plus`, `variance`, `magic_options` and the u32 behind bit 0x01,
+        // whose semantics are [U]. `warn!`, not `debug!`:
         // these are the bits no capture has shown us a use for, and ammunition
         // consumption is still suspected to ride one of them.
         let unapplied = msg.mask
             & !(InventoryItemUpdate::QUANTITY
                 | InventoryItemUpdate::DURABILITY
-                | InventoryItemUpdate::COS_STATE);
+                | InventoryItemUpdate::COS_STATE
+                | InventoryItemUpdate::DURATION);
         if unapplied != 0 {
             warn!(
                 "inventory: 0x3040 slot {} carries unapplied blocks {:#04x}                  (mask {:#04x})",
@@ -132,6 +137,14 @@ pub fn on_inventory_deltas(
             debug!("inventory: bag capacity -> {}", msg.new_capacity);
             inventory.set_capacity(msg.new_capacity);
         }
+    }
+}
+
+/// A second goes by for the pets that are rented. The bag does not count as changed by it:
+/// who shows the time asks for it again.
+pub fn run_rents(mut inventories: Query<&mut Inventory, With<Player>>) {
+    for mut inventory in &mut inventories {
+        inventory.bypass_change_detection().run_rents(1);
     }
 }
 
@@ -355,7 +368,14 @@ pub fn on_inventory_operation_response(
             }
             // The gold left arrives via 0x304E right before this.
             (Some(InventoryOperationResult::DropGold { .. }), _) => {}
-            (Some(op @ InventoryOperationResult::Pickup { .. }), _) => {
+            (
+                Some(
+                    op @ (InventoryOperationResult::Pickup { .. }
+                    | InventoryOperationResult::GroundToPetToInventory { .. }
+                    | InventoryOperationResult::Given { .. }),
+                ),
+                _,
+            ) => {
                 if let Some(amount) = op.pickup_gold() {
                     // Gold is NOT applied here: the server sends the
                     // authoritative running total in a 0x304E right before
@@ -372,13 +392,7 @@ pub fn on_inventory_operation_response(
                         item.ref_id, item.slot
                     );
                     for mut inventory in inventories.iter_mut() {
-                        // The wire has what the slot holds now, the line tells what came in.
-                        let before = inventory
-                            .get(item.slot)
-                            .filter(|held| held.ref_id == item.ref_id)
-                            .and_then(stack_count)
-                            .unwrap_or(0);
-                        let pieces = stack_count(&item).map(|now| now.saturating_sub(before));
+                        let pieces = came_in(&item, inventory.get(item.slot));
                         let name = item_name(&item_data, &names, item.ref_id);
                         log.push(lines::item_gained(&name, pieces, &ui));
                         inventory.gain_item(item.clone());
@@ -424,7 +438,7 @@ pub fn on_inventory_operation_response(
                 _,
             ) => {}
             // A trade moves nothing until it completes; the offer itself is
-            // `hud::exchange`'s, which does not stage anything yet (#36).
+            // `hud::exchange`'s.
             (
                 Some(
                     InventoryOperationResult::InventoryToExchange { .. }
@@ -442,8 +456,7 @@ pub fn on_inventory_operation_response(
                     InventoryOperationResult::GroundToPet { .. }
                     | InventoryOperationResult::PetToPet { .. }
                     | InventoryOperationResult::PetToInventory { .. }
-                    | InventoryOperationResult::InventoryToPet { .. }
-                    | InventoryOperationResult::GroundToPetToInventory { .. },
+                    | InventoryOperationResult::InventoryToPet { .. },
                 ),
                 _,
             ) => {}
@@ -472,7 +485,7 @@ pub fn on_inventory_operation_response(
 /// `SpawnedFromResource` for `DetachResource` to match on. Matching the pending
 /// half by its `item <code name>` `Name` (as the unequip path used to) could
 /// only ever find that half, and only while the spelling agreed.
-fn remove_attached_item(
+pub(crate) fn remove_attached_item(
     commands: &mut Commands,
     pending: &Query<(Entity, &PendingItemAttachment, &ChildOf)>,
     character: Entity,
@@ -490,7 +503,7 @@ fn remove_attached_item(
 
 /// The character's body wrapper — the child holding the [`SkeletonBinding`]
 /// that attachments hang under.
-fn body_wrapper(
+pub(crate) fn body_wrapper(
     children: &Query<&Children>,
     wrappers: &Query<(), With<SkeletonBinding>>,
     character: Entity,
@@ -1020,7 +1033,8 @@ mod test {
         log.iter().map(|line| line.text.as_str()).collect()
     }
 
-    /// The wire has what the slot holds now, the line tells what came in.
+    /// The wire has what the slot holds now, the line tells what came in, from
+    /// the ground or as a gift of the server.
     #[test]
     fn a_pickup_is_told_by_name_and_pieces() {
         const POTION: u32 = 4;
@@ -1060,6 +1074,12 @@ mod test {
             let operation = InventoryOperationResult::pickup(&item, &items);
             pick_up(&mut app, operation.expect("the data fits the class"));
         }
+        let gift = InventoryItem {
+            slot: 15,
+            ..potions(5)
+        };
+        let operation = InventoryOperationResult::given(&gift, &items);
+        pick_up(&mut app, operation.expect("the data fits the class"));
         app.insert_resource(crate::plugins::textdata::Tables {
             item_data: items,
             text_names: names,
@@ -1073,6 +1093,7 @@ mod test {
                 "item [HP Potion 20 pieces]gained.",
                 "item [HP Potion 30 pieces]gained.",
                 "item [Blade]gained.",
+                "item [HP Potion 5 pieces]gained.",
             ]
         );
     }

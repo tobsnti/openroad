@@ -1,50 +1,36 @@
-//! Guild storage (guild warehouse) session state: the client half of the
-//! 0x7250 / 0x7251 / 0x7252 / 0xB250 / 0x3253 / 0x3255 / 0x3254 family.
+//! The storage of the player's guild, as far as the server has told.
 //!
-//! Idea: this is the guild analogue of `hud::storage`, with one structural
-//! difference that decides the shape of the code — **the item stream is a
-//! reply, not a push the server volunteers**. The original's 0xB250 success
-//! arm sends 0x7252 itself (`sro_client.exe@0088f630` → `@00820980`,
-//! `docs/net-guild-storage-0x7250.md`), so a consumer that opens and then
-//! waits for 0x3253 waits forever. Hence [`on_guild_storage_response`] is the
-//! system that asks for the contents.
+//! Idea: one member at a time has it open, and nobody else gets in until that member closes it. So
+//! the window comes with the server's word that it is open (0xB250), and whatever takes the window
+//! away closes the storage too (0x7251).
 //!
-//! The rest mirrors the personal warehouse deliberately: the 0x3255 chunks are
-//! meaningless alone and accumulate in [`GuildStorageDataBuffer`] until the
-//! 0x3254 marker parses them, and the three handlers are `.chain()`ed —
-//! unordered, `end` parses before `chunk` has filled the buffer, which is the
-//! exact defect `docs/net-storage-0x3047-0x3049.md:162-165` records for the
-//! personal family.
+//! The player picks its line at an NPC for guilds (`npc_dialog::guild`). When the NPC agrees, the
+//! client asks for the storage (0x7250), and once it is open for what lies there (0x7252)
+//! [F OpenVSRO, e404152d5]: its gold (0x3253), its items in parts (0x3255) and the end (0x3254).
+//! These usually come in one frame, so the systems that read them are chained.
 //!
-//! **No window.** `GDR_GUILDSTORAGEROOM` is explicitly not ported
-//! (`net-storage-0x3047-0x3049.md:227`), so this decodes into the model and
-//! stops there — that is the doc's own minimal first step. What *is* visible
-//! is the refusal path, which is where the player otherwise sees nothing.
-//!
-//! Nothing here is capture-verified: no `packet_dump/*.log` exists for any of
-//! the seven opcodes and go-sro implements none of them.
+//! The level of the guild and the right of the member are the server's to check. Its refusals say
+//! which of them it was.
 
 use bevy::prelude::*;
 
 use packets::agent::character_data::ItemSection;
-use packets::agent::guild::GuildPermissions;
 use packets::agent::guild_storage::{
-    parse_guild_storage_items, GuildStorageCloseRequest, GuildStorageDataBegin,
-    GuildStorageDataChunk, GuildStorageDataEnd, GuildStorageListRequest, GuildStorageOpenRequest,
-    GuildStorageResponse,
+    parse_guild_storage_items, GuildStorageCloseRequest, GuildStorageCloseResponse,
+    GuildStorageDataBegin, GuildStorageDataChunk, GuildStorageDataEnd, GuildStorageListRequest,
+    GuildStorageListResponse, GuildStorageOpenRequest, GuildStorageResponse,
 };
 use packets::agent::prelude::{InventoryOperationResponse, InventoryOperationResult};
 use packets::hexdump;
 
 use crate::net::out::NetOut;
-use crate::plugins::error_text::{Refusal, GUILD_LEVEL_TOO_LOW, GUILD_NOT_PERMITTED};
-use crate::plugins::hud::npc_dialog::model::{NpcDialogState, OpenGuildStorage};
+use crate::plugins::error_text::Refusal;
+use crate::plugins::hud::inventory::model::InventoryState;
+use crate::plugins::hud::npc_dialog::model::{end_talk, NpcDialogState, OpenGuildStorage};
 use crate::plugins::hud::storage::model::STORAGE_SLOTS_PER_PAGE;
 use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
-use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::entities::NetworkId;
-use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
@@ -56,10 +42,8 @@ pub const IN_USE_KEY: &str = "UIIT_MSG_GUILD_WAREHOUSE_USE";
 pub const IN_USE_FALLBACK: &str =
     "At the moment guild member %s is using guild storage, so it cannot be opened.";
 
-/// The guild level the client's own string names as the minimum
-/// (`UIIT_MSG_GUILD_WAREHOUSE_LIMIT`, and the dialog label "(level 2 or
-/// above)"). Sourced, not chosen.
-pub const MIN_GUILD_LEVEL: u8 = 2;
+/// The server has the storage open for this character already.
+const STORAGE_OPEN_ALREADY: u16 = 0x4C47;
 
 /// The 0x3255 chunks between a 0x3253 begin and its 0x3254 end.
 #[derive(Resource, Default)]
@@ -67,8 +51,7 @@ pub struct GuildStorageDataBuffer(pub Vec<u8>);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct GuildStorageSession {
-    /// The warehouse NPC the session belongs to — the 0x7251 close needs the
-    /// same id the 0x7250 open carried.
+    /// The NPC it is open at, which every request about it names.
     pub npc: Entity,
     pub npc_id: u32,
 }
@@ -77,6 +60,9 @@ pub struct GuildStorageSession {
 /// `ui.rs` renders (#185, #190).
 #[derive(Resource, Default)]
 pub struct GuildStorageState {
+    /// Where the player asked for the storage, until the server answers.
+    pub asked: Option<GuildStorageSession>,
+    /// Where it is open. The window is there as long as this is.
     pub session: Option<GuildStorageSession>,
     /// Slots + the guild account's gold, mirrored ONLY from server packets,
     /// reusing [`Inventory`] exactly like the personal warehouse does.
@@ -95,137 +81,127 @@ impl GuildStorageState {
         let slots = self.items.size();
         slots.div_ceil(STORAGE_SLOTS_PER_PAGE).max(1)
     }
-}
 
-/// Why an open attempt did not reach the wire. Split out so the gate is
-/// testable without a Bevy `App` and without a connection.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GuildStorageGate {
-    Allowed,
-    /// The player is in no guild, or is not in the pushed roster.
-    NotAMember,
-    /// In the guild, without the `Storage = 8` bit.
-    NotAuthorized,
-    /// Guild level below [`MIN_GUILD_LEVEL`].
-    GuildLevelTooLow,
-}
-
-/// The client-side gate the original advertises in its own strings: guild
-/// membership, then the level, then the `Storage` permission bit
-/// (`GUILD_PERMISSION_STORAGE = 8`, `xBot/…/SRGuildMember.cs:35`).
-///
-/// Deviation, stated (ADR-0009): the *server* is authoritative here and would
-/// refuse anyway. The client pre-check exists because the refusal it would send
-/// back is an uncaptured error code we could not map to a message, whereas
-/// these three strings are in the player's own data.
-pub fn gate(level: Option<u8>, permissions: Option<GuildPermissions>) -> GuildStorageGate {
-    let (Some(level), Some(permissions)) = (level, permissions) else {
-        return GuildStorageGate::NotAMember;
-    };
-    if level < MIN_GUILD_LEVEL {
-        return GuildStorageGate::GuildLevelTooLow;
+    /// The window goes, and the next member gets in.
+    pub fn close(&mut self, out: &NetOut) {
+        if let Some(session) = self.session.take() {
+            self.synced = false;
+            release(out, session.npc_id);
+        }
     }
-    if !permissions.can_use_storage() {
-        return GuildStorageGate::NotAuthorized;
-    }
-    GuildStorageGate::Allowed
 }
 
-/// The dialog's "Use guild storage." option: check the gate, then ask the
-/// server to open (0x7250).
-#[allow(clippy::too_many_arguments)]
+/// 0x7251: the storage is not open for this character any longer.
+fn release(out: &NetOut, npc_unique_id: u32) {
+    info!("guild storage: closing (0x7251) at npc {npc_unique_id}");
+    out.send(GuildStorageCloseRequest { npc_unique_id });
+}
+
+/// The NPC agreed to open the storage, so the client asks the server for it (0x7250).
 pub fn open_guild_storage(
     mut requests: MessageReader<OpenGuildStorage>,
     npcs: Query<&NetworkId>,
-    players: Query<&CharacterInfo, With<Player>>,
-    roster: Res<GuildRoster>,
     out: NetOut,
     mut state: ResMut<GuildStorageState>,
-    mut buffer: ResMut<GuildStorageDataBuffer>,
-    mut refusals: MessageWriter<Refusal>,
 ) {
-    for OpenGuildStorage { npc } in requests.read() {
-        let Ok(network_id) = npcs.get(*npc) else {
-            warn!("guild storage: OpenGuildStorage for an entity without a network id");
+    for &OpenGuildStorage { npc } in requests.read() {
+        let Ok(&NetworkId(npc_id)) = npcs.get(npc) else {
             continue;
         };
-        let name = players.single().ok().and_then(|info| info.name.clone());
-        let permissions = name.as_deref().and_then(|n| roster.permissions_for(n));
-        match gate(roster.level(), permissions) {
-            GuildStorageGate::Allowed => {}
-            GuildStorageGate::GuildLevelTooLow => {
-                refusals.write(Refusal::Guild(GUILD_LEVEL_TOO_LOW));
-                continue;
-            }
-            GuildStorageGate::NotAuthorized | GuildStorageGate::NotAMember => {
-                refusals.write(Refusal::Guild(GUILD_NOT_PERMITTED));
-                continue;
-            }
-        }
-        state.session = Some(GuildStorageSession {
-            npc: *npc,
-            npc_id: network_id.0,
-        });
-        state.items = Inventory::default();
-        state.synced = false;
-        buffer.0.clear();
-        info!("guild storage: opening (0x7250) at npc {}", network_id.0);
+        info!("guild storage: opening (0x7250) at npc {npc_id}");
+        state.asked = Some(GuildStorageSession { npc, npc_id });
         out.send(GuildStorageOpenRequest {
-            npc_unique_id: network_id.0,
+            npc_unique_id: npc_id,
         });
     }
 }
 
-/// 0xB250 — the ack, and the packet that makes this family different: on
-/// success the original **immediately sends 0x7252**, and the item stream is
-/// the answer to that. On the in-use arm it names the member holding the
-/// guild-wide lock.
+/// 0xB250: the storage is open, or it is not and the talk ends [F OpenVSRO, 3fd41c714]. An open
+/// one shows its window next to the inventory, and the client asks for what lies there.
+///
+/// The server may still have the storage open for this character though the window is gone, as a
+/// teleport closes nothing. That it closes then, and the next try succeeds, is **ours**.
+#[allow(clippy::too_many_arguments)]
 pub fn on_guild_storage_response(
     mut reader: MessageReader<GuildStorageResponse>,
     tables: Res<Tables>,
+    ids: Query<&NetworkId>,
     out: NetOut,
-    state: Res<GuildStorageState>,
+    mut state: ResMut<GuildStorageState>,
+    mut dialog: ResMut<NpcDialogState>,
+    mut inventory: ResMut<InventoryState>,
     mut log: ResMut<SystemMessageLog>,
     mut refusals: MessageWriter<Refusal>,
 ) {
-    let ui_strings = &tables.ui_strings;
     for msg in reader.read() {
-        if !msg.is_success() {
-            match msg.lock_holder() {
-                Some(holder) => {
-                    let text =
-                        format_template(ui_strings.get_or(IN_USE_KEY, IN_USE_FALLBACK), &[holder]);
-                    warn!("guild storage: in use by '{holder}' (0xB250 0x4C48)");
-                    log.tell(text);
-                }
-                None => {
-                    warn!(
-                        "guild storage: open refused (0xB250 result {}, error {:#06X})",
-                        msg.result,
-                        msg.error_code.unwrap_or_default()
-                    );
-                    refusals.write_batch(msg.error_code.map(Refusal::Guild));
-                }
-            }
-            continue;
-        }
-        let Some(session) = state.session.as_ref() else {
-            warn!("guild storage: unsolicited 0xB250 success — no open session, not listing");
+        let Some(asked) = state.asked.take() else {
+            debug!("guild storage: 0xB250 that nobody waits for: {msg:?}");
             continue;
         };
-        // [U] which value the original echoes: its 0xB250 arm stores a `u32`
-        // read from `FUN_00778b70()` (a client-side getter, NOT a field of the
-        // packet — 0xB250's success arm carries no body) and 0x7252 sends
-        // that. The NPC id we opened with is the only u32 this side of the
-        // exchange has; resolving observation is one `packet_dump/0x7252`
-        // capture from the original client against a live guild warehouse.
-        info!(
-            "guild storage: requesting contents (0x7252, storage_id = npc {})",
-            session.npc_id
-        );
-        out.send(GuildStorageListRequest {
-            storage_id: session.npc_id,
-        });
+        let npc_id = asked.npc_id;
+        if msg.is_success() {
+            if dialog.npc() != Some(asked.npc) {
+                // the player left while the answer was on its way
+                release(&out, npc_id);
+                continue;
+            }
+            *state = GuildStorageState {
+                session: Some(asked),
+                ..default()
+            };
+            inventory.open = true;
+            info!("guild storage: requesting contents (0x7252) at npc {npc_id}");
+            out.send(GuildStorageListRequest {
+                npc_unique_id: npc_id,
+            });
+            continue;
+        }
+        warn!("guild storage: refused: {msg:?}");
+        match msg.lock_holder() {
+            Some(holder) => {
+                let row = tables.ui_strings.get_or(IN_USE_KEY, IN_USE_FALLBACK);
+                log.tell(format_template(row, &[holder]));
+            }
+            None => {
+                refusals.write_batch(msg.error_code.map(Refusal::Guild));
+            }
+        }
+        if msg.error_code == Some(STORAGE_OPEN_ALREADY) {
+            release(&out, npc_id);
+        }
+        end_talk(&out, &ids, &mut dialog);
+    }
+}
+
+/// 0xB251: the answer to a close (0x7251). The window is gone by then, so there is only a refusal
+/// to tell.
+pub fn on_guild_storage_closed(
+    mut reader: MessageReader<GuildStorageCloseResponse>,
+    mut refusals: MessageWriter<Refusal>,
+) {
+    for msg in reader.read() {
+        refusals.write_batch(msg.error_code.map(Refusal::Guild));
+    }
+}
+
+/// 0xB252: the server does not send what lies in the storage. The original does nothing with it.
+/// Here the storage closes and the talk ends (**ours**): otherwise an empty window would keep
+/// everyone else out.
+pub fn on_guild_storage_list_refused(
+    mut reader: MessageReader<GuildStorageListResponse>,
+    ids: Query<&NetworkId>,
+    out: NetOut,
+    mut state: ResMut<GuildStorageState>,
+    mut dialog: ResMut<NpcDialogState>,
+    mut refusals: MessageWriter<Refusal>,
+) {
+    for msg in reader.read() {
+        let Some(code) = msg.error_code else {
+            continue;
+        };
+        refusals.write(Refusal::Guild(code));
+        state.close(&out);
+        end_talk(&out, &ids, &mut dialog);
     }
 }
 
@@ -314,64 +290,164 @@ pub fn on_guild_storage_end(
     }
 }
 
-/// Guild storage is a **guild-wide exclusive lock** — that is why the family
-/// has a close opcode at all (`0xB250` error `0x4C48` names whoever holds it).
-/// So leaving the NPC's dialog must send 0x7251; a session we forget to close
-/// locks the warehouse for the whole guild.
+/// The storage closes with the talk: the player walked away, or picked another target.
 pub fn close_guild_storage_with_dialog(
     dialog: Res<NpcDialogState>,
     out: NetOut,
     mut state: ResMut<GuildStorageState>,
 ) {
-    let Some(session) = state.session.as_ref() else {
-        return;
-    };
-    if dialog.npc() == Some(session.npc) {
-        return;
+    let open_at = state.session.as_ref().map(|session| session.npc);
+    if open_at.is_some() && dialog.npc() != open_at {
+        state.close(&out);
     }
-    let npc_id = session.npc_id;
-    state.session = None;
-    state.synced = false;
-    info!("guild storage: closing (0x7251) at npc {npc_id}");
-    out.send(GuildStorageCloseRequest {
-        npc_unique_id: npc_id,
-    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::net::connection::{AgentConnection, SilkroadConnection};
+    use crate::plugins::hud::npc_dialog::model::{DialogPage, GUILD};
+    use packets::agent::guild_storage::GUILD_STORAGE_IN_USE;
+    use std::net::TcpStream;
 
-    /// The three refusals the client's own strings distinguish. A missing
-    /// roster is NOT "no permissions": the player may simply not be in a
-    /// guild, and the original has a different string for each.
+    const OPENED: GuildStorageResponse = GuildStorageResponse {
+        result: 1,
+        error_code: None,
+        holder_name: None,
+    };
+
+    /// The NPC with the unique id 7 has agreed to open the storage, and the client has asked the
+    /// server for it. The stream is the other end of the connection.
+    fn asked() -> (App, TcpStream) {
+        let (connection, peer) = SilkroadConnection::loopback();
+        let mut app = App::new();
+        let read = (
+            open_guild_storage,
+            on_guild_storage_response,
+            on_guild_storage_list_refused,
+            close_guild_storage_with_dialog,
+        );
+        app.init_resource::<GuildStorageState>()
+            .init_resource::<InventoryState>()
+            .init_resource::<SystemMessageLog>()
+            .init_resource::<Tables>()
+            .add_message::<OpenGuildStorage>()
+            .add_message::<GuildStorageResponse>()
+            .add_message::<GuildStorageListResponse>()
+            .add_message::<Refusal>()
+            .add_systems(Update, read.chain());
+        app.world_mut().spawn((connection, AgentConnection));
+        let npc = app.world_mut().spawn(NetworkId(7)).id();
+        app.insert_resource(NpcDialogState::Open {
+            npc,
+            page: DialogPage::Options,
+            offers: vec![GUILD],
+        });
+        app.world_mut().write_message(OpenGuildStorage { npc });
+        app.update();
+        assert_eq!(sent(&mut app), [0x7250]);
+        (app, peer)
+    }
+
+    fn answer(app: &mut App, answer: GuildStorageResponse) {
+        app.world_mut().write_message(answer);
+        app.update();
+    }
+
+    /// What went out since the last look. Each of it names the NPC.
+    fn sent(app: &mut App) -> Vec<u16> {
+        let mut connections = app.world_mut().query::<&SilkroadConnection>();
+        let queued = connections.single(app.world()).expect("one").queued();
+        let to_npc = |(_, body): &(u16, Vec<u8>)| body[..] == [7, 0, 0, 0];
+        assert!(queued.iter().all(to_npc), "{queued:?}");
+        queued.into_iter().map(|(opcode, _)| opcode).collect()
+    }
+
+    fn is_open(app: &App) -> bool {
+        app.world()
+            .resource::<GuildStorageState>()
+            .session
+            .is_some()
+    }
+
     #[test]
-    fn the_gate_separates_membership_level_and_permission() {
-        assert_eq!(gate(None, None), GuildStorageGate::NotAMember);
-        assert_eq!(
-            gate(Some(5), None),
-            GuildStorageGate::NotAMember,
-            "in a guild whose roster does not list us is still not a member"
-        );
-        assert_eq!(
-            gate(Some(1), Some(GuildPermissions(GuildPermissions::ALL))),
-            GuildStorageGate::GuildLevelTooLow,
-            "UIIT_MSG_GUILD_WAREHOUSE_LIMIT: level 2 or higher"
-        );
-        assert_eq!(
-            gate(Some(2), Some(GuildPermissions(GuildPermissions::JOIN))),
-            GuildStorageGate::NotAuthorized
-        );
-        assert_eq!(
-            gate(Some(2), Some(GuildPermissions(GuildPermissions::STORAGE))),
-            GuildStorageGate::Allowed
-        );
-        // the master sentinel is every bit set, so it passes without the
-        // named bit being special-cased
-        assert_eq!(
-            gate(Some(2), Some(GuildPermissions(GuildPermissions::MASTER))),
-            GuildStorageGate::Allowed
-        );
+    fn the_storage_is_open_from_the_servers_word_to_the_end_of_the_talk() {
+        let (mut app, _peer) = asked();
+        assert!(!is_open(&app));
+
+        answer(&mut app, OPENED);
+        assert!(is_open(&app));
+        assert_eq!(sent(&mut app), [0x7252]);
+
+        app.insert_resource(NpcDialogState::Closed);
+        app.update();
+        assert!(!is_open(&app));
+        assert_eq!(sent(&mut app), [0x7251]);
+    }
+
+    #[test]
+    fn a_storage_that_opens_after_the_talk_closes_again() {
+        let (mut app, _peer) = asked();
+        app.insert_resource(NpcDialogState::Closed);
+        answer(&mut app, OPENED);
+        assert!(!is_open(&app));
+        assert_eq!(sent(&mut app), [0x7251]);
+    }
+
+    /// The storage that is still open from an earlier talk closes, so that the next try succeeds.
+    #[test]
+    fn a_refusal_ends_the_talk() {
+        for (code, goes_out) in [
+            (0x4C4A, vec![0x704B]),
+            (STORAGE_OPEN_ALREADY, vec![0x7251, 0x704B]),
+        ] {
+            let (mut app, _peer) = asked();
+            let refused = GuildStorageResponse {
+                result: 2,
+                error_code: Some(code),
+                holder_name: None,
+            };
+            answer(&mut app, refused);
+            assert_eq!(sent(&mut app), goes_out, "{code:#06x}");
+            let world = app.world_mut();
+            assert_eq!(
+                *world.resource::<NpcDialogState>(),
+                NpcDialogState::Closed,
+                "{code:#06x}"
+            );
+            let mut refusals = world.resource_mut::<Messages<Refusal>>();
+            let told: Vec<Refusal> = refusals.drain().collect();
+            assert_eq!(told, [Refusal::Guild(code)]);
+        }
+    }
+
+    #[test]
+    fn the_player_reads_who_has_the_storage_open() {
+        let (mut app, _peer) = asked();
+        let in_use = GuildStorageResponse {
+            result: 2,
+            error_code: Some(GUILD_STORAGE_IN_USE),
+            holder_name: Some("Grunt".into()),
+        };
+        answer(&mut app, in_use);
+        let log = app.world().resource::<SystemMessageLog>();
+        let lines: Vec<&str> = log.iter().map(|line| line.text.as_str()).collect();
+        let line =
+            "At the moment guild member Grunt is using guild storage, so it cannot be opened.";
+        assert_eq!(lines, [line]);
+    }
+
+    #[test]
+    fn a_storage_whose_contents_the_server_refuses_closes() {
+        let (mut app, _peer) = asked();
+        answer(&mut app, OPENED);
+        assert_eq!(sent(&mut app), [0x7252]);
+
+        let refused = GuildStorageListResponse::of(Err(0x4C49));
+        app.world_mut().write_message(refused);
+        app.update();
+        assert!(!is_open(&app));
+        assert_eq!(sent(&mut app), [0x7251, 0x704B]);
     }
 
     /// The 0x3255 chunks are meaningless alone. Drive the real systems in
@@ -427,16 +503,6 @@ mod tests {
             "the buffer is consumed, so a second stream cannot inherit it"
         );
     }
-
-    /// The in-use refusal is the one 0xB250 arm the original special-cases,
-    /// and it is only useful *with* the name filled in — an unformatted
-    /// template would show the player a literal `%s`.
-    #[test]
-    fn the_in_use_refusal_names_the_lock_holder() {
-        let text = format_template(IN_USE_FALLBACK, &["Grunt"]);
-        assert!(text.contains("Grunt"), "{text}");
-        assert!(!text.contains("%s"), "{text}");
-    }
 }
 
 /// Apply the guild-warehouse acks (0xB034 ops 29/30/31) to the mirror.
@@ -463,7 +529,7 @@ pub fn on_guild_storage_operation(
                 amount,
             } => {
                 debug!("guild storage: moved {source} -> {target} (x{amount})");
-                state.items.apply_move(source, target, amount, &item_data);
+                state.items.shift(source, target, amount, item_data);
             }
             InventoryOperationResult::InventoryToGuildStorage { source, target } => {
                 let Ok(mut inventory) = inventories.single_mut() else {
@@ -479,7 +545,7 @@ pub fn on_guild_storage_operation(
                 };
                 debug!("guild storage: deposited slot {source} -> guild {target}");
                 item.slot = target;
-                state.items.gain_item(item);
+                state.items.place(item);
             }
             InventoryOperationResult::GuildStorageToInventory { source, target } => {
                 let Some(mut item) = state

@@ -35,16 +35,24 @@ use packets::agent::prelude::{InventoryMoveRequest, InventoryOperationRequest};
 use crate::assets::textdata::itemdata::ItemDataRow;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
+use crate::plugins::cursor::Carried;
+use crate::plugins::hud::exchange::carry::Offer;
+use crate::plugins::hud::exchange::model::ExchangeState;
 use crate::plugins::hud::flipbook::Flipbook;
 use crate::plugins::hud::game_window;
 use crate::plugins::hud::game_window::abs_node;
+use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
 use crate::plugins::hud::inventory::model::InventoryState;
-use crate::plugins::hud::inventory::paperdoll::{PaperDollTarget, PaperDollView, PaperDollYaw};
+use crate::plugins::hud::inventory::paperdoll::{
+    PaperDollTarget, PaperDollView, PaperDollYaw, TurnsPaperDoll,
+};
 use crate::plugins::hud::inventory::tooltip;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
+use crate::plugins::hud::storage::gold::on_bag_gold_button;
 use crate::plugins::hud::underbar::model::PlayerProgress;
-use crate::plugins::hud::window_positions::PersistedWindow;
+use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT, SLOTS_PER_PAGE};
 use crate::plugins::player::Player;
@@ -66,6 +74,10 @@ const UNEQUIPPABLE_TINT: Color = Color::srgb(1.0, 0.45, 0.45);
 /// tooltip's `DEAD_PET_COLOR`, which is red: that one is a warning line, this
 /// is a state wash over the icon.
 const DEAD_PET_TINT: Color = Color::srgb(0.45, 0.6, 0.95);
+
+/// Wash of an item in our side of a trade: the original lays a black shade at
+/// half opacity over its slot [F OpenVSRO, e404152d5: `CIFSlotWithHelp::RenderItemOverlays`].
+const OFFERED_TINT: Color = Color::srgb(0.5, 0.5, 0.5);
 
 // --- Animated icon effects --------------------------------------------------
 //
@@ -150,9 +162,6 @@ const ICON_EFFECT_NASRUN: IconEffectSheet = IconEffectSheet {
 /// the same field and must not be confusable at a glance.
 const PET_SUMMONED_TINT: Color = Color::srgb(0.36, 0.9, 0.45);
 
-/// Screen anchoring of the whole window (right edge, like the vanilla client).
-const WINDOW_RIGHT: f32 = 24.0;
-const WINDOW_TOP: f32 = 60.0;
 /// Gap between the inventory and equipment panels: `GDR_EQUIPMENT` starts at
 /// x 198, 9 after `GDR_INVENTORY`'s 13 + 176 (`ifmainpopup.txt:131,150`).
 const PANEL_GAP: f32 = 9.0;
@@ -169,10 +178,6 @@ const LATTICE_RECT: (f32, f32, f32, f32) = (18.0, 13.0, 144.0, 288.0);
 pub const GRID_COLS: u8 = 4;
 const GRID_ROWS: u8 = 8;
 const CELL: f32 = 36.0;
-/// The slot hole inside a lattice tile spans [2, 30) — the tile's right/
-/// bottom edges (from x/y 30) carry the separator art. Icons fill the hole.
-const ICON_INSET: f32 = 2.0;
-const ICON_SIZE: f32 = 28.0;
 /// GDR_INVENTORY_BTN_MONEY Rect "12,310,20,20" (com_moneybutton.ddj).
 const MONEY_BTN_RECT: (f32, f32, f32, f32) = (12.0, 310.0, 20.0, 20.0);
 /// Gold amount: right-aligned ending a little before the vanilla "Gold"
@@ -328,15 +333,12 @@ pub struct SlotIconEffect {
     pub sheet: &'static str,
 }
 
-/// The stack-count label inside a bag cell.
-#[derive(Component)]
-pub struct SlotCount;
-
 #[derive(Component)]
 pub struct GoldText;
 
 /// The icon following the cursor while an item is carried.
 #[derive(Component)]
+#[require(Carried)]
 pub struct DragGhost;
 
 /// The original client registers exactly **one** drag ghost for the whole UI:
@@ -440,23 +442,20 @@ pub fn spawn_inventory_window(
         camera,
         ui_strings.get_or("UIIT_STT_INVENTORY", "Inventory"),
         (CONTENT_W, CONTENT_H),
-        (WINDOW_RIGHT, WINDOW_TOP),
+        default(),
         s,
     );
     commands
         .entity(window.root)
-        // Hovered so storage withdraws can test "is the pointer over the
-        // inventory window" for the drop-on-panel path
         .insert((
             InventoryRoot,
-            layer::BAG,
-            Hovered::default(),
             // wndpos slot 0: the original persists the whole tabbed MainPopup
             // as one window at one position. We still draw the pages in their
             // own frames, but they now share this slot and are mutually
             // exclusive (`hud::main_popup`), so dragging any page moves "the
             // popup" and the group reopens where the player last put it (#302).
             PersistedWindow(WndPosSlot::MainPopup),
+            Stand::Right,
         ))
         .entry::<Node>()
         .and_modify(|mut node| node.display = Display::None);
@@ -490,7 +489,7 @@ pub fn spawn_inventory_window(
                     spawn_tab_strip(left, &asset_server, &fonts);
                     spawn_inventory_panel(left, &asset_server, &fonts);
                 });
-                spawn_equipment_panel(row, &asset_server, &fonts, paperdoll);
+                spawn_equipment_panel(row, &asset_server, paperdoll);
             });
     });
 
@@ -657,9 +656,9 @@ fn spawn_inventory_panel(
                 .with_children(|cell| {
                     // glow behind, icon on top, count and badge above that
                     // icon, then its animated edge on top, then the count
-                    spawn_slot_icon(cell, ICON_INSET, ICON_SIZE);
-                    spawn_slot_icon_effect(cell, ICON_INSET, ICON_SIZE);
-                    spawn_slot_count(cell, fonts, s);
+                    spawn_slot_icon(cell);
+                    spawn_slot_icon_effect(cell);
+                    cell.spawn(StackCount::default());
                 });
             }
         });
@@ -674,15 +673,25 @@ fn spawn_inventory_panel(
             },
             Pickable::IGNORE,
         ));
+        // no focus or press art exists for it
+        let money_art: Handle<Image> = asset_server.load(MONEY_BTN_DDJ);
         body.spawn((
+            Button,
+            Hovered::default(),
             abs_node(MONEY_BTN_RECT, s),
             ImageNode {
-                image: asset_server.load(MONEY_BTN_DDJ),
+                image: money_art.clone(),
                 image_mode: NodeImageMode::Stretch,
                 ..default()
             },
-            Pickable::IGNORE,
-        ));
+            ImageButtonStyle {
+                normal: money_art.clone(),
+                hover: money_art.clone(),
+                press: money_art,
+                ..default()
+            },
+        ))
+        .observe(on_bag_gold_button);
         let gold_node = abs_node(GOLD_TEXT_RECT, s);
         body.spawn((
             GoldText,
@@ -692,7 +701,7 @@ fn spawn_inventory_panel(
                 font_size: FontSize::Px(text_px(7.5, s)),
                 ..default()
             },
-            TextColor(Color::srgb_u8(255, 217, 128)),
+            TextColor(gold_color(0)),
             TextLayout::justify(Justify::Right),
             Node {
                 justify_content: JustifyContent::FlexEnd,
@@ -714,39 +723,11 @@ fn spawn_inventory_panel(
     });
 }
 
-/// The stack-count label of a slot cell, hidden until [`refresh_inventory`]
-/// finds something to put in it.
-///
-/// Shared by the bag grid and the equipment panel because ammunition equips:
-/// arrows sit in wire slot 7 carrying a stack of up to 10000, so the equipment
-/// holes need the same label the bag has always had.
-fn spawn_slot_count(cell: &mut ChildSpawnerCommands, fonts: &FontAssets, s: f32) {
-    cell.spawn((
-        SlotCount,
-        Text::new(""),
-        TextFont {
-            font: fonts.nine.clone().into(),
-            font_size: FontSize::Px(text_px(6.0, s)),
-            ..default()
-        },
-        TextColor(Color::WHITE),
-        Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(2.0 * s),
-            top: Val::Px(1.0 * s),
-            ..default()
-        },
-        Visibility::Hidden,
-        Pickable::IGNORE,
-    ));
-}
-
 /// Right panel: equipment frame, paper-doll view, the 13 slots and the
 /// paper-doll rotate buttons.
 fn spawn_equipment_panel(
     root: &mut ChildSpawnerCommands,
     asset_server: &AssetServer,
-    fonts: &FontAssets,
     paperdoll: Handle<Image>,
 ) {
     let s = hud_scale();
@@ -782,7 +763,7 @@ fn spawn_equipment_panel(
                     image_mode: NodeImageMode::Tiled {
                         tile_x: true,
                         tile_y: true,
-                        stretch_value: 1.0,
+                        stretch_value: s,
                     },
                     ..default()
                 },
@@ -833,11 +814,11 @@ fn spawn_equipment_panel(
                     // placeholder art, then the icon, then its animated edge: a
                     // Seal item you are *wearing* is as rare as one in the bag,
                     // and the bag was the only grid that said so.
-                    spawn_slot_icon(cell, (EQ_SLOT_SIZE - ICON_SIZE) / 2.0, ICON_SIZE);
-                    spawn_slot_icon_effect(cell, (EQ_SLOT_SIZE - ICON_SIZE) / 2.0, ICON_SIZE);
+                    spawn_slot_icon(cell);
+                    spawn_slot_icon_effect(cell);
                     // Equipment stacks: ammunition is the one equippable
                     // expendable, and slot 7 holds a quiver of up to 10000.
-                    spawn_slot_count(cell, fonts, s);
+                    cell.spawn(StackCount::default());
                 });
         }
 
@@ -858,8 +839,8 @@ fn spawn_equipment_panel(
                     Visibility::Hidden,
                 ))
                 .with_children(|cell| {
-                    spawn_slot_icon(cell, (EQ_SLOT_SIZE - ICON_SIZE) / 2.0, ICON_SIZE);
-                    spawn_slot_icon_effect(cell, (EQ_SLOT_SIZE - ICON_SIZE) / 2.0, ICON_SIZE);
+                    spawn_slot_icon(cell);
+                    spawn_slot_icon_effect(cell);
                 })
                 .observe(tooltip::on_slot_over)
                 .observe(tooltip::on_slot_out)
@@ -891,10 +872,11 @@ fn spawn_equipment_panel(
             });
 
         // paper-doll rotation buttons
-        for (rect, stem, step) in [
-            (ROTATE_LEFT_RECT, "left", -1.0f32),
-            (ROTATE_RESET_RECT, "reset", 0.0),
-            (ROTATE_RIGHT_RECT, "right", 1.0),
+        let speed = TurnsPaperDoll::SPEED;
+        for (rect, stem, turns) in [
+            (ROTATE_LEFT_RECT, "left", Some(TurnsPaperDoll(-speed))),
+            (ROTATE_RESET_RECT, "reset", None),
+            (ROTATE_RIGHT_RECT, "right", Some(TurnsPaperDoll(speed))),
         ] {
             let style = ImageButtonStyle {
                 normal: asset_server.load(format!("{ROTATE_DIR}{stem}_button.ddj")),
@@ -902,25 +884,23 @@ fn spawn_equipment_panel(
                 press: asset_server.load(format!("{ROTATE_DIR}{stem}_button_press.ddj")),
                 ..Default::default()
             };
-            panel
-                .spawn((
-                    Button,
-                    Hovered::default(),
-                    abs_node(rect, s),
-                    ImageNode {
-                        image: style.normal.clone(),
-                        image_mode: NodeImageMode::Stretch,
-                        ..default()
-                    },
-                    style,
-                ))
-                .observe(move |_: On<Activate>, mut yaw: ResMut<PaperDollYaw>| {
-                    if step == 0.0 {
-                        yaw.0 = 0.0;
-                    } else {
-                        yaw.0 += step * PaperDollYaw::STEP;
-                    }
-                });
+            let mut button = panel.spawn((
+                Button,
+                Hovered::default(),
+                abs_node(rect, s),
+                ImageNode {
+                    image: style.normal.clone(),
+                    image_mode: NodeImageMode::Stretch,
+                    ..default()
+                },
+                style,
+            ));
+            match turns {
+                Some(turns) => button.insert(turns),
+                None => button.observe(|_: On<Activate>, mut yaw: ResMut<PaperDollYaw>| {
+                    yaw.0 = 0.0;
+                }),
+            };
         }
     });
 }
@@ -997,11 +977,7 @@ pub struct IconEffects<'w, 's> {
             &'static mut SlotIconEffect,
             &'static mut ImageNode,
         ),
-        (
-            Without<SlotIcon>,
-            Without<SlotCount>,
-            Without<InventoryTabCell>,
-        ),
+        (Without<SlotIcon>, Without<InventoryTabCell>),
     >,
     /// Reads the `MATTR_NASRUN_*` options that select the Nasrun sheet.
     tables: Res<'w, Tables>,
@@ -1067,22 +1043,14 @@ impl IconEffects<'_, '_> {
 /// Sized and positioned to the icon rather than the cell: the sheets are 32x32
 /// tiles authored for the icon box, so stretching one across the whole cell
 /// would misalign the art with what it decorates.
-fn spawn_slot_icon_effect(cell: &mut ChildSpawnerCommands, inset: f32, size: f32) {
-    let s = hud_scale();
+fn spawn_slot_icon_effect(cell: &mut ChildSpawnerCommands) {
     cell.spawn((
         SlotIconEffect {
             flipbook: ICON_EFFECT_RARE.flipbook(DEFAULT_ICON_EFFECT_FRAME_MS),
             // No sheet loaded yet; the first `apply` fills it in.
             sheet: "",
         },
-        Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(inset * s),
-            top: Val::Px(inset * s),
-            width: Val::Px(size * s),
-            height: Val::Px(size * s),
-            ..default()
-        },
+        over_slot(),
         ImageNode {
             image: Handle::default(),
             image_mode: NodeImageMode::Stretch,
@@ -1093,18 +1061,10 @@ fn spawn_slot_icon_effect(cell: &mut ChildSpawnerCommands, inset: f32, size: f32
     ));
 }
 
-fn spawn_slot_icon(cell: &mut ChildSpawnerCommands, inset: f32, size: f32) {
-    let s = hud_scale();
+fn spawn_slot_icon(cell: &mut ChildSpawnerCommands) {
     cell.spawn((
         SlotIcon,
-        Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(inset * s),
-            top: Val::Px(inset * s),
-            width: Val::Px(size * s),
-            height: Val::Px(size * s),
-            ..default()
-        },
+        over_slot(),
         ImageNode {
             image: Handle::default(),
             image_mode: NodeImageMode::Stretch,
@@ -1287,10 +1247,12 @@ pub fn inventory_needs_refresh(
     state: Res<InventoryState>,
     tables: Res<Tables>,
     progress: Res<PlayerProgress>,
+    exchange: Res<ExchangeState>,
     fresh: Query<(), Added<InventoryRoot>>,
 ) -> bool {
     !changed.is_empty()
         || state.is_changed()
+        || exchange.is_changed()
         || tables.is_changed()
         || progress.is_changed()
         || !fresh.is_empty()
@@ -1300,37 +1262,11 @@ pub fn inventory_needs_refresh(
 /// page, equipment icons, tab visibility/art and the gold amount. Reads the
 /// player's [`Inventory`] component; without one (dev sandbox, pre-0x3013)
 /// everything renders empty.
-/// The number a slot should display, or `None` for an item that does not
-/// stack. Shared by the bag grid and the equipment panel — ammunition equips,
-/// so "stackable" and "in an equipment slot" are not mutually exclusive.
-fn stack_label(data: Option<&ItemTypeData>) -> Option<u32> {
-    match data? {
-        ItemTypeData::Expendable { stack_count, .. } => Some(*stack_count as u32),
-        ItemTypeData::MagicCube { elixir_count } => Some(*elixir_count),
-        _ => None,
-    }
-}
-
-/// Write a slot's count label. A single item shows no number (vanilla only
-/// labels real stacks), which is also why an ordinary worn sword stays bare
-/// now that equipment cells carry a label at all.
-fn apply_slot_count(text: &mut Text, visibility: &mut Visibility, count: Option<u32>) {
-    match count {
-        Some(count) if count > 1 => {
-            let value = count.to_string();
-            if text.0 != value {
-                text.0 = value;
-            }
-            *visibility = Visibility::Inherited;
-        }
-        _ => *visibility = Visibility::Hidden,
-    }
-}
-
 #[allow(clippy::type_complexity)]
 pub fn refresh_inventory(
     mut state: ResMut<InventoryState>,
     inventories: Query<&Inventory, With<Player>>,
+    exchange: Res<ExchangeState>,
     wearer: Wearer,
     tables: Res<Tables>,
     asset_server: Res<AssetServer>,
@@ -1342,18 +1278,10 @@ pub fn refresh_inventory(
         (With<SlotIcon>, Without<InventoryTabCell>),
     >,
     mut effects: IconEffects,
-    mut counts: Query<
-        (&mut Text, &mut Visibility),
-        (
-            With<SlotCount>,
-            Without<SlotIcon>,
-            Without<InventoryTabCell>,
-            Without<GoldText>,
-        ),
-    >,
+    mut counts: Query<&mut StackCount>,
     mut tabs: Query<(&InventoryTabCell, &mut ImageNode, &mut Node), Without<SlotIcon>>,
     mut tab_labels: Query<(&InventoryTabLabel, &mut TextColor)>,
-    mut gold: Query<&mut Text, (With<GoldText>, Without<SlotCount>)>,
+    mut gold: Query<(&mut Text, &mut TextColor), (With<GoldText>, Without<InventoryTabLabel>)>,
 ) {
     let item_data = &tables.item_data;
     let empty = Inventory::default();
@@ -1379,7 +1307,9 @@ pub fn refresh_inventory(
         // (the server refuses the summon until it is revived). The dead-pet
         // check comes first — it is a property of *this* scroll's pet, where
         // the equip check is about the character.
+        let trade = exchange.session.as_ref();
         let tint = match row {
+            _ if trade.is_some_and(|session| session.offers(slot)) => OFFERED_TINT,
             _ if item.is_some_and(|item| item.data.cos_is_dead()) => DEAD_PET_TINT,
             Some(row) if !can_equip(row, player_level, player_gender, &item_data, inventory) => {
                 UNEQUIPPABLE_TINT
@@ -1393,7 +1323,7 @@ pub fn refresh_inventory(
         // the spawned COS entity back to the slot (there is none, and growth
         // re-keys the pet's ref id anyway).
         let effect = icon.is_some().then(|| effects.select(row, item)).flatten();
-        let count = stack_label(item.map(|item| &item.data));
+        let count = StackCount::of(item, item_data);
         for child in children.iter() {
             if let Ok((mut image, mut visibility)) = icons.get_mut(child) {
                 match &icon {
@@ -1405,8 +1335,8 @@ pub fn refresh_inventory(
                     None => *visibility = Visibility::Hidden,
                 }
             }
-            if let Ok((mut text, mut visibility)) = counts.get_mut(child) {
-                apply_slot_count(&mut text, &mut visibility, count);
+            if let Ok(mut shown) = counts.get_mut(child) {
+                shown.set_if_neq(count);
             }
             effects.apply(&asset_server, child, effect);
         }
@@ -1420,7 +1350,7 @@ pub fn refresh_inventory(
         // Equipped ammunition carries a stack (slot 7, up to 10000), so this
         // loop needs the bag's count treatment too — without it an equipped
         // quiver rendered as a bare icon with no quantity at all.
-        let count = stack_label(item.map(|item| &item.data));
+        let count = StackCount::of(item, item_data);
         for child in children.iter() {
             if let Ok((mut image, mut visibility)) = icons.get_mut(child) {
                 match &icon {
@@ -1431,8 +1361,8 @@ pub fn refresh_inventory(
                     None => *visibility = Visibility::Hidden,
                 }
             }
-            if let Ok((mut text, mut visibility)) = counts.get_mut(child) {
-                apply_slot_count(&mut text, &mut visibility, count);
+            if let Ok(mut shown) = counts.get_mut(child) {
+                shown.set_if_neq(count);
             }
             effects.apply(&asset_server, child, effect);
         }
@@ -1483,10 +1413,11 @@ pub fn refresh_inventory(
         }
     }
 
-    for mut text in gold.iter_mut() {
+    for (mut text, mut color) in gold.iter_mut() {
         let value = format_thousands(inventory.gold);
         if text.0 != value {
             text.0 = value;
+            color.0 = gold_color(inventory.gold);
         }
     }
 }
@@ -1523,18 +1454,6 @@ fn on_tab_activate(
             state.active_page = tab.page;
         }
     }
-}
-
-pub fn format_thousands(value: u64) -> String {
-    let digits = value.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
 }
 
 // --- Item carrying (pick up / drop) -----------------------------------------
@@ -1798,7 +1717,7 @@ fn begin_carry(
     let icon: Handle<Image> = asset_server.load(icon);
     state.drag = Some(slot);
 
-    let size = ICON_SIZE * hud_scale();
+    let size = SLOT_SIZE * hud_scale();
     commands.spawn(drag_ghost_bundle(
         "Inventory Drag Ghost",
         icon,
@@ -1974,6 +1893,7 @@ pub fn on_slot_press(
     store: Res<crate::plugins::hud::store::model::StoreState>,
     tables: Res<Tables>,
     mut modes: ArmedModes,
+    offer: Offer,
     mut item_uses: MessageWriter<crate::plugins::hud::underbar::cast::UseItemRequest>,
     mut commands: Commands,
 ) {
@@ -1983,6 +1903,12 @@ pub fn on_slot_press(
     let Some(slot) = wire_slot_of(press.entity, &grid, &equip, &state) else {
         return;
     };
+    // What we offered in a trade is out of reach until that ends. And a press that
+    // puts down something else than a bag item lifts none.
+    let was_idle = state.drag.is_none();
+    if was_idle && (offer.holds(slot) || !ghosts.is_empty()) {
+        return;
+    }
     if press.button != PointerButton::Primary {
         // A right-click while carrying just cancels the carry.
         if state.drag.is_some() {
@@ -2050,7 +1976,9 @@ pub fn on_slot_press(
         });
         return;
     }
-    let was_idle = state.drag.is_none();
+    if was_idle && offer.put_by_alt(slot) {
+        return;
+    }
     match state.drag {
         None => {
             let cursor = press.pointer.position;
@@ -2314,7 +2242,7 @@ pub fn update_drag_ghost(
     let Some(cursor) = windows.single().ok().and_then(|w| w.cursor_position()) else {
         return;
     };
-    let size = ICON_SIZE * hud_scale();
+    let size = SLOT_SIZE * hud_scale();
     for mut node in ghosts.iter_mut() {
         node.left = Val::Px(cursor.x - size / 2.0);
         node.top = Val::Px(cursor.y - size / 2.0);
@@ -2867,13 +2795,5 @@ mod test {
         // and prefers a free one when there is one
         let one_free = inventory(vec![item(11, 200)]);
         assert_eq!(equip_target_slot(RING, &one_free), Some(12));
-    }
-
-    #[test]
-    fn thousands_grouping() {
-        assert_eq!(format_thousands(0), "0");
-        assert_eq!(format_thousands(999), "999");
-        assert_eq!(format_thousands(1000), "1,000");
-        assert_eq!(format_thousands(123_456_789), "123,456,789");
     }
 }

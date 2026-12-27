@@ -32,7 +32,8 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::FontAssets;
-use crate::plugins::hud::game_window::spawn_blacksquare;
+use crate::plugins::hud::focus::{HudDialog, HudWindow};
+use crate::plugins::hud::game_window::{box_ground, spawn_blacksquare};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{
     modal_plate_node, modal_scrim_node, plate_node, spawn_modal_frame,
@@ -354,9 +355,10 @@ pub fn sync_appearance_change(
         )
     };
 
-    // Captured out of the button loop so the root can point Enter at Confirm
-    // (`hud::focus::HudDialog`).
+    // Captured out of the button loop so the root can point Enter and Escape at
+    // them.
     let mut confirm_button = None;
+    let mut close_button = None;
     let root = commands
         .spawn((
             AppearanceChangeWindow,
@@ -386,10 +388,7 @@ pub fn sync_appearance_change(
                         Pickable::IGNORE,
                     ));
                     for rect in [BG1, BG2, BG3] {
-                        plate.spawn(img(
-                            rect,
-                            format!("{ART}ifcommon/bg_tile/com_bg_tile_b.ddj"),
-                        ));
+                        plate.spawn(box_ground(&asset_server, rect, s));
                     }
 
                     // the preview column
@@ -527,6 +526,7 @@ pub fn sync_appearance_change(
                             confirm_button = Some(button.id());
                         } else {
                             button.observe(on_cancel);
+                            close_button = Some(button.id());
                         }
                         button.with_children(|button| {
                             button.spawn((
@@ -546,10 +546,10 @@ pub fn sync_appearance_change(
                 });
         })
         .id();
-    if let Some(confirm_button) = confirm_button {
+    if let Some((confirm_button, close_button)) = confirm_button.zip(close_button) {
         commands
             .entity(root)
-            .insert(crate::plugins::hud::focus::HudDialog { confirm_button });
+            .insert((HudDialog { confirm_button }, HudWindow { close_button }));
     }
 }
 

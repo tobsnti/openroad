@@ -23,7 +23,7 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::LineHeight;
 use bevy::time::Real;
-use bevy::ui::{InteractionDisabled, Pressed, UiTargetCamera};
+use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::prelude::{
@@ -36,7 +36,7 @@ use crate::assets::FontAssets;
 use crate::net::connection::AgentConnection;
 use crate::net::out::NetOut;
 use crate::plugins::error_text::Refusal;
-use crate::plugins::hud::game_window::abs_node;
+use crate::plugins::hud::game_window::{abs_node, box_ground};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{
     modal_interior, modal_plate_node, modal_scrim_node, spawn_modal_frame,
@@ -114,9 +114,6 @@ const NET_OFF_BUTTON: (f32, f32, f32, f32) = (112.0, 99.0, 76.0, 24.0);
 /// top of their 12 px line, as the message's do below its authored y 52, so
 /// the title's line starts at 11.
 const NET_OFF_TITLE: (f32, f32, f32, f32) = (0.0, 11.0, NET_OFF_PLATE.0, 12.0);
-/// The family's background tile (`Section = Create`, :10), over the shell's
-/// interior.
-const NET_OFF_BG_DDJ: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_b.ddj";
 const NET_OFF_BUTTON_DDJ: &str = "media://interface/ifcommon/com_button.ddj";
 
 /// Root marker of the system window.
@@ -155,7 +152,6 @@ impl Plugin for SystemWindowPlugin {
             Update,
             (
                 toggle_system_window,
-                update_button_visuals,
                 cancel_logout_on_move,
                 on_logout_response,
                 tick_logout_countdown,
@@ -292,7 +288,7 @@ pub(crate) fn spawn_system_window(
 }
 
 /// Spawn one labelled button at the given y offset, wired to `observer`. The
-/// button swaps its texture on hover/press via `update_button_visuals`.
+/// button swaps its texture on hover/press via `sro_ui::skin`.
 fn spawn_button<M: Send + Sync + 'static>(
     parent: &mut RelatedSpawnerCommands<ChildOf>,
     text: &str,
@@ -422,31 +418,6 @@ fn on_close(
     mut commands: Commands,
 ) {
     despawn_window(&mut commands, &window);
-}
-
-/// Swap each button's texture to match its interaction state. Mirrors ui_v2's
-/// `update_image_button_visuals`, which only runs in the intro scenes; the
-/// system window lives in GameWorld and needs its own.
-fn update_button_visuals(
-    mut buttons: Query<(
-        &Hovered,
-        Has<Pressed>,
-        Has<InteractionDisabled>,
-        &ImageButtonStyle,
-        &mut ImageNode,
-    )>,
-) {
-    for (hovered, pressed, disabled, style, mut image) in buttons.iter_mut() {
-        let target = match (disabled, pressed, hovered.get()) {
-            (true, _, _) => &style.normal,
-            (_, true, _) => &style.press,
-            (_, _, true) => &style.hover,
-            _ => &style.normal,
-        };
-        if image.image != *target {
-            image.image = target.clone();
-        }
-    }
 }
 
 // --- Logout flow ------------------------------------------------------------
@@ -754,15 +725,7 @@ fn spawn_net_off_box(
                 .spawn(modal_plate_node(w, h, s))
                 .with_children(|plate| {
                     spawn_modal_frame(plate, asset_server, w, h, s);
-                    plate.spawn((
-                        abs_node(modal_interior(w, h), s),
-                        ImageNode {
-                            image: asset_server.load(NET_OFF_BG_DDJ),
-                            image_mode: NodeImageMode::Stretch,
-                            ..default()
-                        },
-                        Pickable::IGNORE,
-                    ));
+                    plate.spawn(box_ground(asset_server, modal_interior(w, h), s));
                     plate.spawn(title);
                     plate.spawn(message);
                     plate

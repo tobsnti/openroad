@@ -1,13 +1,12 @@
-//! Six Key Map shortcuts whose targets the game already had: Community (`U`),
-//! Help (`H`), Academy (`L`), Sit/Stand (`N`), Reply Whisper (`R`) and Auto
-//! Pickup (`G`).
+//! Shortcuts whose targets the game already had: Community (`U`), Help (`H`),
+//! Academy (`L`), Sit/Stand (`N`), Reply Whisper (`R`), Auto Pickup (`G`), the
+//! last target (unbound) and the next sight mode (`F9`).
 //!
 //! Idea: a key here adds no behaviour of its own. It goes through the entry
 //! point its target already has — the window's `open` flag that the under-bar
 //! menu, the bar's Community button and the System window's Help flip; the
-//! [`SitStandToggle`] the action panel's sit slot raises; the whisper prefill a
-//! click on a sender's name runs; the [`PickupOrder`] of a click on an item —
-//! so a key and its button cannot drift apart.
+//! [`ActionOrder`] a slot of the action window gives; the whisper prefill a
+//! click on a sender's name runs — so a key and its button cannot drift apart.
 //! The three windows share one table rather than a toggle system each.
 
 use bevy::input_focus::InputFocus;
@@ -15,20 +14,22 @@ use bevy::prelude::*;
 use bevy::text::EditableText;
 
 use super::academy::AcademyWindowState;
+use super::action::{ActionOrder, ACTION_COMMAND_AUTO_GET, ACTION_COMMAND_SIT_STAND};
 use super::chat::input::prefill_whisper_input;
 use super::chat::model::ChatState;
 use super::chat::ui::ChatInputBox;
 use super::community::model::CommunityState;
 use super::game_guide::GameGuideWindowState;
-use crate::plugins::animation_sit::SitStandToggle;
-use crate::plugins::combat::PickupOrder;
+use super::system_message::model::SystemMessageLog;
+use super::toast::{ShowToast, ToastKind};
+use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::net::entities::RemoteEntity;
-use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::{
     text_field_focused, KEY_ACADEMY, KEY_AUTO_PICKUP, KEY_COMMUNITY, KEY_HELP, KEY_REPLY_WHISPER,
-    KEY_SIT_STAND,
+    KEY_SIT_STAND, KEY_TARGET_RECENT,
 };
-use crate::plugins::settings::options::GameOptions;
+use crate::plugins::settings::options::{GameOptions, SightMode};
+use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
 
 fn pressed(options: &GameOptions, keys: &ButtonInput<KeyCode>, id: u16) -> bool {
@@ -62,15 +63,24 @@ pub fn toggle_windows(
     }
 }
 
-/// Raise the toggle the action panel's sit slot raises; `hud::action` sends it.
-pub fn sit_stand(
+/// Order what a slot of the action window does: sit or stand, or pick up the
+/// nearest item.
+pub fn order_actions(
     keys: Res<ButtonInput<KeyCode>>,
     options: Res<GameOptions>,
     chat: Res<ChatState>,
-    mut toggle: MessageWriter<SitStandToggle>,
+    mut orders: MessageWriter<ActionOrder>,
 ) {
-    if pressed(&options, &keys, KEY_SIT_STAND) && !chat.input_open {
-        toggle.write(SitStandToggle);
+    if chat.input_open {
+        return;
+    }
+    for (id, command) in [
+        (KEY_SIT_STAND, ACTION_COMMAND_SIT_STAND),
+        (KEY_AUTO_PICKUP, ACTION_COMMAND_AUTO_GET),
+    ] {
+        if pressed(&options, &keys, id) {
+            orders.write(ActionOrder(command));
+        }
     }
 }
 
@@ -91,37 +101,64 @@ pub fn reply_whisper(
     }
 }
 
-/// How far from the character [`pick_up`] looks for an item
+/// Select again what was selected before, if it is still there
 /// [F OpenVSRO, e404152d5].
-const PICK_UP_RANGE: f32 = 50.0;
-
-/// Order the nearest item, as a click on it does. Whether it may be taken is
-/// the server's to say.
-pub fn pick_up(
+pub fn last_target(
     keys: Res<ButtonInput<KeyCode>>,
     options: Res<GameOptions>,
-    chat: Res<ChatState>,
-    player: Query<&Transform, With<Player>>,
-    things: Query<(Entity, &RemoteEntity, &Transform), Without<Player>>,
-    mut pickups: MessageWriter<PickupOrder>,
+    there: Query<(), With<RemoteEntity>>,
+    mut selected: ResMut<SelectedEntity>,
+    mut now: Local<Option<Entity>>,
+    mut before: Local<Option<Entity>>,
 ) {
-    if !pressed(&options, &keys, KEY_AUTO_PICKUP) || chat.input_open {
+    if selected.0.is_some() && selected.0 != *now {
+        *before = *now;
+    }
+    *now = selected.0;
+    if !pressed(&options, &keys, KEY_TARGET_RECENT) {
         return;
     }
-    let Ok(player) = player.single() else {
-        return;
-    };
-    let items = things
-        .iter()
-        .filter(|(_, kind, _)| matches!(kind, RemoteEntity::Item));
-    let far = |at: &Transform| at.translation.distance(player.translation);
-    let near = items
-        .map(|(item, _, at)| (far(at), item))
-        .filter(|(far, _)| *far < PICK_UP_RANGE)
-        .min_by(|(a, _), (b, _)| a.total_cmp(b));
-    if let Some((_, item)) = near {
-        pickups.write(PickupOrder(item));
+    if let Some(target) = before.filter(|target| there.contains(*target)) {
+        selected.0 = Some(target);
     }
+}
+
+/// What the game says of a sight mode, in the order of [`SightMode::ALL`].
+const SIGHTS_TOLD: [(&str, &str); 3] = [
+    (
+        "UIIT_STT_CHANGED_SIGHT_FREE_DESC",
+        "Camera angle has been set to Free visual point",
+    ),
+    (
+        "UIIT_STT_CHANGED_SIGHT_THIRD_PERSON_DESC",
+        "Camera angle has been set to Fixed behind of character",
+    ),
+    (
+        "UIIT_STT_CHANGED_SIGHT_QUARTER_VIEW_DESC",
+        "Camera angle has been set to Fixed height point",
+    ),
+];
+
+/// `F9` takes the next sight mode of the options window and says which
+/// [F OpenVSRO, e404152d5].
+pub fn next_sight(
+    keys: Res<ButtonInput<KeyCode>>,
+    tables: Res<Tables>,
+    mut options: ResMut<GameOptions>,
+    mut log: ResMut<SystemMessageLog>,
+    mut toasts: MessageWriter<ShowToast>,
+) {
+    if !keys.just_pressed(KeyCode::F9) {
+        return;
+    }
+    let sight = options.camera.sight;
+    let now = SightMode::ALL.iter().position(|mode| *mode == sight);
+    let next = now.map_or(0, |now| (now + 1) % SightMode::ALL.len());
+    options.camera.sight = SightMode::ALL[next];
+    let (key, english) = SIGHTS_TOLD[next];
+    let text = tables.ui_strings.get_or(key, english);
+    log.tell(text);
+    toasts.write(ShowToast::new(ToastKind::Warning, text));
 }
 
 pub struct ShortcutsPlugin;
@@ -130,7 +167,13 @@ impl Plugin for ShortcutsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             Update,
-            (toggle_windows, sit_stand, reply_whisper, pick_up)
+            (
+                toggle_windows,
+                order_actions,
+                reply_whisper,
+                last_target,
+                next_sight,
+            )
                 .run_if(not(text_field_focused))
                 .run_if(in_state(SceneState::GameWorld)),
         );
@@ -139,36 +182,22 @@ impl Plugin for ShortcutsPlugin {
 
 #[cfg(test)]
 mod tests {
-    use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
     use bevy::input::ButtonState;
     use bevy::input_focus::FocusCause;
     use bevy::text::TextEdit;
     use bevy::ui_widgets::Activate;
 
     use super::*;
-    use crate::plugins::hud::action::{ActionSlot, ACTION_COMMAND_SIT_STAND};
+    use crate::plugins::combat::PickupOrder;
+    use crate::plugins::hud::action::ActionSlot;
     use crate::plugins::hud::underbar::cast::UseItemRequest;
     use crate::plugins::hud::underbar::model::{QuickSlots, SlotAction};
-    use crate::plugins::hud::window_smoke::hud_app;
+    use crate::plugins::hud::window_smoke::{hud_app, key};
+    use crate::plugins::player::Player;
 
-    /// One frame with `key_code` going down or up, as the window reports it.
-    fn key(app: &mut App, key_code: KeyCode, state: ButtonState) {
-        app.world_mut().write_message(KeyboardInput {
-            key_code,
-            logical_key: Key::Unidentified(NativeKey::Unidentified),
-            state,
-            text: None,
-            repeat: false,
-            window: Entity::PLACEHOLDER,
-        });
-        app.update();
-    }
-
-    fn sit_toggles(app: &mut App) -> usize {
-        app.world_mut()
-            .resource_mut::<Messages<SitStandToggle>>()
-            .drain()
-            .count()
+    fn ordered(app: &mut App) -> Vec<ActionOrder> {
+        let mut orders = app.world_mut().resource_mut::<Messages<ActionOrder>>();
+        orders.drain().collect()
     }
 
     /// The five keys pressed through `InputPlugin`, in the HUD as the game runs
@@ -195,9 +224,10 @@ mod tests {
             key(&mut app, key_code, ButtonState::Released);
         }
 
-        // N raises what the action panel's sit slot raises.
+        // N orders what the action panel's sit slot orders.
+        let sit = [ActionOrder(ACTION_COMMAND_SIT_STAND)];
         key(&mut app, KeyCode::KeyN, ButtonState::Pressed);
-        assert_eq!(sit_toggles(&mut app), 1, "N raised no sit/stand toggle");
+        assert_eq!(ordered(&mut app), sit);
         key(&mut app, KeyCode::KeyN, ButtonState::Released);
         let mut slots = app.world_mut().query_filtered::<Entity, With<ActionSlot>>();
         let slot = slots
@@ -209,7 +239,7 @@ mod tests {
             .expect("a slot is an ActionSlot")
             .command_id = Some(ACTION_COMMAND_SIT_STAND);
         app.world_mut().trigger(Activate { entity: slot });
-        assert_eq!(sit_toggles(&mut app), 1, "the sit slot raised no toggle");
+        assert_eq!(ordered(&mut app), sit);
 
         // R addresses the chat input to the last whisper's sender.
         app.world_mut()
@@ -247,6 +277,47 @@ mod tests {
         assert_eq!(used(&mut app), 0);
         app.world_mut().resource_mut::<InputFocus>().clear();
         assert_eq!(used(&mut app), 1);
+    }
+
+    /// Back and forth between two targets, until the one before is gone.
+    #[test]
+    fn the_last_target_is_selected_again() {
+        let mut app = hud_app();
+        let mut options = app.world_mut().resource_mut::<GameOptions>();
+        assert!(options.bind_key(KEY_TARGET_RECENT, KeyCode::F5));
+        let [first, second] = [(); 2].map(|()| app.world_mut().spawn(RemoteEntity::Monster).id());
+        for target in [first, second] {
+            app.world_mut().resource_mut::<SelectedEntity>().0 = Some(target);
+            app.update();
+        }
+        let again = |app: &mut App| {
+            key(app, KeyCode::F5, ButtonState::Pressed);
+            key(app, KeyCode::F5, ButtonState::Released);
+            app.world().resource::<SelectedEntity>().0
+        };
+        assert_eq!(again(&mut app), Some(first));
+        assert_eq!(again(&mut app), Some(second));
+        app.world_mut().despawn(first);
+        assert_eq!(again(&mut app), Some(second));
+    }
+
+    /// Three times `F9` goes once around, and each is told.
+    #[test]
+    fn f9_goes_through_the_sight_modes() {
+        let mut app = hud_app();
+        let mut seen = Vec::new();
+        for _ in SightMode::ALL {
+            key(&mut app, KeyCode::F9, ButtonState::Pressed);
+            key(&mut app, KeyCode::F9, ButtonState::Released);
+            seen.push(app.world().resource::<GameOptions>().camera.sight);
+        }
+        assert_eq!(
+            seen,
+            [SightMode::ThirdPerson, SightMode::Quarter, SightMode::Free]
+        );
+        let log = app.world().resource::<SystemMessageLog>();
+        let told: Vec<&str> = log.iter().map(|line| line.text.as_str()).collect();
+        assert_eq!(told, [1, 2, 0].map(|mode| SIGHTS_TOLD[mode].1));
     }
 
     /// Not the monster that stands closer, and nothing beyond its reach.
