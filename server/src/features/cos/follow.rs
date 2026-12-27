@@ -10,9 +10,8 @@ use std::mem;
 use super::fetch::BUSY;
 use super::own;
 use crate::companion::{Companion, Task};
-use crate::features::movement::api::{gait, Motion};
+use crate::features::movement::api::{gait, in_reach, Motion};
 use crate::registrar::Registrar;
-use crate::sight::{in_sight, square};
 use crate::tick::{fires, Stage};
 use crate::walk::{distance, heading, in_world, short_of, span};
 use crate::world::World;
@@ -72,7 +71,8 @@ fn away(world: &World, pet: &Companion) -> f32 {
 
 /// The pet `uid` runs to the side of its owner, and as far beyond as that one still
 /// goes, if this is the shorter way. It is as fast as its owner, and faster if it was
-/// left behind. One that is out of its owner's sight is with it at once.
+/// left behind. One that is two regions off, or not in the same dungeon, is with it at
+/// once.
 fn come(world: &mut World, uid: u32) {
     /// How many radii of its body it stays off its owner.
     const SIDE: f32 = 2.4;
@@ -88,7 +88,7 @@ fn come(world: &mut World, uid: u32) {
     let pet = world.companion(uid).expect("just seen");
     let owner = world.player(pet.owner).expect("a pet has an owner");
     let at = owner.character.position;
-    if !in_sight(square(pet.position), square(at)) {
+    if !in_reach(pet.position.region, at.region) {
         return world.bring_companion(uid, at);
     }
     let left_behind = away(world, pet) >= LEFT_BEHIND;

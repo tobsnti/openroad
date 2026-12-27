@@ -122,7 +122,7 @@ fn way(world: &World, uid: u32, goal: Point) -> Walk {
 
 /// Whether a character in region `from` can set out for region `to`: for its own
 /// or one of the eight around it, but not into a dungeon or out of it.
-fn in_reach(from: u16, to: u16) -> bool {
+pub(crate) fn in_reach(from: u16, to: u16) -> bool {
     if is_dungeon(from) || is_dungeon(to) {
         return from == to;
     }

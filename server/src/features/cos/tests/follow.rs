@@ -90,6 +90,28 @@ fn a_pet_goes_around_corners_after_its_owner() {
     assert!(stands && away <= 66.0, "it is at {x}, {z}");
 }
 
+/// The wolf comes through three rooms of 40 units each.
+#[test]
+fn a_pet_runs_after_its_owner_in_a_dungeon() {
+    let inside = |name, x| {
+        let mut character = character(name, x, 1419.0);
+        character.position.region = 0x8001;
+        character
+    };
+    let mut hero = inside("Hero", 100.0);
+    hero.bag = vec![Item::one(FLUTE, 7488)];
+    let mut refdata = refdata();
+    for x in [100.0, 60.0, 20.0] {
+        let room = Position { x, ..hero.position };
+        refdata.ground = refdata.ground.with_floor(room, 0.0, 8);
+    }
+    let (mut world, who) = shard(refdata, |_| {}, vec![hero, inside("Ada", 90.0)]);
+    let wolf = called(&mut world, [who[0], who[1]]);
+    world.player_mut(who[0].1).unwrap().character.position.x = 20.0;
+    steps(&mut world, 90);
+    assert_eq!(at(&world, wolf), (27.2, 1419.0, true));
+}
+
 /// From 80 units on it is faster than an owner who runs, and runs after one who
 /// walks.
 #[test]
@@ -136,20 +158,22 @@ fn a_pet_stands_at_a_wall_until_there_is_a_way() {
     assert!(stands && (1468.0..1469.0).contains(&z), "it is at {z}");
 }
 
+/// From the next region it runs, though its owner does not see it there.
 #[test]
-fn a_pet_out_of_sight_is_with_its_owner_at_once() {
+fn a_pet_two_regions_off_is_with_its_owner_at_once() {
     let (mut world, [(hero, uid), _], wolf) = pair();
     let place = world.player(uid).unwrap().character.position;
     let (x, z) = sector(REGION);
-    let far = Position {
-        region: region_id(x + 2, z),
-        ..place
+    let mut from = |off| {
+        let region = region_id(x + off, z);
+        world.bring_companion(wolf, Position { region, ..place });
+        assert_eq!(opcodes(&frames(&mut world, hero)), [0x3016]);
+        steps(&mut world, 3);
+        let told = opcodes(&frames(&mut world, hero));
+        (told, world.companion(wolf).unwrap().position == place)
     };
-    world.bring_companion(wolf, far);
-    assert_eq!(opcodes(&frames(&mut world, hero)), [0x3016]);
-    steps(&mut world, 3);
-    assert_eq!(opcodes(&frames(&mut world, hero)), [0x3015, 0xB023]);
-    assert_eq!(world.companion(wolf).unwrap().position, place);
+    assert_eq!(from(2), (vec![0x3015, 0xB023], true));
+    assert_eq!(from(1), (vec![], false));
 }
 
 /// It comes from beyond 60 units, and for its owner alone.
