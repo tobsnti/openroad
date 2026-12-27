@@ -1,8 +1,6 @@
 //! The trade between the towns. Hero and Kiro stand by two traders, of whom the
 //! first sells silk for 100 and the second pays 200 for it.
 
-use std::collections::BTreeMap;
-
 use packets::agent::inventory::{
     CargoBuyRequest, CargoSellRequest, InventoryOperationRequest, InventoryOperationResult,
     StoreBuyBackRequest, StoreBuyRequest, StoreSellRequest,
@@ -15,12 +13,12 @@ use packets::Packet;
 
 use super::{npc, npc_row};
 use crate::features::inventory::api::answer;
+use crate::features::testing::transport::{add_transport, load, transport_is_out, SUITS};
 use crate::features::testing::{
     character, enter, frames, on_store, row, send, shard, steps, unnumbered, wire,
 };
 use crate::outfit::SUIT_SLOT;
 use crate::refdata::RefData;
-use crate::registrar::{Cargo, Registrar};
 use crate::store::{Character, Item};
 use crate::talk::occupation;
 use crate::tick::STEPS_PER_SECOND;
@@ -34,8 +32,6 @@ const SMITH: u32 = 2003;
 
 const SILK: u32 = 100;
 const HERB: u32 = 102;
-/// The suits of the traders, the thieves and the hunters.
-const SUITS: [u32; 3] = [201, 202, 203];
 
 /// Where the traders sell the silk, the pearl and the herb.
 const SILKS: u8 = 0;
@@ -66,9 +62,6 @@ fn refdata() -> RefData {
         ("100", "SILK", ["3", "8", "1"]),
         ("101", "PEARL", ["3", "8", "2"]),
         ("102", "HERB", ["3", "1", "1"]),
-        ("201", "TRADER", ["1", "7", "1"]),
-        ("202", "THIEF", ["1", "7", "2"]),
-        ("203", "HUNTER", ["1", "7", "3"]),
     ] {
         let is = [(1, id), (2, name), (9, "3"), (10, tid[0]), (11, tid[1])];
         let has = [(12, tid[2]), (17, "1"), (26, "100"), (31, "50"), (57, "50")];
@@ -86,50 +79,21 @@ fn refdata() -> RefData {
     ];
     refdata.add_shops(stores).unwrap();
     refdata.add_quotations(QUOTATIONS).unwrap();
+    add_transport(&mut refdata, "2");
     refdata
-}
-
-/// The transport pets of the tests, by the unique ids of their owners.
-#[derive(Default)]
-struct Pets(BTreeMap<u32, Pet>);
-
-struct Pet {
-    size: u8,
-    items: Vec<Item>,
-    in_reach: bool,
-}
-
-/// The unique id of every pet.
-const PET: u32 = 0x00C0_FFEE;
-
-fn keep_pets(r: &mut Registrar) {
-    r.state::<Pets>();
-    r.cargo(
-        |world, uid| {
-            let pet = world.state::<Pets>().0.get(&uid)?;
-            Some(Cargo {
-                pet: PET,
-                size: pet.size,
-                items: &pet.items,
-                in_reach: pet.in_reach,
-            })
-        },
-        |world, uid| {
-            let pets = &mut world.state_mut::<Pets>().0;
-            pets.get_mut(&uid).map(|pet| &mut pet.items)
-        },
-    );
 }
 
 struct Town {
     world: World,
     hero: (SessionId, u32),
     kiro: (SessionId, u32),
+    /// Hero's transport.
+    transport: u32,
 }
 
 impl Town {
-    /// Hero in the suit of a trader, at level 20 and with 1000 gold, has a pet with
-    /// two slots, and Kiro one with silk.
+    /// Hero at level 20 and with 1000 gold has a transport with two slots, and Kiro one
+    /// with silk. Both are traders.
     fn new() -> Town {
         let hero = Character {
             level: 20,
@@ -137,18 +101,21 @@ impl Town {
             equipment: vec![Item::one(SUIT_SLOT, SUITS[0])],
             ..character("Hero", 969.0, 1419.0)
         };
-        let kiro = character("Kiro", 969.0, 1419.0);
-        let (mut world, cast) = shard(refdata(), keep_pets, vec![hero, kiro]);
+        let kiro = Character {
+            equipment: hero.equipment.clone(),
+            ..character("Kiro", 969.0, 1419.0)
+        };
+        let (mut world, cast) = shard(refdata(), |_| {}, vec![hero, kiro]);
         let (hero, kiro) = (cast[0], cast[1]);
-        for ((_, uid), items) in [(hero, vec![]), (kiro, vec![silk(0, 1)])] {
-            let pet = Pet {
-                size: 2,
-                items,
-                in_reach: true,
-            };
-            world.state_mut::<Pets>().0.insert(uid, pet);
+        transport_is_out(&mut world, kiro, vec![silk(0, 1)]);
+        let transport = transport_is_out(&mut world, hero, vec![]);
+        frames(&mut world, kiro.0);
+        Town {
+            world,
+            hero,
+            kiro,
+            transport,
         }
-        Town { world, hero, kiro }
     }
 
     fn ask(&mut self, request: impl Into<Packet>) -> Vec<Frame> {
@@ -168,7 +135,7 @@ impl Town {
 
     fn buy(&mut self, trader: u32, slot: u8, quantity: u16) -> Vec<Frame> {
         let request = CargoBuyRequest {
-            cos_unique_id: PET,
+            cos_unique_id: self.transport,
             tab: 0,
             slot,
             quantity,
@@ -179,7 +146,7 @@ impl Town {
 
     fn sell(&mut self, trader: u32, slot: u8, quantity: u16) -> Vec<Frame> {
         let request = CargoSellRequest {
-            cos_unique_id: PET,
+            cos_unique_id: self.transport,
             slot,
             quantity,
             npc_unique_id: npc(&self.world, trader),
@@ -190,7 +157,7 @@ impl Town {
     /// What Hero is told when he sold `quantity` of slot 0, and has `gold` then.
     fn sold(&self, quantity: u16, gold: u64, number: u8) -> [Frame; 2] {
         let sold = InventoryOperationResult::SellFromPet {
-            cos_unique_id: PET,
+            cos_unique_id: self.transport,
             slot: 0,
             quantity,
             npc_unique_id: npc(&self.world, BUYER),
@@ -203,9 +170,19 @@ impl Town {
         &mut self.world.player_mut(self.hero.1).unwrap().character
     }
 
-    fn pet(&mut self) -> &mut Pet {
-        let pets = &mut self.world.state_mut::<Pets>().0;
-        pets.get_mut(&self.hero.1).unwrap()
+    fn cargo(&mut self) -> &mut Vec<Item> {
+        self.world.cargo_mut(self.hero.1).unwrap()
+    }
+
+    fn load(&mut self, goods: &[Item]) {
+        load(&mut self.world, self.hero.1, goods);
+    }
+
+    /// Hero's transport stands so far from him.
+    fn stands(&mut self, away: f32) {
+        let x = self.hero().position.x + away;
+        let transport = self.world.companion_mut(self.transport).unwrap();
+        transport.position.x = x;
     }
 
     fn wear(&mut self, suit: u32) {
@@ -233,7 +210,7 @@ fn refused(code: u16) -> [Frame; 1] {
 
 /// Silk is bought in one town and sold in the other. What is sold there lowers what
 /// the next piece brings, and whoever has goods and sees the trader hears of it. Who
-/// comes with an empty pet does not hear the prices.
+/// comes with an empty transport does not hear the prices.
 #[test]
 fn silk_goes_from_one_town_to_the_other() {
     let mut town = Town::new();
@@ -241,7 +218,7 @@ fn silk_goes_from_one_town_to_the_other() {
     assert_eq!(town.open(SELLER), agreed);
     steps(&mut town.world, 1);
     let bought = InventoryOperationResult::BuyIntoPet {
-        cos_unique_id: PET,
+        cos_unique_id: town.transport,
         tab: 0,
         slot: SILKS,
         destinations: vec![0],
@@ -249,7 +226,7 @@ fn silk_goes_from_one_town_to_the_other() {
     };
     let bought = [has(0), wire(answer(Ok(bought)))];
     assert_eq!(town.buy(SELLER, SILKS, 10), bought);
-    assert_eq!(unnumbered(&town.pet().items), [silk(0, 10)]);
+    assert_eq!(unnumbered(town.cargo()), [silk(0, 10)]);
 
     assert_eq!(town.open(BUYER), agreed);
     steps(&mut town.world, 1);
@@ -260,7 +237,7 @@ fn silk_goes_from_one_town_to_the_other() {
     assert_eq!(town.sell(BUYER, 0, 6), [&[pays(195)], &six[..]].concat());
     let kiro = frames(&mut town.world, town.kiro.0);
     assert_eq!(kiro, [pays(198), pays(195)]);
-    assert!(town.pet().items.is_empty());
+    assert!(town.cargo().is_empty());
 
     // It comes back into the bag of the character, who can sell it from there.
     let npc_unique_id = npc(&town.world, BUYER);
@@ -295,8 +272,8 @@ fn a_buy_of_goods_is_refused_for_the_first_of_its_reasons() {
     town.hero().equipment.clear();
     town.hero().level = 19;
     town.hero().gold = 99;
-    town.pet().in_reach = false;
-    town.pet().items = vec![silk(0, 1), silk(1, 1)];
+    town.stands(1001.0);
+    town.load(&[silk(0, 1), silk(1, 1)]);
     assert_eq!(town.buy(SELLER, PEARLS, 0), refused(0x1829));
     assert_eq!(town.buy(SELLER, HERBS, 51), refused(0x180B));
     assert_eq!(town.buy(SELLER, PEARLS, 51), refused(0x1860));
@@ -307,10 +284,10 @@ fn a_buy_of_goods_is_refused_for_the_first_of_its_reasons() {
     town.hero().level = 20;
     assert_eq!(town.buy(SELLER, PEARLS, 51), refused(0x18AF));
     assert_eq!(town.buy(SELLER, SILKS, 51), refused(0x1865));
-    town.pet().in_reach = true;
+    town.stands(1000.0);
     assert_eq!(town.buy(SELLER, SILKS, 51), refused(0x1815));
     assert_eq!(town.buy(SELLER, SILKS, 1), refused(0x1807));
-    town.pet().items.pop();
+    town.cargo().pop();
     assert_eq!(town.buy(SELLER, SILKS, 1), refused(0x180F));
 }
 
@@ -320,10 +297,10 @@ fn a_sale_of_goods_is_refused_for_the_first_of_its_reasons() {
     let mut town = Town::new();
     town.open(SMITH);
     town.hero().equipment.clear();
-    town.pet().in_reach = false;
+    town.stands(1001.0);
     assert_eq!(town.sell(SMITH, 0, 0), refused(0x1829));
     assert_eq!(town.sell(SMITH, 0, 51), refused(0x1809));
-    town.pet().items = vec![silk(0, 10)];
+    town.load(&[silk(0, 10)]);
     assert_eq!(town.sell(SMITH, 0, 51), refused(5));
     town.wear(SUITS[2]);
     assert_eq!(town.sell(SMITH, 0, 51), refused(5));
@@ -333,7 +310,7 @@ fn a_sale_of_goods_is_refused_for_the_first_of_its_reasons() {
     assert_eq!(town.sell(BUYER, 0, 51), refused(0x1868));
     town.wear(SUITS[0]);
     assert_eq!(town.sell(BUYER, 0, 51), refused(0x1865));
-    town.pet().in_reach = true;
+    town.stands(1000.0);
     assert_eq!(town.sell(BUYER, 0, 51), refused(0x1815));
     assert_eq!(town.sell(BUYER, 0, 11), refused(0x1814));
 }
@@ -366,7 +343,7 @@ fn goods_and_other_things_keep_apart() {
 #[test]
 fn a_stock_shrinks_with_time_and_outlasts_the_server() {
     let mut town = Town::new();
-    town.pet().items = vec![silk(0, 10)];
+    town.load(&[silk(0, 10)]);
     town.open(BUYER);
     town.sell(BUYER, 0, 10);
     frames(&mut town.world, town.kiro.0);
@@ -388,7 +365,7 @@ fn a_stock_shrinks_with_time_and_outlasts_the_server() {
     let mut heard = frames(&mut town.world, town.kiro.0);
     heard.retain(|(opcode, _)| *opcode == 0x30E0);
     assert_eq!(heard, [pays(196)]);
-    let mut world = on_store(town.world.take_store(), refdata(), keep_pets);
+    let mut world = on_store(town.world.take_store(), refdata(), |_| {});
     let (hero, _) = enter(&mut world, "Hero");
     frames(&mut world, hero);
     assert_eq!(rates(&mut world, hero, BUYER), rate(196));

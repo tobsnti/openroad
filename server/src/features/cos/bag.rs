@@ -1,15 +1,16 @@
 //! What a grab pet carries. Its owner puts items in and takes them out (0x7034 ops
 //! 16, 26 and 27) [F OpenVSRO, e404152d5], and the pet itself brings some from the
 //! ground (`features/loot`). The bag is the pet's own, so it goes where the item goes
-//! that calls the pet.
+//! that calls the pet. In the bag of a transport the owner can only move what is there
+//! (op 16).
 
 use packets::agent::inventory::{
     InventoryOperationResult, PetBagMoveRequest, PetBagPutRequest, PetBagTakeRequest,
 };
 use packets::agent::pet::CosKind;
 
-use super::own;
 use super::pets::{stored, stored_mut};
+use super::{own, transport};
 use crate::features::inventory::api::{add, in_slot, landing, operation, rearrange, NOT_POSSIBLE};
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
@@ -33,7 +34,7 @@ const NO_SUCH_SLOT: u16 = 2;
 const NOTHING_THERE: u16 = 0x1811;
 const NOT_FOR_A_PET: u16 = 0x18B1;
 
-/// Op 16: moves an item inside the bag.
+/// Op 16: moves an item inside the bag, of a pet or of the transport.
 fn move_inside(
     world: &mut World,
     uid: u32,
@@ -45,10 +46,19 @@ fn move_inside(
         target,
         amount,
     } = request;
-    let summoner = summoner(world, uid, cos_unique_id).ok_or(NOT_POSSIBLE)?;
-    let mut items = stored(world, summoner).bag.clone();
-    let amount = rearrange(world.refdata(), &mut items, SIZE, (source, target), amount)?;
-    stored_mut(world, summoner).bag = items;
+    let cargo = transport::cargo(world, uid).filter(|cargo| cargo.pet == cos_unique_id);
+    let summoner = summoner(world, uid, cos_unique_id);
+    let (carried, size) = match (&cargo, summoner) {
+        (Some(cargo), _) => (cargo.items, cargo.size),
+        (None, Some(summoner)) => (&*stored(world, summoner).bag, SIZE),
+        (None, None) => return Err(NOT_POSSIBLE),
+    };
+    let mut items = carried.to_vec();
+    let amount = rearrange(world.refdata(), &mut items, size, (source, target), amount)?;
+    match summoner {
+        Some(summoner) => stored_mut(world, summoner).bag = items,
+        None => *transport::cargo_mut(world, uid).expect("just seen") = items,
+    }
     Ok(InventoryOperationResult::PetToPet {
         cos_unique_id,
         source,

@@ -3,6 +3,7 @@
 pub(crate) mod fight;
 pub(crate) mod gold;
 pub(crate) mod scene;
+pub(crate) mod transport;
 
 use std::sync::Arc;
 

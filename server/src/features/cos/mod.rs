@@ -5,9 +5,8 @@
 //! away, as in the capture of the vSRO server, and nothing of it is stored. It
 //! comes along to another place, but a client that leaves loses it
 //! [F OpenVSRO, 3fd41c714]. A pet is on its own legs ([`Companion`]), and belongs to
-//! the item that calls it (`pets`).
-//!
-//! Transporters are missing.
+//! the item that calls it (`pets`). A transport is both in turn, and belongs to its
+//! owner (`transport`).
 //!
 //! [`Companion`]: crate::companion::Companion
 //! [`Mount`]: crate::mount::Mount
@@ -28,8 +27,9 @@ mod settings;
 mod tables;
 #[cfg(test)]
 mod tests;
+mod transport;
 
-use packets::agent::pet::PetActionRequest;
+use packets::agent::pet::{CosKind, PetActionRequest};
 
 use crate::companion::Companion;
 use crate::registrar::{Phases, Registrar};
@@ -48,6 +48,7 @@ pub(crate) fn register(r: &mut Registrar) {
     riding::register(r);
     scroll::register(r);
     settings::register(r);
+    transport::register(r);
     r.handle(command, Phases::GAME);
 }
 
@@ -74,9 +75,14 @@ fn command(world: &mut World, session: SessionId, request: PetActionRequest) -> 
 }
 
 /// The companion `pet`, if it is one of the character `uid` and lives.
-fn own(world: &World, uid: u32, pet: u32) -> Option<&Companion> {
+fn beside(world: &World, uid: u32, pet: u32) -> Option<&Companion> {
     let pet = world.companion(pet)?;
     (pet.owner == uid && pet.hp > 0).then_some(pet)
+}
+
+/// The same, if an item called it: a pet, and no transport.
+fn own(world: &World, uid: u32, pet: u32) -> Option<&Companion> {
+    beside(world, uid, pet).filter(|pet| pet.kind != CosKind::Transport)
 }
 
 /// The code of the first of `refusals` that applies.

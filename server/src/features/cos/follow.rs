@@ -7,8 +7,8 @@
 
 use std::mem;
 
+use super::beside;
 use super::fetch::BUSY;
-use super::own;
 use crate::companion::{Companion, Task};
 use crate::features::movement::api::{gait, in_reach, Motion};
 use crate::registrar::Registrar;
@@ -48,7 +48,7 @@ fn look(world: &mut World) {
 /// The character `uid` calls its pet `pet` back from where it sent it, or from its
 /// fight.
 pub(super) fn call_back(world: &mut World, uid: u32, pet: u32) {
-    let Some(companion) = own(world, uid, pet) else {
+    let Some(companion) = beside(world, uid, pet) else {
         return;
     };
     let far = away(world, companion) > AT_ITS_SIDE;

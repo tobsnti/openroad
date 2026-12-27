@@ -362,9 +362,15 @@ pub(super) fn keep(world: &mut World, uid: u32) {
     (stored.hp, stored.hgp) = (hp, hgp);
 }
 
-/// The pet `uid` lost its last HP. Whoever sees it is told (0x30BF), and its body lies
-/// there for a while.
+/// The pet `uid` lost its last HP.
 pub(super) fn dies(world: &mut World, uid: u32) {
+    let owner = falls(world, uid);
+    is_in(world, owner, uid);
+}
+
+/// The companion `uid` is dead. Whoever sees it is told (0x30BF), and its body lies there
+/// for a while. Its owner.
+pub(super) fn falls(world: &mut World, uid: u32) -> u32 {
     /// As a monster's.
     const BODY_STEPS: u64 = 5 * STEPS_PER_SECOND;
 
@@ -379,8 +385,7 @@ pub(super) fn dies(world: &mut World, uid: u32) {
     let gone = world.steps() + BODY_STEPS;
     let companion = world.companion_mut(uid).expect("just seen");
     companion.task = Task::Lies(gone);
-    let owner = companion.owner;
-    is_in(world, owner, uid);
+    companion.owner
 }
 
 /// Whether the character `uid` can put the pet `pet` away now. The questions stand in
@@ -421,7 +426,8 @@ pub(super) fn vanish(world: &mut World, uid: u32) {
 
 /// The character `uid` leaves, and its pets with it. They stay called.
 fn leaves(world: &mut World, uid: u32) {
-    let pets = world.companions_of(uid);
+    let all = world.companions_of(uid);
+    let pets = all.filter(|(_, companion)| companion.kind != CosKind::Transport);
     let pets = pets.map(|(pet, companion)| (pet, companion.hp));
     for (pet, hp) in pets.collect::<Vec<_>>() {
         if hp > 0 {

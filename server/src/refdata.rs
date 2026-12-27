@@ -615,11 +615,14 @@ impl RefData {
         };
         self.monsters.extend(read(CharacterDataRow::is_monster));
         self.mounts
-            .extend(read(|row| row.cos_kind() == Some(CosKind::Vehicle)));
-        let pets = |row: &CharacterDataRow| {
-            matches!(row.cos_kind(), Some(CosKind::GrowthPet | CosKind::GrabPet))
-        };
-        self.companions.extend(read(pets));
+            .extend(read(|row| row.cos_kind().is_some_and(CosKind::is_rideable)));
+        self.companions.extend(read(|row| {
+            let kind = row.cos_kind();
+            matches!(
+                kind,
+                Some(CosKind::GrowthPet | CosKind::GrabPet | CosKind::Transport)
+            )
+        }));
         self.characters.0.extend(rows);
         Ok(())
     }
@@ -1145,8 +1148,9 @@ impl RefData {
         })
     }
 
-    /// The mount `ref_id` (characterdata type ids 1/2/3/1): a horse or what is
-    /// ridden like one. `None` for any other model and for a row without HP.
+    /// The mount `ref_id` (characterdata type ids 1/2/3/1 and 1/2/3/2): a horse or
+    /// what is ridden like one, and a transport. `None` for any other model and for a
+    /// row without HP.
     pub fn mount(&self, ref_id: u32) -> Option<MonsterRef> {
         self.mounts.get(&ref_id).copied()
     }
@@ -1157,8 +1161,8 @@ impl RefData {
         models.find(|model| self.code_name(*model) == Some(name))
     }
 
-    /// The companion `ref_id` and its kind: a growth pet or a grab pet
-    /// (characterdata type ids 1/2/3/3 and 1/2/3/4). `None` for any other model
+    /// The companion `ref_id` and its kind: a transport, a growth pet or a grab pet
+    /// (characterdata type ids 1/2/3/2 to 1/2/3/4). `None` for any other model
     /// and for a row without HP.
     pub fn companion(&self, ref_id: u32) -> Option<(CosKind, MonsterRef)> {
         let data = *self.companions.get(&ref_id)?;
@@ -1724,14 +1728,15 @@ mod tests {
         }
     }
 
-    /// What is ridden is found by its number and its name; the transporter in
-    /// the row below is no mount, and neither is a monster.
+    /// What is ridden is found by its number and its name. A transport gets about on
+    /// its own legs too, a horse does not, and neither is a monster.
     #[test]
     fn a_mount_is_found_by_its_name() {
         let mut data = RefData::default();
         for (id, name, tid) in [
             ("2191", "COS_C_HORSE1", ["1", "2", "3", "1"]),
             ("2197", "COS_T_DHORSE1", ["1", "2", "3", "2"]),
+            ("6106", "COS_P_WOLF_001", ["1", "2", "3", "3"]),
         ] {
             let mut values = vec![(1, id), (2, name), (59, "983")];
             values.extend((9..).zip(tid));
@@ -1741,8 +1746,11 @@ mod tests {
         assert_eq!(horse, Some(2191));
         assert_eq!(data.mount(2191).map(|m| m.max_hp), Some(983));
         assert_eq!(data.monster(2191), None);
-        assert_eq!(data.mount_named("COS_T_DHORSE1"), None);
-        assert_eq!(data.mount(2197), None);
+        assert_eq!(data.companion(2191), None);
+        assert_eq!(data.mount_named("COS_T_DHORSE1"), Some(2197));
+        let kind = data.companion(2197).map(|(kind, _)| kind);
+        assert_eq!(kind, Some(CosKind::Transport));
+        assert_eq!(data.mount_named("COS_P_WOLF_001"), None);
     }
 
     /// The speeds of the bench characters' model come from the user's table.
