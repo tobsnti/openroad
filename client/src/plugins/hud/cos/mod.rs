@@ -61,6 +61,7 @@ impl Plugin for CosPlugin {
                     inventory::draw_bag_page,
                     inventory::refresh_cos_inventory,
                     carry::put_drop_on_cos,
+                    carry::tell_tooltip,
                     // ifcossetup.txt page: 0x30C8/0xB420 -> the flag controls
                     setup::apply_cos_settings,
                     setup::refresh_cos_setup,

@@ -23,6 +23,7 @@ use crate::plugins::hud::inventory::drop_item::let_go;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{drag_ghost_bundle, end_carry, DragGhost, InventoryRoot};
 use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::hud::storage::model::HoverTeller;
 use crate::plugins::net::inventory::{stack_count, Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
@@ -212,6 +213,18 @@ pub fn finish_cos_carry(
     carry.end(&ghosts, &mut commands);
 }
 
+/// The tooltip is about the item of the bag under the pointer, unless one is on the cursor.
+pub fn tell_tooltip(
+    bag: CosBag,
+    carry: Res<CosCarry>,
+    own: Res<InventoryState>,
+    mut tooltip: HoverTeller,
+) {
+    let is_carrying = carry.0.is_some() || own.drag.is_some();
+    let slot = bag.slot_below().filter(|_| !is_carrying);
+    tooltip.tell(slot.and_then(|slot| bag.shown.owner()?.bag_get(slot)));
+}
+
 /// An item of the player's that is let go over the bag goes in there.
 pub fn put_drop_on_cos(
     mouse: Res<ButtonInput<MouseButton>>,
@@ -291,6 +304,7 @@ mod tests {
     use crate::plugins::cos::{ActiveCosList, RiderState};
     use crate::plugins::hud::cos::info::test::wolf;
     use crate::plugins::hud::cos_command::CosBarSubject;
+    use crate::plugins::hud::storage::model::StorageHoveredItem;
     use crate::plugins::hud::store::ui::testing::stack;
     use crate::plugins::textdata::ClientItemData;
 
@@ -432,6 +446,23 @@ mod tests {
         assert!(click(&mut world));
         let first = vec![27, 11, 0, 0, 0, 13, 0];
         assert_eq!(sent(&mut world), [(0x7034, first)]);
+    }
+
+    #[test]
+    fn the_tooltip_is_about_the_item_under_the_pointer() {
+        for (index, lifted, told) in [(2, false, Some(5)), (2, true, None), (5, false, None)] {
+            let (mut world, _peer) = open_bag();
+            world.spawn((CosGridCell { index }, Hovered(true)));
+            world.insert_resource(CosCarry(lifted.then_some((11, 2))));
+            world.init_resource::<StorageHoveredItem>();
+
+            world
+                .run_system_once(tell_tooltip)
+                .expect("the system runs");
+            let item = world.resource::<StorageHoveredItem>().0.as_ref();
+            let over = format!("cell {index}, lifted: {lifted}");
+            assert_eq!(item.and_then(stack_count), told, "{over}");
+        }
     }
 
     /// Each container pair maps to exactly one op, and the two that cross the

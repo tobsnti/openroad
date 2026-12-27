@@ -349,7 +349,8 @@ fn on_pet_update(
                         info!("cos: uid {} was slain — dying", update.unique_id);
                         died.write(EntityDied(cos_entity));
                     } else if !dying.contains(cos_entity) {
-                        commands.entity(cos_entity).despawn();
+                        // 0x3016 often comes in the same frame.
+                        commands.entity(cos_entity).try_despawn();
                     }
                 }
             }

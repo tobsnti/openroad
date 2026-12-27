@@ -47,7 +47,7 @@ use crate::plugins::hud::npc_dialog::model::{end_talk, NpcDialogState};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
 use crate::plugins::hud::storage::gold::{spawn_gold_row, GoldModal, GoldMove};
-use crate::plugins::hud::storage::model::StorageHoveredItem;
+use crate::plugins::hud::storage::model::HoverTeller;
 use crate::plugins::hud::storage::model::STORAGE_SLOTS_PER_PAGE;
 use crate::plugins::hud::storage::ui::stack_at;
 use crate::plugins::hud::store::ui::{prompt_at_storage, QuantityModal};
@@ -756,7 +756,7 @@ pub fn track_guild_storage_hover(
     cells: Query<(&GuildStorageSlotCell, &Hovered)>,
     carry: Res<GuildStorageCarry>,
     inv_state: Res<InventoryState>,
-    mut hovered: ResMut<StorageHoveredItem>,
+    mut tooltip: HoverTeller,
 ) {
     let carrying = carry.0.is_some() || inv_state.drag.is_some();
     let item = (!carrying)
@@ -767,9 +767,7 @@ pub fn track_guild_storage_hover(
                 .and_then(|(cell, _)| state.items.get(wire_slot(&state, cell.cell)))
         })
         .flatten();
-    if hovered.0.as_ref() != item {
-        hovered.0 = item.cloned();
-    }
+    tooltip.tell(item);
 }
 
 /// OnExit cleanup — the window and the mirrored contents both go, so a second
