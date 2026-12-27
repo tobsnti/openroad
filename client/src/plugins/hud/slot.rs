@@ -127,7 +127,8 @@ mod tests {
         };
         let at = |digit: &str, left: f32| {
             let art = format!("item_number_{digit}");
-            (art, Val::Px(left * hud_scale()))
+            // on whole pixels, as every picture
+            (art, Val::Px((left * hud_scale()).round()))
         };
         assert_eq!(
             written(Some(120)),

@@ -46,7 +46,7 @@ mod test {
 
     #[test]
     fn a_digit_more_is_another_color() {
-        assert_eq!(gold_color(0), Color::WHITE);
+        assert_eq!(gold_color(0).to_srgba(), Srgba::WHITE);
         for step in (4..12).map(|zeros| 10_u64.pow(zeros)) {
             assert_ne!(gold_color(step - 1), gold_color(step), "{step}");
             assert_eq!(gold_color(step), gold_color(step * 10 - 1), "{step}");

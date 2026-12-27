@@ -355,7 +355,8 @@ mod test {
         // `layer` names what lies above what: constants.
         // `message_box` builds the boxes of `ifmessagebox.txt` for whoever asks:
         // no systems and no state.
-        const HELPERS: [&str; 11] = [
+        // `gold_amount` writes an amount of gold and picks its color: two functions.
+        const HELPERS: [&str; 12] = [
             "art",
             "game_window",
             "modal_dialog",
@@ -367,6 +368,7 @@ mod test {
             "context_menu",
             "layer",
             "message_box",
+            "gold_amount",
         ];
 
         let registry = registry();
