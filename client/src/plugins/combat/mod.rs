@@ -28,7 +28,7 @@ use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::death::PlayerDeath;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::net::entities::{
-    EntityVitals, NetworkEntities, NetworkId, RemoteMovement, VitalsSet,
+    EntityVitals, NetworkEntities, NetworkId, RemoteEntity, RemoteMovement, VitalsSet,
 };
 use crate::plugins::player::{Player, PlayerCommands, PlayerMoveOrder};
 use crate::plugins::skills::cast::{
@@ -225,6 +225,11 @@ impl Dying {
 /// clip plus the death smoke (fires ~2.4s in on classic monsters).
 const CORPSE_LINGER_SECS: f32 = 4.0;
 
+/// A player who lies dead. It is no [`Dying`] corpse: it stays, and can be clicked, until
+/// the server takes it away or somebody raises it.
+#[derive(Component)]
+pub struct Fallen;
+
 /// "Is this entity dead, as far as this client knows?"
 ///
 /// The one place that question is answered, because the codebase had been
@@ -239,12 +244,21 @@ const CORPSE_LINGER_SECS: f32 = 4.0;
 /// already uses to decide whether a despawn plays a death or just vanishes.
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct TargetLiveness<'w, 's> {
-    dead: Query<'w, 's, (Has<Slain>, Option<&'static EntityVitals>, Has<Dying>)>,
+    dead: Query<
+        'w,
+        's,
+        (
+            Has<Slain>,
+            Option<&'static EntityVitals>,
+            Has<Dying>,
+            Has<Fallen>,
+        ),
+    >,
 }
 
 impl TargetLiveness<'_, '_> {
-    /// Known dead: a killing blow has landed, the corpse is lingering, or its
-    /// HP has reached zero.
+    /// Known dead: a killing blow has landed, the corpse is lingering, a player
+    /// lies there, or its HP has reached zero.
     ///
     /// Fail-**open** on the unknown. An entity we cannot see at all (already
     /// despawned) is not "dead" here either — the caller's own id lookup is
@@ -252,7 +266,9 @@ impl TargetLiveness<'_, '_> {
     /// "a corpse", which want different messages.
     pub fn is_known_dead(&self, entity: Entity) -> bool {
         match self.dead.get(entity) {
-            Ok((slain, vitals, dying)) => slain || dying || vitals.is_some_and(|v| v.hp == 0),
+            Ok((slain, vitals, dying, fallen)) => {
+                slain || dying || fallen || vitals.is_some_and(|v| v.hp == 0)
+            }
             Err(_) => false,
         }
     }
@@ -1011,9 +1027,11 @@ fn on_object_action_update(
 /// A slain entity's despawn arrived: keep the corpse for a few seconds (the
 /// animation layer plays the die clip), stop its movement, and drop every
 /// reference the UI holds on it — vanilla closes the target window on death.
+/// A player only falls ([`Fallen`]), and who has it selected can still raise it.
 fn handle_entity_death(
     mut deaths: MessageReader<EntityDied>,
     players: Query<(), With<Player>>,
+    kinds: Query<&RemoteEntity>,
     mut movement: Query<&mut RemoteMovement>,
     mut selected: ResMut<SelectedEntity>,
     mut active: ResMut<ActiveAttack>,
@@ -1030,13 +1048,17 @@ fn handle_entity_death(
         // The local player must NOT despawn (#141): it enters the death window /
         // resurrect flow instead of the monster-corpse pipeline. Everything else
         // lingers as a corpse and the `Dying` timer despawns it.
-        if !players.contains(*entity) {
+        let is_player =
+            players.contains(*entity) || matches!(kinds.get(*entity), Ok(RemoteEntity::Player));
+        if is_player {
+            cmds.try_insert(Fallen);
+        } else {
             cmds.try_insert(Dying::lingering());
         }
         if let Ok(mut movement) = movement.get_mut(*entity) {
             movement.target = None;
         }
-        if selected.0 == Some(*entity) {
+        if selected.0 == Some(*entity) && !is_player {
             selected.0 = None;
         }
         if active.target == Some(*entity) {
@@ -1101,19 +1123,20 @@ fn close_attack_gap(
 /// [`PlayerDeath`] flag (driving the death window + input lock) but still plays
 /// the die clip via [`EntityDied`] — `handle_entity_death` skips the corpse
 /// `Dying`/despawn for it. A later life→Alive (the SPEC-derived revive signal,
-/// see docs/re/notes/death-resurrect.md) clears the flag.
+/// see docs/re/notes/death-resurrect.md) clears the flag. It raises any player.
 ///
 /// An update whose entity has not spawned yet is **retried**, not dropped:
 /// see [`STATE_UPDATE_RETRY_FRAMES`] for the race that makes that necessary.
 fn on_entity_state_update(
     mut reader: MessageReader<EntityStateUpdate>,
     net: Res<NetworkEntities>,
-    dying: Query<(), With<Dying>>,
+    dead: Query<(), Or<(With<Dying>, With<Fallen>)>>,
     players: Query<(), With<Player>>,
     mut pending: Local<Vec<(EntityStateUpdate, u8)>>,
     mut movement: Query<&mut RemoteMovement>,
     mut death: ResMut<PlayerDeath>,
     mut died: MessageWriter<EntityDied>,
+    mut commands: Commands,
 ) {
     pending.extend(reader.read().map(|msg| (msg.clone(), 0)));
     pending.retain_mut(|(msg, attempts)| {
@@ -1135,11 +1158,14 @@ fn on_entity_state_update(
             if is_local {
                 death.set_dead();
             }
-            if !dying.contains(entity) {
+            if !dead.contains(entity) {
                 died.write(EntityDied(entity));
             }
-        } else if is_local && msg.is_revive() {
-            death.set_alive();
+        } else if msg.is_revive() {
+            commands.entity(entity).try_remove::<(Fallen, Slain)>();
+            if is_local {
+                death.set_alive();
+            }
         }
         false
     });
@@ -1171,7 +1197,7 @@ fn on_character_died(
 
 /// Slerp each [`FaceTarget`] holder's yaw toward its victim whenever it isn't
 /// actively path-following (walking rotation wins while moving). Ends when
-/// the victim despawns or becomes a corpse.
+/// the victim despawns or dies.
 #[allow(clippy::too_many_arguments)]
 fn face_attack_targets(
     time: Res<Time>,
@@ -1179,7 +1205,7 @@ fn face_attack_targets(
     players: Query<(), With<Player>>,
     movement: Query<&RemoteMovement>,
     targets: Query<&GlobalTransform>,
-    dying: Query<(), With<Dying>>,
+    dead: Query<(), Or<(With<Dying>, With<Fallen>)>>,
     mut facing: Query<(Entity, &FaceTarget, &mut Transform)>,
     mut commands: Commands,
 ) {
@@ -1188,7 +1214,7 @@ fn face_attack_targets(
             commands.entity(entity).remove::<FaceTarget>();
             continue;
         };
-        if dying.contains(*target) {
+        if dead.contains(*target) {
             commands.entity(entity).remove::<FaceTarget>();
             continue;
         }
@@ -1423,7 +1449,8 @@ mod tests {
     use crate::plugins::error_text::refusals_told;
     use crate::plugins::net::entities::NetworkEntitiesPlugin;
     use packets::agent::prelude::{
-        DamageValue, PerEntityDamage, SkillPartDamage, LIFE_STATE_DEAD, STATE_KIND_LIFE,
+        DamageValue, PerEntityDamage, SkillPartDamage, LIFE_STATE_ALIVE, LIFE_STATE_DEAD,
+        STATE_KIND_LIFE,
     };
 
     /// A player at `player_x` engaged with a target at [`TARGET_X`] on +X.
@@ -1638,6 +1665,39 @@ mod tests {
         app.world_mut().write_message(death_of(7));
         app.update();
         assert_eq!(deaths_seen(&mut app), 1);
+    }
+
+    /// A dead monster is a corpse and nobody has it selected any more. A dead player
+    /// lies there, selected as before, until it is told to live.
+    #[test]
+    fn a_dead_player_lies_there_until_it_is_raised() {
+        let mut app = race_app();
+        app.init_resource::<SelectedEntity>()
+            .init_resource::<ActiveAttack>()
+            .init_resource::<action_slot::ActionSlot>()
+            .add_systems(Update, handle_entity_death.after(on_entity_state_update));
+        for (uid, kind, lies) in [
+            (7, RemoteEntity::Player, true),
+            (8, RemoteEntity::Monster, false),
+        ] {
+            let entity = app.world_mut().spawn((NetworkId(uid), kind, Slain)).id();
+            app.world_mut().resource_mut::<SelectedEntity>().0 = Some(entity);
+            app.world_mut().write_message(death_of(uid));
+            app.update();
+            let selected = app.world().resource::<SelectedEntity>().0 == Some(entity);
+            let it = app.world().entity(entity);
+            let is = (selected, it.contains::<Fallen>(), it.contains::<Dying>());
+            assert_eq!(is, (lies, lies, !lies), "uid {uid}");
+        }
+
+        app.world_mut().write_message(EntityStateUpdate {
+            value: LIFE_STATE_ALIVE,
+            ..death_of(7)
+        });
+        app.update();
+        let player = app.world().resource::<NetworkEntities>().get(7).unwrap();
+        let it = app.world().entity(player);
+        assert!(!it.contains::<Fallen>() && !it.contains::<Slain>());
     }
 
     /// Stands in for the spawn consumers (`game_scene::on_single_spawn` and

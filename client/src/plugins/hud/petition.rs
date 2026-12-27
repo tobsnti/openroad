@@ -488,6 +488,13 @@ pub fn sync_petition_dialog(
         Question::GuildName { name, .. } => name_question(name, ui_strings),
         Question::Guild(action) => question(action, &roster, ui_strings),
     };
+    // The death box is still open below the question that raises the player.
+    let layer = match asked {
+        Question::Invite(petition) if petition.petition == PETITION_RESURRECTION => {
+            layer::DEATH_BOX
+        }
+        _ => layer::QUESTION,
+    };
     let wider = asked.wider();
     let width = PLATE.0 + wider;
     let (bg_x, bg_y, bg_w, bg_h) = BG_RECT;
@@ -505,7 +512,7 @@ pub fn sync_petition_dialog(
             PetitionDialog,
             Name::from("Invite Petition"),
             UiTargetCamera(camera),
-            layer::QUESTION,
+            layer,
             modal_scrim_node(),
         ))
         .with_children(|scrim| {
@@ -1136,6 +1143,9 @@ mod test {
                 "missing {row:?} in {lines:?}"
             );
         }
+        // The dead player's own box, and the dark behind it, lie below.
+        let mut layers = world.query_filtered::<&GlobalZIndex, With<PetitionDialog>>();
+        assert_eq!(layers.single(world).unwrap(), &layer::DEATH_BOX);
 
         press(&mut app, PetitionAnswer::Accept);
 

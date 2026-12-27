@@ -7,11 +7,11 @@ use crate::world::World;
 
 /// Whom `buff` of the character `uid` is on, and what share of its fixed HP and MP
 /// each gets, in percent. Without an area that is `target`. An area takes in the
-/// living of the party of `uid`, or of all where it takes in who is on its side,
-/// within its radius, which counts no bodies here, and `uid` only if it says so or
-/// nobody else is there. A circle is around `uid`. A chain starts from `target`, or
-/// for a buff that asks for none from who around `uid` has the least of their HP
-/// left, and takes in the nearest to that one [F OpenVSRO, e404152d5].
+/// living, and the dead too if it raises them, of the party of `uid`, or of all where
+/// it takes in who is on its side, within its radius, which counts no bodies here, and
+/// `uid` only if it says so or nobody else is there. A circle is around `uid`. A chain
+/// starts from `target`, or for a buff that asks for none from who around `uid` has the
+/// least of their HP left, and takes in the nearest to that one [F OpenVSRO, e404152d5].
 pub(super) fn whom(world: &World, uid: u32, buff: &Buff, target: u32) -> Vec<(u32, u32)> {
     let Some(area) = buff.area else {
         return vec![(target, 100)];
@@ -25,7 +25,8 @@ pub(super) fn whom(world: &World, uid: u32, buff: &Buff, target: u32) -> Vec<(u3
         let place = |of: u32| in_world(character(of).position);
         let far = |of: &u32| apart(place(centre), place(*of));
         let mut around = all.clone();
-        around.retain(|of| character(*of).hp > 0 && far(of) <= area.radius);
+        let able = |of: &u32| character(*of).hp > 0 || buff.revives.is_some();
+        around.retain(|of| able(of) && far(of) <= area.radius);
         around.retain(|of| *of != uid || area.whom & 1 != 0);
         around.sort_by(|a, b| far(a).total_cmp(&far(b)));
         around

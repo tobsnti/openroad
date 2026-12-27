@@ -40,6 +40,7 @@ use packets::Packet;
 
 use super::ailment;
 use super::damage::{self, Dice};
+use super::death;
 use super::stance;
 use super::wear::{self, Hits};
 use crate::boosts::Imbue;
@@ -537,8 +538,8 @@ fn buff_of(world: &World, uid: u32, attack: Attack) -> Option<Buff> {
 /// Where the target of `uid`'s `attack` is, and the radius of its body, if it is
 /// there, alive and one to be aimed at: a monster, or for a buff a character,
 /// any one while characters do not fight each other yet, unless it wants one of
-/// the party, but `uid` only for a buff that goes on its caster [F OpenVSRO,
-/// e404152d5].
+/// the party, but `uid` only for a buff that goes on its caster. What raises the
+/// dead may be aimed at the living too, for nothing [F OpenVSRO, e404152d5].
 fn aim(world: &World, uid: u32, attack: Attack) -> Option<(Position, f32)> {
     let Some(buff) = buff_of(world, uid, attack) else {
         let (_, monster) = living(world, attack)?;
@@ -547,7 +548,8 @@ fn aim(world: &World, uid: u32, attack: Attack) -> Option<(Position, f32)> {
     let target = attack.target.filter(|t| *t != uid || buff.on_caster)?;
     let theirs = !buff.party_only || world.comrades(uid).contains(&target);
     let character = &world.player(target)?.character;
-    (character.hp > 0 && theirs).then_some((character.position, CHARACTER_RADIUS))
+    let able = character.hp > 0 || buff.revives.is_some();
+    (able && theirs).then_some((character.position, CHARACTER_RADIUS))
 }
 
 /// Why `uid`'s attack may not start, if it may not. The original checks an
@@ -679,7 +681,11 @@ fn land(world: &mut World, uid: u32, attack: Attack, instance: u32) {
     if let Some(buff) = buff_of(world, uid, attack) {
         let there = aim(world, uid, attack).is_some();
         let on = attack.target.map_or(Some(uid), |t| there.then_some(t));
-        buff::finish(world, uid, &buff, instance, on);
+        for on in buff::finish(world, uid, &buff, instance, on) {
+            if let Some(revival) = &buff.revives {
+                death::offer(world, uid, on, revival);
+            }
+        }
         return;
     }
     let there = attack.target.is_none_or(|t| world.monster(t).is_some());

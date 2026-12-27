@@ -14,7 +14,7 @@ use crate::assets::bsr::resource::{
     ANIM_TYPE_STUN, ANIM_TYPE_WALK,
 };
 use crate::commands::{animation_events, AnimEvent, SpawnedFromResource};
-use crate::plugins::combat::{AttackSwing, DamagePopup, EntityDied, HitcountSet};
+use crate::plugins::combat::{AttackSwing, DamagePopup, EntityDied, Fallen, HitcountSet};
 use crate::plugins::cursor::interactions::GameCursorTarget;
 use crate::plugins::dynamic_resource_loader::MirroredResource;
 use crate::plugins::dynamic_resource_loader::{
@@ -411,6 +411,7 @@ impl Plugin for PlayerPlugin {
                     play_hit_reactions,
                     advance_knockdowns,
                     play_death_animations,
+                    lay_out_fallen_bodies,
                     revive_player_animation,
                     interrupt_incapacitated_casts,
                     cancel_swings,
@@ -875,8 +876,8 @@ pub(crate) fn is_mid_cast(
 pub(crate) type CastingWrappers<'w, 's> =
     Query<'w, 's, (Option<&'static OneShotAttack>, Has<ChargingCast>)>;
 
-/// Marks a dead body wrapper: the die clip owns the player permanently, the
-/// movement path never touches it again (the root despawns via `Dying`).
+/// Marks a dead body wrapper: the die clip owns the player, the movement path does
+/// not touch it until the root despawns (via `Dying`) or gets up (via `Fallen`).
 #[derive(Component)]
 struct DeadWrapper;
 
@@ -2835,23 +2836,44 @@ fn play_death_animations(
     }
 }
 
-/// Local-player revive (#143): once the death flag clears, drop the frozen die
-/// pose — remove [`DeadWrapper`] from the player's body wrapper and re-arm the
+/// Who was dead already when it came into view lies there: its die clip starts at
+/// the end.
+fn lay_out_fallen_bodies(
+    fallen: Query<&Children, With<Fallen>>,
+    mut bodies: Query<
+        (Entity, BodyAnim, &MovementAnims, &AnimationGraphHandle),
+        (Added<MovementAnims>, Without<DeadWrapper>),
+    >,
+    graphs: Res<Assets<AnimationGraph>>,
+    clips: Res<Assets<AnimationClip>>,
+    mut commands: Commands,
+) {
+    for child in fallen.iter().flat_map(|children| children.iter()) {
+        let Ok((body, mut anim_player, anims, graph)) = bodies.get_mut(child) else {
+            continue;
+        };
+        if let Some(die) = anims.die {
+            let end = clip_duration(die, graph, &graphs, &clips).unwrap_or_default();
+            anim_player.reset();
+            anim_player.switch_to(die).seek_to(end);
+        }
+        commands.entity(body).try_insert(DeadWrapper);
+    }
+}
+
+/// A player who gets up (#143): once it is no longer [`Fallen`], drop the frozen die
+/// pose — remove [`DeadWrapper`] from its body wrapper and re-arm the
 /// movement path (`current` sentinel) so it plays stand/run again next frame.
-/// Only the local player's die pose is ever un-frozen this way; monster corpses
-/// keep theirs until they despawn.
+/// Monster corpses keep theirs until they despawn.
 fn revive_player_animation(
-    death: Res<crate::plugins::hud::death::PlayerDeath>,
-    players: Query<&Children, With<Player>>,
+    mut raised: RemovedComponents<Fallen>,
+    owners: Query<&Children>,
     dead_wrappers: Query<(), With<DeadWrapper>>,
     mut anims: Query<&mut MovementAnims>,
     mut commands: Commands,
 ) {
-    if !death.is_changed() || death.dead {
-        return;
-    }
-    for children in players.iter() {
-        for child in children.iter() {
+    for root in raised.read() {
+        for child in owners.get(root).into_iter().flat_map(|it| it.iter()) {
             if !dead_wrappers.contains(child) {
                 continue;
             }
@@ -3136,6 +3158,55 @@ mod test {
         ] {
             assert!(!may_take_body(Some(ClipPriority::Knockdown), want));
         }
+    }
+
+    /// Who was dead when it came into view lies there, and takes a stance again once
+    /// it is raised.
+    #[test]
+    fn a_fallen_body_lies_there_and_gets_up() {
+        let mut app = App::new();
+        app.init_resource::<Assets<AnimationGraph>>()
+            .init_resource::<Assets<AnimationClip>>()
+            .add_systems(
+                Update,
+                (lay_out_fallen_bodies, revive_player_animation).chain(),
+            );
+        let world = app.world_mut();
+        let mut clip = AnimationClip::default();
+        clip.set_duration(2.0);
+        let clip = world.resource_mut::<Assets<AnimationClip>>().add(clip);
+        let (graph, die) = AnimationGraph::from_clip(clip);
+        let graph = world.resource_mut::<Assets<AnimationGraph>>().add(graph);
+        let anims = MovementAnims {
+            stand: die,
+            run: die,
+            walk: None,
+            attacks: Vec::new(),
+            damage: Vec::new(),
+            die: Some(die),
+            pickup: None,
+            stun: None,
+            current: ANIM_TYPE_STAND,
+            group: None,
+        };
+        let body = (
+            anims,
+            AnimationPlayer::default(),
+            AnimationGraphHandle(graph),
+        );
+        let body = world.spawn(body).id();
+        let root = world.spawn(Fallen).add_child(body).id();
+        app.update();
+        let lies = app.world().entity(body);
+        assert!(lies.contains::<DeadWrapper>());
+        let clip = lies.get::<AnimationPlayer>().unwrap().animation(die);
+        assert_eq!(clip.map(|clip| clip.seek_time()), Some(2.0));
+
+        app.world_mut().entity_mut(root).remove::<Fallen>();
+        app.update();
+        let stands = app.world().entity(body);
+        assert!(!stands.contains::<DeadWrapper>());
+        assert_eq!(stands.get::<MovementAnims>().unwrap().current, u32::MAX);
     }
 
     #[test]

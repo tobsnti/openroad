@@ -65,6 +65,9 @@ const HELD: u16 = 0x300C;
 /// Why a link is refused to who holds as many as they may [F OpenVSRO, e404152d5].
 const TOO_MANY: u16 = 0x3029;
 
+/// Why who is of too high a level is not raised [F OpenVSRO, e404152d5].
+const TOO_HIGH: u16 = 0x3012;
+
 /// The buffs running on each character, by its uid. What a character casts does
 /// not outlast a teleport or a logout; what a scroll gives does ([`scroll`])
 /// [F OpenVSRO, e404152d5].
@@ -135,10 +138,15 @@ pub(crate) fn refusal(world: &World, uid: u32, buff: &Buff) -> Option<u16> {
     refusal.or_else(|| held().filter(|_| !buff.targeted))
 }
 
-/// Why `uid` may not start to cast `buff` on `target`, if it may not: a link runs from
-/// it to them already, or as many as it may hold to others, or the buffs that run there
-/// leave it no place ([`place`]) [F OpenVSRO, e404152d5].
+/// Why `uid` may not start to cast `buff` on `target`, if it may not: it does not raise
+/// one of their level, a link runs from it to them already, or as many as it may hold to
+/// others, or the buffs that run there leave it no place ([`place`]) [F OpenVSRO,
+/// e404152d5].
 pub(crate) fn barred(world: &World, uid: u32, buff: &Buff, target: u32) -> Option<u16> {
+    let level = world.player(target)?.character.level;
+    if buff.revives.is_some_and(|r| level > r.most_level) {
+        return Some(TOO_HIGH);
+    }
     let tied = running(world, uid).iter().filter_map(|b| {
         let same = b.buff.cast.skill == buff.cast.skill;
         b.to.filter(|_| same)
@@ -184,14 +192,22 @@ pub(crate) fn begin(world: &mut World, uid: u32, buff: &Buff, target: Option<u32
 /// round of the cast, and ends the buff that gives way when the cast begins. Of
 /// the buffs cast here only FRENZYA_DAMAGE has both a casting time, 500 ms, and
 /// one that gives way.
-pub(crate) fn finish(world: &mut World, uid: u32, buff: &Buff, instance: u32, on: Option<u32>) {
+///
+/// Whom it was on, for what else it does to them ([`Buff::revives`]).
+pub(crate) fn finish(
+    world: &mut World,
+    uid: u32,
+    buff: &Buff,
+    instance: u32,
+    on: Option<u32>,
+) -> Vec<u32> {
     let observers = world.observers(uid);
     let able = casting::unable(world, uid, &buff.cast).is_none();
     let able = able && (buff.targeted || place(world, uid, buff).is_ok());
     let Some(on) = on.filter(|_| able) else {
         let failed = SkillEnd::Failure { error: 0, instance };
         world.broadcast(&observers, Packet::SkillEnd(failed));
-        return;
+        return Vec::new();
     };
     let heals = buff.dura_ms.is_none();
     if !heals || buff.cast.casting_ms > 0 {
@@ -206,18 +222,20 @@ pub(crate) fn finish(world: &mut World, uid: u32, buff: &Buff, instance: u32, on
         true => vec![(uid, 100)],
         false => whom(world, uid, buff, on),
     };
-    for on in on {
-        give(world, uid, buff, on, None);
+    for on in &on {
+        give(world, uid, buff, *on, None);
     }
     casting::pay(world, uid, &buff.cast);
+    on.into_iter().map(|(uid, _)| uid).collect()
 }
 
 /// `buff` of the character `by` runs on `uid` from here, or heals it, with `share`
 /// percent of its fixed HP and MP, if `uid` has a place for it. What goes on from the
 /// instance `aura` of `by` heals nobody by itself ([`spread`]). Who knows `uid` is told
-/// of the buff of the next instance (0xB0BD with its [`holder`]; not of a chain
-/// [F OpenVSRO, e404152d5]) and then of the end of the one it takes the place of (0xB072
-/// 0 to 2 ms after the 0xB0BD of an imbue, 12 of 12) [V capture, peer vSRO].
+/// of the buff of the next instance (0xB0BD with its [`holder`]; not of a chain, nor of
+/// what raises the dead on the living [F OpenVSRO, e404152d5]) and then of the end of the
+/// one it takes the place of (0xB072 0 to 2 ms after the 0xB0BD of an imbue, 12 of 12)
+/// [V capture, peer vSRO].
 fn give(world: &mut World, by: u32, buff: &Buff, (uid, share): (u32, u32), aura: Option<u32>) {
     let Ok(replaced) = place(world, uid, buff) else {
         return;
@@ -233,7 +251,9 @@ fn give(world: &mut World, by: u32, buff: &Buff, (uid, share): (u32, u32), aura:
         buff_instance_id: instance,
         skill_fields: holder(buff, of).into_iter().collect(),
     };
-    if buff.area.is_none_or(|area| area.shape != Shape::Chain) {
+    let chain = buff.area.is_some_and(|area| area.shape == Shape::Chain);
+    let idle = buff.revives.is_some() && !world.player(uid).is_some_and(|p| p.dead);
+    if !chain && !idle {
         world.broadcast(&observers, Packet::BuffAdd(added));
     }
     let heal = buff.heal.filter(|_| aura.is_none());

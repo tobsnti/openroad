@@ -141,11 +141,14 @@ pub(crate) fn learn_one(refdata: &mut RefData, line: &str, targeted: bool) -> u3
 }
 
 /// The same for a skill that is cast on a character within 150 units, one of the
-/// party if it divides the hits on them, on its caster only if `own`.
+/// party if it divides the hits on them, a dead one if it raises it, on its caster
+/// only if `own`.
 pub(crate) fn learn_aid(refdata: &mut RefData, line: &str, own: bool) -> u32 {
     let own = if own { "1" } else { "0" };
     let ally = if line.contains(" lkdd ") { "0" } else { "1" };
-    let target = [(21, "150"), (22, "1"), (26, own), (27, ally), (28, "1")];
+    let dead = if line.contains(" resu ") { "1" } else { "0" };
+    let whom = [(26, own), (27, ally), (28, "1"), (33, dead)];
+    let target = [&[(21, "150"), (22, "1")][..], &whom].concat();
     learn_for(refdata, line, &target)
 }
 
