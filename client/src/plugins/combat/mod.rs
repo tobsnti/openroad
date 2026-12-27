@@ -17,7 +17,7 @@ mod orbs;
 use packets::agent::prelude::{
     ActionKind, AilmentDamage, CharacterDied, DamageContent, EntityLevelUp, EntityStateUpdate,
     HitEffect, HitPosition, ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate,
-    SkillEnd,
+    SkillEnd, SkillEvent,
 };
 
 use crate::commands::SpawnedFromResource;
@@ -102,6 +102,9 @@ pub enum HitcountSet {
     Other,
     /// What an ailment took off a monster (the neutral digits, tinted).
     Ailment,
+    /// The part somebody takes of a hit on another: the red digits for the local
+    /// player's `own`, the gray ones for the rest.
+    Part { own: bool },
 }
 
 /// One damage number to float above `anchor`, `delay` seconds from now.
@@ -343,6 +346,7 @@ impl Plugin for CombatPlugin {
                     finish_dying,
                     on_skill_end.in_set(VitalsSet::Predicted),
                     on_ailment_damage,
+                    on_part_taken,
                 )
                     .run_if(in_state(SceneState::GameWorld)),
             )
@@ -1439,6 +1443,52 @@ fn on_ailment_damage(
     }
 }
 
+/// The part somebody takes of each hit on another (0xB0BC) becomes a number over them.
+/// It shows at once, for the packet does not name the cast it belongs to. The HP itself
+/// comes with 0x3057.
+fn on_part_taken(
+    mut told: MessageReader<SkillEvent>,
+    net: Res<NetworkEntities>,
+    transforms: Query<&GlobalTransform>,
+    player: Query<(), With<Player>>,
+    mut popups: MessageWriter<DamagePopup>,
+    mut commands: Commands,
+) {
+    for told in told.read() {
+        let SkillEvent::Damage {
+            killing_blow,
+            target,
+            damage,
+            ..
+        } = told
+        else {
+            continue;
+        };
+        let Some(anchor) = net.get(*target) else {
+            continue;
+        };
+        if *killing_blow {
+            commands.entity(anchor).try_insert(Slain);
+        }
+        let place = transforms.get(anchor).map(|at| at.translation());
+        let world = place.unwrap_or_default();
+        let own = player.contains(anchor);
+        for amount in damage {
+            popups.write(DamagePopup {
+                anchor,
+                world,
+                delay: 0.0,
+                amount: *amount,
+                critical: false,
+                blocked: false,
+                killing_blow: *killing_blow,
+                set: HitcountSet::Part { own },
+                knockdown: None,
+            });
+        }
+    }
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -1826,6 +1876,31 @@ mod tests {
         let raised = raised.drain().map(|p| (p.amount, p.anchor, p.set));
         let raised: Vec<_> = raised.collect();
         assert_eq!(raised, [(24, monster, HitcountSet::Ailment)]);
+    }
+
+    /// Who takes a part of two hits on another gets a number for each, the player its own.
+    #[test]
+    fn a_part_of_the_hits_on_another_pops_over_who_takes_it() {
+        let mut app = damage_app(true);
+        app.add_message::<SkillEvent>()
+            .add_systems(Update, on_part_taken);
+        let player = app.world_mut().spawn((NetworkId(5), Player)).id();
+        let other = app.world_mut().spawn(NetworkId(6)).id();
+        for (target, damage) in [(5, vec![30, 31]), (6, vec![12])] {
+            app.world_mut().write_message(SkillEvent::Damage {
+                ref_skill_id: 1,
+                killing_blow: false,
+                target,
+                damage,
+            });
+        }
+        app.update();
+        let mut raised = app.world_mut().resource_mut::<Messages<DamagePopup>>();
+        let raised = raised.drain().map(|p| (p.amount, p.anchor, p.set));
+        let raised: Vec<_> = raised.collect();
+        let [mine, theirs] = [true, false].map(|own| HitcountSet::Part { own });
+        let parts = [(30, player, mine), (31, player, mine), (12, other, theirs)];
+        assert_eq!(raised, parts);
     }
 
     /// The defect: a monster comes into view and is hit in the same read. Its

@@ -114,14 +114,13 @@ fn step(world: &mut World) {
     }
 }
 
-/// What the hits of a blow deal together to who takes them and how they went, and what
-/// each of the `others` takes for them, hit by hit.
+/// What the hits of a blow deal together to who takes them and how they went, and who
+/// takes which parts of them for it.
 #[derive(Default)]
 struct Toll {
     dealt: u32,
     counted: Hits,
-    others: Vec<u32>,
-    parts: Vec<u32>,
+    parts: Vec<(u32, Vec<u32>)>,
 }
 
 /// Who takes a part of each hit on character `uid` while a buff on it says so
@@ -141,8 +140,9 @@ fn others(world: &World, uid: u32) -> (u32, Vec<u32>) {
     (percent, others)
 }
 
-/// The hits of `blow`, taken off the HP of who takes them, and their [`Toll`]. If each of
-/// the others would get less than 1 of a hit, it is taken whole [F OpenVSRO, e404152d5].
+/// The hits of `blow`, taken off the HP of who takes them, and their [`Toll`]. Who holds a
+/// link to its target takes a part of each hit first ([`buff::taker`]), then the others
+/// theirs of the rest, or nobody if that is less than 1 each [F OpenVSRO, e404152d5].
 fn hits(world: &mut World, blow: &Blow) -> (ActionKind, Toll) {
     let &Blow {
         by,
@@ -169,9 +169,14 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, Toll) {
     let dice = &world.state::<Blows>().dice;
     let dice = dice.get(&by).and_then(|dice| dice.get(&skill.cast.skill));
     let mut dice = dice.copied().unwrap_or_default();
+    let taker = buff::taker(world, target, skill.magical);
+    let taker = taker.filter(|_| world.mount(target).is_none());
     let (percent, others) = others(world, target);
-    let mut parts = Vec::new();
+    let (mut taken, mut parts) = (Vec::new(), Vec::new());
     let share = |amount: u32| {
+        let part = taker.map_or(0, |(_, percent)| amount * percent / 100);
+        taken.extend((part > 0).then_some(part));
+        let amount = amount - part;
         let kept = amount * (100 - percent) / 100;
         match (amount - kept).checked_div(others.len() as u32) {
             None | Some(0) => amount,
@@ -204,11 +209,12 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, Toll) {
             hits,
         }],
     };
+    let taken = taker.map(|(uid, _)| (uid, taken));
+    let parts = others.into_iter().map(|uid| (uid, parts.clone()));
     let toll = Toll {
         dealt,
         counted: Hits::from(&damage),
-        others,
-        parts,
+        parts: taken.into_iter().chain(parts).collect(),
     };
     let damage = Some(damage);
     (ActionKind::Attack { damage }, toll)
@@ -216,8 +222,8 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, Toll) {
 
 /// After the hits of `blow`: its target gets up if it sits, even if they dealt none
 /// [F OpenVSRO, e404152d5], and is in a fight, in the saddle too [U]; what it wears may
-/// lose a point, then it has [`lost`] what they dealt, and after it each of the others
-/// its part.
+/// lose a point, then it has [`lost`] what they dealt, and after it the others their
+/// parts.
 fn hurt(world: &mut World, blow: &Blow, toll: Toll) {
     let uid = blow.target;
     rise(world, uid);
@@ -229,13 +235,16 @@ fn hurt(world: &mut World, blow: &Blow, toll: Toll) {
     if toll.dealt > 0 {
         lost(world, uid);
     }
-    for uid in toll.others.into_iter().filter(|_| !toll.parts.is_empty()) {
-        take_part(world, uid, blow.skill.cast.skill, &toll.parts);
+    for (uid, parts) in toll.parts {
+        let lives = world.player(uid).is_some_and(|p| !p.dead);
+        if lives && !parts.is_empty() {
+            take_part(world, uid, blow.skill.cast.skill, &parts);
+        }
     }
 }
 
-/// Character `uid`, or the mount under it, takes the `parts` of the hits of `skill` on one
-/// of its party, and who knows it is told (0xB0BC). It does not get up for them and is in
+/// Character `uid`, or the mount under it, takes the `parts` of the hits of `skill` on
+/// another, and who knows it is told (0xB0BC). It does not get up for them and is in
 /// no fight [F OpenVSRO, e404152d5].
 fn take_part(world: &mut World, uid: u32, skill: u32, parts: &[u32]) {
     let dealt: u32 = parts.iter().sum();

@@ -975,6 +975,7 @@ fn a_standing_surface_takes_the_click_where_it_draws() {
         icon: Some("media://icon/buff.ddj".to_string()),
         instance_id: None,
         skill_id: None,
+        partner: None,
     };
     let target = world.spawn(ActiveBuffs(vec![buff])).id();
     world.insert_resource(SelectedEntity(Some(target)));
