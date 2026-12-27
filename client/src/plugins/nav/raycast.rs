@@ -206,6 +206,14 @@ impl NavMeshRaycast<'_, '_> {
     pub fn surface_height(&self, world_xz: Vec2) -> Option<f32> {
         Walk(self).surface_height(world_xz)
     }
+
+    /// Whether map objects came, went or moved since the calling system last
+    /// ran. Always true without the index that would know.
+    pub fn objects_changed(&self) -> bool {
+        self.object_grid
+            .as_ref()
+            .is_none_or(|grid| grid.is_changed())
+    }
 }
 
 impl NavMeshes for NavMeshRaycast<'_, '_> {
@@ -842,7 +850,7 @@ pub(super) mod tests {
     }
 
     /// Spawn a second deck into an existing test world at `deck_y`.
-    fn add_deck(app: &mut App, deck_y: f32) -> Entity {
+    pub fn add_deck(app: &mut App, deck_y: f32) -> Entity {
         let handle = app
             .world_mut()
             .resource_mut::<Assets<BmsAsset>>()
@@ -938,7 +946,7 @@ pub(super) mod tests {
 
     /// A region whose terrain is flat at `height`, spawned at the world origin.
     /// Its footprint is world x in [-1920, 0], z in [0, 1920] (see `to_local`).
-    fn spawn_flat_terrain(app: &mut App, height: f32) -> Entity {
+    pub fn spawn_flat_terrain(app: &mut App, height: f32) -> Entity {
         spawn_flat_terrain_with_plane(app, height, None)
     }
 
