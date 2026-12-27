@@ -14,7 +14,9 @@
 use std::collections::BTreeMap;
 
 use packets::agent::character_data::ActiveBuff;
-use packets::agent::ingame::{ActionKind, BuffAdd, BuffRemove, ObjectActionUpdate, SkillEnd};
+use packets::agent::ingame::{
+    ActionKind, BuffAdd, BuffRemove, LinkAdd, ObjectActionUpdate, SkillEnd,
+};
 use packets::Packet;
 
 use super::scroll;
@@ -26,12 +28,13 @@ use crate::refdata::{Buff, Heal, Shape};
 use crate::registrar::Registrar;
 use crate::tick::{steps, Stage, STEPS_PER_SECOND};
 use crate::values;
+use crate::walk::{apart, in_world};
 use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
     r.state::<Running>();
     r.timer(Stage::Combat, step);
-    r.boosts(|world, uid| running(world, uid).iter().map(|b| b.buff.boosts).sum());
+    r.boosts(|world, uid| on(world, uid).map(|b| b.buff.boosts).sum());
     r.look(|world, uid, shown| {
         if let Some(state) = &mut shown.state {
             let shown = |b: &Active| ActiveBuff {
@@ -39,7 +42,7 @@ pub(crate) fn register(r: &mut Registrar) {
                 buff_instance_id: b.instance,
                 holder: holder(&b.buff, b.of),
             };
-            state.buffs = running(world, uid).iter().map(shown).collect();
+            state.buffs = on(world, uid).map(shown).collect();
         }
     });
     r.on_leave(|world, uid| {
@@ -59,6 +62,9 @@ const SOURCE_HEAL: u16 = 0x40;
 /// Why a buff is refused for one that runs ([`place`]) [V original server].
 const HELD: u16 = 0x300C;
 
+/// Why a link is refused to who holds as many as they may [F OpenVSRO, e404152d5].
+const TOO_MANY: u16 = 0x3029;
+
 /// The buffs running on each character, by its uid. What a character casts does
 /// not outlast a teleport or a logout; what a scroll gives does ([`scroll`])
 /// [F OpenVSRO, e404152d5].
@@ -75,8 +81,12 @@ pub(super) struct Active {
     since: u64,
     /// The HP and MP it gives each time, if it heals and is no aura ([`spread`]).
     gives: Option<(u32, u32)>,
-    /// Whose aura it is, if it came from another, and the instance it has there.
+    /// Whose aura or link it is, if it came from another, and the instance it has there.
     of: Option<(u32, u32)>,
+    /// Whom its caster tied to them with it. This end of a link only says that it runs:
+    /// it holds no place, adds nothing, and is shown to nobody who comes later
+    /// [F OpenVSRO, e404152d5].
+    to: Option<u32>,
 }
 
 impl Active {
@@ -104,6 +114,11 @@ pub(super) fn running(world: &World, uid: u32) -> &[Active] {
     running.map_or(&[], Vec::as_slice)
 }
 
+/// The buffs that are on `uid`: all that run there but for its ends of links.
+fn on(world: &World, uid: u32) -> impl Iterator<Item = &Active> {
+    running(world, uid).iter().filter(|b| b.to.is_none())
+}
+
 /// The buff `id`, if `uid` learned it.
 pub(crate) fn learned(world: &World, uid: u32, id: u32) -> Option<Buff> {
     let c = &world.player(uid)?.character;
@@ -116,14 +131,24 @@ pub(crate) fn learned(world: &World, uid: u32, id: u32) -> Option<Buff> {
 /// original checks [V original server]. One for a target is [`barred`] later.
 pub(crate) fn refusal(world: &World, uid: u32, buff: &Buff) -> Option<u16> {
     let refusal = casting::refusal(world, uid, &buff.cast);
-    let held = || place(running(world, uid), buff).err();
+    let held = || place(world, uid, buff).err();
     refusal.or_else(|| held().filter(|_| !buff.targeted))
 }
 
-/// Why the cast of `buff` on `target` may not start, if it may not: the buffs that run
-/// there leave it no place ([`place`]) [F OpenVSRO, e404152d5].
-pub(crate) fn barred(world: &World, buff: &Buff, target: u32) -> Option<u16> {
-    place(running(world, target), buff).err()
+/// Why `uid` may not start to cast `buff` on `target`, if it may not: a link runs from
+/// it to them already, or as many as it may hold to others, or the buffs that run there
+/// leave it no place ([`place`]) [F OpenVSRO, e404152d5].
+pub(crate) fn barred(world: &World, uid: u32, buff: &Buff, target: u32) -> Option<u16> {
+    let tied = running(world, uid).iter().filter_map(|b| {
+        let same = b.buff.cast.skill == buff.cast.skill;
+        b.to.filter(|_| same)
+    });
+    let tied: Vec<u32> = tied.collect();
+    match buff.link {
+        Some(_) if tied.contains(&target) => Some(HELD),
+        Some(link) if tied.len() >= link.most as usize => Some(TOO_MANY),
+        _ => place(world, target, buff).err(),
+    }
 }
 
 /// `uid` starts to cast `buff`, on `target` if it is [`Buff::targeted`]. It cools
@@ -162,7 +187,7 @@ pub(crate) fn begin(world: &mut World, uid: u32, buff: &Buff, target: Option<u32
 pub(crate) fn finish(world: &mut World, uid: u32, buff: &Buff, instance: u32, on: Option<u32>) {
     let observers = world.observers(uid);
     let able = casting::unable(world, uid, &buff.cast).is_none();
-    let able = able && (buff.targeted || place(running(world, uid), buff).is_ok());
+    let able = able && (buff.targeted || place(world, uid, buff).is_ok());
     let Some(on) = on.filter(|_| able) else {
         let failed = SkillEnd::Failure { error: 0, instance };
         world.broadcast(&observers, Packet::SkillEnd(failed));
@@ -194,13 +219,14 @@ pub(crate) fn finish(world: &mut World, uid: u32, buff: &Buff, instance: u32, on
 /// [F OpenVSRO, e404152d5]) and then of the end of the one it takes the place of (0xB072
 /// 0 to 2 ms after the 0xB0BD of an imbue, 12 of 12) [V capture, peer vSRO].
 fn give(world: &mut World, by: u32, buff: &Buff, (uid, share): (u32, u32), aura: Option<u32>) {
-    let Ok(replaced) = place(running(world, uid), buff) else {
+    let Ok(replaced) = place(world, uid, buff) else {
         return;
     };
     let observers = world.observers(uid);
-    let of = aura.map(|instance| (by, instance));
     let runs = buff.dura_ms.is_some();
     let instance = if runs { world.next_action() } else { 0 };
+    let link = buff.link.map(|_| world.next_action());
+    let of = aura.or(link).map(|instance| (by, instance));
     let added = BuffAdd {
         unique_id: uid,
         ref_skill_id: buff.cast.skill,
@@ -226,6 +252,7 @@ fn give(world: &mut World, by: u32, buff: &Buff, (uid, share): (u32, u32), aura:
             since: world.steps(),
             gives: gives.filter(|_| !buff.aura),
             of,
+            to: None,
         };
         let running = world.state_mut::<Running>();
         running.0.entry(uid).or_default().push(active);
@@ -246,6 +273,32 @@ fn give(world: &mut World, by: u32, buff: &Buff, (uid, share): (u32, u32), aura:
     if let (Some(heal), Some(gives)) = (heal, gives) {
         restore(world, by, &heal, uid, gives);
     }
+    if let Some(instance) = link {
+        tie(world, by, buff, instance, uid);
+    }
+}
+
+/// `uid` holds its end of the link `buff` to `partner` from here, and is told so alone
+/// (0xB0BE) [F OpenVSRO, e404152d5].
+fn tie(world: &mut World, uid: u32, buff: &Buff, instance: u32, partner: u32) {
+    let end = Active {
+        buff: *buff,
+        instance,
+        since: world.steps(),
+        gives: None,
+        of: None,
+        to: Some(partner),
+    };
+    let running = world.state_mut::<Running>();
+    running.0.entry(uid).or_default().push(end);
+    let of = |uid| world.player(uid).expect("it is in the game");
+    let told = LinkAdd {
+        ref_skill_id: buff.cast.skill,
+        buff_instance_id: instance,
+        partner,
+        partner_name: of(partner).character.name.clone(),
+    };
+    world.send(of(uid).session, Packet::LinkAdd(told));
 }
 
 /// What tells of an aura whether it runs on its caster (1) or is `of` another (2), behind
@@ -271,14 +324,14 @@ fn restore(world: &mut World, by: u32, heal: &Heal, uid: u32, (hp, mp): (u32, u3
     }
 }
 
-/// Whether `buff` may join the buffs `running` [V original server]: one of its
+/// Whether `buff` may join the buffs on `uid` [V original server]: one of its
 /// GroupID that is not [`Buff::kept`] refuses it if of a higher level, or else
 /// gives way to it; any other must leave it its places. The instance of the
 /// buff it takes the place of, or the refusal.
-fn place(running: &[Active], buff: &Buff) -> Result<Option<u32>, u16> {
+fn place(world: &World, uid: u32, buff: &Buff) -> Result<Option<u32>, u16> {
     let same = |b: &&Active| b.buff.group_id == buff.group_id && !b.buff.kept;
-    let held = running.iter().flat_map(|b| b.buff.places);
-    match running.iter().find(same) {
+    let held = on(world, uid).flat_map(|b| b.buff.places);
+    match on(world, uid).find(same) {
         Some(b) if b.buff.level > buff.level => Err(HELD),
         Some(b) => Ok(Some(b.instance)),
         None if { held }.any(|p| p != 0 && buff.places.contains(&p)) => Err(HELD),
@@ -289,8 +342,8 @@ fn place(running: &[Active], buff: &Buff) -> Result<Option<u32>, u16> {
 /// Each step: a buff that heals does so again when it is time. One ends once more
 /// than its `'dura'` has passed since its 0xB0BD [V original server], or when its
 /// caster no longer wears a whole piece of the gear it names
-/// ([`casting::lost_gear`]), but not one that is [`Buff::targeted`] [F OpenVSRO,
-/// e404152d5].
+/// ([`casting::lost_gear`]), but not one that is [`Buff::targeted`], unless it is
+/// their end of a link [F OpenVSRO, e404152d5].
 fn step(world: &mut World) {
     let now = world.steps();
     let healing = world.state::<Running>().0.iter().flat_map(|(uid, buffs)| {
@@ -302,8 +355,9 @@ fn step(world: &mut World) {
     }
     let past = |b: &Active, ms| (now - b.since) * 1000 > u64::from(ms) * STEPS_PER_SECOND;
     let over = |b: &Active| b.buff.dura_ms.is_some_and(|ms| past(b, ms));
-    let lost = |uid, b: &Buff| !b.targeted && casting::lost_gear(world, uid, &b.cast);
-    let ends = |uid, b: &Active| over(b) || lost(uid, &b.buff);
+    let own = |b: &Active| b.to.is_some() || !b.buff.targeted;
+    let lost = |uid, b: &Active| own(b) && casting::lost_gear(world, uid, &b.buff.cast);
+    let ends = |uid, b: &Active| over(b) || lost(uid, b);
     let ending = |(&uid, buffs): (&u32, &Vec<Active>)| {
         let ending = buffs.iter().filter(|b| ends(uid, b));
         (uid, ending.map(|b| b.instance).collect())
@@ -313,6 +367,38 @@ fn step(world: &mut World) {
         end(world, uid, |b| ending.contains(&b.instance));
     }
     spread(world);
+    part(world);
+}
+
+/// Each step: an end of a link ends once the other one is gone, that of its caster also
+/// once the two are further apart than it reaches [F OpenVSRO, e404152d5].
+fn part(world: &mut World) {
+    let all = world.state::<Running>().0.iter();
+    let all = all.flat_map(|(uid, buffs)| buffs.iter().map(|b| (*uid, *b)));
+    let holds = |(uid, b): &(u32, Active)| {
+        let Some(link) = b.buff.link else {
+            return true;
+        };
+        let has = |uid, end: &dyn Fn(&Active) -> bool| running(world, uid).iter().any(end);
+        let place = |uid| in_world(world.player(uid).expect("it has it").character.position);
+        match (b.of, b.to) {
+            (Some((by, instance)), _) => has(by, &|b| b.instance == instance),
+            (_, Some(to)) => {
+                has(to, &|there| there.of == Some((*uid, b.instance)))
+                    && (link.range == 0.0 || apart(place(*uid), place(to)) <= link.range)
+            }
+            _ => true,
+        }
+    };
+    let ending: Vec<(u32, Active)> = all.filter(|end| !holds(end)).collect();
+    for (uid, ending) in ending {
+        end(world, uid, |b| b.instance == ending.instance);
+    }
+}
+
+/// The percent of each hit on `uid` that its party takes for it ([`Buff::divides`]).
+pub(crate) fn divides(world: &World, uid: u32) -> Option<u32> {
+    on(world, uid).find_map(|b| b.buff.divides)
 }
 
 /// Each step: an aura goes on to who of the party is in its area, and ends for who is

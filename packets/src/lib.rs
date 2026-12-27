@@ -468,6 +468,9 @@ packets! {
     // could not separate that from a result byte).
     0xB0BD => BuffAdd { s2c },
     0xB072 => BuffRemove { s2c },
+    // A link's end on its caster, and a skill's damage to who was not its target.
+    0xB0BE => LinkAdd { s2c },
+    0xB0BC => SkillEvent { s2c },
     // The remaining-time refresh for a running buff. A u8 sub-type selects the
     // body; an unknown one is kept whole (see BuffRemainTime).
     0x3206 => BuffRemainTime { s2c },

@@ -3,15 +3,19 @@
 
 use std::collections::BTreeMap;
 
+use bytes::Bytes;
 use glam::Vec2;
-use packets::agent::ingame::{ActionCommand, ActionTarget, ObjectActionRequest};
+use packets::agent::ingame::{
+    ActionCommand, ActionTarget, LinkAdd, ObjectActionRequest, PartyInviteRequest,
+};
 use packets::Packet;
 
 use super::{bars, encoded, instance_of, removals, told};
 use crate::boosts::{Boosts, Value};
-use crate::features::buff::cast::{finish, running};
+use crate::features::buff::cast::{barred, finish, running};
+use crate::features::combat::api::kill;
 use crate::features::testing::fight::{
-    self, arena, armed, lair, learn_aid, learn_one, over, MANGNYANG,
+    self, arena, armed, lair, learn_aid, learn_one, over, DIVIDE, MANGNYANG,
 };
 use crate::features::testing::{
     character, found_party, frames, record, row, send, shard, steps, teleport, REGION,
@@ -381,16 +385,17 @@ fn a_clerics_heal_draws_the_monster() {
     }
 }
 
-/// Hero, who learned [`AROUND`], [`FROM_TARGET`], [`SPEED`] and [`AURA`], Near, Far and
-/// Stranger: the world and their sessions and uids. The first three are in one party if `party`,
-/// which shares nothing. Near stands 20 units from Hero, Stranger 30 and Far 255.
+/// Hero, who learned [`AROUND`], [`FROM_TARGET`], [`SPEED`], [`AURA`] and [`DIVIDE`], Near,
+/// Far and Stranger: the world and their sessions and uids. The first three are in one party
+/// if `party`, which shares nothing. Near stands 20 units from Hero, Stranger 30 and Far 255.
 fn four(party: bool) -> (World, [(SessionId, u32); 4]) {
     let mut refdata = arena(MANGNYANG);
     let around = AROUND.iter().chain([&SPEED, &AURA]);
     let around = Vec::from_iter(around.map(|line| learn_one(&mut refdata, line, false)));
     let from = FROM_TARGET.map(|line| learn_aid(&mut refdata, line, true));
+    let divide = learn_aid(&mut refdata, DIVIDE, false);
     let hero = Character {
-        skills: [&around[..], &from[..]].concat(),
+        skills: [&around[..], &from[..], &[divide]].concat(),
         ..armed(character("Hero", 969.0, 1419.0))
     };
     let others = [("Near", 989.0), ("Far", 1019.0), ("Stranger", 999.0)];
@@ -553,4 +558,98 @@ fn an_aura_gives_way_to_a_later_one() {
     send(&mut world, b, fight::cast(11784));
     let told = auras(&mut world, a, 300);
     assert_eq!(told, [(near, vec![1]), (hero, vec![2]), (far, vec![2])]);
+}
+
+/// A link is on whom it is cast on, like any buff for another. Its caster alone is told of
+/// their end of it (0xB0BE), which leaves its place free and is shown to nobody who comes
+/// later [F OpenVSRO, e404152d5].
+#[test]
+fn a_link_is_told_to_its_caster_too() {
+    let (mut world, all) = four(true);
+    let [(a, hero), (b, near), _, (stranger, _)] = all;
+    send(&mut world, a, cast(8527, near));
+    steps(&mut world, 3);
+    let sent = frames(&mut world, a);
+    let instance = instance_of(&sent);
+    let seen = told(
+        hero,
+        8527,
+        0x3000,
+        [instance, instance + 1],
+        [near, 0, near],
+    );
+    let end = Packet::LinkAdd(LinkAdd {
+        ref_skill_id: 8527,
+        buff_instance_id: instance + 2,
+        partner: near,
+        partner_name: "Near".into(),
+    });
+    let of_it = |(opcode, _): &(u16, _)| [0xB070, 0xB071, 0xB0BD, 0xB0BE].contains(opcode);
+    let of_it = |sent: Vec<_>| sent.into_iter().filter(of_it).collect::<Vec<_>>();
+    assert_eq!(of_it(sent), encoded(&[&seen[..], &[end]].concat()));
+    assert_eq!(of_it(frames(&mut world, b)), encoded(&seen));
+
+    let divide = world.refdata().buff(8527).unwrap();
+    assert_eq!(barred(&world, near, &divide, hero), None);
+    let shown = [hero, near].map(|uid| {
+        teleport(&mut world, stranger, 999.0, 1419.0);
+        record(&mut world, stranger, uid).state.unwrap().buffs.len()
+    });
+    assert_eq!(shown, [0, 1]);
+}
+
+/// This link is for others of the party (0x3006), for each once (0x300C) and for two at a
+/// time (0x3029) [F OpenVSRO, e404152d5].
+#[test]
+fn a_link_is_for_two_of_the_party() {
+    let (mut world, all) = four(true);
+    let [(a, hero), (_, near), (_, far), (d, stranger)] = all;
+    of(&mut world, far).position.x = 1019.0;
+    let cast = |world: &mut World, target| {
+        send(world, a, cast(8527, target));
+        steps(world, 70);
+        let sent = frames(world, a).into_iter();
+        let answer = sent.filter(|(opcode, _)| *opcode == 0xB070).last();
+        let answer = answer.expect("it is answered").1;
+        (answer[0] == 2).then(|| u16::from_le_bytes([answer[1], answer[2]]))
+    };
+    for (target, refused) in [
+        (stranger, Some(0x3006)),
+        (hero, Some(0x3006)),
+        (near, None),
+        (near, Some(0x300C)),
+        (far, None),
+    ] {
+        assert_eq!(cast(&mut world, target), refused, "{target}");
+    }
+    let unique_id = stranger;
+    send(&mut world, a, PartyInviteRequest { unique_id });
+    world.receive(d, 0x3080, Bytes::from_static(&[1, 1]));
+    assert_eq!(cast(&mut world, stranger), Some(0x3029));
+}
+
+/// A link is over for both of its ends once they are further apart than 1500 units, or its
+/// caster lost the weapon for it, or one of them is dead or gone [F OpenVSRO, e404152d5].
+#[test]
+fn a_link_ends_for_both() {
+    let ways: [fn(&mut World, [(SessionId, u32); 2]); 6] = [
+        |world, [_, (_, near)]| of(world, near).position.y = 1501.0,
+        |world, [(_, hero), _]| of(world, hero).equipment.clear(),
+        |world, [(_, hero), _]| assert!(kill(world, hero)),
+        |world, [_, (_, near)]| assert!(kill(world, near)),
+        |world, [(a, _), _]| world.disconnect(a),
+        |world, [_, (b, _)]| world.disconnect(b),
+    ];
+    for (n, end) in ways.into_iter().enumerate() {
+        let (mut world, [hero, near, ..]) = four(true);
+        let run = |world: &World| [hero, near].map(|(_, uid)| running(world, uid).len());
+        send(&mut world, hero.0, cast(8527, near.1));
+        steps(&mut world, 3);
+        of(&mut world, near.1).position.y = 1499.0;
+        steps(&mut world, 2);
+        assert_eq!(run(&world), [1, 1], "{n}");
+        end(&mut world, [hero, near]);
+        steps(&mut world, 2);
+        assert_eq!(run(&world), [0, 0], "{n}");
+    }
 }

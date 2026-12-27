@@ -118,6 +118,11 @@ fn number(word: &str) -> String {
     number.to_string()
 }
 
+/// The link SKILL_EU_WARRIOR_GUARDA_DIVIDE_A_01, for others of the party alone
+/// ([`learn_aid`]), here with the sword of [`arena`].
+pub(crate) const DIVIDE: &str = "8527 543 1 2 0 500 2000 75 17 \
+    lnks 0 1500 2 1 dura 300000 lkdd 35 reqi 6 2";
+
 /// Puts the skill rows `skills` into `refdata` ([`learn_one`]); their ids. An
 /// attack of its own (Activity 2 with `'att'`) is cast at a target.
 pub(crate) fn learn(refdata: &mut RefData, skills: &str) -> Vec<u32> {
@@ -135,11 +140,12 @@ pub(crate) fn learn_one(refdata: &mut RefData, line: &str, targeted: bool) -> u3
     learn_for(refdata, line, &[(22, targeted)])
 }
 
-/// The same for a skill that is cast on a character within 150 units, on its
-/// caster only if `own`.
+/// The same for a skill that is cast on a character within 150 units, one of the
+/// party if it divides the hits on them, on its caster only if `own`.
 pub(crate) fn learn_aid(refdata: &mut RefData, line: &str, own: bool) -> u32 {
     let own = if own { "1" } else { "0" };
-    let target = [(21, "150"), (22, "1"), (26, own), (27, "1"), (28, "1")];
+    let ally = if line.contains(" lkdd ") { "0" } else { "1" };
+    let target = [(21, "150"), (22, "1"), (26, own), (27, ally), (28, "1")];
     learn_for(refdata, line, &target)
 }
 
