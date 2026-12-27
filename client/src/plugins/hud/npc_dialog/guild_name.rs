@@ -3,6 +3,7 @@
 //! Its controls are those of `resinfo/ifmessagebox.txt` `Section = MsgBoxInsertMsg`, which the
 //! original narrows and moves for a guild's name [F OpenVSRO, e404152d5].
 
+use bevy::input_focus::{FocusCause, InputFocus};
 use bevy::prelude::*;
 use bevy::text::EditableText;
 use bevy::ui_widgets::Activate;
@@ -52,27 +53,29 @@ pub fn open_name_box(npc: u32, boxes: &BoxBuilder, commands: &mut Commands) {
     });
 }
 
-/// A name of the wrong length leaves the box open, one with a letter no guild may have closes it
-/// [F OpenVSRO, e404152d5].
+/// A name of the wrong length leaves the box open and its field ready to type in, one with a letter
+/// no guild may have closes it [F OpenVSRO, e404152d5].
 fn on_name_button(
     activate: On<Activate>,
     buttons: Query<&BoxButton>,
     places: Query<&AtNpc>,
-    fields: Query<&EditableText, With<NameField>>,
+    fields: Query<(Entity, &EditableText), With<NameField>>,
     mut pending: ResMut<PendingPetition>,
     mut refusals: MessageWriter<Refusal>,
+    mut focus: ResMut<InputFocus>,
     mut commands: Commands,
 ) {
     let Ok(button) = buttons.get(activate.entity) else {
         return;
     };
     if button.confirms {
-        let (Ok(place), Ok(field)) = (places.get(button.root), fields.single()) else {
+        let (Ok(place), Ok((field, typed))) = (places.get(button.root), fields.single()) else {
             return;
         };
-        let name = field.value().to_string();
+        let name = typed.value().to_string();
         if !(SHORTEST..=LONGEST).contains(&name.len()) {
             refusals.write(Refusal::Guild(GUILD_NAME_LENGTH));
+            focus.set(field, FocusCause::Navigated);
             return;
         }
         if name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
@@ -92,6 +95,7 @@ mod tests {
     fn a_name_is_asked_about_or_refused() {
         let mut app = App::new();
         app.init_resource::<PendingPetition>()
+            .init_resource::<InputFocus>()
             .add_message::<Refusal>();
         let world = app.world_mut();
         for (name, refusal, stays) in [
@@ -101,6 +105,7 @@ mod tests {
             ("Day_Break2", None, false),
         ] {
             world.resource_mut::<PendingPetition>().0 = None;
+            world.resource_mut::<InputFocus>().clear();
             let root = world.spawn(AtNpc(7)).id();
             let button = BoxButton {
                 root,
@@ -110,6 +115,8 @@ mod tests {
             let field = world.spawn((NameField, EditableText::new(name))).id();
             world.trigger(Activate { entity: confirm });
             world.flush();
+            let keys = world.resource::<InputFocus>().get();
+            assert_eq!(keys, stays.then_some(field), "{name}");
             world.despawn(field);
 
             let refused: Vec<Refusal> = world.resource_mut::<Messages<Refusal>>().drain().collect();
