@@ -6,6 +6,8 @@
 
 use std::fmt;
 
+use sro_textdata::magicoption::MagicOptionRow;
+
 use crate::boosts::Boosts;
 use crate::refdata::RefData;
 use crate::store::Item;
@@ -79,8 +81,16 @@ pub(crate) fn percent(item: &Item, tag: &str, refdata: &RefData) -> u32 {
     values.map(|value| u32::from(value.amount)).sum()
 }
 
+/// Whether anything comes of the blue value `row` on this server.
+pub(crate) fn counts(row: &MagicOptionRow) -> bool {
+    let of_the_item = [DURABILITY, HIT, PARRY].iter().any(|tag| row.is(tag));
+    of_the_item || Boosts::of_blue(row, 1).changes_any()
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
     use crate::boosts::Value;
 
@@ -155,6 +165,14 @@ pub(crate) mod tests {
         let against = [Value::Critical, Value::IgnoreBlock, Value::IgnoreCritical];
         assert_eq!(against.map(ten), [12.0, 45.0, 27.0]);
         assert_eq!(boosts.on(Value::Parry, 10.0), 10.0);
+    }
+
+    #[test]
+    fn what_comes_to_nothing_does_not_count() {
+        let refdata = with_rows(RefData::default());
+        let rows = refdata.magic_options().values();
+        let nothing = rows.filter(|row| !counts(row)).map(|row| row.id);
+        assert_eq!(nothing.collect::<BTreeSet<_>>(), BTreeSet::from([17, 47]));
     }
 
     #[test]

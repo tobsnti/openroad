@@ -63,6 +63,7 @@ impl Stuff {
                 // The magic cube, which holds elixirs: every one here is empty.
                 (Kind::Elixir, Some((3, 2, 3, 1))) => return Err(ELIXIR_NOT_LOADED),
                 (Kind::AttributeStone, Some((3, 3, 11, 2))) => &mut self.stone,
+                (Kind::MagicStone, Some((3, 3, 11, 1 | 7))) => &mut self.stone,
                 _ => return Err(NO_REINFORCE_STUFF),
             };
             if place.replace(item.serial).is_some() {
