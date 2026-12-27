@@ -50,6 +50,7 @@ pub mod game_window;
 pub mod gauge;
 pub mod gold_amount;
 pub mod guild_storage;
+pub mod head;
 pub mod hide_all;
 pub mod hitcount;
 pub mod inventory;
@@ -216,6 +217,8 @@ impl Plugin for HudPlugin {
                 ui_parking::UiParkingPlugin,
                 // The number of pieces on every slot.
                 slot::SlotPlugin,
+                // How tall every character is, for what hangs over it.
+                head::HeadPlugin,
                 // Which windows are open, and in which order.
                 window_order::WindowOrderPlugin,
                 // The one reader that tells the player a control does nothing
