@@ -483,6 +483,8 @@ where its rider is.
   under the same unique id. `world.saddle(uid)` and `movement::api::get_on` are the way back.
 - A monster's blow at a rider hits the mount (`server/src/features/combat/blow.rs`). A mount
   without HP is gone. `movement::api::tell_mount_hp` tells the rider what is left.
+- `world.cargo(uid)` is the bag of a character's transport, ridden or not. Its `scale` says how
+  much the trade goods in it count for that character.
 
 ## What runs beside a character
 

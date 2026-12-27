@@ -134,6 +134,8 @@ pub struct Cargo<'a> {
     pub items: &'a [Item],
     /// Whether the pet is near enough to its owner to trade out of its bag.
     pub in_reach: bool,
+    /// How much its trade goods count for a character of its owner's level, 0 without any.
+    pub scale: u32,
 }
 
 /// What a module has said of the use of an item.

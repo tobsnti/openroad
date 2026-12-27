@@ -247,6 +247,28 @@ fn nobody_gets_further_than_1000_from_its_transport() {
     assert!(held - scene.character(0).position.x > 19.0);
 }
 
+/// So the original reckons them [F OpenVSRO, e404152d5] on a cow, which is a rare one: by
+/// the pieces and by the least gold that a monster drops at the highest level of the owner,
+/// 60 and 95 here.
+#[test]
+fn goods_count_by_their_number_and_the_level_of_the_owner() {
+    let mut scene = scene();
+    let uid = scene.who[0].1;
+    transport_is_out(&mut scene.world, scene.who[0], Vec::new());
+    let mut counts = |level: u8, pieces: u16| {
+        let owner = scene.world.player_mut(uid).unwrap();
+        owner.character.max_level = level;
+        let goods = (pieces > 0).then(|| Item::new(0, TRADE_GOOD, pieces));
+        load(&mut scene.world, uid, goods.as_slice());
+        scene.world.cargo(uid).unwrap().scale
+    };
+    assert_eq!(counts(10, 0), 0);
+    assert_eq!(counts(10, 1), 3);
+    assert_eq!(counts(10, 200), 696);
+    assert_eq!(counts(20, 200), 442);
+    assert_eq!(counts(20, 1000), 2211);
+}
+
 /// The original reckons them so [F OpenVSRO, e404152d5]: for a horse, a cow, which is a
 /// rare one, and a rhinoceros of the silk shop, by the highest level of the owner.
 #[test]

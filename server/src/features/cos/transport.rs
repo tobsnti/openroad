@@ -133,12 +133,47 @@ pub(super) fn cargo(world: &World, uid: u32) -> Option<Cargo<'_>> {
         size: size(world, uid, transport),
         items: &transport.bag,
         in_reach: distance(at, here) <= REACH,
+        scale: scale(world, uid, transport),
     })
 }
 
 pub(super) fn cargo_mut(world: &mut World, uid: u32) -> Option<&mut Vec<Item>> {
     out(world, uid)?;
     Some(&mut stored_mut(world, uid)?.bag)
+}
+
+/// How much the trade goods of `transport` count for the character `uid`: by their pieces,
+/// less the higher its level is and for a rare kind [F OpenVSRO, e404152d5].
+fn scale(world: &World, uid: u32, transport: &Transport) -> u32 {
+    let refdata = world.refdata();
+    let goods = transport.bag.iter();
+    let goods = goods.filter(|item| refdata.is_trade_good(item.ref_id));
+    let pieces: u32 = goods.map(|item| u32::from(item.count)).sum();
+    let load = load(world, uid);
+    if pieces == 0 || load == 0 {
+        return 0;
+    }
+    let scale = f64::from(pieces) * 348.0 / f64::from(load) / rare(world, transport);
+    (scale as u32).max(1)
+}
+
+/// What a character may carry by the highest level it had: a number that grows with the
+/// gold monsters of that level drop, 0 without the user's data.
+fn load(world: &World, uid: u32) -> u32 {
+    let player = world.player(uid).expect("a transport has an owner");
+    let gold = world.refdata().gold_at(player.character.max_level);
+    gold.map_or(0, |gold| gold.start() * 10 / 8)
+}
+
+/// How much more than another `transport` carries if it is of a rare kind.
+fn rare(world: &World, transport: &Transport) -> f64 {
+    let row = world.refdata().row(transport.ref_id);
+    let is_rare = row.is_some_and(|row| row.rarity() == 2);
+    if is_rare {
+        40.0 / 30.0
+    } else {
+        1.0
+    }
 }
 
 /// How many slots the bag of `transport` has for the character `uid`: more for one that
@@ -150,12 +185,9 @@ fn size(world: &World, uid: u32, transport: &Transport) -> u8 {
     let Some((row, most)) = row.and_then(|row| Some((row, row.inventory_size()?))) else {
         return 0;
     };
-    let player = world.player(uid).expect("a transport has an owner");
-    let gold = refdata.gold_at(player.character.max_level);
-    let load = gold.map_or(0, |gold| gold.start() * 10 / 8);
-    let rare = if row.rarity() == 2 { 40.0 / 30.0 } else { 1.0 };
     let silk = if row.is_sold_for_silk() { 1.4 } else { 1.0 };
-    let slots = f64::from(load) * 2448.0 / 11_796.0 * rare * silk;
+    let load = f64::from(load(world, uid));
+    let slots = load * 2448.0 / 11_796.0 * rare(world, transport) * silk;
     let taken = transport.bag.iter().map(|item| item.slot + 1).max();
     (slots as u8).clamp(1, most).max(taken.unwrap_or(0))
 }
