@@ -45,7 +45,6 @@ use super::exchange::ui::ExchangeWindowRoot;
 use super::game_window::ChromeDragTarget;
 use super::inventory::drop_item::DropConfirm;
 use super::inventory::model::InventoryState;
-use super::inventory::split::{SplitModalRoot, SplitPrompt, SplitRequest};
 use super::inventory::ui::InventoryRoot;
 use super::minimap::{spawn_minimap, MinimapState};
 use super::party_matching::dialogs::MatchDialogRoot;
@@ -494,8 +493,8 @@ macro_rules! open_flag {
 }
 
 // Not here, though they carry `open` too: the enchant box and the world map
-// draw only from PK2 data (their 2dt descriptor, `worldmap_mapinfo`), and the
-// storage gold box closes itself outside a storage session.
+// draw only from PK2 data (their 2dt descriptor, `worldmap_mapinfo`). The boxes
+// of `message_box.rs` do too (`ifmessagebox.txt`) and have tests of their own.
 open_flag! {
     academy: super::academy::AcademyWindowState,
     academy_appraisal: super::academy_appraisal::AcademyAppraisalState,
@@ -588,20 +587,6 @@ fn quest_reward_confirm() {
     open_and_close("quest_reward_confirm", |world, open| {
         world.resource_mut::<QuestRewardState>().quest = open.then_some(1);
         world.resource_mut::<QuestRewardConfirmState>().open = open;
-    });
-}
-
-/// The box that splits a stack.
-#[test]
-fn split() {
-    open_and_close_over::<SplitModalRoot>("split", |world, open| {
-        world.resource_mut::<InventoryState>().open = open;
-        world.resource_mut::<SplitPrompt>().prompt = open.then(|| SplitRequest {
-            source: 13,
-            stack: 50,
-            ref_id: 4,
-            name: "HP Recovery Herb".into(),
-        });
     });
 }
 

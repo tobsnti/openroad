@@ -278,7 +278,9 @@ mod test {
     use crate::net::out::sent_by;
     use crate::plugins::hud::focus::{HudDialog, HudWindow};
     use crate::plugins::hud::guild_storage::model::GuildStorageSession;
-    use crate::plugins::hud::message_box::testing::{box_app, control, file_comes};
+    use crate::plugins::hud::message_box::testing::{
+        box_app, control, file_comes, text_on, type_into,
+    };
     use crate::plugins::hud::storage::model::StorageSession;
     use crate::plugins::hud::storage::ui::despawn_closing_storage;
     use crate::plugins::hud::store::model::StoreSession;
@@ -366,19 +368,6 @@ mod test {
         app
     }
 
-    fn type_into(app: &mut App, number: &str) {
-        let world = app.world_mut();
-        let mut fields = world.query_filtered::<&mut EditableText, With<GoldField>>();
-        *fields.single_mut(world).expect("one field") = EditableText::new(number);
-    }
-
-    fn text_on(world: &mut World, id: i32) -> Option<String> {
-        let control = control(world, id)?;
-        let on_it = world.get::<Children>(control)?.iter();
-        let mut texts = on_it.filter_map(|child| world.get::<Text>(child));
-        texts.next().map(|text| text.0.clone())
-    }
-
     /// `[F OpenVSRO, e404152d5: CIFInventory::SetupGoldDialog]`
     #[test]
     fn the_box_asks_what_its_button_is_for() {
@@ -444,7 +433,7 @@ mod test {
             ),
         ] {
             let mut app = asked(goes, bag);
-            type_into(&mut app, typed);
+            type_into::<GoldField>(&mut app, typed);
             let (connection, _peer) = SilkroadConnection::loopback();
             let world = app.world_mut();
             world.spawn((connection, AgentConnection));
@@ -468,7 +457,7 @@ mod test {
     #[test]
     fn a_number_above_what_there_is_becomes_it() {
         let mut app = asked(GoldMove::Take, 500);
-        type_into(&mut app, "900");
+        type_into::<GoldField>(&mut app, "900");
         app.update();
 
         let world = app.world_mut();
