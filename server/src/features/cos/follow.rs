@@ -25,7 +25,7 @@ pub(super) fn register(r: &mut Registrar) {
 /// How many steps there are between two looks: 100 ms.
 pub(super) const LOOK_STEPS: u64 = 3;
 /// A pet sets out for an owner that is further away than this.
-const TOO_FAR: f32 = 66.0;
+pub(super) const TOO_FAR: f32 = 66.0;
 /// One that is called comes from beyond this.
 const AT_ITS_SIDE: f32 = 60.0;
 /// One that is this far behind makes haste.
@@ -62,7 +62,7 @@ pub(super) fn call_back(world: &mut World, uid: u32, pet: u32) {
 }
 
 /// How far `pet` is from its owner.
-fn away(world: &World, pet: &Companion) -> f32 {
+pub(super) fn away(world: &World, pet: &Companion) -> f32 {
     let owner = world.player(pet.owner).expect("a pet has an owner");
     distance(pet.position, owner.character.position)
 }

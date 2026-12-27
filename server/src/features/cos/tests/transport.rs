@@ -8,8 +8,10 @@ use packets::agent::prelude::{SelectEntityRequest, TalkRequest};
 use super::super::scroll::may_call;
 use super::super::transport::{call, send_away};
 use super::pets::play;
-use crate::features::combat::api::{engage, kill};
+use crate::companion::Task;
+use crate::features::combat::api::{choose, engage, kill, strike};
 use crate::features::movement::api::dismount;
+use crate::features::testing::fight::{lair, MANGNYANG};
 use crate::features::testing::scene::{itemdata, Scene, TRADE_GOOD};
 use crate::features::testing::transport::{
     add_transport, call_transport, load, transport_is_out, COW, COW_SCROLL, SUITS,
@@ -64,6 +66,38 @@ fn on_ground(world: &World) -> Vec<u16> {
     let mut stacks: Vec<u16> = stacks.collect();
     stacks.sort_unstable();
     stacks
+}
+
+/// A Mangnyang strikes Hero's transport, and he goes 100 units on: it follows him. One
+/// that has an attack, as two of the user's have, strikes back until he is away.
+#[test]
+fn a_struck_transport_goes_on_after_its_owner() {
+    for attack in ["0", "160"] {
+        let mut refdata = lair(MANGNYANG, "0");
+        add_transport(&mut refdata, "99");
+        let is = [(1, "3915"), (2, "COS_T_COW1"), (83, attack)];
+        let type_ids = [(9, "1"), (10, "2"), (11, "3"), (12, "2")];
+        let has = [(46, "24"), (47, "36"), (59, "1000"), (61, "99"), (66, "1")];
+        let cow = row(105, &[&is[..], &type_ids, &has].concat());
+        refdata.add_characters(&cow).unwrap();
+        let hero = Character {
+            equipment: vec![Item::one(SUIT_SLOT, SUITS[0])],
+            ..character("Hero", 969.0, 1419.0)
+        };
+        let (mut world, who) = shard(refdata, |_| {}, vec![hero]);
+        let cow = transport_is_out(&mut world, who[0], Vec::new());
+        let mob = world.monsters().next().unwrap().0;
+        let bite = choose(&mut world, mob, 0.0).unwrap();
+        strike(&mut world, mob, cow, bite);
+        let task = world.companion(cow).unwrap().task;
+        assert_eq!(task == Task::Fights(mob), attack != "0");
+
+        let there = vec![1, 0xA8, 0x61, 0x2D, 4, 0, 0, 0x8B, 5];
+        world.receive(who[0].0, 0x7021, there.into());
+        steps(&mut world, 10 * STEPS_PER_SECOND);
+        let at = world.companion(cow).unwrap().position;
+        assert!(at.x > 1039.0, "with the attack {attack} it is at {}", at.x);
+    }
 }
 
 /// Whoever sees a transport is not told that it came or went when its owner gets off and

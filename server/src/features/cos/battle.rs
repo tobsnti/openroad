@@ -1,6 +1,7 @@
 //! A growth pet fights the monster its owner sends it at (0x70C5), or the one that struck
 //! it (`features/combat/blow.rs`), until that is dead. Only then it follows its owner
-//! again, however far that one is by then [F OpenVSRO, e404152d5].
+//! again, however far that one is by then [F OpenVSRO, e404152d5]. A transport that has an
+//! attack fights who struck it too, but only at its owner's side.
 //!
 //! It does so as a monster does, but it fights for its owner: what it deals counts for
 //! that one, and so does the kill. The monster turns on the pet itself.
@@ -9,7 +10,7 @@ use packets::agent::ingame::BARS_SOURCE_REGEN;
 use packets::agent::pet::{CosKind, PetActionResponse, PET_ACTION_ATTACK};
 use packets::Packet;
 
-use super::follow::{run, LOOK_STEPS};
+use super::follow::{away, run, LOOK_STEPS, TOO_FAR};
 use super::{growth, own, pets, transport};
 use crate::companion::Task;
 use crate::features::combat::api as combat;
@@ -98,13 +99,15 @@ fn step(world: &mut World) {
 }
 
 /// The pet `uid` strikes `target` if it is in reach, or runs there, straight. It lets go
-/// of one that is dead or gone.
+/// of one that is dead or gone, and a transport of any once its owner is too far away.
 fn decide(world: &mut World, uid: u32, target: u32) {
     /// It stops at this part of its reach, as monsters do.
     const CLOSE: f32 = 0.8;
 
     let pet = world.companion(uid).expect("it was just looked at");
-    let Some(monster) = world.monster(target).filter(|monster| monster.hp > 0) else {
+    let left = pet.kind == CosKind::Transport && away(world, pet) > TOO_FAR;
+    let monster = world.monster(target).filter(|monster| monster.hp > 0);
+    let Some(monster) = monster.filter(|_| !left) else {
         world.companion_mut(uid).expect("just seen").task = Task::Follows;
         return world.halt_companion(uid);
     };
