@@ -51,9 +51,8 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0xB0C7, "PetUnknownResponse"),
     // The client slows a body by the mask of its ailments in 0x3057.
     (0x3200, "EntityHwanSpeedUpdate"),
-    // What the special traders pay for goods; no window shows it yet.
+    // What the trader of an open store pays; the client cannot sell goods yet.
     (0x30E0, "GoodsPricesUpdate"),
-    (0xB4D4, "GoodsRatesResponse"),
 ];
 
 /// Logs a decoded packet whose type nothing reads: `warn` on the first frame

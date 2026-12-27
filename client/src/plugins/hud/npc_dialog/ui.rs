@@ -34,8 +34,9 @@ use crate::plugins::hud::game_window;
 use crate::plugins::hud::npc_dialog::guild::GuildLine;
 use crate::plugins::hud::npc_dialog::job::{guild_of, JobLine};
 use crate::plugins::hud::npc_dialog::model::{
-    end_talk, DialogPage, NpcDialogState, OpenStorage, OpenStore, GUILD, TALK,
+    end_talk, DialogPage, NpcDialogState, OpenStorage, OpenStore, GUILD, TALK, TRADE,
 };
+use crate::plugins::hud::npc_dialog::trade_info::{self, OpenTradeInfo};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::quest_reward::QuestRewardState;
 use crate::plugins::hud::scale::{hud_scale, text_px};
@@ -95,6 +96,7 @@ enum DialogAction {
     Teleport(u32),
     Guild(GuildLine),
     Job(JobLine),
+    TradeInfo,
     /// Answers what the NPC says, by the number of the answer.
     Answer(u8),
     EndConversation,
@@ -326,6 +328,10 @@ pub fn sync_dialog_window(
                             let (key, fallback) = line.label();
                             lines.push((ui(&key, &fallback), DialogAction::Job(*line), true));
                         }
+                        if offers.contains(&TRADE) {
+                            let (key, fallback) = trade_info::TITLE;
+                            lines.push((ui(key, fallback), DialogAction::TradeInfo, true));
+                        }
                     }
                     DialogPage::Teleport => {
                         let links = teleporter.map(|(_, links)| links).unwrap_or_default();
@@ -461,6 +467,7 @@ fn on_dialog_line(
     mut storage: MessageWriter<OpenStorage>,
     mut guild: MessageWriter<GuildLine>,
     mut jobs: MessageWriter<JobLine>,
+    mut trade_info: MessageWriter<OpenTradeInfo>,
 ) {
     let Ok((action, DialogLine { enabled: true }, _)) = lines.get(activate.entity) else {
         return;
@@ -501,6 +508,9 @@ fn on_dialog_line(
         }
         DialogAction::Job(line) => {
             jobs.write(line);
+        }
+        DialogAction::TradeInfo => {
+            trade_info.write(OpenTradeInfo);
         }
         // The NPC takes one answer to what it says.
         DialogAction::Answer(answer) => {
@@ -645,7 +655,8 @@ mod test {
         app.add_message::<OpenStore>()
             .add_message::<OpenStorage>()
             .add_message::<GuildLine>()
-            .add_message::<JobLine>();
+            .add_message::<JobLine>()
+            .add_message::<OpenTradeInfo>();
         let world = app.world_mut();
         let agent = world.spawn((connection, AgentConnection)).id();
         let npc = world.spawn(NetworkId(7)).id();

@@ -5,6 +5,7 @@ pub mod guild_name;
 pub mod job;
 pub mod job_alias;
 pub mod model;
+pub mod trade_info;
 pub mod ui;
 
 use bevy::prelude::*;
@@ -22,6 +23,8 @@ impl Plugin for NpcDialogPlugin {
             .add_message::<model::OpenGuildStorage>()
             .add_message::<guild::GuildLine>()
             .add_message::<job::JobLine>()
+            .add_message::<trade_info::OpenTradeInfo>()
+            .add_systems(OnEnter(SceneState::GameWorld), trade_info::request_layouts)
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_npc_dialog)
             .add_systems(
                 Update,
@@ -47,6 +50,14 @@ impl Plugin for NpcDialogPlugin {
                         former_jobs::show_former_jobs,
                         job_alias::sync_alias_box,
                         guild::close_guild_questions,
+                    )
+                        .chain(),
+                    (
+                        trade_info::open_trade_info,
+                        trade_info::read_rates,
+                        trade_info::fill_traders,
+                        trade_info::fill_rates,
+                        trade_info::end_rest,
                     )
                         .chain(),
                 )

@@ -37,6 +37,8 @@ const WALK_AWAY_DISTANCE: f32 = 80.0;
 pub const TALK: u8 = 2;
 /// The option of an NPC for guilds [F OpenVSRO, e404152d5].
 pub const GUILD: u8 = 0x0F;
+/// The option of a trader for the goods of other towns [F OpenVSRO, e404152d5].
+pub const TRADE: u8 = 0x0C;
 
 /// Which page of the dialog is showing.
 #[derive(Clone, Debug, PartialEq)]
