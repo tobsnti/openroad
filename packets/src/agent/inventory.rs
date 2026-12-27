@@ -543,7 +543,7 @@ pub struct StoreBuyBackResponse {
 /// | variant | tail | builder |
 /// |---|---|---|
 /// | [`Self::Simple`] | none | the general builder, no target or extra set |
-/// | [`Self::WithTarget`] | `target u32 LE`, `kind u8` | the general builder, target set |
+/// | [`Self::WithTarget`] | `target u32 LE` | the general builder, target set |
 /// | [`Self::WithName`] | `len u16 LE` + `len` ASCII bytes | the name builder (TypeID mask `0xf800 == 0x2800`) |
 ///
 /// The name builder writes the string as a `u16` length and then that many
@@ -562,23 +562,18 @@ pub struct StoreBuyBackResponse {
 /// ## Parsing (we only ever send this)
 ///
 /// The wire carries no discriminator: the class lives in the sender's item data.
-/// [`TryFrom`] therefore decides by length — 3 bytes `Simple`, 8 bytes
-/// `WithTarget`, otherwise a `WithName` whose `u16` length must account for
-/// exactly the rest of the body. An 8-byte body is genuinely ambiguous (it could
-/// be a 3-character name); `WithTarget` wins because that is the common class.
+/// [`TryFrom`] therefore decides by length — 3 bytes `Simple`, 4 bytes `WithSlot`,
+/// 7 bytes `WithTarget`, otherwise a `WithName` whose `u16` length must account for
+/// exactly the rest of the body. A 7-byte body is genuinely ambiguous (it could
+/// be a 2-character name); `WithTarget` wins because that is the common class.
 /// UNVERIFIED by capture — group C still has no `0x704C`/`0xB04C` line.
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum ItemUseRequest {
     /// Potions, pills, plain return scrolls — no tail.
     Simple { slot: u8, type_id: u16 },
-    /// COS potions, bombs and the like: the target's entity id plus a one-byte
-    /// kind selector `[V original builder]`.
-    WithTarget {
-        slot: u8,
-        type_id: u16,
-        target: u32,
-        kind: u8,
-    },
+    /// What heals a COS (TID `3,3,1,{4,5,7}`): its unique id, and nothing behind it.
+    /// Both the original's client and its server have it so [F OpenVSRO, e404152d5].
+    WithTarget { slot: u8, type_id: u16, target: u32 },
     /// The classes that act on **another inventory item** rather than on the
     /// user or a world entity: COS revive ("Grass of life", TID `3,3,1,6`),
     /// rent extension, reinforce, pet helper, nasrun extension
@@ -625,10 +620,11 @@ impl ItemUseRequest {
         }
     }
 
-    /// The slot of the item that it is used on.
-    pub fn target_slot(&self) -> Option<u8> {
+    /// What it is used on: the slot of another item, or the unique id of a COS.
+    pub fn target(&self) -> Option<u32> {
         match self {
-            ItemUseRequest::WithSlot { target_slot, .. } => Some(*target_slot),
+            ItemUseRequest::WithSlot { target_slot, .. } => Some(u32::from(*target_slot)),
+            ItemUseRequest::WithTarget { target, .. } => Some(*target),
             _ => None,
         }
     }
@@ -661,11 +657,10 @@ impl TryFrom<Bytes> for ItemUseRequest {
                 type_id,
                 target_slot: value[3],
             }),
-            8 => Ok(ItemUseRequest::WithTarget {
+            7 => Ok(ItemUseRequest::WithTarget {
                 slot,
                 type_id,
                 target: u32::from_le_bytes(value[3..7].try_into().unwrap()),
-                kind: value[7],
             }),
             _ => {
                 let len = u16::from_le_bytes(
@@ -698,10 +693,7 @@ impl From<ItemUseRequest> for Bytes {
         buf.put_u16_le(p.type_id());
         match p {
             ItemUseRequest::Simple { .. } => {}
-            ItemUseRequest::WithTarget { target, kind, .. } => {
-                buf.put_u32_le(target);
-                buf.put_u8(kind);
-            }
+            ItemUseRequest::WithTarget { target, .. } => buf.put_u32_le(target),
             ItemUseRequest::WithSlot { target_slot, .. } => buf.put_u8(target_slot),
             ItemUseRequest::WithName { name, .. } => {
                 buf.put_u16_le(name.len() as u16);
@@ -1914,7 +1906,7 @@ mod tests {
             ItemUseRequest::Simple { .. }
         ));
         assert!(matches!(
-            ItemUseRequest::try_from(Bytes::from_static(&[13, 0, 0, 1, 0, 0, 0, 2])).unwrap(),
+            ItemUseRequest::try_from(Bytes::from_static(&[13, 0, 0, 1, 0, 0, 0])).unwrap(),
             ItemUseRequest::WithTarget { .. }
         ));
     }
@@ -2555,18 +2547,14 @@ mod tests {
         assert_eq!(bytes.as_ref(), &[13, 0xEC, 0x08]);
         assert_eq!(ItemUseRequest::try_from(bytes).unwrap(), simple);
 
-        // General builder with a target — slot, type_id, target u32 LE, kind u8.
+        // General builder with a target — slot, type_id, target u32 LE.
         let targeted = ItemUseRequest::WithTarget {
             slot: 14,
             type_id: 0x08EC,
             target: 0x0000_2A1F,
-            kind: 0x46,
         };
         let bytes: Bytes = targeted.clone().into();
-        assert_eq!(
-            bytes.as_ref(),
-            &[14, 0xEC, 0x08, 0x1F, 0x2A, 0x00, 0x00, 0x46]
-        );
+        assert_eq!(bytes.as_ref(), &[14, 0xEC, 0x08, 0x1F, 0x2A, 0x00, 0x00]);
         assert_eq!(ItemUseRequest::try_from(bytes).unwrap(), targeted);
 
         // Name builder — slot, type_id, then a u16 length + ASCII.
@@ -2591,7 +2579,7 @@ mod tests {
         let wire = Bytes::from_static(&[15, 0xEC, 0x09, 0x06, 0x00, b'J', b'a', b'n', b'g']);
         assert!(ItemUseRequest::try_from(wire).is_err());
         // len says 2, but 4 bytes follow. (Deliberately 9 bytes long: at
-        // exactly 8 the length rule reads the body as `WithTarget`, which is
+        // exactly 7 the length rule reads the body as `WithTarget`, which is
         // the documented ambiguity, not a malformed body.)
         let wire = Bytes::from_static(&[15, 0xEC, 0x09, 0x02, 0x00, b'J', b'a', b'n', b'g']);
         assert!(ItemUseRequest::try_from(wire).is_err());

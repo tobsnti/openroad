@@ -47,8 +47,8 @@ enum Use {
     Module(fn(&mut World, u32, u32)),
     /// The same for an item that stays in the bag.
     Stays(fn(&mut World, u32, Item), Item),
-    /// The same for an item that is used on what lies in this slot.
-    On(fn(&mut World, u32, u32, u8), u8),
+    /// The same for an item that is used on this: a slot, or a COS.
+    On(fn(&mut World, u32, u32, u32), u32),
 }
 
 /// 0x704C. An item in the bag that can be used loses one, unless it is of a kind
@@ -61,7 +61,7 @@ enum Use {
 fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
     let (slot, type_id) = (request.slot(), request.type_id());
-    match take(world, uid, slot, request.target_slot()) {
+    match take(world, uid, slot, request.target()) {
         Ok((ref_id, remaining, usage)) => {
             if let Use::Scroll(ms) = usage {
                 travel::start_scroll(world, uid, ms);
@@ -106,7 +106,7 @@ fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> R
 /// not sit: the item's ref, what is left, the slot emptied at 0, and what it
 /// does; or the code of the refusal. An item that stays loses none. A second
 /// return scroll while one works is refused [U].
-fn take(world: &mut World, uid: u32, slot: u8, on: Option<u8>) -> Result<(u32, u16, Use), u16> {
+fn take(world: &mut World, uid: u32, slot: u8, on: Option<u32>) -> Result<(u32, u16, Use), u16> {
     let player = world.player(uid).ok_or(NOT_IN_BAG)?;
     let character = &player.character;
     if !(BAG_START..character.inventory_size).contains(&slot) {

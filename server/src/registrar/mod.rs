@@ -130,10 +130,10 @@ pub(crate) enum ItemUse {
         may: fn(&World, u32, Item) -> Result<(), u16>,
         used: fn(&mut World, u32, Item),
     },
-    /// The item is used on another one ([`Registrar::item_on`]).
+    /// The item is used on another one or on a COS ([`Registrar::item_on`]).
     On {
-        may: fn(&World, u32, u32, u8) -> Result<(), u16>,
-        used: fn(&mut World, u32, u32, u8),
+        may: fn(&World, u32, u32, u32) -> Result<(), u16>,
+        used: fn(&mut World, u32, u32, u32),
     },
 }
 
@@ -547,13 +547,13 @@ impl Registrar {
     }
 
     /// As [`Registrar::item_use`], for an item that is used on another one, such as what
-    /// makes the rent of a pet longer: `may` and `used` are told the slot that the client
-    /// names, whatever lies there.
+    /// makes the rent of a pet longer, or on a COS: `may` and `used` are told the slot or
+    /// the unique id that the client names, whatever is there.
     pub fn item_on(
         &mut self,
         kind: (u32, u32, u32, u32),
-        may: fn(&World, uid: u32, ref_id: u32, on: u8) -> Result<(), u16>,
-        used: fn(&mut World, uid: u32, ref_id: u32, on: u8),
+        may: fn(&World, uid: u32, ref_id: u32, on: u32) -> Result<(), u16>,
+        used: fn(&mut World, uid: u32, ref_id: u32, on: u32),
     ) {
         self.add_item_use(kind, ItemUse::On { may, used });
     }
