@@ -14,6 +14,7 @@
 //! and apply their transitions directly), which is how riding is testable
 //! without a server.
 
+pub mod grab;
 pub mod pet;
 pub mod riding;
 pub mod spawn;
@@ -23,6 +24,7 @@ use bevy::prelude::*;
 use packets::agent::prelude::{PetData, PetPlayerMounted, PetUpdate};
 
 use crate::plugins::combat::{Dying, EntityDied, Slain};
+use crate::plugins::hud::death::player_is_dead;
 use crate::plugins::net::character_info::MovementSpeed;
 use crate::plugins::net::entities::{
     DisplayName, EntityVitals, NetworkEntities, RemoteEntity, RemoteMovement,
@@ -154,6 +156,7 @@ impl Plugin for CosPlugin {
                         on_pet_update,
                         respawn_grown_cos,
                         apply_cos_rename,
+                        grab::send_for_loot.run_if(not(player_is_dead)),
                     )
                         .run_if(resource_exists::<Tables>),
                     on_pet_mounted,
@@ -161,6 +164,7 @@ impl Plugin for CosPlugin {
                     pet::handle_pet_commands,
                     pet::send_pet_attack_with_player,
                     pet::on_pet_action_response,
+                    grab::on_refused_loot,
                     pet::on_pet_acks,
                     pet::on_pet_settings_response,
                     pet::on_stuck_distance_warning,

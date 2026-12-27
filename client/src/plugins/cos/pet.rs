@@ -196,7 +196,7 @@ pub fn on_stuck_distance_warning(mut reader: MessageReader<StuckDistanceWarning>
 pub const VERIFIED_ACTIONS: [u8; 2] = [PET_ACTION_ATTACK, PET_ACTION_ITEM_PICKUP];
 
 #[cfg(test)]
-mod test {
+pub(super) mod test {
     use super::*;
     use packets::agent::character_data::InventoryItem;
     use packets::agent::pet::CosBody;
@@ -204,7 +204,7 @@ mod test {
     use crate::plugins::error_text::refusals_told;
     use crate::plugins::hud::cos::state::Cos;
 
-    fn pet(kind: CosKind, settings: u32) -> Cos {
+    pub fn pet(kind: CosKind, settings: u32) -> Cos {
         Cos {
             unique_id: 11,
             ref_obj_id: 4242,

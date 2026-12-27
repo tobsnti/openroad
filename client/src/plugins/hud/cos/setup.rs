@@ -27,7 +27,7 @@ use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::pet::{
     CosKind, PetSettingsChangeRequest, PetSettingsChangeResponse, PickPetSettings,
-    PET_SETTINGS_TYPE_GOLD,
+    PET_SETTINGS_TYPE_CASH,
 };
 
 use crate::assets::FontAssets;
@@ -462,7 +462,7 @@ fn on_command(
             };
             out.send(PetSettingsChangeRequest {
                 unique_id: pet.unique_id,
-                settings_type: PET_SETTINGS_TYPE_GOLD,
+                settings_type: PET_SETTINGS_TYPE_CASH,
                 settings: setup.edited.0,
             });
         }
@@ -484,7 +484,7 @@ pub fn apply_cos_settings(
             setup.edited = setup.confirmed;
             continue;
         }
-        if let Some(settings) = ack.settings {
+        if let (Some(PET_SETTINGS_TYPE_CASH), Some(settings)) = (ack.settings_type, ack.settings) {
             setup.confirm(PickPetSettings(settings));
         }
     }
