@@ -14,7 +14,7 @@ use packets::agent::inventory::{
     InventoryOperationRequest as Request, StorageGoldPutRequest, StorageGoldTakeRequest,
 };
 
-use super::model::{PendingStorageOp, StorageOp, StorageState};
+use super::model::StorageState;
 use super::ui::StorageClosing;
 use crate::assets::resinfo::interface_text::Value;
 use crate::net::out::NetOut;
@@ -229,7 +229,6 @@ fn on_ok(
     out: NetOut,
     mut fields: Query<&mut EditableText, With<GoldField>>,
     mut modal: ResMut<GoldModal>,
-    mut pending: ResMut<PendingStorageOp>,
 ) {
     let Some(goes) = modal.0.take() else {
         return;
@@ -254,15 +253,7 @@ fn on_ok(
         GoldMove::Drop => Request::DropGold(GoldDropRequest { amount }),
     };
     info!("storage: sending {request:?}");
-    if out.send(request) {
-        // Only the player's own storage waits for its answer. Armed for another, it would take
-        // the next answer for its own.
-        match goes {
-            GoldMove::Store => pending.0 = Some(StorageOp::GoldDeposit),
-            GoldMove::Take => pending.0 = Some(StorageOp::GoldWithdraw),
-            _ => {}
-        }
-    }
+    out.send(request);
 }
 
 fn on_cancel(_: On<Activate>, mut modal: ResMut<GoldModal>) {
@@ -359,7 +350,6 @@ mod test {
         open(&mut app, beside);
         app.world_mut().spawn((Player, holding(bag)));
         app.insert_resource(GoldModal(Some(goes)))
-            .init_resource::<PendingStorageOp>()
             .add_systems(Update, (sync_gold_modal, watch_gold_modal).chain());
         app.update();
         file_comes(&mut app, SECTION, SHOWN);
@@ -416,32 +406,24 @@ mod test {
         let from_guild = StorageGoldTakeRequest { amount: 90 };
         let from_guild =
             Request::GuildStorageGoldToInventory(GuildStorageGoldTakeRequest(from_guild));
-        let (stored, taken) = (Some(StorageOp::GoldDeposit), Some(StorageOp::GoldWithdraw));
-        for (goes, bag, typed, want, waits) in [
-            (GoldMove::Store, 500, "100", Some(store(100)), stored),
-            (GoldMove::Store, 500, "900", Some(store(500)), stored),
+        for (goes, bag, typed, want) in [
+            (GoldMove::Store, 500, "100", Some(store(100))),
+            (GoldMove::Store, 500, "900", Some(store(500))),
             (
                 GoldMove::Store,
                 u64::MAX,
                 "1500000000",
                 Some(store(GOLD_MAX)),
-                stored,
             ),
-            (GoldMove::Store, 500, "0", None, None),
-            (GoldMove::Store, 500, "", None, None),
-            (GoldMove::Take, 500, "900", Some(take(70)), taken),
-            (GoldMove::StoreForGuild, 500, "900", Some(for_guild), None),
-            (GoldMove::TakeFromGuild, 500, "900", Some(from_guild), None),
-            (GoldMove::Offer, 500, "900", Some(offer(500)), None),
-            (GoldMove::Offer, 0, "1", None, None),
-            (GoldMove::Drop, 500, "900", Some(drop(500)), None),
-            (
-                GoldMove::Drop,
-                u64::MAX,
-                "900000000",
-                Some(drop(DROP_MAX)),
-                None,
-            ),
+            (GoldMove::Store, 500, "0", None),
+            (GoldMove::Store, 500, "", None),
+            (GoldMove::Take, 500, "900", Some(take(70))),
+            (GoldMove::StoreForGuild, 500, "900", Some(for_guild)),
+            (GoldMove::TakeFromGuild, 500, "900", Some(from_guild)),
+            (GoldMove::Offer, 500, "900", Some(offer(500))),
+            (GoldMove::Offer, 0, "1", None),
+            (GoldMove::Drop, 500, "900", Some(drop(500))),
+            (GoldMove::Drop, u64::MAX, "900000000", Some(drop(DROP_MAX))),
         ] {
             let mut app = asked(goes, bag);
             type_into(&mut app, typed);
@@ -460,7 +442,6 @@ mod test {
             });
             let case = format!("{goes:?}: {typed:?} of {bag}");
             assert_eq!(sent, want, "{case}");
-            assert_eq!(world.resource::<PendingStorageOp>().0, waits, "{case}");
             assert_eq!(world.resource::<GoldModal>().0, None, "{case}");
         }
     }

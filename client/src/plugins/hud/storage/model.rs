@@ -13,10 +13,8 @@
 //!
 //! Item moves ride the 0x7034 storage ops (1 within-storage, 2 deposit,
 //! 3 withdraw, 11/12 gold) and are **never** applied optimistically: the
-//! 0xB034 ack carries the authoritative slots and applies them, with
-//! [`PendingStorageOp`] only guarding against unsolicited acks. The deposit
-//! fee is server-side with no confirm dialog (vanilla parity — no fee string
-//! exists in textdata); the player's gold total arrives via the
+//! 0xB034 ack carries the authoritative slots and applies them. The server
+//! takes the fee of a deposit; the player's gold total arrives via the
 //! already-consumed 0x304E. Layouts: `docs/net-storage-0x3047-0x3049.md`.
 
 use bevy::prelude::*;
@@ -87,25 +85,6 @@ pub struct StorageSession {
     pub npc_id: u32,
     #[allow(dead_code)]
     pub title: String,
-}
-
-/// The last storage request sent, so the ack can be applied server-confirmed.
-#[derive(Resource, Default)]
-pub struct PendingStorageOp(pub Option<StorageOp>);
-
-/// What is in flight. The ack carries its own authoritative slots/amount, so
-/// this only guards against applying an unsolicited one; the request's own
-/// values are logged at send time.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StorageOp {
-    /// Inventory → storage.
-    Deposit,
-    /// Storage → inventory.
-    Withdraw,
-    /// Storage-internal move.
-    MoveInStorage,
-    GoldDeposit,
-    GoldWithdraw,
 }
 
 /// Open the storage window (dialog "Deposit into storage." option). Vanilla
@@ -276,12 +255,11 @@ pub fn on_storage_end(
 }
 
 /// Apply the 0xB034 storage acks. The ack carries the authoritative slots
-/// (xBot's `InventoryItemMovement_*` handlers read exactly these fields), so
-/// the pending op is only a sanity check — item records move between the
-/// player [`Inventory`] and [`StorageState::items`], never optimistically.
+/// (xBot's `InventoryItemMovement_*` handlers read exactly these fields): item
+/// records move between the player [`Inventory`] and [`StorageState::items`],
+/// never optimistically. Why something was refused the inventory tells.
 pub fn on_storage_response(
     mut reader: MessageReader<InventoryOperationResponse>,
-    mut pending: ResMut<PendingStorageOp>,
     mut state: ResMut<StorageState>,
     mut inventories: Query<&mut Inventory, With<Player>>,
     // Needed by `apply_move`, which merges same-item stacks and has to read
@@ -291,12 +269,6 @@ pub fn on_storage_response(
     let item_data = &tables.item_data;
     for msg in reader.read() {
         let Some(operation) = &msg.operation else {
-            // rejections drop the pending op (the raw error code is logged by
-            // the inventory handler); the code table is uncaptured — record
-            // observed codes in docs/net-storage-0x3047-0x3049.md
-            if pending.0.take().is_some() {
-                warn!("storage: operation rejected (error {:?})", msg.error);
-            }
             continue;
         };
         match *operation {
@@ -305,12 +277,10 @@ pub fn on_storage_response(
                 target,
                 amount,
             } => {
-                pending.0.take();
                 debug!("storage: moved {source} -> {target} (x{amount})");
                 state.items.shift(source, target, amount, item_data);
             }
             InventoryOperationResult::InventoryToStorage { source, target } => {
-                pending.0.take();
                 let Ok(mut inventory) = inventories.single_mut() else {
                     continue;
                 };
@@ -327,7 +297,6 @@ pub fn on_storage_response(
                 state.items.place(item);
             }
             InventoryOperationResult::StorageToInventory { source, target } => {
-                pending.0.take();
                 let Some(mut item) = state
                     .items
                     .slots
@@ -354,12 +323,10 @@ pub fn on_storage_response(
             // on top double-counted it, so a 1234 deposit read as 2468 gone
             // until a relog. Same trap as pickup gold (op 6).
             InventoryOperationResult::InventoryGoldToStorage { amount } => {
-                pending.0.take();
                 debug!("storage: deposited {amount} gold (player total via 0x304E)");
                 state.items.gold = state.items.gold.saturating_add(amount);
             }
             InventoryOperationResult::StorageGoldToInventory { amount } => {
-                pending.0.take();
                 debug!("storage: withdrew {amount} gold (player total via 0x304E)");
                 state.items.gold = state.items.gold.saturating_sub(amount);
             }
@@ -419,7 +386,6 @@ mod test {
     fn two_items_trade_places_in_the_first_slots_of_a_chest() {
         let mut app = App::new();
         app.add_message::<InventoryOperationResponse>()
-            .init_resource::<PendingStorageOp>()
             .init_resource::<StorageState>()
             .init_resource::<GuildStorageState>()
             .init_resource::<Tables>()

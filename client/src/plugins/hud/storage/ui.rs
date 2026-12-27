@@ -35,7 +35,7 @@ use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::storage::gold::{GoldModal, GoldModalRoot, GoldMove};
 use crate::plugins::hud::storage::model::{
-    PendingStorageOp, StorageHoveredItem, StorageOp, StorageState, STORAGE_SLOTS_PER_PAGE,
+    StorageHoveredItem, StorageState, STORAGE_SLOTS_PER_PAGE,
 };
 use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
@@ -622,7 +622,6 @@ pub fn finish_storage_carry(
     inventories: Query<&Inventory, With<Player>>,
     out: NetOut,
     mut carry: ResMut<StorageCarry>,
-    mut pending: ResMut<PendingStorageOp>,
     mut commands: Commands,
 ) {
     let Some(data) = &carry.0 else {
@@ -663,7 +662,6 @@ pub fn finish_storage_carry(
             }
             None
         } else {
-            pending.0 = Some(StorageOp::MoveInStorage);
             Some(InventoryOperationRequest::StorageToStorage(
                 StorageMoveRequest {
                     source,
@@ -677,7 +675,6 @@ pub fn finish_storage_carry(
         .hovered_slot
         .filter(|&slot| slot >= BAG_FIRST_SLOT)
     {
-        pending.0 = Some(StorageOp::Withdraw);
         Some(InventoryOperationRequest::StorageToInventory(
             StorageTakeRequest {
                 source,
@@ -692,16 +689,13 @@ pub fn finish_storage_carry(
             .ok()
             .and_then(|inv| (BAG_FIRST_SLOT..inv.size()).find(|&slot| inv.get(slot).is_none()));
         match target {
-            Some(target) => {
-                pending.0 = Some(StorageOp::Withdraw);
-                Some(InventoryOperationRequest::StorageToInventory(
-                    StorageTakeRequest {
-                        source,
-                        target,
-                        npc_unique_id: npc_id,
-                    },
-                ))
-            }
+            Some(target) => Some(InventoryOperationRequest::StorageToInventory(
+                StorageTakeRequest {
+                    source,
+                    target,
+                    npc_unique_id: npc_id,
+                },
+            )),
             None => {
                 info!("storage: no free bag slot to withdraw into");
                 None
@@ -717,9 +711,7 @@ pub fn finish_storage_carry(
         return;
     };
     info!("storage: sending {:?}", request);
-    if !out.send(request) {
-        pending.0 = None;
-    }
+    out.send(request);
 }
 
 /// Dropping a carried inventory item onto the storage window deposits it —
@@ -735,7 +727,6 @@ pub fn deposit_drop_on_storage(
     out: NetOut,
     ghosts: Query<Entity, With<DragGhost>>,
     mut inv_state: ResMut<InventoryState>,
-    mut pending: ResMut<PendingStorageOp>,
     mut commands: Commands,
 ) {
     if !buttons.just_released(MouseButton::Left) && !buttons.just_pressed(MouseButton::Left) {
@@ -776,9 +767,7 @@ pub fn deposit_drop_on_storage(
         npc_unique_id: session.npc_id,
     });
     info!("storage: sending {:?}", request);
-    if out.send(request) {
-        pending.0 = Some(StorageOp::Deposit);
-    }
+    out.send(request);
 }
 
 /// The amount a move of the whole stack in `slot` names, here and in the guild
