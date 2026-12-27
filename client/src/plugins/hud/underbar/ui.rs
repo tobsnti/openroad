@@ -27,7 +27,7 @@ use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::DragGhost;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::slot::{over_slot, SLOT_SIZE};
+use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
 use crate::plugins::hud::underbar::carry::{Carry, SlotDrag};
 use crate::plugins::hud::underbar::cast::SlotUse;
 use crate::plugins::hud::underbar::menu_popup;
@@ -465,6 +465,7 @@ fn spawn_slot_icon(
             Pickable::IGNORE,
         ));
     });
+    cell.spawn(StackCount::default());
 }
 
 fn spawn_text<'a>(
@@ -850,6 +851,40 @@ pub(super) fn icon_path(action: SlotAction, tables: &Tables) -> Option<String> {
             let command = tables.action_commands.get(command)?;
             Some(format!("media://{}", command.icon))
         }
+    }
+}
+
+/// Writes on a slot with an item how many pieces the stack has that it takes from.
+/// What is worn has no number there [F OpenVSRO, e404152d5:
+/// CIFSlotWithHelp::CanRenderOverlapCount].
+pub fn count_stacks(
+    quickslots: Res<QuickSlots>,
+    inventories: Query<&Inventory, With<Player>>,
+    tables: Res<Tables>,
+    cells: Query<(&UbSlotCell, &Children)>,
+    special_cells: Query<&Children, With<UbSpecialSlotCell>>,
+    mut counts: Query<&mut StackCount>,
+) {
+    let inventory = inventories.single().ok();
+    let stack = |action: Option<SlotAction>| {
+        let (Some(SlotAction::Item { ref_id }), Some(inventory)) = (action, inventory) else {
+            return None;
+        };
+        let slot = inventory.slot_of(ref_id)?;
+        inventory.get(slot).filter(|_| slot >= BAG_FIRST_SLOT)
+    };
+    let mut write = |children: &Children, action: Option<SlotAction>| {
+        let count = StackCount::of(stack(action), &tables.item_data);
+        let mut on_it = counts.iter_many_mut(children);
+        while let Some(mut shown) = on_it.fetch_next() {
+            shown.set_if_neq(count);
+        }
+    };
+    for (cell, children) in &cells {
+        write(children, quickslots.visible(cell.0));
+    }
+    for children in &special_cells {
+        write(children, quickslots.special);
     }
 }
 

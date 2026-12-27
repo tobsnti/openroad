@@ -47,7 +47,7 @@ use crate::plugins::hud::layer;
 use crate::plugins::hud::message_box::{read_number, write_number, MessageBoxes};
 use crate::plugins::hud::npc_dialog::model::NpcDialogState;
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::slot::{over_slot, SLOT_SIZE};
+use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
 use crate::plugins::hud::store::model::{PendingStoreOp, StoreHover, StoreOp, StoreState};
 use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
 use crate::plugins::net::entities::NetworkId;
@@ -332,8 +332,7 @@ struct BuybackSlotArt {
     /// `None` when itemdata does not know the sold ref id — the slot can still
     /// be clicked, it just has no picture.
     icon: Option<String>,
-    /// The stack count, omitted for a single item like every other grid.
-    count: Option<String>,
+    count: StackCount,
 }
 
 /// The filled slots of the strip from the left, each with the place of its item
@@ -346,9 +345,7 @@ fn buyback_strip(list: &[InventoryItem], item_data: &ClientItemData) -> Vec<(u8,
                 icon: item_data
                     .get(&(item.ref_id as i32))
                     .and_then(|row| row.icon_path()),
-                count: stack_count(item)
-                    .filter(|count| *count > 1)
-                    .map(|count| count.to_string()),
+                count: StackCount::of(Some(item), item_data),
             };
             (index as u8, art)
         })
@@ -737,20 +734,7 @@ pub fn sync_store_window(
                         Pickable::IGNORE,
                     ));
                 }
-                if let Some(count) = &art.count {
-                    slot.spawn((
-                        Text::new(count.clone()),
-                        text_font(7.0),
-                        TextColor(PRICE_COLOR),
-                        Node {
-                            position_type: PositionType::Absolute,
-                            right: Val::Px(1.0 * s),
-                            bottom: Val::Px(1.0 * s),
-                            ..default()
-                        },
-                        Pickable::IGNORE,
-                    ));
-                }
+                slot.spawn(art.count);
             });
         }
     });
@@ -2002,13 +1986,14 @@ mod test {
     }
 
     /// The last sale is the leftmost slot and keeps its place in the list, which
-    /// is what the request names. A stack has its count, a single item none.
+    /// is what the request names. What lies in stacks has its number.
     #[test]
     fn the_buyback_strip_starts_with_the_last_sale() {
         use crate::assets::textdata::itemdata::ItemData;
 
         let mut fields = vec![String::from("0"); 161];
         fields[54] = String::from("item\\china\\weapon\\icon_spear.ddj");
+        fields[57] = String::from("50");
         let rows = [(7, crate::assets::textdata::test_row(fields))];
         let item_data = ClientItemData::from_data(ItemData(rows.into()));
 
@@ -2016,12 +2001,12 @@ mod test {
         let spear = "media://icon/item/china/weapon/icon_spear.ddj";
         let first = BuybackSlotArt {
             icon: Some(spear.to_string()),
-            count: None,
+            count: StackCount(Some(1)),
         };
-        // ref id 9 is not in itemdata: occupied, but no picture
+        // ref id 9 is not in itemdata: occupied, but no picture and no number
         let last = BuybackSlotArt {
             icon: None,
-            count: Some(String::from("12")),
+            count: StackCount(None),
         };
         assert_eq!(strip, [(1, last), (0, first)]);
     }

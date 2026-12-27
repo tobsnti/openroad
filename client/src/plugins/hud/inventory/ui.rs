@@ -40,7 +40,7 @@ use crate::plugins::hud::exchange::carry::Offer;
 use crate::plugins::hud::exchange::model::ExchangeState;
 use crate::plugins::hud::flipbook::Flipbook;
 use crate::plugins::hud::game_window;
-use crate::plugins::hud::game_window::{abs_node, slot_count};
+use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::paperdoll::{
     PaperDollTarget, PaperDollView, PaperDollYaw, TurnsPaperDoll,
@@ -48,7 +48,7 @@ use crate::plugins::hud::inventory::paperdoll::{
 use crate::plugins::hud::inventory::tooltip;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::slot::{over_slot, SLOT_SIZE};
+use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
 use crate::plugins::hud::storage::gold::on_bag_gold_button;
 use crate::plugins::hud::underbar::model::PlayerProgress;
 use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
@@ -332,10 +332,6 @@ pub struct SlotIconEffect {
     pub sheet: &'static str,
 }
 
-/// The stack-count label inside a bag cell.
-#[derive(Component)]
-pub struct SlotCount;
-
 #[derive(Component)]
 pub struct GoldText;
 
@@ -492,7 +488,7 @@ pub fn spawn_inventory_window(
                     spawn_tab_strip(left, &asset_server, &fonts);
                     spawn_inventory_panel(left, &asset_server, &fonts);
                 });
-                spawn_equipment_panel(row, &asset_server, &fonts, paperdoll);
+                spawn_equipment_panel(row, &asset_server, paperdoll);
             });
     });
 
@@ -661,7 +657,7 @@ fn spawn_inventory_panel(
                     // icon, then its animated edge on top, then the count
                     spawn_slot_icon(cell);
                     spawn_slot_icon_effect(cell);
-                    spawn_slot_count(cell, fonts, s);
+                    cell.spawn(StackCount::default());
                 });
             }
         });
@@ -726,22 +722,11 @@ fn spawn_inventory_panel(
     });
 }
 
-/// The stack-count label of a slot cell, hidden until [`refresh_inventory`]
-/// finds something to put in it.
-///
-/// Shared by the bag grid and the equipment panel because ammunition equips:
-/// arrows sit in wire slot 7 carrying a stack of up to 10000, so the equipment
-/// holes need the same label the bag has always had.
-fn spawn_slot_count(cell: &mut ChildSpawnerCommands, fonts: &FontAssets, s: f32) {
-    cell.spawn((SlotCount, slot_count("", fonts, s), Visibility::Hidden));
-}
-
 /// Right panel: equipment frame, paper-doll view, the 13 slots and the
 /// paper-doll rotate buttons.
 fn spawn_equipment_panel(
     root: &mut ChildSpawnerCommands,
     asset_server: &AssetServer,
-    fonts: &FontAssets,
     paperdoll: Handle<Image>,
 ) {
     let s = hud_scale();
@@ -832,7 +817,7 @@ fn spawn_equipment_panel(
                     spawn_slot_icon_effect(cell);
                     // Equipment stacks: ammunition is the one equippable
                     // expendable, and slot 7 holds a quiver of up to 10000.
-                    spawn_slot_count(cell, fonts, s);
+                    cell.spawn(StackCount::default());
                 });
         }
 
@@ -991,11 +976,7 @@ pub struct IconEffects<'w, 's> {
             &'static mut SlotIconEffect,
             &'static mut ImageNode,
         ),
-        (
-            Without<SlotIcon>,
-            Without<SlotCount>,
-            Without<InventoryTabCell>,
-        ),
+        (Without<SlotIcon>, Without<InventoryTabCell>),
     >,
     /// Reads the `MATTR_NASRUN_*` options that select the Nasrun sheet.
     tables: Res<'w, Tables>,
@@ -1280,33 +1261,6 @@ pub fn inventory_needs_refresh(
 /// page, equipment icons, tab visibility/art and the gold amount. Reads the
 /// player's [`Inventory`] component; without one (dev sandbox, pre-0x3013)
 /// everything renders empty.
-/// The number a slot should display, or `None` for an item that does not
-/// stack. Shared by the bag grid and the equipment panel — ammunition equips,
-/// so "stackable" and "in an equipment slot" are not mutually exclusive.
-fn stack_label(data: Option<&ItemTypeData>) -> Option<u32> {
-    match data? {
-        ItemTypeData::Expendable { stack_count, .. } => Some(*stack_count as u32),
-        ItemTypeData::MagicCube { elixir_count } => Some(*elixir_count),
-        _ => None,
-    }
-}
-
-/// Write a slot's count label. A single item shows no number (vanilla only
-/// labels real stacks), which is also why an ordinary worn sword stays bare
-/// now that equipment cells carry a label at all.
-fn apply_slot_count(text: &mut Text, visibility: &mut Visibility, count: Option<u32>) {
-    match count {
-        Some(count) if count > 1 => {
-            let value = count.to_string();
-            if text.0 != value {
-                text.0 = value;
-            }
-            *visibility = Visibility::Inherited;
-        }
-        _ => *visibility = Visibility::Hidden,
-    }
-}
-
 #[allow(clippy::type_complexity)]
 pub fn refresh_inventory(
     mut state: ResMut<InventoryState>,
@@ -1323,18 +1277,10 @@ pub fn refresh_inventory(
         (With<SlotIcon>, Without<InventoryTabCell>),
     >,
     mut effects: IconEffects,
-    mut counts: Query<
-        (&mut Text, &mut Visibility),
-        (
-            With<SlotCount>,
-            Without<SlotIcon>,
-            Without<InventoryTabCell>,
-            Without<GoldText>,
-        ),
-    >,
+    mut counts: Query<&mut StackCount>,
     mut tabs: Query<(&InventoryTabCell, &mut ImageNode, &mut Node), Without<SlotIcon>>,
     mut tab_labels: Query<(&InventoryTabLabel, &mut TextColor)>,
-    mut gold: Query<&mut Text, (With<GoldText>, Without<SlotCount>)>,
+    mut gold: Query<&mut Text, With<GoldText>>,
 ) {
     let item_data = &tables.item_data;
     let empty = Inventory::default();
@@ -1376,7 +1322,7 @@ pub fn refresh_inventory(
         // the spawned COS entity back to the slot (there is none, and growth
         // re-keys the pet's ref id anyway).
         let effect = icon.is_some().then(|| effects.select(row, item)).flatten();
-        let count = stack_label(item.map(|item| &item.data));
+        let count = StackCount::of(item, item_data);
         for child in children.iter() {
             if let Ok((mut image, mut visibility)) = icons.get_mut(child) {
                 match &icon {
@@ -1388,8 +1334,8 @@ pub fn refresh_inventory(
                     None => *visibility = Visibility::Hidden,
                 }
             }
-            if let Ok((mut text, mut visibility)) = counts.get_mut(child) {
-                apply_slot_count(&mut text, &mut visibility, count);
+            if let Ok(mut shown) = counts.get_mut(child) {
+                shown.set_if_neq(count);
             }
             effects.apply(&asset_server, child, effect);
         }
@@ -1403,7 +1349,7 @@ pub fn refresh_inventory(
         // Equipped ammunition carries a stack (slot 7, up to 10000), so this
         // loop needs the bag's count treatment too — without it an equipped
         // quiver rendered as a bare icon with no quantity at all.
-        let count = stack_label(item.map(|item| &item.data));
+        let count = StackCount::of(item, item_data);
         for child in children.iter() {
             if let Ok((mut image, mut visibility)) = icons.get_mut(child) {
                 match &icon {
@@ -1414,8 +1360,8 @@ pub fn refresh_inventory(
                     None => *visibility = Visibility::Hidden,
                 }
             }
-            if let Ok((mut text, mut visibility)) = counts.get_mut(child) {
-                apply_slot_count(&mut text, &mut visibility, count);
+            if let Ok(mut shown) = counts.get_mut(child) {
+                shown.set_if_neq(count);
             }
             effects.apply(&asset_server, child, effect);
         }

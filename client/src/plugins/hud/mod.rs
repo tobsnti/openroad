@@ -210,6 +210,8 @@ impl Plugin for HudPlugin {
                 // Not a window: parks closed windows' content out of the UI
                 // tree so Bevy's per-frame UI passes skip it.
                 ui_parking::UiParkingPlugin,
+                // Not a window: the number of pieces on every slot.
+                slot::SlotPlugin,
                 // Not a window: which windows are open, and in which order.
                 window_order::WindowOrderPlugin,
                 // Not a window: the one reader that tells the player a control

@@ -108,6 +108,15 @@ impl Inventory {
         (BAG_FIRST_SLOT..self.size()).find(|slot| self.get(*slot).is_none())
     }
 
+    /// Where the first of these items lies, in the bag before what is worn. A quickslot
+    /// holds an item by its model, and this one is meant.
+    pub fn slot_of(&self, ref_id: u32) -> Option<u8> {
+        let holds = |slot: &u8| self.get(*slot).is_some_and(|item| item.ref_id == ref_id);
+        (BAG_FIRST_SLOT..self.size())
+            .chain(0..BAG_FIRST_SLOT)
+            .find(holds)
+    }
+
     /// Number of bag pages the inventory window can flip through.
     pub fn page_count(&self) -> u8 {
         let bag_slots = (self.size().saturating_sub(BAG_FIRST_SLOT)) as u16;

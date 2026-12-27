@@ -128,15 +128,13 @@ pub fn save_quickslots(
 /// empty there.
 fn wire(quickslots: &QuickSlots, inventory: &Inventory, tables: &Tables) -> [Held; SLOTS] {
     let lies = |ref_id: u32| -> Option<Held> {
-        let holds = |slot: &u8| {
-            inventory
-                .get(*slot)
-                .is_some_and(|item| item.ref_id == ref_id)
+        let slot = inventory.slot_of(ref_id)?;
+        let kind = if slot < BAG_FIRST_SLOT {
+            WORN
+        } else {
+            IN_THE_BAG
         };
-        let bag = (BAG_FIRST_SLOT..inventory.size()).find(holds);
-        let worn = (0..BAG_FIRST_SLOT).find(holds);
-        let bag = bag.map(|slot| (IN_THE_BAG, slot.into()));
-        bag.or(worn.map(|slot| (WORN, slot.into())))
+        Some((kind, slot.into()))
     };
     let held = |action: Option<SlotAction>| -> Option<Held> {
         match action? {

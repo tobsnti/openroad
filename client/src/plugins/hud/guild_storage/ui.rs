@@ -45,7 +45,7 @@ use crate::plugins::hud::inventory::ui::{DragGhost, InventoryRoot};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::npc_dialog::model::{end_talk, NpcDialogState};
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::slot::{over_slot, SLOT_SIZE};
+use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
 use crate::plugins::hud::storage::gold::{GoldModal, GoldMove};
 use crate::plugins::hud::storage::model::StorageHoveredItem;
 use crate::plugins::hud::storage::model::STORAGE_SLOTS_PER_PAGE;
@@ -293,11 +293,6 @@ pub fn sync_guild_storage_window(
                     let Some(icon) = row.and_then(|row| row.icon_path()) else {
                         continue;
                     };
-                    let count = match &item.data {
-                        ItemTypeData::Expendable { stack_count, .. } => *stack_count as u32,
-                        ItemTypeData::MagicCube { elixir_count } => *elixir_count,
-                        _ => 0,
-                    };
                     let opt_level = match &item.data {
                         ItemTypeData::Equipment(eq) => eq.opt_level,
                         _ => 0,
@@ -312,20 +307,7 @@ pub fn sync_guild_storage_window(
                             },
                             Pickable::IGNORE,
                         ));
-                        if count > 1 {
-                            slot.spawn((
-                                Text::new(count.to_string()),
-                                text_font(7.0),
-                                TextColor(Color::WHITE),
-                                Node {
-                                    position_type: PositionType::Absolute,
-                                    right: Val::Px(3.0 * s),
-                                    bottom: Val::Px(2.0 * s),
-                                    ..default()
-                                },
-                                Pickable::IGNORE,
-                            ));
-                        }
+                        slot.spawn(StackCount::of(Some(item), item_data));
                         if opt_level > 0 {
                             slot.spawn((
                                 Text::new(format!("+{opt_level}")),
