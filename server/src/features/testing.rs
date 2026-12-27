@@ -17,7 +17,7 @@ use packets::Packet;
 use super::travel::api::start_teleport;
 use crate::companion::Companion;
 use crate::persist::ask_account;
-use crate::persist::rows::Row;
+use crate::persist::rows::{Row, Value};
 use crate::persist::tables::ITEM_LOG;
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
@@ -358,11 +358,17 @@ pub(crate) fn note_items(r: &mut Registrar) {
     });
 }
 
-/// The lines of the item log, each without its change set and its place in it.
-/// The store goes with them, so this is the end of `world`.
-pub(crate) fn item_log(mut world: World) -> Vec<Row> {
-    let lines = world.take_store().read(&ITEM_LOG, &[]).unwrap();
-    lines.into_iter().map(|line| line[2..].to_vec()).collect()
+/// The lines of the item log that name no guild, each without its change set and
+/// its place in it. The store goes with them, so this is the end of `world`.
+pub(crate) fn item_log(world: World) -> Vec<Row> {
+    item_log_of(world, 0)
+}
+
+/// [`item_log`] of the lines that name the guild `guild`.
+pub(crate) fn item_log_of(mut world: World, guild: u32) -> Vec<Row> {
+    let mut lines = world.take_store().read(&ITEM_LOG, &[]).unwrap();
+    lines.retain(|line| line[8] == Value::from(guild));
+    lines.into_iter().map(|line| line[2..8].to_vec()).collect()
 }
 
 /// `n` steps go by.

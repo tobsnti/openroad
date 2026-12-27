@@ -19,7 +19,8 @@ use packets::agent::prelude::TalkRequest;
 use packets::Packet;
 
 use super::*;
-use crate::features::testing::{enter, frames, teleport};
+use crate::features::testing::{enter, frames, item_log_of, teleport};
+use crate::persist::rows::Value;
 use crate::persist::tables::{read_items, GUILD_STORAGE};
 use crate::store::Item;
 
@@ -338,6 +339,35 @@ fn gold_goes_in_and_out() {
     assert_eq!(roster::guild(&scene.world, 1).storage.gold, 250);
 }
 
+/// The item log has which member it was, and the guild. A move inside the storage
+/// has no line.
+#[test]
+fn what_goes_in_and_out_is_in_the_item_log() {
+    let mut scene = Scene::new(vec![Item::new(13, HERB, 10)]);
+    scene.opened(HERO);
+    scene.put(HERO, 13, 0);
+    scene.shift(HERO, 0, 5, 10);
+    scene.put_gold(HERO, 400);
+    scene.close(HERO);
+    scene.opened(KIRO);
+    scene.take_gold(KIRO, 150);
+    scene.take(KIRO, 5, 13);
+    let id = |who: usize| {
+        let player = scene.world.player(scene.cast[who].1).unwrap();
+        u64::from(player.character.id)
+    };
+    let (hero, kiro) = (id(HERO), id(KIRO));
+    let herbs = scene.bag(KIRO)[0].serial;
+    let lines = [
+        [254, hero, 0, herbs, HERB.into(), 10],
+        [29, hero, 0, 0, 0, 400],
+        [39, kiro, 0, 0, 0, 150],
+        [255, kiro, 0, herbs, HERB.into(), 10],
+    ];
+    let lines = lines.map(|line: [u64; 6]| line.map(Value::from).to_vec());
+    assert_eq!(item_log_of(scene.world, 1), lines);
+}
+
 /// What lies in the storage goes with the guild: the store has no row of it.
 #[test]
 fn it_ends_with_the_guild() {
@@ -351,7 +381,8 @@ fn it_ends_with_the_guild() {
 }
 
 /// Hero and Kiro do with the storage whatever they like, log out at times, and
-/// at times the server ends. Only the fees go.
+/// at times the server ends. Only the fees go. The item log alone tells what lies
+/// there in the end.
 #[test]
 fn nothing_is_lost_and_nothing_is_there_twice() {
     let item = |slot| match slot % 2 {
@@ -413,4 +444,22 @@ fn nothing_is_lost_and_nothing_is_there_twice() {
         assert_eq!(scene.gold(), gold, "step {step}");
     }
     assert!(went_in > 50 && came_out > 50, "{went_in}, {came_out}");
+
+    let storage = roster::guild(&scene.world, 1).storage.clone();
+    let count = |ref_id| {
+        let those = storage.items.iter().filter(|item| item.ref_id == ref_id);
+        those.map(|item| u64::from(item.count)).sum::<u64>()
+    };
+    let there = [storage.gold, count(HERB), count(SWORD)].map(|n| n as i64);
+    let log = item_log_of(scene.world, 1);
+    let told = [0, HERB, SWORD].map(|ref_id| {
+        let lines = log.iter().filter(|line| line[4] == Value::from(ref_id));
+        let moved = lines.map(|line| match line[..] {
+            [Value::Int(29 | 254), .., Value::Int(amount)] => amount,
+            [Value::Int(39 | 255), .., Value::Int(amount)] => -amount,
+            _ => panic!("{line:?}"),
+        });
+        moved.sum::<i64>()
+    });
+    assert_eq!(told, there);
 }
