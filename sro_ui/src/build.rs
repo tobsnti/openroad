@@ -79,7 +79,7 @@ impl Spawn<'_, '_, '_> {
 
 #[cfg(test)]
 mod test {
-    use std::collections::HashMap;
+    use std::collections::{BTreeMap, HashMap};
     use std::path::PathBuf;
 
     use bevy::camera::{ComputedCameraValues, RenderTargetInfo, Viewport};
@@ -89,14 +89,26 @@ mod test {
     use sro_layout::tree::{read_resinfo, CtlKey, IRect};
     use sro_textdata::decode_textdata;
 
+    use bevy::asset::RenderAssetUsages;
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    use sro_layout::tree::Art;
+
     use super::*;
-    use crate::layout::LayoutArt;
+    use crate::layout::{
+        media_path, uv_pixel_rect, HudLayoutPlugin, LayoutArt, LayoutFrame, FRAME_PIECES,
+    };
+
+    /// Image sizes by Media path (`interface/x/box.ddj`), as the loader would
+    /// find them.
+    type Sizes<'a> = &'a dyn Fn(&str) -> Option<UVec2>;
 
     /// Bevy UI without a GPU or a window: the camera is told its target size,
     /// so the layout runs (set-up of the client's inventory layout test).
+    /// No image loads (there is no `media` source); [`give_art`] stands in.
     fn ui_app() -> App {
         let mut app = App::new();
         app.add_plugins((
+            HudLayoutPlugin,
             MinimalPlugins,
             bevy::asset::AssetPlugin::default(),
             bevy::image::ImagePlugin::default(),
@@ -154,11 +166,11 @@ mod test {
     }
 
     /// Every node's rect in window pixels, a child's offset by its parents'.
-    fn tree_rects(nodes: &[LayoutNode], at: IVec2, out: &mut Vec<(CtlKey, IRect)>) {
+    fn tree_rects<'a>(nodes: &'a [LayoutNode], at: IVec2, out: &mut Vec<(&'a LayoutNode, IRect)>) {
         for node in nodes {
             let r = node.rect;
             out.push((
-                node.key.clone(),
+                node,
                 IRect {
                     x: at.x + r.x,
                     y: at.y + r.y,
@@ -167,6 +179,62 @@ mod test {
             ));
             tree_rects(&node.children, at + IVec2::new(r.x, r.y), out);
         }
+    }
+
+    fn asset_path(media: &str) -> &str {
+        media.strip_prefix("media://").unwrap_or(media)
+    }
+
+    /// The size an image control takes from its art: the image's, or its UV cut's.
+    fn art_size(node: &LayoutNode, sizes: Sizes) -> Option<IVec2> {
+        let Art::Image(path) = &node.art else {
+            return None;
+        };
+        let size = sizes(asset_path(&media_path(path)))?.as_vec2();
+        let drawn = match node.uv {
+            Some([lt, rb]) => uv_pixel_rect(lt.into(), rb.into(), size).size(),
+            None => size,
+        };
+        Some(drawn.round().as_ivec2())
+    }
+
+    /// Finish every image the controls wait for, as a loaded image of the
+    /// size `sizes` gives, and let the layout run again.
+    fn give_art(app: &mut App, sizes: Sizes) {
+        let world = app.world_mut();
+        let mut handles: Vec<Handle<Image>> = Vec::new();
+        handles.extend(
+            world
+                .query::<&LayoutArt>()
+                .iter(world)
+                .map(|a| a.image.clone()),
+        );
+        for frame in world.query::<&LayoutFrame>().iter(world) {
+            handles.extend(frame.pieces.iter().cloned());
+        }
+        let mut images = world.resource_mut::<Assets<Image>>();
+        for handle in handles {
+            let Some(size) = handle
+                .path()
+                .and_then(|p| sizes(&p.path().to_string_lossy()))
+            else {
+                continue;
+            };
+            let image = Image::new_fill(
+                Extent3d {
+                    width: size.x,
+                    height: size.y,
+                    depth_or_array_layers: 1,
+                },
+                TextureDimension::D2,
+                &[255; 4],
+                TextureFormat::Rgba8UnormSrgb,
+                RenderAssetUsages::MAIN_WORLD,
+            );
+            images.insert(&handle, image).unwrap();
+        }
+        app.update();
+        app.update();
     }
 
     /// What Bevy laid out for `entity`, in pixels from `origin`.
@@ -182,13 +250,15 @@ mod test {
         }
     }
 
-    /// Each control is laid out at its rect from the tree, or waits for its
-    /// art when the data gives it no size. Returns (laid out, waiting).
+    /// Each control is laid out at its rect from the tree. One the data gives
+    /// no size takes its art's size from `sizes`, or still waits for its art.
+    /// Returns (laid out, waiting).
     fn check(
         world: &World,
         window: &LayoutWindow,
         root: Entity,
         spawned: &LayoutEntities,
+        sizes: Sizes,
     ) -> (usize, usize) {
         let r = window.rect;
         let origin = Vec2::new(r.x as f32, r.y as f32);
@@ -197,20 +267,29 @@ mod test {
         tree_rects(&window.root, IVec2::ZERO, &mut want);
         assert_eq!(spawned.by_key.len(), want.len(), "one entity per node");
         let (mut placed, mut waiting) = (0, 0);
-        for (key, rect) in want {
-            let entity = spawned.by_key[&key];
+        for (node, mut rect) in want {
+            let entity = spawned.by_key[&node.key];
             if rect.w == 0 || rect.h == 0 {
-                assert!(
-                    world.get::<LayoutArt>(entity).is_some(),
-                    "{key:?} waits for its art"
-                );
-                waiting += 1;
-            } else {
-                assert_eq!(laid_out(world, entity, origin), rect, "{key:?}");
-                placed += 1;
+                let Some(size) = art_size(node, sizes) else {
+                    assert!(
+                        world.get::<LayoutArt>(entity).is_some(),
+                        "{:?} waits for its art",
+                        node.key
+                    );
+                    waiting += 1;
+                    continue;
+                };
+                (rect.w, rect.h) = (size.x, size.y);
             }
+            assert_eq!(laid_out(world, entity, origin), rect, "{:?}", node.key);
+            placed += 1;
         }
         (placed, waiting)
+    }
+
+    /// No image has loaded.
+    fn none(_: &str) -> Option<UVec2> {
+        None
     }
 
     fn block(name: &str, class: &str, rect: &str, ddj: &str) -> String {
@@ -219,8 +298,7 @@ mod test {
 
     /// A resinfo window with a label, an image, a frame and an art-sized
     /// image; one `.2dt`-style child under the label.
-    #[test]
-    fn a_window_is_laid_out_from_its_tree() {
+    fn fixture() -> LayoutWindow {
         let text = format!(
             "Interface Text\nSection = Create,\"100,50,300,200\",\"0\"\n{{\n{}{}{}{}}}\n",
             block("GDR_LABEL", "CIFStatic", "14,11,70,12", ""),
@@ -244,7 +322,7 @@ mod test {
             ),
         );
         let mut doc = read_resinfo("ifx.txt", text.as_bytes(), &Defines::default()).unwrap();
-        let window = &mut doc.windows[0];
+        let mut window = doc.windows.remove(0);
         let mut child = window.root[0].clone();
         (child.key, child.name, child.rect) = (
             CtlKey("GDR_CHILD".into()),
@@ -257,11 +335,16 @@ mod test {
             },
         );
         window.root[3].children.push(child);
+        window
+    }
 
+    #[test]
+    fn a_window_is_laid_out_from_its_tree() {
+        let window = &fixture();
         let mut app = ui_app();
         let (root, spawned) = build(&mut app, window);
         let world = app.world();
-        assert_eq!(check(world, window, root, &spawned), (4, 1));
+        assert_eq!(check(world, window, root, &spawned, &none), (4, 1));
         // back to front as in the tree, the first listed control on top
         let order: Vec<_> = window.root.iter().map(|n| spawned.by_key[&n.key]).collect();
         assert_eq!(world.get::<Children>(root).unwrap()[..], order[..]);
@@ -274,24 +357,192 @@ mod test {
         );
     }
 
-    /// Run with `SRO_MEDIA_DIR=<dir> cargo test -p sro_ui ifexchange -- --ignored --nocapture`.
+    /// `Rect` `40,60,0,0`: once its image has loaded, the icon is as big as
+    /// the image (KONZEPT/06 §6.2.3 "Bildgroesse").
     #[test]
-    #[ignore = "reads the player's unpacked Media.pk2 (SRO_MEDIA_DIR)"]
-    fn ifexchange_is_laid_out_from_its_tree() {
+    fn a_control_without_a_size_takes_its_images() {
+        let window = &fixture();
+        let sizes = |path: &str| match path {
+            "interface/x/icon.ddj" => Some(UVec2::new(32, 24)),
+            "interface/x/box.ddj" => Some(UVec2::new(300, 36)),
+            _ => path
+                .starts_with("interface/frame/x_")
+                .then_some(UVec2::splat(4)),
+        };
+        let mut app = ui_app();
+        let (root, spawned) = build(&mut app, window);
+        give_art(&mut app, &sizes);
+        assert_eq!(check(app.world(), window, root, &spawned, &sizes), (5, 0));
+        assert_eq!(
+            laid_out(
+                app.world(),
+                spawned.by_name["GDR_ICON"],
+                Vec2::new(100.0, 50.0)
+            ),
+            IRect {
+                x: 40,
+                y: 60,
+                w: 32,
+                h: 24
+            }
+        );
+    }
+
+    /// `com_blacksquare_` has 6 of the 8 pieces (no `mid_up`, no `mid_down`):
+    /// the frame draws those 6 once the other loads have failed.
+    #[test]
+    fn a_frame_draws_the_pieces_the_data_has() {
+        let window = &fixture();
+        let sizes = |path: &str| {
+            let piece = path.strip_prefix("interface/frame/x_")?;
+            (!piece.starts_with("mid_")).then_some(UVec2::splat(4))
+        };
+        let mut app = ui_app();
+        let (_, spawned) = build(&mut app, window);
+        give_art(&mut app, &sizes);
+        let frame = spawned.by_name["GDR_FRAME"];
+        for _ in 0..200 {
+            if app.world().get::<LayoutFrame>(frame).is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            app.update();
+        }
+        assert!(
+            app.world().get::<LayoutFrame>(frame).is_none(),
+            "the failed loads came in"
+        );
+        let pieces = app.world().get::<Children>(frame).map_or(0, |c| c.len());
+        assert_eq!(pieces, 6);
+    }
+
+    /// The image size from a DDJ's head, without decoding it: the DDS header
+    /// behind the 20-byte DDJ head holds the height at +12 and the width at
+    /// +16, counted from its `DDS ` tag (KONZEPT/06 §6.7.1).
+    fn ddj_size(bytes: &[u8]) -> Option<UVec2> {
+        let dds = bytes
+            .strip_prefix(b"JMXVDDJ 1000")?
+            .get(8..)?
+            .strip_prefix(b"DDS ")?;
+        let word = |at: usize| Some(u32::from_le_bytes(dds.get(at..at + 4)?.try_into().ok()?));
+        Some(UVec2::new(word(12)?, word(8)?))
+    }
+
+    fn media_and_defines() -> (PathBuf, Defines) {
         let media = PathBuf::from(std::env::var("SRO_MEDIA_DIR").expect("SRO_MEDIA_DIR"));
         let defines = Defines::parse(&decode_textdata(
             &std::fs::read(media.join(DEFINE_FILE)).unwrap(),
         ));
+        (media, defines)
+    }
+
+    /// KONZEPT/06 §6.2.3 "Rahmen": each frame family the layouts use, with
+    /// its pieces' sizes from the DDJ heads. A family has all 8 pieces, or is
+    /// one of the documented cases: 6 without the mids (`com_blacksquare_`),
+    /// the 4 corners of a slot grid (`com_lattice_`, M3.2c) or none, as the
+    /// 3-piece bars `com_bar01_`/`com_bar02_` (`left`/`mid`/`right`, M3.2d).
+    /// "slice" = the borders line up, so one 9-slice image could draw it.
+    #[test]
+    #[ignore = "reads the player's unpacked Media.pk2 (SRO_MEDIA_DIR)"]
+    fn every_frame_family_is_measured() {
+        fn frames(nodes: &[LayoutNode], out: &mut BTreeMap<String, usize>) {
+            for node in nodes {
+                if let Art::Frame { prefix } = &node.art {
+                    *out.entry(asset_path(&media_path(prefix)).to_lowercase())
+                        .or_default() += 1;
+                }
+                frames(&node.children, out);
+            }
+        }
+        let (media, defines) = media_and_defines();
+        let mut families = BTreeMap::new();
+        for entry in std::fs::read_dir(media.join("resinfo")).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if let Ok(doc) = read_resinfo(&name, &std::fs::read(&path).unwrap(), &defines) {
+                for window in &doc.windows {
+                    frames(&window.root, &mut families);
+                }
+            }
+        }
+        let mut kinds = BTreeMap::<&str, usize>::new();
+        for (prefix, blocks) in &families {
+            let sizes = FRAME_PIECES.map(|piece| {
+                ddj_size(&std::fs::read(media.join(format!("{prefix}{piece}.ddj"))).ok()?)
+            });
+            assert!(
+                sizes.iter().flatten().all(|s| s.min_element() >= 1),
+                "{prefix}: a piece under 1 px"
+            );
+            const ALL: [bool; 8] = [true; 8];
+            const NO_MIDS: [bool; 8] = [true, false, true, true, true, true, false, true];
+            const CORNERS: [bool; 8] = [true, false, true, false, false, true, false, true];
+            const NONE: [bool; 8] = [false; 8];
+            let have = sizes.map(|s| s.is_some());
+            let kind = match have {
+                ALL => {
+                    let [lu, mu, ru, ls, rs, ld, md, rd] = sizes.map(Option::unwrap);
+                    let lined_up = lu.x == ls.x
+                        && ls.x == ld.x
+                        && ru.x == rs.x
+                        && rs.x == rd.x
+                        && lu.y == mu.y
+                        && mu.y == ru.y
+                        && ld.y == md.y
+                        && md.y == rd.y;
+                    if lined_up {
+                        "8, slice"
+                    } else {
+                        "8"
+                    }
+                }
+                NO_MIDS => "6, no mids",
+                CORNERS => "4 corners",
+                NONE => "none",
+                _ => panic!("{prefix}: pieces {have:?}"),
+            };
+            *kinds.entry(kind).or_default() += 1;
+            let sizes: Vec<_> = sizes.iter().map(|s| s.map(|s| (s.x, s.y))).collect();
+            println!("frame {prefix}: {blocks} blocks, {kind}, {sizes:?}");
+        }
+        let blocks: usize = families.values().sum();
+        println!(
+            "frame families {} in {blocks} blocks: {kinds:?}",
+            families.len()
+        );
+        assert_eq!((families.len(), blocks), (25, 447));
+        let kinds: Vec<_> = kinds.into_iter().collect();
+        assert_eq!(
+            kinds,
+            [
+                ("4 corners", 1),
+                ("6, no mids", 3),
+                ("8", 2),
+                ("8, slice", 17),
+                ("none", 2)
+            ]
+        );
+    }
+
+    /// Run with `SRO_MEDIA_DIR=<dir> cargo test -p sro_ui ifexchange -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "reads the player's unpacked Media.pk2 (SRO_MEDIA_DIR)"]
+    fn ifexchange_is_laid_out_from_its_tree() {
+        let (media, defines) = media_and_defines();
         let bytes = std::fs::read(media.join("resinfo/ifexchange.txt")).unwrap();
         let doc = read_resinfo("ifexchange.txt", &bytes, &defines).unwrap();
+        let sizes = |path: &str| ddj_size(&std::fs::read(media.join(path)).ok()?);
         let mut app = ui_app();
         for window in &doc.windows {
             let (root, spawned) = build(&mut app, window);
-            let (placed, waiting) = check(app.world(), window, root, &spawned);
+            let before = check(app.world(), window, root, &spawned, &none);
+            give_art(&mut app, &sizes);
+            let after = check(app.world(), window, root, &spawned, &sizes);
             println!(
-                "ifexchange {}: {placed} at their rect, {waiting} wait for art",
+                "ifexchange {}: {before:?} -> {after:?} (at their rect, waiting for art)",
                 window.section
             );
+            assert_eq!(after.1, 0, "every image of {} is in Media", window.section);
         }
     }
 }
