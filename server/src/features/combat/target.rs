@@ -18,15 +18,20 @@ const SAME_PARTY: u16 = 0x3022;
 
 /// Why the character `uid` may not attack `target`, if it may not: every monster it may,
 /// and of the characters its foes ([`World::foes`]) that live, if both are outside of the
-/// towns and in no party together. In the original it may attack who wears no cape as well
+/// towns and in no party together. Around itself, which has no `target`, it may not strike
+/// in a town [F OpenVSRO, e404152d5]. In the original it may attack who wears no cape as well
 /// and becomes a murderer by it, and a swing at one in the same is refused with 0x3020
 /// [F OpenVSRO, e404152d5]; here none of them is a target (ADR-0009).
-pub(super) fn barred(world: &World, uid: u32, target: u32) -> Option<u16> {
-    let (own, other) = (world.player(uid)?, world.player(target)?);
+pub(super) fn barred(world: &World, uid: u32, target: Option<u32>) -> Option<u16> {
     let in_town = |p: &Player| {
         let region = p.character.position.region;
         !world.refdata().is_battlefield(region)
     };
+    let own = world.player(uid)?;
+    let Some(target) = target else {
+        return in_town(own).then_some(TOWN);
+    };
+    let other = world.player(target)?;
     if uid == target || other.dead {
         Some(NO_TARGET)
     } else if !death::attackable(world, target) {
@@ -47,7 +52,7 @@ pub(super) fn aim(world: &World, uid: u32, target: u32) -> Option<(Position, f32
         return (monster.hp > 0).then_some((monster.position, monster.data.radius));
     }
     let character = &world.player(target)?.character;
-    let free = barred(world, uid, target).is_none();
+    let free = barred(world, uid, Some(target)).is_none();
     free.then_some((character.position, CHARACTER_RADIUS))
 }
 

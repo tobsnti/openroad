@@ -278,8 +278,7 @@ fn request(
 /// The answers to `uid`'s request to attack `target` with `skill`, `None` for
 /// the basic attack, or to cast the buff `skill` ([`start_buff`]). A skill that
 /// needs no target drops the one it is asked for with, and an attack then hits
-/// around `uid` [F OpenVSRO, e404152d5]. In a town the original refuses that
-/// (0x3018); here it is not yet. While `uid` is frozen all are refused.
+/// around `uid` [F OpenVSRO, e404152d5]. While `uid` is frozen all are refused.
 fn start(
     world: &mut World,
     session: SessionId,
@@ -574,10 +573,10 @@ fn refusal_at_start(world: &World, uid: u32, session: SessionId, attack: Attack)
     let buff = buff_of(world, uid, attack);
     let refusal = match &buff {
         Some(buff) => buff::refusal(world, uid, buff),
-        None => skill().and_then(|skill| casting::refusal(world, uid, &skill.cast)),
+        None => skill()
+            .and_then(|skill| casting::refusal(world, uid, &skill.cast))
+            .or_else(|| target::barred(world, uid, attack.target)),
     };
-    let foe = attack.target.filter(|_| buff.is_none());
-    let refusal = refusal.or(foe.and_then(|foe| target::barred(world, uid, foe)));
     let known = |target| target == uid || world.knows(session, target);
     let there = |target| known(target) && aim(world, uid, attack).is_some();
     let lost = attack.target.is_some_and(|target| !there(target));
