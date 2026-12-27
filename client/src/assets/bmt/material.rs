@@ -46,15 +46,17 @@ impl JMXVBMT {
     }
 
     /// The material `name` refers to (case-insensitively, see
-    /// [`material_label`]) and its diffuse texture, if both exist.
-    pub fn material_with_texture(&self, name: &str) -> Option<(&SroMaterial, &Handle<Image>)> {
+    /// [`material_label`]).
+    pub fn material(&self, name: &str) -> Option<&SroMaterial> {
         let label = material_label(name);
-        let texture = self.diffuse_textures.get(&label)?;
-        let material = self
-            .materials
-            .iter()
-            .find(|mat| material_label(&mat.name) == label)?;
-        Some((material, texture))
+        let mut materials = self.materials.iter();
+        materials.find(|material| material_label(&material.name) == label)
+    }
+
+    /// The material `name` refers to and its diffuse texture, if both exist.
+    pub fn material_with_texture(&self, name: &str) -> Option<(&SroMaterial, &Handle<Image>)> {
+        let texture = self.diffuse_textures.get(&material_label(name))?;
+        Some((self.material(name)?, texture))
     }
 }
 
