@@ -7,6 +7,7 @@ pub mod assets;
 /// Event sounds resolved through `effectsound.txt` handles.
 pub mod audio_events;
 pub mod camera;
+pub mod capes;
 pub mod combat;
 pub mod diagnostics;
 pub mod dynamic_resolution;

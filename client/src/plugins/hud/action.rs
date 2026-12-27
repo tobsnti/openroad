@@ -45,6 +45,7 @@ use crate::net::out::NetOut;
 use crate::plugins::combat::{AttackOrder, PickupOrder};
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::exchange::ui::spawn_subframe;
+use crate::plugins::hud::free_pvp::FreePvpState;
 use crate::plugins::hud::game_window::{abs_node, box_ground, spawn_game_window};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::target_menu::{TargetAction, TargetMenuAction};
@@ -364,6 +365,8 @@ pub const ACTION_COMMAND_PARTY: u32 = 1007;
 /// 1008 `UIIT_CTL_AUTOGET_TT` — `0x7074` discriminant 2 for the nearest item,
 /// through [`PickupOrder`] [F OpenVSRO, e404152d5].
 pub const ACTION_COMMAND_AUTO_GET: u32 = 1008;
+/// 1017 `UIIT_STT_FRPVP_ON` — the panel of the free battle, open or closed.
+pub const ACTION_COMMAND_FREE_PVP: u32 = 1017;
 
 // The five below open what an under-bar menu row opens, so each runs that row
 // (`SlotVerb::MenuRow`). The data ties them: 1009, 1014 and 1016 carry the
@@ -410,6 +413,8 @@ pub enum SelfVerb {
     PickUp,
     /// Play one of the seven authored emotes (`0x3091`), by its wire code.
     Emote(u8),
+    /// Open or close the panel of the free battle.
+    FreePvp,
 }
 
 /// The four verbs this window can already express, each named by the sender
@@ -438,6 +443,7 @@ pub fn verb_for(command_id: u32) -> SlotVerb {
         ACTION_COMMAND_EXCHANGE => SlotVerb::OnTarget(TargetVerb::Exchange),
         ACTION_COMMAND_PARTY => SlotVerb::OnTarget(TargetVerb::Party),
         ACTION_COMMAND_AUTO_GET => SlotVerb::OnSelf(SelfVerb::PickUp),
+        ACTION_COMMAND_FREE_PVP => SlotVerb::OnSelf(SelfVerb::FreePvp),
         ACTION_COMMAND_STALL => SlotVerb::MenuRow(STALL_ROW_ID),
         ACTION_COMMAND_ALCHEMY => SlotVerb::MenuRow(ALCHEMY_ROW_ID),
         ACTION_COMMAND_AUTO_POTION => SlotVerb::MenuRow(AUTO_POTION_ROW_ID),
@@ -537,6 +543,7 @@ fn carry_out(
     mut pickups: MessageWriter<PickupOrder>,
     mut actions: MessageWriter<TargetMenuAction>,
     mut menu: MenuRowTargets,
+    mut free_pvp: ResMut<FreePvpState>,
     mut unavailable: MessageWriter<Unavailable>,
     out: NetOut,
 ) {
@@ -563,6 +570,10 @@ fn carry_out(
                 let player = player.single().ok();
                 let item = player.and_then(|(at, _)| nearest_item(at, things.iter()));
                 pickups.write_batch(item.map(PickupOrder));
+                continue;
+            }
+            SlotVerb::OnSelf(SelfVerb::FreePvp) => {
+                free_pvp.open = !free_pvp.open;
                 continue;
             }
             SlotVerb::MenuRow(row) => {
@@ -987,6 +998,7 @@ mod test {
             (1006, SlotVerb::OnTarget(TargetVerb::Exchange)),
             (1007, SlotVerb::OnTarget(TargetVerb::Party)),
             (1008, SlotVerb::OnSelf(SelfVerb::PickUp)),
+            (1017, SlotVerb::OnSelf(SelfVerb::FreePvp)),
             // the menu rows by their authored `nifundermenubar.2dt` button ids
             (1009, SlotVerb::MenuRow(117)),
             (1010, SlotVerb::MenuRow(114)),
@@ -1011,12 +1023,10 @@ mod test {
                 "command {id}"
             );
         }
-        // Authored rows with no sourced path at all. 1017 opens the Free PvP
-        // panel (`UIIT_STT_FRPVP_ON`), and openroad's panel has no opener: it
-        // shows while the server's `free_pvp` byte says so (`free_pvp.rs`).
-        // 5000 sits in the emote panel but is the COS charm, not an emote — it
-        // must not pick up a neighbour's code.
-        for id in [1004, 1015, 1017, 5000] {
+        // Authored rows with no sourced path at all. 5000 sits in the emote
+        // panel but is the COS charm, not an emote — it must not pick up a
+        // neighbour's code.
+        for id in [1004, 1015, 5000] {
             assert_eq!(verb_for(id), SlotVerb::Unwired, "command {id}");
         }
     }

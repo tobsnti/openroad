@@ -478,7 +478,7 @@ pub fn on_inventory_operation_response(
 /// `SpawnedFromResource` for `DetachResource` to match on. Matching the pending
 /// half by its `item <code name>` `Name` (as the unequip path used to) could
 /// only ever find that half, and only while the spelling agreed.
-fn remove_attached_item(
+pub(crate) fn remove_attached_item(
     commands: &mut Commands,
     pending: &Query<(Entity, &PendingItemAttachment, &ChildOf)>,
     character: Entity,
@@ -496,7 +496,7 @@ fn remove_attached_item(
 
 /// The character's body wrapper — the child holding the [`SkeletonBinding`]
 /// that attachments hang under.
-fn body_wrapper(
+pub(crate) fn body_wrapper(
     children: &Query<&Children>,
     wrappers: &Query<(), With<SkeletonBinding>>,
     character: Entity,

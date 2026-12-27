@@ -11,6 +11,7 @@
 //! the data reads.
 
 use bevy::prelude::*;
+use packets::agent::cape::cape_error;
 
 use crate::plugins::hud::system_message::model::SystemMessageClass;
 
@@ -29,6 +30,7 @@ pub enum Refusal {
     Letter(u16),
     QuestReward(u16),
     Pet(u16),
+    Cape(u16),
 }
 
 impl Refusal {
@@ -45,6 +47,7 @@ impl Refusal {
             Refusal::Letter(code) => (LETTER, code),
             Refusal::QuestReward(code) => (QUEST_REWARD, code),
             Refusal::Pet(code) => (PET, code),
+            Refusal::Cape(code) => (CAPE, code),
         };
         rows.iter().find(|row| row.code == code)
     }
@@ -909,6 +912,37 @@ const LETTER: &[ErrorRow] = &[
 /// The category-20 code the write window raises: what the server says of a text
 /// that is too long.
 pub const LETTER_NOT_SENT: u16 = 0x6410;
+
+/// A cape of the free battle refused, by 0xB516, or by the client with one of
+/// its codes. They are no category in the original: its handler of 0xB516 names
+/// the texts itself, and those for `0x8009` and `0x800B`, which no server sends
+/// [F OpenVSRO, e404152d5].
+const CAPE: &[ErrorRow] = &[
+    ErrorRow {
+        code: cape_error::ON,
+        shown: Shown::Line,
+        key: "UIIT_MGS_ERR_FRPVP_ON",
+        fallback: "Cannot enter Free PvP mode right now.",
+    },
+    ErrorRow {
+        code: cape_error::JOB_STATE,
+        shown: Shown::Line,
+        key: "UIIT_MGS_ERR_FRPVP_JOB_STATE",
+        fallback: "Cannot enter Free PvP mode while in Job mode.",
+    },
+    ErrorRow {
+        code: cape_error::OFF,
+        shown: Shown::Line,
+        key: "UIIT_MGS_ERR_FRPVP_OFF",
+        fallback: "Cannot exit Free PvP mode right now.",
+    },
+    ErrorRow {
+        code: cape_error::CHANGE_TEAM,
+        shown: Shown::Line,
+        key: "UIIT_MGS_ERR_FRPVP_CHANGE_TEAM",
+        fallback: "Cannot change teams right now.",
+    },
+];
 
 /// What the systems of `app` refused.
 #[cfg(test)]

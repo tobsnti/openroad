@@ -57,9 +57,6 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0xB0C7, "PetUnknownResponse"),
     // The client slows a body by the mask of its ailments in 0x3057.
     (0x3200, "EntityHwanSpeedUpdate"),
-    (0xB516, "CapeResponse"),
-    (0x3041, "OutfitChangeBegin"),
-    (0x3042, "OutfitChangeCancel"),
 ];
 
 /// Logs a decoded packet whose type nothing reads: `warn` on the first frame

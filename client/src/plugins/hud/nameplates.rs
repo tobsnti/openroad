@@ -44,7 +44,7 @@ const POOL_SIZE: usize = 96;
 /// Height above an entity's origin (its feet) to anchor the label, in render
 /// units. The follow camera targets height 20 (`CAMERA_TARGET_HEIGHT` in
 /// `camera.rs`), so a head sits a little above that — tune visually.
-const HEAD_OFFSET: f32 = 23.0;
+pub(super) const HEAD_OFFSET: f32 = 23.0;
 /// Label anchor above a ground item (a small pile, not a standing body).
 const ITEM_OFFSET: f32 = 8.0;
 /// Labels farther than this from the camera are hidden.

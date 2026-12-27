@@ -1,5 +1,10 @@
-//! Free-PvP team panel — `res_ui/frpvp.2dt`, root `CNIFFreeBattlePvp` id 187.
+//! Free-PvP panel — `res_ui/frpvp.2dt`, root `CNIFFreeBattlePvp` id 187.
 //! Doc: `docs/re/ui/frpvp-window.md`.
+//!
+//! It only shows and is clicked: the cape the player wears is its [`WornCape`],
+//! and `plugins/capes.rs` carries out a [`CapeOrder`]. The action "Free PvP"
+//! opens and closes it, and who comes into the world with a cape finds it open.
+//! Closing it takes no cape off [F OpenVSRO, e404152d5].
 //!
 //! Idea: this is the tree's **first real `JMXV2DT` consumer**. Every other
 //! 4th-generation window we ship transcribes its descriptor into Rust constants;
@@ -8,23 +13,15 @@
 //! the reusable half of this change — the arena, open-market and reputation
 //! windows then cost only their own semantics.
 //!
-//! Three things the descriptor does not say in its record order, and which this
+//! Two things the descriptor does not say in its record order, and which this
 //! module therefore takes from the data rather than from the file layout:
 //!
-//! * **Rows are ordered by `y`, never by record index or `Id`.** The five team
+//! * **Rows are ordered by `y`, never by record index or `Id`.** The five cape
 //!   icons are records 11, 13, 12, 14, 15 but run red(111) / gray(141) /
 //!   blue(172) / white(202) / yellow(232) down the panel — sorting by index puts
 //!   blue above gray (doc §3a, the `targetmenu.2dt` trap).
-//! * **A row's team comes from its art**, `frpvp_{red,gray,blue,white,yellow}`,
+//! * **A row's cape comes from its art**, `frpvp_{red,gray,blue,white,yellow}`,
 //!   not from its position in the file.
-//! * **The wire byte is `{None=0, Red=1, Gray=2, Blue=3, White=4, Yellow=5}`** —
-//!   four independent sources agree (`docs/re/systems/pvp-murder-state.md:53`).
-//!   `packets`' `free_pvp: u8` has been parsed and unconsumed until now; this
-//!   panel is its first consumer.
-//!
-//! Yellow is not a fifth team: its own string says the character becomes hostile
-//! against everyone *including* the yellow group. We keep it as a distinct
-//! free-for-all state rather than dressing it as a team (doc §3b).
 //!
 //! The authored origin `817,76` is a point of the original's 1024x768 canvas. The
 //! original does not leave the panel there, it puts it beside the minimap,
@@ -36,20 +33,21 @@
 //! * **Button state art (`_focus/_press/_disable`) is resolved by suffix**, not
 //!   by four hardcoded paths — the descriptor names only the base art, and the
 //!   original resolves the states by the same convention (doc §3c).
-//! * **No join/leave request is sent.** The outbound opcode is unidentified
-//!   (doc §9); picking a team raises [`RequestFreePvpTeam`] and nothing else
-//!   consumes it yet. Inventing a packet would be inventing the wire.
+//! * **The rows and the button have no tooltip.** The original explains each cape
+//!   in one; this HUD has none for plain text yet.
 
 use crate::plugins::hud::art::art_path;
 use crate::plugins::hud::layer;
 use bevy::prelude::*;
-use bevy::ui::UiTargetCamera;
+use bevy::ui::{InteractionDisabled, UiTargetCamera};
 use bevy::ui_widgets::{Activate, Button};
+use packets::agent::cape::Cape;
 
 use crate::assets::twodt::{EntryExt, Jmxv2dtType, TwoDtAsset, TwoDtExt, JMXV2DT};
 use crate::assets::FontAssets;
+use crate::plugins::capes::{CapeOrder, CapeWish, WornCape};
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::net::character_info::CharacterInfo;
+use crate::plugins::net::entities::NetworkId;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
@@ -57,7 +55,6 @@ use crate::scenes::SceneState;
 /// The descriptor, as the exe spells it (`FUN_00786f30`'s
 /// `res_ui\<file>.2dt` literal).
 const DESCRIPTOR: &str = "media://res_ui/frpvp.2dt";
-/// Where the descriptor's `Background` paths are rooted.
 const CAPTION_FONT: f32 = 9.0;
 
 /// From the right edge of the screen to the left side of the panel, and from the
@@ -65,112 +62,25 @@ const CAPTION_FONT: f32 = 9.0;
 const RIGHT_MARGIN: f32 = 207.0;
 const TOP: f32 = 77.0;
 
-/// One of the four Free-PvP teams, plus the yellow free-for-all state.
-///
-/// The order is the data's, triple-confirmed: `textuisystem.txt:3072-3076`
-/// declares the five keys in it, the exe sets them from ascending addresses
-/// `005a50db..005a5147`, and the descriptor's icons run in it top to bottom.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
-pub enum FreePvpTeam {
-    /// Team Red Hawk.
-    Red,
-    /// Team Black Turtle.
-    Gray,
-    /// Team Blue Dragon.
-    Blue,
-    /// Team White Tiger.
-    White,
-    /// Not a team: hostile against everyone, including Team Giraffe.
-    Yellow,
-}
-
-impl FreePvpTeam {
-    pub const ALL: [FreePvpTeam; 5] = [
-        FreePvpTeam::Red,
-        FreePvpTeam::Gray,
-        FreePvpTeam::Blue,
-        FreePvpTeam::White,
-        FreePvpTeam::Yellow,
-    ];
-
-    /// CHARACTER_DATA's `free_pvp` byte: `0` is "not in Free-PvP", `1..=5` are
-    /// the five states in declaration order. Anything else is a value we have
-    /// never seen and is read as "not in Free-PvP" rather than guessed at.
-    pub fn from_wire(byte: u8) -> Option<Self> {
-        match byte {
-            1 => Some(Self::Red),
-            2 => Some(Self::Gray),
-            3 => Some(Self::Blue),
-            4 => Some(Self::White),
-            5 => Some(Self::Yellow),
-            _ => None,
-        }
-    }
-
-    /// The inverse of [`Self::from_wire`]; `None` is `0`.
-    pub fn to_wire(team: Option<Self>) -> u8 {
-        match team {
-            None => 0,
-            Some(Self::Red) => 1,
-            Some(Self::Gray) => 2,
-            Some(Self::Blue) => 3,
-            Some(Self::White) => 4,
-            Some(Self::Yellow) => 5,
-        }
-    }
-
-    /// The art base name the descriptor uses for this state's icon.
-    pub fn art_stem(self) -> &'static str {
-        match self {
-            Self::Red => "frpvp_red",
-            Self::Gray => "frpvp_gray",
-            Self::Blue => "frpvp_blue",
-            Self::White => "frpvp_white",
-            Self::Yellow => "frpvp_yellow",
-        }
-    }
-
-    /// The team named by an icon entry's `Background`, whatever its record
-    /// index — `interface\frpvp\frpvp_gray.ddj` is gray even if it is record 13.
-    pub fn from_art(background: &str) -> Option<Self> {
-        let lowered = background.to_ascii_lowercase().replace('\\', "/");
-        let stem = lowered.rsplit('/').next()?.trim_end_matches(".ddj");
-        Self::ALL.into_iter().find(|team| team.art_stem() == stem)
-    }
-
-    /// The textuisystem key describing this state.
-    pub fn string_key(self) -> &'static str {
-        match self {
-            Self::Red => "UIIT_STT_FRPVP_RED",
-            Self::Gray => "UIIT_STT_FRPVP_GRAY",
-            Self::Blue => "UIIT_STT_FRPVP_BLUE",
-            Self::White => "UIIT_STT_FRPVP_WHITE",
-            Self::Yellow => "UIIT_STT_FRPVP_YELLOW",
-        }
+/// The cape of a row, by its icon's `Background` whatever its record index:
+/// `interface\frpvp\frpvp_gray.ddj` is gray even if it is record 13.
+fn cape_of(background: &str) -> Option<Cape> {
+    let lowered = background.to_ascii_lowercase().replace('\\', "/");
+    match lowered.rsplit('/').next()?.trim_end_matches(".ddj") {
+        "frpvp_red" => Some(Cape::Red),
+        "frpvp_gray" => Some(Cape::Gray),
+        "frpvp_blue" => Some(Cape::Blue),
+        "frpvp_white" => Some(Cape::White),
+        "frpvp_yellow" => Some(Cape::Yellow),
+        _ => None,
     }
 }
-
-/// A team pick the player made. Nothing consumes it yet — the outbound opcode
-/// is unidentified (doc §9), and this is the seam where it lands.
-#[derive(Message, Clone, Copy, Debug)]
-pub struct RequestFreePvpTeam(pub Option<FreePvpTeam>);
 
 #[derive(Resource, Default)]
 pub struct FreePvpState {
-    /// The team the server says we are on, from CHARACTER_DATA's `free_pvp`.
-    pub team: Option<FreePvpTeam>,
-    /// Whether the slot subtree (the five rows and the cancel button) is shown.
-    /// The collapse button toggles it.
-    pub expanded: bool,
-}
-
-impl FreePvpState {
-    /// The panel exists only while the character is in Free-PvP mode — the
-    /// original has no other way to reach it (its window is registry-free and
-    /// its whole reachability runs through inbound `0xB516`).
-    pub fn visible(&self) -> bool {
-        self.team.is_some()
-    }
+    pub open: bool,
+    /// The button in the header has folded the rows and the lower button away.
+    folded: bool,
 }
 
 #[derive(Resource)]
@@ -183,7 +93,7 @@ pub struct FreePvpPanel;
 struct FreePvpBody;
 
 #[derive(Component, Clone, Copy)]
-struct FreePvpRow(FreePvpTeam);
+struct FreePvpRow(Cape);
 
 #[derive(Component)]
 struct FreePvpCollapse;
@@ -191,15 +101,15 @@ struct FreePvpCollapse;
 /// The rows of a `frpvp.2dt`-shaped descriptor, top to bottom.
 ///
 /// Sorted by `y` and keyed by art, because the record order is neither
-/// (doc §3a). Returns the team, its icon rect and the icon's art path.
-fn rows(descriptor: &JMXV2DT) -> Vec<(FreePvpTeam, Rect, String)> {
-    let mut rows: Vec<(FreePvpTeam, Rect, String)> = descriptor
+/// (doc §3a). Returns the cape, its icon rect and the icon's art path.
+fn rows(descriptor: &JMXV2DT) -> Vec<(Cape, Rect, String)> {
+    let mut rows: Vec<(Cape, Rect, String)> = descriptor
         .entries()
         .iter()
         .filter_map(|entry| {
-            let team = FreePvpTeam::from_art(entry.background())?;
+            let cape = cape_of(entry.background())?;
             Some((
-                team,
+                cape,
                 descriptor.local_rect(entry),
                 art_path(entry.background()),
             ))
@@ -225,26 +135,18 @@ fn load_descriptor(mut commands: Commands, asset_server: Res<AssetServer>) {
     commands.insert_resource(FreePvpDescriptor(asset_server.load(DESCRIPTOR)));
 }
 
-/// The server's `free_pvp` byte is the panel's whole input.
-fn sync_free_pvp_state(
-    players: Query<&CharacterInfo, With<Player>>,
+/// Who comes into the world with a cape finds the panel open.
+fn open_for_a_cape(
+    arrived: Query<(), (With<Player>, With<WornCape>, Changed<NetworkId>)>,
     mut state: ResMut<FreePvpState>,
 ) {
-    let Ok(info) = players.single() else { return };
-    let team = info
-        .stats
-        .as_ref()
-        .and_then(|stats| FreePvpTeam::from_wire(stats.free_pvp));
-    if state.team != team {
-        state.team = team;
-        // A panel that just appeared starts expanded; the collapse button is
-        // the only thing that closes it.
-        state.expanded = team.is_some();
+    if !arrived.is_empty() {
+        state.open = true;
     }
 }
 
-/// Build (or rebuild) the panel from the descriptor whenever the state or the
-/// asset changes. Without the descriptor there is no panel — the layout is the
+/// Build (or rebuild) the panel from the descriptor whenever what it shows or
+/// the asset changes. Without the descriptor there is no panel — the layout is the
 /// data's, and we do not carry a transcribed fallback of it.
 #[allow(clippy::too_many_arguments)]
 fn rebuild_free_pvp_panel(
@@ -255,18 +157,24 @@ fn rebuild_free_pvp_panel(
     descriptors: Res<Assets<TwoDtAsset>>,
     handle: Option<Res<FreePvpDescriptor>>,
     state: Res<FreePvpState>,
+    wish: Res<CapeWish>,
+    player: Query<&WornCape, With<Player>>,
+    mut ticked: Local<Option<Cape>>,
     panels: Query<Entity, With<FreePvpPanel>>,
     cameras: Query<Entity, With<Camera2d>>,
 ) {
     let ui_strings = &tables.ui_strings;
-    let changed = state.is_changed() || descriptors.is_changed();
-    if !changed {
+    let worn = player.single().ok().map(|worn| worn.0);
+    let tick = worn.filter(|_| !wish.locked);
+    let changed = state.is_changed() || wish.is_changed() || descriptors.is_changed();
+    if !changed && *ticked == tick {
         return;
     }
+    *ticked = tick;
     for panel in panels.iter() {
         commands.entity(panel).despawn();
     }
-    if !state.visible() {
+    if !state.open {
         return;
     }
     let (Some(handle), Ok(camera)) = (handle, cameras.single()) else {
@@ -279,7 +187,7 @@ fn rebuild_free_pvp_panel(
         return;
     };
     let s = hud_scale();
-    let root_size = root.rect().size();
+    let size = root.rect().size();
 
     let node = |rect: Rect| Node {
         position_type: PositionType::Absolute,
@@ -300,12 +208,9 @@ fn rebuild_free_pvp_panel(
             FreePvpPanel,
             Name::from("Free PvP Panel"),
             Node {
-                position_type: PositionType::Absolute,
-                right: Val::Px((RIGHT_MARGIN - root_size.x) * s),
-                top: Val::Px(TOP * s),
-                width: Val::Px(root_size.x * s),
-                height: Val::Px(root_size.y * s),
-                ..default()
+                left: Val::Auto,
+                right: Val::Px((RIGHT_MARGIN - size.x) * s),
+                ..node(Rect::new(0.0, TOP, size.x, TOP + size.y))
             },
             layer::STANDING,
             UiTargetCamera(camera),
@@ -324,7 +229,7 @@ fn rebuild_free_pvp_panel(
             commands
                 .spawn((FreePvpCollapse, Button, node(rect), art, ChildOf(panel)))
                 .observe(|_: On<Activate>, mut state: ResMut<FreePvpState>| {
-                    state.expanded = !state.expanded;
+                    state.folded = !state.folded;
                 });
         } else {
             commands
@@ -333,7 +238,7 @@ fn rebuild_free_pvp_panel(
         }
     }
 
-    if !state.expanded {
+    if state.folded {
         return;
     }
 
@@ -393,34 +298,35 @@ fn rebuild_free_pvp_panel(
                             )],
                         )],
                     ))
-                    .observe(
-                        |_: On<Activate>, mut requests: MessageWriter<RequestFreePvpTeam>| {
-                            requests.write(RequestFreePvpTeam(None));
-                        },
-                    );
+                    .observe(|_: On<Activate>, mut orders: MessageWriter<CapeOrder>| {
+                        orders.write(CapeOrder(None));
+                    });
             }
             _ => {}
         }
     }
 
-    // The rows: a check box per row (sorted by y, like the icons) and the team
-    // icon it belongs to.
+    // The rows: a check box per row (sorted by y, like the icons) and the icon
+    // it belongs to.
     let boxes = check_boxes(descriptor);
-    for (index, (team, icon_rect, icon_art)) in rows(descriptor).into_iter().enumerate() {
+    for (index, (cape, icon_rect, icon_art)) in rows(descriptor).into_iter().enumerate() {
         if let Some(box_rect) = boxes.get(index) {
             // The descriptor names only `com_radiobutton_on.ddj`; there is no
             // authored "off" art, so an unpicked row draws no glyph rather than
             // a guessed one. The hit rect is there either way.
-            let mut row = commands.spawn((FreePvpRow(team), Button, node(*box_rect)));
-            if state.team == Some(team) {
+            let mut row = commands.spawn((FreePvpRow(cape), Button, node(*box_rect)));
+            if wish.locked {
+                row.insert(InteractionDisabled);
+            }
+            if tick == Some(cape) {
                 row.insert(image("media://interface/ifcommon/com_radiobutton_on.ddj"));
             }
             row.observe(
                 |activate: On<Activate>,
                  rows: Query<&FreePvpRow>,
-                 mut requests: MessageWriter<RequestFreePvpTeam>| {
+                 mut orders: MessageWriter<CapeOrder>| {
                     if let Ok(row) = rows.get(activate.entity) {
-                        requests.write(RequestFreePvpTeam(Some(row.0)));
+                        orders.write(CapeOrder(Some(row.0)));
                     }
                 },
             );
@@ -449,12 +355,11 @@ pub struct FreePvpPlugin;
 impl Plugin for FreePvpPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<FreePvpState>()
-            .add_message::<RequestFreePvpTeam>()
             .add_systems(OnEnter(SceneState::GameWorld), load_descriptor)
             .add_systems(OnExit(SceneState::GameWorld), cleanup_free_pvp_panel)
             .add_systems(
                 Update,
-                (sync_free_pvp_state, rebuild_free_pvp_panel)
+                (open_for_a_cape, rebuild_free_pvp_panel)
                     .chain()
                     .run_if(in_state(SceneState::GameWorld)),
             );
@@ -467,96 +372,81 @@ mod test {
     use crate::assets::twodt::testing::{record, window};
     use crate::plugins::hud::window_smoke::hud_app;
 
-    /// `{None=0, Red=1, Gray=2, Blue=3, White=4, Yellow=5}` — the mapping four
-    /// independent sources agree on. Unknown bytes read as "not in Free-PvP"
-    /// instead of being guessed at.
-    #[test]
-    fn the_wire_byte_maps_to_the_declared_order() {
-        assert_eq!(FreePvpTeam::from_wire(0), None);
-        for (byte, team) in (1u8..).zip(FreePvpTeam::ALL) {
-            assert_eq!(FreePvpTeam::from_wire(byte), Some(team));
-            assert_eq!(FreePvpTeam::to_wire(Some(team)), byte);
-        }
-        assert_eq!(FreePvpTeam::from_wire(6), None);
-        assert_eq!(FreePvpTeam::from_wire(0xFF), None);
-        assert_eq!(FreePvpTeam::to_wire(None), 0);
-    }
-
-    /// A row's team is read from its art, which is what makes the record order
+    /// A row's cape is read from its art, which is what makes the record order
     /// (11, 13, 12, 14, 15) harmless.
     #[test]
-    fn a_row_takes_its_team_from_its_art() {
-        assert_eq!(
-            FreePvpTeam::from_art("frpvp\\frpvp_gray.ddj"),
-            Some(FreePvpTeam::Gray)
-        );
-        // the descriptor's own casing and separators vary; both are accepted
-        assert_eq!(
-            FreePvpTeam::from_art("FRPVP\\FRPVP_BLUE.DDJ"),
-            Some(FreePvpTeam::Blue)
-        );
-        assert_eq!(
-            FreePvpTeam::from_art("interface/frpvp/frpvp_yellow.ddj"),
-            Some(FreePvpTeam::Yellow)
-        );
-        // the panel's other arts are not rows
-        assert_eq!(FreePvpTeam::from_art("frpvp\\frpvp_frame01.ddj"), None);
-        assert_eq!(FreePvpTeam::from_art("frpvp\\frpvp_button.ddj"), None);
-        assert_eq!(FreePvpTeam::from_art(""), None);
+    fn a_row_takes_its_cape_from_its_art() {
+        for (art, cape) in [
+            ("frpvp\\frpvp_gray.ddj", Some(Cape::Gray)),
+            // the descriptor's own casing and separators vary; both are accepted
+            ("FRPVP\\FRPVP_BLUE.DDJ", Some(Cape::Blue)),
+            ("interface/frpvp/frpvp_yellow.ddj", Some(Cape::Yellow)),
+            // the panel's other arts are not rows
+            ("frpvp\\frpvp_frame01.ddj", None),
+            ("", None),
+        ] {
+            assert_eq!(cape_of(art), cape, "{art}");
+        }
     }
 
-    /// Every state has its own icon and its own string; nothing shares.
-    #[test]
-    fn each_state_has_its_own_art_and_string() {
-        let mut stems: Vec<&str> = FreePvpTeam::ALL.iter().map(|t| t.art_stem()).collect();
-        stems.sort_unstable();
-        stems.dedup();
-        assert_eq!(stems.len(), 5);
-        let mut keys: Vec<&str> = FreePvpTeam::ALL.iter().map(|t| t.string_key()).collect();
-        keys.sort_unstable();
-        keys.dedup();
-        assert_eq!(keys.len(), 5);
-        // yellow is a state, not a team, and the data says so in its own string
-        assert_eq!(FreePvpTeam::Yellow.string_key(), "UIIT_STT_FRPVP_YELLOW");
-    }
-
-    /// The panel exists only while the character is in Free-PvP mode.
-    #[test]
-    fn the_panel_follows_the_wire_byte() {
-        let mut state = FreePvpState::default();
-        assert!(!state.visible());
-        state.team = FreePvpTeam::from_wire(2);
-        assert!(state.visible());
-        assert_eq!(state.team, Some(FreePvpTeam::Gray));
-        state.team = FreePvpTeam::from_wire(0);
-        assert!(!state.visible());
+    /// The panel, open, as a file of these records lays it out.
+    fn app_with(records: &[[u8; 976]]) -> App {
+        let mut app = hud_app();
+        let handle = app.world().resource::<FreePvpDescriptor>().0.clone();
+        app.world_mut()
+            .resource_mut::<Assets<TwoDtAsset>>()
+            .insert(&handle, window(records))
+            .expect("the handle is alive");
+        app.world_mut().resource_mut::<FreePvpState>().open = true;
+        app.update();
+        app
     }
 
     /// The button in the header folds the panel and unfolds it again.
     #[test]
     fn the_header_button_folds_the_panel() {
-        let mut app = hud_app();
-        let file = window(&[
+        let mut app = app_with(&[
             record(Jmxv2dtType::CNIFWnd, 1, 0, [0, 0, 80, 32], ""),
             record(Jmxv2dtType::CNIFButton, 2, 1, [2, 14, 76, 16], "button.ddj"),
         ]);
-        let handle = app.world().resource::<FreePvpDescriptor>().0.clone();
-        app.world_mut()
-            .resource_mut::<Assets<TwoDtAsset>>()
-            .insert(&handle, file)
-            .expect("the handle is alive");
-        app.world_mut().insert_resource(FreePvpState {
-            team: Some(FreePvpTeam::Red),
-            expanded: true,
-        });
         let mut buttons = app
             .world_mut()
             .query_filtered::<Entity, With<FreePvpCollapse>>();
-        for expanded in [false, true] {
-            app.update();
+        for folded in [true, false] {
             let entity = buttons.single(app.world()).expect("one button");
             app.world_mut().trigger(Activate { entity });
-            assert_eq!(app.world().resource::<FreePvpState>().expanded, expanded);
+            assert_eq!(app.world().resource::<FreePvpState>().folded, folded);
+            app.update();
         }
+    }
+
+    /// A click on a row orders its cape, and no row takes one until the server
+    /// has answered.
+    #[test]
+    fn a_row_orders_its_cape() {
+        let mut slot = record(Jmxv2dtType::CNIFWnd, 2, 1, [0, 32, 80, 200], "");
+        let name = b"CNIFFreeBattlePvpSlot";
+        slot[..name.len()].copy_from_slice(name);
+        let icon = "frpvp\\frpvp_blue.ddj";
+        let mut app = app_with(&[
+            record(Jmxv2dtType::CNIFWnd, 1, 0, [0, 0, 80, 232], ""),
+            slot,
+            record(Jmxv2dtType::CNIFStatic, 3, 2, [30, 40, 32, 32], icon),
+            record(Jmxv2dtType::CNIFCheckBox, 4, 2, [2, 48, 16, 16], ""),
+        ]);
+        let mut rows = app
+            .world_mut()
+            .query_filtered::<(Entity, Has<InteractionDisabled>), With<FreePvpRow>>();
+        let (entity, locked) = rows.single(app.world()).expect("one row");
+        assert!(!locked);
+        app.world_mut().trigger(Activate { entity });
+        let mut orders = app.world_mut().resource_mut::<Messages<CapeOrder>>();
+        let orders: Vec<_> = orders.drain().collect();
+        assert_eq!(orders, [CapeOrder(Some(Cape::Blue))]);
+
+        app.world_mut().resource_mut::<CapeWish>().locked = true;
+        app.update();
+        let (_, locked) = rows.single(app.world()).expect("one row");
+        assert!(locked);
     }
 }

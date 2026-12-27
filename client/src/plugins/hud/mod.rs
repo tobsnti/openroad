@@ -29,6 +29,7 @@ pub mod arena;
 pub mod art;
 pub mod autopotion;
 pub mod cast_gauge;
+pub mod change_bar;
 pub mod character_info;
 pub mod chat;
 pub mod chat_bubble;
@@ -132,6 +133,7 @@ impl Plugin for HudPlugin {
                 appearance_change::AppearanceChangePlugin,
                 arena::ArenaPlugin,
                 autopotion::AutoPotionPlugin,
+                change_bar::ChangeBarPlugin,
                 character_info::CharacterInfoPlugin,
                 chat::ChatPlugin,
                 chat_bubble::ChatBubblePlugin,
@@ -140,9 +142,9 @@ impl Plugin for HudPlugin {
                 cooldown::CooldownPlugin,
                 cos::CosPlugin,
                 cos_command::CosCommandPlugin,
-                cos_status::CosStatusPlugin,
             ),
             (
+                cos_status::CosStatusPlugin,
                 death::DeathPlugin,
                 exchange::ExchangePlugin,
                 free_pvp::FreePvpPlugin,
@@ -157,9 +159,9 @@ impl Plugin for HudPlugin {
                 npc_dialog::NpcDialogPlugin,
                 petition::PetitionPlugin,
                 player_mini_info::PlayerMiniInfoPlugin,
-                quest_reward::QuestRewardPlugin,
             ),
             (
+                quest_reward::QuestRewardPlugin,
                 region_banner::RegionBannerPlugin,
                 scale::HudScalePlugin,
                 skill_window::SkillWindowPlugin,
