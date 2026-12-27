@@ -36,6 +36,7 @@ use crate::assets::textdata::itemdata::ItemDataRow;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::Carried;
+use crate::plugins::hud::cos::carry::CosBag;
 use crate::plugins::hud::exchange::carry::Offer;
 use crate::plugins::hud::exchange::model::ExchangeState;
 use crate::plugins::hud::flipbook::Flipbook;
@@ -1891,6 +1892,7 @@ pub fn on_slot_press(
     tables: Res<Tables>,
     mut modes: ArmedModes,
     offer: Offer,
+    mut cos_bag: CosBag,
     mut item_uses: MessageWriter<crate::plugins::hud::underbar::cast::UseItemRequest>,
     mut commands: Commands,
 ) {
@@ -1973,7 +1975,7 @@ pub fn on_slot_press(
         });
         return;
     }
-    if was_idle && offer.put_by_alt(slot) {
+    if was_idle && (cos_bag.put_by_alt(slot) || offer.put_by_alt(slot)) {
         return;
     }
     match state.drag {
