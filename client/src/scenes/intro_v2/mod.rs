@@ -5,7 +5,9 @@ use bevy_asset_loader::prelude::{ConfigureLoadingState, LoadingStateAppExt, Load
 use bevy_tweening::TweenAnim;
 
 use crate::assets::char_select_scene::CharSelectScene;
-use crate::assets::intro_scene::{IntroOption, IntroScene, DEFAULT_INTRO_BGM};
+use crate::assets::intro_scene::{
+    camera_anim, IntroOption, IntroScene, IntroSceneAsset, DEFAULT_INTRO_BGM,
+};
 use crate::assets::textdata::decode::decode_textdata;
 use crate::plugins::assets::sro::MediaArchive;
 use crate::plugins::camera::{
@@ -484,7 +486,7 @@ fn init_scene_data(
     asset_server: Res<AssetServer>,
     config: Res<ClientConfig>,
     media: Option<Res<MediaArchive>>,
-    mut intro_scenes: ResMut<Assets<IntroScene>>,
+    mut intro_scenes: ResMut<Assets<IntroSceneAsset>>,
 ) {
     let char_select_scene: Handle<CharSelectScene> = asset_server.load(format!(
         "char_selects/{}.selection",
@@ -533,7 +535,9 @@ fn init_scene_data(
         match IntroScene::from_camera_script(name, music, &decode_textdata(&bytes)) {
             Ok(scene) => {
                 info!("intro cutscene: {script} from Media.pk2 (music {music})");
-                commands.insert_resource(DesiredIntroSceneV2(intro_scenes.add(scene)));
+                commands.insert_resource(DesiredIntroSceneV2(
+                    intro_scenes.add(IntroSceneAsset(scene)),
+                ));
                 return;
             }
             // A script that is present but unreadable is worth saying out loud;
@@ -552,7 +556,7 @@ fn init_scene_data(
 fn load_scene_data(
     desired_intro_scene: Res<DesiredIntroSceneV2>,
     desired_select_scene: Res<DesiredCharSelectSceneV2>,
-    intro_scene_assets: Res<Assets<IntroScene>>,
+    intro_scene_assets: Res<Assets<IntroSceneAsset>>,
     select_scene_assets: Res<Assets<CharSelectScene>>,
     mut commands: Commands,
     mut next_state: ResMut<NextState<IntroV2State>>,
@@ -561,7 +565,7 @@ fn load_scene_data(
     asset_server: Res<AssetServer>,
     mut reported: Local<bool>,
 ) {
-    let Some(intro_scene) = intro_scene_assets.get(&desired_intro_scene.0) else {
+    let Some(IntroSceneAsset(intro_scene)) = intro_scene_assets.get(&desired_intro_scene.0) else {
         // Reaching here means every source in `init_scene_data` came up empty:
         // no `.intro` on disk, and no camera script we could read from the
         // user's own archive. That is a real misconfiguration rather than the
@@ -629,7 +633,7 @@ fn start_camera_animation(
 
     commands
         .entity(entity)
-        .insert(TweenAnim::new(intro_scene_data.0.get_camera_anim(origin.0)));
+        .insert(TweenAnim::new(camera_anim(&intro_scene_data.0, origin.0)));
 }
 
 /// Despawns everything the intro v2 scene created when it is left. The

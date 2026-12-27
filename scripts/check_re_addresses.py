@@ -39,11 +39,11 @@ ROOT = Path(__file__).resolve().parent.parent
 # directory that is not listed has a ceiling of (0, 0, 0).
 CEILING = {
     "assets": (0, 1, 0),
-    "client": (10, 60, 4),
+    "client": (10, 58, 4),
     "docs": (161, 192, 15),
     "packets": (0, 66, 0),
     "scripts": (8, 24, 11),
-    "sro_formats": (0, 9, 0),
+    "sro_formats": (0, 11, 0),
     "sro_macro": (0, 1, 0),
     "sro_net": (0, 21, 0),
 }

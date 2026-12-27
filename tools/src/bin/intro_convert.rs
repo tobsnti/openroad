@@ -19,7 +19,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use client::assets::intro_scene::IntroScene;
+use sro_formats::intro_scene::IntroScene;
 use sro_textdata::decode_textdata;
 
 fn main() {
