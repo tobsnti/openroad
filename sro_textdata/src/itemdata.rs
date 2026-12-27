@@ -137,6 +137,9 @@ pub struct ItemDataRow {
 
     /// How many blue values it can have [F OpenVSRO, 3fd41c714].
     pub most_magic_options: u8,
+    /// `ChildItemCount`: 1 on a dress of the avatar that takes wings or the like
+    /// [F OpenVSRO, e404152d5].
+    pub child_item_count: u8,
 }
 
 /// The column of `ItemDataRow::stats[0]`.
