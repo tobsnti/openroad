@@ -83,6 +83,7 @@ use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::error_text::{GUILD_JOIN_REFUSED, GUILD_QUESTION_EXPIRED};
 use crate::plugins::hud::community::mailbox::PickedLetter;
+use crate::plugins::hud::focus::{HudDialog, HudWindow};
 use crate::plugins::hud::game_window::box_ground;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{
@@ -497,9 +498,10 @@ pub fn sync_petition_dialog(
         font_size: FontSize::Px(text_px(9.0, hud_scale())),
         ..default()
     };
-    // Captured out of the button loop so the root can point Enter at Yes
-    // (`hud::focus::HudDialog`).
+    // Captured out of the button loop so the root can point Enter and Escape at
+    // them.
     let mut confirm_button = None;
+    let mut close_button = None;
     let root = commands
         .spawn((
             PetitionDialog,
@@ -547,6 +549,8 @@ pub fn sync_petition_dialog(
                         button.observe(on_petition_answer);
                         if is_accept {
                             confirm_button = Some(button.id());
+                        } else {
+                            close_button = Some(button.id());
                         }
                         button.with_children(|button| {
                             button.spawn((
@@ -566,10 +570,10 @@ pub fn sync_petition_dialog(
                 });
         })
         .id();
-    if let Some(confirm_button) = confirm_button {
+    if let Some((confirm_button, close_button)) = confirm_button.zip(close_button) {
         commands
             .entity(root)
-            .insert(crate::plugins::hud::focus::HudDialog { confirm_button });
+            .insert((HudDialog { confirm_button }, HudWindow { close_button }));
     }
 }
 
