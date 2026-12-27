@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use packets::agent::character_data::EntityState;
 use packets::agent::entity_spawn::{Interaction, SpawnKind, SpawnedEntity};
 use packets::agent::ingame::{EntitySpeedUpdate, LIFE_STATE_ALIVE, MOTION_STATE_RUN};
-use packets::agent::pet::CosKind;
+use packets::agent::pet::{CosKind, PetActionResponse, PET_ACTION_ITEM_PICKUP};
 use packets::region::is_dungeon;
 use packets::Packet;
 
@@ -32,6 +32,18 @@ pub(crate) fn register(r: &mut Registrar) {
 #[derive(Default)]
 struct Companions(BTreeMap<u32, Companion>);
 
+/// What a companion is about.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum Task {
+    /// It runs after its owner.
+    #[default]
+    Follows,
+    /// It goes for the item on the ground with this unique id.
+    Fetches(u32),
+    /// It picked something up, and waits up to this step to be sent for more.
+    Waits(u64),
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Companion {
     /// The unique id of the character it belongs to.
@@ -48,6 +60,7 @@ pub(crate) struct Companion {
     /// How fast it runs, in world units per second: it never walks [F OpenVSRO,
     /// e404152d5].
     pub speed: f32,
+    pub task: Task,
 }
 
 impl World {
@@ -143,6 +156,22 @@ impl World {
             self.tell_way(uid, goal);
         } else if walked {
             self.tell_stop(uid);
+        }
+    }
+
+    /// The owner of the companion `uid` is told that it picked `item` up, or the code
+    /// of the reason why it does not (0xB0C5).
+    pub(crate) fn tell_fetched(&mut self, uid: u32, item: u32, done: Result<(), u16>) {
+        let companion = self.companion(uid).expect("whoever sends one has it");
+        let answer = PetActionResponse {
+            result: if done.is_ok() { 1 } else { 2 },
+            action: PET_ACTION_ITEM_PICKUP,
+            error_code: done.err(),
+            unique_id: uid,
+            item_gid: Some(item),
+        };
+        if let Some(session) = self.session_of(companion.owner) {
+            self.send(session, Packet::PetActionResponse(answer));
         }
     }
 
@@ -252,6 +281,7 @@ mod tests {
             position: character("", 1910.0, 1419.0).position,
             walk: None,
             speed: data.run_speed,
+            task: Task::Follows,
         });
         (world, [who[0], who[1]], wolf)
     }

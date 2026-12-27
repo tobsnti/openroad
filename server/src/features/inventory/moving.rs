@@ -107,6 +107,31 @@ pub(crate) fn landing(
     slot.ok_or(NO_ROOM)
 }
 
+/// `found` comes among `items`: onto the first stack of the same item that takes
+/// all of it, of which one slot holds `most`, else into the first free one of
+/// `slots`. It is never divided [F OpenVSRO, e404152d5]. Returns it as it lies there
+/// now, a stack with its new count.
+pub(crate) fn add(
+    items: &mut Vec<Item>,
+    slots: Range<u8>,
+    most: u32,
+    found: Item,
+) -> Result<Item, u16> {
+    let takes_it = |held: &&mut Item| {
+        held.ref_id == found.ref_id && u32::from(held.count) + u32::from(found.count) <= most
+    };
+    let stacks = items.iter_mut().filter(takes_it);
+    if let Some(stack) = stacks.min_by_key(|held| held.slot) {
+        stack.count += found.count;
+        return Ok(*stack);
+    }
+    let first = slots.start;
+    let slot = landing(items, slots, first, NO_ROOM)?;
+    let item = Item { slot, ..found };
+    items.push(item);
+    Ok(item)
+}
+
 pub(crate) fn in_slot(items: &[Item], slot: u8) -> Option<Item> {
     items.iter().find(|item| item.slot == slot).copied()
 }

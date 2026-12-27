@@ -1030,6 +1030,13 @@ impl World {
         self.saving.next_number(name)
     }
 
+    /// Gives `item` its serial number now, if it is new. One that a character or an
+    /// account has gets it when the action ends, but nobody looks into what a module
+    /// keeps.
+    pub(crate) fn number(&mut self, item: &mut Item) {
+        self.saving.number(item);
+    }
+
     /// Writes into the item log that `item` goes from the first of the two
     /// characters to the second or the other way, `None` standing for the ground:
     /// `operation` is the original's number of the deed, which the first one did.

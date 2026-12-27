@@ -22,7 +22,7 @@ use packets::Packet;
 
 use super::{bag, first_of, own, settings};
 use crate::clock::unix_now;
-use crate::companion::Companion;
+use crate::companion::{Companion, Task};
 use crate::features::combat::api as combat;
 use crate::features::movement::api::{motion, Motion};
 use crate::held::{held_item, report_unknown, report_unwritable};
@@ -237,6 +237,7 @@ fn come_up(world: &mut World, uid: u32, item: Item) {
         position: place.unwrap_or_else(|wall| wall),
         walk: None,
         speed: data.run_speed,
+        task: Task::Follows,
     });
     let (growth, inventory_size) = match kind {
         CosKind::GrowthPet => {

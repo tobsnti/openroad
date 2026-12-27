@@ -215,7 +215,10 @@ fn the_turns_go_round_among_those_that_share() {
     let [(leads, hero), (kiro, _), (_, rin), (joins, low)] = cast[..] else {
         panic!("four came in");
     };
-    let next = |world: &mut World| receiver(world, rin);
+    let next = |world: &mut World| {
+        let at = world.player(rin).unwrap().character.position;
+        receiver(world, rin, at)
+    };
     assert_eq!(next(&mut world), hero);
 
     send(&mut world, kiro, PartyLeave);

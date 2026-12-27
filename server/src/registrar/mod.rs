@@ -86,6 +86,7 @@ pub struct Registrar {
     records: Vec<Box<Record>>,
     hunters: Option<Together>,
     sharers: Option<Together>,
+    companion_bag: Option<fn(&mut World, u32, Item) -> Result<Item, u16>>,
     comrades: Option<Together>,
     foes: Option<Foes>,
     gainers: Option<Gainers>,
@@ -478,6 +479,15 @@ impl Registrar {
         assert!(other.is_none(), "two modules say who shares");
     }
 
+    /// What companions carry: `stow` puts an item into the bag of the companion with
+    /// the unique id and gives it back as it lies there then, or the code of the
+    /// refusal. The item has its serial number by then ([`World::number`]). One module
+    /// says so.
+    pub fn companion_bag(&mut self, stow: fn(&mut World, u32, Item) -> Result<Item, u16>) {
+        let other = self.companion_bag.replace(stow);
+        assert!(other.is_none(), "two modules say what a companion carries");
+    }
+
     /// Who gains by a monster's death: `gainers` gives the unique ids of the
     /// characters that gain for the damage of the character `uid`, the killer
     /// standing at the position, and each one's factor on what the damage gives
@@ -766,6 +776,13 @@ impl World {
     pub(crate) fn sharers(&self, uid: u32) -> Vec<u32> {
         let together = self.registrar().sharers.and_then(|of| of(self, uid));
         together.unwrap_or_else(|| vec![uid])
+    }
+
+    /// Puts `item` into the bag of the companion `uid` ([`Registrar::companion_bag`]).
+    /// For the loot.
+    pub(crate) fn stow_in_companion(&mut self, uid: u32, item: Item) -> Result<Item, u16> {
+        let stow = self.registrar().companion_bag;
+        stow.expect("a module says what a companion carries")(self, uid, item)
     }
 
     /// The unique ids of the characters that gain for the damage of the character

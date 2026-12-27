@@ -13,6 +13,7 @@
 //! [`Mount`]: crate::mount::Mount
 
 mod bag;
+mod fetch;
 mod follow;
 mod name;
 mod pets;
@@ -48,6 +49,10 @@ fn command(world: &mut World, session: SessionId, request: PetActionRequest) -> 
         PetActionRequest::Movement { .. } | PetActionRequest::Turn { .. } => {
             riding::ride(world, uid, request);
         }
+        PetActionRequest::ItemPickUp {
+            pet_unique_id: pet,
+            item_unique_id: item,
+        } => fetch::send(world, uid, pet, item),
         PetActionRequest::Follow { pet_unique_id } => follow::call_back(world, uid, pet_unique_id),
         _ => return Err(Reason::NotHandled),
     }

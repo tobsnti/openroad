@@ -1,12 +1,15 @@
 //! A pet runs after its owner, on its own or because that one calls it back (0x70C5).
 //!
-//! Idea: nothing is kept of what a pet is about. Ten times a second it is looked at
-//! anew, and if it is too far away it sets out for its owner, unless the way it is on
-//! leads there already. So it follows around corners, and clients are told of a way
-//! only when it is a new one.
+//! Idea: nothing is kept of the way after an owner. Ten times a second a pet that is not
+//! about something else is looked at anew, and if it is too far away it sets out for its
+//! owner, unless the way it is on leads there already. So it follows around corners, and
+//! clients are told of a way only when it is a new one.
 
+use std::mem;
+
+use super::fetch::BUSY;
 use super::own;
-use crate::companion::Companion;
+use crate::companion::{Companion, Task};
 use crate::features::movement::api::{gait, Motion};
 use crate::registrar::Registrar;
 use crate::sight::{in_sight, square};
@@ -31,11 +34,16 @@ const LEFT_BEHIND: f32 = 80.0;
 
 /// The pets that are too far from their owners set out for them.
 fn look(world: &mut World) {
-    if !fires(world.steps(), LOOK_STEPS) {
+    let now = world.steps();
+    if !fires(now, LOOK_STEPS) {
         return;
     }
-    let far = world.companions();
-    let far = far.filter(|(_, pet)| away(world, pet) > TOO_FAR);
+    let idle = world.companions().filter(|(_, pet)| match pet.task {
+        Task::Follows => true,
+        Task::Fetches(_) => false,
+        Task::Waits(until) => until <= now,
+    });
+    let far = idle.filter(|(_, pet)| away(world, pet) > TOO_FAR);
     for pet in far.map(|(pet, _)| pet).collect::<Vec<_>>() {
         come(world, pet);
     }
@@ -43,7 +51,15 @@ fn look(world: &mut World) {
 
 /// The character `uid` calls its pet `pet` back from where it sent it.
 pub(super) fn call_back(world: &mut World, uid: u32, pet: u32) {
-    if own(world, uid, pet).is_some_and(|own| away(world, own) > AT_ITS_SIDE) {
+    let Some(companion) = own(world, uid, pet) else {
+        return;
+    };
+    let far = away(world, companion) > AT_ITS_SIDE;
+    let companion = world.companion_mut(pet).expect("just seen");
+    if let Task::Fetches(item) = mem::take(&mut companion.task) {
+        world.tell_fetched(pet, item, Err(BUSY));
+    }
+    if far {
         come(world, pet);
     }
 }
@@ -67,7 +83,9 @@ fn come(world: &mut World, uid: u32) {
     const LEFT: f32 = 30.0;
     const STRAIGHT: u16 = 910;
 
-    let pet = world.companion(uid).expect("it was just looked at");
+    let pet = world.companion_mut(uid).expect("it was just looked at");
+    pet.task = Task::Follows;
+    let pet = world.companion(uid).expect("just seen");
     let owner = world.player(pet.owner).expect("a pet has an owner");
     let at = owner.character.position;
     if !in_sight(square(pet.position), square(at)) {

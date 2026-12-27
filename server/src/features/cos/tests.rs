@@ -1,4 +1,5 @@
 mod bag;
+mod fetch;
 mod follow;
 mod name;
 mod pets;

@@ -1,6 +1,7 @@
 //! What a grab pet carries. Its owner puts items in and takes them out (0x7034 ops
-//! 16, 26 and 27) [F OpenVSRO, e404152d5]. The bag is the pet's own, so it goes where
-//! the item goes that calls the pet.
+//! 16, 26 and 27) [F OpenVSRO, e404152d5], and the pet itself brings some from the
+//! ground (`features/loot`). The bag is the pet's own, so it goes where the item goes
+//! that calls the pet.
 
 use packets::agent::inventory::{
     InventoryOperationResult, PetBagMoveRequest, PetBagPutRequest, PetBagTakeRequest,
@@ -9,7 +10,7 @@ use packets::agent::pet::CosKind;
 
 use super::own;
 use super::pets::{stored, stored_mut};
-use crate::features::inventory::api::{in_slot, landing, operation, rearrange, NOT_POSSIBLE};
+use crate::features::inventory::api::{add, in_slot, landing, operation, rearrange, NOT_POSSIBLE};
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::{Item, BAG_START};
@@ -19,6 +20,7 @@ pub(super) fn register(r: &mut Registrar) {
     operation(r, move_inside);
     operation(r, put);
     operation(r, take);
+    r.companion_bag(stow);
 }
 
 /// How many slots it has [F OpenVSRO, 3fd41c714].
@@ -112,6 +114,13 @@ fn take(
         pet_slot,
         inventory_slot: slot,
     })
+}
+
+/// `item` comes from the ground into the bag of the pet `pet`.
+fn stow(world: &mut World, pet: u32, item: Item) -> Result<Item, u16> {
+    let most = world.refdata().max_stack(item.ref_id);
+    let summoner = world.companion(pet).expect("it picked it up").summoner;
+    add(&mut stored_mut(world, summoner).bag, 0..SIZE, most, item)
 }
 
 /// Whether a pet carries the item `ref_id`, once its owner puts it in: none that calls
