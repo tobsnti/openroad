@@ -172,9 +172,11 @@ pub fn on_goods_prices(
     mut opened: MessageReader<OpenStore>,
     mut updates: MessageReader<GoodsPricesUpdate>,
     mut prices: ResMut<GoodsPrices>,
+    mut trading: ResMut<Trading>,
 ) {
     if opened.read().count() > 0 {
         prices.0.clear();
+        trading.0 = None;
     }
     let named = updates.read().flat_map(|update| &update.prices);
     prices
@@ -410,7 +412,8 @@ pub fn repaint_deal(
     }
 }
 
-/// To sell none is an answer as well. To buy none is not.
+/// To sell none is an answer as well. To buy none is not. The last answer to the trade before is
+/// waited for.
 fn on_ok(
     _: On<Activate>,
     mut fields: Query<&mut EditableText, With<Pieces>>,
@@ -418,7 +421,7 @@ fn on_ok(
     mut trading: ResMut<Trading>,
     out: NetOut,
 ) {
-    let (Some(deal), Ok(field)) = (&prompt.0, fields.single_mut()) else {
+    let (Some(deal), Ok(field), None) = (&prompt.0, fields.single_mut(), &trading.0) else {
         return;
     };
     let count = read_number(field, deal.most).unwrap_or(0);
@@ -858,13 +861,20 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_ends_the_trade() {
+    fn the_next_trade_waits_until_the_one_before_is_over() {
         let (mut app, _peer) = asked(BUY, 1000, 200, "450");
         press(&mut app, OK);
         assert_eq!(sent(&mut app).len(), 1);
+        app.insert_resource(DealPrompt(Some(deal(BUY, 1000, 200))));
+        app.update();
+        press(&mut app, OK);
+        assert!(sent(&mut app).is_empty());
+
+        // a refusal ends the first one, whatever is left of it
         answered(&mut app, None);
         assert!(sent(&mut app).is_empty());
-        assert!(app.world().resource::<Trading>().0.is_none());
+        press(&mut app, OK);
+        assert_eq!(sent(&mut app).len(), 1);
     }
 
     #[test]
