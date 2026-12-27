@@ -47,10 +47,7 @@ pub struct DungeonRoot;
 #[derive(Component)]
 pub struct DungeonLight;
 
-/// An arrival waiting to be snapped onto the room floor: the block `.bms`
-/// nav meshes load async, so the downward probe retries every frame,
-/// widening a spiral around the arrival when the point itself has no floor
-/// under it (teleportdata rows that sit beside the geometry).
+/// An arrival waiting to be put on the floor of its room, once the rooms are in.
 #[derive(Resource)]
 pub struct PendingArrivalSnap {
     /// Arrival point in render space.
@@ -314,11 +311,12 @@ fn snap_probe_offsets(attempts: u32) -> Vec<Vec2> {
     offsets
 }
 
-/// Land the player on the nearest walkable floor around the arrival point.
-/// Runs while [`PendingArrivalSnap`] exists; the room nav meshes stream in
-/// async, so early frames legitimately find nothing. It looks around the point
-/// only once every room is there: the server puts who arrives on a floor, and
-/// the floor of another room may come first.
+/// Put the player on the floor that he arrived on, as soon as every room is
+/// there: what has just come in lies at the origin for a frame, and a dungeon
+/// has its origin where the player arrived. The server puts who arrives on a
+/// floor, so that is the one at his height: storeys lie on top of each other.
+/// Only a point without one, as some rows of teleportdata name it, is looked for
+/// from above, on a widening spiral.
 pub fn snap_arrival_to_floor(
     snap: Option<ResMut<PendingArrivalSnap>>,
     nav: crate::plugins::nav::NavMeshRaycast,
@@ -327,11 +325,27 @@ pub fn snap_arrival_to_floor(
     mut commands: Commands,
 ) {
     let Some(mut snap) = snap else { return };
+    if !coming.is_empty() {
+        return;
+    }
     let Ok((mut transform, mut nav_location)) = player.single_mut() else {
         return;
     };
-    if coming.is_empty() {
-        snap.attempts += 1;
+    // Not the arrival point: he may have walked on while the rooms came in.
+    let here = transform.translation;
+    if let Some((height, location)) = nav.ground(here.xz(), here.y, *nav_location) {
+        transform.translation.y = height;
+        *nav_location = location;
+        info!(
+            "dungeon: arrived on the floor at {:?}",
+            transform.translation
+        );
+        commands.remove_resource::<PendingArrivalSnap>();
+        return;
+    }
+    snap.attempts += 1;
+    if snap.attempts < SNAP_ATTEMPTS_PER_RING {
+        return;
     }
     for offset in snap_probe_offsets(snap.attempts) {
         let probe = snap.center + Vec3::new(offset.x, SNAP_PROBE_HEIGHT, offset.y);
@@ -456,6 +470,7 @@ fn attenuation_range([a0, a1, a2]: [f32; 3]) -> f32 {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::nav::add_deck;
 
     #[test]
     fn data_path_normalizes() {
@@ -501,6 +516,39 @@ mod test {
         assert_eq!(shown(&mut app), Visibility::Hidden);
         app.world_mut().remove_resource::<ActiveDungeon>();
         assert_eq!(shown(&mut app), Visibility::Inherited);
+    }
+
+    #[test]
+    fn who_arrives_stands_on_the_floor_at_his_height() {
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+        ))
+        .init_asset::<crate::assets::nvm::NvmAsset>()
+        .init_asset::<crate::assets::bms::BmsAsset>()
+        .insert_resource(PendingArrivalSnap {
+            center: Vec3::ZERO,
+            attempts: 0,
+        })
+        .add_systems(Update, snap_arrival_to_floor);
+        let player = app.world_mut().spawn((Player, Transform::default())).id();
+        let room = (DungeonBlock { index: 0 }, UnloadedResource(default()));
+        let room = app.world_mut().spawn(room).id();
+        let height = |app: &mut App| {
+            app.update();
+            app.world().get::<Transform>(player).unwrap().translation.y
+        };
+
+        add_deck(&mut app, 22.3);
+        assert_eq!(height(&mut app), 0.0, "a room is still to come");
+
+        app.world_mut()
+            .entity_mut(room)
+            .remove::<UnloadedResource>();
+        add_deck(&mut app, -0.5);
+        assert!((height(&mut app) + 0.5).abs() < 0.01);
+        assert!(!app.world().contains_resource::<PendingArrivalSnap>());
     }
 
     #[test]
