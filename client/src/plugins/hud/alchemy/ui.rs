@@ -64,9 +64,11 @@ use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::textdata::itemdata::ItemDataRow;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
+use crate::plugins::hud::alchemy::fits;
 use crate::plugins::hud::alchemy::model::{
     AlchemyPage, AlchemyState, EQUIP_SLOT, STONE_SLOTS, TALLEST_HOST_H,
 };
+use crate::plugins::hud::alchemy::outcome;
 use crate::plugins::hud::alchemy::probability::{
     is_elixir, is_lucky_powder, is_magic_stone, reinforce_chance, stone_chance, ReinforceChance,
 };
@@ -963,15 +965,19 @@ fn on_alchemy_slot_press(
     state.take(cell.index);
 }
 
-/// Dropping a carried inventory item on a page slot places it there. The
-/// inventory carry and its ghost are consumed here, so no 0x7034 move goes out
-/// for this drop (the storage-deposit precedent).
+/// Dropping a carried inventory item on a page slot places it there, or tells why
+/// it does not fit. The inventory carry and its ghost are consumed here, so no
+/// 0x7034 move goes out for this drop (the storage-deposit precedent).
+#[allow(clippy::too_many_arguments)]
 pub fn place_drop_on_alchemy(
     buttons: Res<ButtonInput<MouseButton>>,
     cells: Query<(&AlchemySlotCell, &Hovered)>,
     ghosts: Query<Entity, With<DragGhost>>,
+    inventories: Query<&Inventory, With<Player>>,
+    tables: Res<Tables>,
     mut inv_state: ResMut<InventoryState>,
     mut state: ResMut<AlchemyState>,
+    mut log: ResMut<SystemMessageLog>,
     mut commands: Commands,
 ) {
     if !buttons.just_released(MouseButton::Left) && !buttons.just_pressed(MouseButton::Left) {
@@ -991,8 +997,20 @@ pub fn place_drop_on_alchemy(
     for ghost in ghosts.iter() {
         commands.entity(ghost).despawn();
     }
-    if !state.pending {
-        state.place(index, source);
+    if state.pending {
+        return;
+    }
+    let row_of = |slot: u8| {
+        let item = inventories.single().ok()?.get(slot)?;
+        tables.item_data.get(&(item.ref_id as i32))
+    };
+    let on_page = |index: usize| row_of(state.slot(index)?);
+    let stuff: Vec<_> = (1..=STONE_SLOTS).filter_map(on_page).collect();
+    let refused = row_of(source)
+        .and_then(|item| fits::refused(state.page, index, item, on_page(EQUIP_SLOT), &stuff));
+    match refused {
+        Some(why) => log.tell(outcome::fill(&tables.ui_strings, why, &[])),
+        None => state.place(index, source),
     }
 }
 
@@ -1018,7 +1036,7 @@ pub fn cleanup_alchemy(
 }
 
 #[cfg(test)]
-mod test {
+pub(super) mod test {
     use super::*;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::hud::window_smoke::{click, hud_app};
@@ -1261,7 +1279,7 @@ mod test {
 
     /// Rows mirroring `probability.rs`'s own fixtures, so the tests below prove
     /// the page gate and the line's composition, not the arithmetic.
-    mod fixture {
+    pub mod fixture {
         use super::*;
 
         fn row(tid: (u32, u32, u32, u32), params: (i64, [i64; 3])) -> ItemDataRow {

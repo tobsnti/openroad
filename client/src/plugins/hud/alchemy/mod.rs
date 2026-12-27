@@ -1,4 +1,5 @@
 pub mod enchant;
+mod fits;
 pub mod grant;
 pub mod model;
 pub mod outcome;

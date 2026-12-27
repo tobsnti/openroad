@@ -93,6 +93,11 @@ pub fn is_magic_stone(row: &ItemDataRow) -> bool {
         .is_some_and(|tid| TIDS_MAGIC_STONE.contains(&tid))
 }
 
+/// An attribute stone (TID `3.3.11.2`).
+pub fn is_attribute_stone(row: &ItemDataRow) -> bool {
+    row.type_ids() == Some((3, 3, 11, 2))
+}
+
 /// The chance that an attribute stone changes its white value of `equip`, out of
 /// the stone's row, or `None` for one that does not fit it: `Param1` is the degree
 /// it is for, `Param4` the chance, which the server keeps from 5 to 100
@@ -133,7 +138,7 @@ fn ladder_entry(row: &ItemDataRow, opt_level: u8) -> Option<u32> {
 }
 
 /// The `TypeID3` values an elixir accepts, from its two gate columns.
-fn type_gate(row: &ItemDataRow) -> Vec<u32> {
+pub fn type_gate(row: &ItemDataRow) -> Vec<u32> {
     let mut gate = Vec::new();
     for param in TYPE_GATE_PARAMS {
         if row.param(param).unwrap_or(-1) < 0 {

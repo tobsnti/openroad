@@ -36,7 +36,7 @@ use crate::plugins::player::Player;
 use crate::plugins::textdata::{item_name, ClientUiStrings, Tables};
 
 /// A key of `textuisystem.txt` and its English text.
-type Row = (&'static str, &'static str);
+pub type Row = (&'static str, &'static str);
 
 /// The original fills the hole with the new plus, whatever the English says
 /// `[F OpenVSRO, 3fd41c714]`.
@@ -87,7 +87,7 @@ const MSG_NOT_FUSED: Row = ("UIIT_MSG_ENCHANT_FAILED", "Fusing has failed.");
 
 /// The original's line for a code that a fuse is refused with, or `None` for one
 /// it has none for `[F OpenVSRO, 3fd41c714]`.
-fn refusal(code: u16) -> Option<Row> {
+pub fn refusal(code: u16) -> Option<Row> {
     let row = match code {
         0x5406 => (
             "UIIT_MSG_REINFORCERR_TARGET_EQUIP_NOT_LOADED",
@@ -147,7 +147,7 @@ fn equipment(item: &InventoryItem) -> Option<&EquipmentData> {
 }
 
 /// A shipped template with its holes, all `%d` or all `%s`, filled left to right.
-fn fill(ui_strings: &ClientUiStrings, (key, fallback): Row, values: &[&dyn Display]) -> String {
+pub fn fill(ui_strings: &ClientUiStrings, (key, fallback): Row, values: &[&dyn Display]) -> String {
     let template = ui_strings.get_or(key, fallback).to_string();
     values.iter().fold(template, |line, value| {
         let hole = if line.contains("%s") { "%s" } else { "%d" };
