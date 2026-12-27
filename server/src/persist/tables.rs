@@ -87,6 +87,7 @@ pub static ITEMS: Table = Table {
         "wear",
         "plus",
         "max_durability_cut",
+        "variance",
     ],
     unique: &["place", "owner", "slot"],
 };
@@ -365,6 +366,7 @@ pub fn add_items(rows: &mut Rows, (place, owner): (u8, u32), items: &[Item]) {
             item.wear.into(),
             item.plus.into(),
             item.max_durability_cut.into(),
+            item.variance.into(),
         ];
         rows.add(&ITEMS, row);
     }
@@ -390,6 +392,7 @@ pub fn read_items(
             wear: row.take()?,
             plus: row.take()?,
             max_durability_cut: row.take()?,
+            variance: row.take()?,
         });
     }
     items.sort_unstable_by_key(|item| item.slot);
