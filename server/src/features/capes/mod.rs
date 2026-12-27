@@ -5,7 +5,7 @@
 //! character keeps still; if it stirs, the change is off ([`Registrar::on_stir`]).
 //! What a character wears and changes to is kept by its id in the store, for both
 //! outlast its death and a teleport, which gives it a new unique id. Neither is
-//! stored: who logs out comes back without a cape.
+//! stored: who logs out comes back without a cape, and in a fight it may not.
 
 #[cfg(test)]
 mod tests;
@@ -17,6 +17,7 @@ use packets::agent::cape::{
     OUTFIT_CAPE, OUTFIT_KIND_CAPE,
 };
 use packets::agent::entity_spawn::{SpawnKind, SpawnedEntity};
+use packets::agent::ingame::LOGOUT_ERROR_IN_BATTLE;
 use packets::Packet;
 
 use crate::features::combat::api::{casts, fights};
@@ -36,6 +37,10 @@ pub(crate) fn register(r: &mut Registrar) {
         |world, c| byte(of(world, c.id).worn),
     );
     r.foes(foes);
+    r.bars_logout(|world, uid| {
+        let caped = of(world, id(world, uid)).worn.is_some();
+        (caped && fights(world, uid)).then_some(LOGOUT_ERROR_IN_BATTLE)
+    });
 }
 
 /// How long a change takes, in seconds.

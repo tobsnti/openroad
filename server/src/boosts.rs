@@ -30,6 +30,9 @@ pub enum Value {
     /// The percent of the hits that are blocked.
     PhyBlock,
     MagBlock,
+    /// STR and INT, with all that comes of them.
+    Strength,
+    Intellect,
     /// The most HP and MP the character can have.
     MaxHp,
     MaxMp,
@@ -73,7 +76,7 @@ enum Kind {
 /// that adds to [F OpenVSRO, e404152d5]. `'br'` and `'odar'` are not among them,
 /// since their first argument tells which hits their second one is for
 /// ([`Boosts::of`]).
-const KEYS: [(&str, usize, Value, Kind); 19] = [
+const KEYS: [(&str, usize, Value, Kind); 21] = [
     ("apau", 0, Value::PhyAttack, Kind::Fixed),
     ("apau", 1, Value::MagAttack, Kind::Fixed),
     ("defp", 0, Value::PhyDefense, Kind::Fixed),
@@ -88,11 +91,13 @@ const KEYS: [(&str, usize, Value, Kind); 19] = [
     ("hr", 1, Value::Hit, Kind::Percent),
     ("hst2", 0, Value::Speed, Kind::Percent),
     ("hste", 0, Value::Speed, Kind::Percent),
+    ("inti", 0, Value::Intellect, Kind::Fixed),
     ("irgc", 0, Value::HpRegen, Kind::Percent),
     ("irgc", 1, Value::MpRegen, Kind::Percent),
     ("mpi", 0, Value::MaxMp, Kind::Fixed),
     ("mpi", 1, Value::MaxMp, Kind::Percent),
     ("ru", 0, Value::Reach, Kind::Fixed),
+    ("stri", 0, Value::Strength, Kind::Fixed),
 ];
 
 /// Physical and magical hits: their bit in the first argument of `'br'` and
@@ -135,11 +140,12 @@ impl Boosts {
         matches!(key, "br" | "odar") || KEYS.iter().any(|(read, ..)| *read == key)
     }
 
-    /// It adds no more than `most` to the physical and the magical defense.
-    pub fn limit_defenses(&mut self, most: [f32; 2]) {
-        for (value, most) in [Value::PhyDefense, Value::MagDefense].into_iter().zip(most) {
+    /// It adds to each of `values` at most `percent` of what the character `has` of it, in
+    /// whole points.
+    pub fn limit(&mut self, values: [Value; 2], percent: u32, has: [f32; 2]) {
+        for (value, has) in values.into_iter().zip(has) {
             let fixed = &mut self.fixed[value as usize];
-            *fixed = fixed.min(most);
+            *fixed = fixed.min((has * percent as f32 / 100.0).trunc());
         }
     }
 

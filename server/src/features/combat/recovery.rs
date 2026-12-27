@@ -26,7 +26,7 @@ use crate::features::movement::api::{motion, Motion};
 use crate::registrar::Registrar;
 use crate::store::Character;
 use crate::tick::{fires, Stage, STEPS_PER_SECOND};
-use crate::values::{heal, maxima};
+use crate::values::{heal, maxima, stats};
 use crate::world::{Phase, World};
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -200,7 +200,8 @@ fn whole(c: &Character, boosts: &Boosts, [hp, hp_percent, mp, mp_percent]: [i64;
         let grown = |base: i64, stat: u16| {
             (base.max(0) as f64 * (1.0 + f64::from(stat) / 416.0) * growth) as u32
         };
-        return (grown(hp, c.strength), grown(mp, c.intellect));
+        let (strength, intellect) = stats(c, boosts);
+        return (grown(hp, strength), grown(mp, intellect));
     }
     let (max_hp, max_mp) = maxima(c, boosts);
     let share = |max: u32, percent: i64| (i64::from(max) * percent.max(0) / 100) as u32;

@@ -90,6 +90,7 @@ pub struct Registrar {
     companion_bag: Option<fn(&mut World, u32, Item) -> Result<Item, u16>>,
     comrades: Option<Together>,
     foes: Option<Foes>,
+    logout_bars: Vec<fn(&World, u32) -> Option<u16>>,
     gainers: Option<Gainers>,
     gm_level: Option<GmLevel>,
     /// What becomes of a used item, by its TypeIDs.
@@ -484,6 +485,12 @@ impl Registrar {
         assert!(other.is_none(), "two modules say who are enemies");
     }
 
+    /// `barred` says why the character `uid` may not log out now, if it may not: the
+    /// code its request is refused with.
+    pub fn bars_logout(&mut self, barred: fn(&World, uid: u32) -> Option<u16>) {
+        self.logout_bars.push(barred);
+    }
+
     /// Who shares what it picks up: `sharers` gives the unique ids of the
     /// characters in the game that share it with the character `uid`, itself
     /// among them and first who has the first turn, or `None` where it keeps it.
@@ -802,6 +809,14 @@ impl World {
     /// ([`RefData::is_battlefield`](crate::refdata::RefData::is_battlefield)).
     pub fn foes(&self, a: u32, b: u32) -> bool {
         a != b && self.registrar().foes.is_some_and(|foes| foes(self, a, b))
+    }
+
+    /// Why the character `uid` may not log out now, if a module minds
+    /// ([`Registrar::bars_logout`]).
+    pub(crate) fn logout_barred(&self, uid: u32) -> Option<u16> {
+        let registrar = self.registrar();
+        let mut bars = registrar.logout_bars.iter();
+        bars.find_map(|barred| barred(self, uid))
     }
 
     /// The unique ids of the characters that share what they pick up with the

@@ -50,6 +50,13 @@ impl World {
         self.mount(uid).is_some()
     }
 
+    /// Whom the entity `uid` stands for: the rider of a mount, or itself.
+    pub(crate) fn rider(&self, uid: u32) -> u32 {
+        let mut mounts = self.state::<Mounts>().0.iter();
+        let mount = mounts.find(|(_, mount)| mount.uid == uid);
+        mount.map_or(uid, |(rider, _)| *rider)
+    }
+
     /// The entity that walks when the character `uid` gets about: its mount, or
     /// itself. The frames about its way and its speed name this one
     /// [V capture, peer vSRO].

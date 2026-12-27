@@ -2,7 +2,7 @@
 //! rolls for the weapon behind it, for what its target wears and for the shield
 //! that blocked. Each loses a point at most. Nothing but a fight takes any.
 
-use packets::agent::ingame::{DamageContent, HitEffect};
+use packets::agent::ingame::{HitEffect, SkillPartDamage};
 
 use crate::durability::{left, set_wear};
 use crate::values::WEAPON_SLOT;
@@ -15,17 +15,17 @@ const PER_HIT: u32 = 2;
 
 const SHIELD_SLOT: u8 = 7;
 
-/// How the hits of an action went. Those after the target's death did neither.
+/// How the hits on a target went. Those after its death did neither.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Hits {
     pub struck: u32,
     pub blocked: u32,
 }
 
-impl From<&DamageContent> for Hits {
-    fn from(damage: &DamageContent) -> Self {
+impl From<&[SkillPartDamage]> for Hits {
+    fn from(all: &[SkillPartDamage]) -> Self {
         let mut hits = Hits::default();
-        for hit in damage.entities.iter().flat_map(|entity| &entity.hits) {
+        for hit in all {
             match hit.effect {
                 HitEffect::NoPayload { .. } if hit.is_avoided() => hits.blocked += 1,
                 HitEffect::NoPayload { .. } => {}
@@ -36,9 +36,9 @@ impl From<&DamageContent> for Hits {
     }
 }
 
-/// The weapon of `uid` after an action of its own.
-pub(super) fn weapon(world: &mut World, uid: u32, hits: Hits) {
-    if costs(world, hits.struck) {
+/// The weapon of `uid` after an action of its own that `struck` so many times.
+pub(super) fn weapon(world: &mut World, uid: u32, struck: u32) {
+    if costs(world, struck) {
         lose(world, uid, WEAPON_SLOT);
     }
 }

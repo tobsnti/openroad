@@ -42,6 +42,12 @@ const CLERIC: [&str; 2] = [
 ];
 const STAFF: u32 = 11185;
 
+/// SKILL_EU_WARRIOR_GUARDA_AGGRO_A_01 and _12, here with the sword and for 39 MP.
+const DRAWING: [&str; 2] = [
+    "8561 546 1 2 0 1166 2000 42 39 lnks 3 1500 2 1 dura 1800000 lkag 36 0 reqi 6 2",
+    "8572 546 12 2 0 1166 2000 42 39 lnks 3 1500 2 1 dura 1800000 lkag 69 0 reqi 6 2",
+];
+
 /// SKILL_EU_CLERIC_BLESSA_PHYSICAL_A_01.
 const BLESSING: &str = "11971 807 1 2 0 500 500 1728053250 146 dura 1800000 defp 23 0 100 \
     getv HLBP reqi 6 15";
@@ -75,12 +81,22 @@ const FROM_TARGET: [&str; 2] = [
     "11449 750 1 2 0 2000 2000 0 0 efr 1 6 100 3 50 4 heal 0 0 100 0 mwmh 150",
 ];
 
-/// Hero, who learned [`HEAL`], [`GUARDS`], [`CLERIC`], [`CYCLE`], [`BLESSING`] and
-/// [`AURA`], and Second, `away` units east of him, with a wall across the region `wall` units east of
-/// him, if any, and the Mangnyang: the world and the sessions and uids of the two.
+/// SKILL_EU_CLERIC_BLESSA_STR_B_09 and SKILL_EU_CLERIC_BLESSA_INT_A_01, here with the
+/// sword and for 1 MP.
+const STATS: [&str; 2] = [
+    "11952 804 9 2 0 500 500 1694498854 1 lnks 5 1500 4 1 dura 1800000 stri 48 50 reqi 6 2",
+    "11954 805 1 2 0 500 500 1711276071 1 lnks 6 1500 4 1 dura 1800000 inti 9 50 reqi 6 2",
+];
+
+/// Hero, who learned [`HEAL`], [`GUARDS`], [`CLERIC`], [`CYCLE`], [`BLESSING`], [`AURA`],
+/// [`DRAWING`] and [`STATS`], and Second, `away` units east of him, with a wall across the
+/// region `wall` units east of him, if any, and the Mangnyang: the world and the sessions
+/// and uids of the two.
 fn pair(away: f32, wall: Option<f32>) -> (World, [SessionId; 2], [u32; 2]) {
     let mut refdata = lair(MANGNYANG, "0");
-    let guards = GUARDS.map(|guard| learn_aid(&mut refdata, guard, false));
+    let guards = [GUARDS, DRAWING, STATS].concat();
+    let guards = guards.into_iter();
+    let guards = Vec::from_iter(guards.map(|guard| learn_aid(&mut refdata, guard, false)));
     let others = [HEAL, CLERIC[0], CLERIC[1], CYCLE, BLESSING];
     let others = others.map(|skill| learn_aid(&mut refdata, skill, true));
     let aura = learn_one(&mut refdata, AURA, false);
@@ -371,18 +387,52 @@ fn a_clerics_heal_draws_the_monster() {
         world.hurt(uids[1], monster, 10);
         send(&mut world, a, cast(skill, uids[1]));
         steps(&mut world, 32);
-        let mut hp = uids.map(|uid| of(&mut world, uid).hp);
-        let mut hit = [false; 2];
-        for _ in 0..300 {
-            steps(&mut world, 1);
-            for n in [0, 1] {
-                let now = of(&mut world, uids[n]).hp;
-                hit[n] |= now < hp[n];
-                hp[n] = now;
-            }
-        }
-        assert_eq!(hit, struck, "{skill}");
+        assert_eq!(hit(&mut world, uids), struck, "{skill}");
     }
+}
+
+/// Which of `uids` something hits within ten seconds.
+fn hit(world: &mut World, uids: [u32; 2]) -> [bool; 2] {
+    let mut hp = uids.map(|uid| of(world, uid).hp);
+    let mut hit = [false; 2];
+    for _ in 0..300 {
+        steps(world, 1);
+        for n in [0, 1] {
+            let now = of(world, uids[n]).hp;
+            hit[n] |= now < hp[n];
+            hp[n] = now;
+        }
+    }
+    hit
+}
+
+/// Whoever tied a character to itself draws a part of its threat, of its hits as of its
+/// heals: the monster goes for them if that is 69 %, for who hits it if 36.
+#[test]
+fn a_link_draws_the_monster() {
+    let monster = |world: &World| world.monsters().next().unwrap().0;
+    let both_armed = || {
+        let (mut world, sessions, uids) = pair(20.0, None);
+        let second = of(&mut world, uids[1]);
+        *second = armed(second.clone());
+        (world, sessions, uids)
+    };
+    for (link, struck) in [(8561, [false, true]), (8572, [true, false])] {
+        let (mut world, [a, b], uids) = both_armed();
+        send(&mut world, a, cast(link, uids[1]));
+        steps(&mut world, 1);
+        let monster = monster(&world);
+        send(&mut world, b, fight::attack(monster));
+        assert_eq!(hit(&mut world, uids), struck, "{link}");
+    }
+
+    let (mut world, [a, _], uids) = both_armed();
+    let link = world.refdata().buff(8572).unwrap();
+    finish(&mut world, uids[1], &link, 0, Some(uids[0]));
+    let monster = monster(&world);
+    world.hurt(uids[1], monster, 10);
+    send(&mut world, a, cast(11603, uids[1]));
+    assert_eq!(hit(&mut world, uids), [false, true]);
 }
 
 /// Hero, who learned [`AROUND`], [`FROM_TARGET`], [`SPEED`], [`AURA`] and [`DIVIDE`], Near,
@@ -491,6 +541,42 @@ fn a_blessing_adds_no_more_than_the_defense() {
         let boosts = world.boosts(second);
         assert_eq!(boosts.on(Value::PhyDefense, 0.0), defense);
     }
+}
+
+/// [`STATS`] add 48 STR, but no more than half of the 20 there are, and 9 INT. Who gets
+/// them is told, with the HP and MP that come of them, and again when one ends
+/// [F OpenVSRO, e404152d5].
+#[test]
+fn a_blessing_adds_str_or_int() {
+    let (mut world, [a, b], [hero, second]) = pair(20.0, None);
+    let had = of(&mut world, second).clone();
+    let with = |strength, intellect| {
+        let c = Character {
+            strength,
+            intellect,
+            ..had.clone()
+        };
+        let (max_hp, max_mp) = maxima(&c, &Boosts::default());
+        (strength, intellect, max_hp, max_mp)
+    };
+    let mut told = vec![];
+    for (session, request) in [
+        (a, cast(11952, second)),
+        (a, cast(11954, second)),
+        (b, cancel(11952, None)),
+    ] {
+        send(&mut world, session, request);
+        let sent = over(&mut world, b, 20).into_iter();
+        let stats = sent.filter_map(|(_, packet)| match packet {
+            Packet::CharacterStatsUpdate(v) => {
+                Some((v.strength, v.intelligence, v.max_hp, v.max_mp))
+            }
+            _ => None,
+        });
+        told.extend(stats.last());
+    }
+    assert_eq!(told, [with(30, 20), with(30, 29), with(20, 29)]);
+    assert!(!world.boosts(hero).changes_any());
 }
 
 /// What `session` is told of auras over `steps` steps: whom they are on, and the byte

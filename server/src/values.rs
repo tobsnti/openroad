@@ -153,21 +153,28 @@ pub(crate) fn of(
     }
 }
 
+/// The STR and INT of `c` with `boosts`, which all but learning a skill goes by.
+pub(crate) fn stats(c: &Character, boosts: &Boosts) -> (u16, u16) {
+    let on = |value, stat| boosts.on(value, f32::from(stat)) as u16;
+    (
+        on(Value::Strength, c.strength),
+        on(Value::Intellect, c.intellect),
+    )
+}
+
 /// The maximum HP and MP of `c` ([`max_hp_or_mp`]) with `boosts`.
 pub(crate) fn maxima(c: &Character, boosts: &Boosts) -> (u32, u32) {
     let max = |stat, value| boosts.on(value, max_hp_or_mp(c.level, stat) as f32) as u32;
-    (
-        max(c.strength, Value::MaxHp),
-        max(c.intellect, Value::MaxMp),
-    )
+    let (strength, intellect) = stats(c, boosts);
+    (max(strength, Value::MaxHp), max(intellect, Value::MaxMp))
 }
 
 /// The values of the character `uid`, which is in the game, now: by its level, stats,
 /// masteries, items and [`Boosts`] ([`of`]).
 pub(crate) fn now(world: &World, uid: u32) -> Values {
     let c = &world.player(uid).expect("it is in the game").character;
-    let (stats, boosts) = ((c.strength, c.intellect), world.boosts(uid));
-    let refdata = world.refdata();
+    let (boosts, refdata) = (world.boosts(uid), world.refdata());
+    let stats = stats(c, &boosts);
     of(c.level, stats, &c.masteries, &c.equipment, &boosts, refdata)
 }
 
@@ -178,7 +185,9 @@ pub(crate) fn now(world: &World, uid: u32) -> Values {
 pub(crate) fn tell(world: &mut World, uid: u32) {
     let player = world.player(uid).expect("it is in the game");
     let (session, c) = (player.session, &player.character);
-    let (max_hp, max_mp) = maxima(c, &world.boosts(uid));
+    let boosts = world.boosts(uid);
+    let (max_hp, max_mp) = maxima(c, &boosts);
+    let (strength, intelligence) = stats(c, &boosts);
     let v = now(world, uid);
     let values = CharacterStatsUpdate {
         phys_attack_min: v.phy_attack.0 as u32,
@@ -191,8 +200,8 @@ pub(crate) fn tell(world: &mut World, uid: u32) {
         parry_rate: v.parry,
         max_hp,
         max_mp,
-        strength: c.strength,
-        intelligence: c.intellect,
+        strength,
+        intelligence,
     };
     world.send(session, Packet::CharacterStatsUpdate(values));
 }
@@ -211,7 +220,8 @@ pub(crate) fn int_balance(intellect: f32, max_level: u8) -> f32 {
 pub(crate) fn weapon_heal(world: &World, uid: u32, percent: u32) -> u32 {
     let c = &world.player(uid).expect("a player").character;
     let (least, most) = worn(&c.equipment, world.refdata()).mag_attack;
-    let balance = int_balance(f32::from(c.intellect), c.max_level);
+    let (_, intellect) = stats(c, &world.boosts(uid));
+    let balance = int_balance(f32::from(intellect), c.max_level);
     ((least + most) / 2.0 * balance * percent as f32 / 100.0) as u32
 }
 

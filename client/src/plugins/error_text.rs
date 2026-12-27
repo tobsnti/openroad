@@ -475,10 +475,10 @@ const INTERACTION: &[ErrorRow] = &[
 /// Category 4 — a skill or attack refused, by the server's failed 0xB070 or by
 /// the client's own checks before a cast goes out; the original raises both
 /// through this category `[V original handler]`. The rows are the codes a vSRO
-/// server refused actions with `[V capture, peer vSRO]` and the ones our cast
-/// gates raise, and our own server's for a buff that is weaker than the running
-/// one (`0x300C`); cooldown (0x3005) is in the capture and has no text in the
-/// original.
+/// server refused actions with `[V capture, peer vSRO]`, the ones our cast gates
+/// raise, and our own server's; their texts are the original's
+/// `[F OpenVSRO, e404152d5]`. Cooldown (0x3005) is in the capture and has no text
+/// in the original.
 const SKILL_USE: &[ErrorRow] = &[
     ErrorRow {
         code: SKILL_NOT_ENOUGH_MP,
@@ -523,10 +523,40 @@ const SKILL_USE: &[ErrorRow] = &[
         fallback: "The target is not selected.",
     },
     ErrorRow {
+        code: 0x3012,
+        shown: Shown::Notice,
+        key: "UIIT_SKILL_USE_FAIL_RESURRECT",
+        fallback: "Cannot resurrect the other player because his level is higher than you.",
+    },
+    ErrorRow {
         code: SKILL_NOT_ENOUGH_HP,
         shown: Shown::Notice,
         key: "UIIT_SKILL_USE_FAIL_NOTENOUGHHP",
         fallback: "Cannot use due to insufficient HP",
+    },
+    ErrorRow {
+        code: 0x3018,
+        shown: Shown::Both,
+        key: "UIIT_MSG_SKILL_USE_FAIL_ITS_NOT_A_BATTLE_FIELD",
+        fallback: "Cannot attack in the safe zone.",
+    },
+    ErrorRow {
+        code: 0x3020,
+        shown: Shown::Both,
+        key: "UIIT_MSG_SKILL_USE_FAIL_CANT_ATTACK_TEMPORARILY",
+        fallback: "Cannot attack or be attacked for 5 seconds during untouchable status.",
+    },
+    ErrorRow {
+        code: 0x3022,
+        shown: Shown::Both,
+        key: "UIIT_MSG_SKILL_USE_FAIL_CANT_ATTACK_PARTY_MEMBER",
+        fallback: "Cannot attack the member of the same party.",
+    },
+    ErrorRow {
+        code: 0x3029,
+        shown: Shown::Line,
+        key: "UIIT_STT_SKILL_USE_FAIL_OVERLAP_COUNT",
+        fallback: "The available number of people for this skill is maxed.",
     },
 ];
 

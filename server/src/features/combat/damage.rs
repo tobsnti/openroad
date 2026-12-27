@@ -115,20 +115,20 @@ pub(crate) fn hitter(
     skill: &AttackSkill,
     refdata: &RefData,
 ) -> Hitter {
-    let stats = (c.strength, c.intellect);
+    let stats = values::stats(c, boosts);
     let v = values::of(c.level, stats, &c.masteries, &c.equipment, boosts, refdata);
     let chance = if skill.critical { v.critical } else { 0 };
     let (base, bonus, balance) = if skill.magical {
         (
             v.mag_attack,
             boosts.on(Value::MagDamage, 0.0),
-            int_balance(f32::from(c.intellect), c.max_level),
+            int_balance(f32::from(stats.1), c.max_level),
         )
     } else {
         (
             v.phy_base,
             boosts.on(Value::PhyDamage, refdata.passive_bonus(&c.skills)),
-            balance(f32::from(c.strength), c.max_level),
+            balance(f32::from(stats.0), c.max_level),
         )
     };
     let growth = skill
@@ -275,7 +275,7 @@ pub(crate) fn guard(
     skill: &AttackSkill,
     refdata: &RefData,
 ) -> Guard {
-    let stats = (c.strength, c.intellect);
+    let stats = values::stats(c, boosts);
     let v = values::of(c.level, stats, &c.masteries, &c.equipment, boosts, refdata);
     let (absorption, defense, block) = if skill.magical {
         (v.mag_absorption, v.mag_defense, Value::MagBlock)

@@ -28,6 +28,7 @@ use crate::assets::bmt::rim::{rim_settings, RimExtension, SroRimMaterial};
 use crate::assets::bmt::sheen::SroSheenMaterial;
 use crate::net::out::NetOut;
 use crate::plugins::camera::PlayerCamera;
+use crate::plugins::capes::Foes;
 use crate::plugins::combat::{AttackOrder, Dying, PickupOrder};
 use crate::plugins::config::selection::{HighlightColors, SelectionDecalColors};
 use crate::plugins::config::ClientConfig;
@@ -419,7 +420,7 @@ fn update_hover_target(
 /// Ground clicks (movement) deliberately do NOT clear it — the selection only
 /// ends when the target despawns ([`clear_dangling_selection`]).
 ///
-/// A click on the *already selected* monster orders an attack: because the
+/// A click on the *already selected* monster or foe orders an attack: because the
 /// selection persists, this single rule covers both "double-click" (first
 /// press selects, second attacks) and "click again later" without any timer.
 fn update_selection(
@@ -430,6 +431,7 @@ fn update_selection(
     kinds: Query<&RemoteEntity>,
     cos: Query<(), With<CosEntity>>,
     stalls: Query<(), With<StallOwner>>,
+    foes: Foes,
     mut attacks: MessageWriter<AttackOrder>,
     mut pickups: MessageWriter<PickupOrder>,
     mut talks: MessageWriter<super::npcs::TalkOrder>,
@@ -446,7 +448,7 @@ fn update_selection(
         }
         // Per vanilla, ANY click on an NPC (first or repeat) also starts the
         // walk-up-and-talk interaction, and one on a player with a stall the
-        // way into it; other player re-clicks need PVP state.
+        // way into it.
         //
         // A COS spawns as an NPC and must never talk. This used to exempt only
         // the COS you were *riding* — enough to stop the rider walking up to
@@ -462,7 +464,7 @@ fn update_selection(
         }
         if selected.0 != Some(target) {
             selected.0 = Some(target);
-        } else if matches!(kinds.get(target), Ok(RemoteEntity::Monster)) {
+        } else if matches!(kinds.get(target), Ok(RemoteEntity::Monster)) || foes.contains(target) {
             attacks.write(AttackOrder(target));
         }
     }
@@ -782,4 +784,56 @@ pub fn apply_selection_colors(
     colors.rim_relative =
         config.graphics.rim.mode == crate::plugins::config::graphics::RimMode::Relative;
     *decal_colors = config.selection.decal.resolved();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plugins::capes::WornCape;
+    use crate::plugins::combat::Fallen;
+    use crate::plugins::cursor::interactions::npcs::TalkOrder;
+    use crate::plugins::player::Player;
+    use packets::agent::cape::Cape;
+
+    /// The first click on another player selects it, and the second attacks it if it
+    /// wears another cape, or yellow like the player, and lives.
+    #[test]
+    fn a_second_click_attacks_a_foe() {
+        for (own, other, dead, attacks) in [
+            (Cape::Red, Some(Cape::Blue), false, 1),
+            (Cape::Yellow, Some(Cape::Yellow), false, 1),
+            (Cape::Red, Some(Cape::Blue), true, 0),
+            (Cape::Red, Some(Cape::Red), false, 0),
+            (Cape::Red, None, false, 0),
+        ] {
+            let mut app = App::new();
+            app.add_message::<AttackOrder>()
+                .add_message::<PickupOrder>()
+                .add_message::<TalkOrder>()
+                .init_resource::<ChatState>()
+                .init_resource::<SelectedEntity>()
+                .add_systems(Update, update_selection);
+            let world = app.world_mut();
+            world.spawn((Player, WornCape(own)));
+            let mut who = world.spawn(RemoteEntity::Player);
+            if let Some(cape) = other {
+                who.insert(WornCape(cape));
+            }
+            if dead {
+                who.insert(Fallen);
+            }
+            let who = who.id();
+            world.insert_resource(HoveredEntity(Some(who)));
+            let mut buttons = ButtonInput::default();
+            buttons.press(MouseButton::Left);
+            world.insert_resource(buttons);
+
+            app.update();
+            assert_eq!(app.world().resource::<SelectedEntity>().0, Some(who));
+            assert!(app.world().resource::<Messages<AttackOrder>>().is_empty());
+            app.update();
+            let ordered = app.world().resource::<Messages<AttackOrder>>().len();
+            assert_eq!(ordered, attacks, "{own:?} {other:?} {dead}");
+        }
+    }
 }

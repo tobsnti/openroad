@@ -260,11 +260,19 @@ fn give(world: &mut World, by: u32, buff: &Buff, (uid, share): (u32, u32), aura:
     let gives = heal.map(|heal| amounts(world, by, &heal, share));
     if runs {
         let mut buff = *buff;
+        // With the one it replaces, which ends after this [F OpenVSRO, e404152d5].
         if let Some(percent) = buff.most_defense {
-            // With the one it replaces, which ends after this [F OpenVSRO, e404152d5].
             let v = values::now(world, uid);
-            let most = [v.phy_defense, v.mag_defense].map(|has| has * percent as f32 / 100.0);
-            buff.boosts.limit_defenses(most.map(f32::trunc));
+            let values = [Value::PhyDefense, Value::MagDefense];
+            let has = [v.phy_defense, v.mag_defense];
+            buff.boosts.limit(values, percent, has);
+        }
+        if let Some(percent) = buff.most_stat {
+            let c = &world.player(uid).expect("it gets it").character;
+            let (strength, intellect) = values::stats(c, &world.boosts(uid));
+            let values = [Value::Strength, Value::Intellect];
+            let has = [strength, intellect].map(f32::from);
+            buff.boosts.limit(values, percent, has);
         }
         let active = Active {
             buff,
@@ -340,7 +348,9 @@ fn amounts(world: &World, by: u32, heal: &Heal, share: u32) -> (u32, u32) {
 fn restore(world: &mut World, by: u32, heal: &Heal, uid: u32, (hp, mp): (u32, u32)) {
     values::heal(world, uid, (hp, mp), SOURCE_HEAL);
     if heal.minded {
-        world.healed(by, uid, hp + mp);
+        for (by, part) in threats(world, by, hp + mp) {
+            world.healed(by, uid, part);
+        }
     }
 }
 
@@ -429,6 +439,17 @@ pub(crate) fn taker(world: &World, uid: u32, magical: bool) -> Option<(u32, u32)
         (Some(by), percent @ 1..) => Some((by, percent)),
         _ => None,
     })
+}
+
+/// Whom the `threat` of `uid` counts for, and how much of it: first who holds a link to it
+/// that draws a part ([`Buff::draws`]), then `uid`.
+pub(crate) fn threats(world: &World, uid: u32, threat: u32) -> Vec<(u32, u32)> {
+    let mut links = on(world, uid).filter_map(|b| Some((b.of?.0, b.buff.draws?)));
+    let drawn = links
+        .next()
+        .map(|(by, percent)| (by, threat * percent / 100));
+    let rest = threat - drawn.map_or(0, |(_, part)| part);
+    drawn.into_iter().chain([(uid, rest)]).collect()
 }
 
 /// Each step: an aura goes on to who of the party is in its area, and ends for who is

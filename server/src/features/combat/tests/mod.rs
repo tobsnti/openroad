@@ -3,6 +3,7 @@ mod area;
 mod attack;
 mod blow;
 mod death;
+mod foes;
 mod kill;
 mod recovery;
 mod revive;

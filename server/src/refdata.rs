@@ -287,6 +287,8 @@ pub struct Buff {
     /// The percent of the defenses its receiver has that it adds to them at most, if
     /// that is limited (the third value of `'defp'`) [F OpenVSRO, e404152d5].
     pub most_defense: Option<u32>,
+    /// The same for the STR or the INT it adds (the second value of `'stri'` or `'inti'`).
+    pub most_stat: Option<u32>,
     /// `None` for a heal that works once.
     pub dura_ms: Option<u32>,
     /// What ties its caster to whom it is on (`'lnks'`).
@@ -297,6 +299,9 @@ pub struct Buff {
     /// The percent of each physical and of each magical hit on whom it is on that its
     /// caster takes for them (`'lkdr'`) [F OpenVSRO, e404152d5].
     pub takes: [u32; 2],
+    /// The percent of the threat of whom it is on that counts for its caster instead
+    /// (`'lkag'`) [F OpenVSRO, e404152d5].
+    pub draws: Option<u32>,
     pub heal: Option<Heal>,
     pub revives: Option<Revival>,
     /// Whether no other of its group takes its place (`'cbuf'`).
@@ -807,7 +812,7 @@ impl RefData {
         let read = |key| match key {
             "dura" | "cbuf" | "reqi" | "getv" | "efr" | "efta" | "eshp" => true,
             "heal" | "mwhh" | "mwmh" | "puls" | "resu" => true,
-            "lnks" | "lkdd" | "lkdr" => true,
+            "lnks" | "lkdd" | "lkdr" | "lkag" => true,
             _ => Boosts::reads(key),
         };
         let aura = row.param("efta").is_some();
@@ -869,6 +874,7 @@ impl RefData {
             return None;
         }
         let [places @ .., _] = row.action_overlap().to_le_bytes();
+        let most = |key, at| row.param_arg(key, at).and_then(whole).filter(|n| *n > 0);
         Some(Buff {
             cast: cast(id, row),
             at_once,
@@ -878,11 +884,13 @@ impl RefData {
             reach: row.action_range().unwrap_or(0.0),
             area: area.filter(|_| !imbue),
             aura,
-            most_defense: row.param_arg("defp", 2).and_then(whole).filter(|n| *n > 0),
+            most_defense: most("defp", 2),
+            most_stat: most("stri", 1).or_else(|| most("inti", 1)),
             dura_ms,
             link,
             divides: row.param_after("lkdd").and_then(whole),
             takes,
+            draws: row.param_after("lkag").and_then(whole),
             heal,
             revives,
             kept: row.param("cbuf").is_some(),
