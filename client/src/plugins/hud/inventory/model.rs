@@ -463,6 +463,7 @@ pub fn on_inventory_operation_response(
                 Some(
                     InventoryOperationResult::GroundToPet { .. }
                     | InventoryOperationResult::PetToPet { .. }
+                    | InventoryOperationResult::PetToGround { .. }
                     | InventoryOperationResult::PetToInventory { .. }
                     | InventoryOperationResult::InventoryToPet { .. },
                 ),

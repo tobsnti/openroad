@@ -72,6 +72,8 @@ pub enum InventoryOperationRequest {
     DropGold(GoldDropRequest),
     #[sro_packet(value = 16)]
     PetToPet(PetBagMoveRequest),
+    #[sro_packet(value = 18)]
+    PetToGround(PetBagDropRequest),
     #[sro_packet(value = 19)]
     BuyIntoPet(CargoBuyRequest),
     #[sro_packet(value = 20)]
@@ -330,6 +332,19 @@ pub struct PetBagMoveRequest {
 impl SubKind for PetBagMoveRequest {
     type Whole = InventoryOperationRequest;
     const KIND: u8 = 16;
+}
+
+/// Op 18 of 0x7034: drop the whole of `slot` of a transport's bag on the ground
+/// `[F OpenVSRO, e404152d5]`. No capture holds one.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct PetBagDropRequest {
+    pub cos_unique_id: u32,
+    pub slot: u8,
+}
+
+impl SubKind for PetBagDropRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 18;
 }
 
 /// Op 19 of 0x7034: buy a trade good as [`StoreBuyRequest`] does, into the bag of a
@@ -984,6 +999,9 @@ pub enum InventoryOperationResult {
         target: u8,
         amount: u16,
     },
+    /// Op 18 — what lay in `slot` of the pet's bag is on the ground, the answer to a
+    /// [`PetBagDropRequest`] `[F OpenVSRO, e404152d5]`.
+    PetToGround { cos_unique_id: u32, slot: u8 },
     /// Op 19 — `quantity` of the good at `tab` and `slot` of the store landed in the
     /// `destinations` of the pet's bag. What op 8 has, after the pet's unique id and
     /// without a rent `[F OpenVSRO, e404152d5]`.
@@ -1385,6 +1403,10 @@ impl TryFrom<Bytes> for InventoryOperationResponse {
                 target: value[7],
                 amount: u16::from_le_bytes(value[8..10].try_into().unwrap()),
             },
+            18 if value.len() >= 7 => InventoryOperationResult::PetToGround {
+                cos_unique_id: u32::from_le_bytes(value[2..6].try_into().unwrap()),
+                slot: value[6],
+            },
             19 if value.len() >= 9 && value.len() >= 11 + usize::from(value[8]) => {
                 let quantity = 9 + usize::from(value[8]);
                 InventoryOperationResult::BuyIntoPet {
@@ -1597,6 +1619,14 @@ impl From<InventoryOperationResponse> for Bytes {
                 buf.put_u8(source);
                 buf.put_u8(target);
                 buf.put_u16_le(amount);
+            }
+            Some(InventoryOperationResult::PetToGround {
+                cos_unique_id,
+                slot,
+            }) => {
+                buf.put_u8(18);
+                buf.put_u32_le(cos_unique_id);
+                buf.put_u8(slot);
             }
             Some(InventoryOperationResult::BuyIntoPet {
                 cos_unique_id,
@@ -3125,6 +3155,23 @@ mod tests {
                 amount: 5,
             })
         );
+    }
+
+    /// What a transport throws away is named alike in the request and in its answer.
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_transport_throws_away_with_op_18() {
+        let body = [18, 0x39, 0x05, 0, 0, 3];
+        assert_eq!(written_back(0x7034, &body)[..], body);
+
+        let answer = [&[1], &body[..]].concat();
+        let response = InventoryOperationResponse::try_from(Bytes::from(answer.clone())).unwrap();
+        let dropped = InventoryOperationResult::PetToGround {
+            cos_unique_id: 0x539,
+            slot: 3,
+        };
+        assert_eq!(response.operation, Some(dropped));
+        assert_eq!(written_back(0xB034, &answer)[..], answer);
     }
 
     /// A buy-back names the NPC and the place in the list. Only a refusal is
