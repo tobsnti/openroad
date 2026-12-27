@@ -25,12 +25,13 @@
 use std::f32::consts::TAU;
 use std::ops::RangeInclusive;
 
-use packets::agent::character_data::EntityState;
+use packets::agent::character_data::{EntityState, ItemTypeData};
 use packets::agent::entity_spawn::{Interaction, SpawnKind, SpawnedEntity};
 use sro_textdata::itemdata::ItemDataRow;
 use sro_textdata::teleport::TeleportTable;
 
 use crate::blue::BlueValues;
+use crate::held::held_item;
 use crate::refdata::RefData;
 use crate::sight;
 use crate::store::{Item, Position};
@@ -347,18 +348,22 @@ pub(crate) fn gate_entity(uid: u32, gate: &Gate) -> SpawnedEntity {
 /// [F OpenVSRO, e404152d5], and its owner's JID while it is kept for one (none
 /// on 20 of 20 items seen again more than 30 s after their drop)
 /// [V capture, peer vSRO]. A record holds one of the amount of gold, the plus of
-/// equipment and the name of who made an event item, as its row wants it. No
-/// item here has a maker.
-pub(crate) fn item_entity(uid: u32, item: &GroundItem, refdata: &RefData) -> SpawnedEntity {
-    let (amount, plus, blue) = match item.what {
-        Dropped::Gold { amount, .. } => (Some(amount), 0, false),
+/// equipment and a name, as its row wants it: with a good that of who bought it, and
+/// none with an event item.
+pub(crate) fn item_entity(uid: u32, item: &GroundItem, world: &World) -> SpawnedEntity {
+    let (amount, plus, blue, held) = match item.what {
+        Dropped::Gold { amount, .. } => (Some(amount), 0, false, None),
         Dropped::Item(item) => {
             let blue = item.max_durability_cut > 0 || item.blue != BlueValues::NONE;
-            (None, item.plus, blue)
+            (None, item.plus, blue, held_item(&item, world))
         }
     };
+    let name = match held.map(|held| held.data) {
+        Some(ItemTypeData::TradeGood { buyer, .. }) => buyer,
+        _ => String::new(),
+    };
     let ref_id = item.what.ref_id();
-    let rarity = refdata.item(ref_id).map(ItemDataRow::rarity);
+    let rarity = world.refdata().item(ref_id).map(ItemDataRow::rarity);
     SpawnedEntity {
         ref_id,
         unique_id: uid,
@@ -372,7 +377,7 @@ pub(crate) fn item_entity(uid: u32, item: &GroundItem, refdata: &RefData) -> Spa
         interaction: None,
         kind: SpawnKind::Item {
             amount,
-            name: Some(String::new()),
+            name: Some(name),
             opt_level: Some(plus),
             owner: item.owner.map(|owner| owner.jid),
         },

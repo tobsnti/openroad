@@ -2,6 +2,7 @@
 //! hunters.
 
 use packets::agent::cape::CapeRequest;
+use packets::agent::character_data::ItemTypeData;
 use packets::agent::entity_spawn::SpawnKind;
 use packets::agent::ingame::LogoutRequest;
 use packets::agent::inventory::{InventoryMoveRequest, InventoryOperationRequest};
@@ -15,10 +16,13 @@ use packets::Packet;
 
 use super::{Careers, BEGINNER};
 use crate::features::combat::api::engage;
+use crate::features::testing::scene::TRADE_GOOD;
 use crate::features::testing::{
     character, enter, frames, loading, npc, npc_row, of, on_store, own_record, record, row, send,
     shard, steps, wire, REGION,
 };
+use crate::held::held_item;
+use crate::placed::{lay, Dropped};
 use crate::refdata::RefData;
 use crate::store::{AccountId, Character, Item};
 use crate::tick::STEPS_PER_SECOND;
@@ -41,10 +45,14 @@ fn refdata() -> RefData {
         let row = format!("{id}\t25000\t980.0\t0.0\t1419.0\r\n");
         refdata.add_npcs(&row).unwrap();
     }
-    for (id, job) in [(TRADERS_SUIT, "1"), (HUNTERS_SUIT, "3")] {
-        let (id, of_job) = (id.to_string(), [(9, "3"), (10, "1"), (11, "7"), (12, job)]);
+    for (id, [a, b, c]) in [
+        (TRADERS_SUIT, ["1", "7", "1"]),
+        (HUNTERS_SUIT, ["1", "7", "3"]),
+        (TRADE_GOOD, ["3", "8", "1"]),
+    ] {
+        let (id, type_ids) = (id.to_string(), [(9, "3"), (10, a), (11, b), (12, c)]);
         let for_all = [(1, id.as_str()), (14, "3"), (57, "1"), (58, "2")];
-        let columns = [of_job, for_all].concat();
+        let columns = [type_ids, for_all].concat();
         refdata.add_items(&row(160, &columns)).unwrap();
     }
     refdata
@@ -349,6 +357,31 @@ fn a_suit_is_for_who_has_the_job_and_an_alias() {
     let code = job_error::IN_SUIT;
     let stays = [wire(JobLeaveResponse::Refused { code })];
     assert_eq!(leave(&mut world, hero, TRADERS), stays);
+}
+
+/// In the bag and on the ground a good bears the alias its buyer has now.
+#[test]
+fn a_good_bears_the_alias_of_who_bought_it() {
+    let (mut world, hero, kiro) = fox();
+    let good = Item {
+        bought_by: 1,
+        ..Item::new(15, TRADE_GOOD, 5)
+    };
+    let held = held_item(&good, &world).expect("a good is known");
+    let ItemTypeData::TradeGood { buyer, .. } = held.data else {
+        panic!("a good");
+    };
+    assert_eq!(buyer, "Fox");
+
+    let uid = world.uid(hero).unwrap();
+    let here = world.player(uid).unwrap().character.position;
+    lay(&mut world, Dropped::Item(good), uid, here, None);
+    let on_the_ground = world.ground_items().next().unwrap().0;
+    let shown = record(&mut world, kiro, on_the_ground);
+    let SpawnKind::Item { name, .. } = shown.kind else {
+        panic!("an item");
+    };
+    assert_eq!(name.as_deref(), Some("Fox"));
 }
 
 /// The next server finds Hero as a trader called Fox, and tells Hero so and Kiro,

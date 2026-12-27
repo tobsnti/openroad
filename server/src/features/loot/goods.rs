@@ -14,10 +14,10 @@ use crate::world::World;
 // Why goods stay on the ground [F OpenVSRO, e404152d5].
 const TOO_FAR: u16 = 4;
 const NO_TRANSPORT: u16 = 0x1861;
-const NOT_FOR_HUNTERS: u16 = 0x1863;
+/// A trader takes only what it bought itself, and a hunter nothing.
+const NOT_ITS_OWN: u16 = 0x1863;
 const WITHOUT_A_SUIT: u16 = 0x1864;
-/// A thief takes only what others bought. Who did nobody remembers yet, so all goods are
-/// the trader's.
+/// A thief takes only what others bought.
 const NOT_STOLEN: u16 = 0x186F;
 
 /// The character `uid` loads `found` on its transport. What its client is told is the
@@ -27,11 +27,13 @@ pub(super) fn load(
     uid: u32,
     mut found: Item,
 ) -> Result<InventoryOperationResult, u16> {
-    let player = world.player(uid).expect("a picker is a player");
-    match worn_suit(world.refdata(), &player.character) {
-        Some(Job::Trader) => {}
+    let character = &world.player(uid).expect("a picker is a player").character;
+    let own = found.bought_by == character.id;
+    match worn_suit(world.refdata(), character) {
+        Some(Job::Trader) if own => {}
+        Some(Job::Thief) if !own => {}
         Some(Job::Thief) => return Err(NOT_STOLEN),
-        Some(Job::Hunter) => return Err(NOT_FOR_HUNTERS),
+        Some(Job::Trader | Job::Hunter) => return Err(NOT_ITS_OWN),
         None => return Err(WITHOUT_A_SUIT),
     }
     let cargo = world.cargo(uid).ok_or(NO_TRANSPORT)?;

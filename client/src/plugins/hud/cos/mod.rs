@@ -13,6 +13,8 @@ use std::time::Duration;
 use bevy::prelude::*;
 use bevy::time::common_conditions::on_timer;
 
+use crate::plugins::cursor::pointer_over_ui;
+
 /// Self-registration for the COS (pet) window (#558). The HUD registry holds one line per
 /// window, so two windows landing in the same lap no longer collide on it.
 pub struct CosPlugin;
@@ -61,6 +63,7 @@ impl Plugin for CosPlugin {
                     inventory::draw_bag_page,
                     inventory::refresh_cos_inventory,
                     carry::put_drop_on_cos,
+                    carry::throw_away.run_if(not(pointer_over_ui)),
                     carry::tell_tooltip,
                     // ifcossetup.txt page: 0x30C8/0xB420 -> the flag controls
                     setup::apply_cos_settings,

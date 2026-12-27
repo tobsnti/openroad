@@ -620,7 +620,9 @@ of `0x70E2`. The codes are in `job_error`.
 What the traders of the towns pay for the goods of other towns (`packets/src/agent/market.rs`).
 The layouts are as the original server writes them and the original client reads them
 `[F OpenVSRO, e404152d5]`. Captured are one `0x74D4` and its answer alone. The goods lie in the
-bag of a transport pet: `0x7034`/`0xB034` sub-op 19 buys into it and 20 sells from it.
+bag of a transport pet: `0x7034`/`0xB034` sub-op 19 buys into it, 20 sells from it and 18
+throws away what lies in it. Of the goods in the user's data none may be thrown away, so 18 is
+always refused with `0x1838`.
 
 | opcode | type | dir | status | notes |
 |---|---|---|---|---|

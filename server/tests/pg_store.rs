@@ -143,6 +143,7 @@ fn item(serial: u64, slot: u8, ref_id: u32, count: u16) -> Item {
         max_durability_cut: slot % 100,
         variance: u64::from(slot) << 30,
         blue: BlueValues::of(&vec![blue; usize::from(slot % 13)]).unwrap(),
+        bought_by: slot.into(),
     }
 }
 
@@ -640,6 +641,7 @@ const POTIONS: Item = Item {
     max_durability_cut: 0,
     variance: 0,
     blue: BlueValues::NONE,
+    bought_by: 0,
 };
 
 /// The same with trades: the twins trade a stack of potions and 100 gold back

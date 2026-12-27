@@ -281,6 +281,10 @@ rarity:u8
 | — | [0x3015 only] drop_source | u8 | meaning [U] |
 | — | [0x3015 only, source 5 or 6] dropper_uid | u32 | |
 
+The name of a good that goes from town to town (3/3/8) is who bought it, by the alias
+of its job; empty is nobody. The client writes it behind the item's name, as `(*Fox)`,
+and that of a 3/3/9 as `(Fox)` [F OpenVSRO, e404152d5].
+
 The record ends at the rarity byte [V original handler]; a single spawn
 (0x3015) follows it with the drop source and, for a source of 5 or 6 only, the
 dropper's uid, which `parse_single_spawn` reads (`SingleTail::Item`). The

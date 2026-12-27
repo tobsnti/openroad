@@ -105,6 +105,9 @@ pub struct Item {
     /// [`ItemDataRow::white_values`]: sro_textdata::itemdata::ItemDataRow::white_values
     pub variance: u64,
     pub blue: BlueValues,
+    /// The id of the character that bought it, if it is a good that goes from town to
+    /// town: whose it is decides who may pick it up and sell it. 0 for nobody.
+    pub bought_by: u32,
 }
 
 /// The storage of an account: its gold and its items. The vSRO database keeps
@@ -132,6 +135,7 @@ impl Item {
             max_durability_cut: 0,
             variance: 0,
             blue: BlueValues::NONE,
+            bought_by: 0,
         }
     }
 
@@ -143,7 +147,18 @@ impl Item {
     /// Takes `count` off the stack. They are a new item, in `slot`.
     pub fn split(&mut self, slot: u8, count: u16) -> Item {
         self.count -= count;
-        Item::new(slot, self.ref_id, count)
+        Item {
+            serial: 0,
+            slot,
+            count,
+            ..*self
+        }
+    }
+
+    /// Whether one stack may hold both: not what different characters bought
+    /// [F OpenVSRO, e404152d5].
+    pub fn stacks_with(&self, other: &Item) -> bool {
+        (self.ref_id, self.bought_by) == (other.ref_id, other.bought_by)
     }
 }
 

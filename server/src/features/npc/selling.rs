@@ -99,7 +99,7 @@ pub(super) fn offer(
     if world.is_out(held) {
         return Err(ITS_PET_IS_OUT);
     }
-    trade::takes(world, uid, store, held.ref_id)?;
+    trade::takes(world, uid, store, held)?;
     let refdata = world.refdata();
     let usual = price::paid(refdata, held.ref_id).ok_or(NOT_FOR_SALE)?;
     if u32::from(quantity) > refdata.max_stack(held.ref_id) {

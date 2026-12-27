@@ -190,8 +190,13 @@ impl Town {
     }
 }
 
+/// Silk that Hero bought, whose id in the store is 1.
 fn silk(slot: u8, count: u16) -> Item {
-    Item::new(slot, SILK, count)
+    let bought_by = 1;
+    Item {
+        bought_by,
+        ..Item::new(slot, SILK, count)
+    }
 }
 
 fn has(amount: u64) -> Frame {
@@ -300,15 +305,18 @@ fn a_sale_of_goods_is_refused_for_the_first_of_its_reasons() {
     town.stands(1001.0);
     assert_eq!(town.sell(SMITH, 0, 0), refused(0x1829));
     assert_eq!(town.sell(SMITH, 0, 51), refused(0x1809));
-    town.load(&[silk(0, 10)]);
+    town.load(&[Item::new(0, SILK, 10)]);
     assert_eq!(town.sell(SMITH, 0, 51), refused(5));
     town.wear(SUITS[2]);
     assert_eq!(town.sell(SMITH, 0, 51), refused(5));
     town.wear(SUITS[1]);
     assert_eq!(town.sell(SMITH, 0, 51), refused(0x1845));
     town.open(BUYER);
-    assert_eq!(town.sell(BUYER, 0, 51), refused(0x1868));
-    town.wear(SUITS[0]);
+    for suit in [SUITS[1], SUITS[0]] {
+        town.wear(suit);
+        assert_eq!(town.sell(BUYER, 0, 51), refused(0x1868));
+    }
+    town.load(&[silk(0, 10)]);
     assert_eq!(town.sell(BUYER, 0, 51), refused(0x1865));
     town.stands(1000.0);
     assert_eq!(town.sell(BUYER, 0, 51), refused(0x1815));
