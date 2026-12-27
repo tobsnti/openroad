@@ -110,3 +110,54 @@ pub fn white_texts(
     });
     texts.collect()
 }
+
+#[cfg(test)]
+pub(crate) mod test {
+    use crate::assets::textdata::itemdata::ItemData;
+    use packets::agent::character_data::EquipmentData;
+
+    /// A piece of armour a vSRO server sent (`packet_dump/0x3013.log:73`, women's
+    /// light armour of the first degree on +1, number 1403), and its row. Its values
+    /// and those of the other seven worn items make the defence, 25 and 33, and the
+    /// parry it sent after it.
+    pub(crate) fn armour() -> (ItemData, EquipmentData) {
+        let mut fields = vec!["0"; 161];
+        let columns = [
+            (0, "1"),
+            (1, "1403"),
+            (9, "3"),
+            (10, "1"),
+            (11, "2"),
+            (12, "4"),
+            (63, "44"),
+            (64, "53"),
+            (65, "2.2"),
+            (66, "2.7"),
+            (67, "0.4"),
+            (68, "5"),
+            (69, "7"),
+            (76, "3.7"),
+            (77, "4.6"),
+            (78, "0.6"),
+            (82, "46"),
+            (83, "57"),
+            (84, "78"),
+            (85, "95"),
+        ];
+        for (column, value) in columns {
+            fields[column] = value;
+        }
+        let items = ItemData::parse_shard(&fields.join("\t")).unwrap();
+        let armour = EquipmentData {
+            opt_level: 1,
+            variance: 0x1081_bd42,
+            durability: 44,
+            mag_params: Vec::new(),
+            socket_tag: 1,
+            sockets: Vec::new(),
+            elixir_tag: 2,
+            adv_elixirs: Vec::new(),
+        };
+        (items, armour)
+    }
+}

@@ -27,10 +27,8 @@
 //! DXT1 alpha form with both colours zero), so the drawn plate is 376x296 and
 //! the page art covers its lower half.
 //!
-//! Slots hold *references* to inventory slots (model.rs); nothing is sent to
-//! the server, because the fuse opcode map in `docs/re/systems/alchemy.md` is
-//! `[S]`-inferred rather than captured. The Fuse button is therefore drawn in
-//! its vanilla disabled state.
+//! Slots hold *references* to inventory slots (model.rs). The Fuse button sends
+//! them, and cancels while the answer is out.
 //!
 //! **The page selector is ours in position and the data's in substance:** the
 //! shell carries seven controls — three page hosts, the text block, the close
@@ -70,7 +68,7 @@ use crate::plugins::hud::alchemy::model::{
     AlchemyPage, AlchemyState, EQUIP_SLOT, STONE_SLOTS, TALLEST_HOST_H,
 };
 use crate::plugins::hud::alchemy::probability::{
-    is_elixir, is_lucky_powder, is_magic_stone, reinforce_chance, ReinforceChance,
+    is_elixir, is_lucky_powder, is_magic_stone, reinforce_chance, stone_chance, ReinforceChance,
 };
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::inventory::model::InventoryState;
@@ -312,13 +310,8 @@ fn slot_chance(
     page_chance(state.page, equip, equipment.opt_level, &stones)
 }
 
-/// The success ladder is the **Equip Enhance** page's own subject — it is the
-/// page whose materials are equipment + elixir (+ Lucky Powder) and whose
-/// outcome is a `+n` step (`UIIT_STT_ALCHEMYBOX_REINFORCE_TEXT`,
-/// `textuisystem.txt:779`). The Att.Grant page fuses attribute stones into magic
-/// options instead (`:781`, and `UIIT_MSG_ALCHEMY_APPEND_ATTR` `:786` is its
-/// result line), which the elixir ladder says nothing about — so that page shows
-/// no chance line at all rather than a number that means nothing there.
+/// The chance of what lies on the page: on **Equip Enhance** the elixir's, a step of
+/// its ladder (+ Lucky Powder), on **Att.Grant** the attribute stone's own.
 ///
 /// Within the page the slots are not typed in vanilla either — both page bodies
 /// give all four stone slots the same `CIFSlotWithHelp` prototype — so the elixir
@@ -331,8 +324,12 @@ fn page_chance(
     opt_level: u8,
     stones: &[&ItemDataRow],
 ) -> Option<ReinforceChance> {
-    if page != AlchemyPage::EquipEnhance {
-        return None;
+    match page {
+        AlchemyPage::EquipEnhance => {}
+        AlchemyPage::AttGrant => {
+            return stones.iter().find_map(|stone| stone_chance(equip, stone));
+        }
+        AlchemyPage::Elementation => return None,
     }
     let elixir = stones.iter().copied().find(|row| is_elixir(row))?;
     let powder = stones.iter().copied().find(|row| is_lucky_powder(row));
@@ -342,9 +339,7 @@ fn page_chance(
 /// `Probability: 25 %`, or `Probability: 25 % + 50 %` with a matched Lucky
 /// Powder. The label is the shipped `UIIT_STT_PROBABILITY`
 /// (`textuisystem.txt:1932` = *"Probability"*); the archive ships **no** key that
-/// formats a success percentage, so the composition is ours. The powder's points
-/// stay a second figure because whether the server adds or multiplies them is
-/// unresolved.
+/// formats a success percentage, so the composition is ours.
 fn chance_line(ui_strings: &ClientUiStrings, chance: ReinforceChance) -> String {
     let label = ui_strings.get_or("UIIT_STT_PROBABILITY", "Probability");
     match chance.powder_bonus {
@@ -667,12 +662,13 @@ pub fn sync_alchemy_window(
             ))
             .observe(on_fuse_button)
             .with_children(|button| {
+                let (key, fallback) = if state.pending {
+                    ("UIO_COMMON_CTL_CANCEL", "Cancel")
+                } else {
+                    ("UIIT_STT_ALCHEMYBOX_COMPOUND", "Fuse")
+                };
                 button.spawn((
-                    Text::new(
-                        ui_strings
-                            .get_or("UIIT_STT_ALCHEMYBOX_COMPOUND", "Fuse")
-                            .to_string(),
-                    ),
+                    Text::new(ui_strings.get_or(key, fallback)),
                     TextFont {
                         font: fonts.two.clone().into(),
                         font_size: FontSize::Px(text_px(TEXT_FONT_SIZE, s)),
@@ -841,8 +837,8 @@ fn slot_rect(index: usize) -> (f32, f32, f32, f32) {
 
 /// A Fuse press: send the page's own opcode — `0x7150` on Equip Enhance,
 /// `0x7151` on Att.Grant — and then wait. Nothing is predicted: the slots stay
-/// where the player put them and the bag is untouched, because no answer to
-/// either opcode is wired yet.
+/// where the player put them and the bag is untouched until the answer comes
+/// (`outcome.rs`). A press before that cancels the fuse.
 ///
 /// Two refusals, both with the archive's own line:
 /// - fewer than two slots filled — `UIIT_MSG_REINFORCERR_NO_ITEM_LOADED`. This is
@@ -860,7 +856,11 @@ fn on_fuse_button(
 ) {
     let ui_strings = &tables.ui_strings;
     let item_data = &tables.item_data;
-    if press.button != PointerButton::Primary || state.pending {
+    if press.button != PointerButton::Primary {
+        return;
+    }
+    if state.pending {
+        state.cancel(&out);
         return;
     }
     let Some(slots) = state.fuse_slots() else {
@@ -921,9 +921,9 @@ fn stone_type_of<'a>(rows: impl Iterator<Item = &'a ItemDataRow>) -> u8 {
     }
 }
 
-/// A lamp press raises its page. Nothing is sent: which page a client shows is
-/// not something the server is told about — the whole placement path is
-/// client-only for the same reason (model.rs).
+/// A lamp press raises its page, but not while a fuse of the front one is out.
+/// Nothing is sent: which page a client shows is not something the server is told
+/// about — the whole placement path is client-only for the same reason (model.rs).
 fn on_page_tab_press(
     press: On<PointerPress>,
     tabs: Query<&AlchemyPageTab>,
@@ -935,7 +935,7 @@ fn on_page_tab_press(
     let Ok(tab) = tabs.get(press.entity) else {
         return;
     };
-    if state.page != tab.page {
+    if state.page != tab.page && !state.pending {
         state.page = tab.page;
     }
 }
@@ -946,7 +946,7 @@ fn on_close_button(_: On<Activate>, mut state: ResMut<AlchemyState>) {
 }
 
 /// Press on a filled slot takes the item back out (the placement is only a
-/// reference, so nothing is sent). A press while carrying is left to
+/// reference, so nothing is sent), unless it is being fused. A press while carrying is left to
 /// [`place_drop_on_alchemy`] so a drop is not double-handled.
 fn on_alchemy_slot_press(
     press: On<PointerPress>,
@@ -954,7 +954,7 @@ fn on_alchemy_slot_press(
     inv_state: Res<InventoryState>,
     mut state: ResMut<AlchemyState>,
 ) {
-    if press.button != PointerButton::Primary || inv_state.drag.is_some() {
+    if press.button != PointerButton::Primary || inv_state.drag.is_some() || state.pending {
         return;
     }
     let Ok(cell) = cells.get(press.entity) else {
@@ -991,7 +991,9 @@ pub fn place_drop_on_alchemy(
     for ghost in ghosts.iter() {
         commands.entity(ghost).despawn();
     }
-    state.place(index, source);
+    if !state.pending {
+        state.place(index, source);
+    }
 }
 
 pub fn despawn_closing_alchemy(
@@ -1011,13 +1013,15 @@ pub fn cleanup_alchemy(
     for entity in windows.iter() {
         commands.entity(entity).despawn();
     }
-    state.open = false;
-    state.clear();
+    // the server drops the fuse of who leaves the world by itself
+    *state = AlchemyState::default();
 }
 
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::net::connection::{AgentConnection, SilkroadConnection};
+    use crate::plugins::hud::window_smoke::{click, hud_app};
 
     /// The shared shell's content origin — the layout constants are rebased on
     /// it (the #310 lesson: derive it from `game_window`, never hand-tune).
@@ -1291,6 +1295,19 @@ mod test {
             row((3, 3, 11, 1), (0, [0, 0, 0]))
         }
 
+        /// A stone of the first degree for the physical attack of weapons, TID
+        /// `3.3.11.2`, that takes half of the time.
+        pub fn attack_stone() -> ItemDataRow {
+            let mut fields = vec![String::from("0"); 161];
+            for (index, value) in [(9, "3"), (10, "3"), (11, "11"), (12, "2")] {
+                fields[index] = value.to_string();
+            }
+            for (index, value) in [(118, "1"), (119, "NATTR_PA"), (124, "50")] {
+                fields[index] = value.to_string();
+            }
+            crate::assets::textdata::test_row::<ItemDataRow>(fields)
+        }
+
         /// Equipment of `tid3`, with `ItemClass` -> degree (col 61).
         pub fn equipment(tid3: u32, item_class: u32) -> ItemDataRow {
             let mut fields = vec![String::from("0"); 161];
@@ -1346,22 +1363,24 @@ mod test {
         assert_eq!(CHANCE_RECT.0, STONE_XS[0]);
     }
 
-    /// The success chance belongs to the Equip Enhance page: identical slot
-    /// contents produce a line there and no line at all on Att.Grant.
+    /// Each page tells the chance of its own material, and Att.Grant only that of a
+    /// stone that fits: a weapon's of another degree and a shield have none.
     #[test]
-    fn the_chance_line_belongs_to_the_equip_enhance_page() {
+    fn each_page_tells_the_chance_of_its_own_material() {
         let sword = fixture::equipment(6, 1);
         let elixir = fixture::elixir_weapon_a();
-        let stones = [&elixir];
-        assert_eq!(
-            page_chance(AlchemyPage::EquipEnhance, &sword, 0, &stones),
-            Some(ReinforceChance {
-                percent: 25,
-                powder_bonus: None,
-            })
-        );
-        // the Att.Grant page's outcome is not a +n step, so no line
-        assert_eq!(page_chance(AlchemyPage::AttGrant, &sword, 0, &stones), None);
+        let stone = fixture::attack_stone();
+        let percent = |page, equip, material| {
+            page_chance(page, equip, 0, &[material]).map(|chance| chance.percent)
+        };
+        let (enhance, grant) = (AlchemyPage::EquipEnhance, AlchemyPage::AttGrant);
+        assert_eq!(percent(enhance, &sword, &elixir), Some(25));
+        assert_eq!(percent(grant, &sword, &elixir), None);
+        assert_eq!(percent(enhance, &sword, &stone), None);
+        assert_eq!(percent(grant, &sword, &stone), Some(50));
+        for other in [fixture::equipment(6, 4), fixture::equipment(4, 1)] {
+            assert_eq!(percent(grant, &other, &stone), None);
+        }
     }
 
     /// No matching material means **no line** — not a "0 %". The equipment
@@ -1428,6 +1447,36 @@ mod test {
         assert_eq!(state.fuse_slots(), None);
         assert!(AlchemyReinforceRequest::fuse(vec![19]).is_none());
         assert!(AlchemyStoneRequest::fuse(ALCHEMY_TYPE_MAGIC_STONE, vec![19]).is_none());
+    }
+
+    /// While a fuse is out its button cancels it, on the opcode of its page. So does
+    /// whatever closes the window, once.
+    #[test]
+    fn a_fuse_that_is_out_can_be_cancelled() {
+        let mut app = hud_app();
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let server = app.world_mut().spawn((connection, AgentConnection)).id();
+        let sent = |app: &App| {
+            let connection = app.world().get::<SilkroadConnection>(server);
+            connection.expect("connected").queued()
+        };
+        let mut state = app.world_mut().resource_mut::<AlchemyState>();
+        state.open = true;
+        state.page = AlchemyPage::AttGrant;
+        state.pending = true;
+        app.update();
+        let mut buttons = app
+            .world_mut()
+            .query_filtered::<Entity, With<AlchemyFuseButton>>();
+        let button = buttons.single(app.world()).expect("one button");
+        let cancel = (0x7151, vec![1]);
+        click(&mut app, button);
+        assert_eq!(sent(&app), [cancel.clone()]);
+
+        app.world_mut().resource_mut::<AlchemyState>().open = false;
+        app.update();
+        app.update();
+        assert_eq!(sent(&app), [cancel.clone(), cancel]);
     }
 
     /// The stone kind comes from the material's row, not from a player choice,

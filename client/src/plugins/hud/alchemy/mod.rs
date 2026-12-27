@@ -35,6 +35,8 @@ impl Plugin for AlchemyPlugin {
                     // messages and reads the box's page state), so it is gated on
                     // the world scene like the rest of this module.
                     outcome::apply_fuse_response,
+                    model::release_what_left,
+                    model::cancel_when_closed,
                     ui::sync_alchemy_window,
                     ui::place_drop_on_alchemy,
                     grant::sync_grant_window,
