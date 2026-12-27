@@ -359,6 +359,12 @@ pub fn spawn_node(
     let is_frame = matches!(art, Art::Frame { .. });
     match art {
         Art::None => {}
+        Art::Image { path, .. } if is_a(node, "CIFBarWnd") => {
+            let stem = path.trim_end_matches("left.ddj");
+            let pieces =
+                ["left", "mid", "right"].map(|p| asset_server.load(format!("{stem}{p}.ddj")));
+            entity.with_children(|bar| spawn_bar(bar, pieces));
+        }
         Art::Image { path, tiled } => {
             let image_mode = if tiled {
                 NodeImageMode::Tiled {
@@ -448,6 +454,38 @@ pub fn spawn_node(
         entity.insert(ui);
     }
     (entity.id(), text_entity)
+}
+
+/// A bar over its whole parent: the caps are as wide as their art asks for at that height, and the
+/// middle takes the rest.
+fn spawn_bar(parent: &mut ChildSpawnerCommands, [left, mid, right]: [Handle<Image>; 3]) {
+    let whole = Node {
+        position_type: PositionType::Absolute,
+        width: Val::Percent(100.0),
+        height: Val::Percent(100.0),
+        ..default()
+    };
+    parent
+        .spawn((whole, Pickable::IGNORE))
+        .with_children(|bar| {
+            for (image, image_mode, flex_grow) in [
+                (left, NodeImageMode::Auto, 0.0),
+                (mid, NodeImageMode::Stretch, 1.0),
+                (right, NodeImageMode::Auto, 0.0),
+            ] {
+                let node = Node {
+                    height: Val::Percent(100.0),
+                    flex_grow,
+                    ..default()
+                };
+                let art = ImageNode {
+                    image,
+                    image_mode,
+                    ..default()
+                };
+                bar.spawn((node, art, Pickable::IGNORE));
+            }
+        });
 }
 
 fn scaled_font_size(size: &bevy::text::FontSize, s: f32) -> bevy::text::FontSize {

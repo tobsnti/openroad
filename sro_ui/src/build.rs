@@ -454,6 +454,48 @@ mod test {
         assert_eq!(pieces, 6);
     }
 
+    /// The data names the left piece of a bar. The caps keep the shape of their art.
+    #[test]
+    fn a_bar_has_two_caps_and_a_middle() {
+        let mut window = fixture();
+        let node = window.root.iter_mut().find(|n| n.name == "GDR_BOX");
+        let node = node.unwrap();
+        node.class = "CNIFBarWnd".into();
+        node.art = Art::Image("interface\\x\\bar_left.ddj".into());
+        let mut app = ui_app();
+        let (_, spawned) = spawn(&mut app, &window, 2.0);
+        let world = app.world_mut();
+        let row = world.get::<Children>(spawned.by_name["GDR_BOX"]).unwrap()[0];
+        let pieces: Vec<Entity> = world.get::<Children>(row).unwrap().iter().collect();
+        let art = |piece: &Entity| world.get::<ImageNode>(*piece).unwrap().image.clone();
+        let art: Vec<_> = pieces.iter().map(art).collect();
+        for (image, name) in art.iter().zip(["left", "mid", "right"]) {
+            let path = image.path().unwrap().path().to_owned();
+            assert_eq!(path, PathBuf::from(format!("interface/x/bar_{name}.ddj")));
+        }
+        let mut images = world.resource_mut::<Assets<Image>>();
+        for image in &art {
+            let size = Extent3d {
+                width: 4,
+                height: 24,
+                ..default()
+            };
+            let (dimension, format) = (TextureDimension::D2, TextureFormat::Rgba8Unorm);
+            let usages = RenderAssetUsages::MAIN_WORLD;
+            let art = Image::new_fill(size, dimension, &[0; 4], format, usages);
+            images.insert(image, art).unwrap();
+        }
+        for _ in 0..3 {
+            app.update();
+        }
+        let width = |piece: &Entity| app.world().get::<ComputedNode>(*piece).unwrap().size.x;
+        // The bar is 300 x 36, and twice as large on the screen.
+        assert_eq!(
+            pieces.iter().map(width).collect::<Vec<_>>(),
+            [12.0, 576.0, 12.0]
+        );
+    }
+
     /// `com_blacksquare_` is no such frame. Its class has no art for the top and the bottom, and
     /// the client shows a placeholder for a file that no archive has.
     #[test]
