@@ -41,6 +41,7 @@ use crate::plugins::hud::exchange::model::ExchangeState;
 use crate::plugins::hud::flipbook::Flipbook;
 use crate::plugins::hud::game_window;
 use crate::plugins::hud::game_window::abs_node;
+use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::paperdoll::{
     PaperDollTarget, PaperDollView, PaperDollYaw, TurnsPaperDoll,
@@ -700,7 +701,7 @@ fn spawn_inventory_panel(
                 font_size: FontSize::Px(text_px(7.5, s)),
                 ..default()
             },
-            TextColor(Color::srgb_u8(255, 217, 128)),
+            TextColor(gold_color(0)),
             TextLayout::justify(Justify::Right),
             Node {
                 justify_content: JustifyContent::FlexEnd,
@@ -1280,7 +1281,7 @@ pub fn refresh_inventory(
     mut counts: Query<&mut StackCount>,
     mut tabs: Query<(&InventoryTabCell, &mut ImageNode, &mut Node), Without<SlotIcon>>,
     mut tab_labels: Query<(&InventoryTabLabel, &mut TextColor)>,
-    mut gold: Query<&mut Text, With<GoldText>>,
+    mut gold: Query<(&mut Text, &mut TextColor), (With<GoldText>, Without<InventoryTabLabel>)>,
 ) {
     let item_data = &tables.item_data;
     let empty = Inventory::default();
@@ -1412,10 +1413,11 @@ pub fn refresh_inventory(
         }
     }
 
-    for mut text in gold.iter_mut() {
+    for (mut text, mut color) in gold.iter_mut() {
         let value = format_thousands(inventory.gold);
         if text.0 != value {
             text.0 = value;
+            color.0 = gold_color(inventory.gold);
         }
     }
 }
@@ -1452,18 +1454,6 @@ fn on_tab_activate(
             state.active_page = tab.page;
         }
     }
-}
-
-pub fn format_thousands(value: u64) -> String {
-    let digits = value.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
 }
 
 // --- Item carrying (pick up / drop) -----------------------------------------
@@ -2805,13 +2795,5 @@ mod test {
         // and prefers a free one when there is one
         let one_free = inventory(vec![item(11, 200)]);
         assert_eq!(equip_target_slot(RING, &one_free), Some(12));
-    }
-
-    #[test]
-    fn thousands_grouping() {
-        assert_eq!(format_thousands(0), "0");
-        assert_eq!(format_thousands(999), "999");
-        assert_eq!(format_thousands(1000), "1,000");
-        assert_eq!(format_thousands(123_456_789), "123,456,789");
     }
 }

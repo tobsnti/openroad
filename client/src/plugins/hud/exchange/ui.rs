@@ -53,7 +53,7 @@ use crate::net::out::NetOut;
 use crate::plugins::hud::exchange::carry::on_offered_press;
 use crate::plugins::hud::exchange::model::{ExchangeSession, ExchangeState};
 use crate::plugins::hud::game_window::{self, abs_node, tiles};
-use crate::plugins::hud::inventory::ui::format_thousands;
+use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
 use crate::plugins::hud::storage::gold::{GoldModal, GoldMove};
@@ -556,7 +556,7 @@ fn spawn_pane(
         box_node.spawn((
             Text::new(format_thousands(gold)),
             text_font(8.0),
-            TextColor(GOLD_TEXT),
+            TextColor(gold_color(gold)),
             TextLayout::justify(Justify::Right),
             Node {
                 position_type: PositionType::Absolute,

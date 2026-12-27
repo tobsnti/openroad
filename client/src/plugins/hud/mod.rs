@@ -48,6 +48,7 @@ pub mod free_pvp;
 pub mod game_guide;
 pub mod game_window;
 pub mod gauge;
+pub mod gold_amount;
 pub mod guild_storage;
 pub mod hide_all;
 pub mod hitcount;

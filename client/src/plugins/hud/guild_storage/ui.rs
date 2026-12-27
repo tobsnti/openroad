@@ -46,7 +46,7 @@ use crate::plugins::hud::layer;
 use crate::plugins::hud::npc_dialog::model::{end_talk, NpcDialogState};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
-use crate::plugins::hud::storage::gold::{GoldModal, GoldMove};
+use crate::plugins::hud::storage::gold::{spawn_gold_row, GoldModal, GoldMove};
 use crate::plugins::hud::storage::model::StorageHoveredItem;
 use crate::plugins::hud::storage::model::STORAGE_SLOTS_PER_PAGE;
 use crate::plugins::hud::storage::ui::stack_at;
@@ -90,16 +90,6 @@ const LATTICE_RECT: (f32, f32, f32, f32) = content_rect((21.0, 71.0, 216.0, 180.
 const SPIN_RECT: (f32, f32, f32, f32) = content_rect((102.0, 254.0, 50.0, 16.0));
 /// `GDR_STORAGE_BGTILE` (`:798`).
 const STRIP_RECT: (f32, f32, f32, f32) = content_rect((25.0, 250.0, 204.0, 13.0));
-/// The money row — `GDR_STORAGE_STA_GOLD` / `_STA_MONEY` share `9,283,236,24`
-/// (`:664` / `:683`), whose content-space x is -3. Clamped to the content box
-/// for the reason `storage/ui.rs` states: the readout beside it is placed at a
-/// hand-chosen offset with no data target of its own, so only the y is exact.
-const MONEY_RECT: (f32, f32, f32, f32) = (
-    0.0,
-    content_rect((9.0, 283.0, 236.0, 24.0)).1,
-    CONTENT_W,
-    24.0,
-);
 /// `GDR_STORAGE_BTN_MONEY` (`ifstorageroom.txt:645`) — the button itself.
 const MONEY_BTN_RECT: (f32, f32, f32, f32) = content_rect((78.0, 286.0, 20.0, 20.0));
 /// `GDR_STORAGE_BTN_MONEY` (`ifstorageroom.txt:645`) — the same rect the
@@ -107,7 +97,6 @@ const MONEY_BTN_RECT: (f32, f32, f32, f32) = content_rect((78.0, 286.0, 20.0, 20
 /// `CIFStorageRoom` class (module note).
 
 const LATTICE_DIR: &str = "media://interface/ifcommon/lattice_window/com_lattice_";
-const MONEY_TILE: &str = "media://interface/store/str_slot_01.ddj";
 
 /// The two text colours the personal warehouse uses, kept identical because
 /// this is the same `CIFStorageRoom` window with another title.
@@ -381,41 +370,15 @@ pub fn sync_guild_storage_window(
             Pickable::IGNORE,
         ));
 
-        // money row: the guild account's gold (0x3253's `u64`) plus
-        // `GDR_STORAGE_BTN_MONEY` (`:645`), which now opens the shared gold
-        // popup for the guild side (ops 32/33) — see the module note.
-        content.spawn((
-            abs_node(MONEY_RECT, s),
-            ImageNode {
-                image: asset_server.load(MONEY_TILE),
-                image_mode: NodeImageMode::Stretch,
-                ..default()
-            },
-            Pickable::IGNORE,
-        ));
-        content.spawn((
-            Text::new(
-                ui_strings
-                    .get_or("UIIT_STT_DEPOSITTEDMONEY", "Total Gold")
-                    .to_string(),
-            ),
-            text_font(7.5),
-            TextColor(NAME_COLOR),
-            abs_node((MONEY_RECT.0 + 8.0, MONEY_RECT.1 + 6.0, 60.0, 14.0), s),
-            Pickable::IGNORE,
-        ));
-        content.spawn((
-            Text::new(format!(
-                "{} {}",
-                state.items.gold,
-                ui_strings.get_or("UIIT_STT_GOLD", "Gold")
-            )),
-            text_font(7.5),
-            TextColor(PRICE_COLOR),
-            TextLayout::justify(Justify::Right),
-            abs_node((MONEY_RECT.0 + 96.0, MONEY_RECT.1 + 6.0, 126.0, 14.0), s),
-            Pickable::IGNORE,
-        ));
+        // the guild account's gold (0x3253's `u64`)
+        let shown_with = (&*asset_server, &*fonts, &*tables);
+        spawn_gold_row(
+            content,
+            shown_with,
+            state.items.gold,
+            (ORIGIN_X, ORIGIN_Y),
+            s,
+        );
         // com_moneybutton ships no focus/press art variants (the personal
         // warehouse's own note), so the style reuses the base texture.
         let money_art: Handle<Image> =
