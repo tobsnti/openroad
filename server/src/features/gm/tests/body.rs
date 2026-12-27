@@ -88,6 +88,13 @@ fn a_game_master_gets_into_no_berserk() {
     }
 }
 
+/// How many blows the client of `session` is told of in 120 steps.
+fn blows(world: &mut World, session: SessionId) -> usize {
+    let seen = over(world, session, 120).into_iter();
+    let blow = |packet: &Packet| matches!(packet, Packet::ObjectActionUpdate(_));
+    seen.filter(|(_, packet)| blow(packet)).count()
+}
+
 #[test]
 fn a_monster_lets_go_of_a_game_master() {
     let cast = vec![character("Op", 969.0, 1419.0)];
@@ -99,14 +106,27 @@ fn a_monster_lets_go_of_a_game_master() {
         world.monster_mut(mob).unwrap().hurt(uid, 1);
         world.hurt(uid, mob, 1);
     });
-    let blows = |world: &mut World| {
-        let seen = over(world, op, 120).into_iter();
-        let blow = |packet: &Packet| matches!(packet, Packet::ObjectActionUpdate(_));
-        seen.filter(|(_, packet)| blow(packet)).count()
-    };
-    assert_ne!(blows(&mut world), 0);
+    assert_ne!(blows(&mut world, op), 0);
     send(&mut world, op, GmCommand::Invincible);
-    assert_eq!(blows(&mut world), 0);
+    assert_eq!(blows(&mut world, op), 0);
+}
+
+/// Not even one that attacks whomever it sees, until he is like anybody.
+#[test]
+fn no_monster_goes_for_a_game_master() {
+    let mut refdata = lair(MANGNYANG, "0");
+    let tactics = &mut refdata.nests[0].tactics;
+    (tactics.aggressive, tactics.sight) = (true, 300.0);
+    let cast = vec![character("Op", 969.0, 1419.0)];
+    let (mut world, cast) = shard(refdata, |_| {}, cast);
+    let (op, uid) = cast[0];
+    raise(&mut world, uid, 1);
+    for command in [GmCommand::Invisible, GmCommand::Invincible] {
+        send(&mut world, op, command);
+        assert_eq!(blows(&mut world, op), 0);
+    }
+    raise(&mut world, uid, 0);
+    assert_ne!(blows(&mut world, op), 0);
 }
 
 /// Anybody else is untouchable for a while then, which would end it.
