@@ -32,6 +32,7 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::character_data::{InventoryItem, ItemClassResolver};
+use packets::agent::pet::{TransportSellRequest, SELLS_TRANSPORT};
 use packets::agent::prelude::{
     CloseTalkRequest, InventoryOperationRequest, StoreBuyBackRequest, StoreBuyRequest,
     StoreSellRequest,
@@ -224,6 +225,8 @@ pub enum Trade {
     BuyBack { index: u8 },
     /// All that lies in an inventory slot goes into a storage, by its request.
     Deposit(InventoryOperationRequest),
+    /// The player's transport, of which it has one at most.
+    Transport,
 }
 
 /// The active buy carry (a good picked up from the grid) and its ghost icon.
@@ -1450,14 +1453,17 @@ pub fn sync_quantity_modal(
         return;
     };
     // buying starts at one piece and selling at the whole stack; what is bought back or stored goes
-    // whole
+    // whole, as a transport does
     let (answer, initial) = match prompt.trade {
         Trade::Buy { .. } => (("UIIT_STT_BUY", "Buy"), 1),
-        Trade::Sell { .. } => (("UIIT_STT_SELL", "Sell"), prompt.max),
+        Trade::Sell { .. } | Trade::Transport => (("UIIT_STT_SELL", "Sell"), prompt.max),
         Trade::BuyBack { .. } => (("UIIT_STT_RE_BUY_OBJECT", "Buy back"), prompt.max),
         Trade::Deposit(_) => (("UIIT_STT_DEPOSIT", "Deposit"), prompt.max),
     };
-    let fixed = matches!(prompt.trade, Trade::BuyBack { .. } | Trade::Deposit(_));
+    let fixed = matches!(
+        prompt.trade,
+        Trade::BuyBack { .. } | Trade::Deposit(_) | Trade::Transport
+    );
     let priced = match prompt.trade {
         Trade::Deposit(_) => 1,
         _ => u64::from(initial),
@@ -1488,8 +1494,13 @@ pub fn sync_quantity_modal(
     boxes.write(&goods, NAME, prompt.name.clone());
     let answer = boxes.word(answer);
     boxes.write(&answers, OK, answer);
-    let item = boxes.tables.item_data.get(&prompt.ref_id);
-    if let Some(icon) = item.and_then(|row| row.icon_path()) {
+    let (items, characters) = (&boxes.tables.item_data, &boxes.tables.character_data);
+    let ref_id = &prompt.ref_id;
+    let icon = match prompt.trade {
+        Trade::Transport => characters.get(ref_id).and_then(|row| row.icon_path()),
+        _ => items.get(ref_id).and_then(|row| row.icon_path()),
+    };
+    if let Some(icon) = icon {
         boxes.picture(goods.by_id[&ICON], icon);
     }
     for (button, drawn, id, art) in [
@@ -1590,6 +1601,10 @@ fn on_modal_button(
                     index,
                 }),
                 Trade::Deposit(request) => out.send(request),
+                Trade::Transport => out.send(TransportSellRequest {
+                    npc_unique_id,
+                    kind: SELLS_TRANSPORT,
+                }),
             };
         }
     }
@@ -1872,6 +1887,7 @@ mod test {
             (sell, 1, 1, Some("1"), false, 4),
             (back, 50, 50, None, false, 2),
             (Trade::Deposit(deposit()), 50, 50, None, false, 2),
+            (Trade::Transport, 1, 1, None, false, 2),
         ] {
             let mut app = asked(trade.clone(), max, &[(ShopCurrency::Gold, 30)]);
             let world = app.world_mut();

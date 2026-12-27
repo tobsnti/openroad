@@ -14,8 +14,8 @@ use bevy::prelude::*;
 use packets::agent::pet::{
     AttackPetSettings, CosKind, PetActionRequest, PetActionResponse, PetRenameResponse,
     PetSettingsChangeRequest, PetSettingsChangeResponse, PetTerminateResponse, PetUnsummonResponse,
-    StuckDistanceWarning, PET_ACTION_ATTACK, PET_ACTION_ITEM_PICKUP, PET_SETTINGS_TYPE_GOLD,
-    STUCK_REASON_QUEST_MONSTER, STUCK_REASON_TRADE_CART,
+    StuckDistanceWarning, TransportSellResponse, PET_ACTION_ATTACK, PET_ACTION_ITEM_PICKUP,
+    PET_SETTINGS_TYPE_GOLD, STUCK_REASON_QUEST_MONSTER, STUCK_REASON_TRADE_CART,
 };
 
 use crate::net::out::NetOut;
@@ -142,20 +142,25 @@ pub fn on_pet_action_response(
     }
 }
 
-/// The three COS acks whose success body is empty (0xB0C6 / 0xB116 / 0xB117).
-///
-/// Nothing to apply on success by construction — the state change arrives as
-/// its own push (0x30C9 arm 1 for the teardown, arm 5 for the new name).
+/// The COS acks that say nothing new on success (0xB0C6 / 0xB0C7 / 0xB116 /
+/// 0xB117): the state change arrives as its own push (0x30C9 arm 1 for the
+/// teardown and the sale, arm 5 for the new name).
 pub fn on_pet_acks(
     mut terminate: MessageReader<PetTerminateResponse>,
+    mut sell: MessageReader<TransportSellResponse>,
     mut unsummon: MessageReader<PetUnsummonResponse>,
     mut rename: MessageReader<PetRenameResponse>,
     mut refusals: MessageWriter<Refusal>,
 ) {
     let terminate = terminate.read().map(|msg| msg.error_code);
+    let sell = sell.read().map(|msg| msg.error_code);
     let unsummon = unsummon.read().map(|msg| msg.error_code);
     let rename = rename.read().map(|msg| msg.error_code);
-    let codes = terminate.chain(unsummon).chain(rename).flatten();
+    let codes = terminate
+        .chain(sell)
+        .chain(unsummon)
+        .chain(rename)
+        .flatten();
     refusals.write_batch(codes.map(Refusal::Pet));
 }
 
@@ -286,12 +291,14 @@ pub(super) mod test {
     }
 
     /// A refused attack is told as a skill's refusal, and any other command, a pet
-    /// that is not put away and a name that is not taken as a pet's.
+    /// that is not put away, a transport that is not sold and a name that is not
+    /// taken as a pet's.
     #[test]
     fn what_a_pet_is_refused_is_told() {
         let mut app = App::new();
         app.add_message::<PetActionResponse>()
             .add_message::<PetTerminateResponse>()
+            .add_message::<TransportSellResponse>()
             .add_message::<PetUnsummonResponse>()
             .add_message::<PetRenameResponse>()
             .add_message::<Refusal>()
@@ -306,6 +313,11 @@ pub(super) mod test {
                 item_gid,
             });
         }
+        app.world_mut().write_message(TransportSellResponse {
+            result,
+            kind: None,
+            error_code: Some(0x440B),
+        });
         app.world_mut().write_message(PetUnsummonResponse {
             result,
             error_code: Some(0x440D),
@@ -318,6 +330,7 @@ pub(super) mod test {
         let told = [
             Refusal::SkillUse(0x3006),
             Refusal::Pet(5),
+            Refusal::Pet(0x440B),
             Refusal::Pet(0x440D),
         ];
         assert_eq!(refusals_told(&mut app), told);
