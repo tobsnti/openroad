@@ -1,5 +1,4 @@
 use bevy::asset::{AssetEvent, Assets};
-use bevy::camera::{Camera, Camera3d, RenderTarget};
 use bevy::ecs::hierarchy::ChildOf;
 use bevy::math::{EulerRot, Mat3, Quat, Vec3, Vec4};
 use bevy::mesh::MeshTag;
@@ -14,6 +13,7 @@ use crate::assets::efp::format::{
     argb_channels, Argb, EeParameter, EfController, EfStoredObject, EffectCommand, ViewMode,
 };
 use crate::assets::efp::JMXVEFF;
+use crate::plugins::camera::{main_world_camera, WorldCameras};
 use crate::plugins::effects::components::*;
 use crate::plugins::effects::material::SroEffectMaterial;
 use crate::plugins::effects::spawn::{
@@ -77,7 +77,7 @@ pub fn rebuild_program_caches(
 #[allow(clippy::too_many_arguments)]
 pub fn cull_effect_simulation(
     mut commands: Commands,
-    cameras: Query<(&Camera, &RenderTarget, &GlobalTransform), With<Camera3d>>,
+    cameras: WorldCameras,
     view: Res<crate::plugins::map::view_range::ViewRange>,
     active_dungeon: Option<Res<crate::plugins::dungeon::ActiveDungeon>>,
     dofs: Res<Assets<crate::assets::dof::DofAsset>>,
@@ -1130,20 +1130,6 @@ fn sample_texture_slide(
     ))
 }
 
-/// The active world camera: renders to a window, not into an offscreen
-/// image. The HUD portrait and inventory paper-doll cameras are `Camera3d`s
-/// too — an unfiltered `iter().next()` could return one of those, which
-/// made every billboard face the *portrait* camera (flat/edge-on glows
-/// whenever the view direction diverged from it).
-pub(crate) fn main_world_camera<'a>(
-    cameras: &'a Query<(&Camera, &RenderTarget, &GlobalTransform), With<Camera3d>>,
-) -> Option<&'a GlobalTransform> {
-    cameras
-        .iter()
-        .find(|(camera, target, _)| camera.is_active && matches!(target, RenderTarget::Window(_)))
-        .map(|(_, _, transform)| transform)
-}
-
 /// Orients billboarded plates toward the camera (in PostUpdate, before
 /// transform propagation; the camera/parent globals are one frame old, which
 /// is imperceptible).
@@ -1159,7 +1145,7 @@ pub(crate) fn main_world_camera<'a>(
 /// transform; an in-plane texture mirror can remain, which is invisible
 /// for the radial/streak plate textures (and culling is off).
 pub fn billboard_effect_nodes(
-    cameras: Query<(&Camera, &RenderTarget, &GlobalTransform), With<Camera3d>>,
+    cameras: WorldCameras,
     parents: Query<&GlobalTransform>,
     mut plates: Query<
         (
@@ -1241,7 +1227,7 @@ pub fn aimed_local_rotation(parent_linear: Mat3, desired: Quat) -> Option<Quat> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::camera::ImageRenderTarget;
+    use bevy::camera::{Camera, Camera3d, ImageRenderTarget, RenderTarget};
     use bevy::ecs::system::RunSystemOnce;
     use bevy::prelude::{Image, World};
 

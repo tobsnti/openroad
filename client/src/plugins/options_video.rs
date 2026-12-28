@@ -32,6 +32,7 @@ use bevy::ui_widgets::{Activate, Button};
 use bevy::window::Monitor;
 
 use crate::assets::resinfo::interface_text::font_index_px;
+use crate::plugins::camera::{shows_the_world, RenderScaled};
 use crate::plugins::config::graphics::{FoliageMode, RenderMode, RenderScale, WaterQuality};
 use crate::plugins::config::preset::QualityPreset;
 use crate::plugins::config::ClientConfig;
@@ -1499,7 +1500,7 @@ pub(crate) fn apply_bloom_option(
     options: Res<GameOptions>,
     config: Res<ClientConfig>,
     panes: Query<&VideoPane>,
-    cameras: Query<(Entity, &RenderTarget), With<Camera3d>>,
+    cameras: Query<(Entity, &RenderTarget, Has<RenderScaled>), With<Camera3d>>,
     ui_cameras: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
@@ -1513,8 +1514,8 @@ pub(crate) fn apply_bloom_option(
     };
     let on = bank.quality.get(&BLOOM_ID).copied().unwrap_or(1) != 0;
 
-    for (entity, target) in cameras.iter() {
-        if !matches!(target, RenderTarget::Window(_)) {
+    for (entity, target, scaled) in cameras.iter() {
+        if !shows_the_world(target, scaled) {
             continue;
         }
         if on {
