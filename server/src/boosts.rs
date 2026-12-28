@@ -54,6 +54,8 @@ pub enum Value {
     HealMp,
     /// How many percent less MP its skills cost.
     MpSaved,
+    /// The gold of a monster that falls for it.
+    Gold,
     /// Walking and running.
     Speed,
 }
@@ -102,7 +104,7 @@ enum Kind {
 /// that adds to [F OpenVSRO, e404152d5]. `'br'` and `'odar'` are not among them,
 /// since their first argument tells which hits their second one is for
 /// ([`Boosts::of`]).
-const KEYS: [(&str, usize, Value, Kind); 24] = [
+const KEYS: [(&str, usize, Value, Kind); 25] = [
     ("apau", 0, Value::PhyAttack, Kind::Fixed),
     ("apau", 1, Value::MagAttack, Kind::Fixed),
     ("dcmp", 0, Value::MpSaved, Kind::Fixed),
@@ -112,6 +114,7 @@ const KEYS: [(&str, usize, Value, Kind); 24] = [
     ("dru", 1, Value::MagDamage, Kind::Fixed),
     ("er", 0, Value::Parry, Kind::Fixed),
     ("er", 1, Value::Parry, Kind::Percent),
+    ("gdr", 0, Value::Gold, Kind::Percent),
     ("hpi", 0, Value::MaxHp, Kind::Fixed),
     ("hpi", 1, Value::MaxHp, Kind::Percent),
     ("hr", 0, Value::Hit, Kind::Fixed),
