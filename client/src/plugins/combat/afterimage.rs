@@ -327,11 +327,13 @@ mod tests {
             let world = app.world_mut();
             let [who, body, grip, tip] = [(); 4].map(|_| world.spawn_empty().id());
             let bones = [grip, tip];
-            let skeleton = SkeletonBinding {
+            let skeleton = || SkeletonBinding {
                 bones: BONES.map(str::to_string).into_iter().zip(bones).collect(),
                 bind_poses: default(),
             };
-            let blade = (WornBy(body), skeleton, InheritedVisibility::VISIBLE);
+            // Somebody else stands by with a blade like it.
+            world.spawn((skeleton(), InheritedVisibility::VISIBLE));
+            let blade = (WornBy(body), skeleton(), InheritedVisibility::VISIBLE);
             let blade = world.spawn(blade).id();
             Self {
                 app,
@@ -386,6 +388,8 @@ mod tests {
         fight.frame(0.0);
         fight.frame(10.0);
         assert_eq!(fight.seen(), ["textures/smash.ddj"]);
+        let streaks = &fight.app.world().resource::<Streaks>().0;
+        assert_eq!(streaks.keys().collect::<Vec<_>>(), [&fight.blade]);
 
         fight.clip(ClipPriority::Emote);
         fight.frame(20.0);
@@ -403,15 +407,19 @@ mod tests {
     #[test]
     fn a_power_colours_a_blow_that_has_no_name_yet() {
         let mut fight = Fight::new();
+        fight.clip(ClipPriority::Action);
+        fight.blow(Some(SMASH));
+        fight.frame(0.0);
+
         let who = fight.who;
         let world = fight.app.world_mut();
         world.entity_mut(who).insert(runs("POWER_A"));
         fight.clip(ClipPriority::Action);
         fight.blow(None);
-        fight.frame(0.0);
+        fight.frame(10.0);
         // The echo of the server names it, and the streak goes on.
         fight.blow(Some(SMASH));
-        fight.frame(10.0);
+        fight.frame(20.0);
         assert_eq!(fight.seen(), ["textures/power.ddj"]);
     }
 
