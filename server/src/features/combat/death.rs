@@ -147,7 +147,14 @@ pub fn kill(world: &mut World, uid: u32) -> bool {
 /// just of a character if nothing does; of nobody if `by` is gone, whose state goes on. In a
 /// match it falls in free battle, even if that is over [F OpenVSRO, e404152d5].
 pub(super) fn cause(world: &World, uid: u32, by: u32) -> u8 {
-    if let Some(monster) = world.monster(by) {
+    let monster = world.monster(by);
+    if monster.is_none() && world.player(by).is_none() {
+        return CharacterDied::NOBODY;
+    }
+    if world.bout(uid, by).is_some() {
+        return CharacterDied::FREE_BATTLE;
+    }
+    if let Some(monster) = monster {
         let own = world.player(uid).expect("who dies is a character");
         let is_foe = |side| is_robbed_by(world.refdata(), &own.character, side);
         return if monster.data.side.is_some_and(is_foe) {
@@ -155,12 +162,6 @@ pub(super) fn cause(world: &World, uid: u32, by: u32) -> u8 {
         } else {
             CharacterDied::MONSTER
         };
-    }
-    if world.player(by).is_none() {
-        return CharacterDied::NOBODY;
-    }
-    if world.bout(uid, by).is_some() {
-        return CharacterDied::FREE_BATTLE;
     }
     let foes_by = world.foes_by(uid, by);
     foes_by.unwrap_or(CharacterDied::CHARACTER)

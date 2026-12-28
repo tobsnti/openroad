@@ -6,6 +6,7 @@
 //! for that outlasts its death and a teleport, which gives it a new unique id. It is
 //! not stored: who logs out comes back without a cape, and in a fight it may not.
 
+pub(crate) mod api;
 #[cfg(test)]
 mod tests;
 
@@ -51,6 +52,11 @@ struct Capes(BTreeMap<u32, Cape>);
 
 fn worn(world: &World, character: u32) -> Option<Cape> {
     world.state::<Capes>().0.get(&character).copied()
+}
+
+/// Whether the character `uid` is in free battle.
+pub(crate) fn is_caped(world: &World, uid: u32) -> bool {
+    worn(world, id(world, uid)).is_some()
 }
 
 fn byte(cape: Option<Cape>) -> u8 {
