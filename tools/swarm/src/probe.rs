@@ -164,7 +164,7 @@ mod tests {
         assert_eq!(probe.ready(start, |_| false, None).len(), 1);
         assert!(probe.ready(start, |_| false, None).is_empty());
         assert!(probe
-            .ready(start + Duration::from_secs(1), |_| false)
+            .ready(start + Duration::from_secs(1), |_| false, None)
             .is_empty());
         let late = probe.ready(start + Duration::from_secs(3), |_| false, None);
         assert_eq!(late.len(), 1);
