@@ -11,3 +11,4 @@ pub mod properties;
 pub mod scroll_bar;
 pub mod skin;
 pub mod strings;
+pub mod widget;
