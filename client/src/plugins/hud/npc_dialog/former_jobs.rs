@@ -10,6 +10,7 @@ use packets::agent::job::{JobHistoryResponse, JobProgress};
 use super::guild::AtNpc;
 use super::model::NpcDialogState;
 use crate::assets::textdata::job::{rank_name_key, JobType, RankNameSet, MAX_JOB_RANK};
+use crate::plugins::hud::game_window::text_line;
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
 use crate::plugins::hud::modal_dialog::{plate_node, Area, BoxBuilder, BoxButton, BoxPlan};
 use crate::plugins::hud::scale::hud_scale;
@@ -154,10 +155,14 @@ fn spawn_row(
         ),
         (left(LEVEL), level, Justify::Right),
         (left(RANK), rank, Justify::Center),
-        (right(SHARE), share_text, Justify::Center),
     ] {
         plate.spawn(boxes.label(area, text, Color::WHITE, justify));
     }
+    plate.spawn((
+        Text::new(share_text),
+        TextColor(Color::WHITE),
+        text_line(&boxes.fonts, 1, Justify::Center, right(SHARE)),
+    ));
 }
 
 /// How much of the experience `to_next` rank the player has, for the gauge and in words.

@@ -297,7 +297,7 @@ pub struct BoxButton {
 pub struct BoxBuilder<'w, 's> {
     pub asset_server: Res<'w, AssetServer>,
     tables: Res<'w, Tables>,
-    fonts: Res<'w, FontAssets>,
+    pub fonts: Res<'w, FontAssets>,
     cameras: Query<'w, 's, Entity, With<Camera2d>>,
 }
 
