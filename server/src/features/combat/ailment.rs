@@ -21,6 +21,7 @@ use super::attack::{break_off, lost, tell_hp};
 use super::damage::comes_up;
 use super::{blow, target};
 use crate::boosts::{Boosts, Value};
+use crate::features::buff::api as buff;
 use crate::features::movement::api::{halt, update_speeds};
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
@@ -242,14 +243,15 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
         let left = 100 - (kind.resist)(&resists).min(100);
         let (strength, lasts_ms, chance) = match kind.runs {
             Runs::Strength { ms, .. } => {
-                let strength = boosts.weakened(at(0) * left / 100, kind.ailment as usize);
+                let strength = boosts.weakened(at(0) * left / 100, kind.ailment);
                 (strength, strength * ms, at(1))
             }
             Runs::Level => {
                 let own = if at(2) == 0 { level(by) / 10 } else { at(2) };
                 let above = level(uid).saturating_sub(10 * own);
                 let (lasts_ms, chance) = fades(at(0), at(1), above);
-                (own, lasts_ms, chance * left / 100)
+                let chance = boosts.weakened(chance * left / 100, kind.ailment);
+                (own, lasts_ms, chance)
             }
         };
         let state = Running {
@@ -373,7 +375,7 @@ fn lives(world: &World, uid: u32) -> bool {
 }
 
 /// `uid` stops. A monster does nothing until the step `until`, and a character breaks off
-/// what it does.
+/// what it does and lets its wall go.
 pub(super) fn hold(world: &mut World, uid: u32, until: u64) {
     if let Some(monster) = world.monster_mut(uid) {
         monster.still_until = monster.still_until.max(until);
@@ -381,6 +383,7 @@ pub(super) fn hold(world: &mut World, uid: u32, until: u64) {
         return;
     }
     break_off(world, uid);
+    buff::let_go(world, uid);
     halt(world, uid);
 }
 
@@ -586,7 +589,7 @@ fn take(world: &mut World, uid: u32, state: &Running) {
     let told: Vec<_> = told.filter_map(|uid| world.session_of(uid)).collect();
     world.broadcast(&told, Packet::AilmentDamage(number));
     if on_character {
-        blow::bled(world, uid, true, BARS_SOURCE_AILMENT);
+        blow::bled(world, uid, state.by, BARS_SOURCE_AILMENT);
     } else if counts {
         lost(world, state.by, uid, damage, BARS_SOURCE_AILMENT);
     } else {

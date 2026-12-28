@@ -34,8 +34,10 @@
 use bevy::ecs::system::SystemParam;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use bevy::text::LineHeight;
 use bevy::ui_widgets::{Activate, Button};
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::hud::academy::AcademyWindowState;
 use crate::plugins::hud::action::ActionWindowState;
@@ -95,18 +97,12 @@ const SEP_H: f32 = 4.0;
 /// Separators at authored y 186 / 345 / 404.
 const SEPARATOR_YS: [f32; 3] = [142.0, 301.0, 360.0];
 
-/// Label colour and size are not in the 2dt's fields — and that is now a
-/// measurement, not an impression: the record carries **no font field at all**
-/// (`docs/formats/newinterface-2dt.md`, "No font field"), so this widget has no
-/// `FontIndex` to resolve the way the classic trees do
-/// (`assets::resinfo::interface_text::font_index_px`). 9 px inside the
-/// authored `82x10` label box is a choice; the original's size is UNKNOWN.
-///
-/// Note the box is **10** tall, so the classic 12 px line would not have fitted
-/// it anyway — this is the one of the three 4th-gen sites where the geometry
-/// argues against borrowing the classic size.
+/// The 2dt has no field for the colour of the words.
 const LABEL_COLOR: Color = Color::WHITE;
-const LABEL_FONT_SIZE: f32 = 9.0;
+/// **Ours**: the original has them in the font of index 0, as whatever cannot name one
+/// (`docs/formats/newinterface-2dt.md`, "No font field"). Ours is wider, and "Guardian
+/// Matching" would run into the frame at that size.
+const LABEL_FONT_SIZE: f32 = font_index_px(1);
 
 /// One authored row: `(button id, frame-local y, icon stem, text key, English
 /// fallback)`. Order is the authored y order; the ids are the `ParentId`s the
@@ -373,7 +369,8 @@ fn spawn_menu_popup(
                     ..default()
                 },
                 TextColor(LABEL_COLOR),
-                TextLayout::justify(Justify::Left),
+                LineHeight::Px(text_px(LABEL_H, s)),
+                TextLayout::justify(Justify::Left).with_no_wrap(),
                 abs_node((LABEL_X, y + LABEL_DY, LABEL_W, LABEL_H), s),
                 Pickable::IGNORE,
             ));

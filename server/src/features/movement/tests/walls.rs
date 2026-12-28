@@ -50,7 +50,7 @@ fn goes(unique_id: u32) -> (u16, Vec<u8>) {
         x: 969,
         y: 0,
         z: 1569,
-        angle: 0,
+        ..Default::default()
     })
 }
 
@@ -87,6 +87,22 @@ fn a_wall_stops_a_character_on_its_way() {
     send(&mut world, hero, north());
     steps(&mut world, 1);
     assert_eq!(frames(&mut world, hero), [goes(uid), stands(&world, uid)]);
+}
+
+/// Sent north without a place to go to, Hero stops at the wall as well. Who comes
+/// into his sight on the way is shown that he goes that way.
+#[test]
+fn a_wall_stops_a_character_that_goes_in_a_direction() {
+    let (mut world, [(hero, uid), (other, _)]) = walled();
+    let north = MovementRequest::ToAngle { angle: 0x4000 };
+    send(&mut world, hero, north);
+    // 20 units.
+    steps(&mut world, 12);
+    teleport(&mut world, other, 979.0, 1419.0);
+    let shown = record(&mut world, other, uid).movement.unwrap();
+    assert_eq!((shown.source, shown.angle), (Some(1), Some(0x4000)));
+    steps(&mut world, STEPS_PER_SECOND - 12);
+    assert_eq!(frames(&mut world, other), [stands(&world, uid)]);
 }
 
 /// On the ridge Hero is shown and told on the ground, not on the straight line

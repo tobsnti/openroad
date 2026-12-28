@@ -250,7 +250,12 @@ thief or hunter monster (characterdata TypeID4 2 or 3) one byte more
 |---|---|---|---|
 | … | *(NPC record layout above)* | | |
 | — | spawn_rarity | u8 | per-instance rarity class (see below) |
-| — | [TypeID4 2 or 3] extra | u8 | meaning [U] |
+| — | [TypeID4 2 or 3] extra | u8 | by it a client chooses the body, see below |
+
+The rows of the thief and hunter monsters name no model. Each looks like one of the bodies
+that a player may choose, the one at `extra` modulo their number, with a weapon, clothes and
+a suit by its level, its first skill and its side [F OpenVSRO, e404152d5]. In the user's
+data that is always one of China's 26 (`client/src/scenes/robber.rs`).
 
 ### Item drop (`parse_item`)
 
@@ -275,6 +280,10 @@ rarity:u8
 | — | rarity | u8 | item rarity |
 | — | [0x3015 only] drop_source | u8 | meaning [U] |
 | — | [0x3015 only, source 5 or 6] dropper_uid | u32 | |
+
+The name of a good that goes from town to town (3/3/8) is who bought it, by the alias
+of its job; empty is nobody. The client writes it behind the item's name, as `(*Fox)`,
+and that of a 3/3/9 as `(Fox)` [F OpenVSRO, e404152d5].
 
 The record ends at the rarity byte [V original handler]; a single spawn
 (0x3015) follows it with the drop source and, for a source of 5 or 6 only, the
@@ -318,17 +327,18 @@ the client despawns each (never the local player). A `SingleEntityDespawn`
 
 The monster `spawn_rarity` byte (and characterdata's rarity column as fallback)
 maps to `MonsterRarity` in `client/src/plugins/net/entities.rs`, per skrillax's
-`EntityRarity`:
+`EntityRarity`. The factor of the class [F OpenVSRO, e404152d5] comes on top of the size that
+the row itself gives in percent, which pets have as well:
 
 | Value | Class | Client effect |
 |---|---|---|
 | 0 | normal | — |
 | 1 | champion | ×1.5 scale, swaps to `_champ.bmt` recolor |
 | 3 | unique | world-boss marker (`UniqueMonster`), dedicated characterdata row |
-| 4 | giant | ×5.0 scale |
-| 5 | titan | ×1.6 scale |
-| 6 | elite | ×1.4 scale |
-| 7 | strong | ×1.25 scale |
+| 4 | giant | ×3.0 scale |
+| 5 | titan | — |
+| 6 | elite | ×1.7 scale |
+| 7 | strong | — |
 | 8 | unique2 | — |
 
 Bit `0x10` (masked off before the class lookup) marks a **party mob**. The spawn

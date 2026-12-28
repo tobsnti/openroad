@@ -13,12 +13,13 @@
 //! Every column is summed over every worn item; in the
 //! user's itemdata (8650 equipment rows) only armour has ER, only armour and
 //! shields have PD, MD, PDStr and MDInt, and only weapons have HR and attack,
-//! and no plus raises ER or HR.
+//! and no plus raises ER or HR. A blue value raises the ER or HR of the item it is on by
+//! some percent; the other blue values are [`Boosts`] ([`crate::blue`]).
 //!
 //! Against 22 captured pairs of 0x3013 and the 0x303D after it, these rules
 //! give hit, parry and defence (22 of 22) and the attack without a weapon that
 //! counts (5 of 5) [V capture, peer vSRO]; six of the parries also take a blue
-//! option or a passive skill, which this server does not have yet. In 12 of the
+//! value or a passive skill, which this server does not have yet. In 12 of the
 //! pairs armour or a shield has a plus, and without what it adds none of their
 //! defences is right; in 12 armour or a weapon has a variance, and without it
 //! none of these has both the hit and the defences right. With a weapon, the attack the peer server sent differs
@@ -30,6 +31,7 @@ use packets::Packet;
 use sro_textdata::itemdata::StatRange;
 use sro_textdata::leveldata::max_hp_or_mp;
 
+use crate::blue;
 use crate::boosts::{Boosts, Value};
 use crate::durability::is_broken;
 use crate::refdata::RefData;
@@ -67,7 +69,7 @@ pub(crate) struct Values {
     pub mag_defense: f32,
     pub hit: u16,
     pub parry: u16,
-    /// The items' CHR, truncated, which only a hit uses.
+    /// The items' CHR and what blue values add to it, truncated, which only a hit uses.
     pub critical: u16,
     /// What only a hit on the character uses: the items' absorption, in
     /// percent, and the shield's BR. That they add up as the rest does is [S].
@@ -146,7 +148,7 @@ pub(crate) fn of(
         mag_defense: boosts.on(Value::MagDefense, mag_defense),
         hit: boosts.on(Value::Hit, base + worn.hit) as u16,
         parry: boosts.on(Value::Parry, base + worn.parry) as u16,
-        critical: worn.critical as u16,
+        critical: boosts.on(Value::Critical, worn.critical) as u16,
         phy_absorption: worn.phy_absorption,
         mag_absorption: worn.mag_absorption,
         block: worn.block as i32,
@@ -289,12 +291,14 @@ fn worn(equipment: &[Item], refdata: &RefData) -> Worn {
             Some(value) if !broken => value,
             _ => 0.0,
         };
+        let raised =
+            |stat, tag| value(stat) * (100 + blue::percent(item, tag, refdata)) as f32 / 100.0;
         worn.phy_defense += value(StatRange::Defense);
         worn.mag_defense += value(StatRange::MagDefense);
         worn.phy_defense_str += value(StatRange::ArmorPhyReinforce);
         worn.mag_defense_int += value(StatRange::ArmorMagReinforce);
-        worn.hit += value(StatRange::AttackRate);
-        worn.parry += value(StatRange::Evasion);
+        worn.hit += raised(StatRange::AttackRate, blue::HIT);
+        worn.parry += raised(StatRange::Evasion, blue::PARRY);
         worn.critical += value(StatRange::Critical);
         worn.phy_absorption += value(StatRange::PhyAbsorb);
         worn.mag_absorption += value(StatRange::MagAbsorb);
@@ -390,6 +394,8 @@ pub(crate) fn mp_percent(equipment: &[Item], refdata: &RefData) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::blue::tests::{blue, with_rows};
+    use crate::features::testing::character;
 
     /// One point, so that a wear of 1 breaks any of the items.
     const DURABILITY: [(usize, &str); 1] = [(63, "1")];
@@ -689,6 +695,54 @@ mod tests {
         let v = of(9, (49, 28), &[], &worn, &Boosts::default(), &refdata);
         assert_eq!((v.hit, v.parry), (43, 42));
         assert_eq!(whole((v.phy_defense, v.mag_defense)), (25, 33));
+    }
+
+    /// A character the vSRO server sent at level 29 with STR and INT 129 and 48 of its
+    /// own (`packet_dump/0x3013.log:97` and the 0x303D after it) in women's heavy armour,
+    /// three pieces of which have blue values: 10 and 5 percent of the parry, 1 STR and 2
+    /// INT. Without the percents the parry would be 80. A broken piece keeps its STR and
+    /// loses its parry.
+    #[test]
+    fn the_blue_values_of_worn_items_count() {
+        // The bounds of ER in `itemdata_5000.txt`.
+        let mut refdata = with_rows(RefData::default());
+        for (id, least, most) in [
+            (1043, "4", "5"),
+            (1156, "12", "15"),
+            (1122, "8", "10"),
+            (1223, "3", "4"),
+            (1187, "4", "5"),
+            (1266, "9", "11"),
+        ] {
+            let columns = [&[(68, least), (69, most)][..], &DURABILITY].concat();
+            refdata.add_items(&row(id, [3, 1, 3, 1], &columns)).unwrap();
+        }
+        let mut worn = vec![
+            Item::one(0, 1043),
+            blue(1, 1156, &[(80, 60)]),
+            blue(2, 1122, &[(11, 1), (128, 10)]),
+            Item::one(3, 1223),
+            Item::one(4, 1187),
+            blue(5, 1266, &[(128, 5), (5, 2), (80, 20)]),
+        ];
+        for (at, variance) in [(1, 37_784_844), (2, 784_385_320), (5, 172_006_842)] {
+            worn[at].variance = variance;
+        }
+        let c = Character {
+            level: 29,
+            strength: 129,
+            intellect: 48,
+            ..character("Hero", 969.0, 1419.0)
+        };
+        let values = |worn: &[Item]| {
+            let boosts = blue::boosts(worn, &refdata);
+            let stats = stats(&c, &boosts);
+            let parry = of(c.level, stats, &[], worn, &boosts, &refdata).parry;
+            (stats, maxima(&c, &boosts), parry)
+        };
+        assert_eq!(values(&worn), ((130, 50), (2263, 870), 82));
+        worn[2].wear = 1;
+        assert_eq!(values(&worn), ((130, 50), (2263, 870), 71));
     }
 
     /// Three characters the vSRO server sent without a weapon, at levels 24, 9

@@ -722,18 +722,6 @@ pub(crate) fn fill_placeholders(template: &str, values: &[u32]) -> String {
     out
 }
 
-/// Plays the original's `snd_error` once, honouring the audio options. Shared
-/// by every pregame refusal (login, captcha retry, lobby actions).
-pub(super) fn play_error_sound(
-    commands: &mut Commands,
-    assets: &IntroV2Assets,
-    options: &GameOptions,
-) {
-    if let Some(playback) = options.audio.fx_playback() {
-        commands.spawn((AudioPlayer::new(assets.sound_error.clone()), playback));
-    }
-}
-
 #[cfg(test)]
 mod test {
     use super::*;

@@ -32,6 +32,7 @@ use crate::plugins::config::chat::ChatColors;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
+use crate::plugins::hud::scroll_bar::wheel_way;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 use crate::plugins::ui_v2::widgets::{image_button, label, text_input};
@@ -464,7 +465,8 @@ fn chat_window(
                     mut state: ResMut<ChatState>| {
                     let Ok((mut pos, computed)) = list.single_mut() else { return };
                     let current = computed.scroll_position.y * computed.inverse_scale_factor;
-                    scroll_list_to(&mut pos, computed, &mut state, current - scroll.y * WHEEL_STEP);
+                    let way = wheel_way(scroll.unit, scroll.y, WHEEL_STEP, computed);
+                    scroll_list_to(&mut pos, computed, &mut state, current + way);
                 })
             --
                 // scrollbar spanning the body's full height:

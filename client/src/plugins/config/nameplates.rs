@@ -42,6 +42,8 @@ pub struct NameplateColorSettings {
     pub allied_guild: String,
     /// Any other guild.
     pub guild: String,
+    /// The title of an open stall, over its owner.
+    pub stall: String,
     pub npc: String,
     pub monster: String,
     /// Unique/world-boss monsters.
@@ -66,6 +68,7 @@ impl Default for NameplateColorSettings {
             own_guild: "FFFEAD2E".into(),
             allied_guild: "FFA0FE68".into(),
             guild: "FF66B9FF".into(),
+            stall: "FFFEB5FF".into(),
             npc: "FFB2D9FF".into(),
             monster: "FFFFFFFF".into(),
             unique_monster: "FFFF8C1A".into(),
@@ -87,6 +90,7 @@ pub struct NameplateColors {
     pub own_guild: Color,
     pub allied_guild: Color,
     pub guild: Color,
+    pub stall: Color,
     pub npc: Color,
     pub monster: Color,
     pub unique_monster: Color,
@@ -122,6 +126,7 @@ impl NameplateColorSettings {
             own_guild: parse("own_guild", &self.own_guild, &defaults.own_guild),
             allied_guild: parse("allied_guild", &self.allied_guild, &defaults.allied_guild),
             guild: parse("guild", &self.guild, &defaults.guild),
+            stall: parse("stall", &self.stall, &defaults.stall),
             npc: parse("npc", &self.npc, &defaults.npc),
             monster: parse("monster", &self.monster, &defaults.monster),
             unique_monster: parse(

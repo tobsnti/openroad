@@ -8,11 +8,11 @@
 //! slid across the ground in its attack pose, and the move also cancelled the
 //! cast on the server.
 //!
-//! The emitter (`nav::decal::place_decal_on_click`) asks [`hold_if_casting`]
-//! before writing a [`PlayerMoveOrder`]: mid-cast, the destination is parked
-//! here instead. [`release_held_move_order`] writes the parked order as soon as
-//! the body is free, so every downstream reader (local movement, the network
-//! request, the attack cancel) sees one ordinary order at the right moment.
+//! A click on the ground and Auto Run send the player off through [`MoveOrders`]:
+//! mid-cast, the destination is parked here instead. [`release_held_move_order`]
+//! writes the parked order as soon as the body is free, so every downstream
+//! reader (local movement, the network request, the attack cancel) sees one
+//! ordinary order at the right moment.
 //!
 //! "Mid-cast" is [`is_mid_cast`]'s answer — the body's own animation state, the
 //! same test the action slot uses — rather than a duration budget, so a chain's
@@ -20,6 +20,7 @@
 //! prediction releases it at once.
 
 use bevy::ecs::message::{MessageCursor, Messages};
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use super::{is_mid_cast, CastingWrappers, Player, PlayerMoveOrder};
@@ -75,8 +76,33 @@ impl HeldMoveOrder {
     }
 }
 
+/// Sends the local player off, mid-cast only once the skill's action ends.
+#[derive(SystemParam)]
+pub(crate) struct MoveOrders<'w, 's> {
+    orders: MessageWriter<'w, PlayerMoveOrder>,
+    /// Absent in scenes built without the player plugin, where nothing ever casts.
+    held: Option<ResMut<'w, HeldMoveOrder>>,
+    time: Res<'w, Time>,
+    players: Query<'w, 's, Entity, With<Player>>,
+    children: Query<'w, 's, &'static Children>,
+    casting: CastingWrappers<'w, 's>,
+}
+
+impl MoveOrders<'_, '_> {
+    pub(crate) fn go_to(&mut self, goal: Vec3) {
+        match &mut self.held {
+            Some(held) if player_mid_cast(&self.players, &self.children, &self.casting) => {
+                held.hold(goal, self.time.elapsed_secs_f64());
+            }
+            _ => {
+                self.orders.write(PlayerMoveOrder(goal));
+            }
+        }
+    }
+}
+
 /// Whether the local player's body is mid-cast right now.
-pub(crate) fn player_mid_cast(
+fn player_mid_cast(
     players: &Query<Entity, With<Player>>,
     children: &Query<&Children>,
     casting: &CastingWrappers,

@@ -46,6 +46,7 @@ use crate::plugins::hud::layout::{
 };
 use crate::plugins::hud::magic_state_board::BuffIcon;
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::scroll_bar::{turn_wheel, Lists};
 use crate::plugins::hud::skill_window::model::{
     mastery_group_abbrev, mastery_name, top_tab_labels, PracticeAction, SkillTreeRace,
     SkillWindowState,
@@ -288,20 +289,15 @@ pub fn spawn_skill_window(
         default(),
         s,
     );
-    commands
-        .entity(window.root)
-        // Hovered so the camera-zoom system can yield the wheel to the
-        // window's scroll areas
-        .insert((
-            SkillWindowRoot,
-            Hovered::default(),
-            // Shares the MainPopup wndpos slot with the other pages of the
-            // original's single frame — see `hud::main_popup`.
-            crate::plugins::hud::window_positions::PersistedWindow(
-                crate::plugins::settings::window_positions::WndPosSlot::MainPopup,
-            ),
-            crate::plugins::hud::window_positions::Stand::Right,
-        ));
+    commands.entity(window.root).insert((
+        SkillWindowRoot,
+        // Shares the MainPopup wndpos slot with the other pages of the
+        // original's single frame — see `hud::main_popup`.
+        crate::plugins::hud::window_positions::PersistedWindow(
+            crate::plugins::settings::window_positions::WndPosSlot::MainPopup,
+        ),
+        crate::plugins::hud::window_positions::Stand::Right,
+    ));
     commands.entity(window.expect_close_button()).observe(
         |_: On<Activate>, mut state: ResMut<SkillWindowState>| {
             state.open = false;
@@ -1450,19 +1446,8 @@ pub fn refresh_skill_window(
 }
 
 /// The wheel moves what is in a box by `step` for each notch.
-pub(super) fn scroll_by_wheel(
-    step: f32,
-) -> impl Fn(On<PointerScroll>, Query<(&mut ScrollPosition, &ComputedNode)>) {
-    move |mut scroll, mut boxes| {
-        let Ok((mut pos, computed)) = boxes.get_mut(scroll.entity) else {
-            return;
-        };
-        let max = ((computed.content_size().y - computed.size().y)
-            * computed.inverse_scale_factor())
-        .max(0.0);
-        pos.y = (pos.y - scroll.y * step).clamp(0.0, max);
-        scroll.propagate(false);
-    }
+pub(super) fn scroll_by_wheel(step: f32) -> impl Fn(On<PointerScroll>, Lists) {
+    move |mut wheel, mut lists| turn_wheel(&mut wheel, &mut lists, step)
 }
 
 /// Mirror the rows list's scroll fraction onto the scrollbar thumb.

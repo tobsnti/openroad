@@ -17,10 +17,8 @@ use crate::plugins::net::agent::AgentConnectionBundle;
 use crate::plugins::net::gateway::systems::init_gateway_service;
 use crate::plugins::net::gateway::GatewayConnectionStatus;
 use crate::plugins::net::plugin::{networking_enabled, NetworkState};
-use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::Tables;
 
-use super::assets::IntroV2Assets;
 use super::chrome::InfoTextV2Update;
 use super::error_text::login_failure_line;
 use super::fade::{FadeToBlack, FadeToBlackTimer};
@@ -84,9 +82,7 @@ pub fn on_connect_activate(
     mut info_text_writer: MessageWriter<InfoTextV2Update>,
     selected_shard: Res<SelectedShardV2>,
     out: NetOut,
-    assets: Res<IntroV2Assets>,
     division: Res<DivisionInfo>,
-    options: Res<GameOptions>,
     tables: Res<Tables>,
     config: Option<Res<ClientConfig>>,
     mut commands: Commands,
@@ -135,9 +131,6 @@ pub fn on_connect_activate(
         .entity(activate.entity)
         .insert(InteractionDisabled)
         .remove::<Pressed>();
-    if let Some(playback) = options.audio.fx_playback() {
-        commands.spawn((AudioPlayer::new(assets.sound_error.clone()), playback));
-    }
     info_text_writer.write(InfoTextV2Update(String::from(
         "...Requesting user confirmation...",
     )));
@@ -457,8 +450,6 @@ mod connect_click_test {
 
         let mut app = App::new();
         app.add_message::<InfoTextV2Update>()
-            .init_resource::<IntroV2Assets>()
-            .init_resource::<GameOptions>()
             .init_resource::<DivisionInfo>()
             .init_resource::<GatewayConnectionStatus>()
             .insert_resource(crate::plugins::textdata::Tables {

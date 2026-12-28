@@ -14,6 +14,7 @@ use super::foes::{crowd, heard, hp, BLUE, OF_17, RED};
 use super::kill::levels;
 use super::skill::cast as cast_on;
 use super::stun::STUN;
+use crate::blue::tests::{blue as with, with_rows};
 use crate::features::buff::api as buff;
 use crate::features::movement::api::mount;
 use crate::features::testing::fight::{attack, cast, learn, learn_aid, learn_one, over};
@@ -35,7 +36,7 @@ fn foes(line: &str) -> (World, [(SessionId, u32); 2], u32) {
 /// pill with 36 points against a frost and a fire and 1 against else;
 /// ITEM_ETC_CURE_ALL_01 has 36 against all.
 fn camps(line: &str, capes: &[u8]) -> (World, Vec<(SessionId, u32)>, u32) {
-    let mut refdata = levels();
+    let mut refdata = with_rows(levels());
     refdata.add_levels(OF_17).unwrap();
     refdata.add_characters(&horse_row()).unwrap();
     let named = [(0, "1"), (1, "55"), (2, "PILL")];
@@ -301,6 +302,29 @@ fn a_shield_of_fire_weakens_the_states() {
     };
     let board = StateBoard { slots: vec![burns] };
     assert!(heard(&mut world, blue).contains(&wire(board)));
+}
+
+/// So does a blue value of what Blue wears. One against stuns keeps them off as often as it
+/// says [F OpenVSRO, e404152d5].
+#[test]
+fn blue_values_are_against_states() {
+    for (line, against) in [(FIRE, (29, 40)), (STUN, (281, 100))] {
+        let (mut world, [(_, a), (session, b)], skill) = foes(line);
+        let worn = &mut world.player_mut(b).unwrap().character.equipment;
+        worn.push(with(9, 1, &[against]));
+        heard(&mut world, session);
+        bring(&mut world, a, b, skill, 10);
+        let burns = StateSlot {
+            index: 3,
+            lasts: 135,
+            elapsed: 0,
+            strength: 18,
+        };
+        let board = wire(StateBoard { slots: vec![burns] });
+        let told = heard(&mut world, session);
+        let told = told.into_iter().find(|(opcode, _)| *opcode == 0x30D2);
+        assert_eq!(told, (line == FIRE).then_some(board));
+    }
 }
 
 /// Blue's friend cures Blue, which takes its points off of as many states as it says;

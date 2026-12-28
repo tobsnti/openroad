@@ -1,6 +1,7 @@
 //! Items on their way in the bag of a COS, out of it and into it: dragged, or sent at once by
 //! a click with Alt [F OpenVSRO, e404152d5: CIFCOSInventory, CIFInventory, CIFSlotWithHelp].
-//! Between the bag of a transport and the player's nothing goes, and the server says so.
+//! Between the bag of a transport and the player's nothing goes, and the server says so. It
+//! also says what may not lie on the ground, and that is every good of a transport.
 
 use bevy::ecs::system::SystemParam;
 use bevy::picking::hover::Hovered;
@@ -9,7 +10,8 @@ use bevy::ui_widgets::Button;
 
 use packets::agent::character_data::InventoryItem;
 use packets::agent::inventory::{
-    InventoryOperationRequest, PetBagMoveRequest, PetBagPutRequest, PetBagTakeRequest,
+    InventoryOperationRequest, PetBagDropRequest, PetBagMoveRequest, PetBagPutRequest,
+    PetBagTakeRequest,
 };
 use packets::agent::pet::COS_INVENTORY_PAGE_SLOTS;
 
@@ -213,6 +215,26 @@ pub fn finish_cos_carry(
     carry.end(&ghosts, &mut commands);
 }
 
+/// What is let go over the world is to lie on the ground.
+pub fn throw_away(
+    mouse: Res<ButtonInput<MouseButton>>,
+    state: Res<CosState>,
+    ghosts: Query<Entity, With<DragGhost>>,
+    out: NetOut,
+    mut carry: ResMut<CosCarry>,
+    mut commands: Commands,
+) {
+    let Some((cos, item)) = carry.item(&state).filter(|_| let_go(&mouse)) else {
+        return;
+    };
+    let request = PetBagDropRequest {
+        cos_unique_id: cos.unique_id,
+        slot: item.slot,
+    };
+    out.send(InventoryOperationRequest::PetToGround(request));
+    carry.end(&ghosts, &mut commands);
+}
+
 /// The tooltip is about the item of the bag under the pointer, unless one is on the cursor.
 pub fn tell_tooltip(
     bag: CosBag,
@@ -411,6 +433,19 @@ mod tests {
             assert_eq!(sent(&mut world), frames, "{over}");
             assert_eq!(world.get_entity(ghost).is_ok(), still_lifted, "{over}");
         }
+    }
+
+    #[test]
+    fn what_is_let_go_over_the_world_is_to_lie_there() {
+        let (mut world, _peer) = open_bag();
+        world.insert_resource(CosCarry(Some((11, 2))));
+        let ghost = world.spawn(DragGhost).id();
+        let_go_now(&mut world);
+
+        world.run_system_once(throw_away).expect("the system runs");
+        assert_eq!(sent(&mut world), [(0x7034, vec![18, 11, 0, 0, 0, 2])]);
+        assert_eq!(world.resource::<CosCarry>().0, None);
+        assert!(world.get_entity(ghost).is_err());
     }
 
     #[test]

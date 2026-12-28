@@ -3,7 +3,8 @@ use std::sync::Arc;
 
 use packets::agent::entity_spawn::{parse_single_spawn, SpawnKind, SpawnedEntity};
 use packets::agent::ingame::{
-    LogoutRequest, LogoutResponse, LogoutSuccess, MovementRequest, TalkRequest, TalkResponse,
+    LogoutRequest, LogoutResponse, LogoutSuccess, MovementAngleRequest, MovementRequest,
+    TalkRequest, TalkResponse,
 };
 use packets::agent::inventory::{InventoryMoveRequest, InventoryOperationRequest};
 use packets::agent::spawn_reader::GuildTag;
@@ -411,7 +412,7 @@ fn a_character_stirs_with_all_it_does() {
     let monster = world.monsters().next().expect("it is placed").0;
     let stirred = |world: &mut World| std::mem::take(&mut world.state_mut::<Stirred>().0);
 
-    testing::send(&mut world, s, MovementRequest::ToAngle { angle: 9 });
+    testing::send(&mut world, s, MovementAngleRequest { angle: 9 });
     assert!(stirred(&mut world).is_empty());
     let goal = MovementRequest::ToLocation {
         region: testing::REGION,

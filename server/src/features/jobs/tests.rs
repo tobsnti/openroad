@@ -2,23 +2,29 @@
 //! hunters.
 
 use packets::agent::cape::CapeRequest;
+use packets::agent::character_data::ItemTypeData;
 use packets::agent::entity_spawn::SpawnKind;
 use packets::agent::ingame::LogoutRequest;
 use packets::agent::inventory::{InventoryMoveRequest, InventoryOperationRequest};
 use packets::agent::job::{
     job_error, Job, JobAliasRequest, JobAliasResponse, JobHistoryRequest, JobHistoryResponse,
     JobJoinRequest, JobJoinResponse, JobLeaveRequest, JobLeaveResponse, JobProgress,
-    JOB_ALIAS_CHECK, JOB_ALIAS_TAKE,
+    JobProgressUpdate, JOB_ALIAS_CHECK, JOB_ALIAS_TAKE,
 };
 use packets::agent::prelude::{CharacterPointsUpdate, MovementRequest};
 use packets::Packet;
 
-use super::{Careers, BEGINNER};
+use super::experience::gain;
+use super::{has_job, Careers, BEGINNER};
 use crate::features::combat::api::engage;
+use crate::features::testing::scene::TRADE_GOOD;
+use crate::features::testing::transport::{add_transport, SUITS};
 use crate::features::testing::{
     character, enter, frames, loading, npc, npc_row, of, on_store, own_record, record, row, send,
     shard, steps, wire, REGION,
 };
+use crate::held::held_item;
+use crate::placed::{lay, Dropped};
 use crate::refdata::RefData;
 use crate::store::{AccountId, Character, Item};
 use crate::tick::STEPS_PER_SECOND;
@@ -34,6 +40,12 @@ const HUNTERS_SUIT: u32 = 2170;
 const SUIT: u8 = 8;
 const TEN_SECONDS: u64 = 10 * STEPS_PER_SECOND;
 
+/// What the levels 1, 2 and 7 of a job need stands in the last column.
+const LEVELS: &str = "\
+    1\t118\t1\t0\t0\t24\t10\r\n\
+    2\t470\t1\t0\t0\t24\t20\r\n\
+    7\t9999\t5\t0\t0\t24\t30\r\n";
+
 fn refdata() -> RefData {
     let mut refdata = RefData::default();
     for (id, name) in [(TRADERS, "NPC_CH_DOCTOR"), (HUNTERS, "NPC_CH_GENARAL_SW")] {
@@ -41,12 +53,17 @@ fn refdata() -> RefData {
         let row = format!("{id}\t25000\t980.0\t0.0\t1419.0\r\n");
         refdata.add_npcs(&row).unwrap();
     }
-    for (id, job) in [(TRADERS_SUIT, "1"), (HUNTERS_SUIT, "3")] {
-        let (id, of_job) = (id.to_string(), [(9, "3"), (10, "1"), (11, "7"), (12, job)]);
+    for (id, [a, b, c]) in [
+        (TRADERS_SUIT, ["1", "7", "1"]),
+        (HUNTERS_SUIT, ["1", "7", "3"]),
+        (TRADE_GOOD, ["3", "8", "1"]),
+    ] {
+        let (id, type_ids) = (id.to_string(), [(9, "3"), (10, a), (11, b), (12, c)]);
         let for_all = [(1, id.as_str()), (14, "3"), (57, "1"), (58, "2")];
-        let columns = [of_job, for_all].concat();
+        let columns = [type_ids, for_all].concat();
         refdata.add_items(&row(160, &columns)).unwrap();
     }
+    refdata.add_levels(LEVELS).unwrap();
     refdata
 }
 
@@ -319,6 +336,34 @@ fn a_fight_bars_the_way_out_of_a_suit_and_of_the_game() {
     assert_eq!(logout, [(0xB005, vec![2, 1, 8])]);
 }
 
+/// In their suits a thief and who is none are enemies, without a cape.
+#[test]
+fn a_thief_is_the_enemy_of_the_traders_and_the_hunters() {
+    let mut refdata = RefData::default();
+    add_transport(&mut refdata, "1");
+    let [trader, thief, hunter] = SUITS;
+    let wearers = [
+        ("Hero", trader),
+        ("Kiro", thief),
+        ("Rin", hunter),
+        ("Bela", thief),
+    ];
+    let wearers = wearers.map(|(name, suit)| Character {
+        equipment: vec![Item::one(SUIT, suit)],
+        ..character(name, 969.0, 1419.0)
+    });
+    let (world, entered) = shard(refdata, |_| {}, wearers.into());
+    let [trader, thief, hunter, other] = [0, 1, 2, 3].map(|at| entered[at].1);
+    for (a, b, foes) in [
+        (trader, thief, true),
+        (thief, hunter, true),
+        (trader, hunter, false),
+        (thief, other, false),
+    ] {
+        assert_eq!([world.foes(a, b), world.foes(b, a)], [foes; 2]);
+    }
+}
+
 /// The suit of its own job, once it has an alias, and not over a cape. In the suit
 /// it takes no cape, keeps its alias and stays in the guild.
 #[test]
@@ -351,6 +396,31 @@ fn a_suit_is_for_who_has_the_job_and_an_alias() {
     assert_eq!(leave(&mut world, hero, TRADERS), stays);
 }
 
+/// In the bag and on the ground a good bears the alias its buyer has now.
+#[test]
+fn a_good_bears_the_alias_of_who_bought_it() {
+    let (mut world, hero, kiro) = fox();
+    let good = Item {
+        bought_by: 1,
+        ..Item::new(15, TRADE_GOOD, 5)
+    };
+    let held = held_item(&good, &world).expect("a good is known");
+    let ItemTypeData::TradeGood { buyer, .. } = held.data else {
+        panic!("a good");
+    };
+    assert_eq!(buyer, "Fox");
+
+    let uid = world.uid(hero).unwrap();
+    let here = world.player(uid).unwrap().character.position;
+    lay(&mut world, Dropped::Item(good), uid, here, None);
+    let on_the_ground = world.ground_items().next().unwrap().0;
+    let shown = record(&mut world, kiro, on_the_ground);
+    let SpawnKind::Item { name, .. } = shown.kind else {
+        panic!("an item");
+    };
+    assert_eq!(name.as_deref(), Some("Fox"));
+}
+
 /// The next server finds Hero as a trader called Fox, and tells Hero so and Kiro,
 /// who does not learn her name while she wears her suit. The store would refuse to
 /// erase Hero with a row of the jobs left.
@@ -371,13 +441,46 @@ fn a_job_outlives_the_server_and_goes_with_the_character() {
     let uid = world.uid(hero).unwrap();
     let shown = record(&mut world, kiro, uid);
     assert_eq!(shown.name.as_deref(), Some("Fox"));
-    let SpawnKind::Player { bytes, .. } = shown.kind else {
+    let SpawnKind::Player {
+        bytes, equipment, ..
+    } = shown.kind
+    else {
         panic!("a player");
     };
     assert_eq!((bytes.job, bytes.job_level), (1, 1));
+    assert_eq!(equipment, [(TRADERS_SUIT, 0)]);
 
     let character = world.player(uid).unwrap().character.clone();
     world.disconnect(hero);
     world.act(|world| world.erase_character(AccountId(1), &character));
     assert_eq!(world.state::<Careers>().0.iter().count(), 0);
+}
+
+/// The rest stays, even where it is enough for one more level. Nobody rises above the last
+/// level, and who has no job learns nothing.
+#[test]
+fn who_learns_enough_rises_by_one_level() {
+    let (mut world, hero, kiro) = town();
+    let [thief, idle] = [hero, kiro].map(|session| world.uid(session).unwrap());
+    let mut after = |level, experience, amount| {
+        world.act(|world| {
+            let before = JobProgress { level, experience };
+            has_job(world, thief, Job::Thief, before);
+            gain(world, thief, amount);
+        });
+        frames(&mut world, hero)
+    };
+    let told = |level, experience| {
+        vec![wire(JobProgressUpdate {
+            job: Job::Thief as u8,
+            progress: JobProgress { level, experience },
+        })]
+    };
+    assert_eq!(after(1, 3, 6), told(1, 9));
+    assert_eq!(after(1, 3, 7), told(2, 0));
+    assert_eq!(after(1, 3, 100), told(2, 93));
+    assert_eq!(after(7, 29, 5), told(7, 34));
+
+    world.act(|world| gain(world, idle, 100));
+    assert!(frames(&mut world, kiro).is_empty());
 }

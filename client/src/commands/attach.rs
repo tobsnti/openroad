@@ -5,16 +5,17 @@ use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::system::Command;
 use bevy::log::{debug, trace, warn};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
-use bevy::prelude::{Entity, Handle, Mesh, Mut, Name, Quat, Transform, Visibility, World};
+use bevy::prelude::{
+    Component, Entity, Handle, Mesh, Mut, Name, Quat, Transform, Visibility, World,
+};
 
 use crate::assets::bms::BmsAsset;
 use crate::assets::bmt::material::JMXVBMT;
 use crate::assets::bsk::BskAsset;
-use crate::assets::bsr::bsr::ResAttachInfo;
 use crate::assets::bsr::resource::SroResource;
+use crate::commands::outfit::{self, CostumeClips, Worn};
 use crate::commands::{
-    MeshIndexMap, PreparedMeshGroups, ReversedWinding, SkeletonBinding, SpawnResource,
-    SpawnedFromResource,
+    PreparedMeshGroups, ReversedWinding, SkeletonBinding, SpawnResource, SpawnedFromResource,
 };
 use crate::plugins::map::objects::{SroBindPoses, SroMaterialVariants, SroMeshes, VariantSources};
 
@@ -31,7 +32,13 @@ pub struct AttachResource {
     /// The wrapper entity a character `SpawnResource` created, carrying the
     /// [`SkeletonBinding`] of the character's bones.
     pub character_wrapper: Entity,
+    pub worn: Worn,
+    pub clips: Option<CostumeClips>,
 }
+
+/// The body a piece with bones of its own hangs on.
+#[derive(Component)]
+pub struct WornBy(pub Entity);
 
 impl Command for AttachResource {
     type Out = ();
@@ -85,7 +92,7 @@ impl AttachResource {
         let name = resource.object_info.name.clone();
         let has_skeleton = resource.skeleton.is_some();
         let attachment_bone = resource.attachment_bone.clone();
-        let item_attach = resource.attach_info.clone();
+        let model = self.item.id();
 
         // Attachments hang under the character (which is mirrored on X), so they
         // reverse their winding exactly when the character does. Inherit the
@@ -111,11 +118,13 @@ impl AttachResource {
         if has_skeleton {
             // items with their own skeleton (e.g. weapons) hang onto a single
             // bone of the character and bring their own bones/meshes
-            let Some(bone_name) = attachment_bone else {
-                warn!("item {} has a skeleton but no attachment bone", name);
-                return;
+            let bone_name = attachment_bone.unwrap_or_default();
+            let hung_on = if bone_name.is_empty() {
+                Some(self.character_wrapper)
+            } else {
+                binding.bones.get(&bone_name).copied()
             };
-            let Some(bone_entity) = binding.bones.get(&bone_name).copied() else {
+            let Some(bone_entity) = hung_on else {
                 warn!(
                     "attachment bone {} of item {} not found in character skeleton",
                     bone_name, name
@@ -126,7 +135,7 @@ impl AttachResource {
             // the item root bone's transform (e.g. a blade's 180° flip) gets
             // cancelled by the inverse bind pose during skinning, but the
             // original engine applies it - so it has to go on the wrapper
-            let mut root_transform = resource
+            let root_origin = resource
                 .skeleton
                 .as_ref()
                 .and_then(|s| world.resource::<Assets<BskAsset>>().get(s))
@@ -135,8 +144,9 @@ impl AttachResource {
                 // parent field, so `find(is_empty)` picked an arbitrary one
                 // and lost the synthetic `[root]` transform (#280).
                 .and_then(|skeleton| skeleton.root_bone())
-                .map(|root| Transform::from_matrix(root.get_origin_matrix()))
+                .map(|root| root.get_origin_matrix())
                 .unwrap_or_default();
+            let mut root_transform = Transform::from_matrix(root_origin);
 
             // NOTE: this note used to say characters "now carry" the world's
             // `scale.x = -1` mirror. That was only half true — the char-select
@@ -192,9 +202,8 @@ impl AttachResource {
                     root_transform.rotation =
                         HAND_GRIP * Quat::from_rotation_y(std::f32::consts::PI);
                 }
-            } else {
-                // Non-hand skeleton attachments - the garment "talisman" paper
-                // wards on the neck. The wards are modelled extending along the
+            } else if bone_name.contains("Neck") {
+                // The paper wards of a garment, its "talisman": modelled extending along the
                 // item's local +X; the neck bone's local +Y is world up, so a
                 // -90 deg turn about Z sends +X to world-down and the wards hang
                 // vertically beside the shoulders. The item's own root origin
@@ -213,9 +222,18 @@ impl AttachResource {
                     rotation *= Quat::from_rotation_x(std::f32::consts::PI);
                 }
                 root_transform.rotation = rotation;
+            } else if bone_name.is_empty() {
+                // The demon of the Saytan Dress names no bone: its model has it where it belongs,
+                // behind the shoulders of a body.
+                root_transform = Transform::IDENTITY;
+            } else {
+                // Wings on the back and hats on the head: the root bone of the piece lies on the
+                // bone it hangs on. That of the Fairy Dress is at y 12.7 of its own model, which
+                // is where a body has its `Bip01 Spine1`.
+                root_transform = Transform::from_matrix(root_origin.inverse());
             }
 
-            SpawnResource {
+            let piece = SpawnResource {
                 resource: self.item,
                 transform: root_transform,
                 parent: Some(bone_entity),
@@ -231,6 +249,10 @@ impl AttachResource {
                 meshes,
                 inverse_bindposes,
             );
+            if let Some(piece) = piece {
+                let worn_by = WornBy(self.character_wrapper);
+                world.entity_mut(piece).insert(worn_by);
+            }
             trace!("attached {} to bone {}", name, bone_name);
         } else {
             // clothes/armor bring no skeleton of their own: their meshes are
@@ -308,98 +330,7 @@ impl AttachResource {
             trace!("attached {} to character skeleton", name);
         }
 
-        // the item now occupies body part slots, so the character's default
-        // look of those parts (naked torso, hair, ...) has to be hidden
-        if let Some(item_attach) = item_attach {
-            Self::set_replaced_meshes_visibility(
-                world,
-                self.character_wrapper,
-                &item_attach,
-                &name,
-                Visibility::Hidden,
-            );
-        }
-    }
-}
-
-impl AttachResource {
-    fn set_replaced_meshes_visibility(
-        world: &mut World,
-        character_wrapper: Entity,
-        item_attach: &ResAttachInfo,
-        item_name: &str,
-        visibility: Visibility,
-    ) {
-        // only REPLACE (1) items supplant the character's default look; ADD
-        // (2) items are overlays worn on top of bare skin (bracers over the
-        // forearm, shoulder pads, capes, ...)
-        if item_attach.attach_method != 1 {
-            return;
-        }
-
-        let Some(char_handle) = world
-            .entity(character_wrapper)
-            .get::<SpawnedFromResource>()
-            .map(|r| r.0.clone())
-        else {
-            warn!("character wrapper has no resource handle, cannot hide replaced meshes");
-            return;
-        };
-        let Some(char_resource) = world
-            .resource::<Assets<SroResource>>()
-            .get(char_handle.id())
-        else {
-            warn!(
-                "failed to get character resource for: {:?}",
-                char_handle.path()
-            );
-            return;
-        };
-        // without attach info the character has no default part meshes that
-        // could be replaced
-        let Some(char_attach) = &char_resource.attach_info else {
-            return;
-        };
-
-        let mesh_indices = item_attach
-            .slots
-            .iter()
-            .filter_map(|(slot_id, _)| {
-                // e.g. weapon slots have no default look on the character
-                char_attach
-                    .slots
-                    .iter()
-                    .find(|(s, _)| s == slot_id)
-                    .map(|(_, mesh_idx)| *mesh_idx)
-            })
-            .collect::<Vec<_>>();
-
-        let Some(mesh_map) = world.entity(character_wrapper).get::<MeshIndexMap>() else {
-            warn!("character wrapper has no mesh index map, cannot hide replaced meshes");
-            return;
-        };
-        let mesh_entities = mesh_indices
-            .iter()
-            .filter_map(|idx| match mesh_map.0.get(idx) {
-                Some(entity) => Some(*entity),
-                None => {
-                    warn!("mesh {} not found on character", idx);
-                    None
-                }
-            })
-            .collect::<Vec<_>>();
-
-        for entity in mesh_entities {
-            world.entity_mut(entity).insert(visibility);
-        }
-        if !mesh_indices.is_empty() {
-            trace!(
-                "set default meshes {:?} replaced by {} to {:?}",
-                mesh_indices,
-                item_name,
-                visibility
-            );
-        }
+        outfit::put_on(world, self.character_wrapper, model, self.worn, self.clips);
     }
 }
 
@@ -407,7 +338,7 @@ impl AttachResource {
 /// the same item resource spawned under the character (matched by the
 /// [`SpawnedFromResource`] tag anywhere in the wrapper's subtree, which covers
 /// both boned weapons under a hand bone and skinned clothes under the wrapper)
-/// and re-shows the character's default part meshes the item had replaced.
+/// and shows again what the item had covered.
 pub struct DetachResource {
     pub item: Handle<SroResource>,
     /// The same wrapper entity the attach targeted (the character's
@@ -447,26 +378,6 @@ impl Command for DetachResource {
             );
         }
 
-        // Bring the replaced default look (naked torso, hair, ...) back.
-        let item_attach = world
-            .resource::<Assets<SroResource>>()
-            .get(self.item.id())
-            .and_then(|resource| resource.attach_info.clone());
-        if let Some(item_attach) = item_attach {
-            if item_attach.attach_method == 1 {
-                let name = self
-                    .item
-                    .path()
-                    .map(|p| p.to_string())
-                    .unwrap_or_else(|| "<unknown item>".into());
-                AttachResource::set_replaced_meshes_visibility(
-                    world,
-                    self.character_wrapper,
-                    &item_attach,
-                    &name,
-                    Visibility::Inherited,
-                );
-            }
-        }
+        outfit::take_off(world, self.character_wrapper, self.item.id());
     }
 }

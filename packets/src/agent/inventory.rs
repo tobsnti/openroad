@@ -72,6 +72,8 @@ pub enum InventoryOperationRequest {
     DropGold(GoldDropRequest),
     #[sro_packet(value = 16)]
     PetToPet(PetBagMoveRequest),
+    #[sro_packet(value = 18)]
+    PetToGround(PetBagDropRequest),
     #[sro_packet(value = 19)]
     BuyIntoPet(CargoBuyRequest),
     #[sro_packet(value = 20)]
@@ -96,28 +98,39 @@ pub enum InventoryOperationRequest {
     InventoryGoldToGuildStorage(GuildStorageGoldPutRequest),
     #[sro_packet(value = 33)]
     GuildStorageGoldToInventory(GuildStorageGoldTakeRequest),
-    /// Op 35 (`0x23`) — take a costume **off**: avatar `source` → inventory
-    /// `target`.
-    ///
-    /// `[U]`, and the mark is measured rather than assumed: across all 13
-    /// `packet_dump` roots on this machine there is exactly **one** `0x7034`
-    /// capture (7 frames, `or-gate/packet_dump/c2s/0x7034.log`) and **every
-    /// one of them is op 8** (buy). So neither avatar op has ever been on the
-    /// wire here, and the body below rests on the original's own item-move
-    /// builder, not on a frame.
-    ///
-    /// What that builder does, for the avatar container `0x4E`: the same arm
-    /// that writes ops 2/3/26/27 writes **two bare slot bytes** and returns —
-    /// `+3 = source`, `+4 = target` — so there is no quantity here. An avatar
-    /// move is whole-slot, exactly as the pet ops above are, and for the same
-    /// reason: the response layout carries no count either.
     #[sro_packet(value = 35)]
-    AvatarToInventory { source: u8, target: u8 },
-    /// Op 36 (`0x24`) — put a costume **on**: inventory `source` → avatar
-    /// `target`. Same arm and therefore the same two bytes as op 35 with the
-    /// slots swapped. `[U]`, see op 35.
+    AvatarToInventory(CostumeOffRequest),
     #[sro_packet(value = 36)]
-    InventoryToAvatar { source: u8, target: u8 },
+    InventoryToAvatar(CostumeOnRequest),
+}
+
+/// Op 35 of 0x7034: take off the costume in avatar slot `source`. The server
+/// picks the slot of the bag, whatever `target` says
+/// `[F OpenVSRO, e404152d5: CGObjPC::DetachAvatarItem]`. No capture holds one.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct CostumeOffRequest {
+    pub source: u8,
+    pub target: u8,
+}
+
+impl SubKind for CostumeOffRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 35;
+}
+
+/// Op 36 of 0x7034: put on the costume in inventory `source`. `target` is an
+/// avatar slot, 0 to 4, and says nothing of the kind: the original's client
+/// names the first free one, and 4 for a devil's spirit
+/// `[F OpenVSRO, e404152d5: CIFEquipment::DefaultReject]`. No capture holds one.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct CostumeOnRequest {
+    pub source: u8,
+    pub target: u8,
+}
+
+impl SubKind for CostumeOnRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 36;
 }
 
 /// Op 0 of 0x7034: move `amount` of what lies in inventory `source` to
@@ -330,6 +343,19 @@ pub struct PetBagMoveRequest {
 impl SubKind for PetBagMoveRequest {
     type Whole = InventoryOperationRequest;
     const KIND: u8 = 16;
+}
+
+/// Op 18 of 0x7034: drop the whole of `slot` of a transport's bag on the ground
+/// `[F OpenVSRO, e404152d5]`. No capture holds one.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct PetBagDropRequest {
+    pub cos_unique_id: u32,
+    pub slot: u8,
+}
+
+impl SubKind for PetBagDropRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 18;
 }
 
 /// Op 19 of 0x7034: buy a trade good as [`StoreBuyRequest`] does, into the bag of a
@@ -842,6 +868,28 @@ pub struct ChainedMove {
 /// Width of one [`ChainedMove`] on the wire.
 const CHAINED_MOVE_LEN: usize = 5;
 
+/// A count and as many moves. Read are those that `body` holds whole, so that one
+/// that ends early costs only the last.
+fn read_chained(body: &[u8]) -> Vec<ChainedMove> {
+    let (count, records) = body.split_first().map_or((0, body), |(n, rest)| (*n, rest));
+    let records = records.chunks_exact(CHAINED_MOVE_LEN).take(count.into());
+    let read = |record: &[u8]| ChainedMove {
+        op: record[0],
+        source: record[1],
+        target: record[2],
+        amount: u16::from_le_bytes([record[3], record[4]]),
+    };
+    records.map(read).collect()
+}
+
+fn put_chained(buf: &mut BytesMut, chained: &[ChainedMove]) {
+    buf.put_u8(chained.len() as u8);
+    for record in chained {
+        buf.put_slice(&[record.op, record.source, record.target]);
+        buf.put_u16_le(record.amount);
+    }
+}
+
 /// The per-operation payload of a successful [`InventoryOperationResponse`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum InventoryOperationResult {
@@ -984,6 +1032,9 @@ pub enum InventoryOperationResult {
         target: u8,
         amount: u16,
     },
+    /// Op 18 — what lay in `slot` of the pet's bag is on the ground, the answer to a
+    /// [`PetBagDropRequest`] `[F OpenVSRO, e404152d5]`.
+    PetToGround { cos_unique_id: u32, slot: u8 },
     /// Op 19 — `quantity` of the good at `tab` and `slot` of the store landed in the
     /// `destinations` of the pet's bag. What op 8 has, after the pet's unique id and
     /// without a rent `[F OpenVSRO, e404152d5]`.
@@ -1018,17 +1069,23 @@ pub enum InventoryOperationResult {
         inventory_slot: u8,
         pet_slot: u8,
     },
-    /// Op 35 — the costume moved out of the avatar container into the bag.
-    ///
-    /// `[U]`, same reading as the request (`InventoryOperationRequest::
-    /// AvatarToInventory`): the client's own serializer answers this op on the
-    /// arm that writes `+2 u8, +3 u8` and then the repeated-slot list op 0's
-    /// ack also carries. Only the two slots are decoded, and the list is
-    /// ignored exactly as op 0 ignores it.
-    AvatarToInventory { source: u8, target: u8 },
-    /// Op 36 — the bag item moved into the avatar container. Same arm and
-    /// layout as op 35. `[U]`.
-    InventoryToAvatar { source: u8, target: u8 },
+    /// Op 35 — the costume in avatar slot `source` lies in slot `target` of the
+    /// bag. `chained` is as in [`Self::Move`]: a dress takes its attachment along
+    /// `[F OpenVSRO, e404152d5: STORAGE_UPDATE::Write]`. No capture holds one.
+    AvatarToInventory {
+        source: u8,
+        target: u8,
+        amount: u16,
+        chained: Vec<ChainedMove>,
+    },
+    /// Op 36 — the item in slot `source` of the bag is worn in avatar slot
+    /// `target`. The same form as op 35, `chained` is empty.
+    InventoryToAvatar {
+        source: u8,
+        target: u8,
+        amount: u16,
+        chained: Vec<ChainedMove>,
+    },
     /// Op 28 — a pet picked something up for the character's inventory:
     /// `cosUid:u32`, then what op 6 has, for gold too (slot 0xFE, amount `u32`)
     /// `[F OpenVSRO, e404152d5]`. xBot reads nothing behind slot 0xFE.
@@ -1267,30 +1324,29 @@ impl TryFrom<Bytes> for InventoryOperationResponse {
         }
         let op = *value.get(1).ok_or_else(short)?;
         let operation = match op {
-            0 if value.len() >= 7 => {
-                // value[6] is the count of server-initiated moves appended
-                // after it, not an unknown byte — see `Move::chained`. Read as
-                // many as the body actually holds so a truncated or
-                // longer-than-expected tail degrades instead of panicking.
-                let count = value[6] as usize;
-                let mut chained = Vec::with_capacity(count.min(4));
-                for index in 0..count {
-                    let at = 7 + index * CHAINED_MOVE_LEN;
-                    let Some(record) = value.get(at..at + CHAINED_MOVE_LEN) else {
-                        break;
-                    };
-                    chained.push(ChainedMove {
-                        op: record[0],
-                        source: record[1],
-                        target: record[2],
-                        amount: u16::from_le_bytes(record[3..5].try_into().unwrap()),
-                    });
-                }
-                InventoryOperationResult::Move {
-                    source: value[2],
-                    target: value[3],
-                    amount: u16::from_le_bytes(value[4..6].try_into().unwrap()),
-                    chained,
+            0 | 35 | 36 if value.len() >= 7 => {
+                let (source, target) = (value[2], value[3]);
+                let amount = u16::from_le_bytes([value[4], value[5]]);
+                let chained = read_chained(&value[6..]);
+                match op {
+                    0 => InventoryOperationResult::Move {
+                        source,
+                        target,
+                        amount,
+                        chained,
+                    },
+                    35 => InventoryOperationResult::AvatarToInventory {
+                        source,
+                        target,
+                        amount,
+                        chained,
+                    },
+                    _ => InventoryOperationResult::InventoryToAvatar {
+                        source,
+                        target,
+                        amount,
+                        chained,
+                    },
                 }
             }
             7 if value.len() >= 3 => InventoryOperationResult::Drop { slot: value[2] },
@@ -1385,6 +1441,10 @@ impl TryFrom<Bytes> for InventoryOperationResponse {
                 target: value[7],
                 amount: u16::from_le_bytes(value[8..10].try_into().unwrap()),
             },
+            18 if value.len() >= 7 => InventoryOperationResult::PetToGround {
+                cos_unique_id: u32::from_le_bytes(value[2..6].try_into().unwrap()),
+                slot: value[6],
+            },
             19 if value.len() >= 9 && value.len() >= 11 + usize::from(value[8]) => {
                 let quantity = 9 + usize::from(value[8]);
                 InventoryOperationResult::BuyIntoPet {
@@ -1411,16 +1471,6 @@ impl TryFrom<Bytes> for InventoryOperationResponse {
                 cos_unique_id: u32::from_le_bytes(value[2..6].try_into().unwrap()),
                 inventory_slot: value[6],
                 pet_slot: value[7],
-            },
-            // The two avatar ops: two bare slots, and whatever list follows is
-            // ignored the way op 0's is.
-            35 if value.len() >= 4 => InventoryOperationResult::AvatarToInventory {
-                source: value[2],
-                target: value[3],
-            },
-            36 if value.len() >= 4 => InventoryOperationResult::InventoryToAvatar {
-                source: value[2],
-                target: value[3],
             },
             28 if value.len() >= 7 => InventoryOperationResult::GroundToPetToInventory {
                 cos_unique_id: u32::from_le_bytes(value[2..6].try_into().unwrap()),
@@ -1451,17 +1501,9 @@ impl From<InventoryOperationResponse> for Bytes {
                 amount,
                 chained,
             }) => {
-                buf.put_u8(0);
-                buf.put_u8(source);
-                buf.put_u8(target);
+                buf.put_slice(&[0, source, target]);
                 buf.put_u16_le(amount);
-                buf.put_u8(chained.len() as u8);
-                for record in chained {
-                    buf.put_u8(record.op);
-                    buf.put_u8(record.source);
-                    buf.put_u8(record.target);
-                    buf.put_u16_le(record.amount);
-                }
+                put_chained(&mut buf, &chained);
             }
             Some(InventoryOperationResult::Drop { slot }) => {
                 buf.put_u8(7);
@@ -1598,6 +1640,14 @@ impl From<InventoryOperationResponse> for Bytes {
                 buf.put_u8(target);
                 buf.put_u16_le(amount);
             }
+            Some(InventoryOperationResult::PetToGround {
+                cos_unique_id,
+                slot,
+            }) => {
+                buf.put_u8(18);
+                buf.put_u32_le(cos_unique_id);
+                buf.put_u8(slot);
+            }
             Some(InventoryOperationResult::BuyIntoPet {
                 cos_unique_id,
                 tab,
@@ -1647,15 +1697,25 @@ impl From<InventoryOperationResponse> for Bytes {
                 buf.put_u8(inventory_slot);
                 buf.put_u8(pet_slot);
             }
-            Some(InventoryOperationResult::AvatarToInventory { source, target }) => {
-                buf.put_u8(35);
-                buf.put_u8(source);
-                buf.put_u8(target);
+            Some(InventoryOperationResult::AvatarToInventory {
+                source,
+                target,
+                amount,
+                chained,
+            }) => {
+                buf.put_slice(&[35, source, target]);
+                buf.put_u16_le(amount);
+                put_chained(&mut buf, &chained);
             }
-            Some(InventoryOperationResult::InventoryToAvatar { source, target }) => {
-                buf.put_u8(36);
-                buf.put_u8(source);
-                buf.put_u8(target);
+            Some(InventoryOperationResult::InventoryToAvatar {
+                source,
+                target,
+                amount,
+                chained,
+            }) => {
+                buf.put_slice(&[36, source, target]);
+                buf.put_u16_le(amount);
+                put_chained(&mut buf, &chained);
             }
             Some(InventoryOperationResult::GroundToPetToInventory {
                 cos_unique_id,
@@ -2299,37 +2359,36 @@ mod tests {
         assert_eq!(back, bytes);
     }
 
-    /// The two avatar ops (35/36): two bare slots, nothing else, and the
-    /// round-trip holds. `[U]` — no capture of either exists on this machine
-    /// (one `0x7034` dump, 7 frames, all op 8), so this pins the reading, not
-    /// a frame.
+    /// Ops 35 and 36 have what op 0 has: here a dress goes off to slot 13, and its
+    /// attachment to slot 14.
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
     #[test]
-    fn the_avatar_ops_carry_two_bare_slots() {
-        // op 35 — take off: avatar slot 2 -> bag slot 14
-        let bytes = Bytes::from_static(&[0x01, 35, 2, 14]);
-        let response = InventoryOperationResponse::try_from(bytes.clone()).unwrap();
-        assert_eq!(
-            response.operation,
-            Some(InventoryOperationResult::AvatarToInventory {
-                source: 2,
-                target: 14,
-            })
-        );
-        let back: Bytes = response.into();
-        assert_eq!(back, bytes);
-
-        // op 36 — put on: the same two bytes with the slots swapped
-        let bytes = Bytes::from_static(&[0x01, 36, 14, 2]);
-        let response = InventoryOperationResponse::try_from(bytes.clone()).unwrap();
-        assert_eq!(
-            response.operation,
-            Some(InventoryOperationResult::InventoryToAvatar {
-                source: 14,
-                target: 2,
-            })
-        );
-        let back: Bytes = response.into();
-        assert_eq!(back, bytes);
+    fn a_dress_takes_its_attachment_along() {
+        let chained = vec![ChainedMove {
+            op: 35,
+            source: 2,
+            target: 14,
+            amount: 0,
+        }];
+        let off = InventoryOperationResult::AvatarToInventory {
+            source: 1,
+            target: 13,
+            amount: 0,
+            chained,
+        };
+        let on = InventoryOperationResult::InventoryToAvatar {
+            source: 13,
+            target: 0,
+            amount: 0,
+            chained: Vec::new(),
+        };
+        let off_wire = Bytes::from_static(&[1, 35, 1, 13, 0, 0, 1, 35, 2, 14, 0, 0]);
+        let on_wire = Bytes::from_static(&[1, 36, 13, 0, 0, 0, 0]);
+        for (wire, operation) in [(off_wire, off), (on_wire, on)] {
+            let answer = InventoryOperationResponse::try_from(wire.clone()).unwrap();
+            assert_eq!(answer.operation, Some(operation));
+            assert_eq!(Bytes::from(answer), wire);
+        }
     }
 
     /// Ops 26/27 carry **no** quantity, so a pet<->inventory move is
@@ -3125,6 +3184,23 @@ mod tests {
                 amount: 5,
             })
         );
+    }
+
+    /// What a transport throws away is named alike in the request and in its answer.
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_transport_throws_away_with_op_18() {
+        let body = [18, 0x39, 0x05, 0, 0, 3];
+        assert_eq!(written_back(0x7034, &body)[..], body);
+
+        let answer = [&[1], &body[..]].concat();
+        let response = InventoryOperationResponse::try_from(Bytes::from(answer.clone())).unwrap();
+        let dropped = InventoryOperationResult::PetToGround {
+            cos_unique_id: 0x539,
+            slot: 3,
+        };
+        assert_eq!(response.operation, Some(dropped));
+        assert_eq!(written_back(0xB034, &answer)[..], answer);
     }
 
     /// A buy-back names the NPC and the place in the list. Only a refusal is

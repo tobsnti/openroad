@@ -307,6 +307,17 @@ pub fn change(controls: &mut [Element], id: i32, entry: &str, value: Value) {
     }
 }
 
+/// Put a control elsewhere than the file does, before it is drawn.
+pub fn place(controls: &mut [Element], id: i32, [x, y, width, height]: [i32; 4]) {
+    let rect = Value::Rect {
+        x,
+        y,
+        width,
+        height,
+    };
+    change(controls, id, "Rect", rect);
+}
+
 /// The size of the words on the screen.
 fn text_size() -> f32 {
     text_px(font_index_px(0), hud_scale())

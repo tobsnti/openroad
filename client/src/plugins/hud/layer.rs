@@ -44,11 +44,8 @@ pub const NOTICE: GlobalZIndex = above(QUESTION);
 pub const TOOLTIP: GlobalZIndex = above(NOTICE);
 /// What hangs at the pointer.
 pub const DRAGGED: GlobalZIndex = above(TOOLTIP);
-/// The dark of death, and over it the box that ends it.
-pub const DEATH: GlobalZIndex = above(DRAGGED);
-pub const DEATH_BOX: GlobalZIndex = above(DEATH);
 /// What belongs to the program and not to the game: menu, options, leaving.
-pub const SYSTEM: GlobalZIndex = above(DEATH_BOX);
+pub const SYSTEM: GlobalZIndex = above(DRAGGED);
 /// The box of a lost connection. Nothing under it can be used any more.
 pub const DISCONNECTED: GlobalZIndex = above(SYSTEM);
 /// The black between two scenes before the game.

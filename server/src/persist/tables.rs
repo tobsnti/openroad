@@ -4,7 +4,8 @@
 
 use std::collections::BTreeMap;
 
-use super::rows::{Reader, Row, Rows, Table, Value};
+use super::rows::{FromValue, Reader, Row, Rows, Table, Value};
+use crate::blue::{BlueValue, BlueValues};
 use crate::store::{AccountId, Character, Item, Position, Storage, Store, BAG_START};
 
 pub static ACCOUNTS: Table = Table {
@@ -88,6 +89,8 @@ pub static ITEMS: Table = Table {
         "plus",
         "max_durability_cut",
         "variance",
+        "blue",
+        "bought_by",
     ],
     unique: &["place", "owner", "slot"],
 };
@@ -367,8 +370,36 @@ pub fn add_items(rows: &mut Rows, (place, owner): (u8, u32), items: &[Item]) {
             item.plus.into(),
             item.max_durability_cut.into(),
             item.variance.into(),
+            item.blue.into(),
+            item.bought_by.into(),
         ];
         rows.add(&ITEMS, row);
+    }
+}
+
+impl From<BlueValues> for Value {
+    fn from(values: BlueValues) -> Value {
+        let values = values.iter();
+        Value::Ints(
+            values
+                .flat_map(|value| [value.option.into(), value.amount.into()])
+                .collect(),
+        )
+    }
+}
+
+impl FromValue for BlueValues {
+    fn from_value(value: &Value) -> Option<BlueValues> {
+        let Value::Ints(value) = value else {
+            return None;
+        };
+        let pairs = value.chunks(2).map(|pair| {
+            Some(BlueValue {
+                option: pair[0].try_into().ok()?,
+                amount: (*pair.get(1)?).try_into().ok()?,
+            })
+        });
+        BlueValues::of(&pairs.collect::<Option<Vec<_>>>()?)
     }
 }
 
@@ -393,6 +424,8 @@ pub fn read_items(
             plus: row.take()?,
             max_durability_cut: row.take()?,
             variance: row.take()?,
+            blue: row.take()?,
+            bought_by: row.take()?,
         });
     }
     items.sort_unstable_by_key(|item| item.slot);

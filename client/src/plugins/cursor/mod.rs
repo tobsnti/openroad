@@ -1,10 +1,11 @@
-use crate::plugins::capes::Foes;
 use crate::plugins::cos::{interacts_as_character, CosEntity};
 use crate::plugins::cursor::interactions::entity_select::HoveredEntity;
+use crate::plugins::foes::Foes;
 use crate::plugins::net::entities::RemoteEntity;
 use bevy::asset::LoadState;
 use bevy::picking::hover::HoverMap;
 use bevy::prelude::*;
+use bevy::ui::OverflowAxis;
 use bevy::window::{CursorIcon, CustomCursor, CustomCursorImage};
 use bevy_egui::EguiContexts;
 
@@ -32,6 +33,24 @@ pub fn pointer_over_ui(hover_map: Res<HoverMap>, ui_nodes: Query<(), With<Node>>
         .values()
         .flat_map(|hits| hits.keys())
         .any(|entity| ui_nodes.contains(*entity))
+}
+
+/// True when the pointer is over a list that scrolls. The wheel moves the list then, and the
+/// camera stays where it is. Over the rest of a window it is the camera's, as in the original
+/// [F OpenVSRO, e404152d5: `CIFScrollManager::OnMouseWheel`, `CGWnd::OnMouseWheel`].
+pub fn pointer_over_list(
+    hover_map: Res<HoverMap>,
+    nodes: Query<&Node>,
+    parents: Query<&ChildOf>,
+) -> bool {
+    let scrolls = |entity| {
+        let node = nodes.get(entity);
+        node.is_ok_and(|node| node.overflow.y == OverflowAxis::Scroll)
+    };
+    hover_map
+        .values()
+        .flat_map(|hits| hits.keys())
+        .any(|entity| scrolls(*entity) || parents.iter_ancestors(*entity).any(scrolls))
 }
 
 /// Which cursor image is (or should be) shown, resolved from the hover target.
@@ -195,5 +214,34 @@ fn move_cursor(
         };
 
         game_cursor_camera.cursor_ray = camera.viewport_to_world(camera_transform, position).ok();
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use bevy::picking::backend::HitData;
+    use bevy::picking::pointer::PointerId;
+
+    #[test]
+    fn the_wheel_belongs_to_the_list_around_the_row_under_the_pointer() {
+        let mut world = World::new();
+        for (overflow, of_the_list) in [(Overflow::scroll_y(), true), (Overflow::visible(), false)]
+        {
+            let around = world
+                .spawn(Node {
+                    overflow,
+                    ..default()
+                })
+                .id();
+            let row = world.spawn((Node::default(), ChildOf(around))).id();
+            let hits = [(row, HitData::new(row, 0.0, None, None))];
+            let mut hover_map = HoverMap::default();
+            hover_map.insert(PointerId::Mouse, hits.into_iter().collect());
+            world.insert_resource(hover_map);
+
+            let over_list = world.run_system_cached(pointer_over_list);
+            assert_eq!(over_list.expect("pointer_over_list failed"), of_the_list);
+        }
     }
 }

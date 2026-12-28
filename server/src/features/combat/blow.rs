@@ -10,15 +10,15 @@
 use std::collections::{BTreeMap, HashMap};
 
 use packets::agent::ingame::{
-    ActionKind, CharacterDied, DamageContent, ObjectActionUpdate, PerEntityDamage, SkillEnd,
-    SkillEvent, SkillPartDamage, BARS_SOURCE_DAMAGE,
+    ActionKind, DamageContent, ObjectActionUpdate, SkillEnd, SkillEvent, SkillPartDamage,
+    BARS_SOURCE_DAMAGE,
 };
 use packets::Packet;
 
 use super::attack::{self, seeing_both, CHARACTER_RADIUS, SWING_WORD};
 use super::damage::{self, Dice};
 use super::wear::{self, Hits};
-use super::{ailment, death, penalty, stance, target};
+use super::{ailment, death, penalty, stance, target, wall};
 use crate::casting;
 use crate::companion::Task;
 use crate::features::buff::api as buff;
@@ -68,10 +68,9 @@ fn striker(world: &World, uid: u32) -> Option<(u32, MonsterRef)> {
     monster.or_else(|| world.companion(uid).map(|c| (c.ref_id, c.data)))
 }
 
-/// The radius of the body of the character or companion `uid`.
+/// The radius of the body of the monster, the companion or the character `uid`.
 pub(crate) fn radius(world: &World, uid: u32) -> f32 {
-    let companion = world.companion(uid);
-    companion.map_or(CHARACTER_RADIUS, |companion| companion.data.radius)
+    striker(world, uid).map_or(CHARACTER_RADIUS, |(_, data)| data.radius)
 }
 
 /// The attacks of monster or companion `uid`. Most transports have none.
@@ -278,14 +277,15 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, Toll) {
     } = blow;
     let (_, data) = striker(world, by).expect("who strikes is there");
     let hitter = damage::monster_hitter(&data, &skill);
-    let blow = (hitter, target::guard(world, target, &skill));
+    let mut parts = [(hitter, target::guard(world, target, &skill))];
     let dice = &world.state::<Blows>().dice;
     let dice = dice.get(&by).and_then(|dice| dice.get(&skill.cast.skill));
     let mut dice = dice.copied().unwrap_or_default();
+    let walled = wall::takes(world, target, &skill, &mut parts, &mut dice);
     let mut shares = Shares::of(world, target, &skill);
     let mut hp = *target::hp(world, target);
     let (hits, dealt) = damage::roll(
-        &blow,
+        &parts[0],
         None,
         &skill,
         |amount| shares.kept(amount),
@@ -302,41 +302,40 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, Toll) {
     }
     let damage = Some(DamageContent {
         instance_count: skill.hits,
-        entities: vec![PerEntityDamage {
-            target: takes,
-            hits,
-        }],
+        entities: wall::told(takes, hits, walled).collect(),
     });
     (ActionKind::Attack { damage }, toll)
 }
 
 /// After the hits of `blow`: what they dealt a monster counts for who struck it
-/// ([`attack::lost`]), and a companion that has an attack fights who struck it, even if
-/// they dealt none, unless it fights already [F OpenVSRO, e404152d5]. One without goes on
-/// with what it is about. A character is [`hurt`].
+/// ([`attack::lost`]), and anybody else is [`hurt`].
 fn landed(world: &mut World, blow: &Blow, toll: Toll) {
     let uid = blow.target;
-    if world.monster(uid).is_some() {
-        if toll.dealt > 0 {
-            attack::lost(world, blow.by, uid, toll.dealt, BARS_SOURCE_DAMAGE);
-        }
-    } else if let Some(companion) = world.companion(uid) {
+    if world.monster(uid).is_none() {
+        hurt(world, uid, blow.skill.cast.skill, toll, blow.by);
+    } else if toll.dealt > 0 {
+        attack::lost(world, blow.by, uid, toll.dealt, BARS_SOURCE_DAMAGE);
+    }
+}
+
+/// After hits of `by` with `skill` on `uid`, a companion or a character. A companion that has
+/// an attack fights who struck it, even if they dealt none, unless it fights already
+/// [F OpenVSRO, e404152d5]. One without goes on with what it is about.
+///
+/// A character gets up if it sits, even if they dealt none [F OpenVSRO, e404152d5], and is in
+/// a fight, in the saddle too [U]; what it wears may lose a point and what it plays may end,
+/// then it has [`lost`] what they dealt, and after it the others their parts.
+pub(super) fn hurt(world: &mut World, uid: u32, skill: u32, toll: Toll, by: u32) {
+    if let Some(companion) = world.companion(uid) {
         if !matches!(companion.task, Task::Fights(_)) && !attacks(world, uid).is_empty() {
-            world.companion_mut(uid).expect("just seen").task = Task::Fights(blow.by);
+            world.companion_mut(uid).expect("just seen").task = Task::Fights(by);
         }
         if toll.dealt > 0 {
             world.tell_companion_hp(uid, BARS_SOURCE_DAMAGE);
         }
-    } else {
-        hurt(world, uid, blow.skill.cast.skill, toll, false);
+        return;
     }
-}
-
-/// After hits with `skill` on the character `uid`, those of a foe or of a monster: it gets
-/// up if it sits, even if they dealt none [F OpenVSRO, e404152d5], and is in a fight, in
-/// the saddle too [U]; what it wears may lose a point and what it plays may end, then it
-/// has [`lost`] what they dealt, and after it the others their parts.
-pub(super) fn hurt(world: &mut World, uid: u32, skill: u32, toll: Toll, by_foe: bool) {
+    let by = world.master(by);
     // One that shared the hits on another of the same area may have died of them.
     if world.player(uid).is_some_and(|player| player.dead) {
         return;
@@ -350,12 +349,12 @@ pub(super) fn hurt(world: &mut World, uid: u32, skill: u32, toll: Toll, by_foe: 
     }
     casting::spend(world, uid, toll.mp);
     if toll.dealt > 0 {
-        lost(world, uid, by_foe);
+        lost(world, uid, by);
     }
     for (uid, parts) in toll.parts {
         let lives = world.player(uid).is_some_and(|p| !p.dead);
         if lives && !parts.is_empty() {
-            take_part(world, uid, skill, &parts, by_foe);
+            take_part(world, uid, skill, &parts, by);
         }
     }
 }
@@ -363,7 +362,7 @@ pub(super) fn hurt(world: &mut World, uid: u32, skill: u32, toll: Toll, by_foe: 
 /// Character `uid`, or the mount under it, takes the `parts` of the hits of `skill` on
 /// another, and who knows it is told (0xB0BC). It does not get up for them and is in
 /// no fight [F OpenVSRO, e404152d5].
-fn take_part(world: &mut World, uid: u32, skill: u32, parts: &[u32], by_foe: bool) {
+fn take_part(world: &mut World, uid: u32, skill: u32, parts: &[u32], by: u32) {
     let dealt: u32 = parts.iter().sum();
     let hp = target::hp(world, uid);
     *hp = hp.saturating_sub(dealt);
@@ -375,18 +374,17 @@ fn take_part(world: &mut World, uid: u32, skill: u32, parts: &[u32], by_foe: boo
     };
     let observers = world.observers(uid);
     world.broadcast(&observers, Packet::SkillEvent(event));
-    lost(world, uid, by_foe);
+    lost(world, uid, by);
 }
 
-/// Character `uid` has lost HP: its client, and no other, is told what is left (0x3057),
-/// or it dies (3 of 3) [V capture, peer vSRO], which costs it EXP ([`penalty`]), but not
-/// if a foe did it [F OpenVSRO, e404152d5], and is told to the modules
-/// ([`Registrar::on_death`]). That it is told of the EXP before its death is [U]; both came
-/// in the same millisecond (3 of 3).
+/// Character `uid` has lost HP to `by`: its client, and no other, is told what is left
+/// (0x3057), or it dies (3 of 3) [V capture, peer vSRO], which may cost it EXP
+/// ([`penalty`]) and is told to the modules ([`Registrar::on_death`]). That it is told of
+/// the EXP before its death is [U]; both came in the same millisecond (3 of 3).
 ///
 /// In the saddle the mount has lost them: without any left that is gone, and its rider on
 /// foot [F OpenVSRO, 3fd41c714].
-fn lost(world: &mut World, uid: u32, by_foe: bool) {
+fn lost(world: &mut World, uid: u32, by: u32) {
     if let Some(mount) = world.mount(uid) {
         if mount.hp == 0 {
             dismount(world, uid);
@@ -395,21 +393,17 @@ fn lost(world: &mut World, uid: u32, by_foe: bool) {
         }
         return;
     }
-    bled(world, uid, by_foe, BARS_SOURCE_DAMAGE);
+    bled(world, uid, by, BARS_SOURCE_DAMAGE);
 }
 
 /// [`lost`] for HP of its own, which the character `uid` loses by a state in the saddle too.
-pub(super) fn bled(world: &mut World, uid: u32, by_foe: bool, source: u16) {
+pub(super) fn bled(world: &mut World, uid: u32, by: u32, source: u16) {
     let hp = *target::own_hp(world, uid);
     if hp == 0 {
-        if by_foe {
-            death::die(world, uid, CharacterDied::FREE_BATTLE);
-        } else {
-            penalty::lose(world, uid);
-            death::kill(world, uid);
-        }
-        world.died(uid);
-        return;
+        let cause = death::cause(world, uid, by);
+        penalty::lose(world, uid, by, cause);
+        death::die(world, uid, cause);
+        return world.died(uid, by, cause);
     }
     attack::tell_hp(world, uid, source);
 }

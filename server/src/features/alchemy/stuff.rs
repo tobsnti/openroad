@@ -14,7 +14,7 @@ use crate::refdata::RefData;
 use crate::store::{Item, BAG_START};
 
 /// The slots alchemy takes its items from, whatever the size of the bag.
-const SLOTS: RangeInclusive<u8> = BAG_START..=111;
+pub(super) const SLOTS: RangeInclusive<u8> = BAG_START..=111;
 
 /// The highest plus there is.
 const HIGHEST_PLUS: u8 = 250;
@@ -63,6 +63,7 @@ impl Stuff {
                 // The magic cube, which holds elixirs: every one here is empty.
                 (Kind::Elixir, Some((3, 2, 3, 1))) => return Err(ELIXIR_NOT_LOADED),
                 (Kind::AttributeStone, Some((3, 3, 11, 2))) => &mut self.stone,
+                (Kind::MagicStone, Some((3, 3, 11, 1 | 7))) => &mut self.stone,
                 _ => return Err(NO_REINFORCE_STUFF),
             };
             if place.replace(item.serial).is_some() {

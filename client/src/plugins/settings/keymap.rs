@@ -89,6 +89,9 @@ pub struct KeyAction {
     pub id: u16,
     /// The CSV's `Name` column, verbatim.
     pub name: &'static str,
+    /// Its caption in textuisystem, the one the original gives its row
+    /// [F OpenVSRO, e404152d5: `CIFOption_Input::OnCreate`].
+    pub caption: &'static str,
     /// openroad's current binding, where one exists — see the module note.
     pub default_key: Option<KeyCode>,
 }
@@ -106,42 +109,49 @@ pub const KEY_ACTIONS: [KeyAction; 32] = [
     KeyAction {
         id: 3001,
         name: "KeyCharacter",
+        caption: "UIIT_STT_CHARACTER",
         // SROptionSet.dat id 3001 = 0x43 C; textuisystem L2259 "Character ( C )"
         default_key: Some(KeyCode::KeyC),
     },
     KeyAction {
         id: 3002,
         name: "KeyInventory",
+        caption: "UIIT_STT_INVENTORY",
         // SROptionSet.dat id 3002 = 0x49 I; textuisystem L2260 "Inventory ( I )"
         default_key: Some(KeyCode::KeyI),
     },
     KeyAction {
         id: 3003,
         name: "KeySkill",
+        caption: "UIIT_STT_SKILL",
         // SROptionSet.dat id 3003 = 0x53 S; textuisystem L2261 "Skill ( S )"
         default_key: Some(KeyCode::KeyS),
     },
     KeyAction {
         id: 3004,
         name: "KeyAction",
+        caption: "UIIT_STT_ACTION",
         // SROptionSet.dat id 3004 = 0x41 A; textuisystem L2254 "Action ( A )"
         default_key: Some(KeyCode::KeyA),
     },
     KeyAction {
         id: 3005,
         name: "KeyParty",
+        caption: "UIIT_STT_PARTY",
         // SROptionSet.dat id 3005 = 0x50 P; textuisystem L2250 "Party ( P )"
         default_key: Some(KeyCode::KeyP),
     },
     KeyAction {
         id: 3006,
         name: "KeyQuest",
+        caption: "UIIT_STT_QUEST",
         // SROptionSet.dat id 3006 = 0x51 Q; textuisystem L2262 "Quest ( Q )"
         default_key: Some(KeyCode::KeyQ),
     },
     KeyAction {
         id: 3007,
         name: "KeyCommunity",
+        caption: "UIIT_STT_COMMUNITY",
         // SROptionSet.dat id 3007 = 0x55 U; textuisystem L2263
         // `UIIT_STT_TOGGLE_COMMUNITY` "Community ( U )". L2252 `Guild ( U )`
         // claims the same letter and OptionSet.csv has no KeyGuild action, so
@@ -152,6 +162,7 @@ pub const KEY_ACTIONS: [KeyAction; 32] = [
     KeyAction {
         id: 3008,
         name: "KeyWorldMap",
+        caption: "UIIT_STT_WORLDMAP",
         // SROptionSet.dat id 3008 = 0x4D. L2258 "Whole area map" prints no
         // letter, so the option stream is the only source for this one.
         default_key: Some(KeyCode::KeyM),
@@ -159,6 +170,7 @@ pub const KEY_ACTIONS: [KeyAction; 32] = [
     KeyAction {
         id: 3009,
         name: "KeyBerserkerMode",
+        caption: "UIIT_STT_HWANMODE",
         // SROptionSet.dat id 3009 = 0x09 — and the behaviour behind that byte
         // was measured rather than read off a label.
         // Behaviour (2026-10-02, Evolin build `Ver 1.208`, proxy capture): with
@@ -174,36 +186,42 @@ pub const KEY_ACTIONS: [KeyAction; 32] = [
     KeyAction {
         id: 3011,
         name: "KeyHelp",
+        caption: "UIIT_STT_HELP",
         // SROptionSet.dat id 3011 = 0x48
         default_key: Some(KeyCode::KeyH),
     },
     KeyAction {
         id: 3012,
         name: "KeyViewDropItem",
+        caption: "UIIT_STT_VIEW_DROPPED_ITEM",
         // SROptionSet.dat (two real v1.188-era files, byte-identical): id 3012 = 0x5A
         default_key: Some(KeyCode::KeyZ),
     },
     KeyAction {
         id: 3013,
         name: "KeyMouseQuickSlot",
+        caption: "UIIT_STT_MOUSE_RIGHT_BUTTON",
         // SROptionSet.dat id 3013 = 0x58
         default_key: Some(KeyCode::KeyX),
     },
     KeyAction {
         id: 3014,
         name: "KeySitStand",
+        caption: "UIIT_CTL_TOG_SIT_STAND_TT",
         // SROptionSet.dat id 3014 = 0x4E
         default_key: Some(KeyCode::KeyN),
     },
     KeyAction {
         id: 3015,
         name: "KeyAutoPickup",
+        caption: "UIIT_CTL_AUTOGET_TT",
         // SROptionSet.dat id 3015 = 0x47
         default_key: Some(KeyCode::KeyG),
     },
     KeyAction {
         id: 3016,
         name: "KeyCOSInfo",
+        caption: "UIIT_STT_OPTION_COS_INFO",
         // SROptionSet.dat id 3016 = 0x2D
         default_key: Some(KeyCode::Insert),
     },
@@ -213,23 +231,27 @@ pub const KEY_ACTIONS: [KeyAction; 32] = [
     KeyAction {
         id: 3017,
         name: "KeyCOSRide",
+        caption: "UIIT_STT_OPTION_COS_RIDE",
         default_key: Some(KeyCode::Home),
     },
     // SROptionSet.dat id 3018 = 0x21 VK_PRIOR; caption "Terminated (PgUp)".
     KeyAction {
         id: 3018,
         name: "KeyCOSRelease",
+        caption: "UIIT_STT_OPTION_COS_SUMMONCANCEL",
         default_key: Some(KeyCode::PageUp),
     },
     KeyAction {
         id: 3019,
         name: "KeyCOSFollow",
+        caption: "UIIT_STT_OPTION_COS_FOLLOW",
         // SROptionSet.dat id 3019 = 0x2E
         default_key: Some(KeyCode::Delete),
     },
     KeyAction {
         id: 3020,
         name: "KeyCOSAttack",
+        caption: "UIIT_STT_OPTION_COS_ATTACK",
         // SROptionSet.dat id 3020 = 0x23
         default_key: Some(KeyCode::End),
     },
@@ -238,77 +260,90 @@ pub const KEY_ACTIONS: [KeyAction; 32] = [
     KeyAction {
         id: 3021,
         name: "KeyCOSAIType",
+        caption: "UIIT_STT_OPTION_COS_AI",
         default_key: Some(KeyCode::PageDown),
     },
     KeyAction {
         id: 3023,
         name: "KeyReplyWhisper",
+        caption: "UIIT_CTL_REPLY_TT",
         // SROptionSet.dat id 3023 = 0x52
         default_key: Some(KeyCode::KeyR),
     },
     KeyAction {
         id: 3024,
         name: "KeyAutoPotion",
+        caption: "UIIT_PAG_MACROPOTION_TITLE",
         // SROptionSet.dat id 3024 = 0x54 T; textuisystem L2271 "Auto Potion (T)"
         default_key: Some(KeyCode::KeyT),
     },
     KeyAction {
         id: 3025,
         name: "KeyCOSSelection",
+        caption: "UIIT_STT_OPTION_COS",
         // SROptionSet.dat id 3025 = 0x57
         default_key: Some(KeyCode::KeyW),
     },
     KeyAction {
         id: 3026,
         name: "KeyPartyMatch",
+        caption: "UIIT_STT_TOGGLE_PARTYMATCH",
         // SROptionSet.dat id 3026 = 0x45 E; textuisystem L2251 "Party Matching(E)"
         default_key: Some(KeyCode::KeyE),
     },
     KeyAction {
         id: 3027,
         name: "KeyAlchemy",
+        caption: "UIIT_CTL_ALCHEMYBOX",
         // SROptionSet.dat id 3027 = 0x59 Y; textuisystem L2273 "Alchemy ( Y )"
         default_key: Some(KeyCode::KeyY),
     },
     KeyAction {
         id: 3029,
         name: "KeyTargetEnemy",
+        caption: "UIIT_STT_ENEMYUSER_SELECT_KEY",
         // SROptionSet.dat id 3029 = 0x00 = unbound.
         default_key: None,
     },
     KeyAction {
         id: 3030,
         name: "KeyTargetRecent",
+        caption: "UIIT_STT_LATEST_TARGET",
         // SROptionSet.dat id 3030 = 0x00 = unbound.
         default_key: None,
     },
     KeyAction {
         id: 3031,
         name: "KeyTargetSupport",
+        caption: "UIIT_STT_ASSIST_TARGET",
         // SROptionSet.dat id 3031 = 0x00 = unbound.
         default_key: None,
     },
     KeyAction {
         id: 3032,
         name: "KeyTargetSee",
+        caption: "UIIT_STT_FACE_TARGET",
         // SROptionSet.dat id 3032 = 0x00 = unbound.
         default_key: None,
     },
     KeyAction {
         id: 3033,
         name: "KeyAcademy",
+        caption: "UIIT_CTL_TC_TRAININGCAMP",
         // SROptionSet.dat id 3033 = 0x4C L; textuisystem L2253 "Academy ( L )"
         default_key: Some(KeyCode::KeyL),
     },
     KeyAction {
         id: 3034,
         name: "KeyHideFriends",
+        caption: "UIIT_STT_BLIND_ALLY",
         // SROptionSet.dat id 3034 = 0x00 = unbound.
         default_key: None,
     },
     KeyAction {
         id: 3035,
         name: "KeyHideEnemies",
+        caption: "UIIT_STT_BLIND_ENEMY",
         // SROptionSet.dat id 3035 = 0x00 = unbound.
         default_key: None,
     },
@@ -479,6 +514,16 @@ const VK_TABLE: &[(u32, KeyCode)] = &[
     (0xDE, KeyCode::Quote),
 ];
 
+/// What the option file holds for an action without a key.
+const NO_KEY: u32 = 0;
+
+/// The keys the game keeps for itself, by their VK codes: the digits, the arrows, the number
+/// pad, the F keys, Escape, Pause, Print, the locks and the keys of the Asian input methods
+/// [F OpenVSRO, e404152d5: `CIFOption_Input::AssignSelectedKey`].
+fn is_reserved(vk: u32) -> bool {
+    matches!(vk, 12 | 19 | 21 | 23..=25 | 27 | 37..=40 | 44 | 48..=57 | 95..=123 | 144 | 145 | 229)
+}
+
 /// A stored VK code as a Bevy key, or `None` if it is outside [`VK_TABLE`].
 pub fn vk_to_keycode(vk: u32) -> Option<KeyCode> {
     VK_TABLE
@@ -507,24 +552,27 @@ impl GameOptions {
     /// leaving the action dead — an unreadable binding is a data problem, not a
     /// reason to lose the shortcut.
     pub fn key_for(&self, id: u16) -> Option<KeyCode> {
-        self.keymap
-            .bindings
-            .get(&id)
-            .copied()
+        let stored = self.keymap.bindings.get(&id).copied();
+        if stored == Some(NO_KEY) {
+            return None;
+        }
+        stored
             .and_then(vk_to_keycode)
             .or_else(|| action(id).and_then(|a| a.default_key))
     }
 
-    /// Bind `key` to action `id`. Returns `false` (and changes nothing) when the
-    /// key has no VK representation, so the caller can reject the capture.
+    /// Bind `key` to action `id` and take it from the action that had it, as the
+    /// original does. Returns `false` and changes nothing for a key the game keeps
+    /// for itself and for one without a VK code.
     pub fn bind_key(&mut self, id: u16, key: KeyCode) -> bool {
-        match keycode_to_vk(key) {
-            Some(vk) => {
-                self.keymap.bindings.insert(id, vk);
-                true
-            }
-            None => false,
+        let Some(vk) = keycode_to_vk(key).filter(|vk| !is_reserved(*vk)) else {
+            return false;
+        };
+        self.keymap.bindings.insert(id, vk);
+        for other in self.key_conflicts(id) {
+            self.keymap.bindings.insert(other, NO_KEY);
         }
+        true
     }
 
     /// Drop the stored binding for `id`, so [`Self::key_for`] falls back to the
@@ -535,8 +583,8 @@ impl GameOptions {
 
     /// Every other action currently resolving to the same key as `id`.
     ///
-    /// Two actions on one key is a real state the option stream can hold (and the
-    /// UI must surface), not something to silently repair.
+    /// [`Self::bind_key`] leaves none. A file can still hold one key for two
+    /// actions, and the UI shows that.
     pub fn key_conflicts(&self, id: u16) -> Vec<u16> {
         let Some(key) = self.key_for(id) else {
             return Vec::new();
@@ -755,6 +803,13 @@ pub(crate) mod tests {
             .world_mut()
             .run_system_cached(text_field_focused)
             .expect("the condition must survive a missing InputFocus"));
+    }
+
+    #[test]
+    fn no_two_actions_share_a_caption() {
+        let captions = KEY_ACTIONS.map(|action| action.caption);
+        let distinct: std::collections::BTreeSet<&str> = captions.into_iter().collect();
+        assert_eq!(distinct.len(), KEY_ACTIONS.len());
     }
 
     /// The gaps are load-bearing: 32 records is what makes the documented
@@ -1030,8 +1085,8 @@ pub(crate) mod tests {
     #[test]
     fn a_stored_binding_overrides_the_default_and_reset_restores_it() {
         let mut opts = GameOptions::default();
-        assert!(opts.bind_key(KEY_INVENTORY, KeyCode::F5));
-        assert_eq!(opts.key_for(KEY_INVENTORY), Some(KeyCode::F5));
+        assert!(opts.bind_key(KEY_INVENTORY, KeyCode::KeyJ));
+        assert_eq!(opts.key_for(KEY_INVENTORY), Some(KeyCode::KeyJ));
 
         opts.reset_key(KEY_INVENTORY);
         assert_eq!(opts.key_for(KEY_INVENTORY), Some(KeyCode::KeyI));
@@ -1058,11 +1113,40 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn binding_two_actions_to_one_key_is_reported_as_a_conflict() {
+    fn the_keys_of_the_game_are_refused() {
+        let mut opts = GameOptions::default();
+        for key in [
+            KeyCode::Digit1,
+            KeyCode::F1,
+            KeyCode::ArrowUp,
+            KeyCode::Escape,
+        ] {
+            assert!(!opts.bind_key(KEY_INVENTORY, key), "{key:?}");
+        }
+        assert_eq!(opts.key_for(KEY_INVENTORY), Some(KeyCode::KeyI));
+
+        for act in &KEY_ACTIONS {
+            let vk = act.default_key.and_then(keycode_to_vk);
+            assert!(!vk.is_some_and(is_reserved), "{}", act.name);
+        }
+    }
+
+    #[test]
+    fn a_key_leaves_the_action_that_had_it() {
+        let mut opts = GameOptions::default();
+        assert!(opts.bind_key(KEY_INVENTORY, KeyCode::KeyS));
+
+        assert_eq!(opts.key_for(KEY_INVENTORY), Some(KeyCode::KeyS));
+        assert_eq!(opts.key_for(KEY_SKILL), None);
+    }
+
+    #[test]
+    fn one_stored_key_for_two_actions_is_reported_as_a_conflict() {
         let mut opts = GameOptions::default();
         assert!(opts.key_conflicts(KEY_INVENTORY).is_empty());
 
-        assert!(opts.bind_key(KEY_INVENTORY, KeyCode::KeyS));
+        let skill = keycode_to_vk(KeyCode::KeyS).unwrap();
+        opts.keymap.bindings.insert(KEY_INVENTORY, skill);
 
         assert_eq!(opts.key_conflicts(KEY_INVENTORY), vec![KEY_SKILL]);
         assert_eq!(opts.key_conflicts(KEY_SKILL), vec![KEY_INVENTORY]);

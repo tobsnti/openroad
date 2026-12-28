@@ -56,6 +56,7 @@ use bevy::ui::ScrollPosition;
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::font_index_px;
+use crate::plugins::hud::scroll_bar::wheel_way;
 use crate::plugins::settings::options::{default_toggle, GameOptions};
 use crate::plugins::settings::persistence::{sroptionset_import_path, ImportOriginalSettings};
 use crate::plugins::settings::tooltip::{attach_tooltip, spawn_tooltip_line};
@@ -561,9 +562,14 @@ pub(crate) fn spawn_game_pane(
         })
         .observe(
             move |mut scroll: On<PointerScroll>,
+                  nodes: Query<&ComputedNode>,
                   mut lists: Query<(&RowList, &mut ScrollPosition)>,
                   mut thumbs: Query<(&ScrollThumb, &mut Node)>| {
-                scroll_section(section, -scroll.y * WHEEL_STEP, &mut lists, &mut thumbs);
+                let Ok(list) = nodes.get(scroll.entity) else {
+                    return;
+                };
+                let way = wheel_way(scroll.unit, scroll.y, WHEEL_STEP, list);
+                scroll_section(section, way, &mut lists, &mut thumbs);
                 scroll.propagate(false);
             },
         );

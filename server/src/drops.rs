@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use fastrand::Rng;
 use sro_textdata::drops::{
     ClassChances, RefCustomizingReservedItemDropForMonster, RefDropClassSelAlchemyAttrStone,
     RefDropClassSelAlchemyMagicStone, RefDropClassSelAlchemyTablet, RefDropClassSelAmmo,
@@ -165,6 +166,23 @@ impl Drops {
     pub fn own(&self, monster: u32) -> &[RefCustomizingReservedItemDropForMonster] {
         self.own.get(&monster).map_or(&[], Vec::as_slice)
     }
+}
+
+/// Which of `weights` the dice fall on; `None` if there are none.
+pub(crate) fn weighted(
+    weights: impl Iterator<Item = f32> + Clone,
+    dice: &mut Rng,
+) -> Option<usize> {
+    let sum: f32 = weights.clone().sum();
+    hit(dice.f32() * sum, weights)
+}
+
+/// Which of `shares`, laid end to end, `at` lies in; `None` past the last.
+pub(crate) fn hit(mut at: f32, mut shares: impl Iterator<Item = f32>) -> Option<usize> {
+    shares.position(|share| {
+        at -= share;
+        at < 0.0
+    })
 }
 
 /// The rows of the file that holds `R`, by one of their numbers.

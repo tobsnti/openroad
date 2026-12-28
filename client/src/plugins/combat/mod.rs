@@ -12,6 +12,7 @@
 use bevy::prelude::*;
 
 pub mod action_slot;
+mod leap;
 mod orbs;
 
 use packets::agent::prelude::{
@@ -30,6 +31,7 @@ use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::net::entities::{
     EntityVitals, NetworkEntities, NetworkId, RemoteEntity, RemoteMovement, VitalsSet,
 };
+use crate::plugins::player::sit::player_sits;
 use crate::plugins::player::{Player, PlayerCommands, PlayerMoveOrder};
 use crate::plugins::skills::cast::{
     resolve_online_swing, CastInstanceInfo, CastInstances, LocalCastEnded, PendingSwing,
@@ -314,8 +316,9 @@ impl Plugin for CombatPlugin {
             .add_systems(
                 Update,
                 (
-                    send_attack_request,
-                    send_pickup_request,
+                    // Who sits gets up first (`player::sit`).
+                    send_attack_request.run_if(not(player_sits)),
+                    send_pickup_request.run_if(not(player_sits)),
                     cancel_attack_on_move,
                     clear_attack_on_target_gone,
                     // A refused skill brings a failed 0xB070 as well, which only
@@ -334,6 +337,7 @@ impl Plugin for CombatPlugin {
                     // server's absolute values or the prediction stacks on a
                     // number that already contains it — see `VitalsSet`.
                     on_object_action_update.in_set(VitalsSet::Predicted),
+                    leap::run_leaps.after(on_object_action_update),
                     tell_refused_actions,
                     on_entity_state_update,
                     on_character_died,
@@ -629,8 +633,10 @@ fn queue_damage_popups(
             };
             // Arm 2 is the one payload-less arm that still means something to
             // the player: the defender avoided the hit entirely. It has no
-            // damage word, so it shows the BLOCK word on its own.
-            if hit.is_avoided() {
+            // damage word, so it shows the BLOCK word on its own. So does a hit
+            // that a wall took, since it costs its holder nothing. What the
+            // original shows for that is not known [U].
+            if hit.is_avoided() || matches!(hit.effect, HitEffect::Walled { .. }) {
                 if let Some(anchor) = anchor {
                     queued.push(QueuedPopup {
                         hit_index,
@@ -855,9 +861,9 @@ fn on_object_action_update(
         let damage = match kind {
             ActionKind::Attack { damage } => damage.as_ref(),
             // kind-None cast starts (and self-buffs): skill presentation
-            // only, the damage follows in 0xB071
-            ActionKind::None => None,
-            ActionKind::Teleport => continue,
+            // only, the damage follows in 0xB071. A leap has none
+            // ([`leap::run_leaps`]).
+            ActionKind::None | ActionKind::Teleport { .. } => None,
         };
         // Our own attack: say how many instances it delivered, so the ammo
         // prediction can spend one arrow per arrow actually loosed. Taken here,
@@ -1874,6 +1880,39 @@ mod tests {
         let raised = raised.drain().map(|p| (p.amount, p.anchor, p.set));
         let raised: Vec<_> = raised.collect();
         assert_eq!(raised, [(24, monster, HitcountSet::Ailment)]);
+    }
+
+    /// The hit that breaks a wall says BLOCK over its holder, who neither loses HP nor dies.
+    #[test]
+    fn a_wall_that_breaks_costs_its_holder_nothing() {
+        let mut app = damage_app(true);
+        let foe = (NetworkId(MONSTER), EntityVitals::full(100));
+        let foe = app.world_mut().spawn(foe).id();
+        let mut damage = hit_on(MONSTER, 42);
+        let hit = &mut damage.entities[0].hits[0];
+        let value = hit.value().expect("it deals damage");
+        *hit = SkillPartDamage {
+            killing_blow: true,
+            effect: HitEffect::Walled {
+                value,
+                left: 0,
+                holds: 824,
+            },
+        };
+        let mut swing = swing_on(MONSTER, 0);
+        if let ObjectActionUpdate::Success { kind, .. } = &mut swing {
+            *kind = ActionKind::Attack {
+                damage: Some(damage),
+            };
+        }
+        app.world_mut().write_message(swing);
+        app.update();
+        let mut raised = app.world_mut().resource_mut::<Messages<DamagePopup>>();
+        let raised: Vec<_> = raised.drain().map(|p| (p.anchor, p.blocked)).collect();
+        assert_eq!(raised, [(foe, true)]);
+        let holder = app.world().entity(foe);
+        assert_eq!(holder.get::<EntityVitals>().map(|v| v.hp), Some(100));
+        assert!(!holder.contains::<Slain>());
     }
 
     /// Who takes a part of two hits on another gets a number for each, the player its own.

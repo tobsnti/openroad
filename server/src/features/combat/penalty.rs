@@ -1,7 +1,7 @@
-//! What it costs a character that a monster kills it: EXP, and at worst a level
-//! [F OpenVSRO, e404152d5]. At level 17 it was 3,235 EXP (3 of 3), at levels 1
-//! and 2 nothing (4 of 4) [V capture, peer vSRO]. What it may lose from its bag
-//! is in `features/loot`.
+//! What it costs a character that a monster or a foe of its job kills it: EXP, and at
+//! worst a level [F OpenVSRO, e404152d5]. To a monster it was 3,235 EXP at level 17 (3 of
+//! 3), at levels 1 and 2 nothing (4 of 4) [V capture, peer vSRO]. What it may lose from
+//! its bag is in `features/loot`.
 //!
 //! This is not in `features/progress`, where a character rises: that one uses
 //! the party and by way of it the fight, and the uses must not go round in a
@@ -9,10 +9,11 @@
 
 use std::collections::BTreeMap;
 
-use packets::agent::ingame::ReceiveExperience;
+use packets::agent::ingame::{CharacterDied, ReceiveExperience};
 use packets::Packet;
 use sro_textdata::leveldata::LevelData;
 
+use super::target;
 use crate::registrar::Registrar;
 use crate::values;
 use crate::world::World;
@@ -28,38 +29,50 @@ pub(crate) fn register(r: &mut Registrar) {
 #[derive(Default)]
 struct Lost(BTreeMap<u32, u64>);
 
-/// Up to this level a death costs nothing.
+/// Up to this level a death by a monster costs nothing.
 pub(crate) const SPARED_LEVEL: u8 = 10;
 
-/// What a character of `level` with `exp` EXP loses, and its level and EXP then.
-/// It loses 100 times the EXP of a monster of its level, at least 1 and at most
-/// 2 % of what the level takes. With less than that it falls a level, and the
-/// rest comes off that one's EXP.
-fn loss(levels: &LevelData, level: u8, exp: u64) -> Option<(u64, u8, u64)> {
+/// What a monster takes from a character of `level`: the EXP of 100 monsters of that level,
+/// at least 1 and at most 2 % of what the level takes.
+fn to_monster(levels: &LevelData, level: u8) -> Option<u64> {
     let (need, mob_exp) = (levels.max_exp(level)?, levels.mob_exp(level)?);
     let most = (need as f64 * f64::from(0.02_f32)) as u64;
     let loss = (100 * u64::from(mob_exp)).max(1).min(most);
-    if level <= SPARED_LEVEL || loss == 0 {
-        return None;
-    }
-    if let Some(exp) = exp.checked_sub(loss) {
-        return Some((loss, level, exp));
-    }
-    let exp = exp + levels.max_exp(level - 1).unwrap_or(0);
-    Some((loss, level - 1, exp.saturating_sub(loss)))
+    (level > SPARED_LEVEL && loss > 0).then_some(loss)
 }
 
-/// Character `uid` loses its EXP ([`loss`]). Its client is sent the loss as a
+/// The level and the EXP of a character of `level` with `exp` EXP after a `loss`. With less
+/// than that it falls a level, and the rest comes off that one's EXP.
+fn after(levels: &LevelData, loss: u64, level: u8, exp: u64) -> (u8, u64) {
+    if let Some(exp) = exp.checked_sub(loss) {
+        return (level, exp);
+    }
+    let exp = exp + levels.max_exp(level - 1).unwrap_or(0);
+    (level - 1, exp.saturating_sub(loss))
+}
+
+/// Character `uid`, which `by` killed, loses EXP for the `cause` that 0x3011 names: to a
+/// monster [`to_monster`], to a foe of its job that of 6 monsters of the lower level of the
+/// two, and in free battle none [F OpenVSRO, e404152d5]. Its client is sent the loss as a
 /// negative gain from itself (0x3056), and after a fall the new values (0x303D).
-pub(super) fn lose(world: &mut World, uid: u32) {
+pub(super) fn lose(world: &mut World, uid: u32, by: u32, cause: u8) {
     let Some(player) = world.player(uid) else {
         return;
     };
-    let (session, before) = (player.session, player.character.level);
-    let loss = loss(world.refdata().levels(), before, player.character.exp);
-    let Some((loss, level, exp)) = loss else {
+    let (session, before, exp) = (player.session, player.character.level, player.character.exp);
+    let levels = world.refdata().levels();
+    let loss = match cause {
+        CharacterDied::MONSTER => to_monster(levels, before),
+        CharacterDied::JOB => {
+            let lower = target::level(world, by).min(before);
+            levels.mob_exp(lower).map(|exp| 6 * u64::from(exp))
+        }
+        _ => None,
+    };
+    let Some(loss) = loss else {
         return;
     };
+    let (level, exp) = after(levels, loss, before, exp);
     let c = &mut world.player_mut(uid).expect("looked up above").character;
     (c.level, c.exp) = (level, exp);
     world.state_mut::<Lost>().0.insert(uid, loss);
@@ -98,17 +111,18 @@ pub(super) fn settle(world: &mut World, uid: u32, exp: u32) {
 mod test {
     use super::*;
 
-    /// At level 17 a death costs 2 % of 161,798; with less than that the
-    /// character falls to level 16. At level 60 it costs 100 times a monster's
+    /// At level 17 a monster takes 2 % of 161,798; with less than that the
+    /// character falls to level 16. At level 60 it takes 100 times a monster's
     /// EXP, which is less than 2 %, and at level 10 nothing.
     #[test]
     fn a_death_costs_exp_and_at_worst_a_level() {
         let rows = ["10\t23500\t1\t0\t0\t235", "16\t127840\t1\t0\t0\t376"];
         let more = ["17\t161798\t1\t0\t0\t400", "60\t23760997\t1\t0\t0\t2863"];
         let levels = LevelData::parse(&[rows, more].concat().join("\r\n")).unwrap();
-        assert_eq!(loss(&levels, 17, 3_235), Some((3_235, 17, 0)));
-        assert_eq!(loss(&levels, 17, 35), Some((3_235, 16, 124_640)));
-        assert_eq!(loss(&levels, 60, 300_000), Some((286_300, 60, 13_700)));
-        assert_eq!(loss(&levels, 10, 20_000), None);
+        assert_eq!(to_monster(&levels, 17), Some(3_235));
+        assert_eq!(to_monster(&levels, 60), Some(286_300));
+        assert_eq!(to_monster(&levels, 10), None);
+        assert_eq!(after(&levels, 3_235, 17, 3_235), (17, 0));
+        assert_eq!(after(&levels, 3_235, 17, 35), (16, 124_640));
     }
 }

@@ -17,6 +17,7 @@ use packets::agent::ingame::{
 use packets::agent::pet::{CosKind, PetActionResponse, PET_ACTION_ITEM_PICKUP};
 use packets::Packet;
 
+use crate::outfit::worn_suit;
 use crate::refdata::MonsterRef;
 use crate::registrar::Registrar;
 use crate::sight;
@@ -161,6 +162,7 @@ impl World {
             goal,
             speed,
             steps: 0,
+            onward: false,
         };
         let stuck = walk.ends_at_a_wall() && walk::span(from, to) < walk::AT_A_WALL;
         let companion = self.companion_mut(uid).expect("it was just there");
@@ -270,19 +272,22 @@ fn walk_on(world: &mut World) {
 /// What the record of a COS says of its owner, the character `uid`: its name, which is
 /// its alias in the suit of a job, that job, whether it is a murderer, which the record
 /// of a grab pet leaves out, and its unique id [F OpenVSRO, e404152d5].
-pub(crate) fn owned(kind: CosKind, uid: u32, owner: Option<&SpawnedEntity>) -> SpawnKind {
-    /// The job of who has none.
+pub(crate) fn owned(
+    world: &World,
+    kind: CosKind,
+    uid: u32,
+    owner: Option<&SpawnedEntity>,
+) -> SpawnKind {
+    /// The job of who wears no suit, one with a job too.
     const NO_JOB: u8 = 4;
-    let job = owner.and_then(|owner| match &owner.kind {
-        SpawnKind::Player { bytes, .. } => Some(bytes.job).filter(|job| *job != 0),
-        _ => None,
-    });
+    let player = world.player(uid);
+    let job = player.and_then(|player| worn_suit(world.refdata(), &player.character));
     let murderer = (kind != CosKind::GrabPet).then_some(0);
     SpawnKind::Cos {
         kind,
         pet_name: None,
         owner_name: owner.and_then(|owner| owner.name.clone()),
-        owner_bytes: Some((job.unwrap_or(NO_JOB), murderer, None)),
+        owner_bytes: Some((job.map_or(NO_JOB, |job| job as u8), murderer, None)),
         owner_uid: Some(uid),
     }
 }
@@ -297,7 +302,7 @@ pub(crate) fn entity(uid: u32, companion: &Companion, world: &World) -> SpawnedE
     let ground = &world.refdata().ground;
     let owner = world.player(companion.owner);
     let owner = owner.map(|owner| sight::character(world, companion.owner, owner));
-    let mut kind = owned(companion.kind, companion.owner, owner.as_ref());
+    let mut kind = owned(world, companion.kind, companion.owner, owner.as_ref());
     if let SpawnKind::Cos { pet_name, .. } = &mut kind {
         *pet_name = Some(companion.name.clone());
     }

@@ -42,6 +42,8 @@ pub const STABLE: u8 = 0x0B;
 pub const GUILD: u8 = 0x0F;
 /// The option of a trader for the goods of other towns [F OpenVSRO, e404152d5].
 pub const TRADE: u8 = 0x0C;
+/// The option of a trader who buys robbed goods too [F OpenVSRO, e404152d5].
+pub const ROBBED_GOODS: u8 = 0x0D;
 /// The option of an NPC that sells the goods of the players [F OpenVSRO, e404152d5].
 pub const CONSIGNMENT: u8 = 0x23;
 

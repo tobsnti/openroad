@@ -17,19 +17,19 @@
 //!
 //! A target blocks with the chance that its BR and its buffs give, drawn as a
 //! critical is: after the critical, from a counter of its own. A blocked hit
-//! deals nothing.
+//! deals nothing. A blue value of the attacker lowers that chance, and one of the
+//! target the chance of a critical ([`lowered`]).
 //!
 //! Under an imbue each hit also deals a share of what the imbue would as an
 //! attack of its own ([`imbued`]), and tells one amount for both
 //! [F OpenVSRO, e404152d5].
-//!
-//! Not modelled yet: the target's part of the critical chance.
 
 use fastrand::Rng;
 use packets::agent::ingame::{
-    DamageValue, HitEffect, HitPosition, SkillPartDamage, HIT_ARM_AVOIDED, HIT_ARM_DOWN,
+    DamageValue, HitEffect, SkillPartDamage, HIT_ARM_AVOIDED, HIT_ARM_DOWN,
 };
 
+use super::leap;
 use crate::boosts::{Boosts, Imbue, Value};
 use crate::refdata::{AttackSkill, MonsterRef, RefData};
 use crate::store::{Character, Position};
@@ -45,6 +45,12 @@ const LEAD_MOST: f32 = 0.3;
 
 /// The most a hit deals, what its three bytes on the wire hold.
 const MOST: f32 = 16_777_215.0;
+
+/// A hit that lands on nothing.
+pub(super) const NOTHING: SkillPartDamage = SkillPartDamage {
+    killing_blow: false,
+    effect: HitEffect::NoPayload { arm: 8 },
+};
 
 /// What an attacker brings to a hit.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -64,6 +70,8 @@ pub(crate) struct Hitter {
     pub bonus: f32,
     /// The chance of a critical ([`comes_up`]).
     pub critical: i32,
+    /// How many percent it ignores of the chance of a block ([`lowered`]).
+    pub ignore_block: f32,
     /// It hits twice as hard and the hit is marked [F OpenVSRO, e404152d5].
     pub berserk: bool,
     /// What a monster's class makes of the amount in the end ([`monster_hitter`]),
@@ -82,10 +90,14 @@ pub(crate) struct Guard {
     pub defense: f32,
     /// The chance of a block ([`comes_up`]).
     pub block: i32,
+    /// How many percent it ignores of the chance of a critical ([`lowered`]).
+    pub ignore_critical: f32,
     /// The share of its damage that the hit keeps.
     pub taken: f32,
     /// How the hit may knock it down ([`super::knockdown::fall`]).
     pub falls: Option<Fall>,
+    /// The wall it holds takes the hit whole ([`super::wall::takes`]).
+    pub walled: bool,
 }
 
 /// What a hit that knocks down does.
@@ -112,8 +124,10 @@ pub(crate) fn monster_guard(monster: &MonsterRef, skill: &AttackSkill) -> Guard 
         absorption,
         defense,
         block: monster.block,
+        ignore_critical: 0.0,
         taken: 1.0,
         falls: None,
+        walled: false,
     }
 }
 
@@ -159,6 +173,7 @@ pub(crate) fn hitter(
         percent: f32::from(skill.percent),
         bonus: if skill.dru { bonus } else { 0.0 },
         critical: i32::from(chance),
+        ignore_block: boosts.on(Value::IgnoreBlock, 0.0),
         berserk,
         class: 1.0,
         magical: skill.magical,
@@ -198,7 +213,8 @@ pub(crate) struct Dice {
 /// tells both, of which the target takes what `takes` makes of it
 /// [F OpenVSRO, e404152d5]. A skill that brings states alone always lands, and takes
 /// nothing off [F OpenVSRO, e404152d5]. A hit that knocks the target down (arm 4) says
-/// where to, and those after it land on nothing [F OpenVSRO, e404152d5].
+/// where to, and those after it land on nothing [F OpenVSRO, e404152d5]. So do all behind
+/// a wall that takes them whole.
 pub(crate) fn roll(
     (h, guard): &(Hitter, Guard),
     imbue: Option<&(Hitter, Guard)>,
@@ -208,6 +224,9 @@ pub(crate) fn roll(
     dice: &mut Dice,
     rng: &mut Rng,
 ) -> (Vec<SkillPartDamage>, u32) {
+    if guard.walled {
+        return (vec![NOTHING; usize::from(skill.hits)], 0);
+    }
     let berserk = if h.berserk { DamageValue::BERSERK } else { 0 };
     if skill.harmless.is_some() {
         let kind = DamageValue::KIND_NORMAL | DamageValue::STATES_ALONE | berserk;
@@ -218,25 +237,25 @@ pub(crate) fn roll(
         };
         return (vec![hit; usize::from(skill.hits)], 0);
     }
-    let nothing = |arm| SkillPartDamage {
-        killing_blow: false,
-        effect: HitEffect::NoPayload { arm },
-    };
     let mut hits = Vec::new();
     let (mut dealt, mut fell) = (0, false);
     for _ in 0..skill.hits {
         if *hp == 0 || fell {
-            hits.push(nothing(8));
+            hits.push(NOTHING);
             continue;
         }
-        let critical = comes_up(dice.critical.get_or_insert(h.critical), h.critical, rng);
-        // The original draws the block after the critical, at the target's
-        // chance over 1 plus a hundredth of one of the attacker's blue options
-        // [V original server], which does not exist here yet. With 'att' it never
-        // skips the draw [V original server].
-        let block = guard.block;
+        let chance = lowered(h.critical, guard.ignore_critical);
+        let critical = comes_up(dice.critical.get_or_insert(chance), chance, rng);
+        // The original draws the block after the critical. With 'att' it never skips
+        // the draw [V original server].
+        let block = lowered(guard.block, h.ignore_block);
         if block > 0 && comes_up(dice.block.get_or_insert(block), block, rng) {
-            hits.push(nothing(HIT_ARM_AVOIDED));
+            hits.push(SkillPartDamage {
+                effect: HitEffect::NoPayload {
+                    arm: HIT_ARM_AVOIDED,
+                },
+                ..NOTHING
+            });
             continue;
         }
         let mut amount = hit(h, guard, critical, rng);
@@ -262,12 +281,7 @@ pub(crate) fn roll(
                 arm: HIT_ARM_DOWN,
                 value,
                 unknown: 0,
-                pos: HitPosition {
-                    region: to.region,
-                    x: to.x as i32,
-                    y: to.y as i32,
-                    z: to.z as i32,
-                },
+                pos: leap::told(to),
             },
             None => HitEffect::Damage { value, unknown: 0 },
         };
@@ -304,6 +318,7 @@ pub(crate) fn monster_hitter(monster: &MonsterRef, skill: &AttackSkill) -> Hitte
         percent: f32::from(skill.percent),
         bonus: 0.0,
         critical: if skill.critical { monster.critical } else { 0 },
+        ignore_block: 0.0,
         berserk: false,
         class,
         magical: skill.magical,
@@ -332,9 +347,17 @@ pub(crate) fn guard(
         absorption,
         defense,
         block: boosts.on(block, v.block as f32) as i32,
+        ignore_critical: boosts.on(Value::IgnoreCritical, 0.0),
         taken: boosts.taken(skill.magical),
         falls: None,
+        walled: false,
     }
+}
+
+/// The `chance` of a critical or of a block, if the other side ignores `percent` of it:
+/// that is one part in 1 plus its hundredth, in whole percents [F OpenVSRO, e404152d5].
+fn lowered(chance: i32, percent: f32) -> i32 {
+    (f64::from(chance) / (f64::from(percent) / 100.0 + 1.0)) as i32
 }
 
 /// Whether a chance of `chance` percent comes up for the next hit with a
@@ -408,6 +431,7 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
+    use crate::blue::tests::with_rows;
     use crate::features::testing::{character, row};
 
     /// Captured hits whose inputs agree, most hits first: the physical attack,
@@ -501,6 +525,7 @@ mod tests {
             percent: f32::from(percent),
             bonus: f32::from(bonus),
             critical: if critical { 100 } else { 0 },
+            ignore_block: 0.0,
             berserk: false,
             class: 1.0,
             magical: false,
@@ -664,8 +689,10 @@ mod tests {
                     absorption: 0.0,
                     defense: whole + fraction,
                     block: 0,
+                    ignore_critical: 0.0,
                     taken: 1.0,
                     falls: None,
+                    walled: false,
                 };
                 let hits = (0..50_000).map(|_| hit(&h, &guard, false, &mut rng));
                 hits.collect()
@@ -775,6 +802,53 @@ mod tests {
             let mut v = 0;
             assert!(!(0..1000).any(|_| comes_up(&mut v, 0, &mut rng)));
         }
+    }
+
+    /// Of a chance of 40 percent, 34 are left if the other side ignores 17 percent of it,
+    /// and 29 if it ignores 35.
+    #[test]
+    fn blue_values_give_and_lower_the_chance_of_a_critical_and_a_block() {
+        let refdata = with_rows(RefData::default());
+        let blue = |values: &[(u32, u16)]| -> Boosts {
+            let values = values.iter();
+            let row = |id| &refdata.magic_options()[&id];
+            values
+                .map(|&(id, amount)| Boosts::of_blue(row(id), amount))
+                .sum()
+        };
+        let (critical, ignore_block) = ((257, 40), (104, 35));
+        let (block, ignore_critical) = ((269, 40), (116, 17));
+        let skill = AttackSkill {
+            hits: 1,
+            critical: true,
+            ..AttackSkill::default()
+        };
+        let c = character("Hero", 969.0, 1419.0);
+        let in_a_thousand = |attacker: &[(u32, u16)], target: &[(u32, u16)]| {
+            let sides = (
+                hitter(&c, &blue(attacker), false, &skill, &refdata),
+                guard(&c, &blue(target), &skill, &refdata),
+            );
+            let (mut dice, mut rng) = (Dice::default(), Rng::with_seed(7));
+            let mut hit = || {
+                let (hits, _) = roll(&sides, None, &skill, |_| 0, &mut 1, &mut dice, &mut rng);
+                hits[0].effect.clone()
+            };
+            let (mut criticals, mut blocks) = (0_i32, 0_i32);
+            for _ in 0..1000 {
+                match hit() {
+                    HitEffect::Damage { value, .. } => {
+                        criticals += i32::from(value.kind == DamageValue::KIND_CRITICAL);
+                    }
+                    _ => blocks += 1,
+                }
+            }
+            [criticals, blocks].map(|n| (n + 5) / 10)
+        };
+        assert_eq!(in_a_thousand(&[critical], &[]), [40, 0]);
+        assert_eq!(in_a_thousand(&[critical], &[ignore_critical]), [34, 0]);
+        assert_eq!(in_a_thousand(&[], &[block]), [0, 40]);
+        assert_eq!(in_a_thousand(&[ignore_block], &[block]), [0, 29]);
     }
 
     /// A skill's adds ('att', third and fourth) join the attack, and the

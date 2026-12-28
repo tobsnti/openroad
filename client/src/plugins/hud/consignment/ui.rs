@@ -13,7 +13,7 @@ use bevy::ui_widgets::{Activate, Button};
 use sro_layout::tree::{Art, LayoutDoc, LayoutNode};
 
 use super::model::{now, Consignment, Fate, Line, Page, ROWS};
-use super::{own, search};
+use super::{details, own, search};
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::twodt::TwoDtAsset;
 use crate::assets::FontAssets;
@@ -41,6 +41,7 @@ const FIRST_TAB: i32 = 94;
 const PLATE: i32 = 9;
 const FATE: i32 = 15;
 const PICTURE: i32 = 20;
+const DETAILS: i32 = 21;
 /// The plate of the chosen row. It is not in the file, and lies over the usual one.
 const LIT_PLATE: i32 = -1;
 const LIT_PLATE_ART: &str = "interface\\ifcommon\\com_bar01select_left.ddj";
@@ -116,12 +117,12 @@ pub struct PageRoot(Page);
 
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct Row {
-    page: Page,
-    row: usize,
+    pub page: Page,
+    pub row: usize,
 }
 
 #[derive(Component)]
-pub struct Picture(Row);
+pub struct Picture(pub Row);
 
 #[derive(Component)]
 pub struct LitPlate(Row);
@@ -211,6 +212,12 @@ impl Rows {
             }
         }
         self.shown = rows;
+    }
+
+    /// The good in a row, if the page of the row shows.
+    pub fn good(&self, row: &Row) -> Option<&(usize, Line)> {
+        let shows = row.page == self.page;
+        self.shown.get(row.row).filter(|_| shows)
     }
 }
 
@@ -481,8 +488,16 @@ fn bind(commands: &mut Commands, path: &[i32], control: Entity, text: Option<Ent
                 commands.entity(control).insert((
                     Picture(row),
                     ImageNode::default(),
+                    Hovered::default(),
+                    Pickable::default(),
                     Visibility::Hidden,
                 ));
+            }
+            [DETAILS] => {
+                commands
+                    .entity(control)
+                    .insert((details::Details(row), button(), Visibility::Hidden))
+                    .observe(details::on_details);
             }
             [cell] => {
                 if let (Some(column), Some(text)) = (Column::of_cell(cell), text) {
@@ -578,29 +593,27 @@ pub fn write_rows(
     if !(passed || state.is_changed() || rows.is_changed() || !windows.is_empty()) {
         return;
     }
-    let good = |row: &Row| {
-        let shows = row.page == state.page;
-        rows.shown.get(row.row).filter(|_| shows)
-    };
     let before = match state.page {
         Page::Search => usize::from(state.search.page) * ROWS,
         Page::Register | Page::Settle => 0,
     };
     for (Cell(row, column), mut text, mut color) in &mut cells {
-        text.0 = match good(row) {
+        text.0 = match rows.good(row) {
             Some((at, line)) => words(&tables, before + at + 1, line, *column),
             None => String::new(),
         };
-        if let (Column::Price, Some((_, line))) = (column, good(row)) {
+        if let (Column::Price, Some((_, line))) = (column, rows.good(row)) {
             color.0 = gold_color(line.price);
         }
     }
     for (LitPlate(row), mut visibility) in &mut plates {
-        let which = good(row).map(|(_, line)| line.which);
+        let which = rows.good(row).map(|(_, line)| line.which);
         visibility.set_if_neq(shown_if(which.is_some() && which == state.chosen));
     }
     for (Picture(row), mut image, mut visibility) in &mut pictures {
-        let icon = good(row).and_then(|(_, line)| icon(&tables, line.ref_id));
+        let icon = rows
+            .good(row)
+            .and_then(|(_, line)| icon(&tables, line.ref_id));
         visibility.set_if_neq(shown_if(icon.is_some()));
         if let Some(icon) = icon {
             image.image = asset_server.load(icon);

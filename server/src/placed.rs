@@ -25,11 +25,13 @@
 use std::f32::consts::TAU;
 use std::ops::RangeInclusive;
 
-use packets::agent::character_data::EntityState;
+use packets::agent::character_data::{EntityState, ItemTypeData};
 use packets::agent::entity_spawn::{Interaction, SpawnKind, SpawnedEntity};
 use sro_textdata::itemdata::ItemDataRow;
 use sro_textdata::teleport::TeleportTable;
 
+use crate::blue::BlueValues;
+use crate::held::held_item;
 use crate::refdata::RefData;
 use crate::sight;
 use crate::store::{Item, Position};
@@ -171,20 +173,24 @@ const TRADES: [(&str, &[u8]); 11] = [
 /// not.
 const GUILDS_IN_JANGAN: &str = "NPC_CH_GENARAL_SP";
 
-/// The master of the thieves in their den. `NPC_TD_THIEF_BUY` and `_A` to `_D`
+/// The master of the thieves in their den. [`FENCE`] and `NPC_TD_THIEF_A` to `_D`
 /// beside it are none.
 const THIEVES_IN_THE_DEN: &str = "NPC_TD_THIEF_SELL";
+
+/// Who buys robbed goods, in the den of the thieves.
+const FENCE: &str = "NPC_TD_THIEF_BUY";
 
 /// The guides, 2031 and 19497 in the user's data [V original server].
 const GUIDES: [&str; 2] = ["NPC_CH_SOLDIER_EM1", "NPC_EU_ADVICE3"];
 
 /// The options of a store, of a talk, of a warehouse, of a stable, of the trade
-/// between the towns, of a guide and of the consignment.
+/// between the towns, of the one with robbed goods, of a guide and of the consignment.
 const STORE: u8 = 0x01;
 pub(crate) const TALK: u8 = 0x02;
 const WAREHOUSE: u8 = 0x03;
 pub(crate) const STABLE: u8 = 0x0B;
 pub(crate) const TRADE: u8 = 0x0C;
+pub(crate) const ROBBED_GOODS: u8 = 0x0D;
 const GUIDE: u8 = 0x1E;
 pub(crate) const CONSIGNMENT: u8 = 0x23;
 
@@ -203,7 +209,7 @@ const TALKERS: [u32; 7] = [2003, 2004, 2005, 2008, 2009, 2021, 3861];
 /// user's data.
 ///
 /// Who sells trade goods is a `SPECIAL` by name. What the original adds for the
-/// buyers of robbed goods, the fortresses and the arena is left out.
+/// fortresses and the arena is left out.
 pub(crate) fn options(refdata: &RefData, ref_id: u32) -> Vec<u8> {
     let name = refdata.code_name(ref_id).unwrap_or_default();
     let mut options = services(refdata.teleports(), ref_id);
@@ -213,6 +219,9 @@ pub(crate) fn options(refdata: &RefData, ref_id: u32) -> Vec<u8> {
     }
     if name.contains("SPECIAL") {
         options.push(TRADE);
+    }
+    if name == FENCE {
+        options.extend([TRADE, ROBBED_GOODS]);
     }
     if name.contains("WAREHOUSE") {
         options.extend([STORE, WAREHOUSE, CONSIGNMENT]);
@@ -342,18 +351,26 @@ pub(crate) fn gate_entity(uid: u32, gate: &Gate) -> SpawnedEntity {
 }
 
 /// The item as its record in a spawn shows it: the rarity of its row, which one
-/// with magic options has 1 above it (no item here has any yet)
+/// with blue values has 1 above it (what it lost for good is one to the client)
 /// [F OpenVSRO, e404152d5], and its owner's JID while it is kept for one (none
 /// on 20 of 20 items seen again more than 30 s after their drop)
 /// [V capture, peer vSRO]. A record holds one of the amount of gold, the plus of
-/// equipment and the name of who made an event item, as its row wants it. No
-/// item here has a maker.
-pub(crate) fn item_entity(uid: u32, item: &GroundItem, refdata: &RefData) -> SpawnedEntity {
-    let (amount, plus) = match item.what {
-        Dropped::Gold { amount, .. } => (Some(amount), 0),
-        Dropped::Item(item) => (None, item.plus),
+/// equipment and a name, as its row wants it: with a good that of who bought it, and
+/// none with an event item.
+pub(crate) fn item_entity(uid: u32, item: &GroundItem, world: &World) -> SpawnedEntity {
+    let (amount, plus, blue, held) = match item.what {
+        Dropped::Gold { amount, .. } => (Some(amount), 0, false, None),
+        Dropped::Item(item) => {
+            let blue = item.max_durability_cut > 0 || item.blue != BlueValues::NONE;
+            (None, item.plus, blue, held_item(&item, world))
+        }
+    };
+    let name = match held.map(|held| held.data) {
+        Some(ItemTypeData::TradeGood { buyer, .. }) => buyer,
+        _ => String::new(),
     };
     let ref_id = item.what.ref_id();
+    let rarity = world.refdata().item(ref_id).map(ItemDataRow::rarity);
     SpawnedEntity {
         ref_id,
         unique_id: uid,
@@ -362,12 +379,12 @@ pub(crate) fn item_entity(uid: u32, item: &GroundItem, refdata: &RefData) -> Spa
         guild: None,
         movement: None,
         state: None,
-        spawn_rarity: refdata.item(ref_id).map(ItemDataRow::rarity),
+        spawn_rarity: rarity.map(|rarity| rarity + u8::from(blue)),
         talk_options: Vec::new(),
         interaction: None,
         kind: SpawnKind::Item {
             amount,
-            name: Some(String::new()),
+            name: Some(name),
             opt_level: Some(plus),
             owner: item.owner.map(|owner| owner.jid),
         },

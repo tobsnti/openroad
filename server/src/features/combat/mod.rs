@@ -10,12 +10,14 @@ mod credit;
 mod damage;
 mod death;
 mod knockdown;
+mod leap;
 mod penalty;
 mod recovery;
 mod stance;
 mod target;
 #[cfg(test)]
 mod tests;
+mod wall;
 mod wear;
 
 use crate::registrar::Registrar;

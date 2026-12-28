@@ -17,6 +17,7 @@ use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
 
+mod berserk;
 pub mod book;
 pub mod cast;
 pub mod ground;
@@ -111,9 +112,8 @@ impl EquippedWeapon {
 ///
 /// Keyed off the `Inventory` component rather than the 0x3038 equip push,
 /// because the inventory is the settled answer: the equip packet *precedes*
-/// the 0xB034 move that fills the slot (see `on_entity_equip`), so hooking
-/// 0x3038 would mean re-deriving the swap and unequip rules `apply_move`
-/// already encodes.
+/// the 0xB034 move that fills the slot, so hooking 0x3038 would mean
+/// re-deriving the swap and unequip rules `apply_move` already encodes.
 ///
 /// Runs every frame instead of gating on `Changed<Inventory>`: itemdata may
 /// still be loading when the inventory arrives, and a change-gated system
@@ -221,6 +221,7 @@ impl Plugin for SkillsPlugin {
                         status::sync_ailment_effects,
                         status::pace_ailing_bodies,
                         status::tint_ailing_bodies,
+                        berserk::show_berserk,
                     ),
                 )
                     .run_if(in_skill_scenes),

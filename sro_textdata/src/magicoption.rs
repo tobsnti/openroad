@@ -10,54 +10,151 @@
 use std::collections::HashMap;
 use std::ops::Deref;
 
+use crate::itemdata::ItemDataRow;
+use crate::skilldata::fourcc;
 use crate::{LoadError, Row, Table};
 
-/// One magic-option ("blue" stat) definition.
-#[derive(Debug, Clone)]
-pub struct MagicOptionInfo {
-    /// `MATTR_*` code name (col 2).
-    pub codename: String,
-    /// Display operator (col 3): `"+"`, `"-"`, `"-@"`.
-    pub op: String,
-}
+/// The name of the option of an item that nobody can repair.
+pub const NOT_REPARABLE: &str = "MATTR_NOT_REPARABLE";
 
-/// A row of `magicoption.txt`: column 0 is `1` in every row and not read.
+/// The name of the option that the client shows as "Reinforcement".
+pub const REPAIR: &str = "MATTR_REPAIR";
+
+/// One magic option ("blue" stat): what it is on equipment of one degree. Column 0
+/// is `1` in every row and not read.
 #[derive(Debug, Clone, PartialEq, Row)]
 #[row(files = ["magicoption.txt"], columns = 49)]
 pub struct MagicOptionRow {
     #[row(skip = 1, key)]
     pub id: u32,
+    /// `MATTR_*`, the same in the rows of all degrees.
     pub codename: String,
+    /// Display operator: `"+"`, `"-"`, `"-@"`.
     pub op: String,
+    pub degree: u8,
+    /// With which degree an item falls, whatever its own: the first at which the chances
+    /// of the degrees so far add up to a draw between 0 and 1 [F OpenVSRO, e404152d5].
+    pub chance: f32,
+    /// What it does, in up to four letters.
+    #[row(skip = 1)]
+    tag: i64,
+    /// Two amounts in each.
+    amounts: [u32; 3],
+    /// The kinds of equipment it is for, with a `1` behind each.
+    #[row(skip = 18)]
+    kinds: [String; 20],
+}
+
+/// The kinds of equipment that the table names, by the third type ids and, for a
+/// single piece, the fourth [F OpenVSRO, e404152d5].
+const KINDS: [(&str, &[u32], Option<u32>); 18] = [
+    ("weapon", &[6], None),
+    ("shield", &[4], None),
+    ("armor", ARMOR, None),
+    ("helm", ARMOR, Some(1)),
+    ("mail", ARMOR, Some(3)),
+    ("pants", ARMOR, Some(4)),
+    ("accessory", ACCESSORY, None),
+    ("earring", ACCESSORY, Some(1)),
+    ("necklace", ACCESSORY, Some(2)),
+    ("ring", ACCESSORY, Some(3)),
+    ("trader", &[7], Some(1)),
+    ("thief", &[7], Some(2)),
+    ("hunter", &[7], Some(3)),
+    ("avatar_helm", &[13], Some(1)),
+    ("avatar_mail", &[13], Some(2)),
+    ("avatar_mail_addon", &[13], Some(3)),
+    ("avatar_extra", &[13], Some(4)),
+    ("avatar_special_armlet", &[14], Some(1)),
+];
+const ARMOR: &[u32] = &[1, 2, 3, 9, 10, 11];
+const ACCESSORY: &[u32] = &[5, 12];
+
+/// The durability that an item has at most if its kind gives it `whole` and its options
+/// `percent` more ([`MagicOptionRow::durability`]). The change is reckoned in double as in
+/// the original, which cuts off what is behind its comma [F OpenVSRO, e404152d5].
+pub fn most_durability(whole: f32, percent: i64) -> u32 {
+    let whole = f64::from(whole).trunc();
+    let change = percent as f64 / 100.0 * whole;
+    (whole + change.trunc()) as u32
 }
 
 /// magicoption.txt keyed by option id (col 1).
-#[derive(Debug, Clone)]
-pub struct MagicOptionData(pub HashMap<u32, MagicOptionInfo>);
+#[derive(Debug, Clone, Default)]
+pub struct MagicOptionData(pub HashMap<u32, MagicOptionRow>);
 
 impl MagicOptionData {
     pub fn parse(content: &str) -> Result<Self, LoadError> {
         let rows = Table::<MagicOptionRow>::parse(content)?.into_rows();
-        let rows = rows.into_iter().map(|row| {
-            let info = MagicOptionInfo {
-                codename: row.codename,
-                op: row.op,
-            };
-            (row.id, info)
-        });
+        let rows = rows.into_iter().map(|row| (row.id, row));
         Ok(MagicOptionData(rows.collect()))
+    }
+
+    /// What `stone`, a magic stone, gives to equipment of its own degree. There is none
+    /// for that of another.
+    pub fn given_by(&self, stone: &ItemDataRow) -> Option<&MagicOptionRow> {
+        let (name, degree) = (stone.param_desc(1)?, stone.param(1)?);
+        let mut rows = self.0.values();
+        rows.find(|row| row.codename == name && i64::from(row.degree) == degree)
+    }
+
+    /// The rows of the option `name`, from the first degree on.
+    pub fn degrees(&self, name: &str) -> Vec<&MagicOptionRow> {
+        let rows = self.0.values().filter(|row| row.codename == name);
+        let mut rows = Vec::from_iter(rows);
+        rows.sort_by_key(|row| row.degree);
+        rows
     }
 }
 
 impl Deref for MagicOptionData {
-    type Target = HashMap<u32, MagicOptionInfo>;
+    type Target = HashMap<u32, MagicOptionRow>;
 
     fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 
-impl MagicOptionInfo {
+impl MagicOptionRow {
+    /// Whether it does what `tag` stands for.
+    pub fn is(&self, tag: &str) -> bool {
+        fourcc(tag) == Some(self.tag)
+    }
+
+    /// Whether `item` can have it.
+    pub fn fits(&self, item: &ItemDataRow) -> bool {
+        let Some((3, 1, tid3, tid4)) = item.type_ids() else {
+            return false;
+        };
+        KINDS.iter().any(|(name, tid3s, piece)| {
+            let is_one = tid3s.contains(&tid3) && piece.is_none_or(|piece| piece == tid4);
+            is_one && self.kinds.iter().any(|kind| kind == name)
+        })
+    }
+
+    /// How much of it a stone may give: each of these as often as the others. Of
+    /// the options that no stone gives, some keep other numbers there.
+    pub fn amounts(&self) -> Vec<u16> {
+        let halves = self
+            .amounts
+            .iter()
+            .flat_map(|two| [two >> 16, two & 0xFFFF]);
+        let amounts = halves.filter(|amount| *amount > 0);
+        amounts.map(|amount| amount as u16).collect()
+    }
+
+    /// By how many percent an `amount` of it raises or lowers the durability its item has
+    /// at most. An item that nobody can repair has much more, whatever its amount
+    /// [F OpenVSRO, e404152d5].
+    pub fn durability(&self, amount: u32) -> i64 {
+        match &self.codename[..] {
+            "MATTR_DUR" | "MATTR_DUR_SET" => amount.into(),
+            "MATTR_DEC_MAXDUR" => -i64::from(amount),
+            NOT_REPARABLE => self.amounts[1].into(),
+            _ => 0,
+        }
+    }
+
     /// Whether the option is a flag-like effect shown without a magnitude
     /// (Immortal / Steady / Lucky / Astral and their set/avatar variants).
     pub fn is_flag(&self) -> bool {
@@ -66,7 +163,7 @@ impl MagicOptionInfo {
             || c.contains("SOLID")
             || c.contains("LUCK")
             || c.contains("ASTRAL")
-            || c == "MATTR_NOT_REPARABLE"
+            || c == NOT_REPARABLE
     }
 
     /// Whether the option is a **drawback** rather than a bonus — a blue line
@@ -80,7 +177,7 @@ impl MagicOptionInfo {
     /// option whose own text already says "decreased", so the number carries
     /// the sign. Add codes here only when the text alone cannot.
     pub fn is_penalty(&self) -> bool {
-        self.codename == "MATTR_NOT_REPARABLE"
+        self.codename == NOT_REPARABLE
     }
 
     /// Whether the option's magnitude is a percentage ("rate"-type blues:
@@ -155,7 +252,7 @@ pub fn mattr_display(codename: &str) -> String {
         | "MATTR_AVATAR_LUCK_4" => "Lucky",
         "MATTR_ASTRAL" => "Astral",
         "MATTR_REPAIR" | "MATTR_REINFORCE_ITEM" | "MATTR_REINFORCE_ITEM_SET" => "Reinforcement",
-        "MATTR_NOT_REPARABLE" => "Not Repairable",
+        NOT_REPARABLE => "Not Repairable",
         "MATTR_RESIST_FROSTBITE" => "Frostbite Resistance",
         "MATTR_RESIST_ESHOCK" => "Electric Shock Resistance",
         "MATTR_RESIST_BURN" => "Burn Resistance",
@@ -195,11 +292,92 @@ pub fn mattr_display(codename: &str) -> String {
 mod test {
     use super::*;
 
-    fn opt(codename: &str, op: &str) -> MagicOptionInfo {
-        MagicOptionInfo {
-            codename: codename.to_string(),
-            op: op.to_string(),
+    fn opt(codename: &str, op: &str) -> MagicOptionRow {
+        row(&["1", "1", codename, op, "1"], &[])
+    }
+
+    /// A row that begins with `front` and is for `kinds`.
+    fn row(front: &[&str], kinds: &[&str]) -> MagicOptionRow {
+        let mut fields = front.to_vec();
+        fields.resize(49, "0");
+        for (at, kind) in kinds.iter().enumerate() {
+            fields[29 + 2 * at] = kind;
         }
+        let rows = Table::<MagicOptionRow>::parse(&fields.join("\t"));
+        rows.unwrap().into_rows().remove(0)
+    }
+
+    /// A piece of equipment with these last two type ids.
+    fn equipment(tid3: &str, tid4: &str) -> ItemDataRow {
+        let mut fields = ["0"; 161];
+        for (at, value) in [(1, "1"), (9, "3"), (10, "1"), (11, tid3), (12, tid4)] {
+            fields[at] = value;
+        }
+        let rows = Table::<ItemDataRow>::parse(&fields.join("\t"));
+        rows.unwrap().into_rows().remove(0)
+    }
+
+    /// The durability of the twelfth degree (`magicoption.txt`, id 91).
+    #[test]
+    fn a_row_tells_what_it_does_how_much_and_to_what() {
+        let front = "1 91 MATTR_DUR + 12 0,3 0 1685418613 655390 3932240 7864520";
+        let front: Vec<&str> = front.split(' ').collect();
+        let durability = row(&front, &["weapon", "armor", "shield"]);
+        assert!(durability.is("duru") && !durability.is("dura"));
+        assert_eq!((durability.id, durability.degree), (91, 12));
+        assert_eq!(durability.chance, 0.3);
+        assert_eq!(durability.amounts(), [10, 30, 60, 80, 120, 200]);
+        let fits = |tid3, tid4| durability.fits(&equipment(tid3, tid4));
+        assert!(fits("6", "3") && fits("9", "2") && fits("4", "1"));
+        assert!(!fits("5", "1") && !fits("12", "1") && !fits("7", "1"));
+        let front = ["1", "1", "", "", "1", "1", "0", "0", "65538", "196608"];
+        assert_eq!(row(&front, &[]).amounts(), [1, 2, 3]);
+    }
+
+    #[test]
+    fn the_degrees_of_an_option_are_in_order() {
+        let rows = [
+            ["1", "3", "MATTR_STR", "+", "2"],
+            ["1", "2", "MATTR_INT", "+", "1"],
+            ["1", "1", "MATTR_STR", "+", "1"],
+        ];
+        let rows = rows.map(|front| row(&front, &[]));
+        let data = MagicOptionData(rows.into_iter().map(|row| (row.id, row)).collect());
+        let ids = |name| Vec::from_iter(data.degrees(name).iter().map(|row| row.id));
+        assert_eq!(ids("MATTR_STR"), [1, 3]);
+        assert!(ids("MATTR_HP").is_empty());
+    }
+
+    /// The last is row 65 of the user's `magicoption.txt`. 410 percent of 100 are a little
+    /// less in double than on paper.
+    #[test]
+    fn options_change_how_long_an_item_lasts() {
+        assert_eq!(opt("MATTR_DUR", "+").durability(30), 30);
+        assert_eq!(opt("MATTR_DEC_MAXDUR", "-@").durability(20), -20);
+        assert_eq!(opt("MATTR_HR", "+").durability(5), 0);
+        let front = "1 65 MATTR_NOT_REPARABLE - 1 1 0 1852990832 6 400 1949133172";
+        let row = row(&Vec::from_iter(front.split(' ')), &[]);
+        assert_eq!(row.durability(0), 400);
+
+        assert_eq!(most_durability(45.9, 10), 49);
+        assert_eq!(most_durability(45.9, -10), 41);
+        assert_eq!(most_durability(100.0, 410), 509);
+    }
+
+    /// Some options are for one piece of armour or of jewellery only.
+    #[test]
+    fn a_row_can_name_a_single_piece() {
+        let health = opt_for(&["helm", "mail", "pants"]);
+        let pieces = ["1", "2", "3", "4", "5", "6"].map(|tid4| health.fits(&equipment("2", tid4)));
+        assert_eq!(pieces, [true, false, true, true, false, false]);
+        assert!(!health.fits(&equipment("6", "3")) && !health.fits(&equipment("5", "3")));
+        let sleep = opt_for(&["earring"]);
+        let pieces = ["1", "2", "3"].map(|tid4| sleep.fits(&equipment("12", tid4)));
+        assert_eq!(pieces, [true, false, false]);
+    }
+
+    fn opt_for(kinds: &[&str]) -> MagicOptionRow {
+        row(&["1", "1", "", "", "1"], kinds)
     }
 
     #[test]

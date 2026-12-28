@@ -6,6 +6,7 @@ use std::path::Path;
 use fastrand::Rng;
 
 use super::super::roll::loot;
+use super::blue::with_options;
 use crate::features::testing::gold::add_piles;
 use crate::features::testing::row;
 use crate::placed::Dropped;
@@ -13,39 +14,51 @@ use crate::refdata::RefData;
 use crate::store::Item;
 
 /// MOB_CH_TIGERWOMAN_L3, whose ref id the monster of [`data`] has too.
-const MOB: u32 = 7551;
+pub(super) const MOB: u32 = 7551;
 
 /// The items of [`data`]: the id, the code name, the TypeIDs behind the first,
-/// the level and the class.
-const ITEMS: [[&str; 7]; 8] = [
-    ["11", "BLADE", "1", "6", "3", "18", "8"],
-    ["12", "RING", "1", "5", "3", "18", "8"],
-    ["13", "BETTER_BLADE", "1", "6", "3", "21", "9"],
-    ["14", "BETTER_SPEAR", "1", "6", "4", "21", "9"],
-    ["15", "BEST_BLADE", "1", "6", "3", "18", "24"],
-    ["4", "POTION", "3", "1", "1", "0", "1"],
-    ["5", "PILL", "3", "2", "1", "0", "1"],
-    ["2198", "ITEM_ETC_SCROLL_RETURN_02", "3", "3", "1", "0", "1"],
+/// the level, the class and the rarity.
+const ITEMS: [[&str; 8]; 9] = [
+    ["11", "BLADE", "1", "6", "3", "18", "8", "0"],
+    ["12", "RING", "1", "5", "3", "18", "8", "0"],
+    ["13", "BETTER_BLADE", "1", "6", "3", "21", "9", "0"],
+    ["14", "BETTER_SPEAR", "1", "6", "4", "21", "9", "0"],
+    ["15", "BEST_BLADE", "1", "6", "3", "18", "24", "0"],
+    ["16", "RARE_RING", "1", "5", "3", "18", "8", "2"],
+    ["4", "POTION", "3", "1", "1", "0", "1", "0"],
+    ["5", "PILL", "3", "2", "1", "0", "1", "0"],
+    [
+        "2198",
+        "ITEM_ETC_SCROLL_RETURN_02",
+        "3",
+        "3",
+        "1",
+        "0",
+        "1",
+        "0",
+    ],
 ];
 
 /// Their classes: of the better ones, three draws in four give the blade.
-const CLASSES: (&str, &str) = (
+pub(super) const CLASSES: (&str, &str) = (
     "refdropitemassign.tsv",
     "1\t11\t1\t100\t-1\t1\n1\t12\t1\t100\t-1\t1\n1\t13\t3\t100\t-1\t1\n1\t14\t1\t100\t-1\t1\n\
-     1\t4\t1\t100\t-1\t1\n1\t5\t1\t100\t-1\t1\n",
+     1\t16\t1\t100\t-1\t1\n1\t4\t1\t100\t-1\t1\n1\t5\t1\t100\t-1\t1\n",
 );
 
-/// A Chinese monster of level 20 called `name`, and `tables` for what it drops.
-fn data(name: &str, rarity: &str, tables: &[(&str, &str)]) -> RefData {
+/// A Chinese monster of level 20 called `name`, and `tables` for what it drops. Every
+/// piece of equipment has 100 durability, and room for nine blue values.
+pub(super) fn data(name: &str, rarity: &str, tables: &[(&str, &str)]) -> RefData {
     let mut data = RefData::default();
     let kind = [(9, "1"), (10, "2"), (11, "1"), (12, "1")];
     let monster = [(1, "7551"), (2, name), (15, rarity), (57, "20"), (59, "1")];
     let monster = row(105, &[&kind[..], &monster].concat());
     data.add_characters(&monster).unwrap();
-    for [id, code, tid2, tid3, tid4, level, class] in ITEMS {
+    for [id, code, tid2, tid3, tid4, level, class, rarity] in ITEMS {
         let kind = [(9, "3"), (10, tid2), (11, tid3), (12, tid4)];
-        let item = [(1, id), (2, code), (33, level), (61, class)];
-        let item = row(161, &[kind, item].concat());
+        let item = [(1, id), (2, code), (15, rarity), (33, level), (61, class)];
+        let room = [(63, "100"), (64, "100"), (158, "9")];
+        let item = row(161, &[&kind[..], &item, &room].concat());
         data.add_items(&item).unwrap();
     }
     data.add_drops(|file| {
@@ -58,7 +71,7 @@ fn data(name: &str, rarity: &str, tables: &[(&str, &str)]) -> RefData {
 
 /// A row of a table of `classes` classes: at level 20 only `class` is drawn,
 /// with `chance`.
-fn only(class: usize, chance: &str, classes: usize) -> String {
+pub(super) fn only(class: usize, chance: &str, classes: usize) -> String {
     row(classes + 1, &[(0, "20"), (class, chance)])
 }
 
@@ -75,7 +88,7 @@ fn fallen(data: &RefData, kills: u64, level: u8) -> BTreeMap<u32, u32> {
 }
 
 /// The items that fell in `kills` for a killer of the monster's level.
-fn items(data: &RefData, kills: u64) -> Vec<Item> {
+pub(super) fn items(data: &RefData, kills: u64) -> Vec<Item> {
     let monster = data.monster(MOB).unwrap();
     let found = |seed| loot(data, Rng::with_seed(seed), MOB, &monster, 20);
     let items = (0..kills).flat_map(found).map(|what| match what {
@@ -160,8 +173,7 @@ fn fewer_fall_for_a_killer_far_above() {
 #[test]
 fn a_unique_drops_scrolls_and_equipment() {
     let equip = only(8, "0.0000001", 36);
-    let tables = [CLASSES, ("refdropclasssel_equip.tsv", equip.as_str())];
-    let data = data("MOB", "3", &tables);
+    let data = with_options("3", &[("refdropclasssel_equip.tsv", equip.as_str())]);
     let monster = data.monster(MOB).unwrap();
     let scrolls = |seed| {
         let found = loot(&data, Rng::with_seed(seed), MOB, &monster, 20);
@@ -262,8 +274,8 @@ fn the_highest_classes_have_no_plus() {
 #[test]
 fn the_equipment_of_a_unique_has_a_plus() {
     let equip = only(8, "0.0000001", 36);
-    let tables = [CLASSES, ("refdropclasssel_equip.tsv", equip.as_str())];
-    let items = items(&data("MOB", "3", &tables), 1000);
+    let data = with_options("3", &[("refdropclasssel_equip.tsv", equip.as_str())]);
+    let items = items(&data, 1000);
     let blades = by_plus(&items, 11);
     assert_eq!(Vec::from_iter(blades.keys()), [&1, &2, &3, &4, &5]);
     let all: usize = blades.values().sum();
@@ -311,7 +323,6 @@ fn a_monster_may_have_numbers_of_its_own() {
     let equip = only(8, "0.0000001", 36);
     let pill = only(1, "1", 14);
     let tables = [
-        CLASSES,
         ("refdropclasssel_equip.tsv", equip.as_str()),
         ("refdropclasssel_cure.tsv", pill.as_str()),
         (
@@ -325,7 +336,7 @@ fn a_monster_may_have_numbers_of_its_own() {
         ),
         ("refdropitemgroup.tsv", "1\t2\tGROUP\t4\t1\t0\n"),
     ];
-    let mut fallen = fallen(&data("MOB", "3", &tables), 1000, 20);
+    let mut fallen = fallen(&with_options("3", &tables), 1000, 20);
     let blades = fallen.remove(&11).unwrap();
     assert!(blades.abs_diff(900) < 120, "{blades}");
     assert_eq!(fallen, BTreeMap::from([(4, 2000), (5, 2000)]));

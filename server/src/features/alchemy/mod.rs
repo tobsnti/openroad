@@ -1,10 +1,11 @@
-//! Alchemy: an elixir strengthens equipment (0x7150), and an attribute stone gives
-//! one of its white values another roll (0x7151). The checks, their order and
-//! their codes, the chance, the price of a failure and the order of the packets
-//! are the original's [F OpenVSRO, 3fd41c714], as far as this server has what they
-//! read: its items carry no stones that help a fuse or soften its failure and are
-//! not rented, and an advanced elixir and a magic stone are refused as no stuff
-//! for alchemy.
+//! Alchemy: an elixir strengthens equipment (0x7150), an attribute stone gives one
+//! of its white values another roll, a magic stone gives it a blue value (0x7151), and
+//! equipment can be taken apart (0x7157, [`apart`]). The checks, their order and their
+//! codes, the chance, the price of a failure and the order of the packets are the
+//! original's [F OpenVSRO, 3fd41c714], as far as this server has what they read: its
+//! items carry no stones that help a fuse or soften its failure and are not rented,
+//! and an advanced elixir is refused as no stuff for alchemy. So is, which is ours, a
+//! magic stone whose value comes to nothing here yet.
 //!
 //! Idea: the request only names the items. The alchemy runs on the fourth beat of
 //! the character's own one-second timer, and until then the `alchemy` dimension
@@ -13,8 +14,11 @@
 //! nothing.
 
 mod answer;
+mod apart;
+mod attribute;
 mod codes;
 mod fuse;
+mod magic;
 mod stone;
 mod stuff;
 #[cfg(test)]
@@ -33,13 +37,13 @@ use crate::registrar::{Phases, Registrar};
 use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::world::{Reason, SessionId, World};
 use answer::{answer, refuse};
-use codes::NO_REINFORCE_STUFF;
 use stuff::Stuff;
 
 pub(crate) fn register(r: &mut Registrar) {
     r.state::<Works>();
     r.handle(with_elixir, Phases::GAME);
     r.handle(with_stone, Phases::GAME);
+    r.handle(apart::take_apart, Phases::GAME);
     r.timer(Stage::Timers, tend);
     r.on_interrupt(interrupted);
     r.dimension("alchemy", |world, uid| {
@@ -74,6 +78,7 @@ struct Work {
 enum Kind {
     Elixir,
     AttributeStone,
+    MagicStone,
 }
 
 /// 0x7150: an elixir strengthens the equipment, or what waits is dropped.
@@ -92,27 +97,22 @@ fn with_elixir(
     }
 }
 
-/// 0x7151: a stone changes the equipment, or what waits is dropped. No item has
-/// blue values yet, so there is nothing a magic stone could change.
+/// 0x7151: a stone changes the equipment, or what waits is dropped.
 fn with_stone(
     world: &mut World,
     session: SessionId,
     request: AlchemyStoneRequest,
 ) -> Result<(), Reason> {
-    let kind = Kind::AttributeStone;
     match request {
-        AlchemyStoneRequest::Cancel => cancel(world, session, kind),
+        AlchemyStoneRequest::Cancel => cancel(world, session, Kind::AttributeStone),
         AlchemyStoneRequest::Fuse {
             stone_type: ALCHEMY_TYPE_ATTRIBUTE_STONE,
             slots,
-        } => begin(world, session, kind, &slots),
+        } => begin(world, session, Kind::AttributeStone, &slots),
         AlchemyStoneRequest::Fuse {
             stone_type: ALCHEMY_TYPE_MAGIC_STONE,
-            ..
-        } => {
-            refuse(world, session, kind, NO_REINFORCE_STUFF);
-            Ok(())
-        }
+            slots,
+        } => begin(world, session, Kind::MagicStone, &slots),
         AlchemyStoneRequest::Fuse { .. } => Err(Reason::NotHandled),
     }
 }
@@ -172,7 +172,8 @@ fn tend(world: &mut World) {
         };
         match work.kind {
             Kind::Elixir => fuse::run(world, session, uid, work.stuff),
-            Kind::AttributeStone => stone::run(world, session, uid, work.stuff),
+            Kind::AttributeStone => stone::run(world, session, uid, work, attribute::roll_anew),
+            Kind::MagicStone => stone::run(world, session, uid, work, magic::give),
         }
     }
 }

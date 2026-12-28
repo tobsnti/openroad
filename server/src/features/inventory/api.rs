@@ -3,7 +3,7 @@
 #[cfg(test)]
 pub(crate) use super::deal::settle;
 pub(crate) use super::deal::{hand_over, Deed, Offer, DEAL_IMPOSSIBLE, NOTHING_OFFERED};
-pub(crate) use super::giving::give;
+pub(crate) use super::giving::{give, stow, tell_given, GIVEN};
 pub(crate) use super::gold::tell_gold;
 pub(crate) use super::moving::{add, finish_move, in_slot, landing, rearrange};
 pub(crate) use super::operation::{

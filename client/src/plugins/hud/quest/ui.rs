@@ -18,7 +18,7 @@
 use bevy::picking::events::PointerScroll;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::{ComputedNode, Overflow, ScrollPosition};
+use bevy::ui::{Overflow, ScrollPosition};
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::FontAssets;
@@ -28,6 +28,7 @@ use crate::plugins::hud::quest::model::{
 };
 use crate::plugins::hud::quest_reward::pay;
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::scroll_bar::{turn_wheel, Lists};
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 /// Content size whose shell is exactly the MainPopup rect: `outer_size` adds
@@ -72,9 +73,6 @@ pub struct QuestTabButton(pub QuestTab);
 
 #[derive(Component, Clone, Copy)]
 pub struct QuestRow(pub u32);
-
-#[derive(Component)]
-pub struct QuestListNode;
 
 pub fn spawn_quest_window(
     mut commands: Commands,
@@ -230,7 +228,6 @@ pub fn refresh_quest_board(
             // --- list ---------------------------------------------------------
             page.spawn((abs_node(LIST_RECT, s), tile(&asset_server, BG_TILE_E, s)));
             page.spawn((
-                QuestListNode,
                 Hovered::default(),
                 Node {
                     flex_direction: FlexDirection::Column,
@@ -392,19 +389,9 @@ fn next_line(titles: &[String]) -> String {
     format!("Next: {}{more}", titles[..shown].join(", "))
 }
 
-/// Mouse-wheel scrolling for the list, clamped to its content — the same
-/// recipe as the skill window's rows.
-fn scroll_quest_list(
-    mut scroll: On<PointerScroll>,
-    mut lists: Query<(&mut ScrollPosition, &ComputedNode), With<QuestListNode>>,
-) {
-    let Ok((mut pos, computed)) = lists.single_mut() else {
-        return;
-    };
-    let max = ((computed.content_size().y - computed.size().y) * computed.inverse_scale_factor())
-        .max(0.0);
-    pos.y = (pos.y - scroll.y * ROW_H).clamp(0.0, max);
-    scroll.propagate(false);
+/// The wheel moves the list, one row for each notch.
+fn scroll_quest_list(mut wheel: On<PointerScroll>, mut lists: Lists) {
+    turn_wheel(&mut wheel, &mut lists, ROW_H * hud_scale());
 }
 
 pub fn cleanup_quest_window(mut commands: Commands, roots: Query<Entity, With<QuestWindowRoot>>) {

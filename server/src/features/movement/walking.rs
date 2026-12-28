@@ -10,6 +10,11 @@
 //! vSRO server leaves it out in a quarter of its frames (1,543 of 6,180)
 //! [V capture, peer vSRO], and the client walks from where it is.
 //!
+//! A client may also name a direction instead of a place. Its character goes on
+//! that way until something else is asked of it or a wall stops it, in legs of
+//! which nobody is told ([`go_on`]). The vSRO server led one so for 59 s,
+//! 2,958 units in a straight line [V capture, peer vSRO].
+//!
 //! In a dungeon it is the same, but a walk leads nowhere outside it.
 //!
 //! It also turns on the spot (0x7024), as its client reports.
@@ -18,28 +23,35 @@
 //! [`face`]), and every frame about it names the mount ([`World::mover`]).
 
 use packets::agent::ingame::{
-    EntitySpeedUpdate, MovementAngleRequest, MovementAngleResponse, BODY_STATE_BERSERK,
+    EntitySpeedUpdate, MovementAngleRequest, MovementAngleResponse, MovementSource,
+    MovementStopRequest, BODY_STATE_BERSERK,
 };
 use packets::agent::prelude::{MovementRequest, MovementResponse};
-use packets::region::{is_dungeon, sector};
+use packets::region::{is_dungeon, sector, REGION_SIZE};
 use packets::Packet;
 
 use super::motion::pace;
 use crate::boosts::Value;
 use crate::registrar::{Phases, Registrar};
 use crate::store::Position;
-use crate::walk::{heading, in_region, in_world, short_of, span, Point, Walk, AT_A_WALL};
+use crate::tick::Stage;
+use crate::walk::{ahead, heading, in_region, in_world, short_of, span, Point, Walk, AT_A_WALL};
 use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
     r.handle(request, Phases::GAME);
+    r.handle(stop, Phases::GAME);
     r.handle(turn, Phases::GAME);
+    r.timer(Stage::Movement, lead_on);
 }
 
 /// A place at most so far from where a character is bound for already is the
 /// same to it: it gets no answer and goes on as it goes [F OpenVSRO, e404152d5]
 /// (157 requests) [V capture, peer vSRO].
 const SAME_GOAL: f32 = 5.0;
+
+/// How long a leg of a way in a direction is.
+const LEG: f32 = REGION_SIZE;
 
 /// 0x7021. In the saddle the vSRO server left it unanswered, 2 of 2
 /// [V capture, peer vSRO].
@@ -70,6 +82,7 @@ pub(crate) fn go(world: &mut World, uid: u32, request: MovementRequest) {
                 heading: 0,
             });
             let near = in_reach(here, in_region(goal).0);
+            let walk = walk.filter(|walk| !walk.onward);
             let goes_there = walk.is_some_and(|walk| span(walk.goal, goal) <= SAME_GOAL);
             if near && !goes_there {
                 let walk = way(world, uid, goal);
@@ -78,21 +91,60 @@ pub(crate) fn go(world: &mut World, uid: u32, request: MovementRequest) {
             }
         }
         MovementRequest::ToAngle { angle } => {
-            stand(world, uid);
             let player = world.player_mut(uid).expect("found above");
             player.character.position.heading = angle;
-            let turned = MovementResponse {
+            let Some(here) = go_on(world, uid) else {
+                return;
+            };
+            let Position {
+                region, x, y, z, ..
+            } = here;
+            let told = MovementResponse {
                 unique_id: world.mover(uid),
-                has_destination: false,
-                region: 0,
-                x: 0,
-                y: 0,
-                z: 0,
                 angle,
+                moving: true,
+                source: Some(MovementSource { region, x, y, z }),
+                ..Default::default()
             };
             let observers = world.observers(uid);
-            world.broadcast(&observers, Packet::MovementResponse(turned));
+            world.broadcast(&observers, Packet::MovementResponse(told));
+            world.stir(uid);
         }
+    }
+}
+
+/// The character `uid`, or the mount under it, sets out on a leg in the direction
+/// it looks. The place it does so from, or `None` if it stops there, as the land
+/// or the dungeon ends.
+fn go_on(world: &mut World, uid: u32) -> Option<Position> {
+    let here = place(world, uid);
+    let goal = ahead(in_world(here), here.heading, LEG);
+    if !in_reach(here.region, in_region(goal).0) {
+        halt(world, uid);
+        return None;
+    }
+    let walk = Walk {
+        onward: true,
+        ..way(world, uid, goal)
+    };
+    let player = world.player_mut(uid).expect("who goes on is a player");
+    player.walk = Some(walk);
+    Some(here)
+}
+
+/// Who goes in a direction gets its next leg when half of one is left, unless a
+/// wall ends it.
+fn lead_on(world: &mut World) {
+    let players = world.players().filter(|(_, player)| {
+        let walk = player
+            .walk
+            .filter(|walk| walk.onward && !walk.ends_at_a_wall());
+        let at = in_world(player.character.position);
+        walk.is_some_and(|walk| span(at, walk.to) < LEG / 2.0)
+    });
+    let led: Vec<u32> = players.map(|(uid, _)| uid).collect();
+    for uid in led {
+        go_on(world, uid);
     }
 }
 
@@ -117,6 +169,7 @@ fn way(world: &World, uid: u32, goal: Point) -> Walk {
         goal,
         speed: pace(world, uid),
         steps: 0,
+        onward: false,
     }
 }
 
@@ -146,10 +199,21 @@ fn set_out(world: &mut World, uid: u32, walk: Walk) {
         x: local.x.round() as i32,
         y: local.y.round() as i32,
         z: local.z.round() as i32,
-        angle: 0,
+        ..Default::default()
     };
     let observers = world.observers(uid);
     world.broadcast(&observers, Packet::MovementResponse(told));
+}
+
+/// 0x7023: the character stands if it goes in a direction. On its way to a place
+/// it goes on [F OpenVSRO, e404152d5].
+fn stop(world: &mut World, session: SessionId, _: MovementStopRequest) -> Result<(), Reason> {
+    let uid = world.uid(session)?;
+    let walk = world.player(uid).and_then(|player| player.walk);
+    if walk.is_some_and(|walk| walk.onward) {
+        halt(world, uid);
+    }
+    Ok(())
 }
 
 /// 0x7024: the character turned on the spot. In the saddle nothing happens
@@ -164,7 +228,8 @@ fn turn(world: &mut World, session: SessionId, turn: MovementAngleRequest) -> Re
 
 /// The character `uid`, or the mount under it, turned on the spot to `angle`.
 /// Whoever sees it is told (0xB024), its own client too. Nothing happens while
-/// it walks to a place [F OpenVSRO, e404152d5].
+/// it walks to a place [F OpenVSRO, e404152d5] or in a direction (52 times in
+/// 16 s) [V capture, peer vSRO].
 pub(crate) fn face(world: &mut World, uid: u32, angle: u16) {
     let unique_id = world.mover(uid);
     let player = world
@@ -182,17 +247,12 @@ pub(crate) fn face(world: &mut World, uid: u32, angle: u16) {
 /// The character `uid` stops where it is. If it walked, whoever sees it is told
 /// where that is (0xB023) [F OpenVSRO, e404152d5].
 pub(crate) fn halt(world: &mut World, uid: u32) {
-    if stand(world, uid) {
-        world.tell_stop(uid);
-    }
-}
-
-/// The character `uid` goes no further. Whether it was on its way.
-fn stand(world: &mut World, uid: u32) -> bool {
     let here = place(world, uid);
     let player = world.player_mut(uid).expect("who stands is a player");
     player.character.position = here;
-    player.walk.take().is_some()
+    if player.walk.take().is_some() {
+        world.tell_stop(uid);
+    }
 }
 
 /// The character `uid` goes at the speeds of its model, in berserk at twice

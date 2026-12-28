@@ -1,6 +1,7 @@
 use packets::agent::prelude::ItemUseRequest;
 
 use super::*;
+use crate::blue::tests::{blue, with_rows};
 
 /// Hero uses the hammer in slot 15; what she is sent.
 fn hammer(s: &mut Scene) -> Vec<(u16, Vec<u8>)> {
@@ -14,8 +15,8 @@ fn hammer(s: &mut Scene) -> Vec<(u16, Vec<u8>)> {
 
 /// The sword in her hand is broken and the one in the bag is worn: both have
 /// their 42 again, and her values are told anew for the first. A shield, which
-/// this data has nobody repair, stays worn, and is no reason to use up another
-/// hammer.
+/// this data has nobody repair, and a sword, of which a blue value says so, stay
+/// worn, and are no reason to use up another hammer.
 #[test]
 fn a_hammer_repairs_what_is_worn_and_carried() {
     let worn = |slot, ref_id, wear| Item {
@@ -23,8 +24,13 @@ fn a_hammer_repairs_what_is_worn_and_carried() {
         ..Item::one(slot, ref_id)
     };
     let equipment = vec![worn(6, SWORD, 42), worn(7, SHIELD, 5)];
-    let bag = vec![worn(13, SWORD, 10), item(15, HAMMER, 2)];
-    let mut s = Scene::new(45, equipment, bag);
+    let lasting = Item {
+        wear: 10,
+        ..blue(14, SWORD, &[(65, 0)])
+    };
+    let bag = vec![worn(13, SWORD, 10), lasting, item(15, HAMMER, 2)];
+    let refdata = with_rows(RefData::default());
+    let mut s = Scene::within(refdata, |_| {}, 45, equipment, bag);
 
     let sent = hammer(&mut s);
     let opcodes: Vec<u16> = sent.iter().map(|f| f.0).collect();
@@ -39,5 +45,6 @@ fn a_hammer_repairs_what_is_worn_and_carried() {
         .iter()
         .map(|item| (item.slot, item.count, item.wear))
         .collect();
-    assert_eq!(left, [(6, 1, 0), (7, 1, 5), (13, 1, 0), (15, 1, 0)]);
+    let expected = [(6, 1, 0), (7, 1, 5), (13, 1, 0), (14, 1, 10), (15, 1, 0)];
+    assert_eq!(left, expected);
 }

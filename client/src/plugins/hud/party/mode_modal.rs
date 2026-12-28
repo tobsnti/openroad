@@ -6,7 +6,9 @@
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use bevy::ui::Checked;
 use bevy::ui_widgets::{Activate, Button};
+use sro_ui::skin::CheckedImage;
 
 use packets::agent::party::PartySetup;
 
@@ -216,13 +218,24 @@ fn paint_marks(
     state: Res<PartyModeState>,
     asset_server: Res<AssetServer>,
     new: Query<(), Added<Mark>>,
-    mut marks: Query<(&Mark, &mut ImageNode)>,
+    mut marks: Query<(Entity, &Mark, &mut ImageNode, Has<CheckedImage>)>,
+    mut commands: Commands,
 ) {
     if !state.is_changed() && new.is_empty() {
         return;
     }
-    for (mark, mut image) in &mut marks {
-        let face = if state.has(mark.0) { "on" } else { "off" };
+    for (entity, mark, mut image, is_box) in &mut marks {
+        let on = state.has(mark.0);
+        // the file's box (`CIFCheckBox`) shows its `_on` image while it is
+        // `Checked` (`sro_ui::widget`); painted here, that system paints it over
+        if is_box {
+            match on {
+                true => commands.entity(entity).insert(Checked),
+                false => commands.entity(entity).remove::<Checked>(),
+            };
+            continue;
+        }
+        let face = if on { "on" } else { "off" };
         let path = format!("media://interface/ifcommon/com_radiobutton_{face}.ddj");
         image.image = asset_server.load(path);
     }
@@ -340,6 +353,22 @@ mod tests {
         marked.sort_by_key(|choice| *choice == Choice::Invite);
         assert_eq!(marked, [exp(false), item(true), Choice::Invite]);
         assert_eq!(boxes(&mut app), opened);
+    }
+
+    /// In the player's file the invitation is a `CIFCheckBox`: its mark is the box's
+    /// `Checked`, which `sro_ui` shows as the `_on` image.
+    #[test]
+    fn the_files_box_is_checked_not_painted() {
+        let mut app = opened();
+        let world = app.world_mut();
+        let invite = control(world, INVITE).expect("the box is drawn");
+        world
+            .entity_mut(invite)
+            .insert(CheckedImage(Handle::default()));
+        click(&mut app, Choice::Invite);
+        assert!(app.world().get::<Checked>(invite).is_some());
+        click(&mut app, Choice::Invite);
+        assert!(app.world().get::<Checked>(invite).is_none());
     }
 
     #[test]

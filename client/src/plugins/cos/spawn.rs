@@ -93,7 +93,9 @@ pub fn spawn_cos_entity(
     // applying it here rather than at each of them keeps the one convention in
     // one place. `riding.rs` already documents the body wrapper as mirrored —
     // this is what finally makes that true.
-    let transform = mirrored(params.transform);
+    // The size is the row's own: a pet that grows brings that of its last body.
+    let size = Vec3::splat(row.scale_factor());
+    let transform = mirrored(params.transform.with_scale(size));
     let mut cmd = commands.spawn((
         Name::from(format!("cos {}", params.unique_id)),
         DisplayName(display),

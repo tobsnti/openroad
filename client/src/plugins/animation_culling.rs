@@ -43,11 +43,14 @@ use crate::plugins::map::view_range::ViewRange;
 #[derive(Component)]
 pub struct PausedAnimationGraph(pub AnimationGraphHandle);
 
-/// Never distance-gate this animated root. The player's body wrapper needs
-/// it: `update_player_animation` holds `&mut AnimationGraphHandle` on it and
-/// would silently stop matching if a free-flying dev camera gated it. The
+/// Never distance-gate this animated root. The body wrapper of every
+/// character has it, the player's and everybody else's:
+/// `drive_character_animation` holds `&mut AnimationGraphHandle` on it and
+/// would silently stop matching if e.g. a free-flying dev camera gated it. The
 /// panel's `play_animations` switch still gates it — deliberately, unlike
 /// the accidental distance case; the walk/stand state re-syncs on resume.
+/// `animation_lod` does not ask for it: a pose it skips leaves the handle on
+/// the root for all of `Update`.
 #[derive(Component)]
 pub struct AnimationCullExempt;
 

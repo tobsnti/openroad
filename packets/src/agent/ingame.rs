@@ -274,15 +274,17 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn put_coords(buf: &mut BytesMut, region: u16, x: i32, y: i32, z: i32) {
+fn put_coord(buf: &mut BytesMut, region: u16, v: i32) {
     if is_dungeon(region) {
-        buf.put_i32_le(x);
-        buf.put_i32_le(y);
-        buf.put_i32_le(z);
+        buf.put_i32_le(v);
     } else {
-        buf.put_i16_le(x as i16);
-        buf.put_i16_le(y as i16);
-        buf.put_i16_le(z as i16);
+        buf.put_i16_le(v as i16);
+    }
+}
+
+fn put_coords(buf: &mut BytesMut, region: u16, x: i32, y: i32, z: i32) {
+    for v in [x, y, z] {
+        put_coord(buf, region, v);
     }
 }
 
@@ -291,22 +293,20 @@ fn put_coords(buf: &mut BytesMut, region: u16, x: i32, y: i32, z: i32) {
 ///
 /// `1` is a destination: region plus raw region-local coordinates (a capture
 /// showed ×10 scaling made the server wrap the destination several regions
-/// over). `0` is a turn in place: a `moving` byte and a `u16` heading, no
-/// coordinates — the form the original client sends when the player steers
-/// without clicking a spot.
+/// over). `0` is a direction: a `moving` byte and a `u16` heading, no
+/// coordinates. The vSRO server leads the character on that way until it is told
+/// something else: 59 s and 2,958 units in one capture [V capture, peer vSRO].
 ///
-/// This type only had the destination form, so every turn-in-place frame failed
-/// to decode: measured with `dump_census` over 99 dump roots, **79 of 4,172**
-/// captured `0x7021` bodies are 4 bytes and were refused, **55 of them spoken
-/// by the original client**. All 79 read `00 01 <u16>`: kind 0, the same
-/// `moving` byte the response carries, and the heading. The 4,093 nine-byte
-/// bodies decode and re-encode byte-exactly.
+/// Over 99 dump roots, **79 of 4,172** captured `0x7021` bodies have this form,
+/// **55 of them spoken by the original client**. All 79 read `00 01 <u16>`:
+/// kind 0, the same `moving` byte the response carries, and the heading. The
+/// 4,093 nine-byte bodies decode and re-encode byte-exactly.
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum MovementRequest {
     /// Kind `1`: go to this spot.
     ToLocation { region: u16, x: i32, y: i32, z: i32 },
-    /// Kind `0`: turn in place to this heading. `u16` over the full circle,
-    /// like [`MovementResponse::angle`].
+    /// Kind `0`: go on in this direction. `u16` over the full circle, like
+    /// [`MovementResponse::angle`].
     ToAngle { angle: u16 },
 }
 
@@ -321,8 +321,7 @@ impl From<MovementRequest> for Bytes {
             }
             MovementRequest::ToAngle { angle } => {
                 buf.put_u8(0);
-                // Every one of the 79 captured turn frames carries `01` here,
-                // as does the response's own turn branch.
+                // All 79 captured frames of this form carry `01` here.
                 buf.put_u8(1);
                 buf.put_u16_le(angle);
             }
@@ -349,10 +348,9 @@ impl TryFrom<Bytes> for MovementRequest {
     }
 }
 
-/// 0xB021 — server → client movement update. We surface `unique_id` + the
-/// destination (or `angle` when it's a turn-in-place); the trailing source
-/// position is parsed to stay in sync but not exposed.
-#[derive(Message, Clone, Debug, PartialEq)]
+/// 0xB021 — server → client movement update: `unique_id` goes to a destination,
+/// or in the direction `angle`.
+#[derive(Message, Clone, Debug, Default, PartialEq)]
 pub struct MovementResponse {
     pub unique_id: u32,
     pub has_destination: bool,
@@ -363,6 +361,23 @@ pub struct MovementResponse {
     pub z: i32,
     /// Valid when `!has_destination`: heading.
     pub angle: u16,
+    /// Valid when `!has_destination`: it goes on in that direction, as 26 of 26
+    /// such frames say [V capture, peer vSRO]. Another server says with 0 here
+    /// that it stands (6,327 frames).
+    pub moving: bool,
+    /// Where it sets out. All 26 frames with a direction name it, and most of
+    /// those with a destination [V capture, peer vSRO].
+    pub source: Option<MovementSource>,
+}
+
+/// Where a [`MovementResponse`] starts, region-local. On the wire x and z are
+/// tenths, as wide as the region has them; tenths in a dungeon are [U].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MovementSource {
+    pub region: u16,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
 }
 
 impl TryFrom<Bytes> for MovementResponse {
@@ -374,11 +389,7 @@ impl TryFrom<Bytes> for MovementResponse {
         let mut out = MovementResponse {
             unique_id,
             has_destination,
-            region: 0,
-            x: 0,
-            y: 0,
-            z: 0,
-            angle: 0,
+            ..Default::default()
         };
         if has_destination {
             out.region = r.u16()?;
@@ -386,15 +397,17 @@ impl TryFrom<Bytes> for MovementResponse {
             out.y = r.coord(out.region)?;
             out.z = r.coord(out.region)?;
         } else {
-            let _moving = r.u8()?;
+            out.moving = r.u8()? != 0;
             out.angle = r.u16()?;
         }
-        // Optional source position: region, X (short/int), Y (always f32), Z.
-        if matches!(r.opt_u8(), Some(1)) {
-            let src_region = r.u16()?;
-            let _ = r.coord(src_region)?;
-            let _ = r.f32()?;
-            let _ = r.coord(src_region)?;
+        if r.opt_u8() == Some(1) {
+            let region = r.u16()?;
+            out.source = Some(MovementSource {
+                region,
+                x: r.coord(region)? as f32 / 10.0,
+                y: r.f32()?,
+                z: r.coord(region)? as f32 / 10.0,
+            });
         }
         Ok(out)
     }
@@ -409,10 +422,17 @@ impl From<MovementResponse> for Bytes {
             buf.put_u16_le(p.region);
             put_coords(&mut buf, p.region, p.x, p.y, p.z);
         } else {
-            buf.put_u8(1); // moving
+            buf.put_u8(p.moving as u8);
             buf.put_u16_le(p.angle);
         }
-        buf.put_u8(0); // has_source = 0
+        buf.put_u8(p.source.is_some() as u8);
+        if let Some(MovementSource { region, x, y, z }) = p.source {
+            let tenths = |v: f32| (v * 10.0).round() as i32;
+            buf.put_u16_le(region);
+            put_coord(&mut buf, region, tenths(x));
+            buf.put_f32_le(y);
+            put_coord(&mut buf, region, tenths(z));
+        }
         buf.freeze()
     }
 }
@@ -452,16 +472,17 @@ pub struct MovementAngleResponse {
     pub angle: u16,
 }
 
-/// 0x7024 — client → server: the heading the character is **actually** facing
-/// while it turns in place. `0x7021` kind 0 names the *target* of a turn; this
-/// reports the facing itself and keeps coming while the character rotates, so a
-/// peer that reads only `0x7021` sees where a turn ends but not its course.
+/// 0x7024 — client → server: the heading the character is **actually** facing.
+/// It follows an order in a direction (`0x7021` kind 0) and keeps coming while
+/// the character turns. It steers nobody: after 52 of them within 16 s a
+/// character that went in a direction was 0.2 units off its straight line, not
+/// the 6.5 that they would have led it aside [V capture, peer vSRO].
 ///
 /// 80 frames in two original-client sessions (`proxy-local/c2s` 75,
 /// `capture-orig/.../S2-progress/c2s` 5), swept over every dump root this
 /// workspace has. Every one is exactly **two bytes** — no trailing flag, no
 /// timestamp — across 49 distinct values spread over the whole circle. Each of
-/// the 24 `0x7021` turn-in-place frames in those sessions is followed by a
+/// the 24 `0x7021` frames with a direction in those sessions is followed by a
 /// `0x7024` 6–20 ms later (median 13 ms) carrying the *same* heading bytes: 22
 /// of 24 identical or within two units. That pairing, not a guess, is what
 /// fixes the width and the encoding — the same `0..=u16::MAX → 0..2π` heading
@@ -473,11 +494,20 @@ pub struct MovementAngleResponse {
 /// original client sends it in both captured sessions, and the vSRO GameServer
 /// dispatches it to a real handler (server dispatch table).
 ///
-/// `[U]` — *when* the client sends one. One session answers every turn with a
-/// `0x7024` (19 of 19), the other only 5 of 53; the condition is not settled,
-/// so nothing here should be read as "one per turn".
+/// `[U]` — *when* the client sends one. In one session a `0x7024` follows every
+/// direction (19 of 19), in the other only 5 of 53; the condition is not
+/// settled, so nothing here should be read as "one per direction".
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct MovementAngleRequest {
+    pub angle: u16,
+}
+
+/// 0x7023 — client → server: the character stands, if it goes in a direction
+/// (`0x7021` kind 0). One that goes to a destination goes on
+/// [F OpenVSRO, e404152d5]. No capture has one.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct MovementStopRequest {
+    /// As wide as the one of [`MovementAngleRequest`]; what it says is [U].
     pub angle: u16,
 }
 
@@ -994,7 +1024,8 @@ pub struct SelectEntityRequest {
 /// consumer interprets it against what it knows the entity to be. Per go-sro's
 /// `select_entity.go`:
 ///   * monster: `u8` (=1), `u32` current HP (go-sro hardcodes 0), `u8`, `u8`
-///   * player:  `u32`, `u8` trader lvl, `u8` hunter lvl, `u8` thief lvl, `u8`
+///   * player:  `u32`, `u8` trader lvl, `u8` hunter lvl, `u8` thief lvl, `u8`;
+///     the vSRO server sends `01 05 04`, 10 of 10 [V capture, peer vSRO]
 ///   * NPC:     go-sro never sends the response at all (handler bug).
 ///
 /// **The monster tail is mandatory, and the original client proves it.** On
@@ -1010,8 +1041,7 @@ pub struct SelectEntityRequest {
 /// captured `0xB045` in the corpus, **292 frames are 12 bytes** (5 + 7), every
 /// monster one ends `01 05`, and the HP word carries real values — 54, 108,
 /// 249, 2062 — not go-sro's hardcoded zero. What stays `[U]` is the meaning of
-/// the trailing `01 05` pair and the player/NPC tails, none of which any
-/// capture in this project pins down.
+/// the last byte of the player's tail.
 #[derive(Message, Clone, Debug, PartialEq)]
 pub struct SelectEntityResponse {
     /// 1 = ok, anything else = failure (tail then carries an error byte).
@@ -1172,6 +1202,9 @@ pub enum ActionTarget {
     None,
     #[sro_packet(value = 1)]
     Entity { unique_id: u32 },
+    /// A place on the ground [F OpenVSRO, e404152d5]; none was captured.
+    #[sro_packet(value = 2)]
+    Ground { place: HitPosition },
 }
 
 /// Action error codes seen in [`ObjectActionResponse`] / [`ObjectActionUpdate`]
@@ -1713,10 +1746,10 @@ impl DamageValue {
     }
 }
 
-/// Where a hit of arm 4 or 5 throws its target [V original handler]: a region id
-/// and the whole units of the place in it [F OpenVSRO, e404152d5]. No capture has
-/// one yet.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Where a hit of arm 4 or 5 throws its target [V original handler], or a skill brings who
+/// casts it: a region id and the whole units of the place in it [F OpenVSRO, e404152d5].
+/// No capture has one yet.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HitPosition {
     pub region: u16,
     pub x: i32,
@@ -1747,12 +1780,13 @@ pub enum HitEffect {
         unknown: u32,
         pos: HitPosition,
     },
-    /// Arm 7 — the packed damage word plus two unnamed `u16`s. The original
-    /// force-clears its killing-blow flag on this arm [V original handler].
-    Arm7 {
+    /// Arm 7 — the wall that the target holds took the hit: how much, how much it still
+    /// takes and how much it took when it was new [F OpenVSRO, e404152d5]. Here 0x80 says
+    /// that it broke, and the original clears it as a killing blow [V original handler].
+    Walled {
         value: DamageValue,
-        unknown_a: u16,
-        unknown_b: u16,
+        left: u16,
+        holds: u16,
     },
     /// Any other arm: the record is the flag byte alone, no damage is read
     /// and the original zeroes its damage field.
@@ -1793,7 +1827,7 @@ impl SkillPartDamage {
         match self.effect {
             HitEffect::Damage { value, .. }
             | HitEffect::Displaced { value, .. }
-            | HitEffect::Arm7 { value, .. } => Some(value),
+            | HitEffect::Walled { value, .. } => Some(value),
             HitEffect::NoPayload { .. } => None,
         }
     }
@@ -1868,10 +1902,9 @@ pub enum ActionKind {
     /// Self-casts / buffs — no damage payload observed.
     None,
     /// A swing/cast that dealt damage; `None` damage = swing without payload.
-    Attack {
-        damage: Option<DamageContent>,
-    },
-    Teleport,
+    Attack { damage: Option<DamageContent> },
+    /// Who casts it is at another place at once [F OpenVSRO, e404152d5].
+    Teleport { to: HitPosition },
 }
 
 /// 0xB070 — server → client: one action instance executes (a basic-attack
@@ -1930,7 +1963,9 @@ impl ObjectActionUpdate {
                 };
                 ActionKind::Attack { damage }
             }
-            8 => ActionKind::Teleport,
+            8 => ActionKind::Teleport {
+                to: Self::parse_place(&mut r)?,
+            },
             _ => return None,
         };
         (r.pos == value.len()).then_some(ObjectActionUpdate::Success {
@@ -1975,23 +2010,17 @@ impl ObjectActionUpdate {
             4 | 5 => {
                 let value = Self::parse_damage_word(r)?;
                 let unknown = r.u32().ok()?;
-                let pos = HitPosition {
-                    region: r.u16().ok()?,
-                    x: r.i32().ok()?,
-                    y: r.i32().ok()?,
-                    z: r.i32().ok()?,
-                };
                 HitEffect::Displaced {
                     arm,
                     value,
                     unknown,
-                    pos,
+                    pos: Self::parse_place(r)?,
                 }
             }
-            7 => HitEffect::Arm7 {
+            7 => HitEffect::Walled {
                 value: Self::parse_damage_word(r)?,
-                unknown_a: r.u16().ok()?,
-                unknown_b: r.u16().ok()?,
+                left: r.u16().ok()?,
+                holds: r.u16().ok()?,
             },
             _ => HitEffect::NoPayload { arm },
         };
@@ -2009,6 +2038,15 @@ impl ObjectActionUpdate {
             amount: word >> 8,
         })
     }
+
+    fn parse_place(r: &mut Reader) -> Option<HitPosition> {
+        Some(HitPosition {
+            region: r.u16().ok()?,
+            x: r.i32().ok()?,
+            y: r.i32().ok()?,
+            z: r.i32().ok()?,
+        })
+    }
 }
 
 /// Encode one hit record — the inverse of `ObjectActionUpdate::parse_hit`.
@@ -2016,7 +2054,7 @@ fn write_hit(buf: &mut BytesMut, hit: &SkillPartDamage) {
     let arm = match hit.effect {
         HitEffect::Damage { .. } => 0,
         HitEffect::Displaced { arm, .. } | HitEffect::NoPayload { arm } => arm & 0x7F,
-        HitEffect::Arm7 { .. } => 7,
+        HitEffect::Walled { .. } => 7,
     };
     buf.put_u8(arm | if hit.killing_blow { 0x80 } else { 0 });
     let word = |v: &DamageValue| (v.amount & 0x00FF_FFFF) << 8 | v.kind as u32;
@@ -2033,19 +2071,12 @@ fn write_hit(buf: &mut BytesMut, hit: &SkillPartDamage) {
         } => {
             buf.put_u32_le(word(value));
             buf.put_u32_le(*unknown);
-            buf.put_u16_le(pos.region);
-            buf.put_i32_le(pos.x);
-            buf.put_i32_le(pos.y);
-            buf.put_i32_le(pos.z);
+            pos.serialize_to(buf);
         }
-        HitEffect::Arm7 {
-            value,
-            unknown_a,
-            unknown_b,
-        } => {
+        HitEffect::Walled { value, left, holds } => {
             buf.put_u32_le(word(value));
-            buf.put_u16_le(*unknown_a);
-            buf.put_u16_le(*unknown_b);
+            buf.put_u16_le(*left);
+            buf.put_u16_le(*holds);
         }
         HitEffect::NoPayload { .. } => {}
     }
@@ -2056,7 +2087,10 @@ fn write_hit(buf: &mut BytesMut, hit: &SkillPartDamage) {
 fn write_action_kind(buf: &mut BytesMut, kind: &ActionKind) {
     match kind {
         ActionKind::None => buf.put_u8(0),
-        ActionKind::Teleport => buf.put_u8(8),
+        ActionKind::Teleport { to } => {
+            buf.put_u8(8);
+            to.serialize_to(buf);
+        }
         ActionKind::Attack { damage } => {
             buf.put_u8(1);
             if let Some(damage) = damage {
@@ -2180,7 +2214,9 @@ impl TryFrom<Bytes> for SkillEnd {
                     };
                     ActionKind::Attack { damage }
                 }
-                8 => ActionKind::Teleport,
+                8 => ActionKind::Teleport {
+                    to: ObjectActionUpdate::parse_place(&mut r)?,
+                },
                 _ => return None,
             };
             Some(SkillEnd::Success {
@@ -2950,6 +2986,10 @@ pub const LIFE_STATE_DEAD: u8 = 2;
 /// same byte is the `motion_state` of every spawn/state block.
 pub const MOTION_STATE_WALK: u8 = 2;
 pub const MOTION_STATE_RUN: u8 = 3;
+/// The character stands up, or stands [F OpenVSRO, e404152d5].
+pub const MOTION_STATE_STAND: u8 = 0;
+/// The character sits down, or sits [F OpenVSRO, e404152d5].
+pub const MOTION_STATE_SIT: u8 = 4;
 
 /// A state kind the census found on the wire but no source names: a clean 1/0
 /// toggle that appears **only on the local player's uid** (16 of the 120
@@ -3545,6 +3585,16 @@ impl EntityStateUpdate {
             _ => None,
         }
     }
+
+    /// Whether the character sits from now on, `None` if the update leaves that
+    /// open. Another gait does not get up who sits [F OpenVSRO, e404152d5].
+    pub fn motion_sits(&self) -> Option<bool> {
+        match (self.kind, self.value) {
+            (STATE_KIND_MOTION, MOTION_STATE_SIT) => Some(true),
+            (STATE_KIND_MOTION, MOTION_STATE_STAND) => Some(false),
+            _ => None,
+        }
+    }
 }
 
 /// 0x3053 — client → server CLIENT_CHARACTER_AUTORESURRECTION: the death
@@ -3629,6 +3679,8 @@ pub struct CharacterDied {
 }
 
 impl CharacterDied {
+    /// By a foe of its job, a robber too.
+    pub const JOB: u8 = 1;
     /// In a fight of capes, in an arena or in a flag world.
     pub const FREE_BATTLE: u8 = 2;
     pub const MONSTER: u8 = 4;
@@ -4942,6 +4994,46 @@ mod test {
         assert_eq!(back, with_trailer);
     }
 
+    /// A skill is asked for with a place on the ground, and the answer says where it brought
+    /// who casts it. Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_skill_brings_who_casts_it_to_a_place() {
+        let there = HitPosition {
+            region: 25000,
+            x: 980,
+            y: -32,
+            z: 1060,
+        };
+        let place = [
+            0xa8, 0x61, 0xd4, 0x03, 0, 0, 0xe0, 0xff, 0xff, 0xff, 0x24, 0x04, 0, 0,
+        ];
+        let asks = ObjectActionRequest::Execute(ActionCommand::CastSkill {
+            ref_skill_id: 8136,
+            target: ActionTarget::Ground { place: there },
+        });
+        let wire: Bytes = asks.clone().into();
+        assert_eq!(
+            wire[..],
+            [&[1, 4, 0xc8, 0x1f, 0, 0, 2][..], &place].concat()
+        );
+        assert_eq!(ObjectActionRequest::try_from(wire).unwrap(), asks);
+
+        let brought = ObjectActionUpdate::Success {
+            unknown: 0x3002,
+            skill_id: 8136,
+            source: 1,
+            instance: 7,
+            target: 0,
+            kind: ActionKind::Teleport { to: there },
+        };
+        let wire: Bytes = brought.clone().into();
+        let head = [
+            1, 2, 0x30, 0xc8, 0x1f, 0, 0, 1, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 8,
+        ];
+        assert_eq!(wire[..], [&head[..], &place].concat());
+        assert_eq!(ObjectActionUpdate::try_from(wire).unwrap(), brought);
+    }
+
     /// #547 — arms 4 and 5 are 23-byte records; the old `flag & 0x08` test
     /// read them as 9 and desynchronised everything after them.
     #[test]
@@ -5686,6 +5778,23 @@ mod test {
     }
 
     #[test]
+    fn only_0_and_4_say_whether_a_character_sits() {
+        let sits = |kind, value| {
+            let update = EntityStateUpdate {
+                unique_id: 1,
+                kind,
+                value,
+                unk_u8_00: None,
+            };
+            update.motion_sits()
+        };
+        assert_eq!(sits(STATE_KIND_MOTION, MOTION_STATE_SIT), Some(true));
+        assert_eq!(sits(STATE_KIND_MOTION, MOTION_STATE_STAND), Some(false));
+        assert_eq!(sits(STATE_KIND_MOTION, MOTION_STATE_WALK), None);
+        assert_eq!(sits(STATE_KIND_LIFE, 0), None);
+    }
+
+    #[test]
     fn entity_state_update_decodes_live_captures() {
         // live 0x30bf lines: monster 0x13656 running, then dying
         let run = Bytes::from_static(&[0x56, 0x36, 0x01, 0x00, 0x01, 0x03]);
@@ -6118,11 +6227,11 @@ mod test {
         assert_eq!(decoded, req);
     }
 
-    /// The form this type was missing: 79 of 4,172 captured `0x7021` bodies are
-    /// a turn in place, 55 of them from the original client, and every one reads
-    /// `00 01 <u16>`. The most frequent body in the corpus is the first case.
+    /// 79 of 4,172 captured `0x7021` bodies name a direction, 55 of them from
+    /// the original client, and every one reads `00 01 <u16>`. The most frequent
+    /// body in the corpus is the first case.
     #[test]
-    fn movement_request_turn_in_place_is_the_four_byte_form() {
+    fn movement_request_in_a_direction_is_the_four_byte_form() {
         for (wire, angle) in [
             (Bytes::from_static(&[0x00, 0x01, 0xdc, 0xce]), 52956u16),
             (Bytes::from_static(&[0x00, 0x01, 0x24, 0xc0]), 49188),
@@ -6159,11 +6268,55 @@ mod test {
             x: 10580,
             y: -77,
             z: 14260,
-            angle: 0,
+            ..Default::default()
         };
         let bytes: Bytes = resp.clone().into();
         let decoded: MovementResponse = bytes.try_into().unwrap();
         assert_eq!(decoded, resp);
+    }
+
+    /// Who goes in a direction, and who stands and looks there.
+    ///
+    /// Witness: the vSRO server, `S2-progress/0xb021.log` 09:45:28.373, and
+    /// another server for the second, `aktiv1/0xb021.log` 14:10:56.533. That one
+    /// writes the place in whole units.
+    #[test]
+    fn a_direction_comes_with_the_place_it_starts_from() {
+        for (wire, unique_id, angle, moving, region, [x, y, z]) in [
+            (
+                [
+                    0xC7, 0x05, 0x00, 0x00, 0x00, 0x01, 0xD1, 0xD0, 0x01, 0xA9, 0x5E, 0x7D, 0x29,
+                    0xCB, 0xA4, 0xC5, 0xC3, 0x6B, 0x08,
+                ],
+                1479,
+                0xD0D1,
+                true,
+                0x5EA9,
+                [1062.1, -395.28745, 215.5],
+            ),
+            (
+                [
+                    0x03, 0x20, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xBF, 0x01, 0xA8, 0x61, 0xC9, 0x03,
+                    0x00, 0x00, 0x00, 0x00, 0x71, 0x01,
+                ],
+                8195,
+                0xBFFF,
+                false,
+                0x61A8,
+                [96.9, 0.0, 36.9],
+            ),
+        ] {
+            let wire = Bytes::copy_from_slice(&wire);
+            let told = MovementResponse {
+                unique_id,
+                angle,
+                moving,
+                source: Some(MovementSource { region, x, y, z }),
+                ..Default::default()
+            };
+            assert_eq!(MovementResponse::try_from(wire.clone()).unwrap(), told);
+            assert_eq!(Bytes::from(told), wire);
+        }
     }
 
     #[test]

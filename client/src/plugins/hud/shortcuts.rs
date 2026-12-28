@@ -322,15 +322,15 @@ mod tests {
     fn the_last_target_is_selected_again() {
         let mut app = hud_app();
         let mut options = app.world_mut().resource_mut::<GameOptions>();
-        assert!(options.bind_key(KEY_TARGET_RECENT, KeyCode::F5));
+        assert!(options.bind_key(KEY_TARGET_RECENT, KeyCode::KeyJ));
         let [first, second] = [(); 2].map(|()| app.world_mut().spawn(RemoteEntity::Monster).id());
         for target in [first, second] {
             app.world_mut().resource_mut::<SelectedEntity>().0 = Some(target);
             app.update();
         }
         let again = |app: &mut App| {
-            key(app, KeyCode::F5, ButtonState::Pressed);
-            key(app, KeyCode::F5, ButtonState::Released);
+            key(app, KeyCode::KeyJ, ButtonState::Pressed);
+            key(app, KeyCode::KeyJ, ButtonState::Released);
             app.world().resource::<SelectedEntity>().0
         };
         assert_eq!(again(&mut app), Some(first));
@@ -344,10 +344,10 @@ mod tests {
     fn the_camera_turns_to_the_target_the_short_way() {
         let mut world = World::new();
         let mut options = GameOptions::default();
-        assert!(options.bind_key(KEY_TARGET_SEE, KeyCode::F5));
+        assert!(options.bind_key(KEY_TARGET_SEE, KeyCode::KeyJ));
         world.insert_resource(options);
         let mut keys = ButtonInput::default();
-        keys.press(KeyCode::F5);
+        keys.press(KeyCode::KeyJ);
         world.insert_resource(keys);
         world.insert_resource(CameraRig {
             yaw: 3.0,

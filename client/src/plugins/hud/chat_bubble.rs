@@ -29,6 +29,7 @@ use crate::plugins::hud::world_anchor::{
     move_ui_node, project_world_anchor, spawn_world_anchor_root, WorldAnchorRoot,
 };
 use crate::plugins::net::entities::NetworkEntities;
+use crate::plugins::net::stall::StallOwner;
 
 /// Concurrent bubbles; further speakers while all slots are busy are dropped.
 const POOL_SIZE: usize = 16;
@@ -90,7 +91,8 @@ pub struct BubbleLabel;
 #[derive(Component)]
 pub struct ActiveBubble {
     age: f32,
-    /// The speaker; the bubble follows it and ends when it despawns.
+    /// The speaker; the bubble follows it and ends when it despawns or opens a
+    /// stall.
     anchor: Entity,
 }
 
@@ -222,33 +224,39 @@ pub fn spawn_chat_bubble_pool(
                     },
                     Pickable::IGNORE,
                 ));
-                slot.spawn((
-                    BubbleLabel,
-                    Text::default(),
-                    TextFont {
-                        font: fonts.three.clone().into(),
-                        font_size: FontSize::Px(FONT_SIZE),
-                        ..default()
-                    },
-                    // every channel is white in the tree (all three controls
-                    // carry FontColor="255,255,255,255"); colouring a bubble
-                    // per channel would be non-original
-                    TextColor(Color::WHITE),
-                    // pins each line to the art's 20px line box, which is what
-                    // makes the 28/48 heights exact
-                    LineHeight::Px(LINE_H),
-                    TextLayout::new(Justify::Left, LineBreak::WordBoundary),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: Val::Px(CAP_W),
-                        top: Val::Px(CHROME),
-                        max_width: Val::Px(MAX_TEXT_W),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ));
+                slot.spawn(label(fonts.three.clone()));
             });
     }
+}
+
+/// The text of a bubble, which takes its size from it. So the text has a width of its
+/// own: within the bubble's, it would break after every word.
+fn label(font: Handle<Font>) -> impl Bundle {
+    (
+        BubbleLabel,
+        Text::default(),
+        TextFont {
+            font: font.into(),
+            font_size: FontSize::Px(FONT_SIZE),
+            ..default()
+        },
+        // **Ours**: the art is white and half transparent, and the white that the tree
+        // gives every control without a colour cannot be read on it. What the original
+        // writes in is unknown.
+        TextColor(Color::BLACK),
+        // pins each line to the art's 20px line box, which is what
+        // makes the 28/48 heights exact
+        LineHeight::Px(LINE_H),
+        TextLayout::new(Justify::Left, LineBreak::WordBoundary),
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(CAP_W),
+            top: Val::Px(CHROME),
+            width: Val::Px(MAX_TEXT_W),
+            ..default()
+        },
+        Pickable::IGNORE,
+    )
 }
 
 pub fn cleanup_chat_bubbles(mut commands: Commands, slots: Query<&ChildOf, With<ChatBubbleSlot>>) {
@@ -281,7 +289,8 @@ pub fn update_chat_bubbles(
     entities: Res<NetworkEntities>,
     mut updates: MessageReader<ChatUpdate>,
     camera: Query<(&Camera, &GlobalTransform), With<PlayerCamera>>,
-    anchors: Query<Head>,
+    // over a stall stands its title, and no bubble [F OpenVSRO, e404152d5]
+    anchors: Query<Head, Without<StallOwner>>,
     mut slots: Query<
         (
             Entity,
@@ -353,7 +362,7 @@ pub fn update_chat_bubbles(
         };
         active.age += time.delta_secs();
         let expired = active.age >= LIFETIME;
-        // the speaker walking out of the world takes its bubble with it
+        // a speaker that is gone or keeps a stall takes its bubble with it
         let world = anchors.get(active.anchor).map(|head| head.over(BUBBLE_GAP));
         let Ok(world) = world else {
             *visibility = Visibility::Hidden;
@@ -426,6 +435,8 @@ pub fn update_chat_bubbles(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::hud::window_smoke::{hud_app, layout_app};
+    use crate::plugins::net::entities::NetworkId;
 
     /// The two art heights, from the DDS headers of
     /// `Media/interface/chat/chatwindow_{small,big}_middle.ddj` (4x28 and
@@ -461,6 +472,50 @@ mod tests {
         // clamped to what the art can draw
         assert_eq!(bubble_lines(60.0), 2);
         assert_eq!(bubble_lines(0.0), 1);
+    }
+
+    /// A line stays on one line in a bubble that has no size yet, and only one too
+    /// long for [`MAX_TEXT_W`] breaks.
+    #[test]
+    fn a_text_does_not_break_after_every_word() {
+        let (mut app, _) = layout_app(UVec2::new(1440, 900));
+        let line = "There you are! Ready for the hunt? ";
+        let lines = [line.to_owned(), line.repeat(2)].map(|text| {
+            let bubble = Node {
+                position_type: PositionType::Absolute,
+                ..default()
+            };
+            let bubble = app.world_mut().spawn(bubble).id();
+            let label = (label(default()), ChildOf(bubble));
+            let label = app.world_mut().spawn(label).insert(Text(text)).id();
+            app.update();
+            let laid_out = app.world().get::<TextLayoutInfo>(label).unwrap();
+            bubble_lines(laid_out.size.y)
+        });
+        assert_eq!(lines, [1, 2]);
+    }
+
+    #[test]
+    fn who_opens_a_stall_has_no_bubble() {
+        let mut app = hud_app();
+        let speaker = (NetworkId(7), GlobalTransform::default());
+        let speaker = app.world_mut().spawn(speaker).id();
+        app.world_mut().write_message(ChatUpdate::All {
+            sender_id: 7,
+            message: "Come and buy!".to_owned(),
+        });
+        let bubbles = |app: &mut App| {
+            app.update();
+            let mut bubbles = app.world_mut().query::<&ActiveBubble>();
+            bubbles.iter(app.world()).count()
+        };
+        assert_eq!(bubbles(&mut app), 1);
+
+        app.world_mut().entity_mut(speaker).insert(StallOwner {
+            title: "Cheap elixirs".to_owned(),
+            decoration_id: 0,
+        });
+        assert_eq!(bubbles(&mut app), 0);
     }
 
     /// The art's 20px height difference is one line of text, which is what

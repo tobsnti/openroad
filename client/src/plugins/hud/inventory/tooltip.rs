@@ -25,8 +25,10 @@ use packets::agent::character_data::{
 
 use crate::assets::textdata::itemdata::{ItemDataRow, SealTier};
 use crate::assets::FontAssets;
+use crate::plugins::hud::consignment::details::PointedGood;
 use crate::plugins::hud::cos::info::rent_text;
 use crate::plugins::hud::cos::state::CosState;
+use crate::plugins::hud::inventory::avatar;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{
     equip_criteria, EquipCriteria, EquipSlotCell, InventoryGridCell, Wearer,
@@ -37,7 +39,7 @@ use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::storage::model::StorageHoveredItem;
 use crate::plugins::hud::store::model::StoreHover;
 use crate::plugins::hud::store::ui::priced;
-use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT, SLOTS_PER_PAGE};
+use crate::plugins::net::inventory::{max_durability, Inventory, BAG_FIRST_SLOT, SLOTS_PER_PAGE};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::{
     ClientCharacterData, ClientMagicOptions, ClientTextNames, ClientUiStrings, Tables,
@@ -146,18 +148,20 @@ pub fn on_slot_out(
 /// Rebuild the tooltip lines when the hovered slot changes; hidden when
 /// nothing (or an empty slot) is hovered, or while dragging.
 ///
-/// Serves three windows: the inventory publishes its hovered slot in
+/// Serves four windows: the inventory publishes its hovered slot in
 /// [`InventoryState`], the storage window publishes the hovered item itself in
-/// [`StorageHoveredItem`], and the NPC shop publishes a good or a sold item in
-/// [`StoreHover`] (neither of the latter two has Over/Out observers — both poll
+/// [`StorageHoveredItem`], the NPC shop publishes a good or a sold item in
+/// [`StoreHover`], and the window of the consigned goods one of those in
+/// [`PointedGood`] (none of the latter three has Over/Out observers — all poll
 /// `Hovered`). The inventory wins when several are hovered, since it draws on
 /// top. A good is a catalog row rather than a real item and renders the reduced
-/// block (see [`catalog_tooltip_lines`]) with its prices below.
+/// block (see [`catalog_tooltip_lines`]), in the shop with its prices below.
 #[allow(clippy::too_many_arguments)]
 pub fn refresh_tooltip(
     state: Res<InventoryState>,
     hovered_storage: Res<StorageHoveredItem>,
     hovered_store: Res<StoreHover>,
+    pointed_good: Res<PointedGood>,
     inventories: Query<&Inventory, With<Player>>,
     changed: Query<(), (With<Player>, Changed<Inventory>)>,
     wearer: Wearer,
@@ -176,6 +180,7 @@ pub fn refresh_tooltip(
     if !state.is_changed()
         && !hovered_storage.is_changed()
         && !hovered_store.is_changed()
+        && !pointed_good.is_changed()
         && changed.is_empty()
     {
         return;
@@ -183,13 +188,21 @@ pub fn refresh_tooltip(
     let Ok(root) = roots.single() else {
         return;
     };
-    let item = state
-        .hovered_slot
+    let own = inventories.single().ok();
+    let item = own
         .filter(|_| state.open && state.drag.is_none())
-        .and_then(|slot| inventories.single().ok().and_then(|inv| inv.get(slot)))
+        .and_then(|own| match (state.hovered_slot, state.hovered_costume) {
+            (Some(slot), _) => own.get(slot),
+            (None, Some(kind)) => avatar::worn(own, item_data, kind),
+            (None, None) => None,
+        })
         .or(hovered_storage.0.as_ref())
         .or(match &*hovered_store {
             StoreHover::Sold(item) => Some(item),
+            _ => None,
+        })
+        .or(match &*pointed_good {
+            PointedGood::Known(item) => Some(item),
             _ => None,
         });
     // The requirement lines are reddened for the criteria *this* character
@@ -202,8 +215,8 @@ pub fn refresh_tooltip(
         row.map(|row| equip_criteria(row, player_level, player_gender, &item_data, inventory))
             .unwrap_or(EquipCriteria::MET)
     };
-    let lines = match (item, &*hovered_store) {
-        (Some(item), _) => {
+    let lines = match (item, &*hovered_store, &*pointed_good) {
+        (Some(item), ..) => {
             let row = item_data.get(&(item.ref_id as i32));
             // Rarity probe. Seal grade is derived purely from the code-name
             // suffix — there is no rarity column and no wire field — so when a
@@ -233,7 +246,7 @@ pub fn refresh_tooltip(
                 },
             )
         }
-        (None, StoreHover::Good { ref_id, prices }) => {
+        (None, StoreHover::Good { ref_id, prices }, _) => {
             let row = item_data.get(&(*ref_id as i32));
             let mut lines = catalog_tooltip_lines(*ref_id, row, &names, criteria(row), &ui_strings);
             let title = ui_strings.get_or("UIIT_STT_PRICE", "Price");
@@ -243,7 +256,11 @@ pub fn refresh_tooltip(
             lines.extend(price_lines);
             lines
         }
-        (None, _) => {
+        (None, _, PointedGood::Kind(ref_id)) => {
+            let row = item_data.get(&(*ref_id as i32));
+            catalog_tooltip_lines(*ref_id, row, &names, criteria(row), &ui_strings)
+        }
+        (None, ..) => {
             for mut visibility in visibilities.iter_mut() {
                 *visibility = Visibility::Hidden;
             }
@@ -668,13 +685,14 @@ fn has_magic_options(data: &ItemTypeData) -> bool {
     }
 }
 
-/// The white values of a piece of equipment with a variance and a plus, `left` of
-/// its durability, all of it if `None`, and how far a weapon reaches.
+/// The white values of a piece of equipment with a variance and a plus, how much of its
+/// `durability` is left and how much it can have, both that of its kind if `None`, and
+/// how far a weapon reaches.
 fn white_lines(
     lines: &mut Vec<(String, Color)>,
     row: &ItemDataRow,
     (variance, plus): (u64, u8),
-    left: Option<u32>,
+    durability: Option<(u32, u32)>,
     ui_strings: &ClientUiStrings,
 ) {
     for white in white_texts(row, variance, plus, ui_strings) {
@@ -684,8 +702,11 @@ fn white_lines(
             lines.push((line, TEXT_COLOR));
             continue;
         }
-        let left = left.map_or_else(|| white.value.clone(), |left| left.to_string());
-        let line = format!("{} {left}/{} (+{roll:.0}%)", white.label, white.value);
+        let points = durability.map_or_else(
+            || format!("{0}/{0}", white.value),
+            |(left, most)| format!("{left}/{most}"),
+        );
+        let line = format!("{} {points} (+{roll:.0}%)", white.label);
         lines.push((line, TEXT_COLOR));
         if let Some(distance) = row.attack_distance() {
             let label = ui_strings.get_or("PARAM_RANGE", "Attack distance");
@@ -702,7 +723,9 @@ fn equipment_lines(
     ui_strings: &ClientUiStrings,
 ) {
     let rolls = (eq.variance, eq.opt_level);
-    white_lines(lines, row, rolls, Some(eq.durability), ui_strings);
+    let most = max_durability(row, eq, magic_options);
+    let durability = most.map(|most| (eq.durability, most));
+    white_lines(lines, row, rolls, durability, ui_strings);
     // Blue "magic options": one decoded line each, falling back to the raw id
     // so an unmapped option is still visible rather than silently dropped.
     //
@@ -774,11 +797,12 @@ fn sort_of_item(row: &ItemDataRow) -> Option<&'static str> {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::assets::textdata::magicoption::MagicOptionData;
     use crate::assets::textdata::shops::ShopCurrency;
     use crate::plugins::hud::inventory::white_values::test::armour;
     use crate::plugins::hud::underbar::model::PlayerProgress;
     use crate::plugins::textdata::ClientItemData;
-    use packets::agent::character_data::RentInfo;
+    use packets::agent::character_data::{MagicParam, RentInfo};
     use packets::agent::pet::{CosBody, CosGrowth, CosKind};
 
     /// A summoned growth pet at `ref_obj_id`/`level`, shaped like the captured
@@ -914,6 +938,7 @@ mod test {
         })
         .init_resource::<StorageHoveredItem>()
         .init_resource::<StoreHover>()
+        .init_resource::<PointedGood>()
         .init_resource::<CosState>()
         .init_resource::<crate::plugins::textdata::Tables>()
         .init_resource::<PlayerProgress>()
@@ -999,6 +1024,32 @@ mod test {
         assert!(lines > 0);
     }
 
+    /// The panel stays up while the merchant tells all of a good that so far
+    /// had only a kind, and it goes with the pointer.
+    #[test]
+    fn a_consigned_good_paints_the_same_panel() {
+        let (mut app, root) = tooltip_app(None);
+        let potion = InventoryItem {
+            slot: 0,
+            rent: RentInfo::default(),
+            ref_id: 4,
+            data: ItemTypeData::Expendable {
+                stack_count: 1,
+                assimilation_prob: None,
+                mag_params: vec![],
+            },
+        };
+        for (pointed, visibility) in [
+            (PointedGood::Kind(4), Visibility::Inherited),
+            (PointedGood::Known(potion), Visibility::Inherited),
+            (PointedGood::None, Visibility::Hidden),
+        ] {
+            *app.world_mut().resource_mut::<PointedGood>() = pointed;
+            app.update();
+            assert_eq!(tooltip_state(&app, root).0, visibility);
+        }
+    }
+
     /// Nothing else in the shop window says what a good costs, so its tooltip
     /// names every price, each on a line of its own.
     #[test]
@@ -1052,6 +1103,29 @@ mod test {
             world.get::<TextColor>(*required.unwrap()).unwrap().0
         };
         assert_eq!([4, 5].map(color_at), [WARN_COLOR, TEXT_COLOR]);
+    }
+
+    /// 10 percent of the 44 points of its kind are 4 more.
+    #[test]
+    fn the_durability_of_an_item_goes_by_its_blue_values() {
+        let (items, mut armour) = armour();
+        armour.mag_params = vec![MagicParam {
+            kind: 80,
+            value: 10,
+        }];
+        let mut longer = ["0"; 49];
+        (longer[0], longer[1], longer[2]) = ("1", "80", "MATTR_DUR");
+        let longer = MagicOptionData::parse(&longer.join("\t")).unwrap();
+        let mut lines = Vec::new();
+        equipment_lines(
+            &mut lines,
+            &items[&1403],
+            &armour,
+            &ClientMagicOptions::from_data(longer),
+            &ClientUiStrings::default(),
+        );
+        let durability = "Durability 44/48 (+6%)";
+        assert!(lines.iter().any(|(line, _)| line == durability));
     }
 
     #[test]

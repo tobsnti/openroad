@@ -1,7 +1,7 @@
 //! A click on what stands in the world: selecting an NPC, a monster or a gate
 //! building (0x7045), talking to an NPC (0x7046) and closing the talk (0x704B).
 
-use bytes::{BufMut, BytesMut};
+use bytes::{BufMut, Bytes, BytesMut};
 use packets::agent::prelude::{
     CloseTalkRequest, CloseTalkResponse, SelectEntityRequest, SelectEntityResponse, TalkRequest,
     TalkResponse, TALK_OPTION_WITH_EXTRA,
@@ -22,13 +22,19 @@ pub(crate) fn register(r: &mut Registrar) {
     r.handle(close, Phases::GAME);
 }
 
+/// What the vSRO server says of a selected player (10 of 10) [V capture, peer
+/// vSRO]: one option, 5, as of a monster, and a last byte 4 that nothing here
+/// explains. Oneself counts as a player: no capture shows that.
+const PLAYER: [u8; 3] = [1, 5, 4];
+
 /// 0x7045. Selecting an NPC the client was shown is answered with what the
 /// original client reads for one [V original handler]: no vital mask, the
 /// NPC's options, the NPC byte 0, and for an NPC of a listed fortress two
 /// more bytes, 0, as the vSRO server sent for the Jangan smith
 /// [V capture, peer vSRO]. A monster the client was shown answers with its HP
 /// ([`monster::selection`]), a gate building with its options
-/// ([`gate::selection`]). Selecting anything else is not handled yet.
+/// ([`gate::selection`]), a player with [`PLAYER`]. Selecting anything else is
+/// not handled yet.
 fn select(
     world: &mut World,
     session: SessionId,
@@ -38,9 +44,15 @@ fn select(
     let uid = request.unique_id;
     let monster = world.monster(uid).filter(|_| sees(world, session, uid));
     let gate = world.gate(uid).filter(|_| sees(world, session, uid));
+    let player = uid == character || (world.player(uid).is_some() && sees(world, session, uid));
     let answer = match (monster, gate) {
         (Some(m), _) => Some(monster::selection(uid, m)),
         (None, Some(gate)) => Some(gate::selection(world, uid, gate).ok_or(Reason::NotHandled)?),
+        (None, None) if player => Some(SelectEntityResponse {
+            result: 1,
+            unique_id: uid,
+            tail: Bytes::from_static(&PLAYER),
+        }),
         (None, None) => None,
     };
     if let Some(answer) = answer {

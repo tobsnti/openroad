@@ -3,8 +3,8 @@
 //! trader of another town (op 20) [F OpenVSRO, e404152d5].
 //!
 //! What such a pet carries the pets say ([`World::cargo`]), and what a trader pays
-//! is up to [`market`]. Who bought a good is not kept yet; that comes with the
-//! robbery of goods.
+//! is up to [`market`]. A good keeps who bought it, and whoever else has it can sell it
+//! only to who buys robbed goods.
 
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use packets::agent::inventory::{CargoBuyRequest, CargoSellRequest, InventoryOperationResult};
@@ -16,7 +16,7 @@ use crate::features::inventory::api::{
     in_slot, operation, tell_gold, NOTHING_THERE, NOT_ENOUGH_GOLD, NOT_POSSIBLE, NO_AMOUNT, NO_ROOM,
 };
 use crate::outfit::worn_suit;
-use crate::placed::{options, TRADE};
+use crate::placed::{options, ROBBED_GOODS, TRADE};
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::Item;
@@ -118,7 +118,10 @@ fn buy(
     if cost > c.gold {
         return Err(NOT_ENOUGH_GOLD);
     }
-    let mut bought = Item::new(lands, good.item, quantity);
+    let mut bought = Item {
+        bought_by: c.id,
+        ..Item::new(lands, good.item, quantity)
+    };
     world.number(&mut bought);
     let cargo = world.cargo_mut(uid).expect("it was just looked into");
     cargo.push(bought);
@@ -154,9 +157,10 @@ fn sell(
     let good = good.ok_or(NOTHING_THERE)?;
     let paid = selling::offer(world, uid, trader, &good, quantity)?;
     market::stock_up(world, npc, good.ref_id, quantity);
+    selling::pay(world, uid, good.ref_id, quantity, paid);
     let cargo = world.cargo_mut(uid).expect("it was just looked into");
     let sold = selling::take(cargo, slot, quantity);
-    let number = selling::pay(world, uid, sold, paid);
+    let number = selling::keep(world, uid, sold, paid);
     Ok(InventoryOperationResult::SellFromPet {
         cos_unique_id: pet,
         slot,
@@ -166,21 +170,31 @@ fn sell(
     })
 }
 
-/// Whether the trader takes `item` of the character `uid`. A thief has only what
-/// others bought, and an honest trader takes none of that.
-pub(super) fn takes(world: &World, uid: u32, trader: u32, item: u32) -> Result<(), u16> {
+/// How much more than their price `quantity` pieces of `good` brought, 0 for what is no trade
+/// good.
+pub(super) fn profit(refdata: &RefData, good: u32, quantity: u16, gold: u64) -> u64 {
+    let row = refdata.item(good).filter(|_| refdata.is_trade_good(good));
+    row.map_or(0, |row| {
+        gold.saturating_sub(row.price() * u64::from(quantity))
+    })
+}
+
+/// Whether the trader takes `item` of the character `uid`: a good only from who bought it,
+/// unless it buys robbed ones.
+pub(super) fn takes(world: &World, uid: u32, trader: u32, item: &Item) -> Result<(), u16> {
     let refdata = world.refdata();
-    let trades = options(refdata, trader).contains(&TRADE);
-    if !refdata.is_trade_good(item) {
+    let offers = options(refdata, trader);
+    let trades = offers.contains(&TRADE);
+    if !refdata.is_trade_good(item.ref_id) {
         return if trades { Err(TAKES_NO_SUCH) } else { Ok(()) };
     }
-    let suit = worn_suit(refdata, character(world, uid));
+    let c = character(world, uid);
     let in_reach = world.cargo(uid).is_some_and(|cargo| cargo.in_reach);
-    match suit {
+    match worn_suit(refdata, c) {
         None | Some(Job::Hunter) => Err(NOT_POSSIBLE),
         _ if !trades => Err(TAKES_NO_SUCH),
-        Some(Job::Thief) => Err(NOT_ITS_OWN),
-        Some(Job::Trader) if !in_reach => Err(PET_TOO_FAR),
-        Some(Job::Trader) => Ok(()),
+        _ if item.bought_by != c.id && !offers.contains(&ROBBED_GOODS) => Err(NOT_ITS_OWN),
+        _ if !in_reach => Err(PET_TOO_FAR),
+        _ => Ok(()),
     }
 }

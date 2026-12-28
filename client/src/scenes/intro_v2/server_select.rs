@@ -1,5 +1,5 @@
 use bevy::image::TRANSPARENT_IMAGE_HANDLE;
-use bevy::input::mouse::MouseWheel;
+use bevy::input::mouse::{MouseScrollPixelsPerLine, MouseWheel};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
@@ -9,6 +9,7 @@ use packets::gateway::Shard;
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
+use crate::plugins::hud::scroll_bar::notches;
 use crate::plugins::net::gateway::shard_list::ShardList;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
@@ -724,17 +725,22 @@ pub fn update_shard_name_text(
 /// anything else.
 pub fn scroll_shard_list_with_wheel(
     mut wheel: MessageReader<MouseWheel>,
+    pixels_per_line: Res<MouseScrollPixelsPerLine>,
     shard_list: Option<Res<ShardList>>,
     mut scroll: ResMut<ShardListScroll>,
+    mut turned: Local<f32>,
 ) {
     let ceiling = max_scroll(shard_list.map_or(0, |list| list.0.shards.len()));
     for event in wheel.read() {
-        // wheel up (positive y) moves towards the top of the list
-        let steps = event.y.round() as i32;
-        if steps == 0 {
+        // a trackpad tells a notch in many small pieces
+        *turned += notches(event, *pixels_per_line);
+        let steps = turned.trunc();
+        *turned -= steps;
+        if steps == 0.0 {
             continue;
         }
-        let next = scroll.0 as i32 - steps;
+        // wheel up (positive y) moves towards the top of the list
+        let next = scroll.0 as i32 - steps as i32;
         scroll.0 = next.clamp(0, ceiling as i32) as usize;
     }
 }
@@ -795,6 +801,8 @@ pub fn update_select_button_enabled(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::input::mouse::MouseScrollUnit;
+    use bevy::input::touch::TouchPhase;
 
     /// The frame's origin in the original is (280,125) in an 800x600 client: x is
     /// the centring *rule*, y is the original's value.
@@ -877,6 +885,31 @@ mod tests {
             capacity: 100,
             is_operating: true,
             farm_id: 1,
+        }
+    }
+
+    #[test]
+    fn small_turns_of_the_wheel_add_up_to_a_row() {
+        let mut app = App::new();
+        app.add_message::<MouseWheel>()
+            .init_resource::<MouseScrollPixelsPerLine>()
+            .init_resource::<ShardListScroll>()
+            .insert_resource(ShardList(packets::gateway::ShardListResponse {
+                farms: Vec::new(),
+                shards: (0..20).map(|id| shard(id, "")).collect(),
+            }))
+            .add_systems(Update, scroll_shard_list_with_wheel);
+        let notch = **app.world().resource::<MouseScrollPixelsPerLine>();
+        for (part, first_row) in [(-0.5, 0), (-0.5, 1), (-0.75, 1), (-0.5, 2)] {
+            app.world_mut().write_message(MouseWheel {
+                unit: MouseScrollUnit::Pixel,
+                x: 0.0,
+                y: part * notch,
+                window: Entity::PLACEHOLDER,
+                phase: TouchPhase::Moved,
+            });
+            app.update();
+            assert_eq!(app.world().resource::<ShardListScroll>().0, first_row);
         }
     }
 

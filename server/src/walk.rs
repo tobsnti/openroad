@@ -21,6 +21,9 @@ pub struct Walk {
     pub goal: Point,
     pub speed: f32,
     pub steps: u32,
+    /// Whether it leads on beyond its goal in the same direction. The clients are
+    /// told that one then, and no goal.
+    pub onward: bool,
 }
 
 /// Who has less than this between it and a wall stands at it.
@@ -155,6 +158,16 @@ pub(crate) fn apart(a: Point, b: Point) -> f32 {
 pub(crate) fn heading(from: Point, to: Point) -> u16 {
     let turn = (to.z - from.z).atan2(to.x - from.x) / TAU;
     (turn.rem_euclid(1.0) * 65_536.0) as u16
+}
+
+/// The place `distance` units from `here` in the direction `angle` ([`heading`]).
+pub(crate) fn ahead(here: Point, angle: u16, distance: f32) -> Point {
+    let turn = f32::from(angle) / 65_536.0 * TAU;
+    Point {
+        x: here.x + distance * turn.cos(),
+        z: here.z + distance * turn.sin(),
+        ..here
+    }
 }
 
 /// Where a straight way from `here` ends `short` units before `there`; `here` if

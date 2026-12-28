@@ -99,3 +99,7 @@ The map techniques swap the light axis for a lightmap one, which is what
 Catalogued 2026-11-02. Nothing in `client/` reads these files today — they are a
 reference for rendering decisions, not an asset the client loads. The pixel
 shaders, if the install carries them, are not covered here.
+
+`assets/shaders/sro_daylight.wesl` does the directional light of `vss0.c`
+(`c10` + `c11` × N·L, 1 at most) for the buildings outside, per pixel instead of
+per vertex.
