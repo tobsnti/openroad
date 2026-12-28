@@ -1,9 +1,10 @@
 //! Vanilla-style chat window: tabbed viewer over a shared message ring
 //! buffer, chat networking (0x7025/0xB025/0x3026/0x302D, 0x730D/0xB30D) and
 //! the Enter-toggled input. Split by concern: `model` (data), `net` (packet
-//! consumers), `ui` (window/scrolling), `input` (Enter toggle, parsing,
-//! sending). System wiring lives in the parent `HudPlugin`.
+//! consumers), `blocked` (the two block lists), `ui` (window/scrolling), `input`
+//! (Enter toggle, parsing, sending). System wiring lives in the parent `HudPlugin`.
 
+pub mod blocked;
 pub mod input;
 pub mod model;
 pub mod net;
@@ -26,8 +27,18 @@ impl Plugin for ChatPlugin {
             )
             .init_resource::<model::ChatHistory>()
             .init_resource::<model::ChatState>()
+            .init_resource::<blocked::WhisperBlocks>()
+            .add_message::<blocked::BlockOrder>()
             .add_systems(OnEnter(SceneState::GameWorld), ui::spawn_chat_window)
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_chat_window)
+            .add_systems(
+                Update,
+                (
+                    blocked::seed_whisper_blocks,
+                    blocked::on_block_order.after(input::handle_chat_enter),
+                )
+                    .run_if(in_state(SceneState::GameWorld)),
+            )
             .add_systems(
                 Update,
                 (

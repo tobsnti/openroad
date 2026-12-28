@@ -33,7 +33,7 @@ names the commit they show.
 | **Monsters** | Nests, champions and giants, party monsters, unique monsters, loot from the drop tables |
 | **Quests** | 194 of them, with log, counters, rewards and shared progress in a party |
 | **Items** | Inventory, storage, shops, repair, wear, consignment, costumes, loot with values of its own, alchemy with elixirs, attribute and magic stones, taking gear apart |
-| **Players** | Chat, parties, friends, letters, exchange, market stalls, guilds with points, five levels and a shared storage, unions of guilds |
+| **Players** | Chat with block lists, parties, friends, letters, exchange, market stalls, guilds with points, five levels and a shared storage, unions of guilds |
 | **Jobs** | Traders, thieves and hunters with their guilds, trade between the towns with a transport, robbers on the road, and thieves who take the load |
 | **Companions** | Horse, a wolf that fights and grows, a transport and a pet that picks up loot |
 | **Game masters** | Commands for rights, travel, monsters, items and announcements, with a console in the client |

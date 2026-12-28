@@ -1,5 +1,6 @@
 //! Chat packet consumers: 0x3026 lines into the history, 0xB025 acks moving
-//! pending own-messages in, 0x302D restrictions, 0xB30D blocked whispers.
+//! pending own-messages in, 0x302D restrictions, 0xB30D blocked whispers. Whoever
+//! is on this computer's block list is not heard at all ([`Unheard`]).
 //!
 //! The history holds what people say. What the game says about it, a refused
 //! line or a blocked name, is a system message, as in the original
@@ -30,6 +31,7 @@ use crate::plugins::net::entities::{DisplayName, NetworkEntities, NetworkId};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 
+use super::blocked::{Unheard, WhisperBlocks};
 use super::model::{ChatHistory, ChatLine, ChatLineKind, ChatState};
 
 /// Apply 0x3026: append incoming chat lines to the shared history.
@@ -39,6 +41,7 @@ pub fn on_chat_update(
     entities: Res<NetworkEntities>,
     names: Query<&DisplayName>,
     player: Query<(&NetworkId, Option<&DisplayName>), With<Player>>,
+    unheard: Unheard,
     mut history: ResMut<ChatHistory>,
     mut state: ResMut<ChatState>,
     mut toasts: MessageWriter<ShowToast>,
@@ -48,6 +51,9 @@ pub fn on_chat_update(
         // raw-variant log to diagnose server-side channel quirks (e.g. local
         // chat coming back as another chat type)
         debug!("chat: update {:?}", msg);
+        if unheard.says(msg) {
+            continue;
+        }
         let own = player.single().ok();
         let own_id = own.map(|(id, _)| id.0);
         let own_name = own.and_then(|(_, name)| name).map(|name| name.0.as_str());
@@ -246,10 +252,14 @@ pub fn on_chat_restriction(
 pub fn on_whisper_block_response(
     mut reader: MessageReader<WhisperBlockResponse>,
     tables: Res<Tables>,
+    mut blocks: ResMut<WhisperBlocks>,
     mut log: ResMut<SystemMessageLog>,
 ) {
     let ui_strings = &tables.ui_strings;
     for msg in reader.read() {
+        if let Some(name) = &msg.name {
+            blocks.change(msg.action, name);
+        }
         let Some((key, fallback)) = block_result(msg) else {
             warn!("chat: 0xB30D result {} has no text", msg.result);
             continue;
@@ -356,6 +366,7 @@ fn unique_line(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::settings::options::GameOptions;
     use bytes::Bytes;
 
     fn told(app: &App) -> Vec<&str> {
@@ -425,6 +436,7 @@ mod tests {
     fn a_speaker_out_of_sight_has_no_name() {
         let mut app = App::new();
         app.init_resource::<NetworkEntities>()
+            .init_resource::<GameOptions>()
             .init_resource::<ChatHistory>()
             .init_resource::<ChatState>()
             .add_message::<ChatUpdate>()
@@ -459,6 +471,7 @@ mod tests {
 
         let mut app = App::new();
         app.init_resource::<NetworkEntities>()
+            .init_resource::<GameOptions>()
             .init_resource::<ChatHistory>()
             .init_resource::<ChatState>()
             .add_message::<ChatUpdate>()
@@ -484,6 +497,57 @@ mod tests {
             .collect();
         assert_eq!(party.len(), 1, "our own echo survived");
         assert_eq!(party[0].sender.as_deref(), Some("priavte"));
+    }
+
+    /// Of a blocked player there is only what the whole world hears, and `/r` does not
+    /// answer its whisper.
+    #[test]
+    fn a_blocked_player_is_not_heard() {
+        let mut app = App::new();
+        app.init_resource::<NetworkEntities>()
+            .insert_resource(GameOptions {
+                blocked_names: vec!["Devi".into()],
+                ..default()
+            })
+            .init_resource::<ChatHistory>()
+            .init_resource::<ChatState>()
+            .add_message::<ChatUpdate>()
+            .add_message::<ShowToast>()
+            .add_systems(Update, on_chat_update);
+        let world = app.world_mut();
+        world.spawn((NetworkId(7), DisplayName("Devi".into())));
+        world.spawn((NetworkId(8), DisplayName("Pingwu".into())));
+
+        for sender_id in [7, 8] {
+            world.write_message(ChatUpdate::All {
+                sender_id,
+                message: "Got elixirs?".into(),
+            });
+        }
+        let channels: [fn(String, String) -> ChatUpdate; 6] = [
+            |sender, message| ChatUpdate::Pm { sender, message },
+            |sender, message| ChatUpdate::Party { sender, message },
+            |sender, message| ChatUpdate::Guild { sender, message },
+            |sender, message| ChatUpdate::Union { sender, message },
+            |sender, message| ChatUpdate::Academy { sender, message },
+            |sender, message| ChatUpdate::Global { sender, message },
+        ];
+        for channel in channels {
+            world.write_message(channel("Devi".into(), "Got elixirs?".into()));
+        }
+        app.update();
+
+        let history = app.world().resource::<ChatHistory>();
+        let heard: Vec<_> = history
+            .iter()
+            .map(|line| (line.kind, line.sender.as_deref()))
+            .collect();
+        let expected = [
+            (ChatLineKind::All, Some("Pingwu")),
+            (ChatLineKind::Global, Some("Devi")),
+        ];
+        assert_eq!(heard, expected);
+        assert_eq!(app.world().resource::<ChatState>().last_whisper_from, None);
     }
 
     /// A whisper to somebody who is not in the game says so, and the line the
@@ -523,11 +587,12 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<crate::plugins::textdata::Tables>()
             .init_resource::<SystemMessageLog>()
+            .insert_resource(WhisperBlocks(vec!["Ahri".into()]))
             .add_message::<WhisperBlockResponse>()
             .add_systems(Update, on_whisper_block_response);
         let answers = [
             (Block, 0, Some("Devi")),
-            (Unblock, 0, Some("Devi")),
+            (Unblock, 0, Some("Ahri")),
             (Block, 1, None),
             (Unblock, 2, None),
             (Block, 3, None),
@@ -544,12 +609,13 @@ mod tests {
 
         let read = [
             "Blocked whisper from [Devi].",
-            "Removed whisper block from [Devi].",
+            "Removed whisper block from [Ahri].",
             "Name already exists.",
             "User does not exist.",
             "Cannot register any more users to block list.",
         ];
         assert_eq!(told(&app), read);
+        assert_eq!(app.world().resource::<WhisperBlocks>().0, ["Devi"]);
     }
 
     /// The Tiger Girl and Demon Shaitan have sentences of their own, except that
