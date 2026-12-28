@@ -45,7 +45,7 @@ const FATE: i32 = 15;
 const PICTURE: i32 = 20;
 const DETAILS: i32 = 21;
 /// The plate of the chosen row. It is not in the file, and lies over the usual one.
-const LIT_PLATE: i32 = -1;
+pub const LIT_PLATE: i32 = -1;
 const LIT_PLATE_ART: &str = "interface\\ifcommon\\com_bar01select_left.ddj";
 
 /// Where a page stands in the file.
@@ -385,7 +385,7 @@ pub fn sync_window(
         }
     };
     let mut parts = std::mem::take(&mut layout.windows[0].root[0].children);
-    add_lit_plates(&mut parts);
+    add_lit_plates(&mut parts, PLATE);
     let font = TextFont::from(fonts.nine.clone());
     let strings = &tables.ui_strings;
     // The file counts from the corner of the window, not from its content.
@@ -417,12 +417,12 @@ pub fn sync_window(
     }
 }
 
-/// A chosen row has another plate.
-fn add_lit_plates(parts: &mut Vec<LayoutNode>) {
+/// A chosen row has another plate than its usual `plate`.
+pub fn add_lit_plates(parts: &mut Vec<LayoutNode>, plate: i32) {
     for part in parts.iter_mut() {
-        add_lit_plates(&mut part.children);
+        add_lit_plates(&mut part.children, plate);
     }
-    if let Some(at) = parts.iter().position(|part| part.id == PLATE) {
+    if let Some(at) = parts.iter().position(|part| part.id == plate) {
         let lit = LayoutNode {
             id: LIT_PLATE,
             art: Art::Image(LIT_PLATE_ART.to_owned()),

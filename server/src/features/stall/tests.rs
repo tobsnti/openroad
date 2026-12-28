@@ -2,6 +2,8 @@
 //! clients, and the rules around it. No capture has a stall: what is expected
 //! here is the original's [F OpenVSRO, 3fd41c714].
 
+mod network;
+
 use bytes::Bytes;
 use packets::agent::entity_spawn::{parse_single_spawn, SpawnKind};
 use packets::agent::ingame::CharacterActionRequest;

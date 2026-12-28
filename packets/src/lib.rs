@@ -825,8 +825,8 @@ packets! {
     0x70EA => GameGuideFlagRequest { c2s, rate: Action },
 
     // Consignment (see agent/consignment.rs). The empty 0x7507, with which the
-    // original client tells that its window closed, has no reader in the
-    // original server either.
+    // original client tells that its window closed, ends the market search in
+    // the original server. This one has no such occupation.
     0x7506 => ConsignmentItemRequest { c2s, rate: Action },
     0x7508 => ConsignmentRegisterRequest { c2s, rate: Action },
     0x7509 => ConsignmentUnregisterRequest { c2s, rate: Action },
@@ -886,7 +886,15 @@ packets! {
     0x30B7 => StallEntityAction { s2c },
     0x30B8 => EntityStallCreate { s2c },
     0x30B9 => EntityStallDestroy { s2c },
-    0x30BB => EntityStallTitleUpdate { s2c }
+    0x30BB => EntityStallTitleUpdate { s2c },
+
+    // The stall network (agent/stall_network.rs). The original client reads the one
+    // byte of 0xB462 and does nothing with it.
+    0x7461 => StallNetworkSearchRequest { c2s, rate: Action },
+    0x7462 => StallNetworkLeaveRequest { c2s, rate: Action },
+    0x7463 => StallNetworkBuyRequest { c2s, rate: Action },
+    0xB461 => StallNetworkSearchResponse { s2c },
+    0xB463 => StallNetworkBuyResponse { s2c }
 
     // --- opcodes whose two directions carry different bodies ---------------
     //
