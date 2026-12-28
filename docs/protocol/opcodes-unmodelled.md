@@ -61,6 +61,32 @@ to have 118:
 - **0xB4xx** (5): `0xB402`, `0xB462`, `0xB483`, `0xB4DF`, `0xB4E0`
 - **0xB5xx** (5): `0xB507`, `0xB519`, `0xB51A`, `0xB51C`, `0xB51D`
 
+### Those that need no work
+
+Nothing would come of these, by the originals' own code [F OpenVSRO, e404152d5]. The client
+registers a handler for the first ones:
+
+| opcode | what its handler does |
+|---|---|
+| `0x0FFC` | says that the connection timed out; the message comes from the client's own network code, never over the wire |
+| `0x0FFD`, `0x3076`, `0x30A6` | nothing, it is empty |
+| `0x2000` | writes a list of the requests sent into the debug log and stops; a developer's tool |
+| `0x30CF` | reads a unique id and a byte and drops them; the server sends it when the job state changes |
+| `0xB0C0`, `0xB462` | reads the result, of the first also an error code, and drops it |
+| `0x3122` | shows how long one has played today, for the law of one country (Vietnam) |
+
+The game server registers one for these, but the original client never sends any of them:
+
+| opcode | what its handler does |
+|---|---|
+| `0x700F`, `0x70C0` | nothing, it is empty |
+| `0x700D`, `0x702A` | drops the request |
+| `0x7022`, `0x7070` | moves a character or has it use a skill; the server's own scripts give these orders |
+| `0x702F`, `0x7303`, `0x747F` | passes the request on to another service |
+| `0x706F` | takes who has no party out of the queue for one |
+| `0x70C4` | selects what another player has selected |
+| `0x7518` | says whether an NPC offers to call the party together |
+
 Handler addresses are deliberately not published here; they live in the local RE notes, the
 same way the rest of the decompiler material does (`CONTRIBUTING.md` on the retired knowledge
 base). What is worth knowing without them: every opcode above has a measured entry point in
