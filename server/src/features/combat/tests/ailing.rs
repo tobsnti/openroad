@@ -257,23 +257,29 @@ fn a_shocked_character_parries_half_as_well() {
     assert!(opcodes(&heard(&mut world, blue)).contains(&0x303D));
 }
 
-/// While Blue bleeds, both its defenses are 20 percent less; its client is told its values
-/// when that begins and when it ends (0x303D) [F OpenVSRO, e404152d5].
+/// While Blue bleeds, both its defenses are 20 percent less, and a curse takes its points off
+/// one of them; its client is told its values when that begins and when it ends (0x303D)
+/// [F OpenVSRO, e404152d5].
 #[test]
-fn a_bleeding_character_defends_itself_less() {
-    let (mut world, [(_, a), (blue, b)], bleeding) = foes(&BLEEDING.replace("156", "1"));
-    let equipment = &mut world.player_mut(b).unwrap().character.equipment;
-    equipment.push(Item::one(1, SUIT));
-    let defenses = |world: &World| {
-        let v = values::now(world, b);
-        [v.phy_defense, v.mag_defense]
-    };
-    bring(&mut world, a, b, bleeding, 1);
-    assert_eq!(defenses(&world), [40.0; 2]);
-    assert_eq!(opcodes(&heard(&mut world, blue)), [0x303D, 0x30D2]);
-    steps(&mut world, 900);
-    assert_eq!(defenses(&world), [50.0; 2]);
-    assert!(opcodes(&heard(&mut world, blue)).contains(&0x303D));
+fn a_weakened_character_defends_itself_less() {
+    let bleeding = BLEEDING.replace("156", "1");
+    // SKILL_EU_WARLOCK_RAZEA_MAGICAL_A_01 at every cast, with 5 points instead of 49.
+    let curse = "10839 687 1 2 0 500 2000 0 0 csmd 30000 100 3 5 tant 244";
+    for (state, left) in [(&bleeding[..], [40.0, 40.0]), (curse, [50.0, 45.0])] {
+        let (mut world, [(_, a), (blue, b)], state) = foes(state);
+        let equipment = &mut world.player_mut(b).unwrap().character.equipment;
+        equipment.push(Item::one(1, SUIT));
+        let defenses = |world: &World| {
+            let v = values::now(world, b);
+            [v.phy_defense, v.mag_defense]
+        };
+        bring(&mut world, a, b, state, 1);
+        assert_eq!(defenses(&world), left);
+        assert_eq!(opcodes(&heard(&mut world, blue)), [0x303D, 0x30D2]);
+        steps(&mut world, 900);
+        assert_eq!(defenses(&world), [50.0; 2]);
+        assert!(opcodes(&heard(&mut world, blue)).contains(&0x303D));
+    }
 }
 
 /// A pill takes 27 s off a fire of 54 points, which lasts 40.5 s. It ends a frost of 30 at

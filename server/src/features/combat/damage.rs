@@ -74,6 +74,8 @@ pub(crate) struct Hitter {
     pub ignore_block: f32,
     /// It hits twice as hard and the hit is marked [F OpenVSRO, e404152d5].
     pub berserk: bool,
+    /// The share of its damage that each hit has at the end ([`Value::Dealt`]).
+    pub deals: f32,
     /// What a monster's class makes of the amount in the end ([`monster_hitter`]),
     /// 1 for a character, 0 for a part that is not dealt.
     pub class: f32,
@@ -94,6 +96,8 @@ pub(crate) struct Guard {
     pub ignore_critical: f32,
     /// The share of its damage that the hit keeps.
     pub taken: f32,
+    /// And the one it has at the end ([`Value::Suffered`]).
+    pub suffers: f32,
     /// How the hit may throw it ([`super::knockdown::fall`]).
     pub falls: Option<Fall>,
     /// The wall it holds takes the hit whole ([`super::wall::takes`]).
@@ -129,6 +133,7 @@ pub(crate) fn monster_guard(monster: &MonsterRef, skill: &AttackSkill) -> Guard 
         block: monster.block,
         ignore_critical: 0.0,
         taken: 1.0,
+        suffers: 1.0,
         falls: None,
         walled: false,
     }
@@ -181,6 +186,7 @@ pub(crate) fn hitter(
         critical: i32::from(chance),
         ignore_block: boosts.on(Value::IgnoreBlock, 0.0),
         berserk,
+        deals: boosts.on(Value::Dealt, 1.0),
         class: 1.0,
         magical: skill.magical,
     }
@@ -331,6 +337,7 @@ pub(crate) fn monster_hitter(monster: &MonsterRef, skill: &AttackSkill) -> Hitte
         critical: if skill.critical { monster.critical } else { 0 },
         ignore_block: 0.0,
         berserk: false,
+        deals: 1.0,
         class,
         magical: skill.magical,
     }
@@ -360,6 +367,7 @@ pub(crate) fn guard(
         block: boosts.on(block, v.block as f32) as i32,
         ignore_critical: boosts.on(Value::IgnoreCritical, 0.0),
         taken: boosts.taken(skill.magical),
+        suffers: boosts.on(Value::Suffered, 1.0),
         falls: None,
         walled: false,
     }
@@ -420,6 +428,7 @@ fn hit(h: &Hitter, guard: &Guard, critical: bool, rng: &mut Rng) -> u32 {
         let tenth = if tenth > 0.0 { tenth } else { 1.0 };
         x = (tenth - 1.0) * draw(rng) + 1.0;
     }
+    x *= h.deals * guard.suffers;
     (f64::from(x.clamp(0.0, MOST).trunc()) * f64::from(h.class)) as u32
 }
 
@@ -539,6 +548,7 @@ mod tests {
             critical: if critical { 100 } else { 0 },
             ignore_block: 0.0,
             berserk: false,
+            deals: 1.0,
             class: 1.0,
             magical: false,
         };
@@ -704,6 +714,7 @@ mod tests {
                     block: 0,
                     ignore_critical: 0.0,
                     taken: 1.0,
+                    suffers: 1.0,
                     falls: None,
                     walled: false,
                 };
@@ -936,6 +947,27 @@ mod tests {
         };
         let part = imbued(&skill, imbue);
         assert_eq!(brings(&[9, 10], &part), brings(&[], &part));
+    }
+
+    /// The shares of who hits and who is hit count last, even after the least that a hit deals
+    /// [F OpenVSRO, e404152d5].
+    #[test]
+    fn the_shares_of_the_damage_count_last() {
+        let (h, guard) = sides(&GROUPS[0], (0.0, 0.0));
+        let guard = Guard {
+            defense: h.attack.1,
+            ..guard
+        };
+        let dealt = |deals, suffers| -> Vec<u32> {
+            let (h, guard) = (Hitter { deals, ..h }, Guard { suffers, ..guard });
+            let hit = |seed| super::hit(&h, &guard, false, &mut Rng::with_seed(seed));
+            (0..50).map(hit).collect()
+        };
+        let least = dealt(1.0, 1.0);
+        assert!(least.iter().all(|hit| (1..=17).contains(hit)));
+        let halves: Vec<_> = dealt(1.0, 2.0).iter().map(|hit| hit / 2).collect();
+        assert_eq!(halves, least);
+        assert_eq!(dealt(0.0, 1.0), [0; 50]);
     }
 
     /// With an aim that no stray outweighs, every hit has the most of the attack.

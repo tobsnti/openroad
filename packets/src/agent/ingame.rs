@@ -750,11 +750,13 @@ pub enum Ailment {
     Confusion,
     Decay,
     Weaken,
+    Impotent,
+    Division,
 }
 
 impl Ailment {
     /// Every ailment, in bit order — index `n` is bit `1 << n`.
-    pub const ALL: [Ailment; 19] = [
+    pub const ALL: [Ailment; 21] = [
         Ailment::Freezing,
         Ailment::Frostbite,
         Ailment::ElectricShock,
@@ -774,6 +776,8 @@ impl Ailment {
         Ailment::Confusion,
         Ailment::Decay,
         Ailment::Weaken,
+        Ailment::Impotent,
+        Ailment::Division,
     ];
 
     /// This ailment's mask bit.
@@ -822,13 +826,17 @@ impl Ailment {
             Ailment::Stun => "stun",
             Ailment::Disease => "disease",
             Ailment::Confusion => "confusion",
-            // No `status_bad_` file reads as fear, decay or weaken. The
-            // unclaimed behavioural files (`panic`, `control`, `temptation`)
-            // most likely belong to the ailments ABOVE Weaken that this enum
-            // does not carry yet — note the icon set has a separate
+            // No `status_bad_` file reads as fear or as one of the four curses
+            // of values. The unclaimed behavioural files (`panic`, `control`,
+            // `temptation`) most likely belong to the ailments ABOVE Division
+            // that this enum does not carry yet — note the icon set has a separate
             // `s_fear_icon` AND `s_panic_icon`, so pairing Fear to
             // `status_bad_panic.efp` would almost certainly be wrong.
-            Ailment::Fear | Ailment::Decay | Ailment::Weaken => return None,
+            Ailment::Fear
+            | Ailment::Decay
+            | Ailment::Weaken
+            | Ailment::Impotent
+            | Ailment::Division => return None,
         })
     }
 
@@ -836,10 +844,9 @@ impl Ailment {
     ///
     /// **Every name is a real file**, enumerated from the user's `Media.pk2`,
     /// and this set is what raises confidence in the SPEC bit ORDER from
-    /// "plausible" to "well corroborated": all nineteen bits below pair to a
-    /// distinct authored icon, and the last two land on `s_decay_icon` and
-    /// `s_weakness_icon` at exactly the positions the enum puts Decay and
-    /// Weaken. Three independent artifacts — the enum, the RE'd
+    /// "plausible" to "well corroborated": all bits below pair to a distinct
+    /// authored icon, and those of Decay to Division are so in the original
+    /// client [F OpenVSRO, e404152d5]. Three independent artifacts — the enum, the RE'd
     /// [`BAD_STATUS_LEVELED`] partition, and this icon set — agree.
     ///
     /// Names are given lowercase because `bevy_pk2` lowercases every path as
@@ -847,9 +854,9 @@ impl Ailment {
     /// archive's own mixed casing (`S_Burn_Icon.ddj` beside
     /// `s_bleeding_icon.ddj`) never reaches us.
     ///
-    /// Unclaimed icons (`s_combustion_icon`, `s_dissociation_icon`,
-    /// `s_incubation_icon`, `s_panic_icon`, `s_powerless_icon`) line up with
-    /// the ailments above Weaken that this enum does not carry yet.
+    /// Unclaimed icons (`s_combustion_icon`, `s_incubation_icon`,
+    /// `s_panic_icon`) are those of ailments above Division that this enum does
+    /// not carry yet.
     pub fn icon_name(self) -> &'static str {
         match self {
             Ailment::Freezing => "s_freeze_icon",
@@ -871,6 +878,8 @@ impl Ailment {
             Ailment::Confusion => "s_confusion_icon",
             Ailment::Decay => "s_decay_icon",
             Ailment::Weaken => "s_weakness_icon",
+            Ailment::Impotent => "s_powerless_icon",
+            Ailment::Division => "s_dissociation_icon",
         }
     }
 
@@ -5790,6 +5799,15 @@ mod test {
                 Ailment::Petrify,
             ]
         );
+    }
+
+    /// The four curses of values have the bits 17 to 20 [F OpenVSRO, e404152d5].
+    #[test]
+    fn the_curses_of_values_have_their_icons() {
+        let curses = BadStatus(0x001E_0000).ailments();
+        let icons: Vec<_> = curses.map(Ailment::icon_name).collect();
+        let names = ["decay", "weakness", "powerless", "dissociation"];
+        assert_eq!(icons, names.map(|name| format!("s_{name}_icon")));
     }
 
     #[test]

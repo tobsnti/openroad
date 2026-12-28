@@ -24,7 +24,7 @@ const WEAKEN: &str = "43 307 1 2 0 1000 2000 0 110 bbuf dura 10000 terd 43 tant 
 
 /// Hero, who learned `skills`, next to the Mangnyangs of `refdata`: the world, its session,
 /// its uid and that of the first.
-fn versed(skills: &str, mut refdata: RefData) -> (World, SessionId, u32, u32) {
+pub(super) fn versed(skills: &str, mut refdata: RefData) -> (World, SessionId, u32, u32) {
     let skills = learn(&mut refdata, skills);
     let (mut world, a, uid, mob) = against(refdata, Character { skills, ..novice() });
     world.monster_mut(mob).unwrap().hp = 9000;
