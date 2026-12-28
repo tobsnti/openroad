@@ -100,9 +100,8 @@ pub fn sync_window(
     if !windows.is_empty() {
         return;
     }
-    let close = |_: On<Activate>, mut inquiry: ResMut<Inquiry>| inquiry.open = false;
     let title = ("UIIT_STT_SILKMALL_BUY_LIST", "Buying list");
-    let opened = files.open(HistoryWindow, LAYOUT, CONTENT_SIZE, title, close);
+    let opened = files.open(HistoryWindow, LAYOUT, CONTENT_SIZE, title, on_close);
     let Some((window, parts)) = opened else {
         return;
     };
@@ -151,6 +150,10 @@ pub fn sync_window(
     let place = (x, y, width, (fewest as i32 * PITCH) as f32);
     let row = LayoutNode::clone(row);
     files.spawn_list(place, bar, PITCH as f32, Grants { row, fewest }, window);
+}
+
+fn on_close(_: On<Activate>, mut inquiry: ResMut<Inquiry>) {
+    inquiry.open = false;
 }
 
 fn on_ask(
