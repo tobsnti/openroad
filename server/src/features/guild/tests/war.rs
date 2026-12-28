@@ -12,7 +12,7 @@ use crate::features::guild::war::War;
 use crate::features::testing::{enter, steps};
 
 /// A war for nothing that has no end.
-const FREE: GuildWarTerms = GuildWarTerms {
+pub(super) const FREE: GuildWarTerms = GuildWarTerms {
     kind: 0,
     period: GUILD_WAR_ENDLESS,
     goal: 0,
@@ -31,7 +31,7 @@ fn give_up(world: &mut World, session: SessionId, war_id: u32) {
 }
 
 /// The guild of Hero, 1, is at war with that of Kiro, 2, and Rin has none.
-fn at_war(terms: GuildWarTerms) -> (World, [(SessionId, u32); 3], u32) {
+pub(super) fn at_war(terms: GuildWarTerms) -> (World, [(SessionId, u32); 3], u32) {
     let (mut world, cast, npc) = masters(2);
     declare(&mut world, cast[0].0, "Wolves", terms);
     answer(&mut world, cast[1].0, &[1, 1]);
@@ -39,18 +39,18 @@ fn at_war(terms: GuildWarTerms) -> (World, [(SessionId, u32); 3], u32) {
     (world, cast, npc)
 }
 
-fn war(world: &mut World) -> &mut War {
+pub(super) fn war(world: &mut World) -> &mut War {
     let wars = &mut world.state_mut::<Guilds>().wars;
     wars.get_mut(1).expect("the guilds are at war")
 }
 
 /// 0x38F5 of this kind about war 1, with what stands behind its number.
-fn news(kind: u8, tail: &[u8]) -> (u16, Vec<u8>) {
+pub(super) fn news(kind: u8, tail: &[u8]) -> (u16, Vec<u8>) {
     (0x38F5, [&[kind, 1, 0, 0, 0][..], tail].concat())
 }
 
 /// 0x30EF: the guild `number` is at war (0) or at peace.
-fn peace(at_peace: u8, number: u8) -> (u16, Vec<u8>) {
+pub(super) fn peace(at_peace: u8, number: u8) -> (u16, Vec<u8>) {
     (0x30EF, vec![at_peace, number, 0, 0, 0])
 }
 

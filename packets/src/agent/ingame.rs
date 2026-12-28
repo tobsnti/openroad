@@ -3767,6 +3767,8 @@ impl CharacterDied {
     /// In a fight of capes, in an arena or in a flag world.
     pub const FREE_BATTLE: u8 = 2;
     pub const MONSTER: u8 = 4;
+    /// By a member of a guild that is at war with its own.
+    pub const GUILD_WAR: u8 = 5;
 }
 
 /// 0x30D2 — server → client: the local character's state board, 32 slots.

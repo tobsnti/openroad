@@ -31,6 +31,7 @@ pub(super) fn register(r: &mut Registrar) {
         include_str!("migrations/0006_nicknames.sql"),
         include_str!("migrations/0007_spendings.sql"),
         include_str!("migrations/0008_wars.sql"),
+        include_str!("migrations/0009_war_records.sql"),
     ];
     r.persist::<Guilds>("guild", steps);
 }

@@ -1,12 +1,16 @@
 //! Wars between two guilds. The master of one declares it and the master of the other
-//! takes it on, and both lay down the same gold ([`declare`]). The winner gets all of it
-//! once the war is over ([`end`]) [F OpenVSRO, e404152d5].
+//! takes it on, and both lay down the same gold ([`declare`]). From then on their members
+//! are enemies, and who kills one of the others brings its guild points ([`fight`]). Once
+//! the war is over ([`end`]), the winner gets the gold of both ([`prize`])
+//! [F OpenVSRO, e404152d5].
 //!
 //! Idea: a war is one record with two sides, and no guild has a list of its own. Whose
 //! wars are asked for, all are looked through: there are few.
 
 mod declare;
 mod end;
+mod fight;
+mod prize;
 
 use packets::agent::guild_war::{
     GuildRelationUpdate, GuildWar, GuildWarEntry, GuildWarInfo, GUILD_WAR_ENDLESS,
@@ -21,12 +25,15 @@ use crate::world::{SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
     declare::register(r);
+    fight::register(r);
     end::register(r);
+    prize::register(r);
 }
 
 /// Gold of a war in the item log, with the original's numbers
 /// [F OpenVSRO, e404152d5].
 const STAKE: u8 = 10;
+const PRIZE: u8 = 11;
 
 #[derive(Clone)]
 pub(super) struct War {
@@ -70,9 +77,15 @@ fn wars(world: &World, number: u32) -> impl Iterator<Item = (u32, &War)> {
     all.filter(move |(_, war)| war.guilds.contains(&number))
 }
 
-/// Whether the two guilds fight each other.
+/// The number of the war that the two guilds fight against each other.
+fn between(world: &World, number: u32, other: u32) -> Option<u32> {
+    let mut wars = wars(world, number);
+    let war = wars.find(|(_, war)| war.enemy_of(number) == other);
+    war.map(|(id, _)| id)
+}
+
 pub(super) fn are_enemies(world: &World, number: u32, other: u32) -> bool {
-    wars(world, number).any(|(_, war)| war.enemy_of(number) == other)
+    between(world, number, other).is_some()
 }
 
 pub(super) fn is_at_war(world: &World, number: u32) -> bool {

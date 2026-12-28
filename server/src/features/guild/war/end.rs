@@ -1,5 +1,5 @@
-//! How a war ends: a guild gives up (0x7112), or the time is up and one has more points
-//! than the other. The winner gets the prize, which its master has yet to fetch
+//! How a war ends: one guild has the points that win it ([`super::fight`]), one gives up
+//! (0x7112), or the time is up and one has more points than the other
 //! [F OpenVSRO, e404152d5].
 
 use std::cmp::Ordering;
@@ -106,7 +106,7 @@ impl War {
 }
 
 /// The guild `winner` wins the war `war_id`, which is no more.
-fn over(world: &mut World, war_id: u32, winner: u32) {
+pub(super) fn over(world: &mut World, war_id: u32, winner: u32) {
     let war = world.state_mut::<Guilds>().wars.remove(war_id);
     let war = war.expect("the war is not over yet");
     let prize = &mut guild_mut(world, winner).prize;

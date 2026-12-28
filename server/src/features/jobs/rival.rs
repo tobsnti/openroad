@@ -10,7 +10,7 @@ use crate::registrar::Registrar;
 use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
-    r.foes(foes);
+    r.foes(CharacterDied::JOB, foes);
     r.on_death(won);
 }
 

@@ -94,7 +94,7 @@ pub struct Registrar {
     companion_bag: Option<fn(&mut World, u32, Item) -> Result<Item, u16>>,
     cargo: Option<(CargoOf, CargoMut)>,
     comrades: Option<Together>,
-    foes: Vec<Foes>,
+    foes: Vec<(u8, Foes)>,
     attack_bars: Vec<fn(&World, u32, u32) -> Option<u16>>,
     logout_bars: Vec<fn(&World, u32) -> Option<u16>>,
     gate_bars: Vec<fn(&World, u32, &TeleportInfo) -> Option<u16>>,
@@ -544,9 +544,11 @@ impl Registrar {
     }
 
     /// Who may hurt whom: `foes` says whether the characters `a` and `b` are
-    /// enemies, in either order. Of several modules one is enough.
-    pub fn foes(&mut self, foes: fn(&World, a: u32, b: u32) -> bool) {
-        self.foes.push(foes);
+    /// enemies, in either order, and `cause` what one of them dies of by the other
+    /// ([`CharacterDied`](packets::agent::ingame::CharacterDied)). Of several modules
+    /// one is enough, and the lowest of their causes counts.
+    pub fn foes(&mut self, cause: u8, foes: fn(&World, a: u32, b: u32) -> bool) {
+        self.foes.push((cause, foes));
     }
 
     /// `barred` says why the character `by` may not attack its foe `target` now, if it may
@@ -934,7 +936,15 @@ impl World {
     /// its own. Whether they may fight where they are is another question
     /// ([`RefData::is_battlefield`](crate::refdata::RefData::is_battlefield)).
     pub fn foes(&self, a: u32, b: u32) -> bool {
-        a != b && self.registrar().foes.iter().any(|foes| foes(self, a, b))
+        self.foes_by(a, b).is_some()
+    }
+
+    /// What one of the characters `a` and `b` dies of by the other, if they are enemies
+    /// ([`Registrar::foes`]).
+    pub(crate) fn foes_by(&self, a: u32, b: u32) -> Option<u8> {
+        let all = self.registrar().foes.iter();
+        let between = all.filter(|(_, foes)| a != b && foes(self, a, b));
+        between.map(|(cause, _)| *cause).min()
     }
 
     /// Why the character `by` may not attack its foe `target` now, if a module minds

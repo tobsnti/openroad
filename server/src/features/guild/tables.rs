@@ -32,6 +32,9 @@ static MEMBERS: Table = Table {
         "permissions",
         "points",
         "nickname",
+        "contribution",
+        "war_kills",
+        "war_deaths",
     ],
     unique: &[],
 };
@@ -89,6 +92,9 @@ impl Record for Guild {
                 m.permissions.into(),
                 m.guild_points.into(),
                 m.nickname.as_str().into(),
+                m.contribution.into(),
+                m.war_kills.into(),
+                m.war_deaths.into(),
             ];
             rows.add(&MEMBERS, member);
         }
@@ -172,6 +178,9 @@ impl Persist for Guilds {
             let mut member = member(character, who, row.take()?, row.take()?);
             member.guild_points = row.take()?;
             member.nickname = row.take()?;
+            member.contribution = row.take()?;
+            member.war_kills = row.take()?;
+            member.war_deaths = row.take()?;
             guild.members.push(member);
             of.insert(character, number);
         }
