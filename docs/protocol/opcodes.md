@@ -641,8 +641,8 @@ resolver-taking accessors — no derive list mode can express either half.
 
 The guilds of the traders, the thieves and the hunters (`packets/src/agent/job.rs`). The layouts
 are as the original client builds and reads them and the original server writes them
-`[F OpenVSRO, e404152d5]`. Captured are alone three refusals, all `020300`: two of `0x70E6`, one
-of `0x70E2`, and the first form of `0x34D5`. The codes are in `job_error`.
+`[F OpenVSRO, e404152d5]`. Captured are only three refusals, all `020300`, two of `0x70E6`
+and one of `0x70E2`, and the first form of `0x34D5`. The codes are in `job_error`.
 
 | opcode | type | dir | status | notes |
 |---|---|---|---|---|
