@@ -337,7 +337,9 @@ impl Plugin for CombatPlugin {
                     // server's absolute values or the prediction stacks on a
                     // number that already contains it — see `VitalsSet`.
                     on_object_action_update.in_set(VitalsSet::Predicted),
-                    leap::run_leaps.after(on_object_action_update),
+                    (leap::run_leaps, leap::trail_leaps)
+                        .chain()
+                        .after(on_object_action_update),
                     tell_refused_actions,
                     on_entity_state_update,
                     on_character_died,

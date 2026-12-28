@@ -9,12 +9,15 @@ use bevy::prelude::*;
 use packets::agent::ingame::{ActionKind, HitPosition};
 use packets::agent::prelude::ObjectActionUpdate;
 
-use super::{ActiveAttack, FaceTarget};
+use super::{ActiveAttack, FaceTarget, TimedEffect};
+use crate::assets::textdata::skilleffect::EffectPhase;
+use crate::commands::SkeletonBinding;
 use crate::plugins::cursor::GameCursorCamera;
 use crate::plugins::dungeon::ActiveDungeon;
 use crate::plugins::nav::NavMeshRaycast;
 use crate::plugins::net::entities::NetworkEntities;
 use crate::plugins::player::{Player, Thrown};
+use crate::plugins::skills::status::spawn_emission;
 use crate::plugins::textdata::Tables;
 use crate::plugins::world_origin::WorldOrigin;
 use crate::scenes::game_scene::{server_position_to_sro, to_server_position};
@@ -98,12 +101,57 @@ pub(super) fn run_leaps(
     }
 }
 
+/// Whoever leaps trails what its skill loops on the way (`WAIT`): lightning, for the ghost walk.
+pub(super) fn trail_leaps(
+    mut updates: MessageReader<ObjectActionUpdate>,
+    net: Res<NetworkEntities>,
+    tables: Res<Tables>,
+    leaping: Query<(&Thrown, &Children)>,
+    skeletons: Query<&SkeletonBinding>,
+    asset_server: Res<AssetServer>,
+    mut commands: Commands,
+) {
+    for update in updates.read() {
+        let ObjectActionUpdate::Success {
+            source,
+            skill_id,
+            kind: ActionKind::Teleport { .. },
+            ..
+        } = update
+        else {
+            continue;
+        };
+        let leaps = net.get(*source).and_then(|who| leaping.get(who).ok());
+        let skill = tables.skill_data.get(&(*skill_id as i32));
+        let effects = skill.and_then(|row| tables.skill_effects.get(row.basic_group()?));
+        let (Some((leap, children)), Some(effects)) = (leaps, effects) else {
+            continue;
+        };
+        let Some(body) = children.iter().find(|child| skeletons.contains(*child)) else {
+            continue;
+        };
+        let loops = effects.emissions.iter();
+        for emission in loops.filter(|emission| emission.phase == EffectPhase::Wait) {
+            spawn_emission(emission, body, &skeletons, &asset_server, &mut commands)
+                .insert(TimedEffect::new(leap.left));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
+    use bevy::app::TaskPoolPlugin;
+    use bevy::asset::AssetPlugin;
     use bevy::ecs::system::RunSystemOnce;
 
     use super::*;
+    use crate::assets::efp::JMXVEFF;
+    use crate::assets::textdata::skilleffect::parse_skilleffect;
+    use crate::assets::textdata::test_row;
     use crate::plugins::net::entities::NetworkId;
+    use crate::plugins::textdata::{ClientSkillData, ClientSkillEffects};
 
     #[test]
     fn who_leaps_runs_there_and_fights_nobody_any_more() {
@@ -144,5 +192,74 @@ mod tests {
         assert!(ahead.abs_diff_eq((far - start.translation).normalize(), 1e-4));
         assert!(!body.contains::<FaceTarget>());
         assert_eq!(world.resource::<ActiveAttack>().target, None);
+    }
+
+    /// What the skill loops for its `WAIT` is on the bone it names, and nothing of another phase.
+    #[test]
+    fn who_leaps_trails_what_its_skill_loops() {
+        let row = |width: usize, cells: &[(usize, &str)]| {
+            let mut row = vec![""; width];
+            for &(at, cell) in cells {
+                row[at] = cell;
+            }
+            row.join("\t")
+        };
+        let effect = |phase, file| row(28, &[(1, "LEAP"), (2, phase), (18, file), (19, "Bip01")]);
+        let sheet = [
+            "#section\tskillaniset2".to_string(),
+            row(27, &[(0, "1"), (2, "LEAP")]),
+            "#section\tskilleffectset".to_string(),
+            effect("READY", "swing.efp"),
+            effect("WAIT", "lightning.efp"),
+        ];
+        let effects = parse_skilleffect(&sheet.join("\n")).expect("two sections of a sheet");
+        let mut columns = vec!["0".to_string(); 119];
+        (columns[1], columns[5]) = ("114".to_string(), "LEAP".to_string());
+
+        let mut app = App::new();
+        app.add_plugins((TaskPoolPlugin::default(), AssetPlugin::default()))
+            .init_asset::<JMXVEFF>()
+            .add_message::<ObjectActionUpdate>()
+            .init_resource::<NetworkEntities>()
+            .insert_resource(Tables {
+                skill_data: ClientSkillData::from_rows([(114, test_row(columns))]),
+                skill_effects: ClientSkillEffects::from_table(effects),
+                ..default()
+            })
+            .add_systems(Update, trail_leaps);
+        let world = app.world_mut();
+        let leap = Thrown {
+            to: Vec3::ZERO,
+            left: 0.5,
+        };
+        let who = world.spawn((NetworkId(7), leap)).id();
+        let bone = world.spawn_empty().id();
+        let body = SkeletonBinding {
+            bones: HashMap::from([("Bip01".to_string(), bone)]),
+            bind_poses: HashMap::new(),
+        };
+        world.spawn((body, ChildOf(who)));
+        world.write_message(ObjectActionUpdate::Success {
+            unknown: 0x3002,
+            skill_id: 114,
+            source: 7,
+            instance: 1,
+            target: 0,
+            kind: ActionKind::Teleport {
+                to: HitPosition {
+                    region: 25000,
+                    x: 1000,
+                    y: 0,
+                    z: 900,
+                },
+            },
+        });
+        app.update();
+        let trail = app.world().get::<Children>(bone).expect("it trails");
+        let names = trail
+            .iter()
+            .map(|effect| app.world().get::<Name>(effect).unwrap().as_str());
+        assert_eq!(Vec::from_iter(names), ["skill effect: lightning.efp"]);
+        assert!(app.world().get::<TimedEffect>(trail[0]).is_some());
     }
 }

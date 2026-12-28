@@ -30,7 +30,7 @@ use packets::agent::prelude::BuffRemainTime;
 use crate::assets::bmt::rim::SroRimMaterial;
 use crate::assets::bmt::sheen::SroSheenMaterial;
 use crate::assets::textdata::skilldata::SkillDataRow;
-use crate::assets::textdata::skilleffect::{EffectPhase, SkillEntry};
+use crate::assets::textdata::skilleffect::{EffectPhase, SkillEmission, SkillEntry};
 use crate::commands::{SkeletonBinding, SpawnedFromResource};
 use crate::plugins::combat::{Dying, FaceTarget, TimedEffect};
 use crate::plugins::effects::spawn::DelayedEffect;
@@ -161,13 +161,37 @@ pub fn expire_status_effects(
     }
 }
 
-/// Spawn a buff's ACT_S burst + ACT_L loop emissions on `wrapper`, anchored
-/// to their authored bones (pelvis/waist/hand) with the raw offset,
-/// inheriting the single character mirror — the same recipe as
+/// Spawn `emission` on `wrapper`, anchored to its authored bone (pelvis/waist/hand)
+/// with the raw offset, inheriting the single character mirror — the same recipe as
 /// `cast::spawn_cast_effects` and the always-on effect path; falls back to
-/// the wrapper when the bone is unnamed. Returns the loop wrappers (the
-/// caller despawns them when the buff ends); ACT_S bursts clean themselves
-/// up via [`TimedEffect`] and play once ([`OneShotEffect`]).
+/// the wrapper when the bone is unnamed.
+pub(crate) fn spawn_emission<'a>(
+    emission: &SkillEmission,
+    wrapper: Entity,
+    skeletons: &Query<&SkeletonBinding>,
+    asset_server: &AssetServer,
+    commands: &'a mut Commands,
+) -> EntityCommands<'a> {
+    let bone = |binding: &SkeletonBinding| {
+        let bone = emission.start_bone.as_ref()?;
+        binding.bones.get(bone).copied()
+    };
+    let anchor = skeletons.get(wrapper).ok().and_then(bone);
+    commands.spawn((
+        DelayedEffect {
+            handle: asset_server.load(format!("particles://{}", emission.efp_path)),
+            timer: Timer::from_seconds(0.0, TimerMode::Once),
+        },
+        Transform::from_translation(emission.start_offset),
+        Visibility::Inherited,
+        Name::new(format!("skill effect: {}", emission.efp_path)),
+        ChildOf(anchor.unwrap_or(wrapper)),
+    ))
+}
+
+/// Spawn a buff's ACT_S burst + ACT_L loop emissions on `wrapper` ([`spawn_emission`]).
+/// Returns the loop wrappers (the caller despawns them when the buff ends); ACT_S
+/// bursts clean themselves up via [`TimedEffect`] and play once ([`OneShotEffect`]).
 pub(super) fn spawn_buff_auras(
     entry: &SkillEntry,
     wrapper: Entity,
@@ -182,26 +206,7 @@ pub(super) fn spawn_buff_auras(
             EffectPhase::ActS => false,
             _ => continue,
         };
-        let anchor = skeletons
-            .get(wrapper)
-            .ok()
-            .and_then(|binding| {
-                emission
-                    .start_bone
-                    .as_ref()
-                    .and_then(|bone| binding.bones.get(bone).copied())
-            })
-            .unwrap_or(wrapper);
-        let mut spawned = commands.spawn((
-            DelayedEffect {
-                handle: asset_server.load(format!("particles://{}", emission.efp_path)),
-                timer: Timer::from_seconds(0.0, TimerMode::Once),
-            },
-            Transform::from_translation(emission.start_offset),
-            Visibility::Inherited,
-            Name::new(format!("buff effect: {}", emission.efp_path)),
-            ChildOf(anchor),
-        ));
+        let mut spawned = spawn_emission(emission, wrapper, skeletons, asset_server, commands);
         if looping {
             loop_effects.push(spawned.id());
         } else {
