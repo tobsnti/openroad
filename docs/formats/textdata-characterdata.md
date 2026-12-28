@@ -27,6 +27,7 @@ RefObjCommon schema itemdata uses (see `itemdata` handling in
 | 73 | PAR | physical absorption in percent; 1 |
 | 75 | ER | parry ratio; 27 |
 | 76 | BR | block ratio; 0 (939 of 7,261 monster rows have one) |
+| 93 | TextureType | number of the [material set](bsr-jmxvres.md#sections) of its model: 1, 3 and 4 name one, any other value is the model's own set 0 [F OpenVSRO, e404152d5]. 216 monster rows have 1, 47 have 3 and 5 have 4; so do five pets, with 1. A champion wears set 2 unless its row names 3 or 4 |
 
 Verification samples (Media.pk2, v1.188): `MOB_CH_MANGNYANG` id 1933, lvl 1,
 MaxHP 54; `MOB_CH_TIGERWOMAN` id 1954, lvl 20, MaxHP 598720, rarity 3;

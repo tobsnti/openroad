@@ -38,8 +38,11 @@ pub(super) fn killed(world: &mut World, uid: u32) {
     }
 }
 
+/// Monster `uid`, if it is a unique one and not in a world that is quiet about them.
 fn unique(world: &World, uid: u32) -> Option<&Monster> {
-    world.monster(uid).filter(|m| m.data.is_unique())
+    let monster = world.monster(uid).filter(|m| m.data.is_unique())?;
+    let of = world.refdata().world_of(monster.position.layer);
+    (!of.is_some_and(|of| of.quiet)).then_some(monster)
 }
 
 fn tell(world: &mut World, notice: NoticeUpdate) {

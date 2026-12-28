@@ -63,6 +63,23 @@ fn who_may_not_speak_is_told_until_when_and_heard_by_nobody() {
     assert_eq!(opcodes(&frames(&mut world, bela)), [0x3026]);
 }
 
+/// Her client waits for the answer to the use of an item, so it gets one there.
+#[test]
+fn who_may_not_speak_keeps_the_item_that_speaks_to_all_players() {
+    let (mut world, [(ann, _), (bela, _)]) = two();
+    punish_ann(&mut world, Penalty::Speech, 60);
+    let silence = told(&world, Penalty::Speech, penalty_kind::SPEECH);
+    let call = ItemUseRequest::WithName {
+        slot: 13,
+        type_id: 0x29EC,
+        name: "Come to my site".to_owned(),
+    };
+    send(&mut world, ann, call);
+    let kept = wire(ItemUseResponse::Error { code: NOT_SAID });
+    assert_eq!(frames(&mut world, ann), [silence, kept]);
+    assert_eq!(frames(&mut world, bela), []);
+}
+
 /// Her stall opens all the same, for she may trade.
 #[test]
 fn a_stall_of_who_may_not_speak_says_whose_it_is() {
