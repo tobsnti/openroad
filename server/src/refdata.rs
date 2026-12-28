@@ -14,6 +14,7 @@ use packets::agent::job::Job;
 use packets::agent::pet::CosKind;
 use sro_textdata::characterdata::{hp_factor, CharacterData, CharacterDataRow};
 use sro_textdata::climate::RefClimate;
+use sro_textdata::collectionbook::CollectionBookTable;
 use sro_textdata::itemdata::{ItemData, ItemDataRow};
 use sro_textdata::leveldata::LevelData;
 use sro_textdata::magicoption::MagicOptionData;
@@ -56,6 +57,10 @@ pub const TELEPORT_FILES: [&str; 3] = [
     "teleportlink.txt",
     "teleportbuilding.txt",
 ];
+
+/// The tables of the collection book: its themes, and the talismans of each
+/// (`sro_textdata::collectionbook`).
+const COLLECTION_FILES: [&str; 2] = ["collectionbook_theme.txt", "collectionbook_item.txt"];
 
 /// A good a store sells for gold: its item, its price in gold and what it costs
 /// besides (`sro_textdata::shops::ShopGood::besides`), and whether a buy of it
@@ -450,6 +455,7 @@ pub struct RefData {
     basic_skills: HashMap<u8, i32>,
     shops: ShopTable,
     teleports: TeleportTable,
+    collection_book: CollectionBookTable,
     /// What the monsters stand on; the program reads it ([`Ground::read`]).
     pub ground: Ground,
     quests: Vec<Quest>,
@@ -484,6 +490,7 @@ impl Default for RefData {
             basic_skills: HashMap::new(),
             shops: ShopTable::default(),
             teleports: TeleportTable::default(),
+            collection_book: CollectionBookTable::default(),
             ground: Ground::default(),
             quests: Vec::new(),
             switches: Switches::default(),
@@ -497,7 +504,8 @@ impl RefData {
     /// `leveldata.txt`, `refregion.txt`, `fmntidgroupmapdata.txt`,
     /// `magicoption.txt`, the seven
     /// files of the stores ([`SHOP_FILES`]), the three of the teleporters
-    /// ([`TELEPORT_FILES`]), the eight of the quests ([`QUEST_FILES`]) and, if
+    /// ([`TELEPORT_FILES`]), the two of the collection book
+    /// ([`COLLECTION_FILES`]), the eight of the quests ([`QUEST_FILES`]) and, if
     /// the user exported them, those of the nests ([`NEST_FILES`]), of what
     /// monsters drop ([`Drops`]), of what they resist ([`RefObjChar`]), of the
     /// weather ([`RefClimate`]) and of what the special traders pay
@@ -506,6 +514,7 @@ impl RefData {
         let mut data = RefData::default();
         let mut shops: [String; 7] = Default::default();
         let mut teleports: [String; 3] = Default::default();
+        let mut collection_book: [String; 2] = Default::default();
         let mut quests: [String; 8] = Default::default();
         let mut exported = HashMap::new();
         for entry in std::fs::read_dir(textdata)? {
@@ -549,6 +558,8 @@ impl RefData {
                 shops[at] = decode_textdata(&std::fs::read(&path)?);
             } else if let Some(at) = TELEPORT_FILES.iter().position(|file| *file == name) {
                 teleports[at] = decode_textdata(&std::fs::read(&path)?);
+            } else if let Some(at) = COLLECTION_FILES.iter().position(|file| *file == name) {
+                collection_book[at] = decode_textdata(&std::fs::read(&path)?);
             } else if let Some(at) = QUEST_FILES.iter().position(|file| *file == name) {
                 quests[at] = decode_textdata(&std::fs::read(&path)?);
             } else if name.ends_with(".tsv") {
@@ -558,6 +569,8 @@ impl RefData {
         data.add_shops(shops.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
         data.add_teleports(teleports.each_ref().map(String::as_str))
+            .map_err(std::io::Error::other)?;
+        data.add_collection_book(collection_book.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
         data.add_quests(quests::LIST, quests.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
@@ -584,6 +597,21 @@ impl RefData {
     /// The teleporters, their links, fees and level floors.
     pub fn teleports(&self) -> &TeleportTable {
         &self.teleports
+    }
+
+    /// The collection book, from the two tables of [`COLLECTION_FILES`] in that
+    /// order.
+    pub fn add_collection_book(&mut self, tables: [&str; 2]) -> Result<(), LoadError> {
+        let [themes, items] = tables;
+        self.collection_book = CollectionBookTable::parse(themes, items)?;
+        Ok(())
+    }
+
+    /// Where the talisman `ref_id` goes in the collection book: the number of its
+    /// theme, and its slot there.
+    pub(crate) fn talisman(&self, ref_id: u32) -> Option<(u32, u32)> {
+        let code = self.item(ref_id)?.code_name();
+        self.collection_book.place_of(code)
     }
 
     /// The quests of `list`, such as [`quests::LIST`], from the eight tables of
