@@ -34,7 +34,9 @@
 //!   cells let it through, and a button takes it for itself.
 //! - **Captions.** The `Text` of a frame is its caption, set by `HAlign`,
 //!   `VAlign` and `ClientRect` like any text. A `CIFSubFrame` always has one,
-//!   for its window to write into as into a label.
+//!   for its window to write into as into a label. Where the data sets no
+//!   `ClientRect` the caption lies in the band across the top of the art: right
+//!   of its left corner, left of its right one, centred over its top piece.
 //! - **Gauges.** A `CIFGauge` crops its art to how full it is
 //!   ([`crate::gauge`]).
 //! - **Slot grids.** A `CIFLattice`'s prefix names cell images, not a
@@ -390,6 +392,7 @@ pub fn spawn_node(
     let is_label = art == Art::None;
     let is_bar = node.class == BAR_CLASS;
     let is_lattice = node.class == LATTICE_CLASS;
+    let is_sub_frame = is_a(node, "CIFSubFrame");
     let is_frame = matches!(art, Art::Frame { .. }) && !is_bar && !is_lattice;
     // A frame and a tiled ground are what a window stands on: the pointer over
     // them is the window's and does not reach the world. Pictures and labels
@@ -489,11 +492,14 @@ pub fn spawn_node(
             } else {
                 FRAME_PIECES
             };
+            let has_caption = node.text_key.is_some() || is_sub_frame;
+            let unplaced = node.client_rect == IRect::default() && node.valign == 0;
             entity.insert(LayoutFrame {
                 pieces: pieces.map(|p| asset_server.load(format!("{prefix}{p}.ddj"))),
                 turns_sides,
                 size: Vec2::new(rect.2, rect.3),
                 scale: s,
+                caption_in_band: has_caption && unplaced,
             });
         }
     }
@@ -507,10 +513,10 @@ pub fn spawn_node(
     // A frame's `Text` (the party sub-frame's `UIIT_STT_PARTY_INFO`) is its
     // caption. A sub-frame has one even when the data leaves it empty: its
     // window writes it, as into a label (the exchange's two). Where it lies
-    // the data says, as for every control.
+    // the data says, as for every control; a frame's art places what the data
+    // leaves unplaced (`LayoutFrame::caption_in_band`).
     let mut text_entity = None;
     let is_edit = kind_of(&node.class) == Some(Kind::Edit);
-    let is_sub_frame = is_a(node, "CIFSubFrame");
     // an edit with art of its own still needs its input
     if node.text_key.is_some() || is_label || is_edit || is_sub_frame {
         let key = node.text_key.as_deref().unwrap_or_default();
@@ -653,6 +659,9 @@ pub struct LayoutFrame {
     turns_sides: bool,
     size: Vec2,
     scale: f32,
+    /// The frame has a caption and the data says nothing of where: the art
+    /// sets the band it lies in, once the pieces' sizes are known.
+    caption_in_band: bool,
 }
 
 impl LayoutFrame {
@@ -663,7 +672,25 @@ impl LayoutFrame {
             turns_sides: false,
             size,
             scale,
+            caption_in_band: false,
         }
+    }
+}
+
+/// The padding that puts a frame's caption in the band across the top of its
+/// art: right of the left corner, left of the right one, over the height of
+/// the top piece (`sizes` in [`FRAME_PIECES`] order, window units).
+///
+/// `[U]` In the original the program sets where a frame writes its caption, not
+/// the data; we derive it from the art, so a frame with art of another size
+/// takes its caption along.
+fn caption_band(size: Vec2, sizes: [Vec2; 8], s: f32) -> UiRect {
+    let [left_up, mid_up, right_up, ..] = sizes;
+    UiRect {
+        left: Val::Px(left_up.x * s),
+        right: Val::Px(right_up.x * s),
+        top: Val::ZERO,
+        bottom: Val::Px((size.y - mid_up.y).max(0.0) * s),
     }
 }
 
@@ -698,6 +725,7 @@ fn resolve_layout_frames(
     asset_server: Res<AssetServer>,
     images: Res<Assets<Image>>,
     pending: Query<(Entity, &LayoutFrame)>,
+    mut nodes: Query<&mut Node>,
 ) {
     for (entity, frame) in &pending {
         // A piece the data does not have is left out once its load has
@@ -726,6 +754,12 @@ fn resolve_layout_frames(
             *size = Vec2::new(size.y, size.x);
         }
         let rects = frame_piece_rects(frame.size.x, frame.size.y, takes);
+        if frame.caption_in_band && sizes[..3].iter().all(Option::is_some) {
+            if let Ok(mut node) = nodes.get_mut(entity) {
+                node.padding = caption_band(frame.size, takes, frame.scale);
+                node.align_items = AlignItems::Center;
+            }
+        }
         let (images, scale) = (frame.pieces.clone(), frame.scale);
         // One command: a window built anew in the same frame has taken its frame
         // away by then, and pieces without a parent would stay on the screen.
@@ -1274,5 +1308,103 @@ mod test {
             made["FRAME"].1.is_none(),
             "a frame without `Text` has no caption"
         );
+    }
+
+    /// A caption the data does not place lies in the band across the top of its
+    /// frame's art, between the corners; one the data places stays where it is.
+    #[test]
+    fn a_caption_lies_in_the_top_band_of_its_frame() {
+        use bevy::asset::RenderAssetUsages;
+        use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+
+        let block = |name: &str, more: &str| {
+            format!(
+                "{name}:CIFSubFrame\n{{\nRect=RECT,\"0,0,100,60\"\n\
+                 DDJ=STRING,\"interface\\\\x\\\\frame_\"\n\
+                 Text=STRING,\"UIIT_STT_CAPTION\"\nHAlign=INTEGER,\"1\"\n{more}}}\n"
+            )
+        };
+        let blocks = [
+            block("UNPLACED", ""),
+            block("PLACED", "ClientRect=RECT,\"7,8,0,0\"\n"),
+        ]
+        .concat();
+        let text =
+            format!("Interface Text\nSection = Create,\"0,0,100,100\",\"0\"\n{{\n{blocks}}}\n");
+        let doc = sro_layout::tree::read_resinfo(
+            "ifx.txt",
+            text.as_bytes(),
+            &sro_layout::preprocess::Defines::default(),
+        )
+        .unwrap();
+        let mut app = crate::build::test::ui_app();
+        let world = app.world_mut();
+        let server = world.resource::<AssetServer>().clone();
+        let parent = world.spawn(Node::default()).id();
+        let strings: HashMap<String, String> = HashMap::new();
+        let scale = 2.0;
+        let made: HashMap<String, Entity> = doc.windows[0]
+            .root
+            .iter()
+            .map(|node| {
+                let (entity, _) = spawn_node(
+                    &mut world.commands(),
+                    &server,
+                    &strings,
+                    &TextFont::default(),
+                    node,
+                    parent,
+                    scale,
+                );
+                (node.name.clone(), entity)
+            })
+            .collect();
+        world.flush();
+
+        // the corners differ in width, the top piece is as tall as the corners
+        let art = [
+            (20, 24),
+            (8, 24),
+            (22, 24),
+            (20, 8),
+            (22, 8),
+            (20, 16),
+            (8, 16),
+            (22, 16),
+        ];
+        let pieces = world
+            .get::<LayoutFrame>(made["UNPLACED"])
+            .unwrap()
+            .pieces
+            .clone();
+        let mut images = world.resource_mut::<Assets<Image>>();
+        for (piece, (width, height)) in pieces.iter().zip(art) {
+            let size = Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            };
+            let fill = [255; 4];
+            let format = TextureFormat::Rgba8UnormSrgb;
+            let usage = RenderAssetUsages::MAIN_WORLD;
+            let image = Image::new_fill(size, TextureDimension::D2, &fill, format, usage);
+            images.insert(piece, image).unwrap();
+        }
+        app.update();
+        app.update();
+
+        let world = app.world();
+        let node = |name: &str| world.get::<Node>(made[name]).unwrap();
+        let [left, right, top, bottom] = [20.0, 22.0, 0.0, 36.0].map(|px| Val::Px(px * scale));
+        let band = node("UNPLACED");
+        assert_eq!(band.padding, UiRect::new(left, right, top, bottom));
+        assert_eq!(
+            (band.justify_content, band.align_items),
+            (JustifyContent::Center, AlignItems::Center)
+        );
+        let [left, top] = [7.0, 8.0].map(|px| Val::Px(px * scale));
+        let placed = node("PLACED");
+        assert_eq!(placed.padding, UiRect::new(left, Val::ZERO, top, Val::ZERO));
+        assert_eq!(placed.align_items, AlignItems::FlexStart);
     }
 }
