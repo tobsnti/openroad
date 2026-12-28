@@ -10,6 +10,7 @@
 use std::collections::BTreeMap;
 
 use packets::agent::ingame::{CharacterDied, CharacterPointsUpdate, ReceiveExperience};
+use packets::agent::job::Job;
 use packets::Packet;
 use sro_textdata::leveldata::LevelData;
 
@@ -80,17 +81,21 @@ fn after(levels: &LevelData, loss: u64, level: u8, exp: u64) -> (u8, u64) {
 }
 
 /// Character `uid`, which `by` killed, pays for the `cause` that 0x3011 names: the [`price`],
-/// to a foe of its job the EXP of 6 monsters of the lower level of the two, and in free
-/// battle nothing [F OpenVSRO, e404152d5]. Its client is sent the lost EXP as a negative gain
-/// from itself (0x3056), after a fall the new values (0x303D), and the skill points that are
-/// left (0x304E).
+/// which a thief among the monsters asks for half as many of them, to a foe of its job the EXP
+/// of 6 monsters of the lower level of the two, and in free battle nothing [F OpenVSRO,
+/// e404152d5]. Its client is sent the lost EXP as a negative gain from itself (0x3056), after a
+/// fall the new values (0x303D), and the skill points that are left (0x304E).
 pub(super) fn lose(world: &mut World, uid: u32, by: u32, cause: u8) {
     let Some(player) = world.player(uid) else {
         return;
     };
     let level = player.character.level;
     let levels = world.refdata().levels();
-    let price = price(cause, world.is_murderer(uid)).filter(|_| level > SPARED_LEVEL);
+    let mut price = price(cause, world.is_murderer(uid)).filter(|_| level > SPARED_LEVEL);
+    let side = world.monster(by).and_then(|monster| monster.data.side);
+    if let (Some(price), Some(Job::Thief)) = (&mut price, side) {
+        price.monsters /= 2;
+    }
     let loss = match cause {
         CharacterDied::JOB => {
             let lower = target::level(world, by).min(level);
