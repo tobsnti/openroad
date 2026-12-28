@@ -229,13 +229,20 @@ pub struct AttackSkill {
     pub curse: Option<Curse>,
 }
 
-/// How an attack goes on that ties its caster to each of its targets: the cast hits nobody,
-/// and from then on each turn is a whole hit (`'lnks'` with `'lks2'`, `'puls'` and `'dura'`)
-/// [F OpenVSRO, e404152d5].
+/// How an attack goes on that hits nobody itself, but is on each of its targets from its cast
+/// on, for `'dura'`: with [`Turns`], or taking from what its target has
+/// ([`crate::boosts::Boosts::of`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Curse {
-    pub every_ms: u32,
     pub lasts_ms: u32,
+    pub turns: Option<Turns>,
+}
+
+/// How often a curse is a whole hit of its caster, whom it ties to its target (`'lnks'` with
+/// `'lks2'`, `'puls'`) [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Turns {
+    pub every_ms: u32,
     /// How many different ones a caster may have on one target.
     pub most: usize,
 }
@@ -1486,12 +1493,16 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
 }
 
 fn curse(row: &SkillDataRow) -> Option<Curse> {
-    row.param("lks2")?;
-    Some(Curse {
-        every_ms: u32::try_from(row.param_after("puls")?).ok()?,
-        lasts_ms: row.duration_ms()?,
-        most: usize::try_from(row.param_arg("lnks", 2)?).ok()?,
-    })
+    let turns = || {
+        Some(Turns {
+            every_ms: u32::try_from(row.param_after("puls")?).ok()?,
+            most: usize::try_from(row.param_arg("lnks", 2)?).ok()?,
+        })
+    };
+    let turns = turns().filter(|_| row.carries("lks2"));
+    let takes = row.carries("terd") || row.carries("thrd");
+    let lasts_ms = row.duration_ms()?;
+    (turns.is_some() || takes).then_some(Curse { lasts_ms, turns })
 }
 
 /// The area of a skill: its `'efr'` of `kind`, 1 (whom a hit or a cast takes in), 2 (an

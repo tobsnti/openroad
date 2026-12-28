@@ -4,12 +4,12 @@
 
 use packets::agent::pet::CosKind;
 
-use super::ailment;
 use super::attack::NO_TARGET;
 use super::blow::radius;
 use super::damage::{self, Guard};
 use super::death;
 use super::knockdown;
+use crate::boosts::Value;
 use crate::outfit::is_robbed_by;
 use crate::refdata::AttackSkill;
 use crate::store::Position;
@@ -123,7 +123,7 @@ pub(super) fn guard(world: &World, uid: u32, skill: &AttackSkill) -> Guard {
     let refdata = world.refdata();
     if let Some(monster) = world.monster(uid) {
         let mut guard = damage::monster_guard(&monster.data, skill);
-        guard.parry *= ailment::parry_left(world, uid);
+        guard.parry = world.boosts(uid).on(Value::Parry, guard.parry).max(1.0);
         return guard;
     }
     if let Some(companion) = world.companion(uid) {
