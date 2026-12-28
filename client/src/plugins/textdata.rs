@@ -13,6 +13,7 @@ use crate::assets::textdata::characterdata::{CharacterData, CharacterDataRow};
 use crate::assets::textdata::collectionbook::CollectionBookTable;
 use crate::assets::textdata::dungeoninfo::{DungeonEntry, DungeonInfo};
 use crate::assets::textdata::effectsound::{EffectSound, EffectSoundTable, SoundAddress};
+use crate::assets::textdata::eventguide::HintRow;
 use crate::assets::textdata::gameguide::{GuideIndex, GuideNode};
 use crate::assets::textdata::itemdata::{ItemData, ItemDataRow};
 use crate::assets::textdata::itemkinds::{ItemKindRow, ItemKinds};
@@ -47,8 +48,8 @@ use crate::plugins::assets::sro::{DataArchive, MediaArchive};
 use crate::scenes::SceneState;
 use bevy_pk2::prelude::Archive;
 use packets::agent::entity_spawn::{RefResolver, RefType};
-use sro_textdata::decode_textdata;
 use sro_textdata::spawn::SpawnTables;
+use sro_textdata::{decode_textdata, Table};
 
 #[derive(Default)]
 pub struct TextdataPlugin;
@@ -1128,6 +1129,18 @@ impl ClientGameGuide {
     }
 }
 
+/// What the hints for new players come with (`eventguidedata.txt`).
+#[derive(Default)]
+pub struct ClientHints(Vec<HintRow>);
+
+impl ClientHints {
+    /// The hint that comes with `which` of the things of `kind`.
+    pub fn of(&self, kind: u8, which: &str) -> Option<&HintRow> {
+        let mut rows = self.0.iter();
+        rows.find(|row| row.kind == kind && row.which == which)
+    }
+}
+
 #[derive(Default)]
 pub struct ClientZoneNames(Option<ZoneNames>);
 
@@ -1152,6 +1165,7 @@ pub struct Tables {
     pub dungeon_info: ClientDungeonInfo,
     pub effect_sounds: ClientEffectSounds,
     pub game_guide: ClientGameGuide,
+    pub hints: ClientHints,
     pub item_data: ClientItemData,
     pub item_index: ClientItemIndex,
     pub item_kinds: ClientItemKinds,
@@ -1272,6 +1286,9 @@ impl Tables {
         });
         let guide_index = table("gameguidedata", || {
             Ok(GuideIndex::parse(&textdata("gameguidedata.txt")?)?)
+        });
+        let hints = table("eventguidedata", || {
+            Ok(Table::<HintRow>::parse(&textdata("eventguidedata.txt")?)?.into_rows())
         });
         let guide_bodies = table("texthelp", || {
             Ok(UiSystemText::parse(&textdata("texthelp.txt")?)?)
@@ -1441,6 +1458,7 @@ impl Tables {
                 index: guide_index,
                 bodies: guide_bodies,
             },
+            hints: ClientHints(hints.unwrap_or_default()),
             item_data: ClientItemData(item_data),
             item_index,
             item_kinds: ClientItemKinds(item_kinds),
