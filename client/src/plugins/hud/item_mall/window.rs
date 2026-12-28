@@ -15,6 +15,7 @@ use bevy::ui::{InteractionDisabled, ScrollPosition};
 use bevy::ui_widgets::{Activate, Button, TextInput};
 use sro_ui::tooltip::{TipLine, TipText, Tooltip, TooltipSource};
 
+use super::basket::Basket;
 use super::draw::{is_one_of, Drawing};
 use super::history::Inquiry;
 use super::model::{main_tabs, offers, on_page, ItemMallState, Offer, Page};
@@ -43,6 +44,11 @@ const TABS: Area = (18.0, 75.0, 124.0, 507.0);
 const MAIN_TAB: (f32, f32) = (116.0, 32.0);
 const LIST: (f32, f32) = (116.0, 23.0);
 const LIST_NAME: Area = (43.0, 5.0, 93.0, 15.0);
+/// What stands there below the tab of what is reserved.
+const OF_THE_RESERVED: [(&str, MallButton); 2] = [
+    ("UIIT_STT_SILKMALL_ZZIM_LUMP_BUY", MallButton::BuyAll),
+    ("UIIT_CTL_SILKMALL_DELETE_BASKET_ALL", MallButton::Empty),
+];
 /// The tiles, two in a row, and the way of the thumb of their bar.
 pub(super) const TILES: Area = (142.0, 75.0, 418.0, 507.0);
 const TILE: (f32, f32) = (199.0, 81.0);
@@ -132,8 +138,12 @@ pub struct SearchField {
 
 #[derive(Component, Clone, Debug, PartialEq)]
 pub enum MallButton {
-    Unfold(String),
+    /// Unfolds a main tab, which may open a page, or folds it again.
+    Unfold(String, Option<Page>),
     Open(Page),
+    /// These two are about all that is reserved.
+    BuyAll,
+    Empty,
     Search,
     History,
 }
@@ -306,10 +316,7 @@ pub fn show_page(
         let (width, height) = MAIN_TAB;
         let plate = commands
             .spawn((
-                match tab.page {
-                    Some(page) => MallButton::Open(page),
-                    None => MallButton::Unfold(tab.text_key.clone()),
-                },
+                MallButton::Unfold(tab.text_key.clone(), tab.page.clone()),
                 (Button, Hovered::default(), Pickable::default()),
                 plate_node((TABS.2 - width, top, width, height)),
                 with.picture(art),
@@ -326,9 +333,13 @@ pub fn show_page(
             commands.entity(*icon).insert(with.picture(tab.icon));
         }
         top += height;
-        for (name, page) in tab.lists.into_iter().filter(|_| unfolded) {
+        let lists = tab.lists.into_iter();
+        let lists = lists.map(|(name, page)| (name, MallButton::Open(page)));
+        let own = tab.page.iter().flat_map(|_| OF_THE_RESERVED);
+        let own = own.map(|(name, button)| (name.to_owned(), button));
+        for (name, button) in lists.chain(own).filter(|_| unfolded) {
             let (width, height) = LIST;
-            let (color, weight) = match state.page == page {
+            let (color, weight) = match button == MallButton::Open(state.page.clone()) {
                 true => (PICKED, FontWeight::BOLD),
                 false => (Color::WHITE, FontWeight::NORMAL),
             };
@@ -338,7 +349,7 @@ pub fn show_page(
             };
             commands
                 .spawn((
-                    MallButton::Open(page),
+                    button,
                     (Button, Hovered::default(), Pickable::default()),
                     plate_node((0.0, top, width, height)),
                     ChildOf(tabs),
@@ -515,13 +526,19 @@ fn on_button(
     fields: Query<&EditableText, With<SearchField>>,
     mut state: ResMut<ItemMallState>,
     mut inquiry: ResMut<Inquiry>,
+    mut basket: ResMut<Basket>,
 ) {
     match buttons.get(press.entity) {
-        Ok(MallButton::Unfold(tab)) => {
+        Ok(MallButton::Unfold(tab, page)) => {
             let folds = state.unfolded.as_ref() == Some(tab);
             state.unfolded = (!folds).then(|| tab.clone());
+            if let (Some(page), false) = (page, folds) {
+                state.page = page.clone();
+            }
         }
         Ok(MallButton::Open(page)) => state.page = page.clone(),
+        Ok(MallButton::BuyAll) => basket.ask(&state),
+        Ok(MallButton::Empty) => basket.empty(&mut state),
         Ok(MallButton::Search) => {
             let name = fields.single().map(|text| text.value().to_string());
             let name = name.unwrap_or_default().trim().to_owned();

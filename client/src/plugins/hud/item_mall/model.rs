@@ -151,7 +151,7 @@ fn tabs<'a>(tables: &'a Tables, shop: &str) -> impl Iterator<Item = &'a ShopTab>
 pub struct MainTab {
     pub text_key: String,
     pub icon: String,
-    /// The page of a tab that has no lists.
+    /// The page that opens with the tab. Only what is reserved has one, and no lists.
     pub page: Option<Page>,
     /// Their text keys and their pages.
     pub lists: Vec<(String, Page)>,
@@ -198,6 +198,12 @@ pub fn main_tabs(tables: &Tables, offers: &[Offer]) -> Vec<MainTab> {
     tabs.collect()
 }
 
+/// What the player reserved and the mall still sells.
+pub fn reserved<'a>(state: &ItemMallState, offers: &'a [Offer]) -> Vec<&'a Offer> {
+    let find = |place: &Place| offers.iter().find(|offer| offer.place == *place);
+    state.reserved.iter().filter_map(find).collect()
+}
+
 /// The goods on a page, in lists with the text keys of their headings.
 pub fn on_page<'a>(
     state: &ItemMallState,
@@ -222,11 +228,7 @@ pub fn on_page<'a>(
             vec![(None, offers.iter().filter(here).collect())]
         }
         Page::List(bit) => vec![(None, with(*bit).collect())],
-        Page::Reserved => {
-            let reserved = state.reserved.iter();
-            let find = |place: &Place| offers.iter().find(|offer| offer.place == *place);
-            vec![(None, reserved.filter_map(find).collect())]
-        }
+        Page::Reserved => vec![(None, reserved(state, offers))],
         Page::Found(name) => {
             let name = name.to_lowercase();
             let named = |offer: &&Offer| offer.name.to_lowercase().contains(&name);
