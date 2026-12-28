@@ -119,8 +119,8 @@ pub const NO_MODEL: u32 = u32::MAX;
 /// The bytes of a player record that the original client reads
 /// [V original handler]. The first five stand before the equipment, with the
 /// names they have in the original [F OpenVSRO, e404152d5]. But for the job,
-/// [`Self::fighting`] and [`Self::outfit_seconds`] the meanings of the others are
-/// [U], so each is named by its place in the record.
+/// [`Self::fighting`], [`Self::trade_stage`] and [`Self::outfit_seconds`] the meanings of
+/// the others are [U], so each is named by its place in the record.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlayerBytes {
     /// The height and the volume of the body, as in `CharacterCreate::scale`.
@@ -141,8 +141,11 @@ pub struct PlayerBytes {
     /// kind 8 of 0x30BF (14 of 14 records with such a frame within 25 s)
     /// [V capture, peer vSRO].
     pub fighting: u8,
-    /// The bytes before and after the interact mode.
-    pub around_mode: [u8; 2],
+    /// The byte before the interact mode.
+    pub before_mode: u8,
+    /// How much the goods on its transport count, as in
+    /// [`TradeStageUpdate`](crate::agent::job::TradeStageUpdate) [F OpenVSRO, e404152d5].
+    pub trade_stage: u8,
     /// How long the change of its cape still takes, 0 for no change
     /// [F OpenVSRO, e404152d5].
     pub outfit_seconds: u8,
@@ -717,9 +720,9 @@ fn parse_player(r: &mut Reader, ref_id: u32, resolver: &impl RefResolver) -> Opt
     let riding = r.u8()?;
     bytes.fighting = r.u8()?;
     let riding_uid = if riding == 1 { Some(r.u32()?) } else { None };
-    let before_mode = r.u8()?;
+    bytes.before_mode = r.u8()?;
     let interact_mode = r.u8()?;
-    bytes.around_mode = [before_mode, r.u8()?];
+    bytes.trade_stage = r.u8()?;
     // guildless players send an empty name here, not an absent block
     let mut worn = equipment.iter();
     let (guild, guild_after_name, guild_tail) =
@@ -2185,7 +2188,8 @@ mod test {
             job_level: 8,
             after_job: 9,
             fighting: 10,
-            around_mode: [11, 12],
+            before_mode: 11,
+            trade_stage: 12,
             outfit_seconds: 28,
             tail: 29,
         };
