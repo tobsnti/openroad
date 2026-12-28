@@ -27,19 +27,19 @@ names the commit they show.
 | | |
 |---|---|
 | **World** | Streamed terrain and buildings, walls that stop you, bridges to walk under, day and night, rain and snow, minimap and world map |
-| **Dungeons** | On foot through the gate and back out, room by room, with monsters that walk, hunt and go home |
-| **Characters** | Login, creation with height and build, equipment, stats, masteries and skills, a hotkey bar with automatic potions |
-| **Combat** | Weapons and skills, buffs, healing, area attacks, burning, freezing, poison and shock, levelling up, death and resurrection |
+| **Dungeons** | On foot through the gate and back out, room by room, lit by their torches, with monsters that find you through the doors |
+| **Characters** | Login, creation with height and build, deletion with seven days to think again, equipment, stats, masteries and skills, fifty quick slots and automatic potions |
+| **Combat** | Weapons and nearly all Chinese skills, buffs, healing, area attacks, burning, freezing, poison, shock and knock-downs, fights between players with capes, levelling up, death and resurrection |
 | **Monsters** | Nests, champions and giants, party monsters, unique monsters, loot from the drop tables |
 | **Quests** | 194 of them, with log, counters, rewards and shared progress in a party |
-| **Items** | Inventory, storage, shops, repair, wear, alchemy with elixirs and attribute stones |
-| **Players** | Chat, parties, friends, letters, exchange, market stalls, guilds with points, five levels and a shared storage |
-| **Companions** | Horse, wolf and a pet that picks up loot |
+| **Items** | Inventory, storage, shops, repair, wear, consignment, loot with values of its own, alchemy with elixirs and attribute stones |
+| **Players** | Chat, parties, friends, letters, exchange, market stalls, guilds with points, five levels and a shared storage, unions of guilds |
+| **Jobs** | Traders, thieves and hunters with their guilds, and trade between the towns with a transport |
+| **Companions** | Horse, a wolf that fights and grows, a transport and a pet that picks up loot |
 | **Game masters** | Commands for rights, travel, monsters, items and announcements, with a console in the client |
 
-**Not there yet:** fights between players and guild unions (both come with the next merge),
-the trader, hunter and thief jobs, the academy, consignment, alchemy with magic stones and
-fortress war. Dungeons are still too dark. This is early development: expect rough edges.
+**Not there yet:** robbing and guarding transports, the academy, alchemy with magic stones and
+fortress war. European skills are mostly missing. This is early development: expect rough edges.
 
 The client is not tied to our server. Against a real vSRO server, login, character select,
 world streaming, movement, combat and a good part of the windows work as well.

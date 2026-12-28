@@ -3,6 +3,29 @@
 One entry for each merge to `main`, the newest first. The pull request has the details,
 in German.
 
+## 2026-12-28 · [#584](https://github.com/tobsnti/openroad/pull/584) Fights between players, unions, trade
+
+- **Fights between players:** put on a cape and take on whoever wears another colour, with
+  skills, states and pills. Who falls may get up on the spot.
+- **Unions:** guilds join forces, see each other on one page, know allies by their green guild
+  name and share a chat. The guild page lists every member, and all its buttons work.
+- **Jobs:** join the traders, thieves or hunters under an alias. Traders load a transport in
+  one town and sell the goods in another, where they pay more.
+- **Companions:** the wolf fights at your side, grows with you, gets hungry and can be healed.
+  Items move between your bag and your pet's.
+- **Skills:** nearly all of the Chinese ones work now, among them harmony, cures, the fire and
+  the snow shield. Heavy blows knock their target off its feet or stun it. Bards play for their
+  party.
+- **Alchemy and loot:** an attribute stone gives a white value another roll. Equipment that
+  falls has values of its own, and some of it a plus.
+- **Dungeons:** torches light the rooms, monsters find the way through the doors, and the
+  camera stays in the room with you.
+- **Consignment:** leave goods with the storage keeper, search, buy and collect your gold.
+- **Client:** the field of view of the original, names and numbers right above each creature,
+  a loading screen until the buildings stand, also when you teleport, arrow keys to walk, and
+  ten more quick slots with the space bar.
+- **Fixed:** with the graphics presets `low` and `minimal` the world stayed empty.
+
 ## 2026-12-27 · [#581](https://github.com/tobsnti/openroad/pull/581) Dungeons, weather, 194 quests
 
 - **Quests:** 194 instead of 27, also with items as a reward and shared in a party.
