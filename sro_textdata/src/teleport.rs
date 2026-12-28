@@ -86,16 +86,43 @@ pub struct TeleportInfo {
 #[derive(Debug, Clone)]
 pub struct TeleportLink {
     pub destination: u32,
-    /// Minimum level, when the link declares one (type-1 rows, min > 0).
-    pub min_level: Option<u16>,
-    /// Whether it takes nobody who has a transport out: one of its five
-    /// restrictions is of type 2 [F OpenVSRO, e404152d5]. So it is with 192 of the
-    /// 231 links in the user's data, and not with the ferries and airships.
-    pub refuses_transports: bool,
+    /// What it asks of who takes it, in the order in which the original checks it.
+    pub restrictions: Vec<LinkRestriction>,
     /// Gold charged for the hop (`teleportlink.txt` col 3), `0` = free.
     /// The client renders it through `UIIT_CTL_TELEPORT_RESULT` and picks
     /// `_FREE_RESULT` when this is 0.
     pub fee: u64,
+}
+
+/// One of up to five things a link asks of who takes it, by its type in the table
+/// [F OpenVSRO, e404152d5]. The original knows two more, 3 and 7, which no link of the user's
+/// data has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkRestriction {
+    /// Type 1: a level from the first one to the second.
+    Levels(u32, u32),
+    /// Type 2: no transport out. So it is with 192 of the 231 links in the user's data, and
+    /// not with the ferries and airships.
+    NoTransport,
+    /// Type 4: a piece of this item in the bag.
+    Has(u32),
+    /// Type 5: the same, and the link takes it.
+    Takes(u32),
+    /// Type 6: no suit of a job.
+    NoSuit,
+}
+
+impl LinkRestriction {
+    fn new([kind, first, second]: [u32; 3]) -> Option<Self> {
+        Some(match kind {
+            1 => Self::Levels(first, second),
+            2 => Self::NoTransport,
+            4 => Self::Has(first),
+            5 => Self::Takes(first),
+            6 => Self::NoSuit,
+            _ => return None,
+        })
+    }
 }
 
 /// One row of `teleportdata.txt`: `service|id|codename|owner_ref|name_strid|region|x|y|z|radius|…`.
@@ -120,7 +147,7 @@ pub struct TeleportDataRow {
 }
 
 /// One row of `teleportlink.txt`: `service|source|dest|fee|0|0|0`, and then
-/// `type|min|max` five times.
+/// `type|data|data` five times ([`LinkRestriction`]).
 #[derive(Debug, Clone, Row)]
 #[row(files = ["teleportlink.txt"], columns = 22, service)]
 pub struct TeleportLinkRow {
@@ -128,16 +155,7 @@ pub struct TeleportLinkRow {
     destination: u32,
     fee: u64,
     #[row(skip = 3)]
-    kind: u8,
-    min: u16,
-    #[row(skip = 1)]
-    kind_2: u8,
-    #[row(skip = 2)]
-    kind_3: u8,
-    #[row(skip = 2)]
-    kind_4: u8,
-    #[row(skip = 2)]
-    kind_5: u8,
+    restrictions: [u32; 15],
 }
 
 fn flag(raw: &str) -> Option<bool> {
@@ -191,15 +209,15 @@ impl TeleportTable {
             );
         }
         for row in links.into_rows() {
-            let kinds = [row.kind, row.kind_2, row.kind_3, row.kind_4, row.kind_5];
+            let (restrictions, _) = row.restrictions.as_chunks::<3>();
+            let restrictions = restrictions.iter().copied();
             table
                 .links
                 .entry(row.source)
                 .or_default()
                 .push(TeleportLink {
                     destination: row.destination,
-                    min_level: (row.kind == 1 && row.min > 0).then_some(row.min),
-                    refuses_transports: kinds.contains(&2),
+                    restrictions: restrictions.filter_map(LinkRestriction::new).collect(),
                     fee: row.fee,
                 });
         }
@@ -219,6 +237,7 @@ impl TeleportTable {
 
 #[cfg(test)]
 mod test {
+    use super::LinkRestriction::*;
     use super::*;
 
     #[test]
@@ -236,7 +255,8 @@ mod test {
             "1\t1\t3\t5000\t0\t0\t0\t2\t0\t0{plain}\n\
              1\t1\t8\t0\t0\t0\t0\t1\t0\t999{plain}\n\
              1\t1\t175\t500\t0\t0\t0\t1\t90\t999{second}\n\
-             0\t1\t9\t0\t0\t0\t0\t2\t0\t0{plain}\n"
+             0\t1\t9\t0\t0\t0\t0\t2\t0\t0{plain}\n\
+             1\t9\t162\t0\t0\t0\t0\t4\t23973\t0\t5\t23973\t0\t1\t80\t102\t6\t0\t0\t0\t0\t0\n"
         );
         let buildings = "1\t2094\tSTORE_CH_GATE\t????\txxx\tSN_NPC_CH_GATE\txxx\t0\n";
         let table = TeleportTable::parse(data, &links, buildings).unwrap();
@@ -247,12 +267,11 @@ mod test {
         assert_eq!(id, 1);
         assert_eq!(dests.len(), 3);
         assert_eq!(dests[0].destination, 3);
-        assert_eq!(dests[0].min_level, None);
-        // type-1 with min 0 must NOT surface a "[Lv 0+]" gate
-        assert_eq!(dests[1].min_level, None);
-        assert_eq!(dests[2].min_level, Some(90));
-        let refuse = [0, 1, 2].map(|link: usize| dests[link].refuses_transports);
-        assert_eq!(refuse, [true, false, true]);
+        let asked = [0, 1, 2].map(|link: usize| dests[link].restrictions.as_slice());
+        let of_level_90 = [Levels(90, 999), NoTransport];
+        assert_eq!(asked, [&[NoTransport][..], &[Levels(0, 999)], &of_level_90]);
+        let of_the_roc = [Has(23973), Takes(23973), Levels(80, 102), NoSuit];
+        assert_eq!(table.links[&9][0].restrictions, of_the_roc);
         // col 3 is the gold fee, not another zero column: 5,000 for the
         // continent hop, free for the second link, 500 for the gated one
         assert_eq!(dests[0].fee, 5000);
