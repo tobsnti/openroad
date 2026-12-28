@@ -27,6 +27,7 @@ use bevy::mesh::MeshTag;
 use bevy::prelude::*;
 use packets::agent::prelude::BuffRemainTime;
 
+use super::falcon;
 use crate::assets::bmt::rim::SroRimMaterial;
 use crate::assets::bmt::sheen::SroSheenMaterial;
 use crate::assets::textdata::skilldata::SkillDataRow;
@@ -193,7 +194,7 @@ pub(crate) fn spawn_emission<'a>(
 /// Spawn a buff's ACT_S burst + ACT_L loop emissions on `wrapper`, with their
 /// sounds. Returns the loop wrappers (the caller despawns them when the buff
 /// ends); ACT_S bursts clean themselves up via [`TimedEffect`] and play once
-/// ([`OneShotEffect`]).
+/// ([`OneShotEffect`]). A falcon is among the loops ([`falcon`]).
 pub(super) fn spawn_buff_auras(
     entry: &SkillEntry,
     wrapper: Entity,
@@ -222,6 +223,11 @@ fn spawn_buff_phase(
     }
     let mut effects = Vec::new();
     for emission in entry.emissions.iter().filter(|row| row.phase == phase) {
+        if emission.mover {
+            let (model, impact) = (&emission.efp_path, entry.aniset.damage_efp.clone());
+            effects.push(falcon::call(model, impact, wrapper, asset_server, commands));
+            continue;
+        }
         let mut spawned = spawn_emission(emission, wrapper, skeletons, asset_server, commands);
         if phase == EffectPhase::ActS {
             spawned.insert((TimedEffect::new(6.0), OneShotEffect));
