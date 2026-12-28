@@ -1,7 +1,8 @@
 //! Academies ("Training Camps"): a character of level 60 founds one at a keeper of a
 //! warehouse (0x7470), ends it (0x7471), asks up to two guardians and five
 //! apprentices in (0x7472), throws one out (0x7473) and writes a notice (0x7477). A
-//! member may leave (0x7474). All talk to each other and see each other on the map.
+//! member may leave (0x7474), or graduate (0x7475), which the leader may have it do as well
+//! (0x7476). All talk to each other and see each other on the map.
 //!
 //! Idea: as with the guilds, an academy is the list of its members, each named by the
 //! character's id in the store, so that it keeps one that teleports or logs out
@@ -12,13 +13,14 @@
 //! applies there (0x747E, [`apply`]).
 //!
 //! The rules, their order and their codes are the original's
-//! [F OpenVSRO, e404152d5: CGObjPC::OnCampCreateReq to OnCampReqB477]. The graduation and the
-//! honor are to come.
+//! [F OpenVSRO, e404152d5: CGObjPC::OnCampCreateReq to OnCampReqB477]. The rank by honor is to
+//! come.
 
 mod apply;
 mod board;
 mod codes;
 mod found;
+mod graduate;
 mod invite;
 mod leave;
 mod notice;
@@ -38,6 +40,7 @@ pub(crate) fn register(r: &mut Registrar) {
     found::register(r);
     invite::register(r);
     leave::register(r);
+    graduate::register(r);
     notice::register(r);
     board::register(r);
     apply::register(r);

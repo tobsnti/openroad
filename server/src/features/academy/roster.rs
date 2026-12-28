@@ -20,7 +20,10 @@ use crate::store::{Character, Position};
 use crate::world::{Player, SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
-    let steps = &[include_str!("migrations/0001_academies.sql")];
+    let steps = &[
+        include_str!("migrations/0001_academies.sql"),
+        include_str!("migrations/0002_graduation.sql"),
+    ];
     r.persist::<Academies>("academy", steps);
     r.member_class(Group::Academy, class);
 }
@@ -42,6 +45,10 @@ pub(super) struct Academy {
     /// The notice's title and its text.
     pub title: String,
     pub notice: String,
+    /// How many apprentices have graduated.
+    pub graduates: u32,
+    /// The points for what they thought of it, added up ([`super::graduate`]).
+    pub rating: i32,
     pub members: Vec<Member>,
 }
 
@@ -55,6 +62,8 @@ pub(super) struct Member {
     pub joined_at_level: u8,
     /// In Unix time.
     pub joined: u64,
+    /// What the leader and the guardians get for a graduate.
+    pub honor_points: u32,
     pub is_offline: bool,
     /// Where the others were last told that it is, since the server started.
     pub position: Option<Position>,
@@ -109,6 +118,8 @@ pub(super) fn found(world: &mut World, uid: u32) -> u32 {
         founded: leader.joined,
         title: String::new(),
         notice: String::new(),
+        graduates: 0,
+        rating: 0,
         members: vec![leader],
     };
     academies.open.insert(number, academy);
@@ -143,15 +154,13 @@ pub(super) fn join(world: &mut World, number: u32, uid: u32) {
     presence::comes_in(world, uid);
 }
 
-/// The member at `place` of the academy `number` goes, for `reason`
-/// ([`packets::agent::academy::ACADEMY_LEFT`]). All hear it, the member too
+/// The member at `place` of the academy `number` goes. All hear `how`, the member too
 /// [F OpenVSRO, e404152d5: CTrainingCamp::OnMemberDeleted].
-pub(super) fn leave(world: &mut World, number: u32, place: usize, reason: u8) {
-    let member_id = academy(world, number).members[place].character;
-    let left = AcademyUpdate::Left { member_id, reason };
-    tell(world, number, left.clone());
+pub(super) fn leave(world: &mut World, number: u32, place: usize, how: AcademyUpdate) -> Member {
+    tell(world, number, how.clone());
     let member = academy_mut(world, number).members.remove(place);
-    let_go(world, &member, left);
+    let_go(world, &member, how);
+    member
 }
 
 /// The academy `number` is no more, and all its members hear it, once
@@ -209,7 +218,7 @@ pub(super) fn in_the_game(world: &World, character: u32) -> Option<(u32, &Player
     players.find(|(_, player)| player.character.id == character)
 }
 
-/// The whole academy as the wire has it. No honor yet.
+/// The whole academy as the wire has it. No honor rank yet.
 pub(super) fn record(world: &World, number: u32) -> Record {
     let academy = academy(world, number);
     let member = |m: &Member| {
@@ -280,6 +289,7 @@ impl Member {
             role,
             joined_at_level: character.level,
             joined: unix_now(),
+            honor_points: 0,
             is_offline: true,
             position: None,
         }
@@ -306,7 +316,7 @@ impl Member {
             joined: date(self.joined),
             level: self.who.level,
             highest_level: self.who.max_level,
-            honor_points: 0,
+            honor_points: self.honor_points,
             offline: self.is_offline,
             place: self.position.map(place).unwrap_or_default(),
             shown_name,
