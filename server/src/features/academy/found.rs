@@ -7,6 +7,7 @@ use packets::agent::academy::{
 };
 use packets::Packet;
 
+use super::board;
 use super::codes::*;
 use super::penalty::{self, Barred, DAY};
 use super::roster::{self, academy, academy_of, player};
@@ -91,6 +92,7 @@ fn disband(world: &mut World, session: SessionId, _: AcademyDisbandRequest) -> R
         Ok(number) => {
             let leader = player(world, uid).character.id;
             roster::disband(world, number);
+            board::take_off(world, number);
             penalty::impose(world, leader, Barred::Founding, WEEK);
             (None, None)
         }

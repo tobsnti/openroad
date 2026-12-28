@@ -9,9 +9,10 @@
 //! buttons switch it while browsing. The extensible [`MapMarkers`] layer
 //! carries the member signs (`wmap_sign_party*.ddj`,
 //! `wmap_sign_apprenticeship.ddj`); [`sync_party_markers`] fills its party
-//! entries from the net-side [`PartyRoster`] and [`sync_quest_markers`] its
-//! quest pins from the net-side [`QuestMarks`], while union/academy rosters
-//! have no client state yet.
+//! entries from the net-side [`PartyRoster`], [`sync_academy_markers`] those of
+//! the academy from its [`AcademyRoster`] and [`sync_quest_markers`] its quest
+//! pins from the net-side [`QuestMarks`], while a union roster has no client
+//! state yet.
 
 use bevy::prelude::*;
 
@@ -19,6 +20,7 @@ use crate::assets::textdata::teleport::{TeleportInfo, TeleportTable};
 use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::minimap::MinimapDungeonContext;
 use crate::plugins::map::terrain::REGION_SIZE;
+use crate::plugins::net::academy::AcademyRoster;
 use crate::plugins::net::entities::{DisplayName, NetworkEntities};
 use crate::plugins::net::party::PartyRoster;
 use crate::plugins::net::quest::{QuestMarkTarget, QuestMarks};
@@ -69,9 +71,7 @@ pub enum MarkerKind {
     /// there is no roster to feed this from.
     #[allow(dead_code)]
     UnionParty,
-    /// Academy. The places of its members come with 0x3C81 and 0x3C80
-    /// (`packets::agent::academy`), which nothing here reads yet.
-    #[allow(dead_code)]
+    /// Fed from [`AcademyRoster`] by [`sync_academy_markers`].
     Academy,
 }
 
@@ -164,6 +164,47 @@ pub fn sync_party_markers(
     let own_name = player.single().ok().map(|name| name.0.as_str());
     markers.0.retain(|marker| marker.kind != MarkerKind::Party);
     markers.0.extend(party_markers(&roster, own_name));
+}
+
+/// The members of the academy as [`party_markers`] has those of the party. Who is
+/// offline has no sign, and the server knows no place, region 0, for who has not
+/// been in the world since it started.
+pub fn academy_markers(roster: &AcademyRoster, own_name: Option<&str>) -> Vec<MapMarker> {
+    let members = roster.0.iter().flat_map(|academy| &academy.members);
+    let others = members.filter(|member| own_name != Some(member.name.as_str()));
+    let on_map = others.filter(|member| {
+        let region = member.place.region;
+        !member.offline && region != 0 && !region.is_dungeon()
+    });
+    on_map
+        .map(|member| {
+            let at = member.place;
+            let sro = server_position_to_sro(at.region, at.x.into(), at.y.into(), at.z.into());
+            MapMarker {
+                kind: MarkerKind::Academy,
+                name: member.shown_name.clone(),
+                gx: -sro.x,
+                gz: sro.z,
+            }
+        })
+        .collect()
+}
+
+/// Rebuild the marker entries of the academy whenever its roster changes, as
+/// [`sync_party_markers`] does those of the party.
+pub fn sync_academy_markers(
+    roster: Option<Res<AcademyRoster>>,
+    player: Query<&DisplayName, With<Player>>,
+    mut markers: ResMut<MapMarkers>,
+) {
+    let Some(roster) = roster.filter(|roster| roster.is_changed()) else {
+        return;
+    };
+    let own_name = player.single().ok().map(|name| name.0.as_str());
+    markers
+        .0
+        .retain(|marker| marker.kind != MarkerKind::Academy);
+    markers.0.extend(academy_markers(&roster, own_name));
 }
 
 /// Server-placed quest marks as world-map markers.
@@ -428,11 +469,13 @@ mod test {
     use crate::assets::textdata::names::TextdataNames;
     use crate::assets::textdata::npcpos::NpcPositions;
     use crate::assets::textdata::teleport::Point;
+    use crate::plugins::net::academy::tests::{academy, member};
     use crate::plugins::net::entities::NetworkId;
     use crate::plugins::net::party::tests::{core, party_data};
     use crate::plugins::net::quest::{on_quest_mark_add, on_quest_mark_remove};
     use crate::plugins::textdata::ClientCharacterData;
     use crate::plugins::textdata::ClientNpcPos;
+    use packets::agent::academy::{AcademyPlace, ACADEMY_APPRENTICE};
     use packets::agent::quest::{QuestMarkAdd, QuestMarkRemove, QUEST_MARK_NEW};
     use std::collections::HashMap;
 
@@ -527,6 +570,39 @@ mod test {
         let markers = &app.world().resource::<MapMarkers>().0;
         assert_eq!(markers.len(), 1);
         assert_eq!(markers[0].kind, MarkerKind::Generic);
+    }
+
+    /// A sign for who is in the world on the surface, but not for the player.
+    #[test]
+    fn the_map_has_a_sign_for_the_members_of_the_academy_it_can_place() {
+        let placed = |name: &str, region| {
+            let mut member = member(1, name, ACADEMY_APPRENTICE);
+            let (x, y, z) = (100, 0, 200);
+            member.place = AcademyPlace {
+                world: 1,
+                region,
+                x,
+                y,
+                z,
+            };
+            member
+        };
+        let mut offline = placed("Gone", 25000);
+        offline.offline = true;
+        let roster = AcademyRoster(Some(academy(vec![
+            placed("Me", 25000),
+            placed("Alice", 25000),
+            placed("Deep", 0x8001),
+            placed("New", 0),
+            offline,
+        ])));
+
+        let markers = academy_markers(&roster, Some("Me"));
+        assert_eq!(markers.len(), 1, "{markers:?}");
+        assert_eq!(markers[0].kind, MarkerKind::Academy);
+        assert_eq!(markers[0].name, "Alice");
+        assert!((markers[0].gx - (168.0 * REGION_SIZE + 100.0)).abs() < 1e-3);
+        assert!((markers[0].gz - (97.0 * REGION_SIZE + 200.0)).abs() < 1e-3);
     }
 
     /// The captured `0x30D6` of 2026-08-10T18:19:22.552Z: region 25000, the

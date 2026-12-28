@@ -29,20 +29,20 @@ the source. Film and pictures are renewed with every merge to `main`, and
 
 | | |
 |---|---|
-| **World** | Streamed terrain and buildings, walls that stop you, bridges to walk under, day and night, rain and snow, minimap and world map |
+| **World** | Streamed terrain and buildings, walls that stop you, bridges to walk under, day and night, rain and snow, the name of every area as you walk in, minimap and world map |
 | **Dungeons** | On foot through the gate and back out, room by room, lit by their torches, with monsters that find you through the doors |
 | **Characters** | Login, creation with height and build, deletion with seven days to think again, equipment, stats, masteries and skills, fifty quick slots and automatic potions |
-| **Combat** | Weapons and nearly all Chinese skills, buffs, healing, area attacks, burning, freezing, poison, shock and knock-downs, fights between players with capes, levelling up, death and resurrection |
+| **Combat** | Weapons and nearly all Chinese skills, buffs, healing, area attacks, burning, freezing, poison, shock and knock-downs, fights between players with capes, a sound for every skill, hit and block, levelling up, death and resurrection |
 | **Monsters** | Nests, champions and giants, party monsters, unique monsters, loot from the drop tables |
 | **Quests** | 194 of them, with log, counters, rewards and shared progress in a party |
-| **Items** | Inventory, storage, shops, repair, wear, consignment, costumes, loot with values of its own, alchemy with elixirs, attribute and magic stones, taking gear apart |
-| **Players** | Chat with block lists, parties, friends, letters, exchange, market stalls, guilds with points, five levels and a shared storage, unions of guilds |
-| **Jobs** | Traders, thieves and hunters with their guilds, trade between the towns with a transport, robbers on the road, and thieves who take the load |
-| **Companions** | Horse, a wolf that fights and grows, a transport and a pet that picks up loot |
+| **Items** | Inventory, storage, shops, repair, wear, consignment, costumes, loot with values of its own, alchemy with elixirs, attribute and magic stones, stones made of tablets, taking gear apart |
+| **Players** | Chat with block lists, parties, friends, letters, exchange, market stalls, guilds with points, five levels and a shared storage, unions of guilds, academies in which stronger players take in new ones |
+| **Jobs** | Traders, thieves and hunters with their guilds, trade between the towns with a transport, robbers on the road, thieves who take the load, and a list of the best |
+| **Companions** | Horse, a wolf that fights, grows and listens to your words, a transport and a pet that picks up loot |
 | **Game masters** | Commands for rights, travel, monsters, items and announcements, with a console in the client |
 
-**Not there yet:** the academy and fortress war. European skills are mostly missing. This is
-early development: expect rough edges.
+**Not there yet:** graduating from an academy, and fortress war. Some European skills are
+missing. This is early development: expect rough edges.
 
 The client is not tied to our server. Against a real vSRO server, login, character select,
 world streaming, movement, combat and a good part of the windows work as well.
@@ -343,7 +343,7 @@ and not tracked by git** — `make setup` creates it by copying
 
 Key options include:
 - `network_settings.enabled` to toggle networking.
-- `network_settings.packet_dump` (default `true`) to append every received packet to `packet_dump/<opcode>.log` and every sent one to `packet_dump/c2s/<opcode>.log` (one `<timestamp> <hex> <E|P>` line per packet; the third column is the frame's wire encryption bit) for offline re-analysis. The two logins (`0x6102`, `0x6103`) carry the account password, so their line holds `-` instead of the body.
+- `network_settings.packet_dump` (default `true`) to append every received packet to `packet_dump/<opcode>.log` and every sent one to `packet_dump/c2s/<opcode>.log` (one `<timestamp> <hex> <E|P>` line per packet; the third column is the frame's wire encryption bit) for offline re-analysis. The two logins (`0x6102`, `0x6103`) carry the account password, so their line holds `-` instead of the body. The folder holds at most two generations of 256 MiB; a closed one goes only once it is exported (see `docs/RUNNING.md`, "The packet capture").
 - `scenes.startup` to select the default scene.
 - `window_settings` for size, mode, and monitor. This is the single authority for the window: the in-game Video option can flip windowed/fullscreen for the running session, and that flip is deliberately not persisted, so every launch starts from `config.yaml`'s mode. The resolution chosen in the Video pane *is* persisted (`user_settings.yaml`) and outranks the configured size at the next launch, unless it happens to be the shipped default 1920x1080 — see `docs/formats/sroptionset.md`. `mode` is one of `Windowed`, `BorderlessFullscreen` or `Fullscreen`, and `monitor` (`Primary` or `Current`) is the one a fullscreen mode targets — set it to `Current` to land on whichever monitor the window opens on. `RESOLUTION=WxH` overrides the configured size for one run.
 - `dev_tools` (default `false`) to enable the egui world/resource inspectors and the Bevy Remote Protocol server (needed by `bevy_brp_mcp`); costs significant FPS.

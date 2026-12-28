@@ -30,12 +30,8 @@
 use bevy::prelude::*;
 
 use crate::assets::textdata::zonesound::ZoneSound;
-use crate::plugins::hud::minimap::MinimapDungeonContext;
-use crate::plugins::map::terrain::REGION_SIZE;
-use crate::plugins::player::Player;
+use crate::plugins::player_place::PlayerPlace;
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::Tables;
-use crate::plugins::world_origin::WorldOrigin;
 use crate::scenes::SceneState;
 
 /// Marker for the entity carrying the current zone's looping BGM.
@@ -85,57 +81,27 @@ pub fn zone_bgm_action(playing: Option<&str>, zone: Option<&ZoneSound>) -> ZoneB
     }
 }
 
-/// Sector-local SRO coordinates of an SRO-space position, in the same
-/// `0..REGION_SIZE` space as the `RECT` bounds of `regioninfo.txt`.
-///
-/// The X axis is negated first because that is what
-/// [`overworld_region_id`](crate::plugins::hud::region_banner::overworld_region_id)
-/// packs: SRO X grows the opposite way from render X (`world_origin`).
-fn sector_local(sro: Vec3) -> (f32, f32) {
-    (
-        (-sro.x).rem_euclid(REGION_SIZE),
-        sro.z.rem_euclid(REGION_SIZE),
-    )
-}
-
 /// Swaps the zone track when the player crosses into a *different zone*.
 ///
 /// The region id gate keeps this to one table lookup per sector crossing;
 /// everything else is the pure [`zone_bgm_action`].
 pub fn update_zone_bgm(
-    tables: Res<Tables>,
-    origin: Res<WorldOrigin>,
+    place: PlayerPlace,
     options: Res<GameOptions>,
     asset_server: Res<AssetServer>,
-    dungeon: Option<Res<MinimapDungeonContext>>,
-    player: Query<&Transform, With<Player>>,
     playing: Query<Entity, With<ZoneBackgroundMusic>>,
     mut state: ResMut<ZoneBgmState>,
     mut commands: Commands,
 ) {
-    let zone_sounds = &tables.zone_sounds;
-    // In a dungeon the region id comes from the dungeon context and every
-    // claim in the table is `ALL`, so there is no in-sector position to apply.
-    let located = match &dungeon {
-        Some(ctx) => Some((ctx.region_id, None)),
-        None => player.single().ok().and_then(|tf| {
-            let sro = origin.to_sro(tf.translation);
-            crate::plugins::hud::region_banner::overworld_region_id(-sro.x, sro.z)
-                .map(|region| (region, Some(sector_local(sro))))
-        }),
-    };
-    let Some((region, local)) = located else {
+    let Some(at) = place.get() else {
         return;
     };
-    if state.region == Some(region) {
+    if state.region == Some(at.region) {
         return;
     }
-    state.region = Some(region);
+    state.region = Some(at.region);
 
-    let zone = match local {
-        Some((x, z)) => zone_sounds.zone_at(region, x, z),
-        None => zone_sounds.zone_for_region(region),
-    };
+    let zone = place.zone(at);
     // Bound before the match so the immutable borrow of `state` ends here.
     let action = zone_bgm_action(state.zone.as_deref(), zone);
     match action {
@@ -143,7 +109,8 @@ pub fn update_zone_bgm(
             if zone.is_none_or(|zone| zone.bgm.is_none()) {
                 // once per crossing, not per frame: the region gate above
                 info!(
-                    "region {region} has no zone BGM ({}), keeping the current track",
+                    "region {} has no zone BGM ({}), keeping the current track",
+                    at.region,
                     zone.map_or("no zone entry", |zone| zone.name.as_str())
                 );
             }
@@ -293,20 +260,5 @@ mod test {
         assert_eq!(zone_bgm_action(Some("장안"), None), ZoneBgmAction::Keep);
         // ... and with nothing playing it stays silent instead of erroring
         assert_eq!(zone_bgm_action(None, None), ZoneBgmAction::Keep);
-    }
-
-    /// The sector-local offsets handed to the `RECT` lookup: SRO X is negated
-    /// (the region-id convention) and both axes wrap into `0..REGION_SIZE`.
-    #[test]
-    fn sector_local_matches_the_region_id_convention() {
-        // sector (167,96): sro.x = -167.5 * 1920, sro.z = 96.25 * 1920
-        let sro = Vec3::new(-167.5 * REGION_SIZE, 0.0, 96.25 * REGION_SIZE);
-        let (x, z) = sector_local(sro);
-        assert!((x - 0.5 * REGION_SIZE).abs() < 0.5);
-        assert!((z - 0.25 * REGION_SIZE).abs() < 0.5);
-        assert_eq!(
-            crate::plugins::hud::region_banner::overworld_region_id(-sro.x, sro.z),
-            Some(region_id(167, 96))
-        );
     }
 }

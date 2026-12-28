@@ -372,11 +372,10 @@ mod test {
     use crate::assets::textdata::itemdata::ItemData;
     use crate::assets::textdata::test_row;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
-    use crate::net::out::queued;
     use crate::plugins::hud::alchemy::model::AlchemyPage;
     use crate::plugins::hud::modal_dialog;
     use crate::plugins::hud::store::ui::testing::stack;
-    use crate::plugins::hud::window_smoke::{click, hud_app};
+    use crate::plugins::hud::window_smoke::{click, hud_app, reached};
 
     const BLADE: u32 = 107;
     const RONDO_ID: u32 = 7492;
@@ -522,23 +521,23 @@ mod test {
         let mut bag = vec![(20, stack(TABLET, 1))];
         bag.extend(elements.map(|(slot, id, pieces)| (slot, stack(id, pieces))));
         let mut app = page_of(rows, bag);
-        let (connection, _peer) = SilkroadConnection::loopback();
+        let (connection, mut server) = SilkroadConnection::loopback();
         app.world_mut().spawn((connection, AgentConnection));
-        let press = |app: &mut App| {
+        let mut press = |app: &mut App| {
             let button = shown(app, "Manufacture").expect("a button");
             click(app, button);
-            queued::<AgentConnection>(app.world_mut())
+            reached(&mut server, 0x7155)
         };
 
-        assert_eq!(press(&mut app), vec![]);
+        assert!(press(&mut app).is_empty());
         assert_eq!(last_line(&app).as_deref(), Some(NO_ELEMENTS.1));
 
         let mut bags = app.world_mut().query::<&mut Inventory>();
         let mut bag = bags.single_mut(app.world_mut()).expect("one bag");
         bag.slots[34] = Some(stack(4, 10));
         app.update();
-        let request = (0x7155, vec![2, 2, 5, 20, 30, 31, 32, 34]);
-        assert_eq!(press(&mut app), vec![request]);
+        let request = [2, 2, 5, 20, 30, 31, 32, 34];
+        assert_eq!(press(&mut app), [request]);
 
         let refused = Alchemy7155Response::Refused { code: 0x5808 };
         app.world_mut().write_message(refused);

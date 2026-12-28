@@ -34,6 +34,7 @@ pub enum Refusal {
     Cape(u16),
     Job(u16),
     Consignment(u16),
+    Academy(u16),
 }
 
 impl Refusal {
@@ -53,6 +54,7 @@ impl Refusal {
             Refusal::Cape(code) => (CAPE, code),
             Refusal::Job(code) => (JOB, code),
             Refusal::Consignment(code) => (CONSIGNMENT, code),
+            Refusal::Academy(code) => (ACADEMY, code),
         };
         rows.iter().find(|row| row.code == code)
     }
@@ -142,6 +144,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_MSG_STRGERR_GENDER_MISMATCH",
         fallback: "Cannot equip because of gender difference.",
+    },
+    ErrorRow {
+        code: 0x1818,
+        shown: Shown::Line,
+        key: "UIIT_MSG_COLLECTION_WINDOW_RECORD_ERR",
+        fallback: "Which talisman is already registered",
     },
     ErrorRow {
         code: 0x181E,
@@ -318,6 +326,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Cannot summon more than one transport.",
     },
     ErrorRow {
+        code: 0x185D,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_PREV_TELESCROLL_ALREADY_WORKING",
+        fallback: "Cannot choose another teleport method because you are now being teleported.",
+    },
+    ErrorRow {
         code: 0x185E,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_CANT_TELEPORT_WITH_CART",
@@ -354,6 +368,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Cannot trade the stolen goods at the special products shop. They can only be traded at the swag shop.",
     },
     ErrorRow {
+        code: 0x186A,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_ONLY_ROBBER_CAN_USE_THIS_ITEM",
+        fallback: "The selected item can be used only by a thief.",
+    },
+    ErrorRow {
         code: 0x186C,
         shown: Shown::Both,
         key: "UIIT_MSG_STRGERR_HIGHER_LEVEL_REQUIRED_TO_USE_THISITEM",
@@ -364,6 +384,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_CANT_DROP_EQUIPED_ITEM_DIRECTLY",
         fallback: "Cannot drop the equipped item.",
+    },
+    ErrorRow {
+        code: 0x186E,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_CANT_PICK_ITEM_WHILE_TELEPORT_WORK",
+        fallback: "Cannot obtain the dropped special items after using returning scroll to thief town.",
     },
     ErrorRow {
         code: 0x186F,
@@ -583,6 +609,12 @@ const INTERACTION: &[ErrorRow] = &[
         fallback: "Cannot transport because your level is too low.",
     },
     ErrorRow {
+        code: 0x1C18,
+        shown: Shown::Both,
+        key: "UIIT_INTERACTION_FAIL_ONLY_ROBBER_CAN_TELEPORT_TO_THIEFDEN",
+        fallback: "Only players with the thief job or no job at all can be teleported to the thieves' town.",
+    },
+    ErrorRow {
         code: 0x1C20,
         shown: Shown::Both,
         key: "UIIT_MSG_NEWBIE_RETURN_LV20_OVER",
@@ -634,6 +666,12 @@ const SKILL_USE: &[ErrorRow] = &[
         shown: Shown::Notice,
         key: "UIIT_SKILL_USE_FAIL_WRONGWEAPON",
         fallback: "You wear equipment which prohibits you from using the selected skill.",
+    },
+    ErrorRow {
+        code: 0x300E,
+        shown: Shown::Notice,
+        key: "UIIT_SKILL_USE_FAIL_RUNOUT_AMMO",
+        fallback: "Insufficient arrows.",
     },
     ErrorRow {
         code: 0x300F,
@@ -704,13 +742,16 @@ pub const SKILL_WRONG_WEAPON: u16 = 0x300D;
 pub const SKILL_NO_TARGET: u16 = 0x3011;
 pub const SKILL_NOT_ENOUGH_HP: u16 = 0x3013;
 
+const NO_LONGER_THE_SAME: &str =
+    "Purchase has failed because search result and current item data does not match.";
+
 /// Category 10 — a stall request refused: open, close, edit, visit, buy or
 /// leave `[V original handler]`. The codes are the ones go-sro's stall handler
 /// refuses with `[F go-sro agent-server, 6f2b9a94]`; each key is the one the
-/// original's category table gives the code `[V original handler]`. That table
-/// maps twelve more codes, all above 0x3C41, which go-sro never sends. The two
-/// of a visit to nobody or from afar are the original's
-/// [F OpenVSRO, 3fd41c714].
+/// original's category table gives the code `[V original handler]`. The two of a
+/// visit to nobody or from afar are the original's [F OpenVSRO, 3fd41c714]. The
+/// codes from 0x3C46 on are of the stall network
+/// [F OpenVSRO, e404152d5: CIFSystemMessage].
 const STALL: &[ErrorRow] = &[
     ErrorRow {
         code: 0x0003,
@@ -826,6 +867,60 @@ const STALL: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_WARENETWORK_ERROR_FAIL",
         fallback: "Registraion of item on stall network has failed.",
+    },
+    ErrorRow {
+        code: 0x3C46,
+        shown: Shown::Both,
+        key: "UIIT_MSG_WARENETWORK_SCAN_FAIL",
+        fallback: "Searching has failed because too many users are in use.",
+    },
+    ErrorRow {
+        code: 0x3C49,
+        shown: Shown::Both,
+        key: "UIIT_MSG_WARENETWORK_USE_CITY",
+        fallback: "Stall network can only be used in town.",
+    },
+    ErrorRow {
+        code: 0x3C4A,
+        shown: Shown::Line,
+        key: "UIIT_MSG_WARENETWORK_USE_CITY",
+        fallback: "Stall network can only be used in town.",
+    },
+    ErrorRow {
+        code: 0x3C4C,
+        shown: Shown::Line,
+        key: "UIIT_STT_ERR_COMMON_INVALID_OPERATION",
+        fallback: "Invalid command",
+    },
+    ErrorRow {
+        code: 0x3C4F,
+        shown: Shown::Line,
+        key: "UIIT_MSG_WARENETWORK_BUY_ERROR",
+        fallback: NO_LONGER_THE_SAME,
+    },
+    ErrorRow {
+        code: 0x3C50,
+        shown: Shown::Line,
+        key: "UIIT_MSG_WARENETWORK_BUY_ERROR",
+        fallback: NO_LONGER_THE_SAME,
+    },
+    ErrorRow {
+        code: 0x3C51,
+        shown: Shown::Line,
+        key: "UIIT_MSG_WARENETWORK_BUY_ERROR",
+        fallback: NO_LONGER_THE_SAME,
+    },
+    ErrorRow {
+        code: 0x3C52,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FLEAMARKET_ERR_NOT_ENOUGH_GOLD",
+        fallback: "Cannot buy due to insufficient gold",
+    },
+    ErrorRow {
+        code: 0x3C53,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FLEAMARKET_ERR_INVENTORY_FULL",
+        fallback: "Cannot buy due to insufficient space in your inventory.",
     },
 ];
 
@@ -1339,6 +1434,127 @@ const CONSIGNMENT: &[ErrorRow] = &[
 ];
 
 /// What the systems of `app` refused.
+
+/// Category 29: an action of an academy refused, by the codes our server sends. A target that is
+/// busy (0x6806), a leader that is gone (0x680C) and an invitation that nobody answered (0x680E)
+/// have no text in the original either [F OpenVSRO, e404152d5].
+const ACADEMY: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x0003,
+        shown: Shown::Line,
+        key: "UIIT_STT_ERR_COMMON_INVALID_TARGET",
+        fallback: "Invalid object",
+    },
+    ErrorRow {
+        code: 0x6807,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_DIE_PASSING",
+        fallback: "Registration approval process cannot be proceeded when dead.",
+    },
+    ErrorRow {
+        code: 0x6809,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_OPEN_LEVEL",
+        fallback: "Academy cannot be established because you do not meet the level requirements.",
+    },
+    ErrorRow {
+        code: 0x680A,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_OPEN_GOLD",
+        fallback: "Academy cannot be established due to insufficient amound of gold.",
+    },
+    ErrorRow {
+        code: 0x680B,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_TRAININGCAMP_NOTHING",
+        fallback: "Academy does not exist.",
+    },
+    ErrorRow {
+        code: 0x680F,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_TRAININGCAMP_ALREADY_ENTRY",
+        fallback: "You are already registered to an Academy.",
+    },
+    ErrorRow {
+        code: 0x6810,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_SECOND_GUARDIAN_COUNT_OVER",
+        fallback: "You have exceeded maximum number of Assistants Guardian.",
+    },
+    ErrorRow {
+        code: 0x6811,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_INVITE_REJECTION",
+        fallback: "Invitation has been refused.",
+    },
+    ErrorRow {
+        code: 0x6812,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_OTHER_TRAININGCAMP_ENTRY",
+        fallback: "The user belongs to another Academy.",
+    },
+    ErrorRow {
+        code: 0x6815,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_ORDER_WORK",
+        fallback: "Requested operation has failed.",
+    },
+    ErrorRow {
+        code: 0x6816,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_ORDER_WORK",
+        fallback: "Requested operation has failed.",
+    },
+    ErrorRow {
+        code: 0x6817,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILD_COMMON_NOTEXIST",
+        fallback: "You have no notes.",
+    },
+    ErrorRow {
+        code: 0x681C,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_NOT_OPEN_7D",
+        fallback: "Academy establishment will not be allowed for next 7 days after Academy disbandment.",
+    },
+    ErrorRow {
+        code: 0x681D,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_NOT_DISORGANIZATION_7D",
+        fallback: "Academy disbandment will not be allowed for next 7 days after Academy establishment.",
+    },
+    ErrorRow {
+        code: 0x681E,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_NOT_ENTRY_24T",
+        fallback: "After leaving the Academy, Guardian Assistants will not be allowed to rejoin an Academy for 72 hours, and 24 hours for Apprentices.",
+    },
+    ErrorRow {
+        code: 0x681F,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_NOT_INVITE_24T",
+        fallback: "Recruitment is not allowed for 24 hours after ban.",
+    },
+    ErrorRow {
+        code: 0x6820,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_NOT_BAN_24T",
+        fallback: "Ban is not allowed for 24 hours after recruitment.",
+    },
+    ErrorRow {
+        code: 0x6821,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_NOT_OUT_24T",
+        fallback: "Leaving the Academy is not allowed for 24 hours after registration.",
+    },
+    ErrorRow {
+        code: 0x6828,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_STUDENT_COUNT_OVER",
+        fallback: "You have exceeded maximum number of Apprentice.",
+    },
+];
+
 #[cfg(test)]
 pub(crate) fn refusals_told(app: &mut App) -> Vec<Refusal> {
     app.world_mut()

@@ -37,6 +37,7 @@ use crate::assets::textdata::itemdata::ItemDataRow;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::Carried;
+use crate::plugins::hud::collection;
 use crate::plugins::hud::cos::carry::CosBag;
 use crate::plugins::hud::exchange::carry::Offer;
 use crate::plugins::hud::flipbook::Flipbook;
@@ -1783,6 +1784,7 @@ pub struct ArmedModes<'w> {
     /// `MATTR_NOT_REPARABLE` — and that classification lives in the magic-option
     /// table, not in itemdata.
     tables: Res<'w, Tables>,
+    collection_question: ResMut<'w, collection::question::Question>,
 }
 
 /// What a right-click on a slot resolves to.
@@ -1798,6 +1800,8 @@ enum RightClick {
     /// Arm it for a target item: the cursor changes and the next slot click
     /// picks what it is used *on* (pet revival — see `use_on_item`).
     UseOnItem,
+    /// Ask whether this talisman is to go into the collection book.
+    Collect,
     /// Nothing to do (empty slot, or no free bag slot to unequip into).
     Nothing,
 }
@@ -1831,6 +1835,7 @@ fn right_click_action(
     // cannot supply.
     match type_ids {
         Some((3, 3, 1, 6)) | Some((3, 3, 13, 8 | 11 | 12 | 15 | 16)) => RightClick::UseOnItem,
+        Some(collection::TALISMAN) => RightClick::Collect,
         _ => RightClick::Use,
     }
 }
@@ -1846,7 +1851,7 @@ fn right_click_slot(
     item_data: &ClientItemData,
     out: &NetOut,
     item_uses: &mut MessageWriter<crate::plugins::hud::underbar::cast::UseItemRequest>,
-    pending: &mut super::use_on_item::PendingItemUse,
+    modes: &mut ArmedModes,
 ) {
     let Ok(inventory) = inventories.single() else {
         return;
@@ -1871,8 +1876,14 @@ fn right_click_slot(
         }
         RightClick::UseOnItem => {
             // Nothing goes out yet — the next slot click supplies the target.
-            pending.0 = Some(super::use_on_item::ArmedItem {
+            modes.pending_use.0 = Some(super::use_on_item::ArmedItem {
                 source_slot: slot,
+                ref_id: item.ref_id,
+            });
+        }
+        RightClick::Collect => {
+            modes.collection_question.0 = Some(collection::question::Talisman {
+                slot,
                 ref_id: item.ref_id,
             });
         }
@@ -1935,7 +1946,7 @@ pub fn on_slot_press(
             &item_data,
             &out,
             &mut item_uses,
-            &mut modes.pending_use,
+            &mut modes,
         );
         return;
     }
@@ -2783,6 +2794,10 @@ mod test {
         assert_eq!(
             right_click_action(BAG_FIRST_SLOT, Some((3, 3, 13, 12)), &inv),
             RightClick::UseOnItem,
+        );
+        assert_eq!(
+            right_click_action(BAG_FIRST_SLOT, Some((3, 3, 12, 5)), &inv),
+            RightClick::Collect,
         );
         // ...but the COS HP potion does not: that class targets an entity.
         assert_eq!(

@@ -130,6 +130,10 @@ const SIGN_PARTY_ARROW: &str = "media://interface/minimap/mm_sign_partyarrow.ddj
 /// twice the party dot and arrow. Fed by `0x30D6` (`net::quest`).
 const SIGN_QUEST: &str = "media://interface/minimap/mm_sign_questnpc.ddj";
 const SIGN_QUEST_ARROW: &str = "media://interface/minimap/mm_sign_questarrow.ddj";
+/// The pair for who is in the player's academy: a dot as large as the others, and
+/// an arrow as large as the quest's.
+const SIGN_ACADEMY: &str = "media://interface/minimap/mm_sign_apprenticeship.ddj";
+const SIGN_ACADEMY_ARROW: &str = "media://interface/minimap/mm_sign_apprenticeshiparrow.ddj";
 
 /// Sign art sizes (window-space px): 8x8 dots, 12x12 unique, 16x16 arrow.
 const DOT_SIZE: f32 = 8.0;
@@ -138,6 +142,7 @@ const ARROW_SIZE: f32 = 16.0;
 /// The quest signs' own DDS header sizes (see [`SIGN_QUEST`]).
 const QUEST_SIGN_SIZE: f32 = 16.0;
 const QUEST_ARROW_SIZE: f32 = 32.0;
+const ACADEMY_ARROW_SIZE: f32 = 32.0;
 
 /// AREA_NAME FontColor from the resinfo (ARGB 255,239,218,164).
 const AREA_NAME_COLOR: Color = Color::srgb_u8(239, 218, 164);
@@ -176,6 +181,8 @@ const PARTY_POOL_SIZE: usize = 8;
 /// Sized to the eight distinct quest marks the capture shows one server
 /// placing (`packet_dump/0x30d6.log`, 294 bodies / 8 targets).
 const QUEST_POOL_SIZE: usize = 8;
+/// An academy has room for eight, and the player is one of them.
+const ACADEMY_POOL_SIZE: usize = 7;
 
 /// One rim-clamped sign pool: which [`MapMarkers`] kind it draws, how many
 /// slots it keeps, and the art with its own draw size.
@@ -194,7 +201,7 @@ struct SignPool {
     arrow_size: f32,
 }
 
-const SIGN_POOLS: [SignPool; 2] = [
+const SIGN_POOLS: [SignPool; 3] = [
     SignPool {
         kind: MarkerKind::Party,
         slots: PARTY_POOL_SIZE,
@@ -210,6 +217,14 @@ const SIGN_POOLS: [SignPool; 2] = [
         dot_size: QUEST_SIGN_SIZE,
         arrow: SIGN_QUEST_ARROW,
         arrow_size: QUEST_ARROW_SIZE,
+    },
+    SignPool {
+        kind: MarkerKind::Academy,
+        slots: ACADEMY_POOL_SIZE,
+        dot: SIGN_ACADEMY,
+        dot_size: DOT_SIZE,
+        arrow: SIGN_ACADEMY_ARROW,
+        arrow_size: ACADEMY_ARROW_SIZE,
     },
 ];
 
@@ -1168,11 +1183,11 @@ struct MarkerSignPlacement {
 }
 
 /// Draw the pooled [`MapMarkers`] kinds on the minimap — the party roster
-/// (EP-14.4) and the server's quest marks (`0x30D6`).
+/// (EP-14.4), that of the academy and the server's quest marks (`0x30D6`).
 ///
-/// Positions come from `world_map::model`, which folds `PartyRoster` and
-/// `QuestMarks` into `MapMarkers` in the minimap's own mirrored-X global
-/// convention (`(-sro.x, sro.z)`), including the rule that a member or target
+/// Positions come from `world_map::model`, which folds `PartyRoster`,
+/// `AcademyRoster` and `QuestMarks` into `MapMarkers` in the minimap's own
+/// mirrored-X global convention (`(-sro.x, sro.z)`), including the rule that a member or target
 /// inside a dungeon has no overworld position and is skipped. Which kinds draw
 /// here, and with what art, is `SIGN_POOLS`; a kind without a pool (the
 /// teleporter pins) stays a world-map-only layer.
@@ -1225,15 +1240,15 @@ pub fn update_minimap_marker_signs(
             if queues[pool_index].len() >= pool.slots {
                 break;
             }
-            // Party only: prefer a LIVE position when the member is spawned
-            // near us. The roster's position only moves when the server
-            // pushes a 0x3864 type-6 kind-0x20 delta, every few seconds —
-            // which is why the dot visibly trailed a member standing right
-            // beside you while your own arrow moved smoothly. The join is the
-            // name, the same one the producer uses to leave the local player
-            // out. A quest mark is a fixed target and has nothing live to
-            // prefer.
-            let (mx, mz) = if pool.kind == MarkerKind::Party {
+            // A member of the party or the academy: prefer a LIVE position
+            // when it is spawned near us. The roster's position only moves when
+            // the server pushes a 0x3864 type-6 kind-0x20 delta, every few
+            // seconds, and that of the academy rarer still — which is why the
+            // dot visibly trailed a member standing right beside you while your
+            // own arrow moved smoothly. The join is the name, the same one the
+            // producer uses to leave the local player out. A quest mark is a
+            // fixed target and has nothing live to prefer.
+            let (mx, mz) = if pool.kind != MarkerKind::Quest {
                 nearby
                     .iter()
                     .find(|(name, _)| name.0 == marker.name)
@@ -1394,6 +1409,14 @@ mod tests {
         assert!(far.arrow);
         assert_eq!(far.size, 32.0);
         assert!((far.dy.abs() - (h - 16.0)).abs() < 1e-3, "dy {}", far.dy);
+    }
+
+    /// `mm_sign_apprenticeship.ddj` is 8x8 and its arrow 32x32 in the user's PK2.
+    #[test]
+    fn the_academy_pool_draws_its_art_at_its_own_size() {
+        let academy = &SIGN_POOLS[2];
+        assert_eq!(academy.kind, MarkerKind::Academy);
+        assert_eq!((academy.dot_size, academy.arrow_size), (8.0, 32.0));
     }
 
     /// The window placement is a transcription of the v1.188 resinfo, so pin it
