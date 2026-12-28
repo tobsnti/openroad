@@ -356,23 +356,10 @@ pub fn sync_exchange_window(
                     ExchangeSide::Partner => OTHER_SUBFRAME,
                     ExchangeSide::Own => MY_SUBFRAME,
                 };
-                // The box centres the line: one that may not wrap is as wide as
-                // its words, and a long name stands over on both sides.
-                let line = font_index_px(0);
                 body.spawn((
-                    Node {
-                        justify_content: JustifyContent::Center,
-                        ..abs_node(title_of(subframe), s)
-                    },
-                    Pickable::IGNORE,
-                ))
-                .with_child((
                     Text(traders.line(side, session.partner_unique_id, ui_strings)),
-                    text_font(line),
-                    LineHeight::Px(text_px(line, s)),
                     TextColor(Color::WHITE),
-                    TextLayout::no_wrap(),
-                    Pickable::IGNORE,
+                    text_line(&fonts, 0, Justify::Center, title_of(subframe)),
                 ));
             }
 

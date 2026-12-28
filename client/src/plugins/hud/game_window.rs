@@ -31,7 +31,7 @@ use std::panic::Location;
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::text::{LineBreak, LineHeight};
+use bevy::text::LineHeight;
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::Button;
 use sro_ui::node::quarter_turned;
@@ -190,8 +190,9 @@ pub fn tiles(
 /// One line of text in the box of its control: in the font that `FontIndex` of
 /// the layout names, and as high as the box, so that it stands in its middle.
 ///
-/// Only words on the left are kept on one line by force. A line that may not
-/// wrap is laid out at its own width, where nothing can centre it.
+/// A line longer than its box stands over, as in the original. One that may
+/// not wrap is as wide as its words, where nothing can centre it or set it to
+/// the right; such a line gets room to stand over instead.
 pub(crate) fn text_line(
     fonts: &FontAssets,
     font_index: usize,
@@ -199,9 +200,11 @@ pub(crate) fn text_line(
     rect: (f32, f32, f32, f32),
 ) -> impl Bundle {
     let s = hud_scale();
-    let linebreak = match justify {
-        Justify::Left => LineBreak::NoWrap,
-        _ => LineBreak::default(),
+    let (x, y, w, h) = rect;
+    let (layout, rect) = match justify {
+        Justify::Left => (TextLayout::no_wrap(), rect),
+        Justify::Right => (TextLayout::justify(justify), (x - w, y, 2.0 * w, h)),
+        _ => (TextLayout::justify(justify), (x - w, y, 3.0 * w, h)),
     };
     (
         TextFont {
@@ -209,8 +212,8 @@ pub(crate) fn text_line(
             font_size: FontSize::Px(text_px(font_index_px(font_index), s)),
             ..default()
         },
-        LineHeight::Px(rect.3 * s),
-        TextLayout::new(justify, linebreak),
+        LineHeight::Px(h * s),
+        layout,
         abs_node(rect, s),
         Pickable::IGNORE,
     )
