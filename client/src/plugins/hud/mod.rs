@@ -228,7 +228,10 @@ impl Plugin for HudPlugin {
                 page_spin::PageSpinPlugin,
                 page_strip::PageStripPlugin,
                 worn_gear::WornGearPlugin,
-                // What the war for the fortresses tells the player.
+            ),
+            (
+                // What the war for the fortresses tells the player. A group of its own: the
+                // others are full.
                 siege::SiegeHudPlugin,
             ),
             (
