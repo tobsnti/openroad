@@ -710,6 +710,9 @@ r.item_use((3, 3, 1, 1), may, used);
   functions get the number that the client names, a slot or a unique id, whatever there is with
   it: what makes the rent of a pet longer names the item that calls the pet, a potion for a pet
   the pet itself.
+- An item for which the player also chooses or writes something is registered with
+  `r.item_with`. Both functions get the whole request then: the words for all players are in it
+  (`server/src/features/chat/global.rs`).
 - Every kind has one module. An item of a kind that no module has cannot be used. Return
   scrolls do not go this way: they start working before the answer.
 - The dead use no item but the scroll that raises them (3, 3, 13, 6), which `combat` has
