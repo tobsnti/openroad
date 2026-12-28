@@ -10,6 +10,7 @@ use packets::agent::guild_union::{UnionGuildChange, UnionLoss};
 use packets::Packet;
 
 use super::codes::MEMBER_FULL;
+use super::history::Spending;
 use super::level::Level;
 use super::storage::Holder;
 use super::{penalty, union};
@@ -27,6 +28,7 @@ pub(super) fn register(r: &mut Registrar) {
         include_str!("migrations/0004_storage.sql"),
         include_str!("migrations/0005_union.sql"),
         include_str!("migrations/0006_nicknames.sql"),
+        include_str!("migrations/0007_spendings.sql"),
     ];
     r.persist::<Guilds>("guild", steps);
 }
@@ -51,6 +53,8 @@ pub(super) struct Guild {
     pub message: String,
     pub members: Vec<GuildMember>,
     pub storage: Storage,
+    /// What the points went for, the last at the end ([`super::history`]).
+    pub spent: Vec<Spending>,
     /// Who has the storage open. Not stored.
     pub open_to: Option<Holder>,
     /// The number of the union's master guild, which has its own number here
@@ -124,6 +128,7 @@ pub(super) fn found(world: &mut World, uid: u32, name: String) -> u32 {
         message: String::new(),
         members: vec![master],
         storage: Storage::default(),
+        spent: Vec::new(),
         open_to: None,
         union: None,
     };

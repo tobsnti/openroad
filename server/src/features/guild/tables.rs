@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use super::history::Spending;
 use super::penalty::{Penalties, Penalty};
 use super::roster::{member, Guild, Guilds};
 use crate::persist::rows::{Reader, Row, Rows, Table};
@@ -31,6 +32,13 @@ static MEMBERS: Table = Table {
         "points",
         "nickname",
     ],
+    unique: &[],
+};
+
+static SPENDINGS: Table = Table {
+    name: "guild_spendings",
+    key: 1,
+    columns: &["id", "guild_id", "spent_at", "name", "points", "reason"],
     unique: &[],
 };
 
@@ -66,6 +74,17 @@ impl Record for Guild {
             ];
             rows.add(&MEMBERS, member);
         }
+        for s in &self.spent {
+            let spending = vec![
+                s.id.into(),
+                id.into(),
+                s.at.into(),
+                s.by.as_str().into(),
+                s.points.into(),
+                s.reason.into(),
+            ];
+            rows.add(&SPENDINGS, spending);
+        }
     }
 }
 
@@ -86,6 +105,7 @@ impl Persist for Guilds {
                     gold: row.take()?,
                     items: read_items(store, (GUILD_STORAGE, number))?,
                 },
+                spent: Vec::new(),
                 open_to: None,
                 union: Some(row.take()?).filter(|union| *union != 0),
                 members: Vec::new(),
@@ -104,6 +124,21 @@ impl Persist for Guilds {
             member.nickname = row.take()?;
             guild.members.push(member);
             of.insert(character, number);
+        }
+        for row in store.read(&SPENDINGS, &[])? {
+            let mut row = Reader::new(&SPENDINGS, &row);
+            let (id, number): (u32, u32) = (row.take()?, row.take()?);
+            let guild = guilds.get_mut(&number).ok_or("points went for no guild")?;
+            guild.spent.push(Spending {
+                id,
+                at: row.take()?,
+                by: row.take()?,
+                points: row.take()?,
+                reason: row.take()?,
+            });
+        }
+        for guild in guilds.values_mut() {
+            guild.spent.sort_by_key(|spending| spending.id);
         }
         Ok(Self {
             open: guilds.into_iter().collect(),
