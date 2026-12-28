@@ -375,6 +375,20 @@ fn a_battle_is_measured() {
         let mut world = World::seeded(store.clone(), refdata, 1);
         (0..9_000).for_each(|_| world.step());
         let sessions: Vec<_> = (0..many).map(|n| enter(&mut world, &store, n)).collect();
+        // With PARTY=1 each eight are one.
+        for n in (0..many).filter(|n| knob("PARTY", &[0])[0] > 0 && n % 8 != 0) {
+            let Some(Phase::Game { uid, .. }) = world.phase(sessions[n]) else {
+                panic!("the session is in the game");
+            };
+            let mut ask = uid.to_le_bytes().to_vec();
+            let found = n % 8 == 1;
+            ask.extend(found.then_some(7));
+            let opcode = if found { 0x7060 } else { 0x7062 };
+            world.receive(sessions[n - n % 8], opcode, ask.into());
+            world.receive(sessions[n], 0x3080, Bytes::from_static(&[1, 1]));
+            let came = world.take_frames(sessions[n]);
+            assert!(came.iter().any(|f| f.opcode == 0x3065), "{n} is a member");
+        }
         world.take_store();
         eprintln!("== battle of {many}, {} monsters", world.monsters().count());
         let (mut heard, mut steps, mut taken, mut frames) = (vec![], vec![], vec![], vec![]);
