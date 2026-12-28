@@ -12,6 +12,7 @@
 use bevy::prelude::*;
 
 pub mod action_slot;
+mod hit_effects;
 mod hit_sounds;
 mod leap;
 mod orbs;
@@ -374,6 +375,7 @@ impl Plugin for CombatPlugin {
                     expire_timed_effects,
                     face_attack_targets,
                     hit_sounds::sound_hits,
+                    hit_effects::show_hits,
                 )
                     .run_if(in_state(SceneState::GameWorld).or_else(in_state(SceneState::Skills))),
             );

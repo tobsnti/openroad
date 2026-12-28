@@ -32,7 +32,9 @@ use crate::assets::textdata::questreward::{
 use crate::assets::textdata::regiontitles::RegionTitles;
 use crate::assets::textdata::shops::{ShopLayout, ShopTable};
 use crate::assets::textdata::skilldata::{SkillData, SkillDataRow};
-use crate::assets::textdata::skilleffect::{parse_skilleffect, SkillEffectTable, SkillEntry};
+use crate::assets::textdata::skilleffect::{
+    parse_skilleffect, CharacterEffects, SkillEffectTable, SkillEntry,
+};
 use crate::assets::textdata::skillgroup::SkillGroupTable;
 use crate::assets::textdata::teleport::{GateBuilding, TeleportInfo, TeleportLink, TeleportTable};
 use crate::assets::textdata::uisystem::UiSystemText;
@@ -263,13 +265,15 @@ impl ClientSkillEffects {
             .map(|&idx| &table.skills[idx])
     }
 
-    /// The object of a character's rows in `effectsound.txt`. Most copies of a
-    /// monster have none of their own, but that of the monster they are copies of.
-    pub fn sound_class(&self, character: &CharacterDataRow) -> Option<&str> {
-        let classes = &self.0.as_ref()?.sound_classes;
-        let own = classes.get(character.code_name());
-        own.or_else(|| classes.get(character.org_obj_code()?))
-            .map(String::as_str)
+    /// The row of a character. Most copies of a monster have that of the monster they are
+    /// copies of. Who has neither, such as a robber, has the first of the sheet, a
+    /// player's [F OpenVSRO, e404152d5].
+    pub fn character(&self, character: Option<&CharacterDataRow>) -> Option<&CharacterEffects> {
+        let characters = &self.0.as_ref()?.characters;
+        let own = character.and_then(|row| characters.get(row.code_name()));
+        let original = || characters.get(character?.org_obj_code()?);
+        own.or_else(original)
+            .or_else(|| characters.get("CHAR_CH_MAN_ADVENTURER"))
     }
 
     /// The unique `.bsr` MODEL paths referenced by skill emissions (bow

@@ -1814,7 +1814,7 @@ fn spawn_arrow_effects(
 /// authored explosion of a projectile on arrival, or an `AT_TARGET` row's
 /// secondary burst. Oriented by [`shot_rotation`] from `from` (the caster) so
 /// the burst faces along the incoming shot rather than a fixed world axis.
-fn spawn_impact_effect(
+pub(crate) fn spawn_impact_effect(
     commands: &mut Commands,
     asset_server: &AssetServer,
     efp: &str,
@@ -1910,11 +1910,6 @@ pub fn spawn_cast_effects(
                 .unwrap_or(swing.wrapper)
         };
 
-        // The aniset DamageEfp is played at the target only when the effectset
-        // carries no target impact (bow skills); track that and when the hit
-        // lands (arrow arrival for projectiles, else the last shot keytime).
-        let mut has_target_impact = false;
-        let mut projectile_arrival: Option<f32> = None;
         // The READY nocked arrow, so the SHOT projectile can launch exactly
         // where the nock is at release (READY rows precede SHOT rows in the
         // effectset; the authored bone is the fallback).
@@ -2057,7 +2052,6 @@ pub fn spawn_cast_effects(
                         },
                     );
                     let arrival = delay + flight_secs;
-                    projectile_arrival = Some(arrival);
                     if let Some(sound) = &emission.arrival_sound {
                         sound_in(arrival, swing.wrapper, sound, &mut commands);
                     }
@@ -2071,7 +2065,6 @@ pub fn spawn_cast_effects(
                             to + emission.target_offset - Vec3::Y * EFFECT_MID_HEIGHT,
                             arrival,
                         );
-                        has_target_impact = true;
                     }
                 } else if is_target_directed {
                     // A target-directed MODEL. The `.bsr` test above runs
@@ -2098,7 +2091,6 @@ pub fn spawn_cast_effects(
                         Visibility::Inherited,
                         name,
                     ));
-                    has_target_impact = true;
                 } else {
                     // A held arrow model (the nocked READY arrow during the
                     // draw), on the draw hand. Position rides the animated
@@ -2214,7 +2206,6 @@ pub fn spawn_cast_effects(
                         target + emission.target_offset,
                         delay + flight_secs,
                     );
-                    has_target_impact = true;
                 }
                 continue;
             }
@@ -2235,7 +2226,6 @@ pub fn spawn_cast_effects(
                     );
                     continue;
                 };
-                has_target_impact = true;
                 // A MOV type on an AT_TARGET row flies the object from
                 // StartOffset to TargetOffset around the target itself —
                 // Snow Storm's icicle rain authors (x,100,z) → (x,0,z) with
@@ -2339,13 +2329,6 @@ pub fn spawn_cast_effects(
             // `commands/mod.rs`): `ChildOf(bone)` with the raw authored offset,
             // no per-effect mirror (inherited once through the character
             // hierarchy). The bone falls back to the wrapper when unnamed.
-            //
-            // A SHOT-phase AT_ONE_FOLLOW row IS the skill's authored hit
-            // presentation — without counting it, the aniset damage_efp
-            // fallback fired a SECOND burst at the target on top of it.
-            if matches!(emission.phase, EffectPhase::Shot) && emission.act_type == "AT_ONE_FOLLOW" {
-                has_target_impact = true;
-            }
             let mut cmd = commands.spawn((
                 DelayedEffect {
                     handle: handle.clone(),
@@ -2367,37 +2350,6 @@ pub fn spawn_cast_effects(
                     },
                 ));
             }
-        }
-
-        // Impact burst: when the effectset has no target-anchored effect (bow
-        // skills — the arrow is their only emission), play the aniset DamageEfp
-        // at the target when the hit lands (arrow arrival, else the last shot
-        // keytime). Melee skills carry an `AT_DMG_POS` impact and are skipped.
-        if let (false, Some(efp), Some(to)) =
-            (has_target_impact, &entry.aniset.damage_efp, target_pos)
-        {
-            let impact_delay = projectile_arrival.unwrap_or_else(|| {
-                swing.charge_secs + swing.hit_times.last().copied().unwrap_or(0.0)
-            });
-            let handle: Handle<crate::assets::efp::JMXVEFF> =
-                asset_server.load(format!("particles://{efp}"));
-            commands.spawn((
-                DelayedEffect {
-                    handle: handle.clone(),
-                    timer: Timer::from_seconds(impact_delay, TimerMode::Once),
-                },
-                TimedEffect::new(impact_delay + EMISSION_LINGER_SECS),
-                Transform::from_translation(to + Vec3::Y * EFFECT_MID_HEIGHT)
-                    .with_rotation(shot_rotation(caster_pos, to))
-                    .with_scale(SRO_MIRROR),
-                Visibility::Visible,
-                Name::new(format!("skill impact: {efp}")),
-                OneShotEffect,
-                OneShotCastEffect {
-                    handle,
-                    start_delay: impact_delay,
-                },
-            ));
         }
     }
 }
