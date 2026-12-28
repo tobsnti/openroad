@@ -11,9 +11,10 @@ use packets::agent::siege::SiegeUpdate;
 use sro_textdata::characterdata::StructureKind;
 use sro_textdata::teleport::TeleportInfo;
 
-use super::{announce, defends, hold, kin, structures};
+use super::{announce, defends, hold, kin, status, structures};
 use super::{tell_all, tell_everybody, tell_those_in, those_in};
 use crate::features::travel::api::{arrival, start_teleport};
+use crate::outfit::in_suit;
 use crate::registrar::Registrar;
 use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::world::World;
@@ -33,9 +34,14 @@ const SEALED: u16 = 0x3040;
 /// It is the heart, whose seal broke less than [`SEAL_STEPS`] ago.
 const SEAL_BREAKS: u16 = 0x3046;
 
-/// Why a teleporter sends nobody into a fortress in a war: only guilds go there, and no attacker
-/// for [`SHUT_STEPS`] after somebody took it [F OpenVSRO, e404152d5].
+/// Why a teleporter does not send a character into a fortress, each [F OpenVSRO, e404152d5]: it
+/// wears the suit of a job.
+const IN_SUIT: u16 = 0x1C1A;
+/// There is war, and its side has no place left.
+const FULL: u16 = 0x1C1B;
+/// There is war, and it has no guild.
 const NO_GUILD: u16 = 0x1C1C;
+/// It would attack, and somebody took the fortress less than [`SHUT_STEPS`] ago.
 const SHUT: u16 = 0x1C1E;
 
 /// These times are the original's [F OpenVSRO, e404152d5].
@@ -291,12 +297,31 @@ fn foes(world: &World, a: u32, b: u32) -> bool {
 /// Why no teleporter sends the character `uid` to the point `to`, if it is in a fortress.
 fn shut(world: &World, uid: u32, to: &TeleportInfo) -> Option<u16> {
     let fortress = world.refdata().fortress_at(to.region)?;
+    if in_suit(&world.player(uid)?.character) {
+        return Some(IN_SUIT);
+    }
     if !is_on(world) {
         return None;
     }
     if world.guild_of(uid).is_none() {
         return Some(NO_GUILD);
     }
+    let own = defends(world, uid, fortress);
     let [shut, _] = waits(world, fortress);
-    (shut.is_some() && !defends(world, uid, fortress)).then_some(SHUT)
+    if shut.is_some() && !own {
+        return Some(SHUT);
+    }
+    is_full(world, fortress, own).then_some(FULL)
+}
+
+/// Whether those who defend the fortress, or the others, have no place left in it. Each side has
+/// half of them, and the others have all while nobody holds it [F OpenVSRO, e404152d5].
+fn is_full(world: &World, fortress: u32, defenders: bool) -> bool {
+    let mut rows = world.refdata().fortresses().iter();
+    let row = rows.find(|row| row.id == fortress);
+    let places = row.map_or(0, |row| row.places as usize);
+    let is_held = status(world, fortress).guild_id != 0;
+    let side = those_in(world, fortress);
+    let side = side.filter(|uid| defends(world, *uid, fortress) == defenders);
+    side.count() >= if is_held { places / 2 } else { places }
 }
