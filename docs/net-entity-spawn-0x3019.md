@@ -350,7 +350,7 @@ the row itself gives in percent, which pets have as well:
 | Value | Class | Client effect |
 |---|---|---|
 | 0 | normal | — |
-| 1 | champion | ×1.5 scale, swaps to `_champ.bmt` recolor |
+| 1 | champion | ×1.5 scale, material set 2 unless its row names set 3 or 4 |
 | 3 | unique | world-boss marker (`UniqueMonster`), dedicated characterdata row |
 | 4 | giant | ×3.0 scale |
 | 5 | titan | — |
