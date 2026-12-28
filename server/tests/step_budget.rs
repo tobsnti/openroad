@@ -291,19 +291,26 @@ fn the_step_of_a_busy_world_stays_within_its_budget() {
     load.check(9_000, &budget);
 }
 
+/// The numbers in the variable `name`, or `default` when it is not set.
+fn knob(name: &str, default: &[usize]) -> Vec<usize> {
+    let set = std::env::var(name).ok();
+    let set = set.map(|set| set.split(',').map(|n| n.parse().unwrap()).collect());
+    set.unwrap_or_else(|| default.to_vec())
+}
+
 /// MESSUNG: so viele Leute auf einem Platz, die einander alle sehen.
 #[test]
 #[ignore = "measures"]
 fn a_crowd_is_measured() {
     let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
-    for many in [100, 300, 500] {
+    for many in knob("MANY", &[100, 300, 500]) {
         let started = Instant::now();
         let mut load = Load::new(many, vec![REGION], 0);
         load.within = 650..1270;
         eprintln!("== {many} in {} ms", started.elapsed().as_millis());
         let (mut heard, mut steps, mut taken) = (Vec::new(), Vec::new(), Vec::new());
         let (mut made, mut frames, mut bytes) = (Vec::new(), Vec::new(), Vec::new());
-        for step in 0..900 {
+        for step in 0..knob("STEPS", &[900])[0] {
             let before = ALLOCATIONS.load(Ordering::Relaxed);
             let at = Instant::now();
             for n in (0..many).filter(|n| step % WALK_EVERY == n % WALK_EVERY) {
@@ -348,7 +355,7 @@ fn a_battle_is_measured() {
     let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
     let textdata = std::env::var("OPENROAD_TEXTDATA_DIR").expect("OPENROAD_TEXTDATA_DIR");
     let weapon: u32 = std::env::var("WEAPON").unwrap().parse().unwrap();
-    for many in [100, 300, 500] {
+    for many in knob("MANY", &[100, 300, 500]) {
         let refdata = RefData::load(Path::new(&textdata)).expect("the textdata loads");
         let mut store = MemoryStore::default();
         for n in 0..many {
@@ -372,7 +379,7 @@ fn a_battle_is_measured() {
         eprintln!("== battle of {many}, {} monsters", world.monsters().count());
         let (mut heard, mut steps, mut taken, mut frames) = (vec![], vec![], vec![], vec![]);
         let mut kinds = std::collections::BTreeMap::<u16, u64>::new();
-        for step in 0..900 {
+        for step in 0..knob("STEPS", &[900])[0] {
             let at = Instant::now();
             for n in (0..many).filter(|n| step % 60 == n % 60) {
                 let Some(Phase::Game { uid, .. }) = world.phase(sessions[n]) else {
