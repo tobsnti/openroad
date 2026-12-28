@@ -53,6 +53,12 @@ pub fn open_name_box(npc: u32, boxes: &BoxBuilder, commands: &mut Commands) {
     });
 }
 
+/// Whether a name has only letters that one may have. Which words it may not have, the server
+/// knows.
+pub fn may_be_a_name(name: &str) -> bool {
+    name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
 /// A name of the wrong length leaves the box open and its field ready to type in, one with a letter
 /// no guild may have closes it [F OpenVSRO, e404152d5].
 fn on_name_button(
@@ -78,7 +84,7 @@ fn on_name_button(
             focus.set(field, FocusCause::Navigated);
             return;
         }
-        if name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        if may_be_a_name(&name) {
             pending.0 = Some(Question::GuildName { npc: place.0, name });
         } else {
             refusals.write(Refusal::Guild(GUILD_NAME_NOT_ALLOWED));
