@@ -13,6 +13,7 @@ use rand::Rng;
 
 use super::{Blow, DamagePopup};
 use crate::assets::textdata::effectsound::SoundAddress;
+use crate::assets::textdata::skilleffect::CharacterEffects;
 use crate::plugins::animation_sounds::WorldSound;
 use crate::plugins::audio_events::pick_variant;
 use crate::plugins::net::entities::{BodyState, CharacterRef, RemoteEntity};
@@ -41,9 +42,28 @@ impl FighterItem<'_, '_> {
     }
 
     /// The skills that run at it.
-    fn running(&self) -> impl Iterator<Item = &str> {
+    pub(super) fn running(&self) -> impl Iterator<Item = &str> {
         let buffs = self.buffs.into_iter().flat_map(|buffs| &buffs.0);
         buffs.map(|buff| buff.codename.as_str())
+    }
+
+    /// The strongest of its blow and the skills that run at it, of those that show
+    /// something at who is hit. The last of equals counts, and the blow is the last to
+    /// begin.
+    pub(super) fn strikes_with<'a>(&'a self, blow: &'a str, tables: &Tables) -> &'a str {
+        let priority = |skill: &&str| {
+            let aniset = &tables.skill_effects.get(skill)?.aniset;
+            aniset.damage_efp.as_ref().map(|_| aniset.priority)
+        };
+        let running = self.running().chain([blow]);
+        running.max_by_key(priority).unwrap_or(blow)
+    }
+
+    /// Its row of `characterInfo`.
+    pub(super) fn effects<'a>(&self, tables: &'a Tables) -> Option<&'a CharacterEffects> {
+        let id = self.character.map(|character| character.0 as i32);
+        let row = id.and_then(|id| tables.character_data.get(&id));
+        tables.skill_effects.character(row)
     }
 }
 
@@ -117,13 +137,7 @@ fn blow_addresses(
     let Some(own) = tables.skill_data.look(blow.skill) else {
         return Vec::new();
     };
-    // The last of the strongest counts, and the blow is the last to begin.
-    let priority = |skill: &&str| {
-        let aniset = &tables.skill_effects.get(skill)?.aniset;
-        aniset.damage_efp.as_ref().map(|_| aniset.priority)
-    };
-    let running = attacker.running().chain([own]);
-    let skill = running.max_by_key(priority).unwrap_or(own);
+    let skill = attacker.strikes_with(own, tables);
     let of_skill = |object: &str, handle: &str| SoundAddress::new(object, handle).with_skill(skill);
 
     if attacker.is_player() {
@@ -135,10 +149,7 @@ fn blow_addresses(
             (false, false) => hit.with_skill(skill),
         }];
     }
-    let class = attacker.character.and_then(|character| {
-        let row = tables.character_data.get(&(character.0 as i32))?;
-        tables.skill_effects.sound_class(row)
-    });
+    let class = attacker.effects(tables).map(|row| row.sound_class.as_str());
     let critical = critical.then_some("SND_CRIDMG");
     let handles = critical.into_iter().chain(["SND_DMG"]);
     let of_class = handles.filter_map(|handle| Some(of_skill(class?, handle)));
@@ -148,7 +159,7 @@ fn blow_addresses(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use bevy::ecs::system::RunSystemOnce;
 
     use super::*;
@@ -162,11 +173,11 @@ mod tests {
         ClientCharacterData, ClientEffectSounds, ClientSkillData, ClientSkillEffects,
     };
 
-    const SMASH: u32 = 3;
+    pub(crate) const SMASH: u32 = 3;
     const COPY_OF_BITE: u32 = 5;
     const COPY_OF_TIGER: u32 = 1948;
 
-    fn line(width: usize, cells: &[(usize, &str)]) -> String {
+    pub(crate) fn line(width: usize, cells: &[(usize, &str)]) -> String {
         let mut line = vec!["0"; width];
         for &(at, cell) in cells {
             line[at] = cell;
@@ -232,7 +243,7 @@ mod tests {
         world
     }
 
-    fn runs(skill: &str) -> ActiveBuffs {
+    pub(crate) fn runs(skill: &str) -> ActiveBuffs {
         ActiveBuffs(vec![BuffInstance {
             codename: skill.to_string(),
             timer: Timer::default(),
@@ -244,7 +255,7 @@ mod tests {
         }])
     }
 
-    fn hit(attacker: Entity, skill: u32, victim: Entity) -> DamagePopup {
+    pub(crate) fn hit(attacker: Entity, skill: u32, victim: Entity) -> DamagePopup {
         DamagePopup {
             anchor: victim,
             world: Vec3::ZERO,
