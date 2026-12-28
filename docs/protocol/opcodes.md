@@ -483,16 +483,21 @@ carried as `unk_*`. `0x7113` stays unwired.
 | `0xB112` | GuildWarEndAck | S→C | wired | shared ack form |
 | `0xB114` | GuildWarRewardAck | S→C | wired | `u32` compensation on success |
 
-## Fortress war (`packets/src/agent/siege.rs`)
+## Fortress war (`packets/src/agent/siege.rs`, `siege_request.rs`)
 
 `0x385F` is a `u8` kind with a body of its own. The original's client has one for each of the
 kinds 0 to 22 and 49 to 52. Our capture is from peace and has two of them: 0, all fortresses,
 where nobody holds one (`1 + 1 + 3 x 28 + 1 + 4 = 91` bytes), and 52. What the fields of a held
 fortress are, and all kinds but 0 and 52, is `[F OpenVSRO, e404152d5]`.
 
+`0x705E` carries every request that the windows of a fortress make: a `u32` target, a `u8` kind
+from 0 to 32 and the fields of the kind. The target is the NPC, and for the kinds 22 and 23 the
+guard or the barricade itself. All of it is `[F OpenVSRO, e404152d5]`; no capture has one.
+
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
 | `0x385F` | SiegeUpdate | S→C | experimental | 0 all fortresses, 1 to 6 and 9 the notices of the war, 7 a tax rate, 8 a guild takes a fortress, 10 the seal of the heart has fallen, 11 a structure changes (the guild of a command post is behind it when it has one, else the body ends), 12 and 13 an application is taken or taken back, 14 a new rank, 15 all structures, 16 the defenders, 17 kills and deaths, 18 the hired helpers, 19 and 20 the reward, 21 and 22 the cave, 49 to 52 the times of the taxes and of the applications |
+| `0x705E` | SiegeRequest | C→S | experimental | the kinds: 0 to 5 the tax chest, the rate and the helpers, 6 to 8 the application for the war, 9 to 12 and 24 the structures, 13 to 20 the smith and the trainer, 21 a gate, 22 and 23 a guard or a barricade, 25 to 28 the greeting, the points and the blessing, 29 to 32 the cave. A withdrawal (8) has the side behind the fortress when the original's client sends it |
 
 ## Academy (`packets/src/agent/academy.rs`, `academy_match.rs`)
 
