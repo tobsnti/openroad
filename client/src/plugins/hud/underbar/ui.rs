@@ -850,7 +850,7 @@ pub(super) fn icon_path(action: SlotAction, tables: &Tables) -> Option<String> {
         SlotAction::Item { ref_id } => tables.item_data.get(&(ref_id as i32))?.icon_path(),
         SlotAction::Action { command } => {
             let command = tables.action_commands.get(command)?;
-            Some(format!("media://{}", command.icon))
+            Some(sro_textdata::media_path(&command.icon))
         }
     }
 }
