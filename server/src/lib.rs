@@ -56,6 +56,7 @@ pub mod world;
 /// and fixtures.
 pub use features::combat::api::kill;
 pub use features::gm::api::set_level as set_gm_level;
+pub use features::mall::api::grant as grant_silk;
 pub use features::migrations;
 pub use features::progress::api::grant_exp;
 pub use features::siege::api::{begin as begin_war, end as end_war, give as give_fortress};

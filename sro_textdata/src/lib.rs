@@ -23,6 +23,7 @@ pub mod itemkinds;
 pub mod leveldata;
 pub mod magicoption;
 pub mod magicoptionassign;
+pub mod mall;
 pub mod mallmenu;
 pub mod manifest;
 pub mod masterydata;

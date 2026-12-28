@@ -673,6 +673,12 @@ packets! {
     0x3052 => InventoryItemDurabilityUpdate { s2c },
     0x3092 => InventoryCapacityUpdate { s2c },
 
+    // The item mall (agent/mall.rs). A buy there is op 24 of 0x7034, and the
+    // silk that is left comes with 0x3153.
+    0x3154 => SilkNotice { s2c },
+    0x711A => SilkHistoryRequest { c2s, rate: Rare },
+    0xB11A => SilkHistoryResponse { s2c },
+
     // Item use (0x704C = CLIENT_ITEM_USE per SilkroadDoc). The request body is
     // switched on the item's class — three variants read off the original's two
     // builders (#454). The 0xB04C response and the 0x305C effect after it have

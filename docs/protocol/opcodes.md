@@ -827,6 +827,20 @@ some when it is struck dead (`0x30C9` arm 3). With a new level it is another mod
 `0x706C CLIENT_PET_DESTROY` shares its number with `PartyMatchListRequest` above,
 and one opcode maps to one type.
 
+## Item mall (`packets/src/agent/mall.rs`)
+
+A buy in the mall has no opcode of its own: it is sub-op 24 of `0x7034`, `{u16 group, u8 shop,
+u8 tab, u8 slot, u16-length package name, u16 quantity, u64 points, u32 package id}`, answered on
+`0xB034` with `{u16 group, u8 shop, u8 tab, u8 slot, u8 n, n × u8 bag slot, u16 quantity,
+n × rent block}`. The new balance (`0x3153`) comes before it. All of it is
+`[F OpenVSRO, e404152d5]`, no capture.
+
+| Opcode | Name | Direction | Status | Notes |
+|---|---|---|---|---|
+| `0x3154` | SilkNotice | S→C | wired | the account's silk changed: `{u8 reason, u8 kind, u32 amount}`, the kinds in the order of `0x3153`. The reason picks the line of the chat |
+| `0x711A` | SilkHistoryRequest | C→S | wired | what silk the account got: `{u8 list, u8 period}`, list 1 its own and 2 its gift silk, period 1 to 4 a day, a week, a month and three months, `0xFF` the window closed before the answer |
+| `0xB11A` | SilkHistoryResponse | S→C | wired | `{u8 list, u8 unread, u8 result}`, and with result 0 `{u16 n, n × {u32 amount, u32 packed date}}` |
+
 ## Player exchange / trade
 
 The layouts were read from the original client's parser and builder; the trades recorded

@@ -23,6 +23,7 @@ mod letters;
 mod lobby;
 mod login;
 mod loot;
+pub(crate) mod mall;
 mod monster;
 pub(crate) mod movement;
 mod npc;
@@ -71,6 +72,7 @@ fn register(r: &mut Registrar) {
     lobby::register(r);
     login::register(r);
     loot::register(r);
+    mall::register(r);
     monster::register(r);
     mount::register(r);
     movement::register(r);

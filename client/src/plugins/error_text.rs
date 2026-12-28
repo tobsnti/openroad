@@ -88,8 +88,8 @@ pub struct ErrorRow {
 /// refused or called off, by 0xB081 to 0xB084 and 0x3088. The rows are the codes with
 /// a text that our server refuses with what this client can ask for. Our server's
 /// other codes (`0x0002`, `0x0004`, `0x0005`, `0x1806`, `0x1809`, `0x181B`,
-/// `0x181D`, `0x1824`, `0x182D`, `0x1842`, `0x1864`, `0x1869`, `0x1C0D`) have none in
-/// the original either [F OpenVSRO, e404152d5].
+/// `0x181D`, `0x1824`, `0x182D`, `0x1842`, `0x1864`, `0x1869`, `0x18AB`, `0x1C0D`) have
+/// none in the original either [F OpenVSRO, e404152d5].
 const ITEM_OPERATION: &[ErrorRow] = &[
     ErrorRow {
         code: 0x0003,
@@ -486,6 +486,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_MSG_COS_CANT_SUMMON_DUPLICATE_PETTYPE",
         fallback: "Same type of summon items cannot be used.",
+    },
+    ErrorRow {
+        code: 0x18AA,
+        shown: Shown::Both,
+        key: "UIIT_MSG_SILKMALL_SOLDOUT_ITEM",
+        fallback: "Already sold out",
     },
     ErrorRow {
         code: 0x18AF,

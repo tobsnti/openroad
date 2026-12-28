@@ -17,6 +17,7 @@ use byteorder::ReadBytesExt;
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 
 use crate::agent::character_data::{InventoryItem, ItemClassResolver};
+use crate::agent::mall::MallBuyRequest;
 use crate::SubKind;
 
 use sro_macro::ByteSize;
@@ -78,6 +79,8 @@ pub enum InventoryOperationRequest {
     BuyIntoPet(CargoBuyRequest),
     #[sro_packet(value = 20)]
     SellFromPet(CargoSellRequest),
+    #[sro_packet(value = 24)]
+    BuyFromMall(MallBuyRequest),
     #[sro_packet(value = 26)]
     PetToInventory(PetBagTakeRequest),
     #[sro_packet(value = 27)]
@@ -1045,6 +1048,17 @@ pub enum InventoryOperationResult {
         destinations: Vec<u8>,
         quantity: u16,
     },
+    /// Op 24 — `quantity` of the good that a [`MallBuyRequest`] names landed in the
+    /// `destinations` of the bag. The rent of the goods behind it is always none here
+    /// `[F OpenVSRO, e404152d5]`.
+    BuyFromMall {
+        group: u16,
+        shop: u8,
+        tab: u8,
+        slot: u8,
+        destinations: Vec<u8>,
+        quantity: u16,
+    },
     /// Op 20 — what op 9 has, after the pet's unique id: `number` is as in
     /// [`Self::sold_buyback`] `[F OpenVSRO, e404152d5]`.
     SellFromPet {
@@ -1455,6 +1469,17 @@ impl TryFrom<Bytes> for InventoryOperationResponse {
                     quantity: u16::from_le_bytes([value[quantity], value[quantity + 1]]),
                 }
             }
+            24 if value.len() >= 8 && value.len() >= 10 + usize::from(value[7]) => {
+                let quantity = 8 + usize::from(value[7]);
+                InventoryOperationResult::BuyFromMall {
+                    group: u16::from_le_bytes([value[2], value[3]]),
+                    shop: value[4],
+                    tab: value[5],
+                    slot: value[6],
+                    destinations: value[8..quantity].to_vec(),
+                    quantity: u16::from_le_bytes([value[quantity], value[quantity + 1]]),
+                }
+            }
             20 if value.len() >= 14 => InventoryOperationResult::SellFromPet {
                 cos_unique_id: u32::from_le_bytes(value[2..6].try_into().unwrap()),
                 slot: value[6],
@@ -1662,6 +1687,21 @@ impl From<InventoryOperationResponse> for Bytes {
                 buf.put_u8(destinations.len() as u8);
                 buf.put_slice(&destinations);
                 buf.put_u16_le(quantity);
+            }
+            Some(InventoryOperationResult::BuyFromMall {
+                group,
+                shop,
+                tab,
+                slot,
+                destinations,
+                quantity,
+            }) => {
+                buf.put_u8(24);
+                buf.put_u16_le(group);
+                buf.put_slice(&[shop, tab, slot, destinations.len() as u8]);
+                buf.put_slice(&destinations);
+                buf.put_u16_le(quantity);
+                buf.put_bytes(0, 4 * destinations.len());
             }
             Some(InventoryOperationResult::SellFromPet {
                 cos_unique_id,

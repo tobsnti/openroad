@@ -10,13 +10,15 @@ use packets::agent::inventory::{
     ExchangeGoldRequest, ExchangePutRequest, ExchangeTakeBackRequest, InventoryOperationRequest,
     InventoryOperationResponse, InventoryOperationResult,
 };
+use packets::agent::mall::MallBuyRequest;
 use packets::{Packet, SubKind};
 
 use crate::features::movement::api as movement;
 use crate::registrar::{Body, Phases, Registrar};
 use crate::world::World;
 
-/// The dead move nothing [F OpenVSRO, e404152d5]. The client shows no text.
+/// The dead move nothing, but they may buy in the item mall [F OpenVSRO, e404152d5].
+/// The client shows no text.
 const DEAD: u16 = 2;
 /// The character has a stall, or trades and asks for something else
 /// [F OpenVSRO, 3fd41c714].
@@ -99,7 +101,8 @@ pub(crate) fn answer(done: Result<InventoryOperationResult, u16>) -> Packet {
 /// occupation is 4 with a stall of its own, and 2 or 7 in a trade
 /// (`server/data/msgfilter.tsv`).
 fn allowed(world: &World, uid: u32, kind: u8) -> Result<(), u16> {
-    if world.player(uid).is_some_and(|player| player.dead) {
+    let dead = world.player(uid).is_some_and(|player| player.dead);
+    if dead && kind != MallBuyRequest::KIND {
         return Err(DEAD);
     }
     match world.occupation(uid) {

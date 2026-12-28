@@ -1713,6 +1713,7 @@ pub(crate) mod testing {
     pub(crate) fn store(goods: &[&str]) -> ShopLayout {
         let goods = goods.iter().zip(0..).map(|(code, slot)| ShopGood {
             slot,
+            package: format!("PACKAGE_{code}"),
             item_codename: code.to_string(),
             opt_level: 0,
             price: 100,
