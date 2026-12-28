@@ -63,7 +63,11 @@ impl Plugin for StallPlugin {
                     )
                         .chain(),
                     ui::spawn_stall_window.run_if(ui::open_pending_stall),
-                    (ui::refresh_stall_window, ui::track_stall_hover),
+                    (
+                        ui::open_bag_with_stall,
+                        ui::refresh_stall_window,
+                        ui::track_stall_hover,
+                    ),
                     (chat::build_chat, chat::refresh_chat).chain(),
                     // after the window, so a drop sees this frame's hover and
                     // the box is rebuilt in the same frame it is raised
