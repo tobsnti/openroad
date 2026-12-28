@@ -611,7 +611,10 @@ fn refusal_at_start(world: &World, uid: u32, session: SessionId, attack: Attack)
     let refusal = refusal.or(lost.then_some(NO_TARGET));
     let barred = || match &buff {
         Some(buff) => buff::barred(world, uid, buff, attack.target?),
-        None => buff::refused(world, uid, &resolve(world, uid, attack.skill)?, attack.target?),
+        None => {
+            let skill = resolve(world, uid, attack.skill)?;
+            buff::refused(world, uid, &skill, attack.target?)
+        }
     };
     refusal.or_else(barred)
 }
