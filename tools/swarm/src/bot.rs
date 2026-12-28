@@ -21,6 +21,7 @@ use packets::login::{LoginRequest, LoginResponse};
 use packets::Packet;
 
 use crate::accounts::{Account, Place};
+use crate::fight::Fighter;
 use crate::link::{Link, LinkError};
 use crate::probe::{self, Probe};
 use crate::scene::{Action, CueAction, Rng, Scene, Start};
@@ -48,6 +49,8 @@ pub struct Bot {
     pub link: Link,
     pub name: String,
     pub timings: Timings,
+    /// Its part in the scene's fight.
+    pub fighter: Option<Fighter>,
     rng: Rng,
     sitting: bool,
     chat_index: u8,
@@ -223,6 +226,7 @@ impl Bot {
             first_emote: None,
             script: scene.script(number),
             script_next: 0,
+            fighter: None,
             timings: Timings {
                 gateway: gateway_time,
                 agent: agent_time,
@@ -240,8 +244,11 @@ impl Bot {
             let left = end.saturating_duration_since(Instant::now());
             match self.link.poll(left).map_err(|e| e.to_string())? {
                 None => break,
-                Some((opcode, _)) => {
+                Some((opcode, data)) => {
                     self.seen.insert(opcode);
+                    if let Some(fighter) = &mut self.fighter {
+                        fighter.hear(Instant::now(), opcode, &data);
+                    }
                     match opcode {
                         GAME_RESET => send(&mut self.link, GameResetComplete)?,
                         CHARACTER_DATA_END => send(&mut self.link, GameReady)?,
@@ -300,6 +307,29 @@ impl Bot {
         Ok(())
     }
 
+    /// When the scene's clock began to run.
+    fn signal(&self, scene: &Scene, ready: Option<Instant>) -> Option<Instant> {
+        match scene.start {
+            Start::Ready => ready,
+            Start::FirstEmote => self.first_emote,
+        }
+    }
+
+    /// What it does in the fight now.
+    pub fn fight(
+        &mut self,
+        now: Instant,
+        scene: &Scene,
+        ready: Option<Instant>,
+    ) -> Result<(), String> {
+        let signal = self.signal(scene, ready);
+        let frames = self.fighter.iter_mut().flat_map(|f| f.act(now, signal));
+        for packet in frames {
+            send(&mut self.link, packet)?;
+        }
+        Ok(())
+    }
+
     /// The cues of the script that are due, `start` seconds after which the clock runs.
     pub fn play_script(
         &mut self,
@@ -307,11 +337,7 @@ impl Bot {
         scene: &Scene,
         ready: Option<Instant>,
     ) -> Result<(), String> {
-        let start = match scene.start {
-            Start::Ready => ready,
-            Start::FirstEmote => self.first_emote,
-        };
-        let Some(start) = start else {
+        let Some(start) = self.signal(scene, ready) else {
             return Ok(());
         };
         while let Some((at, cue)) = self.script.get(self.script_next).cloned() {

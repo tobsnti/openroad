@@ -5,8 +5,8 @@
 //! differs from `konto`, `server/src/main.rs`); the swarm reads the same file
 //! and logs in as every account whose user name starts with a prefix
 //! (`schwarm` unless told otherwise). Besides the name and the password it
-//! takes from the file where the character stands (`steht`) and an optional
-//! `probe`, the frames the bot sends once it is in the world.
+//! takes from the file where the character stands (`steht`), its weapon and an
+//! optional `probe`, the frames the bot sends once it is in the world.
 
 use serde_json::Value;
 
@@ -26,6 +26,8 @@ pub struct Account {
     pub place: Option<Place>,
     /// The frames sent once after `GameReady`, in the notation of `NETCHECK_PROBE`.
     pub probe: String,
+    /// The code name of what the character holds (`ITEM_CH_SWORD_07_A`), empty for nothing.
+    pub weapon: String,
 }
 
 fn place(character: &Value) -> Option<Place> {
@@ -39,7 +41,14 @@ fn place(character: &Value) -> Option<Place> {
     })
 }
 
-/// The accounts of `fixture` whose user name starts with `prefix`, in the order of their names.
+fn weapon(character: &Value) -> Option<&str> {
+    let worn = character.get("ausruestung")?.as_array()?;
+    let held = worn.iter().find(|item| item["platz"] == 6)?;
+    held["codename"].as_str()
+}
+
+/// The accounts of `fixture` whose user name starts with `prefix` or, if it names several
+/// (`rot,blau`), with one of them, in the order of their names.
 pub fn from_fixture(fixture: &Value, prefix: &str) -> Result<Vec<Account>, String> {
     let entries = fixture
         .as_object()
@@ -57,7 +66,7 @@ pub fn from_fixture(fixture: &Value, prefix: &str) -> Result<Vec<Account>, Strin
         let (Some(user), Some(password)) = (text(entry, "name"), text(entry, "passwort")) else {
             return Err(format!("{key} has no name or no passwort"));
         };
-        if !user.starts_with(prefix) {
+        if !prefix.split(',').any(|prefix| user.starts_with(prefix)) {
             continue;
         }
         let character = entries.get(&format!("charakter{}", &key["konto".len()..]));
@@ -65,6 +74,7 @@ pub fn from_fixture(fixture: &Value, prefix: &str) -> Result<Vec<Account>, Strin
             user,
             password,
             place: character.and_then(place),
+            weapon: character.and_then(weapon).unwrap_or("").to_owned(),
             probe: entry
                 .get("probe")
                 .and_then(Value::as_str)
@@ -88,7 +98,10 @@ mod tests {
             "konto_b": {"name": "test2"},
             "konto_s2": {"name": "schwarm002"},
             "konto_s1": {"name": "schwarm001", "passwort": "geheim", "probe": "7021:00"},
-            "charakter_s1": {"steht": {"region": 25256, "x": 801.3, "y": 20, "z": 487.5}},
+            "charakter_s1": {
+                "steht": {"region": 25256, "x": 801.3, "y": 20, "z": 487.5},
+                "ausruestung": [{"platz": 6, "codename": "ITEM_CH_BOW_07_A"}]
+            },
             "charakter": {"name": "x"}
         });
         let accounts = from_fixture(&fixture, "schwarm").unwrap();
@@ -99,7 +112,9 @@ mod tests {
         assert_eq!(named, [("schwarm001", "geheim"), ("schwarm002", "test")]);
         assert_eq!(accounts[0].probe, "7021:00");
         assert_eq!(accounts[0].place.unwrap().region, 25256);
+        assert_eq!(accounts[0].weapon, "ITEM_CH_BOW_07_A");
         assert_eq!(accounts[1].place, None);
+        assert_eq!(from_fixture(&fixture, "x,schwarm").unwrap().len(), 2);
     }
 
     #[test]

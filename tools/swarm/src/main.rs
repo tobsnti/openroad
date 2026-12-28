@@ -12,10 +12,12 @@
 //! It logs in the accounts of the world file the server got (`accounts.rs`), one
 //! every `--pause-ms` (20 a second: the handshake has a time limit), lets them
 //! act for `--hold` seconds after the last one and prints one line a second:
-//! bots in the world, failures, packets in and out. A SIGTERM ends it.
+//! bots in the world, failures, packets in and out, and in a fight how many of
+//! each side stand. A SIGTERM ends it.
 
 mod accounts;
 mod bot;
+mod fight;
 mod link;
 mod probe;
 mod scene;
@@ -27,6 +29,7 @@ use std::time::{Duration, Instant};
 
 use accounts::Account;
 use bot::{Bot, Timings};
+use fight::{Field, Fighter};
 use scene::Scene;
 
 /// The scenes that come with the program, by the name `--verhalten` takes.
@@ -53,6 +56,8 @@ struct Options {
     hold: Duration,
     pause: Duration,
     scene: Scene,
+    /// What the bots of a fight know of each other.
+    field: Option<Arc<Field>>,
 }
 
 fn options(args: &[String]) -> Result<Options, String> {
@@ -104,12 +109,16 @@ fn options(args: &[String]) -> Result<Options, String> {
             accounts.len()
         ));
     }
+    let scene = Scene::parse(&scene)?;
+    let field = scene.fight.as_ref();
+    let field = field.map(|rules| Arc::new(Field::new(rules, &accounts)));
     Ok(Options {
         address: SocketAddr::new(host, port),
         accounts,
         hold: Duration::from_secs(hold),
         pause: Duration::from_millis(pause),
-        scene: Scene::parse(&scene)?,
+        scene,
+        field,
     })
 }
 
@@ -143,6 +152,8 @@ fn run_bot(number: usize, options: &Options, stats: &Stats, until: Instant) {
     };
     stats.in_world.fetch_add(1, Ordering::SeqCst);
     stats.timings.lock().expect("timings").push(bot.timings);
+    let fight = scene.fight.as_ref().zip(options.field.as_ref());
+    bot.fighter = fight.and_then(|(rules, field)| Fighter::new(rules, field, number, account));
     if let Err(why) = bot.start(scene) {
         fail(stats, &bot.name, why);
     }
@@ -155,6 +166,7 @@ fn run_bot(number: usize, options: &Options, stats: &Stats, until: Instant) {
         if let Err(why) = bot
             .play_probe(now)
             .and_then(|()| bot.play_script(now, scene, ready))
+            .and_then(|()| bot.fight(now, scene, ready))
         {
             fail(stats, &bot.name, why);
         }
@@ -191,16 +203,18 @@ fn run(options: Options) {
     let until = Instant::now() + options.pause * bots as u32 + options.hold;
     let started = Instant::now();
     let report = {
-        let stats = Arc::clone(&stats);
+        let (stats, field) = (Arc::clone(&stats), options.field.clone());
+        let standing = move || Some(format!(" standing={:?}", field.as_ref()?.standing()));
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_secs(1));
             println!(
-                "t={} in_world={} failed={} packets_in={} packets_out={}",
+                "t={} in_world={} failed={} packets_in={} packets_out={}{}",
                 started.elapsed().as_secs(),
                 stats.in_world.load(Ordering::Relaxed),
                 stats.failed.load(Ordering::Relaxed),
                 stats.packets_in.load(Ordering::Relaxed),
                 stats.packets_out.load(Ordering::Relaxed),
+                standing().unwrap_or_default(),
             );
         })
     };

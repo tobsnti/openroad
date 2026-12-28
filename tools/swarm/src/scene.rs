@@ -6,12 +6,14 @@
 //! beat (`laufen = 6`, `stehen = 4` is walking six beats in ten). **Cues**: a
 //! script by the clock, "at second 4.2 everybody plays emote 2, at 7.4 every
 //! second one laughs", for scenes in which everybody stands where the world file
-//! put it (`face_step` turns it to the centre by one step). `bot.rs` only carries
-//! an action out.
+//! put it (`face_step` turns it to the centre by one step). A **fight** (`fight.rs`)
+//! can stand beside them. `bot.rs` only carries an action out.
 
 use std::time::Duration;
 
 use serde::Deserialize;
+
+use crate::fight::Rules;
 
 #[derive(Debug, Deserialize)]
 pub struct Scene {
@@ -42,6 +44,7 @@ pub struct Scene {
     pub start: Start,
     #[serde(default)]
     pub cue: Vec<Cue>,
+    pub fight: Option<Rules>,
 }
 
 /// What starts the clock of the cues.
@@ -118,8 +121,8 @@ impl Scene {
     pub fn parse(text: &str) -> Result<Scene, String> {
         let scene: Scene = toml::from_str(text).map_err(|e| e.to_string())?;
         let w = &scene.weights;
-        if w.total() == 0 && scene.cue.is_empty() {
-            return Err("the scene has no weights and no cues".to_owned());
+        if w.total() == 0 && scene.cue.is_empty() && scene.fight.is_none() {
+            return Err("the scene has no weights, no cues and no fight".to_owned());
         }
         if w.total() > 0
             && (scene.beat_ms == 0 || scene.radius < 0 || scene.radius_z.is_some_and(|r| r < 0))
@@ -147,6 +150,7 @@ impl Scene {
                 return Err(format!("cue {i}: say has no sentences"));
             }
         }
+        scene.fight.as_ref().map_or(Ok(()), Rules::check)?;
         Ok(scene)
     }
 
@@ -292,6 +296,13 @@ emote = 5
         assert!(Scene::parse(&no_sentences).is_err());
         let two_things = FEST.replace("emote = 3", "emote = 3\nsit = true");
         assert!(Scene::parse(&two_things).is_err());
+    }
+
+    #[test]
+    fn the_scene_of_the_battle_reads() {
+        let scene = include_str!("../szenen/schlacht.toml");
+        assert!(Scene::parse(scene).unwrap().fight.is_some());
+        assert!(Scene::parse(&scene.replace("cape = 3", "cape = 6")).is_err());
     }
 
     #[test]
