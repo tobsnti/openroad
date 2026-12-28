@@ -23,6 +23,8 @@ pub enum Kind {
     Radio,
     /// A bar that shows how full something is, by cropping its art.
     Gauge,
+    /// A thumb between two arrows. Its parts come from a prototype file.
+    Slider,
     /// A line of text the player types.
     Edit,
 }
@@ -35,6 +37,7 @@ pub const CLASS_KIND: &[(&str, Kind)] = &[
     ("CIFCheckBox", Kind::Check),
     ("CIFRadioButton", Kind::Radio),
     ("CIFGauge", Kind::Gauge),
+    ("CIFHScroll_Option", Kind::Slider),
     ("CIFEdit", Kind::Edit),
 ];
 

@@ -83,6 +83,7 @@ pub struct HudLayoutPlugin;
 
 impl Plugin for HudLayoutPlugin {
     fn build(&self, app: &mut App) {
+        crate::slider::register(app);
         app.init_resource::<HudLayouts>().add_systems(
             Update,
             (
@@ -482,6 +483,13 @@ pub fn spawn_node(
         }
     }
     if let Some(kind) = kind_of(&node.class) {
+        if kind == Kind::Slider {
+            entity.insert(crate::slider::LayoutSlider {
+                class: node.class.clone(),
+                font: font.clone(),
+                scale: s,
+            });
+        }
         let art = widget_art
             .as_ref()
             .map(|(path, image)| (path.as_str(), image));

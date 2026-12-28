@@ -32,6 +32,8 @@ pub(crate) fn insert_widget(
         Kind::Radio => entity.insert(RadioGroup),
         // no input: drawn by `spawn_node` ([`crate::gauge`])
         Kind::Gauge => return,
+        // its parts come from a prototype file ([`crate::slider`])
+        Kind::Slider => return,
         // its text child is the input (`spawn_node`)
         Kind::Edit => return,
     };
@@ -275,7 +277,8 @@ mod test {
                 ("DropDown", 2),
                 ("Edit", 69),
                 ("Gauge", 63),
-                ("Radio", 11)
+                ("Radio", 11),
+                ("Slider", 3)
             ]
         );
         assert_eq!(boxes_with_on, 42);

@@ -116,6 +116,7 @@ its resinfo class (`CIF…`).
 | Button family | `CIFButton`, `CIFCloseButton`, `CIFDropDownButton` | A `bevy_ui_widgets` `Button`. Its state images lie next to its art with the endings `_focus`, `_press` and `_disable`; a missing one keeps the base image. A click is `Activate`, and so a `UiCommand` click. |
 | Check box | `CIFCheckBox` | A `Checkbox`. The `_on` image next to the data's `_off` image shows while the window sets `Checked`; the widget keeps no state of its own. It has the buttons' state images too; a click is `ValueChange<bool>`, a `UiCommand` toggle. |
 | Radio group | `CIFRadioButton` | A `RadioGroup`. The block stands for the whole group; the window adds the options as `RadioButton` children. |
+| Slider | `CIFHScroll_Option` | No art of its own. The class table names its prototype file (`ifhscroll_option.txt`); its thumb and two arrows are built under the control, from its corner. The control is a `bevy_ui_widgets` `Slider`: dragging and a click on the track are the widget's, so the scale of the window does not matter. The window says the share as for a gauge (`Gauge`, 0 to 1); the thumb sits that share along its travel. A drag or an arrow (a tenth of the range) reports the new share as a `UiCommand` value, and the window says it again. |
 | Gauge | `CIFGauge` | No input. With `Style=0` and an image: the track, a crop that the fill drives, and the art at the track's size, which the crop cuts and never squeezes. The window sets `Gauge(share)`, 0 to 1, full by default; a `0×0` rect takes the image's size. |
 
 Outside the table:

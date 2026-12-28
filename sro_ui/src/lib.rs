@@ -13,6 +13,7 @@ pub mod node;
 pub mod properties;
 pub mod scroll_bar;
 pub mod skin;
+pub mod slider;
 pub mod sound;
 pub mod strings;
 pub mod tooltip;
