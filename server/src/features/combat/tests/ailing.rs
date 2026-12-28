@@ -10,6 +10,7 @@ use packets::Packet;
 
 use super::super::ailment::{bring, helpless, still};
 use super::ailment::{FIRE, FROST, FROSTBITE, OUT, SHOCK};
+use super::bleed::BLEEDING;
 use super::foes::{crowd, heard, hp, BLUE, OF_17, RED};
 use super::kill::levels;
 use super::skill::cast as cast_on;
@@ -34,7 +35,7 @@ fn foes(line: &str) -> (World, [(SessionId, u32); 2], u32) {
 
 /// Who fights in `capes`, as [`foes`], and knows the [`CURES`]. The second has two of a
 /// pill with 36 points against a frost and a fire and 1 against else;
-/// ITEM_ETC_CURE_ALL_01 has 36 against all.
+/// ITEM_ETC_CURE_ALL_01 has 36 against all. A [`SUIT`] is there to wear.
 fn camps(line: &str, capes: &[u8]) -> (World, Vec<(SessionId, u32)>, u32) {
     let mut refdata = with_rows(levels());
     refdata.add_levels(OF_17).unwrap();
@@ -44,6 +45,10 @@ fn camps(line: &str, capes: &[u8]) -> (World, Vec<(SessionId, u32)>, u32) {
     let points = [(118, "36"), (120, "1"), (122, "36"), (124, "1"), (126, "1")];
     let pill = row(161, &[&named[..], &kind, &points].concat());
     refdata.add_items(&pill).unwrap();
+    let named = [(0, "1"), (1, "56"), (2, "SUIT")];
+    let defenses = [65, 66, 76, 77].map(|column| (column, "50"));
+    let suit = row(161, &[&named[..], &defenses].concat());
+    refdata.add_items(&suit).unwrap();
     let imbue = learn(&mut refdata, line)[0];
     let [one, both] = CURES.map(|line| learn_aid(&mut refdata, line, true));
     learn_one(&mut refdata, WARMTH, false);
@@ -52,6 +57,9 @@ fn camps(line: &str, capes: &[u8]) -> (World, Vec<(SessionId, u32)>, u32) {
     second.bag.push(Item::new(13, 55, 2));
     (world, cast, imbue)
 }
+
+/// Clothes with 50 of either defense.
+const SUIT: u32 = 56;
 
 /// SKILL_CH_WATER_CURE_A_01, which takes 36 points off of up to two states, and the same
 /// for one.
@@ -246,6 +254,25 @@ fn a_shocked_character_parries_half_as_well() {
     assert_eq!(opcodes(&heard(&mut world, blue)), [0x303D, 0x30D2]);
     steps(&mut world, 450);
     assert_eq!(parry(&world), usual);
+    assert!(opcodes(&heard(&mut world, blue)).contains(&0x303D));
+}
+
+/// While Blue bleeds, both its defenses are 20 percent less; its client is told its values
+/// when that begins and when it ends (0x303D) [F OpenVSRO, e404152d5].
+#[test]
+fn a_bleeding_character_defends_itself_less() {
+    let (mut world, [(_, a), (blue, b)], bleeding) = foes(&BLEEDING.replace("156", "1"));
+    let equipment = &mut world.player_mut(b).unwrap().character.equipment;
+    equipment.push(Item::one(1, SUIT));
+    let defenses = |world: &World| {
+        let v = values::now(world, b);
+        [v.phy_defense, v.mag_defense]
+    };
+    bring(&mut world, a, b, bleeding, 1);
+    assert_eq!(defenses(&world), [40.0; 2]);
+    assert_eq!(opcodes(&heard(&mut world, blue)), [0x303D, 0x30D2]);
+    steps(&mut world, 900);
+    assert_eq!(defenses(&world), [50.0; 2]);
     assert!(opcodes(&heard(&mut world, blue)).contains(&0x303D));
 }
 

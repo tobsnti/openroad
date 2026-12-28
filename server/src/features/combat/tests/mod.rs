@@ -2,6 +2,7 @@ mod ailing;
 mod ailment;
 mod area;
 mod attack;
+mod bleed;
 mod blow;
 mod curse;
 mod death;
