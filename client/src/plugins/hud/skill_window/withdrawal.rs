@@ -356,9 +356,9 @@ impl Reckoner<'_, '_> {
         };
         let lost = (level - levels + 1..=level).filter_map(lost);
         let (costs, grades): (Vec<u32>, Vec<u32>) = lost.unzip();
-        let record = self.players.iter().find_map(|(_, info)| info.stats);
-        let highest = record.map_or(0, |stats| stats.max_level);
-        let highest = highest.max(self.progress.level);
+        let now = self.progress.level;
+        let own = self.players.iter().next();
+        let highest = own.map_or(now, |(_, info)| info.highest_level(now));
         let least = self.tables.trade_scale.least_gold(highest).unwrap_or(0);
         let gold = grades.into_iter().map(|grade| kind.gold(least, grade));
         (kind.points(costs.into_iter().sum()), gold.sum())

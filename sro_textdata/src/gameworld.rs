@@ -5,6 +5,7 @@
 //! Idea: no row names the fortress of a place. A place names its world, the world its group, and
 //! a setting of the group the fortress, all by code names.
 
+use crate::npcpos::region as unsigned;
 use crate::{Row, Table};
 
 /// One row of `eventzonedata.txt`.
@@ -48,6 +49,43 @@ pub struct WorldSetting {
     pub key: String,
     #[row(skip = 1)]
     pub value: String,
+}
+
+/// `_RefGame_World`, a table of the vSRO server's shard database: `gameworlddata.txt` with how
+/// many copies there are of a world, and how long. What the server does with a column is
+/// [F OpenVSRO, e404152d5].
+#[derive(Debug, Clone, PartialEq, Row)]
+#[row(files = ["refgame_world.tsv"], columns = 11)]
+pub struct RefGameWorld {
+    #[row(key)]
+    pub id: u16,
+    pub codename: String,
+    /// 0: it has one copy, which is always there. 1: copies come and go.
+    pub kind: u8,
+    /// The most copies at a time.
+    pub copies: u16,
+    /// The most characters in a copy; 0 for a world that all share.
+    pub players: u16,
+    /// How long a copy is there, and how long one that nobody is in, in milliseconds. Both
+    /// are 0 for 41 of the 81 worlds of kind 1: who opens a copy of them says it.
+    #[row(skip = 3)]
+    pub lasts: u32,
+    pub lasts_empty: u32,
+    /// `GROUP_GOD_TOGUI_35_50_LEVEL_1`: the settings that it has.
+    pub group: String,
+}
+
+/// `_RefInstance_World_Start_Pos`, from there too: where characters come into a world.
+#[derive(Debug, Clone, Copy, PartialEq, Row)]
+#[row(files = ["refinstance_world_start_pos.tsv"], columns = 6)]
+pub struct RefStartPos {
+    pub world: u16,
+    /// Signed in the file, as in `npcpos.txt`.
+    #[row(with = unsigned)]
+    pub region: u16,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
 }
 
 /// The fortress that the world `world` is, by the code name of `siegefortress.txt`.

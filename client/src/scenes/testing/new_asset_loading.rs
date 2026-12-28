@@ -64,7 +64,7 @@ fn on_loaded(mut commands: Commands, loaded_assets: Res<AssetsToLoad>) {
                 None,
                 None,
                 false,
-                crate::commands::MaterialVariant::Base,
+                crate::commands::MaterialSet::default(),
             );
         }
     }

@@ -23,6 +23,13 @@ repository. A data manifest of the folder has to be written anew afterwards
 | `refobjchar.tsv` | `_RefObjChar` | `RefObjChar` | how much a monster keeps off of each state that a hit brings |
 | `refobjcommon.tsv` | `_RefObjCommon` | `RefObjCommon` | which row of `refobjchar.tsv` a monster has |
 
+The worlds of which there are copies, such as dungeons and arenas:
+
+| File | Table | Row type (`sro_textdata::gameworld`) | Holds |
+|---|---|---|---|
+| `refgame_world.tsv` | `_RefGame_World` | `RefGameWorld` | how many copies of a world there may be, for how many characters each, and how long one is there |
+| `refinstance_world_start_pos.tsv` | `_RefInstance_World_Start_Pos` | `RefStartPos` | where characters come into one |
+
 The weather:
 
 | File | Table | Row type (`sro_textdata::climate`) | Holds |
@@ -52,8 +59,9 @@ Each file holds every column of its table, tab-separated, in UTF-16 like the
 `textdata` tables, with the column names in a first line that starts with `//`.
 Only `refobjcommon.tsv` is cut to `ID` and `Link`: `characterdata` and
 `itemdata` have the table's other columns.
-A row of `refnest.tsv` is a row of `npcpos.txt`, with the numbers that file
-lacks.
+A row of `refnest.tsv` whose hive is of world 1, which all share, is a row of
+`npcpos.txt`, with the numbers that file lacks. The nests of the other worlds
+are here alone.
 
 All are optional. With the first three of the first table, each nest keeps as many monsters as
 its row says, and a dead one is replaced after the row's delay
@@ -65,6 +73,10 @@ rows, none is a champion, and none attacks of itself. Of each unique monster it
 has one at a time, in any of its places, and the next comes after 3 to 6 hours,
 as with the tables. Party monsters come up where a party killed, with these
 tables or without.
+
+There are copies of worlds only with the two tables of worlds
+(`server/src/gameworld.rs`), and monsters in them only with the first three of
+the first table as well.
 
 With the drop tables, monsters drop items as the original's do
 (`server/src/features/loot/roll.rs`), equipment with white values, blue values
@@ -112,6 +124,10 @@ source:
   those in the captures, to within 1 of 65,536.
 - `refhive.tsv`: 985 rows. The kind of all 14,141 nests that name a known
   monster or NPC agrees with `characterdata`.
+- `refgame_world.tsv`: 94 rows. `gameworlddata.txt` has the same 94 with the same
+  name, kind, group and numbers of copies and characters.
+- `refinstance_world_start_pos.tsv`: 55 rows, each for another world of which
+  there are copies, and each in a region of `refregion.txt`.
 - `reftactics.tsv`: 1,533 rows. The 15 tactics that OpenVSRO (e404152d5) knows
   by number as those of summoning monsters all belong to monsters of rarity 3
   (unique) or 8 in `characterdata`.

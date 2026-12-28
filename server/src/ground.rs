@@ -329,9 +329,9 @@ impl Ground {
         }
     }
 
-    /// The place on the outline of the object `name` that is nearest to `from`, a [`GAP`]
-    /// before it: from there the way to it is free though the object is shut. Without a mesh
-    /// it is where the object stands.
+    /// The place on the outline of the object `name` that is nearest to `from`, but two
+    /// [`GAP`]s before it: a way there ends one before the wall, so it is free though the
+    /// object is shut. Without a mesh it is where the object stands.
     pub(crate) fn beside_named(&self, name: &str, from: Position) -> Option<Position> {
         let named = self.named.get(name)?;
         let view = View::from(self, from.region);
@@ -353,7 +353,7 @@ impl Ground {
         let Some(nearest) = nearest.min_by(|a, b| off(a).total_cmp(&off(b))) else {
             return Some(named.at);
         };
-        let back = (here - nearest).xz().normalize_or_zero() * GAP;
+        let back = (here - nearest).xz().normalize_or_zero() * (2.0 * GAP);
         let before = nearest + Vec3::new(back.x, 0.0, back.y);
         Some(placed(view.world(before), from))
     }
@@ -948,7 +948,7 @@ mod tests {
             assert!(is_free(&ground, from, west) && is_free(&ground, from, east));
         }
         let edge = ground.beside_named("gate", west).unwrap();
-        let off = [480.0 - GAP - edge.x, 900.0 - edge.z];
+        let off = [480.0 - 2.0 * GAP - edge.x, 900.0 - edge.z];
         assert!(off.iter().all(|off| off.abs() < 0.05), "{edge:?}");
         assert!(is_free(&ground, west, edge));
         ground.shut("gate", false);

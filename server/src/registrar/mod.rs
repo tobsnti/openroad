@@ -25,7 +25,7 @@ use bytes::Bytes;
 use packets::agent::character_data::{InventoryItem, ParsedCharacterInfo};
 use packets::agent::entity_spawn::SpawnedEntity;
 use packets::agent::ingame::CharacterDied;
-use packets::agent::inventory::InventoryMoveRequest;
+use packets::agent::inventory::{InventoryMoveRequest, ItemUseRequest};
 use packets::agent::murder::Mark;
 use packets::identity;
 use packets::judge::{decode_exact, decode_exact_as};
@@ -38,6 +38,7 @@ pub(crate) use state::States;
 
 use crate::boosts::Boosts;
 use crate::filter::{Answer, Filter};
+use crate::layer::Layer;
 use crate::persist::rows::Rows;
 use crate::persist::{Migrations, Persist};
 use crate::store::{AccountId, Character, Item, Position, Store};
@@ -58,6 +59,8 @@ pub struct Registrar {
     handlers: BTreeMap<(u16, Option<u8>), Box<Run>>,
     timers: Vec<(Stage, Timer)>,
     starts: Vec<fn(&mut World)>,
+    opens: Vec<fn(&mut World, Layer)>,
+    closes: Vec<fn(&mut World, Layer)>,
     enters: Vec<Hook>,
     leaves: Vec<Hook>,
     interrupts: Vec<Hook>,
@@ -263,6 +266,11 @@ pub(crate) enum ItemUse {
         may: fn(&World, u32, u32, u32) -> Result<(), u16>,
         used: fn(&mut World, u32, u32, u32),
     },
+    /// The request says more than which item it is ([`Registrar::item_with`]).
+    With {
+        may: fn(&World, u32, &ItemUseRequest) -> Result<(), u16>,
+        used: fn(&mut World, u32, ItemUseRequest),
+    },
 }
 
 /// What is left to do for a frame once its handler ran.
@@ -457,6 +465,18 @@ impl Registrar {
     /// nobody is in it yet.
     pub fn on_start(&mut self, hook: fn(&mut World)) {
         self.starts.push(hook);
+    }
+
+    /// Calls `hook` with the layer of a copy of a world that opens. It has its NPCs, and
+    /// nobody is in it yet.
+    pub fn on_open(&mut self, hook: fn(&mut World, Layer)) {
+        self.opens.push(hook);
+    }
+
+    /// Calls `hook` with the layer of a copy of a world that closes. Nobody is in it any
+    /// more; its NPCs and what lies on its ground go after the hooks.
+    pub fn on_close(&mut self, hook: fn(&mut World, Layer)) {
+        self.closes.push(hook);
     }
 
     /// Calls `hook` with the unique id of a character that comes into the game,
@@ -849,6 +869,17 @@ impl Registrar {
         self.add_item_use(kind, ItemUse::On { may, used });
     }
 
+    /// As [`Registrar::item_use`], for an item whose request brings what the player chose or
+    /// wrote, such as the words for all players: `may` and `used` are given the request.
+    pub fn item_with(
+        &mut self,
+        kind: (u32, u32, u32, u32),
+        may: fn(&World, uid: u32, request: &ItemUseRequest) -> Result<(), u16>,
+        used: fn(&mut World, uid: u32, request: ItemUseRequest),
+    ) {
+        self.add_item_use(kind, ItemUse::With { may, used });
+    }
+
     fn add_item_use(&mut self, kind: (u32, u32, u32, u32), item_use: ItemUse) {
         let other = self.item_uses.insert(kind, item_use);
         assert!(other.is_none(), "two modules use the items {kind:?}");
@@ -996,6 +1027,20 @@ impl World {
     pub(crate) fn started(&mut self) {
         for hook in &self.registrar().starts {
             hook(self);
+        }
+    }
+
+    /// Tells the modules that the copy `layer` opens ([`Registrar::on_open`]).
+    pub(crate) fn opened(&mut self, layer: Layer) {
+        for hook in &self.registrar().opens {
+            hook(self, layer);
+        }
+    }
+
+    /// Tells the modules that the copy `layer` closes ([`Registrar::on_close`]).
+    pub(crate) fn closed(&mut self, layer: Layer) {
+        for hook in &self.registrar().closes {
+            hook(self, layer);
         }
     }
 

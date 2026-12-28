@@ -132,9 +132,7 @@ pub fn spawn_cos_entity(
     // monsters' summon clones).
     if let Some(path) = char_data.model_path(row) {
         cmd.insert(UnloadedResource(asset_server.load(path)));
-        if row.resource_path().is_none() {
-            cmd.insert(crate::commands::MaterialVariant::Clone);
-        }
+        cmd.insert(crate::commands::MaterialSet(row.material_set()));
     }
     Some(cmd.id())
 }

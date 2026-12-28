@@ -78,6 +78,11 @@ fn hero(level: u8, gold: u64, position: Position) -> Character {
 /// `hero` in the game, in a world of the teleporters above and their NPCs,
 /// with the fortresses of the user's data.
 fn entered(hero: Character) -> (World, SessionId, u32) {
+    entered_by(LINKS, hero)
+}
+
+/// The same with other `links` of the teleporters.
+fn entered_by(links: &str, hero: Character) -> (World, SessionId, u32) {
     let mut refdata = RefData::default();
     for (id, name, fortress) in [
         (SOLDIER, "NPC_CH_SOLDIER_EM1", "xxx"),
@@ -91,7 +96,7 @@ fn entered(hero: Character) -> (World, SessionId, u32) {
     }
     refdata.add_fortresses(FORTRESSES).unwrap();
     refdata.add_npcs(NPCPOS).unwrap();
-    refdata.add_teleports([TELEPORTERS, LINKS, ""]).unwrap();
+    refdata.add_teleports([TELEPORTERS, links, ""]).unwrap();
     add_transport(&mut refdata, "1");
     let (world, cast) = shard(refdata, |_| {}, vec![hero]);
     let (s, uid) = cast[0];
@@ -302,6 +307,40 @@ fn a_transport_goes_along_where_the_link_lets_it() {
     let told = ask(&mut world, s, ferry, 2, Some(4), None);
     assert_eq!(told[..2], accepted());
     assert_eq!(world.player(uid).unwrap().character.position.region, 25761);
+}
+
+/// The link to the Roc asks for an item, which it takes, for a level and that no suit of a job
+/// is worn (`teleportlink.txt:204`), in this order [F OpenVSRO, e404152d5]. Here the ferry has it.
+#[test]
+fn a_link_may_take_an_item_and_nobody_in_a_suit() {
+    const KEY: u32 = 23973;
+    const TO_THE_ROC: &str =
+        "1\t3\t4\t0\t0\t0\t0\t4\t23973\t0\t5\t23973\t0\t1\t80\t102\t6\t0\t0\t0\t0\t0\n";
+    let suit = Item::one(SUIT_SLOT, SUITS[0]);
+    let keys = Item {
+        count: 2,
+        ..Item::one(20, KEY)
+    };
+    let asked = |level, bag, equipment| {
+        let who = Character {
+            bag,
+            equipment,
+            ..hero(level, 0, by_the_ferry())
+        };
+        let (mut world, s, uid) = entered_by(TO_THE_ROC, who);
+        let ferry = npc(&world, FERRY);
+        let told = ask(&mut world, s, ferry, 2, Some(4), None);
+        let bag = &world.player(uid).unwrap().character.bag;
+        (told, bag.iter().map(|item| item.count).collect::<Vec<_>>())
+    };
+    assert_eq!(asked(80, vec![], vec![]), (refused(0x1C23), vec![]));
+    let too_high = asked(103, vec![keys], vec![suit]);
+    assert_eq!(too_high, (refused(0x1C15), vec![2]));
+    let in_suit = asked(80, vec![keys], vec![suit]);
+    assert_eq!(in_suit, (refused(0x1C24), vec![2]));
+    let (told, bag) = asked(80, vec![keys], vec![]);
+    assert_eq!([&told[0], &told[2]], accepted().each_ref());
+    assert_eq!(bag, [1]);
 }
 
 /// The fee waiver goes by the highest level the character has reached, not

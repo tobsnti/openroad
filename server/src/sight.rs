@@ -314,7 +314,7 @@ impl Square {
         Square { region, z, x }
     }
 
-    fn layer(self) -> Layer {
+    pub(crate) fn layer(self) -> Layer {
         self.region.0
     }
 }
