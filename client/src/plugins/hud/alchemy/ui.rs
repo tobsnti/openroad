@@ -1039,7 +1039,7 @@ pub fn cleanup_alchemy(
 pub(super) mod test {
     use super::*;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
-    use crate::plugins::hud::window_smoke::{click, hud_app};
+    use crate::plugins::hud::window_smoke::{click, hud_app, reached};
 
     /// The shared shell's content origin — the layout constants are rebased on
     /// it (the #310 lesson: derive it from `game_window`, never hand-tune).
@@ -1467,12 +1467,8 @@ pub(super) mod test {
     #[test]
     fn a_fuse_that_is_out_can_be_cancelled() {
         let mut app = hud_app();
-        let (connection, _peer) = SilkroadConnection::loopback();
-        let server = app.world_mut().spawn((connection, AgentConnection)).id();
-        let sent = |app: &App| {
-            let connection = app.world().get::<SilkroadConnection>(server);
-            connection.expect("connected").queued()
-        };
+        let (connection, mut server) = SilkroadConnection::loopback();
+        app.world_mut().spawn((connection, AgentConnection));
         let mut lights = app
             .world_mut()
             .query_filtered::<&Visibility, With<glow::GlowPlace>>();
@@ -1490,14 +1486,13 @@ pub(super) mod test {
             .world_mut()
             .query_filtered::<Entity, With<AlchemyFuseButton>>();
         let button = buttons.single(app.world()).expect("one button");
-        let cancel = (0x7151, vec![1]);
         click(&mut app, button);
-        assert_eq!(sent(&app), [cancel.clone()]);
+        assert_eq!(reached(&mut server, 0x7151), [[1]]);
 
         app.world_mut().resource_mut::<AlchemyState>().open = false;
         app.update();
         app.update();
-        assert_eq!(sent(&app), [cancel.clone(), cancel]);
+        assert_eq!(reached(&mut server, 0x7151), [[1]]);
     }
 
     /// The stone kind comes from the material's row, not from a player choice,
