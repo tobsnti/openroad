@@ -15,6 +15,7 @@ mod cos;
 mod exchange;
 mod friends;
 pub(crate) mod gm;
+mod guide;
 mod guild;
 pub(crate) mod inventory;
 mod jobs;
@@ -62,6 +63,7 @@ fn register(r: &mut Registrar) {
     exchange::register(r);
     friends::register(r);
     gm::register(r);
+    guide::register(r);
     guild::register(r);
     inventory::register(r);
     jobs::register(r);

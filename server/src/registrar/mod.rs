@@ -65,7 +65,7 @@ pub struct Registrar {
     deaths: Vec<fn(&mut World, u32, u32, u8)>,
     earns: Vec<fn(&mut World, u32, u32)>,
     regains: Vec<fn(&mut World, u32, u32)>,
-    trades: Vec<fn(&mut World, u32, u64)>,
+    trades: Vec<fn(&mut World, u32, u64, u64)>,
     talk_ends: Vec<fn(&mut World, u32, u32)>,
     zones: Vec<fn(&mut World, u32, &str)>,
     drops: Vec<Drops>,
@@ -493,10 +493,10 @@ impl Registrar {
         self.regains.push(hook);
     }
 
-    /// Calls `hook` with the unique id of a character that sells trade goods, and with how
-    /// much more than they cost they bring, 0 for less. What its party adds to that counts
-    /// too. The gold is paid by then, and the goods still lie where they were.
-    pub fn on_trade(&mut self, hook: fn(&mut World, uid: u32, gold: u64)) {
+    /// Calls `hook` with the unique id of a character that sells trade goods, what it is `paid`
+    /// for them, and how much more than they cost they bring, 0 for less. What its party adds
+    /// to that counts too. The gold is paid by then, and the goods still lie where they were.
+    pub fn on_trade(&mut self, hook: fn(&mut World, uid: u32, paid: u64, profit: u64)) {
         self.trades.push(hook);
     }
 
@@ -926,11 +926,11 @@ impl World {
         }
     }
 
-    /// Tells the modules that the character `uid` sells trade goods and earns `gold` with them
-    /// ([`Registrar::on_trade`]).
-    pub(crate) fn traded(&mut self, uid: u32, gold: u64) {
+    /// Tells the modules that the character `uid` sells trade goods for what it is `paid`, which
+    /// is `profit` more than they cost ([`Registrar::on_trade`]).
+    pub(crate) fn traded(&mut self, uid: u32, paid: u64, profit: u64) {
         for hook in &self.registrar().trades {
-            hook(self, uid, gold);
+            hook(self, uid, paid, profit);
         }
     }
 

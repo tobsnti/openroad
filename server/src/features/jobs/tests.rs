@@ -7,17 +7,20 @@ use packets::agent::entity_spawn::SpawnKind;
 use packets::agent::ingame::{LogoutRequest, TeleportRequest, TeleportResponse};
 use packets::agent::inventory::{InventoryMoveRequest, InventoryOperationRequest};
 use packets::agent::job::{
-    job_error, safe_trade, Job, JobAliasRequest, JobAliasResponse, JobHistoryRequest,
-    JobHistoryResponse, JobJoinRequest, JobJoinResponse, JobLeaveRequest, JobLeaveResponse,
-    JobLevelRow, JobProgress, JobProgressUpdate, JobRanking, JobRankingRequest, JobRankingResponse,
-    SafeTradeUpdate, JOB_ALIAS_CHECK, JOB_ALIAS_TAKE, JOB_RANKING_EARNINGS, JOB_RANKING_LEVEL,
+    job_error, safe_trade, Job, JobAliasRequest, JobAliasResponse, JobEarningsRow,
+    JobHistoryRequest, JobHistoryResponse, JobJoinRequest, JobJoinResponse, JobLeaveRequest,
+    JobLeaveResponse, JobLevelRow, JobProgress, JobProgressUpdate, JobRanking, JobRankingRequest,
+    JobRankingResponse, JobRewardRequest, JobRewardResponse, SafeTradeUpdate, JOB_ALIAS_CHECK,
+    JOB_ALIAS_TAKE, JOB_RANKING_EARNINGS, JOB_RANKING_LEVEL, JOB_REWARD_ASK, JOB_REWARD_TAKE,
 };
 use packets::agent::prelude::{CharacterPointsUpdate, MovementRequest};
 use packets::Packet;
 
+use super::earnings::{this_week, Earnings};
 use super::experience::gain;
+use super::reward::{give, Pot, Pots};
 use super::safe_trade::{today, SafeTrade};
-use super::{career, has_job, set_career, Career, Careers, BEGINNER};
+use super::{career, earned, has_job, pot, set_career, Career, Careers, BEGINNER};
 use crate::features::combat::api::engage;
 use crate::features::testing::scene::TRADE_GOOD;
 use crate::features::testing::transport::{add_transport, SUITS};
@@ -129,6 +132,16 @@ fn ask(world: &mut World, session: SessionId, kind: u8, alias: &str) -> Vec<Fram
 
 fn take(world: &mut World, session: SessionId, alias: &str) -> Vec<Frame> {
     ask(world, session, JOB_ALIAS_TAKE, alias)
+}
+
+/// 0x70E5 to the master of the model `master`.
+fn reward(world: &mut World, session: SessionId, master: u32, kind: u8) -> Vec<Frame> {
+    let npc_unique_id = npc(world, master);
+    let request = JobRewardRequest {
+        npc_unique_id,
+        kind,
+    };
+    answer(world, session, request)
 }
 
 fn history(world: &mut World, session: SessionId) -> Vec<Frame> {
@@ -485,11 +498,19 @@ fn a_job_outlives_the_server_and_goes_with_the_character() {
     };
     world.act(|world| {
         let career = career(world, id);
+        let earnings = Earnings {
+            week: this_week(),
+            this_week: 30,
+            last_week: 20,
+        };
         let career = Career {
+            earnings,
+            reward: 10,
             safe_trade,
             ..career
         };
         set_career(world, id, career);
+        give(world, Job::Hunter, 5);
     });
 
     let mut world = on_store(world.take_store(), refdata(), |_| {});
@@ -499,6 +520,12 @@ fn a_job_outlives_the_server_and_goes_with_the_character() {
     let job = own_record(&world, &sent).job.expect("a job block");
     let of_job = (job.job_name.as_str(), job.job_type, job.job_level);
     assert_eq!(of_job, ("Fox", 1, 1));
+    let last_week = career(&world, id).earnings.last_week;
+    assert_eq!(
+        (job.job_contribution, last_week, job.job_reward),
+        (30, 20, 10)
+    );
+    assert_eq!(pot(&world, Job::Hunter), 5);
     world.receive(hero, 0x3012, Default::default());
     let goes_on = wire(SafeTradeUpdate::On {
         why: safe_trade::GOES_ON,
@@ -551,7 +578,7 @@ fn the_best_of_a_job_are_listed_by_how_far_they_came() {
     assert_eq!(listed(2, JOB_RANKING_LEVEL), known(Job::Thief, vec![]));
     for (job, kind, code) in [
         (4, JOB_RANKING_LEVEL, job_error::NO_JOB),
-        (2, JOB_RANKING_EARNINGS, job_error::OTHER_GUILD),
+        (2, 2, job_error::OTHER_GUILD),
     ] {
         let refused = JobRankingResponse::Refused { code, job, kind };
         assert_eq!(listed(job, kind), [wire(refused)]);
@@ -591,6 +618,131 @@ fn the_best_of_a_job_are_listed_by_how_far_they_came() {
         answer(&mut world, kiro, request),
         known(Job::Thief, thieves)
     );
+}
+
+/// Each week counts for itself, and the list is that of the last one. Who earned nothing in it is
+/// not among them, nor is who has no alias.
+#[test]
+fn the_best_of_a_job_are_listed_by_what_they_earned_last_week() {
+    let (mut world, hero, _) = town();
+    let now = this_week();
+    let careers = [
+        (Job::Hunter, "Fox", now - 1, 5, 9),
+        (Job::Hunter, "Rat", now, 1, 6),
+        (Job::Hunter, "Elk", now - 2, 7, 7),
+        (Job::Hunter, "", now, 8, 8),
+        (Job::Thief, "Owl", now, 8, 8),
+    ];
+    world.act(|world| {
+        for (id, (job, alias, week, this_week, last_week)) in (100..).zip(careers) {
+            let earnings = Earnings {
+                week,
+                this_week,
+                last_week,
+            };
+            let mut career = Career {
+                job: Some(job),
+                alias: alias.into(),
+                earnings,
+                ..Career::default()
+            };
+            *career.progress_in(job) = BEGINNER;
+            set_career(world, id, career);
+        }
+    });
+    let request = JobRankingRequest {
+        npc_unique_id: npc(&world, TRADERS),
+        job: Job::Hunter as u8,
+        kind: JOB_RANKING_EARNINGS,
+    };
+    let row = |rank, alias: &str, earnings| JobEarningsRow {
+        rank,
+        alias: alias.into(),
+        level: 1,
+        earnings,
+    };
+    let rows = vec![row(1, "Rat", 6), row(2, "Fox", 5)];
+    let known = JobRankingResponse::Known {
+        job: Job::Hunter as u8,
+        ranking: JobRanking::Earnings { rows },
+    };
+    assert_eq!(answer(&mut world, hero, request), [wire(known)]);
+}
+
+/// What it earned stays behind in the guild. A hunter earns what it learns, up to a limit.
+#[test]
+fn who_leaves_a_guild_begins_with_no_earnings() {
+    let (mut world, hero, kiro) = town();
+    let [trader, hunter] = [hero, kiro].map(|session| world.uid(session).unwrap());
+    join(&mut world, hero, TRADERS, Job::Trader);
+    world.act(|world| {
+        world.traded(trader, 509, 1);
+        world.traded(trader, 300, 0);
+        has_job(world, hunter, Job::Hunter, BEGINNER);
+        gain(world, hunter, 40);
+    });
+    assert_eq!([trader, hunter].map(|uid| earned(&world, uid)), [50, 40]);
+    world.act(|world| gain(world, hunter, 3_000_000_000));
+    assert_eq!(earned(&world, hunter), 2_000_000_000);
+
+    leave(&mut world, hero, TRADERS);
+    assert_eq!(earned(&world, trader), 0);
+}
+
+/// Hero earned three times as much as Kiro in the week the pot is from. A reward is taken once,
+/// and lost with the guild.
+#[test]
+fn the_members_of_a_guild_share_what_a_week_brought() {
+    let (mut world, hero, kiro) = town();
+    let ids = [hero, kiro].map(|session| {
+        let uid = world.uid(session).unwrap();
+        (uid, world.player(uid).unwrap().character.id)
+    });
+    let week = this_week() - 1;
+    world.act(|world| {
+        for ((uid, id), earned) in ids.into_iter().zip([30, 10]) {
+            has_job(world, uid, Job::Hunter, BEGINNER);
+            let mut career = career(world, id);
+            (career.earnings.week, career.earnings.this_week) = (week, earned);
+            set_career(world, id, career);
+        }
+        let pots = &mut world.state_mut::<Pots>().0;
+        pots.insert(Job::Hunter as u32, Pot { week, gold: 101 });
+    });
+    world.step();
+    for session in [hero, kiro] {
+        frames(&mut world, session);
+    }
+
+    let known = |kind, gold| JobRewardResponse::Known { kind, gold };
+    let asked = [hero, kiro].map(|s| reward(&mut world, s, HUNTERS, JOB_REWARD_ASK));
+    let owed = [75, 25].map(|gold| vec![wire(known(JOB_REWARD_ASK, gold))]);
+    assert_eq!(asked, owed);
+
+    let taken = reward(&mut world, hero, HUNTERS, JOB_REWARD_TAKE);
+    assert_eq!(taken, paid(2_000_075, known(JOB_REWARD_TAKE, 75)));
+    let asked = reward(&mut world, hero, HUNTERS, JOB_REWARD_ASK);
+    assert_eq!(asked, [wire(known(JOB_REWARD_ASK, 0))]);
+    leave(&mut world, kiro, HUNTERS);
+    assert_eq!(career(&world, ids[1].1).reward, 0);
+}
+
+#[test]
+fn a_guild_pays_no_trader_and_no_member_of_another() {
+    let (mut world, hero, kiro) = town();
+    let [trader, hunter] = [hero, kiro].map(|session| world.uid(session).unwrap());
+    world.act(|world| {
+        has_job(world, trader, Job::Trader, BEGINNER);
+        has_job(world, hunter, Job::Hunter, BEGINNER);
+    });
+    for (session, master, kind, code) in [
+        (hero, TRADERS, JOB_REWARD_ASK, job_error::NO_JOB),
+        (kiro, TRADERS, JOB_REWARD_ASK, job_error::OTHER_GUILD),
+        (kiro, HUNTERS, JOB_REWARD_TAKE, job_error::NO_REWARD),
+    ] {
+        let refused = JobRewardResponse::Refused { code, kind };
+        assert_eq!(reward(&mut world, session, master, kind), [wire(refused)]);
+    }
 }
 
 /// The rest stays, even where it is enough for one more level. Nobody rises above the last

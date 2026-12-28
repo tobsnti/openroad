@@ -688,7 +688,9 @@ pub struct JobInfo {
     pub job_type: u8,
     pub job_level: u8,
     pub job_exp: u32,
+    /// What the character earned for its job this week [V PK2, `UIIT_STT_JOBGUILD_MYCONTRIBUTE`].
     pub job_contribution: u32,
+    /// The gold the guild of a thief or a hunter owes it.
     pub job_reward: u32,
 }
 
@@ -754,6 +756,8 @@ pub struct PlayerExtras {
     #[sro_packet(when = "transport_flag == 1")]
     pub transport_id: Option<u32>,
     pub pvp_flag: u8,
+    /// The hints that the character has seen
+    /// ([`crate::agent::guide::GameGuideFlagRequest`]).
     pub guide_flag: u64,
     pub jid: u32,
     pub gm: bool,

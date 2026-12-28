@@ -830,6 +830,7 @@ packets! {
     0xB4D4 => GoodsRatesResponse { s2c },
 
     0x70EA => GameGuideFlagRequest { c2s, rate: Action },
+    0xB0EA => GameGuideFlagResponse { s2c },
 
     // Consignment (see agent/consignment.rs). The empty 0x7507, with which the
     // original client tells that its window closed, ends the market search in
