@@ -52,13 +52,15 @@ pub(crate) fn barred(world: &World, uid: u32, target: Option<u32>) -> Option<u16
     }
 }
 
-/// Where `target` is, and the radius of its body, if it lives, stands and the character
-/// `uid` may attack it. One that lies is out of the reach of all [F OpenVSRO, e404152d5]
-/// but the skills with `'da'`, which are not told apart yet.
-pub(super) fn aim(world: &World, uid: u32, target: u32) -> Option<(Position, f32)> {
-    if knockdown::lies(world, target) {
-        return None;
-    }
+/// Where `target` is, and the radius of its body, if it lives, the character `uid` may
+/// attack it and `skill` reaches it, standing or lying ([`knockdown::taken`]).
+pub(super) fn aim(
+    world: &World,
+    uid: u32,
+    target: u32,
+    skill: Option<u32>,
+) -> Option<(Position, f32)> {
+    knockdown::taken(world, target, skill)?;
     let place = match world.monster(target) {
         Some(monster) if monster.hp == 0 => return None,
         Some(monster) => (monster.position, monster.data.radius),
@@ -68,16 +70,17 @@ pub(super) fn aim(world: &World, uid: u32, target: u32) -> Option<(Position, f32
     free.then_some(place)
 }
 
-/// Whoever lives and the character `uid`, whose client is `session`, may attack, each as
-/// [`aim`] has it. It hits only whom its client knows, so nobody else is looked at: the
+/// Whoever lives and the character `uid`, whose client is `session`, may attack with
+/// `skill`, each as [`aim`] has it. It hits only whom its client knows, so nobody else is looked at: the
 /// world holds tens of thousands of monsters, and hundreds of players strike at many.
 pub(super) fn all(
     world: &World,
     session: SessionId,
     uid: u32,
+    skill: Option<u32>,
 ) -> impl Iterator<Item = (u32, Position, f32)> + '_ {
     world.known(session).into_iter().filter_map(move |target| {
-        let (at, radius) = aim(world, uid, target)?;
+        let (at, radius) = aim(world, uid, target, skill)?;
         Some((target, at, radius))
     })
 }
