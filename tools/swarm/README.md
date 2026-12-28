@@ -5,7 +5,7 @@ Bots that log in to a server **on this machine** through the real protocol and s
 ## What a bot does
 1. Gateway: shard list, `LoginRequest`; the answer carries the agent address and a token.
 2. Agent: `AgentLoginRequest`, character list, `Join` of the first character, `GameReady` after the world arrived.
-3. If its account has a `probe` in the world file, it sends those frames once (the notation of `NETCHECK_PROBE`: `<opcode>:<body>` and `wait:<opcode>:<seconds>`; `drop` is not known to a bot and is refused).
+3. If its account has a `probe` in the world file, it sends those frames once (see **Probe**).
 4. In the world, every beat (`beat_ms`, each varied by a third) it draws one action from the scene: stand, walk to a random spot within the radius, sit or stand up, say a line, play an emote.
 
 The handshake, the framing and the checksums are `sro_net`'s client role (the same code as the client); nothing is encrypted or checksummed here by hand. A bot refuses every address that is not a loopback address.
@@ -32,4 +32,21 @@ Behaviour lives only there. `region`, `x`, `y`, `z` name the centre. Three thing
   - `[[fight.skills]]`: what the bots with one of the weapons `weapon` learn (`learn`, in this order), strike with (`strike`, each with the seconds until it can again) and lay on their weapon (`imbue`, with the seconds it lasts). Without `weapon` it is for all, with `every`/`from` for some of them. The numbers are ids of the server's own skill data. Who has no skill ready swings its weapon.
   - The bots set out `at` seconds after the start of the clock, each up to `spread` seconds later, and strike every `beat_ms` (shortest and longest). Each takes the nearest foe that lives, and rather one whom fewer strike. Who is struck by somebody that is no bot strikes back.
 
+## World file
+The file the server gets in `BENCH_FIXTURE`. The swarm reads, per `konto<suffix>` entry, `name` and `passwort` (what an entry does not name it takes from `konto`), the `steht` of the matching `charakter<suffix>` (region, x, y, z: where the character stands) and the optional `probe`.
+
+## Probe
+A `probe` is a string of frames a bot sends once, right after the world has arrived, in the notation of the client's `NETCHECK_PROBE`:
+- `<opcode>:<body>`: a frame, opcode and body in hex (`7021:0102`).
+- `wait:<opcode>:<seconds>`: holds the frames behind it until a packet of that opcode has come in since the frame before it went out, or the seconds are up, and then goes on either way. A wait that comes first counts what arrived since the log-in.
+- `{mount}` inside a body: the number of the bot's own animal, the first four bytes of the last `0x30C8` it received. The frame waits until one has come.
+- `drop` (the id of the item that fell last, in the client's notation) is not known to a bot; a probe that uses it is refused.
+
 Bot *n* is the *n*-th account (from 0) in name order. When every bot is in the world, or has given up, the program prints `bereit <bots in the world>`.
+
+## Measured
+A server on the same machine (a development build, 33.3 ms steps, 12 047 monsters in the world), 20 bots logging in 50 ms apart and walking, sitting, talking and playing emotes about the court of Jangan (`--verhalten hof`) for 30 seconds:
+- All 20 were in the world 1.0 to 1.2 s after the first connection; no log-in failed. Per bot, gateway 20 / 28 / 114 ms and agent 0 / 3 / 118 ms (minimum / median / maximum).
+- The server's step took 0.10 ms at the median and 0.2 to 0.5 ms at the 99th percentile, at most 1.7 ms, of 33.3 ms; its step thread was 0 to 1 % busy. About 210 packets a second came in at the bots.
+- The swarm process held 9 MB and used less than 1 % of a core. Memory of the server is not given: under memory pressure the system compresses it, and the resident size then says little.
+Larger numbers (100, 300 bots) are not measured yet.
