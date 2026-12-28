@@ -138,9 +138,10 @@ const COM_BUTTON_ART: &str = "media://interface/ifcommon/com_button";
 /// reading under which both files have a purpose.
 const STATE_ICON_OPEN_DDJ: &str = "media://interface/stall/stl_condition_icon_01.ddj";
 const STATE_ICON_MODIFY_DDJ: &str = "media://interface/stall/stl_condition_icon_02.ddj";
-/// The two states of the row plate (§9-U1 leaves which is which open; the
-/// empty row is the neutral one, so `_02` is drawn for an empty slot).
+/// The two plates of a row: `_02` holds an item, `_05` is empty
+/// [F OpenVSRO, e404152d5: CIFStallSlot::SetItem, Clear].
 const ROW_PLATE_DDJ: &str = "media://interface/stall/stl_slot_02.ddj";
+const EMPTY_ROW_PLATE_DDJ: &str = "media://interface/stall/stl_slot_05.ddj";
 /// `GDR_STALLSLOT_MODIFY` (`ifstallslot.txt:6`) — the row template's **only**
 /// control, and the original's answer to "how does an owner edit a listed
 /// row": a button on the row, not a gesture and not a context menu (the
@@ -453,10 +454,15 @@ pub fn refresh_stall_window(
             for index in 0..STALL_SLOTS {
                 let (x, y, _, _) = slot_rect(index);
                 let occupied = state.slots.get(index).and_then(Option::as_ref).is_some();
+                let plate = if occupied {
+                    ROW_PLATE_DDJ
+                } else {
+                    EMPTY_ROW_PLATE_DDJ
+                };
                 let mut cell = window.spawn((
                     abs_node((x, y, ROW_PLATE_W, ROW_PLATE_H), s),
                     ImageNode {
-                        image: asset_server.load(ROW_PLATE_DDJ),
+                        image: asset_server.load(plate),
                         // the file is larger than its opaque plate
                         rect: Some(Rect::new(0.0, 0.0, ROW_PLATE_W, ROW_PLATE_H)),
                         ..default()
@@ -754,6 +760,40 @@ mod test {
         app.world_mut().resource_mut::<InventoryState>().open = false;
         app.update();
         assert!(!app.world().resource::<InventoryState>().open);
+    }
+
+    /// A row that holds an item has one plate, one that holds none has the other.
+    #[test]
+    fn an_empty_row_has_the_plate_of_an_empty_row() {
+        let (mut app, _peer) = board(false);
+        let world = app.world_mut();
+        world.resource_mut::<StallState>().slots[0] = Some(model::test_row("Potion", 5, 70));
+        world
+            .run_system_cached(refresh_stall_window)
+            .expect("refresh_stall_window failed");
+        let mut cells = world.query::<(&StallSlot, &ImageNode)>();
+        let mut plates: Vec<(usize, String)> = cells
+            .iter(world)
+            .map(|(slot, plate)| {
+                (
+                    slot.0,
+                    plate
+                        .image
+                        .path()
+                        .map(ToString::to_string)
+                        .unwrap_or_default(),
+                )
+            })
+            .collect();
+        plates.sort();
+        assert!(plates[0].1.ends_with("stl_slot_02.ddj"), "{plates:?}");
+        let rest = &plates[1..];
+        assert!(
+            rest.iter()
+                .all(|(_, plate)| plate.ends_with("stl_slot_05.ddj")),
+            "{plates:?}"
+        );
+        assert_eq!(plates.len(), STALL_SLOTS);
     }
 
     /// A row says its quantity with the unit, and its price in groups of three with the
