@@ -38,12 +38,12 @@ use crate::assets::bsr::resource::SroResource;
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::commands::{MeshIndexMap, SpawnedFromResource};
+use crate::core::keys::{KeyAction, KeyActionPressed, KeyAppExt};
 use crate::net::out::NetOut;
 use crate::plugins::camera::CameraLayers;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::character_info::model::{balance_text, CharacterInfoState, PlayerStats};
-use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::flipbook::Flipbook;
 use crate::plugins::hud::game_window::scaled;
 use crate::plugins::hud::gauge::{gauge, gauge_fill_width};
@@ -54,7 +54,6 @@ use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::entities::{NetworkId, VitalsSet};
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_BERSERKER_MODE;
-use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 use crate::plugins::ui_v2::widgets::label;
@@ -1268,19 +1267,17 @@ pub fn update_jahwan_button(
 /// A full hwan gauge — five pips, and the point at which the original both
 /// shows the activation button and lets its key through.
 ///
-/// The number is the original's own: `sro_client.exe@0x778ac0` reads the hwan
-/// counter at `character+0x886` and leaves immediately on `cmp byte [..], 5` /
-/// `jb`. One constant for the button and the key so the two cannot drift.
+/// The number is the original's own: below five pips its key does nothing (see
+/// the measurement at [`berserk_hotkey`]). One constant for the button and the
+/// key so the two cannot drift.
 pub const BERSERK_FULL_GAUGE: u8 = 5;
 
 /// Whether a berserk key press becomes a `0x70A7`.
 ///
 /// Pure so the gate can be tested without a window, a connection or a world:
-/// the original's rule is "full gauge, otherwise nothing happens at all", and
-/// `typing` is openroad's own addition (every other shortcut refuses to fire
-/// while the chat line is open).
-pub fn berserk_hotkey_fires(pips: u8, pressed: bool, typing: bool) -> bool {
-    pressed && !typing && pips >= BERSERK_FULL_GAUGE
+/// the original's rule is "full gauge, otherwise nothing happens at all".
+pub fn berserk_hotkey_fires(pips: u8, pressed: bool) -> bool {
+    pressed && pips >= BERSERK_FULL_GAUGE
 }
 
 /// The original's berserk key (`KEY_BERSERKER_MODE`, TAB) — the same request
@@ -1292,29 +1289,27 @@ pub fn berserk_hotkey_fires(pips: u8, pressed: bool, typing: bool) -> bool {
 /// (2026-10-02, capture through a proxy): gauge 5 -> three TAB presses, three
 /// `c2s 0x70A7` frames with body `01`; gauge 0 -> three presses, zero frames.
 /// Both halves are reproduced here — including the silence, which is also what
-/// the original shows when the *server* refuses (`0xB0A7` error codes 1..4 map
-/// to an empty string in `sro_client.exe@0x7baf3e`, so there is deliberately no
-/// message here either).
+/// the original shows when the *server* refuses (it maps the `0xB0A7` error
+/// codes 1..4 to an empty string, so there is deliberately no message here
+/// either).
 pub fn berserk_hotkey(
-    keys: Res<ButtonInput<KeyCode>>,
-    options: Res<GameOptions>,
-    chat: Option<Res<ChatState>>,
-    field: crate::plugins::hud::focus::FieldFocus,
+    mut presses: MessageReader<KeyActionPressed>,
     vitals: Res<PlayerVitals>,
     out: NetOut,
 ) {
-    let pressed = options
-        .key_for(KEY_BERSERKER_MODE)
-        .is_some_and(|key| keys.just_pressed(key));
-    // Tab is also the key that moves the focus through a window's fields
-    // (`sro_ui::focus`): while a field has the keyboard, the press is its.
-    let typing = chat.is_some_and(|chat| chat.input_open) || field.holds_keys();
-    if !berserk_hotkey_fires(vitals.berserk_pips, pressed, typing) {
+    let pressed = presses.read().any(|press| press.is(BERSERK_KEY));
+    if !berserk_hotkey_fires(vitals.berserk_pips, pressed) {
         return;
     }
     debug!("mini-info: berserk key pressed, sending 0x70A7");
     out.send(HwanActionRequest::berserk());
 }
+
+/// The berserk key. Tab also moves the focus through a window's fields, and
+/// a key action yields while a field has the keyboard (`core::keys`).
+pub const BERSERK_KEY: KeyAction = KeyAction {
+    option: KEY_BERSERKER_MODE,
+};
 
 /// Shown when the server refuses a berserk activation (0xB0A7 `result != 1`).
 ///
@@ -1769,55 +1764,23 @@ mod tests {
     ///
     /// Measured on the original client (2026-10-02, capture through a proxy):
     /// gauge 5 -> three TAB presses -> three `c2s 0x70A7` with body `01`;
-    /// gauge 0 -> the same three presses -> zero frames. The binary is the
-    /// same rule: `sro_client.exe@0x778ac9` is `cmp byte [character+0x886], 5`
-    /// followed by `jb`.
+    /// gauge 0 -> the same three presses -> zero frames.
     #[test]
     fn the_berserk_key_fires_only_on_a_full_gauge() {
-        assert!(berserk_hotkey_fires(BERSERK_FULL_GAUGE, true, false));
+        assert!(berserk_hotkey_fires(BERSERK_FULL_GAUGE, true));
         // a gauge above full is still full
-        assert!(berserk_hotkey_fires(BERSERK_FULL_GAUGE + 4, true, false));
+        assert!(berserk_hotkey_fires(BERSERK_FULL_GAUGE + 4, true));
         for pips in 0..BERSERK_FULL_GAUGE {
             assert!(
-                !berserk_hotkey_fires(pips, true, false),
+                !berserk_hotkey_fires(pips, true),
                 "a gauge of {pips} must send nothing"
             );
         }
     }
 
-    /// Red controls for the two inputs that are not the gauge: no press means
-    /// no packet, and the key never fires while the chat line is open — the
-    /// same rule every other shortcut follows (`cos_command.rs`).
     #[test]
-    fn closing_the_window_with_the_field_gives_tab_back_to_berserk() {
-        use bevy::ecs::system::RunSystemOnce;
-        use bevy::input_focus::tab_navigation::TabGroup;
-        use bevy::input_focus::InputFocus;
-        use bevy::text::EditableText;
-
-        let mut world = World::new();
-        let window = world.spawn(TabGroup::modal()).id();
-        let field = world.spawn((EditableText::new(""), ChildOf(window))).id();
-        let mut focus = InputFocus::default();
-        focus.set(field, bevy::input_focus::FocusCause::Navigated);
-        world.insert_resource(focus);
-        let fires = |world: &mut World| {
-            let typing = world
-                .run_system_once(|field: crate::plugins::hud::focus::FieldFocus| field.holds_keys())
-                .unwrap();
-            berserk_hotkey_fires(BERSERK_FULL_GAUGE, true, typing)
-        };
-        assert!(!fires(&mut world), "Tab belongs to the field");
-        world.despawn(window);
-        // the focus still names the despawned field until Bevy clears it
-        assert!(fires(&mut world), "Tab is berserk again");
-    }
-
-    #[test]
-    fn the_berserk_key_stays_silent_without_a_press_or_while_typing() {
-        assert!(!berserk_hotkey_fires(BERSERK_FULL_GAUGE, false, false));
-        assert!(!berserk_hotkey_fires(BERSERK_FULL_GAUGE, true, true));
-        assert!(!berserk_hotkey_fires(BERSERK_FULL_GAUGE, false, true));
+    fn the_berserk_key_stays_silent_without_a_press() {
+        assert!(!berserk_hotkey_fires(BERSERK_FULL_GAUGE, false));
     }
 
     /// The button and the key must agree on what "full" means, and the ring
@@ -2119,7 +2082,7 @@ mod tests {
         assert_eq!(statup_display(false, false), Display::Flex);
         // a point to spend always draws it, under either setting
         assert_eq!(statup_display(true, true), Display::Flex);
-        assert_eq!(statup_display(true, false), Display::Flex);
+        assert_eq!(statup_display(true), Display::Flex);
     }
 
     /// The same param/disjointness smoke as the drawer systems: both stat-up
@@ -2276,15 +2239,12 @@ impl Plugin for PlayerMiniInfoPlugin {
                         in_state(SceneState::GameWorld).or_else(in_state(SceneState::UiTesting)),
                     ),
             )
-            // The berserk key only in the real world — the offline UI preview
-            // has no agent connection to send to — and never while a text
-            // field has focus, like every other shortcut.
+            // The berserk key only in the real world: the offline UI preview
+            // has no agent connection to send to.
+            .add_key_action(BERSERK_KEY)
             .add_systems(
                 Update,
-                berserk_hotkey.run_if(
-                    in_state(SceneState::GameWorld)
-                        .and_then(not(crate::plugins::settings::keymap::text_field_focused)),
-                ),
+                berserk_hotkey.run_if(in_state(SceneState::GameWorld)),
             );
     }
 }
