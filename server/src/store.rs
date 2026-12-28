@@ -19,6 +19,7 @@ use argon2::{Argon2, PasswordHasher, PasswordVerifier};
 use packets::agent::character_data::SpawnPosition;
 use rand_core::OsRng;
 
+use crate::blue::BlueValues;
 use crate::persist::rows::{Change, Row, Rows, Table, Value};
 use crate::persist::tables::{self, Counters, CHANGE_SET};
 
@@ -68,7 +69,7 @@ pub struct Character {
     pub returned_from: Option<Position>,
     pub died_at: Option<Position>,
     /// The items the character wears, in the inventory slots 0 to 12, and the
-    /// avatar items it wears, in the avatar slots; nothing moves these yet.
+    /// avatar items it wears, in the avatar slots.
     pub equipment: Vec<Item>,
     pub avatar: Vec<Item>,
     /// What the bag holds.
@@ -103,6 +104,10 @@ pub struct Item {
     ///
     /// [`ItemDataRow::white_values`]: sro_textdata::itemdata::ItemDataRow::white_values
     pub variance: u64,
+    pub blue: BlueValues,
+    /// The id of the character that bought it, if it is a good that goes from town to
+    /// town: whose it is decides who may pick it up and sell it. 0 for nobody.
+    pub bought_by: u32,
 }
 
 /// The storage of an account: its gold and its items. The vSRO database keeps
@@ -129,6 +134,8 @@ impl Item {
             plus: 0,
             max_durability_cut: 0,
             variance: 0,
+            blue: BlueValues::NONE,
+            bought_by: 0,
         }
     }
 
@@ -140,7 +147,18 @@ impl Item {
     /// Takes `count` off the stack. They are a new item, in `slot`.
     pub fn split(&mut self, slot: u8, count: u16) -> Item {
         self.count -= count;
-        Item::new(slot, self.ref_id, count)
+        Item {
+            serial: 0,
+            slot,
+            count,
+            ..*self
+        }
+    }
+
+    /// Whether one stack may hold both: not what different characters bought
+    /// [F OpenVSRO, e404152d5].
+    pub fn stacks_with(&self, other: &Item) -> bool {
+        (self.ref_id, self.bought_by) == (other.ref_id, other.bought_by)
     }
 }
 
@@ -238,12 +256,13 @@ impl Character {
     }
 
     /// The worn items the lobby list (0xB007) and the spawn (0x3015) show, with
-    /// their plus: the inventory slots 0 to 7 in slot order, as the vSRO server
-    /// lists them (323 lobby characters and 117 player spawns, 6 to 8 items
-    /// each, none from slot 8 or above) [V capture, peer vSRO].
+    /// their plus: the inventory slots 0 to 8 in slot order, the last that of the
+    /// suit of a job [F OpenVSRO, e404152d5]. The captured 323 lobby characters and
+    /// 117 player spawns have 6 to 8 items each, and nobody wears a suit
+    /// [V capture, peer vSRO].
     pub fn shown_equipment(&self) -> Vec<(u32, u8)> {
         let mut worn = self.equipment.clone();
-        worn.retain(|item| item.slot < 8);
+        worn.retain(|item| item.slot < 9);
         shown(worn)
     }
 

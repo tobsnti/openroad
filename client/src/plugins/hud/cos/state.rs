@@ -391,7 +391,7 @@ impl Cos {
     }
 }
 
-/// Apply the five pick-pet bag ops of `0xB034`
+/// Apply the pet bag ops of `0xB034`
 /// (`docs/re/systems/pet-pick-cos.md` §3) to the summoned COS's bag — and, for
 /// the three that cross the container boundary, to the player's own inventory.
 ///
@@ -464,6 +464,9 @@ pub fn apply_cos_bag_ops(
                     }
                 }
             }
+            InventoryOperationResult::PetToGround { slot, .. } => {
+                cos.bag_take(*slot);
+            }
             _ => {}
         }
     }
@@ -474,6 +477,7 @@ fn cos_bag_op_target(op: &InventoryOperationResult) -> Option<u32> {
     match op {
         InventoryOperationResult::GroundToPet { cos_unique_id, .. }
         | InventoryOperationResult::PetToPet { cos_unique_id, .. }
+        | InventoryOperationResult::PetToGround { cos_unique_id, .. }
         | InventoryOperationResult::PetToInventory { cos_unique_id, .. }
         | InventoryOperationResult::InventoryToPet { cos_unique_id, .. } => Some(*cos_unique_id),
         _ => None,

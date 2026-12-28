@@ -26,13 +26,14 @@ use bytes::Bytes;
 use packets::agent::prelude::{
     CelestialPosition, CelestialUpdate, CharacterDataBegin, CharacterDataBody, CharacterDataEnd,
     EntitySpeedUpdate, GameReady, GameReset, GameResetComplete, MovementAngleResponse,
-    MovementPositionUpdate, MovementRequest, MovementResponse, SingleEntityDespawn,
-    SingleEntitySpawn, TeleportResponse, LIFE_STATE_DEAD, MOTION_STATE_WALK,
+    MovementPositionUpdate, MovementRequest, MovementResponse, PetActionRequest,
+    SingleEntityDespawn, SingleEntitySpawn, TeleportResponse, BODY_STATE_NONE, LIFE_STATE_DEAD,
+    MOTION_STATE_SIT, MOTION_STATE_WALK,
 };
 use packets::Packet;
 
 use crate::commands::SpawnedFromResource;
-use packets::agent::character_data::{parse_character_info, ItemClass};
+use packets::agent::character_data::{parse_character_info, EntityMovement, ItemClass};
 use packets::hexdump;
 
 use crate::assets::bmt::sheen::ShineColor;
@@ -48,41 +49,44 @@ use crate::plugins::cursor::interactions::GameCursorTarget;
 use crate::plugins::dungeon::spawn::{begin_enter_dungeon, PendingArrivalSnap};
 use crate::plugins::dungeon::{ActiveDungeon, EnterDungeon, LeaveDungeon};
 use crate::plugins::dynamic_resource_loader::{
-    AttachmentRareAura, AttachmentShine, MirroredResource, PendingItemAttachment,
-    PreferredAnimationGroup, UnloadedResource,
+    hang_item, AttachmentRareAura, AttachmentShine, MirroredResource, PreferredAnimationGroup,
+    UnloadedResource,
 };
 use crate::plugins::effects::{rare, EffectCommandsExt};
 use crate::plugins::environment::TimeOfDay;
 use crate::plugins::error_text::Refusal;
+use crate::plugins::foes::WornSuit;
 use crate::plugins::hud::layer;
 use crate::plugins::map::objects::ComingModels;
 use crate::plugins::map::terrain::{RegionUnloading, Terrain, TerrainLoadState};
 use crate::plugins::nav::NavLocation;
 use crate::plugins::net::character_info::{CharacterInfo, MovementSpeed};
 use crate::plugins::net::entities::{
-    CharacterRef, DisplayName, DropRarity, EntityVitals, Loot, MonsterRarity, NeedsGroundSnap,
-    NetworkEntities, NetworkId, RemoteEntity, RemoteMovement, SealDrop, UniqueMonster,
+    BodyState, CharacterRef, DisplayName, DropRarity, EntityVitals, Loot, MonsterRarity,
+    NeedsGroundSnap, NetworkEntities, NetworkId, RemoteEntity, RemoteMovement, SealDrop,
+    UniqueMonster,
 };
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::net::stall::{StallModel, StallOwner};
 use crate::plugins::player::body_shape::BodyShape;
+use crate::plugins::player::sit::{player_sits, Posture};
 use crate::plugins::player::{
-    spawn_player_character, Player, PlayerCommands, PlayerConfig, PlayerMoveOrder,
+    ahead, spawn_player_character, Player, PlayerCommands, PlayerConfig, PlayerMoveOrder,
 };
 use crate::plugins::skills::ground::SkillObject;
 use crate::plugins::skills::EquippedWeapon;
-use crate::plugins::textdata::{
-    ClientCharacterData, ClientItemData, ClientRareEffects, ClientTextNames,
-};
 use crate::plugins::textdata::{Tables, TextdataResolver};
 use crate::plugins::world_origin::{set_dungeon_origin, set_world_origin, WorldOrigin};
+use crate::scenes::ground_item;
 use crate::scenes::intro_v2::character_select::{JoiningCharacter, PendingWorldJoin};
 use crate::scenes::loading_screen::{spawn_loading_surface, LoadingProgress};
+use crate::scenes::robber::dress;
 use crate::scenes::world_scene::{preload_starting_area, set_origin_to_spawn_point, SpawnPoints};
 use crate::scenes::SceneState;
 use crate::util::mesh::{mirrored, needs_winding_reversal};
 use crate::util::region::{region_id, RegionIdExt, REGION_SIZE};
 use packets::agent::entity_spawn::{parse_group_spawn, SpawnKind, SpawnedEntity};
+use packets::agent::job::Job;
 
 /// How far past the engagement's own reach a server destination may land and
 /// still count as an attack approach — one that gets projected onto our direct
@@ -150,7 +154,7 @@ impl Plugin for GameScenePlugin {
                     on_group_spawn,
                     on_single_spawn,
                     mark_item_drops_no_shadow,
-                    send_movement_request,
+                    send_movement_request.run_if(not(player_sits)),
                     on_movement_response,
                     on_movement_position_update,
                     on_movement_angle,
@@ -240,9 +244,7 @@ fn spawn_selected_player(
     origin: Res<WorldOrigin>,
     mut tree_race: ResMut<crate::plugins::hud::skill_window::model::SkillTreeRace>,
 ) {
-    let item_data = &tables.item_data;
     let char_data = &tables.character_data;
-    let rare_effects = &tables.rare_effects;
     // Spawn on the world's start point (jangan), where the terrain and the
     // follow camera live. This is the fallback position;
     // `apply_pending_character_data` repositions the player to the server-given
@@ -306,8 +308,7 @@ fn spawn_selected_player(
     attach_character_equipment(
         &mut commands,
         &asset_server,
-        &item_data,
-        &rare_effects,
+        &tables,
         player_entity,
         char.char_items
             .iter()
@@ -321,19 +322,18 @@ fn spawn_selected_player(
 
 /// Attach a character's equipped/avatar items to its body: for each item ref id,
 /// let a weapon override the parent's [`PreferredAnimationGroup`] (weapons decide
-/// the animation stance) and spawn a [`PendingItemAttachment`] child for anything
-/// with a 3d resource. Shared by the local player ([`spawn_selected_player`]) and
-/// remote players ([`on_group_spawn_data`]).
+/// the animation stance) and hang the item's models on the parent ([`hang_item`]).
+/// Shared by the local player ([`spawn_selected_player`]) and remote players
+/// ([`on_group_spawn_data`]).
 fn attach_character_equipment(
     commands: &mut Commands,
     asset_server: &AssetServer,
-    item_data: &ClientItemData,
-    rare_effects: &ClientRareEffects,
+    tables: &Tables,
     parent: Entity,
     items: impl Iterator<Item = (u32, u8)>,
 ) {
     for (id, opt_level) in items {
-        let Some(item_row) = item_data.get(&(id as i32)) else {
+        let Some(item_row) = tables.item_data.get(&(id as i32)) else {
             warn!("no itemdata entry for equipped item: {}", id);
             continue;
         };
@@ -343,15 +343,13 @@ fn attach_character_equipment(
                 .entity(parent)
                 .insert(PreferredAnimationGroup(group.to_string()));
         }
+        if let Some(job) = item_row.suit().and_then(Job::from_wire) {
+            commands.entity(parent).insert(WornSuit(job));
+        }
         // items without a 3d resource (e.g. pure stat items) cannot be rendered
-        let Some(item_path) = item_row.resource_path() else {
+        let Some(mut item) = hang_item(commands, asset_server, tables, parent, item_row) else {
             continue;
         };
-        let mut item = commands.spawn((
-            PendingItemAttachment(asset_server.load(item_path)),
-            ChildOf(parent),
-            Name::from(format!("item {}", item_row.code_name())),
-        ));
         // +N enhancement glow (only weapons carry a skeleton and get it)
         if let Some(color) = ShineColor::for_opt_level(opt_level) {
             item.insert(AttachmentShine(color));
@@ -366,7 +364,8 @@ fn attach_character_equipment(
         // items only, regardless of enhancement; ItemOptionEfp.txt rows
         // (min_opt, uniformly 8 in the 1.188 data) are the +8 enchant
         // flare — ANY item at that enhancement, plain or rare.
-        let auras: Vec<_> = rare_effects
+        let auras: Vec<_> = tables
+            .rare_effects
             .get(item_row.code_name())
             .iter()
             .filter(|a| match a.min_opt {
@@ -628,6 +627,17 @@ fn heading_to_render_rotation(heading: u16) -> Quat {
     Quat::from_rotation_y(yaw)
 }
 
+/// The inverse of [`heading_to_render_rotation`]: the heading of a render-space direction.
+fn render_direction_to_heading(way: Vec3) -> u16 {
+    let theta = way.z.atan2(-way.x);
+    (theta / std::f32::consts::TAU * 65536.0).round() as i32 as u16
+}
+
+/// The goal of one at `here` that goes on in the direction `heading`.
+fn ahead_in(heading: u16, here: Vec3) -> Vec3 {
+    ahead(here, heading_to_render_rotation(heading) * Vec3::NEG_Z)
+}
+
 /// Inverse of [`server_position_to_render`]: a render-space point to a region id
 /// + region-local x/y/z. Used to build a movement request from a click target.
 ///
@@ -659,12 +669,33 @@ fn dungeon_to_server_position(
     (region, -sro.x, sro.y, sro.z)
 }
 
+/// A render-space point as the server counts it: in the `dungeon` one is in, else on the land.
+pub(crate) fn to_server_position(
+    render: Vec3,
+    origin: &WorldOrigin,
+    dungeon: Option<&ActiveDungeon>,
+) -> (u16, f32, f32, f32) {
+    match dungeon {
+        Some(dungeon) => dungeon_to_server_position(dungeon.region_id, render, origin),
+        None => render_to_server_position(render, origin),
+    }
+}
+
+/// Whether the server lets one at `here` set out for `goal`: for a place in its own
+/// region or one of the eight around it. It does not answer for one further off.
+fn in_reach(here: Vec3, goal: Vec3, origin: &WorldOrigin) -> bool {
+    let region = |at| (origin.to_sro(at).xz() / REGION_SIZE).floor();
+    (region(here) - region(goal)).abs().max_element() <= 1.0
+}
+
 /// Send a movement request for a click-to-move order (authoritative: the player
 /// only walks when the server answers with a `MovementResponse`). Coordinates go
 /// out as raw region-local units (×10 scaling made the server wrap the
-/// destination several regions over — verified against a capture).
+/// destination several regions over — verified against a capture). For a place out
+/// of the server's reach the direction it is in goes out instead.
 fn send_movement_request(
     mut orders: MessageReader<PlayerMoveOrder>,
+    players: Query<&Transform, With<Player>>,
     origin: Res<WorldOrigin>,
     dungeon: Option<Res<ActiveDungeon>>,
     out: NetOut,
@@ -672,48 +703,51 @@ fn send_movement_request(
     cos_list: Res<crate::plugins::cos::ActiveCosList>,
 ) {
     for order in orders.read() {
-        let (region, x, y, z) = match &dungeon {
-            Some(dungeon) => dungeon_to_server_position(dungeon.region_id, order.0, &origin),
-            None => render_to_server_position(order.0, &origin),
-        };
-        // Coordinates are raw region-local units (verified against a capture:
-        // ×10 scaling made the server wrap the destination several regions over).
-        let (x, y, z) = (x.round() as i32, y.round() as i32, z.round() as i32);
         // Mounted on a server-side COS: the order addresses the MOUNT via the
         // pet-action envelope; the server answers with a MovementResponse for
         // the COS uid and the rider is transform-slaved (mount.md §3). A
         // local-only dev mount is driven by cos::riding instead — send nothing.
-        match rider.0 {
-            Some(cos_uid) => {
-                if cos_list.get(cos_uid).is_none_or(|s| s.local_only) {
-                    continue;
-                }
-                debug!(
-                    "network: PetActionRequest::Movement cos={} region={:#06X} local=({},{},{})",
-                    cos_uid, region, x, y, z
-                );
-                out.send(packets::agent::pet::PetActionRequest::Movement {
-                    pet_unique_id: cos_uid,
-                    region,
-                    x,
-                    y,
-                    z,
-                });
-            }
-            None => {
-                debug!(
-                    "network: MovementRequest click_render=({:.1},{:.1},{:.1}) region={:#06X} local=({},{},{})",
-                    order.0.x, order.0.y, order.0.z, region, x, y, z
-                );
-                out.send(MovementRequest::ToLocation { region, x, y, z });
-            }
+        let local = |mount| cos_list.get(mount).is_none_or(|status| status.local_only);
+        if rider.0.is_some_and(local) {
+            continue;
         }
+        let here = players.single().map(|player| player.translation);
+        if let Some(here) = here.ok().filter(|&here| !in_reach(here, order.0, &origin)) {
+            let angle = render_direction_to_heading(order.0 - here);
+            debug!(
+                "network: walk in the direction {angle:#06X} mount={:?}",
+                rider.0
+            );
+            match rider.0 {
+                Some(pet_unique_id) => out.send(PetActionRequest::MovementToAngle {
+                    pet_unique_id,
+                    angle,
+                }),
+                None => out.send(MovementRequest::ToAngle { angle }),
+            };
+            continue;
+        }
+        let (region, x, y, z) = to_server_position(order.0, &origin, dungeon.as_deref());
+        let (x, y, z) = (x.round() as i32, y.round() as i32, z.round() as i32);
+        debug!(
+            "network: walk to render={} region={region:#06X} local=({x},{y},{z}) mount={:?}",
+            order.0, rider.0
+        );
+        match rider.0 {
+            Some(pet_unique_id) => out.send(PetActionRequest::Movement {
+                pet_unique_id,
+                region,
+                x,
+                y,
+                z,
+            }),
+            None => out.send(MovementRequest::ToLocation { region, x, y, z }),
+        };
     }
 }
 
 /// Apply a `MovementResponse` (0xB021): walk the addressed entity toward the
-/// server's destination. Only the local player is spawned today; other unique
-/// ids resolve via [`NetworkEntities`] once the entity-spawn phase lands.
+/// server's destination, or on in a direction.
 #[allow(clippy::too_many_arguments)]
 fn on_movement_response(
     mut reader: MessageReader<MovementResponse>,
@@ -784,8 +818,21 @@ fn on_movement_response(
                     movement.target = Some(render);
                 }
             }
+        } else if res.moving {
+            let Some(entity) = entities.get(res.unique_id) else {
+                continue;
+            };
+            let Ok(place) = transforms.get(entity) else {
+                continue;
+            };
+            let goal = ahead_in(res.angle, place.translation);
+            if is_local {
+                player_commands.move_to(goal);
+            } else if let Ok(mut movement) = remote_movement.get_mut(entity) {
+                movement.target = Some(goal);
+            }
         } else if is_local {
-            // No destination = the server rejected/stopped the move (a "nack").
+            // Neither a destination nor a direction: the server stopped the move.
             debug!("network: MovementResponse uid={} stop", res.unique_id);
             player_commands.stop();
         } else if let Some(entity) = entities.get(res.unique_id) {
@@ -1124,8 +1171,11 @@ fn apply_pending_character_data(
         // The server just teleported us: whatever surface we were tracking has
         // nothing to do with the new position.
         *nav_location = NavLocation::Unresolved;
-        commands.entity(entity).insert((
+        let body_state = parsed.state.as_ref().map(|state| state.body_state);
+        // Who sat when it left arrives standing.
+        commands.entity(entity).remove::<Posture>().insert((
             NetworkId(spawn.unique_id),
+            BodyState(body_state.unwrap_or(BODY_STATE_NONE)),
             CharacterInfo::from(&parsed),
             Inventory::from_character(&parsed),
             speed,
@@ -1279,11 +1329,8 @@ fn on_group_spawn(
     mut died: MessageWriter<EntityDied>,
     mut commands: Commands,
 ) {
-    let ui_strings = &tables.ui_strings;
     let item_data = &tables.item_data;
     let char_data = &tables.character_data;
-    let names = &tables.text_names;
-    let rare_effects = &tables.rare_effects;
     let teleport = &tables.teleport;
     for packet in packets.read() {
         let Some((spawning, count, raw)) = group.read(packet) else {
@@ -1319,18 +1366,7 @@ fn on_group_spawn(
             {
                 continue;
             }
-            spawn_remote_entity(
-                &mut commands,
-                &asset_server,
-                &char_data,
-                &item_data,
-                &rare_effects,
-                &names,
-                &ui_strings,
-                &teleport,
-                &origin,
-                entity,
-            );
+            spawn_remote_entity(&mut commands, &asset_server, &tables, &origin, entity);
         }
     }
 }
@@ -1352,11 +1388,8 @@ fn on_single_spawn(
     mut died: MessageWriter<EntityDied>,
     mut commands: Commands,
 ) {
-    let ui_strings = &tables.ui_strings;
     let item_data = &tables.item_data;
     let char_data = &tables.character_data;
-    let names = &tables.text_names;
-    let rare_effects = &tables.rare_effects;
     let teleport = &tables.teleport;
     for msg in despawns.read() {
         if Some(msg.unique_id) == local.unique_id {
@@ -1388,18 +1421,7 @@ fn on_single_spawn(
             "network: single spawn uid={} ref={}",
             entity.unique_id, entity.ref_id
         );
-        spawn_remote_entity(
-            &mut commands,
-            &asset_server,
-            &char_data,
-            &item_data,
-            &rare_effects,
-            &names,
-            &ui_strings,
-            &teleport,
-            &origin,
-            entity,
-        );
+        spawn_remote_entity(&mut commands, &asset_server, &tables, &origin, entity);
     }
 }
 
@@ -1482,6 +1504,17 @@ fn despawn_or_die(
     }
 }
 
+/// The goal of one that comes into view at `here`, if it is on its way there. The
+/// height is the one of `here`: whoever walks finds the ground by itself.
+fn goal_of(way: &EntityMovement, here: Vec3, origin: &WorldOrigin) -> Option<Vec3> {
+    if way.source == Some(1) {
+        return Some(ahead_in(way.angle?, here));
+    }
+    let (region, x, z) = (way.dest_region?, way.dest_x?, way.dest_z?);
+    let goal = server_position_to_render(region, x as f32, 0.0, z as f32, origin);
+    Some(goal.with_y(here.y))
+}
+
 /// Build a Bevy entity for a parsed remote spawn: the model (from characterdata /
 /// itemdata) at the server position, tagged with a [`RemoteEntity`] marker and a
 /// [`NetworkId`] so later per-entity packets resolve to it. Players also attach
@@ -1491,15 +1524,18 @@ fn despawn_or_die(
 fn spawn_remote_entity(
     commands: &mut Commands,
     asset_server: &AssetServer,
-    char_data: &ClientCharacterData,
-    item_data: &ClientItemData,
-    rare_effects: &ClientRareEffects,
-    names: &ClientTextNames,
-    ui_strings: &crate::plugins::textdata::ClientUiStrings,
-    teleport: &crate::plugins::textdata::ClientTeleport,
+    tables: &Tables,
     origin: &WorldOrigin,
     entity: SpawnedEntity,
 ) {
+    let Tables {
+        character_data: char_data,
+        item_data,
+        text_names: names,
+        ui_strings,
+        teleport,
+        ..
+    } = tables;
     let render = server_position_to_render(
         entity.position.region,
         entity.position.x,
@@ -1528,8 +1564,9 @@ fn spawn_remote_entity(
         .as_ref()
         .map(MovementSpeed::from_state)
         .unwrap_or(MovementSpeed::DEFAULT);
+    let way = entity.movement.as_ref();
     let movement = RemoteMovement {
-        target: None,
+        target: way.and_then(|way| goal_of(way, render, origin)),
         speed: speed.current(),
         // The spawn record's state block already carries the gait the server
         // has this entity in, so a monster that is strolling when it comes
@@ -1606,9 +1643,10 @@ fn spawn_remote_entity(
             // walked into range would spawn solid. The state block is the same
             // one CHARACTER_DATA uses, and has always been parsed.
             if let Some(state) = entity.state.as_ref() {
-                parent_cmd.insert(crate::plugins::net::entities::RemoteBodyState(
-                    state.body_state,
-                ));
+                parent_cmd.insert(BodyState(state.body_state));
+                if state.motion_state == MOTION_STATE_SIT {
+                    parent_cmd.insert(Posture::Sits);
+                }
                 // one who died before it came into view
                 if state.life_state == LIFE_STATE_DEAD {
                     parent_cmd.insert(Fallen);
@@ -1624,8 +1662,7 @@ fn spawn_remote_entity(
             attach_character_equipment(
                 commands,
                 asset_server,
-                item_data,
-                rare_effects,
+                tables,
                 parent,
                 equipment.iter().chain(avatar).copied(),
             );
@@ -1699,11 +1736,17 @@ fn spawn_remote_entity(
             // minimap sign); bit 0x10 = party mob. Giants & co. render as the
             // base model scaled up.
             let rarity = MonsterRarity(entity.spawn_rarity.unwrap_or_else(|| row.rarity()));
+            let dress = match entity.kind {
+                SpawnKind::Monster { extra: Some(looks) } => dress(tables, row, looks),
+                _ => None,
+            };
+            // Multiply rather than assign: the base scale carries the X
+            // mirror, and overwriting it with a positive splat would flip
+            // giants and champions back to the wrong handedness.
             let mut transform = transform;
-            if matches!(marker, RemoteEntity::Monster) {
-                // Multiply rather than assign: the base scale carries the X
-                // mirror, and overwriting it with a positive splat would flip
-                // giants and champions back to the wrong handedness.
+            transform.scale *= row.scale_factor();
+            // A champion of the robbers is no taller than the others.
+            if matches!(marker, RemoteEntity::Monster) && dress.is_none() {
                 transform.scale *= rarity.scale();
             }
             let mut cmd = commands.spawn((
@@ -1726,11 +1769,12 @@ fn spawn_remote_entity(
             if mirror_winding {
                 cmd.insert(MirroredResource);
             }
-            if let Some(path) = char_data.model_path(row) {
+            let body = dress.as_ref().map_or(row, |dress| dress.body);
+            if let Some(path) = char_data.model_path(body) {
                 cmd.insert(UnloadedResource(asset_server.load(path)));
                 // A variant reusing a base model wears the base's `_clone`
                 // material recolor (falls back to base if the model has none).
-                if row.resource_path().is_none() {
+                if body.resource_path().is_none() {
                     cmd.insert(crate::commands::MaterialVariant::Clone);
                 }
             }
@@ -1767,15 +1811,22 @@ fn spawn_remote_entity(
                     cmd.insert(EntityVitals::full(max_hp));
                 }
             }
+            if let Some(dress) = dress {
+                // default stance; a weapon overrides it
+                cmd.insert(PreferredAnimationGroup("sword".to_string()));
+                let robber = cmd.id();
+                let wears = dress.wears.into_iter().map(|item| (item, 0));
+                attach_character_equipment(commands, asset_server, tables, robber, wears);
+            }
         }
         SpawnKind::Cos {
             kind,
             pet_name,
             owner_name,
             owner_uid,
-            ..
+            owner_bytes,
         } => {
-            if crate::plugins::cos::spawn::spawn_cos_entity(
+            let cos = crate::plugins::cos::spawn::spawn_cos_entity(
                 commands,
                 asset_server,
                 char_data,
@@ -1792,13 +1843,22 @@ fn spawn_remote_entity(
                     movement,
                     speed,
                 },
-            )
-            .is_none()
-            {
-                warn!("network: no characterdata for COS ref {}", entity.ref_id);
+            );
+            let job = owner_bytes.and_then(|(job, ..)| Job::from_wire(job));
+            match (cos, job) {
+                (Some(cos), Some(job)) => {
+                    commands.entity(cos).insert(WornSuit(job));
+                }
+                (Some(_), None) => {}
+                _ => warn!("network: no characterdata for COS ref {}", entity.ref_id),
             }
         }
-        SpawnKind::Item { amount, owner, .. } => {
+        SpawnKind::Item {
+            amount,
+            owner,
+            name,
+            ..
+        } => {
             // Items don't move, so no RemoteMovement. Ground drops render the
             // itemdata *drop* model (gold piles / category drop bags) rather
             // than the inventory model, which is "xxx" for etc items; when a
@@ -1806,14 +1866,8 @@ fn spawn_remote_entity(
             let row = item_data.get(&(entity.ref_id as i32));
             let resource =
                 row.and_then(|row| row.drop_resource_path().or_else(|| row.resource_path()));
-            // Hover label: gold piles show their amount, items their name.
             let display = match row {
-                Some(row) if row.is_gold() => format!("{} Gold", amount.unwrap_or(0)),
-                Some(row) => row
-                    .name_key()
-                    .and_then(|key| names.name(key))
-                    .map(str::to_string)
-                    .unwrap_or_else(|| row.code_name().clone()),
+                Some(row) => ground_item::label(row, *amount, name.as_deref(), names),
                 None => format!("item {}", entity.ref_id),
             };
             let mut cmd = commands.spawn((
@@ -1887,6 +1941,7 @@ mod test {
 
     use bevy::ecs::system::RunSystemOnce;
     use packets::agent::entity_spawn::{RefResolver, RefType};
+    use packets::agent::pet::CosKind;
     use packets::agent::prelude::{
         GroupEntitySpawnBegin, GroupEntitySpawnData, GroupEntitySpawnEnd, GROUP_DESPAWN,
         GROUP_SPAWN,
@@ -1895,6 +1950,9 @@ mod test {
     use super::*;
     use crate::assets::bsr::resource::SroResource;
     use crate::assets::textdata::characterdata::CharacterData;
+    use crate::net::connection::SilkroadConnection;
+    use crate::net::out::queued;
+    use crate::plugins::cos::{ActiveCosList, CosStatus, RiderState};
     use crate::plugins::map::terrain::TerrainId;
 
     /// 0x34A5 drops a body left from an earlier stream, as the original
@@ -2395,22 +2453,43 @@ mod test {
         }
     }
 
-    /// A champion's HP bar starts at twice its row's `MaxHP`. The numbers are
-    /// a captured champion's: a rarity-0 row of 1031 `MaxHP`, spawned with
-    /// byte 1, whose select answer carried 2062 HP [V capture, peer vSRO].
-    /// The row's own column says 0, so only the spawn's byte gives the factor.
-    #[test]
-    fn a_champion_spawns_with_twice_its_rows_hp() {
+    /// The world after `entity` came into view.
+    fn in_view(tables: Tables, entity: SpawnedEntity) -> App {
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+        ));
+        app.world_mut()
+            .run_system_once(move |mut commands: Commands, assets: Res<AssetServer>| {
+                spawn_remote_entity(
+                    &mut commands,
+                    &assets,
+                    &tables,
+                    &WorldOrigin::default(),
+                    entity.clone(),
+                );
+            })
+            .expect("the spawn runs");
+        app
+    }
+
+    /// The record of a champion, and the table with its row: 1031 `MaxHP`, and 80 percent
+    /// of the size of its model.
+    fn champion() -> (Tables, SpawnedEntity) {
         const REF: u32 = 1;
         let mut row = vec![String::from("0"); 105];
         row[2] = "MOB_CH_CHAKJI".to_string();
         (row[4], row[52]) = ("xxx".to_string(), "xxx".to_string()); // no model
+        row[48] = "80".to_string(); // Scale, in percent
         row[59] = "1031".to_string(); // MaxHP
-        let char_data = ClientCharacterData::from_table(CharacterData(
-            [(REF as i32, crate::assets::textdata::test_row(row))]
-                .into_iter()
-                .collect(),
-        ));
+        let rows = [(REF as i32, crate::assets::textdata::test_row(row))];
+        let tables = Tables {
+            character_data: crate::plugins::textdata::ClientCharacterData::from_table(
+                CharacterData(rows.into_iter().collect()),
+            ),
+            ..default()
+        };
         let champion = SpawnedEntity {
             ref_id: REF,
             unique_id: 7,
@@ -2430,83 +2509,168 @@ mod test {
             interaction: None,
             kind: SpawnKind::Monster { extra: None },
         };
+        (tables, champion)
+    }
 
-        let mut app = App::new();
-        app.add_plugins((
-            bevy::app::TaskPoolPlugin::default(),
-            bevy::asset::AssetPlugin::default(),
-        ));
-        app.world_mut()
-            .run_system_once(move |mut commands: Commands, assets: Res<AssetServer>| {
-                spawn_remote_entity(
-                    &mut commands,
-                    &assets,
-                    &char_data,
-                    &ClientItemData::default(),
-                    &ClientRareEffects::default(),
-                    &ClientTextNames::default(),
-                    &crate::plugins::textdata::ClientUiStrings::default(),
-                    &crate::plugins::textdata::ClientTeleport::default(),
-                    &WorldOrigin::default(),
-                    champion.clone(),
-                );
-            })
-            .expect("the spawn runs");
-
-        let mut monsters = app.world_mut().query::<&EntityVitals>();
-        let vitals = monsters
+    /// A champion's HP bar starts at twice its row's `MaxHP`. The numbers are
+    /// a captured champion's: a rarity-0 row of 1031 `MaxHP`, spawned with
+    /// byte 1, whose select answer carried 2062 HP [V capture, peer vSRO].
+    /// The row's own column says 0, so only the spawn's byte gives the factor.
+    /// It is half again as big as its row says [F OpenVSRO, e404152d5].
+    #[test]
+    fn a_champion_has_more_hp_and_is_bigger_than_its_row_says() {
+        let (tables, champion) = champion();
+        let mut app = in_view(tables, champion);
+        let mut monsters = app.world_mut().query::<(&EntityVitals, &Transform)>();
+        let (vitals, at) = monsters
             .single(app.world())
             .expect("one monster with vitals");
         assert_eq!((vitals.hp, vitals.max_hp), (2062, 2062));
+        assert!((at.scale.y - 1.2).abs() < 1e-6, "{}", at.scale.y);
+    }
+
+    /// One that is on its way when it comes into view walks on.
+    #[test]
+    fn who_comes_into_view_on_its_way_walks_on() {
+        let bound_for = |way: EntityMovement| {
+            let (tables, mut monster) = champion();
+            monster.movement = Some(way);
+            let mut app = in_view(tables, monster);
+            let mut walks = app.world_mut().query::<&RemoteMovement>();
+            walks.single(app.world()).expect("one monster").target
+        };
+        let to_the_next_region = EntityMovement {
+            has_destination: true,
+            dest_region: Some(0x0001),
+            dest_x: Some(20),
+            dest_y: Some(0xFFB3),
+            dest_z: Some(30),
+            ..default()
+        };
+        let goal = Vec3::new(-1940.0, 0.0, 30.0);
+        assert_eq!(bound_for(to_the_next_region), Some(goal));
+        let north = |source| EntityMovement {
+            source: Some(source),
+            angle: Some(0x4000),
+            ..default()
+        };
+        assert_eq!(bound_for(north(0)), None);
+        let goal = bound_for(north(1)).expect("it goes on in that direction");
+        assert!(goal.z > 100_000.0 && goal.x.abs() < 1.0, "{goal}");
+    }
+
+    /// Sent off in a direction, the character and anyone else walk on until they are told
+    /// to stand.
+    #[test]
+    fn a_direction_leads_on() {
+        let mut app = App::new();
+        app.add_message::<MovementResponse>()
+            .init_resource::<NetworkEntities>()
+            .init_resource::<WorldOrigin>()
+            .init_resource::<ActiveAttack>()
+            .init_resource::<EquippedWeapon>()
+            .init_resource::<PlayerCommands>()
+            .insert_resource(LocalPlayer {
+                unique_id: Some(1),
+                ..default()
+            })
+            .add_systems(Update, on_movement_response);
+        let here = Transform::from_xyz(5.0, 2.0, 7.0);
+        app.world_mut().spawn((Player, NetworkId(1), here));
+        let other = (NetworkId(2), RemoteMovement::default(), here);
+        let other = app.world_mut().spawn(other).id();
+        let mut sent_west = |moving| {
+            for unique_id in [1, 2] {
+                app.world_mut().write_message(MovementResponse {
+                    unique_id,
+                    angle: 0x8000,
+                    moving,
+                    ..default()
+                });
+            }
+            app.update();
+            let own = app.world().resource::<PlayerCommands>().move_destination();
+            [
+                own,
+                app.world().get::<RemoteMovement>(other).unwrap().target,
+            ]
+        };
+        for goal in sent_west(true) {
+            let way = goal.expect("it goes on in that direction") - here.translation;
+            // The client mirrors x.
+            assert!(way.x > 100_000.0 && way.z.abs() < 1.0, "{way}");
+        }
+        assert_eq!(sent_west(false), [None, None]);
+    }
+
+    /// What goes out when the player, on foot or on `mount`, is sent `off` from where it is.
+    fn asked_for(off: Vec3, mount: Option<u32>) -> Vec<(u16, Vec<u8>)> {
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let mut world = World::new();
+        world.spawn((connection, AgentConnection));
+        world.init_resource::<WorldOrigin>();
+        world.init_resource::<Messages<PlayerMoveOrder>>();
+        world.insert_resource(RiderState(mount));
+        let horse = |unique_id| CosStatus {
+            unique_id,
+            ref_id: 2137,
+            kind: CosKind::Vehicle,
+            name: None,
+            hp: 100,
+            hp_max: 100,
+            local_only: false,
+        };
+        world.insert_resource(ActiveCosList(mount.map(horse).into_iter().collect()));
+        // 400 into the sixth region both ways; the client mirrors x
+        let here = Vec3::new(-10_000.0, 0.0, 10_000.0);
+        world.spawn((Player, Transform::from_translation(here)));
+        world.write_message(PlayerMoveOrder(here + off));
+        let sent = world.run_system_once(send_movement_request);
+        sent.expect("the system runs");
+        queued::<AgentConnection>(&mut world)
+    }
+
+    #[test]
+    fn a_place_out_of_reach_is_asked_for_as_a_direction() {
+        let place = |region_z, z| MovementRequest::ToLocation {
+            region: region_id(5, region_z),
+            x: 400,
+            y: 0,
+            z,
+        };
+        let north = MovementRequest::ToAngle { angle: 0x4000 };
+        for (off, request) in [
+            (1000.0, place(5, 1400)),
+            (3000.0, place(6, 1480)),
+            (4000.0, north),
+        ] {
+            let request = Bytes::from(request).to_vec();
+            assert_eq!(asked_for(Vec3::Z * off, None), [(0x7021, request)]);
+        }
+        let west = PetActionRequest::MovementToAngle {
+            pet_unique_id: 7,
+            angle: 0x8000,
+        };
+        let west = Bytes::from(west).to_vec();
+        assert_eq!(asked_for(Vec3::X * 4000.0, Some(7)), [(0x70C5, west)]);
     }
 
     /// What a skill leaves on the ground has the uid its despawn names, and
     /// says of which skill it is.
     #[test]
     fn what_a_skill_leaves_on_the_ground_spawns() {
+        let (_, champion) = champion();
         let circle = SpawnedEntity {
             ref_id: packets::agent::entity_spawn::NO_MODEL,
             unique_id: 9,
-            position: packets::agent::character_data::SpawnPosition {
-                region: 0,
-                x: 0.0,
-                y: 0.0,
-                z: 0.0,
-                heading: 0,
-            },
-            name: None,
-            guild: None,
-            movement: None,
-            state: None,
             spawn_rarity: None,
-            talk_options: Vec::new(),
-            interaction: None,
             kind: SpawnKind::Skill {
                 unknown: 0x54,
                 skill_id: 155,
             },
+            ..champion
         };
-        let mut app = App::new();
-        app.add_plugins((
-            bevy::app::TaskPoolPlugin::default(),
-            bevy::asset::AssetPlugin::default(),
-        ));
-        app.world_mut()
-            .run_system_once(move |mut commands: Commands, assets: Res<AssetServer>| {
-                spawn_remote_entity(
-                    &mut commands,
-                    &assets,
-                    &ClientCharacterData::default(),
-                    &ClientItemData::default(),
-                    &ClientRareEffects::default(),
-                    &ClientTextNames::default(),
-                    &crate::plugins::textdata::ClientUiStrings::default(),
-                    &crate::plugins::textdata::ClientTeleport::default(),
-                    &WorldOrigin::default(),
-                    circle.clone(),
-                );
-            })
-            .expect("the spawn runs");
+        let mut app = in_view(Tables::default(), circle);
         let mut objects = app.world_mut().query::<(&NetworkId, &SkillObject)>();
         let (uid, skill) = objects.single(app.world()).expect("one object");
         assert_eq!((uid.0, skill.0), (9, 155));

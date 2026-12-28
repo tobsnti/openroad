@@ -1,0 +1,344 @@
+//! A character sits down, sits and gets up, or keeps a stall.
+//!
+//! The server says when: 0x30BF kind 1 sits it down with a 4 and gets it up with a 0, and one that
+//! sits when it comes into view has the 4 in its spawn record [F OpenVSRO, e404152d5]. The body
+//! goes through three clips, which every playable one has: `SIT_DOWN` (13), `SIT` (14) for as long
+//! as it sits, `STAND_UP` (15).
+//!
+//! Who sits takes no step and starts no attack. A click that would send it off gets it up, and does
+//! no more than that [F OpenVSRO, e404152d5].
+//!
+//! Who keeps a stall is at a clip of its own (80) until the stall closes [F OpenVSRO, e404152d5].
+//! That is no [`Posture`]: the [`StallOwner`] on it says so, whatever the server tells of it besides.
+//!
+//! **Ours** are two things. The original plays `SIT_DOWN` over a `SIT` that runs already; a body
+//! here plays one clip at a time, so they follow each other. And here the character stays where it
+//! is until it is up. In the original it asks for a step while it still gets up, which the server
+//! refuses.
+
+use std::collections::HashMap;
+
+use bevy::prelude::*;
+use packets::agent::prelude::{CharacterActionRequest, EntityStateUpdate};
+
+use super::{
+    BodyAnim, DeadWrapper, KnockedDown, MovementAnims, OneShotAttack, Player, PlayerMoveOrder,
+};
+use crate::net::out::NetOut;
+use crate::plugins::combat::{AttackOrder, PickupOrder};
+use crate::plugins::net::entities::NetworkEntities;
+use crate::plugins::net::stall::StallOwner;
+
+const SIT_DOWN: u32 = 13;
+const SIT: u32 = 14;
+const STAND_UP: u32 = 15;
+const KEEP_STALL: u32 = 80;
+/// The clips it takes to sit and to keep a stall, by their type.
+pub(super) const CLIPS: [u32; 4] = [SIT_DOWN, SIT, STAND_UP, KEEP_STALL];
+
+/// How long it takes to sit down and to get up, in seconds. The server takes no step of the
+/// character for as long, while the clips last from 0.9 to 1.8 s.
+const CHANGE: f32 = 1.5;
+
+/// What a character is at that does not stand.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub enum Posture {
+    /// For the seconds that are `left`.
+    SitsDown {
+        left: f32,
+    },
+    Sits,
+    /// For the seconds that are `left`.
+    GetsUp {
+        left: f32,
+    },
+}
+
+impl Posture {
+    /// What one that is at `now` is at once the server says whether it sits. `None` stands.
+    fn told(now: Option<Self>, sits: bool) -> Option<Self> {
+        match (now, sits) {
+            (None | Some(Self::GetsUp { .. }), true) => Some(Self::SitsDown { left: CHANGE }),
+            (Some(Self::SitsDown { .. } | Self::Sits), false) => {
+                Some(Self::GetsUp { left: CHANGE })
+            }
+            _ => now,
+        }
+    }
+
+    /// What it is at `secs` later. `None` stands.
+    fn after(self, secs: f32) -> Option<Self> {
+        match self {
+            Self::SitsDown { left } if left > secs => Some(Self::SitsDown { left: left - secs }),
+            Self::SitsDown { .. } | Self::Sits => Some(Self::Sits),
+            Self::GetsUp { left } if left > secs => Some(Self::GetsUp { left: left - secs }),
+            Self::GetsUp { .. } => None,
+        }
+    }
+
+    fn clip(self) -> u32 {
+        match self {
+            Self::SitsDown { .. } => SIT_DOWN,
+            Self::Sits => SIT,
+            Self::GetsUp { .. } => STAND_UP,
+        }
+    }
+}
+
+/// Whether the player sits, sits down or gets up.
+pub fn player_sits(players: Query<(), (With<Player>, With<Posture>)>) -> bool {
+    !players.is_empty()
+}
+
+/// 0x30BF kind 1. Of several about one character the last counts.
+pub(super) fn on_motion_update(
+    mut updates: MessageReader<EntityStateUpdate>,
+    entities: Res<NetworkEntities>,
+    postures: Query<&Posture>,
+    mut commands: Commands,
+) {
+    let updates = updates.read();
+    let told: HashMap<u32, bool> = updates
+        .filter_map(|update| Some((update.unique_id, update.motion_sits()?)))
+        .collect();
+    for (unique_id, sits) in told {
+        let Some(character) = entities.get(unique_id) else {
+            continue;
+        };
+        let now = postures.get(character).ok().copied();
+        if let Some(posture) = Posture::told(now, sits) {
+            commands.entity(character).try_insert(posture);
+        }
+    }
+}
+
+/// Gets the player up if it sits and is to go somewhere, to attack or to pick up.
+pub(super) fn get_up_to_go(
+    mut walks: MessageReader<PlayerMoveOrder>,
+    mut attacks: MessageReader<AttackOrder>,
+    mut pickups: MessageReader<PickupOrder>,
+    players: Query<&Posture, With<Player>>,
+    out: NetOut,
+) {
+    let orders = walks.read().count() + attacks.read().count() + pickups.read().count();
+    let sits = players.single().is_ok_and(|at| *at == Posture::Sits);
+    if orders > 0 && sits {
+        out.send(CharacterActionRequest::sit_stand());
+    }
+}
+
+/// Plays the clip of what each character is at, and ends a change once its time is up. A flinch
+/// or a fall has the body first.
+pub(super) fn play_postures(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut characters: Query<
+        (Entity, &Children, Option<&mut Posture>, Has<StallOwner>),
+        Or<(With<Posture>, With<StallOwner>)>,
+    >,
+    mut bodies: Query<
+        (BodyAnim, &mut MovementAnims),
+        (
+            Without<OneShotAttack>,
+            Without<DeadWrapper>,
+            Without<KnockedDown>,
+        ),
+    >,
+) {
+    for (character, children, posture, keeps_stall) in &mut characters {
+        let posture = posture.and_then(|mut posture| {
+            let after = posture.after(time.delta_secs());
+            match after {
+                Some(after) => *posture = after,
+                None => {
+                    commands.entity(character).try_remove::<Posture>();
+                }
+            }
+            after
+        });
+        let clip = match posture {
+            _ if keeps_stall => KEEP_STALL,
+            Some(posture) => posture.clip(),
+            None => continue,
+        };
+        for child in children.iter() {
+            let Ok((mut player, mut anims)) = bodies.get_mut(child) else {
+                continue;
+            };
+            if anims.current == clip {
+                continue;
+            }
+            let mut clips = anims.sit.iter();
+            let Some(&(_, node)) = clips.find(|(of, _)| *of == clip) else {
+                continue;
+            };
+            let playing = player.switch_to(node);
+            if matches!(clip, SIT | KEEP_STALL) {
+                playing.repeat();
+            }
+            anims.current = clip;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use bevy::animation::RepeatAnimation;
+    use packets::agent::prelude::{
+        CHARACTER_ACTION_SIT_STAND, MOTION_STATE_SIT, MOTION_STATE_STAND, STATE_KIND_MOTION,
+    };
+
+    use super::*;
+    use crate::assets::ban::BanAsset;
+    use crate::assets::bsk::BskAsset;
+    use crate::assets::bsr::resource::SroResource;
+    use crate::commands::SpawnedFromResource;
+    use crate::net::connection::{AgentConnection, SilkroadConnection};
+    use crate::net::out::queued;
+    use crate::plugins::dynamic_resource_loader::PreferredAnimationGroup;
+    use crate::plugins::map::objects::SroAnimationClips;
+    use crate::plugins::net::entities::NetworkId;
+    use crate::plugins::player::{
+        apply_local_move_order, update_character_animation, PlayerCommands,
+    };
+
+    /// A body that stands, with the type of each clip for its node.
+    fn body() -> impl Bundle {
+        let node = |clip: u32| AnimationNodeIndex::new(clip as usize);
+        let anims = MovementAnims {
+            stand: node(0),
+            run: node(0),
+            walk: None,
+            attacks: Vec::new(),
+            damage: Vec::new(),
+            die: None,
+            pickup: None,
+            stun: None,
+            sit: CLIPS.map(|clip| (clip, node(clip))).to_vec(),
+            current: 0,
+            group: None,
+            costume: None,
+        };
+        (anims, AnimationPlayer::default())
+    }
+
+    #[test]
+    fn a_character_sits_down_sits_and_gets_up() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<NetworkEntities>()
+            .add_message::<EntityStateUpdate>()
+            .add_systems(Update, (on_motion_update, play_postures).chain());
+        let body = app.world_mut().spawn(body()).id();
+        let character = app.world_mut().spawn(NetworkId(7)).add_child(body).id();
+
+        // What the body plays after `secs` more, and whether over and over.
+        let mut later = |told: Option<u8>, secs: f32| {
+            let world = app.world_mut();
+            let mut time = world.resource_mut::<Time>();
+            time.advance_by(Duration::from_secs_f32(secs));
+            if let Some(value) = told {
+                world.write_message(EntityStateUpdate {
+                    unique_id: 7,
+                    kind: STATE_KIND_MOTION,
+                    value,
+                    unk_u8_00: None,
+                });
+            }
+            app.update();
+            let body = app.world().entity(body);
+            let clip = body.get::<MovementAnims>().unwrap().current;
+            let player = body.get::<AnimationPlayer>().unwrap();
+            let playing = player.animation(AnimationNodeIndex::new(clip as usize));
+            let forever = playing.map(|clip| clip.repeat_mode() == RepeatAnimation::Forever);
+            (clip, forever)
+        };
+        assert_eq!(later(Some(MOTION_STATE_SIT), 0.0), (SIT_DOWN, Some(false)));
+        assert_eq!(later(None, CHANGE / 2.0), (SIT_DOWN, Some(false)));
+        assert_eq!(later(None, CHANGE), (SIT, Some(true)));
+        assert_eq!(later(Some(MOTION_STATE_SIT), 60.0), (SIT, Some(true)));
+        assert_eq!(
+            later(Some(MOTION_STATE_STAND), 0.0),
+            (STAND_UP, Some(false))
+        );
+        later(None, CHANGE);
+        assert!(!app.world().entity(character).contains::<Posture>());
+    }
+
+    #[test]
+    fn who_keeps_a_stall_is_at_it_until_it_closes() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<PlayerCommands>()
+            .init_resource::<SroAnimationClips>()
+            .init_resource::<Assets<AnimationClip>>()
+            .init_resource::<Assets<AnimationGraph>>()
+            .init_resource::<Assets<SroResource>>()
+            .init_resource::<Assets<BskAsset>>()
+            .init_resource::<Assets<BanAsset>>()
+            .add_systems(Update, (update_character_animation, play_postures).chain());
+        let world = app.world_mut();
+        let model = SpawnedFromResource(Handle::default());
+        let body = (body(), model, AnimationGraphHandle::default());
+        let body = world.spawn(body).id();
+        let group = PreferredAnimationGroup("default".to_owned());
+        let stall = StallOwner {
+            title: "Cheap elixirs".to_owned(),
+            decoration_id: 0,
+        };
+        // The server gets one that sits up before it opens the stall.
+        let gets_up = Posture::GetsUp { left: 0.0 };
+        let character = (Player, group, gets_up, stall);
+        let character = world.spawn(character).add_child(body).id();
+        app.update();
+        app.update();
+        let kept = app.world().entity(body);
+        assert_eq!(kept.get::<MovementAnims>().unwrap().current, KEEP_STALL);
+        let player = kept.get::<AnimationPlayer>().unwrap();
+        let playing = player.animation(AnimationNodeIndex::new(KEEP_STALL as usize));
+        let repeats = playing.map(|clip| clip.repeat_mode());
+        assert_eq!(repeats, Some(RepeatAnimation::Forever));
+        assert!(!app.world().entity(character).contains::<Posture>());
+
+        app.world_mut().entity_mut(character).remove::<StallOwner>();
+        app.update();
+        let closed = app.world().entity(body);
+        assert_eq!(closed.get::<MovementAnims>().unwrap().current, 0);
+    }
+
+    #[test]
+    fn a_click_gets_up_who_sits_and_the_next_one_sends_it_off() {
+        let mut app = App::new();
+        app.init_resource::<PlayerCommands>()
+            .add_message::<PlayerMoveOrder>()
+            .add_message::<AttackOrder>()
+            .add_message::<PickupOrder>()
+            .add_systems(
+                Update,
+                (
+                    get_up_to_go,
+                    apply_local_move_order.run_if(not(player_sits)),
+                ),
+            );
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let world = app.world_mut();
+        world.spawn((connection, AgentConnection));
+        let player = world.spawn((Player, Posture::Sits)).id();
+        world.write_message(PlayerMoveOrder(Vec3::X));
+        app.update();
+        let world = app.world_mut();
+        let sent = queued::<AgentConnection>(world);
+        assert_eq!(sent, [(0x704F, vec![CHARACTER_ACTION_SIT_STAND])]);
+        assert!(!world.resource::<PlayerCommands>().is_moving());
+
+        world.entity_mut(player).remove::<Posture>();
+        world.write_message(PlayerMoveOrder(Vec3::Z));
+        app.update();
+        let world = app.world_mut();
+        let goes = world.resource::<PlayerCommands>().move_destination();
+        assert_eq!(goes, Some(Vec3::Z));
+        assert!(queued::<AgentConnection>(world).is_empty());
+    }
+}

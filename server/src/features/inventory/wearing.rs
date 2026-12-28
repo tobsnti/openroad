@@ -30,7 +30,7 @@ const OFF_HAND_SLOT: u8 = 7;
 const LAST_SEEN_SLOT: u8 = 8;
 
 /// The client says "Cannot equip the selected item".
-const NOT_WORN_THERE: u16 = 0x180E;
+pub(super) const NOT_WORN_THERE: u16 = 0x180E;
 const OTHER_SEX: u16 = 0x1816;
 const OTHER_RACE: u16 = 0x182F;
 /// Garments or robes together with other armour.
@@ -258,7 +258,12 @@ pub(crate) fn fits(c: &Character, refdata: &RefData, held: Item, item: &ItemData
 /// Whether the character may wear `held`, the item of the row `item`: it is for
 /// its sex, not broken, for its level and for its race, in this order. Of the
 /// masteries an item names, one is enough.
-fn may_wear(c: &Character, refdata: &RefData, held: Item, item: &ItemDataRow) -> Result<(), u16> {
+pub(super) fn may_wear(
+    c: &Character,
+    refdata: &RefData,
+    held: Item,
+    item: &ItemDataRow,
+) -> Result<(), u16> {
     const LEVEL: u32 = 1;
     const MASTERIES: std::ops::RangeInclusive<u32> = 0x201..=0x206;
     const EVERY_RACE: u32 = 3;
@@ -351,7 +356,7 @@ fn tell_speeds(world: &mut World, uid: u32, item: Item) {
     }
 }
 
-fn row(item: Item, refdata: &RefData) -> Option<&ItemDataRow> {
+pub(super) fn row(item: Item, refdata: &RefData) -> Option<&ItemDataRow> {
     refdata.items().get(&i32::try_from(item.ref_id).ok()?)
 }
 

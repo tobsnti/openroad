@@ -5,7 +5,7 @@ use packets::agent::alchemy::{AlchemyStoneRequest, ALCHEMY_TYPE_ATTRIBUTE_STONE}
 use sro_textdata::itemdata::{with_roll, HIGHEST_ROLL};
 
 use super::*;
-use crate::features::alchemy::stone::new_roll;
+use crate::features::alchemy::attribute::new_roll;
 
 /// The stone for the attack of a weapon of the first degree, and that of the
 /// second.
@@ -21,8 +21,7 @@ const UNSURE: u32 = 2;
 /// The place of the attack among the rolls of a weapon.
 const OF_THE_ATTACK: usize = 4;
 
-/// The stones in the user's itemdata: ref, `TypeID4`, and of `Param1`, the text by
-/// it and `Param4` the degree, the white value and the chance.
+/// The stones in the user's itemdata, for [`with_stones`].
 const STONES: &str = "
     6895  2  1 NATTR_PA   50
     6896  2  2 NATTR_PA   50
@@ -33,22 +32,11 @@ const STONES: &str = "
 ";
 
 fn refdata() -> RefData {
-    let rows = STONES.trim().lines().map(|line| {
-        let columns = [1, 12, 118, 119, 124];
-        let values = columns.into_iter().zip(line.split_whitespace());
-        let kind = [(9, "3"), (10, "3"), (11, "11")];
-        row(161, &values.chain(kind).collect::<Vec<_>>())
-    });
-    let mut refdata = super::refdata();
-    let rows: Vec<String> = rows.collect();
-    refdata.add_items(&rows.join("\n")).unwrap();
-    refdata
+    with_stones(super::refdata(), STONES)
 }
 
 fn scene(bag: &[Item]) -> Scene {
-    let ada = with_bag("Ada", 0, 0..0, bag);
-    let (world, who) = shard(refdata(), |_| {}, vec![ada]);
-    Scene { world, who }
+    scene_of(refdata(), bag)
 }
 
 /// The request to use the stone in the second slot of the bag on the blade in the
@@ -173,13 +161,12 @@ fn what_is_refused_at_once() {
     ] {
         scene.play(&format!("A> 7151 02 05 {slots}\nA< B151 02 {code}"));
     }
-    // An elixir takes no stone, a magic stone has nothing to change yet, and there
-    // is no other kind.
+    // Each kind of alchemy takes only its own stuff, and there is no other kind.
     scene.play(
         "
         A> 7150 02 03 02 0D 0E
         A< B150 02 1054
-        A> 7151 02 04 02 0D 11
+        A> 7151 02 04 02 0D 0E
         A< B151 02 1054
         A> 7151 02 06 02 0D 0E
         A> 7151 02 05 02 12 0E

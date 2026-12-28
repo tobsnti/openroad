@@ -36,8 +36,8 @@ use crate::plugins::hud::gold_amount::format_thousands;
 use crate::plugins::hud::inventory::drop_item::let_go;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::DragGhost;
-use crate::plugins::hud::message_box::{change, read_number, MessageBoxes};
-use crate::plugins::hud::npc_dialog::model::{NpcDialogState, OpenStore, TRADE};
+use crate::plugins::hud::message_box::{change, place, read_number, MessageBoxes};
+use crate::plugins::hud::npc_dialog::model::{NpcDialogState, OpenStore, ROBBED_GOODS, TRADE};
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::inventory::{stack_count, Inventory};
 use crate::plugins::player::Player;
@@ -280,7 +280,11 @@ impl Counter<'_, '_> {
     /// The trade of all that lies in one slot of the bag of `pet`.
     fn sale(&self, good: &InventoryItem, pet: u32) -> Option<Deal> {
         let row = self.tables.item_data.get(&(good.ref_id as i32))?;
-        let paid = self.prices.paid(&self.tables.item_data, good.ref_id)?;
+        let paid = match self.dialog.listed_offers().contains(&ROBBED_GOODS) {
+            // Who buys robbed goods names no price [F OpenVSRO, e404152d5].
+            true => row.price() * 3 / 4,
+            false => self.prices.paid(&self.tables.item_data, good.ref_id)?,
+        };
         let stack = stack_count(good)?;
         Some(Deal {
             way: Way::Sell {
@@ -492,14 +496,9 @@ pub fn on_goods_traded(
                 number,
                 ..
             }) => {
-                let way = trading.0.as_ref().map(|agreed| agreed.deal.way);
-                let Some(Way::Sell { paid, .. }) = way else {
-                    warn!("store: a sale nobody asked for, out of slot {slot}");
-                    continue;
-                };
                 let pet = pets.get_mut(*cos_unique_id);
                 if let Some(sold) = pet.and_then(|pet| pet.bag_split(*slot, *quantity)) {
-                    record_buyback(&mut store.buyback, *number, (sold, paid));
+                    record_buyback(&mut store.buyback, *number, sold);
                 }
             }
             Some(_) => continue,
@@ -540,15 +539,8 @@ pub fn draw_progress(
     let Some(told) = boxes.open(root, PROGRESS_SIZE, title) else {
         return;
     };
-    for (id, [x, y, width, height]) in [(PROGRESS, [30, 65, 300, 29]), (STOP, [142, 114, 76, 24])] {
-        let place = Value::Rect {
-            x,
-            y,
-            width,
-            height,
-        };
-        change(&mut controls, id, "Rect", place);
-    }
+    place(&mut controls, PROGRESS, [30, 65, 300, 29]);
+    place(&mut controls, STOP, [142, 114, 76, 24]);
     let cancel = Value::Str("UIIT_CTL_CANCEL".into());
     change(&mut controls, STOP, "Text", cancel);
     let drawn = boxes.draw(&told, 0.0, &controls, |id| shown.contains(&id));
@@ -591,6 +583,7 @@ mod tests {
     use std::net::TcpStream;
 
     use bevy::ecs::system::RunSystemOnce;
+    use packets::agent::inventory::BUYBACK_SLOT_NONE;
 
     use super::*;
     use crate::assets::textdata::itemdata::ItemData;
@@ -733,6 +726,7 @@ mod tests {
         for (kind, offers, named, paid) in [
             (Transport, &trader[..], Some(150), Some(150)),
             (Transport, &trader, None, Some(90)),
+            (Transport, &[STORE, TRADE, ROBBED_GOODS], None, Some(75)),
             (GrabPet, &trader, Some(150), None),
             (Transport, &[STORE], Some(150), None),
         ] {
@@ -880,7 +874,7 @@ mod tests {
     }
 
     #[test]
-    fn what_is_sold_can_be_bought_back() {
+    fn goods_that_are_sold_are_gone() {
         let sale = Way::Sell { slot: 2, paid: 150 };
         let (mut app, _peer) = asked(sale, 20, 20, "5");
         press(&mut app, OK);
@@ -891,13 +885,11 @@ mod tests {
             slot: 2,
             quantity: 5,
             npc_unique_id: TRADER,
-            number: 1,
+            number: BUYBACK_SLOT_NONE,
         };
         answered(&mut app, Some(sold));
         assert_eq!(bag(&app), [(2, 15)]);
-        let sold = app.world().resource::<StoreState>().buyback.iter();
-        let sold = sold.map(|(item, paid)| (stack_count(item), *paid));
-        assert_eq!(sold.collect::<Vec<_>>(), [(Some(5), 150)]);
+        assert!(app.world().resource::<StoreState>().buyback.is_empty());
     }
 
     /// 35 are typed, and the 20 there are count.

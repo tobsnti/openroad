@@ -30,6 +30,7 @@ use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::cos::pet::PetCommand;
 use crate::plugins::cos::{ActiveCosList, CosCommand, CosStatus, RiderState};
@@ -118,7 +119,8 @@ const BAR_GAP: f32 = 4.0;
 /// edge of the raised button cluster, so the two never overlap.
 const BAR_RIGHT_IN_UNDERBAR: f32 = 677.0;
 
-const CAPTION_FONT_SIZE: f32 = 10.0;
+/// Both blocks of `resinfo/ifcoscommand.txt` carry `FontIndex=0`.
+const CAPTION_FONT_SIZE: f32 = font_index_px(0);
 
 const TAB_DDJ: &str = "media://interface/animal/am_ctrl_tab.ddj";
 const TOGGLE_CLOSE: &str = "media://interface/animal/am_ctrl_close.ddj";

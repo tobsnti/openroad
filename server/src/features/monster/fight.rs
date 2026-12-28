@@ -16,12 +16,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::f32::consts::TAU;
 
+use packets::agent::job::Job;
 use packets::region::is_dungeon;
 
-use super::{characters_in, detour, set_out, ASIDE};
+use super::{characters_in, detour, raid, set_out, ASIDE};
 use crate::features::combat::api as combat;
 use crate::monster::{rest, Monster};
 use crate::nest::Tactics;
+use crate::outfit::is_robbed_by;
 use crate::refdata::AttackSkill;
 use crate::registrar::Registrar;
 use crate::sight::{self, Square};
@@ -34,7 +36,7 @@ pub(crate) fn register(r: &mut Registrar) {
     r.state::<Fights>();
     r.on_hurt(hurt);
     r.on_heal(healed);
-    r.on_kill(|world, _, uid| world.state_mut::<Fights>().set(uid, None));
+    r.on_kill(|world, _, uid| end(world, uid));
 }
 
 /// The monsters in a fight.
@@ -120,6 +122,10 @@ struct Foe {
 
 /// What the hit that opens a fight counts more than its damage.
 const OPENING: f32 = 1.15;
+
+/// How much nearer than its target another of an owner and its pets is that a robber goes
+/// for instead.
+const NEARER: f32 = 15.0;
 
 /// How many home radii a monster goes from its place before its chase shrinks by
 /// every unit more.
@@ -239,7 +245,7 @@ fn threaten(world: &mut World, by: u32, uid: u32, threat: f32) {
         return;
     };
     let here = world.monster(uid).map(|m| in_world(m.position));
-    let gap = |foe: u32| Some(span(here?, in_world(stands(world, foe)?.0)));
+    let gap = |foe: u32| Some(span(here?, in_world(combat::stands(world, foe)?.0)));
     let target = fight.target.uid;
     let (old, new) = (gap(target), gap(by));
     if by == target {
@@ -269,6 +275,11 @@ fn threaten(world: &mut World, by: u32, uid: u32, threat: f32) {
     world.state_mut::<Fights>().set(uid, Some(fight));
 }
 
+/// Monster `uid` fights no more.
+pub(super) fn end(world: &mut World, uid: u32) {
+    world.state_mut::<Fights>().set(uid, None);
+}
+
 /// Whether monster `uid` fights.
 pub(super) fn fights(world: &World, uid: u32) -> bool {
     world.state::<Fights>().of.contains_key(&uid)
@@ -277,7 +288,8 @@ pub(super) fn fights(world: &World, uid: u32) -> bool {
 /// Whom the calm `monster` with `uid` goes for: the nearest of those, a pet as well as
 /// its owner [F OpenVSRO, e404152d5], whom it sees and can attack, if it attacks of
 /// itself, looks around at this turn and fewer than [`MOST`] are after that one. A buff may
-/// hide both from it while it looks ([`Boosts::unseen_by`]).
+/// hide both from it while it looks ([`Boosts::unseen_by`]). A robber looks at each turn
+/// for its prey alone ([`preys`]), however many are after that.
 ///
 /// [`Boosts::unseen_by`]: crate::boosts::Boosts::unseen_by
 pub(super) fn sees(
@@ -286,8 +298,8 @@ pub(super) fn sees(
     monster: &Monster,
     characters: &[(Square, u32)],
 ) -> Option<u32> {
-    let now = world.steps();
-    let looks = (now / AI_STEPS + u64::from(uid)) % LOOKS == 0;
+    let (now, side) = (world.steps(), monster.data.side);
+    let looks = side.is_some() || (now / AI_STEPS + u64::from(uid)) % LOOKS == 0;
     let tactics = monster.tactics;
     if !looks || !tactics.aggressive || monster.hp == 0 || monster.new_until > now {
         return None;
@@ -303,7 +315,7 @@ pub(super) fn sees(
     let near = sight::around(monster.position, sight);
     let near = near.flat_map(|square| characters_in(characters, square));
     let gaps = near.filter_map(|foe| {
-        let at = stands(world, foe)?.0;
+        let at = combat::stands(world, foe)?.0;
         on_one_floor(at, monster.position).then_some((span(here, in_world(at)), foe))
     });
     let hidden = |foe: u32| {
@@ -311,10 +323,31 @@ pub(super) fn sees(
         let boosts = world.boosts(owner);
         boosts.unseen_by(monster.data.rarity, monster.data.level)
     };
-    let seen = gaps.filter(|(gap, foe)| *gap <= sight && !hidden(*foe));
+    let wanted = |foe: u32| side.is_none_or(|side| preys(world, side, foe));
+    let seen = gaps.filter(|(gap, foe)| *gap <= sight && wanted(*foe) && !hidden(*foe));
     let (_, foe) = seen.min_by(|a, b| a.0.total_cmp(&b.0))?;
     let hunting = world.state::<Fights>().hunting(foe).count();
-    (hunting < MOST).then_some(foe)
+    (hunting < MOST || side.is_some()).then_some(foe)
+}
+
+/// Whether a robber on the side of `side` goes for the character or pet `foe` of itself
+/// ([`is_robbed_by`]).
+fn preys(world: &World, side: Job, foe: u32) -> bool {
+    let owner = world.player(world.master(foe));
+    owner.is_some_and(|owner| is_robbed_by(world.refdata(), &owner.character, side))
+}
+
+/// Whom a robber at `here` goes for that is after `foe`: another of an owner and its pets,
+/// if that is [`NEARER`] or `foe` cannot be struck [F OpenVSRO, e404152d5].
+pub(super) fn nearer(world: &World, here: Point, foe: u32) -> u32 {
+    let gap = |uid: u32| Some(span(here, in_world(combat::stands(world, uid)?.0)));
+    let owner = world.master(foe);
+    let pets = world.companions_of(owner).map(|(pet, _)| pet);
+    let all = std::iter::once(owner).chain(pets);
+    let gaps = all.filter_map(|uid| Some((gap(uid)?, uid)));
+    let nearest = gaps.min_by(|a, b| a.0.total_cmp(&b.0));
+    let other = nearest.filter(|(near, _)| gap(foe).is_none_or(|gap| gap - near >= NEARER));
+    other.map_or(foe, |(_, uid)| uid)
 }
 
 /// Monster `uid` goes for the character or pet `foe` of itself.
@@ -327,16 +360,20 @@ pub(super) fn open(world: &mut World, uid: u32, foe: u32) {
 /// The turn of monster `uid`, which fights.
 pub(super) fn decide(world: &mut World, uid: u32) {
     let fight = world.state::<Fights>().of.get(&uid).copied();
-    let Some((fight, monster)) = fight.zip(world.monster(uid)) else {
+    let Some((mut fight, monster)) = fight.zip(world.monster(uid)) else {
         return;
     };
+    if monster.data.side.is_some() {
+        fight.target.uid = nearer(world, in_world(monster.position), fight.target.uid);
+    }
     let (moving, pace) = (monster.walk.is_some(), monster.pace);
     let region = monster.position.region;
     let radii = monster.data.radius + combat::radius(world, fight.target.uid);
     let (here, home) = (in_world(monster.position), in_world(monster.home));
     let leash = leash(here, home, monster.tactics);
-    let target = stands(world, fight.target.uid);
+    let target = combat::stands(world, fight.target.uid);
     let target = target.filter(|(at, _)| span(here, in_world(*at)) <= leash);
+    let target = target.filter(|(at, _)| gets_to(world, monster.position, *at));
     let Some((target, walks)) = target else {
         return let_go(world, uid);
     };
@@ -370,6 +407,7 @@ pub(super) fn decide(world: &mut World, uid: u32) {
     if gap.trunc() <= reach && level && (walks || !moving) {
         world.halt_monster(uid);
         combat::strike(world, uid, fight.target.uid, skill);
+        raid::struck(world, uid);
         fight.busy_until = now + combat::pause(world, &skill, pace);
         fight.since = now;
         fight.next = None;
@@ -383,6 +421,15 @@ pub(super) fn decide(world: &mut World, uid: u32) {
         follow(world, uid, to, at, fight.runs);
     }
     world.state_mut::<Fights>().set(uid, Some(fight));
+}
+
+/// Whether `to` is on the floor of `from`, or the straight way leads there, as on a ramp.
+/// The stairs are too far away to look for them at each turn: in the Donwhang cave the way
+/// between two nests above each other is 3,833 units long at least.
+fn gets_to(world: &World, from: Position, to: Position) -> bool {
+    let end = |y| Position { y, ..to };
+    let way = || world.refdata().ground.way(from, in_world(to));
+    on_one_floor(from, to) || way().is_ok_and(|y| on_one_floor(end(y), to))
 }
 
 /// Place `place` around a target at `there`, `away` from it. The first is at 22.5
@@ -410,19 +457,6 @@ fn near(region: u16, walks: bool) -> f32 {
         (true, true) => 200.0,
         (true, false) => 250.0,
     }
-}
-
-/// Where the character or pet `uid` stands, and whether it walks; `None` if a monster
-/// cannot attack it.
-fn stands(world: &World, uid: u32) -> Option<(Position, bool)> {
-    let (position, walk) = match world.companion(uid) {
-        Some(pet) => (pet.position, pet.walk),
-        None => {
-            let player = world.player(uid)?;
-            (player.character.position, player.walk)
-        }
-    };
-    combat::attackable(world, uid).then_some((position, walk.is_some()))
 }
 
 /// Monster `uid` runs or walks to `to`, its `place` or, behind a target that walks,

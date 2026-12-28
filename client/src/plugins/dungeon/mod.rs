@@ -116,11 +116,6 @@ pub struct DungeonBlock {
     pub index: usize,
 }
 
-/// The light of the room that a mesh part belongs to, from its `.bms`.
-/// [`spawn::light_rooms`] lays it over the parts of a block.
-#[derive(Component)]
-pub struct RoomLight(pub Handle<Image>);
-
 /// The light that a thing of a room stands in, as a factor on its texture.
 /// [`spawn::light_things`] gives it to the parts of the thing.
 #[derive(Component)]

@@ -8,8 +8,10 @@
 
 use packets::agent::inventory::InventoryItemDurabilityUpdate;
 use packets::Packet;
-use sro_textdata::itemdata::StatRange;
+use sro_textdata::itemdata::{ItemDataRow, StatRange};
+use sro_textdata::magicoption::{most_durability, NOT_REPARABLE};
 
+use crate::blue;
 use crate::refdata::RefData;
 use crate::store::{Item, BAG_START};
 use crate::values;
@@ -18,15 +20,13 @@ use crate::world::World;
 /// The durability of `item` when nothing wore it down: what its variance makes of
 /// that of its kind, cut off behind the comma, as the vSRO server sent it (2205 of
 /// 2358 worn items without a variance and 10 of 13 with one, the rest worn below
-/// it) [V capture, peer vSRO]. What it lost for good is off it, reckoned in double
-/// as in the original, which cuts off what is behind the comma of the loss
-/// [F OpenVSRO, 3fd41c714].
+/// it) [V capture, peer vSRO]. Blue values raise it by some percent, and what it lost for
+/// good lowers it by some.
 pub(crate) fn most(item: &Item, refdata: &RefData) -> u32 {
     let row = refdata.item(item.ref_id);
     let whole = row.and_then(|row| row.stat_value(StatRange::Durability, item.variance, item.plus));
-    let whole = whole.map_or(0, |durability| durability as u32);
-    let lost = f64::from(item.max_durability_cut) / 100.0 * f64::from(whole);
-    whole - lost as u32
+    let raised = blue::durability(item, refdata) - i64::from(item.max_durability_cut);
+    most_durability(whole.unwrap_or(0.0), raised)
 }
 
 /// What is left of the durability of `item`.
@@ -50,6 +50,14 @@ pub(crate) fn keep_left(item: &mut Item, refdata: &RefData, change: impl FnOnce(
     let left = left(item, refdata);
     change(item);
     item.wear = most(item, refdata).saturating_sub(left);
+}
+
+/// The row of `item` if it can be repaired: its kind and its blue values must let it be
+/// [F OpenVSRO, e404152d5].
+pub(crate) fn repairable<'a>(item: &Item, refdata: &'a RefData) -> Option<&'a ItemDataRow> {
+    let row = refdata.item(item.ref_id)?;
+    let can = row.can_repair() && !blue::has(item, NOT_REPARABLE, refdata);
+    can.then_some(row)
 }
 
 /// Whether nothing is left. An item that never had a durability is not broken.
@@ -82,6 +90,7 @@ pub(crate) fn set_wear(world: &mut World, uid: u32, slot: u8, wear: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::blue::tests::{blue, with_rows};
 
     const BLADE: u32 = 107;
     const SPEAR: u32 = 71;
@@ -99,6 +108,7 @@ mod tests {
                 (10, 1),
                 (11, tid3),
                 (12, 1),
+                (22, 1),
                 (63, lower),
                 (64, upper),
             ];
@@ -107,7 +117,7 @@ mod tests {
             }
             refdata.add_items(&row.join("\t")).unwrap();
         }
-        refdata
+        with_rows(refdata)
     }
 
     /// The loss counts from the durability of the kind and adds up; what is left
@@ -144,6 +154,34 @@ mod tests {
             ..Item::one(13, SPEAR)
         };
         assert_eq!(most(&spear, &refdata()), 28);
+    }
+
+    /// A blue value raises only what the item can have. What it lost for good is taken off
+    /// the percent, and not off the raised durability.
+    #[test]
+    fn a_blue_value_raises_the_durability() {
+        let refdata = refdata();
+        let mut spear = Item::one(13, SPEAR);
+        let steady = blue(13, SPEAR, &[(11, 3), (80, 30)]).blue;
+        keep_left(&mut spear, &refdata, |spear| spear.blue = steady);
+        assert_eq!((most(&spear, &refdata), left(&spear, &refdata)), (195, 150));
+        weaken(&mut spear, 20, &refdata);
+        assert_eq!((most(&spear, &refdata), left(&spear, &refdata)), (165, 150));
+    }
+
+    /// Of 10 such pieces of the vSRO server each had five times the durability of its
+    /// kind and what another blue value gave of that [V capture, peer vSRO].
+    #[test]
+    fn an_item_that_nobody_can_repair_lasts_longer() {
+        let refdata = refdata();
+        let spear = blue(13, SPEAR, &[(80, 30)]);
+        let lasting = blue(13, SPEAR, &[(80, 30), (65, 0)]);
+        assert_eq!(
+            [&spear, &lasting].map(|item| most(item, &refdata)),
+            [195, 795]
+        );
+        assert!(repairable(&spear, &refdata).is_some());
+        assert!(repairable(&lasting, &refdata).is_none());
     }
 
     /// Each step of the roll is one more for this blade.

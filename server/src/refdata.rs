@@ -10,11 +10,14 @@ use std::ops::RangeInclusive;
 use std::path::Path;
 
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
+use packets::agent::job::Job;
 use packets::agent::pet::CosKind;
 use sro_textdata::characterdata::{hp_factor, CharacterData, CharacterDataRow};
 use sro_textdata::climate::RefClimate;
 use sro_textdata::itemdata::{ItemData, ItemDataRow};
 use sro_textdata::leveldata::LevelData;
+use sro_textdata::magicoption::MagicOptionData;
+use sro_textdata::magicoptionassign::MagicOptionAssign;
 use sro_textdata::nest::{RefObjChar, RefObjCommon};
 use sro_textdata::npcpos::NpcPos;
 use sro_textdata::quotation::ItemQuotation;
@@ -110,6 +113,9 @@ pub struct MonsterRef {
     /// What it keeps off of the states that hits bring: nothing without the
     /// exported tables.
     pub resists: RefObjChar,
+    /// The side that a robber is on, a thief's or a hunter's (TypeID4 2 and 3). No other
+    /// monster has one.
+    pub side: Option<Job>,
 }
 
 /// What a party monster's rarity has besides its class.
@@ -214,6 +220,9 @@ pub struct AttackSkill {
     pub weight: u32,
     /// Whether it is cast at a target. One that is not hits around its caster.
     pub targeted: bool,
+    /// How far it brings its caster at once, if it is cast at a place on the ground
+    /// (`'tele'`, second) [F OpenVSRO, e404152d5].
+    pub leaps: Option<f32>,
     /// Where it hits others than its target.
     pub area: Option<Area>,
 }
@@ -336,6 +345,7 @@ pub struct Buff {
     /// Action_Overlap, whose fourth is the cooldown group, and that of `'ovl2'`. What is
     /// [`Buff::music`] has only that one [F OpenVSRO, e404152d5].
     pub places: [u8; 4],
+    pub wall: Option<Wall>,
     /// What it adds to the values of whom it is on while it runs.
     pub boosts: Boosts,
 }
@@ -345,6 +355,19 @@ impl Buff {
     pub fn runs(&self) -> bool {
         self.dura_ms.is_some() || self.upkeep.is_some()
     }
+}
+
+/// A wall that takes the physical or the magical hits, or both, on who holds it (`'pw'`)
+/// [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Wall {
+    pub physical: bool,
+    pub magical: bool,
+    /// How much it takes until it breaks.
+    pub holds: u32,
+    /// What it sets against a hit, the absorption in percent.
+    pub defense: f32,
+    pub absorption: f32,
 }
 
 /// The MP a buff takes of its caster each time so long has passed.
@@ -394,6 +417,10 @@ pub struct RefData {
     /// The same of the companions.
     companions: BTreeMap<u32, MonsterRef>,
     items: ItemData,
+    /// The blue values that equipment can have.
+    magic_options: MagicOptionData,
+    /// Which of them each kind of equipment falls with.
+    options_of_loot: MagicOptionAssign,
     /// The gold a monster of a level drops, from `levelgold.txt`.
     level_gold: HashMap<u8, RangeInclusive<u32>>,
     drops: Drops,
@@ -407,6 +434,8 @@ pub struct RefData {
     kinds: HashMap<(u32, u32, u32, u32), u32>,
     /// The regions in which characters may fight each other.
     battlefields: HashSet<u16>,
+    /// The regions whose robbers are Europe's.
+    european: HashSet<u16>,
     /// The climates of the regions, by the regions' ids.
     region_climates: HashMap<u16, u32>,
     climates: Table<RefClimate>,
@@ -436,6 +465,8 @@ impl Default for RefData {
             mounts: BTreeMap::new(),
             companions: BTreeMap::new(),
             items: ItemData(HashMap::new()),
+            magic_options: MagicOptionData::default(),
+            options_of_loot: MagicOptionAssign::default(),
             level_gold: HashMap::new(),
             drops: Drops::default(),
             levels: LevelData::default(),
@@ -443,6 +474,7 @@ impl Default for RefData {
             regions: Vec::new(),
             kinds: HashMap::new(),
             battlefields: HashSet::new(),
+            european: HashSet::new(),
             region_climates: HashMap::new(),
             climates: Table::default(),
             quotations: BTreeMap::new(),
@@ -462,7 +494,8 @@ impl Default for RefData {
 impl RefData {
     /// Every `characterdata*.txt`, `itemdata*.txt` and plain `skilldata_*.txt`
     /// under `textdata`, `npcpos.txt`, `siegefortress.txt`, `levelgold.txt`,
-    /// `leveldata.txt`, `refregion.txt`, `fmntidgroupmapdata.txt`, the seven
+    /// `leveldata.txt`, `refregion.txt`, `fmntidgroupmapdata.txt`,
+    /// `magicoption.txt`, the seven
     /// files of the stores ([`SHOP_FILES`]), the three of the teleporters
     /// ([`TELEPORT_FILES`]), the eight of the quests ([`QUEST_FILES`]) and, if
     /// the user exported them, those of the nests ([`NEST_FILES`]), of what
@@ -502,6 +535,12 @@ impl RefData {
                 data.add_kinds(&decode_textdata(&std::fs::read(&path)?));
             } else if name == "leveldata.txt" {
                 data.add_levels(&decode_textdata(&std::fs::read(&path)?))
+                    .map_err(std::io::Error::other)?;
+            } else if name == "magicoption.txt" {
+                data.add_magic_options(&decode_textdata(&std::fs::read(&path)?))
+                    .map_err(std::io::Error::other)?;
+            } else if name == "magicoptionassign.txt" {
+                data.add_options_of_loot(&decode_textdata(&std::fs::read(&path)?))
                     .map_err(std::io::Error::other)?;
             } else if name.starts_with("skilldata_") && !name.ends_with("enc.txt") {
                 data.add_skills(&decode_textdata(&std::fs::read(&path)?))
@@ -671,6 +710,33 @@ impl RefData {
         Ok(())
     }
 
+    /// Rows of `magicoption.txt`.
+    pub fn add_magic_options(&mut self, table: &str) -> Result<(), LoadError> {
+        self.magic_options
+            .0
+            .extend(MagicOptionData::parse(table)?.0);
+        Ok(())
+    }
+
+    /// The blue values there are, by the ids of their rows.
+    pub fn magic_options(&self) -> &MagicOptionData {
+        &self.magic_options
+    }
+
+    /// The rows of `magicoptionassign.txt`.
+    pub fn add_options_of_loot(&mut self, table: &str) -> Result<(), LoadError> {
+        self.options_of_loot = MagicOptionAssign::parse(table)?;
+        Ok(())
+    }
+
+    /// The names of the blue values that equipment like `item` can fall with.
+    pub fn options_of_loot(&self, item: &ItemDataRow) -> Option<&[String]> {
+        match item.type_ids()? {
+            (3, 1, tid3, tid4) => self.options_of_loot.allowed(tid3, tid4),
+            _ => None,
+        }
+    }
+
     /// The rows of `levelgold.txt`: a level, then the least and the most gold
     /// a monster of that level drops. The client does not read the file, so
     /// its columns are named here (decision 0017).
@@ -700,6 +766,9 @@ impl RefData {
                 continue;
             };
             self.regions.push(id);
+            if cells.get(3).is_some_and(|land| EUROPE.contains(land)) {
+                self.european.insert(id);
+            }
             if cells.get(5) == Some(&"1") {
                 self.battlefields.insert(id);
             }
@@ -899,10 +968,11 @@ impl RefData {
     /// read here, so that nobody pays for a skill that does less than its row says.
     /// Column 68 is 3 for a buff [V original server]: one of what [`Boosts`] reads
     /// or links (537 rows of a character: 121 ask for a target, 31 go to the party around
-    /// the caster and 20 lie on the ground), [`Music`] (61 auras), or one that heals over its
-    /// time (41: 31 and 10, and 12 auras). It is 0 for what works once, a heal (181: 84 and
-    /// 49) or a cure (59: 44 and 15) [F OpenVSRO, e404152d5]. Those with `'getv'` (263) would
-    /// do more, last longer or cost less MP by passive skills, which is not built.
+    /// the caster and 20 lie on the ground), [`Music`] (61 auras), a [`Wall`] (44), or one
+    /// that heals over its time (41: 31 and 10, and 12 auras). It is 0 for what works once, a
+    /// heal (181: 84 and 49) or a cure (59: 44 and 15) [F OpenVSRO, e404152d5]. Those with
+    /// `'getv'` (263) would do more, last longer or cost less MP by passive skills, which is
+    /// not built.
     pub fn buff(&self, id: u32) -> Option<Buff> {
         let row = self.skill(id)?;
         let at_once = row.activity() == 1;
@@ -913,7 +983,7 @@ impl RefData {
             "heal" | "mwhh" | "mwmh" | "puls" | "resu" => true,
             "curt" | "curl" | "rcur" => true,
             "lnks" | "lkdd" | "lkdr" | "lkag" => true,
-            "onff" | "scls" | "reqc" | "skc" | "ovl2" => true,
+            "onff" | "scls" | "reqc" | "skc" | "ovl2" | "pw" => true,
             _ => Boosts::reads(key),
         };
         let aura = row.param("efta").is_some();
@@ -1000,6 +1070,16 @@ impl RefData {
             Some(_) => return None,
             None => [0; 2],
         };
+        let wall = match row.param("pw") {
+            Some(&[kinds, holds, defense, absorption, ..]) => Some(Wall {
+                physical: kinds & 4 != 0,
+                magical: kinds & 8 != 0,
+                holds: whole(holds)?,
+                defense: defense as f32,
+                absorption: absorption as f32,
+            }),
+            _ => None,
+        };
         let whose = row.targets_dead() == revives.is_some();
         let others = row.targets_ally() && !row.targets_enemy() && whose;
         if !row.is_castable() || row.target_required() && !others {
@@ -1037,6 +1117,7 @@ impl RefData {
             group_id: row.group_id(),
             level: row.basic_level(),
             places,
+            wall,
             boosts: Boosts::of(row),
         })
     }
@@ -1159,6 +1240,26 @@ impl RefData {
         self.monsters.get(&ref_id).copied()
     }
 
+    /// The models of the robbers on the side of `side` in `region` that are of `level`, or
+    /// of the next lower one that has any.
+    pub(crate) fn robbers(&self, side: Job, region: u16, level: u8) -> Vec<u32> {
+        /// What the names of Europe's begin with.
+        const EUROPES: &str = "MOB_EU_";
+
+        let european = self.european.contains(&region);
+        let all = self.monsters.iter();
+        let all = all.filter(|(_, row)| row.side == Some(side) && row.level <= level);
+        let mut here: Vec<(u8, u32)> = all.map(|(ref_id, row)| (row.level, *ref_id)).collect();
+        here.retain(|(_, ref_id)| {
+            let name = self.code_name(*ref_id);
+            name.is_some_and(|name| name.starts_with(EUROPES) == european)
+        });
+        here.sort_unstable();
+        let highest = here.last().map_or(0, |(level, _)| *level);
+        let highest = here.into_iter().filter(|(level, _)| *level == highest);
+        highest.map(|(_, ref_id)| ref_id).collect()
+    }
+
     /// The monster model `ref_id` with `rarity` in place of its row's.
     pub(crate) fn monster_as(&self, ref_id: u32, rarity: u8) -> Option<MonsterRef> {
         let resists = self.monster(ref_id)?.resists;
@@ -1247,6 +1348,9 @@ impl RefData {
     }
 }
 
+/// The lands of `refregion.txt` that are Europe or lie behind it [F OpenVSRO, e404152d5].
+const EUROPE: [&str; 6] = ["Eu", "Am", "Ca", "DELTA", "SD", "KingsValley"];
+
 /// What the server takes of `row`, a monster's, a mount's or a companion's.
 fn figure(row: &CharacterDataRow) -> Option<MonsterRef> {
     Some(ordinary(row)?.of_rarity(row.rarity()))
@@ -1275,6 +1379,11 @@ fn ordinary(row: &CharacterDataRow) -> Option<MonsterRef> {
         hit: row.hit_ratio() as f32,
         critical: i32::try_from(row.critical_ratio()).unwrap_or(0),
         resists: RefObjChar::default(),
+        side: match row.type_ids() {
+            Some((1, 2, 1, 2)) => Some(Job::Thief),
+            Some((1, 2, 1, 3)) => Some(Job::Hunter),
+            _ => None,
+        },
     })
 }
 
@@ -1327,6 +1436,7 @@ fn cast(skill: u32, row: &SkillDataRow) -> Cast {
 /// The attack `skill` of `row`, reaching `reach`.
 fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
     let taunt = u32::try_from(row.param_after("tant").unwrap_or(0)).ok()?;
+    let leaps = row.param_arg("tele", 1).map(|far| far as f32);
     Some(AttackSkill {
         cast: cast(u32::try_from(skill).ok()?, row),
         chain: row.chain_code().and_then(|next| u32::try_from(next).ok()),
@@ -1343,7 +1453,8 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
         masteries: row.carries("MAAT").then(|| row.masteries()),
         reach,
         weight: row.ai_attack_chance(),
-        targeted: row.target_required(),
+        targeted: row.target_required() && leaps.is_none(),
+        leaps,
         area: area(row, 1),
     })
 }

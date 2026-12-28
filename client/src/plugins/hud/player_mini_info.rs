@@ -107,11 +107,9 @@ const PIP_POSITIONS: [(f32, f32); 5] = [
 const PIP_SIZE: f32 = 8.0;
 
 const LEVEL_COLOR: Color = Color::srgb_u8(255, 217, 83);
-/// 10 px is **ours**: `GDR_PMI_TXT_ID`/`_LEVEL` carry `FontIndex=0` (12 px)
-/// like 49 of the tree's 51 blocks, but 10 is on no ladder in either unit, so
-/// this is an invented size rather than a mis-converted one. It needs a
-/// decision and a visual check, not an arithmetic fix — left as it is.
-const NAME_FONT_SIZE: f32 = 10.0;
+/// `GDR_PMI_TXT_ID` and `GDR_PMI_TXT_LEVEL` carry `FontIndex=0`, like 49 of the
+/// tree's 51 blocks.
+const NAME_FONT_SIZE: f32 = font_index_px(0);
 /// The HP/MP overlays are the tree's **only two `FontIndex=1` blocks**:
 /// `GDR_PMI_TXT_HP` (`ifplayerminiinfo.txt:823`, index on `:829`) and
 /// `GDR_PMI_TXT_MP` (`:804`, `:810`). Slot 1 is 8 pt = **11 px** — *smaller*
@@ -1485,7 +1483,7 @@ fn portrait_transform(focus: Vec3, distance: f32) -> Transform {
 pub fn aim_portrait_camera(
     players: Query<&GlobalTransform, With<Player>>,
     children: Query<&Children>,
-    meshes: Query<(&GlobalTransform, &Aabb, &Visibility), With<PortraitTagged>>,
+    meshes: Query<(&GlobalTransform, &Aabb, &InheritedVisibility), With<PortraitTagged>>,
     mut cameras: Query<
         (
             &ChildOf,
@@ -1511,7 +1509,7 @@ pub fn aim_portrait_camera(
         let mut any = false;
         for entity in children.iter_descendants(player) {
             if let Ok((_, _, visibility)) = meshes.get(entity) {
-                if *visibility != Visibility::Hidden {
+                if visibility.get() {
                     signature ^= entity.to_bits();
                     any = true;
                 }
@@ -1529,7 +1527,7 @@ pub fn aim_portrait_camera(
             let Ok((mesh_gt, aabb, visibility)) = meshes.get(entity) else {
                 continue;
             };
-            if *visibility == Visibility::Hidden {
+            if !visibility.get() {
                 continue;
             }
             let to_local = to_player * mesh_gt.affine();
@@ -2240,7 +2238,10 @@ impl Plugin for PlayerMiniInfoPlugin {
                     (update_jahwan_glow, frame_own_selection),
                     // the pet panel is a child control of this one (#303)
                     crate::plugins::hud::pet_mini_info::spawn_pet_mini_info,
-                    crate::plugins::hud::pet_mini_info::refresh_pet_mini_info,
+                    (
+                        crate::plugins::hud::pet_mini_info::refresh_pet_mini_info,
+                        crate::plugins::hud::pet_mini_info::show_pet_picture,
+                    ),
                     refresh_mini_info.run_if(mini_info_needs_refresh),
                 )
                     .run_if(

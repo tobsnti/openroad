@@ -142,7 +142,7 @@ pub(crate) fn add(
     found: Item,
 ) -> Result<Item, u16> {
     let takes_it = |held: &&mut Item| {
-        held.ref_id == found.ref_id && u32::from(held.count) + u32::from(found.count) <= most
+        held.stacks_with(&found) && u32::from(held.count) + u32::from(found.count) <= most
     };
     let stacks = items.iter_mut().filter(takes_it);
     if let Some(stack) = stacks.min_by_key(|held| held.slot) {
@@ -196,7 +196,7 @@ fn shift(
         return Ok(amount);
     };
     let room = most.saturating_sub(items[to].count);
-    if items[to].ref_id != held.ref_id || room == 0 {
+    if !items[to].stacks_with(&held) || room == 0 {
         (items[from].slot, items[to].slot) = (target, source);
         return Ok(amount);
     }

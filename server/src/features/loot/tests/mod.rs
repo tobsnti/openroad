@@ -1,3 +1,4 @@
+mod blue;
 mod drop;
 mod goods;
 mod ground;

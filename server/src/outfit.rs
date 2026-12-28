@@ -75,6 +75,24 @@ pub(crate) fn worn_suit(refdata: &RefData, character: &Character) -> Option<Job>
     Job::from_wire(row.suit()?)
 }
 
+/// Whether `a` and `b` are on the two sides of the jobs: a thief is a foe of the traders
+/// and of the hunters, and nobody else of anybody [F OpenVSRO, e404152d5].
+fn opposed(a: Job, b: Job) -> bool {
+    (a == Job::Thief) != (b == Job::Thief)
+}
+
+/// Whether the characters `a` and `b` wear the suits of jobs that are [`opposed`].
+pub(crate) fn rivals(refdata: &RefData, a: &Character, b: &Character) -> bool {
+    worn_suit(refdata, a).is_some_and(|side| is_robbed_by(refdata, b, side))
+}
+
+/// Whether the character wears the suit of a job that is [`opposed`] to `side`, that of a
+/// robber. A robber goes for nobody else of itself, and nobody else may strike it
+/// [F OpenVSRO, e404152d5].
+pub(crate) fn is_robbed_by(refdata: &RefData, character: &Character, side: Job) -> bool {
+    worn_suit(refdata, character).is_some_and(|job| opposed(job, side))
+}
+
 /// The changes under way, by the ids of their characters in the store.
 #[derive(Default)]
 struct Changes(BTreeMap<u32, Change>);

@@ -25,6 +25,7 @@ use crate::plugins::hud::layout::{
     HudLayouts,
 };
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::scroll_bar::wheel_way;
 use crate::plugins::options_game::toggle_on;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::Tables;
@@ -314,15 +315,19 @@ pub fn scroll_lines(
     windows: Query<&RelativeCursorPosition, With<SystemMessageWindow>>,
     mut boxes: Query<(&mut ScrollPosition, &ComputedNode), With<TextBox>>,
 ) {
-    let notches: f32 = wheel.read().map(|event| event.y).sum();
-    if notches == 0.0 || !windows.iter().any(|cursor| cursor.cursor_over()) {
-        return;
-    }
     let Ok((mut position, text_box)) = boxes.single_mut() else {
         return;
     };
+    let step = LINE_H * hud_scale();
+    let way: f32 = wheel
+        .read()
+        .map(|turn| wheel_way(turn.unit, turn.y, step, text_box))
+        .sum();
+    if way == 0.0 || !windows.iter().any(|cursor| cursor.cursor_over()) {
+        return;
+    }
     let here = text_box.scroll_position.y * text_box.inverse_scale_factor;
-    position.0.y = (here - notches * LINE_H * hud_scale()).max(0.0);
+    position.0.y = (here + way).max(0.0);
 }
 
 /// The size button: one step higher, and from the highest back to the lowest.

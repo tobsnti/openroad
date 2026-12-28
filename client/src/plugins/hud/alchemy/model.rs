@@ -54,12 +54,7 @@ pub enum AlchemyPage {
     EquipEnhance,
     /// `GDR_ALCHEMYBOX_ENCHANT_MAGIC_PARAM` — equipment plus stone.
     AttGrant,
-    /// `GDR_ALCHEMYBOX_ELEMENT_MANUFACTURING` — the shell's third page.
-    ///
-    /// It is **shown but cannot act**: its request would be the manufacture
-    /// opcode, and nothing has ever been seen to carry or answer it, so this page
-    /// draws its art and its own description and offers no button. A page that
-    /// pretends to act would be worse than one that plainly does not.
+    /// `GDR_ALCHEMYBOX_ELEMENT_MANUFACTURING` — equipment to take apart.
     Elementation,
 }
 
@@ -82,12 +77,6 @@ impl AlchemyPage {
             AlchemyPage::AttGrant => 192.0,
             AlchemyPage::EquipEnhance | AlchemyPage::Elementation => 228.0,
         }
-    }
-
-    /// Whether the page can form a request at all. The element page cannot:
-    /// no opcode carries its action.
-    pub fn can_act(self) -> bool {
-        !matches!(self, AlchemyPage::Elementation)
     }
 
     /// Index into the per-page slot array.
@@ -127,6 +116,12 @@ impl AlchemyState {
         self.current().get(index).copied().flatten()
     }
 
+    /// Whether page slot `index` takes something now: the stones wait for the
+    /// equipment.
+    pub fn is_open(&self, index: usize) -> bool {
+        index == EQUIP_SLOT || self.slot(EQUIP_SLOT).is_some()
+    }
+
     /// Put an inventory item into page slot `index` of the front page. An item
     /// can only sit in one slot, so placing it again moves it rather than
     /// duplicating it — the slots are references, and two references to one
@@ -162,7 +157,7 @@ impl AlchemyState {
         match self.page {
             AlchemyPage::EquipEnhance => out.send(AlchemyReinforceRequest::Cancel),
             AlchemyPage::AttGrant => out.send(AlchemyStoneRequest::Cancel),
-            // It sends no fuse (`AlchemyPage::can_act`).
+            // What it asks for is done at once.
             AlchemyPage::Elementation => false,
         };
     }
@@ -243,6 +238,16 @@ mod test {
         assert_eq!(state.take(1), Some(20));
         assert_eq!(state.slot(1), None);
         assert_eq!(state.take(1), None);
+    }
+
+    /// The lids are on the slots for the stones until there is equipment.
+    #[test]
+    fn the_stones_wait_for_the_equipment() {
+        let mut state = AlchemyState::default();
+        let open = |state: &AlchemyState| (0..=STONE_SLOTS).filter(|i| state.is_open(*i)).count();
+        assert_eq!(open(&state), 1);
+        state.place(EQUIP_SLOT, 13);
+        assert_eq!(open(&state), 1 + STONE_SLOTS);
     }
 
     /// One inventory item cannot occupy two page slots at once.

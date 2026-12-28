@@ -42,7 +42,6 @@ use super::community::model::{CommunityState, LetterSubWindow, Receivers};
 use super::community::notice_write::{GuildNoticeWrite, GuildNoticeWriteRoot};
 use super::context_menu::{ContextMenuOwner, ContextMenuRoot};
 use super::cos::unsummon_confirm::{CosUnsummonConfirm, CosUnsummonDialog};
-use super::death::PlayerDeath;
 use super::exchange::model::ExchangeState;
 use super::exchange::ui::ExchangeWindowRoot;
 use super::focus::{HudDialog, HudWindow};
@@ -87,7 +86,7 @@ use crate::plugins::gm::SlashCommand;
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::net::plugin::NetworkCorePlugin;
-use crate::plugins::player::Player;
+use crate::plugins::player::{Player, PlayerCommands, PlayerMoveOrder};
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::skills::book::{SkillBook, SkillGroupIndex};
 use crate::plugins::skills::cast::{CastRequest, SkillCooldowns};
@@ -244,6 +243,9 @@ pub(super) fn hud_app() -> App {
         .add_message::<PickupOrder>()
         .add_message::<DamagePopup>()
         .add_message::<LocalAttackLanded>()
+        // PlayerPlugin
+        .init_resource::<PlayerCommands>()
+        .add_message::<PlayerMoveOrder>()
         // cos::CosPlugin
         .init_resource::<ActiveCosList>()
         .init_resource::<RiderState>()
@@ -595,19 +597,6 @@ fn own_stall() {
             trading: StallTradingState::Modifying,
             ..default()
         };
-    });
-}
-
-/// The death box, through the calls the death packets make.
-#[test]
-fn death() {
-    open_and_close("death", |world, open| {
-        let mut death = world.resource_mut::<PlayerDeath>();
-        if open {
-            death.set_dead();
-        } else {
-            death.set_alive();
-        }
     });
 }
 

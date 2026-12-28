@@ -114,17 +114,11 @@ struct TestAnimationApplied;
 
 /// [`SpawnResource`](crate::commands::SpawnResource) auto-plays the first animation of the
 /// BSR on the wrapper entity. Retarget that player to the clip selected in
-/// [`AnimationAssets`]. The wrapper's `Name` is the resource name, which is also the root
-/// of the bone target-id paths, so the clip must be built with it.
+/// [`AnimationAssets`].
 fn add_animation(
     mut commands: Commands,
     mut query: Query<
-        (
-            Entity,
-            &Name,
-            &mut AnimationPlayer,
-            &mut AnimationGraphHandle,
-        ),
+        (Entity, &mut AnimationPlayer, &mut AnimationGraphHandle),
         Without<TestAnimationApplied>,
     >,
     assets: Res<AnimationAssets>,
@@ -133,14 +127,14 @@ fn add_animation(
     mut animation_clips: ResMut<Assets<AnimationClip>>,
     mut animation_graphs: ResMut<Assets<AnimationGraph>>,
 ) {
-    for (entity, name, mut anim_player, mut graph_handle) in query.iter_mut() {
+    for (entity, mut anim_player, mut graph_handle) in query.iter_mut() {
         let Some(skeleton) = skeleton_assets.get(&assets.black_robber_skeleton) else {
             continue;
         };
         let Some(animation) = animation_assets.get(&assets.anim) else {
             continue;
         };
-        let animation_clip = animation.to_animation_clip(skeleton, &String::from(name));
+        let animation_clip = animation.to_animation_clip(skeleton);
         let animation_clip = animation_clips.add(animation_clip);
         let (anim_graph, anim_index) = AnimationGraph::from_clip(animation_clip);
         anim_player.stop_all();

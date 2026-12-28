@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use packets::agent::inventory::{
     InventoryOperationResponse, InventoryOperationResult, StoreBuyBackRequest,
-    StoreBuyBackResponse, StoreSellRequest,
+    StoreBuyBackResponse, StoreSellRequest, BUYBACK_SLOT_NONE,
 };
 use packets::Packet;
 
@@ -80,9 +80,10 @@ fn sell(
     let held = in_slot(&c.bag, slot).ok_or(NOTHING_THERE)?;
     let paid = offer(world, uid, store, &held, quantity)?;
     market::stock_up(world, npc, held.ref_id, quantity);
+    pay(world, uid, held.ref_id, quantity, paid);
     let c = &mut world.player_mut(uid).expect("found above").character;
     let item = take(&mut c.bag, slot, quantity);
-    let number = pay(world, uid, item, paid);
+    let number = keep(world, uid, item, paid);
     world.items_changed(uid, item.ref_id, -i32::from(quantity));
     Ok(InventoryOperationResult::sell(slot, quantity, npc, number))
 }
@@ -99,7 +100,7 @@ pub(super) fn offer(
     if world.is_out(held) {
         return Err(ITS_PET_IS_OUT);
     }
-    trade::takes(world, uid, store, held.ref_id)?;
+    trade::takes(world, uid, store, held)?;
     let refdata = world.refdata();
     let usual = price::paid(refdata, held.ref_id).ok_or(NOT_FOR_SALE)?;
     if u32::from(quantity) > refdata.max_stack(held.ref_id) {
@@ -108,8 +109,8 @@ pub(super) fn offer(
     if quantity > held.count {
         return Err(TOO_MANY);
     }
-    let each = market::paid(world, store, held.ref_id).unwrap_or(usual);
-    Ok(each * u64::from(quantity))
+    let paid = market::paid(world, store, held.ref_id, quantity);
+    Ok(paid.unwrap_or(usual * u64::from(quantity)))
 }
 
 /// Takes `quantity` of what lies in `slot`, where there is as much, out of `items`.
@@ -122,20 +123,31 @@ pub(super) fn take(items: &mut Vec<Item>, slot: u8, quantity: u16) -> Item {
     }
 }
 
-/// The character `uid` gets the gold for `item` and can buy it back from now on. Its
-/// number in the list of what it can.
-pub(super) fn pay(world: &mut World, uid: u32, item: Item, paid: u64) -> u8 {
+/// The character `uid` gets the gold for `quantity` of the item `ref_id`, which it still has.
+pub(super) fn pay(world: &mut World, uid: u32, ref_id: u32, quantity: u16, paid: u64) {
     let c = &mut world.player_mut(uid).expect("it sells something").character;
     c.gold += paid;
-    let id = c.id;
+    tell_gold(world, uid, 0);
+    let profit = trade::profit(world.refdata(), ref_id, quantity, paid);
+    if profit > 0 {
+        world.profited(uid, profit);
+    }
+}
+
+/// The character `uid` can buy `item` back for what was `paid` from now on, if the item is not
+/// sold for good. Its number in the list of what the character can.
+pub(super) fn keep(world: &mut World, uid: u32, item: Item, paid: u64) -> u8 {
+    let id = character(world, uid).id;
+    let row = world.refdata().item(item.ref_id);
+    if !row.is_some_and(|row| row.can_be_bought_back()) {
+        return BUYBACK_SLOT_NONE;
+    }
     let sold = world.state_mut::<Sold>().0.entry(id).or_default();
     if sold.len() == KEPT {
         sold.remove(0);
     }
     sold.push((item, paid));
-    let number = sold.len() as u8;
-    tell_gold(world, uid, 0);
-    number
+    sold.len() as u8
 }
 
 /// 0x7168. What went through is answered with op 34 of 0xB034, and a refusal

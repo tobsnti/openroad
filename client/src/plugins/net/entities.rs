@@ -88,16 +88,16 @@ pub struct RemoteBuffs(pub Vec<ActiveBuff>);
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EntityAilments(pub BadStatus);
 
-/// A remote **character's** body state (0x30BF kind 4, or the spawn record's
-/// state block): GM invisibility, stealth, untouchable and so on.
+/// A **character's** body state (0x30BF kind 4, or the state block of its
+/// record): berserk, GM invisibility, stealth, untouchable and so on.
 ///
-/// Deliberately kept only on `RemoteEntity::Player`. `packets`'
+/// Deliberately kept only on the player and `RemoteEntity::Player`. `packets`'
 /// [`packets::agent::prelude::hidden_render`] carries the reason in full: a
 /// census of `packet_dump/0x30bf.log` finds body-state 4 on 217 distinct unique
 /// ids, so what that value means for a **non-character** entity is UNKNOWN, and
 /// acting on it world-wide could hide most of the world.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct RemoteBodyState(pub u8);
+pub struct BodyState(pub u8);
 
 /// The per-instance rarity class of a [`RemoteEntity::Monster`], from the
 /// spawn packet's rarity byte (characterdata's column as fallback): 0 normal,
@@ -119,16 +119,14 @@ impl MonsterRarity {
         self.0 & 0x10 != 0
     }
 
-    /// Visual model scale of the class (playtest-calibrated against the
-    /// original client). Champions also swap to their `_champ.bmt` recolor;
-    /// uniques are dedicated characterdata rows and need no scaling.
+    /// How much bigger the class is than its characterdata row says [F OpenVSRO,
+    /// e404152d5]. Champions also swap to their `_champ.bmt` recolor; uniques are
+    /// dedicated rows and need no scaling.
     pub fn scale(&self) -> f32 {
         match self.kind() {
-            1 => 1.5,  // champion
-            4 => 5.0,  // giant
-            5 => 1.6,  // titan
-            6 => 1.4,  // elite
-            7 => 1.25, // strong
+            1 => 1.5, // champion
+            4 => 3.0, // giant
+            6 => 1.7, // elite
             _ => 1.0,
         }
     }
@@ -235,7 +233,8 @@ impl EntityVitals {
 pub struct DisplayName(pub String);
 
 /// Server-driven movement target for a [`RemoteEntity`]: the render-space point
-/// the entity is walking toward (from a `MovementResponse`).
+/// the entity is walking toward (from a `MovementResponse`, or from the record of
+/// one that is on its way when it comes into view).
 /// [`move_remote_entities`] eases the transform toward it; `None` means standing
 /// still.
 #[derive(Component, Default, Clone, Copy, Debug)]

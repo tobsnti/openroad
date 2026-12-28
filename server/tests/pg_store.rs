@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use postgres::{Client, Config, NoTls};
+use server::blue::{BlueValue, BlueValues};
 use server::grant_exp;
 use server::persist::rows::{Change, Rows, Table, Value};
 use server::persist::tables::{self, Counters, Passed, CHANGE_SET, ITEM_LOG};
@@ -128,6 +129,10 @@ fn hero() -> Character {
 }
 
 fn item(serial: u64, slot: u8, ref_id: u32, count: u16) -> Item {
+    let blue = BlueValue {
+        option: 11,
+        amount: slot.into(),
+    };
     Item {
         serial,
         slot,
@@ -137,6 +142,8 @@ fn item(serial: u64, slot: u8, ref_id: u32, count: u16) -> Item {
         plus: slot,
         max_durability_cut: slot % 100,
         variance: u64::from(slot) << 30,
+        blue: BlueValues::of(&vec![blue; usize::from(slot % 13)]).unwrap(),
+        bought_by: slot.into(),
     }
 }
 
@@ -633,6 +640,8 @@ const POTIONS: Item = Item {
     plus: 0,
     max_durability_cut: 0,
     variance: 0,
+    blue: BlueValues::NONE,
+    bought_by: 0,
 };
 
 /// The same with trades: the twins trade a stack of potions and 100 gold back

@@ -34,12 +34,16 @@ pub(crate) fn held_item(item: &Item, world: &World) -> Option<InventoryItem> {
     if let ItemTypeData::Equipment(equipment) = &mut data {
         equipment.opt_level = item.plus;
         equipment.variance = item.variance;
-        if item.max_durability_cut > 0 {
-            equipment.mag_params.push(MagicParam {
-                kind: LESS_DURABILITY,
-                value: item.max_durability_cut.into(),
-            });
-        }
+        let cut = Some(item.max_durability_cut).filter(|cut| *cut > 0);
+        let cut = cut.map(|cut| MagicParam {
+            kind: LESS_DURABILITY,
+            value: cut.into(),
+        });
+        let blue = item.blue.iter().map(|value| MagicParam {
+            kind: value.option,
+            value: value.amount.into(),
+        });
+        equipment.mag_params = cut.into_iter().chain(blue).collect();
     }
     let mut record = InventoryItem {
         slot: item.slot,
@@ -94,6 +98,7 @@ mod tests {
     use packets::agent::character_data::{COS_STATE_NEVER_SUMMONED, COS_STATE_SUMMONED};
 
     use super::*;
+    use crate::blue::tests::blue;
     use crate::refdata::RefData;
     use crate::registrar::Registrar;
     use crate::store::MemoryStore;
@@ -125,6 +130,25 @@ mod tests {
         };
         let states = [COS_STATE_SUMMONED, COS_STATE_NEVER_SUMMONED].map(Some);
         assert_eq!([7, 8].map(state), states);
+    }
+
+    /// What it lost for good stands before the blue values, which keep their order.
+    #[test]
+    fn the_record_of_equipment_has_its_blue_values() {
+        let mut row = vec!["0"; 161];
+        (row[1], row[9], row[10], row[11], row[12]) = ("107", "3", "1", "6", "3");
+        let mut refdata = RefData::default();
+        refdata.add_items(&row.join("\t")).unwrap();
+        let world = World::new(Arc::new(MemoryStore::default()), refdata);
+        let blade = Item {
+            max_durability_cut: 40,
+            ..blue(13, 107, &[(11, 3), (5, 2)])
+        };
+        let ItemTypeData::Equipment(shown) = held_item(&blade, &world).unwrap().data else {
+            panic!("a blade is equipment")
+        };
+        let shown: Vec<_> = shown.mag_params.iter().map(|p| (p.kind, p.value)).collect();
+        assert_eq!(shown, [(3, 40), (11, 3), (5, 2)]);
     }
 
     /// A flute written as a stack, as it once was, is named with its class.

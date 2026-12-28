@@ -44,6 +44,9 @@ pub(crate) fn update(world: &mut World, moved: &[u32]) {
         return;
     }
     let players = in_game(world);
+    // Whoever sees a character gets the same bytes, put together once: where hundreds
+    // stand on one square, each who arrives is shown to all of them.
+    let mut spawns = BTreeMap::new();
     for &uid in moved {
         let Some(me) = world.player(uid) else {
             continue;
@@ -56,8 +59,12 @@ pub(crate) fn update(world: &mut World, moved: &[u32]) {
                 continue;
             }
             if near {
-                show(world, session, other);
-                show(world, theirs, uid);
+                for (seer, seen) in [(session, other), (theirs, uid)] {
+                    let spawns = spawns.entry(seen);
+                    for (uid, spawn) in spawns.or_insert_with(|| spawns_of(world, seen)) {
+                        world.show(seer, *uid, spawn.clone());
+                    }
+                }
             } else {
                 hide(world, session, other);
                 hide(world, theirs, uid);
@@ -88,17 +95,15 @@ fn update_placed(world: &mut World, session: SessionId, here: Square) {
     world.show_group(session, new);
 }
 
-/// Shows the character `uid` to `session`, after what it rides: its record
-/// names that one.
-fn show(world: &mut World, session: SessionId, uid: u32) {
+/// What shows the character `uid`: the spawn of what it rides, which its own
+/// record names, and then its own.
+fn spawns_of(world: &World, uid: u32) -> Vec<(u32, Packet)> {
     let player = world.player(uid).expect("who is shown is a player");
     let mut character = character(world, uid, player);
-    if let Some(mount) = world.mount(uid) {
-        let spawn = single(world, &under(world, &mut character, mount));
-        world.show(session, mount.uid, spawn);
-    }
-    let spawn = single(world, &character);
-    world.show(session, uid, spawn);
+    let mount = world.mount(uid);
+    let mount = mount.map(|m| (m.uid, single(world, &under(world, &mut character, m))));
+    let own = (uid, single(world, &character));
+    mount.into_iter().chain([own]).collect()
 }
 
 /// Takes the character `uid` back from `session`, and what it rides.
@@ -201,7 +206,7 @@ pub(crate) fn item_dropped(world: &mut World, uid: u32) {
         source: if thrown_away { 6 } else { 5 },
         dropper: Some(item.dropper),
     };
-    let entity = placed::item_entity(uid, &item, world.refdata());
+    let entity = placed::item_entity(uid, &item, world);
     let raw = write_single_spawn(&entity, &tail, &world.refdata().spawn_tables())
         .expect("a dropped item has its itemdata row")
         .into();
@@ -272,7 +277,7 @@ fn placed_record(world: &World, uid: u32) -> Bytes {
     } else {
         let item = world.ground_item(uid);
         let item = item.expect("only these six kinds are placed");
-        placed::item_entity(uid, item, world.refdata())
+        placed::item_entity(uid, item, world)
     };
     let record = write_group_spawn(&[entity], &world.refdata().spawn_tables());
     record
@@ -391,6 +396,11 @@ pub(crate) fn walking(walk: Walk, move_type: u8) -> EntityMovement {
 pub(crate) fn character(world: &World, uid: u32, p: &Player) -> SpawnedEntity {
     let c = &p.character;
     let movement = match p.walk {
+        // No capture has the record of one that goes in a direction.
+        Some(walk) if walk.onward => EntityMovement {
+            source: Some(1),
+            ..standing(c.position.heading)
+        },
         Some(walk) => walking(walk, 1),
         None => standing(c.position.heading),
     };
@@ -459,7 +469,7 @@ fn under(world: &World, rider: &mut SpawnedEntity, mount: Mount) -> SpawnedEntit
     let model = world.refdata().mount(mount.ref_id);
     let model = model.expect("what is ridden has a mount's model");
     let kind = match world.refdata().companion(mount.ref_id) {
-        Some((kind, _)) => companion::owned(kind, rider.unique_id, Some(rider)),
+        Some((kind, _)) => companion::owned(world, kind, rider.unique_id, Some(rider)),
         None => SpawnKind::Cos {
             kind: CosKind::Vehicle,
             pet_name: None,

@@ -1,7 +1,7 @@
-//! A body that a hit threw slides to where that put it.
+//! A body that a hit threw, or that leaps, slides to where that put it.
 //!
-//! The server tells the place with the hit alone, not with a walk. So the body goes there in
-//! equal parts while its fall plays, and turns nowhere.
+//! The server tells the place with the hit or the leap alone, not with a walk. So the body goes
+//! there in equal parts, as long as its fall plays or its leap takes, and turns nowhere.
 
 use bevy::prelude::*;
 
@@ -10,7 +10,7 @@ use crate::plugins::net::entities::{NeedsGroundSnap, RemoteMovement};
 
 /// A body that slides to `to`, where it is in `left` seconds.
 #[derive(Component)]
-pub(super) struct Thrown {
+pub(crate) struct Thrown {
     pub to: Vec3,
     pub left: f32,
 }

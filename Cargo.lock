@@ -2855,6 +2855,7 @@ dependencies = [
  "rand_core 0.6.4",
  "regex",
  "rgb565",
+ "rodio",
  "serde",
  "serde_derive",
  "serde_json",

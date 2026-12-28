@@ -13,11 +13,11 @@ use std::path::{Path, PathBuf};
 use sro_textdata::decode_textdata;
 
 use crate::preprocess::Defines;
-use crate::register::{read_class_layouts, Register};
+use crate::register::{read_class_layouts, Register, CLASS_LAYOUTS};
 use crate::resinfo::DEFINE_FILE;
 use crate::tree::{read_2dt, read_resinfo, LayoutDoc, LayoutError, LayoutNode};
 
-const TABLE: &str = include_str!("../../assets/ui/class_layouts.tsv");
+const TABLE: &str = CLASS_LAYOUTS;
 
 #[derive(Debug, Default, PartialEq)]
 struct Report {

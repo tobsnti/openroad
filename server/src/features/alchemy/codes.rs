@@ -1,6 +1,8 @@
 //! The codes a refusal carries, `{2, code}` [F OpenVSRO, 3fd41c714]; the client
 //! has a text for each but the first, and they are named after its keys.
 
+/// The item can have no more blue values.
+pub(super) const NO_ROOM: u16 = 2;
 /// A slot named for the fuse is empty.
 pub(super) const NOTHING_THERE: u16 = 3;
 pub(super) const EQUIPMENT_NOT_LOADED: u16 = 0x5406;
@@ -20,3 +22,20 @@ pub(super) const NO_ITEM_LOADED: u16 = 0x5413;
 pub(super) const INVALID_SLOT: u16 = 0x5414;
 /// The stone is for equipment of another degree or another kind.
 pub(super) const STONE_MISMATCH: u16 = 0x5421;
+
+/// The codes of taking apart (0xB157) [F OpenVSRO, e404152d5]. No slot is named.
+pub(super) const NOTHING_TO_TAKE_APART: u16 = 0x5810;
+/// The named slot is none of the bag.
+pub(super) const NO_BAG_SLOT: u16 = 0x5811;
+pub(super) const NOT_EQUIPMENT: u16 = 0x5806;
+pub(super) const AVATAR: u16 = 0x5816;
+pub(super) const NASRUN: u16 = 0x5817;
+/// The equipment cannot be repaired.
+pub(super) const UNREPAIRABLE: u16 = 0x5813;
+/// The equipment was reinforced.
+pub(super) const REINFORCED: u16 = 0x5815;
+pub(super) const MORE_THAN_ONE: u16 = 0x5812;
+pub(super) const NOT_ENOUGH_RONDO: u16 = 0x5807;
+pub(super) const NO_ROOM_IN_THE_BAG: u16 = 0x5808;
+/// Nothing is known of what the equipment is made of.
+pub(super) const NOT_POSSIBLE: u16 = 2;

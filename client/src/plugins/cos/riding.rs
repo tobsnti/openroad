@@ -123,16 +123,17 @@ pub fn resolve_saddle_seats(
 fn seat_offset(
     seat: Option<&SaddleSeat>,
     mount_global: Option<&GlobalTransform>,
-    bones: &Query<&GlobalTransform, With<crate::commands::Bone>>,
+    bones: &Query<Ref<GlobalTransform>, With<crate::commands::Bone>>,
 ) -> Vec3 {
     match seat {
         Some(SaddleSeat::Bone(bone)) => {
             match (mount_global, bones.get(*bone).ok()) {
-                (Some(mount), Some(bone)) => mount
+                (Some(mount), Some(bone)) if !bone.is_added() => mount
                     .affine()
                     .inverse()
                     .transform_point3(bone.translation()),
-                // Not propagated yet — sit at the origin for one frame.
+                // Not propagated yet: a bone that has just come says it is where
+                // the world begins. Sit at the mount's origin for one frame.
                 _ => Vec3::ZERO,
             }
         }
@@ -240,7 +241,7 @@ pub fn hide_held_items_while_mounted(
 pub fn slave_riders_to_cos(
     mut riders: Query<(&RiderOf, &mut Transform)>,
     mounts: Query<(&Transform, Option<&SaddleSeat>, Option<&GlobalTransform>), Without<RiderOf>>,
-    bones: Query<&GlobalTransform, With<crate::commands::Bone>>,
+    bones: Query<Ref<GlobalTransform>, With<crate::commands::Bone>>,
 ) {
     for (rider_of, mut transform) in riders.iter_mut() {
         let Ok((cos_transform, seat, cos_global)) = mounts.get(rider_of.0) else {
@@ -754,5 +755,28 @@ mod tests {
         // direction still points where the mover aimed it.
         let forward = rotation * Vec3::Z;
         assert!((forward.x.atan2(forward.z) - yaw).abs() < 0.05);
+    }
+
+    #[test]
+    fn the_rider_stays_with_a_mount_whose_bones_have_just_come() {
+        let mut app = App::new();
+        app.add_plugins(TransformPlugin)
+            .add_systems(Update, slave_riders_to_cos);
+        let at = Vec3::new(1000.0, 0.0, 500.0);
+        let world = app.world_mut();
+        let mount = world.spawn(Transform::from_translation(at)).id();
+        let rider = world.spawn((RiderOf(mount), Transform::default())).id();
+        app.update();
+
+        let saddle = Transform::from_xyz(0.0, 18.0, 0.0);
+        let world = app.world_mut();
+        let bone = (crate::commands::Bone, saddle, ChildOf(mount));
+        let bone = world.spawn(bone).id();
+        world.entity_mut(mount).insert(SaddleSeat::Bone(bone));
+        let seat = |app: &App| app.world().get::<Transform>(rider).unwrap().translation;
+        app.update();
+        assert_eq!(seat(&app), at);
+        app.update();
+        assert_eq!(seat(&app), at + saddle.translation);
     }
 }

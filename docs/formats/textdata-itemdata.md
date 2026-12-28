@@ -38,6 +38,8 @@ at HEAD, still absent from the table below. A doc gap on a live path.
 | 61 | ItemClass | degree = `ceil(class/3)`. **`[BIN]`**, no longer an inherited label: `FUN_006a3d50` asserts `m_btItemClass > 0` (`ReferenceData.cpp:484`), and the corpus is 11,923 / 11,923 in `{1..12}` |
 | 62 | **SetID** | 0 = not a set item; else 1…42 → `refsetitemgroup` col 1 (set-bonus ladder). Corpus-verified across all 10 `itemdata*.txt` (12 079 rows): nonzero values are exactly 1–42, none out of range. **Not parsed today** |
 | 94 | Range | weapon attack reach in **world units**, measured past the bodies rather than centre-to-centre. Corpus-verified, one value per TypeID4: dagger 3; sword/blade/axe/rod/staff/**harp** 6; spear/glaive/2h-sword 18; **bow and crossbow 180**. `ItemDataRow::attack_reach` returns it verbatim (what combat's approach consumes, floored by `EquippedWeapon::engagement_reach`); `attack_distance` divides by 10 for the tooltip's "m" (a display unit is 10 world units, `worldmap.md`) |
+| 158 | how many blue values the item can have | 9 on 7928 of the 8650 equipment rows, 0 on 140, otherwise 1, 2 or 4; 0 on everything else |
+| 159 | ChildItemCount | 1 on the 182 of 184 avatar dresses (`3/1/13/2`) that take an attachment, and on 16 of the 131 attachments (`3/1/13/3`); 0 on everything else |
 
 ## White-stat columns (variance-rolled ranges)
 
@@ -89,11 +91,22 @@ rolled magnitude.
 | 1 | ID | referenced by `MagicParam.kind` |
 | 2 | CodeName | `MATTR_*` (e.g. `MATTR_STR`, `MATTR_DUR`, `MATTR_ATHANASIA`) |
 | 3 | Operator | display sign: `+`, `-`, `-@` |
-| 4 | Level | option tier (id ranges encode level, e.g. `MATTR_INT` +1..+6 = ids 5–10) |
-| 29+ | applicability | `weapon`/`armor`/`shield`/`accessory` + `1` flags |
+| 4 | Level | the degree of the equipment that a magic stone gives it to, 1 to 12 |
+| 5 | chance | with which level equipment falls, whatever its degree: the first at which the chances of the levels so far add up to a draw between 0 and 1. `MATTR_STR` has 1 and always falls with level 1, `MATTR_ATHANASIA` has 0,3 and falls with one of the first four, `MATTR_REPAIR` has 0 and never falls. The comma is the decimal point |
+| 7 | what it does | up to four letters as one number, the first letter highest, as in the skilldata parameters: `duru` = 1685418613 |
+| 8–10 | amounts | two in each number, the upper 16 bits first; 0 is none. A magic stone gives one of them, each as often as the others |
+| 29–48 | applicability | ten pairs of a kind and `1`: `weapon`, `shield`, `armor` or one piece of it (`helm`, `mail`, `pants`), `accessory` or one (`earring`, `necklace`, `ring`), a job suit, a piece of an avatar; `xxx` is none. The same in all rows of an option |
 
-The table has no localized `SN_*` key, so `MATTR_*` → English is mapped inline in
-`client/src/assets/textdata/magicoption.rs` (`mattr_display`). Flag-like options
+What columns 5, 7 to 10 and 29 to 48 stand for is the original's reading [F
+OpenVSRO, e404152d5]. Of 32 items with blue values that characters of a vSRO
+server have, up to the seventh degree, 31 have levels that fall that way [V
+capture, peer vSRO]; the other, a shield, has two of level 5, as magic stones give
+them. `MATTR_NOT_REPARABLE` has in column 9 by how many percent the item lasts
+longer. `MATTR_DEC_MAXDUR`, `MATTR_REINFORCE_ITEM_SET` and the options of avatars
+keep a least and a most amount in columns 9 and 10 instead, one in each.
+
+The table has no localized `SN_*` key, so `MATTR_*` → English is mapped inline
+in `sro_textdata/src/magicoption.rs` (`mattr_display`). Flag-like options
 (`MATTR_ATHANASIA` = Immortal, `MATTR_SOLID` = Steady, `MATTR_LUCK` = Lucky,
 `MATTR_ASTRAL` = Astral) are shown without a magnitude. The related
 `magicoptionassign.txt` (item class → allowed `MATTR_*` list) **is** loaded, by
@@ -101,14 +114,15 @@ The table has no localized `SN_*` key, so `MATTR_*` → English is mapped inline
 `(TID3, TID4)`, covering 68 of the 70 pairs the player's 8650 equipment rows
 use. It was called "server-side validation, not needed for display" here until
 2026-10-26; it is both — the server still validates, and the client can say
-*before* the round trip whether a stone belongs on an item. Its origin column
-(0/1/3) is not part of the rule: the five pairs listed twice carry identical
-lists, and no pair disagrees across origins.
+*before* the round trip whether a stone belongs on an item. Our server draws the
+blue values of fallen equipment from it. Its origin column (0/1/3) is not part
+of the rule: the five pairs listed twice carry identical lists, and no pair
+disagrees across origins.
 
 A magic stone names its own option in its generic `Desc1` column
 (`ItemDataRow::magic_stone_attribute`), measured over the player's 468 alchemy
-stone rows: 300 magic stones (`3/3/11/1`) carry a `MATTR_*` there, the 168
-attribute stones (`3/3/11/2`) an elemental `NATTR_*`.
+stone rows: the 300 magic stones (176 of `3/3/11/1`, 124 of `3/3/11/7`) carry a
+`MATTR_*` there, the 168 attribute stones (`3/3/11/2`) an elemental `NATTR_*`.
 
 Consumers: `ItemDataRow::{gender, is_rare, stat_range}`,
 `ClientMagicOptions`, and the inventory tooltip.

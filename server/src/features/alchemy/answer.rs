@@ -15,7 +15,7 @@ use crate::world::{SessionId, World};
 /// The kind of 0xB034 for what alchemy used up or destroyed.
 const BY_ALCHEMY: u8 = 4;
 
-/// Each kind of alchemy is answered on its own opcode, with the same body.
+/// An elixir and a stone are answered on an opcode each, with the same body.
 pub(super) fn answer(
     world: &mut World,
     session: SessionId,
@@ -24,7 +24,9 @@ pub(super) fn answer(
 ) {
     let answer = match kind {
         Kind::Elixir => Packet::AlchemyReinforceResponse(answer),
-        Kind::AttributeStone => Packet::AlchemyStoneResponse(AlchemyStoneResponse(answer)),
+        Kind::AttributeStone | Kind::MagicStone => {
+            Packet::AlchemyStoneResponse(AlchemyStoneResponse(answer))
+        }
     };
     world.send(session, answer);
 }
@@ -64,40 +66,44 @@ pub(super) fn ran(
     used: impl IntoIterator<Item = u64>,
     ack: AlchemyReinforceResponse,
 ) {
-    let mut gone = Vec::new();
-    for used in used {
-        let Item { slot, count, .. } = take_one(world, uid, used);
-        if count == 0 {
-            gone.push(slot);
-            continue;
-        }
-        let left = InventoryItemUpdate {
+    let left = used.into_iter().map(|used| take(world, uid, used, 1));
+    let (smaller, gone): (Vec<Item>, Vec<Item>) = left.partition(|left| left.count > 0);
+    for left in &smaller {
+        tell_left(world, session, left);
+    }
+    answer(world, session, kind, ack);
+    for left in &gone {
+        tell_left(world, session, left);
+    }
+}
+
+/// The client is told what is `left` of a stack: its new count, or that its slot is
+/// empty now.
+pub(super) fn tell_left(world: &mut World, session: SessionId, left: &Item) {
+    let Item { slot, count, .. } = *left;
+    let told = if count > 0 {
+        Packet::InventoryItemUpdate(InventoryItemUpdate {
             slot,
             mask: InventoryItemUpdate::QUANTITY,
             quantity: Some(count),
             ..InventoryItemUpdate::default()
-        };
-        world.send(session, Packet::InventoryItemUpdate(left));
-    }
-    answer(world, session, kind, ack);
-    for slot in gone {
-        let gone = InventoryOperationResponse {
+        })
+    } else {
+        let kind = BY_ALCHEMY;
+        Packet::InventoryOperationResponse(InventoryOperationResponse {
             result: 1,
-            operation: Some(InventoryOperationResult::Removed {
-                slot,
-                kind: BY_ALCHEMY,
-            }),
+            operation: Some(InventoryOperationResult::Removed { slot, kind }),
             error: None,
-        };
-        world.send(session, Packet::InventoryOperationResponse(gone));
-    }
+        })
+    };
+    world.send(session, told);
 }
 
-/// Takes one piece off the item `serial` in the bag; what is left of it.
-fn take_one(world: &mut World, uid: u32, serial: u64) -> Item {
+/// Takes `count` pieces off the item `serial` in the bag; what is left of it.
+pub(super) fn take(world: &mut World, uid: u32, serial: u64, count: u16) -> Item {
     let bag = &mut world.player_mut(uid).expect("in the game").character.bag;
     let at = place_of(bag, serial);
-    bag[at].count -= 1;
+    bag[at].count -= count;
     let left = bag[at];
     if left.count == 0 {
         bag.remove(at);

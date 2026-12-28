@@ -305,6 +305,7 @@ packets! {
     0x7021 => MovementRequest { c2s, rate: Movement },
     0xB021 => MovementResponse { s2c },
     0xB023 => MovementPositionUpdate { s2c },
+    0x7023 => MovementStopRequest { c2s, rate: Movement },
     // Turn-in-place, both halves. 0xB024 comes from the original's parser
     // (u32 uid + u16 angle); 0x7024 is the bare heading the client reports
     // while it turns, measured on 80 original-client frames.
@@ -782,6 +783,7 @@ packets! {
     0xB0E2 => JobLeaveResponse { s2c },
     0xB0E3 => JobAliasResponse { s2c },
     0xB0E6 => JobHistoryResponse { s2c },
+    0x30E6 => JobProgressUpdate { s2c },
 
     // The trade between the towns (agent/market.rs).
     0x30E0 => GoodsPricesUpdate { s2c },

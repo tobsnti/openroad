@@ -164,9 +164,6 @@ const BG_TILE_B: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_b.ddj";
 const GOLD_TEXT: Color = Color::srgb_u8(255, 255, 255);
 /// `FontColor="255,254,251,216"` on both buttons (`:739`, `:712`).
 const BUTTON_TEXT: Color = Color::srgb_u8(254, 251, 216);
-/// A locked pane is not editable; grey its action affordances the way the
-/// store greys an unavailable repair button.
-const DISABLED_TEXT: Color = Color::srgb(0.5, 0.5, 0.5);
 
 #[derive(Component)]
 pub struct ExchangeWindowRoot;
@@ -378,7 +375,7 @@ pub fn sync_exchange_window(
                 normal: asset_server.load("media://interface/ifcommon/com_button.ddj"),
                 hover: asset_server.load("media://interface/ifcommon/com_button_focus.ddj"),
                 press: asset_server.load("media://interface/ifcommon/com_button_press.ddj"),
-                ..Default::default()
+                disable: asset_server.load("media://interface/ifcommon/com_button_disable.ddj"),
             };
 
             // The one action button. `ifexchange.txt:754` labels it
@@ -407,11 +404,7 @@ pub fn sync_exchange_window(
                 button.spawn((
                     Text::new(ui_strings.get_or("UIIT_CTL_CONFIRM", "Confirm").to_string()),
                     text_font(8.0),
-                    TextColor(if action_enabled {
-                        BUTTON_TEXT
-                    } else {
-                        DISABLED_TEXT
-                    }),
+                    TextColor(BUTTON_TEXT),
                     TextLayout::justify(Justify::Center),
                     Node {
                         position_type: PositionType::Absolute,

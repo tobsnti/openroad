@@ -80,6 +80,29 @@ fn an_npc_is_selected_talked_to_and_closed() {
     assert_eq!(ask(close.into()), [(0xB04B, vec![0x01])]);
 }
 
+/// A player that the client was shown is selected, and so is oneself; one in
+/// the far west of the region, whom it was not shown, is not.
+#[test]
+fn a_player_is_selected() {
+    let heroes = [("Ada", 1100.0), ("Bela", 1110.0), ("Cem", 350.0)];
+    let heroes = heroes.map(|(name, x)| character(name, x, 1419.0));
+    let (mut world, cast) = shard(refdata(), |_| {}, heroes.to_vec());
+    let [(ada, own), (_, bela), (_, cem)] = cast[..] else {
+        panic!("three came into the game");
+    };
+    let mut selected = |unique_id: u32| {
+        send(&mut world, ada, SelectEntityRequest { unique_id });
+        let told = frames(&mut world, ada);
+        assert_eq!(world.selected(ada) == Some(unique_id), !told.is_empty());
+        told
+    };
+    for uid in [bela, own] {
+        let answer = [&[1], &uid.to_le_bytes()[..], &[1, 5, 4]].concat();
+        assert_eq!(selected(uid), [(0xB045, answer)]);
+    }
+    assert_eq!(selected(cem), []);
+}
+
 /// What an NPC offers goes by its code name and its store, in every town alike.
 #[test]
 fn an_npc_offers_its_trade_in_every_town() {
@@ -93,6 +116,7 @@ fn an_npc_offers_its_trade_in_every_town() {
         ("NPC_WC_GENARAL_SP", false, &[]),
         ("NPC_CH_FORTRESS_SMITH1", false, &[]),
         ("NPC_WC_SPECIAL", true, &[0x01, 0x0C]),
+        ("NPC_TD_THIEF_BUY", true, &[0x01, 0x0C, 0x0D]),
     ] {
         let mut refdata = RefData::default();
         refdata.add_characters(&npc_row(1, name, "xxx")).unwrap();

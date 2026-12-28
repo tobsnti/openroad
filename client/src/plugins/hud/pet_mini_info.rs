@@ -70,6 +70,10 @@ const NAME_COLOR: Color = Color::srgb(0.92, 0.92, 0.92);
 #[derive(Component)]
 pub struct PetMiniInfoRoot;
 
+/// The well of the picture. The icon of the pet that is out stands in it.
+#[derive(Component)]
+pub struct PetMiniInfoPicture;
+
 #[derive(Component)]
 pub struct PetMiniInfoName;
 
@@ -115,6 +119,7 @@ pub fn spawn_pet_mini_info(
                 .observe(|mut click: On<PointerClick>| click.propagate(false))
                 .with_children(|pet| {
                     pet.spawn((
+                        PetMiniInfoPicture,
                         abs_node(PICTURE_RECT, s),
                         BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.45)),
                         Pickable::IGNORE,
@@ -261,6 +266,29 @@ pub fn refresh_pet_mini_info(
     let fraction = summoned.and_then(|cos| cos.hgp_fraction()).unwrap_or(0.0);
     for mut node in hgp_fills.iter_mut() {
         node.width = gauge_fill_width(fraction, track);
+    }
+}
+
+/// Puts the icon of the pet that is out into the well.
+pub fn show_pet_picture(
+    cos: Res<CosState>,
+    tables: Res<Tables>,
+    asset_server: Res<AssetServer>,
+    wells: Query<Entity, With<PetMiniInfoPicture>>,
+    mut commands: Commands,
+) {
+    if !cos.is_changed() {
+        return;
+    }
+    let row = cos.active_pet();
+    let row = row.and_then(|pet| tables.character_data.get(&(pet.ref_obj_id as i32)));
+    let icon = row.and_then(|row| row.icon_path());
+    for well in wells.iter() {
+        let mut well = commands.entity(well);
+        match &icon {
+            Some(path) => well.insert(ImageNode::new(asset_server.load(path.clone()))),
+            None => well.remove::<ImageNode>(),
+        };
     }
 }
 

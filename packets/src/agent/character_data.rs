@@ -578,7 +578,8 @@ pub struct EntityMovement {
     pub dest_x: Option<i32>,
     pub dest_y: Option<i32>,
     pub dest_z: Option<i32>,
-    /// Standing only: 0 = spinning, 1 = sky-/key-walking.
+    /// Without a destination only: 0 = it stands, 1 = it goes on in the
+    /// direction `angle`, sent there by a click into the sky or a key.
     pub source: Option<u8>,
     pub angle: Option<u16>,
 }

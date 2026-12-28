@@ -57,7 +57,7 @@ fn walks(hero: u32, x: i32) -> (u16, Vec<u8>) {
         x,
         y: 0,
         z: 1419,
-        angle: 0,
+        ..Default::default()
     })
 }
 

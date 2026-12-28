@@ -59,7 +59,14 @@ macro_rules! number {
         }
     )*};
 }
-number!(u8, u16, u32, u64, i8, i16, i32, i64, f32, f64);
+number!(u8, u16, u32, u64, i8, i16, i32, i64, f64);
+
+/// Some tables have a comma where others have the point.
+impl FromField for f32 {
+    fn from_field(raw: &str) -> Option<Self> {
+        raw.trim().replace(',', ".").parse().ok()
+    }
+}
 
 /// A flag column: `1` or `0`.
 impl FromField for bool {

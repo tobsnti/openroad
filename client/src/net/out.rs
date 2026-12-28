@@ -72,7 +72,7 @@ impl NetOut<'_, '_> {
 }
 
 #[cfg(test)]
-pub(crate) use tests::sent_by;
+pub(crate) use tests::{queued, sent_by};
 
 #[cfg(test)]
 mod tests {
@@ -94,7 +94,10 @@ mod tests {
         queued::<AgentConnection>(&mut world)
     }
 
-    fn queued<Marker: bevy::prelude::Component>(world: &mut World) -> Vec<(u16, Vec<u8>)> {
+    /// Opcode and body of every frame that waits to go to the server `Marker` stands for.
+    pub(crate) fn queued<Marker: bevy::prelude::Component>(
+        world: &mut World,
+    ) -> Vec<(u16, Vec<u8>)> {
         world
             .query_filtered::<&SilkroadConnection, With<Marker>>()
             .single(world)

@@ -32,9 +32,10 @@ use std::collections::{BTreeMap, HashMap};
 
 use packets::agent::ingame::{
     ActionCommand, ActionKind, ActionTarget, DamageContent, EntityBarsUpdate, EntityStateUpdate,
-    HitEffect, ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate, PerEntityDamage,
-    SkillEnd, SkillPartDamage, BARS_FLAG_BAD_STATUS, BARS_FLAG_HP, BARS_SOURCE_BAD_STATUS,
-    BARS_SOURCE_DAMAGE, BODY_STATE_BERSERK, LIFE_STATE_DEAD, STATE_KIND_LIFE,
+    HitEffect, HitPosition, ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate,
+    PerEntityDamage, SkillEnd, SkillPartDamage, BARS_FLAG_BAD_STATUS, BARS_FLAG_HP,
+    BARS_SOURCE_BAD_STATUS, BARS_SOURCE_DAMAGE, BODY_STATE_BERSERK, LIFE_STATE_DEAD,
+    STATE_KIND_LIFE,
 };
 use packets::Packet;
 
@@ -43,8 +44,10 @@ use super::blow::{self, Shares, Toll};
 use super::damage::{self, Dice};
 use super::death;
 use super::knockdown;
+use super::leap;
 use super::stance;
 use super::target;
+use super::wall;
 use super::wear;
 use crate::boosts::Imbue;
 use crate::casting;
@@ -53,6 +56,7 @@ use crate::features::movement::api::{approach, halt};
 use crate::ground::GAP;
 use crate::refdata::{self, Area, AttackSkill, Buff, Cast, Shape};
 use crate::registrar::{Phases, Registrar};
+use crate::sight;
 use crate::store::Position;
 use crate::tick::Stage;
 use crate::values::weapon;
@@ -104,6 +108,8 @@ struct Attack {
     /// The monster, or the character a buff is for ([`Buff::targeted`]); `None`
     /// for any other buff and for an attack around the caster.
     target: Option<u32>,
+    /// Where on the ground it is cast at, which a leap alone asks for ([`leap`]).
+    place: Option<HitPosition>,
     /// The skill it casts, `None` for the weapon's basic attack.
     skill: Option<u32>,
     /// Whether it passed the checks of its start ([`refusal_at_start`]).
@@ -202,7 +208,7 @@ const OBSTACLE: u16 = 0x3010;
 
 /// Why an attack and any skill of who is frozen or stunned is refused [F OpenVSRO,
 /// e404152d5]. That who lies gets the same reason is [S].
-const FROZEN: u16 = 0x3009;
+pub(super) const FROZEN: u16 = 0x3009;
 
 /// 0x7074. Attacking a monster with the basic attack or a learned attack
 /// skill is answered `01 01` and runs, or waits as `01 02` behind a swing or a
@@ -231,17 +237,13 @@ fn request(
         ) if world.rides(uid) => {
             vec![casting::failed(actions(world, uid))]
         }
-        ObjectActionRequest::Execute(ActionCommand::Attack(ActionTarget::Entity {
-            unique_id: target,
-        })) => start(world, session, uid, Some(target), None)?,
+        ObjectActionRequest::Execute(ActionCommand::Attack(
+            target @ ActionTarget::Entity { .. },
+        )) => start(world, session, uid, target, None)?,
         ObjectActionRequest::Execute(ActionCommand::CastSkill {
             ref_skill_id,
-            target: ActionTarget::Entity { unique_id: target },
-        }) => start(world, session, uid, Some(target), Some(ref_skill_id))?,
-        ObjectActionRequest::Execute(ActionCommand::CastSkill {
-            ref_skill_id,
-            target: ActionTarget::None,
-        }) => start(world, session, uid, None, Some(ref_skill_id))?,
+            target,
+        }) => start(world, session, uid, target, Some(ref_skill_id))?,
         ObjectActionRequest::Execute(ActionCommand::CancelBuff {
             ref_skill_id,
             instance,
@@ -285,21 +287,29 @@ fn start(
     world: &mut World,
     session: SessionId,
     uid: u32,
-    mut target: Option<u32>,
+    at: ActionTarget,
     skill: Option<u32>,
 ) -> Result<Vec<Packet>, Reason> {
+    let (mut target, place) = match at {
+        ActionTarget::None => (None, None),
+        ActionTarget::Entity { unique_id } => (Some(unique_id), None),
+        ActionTarget::Ground { place } => (None, Some(place)),
+    };
     if ailment::helpless(world, uid) || knockdown::lies(world, uid) {
         return Ok(casting::refused(FROZEN, actions(world, uid)).into());
     }
     if let Some(buff) = skill.and_then(|id| buff::learned(world, uid, id)) {
         return start_buff(world, session, uid, target, &buff);
     }
-    // Only monsters and characters are attacked: a target the client knows that
-    // is something else is not handled. One it does not know, or no longer, is
-    // taken and refused when the attack starts.
+    // Only monsters, characters and their companions are attacked: a target the
+    // client knows that is something else is not handled. One it does not know, or
+    // no longer, is taken and refused when the attack starts.
     target = target.map(|t| world.rider(t));
-    let other = |t| world.monster(t).is_none() && world.player(t).is_none();
-    if target.is_some_and(|t| world.knows(session, t) && other(t)) {
+    let fights = |t| {
+        let is_creature = world.monster(t).is_some() || world.player(t).is_some();
+        is_creature || world.companion(t).is_some()
+    };
+    if target.is_some_and(|t| world.knows(session, t) && !fights(t)) {
         return Err(Reason::NotHandled);
     }
     if let Some(id) = skill {
@@ -320,7 +330,7 @@ fn start(
             return Ok(casting::refused(error, actions(world, uid)).into());
         }
     }
-    Ok(vec![queue(world, uid, target, skill)])
+    Ok(vec![queue(world, uid, target, place, skill)])
 }
 
 /// The answers to `uid`'s request to cast `buff`, for `target` if it is
@@ -345,7 +355,7 @@ fn start_buff(
         return Ok(casting::refused(error, queue_len).into());
     }
     if !buff.at_once {
-        return Ok(vec![queue(world, uid, target, Some(buff.cast.skill))]);
+        return Ok(vec![queue(world, uid, target, None, Some(buff.cast.skill))]);
     }
     let started = ObjectActionResponse::Started { queue_len };
     world.send(session, Packet::ObjectActionResponse(started));
@@ -354,13 +364,20 @@ fn start_buff(
     Ok(Vec::new())
 }
 
-/// `uid` is to attack `target` with `skill`, or to cast the buff `skill`, now
-/// or once its running swing or cast ends; what its client is told.
-fn queue(world: &mut World, uid: u32, target: Option<u32>, skill: Option<u32>) -> Packet {
+/// `uid` is to attack `target` with `skill`, to leap to `place` or to cast the buff
+/// `skill`, now or once its running swing or cast ends; what its client is told.
+fn queue(
+    world: &mut World,
+    uid: u32,
+    target: Option<u32>,
+    place: Option<HitPosition>,
+    skill: Option<u32>,
+) -> Packet {
     let f = fighter(world, uid);
     f.pickup = None;
     let attack = Attack {
         target,
+        place,
         skill,
         started: false,
         swing_ends: None,
@@ -575,13 +592,17 @@ fn aim(world: &World, uid: u32, attack: Attack) -> Option<(Position, f32)> {
 /// the capture came after the request's `01 01`, or the `02 01` of one that waited;
 /// 33 of the targets were gone before the request [V capture, peer vSRO].
 fn refusal_at_start(world: &World, uid: u32, session: SessionId, attack: Attack) -> Option<u16> {
-    let skill = || resolve(world, uid, attack.skill);
     let buff = buff_of(world, uid, attack);
     let refusal = match &buff {
         Some(buff) => buff::refusal(world, uid, buff),
-        None => skill()
-            .and_then(|skill| casting::refusal(world, uid, &skill.cast))
-            .or_else(|| target::barred(world, uid, attack.target)),
+        None => {
+            let skill = resolve(world, uid, attack.skill);
+            let refusal = skill.and_then(|skill| casting::refusal(world, uid, &skill.cast));
+            refusal.or_else(|| match skill.and_then(|skill| skill.leaps) {
+                Some(_) => leap::refusal(world, uid, attack.place),
+                None => target::barred(world, uid, attack.target),
+            })
+        }
     };
     let known = |target| target == uid || world.knows(session, target);
     let there = |target| known(target) && aim(world, uid, attack).is_some();
@@ -618,7 +639,8 @@ fn resolve(world: &World, uid: u32, skill: Option<u32>) -> Option<AttackSkill> {
     match skill {
         Some(id) => {
             let skill = world.refdata().attack_skill(id, held, &boosts)?;
-            let whole = skill.harmless.is_none() || ailment::only_brings(world.refdata(), id);
+            let whole = skill.harmless.is_none() || skill.leaps.is_some();
+            let whole = whole || ailment::only_brings(world.refdata(), id);
             whole.then_some(skill)
         }
         None => world.refdata().basic_attack(held, &boosts),
@@ -638,7 +660,10 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
     let chained = attack.imbue.filter(|_| attack.skill.is_some());
     attack.imbue = world.boosts(uid).imbue.or(chained);
     let mut tolls = Vec::new();
-    let kind = if skill.cast.casting_ms == 0 {
+    let leap = leap::end(world, uid, &skill, attack.place);
+    let kind = if let Some(to) = leap {
+        ActionKind::Teleport { to: leap::told(to) }
+    } else if skill.cast.casting_ms == 0 {
         let damage;
         (damage, tolls) = hits(world, uid, attack.target, &skill, attack.imbue);
         ActionKind::Attack {
@@ -661,6 +686,9 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
     };
     let both = seeing_both(world, uid, attack.target);
     world.broadcast(&both, Packet::ObjectActionUpdate(update));
+    if let Some(to) = leap {
+        sight::put(world, uid, to);
+    }
     if skill.cast.casting_ms == 0 {
         landed(world, uid, &skill, tolls);
     }
@@ -773,7 +801,7 @@ fn reached(
     reached
 }
 
-/// Whom `uid` may attack ([`target::all`]) in `area` ([`covers`]) of a skill that reaches
+/// Whom `uid` may attack ([`target::barred`]) in `area` ([`covers`]) of a skill that reaches
 /// `reach` far and that it casts on `target`, nobody once that is dead. Another floor
 /// shelters them, a wall does not: the original looks for one only on the way to the
 /// target, before the cast. A chain takes the nearest first. Otherwise the original goes
@@ -787,11 +815,12 @@ fn around(world: &World, uid: u32, target: Option<u32>, area: &Area, reach: f32)
         return Vec::new();
     };
     let way = [from, centre].map(in_world);
-    let around = target::all(world, uid).filter(|&(other, at, radius)| {
+    let around = target::known(world, player.session).filter(|&(other, at, radius)| {
         Some(other) != target
             && on_one_floor(from, at)
             && covers(area, reach, way, in_world(at), radius)
-            && world.knows(player.session, other)
+            // Asked last: it goes through the party of `uid`.
+            && target::barred(world, uid, Some(other)).is_none()
     });
     let mut around: Vec<_> = around.collect();
     if area.shape == Shape::Chain {
@@ -835,11 +864,8 @@ fn hits(
     let imbue = imbue.filter(|_| skill.imbued > 0);
     let (mut entities, mut tolls) = (Vec::new(), Vec::new());
     for (target, share, jumped) in reached(world, uid, target, skill, imbue) {
-        let (hits, toll) = strike(world, uid, target, share, jumped, skill, imbue);
-        entities.push(PerEntityDamage {
-            target: world.mover(target),
-            hits,
-        });
+        let (told, toll) = strike(world, uid, target, share, jumped, skill, imbue);
+        entities.extend(told);
         tolls.push((target, toll));
     }
     let instance_count = skill.hits;
@@ -851,8 +877,8 @@ fn hits(
 }
 
 /// The hits of `uid` with `skill` on `target`, which takes `share` percent of
-/// their damage ([`damage::roll`]), and their [`Toll`], under `imbue`.
-/// Of a hit that `jumped` there, it takes only what is magical
+/// their damage ([`damage::roll`]), as they are told ([`wall::told`]), and their [`Toll`],
+/// under `imbue`. Of a hit that `jumped` there, it takes only what is magical
 /// [F OpenVSRO, e404152d5].
 fn strike(
     world: &mut World,
@@ -862,7 +888,7 @@ fn strike(
     jumped: bool,
     skill: &AttackSkill,
     imbue: Option<Imbue>,
-) -> (Vec<SkillPartDamage>, Toll) {
+) -> (impl Iterator<Item = PerEntityDamage>, Toll) {
     let player = world.player(uid).expect("an attacker is a player");
     let berserk = world.body_state(uid) == BODY_STATE_BERSERK;
     let boosts = world.boosts(uid);
@@ -870,21 +896,22 @@ fn strike(
         let hitter = damage::hitter(&player.character, &boosts, berserk, skill, world.refdata());
         (hitter, target::guard(world, target, skill))
     };
-    let mut blow = part(skill);
+    let mut parts = vec![part(skill)];
+    parts.extend(imbue.map(|imbue| part(&damage::imbued(skill, imbue))));
     if jumped && !skill.magical {
-        blow.0.class = 0.0;
+        parts[0].0.class = 0.0;
     }
     if !jumped {
-        blow.1.falls = knockdown::fall(world, uid, target, skill.cast.skill);
+        parts[0].1.falls = knockdown::fall(world, uid, target, skill.cast.skill);
     }
-    let added = imbue.map(|imbue| part(&damage::imbued(skill, imbue)));
     let mut shares = Shares::of(world, target, skill);
     let mut hp = *target::hp(world, target);
     let dice = fighter(world, uid).dice.get(&skill.cast.skill).copied();
     let mut dice = dice.unwrap_or_default();
+    let walled = wall::takes(world, target, skill, &mut parts, &mut dice);
     let (hits, dealt) = damage::roll(
-        &blow,
-        added.as_ref(),
+        &parts[0],
+        parts.get(1),
         skill,
         |amount| shares.kept((amount * share / 100).max(1)),
         &mut hp,
@@ -900,13 +927,16 @@ fn strike(
     }
     let imbue = imbue.map(|imbue| imbue.skill);
     for skill in imbue.into_iter().chain([skill.cast.skill]) {
-        ailment::bring(world, uid, target, skill, struck);
+        let walled = walled.as_ref();
+        if !walled.is_some_and(|walled| walled.keeps_off(world.refdata(), skill)) {
+            ailment::bring(world, uid, target, skill, struck);
+        }
     }
     let down = |hit: &SkillPartDamage| matches!(hit.effect, HitEffect::Displaced { .. });
-    if let Some(fall) = blow.1.falls.filter(|_| hits.iter().any(down)) {
+    if let Some(fall) = parts[0].1.falls.filter(|_| hits.iter().any(down)) {
         knockdown::fell(world, target, fall, skill.cast.duration_ms);
     }
-    (hits, toll)
+    (wall::told(world.mover(target), hits, walled), toll)
 }
 
 /// `source` changed the HP of `uid`, or a state came or went. Who has that monster
@@ -968,7 +998,7 @@ fn landed(world: &mut World, uid: u32, skill: &AttackSkill, tolls: Vec<(u32, Tol
             tell_hp(world, target, BARS_SOURCE_DAMAGE);
         }
         if world.monster(target).is_none() {
-            blow::hurt(world, target, skill.cast.skill, toll, true);
+            blow::hurt(world, target, skill.cast.skill, toll, uid);
         } else if let Some(threat) = skill.harmless {
             threaten(world, uid, target, threat);
         } else if toll.dealt > 0 {

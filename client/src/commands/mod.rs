@@ -1,12 +1,11 @@
 use bevy::animation::graph::{AnimationGraphHandle, AnimationNodeIndex};
-use bevy::animation::{AnimatedBy, AnimationPlayer, AnimationTargetId};
+use bevy::animation::{AnimatedBy, AnimationPlayer};
 use std::collections::HashMap;
 
 use crate::assets::ban::{bone_target_id, BanAsset};
 use crate::plugins::camera::obstacle::SeeThrough;
 use crate::plugins::config::graphics::ObjectLodSettings;
 use crate::plugins::config::ClientConfig;
-use crate::plugins::dungeon::RoomLight;
 use crate::plugins::map::objects::{
     SroAnimationClips, SroBindPoses, SroMaterialVariants, SroMeshes, VariantSources,
 };
@@ -26,7 +25,7 @@ use bevy::prelude::{
     MeshMaterial3d, Mut, Name, Transform, Visibility, World,
 };
 
-use crate::assets::bms::BmsAsset;
+use crate::assets::bms::{BmsAsset, LightPicture};
 use crate::assets::bmt::material::{material_label, BmtMaterialDefaults};
 use crate::assets::bmt::rim::SroRimMaterial;
 use crate::assets::bmt::sheen::SroSheenMaterial;
@@ -39,6 +38,7 @@ use crate::plugins::texani::UvScrollSpeed;
 use bevy::light::NotShadowCaster;
 
 pub mod attach;
+pub mod outfit;
 use crate::plugins::nav::ObjectNavMesh;
 
 #[derive(Component)]
@@ -87,7 +87,7 @@ type MeshPartBundle<M> = (
     Option<Handle<SkinnedMeshInverseBindposes>>,
     (VisibilityRange, PartLod),
     bool,
-    Option<RoomLight>,
+    Option<LightPicture>,
 );
 
 // Object-part distance LOD. Every object mesh part stops drawing past a distance
@@ -375,6 +375,7 @@ impl SpawnResource {
     /// Body of [`Command::apply`], with the dedup caches already scoped out
     /// of the world. Also called by `AttachResource`, which holds the same
     /// scopes (nesting `resource_scope` on the same resource would panic).
+    /// Returns the wrapper entity, or `None` where nothing was spawned.
     pub(crate) fn apply_with_caches(
         self,
         world: &mut World,
@@ -382,7 +383,7 @@ impl SpawnResource {
         bind_pose_cache: &mut SroBindPoses,
         meshes: &mut Assets<Mesh>,
         inverse_bindposes: &mut Assets<SkinnedMeshInverseBindposes>,
-    ) {
+    ) -> Option<Entity> {
         // The clip cache is scoped here rather than by the callers, so
         // `AttachResource` (which holds the scopes above) gets it too.
         world.init_resource::<SroAnimationClips>();
@@ -396,9 +397,9 @@ impl SpawnResource {
                     inverse_bindposes,
                     clip_cache.into_inner(),
                     clips.into_inner(),
-                );
-            });
-        });
+                )
+            })
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -411,7 +412,7 @@ impl SpawnResource {
         inverse_bindposes: &mut Assets<SkinnedMeshInverseBindposes>,
         clip_cache: &mut SroAnimationClips,
         clips: &mut Assets<AnimationClip>,
-    ) {
+    ) -> Option<Entity> {
         // The owning entity (the item/monster carrying `UnloadedResource`) can
         // despawn while its resource loads asynchronously — common with the
         // larger PK2s' faster spawn/despawn churn. Bail before building the
@@ -420,7 +421,7 @@ impl SpawnResource {
             .parent
             .is_some_and(|parent| world.get_entity(parent).is_err())
         {
-            return;
+            return None;
         }
 
         let entity = world
@@ -439,7 +440,7 @@ impl SpawnResource {
                 "failed to get sro resource for: {:?}",
                 &self.resource.path()
             );
-            return;
+            return None;
         };
 
         let bms_assets = world.resource::<Assets<BmsAsset>>();
@@ -483,7 +484,7 @@ impl SpawnResource {
                     &self.resource.path()
                 );
             }
-            return;
+            return None;
         };
 
         // mesh-list index -> (UV scroll speed, blend override) for TexAni
@@ -504,10 +505,7 @@ impl SpawnResource {
 
         let asset_server = world.resource::<AssetServer>();
         let (bind_poses, bones, animations) =
-            match Self::prepare_skeleton(resource, bsk_assets, ban_assets, clip_cache, clips) {
-                Some(value) => value,
-                None => return,
-            };
+            Self::prepare_skeleton(resource, bsk_assets, ban_assets, clip_cache, clips)?;
 
         let name = resource.object_info.name.clone();
 
@@ -539,7 +537,7 @@ impl SpawnResource {
         let lod = PartLodContext::from_world(world, self.resource.path());
         // `material_set_path` came from this handle, so it is always `Some` here
         let Some(material_set) = material_handle else {
-            return;
+            return None;
         };
         let variant_sources = VariantSources::from_world(world);
         let variants = world.get_resource::<SroMaterialVariants>();
@@ -625,7 +623,7 @@ impl SpawnResource {
         world
             .entity_mut(entity)
             .with_children(|resource_entity| {
-                Self::spawn_bone_entities(bones, resource_entity, &name, &mut bone_entities);
+                Self::spawn_bone_entities(bones, resource_entity, &mut bone_entities);
                 mesh_entities = mesh_groups.spawn(resource_entity, &bone_entities);
             })
             .insert((
@@ -699,8 +697,6 @@ impl SpawnResource {
             world.entity_mut(entity).insert((
                 anim_player,
                 AnimationGraphHandle(graph),
-                AnimatedBy(entity),
-                AnimationTargetId::from_names(vec![Name::from(name.clone())].iter()),
                 AnimationLibrary { entries: library },
             ));
             if !animation_effects.is_empty() {
@@ -788,6 +784,7 @@ impl SpawnResource {
         if let Some(parent) = self.parent {
             world.entity_mut(parent).add_child(entity);
         }
+        Some(entity)
     }
 }
 
@@ -861,7 +858,6 @@ impl SpawnResource {
                             clips,
                             (animation.id(), ban),
                             (skeleton_handle.id(), skeleton),
-                            &resource.object_info.name,
                         )
                     }));
                 }
@@ -1030,7 +1026,7 @@ impl SpawnResource {
                     bind_poses_handle,
                     mesh_visibility_range(mesh.bounding_box, lod),
                     resource.mesh_stops_rays.get(*i as usize) != Some(&false),
-                    mesh.room_light.clone().map(RoomLight),
+                    mesh.light_picture.clone().map(LightPicture),
                 ));
             }
             group_bundles.push((group_name, bundles));
@@ -1041,7 +1037,6 @@ impl SpawnResource {
     fn spawn_bone_entities(
         bones: Vec<(Transform, String, String)>,
         resource_entity: &mut ChildSpawner,
-        root_name: &String,
         bone_entities: &mut HashMap<String, Entity>,
     ) {
         let e = resource_entity.target_entity();
@@ -1051,8 +1046,7 @@ impl SpawnResource {
             .map(|(_, name, parent_name)| (name.clone(), parent_name.clone()))
             .collect::<HashMap<_, _>>();
         for bone in bones {
-            trace!("adding root name: {root_name}");
-            let anim_target_id = bone_target_id(&bone.1, &parent_bones, root_name);
+            let anim_target_id = bone_target_id(&bone.1, &parent_bones);
             let name = bone.1.clone();
             // Bones carry `Visibility` so the visibility chain stays intact for
             // content parented to them (equip effects, gear meshes). Without it,
@@ -1094,7 +1088,7 @@ impl SpawnResource {
                     inverse_bindposes,
                     visibility_range,
                     stops_rays,
-                    room_light,
+                    light_picture,
                 ) in children
                 {
                     if bones.is_empty() {
@@ -1108,8 +1102,8 @@ impl SpawnResource {
                         if !stops_rays {
                             part.insert(SeeThrough);
                         }
-                        if let Some(room_light) = room_light {
-                            part.insert(room_light);
+                        if let Some(light_picture) = light_picture {
+                            part.insert(light_picture);
                         }
                         mesh_entities.insert(mesh_idx, part.id());
                     } else {
@@ -1489,9 +1483,9 @@ mod tests {
 
     /// The crossfade `ObjectLodSettings::part_range` asks for only happens if
     /// the material's fragment entry runs the dither. bevy's own `pbr.wesl`
-    /// does it for [`StandardMaterial`]; the three shaders that *replace* that
-    /// entry on a mesh part — `PreparedMeshGroups::{Rim, Sheen}` and the
-    /// TexAni swap in `plugins::texani` — have to call it themselves, and
+    /// does it for [`StandardMaterial`]; the four shaders that *replace* that
+    /// entry on a mesh part — `PreparedMeshGroups::{Rim, Sheen}` and the swaps
+    /// in `plugins::texani` and `environment::daylight` — have to call it themselves, and
     /// nothing in a unit test can watch a shader run. So the gate is the
     /// source text, the same way `assets::bmt::rim` gates `alpha_discard`.
     #[test]
@@ -1522,6 +1516,10 @@ mod tests {
             (
                 "sro_uv_scroll.wesl",
                 include_str!("../../../assets/shaders/sro_uv_scroll.wesl"),
+            ),
+            (
+                "sro_daylight.wesl",
+                include_str!("../../../assets/shaders/sro_daylight.wesl"),
             ),
         ] {
             assert!(

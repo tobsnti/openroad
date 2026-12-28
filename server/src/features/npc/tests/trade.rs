@@ -3,8 +3,10 @@
 
 use packets::agent::inventory::{
     CargoBuyRequest, CargoSellRequest, InventoryOperationRequest, InventoryOperationResult,
-    StoreBuyBackRequest, StoreBuyRequest, StoreSellRequest,
+    StoreBuyBackRequest, StoreBuyBackResponse, StoreBuyRequest, StoreSellRequest,
+    BUYBACK_SLOT_NONE,
 };
+use packets::agent::job::{Job, JobProgress, JobProgressUpdate};
 use packets::agent::market::{
     GoodsPrice, GoodsPricesUpdate, GoodsRate, GoodsRatesRequest, GoodsRatesResponse,
 };
@@ -13,6 +15,7 @@ use packets::Packet;
 
 use super::{npc, npc_row};
 use crate::features::inventory::api::answer;
+use crate::features::jobs::has_job;
 use crate::features::testing::transport::{add_transport, load, transport_is_out, SUITS};
 use crate::features::testing::{
     character, enter, frames, on_store, row, send, shard, steps, unnumbered, wire,
@@ -29,8 +32,10 @@ type Frame = (u16, Vec<u8>);
 const SELLER: u32 = 2010;
 const BUYER: u32 = 2059;
 const SMITH: u32 = 2003;
+const FENCE: u32 = 2177;
 
 const SILK: u32 = 100;
+const PEARL: u32 = 101;
 const HERB: u32 = 102;
 
 /// Where the traders sell the silk, the pearl and the herb.
@@ -45,14 +50,14 @@ const QUOTATIONS: &str = "\
     2\t0\t2059\t101\t2.0\t1.9\t2.1\t1000\t2\t1000";
 
 /// `line` for each of `names`, which stands there for every `*`.
-fn lines(line: &str, names: [&str; 3]) -> String {
+fn lines<const N: usize>(line: &str, names: [&str; N]) -> String {
     names.map(|name| line.replace('*', name)).join("\n")
 }
 
 fn refdata() -> RefData {
     let mut refdata = RefData::default();
-    let npcs = ["CH_SPECIAL", "WC_SPECIAL", "CH_SMITH"];
-    for (id, name) in [SELLER, BUYER, SMITH].into_iter().zip(npcs) {
+    let npcs = ["CH_SPECIAL", "WC_SPECIAL", "CH_SMITH", "TD_THIEF_BUY"];
+    for (id, name) in [SELLER, BUYER, SMITH, FENCE].into_iter().zip(npcs) {
         let row = npc_row(id, &format!("NPC_{name}"), "xxx");
         refdata.add_characters(&row).unwrap();
         let place = format!("{id}\t25000\t980.0\t0.0\t1419.0\r\n");
@@ -155,13 +160,13 @@ impl Town {
     }
 
     /// What Hero is told when he sold `quantity` of slot 0, and has `gold` then.
-    fn sold(&self, quantity: u16, gold: u64, number: u8) -> [Frame; 2] {
+    fn sold(&self, quantity: u16, gold: u64) -> [Frame; 2] {
         let sold = InventoryOperationResult::SellFromPet {
             cos_unique_id: self.transport,
             slot: 0,
             quantity,
             npc_unique_id: npc(&self.world, BUYER),
-            number,
+            number: BUYBACK_SLOT_NONE,
         };
         [has(gold), wire(answer(Ok(sold)))]
     }
@@ -190,8 +195,13 @@ impl Town {
     }
 }
 
+/// Silk that Hero bought, whose id in the store is 1.
 fn silk(slot: u8, count: u16) -> Item {
-    Item::new(slot, SILK, count)
+    let bought_by = 1;
+    Item {
+        bought_by,
+        ..Item::new(slot, SILK, count)
+    }
 }
 
 fn has(amount: u64) -> Frame {
@@ -231,27 +241,72 @@ fn silk_goes_from_one_town_to_the_other() {
     assert_eq!(town.open(BUYER), agreed);
     steps(&mut town.world, 1);
     assert_eq!(frames(&mut town.world, town.hero.0), [pays(200)]);
-    let four = town.sold(4, 800, 1);
-    assert_eq!(town.sell(BUYER, 0, 4), [&[pays(198)], &four[..]].concat());
-    let six = town.sold(6, 800 + 6 * 198, 2);
-    assert_eq!(town.sell(BUYER, 0, 6), [&[pays(195)], &six[..]].concat());
+    let [gold, sold] = town.sold(4, 800);
+    assert_eq!(town.sell(BUYER, 0, 4), [pays(198), gold, sold]);
+    let [gold, sold] = town.sold(6, 800 + 6 * 198);
+    assert_eq!(town.sell(BUYER, 0, 6), [pays(195), gold, sold]);
     let kiro = frames(&mut town.world, town.kiro.0);
     assert_eq!(kiro, [pays(198), pays(195)]);
     assert!(town.cargo().is_empty());
 
-    // It comes back into the bag of the character, who can sell it from there.
+    // Nothing of it can be bought back.
     let npc_unique_id = npc(&town.world, BUYER);
-    town.ask(StoreBuyBackRequest {
+    let back = StoreBuyBackRequest {
         npc_unique_id,
         index: 0,
-    });
-    assert_eq!(unnumbered(&town.hero().bag), [silk(13, 4)]);
+    };
+    let not_in_the_list = StoreBuyBackResponse {
+        result: 2,
+        error: Some(0x18D3),
+    };
+    assert_eq!(town.ask(back), [wire(not_in_the_list)]);
+
+    town.hero().bag = vec![silk(13, 4)];
     town.ask(InventoryOperationRequest::Sell(StoreSellRequest {
         slot: 13,
         quantity: 4,
         npc_unique_id,
     }));
-    assert_eq!(town.hero().gold, 6 * 198 + 4 * 195);
+    assert_eq!(town.hero().gold, 800 + 6 * 198 + 4 * 195);
+}
+
+/// 4 silks bring 400 more than they cost. Of that a trader learns 8 tenths while its pet
+/// carries little and 5 when it carries more, and a thief 4. Pearls bring less there than
+/// they cost.
+#[test]
+fn a_sale_teaches_by_what_it_earns() {
+    let new = JobProgress {
+        level: 1,
+        experience: 0,
+    };
+    for (job, suit, more, experience) in [
+        (Job::Trader, SUITS[0], 1, 320),
+        (Job::Trader, SUITS[0], 200, 200),
+        (Job::Thief, SUITS[1], 1, 160),
+    ] {
+        let mut town = Town::new();
+        let (hero, uid) = town.hero;
+        town.world.act(|world| has_job(world, uid, job, new));
+        town.wear(suit);
+        town.open(BUYER);
+        steps(&mut town.world, 1);
+        town.load(&[silk(0, 4), silk(1, more)]);
+        frames(&mut town.world, hero);
+        let learnt = wire(JobProgressUpdate {
+            job: job as u8,
+            progress: JobProgress { experience, ..new },
+        });
+        let [gold, sold] = town.sold(4, 1000 + 800);
+        assert_eq!(town.sell(BUYER, 0, 4), [pays(198), gold, learnt, sold]);
+
+        let pearls = Item::new(0, PEARL, 4);
+        let bought_by = 1;
+        town.load(&[Item {
+            bought_by,
+            ..pearls
+        }]);
+        assert_eq!(town.sell(BUYER, 0, 4), town.sold(4, 1800 + 200));
+    }
 }
 
 /// The menu of a trader keeps a character in its place only if the trader has rates.
@@ -300,19 +355,39 @@ fn a_sale_of_goods_is_refused_for_the_first_of_its_reasons() {
     town.stands(1001.0);
     assert_eq!(town.sell(SMITH, 0, 0), refused(0x1829));
     assert_eq!(town.sell(SMITH, 0, 51), refused(0x1809));
-    town.load(&[silk(0, 10)]);
+    town.load(&[Item::new(0, SILK, 10)]);
     assert_eq!(town.sell(SMITH, 0, 51), refused(5));
     town.wear(SUITS[2]);
     assert_eq!(town.sell(SMITH, 0, 51), refused(5));
     town.wear(SUITS[1]);
     assert_eq!(town.sell(SMITH, 0, 51), refused(0x1845));
     town.open(BUYER);
-    assert_eq!(town.sell(BUYER, 0, 51), refused(0x1868));
-    town.wear(SUITS[0]);
+    for suit in [SUITS[1], SUITS[0]] {
+        town.wear(suit);
+        assert_eq!(town.sell(BUYER, 0, 51), refused(0x1868));
+    }
+    town.load(&[silk(0, 10)]);
     assert_eq!(town.sell(BUYER, 0, 51), refused(0x1865));
     town.stands(1000.0);
     assert_eq!(town.sell(BUYER, 0, 51), refused(0x1815));
     assert_eq!(town.sell(BUYER, 0, 11), refused(0x1814));
+}
+
+/// Who buys robbed goods pays 75 % of the price of each, whoever bought it, but takes none
+/// from a hunter [F OpenVSRO, e404152d5].
+#[test]
+fn a_fence_takes_goods_whoever_bought_them() {
+    let mut town = Town::new();
+    town.open(FENCE);
+    let robbed = (SUITS[1], Item::new(0, SILK, 4), 1225);
+    let own = (SUITS[0], silk(0, 4), 1450);
+    for (suit, good, gold) in [robbed, own] {
+        town.wear(suit);
+        town.load(&[good]);
+        assert_eq!(town.sell(FENCE, 0, 3)[0], has(gold));
+    }
+    town.wear(SUITS[2]);
+    assert_eq!(town.sell(FENCE, 0, 1), refused(5));
 }
 
 /// Goods go into no bag of a character, and a trader takes nothing else.

@@ -47,6 +47,7 @@ pub fn loopback() -> Config {
         gateway_idle: GATEWAY_IDLE,
         agent_idle: AGENT_IDLE,
         per_address: PER_ADDRESS,
+        step_times: None,
     }
 }
 

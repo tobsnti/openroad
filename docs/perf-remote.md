@@ -837,14 +837,19 @@ also stops the clock and the gameplay systems read the player every frame.
 The handle is now taken only inside Bevy's own animation chain, after
 `advance_animations` ticked the clock and before `animate_targets`, and put
 back right after it, so the clock and every `Update` system are unaffected.
-Each skipped rig still moves an archetype twice a frame; that is counted in
-these numbers. 100 rigs of 50 bones:
+In these numbers each skipped rig still moves an archetype twice a frame; since
+then the handle is swapped in place. 100 rigs of 50 bones:
 
 | rigs at | LOD off | LOD on | rate |
 |---|---|---|---|
 | 300 | 2.45-2.49 ms | 2.25-2.59 ms | every frame (noise) |
 | 900 | 2.33-2.67 ms | 1.53-1.72 ms | every 2nd frame |
 | 2000 | 2.03-2.46 ms | 1.17-1.22 ms | every 4th frame |
+
+These rigs were props. Characters were never skipped until 2026-12-28, because
+the LOD left out every rig with `AnimationCullExempt` and
+`drive_character_animation` gives it to all of them. Since then it also counts
+the bones that stand nearer, so a crowd close by is not posed whole.
 
 **World-anchored overlays moved by `UiTransform`**
 (`hud::world_anchor::WorldAnchorRoot`). 60 text labels moving every frame

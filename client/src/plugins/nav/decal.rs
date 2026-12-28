@@ -10,8 +10,8 @@ use crate::plugins::cursor::{pointer_over_ui, Carried, GameCursorCamera};
 use crate::plugins::hud::death::player_is_dead;
 use crate::plugins::hud::stall::model::is_at_a_stall;
 use crate::plugins::nav::NavMeshRaycast;
-use crate::plugins::player::motion_lock::{player_mid_cast, HeldMoveOrder};
-use crate::plugins::player::{CastingWrappers, Player, PlayerMoveOrder};
+use crate::plugins::player::motion_lock::MoveOrders;
+use crate::plugins::player::{ahead, Player};
 
 /// World-space edge length of the cursor decal.
 const CURSOR_DECAL_SIZE: f32 = 16.0;
@@ -97,8 +97,9 @@ fn spawn_cursor_decal(
     ));
 }
 
-/// On left click, moves the decal to the cursor's nav mesh contact point and
-/// shows it. Clicks that miss the nav mesh leave the decal where it was.
+/// On left click, sends the player to the cursor's nav mesh contact point, moves the decal
+/// there and shows it. A click where nobody can stand does nothing. One into the sky, or where
+/// no land is loaded, sends the player that way and leaves the decal where it was.
 fn place_decal_on_click(
     buttons: Res<ButtonInput<MouseButton>>,
     cursor_cameras: Query<&GameCursorCamera>,
@@ -106,18 +107,10 @@ fn place_decal_on_click(
     nav_raycast: NavMeshRaycast,
     carried: Query<(), With<Carried>>,
     mut put_down: RemovedComponents<Carried>,
-    mut move_orders: MessageWriter<PlayerMoveOrder>,
+    mut move_orders: MoveOrders,
+    players: Query<&Transform, (With<Player>, Without<CursorDecal>)>,
     mut decals: Query<(&mut Transform, &mut Visibility), With<CursorDecal>>,
     mut began_taken: Local<bool>,
-    // The motion lock: absent in scenes built without the player plugin,
-    // where nothing ever casts.
-    (time, held, players, children, casting): (
-        Res<Time>,
-        Option<ResMut<HeldMoveOrder>>,
-        Query<Entity, With<Player>>,
-        Query<&Children>,
-        CastingWrappers,
-    ),
 ) {
     // The window it came from may have put it down before this system ran.
     let carrying = put_down.read().count() > 0 || !carried.is_empty();
@@ -126,27 +119,24 @@ fn place_decal_on_click(
         return;
     }
 
-    let Some(hit) = cursor_cameras
-        .iter()
-        .filter_map(|camera| camera.cursor_ray)
-        .find_map(|ray| nav_raycast.cast_walkable(&ray))
-    else {
+    let mut rays = cursor_cameras.iter().filter_map(|camera| camera.cursor_ray);
+    let Some(ray) = rays.next() else {
         return;
     };
-
-    // Mid-cast the original only stores the click and walks once the skill's
-    // action ends (`player::motion_lock`). The decal still moves, so the
-    // player sees the click was taken.
-    match held {
-        Some(mut held) if player_mid_cast(&players, &children, &casting) => {
-            held.hold(hit.point, time.elapsed_secs_f64());
+    let Some(hit) = nav_raycast.cast(&ray) else {
+        if let Ok(player) = players.single() {
+            move_orders.go_to(ahead(player.translation, *ray.direction));
         }
-        // Issue a move order; whether it's applied locally (sandbox) or sent
-        // to the server (in-game) is decided downstream.
-        _ => {
-            move_orders.write(PlayerMoveOrder(hit.point));
-        }
+        return;
+    };
+    if !hit.is_walkable() {
+        return;
     }
+
+    // Whether it's applied locally (sandbox) or sent to the server (in-game) is
+    // decided downstream. The decal moves mid-cast as well, so the player sees
+    // the click was taken.
+    move_orders.go_to(hit.point);
 
     for (mut transform, mut visibility) in decals.iter_mut() {
         transform.translation = hit.point;
@@ -270,9 +260,11 @@ mod tests {
 
     use super::*;
     use crate::plugins::nav::raycast::tests::app_with_deck;
+    use crate::plugins::player::PlayerMoveOrder;
 
-    #[test]
-    fn a_click_that_closes_a_window_is_no_step() {
+    /// Where a click along `ray` sends the player, who is 40 off to the side. If it is
+    /// `on_window`, it closes one.
+    fn click(ray: Ray3d, on_window: bool) -> Vec<Vec3> {
         let (mut app, _) = app_with_deck(0.0, 0.0, false);
         app.add_message::<PlayerMoveOrder>()
             .init_resource::<ButtonInput<MouseButton>>()
@@ -280,31 +272,43 @@ mod tests {
             .init_resource::<HoveredEntity>()
             .init_resource::<Time>()
             .add_systems(Update, place_decal_on_click);
-        let cursor_ray = Some(Ray3d::new(Vec3::new(5.0, 10.0, 3.0), Dir3::NEG_Y));
-        app.world_mut().spawn(GameCursorCamera { cursor_ray });
-        let mut steps = |on_window: bool| {
-            let world = app.world_mut();
-            let window = world.spawn(Node::default()).id();
-            let hits = on_window.then(|| (window, HitData::new(window, 0.0, None, None)));
-            let hits = hits.into_iter().collect();
-            world
-                .resource_mut::<HoverMap>()
-                .insert(PointerId::Mouse, hits);
-            let mut buttons = world.resource_mut::<ButtonInput<MouseButton>>();
-            buttons.clear();
-            buttons.press(MouseButton::Left);
-            app.update();
-            let world = app.world_mut();
-            world.despawn(window);
-            let mut buttons = world.resource_mut::<ButtonInput<MouseButton>>();
-            buttons.clear();
-            buttons.release(MouseButton::Left);
-            app.update();
-            let mut orders = app.world_mut().resource_mut::<Messages<PlayerMoveOrder>>();
-            orders.drain().count()
+        let world = app.world_mut();
+        world.spawn((Player, Transform::from_xyz(40.0, 0.0, 0.0)));
+        let cursor_ray = Some(ray);
+        world.spawn(GameCursorCamera { cursor_ray });
+        let window = world.spawn(Node::default()).id();
+        let hits = on_window.then(|| (window, HitData::new(window, 0.0, None, None)));
+        let mut hover = world.resource_mut::<HoverMap>();
+        hover.insert(PointerId::Mouse, hits.into_iter().collect());
+        let mut buttons = world.resource_mut::<ButtonInput<MouseButton>>();
+        buttons.press(MouseButton::Left);
+        app.update();
+        let world = app.world_mut();
+        world.despawn(window);
+        let mut buttons = world.resource_mut::<ButtonInput<MouseButton>>();
+        buttons.clear();
+        buttons.release(MouseButton::Left);
+        app.update();
+        let mut orders = app.world_mut().resource_mut::<Messages<PlayerMoveOrder>>();
+        orders.drain().map(|order| order.0).collect()
+    }
+
+    #[test]
+    fn a_click_that_closes_a_window_is_no_step() {
+        let ground = Ray3d::new(Vec3::new(5.0, 10.0, 3.0), Dir3::NEG_Y);
+        assert_eq!(click(ground, false).len(), 1);
+        assert!(click(ground, true).is_empty());
+    }
+
+    #[test]
+    fn a_click_into_the_sky_leads_that_way() {
+        let up = Dir3::new(Vec3::new(0.0, 1.0, -1.0)).unwrap();
+        let sky = Ray3d::new(Vec3::new(5.0, 10.0, 3.0), up);
+        let [goal] = click(sky, false)[..] else {
+            panic!("one order");
         };
-        assert_eq!(steps(false), 1);
-        assert_eq!(steps(true), 0);
+        let that_way = ahead(Vec3::X * 40.0, Vec3::NEG_Z);
+        assert!(goal.distance(that_way) < 1.0, "{goal}");
     }
 
     #[test]
