@@ -4,7 +4,7 @@
 use packets::agent::cape::CapeRequest;
 use packets::agent::character_data::ItemTypeData;
 use packets::agent::entity_spawn::SpawnKind;
-use packets::agent::ingame::LogoutRequest;
+use packets::agent::ingame::{LogoutRequest, TeleportRequest, TeleportResponse};
 use packets::agent::inventory::{InventoryMoveRequest, InventoryOperationRequest};
 use packets::agent::job::{
     job_error, Job, JobAliasRequest, JobAliasResponse, JobHistoryRequest, JobHistoryResponse,
@@ -35,6 +35,7 @@ type Frame = (u16, Vec<u8>);
 
 const TRADERS: u32 = 2027;
 const HUNTERS: u32 = 2020;
+const KISAENG: u32 = 2046;
 const TRADERS_SUIT: u32 = 2160;
 const HUNTERS_SUIT: u32 = 2170;
 /// The worn slot of both.
@@ -47,9 +48,23 @@ const LEVELS: &str = "\
     2\t470\t1\t0\t0\t24\t20\r\n\
     7\t9999\t5\t0\t0\t24\t30\r\n";
 
+/// The way of the kisaeng into the thieves' den (`teleportdata.txt:7-8`,
+/// `teleportlink.txt:9`).
+const TELEPORTERS: [&str; 3] = [
+    "1\t7\tGATE_NPC_CH_KISAENG6\t2046\tSN_ZONE_25022\t0\t0\t0\t0\t0\t0\t0\t1\n\
+     1\t8\tGATE_TD\t2197\tSN_ZONE_25022\t24758\t760\t-28\t900\t80\t0\t1\t1\n",
+    "1\t7\t8\t0\t0\t0\t0\t2\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n",
+    "",
+];
+
 fn refdata() -> RefData {
     let mut refdata = RefData::default();
-    for (id, name) in [(TRADERS, "NPC_CH_DOCTOR"), (HUNTERS, "NPC_CH_GENARAL_SW")] {
+    refdata.add_teleports(TELEPORTERS).unwrap();
+    for (id, name) in [
+        (TRADERS, "NPC_CH_DOCTOR"),
+        (HUNTERS, "NPC_CH_GENARAL_SW"),
+        (KISAENG, "NPC_CH_KISAENG6"),
+    ] {
         refdata.add_characters(&npc_row(id, name)).unwrap();
         let row = format!("{id}\t25000\t980.0\t0.0\t1419.0\r\n");
         refdata.add_npcs(&row).unwrap();
@@ -362,6 +377,31 @@ fn a_thief_is_the_enemy_of_the_traders_and_the_hunters() {
         (thief, other, false),
     ] {
         assert_eq!([world.foes(a, b), world.foes(b, a)], [foes; 2]);
+    }
+}
+
+/// Who belongs to the traders or the hunters is not let in, out of its suit too.
+#[test]
+fn the_den_is_closed_to_who_hunts_thieves() {
+    for (job, code) in [
+        (None, 1),
+        (Some(Job::Thief), 1),
+        (Some(Job::Trader), 0x1C18),
+        (Some(Job::Hunter), 0x1C18),
+    ] {
+        let (mut world, hero, _) = town();
+        let uid = world.uid(hero).unwrap();
+        if let Some(job) = job {
+            has_job(&mut world, uid, job, BEGINNER);
+        }
+        let to_the_den = TeleportRequest {
+            npc_unique_id: npc(&world, KISAENG),
+            kind: 2,
+            destination_id: Some(8),
+            extra: None,
+        };
+        let told = answer(&mut world, hero, to_the_den);
+        assert_eq!(told[0], wire(TeleportResponse::Status { code }), "{job:?}");
     }
 }
 
