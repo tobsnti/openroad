@@ -29,6 +29,7 @@ impl Plugin for CosPlugin {
             .init_resource::<inventory::CosBagPage>()
             .init_resource::<carry::CosCarry>()
             .init_resource::<super::cos_command::CosBarSubject>()
+            .init_resource::<crate::plugins::net::job::OwnTrade>()
             .init_resource::<unsummon_confirm::CosUnsummonConfirm>()
             .add_systems(OnEnter(SceneState::GameWorld), ui::spawn_cos_window)
             .add_systems(
@@ -62,6 +63,7 @@ impl Plugin for CosPlugin {
                     name::enable_name_button,
                     inventory::draw_bag_page,
                     inventory::refresh_cos_inventory,
+                    inventory::show_stars,
                     carry::put_drop_on_cos,
                     carry::throw_away.run_if(not(pointer_over_ui)),
                     carry::tell_tooltip,

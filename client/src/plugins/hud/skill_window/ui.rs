@@ -2236,6 +2236,11 @@ pub fn update_skill_tooltip(
                 crate::plugins::hud::magic_state_board::GaugeSource::Ailment(ailment) => {
                     (format!("{ailment:?}"), f32::NAN, None)
                 }
+                crate::plugins::hud::magic_state_board::GaugeSource::SafeTrade => {
+                    let key = "UIIT_STT_SAFETRADE_PROGRESS";
+                    let text = ui_strings.get_or(key, "Safe trade is in progress.");
+                    (text.to_string(), f32::NAN, None)
+                }
             };
             // NaN marks "no duration on the wire" — omit the line rather than
             // print a made-up 0s.

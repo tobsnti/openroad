@@ -1,7 +1,8 @@
 //! The bag page of the COS window (`CIFCOSInventory`): what a grab pet or a transport
 //! carries, 28 slots at a time. It is drawn from the player's own copy of
-//! `resinfo/ifcosinventory.txt`; for a transport the section `TradeInfo` comes to that, of
-//! which the total price of the goods is drawn here [F OpenVSRO, e404152d5].
+//! `resinfo/ifcosinventory.txt`; for a transport the section `TradeInfo` comes to that, with
+//! the total price of the goods and the stars they have [F OpenVSRO, e404152d5]. Its button
+//! that sells everything is left out.
 //!
 //! **Capacity is not 28.** The grid is one *page*; how many slots actually
 //! exist is `0x30C8`'s `inventory_size` byte (growth pets 0, ability pets up
@@ -29,6 +30,7 @@ use crate::plugins::hud::layout::{control_rect, spawn_controls, LayoutEntities};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::slot::{over_slot, StackCount};
 use crate::plugins::net::inventory::stack_count;
+use crate::plugins::net::job::OwnTrade;
 use crate::plugins::textdata::{ClientItemData, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -41,9 +43,19 @@ const TITLE: i32 = 6;
 const LATTICE: i32 = 15;
 const PAGES: i32 = 17;
 const TOTAL: i32 = 23;
-/// The line of the total: its frame, its ground, the words and the amount. The rest of the
-/// section is about the trade.
-const TOTAL_LINE: std::ops::RangeInclusive<i32> = 20..=24;
+/// The first of the stars, which follow each other.
+const FIRST_STAR: i32 = 26;
+/// The line of the total with its frame and its ground, and the one of the stars.
+const TRADE_LINES: std::ops::RangeInclusive<i32> = 20..=30;
+
+/// What colour the stars have, by how many there are.
+const STAR_COLORS: [Color; 5] = [
+    Color::srgb_u8(60, 155, 232),
+    Color::srgb_u8(52, 201, 124),
+    Color::WHITE,
+    Color::srgb_u8(255, 126, 0),
+    Color::srgb_u8(250, 72, 72),
+];
 
 const GRID_COLS: u8 = 7;
 const GRID_ROWS: u8 = 4;
@@ -91,6 +103,10 @@ pub enum BagText {
 /// A control for the goods of a trader, which a grab pet has none of.
 #[derive(Component)]
 pub struct ForGoods;
+
+/// One of the stars for the goods of a trader, by how many are in front of it.
+#[derive(Component)]
+pub struct Star(usize);
 
 #[derive(Component, Clone, Copy)]
 enum PageArrow {
@@ -184,19 +200,22 @@ pub fn draw_bag_page(
         )
     };
     let drawn = draw(&bag, &|id| ![LATTICE, PAGES].contains(&id));
-    let total = draw(&goods, &|id| TOTAL_LINE.contains(&id));
+    let trade = draw(&goods, &|id| TRADE_LINES.contains(&id));
 
     commands.entity(page).insert(BagDrawn);
     if let Some(&title) = drawn.text_by_id.get(&TITLE) {
         commands.entity(title).insert(BagText::Title);
     }
-    if let Some(&amount) = total.text_by_id.get(&TOTAL) {
+    if let Some(&amount) = trade.text_by_id.get(&TOTAL) {
         commands.entity(amount).insert(BagText::Total);
     }
-    for &control in total.by_id.values() {
-        commands
-            .entity(control)
-            .insert((ForGoods, Visibility::Hidden));
+    for (id, &control) in &trade.by_id {
+        let mut control = commands.entity(control);
+        control.insert(Visibility::Hidden);
+        match usize::try_from(id - FIRST_STAR) {
+            Ok(in_front) => control.insert(Star(in_front)),
+            Err(_) => control.insert(ForGoods),
+        };
     }
     let rect = |id: i32| {
         bag.iter()
@@ -449,6 +468,30 @@ pub fn refresh_cos_inventory(
     }
 }
 
+/// The goods of a trader show as many stars as the server says, all in one colour.
+pub fn show_stars(
+    bag: ShownBag,
+    trade: Res<OwnTrade>,
+    mut stars: Query<(&Star, &mut ImageNode, &mut Visibility)>,
+) {
+    let is_transport = |cos: &Cos| cos.kind == CosKind::Transport;
+    let count = match bag.owner().is_some_and(is_transport) {
+        true => usize::from(trade.stars).min(STAR_COLORS.len()),
+        false => 0,
+    };
+    for (star, mut image, mut visibility) in &mut stars {
+        if star.0 >= count {
+            visibility.set_if_neq(Visibility::Hidden);
+            continue;
+        }
+        visibility.set_if_neq(Visibility::Inherited);
+        let color = STAR_COLORS[count - 1];
+        if image.color != color {
+            image.color = color;
+        }
+    }
+}
+
 /// What `items` cost all together, by the price that each has in its table.
 fn cost(items: &[InventoryItem], item_data: &ClientItemData) -> u64 {
     let cost = |item: &InventoryItem| {
@@ -475,7 +518,7 @@ mod test {
         let mut file = Vec::new();
         for (section, ids) in [
             ("Create", vec![TITLE, LATTICE, PAGES]),
-            ("TradeInfo", vec![TOTAL]),
+            ("TradeInfo", (TOTAL..=30).collect()),
         ] {
             file.push(format!("Section = {section},\"0,0,0,0\",\"0\""));
             file.push(String::from("{"));
@@ -483,6 +526,9 @@ mod test {
                 file.push(format!("CONTROL_{id}:CIFStatic"));
                 file.push(String::from("{"));
                 file.push(format!("ID=INTEGER,\"{id}\""));
+                if id >= FIRST_STAR {
+                    file.push(String::from("DDJ=STRING,\"star.ddj\""));
+                }
                 file.push(String::from("}"));
             }
             file.push(String::from("}"));
@@ -504,7 +550,18 @@ mod test {
         written
     }
 
-    /// 10 pieces in slot 0 and one in slot 29, at 7 each.
+    /// The colours of the stars that are to be seen.
+    fn stars(app: &mut App) -> Vec<Color> {
+        let mut stars = app
+            .world_mut()
+            .query_filtered::<(&ImageNode, &Visibility), With<Star>>();
+        let stars = stars.iter(app.world());
+        let seen = stars.filter(|(_, visibility)| **visibility != Visibility::Hidden);
+        seen.map(|(image, _)| image.color).collect()
+    }
+
+    /// 10 pieces in slot 0 and one in slot 29, at 7 each. They have two stars, and then more
+    /// than there are.
     #[test]
     fn the_page_tells_what_a_transport_carries_and_what_that_costs() {
         let mut fields = vec![String::from("0"); 161];
@@ -530,7 +587,11 @@ mod test {
         .init_resource::<CosBarSubject>()
         .init_resource::<ActiveCosList>()
         .init_resource::<RiderState>()
-        .add_systems(Update, (draw_bag_page, refresh_cos_inventory).chain());
+        .init_resource::<OwnTrade>()
+        .add_systems(
+            Update,
+            (draw_bag_page, refresh_cos_inventory, show_stars).chain(),
+        );
         app.world_mut()
             .spawn((CosPageRoot(CosPage::Inventory), Node::default()));
         app.update();
@@ -552,6 +613,16 @@ mod test {
         app.update();
         let second = [format!("{title} (2/2)"), "2".into(), "77".into()];
         assert_eq!(written(&mut app), second);
+
+        assert!(stars(&mut app).is_empty());
+        for (told, seen) in [(2, 2), (9, 5)] {
+            app.world_mut().resource_mut::<OwnTrade>().stars = told;
+            app.update();
+            assert_eq!(stars(&mut app), vec![STAR_COLORS[seen - 1]; seen]);
+        }
+        app.world_mut().resource_mut::<CosState>().cos.clear();
+        app.update();
+        assert!(stars(&mut app).is_empty());
     }
 
     /// Capacity is the wire's byte, not the page size: a 140-slot ability pet
