@@ -1,6 +1,7 @@
 pub mod blocking;
 pub mod combat;
 pub mod friend;
+pub mod gp_history;
 pub mod guild;
 pub mod guild_points;
 pub mod hostile;
@@ -11,6 +12,7 @@ pub mod letter_sub;
 pub mod mailbox;
 pub mod members;
 pub mod model;
+pub mod nickname;
 pub mod notice_write;
 pub mod page;
 pub mod relations;
@@ -18,6 +20,7 @@ pub mod rights;
 pub mod ui;
 pub mod union;
 pub mod war_box;
+pub mod war_prize;
 
 use bevy::prelude::*;
 
@@ -68,6 +71,11 @@ impl Plugin for CommunityPlugin {
                     war_box::watch_stake,
                 )
                     .chain()
+                    .run_if(in_state(SceneState::GameWorld)),
+            )
+            .add_systems(
+                Update,
+                (gp_history::show_history, war_prize::ask_to_fetch)
                     .run_if(in_state(SceneState::GameWorld)),
             )
             .add_systems(
