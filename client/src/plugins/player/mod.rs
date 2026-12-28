@@ -41,7 +41,8 @@ use crate::util::mesh::{mirrored, needs_winding_reversal};
 use crate::util::region::REGION_SIZE;
 
 mod thrown;
-use thrown::{slide_thrown, Thrown};
+use thrown::slide_thrown;
+pub(crate) use thrown::Thrown;
 
 pub mod body_shape;
 pub mod collisions;
