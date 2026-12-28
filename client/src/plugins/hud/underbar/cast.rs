@@ -27,7 +27,6 @@ use crate::net::out::NetOut;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::cos::ActiveCosList;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
-use crate::plugins::effects::EffectCommandsExt;
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::action::ActionOrder;
 use crate::plugins::hud::skill_window::model::SkillTreeRace;
@@ -174,12 +173,6 @@ fn pack_type_id(tid1: u32, tid2: u32, tid3: u32, tid4: u32) -> u16 {
 }
 
 /// The inverse of [`pack_type_id`] — recover the four ids from the word.
-///
-/// Used by the item-use effect, which needs to know *what* was consumed. It
-/// reads the ack's own `type_id` rather than remembering what was sent: the
-/// server's answer is the authority on which item it actually consumed, and it
-/// needs no ordering against `ItemUseGate`'s in-flight bookkeeping (which the
-/// success path clears).
 fn unpack_type_id(word: u16) -> (u32, u32, u32, u32) {
     let word = word as u32;
     (
@@ -365,94 +358,6 @@ pub fn log_item_use_response(
                     log.tell(format!("The server refused this item (code {code:#06x})."));
                 }
             }
-        }
-    }
-}
-
-/// Play the configured particle effect on the player when the server confirms
-/// an item use (0xB04C success).
-///
-/// Idea: the effect is attached to the player's **body wrapper**, so it follows
-/// the character and anchors where the model is — the same anchor and the same
-/// `TimedEffect` lifetime the level-up flash uses
-/// (`combat::on_entity_level_up`), because these are the same kind of thing: a
-/// fire-and-forget burst on a character, with no cleanup of its own.
-///
-/// **What plays is entirely `effects.item_use`'s business** (see
-/// [`EffectSettings`](crate::plugins::config::effects::EffectSettings)): no
-/// archive file maps a *consumable* to an effect, so the table is derived by
-/// pairing effect filenames with captured type ids, and an unlisted item plays
-/// nothing. The `info!` on that path is the discovery aid — it names the exact
-/// key to add, once per type id so a spammed hotkey cannot flood the log.
-///
-/// A separate reader from [`log_item_use_response`] rather than a branch inside
-/// it: that system is already at a comfortable parameter count, and the two
-/// have nothing to say to each other.
-pub fn play_item_use_effect(
-    mut reader: MessageReader<ItemUseResponse>,
-    config: Option<Res<ClientConfig>>,
-    players: Query<(Entity, &Children), With<Player>>,
-    wrappers: Query<(), With<crate::commands::SpawnedFromResource>>,
-    asset_server: Res<AssetServer>,
-    mut commands: Commands,
-    mut announced: Local<std::collections::HashSet<(u32, u32, u32, u32)>>,
-) {
-    let Some(config) = config else {
-        return;
-    };
-    for response in reader.read() {
-        let ItemUseResponse::Success { type_id, .. } = response else {
-            continue;
-        };
-        let type_ids = unpack_type_id(*type_id);
-        // Owned: `AssetServer::load` needs a `'static` path, and the config is
-        // only borrowed for this system's run.
-        let paths: Option<Vec<String>> = config
-            .effects
-            .item_use_effects(type_ids)
-            .map(<[String]>::to_vec);
-        let Some(paths) = paths else {
-            // Loud enough to be seen without `RUST_LOG=debug` — an item that
-            // silently plays nothing is indistinguishable from a broken effect,
-            // which is how the universal pill's missing row went unnoticed. Once
-            // per type id, so holding a hotkey does not flood the log.
-            if announced.insert(type_ids) {
-                let (a, b, c, d) = type_ids;
-                info!(
-                    "item use: no effect configured for type id {a}.{b}.{c}.{d} — \
-                     add `effects.item_use: {{ \"{a}.{b}.{c}.{d}\": \"particles://...\" }}` \
-                     to config.yaml to play one"
-                );
-            }
-            continue;
-        };
-        let Ok((player, children)) = players.single() else {
-            continue;
-        };
-        // The wrapper is where the model lives; falling back to the root keeps
-        // the effect on the character rather than dropping it, for the frames
-        // before the body has spawned.
-        let anchor = children
-            .iter()
-            .find(|child| wrappers.contains(*child))
-            .unwrap_or(player);
-        // A row may name several effects that play together — a cure is a burst
-        // *and* a ring, and one without the other does not read as a cure. Each
-        // gets its own wrapper, the way the skill path spawns one per emission.
-        for path in paths {
-            debug!("item use: playing {path}");
-            let effect =
-                commands.attach_effect(asset_server.load(path), anchor, Transform::IDENTITY);
-            // `OneShotEffect` is what stops the replay. Without it `lifespan_of`
-            // gives the tree's static and sub-emitter nodes `Lifespan::Loop`, and
-            // `tick_effect_nodes` wraps their age at the node's own period — so a
-            // ~1s `item_hpotion.efp` inside a 2s wrapper visibly plays twice. Same
-            // defect the skills path already carries the marker for
-            // (`skills::status`), and the reason a potion looked doubled.
-            commands.entity(effect).insert((
-                crate::plugins::combat::TimedEffect::new(config.effects.item_use_seconds),
-                crate::plugins::effects::OneShotEffect,
-            ));
         }
     }
 }
