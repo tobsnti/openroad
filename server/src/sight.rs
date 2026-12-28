@@ -44,6 +44,9 @@ pub(crate) fn update(world: &mut World, moved: &[u32]) {
         return;
     }
     let players = in_game(world);
+    // Whoever sees a character gets the same bytes, put together once: where hundreds
+    // stand on one square, each who arrives is shown to all of them.
+    let mut spawns = BTreeMap::new();
     for &uid in moved {
         let Some(me) = world.player(uid) else {
             continue;
@@ -56,8 +59,12 @@ pub(crate) fn update(world: &mut World, moved: &[u32]) {
                 continue;
             }
             if near {
-                show(world, session, other);
-                show(world, theirs, uid);
+                for (seer, seen) in [(session, other), (theirs, uid)] {
+                    let spawns = spawns.entry(seen);
+                    for (uid, spawn) in spawns.or_insert_with(|| spawns_of(world, seen)) {
+                        world.show(seer, *uid, spawn.clone());
+                    }
+                }
             } else {
                 hide(world, session, other);
                 hide(world, theirs, uid);
@@ -88,17 +95,15 @@ fn update_placed(world: &mut World, session: SessionId, here: Square) {
     world.show_group(session, new);
 }
 
-/// Shows the character `uid` to `session`, after what it rides: its record
-/// names that one.
-fn show(world: &mut World, session: SessionId, uid: u32) {
+/// What shows the character `uid`: the spawn of what it rides, which its own
+/// record names, and then its own.
+fn spawns_of(world: &World, uid: u32) -> Vec<(u32, Packet)> {
     let player = world.player(uid).expect("who is shown is a player");
     let mut character = character(world, uid, player);
-    if let Some(mount) = world.mount(uid) {
-        let spawn = single(world, &under(world, &mut character, mount));
-        world.show(session, mount.uid, spawn);
-    }
-    let spawn = single(world, &character);
-    world.show(session, uid, spawn);
+    let mount = world.mount(uid);
+    let mount = mount.map(|m| (m.uid, single(world, &under(world, &mut character, m))));
+    let own = (uid, single(world, &character));
+    mount.into_iter().chain([own]).collect()
 }
 
 /// Takes the character `uid` back from `session`, and what it rides.
