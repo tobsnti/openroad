@@ -9,12 +9,13 @@ use packets::gateway::{
     NoticeRequest, PatchRequest, ShardListPingRequest, ShardListRequest, ShardListResponse,
 };
 use packets::global::{KeepAlive, ModuleIdentification};
-use packets::login::{LoginRequest, LoginResponse};
+use packets::login::{AccountBlock, LoginFailure, LoginRequest, LoginResponse};
 use packets::Packet;
 use server::gateway::{Gateway, GatewayConnection};
 use server::refdata::RefData;
-use server::store::MemoryStore;
+use server::store::{AccountId, MemoryStore};
 use server::world::{Reason, World};
+use server::Penalty;
 
 fn gateway() -> Gateway {
     Gateway {
@@ -165,6 +166,26 @@ fn an_account_already_on_the_agent_is_refused() {
     enter_agent(&mut world, token);
     let again = login(&mut GatewayConnection::open(), &mut world, "secret");
     assert_eq!(again, (0xA102, vec![0x02, 0x03]));
+}
+
+#[test]
+fn a_banned_account_hears_why() {
+    let mut world = world();
+    let reason = "Spam".to_owned();
+    server::punish(&mut world, AccountId(1), Penalty::Login, 60, reason.clone());
+    let (opcode, body) = login(&mut GatewayConnection::open(), &mut world, "secret");
+    let answer = Packet::deserialize(opcode, Bytes::from(body));
+    let Ok(Packet::LoginResponse(LoginResponse {
+        login_error: Some(refused),
+        ..
+    })) = answer
+    else {
+        panic!("a refusal");
+    };
+    let LoginFailure::Blocked(AccountBlock::Banned(Some(ban))) = refused.failure() else {
+        panic!("a ban");
+    };
+    assert_eq!(ban.reason, reason);
 }
 
 /// Strict reading holds at the gateway too, and before the login there is

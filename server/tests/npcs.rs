@@ -242,11 +242,12 @@ fn group(frames: &[(u16, Bytes)]) -> (u8, Vec<u32>) {
 }
 
 /// The frames `session` was sent, but for the entering character's own values
-/// (0x303D) and its friends (0x3305), which are not about sight.
+/// (0x303D), its friends (0x3305), its silk (0x3153) and who holds the fortresses (0x385F),
+/// which are not about sight.
 fn frames(world: &mut World, session: SessionId) -> Vec<(u16, Bytes)> {
     let frames = world.take_frames(session).into_iter();
     frames
-        .filter(|f| ![0x303D, 0x3305].contains(&f.opcode))
+        .filter(|f| ![0x303D, 0x3305, 0x3153, 0x385F].contains(&f.opcode))
         .map(|f| (f.opcode, f.body))
         .collect()
 }
@@ -504,13 +505,7 @@ fn the_monsters_around_come_in_one_group_as_the_client_reads_it() {
 #[test]
 fn a_monster_is_selected_with_its_hp() {
     let mut shard = monster_world();
-    let at = Position {
-        region: REGION,
-        x: 969.0,
-        y: 0.0,
-        z: 1369.0,
-        heading: 0,
-    };
+    let at = Position::at(REGION, 969.0, 0.0, 1369.0);
     let placed = shard.0.place_monster(1933, at).unwrap();
     assert_eq!(shard.0.place_monster(1907, at), None);
     let (s, _) = enter(&mut shard);

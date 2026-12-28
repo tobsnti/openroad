@@ -1,8 +1,11 @@
 //! Who is told what of the sky, in-process.
 
-use packets::agent::ingame::{WeatherUpdate, WEATHER_CLEAR, WEATHER_RAIN};
+use packets::agent::ingame::{
+    ServerEventUpdate, WeatherUpdate, SNOW_EVENT, WEATHER_CLEAR, WEATHER_RAIN,
+};
 
-use crate::features::testing::{character, frames, shard, steps, wire, REGION};
+use super::snow;
+use crate::features::testing::{character, empty_shard, enter, frames, shard, steps, wire, REGION};
 use crate::refdata::RefData;
 use crate::tick::STEPS_PER_SECOND;
 
@@ -19,6 +22,34 @@ fn refdata() -> RefData {
                 2\t2\t100\t1\t60\t600000\t0\t0\t0\t0\t0\t0\t0\n";
     refdata.add_climates(rows).unwrap();
     refdata
+}
+
+/// Who comes in later hears of it too.
+#[test]
+fn the_operator_lets_it_snow() {
+    let cast = ["Hero", "Late"].map(|name| character(name, 969.0, 1419.0));
+    let mut world = empty_shard(refdata(), |_| {}, cast.to_vec());
+    let (hero, _) = enter(&mut world, "Hero");
+    let news = |world: &mut _, session| {
+        let mut seen = frames(world, session);
+        seen.retain(|(opcode, _)| *opcode == 0x34BA);
+        seen
+    };
+    let event = |state| {
+        wire(ServerEventUpdate {
+            event: SNOW_EVENT,
+            state,
+        })
+    };
+    news(&mut world, hero);
+    for falls in [true, true] {
+        world.act(|world| snow(world, falls));
+    }
+    assert_eq!(news(&mut world, hero), [event(1)]);
+    let (late, _) = enter(&mut world, "Late");
+    assert_eq!(news(&mut world, late), [event(1)]);
+    world.act(|world| snow(world, false));
+    assert_eq!(news(&mut world, hero), [event(0)]);
 }
 
 #[test]

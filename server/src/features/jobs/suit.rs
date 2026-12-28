@@ -1,6 +1,7 @@
 //! The suit of a job, which it takes a while to put on or off. To those who come to
 //! see its wearer, that is a trader, a thief or a hunter with an alias for a name.
-//! In a fight neither the suit comes off nor its wearer out of the game.
+//! In a fight neither the suit comes off nor its wearer out of the game. With a transport
+//! out it stays on.
 
 use packets::agent::entity_spawn::{SpawnKind, SpawnedEntity};
 use packets::agent::ingame::LOGOUT_ERROR_IN_BATTLE;
@@ -20,11 +21,13 @@ const NOTHING_THERE: u16 = 0x1809;
 const NOT_A_SUIT: u16 = 0x180E;
 const WEARS_ONE: u16 = 0x1846;
 const FIGHTS: u16 = 0x1848;
+const HAS_TRANSPORT: u16 = 0x185A;
 const OTHER_JOB: u16 = 0x189E;
 const NO_ALIAS: u16 = 0x189F;
 const IN_PARTY: u16 = 0x18A0;
 const ON_BATTLEFIELD: u16 = 0x18A2;
-const WEARS_CAPE: u16 = 0x18A3;
+/// It wears a cape, or its job is of too low a level for the suit.
+const CANNOT_WEAR: u16 = 0x18A3;
 const RIDES: u16 = 0x18CA;
 
 pub(super) fn register(r: &mut Registrar) {
@@ -45,7 +48,11 @@ fn change(world: &mut World, uid: u32, request: InventoryMoveRequest) -> Result<
         if may.is_ok() && request.target != SUIT_SLOT {
             safe_trade::end(world, uid);
         }
+        let changes = may.is_ok();
         finish_move(world, uid, may.map(|()| request));
+        if changes {
+            world.tell_owner_job(uid);
+        }
     });
     Ok(())
 }
@@ -56,25 +63,31 @@ fn may_change(world: &World, uid: u32, request: &InventoryMoveRequest) -> Result
     let in_party = (world.comrades(uid).len() > 1, IN_PARTY);
     let on_battlefield = world.refdata().is_battlefield(c.position.region);
     let on_battlefield = (on_battlefield, ON_BATTLEFIELD);
-    if request.target == SUIT_SLOT {
+    let too_low = if request.target == SUIT_SLOT {
         let item = in_slot(&c.bag, request.source).ok_or(NOTHING_THERE)?;
         let row = world.refdata().items().get(&(item.ref_id as i32));
         let suit = row.and_then(ItemDataRow::suit).ok_or(NOT_A_SUIT)?;
+        let least = row.and_then(ItemDataRow::job_level);
         let career = career(world, c.id);
         unless(&[
             (in_suit(c), WEARS_ONE),
             rides,
-            (wears_cape(world, uid), WEARS_CAPE),
+            (wears_cape(world, uid), CANNOT_WEAR),
             (career.job != Job::from_wire(suit), OTHER_JOB),
             (career.alias.is_empty(), NO_ALIAS),
             on_battlefield,
             in_party,
         ])?;
+        let (_, progress) = career.shown();
+        least.is_some_and(|(_, least)| u32::from(progress.level) < least)
     } else {
         let fights = (fights(world, uid), FIGHTS);
-        unless(&[rides, fights, in_party, on_battlefield])?;
-    }
-    exchange(world, uid, request).map(|_| ())
+        let has_transport = (world.cargo(uid).is_some(), HAS_TRANSPORT);
+        unless(&[rides, fights, has_transport, in_party, on_battlefield])?;
+        false
+    };
+    exchange(world, uid, request)?;
+    unless(&[(too_low, CANNOT_WEAR)])
 }
 
 /// The code of the first of `obstacles` that is there.

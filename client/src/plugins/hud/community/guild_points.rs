@@ -8,62 +8,46 @@ use bevy::text::{EditableText, EditableTextFilter, TextEditChange};
 use bevy::ui_widgets::Activate;
 
 use crate::plugins::hud::message_box::read_number;
-use crate::plugins::hud::modal_dialog::{spawn_inner_box, Area, BoxBuilder, BoxButton, BoxPlan};
+use crate::plugins::hud::modal_dialog::{
+    plate_node, spawn_inner_box, Area, BoxBuilder, BoxButton, BoxPlan,
+};
 use crate::plugins::hud::underbar::model::PlayerProgress;
 use crate::plugins::net::guild::{GuildAction, GuildRoster};
 
+/// **Ours**, for the length of the English texts: the box is 24 higher than the original's, and what
+/// it says stands in rows that wrap.
 const PLAN: BoxPlan = BoxPlan {
-    size: (360.0, 240.0),
+    size: (360.0, 264.0),
     title: (99.0, 12.0, 162.0, 14.0),
     title_text: ("UIIT_STT_GP_SUBSCRIPION_ADD", "Donate GP"),
-    confirm: (97.0, 200.0, 76.0, 24.0),
-    cancel: Some((177.0, 200.0, 76.0, 24.0)),
+    confirm: (97.0, 224.0, 76.0, 24.0),
+    cancel: Some((177.0, 224.0, 76.0, 24.0)),
 };
-const GUILD: Area = (30.0, 51.0, 80.0, 14.0);
-const INNER_BOX: Area = (16.0, 132.0, 328.0, 62.0);
-const OWN_POINTS: Area = (236.0, 137.0, 69.0, 14.0);
-const FIELD_GROUND: Area = (28.0, 160.0, 100.0, 24.0);
-const FIELD: Area = (35.0, 167.0, 79.0, 14.0);
+/// The name of the guild and [`SENTENCES`] under it.
+const ABOUT: Area = (20.0, 42.0, 320.0, 112.0);
+const INNER_BOX: Area = (16.0, 156.0, 328.0, 62.0);
+const OWN_POINTS_LABEL: Area = (28.0, 161.0, 200.0, 14.0);
+const OWN_POINTS: Area = (236.0, 161.0, 69.0, 14.0);
+const FIELD_GROUND: Area = (28.0, 184.0, 100.0, 24.0);
+const FIELD: Area = (35.0, 191.0, 79.0, 14.0);
+const BESIDE_THE_FIELD: Area = (136.0, 182.0, 200.0, 28.0);
 
-/// Place, key and English text of the lines that never change. **Ours**, for the length of the
-/// English texts: the second line lies 5 units higher than in the original and has room for two
-/// rows, the fifth begins 11 units further left.
-const LINES: [(Area, Justify, &str, &str); 6] = [
+const SENTENCES: [(&str, &str); 4] = [
     (
-        (111.0, 51.0, 220.0, 14.0),
-        Justify::Center,
         "UIIT_MSG_GUILD_GP_SUBSCRIPION_LIMIT1",
         "Contribute guild points(GP) to the selected guild.",
     ),
     (
-        (30.0, 66.0, 300.0, 24.0),
-        Justify::Center,
         "UIIT_MSG_GUILD_GP_SUBSCRIPION_LIMIT2",
         "GP is the point which can be obtained by a guild member by transfering his own SP into it.",
     ),
     (
-        (30.0, 91.0, 300.0, 14.0),
-        Justify::Center,
         "UIIT_MSG_GUILD_GP_SUBSCRIPION_LIMIT3",
         "Can promote the guild if GP is collected to the specified amounts.",
     ),
     (
-        (30.0, 111.0, 300.0, 14.0),
-        Justify::Center,
         "UIIT_MSG_GUILD_GP_SUBSCRIPION_LIMIT4",
         "Enter GP to contribute",
-    ),
-    (
-        (80.0, 137.0, 154.0, 14.0),
-        Justify::Left,
-        "UIIT_MSG_GUILD_GP_SUBSCRIPION_CHANGE_GP",
-        "SP that are possible to convert now",
-    ),
-    (
-        (132.0, 167.0, 202.0, 14.0),
-        Justify::Left,
-        "UIIT_MSG_GUILD_GP_SUBSCRIPION_CHANGE_GP_RESULT",
-        "Turn SP into GP and donate it to the guild.",
     ),
 ];
 
@@ -92,14 +76,37 @@ pub fn on_gp_button(
     boxes.open(&mut commands, root, &PLAN, on_points_button, |plate| {
         spawn_inner_box(plate, &boxes.asset_server, INNER_BOX, boxes.scale());
         plate.spawn(boxes.art(FIELD_GROUND, FIELD_GROUND_DDJ));
-        let guild = guild.name.clone();
-        plate.spawn(boxes.label(GUILD, guild, GUILD_TEXT, Justify::Center));
+        let rows = |area| {
+            let rows = Node {
+                flex_direction: FlexDirection::Column,
+                justify_content: JustifyContent::SpaceEvenly,
+                ..plate_node(area)
+            };
+            (rows, Pickable::IGNORE)
+        };
+        plate.spawn(rows(ABOUT)).with_children(|about| {
+            about.spawn(boxes.words(guild.name.clone(), GUILD_TEXT, Justify::Center));
+            for (key, english) in SENTENCES {
+                let text = boxes.text(key, english);
+                about.spawn(boxes.words(text, Color::WHITE, Justify::Center));
+            }
+        });
+        let text = boxes.text(
+            "UIIT_MSG_GUILD_GP_SUBSCRIPION_CHANGE_GP",
+            "SP that are possible to convert now",
+        );
+        plate.spawn(boxes.label(OWN_POINTS_LABEL, text, Color::WHITE, Justify::Left));
         let own = progress.skill_points.to_string();
         plate.spawn(boxes.label(OWN_POINTS, own, OWN_POINTS_TEXT, Justify::Center));
-        for (area, justify, key, english) in LINES {
-            let text = boxes.text(key, english);
-            plate.spawn(boxes.label(area, text, Color::WHITE, justify));
-        }
+        let text = boxes.text(
+            "UIIT_MSG_GUILD_GP_SUBSCRIPION_CHANGE_GP_RESULT",
+            "Turn SP into GP and donate it to the guild.",
+        );
+        plate.spawn(rows(BESIDE_THE_FIELD)).with_child(boxes.words(
+            text,
+            Color::WHITE,
+            Justify::Left,
+        ));
         plate
             .spawn((
                 PointsField,

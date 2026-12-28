@@ -1,0 +1,601 @@
+//! How the quests are read from the user's files and from the two lists.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use sro_textdata::characterdata::{CharacterData, CharacterDataRow};
+use sro_textdata::itemdata::{ItemData, ItemDataRow};
+use sro_textdata::names::TextdataNames;
+use sro_textdata::quest::{QuestRow, QuestTable};
+use sro_textdata::questreward::{QuestRewardItems, QuestRewardRow};
+use sro_textdata::{LoadError, Table};
+
+use super::{Goal, Quest, Speech, Stack, Task, Text, Visit};
+use crate::tsv;
+
+/// The quests of `list` that the tables have, by their numbers, with the ways of
+/// `visits`. A quest whose texts leave something open is an error, like a row that
+/// does not read.
+pub(crate) fn read(
+    [list, visits]: [&str; 2],
+    tables: [&str; 8],
+    characters: &CharacterData,
+    items: &ItemData,
+) -> Result<Vec<Quest>, String> {
+    let failed = |error: LoadError| error.to_string();
+    let [quests, lines, rewards, reward_items, texts @ ..] = tables;
+    let mut tables = Tables {
+        quests: QuestTable::parse(quests, lines).map_err(failed)?,
+        rewards: Table::parse(rewards).map_err(failed)?,
+        reward_items: QuestRewardItems::parse(reward_items).map_err(failed)?,
+        texts: TextdataNames::default(),
+        characters,
+        items,
+        visits: BTreeMap::new(),
+    };
+    for table in texts {
+        let texts = TextdataNames::parse(table).map_err(failed)?;
+        tables.texts.0.extend(texts.0);
+    }
+    for line in tsv::lines(visits) {
+        let [quest, visit @ ..] = tsv::columns::<9>(line);
+        tables.visits.entry(quest).or_default().push(visit);
+    }
+    let entries: BTreeMap<&str, Entry> = tsv::lines(list).map(entry).collect();
+    let mut given = Vec::new();
+    for (id, row) in &tables.quests.by_id {
+        if let Some(entry) = entries.get(row.codename.as_str()) {
+            let quest = tables.quest(*id, row, entry);
+            given.push(quest.map_err(|why| format!("quest {}: {why}", row.codename))?);
+        }
+    }
+    given.sort_by_key(|quest| quest.id);
+    Ok(given)
+}
+
+/// What the list has for a quest where its texts are wrong or say nothing: its
+/// NPCs, its monsters, and [`Quest::texts`].
+struct Entry<'a> {
+    npc: Option<&'a str>,
+    payer: Option<&'a str>,
+    monsters: Option<&'a str>,
+    texts: Option<&'a str>,
+}
+
+/// The quest in the `line` of the list, and what the list has for it.
+fn entry(line: &str) -> (&str, Entry<'_>) {
+    let [quest, npcs, monsters, texts] = tsv::columns::<4>(line);
+    let (npc, payer) = npcs.split_once('>').unwrap_or((npcs, "-"));
+    let entry = Entry {
+        npc: listed(npc),
+        payer: listed(payer),
+        monsters: listed(monsters),
+        texts: listed(texts),
+    };
+    (quest, entry)
+}
+
+/// What is in a `column` of a list, `-` for nothing.
+fn listed(column: &str) -> Option<&str> {
+    Some(column).filter(|column| *column != "-")
+}
+
+struct Tables<'a> {
+    quests: QuestTable,
+    rewards: Table<QuestRewardRow>,
+    reward_items: QuestRewardItems,
+    texts: TextdataNames,
+    characters: &'a CharacterData,
+    items: &'a ItemData,
+    /// The rows of the list of visits, by the code names of the quests.
+    visits: BTreeMap<&'a str, Vec<[&'a str; 8]>>,
+}
+
+impl Tables<'_> {
+    fn quest(&self, id: u32, row: &QuestRow, entry: &Entry) -> Result<Quest, String> {
+        let code = row.codename.as_str();
+        let reward = self.rewards.get(id).ok_or("it has no reward")?;
+        let often = self.text(row.times_key.as_deref())?;
+        // Where the two texts differ, the description agrees with the original server.
+        let mut described = self.text(row.description_key.as_deref())?.split("<br>");
+        let times = described.find_map(times).or_else(|| times(often));
+        let exp = |amount| u32::try_from(amount).map_err(|_| "it gives too much experience");
+        let contents = self.quests.contents(code).ok_or("it has no lines")?;
+        let after = self.before(code);
+        let items = self.gifts(id)?;
+        if reward.selection > 0 {
+            return Err("it has items to choose from".to_owned());
+        }
+
+        let npc = self.giver(row, entry.npc)?;
+        let mut payer = entry.payer.map_or(Ok(npc), |code| self.npc(code))?;
+        let mut visits = self.visits(code)?;
+        // Without a monster it asks for the way to another NPC, who pays for it.
+        let hunted = entry.monsters.or(self.hunted(row)?);
+        if hunted.is_none() && visits.is_empty() {
+            if entry.payer.is_none() {
+                payer = self.other(row, npc)?;
+            }
+            let own = self.items(code).into_iter().map(|(_, item)| (item, 1));
+            let visit = Visit {
+                npc: payer,
+                takes: own.collect(),
+                ..Default::default()
+            };
+            visits.insert(1, visit);
+        }
+        let way = visits.values().find(|visit| visit.npc == payer);
+        let quest = Quest {
+            id,
+            code: code.to_owned(),
+            level: row.required_level,
+            times: times.ok_or_else(|| format!("how often is {often:?}"))?,
+            once: contents.once,
+            npc,
+            payer,
+            texts: self.talk(code, entry.texts, way)?,
+            goals: self.goals(row, &after, entry.monsters, visits)?,
+            after,
+            gold: reward.gold,
+            exp: exp(reward.exp)?,
+            skill_exp: exp(reward.skill_exp)?,
+            skill_points: reward.skill_points,
+            items,
+        };
+        if let Some(mute) = quest
+            .visits()
+            .find(|way| way.says.is_empty() && way.npc != payer)
+        {
+            return Err(format!("the NPC {} has nothing to say", mute.npc));
+        }
+        let gives = !quest.items.is_empty() || !quest.parcel().is_empty();
+        if gives && quest.text(Text::NoRoom).is_empty() {
+            return Err("its NPC never says that the bag is full".to_owned());
+        }
+        Ok(quest)
+    }
+
+    /// [`Quest::items`] of the quest `id`. The pieces of an item count together,
+    /// wherever the rows have them, and fill as few slots as they can
+    /// [F OpenVSRO, e404152d5].
+    fn gifts(&self, id: u32) -> Result<Vec<Stack>, String> {
+        let mut pieces = BTreeMap::new();
+        for row in self.reward_items.items(id) {
+            *pieces.entry(row.codename.as_str()).or_insert(0) += row.count;
+        }
+        let mut gifts = Vec::new();
+        for (name, count) in pieces {
+            gifts.extend(self.stacks(name, count)?);
+        }
+        Ok(gifts)
+    }
+
+    /// `left` pieces of the item `name`, by the slots they take.
+    fn stacks(&self, name: &str, mut left: u32) -> Result<Vec<Stack>, String> {
+        let mut rows = self.items.0.iter();
+        let row = rows.find(|(_, row)| row.code_name() == name);
+        let (item, most) = row
+            .and_then(|(id, row)| Some((u32::try_from(*id).ok()?, row.max_stack()?)))
+            .and_then(|(item, most)| Some((item, u16::try_from(most).ok()?)))
+            .filter(|(_, most)| *most > 0)
+            .ok_or_else(|| format!("no slot holds the item {name}"))?;
+        let mut stacks = Vec::new();
+        while left > 0 {
+            let stack = u16::try_from(left).map_or(most, |left| left.min(most));
+            stacks.push((item, stack));
+            left -= u32::from(stack);
+        }
+        Ok(stacks)
+    }
+
+    /// The quests that lead to the quest `code`.
+    fn before(&self, code: &str) -> BTreeSet<u32> {
+        let leads = |row: &QuestRow| {
+            let contents = self.quests.contents(&row.codename);
+            contents.is_some_and(|contents| contents.follow_ups.iter().any(|next| next == code))
+        };
+        let rows = self.quests.by_id.iter().filter(|(_, row)| leads(row));
+        rows.map(|(id, _)| *id).collect()
+    }
+
+    /// The visits that the list has for the quest `code`, by the numbers of their
+    /// goals.
+    fn visits(&self, code: &str) -> Result<BTreeMap<u8, Visit>, String> {
+        let rows = self.visits.get(code).into_iter().flatten();
+        let visits = rows.map(|row| {
+            let [line, npc, takes, gives, says, again, no_room, told] = *row;
+            let line: u8 = line.parse().map_err(|_| format!("the line {line}"))?;
+            let say =
+                |column| listed(column).map_or(Ok(Speech::new()), |said| self.speech(code, said));
+            let (says, last) = says.split_once('|').unwrap_or((says, "-"));
+            let visit = Visit {
+                npc: self.npc(npc)?,
+                takes: self.parcel(takes)?,
+                gives: self.parcel(gives)?,
+                says: say(says)?,
+                last: say(last)?,
+                again: say(again)?,
+                no_room: say(no_room)?,
+                told: say(told)?,
+            };
+            if visit.gives.len() > visit.takes.len() && visit.no_room.is_empty() {
+                return Err(format!("{npc} never says that the bag is full"));
+            }
+            Ok((line, visit))
+        });
+        visits.collect()
+    }
+
+    /// The items in a `column` of the list of visits, with a `/` between them and a
+    /// `=` before how many there are, if it is not one.
+    fn parcel(&self, column: &str) -> Result<Vec<Stack>, String> {
+        let mut parcel = Vec::new();
+        for item in listed(column)
+            .into_iter()
+            .flat_map(|items| items.split('/'))
+        {
+            let (name, count) = item.split_once('=').unwrap_or((item, "1"));
+            let count: u32 = count.parse().map_err(|_| format!("how many is {item}"))?;
+            parcel.extend(self.stacks(name, count)?);
+        }
+        Ok(parcel)
+    }
+
+    /// What is `said` of the quest `code` in a list: the numbers of its texts, 0 for
+    /// "Next", or the whole key of one.
+    fn speech(&self, code: &str, said: &str) -> Result<Speech, String> {
+        let key = |said: &str| match said.parse() {
+            Ok(0) => Some("SN_TALK_COMMON_NEXT".to_owned()),
+            Ok(number) => Some(talk_key(code, number)).filter(|key| self.has_text(key)),
+            Err(_) => Some(said.to_owned()).filter(|key| self.has_text(key)),
+        };
+        let speech: Option<Speech> = said.split('>').map(key).collect();
+        let speech = speech.filter(|speech| speech.len() % 2 == 1);
+        speech.ok_or_else(|| format!("its NPC does not say {said}"))
+    }
+
+    fn has_text(&self, key: &str) -> bool {
+        self.texts.get(key).is_some()
+    }
+
+    fn goals(
+        &self,
+        row: &QuestRow,
+        after: &BTreeSet<u32>,
+        listed: Option<&str>,
+        mut visits: BTreeMap<u8, Visit>,
+    ) -> Result<Vec<Goal>, String> {
+        let contents = self.quests.contents(&row.codename);
+        let lines = &contents.ok_or("it has no lines")?.objective_keys;
+        let hunts: Vec<&str> = (1..)
+            .zip(lines)
+            .filter(|(number, _)| !visits.contains_key(number))
+            .map(|(_, line)| line.as_str())
+            .collect();
+        let mut hunts = self.hunts(row, after, listed, &hunts)?.into_iter();
+        let mut goals = Vec::new();
+        for (number, line) in (1..).zip(lines) {
+            self.text(Some(line))?;
+            let goal = match visits.remove(&number) {
+                Some(visit) => Goal {
+                    line: line.clone(),
+                    task: Task::Visit(visit),
+                    count: 1,
+                },
+                None => hunts.next().expect("every other line has a goal"),
+            };
+            goals.push(goal);
+        }
+        match visits.keys().next() {
+            Some(line) => Err(format!("it has no line {line}")),
+            None => Ok(goals),
+        }
+    }
+
+    /// The goals with these `lines`, which ask for kills or for what monsters drop.
+    fn hunts(
+        &self,
+        row: &QuestRow,
+        after: &BTreeSet<u32>,
+        listed: Option<&str>,
+        lines: &[&str],
+    ) -> Result<Vec<Goal>, String> {
+        let Some(first) = lines.first() else {
+            return Ok(Vec::new());
+        };
+        // Only the line of a hunt says so. Any other asks for items, for those of
+        // the quest before it where the quest has none of its own.
+        let hunt = self.text(Some(*first))?.starts_with("Hunt");
+        let mut items = self.items(&row.codename);
+        if hunt {
+            items.clear();
+        } else if items.is_empty() {
+            let before = after.iter().filter_map(|id| self.quests.quest(*id));
+            items = before
+                .flat_map(|quest| self.items(&quest.codename))
+                .collect();
+        }
+        let mut rarities = Vec::new();
+        let monsters: Result<Vec<_>, _> = match listed {
+            Some(groups) => {
+                let groups = groups.split('/').map(|group| {
+                    let (codes, rarity) = rarity(group)?;
+                    rarities.push(rarity);
+                    let monsters: Result<Vec<_>, _> =
+                        codes.split('+').map(|code| self.monster(code)).collect();
+                    Ok(monsters?.concat())
+                });
+                groups.collect()
+            }
+            None => {
+                let named = self.hunted(row)?;
+                let named = named.ok_or("its description names no monster")?;
+                let names = named.split(['/', ',']);
+                names.map(|name| self.monsters(name)).collect()
+            }
+        };
+        let mut monsters = monsters?;
+        // One line counts every monster. Of several each has its own, or one
+        // monster drops what they ask for.
+        if lines.len() == 1 {
+            monsters = vec![monsters.concat()];
+        } else if monsters.len() == 1 && !hunt {
+            monsters = vec![monsters.concat(); lines.len()];
+        }
+        if lines.len() != monsters.len() {
+            let (lines, monsters) = (lines.len(), monsters.len());
+            return Err(format!("it has {lines} lines for {monsters} monsters"));
+        }
+        if !hunt && items.len() < lines.len() {
+            let (lines, items) = (lines.len(), items.len());
+            return Err(format!("it has {lines} lines for {items} items"));
+        }
+        let mut goals = Vec::new();
+        for (at, (&line, monsters)) in lines.iter().zip(monsters).enumerate() {
+            let own = line.strip_prefix("SN_CON_").and_then(|line| {
+                let own = number(line.strip_prefix(row.codename.as_str())?);
+                items.iter().find(|(of, _)| own == Some(*of))
+            });
+            let item = own.or(items.get(at)).map(|(_, item)| *item);
+            let text = self.text(Some(line))?;
+            // "Collect manho's wedding ring" is one.
+            let one = item.is_some() && !text.contains(|c: char| c.is_ascii_digit());
+            let count = if one { Some(1) } else { count(text) };
+            let rarity = rarities.get(at).copied().flatten();
+            goals.push(Goal {
+                line: line.to_owned(),
+                task: match item {
+                    Some(item) => Task::Gather { monsters, item },
+                    None => Task::Hunt { monsters, rarity },
+                },
+                count: count.ok_or_else(|| format!("{line} says no number"))?,
+            });
+        }
+        Ok(goals)
+    }
+
+    /// The monsters that the description of the quest of `row` names, if it names some.
+    fn hunted(&self, row: &QuestRow) -> Result<Option<&str>, String> {
+        let described = self.text(row.description_key.as_deref())?;
+        let named = described.split_once("• Monster</font></strong><br>");
+        let named = named.and_then(|(_, rest)| rest.split("<br>").next());
+        Ok(named.filter(|named| !["None", "N/A"].contains(&named.trim())))
+    }
+
+    /// What an NPC hands over or monsters drop for the quest `code`, by numbers. The
+    /// items go by its code name, with the number of their line where there are
+    /// several.
+    fn items(&self, code: &str) -> Vec<(u8, u32)> {
+        let code = spelled(code);
+        let numbered = |(id, row): (&i32, &ItemDataRow)| {
+            let rest = row.code_name().strip_prefix("ITEM_")?;
+            let rest = rest.strip_prefix(code.as_str())?;
+            let number = if rest.is_empty() { 0 } else { number(rest)? };
+            let dropped = row.is_quest_item();
+            dropped.then_some((number, u32::try_from(*id).ok()?))
+        };
+        let mut items: Vec<_> = self.items.0.iter().filter_map(numbered).collect();
+        items.sort_unstable();
+        items
+    }
+
+    /// [`Quest::texts`] of the quest `code`, from the list or by how many there are:
+    /// of a hunt, or of the `way` to the NPC that pays. The first may have the number
+    /// 2, and the fifth of seven is for the full bag. An NPC that hands nothing over
+    /// has no text for that.
+    fn talk(
+        &self,
+        code: &str,
+        listed: Option<&str>,
+        way: Option<&Visit>,
+    ) -> Result<[Speech; 10], String> {
+        if let Some(listed) = listed {
+            let said = |said| match said {
+                "0" => Ok(Speech::new()),
+                said => self.speech(code, said),
+            };
+            let texts: Result<Vec<Speech>, String> = listed.split(',').map(said).collect();
+            let texts: Result<[Speech; 10], _> = texts?.try_into();
+            return texts.map_err(|_| format!("the list has {listed} for its texts"));
+        }
+        let there: Vec<u8> = (1..=9)
+            .filter(|number| self.has_text(&talk_key(code, *number)))
+            .collect();
+        let empty_handed = way.map(|visit| visit.takes.is_empty());
+        let texts = match (empty_handed, &there[..]) {
+            (None, &[offer, taken, denied, running, paid, done]) => {
+                Some([offer, offer, taken, denied, running, 0, paid, done, 0, 0])
+            }
+            (None, &[offer, taken, denied, running, full, paid, done]) => {
+                Some([offer, offer, taken, denied, running, full, paid, done, 0, 0])
+            }
+            (Some(true), &[offer, taken, denied, running, paid]) => {
+                Some([offer, offer, taken, denied, running, 0, paid, 0, 0, 0])
+            }
+            (Some(true), &[offer, taken, denied, running, paid, sent]) => {
+                Some([offer, offer, taken, denied, running, 0, paid, 0, sent, 0])
+            }
+            (Some(false), &[offer, taken, denied, running, full, paid]) => {
+                Some([offer, offer, taken, denied, running, full, paid, 0, 0, 0])
+            }
+            (Some(false), &[offer, taken, denied, running, full, paid, sent]) => {
+                Some([offer, offer, taken, denied, running, full, paid, 0, sent, 0])
+            }
+            _ => None,
+        };
+        let one = |number| match number {
+            0 => Speech::new(),
+            number => vec![talk_key(code, number)],
+        };
+        let texts = texts.map(|texts| texts.map(one));
+        texts.ok_or_else(|| format!("its NPC has the texts {there:?}"))
+    }
+
+    fn text(&self, key: Option<&str>) -> Result<&str, String> {
+        let text = key.and_then(|key| self.texts.get(key));
+        text.ok_or_else(|| format!("no text for {}", key.unwrap_or("xxx")))
+    }
+
+    /// The monster with the code name `code`.
+    fn monster(&self, code: &str) -> Result<Vec<u32>, String> {
+        let monsters = self.models(|row| row.is_monster() && row.code_name() == code);
+        let found = Some(monsters).filter(|monsters| !monsters.is_empty());
+        found.ok_or_else(|| format!("there is no monster {code}"))
+    }
+
+    /// The monsters that go by `name`. Those of an event have the names of
+    /// others and do not count.
+    fn monsters(&self, name: &str) -> Result<Vec<u32>, String> {
+        let monsters = self.models(|row| {
+            row.is_monster()
+                && !row.code_name().starts_with("MOB_EV")
+                && self.name(row).is_some_and(|own| means(name, own))
+        });
+        if monsters.is_empty() {
+            return Err(format!("no monster is called {name:?}"));
+        }
+        Ok(monsters)
+    }
+
+    /// The NPC that gives the quest of `row`: the one of the list, else the one that
+    /// has its code name, else the one whose name is in its text.
+    fn giver(&self, row: &QuestRow, listed: Option<&str>) -> Result<u32, String> {
+        if let Some(code) = listed {
+            return self.npc(code);
+        }
+        let quest = row.codename.as_str();
+        let own = quest.rsplit_once('_').map_or(quest, |(npc, _)| npc);
+        let own = own.replacen("QNO", "NPC", 1);
+        let npcs = self.models(|row| *row.code_name() == own);
+        if let [npc] = npcs[..] {
+            return Ok(npc);
+        }
+        self.named(self.text(row.giver_key.as_deref())?, None)
+    }
+
+    /// The NPC that the description of the quest of `row` names besides the one that
+    /// gives it, `giver`.
+    fn other(&self, row: &QuestRow, giver: u32) -> Result<u32, String> {
+        let described = self.text(row.description_key.as_deref())?;
+        let named = described.split_once("• NPC</font></strong><br>");
+        let named = named.and_then(|(_, rest)| rest.split("<br><br>").next());
+        self.named(named.ok_or("its description names no NPC")?, Some(giver))
+    }
+
+    /// The NPC with the code name `code`.
+    fn npc(&self, code: &str) -> Result<u32, String> {
+        match self.models(|row| row.code_name() == code)[..] {
+            [npc] => Ok(npc),
+            _ => Err(format!("there is no NPC {code}")),
+        }
+    }
+
+    /// The one NPC whose name is in `text`, but for the one that is known.
+    fn named(&self, text: &str, known: Option<u32>) -> Result<u32, String> {
+        let mut npcs = self.models(|row| {
+            matches!(row.type_ids(), Some((1, 2, 2, _)))
+                && self.name(row).is_some_and(|name| text.contains(name))
+        });
+        npcs.retain(|npc| Some(*npc) != known);
+        match npcs[..] {
+            [npc] => Ok(npc),
+            _ => Err(format!("{} NPCs for {text:?}", npcs.len())),
+        }
+    }
+
+    fn name(&self, row: &CharacterDataRow) -> Option<&str> {
+        self.texts.get(row.name_key()?)
+    }
+
+    fn models(&self, wanted: impl Fn(&CharacterDataRow) -> bool) -> Vec<u32> {
+        let rows = self.characters.0.iter().filter(|(_, row)| wanted(row));
+        let ids = rows.filter_map(|(id, _)| u32::try_from(*id).ok());
+        let mut models: Vec<u32> = ids.collect();
+        models.sort_unstable();
+        models
+    }
+}
+
+/// The key of the text `number` of the quest `code`.
+fn talk_key(code: &str, number: u8) -> String {
+    format!("SN_TALK_{}_{number:02}", spelled(code))
+}
+
+/// How the texts and the items of the quest `code` spell its name: that of one NPC in
+/// another way than the quests that it gives.
+fn spelled(code: &str) -> String {
+    code.replace("BAEKRYOUNG", "BAEKRYEONG")
+}
+
+/// The number at the end of a code name, of which it is the `rest`.
+fn number(rest: &str) -> Option<u8> {
+    rest.strip_prefix('_')?.parse().ok()
+}
+
+/// Whether `text` calls a monster by its `name`, be it in the plural. Only
+/// letters and numbers count: a "Sand Worm" is a Sandworm.
+pub(super) fn means(text: &str, name: &str) -> bool {
+    let bare = |s: &str| -> String {
+        let letters = s.chars().filter(|c| c.is_alphanumeric());
+        letters.flat_map(char::to_lowercase).collect()
+    };
+    let (text, name) = (bare(text), bare(name));
+    let wolves = name.strip_suffix('f').map(|stem| format!("{stem}ves"));
+    text == name || text == format!("{name}s") || Some(text) == wolves
+}
+
+/// How often a quest can be done, if the text says it: "Available Once",
+/// "Available 3 Times", or "Can be repeat" for 0, whatever comes behind a full
+/// stop. The client is told in four bits.
+pub(super) fn times(text: &str) -> Option<u8> {
+    match text.split('.').next()? {
+        "Can be repeat" => Some(0),
+        "Available Once" => Some(1),
+        "Available twice" => Some(2),
+        often => {
+            let often = count(often.strip_prefix("Available ")?)?;
+            often.try_into().ok().filter(|times| *times < 16)
+        }
+    }
+}
+
+/// What the list has for a group of monsters: their code names and, after a `=`, the
+/// rarity that they must have.
+fn rarity(listed: &str) -> Result<(&str, Option<u8>), String> {
+    let Some((codes, rarity)) = listed.split_once('=') else {
+        return Ok((listed, None));
+    };
+    match rarity {
+        "normal" => Ok((codes, Some(0))),
+        "champion" => Ok((codes, Some(1))),
+        "giant" => Ok((codes, Some(4))),
+        _ => Err(format!("no monster is {rarity}")),
+    }
+}
+
+/// How many a line asks for: the one number in "Hunt 14 Weasel (%d)".
+fn count(line: &str) -> Option<u32> {
+    let numbers = line.split(|c: char| !c.is_ascii_digit());
+    let mut numbers = numbers.filter(|digits| !digits.is_empty());
+    let count = numbers.next()?.parse().ok()?;
+    numbers.next().is_none().then_some(count)
+}

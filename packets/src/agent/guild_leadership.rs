@@ -285,8 +285,9 @@ pub enum ElectionEnd {
     Broken,
 }
 
-/// Points the guild has spent at once.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// Points the guild has spent at once. The answer of a fortress to its points has the same
+/// rows (`siege_request.rs`).
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct GuildGpHistoryEntry {
     /// When, in Unix time: the original passes it to the CRT's `_localtime32_s`
     /// [V original handler].

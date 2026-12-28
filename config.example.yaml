@@ -735,7 +735,8 @@ nameplates:
   colors:
     local_player: "FFFFFFFF"    # your own character
     player: "FFB2D9FF"          # other players
-    enemy: "FFFF6262"           # players of a guild yours is at war with
+    enemy: "FFFF6262"           # foes by cape, job or guild, and murderers
+    assaulter: "FFFF58FE"       # who struck somebody that did nothing
     own_guild: "FFFEAD2E"       # the guild over a member of yours
     allied_guild: "FFA0FE68"    # another guild of your union
     enemy_guild: "FFFF0000"     # a guild yours is at war with

@@ -9,9 +9,10 @@
 
 use std::collections::BTreeMap;
 
+use bytes::Bytes;
 use packets::agent::pet::{
-    CosBody, PetData, PetUpdatePayload, StuckDistanceWarning, PET_UPDATE_UNSUMMONED,
-    STUCK_REASON_TRADE_CART,
+    CosBody, PetData, PetUpdatePayload, StuckDistanceWarning, PET_UPDATE_BAG,
+    PET_UPDATE_UNSUMMONED, STUCK_REASON_TRADE_CART,
 };
 use packets::Packet;
 
@@ -38,6 +39,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.timer(Stage::World, hold_back);
     r.on_enter(come_up);
     r.on_leave(leaves);
+    r.on_rise(grow);
     r.on_erase(|world, character| {
         world.state_mut::<Transports>().0.remove(character.id);
     });
@@ -75,6 +77,11 @@ pub(super) fn is_one(world: &World, ref_id: u32) -> bool {
     world.refdata().companion(ref_id).is_some()
 }
 
+/// The characters whose transports are in the world.
+pub(super) fn owners(world: &World) -> impl Iterator<Item = u32> + '_ {
+    world.state::<Out>().0.keys().copied()
+}
+
 /// The unique id of the transport of the character `uid`, and where it is.
 pub(super) fn out(world: &World, uid: u32) -> Option<(u32, Position)> {
     let transport = *world.state::<Out>().0.get(&uid)?;
@@ -101,8 +108,7 @@ const REACH: f32 = 1000.0;
 /// Who is further away from its transport than that gets no further: it stops, and its
 /// client is told why (0x30E7) [F OpenVSRO, e404152d5].
 fn hold_back(world: &mut World) {
-    let owners = world.state::<Out>().0.keys().copied();
-    let stray: Vec<u32> = owners.filter(|uid| strays(world, *uid)).collect();
+    let stray: Vec<u32> = owners(world).filter(|uid| strays(world, *uid)).collect();
     for uid in stray {
         let reason = STUCK_REASON_TRADE_CART;
         let warning = Packet::StuckDistanceWarning(StuckDistanceWarning { reason });
@@ -127,13 +133,13 @@ fn strays(world: &World, uid: u32) -> bool {
 pub(super) fn cargo(world: &World, uid: u32) -> Option<Cargo<'_>> {
     let (pet, at) = out(world, uid)?;
     let transport = stored(world, uid)?;
-    let here = world.player(uid)?.character.position;
+    let owner = &world.player(uid)?.character;
     Some(Cargo {
         pet,
-        size: size(world, uid, transport),
+        size: size(world, owner.max_level, transport),
         items: &transport.bag,
-        in_reach: distance(at, here) <= REACH,
-        scale: scale(world, uid, transport),
+        in_reach: distance(at, owner.position) <= REACH,
+        scale: scale(world, owner.max_level, transport),
     })
 }
 
@@ -142,27 +148,20 @@ pub(super) fn cargo_mut(world: &mut World, uid: u32) -> Option<&mut Vec<Item>> {
     Some(&mut stored_mut(world, uid)?.bag)
 }
 
-/// How much the trade goods of `transport` count for the character `uid`: by their pieces,
-/// less the higher its level is and for a rare kind [F OpenVSRO, e404152d5].
-fn scale(world: &World, uid: u32, transport: &Transport) -> u32 {
+/// How much the trade goods of `transport` count for an owner whose highest level was
+/// `level`: by their pieces, less the higher that is and for a rare kind [F OpenVSRO,
+/// e404152d5].
+fn scale(world: &World, level: u8, transport: &Transport) -> u32 {
     let refdata = world.refdata();
     let goods = transport.bag.iter();
     let goods = goods.filter(|item| refdata.is_trade_good(item.ref_id));
     let pieces: u32 = goods.map(|item| u32::from(item.count)).sum();
-    let load = load(world, uid);
+    let load = refdata.worth_of(level);
     if pieces == 0 || load == 0 {
         return 0;
     }
     let scale = f64::from(pieces) * 348.0 / f64::from(load) / rare(world, transport);
     (scale as u32).max(1)
-}
-
-/// What a character may carry by the highest level it had: a number that grows with the
-/// gold monsters of that level drop, 0 without the user's data.
-fn load(world: &World, uid: u32) -> u32 {
-    let player = world.player(uid).expect("a transport has an owner");
-    let gold = world.refdata().gold_at(player.character.max_level);
-    gold.map_or(0, |gold| gold.start() * 10 / 8)
 }
 
 /// How much more than another `transport` carries if it is of a rare kind.
@@ -176,20 +175,38 @@ fn rare(world: &World, transport: &Transport) -> f64 {
     }
 }
 
-/// How many slots the bag of `transport` has for the character `uid`: more for one that
-/// came further, a rare kind and one that is sold for silk, up to what its row allows
-/// [F OpenVSRO, e404152d5]. What lies in it already has its slot in any case.
-fn size(world: &World, uid: u32, transport: &Transport) -> u8 {
+/// How many slots the bag of `transport` has for an owner whose highest level was `level`:
+/// more for one that came further, a rare kind and one that is sold for silk, up to what its
+/// row allows [F OpenVSRO, e404152d5]. What lies in it already has its slot in any case.
+fn size(world: &World, level: u8, transport: &Transport) -> u8 {
     let refdata = world.refdata();
     let row = refdata.row(transport.ref_id);
     let Some((row, most)) = row.and_then(|row| Some((row, row.inventory_size()?))) else {
         return 0;
     };
     let silk = if row.is_sold_for_silk() { 1.4 } else { 1.0 };
-    let load = f64::from(load(world, uid));
+    let load = f64::from(refdata.worth_of(level));
     let slots = load * 2448.0 / 11_796.0 * rare(world, transport) * silk;
     let taken = transport.bag.iter().map(|item| item.slot + 1).max();
     (slots as u8).clamp(1, most).max(taken.unwrap_or(0))
+}
+
+/// The character `uid` rose above the level `from`. If the bag of its transport has more
+/// slots for it now, its client is told (0x30C9) [F OpenVSRO, e404152d5].
+fn grow(world: &mut World, uid: u32, from: u8) {
+    let Some((cargo, transport)) = cargo(world, uid).zip(stored(world, uid)) else {
+        return;
+    };
+    let (pet, slots) = (cargo.pet, cargo.size);
+    if slots <= size(world, from, transport) {
+        return;
+    }
+    let bag = PetUpdatePayload::Bag {
+        slot_capacity: slots,
+        item_count: 0,
+        items: Bytes::new(),
+    };
+    tell(world, uid, updated(pet, PET_UPDATE_BAG, bag));
 }
 
 /// The character `uid` used a scroll that calls a transport of the model `ref_id`, which
@@ -216,6 +233,7 @@ fn come_up(world: &mut World, uid: u32) {
     };
     let unique_id = world.next_uid();
     let hp = transport.hp.min(model.max_hp);
+    let owner = &world.player(uid).expect("it was asked for").character;
     let bag = &transport.bag;
     let carried = bag.iter().filter_map(|item| held_item(item, world));
     let body = CosBody {
@@ -224,7 +242,7 @@ fn come_up(world: &mut World, uid: u32) {
         growth: None,
         unk_f: None,
         name: None,
-        inventory_size: size(world, uid, &transport),
+        inventory_size: size(world, owner.max_level, &transport),
         items: carried.collect(),
         unk_g: Some(uid),
         unk_h: None,
@@ -260,6 +278,7 @@ pub(super) fn step_down(world: &mut World, uid: u32) {
         hp: mount.hp,
         hgp: 0,
         spared_until: 0,
+        hurt_by: 0,
         position: player.character.position,
         walk: None,
         speed: data.run_speed,

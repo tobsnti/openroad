@@ -6,6 +6,7 @@ use packets::agent::chat::WhisperBlockAction::{self, Block, Unblock};
 use packets::agent::chat::{WhisperBlockRequest, WhisperBlockResponse};
 use packets::agent::prelude::ChatRequest;
 
+use super::announce;
 use super::blocked::Blocked;
 use super::flood::Spoken;
 use crate::features::testing::{
@@ -92,7 +93,7 @@ fn a_game_masters_line_is_marked() {
 }
 
 /// A notice reaches everyone in the game, wherever, and names nobody. Who is no
-/// game master may not give one [F OpenVSRO, e404152d5].
+/// game master may not give one [F OpenVSRO, e404152d5]. The operator may.
 #[test]
 fn a_notice_is_a_game_masters() {
     let mut far = standing("Far");
@@ -115,7 +116,11 @@ fn a_notice_is_a_game_masters() {
     let notice = (0x3026, b"\x07\x05\x00Hallo".to_vec());
     let ack = (0xB025, vec![0x01, 0x07, 0x05]);
     assert_eq!(frames(&mut world, a), [ack, notice.clone()]);
-    assert_eq!(frames(&mut world, b), [notice]);
+    assert_eq!(frames(&mut world, b), [notice.clone()]);
+    world.act(|world| announce(world, "Hallo".to_owned()));
+    for session in [a, b] {
+        assert_eq!(frames(&mut world, session), [notice.clone()]);
+    }
     assert!(frames(&mut world, c).is_empty());
 }
 

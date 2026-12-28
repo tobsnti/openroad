@@ -1,10 +1,7 @@
 //! Making a stone: a tablet and the elements that it names become the attribute or magic
 //! stone it is for. That needs no luck and happens at once. No capture has it, so the
 //! checks, their codes and the order of the packets are the original's [F OpenVSRO,
-//! e404152d5].
-//!
-//! One thing is missing here: the original takes material apart on the same request.
-//! Nobody gets any here, so that request is refused as one that names something else.
+//! e404152d5]. The same request takes material apart ([`disjoin`]).
 
 use packets::agent::alchemy::{
     Alchemy7155Request, Alchemy7155Response, Alchemy7155Step, ALCHEMY_TYPE_DISJOIN,
@@ -18,6 +15,7 @@ use super::assimilation::new_stone;
 use super::codes::{
     NOTHING_NAMED, NOT_ENOUGH_ELEMENTS, NOT_POSSIBLE, NO_ROOM_IN_THE_BAG, WRONG_KIND,
 };
+use super::disjoin;
 use super::stuff::in_bag;
 use crate::features::inventory::api as inventory;
 use crate::refdata::RefData;
@@ -25,12 +23,13 @@ use crate::store::Item;
 use crate::world::{Reason, SessionId, World};
 
 /// Type ids.
-type Kind = (u32, u32, u32, u32);
+pub(super) type Kind = (u32, u32, u32, u32);
 const TABLET: Kind = (3, 3, 11, 3);
 const ELEMENT: Kind = (3, 3, 11, 5);
 
-/// 0x7155: a stone is made, or the window closes. That is only confirmed: nothing waits
-/// here that it could stop.
+/// 0x7155: a stone is made, or material is taken apart, or what still waits of that is
+/// stopped. That is confirmed, whether anything waits or not. The original hears nothing
+/// else while something does.
 pub(super) fn make(
     world: &mut World,
     session: SessionId,
@@ -38,15 +37,19 @@ pub(super) fn make(
 ) -> Result<(), Reason> {
     let uid = world.uid(session)?;
     let done = match request {
-        Alchemy7155Request::Close => Ok(Alchemy7155Step::Closed),
+        Alchemy7155Request::Close => {
+            disjoin::stop(world, uid);
+            Ok(Alchemy7155Step::Closed)
+        }
+        _ if disjoin::waits(world, uid) => return Err(Reason::Forbidden),
         Alchemy7155Request::Slots {
             alchemy_type: ALCHEMY_TYPE_MANUFACTURE,
             slots,
         } => run(world, session, uid, &slots),
         Alchemy7155Request::Slots {
             alchemy_type: ALCHEMY_TYPE_DISJOIN,
-            ..
-        } => Err(WRONG_KIND),
+            slots,
+        } => disjoin::begin(world, session, uid, &slots),
         _ => return Err(Reason::NotHandled),
     };
     world.send(session, answer(done));
@@ -89,7 +92,7 @@ fn run(
 }
 
 /// The item in `slot` of the bag, which is of this `kind`, and its row.
-fn lying_in<'a>(
+pub(super) fn lying_in<'a>(
     slot: u8,
     kind: Kind,
     bag: &[Item],

@@ -27,6 +27,8 @@ pub(super) fn register(r: &mut Registrar) {
 
 /// Who rides opens no stall. It may enter another's [F OpenVSRO, 3fd41c714].
 const IN_THE_SADDLE: u16 = 0x3C34;
+/// A murderer has no stall [F OpenVSRO, e404152d5].
+const MURDERER: u16 = 0x3C39;
 /// The character has no stall.
 const NO_STALL: u16 = 0x3C2A;
 /// The original's client has no text for it [F OpenVSRO, 3fd41c714].
@@ -42,8 +44,16 @@ fn open(world: &mut World, session: SessionId, request: StallCreateRequest) -> R
         Err(BUSY)
     } else if world.rides(uid) {
         Err(IN_THE_SADDLE)
+    } else if world.is_murderer(uid) {
+        Err(MURDERER)
     } else {
-        Stall::new(request.title)
+        Stall::new(request.title).and_then(|stall| match world.silenced(uid) {
+            Some(told) => {
+                world.send(session, told);
+                Stall::new(plain_title(world, uid))
+            }
+            None => Ok(stall),
+        })
     };
     let opened = stall.map(|stall| {
         rise(world, uid);
@@ -63,6 +73,14 @@ fn open(world: &mut World, session: SessionId, request: StallCreateRequest) -> R
     };
     world.send(session, Packet::StallCreateResponse(answer));
     Ok(())
+}
+
+/// The title of who may not write one. The original adds one of eleven endings to the name, by
+/// chance [F OpenVSRO, e404152d5]; most of them are faces, so this server takes the one in words.
+fn plain_title(world: &World, uid: u32) -> String {
+    let owner = world.player(uid);
+    let owner = owner.expect("a character in the game has a player");
+    format!("{}'s Shop", owner.character.name)
 }
 
 /// 0x70B2.

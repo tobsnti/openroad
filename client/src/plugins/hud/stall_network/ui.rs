@@ -11,32 +11,25 @@ use bevy::text::EditableText;
 use bevy::ui_widgets::Activate;
 use packets::agent::character_data::ItemTypeData;
 use packets::agent::stall_network::NetworkGood;
-use sro_layout::tree::LayoutDoc;
 
 use super::model::StallNetwork;
 use super::purchase::Asked;
-use crate::assets::twodt::TwoDtAsset;
-use crate::assets::FontAssets;
 use crate::plugins::hud::chat::input::prefill_whisper_input;
 use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::chat::ui::ChatInputBox;
 use crate::plugins::hud::combo_box::ComboBox;
 use crate::plugins::hud::consignment::ui::{
-    add_lit_plates, button, enable, gold, icon, name, shown_if, small_font, Rest, LIT_PLATE,
+    add_lit_plates, button, enable, gold, icon, name, shown_if, Rest, LIT_PLATE,
 };
-use crate::plugins::hud::game_window::spawn_game_window;
+use crate::plugins::hud::file_window::{small_font, FileWindows};
 use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
-use crate::plugins::hud::layout::spawn_node;
 use crate::plugins::hud::market_search::{spawn_field, Field, Picked, SEARCH_REST};
 use crate::plugins::hud::page_strip::{PageStrip, TurnTo};
-use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::stall::model::StallState;
 use crate::plugins::hud::storage::model::HoverTeller;
-use crate::plugins::hud::window_positions::Stand;
 use crate::plugins::net::inventory::{is_repairable, Inventory};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
-use crate::scenes::SceneState;
 
 const LAYOUT: &str = "media://res_ui/stallnetwork.2dt";
 /// What the frame of the window leaves of the 662 x 561 in the file.
@@ -136,73 +129,36 @@ fn rows<'a>(state: &'a StallNetwork, tables: &Tables) -> Vec<(usize, &'a Network
     rows
 }
 
-#[allow(clippy::too_many_arguments)]
+/// The window is there as long as the player has it open.
 pub fn sync_window(
     state: Res<StallNetwork>,
-    tables: Res<Tables>,
-    fonts: Res<FontAssets>,
-    asset_server: Res<AssetServer>,
-    files: Res<Assets<TwoDtAsset>>,
-    mut file: Local<Option<Handle<TwoDtAsset>>>,
-    cameras: Query<Entity, With<Camera2d>>,
     windows: Query<Entity, With<StallNetworkWindow>>,
-    mut commands: Commands,
+    mut files: FileWindows,
 ) {
     if !state.open {
         for window in &windows {
-            commands.entity(window).despawn();
+            files.commands.entity(window).despawn();
         }
+    }
+    if !state.open || !windows.is_empty() {
         return;
     }
-    let file = file.get_or_insert_with(|| asset_server.load(LAYOUT));
-    let (true, Some(file), Some(camera)) =
-        (windows.is_empty(), files.get(&*file), cameras.iter().next())
-    else {
+    let close = |_: On<Activate>, mut state: ResMut<StallNetwork>| state.open = false;
+    let title = ("UIIT_STT_WARENETWORK_TITLE", "Stall network");
+    let opened = files.open(StallNetworkWindow, LAYOUT, CONTENT_SIZE, title, close);
+    let Some((window, mut parts)) = opened else {
         return;
     };
-    let layout = LayoutDoc::from_2dt(LAYOUT, file);
-    let Ok(mut layout) = layout.inspect_err(|error| error_once!("{LAYOUT}: {error}")) else {
-        return;
-    };
-    let (s, strings) = (hud_scale(), &tables.ui_strings);
-    let window = spawn_game_window(
-        &mut commands,
-        &asset_server,
-        &fonts,
-        camera,
-        strings.get_or("UIIT_STT_WARENETWORK_TITLE", "Stall network"),
-        CONTENT_SIZE,
-        (0.0, 0.0),
-        s,
-    );
-    commands.entity(window.root).insert((
-        StallNetworkWindow,
-        Stand::Middle,
-        DespawnOnExit(SceneState::GameWorld),
-    ));
-    commands
-        .entity(window.expect_close_button())
-        .observe(|_: On<Activate>, mut state: ResMut<StallNetwork>| state.open = false);
-
-    let mut parts = std::mem::take(&mut layout.windows[0].root[0].children);
     add_lit_plates(&mut parts, PLATE);
-    let font = TextFont::from(fonts.nine.clone());
-    // The file counts from the corner of the window, not from its content.
-    let mut open = vec![(window.root, None, &parts)];
+    let font = files.font();
+    let mut open = vec![(window, None, &parts)];
     while let Some((parent, row, parts)) = open.pop() {
         for part in parts {
-            let (control, text) = spawn_node(
-                &mut commands,
-                &asset_server,
-                strings,
-                &font,
-                part,
-                parent,
-                s,
-            );
+            let (control, text) = files.spawn(part, parent);
+            let (commands, asset_server) = (&mut files.commands, &files.asset_server);
             match row {
-                Some(row) => bind_in_row(&mut commands, row, part.id, control, text),
-                None => bind(&mut commands, &asset_server, &font, part.id, control, text),
+                Some(row) => bind_in_row(commands, row, part.id, control, text),
+                None => bind(commands, asset_server, &font, part.id, control, text),
             }
             let row = row.or(ROWS.iter().position(|&id| id == part.id));
             open.push((control, row, &part.children));

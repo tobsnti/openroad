@@ -35,7 +35,6 @@ use crate::outfit::is_robbed_by;
 use crate::question::{self, End, Question};
 use crate::refdata::Revival;
 use crate::registrar::{Phases, Registrar};
-use crate::store::Position;
 use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::values;
 use crate::world::{Phase, Reason, SessionId, World};
@@ -141,9 +140,9 @@ pub fn kill(world: &mut World, uid: u32) -> bool {
 }
 
 /// What the character `uid` dies of by a blow of `by`, as 0x3011 calls it: of a robber that
-/// is a foe of its job, or of any other monster; of a character by what makes the two foes,
-/// or in free battle if they are none any more; of nobody if `by` is gone, whose state goes
-/// on [F OpenVSRO, e404152d5].
+/// is a foe of its job, or of any other monster; of a character by what makes the two foes, or
+/// just of a character if nothing does; of nobody if `by` is gone, whose state goes on
+/// [F OpenVSRO, e404152d5].
 pub(super) fn cause(world: &World, uid: u32, by: u32) -> u8 {
     if let Some(monster) = world.monster(by) {
         let own = world.player(uid).expect("who dies is a character");
@@ -158,7 +157,7 @@ pub(super) fn cause(world: &World, uid: u32, by: u32) -> u8 {
         return CharacterDied::NOBODY;
     }
     let foes_by = world.foes_by(uid, by);
-    foes_by.unwrap_or(CharacterDied::FREE_BATTLE)
+    foes_by.unwrap_or(CharacterDied::CHARACTER)
 }
 
 /// [`kill`] by what 0x3011 calls `cause`: 4 at all six captured deaths, the admin's too.
@@ -174,8 +173,8 @@ pub(super) fn die(world: &mut World, uid: u32, cause: u8) -> bool {
     player.character.hp = 0;
     player.dead = true;
     player.walk = None;
-    let at = player.character.position;
-    player.character.died_at = Some(Position { heading: 0, ..at });
+    let at = player.character.lasting_place();
+    player.character.died_at = Some(at.facing(0));
     let acting = attack::actions(world, uid) > 0;
     attack::stop(world, uid);
     recovery::stop(world, uid);

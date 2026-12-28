@@ -61,6 +61,8 @@ pub mod job_error {
     pub const NO_JOB: u16 = 0x4828;
     /// The character has left no guild yet.
     pub const NO_FORMER_JOB: u16 = 0x4829;
+    /// The guild owes the character nothing.
+    pub const NO_REWARD: u16 = 0x482A;
 }
 
 /// 0x70E1 — client → server: the player joins the guild of `job`.
@@ -194,7 +196,7 @@ pub mod safe_trade {
 
 /// Lists the best of a job by how far they came in it…
 pub const JOB_RANKING_LEVEL: u8 = 0;
-/// … or by what they earned.
+/// … or by what they earned in the last week [V PK2, `UIIT_STT_JOBGUILD_CONTRIBUTERANK`].
 pub const JOB_RANKING_EARNINGS: u8 = 1;
 
 /// 0x70E4 — client → server: the player asks at a master who the best of a job are.
@@ -247,9 +249,9 @@ pub struct JobEarningsRow {
     pub earnings: u32,
 }
 
-/// Shows what a thief or a hunter has earned…
+/// Asks for the reward of a thief or a hunter…
 pub const JOB_REWARD_ASK: u8 = 0;
-/// … and pays it out.
+/// … and takes it.
 pub const JOB_REWARD_TAKE: u8 = 1;
 
 /// 0x70E5 — client → server.

@@ -3,7 +3,7 @@
 //! the levels of its monsters on a dark band. Fonts and colours are those of
 //! `resinfo/ifregionview.txt`; where the lines stand and how the band comes and
 //! goes the original has in code [F OpenVSRO, e404152d5]. In a fortress town its
-//! third line names the guild that holds the fortress; ours does not yet.
+//! third line names the guild that holds the fortress, and its master.
 
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
@@ -16,8 +16,9 @@ use crate::plugins::hud::layer;
 use crate::plugins::hud::minimap::MinimapDungeonContext;
 use crate::plugins::hud::modal_dialog::plate_node;
 use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::net::siege::{FortressHolders, Holder};
 use crate::plugins::player::Player;
-use crate::plugins::textdata::Tables;
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::world_origin::WorldOrigin;
 use crate::util::region::{region_id, REGION_SIZE};
 
@@ -29,9 +30,11 @@ const FADE_SECONDS: f32 = 0.5;
 pub struct RegionBanner(f32);
 
 /// The part of the world whose name came up last. Many regions are one part, and
-/// the name comes with another part, not with every region.
+/// the name comes with another part, not with every region. In a fortress town it
+/// comes with another holder too, unlike in the original: the server may say who
+/// holds the fortress only after the player has come into the town.
 #[derive(Resource, Default)]
-pub struct RegionBannerState(Option<String>);
+pub struct RegionBannerState(Option<(String, Option<Holder>)>);
 
 /// Overworld region id for an SRO-space position. The gate is the 256x128
 /// sector grid, so this only ever hands [`region_id`] an overworld pair.
@@ -52,6 +55,7 @@ pub fn update_region_banner(
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
     dungeon: Option<Res<MinimapDungeonContext>>,
+    holders: Res<FortressHolders>,
     player: Query<&Transform, With<Player>>,
     cameras: Query<Entity, With<Camera2d>>,
     banners: Query<Entity, With<RegionBanner>>,
@@ -72,18 +76,38 @@ pub fn update_region_banner(
         return;
     };
     let title = tables.region_titles.of(region);
-    if state.0.as_deref() == title.map(|(part, _)| part) {
+    let fortress = title.and_then(|(part, _)| tables.fortress_of_town(part));
+    let holder = fortress.and_then(|fortress| holders.of(fortress.id));
+    let now = title.map(|(part, _)| (part, holder));
+    let last = state.0.as_ref();
+    if last.map(|(part, holder)| (part.as_str(), holder.as_ref())) == now {
         return;
     }
-    state.0 = title.map(|(part, _)| part.to_owned());
+    state.0 = now.map(|(part, holder)| (part.to_owned(), holder.cloned()));
     if let Some((_, lines)) = title {
         // WCAG: the band goes away, so the log has the name too.
         info!("entered region {region}: {}", lines[0]);
         for banner in &banners {
             commands.entity(banner).despawn();
         }
-        spawn_banner(&mut commands, camera, &asset_server, &fonts, lines);
+        let mut lines = lines.clone();
+        if fortress.is_some() {
+            lines[2] = holder_line(&tables.ui_strings, holder);
+        }
+        spawn_banner(&mut commands, camera, &asset_server, &fonts, &lines);
     }
+}
+
+/// Without a holder its places are empty, as in the original [F OpenVSRO, e404152d5].
+fn holder_line(ui_strings: &ClientUiStrings, holder: Option<&Holder>) -> String {
+    let (guild, master) = holder.map_or(("", ""), |held| (&held.guild, &held.master));
+    ui_strings
+        .get_or(
+            "UIIT_MSG_FORTRESS_TOWN_GUILD_NAME",
+            "Occupying Guild [%s-%s]",
+        )
+        .replacen("%s", guild, 1)
+        .replacen("%s", master, 1)
 }
 
 fn spawn_banner(
@@ -206,12 +230,19 @@ pub fn cleanup_region_banner(
 mod test {
     use bevy::ui::UiGlobalTransform;
 
+    use sro_textdata::Table;
+
     use super::*;
     use crate::assets::textdata::regiontitles::RegionTitles;
+    use crate::assets::textdata::siegefortressreward::FortressRewardTable;
     use crate::plugins::config::tests::example_config;
     use crate::plugins::hud::window_smoke::layout_app;
 
     const REGIONS: &str = "1\t1\tRN_CITY\t\n1\t2\tRN_CITY\t\n1\t3\tRN_WOOD\t\n1\t4\txxx\t\n";
+
+    /// The fortress 6 is that of the town RN_CITY.
+    const FORTRESS: &str = "1\t6\tFORTRESS_A\t\tSN_A\tGATE\t0\t0\t0\t0\t0\t0\t\t\n";
+    const REWARD: &str = "1\tFORTRESS_A\tRN_CITY\t168\t91\t3\t15\n";
 
     fn stand_in(app: &mut App, region_id: u16) -> Vec<Entity> {
         app.insert_resource(MinimapDungeonContext {
@@ -235,8 +266,11 @@ mod test {
         app.insert_resource(example_config())
             .init_resource::<WorldOrigin>()
             .init_resource::<RegionBannerState>()
+            .init_resource::<FortressHolders>()
             .insert_resource(Tables {
                 region_titles,
+                fortresses: Table::parse(FORTRESS).unwrap(),
+                fortress_rewards: FortressRewardTable::parse(REWARD).unwrap(),
                 ..default()
             })
             .insert_resource(FontAssets {
@@ -261,6 +295,26 @@ mod test {
         assert!(wood.len() == 1 && wood != city, "another part");
         assert_eq!(stand_in(&mut app, 4), wood, "no part has no name");
         assert_ne!(stand_in(&mut app, 3), wood, "back in the wood");
+    }
+
+    /// Who holds it may be heard after the name of the town came up.
+    #[test]
+    fn in_a_fortress_town_the_third_line_names_who_holds_the_fortress() {
+        let mut app = app();
+        let third_line = |app: &App, banner: Entity| {
+            let child = |of, place: usize| app.world().get::<Children>(of).unwrap()[place];
+            let words = child(child(banner, 2), 0);
+            app.world().get::<Text>(words).unwrap().0.clone()
+        };
+        let nobodys = stand_in(&mut app, 1);
+        assert_eq!(third_line(&app, nobodys[0]), "Occupying Guild [-]");
+        app.insert_resource(FortressHolders::with(6, "Reds", "Hero"));
+        let reds = stand_in(&mut app, 1);
+        assert_eq!(reds.len(), 1);
+        assert_eq!(third_line(&app, reds[0]), "Occupying Guild [Reds-Hero]");
+        assert_eq!(stand_in(&mut app, 2), reds, "the same town and guild");
+        let wood = stand_in(&mut app, 3);
+        assert_eq!(third_line(&app, wood[0]), "", "no fortress");
     }
 
     #[test]

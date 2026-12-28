@@ -44,6 +44,8 @@ use packets::agent::prelude::{CharacterActionRequest, EmoteRequest};
 use crate::net::out::NetOut;
 use crate::plugins::combat::{AttackOrder, PickupOrder};
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
+use crate::plugins::foes::Foes;
+use crate::plugins::hud::cos_command::CosOrder;
 use crate::plugins::hud::exchange::ui::spawn_subframe;
 use crate::plugins::hud::free_pvp::FreePvpState;
 use crate::plugins::hud::game_window::{abs_node, box_ground, spawn_game_window};
@@ -372,6 +374,9 @@ pub const ACTION_COMMAND_PARTY: u32 = 1007;
 pub const ACTION_COMMAND_AUTO_GET: u32 = 1008;
 /// 1017 `UIIT_STT_FRPVP_ON` — the panel of the free battle, open or closed.
 pub const ACTION_COMMAND_FREE_PVP: u32 = 1017;
+/// 5000 `UIIT_STT_COSNEWUI_CHARMS` — the trick of the player's pet, as `/charm` has it.
+/// The row lies among the emotes, but the pet does it.
+pub const ACTION_COMMAND_CHARM: u32 = 5000;
 
 // The five below open what an under-bar menu row opens, so each runs that row
 // (`SlotVerb::MenuRow`). The data ties them: 1009, 1014 and 1016 carry the
@@ -400,6 +405,8 @@ pub enum SlotVerb {
     OnTarget(TargetVerb),
     /// Acts on the player's own character, so it needs no selection.
     OnSelf(SelfVerb),
+    /// Tells the summon whose command bar is up.
+    OnPet(CosOrder),
     /// Does what the under-bar menu row with this id does.
     MenuRow(u32),
     /// Named by `actionwnddata.txt`, no wire path yet.
@@ -452,6 +459,7 @@ pub fn verb_for(command_id: u32) -> SlotVerb {
         ACTION_COMMAND_AUTO_GET => SlotVerb::OnSelf(SelfVerb::PickUp),
         ACTION_COMMAND_FREE_PVP => SlotVerb::OnSelf(SelfVerb::FreePvp),
         ACTION_COMMAND_AUTO_RUN => SlotVerb::OnSelf(SelfVerb::AutoRun),
+        ACTION_COMMAND_CHARM => SlotVerb::OnPet(CosOrder::Charm),
         ACTION_COMMAND_STALL => SlotVerb::MenuRow(STALL_ROW_ID),
         ACTION_COMMAND_ALCHEMY => SlotVerb::MenuRow(ALCHEMY_ROW_ID),
         ACTION_COMMAND_AUTO_POTION => SlotVerb::MenuRow(AUTO_POTION_ROW_ID),
@@ -547,9 +555,11 @@ fn carry_out(
     selected: Res<SelectedEntity>,
     player: Query<(&Transform, Option<&RemoteMovement>), With<Player>>,
     things: Query<(Entity, &RemoteEntity, &Transform), Without<Player>>,
+    foes: Foes,
     mut attacks: MessageWriter<AttackOrder>,
     mut pickups: MessageWriter<PickupOrder>,
     mut actions: MessageWriter<TargetMenuAction>,
+    mut pets: MessageWriter<CosOrder>,
     mut menu: MenuRowTargets,
     mut free_pvp: ResMut<FreePvpState>,
     mut unavailable: MessageWriter<Unavailable>,
@@ -591,6 +601,10 @@ fn carry_out(
                 }
                 continue;
             }
+            SlotVerb::OnPet(order) => {
+                pets.write(order);
+                continue;
+            }
             SlotVerb::MenuRow(row) => {
                 menu.activate(row);
                 continue;
@@ -611,7 +625,9 @@ fn carry_out(
         };
         let action = match verb {
             TargetVerb::Attack => {
-                attacks.write(AttackOrder(target));
+                if foes.contains(target) {
+                    attacks.write(AttackOrder(target));
+                }
                 continue;
             }
             TargetVerb::Trace => TargetAction::Trace,
@@ -760,6 +776,7 @@ mod test {
     use crate::plugins::hud::underbar::menu_popup::test::init_row_targets;
     use crate::plugins::hud::window_smoke::hud_app;
     use crate::plugins::net::entities::NetworkEntities;
+    use crate::plugins::net::guild::GuildRoster;
     use crate::plugins::player::{ahead, PlayerCommands, PlayerMoveOrder};
 
     /// The panel was built, registered and reachable only from the under-bar
@@ -905,7 +922,7 @@ mod test {
     /// Every wired slot routes to a sender that already exists instead of
     /// building its own packet. Pinned verb by verb because a second builder
     /// is the easy mistake here and nothing in the type system forbids it.
-    fn app_with_slot(command_id: u32, select: bool) -> (App, Option<Entity>) {
+    fn app_with_slot(command_id: u32, select: Option<RemoteEntity>) -> (App, Option<Entity>) {
         let mut app = App::new();
         app.init_resource::<SelectedEntity>()
             .init_resource::<Tables>()
@@ -914,22 +931,20 @@ mod test {
             .init_resource::<PlayerCommands>()
             .init_resource::<RiderState>()
             .init_resource::<NetworkEntities>()
+            .init_resource::<GuildRoster>()
+            .init_resource::<ButtonInput<KeyCode>>()
             .add_message::<PlayerMoveOrder>()
             .add_message::<ActionOrder>()
             .add_message::<TargetMenuAction>()
             .add_message::<AttackOrder>()
             .add_message::<PickupOrder>()
             .add_message::<Unavailable>()
+            .add_message::<CosOrder>()
             .add_systems(Update, carry_out);
         init_row_targets(&mut app);
         app.world_mut().spawn((Player, Transform::default()));
-        let target = if select {
-            let e = app.world_mut().spawn_empty().id();
-            app.world_mut().resource_mut::<SelectedEntity>().0 = Some(e);
-            Some(e)
-        } else {
-            None
-        };
+        let target = select.map(|kind| app.world_mut().spawn(kind).id());
+        app.world_mut().resource_mut::<SelectedEntity>().0 = target;
         let slot = app
             .world_mut()
             .spawn(ActionSlot {
@@ -959,7 +974,7 @@ mod test {
             (ACTION_COMMAND_EXCHANGE, TargetAction::Exchange),
             (ACTION_COMMAND_PARTY, TargetAction::InviteParty),
         ] {
-            let (app, target) = app_with_slot(command_id, true);
+            let (app, target) = app_with_slot(command_id, Some(RemoteEntity::Player));
             let written = menu_actions(&app);
             assert_eq!(written.len(), 1, "command {command_id}: one action");
             assert_eq!(written[0].action, want);
@@ -970,30 +985,40 @@ mod test {
     /// An attack goes to combat's order messages — the same seam a click on a
     /// monster uses — so the packet is still built in exactly one place
     /// (`combat::action_slot`). What the pickup orders is tested with its key,
-    /// `G` (`hud::shortcuts`).
+    /// `G` (`hud::shortcuts`). A player that did nothing is not attacked.
     #[test]
     fn the_attack_goes_through_combats_order_messages() {
-        let (app, target) = app_with_slot(ACTION_COMMAND_AUTO_ATTACK, true);
-        let orders: Vec<_> = app
-            .world()
-            .resource::<Messages<AttackOrder>>()
-            .iter_current_update_messages()
-            .map(|order| order.0)
-            .collect();
-        assert_eq!(orders, vec![target.unwrap()]);
-        assert!(
-            menu_actions(&app).is_empty(),
-            "no menu action for an attack"
-        );
+        for (kind, attacks) in [(RemoteEntity::Monster, true), (RemoteEntity::Player, false)] {
+            let (app, target) = app_with_slot(ACTION_COMMAND_AUTO_ATTACK, Some(kind));
+            let orders: Vec<_> = app
+                .world()
+                .resource::<Messages<AttackOrder>>()
+                .iter_current_update_messages()
+                .map(|order| order.0)
+                .collect();
+            let expected = target.filter(|_| attacks);
+            assert_eq!(orders, expected.into_iter().collect::<Vec<_>>());
+            assert!(
+                menu_actions(&app).is_empty(),
+                "no menu action for an attack"
+            );
+        }
     }
 
     #[test]
     fn auto_run_sends_the_character_the_way_it_looks() {
-        let (app, _) = app_with_slot(ACTION_COMMAND_AUTO_RUN, false);
+        let (app, _) = app_with_slot(ACTION_COMMAND_AUTO_RUN, None);
         let orders = app.world().resource::<Messages<PlayerMoveOrder>>();
         let orders = orders.iter_current_update_messages();
         let goals: Vec<_> = orders.map(|order| order.0).collect();
         assert_eq!(goals, [ahead(Vec3::ZERO, Vec3::NEG_Z)]);
+    }
+
+    #[test]
+    fn the_charm_among_the_emotes_goes_to_the_pet() {
+        let (mut app, _) = app_with_slot(ACTION_COMMAND_CHARM, false);
+        let mut orders = app.world_mut().resource_mut::<Messages<CosOrder>>();
+        assert_eq!(orders.drain().collect::<Vec<_>>(), [CosOrder::Charm]);
     }
 
     /// Without a selection every wired slot must stay silent on the wire — a
@@ -1006,7 +1031,7 @@ mod test {
             ACTION_COMMAND_EXCHANGE,
             ACTION_COMMAND_PARTY,
         ] {
-            let (app, _) = app_with_slot(command_id, false);
+            let (app, _) = app_with_slot(command_id, None);
             assert!(
                 menu_actions(&app).is_empty(),
                 "command {command_id} sent a menu action with no target"
@@ -1034,6 +1059,8 @@ mod test {
             (1007, SlotVerb::OnTarget(TargetVerb::Party)),
             (1008, SlotVerb::OnSelf(SelfVerb::PickUp)),
             (1017, SlotVerb::OnSelf(SelfVerb::FreePvp)),
+            // It lies in the emote panel, and must not pick up a neighbour's code.
+            (5000, SlotVerb::OnPet(CosOrder::Charm)),
             // the menu rows by their authored `nifundermenubar.2dt` button ids
             (1009, SlotVerb::MenuRow(117)),
             (1010, SlotVerb::MenuRow(114)),
@@ -1058,12 +1085,8 @@ mod test {
                 "command {id}"
             );
         }
-        // Authored rows with no sourced path at all. 5000 sits in the emote
-        // panel but is the COS charm, not an emote — it must not pick up a
-        // neighbour's code.
-        for id in [1015, 5000] {
-            assert_eq!(verb_for(id), SlotVerb::Unwired, "command {id}");
-        }
+        // An authored row with no sourced path at all.
+        assert_eq!(verb_for(1015), SlotVerb::Unwired);
     }
 
     #[test]
@@ -1103,10 +1126,10 @@ mod test {
                 .drain()
                 .count()
         };
-        let (mut app, _) = app_with_slot(ACTION_COMMAND_ALCHEMY, false);
+        let (mut app, _) = app_with_slot(ACTION_COMMAND_ALCHEMY, None);
         assert!(app.world().resource::<AlchemyState>().open);
         assert_eq!(said(&mut app), 0);
-        let (mut app, _) = app_with_slot(1015, false);
+        let (mut app, _) = app_with_slot(1015, None);
         assert_eq!(said(&mut app), 1);
     }
 }

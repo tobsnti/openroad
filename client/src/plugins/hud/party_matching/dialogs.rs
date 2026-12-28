@@ -29,27 +29,30 @@ use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::text::{EditableText, TextCursorStyle};
+use bevy::text::{EditableText, LineHeight, TextCursorStyle};
 use bevy::ui_widgets::{Activate, Button, TextInput};
 
 use packets::agent::party::{
     PartyMatchCreationRequest, PartyMatchEditedRequest, PartyMatchJoinResponse, PartySetup,
-    PARTY_PURPOSE_HUNTING, PARTY_PURPOSE_THIEF, PARTY_PURPOSE_TRADER,
+    PARTY_PURPOSE_HUNTING, PARTY_PURPOSE_QUEST, PARTY_PURPOSE_THIEF, PARTY_PURPOSE_TRADER,
 };
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
+use crate::plugins::hud::community::page::text_font;
 use crate::plugins::hud::focus::{HudDialog, HudWindow};
-use crate::plugins::hud::game_window::{abs_node, box_ground, spawn_nine_slice};
+use crate::plugins::hud::game_window::{abs_node, box_ground, spawn_nine_slice, text_line};
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{modal_plate_node, modal_scrim_node, spawn_modal_frame};
 use crate::plugins::hud::party::model::effective_setup;
 use crate::plugins::hud::party::ui::PartyWindowRequest;
-use crate::plugins::hud::party_matching::model::{MatchDialog, PartyMatchState};
+use crate::plugins::hud::party_matching::model::{MatchDialog, PartyMatchState, NO_TITLE};
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::unavailable::Unavailable;
-use crate::plugins::net::party::{PartyCreateSetup, PartyRoster};
+use crate::plugins::net::party::{report_of, PartyCreateSetup, PartyRoster};
 use crate::plugins::textdata::{ClientMasteryData, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::{ImageButtonStyle, TargetColor};
 
@@ -187,10 +190,8 @@ struct PurposeOption(u8);
 #[derive(Component)]
 struct PartyTitleInput;
 
-/// Vertically centres the 8.5px title text in the 17px field — the same job
-/// `ui_v2::widgets::INPUT_PAD_TOP` does for the 12px login inputs, recomputed
-/// for this field's own size rather than borrowed.
-const TITLE_PAD_TOP: f32 = 2.0;
+/// Vertically centres the 12px title text in the 17px field.
+const TITLE_PAD_TOP: f32 = 2.5;
 
 /// The register dialog's read-only sharing row, made clickable.
 ///
@@ -300,12 +301,6 @@ pub fn sync_match_dialogs(
         return;
     };
     let s = hud_scale();
-    let font = |size: f32| TextFont {
-        font: fonts.two.clone().into(),
-        font_size: FontSize::Px(text_px(size, s)),
-        ..default()
-    };
-
     let (plate_w, plate_h) = match &state.dialog {
         MatchDialog::Register { .. } => (FORM_W, REGISTER_H),
         MatchDialog::Auto => (FORM_W, AUTO_H),
@@ -341,11 +336,10 @@ pub fn sync_match_dialogs(
                             &ui_strings,
                             &state,
                             editing.is_some(),
-                            &font,
                             s,
                         ),
                         MatchDialog::Auto => {
-                            build_auto(plate, &asset_server, &fonts, &ui_strings, &state, &font, s)
+                            build_auto(plate, &asset_server, &fonts, &ui_strings, &state, s)
                         }
                         MatchDialog::ReqJoin(notify) => build_reqjoin(
                             plate,
@@ -354,18 +348,11 @@ pub fn sync_match_dialogs(
                             &ui_strings,
                             &mastery_data,
                             notify,
-                            &font,
                             s,
                         ),
-                        MatchDialog::JoinProgress { elapsed, .. } => build_progress(
-                            plate,
-                            &asset_server,
-                            &fonts,
-                            &ui_strings,
-                            *elapsed,
-                            &font,
-                            s,
-                        ),
+                        MatchDialog::JoinProgress { elapsed, .. } => {
+                            build_progress(plate, &asset_server, &fonts, &ui_strings, *elapsed, s)
+                        }
                         MatchDialog::None => KeyButtons::default(),
                     };
                 });
@@ -426,7 +413,6 @@ const PURPOSES: [(u8, &str, &str); 3] = [
     ),
 ];
 
-#[allow(clippy::too_many_arguments)]
 /// The `(key, fallback)` pair each half of the register dialog's section 3
 /// renders, chosen by the sharing byte.
 ///
@@ -452,6 +438,23 @@ fn sharing_labels(setup: u8) -> [(&'static str, &'static str); 2] {
     ]
 }
 
+/// The title a new entry starts with, by its purpose. The numbers of the keys do not follow the
+/// order of the purposes [F OpenVSRO, e404152d5: CIFPartyMatchRegister::OnPurposeChanged]. The
+/// English is ours, for where no textdata is loaded.
+fn default_title(purpose: u8, ui_strings: &ClientUiStrings) -> String {
+    let (key, english) = match purpose {
+        PARTY_PURPOSE_HUNTING => ("UIIT_MSG_PARTYMATCH_RECORD_DEFAULT1", "Let's go hunting!"),
+        PARTY_PURPOSE_TRADER => (
+            "UIIT_MSG_PARTYMATCH_RECORD_DEFAULT2",
+            "Let's trade together!",
+        ),
+        PARTY_PURPOSE_QUEST => ("UIIT_MSG_PARTYMATCH_RECORD_DEFAULT3", "Let's do quests!"),
+        PARTY_PURPOSE_THIEF => ("UIIT_MSG_PARTYMATCH_RECORD_DEFAULT4", "Thieves, unite!"),
+        _ => return String::new(),
+    };
+    ui_strings.get_message_or(key, english)
+}
+
 fn build_register(
     plate: &mut RelatedSpawnerCommands<ChildOf>,
     asset_server: &AssetServer,
@@ -459,7 +462,6 @@ fn build_register(
     ui_strings: &ClientUiStrings,
     state: &PartyMatchState,
     editing: bool,
-    font: &impl Fn(f32) -> TextFont,
     s: f32,
 ) -> KeyButtons {
     let captions = [
@@ -471,15 +473,22 @@ fn build_register(
         spawn_section(
             plate,
             asset_server,
+            fonts,
             index,
             SECTION_FRAME_H,
             ui_strings.get_or(key, fallback),
-            font(8.5),
             s,
         );
     }
 
-    spawn_purpose_group(plate, asset_server, ui_strings, state.form.purpose, font, s);
+    spawn_purpose_group(
+        plate,
+        asset_server,
+        fonts,
+        ui_strings,
+        state.form.purpose,
+        s,
+    );
 
     // Section 2 — the level range.
     for (label_rect, field_rect, key, fallback, value) in [
@@ -499,11 +508,9 @@ fn build_register(
         ),
     ] {
         plate.spawn((
-            Text::new(ui_strings.get_or(key, fallback).to_string()),
-            font(8.5),
+            Text::new(ui_strings.get_or(key, fallback)),
             TextColor(LABEL_COLOR),
-            abs_node(label_rect, s),
-            Pickable::IGNORE,
+            text_line(fonts, 0, Justify::Right, label_rect),
         ));
         plate.spawn((
             abs_node(field_rect, s),
@@ -516,11 +523,8 @@ fn build_register(
         ));
         plate.spawn((
             Text::new(value.to_string()),
-            font(8.5),
             TextColor(Color::WHITE),
-            TextLayout::justify(Justify::Center),
-            abs_node((field_rect.0, field_rect.1 + 2.0, field_rect.2, 11.0), s),
-            Pickable::IGNORE,
+            text_line(fonts, 0, Justify::Center, field_rect),
         ));
     }
 
@@ -542,10 +546,8 @@ fn build_register(
         plate.spawn((
             SharingLine(line),
             Text::default(),
-            font(8.5),
             TextColor(LABEL_COLOR),
-            abs_node(text_rect, s),
-            Pickable::IGNORE,
+            text_line(fonts, 0, Justify::Left, text_rect),
         ));
     }
 
@@ -568,36 +570,22 @@ fn build_register(
         .observe(on_open_party_mode)
         .with_children(|row| {
             row.spawn((
-                Text::new(
-                    ui_strings
-                        .get_or("UIIT_CTL_PARTY_SETTING", "Set")
-                        .to_string(),
-                ),
-                font(8.0),
+                Text::new(ui_strings.get_or("UIIT_CTL_PARTY_SETTING", "Set")),
                 TextColor(LABEL_COLOR),
-                TextLayout::justify(Justify::Right),
-                Node {
-                    position_type: PositionType::Absolute,
-                    right: Val::Px(6.0 * s),
-                    top: Val::Px(4.0 * s),
-                    width: Val::Px(40.0 * s),
-                    ..default()
-                },
-                Pickable::IGNORE,
+                text_line(
+                    fonts,
+                    0,
+                    Justify::Right,
+                    (SECTION_FRAME_W - 46.0, 1.0, 40.0, 14.0),
+                ),
             ));
         });
 
     // Section 4 — the title.
     plate.spawn((
-        Text::new(
-            ui_strings
-                .get_or("UIIT_STT_LETTER_TITLE", "Title")
-                .to_string(),
-        ),
-        font(8.5),
+        Text::new(ui_strings.get_or("UIIT_STT_LETTER_TITLE", "Title")),
         TextColor(LABEL_COLOR),
-        abs_node(TITLE_CAPTION, s),
-        Pickable::IGNORE,
+        text_line(fonts, 0, Justify::Left, TITLE_CAPTION),
     ));
     spawn_nine_slice(
         plate,
@@ -607,6 +595,12 @@ fn build_register(
         8.0,
         s,
     );
+    // A new entry starts with the title of its purpose, a change with the entry's own.
+    let title = if editing {
+        state.form.title.clone()
+    } else {
+        default_title(state.form.purpose, ui_strings)
+    };
     // A real input, not a readout. This was a plain `Text`, so the party title
     // could never be typed — which also made the Change-entry flow untestable,
     // since there was nothing to edit. The component set is the one
@@ -625,9 +619,10 @@ fn build_register(
         EditableText {
             visible_lines: Some(1.0),
             allow_newlines: false,
-            ..EditableText::new(state.form.title.clone())
+            ..EditableText::new(title)
         },
-        font(8.5),
+        text_font(fonts, s),
+        LineHeight::Px(text_px(font_index_px(0), s)),
         TextColor(Color::WHITE),
         TargetColor(Srgba::WHITE),
         TextCursorStyle {
@@ -661,14 +656,12 @@ fn build_register(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn build_auto(
     plate: &mut RelatedSpawnerCommands<ChildOf>,
     asset_server: &AssetServer,
     fonts: &FontAssets,
     ui_strings: &ClientUiStrings,
     state: &PartyMatchState,
-    font: &impl Fn(f32) -> TextFont,
     s: f32,
 ) -> KeyButtons {
     let captions = [
@@ -685,15 +678,22 @@ fn build_auto(
         spawn_section(
             plate,
             asset_server,
+            fonts,
             index,
             height,
             ui_strings.get_or(key, fallback),
-            font(8.5),
             s,
         );
     }
 
-    spawn_purpose_group(plate, asset_server, ui_strings, state.form.purpose, font, s);
+    spawn_purpose_group(
+        plate,
+        asset_server,
+        fonts,
+        ui_strings,
+        state.form.purpose,
+        s,
+    );
 
     // Section 2 — the race preference, three options in one group container.
     // Corpus keys, not invented ones: `..._RECORD_RACE_CHN/_EUR/_OPEN` appear
@@ -715,10 +715,10 @@ fn build_auto(
         spawn_radio_row(
             plate,
             asset_server,
+            fonts,
             rect,
             ui_strings.get_or(key, fallback),
             state.form.race == *value,
-            font(8.5),
             s,
         );
     }
@@ -741,7 +741,6 @@ fn build_auto(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn build_reqjoin(
     plate: &mut RelatedSpawnerCommands<ChildOf>,
     asset_server: &AssetServer,
@@ -749,7 +748,6 @@ fn build_reqjoin(
     ui_strings: &ClientUiStrings,
     mastery_data: &ClientMasteryData,
     notify: &packets::agent::party::PartyMatchJoinNotify,
-    font: &impl Fn(f32) -> TextFont,
     s: f32,
 ) -> KeyButtons {
     let name = notify.applicant.name.clone().unwrap_or_default();
@@ -761,22 +759,17 @@ fn build_reqjoin(
         .replace("%s", &name);
     plate.spawn((
         Text::new(description),
-        font(9.0),
+        text_font(fonts, s),
+        TextLayout::justify(Justify::Center),
         TextColor(Color::WHITE),
         abs_node(REQJOIN_DESC, s),
         Pickable::IGNORE,
     ));
 
     plate.spawn((
-        Text::new(
-            ui_strings
-                .get_or("UIIT_STT_PARTYMATCH_JOINREQUEST_MASTERY", "Mastery")
-                .to_string(),
-        ),
-        font(8.5),
+        Text::new(ui_strings.get_or("UIIT_STT_PARTYMATCH_JOINREQUEST_MASTERY", "Mastery")),
         TextColor(LABEL_COLOR),
-        abs_node(REQJOIN_MASTERY_LABEL, s),
-        Pickable::IGNORE,
+        text_line(fonts, 0, Justify::Right, REQJOIN_MASTERY_LABEL),
     ));
     let masteries = [notify.mastery_primary, notify.mastery_secondary];
     for index in 0..2 {
@@ -845,18 +838,14 @@ fn build_reqjoin(
     for (index, (key, fallback, value)) in rows.iter().enumerate() {
         let (label_rect, value_rect) = REQJOIN_ROWS[index];
         plate.spawn((
-            Text::new(ui_strings.get_or(key, fallback).to_string()),
-            font(8.5),
+            Text::new(ui_strings.get_or(key, fallback)),
             TextColor(LABEL_COLOR),
-            abs_node(label_rect, s),
-            Pickable::IGNORE,
+            text_line(fonts, 0, Justify::Right, label_rect),
         ));
         plate.spawn((
-            Text::new(value.clone()),
-            font(8.5),
+            Text::new(value),
             TextColor(Color::WHITE),
-            abs_node(value_rect, s),
-            Pickable::IGNORE,
+            text_line(fonts, 0, Justify::Right, value_rect),
         ));
     }
 
@@ -883,14 +872,12 @@ fn build_reqjoin(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn build_progress(
     plate: &mut RelatedSpawnerCommands<ChildOf>,
     asset_server: &AssetServer,
     fonts: &FontAssets,
     ui_strings: &ClientUiStrings,
     elapsed: f32,
-    font: &impl Fn(f32) -> TextFont,
     s: f32,
 ) -> KeyButtons {
     plate.spawn(box_ground(asset_server, PROGRESS_BG, s));
@@ -900,7 +887,8 @@ fn build_progress(
                 .get_plain_or("UIIT_STT_PARTYMATCH_JOIN_PROGRESS", "Joining...")
                 .replace("%s", ""),
         ),
-        font(9.0),
+        text_font(fonts, s),
+        TextLayout::justify(Justify::Center),
         TextColor(Color::WHITE),
         abs_node(PROGRESS_DESC, s),
         Pickable::IGNORE,
@@ -972,10 +960,10 @@ fn build_progress(
 fn spawn_section(
     plate: &mut RelatedSpawnerCommands<ChildOf>,
     asset_server: &AssetServer,
+    fonts: &FontAssets,
     index: usize,
     frame_h: f32,
     caption: &str,
-    font: TextFont,
     s: f32,
 ) {
     plate.spawn((
@@ -988,19 +976,19 @@ fn spawn_section(
         Pickable::IGNORE,
     ));
     plate.spawn((
-        Text::new(caption.to_string()),
-        font,
+        Text::new(caption),
         TextColor(LABEL_COLOR),
-        abs_node(
+        text_line(
+            fonts,
+            0,
+            Justify::Left,
             (
                 CAPTION_RECT.0,
                 SECTION_CAPTIONS[index],
                 CAPTION_RECT.2,
                 CAPTION_RECT.3,
             ),
-            s,
         ),
-        Pickable::IGNORE,
     ));
     spawn_nine_slice(
         plate,
@@ -1021,9 +1009,9 @@ fn spawn_section(
 fn spawn_purpose_group(
     plate: &mut RelatedSpawnerCommands<ChildOf>,
     asset_server: &AssetServer,
+    fonts: &FontAssets,
     ui_strings: &ClientUiStrings,
     selected: u8,
-    font: &impl Fn(f32) -> TextFont,
     s: f32,
 ) {
     for (index, (value, key, fallback)) in PURPOSES.iter().enumerate() {
@@ -1058,17 +1046,9 @@ fn spawn_purpose_group(
                 Pickable::IGNORE,
             ));
             row.spawn((
-                Text::new(ui_strings.get_or(key, fallback).to_string()),
-                font(8.5),
+                Text::new(ui_strings.get_or(key, fallback)),
                 TextColor(Color::WHITE),
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(20.0 * s),
-                    top: Val::Px(2.0 * s),
-                    width: Val::Px(68.0 * s),
-                    ..default()
-                },
-                Pickable::IGNORE,
+                text_line(fonts, 0, Justify::Left, (20.0, 0.0, rect.2 - 20.0, rect.3)),
             ));
         });
     }
@@ -1078,10 +1058,10 @@ fn spawn_purpose_group(
 fn spawn_radio_row(
     plate: &mut RelatedSpawnerCommands<ChildOf>,
     asset_server: &AssetServer,
+    fonts: &FontAssets,
     rect: (f32, f32, f32, f32),
     label: &str,
     selected: bool,
-    font: TextFont,
     s: f32,
 ) {
     plate.spawn((
@@ -1094,11 +1074,14 @@ fn spawn_radio_row(
         Pickable::IGNORE,
     ));
     plate.spawn((
-        Text::new(label.to_string()),
-        font,
+        Text::new(label),
         TextColor(Color::WHITE),
-        abs_node((rect.0 + 20.0, rect.1 + 2.0, rect.2 - 20.0, 11.0), s),
-        Pickable::IGNORE,
+        text_line(
+            fonts,
+            0,
+            Justify::Left,
+            (rect.0 + 20.0, rect.1, rect.2 - 20.0, rect.3),
+        ),
     ));
 }
 
@@ -1148,22 +1131,9 @@ fn spawn_footer(
         }
         spawned.with_children(|button| {
             button.spawn((
-                Text::new(ui_strings.get_or(key, fallback).to_string()),
-                TextFont {
-                    font: fonts.two.clone().into(),
-                    font_size: FontSize::Px(text_px(8.5, s)),
-                    ..default()
-                },
+                Text::new(ui_strings.get_or(key, fallback)),
                 TextColor(Color::WHITE),
-                TextLayout::justify(Justify::Center),
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(0.0),
-                    top: Val::Px(6.0 * s),
-                    width: Val::Px(rect.2 * s),
-                    ..default()
-                },
-                Pickable::IGNORE,
+                text_line(fonts, 0, Justify::Center, (0.0, 0.0, rect.2, rect.3)),
             ));
         });
     }
@@ -1199,6 +1169,7 @@ fn on_dialog_button(
     title: Query<&EditableText, With<PartyTitleInput>>,
     tables: Res<Tables>,
     mut unavailable: MessageWriter<Unavailable>,
+    mut log: Option<ResMut<SystemMessageLog>>,
 ) {
     let ui_strings = &tables.ui_strings;
     let Ok(button) = buttons.get(activate.entity) else {
@@ -1221,6 +1192,11 @@ fn on_dialog_button(
                 }
             }
             let form = state.form.clone();
+            // The dialog stays up, as in the original, and nothing goes out.
+            if form.title.is_empty() {
+                report_of(&mut log, Some(ui_strings), NO_TITLE, &[]);
+                return;
+            }
             let setup = effective_setup(
                 roster.as_deref(),
                 pending.map(|pending| pending.0).unwrap_or_default(),
@@ -1279,7 +1255,54 @@ fn on_dialog_button(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::net::connection::{AgentConnection, SilkroadConnection};
+    use crate::net::out::queued;
     use packets::agent::party::{PartyData, PartyMemberCore, PartyMemberMask};
+
+    /// The numbers of the keys do not follow the order of the purposes.
+    #[test]
+    fn each_purpose_starts_with_its_own_title() {
+        let strings = ClientUiStrings::from_rows(&[
+            ("UIIT_MSG_PARTYMATCH_RECORD_DEFAULT1", "one"),
+            ("UIIT_MSG_PARTYMATCH_RECORD_DEFAULT2", "two"),
+            ("UIIT_MSG_PARTYMATCH_RECORD_DEFAULT3", "three"),
+            ("UIIT_MSG_PARTYMATCH_RECORD_DEFAULT4", "four"),
+        ]);
+        let purposes = [
+            PARTY_PURPOSE_HUNTING,
+            PARTY_PURPOSE_TRADER,
+            PARTY_PURPOSE_QUEST,
+            PARTY_PURPOSE_THIEF,
+        ];
+        let titles = purposes.map(|purpose| default_title(purpose, &strings));
+        assert_eq!(titles, ["one", "two", "three", "four"]);
+    }
+
+    /// A party without a title is not put up: the player is told, and nothing goes out.
+    #[test]
+    fn a_party_without_a_title_is_not_put_up() {
+        let pressed = |typed: &str| {
+            let mut app = App::new();
+            app.init_resource::<PartyMatchState>()
+                .init_resource::<SystemMessageLog>()
+                .init_resource::<Tables>()
+                .add_message::<Unavailable>();
+            let (connection, _peer) = SilkroadConnection::loopback();
+            app.world_mut().spawn((connection, AgentConnection));
+            let field = (PartyTitleInput, EditableText::new(typed));
+            app.world_mut().spawn(field);
+            let ok = app
+                .world_mut()
+                .spawn(DialogButton::RegisterOk)
+                .observe(on_dialog_button)
+                .id();
+            app.world_mut().trigger(Activate { entity: ok });
+            let told = app.world().resource::<SystemMessageLog>().len();
+            (queued::<AgentConnection>(app.world_mut()).len(), told)
+        };
+        assert_eq!(pressed(" "), (0, 1));
+        assert_eq!(pressed("Hunt"), (1, 0));
+    }
 
     fn roster_with(setup: u8) -> PartyRoster {
         let mut roster = PartyRoster::default();

@@ -156,13 +156,7 @@ const BEND: [(f32, f32, f32); 7] = [
 /// `rooms` of a dungeon, 40 units long each. Hero stands in the first and a
 /// Mangnyang in the last.
 fn dungeon(rooms: &[(f32, f32, f32)]) -> (RefData, Character) {
-    let at = |&(x, y, z): &(f32, f32, f32)| Position {
-        region: 0x8001,
-        x,
-        y,
-        z,
-        heading: 0,
-    };
+    let at = |&(x, y, z): &(f32, f32, f32)| Position::at(0x8001, x, y, z);
     let (x, y, z) = rooms[rooms.len() - 1];
     let mut refdata = lair(&format!("1933\t-32767\t{x}\t{y}\t{z}\r\n"), "0");
     let floors = rooms.iter().map(at);

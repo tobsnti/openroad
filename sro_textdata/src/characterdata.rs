@@ -193,6 +193,19 @@ pub fn hp_factor(rarity: u8) -> u32 {
     }
 }
 
+/// What a structure of a fortress is. The rows without HP are places where a defence or a command
+/// post can be built.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StructureKind {
+    /// `STRUCTURE_FORT_STONE_*`: the guild that destroys it takes the fortress.
+    Heart,
+    Tower,
+    Gate,
+    Defence,
+    CommandPost,
+    Barricade,
+}
+
 impl CharacterDataRow {
     /// The `.bsr` model path, or `None` when the row has no own model — the
     /// column is `xxx`/blank for summon clones and invisible helpers (e.g.
@@ -411,6 +424,19 @@ impl CharacterDataRow {
     pub fn cos_kind(&self) -> Option<CosKind> {
         match self.type_ids() {
             Some((1, 2, 3, tid4)) => CosKind::from_type_id4(tid4 as u8),
+            _ => None,
+        }
+    }
+
+    /// What structure of a fortress the row is (`TID1/2/3 == 1/2/5`).
+    pub fn structure_kind(&self) -> Option<StructureKind> {
+        match self.type_ids()? {
+            (1, 2, 5, 1) => Some(StructureKind::Heart),
+            (1, 2, 5, 2) => Some(StructureKind::Tower),
+            (1, 2, 5, 3) => Some(StructureKind::Gate),
+            (1, 2, 5, 4) => Some(StructureKind::Defence),
+            (1, 2, 5, 5) => Some(StructureKind::CommandPost),
+            (1, 2, 5, 6) => Some(StructureKind::Barricade),
             _ => None,
         }
     }

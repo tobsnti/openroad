@@ -1,64 +1,111 @@
 //! Whom of the characters and their pets the player may attack: who wears another cape, or
-//! the suit of the other side of the jobs, or is of a guild that the player's is at war with.
-//! That a foe is of its party or in a town, the server says.
+//! the suit of the other side of the jobs, is of a guild that the player's is at war with, or
+//! did something to others itself. With Alt held it is everybody else, too, and the player is
+//! such a one then. That a foe is of its party or in a town, the server says.
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use packets::agent::cape::Cape;
 use packets::agent::job::Job;
+use packets::agent::murder::Mark;
 use packets::agent::pet::CosKind;
 use packets::agent::spawn_reader::GuildTag;
 
 use crate::plugins::capes::WornCape;
 use crate::plugins::combat::Fallen;
 use crate::plugins::cos::CosEntity;
-use crate::plugins::net::entities::NetworkEntities;
+use crate::plugins::murder::Marked;
+use crate::plugins::net::entities::{NetworkEntities, RemoteEntity};
 use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::player::Player;
 
 /// The job whose suit a character wears. Who wears none has no such component. That of a
-/// pet is what its owner wore when it came into view.
+/// pet is what its owner wears (0x30CA).
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WornSuit(pub Job);
 
+/// What a character is to the player.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    /// The player itself, or one in the same cape or of the same side of the jobs.
+    Friend,
+    /// Nothing is between the two.
+    Stranger,
+    /// A foe by its cape, its job or its guild.
+    Foe,
+    /// Anybody may attack it for what it did.
+    Outlaw(Mark),
+}
+
 type Worn = (Option<&'static WornCape>, Option<&'static WornSuit>);
+type Kind = (Option<&'static RemoteEntity>, Option<&'static CosEntity>);
 
 #[derive(SystemParam)]
 pub struct Foes<'w, 's> {
     own: Query<'w, 's, Entity, With<Player>>,
-    alive: Query<'w, 's, Option<&'static CosEntity>, Without<Fallen>>,
+    alive: Query<'w, 's, Kind, Without<Fallen>>,
+    pets: Query<'w, 's, &'static CosEntity>,
     worn: Query<'w, 's, Worn>,
     guilds: Query<'w, 's, &'static GuildTag>,
+    marks: Query<'w, 's, &'static Marked>,
     entities: Res<'w, NetworkEntities>,
     roster: Res<'w, GuildRoster>,
+    keys: Res<'w, ButtonInput<KeyCode>>,
 }
 
 impl Foes<'_, '_> {
-    /// Whether the player may attack `who`. A pet counts as its owner, a dead one too, but
-    /// nobody attacks a grab pet [F OpenVSRO, e404152d5].
+    /// Whether the player attacks `who` by a click or a skill: a monster, a foe, or with Alt
+    /// held a stranger. Nobody attacks a grab pet [F OpenVSRO, e404152d5].
     pub fn contains(&self, who: Entity) -> bool {
-        let (Ok(own), Ok(pet)) = (self.own.single(), self.alive.get(who)) else {
+        let Ok((kind, pet)) = self.alive.get(who) else {
             return false;
         };
         if pet.is_some_and(|pet| pet.kind == CosKind::GrabPet) {
             return false;
         }
+        match (kind, self.standing(who)) {
+            (Some(RemoteEntity::Monster), _) => true,
+            (_, Standing::Foe | Standing::Outlaw(_)) => true,
+            (Some(RemoteEntity::Player), Standing::Stranger) => self.forced(),
+            (_, Standing::Stranger) => pet.is_some() && self.forced(),
+            (_, Standing::Friend) => false,
+        }
+    }
+
+    /// Whether Alt is held, by which the player attacks who did nothing
+    /// [F OpenVSRO, e404152d5].
+    pub fn forced(&self) -> bool {
+        self.keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight])
+    }
+
+    /// What `who` is to the player. A pet counts as its owner, a dead one too.
+    pub fn standing(&self, who: Entity) -> Standing {
+        let pet = self.pets.get(who).ok();
         let owner = pet.and_then(|pet| self.entities.get(pet.owner_uid?));
         let who = owner.unwrap_or(who);
-        let (Ok(worn), Ok(other)) = (self.worn.get(own), self.worn.get(who)) else {
-            return false;
+        let own = self.own.single().ok();
+        if own == Some(who) {
+            return Standing::Friend;
+        }
+        let worn = own.and_then(|own| self.worn.get(own).ok());
+        let (Some(worn), Ok(other)) = (worn, self.worn.get(who)) else {
+            return Standing::Stranger;
         };
-        // two capes or two suits decide before the war of the guilds
+        let at_war = || {
+            let guild = self.guilds.get(who);
+            guild.is_ok_and(|guild| self.roster.is_enemy(&guild.name))
+        };
+        // two capes or two suits decide before the war of the guilds and what it did
         match (worn.0.zip(other.0), worn.1.zip(other.1)) {
-            _ if who == own => false,
-            (_, Some((own, other))) if by_suit(own, other) => true,
-            (Some((own, other)), _) => by_cape(own, other),
-            (None, Some(_)) => false,
+            (_, Some((own, other))) if by_suit(own, other) => Standing::Foe,
+            (Some((own, other)), _) if by_cape(own, other) => Standing::Foe,
+            (None, None) if at_war() => Standing::Foe,
             (None, None) => {
-                let guild = self.guilds.get(who);
-                guild.is_ok_and(|guild| self.roster.is_enemy(&guild.name))
+                let mark = self.marks.get(who);
+                mark.map_or(Standing::Stranger, |mark| Standing::Outlaw(mark.0))
             }
+            _ => Standing::Friend,
         }
     }
 }
@@ -86,7 +133,8 @@ mod tests {
     fn app() -> App {
         let mut app = App::new();
         app.add_plugins(NetworkEntitiesPlugin)
-            .init_resource::<GuildRoster>();
+            .init_resource::<GuildRoster>()
+            .init_resource::<ButtonInput<KeyCode>>();
         app
     }
 
@@ -163,5 +211,35 @@ mod tests {
             app.world_mut().entity_mut(who).insert(WornCape(Cape::Red));
         }
         assert!(!is_foe(&mut app, wolf));
+    }
+
+    /// With Alt held the player attacks who did nothing, too, and its pets, but neither its
+    /// own pet nor who wears its cape.
+    #[test]
+    fn who_did_something_is_an_outlaw_and_alt_strikes_the_others() {
+        let mut app = app();
+        let world = app.world_mut();
+        let own = world.spawn((Player, NetworkId(1))).id();
+        let other = |uid| (RemoteEntity::Player, NetworkId(uid));
+        let outlaw = world.spawn((other(2), Marked(Mark::Assaulter))).id();
+        let stranger = world.spawn(other(3)).id();
+        let mut pet = |owner| {
+            let owner_uid = Some(owner);
+            let kind = CosKind::GrowthPet;
+            world.spawn(CosEntity { kind, owner_uid }).id()
+        };
+        let [mine, theirs] = [1, 3].map(&mut pet);
+        let shopkeeper = world.spawn(RemoteEntity::Npc).id();
+        let all = [outlaw, stranger, mine, theirs, shopkeeper];
+        let foes = |app: &mut App| all.map(|who| is_foe(app, who));
+
+        assert_eq!(foes(&mut app), [true, false, false, false, false]);
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(KeyCode::AltLeft);
+        assert_eq!(foes(&mut app), [true, true, false, true, false]);
+        for who in [own, outlaw, stranger] {
+            app.world_mut().entity_mut(who).insert(WornCape(Cape::Red));
+        }
+        assert_eq!(foes(&mut app), [false; 5]);
     }
 }

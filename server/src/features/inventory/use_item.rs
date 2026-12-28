@@ -13,7 +13,7 @@ use packets::agent::prelude::{
 use packets::Packet;
 
 use crate::features::movement::api::{motion, Motion};
-use crate::features::travel::api as travel;
+use crate::features::travel::api::{self as travel, Destination};
 use crate::outfit::worn_suit;
 use crate::registrar::{ItemUse, Phases, Registrar};
 use crate::store::{Item, BAG_START};
@@ -39,6 +39,9 @@ const SITS: u16 = 5;
 /// The refusal of a return scroll while one works [F OpenVSRO, e404152d5].
 const SCROLL_WORKS: u16 = 0x185D;
 
+/// The refusal of a return scroll for a murderer [F OpenVSRO, e404152d5].
+const MURDERER: u16 = 0x1875;
+
 /// The refusal of a return scroll for who has a transport out. The one to the
 /// thieves' den takes it along [F OpenVSRO, e404152d5].
 const HAS_TRANSPORT: u16 = 0x185E;
@@ -54,9 +57,8 @@ const DEAD: u16 = 0x1889;
 /// What a used item does.
 #[derive(Clone, Copy)]
 enum Use {
-    /// A return scroll, working its `Param1` in milliseconds, and the teleport
-    /// point it leads to, unless it is the return point.
-    Scroll(u64, Option<u32>),
+    /// A return scroll, working its `Param1` in milliseconds, and where it leads.
+    Scroll(u64, Destination),
     /// What the module does with it that has its kind.
     Module(fn(&mut World, u32, u32)),
     /// The same for an item that stays in the bag.
@@ -116,18 +118,18 @@ fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> R
 }
 
 /// Where the return scroll leads that the character `uid` reads: that to the thieves'
-/// `den` to the gate with this code name, any other to the return point (`None`).
-fn leads_to(world: &World, uid: u32, den: Option<&str>) -> Result<Option<u32>, u16> {
+/// `den` to the gate with this code name, any other to the return point.
+fn leads_to(world: &World, uid: u32, den: Option<&str>) -> Result<Destination, u16> {
     let refdata = world.refdata();
     let player = world.player(uid);
     let suit = player.and_then(|player| worn_suit(refdata, &player.character));
     match den {
         None if world.cargo(uid).is_some() => Err(HAS_TRANSPORT),
-        None => Ok(None),
+        None => Ok(Destination::ReturnPoint),
         Some(_) if suit != Some(Job::Thief) => Err(NO_THIEF),
         Some(gate) => {
             let gate = travel::gate_named(refdata.teleports(), gate);
-            gate.ok_or(travel::NO_TARGET).map(Some)
+            gate.ok_or(travel::NO_TARGET).map(Destination::Point)
         }
     }
 }
@@ -156,6 +158,7 @@ fn take(world: &mut World, uid: u32, slot: u8, on: Option<u32>) -> Result<(u32, 
     let usage = match scroll {
         Some(_) if motion(world, uid) == Motion::Sits => return Err(SITS),
         Some(_) if travel::scroll_works(world, uid) => return Err(SCROLL_WORKS),
+        Some(_) if world.is_murderer(uid) => return Err(MURDERER),
         Some(ms) => Use::Scroll(ms, leads_to(world, uid, den)?),
         None => match world.item_use(ref_id).ok_or(CANNOT_BE_USED)? {
             ItemUse::Up { may, used } => {

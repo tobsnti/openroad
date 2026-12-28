@@ -5,6 +5,7 @@ use packets::agent::ingame::CharacterDied;
 use super::super::loss::lost;
 use super::{add_goods, bag, goods, hero, FIREWORK, FOR_A_QUEST, POTION, RARE_BLADE};
 use crate::features::combat::api::strike;
+use crate::features::murder::testing::guilty;
 use crate::features::testing::fight::{lair, MANGNYANG};
 use crate::features::testing::{character, frames, item_log, opcodes, shard};
 use crate::persist::rows::Value;
@@ -88,8 +89,8 @@ fn six_of_101_deaths_cost_what_a_slot_holds() {
     let mut chance = fastrand::Rng::with_seed(1);
     let mut losses = [0; 4];
     for _ in 0..101_000 {
-        if let Some(at) = lost(&hero, &data, &mut chance) {
-            losses[at] += 1;
+        if let Some(slot) = lost(&hero, 0, CharacterDied::MONSTER, &data, &mut chance) {
+            losses[usize::from(slot - 13)] += 1;
         }
     }
     let [potion, blade, quest, firework] = losses;
@@ -98,5 +99,69 @@ fn six_of_101_deaths_cost_what_a_slot_holds() {
         assert!((1_384..=1_616).contains(&count), "{count}");
     }
     hero.level = 10;
-    assert!((0..1_000).all(|_| lost(&hero, &data, &mut chance).is_none()));
+    let mut none = || lost(&hero, 0, CharacterDied::MONSTER, &data, &mut chance).is_none();
+    assert!((0..1_000).all(|_| none()));
+}
+
+/// Whoever has 30,000 penalty points loses something at each death: 8 of 78 times what it wears
+/// on its head, never the weapon, and else what lies in its bag. With fewer points it loses less
+/// often. In a guild war or without any points it loses nothing that it wears.
+#[test]
+fn a_murderer_loses_more_and_first_what_it_wears() {
+    let data = goods();
+    let hero = Character {
+        level: 11,
+        equipment: vec![Item::one(0, FIREWORK), Item::one(6, FIREWORK)],
+        bag: vec![Item::one(13, POTION)],
+        ..hero()
+    };
+    let mut chance = fastrand::Rng::with_seed(1);
+    let mut losses = |points, cause| {
+        let mut losses = [0; 14];
+        for _ in 0..78_000 {
+            if let Some(slot) = lost(&hero, points, cause, &data, &mut chance) {
+                losses[usize::from(slot)] += 1;
+            }
+        }
+        [losses[0], losses[6], losses[13], losses.iter().sum()]
+    };
+    let [head, weapon, bag, all] = losses(30_000, CharacterDied::CHARACTER);
+    assert!((7_600..=8_400).contains(&head), "{head}");
+    assert_eq!((weapon, bag, all), (0, 78_000 - head, 78_000));
+    for (points, of_101) in [(29_999, 71), (14_999, 51), (3_999, 31)] {
+        let [.., all] = losses(points, CharacterDied::MONSTER);
+        let expected = 78_000 * of_101 / 101;
+        assert!((expected - 800..=expected + 800).contains(&all), "{all}");
+    }
+    assert_eq!(losses(0, CharacterDied::MONSTER)[0], 0);
+    let in_war = losses(30_000, CharacterDied::GUILD_WAR);
+    assert_eq!(in_war, [0, 0, 78_000, 78_000]);
+}
+
+/// Who sees a murderer is told what it does not wear any more, and it lies beside it.
+#[test]
+fn what_a_murderer_wore_lies_beside_it() {
+    let hero = Character {
+        level: 11,
+        equipment: vec![Item::one(0, POTION)],
+        ..hero()
+    };
+    let cast = vec![hero, character("Second", 979.0, 1419.0)];
+    let (mut world, cast) = shard(goods(), |_| {}, cast);
+    let [(s, hero), (other, _)] = cast[..] else {
+        panic!("two came in");
+    };
+    guilty(&mut world, hero, 200_000);
+    while !world.player(hero).unwrap().character.equipment.is_empty() {
+        for session in [s, other] {
+            frames(&mut world, session);
+        }
+        world.act(|world| world.died(hero, 0, CharacterDied::MONSTER));
+    }
+    let told = frames(&mut world, s);
+    assert_eq!(told.last(), Some(&(0xB034, vec![1, 7, 0])));
+    let seen = opcodes(&frames(&mut world, other));
+    assert_eq!(seen, [0x3039, 0x3015]);
+    let (_, find) = world.ground_items().next().expect("it lies there");
+    assert_eq!(find.what.ref_id(), POTION);
 }

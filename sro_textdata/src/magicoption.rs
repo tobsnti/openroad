@@ -178,6 +178,12 @@ impl MagicOptionRow {
         amounts.map(|amount| amount as u16).collect()
     }
 
+    /// How much of it a smith gives a costume: from the second of the amounts to the third
+    /// [F OpenVSRO, e404152d5], and the two are the same for all that a costume can have.
+    pub fn of_a_costume(&self) -> u16 {
+        self.amounts[1] as u16
+    }
+
     /// By how many percent an `amount` of it raises or lowers the durability its item has
     /// at most. An item that nobody can repair has much more, whatever its amount
     /// [F OpenVSRO, e404152d5].
@@ -190,11 +196,10 @@ impl MagicOptionRow {
         }
     }
 
-    /// Whether the option is an effect that has no magnitude: the luck of an avatar,
-    /// [`NOT_REPARABLE`] and what only counts how often it helps.
+    /// Whether the option is an effect that has no magnitude: [`NOT_REPARABLE`] and what
+    /// only counts how often it helps.
     fn is_flag(&self) -> bool {
-        let c = &self.codename;
-        self.counted().is_some() || c.starts_with("MATTR_AVATAR_LUCK") || c == NOT_REPARABLE
+        self.counted().is_some() || self.codename == NOT_REPARABLE
     }
 
     /// Whether the option is a **drawback** rather than a bonus — a blue line
@@ -217,9 +222,14 @@ impl MagicOptionRow {
     /// unit column, so this is classified by code name.
     pub fn is_percent(&self) -> bool {
         let c = self.codename.as_str();
+        if let Some(of_a_costume) = c.strip_prefix("MATTR_AVATAR_") {
+            let nth = ['_', '2', '3', '4'];
+            let points = ["STR", "INT", "HP", "MP"];
+            return !points.contains(&of_a_costume.trim_end_matches(nth));
+        }
         matches!(
             c,
-            "MATTR_DUR" | "MATTR_DUR_SET" | "MATTR_DEC_MAXDUR" | "MATTR_HR" | "MATTR_AVATAR_HR"
+            "MATTR_DUR" | "MATTR_DUR_SET" | "MATTR_DEC_MAXDUR" | "MATTR_HR"
         ) || c.contains("_ER")
             || c.contains("BLOCKRATE")
     }
@@ -233,6 +243,8 @@ impl MagicOptionRow {
         } else if self.is_percent() {
             let verb = if self.op.starts_with('-') {
                 "decreased"
+            } else if name == IGNORES_DEFENSE {
+                "probability"
             } else {
                 "increased"
             };
@@ -243,6 +255,9 @@ impl MagicOptionRow {
         }
     }
 }
+
+/// The one whose percentage is a chance.
+const IGNORES_DEFENSE: &str = "Ignore Monster Defense";
 
 /// English display name for a `MATTR_*` magic-option code. Set/avatar/3-job
 /// variants fold onto their base stat; unknown codes fall back to a title-cased
@@ -267,6 +282,12 @@ pub fn mattr_display(codename: &str) -> String {
         "MATTR_ER" | "MATTR_ER_SET" | "MATTR_AVATAR_ER" => "Parry Rate",
         "MATTR_HP" | "MATTR_HP_SET" | "MATTR_AVATAR_HP" => "HP",
         "MATTR_MP" | "MATTR_MP_SET" | "MATTR_AVATAR_MP" => "MP",
+        "MATTR_AVATAR_DRUA" => "Damage",
+        "MATTR_AVATAR_DARA" => "Damage Absorption",
+        "MATTR_AVATAR_MDIA"
+        | "MATTR_AVATAR_MDIA_2"
+        | "MATTR_AVATAR_MDIA_3"
+        | "MATTR_AVATAR_MDIA_4" => IGNORES_DEFENSE,
         "MATTR_AVATAR_HPRG" => "HP Recovery",
         "MATTR_AVATAR_MPRG" => "MP Recovery",
         "MATTR_REGENHPMP" => "HP/MP Recovery",
@@ -457,6 +478,26 @@ mod test {
         );
     }
 
+    /// Of what a costume can have, only STR, INT, HP and MP are points
+    /// [F OpenVSRO, e404152d5].
+    #[test]
+    fn what_a_costume_has_reads_as_a_rate_or_as_points() {
+        for (codename, amount, line) in [
+            ("MATTR_AVATAR_STR_3", 1, "STR +1"),
+            ("MATTR_AVATAR_HP", 150, "HP +150"),
+            ("MATTR_AVATAR_HPRG", 25, "HP Recovery 25% increased"),
+            ("MATTR_AVATAR_DARA", 5, "Damage Absorption 5% increased"),
+            ("MATTR_AVATAR_LUCK_2", 1, "Lucky 1% increased"),
+            (
+                "MATTR_AVATAR_MDIA_4",
+                1,
+                "Ignore Monster Defense 1% probability",
+            ),
+        ] {
+            assert_eq!(opt(codename, "+").format(amount), line);
+        }
+    }
+
     /// What helps in alchemy counts how often, and its line leaves that to who shows it.
     #[test]
     fn flag_options_omit_value() {
@@ -470,9 +511,6 @@ mod test {
         let repairs = counted(REPAIR, "rep");
         assert_eq!(repairs.counted(), Some((REPAIRS, 7)));
         assert_eq!(repairs.format(3), "Available Number of Repair");
-
-        let avatar = opt("MATTR_AVATAR_LUCK_2", "+");
-        assert_eq!((avatar.counted(), &avatar.format(1)[..]), (None, "Lucky"));
         assert_eq!(opt(NOT_REPARABLE, "+").format(1), "Not Repairable");
     }
 

@@ -2,7 +2,7 @@
 
 use crate::refdata::{Buff, Shape};
 use crate::values::maxima;
-use crate::walk::{apart, in_world};
+use crate::walk::air_distance;
 use crate::world::World;
 
 /// Whom `buff` of the character `uid` is on, and what share of its fixed HP and MP
@@ -20,13 +20,12 @@ pub(super) fn whom(world: &World, uid: u32, buff: &Buff, target: u32) -> Vec<(u3
         0 => world.comrades(uid),
         _ => {
             let all = world.players().map(|(uid, _)| uid);
-            all.filter(|other| !world.foes(uid, *other)).collect()
+            all.filter(|other| !world.shuns(uid, *other)).collect()
         }
     };
     let character = |of: u32| &world.player(of).expect("it is in the game").character;
     let around = |centre: u32| {
-        let place = |of: u32| in_world(character(of).position);
-        let far = |of: &u32| apart(place(centre), place(*of));
+        let far = |of: &u32| air_distance(character(centre).position, character(*of).position);
         let mut around = all.clone();
         let able = |of: &u32| character(*of).hp > 0 || buff.revives.is_some();
         around.retain(|of| able(of) && far(of) <= area.radius);

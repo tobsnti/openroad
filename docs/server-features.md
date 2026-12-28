@@ -317,11 +317,17 @@ A module that has something to do then registers a function.
 - `on_death`: a blow killed the character whose unique id it gets first. Then come the unique id
   of the monster or the character that struck it, and what it died of, as 0x3011 calls it. The
   character is still in the world, and what it was at is over. That is how it may lose something
-  from its bag (`server/src/features/loot/loss.rs`), and how a foe of its job gains EXP by it
-  (`server/src/features/jobs/rival.rs`).
+  from its bag (`server/src/features/loot/loss.rs`), and how a foe of its job gains EXP and
+  learns for the job by it (`server/src/features/jobs/rival.rs`).
+- `on_companion_death`: a blow killed a companion, or the mount under its rider. It gets the
+  unique ids of the character it belonged to and of the monster or the character that struck it.
 - `on_earn`: the character whose unique id it gets earned that many skill points with its
   SP-EXP, by a kill or a quest. That is how its guild gets as many
   (`server/src/features/guild/points.rs`).
+- `on_unlearn`: a potion took a level of a skill back from the character whose unique id it gets,
+  or all of it (`server/src/features/progress/withdraw.rs`). The second number is the id of the
+  skill that the character knows no more. That is how the buffs of that skill end
+  (`server/src/features/buff/cast.rs`).
 
 Who hunts together counts as one there. The party says who that is, with
 `r.hunters(hunters); // fn(&World, uid: u32) -> Option<Vec<u32>>`, and any module asks the world:
@@ -348,6 +354,44 @@ A module that keeps a character in the game says so with `r.bars_logout(barred)`
 code its logout is refused with, as the capes and the job suits do in a fight. One that keeps it
 from a place says so with `r.bars_gate(barred)`: no teleporter sends it to that teleport point
 (`server/src/features/jobs/den.rs`).
+
+### The structures of a fortress
+
+The heart, a tower or a gate of a fortress is a monster with a `structure`. It has HP and is
+struck like one, but it never moves, and it is not dead when its last HP is gone: it stays, and its
+state says that it is destroyed. The module that has the structures says so with
+`r.structures(barred, struck)` (`server/src/features/siege/`):
+
+- `barred` gives the code a character is refused with that may not strike the structure, `None` if
+  it may. It is asked before every basic attack.
+- `struck` is called when a hit has taken HP of the structure, with how many.
+
+Nobody can strike one while there is no war. The admin command `war <minutes>` begins a war for all
+fortresses, and `war end` ends it before its time.
+
+## What the operator can do
+
+The operator of the server writes a line to the admin socket (`BENCH_ADMIN`):
+
+```text
+notice <text>
+snow <on|off>
+penalty <account> <login|trade|speech> <minutes> [<reason>]
+```
+
+`notice` is read by everyone in the game, as a game master's notice is. `snow` lets it snow
+everywhere until it is turned off or the server ends. `penalty` keeps an account from logging in,
+from trading or from speaking for a while:
+
+- It counts at once, and 0 minutes end it. Who may not log in is thrown out too, and the gateway
+  tells its client the reason and the end (0xA102).
+- What a penalty bars stands in `server/src/features/penalty/mod.rs` alone. The features behind it
+  know nothing of it: `r.bars_request::<P>(barred)` has a module asked right before the handler of
+  the request `P`. What it gives is sent instead (0x3405), with the answer that the client waits
+  for. A request that lets a player speak to others or pass goods on gets a line there.
+- `world.silenced(uid)` is for words that come along with something else. The stall opens with a
+  title of the server's then (`server/src/features/stall/owner.rs`).
+- The sentences lie in the table `sentences` and outlast the process.
 
 ## Items for a quest or an event
 
@@ -392,6 +436,14 @@ r.item_look(look); // fn(&World, &Item, &mut InventoryItem)
 ```
 
 - The item's `serial` tells it from every other one, also when it changes hands.
+
+### Its guild
+
+A module that is not the guilds' own asks `world.guild_of(uid)` for the number of a character's
+guild and `world.known_guild(number)` for what others know of one: its name, its master and its
+union (`Registrar::guilds`). The fortresses do, which keep the number of the guild that holds
+each (`server/src/features/siege/`). The admin command `fortress <id> <uid>` gives a fortress to
+the guild of a character in the game, and all clients are told (0x385F).
 
 ## What a character's own client is told of it
 
@@ -443,26 +495,32 @@ r.on_talk_end(on_talk_end); // fn(&mut World, uid: u32, npc: u32)
 
 ## Which quests there are
 
-What a quest asks and gives stands in the user's own files. `server/src/quests.rs` reads it, and
-`server/src/features/quest/` plays every quest by the same rules: no quest has code of its own.
+What a quest asks and gives stands in the user's own files. `server/src/quests/read.rs` reads it,
+and `server/src/features/quest/` plays every quest by the same rules: no quest has code of its own.
+A line of its journal is a `Task`: kills, pieces of what monsters drop, or a visit to an NPC.
 
-To give another quest that asks for kills or for what monsters drop:
+To give another quest that asks for one of these:
 
 1. Add its code name to `server/data/quests.tsv`, with `-` in the other columns. Its NPC and its
    items go by that name, or the NPC by its own name in the text. The description names the
-   monsters.
-2. Run the test `the_users_quests_can_be_given` with the user's files (`OPENROAD_TEXTDATA_DIR`,
+   monsters. If it names none, the quest sends to the other NPC that the description names, and that
+   one pays for it. The items of the quest are then what the first one hands over for it.
+2. If it sends to several, or back, add a row for each visit to `server/data/quest_visits.tsv`: what
+   the NPC takes and gives, and the numbers of what it says.
+3. Run the test `the_users_quests_can_be_given` with the user's files (`OPENROAD_TEXTDATA_DIR`,
    `--ignored`). It fails if the texts leave something open, such as which monsters count, or if
    what they name is not in the world. It also fails if the quest follows one that is not in the
    list. The server does not start with such a quest, either.
-3. Read what the NPC says in the user's files. The server goes by the number of these texts, so six
-   or seven in another order need an entry.
-4. Fill the column of whatever the texts have wrong. The head of the file says how.
-5. Play the quest from its offer to its reward.
+4. Read what the NPCs say in the user's files. The server goes by the number of these texts, so the
+   usual number of them in another order needs an entry.
+5. Fill the column of whatever the texts have wrong. The head of each file says how.
+6. Play the quest from its offer to its reward.
 
-Only the kills of a quest are stored. How far it is follows from them and from the items in the
-bag (`Journal::counts` in `journal.rs`), so there is no second place that could disagree. `news.rs`
-has what the client is told when that changes.
+Only what a character did for a quest is stored: its kills, and to whom it went. How far a quest is
+follows from that and from the items in the bag (`Journal::counts` in `journal.rs`), so there is no
+second place that could disagree. `news.rs` has what the client is told when that changes, and
+`matter` in `talk.rs` says what an NPC has to do with a quest of a character: the topic of its talk
+and what it says follow from it.
 
 A kill counts for the character whose last hit it was (`hunt.rs`). Whether it was an ordinary
 monster, a champion or a giant matters only where the list tells them apart. Without the tables of
@@ -470,14 +528,21 @@ monster, a champion or a giant matters only where the list tells them apart. Wit
 asks for falls from its monsters (`gather.rs`), for the same character and only as long as it needs
 more. How often is our own choice (`CHANCE`). The NPC takes every piece of it before it pays.
 
+An NPC that a quest sends to has nothing to say without what it is to be brought (`visit.rs`). What
+it takes makes room in the bag for what it gives. Whoever has too little room keeps all of it and
+can come back.
+
 In a party that shares its EXP and its items, the members near the killer take turns, for each quest
 on its own (`turns.rs`). A turn is over once a kill counted or a piece fell. Who needs nothing more
-is passed over.
+is passed over. Some quests are only for such a party: their NPC says so (`Text::Alone`).
 
-The NPC that gave a quest pays for it, once each time it is done (`reward.rs`). Items take slots of
+An NPC pays for a quest once each time it is done (`reward.rs`). Items take slots of
 their own in the bag. If it has too few free slots for all of them, the NPC says so and pays
 nothing, and the character can come back later. A quest that lets the character choose between
 items cannot be given yet.
+
+A character can give up a quest (`abandon.rs`). What it did for it is forgotten, and what it has for
+it goes out of the bag.
 
 How often a character can do a quest stands in its description, or else in a line of its own
 (`Quest::times`). The server keeps how often it was done and sends both with every record of the
@@ -597,6 +662,32 @@ does, in `SRO_PK2_PATH`, `SRO_PK2_KEY` and `SRO_PK2_SALT`. Without `SRO_PK2_PATH
 known: every way is free then and keeps its height.
 
 A test lays its own ground with `Ground::flat`.
+
+## Worlds that lie over each other
+
+Part of a place is its layer (`server/src/layer.rs`, [ADR 0019](adrs/adr-0019-world-layers.md)):
+the world that all share, or a copy of a dungeon that a group has for itself. Who is in
+another layer is nowhere near, though it may stand at the same coordinates.
+
+- `walk::distance` and `air_distance` are infinite between two layers, `on_one_floor` is false,
+  and the sight (`server/src/sight.rs`) has squares of its own in each. A module that asks one of
+  these needs to know nothing of layers. Measure between two bodies with them, not with `span` or
+  `apart` on `in_world(..)`: a point in world coordinates has no layer.
+- Write a place from the user's data as `Position::at(region, x, y, z)`, with `.facing(heading)`
+  if it has one, and a place that follows from another as `Position { x, ..other }`.
+- `place.in_layer(Layer::copy(world, copy))` puts something into a copy. A character gets there by
+  `travel::api::start_teleport`, as anywhere else.
+- No layer is stored. `character.lasting_place()` is where the character went in, and there it
+  comes back after a logout, a crash or a restart. Whoever remembers a place of a character
+  for later takes this one.
+
+## Calling characters to a place
+
+A scroll that calls others to its user belongs to the feature that knows whom it calls, such as
+the guild. That feature asks `travel::api::may_call(world, uid)` whether the place allows it, and
+then `travel::api::call(world, uid, &called, seconds)` asks each of `called` (0x7030). What they
+answer, for how long that counts and how they get there is in
+`server/src/features/travel/recall.rs`.
 
 ## Using an item
 
@@ -749,6 +840,17 @@ a line in the log, a refused one too: `gm: account 1 (level 2) as 17: GoTown: 1 
   invisible character as ever, and theirs is not to draw it.
 - A command is a function that returns an `Outcome`, with its line in `carry_out`: what it found
   out and who leaves for another place, or the code of the refusal (`gm_error`).
+
+## Silk
+
+Silk pays for what the item mall sells. An account has three kinds of it, its own, gift silk and
+points, in the table `mall_silk`. No money buys it: the admin command
+`silk <uid> <own> <gift> <points>` grants it to the account of a character in the game, whose client
+hears of it at once. All 101 goods of the user's data cost own silk; the other two are only shown.
+
+`server/src/features/mall/` has the silk, the buying (sub-kind 24 of 0x7034) and the list of what
+was granted (0x711A). `RefData::mall` says what the mall is called on the wire: a buy names a shop by
+its place in `refmappingshopgroup.txt`.
 
 ## Tests
 

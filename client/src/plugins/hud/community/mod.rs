@@ -89,7 +89,6 @@ impl Plugin for CommunityPlugin {
                     mailbox::on_group_letter_sent,
                     mailbox::ask_for_letters,
                     letter_alarm::apply_letter_alarm,
-                    letter_alarm::pulse_letter_alarm,
                 )
                     .chain()
                     .run_if(in_state(SceneState::GameWorld)),

@@ -15,8 +15,8 @@ use bevy::render::render_resource::{AsBindGroup, BlendState, RenderPipelineDescr
 use bevy::shader::ShaderRef;
 
 use packets::agent::alchemy::{
-    Alchemy7155Response, AlchemyDismantleResponse, AlchemyOutcome, AlchemyReinforceResponse,
-    AlchemyStoneResponse, ALCHEMY_ERROR_STONE_FAILED,
+    Alchemy7155Response, Alchemy7155Step, AlchemyDismantleResponse, AlchemyOutcome,
+    AlchemyReinforceResponse, AlchemyStoneResponse, ALCHEMY_ERROR_STONE_FAILED,
 };
 
 use crate::assets::textdata::effectsound::SoundAddress;
@@ -98,9 +98,7 @@ fn next(
     let running = lit.filter(|lit| now < lit.since + RUN);
     match answer {
         Some(light) => light.map(new),
-        None if fusing => running
-            .filter(|lit| lit.light == Light::Working)
-            .or_else(|| Some(new(Light::Working))),
+        None if fusing => running.or_else(|| Some(new(Light::Working))),
         None => running.filter(|lit| lit.light != Light::Working),
     }
 }
@@ -122,8 +120,12 @@ pub fn light_the_fuse(
 ) {
     let fused = elixirs.read().chain(stones.read().map(|ack| &ack.0)).last();
     let apart = taken_apart.read().last().map(|answer| answer.is_success());
-    let made = made.read().last();
-    let made = made.map(|answer| matches!(answer, Alchemy7155Response::Accepted(_)));
+    let made = made.read().last().map(|answer| {
+        matches!(
+            answer,
+            Alchemy7155Response::Accepted(Alchemy7155Step::Ran { .. })
+        )
+    });
     let at_once = apart.or(made).map(|done| done.then_some(Light::Fused));
     let answer = at_once.or_else(|| fused.map(Light::of));
     let lit = next(glow.0, state.pending, answer, time.elapsed());
@@ -238,7 +240,9 @@ mod test {
         let fused = lit(Light::Fused, 300);
         assert_eq!(at(fused, false, 1099), fused);
         assert_eq!(at(fused, false, 1100), None);
-        assert_eq!(at(fused, true, 400), lit(Light::Working, 400));
+        // Of several stacks of material the next is at work by then.
+        assert_eq!(at(fused, true, 1099), fused);
+        assert_eq!(at(fused, true, 1100), lit(Light::Working, 1100));
     }
 
     /// Whatever ran shows how it ended, also a stone that did not take, which the
