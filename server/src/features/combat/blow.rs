@@ -43,6 +43,7 @@ pub(crate) fn register(r: &mut Registrar) {
 /// Monster or companion `uid` is gone and strikes no more.
 pub(crate) fn forget(world: &mut World, uid: u32) {
     world.state_mut::<Blows>().dice.remove(&uid);
+    ailment::forget(world, uid);
 }
 
 #[derive(Default)]
@@ -302,8 +303,14 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, Toll) {
     let all = &mut world.state_mut::<Blows>().dice;
     all.entry(by).or_default().insert(skill.cast.skill, dice);
     let toll = Toll::new(dealt, &hits, shares);
+    let struck = toll.counted.struck;
     if dealt > 0 {
-        ailment::rouse(world, target, toll.counted.struck);
+        ailment::rouse(world, target, struck);
+    }
+    let (by, own) = (world.master(by), skill.cast.skill);
+    let guards = |walled: &wall::Walled| walled.keeps_off(world.refdata(), own);
+    if !walled.as_ref().is_some_and(guards) {
+        ailment::bring(world, by, target, own, struck);
     }
     let damage = Some(DamageContent {
         instance_count: skill.hits,

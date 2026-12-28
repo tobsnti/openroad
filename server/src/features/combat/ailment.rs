@@ -1,9 +1,9 @@
 //! The states a hit brings ([`Ailment`]) onto a monster or a character on foot. Each
 //! landed hit draws for each state in the imbue's row, then for each in the
 //! attack's own; [`KINDS`] says what a state does. A monster keeps off its share
-//! of the strength; a character will by what it wears, whose options are not read
-//! yet. A state runs until its strength is used up, and only a stronger one of its
-//! kind takes its place [F OpenVSRO, e404152d5].
+//! of the strength by its row, a character by what it wears. A state runs until its
+//! strength is used up, and only a stronger one of its kind takes its place
+//! [F OpenVSRO, e404152d5].
 //!
 //! What a state takes off the values of a character is a part of its [`Boosts`], so
 //! whoever reckons with them has it already.
@@ -16,6 +16,7 @@ use packets::agent::ingame::{
 };
 use packets::Packet;
 use sro_textdata::nest::RefObjChar;
+use sro_textdata::skilldata::SkillDataRow;
 
 use super::attack::{break_off, lost, tell_hp};
 use super::damage::comes_up;
@@ -49,8 +50,8 @@ pub(super) fn register(r: &mut Registrar) {
         }
     });
     r.on_leave(|world, uid| {
+        forget(world, uid);
         let ailments = world.state_mut::<Ailments>();
-        ailments.counters.retain(|(by, _), _| *by != uid);
         ailments.of.remove(&uid);
         ailments.still.remove(&uid);
     });
@@ -238,10 +239,10 @@ struct Ailments {
     of: BTreeMap<u32, Sufferer>,
     /// The step until which each character stands that was frozen.
     still: BTreeMap<u32, u64>,
-    /// The counters of the draws ([`comes_up`]) by the character and the state:
+    /// The counters of the draws ([`comes_up`]) by who brings the states, and the state:
     /// one for all its skills [F OpenVSRO, e404152d5]. Who is stunned has one for its
     /// waking ([`rouse`]).
-    counters: BTreeMap<(u32, &'static str), i32>,
+    counters: BTreeMap<u32, BTreeMap<&'static str, i32>>,
 }
 
 #[derive(Default)]
@@ -259,7 +260,7 @@ struct Running {
     lasts_ms: u32,
     /// What the last arguments of its parameter say of its effect.
     values: [u32; 2],
-    /// The character whose hit brought it.
+    /// Whose hit brought it.
     by: u32,
     ends: u64,
     /// The step it takes HP next.
@@ -277,8 +278,8 @@ pub(super) fn only_brings(refdata: &RefData, skill: u32) -> bool {
     })
 }
 
-/// `struck` hits of the character `by` landed on `uid`, with the states of `skill`. A
-/// mount gets none.
+/// `struck` hits of `by` landed on `uid`, with the states of `skill`. A mount and a companion
+/// get none.
 pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u32) {
     let (there, resists) = match world.monster(uid) {
         Some(monster) => (monster.hp > 0, monster.data.resists),
@@ -287,7 +288,8 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
             RefObjChar::default(),
         ),
     };
-    if !there {
+    let names = |row: &SkillDataRow| KINDS.iter().any(|kind| row.param(kind.key).is_some());
+    if !there || !world.refdata().skill(skill).is_some_and(names) {
         return;
     }
     let now = world.steps();
@@ -377,16 +379,21 @@ fn spare(world: &World, uid: u32, defense: Value) -> u32 {
 }
 
 /// Whether the counter `of` comes up in one of so many draws as `struck` ([`comes_up`]).
-fn draws(world: &mut World, of: (u32, &'static str), chance: i32, struck: u32) -> bool {
-    let counter = world.state::<Ailments>().counters.get(&of);
-    let mut counter = counter.copied().unwrap_or(chance);
+fn draws(world: &mut World, (by, of): (u32, &'static str), chance: i32, struck: u32) -> bool {
+    let own = world.state::<Ailments>().counters.get(&by);
+    let mut counter = own.and_then(|own| own.get(of).copied()).unwrap_or(chance);
     let mut up = false;
     for _ in 0..struck {
         up |= comes_up(&mut counter, chance, world.chance());
     }
     let counters = &mut world.state_mut::<Ailments>().counters;
-    counters.insert(of, counter);
+    counters.entry(by).or_default().insert(of, counter);
     up
+}
+
+/// `uid` is gone and brings no more states.
+pub(super) fn forget(world: &mut World, uid: u32) {
+    world.state_mut::<Ailments>().counters.remove(&uid);
 }
 
 /// `struck` hits took HP off `uid`: if it is stunned, each may wake it.
