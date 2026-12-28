@@ -241,9 +241,9 @@ fn silk_goes_from_one_town_to_the_other() {
     steps(&mut town.world, 1);
     assert_eq!(frames(&mut town.world, town.hero.0), [pays(200)]);
     let [gold, sold] = town.sold(4, 800);
-    assert_eq!(town.sell(BUYER, 0, 4), [gold, pays(198), sold]);
+    assert_eq!(town.sell(BUYER, 0, 4), [pays(198), gold, sold]);
     let [gold, sold] = town.sold(6, 800 + 6 * 198);
-    assert_eq!(town.sell(BUYER, 0, 6), [gold, pays(195), sold]);
+    assert_eq!(town.sell(BUYER, 0, 6), [pays(195), gold, sold]);
     let kiro = frames(&mut town.world, town.kiro.0);
     assert_eq!(kiro, [pays(198), pays(195)]);
     assert!(town.cargo().is_empty());
@@ -296,7 +296,7 @@ fn a_sale_teaches_by_what_it_earns() {
             progress: JobProgress { experience, ..new },
         });
         let [gold, sold] = town.sold(4, 1000 + 800);
-        assert_eq!(town.sell(BUYER, 0, 4), [gold, learnt, pays(198), sold]);
+        assert_eq!(town.sell(BUYER, 0, 4), [pays(198), gold, learnt, sold]);
 
         let pearls = Item::new(0, PEARL, 4);
         let bought_by = 1;

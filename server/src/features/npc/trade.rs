@@ -156,10 +156,10 @@ fn sell(
     let good = cargo.and_then(|cargo| in_slot(cargo.items, slot));
     let good = good.ok_or(NOTHING_THERE)?;
     let paid = selling::offer(world, uid, trader, &good, quantity)?;
+    market::stock_up(world, npc, good.ref_id, quantity);
     selling::pay(world, uid, good.ref_id, quantity, paid);
     let cargo = world.cargo_mut(uid).expect("it was just looked into");
     let sold = selling::take(cargo, slot, quantity);
-    market::stock_up(world, npc, sold.ref_id, quantity);
     let number = selling::keep(world, uid, sold, paid);
     Ok(InventoryOperationResult::SellFromPet {
         cos_unique_id: pet,

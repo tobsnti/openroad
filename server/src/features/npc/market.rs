@@ -68,8 +68,8 @@ pub(super) fn tell(world: &mut World, sessions: &[SessionId], prices: Vec<GoodsP
     world.broadcast(&sellers, Packet::GoodsPricesUpdate(prices));
 }
 
-/// The trader `npc` gets `count` pieces of `good`. Who sees it hears of the new
-/// price.
+/// The trader `npc` gets `count` pieces of `good`. Who sees it and has goods hears of the new
+/// price, so who sells the last of its goods has to have them still.
 pub(super) fn stock_up(world: &mut World, npc: u32, good: u32, count: u16) {
     let trader = world.npc(npc).map_or(0, |npc| npc.ref_id);
     let quotations = world.refdata().quotations();

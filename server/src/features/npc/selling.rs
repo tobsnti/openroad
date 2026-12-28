@@ -79,10 +79,10 @@ fn sell(
     let store = counter(world, uid, npc, STORE_OPTION)?;
     let held = in_slot(&c.bag, slot).ok_or(NOTHING_THERE)?;
     let paid = offer(world, uid, store, &held, quantity)?;
+    market::stock_up(world, npc, held.ref_id, quantity);
     pay(world, uid, held.ref_id, quantity, paid);
     let c = &mut world.player_mut(uid).expect("found above").character;
     let item = take(&mut c.bag, slot, quantity);
-    market::stock_up(world, npc, item.ref_id, quantity);
     let number = keep(world, uid, item, paid);
     world.items_changed(uid, item.ref_id, -i32::from(quantity));
     Ok(InventoryOperationResult::sell(slot, quantity, npc, number))
