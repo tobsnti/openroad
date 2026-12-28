@@ -30,6 +30,8 @@ const CHARACTER_DATA_END: u16 = 0x34A6;
 const GAME_RESET: u16 = 0x34B5;
 /// An emote played by someone in sight; the first one starts a scene's clock (`start = "first_emote"`).
 const EMOTE_UPDATE: u16 = 0x3091;
+/// The bot's own animal; its first four bytes are the number `{mount}` stands for in a probe.
+const PET_DATA: u16 = 0x30C8;
 
 /// The content id the client falls back to when it cannot read the division info.
 const CONTENT_ID: u8 = 22;
@@ -57,6 +59,7 @@ pub struct Bot {
     /// The opcodes that arrived since the probe's last frame went out.
     seen: HashSet<u16>,
     first_emote: Option<Instant>,
+    mount: Option<[u8; 4]>,
     script: Vec<(Duration, CueAction)>,
     script_next: usize,
 }
@@ -199,13 +202,17 @@ impl Bot {
         // The world follows as a stream; GameReady goes out once its last packet is in.
         let end = Instant::now() + STEP;
         let mut seen = HashSet::new();
+        let mut mount = None;
         loop {
             let left = end.saturating_duration_since(Instant::now());
             match link.poll(left).map_err(|e| e.to_string())? {
                 None => return Err("the world did not arrive".to_owned()),
                 Some((CHARACTER_DATA_END, _)) => break,
-                Some((opcode, _)) => {
+                Some((opcode, data)) => {
                     seen.insert(opcode);
+                    if opcode == PET_DATA && data.len() >= 4 {
+                        mount = Some([data[0], data[1], data[2], data[3]]);
+                    }
                 }
             }
         }
@@ -221,6 +228,7 @@ impl Bot {
             probe,
             seen,
             first_emote: None,
+            mount,
             script: scene.script(number),
             script_next: 0,
             timings: Timings {
@@ -240,9 +248,12 @@ impl Bot {
             let left = end.saturating_duration_since(Instant::now());
             match self.link.poll(left).map_err(|e| e.to_string())? {
                 None => break,
-                Some((opcode, _)) => {
+                Some((opcode, data)) => {
                     self.seen.insert(opcode);
                     match opcode {
+                        PET_DATA if data.len() >= 4 => {
+                            self.mount = Some([data[0], data[1], data[2], data[3]])
+                        }
                         GAME_RESET => send(&mut self.link, GameResetComplete)?,
                         CHARACTER_DATA_END => send(&mut self.link, GameReady)?,
                         EMOTE_UPDATE => {
@@ -288,7 +299,9 @@ impl Bot {
             return Ok(());
         }
         let seen = &self.seen;
-        let frames = self.probe.ready(now, |opcode| seen.contains(&opcode));
+        let frames = self
+            .probe
+            .ready(now, |opcode| seen.contains(&opcode), self.mount);
         if !frames.is_empty() {
             self.seen.clear();
         }
