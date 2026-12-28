@@ -17,16 +17,19 @@ pub struct VisualChangeRow {
     /// `StrPram1`: the code name of the item or the skill, or `xxx`.
     #[row(skip = 5)]
     pub code_name: String,
+    /// `AnimationName`: a clip set of the character, or `xxx`.
+    #[row(skip = 8)]
+    pub clips: String,
     /// `BsrName(M)` and `BsrName(F)`: the model on a man and on a woman, or `xxx`.
-    #[row(skip = 9)]
     pub on_man: String,
     pub on_woman: String,
 }
 
 /// The model an item brings on top of its own, by its code name: the wings of the Angel Wing
-/// Dress [F OpenVSRO, e404152d5: CCObjCharacter::LoadEquipmentVisual].
+/// Dress [F OpenVSRO, e404152d5: CCObjCharacter::LoadEquipmentVisual]. With it goes the clip set
+/// its wearer moves with.
 #[derive(Debug, Clone, Default)]
-pub struct AddedModels(HashMap<String, String>);
+pub struct AddedModels(HashMap<String, (String, Option<String>)>);
 
 impl AddedModels {
     pub fn parse(content: &str) -> Result<Self, LoadError> {
@@ -35,7 +38,8 @@ impl AddedModels {
         let model = |row: VisualChangeRow| {
             let mut models = [row.on_man, row.on_woman].into_iter();
             let model = models.find(|model| model != "xxx")?;
-            Some((row.code_name, model.replace('\\', "/")))
+            let clips = Some(row.clips).filter(|clips| clips != "xxx");
+            Some((row.code_name, (model.replace('\\', "/"), clips)))
         };
         let of_items = rows.into_iter().filter(|row| row.condition == OF_ITEM);
         Ok(Self(of_items.filter_map(model).collect()))
@@ -43,7 +47,12 @@ impl AddedModels {
 
     /// The path of the model in the data archive.
     pub fn of(&self, code_name: &str) -> Option<&str> {
-        self.0.get(code_name).map(String::as_str)
+        self.0.get(code_name).map(|(model, _)| model.as_str())
+    }
+
+    /// The clip set of the character: `avatar_wing`, with which one flies who would run.
+    pub fn clips(&self, code_name: &str) -> Option<&str> {
+        self.0.get(code_name)?.1.as_deref()
     }
 }
 
@@ -66,5 +75,7 @@ mod test {
         let model = "res/item/avatar/avatar_w_angel_wing.bsr";
         assert_eq!(wings("W_ANGEL_WING_DRESS"), Some(model));
         assert_eq!(wings("M_PIRATE"), None);
+        let clips = added.clips("ITEM_MALL_AVATAR_M_ANGEL_WING_DRESS");
+        assert_eq!(clips, Some("avatar_wing"));
     }
 }

@@ -13,7 +13,7 @@ use crate::assets::bms::BmsAsset;
 use crate::assets::bmt::material::JMXVBMT;
 use crate::assets::bsk::BskAsset;
 use crate::assets::bsr::resource::SroResource;
-use crate::commands::outfit::{self, Worn};
+use crate::commands::outfit::{self, CostumeClips, Worn};
 use crate::commands::{
     PreparedMeshGroups, ReversedWinding, SkeletonBinding, SpawnResource, SpawnedFromResource,
 };
@@ -33,6 +33,7 @@ pub struct AttachResource {
     /// [`SkeletonBinding`] of the character's bones.
     pub character_wrapper: Entity,
     pub worn: Worn,
+    pub clips: Option<CostumeClips>,
 }
 
 /// The body a piece with bones of its own hangs on.
@@ -323,7 +324,7 @@ impl AttachResource {
             trace!("attached {} to character skeleton", name);
         }
 
-        outfit::put_on(world, self.character_wrapper, model, self.worn);
+        outfit::put_on(world, self.character_wrapper, model, self.worn, self.clips);
     }
 }
 

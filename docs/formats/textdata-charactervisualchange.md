@@ -22,7 +22,7 @@ costumes, `client/src/plugins/capes.rs` the models of the capes.
 | 14, 15 | `OverlapSlot`, `OverlapSlotGroup` | `[V]` | the places that the pieces of one group share |
 | 16 | `Priority` | `[V]` | whose turn it is, the lowest first |
 | 17 | `MaterialID` | `[V]` | 0 in all rows but two; meaning UNKNOWN |
-| 18 | `AnimationName` | `[V]` | a set of animations, such as `avatar_wing` |
+| 18 | `AnimationName` | `[V]` | a set of animations of the character, `xxx` for none |
 | 19, 20 | `BsrName(M)`, `BsrName(F)` | `[V]` | the model for a man and a woman, `xxx` for that of the item |
 
 ## Which piece appears
@@ -57,4 +57,15 @@ whichever of the two is set `[F OpenVSRO, e404152d5: CCObjCharacter::LoadEquipme
 Angel Wing Dress, the Devil Wing Dress and the Angel Powers Dress, each for a man and a woman, that
 is a pair of wings. The other rows repeat the item's own model, or their item is not in `itemdata`.
 
-Not in the client yet: the models of transformed characters, and the animations of `AnimationName`.
+## A set of animations
+
+`AnimationName` of the piece that appears goes before the set of the weapon, for each type it
+has, but not in the saddle `[F OpenVSRO, e404152d5: CCObjCharacter::AddVisualMask]`. 20 rows with
+condition 4 name `avatar_wing`, and 18 of their items are in `itemdata`: the costumes with wings,
+some of which have them in their own model. In all 55 playable bodies this set has one entry, for
+type 7, so who wears wings flies instead of running. The wings have an animation of their own for
+the types 0 and 7.
+
+The sets `avatar_nasrun1` to `avatar_nasrun3` belong to skills (condition 3).
+
+Not in the client yet: the models of transformed characters, and the sets of the skills.

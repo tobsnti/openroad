@@ -15,7 +15,7 @@ use crate::assets::bsk::BskAsset;
 use crate::assets::bsr::resource::SroResource;
 use crate::assets::resinfo::item_rare::RareEffect;
 use crate::assets::textdata::itemdata::ItemDataRow;
-use crate::commands::outfit::Worn;
+use crate::commands::outfit::{CostumeClips, Worn};
 use crate::commands::{MaterialVariant, SkeletonBinding, SpawnedFromResource};
 use crate::plugins::effects::EffectCommandsExt;
 use crate::plugins::player::Player;
@@ -70,7 +70,11 @@ pub fn hang_item<'a>(
     for added in models {
         commands.spawn(added);
     }
-    Some(commands.spawn(own))
+    let mut own = commands.spawn(own);
+    if let Some(clips) = tables.added_models.clips(item.code_name()) {
+        own.insert(CostumeClips(clips.to_owned()));
+    }
+    Some(own)
 }
 
 /// Optional companion to [`PendingItemAttachment`]: the alchemy-enhancement
@@ -277,7 +281,7 @@ fn attach_pending_items(
     pending: Query<(
         Entity,
         &PendingItemAttachment,
-        &Worn,
+        (&Worn, Option<&CostumeClips>),
         &ChildOf,
         Option<&AttachmentShine>,
         Option<&AttachmentRareAura>,
@@ -286,7 +290,8 @@ fn attach_pending_items(
     wrappers: Query<(), With<SkeletonBinding>>,
     mut commands: Commands,
 ) {
-    for (pending_entity, pending_item, worn, child_of, shine, rare_aura) in pending.iter() {
+    for (pending_entity, pending_item, (worn, clips), child_of, shine, rare_aura) in pending.iter()
+    {
         // the wrapper (and its bones) only exists once the character's
         // resource has been spawned
         let Ok(siblings) = children_query.get(child_of.parent()) else {
@@ -308,7 +313,7 @@ fn attach_pending_items(
             }
         }
 
-        commands.attach_resource(pending_item.0.clone(), *wrapper, *worn);
+        commands.attach_resource(pending_item.0.clone(), *wrapper, *worn, clips.cloned());
         // Enhanced weapons (skeleton'd items) get their glow scheduled: the
         // meshes spawn a frame or two later, so a deferred resolver applies
         // the shine once they exist. Non-sheen / skeleton-less items are
