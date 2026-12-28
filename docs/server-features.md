@@ -290,9 +290,9 @@ a module that name the character (`REFERENCES characters`) have to go in the fun
 that is left the store refuses the change set, and the server ends
 (`server/src/features/lobby/mod.rs`).
 
-`keep` stops the deletion before it begins: the lobby refuses to delete a character while the
-function is true for its `id`, as it is for the master of a guild
-(`server/src/features/guild/leave.rs`).
+`member_class` says what a character is in a group that it has to leave before it can be deleted,
+by its `id`: 0 nothing, 1 a member, 2 who leads it. The lobby shows it in its list and refuses to
+delete whoever is in one (`server/src/features/guild/leave.rs`).
 
 A character need not be in the game to be found by its name: `World::character_named` gives its
 `id` until it is erased. The lobby goes by it, so that no name is given twice
