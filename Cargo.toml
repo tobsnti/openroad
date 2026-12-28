@@ -54,13 +54,6 @@ opt-level = 3
 # inside Bevy and other dependencies lose their line numbers.
 debug = false
 
-# With debug assertions on, objc2 looks up the method and compares its signature before
-# EVERY call to Metal. With 300 players in view that was 14 of the 79 ms of CPU a frame
-# cost, and 4 ms more of waiting for a lock (profile of 2026-12-28, M4). `--release` never
-# did it. All other debug assertions stay on.
-[profile.dev.package.objc2]
-debug-assertions = false
-
 # Release exists to do the one thing the dev profile above cannot: dev already builds
 # every dependency at opt-level 3, so the only optimization left to buy is cross-crate
 # inlining — which cargo's default `lto = false` switches off. Thin LTO turns it back on.
