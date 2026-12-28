@@ -45,6 +45,7 @@ pub(crate) fn register(r: &mut Registrar) {
             state.buffs = on(world, uid).map(shown).collect();
         }
     });
+    r.on_kill(|world, _, uid| end(world, uid, |_| true));
     r.on_leave(|world, uid| {
         let running = world.state_mut::<Running>().0.remove(&uid);
         scroll::note(world, uid, &running.unwrap_or_default());
@@ -60,10 +61,10 @@ const HEAL_WORD: u16 = 0x3002;
 const SOURCE_HEAL: u16 = 0x40;
 
 /// Why a buff is refused for one that runs ([`place`]) [V original server].
-const HELD: u16 = 0x300C;
+pub(super) const HELD: u16 = 0x300C;
 
 /// Why a link is refused to who holds as many as they may [F OpenVSRO, e404152d5].
-const TOO_MANY: u16 = 0x3029;
+pub(super) const TOO_MANY: u16 = 0x3029;
 
 /// Why who is of too high a level is not raised [F OpenVSRO, e404152d5].
 const TOO_HIGH: u16 = 0x3012;
@@ -350,14 +351,16 @@ fn tie(world: &mut World, uid: u32, buff: &Buff, instance: u32, partner: u32) {
     };
     let running = world.state_mut::<Running>();
     running.0.entry(uid).or_default().push(end);
-    let of = |uid| world.player(uid).expect("it is in the game");
+    // A monster is told without a name.
+    let name = world.player(partner).map(|p| p.character.name.clone());
     let told = LinkAdd {
         ref_skill_id: buff.cast.skill,
         buff_instance_id: instance,
         partner,
-        partner_name: of(partner).character.name.clone(),
+        partner_name: name.unwrap_or_default(),
     };
-    world.send(of(uid).session, Packet::LinkAdd(told));
+    let session = world.player(uid).expect("it is in the game").session;
+    world.send(session, Packet::LinkAdd(told));
 }
 
 /// What tells of an aura whether it runs on its caster (1) or is `of` another (2), behind

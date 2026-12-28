@@ -363,6 +363,8 @@ pub struct Buff {
     /// [`Buff::music`] has only that one [F OpenVSRO, e404152d5].
     pub places: [u8; 4],
     pub wall: Option<Wall>,
+    /// The hits of its caster on whom it is on, again and again.
+    pub curse: Option<Curse>,
     /// What it adds to the values of whom it is on while it runs.
     pub boosts: Boosts,
 }
@@ -1140,6 +1142,7 @@ impl RefData {
             level: row.basic_level(),
             places,
             wall,
+            curse: None,
             boosts: Boosts::of(row),
         })
     }
