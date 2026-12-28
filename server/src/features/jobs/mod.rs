@@ -6,6 +6,7 @@
 mod alias;
 mod experience;
 mod guild;
+mod ranking;
 mod rival;
 mod suit;
 mod tables;
@@ -37,6 +38,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.item_look(buyer);
     guild::register(r);
     alias::register(r);
+    ranking::register(r);
     rival::register(r);
     suit::register(r);
     experience::register(r);
