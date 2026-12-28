@@ -534,12 +534,14 @@ pub enum CosOrder {
     Release,
     /// Attack what comes near, or only what attacks.
     Offensive(bool),
+    /// Have a pet do its trick.
+    Charm,
 }
 
 impl CosOrder {
-    /// The cell that does it, if a summon of `kind` hears the order.
+    /// The cell that does it, if there is one and a summon of `kind` hears the order.
     fn cell(self, kind: CosKind, offensive: bool) -> Option<CosBarButton> {
-        let pet = matches!(kind, CosKind::GrowthPet | CosKind::GrabPet);
+        let pet = kind.is_pet();
         match self {
             CosOrder::Ride => Some(CosBarButton::BoardToggle),
             CosOrder::Attack => Some(CosBarButton::Attack),
@@ -548,6 +550,7 @@ impl CosOrder {
             CosOrder::Release => (!pet).then_some(CosBarButton::Unsummon),
             // The cell switches the mode, so it is left alone where it is right.
             CosOrder::Offensive(mode) => (mode != offensive).then_some(CosBarButton::AiMode),
+            CosOrder::Charm => None,
         }
     }
 }
@@ -755,6 +758,10 @@ pub fn on_cos_order(mut orders: MessageReader<CosOrder>, mut bar: CosBar) {
         };
         if let Some(action) = order.cell(status.kind, offensive) {
             bar.press(action);
+        }
+        if *order == CosOrder::Charm && status.kind.is_pet() {
+            let trick = CosCommand::Charm(status.unique_id);
+            bar.commands_out.write(trick);
         }
     }
 }
@@ -1119,6 +1126,8 @@ mod tests {
             // It is defensive already, and the cell would switch it.
             (CosOrder::Offensive(false), GrowthPet, ""),
             (CosOrder::Offensive(true), Vehicle, ""),
+            (CosOrder::Charm, GrabPet, "Charm(11)"),
+            (CosOrder::Charm, Vehicle, ""),
         ] {
             let tell = |world: &mut World| {
                 world.write_message(order);

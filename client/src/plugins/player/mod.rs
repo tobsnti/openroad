@@ -18,6 +18,7 @@ use crate::commands::{animation_events, AnimEvent, SpawnedFromResource};
 use crate::plugins::combat::{
     AttackSwing, Blow, DamagePopup, EntityDied, Fallen, HitcountSet, KnockdownHit,
 };
+use crate::plugins::cos::CosEntity;
 use crate::plugins::cursor::interactions::GameCursorTarget;
 use crate::plugins::dynamic_resource_loader::MirroredResource;
 use crate::plugins::dynamic_resource_loader::{
@@ -2416,12 +2417,14 @@ fn play_pickup_animations(
 
 /// Play the emote of 0x3091 on whoever it names, our own character too: once, and
 /// only on a body that stands `[F OpenVSRO, e404152d5]`. The original hides the
-/// weapon meanwhile, here it stays in the hand.
+/// weapon meanwhile, here it stays in the hand. A pet has a single emote, its trick,
+/// which is the first whatever the code.
 #[allow(clippy::too_many_arguments)]
 fn play_emotes(
     mut commands: Commands,
     mut reader: MessageReader<EmoteUpdate>,
     net: Res<NetworkEntities>,
+    pets: Query<(), With<CosEntity>>,
     children_query: Query<&Children>,
     mut wrapper_query: CharacterWrapperQuery,
     mut libraries: Query<&mut crate::commands::AnimationLibrary>,
@@ -2435,6 +2438,7 @@ fn play_emotes(
         let Some(owner) = net.get(msg.unique_id) else {
             continue;
         };
+        let nth = if pets.contains(owner) { 0 } else { msg.emote };
         for child in children_query
             .get(owner)
             .into_iter()
@@ -2455,7 +2459,7 @@ fn play_emotes(
                 continue;
             }
             let Some((emote, _)) = resolve_or_add_clip(
-                ANIM_TYPE_EMOTE + u32::from(msg.emote),
+                ANIM_TYPE_EMOTE + u32::from(nth),
                 movement.group.as_deref(),
                 false,
                 entity,

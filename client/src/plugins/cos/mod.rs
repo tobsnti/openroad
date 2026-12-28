@@ -129,6 +129,8 @@ pub enum CosCommand {
     Unsummon(u32),
     /// Call the COS back to the player, from a fight too.
     Follow(u32),
+    /// Have the COS do its trick.
+    Charm(u32),
 }
 
 pub struct CosPlugin;
