@@ -26,7 +26,8 @@ const OTHER_JOB: u16 = 0x189E;
 const NO_ALIAS: u16 = 0x189F;
 const IN_PARTY: u16 = 0x18A0;
 const ON_BATTLEFIELD: u16 = 0x18A2;
-const WEARS_CAPE: u16 = 0x18A3;
+/// It wears a cape, or its job is of too low a level for the suit.
+const CANNOT_WEAR: u16 = 0x18A3;
 const RIDES: u16 = 0x18CA;
 
 pub(super) fn register(r: &mut Registrar) {
@@ -62,26 +63,31 @@ fn may_change(world: &World, uid: u32, request: &InventoryMoveRequest) -> Result
     let in_party = (world.comrades(uid).len() > 1, IN_PARTY);
     let on_battlefield = world.refdata().is_battlefield(c.position.region);
     let on_battlefield = (on_battlefield, ON_BATTLEFIELD);
-    if request.target == SUIT_SLOT {
+    let too_low = if request.target == SUIT_SLOT {
         let item = in_slot(&c.bag, request.source).ok_or(NOTHING_THERE)?;
         let row = world.refdata().items().get(&(item.ref_id as i32));
         let suit = row.and_then(ItemDataRow::suit).ok_or(NOT_A_SUIT)?;
+        let least = row.and_then(ItemDataRow::job_level);
         let career = career(world, c.id);
         unless(&[
             (in_suit(c), WEARS_ONE),
             rides,
-            (wears_cape(world, uid), WEARS_CAPE),
+            (wears_cape(world, uid), CANNOT_WEAR),
             (career.job != Job::from_wire(suit), OTHER_JOB),
             (career.alias.is_empty(), NO_ALIAS),
             on_battlefield,
             in_party,
         ])?;
+        let (_, progress) = career.shown();
+        least.is_some_and(|(_, least)| u32::from(progress.level) < least)
     } else {
         let fights = (fights(world, uid), FIGHTS);
         let has_transport = (world.cargo(uid).is_some(), HAS_TRANSPORT);
         unless(&[rides, fights, has_transport, in_party, on_battlefield])?;
-    }
-    exchange(world, uid, request).map(|_| ())
+        false
+    };
+    exchange(world, uid, request)?;
+    unless(&[(too_low, CANNOT_WEAR)])
 }
 
 /// The code of the first of `obstacles` that is there.

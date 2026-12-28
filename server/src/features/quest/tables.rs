@@ -21,6 +21,13 @@ static FINISHED: Table = Table {
     unique: &[],
 };
 
+static LOST: Table = Table {
+    name: "lost_quests",
+    key: 2,
+    columns: &["character_id", "quest_id"],
+    unique: &[],
+};
+
 impl Record for Journal {
     fn add_rows(&self, character: u32, rows: &mut Rows) {
         for (quest, goals) in &self.taken {
@@ -37,6 +44,9 @@ impl Record for Journal {
         for (quest, times) in &self.finished {
             let row = vec![character.into(), (*quest).into(), (*times).into()];
             rows.add(&FINISHED, row);
+        }
+        for quest in &self.lost {
+            rows.add(&LOST, vec![character.into(), (*quest).into()]);
         }
     }
 }
@@ -55,6 +65,11 @@ impl Persist for Journals {
             let mut row = Reader::new(&FINISHED, &row);
             let journal = journals.entry(row.take()?).or_default();
             journal.finished.insert(row.take()?, row.take()?);
+        }
+        for row in store.read(&LOST, &[])? {
+            let mut row = Reader::new(&LOST, &row);
+            let journal = journals.entry(row.take()?).or_default();
+            journal.lost.insert(row.take()?);
         }
         Ok(Self(journals.into_iter().collect()))
     }

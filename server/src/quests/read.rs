@@ -99,6 +99,7 @@ impl Tables<'_> {
         let mut described = self.text(row.description_key.as_deref())?.split("<br>");
         let times = described.find_map(times).or_else(|| times(often));
         let exp = |amount| u32::try_from(amount).map_err(|_| "it gives too much experience");
+        let contents = self.quests.contents(code).ok_or("it has no lines")?;
         let after = self.before(code);
         let items = self.gifts(id)?;
         if reward.selection > 0 {
@@ -128,6 +129,7 @@ impl Tables<'_> {
             code: code.to_owned(),
             level: row.required_level,
             times: times.ok_or_else(|| format!("how often is {often:?}"))?,
+            once: contents.once,
             npc,
             payer,
             texts: self.talk(code, entry.texts, way)?,
@@ -204,11 +206,13 @@ impl Tables<'_> {
             let line: u8 = line.parse().map_err(|_| format!("the line {line}"))?;
             let say =
                 |column| listed(column).map_or(Ok(Speech::new()), |said| self.speech(code, said));
+            let (says, last) = says.split_once('|').unwrap_or((says, "-"));
             let visit = Visit {
                 npc: self.npc(npc)?,
                 takes: self.parcel(takes)?,
                 gives: self.parcel(gives)?,
                 says: say(says)?,
+                last: say(last)?,
                 again: say(again)?,
                 no_room: say(no_room)?,
                 told: say(told)?,
