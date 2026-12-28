@@ -3830,9 +3830,9 @@ impl From<StateBoard> for Bytes {
 /// 0x304D — server → client: a dropped item's owner-lock has expired, so
 /// anyone may pick it up now. Body is the drop entity's unique id.
 ///
-/// The original has no parser for this opcode (an enum entry only). All 2130
-/// captured frames are these four bytes, and 2129 of them name an item that
-/// fell 29.85 to 30.14 s before [V capture, peer vSRO].
+/// The original client lets a grab pet go for it again `[F OpenVSRO, e404152d5]`.
+/// All 2130 captured frames are these four bytes, and 2129 of them name an item
+/// that fell 29.85 to 30.14 s before [V capture, peer vSRO].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct DropUnlocked {
     pub unique_id: u32,

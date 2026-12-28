@@ -162,6 +162,7 @@ impl Plugin for CosPlugin {
                     pet::send_pet_attack_with_player,
                     pet::on_pet_action_response,
                     grab::on_refused_loot,
+                    grab::on_unlocked_loot,
                     pet::on_pet_acks,
                     pet::on_pet_settings_response,
                     pet::on_stuck_distance_warning,
