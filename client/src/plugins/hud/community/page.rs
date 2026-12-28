@@ -75,11 +75,16 @@ pub(super) fn scroll_by_wheel(mut wheel: On<PointerScroll>, mut boxes: Lists) {
 pub(super) const RACE_MARK_DDJ: &str = "media://interface/ifcommon/com_kindred_china16.ddj";
 const EUROPE_MARK_DDJ: &str = "media://interface/ifcommon/com_kindred_europe16.ddj";
 
-/// The mark of a character's race, by its row in the reference data
+/// Whether a character is of the European race, by its row in the reference data
 /// [F OpenVSRO, e404152d5].
-pub(super) fn race_mark(tables: &Tables, model: u32) -> &'static str {
+pub(in crate::plugins::hud) fn is_european(tables: &Tables, model: u32) -> bool {
     let row = tables.character_data.get(&(model as i32));
-    match row.is_some_and(|row| row.code_name().starts_with("CHAR_EU")) {
+    row.is_some_and(|row| row.code_name().starts_with("CHAR_EU"))
+}
+
+/// The mark of a character's race.
+pub(super) fn race_mark(tables: &Tables, model: u32) -> &'static str {
+    match is_european(tables, model) {
         true => EUROPE_MARK_DDJ,
         false => RACE_MARK_DDJ,
     }

@@ -602,8 +602,8 @@ macro_rules! open_flag {
     )*};
 }
 
-// Not here, though they carry `open` too: the enchant box and the world map
-// draw only from PK2 data (their 2dt descriptor, `worldmap_mapinfo`). The boxes
+// Not here, though they carry `open` too: the enchant box, the stall network and
+// the world map draw only from PK2 data (their `.2dt`, `worldmap_mapinfo`). The boxes
 // of `message_box.rs` do too (`ifmessagebox.txt`) and have tests of their own.
 open_flag! {
     academy: super::academy::AcademyWindowState,
@@ -626,7 +626,6 @@ open_flag! {
     quest: super::quest::model::QuestWindowState,
     skill_window: super::skill_window::model::SkillWindowState,
     stall: super::stall::model::StallState,
-    stall_network: super::stall_network::StallNetworkState,
 }
 
 /// One's own stall has buttons that a visitor's does not.

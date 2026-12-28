@@ -28,17 +28,20 @@ use packets::agent::stall::{
     EntityStallDestroy, EntityStallTitleUpdate, StallCreateRequest, StallCreateResponse,
     StallDestroyResponse, StallUpdateAck, StallUpdateRequest, StallUpdateResponse,
 };
+use packets::agent::stall_network::stall_network_entry;
 
 use crate::net::out::NetOut;
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::stall::model::{StallRow, StallState, StallTradingState};
 use crate::plugins::hud::stall::net::{report_refusal, rows_to_slots};
+use crate::plugins::hud::stall::network_question::{put_on_sale, NetworkQuestion};
 use crate::plugins::hud::stall::ui::STALL_SLOTS;
 use crate::plugins::hud::stall::wording::{StallText, StallWording};
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::player::Player;
+use crate::plugins::player_place::PlayerPlace;
 use crate::plugins::textdata::{item_name, Tables};
 
 /// `/Stall [title]` was typed. Carried as a message so the chat module keeps
@@ -196,12 +199,17 @@ pub fn apply_update_ack(
                 warn!("stall: 0xB0BA add/remove rows did not decode — grid left unchanged");
             }
         }
-        StallUpdateAck::State { is_open, .. } => {
+        StallUpdateAck::State {
+            is_open,
+            stall_network_result,
+        } => {
             state.trading = if *is_open == 1 {
                 StallTradingState::Open
             } else {
                 StallTradingState::Modifying
             };
+            state.in_network =
+                *is_open == 1 && *stall_network_result == stall_network_entry::JOINED;
         }
         StallUpdateAck::Note { note } => state.greeting = note.clone(),
         // Type 7 carries no payload: the new title arrives on 0x30BB instead.
@@ -229,6 +237,13 @@ pub fn on_stall_update_response(
     for response in reader.read() {
         match response {
             StallUpdateResponse::Success(ack) => {
+                if let StallUpdateAck::State {
+                    stall_network_result: code @ stall_network_entry::NOT_IN_A_TOWN,
+                    ..
+                } = ack
+                {
+                    refusals.write(Refusal::Stall(*code));
+                }
                 let rows = response
                     .rows(item_data)
                     .map(|rows| rows_to_slots(&rows, |ref_id| item_name(item_data, names, ref_id)));
@@ -283,23 +298,35 @@ fn shows(state: &StallState, unique_id: u32) -> bool {
 
 /// The `GDR_BTN_TRADINGSTATE` button: it is the owner's on-sale switch, and it
 /// only exists for the owner — a visitor's click must not send a type-5 for
-/// somebody else's stall.
-pub fn on_trading_state_button(_: On<Activate>, out: NetOut, state: Res<StallState>) {
+/// somebody else's stall. In a town the owner is asked about the stall network
+/// before the sale starts.
+pub fn on_trading_state_button(
+    _: On<Activate>,
+    out: NetOut,
+    state: Res<StallState>,
+    place: PlayerPlace,
+    mut question: ResMut<NetworkQuestion>,
+) {
     if !state.owner {
         return;
     }
     // The button asks for the state we are NOT in; the window flips only on
     // the 0xB0BA type-5 ack.
-    let wanted_open = state.trading == StallTradingState::Modifying;
-    info!("stall: asking for trading state open={wanted_open} (0x70BA type 5)");
-    out.send(StallUpdateRequest::State {
-        is_open: u8::from(wanted_open),
-        // The original writes a trailing u16 on this arm and go-sro reads it
-        // back as `stall_network_result`; it is the client's own value, and 0
-        // is what a stall that is not using the ware network sends
-        // (`docs/net-stall-0x30B7.md`, 0x70BA type 5).
-        unknown0: 0,
-    });
+    match state.trading {
+        StallTradingState::Modifying if place.in_a_town() => question.0 = true,
+        StallTradingState::Modifying => put_on_sale(&out, stall_network_entry::NONE),
+        StallTradingState::Open => {
+            info!("stall: asking to go off sale (0x70BA type 5)");
+            let network = match state.in_network {
+                true => stall_network_entry::LEAVE,
+                false => stall_network_entry::NONE,
+            };
+            out.send(StallUpdateRequest::State {
+                is_open: 0,
+                network,
+            });
+        }
+    }
 }
 
 #[cfg(test)]
@@ -373,17 +400,40 @@ mod test {
         let mut state = owned_stall();
         assert_eq!(state.trading, StallTradingState::Open);
 
-        for (is_open, trading) in [
-            (0, StallTradingState::Modifying),
-            (1, StallTradingState::Open),
+        for (is_open, network, trading, in_network) in [
+            (0, 0, StallTradingState::Modifying, false),
+            (1, 0, StallTradingState::Open, false),
+            (1, 1, StallTradingState::Open, true),
+            (0, 0, StallTradingState::Modifying, false),
         ] {
             let ack = StallUpdateAck::State {
                 is_open,
-                stall_network_result: 0,
+                stall_network_result: network,
             };
             apply_update_ack(&mut state, &ack, None);
-            assert_eq!(state.trading, trading);
+            assert_eq!((state.trading, state.in_network), (trading, in_network));
         }
+    }
+
+    /// The server alone knows for certain where the town ends.
+    #[test]
+    fn a_stall_the_network_does_not_take_is_on_sale_and_told_why() {
+        let mut app = App::new();
+        app.insert_resource(owned_stall())
+            .init_resource::<crate::plugins::textdata::Tables>()
+            .add_message::<StallUpdateResponse>()
+            .add_message::<Refusal>()
+            .add_systems(Update, on_stall_update_response);
+        let ack = StallUpdateResponse::try_from(Bytes::from_static(&[1, 5, 1, 0x4A, 0x3C]));
+        app.world_mut()
+            .write_message(ack.expect("an answer decodes"));
+
+        app.update();
+
+        assert_eq!(refusals_told(&mut app), [Refusal::Stall(0x3C4A)]);
+        let state = app.world().resource::<StallState>();
+        assert_eq!(state.trading, StallTradingState::Open);
+        assert!(!state.in_network);
     }
 
     /// A refused edit is its code and nothing else on the wire: it is told by

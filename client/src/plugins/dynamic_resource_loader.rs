@@ -5,8 +5,8 @@ use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::system::EntityCommands;
 use bevy::prelude::{
     trace, warn, AssetServer, Assets, Camera, Camera3d, Children, Commands, Component, Entity,
-    GlobalTransform, Handle, Has, Image, MeshMaterial3d, Name, Plugin, Query, Res, ResMut,
-    Resource, Startup, Time, Timer, TimerMode, Transform, Update, With,
+    GlobalTransform, Handle, Has, Image, IntoScheduleConfigs, MeshMaterial3d, Name, Plugin, Query,
+    Res, ResMut, Resource, Startup, Time, Timer, TimerMode, Transform, Update, With,
 };
 
 use crate::assets::bmt::material::sheen_probe_textures;
@@ -15,7 +15,7 @@ use crate::assets::bsk::BskAsset;
 use crate::assets::bsr::resource::SroResource;
 use crate::assets::resinfo::item_rare::RareEffect;
 use crate::assets::textdata::itemdata::ItemDataRow;
-use crate::commands::outfit::{CostumeClips, Worn};
+use crate::commands::outfit::{change_clothes, CostumeClips, Worn};
 use crate::commands::{MaterialVariant, SkeletonBinding, SpawnedFromResource};
 use crate::plugins::effects::EffectCommandsExt;
 use crate::plugins::player::Player;
@@ -169,7 +169,7 @@ impl Plugin for DynamicResourceLoaderPlugin {
                 Update,
                 (
                     spawn_resources_when_loaded,
-                    attach_pending_items,
+                    (change_clothes, attach_pending_items).chain(),
                     apply_weapon_shine,
                     apply_rare_aura,
                 ),

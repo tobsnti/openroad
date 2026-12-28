@@ -215,6 +215,10 @@ pub const ANIM_TYPE_PICKUP: u32 = 38;
 /// `[F OpenVSRO, e404152d5]`. The playable bodies carry all of them in "default".
 pub const ANIM_TYPE_EMOTE: u32 = 50;
 
+/// What a body does now and then while it stands (`plugins::player::idle`), such as look
+/// around. See `docs/formats/bsr-jmxvres.md` for who has which.
+pub const ANIM_TYPE_IDLE: [u32; 3] = [122, 61, 81];
+
 /// Animation type id of the stun/dizzy reaction loop. Ships in 181 of the
 /// corpus's AniGroup tables (`docs/re/formats/anim-state-coverage.md` §2),
 /// so like WALK it is optional — groups without it keep standing.

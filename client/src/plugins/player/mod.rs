@@ -3,19 +3,21 @@ use bevy::animation::transition::AnimationTransitions;
 use bevy::animation::ActiveAnimation;
 use bevy::prelude::*;
 
-use packets::agent::prelude::{Ailment, EmoteUpdate, HitPosition, PlayerPickupAnimation};
+use packets::agent::prelude::{Ailment, EmoteUpdate, PlayerPickupAnimation, HIT_ARM_DOWN};
 
 use crate::assets::ban::BanAsset;
 use crate::assets::bsk::BskAsset;
 use crate::assets::bsr::resource::{
     SroResource, ANIM_GROUP_RIDING, ANIM_TYPE_ATTACKS, ANIM_TYPE_DAMAGE, ANIM_TYPE_DIE,
     ANIM_TYPE_DOWN_DAMAGE, ANIM_TYPE_DOWN_DIE, ANIM_TYPE_DOWN_ENTER, ANIM_TYPE_DOWN_LOOP,
-    ANIM_TYPE_DOWN_UP, ANIM_TYPE_EMOTE, ANIM_TYPE_PICKUP, ANIM_TYPE_RUN, ANIM_TYPE_STAND,
-    ANIM_TYPE_STUN, ANIM_TYPE_WALK,
+    ANIM_TYPE_DOWN_UP, ANIM_TYPE_EMOTE, ANIM_TYPE_IDLE, ANIM_TYPE_PICKUP, ANIM_TYPE_RUN,
+    ANIM_TYPE_STAND, ANIM_TYPE_STUN, ANIM_TYPE_WALK,
 };
 use crate::commands::outfit::CostumeClips;
 use crate::commands::{animation_events, AnimEvent, SpawnedFromResource};
-use crate::plugins::combat::{AttackSwing, Blow, DamagePopup, EntityDied, Fallen, HitcountSet};
+use crate::plugins::combat::{
+    AttackSwing, Blow, DamagePopup, EntityDied, Fallen, HitcountSet, KnockdownHit,
+};
 use crate::plugins::cursor::interactions::GameCursorTarget;
 use crate::plugins::dynamic_resource_loader::MirroredResource;
 use crate::plugins::dynamic_resource_loader::{
@@ -43,6 +45,7 @@ use crate::scenes::{in_playable_world, SceneState};
 use crate::util::mesh::{mirrored, needs_winding_reversal};
 use crate::util::region::REGION_SIZE;
 
+mod idle;
 mod thrown;
 mod wings;
 use thrown::slide_thrown;
@@ -407,7 +410,7 @@ impl Plugin for PlayerPlugin {
             .init_resource::<SroAnimationClips>()
             .add_message::<PlayerMoveOrder>()
             .init_resource::<motion_lock::HeldMoveOrder>()
-            .add_plugins((body_shape::plugin, wings::plugin))
+            .add_plugins((body_shape::plugin, idle::plugin, wings::plugin))
             .add_systems(OnEnter(SceneState::WorldSandbox), setup_player)
             .add_systems(
                 Update,
@@ -746,6 +749,7 @@ impl Gait {
 }
 
 #[derive(Component)]
+#[require(idle::IdleClock)]
 struct MovementAnims {
     stand: AnimationNodeIndex,
     run: AnimationNodeIndex,
@@ -1158,7 +1162,8 @@ fn drive_character_animation(
                 continue;
             }
             let desired = gait.anim_type(movement.walk.is_some());
-            if movement.current == desired {
+            let idles = ANIM_TYPE_IDLE.contains(&movement.current) && !anim_player.all_finished();
+            if movement.current == desired || (idles && desired == ANIM_TYPE_STAND) {
                 continue;
             }
             let node = match desired {
@@ -2435,7 +2440,9 @@ fn play_emotes(
                 continue;
             };
             // Whatever else a living body does has moved `current` off the stand.
-            if dead || movement.current != ANIM_TYPE_STAND {
+            let stands =
+                movement.current == ANIM_TYPE_STAND || ANIM_TYPE_IDLE.contains(&movement.current);
+            if dead || !stands {
                 continue;
             }
             let Some((emote, _)) = resolve_or_add_clip(
@@ -2494,9 +2501,12 @@ struct PendingHitReactions(Vec<(Entity, f32)>);
 /// popup this reads, so both are queued from one place with one delay and
 /// cannot drift apart.
 fn reaction_delay(popup: &DamagePopup) -> Option<f32> {
-    let blow = !matches!(popup.set, HitcountSet::Ailment | HitcountSet::Part { .. });
-    (blow && !popup.killing_blow && !popup.blocked && popup.knockdown.is_none())
-        .then(|| popup.delay.max(0.0))
+    let blow = !matches!(
+        popup.set,
+        HitcountSet::Ailment { .. } | HitcountSet::Part { .. }
+    );
+    let falls = popup.knockdown.is_some_and(|hit| hit.arm == HIT_ARM_DOWN);
+    (blow && !popup.killing_blow && !popup.blocked && !falls).then(|| popup.delay.max(0.0))
 }
 
 /// Tick every queued reaction by `dt` and take out the ones now due, in queue
@@ -2682,10 +2692,14 @@ fn knockdown_hold_secs(
 /// ([`play_attack_swings`]), so a knockdown played at message time dropped the
 /// victim a few hundred milliseconds before the sword reached it.
 #[derive(Resource, Default)]
-struct PendingKnockdowns(Vec<((Entity, HitPosition), f32)>);
+struct PendingKnockdowns(Vec<((Entity, KnockdownHit), f32)>);
+
+/// How long a body slides that is only pushed back, in seconds [S].
+const PUSHED_SECS: f32 = 0.5;
 
 /// Start the knockdown sequence on whoever a displacement hit named, timed to
 /// that hit's popup delay. The body slides to its new place over the fall ([`Thrown`]).
+/// One that is only pushed back flinches ([`reaction_delay`]) and slides for [`PUSHED_SECS`].
 ///
 /// It is there at once, and nothing plays, when the victim's group ships no `DOWN` clip.
 /// Note the flinch is already suppressed for these hits by [`reaction_delay`],
@@ -2714,16 +2728,17 @@ fn play_knockdowns(
     let char_data = &tables.character_data;
     for popup in popups.read() {
         if let Some(hit) = popup.knockdown {
-            let whose = (popup.anchor, hit.position);
-            pending.0.push((whose, popup.delay.max(0.0)));
+            pending.0.push(((popup.anchor, hit), popup.delay.max(0.0)));
         }
     }
-    'bodies: for (owner, to) in drain_due_reactions(&mut pending.0, time.delta_secs()) {
-        let mut falls_for = 0.0;
+    'bodies: for (owner, hit) in drain_due_reactions(&mut pending.0, time.delta_secs()) {
+        let falls = hit.arm == HIT_ARM_DOWN;
+        let mut slides_for = if falls { 0.0 } else { PUSHED_SECS };
         for child in children_query
             .get(owner)
             .into_iter()
             .flat_map(|children| children.iter())
+            .filter(|_| falls)
         {
             let Ok((
                 entity,
@@ -2809,7 +2824,7 @@ fn play_knockdowns(
                 die,
             };
             let clips = animation_clips.assets();
-            falls_for =
+            slides_for =
                 clip_duration(enter, &graph_handle, &animation_graphs, clips).unwrap_or(0.0);
             anim_player.switch_to(enter);
             // Park the movement sentinel exactly like the one-shot path, so
@@ -2829,10 +2844,11 @@ fn play_knockdowns(
                 .try_insert(down);
             break;
         }
+        let to = hit.position;
         let to = server_position_to_sro(to.region, to.x as f32, to.y as f32, to.z as f32);
         commands.entity(owner).try_insert(Thrown {
             to: origin.to_render(to),
-            left: falls_for,
+            left: slides_for,
         });
     }
 }
@@ -3100,6 +3116,15 @@ mod test {
         let mut queue = vec![(popup.anchor, popup.delay.max(0.0))];
         assert_eq!(drain_due_reactions(&mut queue, 0.34), Vec::new());
         assert_eq!(drain_due_reactions(&mut queue, 0.01), vec![popup.anchor]);
+    }
+
+    /// Who is only pushed back flinches; who is knocked down falls instead.
+    #[test]
+    fn a_body_pushed_back_flinches() {
+        let mut popup = test_popup(0.35, false, true);
+        assert_eq!(reaction_delay(&popup), None);
+        popup.knockdown.as_mut().unwrap().arm = packets::agent::prelude::HIT_ARM_BACK;
+        assert_eq!(reaction_delay(&popup), Some(0.35));
     }
 
     fn test_popup(delay: f32, killing_blow: bool, knockdown: bool) -> DamagePopup {
@@ -3453,7 +3478,8 @@ mod test {
         };
         assert_eq!(reaction_delay(&blocked), None);
         // ...nor does what an ailment takes, or a part of a hit on another.
-        for set in [HitcountSet::Ailment, HitcountSet::Part { own: true }] {
+        let by_fire = HitcountSet::Ailment { on_monster: true };
+        for set in [by_fire, HitcountSet::Part { own: true }] {
             let taken = DamagePopup { set, ..hit.clone() };
             assert_eq!(reaction_delay(&taken), None);
         }

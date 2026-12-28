@@ -39,29 +39,37 @@ pub struct MessageBoxes<'w, 's> {
     resinfo: WindowResinfo<'w, 's>,
 }
 
-/// The window in a `.2dt`, if it has all the controls that are `needed`. A box has a ground and a
-/// title of its own, so those of the file are `left_out`.
-pub fn window_of(
-    path: &str,
-    file: &TwoDtAsset,
-    left_out: &[i32],
-    needed: &[i32],
-) -> Option<LayoutWindow> {
-    fn has(parts: &[LayoutNode], id: i32) -> bool {
-        let mut parts = parts.iter();
-        parts.any(|part| part.id == id || has(&part.children, id))
+/// A box that has a `.2dt` of its own, and the controls there that the code works with.
+pub struct Form {
+    pub file: &'static str,
+    pub confirm: i32,
+    pub cancel: i32,
+    pub others: &'static [i32],
+    /// The ground, and what else every box draws itself.
+    pub left_out: &'static [i32],
+}
+
+impl Form {
+    /// The window in the file, if it has all the controls.
+    pub fn read(&self, file: &TwoDtAsset) -> Option<LayoutWindow> {
+        fn has(parts: &[LayoutNode], id: i32) -> bool {
+            let mut parts = parts.iter();
+            parts.any(|part| part.id == id || has(&part.children, id))
+        }
+        let layout = LayoutDoc::from_2dt(self.file, file);
+        let layout = layout.inspect_err(|error| error_once!("{}: {error}", self.file));
+        let mut window = layout.ok()?.windows.swap_remove(0);
+        (window.rect.x, window.rect.y) = (0, 0);
+        window.root = window.root.swap_remove(0).children;
+        window.root.retain(|part| !self.left_out.contains(&part.id));
+        let buttons = [self.confirm, self.cancel];
+        let mut needed = buttons.iter().chain(self.others);
+        if let Some(id) = needed.find(|id| !has(&window.root, **id)) {
+            error_once!("{}: there is no control {id}", self.file);
+            return None;
+        }
+        Some(window)
     }
-    let layout = LayoutDoc::from_2dt(path, file);
-    let layout = layout.inspect_err(|error| error_once!("{path}: {error}"));
-    let mut window = layout.ok()?.windows.swap_remove(0);
-    (window.rect.x, window.rect.y) = (0, 0);
-    window.root = window.root.swap_remove(0).children;
-    window.root.retain(|part| !left_out.contains(&part.id));
-    if let Some(id) = needed.iter().find(|id| !has(&window.root, **id)) {
-        error_once!("{path}: there is no control {id}");
-        return None;
-    }
-    Some(window)
 }
 
 /// A box on the screen.

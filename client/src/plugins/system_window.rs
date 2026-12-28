@@ -204,7 +204,7 @@ pub(crate) fn toggle_system_window(
     mut commands: Commands,
 ) {
     let ui_strings = &tables.ui_strings;
-    if !keys.just_pressed(KeyCode::Escape) {
+    if !crate::plugins::hud::focus::esc_pressed(&keys) {
         return;
     }
     // An earlier stage of the Escape chain already used this press — a

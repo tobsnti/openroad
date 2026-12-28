@@ -135,7 +135,7 @@ fn on_academy_acks(
 }
 
 /// A refusal goes to the player by its code; the log keeps one that has no text.
-fn refuse(what: &str, code: u16, refusals: &mut MessageWriter<Refusal>) {
+pub fn refuse(what: &str, code: u16, refusals: &mut MessageWriter<Refusal>) {
     warn!("academy: could not {what} (error {code:#06x})");
     refusals.write(Refusal::Academy(code));
 }

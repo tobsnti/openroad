@@ -7,6 +7,8 @@ pub mod ui;
 
 use bevy::prelude::*;
 
+use crate::plugins::hud::market_search;
+
 /// The merchant who sells the goods of the players for them: what the account has there and what a
 /// search finds ([`model`]), the window ([`ui`]) with its pages ([`search`], [`own`]), what it tells
 /// of one good ([`details`]), and what it asks before it does something ([`boxes`]).
@@ -48,7 +50,7 @@ impl Plugin for ConsignmentPlugin {
                             details::point_at_good,
                             ui::write_amounts,
                             ui::wake_buttons,
-                            search::offer_choices,
+                            market_search::offer_choices::<ui::ConsignmentWindow>,
                             search::show_search,
                             boxes::ask,
                             boxes::watch_price,

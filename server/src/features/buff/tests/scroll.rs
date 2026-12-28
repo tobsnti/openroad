@@ -6,22 +6,26 @@ use packets::agent::prelude::{ItemUseRequest, ItemUseResponse};
 
 use super::*;
 use crate::features::buff::scroll::Lasting;
+use crate::features::testing::fight::until_dead;
+use crate::features::testing::gold::add_piles;
 use crate::features::testing::{enter, on_store};
+use crate::placed::Dropped;
 use crate::refdata::RefData;
 use crate::store::AccountId;
 
-/// Rows of the user's skilldata as [`learn`] takes them, all but the third with
-/// 10 s in place of one hour or two: SKILL_QNO_CH_EUROPE_1_02_01 makes its user
-/// 20 % faster, SKILL_QNO_RM_VILLAGECHIEF_2_01_01 has it hit more often, and
+/// Rows of the user's skilldata as [`learn`] takes them, most with 10 s in place of
+/// one hour or two: SKILL_QNO_CH_EUROPE_1_02_01 makes its user 20 % faster,
+/// SKILL_QNO_RM_VILLAGECHIEF_2_01_01 has it hit more often,
 /// SKILL_QNO_EU_CONS_1_01_01 and SKILL_QNO_EU_CONS_12_02_01 give it more HP and
-/// have it regain more. More gold drops with SKILL_ETC_WARENETWORK_EVENT_01, which
-/// is not known here.
+/// have it regain more, and with SKILL_ETC_WARENETWORK_EVENT_01 more gold falls for
+/// it. SKILL_ETC_DETECT_01_01 finds who hides, which is not known here.
 const SKILLS: &str = "\
     3644 345 1 1 0 0 1000 6 0 cbuf dura 10000 hste 20\n\
     3681 360 1 1 0 0 1000 14 0 cbuf dura 10000 hr 0 20\n\
-    7122 401 1 1 0 0 1000 72 0 cbuf dura 1800000 gdr 50\n\
+    7123 402 1 1 0 0 1000 47 0 cbuf dura 15000 dtt 7 3 efr 2 1 100\n\
     7099 378 1 1 0 0 1000 25 0 cbuf dura 10000 hpi 100\n\
-    7101 380 1 1 0 0 1000 25 0 cbuf dura 10000 irgc 500";
+    7101 380 1 1 0 0 1000 25 0 cbuf dura 10000 irgc 500\n\
+    7122 401 1 1 0 0 1000 72 0 cbuf dura 1800000 gdr 50";
 
 /// The scrolls in the hero's bag, by the slot: two of each of [`SKILLS`], and two
 /// of the first for a character of level 11.
@@ -31,6 +35,7 @@ const UNKNOWN: u8 = 15;
 const FOR_LEVEL_11: u8 = 16;
 const HEALTHIER: u8 = 17;
 const RECOVERING: u8 = 18;
+const RICHER: u8 = 19;
 
 /// The data and the hero, of level 10, with the scrolls.
 fn scrolls() -> (RefData, Character) {
@@ -39,10 +44,11 @@ fn scrolls() -> (RefData, Character) {
     let scrolls = [
         (FASTER, "SKILL_3644", "0"),
         (SURER, "SKILL_3681", "0"),
-        (UNKNOWN, "SKILL_7122", "0"),
+        (UNKNOWN, "SKILL_7123", "0"),
         (FOR_LEVEL_11, "SKILL_3644", "11"),
         (HEALTHIER, "SKILL_7099", "0"),
         (RECOVERING, "SKILL_7101", "0"),
+        (RICHER, "SKILL_7122", "0"),
     ];
     let bag = scrolls.map(|(slot, skill, level)| {
         let id = (900 + u32::from(slot)).to_string();
@@ -172,7 +178,7 @@ fn a_scroll_that_gives_nothing_is_kept() {
     assert_eq!(read(&mut world, a, FASTER), refused(0x1894));
     let bag = &world.player(hero).unwrap().character.bag;
     let counts: Vec<u16> = bag.iter().map(|scroll| scroll.count).collect();
-    assert_eq!(counts, [1, 2, 2, 2, 2, 2]);
+    assert_eq!(counts, [1, 2, 2, 2, 2, 2, 2]);
 }
 
 /// The maximum HP that `sent` tells the hero of last (0x303D).
@@ -212,6 +218,25 @@ fn a_scroll_has_its_user_regain_six_times_as_much() {
     read(&mut world, a, RECOVERING);
     steps(&mut world, 121);
     assert_eq!(world.player(hero).unwrap().character.hp, 111);
+}
+
+/// This Mangnyang always has 40 gold.
+#[test]
+fn a_scroll_has_half_as_much_gold_again_fall_for_its_user() {
+    for (scroll, amount) in [(None, 40), (Some(RICHER), 60)] {
+        let (mut refdata, hero) = scrolls();
+        refdata.add_npcs(MANGNYANG).unwrap();
+        add_piles(&mut refdata);
+        refdata.add_level_gold("1\t40\t40\r\n");
+        let (mut world, a, _, mob) = against(refdata, hero);
+        world.fix_gold_drop(1000);
+        if let Some(slot) = scroll {
+            read(&mut world, a, slot);
+        }
+        until_dead(&mut world, a, mob);
+        let fallen: Vec<Dropped> = world.ground_items().map(|(_, item)| item.what).collect();
+        assert_eq!(fallen, [Dropped::Gold { ref_id: 1, amount }]);
+    }
 }
 
 /// The store would refuse to erase it with a row left.

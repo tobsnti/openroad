@@ -326,6 +326,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Cannot summon more than one transport.",
     },
     ErrorRow {
+        code: 0x185D,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_PREV_TELESCROLL_ALREADY_WORKING",
+        fallback: "Cannot choose another teleport method because you are now being teleported.",
+    },
+    ErrorRow {
         code: 0x185E,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_CANT_TELEPORT_WITH_CART",
@@ -362,6 +368,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Cannot trade the stolen goods at the special products shop. They can only be traded at the swag shop.",
     },
     ErrorRow {
+        code: 0x186A,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_ONLY_ROBBER_CAN_USE_THIS_ITEM",
+        fallback: "The selected item can be used only by a thief.",
+    },
+    ErrorRow {
         code: 0x186C,
         shown: Shown::Both,
         key: "UIIT_MSG_STRGERR_HIGHER_LEVEL_REQUIRED_TO_USE_THISITEM",
@@ -372,6 +384,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_CANT_DROP_EQUIPED_ITEM_DIRECTLY",
         fallback: "Cannot drop the equipped item.",
+    },
+    ErrorRow {
+        code: 0x186E,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_CANT_PICK_ITEM_WHILE_TELEPORT_WORK",
+        fallback: "Cannot obtain the dropped special items after using returning scroll to thief town.",
     },
     ErrorRow {
         code: 0x186F,
@@ -591,6 +609,12 @@ const INTERACTION: &[ErrorRow] = &[
         fallback: "Cannot transport because your level is too low.",
     },
     ErrorRow {
+        code: 0x1C18,
+        shown: Shown::Both,
+        key: "UIIT_INTERACTION_FAIL_ONLY_ROBBER_CAN_TELEPORT_TO_THIEFDEN",
+        fallback: "Only players with the thief job or no job at all can be teleported to the thieves' town.",
+    },
+    ErrorRow {
         code: 0x1C20,
         shown: Shown::Both,
         key: "UIIT_MSG_NEWBIE_RETURN_LV20_OVER",
@@ -642,6 +666,12 @@ const SKILL_USE: &[ErrorRow] = &[
         shown: Shown::Notice,
         key: "UIIT_SKILL_USE_FAIL_WRONGWEAPON",
         fallback: "You wear equipment which prohibits you from using the selected skill.",
+    },
+    ErrorRow {
+        code: 0x300E,
+        shown: Shown::Notice,
+        key: "UIIT_SKILL_USE_FAIL_RUNOUT_AMMO",
+        fallback: "Insufficient arrows.",
     },
     ErrorRow {
         code: 0x300F,
@@ -712,13 +742,16 @@ pub const SKILL_WRONG_WEAPON: u16 = 0x300D;
 pub const SKILL_NO_TARGET: u16 = 0x3011;
 pub const SKILL_NOT_ENOUGH_HP: u16 = 0x3013;
 
+const NO_LONGER_THE_SAME: &str =
+    "Purchase has failed because search result and current item data does not match.";
+
 /// Category 10 — a stall request refused: open, close, edit, visit, buy or
 /// leave `[V original handler]`. The codes are the ones go-sro's stall handler
 /// refuses with `[F go-sro agent-server, 6f2b9a94]`; each key is the one the
-/// original's category table gives the code `[V original handler]`. That table
-/// maps twelve more codes, all above 0x3C41, which go-sro never sends. The two
-/// of a visit to nobody or from afar are the original's
-/// [F OpenVSRO, 3fd41c714].
+/// original's category table gives the code `[V original handler]`. The two of a
+/// visit to nobody or from afar are the original's [F OpenVSRO, 3fd41c714]. The
+/// codes from 0x3C46 on are of the stall network
+/// [F OpenVSRO, e404152d5: CIFSystemMessage].
 const STALL: &[ErrorRow] = &[
     ErrorRow {
         code: 0x0003,
@@ -834,6 +867,60 @@ const STALL: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_WARENETWORK_ERROR_FAIL",
         fallback: "Registraion of item on stall network has failed.",
+    },
+    ErrorRow {
+        code: 0x3C46,
+        shown: Shown::Both,
+        key: "UIIT_MSG_WARENETWORK_SCAN_FAIL",
+        fallback: "Searching has failed because too many users are in use.",
+    },
+    ErrorRow {
+        code: 0x3C49,
+        shown: Shown::Both,
+        key: "UIIT_MSG_WARENETWORK_USE_CITY",
+        fallback: "Stall network can only be used in town.",
+    },
+    ErrorRow {
+        code: 0x3C4A,
+        shown: Shown::Line,
+        key: "UIIT_MSG_WARENETWORK_USE_CITY",
+        fallback: "Stall network can only be used in town.",
+    },
+    ErrorRow {
+        code: 0x3C4C,
+        shown: Shown::Line,
+        key: "UIIT_STT_ERR_COMMON_INVALID_OPERATION",
+        fallback: "Invalid command",
+    },
+    ErrorRow {
+        code: 0x3C4F,
+        shown: Shown::Line,
+        key: "UIIT_MSG_WARENETWORK_BUY_ERROR",
+        fallback: NO_LONGER_THE_SAME,
+    },
+    ErrorRow {
+        code: 0x3C50,
+        shown: Shown::Line,
+        key: "UIIT_MSG_WARENETWORK_BUY_ERROR",
+        fallback: NO_LONGER_THE_SAME,
+    },
+    ErrorRow {
+        code: 0x3C51,
+        shown: Shown::Line,
+        key: "UIIT_MSG_WARENETWORK_BUY_ERROR",
+        fallback: NO_LONGER_THE_SAME,
+    },
+    ErrorRow {
+        code: 0x3C52,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FLEAMARKET_ERR_NOT_ENOUGH_GOLD",
+        fallback: "Cannot buy due to insufficient gold",
+    },
+    ErrorRow {
+        code: 0x3C53,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FLEAMARKET_ERR_INVENTORY_FULL",
+        fallback: "Cannot buy due to insufficient space in your inventory.",
     },
 ];
 

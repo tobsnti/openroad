@@ -1,6 +1,7 @@
 pub mod chat;
 pub mod model;
 pub mod net;
+pub mod network_question;
 pub mod owner;
 pub mod stock;
 pub mod ui;
@@ -18,6 +19,7 @@ impl Plugin for StallPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<model::StallState>()
             .init_resource::<owner::RequestedStallTitle>()
+            .init_resource::<network_question::NetworkQuestion>()
             .init_resource::<stock::StockModal>()
             .init_resource::<stock::StallCarry>()
             .init_resource::<wording::StallWording>()
@@ -76,7 +78,7 @@ impl Plugin for StallPlugin {
                         stock::watch_price,
                     )
                         .chain(),
-                    wording::sync_wording_box,
+                    (wording::sync_wording_box, network_question::draw_question).chain(),
                 )
                     .chain()
                     .run_if(super::hud_scenes),

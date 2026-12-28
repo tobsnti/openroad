@@ -375,6 +375,11 @@ impl CharacterDataRow {
         (self.knockdown & 1 != 0).then_some(self.ko_recover_time)
     }
 
+    /// Whether a hit can push this body back (`Knockdown`, col 81).
+    pub fn can_be_pushed(&self) -> bool {
+        self.knockdown & 2 != 0
+    }
+
     /// The player character's sex (RefObjChar `CharGender`): `"Woman"` (0) or
     /// `"Man"` (1); `None` for gender-neutral rows (2 — monsters/NPCs). Encoded
     /// like itemdata's Sex column, so it compares directly against
@@ -591,17 +596,22 @@ mod test {
         assert_eq!([0x10, 0x11, 0x14].map(hp_factor), [10, 20, 200]);
     }
 
-    /// 1 and 3 have the bit for a fall, 2 only the one for a push.
+    /// 1 and 3 have the bit for a fall, 2 and 3 the one for a push.
     #[test]
-    fn a_body_falls_only_with_the_first_bit() {
-        let lies = |knockdown: &str| {
+    fn a_body_falls_with_the_first_bit_and_slides_with_the_second() {
+        let thrown = |knockdown: &str| {
             let mut fields = zeros();
             fields[81] = knockdown.to_string();
             fields[82] = "3000".to_string();
-            parse_row(fields).knockdown_recover_ms()
+            let row = parse_row(fields);
+            (row.knockdown_recover_ms(), row.can_be_pushed())
         };
-        let lie = ["0", "1", "2", "3"].map(lies);
-        assert_eq!(lie, [None, Some(3000), None, Some(3000)]);
+        let how = ["0", "1", "2", "3"].map(thrown);
+        let (stays, lies) = (None, Some(3000));
+        assert_eq!(
+            how,
+            [(stays, false), (lies, false), (stays, true), (lies, true)]
+        );
     }
 
     #[test]

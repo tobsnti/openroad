@@ -40,6 +40,9 @@ pub struct SkillAniSet {
     /// skills only have this one, so it is played at the target when the
     /// effectset provides no target impact. `particles://` path.
     pub damage_efp: Option<String>,
+    /// Shown at who is hit while the skill runs at it, in place of any
+    /// [`Self::damage_efp`] of the attacker.
+    pub defense_efp: Option<String>,
     /// Arrow trail effect (aniset col 20, "화살 꼬리") — rides the flying
     /// arrow projectile; only bow skills populate it. `particles://` path.
     pub arrow_tail: Option<String>,
@@ -110,6 +113,9 @@ pub struct SkillEmission {
     pub mov_speed: f32,
     /// Sound of the arrival of a projectile (col 27), a path inside Data.pk2.
     pub arrival_sound: Option<String>,
+    /// Its object is a model that moves by itself (`SCT_MOVER` in column 25): the
+    /// falcon of an archer, in 3 rows.
+    pub mover: bool,
 }
 
 /// The sound that a `skilleffectset` row begins with (col 26). A row can have
@@ -139,8 +145,21 @@ pub struct SkillEntry {
 pub struct SkillEffectTable {
     pub skills: Vec<SkillEntry>,
     pub by_codename: HashMap<String, usize>,
-    /// The object of a character's rows in `effectsound.txt`, by its codename.
-    pub sound_classes: HashMap<String, String>,
+    /// By the codename of the character.
+    pub characters: HashMap<String, CharacterEffects>,
+}
+
+/// A character's row of `characterInfo`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CharacterEffects {
+    /// The object of its rows in `effectsound.txt`.
+    pub sound_class: String,
+    /// What it gives off when it is hit, such as blood. A path inside Particles.pk2.
+    pub hit_efp: Option<String>,
+    /// How far above its feet a hit on it shows, in units.
+    pub hit_height: f32,
+    /// How far from its middle towards who strikes, in units.
+    pub hit_reach: f32,
 }
 
 /// Maps a symbolic animation slot to the .bsr animation type id.
@@ -245,9 +264,17 @@ fn parse_phase(value: &str) -> EffectPhase {
 pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
     let mut table = SkillEffectTable::default();
     for row in Table::<CharacterInfoRow>::parse(content)?.rows() {
-        let classes = row.codenames().into_iter();
-        let classes = classes.map(|name| (name, row.sound_class.clone()));
-        table.sound_classes.extend(classes);
+        let hit = parse_vec3(&row.hit_position);
+        let efp = row.hit_effect.trim().to_lowercase();
+        let effects = CharacterEffects {
+            sound_class: row.sound_class.clone(),
+            hit_efp: (!is_none(&efp)).then(|| format!("hiteffect/{efp}.efp")),
+            hit_height: hit.y,
+            hit_reach: -hit.z,
+        };
+        let names = row.codenames().into_iter();
+        let characters = names.map(|name| (name, effects.clone()));
+        table.characters.extend(characters);
     }
     let mut orphaned = 0usize;
     for aniset in Table::<SkillAniSetRow>::parse(content)?.rows() {
@@ -279,6 +306,7 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
                 ani_wait: field(&row, 8).to_string(),
                 ani_shot: field(&row, 9).to_string(),
                 damage_efp: efp_field(14),
+                defense_efp: efp_field(13),
                 arrow_tail: efp_field(20),
                 arrow_force: efp_field(21),
                 on_ground: efp_field(23).filter(|path| path.ends_with(".efp")),
@@ -355,6 +383,7 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             mov_delay_ms,
             mov_speed: mov_num(2),
             arrival_sound: sound_path(field(&row, 27)),
+            mover: field(&row, 25) == "SCT_MOVER",
         });
     }
     if orphaned > 0 {
@@ -514,7 +543,8 @@ mod tests {
     /// A row can have a sound and show nothing, and what several rows name is one sound.
     #[test]
     fn a_skill_has_the_sounds_of_its_rows() {
-        let wolves = row(&[(0, "WOLF_09~10"), (1, "DOG")], 16);
+        let hit = [(8, "0,14,-3.6"), (9, "hit_2_RedBlood")];
+        let wolves = row(&[&[(0, "WOLF_09~10"), (1, "DOG")][..], &hit].concat(), 16);
         let aniset = row(&[(0, "1"), (2, "SKILL_TEST_A"), (3, "2")], 27);
         let shot = |effect| {
             let cells = [
@@ -539,7 +569,13 @@ mod tests {
         ];
 
         let table = parse_skilleffect(&content.join("\n")).unwrap();
-        assert_eq!(table.sound_classes["WOLF_10"], "DOG");
+        let wolf = CharacterEffects {
+            sound_class: "DOG".to_string(),
+            hit_efp: Some("hiteffect/hit_2_redblood.efp".to_string()),
+            hit_height: 14.0,
+            hit_reach: 3.6,
+        };
+        assert_eq!(table.characters["WOLF_10"], wolf);
         let skill = &table.skills[0];
         assert_eq!(skill.aniset.priority, 2);
         let fire = SkillSound {
@@ -554,6 +590,27 @@ mod tests {
         };
         let hit = emission.arrival_sound.as_deref();
         assert_eq!(hit, Some("prim/snd/hit.wav"));
+    }
+
+    /// The falcon of an archer, whose model moves by itself.
+    #[test]
+    fn a_falcon_is_a_mover() {
+        let skill = "SKILL_CH_BOW_CALL_B";
+        let aniset = row(&[(0, "1"), (2, skill)], 27);
+        let falcon = [
+            (1, skill),
+            (2, "ACT_L"),
+            (17, "res\\npc\\animal\\"),
+            (18, "blackhawk.bsr"),
+            (25, "SCT_MOVER"),
+        ];
+        let falcon = row(&falcon, 28);
+        let content =
+            format!("#section\tskillaniset2\n{aniset}\n#section\tskilleffectset\n{falcon}\n");
+        let table = parse_skilleffect(&content).unwrap();
+        let falcon = &table.skills[0].emissions[0];
+        assert!(falcon.mover);
+        assert_eq!(falcon.efp_path, "res/npc/animal/blackhawk.bsr");
     }
 
     /// End-to-end check of the skill table load path against the real

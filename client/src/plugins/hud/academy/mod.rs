@@ -10,9 +10,9 @@
 //!
 //! **Stated deviations (ADR 0009).** The original shows this as a page of its main window, and the
 //! head of a member's model as its picture. Here it is a window of its own, and the picture is the
-//! icon of the model. Its buttons to graduate and to look for members do nothing yet or are not
-//! here.
+//! icon of the model. Its button to graduate is not here.
 
+pub mod matching;
 pub mod questions;
 
 use bevy::picking::hover::Hovered;
@@ -33,7 +33,6 @@ use crate::plugins::hud::layout::{HudLayouts, LayoutEntities};
 use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::hud_scale;
-use crate::plugins::hud::unavailable::Unavailable;
 use crate::plugins::net::academy::{AcademyAction, AcademyRoster};
 use crate::plugins::textdata::Tables;
 
@@ -435,8 +434,8 @@ fn on_academy_button(
     mut state: ResMut<AcademyWindowState>,
     mut pending: ResMut<PendingPetition>,
     mut write: ResMut<GuildNoticeWrite>,
+    mut board: ResMut<matching::model::Matching>,
     mut actions: MessageWriter<AcademyAction>,
-    mut unavailable: MessageWriter<Unavailable>,
 ) {
     match buttons.get(press.entity) {
         Ok(AcademyButton::Ask(action)) => {
@@ -449,9 +448,7 @@ fn on_academy_button(
         }
         Ok(AcademyButton::Notice) => state.notice = !state.notice,
         Ok(AcademyButton::WriteNotice) => write.0 = Some(NoticeOf::Academy),
-        Ok(AcademyButton::Match) => {
-            unavailable.write(Unavailable("Matching".into()));
-        }
+        Ok(AcademyButton::Match) => board.open = true,
         Err(_) => {}
     }
 }
@@ -495,7 +492,8 @@ impl Plugin for AcademyPlugin {
     fn build(&self, app: &mut App) {
         use crate::scenes::SceneState;
 
-        app.init_resource::<AcademyWindowState>()
+        app.add_plugins(matching::MatchingPlugin)
+            .init_resource::<AcademyWindowState>()
             .add_systems(
                 OnEnter(SceneState::GameWorld),
                 (request_layouts, spawn_academy_window),

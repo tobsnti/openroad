@@ -2,7 +2,8 @@
 //! puts it on sale (0x70BA) and closes it (0x70B2); others enter (0x70B3), buy
 //! (0x70B4) and leave (0x70B5). The checks, their order, their codes and the
 //! order of the packets are the original's, as far as this server has the
-//! states they read [F OpenVSRO, 3fd41c714].
+//! states they read [F OpenVSRO, 3fd41c714]. What a stall in the stall network
+//! sells is found and bought from anywhere in a town ([`network`]).
 //!
 //! Idea: a stall owns nothing. It is a list of what its owner sells ([`state`]),
 //! so one that closes just goes away. A buy is a trade of an item for gold in
@@ -11,6 +12,7 @@
 //! The original keeps a trade byte per player. Here it follows from the stalls
 //! ([`occupation`]), so it cannot go stale.
 
+mod network;
 mod owner;
 mod state;
 #[cfg(test)]
@@ -39,6 +41,7 @@ pub(crate) fn register(r: &mut Registrar) {
     r.channel(chat_type::STALL, |world, uid| {
         everyone_at(world, uid).ok_or(NOT_AT_A_STALL)
     });
+    network::register(r);
     owner::register(r);
     visitor::register(r);
 }
