@@ -1,9 +1,9 @@
 //! The windows that a `.2dt` of the player's data draws, in the frame that all windows share. A
 //! module builds its window once, when it opens, and after that writes only what changes.
 
-use bevy::ecs::system::{IntoObserverSystem, SystemParam};
+use bevy::ecs::observer::IntoEntityObserver;
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy::ui_widgets::Activate;
 use sro_layout::tree::{LayoutDoc, LayoutNode};
 
 use crate::assets::twodt::TwoDtAsset;
@@ -39,7 +39,7 @@ impl FileWindows<'_, '_> {
         path: &'static str,
         content_size: (f32, f32),
         (key, english): (&str, &str),
-        on_close: impl IntoObserverSystem<Activate, (), M>,
+        on_close: impl IntoEntityObserver<M>,
     ) -> Option<(Entity, Vec<LayoutNode>)> {
         let asset_server = &self.asset_server;
         let file = self.file.get_or_insert_with(|| asset_server.load(path));
