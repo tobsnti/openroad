@@ -38,8 +38,8 @@ use crate::plugins::hud::npc_dialog::academy::{self, FoundAcademy};
 use crate::plugins::hud::npc_dialog::guild::GuildLine;
 use crate::plugins::hud::npc_dialog::job::{guild_of, reward_text, JobLine};
 use crate::plugins::hud::npc_dialog::model::{
-    end_talk, DialogPage, NpcDialogState, OpenStorage, OpenStore, CONSIGNMENT, GUILD, ROBBED_GOODS,
-    TALK, TRADE,
+    end_talk, DialogPage, NpcDialogState, OpenStorage, OpenStore, CONSIGNMENT, GUILD, MAGIC_OPTION,
+    ROBBED_GOODS, TALK, TRADE,
 };
 use crate::plugins::hud::npc_dialog::trade_info::{self, OpenTradeInfo};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
@@ -369,6 +369,14 @@ pub fn sync_dialog_window(
                             let (key, fallback) = academy::LABEL;
                             lines.push((ui(key, fallback), DialogAction::Academy, true));
                         }
+                        if offers.contains(&MAGIC_OPTION) {
+                            let (key, fallback) = (
+                                "UIIT_STT_AVATAR_MAGICOPTION_ENCHANT_MAGIC_PARAM",
+                                "Grant magic option on avatar item",
+                            );
+                            let action = DialogAction::Option(TalkOption::MagicOption);
+                            lines.push((ui(key, fallback), action, true));
+                        }
                         if offers.contains(&CONSIGNMENT) {
                             let label = speech
                                 .get("SN_NPC_OPEN_MARKET_START")
@@ -575,6 +583,11 @@ fn on_dialog_line(
                 request_talk(&out, id.0, CONSIGNMENT);
             }
         }
+        DialogAction::Option(TalkOption::MagicOption) => {
+            if let Ok(id) = ids.get(npc) {
+                request_talk(&out, id.0, MAGIC_OPTION);
+            }
+        }
         DialogAction::Guild(line) => {
             guild.write(line);
         }
@@ -608,6 +621,7 @@ pub fn hide_dialog_while_store_open(
     storage: Res<crate::plugins::hud::storage::model::StorageState>,
     guild_storage: Res<crate::plugins::hud::guild_storage::model::GuildStorageState>,
     consignment: Res<crate::plugins::hud::consignment::model::Consignment>,
+    grants: Query<(), With<crate::plugins::hud::alchemy::grant::GrantWindow>>,
     reward: Res<QuestRewardState>,
     withdrawal: Res<Withdrawal>,
     dialog: Res<NpcDialogState>,
@@ -630,6 +644,7 @@ pub fn hide_dialog_while_store_open(
             .as_ref()
             .is_some_and(|s| open_npc == Some(s.npc))
         || (consignment.npc.is_some() && consignment.npc == open_npc)
+        || !grants.is_empty()
         || reward.quest.is_some()
         || withdrawal.is_in_talk();
     let wanted = if hide {

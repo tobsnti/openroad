@@ -47,6 +47,8 @@ pub const GUILD: u8 = 0x0F;
 pub const TRADE: u8 = 0x0C;
 /// The option of a trader who buys robbed goods too [F OpenVSRO, e404152d5].
 pub const ROBBED_GOODS: u8 = 0x0D;
+/// The option of a smith who gives costumes magic options [F OpenVSRO, e404152d5].
+pub const MAGIC_OPTION: u8 = 0x20;
 /// The option of an NPC that sells the goods of the players [F OpenVSRO, e404152d5].
 pub const CONSIGNMENT: u8 = 0x23;
 
@@ -122,6 +124,12 @@ pub struct OpenConsignment {
     pub npc: Entity,
 }
 
+/// The smith agreed to give costumes magic options: consumed by `hud::alchemy::grant`.
+#[derive(Message, Debug, PartialEq)]
+pub struct OpenGrant {
+    pub npc: Entity,
+}
+
 /// The talk request went out — open the dialog immediately (its content is
 /// all client-side data; the server ack is informational).
 pub fn on_talk_started(mut started: MessageReader<TalkStarted>, mut state: ResMut<NpcDialogState>) {
@@ -164,13 +172,14 @@ pub fn on_talk_menu(mut menus: MessageReader<TalkMenu>, mut state: ResMut<NpcDia
 
 /// 0xB046: whether the NPC agrees. The vSRO server answers `01 01` (the echoed option),
 /// `02 0500` (too far away) or `02 0b1c` (a talk is already open server-side)
-/// [V capture, peer vSRO]. Only the storage of the guild and the consigned goods
-/// wait for it [F OpenVSRO, e404152d5].
+/// [V capture, peer vSRO]. Only the storage of the guild, the consigned goods and the
+/// magic options of costumes wait for it [F OpenVSRO, e404152d5].
 pub fn on_talk_response(
     mut acks: MessageReader<TalkResponse>,
     state: Res<NpcDialogState>,
     mut guild_storage: MessageWriter<OpenGuildStorage>,
     mut consignment: MessageWriter<OpenConsignment>,
+    mut grant: MessageWriter<OpenGrant>,
 ) {
     for ack in acks.read() {
         match ack {
@@ -182,6 +191,9 @@ pub fn on_talk_response(
                     }
                     (Some(npc), CONSIGNMENT) => {
                         consignment.write(OpenConsignment { npc });
+                    }
+                    (Some(npc), MAGIC_OPTION) => {
+                        grant.write(OpenGrant { npc });
                     }
                     _ => {}
                 }
@@ -339,16 +351,17 @@ mod test {
         assert_eq!(*state, NpcDialogState::Closed);
     }
 
-    /// The NPC agrees to every option, and two of them wait for that.
+    /// The NPC agrees to every option, and three of them wait for that.
     #[test]
     fn what_the_npc_keeps_opens_once_it_agrees() {
         let mut app = app();
         app.add_message::<TalkResponse>()
             .add_message::<OpenGuildStorage>()
             .add_message::<OpenConsignment>()
+            .add_message::<OpenGrant>()
             .add_systems(Update, on_talk_response);
         let npc = app.world().resource::<NpcDialogState>().npc().unwrap();
-        for talk_id in [TALK, GUILD, CONSIGNMENT] {
+        for talk_id in [TALK, GUILD, CONSIGNMENT, MAGIC_OPTION] {
             let extra = None;
             app.world_mut()
                 .write_message(TalkResponse::Success { talk_id, extra });
@@ -361,5 +374,7 @@ mod test {
         );
         let mut asked = app.world_mut().resource_mut::<Messages<OpenConsignment>>();
         assert_eq!(asked.drain().collect::<Vec<_>>(), [OpenConsignment { npc }]);
+        let mut asked = app.world_mut().resource_mut::<Messages<OpenGrant>>();
+        assert_eq!(asked.drain().collect::<Vec<_>>(), [OpenGrant { npc }]);
     }
 }
