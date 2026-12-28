@@ -72,6 +72,7 @@ use crate::plugins::net::inventory::Inventory;
 use crate::plugins::net::stall::{StallModel, StallOwner};
 use crate::plugins::player::body_shape::BodyShape;
 use crate::plugins::player::sit::{player_sits, Posture};
+use crate::plugins::player::structure::SiegeStructure;
 use crate::plugins::player::{
     ahead, spawn_player_character, Player, PlayerCommands, PlayerConfig, PlayerMoveOrder,
 };
@@ -1742,10 +1743,12 @@ fn spawn_remote_entity(
                 );
                 return;
             };
-            let (marker, label) = if matches!(entity.kind, SpawnKind::Monster { .. }) {
-                (RemoteEntity::Monster, "monster")
-            } else {
-                (RemoteEntity::Npc, "npc")
+            let (marker, label) = match entity.kind {
+                SpawnKind::Npc => (RemoteEntity::Npc, "npc"),
+                // A structure of a fortress is struck like a monster: click, cursor, name
+                // plate, map and target window go by the marker.
+                SpawnKind::SiegeStructure { .. } => (RemoteEntity::Monster, "structure"),
+                _ => (RemoteEntity::Monster, "monster"),
             };
             // Localized display name from characterdata (SN_* key → textdataname),
             // falling back to the code name so the nameplate always shows something.
@@ -1830,10 +1833,20 @@ fn spawn_remote_entity(
                 if rarity.kind() == 1 {
                     cmd.insert(crate::commands::MaterialVariant::Champion);
                 }
-                // Live HP bar: full at spawn, updated by EntityBarsUpdate.
+                // Live HP bar: full at spawn, updated by EntityBarsUpdate. A structure
+                // comes into view as hurt as its record says.
                 if let Some(max_hp) = rarity.max_hp(row) {
-                    cmd.insert(EntityVitals::full(max_hp));
+                    let mut vitals = EntityVitals::full(max_hp);
+                    if let SpawnKind::SiegeStructure { hp, .. } = &entity.kind {
+                        vitals.apply_server_hp(*hp);
+                    }
+                    cmd.insert(vitals);
                 }
+            }
+            if let (SpawnKind::SiegeStructure { place, state, .. }, Some(kind)) =
+                (&entity.kind, row.structure_kind())
+            {
+                cmd.insert(SiegeStructure::new(*place, *state, kind));
             }
             if let Some(dress) = dress {
                 // default stance; a weapon overrides it

@@ -60,6 +60,7 @@ pub mod collisions;
 pub mod motion_lock;
 pub mod sit;
 pub(crate) mod steer;
+pub(crate) mod structure;
 use sit::{player_sits, Posture};
 
 /// A player character's run speed as **characterdata** authors it
@@ -419,6 +420,7 @@ impl Plugin for PlayerPlugin {
                 death_model::plugin,
                 idle::plugin,
                 ride::plugin,
+                structure::plugin,
                 wings::plugin,
             ))
             .add_systems(OnEnter(SceneState::WorldSandbox), setup_player)
