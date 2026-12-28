@@ -449,11 +449,14 @@ Details: .
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
 | `0x7103` | GuildMasterTransferRequest | C→S | wired | `u32` NPC, `u32` member id of the new master `[F OpenVSRO, 3fd41c714]` |
+| `0x7256` | GuildNicknameRequest | C→S | wired | `u32 member_id`, the nickname; empty takes it away |
 | `0x7105` | GuildElectionStartRequest | C→S | wired | `u32` |
 | `0x7106` | GuildElectionParticipateRequest | C→S | wired | `u32` |
 | `0x7107` | GuildElectionVoteRequest | C→S | wired | `u32`, `u32`, `u8` |
 | `0x7501` | GuildGpHistoryRequest | C→S | wired | `u32` |
 | `0xB103` | GuildMasterTransferAck | S→C | wired | shared ack form; carries no successor id |
+| `0xB256` | GuildNicknameAck | S→C | wired | on success the guild, the member and the nickname |
+| `0x3256` | GuildNicknameUpdate | S→C | wired | `u32 guild_id`, the member's name, the nickname; the guild hears it and who sees the member |
 | `0xB105` | GuildElectionStartAck | S→C | wired | shared ack form; `0x4C33` = "not vote time" |
 | `0xB106` | GuildElectionRoster | S→C | experimental | `10 + 5*N`; matches the server writer field for field |
 | `0xB107` | GuildElectionVoteAck | S→C | wired | shared ack form (error category `0x15`) |

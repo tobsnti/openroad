@@ -1,6 +1,6 @@
-//! Guild leadership: master transfer (0x7103/0xB103), the three election
-//! opcodes (0x7105/0x7106/0x7107 and their acks) and the GP-contribution
-//! history (0x7501/0xB501).
+//! Guild leadership: master transfer (0x7103/0xB103), the nickname of a member
+//! (0x7256/0xB256/0x3256), the three election opcodes (0x7105/0x7106/0x7107 and
+//! their acks) and the GP-contribution history (0x7501/0xB501).
 //!
 //! Idea: three of the four acks are members of the guild ack cluster and reuse
 //! the one body form from [`crate::agent::guild`]. The two that are not — the
@@ -48,6 +48,15 @@ pub struct GuildMasterTransferRequest {
     pub member_id: u32,
 }
 
+/// 0x7256 — the master gives a member a nickname, body `b4 strA`
+/// [V original builder]. An empty one takes it away.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct GuildNicknameRequest {
+    /// See [`GuildMember::member_id`](super::guild::GuildMember).
+    pub member_id: u32,
+    pub nickname: String,
+}
+
 /// 0x7105 — start the master-release (impeachment) vote.
 /// Body `b4` [V original builder].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
@@ -91,6 +100,49 @@ guild_op_ack! {
     /// The success arm carries **no** successor id: any roster change arrives
     /// through `0x38F5`/`0x3100`, so a consumer must not expect one here.
     GuildMasterTransferAck when "result == 2"
+}
+
+/// 0xB256 — ack for [`GuildNicknameRequest`] [V original handler].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct GuildNicknameAck {
+    pub result: u8,
+    #[sro_packet(when = "result == 1")]
+    pub given: Option<GuildNickname>,
+    #[sro_packet(when = "result == 2")]
+    pub error_code: Option<u16>,
+}
+
+impl GuildNicknameAck {
+    /// The answer that tells `outcome`: 1 and the nickname, or 2 and the code.
+    pub fn of(outcome: Result<GuildNickname, u16>) -> Self {
+        let (given, error_code) = match outcome {
+            Ok(given) => (Some(given), None),
+            Err(code) => (None, Some(code)),
+        };
+        Self {
+            result: if given.is_some() { 1 } else { 2 },
+            given,
+            error_code,
+        }
+    }
+}
+
+/// The nickname a member has now [F OpenVSRO, e404152d5].
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct GuildNickname {
+    pub guild_id: u32,
+    pub member_id: u32,
+    pub nickname: String,
+}
+
+/// 0x3256 — a member of the guild has a nickname. The guild hears it, and who
+/// sees the member [F OpenVSRO, e404152d5].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct GuildNicknameUpdate {
+    pub guild_id: u32,
+    /// The member, by its name.
+    pub member: String,
+    pub nickname: String,
 }
 
 guild_op_ack! {
@@ -347,6 +399,36 @@ mod tests {
         let wire: Bytes = history.clone().into();
         assert_eq!(wire.as_ref(), &[9, 0, 0, 0]);
         assert_eq!(GuildGpHistoryRequest::try_from(wire).unwrap(), history);
+    }
+
+    /// Witness: only OpenVSRO; no capture has a nickname.
+    #[test]
+    fn a_nickname_goes_to_a_member_by_its_number() {
+        use crate::judge::decode_exact_as;
+        let request = GuildNicknameRequest {
+            member_id: 2,
+            nickname: "Smith".into(),
+        };
+        let wire = [&[2, 0, 0, 0, 5, 0][..], b"Smith"].concat();
+        assert_eq!(decode_exact_as(&wire), Ok(request));
+
+        let given = GuildNickname {
+            guild_id: 1,
+            member_id: 2,
+            nickname: "Smith".into(),
+        };
+        let ok = [&[1, 1, 0, 0, 0][..], &wire].concat();
+        assert_eq!(decode_exact_as(&ok), Ok(GuildNicknameAck::of(Ok(given))));
+        let refused = GuildNicknameAck::of(Err(0x4C4D));
+        assert_eq!(decode_exact_as(&[2, 0x4D, 0x4C]), Ok(refused));
+
+        let told = GuildNicknameUpdate {
+            guild_id: 1,
+            member: "Kiro".into(),
+            nickname: "Smith".into(),
+        };
+        let wire = b"\x01\0\0\0\x04\0Kiro\x05\0Smith";
+        assert_eq!(decode_exact_as(wire), Ok(told));
     }
 
     /// The three plain acks are the shared cluster form, including the one

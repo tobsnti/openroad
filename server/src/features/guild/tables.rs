@@ -23,7 +23,14 @@ static GUILDS: Table = Table {
 static MEMBERS: Table = Table {
     name: "guild_members",
     key: 1,
-    columns: &["character_id", "guild_id", "class", "permissions", "points"],
+    columns: &[
+        "character_id",
+        "guild_id",
+        "class",
+        "permissions",
+        "points",
+        "nickname",
+    ],
     unique: &[],
 };
 
@@ -55,6 +62,7 @@ impl Record for Guild {
                 m.class.into(),
                 m.permissions.into(),
                 m.guild_points.into(),
+                m.nickname.as_str().into(),
             ];
             rows.add(&MEMBERS, member);
         }
@@ -93,6 +101,7 @@ impl Persist for Guilds {
             let guild = guilds.get_mut(&number).ok_or("a member has no guild")?;
             let mut member = member(character, who, row.take()?, row.take()?);
             member.guild_points = row.take()?;
+            member.nickname = row.take()?;
             guild.members.push(member);
             of.insert(character, number);
         }

@@ -26,6 +26,7 @@ pub(super) fn register(r: &mut Registrar) {
         include_str!("migrations/0003_points.sql"),
         include_str!("migrations/0004_storage.sql"),
         include_str!("migrations/0005_union.sql"),
+        include_str!("migrations/0006_nicknames.sql"),
     ];
     r.persist::<Guilds>("guild", steps);
 }
@@ -196,7 +197,7 @@ pub(super) fn missed(world: &mut World, character: u32) -> Option<GuildUpdate> {
 }
 
 /// The unique id of the character, if it is in the game.
-fn uid_of(world: &World, character: u32) -> Option<u32> {
+pub(super) fn uid_of(world: &World, character: u32) -> Option<u32> {
     let mut players = world.players().map(|(uid, p)| (uid, p.character.id));
     players.find(|(_, id)| *id == character).map(|(uid, _)| uid)
 }

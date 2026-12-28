@@ -72,6 +72,9 @@ pub(super) const TOO_LOW_FOR_STORAGE: u16 = 0x4C4A;
 pub(super) const UNION_CHAT_FULL: u16 = 0x4C4B;
 /// Who has the storage open would lose the right for it.
 pub(super) const RIGHT_IN_USE: u16 = 0x4C4C;
+pub(super) const NICKNAME_NOT_ALLOWED: u16 = 0x4C4D;
+/// The client has no text for it.
+pub(super) const TOO_LOW_FOR_NICKNAMES: u16 = 0x4C51;
 
 /// A line to the union of who is in no guild, in 0xB025.
 pub(super) const NO_GUILD_TO_TALK_TO: u16 = 0x200B;

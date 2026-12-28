@@ -633,11 +633,14 @@ packets! {
     // history (see agent/guild_leadership.rs, docs/net-guild-leadership.md).
     // 0xB106 and 0xB501 are the only guild bodies with a repeating record.
     0x7103 => GuildMasterTransferRequest { c2s, rate: Rare },
+    0x7256 => GuildNicknameRequest { c2s, rate: Rare },
     0x7105 => GuildElectionStartRequest { c2s, rate: Rare },
     0x7106 => GuildElectionParticipateRequest { c2s, rate: Rare },
     0x7107 => GuildElectionVoteRequest { c2s, rate: Rare },
     0x7501 => GuildGpHistoryRequest { c2s, rate: Rare },
     0xB103 => GuildMasterTransferAck { s2c },
+    0xB256 => GuildNicknameAck { s2c },
+    0x3256 => GuildNicknameUpdate { s2c },
     0xB105 => GuildElectionStartAck { s2c },
     0xB106 => GuildElectionRoster { s2c },
     0xB107 => GuildElectionVoteAck { s2c },
