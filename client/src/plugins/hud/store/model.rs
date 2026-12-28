@@ -40,6 +40,12 @@ pub struct StoreState {
     pub buyback: Vec<InventoryItem>,
     /// What the 30 cells of the goods grid show, as `view.rs` works it out from the session.
     pub cells: Vec<Option<ShownItem>>,
+    /// Whether the NPC repairs: the options its dialog lists include `npc_dialog::model::REPAIR`
+    /// (`NpcDialogState::listed_offers`). The repair buttons are there only then.
+    pub repair_offered: bool,
+    /// Whether the player has an item that lost durability and can be repaired
+    /// (`Inventory::damaged_slots` is not empty). The repair buttons are free only then.
+    pub something_damaged: bool,
 }
 
 /// What the store window has under the cursor, for the shared item tooltip

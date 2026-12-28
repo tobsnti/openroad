@@ -1,16 +1,19 @@
-//! What the store's goods grid shows, ready to show.
+//! What the store's goods grid shows and what its repair buttons go by, ready to show.
 //!
 //! Idea: the store keeps its goods as the tables hold them: tab groups, tabs, goods by slot, each
 //! good by the code name of its item. A window description (`windows.rs`) is pure and has no
-//! tables, so the state also keeps a copy of what the 30 cells of the page in view show.
-//! [`shown_cells`] works it out in ONE place and [`refresh_shown`] keeps the copy in step with the
-//! state; nothing else writes it.
+//! tables, no dialog and no bag, so the state also keeps a copy of what the 30 cells of the page in
+//! view show, and whether the NPC repairs and an item can be repaired. [`shown_cells`] works the
+//! cells out in ONE place and [`refresh_shown`] keeps all of it in step; nothing else writes it.
 
 use bevy::prelude::*;
 
 use super::model::{StoreSession, StoreState};
 use super::ui::{page_entries, SLOTS_PER_PAGE};
+use crate::plugins::hud::npc_dialog::model::{NpcDialogState, REPAIR};
 use crate::plugins::hud::slot::ShownItem;
+use crate::plugins::net::inventory::Inventory;
+use crate::plugins::player::Player;
 use crate::plugins::textdata::{ClientItemData, ClientItemIndex, Tables};
 
 /// The cells of the page in view, row by row: the good in the slot of each. A good whose item has
@@ -36,15 +39,35 @@ pub fn shown_cells(
         .collect()
 }
 
-/// Keeps `StoreState::cells` in step with the state. A tab, a page and every answer of the server
-/// change the state and most leave the cells as they are, so it writes only when they come out
-/// different.
-pub fn refresh_shown(mut state: ResMut<StoreState>, tables: Res<Tables>) {
-    if state.is_changed() || tables.is_changed() {
-        let shown = |session| shown_cells(session, &tables.item_index, &tables.item_data);
-        let cells = state.session.as_ref().map_or_else(Vec::new, shown);
-        if state.cells != cells {
+/// Keeps what the state copies in step with the world: the cells from the session and the tables,
+/// whether the NPC repairs from its dialog, whether an item can be repaired from the bag of the
+/// player. A tab, a page and every answer of the server change the state and most leave all of it
+/// as it is, so it writes only when something comes out different. A closed store works out
+/// nothing.
+pub fn refresh_shown(
+    mut state: ResMut<StoreState>,
+    tables: Res<Tables>,
+    dialog: Res<NpcDialogState>,
+    bags: Query<Ref<Inventory>, With<Player>>,
+) {
+    let bag_changed = bags.iter().any(|bag| bag.is_changed());
+    if state.is_changed() || tables.is_changed() || dialog.is_changed() || bag_changed {
+        let (cells, offered, damaged) = match &state.session {
+            Some(session) => (
+                shown_cells(session, &tables.item_index, &tables.item_data),
+                dialog.listed_offers().contains(&REPAIR),
+                bags.iter().any(|bag| {
+                    let to_repair = bag.damaged_slots(&tables.item_data, &tables.magic_options);
+                    !to_repair.is_empty()
+                }),
+            ),
+            None => (Vec::new(), false, false),
+        };
+        let shown = (&state.cells, state.repair_offered, state.something_damaged);
+        if shown != (&cells, offered, damaged) {
             state.cells = cells;
+            state.repair_offered = offered;
+            state.something_damaged = damaged;
         }
     }
 }
@@ -54,20 +77,31 @@ mod test {
     use std::collections::HashMap;
 
     use bevy::ecs::system::RunSystemOnce;
+    use packets::agent::character_data::{InventoryItem, ItemClass, ItemTypeData, RentInfo};
 
     use super::*;
     use crate::assets::textdata::itemdata::ItemData;
     use crate::assets::textdata::shops::{ShopCurrency, ShopGood, ShopLayout, ShopPage, ShopTab};
     use crate::assets::textdata::test_row;
+    use crate::plugins::hud::npc_dialog::model::DialogPage;
 
-    /// `ITEM_A` has a picture, `ITEM_B` has none.
+    const BLADE: u32 = 107;
+
+    /// `ITEM_A` has a picture, `ITEM_B` has none, the `BLADE` has 42 points of durability. The
+    /// columns are those of `ItemDataRow`: 54 the picture, 63 and 64 the durability, 161 in all.
     fn tables() -> Tables {
         let row = |icon: &str| {
             let mut fields = vec![String::from("0"); 161];
             fields[54] = String::from(icon);
             test_row(fields)
         };
-        let items = HashMap::from([(1, row("item\\a.ddj")), (2, row("0"))]);
+        let mut blade = vec![String::from("0"); 161];
+        blade[63..=64].fill("42".into());
+        let items = HashMap::from([
+            (1, row("item\\a.ddj")),
+            (2, row("0")),
+            (BLADE as i32, test_row(blade)),
+        ]);
         let codes = [("ITEM_A".to_string(), 1), ("ITEM_B".to_string(), 2)];
         Tables {
             item_data: ClientItemData::from_data(ItemData(items)),
@@ -169,6 +203,7 @@ mod test {
         let tab: &[(u8, &str)] = &[(0, "ITEM_A")];
         let mut world = World::new();
         world.insert_resource(tables());
+        world.init_resource::<NpcDialogState>();
         world.insert_resource(StoreState {
             session: Some(session(vec![group(&[tab])], 0, 0)),
             ..default()
@@ -187,5 +222,58 @@ mod test {
         world.resource_mut::<StoreState>().session = None;
         world.run_system_once(refresh_shown).unwrap();
         assert!(world.resource::<StoreState>().cells.is_empty());
+    }
+
+    /// The blade in the bag, with `durability` of its 42 points left.
+    fn bag_with_blade(durability: u32) -> Inventory {
+        let blade = InventoryItem {
+            slot: 0,
+            rent: RentInfo::default(),
+            ref_id: BLADE,
+            data: ItemTypeData::new_item(ItemClass::Equipment, 1, durability).unwrap(),
+        };
+        Inventory {
+            slots: vec![Some(blade)],
+            ..default()
+        }
+    }
+
+    /// The buttons go by what the NPC offers and by the durability of what the player carries, each
+    /// apart from the other, and each of the three things the system watches sets it going. A store
+    /// that is closed has neither.
+    #[test]
+    fn the_repair_buttons_follow_the_dialog_and_the_bag() {
+        let dialog = |offers: Vec<u8>| NpcDialogState::Open {
+            npc: Entity::PLACEHOLDER,
+            page: DialogPage::Options,
+            offers,
+        };
+        let mut world = World::new();
+        world.insert_resource(tables());
+        world.insert_resource(StoreState {
+            session: Some(session(Vec::new(), 0, 0)),
+            ..default()
+        });
+        world.insert_resource(dialog(vec![1, REPAIR]));
+        let player = world.spawn((Player, bag_with_blade(32))).id();
+        // one system that stays, as in the app: a system run once sees everything as changed
+        let refresh = world.register_system(refresh_shown);
+        let facts = |world: &mut World| {
+            world.run_system(refresh).unwrap();
+            let state = world.resource::<StoreState>();
+            (state.repair_offered, state.something_damaged)
+        };
+
+        assert_eq!(facts(&mut world), (true, true));
+        *world.get_mut::<Inventory>(player).unwrap() = bag_with_blade(42);
+        assert_eq!(facts(&mut world), (true, false));
+        *world.get_mut::<Inventory>(player).unwrap() = bag_with_blade(32);
+        assert_eq!(facts(&mut world), (true, true));
+        world.insert_resource(dialog(vec![1]));
+        assert_eq!(facts(&mut world), (false, true));
+        world.insert_resource(dialog(vec![1, REPAIR]));
+        assert_eq!(facts(&mut world), (true, true));
+        world.resource_mut::<StoreState>().session = None;
+        assert_eq!(facts(&mut world), (false, false));
     }
 }
