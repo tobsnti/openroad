@@ -85,6 +85,7 @@ pub mod quick_party;
 pub mod region_banner;
 pub mod scale;
 pub mod shortcuts;
+pub mod siege;
 pub mod skill_window;
 pub mod slot;
 pub mod stall;
@@ -224,6 +225,8 @@ impl Plugin for HudPlugin {
                 page_spin::PageSpinPlugin,
                 page_strip::PageStripPlugin,
                 worn_gear::WornGearPlugin,
+                // What the war for the fortresses tells the player.
+                siege::SiegeHudPlugin,
             ),
             (
                 // What serves all windows and is none itself.
