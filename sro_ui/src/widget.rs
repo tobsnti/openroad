@@ -34,6 +34,8 @@ pub(crate) fn insert_widget(
         Kind::Gauge => return,
         // its text child is the input (`spawn_node`)
         Kind::Edit => return,
+        // its parts come from a prototype file ([`crate::spin`])
+        Kind::Spin => return,
     };
     let Some((path, image)) = art else {
         return;
@@ -275,7 +277,8 @@ mod test {
                 ("DropDown", 2),
                 ("Edit", 69),
                 ("Gauge", 63),
-                ("Radio", 11)
+                ("Radio", 11),
+                ("Spin", 11)
             ]
         );
         assert_eq!(boxes_with_on, 42);

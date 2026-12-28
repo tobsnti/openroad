@@ -36,6 +36,9 @@
 //! - **Buttons.** The button family (`CIFButton`, `CIFCheckBox`, …) becomes
 //!   its `bevy_ui_widgets` widget ([`crate::widget`]) with its state images,
 //!   found next to its base image by name ending ([`crate::skin`]).
+//! - **Page controls.** A `CIFSpinButtonCtrl` has no art of its own: its
+//!   arrows and number are the controls of its prototype file
+//!   ([`crate::spin`]).
 //! - **Atlas cut-outs.** `UV_LT`/`UV_RB` other than the full `0,0`-`1,1`
 //!   select a sub-rect of the art; it is converted to pixels once the image's
 //!   size is known.
@@ -73,6 +76,7 @@ use crate::loader::InterfaceTextAsset;
 use crate::node::{abs_node, quarter_turned, text_px};
 use crate::properties::{font_index_px, Properties};
 use crate::skin::{drawable, update_button_labels, update_image_button_visuals};
+use crate::spin::{resolve_spins, show_spins, LayoutSpin};
 use crate::strings::UiStrings;
 use crate::widget::insert_widget;
 
@@ -92,6 +96,8 @@ impl Plugin for HudLayoutPlugin {
                 fill_gauges,
                 update_image_button_visuals,
                 update_button_labels,
+                resolve_spins.run_if(any_with_component::<LayoutSpin>),
+                show_spins,
             ),
         );
     }
@@ -486,6 +492,13 @@ pub fn spawn_node(
             .as_ref()
             .map(|(path, image)| (path.as_str(), image));
         insert_widget(&mut entity, asset_server, kind, art);
+        if kind == Kind::Spin {
+            entity.insert(LayoutSpin {
+                class: node.class.clone(),
+                font: font.clone(),
+                scale: s,
+            });
+        }
     }
 
     // A frame's `Text` (the party sub-frame's `UIIT_STT_PARTY_INFO`) is a

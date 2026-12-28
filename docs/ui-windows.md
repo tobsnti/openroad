@@ -117,6 +117,7 @@ its resinfo class (`CIF…`).
 | Check box | `CIFCheckBox` | A `Checkbox`. The `_on` image next to the data's `_off` image shows while the window sets `Checked`; the widget keeps no state of its own. It has the buttons' state images too; a click is `ValueChange<bool>`, a `UiCommand` toggle. |
 | Radio group | `CIFRadioButton` | A `RadioGroup`. The block stands for the whole group; the window adds the options as `RadioButton` children. |
 | Gauge | `CIFGauge` | No input. With `Style=0` and an image: the track, a crop that the fill drives, and the art at the track's size, which the crop cuts and never squeezes. The window sets `Gauge(share)`, 0 to 1, full by default; a `0×0` rect takes the image's size. |
+| Page control | `CIFSpinButtonCtrl` | No art of its own. The class table names its prototype file (`ifspincontrol.txt`); that file's number and two arrows are built under the control, from its corner, once the window has said its `Spin { page, pages }` (the page counts from 0). The number is the page plus one; an arrow with no page behind it is disabled. An arrow reports the page it turns to as a `UiCommand` select, and the window sets the page. |
 
 Outside the table:
 
@@ -176,7 +177,7 @@ window service's windows too, not through `UiSound`.
 | `sro_ui::windows` | Open, toggle and close; the place rule; a class finds its file and section. |
 | `sro_ui::tooltip` | The bubble's place at the screen edge; keys are looked up; one bubble for the control under the pointer, none once it has left. |
 | `sro_ui::sound` | A layout's button, activated, asks for the button family's row, and that row is in a small table of the two button rows. |
-| `sro_ui::build`, `lattice`, `gauge`, `widget`, `skin` | The renderer lays out each control at its rect; grids, gauges, buttons and their state images. |
+| `sro_ui::build`, `lattice`, `gauge`, `widget`, `skin`, `spin` | The renderer lays out each control at its rect; grids, gauges, buttons and their state images, page controls. |
 
 The data runs read the player's unpacked `Media.pk2` and are `#[ignore]`d in a
 plain `cargo test`. Run them with the folder set:

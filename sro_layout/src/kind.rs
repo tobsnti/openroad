@@ -25,6 +25,8 @@ pub enum Kind {
     Gauge,
     /// A line of text the player types.
     Edit,
+    /// A page between two arrows. Its parts come from a prototype file.
+    Spin,
 }
 
 /// Class name -> building block.
@@ -36,6 +38,7 @@ pub const CLASS_KIND: &[(&str, Kind)] = &[
     ("CIFRadioButton", Kind::Radio),
     ("CIFGauge", Kind::Gauge),
     ("CIFEdit", Kind::Edit),
+    ("CIFSpinButtonCtrl", Kind::Spin),
 ];
 
 /// The building block of `class`, if a widget group has given it one. A
@@ -59,6 +62,7 @@ mod test {
         assert_eq!(kind_of("CIFButton"), Some(Kind::Button));
         assert_eq!(kind_of("CNIFButton"), Some(Kind::Button));
         assert_eq!(kind_of("CNIFCheckBox"), Some(Kind::Check));
+        assert_eq!(kind_of("CIFSpinButtonCtrl"), Some(Kind::Spin));
         assert_eq!(kind_of("CIFStatic"), None);
     }
 }

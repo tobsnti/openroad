@@ -14,6 +14,7 @@ pub mod properties;
 pub mod scroll_bar;
 pub mod skin;
 pub mod sound;
+pub mod spin;
 pub mod strings;
 pub mod tooltip;
 pub mod widget;
