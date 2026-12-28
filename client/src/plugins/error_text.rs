@@ -37,6 +37,7 @@ pub enum Refusal {
     Ride(u16),
     Cape(u16),
     Job(u16),
+    Notice(u16),
     Consignment(u16),
     Academy(u16),
     MagicOption(u16),
@@ -62,6 +63,7 @@ impl Refusal {
             Refusal::Ride(code) => (RIDE, code),
             Refusal::Cape(code) => (CAPE, code),
             Refusal::Job(code) => (JOB, code),
+            Refusal::Notice(code) => (NOTICE, code),
             Refusal::Consignment(code) => (CONSIGNMENT, code),
             Refusal::Academy(code) => (ACADEMY, code),
             Refusal::MagicOption(code) => (MAGIC_OPTION, code),
@@ -1568,6 +1570,48 @@ const CAPE: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MGS_ERR_FRPVP_CHANGE_TEAM",
         fallback: "Cannot change teams right now.",
+    },
+];
+
+/// Category 17: a notice of the server that is only a code, by 0x300C [F OpenVSRO,
+/// e404152d5].
+const NOTICE: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x0C01,
+        shown: Shown::Line,
+        key: "UIIT_MSG_JSERR_ROBBER_CANT_ENTER_TOWN_WITH_CART",
+        fallback: "Under thief status, you are not allowed to trade stolen goods in the towns.",
+    },
+    ErrorRow {
+        code: 0x0C03,
+        shown: Shown::Line,
+        key: "UIIT_MSG_JSERR_PREVIOUS_TELEPORT_WORKING",
+        fallback:
+            "Cannot enter the dungeon because the previously used teleport is wating for you.",
+    },
+    ErrorRow {
+        code: 0x0C04,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COS_CAN_NOT_ENTER_DUNGEON",
+        fallback: "Cannot enter the dungeon while being on a vehicle to move or transport.",
+    },
+    ErrorRow {
+        code: 0x0C08,
+        shown: Shown::Both,
+        key: "UIIT_MSG_SPECIALTY_ANNOUNCE_SELL_READY",
+        fallback: "Special trader shops with Bargain goods will start in 30 minutes.",
+    },
+    ErrorRow {
+        code: 0x0C09,
+        shown: Shown::Both,
+        key: "UIIT_MSG_SPECIALTY_ANNOUNCE_SELL_START",
+        fallback: "Special trader shops with Bargain goods has started.",
+    },
+    ErrorRow {
+        code: 0x0C0A,
+        shown: Shown::Both,
+        key: "UIIT_MSG_SPECIALTY_ANNOUNCE_SELL_END",
+        fallback: "Special trader shops with Bargain goods has ended.",
     },
 ];
 

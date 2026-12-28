@@ -4,6 +4,7 @@
 use bevy::prelude::*;
 use sro_ui::tooltip::{TooltipLook, TooltipPlugin};
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::hud::layer;
 use crate::plugins::textdata::Tables;
@@ -11,7 +12,6 @@ use crate::plugins::textdata::Tables;
 /// The parchment tone of the options' labels, which the tooltip took over
 /// from the options' help line.
 const TEXT_COLOR: Color = Color::srgb(1.0, 0.965, 0.827);
-const FONT_PX: f32 = 10.0;
 
 pub struct TooltipLookPlugin;
 
@@ -30,7 +30,7 @@ impl Plugin for TooltipLookPlugin {
 fn use_the_ui_font(fonts: Res<FontAssets>, mut look: ResMut<TooltipLook>) {
     look.font = TextFont {
         font: fonts.two.clone().into(),
-        font_size: FontSize::Px(FONT_PX),
+        font_size: FontSize::Px(font_index_px(0)),
         ..default()
     };
 }
