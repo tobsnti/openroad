@@ -59,13 +59,7 @@ impl ItemClassResolver for NoItems {
 fn a_teleport_reloads_the_character_at_the_destination_under_a_new_uid() {
     let (mut world, cast) = world(vec![hero()]);
     let (s, hero) = cast[0];
-    let destination = Position {
-        region: REGION + 2,
-        x: 100.0,
-        y: 0.0,
-        z: 100.0,
-        heading: 0,
-    };
+    let destination = Position::at(REGION + 2, 100.0, 0.0, 100.0);
     assert!(start(&mut world, hero, destination));
     let left = frames(&mut world, s);
     assert_eq!(opcodes(&left), [0x30D2, 0x3017, 0x3019, 0x3018, 0x34B5]);
@@ -132,13 +126,7 @@ fn a_teleport_reloads_the_character_at_the_destination_under_a_new_uid() {
 fn a_teleport_past_the_regions_edge_lands_in_the_next_region() {
     let (mut world, cast) = world(vec![hero()]);
     let (s, hero) = cast[0];
-    let past = Position {
-        region: REGION,
-        x: 2000.0,
-        y: 0.0,
-        z: 100.0,
-        heading: 0,
-    };
+    let past = Position::at(REGION, 2000.0, 0.0, 100.0);
     assert!(start(&mut world, hero, past));
     let left = frames(&mut world, s);
     assert_eq!(&left.last().unwrap().1[..], &(REGION + 1).to_le_bytes());
@@ -175,13 +163,7 @@ fn an_attacker_that_teleports_arrives_at_its_destination() {
     let mob = world.monsters().next().expect("it is placed").0;
     send(&mut world, s, attack(mob));
     steps(&mut world, 1);
-    let destination = Position {
-        region: REGION + 2,
-        x: 100.0,
-        y: 0.0,
-        z: 100.0,
-        heading: 0,
-    };
+    let destination = Position::at(REGION + 2, 100.0, 0.0, 100.0);
     assert!(start(&mut world, hero, destination));
     frames(&mut world, s);
     steps(&mut world, 30);
@@ -204,13 +186,7 @@ fn a_bystander_sees_the_old_uid_go_and_the_new_one_come() {
     let [(s, hero), (b, _)] = cast[..] else {
         panic!("two characters");
     };
-    let destination = Position {
-        region: REGION,
-        x: 969.0,
-        y: 0.0,
-        z: 1000.0,
-        heading: 0,
-    };
+    let destination = Position::at(REGION, 969.0, 0.0, 1000.0);
     assert!(start(&mut world, hero, destination));
     assert_eq!(
         frames(&mut world, b),

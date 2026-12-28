@@ -23,6 +23,7 @@ mod filter;
 pub mod gateway;
 pub mod ground;
 mod held;
+pub mod layer;
 pub mod monster;
 mod mount;
 mod names;

@@ -339,13 +339,7 @@ fn answer(command: &str, running: &Running) -> Value {
                 let uid = next()?.parse::<u32>().ok()?;
                 let region = next()?.parse::<u16>().ok()?;
                 let [x, y, z] = [next()?, next()?, next()?].map(|v| v.parse::<f32>());
-                let at = Position {
-                    region,
-                    x: x.ok()?,
-                    y: y.ok()?,
-                    z: z.ok()?,
-                    heading: 0,
-                };
+                let at = Position::at(region, x.ok()?, y.ok()?, z.ok()?);
                 next().is_none().then_some((uid, at))
             })();
             let Some((uid, at)) = parsed else {
@@ -793,13 +787,12 @@ fn place(entry: &Value, key: &str) -> Result<Position, String> {
         let value = entry[field].as_f64().map(|v| v as f32);
         value.ok_or(format!("BENCH_FIXTURE {key}.{field} is not a number"))
     };
-    Ok(Position {
-        region: number(entry, key, "region")?,
-        x: coordinate("x")?,
-        y: coordinate("y")?,
-        z: coordinate("z")?,
-        heading: 0,
-    })
+    Ok(Position::at(
+        number(entry, key, "region")?,
+        coordinate("x")?,
+        coordinate("y")?,
+        coordinate("z")?,
+    ))
 }
 
 fn start_position(text: &str) -> Result<Position, String> {
@@ -809,13 +802,13 @@ fn start_position(text: &str) -> Result<Position, String> {
         return Err(wrong());
     };
     let coordinate = |v: &str| v.parse().map_err(|_| wrong());
-    Ok(Position {
-        region: region.parse().map_err(|_| wrong())?,
-        x: coordinate(x)?,
-        y: coordinate(y)?,
-        z: coordinate(z)?,
-        heading: 0,
-    })
+    let region = region.parse().map_err(|_| wrong())?;
+    Ok(Position::at(
+        region,
+        coordinate(x)?,
+        coordinate(y)?,
+        coordinate(z)?,
+    ))
 }
 
 fn number<T: TryFrom<u64>>(entry: &Value, key: &str, field: &str) -> Result<T, String> {
@@ -968,13 +961,7 @@ mod tests {
 
     #[test]
     fn a_character_stands_at_its_own_place_or_at_the_start() {
-        let at = |x, z| Position {
-            region: 25000,
-            x,
-            y: 0.0,
-            z,
-            heading: 0,
-        };
+        let at = |x, z| Position::at(25000, x, 0.0, z);
         let mut entry = serde_json::json!({ "name": "Ann", "ref": 1907, "level": 1, "exp": 0,
             "gold": 0, "str": 20, "int": 20, "statuspunkte": 0, "hp": 200, "mp": 200 });
         let stands = |entry: &Value| {

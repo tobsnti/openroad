@@ -52,35 +52,17 @@ const SMITH: u32 = 2003;
 
 /// By the soldier EM1: its arrival point, 76 from it.
 fn by_the_soldier() -> Position {
-    Position {
-        region: 25000,
-        x: 976.0,
-        y: -6.0,
-        z: 1834.0,
-        heading: 0,
-    }
+    Position::at(25000, 976.0, -6.0, 1834.0)
 }
 
 /// By the smith, 67 from him.
 fn by_the_smith() -> Position {
-    Position {
-        region: 25000,
-        x: 400.0,
-        y: 0.0,
-        z: 1400.0,
-        heading: 0,
-    }
+    Position::at(25000, 400.0, 0.0, 1400.0)
 }
 
 /// By the Chinese ferry, 72 from it.
 fn by_the_ferry() -> Position {
-    Position {
-        region: 24993,
-        x: 400.0,
-        y: 72.0,
-        z: 1700.0,
-        heading: 0,
-    }
+    Position::at(24993, 400.0, 72.0, 1700.0)
 }
 
 fn hero(level: u8, gold: u64, position: Position) -> Character {

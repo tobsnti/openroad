@@ -23,7 +23,6 @@ use packets::Packet;
 
 use super::teleport;
 use crate::registrar::{Phases, Registrar};
-use crate::store::Position;
 use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::world::{Reason, SessionId, World};
 
@@ -90,8 +89,8 @@ pub(crate) fn start(world: &mut World, uid: u32, ms: u64, to: Option<u32>) {
     let scrolls = &mut world.state_mut::<Scrolls>().0;
     scrolls.insert(uid, Scroll { due, to });
     let player = world.player_mut(uid).expect("a user is a player");
-    let at = player.character.position;
-    player.character.returned_from = Some(Position { heading: 0, ..at });
+    let at = player.character.lasting_place();
+    player.character.returned_from = Some(at.facing(0));
     let observers = world.observers(uid);
     let held = held(world, uid);
     world.broadcast(&observers, state(uid, held));

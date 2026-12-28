@@ -596,6 +596,24 @@ known: every way is free then and keeps its height.
 
 A test lays its own ground with `Ground::flat`.
 
+## Worlds that lie over each other
+
+Part of a place is its layer (`server/src/layer.rs`, [ADR 0019](adrs/adr-0019-world-layers.md)):
+the world that all share, or a copy of a dungeon that a group has for itself. Who is in
+another layer is nowhere near, though it may stand at the same coordinates.
+
+- `walk::distance` and `air_distance` are infinite between two layers, `on_one_floor` is false,
+  and the sight (`server/src/sight.rs`) has squares of its own in each. A module that asks one of
+  these needs to know nothing of layers. Measure between two bodies with them, not with `span` or
+  `apart` on `in_world(..)`: a point in world coordinates has no layer.
+- Write a place from the user's data as `Position::at(region, x, y, z)`, with `.facing(heading)`
+  if it has one, and a place that follows from another as `Position { x, ..other }`.
+- `place.in_layer(Layer::copy(world, copy))` puts something into a copy. A character gets there by
+  `travel::api::start_teleport`, as anywhere else.
+- No layer is stored. `character.lasting_place()` is where the character went in, and there it
+  comes back after a logout, a crash or a restart. Whoever remembers a place of a character
+  for later takes this one.
+
 ## Using an item
 
 `server/src/features/inventory/use_item.rs` answers 0x704C and takes one from the stack. What

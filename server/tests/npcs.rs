@@ -504,13 +504,7 @@ fn the_monsters_around_come_in_one_group_as_the_client_reads_it() {
 #[test]
 fn a_monster_is_selected_with_its_hp() {
     let mut shard = monster_world();
-    let at = Position {
-        region: REGION,
-        x: 969.0,
-        y: 0.0,
-        z: 1369.0,
-        heading: 0,
-    };
+    let at = Position::at(REGION, 969.0, 0.0, 1369.0);
     let placed = shard.0.place_monster(1933, at).unwrap();
     assert_eq!(shard.0.place_monster(1907, at), None);
     let (s, _) = enter(&mut shard);

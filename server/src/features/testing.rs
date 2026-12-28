@@ -137,13 +137,7 @@ pub(crate) fn pet_is_out(world: &mut World, owner: u32, slot: u8) {
 /// A level 10 character at (`x`, `z`) of [`REGION`]. Its 20 STR and INT make
 /// 239 maximum HP and MP, and it enters with both full.
 pub(crate) fn character(name: &str, x: f32, z: f32) -> Character {
-    let at = Position {
-        region: REGION,
-        x,
-        y: 0.0,
-        z,
-        heading: 0,
-    };
+    let at = Position::at(REGION, x, 0.0, z);
     Character {
         level: 10,
         max_level: 10,

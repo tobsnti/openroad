@@ -669,13 +669,7 @@ mod tests {
             ..AttackSkill::default()
         };
         let mut blow = sides(&IMBUED[0], (0.0, 0.0));
-        let to = Position {
-            region: 25000,
-            x: 999.0,
-            y: 0.0,
-            z: 1419.0,
-            heading: 0,
-        };
+        let to = Position::at(25000, 999.0, 0.0, 1419.0);
         blow.1.falls = Some(Fall {
             arm: 4,
             chance: 100,

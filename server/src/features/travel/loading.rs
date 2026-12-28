@@ -227,7 +227,7 @@ fn record(
         auto_universal: 0,
         auto_potion_delay: 0,
         blocked_whispers: Vec::new(),
-        unk_u32: 0x0001_0001, // 243 of 243, meaning unknown
+        world: at.layer.told(),
         unk_list: Vec::new(), // 243 of 243 carry none
     };
     let masteries = c.masteries.iter();
