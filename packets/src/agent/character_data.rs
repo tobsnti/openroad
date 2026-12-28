@@ -688,6 +688,7 @@ pub struct JobInfo {
     pub job_type: u8,
     pub job_level: u8,
     pub job_exp: u32,
+    /// What the character earned for its job this week [V PK2, `UIIT_STT_JOBGUILD_MYCONTRIBUTE`].
     pub job_contribution: u32,
     pub job_reward: u32,
 }

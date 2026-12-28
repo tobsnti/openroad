@@ -38,7 +38,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.greeting(greeting);
     r.on_enter(resume);
     r.on_talk_end(begin);
-    r.on_trade(|world, uid, _| end(world, uid));
+    r.on_trade(|world, uid, _, _| end(world, uid));
     r.bars_attack(barred);
 }
 

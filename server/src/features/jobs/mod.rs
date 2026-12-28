@@ -5,6 +5,7 @@
 
 mod alias;
 mod den;
+mod earnings;
 mod experience;
 mod guild;
 mod ranking;
@@ -20,8 +21,11 @@ use packets::agent::entity_spawn::{SpawnKind, SpawnedEntity};
 use packets::agent::job::{job_error, Job, JobProgress};
 
 #[cfg(test)]
-pub(crate) use {experience::testing::has_job, safe_trade::testing::trades_safely};
+pub(crate) use {
+    earnings::testing::earned, experience::testing::has_job, safe_trade::testing::trades_safely,
+};
 
+use self::earnings::Earnings;
 use self::safe_trade::SafeTrade;
 use super::inventory::api::tell_gold;
 use crate::persist::Kept;
@@ -35,6 +39,7 @@ pub(super) fn register(r: &mut Registrar) {
     let steps = &[
         include_str!("migrations/0001_jobs.sql"),
         include_str!("migrations/0002_safe_trade.sql"),
+        include_str!("migrations/0003_earnings.sql"),
     ];
     r.persist::<Careers>("jobs", steps);
     r.on_erase(|world, character| {
@@ -67,6 +72,8 @@ struct Career {
     /// How far it came in each job, in the order of [`Job::ALL`]: level 0 in one
     /// it never had.
     progress: [JobProgress; 3],
+    /// In the job it has.
+    earnings: Earnings,
     safe_trade: SafeTrade,
 }
 
@@ -138,13 +145,14 @@ fn pay(world: &mut World, uid: u32, price: u64) {
 fn info(world: &World, character: &Character) -> JobInfo {
     let career = career(world, character.id);
     let job_name = career.alias.clone();
+    let job_contribution = career.earnings.now().this_week;
     let (job_type, JobProgress { level, experience }) = career.shown();
     JobInfo {
         job_name,
         job_type,
         job_level: level,
         job_exp: experience,
-        job_contribution: 0,
+        job_contribution,
         job_reward: 0,
     }
 }

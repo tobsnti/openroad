@@ -7,6 +7,7 @@ use packets::agent::job::{
 };
 use packets::Packet;
 
+use super::earnings::Earnings;
 use super::{career, character, master, pay, serves, set_career, BEGINNER};
 use crate::clock::unix_now;
 use crate::outfit::in_suit;
@@ -94,6 +95,7 @@ fn left(world: &mut World, uid: u32, npc: u32) -> Result<(), u16> {
         return Err(job_error::IN_SUIT);
     }
     career.alias.clear();
+    career.earnings = Earnings::default();
     career.barred_until = unix_now() + WEEK;
     set_career(world, id, career);
     Ok(())

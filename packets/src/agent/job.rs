@@ -194,7 +194,7 @@ pub mod safe_trade {
 
 /// Lists the best of a job by how far they came in it…
 pub const JOB_RANKING_LEVEL: u8 = 0;
-/// … or by what they earned.
+/// … or by what they earned in the last week [V PK2, `UIIT_STT_JOBGUILD_CONTRIBUTERANK`].
 pub const JOB_RANKING_EARNINGS: u8 = 1;
 
 /// 0x70E4 — client → server: the player asks at a master who the best of a job are.

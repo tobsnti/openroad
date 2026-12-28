@@ -7,17 +7,19 @@ use packets::agent::entity_spawn::SpawnKind;
 use packets::agent::ingame::{LogoutRequest, TeleportRequest, TeleportResponse};
 use packets::agent::inventory::{InventoryMoveRequest, InventoryOperationRequest};
 use packets::agent::job::{
-    job_error, safe_trade, Job, JobAliasRequest, JobAliasResponse, JobHistoryRequest,
-    JobHistoryResponse, JobJoinRequest, JobJoinResponse, JobLeaveRequest, JobLeaveResponse,
-    JobLevelRow, JobProgress, JobProgressUpdate, JobRanking, JobRankingRequest, JobRankingResponse,
-    SafeTradeUpdate, JOB_ALIAS_CHECK, JOB_ALIAS_TAKE, JOB_RANKING_EARNINGS, JOB_RANKING_LEVEL,
+    job_error, safe_trade, Job, JobAliasRequest, JobAliasResponse, JobEarningsRow,
+    JobHistoryRequest, JobHistoryResponse, JobJoinRequest, JobJoinResponse, JobLeaveRequest,
+    JobLeaveResponse, JobLevelRow, JobProgress, JobProgressUpdate, JobRanking, JobRankingRequest,
+    JobRankingResponse, SafeTradeUpdate, JOB_ALIAS_CHECK, JOB_ALIAS_TAKE, JOB_RANKING_EARNINGS,
+    JOB_RANKING_LEVEL,
 };
 use packets::agent::prelude::{CharacterPointsUpdate, MovementRequest};
 use packets::Packet;
 
+use super::earnings::{this_week, Earnings};
 use super::experience::gain;
 use super::safe_trade::{today, SafeTrade};
-use super::{career, has_job, set_career, Career, Careers, BEGINNER};
+use super::{career, earned, has_job, set_career, Career, Careers, BEGINNER};
 use crate::features::combat::api::engage;
 use crate::features::testing::scene::TRADE_GOOD;
 use crate::features::testing::transport::{add_transport, SUITS};
@@ -485,7 +487,13 @@ fn a_job_outlives_the_server_and_goes_with_the_character() {
     };
     world.act(|world| {
         let career = career(world, id);
+        let earnings = Earnings {
+            week: this_week(),
+            this_week: 30,
+            last_week: 20,
+        };
         let career = Career {
+            earnings,
             safe_trade,
             ..career
         };
@@ -499,6 +507,8 @@ fn a_job_outlives_the_server_and_goes_with_the_character() {
     let job = own_record(&world, &sent).job.expect("a job block");
     let of_job = (job.job_name.as_str(), job.job_type, job.job_level);
     assert_eq!(of_job, ("Fox", 1, 1));
+    let last_week = career(&world, id).earnings.last_week;
+    assert_eq!((job.job_contribution, last_week), (30, 20));
     world.receive(hero, 0x3012, Default::default());
     let goes_on = wire(SafeTradeUpdate::On {
         why: safe_trade::GOES_ON,
@@ -551,7 +561,7 @@ fn the_best_of_a_job_are_listed_by_how_far_they_came() {
     assert_eq!(listed(2, JOB_RANKING_LEVEL), known(Job::Thief, vec![]));
     for (job, kind, code) in [
         (4, JOB_RANKING_LEVEL, job_error::NO_JOB),
-        (2, JOB_RANKING_EARNINGS, job_error::OTHER_GUILD),
+        (2, 2, job_error::OTHER_GUILD),
     ] {
         let refused = JobRankingResponse::Refused { code, job, kind };
         assert_eq!(listed(job, kind), [wire(refused)]);
@@ -591,6 +601,75 @@ fn the_best_of_a_job_are_listed_by_how_far_they_came() {
         answer(&mut world, kiro, request),
         known(Job::Thief, thieves)
     );
+}
+
+/// Each week counts for itself, and the list is that of the last one. Who earned nothing in it is
+/// not among them, nor is who has no alias.
+#[test]
+fn the_best_of_a_job_are_listed_by_what_they_earned_last_week() {
+    let (mut world, hero, _) = town();
+    let now = this_week();
+    let careers = [
+        (Job::Hunter, "Fox", now - 1, 5, 9),
+        (Job::Hunter, "Rat", now, 1, 6),
+        (Job::Hunter, "Elk", now - 2, 7, 7),
+        (Job::Hunter, "", now, 8, 8),
+        (Job::Thief, "Owl", now, 8, 8),
+    ];
+    world.act(|world| {
+        for (id, (job, alias, week, this_week, last_week)) in (100..).zip(careers) {
+            let earnings = Earnings {
+                week,
+                this_week,
+                last_week,
+            };
+            let mut career = Career {
+                job: Some(job),
+                alias: alias.into(),
+                earnings,
+                ..Career::default()
+            };
+            *career.progress_in(job) = BEGINNER;
+            set_career(world, id, career);
+        }
+    });
+    let request = JobRankingRequest {
+        npc_unique_id: npc(&world, TRADERS),
+        job: Job::Hunter as u8,
+        kind: JOB_RANKING_EARNINGS,
+    };
+    let row = |rank, alias: &str, earnings| JobEarningsRow {
+        rank,
+        alias: alias.into(),
+        level: 1,
+        earnings,
+    };
+    let rows = vec![row(1, "Rat", 6), row(2, "Fox", 5)];
+    let known = JobRankingResponse::Known {
+        job: Job::Hunter as u8,
+        ranking: JobRanking::Earnings { rows },
+    };
+    assert_eq!(answer(&mut world, hero, request), [wire(known)]);
+}
+
+/// What it earned stays behind in the guild. A hunter earns what it learns, up to a limit.
+#[test]
+fn who_leaves_a_guild_begins_with_no_earnings() {
+    let (mut world, hero, kiro) = town();
+    let [trader, hunter] = [hero, kiro].map(|session| world.uid(session).unwrap());
+    join(&mut world, hero, TRADERS, Job::Trader);
+    world.act(|world| {
+        world.traded(trader, 509, 1);
+        world.traded(trader, 300, 0);
+        has_job(world, hunter, Job::Hunter, BEGINNER);
+        gain(world, hunter, 40);
+    });
+    assert_eq!([trader, hunter].map(|uid| earned(&world, uid)), [50, 40]);
+    world.act(|world| gain(world, hunter, 3_000_000_000));
+    assert_eq!(earned(&world, hunter), 2_000_000_000);
+
+    leave(&mut world, hero, TRADERS);
+    assert_eq!(earned(&world, trader), 0);
 }
 
 /// The rest stays, even where it is enough for one more level. Nobody rises above the last
