@@ -219,6 +219,7 @@ mod tests {
             sit: CLIPS.map(|clip| (clip, node(clip))).to_vec(),
             current: 0,
             group: None,
+            costume: None,
         };
         (anims, AnimationPlayer::default())
     }

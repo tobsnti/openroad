@@ -4,8 +4,9 @@ Location: `Media.pk2/server_dep/silkroad/textdata/charactervisualchange.txt`, on
 UTF-16LE, tab-separated, 283 rows. Its first line names the 21 columns. The table says
 which of the pieces a character wears appear on its body.
 
-No crate parses it. `client/src/commands/outfit.rs` holds what follows from it for armour,
-suits, capes and costumes, `client/src/plugins/capes.rs` the models of the capes.
+Parser: `sro_textdata/src/visualchange.rs`, for the models that items bring on top of their own.
+`client/src/commands/outfit.rs` holds what follows from the table for armour, suits, capes and
+costumes, `client/src/plugins/capes.rs` the models of the capes.
 
 ## Columns
 
@@ -21,7 +22,7 @@ suits, capes and costumes, `client/src/plugins/capes.rs` the models of the capes
 | 14, 15 | `OverlapSlot`, `OverlapSlotGroup` | `[V]` | the places that the pieces of one group share |
 | 16 | `Priority` | `[V]` | whose turn it is, the lowest first |
 | 17 | `MaterialID` | `[V]` | 0 in all rows but two; meaning UNKNOWN |
-| 18 | `AnimationName` | `[V]` | a set of animations, such as `avatar_wing` |
+| 18 | `AnimationName` | `[V]` | a set of animations of the character, `xxx` for none |
 | 19, 20 | `BsrName(M)`, `BsrName(F)` | `[V]` | the model for a man and a woman, `xxx` for that of the item |
 
 ## Which piece appears
@@ -46,5 +47,25 @@ So a dress hides all armour but the helmet, a hat hides the helmet, and under a 
 suit no costume is seen. The capes are group 2 and the costumes group 1, which is why
 `0x0200` is not shared between them.
 
-Not in the client yet: dresses with wings of their own (`0x073E`), which leave out an
-attachment, and the models of transformed characters.
+The rows for a dress with `0x073E`, which would leave out an attachment, fit no dress of the
+1.188 data: all 184 have `0x023E` or `0x023F` in `itemdata`.
+
+## A second model
+
+The 28 rows with condition 4 name an item. On top of its own model it brings the one of the row,
+whichever of the two is set `[F OpenVSRO, e404152d5: CCObjCharacter::LoadEquipmentVisual]`. For the
+Angel Wing Dress, the Devil Wing Dress and the Angel Powers Dress, each for a man and a woman, that
+is a pair of wings. The other rows repeat the item's own model, or their item is not in `itemdata`.
+
+## A set of animations
+
+`AnimationName` of the piece that appears goes before the set of the weapon, for each type it
+has, but not in the saddle `[F OpenVSRO, e404152d5: CCObjCharacter::AddVisualMask]`. 20 rows with
+condition 4 name `avatar_wing`, and 18 of their items are in `itemdata`: the costumes with wings,
+some of which have them in their own model. In all 55 playable bodies this set has one entry, for
+type 7, so who wears wings flies instead of running. The wings have an animation of their own for
+the types 0 and 7.
+
+The sets `avatar_nasrun1` to `avatar_nasrun3` belong to skills (condition 3).
+
+Not in the client yet: the models of transformed characters, and the sets of the skills.

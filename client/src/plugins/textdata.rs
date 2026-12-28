@@ -35,6 +35,7 @@ use crate::assets::textdata::skilleffect::{parse_skilleffect, SkillEffectTable, 
 use crate::assets::textdata::skillgroup::SkillGroupTable;
 use crate::assets::textdata::teleport::{GateBuilding, TeleportInfo, TeleportLink, TeleportTable};
 use crate::assets::textdata::uisystem::UiSystemText;
+use crate::assets::textdata::visualchange::AddedModels;
 use crate::assets::textdata::worldmap::WorldMapTable;
 use crate::assets::textdata::zonenames::ZoneNames;
 use crate::assets::textdata::zonesound::{ZoneSound, ZoneSoundTable};
@@ -1062,6 +1063,7 @@ impl ClientZoneNames {
 #[derive(Resource, Default)]
 pub struct Tables {
     pub action_commands: ClientActionCommands,
+    pub added_models: AddedModels,
     pub character_data: ClientCharacterData,
     pub character_index: ClientCharacterIndex,
     pub collection_book: ClientCollectionBook,
@@ -1141,12 +1143,28 @@ fn sharded<K: Eq + Hash, V>(
 }
 
 impl Tables {
+    /// The models of a worn item: its own, and what it brings on top, such as wings.
+    pub fn models(&self, item: &ItemDataRow) -> Vec<String> {
+        let own = item.resource_path();
+        let added = self.added_models.of(item.code_name());
+        let added = added.map(|path| format!("data://{path}"));
+        // Some rows only name the item's own model once more.
+        let added = added.filter(|added| {
+            let is_own = own.as_ref().map(|own| own.eq_ignore_ascii_case(added));
+            is_own != Some(true)
+        });
+        own.into_iter().chain(added).collect()
+    }
+
     /// Every table from the player's archives: `media` holds the textdata
     /// folder, `data` the two tables that sit outside it.
     pub fn read(media: &Archive, data: &Archive) -> Self {
         let textdata = |name: &str| text(media, &format!("server_dep/silkroad/textdata/{name}"));
         let action_commands = table("actionwnddata", || {
             Ok(ActionWndData::parse(&textdata("actionwnddata.txt")?)?)
+        });
+        let added_models = table("charactervisualchange", || {
+            Ok(AddedModels::parse(&textdata("charactervisualchange.txt")?)?)
         });
         let character_data = table("characterdata", || {
             Ok(CharacterData(sharded(
@@ -1319,6 +1337,7 @@ impl Tables {
 
         let tables = Tables {
             action_commands: ClientActionCommands(action_commands),
+            added_models: added_models.unwrap_or_default(),
             character_data: ClientCharacterData(character_data),
             character_index,
             collection_book: ClientCollectionBook(collection_book),

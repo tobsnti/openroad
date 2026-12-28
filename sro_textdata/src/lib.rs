@@ -44,6 +44,7 @@ pub mod teleport;
 pub mod teleportbuilding;
 pub mod text;
 pub mod uisystem;
+pub mod visualchange;
 pub mod worldmap;
 pub mod zonenames;
 pub mod zonesound;

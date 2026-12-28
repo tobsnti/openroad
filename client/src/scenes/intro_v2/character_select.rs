@@ -14,7 +14,6 @@ use packets::agent::prelude::*;
 use crate::assets::bmt::sheen::ShineColor;
 use crate::assets::textdata::leveldata::max_hp_or_mp;
 use crate::assets::FontAssets;
-use crate::commands::outfit::Worn;
 use crate::net::connection::AgentConnection;
 use crate::net::out::NetOut;
 use crate::plugins::camera::CinematicCamera2;
@@ -22,14 +21,13 @@ use crate::plugins::cursor::interactions::entity_select::{
     merged_subtree_bounds, HitProxyVolume, HIT_PROXY_MIN_EXTENT, HIT_PROXY_PADDING,
 };
 use crate::plugins::dynamic_resource_loader::{
-    AttachmentShine, MirroredResource, PendingItemAttachment, PreferredAnimationGroup,
-    UnloadedResource,
+    hang_item, AttachmentShine, MirroredResource, PreferredAnimationGroup, UnloadedResource,
 };
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{modal_plate, modal_scrim};
 use crate::plugins::map::terrain::Terrain;
 use crate::plugins::player::body_shape::BodyShape;
-use crate::plugins::textdata::{ClientItemData, ClientLevelData, ClientUiStrings, Tables};
+use crate::plugins::textdata::{ClientLevelData, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::{ButtonSound, ImageButtonStyle};
 use crate::plugins::ui_v2::widgets::{image_button, label};
 use crate::plugins::world_origin::{set_world_origin, WorldOrigin};
@@ -386,7 +384,6 @@ pub fn on_char_selection_action_response(
     origin: Res<WorldOrigin>,
     existing_characters: Query<Entity, With<SelectableCharacterV2>>,
 ) {
-    let item_data = &tables.item_data;
     let char_data = &tables.character_data;
     for res in reader.read() {
         if let Some(err) = res.error_code {
@@ -448,7 +445,7 @@ pub fn on_char_selection_action_response(
                 attach_equipment(
                     &mut commands,
                     &asset_server,
-                    &item_data,
+                    &tables,
                     char_entity,
                     char.char_items
                         .iter()
@@ -468,12 +465,12 @@ pub fn on_char_selection_action_response(
 pub(super) fn attach_equipment(
     commands: &mut Commands,
     asset_server: &AssetServer,
-    item_data: &ClientItemData,
+    tables: &Tables,
     char_entity: Entity,
     items: impl Iterator<Item = (u32, Option<u8>)>,
 ) {
     for (id, plus) in items {
-        let Some(item_row) = item_data.get(&(id as i32)) else {
+        let Some(item_row) = tables.item_data.get(&(id as i32)) else {
             warn!("no itemdata entry for equipped item: {}", id);
             continue;
         };
@@ -485,15 +482,10 @@ pub(super) fn attach_equipment(
                 .insert(PreferredAnimationGroup(group.to_string()));
         }
         // items without a 3d resource (e.g. pure stat items) cannot be rendered
-        let Some(item_path) = item_row.resource_path() else {
+        let Some(mut attachment) = hang_item(commands, asset_server, tables, char_entity, item_row)
+        else {
             continue;
         };
-        let mut attachment = commands.spawn((
-            PendingItemAttachment(asset_server.load(item_path)),
-            Worn::of(item_row.type_ids()),
-            ChildOf(char_entity),
-            Name::from(format!("item {}", item_row.code_name())),
-        ));
         if let Some(color) = plus.and_then(ShineColor::for_opt_level) {
             attachment.insert(AttachmentShine(color));
         }

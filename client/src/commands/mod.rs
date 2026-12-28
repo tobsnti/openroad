@@ -375,6 +375,7 @@ impl SpawnResource {
     /// Body of [`Command::apply`], with the dedup caches already scoped out
     /// of the world. Also called by `AttachResource`, which holds the same
     /// scopes (nesting `resource_scope` on the same resource would panic).
+    /// Returns the wrapper entity, or `None` where nothing was spawned.
     pub(crate) fn apply_with_caches(
         self,
         world: &mut World,
@@ -382,7 +383,7 @@ impl SpawnResource {
         bind_pose_cache: &mut SroBindPoses,
         meshes: &mut Assets<Mesh>,
         inverse_bindposes: &mut Assets<SkinnedMeshInverseBindposes>,
-    ) {
+    ) -> Option<Entity> {
         // The clip cache is scoped here rather than by the callers, so
         // `AttachResource` (which holds the scopes above) gets it too.
         world.init_resource::<SroAnimationClips>();
@@ -396,9 +397,9 @@ impl SpawnResource {
                     inverse_bindposes,
                     clip_cache.into_inner(),
                     clips.into_inner(),
-                );
-            });
-        });
+                )
+            })
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -411,7 +412,7 @@ impl SpawnResource {
         inverse_bindposes: &mut Assets<SkinnedMeshInverseBindposes>,
         clip_cache: &mut SroAnimationClips,
         clips: &mut Assets<AnimationClip>,
-    ) {
+    ) -> Option<Entity> {
         // The owning entity (the item/monster carrying `UnloadedResource`) can
         // despawn while its resource loads asynchronously — common with the
         // larger PK2s' faster spawn/despawn churn. Bail before building the
@@ -420,7 +421,7 @@ impl SpawnResource {
             .parent
             .is_some_and(|parent| world.get_entity(parent).is_err())
         {
-            return;
+            return None;
         }
 
         let entity = world
@@ -439,7 +440,7 @@ impl SpawnResource {
                 "failed to get sro resource for: {:?}",
                 &self.resource.path()
             );
-            return;
+            return None;
         };
 
         let bms_assets = world.resource::<Assets<BmsAsset>>();
@@ -483,7 +484,7 @@ impl SpawnResource {
                     &self.resource.path()
                 );
             }
-            return;
+            return None;
         };
 
         // mesh-list index -> (UV scroll speed, blend override) for TexAni
@@ -539,7 +540,7 @@ impl SpawnResource {
         let lod = PartLodContext::from_world(world, self.resource.path());
         // `material_set_path` came from this handle, so it is always `Some` here
         let Some(material_set) = material_handle else {
-            return;
+            return None;
         };
         let variant_sources = VariantSources::from_world(world);
         let variants = world.get_resource::<SroMaterialVariants>();
@@ -788,6 +789,7 @@ impl SpawnResource {
         if let Some(parent) = self.parent {
             world.entity_mut(parent).add_child(entity);
         }
+        Some(entity)
     }
 }
 

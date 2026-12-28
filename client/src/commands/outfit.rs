@@ -66,46 +66,73 @@ impl Worn {
     }
 }
 
-/// The pieces on a body, by model: a model is never one piece here and another there.
+/// A clip set its wearer moves with, on a piece that brings one and on the body where that piece
+/// is seen. With wings on the back it is `avatar_wing`: one flies who would run [F OpenVSRO,
+/// e404152d5: CCObjCharacter::AddVisualMask].
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+pub struct CostumeClips(pub String);
+
+struct Piece {
+    /// It is never one piece here and another there.
+    model: AssetId<SroResource>,
+    worn: Worn,
+    clips: Option<CostumeClips>,
+}
+
+/// The pieces on a body.
 #[derive(Component, Default)]
-struct Outfit(Vec<(AssetId<SroResource>, Worn)>);
+struct Outfit(Vec<Piece>);
 
 impl Outfit {
     fn piece(&self, model: AssetId<SroResource>) -> Worn {
-        let piece = self.0.iter().find(|(of, _)| *of == model);
-        piece.map_or(Worn::Held, |(_, worn)| *worn)
+        let piece = self.0.iter().find(|piece| piece.model == model);
+        piece.map_or(Worn::Held, |piece| piece.worn)
     }
 
     fn shows(&self, piece: Worn) -> bool {
-        let mut others = self.0.iter().map(|(_, worn)| *worn);
+        let mut others = self.0.iter().map(|other| other.worn);
         !others.any(|other| other.hides(piece) && self.shows(other))
+    }
+
+    /// What the pieces that are seen have it move with.
+    fn clips(&self) -> Option<&CostumeClips> {
+        let mut seen = self.0.iter().filter(|piece| self.shows(piece.worn));
+        seen.find_map(|piece| piece.clips.as_ref())
     }
 }
 
 /// `model` has been hung on the `body`.
-pub(super) fn put_on(world: &mut World, body: Entity, model: AssetId<SroResource>, piece: Worn) {
+pub(super) fn put_on(
+    world: &mut World,
+    body: Entity,
+    model: AssetId<SroResource>,
+    worn: Worn,
+    clips: Option<CostumeClips>,
+) {
     let Ok(mut wearer) = world.get_entity_mut(body) else {
         return;
     };
     let mut outfit = wearer.entry::<Outfit>().or_default();
-    outfit.get_mut().0.push((model, piece));
+    outfit.get_mut().0.push(Piece { model, worn, clips });
     show(world, body);
 }
 
 /// `model` is gone from the `body`.
 pub(super) fn take_off(world: &mut World, body: Entity, model: AssetId<SroResource>) {
     if let Some(mut outfit) = world.get_mut::<Outfit>(body) {
-        outfit.0.retain(|(of, _)| *of != model);
+        outfit.0.retain(|piece| piece.model != model);
     }
     show(world, body);
 }
 
 /// Shows each piece that nothing lies over, and the body's own parts (hair, bare chest)
-/// where no such piece replaces them. All anew each time, for what goes uncovers others.
+/// where no such piece replaces them. The clips of what is seen go to the body. All anew each
+/// time, for what goes uncovers others.
 fn show(world: &mut World, body: Entity) {
     let Some(outfit) = world.get::<Outfit>(body) else {
         return;
     };
+    let clips = outfit.clips().cloned();
     let models = world.resource::<Assets<SroResource>>();
     let places = |model: AssetId<SroResource>| models.get(model)?.attach_info.as_ref();
 
@@ -139,6 +166,11 @@ fn show(world: &mut World, body: Entity) {
         };
         world.entity_mut(entity).insert(visibility);
     }
+    let mut wearer = world.entity_mut(body);
+    match clips {
+        Some(clips) => wearer.insert(clips),
+        None => wearer.remove::<CostumeClips>(),
+    };
 }
 
 /// What hangs on the body and its model: clothes on the body itself, weapons and the paper
@@ -166,7 +198,11 @@ mod tests {
     fn a_costume_lies_over_the_armour_and_a_cape_over_the_costume() {
         use Worn::*;
         let seen = |worn: &[Worn]| -> Vec<Worn> {
-            let piece = |worn: &Worn| (AssetId::default(), *worn);
+            let piece = |worn: &Worn| Piece {
+                model: AssetId::default(),
+                worn: *worn,
+                clips: None,
+            };
             let outfit = Outfit(worn.iter().map(piece).collect());
             let shows = |piece: &Worn| outfit.shows(*piece);
             worn.iter().copied().filter(shows).collect()
@@ -179,6 +215,23 @@ mod tests {
             [Helmet, Armour, Cape]
         );
         assert_eq!(seen(&[Held, Helmet, Armour, Dress, Suit]), [Held, Suit]);
+    }
+
+    #[test]
+    fn who_wears_a_cape_over_the_wings_does_not_fly() {
+        let piece = |worn, clips: Option<&str>| Piece {
+            model: AssetId::default(),
+            worn,
+            clips: clips.map(|set| CostumeClips(set.into())),
+        };
+        let mut outfit = Outfit(vec![
+            piece(Worn::Armour, None),
+            piece(Worn::Dress, Some("avatar_wing")),
+        ]);
+        let flying = CostumeClips("avatar_wing".into());
+        assert_eq!(outfit.clips(), Some(&flying));
+        outfit.0.push(piece(Worn::Cape, None));
+        assert_eq!(outfit.clips(), None);
     }
 
     /// Hair is place 0 of the body and the bare chest place 2.
@@ -209,7 +262,8 @@ mod tests {
             let hanging = SpawnedFromResource(model.clone());
             let hanging = world.spawn((hanging, Visibility::default(), ChildOf(body)));
             let hanging = hanging.id();
-            put_on(world, body, model.id(), piece);
+            let clips = (piece == Worn::Dress).then(|| CostumeClips("avatar_wing".into()));
+            put_on(world, body, model.id(), piece, clips);
             hanging
         };
         let seen = |world: &World, parts: [Entity; 3]| {
@@ -220,8 +274,11 @@ mod tests {
         assert_eq!(seen(&world, [hair, chest, armour]), [true, false, true]);
         let dress = hang(&mut world, &silk, Worn::Dress);
         assert_eq!(seen(&world, [chest, armour, dress]), [false, false, true]);
+        let flies = |world: &World| world.entity(body).contains::<CostumeClips>();
+        assert!(flies(&world));
         world.despawn(dress);
         take_off(&mut world, body, silk.id());
+        assert!(!flies(&world));
         assert_eq!(seen(&world, [hair, chest, armour]), [true, false, true]);
         world.despawn(armour);
         take_off(&mut world, body, mail.id());

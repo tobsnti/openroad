@@ -20,10 +20,9 @@ use packets::agent::prelude::{
 
 use crate::assets::bmt::sheen::ShineColor;
 use crate::assets::bsr::resource::SroResource;
-use crate::commands::outfit::Worn;
 use crate::commands::SkeletonBinding;
 use crate::plugins::dynamic_resource_loader::{
-    AttachmentRareAura, AttachmentShine, PendingItemAttachment, PendingRareAura,
+    hang_item, AttachmentRareAura, AttachmentShine, PendingItemAttachment, PendingRareAura,
     PendingWeaponShine, PreferredAnimationGroup,
 };
 use crate::plugins::error_text::Refusal;
@@ -615,13 +614,7 @@ pub fn on_entity_equip(
                 );
             }
         }
-        if let Some(item_path) = item_row.resource_path() {
-            let mut item = commands.spawn((
-                PendingItemAttachment(asset_server.load(item_path)),
-                Worn::of(item_row.type_ids()),
-                ChildOf(entity),
-                Name::from(format!("item {}", item_row.code_name())),
-            ));
+        if let Some(mut item) = hang_item(&mut commands, &asset_server, &tables, entity, item_row) {
             // +N glow, rare ("Seal of …") aura and +8 enchant flare, by the
             // rules of the spawn-time attach
             // (`game_scene::attach_character_equipment`).
@@ -714,9 +707,10 @@ pub fn on_entity_unequip(
         }
         // Nothing was ever attached for an item with no 3d resource, so there
         // is nothing to take off either.
-        let Some(item_path) = item_row.resource_path() else {
+        let models = tables.models(item_row);
+        if models.is_empty() {
             continue;
-        };
+        }
         let Some(wrapper) = body_wrapper(&children, &wrappers, entity) else {
             warn!(
                 "inventory: unequip of {} found no skeleton wrapper on the character — \
@@ -725,21 +719,23 @@ pub fn on_entity_unequip(
             );
             continue;
         };
-        let handle: Handle<SroResource> = asset_server.load(item_path);
-        // Stale-pending guard: a queued shine/aura for this item would
-        // otherwise ride its 5s timer and could land on a same-model item
-        // re-equipped during a fast swap.
-        for (marker, shine) in pending_shines.iter() {
-            if shine.wrapper == wrapper && shine.item.id() == handle.id() {
-                commands.entity(marker).despawn();
+        for model in models {
+            let handle: Handle<SroResource> = asset_server.load(model);
+            // Stale-pending guard: a queued shine/aura for this item would
+            // otherwise ride its 5s timer and could land on a same-model item
+            // re-equipped during a fast swap.
+            for (marker, shine) in pending_shines.iter() {
+                if shine.wrapper == wrapper && shine.item.id() == handle.id() {
+                    commands.entity(marker).despawn();
+                }
             }
-        }
-        for (marker, aura) in pending_auras.iter() {
-            if aura.wrapper == wrapper && aura.item.id() == handle.id() {
-                commands.entity(marker).despawn();
+            for (marker, aura) in pending_auras.iter() {
+                if aura.wrapper == wrapper && aura.item.id() == handle.id() {
+                    commands.entity(marker).despawn();
+                }
             }
+            remove_attached_item(&mut commands, &pending, entity, wrapper, handle);
         }
-        remove_attached_item(&mut commands, &pending, entity, wrapper, handle);
     }
 }
 

@@ -5,13 +5,15 @@ use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::system::Command;
 use bevy::log::{debug, trace, warn};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
-use bevy::prelude::{Entity, Handle, Mesh, Mut, Name, Quat, Transform, Visibility, World};
+use bevy::prelude::{
+    Component, Entity, Handle, Mesh, Mut, Name, Quat, Transform, Visibility, World,
+};
 
 use crate::assets::bms::BmsAsset;
 use crate::assets::bmt::material::JMXVBMT;
 use crate::assets::bsk::BskAsset;
 use crate::assets::bsr::resource::SroResource;
-use crate::commands::outfit::{self, Worn};
+use crate::commands::outfit::{self, CostumeClips, Worn};
 use crate::commands::{
     PreparedMeshGroups, ReversedWinding, SkeletonBinding, SpawnResource, SpawnedFromResource,
 };
@@ -31,7 +33,12 @@ pub struct AttachResource {
     /// [`SkeletonBinding`] of the character's bones.
     pub character_wrapper: Entity,
     pub worn: Worn,
+    pub clips: Option<CostumeClips>,
 }
+
+/// The body a piece with bones of its own hangs on.
+#[derive(Component)]
+pub struct WornBy(pub Entity);
 
 impl Command for AttachResource {
     type Out = ();
@@ -126,7 +133,7 @@ impl AttachResource {
             // the item root bone's transform (e.g. a blade's 180° flip) gets
             // cancelled by the inverse bind pose during skinning, but the
             // original engine applies it - so it has to go on the wrapper
-            let mut root_transform = resource
+            let root_origin = resource
                 .skeleton
                 .as_ref()
                 .and_then(|s| world.resource::<Assets<BskAsset>>().get(s))
@@ -135,8 +142,9 @@ impl AttachResource {
                 // parent field, so `find(is_empty)` picked an arbitrary one
                 // and lost the synthetic `[root]` transform (#280).
                 .and_then(|skeleton| skeleton.root_bone())
-                .map(|root| Transform::from_matrix(root.get_origin_matrix()))
+                .map(|root| root.get_origin_matrix())
                 .unwrap_or_default();
+            let mut root_transform = Transform::from_matrix(root_origin);
 
             // NOTE: this note used to say characters "now carry" the world's
             // `scale.x = -1` mirror. That was only half true — the char-select
@@ -192,9 +200,8 @@ impl AttachResource {
                     root_transform.rotation =
                         HAND_GRIP * Quat::from_rotation_y(std::f32::consts::PI);
                 }
-            } else {
-                // Non-hand skeleton attachments - the garment "talisman" paper
-                // wards on the neck. The wards are modelled extending along the
+            } else if bone_name.contains("Neck") {
+                // The paper wards of a garment, its "talisman": modelled extending along the
                 // item's local +X; the neck bone's local +Y is world up, so a
                 // -90 deg turn about Z sends +X to world-down and the wards hang
                 // vertically beside the shoulders. The item's own root origin
@@ -213,9 +220,14 @@ impl AttachResource {
                     rotation *= Quat::from_rotation_x(std::f32::consts::PI);
                 }
                 root_transform.rotation = rotation;
+            } else {
+                // Wings on the back and hats on the head: the root bone of the piece lies on the
+                // bone it hangs on. That of the Fairy Dress is at y 12.7 of its own model, which
+                // is where a body has its `Bip01 Spine1`.
+                root_transform = Transform::from_matrix(root_origin.inverse());
             }
 
-            SpawnResource {
+            let piece = SpawnResource {
                 resource: self.item,
                 transform: root_transform,
                 parent: Some(bone_entity),
@@ -231,6 +243,10 @@ impl AttachResource {
                 meshes,
                 inverse_bindposes,
             );
+            if let Some(piece) = piece {
+                let worn_by = WornBy(self.character_wrapper);
+                world.entity_mut(piece).insert(worn_by);
+            }
             trace!("attached {} to bone {}", name, bone_name);
         } else {
             // clothes/armor bring no skeleton of their own: their meshes are
@@ -308,7 +324,7 @@ impl AttachResource {
             trace!("attached {} to character skeleton", name);
         }
 
-        outfit::put_on(world, self.character_wrapper, model, self.worn);
+        outfit::put_on(world, self.character_wrapper, model, self.worn, self.clips);
     }
 }
 

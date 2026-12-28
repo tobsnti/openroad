@@ -42,6 +42,7 @@ use sro_textdata::skillgroup::SkillGroupRow;
 use sro_textdata::teleport::{TeleportDataRow, TeleportLinkRow};
 use sro_textdata::teleportbuilding::GateBuildingRow;
 use sro_textdata::text::TextRow;
+use sro_textdata::visualchange::VisualChangeRow;
 use sro_textdata::worldmap::{DungeonMapRow, LocalInfoRow, WorldMapRow};
 use sro_textdata::zonesound::{EnvSoundRow, RegionInfoRow};
 use sro_textdata::{decode_textdata, Fields, Row, Table};
@@ -104,6 +105,7 @@ fn every_textdata_file_reads() {
         check::<PackageItemRow>,
         check::<PackagePriceRow>,
         check::<TextRow>,
+        check::<VisualChangeRow>,
         check::<NpcChatRow>,
         check::<OptionalTeleport>,
         check::<ActionCommand>,
