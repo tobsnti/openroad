@@ -16,7 +16,7 @@ use crate::assets::bsr::resource::SroResource;
 use crate::assets::resinfo::item_rare::RareEffect;
 use crate::assets::textdata::itemdata::ItemDataRow;
 use crate::commands::outfit::{change_clothes, CostumeClips, Worn};
-use crate::commands::{MaterialVariant, SkeletonBinding, SpawnedFromResource};
+use crate::commands::{MaterialSet, SkeletonBinding, SpawnedFromResource};
 use crate::plugins::effects::EffectCommandsExt;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
@@ -198,7 +198,7 @@ fn spawn_resources_when_loaded(
         Entity,
         &UnloadedResource,
         Option<&PreferredAnimationGroup>,
-        Option<&MaterialVariant>,
+        Option<&MaterialSet>,
         Has<MirroredResource>,
         Has<Player>,
         Option<&GlobalTransform>,
@@ -218,8 +218,7 @@ fn spawn_resources_when_loaded(
         .map(|(transform, _)| transform.translation());
 
     let mut ready = Vec::new();
-    for (entity, res, anim_group, material_variant, mirrored, is_player, transform) in query.iter()
-    {
+    for (entity, res, anim_group, material_set, mirrored, is_player, transform) in query.iter() {
         if !asset_server.is_loaded_with_dependencies(&res.0) {
             continue;
         }
@@ -241,28 +240,21 @@ fn spawn_resources_when_loaded(
                 .zip(transform)
                 .map_or(0.0, |(cam, t)| cam.distance_squared(t.translation()))
         };
-        ready.push((
-            priority,
-            entity,
-            res,
-            anim_group,
-            material_variant,
-            mirrored,
-        ));
+        ready.push((priority, entity, res, anim_group, material_set, mirrored));
     }
     if ready.len() > spawns_per_frame {
         ready.select_nth_unstable_by(spawns_per_frame - 1, |a, b| a.0.total_cmp(&b.0));
         ready.truncate(spawns_per_frame);
     }
 
-    for (_, entity, res, anim_group, material_variant, mirrored) in ready {
+    for (_, entity, res, anim_group, material_set, mirrored) in ready {
         commands.spawn_resource(
             res.0.clone(),
             Transform::default(),
             Some(entity),
             anim_group.map(|g| g.0.clone()),
             mirrored,
-            material_variant.copied().unwrap_or_default(),
+            material_set.copied().unwrap_or_default(),
         );
         // try_remove: the entity may despawn before this applies (the
         // resource-load race handled in SpawnResource), and a plain

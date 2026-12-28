@@ -13,6 +13,7 @@
 use bevy::prelude::*;
 use packets::agent::cape::cape_error;
 use packets::agent::job::job_error;
+use packets::agent::quest::ABANDON_TALKING;
 
 use crate::plugins::hud::system_message::model::SystemMessageClass;
 
@@ -33,10 +34,12 @@ pub enum Refusal {
     Action(u16),
     Letter(u16),
     QuestReward(u16),
+    QuestAbandon(u16),
     Pet(u16),
     Ride(u16),
     Cape(u16),
     Job(u16),
+    Notice(u16),
     Consignment(u16),
     Academy(u16),
     MagicOption(u16),
@@ -58,10 +61,12 @@ impl Refusal {
             Refusal::Action(code) => (ACTION, code),
             Refusal::Letter(code) => (LETTER, code),
             Refusal::QuestReward(code) => (QUEST_REWARD, code),
+            Refusal::QuestAbandon(code) => (QUEST_ABANDON, code),
             Refusal::Pet(code) => (PET, code),
             Refusal::Ride(code) => (RIDE, code),
             Refusal::Cape(code) => (CAPE, code),
             Refusal::Job(code) => (JOB, code),
+            Refusal::Notice(code) => (NOTICE, code),
             Refusal::Consignment(code) => (CONSIGNMENT, code),
             Refusal::Academy(code) => (ACADEMY, code),
             Refusal::MagicOption(code) => (MAGIC_OPTION, code),
@@ -467,6 +472,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "This purchase cannot complete due to insufficient silks.",
     },
     ErrorRow {
+        code: 0x1887,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_ONLY_THE_DEAD_CAN_USE_RESURRECT_SCROLL",
+        fallback: "Can use it only in the state of death.",
+    },
+    ErrorRow {
         code: 0x1888,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_THERE_IS_NO_ITEM_TO_REPAIR",
@@ -618,6 +629,10 @@ const ITEM_OPERATION: &[ErrorRow] = &[
     },
 ];
 
+/// What two codes of [`INTERACTION`] are told with, for a gate that wants a key and no suit.
+const NOT_TO_THE_ROC: &str =
+    "Either, wearing Job suit, missing Key of bloodline, or not met the require level.";
+
 /// Category 13 — an NPC interaction refused: a teleport (0x705A), a repair
 /// (0x703E) and their kin. The rows are the codes with a text that the original
 /// server answers these two with; their other codes (1, 2, 3, 5, `0x1C09`,
@@ -700,6 +715,18 @@ const INTERACTION: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_MSG_NEWBIE_RETURN_ERROR",
         fallback: "Cannot reverse return because you have not returned or died.",
+    },
+    ErrorRow {
+        code: 0x1C23,
+        shown: Shown::Both,
+        key: "UIIT_MSG_QUEST_ROC_CANNOT_ENTRANCE",
+        fallback: NOT_TO_THE_ROC,
+    },
+    ErrorRow {
+        code: 0x1C24,
+        shown: Shown::Both,
+        key: "UIIT_MSG_QUEST_ROC_CANNOT_ENTRANCE",
+        fallback: NOT_TO_THE_ROC,
     },
     ErrorRow {
         code: 0x1C31,
@@ -1298,6 +1325,18 @@ const GUILD: &[ErrorRow] = &[
         fallback: "You are the leader of the guild and you cannot be banned",
     },
     ErrorRow {
+        code: 0x4C38,
+        shown: Shown::Line,
+        key: "UIIT_MSG_MRELEASEERR_NOTSECEDE",
+        fallback: "Voters and candidates cannot leave the guild during the election.",
+    },
+    ErrorRow {
+        code: 0x4C39,
+        shown: Shown::Line,
+        key: "UIIT_MSG_MRELEASEERR_NOTREMOVE",
+        fallback: "Voters and candidates cannot be banned from the guild during the election.",
+    },
+    ErrorRow {
         code: 0x4C3A,
         shown: Shown::Both,
         key: "UIIT_MSG_GUILDWARERR_ENEMYGUILD",
@@ -1363,6 +1402,13 @@ const GUILD: &[ErrorRow] = &[
         key: "UIIT_STT_ERR_COMMON_TOO_FAR",
         fallback: "The object is too far.",
     },
+    ErrorRow {
+        code: 0x5008,
+        shown: Shown::Line,
+        key: "UIIT_MSG_MRELEASEERR_NOTVOTING",
+        fallback:
+            "Voting rights suspended because you have not connected to the server for last three days.",
+    },
 ];
 
 /// Nobody answered the question into a guild in time.
@@ -1412,6 +1458,15 @@ const QUEST_REWARD: &[ErrorRow] = &[ErrorRow {
     shown: Shown::Line,
     key: "UIIT_STT_QUESTREWARD_ERROR",
     fallback: "The reward was not given due to an unknown error.",
+}];
+
+/// A quest not given up, by 0xB0D9. The original also has a text for a quest that
+/// cannot be given up at all, which no server sends [F OpenVSRO, e404152d5].
+const QUEST_ABANDON: &[ErrorRow] = &[ErrorRow {
+    code: ABANDON_TALKING as u16,
+    shown: Shown::Line,
+    key: "UIIT_STT_QUEST_GIVEUP_1",
+    fallback: "NPC chat window is on. Therefore unable to process other requests.",
 }];
 
 /// Category 12 — a pet that does not pick something up, by 0xB0C5, that is not put
@@ -1568,6 +1623,48 @@ const CAPE: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MGS_ERR_FRPVP_CHANGE_TEAM",
         fallback: "Cannot change teams right now.",
+    },
+];
+
+/// Category 17: a notice of the server that is only a code, by 0x300C [F OpenVSRO,
+/// e404152d5].
+const NOTICE: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x0C01,
+        shown: Shown::Line,
+        key: "UIIT_MSG_JSERR_ROBBER_CANT_ENTER_TOWN_WITH_CART",
+        fallback: "Under thief status, you are not allowed to trade stolen goods in the towns.",
+    },
+    ErrorRow {
+        code: 0x0C03,
+        shown: Shown::Line,
+        key: "UIIT_MSG_JSERR_PREVIOUS_TELEPORT_WORKING",
+        fallback:
+            "Cannot enter the dungeon because the previously used teleport is wating for you.",
+    },
+    ErrorRow {
+        code: 0x0C04,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COS_CAN_NOT_ENTER_DUNGEON",
+        fallback: "Cannot enter the dungeon while being on a vehicle to move or transport.",
+    },
+    ErrorRow {
+        code: 0x0C08,
+        shown: Shown::Both,
+        key: "UIIT_MSG_SPECIALTY_ANNOUNCE_SELL_READY",
+        fallback: "Special trader shops with Bargain goods will start in 30 minutes.",
+    },
+    ErrorRow {
+        code: 0x0C09,
+        shown: Shown::Both,
+        key: "UIIT_MSG_SPECIALTY_ANNOUNCE_SELL_START",
+        fallback: "Special trader shops with Bargain goods has started.",
+    },
+    ErrorRow {
+        code: 0x0C0A,
+        shown: Shown::Both,
+        key: "UIIT_MSG_SPECIALTY_ANNOUNCE_SELL_END",
+        fallback: "Special trader shops with Bargain goods has ended.",
     },
 ];
 

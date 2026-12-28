@@ -236,7 +236,7 @@ impl AttachResource {
                 animation_group: None,
                 // inherit the mirrored character's winding (see above)
                 reverse_winding,
-                material_variant: super::MaterialVariant::Base,
+                material_set: super::MaterialSet::default(),
             }
             .apply_with_caches(
                 world,
@@ -253,12 +253,10 @@ impl AttachResource {
         } else {
             // clothes/armor bring no skeleton of their own: their meshes are
             // skinned directly to the character's bones
-            // `.first()`, not `[0]`: a resource can carry no material set at
-            // all (the corpus ships 221-byte stub `.bsr` files), and indexing
-            // those panicked rather than skipping them.
+            // A resource can carry no material set at all: the corpus ships
+            // 221-byte stub `.bsr` files.
             let Some((material_set, material_set_path)) = resource
-                .materials
-                .first()
+                .material_set(0)
                 .and_then(|handle| handle.path().map(|path| (handle, path)))
             else {
                 debug!(

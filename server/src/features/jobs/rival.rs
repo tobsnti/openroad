@@ -11,7 +11,7 @@ use super::experience::{change, gain};
 use crate::features::progress::api as progress;
 use crate::outfit::{is_robbed_by, partners, rivals, worn_suit};
 use crate::refdata::RefData;
-use crate::registrar::Registrar;
+use crate::registrar::{Death, Registrar};
 use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
@@ -28,14 +28,14 @@ fn foes(world: &World, a: u32, b: u32) -> bool {
     both.is_some_and(|(a, b)| rivals(world.refdata(), a, b))
 }
 
-/// The character `uid` fell to `by`, a foe of its job, and forgets 3 times what its level is
-/// worth. Unless that is a robber, it learns by it, and gains the EXP of 3 monsters of the lower
-/// level of the two, all for itself.
-fn fell(world: &mut World, uid: u32, by: u32, cause: u8) {
-    if cause != CharacterDied::JOB {
+/// Who fell to a foe of its job forgets 3 times what its level is worth. Unless that is a
+/// robber, it learns by it, and gains the EXP of 3 monsters of the lower level of the two, all
+/// for itself.
+fn fell(world: &mut World, death: Death) {
+    if death.cause != CharacterDied::JOB {
         return;
     }
-    let lost = character(world, uid).level;
+    let (uid, by, lost) = (death.uid, death.by, death.level);
     let worth = world.refdata().worth_of(lost) as i32;
     change(world, uid, -3 * worth);
     let Some(won) = world.player(by).map(|player| player.character.level) else {

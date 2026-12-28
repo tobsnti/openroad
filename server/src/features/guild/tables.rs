@@ -1,11 +1,12 @@
-//! The tables of the guilds, their wars and the penalties, the rows that stand for
-//! one, and how all are read when the server starts. The items of a guild lie in the
+//! The tables of the guilds, their wars, the penalties and the recalls, the rows that
+//! stand for one, and how all are read when the server starts. The items of a guild lie in the
 //! table that all items lie in.
 
 use std::collections::BTreeMap;
 
 use super::history::Spending;
 use super::penalty::{Penalties, Penalty};
+use super::recall::{Recall, Recalls};
 use super::roster::{member, Guild, Guilds};
 use super::war::War;
 use crate::persist::rows::{Reader, Row, Rows, Table};
@@ -35,6 +36,7 @@ static MEMBERS: Table = Table {
         "contribution",
         "war_kills",
         "war_deaths",
+        "last_seen",
     ],
     unique: &[],
 };
@@ -69,6 +71,13 @@ static PENALTIES: Table = Table {
     unique: &[],
 };
 
+static RECALLS: Table = Table {
+    name: "guild_recalls",
+    key: 1,
+    columns: &["character_id", "again"],
+    unique: &[],
+};
+
 impl Record for Guild {
     fn add_rows(&self, id: u32, rows: &mut Rows) {
         let guild = vec![
@@ -95,6 +104,7 @@ impl Record for Guild {
                 m.contribution.into(),
                 m.war_kills.into(),
                 m.war_deaths.into(),
+                self.seen.get(&m.member_id).copied().unwrap_or(0).into(),
             ];
             rows.add(&MEMBERS, member);
         }
@@ -165,6 +175,8 @@ impl Persist for Guilds {
                 union: Some(row.take()?).filter(|union| *union != 0),
                 prize: row.take()?,
                 members: Vec::new(),
+                seen: BTreeMap::new(),
+                election: None,
             };
             guilds.insert(number, guild);
         }
@@ -182,6 +194,7 @@ impl Persist for Guilds {
             member.war_kills = row.take()?;
             member.war_deaths = row.take()?;
             guild.members.push(member);
+            guild.seen.insert(character, row.take()?);
             of.insert(character, number);
         }
         for row in store.read(&SPENDINGS, &[])? {
@@ -229,6 +242,28 @@ impl Persist for Penalties {
         let rows = store.read(&PENALTIES, &[])?;
         let penalties: Result<Kept<Penalty>, String> = rows.iter().map(penalty).collect();
         Ok(Self(penalties?))
+    }
+
+    fn changed(&mut self, before: &mut Rows, after: &mut Rows) {
+        self.0.changed(before, after);
+    }
+}
+
+impl Record for Recall {
+    fn add_rows(&self, character: u32, rows: &mut Rows) {
+        rows.add(&RECALLS, vec![character.into(), self.again.into()]);
+    }
+}
+
+impl Persist for Recalls {
+    fn load(store: &dyn Store) -> Result<Self, String> {
+        let recall = |row: &Row| -> Result<(u32, Recall), String> {
+            let mut row = Reader::new(&RECALLS, row);
+            Ok((row.take()?, Recall { again: row.take()? }))
+        };
+        let rows = store.read(&RECALLS, &[])?;
+        let recalls: Result<Kept<Recall>, String> = rows.iter().map(recall).collect();
+        Ok(Self(recalls?))
     }
 
     fn changed(&mut self, before: &mut Rows, after: &mut Rows) {

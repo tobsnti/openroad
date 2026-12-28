@@ -297,7 +297,7 @@ mod tests {
     use super::*;
     use crate::agent::guild::GuildUpdate;
     use crate::judge::{decode_exact_as, judge, Verdict};
-    use bytes::{BufMut, Bytes, BytesMut};
+    use bytes::Bytes;
 
     /// Witness: only OpenVSRO; no capture has a war.
     #[test]

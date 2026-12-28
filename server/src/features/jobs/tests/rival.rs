@@ -5,7 +5,7 @@ use packets::agent::ingame::CharacterDied;
 use packets::agent::job::{Job, JobProgress, JobProgressUpdate};
 
 use super::super::{career, earned, has_job};
-use crate::features::testing::fight::{add_robbers, lair, HUNTER, THIEF};
+use crate::features::testing::fight::{add_robbers, died, lair, HUNTER, THIEF};
 use crate::features::testing::transport::{add_transport, SUITS};
 use crate::features::testing::{character, found_party, frames, shard, teleport, wire};
 use crate::outfit::SUIT_SLOT;
@@ -110,7 +110,7 @@ fn who_falls_to_the_other_side_forgets() {
         };
         world.act(|world| {
             has_job(world, trader, Job::Trader, progress);
-            world.died(trader, by, CharacterDied::JOB);
+            died(world, trader, by, CharacterDied::JOB);
         });
         let mut told = frames(&mut world, session);
         told.retain(|(opcode, _)| *opcode == 0x30E6);
@@ -137,9 +137,9 @@ fn who_falls_to_the_other_side_forgets() {
 fn who_falls_loses_what_it_earned_too() {
     let (mut world, who) = suited(&[(Job::Trader, 16), (Job::Thief, 10)]);
     let [trader, thief] = [who[0].1, who[1].1];
-    world.act(|world| world.died(trader, thief, CharacterDied::JOB));
+    world.act(|world| died(world, trader, thief, CharacterDied::JOB));
     assert_eq!(earned(&world, thief), 125);
-    world.act(|world| world.died(thief, trader, CharacterDied::JOB));
+    world.act(|world| died(world, thief, trader, CharacterDied::JOB));
     let now = (learnt(&world, thief), earned(&world, thief));
     assert_eq!(now, (125 - 240, 0));
 }

@@ -23,6 +23,7 @@ mod commands;
 mod core;
 mod crash;
 mod error_handler;
+mod features;
 mod net;
 mod netcheck;
 mod plugins;
@@ -215,6 +216,7 @@ fn add_client_plugins(app: &mut App, dev_tools: bool, diagnostics: bool) {
                 plugins::options_input_tab::OptionsInputTabPlugin,
             ),
             plugins::hud::HudPlugin,
+            features::FeaturePlugins,
             DevPlugin,
             CursorPlugin,
             plugins::nav::decal::NavMeshDecalPlugin,

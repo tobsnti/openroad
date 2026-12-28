@@ -2,7 +2,9 @@
 //! wants it, and everyone sees it [F OpenVSRO, e404152d5].
 
 use packets::agent::entity_spawn::{SpawnKind, SpawnedEntity};
-use packets::agent::name_flags::{NameFlagsRequest, NameFlagsUpdate, NAME_FLAG_BEGINNER};
+use packets::agent::name_flags::{
+    NameFlagsRequest, NameFlagsUpdate, BEGINNER_MAX_LEVEL, NAME_FLAG_BEGINNER,
+};
 use packets::Packet;
 
 use crate::persist::Kept;
@@ -22,9 +24,6 @@ pub(super) fn register(r: &mut Registrar) {
         world.state_mut::<Marks>().0.remove(character.id);
     });
 }
-
-/// The highest level a character may ever have had for it.
-const LAST_LEVEL: u8 = 19;
 
 /// By the characters' ids in the store. Who has none has no entry.
 pub(super) struct Marks(pub Kept<Mark>);
@@ -49,7 +48,7 @@ pub(super) fn rises(world: &mut World, uid: u32) {
 /// beginner. Whoever sees it is told of a change.
 fn mark(world: &mut World, uid: u32, wanted: bool) {
     let c = &world.player(uid).expect("in the game").character;
-    let (character, marked) = (c.id, wanted && c.max_level <= LAST_LEVEL);
+    let (character, marked) = (c.id, wanted && c.max_level <= BEGINNER_MAX_LEVEL);
     if marked == (flags(world, character) != 0) {
         return;
     }

@@ -292,33 +292,11 @@ pub struct AnimationEffects(pub HashMap<(String, u32), Vec<ParticleModEntry>>);
 #[derive(Component)]
 pub struct AnimationSounds(pub HashMap<(String, u32), Vec<SoundModEntry>>);
 
-/// Which of the resource's material sets to apply. Mob `.bsr` files list the
-/// base `.bmt` plus optional recolors: `*_champ.bmt` for champions (picked by
-/// the spawn rarity byte) and `*_clone.bmt` for summon variants (e.g.
-/// `waterghost.bsr` lists `waterghost.bmt`, `waterghost_clone.bmt` and
-/// `waterghost_champ.bmt` — the "water ghost slave" uses the `_clone` set on
-/// the shared model). Also a component: put it on the entity carrying
+/// Which of the resource's material sets to apply, by its number
+/// ([`SroResource::material_set`]). Also a component: put it on the entity carrying
 /// `UnloadedResource` and the loader threads it through.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum MaterialVariant {
-    #[default]
-    Base,
-    Champion,
-    /// Summon clone / variant recolor (`*_clone.bmt`).
-    Clone,
-}
-
-impl MaterialVariant {
-    /// The `.bmt` filename suffix this variant selects, or `None` for the
-    /// base set (which is neither a champ nor a clone recolor).
-    fn suffix(self) -> Option<&'static str> {
-        match self {
-            MaterialVariant::Base => None,
-            MaterialVariant::Champion => Some("_champ.bmt"),
-            MaterialVariant::Clone => Some("_clone.bmt"),
-        }
-    }
-}
+pub struct MaterialSet(pub u32);
 
 pub struct SpawnResource {
     pub resource: Handle<SroResource>,
@@ -333,8 +311,7 @@ pub struct SpawnResource {
     /// is derived from the placement transform's determinant via the single
     /// shared rule (`util::mesh::needs_winding_reversal`). See `BmsAsset::to_mesh`.
     pub reverse_winding: bool,
-    /// Material set to apply (champion mobs use the `_champ` recolor).
-    pub material_variant: MaterialVariant,
+    pub material_set: MaterialSet,
 }
 
 impl Command for SpawnResource {
@@ -447,28 +424,7 @@ impl SpawnResource {
         let bsk_assets = world.resource::<Assets<BskAsset>>();
         let ban_assets = world.resource::<Assets<BanAsset>>();
 
-        // Pick the material set by variant: champions use `*_champ.bmt` and
-        // clones `*_clone.bmt` when the resource ships one; the base variant
-        // uses the plain set (neither recolor). Anything unmatched (e.g. a
-        // clone-less model asked for the clone set) falls back to the first
-        // (base) entry.
-        let set_name = |handle: &&Handle<JMXVBMT>| -> Option<String> {
-            handle
-                .path()
-                .map(|p| p.path().to_string_lossy().to_ascii_lowercase())
-        };
-        let wanted_suffix = self.material_variant.suffix();
-        let material_handle = resource
-            .materials
-            .iter()
-            .find(|handle| match (wanted_suffix, set_name(handle)) {
-                (Some(suffix), Some(name)) => name.ends_with(suffix),
-                (None, Some(name)) => {
-                    !name.ends_with("_champ.bmt") && !name.ends_with("_clone.bmt")
-                }
-                _ => false,
-            })
-            .or_else(|| resource.materials.first());
+        let material_handle = resource.material_set(self.material_set.0);
         let Some(material_set_path) = material_handle.and_then(|handle| handle.path()) else {
             // A resource with no material set at all is data, not a defect: 69
             // of the corpus' 120 `Res/etc/*.bsr` are 221-byte stubs (seasonal
