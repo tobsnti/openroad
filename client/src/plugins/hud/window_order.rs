@@ -46,7 +46,7 @@ impl Plugin for WindowOrderPlugin {
 
 /// A window the window service built takes its place in the order by its name.
 fn anchor_service_window(
-    add: On<Add, WindowRoot>,
+    add: On<Add<WindowRoot>>,
     roots: Query<&WindowRoot>,
     mut commands: Commands,
 ) {
