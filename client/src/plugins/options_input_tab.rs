@@ -32,7 +32,7 @@ use crate::plugins::hud::scroll_bar::spawn_scroll_list;
 use crate::plugins::options_window::{OptionsTab, OptionsWindow};
 use crate::plugins::settings::keymap::KEY_ACTIONS;
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::settings::tooltip::{attach_tooltip, spawn_tooltip_line};
+use crate::plugins::settings::tooltip::attach_tooltip;
 use crate::plugins::textdata::ClientUiStrings;
 
 /// The pane's own rects, pane-local, from `resinfo/ifoption_input.txt:6,25,44`
@@ -197,9 +197,6 @@ pub fn build_input_pane(
 ) {
     let font = assets.load::<Font>(FONT);
     spawn_mouse_radio(pane, assets, &font, ui_strings, options);
-
-    // Hover-help footer, spanning the key list's width.
-    spawn_tooltip_line(pane, &font, KEY_LIST.0, KEY_LIST.2);
 
     let tab = assets.load(TAB_DDJ);
     let place = (TAB_AT.x, TAB_AT.y, TAB_SIZE.x, TAB_SIZE.y);
