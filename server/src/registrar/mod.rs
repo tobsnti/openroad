@@ -140,9 +140,10 @@ pub struct Cargo<'a> {
 }
 
 impl Cargo<'_> {
-    /// 0 without trade goods, and up to 5 the more they are [F OpenVSRO, e404152d5].
+    /// 0 without trade goods, and up to 5 the more they are [F OpenVSRO, e404152d5], at the
+    /// steps of the original's data [V Shard, _RefShardContentConfig.Value].
     pub(crate) fn stage(&self) -> u8 {
-        const ABOVE: [u32; 5] = [0, 408, 918, 1428, 2142];
+        const ABOVE: [u32; 5] = [0, 510, 918, 1428, 2142];
         ABOVE.map(|below| u8::from(self.scale > below)).iter().sum()
     }
 }
