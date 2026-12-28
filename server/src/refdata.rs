@@ -174,6 +174,24 @@ pub struct Cast {
     /// (4, 1) is a shield, (6, 6) a bow. No cast skill of the user's
     /// skilldata names more than three; 64 passive ones want all they name.
     pub gear: [Option<(u8, u8)>; 3],
+    pub passives: Passives,
+}
+
+/// The values of passive skills that change what a skill does, by the names in its `'getv'`
+/// ([`RefData::passive`]). The attacks of the Europeans grow with them as those of the
+/// Chinese do with their masteries [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Passives {
+    /// How many percent more its attack is.
+    pub power: Option<&'static str>,
+    /// How much nearer to the most of its attack a hit is, in percent of the way.
+    pub aim: Option<&'static str>,
+    /// How much further it reaches.
+    pub reach: Option<&'static str>,
+    /// How many percent longer it lasts.
+    pub lasts: Option<&'static str>,
+    /// How many percent less MP it costs.
+    pub mp: Option<&'static str>,
 }
 
 impl Cast {
@@ -1334,6 +1352,17 @@ impl RefData {
         models.find(|model| self.code_name(*model) == Some(name))
     }
 
+    /// The value `name` as the passive skill among `skills` sets it that has it, 0 without
+    /// one [F OpenVSRO, e404152d5].
+    pub fn passive(&self, skills: &[u32], name: Option<&str>) -> f32 {
+        let sets = |name| {
+            let row = |id: &u32| self.skills.get(&i32::try_from(*id).ok()?);
+            let passive = skills.iter().filter_map(row).filter(|r| r.activity() == 0);
+            passive.filter_map(|r| r.sets(name)).max()
+        };
+        name.and_then(sets).unwrap_or(0) as f32
+    }
+
     /// The `'dru'` of the passive skills among `skills` added up: the percent
     /// a physical hit grows by (re-team reading, 2026-12-16).
     pub fn passive_bonus(&self, skills: &[u32]) -> f32 {
@@ -1462,6 +1491,22 @@ fn cast(skill: u32, row: &SkillDataRow) -> Cast {
         mp: row.mp_cost(),
         weapons: row.required_weapons(),
         gear: std::array::from_fn(|_| named.next()),
+        passives: passives(row),
+    }
+}
+
+/// The row names each of them alone, of those for one use [S].
+fn passives(row: &SkillDataRow) -> Passives {
+    let named = |names: &[&'static str]| names.iter().copied().find(|name| row.carries(name));
+    Passives {
+        power: named(&[
+            "E1SA", "E2SA", "E2AA", "CBAT", "DGAT", "EAAT", "COAT", "FIAT", "LIAT", "DTAT", "BLAT",
+            "MUAT", "HLAT",
+        ]),
+        aim: named(&["DGHR", "E2AH"]),
+        reach: named(&["CBRA", "WIRU"]),
+        lasts: named(&["DTDR"]),
+        mp: named(&["WIMD", "BDMD", "HLMD"]),
     }
 }
 
