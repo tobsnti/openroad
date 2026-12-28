@@ -215,28 +215,40 @@ mod tests {
         }
     }
 
-    /// Of the two captured notices, the first is of a monster that is in no
-    /// table here, and what the second means is not known. The third is a code alone.
+    /// Of the two captured notices, the first is of a monster that is in no table here, and the
+    /// data here has no text for the second. The third is a code alone. The last two say
+    /// themselves where they go.
     #[test]
-    fn a_unique_monster_without_a_row_goes_by_its_number() {
+    fn a_notice_goes_where_the_original_shows_it() {
         let mut app = App::new();
-        app.init_resource::<crate::plugins::textdata::Tables>()
-            .init_resource::<SystemMessageLog>()
-            .add_message::<NoticeUpdate>()
-            .add_message::<ShowToast>()
-            .add_message::<Refusal>()
-            .add_systems(Update, on_notice_update);
-        let known = &[0x05, 0x0c, 0x43, 0x95, 0, 0][..];
-        for body in [known, &[0x18, 0x0c, 2, 3], &[0x01, 0x0c]] {
+        app.insert_resource(Tables {
+            ui_strings: ClientUiStrings::from_rows(&[("A", "above"), ("B", "below")]),
+            ..default()
+        })
+        .init_resource::<SystemMessageLog>()
+        .add_message::<NoticeUpdate>()
+        .add_message::<ShowToast>()
+        .add_message::<Refusal>()
+        .add_systems(Update, on_notice_update);
+        let bodies: [&[u8]; 5] = [
+            &[0x05, 0x0C, 0x43, 0x95, 0, 0],
+            &[0x18, 0x0C, 2, 3],
+            &[0x01, 0x0C],
+            &[0x1C, 0x0C, 1, 1, 0, b'A'],
+            &[0x1C, 0x0C, 2, 1, 0, b'B'],
+        ];
+        for body in bodies {
             let notice = NoticeUpdate::try_from(Bytes::from_static(body)).unwrap();
             app.world_mut().write_message(notice);
         }
         app.update();
 
-        assert_eq!(told(&app), ["[38211] has appeared."]);
+        let log = app.world().resource::<SystemMessageLog>();
+        let lines: Vec<_> = log.iter().map(|line| line.text.as_str()).collect();
+        assert_eq!(lines, ["[38211] has appeared.", "below"]);
         let mut toasts = app.world_mut().resource_mut::<Messages<ShowToast>>();
-        let shown: Vec<_> = toasts.drain().map(|toast| toast.kind).collect();
-        assert_eq!(shown, [ToastKind::Warning]);
+        let shown: Vec<_> = toasts.drain().map(|toast| toast.text).collect();
+        assert_eq!(shown, ["[38211] has appeared.", "above"]);
         assert_eq!(refusals_told(&mut app), [Refusal::Notice(0x0C01)]);
     }
 
