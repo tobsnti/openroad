@@ -32,10 +32,13 @@ use packets::agent::character_data::ItemClass;
 
 use crate::{LoadError, Row, Table};
 
-/// The package of what it takes to take equipment apart. The alchemy window's own hint says
-/// that the grocery shop sells it, but no shop in the game data has it. So each alchemy tab,
-/// and those are in the grocery shops, sells it: that is ours.
-const RONDO: &str = "PACKAGE_ITEM_ETC_ARCHEMY_RONDO_02";
+/// The packages of what it takes to take equipment and alchemy material apart. The alchemy
+/// window's own hints say that the grocery shop sells both, but no shop in the game data has
+/// either. So each alchemy tab, and those are in the grocery shops, sells them: that is ours.
+const RONDOS: [&str; 2] = [
+    "PACKAGE_ITEM_ETC_ARCHEMY_RONDO_02",
+    "PACKAGE_ITEM_ETC_ARCHEMY_RONDO_01",
+];
 
 const ALCHEMY_TAB: &str = "SN_TAB_ALCHEMY";
 
@@ -370,13 +373,16 @@ impl ShopTable {
                 .or_default()
                 .push((row.slot, row.package));
         }
-        let mut sold = goods_of_tab.values().flatten();
-        if !sold.any(|(_, package)| package == RONDO) {
+        for rondo in RONDOS {
+            let mut sold = goods_of_tab.values().flatten();
+            if sold.any(|(_, package)| package == rondo) {
+                continue;
+            }
             let tabs = tabs_of_group.values().flatten();
             for (_, tab, _) in tabs.filter(|(_, _, name_key)| name_key == ALCHEMY_TAB) {
                 let goods = goods_of_tab.entry(tab.clone()).or_default();
                 let free = goods.iter().map(|(slot, _)| slot + 1).max().unwrap_or(0);
-                goods.push((free, RONDO.to_owned()));
+                goods.push((free, rondo.to_owned()));
             }
         }
         let mut item_of_package: HashMap<String, (String, u8, u32)> = HashMap::new();
@@ -671,8 +677,9 @@ mod test {
         table.get("NPC_X").unwrap().pages[0].tabs[0].goods[0].clone()
     }
 
-    /// No shop of the game data has rondo, so an alchemy tab sells it, behind its last
-    /// good and for the price the data give. It gets no second one if they have it.
+    /// No shop of the game data has rondo of either kind, so an alchemy tab sells both,
+    /// behind its last good and for the price the data give. It gets no second one of a
+    /// kind that they have.
     #[test]
     fn an_alchemy_tab_sells_rondo() {
         let powder = "1\t15\tTAB_X\tPACKAGE_X\t12\n";
@@ -685,19 +692,22 @@ mod test {
                 &format!("1\t15\t1\tTAB_X\tGROUP_X1\t{name_key}\n"),
                 goods,
                 "1\t15\tPACKAGE_X\tITEM_X\t0\t0\t1\n\
+                 1\t15\tPACKAGE_ITEM_ETC_ARCHEMY_RONDO_01\tITEM_ETC_ARCHEMY_RONDO_01\t0\t0\t0\n\
                  1\t15\tPACKAGE_ITEM_ETC_ARCHEMY_RONDO_02\tITEM_ETC_ARCHEMY_RONDO_02\t0\t0\t0\n",
-                "1\t15\tPACKAGE_ITEM_ETC_ARCHEMY_RONDO_02\t1\t0\t400\n",
+                "1\t15\tPACKAGE_ITEM_ETC_ARCHEMY_RONDO_01\t1\t0\t20\n\
+                 1\t15\tPACKAGE_ITEM_ETC_ARCHEMY_RONDO_02\t1\t0\t400\n",
             );
             let goods = &table.unwrap().by_npc["NPC_X"].pages[0].tabs[0].goods;
             let sold = goods.iter().filter(|good| good.item_codename != "ITEM_X");
             sold.map(|good| (good.slot, good.item_codename.clone(), good.price))
                 .collect::<Vec<_>>()
         };
-        let named = |slot| (slot, "ITEM_ETC_ARCHEMY_RONDO_02".to_owned(), 400);
-        assert_eq!(sold(powder, "SN_TAB_ALCHEMY"), [named(13)]);
+        let destroyer = |slot| (slot, "ITEM_ETC_ARCHEMY_RONDO_02".to_owned(), 400);
+        let void = |slot| (slot, "ITEM_ETC_ARCHEMY_RONDO_01".to_owned(), 20);
+        assert_eq!(sold(powder, "SN_TAB_ALCHEMY"), [destroyer(13), void(14)]);
         assert_eq!(sold(powder, "SN_TAB_WEAPON"), []);
         let both = [powder, rondo].concat();
-        assert_eq!(sold(&both, "SN_TAB_ALCHEMY"), [named(2)]);
+        assert_eq!(sold(&both, "SN_TAB_ALCHEMY"), [destroyer(2), void(13)]);
     }
 
     /// The package row's Data column (6) travels with the good: the helper's

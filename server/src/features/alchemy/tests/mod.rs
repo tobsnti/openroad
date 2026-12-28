@@ -5,6 +5,7 @@
 mod apart;
 mod assimilation;
 mod charges;
+mod disjoin;
 mod magic;
 mod stones;
 mod tablet;
@@ -399,23 +400,25 @@ fn who_dies_drops_its_fuse() {
     assert_eq!(scene.held(), held);
 }
 
+/// Whether what lies in slot 14 can be moved.
+fn moves(scene: &mut Scene) -> bool {
+    let session = scene.who[A].0;
+    scene.world.take_events();
+    let there = bytes::Bytes::from_static(&[0, 14, 30, 1, 0]);
+    scene.world.receive(session, 0x7034, there);
+    let refused = Event::Rejected {
+        session,
+        opcode: 0x7034,
+        len: 5,
+        reason: Reason::Forbidden,
+    };
+    scene.world.take_events() != [refused]
+}
+
 /// Until the fuse ran, its items cannot be moved.
 #[test]
 fn the_items_of_a_fuse_stay_where_they_are() {
     let mut scene = sure();
-    let session = scene.who[A].0;
-    let moves = |scene: &mut Scene| {
-        scene.world.take_events();
-        let there = bytes::Bytes::from_static(&[0, 14, 30, 1, 0]);
-        scene.world.receive(session, 0x7034, there);
-        let refused = Event::Rejected {
-            session,
-            opcode: 0x7034,
-            len: 5,
-            reason: Reason::Forbidden,
-        };
-        scene.world.take_events() != [refused]
-    };
     scene.play(FUSE);
     assert!(!moves(&mut scene));
     steps(&mut scene.world, 120);

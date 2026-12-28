@@ -760,8 +760,8 @@ packets! {
     // evidence — the success and breakdown arms are read off the client that
     // answers them, which is why the presenter diffs the item instead of
     // trusting a delta field. `0x7155` is the four-tab window's half of the
-    // same grammar; its answer `0xB155` is read off the server's source alone.
-    // Socket 0x716A/0xB16A, the abort 0x3156 and the six unnamed neighbours
+    // same grammar; its answer `0xB155` and the abort `0x3156` are read off the
+    // server's source alone. Socket 0x716A/0xB16A and the six unnamed neighbours
     // stay unwired (#757).
     0x7150 => AlchemyReinforceRequest { c2s, rate: Action },
     0xB150 => AlchemyReinforceResponse { s2c },
@@ -769,6 +769,7 @@ packets! {
     0xB151 => AlchemyStoneResponse { s2c },
     0x7155 => Alchemy7155Request { c2s, rate: Action },
     0xB155 => Alchemy7155Response { s2c },
+    0x3156 => Alchemy7155Stopped { s2c },
     0x7157 => AlchemyDismantleRequest { c2s, rate: Action },
     0xB157 => AlchemyDismantleResponse { s2c },
 
