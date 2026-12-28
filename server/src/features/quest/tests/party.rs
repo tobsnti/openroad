@@ -136,6 +136,8 @@ fn a_hunt_can_be_for_parties() {
         found_party(&mut world, &cast, setup);
         assert_eq!(hear(&mut world, hers), [answer]);
         if setup == SHARED {
+            // Ends the talk: nobody leaves a party while an NPC talks to him.
+            choose(&mut world, hers, 0);
             assert_eq!(kill(&mut world, hers, hero, WEASEL).len(), 2);
             send(&mut world, hers, PartyLeave);
             assert_eq!(kill(&mut world, hers, hero, WEASEL), []);
