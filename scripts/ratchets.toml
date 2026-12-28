@@ -214,7 +214,7 @@ glob = "**/*.rs"
 regex = '"media://(?:"|[^"]*\{)'
 ohne = ["sro_textdata/**", "sro_ui/**"]
 bis_testmodul = true
-grenze = 60
+grenze = 54
 ziel = 0
 herkunft = "61 in 32 files on 07225a8b8 (arch/m3-7a-login) and 233e1d2d1, 64 in 35 on 9bbdafbe6 (zug15); KONZEPT/06 6.6.1 (45 there)"
 pflanze = { datei = "client/src/plugins/x.rs", zeile = 'let path = format!("media://icon/{name}.ddj");' }
