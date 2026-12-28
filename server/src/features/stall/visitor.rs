@@ -7,7 +7,7 @@ use packets::agent::stall::{
 };
 use packets::Packet;
 
-use super::state::Stalls;
+use super::state::{Stalls, Ware};
 use super::{is_busy, listing, rows, tell_everyone_at, BUSY, SHOWN};
 use crate::features::combat::api::break_off;
 use crate::features::inventory::api::{hand_over, Deed, Offer};
@@ -149,21 +149,25 @@ fn buy(world: &mut World, session: SessionId, request: StallBuyRequest) -> Resul
     };
     world.send(session, Packet::StallBuyResponse(answer));
     if let Ok(owner) = sold {
-        let buyer = world.player(uid);
-        let bought = StallEntityAction::Buy {
-            stall_slot: slot,
-            buyer_name: buyer.map_or(String::new(), |b| b.character.name.clone()),
-            by_network: false,
-            raw_rows: listing(world, owner),
-        };
-        tell_everyone_at(world, owner, Packet::StallEntityAction(bought));
+        tell_sold(world, uid, (owner, slot), false);
     }
     Ok(())
 }
 
+/// Everyone at the stall of `owner` hears that the character `uid` bought what was in `slot`.
+pub(super) fn tell_sold(world: &mut World, uid: u32, (owner, slot): (u32, u8), by_network: bool) {
+    let buyer = world.player(uid);
+    let bought = StallEntityAction::Buy {
+        stall_slot: slot,
+        buyer_name: buyer.map_or(String::new(), |b| b.character.name.clone()),
+        by_network,
+        raw_rows: listing(world, owner),
+    };
+    tell_everyone_at(world, owner, Packet::StallEntityAction(bought));
+}
+
 /// The character `uid` buys what is in `slot` of the stall it is at; whose it
-/// was. The item lands in the first free slot of its bag, where its client puts
-/// it as well [F OpenVSRO, e404152d5].
+/// was.
 fn sell(world: &mut World, uid: u32, slot: u8) -> Result<u32, u16> {
     let stalls = world.state::<Stalls>();
     let owner = stalls.visited_by(uid).ok_or(NOT_A_VISITOR)?;
@@ -179,6 +183,19 @@ fn sell(world: &mut World, uid: u32, slot: u8) -> Result<u32, u16> {
     if buyer.free_slots().next().is_none() {
         return Err(INVENTORY_FULL);
     }
+    pass(world, uid, (owner, slot), ware).map_err(|_| NOT_BOUGHT)?;
+    Ok(owner)
+}
+
+/// The character `uid` has `ware`, which was in `slot` of the stall of `owner`, for its price. The
+/// item lands in the first free slot of its bag, where its client puts it as well
+/// [F OpenVSRO, e404152d5].
+pub(super) fn pass(
+    world: &mut World,
+    uid: u32,
+    (owner, slot): (u32, u8),
+    ware: Ware,
+) -> Result<(), u16> {
     let pays = Offer {
         gold: ware.price,
         ..Offer::default()
@@ -187,8 +204,8 @@ fn sell(world: &mut World, uid: u32, slot: u8) -> Result<u32, u16> {
         items: vec![ware.item],
         ..Offer::default()
     };
-    hand_over(world, SALE, &[(uid, pays), (owner, gives)]).map_err(|_| NOT_BOUGHT)?;
+    hand_over(world, SALE, &[(uid, pays), (owner, gives)])?;
     let stall = world.state_mut::<Stalls>().of_mut(owner);
-    stall.expect("it is visited").sold(slot);
-    Ok(owner)
+    stall.expect("it had the ware").sold(slot);
+    Ok(())
 }
