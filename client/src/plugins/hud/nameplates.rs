@@ -80,10 +80,26 @@ pub struct OcclusionCache {
 #[derive(SystemParam)]
 pub struct Occlusion<'w, 's> {
     raycast: MeshRayCast<'w, 's>,
-    /// Characters (skinned meshes) and non-solid art (decals, effects, skybox —
-    /// all `NotShadowCaster`) never hide a label.
-    non_occluders: Query<'w, 's, (), Or<(With<NotShadowCaster>, With<SkinnedMesh>)>>,
+    occluders: Occluders<'w, 's>,
     cache: Local<'s, OcclusionCache>,
+}
+
+/// What hides a label behind it.
+#[derive(SystemParam)]
+pub struct Occluders<'w, 's> {
+    /// Characters (skinned meshes) and non-solid art (decals, effects, skybox —
+    /// all `NotShadowCaster`) never do.
+    non_occluders: Query<'w, 's, (), Or<(With<NotShadowCaster>, With<SkinnedMesh>)>>,
+    parents: Query<'w, 's, &'static ChildOf>,
+    named: Query<'w, 's, (), With<DisplayName>>,
+}
+
+impl Occluders<'_, '_> {
+    /// What stands with a character, as the sign of a stall, hides no more than he does.
+    fn contains(&self, part: Entity) -> bool {
+        let mut above = self.parents.iter_ancestors(part);
+        !self.non_occluders.contains(part) && !above.any(|entity| self.named.contains(entity))
+    }
 }
 
 impl OcclusionCache {
@@ -484,10 +500,10 @@ pub fn update_nameplates(
     // first solid hit.
     let Occlusion {
         mut raycast,
-        non_occluders,
+        occluders,
         cache: mut occlusion,
     } = occlusion;
-    let occluder = |entity: Entity| !non_occluders.contains(entity);
+    let occluder = |entity: Entity| occluders.contains(entity);
     let now = input.time.elapsed_secs();
     // Entities that despawn are simply never queried again, so their entries go
     // stale rather than being removed at despawn time. Sweep whenever the map
@@ -716,6 +732,7 @@ mod tests {
 
     use bevy::camera::primitives::Aabb;
     use bevy::camera::{ComputedCameraValues, RenderTargetInfo};
+    use bevy::ecs::system::RunSystemOnce;
     use bevy::math::proj;
     use bevy::time::TimeUpdateStrategy;
     use packets::agent::guild_union::UnionData;
@@ -767,6 +784,22 @@ mod tests {
         shown
             .map(|(text, slot, _)| (text.0.clone(), slot))
             .collect()
+    }
+
+    /// The sign of a stall hid the names behind it.
+    #[test]
+    fn what_stands_with_a_character_hides_no_name() {
+        let mut world = World::new();
+        let [wall, sign] = [(); 2].map(|()| world.spawn_empty().id());
+        let stall = world.spawn_empty().add_child(sign).id();
+        world.spawn(DisplayName("Jinhai".into())).add_child(stall);
+
+        let hides = world
+            .run_system_once(move |occluders: Occluders| {
+                [wall, sign].map(|part| occluders.contains(part))
+            })
+            .unwrap();
+        assert_eq!(hides, [true, false]);
     }
 
     #[test]

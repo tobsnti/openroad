@@ -6,7 +6,9 @@
 //! [F OpenVSRO, e404152d5].
 //!
 //! Sender resolution: proximity channels (All/AllGM/NPC) only carry a unique
-//! id — resolved through [`NetworkEntities`] to the spawned entity's `Name`.
+//! id — resolved through [`NetworkEntities`] to the spawned entity's
+//! [`DisplayName`]. Whoever is not in sight goes by `???` [F OpenVSRO, e404152d5:
+//! CNetProcessIn::OnChatMessage].
 //! Own echoes are dropped here — on **every** channel — because own messages
 //! enter the history via the 0xB025 ack path (`ChatState::pending`). The two
 //! halves need two different joins: the proximity channels give a `u32` sender
@@ -35,7 +37,7 @@ use super::model::{ChatHistory, ChatLine, ChatLineKind, ChatState};
 pub fn on_chat_update(
     mut reader: MessageReader<ChatUpdate>,
     entities: Res<NetworkEntities>,
-    names: Query<&Name>,
+    names: Query<&DisplayName>,
     player: Query<(&NetworkId, Option<&DisplayName>), With<Player>>,
     mut history: ResMut<ChatHistory>,
     mut state: ResMut<ChatState>,
@@ -53,8 +55,8 @@ pub fn on_chat_update(
             entities
                 .get(id)
                 .and_then(|entity| names.get(entity).ok())
-                .map(|name| name.as_str().to_string())
-                .unwrap_or_else(|| format!("{id}"))
+                .map_or("???", |name| name.0.as_str())
+                .to_string()
         };
 
         // The named channels are the other half of the own-echo rule the
@@ -415,6 +417,36 @@ mod tests {
         ] {
             assert_eq!(named_sender(&msg), None, "{msg:?} has no name to filter on");
         }
+    }
+
+    /// A line of somebody the client has not met yet had their unique id for a name, and
+    /// that of an NPC had it behind the name.
+    #[test]
+    fn a_speaker_out_of_sight_has_no_name() {
+        let mut app = App::new();
+        app.init_resource::<NetworkEntities>()
+            .init_resource::<ChatHistory>()
+            .init_resource::<ChatState>()
+            .add_message::<ChatUpdate>()
+            .add_message::<ShowToast>()
+            .add_systems(Update, on_chat_update);
+        app.world_mut().spawn((
+            NetworkId(7),
+            Name::new("Pingwu 7"),
+            DisplayName("Pingwu".into()),
+        ));
+
+        for sender_id in [7, 21616] {
+            app.world_mut().write_message(ChatUpdate::All {
+                sender_id,
+                message: "Got elixirs?".into(),
+            });
+        }
+        app.update();
+
+        let history = app.world().resource::<ChatHistory>();
+        let senders: Vec<_> = history.iter().map(|line| line.sender.as_deref()).collect();
+        assert_eq!(senders, [Some("Pingwu"), Some("???")]);
     }
 
     /// The defect: the sender saw their own party line twice — once from the
