@@ -38,6 +38,7 @@ use crate::plugins::effects::OneShotEffect;
 use crate::plugins::net::entities::RemoteMovement;
 use crate::plugins::player::{Player, PlayerCommands};
 use crate::plugins::skills::cast::SkillSwingStarted;
+use crate::plugins::skills::sounds::sound_in;
 use crate::plugins::textdata::Tables;
 
 /// Stunned: no movement, no casting, current cast cancelled.
@@ -189,9 +190,10 @@ pub(crate) fn spawn_emission<'a>(
     ))
 }
 
-/// Spawn a buff's ACT_S burst + ACT_L loop emissions on `wrapper` ([`spawn_emission`]).
-/// Returns the loop wrappers (the caller despawns them when the buff ends); ACT_S
-/// bursts clean themselves up via [`TimedEffect`] and play once ([`OneShotEffect`]).
+/// Spawn a buff's ACT_S burst + ACT_L loop emissions on `wrapper`, with their
+/// sounds. Returns the loop wrappers (the caller despawns them when the buff
+/// ends); ACT_S bursts clean themselves up via [`TimedEffect`] and play once
+/// ([`OneShotEffect`]).
 pub(super) fn spawn_buff_auras(
     entry: &SkillEntry,
     wrapper: Entity,
@@ -199,21 +201,34 @@ pub(super) fn spawn_buff_auras(
     asset_server: &AssetServer,
     commands: &mut Commands,
 ) -> Vec<Entity> {
-    let mut loop_effects = Vec::new();
-    for emission in &entry.emissions {
-        let looping = match emission.phase {
-            EffectPhase::ActL => true,
-            EffectPhase::ActS => false,
-            _ => continue,
-        };
+    let begin = EffectPhase::ActS;
+    spawn_buff_phase(entry, begin, wrapper, skeletons, asset_server, commands);
+    let runs = EffectPhase::ActL;
+    spawn_buff_phase(entry, runs, wrapper, skeletons, asset_server, commands)
+}
+
+/// One phase of [`spawn_buff_auras`], and what it spawned.
+fn spawn_buff_phase(
+    entry: &SkillEntry,
+    phase: EffectPhase,
+    wrapper: Entity,
+    skeletons: &Query<&SkeletonBinding>,
+    asset_server: &AssetServer,
+    commands: &mut Commands,
+) -> Vec<Entity> {
+    for sound in entry.sounds.iter().filter(|sound| sound.phase == phase) {
+        let delay = sound.delay_ms as f32 / 1000.0;
+        sound_in(delay, wrapper, &sound.path, commands);
+    }
+    let mut effects = Vec::new();
+    for emission in entry.emissions.iter().filter(|row| row.phase == phase) {
         let mut spawned = spawn_emission(emission, wrapper, skeletons, asset_server, commands);
-        if looping {
-            loop_effects.push(spawned.id());
-        } else {
+        if phase == EffectPhase::ActS {
             spawned.insert((TimedEffect::new(6.0), OneShotEffect));
         }
+        effects.push(spawned.id());
     }
-    loop_effects
+    effects
 }
 
 /// Self-buff application, piggybacking on the swing-start report so the
@@ -438,7 +453,11 @@ pub fn apply_network_buffs(
         }
     }
 
-    let mut adopt = |owner: Entity, skill_id: u32, instance_id: u32, partner: Option<&str>| {
+    let mut adopt = |owner: Entity,
+                     skill_id: u32,
+                     instance_id: u32,
+                     partner: Option<&str>,
+                     begins: bool| {
         let Some(row) = skill_data.get(&(skill_id as i32)) else {
             debug!("skills: buff add for unknown skill {skill_id}");
             return;
@@ -467,7 +486,19 @@ pub fn apply_network_buffs(
                         .flat_map(|c| c.iter())
                         .find(|&child| skeletons.contains(child))
                         .unwrap_or(owner);
-                    spawn_buff_auras(entry, wrapper, &skeletons, &asset_server, &mut commands)
+                    if begins {
+                        spawn_buff_auras(entry, wrapper, &skeletons, &asset_server, &mut commands)
+                    } else {
+                        let runs = EffectPhase::ActL;
+                        spawn_buff_phase(
+                            entry,
+                            runs,
+                            wrapper,
+                            &skeletons,
+                            &asset_server,
+                            &mut commands,
+                        )
+                    }
                 })
                 .unwrap_or_default()
         };
@@ -498,21 +529,28 @@ pub fn apply_network_buffs(
             debug!("skills: buff add for unknown uid {}", add.unique_id);
             continue;
         };
-        adopt(owner, add.ref_skill_id, add.buff_instance_id, None);
+        adopt(owner, add.ref_skill_id, add.buff_instance_id, None, true);
     }
     for link in links.read() {
         if let Ok(owner) = player.single() {
             let partner = Some(link.partner_name.as_str());
-            adopt(owner, link.ref_skill_id, link.buff_instance_id, partner);
+            adopt(
+                owner,
+                link.ref_skill_id,
+                link.buff_instance_id,
+                partner,
+                true,
+            );
         }
     }
     // Buffs an entity already carries when it comes into view arrive in its
     // spawn record, not as 0xB0BD, and join the same live list. The record does
     // not say how long they still run, so the full authored 'dura' bounds each
-    // until its 0xB072.
+    // until its 0xB072. Their beginning is over: only the loop shows, and is
+    // heard [F OpenVSRO, e404152d5].
     for (owner, remote) in spawned.iter() {
         for buff in &remote.0 {
-            adopt(owner, buff.ref_skill_id, buff.buff_instance_id, None);
+            adopt(owner, buff.ref_skill_id, buff.buff_instance_id, None, false);
         }
     }
     // Whatever is left names a buff that was added in an earlier frame. No

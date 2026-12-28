@@ -22,6 +22,7 @@ pub mod book;
 pub mod cast;
 pub mod ground;
 mod item_use;
+pub mod sounds;
 pub mod status;
 
 /// Keeps skill projectile MODELS (bow arrows) loaded and cached, so a cast's
@@ -181,6 +182,7 @@ impl Plugin for SkillsPlugin {
                 (ground::show_skill_objects, item_use::show_used_items)
                     .run_if(in_state(SceneState::GameWorld)),
             )
+            .add_systems(Update, sounds::play_delayed_sounds.run_if(in_skill_scenes))
             // Its own registration, not the `in_skill_scenes` tuple below:
             // that tuple is at Bevy's 20-system limit, and this is
             // GameWorld-only anyway — the offline Skills scene sets the

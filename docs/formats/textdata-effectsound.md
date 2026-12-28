@@ -73,6 +73,21 @@ The UI rows are the ones a client can use before any game world exists:
 The per-row `volume` is the number a call site cannot invent, and it is why the
 table has to be loaded rather than hard-coding paths where sounds are played.
 
+## What a hit sounds like
+
+`client/src/plugins/combat/hit_sounds.rs`, 100 ms after the hit, at who strikes. The
+skill is its `basic_group`, or its codename where it has none (monsters).
+
+| who | address |
+|---|---|
+| player | `PLAYER / SND_DMG / <skill>`; the power on the weapon goes before the skill |
+| player, critical | `PLAYER / SND_CRIDMG` |
+| player in berserk | `PLAYER / SND_DMG / - / HWAN`, critical `SND_CRIDMG` |
+| monster | `<class> / SND_DMG / <skill>`, critical `SND_CRIDMG` where there is one; the class is col 1 of `characterInfo` in `skilleffect.txt` |
+
+Two are heard at who is hit: `PLAYER / SND_BLOCKING / - / - / NORMAL` when a shield
+blocks, and `PLAYER / SND_DDMG / <wall>` instead of the blow while a wall stands.
+
 ## UNKNOWN
 
 - How the original picks among the variants of a multi-row address
