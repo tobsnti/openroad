@@ -10,8 +10,8 @@
 //!
 //! **Stated deviations (ADR 0009).** The original shows this as a page of its main window, and the
 //! head of a member's model as its picture. Here it is a window of its own, and the picture is the
-//! icon of the model. Its buttons to graduate, to change the notice and to look for members do
-//! nothing yet or are not here.
+//! icon of the model. Its buttons to graduate and to look for members do nothing yet or are not
+//! here.
 
 pub mod questions;
 
@@ -26,6 +26,7 @@ use packets::agent::academy::{
 
 use crate::assets::resinfo::interface_text::InterfaceTextAsset;
 use crate::assets::FontAssets;
+use crate::plugins::hud::community::notice_write::{GuildNoticeWrite, NoticeOf};
 use crate::plugins::hud::community::page::{spawn_tree, text_font, SelectedPlayer};
 use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare, spawn_game_window, text_line};
 use crate::plugins::hud::layout::{HudLayouts, LayoutEntities};
@@ -111,6 +112,7 @@ enum AcademyButton {
     Invite,
     Match,
     Notice,
+    WriteNotice,
 }
 
 /// What the window shows.
@@ -360,7 +362,8 @@ fn update_academy_window(
     let disband = AcademyButton::Ask(AcademyAction::Disband);
     let label = text(("UIIT_CLT_TC_DISSOLUTION_BUTTON", "Disband"));
     buttons.push((part(DISBAND), view.leads.then_some(disband), label));
-    buttons.push((part(WRITE_NOTICE), None, String::new()));
+    let write = view.leads.then_some(AcademyButton::WriteNotice);
+    buttons.push((part(WRITE_NOTICE), write, String::new()));
     buttons.push((part(INVITE), Some(AcademyButton::Invite), String::new()));
     buttons.push((part(MATCH), Some(AcademyButton::Match), String::new()));
     for (button, does, label) in buttons {
@@ -431,6 +434,7 @@ fn on_academy_button(
     selected: SelectedPlayer,
     mut state: ResMut<AcademyWindowState>,
     mut pending: ResMut<PendingPetition>,
+    mut write: ResMut<GuildNoticeWrite>,
     mut actions: MessageWriter<AcademyAction>,
     mut unavailable: MessageWriter<Unavailable>,
 ) {
@@ -444,6 +448,7 @@ fn on_academy_button(
             }
         }
         Ok(AcademyButton::Notice) => state.notice = !state.notice,
+        Ok(AcademyButton::WriteNotice) => write.0 = Some(NoticeOf::Academy),
         Ok(AcademyButton::Match) => {
             unavailable.write(Unavailable("Matching".into()));
         }
@@ -640,6 +645,16 @@ mod tests {
         let mut actions = world.resource_mut::<Messages<AcademyAction>>();
         let sent: Vec<_> = actions.drain().collect();
         assert_eq!(sent, [AcademyAction::Invite(77)]);
+    }
+
+    #[test]
+    fn the_leader_writes_the_notice() {
+        let mut app = window("Master");
+        press(&mut app, AcademyButton::WriteNotice);
+        let writes = &app.world().resource::<GuildNoticeWrite>().0;
+        assert_eq!(*writes, Some(NoticeOf::Academy));
+        let mut app = window("Grunt");
+        assert_eq!(button(&mut app, &AcademyButton::WriteNotice), None);
     }
 
     #[test]
