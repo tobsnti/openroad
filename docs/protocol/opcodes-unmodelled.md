@@ -13,7 +13,7 @@ Cross-checked both ways:
   **artefacts**: the constants never appear in those bodies, the operands are
   function-internal jump targets. The real neighbours are `0x70B1` and `0x7063`.
 
-**104 opcodes below appear in neither** `docs/protocol/opcodes.md` nor its prose. That is the
+**101 opcodes below appear in neither** `docs/protocol/opcodes.md` nor its prose. That is the
 unexplored surface, not a defect list: an opcode the original dispatches may still be dead in
 practice.
 
@@ -25,7 +25,7 @@ routing, is not encoded the way our three-space reading of the numbers suggests.
 
 ### Where to start
 
-1 of the 104 already have captured frames in `packet_dump/`, so they are measurable today
+1 of the 101 already have captured frames in `packet_dump/`, so they are measurable today
 without a server session. The counts here are what a single tree held when the table was
 written; a sweep over every dump tree can be much larger — `0x70EA` stood at 2 and turned out
 to have 118:
@@ -34,15 +34,15 @@ to have 118:
 |---|---|---|
 | `0x74D3` | server | 2 |
 
-### The remaining 103, grouped by high byte
+### The remaining 100, grouped by high byte
 
 - **0x0Fxx** (2): `0x0FFC`, `0x0FFD`
 - **0x20xx** (1): `0x2000`
-- **0x30xx** (12): `0x3028`, `0x3055`, `0x3076`, `0x3078`, `0x30A6`, `0x30C1`, `0x30C2`, `0x30C3`, `0x30CF`, `0x30DA`, `0x30DC`, `0x30EB`
+- **0x30xx** (11): `0x3055`, `0x3076`, `0x3078`, `0x30A6`, `0x30C1`, `0x30C2`, `0x30C3`, `0x30CF`, `0x30DA`, `0x30DC`, `0x30EB`
 - **0x31xx** (10): `0x3120`, `0x3122`, `0x3154`, `0x3159`, `0x315A`, `0x315B`, `0x315C`, `0x315D`, `0x315E`, `0x3161`
 - **0x32xx** (9): `0x3207`, `0x3209`, `0x320A`, `0x320B`, `0x320C`, `0x3257`, `0x325C`, `0x325D`, `0x325E`
 - **0x33xx** (1): `0x330F`
-- **0x34xx** (7): `0x3405`, `0x34A7`, `0x34B1`, `0x34BA`, `0x34BF`, `0x34E1`, `0x34F2`
+- **0x34xx** (5): `0x34A7`, `0x34B1`, `0x34BF`, `0x34E1`, `0x34F2`
 - **0x35xx** (1): `0x351E`
 - **0x3Cxx** (4): `0x3C82`, `0x3C86`, `0x3C87`, `0x3CA2`
 - **0x70xx** (13): `0x700D`, `0x700F`, `0x7022`, `0x702A`, `0x702F`, `0x703F`, `0x706F`, `0x7070`, `0x70B6`, `0x70C4`, `0x70D8`, `0x70DB`, `0x70ED`
@@ -69,6 +69,7 @@ registers a handler for the first ones:
 | `0x2000` | writes a list of the requests sent into the debug log and stops; a developer's tool |
 | `0x30CF` | reads a unique id and a byte and drops them; the server sends it when the job state changes |
 | `0xB0C0`, `0xB462` | reads the result, of the first also an error code, and drops it |
+| `0xB04F` | tells why one cannot ride; the server, which would answer a `0x704F` with it, never sends it |
 | `0x3122` | shows how long one has played today, for the law of one country (Vietnam) |
 
 The game server registers one for these, but the original client never sends any of them:

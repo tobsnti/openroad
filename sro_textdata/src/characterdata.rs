@@ -162,6 +162,8 @@ pub struct CharacterDataRow {
     /// row, without a gap from the first on: MOB_CH_MANGNYANG 160 and 161,
     /// MSKILL_CH_MANGNYANG_ATTACK01 and 02.
     default_skills: [u32; 10],
+    /// RefObjChar TextureType (93), see [`Self::material_set`].
+    texture_type: u32,
 }
 
 impl Deref for CharacterData {
@@ -380,6 +382,16 @@ impl CharacterDataRow {
     /// `_10`), by their skilldata ids.
     pub fn default_skills(&self) -> impl Iterator<Item = u32> + '_ {
         self.default_skills.iter().copied().filter(|id| *id != 0)
+    }
+
+    /// The number of the material set of its model that this body wears: 0 the model's own,
+    /// 1, 3 and 4 those of its clones [F OpenVSRO, e404152d5]. A champion's is 2, which
+    /// no row asks for: the three that carry a 2 wear their own.
+    pub fn material_set(&self) -> u32 {
+        match self.texture_type {
+            clone @ (1 | 3 | 4) => clone,
+            _ => 0,
+        }
     }
 
     /// How long this body lies once a hit knocked it down (`KO_RecoverTime`, col 82), in ms,
@@ -638,6 +650,16 @@ mod test {
             how,
             [(stays, false), (lies, false), (stays, true), (lies, true)]
         );
+    }
+
+    #[test]
+    fn only_a_clones_number_picks_another_material_set() {
+        let set = |texture_type: usize| {
+            let mut fields = zeros();
+            fields[93] = texture_type.to_string();
+            parse_row(fields).material_set()
+        };
+        assert_eq!([0, 1, 2, 3, 4, 5].map(set), [0, 1, 0, 3, 4, 0]);
     }
 
     #[test]

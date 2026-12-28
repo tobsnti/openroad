@@ -14,7 +14,7 @@ use super::level::{gain, gain_with};
 use crate::boosts::Value;
 use crate::features::combat::api as combat;
 use crate::refdata::MonsterRef;
-use crate::registrar::Registrar;
+use crate::registrar::{Death, Registrar};
 use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -89,18 +89,23 @@ fn killed(world: &mut World, uid: u32) {
     }
 }
 
-/// The character `by` killed the character `uid`, a foe neither by cape nor by job, and gains
-/// EXP as by a monster of its level that gives what one of the lower level of the two does,
-/// and by a murderer twice as much, but not in a war. Its masteries and its party count for
-/// nothing there [F OpenVSRO, e404152d5].
-fn beaten(world: &mut World, uid: u32, by: u32, cause: u8) {
+/// Who killed a character that is a foe neither by cape nor by job gains EXP as by a monster
+/// of its level that gives what one of the lower level of the two does, and by a murderer twice
+/// as much, but not in a war. Its masteries and its party count for nothing there
+/// [F OpenVSRO, e404152d5].
+fn beaten(world: &mut World, death: Death) {
+    let Death {
+        uid,
+        by,
+        cause,
+        level,
+    } = death;
     let times = match cause {
         CharacterDied::CHARACTER if world.is_murderer(uid) => 2,
         CharacterDied::CHARACTER | CharacterDied::GUILD_WAR | CharacterDied::FORTRESS_WAR => 1,
         _ => return,
     };
-    let level = |uid| world.player(uid).map(|player| player.character.level);
-    let (Some(own), Some(level)) = (level(by), level(uid)) else {
+    let Some(own) = world.player(by).map(|player| player.character.level) else {
         return;
     };
     let of_lower = world.refdata().levels().mob_exp(own.min(level));

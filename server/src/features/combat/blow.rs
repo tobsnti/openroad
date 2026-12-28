@@ -26,7 +26,7 @@ use crate::features::buff::api as buff;
 use crate::features::movement::api::{dismount, rise, tell_mount_hp};
 use crate::monster::Pace;
 use crate::refdata::{AttackSkill, MonsterRef};
-use crate::registrar::Registrar;
+use crate::registrar::{Death, Registrar};
 use crate::tick::{steps, Stage};
 use crate::walk::distance;
 use crate::world::World;
@@ -445,9 +445,15 @@ pub(super) fn bled(world: &mut World, uid: u32, by: u32, source: u16) {
 
 /// The character `uid` has no HP left and dies of `cause` by `by`.
 fn fall(world: &mut World, uid: u32, by: u32, cause: u8) {
+    let level = target::level(world, uid);
     penalty::lose(world, uid, by, cause);
     death::die(world, uid, cause);
-    world.died(uid, by, cause);
+    world.died(Death {
+        uid,
+        by,
+        cause,
+        level,
+    });
 }
 
 /// The guard of a town takes 2 % of its HP from the character `uid`, which dies of it as of a

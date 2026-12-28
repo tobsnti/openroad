@@ -4,6 +4,7 @@ use packets::agent::ingame::CharacterDied;
 
 use super::battle::{kills, scene, sends, SPARED};
 use super::pets::{stored, FLUTE};
+use crate::features::testing::fight::died;
 use crate::features::testing::transport::SUITS;
 use crate::features::testing::{frames, steps, WOLF};
 use crate::outfit::SUIT_SLOT;
@@ -75,7 +76,7 @@ fn a_wolf_does_not_pass_its_owner() {
 fn a_wolf_grows_by_a_robbery() {
     let (mut world, [hero, (_, ada)], wolf, _) = scene(969.0);
     for cause in [CharacterDied::FREE_BATTLE, CharacterDied::JOB] {
-        world.died(ada, hero.1, cause);
+        died(&mut world, ada, hero.1, cause);
     }
     assert_eq!(growth(&mut world, hero.0), [gained(wolf, 24, ada)]);
 }

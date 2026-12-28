@@ -416,7 +416,7 @@ fn update_hover_target(
 /// selection persists, this single rule covers both "double-click" (first
 /// press selects, second attacks) and "click again later" without any timer.
 /// With Alt held the first click on a character does, as it is meant for one that
-/// did nothing [F OpenVSRO, e404152d5].
+/// did nothing, and with Ctrl held the first on a monster [F OpenVSRO, e404152d5].
 fn update_selection(
     buttons: Res<ButtonInput<MouseButton>>,
     chat: Res<ChatState>,
@@ -460,9 +460,7 @@ fn update_selection(
         if selects {
             selected.0 = Some(target);
         }
-        let monster = matches!(kinds.get(target), Ok(RemoteEntity::Monster));
-        let at_once = foes.forced() && !monster;
-        if (!selects || at_once) && foes.contains(target) {
+        if (!selects || foes.at_once(target)) && foes.contains(target) {
             attacks.write(AttackOrder(target));
         }
     }
@@ -851,16 +849,24 @@ mod tests {
 
     /// The first click on another player selects it, and the second attacks it if it
     /// wears another cape, or yellow like the player, and lives. With Alt held both
-    /// attack one that wears none.
+    /// attack one that wears none, and with Ctrl both attack a monster.
     #[test]
     fn a_second_click_attacks_a_foe() {
-        for (own, other, dead, alt, attacks) in [
-            (Cape::Red, Some(Cape::Blue), false, false, [0, 1]),
-            (Cape::Yellow, Some(Cape::Yellow), false, false, [0, 1]),
-            (Cape::Red, Some(Cape::Blue), true, false, [0, 0]),
-            (Cape::Red, Some(Cape::Red), false, true, [0, 0]),
-            (Cape::Red, None, false, false, [0, 0]),
-            (Cape::Red, None, false, true, [1, 1]),
+        use RemoteEntity::{Monster, Player as Other};
+        const ALT: Option<KeyCode> = Some(KeyCode::AltLeft);
+        const CTRL: Option<KeyCode> = Some(KeyCode::ControlLeft);
+        for (kind, own, other, dead, held, attacks) in [
+            (Other, Cape::Red, Some(Cape::Blue), false, None, [0, 1]),
+            (Other, Cape::Yellow, Some(Cape::Yellow), false, None, [0, 1]),
+            (Other, Cape::Red, Some(Cape::Blue), true, None, [0, 0]),
+            (Other, Cape::Red, Some(Cape::Red), false, ALT, [0, 0]),
+            (Other, Cape::Red, None, false, None, [0, 0]),
+            (Other, Cape::Red, None, false, ALT, [1, 1]),
+            (Other, Cape::Red, Some(Cape::Blue), false, CTRL, [0, 1]),
+            (Monster, Cape::Red, None, false, None, [0, 1]),
+            (Monster, Cape::Red, None, false, ALT, [0, 1]),
+            (Monster, Cape::Red, None, false, CTRL, [1, 1]),
+            (Monster, Cape::Red, None, true, CTRL, [0, 0]),
         ] {
             let mut app = App::new();
             app.add_message::<AttackOrder>()
@@ -873,12 +879,12 @@ mod tests {
                 .add_systems(Update, update_selection);
             let world = app.world_mut();
             let mut keys = ButtonInput::default();
-            if alt {
-                keys.press(KeyCode::AltLeft);
+            if let Some(key) = held {
+                keys.press(key);
             }
             world.insert_resource(keys);
             world.spawn((Player, WornCape(own)));
-            let mut who = world.spawn(RemoteEntity::Player);
+            let mut who = world.spawn(kind);
             if let Some(cape) = other {
                 who.insert(WornCape(cape));
             }
@@ -897,7 +903,7 @@ mod tests {
                 let mut orders = app.world_mut().resource_mut::<Messages<AttackOrder>>();
                 orders.drain().count()
             });
-            assert_eq!(ordered, attacks, "{own:?} {other:?} {dead} {alt}");
+            assert_eq!(ordered, attacks, "{own:?} {other:?} {dead} {held:?}");
         }
     }
 }
