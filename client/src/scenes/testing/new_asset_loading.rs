@@ -72,7 +72,7 @@ fn on_loaded(mut commands: Commands, loaded_assets: Res<AssetsToLoad>) {
 
 fn add_animation(
     mut commands: Commands,
-    query: Query<(Entity, &Name), (Without<AnimationPlayer>, With<SilkroadEntity>)>,
+    query: Query<Entity, (Without<AnimationPlayer>, With<SilkroadEntity>)>,
     assets: Res<AssetsToLoad>,
     skeleton_assets: Res<Assets<BskAsset>>,
     resource_assets: Res<Assets<SroResource>>,
@@ -82,14 +82,14 @@ fn add_animation(
     input: Res<ButtonInput<KeyCode>>,
 ) {
     if input.just_released(KeyCode::Enter) {
-        for (entity, name) in query.iter() {
+        for entity in query.iter() {
             let mut anim_player = AnimationPlayer::default();
             let res = resource_assets.get(&assets.resource).expect("i failed");
             let skeleton = skeleton_assets
                 .get(&res.skeleton.clone().unwrap())
                 .expect("i failed");
             let animation = animation_assets.get(&assets.animation).expect("i failed");
-            let animation_clip = animation.to_animation_clip(skeleton, &String::from(name));
+            let animation_clip = animation.to_animation_clip(skeleton);
             let animation_clip = animation_clips.add(animation_clip);
             let (anim_graph, anim_index) = AnimationGraph::from_clip(animation_clip);
             anim_player.play(anim_index).repeat();

@@ -1,5 +1,5 @@
 //! Idea: Bevy frees an asset the moment its last strong handle drops, and the
-//! client's dedup caches (`SroMeshes`, `SroAnimationClips`, the material
+//! client's dedup caches (`SroMeshes`, `SroBindPoses`, the material
 //! variants, …) are weak by design, so nothing outlives the entities using it.
 //! That is right for memory, but an MMO constantly drops and re-requests the
 //! same things within seconds: a monster dies and the same type respawns, a

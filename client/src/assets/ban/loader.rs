@@ -74,11 +74,8 @@ impl AssetLoader for BanLoader {
 }
 
 impl BanAsset {
-    pub fn to_animation_clip(
-        &self,
-        skeleton: &JMXVBSK,
-        wrapper_entity_name: &String,
-    ) -> AnimationClip {
+    /// The clip that moves the bones of `skeleton`, on every body that has it.
+    pub fn to_animation_clip(&self, skeleton: &JMXVBSK) -> AnimationClip {
         let mut anim_clip = AnimationClip::default();
         let mut keyframe_times = Vec::with_capacity(self.key_frame_times.len());
         for time in &self.key_frame_times {
@@ -86,19 +83,14 @@ impl BanAsset {
         }
 
         let mut parent_bones = HashMap::new();
-        let mut bones = HashMap::new();
         for bone in &skeleton.bones {
-            bones.insert(
-                bone.name.clone(),
-                (bone.origin_translation, bone.origin_rotation),
-            );
             if !parent_bones.contains_key(&bone.name) && !bone.parent_bone_name.is_empty() {
                 parent_bones.insert(bone.name.clone(), bone.parent_bone_name.clone());
             }
         }
 
         for animated_bone in &self.animated_bones {
-            let target_id = bone_target_id(&animated_bone.name, &parent_bones, wrapper_entity_name);
+            let target_id = bone_target_id(&animated_bone.name, &parent_bones);
 
             let mut translations = Vec::with_capacity(animated_bone.keyframes.len());
             let mut rotations = Vec::with_capacity(animated_bone.keyframes.len());
@@ -157,17 +149,16 @@ impl BanAsset {
 }
 
 /// Computes the [`AnimationTargetId`] for a bone from the name path
-/// `[wrapper, ..., parent, bone]`. Clip curves ([`BanAsset::to_animation_clip`])
+/// `[..., parent, bone]` in its skeleton. The body is not in it: dozens of bodies
+/// share a skeleton and its clips. Clip curves ([`BanAsset::to_animation_clip`])
 /// and the spawned bone entities must use this same function, otherwise the
 /// hashes differ and the curves silently animate nothing.
 pub fn bone_target_id(
     bone_name: &str,
     parent_bones: &HashMap<String, String>,
-    wrapper_entity_name: &str,
 ) -> AnimationTargetId {
     let mut entity_path_parts = vec![bone_name.to_string()];
     add_parent_bones(parent_bones, &mut entity_path_parts, &bone_name.to_string());
-    entity_path_parts.push(wrapper_entity_name.to_string());
     entity_path_parts.reverse();
     let parts = entity_path_parts
         .iter()
@@ -192,28 +183,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bone_target_id_hashes_full_path_from_wrapper_to_bone() {
+    fn bone_target_id_hashes_full_path_in_the_skeleton() {
         let mut parent_bones = HashMap::new();
         parent_bones.insert("bone".to_string(), "parent".to_string());
         parent_bones.insert("parent".to_string(), "grandparent".to_string());
 
-        let expected = AnimationTargetId::from_names(
-            [
-                Name::from("wrapper"),
-                Name::from("grandparent"),
-                Name::from("parent"),
-                Name::from("bone"),
-            ]
-            .iter(),
-        );
-        assert_eq!(bone_target_id("bone", &parent_bones, "wrapper"), expected);
-
-        let root_expected = AnimationTargetId::from_names(
-            [Name::from("wrapper"), Name::from("grandparent")].iter(),
+        let path = ["grandparent", "parent", "bone"].map(Name::from);
+        assert_eq!(
+            bone_target_id("bone", &parent_bones),
+            AnimationTargetId::from_names(path.iter())
         );
         assert_eq!(
-            bone_target_id("grandparent", &parent_bones, "wrapper"),
-            root_expected
+            bone_target_id("grandparent", &parent_bones),
+            AnimationTargetId::from_name(&path[0])
         );
     }
 }

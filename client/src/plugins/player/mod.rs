@@ -952,11 +952,10 @@ fn build_movement_clip(
     let ban_handle = resource.animation.animations.get(idx)?;
     let ban = ban_assets.get(ban_handle)?;
     // Same cache key the spawn used (`SpawnResource::prepare_skeleton`), so this
-    // normally hands back the clip already built for the wrapper.
+    // hands back the clip already built for the wrapper.
     Some(animation_clips.get_or_build(
         (ban_handle.id(), ban),
         (resource.skeleton.as_ref()?.id(), skeleton),
-        &resource.object_info.name,
     ))
 }
 
