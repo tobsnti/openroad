@@ -2240,7 +2240,10 @@ impl Plugin for PlayerMiniInfoPlugin {
                     (update_jahwan_glow, frame_own_selection),
                     // the pet panel is a child control of this one (#303)
                     crate::plugins::hud::pet_mini_info::spawn_pet_mini_info,
-                    crate::plugins::hud::pet_mini_info::refresh_pet_mini_info,
+                    (
+                        crate::plugins::hud::pet_mini_info::refresh_pet_mini_info,
+                        crate::plugins::hud::pet_mini_info::show_pet_picture,
+                    ),
                     refresh_mini_info.run_if(mini_info_needs_refresh),
                 )
                     .run_if(
