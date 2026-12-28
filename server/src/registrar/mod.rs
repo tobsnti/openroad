@@ -24,6 +24,7 @@ use std::collections::{BTreeMap, HashMap};
 use bytes::Bytes;
 use packets::agent::character_data::{InventoryItem, ParsedCharacterInfo};
 use packets::agent::entity_spawn::SpawnedEntity;
+use packets::agent::ingame::CharacterDied;
 use packets::agent::inventory::InventoryMoveRequest;
 use packets::agent::murder::Mark;
 use packets::identity;
@@ -106,6 +107,7 @@ pub struct Registrar {
     guilt: Option<fn(&World, u32) -> Guilt>,
     attack_bars: Vec<fn(&World, u32, u32) -> Option<u16>>,
     logout_bars: Vec<fn(&World, u32) -> Option<u16>>,
+    suit_bars: Vec<fn(&World, u32) -> Option<u16>>,
     gate_bars: Vec<fn(&World, u32, &TeleportInfo) -> Option<u16>>,
     login_bars: Vec<fn(&World, AccountId) -> Option<BanInfo>>,
     /// By the type of the request, each a [`RequestBar`] of it.
@@ -513,7 +515,7 @@ impl Registrar {
     /// Calls `hook` with the unique id of a character that a blow killed, that of the
     /// monster or the character that struck it, whose companion counts for it, and
     /// what it died of
-    /// ([`CharacterDied::death_cause`](packets::agent::ingame::CharacterDied)). The
+    /// ([`CharacterDied::death_cause`]). The
     /// admin's `kill` is no blow. The dead is still in the world, and who sees it was
     /// told that it died. No order is promised between the hooks.
     pub fn on_death(&mut self, hook: fn(&mut World, uid: u32, by: u32, cause: u8)) {
@@ -639,8 +641,9 @@ impl Registrar {
 
     /// Who may hurt whom: `foes` says whether the characters `a` and `b` are
     /// enemies, in either order, and `cause` what one of them dies of by the other
-    /// ([`CharacterDied`](packets::agent::ingame::CharacterDied)). Of several modules
-    /// one is enough, and the lowest of their causes counts.
+    /// ([`CharacterDied`]). Of several modules
+    /// one is enough. A fortress war counts before all else, and then the lowest of their
+    /// causes [F OpenVSRO, e404152d5].
     pub fn foes(&mut self, cause: u8, foes: fn(&World, a: u32, b: u32) -> bool) {
         self.foes.push((cause, foes));
     }
@@ -669,6 +672,12 @@ impl Registrar {
     /// code its request is refused with.
     pub fn bars_logout(&mut self, barred: fn(&World, uid: u32) -> Option<u16>) {
         self.logout_bars.push(barred);
+    }
+
+    /// `barred` says why the character `uid` may not put the suit of its job on or take it off
+    /// now, if it may not: the code its request is refused with.
+    pub fn bars_suit(&mut self, barred: fn(&World, uid: u32) -> Option<u16>) {
+        self.suit_bars.push(barred);
     }
 
     /// `barred` says why no teleporter may send the character `uid` to the teleport point
@@ -847,12 +856,16 @@ impl Registrar {
     }
 
     /// Gives characters the buffs of `skills` as long as they earn them: `earned` says which of
-    /// them the character `uid` earns now.
+    /// them the character `uid` earns now. One module gives a buff.
     pub fn earned_buffs(
         &mut self,
         skills: &'static [u32],
         earned: fn(&World, uid: u32) -> &'static [u32],
     ) {
+        for (given, _) in &self.earned_buffs {
+            let twice = skills.iter().find(|skill| given.contains(skill));
+            assert!(twice.is_none(), "two modules give the buff {twice:?}");
+        }
         self.earned_buffs.push((skills, earned));
     }
 
@@ -1155,7 +1168,8 @@ impl World {
         let registrar = self.registrar();
         let all = registrar.foes.iter();
         let between = all.filter(|(_, foes)| a != b && foes(self, a, b));
-        between.map(|(cause, _)| *cause).min()
+        let causes = between.map(|(cause, _)| *cause);
+        causes.min_by_key(|cause| (*cause != CharacterDied::FORTRESS_WAR, *cause))
     }
 
     /// How far the character `by` may go with the character `target`, which is no foe of its
@@ -1201,6 +1215,14 @@ impl World {
     pub(crate) fn logout_barred(&self, uid: u32) -> Option<u16> {
         let registrar = self.registrar();
         let mut bars = registrar.logout_bars.iter();
+        bars.find_map(|barred| barred(self, uid))
+    }
+
+    /// Why the character `uid` may not change the suit of its job now, if a module minds
+    /// ([`Registrar::bars_suit`]).
+    pub(crate) fn suit_barred(&self, uid: u32) -> Option<u16> {
+        let registrar = self.registrar();
+        let mut bars = registrar.suit_bars.iter();
         bars.find_map(|barred| barred(self, uid))
     }
 

@@ -1016,7 +1016,7 @@ mod test {
 
     #[test]
     fn the_charm_among_the_emotes_goes_to_the_pet() {
-        let (mut app, _) = app_with_slot(ACTION_COMMAND_CHARM, false);
+        let (mut app, _) = app_with_slot(ACTION_COMMAND_CHARM, None);
         let mut orders = app.world_mut().resource_mut::<Messages<CosOrder>>();
         assert_eq!(orders.drain().collect::<Vec<_>>(), [CosOrder::Charm]);
     }

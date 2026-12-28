@@ -14,7 +14,7 @@ mod tablet;
 use std::collections::{BTreeMap, BTreeSet};
 
 use packets::agent::alchemy::{AlchemyReinforceRequest, ALCHEMY_TYPE_ELIXIR};
-use packets::agent::ingame::CelestialUpdate;
+use packets::agent::ingame::{CelestialUpdate, ServerTime};
 use packets::{Packet, S2c};
 
 use super::fuse::chance;
@@ -128,11 +128,11 @@ fn run<R: Into<Packet>>(scene: &mut Scene, bag: &[Item], request: impl Fn(Vec<u8
     steps(world, 120);
 }
 
-/// What her client was sent. So much alchemy takes longer than the time of day
-/// stays untold.
+/// What her client was sent, but for the two clocks: so much alchemy takes longer than they
+/// stay untold.
 fn told(scene: &mut Scene) -> Vec<(u16, Vec<u8>)> {
     let mut told = frames(&mut scene.world, scene.who[A].0);
-    told.retain(|(opcode, _)| *opcode != CelestialUpdate::OP);
+    told.retain(|(opcode, _)| ![CelestialUpdate::OP, ServerTime::OP].contains(opcode));
     told
 }
 

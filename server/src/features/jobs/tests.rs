@@ -15,6 +15,7 @@ use packets::agent::job::{
     JobRankingResponse, JobRewardRequest, JobRewardResponse, SafeTradeUpdate, JOB_ALIAS_CHECK,
     JOB_ALIAS_TAKE, JOB_RANKING_EARNINGS, JOB_RANKING_LEVEL, JOB_REWARD_ASK, JOB_REWARD_TAKE,
 };
+use packets::agent::party::{PartyMatchCreationRequest, PARTY_PURPOSE_HUNTING};
 use packets::agent::prelude::{CharacterPointsUpdate, MovementRequest};
 use packets::Packet;
 
@@ -28,8 +29,8 @@ use crate::features::combat::api::engage;
 use crate::features::testing::scene::TRADE_GOOD;
 use crate::features::testing::transport::{add_transport, SUITS};
 use crate::features::testing::{
-    character, enter, frames, loading, npc, npc_row, of, on_store, own_record, record, row, send,
-    shard, steps, wire, REGION,
+    character, enter, found_party, frames, loading, npc, npc_row, of, on_store, own_record, record,
+    row, send, shard, steps, wire, REGION,
 };
 use crate::held::held_item;
 use crate::placed::{lay, Dropped};
@@ -399,6 +400,31 @@ fn who_walks_does_not_get_into_its_suit() {
     assert!(told.contains(&(0x3042, of(uid, &[0]))));
     steps(&mut world, TEN_SECONDS);
     assert!(world.player(uid).unwrap().character.equipment.is_empty());
+}
+
+/// Nobody changes its suit in a party, nor while it looks for the members of one.
+#[test]
+fn who_has_a_party_does_not_get_into_its_suit() {
+    for looks_for_one in [false, true] {
+        let (mut world, hero, kiro) = fox();
+        if looks_for_one {
+            let entry = PartyMatchCreationRequest {
+                party_number: 0,
+                unknown: 0,
+                setup: 0,
+                purpose: PARTY_PURPOSE_HUNTING,
+                level_min: 1,
+                level_max: 100,
+                title: String::from("Come"),
+            };
+            send(&mut world, hero, entry);
+        } else {
+            let who = [hero, kiro].map(|session| (session, world.uid(session).unwrap()));
+            found_party(&mut world, &who, 0);
+        }
+        frames(&mut world, hero);
+        assert_eq!(shift(&mut world, hero, 13, SUIT), not_shifted(0x18A0));
+    }
 }
 
 #[test]

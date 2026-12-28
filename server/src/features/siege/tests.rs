@@ -60,8 +60,12 @@ fn founds(world: &mut World, session: SessionId, name: &str) {
 /// Hero, Kiro and Zoe, whose guilds are the Reds, the Blues and the Greens, and Nemo, who is in
 /// none, in the fortress of Jangan by its things. The Reds hold it.
 fn siege() -> (World, [(SessionId, u32); 4]) {
+    siege_in(structures::fortress())
+}
+
+fn siege_in(refdata: RefData) -> (World, [(SessionId, u32); 4]) {
     let cast = ["Hero", "Kiro", "Zoe", "Nemo"].map(|name| armed(rich(name, 980.0)));
-    let (mut world, entered) = shard(structures::fortress(), |_| {}, cast.into());
+    let (mut world, entered) = shard(refdata, |_| {}, cast.into());
     let cast: [(SessionId, u32); 4] = entered.try_into().expect("four came in");
     for ((session, _), guild) in cast.iter().zip(["Reds", "Blues", "Greens"]) {
         founds(&mut world, *session, guild);
