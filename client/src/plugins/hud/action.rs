@@ -41,6 +41,7 @@ use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::core::keys::{KeyAction, KeyActionPressed, KeyAppExt};
 use packets::agent::prelude::{CharacterActionRequest, EmoteRequest};
+use sro_textdata::media_path;
 
 use crate::net::out::NetOut;
 use crate::plugins::combat::{AttackOrder, PickupOrder};
@@ -321,7 +322,7 @@ pub fn spawn_action_window(
                 ));
                 if let Some(command) = command {
                     slot.insert(ImageNode {
-                        image: asset_server.load(format!("media://{}", command.icon)),
+                        image: asset_server.load(media_path(&command.icon)),
                         image_mode: NodeImageMode::Stretch,
                         ..default()
                     });
