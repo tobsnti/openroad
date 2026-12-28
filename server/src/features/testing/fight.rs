@@ -1,7 +1,9 @@
 //! Monsters and a sword to fight them with, for the tests of the modules: the
 //! rows of the user's data, as far as the server reads them.
 
-use packets::agent::ingame::{ActionCommand, ActionTarget, LinkInstance, ObjectActionRequest};
+use packets::agent::ingame::{
+    ActionCommand, ActionTarget, LinkInstance, ObjectActionRequest, ObjectActionUpdate,
+};
 use packets::Packet;
 
 use super::{frames, of, row, send, shard};
@@ -258,4 +260,21 @@ pub(crate) fn over(world: &mut World, session: SessionId, steps: u64) -> Vec<(u6
         world.step();
     }
     seen
+}
+
+/// The code that what the client of `session` asks for is refused with when it starts.
+pub(crate) fn refused(
+    world: &mut World,
+    session: SessionId,
+    asked: ObjectActionRequest,
+) -> Option<u16> {
+    frames(world, session);
+    send(world, session, asked);
+    let seen = over(world, session, 2).into_iter();
+    let mut starts = seen.filter_map(|(_, packet)| match packet {
+        Packet::ObjectActionUpdate(ObjectActionUpdate::Failure { error }) => Some(Some(error)),
+        Packet::ObjectActionUpdate(ObjectActionUpdate::Success { .. }) => Some(None),
+        _ => None,
+    });
+    starts.next().expect("it starts or is refused")
 }

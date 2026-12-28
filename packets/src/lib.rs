@@ -369,11 +369,7 @@ packets! {
     0x3153 => SilkUpdate { s2c },
     0x3809 => WeatherUpdate { s2c },
     0x3077 => CharacterFinished { s2c },
-    // Fortress war (see agent/siege.rs, docs/net-siege-0x385F.md). 0x385F is a
-    // u8 sub-command family; only the two arms our capture holds are decoded
-    // (0x00 fortress list, 0x34 application-period end), the other 52 keep
-    // their bytes. Five record fields have a verified width but no naming site,
-    // so they stay unk_* until a wartime capture.
+    // The fortresses and the war for them (agent/siege.rs).
     0x385F => SiegeUpdate { s2c },
 
     // Invites (docs/net-invite-0x3080.md). The four funnel requests all carry a

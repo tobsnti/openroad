@@ -86,6 +86,7 @@ impl Plugin for NetworkCorePlugin {
             .add_plugins(crate::plugins::net::academy::AcademyPlugin)
             .add_plugins(crate::plugins::net::job::JobPlugin)
             .add_plugins(crate::plugins::net::quest::QuestMarkPlugin)
+            .add_plugins(crate::plugins::net::siege::SiegePlugin)
             .add_plugins(crate::plugins::net::silk::SilkPlugin)
             .add_plugins(crate::plugins::net::stall::StallEntitiesPlugin)
             .add_plugins(crate::plugins::capes::CapesPlugin)

@@ -387,6 +387,34 @@ fn answer(command: &str, running: &Running) -> Value {
                 }
             }
         }
+        Some("fortress") => {
+            let mut args = command.split_whitespace().skip(1).map(str::parse::<u32>);
+            let (Some(Ok(id)), Some(Ok(uid)), None) = (args.next(), args.next(), args.next())
+            else {
+                return json!({"ok": false, "error": "usage: fortress <id> <uid>"});
+            };
+            match running.act(move |world| server::give_fortress(world, id, uid)) {
+                Some(true) => json!({"ok": true}),
+                _ => {
+                    json!({"ok": false, "error": "no such fortress, or nobody in the game with a guild"})
+                }
+            }
+        }
+        Some("war") => {
+            let mut args = command.split_whitespace().skip(1);
+            let (Some(what), None) = (args.next(), args.next()) else {
+                return json!({"ok": false, "error": "usage: war <minutes>, or war end"});
+            };
+            let turned = match (what, what.parse::<u32>()) {
+                ("end", _) => running.act(server::end_war),
+                (_, Ok(minutes)) => running.act(move |world| server::begin_war(world, minutes)),
+                _ => return json!({"ok": false, "error": "usage: war <minutes>, or war end"}),
+            };
+            match turned {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "there is a war already, or none to end"}),
+            }
+        }
         _ => json!({"ok": false, "error": "unknown command"}),
     }
 }

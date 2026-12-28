@@ -18,6 +18,7 @@ use sro_textdata::collectionbook::{CollectionItem, CollectionTheme};
 use sro_textdata::drops::*;
 use sro_textdata::effectsound::EffectSoundRow;
 use sro_textdata::gameguide::GuideRow;
+use sro_textdata::gameworld::{EventZone, GameWorld, WorldSetting};
 use sro_textdata::itemdata::ItemDataRow;
 use sro_textdata::itemkinds::ItemKindRow;
 use sro_textdata::leveldata::Level;
@@ -91,6 +92,9 @@ fn every_textdata_file_reads() {
     let mut tables: Vec<fn(&Path, &mut Vec<String>)> = vec![
         check::<NpcPos>,
         check::<Fortress>,
+        check::<EventZone>,
+        check::<GameWorld>,
+        check::<WorldSetting>,
         check::<Level>,
         check::<TeleportDataRow>,
         check::<TeleportLinkRow>,

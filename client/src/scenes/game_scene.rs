@@ -1710,7 +1710,7 @@ fn spawn_remote_entity(
                 transform,
             ));
         }
-        SpawnKind::Npc | SpawnKind::Monster { .. } => {
+        SpawnKind::Npc | SpawnKind::Monster { .. } | SpawnKind::SiegeStructure { .. } => {
             let Some(row) = char_data.get(&(entity.ref_id as i32)) else {
                 warn!(
                     "network: no characterdata for remote entity ref {}",

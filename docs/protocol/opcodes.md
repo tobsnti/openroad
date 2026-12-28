@@ -483,20 +483,16 @@ carried as `unk_*`. `0x7113` stays unwired.
 | `0xB112` | GuildWarEndAck | S→C | wired | shared ack form |
 | `0xB114` | GuildWarRewardAck | S→C | wired | `u32` compensation on success |
 
-## Fortress war (wire only — no consumer yet, see #156)
+## Fortress war (`packets/src/agent/siege.rs`)
 
-`0x385F` is a `u8` sub-command family (0x35 arms, handler the client's handler). The
-two arms our own `packet_dump/0x385f.log` contains are decoded; the other 52 keep
-their bytes, because only the first 150 instructions of the dispatcher were
-disassembled. Five record fields have a verified width and no naming site, so
-they are carried as `unk_*` until a **wartime** capture — the peacetime capture
-has them all zero. Arithmetic: `1 + 1 + count x 28 + 1 + 4 = 91`, the exact
-captured body length. Details:
-.
+`0x385F` is a `u8` kind with a body of its own. The original's client has one for each of the
+kinds 0 to 22 and 49 to 52. Our capture is from peace and has two of them: 0, all fortresses,
+where nobody holds one (`1 + 1 + 3 x 28 + 1 + 4 = 91` bytes), and 52. What the fields of a held
+fortress are, and all kinds but 0 and 52, is `[F OpenVSRO, e404152d5]`.
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
-| `0x385F` | SiegeUpdate | S→C | experimental | sub 0 fortress list (capture-verified), sub 0x34 application-period end, everything else raw |
+| `0x385F` | SiegeUpdate | S→C | experimental | 0 all fortresses, 1 to 6 and 9 the notices of the war, 7 a tax rate, 8 a guild takes a fortress, 10 the seal of the heart has fallen, 11 a structure changes (the guild of a command post is behind it when it has one, else the body ends), 12 and 13 an application is taken or taken back, 14 a new rank, 15 all structures, 16 the defenders, 17 kills and deaths, 18 the hired helpers, 19 and 20 the reward, 21 and 22 the cave, 49 to 52 the times of the taxes and of the applications |
 
 ## Academy (`packets/src/agent/academy.rs`, `academy_savings.rs`, `academy_match.rs`)
 
