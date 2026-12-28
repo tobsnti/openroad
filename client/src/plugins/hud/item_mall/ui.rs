@@ -36,7 +36,7 @@
 //! `FontIndex` through [`font_index_px`]; all nine text blocks carry index 0.
 
 use bevy::prelude::*;
-use bevy::text::{LineBreak, LineHeight};
+use bevy::text::LineHeight;
 use bevy::ui_widgets::Activate;
 
 use crate::assets::resinfo::interface_text::font_index_px;
@@ -235,42 +235,32 @@ pub fn spawn_my_info_window(
             abs_node(content_rect(FACE_RECT), s),
             Pickable::IGNORE,
         ));
-        content.spawn((
-            MyInfoName,
-            Text::default(),
-            text_font(&fonts, font_px, s),
-            TextColor(Color::WHITE),
-            one_line(Justify::Center, content_rect(NAME_RECT), s),
-            Pickable::IGNORE,
-        ));
-        content.spawn((
-            MyInfoLevel,
-            Text::default(),
-            text_font(&fonts, font_px, s),
-            TextColor(Color::WHITE),
-            one_line(Justify::Right, content_rect(LEVEL_RECT), s),
-            Pickable::IGNORE,
-        ));
+        let words = || {
+            (
+                text_font(&fonts, font_px, s),
+                TextColor(Color::WHITE),
+                TextLayout::no_wrap(),
+                Pickable::IGNORE,
+            )
+        };
+        content
+            .spawn(one_line(JustifyContent::Center, NAME_RECT, s))
+            .with_child((MyInfoName, Text::default(), words()));
+        content
+            .spawn(one_line(JustifyContent::FlexEnd, LEVEL_RECT, s))
+            .with_child((MyInfoLevel, Text::default(), words()));
         for (index, row) in ROWS.iter().enumerate() {
             // both the label and the number carry `HAlign=2` in the
             // descriptor, i.e. flush right in their own box
-            content.spawn((
-                Text::new(ui_strings.get_or(row.key, row.fallback)),
-                text_font(&fonts, font_px, s),
-                TextColor(Color::WHITE),
-                one_line(Justify::Right, content_rect(row.label), s),
-                Pickable::IGNORE,
-            ));
-            content.spawn((
-                MyInfoValue(index),
-                // empty until the server pushes: the descriptor's own value
-                // statics carry `Text=""`, so nothing is invented here either
-                Text::default(),
-                text_font(&fonts, font_px, s),
-                TextColor(Color::WHITE),
-                one_line(Justify::Right, content_rect(row.value), s),
-                Pickable::IGNORE,
-            ));
+            let label = Text::new(ui_strings.get_or(row.key, row.fallback));
+            content
+                .spawn(one_line(JustifyContent::FlexEnd, row.label, s))
+                .with_child((label, words()));
+            // empty until the server pushes: the descriptor's own value
+            // statics carry `Text=""`, so nothing is invented here either
+            content
+                .spawn(one_line(JustifyContent::FlexEnd, row.value, s))
+                .with_child((MyInfoValue(index), Text::default(), words()));
         }
     });
 }
@@ -289,18 +279,16 @@ pub fn spawn_my_info_window(
 /// So the answer is the data's own: one line, clipped — not a smaller font,
 /// which would make this pane disagree with every other `FontIndex=0` surface.
 /// `party_matching/ui.rs` answered the same defect the same way in this round.
-fn one_line(justify: Justify, rect: (f32, f32, f32, f32), s: f32) -> (TextLayout, Node) {
-    (
-        TextLayout {
-            justify,
-            linebreak: LineBreak::NoWrap,
-            ..default()
-        },
-        Node {
-            overflow: Overflow::clip(),
-            ..abs_node(rect, s)
-        },
-    )
+///
+/// The box places the line, not the text itself: one that may not wrap is as
+/// wide as its words, and nothing could move it to the right in itself.
+fn one_line(justify: JustifyContent, rect: (f32, f32, f32, f32), s: f32) -> impl Bundle {
+    let node = Node {
+        justify_content: justify,
+        overflow: Overflow::clip(),
+        ..abs_node(content_rect(rect), s)
+    };
+    (node, Pickable::IGNORE)
 }
 
 /// The pane's text pair: a font size and the line box that goes with it.

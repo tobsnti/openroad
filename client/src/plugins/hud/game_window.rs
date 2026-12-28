@@ -31,14 +31,16 @@ use std::panic::Location;
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use bevy::text::{LineBreak, LineHeight};
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::Button;
 use sro_ui::node::quarter_turned;
 pub use sro_ui::node::{abs_node, scaled};
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::hud::layer;
-use crate::plugins::hud::scale::text_px;
+use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::window_order::raise_by_title_bar;
 use crate::plugins::hud::window_positions::{record_dragged_window, Stand};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
@@ -183,6 +185,35 @@ pub fn tiles(
         stretch_value: s,
     };
     art_piece(asset_server.load(path), tiled, rect, s)
+}
+
+/// One line of text in the box of its control: in the font that `FontIndex` of
+/// the layout names, and as high as the box, so that it stands in its middle.
+///
+/// Only words on the left are kept on one line by force. A line that may not
+/// wrap is laid out at its own width, where nothing can centre it.
+pub(crate) fn text_line(
+    fonts: &FontAssets,
+    font_index: usize,
+    justify: Justify,
+    rect: (f32, f32, f32, f32),
+) -> impl Bundle {
+    let s = hud_scale();
+    let linebreak = match justify {
+        Justify::Left => LineBreak::NoWrap,
+        _ => LineBreak::default(),
+    };
+    (
+        TextFont {
+            font: fonts.two.clone().into(),
+            font_size: FontSize::Px(text_px(font_index_px(font_index), s)),
+            ..default()
+        },
+        LineHeight::Px(rect.3 * s),
+        TextLayout::new(justify, linebreak),
+        abs_node(rect, s),
+        Pickable::IGNORE,
+    )
 }
 
 /// The ground of the original's boxes over `rect`.
@@ -480,7 +511,7 @@ pub fn spawn_game_window_with(
                         Text::new(title.to_string()),
                         TextFont {
                             font: fonts.two.clone().into(),
-                            font_size: FontSize::Px(text_px(8.5, s)),
+                            font_size: FontSize::Px(text_px(font_index_px(0), s)),
                             ..default()
                         },
                         TextColor(TITLE_COLOR),

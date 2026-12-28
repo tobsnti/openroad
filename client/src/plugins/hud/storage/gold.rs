@@ -6,7 +6,7 @@
 use bevy::ecs::system::SystemParam;
 use bevy::input_focus::{FocusCause, InputFocus};
 use bevy::prelude::*;
-use bevy::text::{EditableText, LineHeight};
+use bevy::text::EditableText;
 use bevy::ui_widgets::Activate;
 
 use packets::agent::inventory::{
@@ -16,17 +16,16 @@ use packets::agent::inventory::{
 
 use super::model::StorageState;
 use super::ui::StorageClosing;
-use crate::assets::resinfo::interface_text::{font_index_px, Value};
+use crate::assets::resinfo::interface_text::Value;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::exchange::model::{ExchangeSession, ExchangeState};
 use crate::plugins::hud::focus::{enter_pressed, EnterConsumed};
-use crate::plugins::hud::game_window::{abs_node, art_piece};
+use crate::plugins::hud::game_window::{art_piece, text_line};
 use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
 use crate::plugins::hud::guild_storage::model::GuildStorageState;
 use crate::plugins::hud::message_box::{change, read_number, MessageBoxes};
 use crate::plugins::hud::modal_dialog::Area;
-use crate::plugins::hud::scale::text_px;
 use crate::plugins::hud::stall::model::StallState;
 use crate::plugins::hud::store::model::StoreState;
 use crate::plugins::net::inventory::Inventory;
@@ -270,8 +269,9 @@ fn on_cancel(_: On<Activate>, mut modal: ResMut<GoldModal>) {
 /// the gold.
 const ROW: Area = (9.0, 283.0, 236.0, 24.0);
 /// Where the words lie in the row: `GDR_STORAGE_TXT_MONEY_TITLE`, `GDR_STORAGE_STA_MONEY` and
-/// `GDR_STORAGE_STA_GOLD` of `ifstorageroom.txt`, inside the margins of their `ClientRect`.
-const ROW_TITLE: Area = (17.0, 287.0, 54.0, 17.0);
+/// `GDR_STORAGE_STA_GOLD` of `ifstorageroom.txt`, inside the margins of their `ClientRect`. The
+/// title has two more on each side, as our font is wider.
+const ROW_TITLE: Area = (15.0, 287.0, 58.0, 17.0);
 const ROW_GOLD: Area = (104.0, 290.0, 97.0, 11.0);
 const ROW_UNIT: Area = (210.0, 287.0, 27.0, 17.0);
 
@@ -288,29 +288,17 @@ pub fn spawn_gold_row(
     let art = asset_server.load("media://interface/store/str_slot_01.ddj");
     content.spawn(art_piece(art, NodeImageMode::Stretch, inside(ROW), s));
 
-    let line = font_index_px(0);
     let word = |key, english| tables.ui_strings.get_or(key, english).to_string();
     let title = word("UIIT_STT_DEPOSITTEDMONEY", "Total Gold");
     let unit = word("UIIT_STT_GOLD", "Gold");
     let amount = format_thousands(gold);
-    for (words, color, justify, (x, y, w, h)) in [
+    for (words, color, justify, area) in [
         (title, Color::WHITE, Justify::Center, ROW_TITLE),
         (amount, gold_color(gold), Justify::Right, ROW_GOLD),
         (unit, Color::WHITE, Justify::Right, ROW_UNIT),
     ] {
-        content.spawn((
-            Text(words),
-            TextFont {
-                font: fonts.two.clone().into(),
-                font_size: FontSize::Px(text_px(line, s)),
-                ..default()
-            },
-            LineHeight::Px(text_px(line, s)),
-            TextColor(color),
-            TextLayout::justify(justify).with_no_wrap(),
-            abs_node(inside((x, y + (h - line) / 2.0, w, line)), s),
-            Pickable::IGNORE,
-        ));
+        let line = text_line(fonts, 0, justify, inside(area));
+        content.spawn((Text(words), TextColor(color), line));
     }
 }
 
