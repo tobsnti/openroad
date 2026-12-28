@@ -20,10 +20,24 @@ pub trait WindowSpec: Send + Sync + 'static {
     /// A layout file of our own (`or_login.txt`) whose section of the same name
     /// places controls of the original's file ([`sro_layout::places`]).
     const PLACES: Option<&'static str> = None;
+    /// What the window's place counts from.
+    const PLACE: WindowPlace = WindowPlace::Design;
     /// The feature's model; a window has no view type of its own.
     type Zustand: Resource;
     /// Pure: reads only `z`, writes only `b`.
     fn bind(z: &Self::Zustand, b: &mut Bind);
+}
+
+/// What a window's place counts from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowPlace {
+    /// The original's design space, from its top left corner (the register's
+    /// place, else the section's, else its middle).
+    Design,
+    /// The middle of the screen: the place of the section is how far the
+    /// window stands from there. For the pre-game screens, which the original
+    /// places by program on whatever screen it has.
+    ScreenCenter,
 }
 
 /// Where a window's layout comes from.

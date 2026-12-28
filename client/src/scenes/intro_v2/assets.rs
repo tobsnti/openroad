@@ -10,13 +10,7 @@ use bevy_asset_loader::prelude::AssetCollection;
 #[cfg_attr(test, derive(Default))]
 #[allow(dead_code)]
 pub struct IntroV2Assets {
-    // Windows
-    #[asset(path = "media://interface/outer/login_window.ddj")]
-    pub login_window: Handle<Image>,
-
     // Logo
-    #[asset(path = "media://interface/outer/logo.ddj")]
-    pub logo: Handle<Image>,
     #[asset(path = "media://interface/outer/logo-big.ddj")]
     pub logo_big: Handle<Image>,
 
@@ -37,12 +31,6 @@ pub struct IntroV2Assets {
     // 92x40 and gets stretched to the same node either way.
     #[asset(path = "media://interface/outer/button_disable.ddj")]
     pub button_disable: Handle<Image>,
-    #[asset(path = "media://interface/outer/list_button.ddj")]
-    pub list_button: Handle<Image>,
-    #[asset(path = "media://interface/outer/list_button_press.ddj")]
-    pub list_button_press: Handle<Image>,
-    #[asset(path = "media://interface/outer/list_button_focus.ddj")]
-    pub list_button_focus: Handle<Image>,
 
     // Intro chrome bars — one pair per tree, see `chrome.rs`. All six arts
     // are 1600x172 ARGB1555 and md5-distinct, so none of them substitutes

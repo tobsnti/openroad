@@ -16,7 +16,7 @@ use bevy::prelude::*;
 use sro_layout::register::{read_class_layouts, Register, CLASS_LAYOUTS};
 use sro_layout::tree::{IRect, LayoutDoc, LayoutWindow};
 
-use crate::bind::{LayoutRef, WindowSpec};
+use crate::bind::{LayoutRef, WindowPlace, WindowSpec};
 use crate::build::spawn_window;
 use crate::command::{tag_controls, WindowId};
 use crate::layout::HudLayouts;
@@ -104,8 +104,13 @@ pub trait UiAppExt {
 
 impl UiAppExt for App {
     fn add_window<W: WindowSpec>(&mut self) -> &mut Self {
+        // a feature's plugin may be built before the window service's
+        self.init_resource::<WindowRegister>();
         let mut register = self.world_mut().resource_mut::<WindowRegister>();
         register.0.insert(W::ID, (W::LAYOUT, W::PLACES));
+        if W::PLACE == WindowPlace::ScreenCenter {
+            self.add_observer(center_on_screen::<W>);
+        }
         self.add_systems(Update, crate::apply::apply_bind::<W>)
     }
 }
@@ -164,6 +169,31 @@ fn resolve(layout: LayoutRef) -> Option<(String, String, Option<&'static str>)> 
             Some((row.file?, section.into(), Some(class)))
         }
     }
+}
+
+/// A window counted from the middle of the screen ([`WindowPlace`]): its
+/// built root keeps its size, and its place becomes the distance from there.
+fn center_on_screen<W: WindowSpec>(
+    add: On<Add<WindowRoot>>,
+    roots: Query<&WindowRoot>,
+    mut nodes: Query<&mut Node>,
+) {
+    let (Ok(WindowRoot(id)), Ok(mut node)) = (roots.get(add.entity), nodes.get_mut(add.entity))
+    else {
+        return;
+    };
+    if *id != W::ID {
+        return;
+    }
+    let (Val::Px(x), Val::Px(y), Val::Px(w), Val::Px(h)) =
+        (node.left, node.top, node.width, node.height)
+    else {
+        return;
+    };
+    node.left = Val::Percent(50.0);
+    node.top = Val::Percent(50.0);
+    node.margin.left = Val::Px(x - w / 2.0);
+    node.margin.top = Val::Px(y - h / 2.0);
 }
 
 fn close_windows(mut stack: ResMut<WindowStack>, mut commands: Commands) {
