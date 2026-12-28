@@ -23,6 +23,7 @@ mod app_start;
 mod assets;
 mod commands;
 mod core;
+mod crash;
 mod error_handler;
 mod net;
 mod netcheck;
@@ -212,6 +213,7 @@ fn add_client_plugins(app: &mut App, dev_tools: bool, diagnostics: bool) {
             DevPlugin,
             CursorPlugin,
             plugins::nav::decal::NavMeshDecalPlugin,
+            crash::CrashPlugin,
         ))
         // Keep the custom cursor: stop egui from overwriting the window's CursorIcon
         .insert_resource(EguiGlobalSettings {
@@ -393,6 +395,7 @@ fn add_client_plugins(app: &mut App, dev_tools: bool, diagnostics: bool) {
 }
 
 fn main() {
+    crash::install(crash::CRASH_DIR.into());
     let working_dir = env::current_dir().unwrap();
     let mut assets_dir = working_dir.clone();
     assets_dir.push("assets");
