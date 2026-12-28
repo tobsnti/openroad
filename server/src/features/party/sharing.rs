@@ -4,7 +4,7 @@
 use super::roster::{party, party_of};
 use crate::store::Position;
 use crate::walk::distance;
-use crate::world::World;
+use crate::world::{Player, World};
 
 /// How far from the killer a member still gains, on the ground
 /// [F OpenVSRO, 3fd41c714].
@@ -36,10 +36,10 @@ pub(super) fn comrades(world: &World, uid: u32) -> Option<Vec<u32>> {
 /// it: the leader first.
 fn members(world: &World, number: u32) -> Vec<u32> {
     let party = party(world, number);
-    let members = world.players().filter(|(_, p)| party.has(p.character.id));
-    let mut members: Vec<u32> = members.map(|(uid, _)| uid).collect();
-    members.sort_by_key(|&member| party_of(world, member));
-    members
+    let place = |(uid, player): (u32, &Player)| Some((party.place_of(player.character.id)?, uid));
+    let mut members: Vec<(usize, u32)> = world.players().filter_map(place).collect();
+    members.sort_unstable();
+    members.into_iter().map(|(_, uid)| uid).collect()
 }
 
 /// The number of the party the character `uid` shares its EXP with.

@@ -71,13 +71,7 @@ pub(super) enum Why {
 pub(super) fn party_of(world: &World, uid: u32) -> Option<(u32, usize)> {
     let character = world.player(uid)?.character.id;
     let mut open = world.state::<Parties>().open.iter();
-    open.find_map(|(number, party)| {
-        let place = party
-            .members
-            .iter()
-            .position(|m| m.character == character)?;
-        Some((*number, place))
-    })
+    open.find_map(|(number, party)| Some((*number, party.place_of(character)?)))
 }
 
 /// The party with the number `number`, which [`party_of`] gave.
@@ -309,9 +303,15 @@ impl Party {
         self.members.len() as u8
     }
 
+    /// The place of the character with this id in the store, if it is a member.
+    pub fn place_of(&self, character: u32) -> Option<usize> {
+        let mut members = self.members.iter();
+        members.position(|m| m.character == character)
+    }
+
     /// Whether the character with this id in the store is a member.
     pub fn has(&self, character: u32) -> bool {
-        self.members.iter().any(|m| m.character == character)
+        self.place_of(character).is_some()
     }
 
     /// Takes over what changed of the members since the last step, and adds it
