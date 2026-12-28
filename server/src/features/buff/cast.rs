@@ -577,7 +577,7 @@ pub(super) fn end(world: &mut World, uid: u32, ends: impl Fn(&Active) -> bool) {
 /// nothing the packet shows, but not when that buff goes
 /// [F OpenVSRO, e404152d5]; here one rule holds for both (ADR-0009).
 fn changed(world: &mut World, uid: u32, boosts: &Boosts) {
-    if !boosts.changes_any() {
+    if !boosts.changes_any() || world.player(uid).is_none() {
         return;
     }
     if boosts.changes(Value::Speed) {
