@@ -902,7 +902,8 @@ impl World {
     /// module minds ([`Registrar::bars_gate`]).
     pub(crate) fn gate_barred(&self, uid: u32, to: u32) -> Option<u16> {
         let to = self.refdata().teleports().info.get(&to)?;
-        let mut bars = self.registrar().gate_bars.iter();
+        let registrar = self.registrar();
+        let mut bars = registrar.gate_bars.iter();
         bars.find_map(|barred| barred(self, uid, to))
     }
 

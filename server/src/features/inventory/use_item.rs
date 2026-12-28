@@ -101,7 +101,7 @@ fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> R
                 world.send(session, Packet::InventoryOperationResponse(gone));
             }
             match usage {
-                Use::Scroll(_) => {}
+                Use::Scroll(..) => {}
                 Use::Module(used) => used(world, uid, ref_id),
                 Use::Stays(used, item) => used(world, uid, item),
                 Use::On(used, on) => used(world, uid, ref_id, on),
