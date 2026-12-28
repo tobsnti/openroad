@@ -90,8 +90,9 @@ pub const SPATIAL_SCALE: f32 = 1.0 / SOUND_CULL_DISTANCE;
 /// footstep keytimes a frame, and each one is a rodio source the audio
 /// thread mixes for its whole length. A 2-core CPU then shares a core with
 /// that mixing. 32 is the hardware-voice count of the DirectSound-era cards
-/// the original targeted, not a value from its data. Sounds past the cap are
-/// dropped, not queued: a footstep heard late is worse than one not heard.
+/// the original targeted, not a value from its data. The nearest sounds have
+/// the voices. The others are stopped or dropped, not queued: a footstep heard
+/// late is worse than one not heard.
 pub const MAX_ANIMATION_SOUNDS: usize = 32;
 
 /// A sound spawned by [`play_animation_sounds`], to count it against
@@ -187,8 +188,17 @@ pub fn sound_track_is_due(previous_ms: Option<u32>, now_ms: u32, key_time_ms: u3
     }
 }
 
+/// A sound that wants one of the [`MAX_ANIMATION_SOUNDS`] voices.
+enum Sound<'a> {
+    Playing(Entity),
+    /// Due this frame: the emitter, whether it has a place, and the file.
+    Due(Entity, bool, &'a str),
+}
+
 /// Fires the tracks of the playing animation whose keytime the playhead
-/// crossed this frame.
+/// crossed this frame. When there are more sounds than voices, the nearest are
+/// heard, and so always his own: he is where the ear is. The others do not
+/// start, or stop.
 pub fn play_animation_sounds(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
@@ -216,7 +226,7 @@ pub fn play_animation_sounds(
     // only voices actually playing: a sound whose file failed to load never
     // gets a sink, and must not hold a voice forever
     voices: Query<
-        (),
+        (Entity, &GlobalTransform),
         (
             With<AnimationSoundVoice>,
             Or<(
@@ -228,7 +238,14 @@ pub fn play_animation_sounds(
 ) {
     let playback = options.audio.fx_playback();
     let listener = listeners.iter().next().map(GlobalTransform::translation);
-    let mut free_voices = MAX_ANIMATION_SOUNDS.saturating_sub(voices.iter().count());
+    let distance = |emitter: Option<&GlobalTransform>| match (listener, emitter) {
+        (Some(listener), Some(emitter)) => emitter.translation().distance(listener),
+        _ => 0.0,
+    };
+    let mut by_distance: Vec<(f32, Sound)> = voices
+        .iter()
+        .map(|(voice, emitter)| (distance(Some(emitter)), Sound::Playing(voice)))
+        .collect();
 
     for (entity, player, library, sounds, mut cursor, emitter_transform) in &mut wrappers {
         let playing = library.showing(player);
@@ -248,47 +265,52 @@ pub fn play_animation_sounds(
 
         // muted FX still advances the cursor, so unmuting does not replay
         // everything the clip passed while it was silent
-        let Some(playback) = playback else { continue };
+        if playback.is_none() {
+            continue;
+        }
         let Some(tracks) = sounds.0.get(&(entry.group.clone(), entry.anim_type)) else {
             continue;
         };
         // too far to hear (the cursor above has still advanced)
-        let distance = match (listener, emitter_transform) {
-            (Some(listener), Some(emitter)) => emitter.translation().distance(listener),
-            _ => 0.0,
-        };
+        let distance = distance(emitter_transform);
         if distance >= SOUND_CULL_DISTANCE {
             continue;
         }
-
-        // Positional only when the emitter has a transform to inherit; the
-        // sound entity needs its own `Transform` for propagation to give it a
-        // `GlobalTransform` at all, and rodio warns and plays from the origin
-        // when a spatial source has none.
-        let full = playback.volume;
-        let playback = PlaybackSettings {
-            volume: full * Volume::Linear(rolloff(distance)),
-            spatial: emitter_transform.is_some(),
-            spatial_scale: Some(SpatialScale::new(SPATIAL_SCALE)),
-            ..playback
-        };
-
         for track in tracks {
-            if !sound_track_is_due(previous_ms, now_ms, track.key_time_ms) {
-                continue;
+            if sound_track_is_due(previous_ms, now_ms, track.key_time_ms) {
+                let sound = Sound::Due(entity, emitter_transform.is_some(), &track.path);
+                by_distance.push((distance, sound));
             }
-            if free_voices == 0 {
-                continue;
+        }
+    }
+
+    let Some(playback) = playback else { return };
+    by_distance.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+    for (place, (distance, sound)) in by_distance.into_iter().enumerate() {
+        let heard = place < MAX_ANIMATION_SOUNDS;
+        match sound {
+            Sound::Playing(voice) if !heard => commands.entity(voice).try_despawn(),
+            Sound::Due(emitter, spatial, path) if heard => {
+                // Positional only when the emitter has a transform to inherit; the
+                // sound entity needs its own `Transform` for propagation to give it a
+                // `GlobalTransform` at all, and rodio warns and plays from the origin
+                // when a spatial source has none.
+                let settings = PlaybackSettings {
+                    volume: playback.volume * Volume::Linear(rolloff(distance)),
+                    spatial,
+                    spatial_scale: Some(SpatialScale::new(SPATIAL_SCALE)),
+                    ..playback
+                };
+                commands.spawn((
+                    AudioPlayer::new(asset_server.load(format!("data://{path}"))),
+                    settings,
+                    Transform::default(),
+                    Name::new(format!("anim sound: {path}")),
+                    ChildOf(emitter),
+                    AnimationSoundVoice(playback.volume),
+                ));
             }
-            free_voices -= 1;
-            commands.spawn((
-                AudioPlayer::new(asset_server.load(format!("data://{}", track.path))),
-                playback,
-                Transform::default(),
-                Name::new(format!("anim sound: {}", track.path)),
-                ChildOf(entity),
-                AnimationSoundVoice(full),
-            ));
+            _ => {}
         }
     }
 }
@@ -312,7 +334,10 @@ impl Plugin for AnimationSoundsPlugin {
 #[cfg(test)]
 mod test {
     use super::*;
-    use bevy::prelude::{Vec3, World};
+    use crate::assets::bsr::resource::SoundModEntry;
+    use crate::commands::AnimationLibraryEntry;
+    use bevy::audio::{AudioSink, AudioSource};
+    use bevy::prelude::{AssetApp, AssetPlugin, MinimalPlugins, Vec3, World};
     use bevy::window::WindowRef;
     use rodio::buffer::SamplesBuffer;
     use rodio::source::Spatial;
@@ -433,5 +458,69 @@ mod test {
         let ear = ear(&mut world);
         assert_eq!(ear.translation, feet);
         assert!(ear.rotation.abs_diff_eq(view.rotation, 1e-3));
+    }
+
+    /// Somebody whose clip starts this frame, with a sound at its start.
+    fn step(world: &mut World, path: &str, at: Vec3) {
+        let node = AnimationNodeIndex::new(1);
+        let mut player = AnimationPlayer::default();
+        player.play(node);
+        let entry = AnimationLibraryEntry {
+            group: String::new(),
+            anim_type: 0,
+            label: String::new(),
+            node,
+            events: Vec::new(),
+        };
+        let track = SoundModEntry {
+            path: path.into(),
+            key_time_ms: 0,
+            group: String::new(),
+            anim_type: 0,
+        };
+        let tracks = std::iter::once(((String::new(), 0), vec![track]));
+        world.spawn((
+            player,
+            AnimationLibrary {
+                entries: vec![entry],
+            },
+            AnimationSounds(tracks.collect()),
+            AnimationSoundCursor::default(),
+            GlobalTransform::from_translation(at),
+        ));
+    }
+
+    /// With every voice taken he still hears his own step, and the farthest
+    /// sound stops for it. A step behind them all does not start.
+    #[test]
+    fn the_nearest_sounds_have_the_voices() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<AudioSource>()
+            .init_resource::<GameOptions>()
+            .add_systems(Update, play_animation_sounds);
+        let world = app.world_mut();
+        world.spawn((ears(), GlobalTransform::default()));
+        let playing: Vec<Entity> = (0..MAX_ANIMATION_SOUNDS)
+            .map(|i| {
+                let at = GlobalTransform::from_translation(Vec3::X * (20 + i) as f32);
+                let sink = AudioSink::new(rodio::Player::new().0);
+                let voice = AnimationSoundVoice(Volume::Linear(1.0));
+                world.spawn((voice, sink, at)).id()
+            })
+            .collect();
+        step(world, "own", Vec3::ZERO);
+        step(world, "far", Vec3::X * 90.0);
+        app.update();
+
+        let mut started = app
+            .world_mut()
+            .query_filtered::<&Name, With<AnimationSoundVoice>>();
+        let started: Vec<&str> = started.iter(app.world()).map(Name::as_str).collect();
+        assert_eq!(started, ["anim sound: own"]);
+        let stopped = playing
+            .iter()
+            .filter(|voice| app.world().get_entity(**voice).is_err());
+        assert_eq!(stopped.collect::<Vec<_>>(), [playing.last().unwrap()]);
     }
 }
