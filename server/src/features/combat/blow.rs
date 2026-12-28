@@ -64,7 +64,7 @@ struct Blow {
 }
 
 /// The model and the row of monster or companion `uid`.
-fn striker(world: &World, uid: u32) -> Option<(u32, MonsterRef)> {
+pub(super) fn striker(world: &World, uid: u32) -> Option<(u32, MonsterRef)> {
     let monster = world.monster(uid).map(|m| (m.ref_id, m.data));
     monster.or_else(|| world.companion(uid).map(|c| (c.ref_id, c.data)))
 }
