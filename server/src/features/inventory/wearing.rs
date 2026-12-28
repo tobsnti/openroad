@@ -257,7 +257,8 @@ pub(crate) fn fits(c: &Character, refdata: &RefData, held: Item, item: &ItemData
 
 /// Whether the character may wear `held`, the item of the row `item`: it is for
 /// its sex, not broken, for its level and for its race, in this order. Of the
-/// masteries an item names, one is enough.
+/// masteries an item names, one is enough. The level of its job that a suit
+/// takes is not looked at.
 pub(super) fn may_wear(
     c: &Character,
     refdata: &RefData,
