@@ -1,0 +1,17 @@
+Interface Text
+// Our layout of the character selection (KONZEPT/06 §6.4.9). It copies
+// nothing: each block names a control of the player's pscharacterselect.txt
+// and gives only its rect (a placement, §6.1.6). A section line is where the
+// window stands, its middle counted from the middle of the screen
+// (WindowPlace::ScreenCenter).
+// Herkunft: [V capture-orig 28-12-selected.jpg, 800x600 client]: the info box
+// is 228x140 at 529,127, so its middle is 243 px right of and 103 px above
+// the screen's.
+Section = Info,"243,-103,228,140","0"
+{
+// Herkunft: pscharacterselect.txt Select has it at 0,0,228,140 (info_europe.ddj).
+GDR_STA_CHARINFO:CIFStatic
+{
+Rect=RECT,"0,0,228,140"
+}
+}
