@@ -230,6 +230,16 @@ pub struct Passives {
     pub mp: Option<&'static str>,
 }
 
+/// What a passive skill adds to the values of who learned it, as long as they wear what it
+/// asks for (`'reqi'`, as in [`Cast::gear`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PassiveBoosts {
+    pub boosts: Boosts,
+    pub gear: [Option<(u8, u8)>; 3],
+    /// Whether it asks for all of that gear (`'reqn'`).
+    pub all_gear: bool,
+}
+
 impl Cast {
     /// How long its caster is busy with it, in ms.
     pub fn lasts_ms(&self) -> u32 {
@@ -543,6 +553,8 @@ pub struct RefData {
     skill_names: HashMap<String, u32>,
     /// Weapon type (TypeID4) → its basic attack's skill id.
     basic_skills: HashMap<u8, i32>,
+    /// The passive skills that add to a value, read once: every hit asks.
+    passive_boosts: HashMap<u32, PassiveBoosts>,
     shops: ShopTable,
     teleports: TeleportTable,
     collection_book: CollectionBookTable,
@@ -581,6 +593,7 @@ impl Default for RefData {
             skills: SkillData(HashMap::new()),
             skill_names: HashMap::new(),
             basic_skills: HashMap::new(),
+            passive_boosts: HashMap::new(),
             shops: ShopTable::default(),
             teleports: TeleportTable::default(),
             collection_book: CollectionBookTable::default(),
@@ -1003,6 +1016,19 @@ impl RefData {
         self.skills.get(&i32::try_from(id).ok()?)
     }
 
+    /// The skills of the group `group`, by their levels. Of the steps of a chain, which share
+    /// both, that is the first one, whose id is the lowest [F OpenVSRO, e404152d5].
+    pub fn skill_levels(&self, group: i32) -> BTreeMap<u8, &SkillDataRow> {
+        let mut levels = BTreeMap::new();
+        for row in self.skills.values().filter(|row| row.group_id() == group) {
+            let level = levels.entry(row.basic_level()).or_insert(row);
+            if row.id() < level.id() {
+                *level = row;
+            }
+        }
+        levels
+    }
+
     /// The skill with the code name `name`: a scroll names the one it casts.
     pub fn skill_named(&self, name: &str) -> Option<u32> {
         self.skill_names.get(name).copied()
@@ -1037,6 +1063,9 @@ impl RefData {
             Some((row.code_name().to_owned(), u32::try_from(*id).ok()?))
         };
         self.skill_names.extend(rows.iter().filter_map(name));
+        let passive = rows.values().filter(|row| row.activity() == 0);
+        self.passive_boosts
+            .extend(passive.filter_map(passive_boosts));
         self.skills.0.extend(rows);
         self.basic_skills = basic_skills(&self.skills);
         Ok(())
@@ -1494,12 +1523,12 @@ impl RefData {
         name.and_then(sets).unwrap_or(0) as f32
     }
 
-    /// The `'dru'` of the passive skills among `skills` added up: the percent
-    /// a physical hit grows by (re-team reading, 2026-12-16).
-    pub fn passive_bonus(&self, skills: &[u32]) -> f32 {
-        let row = |id: &u32| self.skills.get(&i32::try_from(*id).ok()?);
-        let passive = skills.iter().filter_map(row).filter(|r| r.activity() == 0);
-        passive.filter_map(|r| r.param_after("dru")).sum::<i64>() as f32
+    /// The passive skills among `skills` that add to a value.
+    pub fn passive_boosts<'a>(
+        &'a self,
+        skills: &'a [u32],
+    ) -> impl Iterator<Item = &'a PassiveBoosts> {
+        skills.iter().filter_map(|id| self.passive_boosts.get(id))
     }
 
     /// The rows of `siegefortress.txt`.
@@ -1660,13 +1689,28 @@ fn basic_skills(skills: &SkillData) -> HashMap<u8, i32> {
     index
 }
 
-/// What casting `skill`, the skill of `row`, takes.
-fn cast(skill: u32, row: &SkillDataRow) -> Cast {
+/// The gear that `row` names (`'reqi'`): its TypeID3 and TypeID4.
+fn gear(row: &SkillDataRow) -> [Option<(u8, u8)>; 3] {
     let named = row.params().filter(|(key, _)| *key == "reqi");
     let mut named = named.filter_map(|(_, args)| match *args {
         [kind, of] => Some((u8::try_from(kind).ok()?, u8::try_from(of).ok()?)),
         _ => None,
     });
+    std::array::from_fn(|_| named.next())
+}
+
+/// What the passive skill of `row` adds to the values, if anything.
+fn passive_boosts(row: &SkillDataRow) -> Option<(u32, PassiveBoosts)> {
+    let passive = PassiveBoosts {
+        boosts: Boosts::of(row),
+        gear: gear(row),
+        all_gear: row.param("reqn").is_some(),
+    };
+    (passive.boosts != Boosts::default()).then_some((row.id(), passive))
+}
+
+/// What casting `skill`, the skill of `row`, takes.
+fn cast(skill: u32, row: &SkillDataRow) -> Cast {
     Cast {
         skill,
         casting_ms: row.casting_time_ms(),
@@ -1675,7 +1719,7 @@ fn cast(skill: u32, row: &SkillDataRow) -> Cast {
         group: cooldown_group(row),
         mp: row.mp_cost(),
         weapons: row.required_weapons(),
-        gear: std::array::from_fn(|_| named.next()),
+        gear: gear(row),
         ammo: ammo(row),
         passives: passives(row),
     }

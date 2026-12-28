@@ -108,10 +108,11 @@ enum Kind {
 /// that adds to [F OpenVSRO, e404152d5]. `'br'` and `'odar'` are not among them,
 /// since their first argument tells which hits their second one is for
 /// ([`Boosts::of`]).
-const KEYS: [(&str, usize, Value, Kind); 25] = [
+const KEYS: [(&str, usize, Value, Kind); 26] = [
     ("apau", 0, Value::PhyAttack, Kind::Fixed),
     ("apau", 1, Value::MagAttack, Kind::Fixed),
     ("dcmp", 0, Value::MpSaved, Kind::Fixed),
+    ("dcri", 0, Value::IgnoreCritical, Kind::Fixed),
     ("defp", 0, Value::PhyDefense, Kind::Fixed),
     ("defp", 1, Value::MagDefense, Kind::Fixed),
     ("dru", 0, Value::PhyDamage, Kind::Fixed),
@@ -183,6 +184,11 @@ impl Boosts {
         }
         for (key, value) in LESS {
             boosts.add(value, Kind::Fixed, -arg(key, 0) as f32);
+        }
+        // An attack's own 'cr' is for its hits alone.
+        if row.activity() == 0 {
+            boosts.add(Value::Critical, Kind::Fixed, arg("cr", 0) as f32);
+            boosts.add(Value::Critical, Kind::Percent, arg("cr", 1) as f32);
         }
         for (at, (bit, block)) in HITS.into_iter().enumerate() {
             if arg("br", 0) & bit != 0 {

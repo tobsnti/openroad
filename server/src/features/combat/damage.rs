@@ -144,8 +144,7 @@ pub(crate) fn monster_guard(monster: &MonsterRef, skill: &AttackSkill) -> Guard 
 /// which adds nothing, that is the weapon's mastery, as in 0x303D
 /// [V original server]. Its chance of a critical is the CHR of its items if the
 /// attack's 'att' kind has 4 (the melee and the bow basic attacks; the staff's
-/// and the wand's have not), 0 otherwise. The passive skills' 'dru' is for
-/// physical hits alone, as all 9 rows of the user's skilldata have it.
+/// and the wand's have not), 0 otherwise.
 pub(crate) fn hitter(
     c: &Character,
     boosts: &Boosts,
@@ -165,7 +164,7 @@ pub(crate) fn hitter(
     } else {
         (
             v.phy_base,
-            boosts.on(Value::PhyDamage, refdata.passive_bonus(&c.skills)),
+            boosts.on(Value::PhyDamage, 0.0),
             balance(f32::from(stats.0), c.max_level),
         )
     };

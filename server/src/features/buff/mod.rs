@@ -6,6 +6,7 @@ mod cast;
 mod curse;
 mod ground;
 mod music;
+mod passive;
 mod scroll;
 mod tables;
 #[cfg(test)]
@@ -17,6 +18,7 @@ use crate::registrar::Registrar;
 
 pub(crate) fn register(r: &mut Registrar) {
     cast::register(r);
+    passive::register(r);
     scroll::register(r);
     wall::register(r);
 }

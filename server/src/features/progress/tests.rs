@@ -1,5 +1,6 @@
 //! A character's progress in-process: free stat points, masteries and skills.
 
+use bytes::Bytes;
 use packets::agent::ingame::{
     CharacterPointsUpdate, CharacterStatsUpdate, IncreaseIntRequest, IncreaseStrRequest,
     IncreaseStrResponse, MasteryLearnRequest, MasteryLearnResponse, SkillLearnRequest,
@@ -11,6 +12,8 @@ use crate::features::testing::{character, frames, row, send, shard, wire};
 use crate::refdata::RefData;
 use crate::store::Character;
 use crate::world::{Event, Reason, SessionId, World};
+
+mod withdraw;
 
 /// Level 10 with STR and INT 20 and one free stat point.
 fn hero() -> Character {
@@ -194,19 +197,26 @@ fn skill(
     row(119, &[&own[..], &asked[..], more].concat())
 }
 
-fn learn(world: &mut World, session: SessionId, id: u32) -> Vec<(u16, Vec<u8>)> {
+/// What a client is told of a skill, and the maximum HP of the values (0x303D) that come last
+/// once its character learned it.
+type Told = (Vec<(u16, Vec<u8>)>, Option<u32>);
+
+fn learn(world: &mut World, session: SessionId, id: u32) -> Told {
     let request = SkillLearnRequest { ref_skill_id: id };
     send(world, session, request);
-    frames(world, session)
+    let mut told = frames(world, session);
+    let values = told.pop_if(|(opcode, _)| *opcode == 0x303D);
+    let values = values.map(|(_, body)| CharacterStatsUpdate::try_from(Bytes::from(body)));
+    (told, values.map(|values| values.unwrap().max_hp))
 }
 
-fn learned(sp: u32, id: u32) -> Vec<(u16, Vec<u8>)> {
+fn learned(sp: u32, id: u32, max_hp: u32) -> Told {
     let sp = CharacterPointsUpdate::Sp {
         amount: sp,
         display: 0,
     };
     let ack = SkillLearnResponse::Success { ref_skill_id: id };
-    vec![wire(sp), wire(ack)]
+    (vec![wire(sp), wire(ack)], Some(max_hp))
 }
 
 /// The original's rules for a skill [V original server], for a hero at level
@@ -214,7 +224,8 @@ fn learned(sp: u32, id: u32) -> Vec<(u16, Vec<u8>)> {
 /// 174, `skilldata_5000.txt:3`) costs 2; asked again it is 0x340C, and the
 /// client stays (decision 0025 E5); SMASH_A_02 (291, `skilldata_5000.txt:289`)
 /// then replaces it for 5. Every other row fails one check, in the original's
-/// order, and an id without a row is 0x3409.
+/// order, and an id without a row is 0x3409. The passive SPEAR_PASSIVE_A_01 (69)
+/// raises the maximum HP from 239 by 102.
 #[test]
 fn a_skill_is_learned_by_the_originals_rules() {
     let hero = Character {
@@ -240,12 +251,20 @@ fn a_skill_is_learned_by_the_originals_rules() {
             &[(40, "182"), (43, "1")],
         ),
         skill("907", "183", "1", ("257", "1"), "50", &[]),
+        skill(
+            "69",
+            "215",
+            "1",
+            ("257", "1"),
+            "1",
+            &[(69, "6844521"), (70, "102")],
+        ),
     ];
     let (mut world, s, uid) = entered(hero, "", &rows);
-    assert_eq!(learn(&mut world, s, 3), learned(8, 3));
-    let refused = |code| vec![wire(SkillLearnResponse::Failure(code))];
+    assert_eq!(learn(&mut world, s, 3), learned(8, 3, 239));
+    let refused = |code| (vec![wire(SkillLearnResponse::Failure(code))], None);
     assert_eq!(learn(&mut world, s, 3), refused(0x340C));
-    assert_eq!(learn(&mut world, s, 291), learned(3, 291));
+    assert_eq!(learn(&mut world, s, 291), learned(3, 291, 239));
     let codes = [
         0x3401, 0x3402, 0x3403, 0x3404, 0x3405, 0x3406, 0x3407, 0x340A,
     ];
@@ -253,7 +272,8 @@ fn a_skill_is_learned_by_the_originals_rules() {
         assert_eq!(learn(&mut world, s, id), refused(code), "skill {id}");
     }
     assert_eq!(learn(&mut world, s, 999), refused(0x3409));
+    assert_eq!(learn(&mut world, s, 69), learned(2, 69, 341));
     assert!(world.take_events().is_empty());
     let c = &world.player(uid).unwrap().character;
-    assert_eq!((&c.skills[..], c.skill_points), (&[291][..], 3));
+    assert_eq!((&c.skills[..], c.skill_points), (&[291, 69][..], 2));
 }

@@ -7,7 +7,7 @@ use packets::agent::inventory::InventoryOperationResult;
 use super::journal::{open, Journals};
 use super::news::news;
 use super::turns;
-use crate::features::inventory::api::answer;
+use crate::features::inventory::api::{answer, TAKEN};
 use crate::quests::Goal;
 use crate::registrar::Registrar;
 use crate::store::Item;
@@ -73,9 +73,6 @@ fn count(world: &mut World, uid: u32, ref_id: u32, more: i32) {
         world.send(session, packet);
     }
 }
-
-/// The item log's number for an item that the server takes [F OpenVSRO, e404152d5].
-const TAKEN: u8 = 41;
 
 /// Takes every piece of `items` out of the bag of the character `uid`, which gives
 /// them to an NPC.
