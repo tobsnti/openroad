@@ -1,9 +1,9 @@
-//! A transport in a fight, by itself and under its rider: the states a hit brings, and a hit
-//! that throws it.
+//! A transport in a fight, by itself and under its rider: the states a hit brings, the pill
+//! against them, and a hit that throws it.
 
 use packets::agent::ingame::{EntitySpeedUpdate, MovementRequest};
 use packets::agent::pet::{PetActionRequest, PetMountRequest};
-use packets::agent::prelude::BARS_FLAG_BAD_STATUS;
+use packets::agent::prelude::{ItemUseRequest, BARS_FLAG_BAD_STATUS};
 
 use super::super::ailment::bring;
 use super::super::blow::{choose, strike};
@@ -21,8 +21,11 @@ use crate::outfit::SUIT_SLOT;
 use crate::store::{Character, Item};
 use crate::world::{SessionId, World};
 
-/// Hero, a trader, with his transport, and Ada, who sees both. The transport has an attack,
-/// and its row keeps off 40 percent of a fire.
+/// ITEM_COS_P_CURE_ALL_01, which has 36 points against each state.
+const PILL: u32 = 9226;
+
+/// Hero, a trader, with his transport and a [`PILL`], and Ada, who sees both. The transport
+/// has an attack, and its row keeps off 40 percent of a fire.
 struct Scene {
     world: World,
     hero: (SessionId, u32),
@@ -45,8 +48,13 @@ fn scene(skill: &str, rides: bool) -> Scene {
         _ => "3915\t7",
     };
     refdata.add_resists(text).unwrap();
+    let kind = [(1, "9226"), (9, "3"), (10, "3"), (11, "2"), (12, "7")];
+    let points = [118, 120, 122, 124, 126].map(|param| (param, "36"));
+    let pill = row(161, &[&kind[..], &points].concat());
+    refdata.add_items(&pill).unwrap();
     let hero = Character {
         equipment: vec![Item::one(SUIT_SLOT, SUITS[0])],
+        bag: vec![Item::one(13, PILL)],
         ..character("Hero", 969.0, 1419.0)
     };
     let cast = vec![hero, character("Ada", 969.0, 1449.0)];
@@ -130,6 +138,24 @@ fn a_transport_burns() {
     let dead = (0x30BF, of(scene.cow, &[0, 2]));
     assert_eq!(hers, [empty.clone(), dead.clone()]);
     assert_eq!(his[..3], [empty.clone(), empty, dead]);
+}
+
+/// The pill takes 27 s off a fire, so that this one is out.
+#[test]
+fn a_pill_puts_out_a_burning_transport() {
+    let mut scene = scene(FIRE, false);
+    scene.is_hit();
+    steps(&mut scene.world, 30);
+    frames(&mut scene.world, scene.ada.0);
+    let given = ItemUseRequest::WithTarget {
+        slot: 13,
+        type_id: 0x396C,
+        target: scene.cow,
+    };
+    send(&mut scene.world, scene.hero.0, given);
+    let seen = bars(&over(&mut scene.world, scene.ada.0, 1));
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].1.bad_status, Some(0));
 }
 
 /// A frostbite halves the 36 units a second at which it carries Hero, and once he is off it
