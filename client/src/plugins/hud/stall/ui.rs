@@ -53,17 +53,23 @@ use bevy::prelude::*;
 use bevy::text::{FontSize, LineHeight};
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button};
+use packets::agent::character_data::{InventoryItem, ItemTypeData};
+use sro_ui::tooltip::{Tooltip, TooltipSource};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::{self, abs_node, spawn_game_window_with, tiles};
+use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
+use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::modal_dialog::plate_node;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::stall::chat::ChatPending;
 use crate::plugins::hud::stall::model::{StallState, StallTradingState};
 use crate::plugins::hud::stall::stock::{row_prompt, StockModal, StockModalRoot};
 use crate::plugins::hud::stall::wording::{on_text_button, StallText, StallWording, WordingBox};
+use crate::plugins::hud::stall_network::ui::NOT_REPAIRABLE;
 use crate::plugins::hud::storage::model::HoverTeller;
+use crate::plugins::net::inventory::is_repairable;
 use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -136,9 +142,13 @@ const COM_BUTTON_ART: &str = "media://interface/ifcommon/com_button";
 /// reading under which both files have a purpose.
 const STATE_ICON_OPEN_DDJ: &str = "media://interface/stall/stl_condition_icon_01.ddj";
 const STATE_ICON_MODIFY_DDJ: &str = "media://interface/stall/stl_condition_icon_02.ddj";
-/// The two states of the row plate (§9-U1 leaves which is which open; the
-/// empty row is the neutral one, so `_02` is drawn for an empty slot).
+/// The two plates of a row: `_02` holds an item, `_05` is empty
+/// [F OpenVSRO, e404152d5: CIFStallSlot::SetItem, Clear].
 const ROW_PLATE_DDJ: &str = "media://interface/stall/stl_slot_02.ddj";
+const EMPTY_ROW_PLATE_DDJ: &str = "media://interface/stall/stl_slot_05.ddj";
+/// How much of its icon a visitor sees of an item in a stall that is not on sale: 128 of 255
+/// [F OpenVSRO, e404152d5: CIFStall::SetTrading].
+const HALF_SEEN: f32 = 128.0 / 255.0;
 /// `GDR_STALLSLOT_MODIFY` (`ifstallslot.txt:6`) — the row template's **only**
 /// control, and the original's answer to "how does an owner edit a listed
 /// row": a button on the row, not a gesture and not a context menu (the
@@ -223,7 +233,7 @@ pub fn track_stall_hover(
     tooltip.tell(row.map(|row| &row.item));
 }
 
-/// The edit button of row `index` (`GDR_STALLSLOT_MODIFY`), owner only.
+/// The edit button of row `index` (`GDR_STALLSLOT_MODIFY`).
 #[derive(Component)]
 pub struct StallModifyButton(pub usize);
 
@@ -402,6 +412,9 @@ pub fn refresh_stall_window(
         StallTradingState::Open => ("UIIT_STT_END_STALL", "Modify stall"),
         StallTradingState::Modifying => ("UIIT_STT_START_STALL", "Open stall"),
     };
+    // What a button says it is for, when the pointer rests on it.
+    let tip =
+        |key: &str, english: &str| TooltipSource(Tooltip::plain(ui_strings.get_or(key, english)));
 
     for board in boards.iter() {
         commands.entity(board).despawn_related::<Children>();
@@ -421,7 +434,11 @@ pub fn refresh_stall_window(
                 Color::WHITE,
             ));
             let title = window
-                .spawn((StallText::Title, button(TITLE_BUTTON, TITLE_BUTTON_ART)))
+                .spawn((
+                    StallText::Title,
+                    button(TITLE_BUTTON, TITLE_BUTTON_ART),
+                    tip("UIIT_STT_TOGGLE_STORE_TITLE_CHANGE", "Change stall name"),
+                ))
                 .observe(on_text_button)
                 .id();
 
@@ -451,10 +468,15 @@ pub fn refresh_stall_window(
             for index in 0..STALL_SLOTS {
                 let (x, y, _, _) = slot_rect(index);
                 let occupied = state.slots.get(index).and_then(Option::as_ref).is_some();
+                let plate = if occupied {
+                    ROW_PLATE_DDJ
+                } else {
+                    EMPTY_ROW_PLATE_DDJ
+                };
                 let mut cell = window.spawn((
                     abs_node((x, y, ROW_PLATE_W, ROW_PLATE_H), s),
                     ImageNode {
-                        image: asset_server.load(ROW_PLATE_DDJ),
+                        image: asset_server.load(plate),
                         // the file is larger than its opaque plate
                         rect: Some(Rect::new(0.0, 0.0, ROW_PLATE_W, ROW_PLATE_H)),
                         ..default()
@@ -479,19 +501,25 @@ pub fn refresh_stall_window(
                         .get(&(row.item.ref_id as i32))
                         .and_then(|item| item.icon_path());
                     if let Some(icon) = icon {
-                        window.spawn(art(
+                        let (place, mut picture, pickable) = art(
                             (x + SLOT_ICON.0, y + SLOT_ICON.1, SLOT_ICON.2, SLOT_ICON.3),
                             &icon,
-                        ));
+                        );
+                        // A visitor sees the items of a stall that is not on sale half through
+                        // [F OpenVSRO, e404152d5: CIFStall::SetTrading].
+                        if !state.owner && state.trading == StallTradingState::Modifying {
+                            picture.color = Color::srgba(1.0, 1.0, 1.0, HALF_SEEN);
+                        }
+                        window.spawn((place, picture, pickable));
                     }
                     window.spawn(label(
                         row.name.clone(),
                         (x + SLOT_NAME.0, y + SLOT_NAME.1, SLOT_NAME.2, SLOT_NAME.3),
                         NAME_ALIGN,
-                        Color::WHITE,
+                        name_color(&row.item, &tables),
                     ));
                     window.spawn(label(
-                        row.quantity.to_string(),
+                        quantity_text(row.quantity, ui_strings.get_or("UIIT_STT_UNIT", "Unit")),
                         (
                             x + SLOT_AMOUNT.0,
                             y + SLOT_AMOUNT.1,
@@ -502,7 +530,7 @@ pub fn refresh_stall_window(
                         Color::WHITE,
                     ));
                     window.spawn(label(
-                        row.price.to_string(),
+                        price_text(row.price, ui_strings.get_or("UIIT_STT_GOLD", "Gold")),
                         (
                             x + SLOT_PRICE.0,
                             y + SLOT_PRICE.1,
@@ -510,15 +538,22 @@ pub fn refresh_stall_window(
                             SLOT_PRICE.3,
                         ),
                         NUMBER_ALIGN,
-                        Color::WHITE,
+                        gold_color(row.price),
                     ));
-                    // a visitor has nothing to modify
-                    if state.owner {
-                        let (dx, dy, w, h) = MODIFY_BUTTON;
-                        let place = (x + dx, y + dy, w, h);
-                        window
-                            .spawn((StallModifyButton(index), button(place, MODIFY_BUTTON_ART)))
-                            .observe(on_stall_modify_button);
+                    // Every listed row has the button, and only the owner of a stall that is not on
+                    // sale may use it [F OpenVSRO, e404152d5: CIFStall::SetRowItem, SetTrading].
+                    let (dx, dy, w, h) = MODIFY_BUTTON;
+                    let place = (x + dx, y + dy, w, h);
+                    let mut edit =
+                        window.spawn((StallModifyButton(index), button(place, MODIFY_BUTTON_ART)));
+                    edit.observe(on_stall_modify_button);
+                    if state.owner && state.trading == StallTradingState::Modifying {
+                        edit.insert(tip(
+                            "UIIT_STT_TOGGLE_STORE_PRICE_CHANGE",
+                            "Modify item price",
+                        ));
+                    } else {
+                        edit.insert(InteractionDisabled);
                     }
                 }
             }
@@ -535,18 +570,45 @@ pub fn refresh_stall_window(
                 .spawn((
                     StallText::Greeting,
                     button(GREETING_BUTTON, WORD_BUTTON_ART),
+                    tip(
+                        "UIIT_STT_TOGGLE_STORE_MASTER_MESSAGE",
+                        "Stall manager's remarks",
+                    ),
                 ))
                 .observe(on_text_button)
                 .id();
 
-            // A visitor sees the owner's buttons locked.
+            // A visitor sees the owner's buttons locked, and the owner cannot rename a stall that
+            // is on sale [F OpenVSRO, e404152d5: CIFStall::SetOwner, SetTrading].
             if !state.owner {
                 for button in [trading, title, greeting] {
                     window.commands().entity(button).insert(InteractionDisabled);
                 }
+            } else if state.trading == StallTradingState::Open {
+                window.commands().entity(title).insert(InteractionDisabled);
             }
         });
     }
+}
+
+/// The colour of the name of a row: red for equipment that cannot be repaired
+/// [F OpenVSRO, e404152d5: CIFStallSlot::RefreshDisplay].
+fn name_color(item: &InventoryItem, tables: &Tables) -> Color {
+    match &item.data {
+        ItemTypeData::Equipment(of) if !is_repairable(of, &tables.magic_options) => NOT_REPAIRABLE,
+        _ => Color::WHITE,
+    }
+}
+
+/// The quantity of a row with its unit [F OpenVSRO, e404152d5: CIFStallSlot::SetQuantity].
+fn quantity_text(quantity: u16, unit: &str) -> String {
+    format!("{quantity} {unit}")
+}
+
+/// The price of a row in groups of three, with the word for gold; its colour tells how large it
+/// is [F OpenVSRO, e404152d5: CIFStallSlot::SetPrice].
+fn price_text(price: u64, gold: &str) -> String {
+    format!("{} {gold}", format_thousands(price))
 }
 
 /// Text box inside a plate, `pad` in from every edge.
@@ -578,6 +640,19 @@ pub fn open_pending_stall(state: Res<StallState>, roots: Query<(), With<StallWin
     state.open && roots.is_empty()
 }
 
+/// The window brings the bag with it, to drag items from and into. Once: what the player
+/// closes afterwards stays closed [F OpenVSRO, e404152d5: CIFStall::SetVisible].
+pub fn open_bag_with_stall(
+    stall: Res<StallState>,
+    mut bag: ResMut<InventoryState>,
+    mut was_open: Local<bool>,
+) {
+    if stall.open && !*was_open {
+        bag.open = true;
+    }
+    *was_open = stall.open;
+}
+
 /// Scene exit tears the window down with everything else.
 pub fn cleanup_stall(
     mut commands: Commands,
@@ -604,19 +679,18 @@ pub fn cleanup_stall(
 #[cfg(test)]
 mod test {
     use bevy::ecs::system::RunSystemOnce;
-    use packets::agent::character_data::{InventoryItem, ItemTypeData, RentInfo};
+    use packets::agent::character_data::{EquipmentData, MagicParam, RentInfo};
 
     use super::*;
     use crate::assets::textdata::itemdata::ItemData;
     use crate::assets::textdata::test_row;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
-    use crate::plugins::hud::inventory::model::InventoryState;
     use crate::plugins::hud::stall::model::{self, StallRow};
     use crate::plugins::hud::stall::network_question::NetworkQuestion;
     use crate::plugins::hud::stall::stock::{StallCarry, StockTarget};
     use crate::plugins::hud::storage::model::StorageHoveredItem;
     use crate::plugins::hud::window_smoke::click;
-    use crate::plugins::textdata::ClientItemData;
+    use crate::plugins::textdata::{ClientItemData, ClientMagicOptions};
     use crate::plugins::world_origin::WorldOrigin;
 
     #[test]
@@ -710,6 +784,213 @@ mod test {
         let mut servers = world.query::<&SilkroadConnection>();
         let sent = servers.single(world).expect("one server").queued();
         assert!(sent.is_empty(), "{sent:?}");
+    }
+
+    /// The window brings the bag with it, once.
+    #[test]
+    fn the_stall_window_opens_the_bag_with_it() {
+        let mut app = App::new();
+        app.init_resource::<StallState>()
+            .init_resource::<InventoryState>()
+            .add_systems(Update, open_bag_with_stall);
+        app.update();
+        assert!(!app.world().resource::<InventoryState>().open);
+
+        app.world_mut().resource_mut::<StallState>().open = true;
+        app.update();
+        assert!(app.world().resource::<InventoryState>().open);
+
+        app.world_mut().resource_mut::<InventoryState>().open = false;
+        app.update();
+        assert!(!app.world().resource::<InventoryState>().open);
+    }
+
+    /// The owner of a stall that is not on sale may rename it and change a price. In a stall that
+    /// is on sale, or in another's, those two buttons are there and locked.
+    #[test]
+    fn the_buttons_are_locked_but_for_the_owner_of_a_stall_that_is_not_on_sale() {
+        let off_sale = StallTradingState::Modifying;
+        let on_sale = StallTradingState::Open;
+        for (owner, trading, locked) in [
+            (true, off_sale, false),
+            (true, on_sale, true),
+            (false, off_sale, true),
+            (false, on_sale, true),
+        ] {
+            let (mut app, _peer) = board(owner);
+            let world = app.world_mut();
+            let mut state = world.resource_mut::<StallState>();
+            state.trading = trading;
+            state.slots[0] = Some(model::test_row("Potion", 5, 70));
+            world
+                .run_system_cached(refresh_stall_window)
+                .expect("refresh_stall_window failed");
+            let mut edits = world.query::<(&StallModifyButton, Has<InteractionDisabled>)>();
+            let edits: Vec<(usize, bool)> = edits
+                .iter(world)
+                .map(|(edit, locked)| (edit.0, locked))
+                .collect();
+            assert_eq!(edits, [(0, locked)], "{owner} {trading:?}");
+            let mut texts = world.query::<(&StallText, Has<InteractionDisabled>)>();
+            let title = texts
+                .iter(world)
+                .find(|(text, _)| **text == StallText::Title);
+            let title = title.map(|(_, locked)| locked);
+            assert_eq!(title, Some(locked), "{owner} {trading:?}");
+        }
+    }
+
+    /// The two text buttons always say what they are for. The button of a row does only while its
+    /// owner may use it.
+    #[test]
+    fn the_buttons_of_the_stall_say_what_they_are_for() {
+        let (mut app, _peer) = board(true);
+        let world = app.world_mut();
+        world.resource_mut::<StallState>().slots[0] = Some(model::test_row("Potion", 5, 70));
+        for (trading, tipped) in [
+            (StallTradingState::Modifying, true),
+            (StallTradingState::Open, false),
+        ] {
+            world.resource_mut::<StallState>().trading = trading;
+            world
+                .run_system_cached(refresh_stall_window)
+                .expect("refresh_stall_window failed");
+            let mut texts = world.query::<(&StallText, Has<TooltipSource>)>();
+            let texts: Vec<bool> = texts.iter(world).map(|(_, tip)| tip).collect();
+            assert_eq!(texts, [true, true], "{trading:?}");
+            let mut edits = world.query::<(&StallModifyButton, Has<TooltipSource>)>();
+            let edits: Vec<bool> = edits.iter(world).map(|(_, tip)| tip).collect();
+            assert_eq!(edits, [tipped], "{trading:?}");
+        }
+    }
+
+    /// A visitor sees the items of a stall that is not on sale half through.
+    #[test]
+    fn a_visitor_sees_the_items_of_a_stall_that_is_not_on_sale_half_through() {
+        let mut potion = vec![String::from("0"); 161];
+        potion[54] = "item\\etc\\hp_potion.ddj".into();
+        for (owner, trading, alpha) in [
+            (false, StallTradingState::Modifying, HALF_SEEN),
+            (false, StallTradingState::Open, 1.0),
+            (true, StallTradingState::Modifying, 1.0),
+        ] {
+            let (mut app, _peer) = board(owner);
+            let world = app.world_mut();
+            world.insert_resource(Tables {
+                item_data: ClientItemData::from_data(ItemData(
+                    [(4, test_row(potion.clone()))].into(),
+                )),
+                ..default()
+            });
+            let mut state = world.resource_mut::<StallState>();
+            state.trading = trading;
+            state.slots[0] = Some(model::test_row("Potion", 5, 70));
+            world
+                .run_system_cached(refresh_stall_window)
+                .expect("refresh_stall_window failed");
+            let mut pictures = world.query::<&ImageNode>();
+            let icon = pictures.iter(world).find(|picture| {
+                let path = picture.image.path().map(ToString::to_string);
+                path.is_some_and(|path| path.ends_with("hp_potion.ddj"))
+            });
+            let seen = icon.expect("the row shows its item").color.alpha();
+            assert!((seen - alpha).abs() < 0.001, "{owner} {trading:?}: {seen}");
+        }
+    }
+
+    /// A row that holds an item has one plate, one that holds none has the other.
+    #[test]
+    fn an_empty_row_has_the_plate_of_an_empty_row() {
+        let (mut app, _peer) = board(false);
+        let world = app.world_mut();
+        world.resource_mut::<StallState>().slots[0] = Some(model::test_row("Potion", 5, 70));
+        world
+            .run_system_cached(refresh_stall_window)
+            .expect("refresh_stall_window failed");
+        let mut cells = world.query::<(&StallSlot, &ImageNode)>();
+        let mut plates: Vec<(usize, String)> = cells
+            .iter(world)
+            .map(|(slot, plate)| {
+                (
+                    slot.0,
+                    plate
+                        .image
+                        .path()
+                        .map(ToString::to_string)
+                        .unwrap_or_default(),
+                )
+            })
+            .collect();
+        plates.sort();
+        assert!(plates[0].1.ends_with("stl_slot_02.ddj"), "{plates:?}");
+        let rest = &plates[1..];
+        assert!(
+            rest.iter()
+                .all(|(_, plate)| plate.ends_with("stl_slot_05.ddj")),
+            "{plates:?}"
+        );
+        assert_eq!(plates.len(), STALL_SLOTS);
+    }
+
+    /// The name of equipment that cannot be repaired is red, any other name is white.
+    #[test]
+    fn the_name_of_what_cannot_be_repaired_is_red() {
+        let equipment = |mag_params| {
+            ItemTypeData::Equipment(EquipmentData {
+                opt_level: 0,
+                variance: 0,
+                durability: 1,
+                mag_params,
+                socket_tag: 1,
+                sockets: vec![],
+                elixir_tag: 2,
+                adv_elixirs: vec![],
+            })
+        };
+        let curse = vec![MagicParam { kind: 65, value: 1 }];
+        for (data, color) in [
+            (equipment(curse), NOT_REPAIRABLE),
+            (equipment(vec![]), Color::WHITE),
+        ] {
+            let (mut app, _peer) = board(false);
+            let world = app.world_mut();
+            world.insert_resource(Tables {
+                magic_options: ClientMagicOptions::of(&[(65, "MATTR_NOT_REPARABLE", [0; 4])]),
+                ..default()
+            });
+            let mut row = model::test_row("Blade", 1, 70);
+            row.item.data = data;
+            world.resource_mut::<StallState>().slots[0] = Some(row);
+            world
+                .run_system_cached(refresh_stall_window)
+                .expect("refresh_stall_window failed");
+            let mut texts = world.query::<(&Text, &TextColor)>();
+            let name = texts.iter(world).find(|(text, _)| text.0 == "Blade");
+            assert_eq!(name.map(|(_, shown)| shown.0), Some(color));
+        }
+    }
+
+    /// A row says its quantity with the unit, and its price in groups of three with the
+    /// word for gold, in the colour of the amount.
+    #[test]
+    fn a_row_tells_its_quantity_and_price_as_the_original_does() {
+        let (mut app, _peer) = board(false);
+        let world = app.world_mut();
+        world.resource_mut::<StallState>().slots[0] = Some(model::test_row("Potion", 5, 1_234_567));
+        world
+            .run_system_cached(refresh_stall_window)
+            .expect("refresh_stall_window failed");
+        let mut texts = world.query::<(&Text, &TextColor)>();
+        let shown: Vec<(String, Color)> = texts
+            .iter(world)
+            .map(|(text, color)| (text.0.clone(), color.0))
+            .collect();
+        let price = ("1,234,567 Gold".to_owned(), gold_color(1_234_567));
+        assert!(
+            shown.contains(&("5 Unit".to_owned(), Color::WHITE)),
+            "{shown:?}"
+        );
+        assert!(shown.contains(&price), "{shown:?}");
     }
 
     /// The owner's click puts the stall on sale. A visitor sees the same button,

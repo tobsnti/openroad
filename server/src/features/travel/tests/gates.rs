@@ -7,6 +7,7 @@ use packets::agent::pet::PetActionRequest;
 use packets::agent::prelude::{GameReset, MovementRequest};
 use packets::Packet;
 
+use crate::features::testing::transport::{add_transport, transport_is_out};
 use crate::features::testing::{
     arrive, character, frames, horse_row, opcodes, send, shard, steps, wire, HORSE, REGION,
 };
@@ -31,6 +32,7 @@ fn before_the_gate(level: u8) -> (World, SessionId, u32) {
     let gate = character("", 969.0, 1419.0).position;
     let mut refdata = RefData::default();
     refdata.add_characters(&horse_row()).unwrap();
+    add_transport(&mut refdata, "99");
     refdata.add_teleports([GATES, LINK, ""]).unwrap();
     let land = Ground::flat(REGION, 0.0, Vec::new());
     let floor = land.with_floor(gate, 0.0, 0);
@@ -73,6 +75,19 @@ fn a_gate_refuses_who_is_below_its_level() {
     let (mut world, s, hero) = before_the_gate(49);
     let refused = wire(TeleportResponse::Status { code: 0x1C15 });
     assert_eq!(told(&mut world, s, ACROSS)[1..], [refused]);
+    let at = world.player(hero).unwrap().character.position;
+    assert_eq!((at.region, at.x), (REGION, 1029.0));
+}
+
+/// So is who has a transport out, even if it does not ride on it.
+#[test]
+fn a_gate_refuses_who_has_a_transport() {
+    let (mut world, s, hero) = before_the_gate(50);
+    transport_is_out(&mut world, (s, hero), vec![]);
+    frames(&mut world, s);
+    let (code, tail) = (0x0C04, Bytes::new());
+    let refused = wire(NoticeUpdate::Raw { code, tail });
+    assert!(told(&mut world, s, ACROSS).contains(&refused));
     let at = world.player(hero).unwrap().character.position;
     assert_eq!((at.region, at.x), (REGION, 1029.0));
 }

@@ -1,6 +1,6 @@
-//! The points a character gathers for its berserk, up to five. They outlive its
-//! logout: admin6 left with five and came back with five (0x3013) [V capture,
-//! peer vSRO].
+//! The points a character gathers for its berserk, up to five, by kills and by a
+//! potion. They outlive its logout: admin6 left with five and came back with five
+//! (0x3013) [V capture, peer vSRO].
 
 use packets::agent::ingame::{CharacterPointsUpdate, BODY_STATE_BERSERK};
 use packets::Packet;
@@ -14,6 +14,7 @@ use crate::world::World;
 pub(super) fn register(r: &mut Registrar) {
     r.persist::<Points>("berserk", &[include_str!("migrations/0001_points.sql")]);
     r.on_kill(killed);
+    r.item_use((3, 3, 1, 8), may_drink, drink);
     r.on_erase(|world, character| {
         world.state_mut::<Points>().0.remove(character.id);
     });
@@ -21,6 +22,11 @@ pub(super) fn register(r: &mut Registrar) {
 
 /// What a berserk costs, and the most a character has.
 pub(super) const FULL: u8 = 5;
+
+/// The refusal of a Berserk potion in berserk [F OpenVSRO, e404152d5:
+/// `CGItemExpendable::UsePotion`]. The client shows no text for it
+/// [V original handler].
+const RAGING: u16 = 0x18CE;
 
 /// By the characters' ids in the store. One without any has no entry.
 pub(super) struct Points(pub Kept<Gauge>);
@@ -87,6 +93,33 @@ fn gain(level: u8, monster: &MonsterRef, rate: u32) -> (u32, u8) {
     match rate {
         0 => (chance, points),
         _ => (chance * rate / 100, points),
+    }
+}
+
+/// Whether the character `uid` may drink a Berserk potion: not in berserk.
+fn may_drink(world: &World, uid: u32, _potion: u32) -> Result<(), u16> {
+    if world.body_state(uid) == BODY_STATE_BERSERK {
+        Err(RAGING)
+    } else {
+        Ok(())
+    }
+}
+
+/// The character `uid` drank a Berserk potion, which fills its gauge. One that
+/// finds it full is used up all the same, and nothing is told
+/// [F OpenVSRO, e404152d5: `CGItemExpendable::UsePotion`].
+fn drink(world: &mut World, uid: u32, _potion: u32) {
+    let character = world
+        .player(uid)
+        .expect("who drinks is a player")
+        .character
+        .id;
+    if points(world, character) < FULL {
+        world
+            .state_mut::<Points>()
+            .0
+            .insert(character, Gauge { points: FULL });
+        tell(world, uid, FULL, 0);
     }
 }
 
