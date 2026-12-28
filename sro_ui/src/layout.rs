@@ -54,13 +54,14 @@
 //!   party sub-frame), so painting with it would dye every piece of art. Art
 //!   is drawn untinted, like the original.
 //!
-//! What the caller still decides: which controls to spawn, the font (the
-//! `FontIndex` → face mapping is [U] in this client, see `FontAssets`), and
-//! all behaviour.
+//! What the caller still decides: which controls to spawn, the face of the
+//! font (the `FontIndex` → face mapping is [U] in this client, see
+//! `FontAssets`), and all behaviour. The size is the data's.
 
 use std::collections::HashMap;
 
 use bevy::prelude::*;
+use bevy::text::LineHeight;
 use sro_layout::kind::{kind_of, Kind};
 use sro_layout::resinfo::{Element, InterfaceText, Section, Value};
 use sro_layout::tree::{self, CtlKey, IRect, LayoutNode};
@@ -69,7 +70,7 @@ use crate::gauge::{fill_gauges, insert_gauge};
 use crate::lattice::{resolve_layout_lattices, LayoutLattice, CELL_PIECES};
 use crate::loader::InterfaceTextAsset;
 use crate::node::{abs_node, quarter_turned, text_px};
-use crate::properties::Properties;
+use crate::properties::{font_index_px, Properties};
 use crate::skin::{drawable, update_button_labels, update_image_button_visuals};
 use crate::strings::UiStrings;
 use crate::widget::insert_widget;
@@ -322,8 +323,7 @@ pub fn rect_of(node: &LayoutNode) -> (f32, f32, f32, f32) {
 
 /// Spawn `controls` (in file order) as children of `parent` at HUD scale `s`.
 ///
-/// `font` styles every text control; its size is in window units and is
-/// scaled with the rest.
+/// `font` is the face of every text; the size is the control's own.
 pub fn spawn_controls<'a>(
     commands: &mut Commands,
     asset_server: &AssetServer,
@@ -483,8 +483,17 @@ pub fn spawn_node(
     if is_label || (node.text_key.is_some() && !is_frame) {
         let key = node.text_key.as_deref().unwrap_or_default();
         let text = strings.get(key).unwrap_or(key).to_string();
-        let mut font = font.clone();
-        font.font_size = scaled_font_size(&font.font_size, s);
+        let font_index = usize::try_from(node.font_index).unwrap_or_default();
+        let size = text_px(font_index_px(font_index), s);
+        let font = TextFont {
+            font_size: FontSize::Px(size),
+            ..font.clone()
+        };
+        let (line, layout) = if has_lines(node) {
+            (LineHeight::default(), TextLayout::default())
+        } else {
+            (LineHeight::Px(size), TextLayout::no_wrap())
+        };
         let id = entity.id();
         text_entity = Some(
             entity
@@ -492,6 +501,8 @@ pub fn spawn_node(
                 .spawn((
                     Text::new(text),
                     font,
+                    line,
+                    layout,
                     TextColor(argb(node.font_color)),
                     Pickable::IGNORE,
                     ChildOf(id),
@@ -559,11 +570,10 @@ fn spawn_bar(parent: &mut ChildSpawnerCommands, [left, mid, right]: [Handle<Imag
         });
 }
 
-fn scaled_font_size(size: &bevy::text::FontSize, s: f32) -> bevy::text::FontSize {
-    match size {
-        bevy::text::FontSize::Px(px) => bevy::text::FontSize::Px(text_px(*px, s)),
-        other => other.clone(),
-    }
+/// Whether the control breaks its text into lines. All others write one, which stands over a box
+/// that is too narrow for it `[F OpenVSRO, e404152d5: CIFStatic]`.
+fn has_lines(node: &LayoutNode) -> bool {
+    is_a(node, "CIFTextBox") || is_a(node, "CIFPML")
 }
 
 /// `HAlign`/`VAlign`: 0 = start, 1 = centre, 2 = end. The data holds one
@@ -1069,6 +1079,14 @@ mod test {
         assert_eq!(label_node.padding, UiRect::new(left, right, top, bottom));
         let child = world.get::<Children>(label).unwrap()[0];
         assert_eq!(world.get::<Text>(child).unwrap().0, "Skill point");
+        let font = world.get::<TextFont>(child).unwrap();
+        let line = world.get::<LineHeight>(child).unwrap();
+        let layout = world.get::<TextLayout>(child).unwrap();
+        assert_eq!(
+            (font.font_size, *line, layout.linebreak),
+            (FontSize::Px(24.0), LineHeight::Px(24.0), LineBreak::NoWrap),
+            "one line of the file's font 0, at the scale"
+        );
         assert_eq!(
             spawned.text_by_id[&21], child,
             "the label's text is bindable by ID"

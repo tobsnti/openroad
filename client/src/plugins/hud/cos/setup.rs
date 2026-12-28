@@ -30,10 +30,11 @@ use packets::agent::pet::{
     PET_SETTINGS_TYPE_CASH,
 };
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::cos::state::CosState;
-use crate::plugins::hud::game_window::abs_node;
+use crate::plugins::hud::game_window::{abs_node, text_line};
 use crate::plugins::hud::scale::text_px;
 use crate::plugins::textdata::ClientUiStrings;
 
@@ -224,11 +225,8 @@ pub fn build_setup_page(
     let label = |rect: (f32, f32, f32, f32), text: String, color: Color, justify: Justify| {
         (
             Text::new(text),
-            text_font(7.5),
             TextColor(color),
-            TextLayout::justify(justify),
-            abs_node(rect, s),
-            Pickable::IGNORE,
+            text_line(fonts, 0, justify, rect),
         )
     };
 
@@ -392,12 +390,12 @@ pub fn build_setup_page(
         .with_children(|button| {
             button.spawn((
                 Text::new(ui_strings.get_or(key, fallback).to_string()),
-                text_font(7.5),
+                text_font(font_index_px(0)),
                 TextColor(TEXT_COLOR),
                 TextLayout::justify(Justify::Center),
                 Node {
                     position_type: PositionType::Absolute,
-                    top: Val::Px(6.0 * s),
+                    top: Val::Px(5.0 * s),
                     width: Val::Percent(100.0),
                     ..default()
                 },

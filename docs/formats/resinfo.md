@@ -77,7 +77,7 @@ openroad rounds the two fractional ones up to whole pixels.
 | 4 | 15 | 20 | 2 |
 | 7 | — | 12 (slot 0) | 3 |
 
-Two consequences:
+Three consequences:
 
 * **The ladder is not ordered** (9, 8, 12, 11, 15). A higher index is not a
   bigger font, so an out-of-range index cannot be clamped to the largest entry
@@ -89,6 +89,11 @@ Two consequences:
   resolution lives in one place,
   `client/src/assets/resinfo/interface_text::font_index_px`, and a pane that
   transcribes its rects from a tree transcribes the index alongside them.
+* **The text is one line.** No control but `CIFTextBox` and `CIFPML` breaks its
+  text; one that is longer than the control stands over it, and a centred one does
+  so on both sides [F OpenVSRO, e404152d5: `CIFStatic`]. `sro_ui::layout` draws the
+  text of a control like that and in the size of its `FontIndex`; for a line that a
+  window places by itself there is `hud::game_window::text_line`.
 
 ## Status in openroad
 

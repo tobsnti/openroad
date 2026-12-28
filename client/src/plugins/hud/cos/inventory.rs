@@ -20,11 +20,11 @@ use super::model::CosPage;
 use super::state::{Cos, ShownCos};
 use super::ui::CosPageRoot;
 use crate::assets::resinfo::interface_text::layout::{MissingRect, WindowResinfo};
-use crate::assets::resinfo::interface_text::{font_index_px, Element, InterfaceText, Value};
+use crate::assets::resinfo::interface_text::{Element, InterfaceText, Value};
 use crate::assets::FontAssets;
-use crate::plugins::hud::game_window::abs_node;
+use crate::plugins::hud::game_window::{abs_node, text_line};
 use crate::plugins::hud::layout::{control_rect, spawn_controls, LayoutEntities};
-use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::slot::{over_slot, StackCount};
 use crate::plugins::net::inventory::stack_count;
 use crate::plugins::textdata::{ClientItemData, Tables};
@@ -153,14 +153,9 @@ pub fn draw_bag_page(
         return;
     };
     let s = hud_scale();
-    let font = |size: f32| TextFont {
-        font: fonts.nine.clone().into(),
-        font_size: FontSize::Px(size),
-        ..default()
-    };
+    let font = TextFont::from(fonts.nine.clone());
     let mut draw = |controls: &[Element], wanted: &dyn Fn(i32) -> bool| -> LayoutEntities {
         let wanted = controls.iter().filter(|control| wanted(id_of(control)));
-        let font = font(font_index_px(0));
         let strings = &tables.ui_strings;
         spawn_controls(
             &mut commands,
@@ -225,10 +220,12 @@ pub fn draw_bag_page(
     commands.spawn((
         BagText::Page,
         Text::default(),
-        font(text_px(font_index_px(0), s)),
-        TextLayout::justify(Justify::Center),
-        abs_node((x + ARROW, y + down, number_width, height), s),
-        Pickable::IGNORE,
+        text_line(
+            &fonts,
+            0,
+            Justify::Center,
+            (x + ARROW, y + down, number_width, height),
+        ),
         ChildOf(page),
     ));
 }

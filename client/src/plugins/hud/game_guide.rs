@@ -89,7 +89,6 @@ const BG_TILE_D: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_d.ddj";
 const SCROLL_LINE: &str = "media://interface/guide/gd_scroll_line.ddj";
 const INDEX_BUTTON: &str = "media://interface/guide/gd_index_button_close.ddj";
 
-const TITLE_FONT: f32 = 10.0;
 /// The drawer rows and the page body both have a block, and both say the same
 /// slot: `GDR_GGMAIN_TITLE` (`ifggmainslot.txt:6`, index on `:12`, `131x12`)
 /// and `GDR_GGSUB_TITLE` (`ifggsubslot.txt:25`, `:31`, `107x12`) for the rows,
@@ -331,7 +330,7 @@ pub fn refresh_game_guide_window(
                             ),
                         ),
                     };
-                    page.spawn(text(heading, TITLE_FONT, PAGE_TITLE));
+                    page.spawn(text(heading, BODY_FONT, PAGE_TITLE));
                     page.spawn((
                         Node {
                             overflow: Overflow::scroll_y(),

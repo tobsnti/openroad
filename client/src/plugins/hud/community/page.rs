@@ -14,6 +14,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::picking::events::PointerScroll;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use bevy::text::LineHeight;
 use bevy::ui_widgets::Button;
 
 use crate::assets::resinfo::interface_text::{font_index_px, Element};
@@ -108,7 +109,7 @@ pub(super) const VALUE_COLOR: Color = Color::srgb(1.0, 1.0, 1.0);
 
 /// The font of both pages, at the one size their trees ask for, rounded to a
 /// whole pixel by the one rounding rule (`scale::text_px`).
-pub(super) fn text_font(fonts: &FontAssets, s: f32) -> TextFont {
+pub(in crate::plugins::hud) fn text_font(fonts: &FontAssets, s: f32) -> TextFont {
     TextFont {
         font: fonts.two.clone().into(),
         font_size: FontSize::Px(text_px(font_index_px(TEXT_FONT_INDEX), s)),
@@ -159,7 +160,8 @@ pub(super) fn image(
 
 /// The caption of a header plate or a button: all of them are 24 tall and the
 /// line 12, centred by hand because the caption is a child of an image node.
-/// The buttons' own `ClientRect` says the same 6.
+/// The buttons' own `ClientRect` says the same 6. One that is longer than its
+/// plate stands over on both sides.
 pub(in crate::plugins::hud) fn caption(
     text: &str,
     font: &TextFont,
@@ -169,12 +171,14 @@ pub(in crate::plugins::hud) fn caption(
     (
         Text::new(text.to_string()),
         font.clone(),
+        LineHeight::Px(text_px(font_index_px(TEXT_FONT_INDEX), s)),
         TextColor(color),
         TextLayout::justify(Justify::Center),
         Node {
             position_type: PositionType::Absolute,
+            left: Val::Percent(-100.0),
             top: Val::Px(text_px(6.0, s)),
-            width: Val::Percent(100.0),
+            width: Val::Percent(300.0),
             ..default()
         },
         Pickable::IGNORE,
@@ -308,19 +312,6 @@ pub(super) fn bar(rect: (f32, f32, f32, f32)) -> [((f32, f32, f32, f32), &'stati
         ((x + cap, y, w - 2.0 * cap, h), "mid"),
         ((x + w - cap, y, cap, h), "right"),
     ]
-}
-
-pub(in crate::plugins::hud) const SMALL_FONT: f32 = 7.5;
-
-/// The font of the pages of the guild and of its union, for [`spawn_tree`], which scales
-/// it. Their trees ask for 12 as the others do, but our font is wider than the original's
-/// and their captions would not fit.
-pub(in crate::plugins::hud) fn small_font(fonts: &FontAssets) -> TextFont {
-    TextFont {
-        font: fonts.two.clone().into(),
-        font_size: FontSize::Px(SMALL_FONT),
-        ..default()
-    }
 }
 
 /// [`spawn_controls`], with every plate of the tree black: its art is the trim alone.

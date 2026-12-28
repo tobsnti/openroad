@@ -32,6 +32,7 @@ use bevy::ui_widgets::{Activate, Button};
 use packets::agent::character_data::{InventoryItem, ItemTypeData, COS_STATE_SUMMONED};
 use packets::agent::prelude::{InventoryMoveRequest, InventoryOperationRequest};
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::textdata::itemdata::ItemDataRow;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
@@ -50,6 +51,7 @@ use crate::plugins::hud::inventory::paperdoll::{
 };
 use crate::plugins::hud::inventory::tooltip;
 use crate::plugins::hud::layer;
+use crate::plugins::hud::modal_dialog::plate_node;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::slot::{over_slot, SlotMark, StackCount, SLOT_SIZE};
 use crate::plugins::hud::storage::gold::on_bag_gold_button;
@@ -59,7 +61,7 @@ use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::inventory::{wear, Inventory, Wear, BAG_FIRST_SLOT, SLOTS_PER_PAGE};
 use crate::plugins::player::Player;
 use crate::plugins::settings::window_positions::WndPosSlot;
-use crate::plugins::textdata::{ClientItemData, ClientMagicOptions, Tables};
+use crate::plugins::textdata::{ClientItemData, ClientMagicOptions, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 // --- Layout constants (resinfo window space, scaled by hud_scale()) -----
@@ -180,8 +182,8 @@ const CELL: f32 = 36.0;
 const MONEY_BTN_RECT: (f32, f32, f32, f32) = (12.0, 310.0, 20.0, 20.0);
 /// Gold amount: right-aligned ending a little before the vanilla "Gold"
 /// label, which sits at GDR_INVENTORY_STA_GOLD Rect "143,314,24,12".
-const GOLD_TEXT_RECT: (f32, f32, f32, f32) = (30.0, 313.0, 104.0, 14.0);
-const GOLD_LABEL_RECT: (f32, f32, f32, f32) = (143.0, 313.0, 26.0, 14.0);
+const GOLD_TEXT_RECT: (f32, f32, f32, f32) = (30.0, 314.0, 104.0, 12.0);
+const GOLD_LABEL_RECT: (f32, f32, f32, f32) = (143.0, 314.0, 24.0, 12.0);
 /// int_window_* frame pieces are 16px (corners/sides).
 const INV_FRAME_BORDER: f32 = 16.0;
 
@@ -234,14 +236,30 @@ const EQUIP_SLOTS: [(u8, f32, f32, &str); 13] = [
     (12, 141.0, 258.0, "r_ring"),
 ];
 
-/// Bag page tabs: com_tab art is 60x24, drawn slightly narrower like vanilla.
-const TAB_W: f32 = 52.0;
-const TAB_H: f32 = 20.0;
-const MAX_TABS: u8 = 4;
+/// The tabs of the bag's pages: x, width, art and the key of the word. The
+/// original makes them in code, and no bag has more pages
+/// [F OpenVSRO, e404152d5].
+const TABS: [(f32, f32, &str, &str); 3] = [
+    (4.0, 60.0, "com_tab", "UIIT_CTL_BELOINGING"),
+    (
+        64.0,
+        56.0,
+        "com_short_tab",
+        "UIIT_STT_INVENTORY_EXTENSION_TEB",
+    ),
+    (
+        118.0,
+        57.0,
+        "com_short_tab",
+        "UIIT_STT_INVENTORY_EXTENSION_TEB2",
+    ),
+];
+const TAB_H: f32 = 24.0;
+/// How far above the bag the tabs start; their lowest pixel row is empty.
+const TAB_RISE: f32 = 23.0;
 /// The band above the bag that the tabs stand in: `GDR_INVENTORY` starts at
 /// y 63, 25 below the y 38 the other MainPopup pages start at
-/// (`ifmainpopup.txt:150,55`). The original draws the tabs in code, so their
-/// shape stays [U]; they keep their size and stand on the bag.
+/// (`ifmainpopup.txt:150,55`).
 const TAB_BAND_H: f32 = 25.0;
 
 /// The window content: the left column (tab band over the inventory panel)
@@ -250,8 +268,6 @@ const TAB_BAND_H: f32 = 25.0;
 const CONTENT_W: f32 = INV_W + PANEL_GAP + EQ_W;
 const CONTENT_H: f32 = TAB_BAND_H + INV_H;
 
-const TAB_ON_DDJ: &str = "media://interface/ifcommon/com_tab_on.ddj";
-const TAB_OFF_DDJ: &str = "media://interface/ifcommon/com_tab_off.ddj";
 const MONEY_BTN_DDJ: &str = "media://interface/ifcommon/com_moneybutton.ddj";
 const DOWNBOX_DDJ: &str = "media://interface/inventory/int_window_downbox.ddj";
 const BG_TILE_DDJ: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_d.ddj";
@@ -482,7 +498,7 @@ pub fn spawn_inventory_window(
                     Pickable::IGNORE,
                 ))
                 .with_children(|left| {
-                    spawn_tab_strip(left, &asset_server, &fonts);
+                    spawn_tab_strip(left, &asset_server, &fonts, ui_strings);
                     spawn_inventory_panel(left, &asset_server, &fonts);
                 });
                 spawn_equipment_panel(row, &asset_server, paperdoll);
@@ -522,27 +538,23 @@ fn spawn_tab_strip(
     content: &mut ChildSpawnerCommands,
     asset_server: &AssetServer,
     fonts: &FontAssets,
+    ui_strings: &ClientUiStrings,
 ) {
     let s = hud_scale();
     content
         .spawn((
             Node {
                 height: Val::Px(TAB_BAND_H * s),
-                align_items: AlignItems::FlexEnd,
-                padding: UiRect::left(Val::Px(6.0 * s)),
-                column_gap: Val::Px(2.0 * s),
                 ..default()
             },
             Pickable::IGNORE,
         ))
         .with_children(|tabs| {
-            for page in 0..MAX_TABS {
+            for (page, (x, w, _, key)) in (0..).zip(TABS) {
                 tabs.spawn((
                     InventoryTabCell { page },
                     Button,
                     Node {
-                        width: Val::Px(TAB_W * s),
-                        height: Val::Px(TAB_H * s),
                         justify_content: JustifyContent::Center,
                         align_items: AlignItems::Center,
                         display: if page == 0 {
@@ -550,30 +562,35 @@ fn spawn_tab_strip(
                         } else {
                             Display::None
                         },
-                        ..default()
+                        ..plate_node((x, TAB_BAND_H - TAB_RISE, w, TAB_H))
                     },
                     ImageNode {
-                        image: asset_server.load(TAB_ON_DDJ),
+                        image: asset_server.load(tab_art(page, page == 0)),
                         image_mode: NodeImageMode::Stretch,
                         ..default()
                     },
                 ))
                 .observe(on_tab_activate)
-                .with_children(|tab| {
-                    tab.spawn((
-                        InventoryTabLabel { page },
-                        Text::new(format!("Page {}", page + 1)),
-                        TextFont {
-                            font: fonts.two.clone().into(),
-                            font_size: FontSize::Px(text_px(7.0, s)),
-                            ..default()
-                        },
-                        TextColor(Color::WHITE),
-                        Pickable::IGNORE,
-                    ));
-                });
+                .with_child((
+                    InventoryTabLabel { page },
+                    Text::new(ui_strings.get_or(key, &format!("Page {}", page + 1))),
+                    TextFont {
+                        font: fonts.two.clone().into(),
+                        font_size: FontSize::Px(text_px(font_index_px(0), s)),
+                        ..default()
+                    },
+                    TextColor(Color::WHITE),
+                    Pickable::IGNORE,
+                ));
             }
         });
+}
+
+/// The art of the tab of a page; that of the open page is lit.
+fn tab_art(page: u8, open: bool) -> String {
+    let (_, _, art, _) = TABS[usize::from(page)];
+    let state = if open { "on" } else { "off" };
+    format!("media://interface/ifcommon/{art}_{state}.ddj")
 }
 
 /// Left panel: the framed 4x8 item grid with the gold row.
@@ -689,33 +706,16 @@ fn spawn_inventory_panel(
             },
         ))
         .observe(on_bag_gold_button);
-        let gold_node = abs_node(GOLD_TEXT_RECT, s);
         body.spawn((
             GoldText,
             Text::new("0"),
-            TextFont {
-                font: fonts.two.clone().into(),
-                font_size: FontSize::Px(text_px(7.5, s)),
-                ..default()
-            },
             TextColor(gold_color(0)),
-            TextLayout::justify(Justify::Right),
-            Node {
-                justify_content: JustifyContent::FlexEnd,
-                ..gold_node
-            },
-            Pickable::IGNORE,
+            game_window::text_line(fonts, 0, Justify::Right, GOLD_TEXT_RECT),
         ));
         body.spawn((
             Text::new("Gold"),
-            TextFont {
-                font: fonts.two.clone().into(),
-                font_size: FontSize::Px(text_px(7.5, s)),
-                ..default()
-            },
             TextColor(Color::WHITE),
-            abs_node(GOLD_LABEL_RECT, s),
-            Pickable::IGNORE,
+            game_window::text_line(fonts, 0, Justify::Left, GOLD_LABEL_RECT),
         ));
     });
 }
@@ -1279,8 +1279,8 @@ pub fn refresh_inventory(
     mut effects: IconEffects,
     mut counts: Query<&mut StackCount>,
     mut tabs: Query<(&InventoryTabCell, &mut ImageNode, &mut Node), Without<SlotIcon>>,
-    mut tab_labels: Query<(&InventoryTabLabel, &mut TextColor)>,
-    mut gold: Query<(&mut Text, &mut TextColor), (With<GoldText>, Without<InventoryTabLabel>)>,
+    mut tab_labels: Query<(&InventoryTabLabel, &mut TextFont)>,
+    mut gold: Query<(&mut Text, &mut TextColor), With<GoldText>>,
 ) {
     let item_data = &tables.item_data;
     let empty = Inventory::default();
@@ -1385,20 +1385,16 @@ pub fn refresh_inventory(
         if node.display != display {
             node.display = display;
         }
-        image.image = asset_server.load(if tab.page == page {
-            TAB_ON_DDJ
-        } else {
-            TAB_OFF_DDJ
-        });
+        image.image = asset_server.load(tab_art(tab.page, tab.page == page));
     }
-    for (label, mut color) in tab_labels.iter_mut() {
-        let target = if label.page == page {
-            Color::WHITE
+    for (label, mut font) in tab_labels.iter_mut() {
+        let weight = if label.page == page {
+            FontWeight::BOLD
         } else {
-            Color::srgb(0.65, 0.65, 0.65)
+            FontWeight::NORMAL
         };
-        if color.0 != target {
-            color.0 = target;
+        if font.weight != weight {
+            font.weight = weight;
         }
     }
 

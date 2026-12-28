@@ -43,6 +43,7 @@ use crate::plugins::hud::layer;
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::twodt::{EntryExt, Jmxv2dtType, TwoDtAsset, JMXV2DT};
 use crate::assets::FontAssets;
 use crate::plugins::hud::scale::{hud_scale, text_px};
@@ -53,17 +54,9 @@ use super::{ArenaRankRow, ArenaState};
 /// The two descriptors, as the exe spells them (`res_ui\<file>.2dt`).
 const RANK_DESCRIPTOR: &str = "media://res_ui/arena_game_rank.2dt";
 const SCORE_DESCRIPTOR: &str = "media://res_ui/arena_game_score.2dt";
-/// Both sizes are **ours, and they have to be**: these are 4th-gen descriptors
-/// and the 2DT record carries no font field at all
-/// (`docs/formats/newinterface-2dt.md`, "No font field"), so there is no
-/// `FontIndex` to resolve the way the classic trees do
-/// (`assets::resinfo::interface_text::font_index_px`). The rank rows' four
-/// statics carry no `Text` key and no art either (`hud-arena-windows.md` §3.4),
-/// so the data is silent about this text twice over. 9 px for a rank row and
-/// 12 px for the strip's score is a choice against the authored `252x23` strip
-/// and the board's 5 rows; the original's sizes are UNKNOWN.
-const ROW_FONT: f32 = 9.0;
-const SCORE_FONT: f32 = 12.0;
+/// A `.2dt` names no font (`docs/formats/newinterface-2dt.md`, "No font field"): its words are in
+/// the usual one.
+const FONT: f32 = font_index_px(0);
 
 #[derive(Resource)]
 struct ArenaBoardDescriptors {
@@ -190,12 +183,12 @@ fn rebuild_board(
         height: Val::Px(rect.height() * s),
         ..default()
     };
-    let label = |text: String, size: f32, color: Color, justify: Justify| {
+    let label = |text: String, color: Color, justify: Justify| {
         (
             Text::new(text),
             TextFont {
                 font: fonts.nine.clone().into(),
-                font_size: FontSize::Px(text_px(size, s)),
+                font_size: FontSize::Px(text_px(FONT, s)),
                 ..default()
             },
             TextColor(color),
@@ -254,7 +247,7 @@ fn rebuild_board(
             commands.entity(board).with_child((
                 node(rect),
                 Pickable::IGNORE,
-                children![label(text, SCORE_FONT, colour, Justify::Center)],
+                children![label(text, colour, Justify::Center)],
             ));
         }
     }
@@ -270,7 +263,7 @@ fn rebuild_board(
             commands.entity(board).with_child((
                 node(cell.rect()),
                 Pickable::IGNORE,
-                children![label(text, ROW_FONT, cell.color(), Justify::Left)],
+                children![label(text, cell.color(), Justify::Left)],
             ));
         }
     }

@@ -47,8 +47,7 @@ use crate::assets::FontAssets;
 use crate::plugins::cos::ActiveCosList;
 use crate::plugins::hud::cos::name::spawn_name_button;
 use crate::plugins::hud::cos::state::{Cos, ShownCos};
-use crate::plugins::hud::game_window::abs_node;
-use crate::plugins::hud::scale::text_px;
+use crate::plugins::hud::game_window::{abs_node, text_line};
 use crate::plugins::net::entities::{EntityVitals, NetworkEntities};
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
@@ -307,11 +306,6 @@ pub fn build_info_page(
     ui_strings: &ClientUiStrings,
     s: f32,
 ) {
-    let text_font = TextFont {
-        font: fonts.two.clone().into(),
-        font_size: FontSize::Px(text_px(8.0, s)),
-        ..default()
-    };
     let img = |rect: (f32, f32, f32, f32), path: String, mode: NodeImageMode| {
         (
             abs_node(rect, s),
@@ -326,11 +320,8 @@ pub fn build_info_page(
     let label = |rect, text: String, color: Color, justify: Justify| {
         (
             Text::new(text),
-            text_font.clone(),
             TextColor(color),
-            TextLayout::justify(justify),
-            abs_node(rect, s),
-            Pickable::IGNORE,
+            text_line(fonts, 0, justify, rect),
         )
     };
     let ui = |key: &str, fallback: &str| ui_strings.get_or(key, fallback).to_string();

@@ -54,7 +54,7 @@ use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::exchange::carry::on_offered_press;
 use crate::plugins::hud::exchange::model::{ExchangeSession, ExchangeState};
-use crate::plugins::hud::game_window::{self, abs_node, art_piece, tiles};
+use crate::plugins::hud::game_window::{self, abs_node, art_piece, text_line, tiles};
 use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
@@ -377,15 +377,10 @@ pub fn sync_exchange_window(
                     ExchangeSide::Partner => OTHER_SUBFRAME,
                     ExchangeSide::Own => MY_SUBFRAME,
                 };
-                let line = font_index_px(0);
                 body.spawn((
                     Text(traders.line(side, session.partner_unique_id, ui_strings)),
-                    text_font(line),
-                    LineHeight::Px(text_px(line, s)),
                     TextColor(Color::WHITE),
-                    TextLayout::justify(Justify::Center).with_no_wrap(),
-                    abs_node(title_of(subframe), s),
-                    Pickable::IGNORE,
+                    text_line(&fonts, 0, Justify::Center, title_of(subframe)),
                 ));
             }
 
@@ -424,12 +419,12 @@ pub fn sync_exchange_window(
             action.with_children(|button| {
                 button.spawn((
                     Text::new(ui_strings.get_or("UIIT_CTL_CONFIRM", "Confirm").to_string()),
-                    text_font(8.0),
+                    text_font(font_index_px(0)),
                     TextColor(BUTTON_TEXT),
                     TextLayout::justify(Justify::Center),
                     Node {
                         position_type: PositionType::Absolute,
-                        top: Val::Px(6.0 * s),
+                        top: Val::Px(5.0 * s),
                         width: Val::Percent(100.0),
                         ..default()
                     },
@@ -453,12 +448,12 @@ pub fn sync_exchange_window(
             cancel.with_children(|button| {
                 button.spawn((
                     Text::new(ui_strings.get_or("UIIT_CTL_CANCEL", "Cancel").to_string()),
-                    text_font(8.0),
+                    text_font(font_index_px(0)),
                     TextColor(BUTTON_TEXT),
                     TextLayout::justify(Justify::Center),
                     Node {
                         position_type: PositionType::Absolute,
-                        top: Val::Px(6.0 * s),
+                        top: Val::Px(5.0 * s),
                         width: Val::Percent(100.0),
                         ..default()
                     },
@@ -475,11 +470,8 @@ pub fn sync_exchange_window(
                         "UIIT_MSG_EXCHANGE_AGREEMENT_WAIT",
                         "Waiting for other player's approval.",
                     )),
-                    text_font(7.0),
                     TextColor(GOLD_TEXT),
-                    TextLayout::justify(Justify::Center),
-                    abs_node((9.0, 312.0, 236.0, 12.0), s),
-                    Pickable::IGNORE,
+                    text_line(&fonts, 0, Justify::Center, (9.0, 312.0, 236.0, 12.0)),
                 ));
             }
         });
@@ -567,7 +559,7 @@ fn spawn_pane(
             if opt_level > 0 {
                 slot.spawn((
                     Text::new(format!("+{opt_level}")),
-                    text_font(7.0),
+                    text_font(font_index_px(1)),
                     TextColor(BUTTON_TEXT),
                     Node {
                         position_type: PositionType::Absolute,
@@ -626,13 +618,13 @@ fn spawn_pane(
         // HAlign=2 on both amount statics (`:637`, `:656`) — right aligned.
         box_node.spawn((
             Text::new(format_thousands(gold)),
-            text_font(8.0),
+            text_font(font_index_px(0)),
             TextColor(gold_color(gold)),
             TextLayout::justify(Justify::Right),
             Node {
                 position_type: PositionType::Absolute,
                 right: Val::Px(6.0 * s),
-                top: Val::Px(4.0 * s),
+                top: Val::Px(3.0 * s),
                 ..default()
             },
             Pickable::IGNORE,
@@ -640,7 +632,8 @@ fn spawn_pane(
     });
     body.spawn((
         Text::new(ui_strings.get_or("UIIT_STT_GOLD", "Gold").to_string()),
-        text_font(8.0),
+        text_font(font_index_px(0)),
+        LineHeight::Px(text_px(font_index_px(0), s)),
         TextColor(GOLD_TEXT),
         abs_node(gold_label, s),
         Pickable::IGNORE,
