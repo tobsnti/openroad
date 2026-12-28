@@ -37,6 +37,7 @@ use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 use packets::agent::pet::{AttackPetSettings, CosKind};
+use sro_textdata::media_path;
 
 // --- Layout -------------------------------------------------------------------
 
@@ -233,7 +234,7 @@ fn slots_for(kind: CosKind) -> &'static [CommandSlot] {
 }
 
 fn icon_art(asset_server: &AssetServer, face: Face) -> Handle<Image> {
-    asset_server.load(format!("media://icon/action/{}.ddj", face.icon))
+    asset_server.load(media_path(&format!("icon/action/{}.ddj", face.icon)))
 }
 
 // --- Components ---------------------------------------------------------------
