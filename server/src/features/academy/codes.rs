@@ -1,0 +1,39 @@
+//! The codes a refusal carries, `{2, code}` [F OpenVSRO, e404152d5]; most are named after
+//! the client's text keys for them.
+
+/// The target is no character in the game, is dead, or is oneself, or its level is too
+/// high for a member. Also who ends an academy, or asks others into it, has none.
+pub(super) const INVALID_TARGET: u16 = 3;
+/// The character has not selected that NPC, or it keeps no warehouse, or is not near.
+pub(super) const WRONG_NPC: u16 = 3;
+/// The target has an occupation: a trade, a stall, an NPC. The client has no text for
+/// it, nor for the next but two.
+pub(super) const TARGET_BUSY: u16 = 0x6806;
+pub(super) const TOO_LOW_LEVEL: u16 = 0x6809;
+pub(super) const NOT_ENOUGH_GOLD: u16 = 0x680A;
+pub(super) const NO_ACADEMY: u16 = 0x680B;
+/// Who asked has left the game by the yes. The client has no text for it.
+pub(super) const CANT_FIND_LEADER: u16 = 0x680C;
+/// The client has no text for it.
+pub(super) const TIMEOUT: u16 = 0x680E;
+pub(super) const MEMBER_ALREADY: u16 = 0x680F;
+pub(super) const GUARDIANS_FULL: u16 = 0x6810;
+pub(super) const INVITE_REFUSED: u16 = 0x6811;
+/// The target, or who founds an academy, is in one already.
+pub(super) const IN_ANOTHER_ACADEMY: u16 = 0x6812;
+pub(super) const NO_SUCH_MEMBER: u16 = 0x6815;
+/// Only the leader may, or only the others.
+pub(super) const NOT_FOR_THIS_ROLE: u16 = 0x6816;
+pub(super) const INVALID_NOTICE: u16 = 0x6817;
+/// The target left an academy a day ago or less, or three as a guardian.
+pub(super) const LEFT_LATELY: u16 = 0x681E;
+/// The leader expelled an apprentice less than a day ago.
+pub(super) const EXPELLED_LATELY: u16 = 0x681F;
+/// The member that shall go came less than a day ago.
+pub(super) const TOO_NEW_TO_EXPEL: u16 = 0x6820;
+/// Who wants to leave came less than a day ago.
+pub(super) const TOO_NEW_TO_LEAVE: u16 = 0x6821;
+pub(super) const APPRENTICES_FULL: u16 = 0x6828;
+
+/// A line to the academy of who is in none, in 0xB025.
+pub(super) const NO_ACADEMY_TO_TALK_TO: u16 = 0x200F;

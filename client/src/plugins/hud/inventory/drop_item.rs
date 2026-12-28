@@ -31,6 +31,7 @@ use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::prelude::{InventoryOperationRequest, ItemDropRequest};
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::focus::{HudDialog, HudWindow};
@@ -270,7 +271,7 @@ pub fn sync_drop_confirm(
                     ));
                     plate.spawn((
                         Text::new(warning),
-                        text_font(8.0),
+                        text_font(font_index_px(0)),
                         TextColor(Color::srgb(0.95, 0.35, 0.35)),
                         TextLayout::justify(Justify::Center),
                         abs_node((20.0, 48.0, 260.0, 34.0), s),
@@ -278,7 +279,7 @@ pub fn sync_drop_confirm(
                     ));
                     plate.spawn((
                         Text::new(prompt.name.clone()),
-                        text_font(9.0),
+                        text_font(font_index_px(0)),
                         TextColor(Color::srgb(1.0, 0.85, 0.32)),
                         TextLayout::justify(Justify::Center),
                         abs_node((20.0, 86.0, 260.0, 16.0), s),
@@ -320,12 +321,12 @@ pub fn sync_drop_confirm(
                         spawned.with_children(|b| {
                             b.spawn((
                                 Text::new(ui_strings.get_or(key, fallback).to_string()),
-                                text_font(8.0),
+                                text_font(font_index_px(0)),
                                 TextColor(Color::WHITE),
                                 TextLayout::justify(Justify::Center),
                                 Node {
                                     position_type: PositionType::Absolute,
-                                    top: Val::Px(6.0 * s),
+                                    top: Val::Px(5.0 * s),
                                     width: Val::Percent(100.0),
                                     ..default()
                                 },

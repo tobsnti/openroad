@@ -59,7 +59,7 @@ use crate::assets::resinfo::interface_text::font_index_px;
 use crate::plugins::hud::scroll_bar::wheel_way;
 use crate::plugins::settings::options::{default_toggle, GameOptions};
 use crate::plugins::settings::persistence::{sroptionset_import_path, ImportOriginalSettings};
-use crate::plugins::settings::tooltip::{attach_tooltip, spawn_tooltip_line};
+use crate::plugins::settings::tooltip::attach_tooltip;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 /// Section header positions, pane-local (`ifoption_game.txt:31,50`).
@@ -578,9 +578,6 @@ pub(crate) fn spawn_game_pane(
     }
 
     spawn_import_button(pane, font);
-
-    // Hover-help footer, spanning the two scroll viewports' width.
-    spawn_tooltip_line(pane, font, GAME_SET_VIEWPORT.0, GAME_SET_VIEWPORT.2);
 }
 
 /// openroad-only control, stated as a deviation per ADR 0009: the original has

@@ -31,19 +31,26 @@ pub(crate) fn held_item(item: &Item, world: &World) -> Option<InventoryItem> {
     let refdata = world.refdata();
     let class = refdata.items().item_class(item.ref_id);
     let mut data = ItemTypeData::new_item(class, item.count, durability::left(item, refdata))?;
-    if let ItemTypeData::Equipment(equipment) = &mut data {
-        equipment.opt_level = item.plus;
-        equipment.variance = item.variance;
-        let cut = Some(item.max_durability_cut).filter(|cut| *cut > 0);
-        let cut = cut.map(|cut| MagicParam {
-            kind: LESS_DURABILITY,
-            value: cut.into(),
-        });
-        let blue = item.blue.iter().map(|value| MagicParam {
-            kind: value.option,
-            value: value.amount.into(),
-        });
-        equipment.mag_params = cut.into_iter().chain(blue).collect();
+    match &mut data {
+        ItemTypeData::Equipment(equipment) => {
+            equipment.opt_level = item.plus;
+            equipment.variance = item.variance;
+            let cut = Some(item.max_durability_cut).filter(|cut| *cut > 0);
+            let cut = cut.map(|cut| MagicParam {
+                kind: LESS_DURABILITY,
+                value: cut.into(),
+            });
+            let blue = item.blue.iter().map(|value| MagicParam {
+                kind: value.option,
+                value: value.amount.into(),
+            });
+            equipment.mag_params = cut.into_iter().chain(blue).collect();
+        }
+        ItemTypeData::Expendable {
+            assimilation_prob: Some(chance),
+            ..
+        } => *chance = item.plus,
+        _ => {}
     }
     let mut record = InventoryItem {
         slot: item.slot,
@@ -149,6 +156,26 @@ mod tests {
         };
         let shown: Vec<_> = shown.mag_params.iter().map(|p| (p.kind, p.value)).collect();
         assert_eq!(shown, [(3, 40), (11, 3), (5, 2)]);
+    }
+
+    #[test]
+    fn the_record_of_a_stone_has_its_chance() {
+        let mut row = vec!["0"; 161];
+        (row[1], row[9], row[10], row[11], row[12]) = ("6679", "3", "3", "11", "1");
+        let mut refdata = RefData::default();
+        refdata.add_items(&row.join("\t")).unwrap();
+        let world = World::new(Arc::new(MemoryStore::default()), refdata);
+        let stone = Item {
+            plus: 30,
+            ..item(6679)
+        };
+        let ItemTypeData::Expendable {
+            assimilation_prob, ..
+        } = held_item(&stone, &world).unwrap().data
+        else {
+            panic!("a stone is used up")
+        };
+        assert_eq!(assimilation_prob, Some(30));
     }
 
     /// A flute written as a stack, as it once was, is named with its class.

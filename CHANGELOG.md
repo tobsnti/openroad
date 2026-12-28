@@ -3,6 +3,29 @@
 One entry for each merge to `main`, the newest first. The pull request has the details,
 in German.
 
+## 2026-12-28 · [#587](https://github.com/tobsnti/openroad/pull/587) Robbers, costumes, taking gear apart
+
+- **Trade:** whoever carries goods meets robbers on the road, and monsters go for the transport
+  too. Goods know who bought them, so what was robbed can be loaded onto another transport.
+  Thieves may attack traders, hunters go after thieves, and a job gives experience.
+- **Market stalls:** the seller sits behind the stall, with its title in pink above the name.
+- **Alchemy:** magic stones give equipment blue values. The third page takes equipment apart into
+  elements and stones.
+- **Loot:** weapons, armour and jewellery sometimes fall with blue values, and those against burn,
+  shock, frost, poison and stun work.
+- **Combat:** walls of ice and fire take the blows until they break. Lightning fighters jump to the
+  place under the pointer, never through a wall. Who is stunned sways.
+- **Characters:** costumes can be worn and hide the armour, some with wings to fly on or with a
+  demon at the side. Who sits down is seen sitting, and berserk glows.
+- **Client:** the pages of the options can be read and used, keys can be changed, lists and camera
+  follow wheel and trackpad, Auto Run goes on, a gate opens from every side. Names and menus have
+  the original's size, and the chat takes /trade, /party, /guild and /SitDown. Buildings show their
+  baked light outside, too. You hear your own steps, and right is right.
+- **Launcher:** Start opens the game.
+- **Crowds:** the nearest players have a name and a voice first, and those at the back move with
+  fewer pictures. An arrival, a blow at many and a party cost the server less. The test world takes
+  hundreds of players from one machine.
+
 ## 2026-12-28 · [#584](https://github.com/tobsnti/openroad/pull/584) Fights between players, unions, trade
 
 - **Fights between players:** put on a cape and take on whoever wears another colour, with

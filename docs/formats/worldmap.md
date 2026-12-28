@@ -102,11 +102,18 @@ dungeon tiles are not used.
 | 2 | type: 1 = text label, 2 = icon |
 | 3 | `SN_ZONE_*` key (type 1) or ddj path (type 2) |
 | 4,5,6 | Korean area / label / map name (unused; the map linkage is col 8) |
-| 7 | link map id (> 0 on `city_*.ddj` rows = the world map's clickable city buttons; the art's lower ~30% is an empty name plate the city name renders into) |
+| 7 | link map id (> 0 on `city_*.ddj` rows = the world map's clickable city buttons; the art's lower ~30% is an empty name plate, and the capital's own label row stands on it) |
 | 8 | owning map id (0 = world map) |
 | 9,10 | region x,z — world-map POIs only; `-1 -1` on city maps |
 | 11,12 | du offset inside the region (world map; pz measured from the region's north edge — calibrate on playtest) or raw pixels on the city image |
-| 13,14 | icon size (0 for labels) |
+| 13,14 | icon size; for labels 14 is the font index (0 on every one, 12 px) |
+| 15-17 | label colour, red, green, blue (icons `0 0 0`) |
+| 18,19,20 | label face: shadow, bold, blur; the original draws 18 and 20 alike, black, one pixel right and down |
+
+An icon's point is its upper left corner. A label's point is the **middle of
+its upper edge**, and all labels lie over all icons
+[F OpenVSRO, e404152d5: the map's overlays]. The data say the same: the label
+rows of all six capitals lie within 2 px of the middle of their button.
 
 ## Deferred
 

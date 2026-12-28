@@ -1,0 +1,438 @@
+//! One bot: the log-in through the gateway and the agent, and the stay in the world.
+//!
+//! Idea: the same packets, in the same order, that `client/src/netcheck.rs` and
+//! the real client send (shard list, `LoginRequest`, agent login, character
+//! list, join, `GameReady`); the answers are read through `packets`. Whatever
+//! comes after the join is the scene's business (`scene.rs`).
+
+use std::collections::HashSet;
+use std::net::SocketAddr;
+use std::time::{Duration, Instant};
+
+use packets::agent::chat::{chat_type, ChatRequest};
+use packets::agent::prelude::{
+    AgentLoginRequest, AgentLoginResponse, CharacterActionRequest, CharacterJoinRequest,
+    CharacterJoinResponse, CharacterSelectionAction, CharacterSelectionActionRequest,
+    CharacterSelectionActionResponse, EmoteRequest, GameReady, GameResetComplete, MovementRequest,
+    CHARACTER_ACTION_SIT_STAND,
+};
+use packets::gateway::{ShardListRequest, ShardListResponse};
+use packets::login::{LoginRequest, LoginResponse};
+use packets::Packet;
+
+use crate::accounts::{Account, Place};
+use crate::fight::Fighter;
+use crate::link::{Link, LinkError};
+use crate::probe::{self, Probe};
+use crate::scene::{Action, CueAction, Rng, Scene, Start};
+
+/// The opcodes a bot in the world reacts to; every other packet is only counted.
+const CHARACTER_DATA_END: u16 = 0x34A6;
+const GAME_RESET: u16 = 0x34B5;
+/// An emote played by someone in sight; the first one starts a scene's clock (`start = "first_emote"`).
+const EMOTE_UPDATE: u16 = 0x3091;
+/// The bot's own animal; its first four bytes are the number `{mount}` stands for in a probe.
+const PET_DATA: u16 = 0x30C8;
+
+/// The content id the client falls back to when it cannot read the division info.
+const CONTENT_ID: u8 = 22;
+const STEP: Duration = Duration::from_secs(10);
+
+/// How long each part of the log-in took.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Timings {
+    pub gateway: Duration,
+    pub agent: Duration,
+    pub join: Duration,
+}
+
+/// A bot in the world.
+pub struct Bot {
+    pub link: Link,
+    pub name: String,
+    pub timings: Timings,
+    /// Its part in the scene's fight.
+    pub fighter: Option<Fighter>,
+    rng: Rng,
+    sitting: bool,
+    chat_index: u8,
+    number: usize,
+    place: Option<Place>,
+    probe: Probe,
+    /// The opcodes that arrived since the probe's last frame went out.
+    seen: HashSet<u16>,
+    first_emote: Option<Instant>,
+    mount: Option<[u8; 4]>,
+    script: Vec<(Duration, CueAction)>,
+    script_next: usize,
+}
+
+/// A fresh Diffie-Hellman value per connection, from the clock and the bot's number.
+pub fn private_value(bot: u64, salt: u64) -> u32 {
+    let mut x = bot
+        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        .wrapping_add(salt)
+        .wrapping_add(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos() as u64),
+        );
+    x ^= x >> 30;
+    x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x ^= x >> 27;
+    (x >> 16) as u32 | 1
+}
+
+/// The next packet `pick` takes, within `within`; the others are dropped.
+fn expect<T>(
+    link: &mut Link,
+    within: Duration,
+    mut pick: impl FnMut(Packet) -> Option<T>,
+) -> Result<T, String> {
+    let end = Instant::now() + within;
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        match link.poll(left).map_err(|e: LinkError| e.to_string())? {
+            None => return Err("no answer in time".to_owned()),
+            Some((opcode, data)) => {
+                if let Some(found) = Packet::deserialize(opcode, data).ok().and_then(&mut pick) {
+                    return Ok(found);
+                }
+            }
+        }
+    }
+}
+
+fn send(link: &mut Link, packet: impl Into<Packet>) -> Result<(), String> {
+    link.send(packet).map_err(|e| e.to_string())
+}
+
+impl Bot {
+    /// Logs in and joins the first character of the account; returns when the
+    /// server has the bot's `GameReady`.
+    pub fn enter(
+        gateway: SocketAddr,
+        account: &Account,
+        number: usize,
+        scene: &Scene,
+    ) -> Result<Bot, String> {
+        let probe = Probe::new(probe::parse(&account.probe)?);
+        let started = Instant::now();
+        let mut link =
+            Link::connect(gateway, private_value(number as u64, 1)).map_err(|e| e.to_string())?;
+        send(&mut link, ShardListRequest)?;
+        let shard = expect(&mut link, STEP, |p| match p {
+            Packet::ShardListResponse(ShardListResponse { shards, .. }) => shards
+                .iter()
+                .find(|s| s.is_operating)
+                .or(shards.first())
+                .map(|s| s.id),
+            _ => None,
+        })?;
+        send(
+            &mut link,
+            LoginRequest {
+                content_id: CONTENT_ID,
+                username: account.user.clone(),
+                password: account.password.clone(),
+                shard_id: shard,
+            },
+        )?;
+        let info = expect(&mut link, STEP, |p| match p {
+            Packet::LoginResponse(LoginResponse { login_info, .. }) => Some(login_info),
+            _ => None,
+        })?
+        .ok_or("the gateway refused the login")?;
+        let gateway_time = started.elapsed();
+        drop(link);
+
+        let agent: SocketAddr = format!("{}:{}", info.agent_ip, info.agent_port)
+            .parse()
+            .map_err(|e| format!("agent address {}:{}: {e}", info.agent_ip, info.agent_port))?;
+        let started = Instant::now();
+        let mut link =
+            Link::connect(agent, private_value(number as u64, 2)).map_err(|e| e.to_string())?;
+        send(
+            &mut link,
+            AgentLoginRequest {
+                token: info.agent_token,
+                username: account.user.clone(),
+                password: account.password.clone(),
+                content_id: CONTENT_ID,
+                mac_address: [0; 6],
+            },
+        )?;
+        let ok = expect(&mut link, STEP, |p| match p {
+            Packet::AgentLoginResponse(AgentLoginResponse { error_code, .. }) => Some(error_code),
+            _ => None,
+        })?;
+        if let Some(code) = ok {
+            return Err(format!("the agent refused the login: code {code}"));
+        }
+        send(
+            &mut link,
+            CharacterSelectionActionRequest {
+                action: CharacterSelectionAction::List,
+                name: None,
+                create: None,
+            },
+        )?;
+        let name = expect(&mut link, STEP, |p| match p {
+            Packet::CharacterSelectionActionResponse(CharacterSelectionActionResponse {
+                action: CharacterSelectionAction::List,
+                characters,
+                ..
+            }) => Some(characters.and_then(|c| c.characters.into_iter().next().map(|c| c.name))),
+            _ => None,
+        })?
+        .ok_or("the account has no character")?;
+        let agent_time = started.elapsed();
+
+        let started = Instant::now();
+        send(
+            &mut link,
+            CharacterJoinRequest {
+                character_name: name.clone(),
+            },
+        )?;
+        let joined = expect(&mut link, STEP, |p| match p {
+            Packet::CharacterJoinResponse(CharacterJoinResponse { result, .. }) => Some(result),
+            _ => None,
+        })?;
+        if joined != 1 {
+            return Err(format!("the join of {name} was refused: result {joined}"));
+        }
+        // The world follows as a stream; GameReady goes out once its last packet is in.
+        let end = Instant::now() + STEP;
+        let mut seen = HashSet::new();
+        let mut mount = None;
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            match link.poll(left).map_err(|e| e.to_string())? {
+                None => return Err("the world did not arrive".to_owned()),
+                Some((CHARACTER_DATA_END, _)) => break,
+                Some((opcode, data)) => {
+                    seen.insert(opcode);
+                    if opcode == PET_DATA && data.len() >= 4 {
+                        mount = Some([data[0], data[1], data[2], data[3]]);
+                    }
+                }
+            }
+        }
+        send(&mut link, GameReady)?;
+        Ok(Bot {
+            link,
+            name,
+            rng: Rng::new(number as u64),
+            sitting: false,
+            chat_index: 0,
+            number,
+            place: account.place,
+            probe,
+            seen,
+            first_emote: None,
+            mount,
+            script: scene.script(number),
+            script_next: 0,
+            fighter: None,
+            timings: Timings {
+                gateway: gateway_time,
+                agent: agent_time,
+                join: started.elapsed(),
+            },
+        })
+    }
+
+    /// Reads for `wait`, answers what the server asks of every client, and
+    /// returns how many packets came in.
+    pub fn listen(&mut self, wait: Duration) -> Result<u64, String> {
+        let before = self.link.received;
+        let end = Instant::now() + wait;
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            match self.link.poll(left).map_err(|e| e.to_string())? {
+                None => break,
+                Some((opcode, data)) => {
+                    self.seen.insert(opcode);
+                    if let Some(fighter) = &mut self.fighter {
+                        fighter.hear(Instant::now(), opcode, &data);
+                    }
+                    match opcode {
+                        PET_DATA if data.len() >= 4 => {
+                            self.mount = Some([data[0], data[1], data[2], data[3]])
+                        }
+                        GAME_RESET => send(&mut self.link, GameResetComplete)?,
+                        CHARACTER_DATA_END => send(&mut self.link, GameReady)?,
+                        EMOTE_UPDATE => {
+                            self.first_emote.get_or_insert_with(Instant::now);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        Ok(self.link.received - before)
+    }
+
+    /// What a bot does once, as it stands in the world: it faces the centre of the scene.
+    pub fn start(&mut self, scene: &Scene) -> Result<(), String> {
+        let (Some(at), true) = (self.place, scene.face_step > 0.0) else {
+            return Ok(());
+        };
+        let (dx, dz) = (f64::from(scene.x) - at.x, f64::from(scene.z) - at.z);
+        let length = dx.hypot(dz);
+        if length < 1.0 {
+            return Ok(());
+        }
+        let step = scene.face_step.min(length);
+        let (x, z) = (
+            (at.x + dx / length * step).round() as i32,
+            (at.z + dz / length * step).round() as i32,
+        );
+        send(
+            &mut self.link,
+            MovementRequest::ToLocation {
+                region: at.region,
+                x,
+                y: at.y.round() as i32,
+                z,
+            },
+        )
+    }
+
+    /// The frames of the probe that are due.
+    pub fn play_probe(&mut self, now: Instant) -> Result<(), String> {
+        if self.probe.done() {
+            return Ok(());
+        }
+        let seen = &self.seen;
+        let frames = self
+            .probe
+            .ready(now, |opcode| seen.contains(&opcode), self.mount);
+        if !frames.is_empty() {
+            self.seen.clear();
+        }
+        for (opcode, body) in frames {
+            self.link
+                .send_frame(opcode, body)
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// When the scene's clock began to run.
+    fn signal(&self, scene: &Scene, ready: Option<Instant>) -> Option<Instant> {
+        match scene.start {
+            Start::Ready => ready,
+            Start::FirstEmote => self.first_emote,
+        }
+    }
+
+    /// What it does in the fight now.
+    pub fn fight(
+        &mut self,
+        now: Instant,
+        scene: &Scene,
+        ready: Option<Instant>,
+    ) -> Result<(), String> {
+        let signal = self.signal(scene, ready);
+        let frames = self.fighter.iter_mut().flat_map(|f| f.act(now, signal));
+        for packet in frames {
+            send(&mut self.link, packet)?;
+        }
+        Ok(())
+    }
+
+    /// The cues of the script that are due, `start` seconds after which the clock runs.
+    pub fn play_script(
+        &mut self,
+        now: Instant,
+        scene: &Scene,
+        ready: Option<Instant>,
+    ) -> Result<(), String> {
+        let Some(start) = self.signal(scene, ready) else {
+            return Ok(());
+        };
+        while let Some((at, cue)) = self.script.get(self.script_next).cloned() {
+            if now < start + at {
+                break;
+            }
+            self.script_next += 1;
+            match cue {
+                CueAction::Emote(emote) => send(&mut self.link, EmoteRequest { emote })?,
+                CueAction::Say(line) => self.say(line)?,
+                CueAction::Sit if !self.sitting => self.toggle_sitting()?,
+                CueAction::Stand if self.sitting => self.toggle_sitting()?,
+                CueAction::Sit | CueAction::Stand => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn say(&mut self, line: String) -> Result<(), String> {
+        self.chat_index = self.chat_index.wrapping_add(1);
+        let request = ChatRequest {
+            chat_type: chat_type::ALL,
+            chat_index: self.chat_index,
+            receiver: None,
+            message: line,
+        };
+        send(&mut self.link, request)
+    }
+
+    /// The number of this bot in the order of the accounts.
+    pub fn number(&self) -> usize {
+        self.number
+    }
+
+    /// A random number of milliseconds in `0..=most`, to keep the bots' beats apart.
+    pub fn jitter(&mut self, most: u64) -> u64 {
+        u64::from(self.rng.next()) % (most + 1)
+    }
+
+    /// One decision of the scene, carried out.
+    pub fn act(&mut self, scene: &Scene) -> Result<Action, String> {
+        let action = scene.action(self.rng.next());
+        match action {
+            Action::Stand => {}
+            Action::Walk => {
+                if self.sitting {
+                    self.toggle_sitting()?;
+                }
+                let x = scene.x + self.rng.between(-scene.radius, scene.radius);
+                let radius_z = scene.radius_z.unwrap_or(scene.radius);
+                let z = scene.z + self.rng.between(-radius_z, radius_z);
+                let region = scene.region;
+                send(
+                    &mut self.link,
+                    MovementRequest::ToLocation {
+                        region,
+                        x,
+                        y: scene.y,
+                        z,
+                    },
+                )?;
+            }
+            Action::Sit => self.toggle_sitting()?,
+            Action::Say => {
+                let line = scene.say[self.rng.next() as usize % scene.say.len()].clone();
+                self.say(line)?;
+            }
+            Action::Emote => {
+                let emote = scene.emotes[self.rng.next() as usize % scene.emotes.len()];
+                send(&mut self.link, EmoteRequest { emote })?;
+            }
+        }
+        Ok(action)
+    }
+
+    fn toggle_sitting(&mut self) -> Result<(), String> {
+        self.sitting = !self.sitting;
+        send(
+            &mut self.link,
+            CharacterActionRequest {
+                action: CHARACTER_ACTION_SIT_STAND,
+            },
+        )
+    }
+}

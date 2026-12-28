@@ -31,19 +31,25 @@ pub fn game_time(step: u64) -> (u16, u8, u8) {
     (day, (minutes / 60 % 24) as u8, (minutes % 60) as u8)
 }
 
-/// `unix_seconds` in the original's packing: years since 2000 in six bits,
-/// then month, day, hour, minute and second.
-pub fn server_time(unix_seconds: u64) -> ServerTime {
+/// The year, month, day, hour, minute and second of `unix_seconds`.
+pub fn civil_time(unix_seconds: u64) -> [u32; 6] {
     let (days, of_day) = (unix_seconds / 86_400, unix_seconds % 86_400);
     let (year, month, day) = civil_date(days as i64);
-    let fields = [
-        (year - 2000) as u32,
+    [
+        year as u32,
         month,
         day,
         (of_day / 3600) as u32,
         (of_day / 60 % 60) as u32,
         (of_day % 60) as u32,
-    ];
+    ]
+}
+
+/// `unix_seconds` in the original's packing: years since 2000 in six bits,
+/// then month, day, hour, minute and second.
+pub fn server_time(unix_seconds: u64) -> ServerTime {
+    let mut fields = civil_time(unix_seconds);
+    fields[0] = fields[0].wrapping_sub(2000);
     let packed = fields
         .iter()
         .zip([0, 6, 10, 15, 20, 26])

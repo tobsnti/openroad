@@ -42,8 +42,8 @@ table and the macro disagree, so coverage stays honest.
 ## What is *not* in this ledger
 
 The original client dispatches **320** opcodes and the vSRO GameServer **172**; both tables
-were read out of the binaries themselves. **241 of those appear nowhere in this file** — see
-[`opcodes-unmodelled.md`](opcodes-unmodelled.md), which also lists the 19 that already have
+were read out of the binaries themselves. **145 of those appear nowhere in this file** — see
+[`opcodes-unmodelled.md`](opcodes-unmodelled.md), which also lists the 5 that already have
 captured frames and can therefore be settled without a server session.
 
 One routing property from the same measurement, because it changes how the numbers read: the
@@ -239,9 +239,6 @@ unverified (see the struct docs in `agent/ingame.rs`).
 | `0x7081` | ExchangeInviteRequest | C→S | wired | funnel |
 | `0x70F3` | GuildInviteRequest | C→S | wired | funnel |
 | `0x7472` | AcademyInviteRequest | C→S | wired | funnel |
-| `0x7477` | AcademyNoticeEditRequest | C→S | wired | academy notice edit, `strS strS` |
-| `0x747D` | AcademyMatchListRequest | C→S | wired | matching-board page request, one byte |
-| `0xB47D` | AcademyMatchListResponse | S→C | experimental | arms typed; the record block stays raw until a capture names it |
 | `0xB081` | ExchangeInviteResponse | S→C | wired | inviter-side ack `{success, uid}` |
 
 Not wired: `0xB060` party-ack — **but the premise for leaving it unwired is false.** The original
@@ -367,9 +364,10 @@ Landed with `feat/ui-windows` (PR #81): NPC dialog, teleporter, storage, repair.
 | `0xB168` | StoreBuyBackResponse | S→C | wired | the refusal alone, `{u8 2, u16 code}`; a buy-back that went through is answered on `0xB034`, sub-op 34 `[F OpenVSRO, e404152d5]`; no capture |
 | `0x7150` | AlchemyReinforceRequest | C→S | wired | alchemy box elixir fuse, `{u8 tag = 2, u8 type, u8 count, u8[] slots}`, type 3 for an elixir and 8 for an advanced one `[F OpenVSRO, 3fd41c714]`; a bare `{u8 1}` cancels. The slot list leads with the equipment slot. **Capture-verified** (2026-10-26, proxy between an original client and a private 1.188 server): `02 03 02 32 34` for a fuse without Lucky Powder and `02 03 03 32 35 34` for the retry with it — byte for byte what our encoder emits. So the third byte is a count, Lucky Powder is the third entry of that list rather than an optional field, and type 3 is on the wire instead of inferred from the enum |
 | `0xB150` | AlchemyReinforceResponse | S→C | wired | `{u8 result, result == 2 ? u16 code : u8 action, action == 2 ? u8 A, u8 slot (+ u8 C when A == 0) + item record}`. The refusal, success and failure arms all have wire evidence now; **breakdown** (`C != 0`) and the cancel `01 01` have none, the client and the server's source agree on them `[F OpenVSRO, 3fd41c714]`. The two frames of the same shield differ by exactly the `C` byte — the failed one carries it, the successful one does not — which is where this layout put it while it was still a reading of the client alone. No level or durability delta: the client diffs the item it had, and the capture agrees (both acks carry the full record) |
-| `0x7151` | AlchemyStoneRequest | C→S | wired | alchemy box stone fuse, the same four fields with the stone kind (4 magic / 5 attribute) in the selector's place; the kind comes from the material's itemdata row. Our server refuses a magic stone with `0x5410`, and keeps it, if its value comes to nothing there yet: a resistance, or what helps or protects a later fuse |
+| `0x7151` | AlchemyStoneRequest | C→S | wired | alchemy box stone fuse, the same four fields with the stone kind (4 magic / 5 attribute) in the selector's place; the kind comes from the material's itemdata row. A stone for what helps in alchemy (Immortal, Steady, Lucky, Astral, Attribute Assimilation) adds one time of it, six at most `[F OpenVSRO, e404152d5]`. Our server refuses a magic stone with `0x5410`, and keeps it, if its value comes to nothing there yet, as a resistance to zombie, disease, sleep, fear or bleeding does |
 | `0xB151` | AlchemyStoneResponse | S→C | wired | the same body as `0xB150` minus the breakdown flag: a stone attach always returns a record, so it cannot destroy the item. A stone that did not take is no failure arm but the refusal `0x5423` `[F OpenVSRO, e404152d5]` |
-| `0x7155` | Alchemy7155Request | C→S | wired | **four-tab window**, *Disjoint* and *Manufacture* — the opcode carries two verbs, which is why the type is named after it and not after one of them. The family's grammar: `{u8 action = 2, u8 AlchemyType, u8 count, u8[count] slots}`, `action = 1` is the window closing on an open operation; any other action, and a body that does not end on the last slot, is kept whole. The type byte is **[V]** — 1 disjoin (`@00821250`), 2 manufacture (`@008213b0`), two shape-identical builders differing in that byte alone. No frame of this opcode has been captured, so the body lengths (4 B for a one-slot *Disjoint*, 8 B for a five-slot *Manufacture*) follow from the grammar, not from the wire: neither button could be triggered on the original client and `packet_dump/` holds no `0x7155.log`. *Fuse* is the alchemy box's button and sends `0x7150`/`0x7151` instead |
+| `0x7155` | Alchemy7155Request | C→S | wired | **four-tab window**, *Disjoint* and *Manufacture* — the opcode carries two verbs, which is why the type is named after it and not after one of them. The family's grammar: `{u8 action = 2, u8 AlchemyType, u8 count, u8[count] slots}`, `action = 1` is the window closing on an open operation; any other action, and a body that does not end on the last slot, is kept whole. The type byte is **[V]** — 1 disjoin (`@00821250`), 2 manufacture (`@008213b0`), two shape-identical builders differing in that byte alone. No frame of this opcode has been captured, so the body lengths (4 B for a one-slot *Disjoint*, 8 B for a five-slot *Manufacture*) follow from the grammar, not from the wire: neither button could be triggered on the original client and `packet_dump/` holds no `0x7155.log`. *Fuse* is the alchemy box's button and sends `0x7150`/`0x7151` instead. *Manufacture* names a tablet first and then its elements, and needs no luck `[F OpenVSRO, e404152d5]`; our server refuses *Disjoint* with `0x5806`, for nobody gets the material that it is for |
+| `0xB155` | Alchemy7155Response | S→C | wired | `{u8 result, result == 2 ? u16 code : u8 action, action == 2 ? u8 slot, u32 count}`: action 1 closes the operation, action 2 says how many pieces of the material or the recipe in `slot` are gone, and comes last. Our server refuses with code 3 and `0x5806` to `0x5814`, the last while a fuse waits. Read off the server's source `[F OpenVSRO, e404152d5]`; no capture |
 | `0x704F` | CharacterActionRequest | C→S | wired | posture/gait, one byte, from the action window's two toggle slots; sit/stand also from `KeySitStand` (`N`). `4` = sit/stand toggle is capture-verified (7 frames off the **original** client, `capture-orig/` proxy chain); `2` walk has two frames from an undocumented session, `3` run is in **no** capture; OpenVSRO takes both as that (see the type). No answer of its own: the change comes as `0x30BF` kind 1 |
 | `0x7157` | AlchemyDismantleRequest | C→S | wired | take equipment apart, `{u8 SlotCount, u8[] Slots}` — the family's **only** published body. The slots name one piece of equipment and not the rondo it takes, which the server finds in the bag `[F OpenVSRO, e404152d5]`; no capture |
 | `0xB157` | AlchemyDismantleResponse | S→C | wired | `{u8 result, if result == 2 u16 errorCode}`. It comes last: each element and stone is told before it with an `0xB034` of sub-op 14, then the rondo and the equipment that are gone. Our server refuses with codes 2 and 3 and `0x5806` to `0x5817`, which it takes from the original `[F OpenVSRO, e404152d5]`; no capture |
@@ -498,6 +496,48 @@ captured body length. Details:
 |---|---|---|---|---|
 | `0x385F` | SiegeUpdate | S→C | experimental | sub 0 fortress list (capture-verified), sub 0x34 application-period end, everything else raw |
 
+## Academy (`packets/src/agent/academy.rs`, `academy_match.rs`)
+
+A leader, two guardians and five apprentices. Captured are the refusal `02 03 00` of an
+invite and an empty page of the board, `01 00 00 00` [V capture, peer vSRO], and `0x747D`
+of the original client. All else is `[F OpenVSRO, e404152d5]`. The acks `0xB472` to `0xB477`
+have the guild ack form. A refusal has its text in group 29 of the client's table, such as
+`0x680F` for a character that has an academy already.
+
+| Opcode | Name | Direction | Status | Notes |
+|---|---|---|---|---|
+| `0x7470` | AcademyCreationRequest | C→S | experimental | `u32` unique id of the NPC |
+| `0x7471` | AcademyDisbandRequest | C→S | experimental | empty |
+| `0x7473` | AcademyExpelRequest | C→S | experimental | the member's name |
+| `0x7474` | AcademyLeaveRequest | C→S | experimental | empty |
+| `0x7475` | AcademyGraduateRequest | C→S | experimental | what an apprentice thinks of the academy, `0` to `4` for the best |
+| `0x7476` | AcademyForcedGraduationRequest | C→S | experimental | the member's name |
+| `0x7477` | AcademyNoticeEditRequest | C→S | experimental | title and text |
+| `0x7478` | AcademyRankingRequest | C→S | experimental | `u32` unique id of the NPC |
+| `0xB470` | AcademyCreationResponse | S→C | experimental | `1` and the academy, or `2` and a `u16` code. After `0x681C` also a `u32`: the seconds until the character may found one again |
+| `0xB471` | AcademyDisbandAck | S→C | experimental | as the others, after `0x681D` also the seconds until the academy may end |
+| `0xB472` | AcademyInviteAck | S→C | wired | the answer to `0x7472`, above under the invites |
+| `0xB473` | AcademyExpelAck | S→C | experimental | |
+| `0xB474` | AcademyLeaveAck | S→C | experimental | |
+| `0xB475` | AcademyGraduateAck | S→C | experimental | |
+| `0xB476` | AcademyForcedGraduationAck | S→C | experimental | |
+| `0xB477` | AcademyNoticeEditAck | S→C | experimental | |
+| `0xB478` | AcademyRankingResponse | S→C | experimental | all academies with honor at once, each with its place, its leader and the guild of the leader |
+| `0x3C81` | AcademyData | S→C | experimental | the academy and its members, at every entry into the world. A character without an academy gets none |
+| `0x3C80` | AcademyUpdate | S→C | experimental | by its kind: `1` disbanded, `2` a new member, `3` one less, `4` one graduated, `5` a field of a member, `7` the notice, `10` the player is in or was refused, `12` the honor rank, `13` where a member is |
+| `0x747A` | AcademyMatchCreationRequest | C→S | experimental | an entry: its number, the academy, whom it looks for (`1` apprentices, `2` guardians), a title |
+| `0x747B` | AcademyMatchEditedRequest | C→S | experimental | the same |
+| `0x747C` | AcademyMatchDeleteRequest | C→S | experimental | the number of the entry |
+| `0x747D` | AcademyMatchListRequest | C→S | wired | the page |
+| `0x747E` | AcademyMatchJoinRequest | C→S | experimental | the number of the entry |
+| `0x747E` | AcademyMatchJoinNotify | S→C | experimental | who asks, for the leader. S→C in the 0x7xxx range, from the original client's handler |
+| `0x347F` | AcademyMatchJoinResponse | C→S | experimental | the two numbers of the question, and `1` yes or `0` no. C→S in the 0x3xxx range, from the original client's builder |
+| `0xB47A` | AcademyMatchCreationResponse | S→C | experimental | the entry, and how many graduated from the academy |
+| `0xB47B` | AcademyMatchEditedResponse | S→C | experimental | the entry |
+| `0xB47C` | AcademyMatchDeleteResponse | S→C | experimental | the number of the entry |
+| `0xB47D` | AcademyMatchListResponse | S→C | wired | a page. The client takes its first entry for the one of its own academy |
+| `0xB47E` | AcademyMatchJoinAck | S→C | experimental | how the question ended: `1` yes, `0` no, `2` without an answer |
+
 ## Party (wired — EP-14 #96)
 
 Two statements that used to stand here were measured and are false: the family
@@ -612,6 +652,10 @@ of `0x70E2`, and the first form of `0x34D5`. The codes are in `job_error`.
 | `0xB0E2` | JobLeaveResponse | S→C | wired | `01`; or `02`, `u16` code, captured once (`020300`) |
 | `0x70E3` | JobAliasRequest | C→S | experimental | `u32` unique id of the master, `u8 kind`: 0 asks whether the alias is free, 1 takes it; the alias |
 | `0xB0E3` | JobAliasResponse | S→C | experimental | `01`, `u8 kind`, the alias; or `02`, `u16` code, `u8 kind`, the alias |
+| `0x70E4` | JobRankingRequest | C→S | experimental | `u32` unique id of the master, `u8 job`, `u8 kind`: 0 the best by their level, 1 by what they earned |
+| `0xB0E4` | JobRankingResponse | S→C | experimental | `01`, `u8 job`, `u8 kind`, `u8` count, the rows: `u8` rank, alias, `u8` level, then at kind 0 `u32` experience and `u8` origin (0 Chinese, 1 European), at kind 1 `u32` earned; or `02`, `u16` code, `u8 job`, `u8 kind` |
+| `0x70E5` | JobRewardRequest | C→S | experimental | `u32` unique id of the master, `u8 kind`: 0 asks what a thief or a hunter has earned, 1 takes it |
+| `0xB0E5` | JobRewardResponse | S→C | experimental | `01`, `u8 kind`, `u32` gold; or `02`, `u16` code, `u8 kind` |
 | `0x70E6` | JobHistoryRequest | C→S | wired | `u32` unique id of the master, captured twice (`00000000`, `57010000`) |
 | `0xB0E6` | JobHistoryResponse | S→C | wired | `01`, then `u8` level and `u32` experience of the trader, the thief and the hunter `[I]` for the order; or `02`, `u16` code, captured twice (`020300`) |
 | `0x30E6` | JobProgressUpdate | S→C | experimental | `u8` job, `u8` level, `u32` experience of the player in it, to that player alone |

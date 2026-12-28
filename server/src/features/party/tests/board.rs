@@ -56,12 +56,6 @@ fn answer_of(world: &mut World, session: SessionId, opcode: u16) -> Vec<u8> {
     last.1
 }
 
-/// `02` and the code.
-pub(super) fn refusal(code: u16) -> Vec<u8> {
-    let [low, high] = code.to_le_bytes();
-    vec![2, low, high]
-}
-
 fn page(world: &mut World, session: SessionId, page_index: u8) -> PartyMatchListPage {
     send(world, session, PartyMatchListRequest { page_index });
     let body = answer_of(world, session, 0xB06C);

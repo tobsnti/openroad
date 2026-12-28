@@ -5,8 +5,8 @@
 //! streamed leaf meshes `Pickable`, put `MeshPickingCamera` on the game camera,
 //! and give each `RemoteEntity` root a `Hovered` component that picking bubbles
 //! hover state up to. From there:
-//!  - [`update_hover_target`] resolves which root is hovered (players only while
-//!    Shift is held, so the ground stays clickable), writing [`HoveredEntity`];
+//!  - [`update_hover_target`] resolves which root is hovered (the fallen only
+//!    while Shift is held), writing [`HoveredEntity`];
 //!  - [`update_selection`] promotes a left-click into the persistent
 //!    [`SelectedEntity`];
 //!  - [`apply_highlights`] drives a subtle fresnel rim and a glow on the union
@@ -29,10 +29,10 @@ use crate::assets::bmt::rim::{rim_settings, RimExtension, SroRimMaterial};
 use crate::assets::bmt::sheen::SroSheenMaterial;
 use crate::net::out::NetOut;
 use crate::plugins::camera::PlayerCamera;
-use crate::plugins::combat::{AttackOrder, Dying, PickupOrder};
+use crate::plugins::combat::{AttackOrder, Dying, Fallen, PickupOrder};
 use crate::plugins::config::selection::{HighlightColors, SelectionDecalColors};
 use crate::plugins::config::ClientConfig;
-use crate::plugins::cos::{interacts_as_character, CosEntity};
+use crate::plugins::cos::{interacts_as_character, CosEntity, RiderOf};
 use crate::plugins::foes::Foes;
 use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::nav::decal::{decal_mesh, NavMeshDecal};
@@ -43,7 +43,7 @@ use crate::scenes::SceneState;
 
 // --- Selection state --------------------------------------------------------
 
-/// The entity the cursor is currently over (players only while Shift is held);
+/// The entity the cursor is currently over (the fallen only while Shift is held);
 /// transient, recomputed every frame. Cleared when nothing valid is hovered.
 #[derive(Resource, Default)]
 pub struct HoveredEntity(pub Option<Entity>);
@@ -379,41 +379,30 @@ fn untarget_dying_entities(
     }
 }
 
-/// Resolve which hovered root is the effective target: NPCs/monsters always
-/// count, characters only while Shift is held or if they have a stall, which is
-/// there to be clicked; nothing while the chat input is focused.
-///
-/// "Character" is [`interacts_as_character`], which counts a COS as one — a pet
-/// grabbing the hover as you walk past it is the same nuisance a player would
-/// be, and is why Shift gates them both.
+/// Resolve which hovered root is the effective target. A plain click takes any
+/// character, player and COS included; the fallen only count while Shift is held,
+/// so that a body on the ground catches no click meant for the ground. A click on
+/// a COS somebody sits on means the rider. The one under the player itself is
+/// none: it is in the way of every step it is told to take.
+/// Nothing while the chat input is focused. [F OpenVSRO, e404152d5]
 fn update_hover_target(
     keys: Res<ButtonInput<KeyCode>>,
     chat: Res<ChatState>,
-    entities: Query<(
-        Entity,
-        &Hovered,
-        &RemoteEntity,
-        Has<CosEntity>,
-        Has<StallOwner>,
-    )>,
+    entities: Query<(Entity, &Hovered), With<RemoteEntity>>,
+    riders: Query<(Entity, &RiderOf)>,
+    own: Query<(), With<Player>>,
+    fallen: Query<(), With<Fallen>>,
     mut hovered: ResMut<HoveredEntity>,
 ) {
-    let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-    let target = if chat.input_open {
-        None
-    } else {
-        entities
-            .iter()
-            .find_map(|(entity, hov, kind, is_cos, has_stall)| {
-                if !hov.0 {
-                    return None;
-                }
-                if interacts_as_character(kind, is_cos) && !has_stall {
-                    return shift.then_some(entity);
-                }
-                Some(entity)
-            })
-    };
+    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    let under = entities.iter().find(|(_, hover)| hover.0);
+    let target = under
+        .filter(|_| !chat.input_open)
+        .map(|(entity, _)| {
+            let rider = riders.iter().find(|(_, mount)| mount.0 == entity);
+            rider.map_or(entity, |(rider, _)| rider)
+        })
+        .filter(|&who| !own.contains(who) && (shift || !fallen.contains(who)));
     if hovered.0 != target {
         hovered.0 = target;
     }
@@ -781,7 +770,6 @@ pub fn apply_selection_colors(
 mod tests {
     use super::*;
     use crate::plugins::capes::WornCape;
-    use crate::plugins::combat::Fallen;
     use crate::plugins::cursor::interactions::npcs::TalkOrder;
     use crate::plugins::net::entities::NetworkEntities;
     use crate::plugins::player::Player;
@@ -811,6 +799,47 @@ mod tests {
         let shown = world.get::<MeshMaterial3d<SroRimMaterial>>(mesh).unwrap();
         let shown = world.resource::<Assets<SroRimMaterial>>().get(&shown.0);
         assert_eq!(shown.unwrap().base.emissive_texture, Some(texture));
+    }
+
+    /// What the pointer means when `root` is under it.
+    fn target_over(world: &mut World, root: Entity, shift: bool) -> Option<Entity> {
+        world.entity_mut(root).insert(Hovered(true));
+        let mut keys = ButtonInput::default();
+        if shift {
+            keys.press(KeyCode::ShiftLeft);
+        }
+        world.insert_resource(keys);
+        world.init_resource::<ChatState>();
+        world.init_resource::<HoveredEntity>();
+        world.run_system_cached(update_hover_target).unwrap();
+        world.entity_mut(root).insert(Hovered(false));
+        world.resource::<HoveredEntity>().0
+    }
+
+    #[test]
+    fn a_plain_click_takes_the_living_and_shift_the_fallen() {
+        let mut world = World::new();
+        for kind in [
+            RemoteEntity::Player,
+            RemoteEntity::Npc,
+            RemoteEntity::Monster,
+        ] {
+            let who = world.spawn(kind).id();
+            assert_eq!(target_over(&mut world, who, false), Some(who), "{kind:?}");
+        }
+        let body = world.spawn((RemoteEntity::Player, Fallen)).id();
+        assert_eq!(target_over(&mut world, body, false), None);
+        assert_eq!(target_over(&mut world, body, true), Some(body));
+    }
+
+    #[test]
+    fn a_click_on_a_ridden_beast_means_its_rider() {
+        let mut world = World::new();
+        let [theirs, mine] = [(); 2].map(|()| world.spawn(RemoteEntity::Npc).id());
+        let rider = world.spawn((RemoteEntity::Player, RiderOf(theirs))).id();
+        world.spawn((Player, RiderOf(mine)));
+        assert_eq!(target_over(&mut world, theirs, false), Some(rider));
+        assert_eq!(target_over(&mut world, mine, false), None);
     }
 
     /// The first click on another player selects it, and the second attacks it if it

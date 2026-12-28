@@ -21,13 +21,17 @@
 //! *structure* — which column carries what — is stable. The *values*
 //! (25/20/15/10 ...) are one archive's authoring and may be tuned. Every number
 //! this module reports therefore comes out of the row it was asked about: the
-//! module holds column indices and type ids, never a probability.
+//! module holds column indices and type ids, never a probability. The one that no row
+//! has is [`LUCK`].
 //!
 //! Stated deviation: the vanilla alchemy box shows no percentage. Its `resinfo`
 //! pages declare no such control, and `textuisystem.txt` ships no key that
 //! formats one. Showing the number is ours; the number itself stays the data's.
 
+use packets::agent::character_data::MagicParam;
+
 use crate::assets::textdata::itemdata::ItemDataRow;
+use crate::assets::textdata::magicoption::LUCKY;
 use crate::plugins::textdata::ClientMagicOptions;
 
 /// `Param<n>` as the big-endian byte view of the signed int: the alchemy rows
@@ -63,6 +67,10 @@ const LADDER_PARAMS: [usize; 3] = [2, 3, 4];
 /// `[12,0,0,0]`). A row with only one list leaves the other at `-1` or `0`.
 const TYPE_GATE_PARAMS: [usize; 2] = [1, 5];
 
+/// What the blue value "Lucky" adds to the chance of an elixir, in percentage points
+/// [F OpenVSRO, e404152d5].
+const LUCK: u32 = 5;
+
 /// What the data says about one (equipment, elixir, powder) combination.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReinforceChance {
@@ -73,6 +81,21 @@ pub struct ReinforceChance {
     /// points, which the server adds `[F OpenVSRO, 3fd41c714]`. A second figure,
     /// so that the player sees what the powder is worth.
     pub powder_bonus: Option<u32>,
+    /// What the equipment adds by its own luck, in percentage points.
+    pub luck: Option<u32>,
+}
+
+impl ReinforceChance {
+    /// The chance of an elixir on equipment with these `blue` values. "Lucky" helps, and is
+    /// used up by it, if the elixir is not sure without.
+    pub fn with_luck(self, blue: &[MagicParam], magic_options: &ClientMagicOptions) -> Self {
+        let option = |value: &MagicParam| magic_options.get(value.kind);
+        let mut options = blue.iter().filter_map(option);
+        let sure = self.percent + self.powder_bonus.unwrap_or(0) >= 100;
+        let lucky = !sure && options.any(|option| option.is(LUCKY));
+        let luck = lucky.then_some(LUCK);
+        Self { luck, ..self }
+    }
 }
 
 /// An ordinary elixir (TID `3.3.10.1`). The 192 *advanced* elixirs (TID
@@ -126,6 +149,7 @@ pub fn stone_chance(
     Some(ReinforceChance {
         percent,
         powder_bonus: None,
+        luck: None,
     })
 }
 
@@ -192,6 +216,7 @@ pub fn reinforce_chance(
     Some(ReinforceChance {
         percent,
         powder_bonus: powder.and_then(|powder| powder_bonus(equip, opt_level, powder)),
+        luck: None,
     })
 }
 
@@ -362,6 +387,28 @@ mod test {
         assert_eq!((mismatched.percent, mismatched.powder_bonus), (25, None));
         // and the bonus is never folded into the percentage
         assert_eq!(matched.percent + matched.powder_bonus.unwrap(), 35);
+    }
+
+    /// It helps every fuse that is not sure without it.
+    #[test]
+    fn the_luck_of_the_equipment_adds_five() {
+        let options = ClientMagicOptions::of(&[(59, "MATTR_LUCK", *b"luck")]);
+        let luck = |percent, powder_bonus, blue: &[u32]| {
+            let chance = ReinforceChance {
+                percent,
+                powder_bonus,
+                luck: None,
+            };
+            let blue = blue.iter().map(|kind| MagicParam {
+                kind: *kind,
+                value: 1,
+            });
+            chance.with_luck(&blue.collect::<Vec<_>>(), &options).luck
+        };
+        assert_eq!(luck(25, None, &[11, 59]), Some(5));
+        assert_eq!(luck(50, Some(49), &[59]), Some(5));
+        assert_eq!(luck(50, Some(50), &[59]), None);
+        assert_eq!(luck(25, None, &[11]), None);
     }
 
     /// Every number comes out of the row, so changing a column changes the

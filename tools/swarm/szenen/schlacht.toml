@@ -1,0 +1,59 @@
+# Red against blue on the meadow south of Jangan, where free battle is allowed: the accounts
+# rot… stand west of the middle and blau… east of it (`steht` in the world file). They put
+# on their capes, wait for an emote and then run at each other.
+name = "schlacht"
+region = 24744
+x = 960
+y = -49
+z = 700
+face_step = 6
+start = "first_emote"
+
+[fight]
+at = 0.4
+spread = 0.8
+beat_ms = [1500, 2500]
+
+[[fight.side]]
+prefix = "rot"
+cape = 1
+
+[[fight.side]]
+prefix = "blau"
+cape = 3
+
+[[fight.skills]]
+weapon = ["SWORD", "BLADE"]
+learn = [3, 30, 37, 38]
+strike = [[38, 8.0], [30, 4.0], [3, 3.0]]
+
+[[fight.skills]]
+weapon = ["SPEAR", "TBLADE"]
+learn = [41, 47, 53]
+strike = [[53, 5.0], [47, 3.0], [41, 4.0]]
+
+[[fight.skills]]
+weapon = ["BOW"]
+learn = [71, 80, 85]
+strike = [[85, 8.0], [80, 5.0], [71, 4.0]]
+
+# Ice, lightning and fire, a third of the bots each.
+[[fight.skills]]
+every = 3
+imbue = [90, 5.5]
+learn = [90, 104]
+strike = [[104, 4.0]]
+
+[[fight.skills]]
+every = 3
+from = 1
+imbue = [107, 5.5]
+learn = [107, 121]
+strike = [[121, 6.0]]
+
+[[fight.skills]]
+every = 3
+from = 2
+imbue = [124, 5.5]
+learn = [124, 138]
+strike = [[138, 4.0]]

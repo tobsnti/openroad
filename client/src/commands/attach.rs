@@ -139,10 +139,6 @@ impl AttachResource {
                 .skeleton
                 .as_ref()
                 .and_then(|s| world.resource::<Assets<BskAsset>>().get(s))
-                // The true root, composed from parent fields AND child lists:
-                // multi-root skeletons leave several bones with an empty
-                // parent field, so `find(is_empty)` picked an arbitrary one
-                // and lost the synthetic `[root]` transform (#280).
                 .and_then(|skeleton| skeleton.root_bone())
                 .map(|root| root.get_origin_matrix())
                 .unwrap_or_default();

@@ -12,6 +12,7 @@
 use bevy::prelude::*;
 
 pub mod action_slot;
+mod hit_sounds;
 mod leap;
 mod orbs;
 
@@ -109,6 +110,13 @@ pub enum HitcountSet {
     Part { own: bool },
 }
 
+/// Who strikes, and with which skill.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Blow {
+    pub attacker: Entity,
+    pub skill: u32,
+}
+
 /// One damage number to float above `anchor`, `delay` seconds from now.
 #[derive(Message, Clone)]
 pub struct DamagePopup {
@@ -153,6 +161,9 @@ pub struct DamagePopup {
     /// [`on_object_action_update`] still releases at `delay: 0.0`, because
     /// there is nothing to animate.
     pub knockdown: Option<KnockdownHit>,
+    /// What the damage came from, which is how it sounds. None of what an ailment
+    /// took, nor of the part somebody takes of a hit on another.
+    pub blow: Option<Blow>,
 }
 
 /// What a hit that threw its target carries: the arm, of which only
@@ -337,7 +348,9 @@ impl Plugin for CombatPlugin {
                     // server's absolute values or the prediction stacks on a
                     // number that already contains it — see `VitalsSet`.
                     on_object_action_update.in_set(VitalsSet::Predicted),
-                    leap::run_leaps.after(on_object_action_update),
+                    (leap::run_leaps, leap::trail_leaps)
+                        .chain()
+                        .after(on_object_action_update),
                     tell_refused_actions,
                     on_entity_state_update,
                     on_character_died,
@@ -357,7 +370,11 @@ impl Plugin for CombatPlugin {
             // to face its skill target), so they run in the Skills scene too
             .add_systems(
                 Update,
-                (expire_timed_effects, face_attack_targets)
+                (
+                    expire_timed_effects,
+                    face_attack_targets,
+                    hit_sounds::sound_hits,
+                )
                     .run_if(in_state(SceneState::GameWorld).or_else(in_state(SceneState::Skills))),
             );
     }
@@ -593,7 +610,8 @@ fn hold_for_unindexed_targets<M: Clone>(
 #[allow(clippy::too_many_arguments)]
 fn queue_damage_popups(
     damage: &DamageContent,
-    source_uid: Option<u32>,
+    // who struck, and with which skill
+    source: Option<(u32, u32)>,
     local_uid: Option<u32>,
     net: &NetworkEntities,
     transforms: &Query<&GlobalTransform>,
@@ -602,7 +620,11 @@ fn queue_damage_popups(
     commands: &mut Commands,
 ) -> Vec<QueuedPopup> {
     let mut queued: Vec<QueuedPopup> = Vec::new();
-    let source_is_local = source_uid.is_some() && local_uid == source_uid;
+    let source_is_local = source.is_some_and(|(uid, _)| local_uid == Some(uid));
+    let blow = source.and_then(|(uid, skill)| {
+        let attacker = net.get(uid)?;
+        Some(Blow { attacker, skill })
+    });
     for per_entity in &damage.entities {
         let target_is_local = local_uid == Some(per_entity.target);
         let set = if source_is_local {
@@ -650,6 +672,7 @@ fn queue_damage_popups(
                             killing_blow: false,
                             set,
                             knockdown: None,
+                            blow,
                         },
                     });
                 }
@@ -695,6 +718,7 @@ fn queue_damage_popups(
                     killing_blow,
                     set,
                     knockdown,
+                    blow,
                 },
             });
         }
@@ -879,7 +903,7 @@ fn on_object_action_update(
             .map(|damage| {
                 queue_damage_popups(
                     damage,
-                    Some(*source),
+                    Some((*source, *skill_id)),
                     local_uid,
                     &net,
                     &transforms,
@@ -1388,7 +1412,7 @@ fn on_skill_end(
                 };
                 let queued = queue_damage_popups(
                     damage,
-                    info.map(|i| i.source),
+                    info.map(|cast| (cast.source, cast.skill_id)),
                     local_uid,
                     &net,
                     &transforms,
@@ -1443,6 +1467,7 @@ fn on_ailment_damage(
             killing_blow: false,
             set: HitcountSet::Ailment,
             knockdown: None,
+            blow: None,
         });
     }
 }
@@ -1488,6 +1513,7 @@ fn on_part_taken(
                 killing_blow: *killing_blow,
                 set: HitcountSet::Part { own },
                 knockdown: None,
+                blow: None,
             });
         }
     }

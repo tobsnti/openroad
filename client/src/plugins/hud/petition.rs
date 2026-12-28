@@ -80,12 +80,14 @@ use packets::agent::letter::LetterDeleteRequest;
 use packets::agent::pet::PetRenameRequest;
 use packets::agent::spawn_reader::GuildTag;
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::error_text::{GUILD_JOIN_REFUSED, GUILD_QUESTION_EXPIRED};
+use crate::plugins::hud::chat::blocked::BlockOrder;
 use crate::plugins::hud::community::mailbox::PickedLetter;
 use crate::plugins::hud::focus::{HudDialog, HudWindow};
-use crate::plugins::hud::game_window::box_ground;
+use crate::plugins::hud::game_window::{box_ground, text_line};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{
     modal_plate_node, modal_scrim_node, plate_node, spawn_modal_frame,
@@ -195,6 +197,10 @@ const UNFRIEND_ASK: (&str, &str) = (
     "UIIT_MSG_FRIEND_IDDELET",
     "Will you delete [%s] in the friends list?",
 );
+const UNBLOCK_ASK: (&str, &str) = (
+    "UIIT_STT_BLOCKMAN_DELETE_WND",
+    "Delete [%s] from the block list?",
+);
 /// L2749.
 const DELETE_LETTER_ASK: (&str, &str) =
     ("UIIT_MSG_LETTER_LETTERDELETE", "Will you delete the note?");
@@ -225,6 +231,8 @@ pub enum Question {
     Friend(FriendQuestion),
     /// The player's own wish to part with a friend, before 0x7304 goes out.
     Unfriend { char_id: u32, name: String },
+    /// The player's own wish to take a name off a block list.
+    Unblock(BlockOrder),
     /// The player's own wish to delete the picked letter, before 0x730A goes out.
     DeleteLetter,
     /// The player's own wish to give a pet its name, before 0x7117 goes out.
@@ -511,6 +519,10 @@ pub fn sync_petition_dialog(
             ui_strings.get_or(UNFRIEND_ASK.0, UNFRIEND_ASK.1),
             &[name.as_str()],
         )],
+        Question::Unblock(order) => vec![format_template(
+            ui_strings.get_or(UNBLOCK_ASK.0, UNBLOCK_ASK.1),
+            &[order.name.as_str()],
+        )],
         Question::DeleteLetter => vec![ui_strings
             .get_or(DELETE_LETTER_ASK.0, DELETE_LETTER_ASK.1)
             .to_string()],
@@ -525,7 +537,7 @@ pub fn sync_petition_dialog(
 
     let text_font = TextFont {
         font: fonts.nine.clone().into(),
-        font_size: FontSize::Px(text_px(9.0, hud_scale())),
+        font_size: FontSize::Px(text_px(font_index_px(0), hud_scale())),
         ..default()
     };
     // Captured out of the button loop so the root can point Enter and Escape at
@@ -551,11 +563,8 @@ pub fn sync_petition_dialog(
                     for (index, line) in lines.iter().enumerate() {
                         plate.spawn((
                             Text::new(line.clone()),
-                            text_font.clone(),
                             TextColor(Color::WHITE),
-                            TextLayout::justify(Justify::Center),
-                            plate_node(message_rect(index, wider)),
-                            Pickable::IGNORE,
+                            text_line(&fonts, 0, Justify::Center, message_rect(index, wider)),
                         ));
                     }
 
@@ -636,7 +645,7 @@ fn on_petition_answer(
     mut pending: ResMut<PendingPetition>,
     mut picked: ResMut<PickedLetter>,
     mut guild: MessageWriter<GuildAction>,
-    mut jobs: MessageWriter<JobAction>,
+    (mut jobs, mut blocks): (MessageWriter<JobAction>, MessageWriter<BlockOrder>),
 ) {
     let Ok(answer) = answers.get(activate.entity) else {
         return;
@@ -660,6 +669,11 @@ fn on_petition_answer(
         Question::Unfriend { char_id, .. } => {
             if yes {
                 out.send(FriendRemoveRequest { char_id });
+            }
+        }
+        Question::Unblock(order) => {
+            if yes {
+                blocks.write(order);
             }
         }
         Question::DeleteLetter => {
@@ -826,8 +840,10 @@ mod test {
     // scope would be an unused import in a non-test build, which `make
     // warnings` rejects.
     use crate::net::connection::{AgentConnection, SilkroadConnection};
+    use crate::plugins::hud::chat::blocked::BlockList;
     use crate::plugins::hud::modal_dialog::{modal_interior, MODAL_BOTTOM, MODAL_SIDE, MODAL_TOP};
     use crate::plugins::net::entities::NetworkId;
+    use packets::agent::chat::WhisperBlockAction;
     use packets::agent::friend::FRIEND_DECLINED;
     use packets::agent::party::PartySetup;
     use packets::Packet;
@@ -1141,6 +1157,7 @@ mod test {
         .add_message::<Unavailable>()
         .add_message::<GuildAction>()
         .add_message::<JobAction>()
+        .add_message::<BlockOrder>()
         .add_systems(
             Update,
             (
@@ -1284,6 +1301,26 @@ mod test {
         };
         assert_eq!(sent(&mut app), [found]);
         assert_eq!(open_dialogs(&mut app), 0);
+    }
+
+    #[test]
+    fn a_name_comes_off_a_block_list_after_a_yes() {
+        let mut app = petition_app();
+        let order = BlockOrder {
+            list: BlockList::Chat,
+            action: WhisperBlockAction::Unblock,
+            name: "Devi".into(),
+        };
+        for (answer, sent) in [
+            (PetitionAnswer::Decline, vec![]),
+            (PetitionAnswer::Accept, vec![order.clone()]),
+        ] {
+            app.insert_resource(PendingPetition(Some(Question::Unblock(order.clone()))));
+            app.update();
+            press(&mut app, answer);
+            let mut messages = app.world_mut().resource_mut::<Messages<BlockOrder>>();
+            assert_eq!(messages.drain().collect::<Vec<_>>(), sent);
+        }
     }
 
     #[test]

@@ -451,6 +451,10 @@ pub struct GameOptions {
     /// Login-screen memory (`RECENTSERVER`); see [`LoginOptions`].
     #[serde(default)]
     pub login: LoginOptions,
+    /// Whose lines the chat does not show (`hud::chat::blocked`). The original keeps them
+    /// in a file of their own beside its settings [F OpenVSRO, e404152d5].
+    #[serde(default)]
+    pub blocked_names: Vec<String>,
 }
 
 impl GameOptions {

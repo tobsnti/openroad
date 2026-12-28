@@ -62,12 +62,19 @@ JMX-File-Editor has no JMXVBSK serializer; ground truth is this wiki page +
   transform. Deviants cluster on `[root]`/`Spine_Base` bones, some axis-permuted.
   ⇒ **the set1 chain is the only fully trustworthy source**; treat set2/set3 as
   caches.
-- **Multi-root skeletons**: 865 files have a single root; **82 files have
-  several**, joined by a synthetic `[root]` super-root that links its sub-roots
-  **only through its child-name list** (375 such edges) — the sub-roots' parent
-  fields are empty. Consumers that walk parent fields alone drop `[root]`'s
-  transform (artifact/building/boss models, e.g. `fort_stone_ht.bsk`).
-  Root names: `Bip01` ×439, `Bone01` ×413, `[root]` ×82.
+- **Skeletons with a `[root]`** (recounted 2026-12-28 over the 1,006 current-format files under
+  `prim/skel`): 922 have one bone that names no parent, 84 have several. In
+  each of the 84 the first of them is `[root]`, which lists the others as its
+  children; they do not name it as their parent (384 such pairs).
+  **`[root]` moves nothing.** Its transforms are what lay in memory when the
+  file was written: in 62 files they are not neutral, up to 8e31 or NaN in 11 of
+  them (`w_cd_reeds_l.bsk` 3.7e24, `venefica.bsk` NaN). `…ToOrigin` of its
+  children equals their `…ToParent` in all 84, also where `[root]` is far from
+  neutral. Vanilla takes the parent of a bone from the bone's own record alone
+  [F OpenVSRO, e404152d5: `CPrimBranch::LinkHierarchy`]. An earlier version of
+  this page (#280) wanted the transform of `[root]` in the bind pose. That
+  displaced the meshes of those 62 skeletons, `fort_stone_ht` by 34 units, and
+  threw the reeds of the Highland Oasis across the whole view.
 - Attachment/prop points are ordinary type-0 bones by naming convention
   (1,015 `*hand*`, 12 `*dummy*`, 11 `*cape*`, 3 `*weapon*`) — there is no
   dedicated attachment section.

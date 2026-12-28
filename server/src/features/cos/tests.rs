@@ -244,7 +244,8 @@ fn a_scroll_with_levels_calls_the_highest_one_reached() {
 }
 
 /// The 24 scrolls for mounts in the user's data find a model at every level they
-/// may be used at. The other 20 of their kind call transporters.
+/// may be used at. Of the other 20 of their kind 19 call transporters and one, that
+/// for a monster, calls nothing here.
 #[test]
 #[ignore = "needs OPENROAD_TEXTDATA_DIR, the user's textdata folder"]
 fn the_users_scrolls_find_their_mounts() {
@@ -259,17 +260,22 @@ fn the_users_scrolls_find_their_mounts() {
     let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
     let uid = cast[0].1;
     let (mut mounts, mut transporters) = (BTreeSet::new(), BTreeSet::new());
+    let mut nothing = BTreeSet::new();
     for level in 1..=140 {
         world.player_mut(uid).unwrap().character.level = level;
         for (scroll, _) in scrolls.iter().filter(|(_, least)| *least <= level.into()) {
             match may_call(&world, uid, *scroll) {
                 Ok(()) => mounts.insert(*scroll),
                 Err(0x1849) => transporters.insert(*scroll),
+                Err(5) => nothing.insert(*scroll),
                 other => panic!("{scroll} at level {level}: {other:?}"),
             };
         }
     }
-    assert_eq!((mounts.len(), transporters.len()), (24, 20));
+    assert_eq!(
+        (mounts.len(), transporters.len(), nothing.len()),
+        (24, 19, 1)
+    );
     assert!(mounts.is_disjoint(&transporters));
 }
 

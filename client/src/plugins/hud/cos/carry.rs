@@ -236,14 +236,8 @@ pub fn throw_away(
 }
 
 /// The tooltip is about the item of the bag under the pointer, unless one is on the cursor.
-pub fn tell_tooltip(
-    bag: CosBag,
-    carry: Res<CosCarry>,
-    own: Res<InventoryState>,
-    mut tooltip: HoverTeller,
-) {
-    let is_carrying = carry.0.is_some() || own.drag.is_some();
-    let slot = bag.slot_below().filter(|_| !is_carrying);
+pub fn tell_tooltip(bag: CosBag, mut tooltip: HoverTeller) {
+    let slot = bag.slot_below();
     tooltip.tell(slot.and_then(|slot| bag.shown.owner()?.bag_get(slot)));
 }
 
@@ -488,7 +482,9 @@ mod tests {
         for (index, lifted, told) in [(2, false, Some(5)), (2, true, None), (5, false, None)] {
             let (mut world, _peer) = open_bag();
             world.spawn((CosGridCell { index }, Hovered(true)));
-            world.insert_resource(CosCarry(lifted.then_some((11, 2))));
+            if lifted {
+                world.spawn(DragGhost);
+            }
             world.init_resource::<StorageHoveredItem>();
 
             world

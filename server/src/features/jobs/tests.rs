@@ -9,7 +9,8 @@ use packets::agent::inventory::{InventoryMoveRequest, InventoryOperationRequest}
 use packets::agent::job::{
     job_error, safe_trade, Job, JobAliasRequest, JobAliasResponse, JobHistoryRequest,
     JobHistoryResponse, JobJoinRequest, JobJoinResponse, JobLeaveRequest, JobLeaveResponse,
-    JobProgress, JobProgressUpdate, SafeTradeUpdate, JOB_ALIAS_CHECK, JOB_ALIAS_TAKE,
+    JobLevelRow, JobProgress, JobProgressUpdate, JobRanking, JobRankingRequest, JobRankingResponse,
+    SafeTradeUpdate, JOB_ALIAS_CHECK, JOB_ALIAS_TAKE, JOB_RANKING_EARNINGS, JOB_RANKING_LEVEL,
 };
 use packets::agent::prelude::{CharacterPointsUpdate, MovementRequest};
 use packets::Packet;
@@ -481,6 +482,69 @@ fn a_job_outlives_the_server_and_goes_with_the_character() {
     world.disconnect(hero);
     world.act(|world| world.erase_character(AccountId(1), &character));
     assert_eq!(world.state::<Careers>().0.iter().count(), 0);
+}
+
+/// Of the two thieves with an alias the one that came further is the first, and who has
+/// none is not listed. Neither are the hunters among them.
+#[test]
+fn the_best_of_a_job_are_listed_by_how_far_they_came() {
+    let (mut world, hero, kiro) = town();
+    let npc_unique_id = npc(&world, TRADERS);
+    let mut listed = |job, kind| {
+        let request = JobRankingRequest {
+            npc_unique_id,
+            job,
+            kind,
+        };
+        answer(&mut world, hero, request)
+    };
+    let known = |job: Job, rows| {
+        let (job, ranking) = (job as u8, JobRanking::Level { rows });
+        vec![wire(JobRankingResponse::Known { job, ranking })]
+    };
+    assert_eq!(listed(2, JOB_RANKING_LEVEL), known(Job::Thief, vec![]));
+    for (job, kind, code) in [
+        (4, JOB_RANKING_LEVEL, job_error::NO_JOB),
+        (2, JOB_RANKING_EARNINGS, job_error::OTHER_GUILD),
+    ] {
+        let refused = JobRankingResponse::Refused { code, job, kind };
+        assert_eq!(listed(job, kind), [wire(refused)]);
+    }
+
+    let progress = |level, experience| JobProgress { level, experience };
+    let careers = [
+        (Job::Thief, "Fox", progress(2, 5)),
+        (Job::Thief, "", progress(7, 0)),
+        (Job::Hunter, "Owl", progress(5, 0)),
+        (Job::Thief, "Rat", progress(2, 6)),
+    ];
+    world.act(|world| {
+        for (id, (job, alias, progress)) in (100..).zip(careers) {
+            let mut career = Career {
+                job: Some(job),
+                alias: alias.into(),
+                ..Career::default()
+            };
+            *career.progress_in(job) = progress;
+            set_career(world, id, career);
+        }
+    });
+    let row = |rank, alias: &str, progress| JobLevelRow {
+        rank,
+        alias: alias.into(),
+        progress,
+        origin: 0,
+    };
+    let thieves = vec![row(1, "Rat", progress(2, 6)), row(2, "Fox", progress(2, 5))];
+    let request = JobRankingRequest {
+        npc_unique_id,
+        job: Job::Thief as u8,
+        kind: JOB_RANKING_LEVEL,
+    };
+    assert_eq!(
+        answer(&mut world, kiro, request),
+        known(Job::Thief, thieves)
+    );
 }
 
 /// The rest stays, even where it is enough for one more level. Nobody rises above the last

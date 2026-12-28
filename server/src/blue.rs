@@ -109,7 +109,7 @@ pub(crate) fn places_taken(item: &Item) -> usize {
     item.blue.iter().count() + usize::from(item.max_durability_cut > 0)
 }
 
-/// Whether anything comes of the blue value `row` on this server.
+/// Whether the blue value `row` changes a value of its item or of who wears it.
 pub(crate) fn counts(row: &MagicOptionRow) -> bool {
     let of_the_item = row.is(HIT) || row.is(PARRY) || row.durability(1) != 0;
     of_the_item || Boosts::of_blue(row, 1) != Boosts::default()
@@ -222,8 +222,9 @@ pub(crate) mod tests {
         assert_eq!(left(Ailment::Stun), 99);
     }
 
+    /// What helps in alchemy, as "Immortal" does, is none of these.
     #[test]
-    fn what_comes_to_nothing_does_not_count() {
+    fn what_changes_no_value_does_not_count() {
         let refdata = with_rows(RefData::default());
         let rows = refdata.magic_options().values();
         let nothing = rows.filter(|row| !counts(row)).map(|row| row.id);

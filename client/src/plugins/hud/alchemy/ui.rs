@@ -78,6 +78,7 @@ use crate::plugins::hud::game_window::{self, abs_node, art_piece};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::DragGhost;
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::storage::model::HoverTeller;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
@@ -101,6 +102,9 @@ const CONTENT_H: f32 = COMPOSED_H - TITLE_STRIP;
 /// sits at `x=0`, so page-local `x` needs no shift).
 /// `GDR_ALCHEMYBOX_PML_TEXT` `39,97,300,48`.
 const PML_RECT: (f32, f32, f32, f32) = (39.0, 97.0 - TITLE_STRIP, 300.0, 48.0);
+/// The longest text fills the block with four lines, and the last of them would lie on
+/// the torn edge of the parchment: the text sits this much higher (ours).
+const PML_RISE: f32 = 4.0;
 /// Origin of the page host all three pages share. Its **height** is the page's
 /// own ([`AlchemyPage::host_height`]), so this carries only the origin and the
 /// tallest extent.
@@ -261,7 +265,12 @@ fn slot_chance(
     };
     let stones: Vec<_> = (1..=STONE_SLOTS).filter_map(row_of).collect();
     let level = equipment.opt_level;
-    page_chance(state.page, equip, level, &stones, &tables.magic_options)
+    let magic_options = &tables.magic_options;
+    let chance = page_chance(state.page, equip, level, &stones, magic_options)?;
+    Some(match state.page {
+        AlchemyPage::EquipEnhance => chance.with_luck(&equipment.mag_params, magic_options),
+        _ => chance,
+    })
 }
 
 /// The chance of what lies on the page: on **Equip Enhance** the elixir's, a step of
@@ -292,16 +301,15 @@ fn page_chance(
     reinforce_chance(equip, opt_level, elixir, powder)
 }
 
-/// `Probability: 25 %`, or `Probability: 25 % + 50 %` with a matched Lucky
-/// Powder. The label is the shipped `UIIT_STT_PROBABILITY`
+/// `Probability: 25 %`, or `Probability: 25 % + 50 % + 5 %` with a matched Lucky
+/// Powder and the equipment's own luck. The label is the shipped `UIIT_STT_PROBABILITY`
 /// (`textuisystem.txt:1932` = *"Probability"*); the archive ships **no** key that
 /// formats a success percentage, so the composition is ours.
 fn chance_line(ui_strings: &ClientUiStrings, chance: ReinforceChance) -> String {
     let label = ui_strings.get_or("UIIT_STT_PROBABILITY", "Probability");
-    match chance.powder_bonus {
-        Some(bonus) => format!("{label}: {} % + {bonus} %", chance.percent),
-        None => format!("{label}: {} %", chance.percent),
-    }
+    let more = [chance.powder_bonus, chance.luck].into_iter().flatten();
+    let more: String = more.map(|bonus| format!(" + {bonus} %")).collect();
+    format!("{label}: {} %{more}", chance.percent)
 }
 
 /// Content-space rect — `(x, y, w, h)`, the shape [`abs_node`] takes.
@@ -549,7 +557,10 @@ pub fn sync_alchemy_window(
             LineHeight::Px(text_px(TEXT_FONT_SIZE, s)),
             TextColor(PML_TEXT_COLOR),
             TextLayout::justify(Justify::Left),
-            abs_node(PML_RECT, s),
+            abs_node(
+                (PML_RECT.0, PML_RECT.1 - PML_RISE, PML_RECT.2, PML_RECT.3),
+                s,
+            ),
             Pickable::IGNORE,
         ));
 
@@ -797,6 +808,20 @@ fn on_alchemy_slot_press(
     state.take(cell.index);
 }
 
+/// Tell the tooltip which item on the page is under the pointer: a slot is a `CIFSlotWithHelp`
+/// [F OpenVSRO, e404152d5: CNIFAlchemyWnd].
+pub fn track_alchemy_hover(
+    state: Res<AlchemyState>,
+    cells: Query<(&AlchemySlotCell, &Hovered)>,
+    inventories: Query<&Inventory, With<Player>>,
+    mut tooltip: HoverTeller,
+) {
+    let pointed = cells.iter().find(|(_, hovered)| hovered.get());
+    let slot = pointed.and_then(|(cell, _)| state.slot(cell.index));
+    let bag = inventories.single().ok();
+    tooltip.tell(bag.zip(slot).and_then(|(bag, slot)| bag.get(slot)));
+}
+
 /// Dropping a carried inventory item on a page slot places it there, or tells why
 /// it does not fit. The inventory carry and its ghost are consumed here, so no
 /// 0x7034 move goes out for this drop (the storage-deposit precedent).
@@ -877,9 +902,43 @@ pub fn cleanup_alchemy(
 
 #[cfg(test)]
 pub(super) mod test {
+    use bevy::ecs::system::RunSystemOnce;
+    use packets::agent::character_data::{InventoryItem, ItemTypeData, RentInfo};
+
     use super::*;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
+    use crate::plugins::hud::storage::model::StorageHoveredItem;
     use crate::plugins::hud::window_smoke::{click, hud_app, reached};
+
+    #[test]
+    fn the_tooltip_is_about_the_item_on_the_page_under_the_pointer() {
+        let piece = InventoryItem {
+            slot: 20,
+            rent: RentInfo::default(),
+            ref_id: 7,
+            data: ItemTypeData::Expendable {
+                stack_count: 1,
+                assimilation_prob: None,
+                mag_params: vec![],
+            },
+        };
+        let mut slots = vec![None; 45];
+        slots[20] = Some(piece.clone());
+        for (index, told) in [(EQUIP_SLOT, Some(piece)), (1, None)] {
+            let mut state = AlchemyState::default();
+            state.place(EQUIP_SLOT, 20);
+            let mut world = World::new();
+            let slots = slots.clone();
+            world.spawn((Player, Inventory { slots, ..default() }));
+            world.insert_resource(state);
+            world.init_resource::<StorageHoveredItem>();
+            world.spawn((AlchemySlotCell { index }, Hovered(true)));
+            world
+                .run_system_once(track_alchemy_hover)
+                .expect("the system runs");
+            assert_eq!(world.resource::<StorageHoveredItem>().0, told);
+        }
+    }
 
     /// The shared shell's content origin — the layout constants are rebased on
     /// it (the #310 lesson: derive it from `game_window`, never hand-tune).
@@ -1052,6 +1111,11 @@ pub(super) mod test {
             row((3, 3, 10, 2), (1, [840832008, 134678022, 101057538]))
         }
 
+        /// What the third page works with, TID `3.3.11.kind`.
+        pub fn stuff(kind: u32) -> ItemDataRow {
+            row((3, 3, 11, kind), (0, [0; 3]))
+        }
+
         /// `ITEM_ETC_ARCHEMY_MAGICSTONE_STR_01`, id 6679 — TID `3.3.11.1`.
         pub fn magic_stone() -> ItemDataRow {
             stone("1", "MATTR_STR")
@@ -1107,28 +1171,18 @@ pub(super) mod test {
     /// `get_or` falls back to the English of `textuisystem.txt:1932`.
     #[test]
     fn the_chance_line_is_a_shipped_label_plus_the_data_value() {
-        let strings = ClientUiStrings::default();
-        assert_eq!(
-            chance_line(
-                &strings,
-                ReinforceChance {
-                    percent: 25,
-                    powder_bonus: None,
-                }
-            ),
-            "Probability: 25 %"
-        );
-        // a matched Lucky Powder's points stay their own figure
-        assert_eq!(
-            chance_line(
-                &strings,
-                ReinforceChance {
-                    percent: 25,
-                    powder_bonus: Some(50),
-                }
-            ),
-            "Probability: 25 % + 50 %"
-        );
+        let line = |powder_bonus, luck| {
+            let chance = ReinforceChance {
+                percent: 25,
+                powder_bonus,
+                luck,
+            };
+            chance_line(&ClientUiStrings::default(), chance)
+        };
+        assert_eq!(line(None, None), "Probability: 25 %");
+        // the points of a matched Lucky Powder and of luck stay figures of their own
+        assert_eq!(line(Some(50), None), "Probability: 25 % + 50 %");
+        assert_eq!(line(Some(50), Some(5)), "Probability: 25 % + 50 % + 5 %");
     }
 
     /// Our own control: the chance line lives in the page's empty band between
@@ -1306,6 +1360,7 @@ pub(super) mod test {
         let expected = Some(ReinforceChance {
             percent: 25,
             powder_bonus: Some(50),
+            luck: None,
         });
         for stones in [
             vec![&elixir, &powder],

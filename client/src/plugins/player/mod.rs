@@ -15,7 +15,7 @@ use crate::assets::bsr::resource::{
 };
 use crate::commands::outfit::CostumeClips;
 use crate::commands::{animation_events, AnimEvent, SpawnedFromResource};
-use crate::plugins::combat::{AttackSwing, DamagePopup, EntityDied, Fallen, HitcountSet};
+use crate::plugins::combat::{AttackSwing, Blow, DamagePopup, EntityDied, Fallen, HitcountSet};
 use crate::plugins::cursor::interactions::GameCursorTarget;
 use crate::plugins::dynamic_resource_loader::MirroredResource;
 use crate::plugins::dynamic_resource_loader::{
@@ -33,6 +33,7 @@ use crate::plugins::net::entities::{
 use crate::plugins::net::stall::StallOwner;
 use crate::plugins::settings::keymap::text_field_focused;
 use crate::plugins::skills::cast::{PendingHit, PendingHits, SkillSwing, SkillSwingStarted};
+use crate::plugins::skills::sounds::DelayedSound;
 use crate::plugins::skills::status::{Frozen, Stunned};
 use crate::plugins::textdata::Tables;
 use crate::plugins::world_origin::WorldOrigin;
@@ -772,6 +773,9 @@ struct MovementAnims {
     /// [`ANIM_TYPE_RUN`]); [`play_attack_swings`] parks it at `u32::MAX` so
     /// the movement path re-plays stand/run once a one-shot ends.
     current: u32,
+    /// Whether it stood when the movement path last looked at it: only who stood sets
+    /// off ([`holds_the_body`]).
+    stood: bool,
     /// The animation group these clips were resolved from — the *requested*
     /// group (`PreferredAnimationGroup`), not whatever `find_animation` fell
     /// back to.
@@ -830,7 +834,7 @@ pub(crate) enum ClipPriority {
     /// A flinch — the shortest and most interruptible thing a body plays.
     Reaction,
     /// A basic-attack swing, a pickup, a mount pose: the body's own doing, but
-    /// yieldable to a cast.
+    /// yieldable to a cast and to setting off ([`holds_the_body`]).
     Action,
     /// A skill cast (its wind-up included). A chain's clip runs 2.4-5.1 s and
     /// must survive every hit the caster takes across it.
@@ -847,9 +851,20 @@ pub(crate) enum ClipPriority {
 pub(crate) struct OneShotAttack(pub(crate) ClipPriority);
 
 /// Whether the one-shot clip `running` still keeps the movement path off the
-/// body. An emote lets go of one that sets off `[F OpenVSRO, e404152d5]`.
-fn holds_the_body(running: ClipPriority, finished: bool, gait: Gait) -> bool {
-    let left = running == ClipPriority::Emote && gait != Gait::Standing;
+/// body. An emote lets go of one that moves `[F OpenVSRO, e404152d5]`.
+///
+/// **Stated deviation (ADR 0009):** a blow lets go as well, of one that `stood` and
+/// sets off, and so do a flinch and the bow for an item: the run blends out the rest.
+/// What the original shows then is not known. Here the body slid on upright until the
+/// blow was over, for 1.2 s. Who strikes while it is still on its way to its place
+/// keeps the blow.
+fn holds_the_body(running: ClipPriority, finished: bool, stood: bool, gait: Gait) -> bool {
+    let moves = gait != Gait::Standing;
+    let left = match running {
+        ClipPriority::Emote => moves,
+        ClipPriority::Reaction | ClipPriority::Action => moves && stood,
+        ClipPriority::Cast | ClipPriority::Knockdown => false,
+    };
     !finished && !left
 }
 
@@ -1111,10 +1126,11 @@ fn drive_character_animation(
 
         // Already set up: switch the played clip only when movement state flips.
         if let Some(mut movement) = movement {
+            let stood = std::mem::replace(&mut movement.stood, gait == Gait::Standing);
             // A one-shot attack owns the player until it finishes; `current`
             // is parked at the sentinel, so the switch below then fires.
             if let Some(running) = running {
-                if holds_the_body(running.0, anim_player.all_finished(), gait) {
+                if holds_the_body(running.0, anim_player.all_finished(), stood, gait) {
                     continue;
                 }
                 commands.entity(entity).try_remove::<OneShotAttack>();
@@ -1403,6 +1419,7 @@ fn drive_character_animation(
                     stun,
                     sit,
                     current: desired,
+                    stood: gait == Gait::Standing,
                     group: group.map(str::to_owned),
                     costume: costume.cloned(),
                 },
@@ -2043,6 +2060,10 @@ fn play_skill_swings(
                     // The offline simulation has no wire to read displacement
                     // arms from, so it never knocks anything down.
                     knockdown: None,
+                    blow: swing.skill_id.map(|skill| Blow {
+                        attacker: swing.owner,
+                        skill,
+                    }),
                 });
                 pending.0.push(PendingHit {
                     target: damage.target,
@@ -2266,6 +2287,9 @@ fn resolve_or_add_clip(
     )
 }
 
+/// What a skill has yet to show or to sound like.
+type NotYetBegun = Or<(With<DelayedEffect>, With<DelayedSound>)>;
+
 /// A freshly stunned/frozen entity loses its in-flight one-shot cast: the
 /// wrapper snaps back to stand and every not-yet-started skill emission
 /// anchored under the entity is cancelled.
@@ -2273,7 +2297,7 @@ fn interrupt_incapacitated_casts(
     stunned_roots: Query<Entity, Or<(Added<Stunned>, Added<Frozen>)>>,
     children_query: Query<&Children>,
     mut wrapper_query: CharacterWrapperQuery,
-    pending_effects: Query<(Entity, &ChildOf), With<DelayedEffect>>,
+    pending_effects: Query<(Entity, &ChildOf), NotYetBegun>,
     parents: Query<&ChildOf>,
     mut commands: Commands,
 ) {
@@ -3097,6 +3121,7 @@ mod test {
                     z: 0,
                 },
             }),
+            blow: None,
         }
     }
 
@@ -3305,6 +3330,7 @@ mod test {
             stun: None,
             sit: Vec::new(),
             current: ANIM_TYPE_STAND,
+            stood: true,
             group: None,
             costume: None,
         };
@@ -3330,12 +3356,85 @@ mod test {
 
     #[test]
     fn an_emote_ends_with_the_first_step() {
-        let holds = holds_the_body;
-        assert!(holds(ClipPriority::Emote, false, Gait::Standing));
-        assert!(!holds(ClipPriority::Emote, false, Gait::Running));
-        assert!(!holds(ClipPriority::Emote, true, Gait::Standing));
-        // A swing goes on over a step.
-        assert!(holds(ClipPriority::Action, false, Gait::Running));
+        let holds = |finished, gait| holds_the_body(ClipPriority::Emote, finished, false, gait);
+        assert!(holds(false, Gait::Standing));
+        assert!(!holds(false, Gait::Running));
+        assert!(!holds(true, Gait::Standing));
+    }
+
+    /// Who sets off in the middle of a blow runs at once. Who strikes while it is
+    /// still on its way to its place keeps the blow, until it sets off from there.
+    #[test]
+    fn who_sets_off_leaves_the_rest_of_a_blow() {
+        const BLOW: u32 = u32::MAX;
+        let mut app = App::new();
+        app.init_resource::<PlayerCommands>()
+            .init_resource::<crate::plugins::map::objects::SroAnimationClips>()
+            .init_resource::<Assets<AnimationClip>>()
+            .init_resource::<Assets<AnimationGraph>>()
+            .init_resource::<Assets<SroResource>>()
+            .init_resource::<Assets<BskAsset>>()
+            .init_resource::<Assets<BanAsset>>()
+            .add_message::<AttackSwing>()
+            .add_message::<DamagePopup>()
+            .add_systems(
+                Update,
+                (update_character_animation, play_attack_swings).chain(),
+            );
+        let [stand, run, node] = [0, 1, 2].map(AnimationNodeIndex::new);
+        let hit_times = Vec::new();
+        let anims = MovementAnims {
+            stand,
+            run,
+            walk: None,
+            attacks: vec![AttackAnim { node, hit_times }],
+            damage: Vec::new(),
+            die: None,
+            pickup: None,
+            stun: None,
+            sit: Vec::new(),
+            current: ANIM_TYPE_STAND,
+            stood: true,
+            group: None,
+            costume: None,
+        };
+        let world = app.world_mut();
+        let body = (
+            anims,
+            AnimationPlayer::default(),
+            AnimationGraphHandle::default(),
+            SpawnedFromResource(Handle::default()),
+        );
+        let body = world.spawn(body).id();
+        let group = PreferredAnimationGroup("default".to_owned());
+        let owner = world.spawn((Player, group)).add_child(body).id();
+
+        // What the body plays once it has struck, or not, and is to go there.
+        let mut then = |strikes: bool, goal: Option<Vec3>| {
+            let world = app.world_mut();
+            if strikes {
+                world.write_message(AttackSwing {
+                    owner,
+                    popups: Vec::new(),
+                    replay_clip: true,
+                });
+            }
+            let mut orders = world.resource_mut::<PlayerCommands>();
+            match goal {
+                Some(goal) => orders.move_to(goal),
+                None => orders.stop(),
+            }
+            app.update();
+            app.world().get::<MovementAnims>(body).unwrap().current
+        };
+        assert_eq!(then(true, None), BLOW);
+        assert_eq!(then(false, None), BLOW);
+        assert_eq!(then(false, Some(Vec3::X)), ANIM_TYPE_RUN);
+
+        assert_eq!(then(true, Some(Vec3::X)), BLOW);
+        assert_eq!(then(false, Some(Vec3::X)), BLOW);
+        assert_eq!(then(false, None), BLOW);
+        assert_eq!(then(false, Some(Vec3::Z)), ANIM_TYPE_RUN);
     }
 
     /// An avoided hit landed nothing, so it gets no flinch — otherwise every
@@ -3370,7 +3469,7 @@ fn cancel_swings(
     mut cancels: MessageReader<crate::plugins::skills::cast::CancelSwing>,
     children_query: Query<&Children>,
     mut wrapper_query: CharacterWrapperQuery,
-    pending_effects: Query<(Entity, &ChildOf), With<DelayedEffect>>,
+    pending_effects: Query<(Entity, &ChildOf), NotYetBegun>,
     parents: Query<&ChildOf>,
     mut commands: Commands,
 ) {

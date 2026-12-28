@@ -15,7 +15,7 @@
 //! off stashes every root's handle regardless of distance (exempt ones
 //! included), on hands control back to the distance logic.
 //!
-//! Distance is measured from the *active* window camera (`main_world_camera`,
+//! Distance is measured from the *active* world camera (`main_world_camera`,
 //! shared with the effect culling), never from an arbitrary `Camera3d`: the
 //! intro keeps a disabled cinematic camera alive far outside the shifted
 //! world origin, and the HUD portrait / paper-doll cameras render offscreen.
@@ -24,7 +24,6 @@ use bevy::animation::graph::AnimationGraphHandle;
 use bevy::animation::AnimationPlayer;
 use bevy::app::{App, Plugin, Update};
 use bevy::camera::visibility::ViewVisibility;
-use bevy::camera::{Camera, Camera3d, RenderTarget};
 use bevy::ecs::entity::EntityHashMap;
 use bevy::light::DirectionalLight;
 use bevy::prelude::{
@@ -33,8 +32,8 @@ use bevy::prelude::{
 
 use crate::assets::o2::MapObject;
 use crate::commands::{AnimationLibrary, MeshIndexMap};
+use crate::plugins::camera::{main_world_camera, WorldCameras};
 use crate::plugins::dev::render_debug::RenderDebugSettings;
-use crate::plugins::effects::systems::main_world_camera;
 use crate::plugins::map::terrain::REGION_SIZE;
 use crate::plugins::map::view_range::ViewRange;
 
@@ -83,7 +82,7 @@ pub fn cull_distant_animations(
     settings: Res<RenderDebugSettings>,
     view: Res<ViewRange>,
     config: Option<Res<crate::plugins::config::ClientConfig>>,
-    cameras: Query<(&Camera, &RenderTarget, &GlobalTransform), With<Camera3d>>,
+    cameras: WorldCameras,
     roots: Query<
         (
             Entity,
@@ -217,7 +216,7 @@ mod tests {
     use super::*;
     use bevy::animation::graph::AnimationGraph;
     use bevy::asset::Assets;
-    use bevy::camera::RenderTarget;
+    use bevy::camera::{Camera, Camera3d, RenderTarget};
     use bevy::ecs::system::{RunSystemOnce, System};
     use bevy::math::Vec3;
     use bevy::prelude::IntoSystem;

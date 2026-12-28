@@ -19,6 +19,14 @@ pub struct BoneData {
     pub weight2: u16,
 }
 
+impl BoneData {
+    /// Whether the vertex hangs on no bone at all.
+    pub fn is_free(&self) -> bool {
+        let hangs = |index, weight| index != 0xFF && weight > 0;
+        !hangs(self.index1, self.weight1) && !hangs(self.index2, self.weight2)
+    }
+}
+
 impl MeshBones {
     /// Reads the skin section. `version` selects the per-vertex influence
     /// stride — see [`BmsVersion::influences`].

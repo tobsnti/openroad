@@ -148,14 +148,7 @@ pub struct GatewayServiceDisconnected;
 /// not report them as unhandled. `0x2110`'s branch in the original's receive loop
 /// skips the whole body without reading a byte (`sro_client.exe 00842ff0:90-92`)
 /// and it appears in none of its registration tables; there is no layout to wire.
-///
-/// `0x3C81` (SERVER_ACADEMY_DATA) is the same case one table over: it *is*
-/// registered (table B, handler `FUN_008986c0`), but the handler contains no
-/// read call at all — the original consumes zero bytes of the message
-/// (`docs/re/net/inbound/academy.md:118-127`, verdict do-not-wire `[V]`). A
-/// struct for it would model nothing, so it is ignored by name instead of
-/// showing up as an unhandled opcode forever (#261).
-const KNOWN_IGNORED_OPCODES: &[u16] = &[0x2110, 0x3C81];
+const KNOWN_IGNORED_OPCODES: &[u16] = &[0x2110];
 
 /// Decode and emit one received packet, or log why it could not be.
 ///
@@ -528,19 +521,6 @@ mod tests {
         assert!(matches!(
             Packet::deserialize(0x2110, Bytes::new()),
             Err(PacketError::UnknownOpcode(0x2110))
-        ));
-    }
-
-    /// `0x3C81`'s handler in the original reads no bytes at all, so it is
-    /// ignored rather than typed (#261). The second assertion is the one that
-    /// matters: if someone later adds a body for it to the `packets!` macro,
-    /// the ignore entry becomes a lie and this fails.
-    #[test]
-    fn academy_data_0x3c81_is_ignored_and_stays_unwired() {
-        assert!(KNOWN_IGNORED_OPCODES.contains(&0x3C81));
-        assert!(matches!(
-            Packet::deserialize(0x3C81, Bytes::new()),
-            Err(PacketError::UnknownOpcode(0x3C81))
         ));
     }
 

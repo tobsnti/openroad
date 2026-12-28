@@ -15,8 +15,8 @@ use bevy::render::render_resource::{AsBindGroup, BlendState, RenderPipelineDescr
 use bevy::shader::ShaderRef;
 
 use packets::agent::alchemy::{
-    AlchemyDismantleResponse, AlchemyOutcome, AlchemyReinforceResponse, AlchemyStoneResponse,
-    ALCHEMY_ERROR_STONE_FAILED,
+    Alchemy7155Response, AlchemyDismantleResponse, AlchemyOutcome, AlchemyReinforceResponse,
+    AlchemyStoneResponse, ALCHEMY_ERROR_STONE_FAILED,
 };
 
 use crate::assets::textdata::effectsound::SoundAddress;
@@ -111,6 +111,7 @@ pub fn light_the_fuse(
     mut elixirs: MessageReader<AlchemyReinforceResponse>,
     mut stones: MessageReader<AlchemyStoneResponse>,
     mut taken_apart: MessageReader<AlchemyDismantleResponse>,
+    mut made: MessageReader<Alchemy7155Response>,
     state: Res<AlchemyState>,
     time: Res<Time>,
     tables: Res<Tables>,
@@ -120,10 +121,11 @@ pub fn light_the_fuse(
     mut commands: Commands,
 ) {
     let fused = elixirs.read().chain(stones.read().map(|ack| &ack.0)).last();
-    let apart = taken_apart.read().last();
-    let answer = apart
-        .map(|answer| answer.is_success().then_some(Light::Fused))
-        .or_else(|| fused.map(Light::of));
+    let apart = taken_apart.read().last().map(|answer| answer.is_success());
+    let made = made.read().last();
+    let made = made.map(|answer| matches!(answer, Alchemy7155Response::Accepted(_)));
+    let at_once = apart.or(made).map(|done| done.then_some(Light::Fused));
+    let answer = at_once.or_else(|| fused.map(Light::of));
     let lit = next(glow.0, state.pending, answer, time.elapsed());
     if lit == glow.0 {
         return;

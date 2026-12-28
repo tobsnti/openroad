@@ -360,16 +360,18 @@ impl Inventory {
     /// 0x6F` the inventory array as `slot - 0x0D` — and **ignores anything
     /// above `0x6F`** (`:62`, the `0x6f < slot` bail). The bias is that split,
     /// not a wire field, so only the upper bound is a real rule to keep.
-    pub fn set_durability(&mut self, slot: u8, durability: u32) {
+    ///
+    /// Returns the durability it had before.
+    pub fn set_durability(&mut self, slot: u8, durability: u32) -> Option<u32> {
         if slot > MAX_DURABILITY_SLOT {
-            return;
+            return None;
         }
-        let Some(Some(item)) = self.slots.get_mut(slot as usize) else {
-            return;
+        let item = self.slots.get_mut(slot as usize)?.as_mut()?;
+        let packets::agent::character_data::ItemTypeData::Equipment(equipment) = &mut item.data
+        else {
+            return None;
         };
-        if let packets::agent::character_data::ItemTypeData::Equipment(equipment) = &mut item.data {
-            equipment.durability = durability;
-        }
+        Some(std::mem::replace(&mut equipment.durability, durability))
     }
 
     /// Apply 0x3040 update type 8: the slot's new stack total (absolute, not a
@@ -551,6 +553,37 @@ pub fn max_durability(
         Some(option.durability(param.value))
     });
     Some(most_durability(whole, raised.sum()))
+}
+
+/// The points of durability at which the original begins to warn [F OpenVSRO, e404152d5].
+pub const LOW_DURABILITY: u32 = 6;
+
+/// What the player is warned of about a weapon or a piece of armor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wear {
+    /// [`LOW_DURABILITY`] or less is left.
+    Low,
+    /// Nothing is left. The item counts for nothing until it is repaired.
+    Broken,
+}
+
+/// How far `item` is worn down, if that is worth a warning. What never had a
+/// durability is never broken.
+pub fn wear(
+    row: &crate::assets::textdata::itemdata::ItemDataRow,
+    item: &InventoryItem,
+    magic_options: &crate::plugins::textdata::ClientMagicOptions,
+) -> Option<Wear> {
+    let packets::agent::character_data::ItemTypeData::Equipment(equipment) = &item.data else {
+        return None;
+    };
+    let most = max_durability(row, equipment, magic_options)?;
+    match equipment.durability {
+        _ if most == 0 => None,
+        0 => Some(Wear::Broken),
+        1..=LOW_DURABILITY => Some(Wear::Low),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -855,6 +888,22 @@ mod test {
                 adv_elixirs: vec![],
             }),
         }
+    }
+
+    /// A blade of 42 points, and what has none to lose.
+    #[test]
+    fn the_player_is_warned_when_six_points_are_left() {
+        let warned = |most: &str, durability| {
+            let mut fields = vec![String::from("0"); 161];
+            (fields[63], fields[64]) = (most.into(), most.into());
+            let row = crate::assets::textdata::test_row(fields);
+            wear(&row, &equipment(6, durability), &default())
+        };
+        assert_eq!(warned("42", 7), None);
+        assert_eq!(warned("42", 6), Some(Wear::Low));
+        assert_eq!(warned("42", 1), Some(Wear::Low));
+        assert_eq!(warned("42", 0), Some(Wear::Broken));
+        assert_eq!(warned("0", 0), None);
     }
 
     fn durability_at(inv: &Inventory, slot: u8) -> Option<u32> {

@@ -1,7 +1,8 @@
 use bevy::input_focus::tab_navigation::TabNavigationPlugin;
 use bevy::prelude::*;
 use bevy::text::EditableText;
-use bevy::ui_widgets::Activate;
+
+use sro_ui::sound::{UiSound, UI_OBJECT};
 
 use crate::assets::textdata::effectsound::SoundAddress;
 use crate::assets::FontAssets;
@@ -39,16 +40,15 @@ impl Plugin for UiV2Plugin {
                         .run_if(resource_exists::<FontAssets>.and_then(resource_exists::<Tables>)),
                 ),
             )
-            // Global observer, not a system: `Activate` is the measured
-            // release-inside-an-enabled-button of the original's generic
-            // button class, and one hook covers every button in the tree —
-            // pregame and HUD alike — instead of a marker per call site.
-            // See `play_button_click_sound`.
-            .add_observer(play_button_click_sound);
+            // `sro_ui` asks for the click of every button (`Activate`) as a
+            // `UiSound`; this one system plays it. See `play_ui_sounds`.
+            .add_plugins(sro_ui::sound::UiSoundPlugin)
+            .add_systems(Update, play_ui_sounds);
     }
 }
 
-/// Plays the click through the `effectsound.txt` registry (#773): the row
+/// Plays each [`UiSound`] of `sro_ui` through the `effectsound.txt` registry,
+/// object `UI`; the one `sro_ui` raises today is the click (#773): the row
 /// `UI / SND_BUTTON_CLICK` names both the `.wav` and the volume the data wants
 /// it at (80), which no call site could have invented. The `ButtonSound`
 /// component stays as the fallback for the frames before the table is loaded —
@@ -84,34 +84,38 @@ impl Plugin for UiV2Plugin {
 /// Checkboxes and radios raise `ValueChange`, not `Activate`, and whether the
 /// original's `CIFCheckBox` inherits this click is not measured — so they stay
 /// silent rather than gaining a sound nobody sourced.
-fn play_button_click_sound(
-    activate: On<Activate>,
-    sounds: Query<&ButtonSound>,
+fn play_ui_sounds(
+    mut heard: MessageReader<UiSound>,
+    fallbacks: Query<&ButtonSound>,
     options: Res<GameOptions>,
     tables: Option<Res<Tables>>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
     let effect_sounds = tables.as_deref().map(|t| &t.effect_sounds);
-    let Some(playback) = options.audio.fx_playback() else {
-        return;
-    };
-    let click = SoundAddress::new("UI", "SND_BUTTON_CLICK");
-    // Through the shared helper, not a local lookup: the table ships two
-    // `SND_BUTTON_CLICK` rows and `audio_events::play` is what picks among
-    // them and folds the row volume into the FX channel. Reading only the
-    // first row could never reach `uibutton_b.wav`.
-    if let Some(table) = effect_sounds {
-        if !table.sounds(&click).is_empty() {
-            audio_events::play(&mut commands, &asset_server, table, &options.audio, &click);
-            return;
+    for sound in heard.read() {
+        let address = SoundAddress::new(UI_OBJECT, sound.handle);
+        // Through the shared helper, not a local lookup: the table ships two
+        // `SND_BUTTON_CLICK` rows and `audio_events::play` is what picks among
+        // them and folds the row volume into the FX channel. Reading only the
+        // first row could never reach `uibutton_b.wav`.
+        if let Some(table) = effect_sounds.filter(|t| !t.sounds(&address).is_empty()) {
+            audio_events::play(
+                &mut commands,
+                &asset_server,
+                table,
+                &options.audio,
+                &address,
+            );
+            continue;
         }
-    }
-    // Before the table is loaded there is no sourced path, so only a button
-    // that brought its own handle can sound; anything else stays silent
-    // rather than loading an invented filename.
-    if let Ok(sound) = sounds.get(activate.entity) {
-        commands.spawn((AudioPlayer::new(sound.0.clone()), playback));
+        // Before the table is loaded there is no sourced path, so only a button
+        // that brought its own handle can sound; anything else stays silent
+        // rather than loading an invented filename.
+        let fallback = fallbacks.get(sound.source);
+        if let (Some(playback), Ok(fallback)) = (options.audio.fx_playback(), fallback) {
+            commands.spawn((AudioPlayer::new(fallback.0.clone()), playback));
+        }
     }
 }
 
@@ -161,7 +165,8 @@ mod tests {
         ))
         .init_asset::<AudioSource>()
         .add_plugins(bevy::ui_widgets::ButtonPlugin)
-        .add_observer(play_button_click_sound);
+        .add_plugins(sro_ui::sound::UiSoundPlugin)
+        .add_systems(Update, play_ui_sounds);
 
         let mut options = GameOptions::default();
         options.audio.fx_enabled = fx_enabled;
@@ -235,6 +240,8 @@ mod tests {
                 duration: core::time::Duration::from_millis(50),
                 count: 1,
             });
+        // the widget's `Activate` is a command; its `UiSound` is read in `Update`
+        app.world_mut().flush();
         app.update();
     }
 

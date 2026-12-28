@@ -11,12 +11,7 @@ use packets::region::is_dungeon;
 use crate::boosts::Boosts;
 use crate::store::{Character, Position};
 use crate::values::maxima;
-use crate::world::Player;
-
-/// The u32 behind a member's position: 0x00010001 in every captured record
-/// [V capture, peer vSRO], the world and the layer the member is in
-/// [F OpenVSRO, 3fd41c714]. This server has one of each.
-const WORLD_AND_LAYER: u32 = 0x0001_0001;
+use crate::world::{Player, WORLD_AND_LAYER};
 
 /// A member's job type: 4, none [F OpenVSRO, 3fd41c714] [V capture, peer vSRO].
 const NO_JOB: u8 = 4;

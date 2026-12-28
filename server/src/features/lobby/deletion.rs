@@ -9,6 +9,7 @@ use super::tables::{Deletion, Lobby};
 use super::NO_SUCH_CHARACTER;
 use crate::clock::unix_now;
 use crate::persist::ask_content;
+use crate::registrar::Group;
 use crate::store::{AccountId, Character};
 use crate::tick::{fires, STEPS_PER_SECOND};
 use crate::world::{SessionId, World};
@@ -16,7 +17,7 @@ use crate::world::{SessionId, World};
 /// In seconds [F OpenVSRO, e404152d5].
 const TIME_TO_TAKE_BACK: u64 = 7 * 24 * 60 * 60;
 
-/// It is deleted already, or a module needs it, as a guild its master.
+/// It is deleted already, or is in a guild or an academy.
 const CANNOT_BE_DELETED: u16 = 0x402;
 const NOT_DELETED: u16 = 0x419;
 
@@ -38,6 +39,8 @@ pub(super) fn is_deleted(world: &World, id: u32) -> bool {
     world.state::<Lobby>().deletions.get(id).is_some()
 }
 
+/// Who is in a guild or an academy has to leave it first: the original client asks the
+/// server for nobody who is [F OpenVSRO, e404152d5: CPSCharacterSelect::OnDeleteClicked].
 /// The client asks for the list again after either answer.
 pub(super) fn delete(
     world: &mut World,
@@ -45,7 +48,8 @@ pub(super) fn delete(
     name: &str,
 ) -> Result<(), u16> {
     let id = id_of(world, session, name).ok_or(NO_SUCH_CHARACTER)?;
-    if is_deleted(world, id) || world.is_needed(id) {
+    let is_in = |group| world.member_class(group, id) != 0;
+    if is_deleted(world, id) || is_in(Group::Guild) || is_in(Group::Academy) {
         return Err(CANNOT_BE_DELETED);
     }
     let at = unix_now();
