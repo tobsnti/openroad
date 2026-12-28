@@ -10,10 +10,8 @@ use bevy::ui_widgets::Activate;
 
 use super::guild::AtNpc;
 use crate::plugins::error_text::{Refusal, GUILD_NAME_LENGTH, GUILD_NAME_NOT_ALLOWED};
-use crate::plugins::hud::game_window::spawn_nine_slice;
 use crate::plugins::hud::modal_dialog::{Area, BoxBuilder, BoxButton, BoxPlan};
 use crate::plugins::hud::petition::{PendingPetition, Question};
-use crate::plugins::hud::scale::hud_scale;
 
 const PLAN: BoxPlan = BoxPlan {
     size: (280.0, 144.0),
@@ -25,13 +23,8 @@ const PLAN: BoxPlan = BoxPlan {
 };
 const PROMPT: Area = (27.0, 47.0, 225.0, 14.0);
 const FRAME: Area = (11.0, 68.0, 260.0, 28.0);
-const FRAME_CORNER: f32 = 8.0;
-const FIELD_GROUND: Area = (15.0, 72.0, 252.0, 20.0);
 /// One line of text, in the middle of the original's 18,70,243,20.
 const FIELD: Area = (18.0, 73.0, 243.0, 14.0);
-
-const FIELD_GROUND_DDJ: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_e.ddj";
-const FRAME_DIR: &str = "media://interface/frame/frame_msg_";
 
 /// In bytes, as the original counts them and our server does.
 const SHORTEST: usize = 2;
@@ -44,9 +37,7 @@ struct NameField;
 pub fn open_name_box(npc: u32, boxes: &BoxBuilder, commands: &mut Commands) {
     let root = (AtNpc(npc), Name::from("Guild Name"));
     boxes.open(commands, root, &PLAN, on_name_button, |plate| {
-        plate.spawn(boxes.art(FIELD_GROUND, FIELD_GROUND_DDJ));
-        let server = &boxes.asset_server;
-        spawn_nine_slice(plate, server, FRAME_DIR, FRAME, FRAME_CORNER, hud_scale());
+        boxes.frame_field(plate, FRAME);
         let prompt = boxes.text("UIIT_MSG_GUILD_NAME_INPUT", "Enter your guild name");
         plate.spawn(boxes.label(PROMPT, prompt, Color::WHITE, Justify::Center));
         plate.spawn((NameField, boxes.field(FIELD, LONGEST, Justify::Left)));

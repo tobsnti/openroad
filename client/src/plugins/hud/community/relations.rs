@@ -9,8 +9,8 @@ use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::InterfaceTextAsset;
 use crate::plugins::hud::community::ui::tab_art;
-use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::layout::{section_with, spawn_controls};
+use crate::plugins::hud::modal_dialog::plate_node;
 use crate::plugins::textdata::ClientUiStrings;
 
 pub(super) const PAGE_FILE: &str = "ifguildrelations.txt";
@@ -65,7 +65,7 @@ impl RelationsHalf {
                 image_mode: NodeImageMode::Stretch,
                 ..default()
             };
-            let place = abs_node((x, 6.0, 76.0, 28.0), s);
+            let place = plate_node((x, 6.0, 76.0, 28.0));
             commands
                 .spawn((RelationsTab(half), Button, place, image, ChildOf(page)))
                 .observe(move |_: On<Activate>, mut seen: ResMut<RelationsHalf>| *seen = half);

@@ -215,7 +215,8 @@ impl Deserialize for GuildWarEntry {
         if war_id == 0 {
             return Ok(Self(None));
         }
-        let mut war = (&war_id.to_le_bytes()[..]).chain(reader);
+        let war_id = war_id.to_le_bytes();
+        let mut war = (&war_id[..]).chain(reader);
         GuildWar::read_from(&mut war).map(|war| Self(Some(war)))
     }
 }

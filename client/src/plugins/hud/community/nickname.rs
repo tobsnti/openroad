@@ -12,11 +12,9 @@ use bevy::ui_widgets::Activate;
 use packets::agent::guild::GuildMember;
 
 use crate::plugins::error_text::{Refusal, GUILD_NICKNAME_NOT_ALLOWED};
-use crate::plugins::hud::game_window::spawn_nine_slice;
 use crate::plugins::hud::modal_dialog::{Area, BoxBuilder, BoxButton, BoxPlan};
 use crate::plugins::hud::npc_dialog::guild_name::may_be_a_name;
 use crate::plugins::hud::petition::{PendingPetition, Question};
-use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::net::guild::GuildAction;
 
@@ -29,13 +27,8 @@ const PLAN: BoxPlan = BoxPlan {
 };
 const PROMPT: Area = (67.0, 57.0, 225.0, 14.0);
 const FRAME: Area = (51.0, 78.0, 260.0, 28.0);
-const FRAME_CORNER: f32 = 8.0;
-const FIELD_GROUND: Area = (55.0, 82.0, 252.0, 20.0);
 /// One line of text, in the middle of the original's 58,82,243,20.
 const FIELD: Area = (58.0, 85.0, 243.0, 14.0);
-
-const FIELD_GROUND_DDJ: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_e.ddj";
-const FRAME_DIR: &str = "media://interface/frame/frame_msg_";
 
 /// In bytes, as the original counts them and our server does.
 const LONGEST: usize = 12;
@@ -50,9 +43,7 @@ pub struct NicknameBox(u32);
 pub fn open_nickname_box(member: &GuildMember, boxes: &BoxBuilder, commands: &mut Commands) {
     let root = (NicknameBox(member.member_id), Name::from("Nickname"));
     boxes.open(commands, root, &PLAN, on_nickname_button, |plate| {
-        plate.spawn(boxes.art(FIELD_GROUND, FIELD_GROUND_DDJ));
-        let server = &boxes.asset_server;
-        spawn_nine_slice(plate, server, FRAME_DIR, FRAME, FRAME_CORNER, hud_scale());
+        boxes.frame_field(plate, FRAME);
         let prompt = boxes.text(
             "UIIT_MSG_GUILD_NAME_GRANT_INPUT",
             "Enter the title to address [%s]",

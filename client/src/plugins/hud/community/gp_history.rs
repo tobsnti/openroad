@@ -17,7 +17,6 @@ use crate::plugins::hud::game_window::spawn_blacksquare;
 use crate::plugins::hud::modal_dialog::{plate_node, Area, BoxBuilder, BoxButton, BoxPlan};
 use crate::plugins::hud::npc_dialog::guild::AtNpc;
 use crate::plugins::hud::npc_dialog::model::NpcDialogState;
-use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::net::entities::NetworkId;
 use crate::util::date::civil;
@@ -87,7 +86,7 @@ pub fn show_history(
         boxes.open(&mut commands, root, &PLAN, on_close, |plate| {
             let ground = BackgroundColor(Color::BLACK);
             plate.spawn((plate_node(PLATE), ground, Pickable::IGNORE));
-            spawn_blacksquare(plate, &boxes.asset_server, PLATE, hud_scale());
+            spawn_blacksquare(plate, &boxes.asset_server, PLATE, boxes.scale());
             let list = Node {
                 overflow: Overflow::scroll_y(),
                 ..plate_node(LIST)

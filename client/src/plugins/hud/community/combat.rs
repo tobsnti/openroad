@@ -28,9 +28,9 @@ use crate::plugins::hud::community::page::{
 };
 use crate::plugins::hud::community::ui::{tab_art, CommunityPageRoot};
 use crate::plugins::hud::community::war_box::{goal, UNLIMITED};
-use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::gold_amount::format_thousands;
 use crate::plugins::hud::layout::{control, control_rect, section_with, HudLayouts};
+use crate::plugins::hud::modal_dialog::{plate_node, Area};
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::net::guild::war::War;
 use crate::plugins::net::guild::GuildRoster;
@@ -40,9 +40,9 @@ pub(super) const PAGE_FILE: &str = "ifwarstate.txt";
 pub(super) const WAR_FILE: &str = "ifguildwar.txt";
 
 /// Where the wars stand on the page, which no file says: where the halves of the relations do.
-const PLACE: (f32, f32, f32, f32) = (6.0, 29.0, 440.0, 285.0);
+const PLACE: Area = (6.0, 29.0, 440.0, 285.0);
 /// The one tab over them, 87 of `guild_w.2dt`.
-const TAB: (f32, f32, f32, f32) = (13.0, 6.0, 76.0, 28.0);
+const TAB: Area = (13.0, 6.0, 76.0, 28.0);
 
 /// The lists, in the data's own spelling, and what the names of their empty rows have in them.
 const WARS: &str = "GDR_GUILDWAR_HOSTILELIST_SCROLLMGR";
@@ -63,10 +63,10 @@ const TIME_LEFT: i32 = 107;
 const NONE_PICKED: i32 = 108;
 
 /// Where the words of a row stand. No file has them, so they take the width of the heads.
-const WAR_CELL: (f32, f32, f32, f32) = (0.0, 5.0, 144.0, 15.0);
-const NAME_CELL: (f32, f32, f32, f32) = (0.0, 5.0, 174.0, 15.0);
-const RANK_CELL: (f32, f32, f32, f32) = (174.0, 5.0, 54.0, 15.0);
-const POINTS_CELL: (f32, f32, f32, f32) = (228.0, 5.0, 175.0, 15.0);
+const WAR_CELL: Area = (0.0, 5.0, 144.0, 15.0);
+const NAME_CELL: Area = (0.0, 5.0, 174.0, 15.0);
+const RANK_CELL: Area = (174.0, 5.0, 54.0, 15.0);
+const POINTS_CELL: Area = (228.0, 5.0, 175.0, 15.0);
 
 /// How the page shows the wars.
 #[derive(Resource, Default, Debug, PartialEq, Eq)]
@@ -166,8 +166,8 @@ pub fn update_combat_page(
         image_mode: NodeImageMode::Stretch,
         ..default()
     };
-    commands.spawn((tab, abs_node(TAB, s), ChildOf(page)));
-    let place = (abs_node(PLACE, s), Pickable::IGNORE, ChildOf(page));
+    commands.spawn((tab, plate_node(TAB), ChildOf(page)));
+    let place = (plate_node(PLACE), Pickable::IGNORE, ChildOf(page));
     let place = commands.spawn(place).id();
     // The first section lies under the others, and in each the first control on top.
     let sections = tree.0.iter().rev();
