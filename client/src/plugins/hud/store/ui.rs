@@ -47,7 +47,7 @@ use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::message_box::{read_number, write_number, MessageBoxes};
-use crate::plugins::hud::npc_dialog::model::NpcDialogState;
+use crate::plugins::hud::npc_dialog::model::{NpcDialogState, REPAIR};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
 use crate::plugins::hud::store::for_good::SaleForGood;
@@ -362,6 +362,7 @@ fn buyback_strip(list: &[InventoryItem], item_data: &ClientItemData) -> Vec<(u8,
 #[allow(clippy::too_many_arguments)]
 pub fn sync_store_window(
     state: Res<StoreState>,
+    dialog: Res<NpcDialogState>,
     existing: Query<(Entity, &Node), With<StoreWindowRoot>>,
     tables: Res<Tables>,
     inventories: Query<&Inventory, With<Player>>,
@@ -616,21 +617,9 @@ pub fn sync_store_window(
             Pickable::IGNORE,
         ));
 
-        // repair buttons — only for shops that actually sell equipment
-        // (blacksmith/armorer; potion and stable shops have none in vanilla)
-        let sells_equipment = session
-            .layout
-            .pages
-            .iter()
-            .flat_map(|page| &page.tabs)
-            .flat_map(|tab| &tab.goods)
-            .any(|good| {
-                item_index
-                    .id(&good.item_codename)
-                    .and_then(|id| item_data.get(&id))
-                    .is_some_and(|row| row.is_equipment())
-            });
-        if sells_equipment {
+        // The smiths of Samarkand and Constantinople have nothing to sell in the
+        // user's data, and repair like the others.
+        if dialog.listed_offers().contains(&REPAIR) {
             // enabled state is a snapshot at open/rebuild — a stale enable
             // is harmless (the server arbitrates)
             let nothing_damaged = inventories
@@ -1811,7 +1800,7 @@ mod test {
 
     use packets::agent::inventory::StoragePutRequest;
 
-    use super::testing::{stack, tables};
+    use super::testing::{stack, store_of, tables};
     use super::*;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::net::out::sent_by;
@@ -2085,5 +2074,25 @@ mod test {
             count: StackCount(None),
         };
         assert_eq!(strip, [(1, last), (0, first)]);
+    }
+
+    /// The buttons go by what the NPC offers, not by its goods: this shop has none.
+    #[test]
+    fn whoever_offers_to_repair_does_so_without_goods() {
+        for (offers, buttons) in [(vec![1, REPAIR], 2), (vec![1], 0)] {
+            let mut app = box_app();
+            let npc = app.world_mut().spawn_empty().id();
+            app.insert_resource(store_of(7))
+                .insert_resource(NpcDialogState::Open {
+                    npc,
+                    page: DialogPage::Options,
+                    offers,
+                })
+                .add_systems(Update, sync_store_window);
+            app.update();
+            let world = app.world_mut();
+            let drawn = world.query::<&RepairButton>().iter(world).count();
+            assert_eq!(drawn, buttons);
+        }
     }
 }
