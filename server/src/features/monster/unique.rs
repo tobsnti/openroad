@@ -24,8 +24,8 @@ fn appeared(world: &mut World, uid: u32) {
 
 /// Monster `uid` died. The name is that of the character its loot falls for,
 /// who need not have struck last, as the others read it over its head: in the suit
-/// of a job its alias [F OpenVSRO, e404152d5]. Without one nobody is told, nor if
-/// that is a game master's.
+/// of a job its alias [F OpenVSRO, e404152d5]. Nobody is told if there is no such
+/// character, or if it is a game master.
 pub(super) fn killed(world: &mut World, uid: u32) {
     let Some(monster) = unique(world, uid) else {
         return;
