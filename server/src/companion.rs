@@ -66,6 +66,8 @@ pub(crate) struct Companion {
     pub hgp: u16,
     /// The step until which it cannot be hurt.
     pub spared_until: u64,
+    /// The unique id of who took HP from it last, 0 if that was nobody or its hunger.
+    pub hurt_by: u32,
     pub position: Position,
     pub walk: Option<Walk>,
     /// How fast it runs, in world units per second: it never walks [F OpenVSRO,
@@ -398,6 +400,7 @@ mod tests {
             // The pets do not know this one, and look it up whenever a tenth is gone.
             hgp: COS_HGP_FULL / 20,
             spared_until: 0,
+            hurt_by: 0,
             position: character("", 1910.0, 1419.0).position,
             walk: None,
             speed: data.run_speed,

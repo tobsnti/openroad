@@ -351,6 +351,7 @@ pub(super) fn hurt(world: &mut World, uid: u32, skill: u32, toll: Toll, by: u32)
             world.companion_mut(uid).expect("just seen").task = Task::Fights(by);
         }
         if toll.dealt > 0 {
+            world.companion_mut(uid).expect("just seen").hurt_by = by;
             world.tell_companion_hp(uid, BARS_SOURCE_DAMAGE);
         }
         return;

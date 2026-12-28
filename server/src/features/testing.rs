@@ -126,6 +126,7 @@ pub(crate) fn pet_is_out(world: &mut World, owner: u32, slot: u8) {
         hp: data.max_hp,
         hgp: COS_HGP_FULL,
         spared_until: 0,
+        hurt_by: 0,
         position,
         walk: None,
         speed: 0.0,

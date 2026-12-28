@@ -281,6 +281,7 @@ pub(super) fn step_down(world: &mut World, uid: u32) {
         hp: mount.hp,
         hgp: 0,
         spared_until: 0,
+        hurt_by: 0,
         position: player.character.position,
         walk: None,
         speed: data.run_speed,

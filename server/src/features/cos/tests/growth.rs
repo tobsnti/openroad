@@ -1,8 +1,13 @@
 //! A wolf that learns, and one that forgets.
 
+use packets::agent::ingame::CharacterDied;
+
 use super::battle::{kills, scene, sends, SPARED};
 use super::pets::{stored, FLUTE};
+use crate::features::testing::transport::SUITS;
 use crate::features::testing::{frames, steps, WOLF};
+use crate::outfit::SUIT_SLOT;
+use crate::store::Item;
 use crate::world::{SessionId, World};
 
 /// The wolf of `hero` kills `mob`, all of which counts for him.
@@ -64,15 +69,36 @@ fn a_wolf_does_not_pass_its_owner() {
     assert_eq!((pet.ref_id, pet.exp), (WOLF, 117));
 }
 
-/// To be struck dead costs a wolf 1 of the 118 EXP of level 1. One that starves loses none.
+/// Hero, a thief, kills Ada, a trader: his wolf gains the 24 EXP of a monster of its level.
+/// It gains none by a foe of free battle.
+#[test]
+fn a_wolf_grows_by_a_robbery() {
+    let (mut world, [hero, (_, ada)], wolf, _) = scene(969.0);
+    for cause in [CharacterDied::FREE_BATTLE, CharacterDied::JOB] {
+        world.died(ada, hero.1, cause);
+    }
+    assert_eq!(growth(&mut world, hero.0), [gained(wolf, 24, ada)]);
+}
+
+/// Of the 161,798 EXP of level 17 a wolf loses 1 % to a monster, 0.2 % to a thief who kills
+/// the wolf of a trader, and none to a foe of free battle or when it starves.
 #[test]
 fn a_wolf_that_is_struck_dead_loses_exp() {
-    for (hgp, left) in [(5_000, 99), (0, 100)] {
-        let (mut world, [(_, uid), _], wolf, _) = scene(969.0);
-        stored(&mut world, uid, FLUTE).exp = 100;
+    let lost = |suits: &[u32], by: fn(u32, u32) -> u32| {
+        let (mut world, [(_, hero), (_, ada)], wolf, mob) = scene(969.0);
+        for (uid, suit) in [hero, ada].into_iter().zip(suits) {
+            let suit = Item::one(SUIT_SLOT, *suit);
+            world.player_mut(uid).unwrap().character.equipment = vec![suit];
+        }
+        stored(&mut world, hero, FLUTE).exp = 100_000;
         let companion = world.companion_mut(wolf).unwrap();
-        (companion.hp, companion.hgp) = (0, hgp);
+        companion.data.level = 17;
+        (companion.hp, companion.hurt_by) = (0, by(ada, mob));
         steps(&mut world, 1);
-        assert_eq!(stored(&mut world, uid, FLUTE).exp, left);
-    }
+        100_000 - stored(&mut world, hero, FLUTE).exp
+    };
+    assert_eq!(lost(&[], |_, mob| mob), 1617);
+    assert_eq!(lost(&SUITS[..2], |ada, _| ada), 323);
+    assert_eq!(lost(&[], |ada, _| ada), 0);
+    assert_eq!(lost(&SUITS[..2], |_, _| 0), 0);
 }
