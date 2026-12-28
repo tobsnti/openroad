@@ -505,10 +505,7 @@ impl SpawnResource {
 
         let asset_server = world.resource::<AssetServer>();
         let (bind_poses, bones, animations) =
-            match Self::prepare_skeleton(resource, bsk_assets, ban_assets, clip_cache, clips) {
-                Some(value) => value,
-                None => return,
-            };
+            Self::prepare_skeleton(resource, bsk_assets, ban_assets, clip_cache, clips)?;
 
         let name = resource.object_info.name.clone();
 

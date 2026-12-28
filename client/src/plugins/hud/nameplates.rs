@@ -716,6 +716,7 @@ mod tests {
 
     use bevy::camera::primitives::Aabb;
     use bevy::camera::{ComputedCameraValues, RenderTargetInfo};
+    use bevy::math::proj;
     use bevy::time::TimeUpdateStrategy;
     use packets::agent::guild_union::UnionData;
 
@@ -735,7 +736,7 @@ mod tests {
             PlayerCamera,
             Camera {
                 computed: ComputedCameraValues {
-                    clip_from_view: Mat4::perspective_infinite_reverse_rh(1.0, 1.0, 0.1),
+                    clip_from_view: proj::perspective_infinite_reverse(1.0, 1.0, 0.1),
                     target_info: Some(RenderTargetInfo {
                         physical_size: UVec2::splat(1000),
                         scale_factor: 1.0,

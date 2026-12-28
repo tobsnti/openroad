@@ -719,7 +719,7 @@ fn send_movement_request(
                     angle,
                 }),
                 None => out.send(MovementRequest::ToAngle { angle }),
-            }
+            };
             continue;
         }
         let (region, x, y, z) = to_server_position(order.0, &origin, dungeon.as_deref());
@@ -737,7 +737,7 @@ fn send_movement_request(
                 z,
             }),
             None => out.send(MovementRequest::ToLocation { region, x, y, z }),
-        }
+        };
     }
 }
 
