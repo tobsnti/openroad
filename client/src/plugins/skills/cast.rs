@@ -899,7 +899,7 @@ pub fn resolve_online_swing(
         return None;
     }
     let row = skill_data.get(&(skill_id as i32))?;
-    let codename = row.basic_group().unwrap_or(row.code_name()).to_string();
+    let codename = skill_data.look(skill_id)?.to_string();
     let aniset = &skill_effects.get(&codename)?.aniset;
     let anim_type = slot_to_anim_type(&aniset.ani_shot)?;
     Some(OnlineSwingSpec {
@@ -2559,6 +2559,7 @@ pub fn apply_pending_hits(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assets::textdata::skilleffect::parse_skilleffect;
     use crate::plugins::error_text::refusals_told;
 
     /// A skilldata row from its columns, read the way the table reads it.
@@ -3063,6 +3064,40 @@ mod tests {
         // a skill with no reuse delay can never be on cooldown
         assert_eq!(replay_remaining_ms(5_000, 0), 0);
         assert_eq!(replay_remaining_ms(0, 3_000), 0);
+    }
+
+    /// The swing of `BITE_CLON`, a copy of `BITE` with times of its own. `BITE` has these
+    /// clips: ready, wait, shot.
+    fn copied_swing(clips: [&str; 3]) -> OnlineSwingSpec {
+        let row = |code: &str, original: &str, casting: &str| {
+            let mut row = vec![String::from("0"); 119];
+            row[3] = code.into();
+            row[5] = "xxx".into(); // no group
+            row[6] = original.into();
+            row[11] = "200".into();
+            row[12] = casting.into();
+            skill_row(row)
+        };
+        let bite = (3, row("BITE", "0", "500"));
+        let copy = (4, row("BITE_CLON", "3", "700"));
+        let skills = ClientSkillData::from_rows([bite, copy]);
+        let mut aniset = [""; 27];
+        aniset[0] = "1";
+        aniset[2] = "BITE";
+        aniset[7..10].copy_from_slice(&clips);
+        let sheet = format!("#section\tskillaniset2\n{}", aniset.join("\t"));
+        let effects = ClientSkillEffects::from_table(parse_skilleffect(&sheet).unwrap());
+        resolve_online_swing(4, &skills, &effects).unwrap()
+    }
+
+    /// `skilleffect.txt` has nothing under the name of a copy, so it is shown as its original
+    /// is. The times stay its own.
+    #[test]
+    fn a_copied_skill_looks_like_its_original() {
+        let swing = copied_swing(["ANI_READY01", "ANI_WAIT01", "ANI_ATTACK2"]);
+        assert_eq!(swing.codename, "BITE");
+        assert_eq!(swing.anim_type, slot_to_anim_type("ANI_ATTACK2"));
+        assert_eq!((swing.charge_secs, swing.preparing_secs), (0.9, 0.2));
     }
 
     /// An app that casts from these rows, their ids from 1 on.
