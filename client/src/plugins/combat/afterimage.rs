@@ -440,6 +440,16 @@ mod tests {
         fight.frame(20.0);
         fight.frame(30.0);
         assert!(fight.seen().is_empty());
+
+        // Nor does one in sight, with the effects switched off.
+        let world = fight.app.world_mut();
+        world.entity_mut(blade).insert(InheritedVisibility::VISIBLE);
+        world.insert_resource(EffectsEnabled(false));
+        fight.clip(ClipPriority::Action);
+        fight.blow(Some(SMASH));
+        fight.frame(40.0);
+        fight.frame(50.0);
+        assert!(fight.seen().is_empty());
     }
 
     #[test]
