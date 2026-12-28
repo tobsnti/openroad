@@ -52,20 +52,22 @@ pub(crate) fn barred(world: &World, uid: u32, target: Option<u32>) -> Option<u16
     }
 }
 
-/// Where `target` is, and the radius of its body, if it lives, stands and the character
-/// `uid` may attack it. One that lies is out of the reach of all [F OpenVSRO, e404152d5]
-/// but the skills with `'da'`, which are not told apart yet.
-pub(super) fn aim(world: &World, uid: u32, target: u32) -> Option<(Position, f32)> {
-    let place = place(world, target)?;
+/// Where `target` is, and the radius of its body, if it lives, the character `uid` may
+/// attack it and `skill` reaches it, standing or lying ([`knockdown::taken`]).
+pub(super) fn aim(
+    world: &World,
+    uid: u32,
+    target: u32,
+    skill: Option<u32>,
+) -> Option<(Position, f32)> {
+    let place = place(world, target, skill)?;
     let free = barred(world, uid, Some(target)).is_none();
     free.then_some(place)
 }
 
 /// The same, whoever attacks.
-fn place(world: &World, target: u32) -> Option<(Position, f32)> {
-    if knockdown::lies(world, target) {
-        return None;
-    }
+fn place(world: &World, target: u32, skill: Option<u32>) -> Option<(Position, f32)> {
+    knockdown::taken(world, target, skill)?;
     match world.monster(target) {
         Some(monster) if monster.hp == 0 => None,
         Some(monster) => Some((monster.position, monster.data.radius)),
@@ -73,16 +75,17 @@ fn place(world: &World, target: u32) -> Option<(Position, f32)> {
     }
 }
 
-/// Whoever may be hit of those that the client of `session` knows, each with its
-/// [`place`]. A strike at many looks at nobody else: the world holds tens of thousands
+/// Whoever may be hit by `skill` of those that the client of `session` knows, each with
+/// its [`place`]. A strike at many looks at nobody else: the world holds tens of thousands
 /// of monsters.
 pub(super) fn known(
     world: &World,
     session: SessionId,
+    skill: Option<u32>,
 ) -> impl Iterator<Item = (u32, Position, f32)> + '_ {
     let known = world.known(session).into_iter();
     known.filter_map(move |target| {
-        let (at, radius) = place(world, target)?;
+        let (at, radius) = place(world, target, skill)?;
         Some((target, at, radius))
     })
 }

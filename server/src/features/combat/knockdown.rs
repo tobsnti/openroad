@@ -53,6 +53,19 @@ pub(super) fn lies(world: &World, uid: u32) -> bool {
     until.is_some_and(|until| world.steps() < *until)
 }
 
+/// What `uid` takes of a hit with `skill`, in percent, if that reaches it: who lies is
+/// reached only by one with `'da'`, which says how much, and one with `'reqc'` 1 reaches
+/// nobody else [F OpenVSRO, e404152d5].
+pub(super) fn taken(world: &World, uid: u32, skill: Option<u32>) -> Option<u32> {
+    let row = skill.and_then(|skill| world.refdata().skill(skill));
+    let first = |key| row.and_then(|row| row.param_after(key));
+    if lies(world, uid) {
+        return u32::try_from(first("da")?).ok();
+    }
+    let wants_lying = first("reqc").is_some_and(|wants| wants & 1 != 0);
+    (!wants_lying).then_some(100)
+}
+
 /// `uid` lies no more: it died or left.
 pub(super) fn rise(world: &mut World, uid: u32) {
     world.state_mut::<Lying>().0.remove(&uid);
