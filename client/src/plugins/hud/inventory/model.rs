@@ -20,6 +20,7 @@ use packets::agent::prelude::{
 
 use crate::assets::bmt::sheen::ShineColor;
 use crate::assets::bsr::resource::SroResource;
+use crate::commands::outfit::Worn;
 use crate::commands::SkeletonBinding;
 use crate::plugins::dynamic_resource_loader::{
     AttachmentRareAura, AttachmentShine, PendingItemAttachment, PendingRareAura,
@@ -577,10 +578,7 @@ pub fn on_entity_equip(
                 .entity(entity)
                 .insert(PreferredAnimationGroup(group.to_string()));
         }
-        // Detach whatever this equip replaces, BEFORE attaching the new piece:
-        // `DetachResource` re-shows the default body meshes the outgoing item
-        // had hidden, so running it afterwards would undo the incoming item's
-        // own hiding and leave a bare torso under fresh armor.
+        // Detach whatever this equip replaces.
         //
         // The outgoing item is read from the local player's `Inventory`, which
         // still holds it at this moment — the 0x3038 equip precedes the 0xB034
@@ -620,6 +618,7 @@ pub fn on_entity_equip(
         if let Some(item_path) = item_row.resource_path() {
             let mut item = commands.spawn((
                 PendingItemAttachment(asset_server.load(item_path)),
+                Worn::of(item_row.type_ids()),
                 ChildOf(entity),
                 Name::from(format!("item {}", item_row.code_name())),
             ));

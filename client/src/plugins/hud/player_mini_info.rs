@@ -1485,7 +1485,7 @@ fn portrait_transform(focus: Vec3, distance: f32) -> Transform {
 pub fn aim_portrait_camera(
     players: Query<&GlobalTransform, With<Player>>,
     children: Query<&Children>,
-    meshes: Query<(&GlobalTransform, &Aabb, &Visibility), With<PortraitTagged>>,
+    meshes: Query<(&GlobalTransform, &Aabb, &InheritedVisibility), With<PortraitTagged>>,
     mut cameras: Query<
         (
             &ChildOf,
@@ -1511,7 +1511,7 @@ pub fn aim_portrait_camera(
         let mut any = false;
         for entity in children.iter_descendants(player) {
             if let Ok((_, _, visibility)) = meshes.get(entity) {
-                if *visibility != Visibility::Hidden {
+                if visibility.get() {
                     signature ^= entity.to_bits();
                     any = true;
                 }
@@ -1529,7 +1529,7 @@ pub fn aim_portrait_camera(
             let Ok((mesh_gt, aabb, visibility)) = meshes.get(entity) else {
                 continue;
             };
-            if *visibility == Visibility::Hidden {
+            if !visibility.get() {
                 continue;
             }
             let to_local = to_player * mesh_gt.affine();

@@ -21,6 +21,7 @@ use bevy::math::Vec3A;
 use bevy::prelude::*;
 use bevy::ui::Pressed;
 
+use crate::commands::outfit::Worn;
 use crate::plugins::animation_culling::AnimationHeld;
 use crate::plugins::camera::CameraLayers;
 use crate::plugins::dynamic_resource_loader::{
@@ -176,6 +177,7 @@ pub fn maintain_paperdoll_clone(
         };
         commands.spawn((
             PendingItemAttachment(asset_server.load(item_path)),
+            Worn::of(item_row.type_ids()),
             ChildOf(clone),
             Name::from(format!("doll item {}", item_row.code_name())),
         ));
@@ -263,7 +265,7 @@ pub fn aim_paperdoll_camera(
     yaw: Res<PaperDollYaw>,
     clones: Query<&GlobalTransform, With<PaperDollClone>>,
     children: Query<&Children>,
-    meshes: Query<(&GlobalTransform, &Aabb, &Visibility), With<Mesh3d>>,
+    meshes: Query<(&GlobalTransform, &Aabb, &InheritedVisibility), With<Mesh3d>>,
     mut cameras: Query<(&ChildOf, &mut Transform, &mut PaperDollAim), With<PaperDollCamera>>,
 ) {
     if !state.open {
@@ -278,7 +280,7 @@ pub fn aim_paperdoll_camera(
         let mut signature = 0u64;
         for entity in children.iter_descendants(clone) {
             if let Ok((_, _, visibility)) = meshes.get(entity) {
-                if *visibility != Visibility::Hidden {
+                if visibility.get() {
                     signature ^= entity.to_bits();
                 }
             }
@@ -296,7 +298,7 @@ pub fn aim_paperdoll_camera(
                 let Ok((mesh_gt, aabb, visibility)) = meshes.get(entity) else {
                     continue;
                 };
-                if *visibility == Visibility::Hidden {
+                if !visibility.get() {
                     continue;
                 }
                 let to_local = to_clone * mesh_gt.affine();

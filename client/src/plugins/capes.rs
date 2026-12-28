@@ -19,6 +19,7 @@ use packets::agent::cape::{
 };
 
 use crate::assets::textdata::characterdata::CharacterDataRow;
+use crate::commands::outfit::Worn;
 use crate::commands::SkeletonBinding;
 use crate::net::out::NetOut;
 use crate::plugins::combat::Fallen;
@@ -374,6 +375,7 @@ fn show_capes(
             commands.spawn((
                 Name::from("cape"),
                 PendingItemAttachment(asset_server.load(cut.model(cape))),
+                Worn::Cape,
                 ChildOf(who),
             ));
         }

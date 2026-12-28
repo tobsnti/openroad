@@ -32,6 +32,7 @@ use packets::agent::prelude::{
 };
 use packets::Packet;
 
+use crate::commands::outfit::Worn;
 use crate::commands::SpawnedFromResource;
 use packets::agent::character_data::{parse_character_info, EntityMovement, ItemClass};
 use packets::hexdump;
@@ -351,6 +352,7 @@ fn attach_character_equipment(
         };
         let mut item = commands.spawn((
             PendingItemAttachment(asset_server.load(item_path)),
+            Worn::of(item_row.type_ids()),
             ChildOf(parent),
             Name::from(format!("item {}", item_row.code_name())),
         ));

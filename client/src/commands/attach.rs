@@ -10,11 +10,10 @@ use bevy::prelude::{Entity, Handle, Mesh, Mut, Name, Quat, Transform, Visibility
 use crate::assets::bms::BmsAsset;
 use crate::assets::bmt::material::JMXVBMT;
 use crate::assets::bsk::BskAsset;
-use crate::assets::bsr::bsr::ResAttachInfo;
 use crate::assets::bsr::resource::SroResource;
+use crate::commands::outfit::{self, Worn};
 use crate::commands::{
-    MeshIndexMap, PreparedMeshGroups, ReversedWinding, SkeletonBinding, SpawnResource,
-    SpawnedFromResource,
+    PreparedMeshGroups, ReversedWinding, SkeletonBinding, SpawnResource, SpawnedFromResource,
 };
 use crate::plugins::map::objects::{SroBindPoses, SroMaterialVariants, SroMeshes, VariantSources};
 
@@ -31,6 +30,7 @@ pub struct AttachResource {
     /// The wrapper entity a character `SpawnResource` created, carrying the
     /// [`SkeletonBinding`] of the character's bones.
     pub character_wrapper: Entity,
+    pub worn: Worn,
 }
 
 impl Command for AttachResource {
@@ -85,7 +85,7 @@ impl AttachResource {
         let name = resource.object_info.name.clone();
         let has_skeleton = resource.skeleton.is_some();
         let attachment_bone = resource.attachment_bone.clone();
-        let item_attach = resource.attach_info.clone();
+        let model = self.item.id();
 
         // Attachments hang under the character (which is mirrored on X), so they
         // reverse their winding exactly when the character does. Inherit the
@@ -308,98 +308,7 @@ impl AttachResource {
             trace!("attached {} to character skeleton", name);
         }
 
-        // the item now occupies body part slots, so the character's default
-        // look of those parts (naked torso, hair, ...) has to be hidden
-        if let Some(item_attach) = item_attach {
-            Self::set_replaced_meshes_visibility(
-                world,
-                self.character_wrapper,
-                &item_attach,
-                &name,
-                Visibility::Hidden,
-            );
-        }
-    }
-}
-
-impl AttachResource {
-    fn set_replaced_meshes_visibility(
-        world: &mut World,
-        character_wrapper: Entity,
-        item_attach: &ResAttachInfo,
-        item_name: &str,
-        visibility: Visibility,
-    ) {
-        // only REPLACE (1) items supplant the character's default look; ADD
-        // (2) items are overlays worn on top of bare skin (bracers over the
-        // forearm, shoulder pads, capes, ...)
-        if item_attach.attach_method != 1 {
-            return;
-        }
-
-        let Some(char_handle) = world
-            .entity(character_wrapper)
-            .get::<SpawnedFromResource>()
-            .map(|r| r.0.clone())
-        else {
-            warn!("character wrapper has no resource handle, cannot hide replaced meshes");
-            return;
-        };
-        let Some(char_resource) = world
-            .resource::<Assets<SroResource>>()
-            .get(char_handle.id())
-        else {
-            warn!(
-                "failed to get character resource for: {:?}",
-                char_handle.path()
-            );
-            return;
-        };
-        // without attach info the character has no default part meshes that
-        // could be replaced
-        let Some(char_attach) = &char_resource.attach_info else {
-            return;
-        };
-
-        let mesh_indices = item_attach
-            .slots
-            .iter()
-            .filter_map(|(slot_id, _)| {
-                // e.g. weapon slots have no default look on the character
-                char_attach
-                    .slots
-                    .iter()
-                    .find(|(s, _)| s == slot_id)
-                    .map(|(_, mesh_idx)| *mesh_idx)
-            })
-            .collect::<Vec<_>>();
-
-        let Some(mesh_map) = world.entity(character_wrapper).get::<MeshIndexMap>() else {
-            warn!("character wrapper has no mesh index map, cannot hide replaced meshes");
-            return;
-        };
-        let mesh_entities = mesh_indices
-            .iter()
-            .filter_map(|idx| match mesh_map.0.get(idx) {
-                Some(entity) => Some(*entity),
-                None => {
-                    warn!("mesh {} not found on character", idx);
-                    None
-                }
-            })
-            .collect::<Vec<_>>();
-
-        for entity in mesh_entities {
-            world.entity_mut(entity).insert(visibility);
-        }
-        if !mesh_indices.is_empty() {
-            trace!(
-                "set default meshes {:?} replaced by {} to {:?}",
-                mesh_indices,
-                item_name,
-                visibility
-            );
-        }
+        outfit::put_on(world, self.character_wrapper, model, self.worn);
     }
 }
 
@@ -407,7 +316,7 @@ impl AttachResource {
 /// the same item resource spawned under the character (matched by the
 /// [`SpawnedFromResource`] tag anywhere in the wrapper's subtree, which covers
 /// both boned weapons under a hand bone and skinned clothes under the wrapper)
-/// and re-shows the character's default part meshes the item had replaced.
+/// and shows again what the item had covered.
 pub struct DetachResource {
     pub item: Handle<SroResource>,
     /// The same wrapper entity the attach targeted (the character's
@@ -447,26 +356,6 @@ impl Command for DetachResource {
             );
         }
 
-        // Bring the replaced default look (naked torso, hair, ...) back.
-        let item_attach = world
-            .resource::<Assets<SroResource>>()
-            .get(self.item.id())
-            .and_then(|resource| resource.attach_info.clone());
-        if let Some(item_attach) = item_attach {
-            if item_attach.attach_method == 1 {
-                let name = self
-                    .item
-                    .path()
-                    .map(|p| p.to_string())
-                    .unwrap_or_else(|| "<unknown item>".into());
-                AttachResource::set_replaced_meshes_visibility(
-                    world,
-                    self.character_wrapper,
-                    &item_attach,
-                    &name,
-                    Visibility::Inherited,
-                );
-            }
-        }
+        outfit::take_off(world, self.character_wrapper, self.item.id());
     }
 }

@@ -14,6 +14,7 @@ use packets::agent::prelude::*;
 use crate::assets::bmt::sheen::ShineColor;
 use crate::assets::textdata::leveldata::max_hp_or_mp;
 use crate::assets::FontAssets;
+use crate::commands::outfit::Worn;
 use crate::net::connection::AgentConnection;
 use crate::net::out::NetOut;
 use crate::plugins::camera::CinematicCamera2;
@@ -489,6 +490,7 @@ pub(super) fn attach_equipment(
         };
         let mut attachment = commands.spawn((
             PendingItemAttachment(asset_server.load(item_path)),
+            Worn::of(item_row.type_ids()),
             ChildOf(char_entity),
             Name::from(format!("item {}", item_row.code_name())),
         ));
