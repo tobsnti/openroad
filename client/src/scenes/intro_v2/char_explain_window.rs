@@ -46,8 +46,7 @@ impl<P: People> WindowSpec for CharExplainWindow<P> {
     }
 }
 
-/// The box goes onto the intro's camera. It only shows: clicks on it go
-/// through to the screen, as they did before it was a window.
+/// The box goes onto the intro's camera.
 pub fn wire_char_explain(
     add: On<Add<WindowRoot>>,
     roots: Query<&WindowRoot>,
@@ -60,10 +59,8 @@ pub fn wire_char_explain(
     if ![China::EXPLAIN, Europe::EXPLAIN].contains(id) {
         return;
     }
-    let mut root = commands.entity(add.entity);
-    root.insert(Pickable::IGNORE);
     if let Some(camera) = cameras.iter().next() {
-        root.insert(UiTargetCamera(camera));
+        commands.entity(add.entity).insert(UiTargetCamera(camera));
     }
 }
 
