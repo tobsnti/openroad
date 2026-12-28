@@ -799,11 +799,12 @@ fn spawn_scrollbar(
         .observe(
             move |drag: On<PointerDrag>,
                   mut lists: Query<(&RowList, &mut ScrollPosition)>,
-                  mut thumbs: Query<(&ScrollThumb, &mut Node)>| {
+                  mut thumbs: Query<(&ScrollThumb, &mut Node)>,
+                  screen: sro_ui::screen::UiScreen| {
                 let track = (viewport.3 - 2.0 * SCROLL_ARROW).max(SCROLL_ARROW);
                 let (thumb_h, _) = thumb_geometry(rows, viewport.3, 0.0);
                 let travel = (track - thumb_h).max(1.0);
-                let delta = drag.delta.y / travel * max_scroll(rows, viewport.3);
+                let delta = screen.ui(drag.delta).y / travel * max_scroll(rows, viewport.3);
                 scroll_section(section, delta, &mut lists, &mut thumbs);
             },
         );
