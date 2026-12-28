@@ -34,6 +34,7 @@ pub mod captcha;
 pub mod char_buttons_window;
 pub mod char_create_confirm_window;
 pub mod char_delete_window;
+pub mod char_explain_window;
 pub mod char_info_window;
 pub mod char_loading_window;
 pub mod char_rotate_window;
@@ -47,6 +48,7 @@ pub mod login_form;
 pub mod login_window;
 pub mod net;
 pub mod open_options;
+pub mod people;
 pub mod region_select;
 pub mod scene_data;
 pub mod scrim;
@@ -151,6 +153,11 @@ impl Plugin for IntroV2ScenePlugin {
             .init_resource::<char_rotate_window::CharRotate>()
             .add_window::<char_rotate_window::CharRotateWindow>()
             .add_observer(char_rotate_window::wire_char_rotate)
+            // the description box, one window per people (`char_explain_window`)
+            .init_resource::<char_explain_window::CharExplain>()
+            .add_window::<char_explain_window::CharExplainWindow<people::China>>()
+            .add_window::<char_explain_window::CharExplainWindow<people::Europe>>()
+            .add_observer(char_explain_window::wire_char_explain)
             .add_systems(
                 OnEnter(SceneState::IntroV2),
                 (

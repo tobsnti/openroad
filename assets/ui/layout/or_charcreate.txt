@@ -31,3 +31,19 @@ GDR_STA_ROTATE:CIFStatic
 {
 }
 }
+
+// The description box right of the customize panel. Herkunft: [U] Lage setzt
+// im Original das Programm. Our earlier place, 3 % of the screen from the
+// right edge and 22 % from the top, on the 800x600 client: its middle 270 px
+// right of and 43 px above the screen's (776 - 106 = 670, 132 + 125 = 257).
+// The section is Europe's size; China's frame is 70 px shorter and stands at
+// its top.
+Section = Explain,"270,-43,212,250","0"
+{
+// pscharactercreatechina.txt CreateChina has it at 0,0,212,180
+// (explain-window.ddj), pscharactercreate_europe.txt CreateEurope at
+// 0,0,212,250 (explain-window_02.ddj).
+GDR_STA_EXPLAIN:CIFStatic
+{
+}
+}
