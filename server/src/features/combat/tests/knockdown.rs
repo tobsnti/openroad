@@ -12,7 +12,9 @@ use super::super::knockdown::{fall, fell, lies, taken, thrown};
 use super::foes::{crowd, hp, BLUE, OF_17, RED};
 use super::kill::{levels, novice};
 use super::skill;
-use crate::features::testing::fight::{against, attack, lair, learn, over, MANGNYANG};
+use crate::features::testing::fight::{
+    against, attack, lair, learn, monster_row, over, MANGNYANG, MONSTERS,
+};
 use crate::features::testing::{frames, send, steps, wire, REGION};
 use crate::store::{Character, Position};
 use crate::world::{SessionId, World};
@@ -147,6 +149,23 @@ fn a_higher_target_falls_less_often() {
         fall(&world, red, blue, 33).unwrap().chance
     };
     assert_eq!([1, 19, 57, 76].map(&mut chance), [75, 50, 25, 20]);
+}
+
+/// The first bit of its row lets a body fall, the second lets it slide
+/// [F OpenVSRO, e404152d5].
+#[test]
+fn a_body_is_thrown_only_as_its_row_says() {
+    let thrown = |knockdown: &str| {
+        let mut refdata = lair(MANGNYANG, "0");
+        let own = [(81, knockdown), (82, "3000")];
+        let mangnyang = monster_row(MONSTERS[0], &own);
+        refdata.add_characters(&mangnyang).unwrap();
+        let skills = learn(&mut refdata, &[KNOCKDOWN, PUSH].join("\n"));
+        let (world, _, hero, mob) = against(refdata, Character { skills, ..novice() });
+        [33, 36].map(|skill| fall(&world, hero, mob, skill).is_some())
+    };
+    let how = ["0", "1", "2"].map(thrown);
+    assert_eq!(how, [[false, false], [true, false], [false, true]]);
 }
 
 /// Blue lies: its attack ends, a new one is refused, it does not walk, regains nothing and
