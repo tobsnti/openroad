@@ -4,21 +4,13 @@
 
 use std::collections::HashMap;
 
+use crate::levelgold::LevelGold;
 use crate::{LoadError, Row, Table};
 
 #[derive(Debug, Clone, PartialEq, Row)]
 #[row(files = ["maxtradescaledata.txt"], columns = 1)]
 pub struct TradeScaleStep {
     pub most: u32,
-}
-
-/// The least and the most gold of a monster, by its level.
-#[derive(Debug, Clone, PartialEq, Row)]
-#[row(files = ["levelgold.txt"], columns = 3)]
-pub struct LevelGold {
-    #[row(key)]
-    pub level: u8,
-    pub least: u32,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -36,6 +28,11 @@ impl TradeScale {
             steps: steps.into_iter().map(|step| step.most).collect(),
             gold: gold.into_iter().map(|row| (row.level, row.least)).collect(),
         })
+    }
+
+    /// The least gold that a monster of this `level` drops.
+    pub fn least_gold(&self, level: u8) -> Option<u32> {
+        self.gold.get(&level).copied()
     }
 
     /// The most pieces that have this many `stars`, for a trader whose highest level was

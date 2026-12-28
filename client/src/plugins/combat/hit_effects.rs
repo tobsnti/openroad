@@ -1,8 +1,8 @@
 //! What a hit looks like at who is hit, from `skilleffect.txt` [F OpenVSRO, e404152d5].
 //! Every hit shows the effect of the strongest skill that runs at who strikes: that of the
-//! blow, or of the power that lies on the weapon. A skill that guards who is hit shows its
-//! own instead. With either comes what the body gives off: blood, or bits of stone, wood
-//! or ice.
+//! blow, of the power that lies on the weapon, or of the berserk. A skill that guards who
+//! is hit shows its own instead. With either comes what the body gives off: blood, or bits
+//! of stone, wood or ice.
 
 use std::cmp::Reverse;
 
@@ -94,6 +94,7 @@ mod tests {
 
     use bevy::asset::AssetPlugin;
     use bevy::ecs::system::RunSystemOnce;
+    use packets::agent::prelude::BODY_STATE_BERSERK;
 
     use super::*;
     use crate::assets::efp::JMXVEFF;
@@ -102,7 +103,8 @@ mod tests {
     use crate::assets::textdata::skilleffect::parse_skilleffect;
     use crate::plugins::combat::hit_sounds::tests::{hit, line, runs, SMASH};
     use crate::plugins::effects::spawn::DelayedEffect;
-    use crate::plugins::net::entities::CharacterRef;
+    use crate::plugins::net::entities::{BodyState, CharacterRef};
+    use crate::plugins::skills::berserk;
     use crate::plugins::textdata::{ClientCharacterData, ClientSkillData, ClientSkillEffects};
 
     const GOLEM: u32 = 1950;
@@ -122,6 +124,7 @@ mod tests {
             "#section\tskillaniset2".to_string(),
             skill("SMASH_A", "0", "none", "smash.efp"),
             skill("POWER_A", "2", "none", "power.efp"),
+            skill(berserk::CODENAME, "10", "none", "berserk.efp"),
             skill("WALL_A", "0", "wall.efp", "none"),
         ];
         Tables {
@@ -170,6 +173,10 @@ mod tests {
         world.entity_mut(player).insert(runs("POWER_A"));
         let (efps, _) = shows(&mut world, hit(player, SMASH, golem));
         assert_eq!(efps, ["power.efp", stone]);
+        let berserk = BodyState(BODY_STATE_BERSERK);
+        world.entity_mut(player).insert(berserk);
+        let (efps, _) = shows(&mut world, hit(player, SMASH, golem));
+        assert_eq!(efps, ["berserk.efp", stone]);
     }
 
     #[test]

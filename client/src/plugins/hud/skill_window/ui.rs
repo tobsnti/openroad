@@ -24,12 +24,16 @@
 //! red). Level-ups go through the practice box (confirm/cancel + SP cost)
 //! instead of applying immediately. Left-press on a learned skill starts a
 //! vanilla click-carry toward the underbar (`underbar::carry`, cancelled by
-//! Escape/right-click or a click that misses every slot); right-press opens the
-//! withdrawal box.
+//! Escape/right-click or a click that misses every slot).
+//!
+//! The window of a potion that takes skills back ([`super::withdrawal`]) has the
+//! same page [F OpenVSRO, e404152d5]. Its buttons take levels back, nothing can be
+//! carried off it, and its lower end (`ifskill.txt` `Withdrawal`) shows the potion.
 
+use bevy::ecs::system::SystemParam;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::{ComputedNode, Overflow, ScrollPosition, UiTargetCamera};
+use bevy::ui::{ComputedNode, ScrollPosition, UiTargetCamera};
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::ingame::CharacterStatsUpdate;
@@ -37,29 +41,37 @@ use packets::agent::ingame::CharacterStatsUpdate;
 use crate::assets::resinfo::interface_text::{font_index_px, InterfaceTextAsset, Value};
 use crate::assets::textdata::skilldata::SkillData;
 use crate::assets::FontAssets;
+use crate::plugins::hud::academy::points as academy_points;
 use crate::plugins::hud::character_info::model::PlayerStats;
+use crate::plugins::hud::consignment::model::Consignment;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::game_window::spawn_game_window;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::layout::{
     control, control_by_id, control_rect, section_with, spawn_controls, HudLayouts,
 };
-use crate::plugins::hud::magic_state_board::BuffIcon;
+use crate::plugins::hud::magic_state_board::{BuffIcon, GaugeSource};
+use crate::plugins::hud::message_box::place;
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::scroll_bar::{turn_wheel, Lists};
+use crate::plugins::hud::scroll_bar::{spawn_scroll_list, turn_wheel, Lists};
 use crate::plugins::hud::skill_window::model::{
-    mastery_group_abbrev, mastery_name, top_tab_labels, PracticeAction, SkillTreeRace,
+    mastery_group_abbrev, mastery_name, top_tab_labels, PracticeAction, SkillPage, SkillTreeRace,
     SkillWindowState,
 };
 use crate::plugins::hud::skill_window::practice::{payable_raise, PracticeBoxRoot};
-use crate::plugins::hud::skill_window::withdrawal::SkillWithdrawalState;
+use crate::plugins::hud::skill_window::withdrawal::{
+    bind_potion, Learned, RemovalBox, Withdrawal, WithdrawalWindow,
+};
 use crate::plugins::hud::underbar::carry::Carry;
 use crate::plugins::hud::underbar::model::{PlayerProgress, QuickSlots, SlotAction};
 use crate::plugins::hud::underbar::ui::{UbSlotCell, UbSpecialSlotCell};
+use crate::plugins::net::academy::savings::AcademyPoints;
+use crate::plugins::net::academy::AcademyRoster;
+use crate::plugins::net::own_ailments::{self, OwnAilments};
 use crate::plugins::skills::book::{self, LearnBlock, LearnReq, SkillBook, SkillGroupIndex};
 use crate::plugins::skills::status::{ActiveBuffs, Frozen, Stunned};
 use crate::plugins::textdata::{
-    ClientSkillData, ClientSkillGroups, ClientTextNames, ClientUiStrings, Tables,
+    item_name, ClientSkillData, ClientSkillGroups, ClientTextNames, ClientUiStrings, Tables,
 };
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -67,13 +79,13 @@ use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// The page: `GDR_SKILL_FRAME` is `0,0,364,333` (`ifskill.txt`), the extent
 /// of MainPopup's `GDR_SKILL` page (id 73).
-const CONTENT_W: f32 = 364.0;
+pub(super) const CONTENT_W: f32 = 364.0;
 const PAGE_H: f32 = 333.0;
 /// MainPopup hosts `GDR_SKILL` at `13,63` while its other pages start at
 /// y 38 (`GDR_PARTY` `13,38`, `ifmainpopup.txt`): the skill page leaves 25
 /// units free above itself, and that is where its tree tabs hang. Our shell
 /// insets every page alike, so the page is pushed down by the same 25.
-const PAGE_TOP: f32 = 25.0;
+pub(super) const PAGE_TOP: f32 = 25.0;
 const CONTENT_H: f32 = PAGE_TOP + PAGE_H;
 /// The tree tabs are created in code, not data: `com_tab` art at 53×24 on a
 /// 55-unit pitch from page x 4, their top 23 units above the page, so they
@@ -100,7 +112,6 @@ const TAB_H: f32 = 28.0;
 const ROW_W: f32 = 328.0;
 const ROW_H: f32 = 60.0;
 const ROW_X: f32 = 0.0;
-const ROW_GAP: f32 = 0.0;
 const ROW_SOCKETS: usize = 8;
 const SOCKET_Y: f32 = 2.0;
 const SOCKET0_X: f32 = 38.0;
@@ -119,6 +130,11 @@ const TAB_FILE: &str = "ifskill_mastery.txt";
 const BOARD: &str = "GDR_SKILL_BOARD";
 const BOTTOM_BOX: &str = "GDR_SKILL_BOTTOM_BOX";
 const BOTTOM_IDS: [i32; 4] = [21, 22, 23, 24];
+/// The section with the lower end of the page for a potion, and its frame, which the
+/// original's code makes this high to leave room for it [F OpenVSRO, e404152d5].
+const WITHDRAWAL_SECTION: &str = "Withdrawal";
+const FRAME_ID: i32 = 5;
+const WITHDRAWAL_FRAME_H: i32 = 305;
 /// The two captions' textuisystem keys, used only when the data leaves a
 /// caption's `Text` empty (its code would set it in that case).
 const BOTTOM_CAPTIONS: [(i32, &str, &str); 2] = [
@@ -141,19 +157,20 @@ const ICON_SIZE: f32 = 32.0;
 const BRANCH_ICON_SIZE: f32 = 20.0;
 /// The rows scrollbar gutter at the window's right edge (16px art pieces).
 const SCROLL_W: f32 = 16.0;
-const SCROLL_ARROW_STEP: f32 = 62.0;
 
 const ART: &str = "media://interface/skill/";
+/// The buttons that take a level back: of a skill, and of a mastery.
+const WITHDRAW_SKILL: &str = "media://interface/recycle/rec_set_button.ddj";
+const WITHDRAW_MASTERY: &str = "media://interface/recycle/rec_setup_button.ddj";
 
 // --- Markers ----------------------------------------------------------------
 
 #[derive(Component)]
 pub struct SkillWindowRoot;
 
-/// The page (`GDR_SKILL`, 364×333), pushed [`PAGE_TOP`] into the content.
-/// The data-driven controls are spawned into it once the files load.
-#[derive(Component)]
-pub struct SkillPageNode;
+/// The [`SkillPage`] that something lies on.
+#[derive(Component, Clone, Copy)]
+pub struct OnPage(pub Entity);
 
 /// The tab + board area (page space); children rebuilt on refresh.
 #[derive(Component)]
@@ -179,7 +196,7 @@ pub struct SkillRowsNode;
 pub enum SkillText {
     /// SP number in the bottom box (`ifskill.txt` id 22).
     Sp,
-    /// Total mastery level in the bottom box (`ifskill.txt` id 24).
+    /// Total mastery level and its limit in the bottom box (`ifskill.txt` id 24).
     MasteryTotal,
     /// The selected mastery's name (`ifskillboard.txt` id 12).
     MasteryName,
@@ -218,14 +235,6 @@ pub struct BranchBadge {
     pub title: String,
     pub description: String,
 }
-
-/// The rows scrollbar thumb.
-#[derive(Component)]
-pub struct SkillScrollThumb;
-
-/// The rows scrollbar track.
-#[derive(Component)]
-pub struct SkillScrollTrack;
 
 /// A top-level tree tab.
 #[derive(Component)]
@@ -366,53 +375,58 @@ pub fn spawn_skill_window(
             ));
         });
 
-    commands.entity(window.content).with_children(|content| {
-        content
-            .spawn((
-                SkillPageNode,
-                // the chrome, board and SP bar come from resinfo once loaded
-                SkillLayoutPending,
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(0.0),
-                    top: Val::Px(PAGE_TOP * s),
-                    width: Val::Px(CONTENT_W * s),
-                    height: Val::Px(PAGE_H * s),
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ))
-            .with_children(|page| {
-                // tabs + rows, rebuilt by the refresh; above the data-driven
-                // chrome (spawned later, so it would otherwise draw on top)
-                page.spawn((
-                    SkillBoardNode,
-                    ZIndex(1),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: Val::Px(0.0),
-                        top: Val::Px(0.0),
-                        width: Val::Px(CONTENT_W * s),
-                        height: Val::Px(PAGE_H * s),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ));
-            });
-    });
+    let page = SkillPage::default();
+    spawn_page(&mut commands, window.content, page, PAGE_H);
 }
 
-/// Spawn the data-placed part of the page from `ifskill.txt` and
+/// Spawn a page of this height into the content of a window.
+pub(super) fn spawn_page(commands: &mut Commands, content: Entity, page: SkillPage, height: f32) {
+    let s = hud_scale();
+    let page = commands
+        .spawn((
+            page,
+            // the chrome, board and SP bar come from resinfo once loaded
+            SkillLayoutPending,
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(PAGE_TOP * s),
+                width: Val::Px(CONTENT_W * s),
+                height: Val::Px(height * s),
+                ..default()
+            },
+            Pickable::IGNORE,
+            ChildOf(content),
+        ))
+        .id();
+    // tabs + rows, rebuilt by the refresh; above the data-driven
+    // chrome (spawned later, so it would otherwise draw on top)
+    commands.spawn((
+        SkillBoardNode,
+        OnPage(page),
+        ZIndex(1),
+        Node {
+            position_type: PositionType::Absolute,
+            width: Val::Percent(100.0),
+            height: Val::Percent(100.0),
+            ..default()
+        },
+        Pickable::IGNORE,
+        ChildOf(page),
+    ));
+}
+
+/// Spawn the data-placed part of a page from `ifskill.txt` and
 /// `ifskillboard.txt` with [`spawn_controls`], and bind it by control ID:
 ///
 /// - `Create`: the page frame, the tab strip's backdrop tile and the board's
 ///   `int_window_` frame;
-/// - `MainSkillWnd`: the SP bar (box art plus captions and numbers);
+/// - `MainSkillWnd`: the SP bar (box art plus captions and numbers), or
+///   `Withdrawal` with the potion as well;
 /// - the board's own controls, board-local inside the board rect: the
 ///   `skl_mastery_subject` band with its icon, name, level-up button and
 ///   "Lv N", and the scroll region whose rect the rows take.
 ///
-/// Runs until the files have loaded (or one failed to).
+/// Runs until the files have loaded (or one failed to), for one page in a frame.
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_skill_layout(
     mut commands: Commands,
@@ -421,11 +435,11 @@ pub fn spawn_skill_layout(
     tables: Res<Tables>,
     layouts: Res<HudLayouts>,
     texts: Res<Assets<InterfaceTextAsset>>,
-    pending: Query<Entity, With<SkillLayoutPending>>,
-    boards: Query<Entity, With<SkillBoardNode>>,
+    pending: Query<(Entity, &SkillPage), With<SkillLayoutPending>>,
+    boards: Query<(Entity, &OnPage), With<SkillBoardNode>>,
 ) {
     let ui_strings = &tables.ui_strings;
-    let Ok(page) = pending.single() else {
+    let Some((page, &SkillPage { withdraws, .. })) = pending.iter().next() else {
         return;
     };
     let files = [LAYOUT_FILE, BOARD_FILE, TAB_FILE];
@@ -453,12 +467,20 @@ pub fn spawn_skill_layout(
         return;
     };
     let board_rect = control_rect(control(create, BOARD).expect("section_with found it"));
+    let mut chrome = create.structs.clone();
+    if withdraws {
+        place(
+            &mut chrome,
+            FRAME_ID,
+            [0, 0, CONTENT_W as i32, WITHDRAWAL_FRAME_H],
+        );
+    }
     spawn_controls(
         &mut commands,
         &asset_server,
         ui_strings,
         &font,
-        create.structs.iter(),
+        chrome.iter(),
         page,
         s,
     );
@@ -466,13 +488,14 @@ pub fn spawn_skill_layout(
     // the SP bar (`MainSkillWnd`); its numbers are repainted by the refresh.
     // The labels keep our `two` face at 8pt: FontIndex is [U] for this
     // client (see layout.rs).
-    if let Some(section) = section_with(file, BOTTOM_BOX)
-        .filter(|section| section.structs.iter().any(|e| has_id(e, 22)))
-    {
-        let controls = section
-            .structs
-            .iter()
-            .filter(|e| e.name == BOTTOM_BOX || BOTTOM_IDS.iter().any(|id| has_id(e, *id)));
+    let bottom = match withdraws {
+        true => file.0.iter().find(|s| s.name == WITHDRAWAL_SECTION),
+        false => section_with(file, BOTTOM_BOX),
+    };
+    if let Some(section) = bottom.filter(|section| section.structs.iter().any(|e| has_id(e, 22))) {
+        let controls = section.structs.iter().filter(|e| {
+            withdraws || e.name == BOTTOM_BOX || BOTTOM_IDS.iter().any(|id| has_id(e, *id))
+        });
         let spawned = spawn_controls(
             &mut commands,
             &asset_server,
@@ -492,8 +515,11 @@ pub fn spawn_skill_layout(
                     .insert(Text::new(ui_strings.get_or(key, fallback)));
             }
         }
-        bind_text(&mut commands, &spawned, 22, SkillText::Sp);
-        bind_text(&mut commands, &spawned, 24, SkillText::MasteryTotal);
+        bind_text(&mut commands, page, &spawned, 22, SkillText::Sp);
+        bind_text(&mut commands, page, &spawned, 24, SkillText::MasteryTotal);
+        if withdraws {
+            bind_potion(&mut commands, &spawned);
+        }
     } else {
         warn!("skill window: no SP bar (`MainSkillWnd`) in resinfo/{LAYOUT_FILE}");
     }
@@ -527,18 +553,12 @@ pub fn spawn_skill_layout(
         board,
         s,
     );
-    bind_text(
-        &mut commands,
-        &spawned,
-        HEADER_NAME_ID,
-        SkillText::MasteryName,
-    );
-    bind_text(
-        &mut commands,
-        &spawned,
-        HEADER_LEVEL_ID,
-        SkillText::MasteryLevel,
-    );
+    for (id, field) in [
+        (HEADER_NAME_ID, SkillText::MasteryName),
+        (HEADER_LEVEL_ID, SkillText::MasteryLevel),
+    ] {
+        bind_text(&mut commands, page, &spawned, id, field);
+    }
     if let Some(&caption) = spawned.text_by_id.get(&HEADER_LV_ID) {
         // the caption's key is in `SubSection`, not `Text`
         let key = control_by_id(board_section, HEADER_LV_ID)
@@ -552,27 +572,25 @@ pub fn spawn_skill_layout(
             .insert(Text::new(ui_strings.get_or(key, "Lv")));
     }
     if let Some(&icon) = spawned.by_id.get(&HEADER_ICON_ID) {
-        commands
-            .entity(icon)
-            .insert((SkillHeaderIcon, ImageNode::default(), Visibility::Hidden));
+        let icon_parts = (SkillHeaderIcon, ImageNode::default(), Visibility::Hidden);
+        commands.entity(icon).insert((OnPage(page), icon_parts));
     }
     if let Some(&button) = spawned.by_id.get(&HEADER_LEVELUP_ID) {
-        commands
-            .entity(button)
-            .insert((
-                MasteryPlusButton { mastery: 0 },
-                Button,
-                Hovered::default(),
-                Pickable::default(),
-                ImageButtonStyle {
-                    normal: asset_server.load(format!("{ART}skl_mastery_levelup.ddj")),
-                    hover: asset_server.load(format!("{ART}skl_mastery_levelup_focus.ddj")),
-                    press: asset_server.load(format!("{ART}skl_mastery_levelup_press.ddj")),
-                    ..Default::default()
-                },
-                Visibility::Hidden,
-            ))
-            .observe(on_mastery_plus);
+        let mut button = commands.entity(button);
+        let parts = (MasteryPlusButton { mastery: 0 }, OnPage(page));
+        button.insert((parts, Visibility::Hidden));
+        if withdraws {
+            // as large as the picture it has in the file
+            let faces = ImageButtonStyle::from_base(
+                &asset_server,
+                WITHDRAW_MASTERY,
+                asset_server.load(WITHDRAW_MASTERY),
+            );
+            button.insert(faces.expect("the name of a .ddj"));
+            button.observe(on_mastery_withdraw);
+        } else {
+            button.observe(on_mastery_plus);
+        }
     }
 
     // the rows' area: the scroll region, board-local in the data
@@ -597,8 +615,10 @@ pub fn spawn_skill_layout(
         ),
         tab_title,
     };
-    for entity in &boards {
-        commands.entity(entity).insert(area);
+    for (board, on) in &boards {
+        if on.0 == page {
+            commands.entity(board).insert(area);
+        }
     }
 }
 
@@ -608,13 +628,14 @@ fn has_id(element: &crate::assets::resinfo::interface_text::Element, id: i32) ->
 
 fn bind_text(
     commands: &mut Commands,
+    page: Entity,
     spawned: &crate::plugins::hud::layout::LayoutEntities,
     id: i32,
     field: SkillText,
 ) {
     match spawned.text_by_id.get(&id) {
         Some(&text) => {
-            commands.entity(text).insert(field);
+            commands.entity(text).insert((OnPage(page), field));
         }
         None => warn!("skill window: no {field:?} label (id {id}) in the layout"),
     }
@@ -627,12 +648,16 @@ pub fn cleanup_skill_window(
             With<SkillWindowRoot>,
             With<PracticeBoxRoot>,
             With<SkillTooltipRoot>,
+            With<WithdrawalWindow>,
+            With<RemovalBox>,
         )>,
     >,
     mut state: ResMut<SkillWindowState>,
+    mut withdrawal: ResMut<Withdrawal>,
     mut commands: Commands,
 ) {
     state.prompt = None;
+    *withdrawal = Withdrawal::default();
     for entity in roots.iter() {
         commands.entity(entity).despawn();
     }
@@ -1044,68 +1069,112 @@ fn branch_tooltip(
 
 // --- Refresh ----------------------------------------------------------------
 
-/// Rebuild the tab rows + the selected mastery board, repaint SP numbers.
-#[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
-/// The data-driven controls the refresh repaints, bundled to keep
-/// [`refresh_skill_window`] under Bevy's 16-system-param limit.
-#[derive(bevy::ecs::system::SystemParam)]
+/// The data-driven controls the refresh repaints.
+#[derive(SystemParam)]
 pub struct SkillHeader<'w, 's> {
-    texts: Query<'w, 's, (&'static mut Text, &'static SkillText)>,
-    icon: Query<'w, 's, (&'static mut ImageNode, &'static mut Visibility), With<SkillHeaderIcon>>,
+    texts: Query<'w, 's, (&'static mut Text, &'static SkillText, &'static OnPage)>,
+    icon: Query<
+        'w,
+        's,
+        (
+            &'static mut ImageNode,
+            &'static mut Visibility,
+            &'static OnPage,
+        ),
+        With<SkillHeaderIcon>,
+    >,
     level_up: Query<
         'w,
         's,
-        (&'static mut MasteryPlusButton, &'static mut Visibility),
+        (
+            &'static mut MasteryPlusButton,
+            &'static mut Visibility,
+            &'static OnPage,
+        ),
         Without<SkillHeaderIcon>,
     >,
 }
 
+/// What a page is painted from.
+#[derive(SystemParam)]
+pub struct Painter<'w, 's> {
+    race: Res<'w, SkillTreeRace>,
+    tables: Res<'w, Tables>,
+    index: Res<'w, SkillGroupIndex>,
+    book: Res<'w, SkillBook>,
+    progress: Res<'w, PlayerProgress>,
+    stats: Res<'w, PlayerStats>,
+    fonts: Res<'w, FontAssets>,
+    asset_server: Res<'w, AssetServer>,
+    config: Res<'w, crate::plugins::config::ClientConfig>,
+    rows_scroll: Query<'w, 's, (&'static ScrollPosition, &'static OnPage), With<SkillRowsNode>>,
+    header: SkillHeader<'w, 's>,
+    commands: Commands<'w, 's>,
+}
+
+/// Rebuild the tab rows + the selected mastery board of each page, repaint SP
+/// numbers. A board without its area waits for its layout (spawn_skill_layout).
 pub fn refresh_skill_window(
-    boards: Query<(Entity, Option<&SkillBoardArea>), With<SkillBoardNode>>,
-    mut state: ResMut<SkillWindowState>,
-    race: Res<SkillTreeRace>,
-    tables: Res<Tables>,
-    index: Res<SkillGroupIndex>,
-    book: Res<SkillBook>,
-    (progress, stats): (Res<PlayerProgress>, Res<PlayerStats>),
-    fonts: Res<FontAssets>,
-    asset_server: Res<AssetServer>,
-    config: Res<crate::plugins::config::ClientConfig>,
-    rows_scroll: Query<&ScrollPosition, With<SkillRowsNode>>,
-    mut header: SkillHeader,
-    mut commands: Commands,
+    boards: Query<(Entity, &OnPage, &SkillBoardArea), With<SkillBoardNode>>,
+    mut pages: Query<&mut SkillPage>,
+    mut painter: Painter,
 ) {
+    for (board, on, area) in &boards {
+        if let Ok(mut page) = pages.get_mut(on.0) {
+            // without triggering the next refresh
+            let page = page.bypass_change_detection();
+            paint_page(&mut painter, *on, page, board, *area);
+        }
+    }
+}
+
+fn paint_page(
+    painter: &mut Painter,
+    on_page: OnPage,
+    state: &mut SkillPage,
+    board: Entity,
+    area: SkillBoardArea,
+) {
+    let Painter {
+        race,
+        tables,
+        index,
+        book,
+        progress,
+        stats,
+        fonts,
+        asset_server,
+        config,
+        rows_scroll,
+        header,
+        commands,
+    } = painter;
     let ui_strings = &tables.ui_strings;
     let names = &tables.text_names;
     let skill_data = &tables.skill_data;
     let masteries = &tables.mastery_data;
     let skill_groups = &tables.skill_groups;
-    let Ok((board, area)) = boards.single() else {
-        return;
-    };
-    // the board waits for its layout (spawn_skill_layout)
-    let Some(area) = area.copied() else {
-        return;
-    };
+    let here = |on: &OnPage| on.0 == on_page.0;
     let total: u32 = book
         .masteries
         .iter()
         .filter(|(id, _)| race.owns_mastery(**id))
         .map(|(_, level)| level)
         .sum();
-    for (mut text, field) in header.texts.iter_mut() {
+    for (mut text, field, _) in header.texts.iter_mut().filter(|(.., on)| here(on)) {
         match field {
             SkillText::Sp => text.0 = progress.skill_points.to_string(),
-            SkillText::MasteryTotal => text.0 = total.to_string(),
+            SkillText::MasteryTotal => {
+                text.0 = format!("{total}/{}", race.mastery_limit(progress.level));
+            }
             _ => {}
         }
     }
 
     // remember the live scroll so a learn/level-up rebuild keeps the view in
     // place (tab/mastery presses zero it in their handlers)
-    if let Ok(scroll) = rows_scroll.single() {
-        state.bypass_change_detection().scroll_y = scroll.0.y;
+    if let Some((scroll, _)) = rows_scroll.iter().find(|(_, on)| here(on)) {
+        state.scroll_y = scroll.0.y;
     }
     commands.entity(board).despawn_related::<Children>();
     let Some(data) = skill_data.data() else {
@@ -1115,7 +1184,7 @@ pub fn refresh_skill_window(
         return;
     }
     let s = hud_scale();
-    let race = *race;
+    let race = **race;
 
     // the race's masteries under the selected top tab (mastery col 6); the
     // captions come from masterydata col 5 through textuisystem (see
@@ -1132,8 +1201,6 @@ pub fn refresh_skill_window(
         .mastery
         .filter(|id| tab_masteries.iter().any(|m| m.id == *id))
         .or_else(|| tab_masteries.first().map(|m| m.id));
-    // normalize without re-triggering change detection every frame
-    let state = state.bypass_change_detection();
     state.top_tab = top_tab;
     state.mastery = selected_mastery;
 
@@ -1141,7 +1208,7 @@ pub fn refresh_skill_window(
     let mastery =
         selected_mastery.and_then(|id| tab_masteries.iter().find(|m| m.id == id).copied());
     let level = selected_mastery.map_or(0, |id| book.mastery_level(id));
-    for (mut text, field) in header.texts.iter_mut() {
+    for (mut text, field, _) in header.texts.iter_mut().filter(|(.., on)| here(on)) {
         match field {
             SkillText::MasteryName => {
                 text.0 = selected_mastery.map_or_else(String::new, |id| {
@@ -1154,7 +1221,7 @@ pub fn refresh_skill_window(
             _ => {}
         }
     }
-    for (mut image, mut visibility) in header.icon.iter_mut() {
+    for (mut image, mut visibility, _) in header.icon.iter_mut().filter(|(.., on)| here(on)) {
         match mastery.and_then(|m| m.icon.clone()) {
             Some(icon) => {
                 image.image = asset_server.load(icon);
@@ -1163,10 +1230,13 @@ pub fn refresh_skill_window(
             None => *visibility = Visibility::Hidden,
         }
     }
-    let raised =
-        selected_mastery.filter(|_| payable_raise(level, &tables.level_data, &progress).is_some());
-    for (mut button, mut visibility) in header.level_up.iter_mut() {
-        match raised {
+    let changeable = selected_mastery.filter(|id| match state.withdraws {
+        true => book::free_mastery_levels(book, data, *id) > 0,
+        false => payable_raise(level, &tables.level_data, progress).is_some(),
+    });
+    let buttons = header.level_up.iter_mut().filter(|(.., on)| here(on));
+    for (mut button, mut visibility, _) in buttons {
+        match changeable {
             Some(id) => {
                 button.mastery = id;
                 *visibility = Visibility::Inherited;
@@ -1223,6 +1293,7 @@ pub fn refresh_skill_window(
             board
                 .spawn((
                     TopTab(idx as u8),
+                    on_page,
                     Hovered::default(),
                     // above the branch rows: scrolled-out cells are clipped
                     // visually but still hit-test, so tabs must win picking
@@ -1251,6 +1322,7 @@ pub fn refresh_skill_window(
             board
                 .spawn((
                     MasteryTab(mastery.id),
+                    on_page,
                     Hovered::default(),
                     ZIndex(2),
                     Node {
@@ -1280,34 +1352,34 @@ pub fn refresh_skill_window(
             return;
         };
         // scrollable branch rows (the scrollbar takes the right gutter)
-        board
-            .spawn((
+        let rows = area.rows;
+        let place = (rows.min.x, rows.min.y, ROW_W, rows.height());
+        // packed flush against the rows, like vanilla's scroll region
+        let bar = (
+            rows.min.x + ROW_W,
+            rows.min.y + SCROLL_W,
+            SCROLL_W,
+            rows.height() - 3.0 * SCROLL_W,
+        );
+        spawn_scroll_list(board, asset_server, place, bar, ROW_H, s)
+            .insert((
                 SkillRowsNode,
-                Hovered::default(),
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(area.rows.min.x * s),
-                    top: Val::Px(area.rows.min.y * s),
-                    width: Val::Px(ROW_W * s),
-                    height: Val::Px(area.rows.height() * s),
-                    flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(ROW_GAP * s),
-                    overflow: Overflow::scroll_y(),
-                    ..default()
-                },
+                on_page,
                 ScrollPosition(Vec2::new(0.0, state.scroll_y)),
             ))
-            .observe(scroll_by_wheel(30.0))
+            .entry::<Node>()
+            .and_modify(|mut node| node.flex_direction = FlexDirection::Column)
+            .entity()
             .with_children(|rows| {
                 // native skilldata grid (cols 57-60) when configured and
                 // authored; the derived skillgroup.txt layout otherwise
                 let board_rows: Vec<Vec<Option<i32>>> = config
                     .hud
                     .skill_window_native_grid
-                    .then(|| native_grid_rows(&index, data, mastery_id))
+                    .then(|| native_grid_rows(index, data, mastery_id))
                     .flatten()
                     .unwrap_or_else(|| {
-                        branch_rows(&index, &skill_groups, data, mastery_id)
+                        branch_rows(index, skill_groups, data, mastery_id)
                             .into_iter()
                             .map(|row| row.into_iter().map(Some).collect())
                             .collect()
@@ -1318,124 +1390,19 @@ pub fn refresh_skill_window(
                         row,
                         branch_index,
                         mastery_id,
+                        state.withdraws,
                         data,
-                        &skill_groups,
-                        &names,
-                        &ui_strings,
-                        &index,
-                        &book,
-                        &progress,
+                        skill_groups,
+                        names,
+                        ui_strings,
+                        index,
+                        book,
+                        progress,
                         stats.sheet.as_ref(),
-                        &asset_server,
+                        asset_server,
                         &text_font,
                     );
                 }
-            });
-
-        // the rows scrollbar: up/down arrows + com_scroll track and thumb
-        // (thumb position mirrors the wheel scroll; arrows step it)
-        let scroll_by = |delta: f32| {
-            move |_: On<Activate>,
-                  mut lists: Query<(&mut ScrollPosition, &ComputedNode), With<SkillRowsNode>>| {
-                let Ok((mut pos, computed)) = lists.single_mut() else {
-                    return;
-                };
-                let max = ((computed.content_size().y - computed.size().y)
-                    * computed.inverse_scale_factor())
-                .max(0.0);
-                pos.y = (pos.y + delta).clamp(0.0, max);
-            }
-        };
-        board
-            .spawn((
-                ZIndex(1),
-                Node {
-                    position_type: PositionType::Absolute,
-                    // packed flush against the rows, like vanilla's scroll
-                    // region — no bare strip between rows and gutter
-                    left: Val::Px((area.rows.min.x + ROW_W) * s),
-                    top: Val::Px(area.rows.min.y * s),
-                    width: Val::Px(SCROLL_W * s),
-                    height: Val::Px(area.rows.height() * s),
-                    flex_direction: FlexDirection::Column,
-                    ..default()
-                },
-            ))
-            .with_children(|gutter| {
-                let arrow = |gutter: &mut ChildSpawnerCommands, stem: &str| -> Entity {
-                    let style = ImageButtonStyle {
-                        normal: asset_server
-                            .load(format!("media://interface/chattingwnd/{stem}.ddj")),
-                        hover: asset_server
-                            .load(format!("media://interface/chattingwnd/{stem}_focus.ddj")),
-                        press: asset_server
-                            .load(format!("media://interface/chattingwnd/{stem}_press.ddj")),
-                        ..Default::default()
-                    };
-                    gutter
-                        .spawn((
-                            Button,
-                            Hovered::default(),
-                            Node {
-                                width: Val::Px(SCROLL_W * s),
-                                height: Val::Px(SCROLL_W * s),
-                                flex_shrink: 0.0,
-                                ..default()
-                            },
-                            ImageNode {
-                                image: style.normal.clone(),
-                                image_mode: NodeImageMode::Stretch,
-                                ..default()
-                            },
-                            style,
-                        ))
-                        .id()
-                };
-                let up = arrow(gutter, "chat_arrow_up");
-                gutter
-                    .spawn((
-                        SkillScrollTrack,
-                        Node {
-                            width: Val::Px(SCROLL_W * s),
-                            flex_grow: 1.0,
-                            ..default()
-                        },
-                        ImageNode {
-                            image: asset_server
-                                .load("media://interface/ifcommon/com_scroll_bar.ddj"),
-                            image_mode: NodeImageMode::Stretch,
-                            ..default()
-                        },
-                    ))
-                    .with_children(|track| {
-                        track.spawn((
-                            SkillScrollThumb,
-                            Node {
-                                position_type: PositionType::Absolute,
-                                left: Val::Px(0.0),
-                                top: Val::Px(0.0),
-                                width: Val::Px(SCROLL_W * s),
-                                height: Val::Px(SCROLL_W * s),
-                                ..default()
-                            },
-                            ImageNode {
-                                image: asset_server
-                                    .load("media://interface/ifcommon/com_scroll_button.ddj"),
-                                image_mode: NodeImageMode::Stretch,
-                                ..default()
-                            },
-                            Pickable::IGNORE,
-                        ));
-                    });
-                let down = arrow(gutter, "chat_arrow_down");
-                gutter
-                    .commands()
-                    .entity(up)
-                    .observe(scroll_by(-SCROLL_ARROW_STEP));
-                gutter
-                    .commands()
-                    .entity(down)
-                    .observe(scroll_by(SCROLL_ARROW_STEP));
             });
     });
 }
@@ -1443,28 +1410,6 @@ pub fn refresh_skill_window(
 /// The wheel moves what is in a box by `step` for each notch.
 pub(super) fn scroll_by_wheel(step: f32) -> impl Fn(On<PointerScroll>, Lists) {
     move |mut wheel, mut lists| turn_wheel(&mut wheel, &mut lists, step)
-}
-
-/// Mirror the rows list's scroll fraction onto the scrollbar thumb.
-pub fn update_skill_scroll_thumb(
-    lists: Query<&ComputedNode, With<SkillRowsNode>>,
-    tracks: Query<&ComputedNode, With<SkillScrollTrack>>,
-    mut thumbs: Query<&mut Node, With<SkillScrollThumb>>,
-) {
-    let (Ok(list), Ok(track), Ok(mut thumb)) =
-        (lists.single(), tracks.single(), thumbs.single_mut())
-    else {
-        return;
-    };
-    let max_scroll = (list.content_size().y - list.size().y).max(0.0);
-    let fraction = if max_scroll > 0.0 {
-        (list.scroll_position.y / max_scroll).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    let travel =
-        ((track.size().y - SCROLL_W * hud_scale()) * track.inverse_scale_factor()).max(0.0);
-    thumb.top = Val::Px(travel * fraction);
 }
 
 /// One skl_mastery_bar row: the branch's root skill icon in the left socket,
@@ -1475,6 +1420,7 @@ fn spawn_branch_row(
     row: &[Option<i32>],
     branch_index: usize,
     mastery_id: u32,
+    withdraws: bool,
     data: &SkillData,
     skill_groups: &ClientSkillGroups,
     names: &ClientTextNames,
@@ -1589,6 +1535,7 @@ fn spawn_branch_row(
                                 bar,
                                 socket,
                                 group_id,
+                                withdraws,
                                 data,
                                 names,
                                 index,
@@ -1629,6 +1576,7 @@ fn spawn_skill_cell(
     bar: &mut ChildSpawnerCommands,
     socket: usize,
     group_id: i32,
+    withdraws: bool,
     data: &SkillData,
     names: &ClientTextNames,
     index: &SkillGroupIndex,
@@ -1678,7 +1626,7 @@ fn spawn_skill_cell(
             },
         )
     };
-    bar.spawn((
+    let mut cell = bar.spawn((
         SkillCell {
             group_id,
             learned_id: learned.map(|l| l.skill_id),
@@ -1699,9 +1647,11 @@ fn spawn_skill_cell(
             color: icon_color,
             ..default()
         },
-    ))
-    .observe(on_skill_cell_press)
-    .with_children(|icon| {
+    ));
+    if !withdraws {
+        cell.observe(on_skill_cell_press);
+    }
+    cell.with_children(|icon| {
         if level > 0 {
             icon.spawn((
                 Text::new(level.to_string()),
@@ -1747,51 +1697,43 @@ fn spawn_skill_cell(
     });
 
     // the strip under the socket: + when the next rung is learnable right
-    // now, MAX when topped out, nothing while any requirement is unmet
-    if next.is_some() && !gated {
-        let style = ImageButtonStyle {
-            normal: asset_server.load(format!("{ART}skl_button_add.ddj")),
-            hover: asset_server.load(format!("{ART}skl_button_add_focus.ddj")),
-            press: asset_server.load(format!("{ART}skl_button_add_press.ddj")),
-            ..Default::default()
+    // now, MAX when topped out, nothing while any requirement is unmet. For a
+    // potion it takes levels back, where no other skill asks for them
+    let strip = |path: String| {
+        let node = Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(x * s),
+            top: Val::Px(BUTTON_Y * s),
+            width: Val::Px(ICON_SIZE * s),
+            height: Val::Px(20.0 * s),
+            ..default()
         };
-        bar.spawn((
-            SkillPlusButton { group_id },
-            Button,
-            Hovered::default(),
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(x * s),
-                top: Val::Px(BUTTON_Y * s),
-                width: Val::Px(ICON_SIZE * s),
-                height: Val::Px(20.0 * s),
-                ..default()
-            },
-            ImageNode {
-                image: style.normal.clone(),
-                image_mode: NodeImageMode::Stretch,
-                ..default()
-            },
-            style,
-        ))
-        .observe(on_skill_plus);
+        let image = ImageNode {
+            image: asset_server.load(path),
+            image_mode: NodeImageMode::Stretch,
+            ..default()
+        };
+        (node, image)
+    };
+    let button = |path: String| {
+        let strip = strip(path.clone());
+        let faces = ImageButtonStyle::from_base(asset_server, &path, strip.1.image.clone());
+        let faces = faces.expect("the name of a .ddj");
+        (Button, Hovered::default(), strip, faces)
+    };
+    if withdraws {
+        if book::free_skill_levels(book, data, group_id) > 0 {
+            let of = Learned::Skill(group_id);
+            bar.spawn(button(WITHDRAW_SKILL.to_string()))
+                .observe(move |_: On<Activate>, mut state: ResMut<Withdrawal>| state.ask(of));
+        }
+    } else if next.is_some() && !gated {
+        let stem = if level > 0 { "up" } else { "add" };
+        let faces = button(format!("{ART}skl_button_{stem}.ddj"));
+        bar.spawn((SkillPlusButton { group_id }, faces))
+            .observe(on_skill_plus);
     } else if next.is_none() && level > 0 {
-        bar.spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(x * s),
-                top: Val::Px(BUTTON_Y * s),
-                width: Val::Px(ICON_SIZE * s),
-                height: Val::Px(20.0 * s),
-                ..default()
-            },
-            ImageNode {
-                image: asset_server.load(format!("{ART}skl_level_max.ddj")),
-                image_mode: NodeImageMode::Stretch,
-                ..default()
-            },
-            Pickable::IGNORE,
-        ));
+        bar.spawn((strip(format!("{ART}skl_level_max.ddj")), Pickable::IGNORE));
     }
     Some(())
 }
@@ -1800,11 +1742,14 @@ fn spawn_skill_cell(
 
 fn on_top_tab_press(
     mut press: On<PointerPress>,
-    tabs: Query<&TopTab>,
-    mut state: ResMut<SkillWindowState>,
+    tabs: Query<(&TopTab, &OnPage)>,
+    mut pages: Query<&mut SkillPage>,
 ) {
     press.propagate(false);
-    let Ok(tab) = tabs.get(press.entity) else {
+    let Ok((tab, on)) = tabs.get(press.entity) else {
+        return;
+    };
+    let Ok(mut state) = pages.get_mut(on.0) else {
         return;
     };
     if state.top_tab != tab.0 {
@@ -1816,11 +1761,14 @@ fn on_top_tab_press(
 
 fn on_mastery_tab_press(
     mut press: On<PointerPress>,
-    tabs: Query<&MasteryTab>,
-    mut state: ResMut<SkillWindowState>,
+    tabs: Query<(&MasteryTab, &OnPage)>,
+    mut pages: Query<&mut SkillPage>,
 ) {
     press.propagate(false);
-    let Ok(tab) = tabs.get(press.entity) else {
+    let Ok((tab, on)) = tabs.get(press.entity) else {
+        return;
+    };
+    let Ok(mut state) = pages.get_mut(on.0) else {
         return;
     };
     if state.mastery != Some(tab.0) {
@@ -1863,51 +1811,43 @@ fn on_mastery_plus(
     });
 }
 
-/// Press on a skill icon: left starts the click-carry toward the underbar
-/// (learned skills only); right opens the Cyclical Growth removal box on that
-/// ladder (#317).
+/// The same button on the page of a potion: ask how many levels it takes back.
+fn on_mastery_withdraw(
+    activate: On<Activate>,
+    buttons: Query<&MasteryPlusButton>,
+    mut state: ResMut<Withdrawal>,
+) {
+    if let Ok(button) = buttons.get(activate.entity) {
+        state.ask(Learned::Mastery(button.mastery));
+    }
+}
+
+/// Left press on a skill icon starts the click-carry toward the underbar
+/// (learned skills only).
 pub fn on_skill_cell_press(
     mut press: On<PointerPress>,
     cells: Query<&SkillCell>,
     tables: Res<Tables>,
-    book: Res<SkillBook>,
-    mut withdrawal: ResMut<SkillWithdrawalState>,
     mut carry: Carry,
 ) {
-    let skill_data = &tables.skill_data;
     press.propagate(false);
-    let Ok(cell) = cells.get(press.entity) else {
+    let cell = cells.get(press.entity).ok();
+    let left = press.button == PointerButton::Primary;
+    let Some(learned_id) = cell.filter(|_| left).and_then(|cell| cell.learned_id) else {
         return;
     };
-    match press.button {
-        PointerButton::Secondary => {
-            // Right-press still never levels a skill down by itself — it
-            // raises the removal box, which is where the decision is taken
-            // and confirmed. An unlearned ladder has nothing to withdraw.
-            let learned = book.learned_level(cell.group_id);
-            if learned > 0 {
-                withdrawal.open(cell.group_id, learned);
-            }
-        }
-        PointerButton::Primary => {
-            let Some(learned_id) = cell.learned_id else {
-                return;
-            };
-            let Some(row) = skill_data.get(&learned_id) else {
-                return;
-            };
-            // passives can't go on the bar or be cast
-            if !row.is_castable() {
-                info!("skills: {} is passive", row.code_name());
-                return;
-            }
-            let action = SlotAction::Skill {
-                ref_id: learned_id as u32,
-            };
-            carry.lift(action, None, press.pointer.position);
-        }
-        _ => {}
+    let Some(row) = tables.skill_data.get(&learned_id) else {
+        return;
+    };
+    // passives can't go on the bar or be cast
+    if !row.is_castable() {
+        info!("skills: {} is passive", row.code_name());
+        return;
     }
+    let action = SlotAction::Skill {
+        ref_id: learned_id as u32,
+    };
+    carry.lift(action, None, press.pointer.position);
 }
 
 /// Show the floating tooltip for the hovered skill cell or branch badge:
@@ -2004,7 +1944,18 @@ pub fn update_skill_tooltip(
             Without<SkillTooltipDesc>,
         ),
     >,
-    (reqs, ub_cells, ub_special, quickslots, buff_icons, player_status): (
+    (
+        reqs,
+        ub_cells,
+        ub_special,
+        quickslots,
+        buff_icons,
+        player_status,
+        consignment,
+        (points, roster),
+        ailments,
+        time,
+    ): (
         Query<Entity, With<SkillTooltipReqs>>,
         Query<(&UbSlotCell, &Hovered)>,
         Query<&Hovered, With<UbSpecialSlotCell>>,
@@ -2014,6 +1965,10 @@ pub fn update_skill_tooltip(
             (Option<&ActiveBuffs>, Option<&Stunned>, Option<&Frozen>),
             With<crate::plugins::player::Player>,
         >,
+        Res<Consignment>,
+        (Res<AcademyPoints>, Res<AcademyRoster>),
+        Res<OwnAilments>,
+        Res<Time>,
     ),
     mut req_cache: Local<Vec<(String, bool)>>,
 ) {
@@ -2181,9 +2136,10 @@ pub fn update_skill_tooltip(
         {
             // a hovered magic-state-board icon: buff name + remaining time
             // (whole seconds, so the panel diff rebuilds once per second) +
-            // the buff's stat lines; debuffs show their state name
+            // the buff's stat lines; an ailment says what it does
+            let (mut effect, mut power) = (None, None);
             let (title, remaining, row) = match &icon.0 {
-                crate::plugins::hud::magic_state_board::GaugeSource::Buff(codename) => {
+                GaugeSource::Buff(codename) => {
                     let buff = player_status.single().ok().and_then(|(buffs, _, _)| {
                         buffs?.0.iter().find(|buff| &buff.codename == codename)
                     });
@@ -2206,7 +2162,7 @@ pub fn update_skill_tooltip(
                         .unwrap_or_else(|| codename.clone());
                     (title, remaining, row)
                 }
-                crate::plugins::hud::magic_state_board::GaugeSource::Stunned => (
+                GaugeSource::Stunned => (
                     "Stunned".to_string(),
                     player_status
                         .single()
@@ -2216,7 +2172,7 @@ pub fn update_skill_tooltip(
                         .unwrap_or(0.0),
                     None,
                 ),
-                crate::plugins::hud::magic_state_board::GaugeSource::Frozen => (
+                GaugeSource::Frozen => (
                     "Frozen".to_string(),
                     player_status
                         .single()
@@ -2226,15 +2182,29 @@ pub fn update_skill_tooltip(
                         .unwrap_or(0.0),
                     None,
                 ),
-                // A server-reported ailment: the wire names the state but
-                // carries no duration, so there is no remaining time to show.
-                crate::plugins::hud::magic_state_board::GaugeSource::Ailment(ailment) => {
-                    (format!("{ailment:?}"), f32::NAN, None)
+                GaugeSource::Ailment(ailment) => {
+                    let own = ailments.get(*ailment);
+                    let left = own.map_or(f32::NAN, |own| own.left(time.elapsed()).as_secs_f32());
+                    let tip = own_ailments::tip(*ailment, own, ui_strings);
+                    (effect, power) = (Some(tip.effect), tip.power);
+                    (tip.title, left, None)
                 }
-                crate::plugins::hud::magic_state_board::GaugeSource::SafeTrade => {
+                GaugeSource::SafeTrade => {
                     let key = "UIIT_STT_SAFETRADE_PROGRESS";
                     let text = ui_strings.get_or(key, "Safe trade is in progress.");
                     (text.to_string(), f32::NAN, None)
+                }
+                GaugeSource::ConsignmentTicket => {
+                    let ticket = consignment.ticket;
+                    let name = |id| item_name(&tables.item_data, names, id);
+                    let title = ticket.map(|ticket| name(ticket.ref_id));
+                    let left = ticket.map_or(0.0, |ticket| ticket.left() as f32);
+                    (title.unwrap_or_default(), left, None)
+                }
+                GaugeSource::Academy(from) => {
+                    let left = points.get(*from).map(|points| points.left(time.elapsed()));
+                    let left = left.unwrap_or_default().as_secs_f32();
+                    (academy_points::title(*from, ui_strings), left, None)
                 }
             };
             // NaN marks "no duration on the wire" — omit the line rather than
@@ -2244,9 +2214,15 @@ pub fn update_skill_tooltip(
             // (`skills::status::apply_network_buffs`), and it counts down with
             // time spent in the game rather than with the clock — a buff with
             // 37 h left does not end 37 h from now unless they are all played.
-            let mut lines = Vec::new();
+            let power = power.into_iter().map(|line| (line, true));
+            let mut lines: Vec<_> = power.collect();
             if !remaining.is_nan() {
                 lines.push((remaining_line(remaining.ceil() as u32, &ui_strings), true));
+            }
+            if let GaugeSource::Academy(from) = &icon.0 {
+                let points = points.get(*from).into_iter();
+                let of_points = points.flat_map(|p| academy_points::lines(p, &roster, ui_strings));
+                lines.extend(of_points.map(|line| (line, true)));
             }
             lines.extend(
                 row.map(|r| r.stat_lines(skill, text))
@@ -2257,8 +2233,8 @@ pub fn update_skill_tooltip(
             let description = row
                 .and_then(|r| r.tooltip_key())
                 .and_then(|key| names.name(key))
-                .unwrap_or("")
-                .to_string();
+                .map(str::to_string);
+            let description = effect.or(description).unwrap_or_default();
             (title, description, lines, String::new(), true)
         } else {
             if root.display != Display::None {

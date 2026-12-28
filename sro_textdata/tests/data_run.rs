@@ -17,15 +17,19 @@ use sro_textdata::characterdata::CharacterDataRow;
 use sro_textdata::collectionbook::{CollectionItem, CollectionTheme};
 use sro_textdata::drops::*;
 use sro_textdata::effectsound::EffectSoundRow;
+use sro_textdata::eventguide::HintRow;
 use sro_textdata::gameguide::GuideRow;
+use sro_textdata::gameworld::{EventZone, GameWorld, WorldSetting};
 use sro_textdata::itemdata::ItemDataRow;
 use sro_textdata::itemkinds::ItemKindRow;
 use sro_textdata::leveldata::Level;
+use sro_textdata::levelgold::LevelGold;
 use sro_textdata::magicoption::MagicOptionRow;
 use sro_textdata::magicoptionassign::MagicOptionAssignRow;
 use sro_textdata::mall::{Package, SalePeriod};
 use sro_textdata::mallmenu::{MallDivision, MallTab};
 use sro_textdata::masterydata::MasteryRow;
+use sro_textdata::messagetip::TipRow;
 use sro_textdata::nest::{RefAiSkill, RefHive, RefNest, RefObjChar, RefObjCommon, RefTactics};
 use sro_textdata::npcchat::NpcChatRow;
 use sro_textdata::npcpos::NpcPos;
@@ -44,7 +48,7 @@ use sro_textdata::skillgroup::SkillGroupRow;
 use sro_textdata::teleport::{TeleportDataRow, TeleportLinkRow};
 use sro_textdata::teleportbuilding::GateBuildingRow;
 use sro_textdata::text::TextRow;
-use sro_textdata::tradescale::{LevelGold, TradeScaleStep};
+use sro_textdata::tradescale::TradeScaleStep;
 use sro_textdata::visualchange::VisualChangeRow;
 use sro_textdata::worldmap::{DungeonMapRow, LocalInfoRow, WorldMapRow};
 use sro_textdata::zonesound::{EnvSoundRow, RegionInfoRow};
@@ -92,6 +96,9 @@ fn every_textdata_file_reads() {
     let mut tables: Vec<fn(&Path, &mut Vec<String>)> = vec![
         check::<NpcPos>,
         check::<Fortress>,
+        check::<EventZone>,
+        check::<GameWorld>,
+        check::<WorldSetting>,
         check::<Level>,
         check::<TeleportDataRow>,
         check::<TeleportLinkRow>,
@@ -113,6 +120,7 @@ fn every_textdata_file_reads() {
         check::<OptionalTeleport>,
         check::<ActionCommand>,
         check::<MasteryRow>,
+        check::<TipRow>,
         check::<MagicOptionRow>,
         check::<MagicOptionAssignRow>,
         check::<MallTab>,
@@ -122,6 +130,7 @@ fn every_textdata_file_reads() {
         check::<CollectionTheme>,
         check::<CollectionItem>,
         check::<GuideRow>,
+        check::<HintRow>,
         check::<BattleRank>,
         check::<QuestRewardRow>,
         check::<QuestRewardItemRow>,

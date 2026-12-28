@@ -133,7 +133,7 @@ pub(super) fn pay(world: &mut World, uid: u32, ref_id: u32, quantity: u16, paid:
     for (uid, gold) in shares {
         receive(world, uid, gold);
     }
-    world.traded(uid, profit);
+    world.traded(uid, paid, profit);
 }
 
 fn receive(world: &mut World, uid: u32, gold: u64) {

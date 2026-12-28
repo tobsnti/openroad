@@ -13,6 +13,7 @@ use crate::assets::textdata::characterdata::{CharacterData, CharacterDataRow};
 use crate::assets::textdata::collectionbook::CollectionBookTable;
 use crate::assets::textdata::dungeoninfo::{DungeonEntry, DungeonInfo};
 use crate::assets::textdata::effectsound::{EffectSound, EffectSoundTable, SoundAddress};
+use crate::assets::textdata::eventguide::HintRow;
 use crate::assets::textdata::gameguide::{GuideIndex, GuideNode};
 use crate::assets::textdata::itemdata::{ItemData, ItemDataRow};
 use crate::assets::textdata::itemkinds::{ItemKindRow, ItemKinds};
@@ -22,6 +23,7 @@ use crate::assets::textdata::magicoptionassign::MagicOptionAssign;
 use crate::assets::textdata::mall::MallTable;
 use crate::assets::textdata::mallmenu::{MallDivision, MallMenuTable, MallTab};
 use crate::assets::textdata::masterydata::{MasteryData, MasteryInfo};
+use crate::assets::textdata::messagetip::TipRow;
 use crate::assets::textdata::names::TextdataNames;
 use crate::assets::textdata::npcchat::{NpcChat, NpcChatEntry};
 use crate::assets::textdata::npcpos::NpcPositions;
@@ -32,6 +34,7 @@ use crate::assets::textdata::questreward::{
 };
 use crate::assets::textdata::regiontitles::RegionTitles;
 use crate::assets::textdata::shops::{ShopLayout, ShopTable};
+use crate::assets::textdata::siegefortressreward::FortressRewardTable;
 use crate::assets::textdata::skilldata::{SkillData, SkillDataRow};
 use crate::assets::textdata::skilleffect::{
     parse_skilleffect, CharacterEffects, SkillEffectTable, SkillEntry,
@@ -48,8 +51,9 @@ use crate::plugins::assets::sro::{DataArchive, MediaArchive};
 use crate::scenes::SceneState;
 use bevy_pk2::prelude::Archive;
 use packets::agent::entity_spawn::{RefResolver, RefType};
-use sro_textdata::decode_textdata;
+use sro_textdata::siegefortress::Fortress;
 use sro_textdata::spawn::SpawnTables;
+use sro_textdata::{decode_textdata, Table};
 
 #[derive(Default)]
 pub struct TextdataPlugin;
@@ -377,9 +381,20 @@ impl ClientLevelData {
 pub struct ClientTradeScale(Option<TradeScale>);
 
 impl ClientTradeScale {
+    /// Seed the resource directly, bypassing the asset pipeline (tests only).
+    #[cfg(test)]
+    pub(crate) fn from_data(data: TradeScale) -> Self {
+        Self(Some(data))
+    }
+
     /// The most pieces that have this many stars ([`TradeScale::pieces`]).
     pub fn pieces(&self, stars: usize, level: u8, is_rare: bool) -> Option<u64> {
         self.0.as_ref()?.pieces(stars, level, is_rare)
+    }
+
+    /// The least gold that a monster of this `level` drops.
+    pub fn least_gold(&self, level: u8) -> Option<u32> {
+        self.0.as_ref()?.least_gold(level)
     }
 }
 
@@ -480,6 +495,11 @@ impl ClientMagicOptions {
     /// Definition of an item magic option by its id (a `MagicParam.kind`).
     pub fn get(&self, id: u32) -> Option<&MagicOptionRow> {
         self.0.as_ref().and_then(|data| data.get(&id))
+    }
+
+    /// The option with this code name, of the lowest degree that has one.
+    pub fn named(&self, codename: &str) -> Option<&MagicOptionRow> {
+        self.0.as_ref()?.degrees(codename).into_iter().next()
     }
 
     /// What `stone`, a magic stone, gives to equipment of its own degree.
@@ -1092,6 +1112,14 @@ pub struct ClientGameGuide {
 }
 
 impl ClientGameGuide {
+    #[cfg(test)]
+    pub(crate) fn from_index(index: GuideIndex) -> Self {
+        Self {
+            index: Some(index),
+            bodies: None,
+        }
+    }
+
     /// The guide tree in file order, empty until `gameguidedata.txt` loads.
     pub fn nodes(&self) -> &[GuideNode] {
         self.index
@@ -1103,7 +1131,11 @@ impl ClientGameGuide {
     /// The page body for a node, with the CIFPML markup reduced the same way
     /// every other markup-carrying table is ([`plain_text`]).
     pub fn body(&self, node: &GuideNode) -> Option<String> {
-        let key = node.body_key.as_deref()?;
+        self.text(node.body_key.as_deref()?)
+    }
+
+    /// The text that `texthelp.txt` has for `key`, a page or a tip, without its markup.
+    pub fn text(&self, key: &str) -> Option<String> {
         self.bodies.as_ref()?.get(key).map(plain_text)
     }
 
@@ -1118,6 +1150,35 @@ impl ClientGameGuide {
             .and_then(|key| self.bodies.as_ref()?.get(key))
             .map(plain_text)
             .unwrap_or_else(|| node.title.clone())
+    }
+}
+
+/// The tips of the system window (`messagetipdata.txt`).
+#[derive(Default)]
+pub struct ClientTips(Vec<TipRow>);
+
+impl ClientTips {
+    /// The keys of those for a character of `country` (0 China, 1 Europe) at `level`.
+    pub fn of(&self, country: u32, level: u8) -> Vec<&str> {
+        let tips = self.0.iter().filter(|tip| tip.is_for(country, level));
+        tips.map(|tip| tip.text.as_str()).collect()
+    }
+}
+
+/// What the hints for new players come with (`eventguidedata.txt`).
+#[derive(Default)]
+pub struct ClientHints(Vec<HintRow>);
+
+impl ClientHints {
+    #[cfg(test)]
+    pub(crate) fn from_rows(rows: Vec<HintRow>) -> Self {
+        Self(rows)
+    }
+
+    /// The hint that comes with `which` of the things of `kind`.
+    pub fn of(&self, kind: u8, which: &str) -> Option<&HintRow> {
+        let mut rows = self.0.iter();
+        rows.find(|row| row.kind == kind && row.which == which)
     }
 }
 
@@ -1144,7 +1205,10 @@ pub struct Tables {
     pub collection_book: ClientCollectionBook,
     pub dungeon_info: ClientDungeonInfo,
     pub effect_sounds: ClientEffectSounds,
+    pub fortress_rewards: FortressRewardTable,
+    pub fortresses: Table<Fortress>,
     pub game_guide: ClientGameGuide,
+    pub hints: ClientHints,
     pub item_data: ClientItemData,
     pub item_index: ClientItemIndex,
     pub item_kinds: ClientItemKinds,
@@ -1172,6 +1236,7 @@ pub struct Tables {
     pub speech_text: ClientSpeechText,
     pub teleport: ClientTeleport,
     pub text_names: ClientTextNames,
+    pub tips: ClientTips,
     pub trade_scale: ClientTradeScale,
     pub ui_strings: ClientUiStrings,
     pub world_map: ClientWorldMap,
@@ -1223,6 +1288,13 @@ fn sharded<K: Eq + Hash, V>(
 }
 
 impl Tables {
+    /// The fortress whose town the part of the world `part` of `regioncode.txt` is.
+    pub fn fortress_of_town(&self, part: &str) -> Option<&Fortress> {
+        let codename = &self.fortress_rewards.of_town(part)?.codename;
+        let mut fortresses = self.fortresses.rows().iter();
+        fortresses.find(|row| row.codename == *codename)
+    }
+
     /// The models of a worn item: its own, and what it brings on top, such as wings.
     pub fn models(&self, item: &ItemDataRow) -> Vec<String> {
         let own = item.resource_path();
@@ -1268,6 +1340,12 @@ impl Tables {
         });
         let guide_index = table("gameguidedata", || {
             Ok(GuideIndex::parse(&textdata("gameguidedata.txt")?)?)
+        });
+        let hints = table("eventguidedata", || {
+            Ok(Table::<HintRow>::parse(&textdata("eventguidedata.txt")?)?.into_rows())
+        });
+        let tips = table("messagetipdata", || {
+            Ok(Table::<TipRow>::parse(&textdata("messagetipdata.txt")?)?.into_rows())
         });
         let guide_bodies = table("texthelp", || {
             Ok(UiSystemText::parse(&textdata("texthelp.txt")?)?)
@@ -1409,6 +1487,14 @@ impl Tables {
                 &textdata("textzonename.txt")?,
             )?)
         });
+        let fortresses = table("siegefortress", || {
+            Ok(Table::parse(&textdata("siegefortress.txt")?)?)
+        });
+        let fortress_rewards = table("siegefortressreward", || {
+            Ok(FortressRewardTable::parse(&textdata(
+                "siegefortressreward.txt",
+            )?)?)
+        });
         // regioninfo names the zones and their sectors at the root of
         // Data.pk2; effectenvsnd keys its sounds off the same names (EP-22.1).
         let zone_sounds = table("regioninfo", || {
@@ -1441,10 +1527,13 @@ impl Tables {
             collection_book: ClientCollectionBook(collection_book),
             dungeon_info: ClientDungeonInfo(dungeon_info),
             effect_sounds: ClientEffectSounds(effect_sounds),
+            fortress_rewards: fortress_rewards.unwrap_or_default(),
+            fortresses: fortresses.unwrap_or_default(),
             game_guide: ClientGameGuide {
                 index: guide_index,
                 bodies: guide_bodies,
             },
+            hints: ClientHints(hints.unwrap_or_default()),
             item_data: ClientItemData(item_data),
             item_index,
             item_kinds: ClientItemKinds(item_kinds),
@@ -1468,6 +1557,7 @@ impl Tables {
             speech_text: ClientSpeechText(speech_text),
             teleport: ClientTeleport(teleport),
             text_names: ClientTextNames(text_names),
+            tips: ClientTips(tips.unwrap_or_default()),
             trade_scale: ClientTradeScale(trade_scale),
             ui_strings: ClientUiStrings(ui_strings),
             world_map: ClientWorldMap(world_map),

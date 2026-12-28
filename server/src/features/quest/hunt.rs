@@ -1,9 +1,8 @@
 //! The hunt for the monsters a quest asks for.
 
-use super::journal::{goals, open, Journals};
-use super::news::news;
-use super::{quest, turns};
-use crate::quests::Goal;
+use super::journal::{self, goals, open};
+use super::turns;
+use crate::quests::{Goal, Task};
 use crate::registrar::Registrar;
 use crate::world::World;
 
@@ -34,35 +33,22 @@ fn killed(world: &mut World, killer: u32, monster: u32) {
 /// Whether a kill of `monster`, its ref and its rarity, counts for `goal`. That it
 /// was a party monster does not matter [F OpenVSRO, e404152d5].
 fn asks(goal: &Goal, (monster, rarity): (u32, u8)) -> bool {
-    goal.item.is_none()
-        && goal.monsters.contains(&monster)
-        && goal.rarity.is_none_or(|asked| asked == rarity & 0x0F)
+    match &goal.task {
+        Task::Hunt {
+            monsters,
+            rarity: asked,
+        } => monsters.contains(&monster) && asked.is_none_or(|asked| asked == rarity & 0x0F),
+        _ => false,
+    }
 }
 
 /// Adds a kill of `monster` to each goal of the quest `id` that asks for it, for
 /// the character `uid`, and tells its client.
 fn count(world: &mut World, uid: u32, id: u32, monster: (u32, u8)) {
-    let (Some(player), Some(quest)) = (world.player(uid), quest(world, id)) else {
-        return;
-    };
-    let (session, character) = (player.session, &player.character);
-    let Some(journal) = world.state::<Journals>().0.get(character.id) else {
-        return;
-    };
-    let mut journal = journal.clone();
-    let before = journal.counts(quest, &character.bag);
-    if let Some(kills) = journal.taken.get_mut(&id) {
+    journal::advance(world, uid, id, |quest, deeds| {
         for (number, goal) in goals(quest).filter(|(_, goal)| asks(goal, monster)) {
-            let kills = kills.entry(number).or_default();
+            let kills = deeds.entry(number).or_default();
             *kills = goal.count.min(*kills + 1);
         }
-    }
-    let after = journal.counts(quest, &character.bag);
-    let told = before.zip(after);
-    let told = told.map(|(before, after)| news(quest, journal.times(id), &before, &after));
-    let character = character.id;
-    world.state_mut::<Journals>().0.insert(character, journal);
-    for packet in told.into_iter().flatten() {
-        world.send(session, packet);
-    }
+    });
 }

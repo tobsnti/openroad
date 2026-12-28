@@ -12,9 +12,10 @@ use std::path::Path;
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use packets::agent::job::Job;
 use packets::agent::pet::CosKind;
-use sro_textdata::characterdata::{hp_factor, CharacterData, CharacterDataRow};
+use sro_textdata::characterdata::{hp_factor, CharacterData, CharacterDataRow, StructureKind};
 use sro_textdata::climate::RefClimate;
 use sro_textdata::collectionbook::CollectionBookTable;
+use sro_textdata::gameworld::{fortress_areas, fortress_of_world, EventZone};
 use sro_textdata::itemdata::{ItemData, ItemDataRow};
 use sro_textdata::leveldata::LevelData;
 use sro_textdata::magicoption::MagicOptionData;
@@ -35,7 +36,7 @@ use crate::drops::Drops;
 use crate::ground::Ground;
 use crate::nest::{self, Nest, NEST_FILES};
 use crate::original::Switches;
-use crate::quests::{self, Quest, QUEST_FILES};
+use crate::quests::{self, Goal, Quest, Task, QUEST_FILES};
 
 /// The tables of the stores, as the client's store window reads them: NPC to
 /// shop group, group to store, store to tab groups, tabs, goods, packages and
@@ -66,6 +67,26 @@ pub const TELEPORT_FILES: [&str; 3] = [
 /// The tables of the collection book: its themes, and the talismans of each
 /// (`sro_textdata::collectionbook`).
 const COLLECTION_FILES: [&str; 2] = ["collectionbook_theme.txt", "collectionbook_item.txt"];
+
+/// The tables of what stands in the fortresses: its places, the worlds of those, and the
+/// settings of the worlds (`sro_textdata::gameworld`).
+const SIEGE_FILES: [&str; 3] = [
+    "eventzonedata.txt",
+    "gameworlddata.txt",
+    "gameworldconfigdata.txt",
+];
+
+/// A place in a fortress at which a structure stands or can be built.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SiegePlace {
+    /// The number by which the clients are told of it.
+    pub id: u32,
+    pub fortress_id: u32,
+    /// The object of the map that is where it is ([`Ground::named`]).
+    pub name: String,
+    /// What stands there at first, a model of characterdata.
+    pub structure: u32,
+}
 
 /// A good a store sells for gold: its item, its price in gold and what it costs
 /// besides (`sro_textdata::shops::ShopGood::besides`), and whether a buy of it
@@ -214,6 +235,16 @@ pub struct Passives {
     pub mp: Option<&'static str>,
 }
 
+/// What a passive skill adds to the values of who learned it, as long as they wear what it
+/// asks for (`'reqi'`, as in [`Cast::gear`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PassiveBoosts {
+    pub boosts: Boosts,
+    pub gear: [Option<(u8, u8)>; 3],
+    /// Whether it asks for all of that gear (`'reqn'`).
+    pub all_gear: bool,
+}
+
 impl Cast {
     /// How long its caster is busy with it, in ms.
     pub fn lasts_ms(&self) -> u32 {
@@ -316,12 +347,19 @@ pub struct Heal {
     pub minded: bool,
 }
 
-/// What a skill takes off of the states of whom it is on [F OpenVSRO, e404152d5].
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// What a skill or a pill does against the states of whom it is for
+/// [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Cure {
-    /// The points of its strength that each loses (`'curt'`).
-    pub points: u32,
-    /// How many of them lose any (`'rcur'`).
+    /// The points of its strength that a state loses, in the order of the `Param1..5` of a
+    /// pill: a skill has the same against each (`'curt'`).
+    pub points: [u32; 5],
+    /// The bits of the states with a level that it ends (`'curl'`), by this chance in
+    /// percent, which is divided by how many levels they are above its own.
+    pub ends: u32,
+    pub percent: u32,
+    pub level: u32,
+    /// How many states it is for (`'rcur'`).
     pub most: usize,
 }
 
@@ -376,8 +414,12 @@ pub struct Buff {
     /// it takes from this, and how many it adds to their physical attack (`'spda'`)
     /// [F OpenVSRO, e404152d5].
     pub of_shield: Option<[u32; 2]>,
-    /// `None` for a heal that works once, and for what has an [`Upkeep`].
+    /// `None` for a heal that works once, and for what has an [`Upkeep`] or only ends when
+    /// who gave it takes it back.
     pub dura_ms: Option<u32>,
+    /// Whether it goes on through a death, and its wearer cannot end it (`'nbuf'`)
+    /// [F OpenVSRO, e404152d5].
+    pub stays: bool,
     /// It runs until its caster ends it or has too few MP for this (`'onff'`).
     pub upkeep: Option<Upkeep>,
     pub music: Option<Music>,
@@ -418,7 +460,7 @@ pub struct Buff {
 impl Buff {
     /// Whether it runs on whom it is on, or works once.
     pub fn runs(&self) -> bool {
-        self.dura_ms.is_some() || self.upkeep.is_some()
+        self.dura_ms.is_some() || self.upkeep.is_some() || self.stays
     }
 }
 
@@ -507,6 +549,8 @@ pub struct RefData {
     kinds: HashMap<(u32, u32, u32, u32), u32>,
     /// The regions in which characters may fight each other.
     battlefields: HashSet<u16>,
+    /// The name of the land that a region is of.
+    lands: HashMap<u16, String>,
     /// The regions whose robbers are Europe's.
     european: HashSet<u16>,
     /// The climates of the regions, by the regions' ids.
@@ -516,11 +560,17 @@ pub struct RefData {
     /// the good.
     quotations: BTreeMap<(u32, u32), ItemQuotation>,
     fortresses: Table<Fortress>,
+    /// The places for structures in them, in the order of `eventzonedata.txt`.
+    pub siege_places: Vec<SiegePlace>,
+    /// Which fortress a region is of, if it is of one.
+    fortress_regions: HashMap<u16, u32>,
     skills: SkillData,
     /// Their ids by their code names.
     skill_names: HashMap<String, u32>,
     /// Weapon type (TypeID4) → its basic attack's skill id.
     basic_skills: HashMap<u8, i32>,
+    /// The passive skills that add to a value, read once: every hit asks.
+    passive_boosts: HashMap<u32, PassiveBoosts>,
     shops: ShopTable,
     mall: MallTable,
     teleports: TeleportTable,
@@ -549,14 +599,18 @@ impl Default for RefData {
             regions: Vec::new(),
             kinds: HashMap::new(),
             battlefields: HashSet::new(),
+            lands: HashMap::new(),
             european: HashSet::new(),
             region_climates: HashMap::new(),
             climates: Table::default(),
             quotations: BTreeMap::new(),
             fortresses: Table::default(),
+            siege_places: Vec::new(),
+            fortress_regions: HashMap::new(),
             skills: SkillData(HashMap::new()),
             skill_names: HashMap::new(),
             basic_skills: HashMap::new(),
+            passive_boosts: HashMap::new(),
             shops: ShopTable::default(),
             mall: MallTable::default(),
             teleports: TeleportTable::default(),
@@ -576,8 +630,8 @@ impl RefData {
     /// files of the stores ([`SHOP_FILES`]), the two of the item mall
     /// ([`MALL_FILES`]), the three of the teleporters
     /// ([`TELEPORT_FILES`]), the two of the collection book
-    /// ([`COLLECTION_FILES`]), the eight of the quests ([`QUEST_FILES`]) and, if
-    /// the user exported them, those of the nests ([`NEST_FILES`]), of what
+    /// ([`COLLECTION_FILES`]), the eight of the quests ([`QUEST_FILES`]), the three
+    /// of the fortresses' places ([`SIEGE_FILES`]) and, if the user exported them, those of the nests ([`NEST_FILES`]), of what
     /// monsters drop ([`Drops`]), of what they resist ([`RefObjChar`]), of the
     /// weather ([`RefClimate`]) and of what the special traders pay
     /// ([`ItemQuotation`]).
@@ -588,6 +642,7 @@ impl RefData {
         let mut teleports: [String; 3] = Default::default();
         let mut collection_book: [String; 2] = Default::default();
         let mut quests: [String; 8] = Default::default();
+        let mut siege: [String; 3] = Default::default();
         let mut exported = HashMap::new();
         for entry in std::fs::read_dir(textdata)? {
             let path = entry?.path();
@@ -636,6 +691,8 @@ impl RefData {
                 collection_book[at] = decode_textdata(&std::fs::read(&path)?);
             } else if let Some(at) = QUEST_FILES.iter().position(|file| *file == name) {
                 quests[at] = decode_textdata(&std::fs::read(&path)?);
+            } else if let Some(at) = SIEGE_FILES.iter().position(|file| *file == name) {
+                siege[at] = decode_textdata(&std::fs::read(&path)?);
             } else if name.ends_with(".tsv") {
                 exported.insert(name, decode_textdata(&std::fs::read(&path)?));
             }
@@ -648,7 +705,10 @@ impl RefData {
             .map_err(std::io::Error::other)?;
         data.add_collection_book(collection_book.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
-        data.add_quests(quests::LIST, quests.each_ref().map(String::as_str))
+        let lists = [quests::LIST, quests::VISITS];
+        data.add_quests(lists, quests.each_ref().map(String::as_str))
+            .map_err(std::io::Error::other)?;
+        data.add_siege_places(siege.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
         let exported = |file: &str| exported.get(file).map_or("", String::as_str);
         data.add_nests(NEST_FILES.map(exported))
@@ -690,11 +750,12 @@ impl RefData {
         self.collection_book.place_of(code)
     }
 
-    /// The quests of `list`, such as [`quests::LIST`], from the eight tables of
-    /// [`QUEST_FILES`] in that order. The rows of the monsters, the NPCs and the
-    /// items come before ([`RefData::add_characters`], [`RefData::add_items`]).
-    pub fn add_quests(&mut self, list: &str, tables: [&str; 8]) -> Result<(), String> {
-        self.quests = quests::read(list, tables, &self.characters, &self.items)?;
+    /// The quests of `lists`, [`quests::LIST`] and [`quests::VISITS`] or others, from
+    /// the eight tables of [`QUEST_FILES`] in that order. The rows of the monsters, the
+    /// NPCs and the items come before ([`RefData::add_characters`],
+    /// [`RefData::add_items`]).
+    pub fn add_quests(&mut self, lists: [&str; 2], tables: [&str; 8]) -> Result<(), String> {
+        self.quests = quests::read(lists, tables, &self.characters, &self.items)?;
         Ok(())
     }
 
@@ -886,8 +947,11 @@ impl RefData {
                 continue;
             };
             self.regions.push(id);
-            if cells.get(3).is_some_and(|land| EUROPE.contains(land)) {
-                self.european.insert(id);
+            if let Some(land) = cells.get(3) {
+                if EUROPE.contains(land) {
+                    self.european.insert(id);
+                }
+                self.lands.insert(id, (*land).to_owned());
             }
             if cells.get(5) == Some(&"1") {
                 self.battlefields.insert(id);
@@ -994,6 +1058,19 @@ impl RefData {
         self.skills.get(&i32::try_from(id).ok()?)
     }
 
+    /// The skills of the group `group`, by their levels. Of the steps of a chain, which share
+    /// both, that is the first one, whose id is the lowest [F OpenVSRO, e404152d5].
+    pub fn skill_levels(&self, group: i32) -> BTreeMap<u8, &SkillDataRow> {
+        let mut levels = BTreeMap::new();
+        for row in self.skills.values().filter(|row| row.group_id() == group) {
+            let level = levels.entry(row.basic_level()).or_insert(row);
+            if row.id() < level.id() {
+                *level = row;
+            }
+        }
+        levels
+    }
+
     /// The skill with the code name `name`: a scroll names the one it casts.
     pub fn skill_named(&self, name: &str) -> Option<u32> {
         self.skill_names.get(name).copied()
@@ -1028,6 +1105,9 @@ impl RefData {
             Some((row.code_name().to_owned(), u32::try_from(*id).ok()?))
         };
         self.skill_names.extend(rows.iter().filter_map(name));
+        let passive = rows.values().filter(|row| row.activity() == 0);
+        self.passive_boosts
+            .extend(passive.filter_map(passive_boosts));
         self.skills.0.extend(rows);
         self.basic_skills = basic_skills(&self.skills);
         Ok(())
@@ -1097,7 +1177,7 @@ impl RefData {
         let imbue = at_once && row.param("att").is_some();
         let heals = row.param("heal").is_some();
         let read = |key| match key {
-            "dura" | "cbuf" | "reqi" | "getv" | "efr" | "efta" | "eshp" => true,
+            "dura" | "cbuf" | "nbuf" | "reqi" | "getv" | "efr" | "efta" | "eshp" => true,
             "heal" | "mwhh" | "mwmh" | "puls" | "resu" => true,
             "curt" | "curl" | "rcur" => true,
             "lnks" | "lkdd" | "lkdr" | "lkag" => true,
@@ -1127,10 +1207,12 @@ impl RefData {
             }),
             _ => None,
         };
-        // With the states that `'curl'` ends, which the server does not have.
         let cures = match (row.param("curt"), row.param("curl")) {
-            (Some(&[63, points, ..]), _) => Some(Cure {
-                points: whole(points)?,
+            (Some(&[63, points, ..]), Some(&[ends, percent, level, ..])) => Some(Cure {
+                points: [whole(points)?; 5],
+                ends: whole(ends)?,
+                percent: whole(percent)?,
+                level: whole(level)?,
                 most: usize::try_from(row.param_after("rcur")?).ok()?,
             }),
             (None, None) => None,
@@ -1138,8 +1220,10 @@ impl RefData {
         };
         // A falcon is gone long before the 21 days of its row are over.
         let falcon_ms = row.param_after("summ").and_then(whole);
+        let stays = row.param("nbuf").is_some();
         let dura_ms = match row.column_68() {
             3 if upkeep.is_some() => None,
+            3 if stays => row.duration_ms(),
             3 => Some(falcon_ms.or(row.duration_ms())?),
             0 if heals || cures.is_some() => None,
             _ => return None,
@@ -1236,6 +1320,7 @@ impl RefData {
             most_stat: most("stri", 1).or_else(|| most("inti", 1)),
             of_shield,
             dura_ms,
+            stays,
             upkeep,
             music,
             breaks,
@@ -1368,8 +1453,16 @@ impl RefData {
         let unique = |id| monsters.get(&id).is_some_and(MonsterRef::is_unique);
         nest::describe(&mut self.nests, tables, unique)?;
         if self.nests.iter().all(|nest| nest.champions.is_none()) {
-            let of_any = |quest: &Quest| quest.goals.iter().all(|goal| goal.rarity.is_none());
-            self.quests.retain(of_any);
+            let of_any = |goal: &Goal| {
+                !matches!(
+                    goal.task,
+                    Task::Hunt {
+                        rarity: Some(_),
+                        ..
+                    }
+                )
+            };
+            self.quests.retain(|quest| quest.goals.iter().all(of_any));
         }
         Ok(())
     }
@@ -1435,7 +1528,7 @@ impl RefData {
     /// The monster model `ref_id` with `rarity` in place of its row's.
     pub(crate) fn monster_as(&self, ref_id: u32, rarity: u8) -> Option<MonsterRef> {
         let resists = self.monster(ref_id)?.resists;
-        let ordinary = ordinary(self.row(ref_id)?)?;
+        let ordinary = ordinary(self.row(ref_id)?);
         Some(MonsterRef {
             resists,
             ..ordinary.of_rarity(rarity)
@@ -1485,18 +1578,70 @@ impl RefData {
         name.and_then(sets).unwrap_or(0) as f32
     }
 
-    /// The `'dru'` of the passive skills among `skills` added up: the percent
-    /// a physical hit grows by (re-team reading, 2026-12-16).
-    pub fn passive_bonus(&self, skills: &[u32]) -> f32 {
-        let row = |id: &u32| self.skills.get(&i32::try_from(*id).ok()?);
-        let passive = skills.iter().filter_map(row).filter(|r| r.activity() == 0);
-        passive.filter_map(|r| r.param_after("dru")).sum::<i64>() as f32
+    /// The passive skills among `skills` that add to a value.
+    pub fn passive_boosts<'a>(
+        &'a self,
+        skills: &'a [u32],
+    ) -> impl Iterator<Item = &'a PassiveBoosts> {
+        skills.iter().filter_map(|id| self.passive_boosts.get(id))
     }
 
     /// The rows of `siegefortress.txt`.
     pub fn add_fortresses(&mut self, table: &str) -> Result<(), LoadError> {
         self.fortresses = Table::parse(table)?;
         Ok(())
+    }
+
+    pub fn fortresses(&self) -> &[Fortress] {
+        self.fortresses.rows()
+    }
+
+    /// The places in the fortresses for structures, from the three tables of [`SIEGE_FILES`] in
+    /// that order. The rows of the fortresses, of the structures and of the regions come before
+    /// ([`RefData::add_fortresses`], [`RefData::add_characters`], [`RefData::add_regions`]).
+    pub fn add_siege_places(&mut self, tables: [&str; 3]) -> Result<(), LoadError> {
+        let [zones, worlds, settings] = tables;
+        let zones = Table::<EventZone>::parse(zones)?;
+        let (worlds, settings) = (Table::parse(worlds)?, Table::parse(settings)?);
+        let rows = self.characters.0.iter();
+        let rows = rows.filter(|(_, row)| row.structure_kind().is_some());
+        let structures: HashMap<&str, u32> = rows
+            .filter_map(|(id, row)| Some((row.code_name().as_str(), u32::try_from(*id).ok()?)))
+            .collect();
+        let id_of = |fortress: &str| {
+            let mut fortresses = self.fortresses.rows().iter();
+            Some(fortresses.find(|row| row.codename == fortress)?.id)
+        };
+        let areas = fortress_areas(&settings);
+        let areas = areas.filter_map(|(area, fortress)| Some((area, id_of(fortress)?)));
+        let areas: HashMap<&str, u32> = areas.collect();
+        let regions = self.lands.iter();
+        let regions = regions.filter_map(|(id, land)| Some((*id, *areas.get(land.as_str())?)));
+        self.fortress_regions = regions.collect();
+        let place = |zone: &EventZone| {
+            let fortress = fortress_of_world(&worlds, &settings, &zone.world)?;
+            Some(SiegePlace {
+                id: zone.id,
+                fortress_id: id_of(fortress)?,
+                name: zone.name.clone(),
+                structure: *structures.get(zone.object.as_str())?,
+            })
+        };
+        let places = zones.rows().iter().filter_map(place).collect();
+        self.siege_places = places;
+        Ok(())
+    }
+
+    /// The fortress that `region` is of, if it is of one.
+    pub fn fortress_at(&self, region: u16) -> Option<u32> {
+        self.fortress_regions.get(&region).copied()
+    }
+
+    /// The structure `ref_id` of a fortress (characterdata type ids 1/2/5); `None` for any
+    /// other model. One that is a place to build at has no HP.
+    pub(crate) fn structure(&self, ref_id: u32) -> Option<(StructureKind, MonsterRef)> {
+        let row = self.row(ref_id)?;
+        Some((row.structure_kind()?, ordinary(row)))
     }
 
     /// Whether the original client reads a fortress's two bytes when an
@@ -1534,15 +1679,17 @@ impl RefData {
 /// The lands of `refregion.txt` that are Europe or lie behind it [F OpenVSRO, e404152d5].
 const EUROPE: [&str; 6] = ["Eu", "Am", "Ca", "DELTA", "SD", "KingsValley"];
 
-/// What the server takes of `row`, a monster's, a mount's or a companion's.
+/// What the server takes of `row`, a monster's, a mount's or a companion's; `None` for a row
+/// without HP.
 fn figure(row: &CharacterDataRow) -> Option<MonsterRef> {
-    Some(ordinary(row)?.of_rarity(row.rarity()))
+    row.max_hp()?;
+    Some(ordinary(row).of_rarity(row.rarity()))
 }
 
 /// [`figure`] without what the row's rarity makes of it.
-fn ordinary(row: &CharacterDataRow) -> Option<MonsterRef> {
-    Some(MonsterRef {
-        max_hp: row.max_hp()?,
+fn ordinary(row: &CharacterDataRow) -> MonsterRef {
+    MonsterRef {
+        max_hp: row.max_hp().unwrap_or(0),
         rarity: 0,
         level: row.level().and_then(|l| u8::try_from(l).ok()).unwrap_or(0),
         exp: row.exp_to_give().unwrap_or(0),
@@ -1567,7 +1714,7 @@ fn ordinary(row: &CharacterDataRow) -> Option<MonsterRef> {
             Some((1, 2, 1, 3)) => Some(Job::Hunter),
             _ => None,
         },
-    })
+    }
 }
 
 /// The basic attack of each weapon type (TypeID4; bare hands are type 1,
@@ -1597,13 +1744,28 @@ fn basic_skills(skills: &SkillData) -> HashMap<u8, i32> {
     index
 }
 
-/// What casting `skill`, the skill of `row`, takes.
-fn cast(skill: u32, row: &SkillDataRow) -> Cast {
+/// The gear that `row` names (`'reqi'`): its TypeID3 and TypeID4.
+fn gear(row: &SkillDataRow) -> [Option<(u8, u8)>; 3] {
     let named = row.params().filter(|(key, _)| *key == "reqi");
     let mut named = named.filter_map(|(_, args)| match *args {
         [kind, of] => Some((u8::try_from(kind).ok()?, u8::try_from(of).ok()?)),
         _ => None,
     });
+    std::array::from_fn(|_| named.next())
+}
+
+/// What the passive skill of `row` adds to the values, if anything.
+fn passive_boosts(row: &SkillDataRow) -> Option<(u32, PassiveBoosts)> {
+    let passive = PassiveBoosts {
+        boosts: Boosts::of(row),
+        gear: gear(row),
+        all_gear: row.param("reqn").is_some(),
+    };
+    (passive.boosts != Boosts::default()).then_some((row.id(), passive))
+}
+
+/// What casting `skill`, the skill of `row`, takes.
+fn cast(skill: u32, row: &SkillDataRow) -> Cast {
     Cast {
         skill,
         casting_ms: row.casting_time_ms(),
@@ -1612,7 +1774,7 @@ fn cast(skill: u32, row: &SkillDataRow) -> Cast {
         group: cooldown_group(row),
         mp: row.mp_cost(),
         weapons: row.required_weapons(),
-        gear: std::array::from_fn(|_| named.next()),
+        gear: gear(row),
         ammo: ammo(row),
         passives: passives(row),
     }

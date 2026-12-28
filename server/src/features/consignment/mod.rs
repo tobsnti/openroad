@@ -18,6 +18,7 @@ mod settle;
 mod tables;
 #[cfg(test)]
 mod tests;
+mod ticket;
 
 use packets::agent::prelude::{ConsignmentListRequest, ConsignmentListResponse};
 use packets::Packet;
@@ -39,9 +40,11 @@ pub(crate) fn register(r: &mut Registrar) {
     r.on_leave(search::forget);
     r.handle(search::search, Phases::GAME);
     r.handle(search::look, Phases::GAME);
+    r.handle(search::close, Phases::GAME);
     r.handle(buy::buy, Phases::GAME);
     r.handle(settle::settle, Phases::GAME);
     r.timer(Stage::Timers, goods::run_out);
+    ticket::register(r);
 }
 
 /// The merchant does not deal with the character.

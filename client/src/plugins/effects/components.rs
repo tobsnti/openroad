@@ -71,6 +71,9 @@ pub struct EffectNode {
     pub handle: Handle<JMXVEFF>,
     pub node: usize,
     pub age: f32,
+    /// The effect frame it was born on, counted on the app's clock (`age` wraps on loops). The
+    /// youngest particles draw first.
+    pub born: u32,
     pub lifespan: Lifespan,
     pub root: Entity,
 }

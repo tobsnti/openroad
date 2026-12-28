@@ -8,8 +8,8 @@ use packets::agent::quest::{QuestJournalUpdate, QuestNotice, QUEST_UPDATE_CHANGE
 use packets::Packet;
 
 use super::journal::{record, DONE};
-use super::{text, Text};
-use crate::quests::Quest;
+use super::text;
+use crate::quests::{Quest, Text};
 
 /// What the client is told of `quest`, which the character finished `times` before,
 /// when it was as far as `before` and is as far as `after` now: only what changed,
@@ -24,43 +24,53 @@ pub(super) fn news(quest: &Quest, times: u32, before: &[u32], after: &[u32]) -> 
             objective.state = OBJECTIVE_COMPLETED;
         }
     }
-    let change = |blocks: ActiveQuest| {
+    let turned = before.state != after.state;
+    let done = after.state == Some(DONE);
+    let change = |quest_type: u8, blocks: ActiveQuest| {
         Packet::QuestJournalUpdate(QuestJournalUpdate {
             kind: QUEST_UPDATE_CHANGE,
             quest_id: quest.id,
             quest: Some(ActiveQuest {
                 ref_id: quest.id,
                 achievements: after.achievements,
+                quest_type,
                 ..blocks
             }),
         })
     };
-    let turned = before.state != after.state;
-    let done = after.state == Some(DONE);
+    // The client forgets the NPCs of a quest with every change that does not name them
+    // [F OpenVSRO, e404152d5].
+    let (ways, target_npcs) = match done {
+        true => (0, Vec::new()),
+        false => (after.quest_type & QUEST_HAS_NPCS, after.target_npcs.clone()),
+    };
     let mut news = Vec::new();
     if turned && !done {
-        news.push(change(ActiveQuest {
-            quest_type: QUEST_HAS_STATE,
+        let state = ActiveQuest {
             state: after.state,
+            target_npcs: target_npcs.clone(),
             ..Default::default()
-        }));
+        };
+        news.push(change(QUEST_HAS_STATE | ways, state));
     }
     if !objectives.is_empty() {
-        news.push(change(ActiveQuest {
-            quest_type: QUEST_HAS_OBJECTIVES,
+        let lines = ActiveQuest {
             objectives,
+            target_npcs,
             ..Default::default()
-        }));
+        };
+        news.push(change(QUEST_HAS_OBJECTIVES | ways, lines));
     }
     if turned && done {
-        let text = text(quest, Text::Done);
-        news.push(QuestNotice { text }.into());
-        news.push(change(ActiveQuest {
-            quest_type: QUEST_HAS_STATE | QUEST_HAS_NPCS,
+        if let Some(text) = text(quest, Text::Done) {
+            news.push(QuestNotice { text }.into());
+        }
+        let state = ActiveQuest {
             state: after.state,
             target_npcs: after.target_npcs,
             ..Default::default()
-        }));
+        };
+        news.push(change(QUEST_HAS_STATE | QUEST_HAS_NPCS, state));
     }
     news
 }
