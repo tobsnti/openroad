@@ -798,7 +798,7 @@ fn reached(
     reached
 }
 
-/// Whom `uid` may attack ([`target::all`]) in `area` ([`covers`]) of a skill that reaches
+/// Whom `uid` may attack ([`target::barred`]) in `area` ([`covers`]) of a skill that reaches
 /// `reach` far and that it casts on `target`, nobody once that is dead. Another floor
 /// shelters them, a wall does not: the original looks for one only on the way to the
 /// target, before the cast. A chain takes the nearest first. Otherwise the original goes
@@ -812,11 +812,12 @@ fn around(world: &World, uid: u32, target: Option<u32>, area: &Area, reach: f32)
         return Vec::new();
     };
     let way = [from, centre].map(in_world);
-    let around = target::all(world, uid).filter(|&(other, at, radius)| {
+    let around = target::known(world, player.session).filter(|&(other, at, radius)| {
         Some(other) != target
             && on_one_floor(from, at)
             && covers(area, reach, way, in_world(at), radius)
-            && world.knows(player.session, other)
+            // Asked last: it goes through the party of `uid`.
+            && target::barred(world, uid, Some(other)).is_none()
     });
     let mut around: Vec<_> = around.collect();
     if area.shape == Shape::Chain {

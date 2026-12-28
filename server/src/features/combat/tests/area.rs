@@ -1,8 +1,11 @@
 //! Skills that hit more than their target.
 
+use std::time::{Duration, Instant};
+
 use packets::agent::ingame::{ActionKind, ObjectActionUpdate};
 use packets::Packet;
 
+use super::super::target;
 use super::kill::{levels, novice};
 use super::skill::cast;
 use crate::features::testing::fight::{self, against, lair, learn_one, over, MANGNYANG};
@@ -22,6 +25,33 @@ const AROUND: &str = "1933\t25000\t979.0\t0.0\t1439.0\r\n\
                       1933\t25000\t989.0\t0.0\t1419.0\r\n\
                       1933\t25000\t974.0\t0.0\t1424.0\r\n\
                       1933\t25000\t965.0\t0.0\t1434.0\r\n";
+
+/// With 100,000 monsters elsewhere in the world, who strikes at many looks only at those
+/// its client knows. A look at each would take milliseconds, so the limit leaves room for
+/// any machine.
+#[test]
+fn a_strike_at_many_does_not_look_at_the_whole_world() {
+    let (mut world, s, _, near) = against(lair(MANGNYANG, "0"), novice());
+    for n in 0..100_000_u32 {
+        let at = Position {
+            region: REGION + 10 + (n % 30) as u16,
+            x: 960.0,
+            y: 0.0,
+            z: 960.0,
+            heading: 0,
+        };
+        world.place_monster(1933, at).unwrap();
+    }
+    let look = |_| {
+        let started = Instant::now();
+        let known: Vec<u32> = target::known(&world, s).map(|(uid, ..)| uid).collect();
+        assert_eq!(known, [near]);
+        started.elapsed()
+    };
+    let mut times: Vec<Duration> = (0..100).map(look).collect();
+    times.sort_unstable();
+    assert!(times[50] < Duration::from_micros(200), "{:?}", times[50]);
+}
 
 /// `novice` with a skill of `params`, which is cast at a target or not, outside of
 /// the towns.
