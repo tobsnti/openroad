@@ -348,6 +348,7 @@ impl Plugin for CombatPlugin {
                     on_skill_end.in_set(VitalsSet::Predicted),
                     on_ailment_damage,
                     on_part_taken,
+                    on_turn.in_set(VitalsSet::Predicted),
                 )
                     .run_if(in_state(SceneState::GameWorld)),
             )
@@ -1446,6 +1447,37 @@ fn on_ailment_damage(
     }
 }
 
+/// The hits a curse deals at one of its turns (0xB0BC) are shown like those of a cast, but
+/// at once, for the packet names none.
+fn on_turn(
+    mut told: MessageReader<SkillEvent>,
+    net: Res<NetworkEntities>,
+    player: Query<&NetworkId, With<Player>>,
+    transforms: Query<&GlobalTransform>,
+    mut vitals: Query<&mut EntityVitals>,
+    mut player_vitals: ResMut<PlayerVitals>,
+    mut popups: MessageWriter<DamagePopup>,
+    mut commands: Commands,
+) {
+    let local = player.single().ok().map(|id| id.0);
+    for told in told.read() {
+        let SkillEvent::Pulse { source, damage, .. } = told else {
+            continue;
+        };
+        let hits = queue_damage_popups(
+            damage,
+            Some(*source),
+            local,
+            &net,
+            &transforms,
+            &mut vitals,
+            &mut player_vitals,
+            &mut commands,
+        );
+        popups.write_batch(hits.into_iter().map(|hit| hit.popup));
+    }
+}
+
 /// The part somebody takes of each hit on another (0xB0BC) becomes a number over them.
 /// It shows at once, for the packet does not name the cast it belongs to. The HP itself
 /// comes with 0x3057.
@@ -1937,6 +1969,27 @@ mod tests {
         let [mine, theirs] = [true, false].map(|own| HitcountSet::Part { own });
         let parts = [(30, player, mine), (31, player, mine), (12, other, theirs)];
         assert_eq!(raised, parts);
+    }
+
+    /// Each hit of a curse pops its number over who has it, and takes it off their HP.
+    #[test]
+    fn a_turn_of_a_curse_pops_its_number() {
+        let mut app = damage_app(true);
+        app.add_message::<SkillEvent>().add_systems(Update, on_turn);
+        app.world_mut().spawn((NetworkId(5), Player));
+        let foe = (NetworkId(6), EntityVitals::full(100));
+        let foe = app.world_mut().spawn(foe).id();
+        app.world_mut().write_message(SkillEvent::Pulse {
+            source: 5,
+            ref_skill_id: 10661,
+            damage: hit_on(6, 30),
+        });
+        app.update();
+        let mut raised = app.world_mut().resource_mut::<Messages<DamagePopup>>();
+        let raised = raised.drain().map(|p| (p.amount, p.anchor, p.set));
+        assert!(raised.eq([(30, foe, HitcountSet::Dealt)]));
+        let left = app.world().get::<EntityVitals>(foe).map(|v| v.hp);
+        assert_eq!(left, Some(70));
     }
 
     /// The defect: a monster comes into view and is hit in the same read. Its
