@@ -358,7 +358,7 @@ pub(crate) fn reached(server: &mut TcpStream, opcode: u16) -> Vec<Vec<u8>> {
 pub(crate) fn typing_app() -> App {
     use bevy::app::TaskPoolPlugin;
     use bevy::clipboard::ClipboardPlugin;
-    use bevy::input_focus::InputDispatchPlugin;
+    use bevy::input_focus::{InputDispatchPlugin, InputFocusVisible};
     use bevy::picking::events::{PointerRelease, PointerState};
     use bevy::text::{apply_text_edits, FontCx, LayoutCx};
     use bevy::time::TimePlugin;
@@ -380,6 +380,7 @@ pub(crate) fn typing_app() -> App {
     .add_message::<Ime>()
     .add_message::<PointerRelease>()
     .init_resource::<InputFocus>()
+    .init_resource::<InputFocusVisible>()
     .init_resource::<PointerState>()
     .init_resource::<UiScale>()
     .init_resource::<FontCx>()
