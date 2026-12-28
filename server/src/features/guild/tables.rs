@@ -1,11 +1,13 @@
-//! The tables of the guilds and the penalties, the rows that stand for one, and
-//! how both are read when the server starts. The items of a guild lie in the
+//! The tables of the guilds, their wars and the penalties, the rows that stand for
+//! one, and how all are read when the server starts. The items of a guild lie in the
 //! table that all items lie in.
 
 use std::collections::BTreeMap;
 
+use super::history::Spending;
 use super::penalty::{Penalties, Penalty};
 use super::roster::{member, Guild, Guilds};
+use super::war::War;
 use crate::persist::rows::{Reader, Row, Rows, Table};
 use crate::persist::tables::{add_items, read_items, read_known, GUILD_STORAGE};
 use crate::persist::{Kept, Persist, Record};
@@ -15,7 +17,7 @@ static GUILDS: Table = Table {
     name: "guilds",
     key: 1,
     columns: &[
-        "id", "name", "level", "points", "notice", "message", "gold", "union_id",
+        "id", "name", "level", "points", "notice", "message", "gold", "union_id", "prize",
     ],
     unique: &["name"],
 };
@@ -23,7 +25,41 @@ static GUILDS: Table = Table {
 static MEMBERS: Table = Table {
     name: "guild_members",
     key: 1,
-    columns: &["character_id", "guild_id", "class", "permissions", "points"],
+    columns: &[
+        "character_id",
+        "guild_id",
+        "class",
+        "permissions",
+        "points",
+        "nickname",
+        "contribution",
+        "war_kills",
+        "war_deaths",
+        "last_seen",
+    ],
+    unique: &[],
+};
+
+static SPENDINGS: Table = Table {
+    name: "guild_spendings",
+    key: 1,
+    columns: &["id", "guild_id", "spent_at", "name", "points", "reason"],
+    unique: &[],
+};
+
+static WARS: Table = Table {
+    name: "guild_wars",
+    key: 1,
+    columns: &[
+        "id",
+        "declarer",
+        "defender",
+        "declarer_points",
+        "defender_points",
+        "goal",
+        "prize",
+        "ends",
+    ],
     unique: &[],
 };
 
@@ -45,6 +81,7 @@ impl Record for Guild {
             self.message.as_str().into(),
             self.storage.gold.into(),
             self.union.unwrap_or(0).into(),
+            self.prize.into(),
         ];
         rows.add(&GUILDS, guild);
         add_items(rows, (GUILD_STORAGE, id), &self.storage.items);
@@ -55,10 +92,57 @@ impl Record for Guild {
                 m.class.into(),
                 m.permissions.into(),
                 m.guild_points.into(),
+                m.nickname.as_str().into(),
+                m.contribution.into(),
+                m.war_kills.into(),
+                m.war_deaths.into(),
+                self.seen.get(&m.member_id).copied().unwrap_or(0).into(),
             ];
             rows.add(&MEMBERS, member);
         }
+        for s in &self.spent {
+            let spending = vec![
+                s.id.into(),
+                id.into(),
+                s.at.into(),
+                s.by.as_str().into(),
+                s.points.into(),
+                s.reason.into(),
+            ];
+            rows.add(&SPENDINGS, spending);
+        }
     }
+}
+
+impl Record for War {
+    fn add_rows(&self, id: u32, rows: &mut Rows) {
+        let ([declarer, defender], [of_declarer, of_defender]) = (self.guilds, self.points);
+        let war = vec![
+            id.into(),
+            declarer.into(),
+            defender.into(),
+            of_declarer.into(),
+            of_defender.into(),
+            self.goal.into(),
+            self.prize.into(),
+            self.ends.unwrap_or(0).into(),
+        ];
+        rows.add(&WARS, war);
+    }
+}
+
+fn war(row: &Row) -> Result<(u32, War), String> {
+    let mut row = Reader::new(&WARS, row);
+    let id = row.take()?;
+    let war = War {
+        guilds: [row.take()?, row.take()?],
+        points: [row.take()?, row.take()?],
+        goal: row.take()?,
+        prize: row.take()?,
+        ends: Some(row.take()?).filter(|ends| *ends != 0),
+        given_up: None,
+    };
+    Ok((id, war))
 }
 
 impl Persist for Guilds {
@@ -78,9 +162,13 @@ impl Persist for Guilds {
                     gold: row.take()?,
                     items: read_items(store, (GUILD_STORAGE, number))?,
                 },
+                spent: Vec::new(),
                 open_to: None,
                 union: Some(row.take()?).filter(|union| *union != 0),
+                prize: row.take()?,
                 members: Vec::new(),
+                seen: BTreeMap::new(),
+                election: None,
             };
             guilds.insert(number, guild);
         }
@@ -93,11 +181,33 @@ impl Persist for Guilds {
             let guild = guilds.get_mut(&number).ok_or("a member has no guild")?;
             let mut member = member(character, who, row.take()?, row.take()?);
             member.guild_points = row.take()?;
+            member.nickname = row.take()?;
+            member.contribution = row.take()?;
+            member.war_kills = row.take()?;
+            member.war_deaths = row.take()?;
             guild.members.push(member);
+            guild.seen.insert(character, row.take()?);
             of.insert(character, number);
         }
+        for row in store.read(&SPENDINGS, &[])? {
+            let mut row = Reader::new(&SPENDINGS, &row);
+            let (id, number): (u32, u32) = (row.take()?, row.take()?);
+            let guild = guilds.get_mut(&number).ok_or("points went for no guild")?;
+            guild.spent.push(Spending {
+                id,
+                at: row.take()?,
+                by: row.take()?,
+                points: row.take()?,
+                reason: row.take()?,
+            });
+        }
+        for guild in guilds.values_mut() {
+            guild.spent.sort_by_key(|spending| spending.id);
+        }
+        let wars: Result<Kept<War>, String> = store.read(&WARS, &[])?.iter().map(war).collect();
         Ok(Self {
             open: guilds.into_iter().collect(),
+            wars: wars?,
             of,
             missed: BTreeMap::new(),
         })
@@ -105,6 +215,7 @@ impl Persist for Guilds {
 
     fn changed(&mut self, before: &mut Rows, after: &mut Rows) {
         self.open.changed(before, after);
+        self.wars.changed(before, after);
     }
 }
 

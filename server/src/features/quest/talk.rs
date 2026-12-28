@@ -7,7 +7,7 @@
 
 use super::journal::{self, Journals};
 use super::{quest, reward, text, turns, visit};
-use crate::quests::{talk_key, Goal, Quest, Speech, Text};
+use crate::quests::{Goal, Quest, Speech, Text};
 use crate::registrar::Registrar;
 use crate::talk::{self, Entry};
 use crate::world::World;
@@ -121,8 +121,8 @@ fn open(world: &mut World, uid: u32, about: u32) {
     };
     let (room, pays) = (reward::has_room(world, uid, id), quest.pays());
     let speech = speech(quest, matter, room);
-    let key = |at: usize| speech.get(at).map(|number| said(quest, *number));
-    let (words, answer) = (key(2 * page), key(2 * page + 1));
+    let said = |at: usize| speech.get(at).cloned();
+    let (words, answer) = (said(2 * page), said(2 * page + 1));
     if let Some(answer) = answer {
         let entries = vec![Entry::new(answer, open, about + PAGE)];
         return say(world, uid, words, entries);
@@ -158,14 +158,6 @@ fn speech(quest: &Quest, matter: Matter, room: bool) -> &Speech {
             way => way.map_or(NOTHING, |way| &way.says),
         },
         Matter::Visited(goal) => visit::of(quest, goal).map_or(NOTHING, |way| &way.again),
-    }
-}
-
-/// The key of a text of `quest`, by its number in a [`Speech`].
-fn said(quest: &Quest, number: u8) -> String {
-    match number {
-        0 => "SN_TALK_COMMON_NEXT".to_owned(),
-        number => talk_key(&quest.code, number),
     }
 }
 

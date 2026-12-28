@@ -30,6 +30,8 @@ const TOO_FAR: u16 = 4;
 const UNKNOWN_KIND: u16 = 0x1C0F;
 const SCROLL_WORKS: u16 = 0x1C14;
 const OVER_LEVEL_20: u16 = 0x1C20;
+/// No gate building sends a murderer to another [F OpenVSRO, e404152d5].
+const MURDERER: u16 = 0x1C16;
 
 /// How far a character may stand from an NPC teleporter [V original server].
 const NPC_TELEPORTER_REACH: f32 = 300.0;
@@ -99,6 +101,8 @@ fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> R
     let transport = world.cargo(uid).map(|cargo| cargo.in_reach);
     let to = request.destination_id;
     let barred = to.and_then(|to| world.gate_barred(uid, to));
+    let is_building = world.gate(request.npc_unique_id).is_some();
+    let barred = barred.or((is_building && world.is_murderer(uid)).then_some(MURDERER));
     let table = world.refdata().teleports();
     let found = match teleporter {
         _ if travel::scroll_works(world, uid) => Err(SCROLL_WORKS),

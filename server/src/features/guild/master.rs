@@ -3,9 +3,9 @@
 //! and their codes are the original's [F OpenVSRO, 3fd41c714].
 
 use packets::agent::guild::{
-    GuildMemberChange, GuildMembersChange, GuildPermissionChange, GuildPermissionUpdateAck,
-    GuildPermissionUpdateRequest, GuildPermissions, GuildUpdate, GUILD_CLASS_MASTER,
-    GUILD_CLASS_MEMBER,
+    GuildMember, GuildMemberChange, GuildMembersChange, GuildPermissionChange,
+    GuildPermissionUpdateAck, GuildPermissionUpdateRequest, GuildPermissions, GuildUpdate,
+    GUILD_CLASS_MASTER, GUILD_CLASS_MEMBER,
 };
 use packets::agent::guild_leadership::{GuildMasterTransferAck, GuildMasterTransferRequest};
 use packets::agent::guild_union::UnionGuildChange;
@@ -106,8 +106,7 @@ fn hand_over(
     Ok(())
 }
 
-/// The character `uid` is a member without rights from now on. All hear of the
-/// two, and the new master what rights the others have.
+/// A guild that elects a master is not handed over.
 fn replace_master(
     world: &mut World,
     uid: u32,
@@ -121,11 +120,23 @@ fn replace_master(
     if request.member_id == player(world, uid).character.id {
         return Err(MASTER_ALREADY);
     }
-    let (number, old) = mastered_by(world, uid)?;
-    let members = &mut guild_mut(world, number).members;
-    let mut ids = members.iter().map(|m| m.member_id);
+    let (number, _) = mastered_by(world, uid)?;
+    let guild = guild(world, number);
+    if guild.election.is_some() {
+        return Err(PERMISSION_DENIED);
+    }
+    let mut ids = guild.members.iter().map(|m| m.member_id);
     let new = ids.position(|id| id == request.member_id);
-    let new = new.ok_or(NO_SUCH_MEMBER)?;
+    take_over(world, number, new.ok_or(NO_SUCH_MEMBER)?);
+    Ok(())
+}
+
+/// The member at `new` is the master of the guild `number` from now on, and who was that has no
+/// rights any more. All hear of the two, and the new master what rights the others have.
+pub(super) fn take_over(world: &mut World, number: u32, new: usize) {
+    let members = &mut guild_mut(world, number).members;
+    let old = members.iter().position(GuildMember::is_master);
+    let old = old.expect("a guild has a master");
     let roles = [
         (new, GUILD_CLASS_MASTER, GuildPermissions::MASTER),
         (old, GUILD_CLASS_MEMBER, 0),
@@ -141,10 +152,9 @@ fn replace_master(
     let rights = others.map(|m| (m.member_id, GuildMemberChange::permissions(m.permissions)));
     let rights = GuildMembersChange(rights.collect());
     let roles = GuildMembersChange(roles.to_vec());
-    let (name, ref_id) = (members[new].name.clone(), members[new].model_id);
+    let (id, ref_id) = (members[new].member_id, members[new].model_id);
+    let name = members[new].name.clone();
     tell(world, number, GuildUpdate::Members { changes: roles });
-    let to_master = GuildUpdate::Members { changes: rights };
-    tell_one(world, request.member_id, to_master);
+    tell_one(world, id, GuildUpdate::Members { changes: rights });
     union::tell_others(world, UnionGuildChange::master(number, name, ref_id));
-    Ok(())
 }

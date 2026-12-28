@@ -32,7 +32,7 @@ use packets::Packet;
 use super::{attack, knockdown, penalty, recovery, stance};
 use crate::features::buff::api as buff;
 use crate::features::travel::api as travel;
-use crate::outfit::{is_robbed_by, rivals};
+use crate::outfit::is_robbed_by;
 use crate::question::{self, End, Question};
 use crate::refdata::Revival;
 use crate::registrar::{Phases, Registrar};
@@ -141,29 +141,25 @@ pub fn kill(world: &mut World, uid: u32) -> bool {
     die(world, uid, CharacterDied::MONSTER)
 }
 
-/// What the character `uid` dies of by a blow of `by`, as 0x3011 calls it: of a foe of its
-/// job, of a monster, or else in free battle; of nobody if `by` is gone, whose state goes on
+/// What the character `uid` dies of by a blow of `by`, as 0x3011 calls it: of a robber that
+/// is a foe of its job, or of any other monster; of a character by what makes the two foes, or
+/// just of a character if nothing does; of nobody if `by` is gone, whose state goes on
 /// [F OpenVSRO, e404152d5].
 pub(super) fn cause(world: &World, uid: u32, by: u32) -> u8 {
-    let refdata = world.refdata();
-    let character = |uid| world.player(uid).map(|player| &player.character);
-    let own = character(uid).expect("who dies is a character");
-    let (is_foe, other) = match world.monster(by) {
-        Some(monster) => {
-            let side = monster.data.side;
-            let is_foe = side.is_some_and(|side| is_robbed_by(refdata, own, side));
-            (is_foe, CharacterDied::MONSTER)
-        }
-        None => match character(by) {
-            Some(by) => (rivals(refdata, own, by), CharacterDied::FREE_BATTLE),
-            None => (false, CharacterDied::NOBODY),
-        },
-    };
-    if is_foe {
-        CharacterDied::JOB
-    } else {
-        other
+    if let Some(monster) = world.monster(by) {
+        let own = world.player(uid).expect("who dies is a character");
+        let is_foe = |side| is_robbed_by(world.refdata(), &own.character, side);
+        return if monster.data.side.is_some_and(is_foe) {
+            CharacterDied::JOB
+        } else {
+            CharacterDied::MONSTER
+        };
     }
+    if world.player(by).is_none() {
+        return CharacterDied::NOBODY;
+    }
+    let foes_by = world.foes_by(uid, by);
+    foes_by.unwrap_or(CharacterDied::CHARACTER)
 }
 
 /// [`kill`] by what 0x3011 calls `cause`: 4 at all six captured deaths, the admin's too.
@@ -251,12 +247,7 @@ pub(super) fn offer(world: &mut World, by: u32, uid: u32, revival: &Revival) {
         return;
     }
     let offer = gives(world, uid, revival.fixed, revival.of_max, revival.exp);
-    let petition = InvitePetition {
-        petition: PETITION_RESURRECTION,
-        unique_id: by,
-        setup: None,
-        academy_text: None,
-    };
+    let petition = InvitePetition::new(PETITION_RESURRECTION, by);
     if question::ask(world, uid, petition, answered).is_ok() {
         world.state_mut::<Risen>().offered.insert(uid, offer);
     }

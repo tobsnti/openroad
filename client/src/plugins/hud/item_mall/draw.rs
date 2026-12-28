@@ -32,10 +32,10 @@ impl Drawing<'_> {
     }
 
     /// Draws `controls` on `on`, the first of them on top.
-    pub fn draw(
+    pub fn draw<'a>(
         &self,
         commands: &mut Commands,
-        controls: impl IntoIterator<Item = &'_ Element>,
+        controls: impl IntoIterator<Item = &'a Element>,
         on: Entity,
     ) -> LayoutEntities {
         let strings = &self.tables.ui_strings;

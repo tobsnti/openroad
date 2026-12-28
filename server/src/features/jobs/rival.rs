@@ -15,7 +15,7 @@ use crate::registrar::Registrar;
 use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
-    r.foes(foes);
+    r.foes(CharacterDied::JOB, foes);
     r.on_death(fell);
     r.on_companion_death(lost_companion);
     r.on_kill(beat);

@@ -44,13 +44,13 @@ use crate::plugins::hud::context_menu::{
     close_context_menus, spawn_context_menu, ContextMenuItem, ContextMenuOwner, ContextMenuRoot,
     ContextMenuRow,
 };
-use crate::plugins::hud::game_window::{self, abs_node};
+use crate::plugins::hud::game_window::{self, abs_node, text_line};
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
 use crate::plugins::hud::layout::{section_with, spawn_controls, HudLayouts};
 use crate::plugins::hud::party::model::{
     effective_setup, member_vitals, mode_keys, roster_rows, we_lead, PartyWindowState, PARTY_ROWS,
 };
-use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::net::entities::DisplayName;
 use crate::plugins::net::party::{PartyAction, PartyCreateSetup, PartyRoster};
 use crate::plugins::player::Player;
@@ -133,6 +133,8 @@ const HEADER_TEXT_COLOR: Color = Color::srgb_u8(255, 255, 148);
 /// number, declares `FontColor=2255,255,255,148` — a four-digit alpha, i.e. a
 /// typo in the shipped data; its RGB still reads as the header's yellow.)
 const TEXT_COLOR: Color = Color::srgb_u8(255, 255, 255);
+/// The slots' `pt_button`.
+const LEAVE_COLOR: Color = Color::srgb_u8(254, 245, 218);
 
 // --- Markers ----------------------------------------------------------------
 
@@ -227,6 +229,7 @@ pub fn spawn_party_window(
     layouts.request(&asset_server, LAYOUT_FILE);
     let s = hud_scale();
     let show_masteries = config.hud.party.show_masteries;
+    let level_label = ui_strings.get_or("UIIT_STT_LEVEL_LV", "Lv");
 
     let window = game_window::spawn_game_window(
         &mut commands,
@@ -255,12 +258,13 @@ pub fn spawn_party_window(
         .entity(window.expect_close_button())
         .observe(on_close_button);
 
-    let text_font = |size: f32| TextFont {
-        font: fonts.two.clone().into(),
-        font_size: FontSize::Px(text_px(size, s)),
-        ..default()
-    };
     let art = |path: String| asset_server.load::<Image>(path);
+    // The badges have the right end of the guild's field, so its name ends at them.
+    let guild_side = if show_masteries {
+        Justify::Right
+    } else {
+        Justify::Center
+    };
 
     commands.entity(window.content).with_children(|content| {
         let img = |rect: (f32, f32, f32, f32), path: String| {
@@ -315,39 +319,29 @@ pub fn spawn_party_window(
             img(H_GUILD_PLATE, format!("{ART_PARTY}pt_guildname_01.ddj")),
         ));
 
-        let header_guild = guild_field(H_GUILD, show_masteries);
-        spawn_text(
-            content,
+        content.spawn((
             PartyName(0),
-            H_NAME,
-            text_font(9.0),
-            HEADER_TEXT_COLOR,
-            s,
-        );
-        spawn_static_label(
-            content,
-            H_LEVEL_LABEL,
-            ui_strings.get_or("UIIT_STT_LEVEL_LV", "Lv"),
-            text_font(9.0),
-            HEADER_TEXT_COLOR,
-            s,
-        );
-        spawn_text(
-            content,
+            Text::default(),
+            TextColor(HEADER_TEXT_COLOR),
+            text_line(&fonts, 0, Justify::Left, H_NAME),
+        ));
+        content.spawn((
+            Text::new(level_label),
+            TextColor(HEADER_TEXT_COLOR),
+            text_line(&fonts, 0, Justify::Left, H_LEVEL_LABEL),
+        ));
+        content.spawn((
             PartyLevel(0),
-            H_LEVEL_VALUE,
-            text_font(9.0),
-            HEADER_TEXT_COLOR,
-            s,
-        );
-        spawn_text(
-            content,
+            Text::default(),
+            TextColor(HEADER_TEXT_COLOR),
+            text_line(&fonts, 0, Justify::Left, H_LEVEL_VALUE),
+        ));
+        content.spawn((
             PartyGuild(0),
-            header_guild,
-            text_font(8.0),
-            HEADER_TEXT_COLOR,
-            s,
-        );
+            Text::default(),
+            TextColor(HEADER_TEXT_COLOR),
+            text_line(&fonts, 0, guild_side, guild_field(H_GUILD, show_masteries)),
+        ));
         spawn_gauge(
             content,
             PartyHpFill(0),
@@ -415,25 +409,29 @@ pub fn spawn_party_window(
                         format!("{ART_PARTY}pt_guildname_02.ddj"),
                     ));
 
-                    let guild = guild_field(S_GUILD, show_masteries);
-                    spawn_text(slot, PartyName(row), S_NAME, text_font(9.0), TEXT_COLOR, s);
-                    spawn_static_label(
-                        slot,
-                        S_LEVEL_LABEL,
-                        ui_strings.get_or("UIIT_STT_LEVEL_LV", "Lv"),
-                        text_font(9.0),
-                        TEXT_COLOR,
-                        s,
-                    );
-                    spawn_text(
-                        slot,
+                    slot.spawn((
+                        PartyName(row),
+                        Text::default(),
+                        TextColor(TEXT_COLOR),
+                        text_line(&fonts, 0, Justify::Left, S_NAME),
+                    ));
+                    slot.spawn((
+                        Text::new(level_label),
+                        TextColor(TEXT_COLOR),
+                        text_line(&fonts, 0, Justify::Left, S_LEVEL_LABEL),
+                    ));
+                    slot.spawn((
                         PartyLevel(row),
-                        S_LEVEL_VALUE,
-                        text_font(9.0),
-                        TEXT_COLOR,
-                        s,
-                    );
-                    spawn_text(slot, PartyGuild(row), guild, text_font(8.0), TEXT_COLOR, s);
+                        Text::default(),
+                        TextColor(TEXT_COLOR),
+                        text_line(&fonts, 0, Justify::Left, S_LEVEL_VALUE),
+                    ));
+                    slot.spawn((
+                        PartyGuild(row),
+                        Text::default(),
+                        TextColor(TEXT_COLOR),
+                        text_line(&fonts, 0, guild_side, guild_field(S_GUILD, show_masteries)),
+                    ));
                     spawn_gauge(
                         slot,
                         PartyHpFill(row),
@@ -494,11 +492,7 @@ pub fn spawn_party_layout(
         return;
     };
     let s = hud_scale();
-    let font = |size: f32| TextFont {
-        font: fonts.two.clone().into(),
-        font_size: FontSize::Px(size),
-        ..default()
-    };
+    let font = TextFont::from(fonts.two.clone());
     let with_ids = |ids: &[i32]| {
         section
             .structs
@@ -511,7 +505,7 @@ pub fn spawn_party_layout(
         &mut commands,
         &asset_server,
         ui_strings,
-        &font(9.0),
+        &font,
         with_ids(&CHROME_IDS).into_iter(),
         layer,
         s,
@@ -533,7 +527,7 @@ pub fn spawn_party_layout(
         &mut commands,
         &asset_server,
         ui_strings,
-        &font(8.5),
+        &font,
         with_ids(&footer_ids).into_iter(),
         layer,
         s,
@@ -559,43 +553,6 @@ pub fn spawn_party_layout(
             ))
             .observe(on_footer_button);
     }
-}
-
-/// A value text field: one marker, one `Text`, no background.
-fn spawn_text<M: Component>(
-    parent: &mut RelatedSpawnerCommands<ChildOf>,
-    marker: M,
-    rect: (f32, f32, f32, f32),
-    font: TextFont,
-    color: Color,
-    s: f32,
-) {
-    parent.spawn((
-        marker,
-        Text::new(""),
-        font,
-        TextColor(color),
-        abs_node(rect, s),
-        Pickable::IGNORE,
-    ));
-}
-
-/// A caption the data supplies and nothing ever repaints (the "Lv" prefix).
-fn spawn_static_label(
-    parent: &mut RelatedSpawnerCommands<ChildOf>,
-    rect: (f32, f32, f32, f32),
-    text: &str,
-    font: TextFont,
-    color: Color,
-    s: f32,
-) {
-    parent.spawn((
-        Text::new(text.to_string()),
-        font,
-        TextColor(color),
-        abs_node(rect, s),
-        Pickable::IGNORE,
-    ));
 }
 
 /// The three-node gauge from `hud::gauge`: an authored, clipping track, the
@@ -676,21 +633,8 @@ fn spawn_row_button(
                         .get_or("UIIT_CTL_LEAVE_PARTY", "Leave")
                         .to_string(),
                 ),
-                TextFont {
-                    font: fonts.two.clone().into(),
-                    font_size: FontSize::Px(text_px(8.0, s)),
-                    ..default()
-                },
-                TextColor(TEXT_COLOR),
-                TextLayout::justify(Justify::Center),
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(0.0),
-                    top: Val::Px(4.0 * s),
-                    width: Val::Px(rect.2 * s),
-                    ..default()
-                },
-                Pickable::IGNORE,
+                TextColor(LEAVE_COLOR),
+                text_line(fonts, 0, Justify::Center, (0.0, 0.0, rect.2, rect.3)),
             ));
         });
 }
