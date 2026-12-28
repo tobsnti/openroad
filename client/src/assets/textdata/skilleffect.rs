@@ -154,6 +154,7 @@ pub struct SkillEffectTable {
 pub struct CharacterEffects {
     /// The object of its rows in `effectsound.txt`.
     pub sound_class: String,
+    pub ride: Option<Ride>,
     /// The model it dies into, an asset path.
     pub death_model: Option<String>,
     /// What it gives off when it is hit, such as blood. A path inside Particles.pk2.
@@ -162,6 +163,25 @@ pub struct CharacterEffects {
     pub hit_height: f32,
     /// How far from its middle towards who strikes, in units.
     pub hit_reach: f32,
+}
+
+/// What a character comes riding on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ride {
+    /// An asset path.
+    pub model: String,
+    pub typ: RideType,
+}
+
+/// How a rider and its ride go together. Both are at the place of the character.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RideType {
+    /// `none`: the rider sits on the bone `saddle` of its ride.
+    Saddle,
+    /// `RT_FIXED`: the ride does not turn with its rider.
+    Fixed,
+    /// `RT_DUMMY`: the ride turns with its rider.
+    Dummy,
 }
 
 /// Maps a symbolic animation slot to the .bsr animation type id.
@@ -243,6 +263,12 @@ fn sound_path(value: &str) -> Option<String> {
     (!is_none(value)).then(|| format!("prim/snd/{file}"))
 }
 
+/// The asset path of a model column's file.
+fn model_path(value: &str) -> Option<String> {
+    let file = value.trim().replace('\\', "/").to_lowercase();
+    (!is_none(&file)).then(|| format!("data://{file}"))
+}
+
 fn parse_vec3(value: &str) -> Vec3 {
     let mut parts = value.split(',').map(|p| p.trim().parse::<f32>());
     match (parts.next(), parts.next(), parts.next()) {
@@ -268,10 +294,15 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
     for row in Table::<CharacterInfoRow>::parse(content)?.rows() {
         let hit = parse_vec3(&row.hit_position);
         let efp = row.hit_effect.trim().to_lowercase();
-        let model = row.death_model.trim().replace('\\', "/").to_lowercase();
+        let typ = match row.ride_type.trim() {
+            "RT_FIXED" => RideType::Fixed,
+            "RT_DUMMY" => RideType::Dummy,
+            _ => RideType::Saddle,
+        };
         let effects = CharacterEffects {
             sound_class: row.sound_class.clone(),
-            death_model: (!is_none(&model)).then(|| format!("data://{model}")),
+            ride: model_path(&row.ride).map(|model| Ride { model, typ }),
+            death_model: model_path(&row.death_model),
             hit_efp: (!is_none(&efp)).then(|| format!("hiteffect/{efp}.efp")),
             hit_height: hit.y,
             hit_reach: -hit.z,
@@ -579,6 +610,7 @@ mod tests {
         let table = parse_skilleffect(&content.join("\n")).unwrap();
         let wolf = CharacterEffects {
             sound_class: "DOG".to_string(),
+            ride: None,
             death_model: Some("data://res/mob/wolf_die.bsr".to_string()),
             hit_efp: Some("hiteffect/hit_2_redblood.efp".to_string()),
             hit_height: 14.0,
@@ -599,6 +631,29 @@ mod tests {
         };
         let hit = emission.arrival_sound.as_deref();
         assert_eq!(hit, Some("prim/snd/hit.wav"));
+    }
+
+    #[test]
+    fn a_character_can_come_riding() {
+        let rows = [
+            ("TIGERWOMAN", "none", "res\\mob\\BlueTiger.bsr"),
+            ("ISHADE", "RT_FIXED", "res\\mob\\ice.bsr"),
+            ("TAHOMET", "RT_DUMMY", "res\\mob\\devil.bsr"),
+            ("WOLF", "none", "none"),
+        ]
+        .map(|(name, typ, ride)| row(&[(0, name), (3, typ), (4, ride)], 16));
+        let content = format!("#section\tcharacterInfo\n{}\n", rows.join("\n"));
+
+        let table = parse_skilleffect(&content).unwrap();
+        let ride = |name: &str| table.characters[name].ride.clone();
+        let on = |model: &str, typ| {
+            let model = format!("data://res/mob/{model}.bsr");
+            Some(Ride { model, typ })
+        };
+        assert_eq!(ride("TIGERWOMAN"), on("bluetiger", RideType::Saddle));
+        assert_eq!(ride("ISHADE"), on("ice", RideType::Fixed));
+        assert_eq!(ride("TAHOMET"), on("devil", RideType::Dummy));
+        assert_eq!(ride("WOLF"), None);
     }
 
     /// The falcon of an archer, whose model moves by itself.
@@ -644,6 +699,13 @@ mod tests {
             "only {} skills",
             table.skills.len()
         );
+
+        let tiger_girl = &table.characters["MOB_CH_TIGERWOMAN"];
+        let tiger = Ride {
+            model: "data://res/mob/china/bluetiger.bsr".to_string(),
+            typ: RideType::Saddle,
+        };
+        assert_eq!(tiger_girl.ride, Some(tiger));
 
         // sword smash A: SWORD group, shot = ANI_SKILL_1 = type 26,
         // hit effect fired at hit event 1
