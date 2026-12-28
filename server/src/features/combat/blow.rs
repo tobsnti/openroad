@@ -347,12 +347,16 @@ fn landed(world: &mut World, blow: &Blow, toll: Toll) {
 /// then it has [`lost`] what they dealt, and after it the others their parts.
 pub(super) fn hurt(world: &mut World, uid: u32, skill: u32, toll: Toll, by: u32) {
     if let Some(companion) = world.companion(uid) {
+        let died = companion.hp == 0;
         if !matches!(companion.task, Task::Fights(_)) && !attacks(world, uid).is_empty() {
             world.companion_mut(uid).expect("just seen").task = Task::Fights(by);
         }
         if toll.dealt > 0 {
             world.companion_mut(uid).expect("just seen").hurt_by = by;
             world.tell_companion_hp(uid, BARS_SOURCE_DAMAGE);
+            if died {
+                world.companion_died(world.master(uid), world.master(by));
+            }
         }
         return;
     }
@@ -409,6 +413,7 @@ fn lost(world: &mut World, uid: u32, by: u32) {
     if let Some(mount) = world.mount(uid) {
         if mount.hp == 0 {
             dismount(world, uid);
+            world.companion_died(uid, by);
         } else {
             tell_mount_hp(world, uid, BARS_SOURCE_DAMAGE);
         }

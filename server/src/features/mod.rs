@@ -34,7 +34,7 @@ pub(crate) mod progress;
 mod quest;
 mod settings;
 pub(crate) mod siege;
-mod sky;
+pub(crate) mod sky;
 mod stall;
 #[cfg(test)]
 pub(crate) mod testing;

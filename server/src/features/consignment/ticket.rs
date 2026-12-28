@@ -116,9 +116,11 @@ fn run_out(world: &mut World) {
     let over: Vec<(u32, u32)> = over.map(|(id, ticket)| (id, ticket.ref_id)).collect();
     for (character, ref_id) in over {
         world.state_mut::<Tickets>().0.remove(character);
-        let mut players = world.players();
-        let its = players.find(|(_, player)| player.character.id == character);
-        if let Some(session) = its.map(|(_, player)| player.session) {
+        let its = world
+            .players()
+            .find(|(_, player)| player.character.id == character)
+            .map(|(_, player)| player.session);
+        if let Some(session) = its {
             let told = ConsignmentTicketEnd { ref_id };
             world.send(session, Packet::ConsignmentTicketEnd(told));
         }
