@@ -141,10 +141,20 @@ pub(crate) fn given_with_potions() -> RefData {
 /// The same where the hunt for weasels can be done without an end, and its NPC
 /// says the text 7 to one who has done it.
 pub(crate) fn given_again() -> RefData {
-    let mut tables = tables();
+    let tables = tables().map(|table| table.replace("Available 1 Time Only", "Can be repeat"));
+    with_seven_texts(tables, "1,7,2,3,4,0,5,6,0,0")
+}
+
+/// The same where the hunt for weasels is for parties, as its NPC says with the text 7.
+pub(crate) fn given_to_parties() -> RefData {
+    with_seven_texts(tables(), "1,1,2,3,4,0,5,6,0,7")
+}
+
+/// The quests of `tables`, where the hunt for weasels has a text 7, too, and the list has
+/// `texts` for it.
+fn with_seven_texts(mut tables: [String; 8], texts: &str) -> RefData {
     tables[5] += &talk(WEASELS, 7..=7);
-    tables[6] = tables[6].replace("Available 1 Time Only", "Can be repeat");
-    let list = THREE.replacen("\t-\n", "\t1,7,2,3,4,0,5,6,0,0\n", 1);
+    let list = THREE.replacen("\t-\n", &format!("\t{texts}\n"), 1);
     listed([&list, ""], tables).unwrap()
 }
 
@@ -187,20 +197,50 @@ fn errand(line: &str) -> [String; 8] {
 /// The same where Tina answers the letter, the parcel is for the merchant Jodaesan, and
 /// the soldier pays when the hero is back from both.
 pub(crate) fn given_round() -> RefData {
-    let mut tables = errand("Letter Delivery");
-    let line = format!("SN_CON_{WEASELS}");
-    let two = format!("{line}\t{line}_2");
-    tables[1] = tables[1].replace(&format!("{line}\txxx"), &two);
-    tables[4] += &text(&format!("{line}_2"), "Parcel Delivery");
-    tables[5] += &talk(WEASELS, 7..=16);
-    let list = THREE.replacen("\t-\n", "\t1>2>3,1,4,5,6,7,8,9,10,0\n", 1);
     let own = format!("ITEM_{WEASELS}");
     let answer = "ITEM_QNO_EU_CONS_5_01/ITEM_QNO_EU_CONS_5_02";
-    let visits = format!(
-        "{WEASELS}\t1\tNPC_EU_SPECIAL\t{own}_01\t{answer}\t11>0>12\t13\t14\t15\n\
-         {WEASELS}\t2\tNPC_CH_SPECIAL\t{own}_02\t-\t16\t-\t-\t-\n"
-    );
-    listed([&list, &visits], tables).unwrap()
+    let ways = [
+        format!("NPC_EU_SPECIAL\t{own}_01\t{answer}\t11>0>12\t13\t14\t15"),
+        format!("NPC_CH_SPECIAL\t{own}_02\t-\t16\t-\t-\t-"),
+    ];
+    with_ways(errand("Delivery"), "1>2>3,1,4,5,6,7,8,9,10,0", &ways)
+}
+
+/// The same where the letter is lost, and whichever of the two the hero asks last has it.
+pub(crate) fn given_search() -> RefData {
+    let way = |npc, says| format!("{npc}\t-\tITEM_{WEASELS}_01\t{says}\t9\t10\t-");
+    let ways = [way("NPC_EU_SPECIAL", "7|8"), way("NPC_CH_SPECIAL", "11|12")];
+    with_ways(errand("Search"), "1,1,2,3,4,0,5,6,0,0", &ways)
+}
+
+/// The same where the soldier only has something to tell, in two pages, and gives nothing.
+/// The player reads the text 7 at the end.
+pub(crate) fn given_tale() -> RefData {
+    let tables = errand("Listen").map(|table| table.replace("1000\t2752\t0", "0\t0\t0"));
+    let way = "NPC_CH_SOLDIER_EA1\t-\t-\t-\t-\t-\t7".to_owned();
+    with_ways(tables, "1,1,2,3,4,0,5>0>6,0,0,0", &[way])
+}
+
+/// The same where the soldier waits for the hero to come back in a party.
+pub(crate) fn given_muster() -> RefData {
+    let way = "NPC_CH_SOLDIER_EA1\t-\t-\t-\t-\t-\t-".to_owned();
+    with_ways(errand("Come back"), "1,1,2,3,4,0,6,0,0,7", &[way])
+}
+
+/// The quests of `tables`, where the list has `texts` for the one of the soldier, and one
+/// of `ways` for each of its lines.
+fn with_ways(mut tables: [String; 8], texts: &str, ways: &[String]) -> RefData {
+    if ways.len() == 2 {
+        let line = format!("SN_CON_{WEASELS}");
+        let two = format!("{line}\t{line}_2");
+        tables[1] = tables[1].replace(&format!("{line}\txxx"), &two);
+        tables[4] += &text(&format!("{line}_2"), "...");
+    }
+    tables[5] += &talk(WEASELS, 7..=16);
+    let list = THREE.replacen("\t-\n", &format!("\t{texts}\n"), 1);
+    let visits = (1..).zip(ways);
+    let visits = visits.map(|(line, way)| format!("{WEASELS}\t{line}\t{way}\n"));
+    listed([&list, &visits.collect::<String>()], tables).unwrap()
 }
 
 /// The same where the tables have `instead` for `said`.
@@ -521,6 +561,9 @@ fn the_list_says_what_the_texts_leave_open() {
     let quest = &data.quests()[0];
     assert_eq!([quest.npc, quest.payer], [2033, 7500]);
     assert_eq!(quest.text(Text::Offer), &speech(WEASELS, &[1, 2, 4]));
+    let other = "SN_TALK_QNO_EU_CONS_5_01,2,4,5,6,8,7,9,0,0";
+    let data = read(npc, tigers, other).unwrap();
+    assert_eq!(data.quests()[0].text(Text::Offer), &speech(WOLVES, &[1]));
 
     for (npc, monsters, texts) in [
         ("NPC_EU_NOBODY", tigers, "1,2,4,5,6,8,7,9,0,0"),
@@ -528,10 +571,23 @@ fn the_list_says_what_the_texts_leave_open() {
         (npc, "MOB_CH_NOBODY", "1,2,4,5,6,8,7,9,0,0"),
         (npc, tigers, "1,2,4,5,6,8,7,10,0,0"),
         (npc, tigers, "1>2,2,4,5,6,8,7,9,0,0"),
+        (npc, tigers, "SN_TALK_NOBODY,2,4,5,6,8,7,9,0,0"),
         (npc, tigers, "1,2,4,5,6,8,7,9,0"),
     ] {
         assert!(read(npc, monsters, texts).is_err());
     }
+}
+
+#[test]
+fn a_line_can_count_several_monsters() {
+    let monsters = "MOB_CH_GYO+MOB_CH_GYO_CLON/MOB_CH_GYO_CLON";
+    let line = format!("SN_CON_{WEASELS}");
+    let goals = [
+        hunt(&line, &[1937, 1936], 14),
+        hunt(&format!("{line}_2"), &[1936], 5),
+    ];
+    let data = with_a_second_line(monsters).unwrap();
+    assert_eq!(data.quests()[0].goals, goals);
 }
 
 #[test]
