@@ -1468,12 +1468,17 @@ impl RefData {
         Ok(())
     }
 
+    /// The world that `layer` is a copy of.
+    pub(crate) fn world_of(&self, layer: Layer) -> Option<&GameWorld> {
+        self.worlds.get(&layer.world()?)
+    }
+
     /// Where the data puts NPCs and monsters in `layer`.
     pub(crate) fn nests_in(&self, layer: Layer) -> &[Nest] {
-        match layer.world() {
-            None => &self.nests,
-            Some(world) => self.worlds.get(&world).map_or(&[], |world| &world.nests),
+        if layer == Layer::SHARED {
+            return &self.nests;
         }
+        self.world_of(layer).map_or(&[], |world| &world.nests)
     }
 
     /// What the tables of [`NEST_FILES`], in that order, say of those rows, and the

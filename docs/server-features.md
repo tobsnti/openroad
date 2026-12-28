@@ -681,6 +681,23 @@ another layer is nowhere near, though it may stand at the same coordinates.
   comes back after a logout, a crash or a restart. Whoever remembers a place of a character
   for later takes this one.
 
+### The copies of a world
+
+`server/src/features/travel/copies.rs` opens and ends copies of the worlds that the user's data
+has (`server/src/gameworld.rs`, [shard-export.md](shard-export.md)). A module that needs one uses
+these functions through `travel/api.rs`:
+
+- `open(world, id, lasts, lasts_empty)` opens the next free copy and gives its layer, or nothing
+  if as many are open as there may be. Both times are in milliseconds. A dungeon has them in its
+  row, `refdata().worlds[&id]`; an arena or a quest brings its own.
+- `has_room(world, layer)` says whether one more character may go in, and `way_in(world, layer)`
+  where it comes in.
+- `close(world, layer)` ends a copy before its time is up.
+
+When its time is up, everybody in a copy goes back to where it was, and then the copy is gone with
+its monsters, its NPCs and what lies on its ground. A module that keeps something for each copy
+sets it up in `r.on_open(hook)` and drops it in `r.on_close(hook)`; both get the layer.
+
 ## Calling characters to a place
 
 A scroll that calls others to its user belongs to the feature that knows whom it calls, such as

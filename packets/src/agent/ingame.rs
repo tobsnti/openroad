@@ -2484,7 +2484,7 @@ impl From<MasteryLearnResponse> for Bytes {
 //
 // Only the two codes with a recorded meaning are modelled — `0x0C05` (unique
 // appeared) and `0x0C06` (unique killed) — plus `0x0C18`, whose two leading
-// bytes the capture pins. The other fifteen codes decode to `Raw`: the original's
+// bytes the capture pins, and `0x0C1A`. The other fourteen codes decode to `Raw`: the original's
 // `default:` arm reads nothing either, so raw is the faithful behaviour and
 // inventing widths for them is exactly the defect ADR-0009 names. See
 // docs/net-misc-0x2113.md §0x300C.
@@ -2500,6 +2500,8 @@ pub const NOTICE_UNIQUE_APPEARED: u16 = 0x0C05;
 pub const NOTICE_UNIQUE_KILLED: u16 = 0x0C06;
 /// `0x0C18` — meaning unknown; its two leading bytes are capture-pinned.
 pub const NOTICE_0C18: u16 = 0x0C18;
+/// `0x0C1A` — the copy of a world that one is in ends soon [F OpenVSRO, e404152d5].
+pub const NOTICE_WORLD_ENDS: u16 = 0x0C1A;
 
 /// 0x300C — server → client notice push.
 #[derive(Message, Clone, Debug, PartialEq)]
@@ -2514,6 +2516,8 @@ pub enum NoticeUpdate {
     /// then, on a condition the decompile lost, eight more. Since the gate is
     /// [U], whatever follows is kept verbatim rather than gated on a guess.
     Code0C18 { a: u8, b: u8, tail: Bytes },
+    /// [`NOTICE_WORLD_ENDS`] — in how many minutes.
+    WorldEnds { minutes: u8 },
     /// Any other code — kept whole, code included, because no source records
     /// its field widths.
     Raw { code: u16, tail: Bytes },
@@ -2526,6 +2530,7 @@ impl NoticeUpdate {
             NoticeUpdate::UniqueAppeared { .. } => NOTICE_UNIQUE_APPEARED,
             NoticeUpdate::UniqueKilled { .. } => NOTICE_UNIQUE_KILLED,
             NoticeUpdate::Code0C18 { .. } => NOTICE_0C18,
+            NoticeUpdate::WorldEnds { .. } => NOTICE_WORLD_ENDS,
             NoticeUpdate::Raw { code, .. } => *code,
         }
     }
@@ -2557,6 +2562,9 @@ impl TryFrom<Bytes> for NoticeUpdate {
                     r.pos = value.len();
                     Some(NoticeUpdate::Code0C18 { a, b, tail })
                 }
+                NOTICE_WORLD_ENDS => Some(NoticeUpdate::WorldEnds {
+                    minutes: r.u8().ok()?,
+                }),
                 _ => None,
             }
         })()
@@ -2584,6 +2592,7 @@ impl From<NoticeUpdate> for Bytes {
                 buf.put_u8(b);
                 buf.extend_from_slice(&tail);
             }
+            NoticeUpdate::WorldEnds { minutes } => buf.put_u8(minutes),
             NoticeUpdate::Raw { tail, .. } => buf.extend_from_slice(&tail),
         }
         buf.freeze()
@@ -6930,6 +6939,18 @@ mod test {
                 tail: Bytes::new(),
             }
         );
+        let back: Bytes = decoded.into();
+        assert_eq!(back, body);
+    }
+
+    /// The code and one byte [F OpenVSRO, e404152d5].
+    #[test]
+    fn a_world_ends_in_so_many_minutes() {
+        let body = Bytes::from_static(&[0x1A, 0x0C, 10]);
+
+        let decoded = NoticeUpdate::try_from(body.clone()).unwrap();
+
+        assert_eq!(decoded, NoticeUpdate::WorldEnds { minutes: 10 });
         let back: Bytes = decoded.into();
         assert_eq!(back, body);
     }

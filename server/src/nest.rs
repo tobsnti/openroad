@@ -199,7 +199,18 @@ mod tests {
 
     use super::*;
     use crate::features::testing::fight::arena;
+    use crate::gameworld::GameWorld;
+    use crate::layer::Layer;
     use crate::refdata::RefData;
+
+    /// A row of `reftactics.tsv` for the Mangnyang.
+    fn tactics(id: &str, sight: &str, homing: &str, champion: &str) -> String {
+        let mut row = vec!["0"; 43];
+        row[..2].copy_from_slice(&[id, "1933"]);
+        (row[5], row[35]) = (sight, "300");
+        (row[36], row[40]) = (homing, champion);
+        row.join("\t") + "\n"
+    }
 
     /// Two rows of `npcpos.txt` and the nest of the first: 15 monsters within
     /// 500 units, the next one after 8 to 12 s, at most 130 with those of its
@@ -216,15 +227,8 @@ mod tests {
         let nests = "36\t2\t1\t25000\t979\t0\t1419\t-16385\t400\t500\t10\t8\t12\t15\t0\t1\t0\n\
                      37\t2\t9\t25000\t100\t0\t100\t0\t400\t500\t10\t8\t12\t15\t0\t1\t0\n";
         let hives = "2\t0\t130\t0\t0\t0\t0\t1\t1\tname\n";
-        let tactics = |id, sight, homing, champion| {
-            let mut row = vec!["0"; 43];
-            row[..2].copy_from_slice(&[id, "1933"]);
-            (row[5], row[35]) = (sight, "300");
-            (row[36], row[40]) = (homing, champion);
-            row.join("\t")
-        };
-        let tactics = [tactics("1", "100", "0", "3"), tactics("3", "150", "1", "0")];
-        data.add_nests([nests, hives, &tactics.join("\n")]).unwrap();
+        let tactics = tactics("1", "100", "0", "3") + &tactics("3", "150", "1", "0");
+        data.add_nests([nests, hives, &tactics]).unwrap();
         let own = Tactics {
             home_radius: 400.0,
             chase: 300.0,
@@ -250,6 +254,33 @@ mod tests {
             ..plain[0]
         };
         assert_eq!(data.nests, [told, plain[1]]);
+    }
+
+    /// The first nest of world 63 sleeps, and the monsters of the second come up once. The
+    /// limited hive of the third lets it do neither. The fourth is of another world.
+    #[test]
+    fn a_world_with_copies_has_the_nests_of_its_hives() {
+        let mut data = RefData::default();
+        data.worlds.insert(63, GameWorld::default());
+        let nest = |id, hive, respawn, kind| {
+            let place = "32484\t979\t0\t1419\t0\t400\t0\t0\t0\t0\t3\t0";
+            format!("{id}\t{hive}\t1\t{place}\t{respawn}\t{kind}\n")
+        };
+        let nests = [
+            nest(1, 5, 1, 1),
+            nest(2, 5, 0, 0),
+            nest(3, 6, 0, 1),
+            nest(4, 7, 1, 0),
+        ];
+        let hive = |id, count, world| format!("{id}\t0\t{count}\t0\t0\t0\t0\t{world}\t1\tname\n");
+        let hives = hive(5, 0, 63) + &hive(6, 10, 63) + &hive(7, 0, 64);
+        let tactics = tactics("1", "100", "0", "0");
+        data.add_nests([&nests.concat(), &hives, &tactics]).unwrap();
+        let here = data.nests_in(Layer::copy(63, 1)).iter();
+        let here: Vec<_> = here.map(|n| (n.asleep, n.once, n.hive)).collect();
+        let limited = (false, false, Some((6, 10)));
+        assert_eq!(here, [(true, false, None), (false, true, None), limited]);
+        assert_eq!(data.nests, []);
     }
 
     /// Without the tables the Tiger Woman lives in one of her nests at a time and

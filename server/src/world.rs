@@ -1020,6 +1020,13 @@ impl World {
         self.players.get(&uid)
     }
 
+    /// The characters in `layer`, by unique id, those too whose clients still load it.
+    pub(crate) fn characters_in(&self, layer: Layer) -> Vec<u32> {
+        let all = self.players.iter();
+        let here = all.filter(|(_, p)| p.character.position.layer == layer);
+        here.map(|(uid, _)| *uid).collect()
+    }
+
     /// The one way to change a character: it is written when the action ends,
     /// if it changed ([`crate::persist`]).
     pub(crate) fn player_mut(&mut self, uid: u32) -> Option<&mut Player> {

@@ -14,7 +14,7 @@ use crate::nest::Nest;
 use crate::store::Position;
 
 /// A world of which there are copies.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct GameWorld {
     /// The most copies at a time.
     pub(crate) copies: u16,
