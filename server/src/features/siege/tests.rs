@@ -163,6 +163,7 @@ fn who_comes_into_the_world_hears_who_holds_the_fortresses() {
 fn a_fortress_stays_with_its_guild_when_the_server_starts_again() {
     let (mut world, [(_, hero_uid), _]) = town();
     give(&mut world, 1, hero_uid);
+    world.step();
     let mut world = on_store(world.take_store(), refdata(), |_| {});
     let (kiro, _) = enter(&mut world, "Kiro");
     assert_eq!(told(&mut world, kiro), [list(true, 0)]);

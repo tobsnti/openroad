@@ -47,11 +47,12 @@ fn war() -> (World, [(SessionId, u32); 4]) {
     (world, cast)
 }
 
-/// The character of `session` takes the last HP of `target`.
+/// The character of `session` takes the last HP of `target`, once a swing at something else is
+/// over, and stands idle again.
 fn fells(world: &mut World, session: SessionId, target: u32) {
     world.monster_mut(target).unwrap().hp = 1;
     send(world, session, attack(target));
-    steps(world, STEPS_PER_SECOND);
+    steps(world, 4 * STEPS_PER_SECOND);
 }
 
 fn region(world: &World, session: SessionId) -> u16 {
@@ -114,7 +115,7 @@ fn a_structure_is_struck_in_a_war_and_only_by_those_who_may() {
     assert_eq!(why(kiro, heart), Some(0x3040));
     assert_eq!(why(kiro, tower), None);
     fells(&mut world, kiro, gate);
-    assert_eq!(refused(&mut world, kiro, attack(gate)), Some(0x3006));
+    assert_eq!(refused(&mut world, kiro, attack(gate)), Some(0x3042));
     assert!(end(&mut world));
     let uid = arrive(&mut world, kiro);
     goes_in(&mut world, (kiro, uid));
