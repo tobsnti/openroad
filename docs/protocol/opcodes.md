@@ -801,7 +801,7 @@ some when it is struck dead (`0x30C9` arm 3). With a new level it is another mod
 | opcode | type | dir | status | notes |
 |---|---|---|---|---|
 | `0x30C8` | PetData | S→C | experimental | header only; the tail layout is chosen by the model's `tid4`, which is not in the body — read through `PetData::body`. The `u32` behind the HP is the MP by the original server's code [F OpenVSRO, 3fd41c714]; the captured horse has 983 in both, the HP of its model |
-| `0x30C9` | PetUpdate | S→C | experimental | all seven arms modelled (`PetUpdatePayload`). Arm 3 is `{i64 exp_delta, u32 source_uid}` — **signed**, a death subtracts. Arm 2's item records need the itemdata resolver, so they are read through `PetUpdate::bag_items` |
+| `0x30C9` | PetUpdate | S→C | experimental | all seven arms modelled (`PetUpdatePayload`). Arm 3 is `{i64 exp_delta, u32 source_uid}` — **signed**, a death subtracts. Arm 2 tells how many slots a bag has now and what lies in the new ones, for a transport whose owner rose [F OpenVSRO, e404152d5]; the item records need the itemdata resolver, so they are read through `PetUpdate::bag_items` |
 | `0x30CA` | PetStateUpdate | S→C | experimental | `{u32 uid, u8 mask}`, then one byte for each set mask bit: bit 0 the job whose suit the owner wears, 4 without one, bit 1 what kind 7 of `0x30BF` says of the owner [F OpenVSRO, e404152d5] |
 | `0x30E7` | StuckDistanceWarning | S→C | wired | one reason byte; not COS-only (1 = job trade cart, 2 = quest monster). The distances the original prints are its own literals |
 | `0xB0C5` | PetActionResponse | S→C | experimental | 0x70C5 ack. The error code sits **between** the action echo and the uid, so the uid's offset moves with `result`; `item_gid` only on action 8 |

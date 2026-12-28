@@ -316,6 +316,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Unable to buy from current level.",
     },
     ErrorRow {
+        code: 0x185A,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_CANT_HAVE_CART",
+        fallback: "Cannot unequip job equipment while summoning a transport.",
+    },
+    ErrorRow {
         code: 0x185B,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_WAIT_FOR_REUSE_DELAY",
@@ -374,6 +380,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_ONLY_ROBBER_CAN_USE_THIS_ITEM",
         fallback: "The selected item can be used only by a thief.",
+    },
+    ErrorRow {
+        code: 0x186B,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_CANT_OPERATE_REQUESTED_JOB_DURING_LOGOUT",
+        fallback: "Cannot be performed during logout countdown.",
     },
     ErrorRow {
         code: 0x186C,
@@ -446,6 +458,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_SKILL_USE_FAIL_OVERLAP",
         fallback: "The selected item cannot be used together or the skill is already in use.",
+    },
+    ErrorRow {
+        code: 0x1895,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_ROBBER_CANT_SUMMON_CART_IN_TOWN",
+        fallback: "A thief cannot recall transport in the town.",
     },
     ErrorRow {
         code: 0x189E,

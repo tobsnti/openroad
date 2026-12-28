@@ -2,9 +2,7 @@
 
 use packets::agent::entity_spawn::SpawnKind;
 use packets::agent::ingame::{MovementRequest, BODY_STATE_GM_INVINCIBLE, BODY_STATE_NONE};
-use packets::agent::pet::{
-    CosKind, PetMountRequest, PetStateUpdate, PetTerminateRequest, TransportSellRequest,
-};
+use packets::agent::pet::{CosKind, PetMountRequest, PetTerminateRequest, TransportSellRequest};
 use packets::agent::prelude::{SelectEntityRequest, TalkRequest};
 
 use super::super::scroll::may_call;
@@ -13,6 +11,7 @@ use super::pets::play;
 use crate::companion::Task;
 use crate::features::combat::api::{choose, engage, kill, strike};
 use crate::features::movement::api::dismount;
+use crate::features::progress::api::gain;
 use crate::features::testing::fight::{lair, MANGNYANG};
 use crate::features::testing::scene::{itemdata, Scene, TRADE_GOOD};
 use crate::features::testing::transport::{
@@ -20,7 +19,7 @@ use crate::features::testing::transport::{
 };
 use crate::features::testing::{
     character, enter, frames, npc_row, on_store, opcodes, record, row, send, shard, steps,
-    teleport, unnumbered, wire, REGION,
+    teleport, unnumbered, REGION,
 };
 use crate::outfit::SUIT_SLOT;
 use crate::placed::{Dropped, STABLE};
@@ -74,23 +73,11 @@ fn on_ground(world: &World) -> Vec<u16> {
     stacks
 }
 
-/// Hero takes his suit off: Ada, who sees his transport, is told that it is no trader's.
+/// Hero's suit does not come off as long as his transport is out.
 #[test]
-fn a_transport_has_the_job_of_the_suit_its_owner_wears() {
-    let (mut scene, transport) = scene_with(Vec::new());
-    let ((hero, _), (ada, _)) = (scene.who[0], scene.who[1]);
-    let off = vec![0, SUIT_SLOT, 0x20, 0, 0];
-    scene.world.receive(hero, 0x7034, off.into());
-    steps(&mut scene.world, 10 * STEPS_PER_SECOND);
-    let mut told = frames(&mut scene.world, ada);
-    told.retain(|(opcode, _)| *opcode == 0x30CA);
-    let no_job = PetStateUpdate {
-        unique_id: transport,
-        mask: 1,
-        state_bit0: Some(4),
-        state_bit1: None,
-    };
-    assert_eq!(told, [wire(no_job)]);
+fn a_transport_keeps_its_owner_in_the_suit() {
+    let (mut scene, _) = scene_with(Vec::new());
+    scene.play("A> 7034 00 08 20 0000\nA< B034 02 5A18");
 }
 
 /// A Mangnyang that attacks of itself goes for Hero's transport, which stands nearer than
@@ -209,21 +196,26 @@ fn a_transport_goes_on_in_a_direction() {
     assert!((at.z - 1659.0).abs() < 0.1, "{at:?}");
 }
 
+/// A thief calls one only where characters may fight.
 #[test]
 fn a_transport_is_for_a_trader_or_a_thief_who_has_none() {
-    let mut scene = scene();
-    let who = scene.who[0];
-    let called_in = |scene: &mut Scene, suit: Option<u32>| {
-        let suit = suit.map(|suit| Item::one(SUIT_SLOT, suit));
-        scene.character_mut(0).equipment = suit.into_iter().collect();
-        may_call(&scene.world, who.1, COW_SCROLL)
-    };
-    let in_suits = SUITS.map(|suit| called_in(&mut scene, Some(suit)));
-    assert_eq!(in_suits, [Ok(()), Ok(()), Err(0x1849)]);
-    assert_eq!(called_in(&mut scene, None), Err(0x1849));
-    called_in(&mut scene, Some(SUITS[1])).unwrap();
-    transport_is_out(&mut scene.world, who, vec![]);
-    assert_eq!(called_in(&mut scene, None), Err(0x185C));
+    for (battlefield, thief) in [(0, Err(0x1895)), (1, Ok(()))] {
+        let mut refdata = refdata();
+        refdata.add_regions(&format!("{REGION}\t0\t0\tx\tx\t{battlefield}\t1\t-1\n"));
+        let (world, who) = shard(refdata, |_| {}, vec![hero()]);
+        let mut scene = Scene { world, who };
+        let who = scene.who[0];
+        let called_in = |scene: &mut Scene, suit: Option<u32>| {
+            let suit = suit.map(|suit| Item::one(SUIT_SLOT, suit));
+            scene.character_mut(0).equipment = suit.into_iter().collect();
+            may_call(&scene.world, who.1, COW_SCROLL)
+        };
+        let in_suits = SUITS.map(|suit| called_in(&mut scene, Some(suit)));
+        assert_eq!(in_suits, [Ok(()), thief, Err(0x1849)]);
+        assert_eq!(called_in(&mut scene, None), Err(0x1849));
+        transport_is_out(&mut scene.world, who, vec![]);
+        assert_eq!(called_in(&mut scene, None), Err(0x185C));
+    }
 }
 
 /// Each of the reasons is asked before those that hold already.
@@ -340,6 +332,29 @@ fn a_bag_has_slots_by_the_level_of_the_owner() {
         });
         assert_eq!(sizes, slots, "at level {level}");
     }
+}
+
+/// Hero rises from level 10 to 20, and his cow carries 32 stacks instead of 20: he is told
+/// (0x30C9 2), and what lies in its bag stays there. Without more slots he is told nothing.
+#[test]
+fn a_bag_grows_with_its_owner() {
+    let mut refdata = refdata();
+    let levels = (10..30).map(|level| format!("{level}\t1\t1\t0\t0\t24"));
+    let levels: Vec<String> = levels.collect();
+    refdata.add_levels(&levels.join("\r\n")).unwrap();
+    let (mut world, who) = shard(refdata, |_| {}, vec![hero()]);
+    let (session, uid) = who[0];
+    let cow = transport_is_out(&mut world, who[0], goods());
+    let mut rises = |levels: u32| {
+        gain(&mut world, uid, uid, levels, 0);
+        let told = frames(&mut world, session).into_iter();
+        let bags = told.filter(|(opcode, _)| *opcode == 0x30C9);
+        let bags: Vec<_> = bags.map(|(_, body)| body).collect();
+        (bags, world.cargo(uid).unwrap().items.len())
+    };
+    let grown = [&cow.to_le_bytes()[..], &[2, 32, 0]].concat();
+    assert_eq!(rises(10), (vec![grown], 2));
+    assert_eq!(rises(1), (vec![], 2));
 }
 
 /// It stands beside its owner or is under it.

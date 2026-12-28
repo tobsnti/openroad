@@ -496,12 +496,11 @@ impl From<PetData> for Bytes {
 pub enum PetUpdatePayload {
     /// Arm 1 — the COS is gone. Empty body.
     Unsummoned,
-    /// Arm 2 — a whole-bag refresh. The item records need the itemdata
-    /// resolver, exactly like 0x30C8's, so they stay raw here and are read
+    /// Arm 2 — the bag has more slots, as a transport's when its owner rises: how many
+    /// now, and what lies in the new ones [F OpenVSRO, e404152d5]. The item records need
+    /// the itemdata resolver, exactly like 0x30C8's, so they stay raw here and are read
     /// through [`PetUpdate::bag_items`].
     Bag {
-        /// [U] — stored at `pet+0x18`, i.e. the same slot capacity 0x30C8's
-        /// `inventory_size` carries.
         slot_capacity: u8,
         item_count: u8,
         items: Bytes,

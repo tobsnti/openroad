@@ -179,6 +179,9 @@ pub(crate) fn gain(
         };
         world.send(session, Packet::EntityBarsUpdate(filled));
     }
+    if new > 0 {
+        world.rose(uid, highest);
+    }
     Some(risen > 0)
 }
 

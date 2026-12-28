@@ -1,6 +1,7 @@
 //! The suit of a job, which it takes a while to put on or off. To those who come to
 //! see its wearer, that is a trader, a thief or a hunter with an alias for a name.
-//! In a fight neither the suit comes off nor its wearer out of the game.
+//! In a fight neither the suit comes off nor its wearer out of the game. With a transport
+//! out it stays on.
 
 use packets::agent::entity_spawn::{SpawnKind, SpawnedEntity};
 use packets::agent::ingame::LOGOUT_ERROR_IN_BATTLE;
@@ -20,6 +21,7 @@ const NOTHING_THERE: u16 = 0x1809;
 const NOT_A_SUIT: u16 = 0x180E;
 const WEARS_ONE: u16 = 0x1846;
 const FIGHTS: u16 = 0x1848;
+const HAS_TRANSPORT: u16 = 0x185A;
 const OTHER_JOB: u16 = 0x189E;
 const NO_ALIAS: u16 = 0x189F;
 const IN_PARTY: u16 = 0x18A0;
@@ -76,7 +78,8 @@ fn may_change(world: &World, uid: u32, request: &InventoryMoveRequest) -> Result
         ])?;
     } else {
         let fights = (fights(world, uid), FIGHTS);
-        unless(&[rides, fights, in_party, on_battlefield])?;
+        let has_transport = (world.cargo(uid).is_some(), HAS_TRANSPORT);
+        unless(&[rides, fights, has_transport, in_party, on_battlefield])?;
     }
     exchange(world, uid, request).map(|_| ())
 }
