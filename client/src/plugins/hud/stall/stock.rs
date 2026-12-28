@@ -157,8 +157,12 @@ pub fn stock_drop_on_stall(
         // the slot); there is nothing to ask about.
         return;
     };
-    let name = item_data
-        .get(&(item.ref_id as i32))
+    let row = item_data.get(&(item.ref_id as i32));
+    // What cannot be traded raises no question [F OpenVSRO, e404152d5: CIFStall::PlaceItem].
+    if row.is_some_and(|row| !row.can_trade()) {
+        return;
+    }
+    let name = row
         .and_then(|row| row.name_key())
         .and_then(|key| names.name(key))
         .map(String::from)
@@ -520,8 +524,11 @@ pub fn finish_stall_carry(
 #[cfg(test)]
 mod tests {
     use bevy::ecs::system::RunSystemOnce;
+    use packets::agent::character_data::InventoryItem;
 
     use super::*;
+    use crate::assets::textdata::itemdata::ItemData;
+    use crate::assets::textdata::test_row as item_data_row;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::error_text::refusals_told;
     use crate::plugins::hud::focus::{HudDialog, HudWindow};
@@ -565,6 +572,56 @@ mod tests {
     fn sent(world: &mut World) -> Vec<(u16, Vec<u8>)> {
         let mut servers = world.query::<&SilkroadConnection>();
         servers.single(world).expect("one server").queued()
+    }
+
+    /// An item of the bag let go over the owner's stall raises the question of its price, unless
+    /// players may not trade it.
+    #[test]
+    fn what_cannot_be_traded_raises_no_question() {
+        for (can_trade, asked) in [("1", true), ("0", false)] {
+            let mut columns = vec![String::from("0"); 161];
+            columns[16] = can_trade.into();
+            let mut mouse = ButtonInput::<MouseButton>::default();
+            mouse.press(MouseButton::Left);
+            mouse.release(MouseButton::Left);
+            let mut slots = vec![None; 45];
+            slots[13] = Some(InventoryItem {
+                slot: 13,
+                rent: default(),
+                ref_id: 4,
+                data: ItemTypeData::Expendable {
+                    stack_count: 1,
+                    assimilation_prob: None,
+                    mag_params: vec![],
+                },
+            });
+            let mut world = World::new();
+            world.insert_resource(mouse);
+            world.insert_resource(StallState {
+                open: true,
+                owner: true,
+                trading: StallTradingState::Modifying,
+                ..default()
+            });
+            world.insert_resource(Tables {
+                item_data: ClientItemData::from_data(ItemData(
+                    [(4, item_data_row(columns))].into(),
+                )),
+                ..default()
+            });
+            world.insert_resource(InventoryState {
+                drag: Some(13),
+                ..default()
+            });
+            world.init_resource::<StockModal>();
+            world.spawn((StallWindowRoot, Hovered(true)));
+            world.spawn((Player, Inventory { slots, ..default() }));
+            world
+                .run_system_cached(stock_drop_on_stall)
+                .expect("stock_drop_on_stall failed");
+            let asked_for = world.resource::<StockModal>().prompt.is_some();
+            assert_eq!(asked_for, asked, "can_trade {can_trade}");
+        }
     }
 
     /// The owner types a price over the one that is there. A visitor sees it
