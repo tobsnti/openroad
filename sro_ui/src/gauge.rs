@@ -21,7 +21,7 @@
 //! ```
 //!
 //! Writing the percentage onto the `ImageNode` instead (what four of our seven
-//! gauges did) stretches the bitmap: `tw_hp.ddj`'s 1-texel rounded corners then
+//! gauges did) stretches the bitmap: `bar.ddj`'s 1-texel rounded corners then
 //! ride the fill front at every HP value, and `ub_sp_bar`'s 2-px border columns
 //! travel inward as SP drains.
 
@@ -119,13 +119,13 @@ pub(crate) fn insert_gauge(
     let mut crop = Entity::PLACEHOLDER;
     entity.with_children(|track| {
         let mut node = track.spawn((gauge_crop_node(Val::Px(0.0), 0.0), Pickable::IGNORE));
-        node.with_children(|crop| {
+        node.with_children(|inner| {
             let image = ImageNode {
                 image: image.clone(),
                 image_mode: NodeImageMode::Stretch,
                 ..default()
             };
-            art = crop
+            art = inner
                 .spawn((gauge_art_node(0.0, 0.0), image, Pickable::IGNORE))
                 .id();
         });
@@ -190,8 +190,8 @@ mod tests {
 
     /// PLAN M3.2d "Wert": a layout's gauge, built by `spawn_node`, shows the
     /// share the window sets by the width of its crop, the art staying as
-    /// wide as the track. `tw_hp.ddj` of `iftargetwindow.txt` is 124x12; one
-    /// gauge has its rect, the other takes its size from the art.
+    /// wide as the track. The art is 124x12; one gauge has that rect, the
+    /// other takes its size from the art.
     #[test]
     fn a_layout_gauge_shows_its_share() {
         use sro_layout::preprocess::Defines;
@@ -206,9 +206,9 @@ mod tests {
         .add_plugins(crate::layout::HudLayoutPlugin);
         let text = "Interface Text\nSection = Create,\"0,0,300,40\",\"0\"\n{\n\
             GDR_HP:CIFGauge\n{\nRect=RECT,\"10,10,124,12\"\n\
-            DDJ=STRING,\"interface\\\\x\\\\tw_hp.ddj\"\n}\n\
+            DDJ=STRING,\"interface\\\\x\\\\bar.ddj\"\n}\n\
             GDR_SIZED:CIFGauge\n{\nRect=RECT,\"10,30,0,0\"\n\
-            DDJ=STRING,\"interface\\\\x\\\\tw_hp.ddj\"\n}\n}\n";
+            DDJ=STRING,\"interface\\\\x\\\\bar.ddj\"\n}\n}\n";
         let doc = read_resinfo("ifx.txt", text.as_bytes(), &Defines::default()).unwrap();
         let world = app.world_mut();
         let server = world.resource::<AssetServer>().clone();
