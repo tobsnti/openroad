@@ -125,8 +125,8 @@ pub struct RefAiSkill {
 }
 
 /// `_RefObjChar`: what a character keeps off of each state that a hit brings, in percent
-/// of its strength, but a stun in percent of its chance. The columns skipped here are
-/// resistances to other states, and what `characterdata` has too.
+/// of its strength, but from the slowness on in percent of its chance. The
+/// columns skipped here are resistances to other states, and what `characterdata` has too.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Row)]
 #[row(files = ["refobjchar.tsv"], columns = 81)]
 pub struct RefObjChar {
@@ -138,8 +138,17 @@ pub struct RefObjChar {
     pub burn: u32,
     pub shock: u32,
     pub poison: u32,
-    #[row(skip = 9)]
+    #[row(skip = 3)]
+    pub slow: u32,
+    #[row(skip = 2)]
+    pub bleeding: u32,
+    #[row(skip = 2)]
     pub stun: u32,
+    #[row(skip = 2)]
+    pub decay: u32,
+    pub weaken: u32,
+    pub impotent: u32,
+    pub division: u32,
 }
 
 /// `_RefObjCommon`: every model and item, exported with these two columns.
@@ -238,7 +247,13 @@ pub(crate) mod test {
             burn: 7,
             shock: 8,
             poison: 9,
+            slow: 13,
+            bleeding: 16,
             stun: 19,
+            decay: 22,
+            weaken: 23,
+            impotent: 24,
+            division: 25,
         };
         assert_eq!(numbered::<RefObjChar>(None).rows(), [character]);
     }

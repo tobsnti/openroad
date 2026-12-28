@@ -1,18 +1,26 @@
 //! Academies in-process: a founder and two who may join, by a keeper of a warehouse, and
 //! what their clients send and get.
 
+mod apply;
+mod board;
 mod founding;
+mod graduate;
+mod honor;
 mod invite;
 mod leave;
 mod notice;
 mod presence;
+mod savings;
 mod stored;
 
-use packets::agent::academy::{AcademyCreationRequest, AcademyDisbandRequest, AcademyExpelRequest};
+use packets::agent::academy::{
+    AcademyCreationRequest, AcademyDisbandRequest, AcademyExpelRequest, ACADEMY_APPRENTICE,
+    ACADEMY_GUARDIAN,
+};
 use packets::agent::ingame::AcademyInviteRequest;
 
 use super::penalty::{Barred, Penalties, DAY};
-use super::roster::{academy, academy_mut};
+use super::roster::{self, academy, academy_mut, Academies, Member};
 use crate::clock::{civil_time, unix_now};
 use crate::features::testing::client::{answer, drop_frames, gold, refusal, select, text};
 use crate::features::testing::{self, character, npc_row, on_store, send, shard};
@@ -99,6 +107,15 @@ fn alone() -> (World, [(SessionId, u32); 3], u32) {
     (world, cast, npc)
 }
 
+/// [`two`] with Rin as a guardian. The first day of both members is over.
+fn three() -> (World, [(SessionId, u32); 3]) {
+    let (mut world, cast, _) = two();
+    comes(&mut world, cast[0].0, cast[2]);
+    days_go_by(&mut world, 1);
+    drop_frames(&mut world, &cast);
+    (world, cast)
+}
+
 /// [`alone`] with Kiro as an apprentice.
 fn two() -> (World, [(SessionId, u32); 3], u32) {
     let (mut world, cast, npc) = alone();
@@ -111,6 +128,18 @@ fn two() -> (World, [(SessionId, u32); 3], u32) {
 fn comes(world: &mut World, leader: SessionId, who: (SessionId, u32)) {
     invite(world, leader, who.1);
     answer(world, who.0, &[1, 1]);
+}
+
+/// Members with the role `role` come in, until there are `room`.
+fn fill(world: &mut World, role: u8, room: usize) {
+    let members = &mut academy_mut(world, 1).members;
+    let there = members.iter().filter(|m| m.role == role).count();
+    let leader = members[0].clone();
+    members.extend((there..room).map(|n| Member {
+        character: 100 * u32::from(role) + n as u32,
+        role,
+        ..leader.clone()
+    }));
 }
 
 /// The academy and its members are there for `days` days more.
@@ -134,11 +163,12 @@ fn restart(mut world: World) -> World {
     on_store(world.take_store(), refdata(), |_| {})
 }
 
-/// The frames about gold and academies `session` was sent. Others are dropped.
+/// The frames about gold, EXP and academies `session` was sent. Others are dropped.
 fn told(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
     let mut frames = testing::frames(world, session);
     let ours = [
-        0x304E, 0x3080, 0x3C80, 0x3C81, 0xB470, 0xB471, 0xB472, 0xB473, 0xB474, 0xB477,
+        0x304E, 0x3056, 0x3080, 0x3C80, 0x3C81, 0x3C82, 0x3C86, 0x3C87, 0x747E, 0xB470, 0xB471,
+        0xB472, 0xB473, 0xB474, 0xB475, 0xB476, 0xB477, 0xB47E, 0xB483,
     ];
     frames.retain(|(opcode, _)| ours.contains(opcode));
     frames
@@ -183,10 +213,10 @@ fn as_member(world: &World, id: u8, seen: Seen) -> Vec<u8> {
     [&head[..], &text(name), &since, &offline, &at, &shown].concat()
 }
 
-/// The record of academy 1 without a notice and honor, and with these members.
+/// The record of academy 1 without a notice and a rank, and with these members.
 fn record(world: &World, members: &[Vec<u8>]) -> Vec<u8> {
     let founded = date(academy(world, 1).founded);
-    let head = [&[1, 0, 0, 0][..], &founded, &[0, 0, 0, 0, 0]].concat();
+    let head = [&[1, 0, 0, 0][..], &founded, &[5, 0, 0, 0, 0]].concat();
     [&head[..], &[members.len() as u8], &members.concat()].concat()
 }
 

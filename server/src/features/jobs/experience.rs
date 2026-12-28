@@ -1,10 +1,12 @@
-//! What a character learns for its job (0x30E6) [F OpenVSRO, e404152d5].
+//! What a character learns for its job (0x30E6) [F OpenVSRO, e404152d5], and what it earns by
+//! that ([`super::earnings`]).
 
 use packets::agent::job::{Job, JobProgress, JobProgressUpdate};
 use packets::Packet;
 
+use super::reward::give;
 use super::{career, character, set_career};
-use crate::outfit::worn_suit;
+use crate::outfit::{partners, worn_suit};
 use crate::registrar::Registrar;
 use crate::world::World;
 
@@ -12,30 +14,56 @@ use crate::world::World;
 const LAST: u8 = 7;
 
 pub(super) fn register(r: &mut Registrar) {
-    r.on_profit(learn_by_trade);
+    r.on_trade(learn_by_trade);
 }
 
-/// The character `uid` learns by the `gold` it earns with trade goods: a thief 4 tenths of it,
-/// and a trader 8 while its pet carries little, the goods it sells now among them, else 5.
-fn learn_by_trade(world: &mut World, uid: u32, gold: u64) {
+/// The character `uid` learns by the `profit` it makes with trade goods: a thief 4 tenths of it,
+/// and a trader 8 while its pet carries little, the goods it sells now among them, else 5. A
+/// trader earns a tenth of what it is `paid`, and as much goes into the pot of the hunters. What
+/// a thief is paid adds to that of the thieves ([`super::reward`]).
+///
+/// Its party learns too. Thieves share what one of them learns, and all learn 5 % more for each
+/// but the first. Hunters learn by the gold of a trader, which has four parts for that and one
+/// for each of them: a hunter learns its part, and 5 % more for each hunter but the first.
+fn learn_by_trade(world: &mut World, uid: u32, paid: u64, profit: u64) {
+    if profit == 0 {
+        return;
+    }
+    let learns = |tenths: u64| (profit * tenths / 10).max(1);
+    let tenth = paid / 10;
+    if worn_suit(world.refdata(), character(world, uid)) == Some(Job::Thief) {
+        give(world, Job::Thief, tenth);
+        let thieves = partners(world, uid, Job::Thief);
+        let n = thieves.len() as u64;
+        let each = learns(4) * (19 + n) / (20 * n);
+        return thieves.into_iter().for_each(|uid| gain(world, uid, each));
+    }
     let carries_little = world.cargo(uid).is_some_and(|cargo| cargo.stage() == 1);
-    let tenths = match worn_suit(world.refdata(), character(world, uid)) {
-        Some(Job::Thief) => 4,
-        _ if carries_little => 8,
-        _ => 5,
-    };
-    let amount = (gold * tenths / 10).max(1);
-    gain(world, uid, u32::try_from(amount).unwrap_or(u32::MAX));
+    gain(world, uid, learns(if carries_little { 8 } else { 5 }));
+    let id = character(world, uid).id;
+    let mut trader = career(world, id);
+    trader.earnings.add(to_u32(tenth));
+    set_career(world, id, trader);
+    give(world, Job::Hunter, tenth);
+    let hunters = partners(world, uid, Job::Hunter);
+    let n = hunters.len() as u64;
+    let each = profit * (19 + n) / (20 * (n + 4));
+    hunters.into_iter().for_each(|uid| gain(world, uid, each));
+}
+
+fn to_u32(amount: u64) -> u32 {
+    u32::try_from(amount).unwrap_or(u32::MAX)
 }
 
 /// The character `uid` learns `amount` for the job it has, if any. It rises by one level at
-/// most, and keeps what is left over.
-pub(super) fn gain(world: &mut World, uid: u32, amount: u32) {
+/// most, and keeps what is left over. A thief or a hunter earns as much.
+pub(super) fn gain(world: &mut World, uid: u32, amount: u64) {
     let id = character(world, uid).id;
     let mut career = career(world, id);
-    let Some(job) = career.job else {
+    let Some(job) = career.job.filter(|_| amount > 0) else {
         return;
     };
+    let amount = to_u32(amount);
     let progress = career.progress_in(job);
     let JobProgress { level, experience } = *progress;
     let experience = experience.saturating_add(amount);
@@ -52,6 +80,9 @@ pub(super) fn gain(world: &mut World, uid: u32, amount: u32) {
         job: job as u8,
         progress: *progress,
     };
+    if job != Job::Trader {
+        career.earnings.add(amount);
+    }
     set_career(world, id, career);
     let player = world.player(uid).expect("who learns is in the game");
     world.send(player.session, Packet::JobProgressUpdate(news));

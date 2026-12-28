@@ -67,14 +67,15 @@ use crate::net::out::NetOut;
 use crate::plugins::hud::alchemy::elementation;
 use crate::plugins::hud::alchemy::fits;
 use crate::plugins::hud::alchemy::glow;
+use crate::plugins::hud::alchemy::material::is_material;
 use crate::plugins::hud::alchemy::model::{
-    AlchemyPage, AlchemyState, EQUIP_SLOT, STONE_SLOTS, TALLEST_HOST_H,
+    AlchemyPage, AlchemyState, EQUIP_SLOT, PLACES, STONE_SLOTS, TALLEST_HOST_H,
 };
 use crate::plugins::hud::alchemy::outcome;
 use crate::plugins::hud::alchemy::probability::{
     is_elixir, is_lucky_powder, is_magic_stone, reinforce_chance, stone_chance, ReinforceChance,
 };
-use crate::plugins::hud::game_window::{self, abs_node, art_piece};
+use crate::plugins::hud::game_window::{self, abs_node, art_piece, text_line};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::DragGhost;
 use crate::plugins::hud::scale::{hud_scale, text_px};
@@ -332,30 +333,22 @@ const CAPTION_ACTIVE_COLOR: Color = Color::srgb_u8(239, 218, 164);
 /// on parchment. Drawing it off-white on a fill tile was the reason it looked
 /// wrong.
 const PML_TEXT_COLOR: Color = Color::srgb_u8(24, 20, 14);
-/// Three of the window's four texts take their size from a block of the two
-/// descriptions the shell loads, and all fourteen of those blocks carry
+/// The window's texts take their size from a block of the two descriptions the
+/// shell loads, and all fourteen of those blocks carry
 /// `FontIndex=0` = 9 pt = 12 px ([`font_index_px`]):
 /// `GDR_ALCHEMYBOX_PML_TEXT` (`ifnewalchemybox.txt:63`, index on `:69`) for the
 /// description, `GDR_AB_REINFORCE_BUTTON_PROCESS`
 /// (`ifnewalchemyreinforce.txt:130`, `:136`) for the Fuse caption, and — for the
 /// selector row, whose *position* is ours — the title block
 /// `GDR_ALCHEMYBOX_TITLE` (`:120`, `:126`), the same block the captions already
-/// take their colour from ([`CAPTION_ACTIVE_COLOR`]).
+/// take their colour from ([`CAPTION_ACTIVE_COLOR`]). The chance row is ours, and
+/// as large as they are.
 ///
 /// Two boxes agree with the result: the title is `355x12` and the description
 /// `300x48`, which is the four lines of the longest one, set without a space
 /// between them [F OpenVSRO, e404152d5]. The 9 px and 8 px this replaced were
 /// the ladder's **point** column written as pixels.
 pub(super) const TEXT_FONT_SIZE: f32 = font_index_px(0);
-
-/// The chance row is **ours** — the number is the itemdata's, showing it is not
-/// (see [`CHANCE_RECT`]) — so no block names its size, and 8.5 px is on no
-/// ladder in either unit. It is left alone rather than changed on a hunch: our
-/// own `200x14` box takes slot 1's 11 px comfortably and slot 0's 12 px only
-/// just (14.4 with the line height), so choosing between them is a look at the
-/// screen, not arithmetic. UNKNOWN until then, and the one size in this file
-/// that no data supports.
-const CHANCE_FONT_SIZE: f32 = 8.5;
 
 /// The chance line does **not** sit on the parchment — it sits on the page art,
 /// which is dark. So it keeps the HUD's off-white and must not follow
@@ -580,15 +573,8 @@ pub fn sync_alchemy_window(
             if let Some(chance) = chance {
                 content.spawn((
                     Text::new(chance_line(&ui_strings, chance)),
-                    TextFont {
-                        font: fonts.two.clone().into(),
-                        font_size: FontSize::Px(text_px(CHANCE_FONT_SIZE, s)),
-                        ..default()
-                    },
+                    text_line(&fonts, 0, Justify::Left, CHANCE_RECT),
                     TextColor(PAGE_TEXT_COLOR),
-                    TextLayout::justify(Justify::Left),
-                    abs_node(CHANCE_RECT, s),
-                    Pickable::IGNORE,
                 ));
             }
 
@@ -850,11 +836,6 @@ pub fn place_drop_on_alchemy(
     else {
         return;
     };
-    // That page has one slot to fill, wherever on it the item is dropped.
-    let index = match state.page {
-        AlchemyPage::Elementation => elementation::PIECE,
-        _ => index,
-    };
     inv_state.drag = None;
     for ghost in ghosts.iter() {
         commands.entity(ghost).despawn();
@@ -868,13 +849,20 @@ pub fn place_drop_on_alchemy(
     };
     let on_page = |index: usize| row_of(state.slot(index)?);
     let equip = on_page(EQUIP_SLOT);
-    let stuff: Vec<_> = (1..=STONE_SLOTS).filter_map(on_page).collect();
-    let refused = row_of(source).and_then(|item| {
+    let stuff: Vec<_> = (1..=PLACES).filter_map(on_page).collect();
+    let item = row_of(source);
+    let refused = item.and_then(|item| {
         let magic_options = &tables.magic_options;
         fits::refused(state.page, index, item, equip, &stuff, magic_options)
     });
     match refused {
         Some(why) => log.tell(outcome::fill(&tables.ui_strings, why, &[])),
+        // Wherever on that page it is dropped: material lies beside material, and
+        // whatever else there is alone.
+        None if state.page == AlchemyPage::Elementation => {
+            let beside = stuff.into_iter().chain(item).all(is_material);
+            state.lay(source, beside);
+        }
         None => state.place(index, source),
     }
 }
@@ -961,20 +949,13 @@ pub(super) mod test {
         assert_eq!(TALLEST_HOST_H, PAGE_RECT.3);
     }
 
-    /// Three of the four texts are their blocks' size, and the authored boxes
-    /// agree: the title is one 12 px line, the description holds four, and the
-    /// button is 28 tall. The chance row is the exception and must stay one —
-    /// it is our row, its size is on no ladder, and pinning that apart keeps it
-    /// from reading as a sourced number.
+    /// The texts are their blocks' size, and the authored boxes agree: the title is
+    /// one 12 px line, the description holds four, and the button is 28 tall.
     #[test]
-    fn three_texts_are_their_blocks_size_and_the_chance_row_is_ours() {
+    fn the_texts_are_their_blocks_size() {
         assert_eq!(TEXT_FONT_SIZE, 12.0);
         assert_eq!(PML_RECT.3, TEXT_FONT_SIZE * 4.0);
         assert!(BUTTON_RECT.3 > TEXT_FONT_SIZE * 1.2);
-        assert_ne!(
-            CHANCE_FONT_SIZE, TEXT_FONT_SIZE,
-            "the chance row is ours and off the ladder"
-        );
     }
 
     /// The numbers that separate the loaded description from the one this file

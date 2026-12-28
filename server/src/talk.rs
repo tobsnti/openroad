@@ -167,6 +167,9 @@ pub(crate) fn greet(world: &mut World, uid: u32) {
 /// Whether there was anything.
 pub(crate) fn end(world: &mut World, uid: u32) -> bool {
     let occupation = occupation(world, uid);
+    if let (Some((npc, _)), TALK | MENU) = (visit(world, uid).talk, occupation) {
+        world.talk_ends(uid, npc);
+    }
     let visit = visit(world, uid);
     let ended = occupation != 0 || visit.greeted;
     visit.talk = None;

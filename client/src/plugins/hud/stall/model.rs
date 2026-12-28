@@ -54,6 +54,8 @@ pub struct StallState {
     /// `UIIT_STT_STALL_DEFAULT_OWNERMSG`, same reasoning.
     pub greeting: String,
     pub trading: StallTradingState,
+    /// Our stall is in the stall network.
+    pub in_network: bool,
     /// Ten cells, matching the grid and the wire capacity
     /// (`docs/re/systems/stall.md:78-80`).
     pub slots: Vec<Option<StallRow>>,
@@ -68,6 +70,7 @@ impl Default for StallState {
             title: String::new(),
             greeting: String::new(),
             trading: StallTradingState::Open,
+            in_network: false,
             slots: vec![None; super::ui::STALL_SLOTS],
         }
     }

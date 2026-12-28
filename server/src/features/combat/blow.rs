@@ -19,14 +19,16 @@ use super::attack::{self, seeing_both, CHARACTER_RADIUS, SWING_WORD};
 use super::damage::{self, Dice};
 use super::wear::{self, Hits};
 use super::{ailment, death, penalty, stance, target, wall};
+use crate::boosts::Value;
 use crate::casting;
 use crate::companion::Task;
 use crate::features::buff::api as buff;
 use crate::features::movement::api::{dismount, rise, tell_mount_hp};
+use crate::monster::Pace;
 use crate::refdata::{AttackSkill, MonsterRef};
 use crate::registrar::Registrar;
 use crate::tick::{steps, Stage};
-use crate::walk::{in_world, span};
+use crate::walk::distance;
 use crate::world::World;
 
 /// How near those of the party are that take a part of each hit [F OpenVSRO, e404152d5].
@@ -41,6 +43,7 @@ pub(crate) fn register(r: &mut Registrar) {
 /// Monster or companion `uid` is gone and strikes no more.
 pub(crate) fn forget(world: &mut World, uid: u32) {
     world.state_mut::<Blows>().dice.remove(&uid);
+    ailment::forget(world, uid);
 }
 
 #[derive(Default)]
@@ -63,7 +66,7 @@ struct Blow {
 }
 
 /// The model and the row of monster or companion `uid`.
-fn striker(world: &World, uid: u32) -> Option<(u32, MonsterRef)> {
+pub(super) fn striker(world: &World, uid: u32) -> Option<(u32, MonsterRef)> {
     let monster = world.monster(uid).map(|m| (m.ref_id, m.data));
     monster.or_else(|| world.companion(uid).map(|c| (c.ref_id, c.data)))
 }
@@ -102,8 +105,8 @@ pub(crate) fn choose(world: &mut World, uid: u32, gap: f32) -> Option<AttackSkil
 
 /// For how many steps a monster or companion does nothing after it struck with `skill`:
 /// while the blow lasts at its `pace`, and up to as long again.
-pub(crate) fn pause(world: &mut World, skill: &AttackSkill, pace: f32) -> u64 {
-    let lasts = (steps(skill.cast.lasts_ms()) as f32 / pace) as u64;
+pub(crate) fn pause(world: &mut World, skill: &AttackSkill, pace: Pace) -> u64 {
+    let lasts = (steps(skill.cast.lasts_ms()) as f32 * pace.lasts) as u64;
     lasts + world.chance().u64(0..=lasts)
 }
 
@@ -179,6 +182,14 @@ pub(super) struct Toll {
 }
 
 impl Toll {
+    /// What is no hit of a skill `dealt`: it wears nothing and breaks no song.
+    pub(super) fn plain(dealt: u32) -> Self {
+        Toll {
+            dealt,
+            ..Toll::default()
+        }
+    }
+
     pub(super) fn new(dealt: u32, hits: &[SkillPartDamage], shares: Shares) -> Self {
         Toll {
             dealt,
@@ -259,8 +270,8 @@ impl Shares {
 /// [`SHARED_WITHIN`] of it.
 fn others(world: &World, uid: u32) -> Vec<u32> {
     let character = |of: u32| &world.player(of).expect("it is in the game").character;
-    let place = |of: u32| in_world(character(of).position);
-    let near = |of: &u32| span(place(*of), place(uid)) <= SHARED_WITHIN;
+    let place = |of: u32| character(of).position;
+    let near = |of: &u32| distance(place(*of), place(uid)) <= SHARED_WITHIN;
     let mut others = world.hunters(uid);
     others.retain(|of| *of != uid && character(*of).hp > 0 && near(of));
     others
@@ -276,7 +287,10 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, Toll) {
         ..
     } = blow;
     let (_, data) = striker(world, by).expect("who strikes is there");
-    let hitter = damage::monster_hitter(&data, &skill);
+    let mut hitter = damage::monster_hitter(&data, &skill);
+    let boosts = world.boosts(by);
+    hitter.hit = boosts.on(Value::Hit, hitter.hit).max(0.0);
+    hitter.deals = boosts.on(Value::Dealt, 1.0);
     let mut parts = [(hitter, target::guard(world, target, &skill))];
     let dice = &world.state::<Blows>().dice;
     let dice = dice.get(&by).and_then(|dice| dice.get(&skill.cast.skill));
@@ -297,8 +311,14 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, Toll) {
     let all = &mut world.state_mut::<Blows>().dice;
     all.entry(by).or_default().insert(skill.cast.skill, dice);
     let toll = Toll::new(dealt, &hits, shares);
+    let struck = toll.counted.struck;
     if dealt > 0 {
-        ailment::rouse(world, target, toll.counted.struck);
+        ailment::rouse(world, target, struck);
+    }
+    let (by, own) = (world.master(by), skill.cast.skill);
+    let guards = |walled: &wall::Walled| walled.keeps_off(world.refdata(), own);
+    if !walled.as_ref().is_some_and(guards) {
+        ailment::bring(world, by, target, own, struck);
     }
     let damage = Some(DamageContent {
         instance_count: skill.hits,
@@ -331,6 +351,7 @@ pub(super) fn hurt(world: &mut World, uid: u32, skill: u32, toll: Toll, by: u32)
             world.companion_mut(uid).expect("just seen").task = Task::Fights(by);
         }
         if toll.dealt > 0 {
+            world.companion_mut(uid).expect("just seen").hurt_by = by;
             world.tell_companion_hp(uid, BARS_SOURCE_DAMAGE);
         }
         return;

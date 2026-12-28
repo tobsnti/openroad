@@ -73,13 +73,7 @@ fn a_monster_that_walked_out_of_sight_walks_back_in() {
         panic!("two monsters are placed");
     };
     let bed = world.monster(beyond).unwrap().position;
-    let out = Position {
-        region: REGION + 1,
-        x: 340.0,
-        y: 0.0,
-        z: 1400.0,
-        heading: 0,
-    };
+    let out = Position::at(REGION + 1, 340.0, 0.0, 1400.0);
     assert!(world.walk_monster(edge, in_world(out), 8.0));
     while world.monster(edge).unwrap().walk.is_some() {
         world.step();

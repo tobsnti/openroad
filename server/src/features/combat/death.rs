@@ -35,7 +35,6 @@ use crate::outfit::{is_robbed_by, rivals};
 use crate::question::{self, End, Question};
 use crate::refdata::Revival;
 use crate::registrar::{Phases, Registrar};
-use crate::store::Position;
 use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::values;
 use crate::world::{Phase, Reason, SessionId, World};
@@ -141,7 +140,8 @@ pub fn kill(world: &mut World, uid: u32) -> bool {
 }
 
 /// What the character `uid` dies of by a blow of `by`, as 0x3011 calls it: of a foe of its
-/// job, of a monster, or else in free battle [F OpenVSRO, e404152d5].
+/// job, of a monster, or else in free battle; of nobody if `by` is gone, whose state goes on
+/// [F OpenVSRO, e404152d5].
 pub(super) fn cause(world: &World, uid: u32, by: u32) -> u8 {
     let refdata = world.refdata();
     let character = |uid| world.player(uid).map(|player| &player.character);
@@ -152,10 +152,10 @@ pub(super) fn cause(world: &World, uid: u32, by: u32) -> u8 {
             let is_foe = side.is_some_and(|side| is_robbed_by(refdata, own, side));
             (is_foe, CharacterDied::MONSTER)
         }
-        None => {
-            let is_foe = character(by).is_some_and(|by| rivals(refdata, own, by));
-            (is_foe, CharacterDied::FREE_BATTLE)
-        }
+        None => match character(by) {
+            Some(by) => (rivals(refdata, own, by), CharacterDied::FREE_BATTLE),
+            None => (false, CharacterDied::NOBODY),
+        },
     };
     if is_foe {
         CharacterDied::JOB
@@ -177,8 +177,8 @@ pub(super) fn die(world: &mut World, uid: u32, cause: u8) -> bool {
     player.character.hp = 0;
     player.dead = true;
     player.walk = None;
-    let at = player.character.position;
-    player.character.died_at = Some(Position { heading: 0, ..at });
+    let at = player.character.lasting_place();
+    player.character.died_at = Some(at.facing(0));
     let acting = attack::actions(world, uid) > 0;
     attack::stop(world, uid);
     recovery::stop(world, uid);

@@ -5,7 +5,6 @@ use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy::text::EditableText;
 use bevy::ui_widgets::Activate;
-use sro_textdata::itemkinds::ItemKindRow;
 
 use super::boxes::Question;
 use super::model::Consignment;
@@ -13,22 +12,16 @@ use super::ui::{button, enable, shown_if, small_font, ConsignmentWindow, Rest};
 use crate::plugins::hud::chat::input::prefill_whisper_input;
 use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::chat::ui::ChatInputBox;
-use crate::plugins::hud::combo_box::{spawn_combo_box, ComboBox};
+use crate::plugins::hud::combo_box::ComboBox;
+use crate::plugins::hud::market_search::{spawn_field, Field, Picked, SEARCH_REST};
 use crate::plugins::hud::page_strip::{PageStrip, TurnTo};
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::textdata::Tables;
 
 /// The field for a name. The original has it, but never shows it.
 pub const NAME_FIELD: [i32; 3] = [191, 5, 70];
-/// The fields for the kind of item, its part and its grade: their numbers and widths.
-const FIELDS: [(i32, f32); 3] = [(80, 160.0), (81, 120.0), (82, 90.0)];
-const FIELD_HEIGHT: f32 = 20.0;
-/// The original asks again only after so long.
-const SEARCH_REST: u64 = 10;
-
-/// One of [`FIELDS`].
-#[derive(Component)]
-pub struct Field(usize);
+/// The numbers of the fields for the kind of item, its part and its grade.
+const FIELDS: [i32; 3] = [80, 81, 82];
 
 #[derive(Component)]
 pub struct FoundPages;
@@ -78,97 +71,18 @@ pub fn bind(
             }
         }
         [191, 5, number] => {
-            let field = FIELDS.iter().position(|field| field.0 == number);
-            if let Some(field) = field {
-                entity.insert(Field(field));
-                let size = (FIELDS[field].1, FIELD_HEIGHT);
-                spawn_combo_box(commands, asset_server, small_font(font), control, size);
+            if let Some(place) = FIELDS.iter().position(|&field| field == number) {
+                let font = small_font(font);
+                spawn_field::<ConsignmentWindow>(commands, asset_server, font, control, place);
             }
         }
         _ => {}
     }
 }
 
-/// What the player has picked, as places in the lists of the three fields. The first place there
-/// asks to pick.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Picked([usize; 3]);
-
-impl Picked {
-    fn of<'a>(fields: impl Iterator<Item = (&'a Field, &'a ComboBox)>) -> Self {
-        let mut picked = Self::default();
-        for (field, of) in fields {
-            picked.0[field.0] = of.chosen;
-        }
-        picked
-    }
-
-    fn kind<'a>(&self, tables: &'a Tables) -> Option<&'a ItemKindRow> {
-        tables.item_kinds.kinds().nth(self.0[0].checked_sub(1)?)
-    }
-
-    fn part<'a>(&self, tables: &'a Tables) -> Option<&'a ItemKindRow> {
-        let kind = self.kind(tables)?;
-        let mut parts = tables.item_kinds.parts(&kind.key);
-        parts.nth(self.0[1].checked_sub(1)?)
-    }
-
-    /// What the three fields offer now.
-    fn offers(&self, tables: &Tables) -> [Vec<String>; 3] {
-        let text = |key: &str, english: &str| tables.ui_strings.get_or(key, english).to_owned();
-        let named = |row: &ItemKindRow| text(&row.name_key, &row.name_key);
-        let kinds = &tables.item_kinds;
-        let parts = self.kind(tables).map(|kind| kinds.parts(&kind.key));
-        let grades = self.part(tables).map_or(0, |part| part.grades);
-        let grade = text("UIIT_STT_CLASS", "Degree");
-        let lists = [
-            kinds.kinds().map(named).collect(),
-            parts.into_iter().flatten().map(named).collect(),
-            (1..=grades).map(|n| format!("{n} {grade}")).collect(),
-        ];
-        lists.map(|mut entries: Vec<String>| {
-            let (key, english) = match entries.is_empty() {
-                true => ("UIIT_CTL_WARENETWORK_SCAN_END", "None"),
-                false => ("UIIT_CTL_WARENETWORK_SCAN_SELECT", "Choose"),
-            };
-            entries.insert(0, text(key, english));
-            entries
-        })
-    }
-
-    /// The kind and the grade for the merchant, once all is picked that there is to pick.
-    fn wanted(&self, tables: &Tables) -> Option<(u32, u8)> {
-        let part = self.part(tables)?;
-        let grade = u8::try_from(self.0[2]).ok()?;
-        (part.grades == 0 || grade > 0).then_some((part.number, grade))
-    }
-}
-
-/// Another kind takes back the part and the grade, and another part the grade.
-pub fn offer_choices(
-    tables: Res<Tables>,
-    mut fields: Query<(&Field, &mut ComboBox)>,
-    mut last: Local<Picked>,
-) {
-    let mut picked = Picked::of(fields.iter());
-    let new = fields.iter().any(|(_, field)| field.entries.is_empty());
-    if picked == *last && !new {
-        return;
-    }
-    if let Some(changed) = (0..3).find(|&field| picked.0[field] != last.0[field]) {
-        picked.0[changed + 1..].fill(0);
-    }
-    *last = picked;
-    let offers = picked.offers(&tables);
-    for (&Field(field), mut of) in &mut fields {
-        of.entries.clone_from(&offers[field]);
-        of.chosen = picked.0[field];
-    }
-}
-
 fn on_search(
     activate: On<Activate>,
-    fields: Query<(&Field, &ComboBox)>,
+    fields: Query<(&Field<ConsignmentWindow>, &ComboBox)>,
     tables: Res<Tables>,
     mut state: ResMut<Consignment>,
     mut log: ResMut<SystemMessageLog>,
@@ -236,36 +150,5 @@ pub fn show_search(
     }
     for mut name in &mut names {
         name.0 = good.map(|good| good.seller.clone()).unwrap_or_default();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// `[F OpenVSRO, e404152d5: CNIFOpenMarketSearchWnd::OnCategoryChanged, ::OnSubcategoryChanged]`
-    #[test]
-    fn another_kind_takes_back_what_was_picked_of_it() {
-        let mut app = App::new();
-        app.init_resource::<Tables>()
-            .add_systems(Update, offer_choices);
-        let fields = [0, 1, 2].map(|field| {
-            let field = (Field(field), ComboBox::default());
-            app.world_mut().spawn(field).id()
-        });
-        for (field, place, want) in [
-            (0, 1, [1, 0, 0]),
-            (1, 2, [1, 2, 0]),
-            (2, 3, [1, 2, 3]),
-            (1, 1, [1, 1, 0]),
-            (0, 2, [2, 0, 0]),
-        ] {
-            let world = app.world_mut();
-            let mut picked = world.get_mut::<ComboBox>(fields[field]).expect("a field");
-            picked.chosen = place;
-            app.update();
-            let chosen = |field| app.world().get::<ComboBox>(field).map(|of| of.chosen);
-            assert_eq!(fields.map(chosen), want.map(Some));
-        }
     }
 }

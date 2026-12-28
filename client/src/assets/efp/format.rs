@@ -774,6 +774,31 @@ pub struct EfStoredObject {
 }
 
 impl EfStoredObject {
+    /// Render shape/resource of a node, falling back to its Shape controller.
+    pub fn shape(&self) -> (RenderShape, &EeResource) {
+        if self.render_shape != RenderShape::None {
+            return (self.render_shape, &self.resource);
+        }
+        self.controllers
+            .iter()
+            .find_map(|c| match c {
+                EfController::Shape { shape, resource } => Some((*shape, resource)),
+                _ => None,
+            })
+            .unwrap_or((RenderShape::None, &self.resource))
+    }
+
+    /// Whether a colour graph drives the node.
+    pub fn has_colour_graph(&self) -> bool {
+        let sets = |s: &EeSourceData| matches!(s.command, EffectCommand::SetGraphDiffuse(_));
+        self.programs.iter().any(sets)
+            || self.controllers.iter().any(|c| match c {
+                EfController::Program(list) => list.iter().any(sets),
+                EfController::DiffuseGraph { .. } => true,
+                _ => false,
+            })
+    }
+
     pub fn static_emit(&self) -> Option<&EfStaticEmit> {
         self.controllers.iter().find_map(|c| match c {
             EfController::StaticEmit(e) => Some(e),
@@ -807,6 +832,7 @@ pub enum EfpVersion {
 pub struct EfStoredEffect {
     pub version_str: String,
     pub root_scale: f32,
+    /// Bit 0 of the first asks to keep the draw order (see `draw_order`).
     pub v13_ints: [i32; 3],
     /// Flat arena; `nodes[root]` is the root object, children by index.
     pub nodes: Vec<EfStoredObject>,

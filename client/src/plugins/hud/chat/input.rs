@@ -105,10 +105,10 @@ const BLOCK_COMMANDS: [(&str, BlockList, WhisperBlockAction); 4] = [
 ];
 
 /// The commands for the summon whose bar is up, `UIIT_KEY_COS_*` in
-/// textuisystem. `/charm` (L2026) is not among them: it presses the key that
-/// tames, and we have none.
-const PET_COMMANDS: [(&str, CosOrder); 8] = [
+/// textuisystem.
+const PET_COMMANDS: [(&str, CosOrder); 9] = [
     ("/attack", CosOrder::Attack),              // L2025 _ATTACK
+    ("/charm", CosOrder::Charm),                // L2026 _CHARM
     ("/unsummon", CosOrder::Recall),            // L2027 _RETURN
     ("/board", CosOrder::Ride),                 // L2028 _RIDING
     ("/dismount", CosOrder::Ride),              // L2029 _DISMOUNT
@@ -399,7 +399,7 @@ pub fn handle_chat_enter(
     // Without the check, one Enter would both dismiss the dialog and drop the
     // player into the chat input underneath it.
     let enter = crate::plugins::hud::focus::enter_pressed(&keys) && !enter_consumed.0;
-    let escape = keys.just_pressed(KeyCode::Escape);
+    let escape = crate::plugins::hud::focus::esc_pressed(&keys);
     if !enter && !escape {
         return;
     }

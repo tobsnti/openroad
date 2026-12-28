@@ -68,8 +68,15 @@ fn bindless_features() -> bevy::render::settings::WgpuFeatures {
         | WgpuFeatures::PARTIALLY_BOUND_BINDING_ARRAY
 }
 
-/// The render plugin: Bevy's, minus the bindless-material features unless
-/// `graphics.bindless_materials` asks for them.
+/// The GPU features Bevy's GPU-driven drawing needs; withheld unless
+/// `graphics.indirect_drawing` is on.
+fn indirect_features() -> bevy::render::settings::WgpuFeatures {
+    use bevy::render::settings::WgpuFeatures;
+    WgpuFeatures::MULTI_DRAW_INDIRECT_COUNT | WgpuFeatures::INDIRECT_FIRST_INSTANCE
+}
+
+/// The render plugin: Bevy's, minus the features of bindless materials and of GPU-driven
+/// drawing unless `graphics.bindless_materials` and `graphics.indirect_drawing` ask for them.
 ///
 /// Measurement switches on top:
 /// - `OPENROAD_GPU_BASELINE=1` requests only what a ~2014 desktop GPU guarantees —
@@ -126,11 +133,13 @@ fn render_plugin(
         };
     }
 
-    let mut disabled = if graphics.bindless_materials {
-        WgpuFeatures::empty()
-    } else {
-        bindless_features()
-    };
+    let mut disabled = WgpuFeatures::empty();
+    if !graphics.bindless_materials {
+        disabled |= bindless_features();
+    }
+    if !graphics.indirect_drawing.0 {
+        disabled |= indirect_features();
+    }
     for name in env::var("OPENROAD_WGPU_DISABLE")
         .unwrap_or_default()
         .split(',')
@@ -139,9 +148,7 @@ fn render_plugin(
     {
         disabled |= match name {
             "bindless" => bindless_features(),
-            "indirect" => {
-                WgpuFeatures::MULTI_DRAW_INDIRECT_COUNT | WgpuFeatures::INDIRECT_FIRST_INSTANCE
-            }
+            "indirect" => indirect_features(),
             "mappable" => WgpuFeatures::MAPPABLE_PRIMARY_BUFFERS,
             raw => WgpuFeatures::from_name(raw).unwrap_or_else(|| {
                 eprintln!("OPENROAD_WGPU_DISABLE: unknown feature or group {raw:?}");
@@ -221,8 +228,11 @@ fn add_client_plugins(app: &mut App, dev_tools: bool, diagnostics: bool) {
         .add_plugins((
             // WaterPlugin,
             plugins::input_watchdog::InputWatchdogPlugin,
-            // Inert unless SCREENSHOT=<path> is set (#564).
-            plugins::screenshot::ScreenshotPlugin,
+            (
+                // Inert unless SCREENSHOT=<path> is set (#564).
+                plugins::screenshot::ScreenshotPlugin,
+                plugins::print_screen::PrintScreenPlugin,
+            ),
             plugins::combat::CombatPlugin,
             plugins::skills::SkillsPlugin,
             plugins::gm::GmPlugin,

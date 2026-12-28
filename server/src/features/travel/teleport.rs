@@ -73,13 +73,15 @@ pub fn start(world: &mut World, uid: u32, destination: Position) -> bool {
         .player_mut(uid)
         .expect("a character in the game has a player");
     player.walk = None;
-    player.character.position = Position {
+    let heading = player.character.position.heading;
+    player.character.go_to(Position {
         region,
         x: local.x,
         y: local.y,
         z: local.z,
-        heading: player.character.position.heading,
-    };
+        heading,
+        ..destination
+    });
     let reset = GameReset { region };
     world.send(session, Packet::GameReset(reset));
     world.enter(session, Phase::Teleporting { account, uid });
@@ -112,20 +114,25 @@ pub(crate) fn return_point(table: &TeleportTable, c: &Character) -> Option<Posit
 }
 
 /// Where the link from teleport point `from` to point `to` takes character `c`,
-/// and for how much gold; or the original's refusal. If the character has a
-/// transport out, `transport` says whether that is in reach.
+/// and for how much gold; or the original's refusal, `barred` if a module has
+/// one ([`World::gate_barred`]). If the character has a transport out,
+/// `transport` says whether that is in reach.
 pub(crate) fn link(
     table: &TeleportTable,
     from: u32,
     to: u32,
     c: &Character,
     transport: Option<bool>,
+    barred: Option<u16>,
 ) -> Result<(Position, u64), u16> {
     let links = table.links.get(&from);
     let link = links
         .and_then(|links| links.iter().find(|link| link.destination == to))
         .ok_or(NO_TARGET)?;
     let place = arrival(table, to).ok_or(NO_TARGET)?;
+    if let Some(code) = barred {
+        return Err(code);
+    }
     let fee = if c.max_level <= NEWBIE_LEVEL {
         0
     } else {
@@ -149,15 +156,17 @@ pub(crate) fn link(
     Ok((place, fee))
 }
 
+/// The teleport point of the gate building with the code name `name`.
+pub(crate) fn gate_named(table: &TeleportTable, name: &str) -> Option<u32> {
+    let mut gates = table.buildings.iter();
+    let (owner, _) = gates.find(|(_, gate)| gate.codename == name)?;
+    table.by_owner_ref.get(owner).copied()
+}
+
 /// Where teleport point `id` puts a character, by the user's data; `start`
 /// keeps the character's heading.
 pub(crate) fn arrival(table: &TeleportTable, id: u32) -> Option<Position> {
     let place = table.info.get(&id)?;
-    Some(Position {
-        region: place.region,
-        x: place.position.x,
-        y: place.position.y,
-        z: place.position.z,
-        heading: 0,
-    })
+    let at = place.position;
+    Some(Position::at(place.region, at.x, at.y, at.z))
 }

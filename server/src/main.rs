@@ -11,8 +11,8 @@
 //!   unless the database has an account of that name: that one stays as it is.
 //!   As the fixture's own rule says, a suffixed entry names only what differs:
 //!   it is laid over its unsuffixed one. A character wears the items its
-//!   `ausruestung` and `avatar` name by itemdata code name. The `abnutzung` of
-//!   a piece of equipment is what is gone of its durability. The character
+//!   `ausruestung` and `avatar` name by itemdata code name, and arrows with a bow.
+//!   The `abnutzung` of a piece of equipment is what is gone of its durability. The character
 //!   stands at the `region`, `x`, `y` and `z` of its `steht`, if it has one.
 //!   Each of the `mobs` stands as a monster of its `ref` at its `region`, `x`,
 //!   `y` and `z`; its uid and HP are the server's (decision 0019), so the
@@ -78,6 +78,7 @@ use server::store::{
 };
 use server::transport::{Broken, MAX_BODY};
 use server::world::{Event, Phase, Reason, World};
+use server::Penalty;
 use sro_textdata::manifest;
 
 fn main() -> ExitCode {
@@ -339,13 +340,7 @@ fn answer(command: &str, running: &Running) -> Value {
                 let uid = next()?.parse::<u32>().ok()?;
                 let region = next()?.parse::<u16>().ok()?;
                 let [x, y, z] = [next()?, next()?, next()?].map(|v| v.parse::<f32>());
-                let at = Position {
-                    region,
-                    x: x.ok()?,
-                    y: y.ok()?,
-                    z: z.ok()?,
-                    heading: 0,
-                };
+                let at = Position::at(region, x.ok()?, y.ok()?, z.ok()?);
                 next().is_none().then_some((uid, at))
             })();
             let Some((uid, at)) = parsed else {
@@ -379,6 +374,17 @@ fn answer(command: &str, running: &Running) -> Value {
                 _ => json!({"ok": false, "error": "no such player"}),
             }
         }
+        Some("silk") => {
+            let numbers = command.split_whitespace().skip(1).map(str::parse::<u32>);
+            let numbers: Vec<u32> = numbers.collect::<Result<_, _>>().unwrap_or_default();
+            let [uid, own, gift, points] = numbers[..] else {
+                return json!({"ok": false, "error": "usage: silk <uid> <own> <gift> <points>"});
+            };
+            match running.act(move |world| server::grant_silk(world, uid, [own, gift, points])) {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "no such player in the game"}),
+            }
+        }
         Some("gm") => {
             let mut args = command.split_whitespace().skip(1);
             let uid = args.next().and_then(|uid| uid.parse::<u32>().ok());
@@ -393,6 +399,57 @@ fn answer(command: &str, running: &Running) -> Value {
                 }
             }
         }
+        Some("fortress") => {
+            let mut args = command.split_whitespace().skip(1).map(str::parse::<u32>);
+            let (Some(Ok(id)), Some(Ok(uid)), None) = (args.next(), args.next(), args.next())
+            else {
+                return json!({"ok": false, "error": "usage: fortress <id> <uid>"});
+            };
+            match running.act(move |world| server::give_fortress(world, id, uid)) {
+                Some(true) => json!({"ok": true}),
+                _ => {
+                    json!({"ok": false, "error": "no such fortress, or nobody in the game with a guild"})
+                }
+            }
+        }
+        Some("war") => {
+            let mut args = command.split_whitespace().skip(1);
+            let (Some(what), None) = (args.next(), args.next()) else {
+                return json!({"ok": false, "error": "usage: war <minutes>, or war end"});
+            };
+            let turned = match (what, what.parse::<u32>()) {
+                ("end", _) => running.act(server::end_war),
+                (_, Ok(minutes)) => running.act(move |world| server::begin_war(world, minutes)),
+                _ => return json!({"ok": false, "error": "usage: war <minutes>, or war end"}),
+            };
+            match turned {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "there is a war already, or none to end"}),
+            }
+        }
+        Some("notice") => {
+            let text = command["notice".len()..].trim().to_owned();
+            if text.is_empty() {
+                return json!({"ok": false, "error": "usage: notice <text>"});
+            running.act(move |world| server::announce(world, text));
+            json!({"ok": true})
+        Some("penalty") => {
+            let username = args.next();
+            let penalty = args.next().and_then(|penalty| match penalty {
+                "login" => Some(Penalty::Login),
+                "trade" => Some(Penalty::Trade),
+                "speech" => Some(Penalty::Speech),
+                _ => None,
+            });
+            let minutes = args.next().and_then(|minutes| minutes.parse::<u32>().ok());
+            let (Some(username), Some(penalty), Some(minutes)) = (username, penalty, minutes)
+                return json!({"ok": false, "error":
+                    "usage: penalty <account> <login|trade|speech> <minutes> [<reason>]"});
+            let reason = args.collect::<Vec<_>>().join(" ");
+            let Some(account) = running.account(username) else {
+                return json!({"ok": false, "error": "no such account"});
+            running.act(move |world| server::punish(world, account, penalty, minutes, reason));
+            json!({"ok": true})
         _ => json!({"ok": false, "error": "unknown command"}),
     }
 }
@@ -452,6 +509,7 @@ impl Events {
                     Reason::DecodeError => "decode_error",
                     Reason::NotHandled => "not_handled",
                     Reason::Forbidden => "forbidden",
+                    Reason::Barred => "barred",
                 };
                 let op = format!("0x{opcode:04X}");
                 self.write(
@@ -574,7 +632,7 @@ fn character(
         hp: number(c, key, "hp")?,
         mp: number(c, key, "mp")?,
         masteries: masteries(c, key)?,
-        equipment: worn(c, key, "ausruestung", refdata, 0..=8)?,
+        equipment: with_arrows(worn(c, key, "ausruestung", refdata, 0..=8)?, refdata),
         avatar: worn(c, key, "avatar", refdata, 0..=4)?,
         bag: bag(c, key, refdata)?,
         ..new
@@ -747,6 +805,19 @@ fn worn(
     Ok(worn)
 }
 
+/// `worn` with a full stack of arrows for a bow and an empty other hand, since no entry of
+/// the fixture names ammunition.
+fn with_arrows(mut worn: Vec<Item>, refdata: &RefData) -> Vec<Item> {
+    let bow = |item: &Item| item.slot == 6 && refdata.weapon_kind(Some(item.ref_id)) == Some(6);
+    let shoots = worn.iter().any(bow) && worn.iter().all(|item| item.slot != 7);
+    let arrows = refdata.item_named("ITEM_ETC_AMMO_ARROW_01");
+    if let Some(arrows) = arrows.filter(|_| shoots) {
+        let most = u16::try_from(refdata.max_stack(arrows)).unwrap_or(u16::MAX);
+        worn.push(Item::new(7, arrows, most));
+    }
+    worn
+}
+
 /// What is gone of the durability of the item of the fixture entry `at`
 /// (`abnutzung`). Without the field it is whole.
 fn wear(entry: &Value, at: &str) -> Result<u32, String> {
@@ -780,13 +851,12 @@ fn place(entry: &Value, key: &str) -> Result<Position, String> {
         let value = entry[field].as_f64().map(|v| v as f32);
         value.ok_or(format!("BENCH_FIXTURE {key}.{field} is not a number"))
     };
-    Ok(Position {
-        region: number(entry, key, "region")?,
-        x: coordinate("x")?,
-        y: coordinate("y")?,
-        z: coordinate("z")?,
-        heading: 0,
-    })
+    Ok(Position::at(
+        number(entry, key, "region")?,
+        coordinate("x")?,
+        coordinate("y")?,
+        coordinate("z")?,
+    ))
 }
 
 fn start_position(text: &str) -> Result<Position, String> {
@@ -796,13 +866,13 @@ fn start_position(text: &str) -> Result<Position, String> {
         return Err(wrong());
     };
     let coordinate = |v: &str| v.parse().map_err(|_| wrong());
-    Ok(Position {
-        region: region.parse().map_err(|_| wrong())?,
-        x: coordinate(x)?,
-        y: coordinate(y)?,
-        z: coordinate(z)?,
-        heading: 0,
-    })
+    let region = region.parse().map_err(|_| wrong())?;
+    Ok(Position::at(
+        region,
+        coordinate(x)?,
+        coordinate(y)?,
+        coordinate(z)?,
+    ))
 }
 
 fn number<T: TryFrom<u64>>(entry: &Value, key: &str, field: &str) -> Result<T, String> {
@@ -904,17 +974,18 @@ fn address_or(name: &str, default: SocketAddr) -> Result<SocketAddr, String> {
 mod tests {
     use super::*;
 
-    /// A user's itemdata holding the HP potion (a stack of up to 1000) and a
-    /// sword, in the columns the reader takes.
+    /// A row of the user's itemdata, in the columns the reader takes.
+    fn row(id: u32, code: &str, tid: [u32; 4], most: u32) -> String {
+        let mut cols = vec![String::from("0"); 161];
+        (cols[1], cols[2], cols[57]) = (id.to_string(), code.to_owned(), most.to_string());
+        for (i, t) in tid.iter().enumerate() {
+            cols[9 + i] = t.to_string();
+        }
+        cols.join("\t")
+    }
+
+    /// The HP potion (a stack of up to 1000) and a sword.
     fn potion_and_sword() -> RefData {
-        let row = |id: u32, code: &str, tid: [u32; 4], most: u32| {
-            let mut cols = vec![String::from("0"); 161];
-            (cols[1], cols[2], cols[57]) = (id.to_string(), code.to_owned(), most.to_string());
-            for (i, t) in tid.iter().enumerate() {
-                cols[9 + i] = t.to_string();
-            }
-            cols.join("\t")
-        };
         let mut refdata = RefData::default();
         refdata
             .add_items(&row(4, "ITEM_ETC_HP_POTION_01", [3, 3, 1, 1], 1000))
@@ -954,13 +1025,7 @@ mod tests {
 
     #[test]
     fn a_character_stands_at_its_own_place_or_at_the_start() {
-        let at = |x, z| Position {
-            region: 25000,
-            x,
-            y: 0.0,
-            z,
-            heading: 0,
-        };
+        let at = |x, z| Position::at(25000, x, 0.0, z);
         let mut entry = serde_json::json!({ "name": "Ann", "ref": 1907, "level": 1, "exp": 0,
             "gold": 0, "str": 20, "int": 20, "statuspunkte": 0, "hp": 200, "mp": 200 });
         let stands = |entry: &Value| {
@@ -972,6 +1037,23 @@ mod tests {
         assert_eq!(stands(&entry), Ok(at(900.5, 1400.0)));
         entry["steht"]["z"] = "far".into();
         assert!(stands(&entry).is_err());
+    }
+
+    #[test]
+    fn a_bow_alone_comes_with_arrows() {
+        let mut refdata = potion_and_sword();
+        for (id, code, tid, most) in [
+            (62, "ITEM_ETC_AMMO_ARROW_01", [3, 3, 4, 1], 250),
+            (215, "ITEM_CH_BOW_01_A", [3, 1, 6, 6], 1),
+        ] {
+            refdata.add_items(&row(id, code, tid, most)).unwrap();
+        }
+        let wears = |all: &[Item]| with_arrows(all.to_vec(), &refdata);
+        let (sword, bow, arrows) = (Item::one(6, 71), Item::one(6, 215), Item::new(7, 62, 250));
+        assert_eq!(wears(&[sword]), [sword]);
+        assert_eq!(wears(&[bow]), [bow, arrows]);
+        let few = Item::new(7, 62, 3);
+        assert_eq!(wears(&[bow, few]), [bow, few]);
     }
 
     #[test]

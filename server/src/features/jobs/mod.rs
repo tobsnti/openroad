@@ -1,13 +1,17 @@
 //! The jobs: a character joins the guild of the traders, the thieves or the
 //! hunters at one of its masters, takes an alias there, wears the suit of its job,
 //! and leaves the guild again [F OpenVSRO, e404152d5]. What is refused, and in which
-//! order, is the original's. It rises in its job by what it learns there.
+//! order, is the original's. It rises in its job by what it learns there, and is paid for it.
 
 mod alias;
+mod den;
+mod earnings;
 mod experience;
 mod guild;
 mod ranking;
+mod reward;
 mod rival;
+mod safe_trade;
 mod suit;
 mod tables;
 #[cfg(test)]
@@ -18,8 +22,13 @@ use packets::agent::entity_spawn::{SpawnKind, SpawnedEntity};
 use packets::agent::job::{job_error, Job, JobProgress};
 
 #[cfg(test)]
-pub(crate) use experience::testing::has_job;
+pub(crate) use {
+    earnings::testing::earned, experience::testing::has_job, reward::testing::pot,
+    safe_trade::testing::trades_safely,
+};
 
+use self::earnings::Earnings;
+use self::safe_trade::SafeTrade;
 use super::inventory::api::tell_gold;
 use crate::persist::Kept;
 use crate::placed::options;
@@ -29,7 +38,13 @@ use crate::talk;
 use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
-    r.persist::<Careers>("jobs", &[include_str!("migrations/0001_jobs.sql")]);
+    let steps = &[
+        include_str!("migrations/0001_jobs.sql"),
+        include_str!("migrations/0002_safe_trade.sql"),
+        include_str!("migrations/0003_earnings.sql"),
+        include_str!("migrations/0004_reward.sql"),
+    ];
+    r.persist::<Careers>("jobs", steps);
     r.on_erase(|world, character| {
         world.state_mut::<Careers>().0.remove(character.id);
     });
@@ -39,8 +54,11 @@ pub(super) fn register(r: &mut Registrar) {
     guild::register(r);
     alias::register(r);
     ranking::register(r);
+    reward::register(r);
     rival::register(r);
+    den::register(r);
     suit::register(r);
+    safe_trade::register(r);
     experience::register(r);
 }
 
@@ -58,6 +76,11 @@ struct Career {
     /// How far it came in each job, in the order of [`Job::ALL`]: level 0 in one
     /// it never had.
     progress: [JobProgress; 3],
+    /// In the job it has.
+    earnings: Earnings,
+    /// The gold its guild owes it.
+    reward: u32,
+    safe_trade: SafeTrade,
 }
 
 impl Career {
@@ -128,14 +151,16 @@ fn pay(world: &mut World, uid: u32, price: u64) {
 fn info(world: &World, character: &Character) -> JobInfo {
     let career = career(world, character.id);
     let job_name = career.alias.clone();
+    let job_contribution = career.earnings.now().this_week;
+    let job_reward = career.reward;
     let (job_type, JobProgress { level, experience }) = career.shown();
     JobInfo {
         job_name,
         job_type,
         job_level: level,
         job_exp: experience,
-        job_contribution: 0,
-        job_reward: 0,
+        job_contribution,
+        job_reward,
     }
 }
 

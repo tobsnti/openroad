@@ -61,6 +61,8 @@ pub mod job_error {
     pub const NO_JOB: u16 = 0x4828;
     /// The character has left no guild yet.
     pub const NO_FORMER_JOB: u16 = 0x4829;
+    /// The guild owes the character nothing.
+    pub const NO_REWARD: u16 = 0x482A;
 }
 
 /// 0x70E1 — client → server: the player joins the guild of `job`.
@@ -160,9 +162,41 @@ pub struct JobProgressUpdate {
     pub progress: JobProgress,
 }
 
+/// 0x30E8 — server → client: how much the goods on the player's transport count, each time
+/// that changed: 0 without any, and up to 5, the stars the original client shows for them.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct TradeStageUpdate {
+    pub stage: u8,
+}
+
+/// 0x34D5 — server → client, to a trader alone: whether its trade is a safe one, in which no
+/// thief may attack it. It comes too as the player enters the game: to a trader 92 times of
+/// 93, and none of 88 times to who has no job [V capture, peer vSRO].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub enum SafeTradeUpdate {
+    /// [`safe_trade::NONE`] or [`safe_trade::NO_MORE_TODAY`].
+    #[sro_packet(value = 0)]
+    Off { why: u8 },
+    /// [`safe_trade::BEGINS`] or [`safe_trade::GOES_ON`]: the player's `count`th safe trade
+    /// of the `most` it may have on a day.
+    #[sro_packet(value = 1)]
+    On { why: u8, count: u8, most: u8 },
+}
+
+/// Why a [`SafeTradeUpdate`] comes.
+pub mod safe_trade {
+    /// There is none, or it is over.
+    pub const NONE: u8 = 0x40;
+    /// The player had as many today as it may have.
+    pub const NO_MORE_TODAY: u8 = 0x41;
+    pub const BEGINS: u8 = 0x50;
+    /// The player enters the game in it.
+    pub const GOES_ON: u8 = 0x51;
+}
+
 /// Lists the best of a job by how far they came in it…
 pub const JOB_RANKING_LEVEL: u8 = 0;
-/// … or by what they earned.
+/// … or by what they earned in the last week [V PK2, `UIIT_STT_JOBGUILD_CONTRIBUTERANK`].
 pub const JOB_RANKING_EARNINGS: u8 = 1;
 
 /// 0x70E4 — client → server: the player asks at a master who the best of a job are.
@@ -215,9 +249,9 @@ pub struct JobEarningsRow {
     pub earnings: u32,
 }
 
-/// Shows what a thief or a hunter has earned…
+/// Asks for the reward of a thief or a hunter…
 pub const JOB_REWARD_ASK: u8 = 0;
-/// … and pays it out.
+/// … and takes it.
 pub const JOB_REWARD_TAKE: u8 = 1;
 
 /// 0x70E5 — client → server.
@@ -255,6 +289,20 @@ mod tests {
         both_ways(JobHistoryResponse::Refused { code }, &[2, 3, 0]);
         both_ways(JobLeaveRequest { npc_unique_id: 0 }, &[0; 4]);
         both_ways(JobLeaveResponse::Refused { code }, &[2, 3, 0]);
+    }
+
+    /// Witness: all 92 captured frames for the first `[V capture, peer vSRO]`, OpenVSRO alone
+    /// for the second `[F OpenVSRO, e404152d5]`.
+    #[test]
+    fn a_safe_trade_says_how_many_there_were() {
+        let why = safe_trade::NONE;
+        both_ways(SafeTradeUpdate::Off { why }, &[0, 0x40]);
+        let begins = SafeTradeUpdate::On {
+            why: safe_trade::BEGINS,
+            count: 2,
+            most: 8,
+        };
+        both_ways(begins, &[1, 0x50, 2, 8]);
     }
 
     /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
@@ -373,6 +421,7 @@ mod tests {
         both_ways(known, &[1, 1, 16, 0, 0, 0, 2, 32, 0, 0, 0, 3, 48, 0, 0, 0]);
         let (job, progress) = (Job::Thief as u8, thief);
         both_ways(JobProgressUpdate { job, progress }, &[2, 2, 32, 0, 0, 0]);
+        both_ways(TradeStageUpdate { stage: 3 }, &[3]);
         let byte = |byte| Job::from_wire(byte).map(|job| job as u8);
         assert_eq!(
             [0, 1, 2, 3, 4].map(byte),

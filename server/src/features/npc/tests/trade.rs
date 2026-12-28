@@ -6,26 +6,30 @@ use packets::agent::inventory::{
     StoreBuyBackRequest, StoreBuyBackResponse, StoreBuyRequest, StoreSellRequest,
     BUYBACK_SLOT_NONE,
 };
-use packets::agent::job::{Job, JobProgress, JobProgressUpdate};
+use packets::agent::job::{
+    safe_trade, Job, JobProgress, JobProgressUpdate, SafeTradeUpdate, TradeStageUpdate,
+};
 use packets::agent::market::{
     GoodsPrice, GoodsPricesUpdate, GoodsRate, GoodsRatesRequest, GoodsRatesResponse,
 };
-use packets::agent::prelude::{CharacterPointsUpdate, SelectEntityRequest, TalkRequest};
+use packets::agent::prelude::{
+    CharacterPointsUpdate, CloseTalkRequest, CloseTalkResponse, SelectEntityRequest, TalkRequest,
+};
 use packets::Packet;
 
 use super::{npc, npc_row};
 use crate::features::inventory::api::answer;
-use crate::features::jobs::has_job;
+use crate::features::jobs::{earned, has_job, pot};
 use crate::features::testing::transport::{add_transport, load, transport_is_out, SUITS};
 use crate::features::testing::{
-    character, enter, frames, on_store, row, send, shard, steps, unnumbered, wire,
+    character, enter, found_party, frames, on_store, row, send, shard, steps, unnumbered, wire,
 };
 use crate::outfit::SUIT_SLOT;
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
 use crate::talk::occupation;
 use crate::tick::STEPS_PER_SECOND;
-use crate::world::{SessionId, World};
+use crate::world::{Player, SessionId, World};
 
 type Frame = (u16, Vec<u8>);
 
@@ -92,13 +96,14 @@ struct Town {
     world: World,
     hero: (SessionId, u32),
     kiro: (SessionId, u32),
+    rin: (SessionId, u32),
     /// Hero's transport.
     transport: u32,
 }
 
 impl Town {
     /// Hero at level 20 and with 1000 gold has a transport with two slots, and Kiro one
-    /// with silk. Both are traders.
+    /// with silk. Both are traders. Rin has nothing.
     fn new() -> Town {
         let hero = Character {
             level: 20,
@@ -110,8 +115,9 @@ impl Town {
             equipment: hero.equipment.clone(),
             ..character("Kiro", 969.0, 1419.0)
         };
-        let (mut world, cast) = shard(refdata(), |_| {}, vec![hero, kiro]);
-        let (hero, kiro) = (cast[0], cast[1]);
+        let rin = character("Rin", 969.0, 1419.0);
+        let (mut world, cast) = shard(refdata(), |_| {}, vec![hero, kiro, rin]);
+        let (hero, kiro, rin) = (cast[0], cast[1], cast[2]);
         transport_is_out(&mut world, kiro, vec![silk(0, 1)]);
         let transport = transport_is_out(&mut world, hero, vec![]);
         frames(&mut world, kiro.0);
@@ -119,6 +125,7 @@ impl Town {
             world,
             hero,
             kiro,
+            rin,
             transport,
         }
     }
@@ -136,6 +143,28 @@ impl Town {
             unique_id,
             talk_flag: 12,
         })
+    }
+
+    /// Hero deals with the trader of the model `trader`, and what he is told as he leaves it.
+    fn leave(&mut self, trader: u32) -> Vec<Frame> {
+        self.open(trader);
+        let unique_id = npc(&self.world, trader);
+        let mut told = self.ask(CloseTalkRequest { unique_id });
+        assert_eq!(told.pop(), Some(wire(CloseTalkResponse::Success)));
+        told
+    }
+
+    /// Hero is a trader by his job too, and has not learnt anything in it.
+    fn has_job(&mut self, job: Job) {
+        let uid = self.hero.1;
+        self.world.act(|world| has_job(world, uid, job, NEW));
+        frames(&mut self.world, self.hero.0);
+    }
+
+    /// What Hero is told in the next step.
+    fn step(&mut self) -> Vec<Frame> {
+        self.world.step();
+        frames(&mut self.world, self.hero.0)
     }
 
     fn buy(&mut self, trader: u32, slot: u8, quantity: u16) -> Vec<Frame> {
@@ -214,6 +243,29 @@ fn pays(price: u32) -> Frame {
     wire(GoodsPricesUpdate { prices })
 }
 
+/// So many stars have the goods now.
+fn weigh(stage: u8) -> Frame {
+    wire(TradeStageUpdate { stage })
+}
+
+/// The safe trade is over, or there is none.
+fn unsafe_now(why: u8) -> Frame {
+    wire(SafeTradeUpdate::Off { why })
+}
+
+const NEW: JobProgress = JobProgress {
+    level: 1,
+    experience: 0,
+};
+
+/// Who was [`NEW`] at `job` has so much experience now.
+fn learnt(job: Job, experience: u32) -> Frame {
+    wire(JobProgressUpdate {
+        job: job as u8,
+        progress: JobProgress { experience, ..NEW },
+    })
+}
+
 fn refused(code: u16) -> [Frame; 1] {
     [wire(answer(Err(code)))]
 }
@@ -240,13 +292,13 @@ fn silk_goes_from_one_town_to_the_other() {
 
     assert_eq!(town.open(BUYER), agreed);
     steps(&mut town.world, 1);
-    assert_eq!(frames(&mut town.world, town.hero.0), [pays(200)]);
+    assert_eq!(frames(&mut town.world, town.hero.0), [weigh(1), pays(200)]);
     let [gold, sold] = town.sold(4, 800);
     assert_eq!(town.sell(BUYER, 0, 4), [pays(198), gold, sold]);
     let [gold, sold] = town.sold(6, 800 + 6 * 198);
     assert_eq!(town.sell(BUYER, 0, 6), [pays(195), gold, sold]);
     let kiro = frames(&mut town.world, town.kiro.0);
-    assert_eq!(kiro, [pays(198), pays(195)]);
+    assert_eq!(kiro, [weigh(1), pays(198), pays(195)]);
     assert!(town.cargo().is_empty());
 
     // Nothing of it can be bought back.
@@ -271,33 +323,35 @@ fn silk_goes_from_one_town_to_the_other() {
 }
 
 /// 4 silks bring 400 more than they cost. Of that a trader learns 8 tenths while its pet
-/// carries little and 5 when it carries more, and a thief 4. Pearls bring less there than
-/// they cost.
+/// carries little and 5 when it carries more, and a thief 4. A trader earns a tenth of what it
+/// is paid, and a thief what it learns. A tenth of the pay is in the pot of a guild then. Pearls
+/// bring less there than they cost.
 #[test]
 fn a_sale_teaches_by_what_it_earns() {
-    let new = JobProgress {
-        level: 1,
-        experience: 0,
-    };
-    for (job, suit, more, experience) in [
-        (Job::Trader, SUITS[0], 1, 320),
-        (Job::Trader, SUITS[0], 200, 200),
-        (Job::Thief, SUITS[1], 1, 160),
+    for (job, suit, more, experience, earnings) in [
+        (Job::Trader, SUITS[0], 1, 320, 80),
+        (Job::Trader, SUITS[0], 200, 200, 80),
+        (Job::Thief, SUITS[1], 1, 160, 160),
     ] {
         let mut town = Town::new();
-        let (hero, uid) = town.hero;
-        town.world.act(|world| has_job(world, uid, job, new));
+        let hero = town.hero.0;
+        town.has_job(job);
         town.wear(suit);
         town.open(BUYER);
         steps(&mut town.world, 1);
         town.load(&[silk(0, 4), silk(1, more)]);
         frames(&mut town.world, hero);
-        let learnt = wire(JobProgressUpdate {
-            job: job as u8,
-            progress: JobProgress { experience, ..new },
-        });
+        let learnt = learnt(job, experience);
+        let hears = |told: Vec<Frame>| {
+            let of_safety = unsafe_now(safe_trade::NONE);
+            let told = told.into_iter().filter(|frame| *frame != of_safety);
+            told.collect::<Vec<_>>()
+        };
         let [gold, sold] = town.sold(4, 1000 + 800);
-        assert_eq!(town.sell(BUYER, 0, 4), [pays(198), gold, learnt, sold]);
+        assert_eq!(
+            hears(town.sell(BUYER, 0, 4)),
+            [pays(198), gold, learnt, sold]
+        );
 
         let pearls = Item::new(0, PEARL, 4);
         let bought_by = 1;
@@ -305,7 +359,122 @@ fn a_sale_teaches_by_what_it_earns() {
             bought_by,
             ..pearls
         }]);
-        assert_eq!(town.sell(BUYER, 0, 4), town.sold(4, 1800 + 200));
+        assert_eq!(hears(town.sell(BUYER, 0, 4)), town.sold(4, 1800 + 200));
+        assert_eq!(earned(&town.world, town.hero.1), earnings);
+        let guild = if job == Job::Trader { Job::Hunter } else { job };
+        assert_eq!(pot(&town.world, guild), 80);
+    }
+}
+
+/// Hero sells silk for 800, which is 400 more than it cost, and he and his party get so much of
+/// it each and learn so much by it. Whoever is dead or too far away gets nothing.
+#[test]
+fn a_party_shares_what_a_sale_brings() {
+    use Job::{Hunter, Thief, Trader};
+
+    let two_thieves = [(420, 84), (420, 84), (0, 0)];
+    let cases: [([Job; 3], fn(&mut Player), [(u64, u32); 3]); 5] = [
+        (
+            [Trader, Trader, Hunter],
+            |_| {},
+            [(736, 336), (0, 0), (88, 84)],
+        ),
+        (
+            [Trader, Hunter, Hunter],
+            |_| {},
+            [(666, 320), (70, 70), (70, 70)],
+        ),
+        ([Thief, Thief, Thief], |_| {}, [(293, 58); 3]),
+        ([Thief, Thief, Thief], |rin| rin.dead = true, two_thieves),
+        (
+            [Thief, Thief, Thief],
+            |rin| rin.character.position.z -= 1001.0,
+            two_thieves,
+        ),
+    ];
+    for (jobs, but, shares) in cases {
+        let mut town = Town::new();
+        let party = [town.hero, town.kiro, town.rin];
+        found_party(&mut town.world, &party, 0);
+        for ((_, uid), job) in party.into_iter().zip(jobs) {
+            town.world.act(|world| has_job(world, uid, job, NEW));
+            let character = &mut town.world.player_mut(uid).unwrap().character;
+            character.gold = 0;
+            character.equipment = vec![Item::one(SUIT_SLOT, SUITS[job as usize - 1])];
+        }
+        but(town.world.player_mut(town.rin.1).unwrap());
+        town.load(&[silk(0, 4)]);
+        town.open(BUYER);
+        steps(&mut town.world, 1);
+        for (session, _) in party {
+            frames(&mut town.world, session);
+        }
+
+        let hero = town.sell(BUYER, 0, 4);
+        let [kiro, rin] = [town.kiro, town.rin].map(|(who, _)| frames(&mut town.world, who));
+        for ((told, job), (gold, experience)) in [hero, kiro, rin].iter().zip(jobs).zip(shares) {
+            let of_shares = |frame: &&Frame| [0x304E, 0x30E6].contains(&frame.0);
+            let told: Vec<Frame> = told.iter().filter(of_shares).cloned().collect();
+            match gold {
+                0 => assert!(told.is_empty()),
+                _ => assert_eq!(told, [has(gold), learnt(job, experience)]),
+            }
+        }
+    }
+}
+
+/// A trader with goods of one star has a safe trade from the end of its talk with a trader of
+/// the towns on, and until it sells some of them. The eighth of a day is the last.
+#[test]
+fn a_trader_has_a_few_safe_trades_a_day() {
+    let mut town = Town::new();
+    town.has_job(Job::Trader);
+    let none = unsafe_now(safe_trade::NONE);
+    assert_eq!(town.leave(BUYER), [none.clone()]);
+    assert!(town.step().is_empty());
+
+    town.load(&[silk(0, 9)]);
+    assert_eq!(town.step(), [weigh(1)]);
+    let safe = |why, count| {
+        let most = 8;
+        wire(SafeTradeUpdate::On { why, count, most })
+    };
+    for count in 1..=8 {
+        assert_eq!(town.leave(BUYER), [safe(safe_trade::BEGINS, count)]);
+        if count == 1 {
+            assert_eq!(town.leave(BUYER), [safe(safe_trade::BEGINS, 1)]);
+        }
+        town.open(BUYER);
+        assert!(town.sell(BUYER, 0, 1).contains(&none));
+        town.step();
+    }
+    assert_eq!(town.leave(BUYER), [unsafe_now(safe_trade::NO_MORE_TODAY)]);
+    assert!(town.leave(SMITH).is_empty());
+
+    // The answer to the selection counts them too: 8 a day, and 8 today.
+    let unique_id = npc(&town.world, BUYER);
+    let told = town.ask(SelectEntityRequest { unique_id });
+    let [(0xB045, answer)] = &told[..] else {
+        panic!("one answer");
+    };
+    assert!(answer.ends_with(&[0, 8, 8]));
+}
+
+/// More goods than one star allows end a safe trade, and so does none at all.
+#[test]
+fn a_safe_trade_is_one_with_little_on_the_pet() {
+    let mut town = Town::new();
+    town.has_job(Job::Trader);
+    let none = unsafe_now(safe_trade::NONE);
+    for (goods, stage) in [(vec![silk(0, 1), silk(1, 200)], 2), (vec![], 0)] {
+        town.load(&[silk(0, 1)]);
+        assert_eq!(town.step(), [weigh(1)]);
+        assert_ne!(town.leave(BUYER), [none.clone()]);
+        town.step();
+        town.load(&goods);
+        assert_eq!(town.step(), [weigh(stage), none.clone()]);
+        town.load(&[]);
+        town.step();
     }
 }
 

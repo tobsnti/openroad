@@ -12,6 +12,7 @@
 
 use bevy::prelude::*;
 use bevy::ui::UiSystems;
+use sro_ui::focus::is_shown;
 use sro_ui::windows::WindowRoot;
 
 use crate::plugins::hud::game_window::{ChromeDragTarget, WindowAnchor};
@@ -99,16 +100,11 @@ impl WindowOrder {
             .count()
     }
 
-    fn raise(&mut self, window: WindowAnchor) {
+    pub(super) fn raise(&mut self, window: WindowAnchor) {
         if let Some(place) = self.open.iter().position(|open| *open == window) {
             self.open[place..].rotate_left(1);
         }
     }
-}
-
-/// Whether the window with this root is on the screen.
-pub fn is_open(node: &Node, visibility: &Visibility) -> bool {
-    node.display != Display::None && *visibility != Visibility::Hidden
 }
 
 fn order_windows(
@@ -125,7 +121,7 @@ fn order_windows(
     let mut open = Vec::new();
     let mut bag = None;
     for (window, node, visibility, _, is_bag) in &windows {
-        if is_open(node, visibility) {
+        if is_shown(node, visibility) {
             open.push(*window);
             bag = bag.or(is_bag.then_some(*window));
         }

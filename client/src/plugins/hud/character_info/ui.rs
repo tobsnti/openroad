@@ -34,6 +34,7 @@ use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::underbar::model::PlayerProgress;
 use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
+use crate::plugins::net::academy::AcademyRoster;
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::player::Player;
 use crate::plugins::settings::window_positions::WndPosSlot;
@@ -692,9 +693,11 @@ pub fn character_info_needs_refresh(
     stats: Res<PlayerStats>,
     vitals: Res<PlayerVitals>,
     progress: Res<PlayerProgress>,
+    academy: Res<AcademyRoster>,
     fresh: Query<(), Added<CiWindowRoot>>,
 ) -> bool {
-    stats.is_changed() || vitals.is_changed() || progress.is_changed() || !fresh.is_empty()
+    let sources = stats.is_changed() || vitals.is_changed() || progress.is_changed();
+    sources || academy.is_changed() || !fresh.is_empty()
 }
 
 /// Repaint every value text, the gauges and the + button enabled state.
@@ -731,6 +734,7 @@ pub fn refresh_character_info(
     stats: Res<PlayerStats>,
     vitals: Res<PlayerVitals>,
     progress: Res<PlayerProgress>,
+    academy: Res<AcademyRoster>,
     tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     player: Query<&CharacterInfo, With<Player>>,
@@ -767,8 +771,10 @@ pub fn refresh_character_info(
                 .map(|exp| exp.to_string())
                 .unwrap_or_else(|| "-".into()),
             CiValue::StatPoints => stats.stat_points.to_string(),
-            // honor points are not decoded from any packet yet
-            CiValue::Honor => "0".into(),
+            CiValue::Honor => {
+                let member = academy.member(&vitals.name);
+                member.map_or(0, |member| member.honor_points).to_string()
+            }
             CiValue::Str => sheet.map_or("-".into(), |s| s.strength.to_string()),
             CiValue::Int => sheet.map_or("-".into(), |s| s.intelligence.to_string()),
             CiValue::Hp => format!("{} / {}", vitals.hp, vitals.max_hp.unwrap_or(vitals.hp)),
@@ -861,7 +867,11 @@ pub fn refresh_character_info(
 
 #[cfg(test)]
 mod test {
+    use packets::agent::academy::{ACADEMY_APPRENTICE, ACADEMY_LEADER};
+
     use super::*;
+    use crate::plugins::hud::window_smoke::hud_app;
+    use crate::plugins::net::academy::tests::{academy, member};
 
     /// The two orderings the player's own data gives for `job_type`, as a
     /// table: the window's rows run merchant/hunter/thief down the page, and
@@ -988,6 +998,7 @@ mod test {
             .init_resource::<PlayerStats>()
             .init_resource::<PlayerVitals>()
             .init_resource::<PlayerProgress>()
+            .init_resource::<AcademyRoster>()
             .init_resource::<Repainted>()
             .add_systems(
                 Update,
@@ -1023,6 +1034,21 @@ mod test {
             app.world().resource::<Repainted>().0,
             "a new stat sheet must trigger the window repaint"
         );
+    }
+
+    #[test]
+    fn the_honor_points_are_those_of_the_player_in_the_academy() {
+        let mut app = hud_app();
+        app.world_mut().resource_mut::<PlayerVitals>().name = "Me".into();
+        let mut me = member(1, "Me", ACADEMY_APPRENTICE);
+        me.honor_points = 7;
+        let members = vec![member(2, "Other", ACADEMY_LEADER), me];
+        app.insert_resource(AcademyRoster(Some(academy(members))));
+        app.update();
+        let mut values = app.world_mut().query::<(&CiValue, &Text)>();
+        let mut values = values.iter(app.world());
+        let honor = values.find(|(value, _)| matches!(value, CiValue::Honor));
+        assert_eq!(honor.unwrap().1 .0, "7");
     }
 
     /// Spending is gated on the wallet, and the gate is silent: with no points

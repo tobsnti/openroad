@@ -78,6 +78,11 @@ impl Cos {
             .map(|hgp| (hgp as f32 / HGP_FULL as f32).clamp(0.0, 1.0))
     }
 
+    /// Hungry enough to be weak: `UIIT_MSG_COSPETERR_HGP_30LOW`.
+    pub fn is_weak(&self) -> bool {
+        self.hgp.is_some_and(|hgp| hgp <= HGP_FULL / 10 * 3)
+    }
+
     /// The pet's own name, which only the two named kinds carry.
     ///
     /// An unnamed pet sends a **zero-length string**, not an absent field
@@ -285,13 +290,14 @@ fn apply_pet_exp_gain(level: u8, exp: u64, delta: i64, level_data: &ClientLevelD
 /// ignores ([`PetUpdatePayload::Unknown6`] and unrecognised types) are dropped
 /// deliberately rather than by omission.
 ///
-/// Note what is *not* here: the bag refresh (arm 2) needs the itemdata
-/// resolver, so it runs in [`apply_cos_bag_refresh`] where that resource is
+/// Note what is *not* here: a bag that gets more slots (arm 2) needs the itemdata
+/// resolver, so it runs in [`apply_cos_bag_growth`] where that resource is
 /// available.
 pub fn on_pet_update(
     mut reader: MessageReader<PetUpdate>,
     tables: Res<Tables>,
     mut state: ResMut<CosState>,
+    mut log: ResMut<SystemMessageLog>,
 ) {
     let level_data = &tables.level_data;
     for msg in reader.read() {
@@ -303,7 +309,17 @@ pub fn on_pet_update(
             continue;
         };
         match &msg.payload {
-            PetUpdatePayload::Hunger { hgp } => cos.hgp = Some(*hgp),
+            PetUpdatePayload::Hunger { hgp } => {
+                let was_weak = cos.is_weak();
+                cos.hgp = Some(*hgp);
+                if cos.is_weak() && !was_weak {
+                    // [F OpenVSRO, e404152d5: CCOSDataMgr::OnCosHungerChanged]
+                    log.tell(tables.ui_strings.get_message_or(
+                        "UIIT_MSG_COSPETERR_HGP_30LOW",
+                        "All stats are lowered by 50% when the pet's HGP is lower than 30%.",
+                    ));
+                }
+            }
             // The server sends a *delta*, not a total, and it is signed. The
             // level moves here too — see `apply_pet_exp_gain`.
             PetUpdatePayload::Exp { delta, .. } => {
@@ -334,11 +350,11 @@ pub fn on_pet_update(
     }
 }
 
-/// Apply `0x30C9` arm 2: the server replacing a pet's whole bag.
+/// Apply `0x30C9` arm 2: a bag has more slots, as a transport's when its owner rises.
 ///
 /// Separate from [`on_pet_update`] only because the item records are decoded
 /// against the loaded itemdata, the same split `0x30C8`'s body uses.
-pub fn apply_cos_bag_refresh(
+pub fn apply_cos_bag_growth(
     mut reader: MessageReader<PetUpdate>,
     tables: Res<Tables>,
     mut state: ResMut<CosState>,
@@ -358,8 +374,7 @@ pub fn apply_cos_bag_refresh(
         let Some(cos) = state.get_mut(msg.unique_id) else {
             continue;
         };
-        cos.body.inventory_size = *slot_capacity;
-        cos.body.items = items;
+        cos.widen_bag(*slot_capacity, items);
     }
 }
 
@@ -396,6 +411,15 @@ impl Cos {
     pub fn bag_put(&mut self, item: InventoryItem) {
         self.bag_take(item.slot);
         self.body.items.push(item);
+    }
+
+    /// The bag has `slots` slots from now on, with `new` in those that were not there
+    /// before [F OpenVSRO, e404152d5].
+    fn widen_bag(&mut self, slots: u8, new: Vec<InventoryItem>) {
+        self.body.inventory_size = slots;
+        for item in new {
+            self.bag_put(item);
+        }
     }
 
     /// Move a bag entry between two of the pet's own slots (op 16). As in a chest, two
@@ -522,9 +546,11 @@ fn cos_bag_op_target(op: &InventoryOperationResult) -> Option<u32> {
 mod test {
     use super::*;
     use packets::agent::character_data::{ItemTypeData, RentInfo};
+    use packets::agent::pet::PET_UPDATE_HUNGRY;
 
     use crate::assets::textdata::itemdata::ItemData;
     use crate::assets::textdata::test_row;
+    use crate::plugins::hud::cos::info::test::wolf;
 
     fn bag_item(slot: u8, ref_id: u32) -> InventoryItem {
         InventoryItem {
@@ -747,6 +773,15 @@ mod test {
         assert!(cos.bag_get(1).is_none());
     }
 
+    #[test]
+    fn a_wider_bag_keeps_what_lies_in_it() {
+        let mut cos = pick_pet(vec![bag_item(0, 11)]);
+        cos.widen_bag(12, vec![bag_item(9, 22)]);
+        assert_eq!(cos.body.inventory_size, 12);
+        assert_eq!(cos.bag_get(0).map(|item| item.ref_id), Some(11));
+        assert_eq!(cos.bag_get(9).map(|item| item.ref_id), Some(22));
+    }
+
     /// Of a stack as much goes onto another one as that has room for.
     #[test]
     fn two_stacks_in_the_bag_of_a_pet_become_one() {
@@ -864,6 +899,28 @@ mod test {
     }
 
     /// The server's own 30% threshold, expressed against our fraction.
+    #[test]
+    fn a_pet_that_gets_weak_says_so_once() {
+        let mut app = App::new();
+        app.add_message::<PetUpdate>()
+            .init_resource::<Tables>()
+            .init_resource::<SystemMessageLog>()
+            .add_systems(Update, on_pet_update);
+        let wolf = wolf(0, Some(5), Some(HGP_FULL));
+        let unique_id = wolf.unique_id;
+        app.insert_resource(CosState { cos: vec![wolf] });
+        let told = [5_000, 2_999, 1_999, 4_000, 2_999].map(|hgp| {
+            app.world_mut().write_message(PetUpdate {
+                unique_id,
+                update_type: PET_UPDATE_HUNGRY,
+                payload: PetUpdatePayload::Hunger { hgp },
+            });
+            app.update();
+            app.world().resource::<SystemMessageLog>().len()
+        });
+        assert_eq!(told, [0, 1, 1, 1, 2]);
+    }
+
     #[test]
     fn hgp_is_a_per_ten_thousand_value() {
         let cos = |hgp| Cos {

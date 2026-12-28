@@ -17,7 +17,7 @@ use bevy::prelude::*;
 use packets::agent::prelude::CharacterFinished;
 
 use crate::assets::textdata::skilldata::SkillDataRow;
-use crate::assets::textdata::skilleffect::{slot_to_anim_type, EffectPhase};
+use crate::assets::textdata::skilleffect::{slot_to_anim_type, EffectPhase, SkillAniSet};
 use crate::commands::SkeletonBinding;
 use crate::plugins::combat::action_slot::{Action, ActionRefused, ActionSlot};
 use crate::plugins::combat::{
@@ -73,7 +73,8 @@ pub struct SkillSwing {
     /// Wind-up before the shot fires, in seconds (skilldata preparing +
     /// casting time) — the charge phase plays the ready clip then the wait
     /// clip (each held for its own authored sub-duration) + READY
-    /// emissions throughout, then the shot lands.
+    /// emissions throughout, then the shot lands. Zero where the wind-up is
+    /// in the shot clip itself (see `wind_up`).
     pub charge_secs: f32,
     /// The `preparing_secs` (skilldata col 11) portion of `charge_secs` —
     /// the ready pose's own duration; the remainder (`charge_secs -
@@ -319,7 +320,7 @@ pub fn release_queued_press(
 const EMISSION_LINGER_SECS: f32 = 2.5;
 /// Rough mid-body height of a character, in world units (SRO bodies are
 /// ~18 tall) — where projectiles/target flashes anchor.
-const EFFECT_MID_HEIGHT: f32 = 9.0;
+pub(super) const EFFECT_MID_HEIGHT: f32 = 9.0;
 /// Last-resort flight duration, for an emission that authors **no** speed at
 /// all — neither an effectset `MovTypeSpeed` nor a skilldata
 /// `Action_FlyingSpeed`. Kept short so the projectile arrives about when the
@@ -609,7 +610,7 @@ impl SkillSwingTimings {
 #[derive(Message)]
 pub struct CancelSwing(pub Entity);
 
-/// Server-driven swings waiting for the caster's current one to finish.
+/// Server-driven swings waiting for the caster's current cast to finish.
 ///
 /// **Chain/combo skills are server-driven online.** One `CastSkill` request
 /// produces several 0xB070s with *consecutive* skill ids — the authored
@@ -657,10 +658,10 @@ impl PendingSwing {
 /// Anti-stall bound: how long a queued swing may wait for the body to free up
 /// before it is released anyway.
 ///
-/// Purely a safety valve — the real release condition is the body actually
-/// being free (see [`advance_pending_swings`]). It only has to be longer than
-/// any legitimate clip, and the longest authored chain animation in the corpus
-/// is `skill_ch_sword_chain_h.ban` at 5.1 s. Past this the wrapper is stuck
+/// Purely a safety valve — the real release condition is that no cast is on the
+/// body (see [`advance_pending_swings`]). It only has to be longer than any
+/// legitimate clip, and the longest authored chain animation in the corpus is
+/// `skill_ch_sword_chain_h.ban` at 5.1 s. Past this the wrapper is stuck
 /// (a lost `all_finished`, a body that never streamed in), and showing the
 /// swing late beats never showing it or its damage numbers.
 const MAX_SWING_QUEUE_LAG_SECS: f64 = 6.0;
@@ -706,30 +707,37 @@ impl PendingSwings {
                 let (swing, _) = queue.queued.pop_front().expect("checked by front()");
                 released.push(swing);
             }
+            for (swing, _) in &mut queue.queued {
+                if let PendingSwing::Attack(blow) = swing {
+                    blow.waited = true;
+                }
+            }
         }
         self.casters.retain(|_, q| !q.queued.is_empty());
         released
     }
 }
 
-/// Release a queued swing as soon as its caster's body is actually free.
+/// Release a queued swing as soon as no cast is on its caster's body any more.
 ///
 /// The release condition is the wrapper's own animation state, not a duration
 /// budget: the authored `Action_ActionDuration` is not the clip's length, and
-/// a chain's clip runs 2.4-5.1 s where the per-segment numbers are ~0.6 s. So
-/// "is the body still playing a one-shot" is the only honest test, and it is
-/// the same one `combat::send_attack_request` already uses to decide whether
-/// to predict.
+/// a chain's clip runs 2.4-5.1 s where the per-segment numbers are ~0.6 s.
+///
+/// **Stated deviation (ADR 0009):** whatever is no cast yields, the blow before as
+/// well. What the original shows then is not known. A character's blows play for 1.5 s
+/// on average and the server strikes every 1.27 s: when each waited for the one before
+/// it, the number of the first came after 0.5 s and that of the eighth after 2.3 s.
 pub fn advance_pending_swings(
     time: Res<Time>,
     mut pending: ResMut<PendingSwings>,
     children: Query<&Children>,
-    busy: crate::plugins::player::BusyWrappers,
+    casting: crate::plugins::player::CastingWrappers,
     mut swings: MessageWriter<SkillSwing>,
     mut attacks: MessageWriter<AttackSwing>,
 ) {
     let released = pending.drain_due(time.elapsed_secs_f64(), |owner| {
-        !crate::plugins::player::is_mid_one_shot(owner, &children, &busy)
+        !crate::plugins::player::is_mid_cast(owner, &children, &casting)
     });
     for swing in released {
         match swing {
@@ -899,23 +907,35 @@ pub fn resolve_online_swing(
         return None;
     }
     let row = skill_data.get(&(skill_id as i32))?;
-    let codename = row.basic_group().unwrap_or(row.code_name()).to_string();
+    let codename = skill_data.look(skill_id)?.to_string();
     let aniset = &skill_effects.get(&codename)?.aniset;
     let anim_type = slot_to_anim_type(&aniset.ani_shot)?;
+    let (charge_secs, preparing_secs) = wind_up(row, Some(aniset));
     Some(OnlineSwingSpec {
         anim_group: Some(aniset.ani_group.to_lowercase()).filter(|g| !g.is_empty()),
         ready_anim_type: slot_to_anim_type(&aniset.ani_ready),
         wait_anim_type: slot_to_anim_type(&aniset.ani_wait),
         anim_type: Some(anim_type),
-        // The full authored wind-up. Only the click PREDICTION should actually
-        // play it (it fires at the keypress, before the server charges); the
-        // server-announced path zeroes it — see the `SkillSwing` built in
-        // `combat::on_object_action_update`.
-        charge_secs: (row.preparing_time_ms() + row.casting_time_ms()) as f32 / 1000.0,
-        preparing_secs: row.preparing_time_ms() as f32 / 1000.0,
+        // A packet that brings its hits along zeroes it: see the `SkillSwing`
+        // built in `combat::on_object_action_update`.
+        charge_secs,
+        preparing_secs,
         flying_speed: row.flying_speed(),
         codename,
     })
+}
+
+/// How long a cast winds up before its shot, in seconds: in all, and the part of it the
+/// READY clip has. Where the shot is the only clip the wind-up is in it, its hit lying on
+/// the casting time, so it starts at once.
+fn wind_up(row: &SkillDataRow, aniset: Option<&SkillAniSet>) -> (f32, f32) {
+    let has = |slot: &str| slot_to_anim_type(slot).is_some();
+    if aniset.is_some_and(|a| has(&a.ani_shot) && !has(&a.ani_ready) && !has(&a.ani_wait)) {
+        return (0.0, 0.0);
+    }
+    let secs = |ms: u32| ms as f32 / 1000.0;
+    let preparing = row.preparing_time_ms();
+    (secs(preparing + row.casting_time_ms()), secs(preparing))
 }
 
 /// The player's last cast that should resume auto-attacking once it ends —
@@ -1525,6 +1545,7 @@ fn build_swing(
 ) -> SkillSwing {
     let codename = row.basic_group().unwrap_or(row.code_name()).to_string();
     let aniset = skill_effects.get(&codename).map(|entry| &entry.aniset);
+    let (charge_secs, preparing_secs) = wind_up(row, aniset);
     SkillSwing {
         owner: caster,
         skill_id: Some(skill_id),
@@ -1535,8 +1556,8 @@ fn build_swing(
         ready_anim_type: aniset.and_then(|a| slot_to_anim_type(&a.ani_ready)),
         wait_anim_type: aniset.and_then(|a| slot_to_anim_type(&a.ani_wait)),
         anim_type: aniset.and_then(|a| slot_to_anim_type(&a.ani_shot)),
-        charge_secs: (row.preparing_time_ms() + row.casting_time_ms()) as f32 / 1000.0,
-        preparing_secs: row.preparing_time_ms() as f32 / 1000.0,
+        charge_secs,
+        preparing_secs,
         flying_speed: row.flying_speed(),
         damage: target.map(|target| SwingDamage {
             target,
@@ -1682,7 +1703,7 @@ pub struct OneShotCastEffect {
 /// so authored translations flip exactly once. Effects anchored under the
 /// caster wrapper inherit it; unparented ones (projectiles, target flashes)
 /// carry it themselves so their `.efp` content mirrors the same single time.
-const SRO_MIRROR: Vec3 = Vec3::new(-1.0, 1.0, 1.0);
+pub(super) const SRO_MIRROR: Vec3 = Vec3::new(-1.0, 1.0, 1.0);
 
 /// A yaw that maps a directional effect's authored local **+Z** onto the
 /// horizontal caster→target shot direction. These `.efp`s emit their particles
@@ -1702,7 +1723,7 @@ fn shot_rotation(from: Vec3, to: Vec3) -> Quat {
 /// facing local **−Z** like character bodies ("SRO bodies face −Z, so add
 /// PI" — see `combat::face_targets`), so their nose points at the target
 /// when −Z maps onto the shot direction — a half turn from the effect frame.
-fn model_shot_rotation(from: Vec3, to: Vec3) -> Quat {
+pub(super) fn model_shot_rotation(from: Vec3, to: Vec3) -> Quat {
     shot_rotation(from, to) * Quat::from_rotation_y(std::f32::consts::PI)
 }
 
@@ -1800,7 +1821,7 @@ fn spawn_arrow_effects(
 /// authored explosion of a projectile on arrival, or an `AT_TARGET` row's
 /// secondary burst. Oriented by [`shot_rotation`] from `from` (the caster) so
 /// the burst faces along the incoming shot rather than a fixed world axis.
-fn spawn_impact_effect(
+pub(crate) fn spawn_impact_effect(
     commands: &mut Commands,
     asset_server: &AssetServer,
     efp: &str,
@@ -1896,11 +1917,6 @@ pub fn spawn_cast_effects(
                 .unwrap_or(swing.wrapper)
         };
 
-        // The aniset DamageEfp is played at the target only when the effectset
-        // carries no target impact (bow skills); track that and when the hit
-        // lands (arrow arrival for projectiles, else the last shot keytime).
-        let mut has_target_impact = false;
-        let mut projectile_arrival: Option<f32> = None;
         // The READY nocked arrow, so the SHOT projectile can launch exactly
         // where the nock is at release (READY rows precede SHOT rows in the
         // effectset; the authored bone is the fallback).
@@ -2043,7 +2059,6 @@ pub fn spawn_cast_effects(
                         },
                     );
                     let arrival = delay + flight_secs;
-                    projectile_arrival = Some(arrival);
                     if let Some(sound) = &emission.arrival_sound {
                         sound_in(arrival, swing.wrapper, sound, &mut commands);
                     }
@@ -2057,7 +2072,6 @@ pub fn spawn_cast_effects(
                             to + emission.target_offset - Vec3::Y * EFFECT_MID_HEIGHT,
                             arrival,
                         );
-                        has_target_impact = true;
                     }
                 } else if is_target_directed {
                     // A target-directed MODEL. The `.bsr` test above runs
@@ -2084,7 +2098,6 @@ pub fn spawn_cast_effects(
                         Visibility::Inherited,
                         name,
                     ));
-                    has_target_impact = true;
                 } else {
                     // A held arrow model (the nocked READY arrow during the
                     // draw), on the draw hand. Position rides the animated
@@ -2200,7 +2213,6 @@ pub fn spawn_cast_effects(
                         target + emission.target_offset,
                         delay + flight_secs,
                     );
-                    has_target_impact = true;
                 }
                 continue;
             }
@@ -2221,7 +2233,6 @@ pub fn spawn_cast_effects(
                     );
                     continue;
                 };
-                has_target_impact = true;
                 // A MOV type on an AT_TARGET row flies the object from
                 // StartOffset to TargetOffset around the target itself —
                 // Snow Storm's icicle rain authors (x,100,z) → (x,0,z) with
@@ -2325,13 +2336,6 @@ pub fn spawn_cast_effects(
             // `commands/mod.rs`): `ChildOf(bone)` with the raw authored offset,
             // no per-effect mirror (inherited once through the character
             // hierarchy). The bone falls back to the wrapper when unnamed.
-            //
-            // A SHOT-phase AT_ONE_FOLLOW row IS the skill's authored hit
-            // presentation — without counting it, the aniset damage_efp
-            // fallback fired a SECOND burst at the target on top of it.
-            if matches!(emission.phase, EffectPhase::Shot) && emission.act_type == "AT_ONE_FOLLOW" {
-                has_target_impact = true;
-            }
             let mut cmd = commands.spawn((
                 DelayedEffect {
                     handle: handle.clone(),
@@ -2353,37 +2357,6 @@ pub fn spawn_cast_effects(
                     },
                 ));
             }
-        }
-
-        // Impact burst: when the effectset has no target-anchored effect (bow
-        // skills — the arrow is their only emission), play the aniset DamageEfp
-        // at the target when the hit lands (arrow arrival, else the last shot
-        // keytime). Melee skills carry an `AT_DMG_POS` impact and are skipped.
-        if let (false, Some(efp), Some(to)) =
-            (has_target_impact, &entry.aniset.damage_efp, target_pos)
-        {
-            let impact_delay = projectile_arrival.unwrap_or_else(|| {
-                swing.charge_secs + swing.hit_times.last().copied().unwrap_or(0.0)
-            });
-            let handle: Handle<crate::assets::efp::JMXVEFF> =
-                asset_server.load(format!("particles://{efp}"));
-            commands.spawn((
-                DelayedEffect {
-                    handle: handle.clone(),
-                    timer: Timer::from_seconds(impact_delay, TimerMode::Once),
-                },
-                TimedEffect::new(impact_delay + EMISSION_LINGER_SECS),
-                Transform::from_translation(to + Vec3::Y * EFFECT_MID_HEIGHT)
-                    .with_rotation(shot_rotation(caster_pos, to))
-                    .with_scale(SRO_MIRROR),
-                Visibility::Visible,
-                Name::new(format!("skill impact: {efp}")),
-                OneShotEffect,
-                OneShotCastEffect {
-                    handle,
-                    start_delay: impact_delay,
-                },
-            ));
         }
     }
 }
@@ -2559,6 +2532,7 @@ pub fn apply_pending_hits(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assets::textdata::skilleffect::parse_skilleffect;
     use crate::plugins::error_text::refusals_told;
 
     /// A skilldata row from its columns, read the way the table reads it.
@@ -2867,6 +2841,47 @@ mod tests {
         );
     }
 
+    /// A blow takes the place of the one before it, and waits only for a cast to end.
+    #[test]
+    fn a_blow_waits_for_a_cast_but_for_no_other_blow() {
+        use crate::plugins::player::{ClipPriority, OneShotAttack};
+
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<PendingSwings>()
+            .add_message::<SkillSwing>()
+            .add_message::<AttackSwing>()
+            .add_systems(Update, advance_pending_swings);
+        let body = app.world_mut().spawn_empty().id();
+        let owner = app.world_mut().spawn_empty().add_child(body).id();
+
+        // The blows that go out, by whether they waited, while the body plays a clip of
+        // that rank and the server tells of one more blow, or of none.
+        let mut go_out = |playing: ClipPriority, one_more: bool| {
+            let world = app.world_mut();
+            world.entity_mut(body).insert(OneShotAttack(playing));
+            if one_more {
+                let blow = AttackSwing {
+                    owner,
+                    skill: None,
+                    popups: Vec::new(),
+                    replay_clip: true,
+                    waited: false,
+                };
+                let mut pending = world.resource_mut::<PendingSwings>();
+                pending.offer(PendingSwing::Attack(blow), 0.0);
+            }
+            app.update();
+            let mut blows = app.world_mut().resource_mut::<Messages<AttackSwing>>();
+            blows.drain().map(|blow| blow.waited).collect::<Vec<_>>()
+        };
+        assert_eq!(go_out(ClipPriority::Action, true), [false]);
+        assert_eq!(go_out(ClipPriority::Reaction, true), [false]);
+        assert!(go_out(ClipPriority::Cast, true).is_empty());
+        assert!(go_out(ClipPriority::Cast, false).is_empty());
+        assert_eq!(go_out(ClipPriority::Action, false), [true]);
+    }
+
     /// Two casters never block each other — the queue is per body.
     #[test]
     fn casters_queue_independently() {
@@ -3063,6 +3078,52 @@ mod tests {
         // a skill with no reuse delay can never be on cooldown
         assert_eq!(replay_remaining_ms(5_000, 0), 0);
         assert_eq!(replay_remaining_ms(0, 3_000), 0);
+    }
+
+    /// The swing of `BITE_CLON`, a copy of `BITE` with times of its own. `BITE` has these
+    /// clips: ready, wait, shot.
+    fn copied_swing(clips: [&str; 3]) -> OnlineSwingSpec {
+        let row = |code: &str, original: &str, casting: &str| {
+            let mut row = vec![String::from("0"); 119];
+            row[3] = code.into();
+            row[5] = "xxx".into(); // no group
+            row[6] = original.into();
+            row[11] = "200".into();
+            row[12] = casting.into();
+            skill_row(row)
+        };
+        let bite = (3, row("BITE", "0", "500"));
+        let copy = (4, row("BITE_CLON", "3", "700"));
+        let skills = ClientSkillData::from_rows([bite, copy]);
+        let mut aniset = [""; 27];
+        aniset[0] = "1";
+        aniset[2] = "BITE";
+        aniset[7..10].copy_from_slice(&clips);
+        let sheet = format!("#section\tskillaniset2\n{}", aniset.join("\t"));
+        let effects = ClientSkillEffects::from_table(parse_skilleffect(&sheet).unwrap());
+        resolve_online_swing(4, &skills, &effects).unwrap()
+    }
+
+    /// `skilleffect.txt` has nothing under the name of a copy, so it is shown as its original
+    /// is. The times stay its own.
+    #[test]
+    fn a_copied_skill_looks_like_its_original() {
+        let swing = copied_swing(["ANI_READY01", "ANI_WAIT01", "ANI_ATTACK2"]);
+        assert_eq!(swing.codename, "BITE");
+        assert_eq!(swing.anim_type, slot_to_anim_type("ANI_ATTACK2"));
+        assert_eq!((swing.charge_secs, swing.preparing_secs), (0.9, 0.2));
+    }
+
+    /// A shot with no clip before it starts at once, for the wind-up is in the shot.
+    #[test]
+    fn only_a_clip_before_the_shot_holds_it_back() {
+        let wind_up = |clips| {
+            let swing = copied_swing(clips);
+            (swing.charge_secs, swing.preparing_secs)
+        };
+        assert_eq!(wind_up(["none", "none", "ANI_ATTACK2"]), (0.0, 0.0));
+        assert_eq!(wind_up(["ANI_READY01", "none", "ANI_ATTACK2"]), (0.9, 0.2));
+        assert_eq!(wind_up(["none", "ANI_WAIT01", "ANI_ATTACK2"]), (0.9, 0.2));
     }
 
     /// An app that casts from these rows, their ids from 1 on.

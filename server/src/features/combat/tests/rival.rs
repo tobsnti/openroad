@@ -1,12 +1,15 @@
 //! Characters in the suits of the jobs: a thief against who is none.
 
 use packets::agent::entity_spawn::SpawnKind;
+use packets::agent::job::{Job, JobProgress};
 
 use super::foes::{crowd, refused, OF_17};
 use super::kill::levels;
 use crate::companion::entity;
+use crate::features::jobs::{has_job, trades_safely};
 use crate::features::testing::fight::attack;
-use crate::features::testing::transport::{add_transport, transport_is_out, SUITS};
+use crate::features::testing::scene::TRADE_GOOD;
+use crate::features::testing::transport::{add_trade_good, add_transport, transport_is_out, SUITS};
 use crate::features::testing::{frames, send, steps};
 use crate::outfit::SUIT_SLOT;
 use crate::store::Item;
@@ -18,6 +21,7 @@ fn suited(suits: &[u32]) -> (World, Vec<(SessionId, u32)>) {
     let mut refdata = levels();
     refdata.add_levels(OF_17).unwrap();
     add_transport(&mut refdata, "1");
+    add_trade_good(&mut refdata);
     let (mut world, cast) = crowd(refdata, &[], &vec![0; suits.len()]);
     for (&(_, uid), suit) in cast.iter().zip(suits) {
         let worn = &mut world.player_mut(uid).unwrap().character.equipment;
@@ -84,4 +88,29 @@ fn a_foe_strikes_the_transport_of_a_trader() {
     steps(&mut world, 3 * STEPS_PER_SECOND);
     let dead = world.companion(transport).is_none_or(|pet| pet.hp == 0);
     assert!(dead);
+}
+
+/// No thief strikes a trader on a safe trade or its transport, nor does that one strike a
+/// thief. A hunter still does [F OpenVSRO, e404152d5].
+#[test]
+fn a_thief_leaves_a_safe_trade_alone() {
+    let (mut world, cast) = suited(&SUITS);
+    let goods = vec![Item::new(0, TRADE_GOOD, 1)];
+    let transport = transport_is_out(&mut world, cast[0], goods);
+    let [(trader, uid), (thief, foe), (hunter, _)] = cast[..] else {
+        panic!("three characters");
+    };
+    world.act(|world| {
+        let new = JobProgress {
+            level: 1,
+            experience: 0,
+        };
+        has_job(world, uid, Job::Trader, new);
+        trades_safely(world, uid);
+    });
+    for target in [uid, transport] {
+        assert_eq!(refused(&mut world, thief, attack(target)), Some(0x3024));
+    }
+    assert_eq!(refused(&mut world, trader, attack(foe)), Some(0x3006));
+    assert_eq!(refused(&mut world, hunter, attack(foe)), None);
 }

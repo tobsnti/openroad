@@ -37,9 +37,10 @@ use bevy::ui_widgets::{Activate, Button, ButtonPlugin, TextInput};
 use bevy::window::PrimaryWindow;
 use packets::agent::character_data::{InventoryItem, ItemTypeData};
 
+use super::academy::AcademyWindowState;
 use super::community::letter_sub::LetterSubRoot;
 use super::community::model::{CommunityState, LetterSubWindow, Receivers};
-use super::community::notice_write::{GuildNoticeWrite, GuildNoticeWriteRoot};
+use super::community::notice_write::{GuildNoticeWrite, GuildNoticeWriteRoot, NoticeOf};
 use super::context_menu::{ContextMenuOwner, ContextMenuRoot};
 use super::cos::unsummon_confirm::{CosUnsummonConfirm, CosUnsummonDialog};
 use super::exchange::model::ExchangeState;
@@ -357,7 +358,7 @@ pub(crate) fn reached(server: &mut TcpStream, opcode: u16) -> Vec<Vec<u8>> {
 pub(crate) fn typing_app() -> App {
     use bevy::app::TaskPoolPlugin;
     use bevy::clipboard::ClipboardPlugin;
-    use bevy::input_focus::InputDispatchPlugin;
+    use bevy::input_focus::{InputDispatchPlugin, InputFocusVisible};
     use bevy::picking::events::{PointerRelease, PointerState};
     use bevy::text::{apply_text_edits, FontCx, LayoutCx};
     use bevy::time::TimePlugin;
@@ -379,6 +380,7 @@ pub(crate) fn typing_app() -> App {
     .add_message::<Ime>()
     .add_message::<PointerRelease>()
     .init_resource::<InputFocus>()
+    .init_resource::<InputFocusVisible>()
     .init_resource::<PointerState>()
     .init_resource::<UiScale>()
     .init_resource::<FontCx>()
@@ -501,14 +503,7 @@ pub(crate) fn squeezed_picture(app: &mut App) -> Option<String> {
 }
 
 /// Windows that still write smaller than the original.
-const SMALL_WORDS: [&str; 6] = [
-    "alchemy",
-    "alchemy_grant",
-    "collection",
-    "party",
-    "party_form",
-    "party_matching",
-];
+const SMALL_WORDS: [&str; 3] = ["party", "party_form", "party_matching"];
 
 /// The words under `roots` that a player cannot read or that do not stand where they were put. The
 /// original writes in 12 and in 11, never smaller. And a line that may not break is as wide as its
@@ -536,9 +531,8 @@ fn misset_words(app: &mut App, roots: &[(String, i32)]) -> Vec<String> {
 /// show something while open, or the test opened nothing. All it shows must lie
 /// over what stands on the screen all the time, or that takes its clicks. And
 /// nothing in it may be [`deaf`], [push a picture in](squeezed_picture) or
-/// [stretch its ground](stretches_a_ground), but for the appraisal, whose ground
-/// is a `CIFStatic`. A question that Enter answers is one Escape takes back, or
-/// the key closes the window behind it.
+/// [stretch its ground](stretches_a_ground). A question that Enter answers is one
+/// Escape takes back, or the key closes the window behind it.
 fn open_and_close(window: &str, set_open: impl Fn(&mut World, bool)) {
     let mut app = hud_app();
     app.update();
@@ -565,7 +559,7 @@ fn open_and_close(window: &str, set_open: impl Fn(&mut World, bool)) {
     let deaf = deaf(&mut app);
     assert!(deaf.is_empty(), "`{window}` is deaf there: {deaf:?}");
     assert!(
-        window == "academy_appraisal" || !stretches_a_ground(&mut app),
+        !stretches_a_ground(&mut app),
         "`{window}` stretches the ground of a box"
     );
     assert_eq!(squeezed_picture(&mut app), None, "`{window}` pushes it in");
@@ -611,15 +605,13 @@ macro_rules! open_flag {
     )*};
 }
 
-// Not here, though they carry `open` too: the enchant box and the world map
-// draw only from PK2 data (their 2dt descriptor, `worldmap_mapinfo`). The boxes
+// Not here, though they carry `open` too: the enchant box, the stall network and
+// the world map draw only from PK2 data (their `.2dt`, `worldmap_mapinfo`). The boxes
 // of `message_box.rs` do too (`ifmessagebox.txt`) and have tests of their own.
 open_flag! {
     academy: super::academy::AcademyWindowState,
-    academy_appraisal: super::academy_appraisal::AcademyAppraisalState,
     action: super::action::ActionWindowState,
     alchemy: super::alchemy::model::AlchemyState,
-    alchemy_grant: super::alchemy::grant::GrantState,
     appearance_change: super::appearance_change::AppearanceChangeState,
     auto_potion: super::autopotion::model::AutoPotionState,
     character_info: super::character_info::model::CharacterInfoState,
@@ -629,13 +621,11 @@ open_flag! {
     game_guide: super::game_guide::GameGuideWindowState,
     inventory: super::inventory::model::InventoryState,
     item_mall: super::item_mall::ItemMallState,
-    item_mall_shop: super::item_mall::shop::MallShopState,
     party: super::party::model::PartyWindowState,
     party_matching: super::party_matching::model::PartyMatchState,
     quest: super::quest::model::QuestWindowState,
     skill_window: super::skill_window::model::SkillWindowState,
     stall: super::stall::model::StallState,
-    stall_network: super::stall_network::StallNetworkState,
 }
 
 /// One's own stall has buttons that a visitor's does not.
@@ -699,7 +689,15 @@ fn quest_reward_confirm() {
 fn guild_notice() {
     open_and_close_over::<GuildNoticeWriteRoot>("guild_notice", |world, open| {
         world.resource_mut::<CommunityState>().open = open;
-        world.resource_mut::<GuildNoticeWrite>().0 = open;
+        world.resource_mut::<GuildNoticeWrite>().0 = open.then_some(NoticeOf::Guild);
+    });
+}
+
+#[test]
+fn academy_notice() {
+    open_and_close_over::<GuildNoticeWriteRoot>("academy_notice", |world, open| {
+        world.resource_mut::<AcademyWindowState>().open = open;
+        world.resource_mut::<GuildNoticeWrite>().0 = open.then_some(NoticeOf::Academy);
     });
 }
 

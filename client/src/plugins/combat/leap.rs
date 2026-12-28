@@ -122,8 +122,8 @@ pub(super) fn trail_leaps(
             continue;
         };
         let leaps = net.get(*source).and_then(|who| leaping.get(who).ok());
-        let skill = tables.skill_data.get(&(*skill_id as i32));
-        let effects = skill.and_then(|row| tables.skill_effects.get(row.basic_group()?));
+        let look = tables.skill_data.look(*skill_id);
+        let effects = look.and_then(|look| tables.skill_effects.get(look));
         let (Some((leap, children)), Some(effects)) = (leaps, effects) else {
             continue;
         };

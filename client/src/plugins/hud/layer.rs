@@ -23,8 +23,10 @@ pub const DEBUG: GlobalZIndex = GlobalZIndex(i32::MIN);
 pub const LIGHTNING: GlobalZIndex = GlobalZIndex(0);
 /// The names over the heads.
 pub const NAMEPLATE: GlobalZIndex = above(LIGHTNING);
+/// The own name, the target's and the one under the cursor.
+pub const OWN_NAMEPLATE: GlobalZIndex = above(NAMEPLATE);
 /// What only tells: speech bubbles, system messages, the score of an arena.
-pub const MESSAGE: GlobalZIndex = above(NAMEPLATE);
+pub const MESSAGE: GlobalZIndex = above(OWN_NAMEPLATE);
 /// The numbers that rise from a hit.
 pub const DAMAGE: GlobalZIndex = above(MESSAGE);
 /// What stands on the screen all the time: chat, underbar, minimap, the panels

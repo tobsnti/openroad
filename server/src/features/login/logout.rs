@@ -5,6 +5,8 @@
 //! by where in its second the request falls: the vSRO server answered 52 of
 //! 52 captured requests `01 05 <mode>` and sent 0x300A 4.04 to 5.15 s after
 //! 51 of them (`packet_dump/0xb005.log`, `0x300a.log`) [V capture, peer vSRO].
+//! Whose transport carries trade goods waits for a minute, in which it can be
+//! robbed [F OpenVSRO, e404152d5: CGObjPC::Logout].
 //! A working return scroll refuses the request with the original's code for
 //! a character in a teleport, and a module may with its own
 //! ([`Registrar::bars_logout`]).
@@ -17,6 +19,7 @@ use packets::agent::ingame::{
 };
 use packets::Packet;
 
+use crate::features::travel::api::scroll_works;
 use crate::registrar::{Phases, Registrar};
 use crate::tick::Stage;
 use crate::world::{Phase, Reason, SessionId, World};
@@ -27,8 +30,7 @@ pub(crate) fn register(r: &mut Registrar) {
     r.handle(cancel, Phases::GAME);
     r.timer(Stage::Timers, tend);
     r.dimension("logout", |world, uid| {
-        let counts = world.state::<Countdowns>().0.contains_key(&uid);
-        if counts {
+        if counts_down(world, uid) {
             COUNTS_DOWN
         } else {
             IN_WORLD
@@ -38,6 +40,8 @@ pub(crate) fn register(r: &mut Registrar) {
 
 /// The beats a logout counts down.
 const COUNTDOWN: u8 = 5;
+/// The same with trade goods in the transport.
+const COUNTDOWN_WITH_GOODS: u8 = 60;
 
 /// The original's values of the logout dimension (`server/data/msgfilter.tsv`).
 const IN_WORLD: u8 = 1;
@@ -47,13 +51,18 @@ const COUNTS_DOWN: u8 = 4;
 #[derive(Default)]
 struct Countdowns(BTreeMap<u32, u64>);
 
+/// Whether the character `uid` is about to log out.
+pub(crate) fn counts_down(world: &World, uid: u32) -> bool {
+    world.state::<Countdowns>().0.contains_key(&uid)
+}
+
 /// 0x7005: the countdown starts, and the answer echoes the request's mode.
 /// While it counts, only the cancel, chat and item use come through. An open
 /// trade is over before the answer (both clients of 2026-08-20 got 0x3088
 /// `2b18` first) [V capture, peer vSRO].
 fn request(world: &mut World, session: SessionId, request: LogoutRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
-    let teleports = world.scroll_works(uid).then_some(LOGOUT_ERROR_IN_TELEPORT);
+    let teleports = scroll_works(world, uid).then_some(LOGOUT_ERROR_IN_TELEPORT);
     let error = world.logout_barred(uid).or(teleports);
     let answer = if error.is_some() {
         LogoutResponse {
@@ -64,11 +73,17 @@ fn request(world: &mut World, session: SessionId, request: LogoutRequest) -> Res
         }
     } else {
         world.interrupt(uid);
-        let end = world.beat_after(uid, COUNTDOWN);
+        let has_goods = world.cargo(uid).is_some_and(|cargo| cargo.scale > 0);
+        let countdown = if has_goods {
+            COUNTDOWN_WITH_GOODS
+        } else {
+            COUNTDOWN
+        };
+        let end = world.beat_after(uid, countdown);
         world.state_mut::<Countdowns>().0.insert(uid, end);
         LogoutResponse {
             result: 1,
-            countdown: Some(COUNTDOWN),
+            countdown: Some(countdown),
             mode: Some(request.mode),
             error: None,
         }

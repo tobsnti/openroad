@@ -104,6 +104,16 @@ pub enum SpawnKind {
     Structure {
         tail: [u8; 12],
     },
+    /// A gate, a tower or another structure of a fortress [F OpenVSRO, e404152d5].
+    /// `place` is the number of its place in `eventzonedata`, `state` its bits
+    /// [`STRUCTURE_DESTROYED`] and [`STRUCTURE_OPEN`]. `guild` is whose command post it is,
+    /// by number and name.
+    SiegeStructure {
+        hp: u32,
+        place: u32,
+        state: u16,
+        guild: Option<(u32, String)>,
+    },
     /// What a skill leaves on the ground, a trap or a circle; its `ref_id` is
     /// [`NO_MODEL`]. The original writes 0x54 as `unknown` [F OpenVSRO, e404152d5],
     /// its meaning is [U].
@@ -116,11 +126,16 @@ pub enum SpawnKind {
 /// The `ref_id` of what has no model [F OpenVSRO, e404152d5].
 pub const NO_MODEL: u32 = u32::MAX;
 
+/// The bits of a fortress structure's state; only a gate can be open
+/// [F OpenVSRO, e404152d5].
+pub const STRUCTURE_DESTROYED: u16 = 1;
+pub const STRUCTURE_OPEN: u16 = 2;
+
 /// The bytes of a player record that the original client reads
 /// [V original handler]. The first five stand before the equipment, with the
-/// names they have in the original [F OpenVSRO, e404152d5]. But for the job,
-/// [`Self::fighting`] and [`Self::outfit_seconds`] the meanings of the others are
-/// [U], so each is named by its place in the record.
+/// names they have in the original [F OpenVSRO, e404152d5]. But for the marks by the
+/// name ([`name_flags`](crate::agent::name_flags)), the job, [`Self::fighting`], [`Self::trade_stage`] and [`Self::outfit_seconds`] the meanings of
+/// the others are [U], so each is named by its place in the record.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlayerBytes {
     /// The height and the volume of the body, as in `CharacterCreate::scale`.
@@ -141,8 +156,11 @@ pub struct PlayerBytes {
     /// kind 8 of 0x30BF (14 of 14 records with such a frame within 25 s)
     /// [V capture, peer vSRO].
     pub fighting: u8,
-    /// The bytes before and after the interact mode.
-    pub around_mode: [u8; 2],
+    /// The byte before the interact mode.
+    pub before_mode: u8,
+    /// How much the goods on its transport count, as in
+    /// [`TradeStageUpdate`](crate::agent::job::TradeStageUpdate) [F OpenVSRO, e404152d5].
+    pub trade_stage: u8,
     /// How long the change of its cape still takes, 0 for no change
     /// [F OpenVSRO, e404152d5].
     pub outfit_seconds: u8,
@@ -336,6 +354,11 @@ pub enum RefType {
     /// A gate building (teleportbuilding.txt ref) — a fixed structure record,
     /// not a character body.
     Structure,
+    /// A structure of a fortress (characterdata `1/2/5/tid4`). A command post, TypeID4 5,
+    /// has its guild at the end.
+    SiegeStructure {
+        command_post: bool,
+    },
     /// Not found in any table — record layout unknown, so the batch must stop.
     Unknown,
 }
@@ -634,6 +657,9 @@ fn parse_spawn_record(r: &mut Reader, resolver: &impl RefResolver) -> Option<Spa
             named,
         } => parse_item(r, ref_id, equipment, gold, named),
         RefType::Structure => parse_structure(r, ref_id),
+        RefType::SiegeStructure { command_post } => {
+            parse_siege_structure(r, ref_id, command_post, resolver)
+        }
         RefType::Unknown => None,
     }
 }
@@ -663,6 +689,31 @@ fn parse_structure(r: &mut Reader, ref_id: u32) -> Option<SpawnedEntity> {
         interaction: None,
         kind: SpawnKind::Structure { tail },
     })
+}
+
+/// The record of a fortress structure: that of an NPC, with three values before it and the
+/// guild of a command post behind it [F OpenVSRO, e404152d5].
+fn parse_siege_structure(
+    r: &mut Reader,
+    ref_id: u32,
+    command_post: bool,
+    resolver: &impl RefResolver,
+) -> Option<SpawnedEntity> {
+    let (hp, place, state) = (r.u32()?, r.u32()?, r.u16()?);
+    let npc = parse_character(r, ref_id, None, resolver)?;
+    let number = if command_post { r.u32()? } else { 0 };
+    let guild = if number != 0 {
+        Some((number, r.string()?))
+    } else {
+        None
+    };
+    let kind = SpawnKind::SiegeStructure {
+        hp,
+        place,
+        state,
+        guild,
+    };
+    Some(SpawnedEntity { kind, ..npc })
 }
 
 /// The record of what a skill leaves on the ground [F OpenVSRO, e404152d5].
@@ -717,9 +768,9 @@ fn parse_player(r: &mut Reader, ref_id: u32, resolver: &impl RefResolver) -> Opt
     let riding = r.u8()?;
     bytes.fighting = r.u8()?;
     let riding_uid = if riding == 1 { Some(r.u32()?) } else { None };
-    let before_mode = r.u8()?;
+    bytes.before_mode = r.u8()?;
     let interact_mode = r.u8()?;
-    bytes.around_mode = [before_mode, r.u8()?];
+    bytes.trade_stage = r.u8()?;
     // guildless players send an empty name here, not an absent block
     let mut worn = equipment.iter();
     let (guild, guild_after_name, guild_tail) =
@@ -1879,6 +1930,40 @@ mod test {
         assert_eq!(written.as_deref(), Some(&raw[..]));
     }
 
+    /// An open gate of Jangan at its place 88, then the command post of guild 7.
+    /// Witness: OpenVSRO alone, server and client, `[F OpenVSRO, e404152d5]`; no capture
+    /// has a structure.
+    #[test]
+    fn reads_and_writes_the_structures_of_a_fortress() {
+        const GATE: u32 = 19504;
+        const POST: u32 = 19544;
+        // the rest of an NPC, without a text or talk options
+        let npc = |body: Body, uid| body.u32(uid).pos_move_state(0x60A8, 1.0, 2.0, 3.0, 0).u8(0);
+        let gate = Body::default().u32(GATE).u32(936_000).u32(88).u16(2);
+        let post = npc(gate, 11).u32(POST).u32(300_000).u32(127).u16(0);
+        let raw = npc(post, 12).u32(7).string("Khan").0;
+        let siege = |command_post| RefType::SiegeStructure { command_post };
+        let res = resolver(&[(GATE, siege(false)), (POST, siege(true))]);
+        let parsed = parse_group_spawn(&raw, true, 2, &res);
+        assert_eq!(parsed.end, raw.len());
+        let told = |s: &SpawnedEntity| (s.unique_id, s.kind.clone());
+        let kinds: Vec<_> = parsed.spawns.iter().map(told).collect();
+        let gate = SpawnKind::SiegeStructure {
+            hp: 936_000,
+            place: 88,
+            state: STRUCTURE_OPEN,
+            guild: None,
+        };
+        let post = SpawnKind::SiegeStructure {
+            hp: 300_000,
+            place: 127,
+            state: 0,
+            guild: Some((7, "Khan".into())),
+        };
+        assert_eq!(kinds, [(11, gate), (12, post)]);
+        assert_eq!(write_group_spawn(&parsed.spawns, &res), Some(raw));
+    }
+
     /// The shared NPC head of a COS record (uid + position/movement/state +
     /// empty talk block), ready for the kind-specific owner tail.
     fn cos_head(ref_id: u32, uid: u32) -> Body {
@@ -2185,7 +2270,8 @@ mod test {
             job_level: 8,
             after_job: 9,
             fighting: 10,
-            around_mode: [11, 12],
+            before_mode: 11,
+            trade_stage: 12,
             outfit_seconds: 28,
             tail: 29,
         };

@@ -378,7 +378,7 @@ pub fn cancel_drop_confirm(
     mut confirm: ResMut<DropConfirm>,
     mut consumed: ResMut<crate::plugins::hud::focus::EscConsumed>,
 ) {
-    if !keys.just_pressed(KeyCode::Escape) || confirm.prompt.is_none() {
+    if !crate::plugins::hud::focus::esc_pressed(&keys) || confirm.prompt.is_none() {
         return;
     }
     if !consumed.claim() {

@@ -1,7 +1,8 @@
+use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy::text::EditableText;
 use bevy::ui::{InteractionDisabled, Pressed};
-use bevy::ui_widgets::Activate;
+use bevy::ui_widgets::{Activate, Button};
 use crossbeam::channel::{Receiver, TryRecvError};
 use mac_address::get_mac_address;
 
@@ -377,12 +378,26 @@ pub fn on_agent_login_response(
 /// the click cannot drift apart. Without this the pre-game had exactly one
 /// key handler in fourteen files, and the tab ring could not reach Connect at
 /// all — you could not log in without a mouse.
+///
+/// A focused button presses itself on Enter (`bevy_ui_widgets` 0.20.1,
+/// `button.rs:39-58`), so with the focus on a button this one stays out;
+/// otherwise Connect is pressed twice. Numpad Enter is not the widget's key,
+/// so it still goes through here.
 pub fn enter_presses_connect(
     keys: Res<ButtonInput<KeyCode>>,
+    focus: Option<Res<InputFocus>>,
+    buttons: Query<(), With<Button>>,
     connect_button: Query<Entity, (With<ConnectButton>, Without<InteractionDisabled>)>,
     mut commands: Commands,
 ) {
-    if !keys.just_pressed(KeyCode::Enter) && !keys.just_pressed(KeyCode::NumpadEnter) {
+    let numpad = keys.just_pressed(KeyCode::NumpadEnter);
+    if !keys.just_pressed(KeyCode::Enter) && !numpad {
+        return;
+    }
+    let on_a_button = focus
+        .and_then(|focus| focus.get())
+        .is_some_and(|focused| buttons.contains(focused));
+    if on_a_button && !numpad {
         return;
     }
     let Ok(entity) = connect_button.single() else {
@@ -603,5 +618,65 @@ mod connect_click_test {
             let button = app.world().entity(connect);
             assert!(!button.contains::<InteractionDisabled>(), "result {result}");
         }
+    }
+
+    /// The login form with the focus on Connect (where the tab ring puts it),
+    /// after Enter on the keyboard: what the widget and the key system did.
+    fn enter_on_focused_connect(shard: Option<u16>) -> (App, Entity, TcpStream) {
+        use bevy::input::keyboard::{Key, KeyboardInput};
+        use bevy::input::{ButtonState, InputPlugin};
+        use bevy::input_focus::{FocusCause, InputDispatchPlugin, InputFocusPlugin};
+        use bevy::window::{PrimaryWindow, Window};
+
+        let (mut app, connect) = login_form(shard, true);
+        let (gateway, peer) = spawn_live_gateway(app.world_mut());
+        app.add_plugins((
+            InputPlugin,
+            InputFocusPlugin,
+            InputDispatchPlugin,
+            bevy::ui_widgets::ButtonPlugin,
+        ))
+        .add_systems(Update, enter_presses_connect);
+        let window = app
+            .world_mut()
+            .spawn((Window::default(), PrimaryWindow))
+            .id();
+        app.world_mut().entity_mut(connect).insert(Button);
+        app.update();
+        app.world_mut()
+            .resource_mut::<InputFocus>()
+            .set(connect, FocusCause::Navigated);
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::Enter,
+            logical_key: Key::Enter,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window,
+        });
+        app.update();
+        (app, gateway, peer)
+    }
+
+    /// Enter on a focused Connect is the button's own key (`bevy_ui_widgets`
+    /// `button.rs:39-58`); `enter_presses_connect` used to press it a second
+    /// time. Without a server picked, that said the line twice.
+    #[test]
+    fn enter_on_a_focused_connect_presses_it_once() {
+        let (app, _gateway, _peer) = enter_on_focused_connect(None);
+        assert_eq!(lines(&app), [SELECT_A_SERVER_FIRST]);
+    }
+
+    /// And with a server, one login request leaves.
+    #[test]
+    fn enter_on_a_focused_connect_sends_one_login() {
+        let (app, gateway, _peer) = enter_on_focused_connect(Some(64));
+        let sent = app
+            .world()
+            .get::<SilkroadConnection>(gateway)
+            .expect("the gateway is still live")
+            .queued();
+        let logins = sent.iter().filter(|(opcode, _)| *opcode == 0x6102).count();
+        assert_eq!(logins, 1, "{sent:?}");
     }
 }
