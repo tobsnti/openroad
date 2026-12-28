@@ -3,7 +3,8 @@
 
 use packets::agent::inventory::{
     CargoBuyRequest, CargoSellRequest, InventoryOperationRequest, InventoryOperationResult,
-    StoreBuyBackRequest, StoreBuyRequest, StoreSellRequest,
+    StoreBuyBackRequest, StoreBuyBackResponse, StoreBuyRequest, StoreSellRequest,
+    BUYBACK_SLOT_NONE,
 };
 use packets::agent::market::{
     GoodsPrice, GoodsPricesUpdate, GoodsRate, GoodsRatesRequest, GoodsRatesResponse,
@@ -155,13 +156,13 @@ impl Town {
     }
 
     /// What Hero is told when he sold `quantity` of slot 0, and has `gold` then.
-    fn sold(&self, quantity: u16, gold: u64, number: u8) -> [Frame; 2] {
+    fn sold(&self, quantity: u16, gold: u64) -> [Frame; 2] {
         let sold = InventoryOperationResult::SellFromPet {
             cos_unique_id: self.transport,
             slot: 0,
             quantity,
             npc_unique_id: npc(&self.world, BUYER),
-            number,
+            number: BUYBACK_SLOT_NONE,
         };
         [has(gold), wire(answer(Ok(sold)))]
     }
@@ -236,27 +237,33 @@ fn silk_goes_from_one_town_to_the_other() {
     assert_eq!(town.open(BUYER), agreed);
     steps(&mut town.world, 1);
     assert_eq!(frames(&mut town.world, town.hero.0), [pays(200)]);
-    let four = town.sold(4, 800, 1);
+    let four = town.sold(4, 800);
     assert_eq!(town.sell(BUYER, 0, 4), [&[pays(198)], &four[..]].concat());
-    let six = town.sold(6, 800 + 6 * 198, 2);
+    let six = town.sold(6, 800 + 6 * 198);
     assert_eq!(town.sell(BUYER, 0, 6), [&[pays(195)], &six[..]].concat());
     let kiro = frames(&mut town.world, town.kiro.0);
     assert_eq!(kiro, [pays(198), pays(195)]);
     assert!(town.cargo().is_empty());
 
-    // It comes back into the bag of the character, who can sell it from there.
+    // Nothing of it can be bought back.
     let npc_unique_id = npc(&town.world, BUYER);
-    town.ask(StoreBuyBackRequest {
+    let back = StoreBuyBackRequest {
         npc_unique_id,
         index: 0,
-    });
-    assert_eq!(unnumbered(&town.hero().bag), [silk(13, 4)]);
+    };
+    let not_in_the_list = StoreBuyBackResponse {
+        result: 2,
+        error: Some(0x18D3),
+    };
+    assert_eq!(town.ask(back), [wire(not_in_the_list)]);
+
+    town.hero().bag = vec![silk(13, 4)];
     town.ask(InventoryOperationRequest::Sell(StoreSellRequest {
         slot: 13,
         quantity: 4,
         npc_unique_id,
     }));
-    assert_eq!(town.hero().gold, 6 * 198 + 4 * 195);
+    assert_eq!(town.hero().gold, 800 + 6 * 198 + 4 * 195);
 }
 
 /// The menu of a trader keeps a character in its place only if the trader has rates.

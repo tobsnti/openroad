@@ -516,6 +516,20 @@ impl ItemDataRow {
         (self.can_sell != 0).then_some(self.sell_price)
     }
 
+    /// Whether a store gives the item back to who sold it there: no costume, no pet and no
+    /// trade good, and nothing of some quests and events [F OpenVSRO, e404152d5].
+    pub fn can_be_bought_back(&self) -> bool {
+        const GONE: [&str; 5] = [
+            "ITEM_QNO",
+            "ITEM_QTUTORIAL",
+            "ITEM_QSP",
+            "ITEM_QCX",
+            "ITEM_ETC_E",
+        ];
+        let is_gone = matches!(self.type_ids, [3, 1, 13, _] | [3, 2, ..] | [3, 3, 8, _]);
+        !is_gone && !GONE.iter().any(|name| self.code_name.starts_with(name))
+    }
+
     /// Origin column: 0 = Chinese, 1 = European (equipment tooltip race line).
     pub fn country(&self) -> Option<u32> {
         Some(self.country)
@@ -800,6 +814,24 @@ mod test {
             parse_row(fields).decay_time_ms()
         };
         assert_eq!((decay("180000"), decay("0")), (Some(180000), None));
+    }
+
+    #[test]
+    fn costumes_pets_goods_and_event_items_are_sold_for_good() {
+        let comes_back = |name: &str, type_ids: [u8; 4]| {
+            let mut fields = zeros();
+            fields[2] = String::from(name);
+            for (field, id) in fields[9..13].iter_mut().zip(type_ids) {
+                *field = id.to_string();
+            }
+            parse_row(fields).can_be_bought_back()
+        };
+        assert!(comes_back("ITEM_CH_SWORD_01_A", [3, 1, 6, 2]));
+        assert!(comes_back("ITEM_ETC_HP_POTION_01", [3, 3, 1, 1]));
+        assert!(!comes_back("ITEM_MALL_AVATAR_M_01", [3, 1, 13, 2]));
+        assert!(!comes_back("ITEM_COS_P_FLUTE", [3, 2, 1, 1]));
+        assert!(!comes_back("ITEM_ETC_TRADE_CH_01", [3, 3, 8, 1]));
+        assert!(!comes_back("ITEM_ETC_E051003_GARLIC", [3, 3, 1, 1]));
     }
 
     #[test]

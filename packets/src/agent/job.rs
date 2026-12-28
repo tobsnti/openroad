@@ -153,6 +153,13 @@ pub struct JobProgress {
     pub experience: u32,
 }
 
+/// 0x30E6 — server → client: how far the player came in its job, each time that changed.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct JobProgressUpdate {
+    pub job: u8,
+    pub progress: JobProgress,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,6 +234,8 @@ mod tests {
             hunter,
         };
         both_ways(known, &[1, 1, 16, 0, 0, 0, 2, 32, 0, 0, 0, 3, 48, 0, 0, 0]);
+        let (job, progress) = (Job::Thief as u8, thief);
+        both_ways(JobProgressUpdate { job, progress }, &[2, 2, 32, 0, 0, 0]);
         let byte = |byte| Job::from_wire(byte).map(|job| job as u8);
         assert_eq!(
             [0, 1, 2, 3, 4].map(byte),
