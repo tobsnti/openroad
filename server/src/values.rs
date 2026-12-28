@@ -42,6 +42,9 @@ use crate::world::World;
 /// (24 characters with a weapon, all in slot 6) [V capture, peer vSRO].
 pub(crate) const WEAPON_SLOT: u8 = 6;
 
+/// And that of the shield.
+pub(crate) const SHIELD_SLOT: u8 = 7;
+
 /// Hit and parry before the items: 10 plus the level [V original server].
 const HIT_AND_PARRY_BASE: f32 = 10.0;
 
@@ -272,6 +275,16 @@ pub(crate) fn weapon(c: &Character) -> Option<u32> {
     let mut worn = c.equipment.iter();
     worn.find(|item| item.slot == WEAPON_SLOT)
         .map(|item| item.ref_id)
+}
+
+/// The physical defense that the shield of `uid` gives, 0 without one.
+pub(crate) fn shield_defense(world: &World, uid: u32) -> f32 {
+    let equipment = world.player(uid).map(|player| &player.character.equipment);
+    let mut items = equipment.into_iter().flatten();
+    let shield = items.find(|item| item.slot == SHIELD_SLOT);
+    shield.map_or(0.0, |item| {
+        worn(std::slice::from_ref(item), world.refdata()).phy_defense
+    })
 }
 
 /// The sums over the items of `equipment`; the one in the weapon's slot is

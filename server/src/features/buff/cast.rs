@@ -277,24 +277,10 @@ pub(super) fn give(
     }
     let heal = buff.heal.filter(|_| aura.is_none());
     let gives = heal.map(|heal| amounts(world, by, &heal, share));
+    let buff = &fitted(world, uid, *buff);
     if runs {
-        let mut buff = *buff;
-        // With the one it replaces, which ends after this [F OpenVSRO, e404152d5].
-        if let Some(percent) = buff.most_defense {
-            let v = values::now(world, uid);
-            let values = [Value::PhyDefense, Value::MagDefense];
-            let has = [v.phy_defense, v.mag_defense];
-            buff.boosts.limit(values, percent, has);
-        }
-        if let Some(percent) = buff.most_stat {
-            let c = &world.player(uid).expect("it gets it").character;
-            let (strength, intellect) = values::stats(c, &world.boosts(uid));
-            let values = [Value::Strength, Value::Intellect];
-            let has = [strength, intellect].map(f32::from);
-            buff.boosts.limit(values, percent, has);
-        }
         let active = Active {
-            buff,
+            buff: *buff,
             instance,
             since: world.steps(),
             gives: gives.filter(|_| !buff.aura),
@@ -324,6 +310,30 @@ pub(super) fn give(
     if let Some(instance) = link {
         tie(world, by, buff, instance, uid);
     }
+}
+
+/// `buff` with what it adds to the values of `uid`, where that goes by what `uid` has as it
+/// begins: with the one it replaces, which ends after this [F OpenVSRO, e404152d5].
+fn fitted(world: &World, uid: u32, mut buff: Buff) -> Buff {
+    if let Some(percent) = buff.most_defense {
+        let v = values::now(world, uid);
+        let values = [Value::PhyDefense, Value::MagDefense];
+        let has = [v.phy_defense, v.mag_defense];
+        buff.boosts.limit(values, percent, has);
+    }
+    if let Some(percent) = buff.most_stat {
+        let c = &world.player(uid).expect("it gets it").character;
+        let (strength, intellect) = values::stats(c, &world.boosts(uid));
+        let values = [Value::Strength, Value::Intellect];
+        let has = [strength, intellect].map(f32::from);
+        buff.boosts.limit(values, percent, has);
+    }
+    if let Some(percents) = buff.of_shield {
+        let defense = values::shield_defense(world, uid);
+        let part = |percent| (defense * percent as f32 / 100.0).trunc();
+        buff.boosts.trade(percents.map(part));
+    }
+    buff
 }
 
 /// `uid` holds its end of the link `buff` to `partner` from here, and is told so alone

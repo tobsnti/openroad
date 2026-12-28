@@ -314,6 +314,10 @@ pub struct Buff {
     pub most_defense: Option<u32>,
     /// The same for the STR or the INT it adds (the second value of `'stri'` or `'inti'`).
     pub most_stat: Option<u32>,
+    /// How many percent of what the shield of its receiver gives them of physical defense
+    /// it takes from this, and how many it adds to their physical attack (`'spda'`)
+    /// [F OpenVSRO, e404152d5].
+    pub of_shield: Option<[u32; 2]>,
     /// `None` for a heal that works once, and for what has an [`Upkeep`].
     pub dura_ms: Option<u32>,
     /// It runs until its caster ends it or has too few MP for this (`'onff'`).
@@ -983,7 +987,7 @@ impl RefData {
             "heal" | "mwhh" | "mwmh" | "puls" | "resu" => true,
             "curt" | "curl" | "rcur" => true,
             "lnks" | "lkdd" | "lkdr" | "lkag" => true,
-            "onff" | "scls" | "reqc" | "skc" | "ovl2" | "pw" => true,
+            "onff" | "scls" | "reqc" | "skc" | "ovl2" | "pw" | "spda" => true,
             _ => Boosts::reads(key),
         };
         let aura = row.param("efta").is_some();
@@ -1080,6 +1084,10 @@ impl RefData {
             }),
             _ => None,
         };
+        let of_shield = match row.param("spda") {
+            Some(&[defense, attack, ..]) => Some([whole(defense)?, whole(attack)?]),
+            _ => None,
+        };
         let whose = row.targets_dead() == revives.is_some();
         let others = row.targets_ally() && !row.targets_enemy() && whose;
         if !row.is_castable() || row.target_required() && !others {
@@ -1102,6 +1110,7 @@ impl RefData {
             lies,
             most_defense: most("defp", 2),
             most_stat: most("stri", 1).or_else(|| most("inti", 1)),
+            of_shield,
             dura_ms,
             upkeep,
             music,
