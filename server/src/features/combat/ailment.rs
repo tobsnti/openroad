@@ -23,6 +23,7 @@ use super::{blow, target};
 use crate::boosts::{Boosts, Value};
 use crate::features::buff::api as buff;
 use crate::features::movement::api::{halt, update_speeds};
+use crate::monster::Pace;
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::tick::{steps, Stage, STEPS_PER_SECOND};
@@ -42,8 +43,9 @@ pub(super) fn register(r: &mut Registrar) {
         if let Some(motion) = motion(world, uid) {
             state.motion_state = motion;
         }
-        if slowed(world, uid) {
-            state.hwan_speed = 100.0 / SLOWED;
+        let pace = pace(world, uid);
+        if pace != Pace::FULL {
+            state.hwan_speed = 100.0 * pace.lasts;
         }
     });
     r.on_leave(|world, uid| {
@@ -77,32 +79,33 @@ enum Runs {
     /// are against it ([`cure`]).
     Strength { ms: u32, pill: usize },
     /// How long it lasts in ms, its chance in percent, and its level: a tenth of that of
-    /// who brings it, if it is 0 ([`fades`]) [F OpenVSRO, e404152d5].
+    /// who brings it, if it is 0 ([`fades`]) [F OpenVSRO, e404152d5]. Then two for what the
+    /// state does.
     Level,
 }
 
 /// What a state does to who has it.
 enum Effect {
-    /// It takes HP off it every [`TICK`]: by its third argument, and the MAR and the HP
-    /// of who has it.
+    /// It takes HP off it every [`TICK`]: by its value, and the MAR and the HP of who has it.
     Takes(fn(u32, f32, u32) -> u32),
     /// It stands still, also while it thaws ([`THAW`]).
     Freezes,
-    /// It goes at the [`SLOWED`] pace, and what it does lasts that much longer.
-    Slows,
-    /// It has less of its parry, by the third argument in percent.
+    /// It goes and acts at this pace, but of two such states only the slower one counts.
+    Slows(Pace),
+    /// It has less of its parry, by its value in percent.
     Shocks,
+    /// It takes its value every [`TICK`], the last HP too, and who has it has less of both
+    /// its defenses, by its second value in percent.
+    Bleeds,
     /// It stands still, until a hit wakes it ([`rouse`]).
     Stuns,
 }
 
-const SLOWED: f32 = 0.5;
-
 /// The captured fires, of strength 30 and 54 on a monster whose row keeps 40
 /// percent off, burned 14.3 and 25.5 s, but burn 13.5 and 24.0 s here: only 36
 /// percent were kept off there, and why is not known [U]. A poison takes its
-/// argument, but never the last HP. Only fires were captured.
-static KINDS: [Kind; 6] = [
+/// value, but never the last HP. Only fires were captured.
+static KINDS: [Kind; 8] = [
     Kind {
         key: "fz",
         ailment: Ailment::Freezing,
@@ -115,7 +118,10 @@ static KINDS: [Kind; 6] = [
         ailment: Ailment::Frostbite,
         resist: |monster| monster.frostbite,
         runs: Runs::Strength { ms: 250, pill: 1 },
-        effect: Effect::Slows,
+        effect: Effect::Slows(Pace {
+            goes: 0.5,
+            lasts: 2.0,
+        }),
     },
     Kind {
         key: "es",
@@ -137,6 +143,23 @@ static KINDS: [Kind; 6] = [
         resist: |monster| monster.poison,
         runs: Runs::Strength { ms: 1000, pill: 4 },
         effect: Effect::Takes(|damage, _, hp| damage.min(hp - 1)),
+    },
+    Kind {
+        key: "sl",
+        ailment: Ailment::Dull,
+        resist: |monster| monster.slow,
+        runs: Runs::Level,
+        effect: Effect::Slows(Pace {
+            goes: 0.75,
+            lasts: 1.25,
+        }),
+    },
+    Kind {
+        key: "bl",
+        ailment: Ailment::Bleed,
+        resist: |monster| monster.bleeding,
+        runs: Runs::Level,
+        effect: Effect::Bleeds,
     },
     Kind {
         key: "st",
@@ -200,8 +223,8 @@ struct Running {
     /// Its strength or its level.
     strength: u32,
     lasts_ms: u32,
-    /// The third argument of its parameter.
-    argument: u32,
+    /// What the last arguments of its parameter say of its effect.
+    values: [u32; 2],
     /// The character whose hit brought it.
     by: u32,
     ends: u64,
@@ -241,24 +264,24 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
         let arguments = row?.param(kind.key)?;
         let at = |n: usize| arguments.get(n).map_or(0, |argument| *argument as u32);
         let left = 100 - (kind.resist)(&resists).min(100);
-        let (strength, lasts_ms, chance) = match kind.runs {
+        let (strength, lasts_ms, chance, values) = match kind.runs {
             Runs::Strength { ms, .. } => {
                 let strength = boosts.weakened(at(0) * left / 100, kind.ailment);
-                (strength, strength * ms, at(1))
+                (strength, strength * ms, at(1), [at(2), 0])
             }
             Runs::Level => {
                 let own = if at(2) == 0 { level(by) / 10 } else { at(2) };
                 let above = level(uid).saturating_sub(10 * own);
                 let (lasts_ms, chance) = fades(at(0), at(1), above);
                 let chance = boosts.weakened(chance * left / 100, kind.ailment);
-                (own, lasts_ms, chance)
+                (own, lasts_ms, chance, [at(3), at(4)])
             }
         };
         let state = Running {
             kind,
             strength,
             lasts_ms,
-            argument: at(2),
+            values,
             by,
             ends: now + steps(lasts_ms),
             takes_at: now + 1,
@@ -281,6 +304,8 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
         }
         running.retain(|r| !same(r));
         running.push(state);
+        // The order of all that tells of them.
+        running.sort_by_key(|r| r.kind.ailment.bit());
         brought = true;
         match kind.effect {
             Effect::Takes(_) => {}
@@ -292,8 +317,8 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
                 }
             }
             Effect::Stuns => hold(world, uid, state.ends),
-            Effect::Slows => set_pace(world, uid, SLOWED),
-            Effect::Shocks => shocked(world, uid),
+            Effect::Slows(_) => set_pace(world, uid),
+            Effect::Shocks | Effect::Bleeds => tell_values(world, uid),
         }
     }
     if brought {
@@ -387,14 +412,27 @@ pub(super) fn hold(world: &mut World, uid: u32, until: u64) {
     halt(world, uid);
 }
 
-/// `uid` goes and acts at `pace` of its usual speed, also on the way it is on, and who
-/// sees it is told (0x30D0, 0x3200) [F OpenVSRO, e404152d5].
-fn set_pace(world: &mut World, uid: u32, pace: f32) {
+/// At what pace `uid` goes and acts.
+fn pace(world: &World, uid: u32) -> Pace {
+    let slows = |r: &Running| match r.kind.effect {
+        Effect::Slows(pace) => Some(pace),
+        _ => None,
+    };
+    let slower = |a: Pace, b: Pace| if b.goes < a.goes { b } else { a };
+    running(world, uid)
+        .filter_map(slows)
+        .fold(Pace::FULL, slower)
+}
+
+/// `uid` goes and acts at its [`pace`] from here, also on the way it is on, and who sees it
+/// is told (0x30D0, 0x3200) [F OpenVSRO, e404152d5].
+fn set_pace(world: &mut World, uid: u32) {
+    let pace = pace(world, uid);
     let observers = world.observers(uid);
     if let Some(monster) = world.monster_mut(uid) {
         if let Some(walk) = &mut monster.walk {
             walk.from = in_world(monster.position);
-            walk.speed *= pace / monster.pace;
+            walk.speed *= pace.goes / monster.pace.goes;
             walk.steps = 0;
         }
         monster.pace = pace;
@@ -410,13 +448,13 @@ fn set_pace(world: &mut World, uid: u32, pace: f32) {
     }
     let acts = EntityHwanSpeedUpdate {
         unique_id: uid,
-        hwan_speed: 100.0 / pace,
+        hwan_speed: 100.0 * pace.lasts,
     };
     world.broadcast(&observers, Packet::EntityHwanSpeedUpdate(acts));
 }
 
-/// A shock on `uid` came or went: a character is told its values.
-fn shocked(world: &mut World, uid: u32) {
+/// What weakens `uid` came or went: a character is told its values.
+fn tell_values(world: &mut World, uid: u32) {
     if world.player(uid).is_some() {
         values::tell(world, uid);
     }
@@ -449,22 +487,27 @@ pub(super) fn still(world: &World, uid: u32) -> bool {
     motion(world, uid).is_some()
 }
 
-fn slowed(world: &World, uid: u32) -> bool {
-    running(world, uid).any(|r| matches!(r.kind.effect, Effect::Slows))
-}
-
 /// How many steps the character `uid` needs for what takes `ms`.
 pub(super) fn steps_of(world: &World, uid: u32, ms: u32) -> u64 {
-    let pace = if slowed(world, uid) { SLOWED } else { 1.0 };
-    steps((ms as f32 / pace) as u32)
+    steps((ms as f32 * pace(world, uid).lasts) as u32)
 }
 
 /// What the states of `uid` take off its values [F OpenVSRO, e404152d5].
 fn weakened(world: &World, uid: u32) -> Boosts {
+    let slowest = pace(world, uid);
     let loses = |r: &Running| match r.kind.effect {
-        Effect::Slows => Boosts::losing(Value::Speed, ((1.0 - SLOWED) * 100.0) as u32),
-        Effect::Shocks => Boosts::losing(Value::Parry, r.argument),
-        Effect::Takes(_) | Effect::Freezes | Effect::Stuns => Boosts::default(),
+        Effect::Slows(pace) if pace == slowest => {
+            Boosts::losing(Value::Speed, ((1.0 - pace.goes) * 100.0) as u32)
+        }
+        Effect::Shocks => Boosts::losing(Value::Parry, r.values[0]),
+        Effect::Bleeds => {
+            let defenses = [Value::PhyDefense, Value::MagDefense];
+            defenses
+                .map(|v| Boosts::less(v, r.values[1]))
+                .into_iter()
+                .sum()
+        }
+        Effect::Takes(_) | Effect::Freezes | Effect::Slows(_) | Effect::Stuns => Boosts::default(),
     };
     running(world, uid).map(loses).sum()
 }
@@ -530,8 +573,8 @@ fn step(world: &mut World) {
         }
         for r in &ended {
             match r.kind.effect {
-                Effect::Slows => set_pace(world, uid, 1.0),
-                Effect::Shocks => shocked(world, uid),
+                Effect::Slows(_) => set_pace(world, uid),
+                Effect::Shocks | Effect::Bleeds => tell_values(world, uid),
                 Effect::Takes(_) | Effect::Freezes | Effect::Stuns => {}
             }
         }
@@ -554,8 +597,10 @@ fn step(world: &mut World) {
 /// brought it as a hit does, and is told to it and to a character that loses it (0x3058).
 /// While that one is dead or gone, only the kill counts for it [F OpenVSRO, e404152d5].
 fn take(world: &mut World, uid: u32, state: &Running) {
-    let Effect::Takes(takes) = state.kind.effect else {
-        return;
+    let takes: fn(u32, f32, u32) -> u32 = match state.kind.effect {
+        Effect::Takes(takes) => takes,
+        Effect::Bleeds => |damage, _, _| damage,
+        _ => return,
     };
     let on_character = world.player(uid).is_some();
     let absorption = match world.monster(uid) {
@@ -566,7 +611,7 @@ fn take(world: &mut World, uid: u32, state: &Running) {
     if *hp == 0 {
         return;
     }
-    let damage = takes(state.argument, absorption, *hp);
+    let damage = takes(state.values[0], absorption, *hp);
     if damage == 0 {
         return;
     }
