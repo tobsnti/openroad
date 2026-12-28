@@ -20,13 +20,14 @@ impl Plugin for HudFocusPlugin {
                     .run_if(keyboard_is_free),
             )
             // Between the two ends of the Escape chain: after the transients that
-            // cancel and consume, before the Esc menu. Stated here rather than at
+            // cancel and consume (an armed item, a drop prompt, a carry), before the Esc menu. Stated here rather than at
             // each participant so the whole order is readable in one place.
             .configure_sets(
                 Update,
                 FocusSystems::Close
                     .after(crate::plugins::hud::inventory::use_on_item::cancel_armed_item)
                     .after(crate::plugins::hud::inventory::drop_item::cancel_drop_confirm)
+                    .after(crate::plugins::hud::underbar::carry::cancel_slot_drag)
                     .before(crate::plugins::system_window::toggle_system_window)
                     .run_if(keyboard_is_free),
             );

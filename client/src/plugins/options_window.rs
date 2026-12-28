@@ -588,7 +588,7 @@ fn close_on_esc(
     window: Query<Entity, With<OptionsWindow>>,
     mut commands: Commands,
 ) {
-    if !keys.just_pressed(KeyCode::Escape) || chat.input_open {
+    if !crate::plugins::hud::focus::esc_pressed(&keys) || chat.input_open {
         return;
     }
     for entity in window.iter() {

@@ -1299,13 +1299,17 @@ pub fn berserk_hotkey(
     keys: Res<ButtonInput<KeyCode>>,
     options: Res<GameOptions>,
     chat: Option<Res<ChatState>>,
+    focus: Option<Res<bevy::input_focus::InputFocus>>,
     vitals: Res<PlayerVitals>,
     out: NetOut,
 ) {
     let pressed = options
         .key_for(KEY_BERSERKER_MODE)
         .is_some_and(|key| keys.just_pressed(key));
-    let typing = chat.is_some_and(|chat| chat.input_open);
+    // Tab is also the key that moves the focus through a window's fields
+    // (`sro_ui::focus`): while something has the focus, the press is its.
+    let typing = chat.is_some_and(|chat| chat.input_open)
+        || focus.is_some_and(|focus| focus.get().is_some());
     if !berserk_hotkey_fires(vitals.berserk_pips, pressed, typing) {
         return;
     }

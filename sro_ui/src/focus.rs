@@ -49,7 +49,7 @@
 //! without that, one press would confirm the dialog *and* drop the player into
 //! the chat input, the exact double-consumption `EscConsumed` exists to stop.
 
-use bevy::input_focus::tab_navigation::TabIndex;
+use bevy::input_focus::tab_navigation::{TabIndex, TabNavigationPlugin};
 use bevy::prelude::*;
 use bevy::text::EditableText;
 use bevy::ui::ComputedStackIndex;
@@ -129,6 +129,12 @@ pub enum FocusSystems {
     Close,
 }
 
+/// True on the frame Escape went down. The one place that names the key, so a
+/// reader cannot step outside the chain unseen (ratchet `esc_leser`).
+pub fn esc_pressed(keys: &ButtonInput<KeyCode>) -> bool {
+    keys.just_pressed(KeyCode::Escape)
+}
+
 /// True on the frame Enter (either one) went down.
 pub fn enter_pressed(keys: &ButtonInput<KeyCode>) -> bool {
     keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter)
@@ -143,6 +149,8 @@ impl Plugin for FocusPlugin {
         // (`bevy_input_focus`): in a field without one, nobody could type after
         // a click.
         app.register_required_components::<EditableText, TabIndex>();
+        // Tab moves the focus through a window's fields, in every scene.
+        app.add_plugins(TabNavigationPlugin);
         app.init_resource::<EscConsumed>()
             .init_resource::<EnterConsumed>()
             .add_systems(First, (clear_esc_consumed, clear_enter_consumed))
@@ -175,7 +183,7 @@ pub fn close_focused_window_on_esc(
     mut consumed: ResMut<EscConsumed>,
     mut commands: Commands,
 ) {
-    if !keys.just_pressed(KeyCode::Escape) {
+    if !esc_pressed(&keys) {
         return;
     }
     let Some((window, ..)) = windows
