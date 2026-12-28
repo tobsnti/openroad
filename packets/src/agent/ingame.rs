@@ -1079,7 +1079,8 @@ pub struct SelectEntityRequest {
 ///     the vSRO server sends `01 05 04`, 10 of 10 [V capture, peer vSRO]: a count
 ///     and option 5 as of a monster, and the job state, which is 4 without the
 ///     suit of a job. In the suit of one it is the job, and a `u8` level in it
-///     follows [F OpenVSRO, e404152d5] ([`SelectEntityResponse::player`]).
+///     follows [F OpenVSRO, e404152d5] ([`SelectEntityResponse::player`]). Who
+///     clicks on itself gets the header alone ([`SelectEntityResponse::oneself`]).
 ///   * NPC:     go-sro never sends the response at all (handler bug).
 ///
 /// **The monster tail is mandatory, and the original client proves it.** On
@@ -1116,6 +1117,16 @@ impl SelectEntityResponse {
             result: 1,
             unique_id,
             tail: tail.into(),
+        }
+    }
+
+    /// The answer to a click on one's own character: the header alone. The original has
+    /// nothing to say of it, and its client reads no more [F OpenVSRO, e404152d5].
+    pub fn oneself(unique_id: u32) -> Self {
+        SelectEntityResponse {
+            result: 1,
+            unique_id,
+            tail: Bytes::new(),
         }
     }
 
@@ -4544,6 +4555,10 @@ mod test {
         let wire: Bytes = thief.clone().into();
         let read: SelectEntityResponse = wire.try_into().unwrap();
         assert_eq!(read, thief);
+
+        let own = SelectEntityResponse::oneself(7);
+        assert!(own.tail.is_empty());
+        assert_eq!(own.player_job(), None);
     }
 
     /// Real captured C->S frames, so the two discriminants this window now

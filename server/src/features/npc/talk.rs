@@ -32,8 +32,9 @@ pub(crate) fn register(r: &mut Registrar) {
 /// vSRO], and last what the modules add ([`World::greeting`]). A monster the
 /// client was shown answers with its HP ([`monster::selection`]), a structure
 /// of a fortress too unless it is [vacant](Monster::is_vacant), a gate building
-/// with its options ([`gate::selection`]), a player with its job ([`selected_player`]).
-/// Selecting anything else is not handled yet.
+/// with its options ([`gate::selection`]), a player with its job ([`selected_player`]),
+/// and oneself with nothing but the header [F OpenVSRO, e404152d5]. Selecting anything else
+/// is not handled yet.
 fn select(
     world: &mut World,
     session: SessionId,
@@ -46,10 +47,11 @@ fn select(
         return Err(Reason::NotHandled);
     }
     let gate = world.gate(uid).filter(|_| sees(world, session, uid));
-    let player = uid == character || (world.player(uid).is_some() && sees(world, session, uid));
+    let player = world.player(uid).is_some() && sees(world, session, uid);
     let answer = match (monster, gate) {
         (Some(m), _) => Some(monster::selection(uid, m)),
         (None, Some(gate)) => Some(gate::selection(world, uid, gate).ok_or(Reason::NotHandled)?),
+        (None, None) if uid == character => Some(SelectEntityResponse::oneself(uid)),
         (None, None) if player => Some(selected_player(world, uid)),
         (None, None) => None,
     };
@@ -82,8 +84,7 @@ fn select(
 
 /// What the vSRO server says of a selected player without a suit (10 of 10) [V capture, peer
 /// vSRO], and the original of one in it: the job it wears the suit of and how far it came in
-/// that, as the others are shown it [F OpenVSRO, e404152d5]. Oneself counts as a player: no
-/// capture shows that.
+/// that, as the others are shown it [F OpenVSRO, e404152d5].
 fn selected_player(world: &World, uid: u32) -> SelectEntityResponse {
     let player = world.player(uid).expect("a player was found");
     let worn = job_of(world, uid);

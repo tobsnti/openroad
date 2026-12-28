@@ -85,8 +85,9 @@ fn an_npc_is_selected_talked_to_and_closed() {
     assert_eq!(ask(close.into()), [(0xB04B, vec![0x01])]);
 }
 
-/// A player that the client was shown is selected, and so is oneself; one in
-/// the far west of the region, whom it was not shown, is not.
+/// A player that the client was shown is selected, and so is oneself, which is answered
+/// with the header alone; one in the far west of the region, whom it was not shown, is
+/// not.
 #[test]
 fn a_player_is_selected() {
     let heroes = [("Ada", 1100.0), ("Bela", 1110.0), ("Cem", 350.0)];
@@ -101,8 +102,8 @@ fn a_player_is_selected() {
         assert_eq!(world.selected(ada) == Some(unique_id), !told.is_empty());
         told
     };
-    for uid in [bela, own] {
-        let answer = [&[1], &uid.to_le_bytes()[..], &[1, 5, 4]].concat();
+    for (uid, tail) in [(bela, &[1, 5, 4][..]), (own, &[][..])] {
+        let answer = [&[1], &uid.to_le_bytes()[..], tail].concat();
         assert_eq!(selected(uid), [(0xB045, answer)]);
     }
     assert_eq!(selected(cem), []);
