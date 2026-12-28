@@ -29,6 +29,7 @@ use crate::plugins::net::character_info::MovementSpeed;
 use crate::plugins::net::entities::{
     EntityAilments, NetworkEntities, RemoteEntity, RemoteMovement,
 };
+use crate::plugins::net::stall::StallOwner;
 use crate::plugins::settings::keymap::text_field_focused;
 use crate::plugins::skills::cast::{PendingHit, PendingHits, SkillSwing, SkillSwingStarted};
 use crate::plugins::skills::status::{Frozen, Stunned};
@@ -762,7 +763,8 @@ struct MovementAnims {
     /// corpus's groups carry it. Held while the entity is `Stunned`/`Frozen`;
     /// a group without one keeps the stand pose it used before.
     stun: Option<AnimationNodeIndex>,
-    /// What it sits with ([`sit::CLIPS`]), by type. Empty for a body that never does.
+    /// What it sits and keeps a stall with ([`sit::CLIPS`]), by type. Empty for a body
+    /// that never does.
     sit: Vec<(u32, AnimationNodeIndex)>,
     /// Animation type id currently playing (see [`ANIM_TYPE_STAND`]/
     /// [`ANIM_TYPE_RUN`]); [`play_attack_swings`] parks it at `u32::MAX` so
@@ -1127,7 +1129,7 @@ fn drive_character_animation(
                 }
             }
             // A rider's pose belongs to `play_mounted_pose` (the `cart` group),
-            // that of who sits to `sit::play_postures`.
+            // that of who sits or keeps a stall to `sit::play_postures`.
             // Note this skips only the stand/run *switch* — the graph build
             // below must still run for someone who is already mounted when
             // their body loads (relog in the saddle), or they would animate
@@ -1455,6 +1457,7 @@ fn update_character_animation(
             Has<Frozen>,
             Option<&EntityAilments>,
             Has<Posture>,
+            Has<StallOwner>,
         ),
         With<Player>,
     >,
@@ -1468,6 +1471,7 @@ fn update_character_animation(
             Has<Frozen>,
             Option<&EntityAilments>,
             Has<Posture>,
+            Has<StallOwner>,
         ),
         With<RemoteEntity>,
     >,
@@ -1479,7 +1483,9 @@ fn update_character_animation(
     mut animation_clips: SharedClips,
     mut animation_graphs: ResMut<Assets<AnimationGraph>>,
 ) {
-    if let Ok((children, group, mounted, stunned, frozen, ailments, sits)) = player_query.single() {
+    if let Ok((children, group, mounted, stunned, frozen, ailments, sits, keeps_stall)) =
+        player_query.single()
+    {
         let mut player_budget = i32::MAX;
         drive_character_animation(
             &mut commands,
@@ -1493,9 +1499,9 @@ fn update_character_animation(
             } else {
                 Gait::Standing
             },
-            mounted || sits,
+            mounted || sits || keeps_stall,
             // It is up before the dizzy loop has its body.
-            !sits && (stunned || frozen || is_stunned(ailments)),
+            !sits && !keeps_stall && (stunned || frozen || is_stunned(ailments)),
             &mut wrapper_query,
             &knocked,
             &sro_resources,
@@ -1508,16 +1514,17 @@ fn update_character_animation(
     }
 
     let mut budget = ANIMATION_BUILDS_PER_FRAME;
-    for (children, group, movement, mounted, stunned, frozen, ailments, sits) in remote_query.iter()
+    for (children, group, movement, mounted, stunned, frozen, ailments, sits, keeps_stall) in
+        remote_query.iter()
     {
         drive_character_animation(
             &mut commands,
             children,
             group.map(|g| g.0.as_str()),
             remote_gait(movement.target.is_some(), movement.walking),
-            mounted || sits,
+            mounted || sits || keeps_stall,
             // It is up before the dizzy loop has its body.
-            !sits && (stunned || frozen || is_stunned(ailments)),
+            !sits && !keeps_stall && (stunned || frozen || is_stunned(ailments)),
             &mut wrapper_query,
             &knocked,
             &sro_resources,
