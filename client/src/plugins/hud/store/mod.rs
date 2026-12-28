@@ -3,6 +3,8 @@ pub mod goods;
 pub mod model;
 pub mod stable;
 pub mod ui;
+pub mod view;
+pub mod windows;
 
 use bevy::prelude::*;
 
@@ -28,6 +30,12 @@ impl Plugin for StorePlugin {
             .init_resource::<goods::Trading>()
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_store)
             .add_systems(PostUpdate, ui::despawn_closing_store)
+            .add_systems(
+                Update,
+                view::refresh_shown
+                    .before(ui::sync_store_window)
+                    .run_if(super::hud_scenes),
+            )
             .add_systems(
                 Update,
                 (

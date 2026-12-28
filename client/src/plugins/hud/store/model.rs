@@ -26,6 +26,7 @@ use super::goods::is_for_a_sale;
 use crate::assets::textdata::shops::{ShopCurrency, ShopLayout};
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::npc_dialog::model::{NpcDialogState, OpenStore};
+use crate::plugins::hud::slot::ShownItem;
 use crate::plugins::net::entities::{CharacterRef, DisplayName, NetworkId};
 use crate::plugins::net::inventory::{max_durability, set_stack, Inventory};
 use crate::plugins::player::Player;
@@ -37,6 +38,8 @@ pub struct StoreState {
     /// What can be bought back, oldest first, at most [`BUYBACK_DEPTH`]: each
     /// item as it was, since the server names only its place when it comes back.
     pub buyback: Vec<InventoryItem>,
+    /// What the 30 cells of the goods grid show, as `view.rs` works it out from the session.
+    pub cells: Vec<Option<ShownItem>>,
 }
 
 /// What the store window has under the cursor, for the shared item tooltip
