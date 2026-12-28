@@ -31,7 +31,7 @@ use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::chat::ui::ChatInputBox;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState};
 use crate::plugins::hud::community::page::{
-    count_text, image, label_static, scroll_by_wheel, small_font, spawn_row, spawn_tree, text_font,
+    count_text, image, label_static, scroll_by_wheel, spawn_row, spawn_tree, text_font,
     SelectedPlayer, VALUE_COLOR,
 };
 use crate::plugins::hud::layout::{control, control_rect, section_with, HudLayouts};
@@ -135,7 +135,7 @@ pub fn update_blocking_page(
 
     let s = hud_scale();
     let ui_strings = &tables.ui_strings;
-    let font = small_font(&fonts);
+    let font = TextFont::from(fonts.two.clone());
     let scrolled = lists.iter().next().cloned().unwrap_or_default();
     commands.entity(host).despawn_related::<Children>();
     let parts = [PLACE, GROUND]
