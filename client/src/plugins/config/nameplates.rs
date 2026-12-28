@@ -36,10 +36,14 @@ pub struct NameplateColorSettings {
     pub local_player: String,
     /// Other players.
     pub player: String,
+    /// Those of a guild that yours is at war with.
+    pub enemy: String,
     /// Over a player of your own guild, and over yourself.
     pub own_guild: String,
     /// Over a player of another guild of the union.
     pub allied_guild: String,
+    /// Over a player of a guild that yours is at war with.
+    pub enemy_guild: String,
     /// Any other guild.
     pub guild: String,
     /// The title of an open stall, over its owner.
@@ -65,8 +69,10 @@ impl Default for NameplateColorSettings {
             local_player: "FFFFFFFF".into(),
             player: "FFB2D9FF".into(),
             // [F OpenVSRO, e404152d5]
+            enemy: "FFFF6262".into(),
             own_guild: "FFFEAD2E".into(),
             allied_guild: "FFA0FE68".into(),
+            enemy_guild: "FFFF0000".into(),
             guild: "FF66B9FF".into(),
             stall: "FFFEB5FF".into(),
             npc: "FFB2D9FF".into(),
@@ -87,8 +93,10 @@ impl Default for NameplateColorSettings {
 pub struct NameplateColors {
     pub local_player: Color,
     pub player: Color,
+    pub enemy: Color,
     pub own_guild: Color,
     pub allied_guild: Color,
+    pub enemy_guild: Color,
     pub guild: Color,
     pub stall: Color,
     pub npc: Color,
@@ -123,8 +131,10 @@ impl NameplateColorSettings {
         NameplateColors {
             local_player: parse("local_player", &self.local_player, &defaults.local_player),
             player: parse("player", &self.player, &defaults.player),
+            enemy: parse("enemy", &self.enemy, &defaults.enemy),
             own_guild: parse("own_guild", &self.own_guild, &defaults.own_guild),
             allied_guild: parse("allied_guild", &self.allied_guild, &defaults.allied_guild),
+            enemy_guild: parse("enemy_guild", &self.enemy_guild, &defaults.enemy_guild),
             guild: parse("guild", &self.guild, &defaults.guild),
             stall: parse("stall", &self.stall, &defaults.stall),
             npc: parse("npc", &self.npc, &defaults.npc),

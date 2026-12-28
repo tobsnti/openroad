@@ -735,8 +735,10 @@ nameplates:
   colors:
     local_player: "FFFFFFFF"    # your own character
     player: "FFB2D9FF"          # other players
+    enemy: "FFFF6262"           # players of a guild yours is at war with
     own_guild: "FFFEAD2E"       # the guild over a member of yours
     allied_guild: "FFA0FE68"    # another guild of your union
+    enemy_guild: "FFFF0000"     # a guild yours is at war with
     guild: "FF66B9FF"           # any other guild
     stall: "FFFEB5FF"           # the title of an open stall
     npc: "FFB2D9FF"

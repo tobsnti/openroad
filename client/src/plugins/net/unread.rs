@@ -32,22 +32,17 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0xB203, "MasteryLevelDownResponse"),
     (0xB059, "TeleportRecallResponse"),
     (0x30D2, "StateBoard"),
-    (0xB256, "GuildNicknameAck"),
-    (0x3256, "GuildNicknameUpdate"),
     (0xB105, "GuildElectionStartAck"),
     (0xB106, "GuildElectionRoster"),
     (0xB107, "GuildElectionVoteAck"),
     (0x3908, "GuildElectionUpdate"),
     (0xB501, "GuildGpHistoryResponse"),
-    (0x3109, "GuildWarInfo"),
+    // Nothing that a player sees follows from it in the original: who is an enemy
+    // comes in 0x3109 and 0x38F5 [F OpenVSRO, e404152d5].
     (0x30EF, "GuildRelationUpdate"),
     (0x385F, "SiegeUpdate"),
     // Another guild's declaration, in the body the client sends its own with.
     (0x7110, "GuildWarStartRequest"),
-    (0xB110, "GuildWarStartAck"),
-    (0xB112, "GuildWarEndAck"),
-    (0xB113, "GuildWarPrizeAck"),
-    (0xB114, "GuildWarRewardAck"),
     (0x30CA, "PetStateUpdate"),
     (0xB0E5, "JobRewardResponse"),
     // The client slows a body by the mask of its ailments in 0x3057.

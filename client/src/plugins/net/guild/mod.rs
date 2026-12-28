@@ -11,10 +11,13 @@
 
 pub mod level;
 mod news;
+pub mod nickname;
 pub mod union;
 mod update;
+pub mod war;
 
 use std::collections::{BTreeMap, HashSet};
+use std::time::Duration;
 
 use bevy::prelude::*;
 
@@ -26,14 +29,20 @@ use packets::agent::guild::{
     GuildNoticeEditRequest, GuildPermissionChange, GuildPermissionUpdateAck,
     GuildPermissionUpdateRequest, GuildPermissions, GuildPromoteAck, GuildPromoteRequest,
 };
-use packets::agent::guild_leadership::GuildMasterTransferAck;
+use packets::agent::guild_leadership::{
+    GuildGpHistoryRequest, GuildMasterTransferAck, GuildNicknameRequest,
+};
 use packets::agent::guild_union::{
     UnionData, UnionExpelRequest, UnionInviteRequest, UnionLeaveRequest,
+};
+use packets::agent::guild_war::{
+    GuildWarEndRequest, GuildWarPrizeRequest, GuildWarRewardRequest, GuildWarStartRequest,
 };
 use packets::agent::ingame::GuildInviteRequest;
 use packets::agent::spawn_reader::GuildTag;
 
 use self::news::{FOUNDED, GIVEN, HANDED_OVER, NOT_YET};
+use self::war::War;
 use crate::net::out::NetOut;
 use crate::plugins::error_text::{Refusal, GUILD_QUESTION_EXPIRED};
 use crate::plugins::net::entities::NetworkEntities;
@@ -46,6 +55,10 @@ pub struct GuildRoster {
     pub data: Option<GuildData>,
     /// The union that guild is in.
     pub union: Option<UnionData>,
+    /// Its wars, by their numbers.
+    pub wars: BTreeMap<u32, War>,
+    /// When the war is over that was given up last, on the clock of the app.
+    pub closes: Option<Duration>,
     /// Who joined and was not in the game since.
     newcomer: Option<u32>,
     /// Of whose login the player was told. Who logs off is struck out.
@@ -222,6 +235,18 @@ pub enum GuildAction {
     LeaveUnion,
     /// 0x70FD — throw the guild of this number out of the union.
     ExpelGuild(u32),
+    /// 0x7110 — ask the master of another guild for a war.
+    DeclareWar(GuildWarStartRequest),
+    /// 0x7112 — give the war of this number up.
+    EndWar(u32),
+    /// 0x7114 — ask what the wars that were won have brought in.
+    AskPrize { npc: u32 },
+    /// 0x7113 — fetch it, which is this much gold: the master's alone.
+    FetchPrize { npc: u32, gold: u32 },
+    /// 0x7256 — give the member of this number a nickname: the master's alone.
+    Nickname { member_id: u32, nickname: String },
+    /// 0x7501 — ask what the guild's points went for.
+    AskHistory { npc: u32 },
 }
 
 impl GuildAction {
@@ -231,7 +256,10 @@ impl GuildAction {
             GuildAction::Found { npc, .. }
             | GuildAction::Disband { npc }
             | GuildAction::Leave { npc }
-            | GuildAction::Promote { npc } => Some(*npc),
+            | GuildAction::Promote { npc }
+            | GuildAction::AskPrize { npc }
+            | GuildAction::FetchPrize { npc, .. }
+            | GuildAction::AskHistory { npc } => Some(*npc),
             _ => None,
         }
     }
@@ -288,6 +316,24 @@ fn send_guild_action(out: &NetOut, action: &GuildAction) {
         GuildAction::LeaveUnion => out.send(UnionLeaveRequest),
         GuildAction::ExpelGuild(guild_id) => out.send(UnionExpelRequest {
             guild_id: *guild_id,
+        }),
+        GuildAction::DeclareWar(declaration) => out.send(declaration.clone()),
+        GuildAction::EndWar(war_id) => out.send(GuildWarEndRequest { war_id: *war_id }),
+        GuildAction::AskPrize { npc } => out.send(GuildWarRewardRequest {
+            npc_unique_id: *npc,
+        }),
+        GuildAction::FetchPrize { npc, .. } => out.send(GuildWarPrizeRequest {
+            npc_unique_id: *npc,
+        }),
+        GuildAction::Nickname {
+            member_id,
+            nickname,
+        } => out.send(GuildNicknameRequest {
+            member_id: *member_id,
+            nickname: nickname.clone(),
+        }),
+        GuildAction::AskHistory { npc } => out.send(GuildGpHistoryRequest {
+            npc_unique_id: *npc,
         }),
     };
 }
@@ -426,9 +472,14 @@ impl Plugin for GuildPlugin {
                         on_guild_created,
                         on_guild_join_ack,
                         union::on_union_data,
+                        war::on_guild_wars,
                         update::on_guild_update,
                     )
                         .chain(),
+                    war::count_down,
+                    war::on_war_acks,
+                    nickname::on_nicknames,
+                    nickname::on_nickname_ack,
                     send_guild_actions,
                     on_guild_command_acks,
                     on_guild_master_acks,
@@ -449,7 +500,11 @@ mod tests {
     use crate::net::out::sent_by;
     use bytes::Bytes;
     use packets::agent::guild::{GuildUpdate, GUILD_CLASS_MEMBER};
+    use packets::agent::guild_leadership::{GuildNicknameAck, GuildNicknameUpdate};
     use packets::agent::guild_union::{UnionExpelAck, UnionInviteAck, UnionLeaveAck};
+    use packets::agent::guild_war::{
+        GuildWarEndAck, GuildWarInfo, GuildWarPrizeAck, GuildWarRewardAck, GuildWarStartAck,
+    };
 
     use crate::plugins::net::entities::NetworkId;
 
@@ -490,6 +545,7 @@ mod tests {
     pub(super) fn app() -> App {
         let mut app = App::new();
         app.add_plugins(GuildPlugin)
+            .init_resource::<Time>()
             .init_resource::<NetworkEntities>();
         app.add_message::<GuildDataBegin>()
             .add_message::<GuildDataBody>()
@@ -512,6 +568,13 @@ mod tests {
             .add_message::<UnionInviteAck>()
             .add_message::<UnionLeaveAck>()
             .add_message::<UnionExpelAck>()
+            .add_message::<GuildWarInfo>()
+            .add_message::<GuildWarStartAck>()
+            .add_message::<GuildWarEndAck>()
+            .add_message::<GuildWarPrizeAck>()
+            .add_message::<GuildWarRewardAck>()
+            .add_message::<GuildNicknameUpdate>()
+            .add_message::<GuildNicknameAck>()
             .add_message::<EntityGuild>()
             .add_message::<EntityGuildRemove>();
         app
