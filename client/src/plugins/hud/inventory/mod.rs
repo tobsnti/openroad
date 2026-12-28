@@ -82,7 +82,11 @@ impl Plugin for InventoryPlugin {
                         paperdoll::maintain_paperdoll_clone,
                         paperdoll::tag_paperdoll_meshes,
                         paperdoll::aim_paperdoll_camera,
-                        paperdoll::update_paperdoll_activity,
+                        (
+                            paperdoll::update_paperdoll_activity,
+                            paperdoll::mark_dressed_paperdoll,
+                        )
+                            .chain(),
                     ),
                     // The drop-to-ground flow: detect, raise, draw, dismiss.
                     (
