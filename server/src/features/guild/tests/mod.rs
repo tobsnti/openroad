@@ -8,6 +8,7 @@ mod members;
 mod notice;
 mod points;
 mod presence;
+mod soldiers;
 mod storage;
 mod stored;
 mod union;

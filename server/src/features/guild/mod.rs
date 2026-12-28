@@ -3,7 +3,8 @@
 //! set what a member may do (0x7104), hand the guild over (0x7103), write a
 //! notice (0x70F9), give it points (0x7258), raise its level (0x70FA), share a
 //! storage ([`storage`]), talk to the members, write them all one letter
-//! ([`letters`]), and bring guilds together in a union ([`union`]).
+//! ([`letters`]), and bring guilds together in a union ([`union`]). What the scrolls of its
+//! mercenaries ask of it, it answers ([`soldiers`]).
 //!
 //! Idea: a guild is the list of its members, and each is kept as the record the
 //! wire has of it (0x3101) ([`roster`]). It names a member by the character's
@@ -23,6 +24,7 @@ mod penalty;
 mod points;
 mod presence;
 mod roster;
+mod soldiers;
 mod storage;
 mod tables;
 #[cfg(test)]
@@ -43,6 +45,7 @@ pub(crate) fn register(r: &mut Registrar) {
     letters::register(r);
     points::register(r);
     level::register(r);
+    soldiers::register(r);
     storage::register(r);
     union::register(r);
 }

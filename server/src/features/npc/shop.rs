@@ -7,9 +7,11 @@
 //! (0x304E) and then the buy (0xB034). The one captured vSRO buy took exactly
 //! three times the price, in that order [V capture, peer vSRO].
 //!
-//! Some goods cost honour points, guild points or tokens besides the gold. No
-//! character has any of these on this server yet, so nobody buys such a good:
-//! the server says what is missing ([`too_little`]).
+//! Some goods cost honour points, guild points or tokens besides the gold. The
+//! master of a guild pays guild points out of those of its guild, as with the
+//! scrolls of the mercenaries ([`pay_points`]). No character has any of the others
+//! on this server yet, so nobody buys such a good: the server says what is missing
+//! ([`too_little`]).
 
 use packets::agent::inventory::{InventoryOperationResult, StoreBuyRequest};
 use sro_textdata::shops::{ShopCurrency, ShopGood};
@@ -75,8 +77,21 @@ fn buy(
     if cost > c.gold {
         return Err(NOT_ENOUGH_GOLD);
     }
-    if let Some((currency, _)) = good.besides.iter().find(|(_, price)| *price > 0) {
+    let is_points = |currency: &ShopCurrency| matches!(currency, ShopCurrency::GuildPoints);
+    let other = good
+        .besides
+        .iter()
+        .find(|(currency, price)| *price > 0 && !is_points(currency));
+    if let Some((currency, _)) = other {
         return Err(too_little(*currency));
+    }
+    let points = good
+        .besides
+        .iter()
+        .filter(|(currency, _)| is_points(currency));
+    let points: u64 = points.map(|(_, price)| price * u64::from(quantity)).sum();
+    if points > 0 {
+        pay_points(world, uid, points)?;
     }
     let slots: Vec<u8> = bought.iter().map(|item| item.slot).collect();
     let c = &mut world.player_mut(uid).expect("found above").character;
@@ -94,10 +109,22 @@ pub(super) fn good_at(world: &World, uid: u32, npc: u32, tab: u8, slot: u8) -> R
     refdata.shop_good(goods, slot).ok_or(NOTHING_THERE)
 }
 
+/// The guild of the character `uid` pays `points` for a good, which only its master may buy
+/// [F OpenVSRO, e404152d5: CGShop::CheckPayment]. Who is none, or a guild with too few points,
+/// hears what the guild says; a world without guilds says what [`too_little`] does.
+fn pay_points(world: &mut World, uid: u32, points: u64) -> Result<(), u16> {
+    /// The guild has not that many, or more than any has.
+    const NOT_ENOUGH_POINTS: u16 = 0x18C5;
+    let points = u32::try_from(points).map_err(|_| NOT_ENOUGH_POINTS)?;
+    match world.pay_guild_points(uid, points) {
+        Some(paid) => paid,
+        None => Err(too_little(ShopCurrency::GuildPoints)),
+    }
+}
+
 /// The original's refusal of who has too little of `currency`
 /// [F OpenVSRO, e404152d5]. Guild points are only for the master of a guild,
-/// which is what everybody hears here. A master with too few of them hears
-/// 0x18C5 at the original; that comes with the guild points themselves.
+/// which is what everybody else hears.
 fn too_little(currency: ShopCurrency) -> u16 {
     match currency {
         ShopCurrency::Gold => NOT_ENOUGH_GOLD,

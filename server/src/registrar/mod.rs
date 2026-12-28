@@ -117,6 +117,8 @@ pub struct Registrar {
     worn_slots: BTreeMap<u8, WornSlot>,
     member_classes: BTreeMap<Group, MemberClass>,
     guild_name: Option<GuildName>,
+    mercenaries: Option<Mercenaries>,
+    guild_points: Option<GuildPoints>,
     earned_buffs: Vec<EarnedBuffs>,
 }
 
@@ -148,6 +150,8 @@ type StructureStruck = fn(&mut World, u32, u32, u32);
 type WornSlot = fn(&mut World, u32, InventoryMoveRequest) -> Result<(), u16>;
 type MemberClass = fn(&World, u32) -> u8;
 type GuildName = fn(&World, u32) -> &str;
+type Mercenaries = fn(&World, u32) -> Result<u8, u16>;
+type GuildPoints = fn(&mut World, u32, u32) -> Result<(), u16>;
 type EarnedBuffs = (&'static [u32], fn(&World, u32) -> &'static [u32]);
 type CargoOf = fn(&World, u32) -> Option<Cargo<'_>>;
 type CargoMut = fn(&mut World, u32) -> Option<&mut Vec<Item>>;
@@ -787,6 +791,21 @@ impl Registrar {
         assert!(other.is_none(), "two modules name the guilds");
     }
 
+    /// How many mercenaries the character `uid` may call with a scroll: `allowed` gives the
+    /// number that its guild lets it call at once, or the code its client is told while it keeps
+    /// the scroll. One module says so.
+    pub fn mercenaries(&mut self, allowed: Mercenaries) {
+        let other = self.mercenaries.replace(allowed);
+        assert!(other.is_none(), "two modules say who may call mercenaries");
+    }
+
+    /// What the stores take of a guild: `pay` takes `points` of the guild of the character `uid`,
+    /// or gives the code its client is told while the store keeps the good. One module says so.
+    pub fn guild_points(&mut self, pay: GuildPoints) {
+        let other = self.guild_points.replace(pay);
+        assert!(other.is_none(), "two modules take points of the guilds");
+    }
+
     /// Gives characters the buffs of `skills` as long as they earn them: `earned` says which of
     /// them the character `uid` earns now.
     pub fn earned_buffs(
@@ -1263,6 +1282,20 @@ impl World {
     pub(crate) fn guild_name(&self, character: u32) -> &str {
         let name = self.registrar().guild_name;
         name.map_or("", |name| name(self, character))
+    }
+
+    /// How many mercenaries the character `uid` may call, or why none, if a module says
+    /// ([`Registrar::mercenaries`]). For the scrolls of the guilds.
+    pub(crate) fn mercenaries(&self, uid: u32) -> Option<Result<u8, u16>> {
+        let allowed = self.registrar().mercenaries;
+        allowed.map(|allowed| allowed(self, uid))
+    }
+
+    /// Takes `points` of the guild of the character `uid`, if a module says
+    /// ([`Registrar::guild_points`]). For the stores.
+    pub(crate) fn pay_guild_points(&mut self, uid: u32, points: u32) -> Option<Result<(), u16>> {
+        let pay = self.registrar().guild_points;
+        pay.map(|pay| pay(self, uid, points))
     }
 
     /// What [`Registrar::earned_buffs`] was told. For the buffs.
