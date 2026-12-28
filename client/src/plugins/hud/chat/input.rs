@@ -399,7 +399,7 @@ pub fn handle_chat_enter(
     // Without the check, one Enter would both dismiss the dialog and drop the
     // player into the chat input underneath it.
     let enter = crate::plugins::hud::focus::enter_pressed(&keys) && !enter_consumed.0;
-    let escape = keys.just_pressed(KeyCode::Escape);
+    let escape = crate::plugins::hud::focus::esc_pressed(&keys);
     if !enter && !escape {
         return;
     }

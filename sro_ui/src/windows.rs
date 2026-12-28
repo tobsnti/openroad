@@ -4,21 +4,25 @@
 //! Idea: a window is built from data alone. Opening asks for its layout file
 //! (and for `ginterface.txt`, where the register gives a class its place), and
 //! once both are loaded one system builds it with [`spawn_window`], tags its
-//! controls for `UiCommand` and marks the root [`WindowRoot`]. The order of the
-//! windows, their remembered places and Esc stay with the client's services,
-//! which hang on to that root; sro_ui does not know them.
+//! controls for `UiCommand` and marks the root [`WindowRoot`]. Its close button
+//! closes it, and so does Escape ([`crate::focus`]). The order of the windows and
+//! their remembered places stay with the client's services, which hang on to
+//! that root; sro_ui does not know them.
 
 use std::collections::{HashMap, HashSet};
 use std::marker::PhantomData;
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use bevy::ui_widgets::Activate;
+use sro_layout::kind::{kind_of, Kind};
 use sro_layout::register::{read_class_layouts, Register, CLASS_LAYOUTS};
-use sro_layout::tree::{IRect, LayoutDoc, LayoutWindow};
+use sro_layout::tree::{CtlKey, IRect, LayoutDoc, LayoutNode, LayoutWindow};
 
 use crate::bind::{LayoutRef, WindowSpec};
 use crate::build::spawn_window;
 use crate::command::{tag_controls, WindowId};
+use crate::focus::HudWindow;
 use crate::layout::HudLayouts;
 use crate::loader::InterfaceTextAsset;
 use crate::strings::UiStrings;
@@ -128,7 +132,30 @@ impl<S: UiStringsSource> Plugin for WindowServicePlugin<S> {
         app.init_resource::<WindowRegister>()
             .init_resource::<WindowStack>()
             .init_resource::<WindowLook>()
+            .add_observer(close_by_its_button)
             .add_systems(Update, (close_windows, build_windows::<S>).chain());
+    }
+}
+
+/// A window's close button (`CIFCloseButton`), for the window it closes.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClosesWindow(pub WindowId);
+
+/// The first close button of a window, by its key.
+fn close_button(nodes: &[LayoutNode]) -> Option<&CtlKey> {
+    nodes.iter().find_map(|node| match kind_of(&node.class) {
+        Some(Kind::Close) => Some(&node.key),
+        _ => close_button(&node.children),
+    })
+}
+
+fn close_by_its_button(
+    activate: On<Activate>,
+    buttons: Query<&ClosesWindow>,
+    mut stack: ResMut<WindowStack>,
+) {
+    if let Ok(ClosesWindow(id)) = buttons.get(activate.entity) {
+        stack.wanted.remove(id);
     }
 }
 
@@ -239,6 +266,14 @@ fn build_windows<S: UiStringsSource>(
         );
         tag_controls(&mut commands, id, &controls);
         commands.entity(root).insert(WindowRoot(id));
+        // Its (X) closes it, and Escape presses that (X) while it is the
+        // foremost window (`focus::HudWindow`).
+        if let Some(close) = close_button(&window.root).and_then(|k| controls.by_key.get(k)) {
+            commands.entity(*close).insert(ClosesWindow(id));
+            commands.entity(root).insert(HudWindow {
+                close_button: *close,
+            });
+        }
         stack.built.insert(id, root);
     }
 }
@@ -353,5 +388,41 @@ mod tests {
         app.update();
         assert!(app.world().get_entity(root).is_err());
         assert!(app.world().resource::<WindowStack>().built.is_empty());
+    }
+
+    /// The window's close button is found in the tree, also under a frame.
+    #[test]
+    fn the_close_button_is_found() {
+        let text = "Interface Text\nSection = Create,\"0,0,100,100\",\"0\"\n{\n\
+            GDR_X_TITLE:CIFStatic\n{\nRect=RECT,\"1,2,3,4\"\nDDJ=STRING,\"\"\n}\n\
+            GDR_X_CLOSE:CIFCloseButton\n{\nRect=RECT,\"80,2,16,16\"\nDDJ=STRING,\"\"\n}\n}\n";
+        let doc = sro_layout::tree::read_resinfo(
+            "ifx.txt",
+            text.as_bytes(),
+            &sro_layout::preprocess::Defines::default(),
+        )
+        .unwrap();
+        let root = &doc.windows[0].root;
+        assert_eq!(close_button(root), Some(&CtlKey("GDR_X_CLOSE".into())));
+        let mut framed = root[0].clone();
+        framed.children = root.to_vec();
+        assert_eq!(close_button(&[framed]), Some(&CtlKey("GDR_X_CLOSE".into())));
+        assert_eq!(close_button(&root[..1]), None);
+    }
+
+    /// Pressing a window's close button closes that window (as Escape does).
+    #[test]
+    fn its_close_button_closes_the_window() {
+        let mut app = App::new();
+        app.add_plugins(WindowServicePlugin::<NoStrings>::default())
+            .add_window::<Trade>();
+        open(&mut app, |w| w.open(Trade::ID));
+        let button = app.world_mut().spawn(ClosesWindow(Trade::ID)).id();
+        app.world_mut().trigger(Activate { entity: button });
+        let shut = app
+            .world_mut()
+            .run_system_once(|windows: Windows| !windows.is_open(Trade::ID))
+            .unwrap();
+        assert!(shut);
     }
 }

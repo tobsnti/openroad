@@ -204,7 +204,7 @@ pub(super) fn player(world: &World, uid: u32) -> &Player {
 }
 
 /// The unique id of the character and its player, if it is in the game.
-fn in_the_game(world: &World, character: u32) -> Option<(u32, &Player)> {
+pub(super) fn in_the_game(world: &World, character: u32) -> Option<(u32, &Player)> {
     let mut players = world.players();
     players.find(|(_, player)| player.character.id == character)
 }
@@ -240,7 +240,8 @@ const APPRENTICES: usize = 5;
 /// The lowest level of a guardian. An apprentice stays one when it gets there.
 const GUARDIAN_LEVEL: u8 = 40;
 
-fn role_at(level: u8) -> u8 {
+/// The role of a character of `level` that joins.
+pub(super) fn role_at(level: u8) -> u8 {
     if level < GUARDIAN_LEVEL {
         ACADEMY_APPRENTICE
     } else {
@@ -249,15 +250,24 @@ fn role_at(level: u8) -> u8 {
 }
 
 impl Academy {
-    /// Whether one more of `level` may come in, or the code of an academy that is full.
-    pub fn room_at(&self, level: u8) -> Result<(), u16> {
-        let role = role_at(level);
-        let there = self.members.iter().filter(|m| m.role == role).count();
+    /// Whether one more may come in as `role`, or the code of an academy that is full.
+    pub fn room_for(&self, role: u8) -> Result<(), u16> {
         let (room, full) = match role {
             ACADEMY_GUARDIAN => (GUARDIANS, GUARDIANS_FULL),
             _ => (APPRENTICES, APPRENTICES_FULL),
         };
-        (there < room).then_some(()).ok_or(full)
+        (self.count(role) < room).then_some(()).ok_or(full)
+    }
+
+    /// How many members have the role `role`.
+    pub fn count(&self, role: u8) -> usize {
+        self.members.iter().filter(|m| m.role == role).count()
+    }
+
+    pub fn leader(&self) -> &Member {
+        let mut members = self.members.iter();
+        let leader = members.find(|member| member.is_leader());
+        leader.expect("an academy has a leader")
     }
 }
 

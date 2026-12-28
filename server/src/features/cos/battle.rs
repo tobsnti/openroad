@@ -14,6 +14,7 @@ use super::follow::{away, run, LOOK_STEPS, TOO_FAR};
 use super::{growth, own, pets, transport};
 use crate::companion::Task;
 use crate::features::combat::api as combat;
+use crate::monster::Pace;
 use crate::registrar::Registrar;
 use crate::tick::{fires, Stage, STEPS_PER_SECOND};
 use crate::walk::{in_world, on_one_floor, short_of, span};
@@ -128,6 +129,6 @@ fn decide(world: &mut World, uid: u32, target: u32) {
     }
     world.halt_companion(uid);
     combat::strike(world, uid, target, skill);
-    let until = world.steps() + combat::pause(world, &skill, 1.0);
+    let until = world.steps() + combat::pause(world, &skill, Pace::FULL);
     world.companion_mut(uid).expect("just seen").rests_until = until;
 }

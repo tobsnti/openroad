@@ -126,7 +126,7 @@ pub enum CosCommand {
     Dismount,
     /// Dismiss the summon entirely.
     Unsummon(u32),
-    /// Order the COS to walk to the player ("follow me").
+    /// Call the COS back to the player, from a fight too.
     Follow(u32),
 }
 
@@ -641,7 +641,6 @@ mod test {
     use crate::plugins::net::entities::{CharacterRef, NeedsGroundSnap, NetworkId, RemoteMovement};
     use crate::plugins::player::{PlayerCommands, PlayerMoveOrder};
     use crate::plugins::textdata::ClientCharacterData;
-    use crate::plugins::world_origin::WorldOrigin;
     use bytes::Bytes;
     use packets::agent::pet::{CosKind, PET_UPDATE_MODEL_CHANGED, PET_UPDATE_UNSUMMONED};
 
@@ -855,7 +854,6 @@ mod test {
         app.init_resource::<NetworkEntities>()
             .init_resource::<RiderState>()
             .init_resource::<PlayerCommands>()
-            .init_resource::<WorldOrigin>()
             .init_resource::<ActiveCosList>()
             .add_message::<CosCommand>()
             .add_message::<PlayerMoveOrder>()
@@ -1193,6 +1191,24 @@ mod test {
         }
         assert!(app.world().get::<RiderOf>(player).is_some());
         assert_eq!(app.world().resource::<ActiveCosList>().0.len(), 1);
+    }
+
+    /// A movement would not do: the server takes it for a mount alone.
+    ///
+    /// Witness: [F OpenVSRO, e404152d5: CIFCOSCommand::ExecuteCommand]
+    #[test]
+    fn a_pet_is_called_back_by_a_request_of_its_own() {
+        let (mut app, _horse, _player) = riding_app();
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let agent = app.world_mut().spawn((connection, AgentConnection)).id();
+        let mut list = app.world_mut().resource_mut::<ActiveCosList>();
+        list.0[0].kind = CosKind::GrowthPet;
+        list.0[0].local_only = false;
+        app.world_mut().write_message(CosCommand::Follow(LOCAL_UID));
+        app.update();
+        let connection = app.world().get::<SilkroadConnection>(agent).unwrap();
+        let called = [&LOCAL_UID.to_le_bytes()[..], &[9]].concat();
+        assert_eq!(connection.queued(), [(0x70C5, called)]);
     }
 
     /// A harness for the 0x30C9 arm-1 path — the packet, not the local

@@ -74,6 +74,7 @@ pub fn cancel_slot_drag(
     mut drag: ResMut<SlotDrag>,
     ghosts: Query<Entity, With<DragGhost>>,
     mut pending_discard: Local<bool>,
+    mut escape: ResMut<crate::plugins::hud::focus::EscConsumed>,
     mut commands: Commands,
 ) {
     if drag.action.is_none() {
@@ -89,7 +90,8 @@ pub fn cancel_slot_drag(
     // carry itself started).
     let discard = *pending_discard
         || mouse.just_pressed(MouseButton::Right)
-        || keys.just_pressed(KeyCode::Escape)
+        // a transient of the Escape chain: it takes the press (`sro_ui::focus`)
+        || (crate::plugins::hud::focus::esc_pressed(&keys) && escape.claim())
         || (mouse.just_pressed(MouseButton::Left) && !drag.is_changed());
     if discard {
         *drag = SlotDrag::default();
@@ -101,5 +103,33 @@ pub fn cancel_slot_drag(
     }
     if drag.from.is_some() && mouse.just_released(MouseButton::Left) {
         *pending_discard = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plugins::hud::focus::EscConsumed;
+
+    /// Escape drops a carry and takes the press, so the same press does not
+    /// also close a window or open the Esc menu.
+    #[test]
+    fn escape_drops_the_carry_and_takes_the_press() {
+        let mut app = App::new();
+        app.init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<EscConsumed>()
+            .insert_resource(SlotDrag {
+                action: Some(SlotAction::Skill { ref_id: 1 }),
+                from: None,
+            })
+            .add_systems(Update, cancel_slot_drag);
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Escape);
+        app.update();
+        assert!(app.world().resource::<SlotDrag>().action.is_none());
+        assert!(app.world().resource::<EscConsumed>().0);
     }
 }

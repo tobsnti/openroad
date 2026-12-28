@@ -5,15 +5,13 @@
 use packets::agent::ingame::{HitEffect, SkillPartDamage};
 
 use crate::durability::{left, set_wear};
-use crate::values::WEAPON_SLOT;
+use crate::values::{SHIELD_SLOT, WEAPON_SLOT};
 use crate::world::World;
 
 /// What each hit of an action adds to the chance of a loss, in percent. The
 /// vSRO server took 163 points off weapons in 7,350 hits, 2.2 %
 /// [V capture, peer vSRO].
 const PER_HIT: u32 = 2;
-
-const SHIELD_SLOT: u8 = 7;
 
 /// How the hits on a target went. Those after its death did neither.
 #[derive(Clone, Copy, Default)]

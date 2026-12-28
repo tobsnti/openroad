@@ -34,11 +34,12 @@ use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
 
 use crate::assets::FontAssets;
-use crate::plugins::hud::game_window::{self, abs_node, spawn_blacksquare};
+use crate::plugins::hud::community::page::text_font;
+use crate::plugins::hud::game_window::{self, abs_node, spawn_blacksquare, text_line};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::DragGhost;
 use crate::plugins::hud::modal_dialog::{MODAL_BOTTOM, MODAL_SIDE, MODAL_TOP};
-use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
@@ -216,11 +217,6 @@ pub fn sync_grant_window(
         return;
     };
     let s = hud_scale();
-    let text_font = |size: f32| TextFont {
-        font: fonts.two.clone().into(),
-        font_size: FontSize::Px(text_px(size, s)),
-        ..default()
-    };
     let image = |rect: (f32, f32, f32, f32), path: String| {
         (
             abs_node(rect, s),
@@ -323,11 +319,8 @@ pub fn sync_grant_window(
         }
         content.spawn((
             Text::new(item_name),
-            text_font(8.0),
+            text_line(&fonts, 0, Justify::Left, ITEM_NAME_RECT),
             TextColor(LABEL_COLOR),
-            TextLayout::justify(Justify::Left),
-            abs_node(ITEM_NAME_RECT, s),
-            Pickable::IGNORE,
         ));
 
         // the CIFPML guide text
@@ -336,7 +329,7 @@ pub fn sync_grant_window(
                 "UIIT_STT_AVATAR_MAGICOPTION_GUIDE",
                 "Select an avatar item and the magic option to grant it.",
             )),
-            text_font(8.0),
+            text_font(&fonts, s),
             TextColor(LABEL_COLOR),
             TextLayout::justify(Justify::Left),
             abs_node(DESC_RECT, s),
@@ -349,11 +342,8 @@ pub fn sync_grant_window(
         }
         content.spawn((
             Text::new(ui_strings.get_or("UIIT_CTL_OPTION", "Option").to_string()),
-            text_font(8.0),
+            text_line(&fonts, 0, Justify::Center, LIST_HEADER_RECT),
             TextColor(LABEL_COLOR),
-            TextLayout::justify(Justify::Center),
-            abs_node(LIST_HEADER_RECT, s),
-            Pickable::IGNORE,
         ));
         content.spawn(image(LIST_CAP_RECT, LIST_CAP_DDJ.to_string()));
 
@@ -404,20 +394,12 @@ pub fn sync_grant_window(
             button.with_children(|b| {
                 b.spawn((
                     Text::new(ui_strings.get_or(key, fallback).to_string()),
-                    text_font(8.0),
+                    text_line(&fonts, 0, Justify::Center, (0.0, 0.0, rect.2, rect.3)),
                     TextColor(if enabled {
                         LABEL_COLOR
                     } else {
                         DISABLED_TEXT_COLOR
                     }),
-                    TextLayout::justify(Justify::Center),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        top: Val::Px(6.0 * s),
-                        width: Val::Percent(100.0),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
                 ));
             });
         }

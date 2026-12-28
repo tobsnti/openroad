@@ -1702,7 +1702,7 @@ mod render_scale_tests {
     // non-test code calls, so a top-level import would be unused.
     use bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening;
     use bevy::camera::{ComputedCameraValues, NormalizedRenderTarget, RenderTargetInfo};
-    use bevy::picking::pointer::Location;
+    use bevy::picking::pointer::{Location, PointerMap};
     use bevy::window::{PrimaryWindow, WindowRef};
 
     use crate::plugins::config::graphics::RenderScale;
@@ -1930,10 +1930,12 @@ mod render_scale_tests {
     fn the_pointer_reaches_into_a_scaled_view() {
         let window_size = UVec2::new(1600, 900);
         let mut app = App::new();
-        app.init_resource::<RayMap>().add_systems(
-            Update,
-            (RayMap::repopulate, point_into_the_scaled_view).chain(),
-        );
+        app.init_resource::<RayMap>()
+            .init_resource::<PointerMap>()
+            .add_systems(
+                Update,
+                (RayMap::repopulate, point_into_the_scaled_view).chain(),
+            );
         let world = app.world_mut();
         let window = world.spawn((Window::default(), PrimaryWindow)).id();
         let mut view = |(physical_size, scale_factor), target: RenderTarget| {
