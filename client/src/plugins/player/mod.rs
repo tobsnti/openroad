@@ -47,6 +47,7 @@ use crate::util::region::REGION_SIZE;
 
 mod death_model;
 mod idle;
+mod ride;
 mod thrown;
 mod wings;
 use thrown::slide_thrown;
@@ -415,6 +416,7 @@ impl Plugin for PlayerPlugin {
                 body_shape::plugin,
                 death_model::plugin,
                 idle::plugin,
+                ride::plugin,
                 wings::plugin,
             ))
             .add_systems(OnEnter(SceneState::WorldSandbox), setup_player)
