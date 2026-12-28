@@ -11,18 +11,22 @@
 
 use bevy::prelude::*;
 
+use packets::agent::job::Job;
 use packets::agent::pet::{
     AttackPetSettings, CosKind, PetActionRequest, PetActionResponse, PetRenameResponse,
-    PetSettingsChangeRequest, PetSettingsChangeResponse, PetTerminateResponse, PetUnsummonResponse,
-    StuckDistanceWarning, TransportSellResponse, PET_ACTION_ATTACK, PET_ACTION_ITEM_PICKUP,
-    PET_SETTINGS_TYPE_GOLD, STUCK_REASON_QUEST_MONSTER, STUCK_REASON_TRADE_CART,
+    PetSettingsChangeRequest, PetSettingsChangeResponse, PetStateUpdate, PetTerminateResponse,
+    PetUnsummonResponse, StuckDistanceWarning, TransportSellResponse, PET_ACTION_ATTACK,
+    PET_ACTION_ITEM_PICKUP, PET_SETTINGS_TYPE_GOLD, STUCK_REASON_QUEST_MONSTER,
+    STUCK_REASON_TRADE_CART,
 };
 
 use crate::net::out::NetOut;
 use crate::plugins::error_text::Refusal;
+use crate::plugins::foes::WornSuit;
 use crate::plugins::hud::cos::state::CosState;
 use crate::plugins::hud::system_message::model::{format_template, SystemMessageLog};
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
+use crate::plugins::net::entities::NetworkEntities;
 use crate::plugins::textdata::Tables;
 
 /// UI → network pet orders. Kept separate from
@@ -185,6 +189,24 @@ pub fn on_pet_settings_response(
     }
 }
 
+/// 0x30CA — the owner of a pet put the suit of a job on or took it off, so another one may
+/// attack it now. Nothing here asks yet whether that owner is a murderer.
+pub fn on_pet_state(
+    mut reader: MessageReader<PetStateUpdate>,
+    index: Res<NetworkEntities>,
+    mut commands: Commands,
+) {
+    for msg in reader.read() {
+        let (Some(pet), Some(job)) = (index.get(msg.unique_id), msg.state_bit0) else {
+            continue;
+        };
+        match Job::from_wire(job) {
+            Some(job) => commands.entity(pet).try_insert(WornSuit(job)),
+            None => commands.entity(pet).try_remove::<WornSuit>(),
+        };
+    }
+}
+
 /// 0x30E7 — the player goes no further, so as not to get too far from its transport or
 /// from the monster it caught. How far that is stands in the original's words and not in
 /// the packet [F OpenVSRO, e404152d5].
@@ -228,6 +250,7 @@ pub(crate) mod test {
 
     use crate::plugins::error_text::refusals_told;
     use crate::plugins::hud::cos::state::Cos;
+    use crate::plugins::net::entities::{NetworkEntitiesPlugin, NetworkId};
 
     pub fn pet(kind: CosKind, settings: u32) -> Cos {
         Cos {
@@ -334,6 +357,33 @@ pub(crate) mod test {
             Refusal::Pet(0x440D),
         ];
         assert_eq!(refusals_told(&mut app), told);
+    }
+
+    /// The owner of a transport is a thief, then a trader, then a murderer, and has no suit
+    /// at the end.
+    #[test]
+    fn a_pet_has_the_suit_that_its_owner_wears() {
+        let mut app = App::new();
+        app.add_plugins(NetworkEntitiesPlugin)
+            .add_message::<PetStateUpdate>()
+            .add_systems(Update, on_pet_state);
+        let pet = (NetworkId(11), WornSuit(Job::Thief));
+        let pet = app.world_mut().spawn(pet).id();
+        let trader = Some(WornSuit(Job::Trader));
+        for (mask, job, murderer, suit) in [
+            (1, Some(1), None, trader),
+            (2, None, Some(1), trader),
+            (3, Some(4), Some(0), None),
+        ] {
+            app.world_mut().write_message(PetStateUpdate {
+                unique_id: 11,
+                mask,
+                state_bit0: job,
+                state_bit1: murderer,
+            });
+            app.update();
+            assert_eq!(app.world().get::<WornSuit>(pet).copied(), suit);
+        }
     }
 
     /// 0xB420 is authoritative: a refused change must not leave the optimistic

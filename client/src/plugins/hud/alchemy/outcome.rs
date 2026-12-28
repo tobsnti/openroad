@@ -73,7 +73,7 @@ const MSG_BREAKDOWN: Row = (
     "The item has been destroyed because the alchemy enhancement failed.",
 );
 /// The cancel ack's own line.
-const MSG_CANCELLED: Row = (
+pub(super) const MSG_CANCELLED: Row = (
     "UIIT_MSG_ALCHEMY_CANCELED_COMPOUND",
     "Fusing has been cancelled.",
 );

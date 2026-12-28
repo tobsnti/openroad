@@ -1,5 +1,9 @@
 //! What a monster is and how a client is shown it. Where monsters come from
 //! ([`crate::nest`]) and what they do is `features/monster`'s.
+//!
+//! A structure of a fortress is a monster too, one that never does anything: so it is seen,
+//! struck and loses HP as any other. What is its own is in [`Structure`] and in
+//! `features/siege`.
 
 use std::ops::RangeInclusive;
 
@@ -8,6 +12,7 @@ use packets::agent::character_data::EntityState;
 use packets::agent::entity_spawn::{Interaction, SpawnKind, SpawnedEntity};
 use packets::agent::ingame::{MOTION_STATE_RUN, MOTION_STATE_WALK};
 use packets::agent::prelude::SelectEntityResponse;
+use sro_textdata::characterdata::StructureKind;
 
 use crate::ground::Ground;
 use crate::nest::Tactics;
@@ -62,9 +67,53 @@ pub struct Monster {
     /// The players that hurt it and their damage, in the order of their first
     /// hit; each gains for its share when it dies (`features/progress`).
     pub hurt_by: Vec<(u32, u32)>,
+    /// What it is besides, if it is a structure of a fortress.
+    pub structure: Option<Structure>,
+}
+
+/// A gate, a tower or another structure of a fortress.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Structure {
+    pub kind: StructureKind,
+    pub fortress: u32,
+    /// The number of its place ([`crate::refdata::SiegePlace`]).
+    pub place: u32,
+    /// The bits [`STRUCTURE_DESTROYED`] and [`STRUCTURE_OPEN`].
+    ///
+    /// [`STRUCTURE_DESTROYED`]: packets::agent::entity_spawn::STRUCTURE_DESTROYED
+    /// [`STRUCTURE_OPEN`]: packets::agent::entity_spawn::STRUCTURE_OPEN
+    pub state: u16,
 }
 
 impl Monster {
+    /// One of the model `ref_id` that stands at `position`, at its full HP.
+    pub(crate) fn new(ref_id: u32, data: MonsterRef, position: Position) -> Monster {
+        Monster {
+            ref_id,
+            data,
+            position,
+            hp: data.max_hp,
+            walk: None,
+            home: position,
+            nest: None,
+            tactics: Tactics::default(),
+            running: false,
+            pace: Pace::FULL,
+            still_until: 0,
+            new_until: 0,
+            rest_until: 0,
+            hurt_by: Vec::new(),
+            structure: None,
+        }
+    }
+
+    /// Whether it is a gate that is open or destroyed, or a place where nothing is built yet:
+    /// nobody can select one [F OpenVSRO, e404152d5].
+    pub(crate) fn is_vacant(&self) -> bool {
+        let vacant = |structure: Structure| self.hp == 0 || structure.state != 0;
+        self.structure.is_some_and(vacant)
+    }
+
     /// Notes `damage` by player `uid`.
     pub(crate) fn hurt(&mut self, uid: u32, damage: u32) {
         match self.hurt_by.iter_mut().find(|(by, _)| *by == uid) {
@@ -98,6 +147,14 @@ pub(crate) fn rest(chance: &mut fastrand::Rng) -> u64 {
 /// [V capture, peer vSRO]. Its meaning and source are open [U].
 const OPTIONS: [u8; 1] = [0x05];
 
+/// [`OPTIONS`], but none of a structure.
+fn options(monster: &Monster) -> &'static [u8] {
+    match monster.structure {
+        Some(_) => &[],
+        None => &OPTIONS,
+    }
+}
+
 /// The monster as its record in a group spawn shows it, for the spawn writer,
 /// as the vSRO server sends one (4323 monster records) [V capture, peer vSRO]:
 /// alive, the walk and run speeds and the rarity of its characterdata row (all
@@ -106,7 +163,8 @@ const OPTIONS: [u8; 1] = [0x05];
 /// option. Standing, it faces its heading. On its way, it carries its
 /// destination, with movement type 0 and motion state 2 when it walks and 1 and
 /// 3 when it runs (438 of 438 and 18 of 18 in 0x3015). Under a frostbite it
-/// goes at half its speeds, with Hwan speed 200 [F OpenVSRO, e404152d5].
+/// goes at half its speeds, with Hwan speed 200 [F OpenVSRO, e404152d5]. A structure has
+/// neither the option nor its flag, and no rarity [F OpenVSRO, e404152d5].
 pub(crate) fn entity(uid: u32, monster: &Monster, ground: &Ground) -> SpawnedEntity {
     let (walk_speed, run_speed) = monster.speeds();
     let motion_state = match monster.walk {
@@ -118,8 +176,23 @@ pub(crate) fn entity(uid: u32, monster: &Monster, ground: &Ground) -> SpawnedEnt
         Some(walk) => sight::walking(walk, u8::from(monster.running)),
         None => sight::standing(monster.position.heading),
     };
-    // By this byte a client chooses whom a robber looks like.
-    let looks = monster.data.side.map(|_| uid as u8);
+    let (spawn_rarity, kind) = match monster.structure {
+        Some(structure) => {
+            let kind = SpawnKind::SiegeStructure {
+                hp: monster.hp,
+                place: structure.place,
+                state: structure.state,
+                guild: None,
+            };
+            (None, kind)
+        }
+        None => {
+            // By this byte a client chooses whom a robber looks like.
+            let extra = monster.data.side.map(|_| uid as u8);
+            (Some(monster.data.rarity), SpawnKind::Monster { extra })
+        }
+    };
+    let options = options(monster);
     SpawnedEntity {
         ref_id: monster.ref_id,
         unique_id: uid,
@@ -137,13 +210,13 @@ pub(crate) fn entity(uid: u32, monster: &Monster, ground: &Ground) -> SpawnedEnt
             hwan_speed: 100.0 * monster.pace.lasts,
             buffs: Vec::new(),
         }),
-        spawn_rarity: Some(monster.data.rarity),
-        talk_options: OPTIONS.to_vec(),
+        spawn_rarity,
+        talk_options: options.to_vec(),
         interaction: Some(Interaction {
-            flags: 2,
+            flags: if options.is_empty() { 0 } else { 2 },
             ..Interaction::default()
         }),
-        kind: SpawnKind::Monster { extra: looks },
+        kind,
     }
 }
 
@@ -157,8 +230,9 @@ pub(crate) fn selection(uid: u32, monster: &Monster) -> SelectEntityResponse {
     let mut tail = BytesMut::new();
     tail.put_u8(1);
     tail.put_u32_le(monster.hp);
-    tail.put_u8(u8::try_from(OPTIONS.len()).expect("one option"));
-    tail.put_slice(&OPTIONS);
+    let options = options(monster);
+    tail.put_u8(u8::try_from(options.len()).expect("one option"));
+    tail.put_slice(options);
     SelectEntityResponse {
         result: 1,
         unique_id: uid,

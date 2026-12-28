@@ -2863,6 +2863,7 @@ mod tests {
             if one_more {
                 let blow = AttackSwing {
                     owner,
+                    skill: None,
                     popups: Vec::new(),
                     replay_clip: true,
                     waited: false,

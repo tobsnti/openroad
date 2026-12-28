@@ -62,20 +62,11 @@ pub(super) fn take_apart(
 fn run(world: &mut World, session: SessionId, uid: u32, slots: &[u8]) -> Result<(), u16> {
     let mut dice = world.chance().fork();
     let refdata = world.refdata();
-    let character = &world.player(uid).ok_or(NOT_POSSIBLE)?.character;
-    let (piece, row) = loaded(slots, &character.bag, refdata)?;
-    let rondo = stacks_with(row.rondo(), &character.bag, refdata).ok_or(NOT_ENOUGH_RONDO)?;
+    let bag = &world.player(uid).ok_or(NOT_POSSIBLE)?.character.bag;
+    let (piece, row) = loaded(slots, bag, refdata)?;
+    let rondo = stacks_with(RONDO, row.rondo(), bag, refdata).ok_or(NOT_ENOUGH_RONDO)?;
     let made = made(&piece, row, refdata, &mut dice).ok_or(NOT_POSSIBLE)?;
-    let mut bag = character.bag.clone();
-    for item in &made {
-        let slots = BAG_START..character.inventory_size;
-        let most = refdata.max_stack(item.ref_id);
-        inventory::add(&mut bag, slots, most, *item).map_err(|_| NO_ROOM_IN_THE_BAG)?;
-    }
-    for item in made {
-        let got = inventory::stow(world, uid, item, inventory::GIVEN)?;
-        inventory::tell_given(world, session, &got);
-    }
+    stow_all(world, session, uid, made)?;
     for (serial, count) in rondo.into_iter().chain([(piece.serial, 1)]) {
         let left = take(world, uid, serial, count);
         tell_left(world, session, &left);
@@ -112,10 +103,38 @@ fn loaded<'a>(
     loaded.ok_or(NOTHING_NAMED)
 }
 
-/// The stacks that `needed` pieces of rondo come from, by their serial numbers, and how
-/// many each gives: that in the first slot first. `None` if there are too few.
-fn stacks_with(mut needed: u64, bag: &[Item], refdata: &RefData) -> Option<Vec<(u64, u16)>> {
-    let rondo = refdata.item_named(RONDO)?;
+/// All of what alchemy `made` goes into the bag of the character `uid`, and its client is
+/// told of it, or nothing does.
+pub(super) fn stow_all(
+    world: &mut World,
+    session: SessionId,
+    uid: u32,
+    made: Vec<Item>,
+) -> Result<(), u16> {
+    let character = &world.player(uid).ok_or(NOT_POSSIBLE)?.character;
+    let mut bag = character.bag.clone();
+    for item in &made {
+        let slots = BAG_START..character.inventory_size;
+        let most = world.refdata().max_stack(item.ref_id);
+        inventory::add(&mut bag, slots, most, *item).map_err(|_| NO_ROOM_IN_THE_BAG)?;
+    }
+    for item in made {
+        let got = inventory::stow(world, uid, item, inventory::GIVEN)?;
+        inventory::tell_given(world, session, &got);
+    }
+    Ok(())
+}
+
+/// The stacks that `needed` pieces of the rondo of this name come from, by their serial
+/// numbers, and how many each gives: that in the first slot first. `None` if there are too
+/// few.
+pub(super) fn stacks_with(
+    rondo: &str,
+    mut needed: u64,
+    bag: &[Item],
+    refdata: &RefData,
+) -> Option<Vec<(u64, u16)>> {
+    let rondo = refdata.item_named(rondo)?;
     let mut stacks: Vec<&Item> = bag.iter().filter(|item| item.ref_id == rondo).collect();
     stacks.sort_by_key(|stack| stack.slot);
     let mut used = Vec::new();
@@ -127,6 +146,18 @@ fn stacks_with(mut needed: u64, bag: &[Item], refdata: &RefData) -> Option<Vec<(
         }
     }
     (needed == 0).then_some(used)
+}
+
+/// `count` pieces of `item`, no more in a stack than one slot holds.
+pub(super) fn in_stacks(item: u32, mut count: u64, refdata: &RefData) -> Vec<Item> {
+    let most = u64::from(refdata.max_stack(item).max(1));
+    let mut stacks = Vec::new();
+    while count > 0 {
+        let stack = count.min(most);
+        stacks.push(Item::new(0, item, stack as u16));
+        count -= stack;
+    }
+    stacks
 }
 
 /// What `piece` becomes, `None` if the data have no elements of its degree. Attribute
@@ -147,13 +178,8 @@ pub(super) fn made(
             let element = refdata.item_named(&code)?;
             let price = refdata.item(element)?.price().max(1);
             let share = least + 10 * dice.u64(0..=5) + per_plus * u64::from(piece.plus);
-            let mut count = row.price() * share / (1000 * price) + 1;
-            let most = u64::from(refdata.max_stack(element));
-            while count > 0 {
-                let stack = count.min(most);
-                made.push(Item::new(0, element, stack as u16));
-                count -= stack;
-            }
+            let count = row.price() * share / (1000 * price) + 1;
+            made.extend(in_stacks(element, count, refdata));
         }
     }
     let worth = *STONES.get(degree as usize - 1)?;

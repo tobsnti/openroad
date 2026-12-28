@@ -1,8 +1,8 @@
 //! Leaving one's academy (0x7474), and throwing a member out (0x7473).
 
 use packets::agent::academy::{
-    AcademyExpelAck, AcademyExpelRequest, AcademyLeaveAck, AcademyLeaveRequest, ACADEMY_EXPELLED,
-    ACADEMY_GUARDIAN, ACADEMY_LEFT,
+    AcademyExpelAck, AcademyExpelRequest, AcademyLeaveAck, AcademyLeaveRequest, AcademyUpdate,
+    ACADEMY_EXPELLED, ACADEMY_GUARDIAN, ACADEMY_LEFT,
 };
 use packets::Packet;
 
@@ -41,9 +41,10 @@ fn go(world: &mut World, uid: u32) -> Result<(), u16> {
         ACADEMY_GUARDIAN => 3,
         _ => 1,
     };
-    let character = member.character;
-    roster::leave(world, number, place, ACADEMY_LEFT);
-    penalty::impose(world, character, Barred::Joining, days * DAY);
+    let (member_id, reason) = (member.character, ACADEMY_LEFT);
+    let how = AcademyUpdate::Left { member_id, reason };
+    roster::leave(world, number, place, how);
+    penalty::impose(world, member_id, Barred::Joining, days * DAY);
     Ok(())
 }
 
@@ -79,9 +80,10 @@ fn throw_out(world: &mut World, uid: u32, name: &str) -> Result<(), u16> {
     if board::entry_of(world, number).is_some() {
         return Err(ENTRY_IS_UP);
     }
-    let (leader, role) = (leader.character, members[target].role);
-    roster::leave(world, number, target, ACADEMY_EXPELLED);
-    if role != ACADEMY_GUARDIAN {
+    let leader = leader.character;
+    let (member_id, reason) = (members[target].character, ACADEMY_EXPELLED);
+    let how = AcademyUpdate::Left { member_id, reason };
+    if roster::leave(world, number, target, how).role != ACADEMY_GUARDIAN {
         penalty::impose(world, leader, Barred::Inviting, DAY);
     }
     Ok(())

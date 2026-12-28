@@ -150,6 +150,24 @@ pub(crate) mod tests {
         293 MATTR_REGENHPMP        1  1   hpmp  5898340 7208960 0       mail
     ";
 
+    /// All that a costume can have, but for further ones of STR, INT and those of 1, as
+    /// [`ROWS`].
+    pub(crate) const OF_COSTUMES: &str = "
+        246 MATTR_AVATAR_STR   1 1 stra 1 1   1   avatar_helm avatar_mail
+        247 MATTR_AVATAR_INT   1 1 inta 1 1   1   avatar_helm avatar_mail
+        248 MATTR_AVATAR_HR    1 1 hra  6 5   5   avatar_mail avatar_mail_addon
+        249 MATTR_AVATAR_ER    1 1 era  6 5   5   avatar_helm
+        250 MATTR_AVATAR_HP    1 1 hpa  1 150 150 avatar_mail
+        251 MATTR_AVATAR_MP    1 1 mpa  1 150 150 avatar_helm
+        252 MATTR_AVATAR_DRUA  1 1 drua 6 5   5   avatar_mail
+        253 MATTR_AVATAR_DARA  1 1 dara 6 5   5   avatar_helm
+        254 MATTR_AVATAR_MDIA  1 1 mdia 1 1   1   avatar_mail
+        255 MATTR_AVATAR_HPRG  1 1 hprg 6 25  25  avatar_mail avatar_mail_addon
+        256 MATTR_AVATAR_MPRG  1 1 mprg 6 25  25  avatar_helm
+        364 MATTR_AVATAR_STR_2 1 1 stra 1 1   1   avatar_mail
+        373 MATTR_AVATAR_LUCK  1 1 luca 1 1   1   avatar_mail
+    ";
+
     /// `refdata` with [`ROWS`].
     pub(crate) fn with_rows(refdata: RefData) -> RefData {
         with_more_rows(refdata, ROWS)
@@ -206,6 +224,31 @@ pub(crate) mod tests {
         let against = [Value::Critical, Value::IgnoreBlock, Value::IgnoreCritical];
         assert_eq!(against.map(ten), [12.0, 45.0, 27.0]);
         assert_eq!(boosts.on(Value::Parry, 10.0), 10.0);
+    }
+
+    /// So do those that only a costume has, two for STR among them.
+    #[test]
+    fn a_costume_adds_to_the_values_of_its_wearer() {
+        let refdata = with_more_rows(RefData::default(), OF_COSTUMES);
+        let rows = refdata.magic_options().values();
+        let worn: Vec<_> = rows
+            .map(|row| blue(0, 1, &[(row.id, row.of_a_costume())]))
+            .collect();
+        let boosts = boosts(&worn, &refdata);
+        let hundred = |value| boosts.on(value, 100.0);
+        assert_eq!(
+            [Value::Strength, Value::Intellect].map(hundred),
+            [102.0, 101.0]
+        );
+        assert_eq!([Value::MaxHp, Value::MaxMp].map(hundred), [250.0; 2]);
+        assert_eq!([Value::HpRegen, Value::MpRegen].map(hundred), [125.0; 2]);
+        let of_a_fight = [Value::Hit, Value::Parry, Value::PhyDamage, Value::MagDamage];
+        assert_eq!(of_a_fight.map(hundred), [105.0; 4]);
+        assert_eq!([Value::Luck, Value::Pierce].map(hundred), [101.0; 2]);
+        assert_eq!(
+            [false, true].map(|magical| boosts.taken(magical)),
+            [0.95; 2]
+        );
     }
 
     /// What is against frostbite is against a freeze too.

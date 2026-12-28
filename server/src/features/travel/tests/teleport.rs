@@ -104,7 +104,8 @@ fn a_teleport_reloads_the_character_at_the_destination_under_a_new_uid() {
 
     world.receive(s, 0x3012, Bytes::new());
     let seen = frames(&mut world, s);
-    assert_eq!(opcodes(&seen), [0x303D, 0x3017, 0x3019, 0x3018, 0x3305]);
+    let entered = [0x303D, 0x3017, 0x3019, 0x3018, 0x3305, 0x3153];
+    assert_eq!(opcodes(&seen), entered);
     assert_eq!(seen[1].1[0], 1);
     assert_eq!(seen[2].1[4..8], npc(&world, 2013).to_le_bytes());
     assert_eq!(

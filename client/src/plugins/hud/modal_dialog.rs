@@ -145,9 +145,9 @@ pub fn modal_scrim_node() -> impl Bundle {
 /// surface: it carries no art of its own (the frame and the background are
 /// separate children), so it has nothing to be clicked. Every other dialog in
 /// this tree marks its plate the same way — `choice_confirm`, `petition`,
-/// `quest_reward_confirm`, `academy_appraisal` and `appearance_change` — and
-/// this helper was the one plate that did not. A click that misses a control
-/// then falls through to the scrim, which is what swallows it.
+/// `quest_reward_confirm` and `appearance_change` — and this helper was the one
+/// plate that did not. A click that misses a control then falls through to the
+/// scrim, which is what swallows it.
 pub fn modal_plate_node(width: f32, height: f32, s: f32) -> impl Bundle {
     (
         Node {

@@ -1,3 +1,3 @@
 //! What the other modules may use of this feature (ADR 0016).
 
-pub(crate) use super::roster::name_of;
+pub(crate) use super::logout::counts_down;

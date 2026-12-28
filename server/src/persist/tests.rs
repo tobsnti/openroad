@@ -17,7 +17,7 @@ use crate::outbox;
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::{Item, Position, BAG_START};
-use crate::world::{Event, Phase, Reason};
+use crate::world::{Event, NotAdmitted, Phase, Reason};
 
 const ADA: AccountId = AccountId(1);
 
@@ -439,7 +439,7 @@ fn an_account_is_in_the_world_once() {
         let session = log_in(world, ticket, "Ada");
         assert_eq!(frames(world, session), [(0xA103, vec![2, 3])]);
         assert_eq!(world.phase(session), Some(Phase::Closed));
-        assert_eq!(world.admit(ADA, "Ada"), None);
+        assert_eq!(world.admit(ADA, "Ada"), Err(NotAdmitted::Connected));
     };
 
     let first = log_in(&mut world, tickets[0], "Ada");
@@ -456,7 +456,7 @@ fn an_account_is_in_the_world_once() {
     refused(&mut world, tickets[3]);
 
     world.disconnect(first);
-    assert!(world.admit(ADA, "Ada").is_some());
+    assert!(world.admit(ADA, "Ada").is_ok());
 }
 
 /// A client that leaves while its account is read has nothing: the answer

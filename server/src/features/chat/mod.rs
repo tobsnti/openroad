@@ -18,6 +18,7 @@
 //!
 //! Whose whispers a character does not hear is in [`blocked`].
 
+pub(crate) mod api;
 mod blocked;
 mod flood;
 mod tables;
@@ -72,10 +73,7 @@ fn say(world: &mut World, session: SessionId, request: ChatRequest) -> Result<()
             }
         },
         chat_type::ALL_GM => Ok(world.observers(uid)),
-        chat_type::NOTICE if gm => {
-            let everyone = world.players().map(|(_, player)| player.session);
-            Ok(everyone.collect())
-        }
+        chat_type::NOTICE if gm => Ok(everyone(world)),
         chat_type::NOTICE => Err(NO_GAME_MASTER),
         chat_type::PM => {
             let name = request.receiver.unwrap_or_default();
@@ -122,6 +120,19 @@ fn say(world: &mut World, session: SessionId, request: ChatRequest) -> Result<()
         world.broadcast(&hearers, line);
     }
     Ok(())
+}
+
+/// Everyone in the game reads `message` as a notice. For the operator of the server, who needs
+/// no character for it [F OpenVSRO, e404152d5].
+pub fn announce(world: &mut World, message: String) {
+    let hearers = everyone(world);
+    let message = cut(message);
+    world.broadcast(&hearers, Packet::ChatUpdate(ChatUpdate::Notice { message }));
+}
+
+fn everyone(world: &World) -> Vec<SessionId> {
+    let players = world.players();
+    players.map(|(_, player)| player.session).collect()
 }
 
 /// `message` without what is too long of it, as the original passes it on

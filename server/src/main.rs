@@ -78,6 +78,7 @@ use server::store::{
 };
 use server::transport::{Broken, MAX_BODY};
 use server::world::{Event, Phase, Reason, World};
+use server::Penalty;
 use sro_textdata::manifest;
 
 fn main() -> ExitCode {
@@ -373,6 +374,17 @@ fn answer(command: &str, running: &Running) -> Value {
                 _ => json!({"ok": false, "error": "no such player"}),
             }
         }
+        Some("silk") => {
+            let numbers = command.split_whitespace().skip(1).map(str::parse::<u32>);
+            let numbers: Vec<u32> = numbers.collect::<Result<_, _>>().unwrap_or_default();
+            let [uid, own, gift, points] = numbers[..] else {
+                return json!({"ok": false, "error": "usage: silk <uid> <own> <gift> <points>"});
+            };
+            match running.act(move |world| server::grant_silk(world, uid, [own, gift, points])) {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "no such player in the game"}),
+            }
+        }
         Some("gm") => {
             let mut args = command.split_whitespace().skip(1);
             let uid = args.next().and_then(|uid| uid.parse::<u32>().ok());
@@ -387,6 +399,57 @@ fn answer(command: &str, running: &Running) -> Value {
                 }
             }
         }
+        Some("fortress") => {
+            let mut args = command.split_whitespace().skip(1).map(str::parse::<u32>);
+            let (Some(Ok(id)), Some(Ok(uid)), None) = (args.next(), args.next(), args.next())
+            else {
+                return json!({"ok": false, "error": "usage: fortress <id> <uid>"});
+            };
+            match running.act(move |world| server::give_fortress(world, id, uid)) {
+                Some(true) => json!({"ok": true}),
+                _ => {
+                    json!({"ok": false, "error": "no such fortress, or nobody in the game with a guild"})
+                }
+            }
+        }
+        Some("war") => {
+            let mut args = command.split_whitespace().skip(1);
+            let (Some(what), None) = (args.next(), args.next()) else {
+                return json!({"ok": false, "error": "usage: war <minutes>, or war end"});
+            };
+            let turned = match (what, what.parse::<u32>()) {
+                ("end", _) => running.act(server::end_war),
+                (_, Ok(minutes)) => running.act(move |world| server::begin_war(world, minutes)),
+                _ => return json!({"ok": false, "error": "usage: war <minutes>, or war end"}),
+            };
+            match turned {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "there is a war already, or none to end"}),
+            }
+        }
+        Some("notice") => {
+            let text = command["notice".len()..].trim().to_owned();
+            if text.is_empty() {
+                return json!({"ok": false, "error": "usage: notice <text>"});
+            running.act(move |world| server::announce(world, text));
+            json!({"ok": true})
+        Some("penalty") => {
+            let username = args.next();
+            let penalty = args.next().and_then(|penalty| match penalty {
+                "login" => Some(Penalty::Login),
+                "trade" => Some(Penalty::Trade),
+                "speech" => Some(Penalty::Speech),
+                _ => None,
+            });
+            let minutes = args.next().and_then(|minutes| minutes.parse::<u32>().ok());
+            let (Some(username), Some(penalty), Some(minutes)) = (username, penalty, minutes)
+                return json!({"ok": false, "error":
+                    "usage: penalty <account> <login|trade|speech> <minutes> [<reason>]"});
+            let reason = args.collect::<Vec<_>>().join(" ");
+            let Some(account) = running.account(username) else {
+                return json!({"ok": false, "error": "no such account"});
+            running.act(move |world| server::punish(world, account, penalty, minutes, reason));
+            json!({"ok": true})
         _ => json!({"ok": false, "error": "unknown command"}),
     }
 }
@@ -446,6 +509,7 @@ impl Events {
                     Reason::DecodeError => "decode_error",
                     Reason::NotHandled => "not_handled",
                     Reason::Forbidden => "forbidden",
+                    Reason::Barred => "barred",
                 };
                 let op = format!("0x{opcode:04X}");
                 self.write(
