@@ -6,6 +6,8 @@ use packets::agent::prelude::{CloseTalkRequest, TalkRequest};
 use super::*;
 use crate::features::guild::roster;
 use crate::features::testing::{arrive, depart, enter, steps};
+use crate::outfit::SUIT_SLOT;
+use crate::store::Item;
 
 /// 0x70F2 from `session`: leave the guild, with `npc` near.
 pub(super) fn leave(world: &mut World, session: SessionId, npc: u32) {
@@ -63,6 +65,10 @@ fn who_cannot_be_asked_is_told_to_the_asker() {
     invite(&mut world, hero, rin_uid);
     refuses(&mut world, hero, rin_uid, 2);
     answer(&mut world, rin, &[1, 0]);
+    let suit = Item::one(SUIT_SLOT, 1);
+    world.player_mut(rin_uid).unwrap().character.equipment = vec![suit];
+    refuses(&mut world, hero, rin_uid, 0x4C56);
+    world.player_mut(rin_uid).unwrap().character.equipment = vec![];
 
     let talk = TalkRequest {
         unique_id: npc,
