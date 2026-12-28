@@ -43,7 +43,9 @@ pub fn is_placement(element: &Element) -> bool {
 /// The window `section` of `original`, at the place of `ours` (a section of
 /// our file): each placement moves the original's control of that name to its
 /// rect, taking it from another section when this one lacks it; each full
-/// block is added as it is. A section the original does not have is a window
+/// block is added as it is. What comes from another section lies behind the
+/// section's own controls, in the order of our file: in the original it is
+/// part of the screen the section's window opens over (the frame of a panel). A section the original does not have is a window
 /// of ours, made only of what our file names. The placements whose name the
 /// original's file does not have come back in the second value.
 pub fn place_window(
@@ -55,6 +57,7 @@ pub fn place_window(
         .find(|w| w.section == section)
         .map(|w| w.root.clone())
         .unwrap_or_default();
+    let mut behind = Vec::new();
     let mut missing = Vec::new();
     for element in &ours.structs {
         if !is_placement(element) {
@@ -71,18 +74,19 @@ pub fn place_window(
             .iter()
             .find_map(|w| w.root.iter().find(|n| n.name == element.name));
         match elsewhere {
-            Some(node) => root.push(LayoutNode {
+            Some(node) => behind.push(LayoutNode {
                 rect: rect.unwrap_or(node.rect),
                 ..node.clone()
             }),
             None => missing.push(element.name.clone()),
         }
     }
+    behind.append(&mut root);
     let [x, y, w, h] = ours.rect;
     let placed = LayoutWindow {
         section: section.to_string(),
         rect: IRect { x, y, w, h },
-        root,
+        root: behind,
     };
     (placed, missing)
 }
@@ -99,8 +103,9 @@ mod test {
         GDR_OK:CIFButton\n{\nRect=RECT,\"0,0,91,41\"\nDDJ=STRING,\"interface\\\\x\\\\ok.ddj\"\n}\n}\n";
 
     /// The section's own controls keep their data; a placement moves one or
-    /// brings one of another section in at its rect; a full block is ours; a
-    /// placement of a name the original lacks is reported.
+    /// brings one of another section in at its rect, behind the section's
+    /// own; a full block is ours; a placement of a name the original lacks is
+    /// reported.
     #[test]
     fn our_file_places_the_originals_controls() {
         let original =
@@ -146,6 +151,8 @@ mod test {
         );
         assert!(matches!(&ok.art, Art::Image(path) if path.ends_with("ok.ddj")));
         assert_eq!(at("ORW_FORM_NOTE").text_key.as_deref(), Some("ORUI_NOTE"));
+        let names: Vec<&str> = window.root.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names, ["GDR_OK", "GDR_EDIT", "ORW_FORM_NOTE"]);
         assert_eq!(missing, ["GDR_GONE"]);
     }
 
