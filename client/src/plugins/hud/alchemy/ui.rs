@@ -51,6 +51,7 @@
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use bevy::text::LineHeight;
 use bevy::ui_widgets::Activate;
 
 use packets::agent::alchemy::{
@@ -146,20 +147,14 @@ pub(super) const SLOT: f32 = 32.0;
 /// it is ours.
 const CHANCE_RECT: (f32, f32, f32, f32) = (164.0, PAGE_RECT.1 + 120.0, 200.0, 14.0);
 
-/// Page-selector row — **our rect, the data's art and words** (module doc).
-/// The lamp extent is the DDJ's own: all six `alcm_lamp_*_{on,off}.ddj` measure
-/// 20x24 in their DDS header. `x` is the description block's `39` so the two
-/// align; `y` sits in the band the shell leaves between the caption strip
-/// (ends at the vanilla `y=42`, i.e. content `0`) and that block (vanilla
-/// `y=89`, content `47`).
+/// Page-selector row — **our rect, the data's art and words** (module doc). It lies over the
+/// description and is as wide, in the band the shell leaves between the caption strip (ends at
+/// the vanilla `y=42`, i.e. content `0`) and that block (vanilla `y=97`, content `55`).
+const SELECTOR_TOP: f32 = 10.0;
+/// The DDJ's own extent: all six `alcm_lamp_*_{on,off}.ddj` measure 20x24 in their DDS header.
 const LAMP: (f32, f32) = (20.0, 24.0);
-const SELECTOR_ORIGIN: (f32, f32) = (39.0, 10.0);
-/// The entries share the band equally, so the pitch is the width divided by
-/// their own count rather than a hand-picked number: the row is inset by its
-/// origin on both sides.
-const SELECTOR_PITCH: f32 = (CONTENT_W - 2.0 * SELECTOR_ORIGIN.0) / AlchemyPage::ALL.len() as f32;
-/// Gap between a lamp and its caption, and the caption box.
-const SELECTOR_LABEL: (f32, f32, f32) = (4.0, SELECTOR_PITCH - LAMP.0 - 4.0 - 6.0, 12.0);
+/// Between a lamp and its word.
+const LAMP_GAP: f32 = 4.0;
 
 /// The lid of a slot, 32x32 in its DDS header — the exact slot extent.
 pub(super) const SLOT_DDJ: &str = "media://interface/alchemy/alcm_slot_closed.ddj";
@@ -312,21 +307,6 @@ fn chance_line(ui_strings: &ClientUiStrings, chance: ReinforceChance) -> String 
 /// Content-space rect — `(x, y, w, h)`, the shape [`abs_node`] takes.
 pub(super) type LayoutRect = (f32, f32, f32, f32);
 
-/// Selector entry rect for the `nth` page, and its caption rect beside it.
-fn selector_rects(nth: usize) -> (LayoutRect, LayoutRect) {
-    let x = SELECTOR_ORIGIN.0 + SELECTOR_PITCH * nth as f32;
-    let (gap, label_w, label_h) = SELECTOR_LABEL;
-    (
-        (x, SELECTOR_ORIGIN.1, LAMP.0, LAMP.1),
-        (
-            x + LAMP.0 + gap,
-            SELECTOR_ORIGIN.1 + (LAMP.1 - label_h) / 2.0,
-            label_w,
-            label_h,
-        ),
-    )
-}
-
 /// `_BUTTON_PROCESS` `FontColor="255,255,245,218"` (resinfo COLOR is A,R,G,B) —
 /// the button's caption, undimmed, because the button is never disabled.
 const BUTTON_TEXT_COLOR: Color = Color::srgb_u8(255, 245, 218);
@@ -354,10 +334,10 @@ const PML_TEXT_COLOR: Color = Color::srgb_u8(24, 20, 14);
 /// `GDR_ALCHEMYBOX_TITLE` (`:120`, `:126`), the same block the captions already
 /// take their colour from ([`CAPTION_ACTIVE_COLOR`]).
 ///
-/// Three boxes agree with the result: the title is `355x12`, the description
-/// `300x48` (three 12 px lines at Bevy's 1.2 line height) and our own caption
-/// box is 12 tall. The 9 px and 8 px this replaced were the ladder's **point**
-/// column written as pixels.
+/// Two boxes agree with the result: the title is `355x12` and the description
+/// `300x48`, which is the four lines of the longest one, set without a space
+/// between them [F OpenVSRO, e404152d5]. The 9 px and 8 px this replaced were
+/// the ladder's **point** column written as pixels.
 pub(super) const TEXT_FONT_SIZE: f32 = font_index_px(0);
 
 /// The chance row is **ours** — the number is the itemdata's, showing it is not
@@ -397,7 +377,7 @@ pub struct AlchemySlotCell {
 #[derive(Component)]
 pub struct AlchemyFuseButton;
 
-/// A page-selector lamp.
+/// A page of the selector: its lamp and its word.
 #[derive(Component)]
 pub struct AlchemyPageTab {
     pub page: AlchemyPage,
@@ -501,38 +481,58 @@ pub fn sync_alchemy_window(
         ));
 
         // the page selector: one gem lamp plus the page's shipped caption
-        for (nth, page) in AlchemyPage::ALL.into_iter().enumerate() {
-            let (lamp_rect, label_rect) = selector_rects(nth);
-            let active = page == state.page;
-            let mut lamp = content.spawn((
-                AlchemyPageTab { page },
-                Hovered::default(),
-                abs_node(lamp_rect, s),
-                ImageNode {
-                    image: asset_server.load(page_lamp(page, active)),
-                    image_mode: NodeImageMode::Stretch,
-                    ..default()
-                },
-            ));
-            lamp.observe(on_page_tab_press);
-            let (key, fallback) = page_caption(page);
-            content.spawn((
-                Text::new(ui_strings.get_or(key, fallback).to_string()),
-                TextFont {
-                    font: fonts.two.clone().into(),
-                    font_size: FontSize::Px(text_px(TEXT_FONT_SIZE, s)),
-                    ..default()
-                },
-                TextColor(if active {
-                    CAPTION_ACTIVE_COLOR
-                } else {
-                    CAPTION_IDLE_COLOR
-                }),
-                TextLayout::justify(Justify::Left),
-                abs_node(label_rect, s),
-                Pickable::IGNORE,
-            ));
-        }
+        let row = (PML_RECT.0, SELECTOR_TOP, PML_RECT.2, LAMP.1);
+        let mut row = content.spawn((
+            Node {
+                justify_content: JustifyContent::SpaceBetween,
+                ..abs_node(row, s)
+            },
+            Pickable::IGNORE,
+        ));
+        row.with_children(|row| {
+            for page in AlchemyPage::ALL {
+                let active = page == state.page;
+                let mut tab = row.spawn((
+                    AlchemyPageTab { page },
+                    Hovered::default(),
+                    Node {
+                        align_items: AlignItems::Center,
+                        column_gap: px(LAMP_GAP * s),
+                        ..default()
+                    },
+                ));
+                tab.observe(on_page_tab_press);
+                tab.with_children(|tab| {
+                    tab.spawn((
+                        ImageNode {
+                            image: asset_server.load(page_lamp(page, active)),
+                            image_mode: NodeImageMode::Stretch,
+                            ..default()
+                        },
+                        Node {
+                            width: px(LAMP.0 * s),
+                            height: px(LAMP.1 * s),
+                            ..default()
+                        },
+                    ));
+                    let (key, fallback) = page_caption(page);
+                    tab.spawn((
+                        Text::new(ui_strings.get_or(key, fallback).to_string()),
+                        TextFont {
+                            font: fonts.two.clone().into(),
+                            font_size: FontSize::Px(text_px(TEXT_FONT_SIZE, s)),
+                            ..default()
+                        },
+                        TextColor(if active {
+                            CAPTION_ACTIVE_COLOR
+                        } else {
+                            CAPTION_IDLE_COLOR
+                        }),
+                        TextLayout::new(Justify::Left, LineBreak::NoWrap),
+                    ));
+                });
+            }
+        });
 
         // the page description the vanilla PML control carries — one shipped
         // key per page, [S] by their names (see `page_description`).
@@ -546,6 +546,7 @@ pub fn sync_alchemy_window(
                 font_size: FontSize::Px(text_px(TEXT_FONT_SIZE, s)),
                 ..default()
             },
+            LineHeight::Px(text_px(TEXT_FONT_SIZE, s)),
             TextColor(PML_TEXT_COLOR),
             TextLayout::justify(Justify::Left),
             abs_node(PML_RECT, s),
@@ -754,7 +755,7 @@ fn stone_type_of<'a>(rows: impl Iterator<Item = &'a ItemDataRow>) -> u8 {
     }
 }
 
-/// A lamp press raises its page, but not while a fuse of the front one is out.
+/// A press on a tab raises its page, but not while a fuse of the front one is out.
 /// Nothing is sent: which page a client shows is not something the server is told
 /// about — the whole placement path is client-only for the same reason (model.rs).
 fn on_page_tab_press(
@@ -902,17 +903,15 @@ pub(super) mod test {
     }
 
     /// Three of the four texts are their blocks' size, and the authored boxes
-    /// agree: the title is one 12 px line, the description holds three, and the
+    /// agree: the title is one 12 px line, the description holds four, and the
     /// button is 28 tall. The chance row is the exception and must stay one —
     /// it is our row, its size is on no ladder, and pinning that apart keeps it
     /// from reading as a sourced number.
     #[test]
     fn three_texts_are_their_blocks_size_and_the_chance_row_is_ours() {
         assert_eq!(TEXT_FONT_SIZE, 12.0);
-        assert!(PML_RECT.3 >= TEXT_FONT_SIZE * 1.2 * 3.0);
+        assert_eq!(PML_RECT.3, TEXT_FONT_SIZE * 4.0);
         assert!(BUTTON_RECT.3 > TEXT_FONT_SIZE * 1.2);
-        // our own caption box is authored to hold exactly that line
-        assert_eq!(SELECTOR_LABEL.2, TEXT_FONT_SIZE);
         assert_ne!(
             CHANCE_FONT_SIZE, TEXT_FONT_SIZE,
             "the chance row is ours and off the ladder"
@@ -1322,42 +1321,20 @@ pub(super) mod test {
         }
     }
 
-    /// The selector row sits in the band the shell leaves free above the
-    /// description block, one entry per declared page, and the entries divide
-    /// that band instead of landing on hand-picked x values.
+    /// A press on the word beside a lamp raises its page, as one on the lamp does.
     #[test]
-    fn the_page_selector_has_one_entry_per_page_above_the_description() {
-        assert_eq!(
-            AlchemyPage::ALL.len(),
-            3,
-            "the loaded shell hosts three pages"
-        );
-        let mut previous_right = 0.0_f32;
-        for (nth, _) in AlchemyPage::ALL.into_iter().enumerate() {
-            let (lamp, label) = selector_rects(nth);
-            // the lamp is the DDJ's own 20x24, never rescaled
-            assert_eq!((lamp.2, lamp.3), LAMP);
-            // the row clears the caption band and ends above the PML block
-            assert!(lamp.1 >= 0.0, "entry {nth} starts below the caption band");
-            assert!(
-                lamp.1 + lamp.3 <= PML_RECT.1,
-                "entry {nth} overlaps the description block"
-            );
-            // left-aligned with that block, and inset by the same amount on the right
-            assert!(lamp.0 >= SELECTOR_ORIGIN.0);
-            assert!(label.0 + label.2 <= CONTENT_W - SELECTOR_ORIGIN.0);
-            // no entry overlaps the one before it
-            assert!(
-                lamp.0 >= previous_right,
-                "entry {nth} overlaps its left neighbour"
-            );
-            previous_right = label.0 + label.2;
+    fn a_press_on_the_word_of_a_page_raises_it() {
+        let mut app = hud_app();
+        app.world_mut().resource_mut::<AlchemyState>().open = true;
+        app.update();
+        for page in [AlchemyPage::Elementation, AlchemyPage::AttGrant] {
+            let mut words = app.world_mut().query::<(Entity, &Text)>();
+            let mut words = words.iter(app.world());
+            let word = words.find(|(_, word)| word.0 == page_caption(page).1);
+            let (word, _) = word.expect("a word for each page");
+            click(&mut app, word);
+            assert_eq!(app.world().resource::<AlchemyState>().page, page);
         }
-        assert_eq!(
-            selector_rects(0).0 .0,
-            PML_RECT.0,
-            "aligned with the PML block"
-        );
     }
 
     /// Each page names its own backdrop, its own lamp pair and its own two
