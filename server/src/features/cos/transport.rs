@@ -77,6 +77,11 @@ pub(super) fn is_one(world: &World, ref_id: u32) -> bool {
     world.refdata().companion(ref_id).is_some()
 }
 
+/// The characters whose transports are in the world.
+pub(super) fn owners(world: &World) -> impl Iterator<Item = u32> + '_ {
+    world.state::<Out>().0.keys().copied()
+}
+
 /// The unique id of the transport of the character `uid`, and where it is.
 pub(super) fn out(world: &World, uid: u32) -> Option<(u32, Position)> {
     let transport = *world.state::<Out>().0.get(&uid)?;
@@ -103,8 +108,7 @@ const REACH: f32 = 1000.0;
 /// Who is further away from its transport than that gets no further: it stops, and its
 /// client is told why (0x30E7) [F OpenVSRO, e404152d5].
 fn hold_back(world: &mut World) {
-    let owners = world.state::<Out>().0.keys().copied();
-    let stray: Vec<u32> = owners.filter(|uid| strays(world, *uid)).collect();
+    let stray: Vec<u32> = owners(world).filter(|uid| strays(world, *uid)).collect();
     for uid in stray {
         let reason = STUCK_REASON_TRADE_CART;
         let warning = Packet::StuckDistanceWarning(StuckDistanceWarning { reason });
