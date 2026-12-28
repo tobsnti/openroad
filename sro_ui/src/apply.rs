@@ -54,6 +54,9 @@ enum Miss {
     Pending,
     /// Rows wait for their building block.
     Waits,
+    /// The control has no text node to show a text in: a frame, or art whose
+    /// data names no text (`spawn_node`).
+    NoText,
 }
 
 /// Writes `W::bind` onto `W`'s window while it is open. A window registered
@@ -89,20 +92,21 @@ pub(crate) fn apply_bind<W: WindowSpec>(
         _ => &[],
     };
     for (at, op) in changed(written, b.ops()) {
-        match controls.find(&by_key, at) {
-            Ok(entity) => controls.write(entity, op),
-            Err(Miss::Unknown) => {
-                let (Target::Ctl(key) | Target::Cell(key, _) | Target::Row(key, _, _)) = at;
-                // one line per window and name; the log target names the count
-                if warned.insert(key.clone()) {
-                    warn!(
-                        target: "ui.bind.unknown_key",
-                        "window {:?}: no {at:?} in its layout",
-                        W::ID.0
-                    );
-                }
-            }
-            Err(Miss::Pending) => {}
+        let (Target::Ctl(key) | Target::Cell(key, _) | Target::Row(key, _, _)) = at;
+        let wrote = (controls.find(&by_key, at)).and_then(|entity| controls.write(entity, op));
+        match wrote {
+            Ok(()) | Err(Miss::Pending) => {}
+            // one line per window and name; the log target names the count
+            Err(Miss::Unknown) if warned.insert(key.clone()) => warn!(
+                target: "ui.bind.unknown_key",
+                "window {:?}: no {at:?} in its layout",
+                W::ID.0
+            ),
+            Err(Miss::NoText) if warned.insert(key.clone()) => warn!(
+                "window {:?}: {at:?} has no text node, {op:?} is not shown",
+                W::ID.0
+            ),
+            Err(Miss::Unknown | Miss::NoText) => {}
             Err(Miss::Waits) => warn_once!("bind: rows wait for their building block"),
         }
     }
@@ -141,16 +145,16 @@ impl Controls<'_, '_> {
         }
     }
 
-    fn write(&mut self, entity: Entity, op: &Op) {
+    fn write(&mut self, entity: Entity, op: &Op) -> Result<(), Miss> {
         match op {
             Op::Text(text) => {
                 // a label's text is its child (`spawn_node`)
                 let label = (self.children.get(entity).ok())
                     .and_then(|kids| kids.iter().find(|kid| self.texts.contains(*kid)));
-                if let Some(mut shown) = label.and_then(|kid| self.texts.get_mut(kid).ok()) {
-                    if shown.0 != *text {
-                        shown.0.clone_from(text);
-                    }
+                let shown = label.and_then(|kid| self.texts.get_mut(kid).ok());
+                let mut shown = shown.ok_or(Miss::NoText)?;
+                if shown.0 != *text {
+                    shown.0.clone_from(text);
                 }
             }
             Op::Image(Some(path)) => {
@@ -200,6 +204,7 @@ impl Controls<'_, '_> {
                 warn_once!("bind: {op:?} waits for its building block");
             }
         }
+        Ok(())
     }
 }
 
