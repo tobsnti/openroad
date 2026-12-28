@@ -20,6 +20,7 @@ use super::loading::load;
 use crate::placed::point;
 use crate::registrar::{Phases, Registrar};
 use crate::store::{Character, Position};
+use crate::walk::{in_region, in_world};
 use crate::world::{Phase, Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -63,17 +64,23 @@ pub fn start(world: &mut World, uid: u32, destination: Position) -> bool {
     let known = world.known(session);
     world.hide_group(session, known);
     world.deselect(session);
+    // A place given past its region's edge (an admin's region and offset) is
+    // named by the region it lies in: the client takes a spawn only at
+    // region-local 0 to 1920 and keeps its old place otherwise, and every walk
+    // it then asks for is in a region out of the character's reach.
+    let (region, local) = in_region(in_world(destination));
     let player = world
         .player_mut(uid)
         .expect("a character in the game has a player");
     player.walk = None;
     player.character.position = Position {
+        region,
+        x: local.x,
+        y: local.y,
+        z: local.z,
         heading: player.character.position.heading,
-        ..destination
     };
-    let reset = GameReset {
-        region: destination.region,
-    };
+    let reset = GameReset { region };
     world.send(session, Packet::GameReset(reset));
     world.enter(session, Phase::Teleporting { account, uid });
     true
