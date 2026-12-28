@@ -82,12 +82,6 @@ pub struct IntroV2Assets {
     pub server_list_item_select: Handle<Image>,
 
     // Character selection
-    #[asset(path = "media://interface/outer/info_europe.ddj")]
-    pub info_window: Handle<Image>,
-    #[asset(path = "media://interface/outer/hp.ddj")]
-    pub hp_bar: Handle<Image>,
-    #[asset(path = "media://interface/outer/mp.ddj")]
-    pub mp_bar: Handle<Image>,
     #[asset(path = "media://interface/outer/warning_delete.ddj")]
     pub warning_delete_window: Handle<Image>,
     /// `GDR_STA_WCREATE` (`pscharactercreate{china,_europe}.txt:25-43`), the

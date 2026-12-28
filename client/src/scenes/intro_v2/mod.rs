@@ -31,6 +31,7 @@ use sro_ui::windows::{UiAppExt, WindowLook};
 
 pub mod assets;
 pub mod captcha;
+pub mod char_info_window;
 pub mod character_create;
 pub mod character_select;
 pub mod chrome;
@@ -114,6 +115,11 @@ impl Plugin for IntroV2ScenePlugin {
             .init_resource::<login_window::LoginScreen>()
             .add_window::<login_window::LoginWindow>()
             .add_observer(login_window::wire_login)
+            // the info box of the character selection, from the player's
+            // `pscharacterselect.txt` (`char_info_window`)
+            .init_resource::<char_info_window::CharInfo>()
+            .add_window::<char_info_window::CharInfoWindow>()
+            .add_observer(char_info_window::wire_char_info)
             .add_systems(
                 OnEnter(SceneState::IntroV2),
                 (
