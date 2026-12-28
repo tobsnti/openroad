@@ -105,9 +105,11 @@ pub struct AcademyWindowState {
 #[derive(Component)]
 pub struct AcademyWindowRoot;
 
-/// The part of the window that is made anew.
+/// The part of the window that is made anew, at the scale the window was built with.
 #[derive(Component)]
-pub struct AcademyBoard;
+pub struct AcademyBoard {
+    scale: f32,
+}
 
 /// What a press on a button of the window does.
 #[derive(Component, Clone, Debug, PartialEq, Eq)]
@@ -238,6 +240,7 @@ fn spawn_academy_window(
         return;
     };
     *state = AcademyWindowState::default();
+    let scale = hud_scale();
     let window = spawn_game_window(
         &mut commands,
         &asset_server,
@@ -248,7 +251,7 @@ fn spawn_academy_window(
             .get_or("UIIT_CTL_TC_TRAININGCAMP", "Academy"),
         SIZE,
         (150.0, 110.0),
-        hud_scale(),
+        scale,
     );
     commands.entity(window.root).insert(AcademyWindowRoot);
     commands.entity(window.expect_close_button()).observe(
@@ -258,7 +261,7 @@ fn spawn_academy_window(
     );
     commands
         .entity(window.content)
-        .insert(AcademyBoard)
+        .insert(AcademyBoard { scale })
         .despawn_related::<Children>();
 }
 
@@ -271,11 +274,11 @@ fn update_academy_window(
     ),
     (layouts, files): (Res<HudLayouts>, Res<Assets<InterfaceTextAsset>>),
     (asset_server, fonts, tables): (Res<AssetServer>, Res<FontAssets>, Res<Tables>),
-    boards: Query<(Entity, Has<Children>), With<AcademyBoard>>,
+    boards: Query<(Entity, &AcademyBoard, Has<Children>)>,
     mut shown: Local<View>,
     mut commands: Commands,
 ) {
-    let Ok((board, drawn)) = boards.single() else {
+    let Ok((board, &AcademyBoard { scale: s }, drawn)) = boards.single() else {
         return;
     };
     if !state.open {
@@ -291,7 +294,6 @@ fn update_academy_window(
         return;
     };
 
-    let s = hud_scale();
     let ui_strings = &tables.ui_strings;
     let text = |(key, english): (&str, &'static str)| ui_strings.get_or(key, english).to_string();
     let font = TextFont::from(fonts.two.clone());
