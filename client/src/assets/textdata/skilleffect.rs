@@ -102,13 +102,11 @@ pub struct SkillEmission {
     pub start_bone: Option<String>,
     /// Offset relative to the attach bone, in SRO resource units.
     pub start_offset: Vec3,
-    /// Second effect object (`ObjName2`, col 23) — the impact `.efp` played at
-    /// the target: a projectile's (`AT_MOV_*`) explosion on arrival, or an
-    /// `AT_TARGET` row's secondary burst. `None` = only the primary object.
-    /// `particles://` path.
+    /// Second effect object (`ObjName2`, col 23): what a flying object bursts
+    /// into where it lands. `particles://` path.
     pub impact_efp: Option<String>,
-    /// Offset for the impact object relative to the target (`TargetOffset`,
-    /// col 22), in SRO resource units.
+    /// Where at the target a flying object lands and a standing one stands
+    /// (`TargetOffset`, col 22), in SRO resource units.
     pub target_offset: Vec3,
     /// `MOV_UPR` rows (col 14 `MovTypeSpeed`) fly a parabolic arc instead of
     /// a straight line (Berserker Arrow, the base bow shot, catapults);
@@ -116,16 +114,12 @@ pub struct SkillEmission {
     /// SRO units (player bows 40-60, catapults 200+; a few rows author 0 —
     /// the flight code substitutes a distance fraction). `None` = straight.
     pub arc: Option<f32>,
-    /// Whether col 14 authored ANY projectile motion (`MOV_STRAIGHT`,
-    /// `MOV_UPR`, …, as opposed to `MOV_NONE`/empty) — `AT_TARGET` rows can
-    /// carry one too (Snow Storm's icicles fall from StartOffset to
-    /// TargetOffset as staggered mini-projectiles).
-    pub mov: bool,
     /// `MovTypeSpeed` arg 1: per-row emission stagger in ms (Snow Storm
     /// spreads 20 icicles over 0..900 ms).
     pub mov_delay_ms: u32,
     /// `MovTypeSpeed` arg 2: authored projectile speed in units/s (0 when
-    /// unauthored).
+    /// unauthored). An object of `AT_TARGET` that has one falls from
+    /// `StartOffset` to `TargetOffset`.
     pub mov_speed: f32,
     /// Sound of the arrival of a projectile (col 27), a path inside Data.pk2.
     pub arrival_sound: Option<String>,
@@ -397,7 +391,6 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
         // typo among AT_MOV rows, hence contains() not equality
         let mov_parts: Vec<&str> = field(&row, 14).split(',').collect();
         let mov_type = mov_parts.first().map(|ty| ty.trim()).unwrap_or("");
-        let mov = mov_type.starts_with("MOV_") && mov_type != "MOV_NONE";
         let mov_num = |idx: usize| {
             mov_parts
                 .get(idx)
@@ -450,7 +443,6 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
                 .then(|| obj_name2.replace('\\', "/")),
             target_offset: parse_vec3(field(&row, 22)),
             arc,
-            mov,
             mov_delay_ms,
             mov_speed: mov_num(2),
             arrival_sound: sound_path(field(&row, 27)),
