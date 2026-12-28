@@ -152,38 +152,6 @@ pub struct IntroV2Assets {
     #[asset(path = "media://interface/outer/arrow_right_press.ddj")]
     pub slider_arrow_right_press: Handle<Image>,
 
-    // Character create — `Section = Rotate` of
-    // `resinfo/pscharactercreate{china,_europe}.txt` (both trees byte-identical
-    // here, :120-138 for the window and :626-682 for the three buttons). Every
-    // button ships `_focus`/`_press`, so they use the same three-state style as
-    // the rest of the intro.
-    #[asset(path = "media://interface/outer/rotate_window.ddj")]
-    pub rotate_window: Handle<Image>,
-    #[asset(path = "media://interface/outer/rotate_left.ddj")]
-    pub rotate_left: Handle<Image>,
-    #[asset(path = "media://interface/outer/rotate_left_focus.ddj")]
-    pub rotate_left_focus: Handle<Image>,
-    #[asset(path = "media://interface/outer/rotate_left_press.ddj")]
-    pub rotate_left_press: Handle<Image>,
-    #[asset(path = "media://interface/outer/rotate_right.ddj")]
-    pub rotate_right: Handle<Image>,
-    #[asset(path = "media://interface/outer/rotate_right_focus.ddj")]
-    pub rotate_right_focus: Handle<Image>,
-    #[asset(path = "media://interface/outer/rotate_right_press.ddj")]
-    pub rotate_right_press: Handle<Image>,
-    #[asset(path = "media://interface/outer/zoomin.ddj")]
-    pub zoomin: Handle<Image>,
-    #[asset(path = "media://interface/outer/zoomin_focus.ddj")]
-    pub zoomin_focus: Handle<Image>,
-    #[asset(path = "media://interface/outer/zoomin_press.ddj")]
-    pub zoomin_press: Handle<Image>,
-    #[asset(path = "media://interface/outer/zoomout.ddj")]
-    pub zoomout: Handle<Image>,
-    #[asset(path = "media://interface/outer/zoomout_focus.ddj")]
-    pub zoomout_focus: Handle<Image>,
-    #[asset(path = "media://interface/outer/zoomout_press.ddj")]
-    pub zoomout_press: Handle<Image>,
-
     // Captcha
     #[asset(path = "media://interface/outer/imagecode_window.ddj")]
     pub captcha_window: Handle<Image>,
