@@ -7,19 +7,21 @@ use bevy::ui_widgets::Activate;
 use super::talisman;
 use crate::assets::twodt::TwoDtAsset;
 use crate::plugins::hud::consignment::ui::button;
-use crate::plugins::hud::message_box::{window_of, MessageBoxes};
+use crate::plugins::hud::message_box::{Form, MessageBoxes};
 use crate::plugins::hud::underbar::cast::UseItemRequest;
 use crate::plugins::textdata::item_name;
 use crate::scenes::SceneState;
 
-const LAYOUT: &str = "media://res_ui/nifcollectionmsgbox.2dt";
-
 // The numbers of the controls in the file, which has the words of the question too.
 const PICTURE: i32 = 9;
-const GROUND: i32 = 266;
-const YES: i32 = 268;
-const NO: i32 = 269;
 const NAME: i32 = 270;
+const FORM: Form = Form {
+    file: "media://res_ui/nifcollectionmsgbox.2dt",
+    confirm: 268,
+    cancel: 269,
+    others: &[PICTURE, NAME],
+    left_out: &[266],
+};
 
 /// A talisman in the bag.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,10 +56,8 @@ pub(super) fn ask(
     let Some(Talisman { ref_id, .. }) = question.0 else {
         return;
     };
-    let file = file.get_or_insert_with(|| asset_server.load(LAYOUT));
-    let needed = [PICTURE, YES, NO, NAME];
-    let window = files.get(&*file);
-    let Some(window) = window.and_then(|file| window_of(LAYOUT, file, &[GROUND], &needed)) else {
+    let file = file.get_or_insert_with(|| asset_server.load(FORM.file));
+    let Some(window) = files.get(&*file).and_then(|file| FORM.read(file)) else {
         return;
     };
     let root = (
@@ -71,7 +71,7 @@ pub(super) fn ask(
         return;
     };
     let drawn = boxes.draw_window(&asked, &window);
-    let [yes, no] = [YES, NO].map(|id| drawn.by_id[&id]);
+    let [yes, no] = [FORM.confirm, FORM.cancel].map(|id| drawn.by_id[&id]);
     boxes.commands.entity(yes).insert(button()).observe(on_yes);
     boxes.commands.entity(no).insert(button()).observe(on_no);
     boxes.answers(&asked, yes, no);

@@ -31,8 +31,9 @@ use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::error_text::Shown;
 use crate::plugins::hud::academy::ROOM;
-use crate::plugins::hud::chat::input::{prefill_whisper_input, ChatInputBox};
+use crate::plugins::hud::chat::input::prefill_whisper_input;
 use crate::plugins::hud::chat::model::ChatState;
+use crate::plugins::hud::chat::ui::ChatInputBox;
 use crate::plugins::hud::combo_box::{spawn_combo_box, ComboBox};
 use crate::plugins::hud::community::page::{
     is_european, spawn_row, spawn_tree, text_font, ROW_PITCH,
