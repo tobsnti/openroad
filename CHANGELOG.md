@@ -3,6 +3,26 @@
 One entry for each merge to `main`, the newest first. The pull request has the details,
 in German.
 
+## 2026-12-28 · [#592](https://github.com/tobsnti/openroad/pull/592) Fights you can hear, windows you can read
+
+- **Sound:** every skill has its sound, when it starts and when it lands. Hits, critical hits, blocks and
+  walls are heard, and so is your own potion. With the 3D view finer or coarser than the window you hear
+  the world again.
+- **Pictures:** a clump of reeds near Donwhang no longer covers the screen. Its skeleton held garbage, and
+  so did 61 others: some big monsters could not be seen at all, guild doors stood beside their houses.
+- **Windows:** all words have the size of the original. Trades, stalls and the alchemy box tell what an item
+  can do. The window of a pet has three pages, its bar the cells of its kind, and the community window a
+  page for those you block.
+- **Playing:** one click picks players and animals too. Walk into an area, and its name, a line about it and
+  the level of its monsters come up. /ban hides what somebody says, eight words tell a pet what to do.
+  A warning shows gear that is about to break.
+- **Alchemy:** a tablet and four elements make a stone. Blue values that protect or bring luck do so.
+- **Jobs:** the masters of the job guilds show the best of their job.
+- **Players around you:** potions, pills and scrolls are seen on whoever uses them.
+- **Launcher:** the news have headings and bold words.
+- **Under the hood:** a crash writes a report. One program logs in hundreds of players that walk, talk, ride
+  and fight, for tests and films.
+
 ## 2026-12-28 · [#587](https://github.com/tobsnti/openroad/pull/587) Robbers, costumes, taking gear apart
 
 - **Trade:** whoever carries goods meets robbers on the road, and monsters go for the transport
