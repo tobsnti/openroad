@@ -11,7 +11,6 @@ use packets::agent::consignment::{
     consignment_terms, ConsignmentBuyRequest, ConsignmentOffer, ConsignmentRegisterRequest,
     ConsignmentUnregisterRequest, FoundGood,
 };
-use sro_layout::tree::{LayoutDoc, LayoutNode, LayoutWindow};
 
 use super::model::{Consignment, Fate, Line, TakeBack, Which};
 use super::ui::{button, icon, name};
@@ -19,7 +18,7 @@ use crate::assets::twodt::TwoDtAsset;
 use crate::net::out::NetOut;
 use crate::plugins::hud::gold_amount::format_thousands;
 use crate::plugins::hud::layout::LayoutEntities;
-use crate::plugins::hud::message_box::{read_number, MessageBoxes};
+use crate::plugins::hud::message_box::{read_number, Form, MessageBoxes};
 use crate::plugins::hud::system_message::model::{format_template, SystemMessageLog};
 use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
@@ -33,7 +32,7 @@ const WORDS: i32 = 25;
 const DEPOSIT: i32 = 26;
 const WARNING: i32 = 28;
 const TICK: i32 = 30;
-/// The ground and the title of the files. Every box has its own.
+/// The ground and the title of the files.
 const LEFT_OUT: [i32; 3] = [2, 22, 20];
 
 const DEPOSIT_COMES_TO: (&str, &str) = (
@@ -85,14 +84,6 @@ pub enum Question {
     Buy(FoundGood),
 }
 
-/// The file of a question, and the controls there that the code works with.
-struct Form {
-    file: &'static str,
-    confirm: i32,
-    cancel: i32,
-    others: &'static [i32],
-}
-
 impl Question {
     fn form(&self) -> Option<Form> {
         let item = |file| Form {
@@ -100,12 +91,14 @@ impl Question {
             confirm: 3,
             cancel: 4,
             others: &[PICTURE, NAME, PRICE, PIECES],
+            left_out: &LEFT_OUT,
         };
         let words = |file, others| Form {
             file,
             confirm: 23,
             cancel: 24,
             others,
+            left_out: &LEFT_OUT,
         };
         match self {
             Self::None => None,
@@ -117,29 +110,6 @@ impl Question {
             )),
             Self::Buy(_) => Some(item("media://res_ui/open_market_1_4.2dt")),
         }
-    }
-}
-
-impl Form {
-    /// The window in the file, if it has all the controls.
-    fn read(&self, file: &TwoDtAsset) -> Option<LayoutWindow> {
-        fn has(parts: &[LayoutNode], id: i32) -> bool {
-            let mut parts = parts.iter();
-            parts.any(|part| part.id == id || has(&part.children, id))
-        }
-        let layout = LayoutDoc::from_2dt(self.file, file);
-        let layout = layout.inspect_err(|error| error_once!("{}: {error}", self.file));
-        let mut window = layout.ok()?.windows.swap_remove(0);
-        (window.rect.x, window.rect.y) = (0, 0);
-        window.root = window.root.swap_remove(0).children;
-        window.root.retain(|part| !LEFT_OUT.contains(&part.id));
-        let buttons = [self.confirm, self.cancel];
-        let mut needed = buttons.iter().chain(self.others);
-        if let Some(id) = needed.find(|id| !has(&window.root, **id)) {
-            error_once!("{}: there is no control {id}", self.file);
-            return None;
-        }
-        Some(window)
     }
 }
 

@@ -221,6 +221,14 @@ impl<G> Search<G> {
         }
     }
 
+    /// What was found goes. The next search is still not the first.
+    pub fn clear(&mut self) {
+        *self = Self {
+            repeated: self.repeated,
+            ..default()
+        };
+    }
+
     /// Some goods are gone from the pages that are here.
     pub fn retain(&mut self, stays: impl Fn(&G) -> bool) {
         for page in self.found.values_mut() {

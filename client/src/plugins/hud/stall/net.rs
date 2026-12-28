@@ -23,6 +23,7 @@
 
 use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
+use packets::agent::character_data::InventoryItem;
 
 use packets::agent::prelude::{CharacterDied, LogoutResponse};
 use packets::agent::stall::{
@@ -148,6 +149,7 @@ pub fn on_stall_talk_response(
                 true => StallTradingState::Open,
                 false => StallTradingState::Modifying,
             },
+            in_network: false,
             slots: rows_to_slots(&rows.unwrap_or_default(), |ref_id| {
                 item_name(item_data, &tables.text_names, ref_id)
             }),
@@ -226,7 +228,7 @@ pub fn on_stall_buy_response(
                     continue;
                 };
                 for mut inventory in inventories.iter_mut() {
-                    if !take_home(&mut inventory, row) {
+                    if !take_home(&mut inventory, &row.item) {
                         warn!("stall: no free bag slot for a bought item — relog to resync");
                     }
                 }
@@ -241,13 +243,14 @@ pub fn on_stall_buy_response(
 
 /// The bought item goes into the first free slot of the bag, never onto a stack
 /// that is there already [F OpenVSRO, e404152d5]. Whether there was one.
-fn take_home(inventory: &mut Inventory, row: &StallRow) -> bool {
+pub fn take_home(inventory: &mut Inventory, item: &InventoryItem) -> bool {
     let Some(slot) = inventory.first_free_bag_slot() else {
         return false;
     };
-    let mut item = row.item.clone();
-    item.slot = slot;
-    inventory.gain_item(item);
+    inventory.gain_item(InventoryItem {
+        slot,
+        ..item.clone()
+    });
     true
 }
 
@@ -355,7 +358,7 @@ mod test {
     use crate::plugins::hud::window_smoke::hud_app;
     use crate::plugins::net::entities::{NetworkEntitiesPlugin, NetworkId};
     use bytes::Bytes;
-    use packets::agent::character_data::{InventoryItem, ItemTypeData, RentInfo};
+    use packets::agent::character_data::{ItemTypeData, RentInfo};
     use packets::agent::stall::{EntityStallDestroy, StallBuyRequest, StallSnapshot};
     use packets::Packet;
 

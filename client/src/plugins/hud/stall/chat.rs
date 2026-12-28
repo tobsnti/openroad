@@ -21,12 +21,14 @@ use packets::agent::chat::{chat_type, ChatRequest, ChatUpdate};
 use packets::agent::stall::{
     StallCreateResponse, StallEntityAction, StallTalkResponse, StallUpdateAck, StallUpdateResponse,
 };
+use packets::agent::stall_network::{stall_network_entry, stall_network_fee};
 
 use crate::assets::resinfo::interface_text::{font_index_px, InterfaceTextAsset};
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::focus::{enter_pressed, EnterConsumed, EscConsumed};
+use crate::plugins::hud::gold_amount::format_thousands;
 use crate::plugins::hud::layout::{
     art_of, control, control_rect, section_with, spawn_controls, Art, HudLayouts,
 };
@@ -143,6 +145,7 @@ pub fn on_lines(
         let StallEntityAction::Buy {
             stall_slot,
             buyer_name,
+            by_network,
             ..
         } = action
         else {
@@ -150,15 +153,34 @@ pub fn on_lines(
         };
         let row = stall.slots.get(usize::from(*stall_slot));
         if let Some(row) = row.and_then(Option::as_ref) {
-            let template = texts.get_or(
-                "UIIT_MSG_STREET_STORE_SELL_COMMODITY",
-                "[%s]bought item [%s].",
-            );
+            let (key, fallback) = match by_network {
+                true => (
+                    "UIIT_MSG_WARENETWORK_BUY_SUCCESS",
+                    "[%s] has purchased [%s] through stall network.",
+                ),
+                false => (
+                    "UIIT_MSG_STREET_STORE_SELL_COMMODITY",
+                    "[%s]bought item [%s].",
+                ),
+            };
+            let template = texts.get_or(key, fallback);
             lines.tell(format_template(template, &[buyer_name, &row.name]), TOLD);
+            if *by_network && stall.owner && row.price > 0 {
+                let template = texts.get_or(
+                    "UIIT_MSG_WARENETWORK_CHARGE",
+                    "[%s]gold has been paid as commission.",
+                );
+                let fee = format_thousands(stall_network_fee(row.price));
+                lines.tell(format_template(template, &[&fee]), TOLD);
+            }
         }
     }
     for edit in edits.read() {
-        if let StallUpdateResponse::Success(StallUpdateAck::State { is_open, .. }) = edit {
+        if let StallUpdateResponse::Success(StallUpdateAck::State {
+            is_open,
+            stall_network_result,
+        }) = edit
+        {
             let (key, fallback) = match is_open {
                 1 => ("UIIT_STT_STALL_CONDITION_START", "The stall is open."),
                 _ => (
@@ -167,6 +189,13 @@ pub fn on_lines(
                 ),
             };
             lines.tell(texts.get_or(key, fallback).to_string(), TOLD);
+            if *is_open == 1 && *stall_network_result == stall_network_entry::JOINED {
+                let joined = texts.get_or(
+                    "UIIT_MSG_WARENETWORK_REGIST_SUCCESS",
+                    "Registering of stall items at stall network is successful.",
+                );
+                lines.tell(joined.to_string(), TOLD);
+            }
         }
     }
 }
@@ -436,11 +465,16 @@ mod tests {
         assert!(world.resource::<EscConsumed>().0, "the window stays open");
     }
 
-    /// A purchase names its row, so one of an empty row says nothing.
+    /// A purchase names its row, so one of an empty row says nothing. What the network costs is
+    /// said to the owner alone.
     #[test]
     fn what_is_said_and_done_at_the_stall_becomes_a_line() {
-        let mut stall = StallState::default();
-        stall.slots[2] = Some(test_row("Potion", 5, 70));
+        const JOINED: &str = "Registering of stall items at stall network is successful.";
+        let mut stall = StallState {
+            owner: true,
+            ..default()
+        };
+        stall.slots[2] = Some(test_row("Potion", 5, 250_000));
         let mut app = App::new();
         app.insert_resource(stall)
             .init_resource::<Tables>()
@@ -454,31 +488,45 @@ mod tests {
             sender: "Bo".into(),
             message: "Two\\n for\r\n one".into(),
         });
-        for stall_slot in [1, 2] {
-            world.write_message(StallEntityAction::Buy {
-                stall_slot,
-                buyer_name: "Bo".into(),
-                by_network: false,
-                raw_rows: Bytes::new(),
-            });
+        let bought = |stall_slot, by_network| StallEntityAction::Buy {
+            stall_slot,
+            buyer_name: "Bo".into(),
+            by_network,
+            raw_rows: Bytes::new(),
+        };
+        for (stall_slot, by_network) in [(1, false), (2, false), (2, true)] {
+            world.write_message(bought(stall_slot, by_network));
         }
-        for is_open in [1, 0] {
+        for (is_open, stall_network_result) in [(1, 0), (0, 0), (1, stall_network_entry::JOINED)] {
             world.write_message(StallUpdateResponse::Success(StallUpdateAck::State {
                 is_open,
-                stall_network_result: 0,
+                stall_network_result,
             }));
         }
         app.update();
 
         let lines = app.world().resource::<StallLines>().0.iter();
         let lines: Vec<_> = lines.map(|(line, color)| (line.as_str(), *color)).collect();
+        let sold = "[Bo] has purchased [Potion] through stall network.";
         let expected = [
             ("Bo:Two for one", Color::WHITE),
             ("[Bo]bought item [Potion].", TOLD),
+            (sold, TOLD),
+            ("[2,500]gold has been paid as commission.", TOLD),
             ("The stall is open.", TOLD),
             ("The stall is being modified.", TOLD),
+            ("The stall is open.", TOLD),
+            (JOINED, TOLD),
         ];
         assert_eq!(lines, expected);
+
+        let world = app.world_mut();
+        world.resource_mut::<StallState>().owner = false;
+        world.insert_resource(StallLines::default());
+        world.write_message(bought(2, true));
+        app.update();
+        let lines = &app.world().resource::<StallLines>().0;
+        assert_eq!(*lines, [(sold.to_string(), TOLD)]);
     }
 
     /// The list and the lines start anew with each stall. Who comes later is

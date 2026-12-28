@@ -3,7 +3,7 @@
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
-use crate::assets::textdata::zonesound::ZoneSound;
+use crate::assets::textdata::zonesound::{ZoneKind, ZoneSound};
 use crate::plugins::hud::minimap::MinimapDungeonContext;
 use crate::plugins::hud::region_banner::overworld_region_id;
 use crate::plugins::player::Player;
@@ -47,6 +47,11 @@ impl PlayerPlace<'_, '_> {
             Some((x, z)) => zones.zone_at(at.region, x, z),
             None => zones.zone_for_region(at.region),
         }
+    }
+
+    pub fn in_a_town(&self) -> bool {
+        let zone = self.get().and_then(|at| self.zone(at));
+        zone.is_some_and(|zone| zone.kind == ZoneKind::Town)
     }
 }
 
