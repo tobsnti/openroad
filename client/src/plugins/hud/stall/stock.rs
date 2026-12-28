@@ -528,7 +528,7 @@ mod tests {
 
     use super::*;
     use crate::assets::textdata::itemdata::ItemData;
-    use crate::assets::textdata::test_row as item_row;
+    use crate::assets::textdata::test_row as item_data_row;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::error_text::refusals_told;
     use crate::plugins::hud::focus::{HudDialog, HudWindow};
@@ -604,7 +604,9 @@ mod tests {
                 ..default()
             });
             world.insert_resource(Tables {
-                item_data: ClientItemData::from_data(ItemData([(4, item_row(columns))].into())),
+                item_data: ClientItemData::from_data(ItemData(
+                    [(4, item_data_row(columns))].into(),
+                )),
                 ..default()
             });
             world.insert_resource(InventoryState {
