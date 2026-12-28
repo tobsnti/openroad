@@ -14,9 +14,10 @@ and a server of its own to play on.
 
 | | | |
 |---|---|---|
-| ![Red against blue, 150 on each side](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/battle.jpg) | ![Three hundred players in the palace court](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/crowd.jpg) | ![Jangan at dusk](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/jangan.jpg) |
-| ![Creating a character](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/character.jpg) | ![A new level](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/level-up.jpg) | ![Robbers fall upon a transport](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/robbers.jpg) |
-| ![Yetis in the snow](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/yetis.jpg) | ![A quest](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/quest.jpg) | ![Rain](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/rain.jpg) |
+| ![Red against blue, 150 on each side](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/battle.jpg) | ![Three hundred players in the palace court](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/crowd.jpg) | ![A hundred thieves raid a caravan](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/raid.jpg) |
+| ![A caravan of a hundred camels](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/caravan.jpg) | ![Market day at the golden dragon](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/market.jpg) | ![Jangan at dusk](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/jangan.jpg) |
+| ![Creating a character](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/character.jpg) | ![A costume with wings](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/wings.jpg) | ![A new level](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/level-up.jpg) |
+| ![Robbers fall upon a transport](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/robbers.jpg) | ![Yetis in the snow](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/yetis.jpg) | ![A quest](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/quest.jpg) |
 
 Everything in the film is this client on this server, recorded in play with its own sound, up
 to a battle of three hundred. The players of a crowd are bots: they log in over the network,
