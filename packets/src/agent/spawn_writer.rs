@@ -11,7 +11,7 @@ use bytes::{BufMut, BytesMut};
 use sro_macro::Serialize;
 
 use crate::agent::entity_spawn::{
-    Interaction, Mask, RefResolver, RefType, SingleTail, SpawnKind, SpawnedEntity, NO_MODEL,
+    Interaction, Mask, Pass, RefResolver, RefType, SingleTail, SpawnKind, SpawnedEntity, NO_MODEL,
 };
 use crate::agent::pet::CosKind;
 
@@ -239,10 +239,30 @@ fn record(w: &mut Writer, e: &SpawnedEntity, resolver: &impl RefResolver) -> Opt
             }
             w.u8(e.spawn_rarity?);
         }
-        (SpawnKind::Structure { tail }, RefType::Structure) => {
+        (
+            SpawnKind::Structure {
+                state,
+                unknown,
+                pass,
+                opened_with,
+            },
+            RefType::Structure,
+        ) => {
             w.u32(e.unique_id);
             e.position.serialize_to(&mut w.0);
-            w.bytes(tail);
+            w.bytes(state);
+            w.u8(*unknown);
+            match pass {
+                Pass::Character(name) => {
+                    w.u8(Pass::CHARACTER);
+                    w.string(name);
+                }
+                Pass::Other { kind, of } => {
+                    w.u8(*kind);
+                    w.u32(*of);
+                }
+            }
+            w.u32(*opened_with);
         }
         (
             SpawnKind::SiegeStructure {
@@ -298,10 +318,9 @@ pub fn write_group_despawn(unique_ids: &[u32]) -> Vec<u8> {
 }
 
 /// A single-spawn payload (0x3015): the record and its tail. `None` when the
-/// record cannot be written or the tail is not the one its kind carries: a
-/// byte behind a character, the drop source behind an item (and the dropper
-/// for a source of 5 or 6, as the reader reads it), the rest behind a gate
-/// building.
+/// record cannot be written or the tail is not the one its kind carries: the
+/// drop source behind an item (and the dropper for a source of 5 or 6, as the
+/// reader reads it), a byte behind everything else.
 pub fn write_single_spawn(
     entity: &SpawnedEntity,
     tail: &SingleTail,
@@ -316,12 +335,7 @@ pub fn write_single_spawn(
                 w.u32((*dropper)?);
             }
         }
-        (SingleTail::Rest(bytes), RefType::Structure) => w.bytes(bytes),
-        (SingleTail::Figure(b), ref_type)
-            if !matches!(ref_type, RefType::Item { .. } | RefType::Structure) =>
-        {
-            w.u8(*b)
-        }
+        (SingleTail::Figure(b), ref_type) if !matches!(ref_type, RefType::Item { .. }) => w.u8(*b),
         _ => return None,
     }
     Some(w.0.to_vec())
