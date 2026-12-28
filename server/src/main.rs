@@ -431,9 +431,12 @@ fn answer(command: &str, running: &Running) -> Value {
             let text = command["notice".len()..].trim().to_owned();
             if text.is_empty() {
                 return json!({"ok": false, "error": "usage: notice <text>"});
+            }
             running.act(move |world| server::announce(world, text));
             json!({"ok": true})
+        }
         Some("penalty") => {
+            let mut args = command.split_whitespace().skip(1);
             let username = args.next();
             let penalty = args.next().and_then(|penalty| match penalty {
                 "login" => Some(Penalty::Login),
@@ -443,13 +446,17 @@ fn answer(command: &str, running: &Running) -> Value {
             });
             let minutes = args.next().and_then(|minutes| minutes.parse::<u32>().ok());
             let (Some(username), Some(penalty), Some(minutes)) = (username, penalty, minutes)
+            else {
                 return json!({"ok": false, "error":
                     "usage: penalty <account> <login|trade|speech> <minutes> [<reason>]"});
+            };
             let reason = args.collect::<Vec<_>>().join(" ");
             let Some(account) = running.account(username) else {
                 return json!({"ok": false, "error": "no such account"});
+            };
             running.act(move |world| server::punish(world, account, penalty, minutes, reason));
             json!({"ok": true})
+        }
         _ => json!({"ok": false, "error": "unknown command"}),
     }
 }
