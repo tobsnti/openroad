@@ -20,8 +20,8 @@ use sro_ui::bind::{Bind, LayoutRef, WindowSpec};
 use sro_ui::command::WindowId;
 
 use super::model::StorageState;
-use super::view::ShownItem;
 use crate::plugins::hud::gold_amount::format_thousands;
+use crate::plugins::hud::slot::ShownItem;
 
 /// The grid of the page in view (`ifstorageroom.txt:740`).
 const GRID: &str = "GDR_STORAGE_LAT";

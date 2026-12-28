@@ -28,10 +28,10 @@ use packets::agent::storage::{
 };
 use packets::hexdump;
 
-use super::view::ShownItem;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::Carried;
 use crate::plugins::hud::npc_dialog::model::{NpcDialogState, OpenStorage};
+use crate::plugins::hud::slot::ShownItem;
 use crate::plugins::net::entities::{DisplayName, NetworkId};
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
