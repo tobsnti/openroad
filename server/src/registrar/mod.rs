@@ -69,6 +69,7 @@ pub struct Registrar {
     trades: Vec<fn(&mut World, u32, u64, u64)>,
     talk_ends: Vec<fn(&mut World, u32, u32)>,
     zones: Vec<fn(&mut World, u32, &str)>,
+    rises: Vec<fn(&mut World, u32, u8)>,
     drops: Vec<Drops>,
     wants: Vec<Wants>,
     items: Vec<fn(&mut World, u32, u32, i32)>,
@@ -492,6 +493,12 @@ impl Registrar {
     /// a quest gives as they are do not count.
     pub fn on_earn(&mut self, hook: fn(&mut World, uid: u32, points: u32)) {
         self.earns.push(hook);
+    }
+
+    /// Calls `hook` with the unique id of a character that rose above the highest level it
+    /// had, and that level. It has what the new one gives, and its client was told.
+    pub fn on_rise(&mut self, hook: fn(&mut World, uid: u32, from: u8)) {
+        self.rises.push(hook);
     }
 
     /// Calls `hook` with the unique id of a character that stood up where it died, and the
@@ -930,6 +937,14 @@ impl World {
     pub(crate) fn earned(&mut self, uid: u32, points: u32) {
         for hook in &self.registrar().earns {
             hook(self, uid, points);
+        }
+    }
+
+    /// Tells the modules that the character `uid` rose above `from`, the highest level it had
+    /// ([`Registrar::on_rise`]).
+    pub(crate) fn rose(&mut self, uid: u32, from: u8) {
+        for hook in &self.registrar().rises {
+            hook(self, uid, from);
         }
     }
 

@@ -197,6 +197,9 @@ pub(super) fn gain_with(
         };
         world.send(session, Packet::EntityBarsUpdate(filled));
     }
+    if new > 0 {
+        world.rose(uid, highest);
+    }
     Some(risen > 0)
 }
 

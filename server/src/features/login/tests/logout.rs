@@ -5,9 +5,14 @@ use bytes::Bytes;
 use packets::agent::ingame::{LogoutRequest, LOGOUT_MODE_EXIT, LOGOUT_MODE_RESTART};
 
 use crate::features::combat::api::kill;
-use crate::features::testing::{character, empty_shard, enter, frames, send, steps};
+use crate::features::testing::scene::{itemdata, TRADE_GOOD};
+use crate::features::testing::transport::{add_transport, transport_is_out, SUITS};
+use crate::features::testing::{character, empty_shard, enter, frames, send, shard, steps};
 use crate::features::travel::api::start_teleport;
+use crate::outfit::SUIT_SLOT;
 use crate::refdata::RefData;
+use crate::store::{Character, Item};
+use crate::tick::STEPS_PER_SECOND;
 use crate::world::{Event, Phase, Reason, SessionId, World};
 
 /// Hero, in the game from step 7: its beats fall on steps 37, 67, 97 and so
@@ -44,6 +49,29 @@ fn a_logout_ends_on_the_fifth_beat_with_0x300a_and_a_closed_session() {
     assert_eq!(world.take_events(), [Event::Closed(s)]);
     steps(&mut world, 60);
     assert!(frames(&mut world, s).is_empty());
+}
+
+/// Hero's transport stands beside him. With trade goods on it he waits for a minute.
+#[test]
+fn who_carries_trade_goods_waits_for_a_minute() {
+    for (goods, seconds) in [(vec![], 5), (vec![Item::new(0, TRADE_GOOD, 30)], 60)] {
+        let mut refdata = itemdata();
+        add_transport(&mut refdata, "99");
+        let hero = Character {
+            equipment: vec![Item::one(SUIT_SLOT, SUITS[0])],
+            ..character("Hero", 969.0, 1419.0)
+        };
+        let (mut world, who) = shard(refdata, |_| {}, vec![hero]);
+        let session = who[0].0;
+        transport_is_out(&mut world, who[0], goods);
+        log_out(&mut world, session, LOGOUT_MODE_EXIT);
+        let answer = (0xB005, vec![1, seconds, 1]);
+        assert_eq!(frames(&mut world, session), [answer]);
+        steps(&mut world, u64::from(seconds - 1) * STEPS_PER_SECOND);
+        assert!(matches!(world.phase(session), Some(Phase::Game { .. })));
+        steps(&mut world, STEPS_PER_SECOND);
+        assert_eq!(world.phase(session), Some(Phase::Closed));
+    }
 }
 
 /// The answer echoes the mode, here the restart. 0x7006 stops the countdown

@@ -31,6 +31,7 @@ pub enum Refusal {
     Letter(u16),
     QuestReward(u16),
     Pet(u16),
+    Ride(u16),
     Cape(u16),
     Job(u16),
     Consignment(u16),
@@ -51,6 +52,7 @@ impl Refusal {
             Refusal::Letter(code) => (LETTER, code),
             Refusal::QuestReward(code) => (QUEST_REWARD, code),
             Refusal::Pet(code) => (PET, code),
+            Refusal::Ride(code) => (RIDE, code),
             Refusal::Cape(code) => (CAPE, code),
             Refusal::Job(code) => (JOB, code),
             Refusal::Consignment(code) => (CONSIGNMENT, code),
@@ -314,6 +316,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Unable to buy from current level.",
     },
     ErrorRow {
+        code: 0x185A,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_CANT_HAVE_CART",
+        fallback: "Cannot unequip job equipment while summoning a transport.",
+    },
+    ErrorRow {
         code: 0x185B,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_WAIT_FOR_REUSE_DELAY",
@@ -374,6 +382,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "The selected item can be used only by a thief.",
     },
     ErrorRow {
+        code: 0x186B,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_CANT_OPERATE_REQUESTED_JOB_DURING_LOGOUT",
+        fallback: "Cannot be performed during logout countdown.",
+    },
+    ErrorRow {
         code: 0x186C,
         shown: Shown::Both,
         key: "UIIT_MSG_STRGERR_HIGHER_LEVEL_REQUIRED_TO_USE_THISITEM",
@@ -396,6 +410,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_ROBBER_CANT_PICK_HIS_ITEM",
         fallback: "Cannot obtain the items that you bought in the thief status.",
+    },
+    ErrorRow {
+        code: 0x1871,
+        shown: Shown::Notice,
+        key: "UIIT_MSG_CANNOT_BE_USED_ITEM_CART",
+        fallback: "Cannot use without a transport.",
     },
     ErrorRow {
         code: 0x1874,
@@ -438,6 +458,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_SKILL_USE_FAIL_OVERLAP",
         fallback: "The selected item cannot be used together or the skill is already in use.",
+    },
+    ErrorRow {
+        code: 0x1895,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_ROBBER_CANT_SUMMON_CART_IN_TOWN",
+        fallback: "A thief cannot recall transport in the town.",
     },
     ErrorRow {
         code: 0x189E,
@@ -500,10 +526,22 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "At the moment there is no selling of bargain priced special goods.",
     },
     ErrorRow {
+        code: 0x18B1,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COSPETERR_CANT_MOVETO_SUMITEM",
+        fallback: "The item cannot be stored in the pet's inventory.",
+    },
+    ErrorRow {
         code: 0x18B2,
         shown: Shown::Both,
         key: "UIIT_MSG_COSPETERR_CANT_MOVETO_CHEST2",
         fallback: "Summon item cannot be stored at storage because pet is summoned.",
+    },
+    ErrorRow {
+        code: 0x18B3,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COSPETERR_HGPFULL_NODRINK",
+        fallback: "HGP recovery potion cannot be used because the pet is not hungry.",
     },
     ErrorRow {
         code: 0x18B6,
@@ -1240,6 +1278,42 @@ const PET: &[ErrorRow] = &[
 /// The category-12 code that the name window raises: what the server says of a name
 /// with a character that none may have.
 pub const PET_NAME_NOT_ALLOWED: u16 = 0x440E;
+
+/// Category 14: a horse or a transport that the character does not get on, by 0xB0CB. Our
+/// server's other codes (2, 3 and 5) have no text in the original either [F OpenVSRO,
+/// e404152d5].
+const RIDE: &[ErrorRow] = &[
+    ErrorRow {
+        code: 4,
+        shown: Shown::Line,
+        key: "UIIT_MSG_CMSERR_TOO_FAR",
+        fallback: "Cannot board because you are too far from the transport to move or transport.",
+    },
+    ErrorRow {
+        code: 7,
+        shown: Shown::Line,
+        key: "UIIT_MSG_CMSERR_ITS_NOT_MY_COS_OBJ",
+        fallback: "Cannot command other's transport to move or transport.",
+    },
+    ErrorRow {
+        code: 8,
+        shown: Shown::Line,
+        key: "UIIT_MSG_CMSERR_CANT_RIDE_ON_IT",
+        fallback: "Unable to board.",
+    },
+    ErrorRow {
+        code: 0xA,
+        shown: Shown::Line,
+        key: "UIIT_MSG_CMSERR_HUNTER_CANT_RIDE_CART",
+        fallback: "Only trader or thief can board a transport.",
+    },
+    ErrorRow {
+        code: 0xB,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COS_CAN_NOT_RIDE_BATTLE",
+        fallback: "Cannot board a transport for 20 seconds after the end of combat.",
+    },
+];
 
 /// Category 20 — a letter refused, by a failed 0xB309 or by the write window
 /// itself. The original tells the sender of a full mailbox in words meant for
