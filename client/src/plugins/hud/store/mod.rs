@@ -1,3 +1,4 @@
+pub mod for_good;
 pub mod goods;
 pub mod model;
 pub mod stable;
@@ -21,6 +22,7 @@ impl Plugin for StorePlugin {
             .init_resource::<ui::QuantityModal>()
             .init_resource::<ui::ModalAmount>()
             .init_resource::<ui::StoreCarry>()
+            .init_resource::<for_good::SaleForGood>()
             .init_resource::<goods::GoodsPrices>()
             .init_resource::<goods::DealPrompt>()
             .init_resource::<goods::Trading>()
@@ -38,6 +40,7 @@ impl Plugin for StorePlugin {
                     ui::sync_store_window,
                     ui::track_store_hover,
                     ui::sell_drop_on_store,
+                    for_good::draw_question,
                     ui::update_store_ghost,
                     ui::finish_store_carry,
                     ui::sync_quantity_modal,

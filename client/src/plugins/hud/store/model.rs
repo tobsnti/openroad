@@ -35,9 +35,8 @@ use crate::plugins::textdata::{ClientItemData, Tables};
 pub struct StoreState {
     pub session: Option<StoreSession>,
     /// What can be bought back, oldest first, at most [`BUYBACK_DEPTH`]: each
-    /// item as it was, since the server names only its place when it comes back,
-    /// and what each piece brought, which is what it costs then.
-    pub buyback: Vec<(InventoryItem, u64)>,
+    /// item as it was, since the server names only its place when it comes back.
+    pub buyback: Vec<InventoryItem>,
 }
 
 /// What the store window has under the cursor, for the shared item tooltip
@@ -100,8 +99,6 @@ pub enum StoreOp {
     Sell {
         slot: u8,
         quantity: u16,
-        /// For each piece.
-        paid: u64,
     },
 }
 
@@ -336,12 +333,7 @@ pub fn on_store_response(
                 }
             }
             op @ InventoryOperationResult::Sell { tail } => {
-                let Some(StoreOp::Sell {
-                    slot,
-                    quantity,
-                    paid,
-                }) = pending.0.take()
-                else {
+                let Some(StoreOp::Sell { slot, quantity }) = pending.0.take() else {
                     warn!("store: unsolicited 0xB034 sell ack");
                     continue;
                 };
@@ -361,7 +353,7 @@ pub fn on_store_response(
                 }
                 if let (Some(mut sold), Some((_, number))) = (sold, op.sold_buyback()) {
                     set_stack(Some(&mut sold), quantity);
-                    record_buyback(&mut store.buyback, number, (sold, paid));
+                    record_buyback(&mut store.buyback, number, sold);
                 }
             }
             InventoryOperationResult::BuyBack {
@@ -374,7 +366,7 @@ pub fn on_store_response(
                     warn!("store: bought back number {index}, which the list does not hold");
                     continue;
                 }
-                let (mut item, _) = store.buyback.remove(index);
+                let mut item = store.buyback.remove(index);
                 item.slot = *slot;
                 set_stack(Some(&mut item), *quantity);
                 for mut inventory in inventories.iter_mut() {
@@ -389,11 +381,7 @@ pub fn on_store_response(
 /// Put a sold stack at the end of the list; out of a full one the oldest goes
 /// first, as in the server's. The `number` of the sell ack only tells whether
 /// that one took it ([`BUYBACK_SLOT_NONE`] if not).
-pub(super) fn record_buyback(
-    list: &mut Vec<(InventoryItem, u64)>,
-    number: u8,
-    sold: (InventoryItem, u64),
-) {
+pub(super) fn record_buyback(list: &mut Vec<InventoryItem>, number: u8, sold: InventoryItem) {
     if number == BUYBACK_SLOT_NONE {
         return;
     }
@@ -628,9 +616,9 @@ mod tests {
         let mut list = Vec::new();
         let numbers = [1, BUYBACK_SLOT_NONE, 2, 3, 4, 5, 5];
         for (slot, number) in (1..).zip(numbers) {
-            record_buyback(&mut list, number, (blade(slot, 42), 99));
+            record_buyback(&mut list, number, blade(slot, 42));
         }
-        let kept: Vec<u8> = list.iter().map(|(sold, _)| sold.slot).collect();
+        let kept: Vec<u8> = list.iter().map(|sold| sold.slot).collect();
         assert_eq!(kept, [3, 4, 5, 6, 7]);
     }
 
@@ -667,14 +655,9 @@ mod tests {
     #[test]
     fn what_was_sold_comes_back_as_it_was() {
         let mut app = app_with_bag(vec![Some(blade(13, 32)), Some(potions(14, 50))]);
-        for (slot, quantity, paid, number) in [(13, 1, 99, 1), (14, 30, 5, 2)] {
+        for (slot, quantity, number) in [(13, 1, 1), (14, 30, 2)] {
             let sale = InventoryOperationResult::sell(slot, quantity, 0xD7, number);
-            let asked = StoreOp::Sell {
-                slot,
-                quantity,
-                paid,
-            };
-            bag_after(&mut app, Some(asked), sale);
+            bag_after(&mut app, Some(StoreOp::Sell { slot, quantity }), sale);
         }
         let blade_back = InventoryOperationResult::BuyBack {
             slot: 15,
@@ -684,7 +667,7 @@ mod tests {
         let bag = bag_after(&mut app, None, blade_back);
         assert_eq!(bag, [None, Some(potions(14, 20)), Some(blade(15, 32))]);
         let list = |app: &App| app.world().resource::<StoreState>().buyback.clone();
-        assert_eq!(list(&app), [(potions(14, 30), 5)]);
+        assert_eq!(list(&app), [potions(14, 30)]);
         let potions_back = InventoryOperationResult::BuyBack {
             slot: 13,
             slot_buyback: 0,
