@@ -23,6 +23,7 @@ use bevy::shape::Ray3d;
 
 use super::celestial::sun_direction;
 use super::TimeOfDay;
+use crate::plugins::camera::{shows_the_world, RenderScaled};
 use crate::plugins::config::ClientConfig;
 use crate::plugins::nav::NavMeshRaycast;
 use crate::GameState;
@@ -125,6 +126,7 @@ fn update_lens_flare(
             Entity,
             &Camera,
             &RenderTarget,
+            Has<RenderScaled>,
             &GlobalTransform,
             &Projection,
         ),
@@ -143,10 +145,10 @@ fn update_lens_flare(
 ) {
     let Some((camera_entity, camera, camera_global, projection)) = cameras
         .iter()
-        .find(|(_, camera, target, _, _)| {
-            camera.is_active && matches!(target, RenderTarget::Window(_))
+        .find(|(_, camera, target, scaled, ..)| {
+            camera.is_active && shows_the_world(target, *scaled)
         })
-        .map(|(entity, camera, _, global, projection)| (entity, camera, global, projection))
+        .map(|(entity, camera, _, _, global, projection)| (entity, camera, global, projection))
     else {
         return;
     };

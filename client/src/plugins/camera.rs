@@ -736,6 +736,37 @@ fn retarget_notify(projection: &mut Mut<Projection>) {
 #[derive(Component)]
 pub struct RenderScaled;
 
+/// Whether a 3D camera shows the world: it draws into the window, or into the
+/// image [`apply_render_scale`] lays under the HUD. The HUD portrait and the
+/// inventory paper doll are `Camera3d`s too, and draw into images of their own.
+pub(crate) fn shows_the_world(target: &RenderTarget, scaled: bool) -> bool {
+    scaled || matches!(target, RenderTarget::Window(_))
+}
+
+/// Among these [`main_world_camera`] finds the one the player looks through.
+pub(crate) type WorldCameras<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static Camera,
+        &'static RenderTarget,
+        Has<RenderScaled>,
+        &'static GlobalTransform,
+    ),
+    With<Camera3d>,
+>;
+
+/// The camera the player looks through: the active one that shows the world.
+/// An unfiltered `iter().next()` could return the portrait's or the paper
+/// doll's, which made every billboard face the *portrait* camera (flat/edge-on
+/// glows whenever the view direction diverged from it).
+pub(crate) fn main_world_camera<'a>(cameras: &'a WorldCameras) -> Option<&'a GlobalTransform> {
+    cameras
+        .iter()
+        .find(|(camera, target, scaled, _)| camera.is_active && shows_the_world(target, *scaled))
+        .map(|(.., transform)| transform)
+}
+
 /// Marks the full-screen sprite that composites the scaled 3D image back under
 /// the HUD.
 #[derive(Component)]
@@ -1799,6 +1830,44 @@ mod render_scale_tests {
             other => panic!("late camera left on {other:?}"),
         }
         assert!(world.get::<RenderScaled>(late).is_some());
+    }
+
+    /// The ear, the billboards and all that is saved by distance go by the
+    /// camera the player looks through. They find it when its view is scaled,
+    /// and take no other camera with an image for it.
+    #[test]
+    fn the_world_camera_is_found_in_a_scaled_view() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut config = test_config();
+        config.graphics.render_scale = RenderScale(0.75);
+        let mut world = World::new();
+        world.insert_resource(config);
+        world.init_resource::<Assets<Image>>();
+        world.spawn((Window::default(), bevy::window::PrimaryWindow));
+        world.spawn((
+            Camera3d::default(),
+            RenderTarget::Image(Handle::<Image>::default().into()),
+            GlobalTransform::from_xyz(-10.0, 0.0, 0.0),
+        ));
+        let eye = Vec3::new(1.0, 2.0, 3.0);
+        let view = world
+            .spawn((
+                Camera3d::default(),
+                RenderTarget::Window(bevy::window::WindowRef::Primary),
+                GlobalTransform::from_translation(eye),
+            ))
+            .id();
+        let found =
+            |cameras: WorldCameras| main_world_camera(&cameras).map(GlobalTransform::translation);
+
+        assert_eq!(world.run_system_once(found).unwrap(), Some(eye));
+
+        world.run_system_once(apply_render_scale).unwrap();
+
+        let target = world.get::<RenderTarget>(view).unwrap();
+        assert!(matches!(target, RenderTarget::Image(_)), "{target:?}");
+        assert_eq!(world.run_system_once(found).unwrap(), Some(eye));
     }
 
     /// Bloom requires `Hdr`, and an 8-bit target would clip exactly the

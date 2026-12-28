@@ -37,7 +37,7 @@ use bevy::animation::{advance_animations, animate_targets, AnimationPlayer};
 use bevy::prelude::*;
 
 use crate::commands::{AnimationLibrary, SkeletonBinding};
-use crate::plugins::effects::systems::main_world_camera;
+use crate::plugins::camera::{main_world_camera, WorldCameras};
 use crate::plugins::player::Player;
 
 /// How many bones are posed every frame, and how many at least every 2nd, the
@@ -94,7 +94,7 @@ fn evaluates_on(frame: u32, key: u32, interval: u32) -> bool {
 #[allow(clippy::type_complexity)]
 pub fn skip_far_poses(
     lod: Res<AnimationLod>,
-    cameras: Query<(&Camera, &bevy::camera::RenderTarget, &GlobalTransform), With<Camera3d>>,
+    cameras: WorldCameras,
     mut roots: Query<
         (
             Entity,
