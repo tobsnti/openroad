@@ -28,6 +28,7 @@ use sro_textdata::magicoptionassign::MagicOptionAssignRow;
 use sro_textdata::mall::{Package, SalePeriod};
 use sro_textdata::mallmenu::{MallDivision, MallTab};
 use sro_textdata::masterydata::MasteryRow;
+use sro_textdata::messagetip::TipRow;
 use sro_textdata::nest::{RefAiSkill, RefHive, RefNest, RefObjChar, RefObjCommon, RefTactics};
 use sro_textdata::npcchat::NpcChatRow;
 use sro_textdata::npcpos::NpcPos;
@@ -118,6 +119,7 @@ fn every_textdata_file_reads() {
         check::<OptionalTeleport>,
         check::<ActionCommand>,
         check::<MasteryRow>,
+        check::<TipRow>,
         check::<MagicOptionRow>,
         check::<MagicOptionAssignRow>,
         check::<MallTab>,

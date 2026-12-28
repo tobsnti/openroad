@@ -28,6 +28,7 @@ pub mod mall;
 pub mod mallmenu;
 pub mod manifest;
 pub mod masterydata;
+pub mod messagetip;
 pub mod names;
 pub mod nest;
 pub mod npcchat;

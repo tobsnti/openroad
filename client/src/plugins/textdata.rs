@@ -22,6 +22,7 @@ use crate::assets::textdata::magicoption::{MagicOptionData, MagicOptionRow};
 use crate::assets::textdata::magicoptionassign::MagicOptionAssign;
 use crate::assets::textdata::mallmenu::{MallMenuTable, MallTab};
 use crate::assets::textdata::masterydata::{MasteryData, MasteryInfo};
+use crate::assets::textdata::messagetip::TipRow;
 use crate::assets::textdata::names::TextdataNames;
 use crate::assets::textdata::npcchat::{NpcChat, NpcChatEntry};
 use crate::assets::textdata::npcpos::NpcPositions;
@@ -1121,7 +1122,11 @@ impl ClientGameGuide {
     /// The page body for a node, with the CIFPML markup reduced the same way
     /// every other markup-carrying table is ([`plain_text`]).
     pub fn body(&self, node: &GuideNode) -> Option<String> {
-        let key = node.body_key.as_deref()?;
+        self.text(node.body_key.as_deref()?)
+    }
+
+    /// The text that `texthelp.txt` has for `key`, a page or a tip, without its markup.
+    pub fn text(&self, key: &str) -> Option<String> {
         self.bodies.as_ref()?.get(key).map(plain_text)
     }
 
@@ -1136,6 +1141,18 @@ impl ClientGameGuide {
             .and_then(|key| self.bodies.as_ref()?.get(key))
             .map(plain_text)
             .unwrap_or_else(|| node.title.clone())
+    }
+}
+
+/// The tips of the system window (`messagetipdata.txt`).
+#[derive(Default)]
+pub struct ClientTips(Vec<TipRow>);
+
+impl ClientTips {
+    /// The keys of those for a character of `country` (0 China, 1 Europe) at `level`.
+    pub fn of(&self, country: u32, level: u8) -> Vec<&str> {
+        let tips = self.0.iter().filter(|tip| tip.is_for(country, level));
+        tips.map(|tip| tip.text.as_str()).collect()
     }
 }
 
@@ -1207,6 +1224,7 @@ pub struct Tables {
     pub speech_text: ClientSpeechText,
     pub teleport: ClientTeleport,
     pub text_names: ClientTextNames,
+    pub tips: ClientTips,
     pub trade_scale: ClientTradeScale,
     pub ui_strings: ClientUiStrings,
     pub world_map: ClientWorldMap,
@@ -1313,6 +1331,9 @@ impl Tables {
         });
         let hints = table("eventguidedata", || {
             Ok(Table::<HintRow>::parse(&textdata("eventguidedata.txt")?)?.into_rows())
+        });
+        let tips = table("messagetipdata", || {
+            Ok(Table::<TipRow>::parse(&textdata("messagetipdata.txt")?)?.into_rows())
         });
         let guide_bodies = table("texthelp", || {
             Ok(UiSystemText::parse(&textdata("texthelp.txt")?)?)
@@ -1515,6 +1536,7 @@ impl Tables {
             speech_text: ClientSpeechText(speech_text),
             teleport: ClientTeleport(teleport),
             text_names: ClientTextNames(text_names),
+            tips: ClientTips(tips.unwrap_or_default()),
             trade_scale: ClientTradeScale(trade_scale),
             ui_strings: ClientUiStrings(ui_strings),
             world_map: ClientWorldMap(world_map),

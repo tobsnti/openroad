@@ -14,6 +14,7 @@ pub use sro_textdata::magicoption;
 pub use sro_textdata::magicoptionassign;
 pub use sro_textdata::mallmenu;
 pub use sro_textdata::masterydata;
+pub use sro_textdata::messagetip;
 pub use sro_textdata::names;
 pub use sro_textdata::npcchat;
 pub mod npcpos;
