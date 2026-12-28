@@ -5,7 +5,6 @@ use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
 
 use packets::agent::academy::RankedAcademy;
-use sro_ui::node::abs_node;
 
 use super::HonorRanking;
 use crate::assets::resinfo::interface_text::{Element, InterfaceTextAsset};
@@ -33,7 +32,6 @@ const FIRST_ROW: i32 = 30;
 const ROWS: usize = 10;
 /// A row is a strip of its own class.
 const ROW_CLASS: &str = "CIFApprenticeShipHonorSlot";
-const ROW_SIZE: (f32, f32) = (475.0, 24.0);
 
 /// The cells of a row.
 const PLACE: i32 = 1;
@@ -43,8 +41,11 @@ const LEVEL: i32 = 4;
 const GRADUATES: i32 = 5;
 const GUILD: i32 = 6;
 
+/// On the root of the window, with the scale it was built with.
 #[derive(Component)]
-pub struct RankingWindow;
+pub struct RankingWindow {
+    scale: f32,
+}
 
 #[derive(Component)]
 pub struct RankingPage;
@@ -106,7 +107,7 @@ pub fn show_window(
         GameWindowStyle::default(),
     );
     commands.entity(window.root).insert((
-        RankingWindow,
+        RankingWindow { scale: s },
         DespawnOnExit(SceneState::GameWorld),
         Stand::Middle,
     ));
@@ -141,7 +142,12 @@ pub fn show_window(
     }
     for (row, id) in (0..ROWS).zip(FIRST_ROW..) {
         if let Some(strip) = parts.by_id.get(&id) {
-            let whole = abs_node((0.0, 0.0, ROW_SIZE.0, ROW_SIZE.1), s);
+            let whole = Node {
+                position_type: PositionType::Absolute,
+                width: percent(100),
+                height: percent(100),
+                ..default()
+            };
             commands.spawn((Cells(row), whole, Pickable::IGNORE, ChildOf(*strip)));
         }
     }
@@ -159,13 +165,17 @@ fn as_strip(control: &Element) -> Element {
 /// Fills the rows when the window has opened, and when its page is turned.
 pub fn show_rows(
     ranking: Res<HonorRanking>,
+    windows: Query<&RankingWindow>,
     pages: Query<&PageSpin, (With<RankingPage>, Changed<PageSpin>)>,
     rows: Query<(Entity, &Cells)>,
     (layouts, files): (Res<HudLayouts>, Res<Assets<InterfaceTextAsset>>),
     (asset_server, fonts, tables): (Res<AssetServer>, Res<FontAssets>, Res<Tables>),
     mut commands: Commands,
 ) {
-    let (Some(list), Ok(spin)) = (&ranking.0, pages.single()) else {
+    let Some(list) = &ranking.0 else {
+        return;
+    };
+    let (Ok(window), Ok(spin)) = (windows.single(), pages.single()) else {
         return;
     };
     let Some(tree) = layouts.get(ROW_FILE, &files) else {
@@ -185,7 +195,7 @@ pub fn show_rows(
             &font,
             tree.0.iter().flat_map(|section| &section.structs),
             row,
-            hud_scale(),
+            window.scale,
         );
         for (id, value) in values(academy, &tables.ui_strings) {
             if let Some(cell) = cells.text_by_id.get(&id) {

@@ -128,10 +128,11 @@ const WAITS: (&str, &str) = (
     "Registration is in process.",
 );
 
-/// On the root of the window.
+/// On the root of the window, with the scale it was built with.
 #[derive(Component)]
 pub struct MatchingWindow {
     content: Entity,
+    scale: f32,
 }
 
 /// What a press on the window does.
@@ -230,7 +231,7 @@ pub fn show_window(
     );
     let content = window.content;
     commands.entity(window.root).insert((
-        MatchingWindow { content },
+        MatchingWindow { content, scale: s },
         DespawnOnExit(SceneState::GameWorld),
         Stand::Middle,
     ));
@@ -303,13 +304,14 @@ pub fn show_window(
 /// Draws the rows anew when the board has changed, and first when the window has opened.
 pub fn show_rows(
     matching: Res<Matching>,
+    windows: Query<&MatchingWindow>,
     rows: Query<(Entity, Has<Children>), With<Rows>>,
     lists: Query<(&Scrolled, &ScrollPosition)>,
     (layouts, files): (Res<HudLayouts>, Res<Assets<InterfaceTextAsset>>),
     (asset_server, fonts, tables): (Res<AssetServer>, Res<FontAssets>, Res<Tables>),
     mut commands: Commands,
 ) {
-    let Ok((rows, drawn)) = rows.single() else {
+    let (Ok(window), Ok((rows, drawn))) = (windows.single(), rows.single()) else {
         return;
     };
     let Some(tree) = layouts.get(ROW_FILE, &files) else {
@@ -318,7 +320,7 @@ pub fn show_rows(
     if drawn && !matching.is_changed() {
         return;
     }
-    let s = hud_scale();
+    let s = window.scale;
     let font = TextFont::from(fonts.two.clone());
     let controls = tree.0.iter().flat_map(|section| &section.structs);
     let controls = controls
@@ -446,7 +448,7 @@ pub fn show_wait(
     (asset_server, fonts, tables): (Res<AssetServer>, Res<FontAssets>, Res<Tables>),
     mut commands: Commands,
 ) {
-    let Ok(MatchingWindow { content }) = windows.single() else {
+    let Ok(&MatchingWindow { content, scale: s }) = windows.single() else {
         return;
     };
     match (matching.asks, boxes.single_mut().ok()) {
@@ -462,8 +464,7 @@ pub fn show_wait(
         (false, Some((wait, _))) => commands.entity(wait).despawn(),
         (false, None) => {}
         (true, None) => {
-            let s = hud_scale();
-            let mut plate = commands.spawn((plate_node(WAIT), ChildOf(*content)));
+            let mut plate = commands.spawn((plate_node(WAIT), ChildOf(content)));
             plate.with_children(|plate| {
                 spawn_modal_frame(plate, &asset_server, WAIT.2, WAIT.3, s);
             });
