@@ -671,9 +671,9 @@ and one of `0x70E2`, and the first form of `0x34D5`. The codes are in `job_error
 | `0xB0E2` | JobLeaveResponse | S→C | wired | `01`; or `02`, `u16` code, captured once (`020300`) |
 | `0x70E3` | JobAliasRequest | C→S | experimental | `u32` unique id of the master, `u8 kind`: 0 asks whether the alias is free, 1 takes it; the alias |
 | `0xB0E3` | JobAliasResponse | S→C | experimental | `01`, `u8 kind`, the alias; or `02`, `u16` code, `u8 kind`, the alias |
-| `0x70E4` | JobRankingRequest | C→S | experimental | `u32` unique id of the master, `u8 job`, `u8 kind`: 0 the best by their level, 1 by what they earned |
+| `0x70E4` | JobRankingRequest | C→S | experimental | `u32` unique id of the master, `u8 job`, `u8 kind`: 0 the best by their level, 1 by what they earned in the last week |
 | `0xB0E4` | JobRankingResponse | S→C | experimental | `01`, `u8 job`, `u8 kind`, `u8` count, the rows: `u8` rank, alias, `u8` level, then at kind 0 `u32` experience and `u8` origin (0 Chinese, 1 European), at kind 1 `u32` earned; or `02`, `u16` code, `u8 job`, `u8 kind` |
-| `0x70E5` | JobRewardRequest | C→S | experimental | `u32` unique id of the master, `u8 kind`: 0 asks what a thief or a hunter has earned, 1 takes it |
+| `0x70E5` | JobRewardRequest | C→S | experimental | `u32` unique id of the master, `u8 kind`: 0 asks for the reward of a thief or a hunter, 1 takes it |
 | `0xB0E5` | JobRewardResponse | S→C | experimental | `01`, `u8 kind`, `u32` gold; or `02`, `u16` code, `u8 kind` |
 | `0x70E6` | JobHistoryRequest | C→S | wired | `u32` unique id of the master, captured twice (`00000000`, `57010000`) |
 | `0xB0E6` | JobHistoryResponse | S→C | wired | `01`, then `u8` level and `u32` experience of the trader, the thief and the hunter `[I]` for the order; or `02`, `u16` code, captured twice (`020300`) |
@@ -700,7 +700,8 @@ always refused with `0x1838`.
 
 | opcode | type | dir | status | notes |
 |---|---|---|---|---|
-| `0x70EA` | GameGuideFlagRequest | C→S | wired | eight bytes written as one blob (`0081eda0`: `FUN_00508fe0(&stack0x00000004, 8)`), carrying one `u64` flag word (the `0xB0EA` handler `00881690` reads it with a single 8-byte read at `008816c3` and shifts it with `__allshr`; the upper half is zero in all 177 captured frames). **Nine** forms, and in every one the word has **exactly one bit set** — 2^0, 2^1, 2^4, 2^6, 2^8, 2^9, 2^16, 2^21 and 2^24, counted as **independent** observations rather than frames: 13/11/2/33/22/41/3/11/33 = 169 of 177. The four low bits were added 2026-10-29: this row used to say byte 0 is never non-zero, which was a property of the sample (all established characters), not of the field — a freshly created character sends them. **It wants an answer**: unanswered the client repeats the same bit (14x in one session), answered with `0xB0EA` every bit goes exactly once. Which bit means which topic is [U]: the caller supplies the mask and `0081eda0` has no caller in this binary |
+| `0x70EA` | GameGuideFlagRequest | C→S | wired | eight bytes written as one blob (`0081eda0`: `FUN_00508fe0(&stack0x00000004, 8)`), carrying one `u64` flag word (the `0xB0EA` handler `00881690` reads it with a single 8-byte read at `008816c3` and shifts it with `__allshr`; the upper half is zero in all 177 captured frames). **Nine** forms, and in every one the word has **exactly one bit set** — 2^0, 2^1, 2^4, 2^6, 2^8, 2^9, 2^16, 2^21 and 2^24, counted as **independent** observations rather than frames: 13/11/2/33/22/41/3/11/33 = 169 of 177. The four low bits were added 2026-10-29: this row used to say byte 0 is never non-zero, which was a property of the sample (all established characters), not of the field — a freshly created character sends them. **It wants an answer**: unanswered the client repeats the same bit (14x in one session), answered with `0xB0EA` every bit goes exactly once. Bit n stands for the topic 50001 + n of the help book, one of 28 hints for new players [V PK2, `gameguidedata.txt`] |
+| `0xB0EA` | GameGuideFlagResponse | S→C | experimental | `01`, `u64` the bits the server keeps: the client shows the hint of the highest one; or `02`, `u16` code |
 
 ## Consignment (`packets/src/agent/consignment.rs`)
 
