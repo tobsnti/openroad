@@ -847,12 +847,16 @@ impl Registrar {
     }
 
     /// Gives characters the buffs of `skills` as long as they earn them: `earned` says which of
-    /// them the character `uid` earns now.
+    /// them the character `uid` earns now. One module gives a buff.
     pub fn earned_buffs(
         &mut self,
         skills: &'static [u32],
         earned: fn(&World, uid: u32) -> &'static [u32],
     ) {
+        for (given, _) in &self.earned_buffs {
+            let twice = skills.iter().find(|skill| given.contains(skill));
+            assert!(twice.is_none(), "two modules give the buff {twice:?}");
+        }
         self.earned_buffs.push((skills, earned));
     }
 
