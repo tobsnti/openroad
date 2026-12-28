@@ -1,6 +1,7 @@
 //! Academies in-process: a founder and two who may join, by a keeper of a warehouse, and
 //! what their clients send and get.
 
+mod apply;
 mod board;
 mod founding;
 mod invite;
@@ -154,7 +155,8 @@ fn restart(mut world: World) -> World {
 fn told(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
     let mut frames = testing::frames(world, session);
     let ours = [
-        0x304E, 0x3080, 0x3C80, 0x3C81, 0xB470, 0xB471, 0xB472, 0xB473, 0xB474, 0xB477,
+        0x304E, 0x3080, 0x3C80, 0x3C81, 0x747E, 0xB470, 0xB471, 0xB472, 0xB473, 0xB474, 0xB477,
+        0xB47E,
     ];
     frames.retain(|(opcode, _)| ours.contains(opcode));
     frames

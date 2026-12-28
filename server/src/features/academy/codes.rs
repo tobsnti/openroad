@@ -3,6 +3,8 @@
 
 /// The entry on the board is another academy's, or is gone.
 pub(super) const NOT_ONES_ENTRY: u16 = 2;
+/// Who applies for an entry has applied for another, and has no answer yet.
+pub(super) const APPLIES_ALREADY: u16 = 2;
 /// The target is no character in the game, is dead, or is oneself, or its level is too
 /// high for a member. Also who ends an academy, or asks others into it, has none.
 pub(super) const INVALID_TARGET: u16 = 3;
@@ -14,8 +16,11 @@ pub(super) const TARGET_BUSY: u16 = 0x6806;
 pub(super) const TOO_LOW_LEVEL: u16 = 0x6809;
 pub(super) const NOT_ENOUGH_GOLD: u16 = 0x680A;
 pub(super) const NO_ACADEMY: u16 = 0x680B;
-/// Who asked has left the game by the yes. The client has no text for it.
+/// Who asked, or whom an application goes to, is not in the game. The client has no text for
+/// it.
 pub(super) const CANT_FIND_LEADER: u16 = 0x680C;
+/// Who applied has left the game by the yes. The client has no text for it.
+pub(super) const CANT_FIND_APPLICANT: u16 = 0x680D;
 /// The client has no text for it.
 pub(super) const TIMEOUT: u16 = 0x680E;
 pub(super) const MEMBER_ALREADY: u16 = 0x680F;
@@ -42,9 +47,14 @@ pub(super) const IN_NO_ACADEMY: u16 = 0x6824;
 /// The academy has an entry on the board already.
 pub(super) const HAS_ENTRY: u16 = 0x6825;
 pub(super) const NO_ENTRY: u16 = 0x6826;
+/// The leader has not answered another application for the entry yet. The client has no text
+/// for it.
+pub(super) const ENTRY_IS_ASKED: u16 = 0x6827;
 pub(super) const APPRENTICES_FULL: u16 = 0x6828;
 /// No member is thrown out while the academy has an entry on the board.
 pub(super) const ENTRY_IS_UP: u16 = 0x6829;
+/// The entry looks for others than who applies.
+pub(super) const OTHERS_SOUGHT: u16 = 0x682A;
 
 /// A line to the academy of who is in none, in 0xB025.
 pub(super) const NO_ACADEMY_TO_TALK_TO: u16 = 0x200F;

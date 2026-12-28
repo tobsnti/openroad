@@ -4,7 +4,8 @@
 //! to OnRecruitListPage].
 //!
 //! Idea: an entry belongs to an academy, which has one at most, and its leader answers who
-//! applies for it. So it is up only while the leader is in the game, and is not stored.
+//! applies for it ([`super::apply`]). So it is up only while the leader is in the game, and
+//! is not stored.
 
 use std::collections::BTreeMap;
 
@@ -49,9 +50,9 @@ struct Board {
     entries: BTreeMap<u32, Entry>,
 }
 
-struct Entry {
+pub(super) struct Entry {
     /// The number of the academy.
-    academy: u32,
+    pub academy: u32,
     /// [`AcademyMatchForm::seeks`].
     seeks: u8,
     title: String,
@@ -221,6 +222,18 @@ pub(super) fn take_off(world: &mut World, number: u32) {
     entries.retain(|_, entry| entry.academy != number);
 }
 
+/// The entry of the academy `number` goes when there is no room left for anybody it looks for.
+/// The leader is not told: its client sees that the academy is full
+/// [F OpenVSRO, e404152d5: CTrainingCampManager::ProcessMentorJob].
+pub(super) fn take_off_if_full(world: &mut World, number: u32) {
+    let academy = academy(world, number);
+    let entry = entry_of(world, number).and_then(|entry_number| entry(world, entry_number));
+    let is_full = |entry: &Entry| sought(entry.seeks).all(|role| academy.room_for(role).is_err());
+    if entry.is_some_and(is_full) {
+        take_off(world, number);
+    }
+}
+
 /// A character leaves the world. The entry of a leader goes with its session and stays
 /// through a teleport.
 fn gone(world: &mut World, uid: u32) {
@@ -239,6 +252,11 @@ fn led(world: &World, uid: u32) -> Result<u32, u16> {
         true => Ok(number),
         false => Err(NOT_FOR_THIS_ROLE),
     }
+}
+
+/// The entry `number`, if it is up.
+pub(super) fn entry(world: &World, number: u32) -> Option<&Entry> {
+    world.state::<Board>().entries.get(&number)
 }
 
 /// The number of the entry of the academy `academy`.
@@ -270,6 +288,10 @@ fn sought(seeks: u8) -> impl Iterator<Item = u8> {
 }
 
 impl Entry {
+    pub fn looks_for(&self, role: u8) -> bool {
+        sought(self.seeks).any(|sought| sought == role)
+    }
+
     fn form(&self, number: u32) -> AcademyMatchForm {
         AcademyMatchForm {
             number,

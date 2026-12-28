@@ -14,8 +14,8 @@ use crate::features::testing::{depart, teleport};
 use crate::outfit::SUIT_SLOT;
 use crate::store::Item;
 
-const APPRENTICES: u8 = 1;
-const GUARDIANS: u8 = 2;
+pub(super) const APPRENTICES: u8 = 1;
+pub(super) const GUARDIANS: u8 = 2;
 
 fn form(number: u32, seeks: u8, title: &str) -> AcademyMatchForm {
     AcademyMatchForm {
@@ -27,7 +27,7 @@ fn form(number: u32, seeks: u8, title: &str) -> AcademyMatchForm {
 }
 
 /// 0x747A from `session`: an entry that looks for `seeks`. The body of its answer.
-fn put_up(world: &mut World, session: SessionId, seeks: u8) -> Vec<u8> {
+pub(super) fn put_up(world: &mut World, session: SessionId, seeks: u8) -> Vec<u8> {
     let entry = form(0, seeks, "Come");
     send(world, session, AcademyMatchCreationRequest { entry });
     answer_of(world, session, 0xB47A)
@@ -41,7 +41,7 @@ fn change(world: &mut World, session: SessionId, number: u32, seeks: u8) -> Vec<
 }
 
 /// 0x747C from `session`: take the entry `number` down. The body of its answer.
-fn take_down(world: &mut World, session: SessionId, number: u32) -> Vec<u8> {
+pub(super) fn take_down(world: &mut World, session: SessionId, number: u32) -> Vec<u8> {
     send(world, session, AcademyMatchDeleteRequest { number });
     answer_of(world, session, 0xB47C)
 }
@@ -61,7 +61,7 @@ fn page(world: &mut World, session: SessionId, page: u8) -> AcademyMatchListPage
 }
 
 /// The numbers of the entries on the first page as `session` sees it.
-fn listed(world: &mut World, session: SessionId) -> Vec<u32> {
+pub(super) fn listed(world: &mut World, session: SessionId) -> Vec<u32> {
     let entries = page(world, session, 0).entries.into_iter();
     entries.map(|listed| listed.entry.number).collect()
 }

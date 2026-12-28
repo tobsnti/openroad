@@ -16,7 +16,7 @@ pub(super) fn register(r: &mut Registrar) {
 }
 
 /// The highest level of a member that joins.
-const MAX_LEVEL: u8 = 59;
+pub(super) const MAX_LEVEL: u8 = 59;
 
 /// 0x7472: the leader asks the character `unique_id`. A refusal is 0xB472 `{2, code}`.
 fn invite(
@@ -67,7 +67,7 @@ fn ask(world: &mut World, uid: u32, target: u32) -> Result<(), u16> {
 
 /// Whether the character `uid` may join the academy `number`, or why not: it left one
 /// lately, or it is in one.
-fn may_join(world: &World, number: u32, uid: u32) -> Result<(), u16> {
+pub(super) fn may_join(world: &World, number: u32, uid: u32) -> Result<(), u16> {
     if penalty::left(world, uid, Barred::Joining).is_some() {
         return Err(LEFT_LATELY);
     }

@@ -204,7 +204,7 @@ pub(super) fn player(world: &World, uid: u32) -> &Player {
 }
 
 /// The unique id of the character and its player, if it is in the game.
-fn in_the_game(world: &World, character: u32) -> Option<(u32, &Player)> {
+pub(super) fn in_the_game(world: &World, character: u32) -> Option<(u32, &Player)> {
     let mut players = world.players();
     players.find(|(_, player)| player.character.id == character)
 }
