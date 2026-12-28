@@ -33,6 +33,7 @@ pub mod assets;
 pub mod captcha;
 pub mod char_buttons_window;
 pub mod char_create_confirm_window;
+pub mod char_create_screen_window;
 pub mod char_delete_window;
 pub mod char_explain_window;
 pub mod char_info_window;
@@ -158,6 +159,14 @@ impl Plugin for IntroV2ScenePlugin {
             .add_window::<char_explain_window::CharExplainWindow<people::China>>()
             .add_window::<char_explain_window::CharExplainWindow<people::Europe>>()
             .add_observer(char_explain_window::wire_char_explain)
+            // title, backdrop and buttons, two windows per people
+            // (`char_create_screen_window`)
+            .init_resource::<char_create_screen_window::CharCreateScreen>()
+            .add_window::<char_create_screen_window::CharCreateScreenWindow<people::China>>()
+            .add_window::<char_create_screen_window::CharCreateScreenWindow<people::Europe>>()
+            .add_window::<char_create_screen_window::CharCreateButtonsWindow<people::China>>()
+            .add_window::<char_create_screen_window::CharCreateButtonsWindow<people::Europe>>()
+            .add_observer(char_create_screen_window::wire_char_create_screen)
             .add_systems(
                 OnEnter(SceneState::IntroV2),
                 (

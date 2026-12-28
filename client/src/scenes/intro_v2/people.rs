@@ -13,6 +13,10 @@ pub trait People: Send + Sync + 'static {
     const CLASS: &'static str;
     /// Its description box ([`super::char_explain_window`]).
     const EXPLAIN: WindowId;
+    /// Its title and backdrop, and its Confirm and Cancel buttons
+    /// ([`super::char_create_screen_window`]).
+    const SCREEN: WindowId;
+    const BUTTONS: WindowId;
 }
 
 pub struct China;
@@ -21,17 +25,28 @@ pub struct Europe;
 impl People for China {
     const CLASS: &'static str = "CPSCharacterCreateChina";
     const EXPLAIN: WindowId = WindowId("char_create_explain_china");
+    const SCREEN: WindowId = WindowId("char_create_screen_china");
+    const BUTTONS: WindowId = WindowId("char_create_buttons_china");
 }
 
 impl People for Europe {
     const CLASS: &'static str = "CPSCharacterCreateEurope";
     const EXPLAIN: WindowId = WindowId("char_create_explain_europe");
+    const SCREEN: WindowId = WindowId("char_create_screen_europe");
+    const BUTTONS: WindowId = WindowId("char_create_buttons_europe");
 }
 
-/// The description box of the people picked as `race`.
-pub fn explain_of(race: Race) -> WindowId {
+/// The windows of the people picked as `race`, in the order they are opened.
+pub fn windows_of(race: Race) -> [WindowId; 3] {
     match race {
-        Race::Chinese => China::EXPLAIN,
-        Race::European => Europe::EXPLAIN,
+        Race::Chinese => [China::SCREEN, China::BUTTONS, China::EXPLAIN],
+        Race::European => [Europe::SCREEN, Europe::BUTTONS, Europe::EXPLAIN],
     }
+}
+
+/// The windows of both peoples, to close them all.
+pub fn all_windows() -> [WindowId; 6] {
+    let [a, b, c] = windows_of(Race::Chinese);
+    let [d, e, f] = windows_of(Race::European);
+    [a, b, c, d, e, f]
 }

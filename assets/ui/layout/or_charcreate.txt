@@ -47,3 +47,33 @@ GDR_STA_EXPLAIN:CIFStatic
 {
 }
 }
+
+// The creation's screen: title and backdrop at their places on the original's
+// 1600x1200 screen, so the blocks are empty and each takes its control as it
+// is. The backdrop comes first and lies under the title.
+Section = Screen,"0,0,1600,1200","0"
+{
+GDR_STA_BACKIMAGE:CIFStatic
+{
+}
+GDR_STA_TITLE:CIFStatic
+{
+}
+}
+
+// Confirm and Cancel. Herkunft: [U] Lage setzt im Original das Programm. Our
+// earlier place, the row's right edge 1 % of the screen from the right and
+// its lower edge 7.5 % from the bottom, 15 px apart, on the 800x600 client:
+// the row 593..793 x 514..556, its middle 293 px right of and 235 px below
+// the screen's.
+Section = Buttons,"293,235,200,42","0"
+{
+GDR_BTN_OK:CIFButton
+{
+Rect=RECT,"0,0,92,41"
+}
+GDR_BTN_BACK:CIFButton
+{
+Rect=RECT,"108,0,92,41"
+}
+}
