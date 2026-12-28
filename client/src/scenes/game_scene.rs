@@ -579,11 +579,6 @@ fn dismiss_loading_overlay_when_ready(
     }
 }
 
-/// Day-cycle fraction (0.0 = midnight, 0.5 = noon) for a server clock time.
-fn time_of_day_fraction(hour: u8, minute: u8) -> f32 {
-    ((hour as f32 + minute as f32 / 60.0) / 24.0).clamp(0.0, 1.0)
-}
-
 /// Convert a server spawn position (region + region-local x/y/z) to render
 /// space. SRO mirrors world X (region x -> `-x * 1920`), see `world_origin` /
 /// `util::region`. Note: the world origin stays anchored at the jangan start,
@@ -980,7 +975,7 @@ fn on_celestial_position(
             commands.entity(entity).insert(NetworkId(msg.unique_id));
         }
         if let Some(tod) = tod.as_mut() {
-            tod.t = time_of_day_fraction(msg.hour, msg.minute);
+            tod.set_clock(msg.day, msg.hour, msg.minute);
         }
     }
 }
@@ -990,7 +985,7 @@ fn on_celestial_update(mut reader: MessageReader<CelestialUpdate>, tod: Option<R
     let mut tod = tod;
     for msg in reader.read() {
         if let Some(tod) = tod.as_mut() {
-            tod.t = time_of_day_fraction(msg.hour, msg.minute);
+            tod.set_clock(msg.day, msg.hour, msg.minute);
         }
     }
 }
