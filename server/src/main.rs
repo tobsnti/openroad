@@ -340,13 +340,7 @@ fn answer(command: &str, running: &Running) -> Value {
                 let uid = next()?.parse::<u32>().ok()?;
                 let region = next()?.parse::<u16>().ok()?;
                 let [x, y, z] = [next()?, next()?, next()?].map(|v| v.parse::<f32>());
-                let at = Position {
-                    region,
-                    x: x.ok()?,
-                    y: y.ok()?,
-                    z: z.ok()?,
-                    heading: 0,
-                };
+                let at = Position::at(region, x.ok()?, y.ok()?, z.ok()?);
                 next().is_none().then_some((uid, at))
             })();
             let Some((uid, at)) = parsed else {
@@ -380,6 +374,17 @@ fn answer(command: &str, running: &Running) -> Value {
                 _ => json!({"ok": false, "error": "no such player"}),
             }
         }
+        Some("silk") => {
+            let numbers = command.split_whitespace().skip(1).map(str::parse::<u32>);
+            let numbers: Vec<u32> = numbers.collect::<Result<_, _>>().unwrap_or_default();
+            let [uid, own, gift, points] = numbers[..] else {
+                return json!({"ok": false, "error": "usage: silk <uid> <own> <gift> <points>"});
+            };
+            match running.act(move |world| server::grant_silk(world, uid, [own, gift, points])) {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "no such player in the game"}),
+            }
+        }
         Some("gm") => {
             let mut args = command.split_whitespace().skip(1);
             let uid = args.next().and_then(|uid| uid.parse::<u32>().ok());
@@ -392,6 +397,34 @@ fn answer(command: &str, running: &Running) -> Value {
                 _ => {
                     json!({"ok": false, "error": "no such player in the game, or a level above 6"})
                 }
+            }
+        }
+        Some("fortress") => {
+            let mut args = command.split_whitespace().skip(1).map(str::parse::<u32>);
+            let (Some(Ok(id)), Some(Ok(uid)), None) = (args.next(), args.next(), args.next())
+            else {
+                return json!({"ok": false, "error": "usage: fortress <id> <uid>"});
+            };
+            match running.act(move |world| server::give_fortress(world, id, uid)) {
+                Some(true) => json!({"ok": true}),
+                _ => {
+                    json!({"ok": false, "error": "no such fortress, or nobody in the game with a guild"})
+                }
+            }
+        }
+        Some("war") => {
+            let mut args = command.split_whitespace().skip(1);
+            let (Some(what), None) = (args.next(), args.next()) else {
+                return json!({"ok": false, "error": "usage: war <minutes>, or war end"});
+            };
+            let turned = match (what, what.parse::<u32>()) {
+                ("end", _) => running.act(server::end_war),
+                (_, Ok(minutes)) => running.act(move |world| server::begin_war(world, minutes)),
+                _ => return json!({"ok": false, "error": "usage: war <minutes>, or war end"}),
+            };
+            match turned {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "there is a war already, or none to end"}),
             }
         }
         Some("notice") => {
@@ -834,13 +867,12 @@ fn place(entry: &Value, key: &str) -> Result<Position, String> {
         let value = entry[field].as_f64().map(|v| v as f32);
         value.ok_or(format!("BENCH_FIXTURE {key}.{field} is not a number"))
     };
-    Ok(Position {
-        region: number(entry, key, "region")?,
-        x: coordinate("x")?,
-        y: coordinate("y")?,
-        z: coordinate("z")?,
-        heading: 0,
-    })
+    Ok(Position::at(
+        number(entry, key, "region")?,
+        coordinate("x")?,
+        coordinate("y")?,
+        coordinate("z")?,
+    ))
 }
 
 fn start_position(text: &str) -> Result<Position, String> {
@@ -850,13 +882,13 @@ fn start_position(text: &str) -> Result<Position, String> {
         return Err(wrong());
     };
     let coordinate = |v: &str| v.parse().map_err(|_| wrong());
-    Ok(Position {
-        region: region.parse().map_err(|_| wrong())?,
-        x: coordinate(x)?,
-        y: coordinate(y)?,
-        z: coordinate(z)?,
-        heading: 0,
-    })
+    let region = region.parse().map_err(|_| wrong())?;
+    Ok(Position::at(
+        region,
+        coordinate(x)?,
+        coordinate(y)?,
+        coordinate(z)?,
+    ))
 }
 
 fn number<T: TryFrom<u64>>(entry: &Value, key: &str, field: &str) -> Result<T, String> {
@@ -1009,13 +1041,7 @@ mod tests {
 
     #[test]
     fn a_character_stands_at_its_own_place_or_at_the_start() {
-        let at = |x, z| Position {
-            region: 25000,
-            x,
-            y: 0.0,
-            z,
-            heading: 0,
-        };
+        let at = |x, z| Position::at(25000, x, 0.0, z);
         let mut entry = serde_json::json!({ "name": "Ann", "ref": 1907, "level": 1, "exp": 0,
             "gold": 0, "str": 20, "int": 20, "statuspunkte": 0, "hp": 200, "mp": 200 });
         let stands = |entry: &Value| {

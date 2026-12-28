@@ -15,6 +15,7 @@ mod cos;
 mod exchange;
 mod friends;
 pub(crate) mod gm;
+mod guide;
 mod guild;
 pub(crate) mod inventory;
 mod jobs;
@@ -22,6 +23,7 @@ mod letters;
 mod lobby;
 mod login;
 mod loot;
+pub(crate) mod mall;
 mod monster;
 pub(crate) mod movement;
 mod npc;
@@ -31,6 +33,7 @@ mod posture;
 pub(crate) mod progress;
 mod quest;
 mod settings;
+pub(crate) mod siege;
 pub(crate) mod sky;
 mod stall;
 #[cfg(test)]
@@ -62,6 +65,7 @@ fn register(r: &mut Registrar) {
     exchange::register(r);
     friends::register(r);
     gm::register(r);
+    guide::register(r);
     guild::register(r);
     inventory::register(r);
     jobs::register(r);
@@ -69,6 +73,7 @@ fn register(r: &mut Registrar) {
     lobby::register(r);
     login::register(r);
     loot::register(r);
+    mall::register(r);
     monster::register(r);
     mount::register(r);
     movement::register(r);
@@ -81,6 +86,7 @@ fn register(r: &mut Registrar) {
     quest::register(r);
     question::register(r);
     settings::register(r);
+    siege::register(r);
     skill_object::register(r);
     sky::register(r);
     stall::register(r);

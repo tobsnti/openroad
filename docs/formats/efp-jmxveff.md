@@ -17,7 +17,7 @@ https://github.com/DummkopfOfHachtenduden/SilkroadDoc/wiki/JMXVEFF
 |---|---|
 | `VersionStr` | version string |
 | `RootScale` | f32 applied to the whole effect |
-| `V13Ints` | three i32, version 13 only |
+| `V13Ints` | three i32, version 13 only; bit 0 of the first asks to keep the draw order (below) |
 | `Nodes` | flat arena of `EFStoredObject`; children referenced by index |
 | `Root` | index of the root node |
 
@@ -76,6 +76,32 @@ upstream groups them:
 A command's parameter shape is a function of its name — see
 `command_from_name` in `format.rs`, which is where the name-to-payload mapping
 actually lives.
+
+## Draw order
+
+The original draws an effect's particles youngest first. Particles born in the
+same effect frame are drawn in reverse tree order, so the later node lands
+behind the earlier one. Effects rely on this: a glowing glyph and its dark
+backing lie in one plane, and only the order keeps the backing behind.
+
+To save state changes, the particles are then gathered:
+
+- by texture, each where it first turns up;
+- inside a texture by blend factors, cull mode and texture stage, again each
+  where it first turns up.
+
+With bit 0 of the first `V13Ints` only neighbours are gathered (389 files).
+
+A mesh node without a diffuse graph writes depth (186 nodes in 93 files, such
+as ice blocks and falling stones). It is drawn in a pass of its own, and nothing
+is gathered across that pass. All other particles only test depth.
+
+`client/src/assets/efp/draw_order.rs` holds this rule and
+`client/src/plugins/effects/instanced.rs` applies it every frame. There,
+neighbours that only add light may trade places, which gives the same picture in
+fewer draws. Trails (`LinkPipe`) are still sorted on their own.
+
+[F OpenVSRO, e404152d5]
 
 ## Known constants
 

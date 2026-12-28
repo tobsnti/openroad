@@ -2594,11 +2594,15 @@ impl From<NoticeUpdate> for Bytes {
 // are not the level-UP siblings' shapes (see each request).
 //
 // The response enums reuse the level-UP shapes verbatim, including the
-// `pos == len` guard. That guard matters more here than it does above: the
-// original reads no error code on the failure branch, so whether a failure is a
-// lone `02` or `02 <code u16>` is unresolved — and the guard makes both safe,
-// because a shape that does not consume the body exactly falls through to
-// `Unknown` raw instead of being misread.
+// `pos == len` guard: a shape that does not consume the body exactly falls
+// through to `Unknown` raw instead of being misread. A failure is `02 <code u16>`
+// [F OpenVSRO, e404152d5].
+
+/// 0x3204 — server → client: the character has potions that take skills back, and the
+/// dealer it asked for that lets it. The client opens its window for them
+/// `[F OpenVSRO, e404152d5]`.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct SkillWithdrawalOffer;
 
 /// 0x7202 — client → server "lower this skill", sent when a skill-reset item is
 /// used: the item's ref id, the skill, and the level it drops to (its current
@@ -2614,7 +2618,7 @@ pub struct SkillLevelDownRequest {
 /// 0xB202 — server → client ack for [`SkillLevelDownRequest`].
 ///
 /// `01 <new_skill_id u32>` on success — a level-down returns the id of the skill at
-/// its new, lower level. Failure shape uncaptured; see the section comment.
+/// its new, lower level, or of the one that is forgotten [F OpenVSRO, e404152d5].
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum MasterySkillLevelDownResponse {
     Success { new_skill_id: u32 },
@@ -2680,7 +2684,7 @@ pub struct MasteryLevelDownRequest {
 /// 0xB203 — server → client ack for [`MasteryLevelDownRequest`].
 ///
 /// `01 <mastery_id u32> <new_level u8>` on success — the exact mirror of
-/// [`MasteryLearnResponse`]. Failure shape uncaptured; see the section comment.
+/// [`MasteryLearnResponse`].
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum MasteryLevelDownResponse {
     Success { mastery_id: u32, new_level: u8 },
@@ -3844,9 +3848,9 @@ impl From<StateBoard> for Bytes {
 /// 0x304D — server → client: a dropped item's owner-lock has expired, so
 /// anyone may pick it up now. Body is the drop entity's unique id.
 ///
-/// The original has no parser for this opcode (an enum entry only). All 2130
-/// captured frames are these four bytes, and 2129 of them name an item that
-/// fell 29.85 to 30.14 s before [V capture, peer vSRO].
+/// The original client lets a grab pet go for it again `[F OpenVSRO, e404152d5]`.
+/// All 2130 captured frames are these four bytes, and 2129 of them name an item
+/// that fell 29.85 to 30.14 s before [V capture, peer vSRO].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct DropUnlocked {
     pub unique_id: u32,
@@ -7020,11 +7024,8 @@ mod test {
         assert_eq!(&back[..], &wire[..]);
     }
 
-    /// The failure branch is uncaptured: the original reads no error code. Both
-    /// candidate shapes must survive — `02 <code>` parses as `Failure`, while a
-    /// lone `02` falls through to `Unknown` rather than being misread. That is the
-    /// `pos == len` guard doing its job, and it is why cloning the level-UP shape
-    /// is safe despite the unknown.
+    /// `02 <code>` parses as `Failure`, while a lone `02` falls through to
+    /// `Unknown` rather than being misread: that is the `pos == len` guard.
     #[test]
     fn level_down_failure_shapes_both_degrade_safely() {
         let mut with_code = vec![2u8];

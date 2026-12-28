@@ -20,6 +20,7 @@ use packets::agent::character_data::SpawnPosition;
 use rand_core::OsRng;
 
 use crate::blue::BlueValues;
+use crate::layer::Layer;
 use crate::persist::rows::{Change, Row, Rows, Table, Value};
 use crate::persist::tables::{self, Counters, CHANGE_SET};
 
@@ -56,13 +57,18 @@ pub struct Character {
     /// The skills it has learned, by skilldata id.
     pub skills: Vec<u32>,
     pub position: Position,
+    /// Where it was before it went into a layer, while it is in one
+    /// ([`Character::lasting_place`]). It is not stored: no layer outlives the
+    /// server.
+    pub outside: Option<Position>,
     /// The gate building it returns to, by its ref, as the original keeps it
     /// (0x7059, decision 0028).
     pub return_point: u32,
     /// Where it last returned from with a return scroll and where it last
     /// died: the saved points kind 5 of 0x705A takes it back to (decision
     /// 0028). The original keeps them without a heading [V original server],
-    /// and likely only in its normal world [U], the one world this server has.
+    /// and in a layer it takes the [`Character::lasting_place`] for them
+    /// [F OpenVSRO, e404152d5].
     /// It also keeps the first on a guild recall and on a party summon
     /// [V original server], and in its siege and quest scripts [U]; this
     /// server has none of these.
@@ -196,6 +202,7 @@ impl Character {
             masteries: Vec::new(),
             skills: Vec::new(),
             position,
+            outside: None,
             return_point: FIRST_RETURN_POINT,
             returned_from: None,
             died_at: None,
@@ -203,6 +210,20 @@ impl Character {
             avatar: Vec::new(),
             bag: Vec::new(),
         }
+    }
+
+    /// It is at `place` at once, in whatever layer that is.
+    pub(crate) fn go_to(&mut self, place: Position) {
+        let from = self.lasting_place();
+        self.outside = (place.layer != Layer::SHARED).then_some(from);
+        self.position = place;
+    }
+
+    /// Its place in the world that all share: where it is, or from where it went
+    /// into its layer. There it comes back after its session, and what remembers
+    /// a place of it takes this one [F OpenVSRO, e404152d5].
+    pub(crate) fn lasting_place(&self) -> Position {
+        self.outside.unwrap_or(self.position)
     }
 
     /// The empty slots of the bag, the first one first.
@@ -241,6 +262,7 @@ impl Character {
             masteries,
             skills,
             position: _,
+            outside,
             return_point,
             returned_from,
             died_at,
@@ -252,7 +274,7 @@ impl Character {
             (id, name, ref_id, scale, level, max_level, exp, skill_exp),
             (gold, skill_points, strength, intellect, stat_points),
             (inventory_size, masteries, skills, equipment, avatar, bag),
-            (return_point, returned_from, died_at),
+            (outside, return_point, returned_from, died_at),
         )
     }
 
@@ -279,7 +301,10 @@ fn shown(mut worn: Vec<Item>) -> Vec<(u32, u8)> {
     worn.map(|item| (item.ref_id, item.plus)).collect()
 }
 
-/// Where a character stands: region, coordinates within it, and heading.
+/// Where a character stands: region, coordinates within it, heading, and layer.
+/// A place that follows from another is written `Position { x, ..other }`, one
+/// from the user's data [`Position::at`], so that only who puts something into a
+/// layer names one.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Position {
     pub region: u16,
@@ -287,6 +312,31 @@ pub struct Position {
     pub y: f32,
     pub z: f32,
     pub heading: u16,
+    pub layer: Layer,
+}
+
+impl Position {
+    /// A place in the world that all share, facing 0.
+    pub const fn at(region: u16, x: f32, y: f32, z: f32) -> Position {
+        Position {
+            region,
+            x,
+            y,
+            z,
+            heading: 0,
+            layer: Layer::SHARED,
+        }
+    }
+
+    /// The same place, facing `heading`.
+    pub const fn facing(self, heading: u16) -> Position {
+        Position { heading, ..self }
+    }
+
+    /// The same place in `layer`.
+    pub const fn in_layer(self, layer: Layer) -> Position {
+        Position { layer, ..self }
+    }
 }
 
 impl From<Position> for SpawnPosition {

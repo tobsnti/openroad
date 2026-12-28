@@ -8,12 +8,15 @@ use packets::Packet;
 
 use super::*;
 use crate::features::testing::{
-    character, choosing, empty_shard, frames, log_in, send, shard, steps, teleport,
+    arrive, character, choosing, empty_shard, enter, frames, log_in, on_store, send, shard, steps,
+    teleport,
 };
+use crate::features::travel::api::start_teleport;
+use crate::layer::Layer;
 use crate::outbox;
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
-use crate::store::{Item, BAG_START};
+use crate::store::{Item, Position, BAG_START};
 use crate::world::{Event, NotAdmitted, Phase, Reason};
 
 const ADA: AccountId = AccountId(1);
@@ -363,6 +366,36 @@ fn a_place_waits_for_another_change_or_the_snapshot() {
     // Bela has not moved, so her snapshot has nothing new.
     assert_eq!(disk.work_off(&mut world), 1);
     assert_eq!(disk.ada().position, there);
+}
+
+/// Ada is in a copy of the place where she was when the server dies. The next one
+/// has her where she went in: of a copy nothing is written, by a change of hers or
+/// by her snapshot.
+#[test]
+fn who_was_in_a_copy_comes_back_where_it_went_in() {
+    let (mut world, disk, [(ada, uid), _]) = two();
+    walk(&mut world, ada, 1100);
+    let entrance = world.player(uid).unwrap().character.position;
+    let copy = Position {
+        x: 500.0,
+        ..entrance.in_layer(Layer::copy(63, 1))
+    };
+    start_teleport(&mut world, uid, copy);
+    let uid = arrive(&mut world, ada);
+    disk.work_off(&mut world);
+    assert_eq!(disk.ada().position, entrance);
+
+    walk(&mut world, ada, 600);
+    world.act(|world| change(world, uid, |c| c.gold = 7));
+    steps(&mut world, SNAPSHOT_STEPS);
+    disk.work_off(&mut world);
+    let inside = world.player(uid).unwrap().character.position;
+    assert_eq!((inside.x, inside.layer), (600.0, copy.layer));
+
+    let mut later = on_store(disk.0.clone(), RefData::default(), |_| {});
+    let (_, uid) = enter(&mut later, "Ada");
+    let c = &later.player(uid).unwrap().character;
+    assert_eq!((c.position, c.gold), (entrance, 7));
 }
 
 /// The next login finds what the session before it did, even if none of it was

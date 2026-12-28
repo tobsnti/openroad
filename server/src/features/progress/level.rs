@@ -23,7 +23,8 @@ use packets::agent::ingame::{
 use packets::Packet;
 use sro_textdata::leveldata::LevelData;
 
-use crate::registrar::{Phases, Registrar};
+use super::beginner;
+use crate::registrar::{KillBonus, Phases, Registrar};
 use crate::store::Character;
 use crate::values;
 use crate::world::{Reason, SessionId, World};
@@ -102,13 +103,7 @@ pub(crate) fn gain_skill_points(world: &mut World, uid: u32, points: u32, displa
     world.send(session, Packet::CharacterPointsUpdate(sp));
 }
 
-/// Player `uid` gains `exp` EXP and `sp_exp` SP-EXP from `origin`. Its client
-/// is sent the 0x3056 frames of the module. A frame that ends in a level-up
-/// carries the free stat points, which the client takes as its own count
-/// [V original handler], and is followed by 0x3054 to every client that knows
-/// the character. A new skill point follows as 0x304E 2. A level-up ends with
-/// the new values (0x303D) and HP and MP filled (0x3057). Whether the character
-/// rose a level; `None` for no such player.
+/// [`gain_with`] nothing more.
 pub(crate) fn gain(
     world: &mut World,
     uid: u32,
@@ -116,6 +111,27 @@ pub(crate) fn gain(
     exp: u32,
     sp_exp: u32,
 ) -> Option<bool> {
+    gain_with(world, uid, origin, exp, sp_exp, KillBonus::default())
+}
+
+/// Player `uid` gains `exp` EXP and `sp_exp` SP-EXP from `origin`, and the
+/// percent of `bonus` more, whose other fields the first frame ends with. Its
+/// client is sent the 0x3056 frames of the module. A frame that ends in a level-up
+/// carries the free stat points, which the client takes as its own count
+/// [V original handler], and is followed by 0x3054 to every client that knows
+/// the character. A new skill point follows as 0x304E 2. A level-up ends with
+/// the new values (0x303D) and HP and MP filled (0x3057). Whether the character
+/// rose a level; `None` for no such player.
+pub(super) fn gain_with(
+    world: &mut World,
+    uid: u32,
+    origin: u32,
+    exp: u32,
+    sp_exp: u32,
+    bonus: KillBonus,
+) -> Option<bool> {
+    let more = |gain: u32| u64::from(gain) * u64::from(bonus.percent) / 100;
+    let [exp, sp_exp] = [exp, sp_exp].map(|gain| gain.saturating_add(more(gain) as u32));
     let player = world.player(uid)?;
     let (session, level, highest, had, mut free) = (
         player.session,
@@ -146,13 +162,16 @@ pub(crate) fn gain(
         if level_up && usize::from(level) + at >= usize::from(highest) {
             free += STAT_POINTS_PER_LEVEL;
         }
+        let first = at == 0;
+        let cumulated = bonus.cumulated.filter(|_| first);
+        let accumulated = bonus.accumulated.filter(|_| first);
         let gained = ReceiveExperience {
             exp_origin: origin,
             experience: i64::from(amount),
-            sp_exp: if at == 0 { u64::from(sp_exp) } else { 0 },
-            flags: 0,
-            cumulated: None,
-            accumulated: None,
+            sp_exp: if first { u64::from(sp_exp) } else { 0 },
+            flags: u8::from(cumulated.is_some()) | u8::from(accumulated.is_some()) << 4,
+            cumulated,
+            accumulated,
             stat_points: level_up.then_some(free),
         };
         world.send(session, Packet::ReceiveExperience(gained));
@@ -178,6 +197,10 @@ pub(crate) fn gain(
             bad_status_levels: Vec::new(),
         };
         world.send(session, Packet::EntityBarsUpdate(filled));
+    }
+    if new > 0 {
+        world.rose(uid, highest);
+        beginner::rises(world, uid);
     }
     Some(risen > 0)
 }

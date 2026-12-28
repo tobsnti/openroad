@@ -199,8 +199,9 @@ impl From<GuildElectionRoster> for Bytes {
 ///
 /// `timestamp` is a 32-bit `time_t`: the original passes it to the CRT's
 /// `_localtime32_s` [V original handler]. That is what
-/// distinguishes it from `gp`, the amount.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// distinguishes it from `gp`, the amount. The answer of a fortress to its points has the
+/// same rows (`siege_request.rs`).
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct GuildGpHistoryEntry {
     pub timestamp: u32,
     pub member_name: String,
