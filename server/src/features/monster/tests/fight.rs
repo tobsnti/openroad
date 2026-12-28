@@ -11,6 +11,7 @@ use packets::Packet;
 use super::hero;
 use crate::features::testing::fight::{armed, attack, lair, over};
 use crate::features::testing::{character, frames, send, shard, REGION};
+use crate::monster::Pace;
 use crate::store::Character;
 use crate::walk::{in_world, span, Point};
 use crate::world::{SessionId, World};
@@ -130,7 +131,10 @@ fn a_hurt_monster_strikes_back() {
 #[test]
 fn a_frostbitten_monster_strikes_half_as_often() {
     let (mut world, cast, mob) = beside(vec![hero()], "0");
-    world.monster_mut(mob).unwrap().pace = 0.5;
+    world.monster_mut(mob).unwrap().pace = Pace {
+        goes: 0.5,
+        lasts: 2.0,
+    };
     hurt(&mut world, cast[0], mob, 0);
     let blows = blows(&mut world, cast[0].0, mob, 900);
     let mut apart = blows.windows(2).map(|two| two[1].0 - two[0].0);

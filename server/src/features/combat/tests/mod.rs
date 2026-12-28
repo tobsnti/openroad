@@ -1,9 +1,13 @@
 mod ailing;
 mod ailment;
+mod ammo;
 mod area;
 mod attack;
+mod bleed;
 mod blow;
+mod curse;
 mod death;
+mod falcon;
 mod foes;
 mod kill;
 mod knockdown;
@@ -17,6 +21,7 @@ mod skill;
 mod stance;
 mod stun;
 mod wall;
+mod weaken;
 mod wear;
 
 use crate::features::testing::character;

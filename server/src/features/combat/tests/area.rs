@@ -44,7 +44,9 @@ fn a_strike_at_many_does_not_look_at_the_whole_world() {
     }
     let look = |_| {
         let started = Instant::now();
-        let known: Vec<u32> = target::known(&world, s).map(|(uid, ..)| uid).collect();
+        let known: Vec<u32> = target::known(&world, s, None)
+            .map(|(uid, ..)| uid)
+            .collect();
         assert_eq!(known, [near]);
         started.elapsed()
     };

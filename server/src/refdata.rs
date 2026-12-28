@@ -179,6 +179,34 @@ pub struct Cast {
     /// (4, 1) is a shield, (6, 6) a bow. No cast skill of the user's
     /// skilldata names more than three; 64 passive ones want all they name.
     pub gear: [Option<(u8, u8)>; 3],
+    pub ammo: Option<Ammo>,
+    pub passives: Passives,
+}
+
+/// What a cast shoots (`'cnsm'`): 320 rows of the user's skilldata do, all of them attacks with
+/// a bow or a crossbow.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ammo {
+    /// Its TypeID4: 1 for arrows, 2 for bolts.
+    pub kind: u8,
+    pub count: u16,
+}
+
+/// The values of passive skills that change what a skill does, by the names in its `'getv'`
+/// ([`RefData::passive`]). The attacks of the Europeans grow with them as those of the
+/// Chinese do with their masteries [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Passives {
+    /// How many percent more its attack is.
+    pub power: Option<&'static str>,
+    /// How much nearer to the most of its attack a hit is, in percent of the way.
+    pub aim: Option<&'static str>,
+    /// How much further it reaches.
+    pub reach: Option<&'static str>,
+    /// How many percent longer it lasts.
+    pub lasts: Option<&'static str>,
+    /// How many percent less MP it costs.
+    pub mp: Option<&'static str>,
 }
 
 impl Cast {
@@ -230,6 +258,26 @@ pub struct AttackSkill {
     pub leaps: Option<f32>,
     /// Where it hits others than its target.
     pub area: Option<Area>,
+    /// How its hits come again and again, if they do.
+    pub curse: Option<Curse>,
+}
+
+/// How an attack goes on that hits nobody itself, but is on each of its targets from its cast
+/// on, for `'dura'`: with [`Turns`], or taking from what its target has
+/// ([`crate::boosts::Boosts::of`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Curse {
+    pub lasts_ms: u32,
+    pub turns: Option<Turns>,
+}
+
+/// How often a curse is a whole hit of its caster, whom it ties to its target (`'lnks'` with
+/// `'lks2'`, `'puls'`) [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Turns {
+    pub every_ms: u32,
+    /// How many different ones a caster may have on one target.
+    pub most: usize,
 }
 
 /// The monsters an attack hits besides its target, or the characters a heal is on.
@@ -319,6 +367,10 @@ pub struct Buff {
     pub most_defense: Option<u32>,
     /// The same for the STR or the INT it adds (the second value of `'stri'` or `'inti'`).
     pub most_stat: Option<u32>,
+    /// How many percent of what the shield of its receiver gives them of physical defense
+    /// it takes from this, and how many it adds to their physical attack (`'spda'`)
+    /// [F OpenVSRO, e404152d5].
+    pub of_shield: Option<[u32; 2]>,
     /// `None` for a heal that works once, and for what has an [`Upkeep`].
     pub dura_ms: Option<u32>,
     /// It runs until its caster ends it or has too few MP for this (`'onff'`).
@@ -351,6 +403,9 @@ pub struct Buff {
     /// [`Buff::music`] has only that one [F OpenVSRO, e404152d5].
     pub places: [u8; 4],
     pub wall: Option<Wall>,
+    pub falcon: Option<Falcon>,
+    /// The hits of its caster on whom it is on, again and again.
+    pub curse: Option<Curse>,
     /// What it adds to the values of whom it is on while it runs.
     pub boosts: Boosts,
 }
@@ -373,6 +428,14 @@ pub struct Wall {
     /// What it sets against a hit, the absorption in percent.
     pub defense: f32,
     pub absorption: f32,
+}
+
+/// A falcon that strikes whom its caster fights (`'summ'`): how often, and with what physical
+/// power. All 17 rows of the user's skilldata have no magical one [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Falcon {
+    pub every_ms: u32,
+    pub power: u32,
 }
 
 /// The MP a buff takes of its caster each time so long has passed.
@@ -996,11 +1059,9 @@ impl RefData {
     /// read here, so that nobody pays for a skill that does less than its row says.
     /// Column 68 is 3 for a buff [V original server]: one of what [`Boosts`] reads
     /// or links (537 rows of a character: 121 ask for a target, 31 go to the party around
-    /// the caster and 20 lie on the ground), [`Music`] (61 auras), a [`Wall`] (44), or one
+    /// the caster and 20 lie on the ground), [`Music`] (61 auras), a [`Wall`] (44), a [`Falcon`] (17), or one
     /// that heals over its time (41: 31 and 10, and 12 auras). It is 0 for what works once, a
-    /// heal (181: 84 and 49) or a cure (59: 44 and 15) [F OpenVSRO, e404152d5]. Those with
-    /// `'getv'` (263) would do more, last longer or cost less MP by passive skills, which is
-    /// not built.
+    /// heal (181: 84 and 49) or a cure (59: 44 and 15) [F OpenVSRO, e404152d5].
     pub fn buff(&self, id: u32) -> Option<Buff> {
         let row = self.skill(id)?;
         let at_once = row.activity() == 1;
@@ -1011,7 +1072,7 @@ impl RefData {
             "heal" | "mwhh" | "mwmh" | "puls" | "resu" => true,
             "curt" | "curl" | "rcur" => true,
             "lnks" | "lkdd" | "lkdr" | "lkag" => true,
-            "onff" | "scls" | "reqc" | "skc" | "ovl2" | "pw" => true,
+            "onff" | "scls" | "reqc" | "skc" | "ovl2" | "pw" | "spda" | "summ" => true,
             _ => Boosts::reads(key),
         };
         let aura = row.param("efta").is_some();
@@ -1046,9 +1107,11 @@ impl RefData {
             (None, None) => None,
             _ => return None,
         };
+        // A falcon is gone long before the 21 days of its row are over.
+        let falcon_ms = row.param_after("summ").and_then(whole);
         let dura_ms = match row.column_68() {
             3 if upkeep.is_some() => None,
-            3 => Some(row.duration_ms()?),
+            3 => Some(falcon_ms.or(row.duration_ms())?),
             0 if heals || cures.is_some() => None,
             _ => return None,
         };
@@ -1108,6 +1171,18 @@ impl RefData {
             }),
             _ => None,
         };
+        let falcon = match row.param("summ") {
+            Some(&[_, _, every_ms, power, 0]) => Some(Falcon {
+                every_ms: whole(every_ms)?,
+                power: whole(power)?,
+            }),
+            Some(_) => return None,
+            None => None,
+        };
+        let of_shield = match row.param("spda") {
+            Some(&[defense, attack, ..]) => Some([whole(defense)?, whole(attack)?]),
+            _ => None,
+        };
         let whose = row.targets_dead() == revives.is_some();
         let others = row.targets_ally() && !row.targets_enemy() && whose;
         if !row.is_castable() || row.target_required() && !others {
@@ -1130,6 +1205,7 @@ impl RefData {
             lies,
             most_defense: most("defp", 2),
             most_stat: most("stri", 1).or_else(|| most("inti", 1)),
+            of_shield,
             dura_ms,
             upkeep,
             music,
@@ -1146,14 +1222,53 @@ impl RefData {
             level: row.basic_level(),
             places,
             wall,
+            falcon,
+            curse: None,
             boosts: Boosts::of(row),
         })
+    }
+
+    /// The buff `id` as who has `learned` it casts it: their passive skills add percents to
+    /// what it heals and points to what it adds, make it reach further, and let fewer hits end
+    /// it. Each adds what the row names it for, where the original server takes the STR and the
+    /// INT of a blessing and how a dance ends from others' names [F OpenVSRO, e404152d5].
+    pub fn learned_buff(&self, learned: &[u32], id: u32) -> Option<Buff> {
+        let row = self.skill(id).filter(|_| learned.contains(&id))?;
+        let mut buff = self.buff(id)?;
+        let named = |name: &&str| row.carries(name);
+        let adds = |name: &str| self.passive(learned, Some(name).filter(named));
+        if let Some(heal) = &mut buff.heal {
+            let percent = adds("HLRU") as u32;
+            heal.fixed = heal.fixed.map(|n| n + n * percent / 100);
+        }
+        if let Some(area) = &mut buff.area {
+            area.radius += adds("MUER") + adds("DSER");
+        }
+        let seldom = adds("MUCR") + adds("DSCR");
+        buff.breaks = buff.breaks.saturating_sub(seldom as u32);
+        for (value, name) in [
+            (Value::Strength, "HLFS"),
+            (Value::Intellect, "HLMI"),
+            (Value::PhyDefense, "HLBP"),
+            (Value::MagDefense, "HLSM"),
+        ] {
+            buff.boosts.more(value, adds(name));
+        }
+        Some(buff)
     }
 
     /// The TypeID3 and TypeID4 of a piece of equipment.
     pub fn gear(&self, ref_id: u32) -> Option<(u8, u8)> {
         match self.item(ref_id)?.type_ids()? {
             (3, 1, kind, of) => Some((u8::try_from(kind).ok()?, u8::try_from(of).ok()?)),
+            _ => None,
+        }
+    }
+
+    /// The TypeID4 of arrows (1) and bolts (2).
+    pub fn ammo(&self, ref_id: u32) -> Option<u8> {
+        match self.item(ref_id)?.type_ids()? {
+            (3, 3, 4, kind) => u8::try_from(kind).ok(),
             _ => None,
         }
     }
@@ -1330,6 +1445,17 @@ impl RefData {
         models.find(|model| self.code_name(*model) == Some(name))
     }
 
+    /// The value `name` as the passive skill among `skills` sets it that has it, 0 without
+    /// one [F OpenVSRO, e404152d5].
+    pub fn passive(&self, skills: &[u32], name: Option<&str>) -> f32 {
+        let sets = |name| {
+            let row = |id: &u32| self.skills.get(&i32::try_from(*id).ok()?);
+            let passive = skills.iter().filter_map(row).filter(|r| r.activity() == 0);
+            passive.filter_map(|r| r.sets(name)).max()
+        };
+        name.and_then(sets).unwrap_or(0) as f32
+    }
+
     /// The `'dru'` of the passive skills among `skills` added up: the percent
     /// a physical hit grows by (re-team reading, 2026-12-16).
     pub fn passive_bonus(&self, skills: &[u32]) -> f32 {
@@ -1458,6 +1584,32 @@ fn cast(skill: u32, row: &SkillDataRow) -> Cast {
         mp: row.mp_cost(),
         weapons: row.required_weapons(),
         gear: std::array::from_fn(|_| named.next()),
+        ammo: ammo(row),
+        passives: passives(row),
+    }
+}
+
+/// Each hit takes as many as the row names [F OpenVSRO, e404152d5].
+fn ammo(row: &SkillDataRow) -> Option<Ammo> {
+    let named = |n| u16::try_from(row.param_arg("cnsm", n)?).ok();
+    Some(Ammo {
+        kind: u8::try_from(named(1)?).ok()?,
+        count: named(2)? * u16::from(row.hit_count()),
+    })
+}
+
+/// The row names each of them alone, of those for one use [S].
+fn passives(row: &SkillDataRow) -> Passives {
+    let named = |names: &[&'static str]| names.iter().copied().find(|name| row.carries(name));
+    Passives {
+        power: named(&[
+            "E1SA", "E2SA", "E2AA", "CBAT", "DGAT", "EAAT", "COAT", "FIAT", "LIAT", "DTAT", "BLAT",
+            "MUAT", "HLAT",
+        ]),
+        aim: named(&["DGHR", "E2AH"]),
+        reach: named(&["CBRA", "WIRU"]),
+        lasts: named(&["DTDR"]),
+        mp: named(&["WIMD", "BDMD", "HLMD"]),
     }
 }
 
@@ -1484,7 +1636,21 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
         targeted: row.target_required() && leaps.is_none(),
         leaps,
         area: area(row, 1),
+        curse: curse(row),
     })
+}
+
+fn curse(row: &SkillDataRow) -> Option<Curse> {
+    let turns = || {
+        Some(Turns {
+            every_ms: u32::try_from(row.param_after("puls")?).ok()?,
+            most: usize::try_from(row.param_arg("lnks", 2)?).ok()?,
+        })
+    };
+    let turns = turns().filter(|_| row.carries("lks2"));
+    let takes = row.carries("terd") || row.carries("thrd");
+    let lasts_ms = row.duration_ms()?;
+    (turns.is_some() || takes).then_some(Curse { lasts_ms, turns })
 }
 
 /// The area of a skill: its `'efr'` of `kind`, 1 (whom a hit or a cast takes in), 2 (an

@@ -668,6 +668,12 @@ const SKILL_USE: &[ErrorRow] = &[
         fallback: "You wear equipment which prohibits you from using the selected skill.",
     },
     ErrorRow {
+        code: 0x300E,
+        shown: Shown::Notice,
+        key: "UIIT_SKILL_USE_FAIL_RUNOUT_AMMO",
+        fallback: "Insufficient arrows.",
+    },
+    ErrorRow {
         code: 0x300F,
         shown: Shown::Notice,
         key: "UIIT_SKILL_USE_FAIL_BROKEN_WEAPON",
