@@ -143,6 +143,9 @@ const STATE_ICON_MODIFY_DDJ: &str = "media://interface/stall/stl_condition_icon_
 /// [F OpenVSRO, e404152d5: CIFStallSlot::SetItem, Clear].
 const ROW_PLATE_DDJ: &str = "media://interface/stall/stl_slot_02.ddj";
 const EMPTY_ROW_PLATE_DDJ: &str = "media://interface/stall/stl_slot_05.ddj";
+/// How much of its icon a visitor sees of an item in a stall that is not on sale: 128 of 255
+/// [F OpenVSRO, e404152d5: CIFStall::SetTrading].
+const HALF_SEEN: f32 = 128.0 / 255.0;
 /// `GDR_STALLSLOT_MODIFY` (`ifstallslot.txt:6`) — the row template's **only**
 /// control, and the original's answer to "how does an owner edit a listed
 /// row": a button on the row, not a gesture and not a context menu (the
@@ -495,10 +498,16 @@ pub fn refresh_stall_window(
                         .get(&(row.item.ref_id as i32))
                         .and_then(|item| item.icon_path());
                     if let Some(icon) = icon {
-                        window.spawn(art(
+                        let (place, mut picture, pickable) = art(
                             (x + SLOT_ICON.0, y + SLOT_ICON.1, SLOT_ICON.2, SLOT_ICON.3),
                             &icon,
-                        ));
+                        );
+                        // A visitor sees the items of a stall that is not on sale half through
+                        // [F OpenVSRO, e404152d5: CIFStall::SetTrading].
+                        if !state.owner && state.trading == StallTradingState::Modifying {
+                            picture.color = Color::srgba(1.0, 1.0, 1.0, HALF_SEEN);
+                        }
+                        window.spawn((place, picture, pickable));
                     }
                     window.spawn(label(
                         row.name.clone(),
@@ -840,6 +849,40 @@ mod test {
             let mut edits = world.query::<(&StallModifyButton, Has<TooltipSource>)>();
             let edits: Vec<bool> = edits.iter(world).map(|(_, tip)| tip).collect();
             assert_eq!(edits, [tipped], "{trading:?}");
+        }
+    }
+
+    /// A visitor sees the items of a stall that is not on sale half through.
+    #[test]
+    fn a_visitor_sees_the_items_of_a_stall_that_is_not_on_sale_half_through() {
+        let mut potion = vec![String::from("0"); 161];
+        potion[54] = "item\\etc\\hp_potion.ddj".into();
+        for (owner, trading, alpha) in [
+            (false, StallTradingState::Modifying, HALF_SEEN),
+            (false, StallTradingState::Open, 1.0),
+            (true, StallTradingState::Modifying, 1.0),
+        ] {
+            let (mut app, _peer) = board(owner);
+            let world = app.world_mut();
+            world.insert_resource(Tables {
+                item_data: ClientItemData::from_data(ItemData(
+                    [(4, test_row(potion.clone()))].into(),
+                )),
+                ..default()
+            });
+            let mut state = world.resource_mut::<StallState>();
+            state.trading = trading;
+            state.slots[0] = Some(model::test_row("Potion", 5, 70));
+            world
+                .run_system_cached(refresh_stall_window)
+                .expect("refresh_stall_window failed");
+            let mut pictures = world.query::<&ImageNode>();
+            let icon = pictures.iter(world).find(|picture| {
+                let path = picture.image.path().map(ToString::to_string);
+                path.is_some_and(|path| path.ends_with("hp_potion.ddj"))
+            });
+            let seen = icon.expect("the row shows its item").color.alpha();
+            assert!((seen - alpha).abs() < 0.001, "{owner} {trading:?}: {seen}");
         }
     }
 
