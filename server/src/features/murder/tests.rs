@@ -191,7 +191,8 @@ fn an_area_leaves_the_innocent_alone() {
     let around = "1 0 1 2 0 1000 0 0 1 att 1 100 100 100 0 efr 1 1 40 8 0 24";
     let skill = learn_one(&mut refdata, around, false);
     let (mut world, cast) = field(refdata, &[skill], &[20; 5]);
-    let [(ada, _), (_, murderer), (bela, assaulter), (_, innocent), (_, struck)] = cast[..] else {
+    // Who strikes another stands beside it.
+    let [(_, innocent), (ada, _), (_, murderer), (bela, assaulter), (_, struck)] = cast[..] else {
         panic!("five characters");
     };
     for (_, uid) in &cast {
@@ -220,7 +221,7 @@ fn an_area_leaves_the_innocent_alone() {
         hit
     };
     assert_eq!(hit(None), [murderer]);
-    assert_eq!(hit(Some(innocent)), [murderer, assaulter, innocent]);
+    assert_eq!(hit(Some(innocent)), [innocent, murderer, assaulter]);
 }
 
 /// A murderer of level 20 gets one point less for the Mangnyang, which is of level 1, and one of

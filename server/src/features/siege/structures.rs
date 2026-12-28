@@ -43,14 +43,26 @@ fn settle(world: &mut World) {
             structure: Some(structure),
             ..Monster::new(place.structure, data, position)
         };
-        (kind != StructureKind::Barricade).then_some((place.fortress_id, monster))
+        (kind != StructureKind::Barricade).then_some((structure, monster))
     });
-    let first: Vec<(u32, Monster)> = first.collect();
-    for (fortress, structure) in first {
-        let uid = world.put_monster(structure);
+    let first: Vec<(Structure, Monster)> = first.collect();
+    for (structure, monster) in first {
+        let uid = world.put_monster(monster);
         let standing = &mut world.state_mut::<Standing>().0;
-        standing.entry(fortress).or_default().push(uid);
+        standing.entry(structure.fortress).or_default().push(uid);
+        world.shut_structure(structure.place, is_shut(structure));
     }
+}
+
+/// Whether nobody comes onto `structure` from beside it. Only a gate that is open or destroyed
+/// and a barricade that is gone let people through, the others never do, as the data has it for
+/// each place too (`eventzonedata.txt`, column 5) [F OpenVSRO, e404152d5].
+fn is_shut(structure: Structure) -> bool {
+    let opens = matches!(
+        structure.kind,
+        StructureKind::Gate | StructureKind::Barricade
+    );
+    !opens || structure.state == 0
 }
 
 /// The structures of the fortress, with their unique ids.
@@ -74,15 +86,16 @@ pub(super) fn turn(world: &mut World, uid: u32, state: u16) {
         return;
     };
     structure.state = state;
-    let (fortress, place) = (structure.fortress, structure.place);
+    let structure = *structure;
+    world.shut_structure(structure.place, is_shut(structure));
     let changed = SiegeUpdate::StructureChanged {
-        fortress_id: fortress,
+        fortress_id: structure.fortress,
         uid,
-        place,
+        place: structure.place,
         state,
         guild: LastName(None),
     };
-    tell_those_in(world, fortress, changed);
+    tell_those_in(world, structure.fortress, changed);
 }
 
 /// All structures of the fortress stand whole again, its gates shut.

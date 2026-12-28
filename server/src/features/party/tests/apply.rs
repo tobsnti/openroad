@@ -9,7 +9,7 @@ use crate::features::testing::steps;
 use crate::tick::STEPS_PER_SECOND;
 
 /// 0x706D from `session`: apply for the entry `number`.
-fn apply(world: &mut World, session: SessionId, number: u32) {
+pub(super) fn apply(world: &mut World, session: SessionId, number: u32) {
     send(world, session, PartyMatchJoinRequest { number });
 }
 

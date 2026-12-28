@@ -3,6 +3,7 @@
 use packets::agent::recall::RecallAnswer;
 
 use super::super::recall::{call, may_call};
+use crate::features::murder::testing::guilty;
 use crate::features::testing::{
     arrive, character, frames, of, opcodes, send, shard, steps, teleport, REGION,
 };
@@ -111,6 +112,18 @@ fn who_is_busy_does_not_come_and_may_still() {
 }
 
 #[test]
+fn a_murderer_does_not_come() {
+    let (mut world, [_, (b, bela), (c, _)]) = called();
+    guilty(&mut world, bela, 10);
+    assert_eq!(answer(&mut world, b, 1), [(0xB031, vec![2, 0xC1, 0x18])]);
+    assert_eq!(answer(&mut world, c, 1)[0], heard());
+    assert_eq!(
+        [b, c].map(|session| leaves(&mut world, session, 30)),
+        [0, 1]
+    );
+}
+
+#[test]
 fn an_answer_after_180_s_leads_nowhere() {
     let (mut world, [_, (b, _), (c, _)]) = called();
     steps(&mut world, 180 * STEPS_PER_SECOND - 1);
@@ -124,7 +137,9 @@ fn an_answer_after_180_s_leads_nowhere() {
 fn who_is_on_its_way_elsewhere_is_not_asked() {
     let (mut world, [(_, ada), (b, bela), (c, cleo)]) = three();
     start_scroll(&mut world, bela, 60_000, Destination::ReturnPoint);
-    frames(&mut world, b);
+    for beside_her in [b, c] {
+        assert_eq!(opcodes(&frames(&mut world, beside_her)), [0x30BF]);
+    }
     call(&mut world, ada, &[bela, cleo], 30);
     assert_eq!(frames(&mut world, b), []);
     assert_eq!(opcodes(&frames(&mut world, c)), [0x7030]);

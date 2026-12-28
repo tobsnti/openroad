@@ -20,6 +20,7 @@ pub mod drops;
 mod durability;
 mod features;
 mod filter;
+mod gameworld;
 pub mod gateway;
 pub mod ground;
 mod held;

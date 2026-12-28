@@ -136,10 +136,7 @@ pub(super) fn join(world: &mut World, number: u32, uid: u32) {
 
 /// The character `uid` as a member, with its session.
 pub(super) fn coming(world: &World, uid: u32) -> Option<(SessionId, Member)> {
-    let (player, jid) = (world.player(uid)?, world.jid(uid)?);
-    let guild = world.guild_name(player.character.id);
-    let member = Member::new(player, &world.boosts(uid), jid, guild);
-    Some((player.session, member))
+    Some((world.player(uid)?.session, Member::new(world, uid)?))
 }
 
 /// The member at `place` goes out of the party `number`, and all members hear
