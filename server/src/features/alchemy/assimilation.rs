@@ -5,9 +5,10 @@
 
 use fastrand::Rng;
 use sro_textdata::itemdata::ItemDataRow;
-use sro_textdata::magicoption::REPAIR;
+use sro_textdata::magicoption::{ASSIMILATION_GUARD, NOT_REPARABLE};
 
 use super::attribute::roll_white;
+use super::charges::use_one;
 use super::fuse::packed;
 use crate::blue::{places_taken, BlueValue, BlueValues};
 use crate::durability::keep_left;
@@ -32,18 +33,22 @@ pub(super) fn new_stone(ref_id: u32, params: &[usize], refdata: &RefData, dice: 
 
 /// What becomes of `equipment` after a stone of the row `stone` with this `plus` took.
 /// Each of its white values and each place that its blue values take is as likely as the
-/// others, but the value that an attribute stone is for stays as it is.
+/// others, but the value that an attribute stone is for stays as it is. Nothing changes
+/// if the equipment has the [`ASSIMILATION_GUARD`].
 pub(super) fn assimilate(
-    equipment: Item,
+    mut equipment: Item,
     row: &ItemDataRow,
     stone: &ItemDataRow,
     plus: u8,
     refdata: &RefData,
     dice: &mut Rng,
 ) -> Item {
+    if dice.u8(..=100) >= plus || use_one(&mut equipment, ASSIMILATION_GUARD, refdata) {
+        return equipment;
+    }
     let whites = row.white_values().len();
     let places = whites + places_taken(&equipment);
-    if dice.u8(..=100) >= plus || places == 0 {
+    if places == 0 {
         return equipment;
     }
     let place = dice.usize(..places);
@@ -64,7 +69,7 @@ fn draw_blue(mut equipment: Item, at: usize, refdata: &RefData, dice: &mut Rng) 
     let mut values: Vec<BlueValue> = equipment.blue.iter().copied().collect();
     let value = values.get_mut(at)?;
     let option = refdata.magic_options().get(&value.option)?;
-    if option.is_flag() || option.codename == REPAIR {
+    if option.counted().is_some() || option.codename == NOT_REPARABLE {
         return None;
     }
     value.amount = dice.choice(option.amounts())?;

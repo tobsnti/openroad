@@ -20,6 +20,30 @@ pub const NOT_REPARABLE: &str = "MATTR_NOT_REPARABLE";
 /// The name of the option that the client shows as "Reinforcement".
 pub const REPAIR: &str = "MATTR_REPAIR";
 
+/// The tag of "Immortal": a failure of an elixir does not destroy the item.
+pub const IMMORTAL: &str = "atha";
+/// The tag of "Steady": a failure costs the item no durability.
+pub const STEADY: &str = "soli";
+/// The tag of "Astral": a failure leaves some of the plus.
+pub const ASTRAL: &str = "astr";
+/// The tag of "Lucky": the chance of an elixir is better.
+pub const LUCKY: &str = "luck";
+/// The tag of "Attribute Assimilation": a stone changes no value but the one it is for.
+pub const ASSIMILATION_GUARD: &str = "ape";
+/// The tag of "Available Number of Repair", which only an honor item has.
+pub const REPAIRS: &str = "rep";
+
+/// The options whose amount counts how often they still help, by their tags, and how often
+/// they do at most by the stones that an item got [F OpenVSRO, e404152d5].
+const COUNTED: [(&str, u16); 6] = [
+    (IMMORTAL, 6),
+    (STEADY, 6),
+    (ASTRAL, 6),
+    (LUCKY, 6),
+    (ASSIMILATION_GUARD, 6),
+    (REPAIRS, 7),
+];
+
 /// One magic option ("blue" stat): what it is on equipment of one degree. Column 0
 /// is `1` in every row and not read.
 #[derive(Debug, Clone, PartialEq, Row)]
@@ -119,6 +143,12 @@ impl MagicOptionRow {
     /// Whether it does what `tag` stands for.
     pub fn is(&self, tag: &str) -> bool {
         fourcc(tag) == Some(self.tag)
+    }
+
+    /// Its tag and how often it helps at most, if its amount counts how often it still
+    /// does.
+    pub fn counted(&self) -> Option<(&'static str, u16)> {
+        COUNTED.into_iter().find(|(tag, _)| self.is(tag))
     }
 
     /// Whether `item` can have it.

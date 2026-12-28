@@ -4,9 +4,10 @@
 //! (0x7157, [`apart`]), and a tablet and elements become a stone (0x7155, [`tablet`]).
 //! The checks, their order and their codes, the chance, the price of a failure and the
 //! order of the packets are the original's [F OpenVSRO, 3fd41c714], as far as this
-//! server has what they read: its items carry no stones that help a fuse or soften its
-//! failure and are not rented, and an advanced elixir is refused as no stuff for
-//! alchemy. So is, which is ours, a magic stone whose value comes to nothing here yet.
+//! server has what they read: some blue values help ([`charges`]), but no avatar and no
+//! skill brings luck, no item is rented, and an advanced elixir is refused as no stuff
+//! for alchemy. So is, which is ours, a magic stone whose value comes to nothing here
+//! yet.
 //!
 //! Idea: the request only names the items. The alchemy runs on the fourth beat of
 //! the character's own one-second timer, and until then the `alchemy` dimension
@@ -18,6 +19,7 @@ mod answer;
 mod apart;
 mod assimilation;
 mod attribute;
+mod charges;
 mod codes;
 mod fuse;
 mod magic;
