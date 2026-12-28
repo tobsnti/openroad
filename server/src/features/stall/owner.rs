@@ -27,6 +27,8 @@ pub(super) fn register(r: &mut Registrar) {
 
 /// Who rides opens no stall. It may enter another's [F OpenVSRO, 3fd41c714].
 const IN_THE_SADDLE: u16 = 0x3C34;
+/// A murderer has no stall [F OpenVSRO, e404152d5].
+const MURDERER: u16 = 0x3C39;
 /// The character has no stall.
 const NO_STALL: u16 = 0x3C2A;
 /// The original's client has no text for it [F OpenVSRO, 3fd41c714].
@@ -42,6 +44,8 @@ fn open(world: &mut World, session: SessionId, request: StallCreateRequest) -> R
         Err(BUSY)
     } else if world.rides(uid) {
         Err(IN_THE_SADDLE)
+    } else if world.is_murderer(uid) {
+        Err(MURDERER)
     } else {
         Stall::new(request.title).and_then(|stall| match world.silenced(uid) {
             Some(told) => {

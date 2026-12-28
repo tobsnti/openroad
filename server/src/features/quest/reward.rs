@@ -10,7 +10,7 @@ use super::visit::hand_over;
 use super::{journal, quest, text};
 use crate::features::inventory::api::tell_gold;
 use crate::features::progress::api::{gain, gain_skill_points};
-use crate::quests::{talk_key, Text};
+use crate::quests::Text;
 use crate::registrar::{Phases, Registrar};
 use crate::talk;
 use crate::world::{Reason, SessionId, World};
@@ -95,8 +95,8 @@ fn pay(world: &mut World, uid: u32, npc: u32, request: &QuestRewardRequest) -> R
     let told = quest
         .visits()
         .filter(|way| way.npc == quest.payer)
-        .find_map(|way| way.told.last());
-    let told = told.map(|number| talk_key(&quest.code, *number));
+        .find_map(|way| way.told.last())
+        .cloned();
     let things = things(world, uid, id);
     hand_in(world, uid, &things);
     hand_over(world, uid, &items);
