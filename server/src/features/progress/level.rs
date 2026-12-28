@@ -23,6 +23,7 @@ use packets::agent::ingame::{
 use packets::Packet;
 use sro_textdata::leveldata::LevelData;
 
+use super::beginner;
 use crate::registrar::{Phases, Registrar};
 use crate::store::Character;
 use crate::values;
@@ -178,6 +179,9 @@ pub(crate) fn gain(
             bad_status_levels: Vec::new(),
         };
         world.send(session, Packet::EntityBarsUpdate(filled));
+    }
+    if new > 0 {
+        beginner::rises(world, uid);
     }
     Some(risen > 0)
 }

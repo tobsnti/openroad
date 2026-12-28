@@ -13,6 +13,7 @@ use crate::refdata::RefData;
 use crate::store::Character;
 use crate::world::{Event, Reason, SessionId, World};
 
+mod beginner;
 mod withdraw;
 
 /// Level 10 with STR and INT 20 and one free stat point.

@@ -118,8 +118,8 @@ pub const NO_MODEL: u32 = u32::MAX;
 
 /// The bytes of a player record that the original client reads
 /// [V original handler]. The first five stand before the equipment, with the
-/// names they have in the original [F OpenVSRO, e404152d5]. But for the job,
-/// [`Self::fighting`], [`Self::trade_stage`] and [`Self::outfit_seconds`] the meanings of
+/// names they have in the original [F OpenVSRO, e404152d5]. But for the marks by the
+/// name ([`name_flags`](crate::agent::name_flags)), the job, [`Self::fighting`], [`Self::trade_stage`] and [`Self::outfit_seconds`] the meanings of
 /// the others are [U], so each is named by its place in the record.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlayerBytes {
