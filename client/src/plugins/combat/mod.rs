@@ -155,9 +155,8 @@ pub struct DamagePopup {
     pub knockdown: Option<KnockdownHit>,
 }
 
-/// What a hit that threw its target carries: the arm, of which only
-/// [`packets::agent::ingame::HIT_ARM_DOWN`] is known to be sent, and where the body slides
-/// to.
+/// What a hit that threw its target carries: the arm, `HIT_ARM_DOWN` or `HIT_ARM_BACK`, and
+/// where the body slides to.
 #[derive(Clone, Copy, Debug)]
 pub struct KnockdownHit {
     pub arm: u8,
@@ -619,8 +618,8 @@ fn queue_damage_popups(
             .unwrap_or_default();
         let mut total: u32 = 0;
         for (hit_index, hit) in per_entity.hits.iter().enumerate() {
-            // A displacement arm (4/5) is a knockdown — the only knockdown
-            // signal on the wire, since 0x30BF carries no such kind anywhere in
+            // A displacement arm knocks down (4) or pushes back (5) — the only
+            // signal of it on the wire, since 0x30BF carries no such kind anywhere in
             // the captured corpus. It rides the popup this hit also produces
             // (always: `SkillPartDamage::value()` returns `Some` for
             // `Displaced`), which is what gives it the hit's own timing.
