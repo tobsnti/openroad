@@ -5,6 +5,7 @@
 use packets::agent::inventory::InventoryOperationResult;
 
 use super::journal::{open, Journals};
+use super::marks::look_again;
 use super::news::news;
 use super::{quest, turns};
 use crate::features::inventory::api::{answer, TAKEN};
@@ -75,6 +76,7 @@ fn count(world: &mut World, uid: u32, ref_id: u32, more: i32) {
     for packet in told {
         world.send(session, packet);
     }
+    look_again(world, uid);
 }
 
 /// Takes every piece of `items` out of the bag of the character `uid`, which gives

@@ -16,6 +16,7 @@ use packets::agent::quest::{
 };
 use packets::Packet;
 
+use super::marks::look_again;
 use super::news::news;
 use super::{quest, text};
 use crate::persist::Kept;
@@ -108,6 +109,18 @@ pub(super) fn open(world: &World, uid: u32) -> impl Iterator<Item = (&Quest, &Go
         let open = goals.filter(|(goal, count)| *count < goal.count);
         open.map(move |(goal, _)| (quest, goal))
     })
+}
+
+/// How many quests a character can have at once [F OpenVSRO, e404152d5].
+const MOST: usize = 33;
+
+/// Whether the character `uid` can take no quest more before it is done with another.
+pub(super) fn full(world: &World, uid: u32) -> bool {
+    let journals = &world.state::<Journals>().0;
+    let journal = world
+        .player(uid)
+        .and_then(|player| journals.get(player.character.id));
+    journal.is_some_and(|journal| journal.taken.len() >= MOST)
 }
 
 /// The goals of `quest` with their numbers, which the client counts from 1.
@@ -204,6 +217,7 @@ pub(super) fn take(world: &mut World, uid: u32, id: u32) {
     if let Some(text) = sent {
         world.send(session, QuestNotice { text }.into());
     }
+    look_again(world, uid);
 }
 
 /// The character `uid` did something for the quest `id`, which `change` notes. Its
@@ -229,6 +243,7 @@ pub(super) fn advance(world: &mut World, uid: u32, id: u32, change: impl Fn(&Que
     for packet in told.into_iter().flatten() {
         world.send(session, packet);
     }
+    look_again(world, uid);
 }
 
 /// The quest `id`, which the character `uid` took, is finished.
@@ -261,4 +276,5 @@ pub(super) fn leave(world: &mut World, uid: u32, id: u32, kind: u8) {
         quest: None,
     };
     world.send(session, Packet::QuestJournalUpdate(update));
+    look_again(world, uid);
 }

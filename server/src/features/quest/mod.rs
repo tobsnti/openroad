@@ -12,6 +12,7 @@ mod abandon;
 mod gather;
 mod hunt;
 mod journal;
+mod marks;
 mod news;
 mod reward;
 mod tables;
@@ -30,6 +31,7 @@ pub(crate) fn register(r: &mut Registrar) {
     gather::register(r);
     hunt::register(r);
     journal::register(r);
+    marks::register(r);
     reward::register(r);
     talk::register(r);
     turns::register(r);

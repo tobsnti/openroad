@@ -493,11 +493,14 @@ What else a character hears as it selects an NPC, and what comes of leaving it:
 ```rust
 r.greeting(greeting); // fn(&World, uid: u32, npc: u32) -> Vec<u8>
 r.on_talk_end(on_talk_end); // fn(&mut World, uid: u32, npc: u32)
+r.on_npcs(on_npcs); // fn(&mut World, uid: u32)
 ```
 
 - The bytes of all modules end the answer to the selection.
 - `on_talk_end` is called when a talk ends, or the time at a menu such as a store, and before
   the character hears of it. Who only selected the NPC did neither.
+- `on_npcs` is called when the client of a character was just shown an NPC, as it came into the
+  game or near to one (`server/src/features/quest/marks.rs`).
 
 ## Which quests there are
 
@@ -533,6 +536,15 @@ monster, a champion or a giant matters only where the list tells them apart. Wit
 [shard-export.md](shard-export.md) no champion comes up, and such a quest is not given. What a quest
 asks for falls from its monsters (`gather.rs`), for the same character and only as long as it needs
 more. How often is our own choice (`CHANCE`). The NPC takes every piece of it before it pays.
+
+An NPC gives a quest from ten levels below that of the quest on (`EARLY` in `talk.rs`), and to nobody
+who has 33 already (`MOST` in `journal.rs`).
+
+What an NPC has to do with the quests of a character stands over it and on the maps of the client
+(0x30D6, 0x30D7): it pays for one, gives one or is to be seen for one, waits for one to be done, or
+has one that is still too hard. `marks.rs` works the mark out from `matter`, one for each NPC, and
+sends what changed at the end of a step. Whatever changes what `matter` says of a character calls
+`marks::look_again`.
 
 An NPC that a quest sends to has nothing to say without what it is to be brought (`visit.rs`). What
 it takes makes room in the bag for what it gives. Whoever has too little room keeps all of it and

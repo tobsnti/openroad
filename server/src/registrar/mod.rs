@@ -79,6 +79,7 @@ pub struct Registrar {
     trades: Vec<fn(&mut World, u32, u64, u64)>,
     talk_ends: Vec<fn(&mut World, u32, u32)>,
     zones: Vec<fn(&mut World, u32, &str)>,
+    npcs: Vec<fn(&mut World, u32)>,
     rises: Vec<fn(&mut World, u32, u8)>,
     drops: Vec<Drops>,
     wants: Vec<Wants>,
@@ -618,6 +619,12 @@ impl Registrar {
     /// into a zone does not count.
     pub fn on_zone(&mut self, hook: fn(&mut World, uid: u32, zone: &str)) {
         self.zones.push(hook);
+    }
+
+    /// Calls `hook` with the unique id of a character whose client was just shown an NPC, as
+    /// it came into the game or near to one.
+    pub fn on_npcs(&mut self, hook: fn(&mut World, uid: u32)) {
+        self.npcs.push(hook);
     }
 
     /// What falls from a monster besides its loot: `drops` gives it for the
@@ -1204,6 +1211,14 @@ impl World {
     pub(crate) fn walked_into(&mut self, uid: u32, zone: &str) {
         for hook in &self.registrar().zones {
             hook(self, uid, zone);
+        }
+    }
+
+    /// Tells the modules that the client of the character `uid` was shown an NPC
+    /// ([`Registrar::on_npcs`]).
+    pub(crate) fn npcs_shown(&mut self, uid: u32) {
+        for hook in &self.registrar().npcs {
+            hook(self, uid);
         }
     }
 

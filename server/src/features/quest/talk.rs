@@ -34,11 +34,15 @@ pub(super) enum Matter {
     Visited(u8),
 }
 
+/// How many levels below that of a quest a character can take it. The original has a number
+/// for each quest, and this one for most of them [F OpenVSRO, e404152d5].
+const EARLY: u8 = 10;
+
 /// What the NPC with the model `npc` has to do with `quest` for the character `uid`, if
-/// anything. It gives a quest to who is of the level and can do it again or for the
-/// first time, once those that come before are done. Without what it is to be brought
-/// it has nothing to say.
-fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option<Matter> {
+/// anything. It gives a quest to who is at most [`EARLY`] levels below it and can do it
+/// again or for the first time, once those that come before are done. Without what it is
+/// to be brought it has nothing to say.
+pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option<Matter> {
     let character = &world.player(uid)?.character;
     let journal = world.state::<Journals>().0.get(character.id);
     let bag = &character.bag;
@@ -48,7 +52,7 @@ fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option<Matter> {
         let left = quest.times == 0 || times(quest.id) < quest.times.into();
         let next = quest.after.iter().all(|before| times(*before) > 0);
         let lost = journal.is_some_and(|journal| journal.lost.contains(&quest.id));
-        let can = left && next && !lost && character.level >= quest.level;
+        let can = left && next && !lost && character.level + EARLY >= quest.level;
         let offer = match alone && quest.is_hunt() {
             true => Matter::Alone,
             false => Matter::Offer {
@@ -128,10 +132,13 @@ fn open(world: &mut World, uid: u32, about: u32) {
         return say(world, uid, words, entries);
     }
     let entries = match matter {
-        Matter::Offer { .. } => vec![
-            Entry::new("SN_TALK_COMMON_ACCEPT", accept, id),
-            Entry::new("SN_TALK_COMMON_DENY", deny, id),
-        ],
+        Matter::Offer { .. } => {
+            let first = match journal::full(world, uid) {
+                true => Entry::new("SN_TALK_COMMON_MAXQUEST", deny, id),
+                false => Entry::new("SN_TALK_COMMON_ACCEPT", accept, id),
+            };
+            vec![first, Entry::new("SN_TALK_COMMON_DENY", deny, id)]
+        }
         Matter::Reward if room && pays => return reward::show(world, uid, id),
         // There is nothing to show, and it may have nothing to say either.
         Matter::Reward if room && words.is_none() => return reward::settle(world, uid, id),
