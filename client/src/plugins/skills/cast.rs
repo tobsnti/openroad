@@ -139,6 +139,8 @@ pub struct SkillSwingStarted {
     /// is free again. `0.0` when no clip played (an imbue, or a group missing
     /// the shot animation).
     pub duration_secs: f32,
+    /// Whether the skill has a loop to wait in before it goes off.
+    pub waits: bool,
     /// The offensive cast's victim (target-anchored and projectile
     /// emissions need it).
     pub target: Option<Entity>,
