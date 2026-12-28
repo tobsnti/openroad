@@ -43,6 +43,7 @@ impl Plugin for PartyMatchingPlugin {
                         ui::tick_join_progress,
                         ui::let_request_pass,
                         ui::reload_match_list,
+                        ui::rest_buttons_during_search,
                     ),
                     (
                         ui::apply_match_visibility,
@@ -50,7 +51,11 @@ impl Plugin for PartyMatchingPlugin {
                         dialogs::sync_match_dialogs,
                         // After the builder, so what it spawned this frame is
                         // painted this frame rather than one frame late.
-                        (dialogs::refresh_join_progress, dialogs::show_sharing_mode),
+                        (
+                            dialogs::refresh_join_progress,
+                            dialogs::show_sharing_mode,
+                            dialogs::show_form_choices,
+                        ),
                     )
                         .chain(),
                 )
