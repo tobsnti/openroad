@@ -78,6 +78,11 @@ impl Cos {
             .map(|hgp| (hgp as f32 / HGP_FULL as f32).clamp(0.0, 1.0))
     }
 
+    /// Hungry enough to be weak: `UIIT_MSG_COSPETERR_HGP_30LOW`.
+    pub fn is_weak(&self) -> bool {
+        self.hgp.is_some_and(|hgp| hgp <= HGP_FULL / 10 * 3)
+    }
+
     /// The pet's own name, which only the two named kinds carry.
     ///
     /// An unnamed pet sends a **zero-length string**, not an absent field
@@ -292,6 +297,7 @@ pub fn on_pet_update(
     mut reader: MessageReader<PetUpdate>,
     tables: Res<Tables>,
     mut state: ResMut<CosState>,
+    mut log: ResMut<SystemMessageLog>,
 ) {
     let level_data = &tables.level_data;
     for msg in reader.read() {
@@ -303,7 +309,17 @@ pub fn on_pet_update(
             continue;
         };
         match &msg.payload {
-            PetUpdatePayload::Hunger { hgp } => cos.hgp = Some(*hgp),
+            PetUpdatePayload::Hunger { hgp } => {
+                let was_weak = cos.is_weak();
+                cos.hgp = Some(*hgp);
+                if cos.is_weak() && !was_weak {
+                    // [F OpenVSRO, e404152d5: CCOSDataMgr::OnCosHungerChanged]
+                    log.tell(tables.ui_strings.get_message_or(
+                        "UIIT_MSG_COSPETERR_HGP_30LOW",
+                        "All stats are lowered by 50% when the pet's HGP is lower than 30%.",
+                    ));
+                }
+            }
             // The server sends a *delta*, not a total, and it is signed. The
             // level moves here too — see `apply_pet_exp_gain`.
             PetUpdatePayload::Exp { delta, .. } => {
@@ -522,9 +538,11 @@ fn cos_bag_op_target(op: &InventoryOperationResult) -> Option<u32> {
 mod test {
     use super::*;
     use packets::agent::character_data::{ItemTypeData, RentInfo};
+    use packets::agent::pet::PET_UPDATE_HUNGRY;
 
     use crate::assets::textdata::itemdata::ItemData;
     use crate::assets::textdata::test_row;
+    use crate::plugins::hud::cos::info::test::wolf;
 
     fn bag_item(slot: u8, ref_id: u32) -> InventoryItem {
         InventoryItem {
@@ -864,6 +882,28 @@ mod test {
     }
 
     /// The server's own 30% threshold, expressed against our fraction.
+    #[test]
+    fn a_pet_that_gets_weak_says_so_once() {
+        let mut app = App::new();
+        app.add_message::<PetUpdate>()
+            .init_resource::<Tables>()
+            .init_resource::<SystemMessageLog>()
+            .add_systems(Update, on_pet_update);
+        let wolf = wolf(0, Some(5), Some(HGP_FULL));
+        let unique_id = wolf.unique_id;
+        app.insert_resource(CosState { cos: vec![wolf] });
+        let told = [5_000, 2_999, 1_999, 4_000, 2_999].map(|hgp| {
+            app.world_mut().write_message(PetUpdate {
+                unique_id,
+                update_type: PET_UPDATE_HUNGRY,
+                payload: PetUpdatePayload::Hunger { hgp },
+            });
+            app.update();
+            app.world().resource::<SystemMessageLog>().len()
+        });
+        assert_eq!(told, [0, 1, 1, 1, 2]);
+    }
+
     #[test]
     fn hgp_is_a_per_ten_thousand_value() {
         let cos = |hgp| Cos {

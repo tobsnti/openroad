@@ -19,7 +19,6 @@ use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{modal_plate, modal_scrim};
-use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 use crate::plugins::ui_v2::widgets::{image_button, label, text_input};
@@ -214,12 +213,9 @@ fn captcha_modal(
     // ladder (`font_index_px`), and the box has no other authored control to
     // read a second index from.
     let text_px = font_index_px(0);
-    // Confirm is a button, so it clicks: `resinfo/effectsound.txt` maps
-    // `SND_BUTTON_CLICK` -> `ui\uibutton_a.wav` (`:47`, twin `uibutton_b.wav`
-    // `:48`) while `SND_ERROR` -> `ui\Error.wav` sits at `:51`. A successful
-    // captcha submit is not an error, so it plays the click cue. The
-    // notice of a wrong attempt sounds as an error by itself.
-    let confirm_sound = assets.sound_button_sound_a.clone();
+    // Confirm clicks like every button: `sro_ui::sound` asks for the click of
+    // each `Activate`. The notice of a wrong attempt sounds as an error by
+    // itself.
 
     // The host entry `pstitle.txt:6` `GDR_CMB_CONFIRMBOX:CIFConfirmbox` (id 47,
     // section `Validate`) has a degenerate `Rect="0,0,1,1"`, so the original
@@ -311,11 +307,9 @@ fn captcha_modal(
                     @label(&confirm, confirm_font, text_px)
                     TextColor({CONFIRM_LABEL_COLOR})
             ]
-                on(move |_activate: On<Activate>,
+                on(|_activate: On<Activate>,
                     out: NetOut,
-                    input_query: Query<&EditableText, With<CaptchaInput>>,
-                    options: Res<GameOptions>,
-                    mut commands: Commands| {
+                    input_query: Query<&EditableText, With<CaptchaInput>>| {
                     let Ok(input) = input_query.single() else {
                         return;
                     };
@@ -330,12 +324,6 @@ fn captcha_modal(
                     // %d times" — a retry counter with no retry. That system
                     // closes the window on acceptance and clears the field on
                     // rejection.
-                    if let Some(playback) = options.audio.fx_playback() {
-                        commands.spawn((
-                            AudioPlayer::new(confirm_sound.clone()),
-                            playback,
-                        ));
-                    }
                 })
         ]
     ]
@@ -851,5 +839,67 @@ mod test {
         // GDR_BTN_ACCEPT FontColor="255,255,249,211" (ifconfirmbox.txt:52)
         assert_eq!(CONFIRM_LABEL_COLOR, Color::srgb_u8(255, 249, 211));
         assert_ne!(CONFIRM_LABEL_COLOR, Color::WHITE);
+    }
+
+    /// Confirm clicks once, as every button does through `UiSound`, by the
+    /// mouse and by Enter in the code field. It used to spawn its own click
+    /// next to that one.
+    #[test]
+    fn confirming_clicks_once() {
+        use bevy::app::TaskPoolPlugin;
+        use bevy::asset::AssetPlugin;
+        use bevy::ecs::message::Messages;
+        use bevy::scene::{ScenePlugin, WorldSceneExt};
+        use sro_ui::sound::{UiSound, UiSoundPlugin};
+
+        use crate::net::connection::{GatewayConnection, SilkroadConnection};
+
+        let mut app = App::new();
+        app.add_plugins((
+            TaskPoolPlugin::default(),
+            AssetPlugin::default(),
+            ScenePlugin,
+            UiSoundPlugin,
+        ))
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<InputFocus>()
+        .add_systems(Update, (focus_captcha_input, confirm_captcha_on_enter));
+        let fonts = FontAssets {
+            one: default(),
+            two: default(),
+            three: default(),
+            nine: default(),
+        };
+        let scene = captcha_modal(
+            Handle::default(),
+            &IntroV2Assets::default(),
+            &fonts,
+            &ClientUiStrings::default(),
+        );
+        app.world_mut()
+            .spawn_scene(scene)
+            .expect("the captcha scene must spawn");
+        // a live gateway, so the code is sent and the observer runs to its end
+        let (connection, _peer) = SilkroadConnection::loopback();
+        app.world_mut().spawn((connection, GatewayConnection));
+        app.update(); // the code field takes the focus
+
+        let clicks = |app: &mut App| {
+            let world = app.world_mut();
+            let asked = world.resource_mut::<Messages<UiSound>>().drain().count();
+            let spawned = world.query::<&AudioPlayer>().iter(world).count();
+            asked + spawned
+        };
+        let confirm = app
+            .world_mut()
+            .query_filtered::<Entity, With<CaptchaConfirmButton>>()
+            .single(app.world())
+            .unwrap();
+        app.world_mut().trigger(Activate { entity: confirm });
+        app.world_mut().flush();
+        assert_eq!(clicks(&mut app), 1, "by the mouse");
+
+        press_enter(&mut app);
+        assert_eq!(clicks(&mut app), 1, "by Enter in the code field");
     }
 }

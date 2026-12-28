@@ -8,6 +8,7 @@
 //! reads that. Nothing leaves the machine.
 
 use std::backtrace::Backtrace;
+use std::io::{ErrorKind, Write};
 use std::panic::PanicHookInfo;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -82,7 +83,18 @@ fn write_report(dir: &Path, text: &str) -> std::io::Result<()> {
         .and_then(|line| line.strip_prefix("time: "))
         .unwrap_or("unknown")
         .replace(':', "-");
-    std::fs::write(dir.join(format!("{stamp}.txt")), text)
+    // two threads may panic in the same millisecond, and each has its report
+    let mut name = format!("{stamp}.txt");
+    let mut nth = 1;
+    loop {
+        match std::fs::File::create_new(dir.join(&name)) {
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                nth += 1;
+                name = format!("{stamp}-{nth}.txt");
+            }
+            file => return file?.write_all(text.as_bytes()),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -90,6 +102,17 @@ mod tests {
     use std::panic::AssertUnwindSafe;
 
     use super::*;
+
+    #[test]
+    fn two_reports_of_one_millisecond_are_two_files() {
+        let dir = std::env::temp_dir().join(format!("openroad-crash-two-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for _ in 0..2 {
+            write_report(&dir, "time: 2026-12-28T14:43:27.757Z\n").expect("a report");
+        }
+        assert_eq!(std::fs::read_dir(&dir).expect("the folder").count(), 2);
+        std::fs::remove_dir_all(&dir).expect("clean up");
+    }
 
     /// PLAN M3.10: a panic in a system leaves a report with the time, the
     /// build, the last scene and the panic. The hook is the process's, so
@@ -128,6 +151,7 @@ mod tests {
         assert!(fields[4].contains("crash.rs"), "{report}");
         assert!(report.contains("backtrace:"), "{report}");
 
-        std::fs::remove_dir_all(&dir).expect("clean up");
+        // another test that panics now may still write into it
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

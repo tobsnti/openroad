@@ -6,7 +6,7 @@ use packets::Packet;
 
 use super::codes::*;
 use super::penalty::{self, Barred};
-use super::roster::{self, academy, academy_of, player};
+use super::roster::{self, academy, academy_of, player, role_at};
 use crate::question::{self, End, Question};
 use crate::registrar::{Phases, Registrar};
 use crate::world::{Reason, SessionId, World};
@@ -16,7 +16,7 @@ pub(super) fn register(r: &mut Registrar) {
 }
 
 /// The highest level of a member that joins.
-const MAX_LEVEL: u8 = 59;
+pub(super) const MAX_LEVEL: u8 = 59;
 
 /// 0x7472: the leader asks the character `unique_id`. A refusal is 0xB472 `{2, code}`.
 fn invite(
@@ -48,7 +48,7 @@ fn ask(world: &mut World, uid: u32, target: u32) -> Result<(), u16> {
     if other.character.level > MAX_LEVEL {
         return Err(INVALID_TARGET);
     }
-    academy.room_at(other.character.level)?;
+    academy.room_for(role_at(other.character.level))?;
     if world.occupation(target) != 0 {
         return Err(TARGET_BUSY);
     }
@@ -67,7 +67,7 @@ fn ask(world: &mut World, uid: u32, target: u32) -> Result<(), u16> {
 
 /// Whether the character `uid` may join the academy `number`, or why not: it left one
 /// lately, or it is in one.
-fn may_join(world: &World, number: u32, uid: u32) -> Result<(), u16> {
+pub(super) fn may_join(world: &World, number: u32, uid: u32) -> Result<(), u16> {
     if penalty::left(world, uid, Barred::Joining).is_some() {
         return Err(LEFT_LATELY);
     }
@@ -98,7 +98,8 @@ fn join(world: &mut World, question: &Question) -> Result<(), u16> {
     let (asker, target) = (question.asker(), question.target);
     world.session_of(asker).ok_or(CANT_FIND_LEADER)?;
     let (number, _) = academy_of(world, asker).ok_or(NO_ACADEMY)?;
-    academy(world, number).room_at(player(world, target).character.level)?;
+    let role = role_at(player(world, target).character.level);
+    academy(world, number).room_for(role)?;
     may_join(world, number, target)?;
     roster::join(world, number, target);
     Ok(())

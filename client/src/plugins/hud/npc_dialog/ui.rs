@@ -33,6 +33,7 @@ use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::npcs::{request_talk, TalkOption};
 use crate::plugins::hud::game_window;
+use crate::plugins::hud::npc_dialog::academy::{self, FoundAcademy};
 use crate::plugins::hud::npc_dialog::guild::GuildLine;
 use crate::plugins::hud::npc_dialog::job::{guild_of, JobLine};
 use crate::plugins::hud::npc_dialog::model::{
@@ -46,6 +47,7 @@ use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::scroll_bar::spawn_scroll_list;
 use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::hud::window_positions::Stand;
+use crate::plugins::net::academy::AcademyRoster;
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::entities::{CharacterRef, DisplayName, NetworkId, NpcTalkOptions};
 use crate::plugins::net::guild::GuildRoster;
@@ -112,6 +114,7 @@ enum DialogAction {
     Teleport(u32),
     Guild(GuildLine),
     Job(JobLine),
+    Academy,
     TradeInfo,
     /// Answers what the NPC says, by the number of the answer.
     Answer(u8),
@@ -128,8 +131,8 @@ pub struct DialogLine {
     enabled: bool,
 }
 
-/// Rebuild the dialog window whenever the session state changes, or the guild or the job an NPC's
-/// menu is about.
+/// Rebuild the dialog window whenever the session state changes, or the guild, the job or the
+/// academy an NPC's menu is about.
 #[allow(clippy::too_many_arguments)]
 pub fn sync_dialog_window(
     state: Res<NpcDialogState>,
@@ -140,6 +143,7 @@ pub fn sync_dialog_window(
         Option<&NpcTalkOptions>,
     )>,
     roster: Res<GuildRoster>,
+    academy_roster: Res<AcademyRoster>,
     player: Query<Ref<CharacterInfo>, With<Player>>,
     vitals: Res<PlayerVitals>,
     trade: Res<OwnTrade>,
@@ -147,6 +151,7 @@ pub fn sync_dialog_window(
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
+    mut could_found: Local<bool>,
     mut commands: Commands,
 ) {
     let ui_strings = &tables.ui_strings;
@@ -160,7 +165,9 @@ pub fn sync_dialog_window(
     let own = player.single().ok();
     let job_guild = guild_of(offers);
     let job_changed = job_guild.is_some() && own.as_ref().is_some_and(|own| own.is_changed());
-    if !(state.is_changed() || guild_changed || job_changed) {
+    let can_found = academy::can_found(&academy_roster, &vitals);
+    let academy_changed = std::mem::replace(&mut *could_found, can_found) != can_found;
+    if !(state.is_changed() || guild_changed || job_changed || academy_changed) {
         return;
     }
     let own_job = own.as_ref().and_then(|own| own.job.as_ref());
@@ -355,6 +362,10 @@ pub fn sync_dialog_window(
                                 true,
                             ));
                         }
+                        if has_storage && can_found {
+                            let (key, fallback) = academy::LABEL;
+                            lines.push((ui(key, fallback), DialogAction::Academy, true));
+                        }
                         if offers.contains(&CONSIGNMENT) {
                             let label = speech
                                 .get("SN_NPC_OPEN_MARKET_START")
@@ -509,6 +520,7 @@ fn on_dialog_line(
     mut storage: MessageWriter<OpenStorage>,
     mut guild: MessageWriter<GuildLine>,
     mut jobs: MessageWriter<JobLine>,
+    mut academy: MessageWriter<FoundAcademy>,
     mut trade_info: MessageWriter<OpenTradeInfo>,
 ) {
     let Ok((action, DialogLine { enabled: true }, _)) = lines.get(activate.entity) else {
@@ -559,6 +571,9 @@ fn on_dialog_line(
         }
         DialogAction::Job(line) => {
             jobs.write(line);
+        }
+        DialogAction::Academy => {
+            academy.write(FoundAcademy);
         }
         DialogAction::TradeInfo => {
             trade_info.write(OpenTradeInfo);
@@ -712,6 +727,7 @@ mod test {
             .add_message::<OpenStorage>()
             .add_message::<GuildLine>()
             .add_message::<JobLine>()
+            .add_message::<FoundAcademy>()
             .add_message::<OpenTradeInfo>();
         let world = app.world_mut();
         let agent = world.spawn((connection, AgentConnection)).id();

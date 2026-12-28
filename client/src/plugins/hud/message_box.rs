@@ -8,11 +8,12 @@ use bevy::prelude::*;
 use bevy::text::{EditableText, EditableTextFilter, LineHeight, TextCursorStyle, TextEdit};
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Button, SelectAllOnFocus, TextInput};
-use sro_layout::tree::LayoutWindow;
+use sro_layout::tree::{LayoutDoc, LayoutNode, LayoutWindow};
 use sro_ui::build::spawn_window;
 
 use crate::assets::resinfo::interface_text::layout::{MissingRect, WindowResinfo};
 use crate::assets::resinfo::interface_text::{font_index_px, Element, Value};
+use crate::assets::twodt::TwoDtAsset;
 use crate::assets::FontAssets;
 use crate::plugins::hud::combo_box::{spawn_combo_box, ComboBox};
 use crate::plugins::hud::focus::{HudDialog, HudWindow};
@@ -37,6 +38,39 @@ pub struct MessageBoxes<'w, 's> {
     fonts: Res<'w, FontAssets>,
     cameras: Query<'w, 's, Entity, With<Camera2d>>,
     resinfo: WindowResinfo<'w, 's>,
+}
+
+/// A box that has a `.2dt` of its own, and the controls there that the code works with.
+pub struct Form {
+    pub file: &'static str,
+    pub confirm: i32,
+    pub cancel: i32,
+    pub others: &'static [i32],
+    /// The ground, and what else every box draws itself.
+    pub left_out: &'static [i32],
+}
+
+impl Form {
+    /// The window in the file, if it has all the controls.
+    pub fn read(&self, file: &TwoDtAsset) -> Option<LayoutWindow> {
+        fn has(parts: &[LayoutNode], id: i32) -> bool {
+            let mut parts = parts.iter();
+            parts.any(|part| part.id == id || has(&part.children, id))
+        }
+        let layout = LayoutDoc::from_2dt(self.file, file);
+        let layout = layout.inspect_err(|error| error_once!("{}: {error}", self.file));
+        let mut window = layout.ok()?.windows.swap_remove(0);
+        (window.rect.x, window.rect.y) = (0, 0);
+        window.root = window.root.swap_remove(0).children;
+        window.root.retain(|part| !self.left_out.contains(&part.id));
+        let buttons = [self.confirm, self.cancel];
+        let mut needed = buttons.iter().chain(self.others);
+        if let Some(id) = needed.find(|id| !has(&window.root, **id)) {
+            error_once!("{}: there is no control {id}", self.file);
+            return None;
+        }
+        Some(window)
+    }
 }
 
 /// A box on the screen.

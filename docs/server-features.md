@@ -141,7 +141,7 @@ struct Countdowns(BTreeMap<u32, u64>);
   `None`. What has to survive a teleport is kept by the character's `id`, as a drop keeps its
   owner.
 - What a module has to know about a character it asks with a named function of `World`, such
-  as `world.scroll_works(uid)`, and does not read the fields of `Player`. The comment of
+  as `world.jid(uid)`, and does not read the fields of `Player`. The comment of
   such a function names who uses it.
 
 ## What is stored, and when
@@ -343,7 +343,9 @@ Whether two enemies may fight where they stand is a matter of the regions of bot
 trader on a safe trade (`server/src/features/jobs/safe_trade.rs`).
 
 A module that keeps a character in the game says so with `r.bars_logout(barred)`, which gives the
-code its logout is refused with, as the capes and the job suits do in a fight.
+code its logout is refused with, as the capes and the job suits do in a fight. One that keeps it
+from a place says so with `r.bars_gate(barred)`: no teleporter sends it to that teleport point
+(`server/src/features/jobs/den.rs`).
 
 ## Items for a quest or an event
 

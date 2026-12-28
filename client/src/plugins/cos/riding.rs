@@ -34,7 +34,6 @@ use crate::net::out::NetOut;
 use crate::plugins::net::character_info::MovementSpeed;
 use crate::plugins::net::entities::{NeedsGroundSnap, NetworkEntities, RemoteMovement};
 use crate::plugins::player::{Player, PlayerCommands, PlayerMoveOrder};
-use crate::plugins::world_origin::WorldOrigin;
 
 use super::{ActiveCosList, CosCommand, CosEntity, RiderOf, RiderState};
 
@@ -421,7 +420,6 @@ pub fn handle_cos_commands(
     index: Res<NetworkEntities>,
     out: NetOut,
     player: Query<(Entity, &Transform), With<Player>>,
-    origin: Res<WorldOrigin>,
     mut rider: ResMut<RiderState>,
     mut player_commands: ResMut<PlayerCommands>,
     mut list_mut: Local<Vec<u32>>, // unsummoned-this-frame uids
@@ -525,17 +523,7 @@ pub fn handle_cos_commands(
                         movement.target = Some(player_transform.translation);
                     }
                 } else {
-                    let (region, x, y, z) = crate::scenes::game_scene::render_to_server_position(
-                        player_transform.translation,
-                        &origin,
-                    );
-                    out.send(PetActionRequest::Movement {
-                        pet_unique_id: uid,
-                        region,
-                        x: x.round() as i32,
-                        y: y.round() as i32,
-                        z: z.round() as i32,
-                    });
+                    out.send(PetActionRequest::Follow { pet_unique_id: uid });
                 }
             }
         }

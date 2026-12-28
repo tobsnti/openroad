@@ -4,6 +4,7 @@
 //! order, is the original's. It rises in its job by what it learns there.
 
 mod alias;
+mod den;
 mod experience;
 mod guild;
 mod ranking;
@@ -46,6 +47,7 @@ pub(super) fn register(r: &mut Registrar) {
     alias::register(r);
     ranking::register(r);
     rival::register(r);
+    den::register(r);
     suit::register(r);
     safe_trade::register(r);
     experience::register(r);

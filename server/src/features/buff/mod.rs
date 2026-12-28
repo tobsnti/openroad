@@ -3,6 +3,7 @@
 
 pub(crate) mod api;
 mod cast;
+mod curse;
 mod ground;
 mod music;
 mod scroll;

@@ -704,6 +704,13 @@ impl ByteSize for EntityBarsUpdate {
     }
 }
 
+/// 0x3201 — server → client: what is left of the arrows or bolts the character shoots
+/// [F OpenVSRO, e404152d5].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct AmmoLeft {
+    pub count: u16,
+}
+
 /// 0x3058 — server → client: what an ailment took off `unique_id`, for the
 /// number over its head. It goes to the character that brought the ailment,
 /// whatever it has selected, and to a character that suffers one
@@ -713,6 +720,21 @@ impl ByteSize for EntityBarsUpdate {
 pub struct AilmentDamage {
     pub unique_id: u32,
     pub damage: u32,
+}
+
+/// 0x30D1 — server → client: the falcon of an archer strikes
+/// [F OpenVSRO, e404152d5].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct FalconStrike {
+    /// The buff that called it, as its 0xB0BD names it.
+    pub instance: u32,
+    pub target: u32,
+    /// What the target loses, with [`FalconStrike::KILLS`] if it dies of it.
+    pub damage: u16,
+}
+
+impl FalconStrike {
+    pub const KILLS: u16 = 0x8000;
 }
 
 /// The 0x3057 abnormal-state bitmask.
@@ -750,11 +772,13 @@ pub enum Ailment {
     Confusion,
     Decay,
     Weaken,
+    Impotent,
+    Division,
 }
 
 impl Ailment {
     /// Every ailment, in bit order — index `n` is bit `1 << n`.
-    pub const ALL: [Ailment; 19] = [
+    pub const ALL: [Ailment; 21] = [
         Ailment::Freezing,
         Ailment::Frostbite,
         Ailment::ElectricShock,
@@ -774,6 +798,8 @@ impl Ailment {
         Ailment::Confusion,
         Ailment::Decay,
         Ailment::Weaken,
+        Ailment::Impotent,
+        Ailment::Division,
     ];
 
     /// This ailment's mask bit.
@@ -822,13 +848,17 @@ impl Ailment {
             Ailment::Stun => "stun",
             Ailment::Disease => "disease",
             Ailment::Confusion => "confusion",
-            // No `status_bad_` file reads as fear, decay or weaken. The
-            // unclaimed behavioural files (`panic`, `control`, `temptation`)
-            // most likely belong to the ailments ABOVE Weaken that this enum
-            // does not carry yet — note the icon set has a separate
+            // No `status_bad_` file reads as fear or as one of the four curses
+            // of values. The unclaimed behavioural files (`panic`, `control`,
+            // `temptation`) most likely belong to the ailments ABOVE Division
+            // that this enum does not carry yet — note the icon set has a separate
             // `s_fear_icon` AND `s_panic_icon`, so pairing Fear to
             // `status_bad_panic.efp` would almost certainly be wrong.
-            Ailment::Fear | Ailment::Decay | Ailment::Weaken => return None,
+            Ailment::Fear
+            | Ailment::Decay
+            | Ailment::Weaken
+            | Ailment::Impotent
+            | Ailment::Division => return None,
         })
     }
 
@@ -836,10 +866,9 @@ impl Ailment {
     ///
     /// **Every name is a real file**, enumerated from the user's `Media.pk2`,
     /// and this set is what raises confidence in the SPEC bit ORDER from
-    /// "plausible" to "well corroborated": all nineteen bits below pair to a
-    /// distinct authored icon, and the last two land on `s_decay_icon` and
-    /// `s_weakness_icon` at exactly the positions the enum puts Decay and
-    /// Weaken. Three independent artifacts — the enum, the RE'd
+    /// "plausible" to "well corroborated": all bits below pair to a distinct
+    /// authored icon, and those of Decay to Division are so in the original
+    /// client [F OpenVSRO, e404152d5]. Three independent artifacts — the enum, the RE'd
     /// [`BAD_STATUS_LEVELED`] partition, and this icon set — agree.
     ///
     /// Names are given lowercase because `bevy_pk2` lowercases every path as
@@ -847,9 +876,9 @@ impl Ailment {
     /// archive's own mixed casing (`S_Burn_Icon.ddj` beside
     /// `s_bleeding_icon.ddj`) never reaches us.
     ///
-    /// Unclaimed icons (`s_combustion_icon`, `s_dissociation_icon`,
-    /// `s_incubation_icon`, `s_panic_icon`, `s_powerless_icon`) line up with
-    /// the ailments above Weaken that this enum does not carry yet.
+    /// Unclaimed icons (`s_combustion_icon`, `s_incubation_icon`,
+    /// `s_panic_icon`) are those of ailments above Division that this enum does
+    /// not carry yet.
     pub fn icon_name(self) -> &'static str {
         match self {
             Ailment::Freezing => "s_freeze_icon",
@@ -871,6 +900,8 @@ impl Ailment {
             Ailment::Confusion => "s_confusion_icon",
             Ailment::Decay => "s_decay_icon",
             Ailment::Weaken => "s_weakness_icon",
+            Ailment::Impotent => "s_powerless_icon",
+            Ailment::Division => "s_dissociation_icon",
         }
     }
 
@@ -1785,8 +1816,7 @@ pub enum HitEffect {
     /// survives a round trip).
     Damage { value: DamageValue, unknown: u32 },
     /// Arms 4 and 5 — arm 0 plus where the target slides to
-    /// [V original handler]: [`HIT_ARM_DOWN`] knocks it down, 5 only pushes it back
-    /// [F OpenVSRO, e404152d5].
+    /// [V original handler]: [`HIT_ARM_DOWN`] and [`HIT_ARM_BACK`].
     Displaced {
         arm: u8,
         value: DamageValue,
@@ -1879,6 +1909,10 @@ pub const HIT_ARM_AVOIDED: u8 = 2;
 /// Hit arm 4 — the hit knocked its target down, which then lies until its client lets it get
 /// up by itself [F OpenVSRO, e404152d5].
 pub const HIT_ARM_DOWN: u8 = 4;
+
+/// Hit arm 5 — the hit pushed its target back, which stays on its feet
+/// [F OpenVSRO, e404152d5].
+pub const HIT_ARM_BACK: u8 = 5;
 
 /// Hit arm 8 — **no hit: the target was already dead**, or an earlier hit of the
 /// blow knocked it down [F OpenVSRO, e404152d5]. Also payload-less.
@@ -2107,15 +2141,20 @@ fn write_action_kind(buf: &mut BytesMut, kind: &ActionKind) {
         ActionKind::Attack { damage } => {
             buf.put_u8(1);
             if let Some(damage) = damage {
-                buf.put_u8(damage.instance_count);
-                buf.put_u8(damage.entities.len() as u8);
-                for entity in &damage.entities {
-                    buf.put_u32_le(entity.target);
-                    for hit in &entity.hits {
-                        write_hit(buf, hit);
-                    }
-                }
+                write_damage(buf, damage);
             }
+        }
+    }
+}
+
+/// Encode a damage block — the inverse of `ObjectActionUpdate::parse_damage`.
+fn write_damage(buf: &mut BytesMut, damage: &DamageContent) {
+    buf.put_u8(damage.instance_count);
+    buf.put_u8(damage.entities.len() as u8);
+    for entity in &damage.entities {
+        buf.put_u32_le(entity.target);
+        for hit in &entity.hits {
+            write_hit(buf, hit);
         }
     }
 }
@@ -3184,12 +3223,20 @@ pub enum SkillEvent {
         target: u32,
         damage: Vec<u32>,
     },
+    /// `2`: the hits that `ref_skill_id` of `source` deals at one of its turns, long after
+    /// its cast.
+    Pulse {
+        source: u32,
+        ref_skill_id: u32,
+        damage: DamageContent,
+    },
     /// A body that is not read here, whole.
     Other { kind: u8, body: Bytes },
 }
 
 impl SkillEvent {
     const DAMAGE: u8 = 1;
+    const PULSE: u8 = 2;
     const KILLING_BLOW: u8 = 0x80;
 }
 
@@ -3198,6 +3245,16 @@ impl TryFrom<Bytes> for SkillEvent {
     fn try_from(value: Bytes) -> Result<Self, Self::Error> {
         let mut r = Reader::new(&value);
         let kind = r.u8()?;
+        if kind == Self::PULSE {
+            let (source, ref_skill_id) = (r.u32()?, r.u32()?);
+            if let Some(damage) = ObjectActionUpdate::parse_damage(&mut r) {
+                return Ok(SkillEvent::Pulse {
+                    source,
+                    ref_skill_id,
+                    damage,
+                });
+            }
+        }
         if kind != Self::DAMAGE {
             let body = value.slice(1..);
             return Ok(SkillEvent::Other { kind, body });
@@ -3241,6 +3298,16 @@ impl From<SkillEvent> for Bytes {
                 for amount in damage {
                     buf.put_uint_le(amount.into(), 3);
                 }
+            }
+            SkillEvent::Pulse {
+                source,
+                ref_skill_id,
+                damage,
+            } => {
+                buf.put_u8(SkillEvent::PULSE);
+                buf.put_u32_le(source);
+                buf.put_u32_le(ref_skill_id);
+                write_damage(&mut buf, &damage);
             }
             SkillEvent::Other { kind, body } => {
                 buf.put_u8(kind);
@@ -3692,6 +3759,8 @@ pub struct CharacterDied {
 }
 
 impl CharacterDied {
+    /// By nobody who is still there.
+    pub const NOBODY: u8 = 0;
     /// By a foe of its job, a robber too.
     pub const JOB: u8 = 1;
     /// In a fight of capes, in an arena or in a flag world.
@@ -5779,6 +5848,15 @@ mod test {
         );
     }
 
+    /// The four curses of values have the bits 17 to 20 [F OpenVSRO, e404152d5].
+    #[test]
+    fn the_curses_of_values_have_their_icons() {
+        let curses = BadStatus(0x001E_0000).ailments();
+        let icons: Vec<_> = curses.map(Ailment::icon_name).collect();
+        let names = ["decay", "weakness", "powerless", "dissociation"];
+        assert_eq!(icons, names.map(|name| format!("s_{name}_icon")));
+    }
+
     #[test]
     fn motion_updates_name_the_gait() {
         // Verbatim `packet_dump/0x30bf.log` lines: uid 0x1ab9c starts walking,
@@ -6429,6 +6507,29 @@ mod test {
         assert_eq!(Bytes::from(event.clone())[..], body);
         let read = SkillEvent::try_from(Bytes::copy_from_slice(&body));
         assert_eq!(read.unwrap(), event);
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_turn_of_a_skill_is_told_like_a_hit() {
+        let body = [
+            2, 0x28, 0x62, 0x05, 0, 0xA5, 0x29, 0, 0, 1, 1, 0x0C, 0xC4, 0, 0, 0, 1, 0x97, 0, 0, 0,
+            0, 0, 0,
+        ];
+        let event = SkillEvent::try_from(Bytes::copy_from_slice(&body)).unwrap();
+        let SkillEvent::Pulse {
+            source,
+            ref_skill_id,
+            damage,
+        } = &event
+        else {
+            panic!("{event:?}");
+        };
+        assert_eq!((*source, *ref_skill_id), (352808, 10661));
+        let hit = &damage.entities[0];
+        let value = hit.hits[0].value().unwrap();
+        assert_eq!((hit.target, value.amount), (0xC40C, 151));
+        assert_eq!(Bytes::from(event)[..], body);
     }
 
     /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
