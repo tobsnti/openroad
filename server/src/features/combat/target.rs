@@ -10,7 +10,7 @@ use super::knockdown;
 use crate::outfit::is_robbed_by;
 use crate::refdata::AttackSkill;
 use crate::store::Position;
-use crate::world::{Player, World};
+use crate::world::{Player, SessionId, World};
 
 /// One of the two is in a town.
 const TOWN: u16 = 0x3018;
@@ -56,24 +56,33 @@ pub(crate) fn barred(world: &World, uid: u32, target: Option<u32>) -> Option<u16
 /// `uid` may attack it. One that lies is out of the reach of all [F OpenVSRO, e404152d5]
 /// but the skills with `'da'`, which are not told apart yet.
 pub(super) fn aim(world: &World, uid: u32, target: u32) -> Option<(Position, f32)> {
-    if knockdown::lies(world, target) {
-        return None;
-    }
-    let place = match world.monster(target) {
-        Some(monster) if monster.hp == 0 => return None,
-        Some(monster) => (monster.position, monster.data.radius),
-        None => (world.player(target)?.character.position, CHARACTER_RADIUS),
-    };
+    let place = place(world, target)?;
     let free = barred(world, uid, Some(target)).is_none();
     free.then_some(place)
 }
 
-/// Whoever lives and the character `uid` may attack, each as [`aim`] has it.
-pub(super) fn all(world: &World, uid: u32) -> impl Iterator<Item = (u32, Position, f32)> + '_ {
-    let monsters = world.monsters().map(|(target, _)| target);
-    let characters = world.players().map(|(target, _)| target);
-    monsters.chain(characters).filter_map(move |target| {
-        let (at, radius) = aim(world, uid, target)?;
+/// The same, whoever attacks.
+fn place(world: &World, target: u32) -> Option<(Position, f32)> {
+    if knockdown::lies(world, target) {
+        return None;
+    }
+    match world.monster(target) {
+        Some(monster) if monster.hp == 0 => None,
+        Some(monster) => Some((monster.position, monster.data.radius)),
+        None => Some((world.player(target)?.character.position, CHARACTER_RADIUS)),
+    }
+}
+
+/// Whoever may be hit of those that the client of `session` knows, each with its
+/// [`place`]. A strike at many looks at nobody else: the world holds tens of thousands
+/// of monsters.
+pub(super) fn known(
+    world: &World,
+    session: SessionId,
+) -> impl Iterator<Item = (u32, Position, f32)> + '_ {
+    let known = world.known(session).into_iter();
+    known.filter_map(move |target| {
+        let (at, radius) = place(world, target)?;
         Some((target, at, radius))
     })
 }
