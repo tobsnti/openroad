@@ -137,6 +137,20 @@ impl ServerTime {
     pub fn second(&self) -> u8 {
         (self.packed >> 26) as u8
     }
+
+    /// In seconds since 1970, by the clock of the place where the server is.
+    pub fn unix_seconds(&self) -> u64 {
+        let fields = [
+            self.month(),
+            self.day(),
+            self.hour(),
+            self.minute(),
+            self.second(),
+        ];
+        let [month, day, hour, minute, second] = fields.map(i64::from);
+        let date = [self.year().into(), month, day, hour, minute, second];
+        crate::date::unix_seconds(date) as u64
+    }
 }
 
 /// 0x3012 — client → server "loading finished / game ready". Empty body; the
@@ -454,6 +468,21 @@ pub struct MovementPositionUpdate {
     pub y: f32,
     pub z: f32,
     pub heading: u16,
+}
+
+/// 0x3028 — server → client: where an entity is while it goes on as it goes. Unlike
+/// [`MovementPositionUpdate`] it stops nobody [V original handler]. By its code the vSRO
+/// server sends one every five seconds for whoever goes in a direction and is 100 units
+/// further [F OpenVSRO, e404152d5]; a captured one was silent through 95 s of such a walk
+/// [V capture, peer vSRO], and ours is.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct EntityPositionUpdate {
+    pub region: u16,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub heading: u16,
+    pub unique_id: u32,
 }
 
 /// 0xB024 — server → client: an entity turned **in place**. Without this an
@@ -6509,6 +6538,29 @@ mod test {
         assert_eq!(bytes.len(), 4 + 2 + 12 + 2);
         let decoded: MovementPositionUpdate = bytes.try_into().unwrap();
         assert_eq!(decoded, p);
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_place_on_the_way_names_the_entity_last() {
+        let place = EntityPositionUpdate {
+            region: 0x60A8,
+            x: 1058.0,
+            y: -8.0,
+            z: 1426.0,
+            heading: 0x4000,
+            unique_id: 0x0A0B_0C0D,
+        };
+        let coords = [1058.0_f32, -8.0, 1426.0].map(f32::to_le_bytes).concat();
+        let wire = [
+            &[0xA8, 0x60][..],
+            &coords,
+            &[0x00, 0x40, 0x0D, 0x0C, 0x0B, 0x0A],
+        ]
+        .concat();
+        assert_eq!(Bytes::from(place.clone()), wire);
+        let read = EntityPositionUpdate::try_from(Bytes::from(wire)).unwrap();
+        assert_eq!(read, place);
     }
 
     #[test]
