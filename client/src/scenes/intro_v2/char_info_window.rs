@@ -140,7 +140,7 @@ pub(super) mod tests {
         ));
         let bytes = std::fs::read(media.join("resinfo/pscharacterselect.txt")).unwrap();
         let original = read_resinfo("pscharacterselect.txt", &bytes, &defines).unwrap();
-        let (window, missing) = place_window(&original, name, &our_section(name)).unwrap();
+        let (window, missing) = place_window(&original, name, &our_section(name));
         assert!(missing.is_empty(), "{missing:?}");
         window
     }

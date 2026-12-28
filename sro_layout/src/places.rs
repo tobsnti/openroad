@@ -37,15 +37,18 @@ pub fn is_placement(element: &Element) -> bool {
 /// The window `section` of `original`, at the place of `ours` (a section of
 /// our file): each placement moves the original's control of that name to its
 /// rect, taking it from another section when this one lacks it; each full
-/// block is added as it is. The placements whose name the original's file does
-/// not have come back in the second value.
+/// block is added as it is. A section the original does not have is a window
+/// of ours, made only of what our file names. The placements whose name the
+/// original's file does not have come back in the second value.
 pub fn place_window(
     original: &LayoutDoc,
     section: &str,
     ours: &Section,
-) -> Option<(LayoutWindow, Vec<String>)> {
-    let window = original.windows.iter().find(|w| w.section == section)?;
-    let mut root = window.root.clone();
+) -> (LayoutWindow, Vec<String>) {
+    let mut root = (original.windows.iter())
+        .find(|w| w.section == section)
+        .map(|w| w.root.clone())
+        .unwrap_or_default();
     let mut missing = Vec::new();
     for element in &ours.structs {
         let Some(rect) = rect_of(element).filter(|_| is_placement(element)) else {
@@ -70,11 +73,11 @@ pub fn place_window(
     }
     let [x, y, w, h] = ours.rect;
     let placed = LayoutWindow {
-        section: window.section.clone(),
+        section: section.to_string(),
         rect: IRect { x, y, w, h },
         root,
     };
-    Some((placed, missing))
+    (placed, missing)
 }
 
 #[cfg(test)]
@@ -104,7 +107,7 @@ mod test {
             &Defines::default(),
         )
         .unwrap();
-        let (window, missing) = place_window(&original, "Form", &ours.0[0]).unwrap();
+        let (window, missing) = place_window(&original, "Form", &ours.0[0]);
         assert_eq!(
             window.rect,
             IRect {
@@ -137,6 +140,25 @@ mod test {
         assert!(matches!(&ok.art, Art::Image(path) if path.ends_with("ok.ddj")));
         assert_eq!(at("ORW_FORM_NOTE").text_key.as_deref(), Some("ORUI_NOTE"));
         assert_eq!(missing, ["GDR_GONE"]);
-        assert!(place_window(&original, "Nowhere", &ours.0[0]).is_none());
+    }
+
+    /// A section of ours that the original lacks holds only what it places.
+    #[test]
+    fn our_own_section_holds_only_its_placements() {
+        let original =
+            read_resinfo("original.txt", ORIGINAL.as_bytes(), &Defines::default()).unwrap();
+        let ours = read_resinfo_text(
+            "Interface Text\nSection = Bar,\"0,0,300,42\",\"0\"\n{\n\
+             GDR_OK:CIFButton\n{\nRect=RECT,\"104,0,92,41\"\n}\n}\n"
+                .as_bytes(),
+            &Defines::default(),
+        )
+        .unwrap();
+        let (window, missing) = place_window(&original, "Bar", &ours.0[0]);
+        assert_eq!(window.section, "Bar");
+        let names: Vec<&str> = window.root.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names, ["GDR_OK"]);
+        assert_eq!(window.root[0].rect.x, 104);
+        assert!(missing.is_empty());
     }
 }
