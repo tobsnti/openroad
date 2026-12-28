@@ -2,10 +2,11 @@
 
 use packets::agent::recall::RecallAnswer;
 
+use super::super::recall::{call, may_call};
 use crate::features::testing::{
     arrive, character, frames, of, opcodes, send, shard, steps, teleport, REGION,
 };
-use crate::features::travel::api::{self as travel, start_scroll, Destination};
+use crate::features::travel::api::{start_scroll, Destination};
 use crate::layer::Layer;
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
@@ -34,7 +35,7 @@ fn three() -> (World, [(SessionId, u32); 3]) {
 fn called() -> (World, [(SessionId, u32); 3]) {
     let (mut world, who) = three();
     let [(a, ada), (b, bela), (c, cleo)] = who;
-    travel::call(&mut world, ada, &[bela, cleo], 30);
+    call(&mut world, ada, &[bela, cleo], 30);
     let question = (0x7030, vec![1, 0, 0, 0, 1, 0, 0, 0, 30, 0, 0, 0]);
     for asked in [b, c] {
         assert_eq!(frames(&mut world, asked), [question.clone()]);
@@ -123,8 +124,10 @@ fn an_answer_after_180_s_leads_nowhere() {
 fn who_is_on_its_way_elsewhere_is_not_asked() {
     let (mut world, [(_, ada), (b, bela), (c, cleo)]) = three();
     start_scroll(&mut world, bela, 60_000, Destination::ReturnPoint);
-    frames(&mut world, b);
-    travel::call(&mut world, ada, &[bela, cleo], 30);
+    for beside_her in [b, c] {
+        assert_eq!(opcodes(&frames(&mut world, beside_her)), [0x30BF]);
+    }
+    call(&mut world, ada, &[bela, cleo], 30);
     assert_eq!(frames(&mut world, b), []);
     assert_eq!(opcodes(&frames(&mut world, c)), [0x7030]);
 }
@@ -136,7 +139,7 @@ fn some_places_nobody_is_called_to() {
     let mut may_call = |region: u16, layer| {
         let position = &mut world.player_mut(ada).unwrap().character.position;
         (position.region, position.layer) = (region, layer);
-        travel::may_call(&world, ada)
+        may_call(&world, ada)
     };
     assert_eq!(may_call(REGION, Layer::SHARED), Ok(()));
     assert_eq!(may_call(REGION, Layer::copy(63, 1)), Err(0x18C1));

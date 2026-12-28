@@ -31,9 +31,12 @@ pub(super) const OUT_OF_LEVEL: u16 = 0x2C1E;
 pub(super) const ALREADY_ASKED: u16 = 0x2C1F;
 /// The setup is not the party's, or not its entry's.
 pub(super) const OTHER_SETUP: u16 = 0x2C20;
-/// The purpose needs a job the character does not have.
+/// The party, or the purpose of the entry, is not for who wears such a suit, or none.
 pub(super) const WRONG_JOB: u16 = 0x2C23;
 /// The asker is asked into a party, founds one, or has an entry alone.
 pub(super) const RECORD_DUPLICATE: u16 = 0x2C24;
 /// The target has an entry on the board.
 pub(super) const HAS_ENTRY: u16 = 0x2C25;
+/// The suit of a job stays as it is, on or off, in a party and with an entry on the board
+/// [F OpenVSRO, e404152d5].
+pub(super) const IN_PARTY: u16 = 0x18A0;

@@ -59,20 +59,26 @@ fn only_its_foes_strike_a_robber() {
 }
 
 /// At level 17, where a monster gives 20 EXP, any takes 2,000 EXP from a trader, but a thief
-/// of level 16, where one gives 10, no more than 60.
+/// of level 16, where one gives 10, no more than 60. From who is no foe of its the thief takes
+/// half of what the others do.
 #[test]
-fn a_robber_takes_little_exp_from_its_foe() {
-    let hero = Character {
-        level: 17,
-        max_level: 17,
-        exp: 5_000,
-        ..hero()
-    };
-    let (mut world, (_, uid), monsters) = among(hero, Some(SUITS[0]));
-    for (by, left) in monsters.into_iter().zip([3_000, 4_940, 3_000]) {
-        world.player_mut(uid).unwrap().character.exp = 5_000;
-        let cause = cause(&world, uid, by);
-        lose(&mut world, uid, by, cause);
-        assert_eq!(world.player(uid).unwrap().character.exp, left);
+fn a_thief_among_the_monsters_takes_little_exp() {
+    for (suit, left) in [
+        (Some(SUITS[0]), [3_000, 4_940, 3_000]),
+        (None, [3_000, 4_000, 3_000]),
+    ] {
+        let hero = Character {
+            level: 17,
+            max_level: 17,
+            exp: 5_000,
+            ..hero()
+        };
+        let (mut world, (_, uid), monsters) = among(hero, suit);
+        for (by, left) in monsters.into_iter().zip(left) {
+            world.player_mut(uid).unwrap().character.exp = 5_000;
+            let cause = cause(&world, uid, by);
+            lose(&mut world, uid, by, cause);
+            assert_eq!(world.player(uid).unwrap().character.exp, left);
+        }
     }
 }

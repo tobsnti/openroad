@@ -13,6 +13,7 @@ use packets::Packet;
 use super::codes::NO_GUILD_TO_TALK_TO;
 use super::roster::{self, guild, guild_mut, guild_of, player, tell};
 use super::{union, war};
+use crate::clock::unix_now;
 use crate::registrar::Registrar;
 use crate::tick::Stage;
 use crate::world::{Player, SessionId, World};
@@ -39,7 +40,7 @@ pub(super) fn enters(world: &mut World, uid: u32) {
         }
         return;
     };
-    let data = Bytes::from(guild(world, number).record(number));
+    let data = Bytes::from(guild(world, number).record(number, world.steps()));
     world.send(session, Packet::GuildDataBegin(GuildDataBegin));
     world.send(session, Packet::GuildDataBody(GuildDataBody { data }));
     world.send(session, Packet::GuildDataEnd(GuildDataEnd));
@@ -62,6 +63,9 @@ pub(super) fn comes_in(world: &mut World, uid: u32, number: u32, place: usize) {
     let member = &mut guild.members[place];
     let was_offline = std::mem::replace(&mut member.is_offline, false);
     let member_id = member.member_id;
+    if was_offline {
+        guild.seen.insert(member_id, unix_now());
+    }
     let shown = EntityGuild {
         entity_id: uid,
         guild_id: number,
@@ -92,10 +96,11 @@ fn leaves(world: &mut World, uid: u32) {
     let Some((number, place)) = guild_of(world, uid) else {
         return;
     };
-    let member = &mut guild_mut(world, number).members[place];
-    if std::mem::replace(&mut member.is_offline, true) {
+    let guild = guild_mut(world, number);
+    if std::mem::replace(&mut guild.members[place].is_offline, true) {
         return;
     }
+    guild.seen.insert(character, unix_now());
     let change = GuildUpdate::Member {
         member_id: character,
         change: GuildMemberChange::offline(true),

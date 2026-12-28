@@ -40,6 +40,7 @@ use packets::agent::ingame::{
 use packets::Packet;
 
 use super::ailment;
+use super::batter;
 use super::blow::{self, Shares, Toll};
 use super::damage::{self, Dice};
 use super::death;
@@ -510,9 +511,10 @@ fn attack(world: &mut World, uid: u32) {
         end(world, uid);
         return;
     }
+    let reach = batter::reach(world, uid, attack.target, reach);
     // Between the centres, so past both bodies [F OpenVSRO, e404152d5].
-    let reach = |body| reach + CHARACTER_RADIUS + body;
-    let far = target.filter(|&(at, body)| distance(here, at) > reach(body));
+    let far = target.map(|(at, bodies)| (at, reach + bodies));
+    let far = far.filter(|&(at, reach)| distance(here, at) > reach);
     // A swing wants to see its target when it is asked for, however far that is
     // (refused at 124, 349 and 364 units) [V capture, peer vSRO], and whatever
     // strikes when it does. The original tries the later swings of an attack
@@ -525,10 +527,10 @@ fn attack(world: &mut World, uid: u32) {
         refuse(world, uid, OBSTACLE);
         return;
     }
-    if let Some((at, body)) = far {
+    if let Some((at, reach)) = far {
         if starts || !walking {
             // A unit inside reach, wherever it was going before.
-            approach(world, uid, at, reach(body) - 1.0);
+            approach(world, uid, at, reach - 1.0);
         }
         return;
     }
@@ -572,7 +574,7 @@ fn buff_of(world: &World, uid: u32, attack: Attack) -> Option<Buff> {
     buff::learned(world, uid, attack.skill?)
 }
 
-/// Where the target of `uid`'s `attack` is, and the radius of its body, if it is
+/// Where the target of `uid`'s `attack` is, and what the two bodies add to a reach, if it is
 /// there, alive and one to be aimed at: one that `uid` may attack
 /// ([`target::aim`]), or for a buff a character of its party, or any other that it does not
 /// shun ([`World::shuns`]) unless it wants one of the party, but `uid` only for a buff that
@@ -587,7 +589,7 @@ fn aim(world: &World, uid: u32, attack: Attack) -> Option<(Position, f32)> {
     let theirs = friend || world.comrades(uid).contains(&target);
     let character = &world.player(target)?.character;
     let able = character.hp > 0 || buff.revives.is_some();
-    (able && theirs).then_some((character.position, CHARACTER_RADIUS))
+    (able && theirs).then_some((character.position, 2.0 * CHARACTER_RADIUS))
 }
 
 /// Why `uid`'s attack may not start, if it may not. The original checks an
@@ -943,7 +945,7 @@ pub(super) fn hits(
 }
 
 /// The hits of `uid` with `skill` on `target`, which takes `share` percent of
-/// their damage ([`damage::roll`]), as they are told ([`wall::told`]), and their [`Toll`],
+/// their damage ([`damage::roll`], [`batter::hits`]), as they are told ([`wall::told`]), and their [`Toll`],
 /// under `imbue`. Of a hit that `jumped` there, it takes only what is magical
 /// [F OpenVSRO, e404152d5].
 fn strike(
@@ -962,7 +964,16 @@ fn strike(
         let hitter = damage::hitter(&player.character, &boosts, berserk, skill, world.refdata());
         (hitter, target::guard(world, target, skill))
     };
-    let mut parts = vec![part(skill)];
+    let own = part(skill);
+    if let Some(force) = batter::force(world, uid, target, own.0.attack) {
+        let shares = Shares::of(world, target, skill);
+        let mut hp = *target::hp(world, target);
+        let (hits, dealt) = batter::hits(force, skill.hits, &mut hp, world.chance());
+        *target::hp(world, target) = hp;
+        let toll = Toll::new(dealt, &hits, shares);
+        return (wall::told(world.mover(target), hits, None), toll);
+    }
+    let mut parts = vec![own];
     parts.extend(imbue.map(|imbue| part(&damage::imbued(skill, imbue))));
     if jumped && !skill.magical {
         parts[0].0.class = 0.0;

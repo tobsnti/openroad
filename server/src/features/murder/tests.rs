@@ -108,7 +108,8 @@ fn who_kills_an_innocent_is_a_murderer() {
     assert_eq!(marks(&mut world, cleo), [(a, 2)]);
 
     let a = teleport(&mut world, ada, 969.0, 1419.0);
-    let own = own_record(&world, &frames(&mut world, ada));
+    let entered = frames(&mut world, ada);
+    let own = own_record(&world, &entered);
     let stats = own.stats.unwrap();
     let counted = (stats.pk_penalty, stats.daily_pk, stats.total_pk);
     assert_eq!(counted, (1200, 1, 1));
@@ -190,7 +191,8 @@ fn an_area_leaves_the_innocent_alone() {
     let around = "1 0 1 2 0 1000 0 0 1 att 1 100 100 100 0 efr 1 1 40 8 0 24";
     let skill = learn_one(&mut refdata, around, false);
     let (mut world, cast) = field(refdata, &[skill], &[20; 5]);
-    let [(ada, _), (_, murderer), (bela, assaulter), (_, innocent), (_, struck)] = cast[..] else {
+    // Who strikes another stands beside it.
+    let [(_, innocent), (ada, _), (_, murderer), (bela, assaulter), (_, struck)] = cast[..] else {
         panic!("five characters");
     };
     for (_, uid) in &cast {
@@ -219,7 +221,7 @@ fn an_area_leaves_the_innocent_alone() {
         hit
     };
     assert_eq!(hit(None), [murderer]);
-    assert_eq!(hit(Some(innocent)), [murderer, assaulter, innocent]);
+    assert_eq!(hit(Some(innocent)), [innocent, murderer, assaulter]);
 }
 
 /// A murderer of level 20 gets one point less for the Mangnyang, which is of level 1, and one of
@@ -232,7 +234,9 @@ fn a_murderer_works_off_its_points() {
         guilty(&mut world, a, 100);
         frames(&mut world, ada);
         let mob = world.monsters().next().unwrap().0;
-        world.act(|world| slay(world, Some(a), mob));
+        world.act(|world| {
+            slay(world, Some(a), mob);
+        });
         assert_eq!(world.guilt(a).points, left);
         let points = (0x30CD, left.to_le_bytes().to_vec());
         assert!(frames(&mut world, ada).contains(&points));

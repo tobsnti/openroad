@@ -76,3 +76,16 @@ fn is_free(world: &World, alias: &str) -> Result<(), u16> {
         None => Ok(()),
     }
 }
+
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+
+    /// The character `uid` goes by `alias` in the suit of its job.
+    pub(crate) fn goes_by(world: &mut World, uid: u32, alias: &str) {
+        let id = character(world, uid).id;
+        let mut career = career(world, id);
+        career.alias = alias.to_owned();
+        set_career(world, id, career);
+    }
+}
