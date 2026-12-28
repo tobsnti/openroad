@@ -25,6 +25,7 @@
 //! one summon at a time — [`CosBarSubject`], switched by clicking a slot in
 //! the status stack.
 
+use bevy::ecs::system::SystemParam;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
@@ -38,7 +39,7 @@ use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::cos::model::{CosPage, CosWindowState};
 use crate::plugins::hud::cos::state::CosState;
-use crate::plugins::hud::cos::unsummon_confirm::{carries_cargo, CosUnsummonConfirm};
+use crate::plugins::hud::cos::unsummon_confirm::CosUnsummonConfirm;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::entities::NetworkId;
@@ -675,82 +676,67 @@ fn on_toggle(
     }
 }
 
-/// Assemble the context every cell acts through — the bar's subject, the
-/// current AI mode, and a legal victim for the Attack cell.
-#[allow(clippy::too_many_arguments)]
-fn dispatch_ctx<'a>(
-    subject: &CosBarSubject,
-    list: &ActiveCosList,
-    rider: &RiderState,
-    state: Option<&CosState>,
-    selected: Option<Entity>,
-    ids: &Query<&NetworkId>,
-    players: &Query<Entity, With<Player>>,
-    window: Option<&'a mut CosWindowState>,
-) -> DispatchCtx<'a> {
-    let subject = bar_subject(subject, list, rider);
-    let offensive = subject
-        .as_ref()
-        .and_then(|status| state.and_then(|state| state.get(status.unique_id)))
-        .is_some_and(|cos| AttackPetSettings(cos.settings()).is_offensive());
-    // The one condition that puts a confirm in front of the dismissal (see
-    // `cos::unsummon_confirm`). Read here because `CosState` is already in
-    // hand; `false` without it means "do not ask" — the old behaviour, not a
-    // dialog over nothing.
-    let cargo_aboard = subject
-        .as_ref()
-        .and_then(|status| state.and_then(|state| state.get(status.unique_id)))
-        .is_some_and(carries_cargo);
-    DispatchCtx {
-        mounted: subject
-            .as_ref()
-            .is_some_and(|status| rider.0 == Some(status.unique_id)),
-        victim: attack_victim(selected, ids, players, list),
-        offensive,
-        cargo_aboard,
-        subject,
-        window,
+/// What a cell acts with. The cell and its key both go through
+/// [`CosBar::press`], as they go one way in the original
+/// [F OpenVSRO, e404152d5: CIFCOSCommand::ExecuteCommand].
+#[derive(SystemParam)]
+pub struct CosBar<'w, 's> {
+    subject: Res<'w, CosBarSubject>,
+    list: Res<'w, ActiveCosList>,
+    rider: Res<'w, RiderState>,
+    state: Option<Res<'w, CosState>>,
+    selected: Option<Res<'w, SelectedEntity>>,
+    ids: Query<'w, 's, &'static NetworkId>,
+    players: Query<'w, 's, Entity, With<Player>>,
+    commands_out: MessageWriter<'w, CosCommand>,
+    pet_out: MessageWriter<'w, PetCommand>,
+    window: Option<ResMut<'w, CosWindowState>>,
+    confirm: Option<ResMut<'w, CosUnsummonConfirm>>,
+}
+
+impl CosBar<'_, '_> {
+    /// The summon the bar shows, and whether it is in offensive mode.
+    fn shown(&self) -> Option<(CosStatus, bool)> {
+        let status = bar_subject(&self.subject, &self.list, &self.rider)?;
+        let state = self.state.as_ref();
+        let offensive = state
+            .and_then(|state| state.get(status.unique_id))
+            .is_some_and(|cos| AttackPetSettings(cos.settings()).is_offensive());
+        Some((status, offensive))
+    }
+
+    /// Does what `action` stands for, if the bar has that cell: PgDn on a horse
+    /// must not send a pet's mode.
+    fn press(&mut self, action: CosBarButton) {
+        let Some((status, offensive)) = self.shown() else {
+            return;
+        };
+        let mut cells = slots_for(status.kind).iter();
+        if !cells.any(|slot| slot.action == action) {
+            return;
+        }
+        let selected = self.selected.as_ref().and_then(|selected| selected.0);
+        let mut ctx = DispatchCtx {
+            mounted: self.rider.0 == Some(status.unique_id),
+            victim: attack_victim(selected, &self.ids, &self.players, &self.list),
+            offensive,
+            subject: Some(status),
+            window: self.window.as_deref_mut(),
+        };
+        dispatch(
+            action,
+            &mut ctx,
+            &mut self.commands_out,
+            &mut self.pet_out,
+            self.confirm.as_deref_mut(),
+        );
     }
 }
 
-/// Bar clicks act on the bar's subject — the cells were chosen for its kind.
-#[allow(clippy::too_many_arguments)]
-fn on_bar_button(
-    activate: On<Activate>,
-    buttons: Query<&CosBarButton>,
-    list: Res<ActiveCosList>,
-    rider: Res<RiderState>,
-    subject: Res<CosBarSubject>,
-    state: Option<Res<CosState>>,
-    selected: Option<Res<SelectedEntity>>,
-    ids: Query<&NetworkId>,
-    players: Query<Entity, With<Player>>,
-    mut commands_out: MessageWriter<CosCommand>,
-    mut pet_out: MessageWriter<PetCommand>,
-    window: Option<ResMut<CosWindowState>>,
-    confirm: Option<ResMut<CosUnsummonConfirm>>,
-) {
-    let Ok(action) = buttons.get(activate.entity) else {
-        return;
-    };
-    let mut window = window.map(ResMut::into_inner);
-    let mut ctx = dispatch_ctx(
-        &subject,
-        &list,
-        &rider,
-        state.as_deref(),
-        selected.and_then(|s| s.0),
-        &ids,
-        &players,
-        window.as_deref_mut(),
-    );
-    dispatch(
-        *action,
-        &mut ctx,
-        &mut commands_out,
-        &mut pet_out,
-        confirm.map(ResMut::into_inner),
-    );
+fn on_bar_button(activate: On<Activate>, buttons: Query<&CosBarButton>, mut bar: CosBar) {
+    if let Ok(action) = buttons.get(activate.entity) {
+        bar.press(*action);
+    }
 }
 
 /// Everything a cell needs to act.
@@ -769,10 +755,6 @@ pub struct DispatchCtx<'a> {
     /// the *other* mode. Read from `CosState`'s settings word by the caller,
     /// which is where the authoritative 0xB420 value lands.
     pub offensive: bool,
-    /// Whether the subject carries goods. The Unsummon cell asks before
-    /// destroying a loaded transport instead of sending straight away — see
-    /// [`crate::plugins::hud::cos::unsummon_confirm`].
-    pub cargo_aboard: bool,
     pub mounted: bool,
     /// The COS *window* is another plugin's resource — the bar stands alone in
     /// tests and in the headless harness, and a missing window means only that
@@ -823,21 +805,14 @@ fn dispatch(
         CosBarButton::Follow => {
             commands_out.write(CosCommand::Follow(uid));
         }
-        CosBarButton::Unsummon => {
-            // A loaded transport drops its cargo, so the original asks first
-            // (`UIIT_MSG_COS_CLEAN_CONFIRM1`/`2`); an empty one goes straight
-            // through, because vanilla asks nothing there. Without the confirm
-            // resource (tests, headless harness) the command goes as before.
-            match (ctx.cargo_aboard, confirm) {
-                (true, Some(confirm)) => confirm.pending = Some(uid),
-                // Nothing aboard, or nowhere to put a dialog: send as before.
-                // Both arms have to be `()`, hence the braces — a bare
-                // `write(..)` arm returns its message id.
-                (true, None) | (false, _) => {
-                    commands_out.write(CosCommand::Unsummon(uid));
-                }
+        CosBarButton::Unsummon => match confirm {
+            // What a transport carries lies on the ground without it, so the
+            // question comes first (see `cos::unsummon_confirm`).
+            Some(confirm) if status.kind == CosKind::Transport => confirm.pending = Some(uid),
+            _ => {
+                commands_out.write(CosCommand::Unsummon(uid));
             }
-        }
+        },
         CosBarButton::AiMode => {
             // One switch: send whichever mode the pet is not already in. The
             // caller supplies the current mode through the cell's icon state,
@@ -880,56 +855,18 @@ fn dispatch(
 }
 
 /// Vanilla's own captions name these keys ("Dismount (Home)", "Terminated
-/// (PgUp)"), so they are bound by default in the keymap; PgDn's AI toggle has
-/// no behavior yet and is deliberately not dispatched.
+/// (PgUp)"), so they are bound by default in the keymap.
 pub fn cos_command_hotkeys(
     keys: Res<ButtonInput<KeyCode>>,
     options: Res<GameOptions>,
     chat: Option<Res<ChatState>>,
-    list: Res<ActiveCosList>,
-    rider: Res<RiderState>,
-    subject: Res<CosBarSubject>,
-    state: Option<Res<CosState>>,
-    selected: Option<Res<SelectedEntity>>,
-    ids: Query<&NetworkId>,
-    players: Query<Entity, With<Player>>,
-    mut commands_out: MessageWriter<CosCommand>,
-    mut pet_out: MessageWriter<PetCommand>,
-    window: Option<ResMut<CosWindowState>>,
+    mut bar: CosBar,
 ) {
     // Never fire while the player is typing (e.g. the "/board" chat command).
-    if chat.is_some_and(|chat| chat.input_open) || list.0.is_empty() {
+    if chat.is_some_and(|chat| chat.input_open) {
         return;
     }
-    let pressed = |id: u16| {
-        options
-            .key_for(id)
-            .is_some_and(|key| keys.just_pressed(key))
-    };
-    let mut window = window.map(ResMut::into_inner);
-    let mut ctx = dispatch_ctx(
-        &subject,
-        &list,
-        &rider,
-        state.as_deref(),
-        selected.and_then(|s| s.0),
-        &ids,
-        &players,
-        window.as_deref_mut(),
-    );
-    // Only fire a key whose command the subject's own bar actually offers —
-    // PgDn on a horse must not send a pet AI change.
-    // Which commands the subject's own bar offers — PgDn on a horse must not
-    // send a pet AI change. Resolved up front so it does not borrow `ctx`
-    // across the dispatch calls below.
-    let offered = ctx
-        .subject
-        .as_ref()
-        .map(|status| slots_for(status.kind))
-        .unwrap_or(&[]);
-    let offers = |action: CosBarButton| offered.iter().any(|s| s.action == action);
-
-    for (key, action) in [
+    for (id, action) in [
         (KEY_COS_RIDE, CosBarButton::BoardToggle),
         (KEY_COS_RELEASE, CosBarButton::Unsummon),
         // One key for both faces of the switch, as in vanilla: `dispatch`
@@ -938,8 +875,9 @@ pub fn cos_command_hotkeys(
         (KEY_COS_ATTACK, CosBarButton::Attack),
         (KEY_COS_FOLLOW, CosBarButton::Follow),
     ] {
-        if pressed(key) && offers(action) {
-            dispatch(action, &mut ctx, &mut commands_out, &mut pet_out, None);
+        let key = options.key_for(id);
+        if key.is_some_and(|key| keys.just_pressed(key)) {
+            bar.press(action);
         }
     }
 }
@@ -1213,12 +1151,6 @@ mod tests {
                     subject: subject.clone(),
                     victim,
                     offensive: false,
-                    // The fixtures are a bare `CosStatus`, which carries no
-                    // bag at all, so nothing is aboard. That is also what
-                    // keeps `cells_act_on_the_bars_subject` honest: it counts
-                    // the commands a cell *sends*, and a loaded subject would
-                    // make the Unsummon line assert a dialog instead.
-                    cargo_aboard: false,
                     mounted: false,
                     window: Some(&mut window),
                 };
@@ -1433,6 +1365,52 @@ mod tests {
             "the bar ({widest}) does not fit left of x{BAR_RIGHT_IN_UNDERBAR}"
         );
         assert!(BAR_RIGHT_IN_UNDERBAR <= UNDERBAR_W);
+    }
+
+    /// What reaches the network, or is asked first, when `act` is done with a
+    /// summon of `kind` out and a monster selected.
+    fn said(kind: CosKind, act: impl FnOnce(&mut World)) -> String {
+        let mut app = App::new();
+        app.init_resource::<CosBarSubject>()
+            .init_resource::<RiderState>()
+            .init_resource::<GameOptions>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<CosUnsummonConfirm>()
+            .add_message::<CosCommand>()
+            .add_message::<PetCommand>()
+            .insert_resource(ActiveCosList(vec![pet_status(kind)]))
+            .add_systems(Update, cos_command_hotkeys);
+        let world = app.world_mut();
+        let monster = world.spawn(NetworkId(909)).id();
+        world.insert_resource(SelectedEntity(Some(monster)));
+        act(world);
+        app.update();
+
+        let world = app.world_mut();
+        let asked = world.resource::<CosUnsummonConfirm>().pending;
+        let mut said: Vec<String> = asked.iter().map(|id| format!("asked: {id}")).collect();
+        let mut sent = world.resource_mut::<Messages<CosCommand>>();
+        said.extend(sent.drain().map(|command| format!("{command:?}")));
+        let mut sent = world.resource_mut::<Messages<PetCommand>>();
+        said.extend(sent.drain().map(|command| format!("{command:?}")));
+        said.join(", ")
+    }
+
+    /// PgUp asks for a transport as its cell does, and for nothing else. No key
+    /// does what the bar has no cell for.
+    #[test]
+    fn a_key_does_what_its_cell_does() {
+        for (key, kind, want) in [
+            (KeyCode::PageUp, CosKind::Transport, "asked: 11"),
+            (KeyCode::PageUp, CosKind::Vehicle, "Unsummon(11)"),
+            (KeyCode::PageUp, CosKind::GrowthPet, "Unsummon(11)"),
+            (KeyCode::Home, CosKind::Vehicle, "Board(11)"),
+            (KeyCode::Home, CosKind::GrowthPet, ""),
+            (KeyCode::PageDown, CosKind::Vehicle, ""),
+        ] {
+            let press = |world: &mut World| world.resource_mut::<ButtonInput<KeyCode>>().press(key);
+            assert_eq!(said(kind, press), want, "{key:?} {kind:?}");
+        }
     }
 
     /// Query disjointness is only proven at system init, and a miss is a
