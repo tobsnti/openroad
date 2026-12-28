@@ -5,6 +5,7 @@
 //! the same again, so where it has a code for a reason this has the same line.
 
 use crate::assets::textdata::itemdata::ItemDataRow;
+use crate::plugins::hud::alchemy::material::is_material;
 use crate::plugins::hud::alchemy::model::{AlchemyPage, EQUIP_SLOT};
 use crate::plugins::hud::alchemy::outcome::{refusal, Row};
 use crate::plugins::hud::alchemy::probability::{
@@ -54,8 +55,8 @@ pub fn refused(
             return Some(if tablet { NO_ELEMENTS } else { TABLET_FIRST });
         }
         // No suit of a job, no avatar and no Devil's Spirit.
-        let taken_apart =
-            matches!(item.type_ids(), Some((3, 1, kind, _)) if !matches!(kind, 7 | 13 | 14));
+        let taken_apart = is_material(item)
+            || matches!(item.type_ids(), Some((3, 1, kind, _)) if !matches!(kind, 7 | 13 | 14));
         return (!taken_apart && !is_tablet(item)).then_some(NOT_TAKEN_APART);
     }
     if index == EQUIP_SLOT {
@@ -140,8 +141,9 @@ mod test {
             assert_eq!(apart(item), Some(NOT_TAKEN_APART));
         }
 
-        let [tablet, element] = [3, 5].map(fixture::stuff);
+        let [tablet, material, element] = [3, 4, 5].map(fixture::stuff);
         assert_eq!(apart(&tablet), None);
+        assert_eq!(apart(&material), None);
         assert_eq!(apart(&element), Some(TABLET_FIRST));
         let page = AlchemyPage::Elementation;
         let beside = refused(page, 1, &element, None, &[&tablet], &options);

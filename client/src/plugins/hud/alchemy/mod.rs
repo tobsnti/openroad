@@ -3,6 +3,7 @@ pub mod enchant;
 mod fits;
 mod glow;
 pub mod grant;
+mod material;
 pub mod model;
 pub mod outcome;
 pub mod probability;
@@ -42,6 +43,7 @@ impl Plugin for AlchemyPlugin {
                     // the world scene like the rest of this module.
                     outcome::apply_fuse_response,
                     elementation::tell_refusal,
+                    material::follow_stacks,
                     model::release_what_left,
                     model::cancel_when_closed,
                     ui::sync_alchemy_window,
