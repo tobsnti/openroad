@@ -18,11 +18,11 @@
 //! **apprenticeship** in the descriptors — neither surface is spelled
 //! "academy", which is why a path-shaped search for it finds nothing.
 //!
-//! No roster arrives yet: `0x3C81`'s handler reads no bytes at all
-//! (`packets/src/agent/academy.rs`) and nothing in our dumps carries an academy
-//! roster. The panel therefore renders whatever state it is given and an empty
-//! state as empty rows, the same way the appraisal dialog renders an empty
-//! option list rather than a guessed one.
+//! Nothing fills the panel yet: the academy comes with 0x3C81 and its changes
+//! with 0x3C80 (`packets::agent::academy`), and no system here reads them. The
+//! panel renders whatever state it is given and an empty state as empty rows,
+//! the same way the appraisal dialog renders an empty option list rather than
+//! a guessed one.
 
 use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::prelude::*;
@@ -50,9 +50,8 @@ const BGTILE_1: (f32, f32, f32, f32) = (27.0, 300.0, 308.0, 4.0);
 ///
 /// `GDR_APPRENTICESHIP_DISSOLVE_APPRENTICESHIP_BTN` (`:42`, at `316,38`) is
 /// deliberately not drawn: the tree gives it no size, its art is the shared
-/// `com_button.ddj`, and dissolving an academy is a protocol act with no
-/// decoded opcode here. Drawing it would have meant inventing a width and
-/// wiring a button to nothing.
+/// `com_button.ddj`, and nothing here sends 0x7471 yet. Drawing it would have
+/// meant inventing a width and wiring a button to nothing.
 const LEADER_FRAME: (f32, f32, f32, f32) = (6.0, 30.0, 36.0, 36.0);
 const LEADER_RANK_MARK: (f32, f32, f32, f32) = (53.0, 46.0, 16.0, 16.0);
 const LEADER_NAME: (f32, f32, f32, f32) = (71.0, 46.0, 83.0, 17.0);

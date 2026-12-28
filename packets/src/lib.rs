@@ -381,21 +381,48 @@ packets! {
     0x7081 => ExchangeInviteRequest { c2s, rate: Action },
     0x70F3 => GuildInviteRequest { c2s, rate: Rare },
     0x7472 => AcademyInviteRequest { c2s, rate: Rare },
-
-    // Academy ("Training Camp") — the notice edit and the matching-board list
-    // pair (agent/academy.rs, docs/net-academy-0x3C81.md). Layouts come from
-    // the original's own builders/handlers (#261): xBot decodes none of this
-    // family, which was mistaken for "no layout exists". 0x3C81 is NOT wired —
-    // its handler reads zero bytes, so it lives in KNOWN_IGNORED_OPCODES.
-    0x7477 => AcademyNoticeEditRequest { c2s, rate: Rare },
-    0x747D => AcademyMatchListRequest { c2s, rate: Action },
-    0xB47D => AcademyMatchListResponse { s2c },
     0xB081 => ExchangeInviteResponse { s2c },
     // 0xB060 is the party-CREATE ack, wired with the party family below (#760):
     // the wiki pairs 0x7060/0xB060 and 0x7062/0xB062, and the invite ack this
     // comment was reaching for is 0xB062.
     // 0x70B3 is NOT a 0x3080 arm - it pairs with 0xB0B3 stall-talk-response -
     // and party-match 0x706D/0x306E has its own richer popup.
+
+    // The academy (agent/academy.rs).
+    0x3C80 => AcademyUpdate { s2c },
+    0x3C81 => AcademyData { s2c },
+    0x7470 => AcademyCreationRequest { c2s, rate: Rare },
+    0x7471 => AcademyDisbandRequest { c2s, rate: Rare },
+    0x7473 => AcademyExpelRequest { c2s, rate: Rare },
+    0x7474 => AcademyLeaveRequest { c2s, rate: Rare },
+    0x7475 => AcademyGraduateRequest { c2s, rate: Rare },
+    0x7476 => AcademyForcedGraduationRequest { c2s, rate: Rare },
+    0x7477 => AcademyNoticeEditRequest { c2s, rate: Rare },
+    0x7478 => AcademyRankingRequest { c2s, rate: Rare },
+    0xB470 => AcademyCreationResponse { s2c },
+    0xB471 => AcademyDisbandAck { s2c },
+    0xB472 => AcademyInviteAck { s2c },
+    0xB473 => AcademyExpelAck { s2c },
+    0xB474 => AcademyLeaveAck { s2c },
+    0xB475 => AcademyGraduateAck { s2c },
+    0xB476 => AcademyForcedGraduationAck { s2c },
+    0xB477 => AcademyNoticeEditAck { s2c },
+    0xB478 => AcademyRankingResponse { s2c },
+
+    // The matching board of the academies (agent/academy_match.rs). 0x747E has
+    // a body for each direction, in the sections below.
+    0x347F => AcademyMatchJoinResponse {
+        c2s, evidence: "built by the original client", rate: Action
+    },
+    0x747A => AcademyMatchCreationRequest { c2s, rate: Action },
+    0x747B => AcademyMatchEditedRequest { c2s, rate: Action },
+    0x747C => AcademyMatchDeleteRequest { c2s, rate: Action },
+    0x747D => AcademyMatchListRequest { c2s, rate: Action },
+    0xB47A => AcademyMatchCreationResponse { s2c },
+    0xB47B => AcademyMatchEditedResponse { s2c },
+    0xB47C => AcademyMatchDeleteResponse { s2c },
+    0xB47D => AcademyMatchListResponse { s2c },
+    0xB47E => AcademyMatchJoinAck { s2c },
 
     // Entity selection (target window).
     0x7045 => SelectEntityRequest { c2s, rate: Action },
@@ -870,6 +897,8 @@ packets! {
     // record for that party's master.
     // 0x7302 asks a character to become a friend, by its name. What arrives is
     // that question, for the one that is asked.
+    // 0x747E is for the matching board of the academies what 0x706D is for
+    // that of the parties.
     ;
     inbound {
         0x3080 => InvitePetition { s2c },
@@ -877,6 +906,7 @@ packets! {
         0x30D4 => TalkMenu { s2c },
         0x706D => PartyMatchJoinNotify { s2c, evidence: "read by the original client" },
         0x7302 => FriendQuestion { s2c, evidence: "read by the original client" },
+        0x747E => AcademyMatchJoinNotify { s2c, evidence: "read by the original client" },
     }
     outbound {
         0x3080 => InviteResponse { c2s, evidence: "built by the original client", rate: Action },
@@ -884,6 +914,7 @@ packets! {
         0x30D4 => TalkMenuAnswer { c2s, evidence: "built by the original client", rate: Action },
         0x706D => PartyMatchJoinRequest { c2s, rate: Action },
         0x7302 => FriendAddRequest { c2s, rate: Rare },
+        0x747E => AcademyMatchJoinRequest { c2s, rate: Action },
     }
 }
 
