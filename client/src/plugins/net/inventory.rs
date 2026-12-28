@@ -43,9 +43,8 @@ pub struct Inventory {
     /// One entry per wire slot; `None` is an empty slot.
     pub slots: Vec<Option<InventoryItem>>,
     /// The separate avatar inventory (0x3013's second item section),
-    /// slot-indexed like `slots`. Moves in and out of it are ops 35/36 and are
-    /// applied by [`Inventory::apply_avatar_move`]; go-sro implements neither
-    /// op, which is why there is no capture of them to check against.
+    /// slot-indexed like `slots`. Which costume it is, its slot does not say
+    /// ([`crate::plugins::hud::inventory::avatar`]).
     pub avatar_slots: Vec<Option<InventoryItem>>,
     pub gold: u64,
 }
@@ -269,51 +268,23 @@ impl Inventory {
         self.slots[target] = Some(moved);
     }
 
-    /// Apply an avatar-container move: the two acks of ops 35/36
-    /// (`InventoryOperationResult::{AvatarToInventory, InventoryToAvatar}`).
-    ///
-    /// The avatar container is a **second** vector (`avatar_slots`), with its
-    /// own slot numbering, so this cannot go through [`apply_move`]: that one
-    /// moves inside `slots` and knows nothing about the other band. Whole-slot
-    /// only — neither op carries a quantity, so there is no merge and no split
-    /// to mirror; what the ack describes is one item changing container.
-    ///
-    /// `[S]` like the two acks themselves: the move is applied exactly as the
-    /// server described it, and an ack that contradicts the local model (an
-    /// empty source) is logged and dropped rather than invented around. A later
-    /// `0x3013` snapshot is the correction path, as it is for every other band.
-    ///
-    /// [`apply_move`]: Self::apply_move
+    /// Applies the answer to 0x7034 op 36 (`to_avatar`) or op 35: a costume goes from the
+    /// bag into an avatar slot or back. The server never lays it in a slot that is taken
+    /// [F OpenVSRO, e404152d5].
     pub fn apply_avatar_move(&mut self, source: u8, target: u8, to_avatar: bool) {
-        let (from, to): (
-            &mut Vec<Option<InventoryItem>>,
-            &mut Vec<Option<InventoryItem>>,
-        ) = if to_avatar {
-            let (bag, avatar) = (&mut self.slots, &mut self.avatar_slots);
-            (bag, avatar)
+        let (from, to) = if to_avatar {
+            (&mut self.slots, &mut self.avatar_slots)
         } else {
-            let (avatar, bag) = (&mut self.avatar_slots, &mut self.slots);
-            (avatar, bag)
+            (&mut self.avatar_slots, &mut self.slots)
         };
-        let (source, target) = (source as usize, target as usize);
-        if source >= from.len() {
-            warn!("inventory: avatar ack names source slot {source}, which this band has not");
-            return;
-        }
-        let Some(mut moved) = from[source].take() else {
-            warn!("inventory: avatar ack moves an empty slot {source} — local state had drifted");
+        let Some(mut moved) = from.get_mut(usize::from(source)).and_then(Option::take) else {
+            warn!("inventory: the avatar's answer names the empty slot {source}");
             return;
         };
+        moved.slot = target;
+        let target = usize::from(target);
         if target >= to.len() {
             to.resize(target + 1, None);
-        }
-        moved.slot = target as u8;
-        // A swap is what the original's own container move does when the target
-        // is taken: the costume already worn goes back to the slot the new one
-        // came from.
-        if let Some(mut swapped) = to[target].take() {
-            swapped.slot = source as u8;
-            from[source] = Some(swapped);
         }
         to[target] = Some(moved);
     }
@@ -636,9 +607,7 @@ mod test {
         }
     }
 
-    /// The avatar container is a second band, so its ack cannot go through
-    /// `apply_move`. Both directions, the swap the original's own container
-    /// move does, and the refusal when the ack contradicts the local model.
+    /// Both directions, and an answer that names a slot in which nothing lies.
     #[test]
     fn an_avatar_move_crosses_the_two_bands() {
         let mut inv = Inventory {
@@ -664,16 +633,6 @@ mod test {
             .get(BAG_FIRST_SLOT + 1)
             .expect("the costume is in the bag");
         assert_eq!((back.ref_id, back.slot), (70, BAG_FIRST_SLOT + 1));
-
-        // a taken target swaps: the costume already worn goes back to the
-        // source slot, which is what a container move does
-        inv.avatar_slots[0] = Some(item(0, 71, None));
-        inv.apply_avatar_move(BAG_FIRST_SLOT + 1, 0, true);
-        assert_eq!(inv.get_avatar(0).map(|i| i.ref_id), Some(70));
-        let displaced = inv
-            .get(BAG_FIRST_SLOT + 1)
-            .expect("the worn costume came back");
-        assert_eq!((displaced.ref_id, displaced.slot), (71, BAG_FIRST_SLOT + 1));
 
         // an ack that names an empty source changes nothing — local drift is
         // logged and dropped, never invented around

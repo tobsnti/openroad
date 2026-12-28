@@ -1,5 +1,6 @@
 //! Hero with things on and in the bag, and Kiro who sees it.
 
+mod costume;
 mod hammer;
 mod moving;
 mod wearing;
@@ -28,6 +29,11 @@ const FOR_MEN: u32 = 140;
 const FOR_LEVEL_11: u32 = 141;
 const FOR_EUROPEANS: u32 = 142;
 const FOR_ROGUES_OR_CLERICS: u32 = 143;
+const DRESS: u32 = 150;
+const PLAIN_DRESS: u32 = 151;
+const WINGS: u32 = 152;
+const FLAG: u32 = 153;
+const HAT_FOR_MEN: u32 = 154;
 
 /// The itemdata columns of what an item takes and is.
 const RACE: usize = 14;
@@ -38,12 +44,13 @@ const SEX: usize = 58;
 const DURABILITY: usize = 63;
 const DEFENCE: usize = 65;
 const TWO_HANDED: usize = 93;
+const CHILD_ITEM_COUNT: usize = 159;
 
 type Columns = &'static [(usize, u32)];
 
 /// An item, its TypeIDs 2 to 4, and the columns that set it apart. Every race
 /// and both sexes may wear it unless they say otherwise.
-const ITEMS: [(u32, [u32; 3], Columns); 16] = [
+const ITEMS: [(u32, [u32; 3], Columns); 21] = [
     (POTION, [3, 1, 1], &[(STACK, 50)]),
     (HAMMER, [3, 13, 7], &[(STACK, 50)]),
     (ARROWS, [3, 4, 1], &[(STACK, 250)]),
@@ -73,6 +80,11 @@ const ITEMS: [(u32, [u32; 3], Columns); 16] = [
             (LEVEL_KIND + 3, 5),
         ],
     ),
+    (DRESS, [1, 13, 2], &[(CHILD_ITEM_COUNT, 1)]),
+    (PLAIN_DRESS, [1, 13, 2], &[]),
+    (WINGS, [1, 13, 3], &[]),
+    (FLAG, [1, 13, 4], &[]),
+    (HAT_FOR_MEN, [1, 13, 1], &[(SEX, 1)]),
 ];
 
 fn item(slot: u8, ref_id: u32, count: u16) -> Item {

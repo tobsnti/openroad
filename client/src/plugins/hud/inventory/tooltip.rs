@@ -28,6 +28,7 @@ use crate::assets::FontAssets;
 use crate::plugins::hud::consignment::details::PointedGood;
 use crate::plugins::hud::cos::info::rent_text;
 use crate::plugins::hud::cos::state::CosState;
+use crate::plugins::hud::inventory::avatar;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{
     equip_criteria, EquipCriteria, EquipSlotCell, InventoryGridCell, Wearer,
@@ -187,10 +188,14 @@ pub fn refresh_tooltip(
     let Ok(root) = roots.single() else {
         return;
     };
-    let item = state
-        .hovered_slot
+    let own = inventories.single().ok();
+    let item = own
         .filter(|_| state.open && state.drag.is_none())
-        .and_then(|slot| inventories.single().ok().and_then(|inv| inv.get(slot)))
+        .and_then(|own| match (state.hovered_slot, state.hovered_costume) {
+            (Some(slot), _) => own.get(slot),
+            (None, Some(kind)) => avatar::worn(own, item_data, kind),
+            (None, None) => None,
+        })
         .or(hovered_storage.0.as_ref())
         .or(match &*hovered_store {
             StoreHover::Sold(item) => Some(item),

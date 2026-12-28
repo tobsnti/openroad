@@ -69,7 +69,7 @@ pub struct Character {
     pub returned_from: Option<Position>,
     pub died_at: Option<Position>,
     /// The items the character wears, in the inventory slots 0 to 12, and the
-    /// avatar items it wears, in the avatar slots; nothing moves these yet.
+    /// avatar items it wears, in the avatar slots.
     pub equipment: Vec<Item>,
     pub avatar: Vec<Item>,
     /// What the bag holds.

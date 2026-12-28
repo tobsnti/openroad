@@ -13,6 +13,7 @@ use crate::assets::bmt::sheen::{set_shine, ShineColor, SroSheenMaterial};
 use crate::assets::bsk::BskAsset;
 use crate::assets::bsr::resource::SroResource;
 use crate::assets::resinfo::item_rare::RareEffect;
+use crate::commands::outfit::Worn;
 use crate::commands::{MaterialVariant, SkeletonBinding, SpawnedFromResource};
 use crate::plugins::effects::EffectCommandsExt;
 use crate::plugins::player::Player;
@@ -42,6 +43,7 @@ pub struct PreferredAnimationGroup(pub String);
 /// skeleton (waiting for both the character's and the item's resources to be
 /// ready). Spawned as a `ChildOf` the character entity.
 #[derive(Component)]
+#[require(Worn)]
 pub struct PendingItemAttachment(pub Handle<SroResource>);
 
 /// Optional companion to [`PendingItemAttachment`]: the alchemy-enhancement
@@ -248,6 +250,7 @@ fn attach_pending_items(
     pending: Query<(
         Entity,
         &PendingItemAttachment,
+        &Worn,
         &ChildOf,
         Option<&AttachmentShine>,
         Option<&AttachmentRareAura>,
@@ -256,7 +259,7 @@ fn attach_pending_items(
     wrappers: Query<(), With<SkeletonBinding>>,
     mut commands: Commands,
 ) {
-    for (pending_entity, pending_item, child_of, shine, rare_aura) in pending.iter() {
+    for (pending_entity, pending_item, worn, child_of, shine, rare_aura) in pending.iter() {
         // the wrapper (and its bones) only exists once the character's
         // resource has been spawned
         let Ok(siblings) = children_query.get(child_of.parent()) else {
@@ -278,7 +281,7 @@ fn attach_pending_items(
             }
         }
 
-        commands.attach_resource(pending_item.0.clone(), *wrapper);
+        commands.attach_resource(pending_item.0.clone(), *wrapper, *worn);
         // Enhanced weapons (skeleton'd items) get their glow scheduled: the
         // meshes spawn a frame or two later, so a deferred resolver applies
         // the shine once they exist. Non-sheen / skeleton-less items are

@@ -21,6 +21,7 @@ use bevy::math::Vec3A;
 use bevy::prelude::*;
 use bevy::ui::Pressed;
 
+use crate::commands::outfit::Worn;
 use crate::plugins::animation_culling::AnimationHeld;
 use crate::plugins::camera::CameraLayers;
 use crate::plugins::dynamic_resource_loader::{
@@ -95,11 +96,12 @@ pub struct PaperDollAim {
     distance: f32,
 }
 
-/// The equipped ref ids (wire slots 0..12) the clone should wear.
+/// The ref ids the clone should wear: what is equipped (wire slots 0..12), and the
+/// costumes.
 fn equipment_refs(inventory: &Inventory) -> Vec<u32> {
-    (0..EQUIP_SLOT_COUNT)
-        .filter_map(|slot| inventory.get(slot).map(|item| item.ref_id))
-        .collect()
+    let equipped = (0..EQUIP_SLOT_COUNT).filter_map(|slot| inventory.get(slot));
+    let costumes = inventory.avatar_slots.iter().flatten();
+    equipped.chain(costumes).map(|item| item.ref_id).collect()
 }
 
 /// Build (and on equipment changes rebuild) the paper-doll clone: the same
@@ -175,6 +177,7 @@ pub fn maintain_paperdoll_clone(
         };
         commands.spawn((
             PendingItemAttachment(asset_server.load(item_path)),
+            Worn::of(item_row.type_ids()),
             ChildOf(clone),
             Name::from(format!("doll item {}", item_row.code_name())),
         ));
@@ -262,7 +265,7 @@ pub fn aim_paperdoll_camera(
     yaw: Res<PaperDollYaw>,
     clones: Query<&GlobalTransform, With<PaperDollClone>>,
     children: Query<&Children>,
-    meshes: Query<(&GlobalTransform, &Aabb, &Visibility), With<Mesh3d>>,
+    meshes: Query<(&GlobalTransform, &Aabb, &InheritedVisibility), With<Mesh3d>>,
     mut cameras: Query<(&ChildOf, &mut Transform, &mut PaperDollAim), With<PaperDollCamera>>,
 ) {
     if !state.open {
@@ -277,7 +280,7 @@ pub fn aim_paperdoll_camera(
         let mut signature = 0u64;
         for entity in children.iter_descendants(clone) {
             if let Ok((_, _, visibility)) = meshes.get(entity) {
-                if *visibility != Visibility::Hidden {
+                if visibility.get() {
                     signature ^= entity.to_bits();
                 }
             }
@@ -295,7 +298,7 @@ pub fn aim_paperdoll_camera(
                 let Ok((mesh_gt, aabb, visibility)) = meshes.get(entity) else {
                     continue;
                 };
-                if *visibility == Visibility::Hidden {
+                if !visibility.get() {
                     continue;
                 }
                 let to_local = to_clone * mesh_gt.affine();

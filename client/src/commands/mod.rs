@@ -38,6 +38,7 @@ use crate::plugins::texani::UvScrollSpeed;
 use bevy::light::NotShadowCaster;
 
 pub mod attach;
+pub mod outfit;
 use crate::plugins::nav::ObjectNavMesh;
 
 #[derive(Component)]
