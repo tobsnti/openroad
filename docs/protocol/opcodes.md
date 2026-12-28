@@ -727,11 +727,17 @@ fetches the gold. The empty request `0x750E` and its answer `01 00` are captured
 | `0xB50A` | ConsignmentBuyResponse | S→C | experimental | the good with its item, in the bag |
 | `0x750B` | ConsignmentSettleRequest | C→S | experimental | the numbers of the sold goods whose gold is fetched |
 | `0xB50B` | ConsignmentSettleResponse | S→C | experimental | those numbers |
+| `0x7507` | ConsignmentCloseRequest | C→S | experimental | empty; the window closed, and what was found is forgotten |
+| `0xB507` | ConsignmentCloseResponse | S→C | experimental | 1 |
+| `0x3530` | ConsignmentTicketStart | S→C | experimental | a ticket runs, after its use and after each entry: `u32` item, `u32` seconds left |
+| `0x3531` | ConsignmentTicketExtend | S→C | experimental | another one of the kind was used: the same |
+| `0x3532` | ConsignmentTicketEnd | S→C | experimental | its time is over: `u32` item |
 
-The empty `0x7507` tells that the client closed its window. In the original server it ends the
-market search, an occupation in which a character neither walks nor opens a stall, and is
-answered with `0xB507` and a `1` `[F OpenVSRO, e404152d5: CGObjPC::OnOpenMarketSearchEndReq]`.
-This server has no such occupation, so it has no reader for it, and this client sends none.
+A ticket is an item of the TypeID 3/3/13/19, used from the bag. `Param1` to `Param4` of its
+row are the seconds it runs, how many goods more than 10 the account can have with the
+merchant, for how many seconds more than three days a good is for sale, and the percentage
+of the price that he keeps in place of 3. While one runs, one of another kind is refused
+with `0x1894` `[F OpenVSRO, e404152d5]`.
 
 ## Friends (`packets/src/agent/friend.rs`)
 

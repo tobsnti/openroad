@@ -13,7 +13,7 @@ Cross-checked both ways:
   **artefacts**: the constants never appear in those bodies, the operands are
   function-internal jump targets. The real neighbours are `0x70B1` and `0x7063`.
 
-**135 opcodes below appear in neither** `docs/protocol/opcodes.md` nor its prose. That is the
+**131 opcodes below appear in neither** `docs/protocol/opcodes.md` nor its prose. That is the
 unexplored surface, not a defect list: an opcode the original dispatches may still be dead in
 practice.
 
@@ -25,7 +25,7 @@ routing, is not encoded the way our three-space reading of the numbers suggests.
 
 ### Where to start
 
-4 of the 135 already have captured frames in `packet_dump/`, so they are measurable today
+4 of the 131 already have captured frames in `packet_dump/`, so they are measurable today
 without a server session. The counts here are what a single tree held when the table was
 written; a sweep over every dump tree can be much larger — `0x70EA` stood at 2 and turned out
 to have 118:
@@ -37,7 +37,7 @@ to have 118:
 | `0xB05D` | client | 1 |
 | `0xB0FF` | client | 1 |
 
-### The remaining 131, grouped by high byte
+### The remaining 127, grouped by high byte
 
 - **0x0Fxx** (2): `0x0FFC`, `0x0FFD`
 - **0x20xx** (1): `0x2000`
@@ -46,7 +46,7 @@ to have 118:
 - **0x32xx** (13): `0x3204`, `0x3207`, `0x3209`, `0x320A`, `0x320B`, `0x320C`, `0x3256`, `0x3257`, `0x325C`, `0x325D`, `0x325E`, `0x325F`, `0x3261`
 - **0x33xx** (1): `0x330F`
 - **0x34xx** (8): `0x3405`, `0x34A7`, `0x34AA`, `0x34B1`, `0x34BA`, `0x34BF`, `0x34E1`, `0x34F2`
-- **0x35xx** (4): `0x351E`, `0x3530`, `0x3531`, `0x3532`
+- **0x35xx** (1): `0x351E`
 - **0x39xx** (1): `0x3908`
 - **0x3Cxx** (4): `0x3C82`, `0x3C86`, `0x3C87`, `0x3CA2`
 - **0x70xx** (17): `0x700D`, `0x700F`, `0x7022`, `0x702A`, `0x702F`, `0x7030`, `0x7031`, `0x703F`, `0x705E`, `0x706F`, `0x7070`, `0x70B6`, `0x70C4`, `0x70D8`, `0x70D9`, `0x70DB`, `0x70ED`
@@ -59,7 +59,7 @@ to have 118:
 - **0xB1xx** (9): `0xB113`, `0xB118`, `0xB119`, `0xB11A`, `0xB121`, `0xB155`, `0xB15F`, `0xB160`, `0xB16A`
 - **0xB2xx** (3): `0xB256`, `0xB259`, `0xB25A`
 - **0xB4xx** (5): `0xB402`, `0xB462`, `0xB483`, `0xB4DF`, `0xB4E0`
-- **0xB5xx** (5): `0xB507`, `0xB519`, `0xB51A`, `0xB51C`, `0xB51D`
+- **0xB5xx** (4): `0xB519`, `0xB51A`, `0xB51C`, `0xB51D`
 
 Handler addresses are deliberately not published here; they live in the local RE notes, the
 same way the rest of the decompiler material does (`CONTRIBUTING.md` on the retired knowledge
