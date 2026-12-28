@@ -47,7 +47,7 @@ const NO_RANK: u8 = 5;
 /// The skills whose buffs a leader has: that of its academy's honor rank and those of all
 /// ranks behind it. SKILL_TC_COPPER_BUFF_01, SILVER, GOLD and CROWN, from the last rank on
 /// [F OpenVSRO, e404152d5: CTrainingCamp::EngageHonorBuffs].
-const BUFFS: [u32; 4] = [12000, 12001, 12002, 12003];
+static BUFFS: [u32; 4] = [12000, 12001, 12002, 12003];
 
 /// The best academies, as the last night left them.
 #[derive(Default)]
