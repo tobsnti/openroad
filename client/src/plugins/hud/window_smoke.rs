@@ -32,7 +32,7 @@ use bevy::prelude::*;
 use bevy::scene::ScenePlugin;
 use bevy::state::app::StatesPlugin;
 use bevy::text::EditableText;
-use bevy::ui::{RelativeCursorPosition, UiGlobalTransform};
+use bevy::ui::{RelativeCursorPosition, UiGlobalTransform, VisualBox};
 use bevy::ui_widgets::{Activate, Button, ButtonPlugin, TextInput};
 use bevy::window::PrimaryWindow;
 use packets::agent::character_data::{InventoryItem, ItemTypeData};
@@ -488,12 +488,24 @@ fn stretches_a_ground(app: &mut App) -> bool {
     })
 }
 
+/// The picture that the padding of its own node pushes in, if there is one. The padding is meant for
+/// what the node holds.
+pub(crate) fn squeezed_picture(app: &mut App) -> Option<String> {
+    let mut pictures = app.world_mut().query::<(&Node, &ImageNode)>();
+    let (_, squeezed) = pictures.iter(app.world()).find(|(node, picture)| {
+        node.padding != UiRect::ZERO && picture.visual_box != VisualBox::BorderBox
+    })?;
+    let path = squeezed.image.path();
+    Some(path.map(ToString::to_string).unwrap_or_default())
+}
+
 /// Open a window, give it three frames, close it, give it one more. It must
 /// show something while open, or the test opened nothing. All it shows must lie
 /// over what stands on the screen all the time, or that takes its clicks. And
-/// nothing in it may be [`deaf`] or [stretch its ground](stretches_a_ground),
-/// but for the appraisal, whose ground is a `CIFStatic`. A question that Enter
-/// answers is one Escape takes back, or the key closes the window behind it.
+/// nothing in it may be [`deaf`], [push a picture in](squeezed_picture) or
+/// [stretch its ground](stretches_a_ground), but for the appraisal, whose ground
+/// is a `CIFStatic`. A question that Enter answers is one Escape takes back, or
+/// the key closes the window behind it.
 fn open_and_close(window: &str, set_open: impl Fn(&mut World, bool)) {
     let mut app = hud_app();
     app.update();
@@ -523,6 +535,7 @@ fn open_and_close(window: &str, set_open: impl Fn(&mut World, bool)) {
         window == "academy_appraisal" || !stretches_a_ground(&mut app),
         "`{window}` stretches the ground of a box"
     );
+    assert_eq!(squeezed_picture(&mut app), None, "`{window}` pushes it in");
     let mut questions = app
         .world_mut()
         .query_filtered::<(), (With<HudDialog>, Without<HudWindow>)>();
