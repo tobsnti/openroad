@@ -342,12 +342,19 @@ pub struct Heal {
     pub minded: bool,
 }
 
-/// What a skill takes off of the states of whom it is on [F OpenVSRO, e404152d5].
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// What a skill or a pill does against the states of whom it is for
+/// [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Cure {
-    /// The points of its strength that each loses (`'curt'`).
-    pub points: u32,
-    /// How many of them lose any (`'rcur'`).
+    /// The points of its strength that a state loses, in the order of the `Param1..5` of a
+    /// pill: a skill has the same against each (`'curt'`).
+    pub points: [u32; 5],
+    /// The bits of the states with a level that it ends (`'curl'`), by this chance in
+    /// percent, which is divided by how many levels they are above its own.
+    pub ends: u32,
+    pub percent: u32,
+    pub level: u32,
+    /// How many states it is for (`'rcur'`).
     pub most: usize,
 }
 
@@ -1165,10 +1172,12 @@ impl RefData {
             }),
             _ => None,
         };
-        // With the states that `'curl'` ends, which the server does not have.
         let cures = match (row.param("curt"), row.param("curl")) {
-            (Some(&[63, points, ..]), _) => Some(Cure {
-                points: whole(points)?,
+            (Some(&[63, points, ..]), Some(&[ends, percent, level, ..])) => Some(Cure {
+                points: [whole(points)?; 5],
+                ends: whole(ends)?,
+                percent: whole(percent)?,
+                level: whole(level)?,
                 most: usize::try_from(row.param_after("rcur")?).ok()?,
             }),
             (None, None) => None,
