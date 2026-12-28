@@ -6,7 +6,7 @@
 //! first ([`super::guild_name`]), then whether it is right, then for the gold. For the storage the
 //! player talks to the NPC, which opens it (`hud::guild_storage`) [F OpenVSRO, e404152d5].
 //!
-//! The original's menu has more for a member: a new master. It is not here yet.
+//! Another master is chosen in the boxes of `hud::community::new_master`.
 
 use bevy::prelude::*;
 
@@ -16,6 +16,7 @@ use super::model::{NpcDialogState, GUILD};
 use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::npcs::request_talk;
 use crate::plugins::error_text::{Refusal, GUILD_HIGHEST_LEVEL};
+use crate::plugins::hud::community::new_master::MasterBox;
 use crate::plugins::hud::modal_dialog::BoxBuilder;
 use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::system_message::model::format_template;
@@ -35,8 +36,11 @@ pub enum GuildLine {
     Found,
     Promote,
     Disband,
+    HandOver,
     Leave,
     Prize,
+    Elect,
+    Vote,
     Storage,
     History,
 }
@@ -44,16 +48,40 @@ pub enum GuildLine {
 impl GuildLine {
     /// The lines for the player of this name, from the top.
     pub fn of(roster: &GuildRoster, name: &str) -> &'static [Self] {
-        match roster.member(name) {
-            None => &[GuildLine::Found],
-            Some(member) if member.is_master() => &[
+        let Some(member) = roster.member(name) else {
+            return &[GuildLine::Found];
+        };
+        match (member.is_master(), roster.election.is_some()) {
+            (true, false) => &[
                 GuildLine::Promote,
                 GuildLine::Disband,
+                GuildLine::HandOver,
                 GuildLine::Prize,
+                GuildLine::Elect,
                 GuildLine::Storage,
                 GuildLine::History,
             ],
-            Some(_) => &[GuildLine::Leave, GuildLine::Storage, GuildLine::History],
+            (true, true) => &[
+                GuildLine::Promote,
+                GuildLine::Disband,
+                GuildLine::HandOver,
+                GuildLine::Prize,
+                GuildLine::Vote,
+                GuildLine::Storage,
+                GuildLine::History,
+            ],
+            (false, false) => &[
+                GuildLine::Leave,
+                GuildLine::Elect,
+                GuildLine::Storage,
+                GuildLine::History,
+            ],
+            (false, true) => &[
+                GuildLine::Leave,
+                GuildLine::Vote,
+                GuildLine::Storage,
+                GuildLine::History,
+            ],
         }
     }
 
@@ -63,6 +91,12 @@ impl GuildLine {
             GuildLine::Found => ("UIIT_CTL_GUILD_CREATE", "Create a new guild"),
             GuildLine::Promote => ("UIIT_MSG_GUILD_LEVEL_UP", "Promote the guild."),
             GuildLine::Disband => ("UIIT_CTL_GUILD_BREAK", "Disband the guild"),
+            GuildLine::HandOver => ("UIIT_CTL_MASTERLEAVE", "Transfer leadership"),
+            GuildLine::Elect => ("UIIT_CTL_MASTERRELEASE", "Vote for a leader"),
+            GuildLine::Vote => (
+                "UIIT_CTL_MRELEASE_VOTE",
+                "Participating in selection of leader",
+            ),
             GuildLine::Leave => ("UIIT_CTL_GUILD_SECESSION", "Leave guild."),
             GuildLine::Prize => ("UIIT_CTL_GUILD_COMPENSATION", "War reward gold received"),
             GuildLine::Storage => (
@@ -84,6 +118,7 @@ pub fn on_guild_line(
     ids: Query<&NetworkId>,
     roster: Res<GuildRoster>,
     boxes: BoxBuilder,
+    mut master_box: ResMut<MasterBox>,
     mut pending: ResMut<PendingPetition>,
     mut actions: MessageWriter<GuildAction>,
     mut refusals: MessageWriter<Refusal>,
@@ -109,7 +144,18 @@ pub fn on_guild_line(
                 }
             }
             GuildLine::Disband => pending.0 = Some(Question::Guild(GuildAction::Disband { npc })),
+            GuildLine::HandOver => *master_box = MasterBox::HandOver,
             GuildLine::Leave => pending.0 = Some(Question::Guild(GuildAction::Leave { npc })),
+            GuildLine::Elect => {
+                pending.0 = Some(Question::Guild(GuildAction::StartElection { npc }));
+            }
+            GuildLine::Vote => {
+                let number = roster
+                    .election
+                    .as_ref()
+                    .map(|election| election.election_id);
+                actions.write_batch(number.map(GuildAction::AskCandidates));
+            }
             GuildLine::Prize => {
                 actions.write(GuildAction::AskPrize { npc });
             }
@@ -264,6 +310,20 @@ pub fn question(action: &GuildAction, roster: &GuildRoster, ui: &ClientUiStrings
                 .map(|member| format_template(ask, &[&member.name, nickname]))
                 .collect()
         }
+        GuildAction::HandOver { member_id, .. } => {
+            let ask = row(
+                "UIIT_MSG_MLEAVE_CONFIRM",
+                "Transfer leadership to the guild member",
+            );
+            let mut members = roster.members().into_iter();
+            let member = members.find(|member| member.member_id == *member_id);
+            let lines = member.map(|member| vec![format!("[{}]", member.name), ask]);
+            lines.unwrap_or_default()
+        }
+        GuildAction::StartElection { .. } => vec![row(
+            "UIIT_MSG_MRELEASE_CONFIRM",
+            "For 10 minutes, you will participate in the vote to elect the leader. Will you proceed?",
+        )],
         GuildAction::Invite(_)
         | GuildAction::Ally(_)
         | GuildAction::Grant(_)
@@ -272,7 +332,9 @@ pub fn question(action: &GuildAction, roster: &GuildRoster, ui: &ClientUiStrings
         | GuildAction::Donate(_)
         | GuildAction::DeclareWar(_)
         | GuildAction::AskPrize { .. }
-        | GuildAction::AskHistory { .. } => Vec::new(),
+        | GuildAction::AskHistory { .. }
+        | GuildAction::AskCandidates(_)
+        | GuildAction::Vote { .. } => Vec::new(),
     }
 }
 
@@ -291,12 +353,19 @@ mod tests {
         let of_master = [
             GuildLine::Promote,
             GuildLine::Disband,
+            GuildLine::HandOver,
             GuildLine::Prize,
+            GuildLine::Elect,
             GuildLine::Storage,
             GuildLine::History,
         ];
         assert_eq!(GuildLine::of(&roster, "Master"), of_master);
-        let of_member = [GuildLine::Leave, GuildLine::Storage, GuildLine::History];
+        let of_member = [
+            GuildLine::Leave,
+            GuildLine::Elect,
+            GuildLine::Storage,
+            GuildLine::History,
+        ];
         assert_eq!(GuildLine::of(&roster, "Grunt"), of_member);
     }
 

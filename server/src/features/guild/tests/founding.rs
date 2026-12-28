@@ -1,6 +1,8 @@
 //! Founding a guild and disbanding it.
 
 use super::*;
+use crate::outfit::SUIT_SLOT;
+use crate::store::Item;
 
 /// Hero pays, is the master in the answer's record, where it is not in the game
 /// yet, and then it is; Kiro sees Hero's guild. As captured but for the level,
@@ -50,6 +52,9 @@ fn who_may_not_found_a_guild_is_told_why() {
     kiros.gold = 500_000;
     told(&mut world, kiro.0);
     refuses(&mut world, kiro, "Another", 0x4C17);
+    let kiros = &mut world.player_mut(kiro_uid).unwrap().character;
+    kiros.equipment = vec![Item::one(SUIT_SLOT, 1)];
+    refuses(&mut world, kiro, "Another", 0x4C57);
 
     let heros = &mut world.player_mut(hero_uid).unwrap().character;
     heros.gold = 499_999;

@@ -6992,7 +6992,8 @@ mod test {
         assert_eq!(back, body);
     }
 
-    /// The code and one byte [F OpenVSRO, e404152d5].
+    /// The code and one byte.
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
     #[test]
     fn a_world_ends_in_so_many_minutes() {
         let body = Bytes::from_static(&[0x1A, 0x0C, 10]);

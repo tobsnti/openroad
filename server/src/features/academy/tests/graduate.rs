@@ -29,11 +29,6 @@ fn graduated(member: u8, by_itself: bool) -> (u16, Vec<u8>) {
     update(4, &[member, 0, 0, 0, by_itself.into()])
 }
 
-/// 0x3C80 type 5 with the honor points of `member`.
-fn honor(member: u8, points: u8) -> (u16, Vec<u8>) {
-    update(5, &[member, 0, 0, 0, 3, points, 0, 0, 0])
-}
-
 /// How many graduated from academy 1, and the points for what they thought of it.
 fn merits(world: &World) -> (u32, i32) {
     let academy = academy(world, 1);

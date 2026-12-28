@@ -35,7 +35,7 @@ use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::npcs::{request_talk, TalkOption};
 use crate::plugins::hud::game_window;
-use crate::plugins::hud::npc_dialog::academy::{self, FoundAcademy};
+use crate::plugins::hud::npc_dialog::academy::{self, FoundAcademy, KeeperLines};
 use crate::plugins::hud::npc_dialog::guild::GuildLine;
 use crate::plugins::hud::npc_dialog::job::{guild_of, reward_text, JobLine};
 use crate::plugins::hud::npc_dialog::model::{
@@ -155,7 +155,7 @@ pub fn sync_dialog_window(
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
-    mut could_found: Local<bool>,
+    mut had_lines: Local<KeeperLines>,
     mut commands: Commands,
 ) {
     let ui_strings = &tables.ui_strings;
@@ -169,8 +169,8 @@ pub fn sync_dialog_window(
     let own = player.single().ok();
     let job_guild = guild_of(offers);
     let job_changed = job_guild.is_some() && own.as_ref().is_some_and(|own| own.is_changed());
-    let can_found = academy::can_found(&academy_roster, &vitals);
-    let academy_changed = std::mem::replace(&mut *could_found, can_found) != can_found;
+    let keeper_lines = KeeperLines::of(&academy_roster, &vitals);
+    let academy_changed = std::mem::replace(&mut *had_lines, keeper_lines) != keeper_lines;
     if !(state.is_changed() || guild_changed || job_changed || academy_changed) {
         return;
     }
@@ -335,9 +335,18 @@ pub fn sync_dialog_window(
                         }
                         // data-derived options: only offer what the tables
                         // actually back (label always matches the action)
-                        // The store of an NPC for guilds is for their members
+                        // Warehouse keepers follow the NPC_*_WAREHOUSE*
+                        // codename convention (same style of gate as the
+                        // FERRY test above)
+                        let has_storage = codename.is_some_and(|c| c.contains("WAREHOUSE"));
+                        // The store of an NPC for guilds is for their members, and a
+                        // warehouse keeper's for who leads an academy
                         // [F OpenVSRO, e404152d5].
-                        if has_shop && !guild_lines.contains(&GuildLine::Found) {
+                        let is_for_player = match has_storage {
+                            true => keeper_lines.store,
+                            false => !guild_lines.contains(&GuildLine::Found),
+                        };
+                        if has_shop && is_for_player {
                             let (key, fallback) = match offers.contains(&ROBBED_GOODS) {
                                 true => ("UIIT_STT_STOLEN_GOODS_SELL", "Sell stolen items"),
                                 false => ("UIIT_STT_NPC_CHATTING_WND_SHOP", "Trade in the shop."),
@@ -353,10 +362,6 @@ pub fn sync_dialog_window(
                             };
                             lines.push((label, DialogAction::Option(TalkOption::Teleport), true));
                         }
-                        // data-derived like shop/teleport: warehouse keepers
-                        // follow the NPC_*_WAREHOUSE* codename convention
-                        // (same style of gate as the FERRY test above)
-                        let has_storage = codename.is_some_and(|c| c.contains("WAREHOUSE"));
                         if has_storage {
                             lines.push((
                                 ui(
@@ -367,7 +372,7 @@ pub fn sync_dialog_window(
                                 true,
                             ));
                         }
-                        if has_storage && can_found {
+                        if has_storage && keeper_lines.founding {
                             let (key, fallback) = academy::LABEL;
                             lines.push((ui(key, fallback), DialogAction::Academy, true));
                         }

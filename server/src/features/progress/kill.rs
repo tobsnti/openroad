@@ -11,6 +11,7 @@
 use packets::agent::ingame::CharacterDied;
 
 use super::level::{gain, gain_with};
+use crate::boosts::Value;
 use crate::features::combat::api as combat;
 use crate::refdata::MonsterRef;
 use crate::registrar::{Death, Registrar};
@@ -59,8 +60,9 @@ pub(crate) fn shares(world: &World, uid: u32) -> Vec<Share> {
     shares
 }
 
-/// Monster `uid` died: who has a share in it gains its EXP and SP-EXP, and what the
-/// modules add ([`World::kill_bonus`]).
+/// Monster `uid` died: who has a share in it gains its EXP and SP-EXP, with the percents
+/// that items add to them ([`Value::Exp`]) and what the modules add
+/// ([`World::kill_bonus`]).
 fn killed(world: &mut World, uid: u32) {
     let Some(data) = world.monster(uid).map(|monster| monster.data) else {
         return;
@@ -72,7 +74,9 @@ fn killed(world: &mut World, uid: u32) {
         };
         let mob_exp = world.refdata().levels().mob_exp(c.level).unwrap_or(0);
         let (exp, sp_exp) = exp_and_sp(&data, share.damage, c.level, &c.masteries, mob_exp);
-        let gain = [exp, sp_exp].map(|gain| times(gain, share.factor));
+        let boosts = world.boosts(share.uid);
+        let gain = [(exp, Value::Exp), (sp_exp, Value::SkillExp)]
+            .map(|(gain, value)| boosts.on(value, times(gain, share.factor) as f32) as u32);
         gains.push((share, gain));
     }
     // Only now, for a level-up would change the shares of the others.
@@ -143,9 +147,9 @@ fn times(gain: u32, factor: f32) -> u32 {
 ///   times the share, the level factors and the mastery factor for SP; at
 ///   least 1.
 ///
-/// The original also counts its EXP rate, items and events that add, and the
-/// play time; this server has none of them. It keeps the original's
-/// single-precision values where it stores them.
+/// The original also counts its EXP rate, events that add, and the play time;
+/// this server has none of them. It keeps the original's single-precision
+/// values where it stores them.
 fn exp_and_sp(
     monster: &MonsterRef,
     share: f32,

@@ -41,7 +41,7 @@ use crate::plugins::skybox::Skybox;
 
 /// One terrain block: 16 tiles of 20 units, the same extent
 /// `terrain::water_patch_mesh` builds its quad from.
-const BLOCK_SIZE: f32 = REGION_SIZE / 6.0;
+pub(super) const BLOCK_SIZE: f32 = REGION_SIZE / 6.0;
 
 /// Tint the view and collapse its sight distance while the camera is under
 /// water. Runs after [`apply_environment`](super::apply_environment), which
