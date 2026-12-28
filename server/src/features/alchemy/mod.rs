@@ -1,6 +1,7 @@
 //! Alchemy: an elixir strengthens equipment (0x7150), an attribute stone gives one
-//! of its white values another roll, a magic stone gives it a blue value (0x7151), and
-//! equipment can be taken apart (0x7157, [`apart`]). The checks, their order and their
+//! of its white values another roll, a magic stone gives it a blue value (0x7151),
+//! either may change another value too ([`assimilation`]), and equipment can be taken
+//! apart (0x7157, [`apart`]). The checks, their order and their
 //! codes, the chance, the price of a failure and the order of the packets are the
 //! original's [F OpenVSRO, 3fd41c714], as far as this server has what they read: its
 //! items carry no stones that help a fuse or soften its failure and are not rented,
@@ -15,6 +16,7 @@
 
 mod answer;
 mod apart;
+mod assimilation;
 mod attribute;
 mod codes;
 mod fuse;

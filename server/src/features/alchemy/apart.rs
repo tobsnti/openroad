@@ -3,8 +3,8 @@
 //! the checks, their codes, the numbers, the chances and the order of the packets are
 //! the original's [F OpenVSRO, e404152d5].
 //!
-//! Two things are missing here: the stones come without a plus, and nothing comes of
-//! the original's grade of an item, whose table the game data do not have.
+//! One thing is missing here: nothing comes of the original's grade of an item, whose
+//! table the game data do not have.
 
 use fastrand::Rng;
 use packets::agent::alchemy::{
@@ -15,6 +15,7 @@ use sro_textdata::itemdata::{ItemDataRow, RONDO};
 use sro_textdata::magicoption::{NOT_REPARABLE, REPAIR};
 
 use super::answer::{take, tell_left};
+use super::assimilation::new_stone;
 use super::codes::{
     AVATAR, MORE_THAN_ONE, NASRUN, NOTHING_THERE, NOTHING_TO_TAKE_APART, NOT_ENOUGH_RONDO,
     NOT_EQUIPMENT, NOT_POSSIBLE, NO_BAG_SLOT, NO_ROOM_IN_THE_BAG, REINFORCED, UNREPAIRABLE,
@@ -165,7 +166,7 @@ pub(super) fn made(
         let stones = refdata.drops().items(kind, 0, degree);
         for _ in 0..count.min(MOST_STONES) {
             let at = weighted(stones.iter().map(|stone| stone.weight as f32), dice);
-            made.extend(at.map(|at| Item::new(0, stones[at].item, 1)));
+            made.extend(at.map(|at| new_stone(stones[at].item, &[2, 3], refdata, dice)));
         }
     }
     Some(made)

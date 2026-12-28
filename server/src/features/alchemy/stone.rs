@@ -4,6 +4,7 @@ use packets::agent::alchemy::{AlchemyReinforceResponse, ALCHEMY_ERROR_STONE_FAIL
 use sro_textdata::itemdata::ItemDataRow;
 
 use super::answer::{changed, ran, refuse};
+use super::assimilation::assimilate;
 use super::codes::{ELIXIR_NOT_LOADED, EQUIPMENT_NOT_LOADED};
 use super::stuff::find;
 use super::Work;
@@ -17,7 +18,7 @@ type Effect =
     fn(Item, &ItemDataRow, &ItemDataRow, &RefData, &mut fastrand::Rng) -> Result<Option<Item>, u16>;
 
 /// Runs the stone of `work` for the character `uid`. It is used up whether it takes or
-/// not, but not if it is refused, and the item never suffers.
+/// not, but not if it is refused, and the item is never destroyed.
 pub(super) fn run(world: &mut World, session: SessionId, uid: u32, work: Work, effect: Effect) {
     let Work { kind, stuff, .. } = work;
     let mut dice = world.chance().fork();
@@ -25,8 +26,9 @@ pub(super) fn run(world: &mut World, session: SessionId, uid: u32, work: Work, e
     let refdata = world.refdata();
     let find = |serial, or| find(serial, bag, refdata).ok_or(or);
     let used = find(stuff.equipment, EQUIPMENT_NOT_LOADED).and_then(|(equipment, row)| {
-        let (_, stone) = find(stuff.stone, ELIXIR_NOT_LOADED)?;
-        effect(equipment, row, stone, refdata, &mut dice)
+        let (Item { plus, .. }, stone) = find(stuff.stone, ELIXIR_NOT_LOADED)?;
+        let made = effect(equipment, row, stone, refdata, &mut dice)?;
+        Ok(made.map(|made| assimilate(made, row, stone, plus, refdata, &mut dice)))
     });
     let ack = match used {
         Ok(Some(equipment)) => changed(world, uid, true, equipment),

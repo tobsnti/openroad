@@ -100,6 +100,6 @@ fn share(row: &ItemDataRow, plus: u8) -> u8 {
 }
 
 /// The four bytes in `Param<n>` of `row`, the highest first.
-fn packed(row: &ItemDataRow, n: usize) -> [u8; 4] {
+pub(super) fn packed(row: &ItemDataRow, n: usize) -> [u8; 4] {
     (row.param(n).unwrap_or(0) as u32).to_be_bytes()
 }

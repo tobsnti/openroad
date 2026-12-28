@@ -3,6 +3,7 @@
 //! is the original's [F OpenVSRO, 3fd41c714].
 
 mod apart;
+mod assimilation;
 mod magic;
 mod stones;
 
