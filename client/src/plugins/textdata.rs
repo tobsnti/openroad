@@ -322,7 +322,7 @@ impl ClientSkillGroups {
         self.0
             .as_ref()
             .and_then(|t| t.branch_for(mastery, basic_group))
-            .map(|branch| format!("media://{}", branch.icon))
+            .map(|branch| sro_textdata::media_path(&branch.icon))
     }
 }
 
