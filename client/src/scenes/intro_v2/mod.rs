@@ -27,6 +27,7 @@ use assets::IntroV2Assets;
 use scene_data::{
     ActiveCharSelectSceneV2, ActiveIntroSceneV2, DesiredCharSelectSceneV2, DesiredIntroSceneV2,
 };
+use sro_ui::windows::{UiAppExt, WindowLook};
 
 pub mod assets;
 pub mod captcha;
@@ -37,6 +38,7 @@ pub mod dev_fast_login;
 pub mod error_text;
 pub mod fade;
 pub mod login_form;
+pub mod login_window;
 pub mod net;
 pub mod region_select;
 pub mod scene_data;
@@ -107,6 +109,11 @@ impl Plugin for IntroV2ScenePlugin {
             // condition reads it. `recut/09` never registered it, which is a
             // parameter-validation panic `make ci` cannot see.
             .init_resource::<server_select::ShardListScroll>()
+            // the login form is a window of the window service, built from the
+            // player's `pstitle.txt` (`login_window`)
+            .init_resource::<login_window::LoginScreen>()
+            .add_window::<login_window::LoginWindow>()
+            .add_observer(login_window::wire_login)
             .add_systems(
                 OnEnter(SceneState::IntroV2),
                 (
@@ -137,6 +144,7 @@ impl Plugin for IntroV2ScenePlugin {
             .add_systems(
                 OnEnter(IntroV2State::LoginForm),
                 (
+                    login_window::open_login,
                     fade::show_screen::<login_form::LoginFormRoot>,
                     fade::hide_screen::<splash::SplashRoot>,
                     net::reenable_connect_button,
@@ -412,7 +420,11 @@ impl Plugin for IntroV2ScenePlugin {
             )
             .add_systems(
                 OnExit(SceneState::IntroV2),
-                (disable_camera::<CinematicCamera>, cleanup),
+                (
+                    disable_camera::<CinematicCamera>,
+                    cleanup,
+                    login_window::close_login,
+                ),
             );
     }
 }
@@ -454,9 +466,14 @@ fn spawn_chrome(
     commands
         .spawn_scene(splash::splash_logo(&assets))
         .insert((UiTargetCamera(camera), IntroV2Ui));
-    commands
-        .spawn_scene(login_form::login_form(&assets, &fonts))
-        .insert((UiTargetCamera(camera), IntroV2Ui));
+    // the font of the windows the window service builds in the intro
+    commands.insert_resource(WindowLook {
+        font: TextFont {
+            font: fonts.nine.clone().into(),
+            ..default()
+        },
+        scale: 1.0,
+    });
     commands
         .spawn_scene(server_select::server_window(&assets, &fonts, &ui_strings))
         .insert((UiTargetCamera(camera), IntroV2Ui));
