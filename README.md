@@ -169,6 +169,8 @@ make run launcher
 Launcher environment (optional):
 - `DISCORD_URL` and `YOUTUBE_URL` for the footer buttons.
 - `NEWS_JSON_URL` base HTTP URL (or a local folder) where `news.json` and `posts/*.md` live.
+- `OPENROAD_CLIENT` the client program Start runs; by default `client` next to
+  the launcher program.
 - `OPENROAD_FILM=<dir>` records the launcher frame by frame for a film; see
   [docs/launcher-film.md](docs/launcher-film.md).
 

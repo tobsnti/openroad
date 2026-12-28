@@ -7,7 +7,8 @@ use iced::widget::markdown;
 use serde::Deserialize;
 
 use std::env;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use bevy_pk2::prelude::Archive;
 
@@ -159,10 +160,7 @@ struct NewsIndexItem {
 fn update(state: &mut Launcher, message: Message) -> Task<Message> {
     let _ = state;
     match message {
-        Message::Start => {
-            // TODO: launch the game client process.
-            Task::none()
-        }
+        Message::Start => start_client(),
         Message::Exit => exit(),
         Message::OpenSite => {
             match utils::get_env_url("SITE_URL") {
@@ -256,9 +254,7 @@ fn update(state: &mut Launcher, message: Message) -> Task<Message> {
                     LauncherButtonKind::Start if state.film.is_some() => {
                         return exit();
                     }
-                    LauncherButtonKind::Start => {
-                        utils::show_error("Start is not implemented yet.");
-                    }
+                    LauncherButtonKind::Start => return start_client(),
                 }
             }
             Task::none()
@@ -291,6 +287,29 @@ fn update(state: &mut Launcher, message: Message) -> Task<Message> {
             if let Some(film) = &state.film {
                 film.save(n, &shot);
             }
+            Task::none()
+        }
+    }
+}
+
+/// Starts the game and closes the launcher, as the original's does. The client
+/// is `OPENROAD_CLIENT`, or else the `client` program next to the launcher;
+/// it inherits the launcher's working directory and environment.
+fn start_client() -> Task<Message> {
+    let client = env::var_os("OPENROAD_CLIENT")
+        .map(PathBuf::from)
+        .or_else(|| {
+            let exe = env::current_exe().ok()?;
+            Some(exe.with_file_name(format!("client{}", env::consts::EXE_SUFFIX)))
+        });
+    let Some(client) = client else {
+        utils::show_error("Cannot find the client: set OPENROAD_CLIENT.");
+        return Task::none();
+    };
+    match Command::new(&client).spawn() {
+        Ok(_) => exit(),
+        Err(e) => {
+            utils::show_error(&format!("Cannot start {}: {e}", client.display()));
             Task::none()
         }
     }

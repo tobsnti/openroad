@@ -18,7 +18,8 @@ cargo run -p launcher
   - at 3 s it opens the second notice,
   - at 6.5 s the pointer goes onto Start,
   - at 7.5 s Start is pressed,
-  - at 8 s Start is released, and the launcher closes.
+  - at 8 s Start is released, and the launcher closes. In film mode Start
+    does not start the client.
 
   The film then goes on with the client's own recorder.
 - Take the notices from a local folder (or from our local server), never from
