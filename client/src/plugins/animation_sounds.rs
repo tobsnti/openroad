@@ -52,17 +52,16 @@ use bevy::audio::{
     AudioPlayer, AudioSinkPlayback, PlaybackSettings, SpatialAudioSink, SpatialListener,
     SpatialScale, Volume,
 };
-use bevy::camera::RenderTarget;
 use bevy::ecs::hierarchy::ChildOf;
 use bevy::prelude::{
-    Camera, Camera3d, Commands, Component, Entity, GlobalTransform, IntoScheduleConfigs, Message,
-    MessageReader, Name, Or, Query, Res, Single, Transform, With, Without,
+    Commands, Component, Entity, GlobalTransform, IntoScheduleConfigs, Message, MessageReader,
+    Name, Or, Query, Res, Single, Transform, With, Without,
 };
 use bevy::transform::TransformSystems;
 
 use crate::commands::{AnimationLibrary, AnimationSounds};
 use crate::plugins::animation_culling::PausedAnimationGraph;
-use crate::plugins::effects::systems::main_world_camera;
+use crate::plugins::camera::{main_world_camera, WorldCameras};
 use crate::plugins::player::Player;
 use crate::plugins::settings::options::GameOptions;
 
@@ -133,7 +132,7 @@ fn ears() -> SpatialListener {
 /// character (login, character selection) it is at the camera.
 fn place_ear(
     player: Query<&Transform, (With<Player>, Without<SpatialListener>)>,
-    cameras: Query<(&Camera, &RenderTarget, &GlobalTransform), With<Camera3d>>,
+    cameras: WorldCameras,
     mut ear: Single<&mut Transform, With<SpatialListener>>,
 ) {
     let Some(camera) = main_world_camera(&cameras) else {
@@ -385,6 +384,7 @@ mod test {
     use crate::assets::bsr::resource::SoundModEntry;
     use crate::commands::AnimationLibraryEntry;
     use bevy::audio::{AudioSink, AudioSource};
+    use bevy::camera::{Camera, Camera3d, RenderTarget};
     use bevy::prelude::{AssetApp, AssetPlugin, MinimalPlugins, Vec3, World};
     use bevy::window::WindowRef;
     use rodio::buffer::SamplesBuffer;

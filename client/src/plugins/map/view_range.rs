@@ -20,6 +20,7 @@
 use bevy::camera::visibility::VisibilityRange;
 use bevy::prelude::*;
 
+use crate::plugins::camera::{main_world_camera, WorldCameras};
 use crate::plugins::config::graphics::{ObjectLodSettings, ViewSettings};
 use crate::plugins::config::ClientConfig;
 use crate::plugins::map::terrain::{REGION_SIZE, UNLOAD_BUFFER};
@@ -223,7 +224,7 @@ pub struct SightCulled;
 pub fn cull_distant_characters(
     mut commands: Commands,
     config: Res<ClientConfig>,
-    cameras: Query<(&Camera, &bevy::camera::RenderTarget, &GlobalTransform), With<Camera3d>>,
+    cameras: WorldCameras,
     mut characters: Query<(
         Entity,
         &GlobalTransform,
@@ -237,8 +238,7 @@ pub fn cull_distant_characters(
         range if range > 0.0 => range.max(MIN_CHARACTER_DISTANCE),
         _ => 0.0,
     };
-    let camera = crate::plugins::effects::systems::main_world_camera(&cameras)
-        .map(GlobalTransform::translation);
+    let camera = main_world_camera(&cameras).map(GlobalTransform::translation);
     for (entity, global, kind, mut visibility, culled) in &mut characters {
         if *kind == RemoteEntity::Item {
             continue;
