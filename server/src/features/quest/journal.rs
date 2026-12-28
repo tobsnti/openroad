@@ -1,7 +1,8 @@
 //! What a character did for its quests: which it took, how many of their
-//! monsters it killed, and how often it finished which.
+//! monsters it killed, to which of their NPCs it went, and how often it finished
+//! which.
 //!
-//! Idea: how far a quest is follows from its kills and from what lies in the
+//! Idea: how far a quest is follows from that and from what lies in the
 //! character's bag, so it is not kept.
 
 use std::collections::BTreeMap;
@@ -10,12 +11,13 @@ use packets::agent::character_data::{
     ActiveQuest, QuestObjective, OBJECTIVE_DONE, OBJECTIVE_OPEN, QUEST_HAS_NPCS,
     QUEST_HAS_OBJECTIVES, QUEST_HAS_STATE,
 };
-use packets::agent::quest::{QuestJournalUpdate, QUEST_UPDATE_ADD, QUEST_UPDATE_END};
+use packets::agent::quest::{QuestJournalUpdate, QuestNotice, QUEST_UPDATE_ADD, QUEST_UPDATE_END};
 use packets::Packet;
 
-use super::quest;
+use super::news::news;
+use super::{quest, text};
 use crate::persist::Kept;
-use crate::quests::{Goal, Quest};
+use crate::quests::{Goal, Quest, Text};
 use crate::registrar::Registrar;
 use crate::store::{Character, Item};
 use crate::world::World;
@@ -38,9 +40,8 @@ pub(super) struct Journals(pub Kept<Journal>);
 
 #[derive(Clone, Default)]
 pub(super) struct Journal {
-    /// The quests it took and has not finished: how many monsters it killed for
-    /// each goal, by the goal's number.
-    pub taken: BTreeMap<u32, Kills>,
+    /// The quests it took and has not finished, and what it did for each.
+    pub taken: BTreeMap<u32, Deeds>,
     /// How often it finished a quest.
     pub finished: BTreeMap<u32, u32>,
 }
@@ -51,17 +52,13 @@ impl Journal {
         self.finished.get(&id).copied().unwrap_or(0)
     }
 
-    /// How far the character is with each goal of `quest`, if it took it: the
-    /// monsters it killed for it, or the pieces in its `bag`.
+    /// How far the character is with each goal of `quest`, if it took it: what it
+    /// did for it, or the pieces in its `bag`.
     pub fn counts(&self, quest: &Quest, bag: &[Item]) -> Option<Vec<u32>> {
-        let kills = self.taken.get(&quest.id)?;
-        let pieces = |item| {
-            let stacks = bag.iter().filter(|held| held.ref_id == item);
-            stacks.map(|held| u32::from(held.count)).sum()
-        };
-        let count = |(number, goal): (u8, &Goal)| match goal.item {
-            Some(item) => pieces(item),
-            None => kills.get(&number).copied().unwrap_or(0),
+        let deeds = self.taken.get(&quest.id)?;
+        let count = |(number, goal): (u8, &Goal)| match goal.item() {
+            Some(item) => pieces(bag, item),
+            None => deeds.get(&number).copied().unwrap_or(0),
         };
         Some(goals(quest).map(count).collect())
     }
@@ -74,15 +71,14 @@ impl Journal {
     }
 }
 
-/// How many monsters a character killed for a quest, by the number of the goal.
-pub(super) type Kills = BTreeMap<u8, u32>;
+/// What a character did for a quest, by the numbers of the goals: how many monsters it
+/// killed, and 1 where it was with the NPC.
+pub(super) type Deeds = BTreeMap<u8, u32>;
 
-/// How often the character `uid` finished the quest `id`.
-pub(super) fn times(world: &World, uid: u32, id: u32) -> u32 {
-    let journal = world
-        .player(uid)
-        .and_then(|player| world.state::<Journals>().0.get(player.character.id));
-    journal.map_or(0, |journal| journal.times(id))
+/// How many pieces of `item` there are in the `bag`.
+pub(super) fn pieces(bag: &[Item], item: u32) -> u32 {
+    let stacks = bag.iter().filter(|held| held.ref_id == item);
+    stacks.map(|held| u32::from(held.count)).sum()
 }
 
 /// The state of the quest `id`, if the character `uid` took it and has not
@@ -141,7 +137,8 @@ fn taken(world: &World, character: &Character) -> Vec<ActiveQuest> {
 }
 
 /// A quest that a character finished `times` before, with how far it is with each
-/// goal now ([`Journal::counts`]). Once it has all, it is named the NPC to go to.
+/// goal now ([`Journal::counts`]). It is named the NPCs that it is still sent to, and
+/// once it has all, the one that pays.
 pub(super) fn record(quest: &Quest, times: u32, counts: &[u32]) -> ActiveQuest {
     let lines = goals(quest).zip(counts);
     let objectives = lines.map(|((number, goal), &count)| QuestObjective {
@@ -165,10 +162,18 @@ pub(super) fn record(quest: &Quest, times: u32, counts: &[u32]) -> ActiveQuest {
     let mut lines = record.objectives.iter();
     if lines.all(|line| line.state == OBJECTIVE_DONE) {
         record.state = Some(DONE);
+        record.target_npcs = vec![quest.payer];
+    } else {
+        if counts.iter().any(|&count| count > 0) {
+            record.state = Some(RUNNING);
+        }
+        let ways = quest.goals.iter().zip(counts);
+        let ways = ways.filter(|(_, &count)| count == 0);
+        let npcs = ways.filter_map(|(goal, _)| Some(goal.visit()?.npc));
+        record.target_npcs = npcs.collect();
+    }
+    if !record.target_npcs.is_empty() {
         record.quest_type |= QUEST_HAS_NPCS;
-        record.target_npcs = vec![quest.npc];
-    } else if counts.iter().any(|&count| count > 0) {
-        record.state = Some(RUNNING);
     }
     record
 }
@@ -181,15 +186,44 @@ pub(super) fn take(world: &mut World, uid: u32, id: u32) {
     let (character, session) = (player.character.id, player.session);
     let journal = world.state::<Journals>().0.get(character);
     let mut journal = journal.cloned().unwrap_or_default();
-    let kills = goals(quest).map(|(number, _)| (number, 0)).collect();
-    journal.taken.insert(id, kills);
+    let deeds = goals(quest).map(|(number, _)| (number, 0)).collect();
+    journal.taken.insert(id, deeds);
     let update = QuestJournalUpdate {
         kind: QUEST_UPDATE_ADD,
         quest_id: id,
         quest: journal.record(quest, &player.character.bag),
     };
+    let sent = text(quest, Text::Sent);
     world.state_mut::<Journals>().0.insert(character, journal);
     world.send(session, Packet::QuestJournalUpdate(update));
+    if let Some(text) = sent {
+        world.send(session, QuestNotice { text }.into());
+    }
+}
+
+/// The character `uid` did something for the quest `id`, which `change` notes. Its
+/// client is told how far the quest is now.
+pub(super) fn advance(world: &mut World, uid: u32, id: u32, change: impl Fn(&Quest, &mut Deeds)) {
+    let (Some(player), Some(quest)) = (world.player(uid), quest(world, id)) else {
+        return;
+    };
+    let (session, character) = (player.session, &player.character);
+    let Some(journal) = world.state::<Journals>().0.get(character.id) else {
+        return;
+    };
+    let mut journal = journal.clone();
+    let before = journal.counts(quest, &character.bag);
+    if let Some(deeds) = journal.taken.get_mut(&id) {
+        change(quest, deeds);
+    }
+    let after = journal.counts(quest, &character.bag);
+    let told = before.zip(after);
+    let told = told.map(|(before, after)| news(quest, journal.times(id), &before, &after));
+    let character = character.id;
+    world.state_mut::<Journals>().0.insert(character, journal);
+    for packet in told.into_iter().flatten() {
+        world.send(session, packet);
+    }
 }
 
 /// The quest `id`, which the character `uid` took, is finished.

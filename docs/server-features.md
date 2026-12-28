@@ -484,26 +484,32 @@ r.on_talk_end(on_talk_end); // fn(&mut World, uid: u32, npc: u32)
 
 ## Which quests there are
 
-What a quest asks and gives stands in the user's own files. `server/src/quests.rs` reads it, and
-`server/src/features/quest/` plays every quest by the same rules: no quest has code of its own.
+What a quest asks and gives stands in the user's own files. `server/src/quests/read.rs` reads it,
+and `server/src/features/quest/` plays every quest by the same rules: no quest has code of its own.
+A line of its journal is a `Task`: kills, pieces of what monsters drop, or a visit to an NPC.
 
-To give another quest that asks for kills or for what monsters drop:
+To give another quest that asks for one of these:
 
 1. Add its code name to `server/data/quests.tsv`, with `-` in the other columns. Its NPC and its
    items go by that name, or the NPC by its own name in the text. The description names the
-   monsters.
-2. Run the test `the_users_quests_can_be_given` with the user's files (`OPENROAD_TEXTDATA_DIR`,
+   monsters. If it names none, the quest sends to the other NPC that the description names, and that
+   one pays for it. The items of the quest are then what the first one hands over for it.
+2. If it sends to several, or back, add a row for each visit to `server/data/quest_visits.tsv`: what
+   the NPC takes and gives, and the numbers of what it says.
+3. Run the test `the_users_quests_can_be_given` with the user's files (`OPENROAD_TEXTDATA_DIR`,
    `--ignored`). It fails if the texts leave something open, such as which monsters count, or if
    what they name is not in the world. It also fails if the quest follows one that is not in the
    list. The server does not start with such a quest, either.
-3. Read what the NPC says in the user's files. The server goes by the number of these texts, so six
-   or seven in another order need an entry.
-4. Fill the column of whatever the texts have wrong. The head of the file says how.
-5. Play the quest from its offer to its reward.
+4. Read what the NPCs say in the user's files. The server goes by the number of these texts, so the
+   usual number of them in another order needs an entry.
+5. Fill the column of whatever the texts have wrong. The head of each file says how.
+6. Play the quest from its offer to its reward.
 
-Only the kills of a quest are stored. How far it is follows from them and from the items in the
-bag (`Journal::counts` in `journal.rs`), so there is no second place that could disagree. `news.rs`
-has what the client is told when that changes.
+Only what a character did for a quest is stored: its kills, and to whom it went. How far a quest is
+follows from that and from the items in the bag (`Journal::counts` in `journal.rs`), so there is no
+second place that could disagree. `news.rs` has what the client is told when that changes, and
+`matter` in `talk.rs` says what an NPC has to do with a quest of a character: the topic of its talk
+and what it says follow from it.
 
 A kill counts for the character whose last hit it was (`hunt.rs`). Whether it was an ordinary
 monster, a champion or a giant matters only where the list tells them apart. Without the tables of
@@ -511,14 +517,21 @@ monster, a champion or a giant matters only where the list tells them apart. Wit
 asks for falls from its monsters (`gather.rs`), for the same character and only as long as it needs
 more. How often is our own choice (`CHANCE`). The NPC takes every piece of it before it pays.
 
+An NPC that a quest sends to has nothing to say without what it is to be brought (`visit.rs`). What
+it takes makes room in the bag for what it gives. Whoever has too little room keeps all of it and
+can come back.
+
 In a party that shares its EXP and its items, the members near the killer take turns, for each quest
 on its own (`turns.rs`). A turn is over once a kill counted or a piece fell. Who needs nothing more
-is passed over.
+is passed over. Some quests are only for such a party: their NPC says so (`Text::Alone`).
 
-The NPC that gave a quest pays for it, once each time it is done (`reward.rs`). Items take slots of
+An NPC pays for a quest once each time it is done (`reward.rs`). Items take slots of
 their own in the bag. If it has too few free slots for all of them, the NPC says so and pays
 nothing, and the character can come back later. A quest that lets the character choose between
 items cannot be given yet.
+
+A character can give up a quest (`abandon.rs`). What it did for it is forgotten, and what it has for
+it goes out of the bag.
 
 How often a character can do a quest stands in its description, or else in a line of its own
 (`Quest::times`). The server keeps how often it was done and sends both with every record of the
