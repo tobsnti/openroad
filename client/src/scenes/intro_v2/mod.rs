@@ -34,6 +34,7 @@ pub mod captcha;
 pub mod char_buttons_window;
 pub mod char_delete_window;
 pub mod char_info_window;
+pub mod char_loading_window;
 pub mod character_create;
 pub mod character_select;
 pub mod chrome;
@@ -135,6 +136,10 @@ impl Plugin for IntroV2ScenePlugin {
             .init_resource::<char_buttons_window::CharButtons>()
             .add_window::<char_buttons_window::CharButtonsWindow>()
             .add_observer(char_buttons_window::wire_char_buttons)
+            // the loading screen while the world join is in flight (`char_loading_window`)
+            .init_resource::<char_loading_window::CharLoading>()
+            .add_window::<char_loading_window::CharLoadingWindow>()
+            .add_observer(char_loading_window::wire_char_loading)
             .add_systems(
                 OnEnter(SceneState::IntroV2),
                 (

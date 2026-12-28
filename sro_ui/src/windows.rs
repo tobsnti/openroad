@@ -143,8 +143,15 @@ impl UiAppExt for App {
                 register: W::REGISTER,
             },
         );
-        if W::PLACE == WindowPlace::ScreenCenter {
-            self.add_observer(center_on_screen::<W>);
+        match W::PLACE {
+            WindowPlace::Design => {}
+            WindowPlace::ScreenCenter => {
+                self.add_observer(center_on_screen::<W>);
+            }
+            WindowPlace::Contain => {
+                self.add_observer(contain_on_screen::<W>);
+                self.add_systems(Update, scale_contained::<W>);
+            }
         }
         self.add_systems(Update, crate::apply::apply_bind::<W>)
     }
@@ -255,6 +262,58 @@ fn center_on_screen<W: WindowSpec>(
     node.top = Val::Percent(50.0);
     node.margin.left = Val::Px(x - w / 2.0);
     node.margin.top = Val::Px(y - h / 2.0);
+}
+
+/// A contained window stands in the middle of the screen at its built size;
+/// [`scale_contained`] scales it from there.
+fn contain_on_screen<W: WindowSpec>(
+    add: On<Add<WindowRoot>>,
+    roots: Query<&WindowRoot>,
+    mut nodes: Query<&mut Node>,
+    mut commands: Commands,
+) {
+    let (Ok(WindowRoot(id)), Ok(mut node)) = (roots.get(add.entity), nodes.get_mut(add.entity))
+    else {
+        return;
+    };
+    if *id != W::ID {
+        return;
+    }
+    let (Val::Px(w), Val::Px(h)) = (node.width, node.height) else {
+        return;
+    };
+    node.left = Val::Percent(50.0);
+    node.top = Val::Percent(50.0);
+    node.margin.left = Val::Px(-w / 2.0);
+    node.margin.top = Val::Px(-h / 2.0);
+    commands.entity(add.entity).insert(UiTransform::IDENTITY);
+}
+
+/// How much a box of `size` grows to fit `target`: the smaller of the two
+/// ratios, so all of it shows and the other axis keeps bars.
+fn contain_scale(target: Vec2, size: Vec2) -> f32 {
+    (target / size).min_element()
+}
+
+/// `target` is the UI target's logical size over `UiScale`, the space the
+/// window's `Val::Px` live in.
+fn scale_contained<W: WindowSpec>(
+    mut roots: Query<(
+        &WindowRoot,
+        &Node,
+        &bevy::ui::ComputedUiRenderTargetInfo,
+        &mut UiTransform,
+    )>,
+) {
+    for (WindowRoot(id), node, target, mut transform) in &mut roots {
+        let (true, Val::Px(w), Val::Px(h)) = (*id == W::ID, node.width, node.height) else {
+            continue;
+        };
+        let scale = Vec2::splat(contain_scale(target.logical_size(), Vec2::new(w, h)));
+        if transform.scale != scale {
+            transform.scale = scale;
+        }
+    }
 }
 
 fn close_windows(mut stack: ResMut<WindowStack>, mut commands: Commands) {
@@ -408,6 +467,35 @@ mod tests {
             place(Some(rect(0, 0, 300, 317)), rect(0, 0, 254, 0)),
             rect(385, 225, 254, 317)
         );
+    }
+
+    /// Every control of the original's loading screen (pscharacterselect.txt
+    /// section `Select`: the art, GDR_LOADINGFRAME, GDR_LOADING_STA) stays on
+    /// screen, also with a `UiScale` of 1.5.
+    #[test]
+    fn a_contained_window_shows_all_of_it() {
+        let size = Vec2::new(1600.0, 1200.0);
+        let controls = [
+            Rect::new(0.0, 0.0, 1600.0, 1200.0),
+            Rect::new(241.0, 973.0, 241.0 + 1121.0, 973.0 + 64.0),
+            Rect::new(268.0, 1025.0, 268.0 + 252.0, 1025.0 + 35.0),
+        ];
+        for screen in [(1920.0, 1080.0), (2560.0, 1080.0), (1024.0, 768.0)] {
+            for ui_scale in [1.0, 1.5] {
+                let target = Vec2::from(screen) / ui_scale;
+                let k = contain_scale(target, size);
+                for control in controls {
+                    let on_screen = |p: Vec2| target / 2.0 + (p - size / 2.0) * k;
+                    let (min, max) = (on_screen(control.min), on_screen(control.max));
+                    let inside =
+                        |p: Vec2| p.cmpge(Vec2::splat(-0.01)).all() && p.cmple(target + 0.01).all();
+                    assert!(
+                        inside(min) && inside(max),
+                        "{screen:?} x{ui_scale}: {control:?}"
+                    );
+                }
+            }
+        }
     }
 
     /// A class layout resolves through class_layouts.tsv.
