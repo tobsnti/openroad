@@ -3,6 +3,7 @@
 use packets::agent::recall::RecallAnswer;
 
 use super::super::recall::{call, may_call};
+use crate::features::murder::testing::guilty;
 use crate::features::testing::{
     arrive, character, frames, of, opcodes, send, shard, steps, teleport, REGION,
 };
@@ -108,6 +109,18 @@ fn who_is_busy_does_not_come_and_may_still() {
     world.state_mut::<Occupation>().0 = 1;
     answer(&mut world, b, 1);
     assert_eq!(leaves(&mut world, b, 30), 1);
+}
+
+#[test]
+fn a_murderer_does_not_come() {
+    let (mut world, [_, (b, bela), (c, _)]) = called();
+    guilty(&mut world, bela, 10);
+    assert_eq!(answer(&mut world, b, 1), [(0xB031, vec![2, 0xC1, 0x18])]);
+    assert_eq!(answer(&mut world, c, 1)[0], heard());
+    assert_eq!(
+        [b, c].map(|session| leaves(&mut world, session, 30)),
+        [0, 1]
+    );
 }
 
 #[test]
