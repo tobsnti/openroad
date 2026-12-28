@@ -10,6 +10,7 @@ mod credit;
 mod damage;
 mod death;
 mod knockdown;
+mod leap;
 mod penalty;
 mod recovery;
 mod stance;
