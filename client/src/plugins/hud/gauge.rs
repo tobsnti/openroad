@@ -3,9 +3,7 @@
 //! built as scenes.
 
 use bevy::prelude::*;
-pub use sro_ui::gauge::{
-    anchor_edges, gauge_art_node, gauge_crop_node, gauge_fill_width, GaugeAnchor, GAUGE_ANCHOR,
-};
+pub use sro_ui::gauge::{anchor_edges, gauge_art_node, gauge_crop_node, gauge_fill_width};
 
 /// The art node of a gauge built by [`gauge`], so a site that repaints its art
 /// (the target window swaps monster/NPC bars) can reach the `ImageNode`
