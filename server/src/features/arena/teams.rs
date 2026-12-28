@@ -74,10 +74,15 @@ mod tests {
     fn the_best_meet_the_best() {
         let players = (0..19).map(|id| (id, 100 - id as u8)).collect();
         let (matches, left) = draw(players, &mut Rng::with_seed(1));
-        let [one] = &matches[..] else { panic!("{matches:?}") };
+        let [one] = &matches[..] else {
+            panic!("{matches:?}")
+        };
         let side = |side| one.members.iter().filter(move |(_, its)| *its == side);
         assert_eq!((one.size, one.levels, one.members.len()), (8, 6, 16));
-        assert_eq!([ArenaSide::A, ArenaSide::B].map(|its| side(its).count()), [8, 8]);
+        assert_eq!(
+            [ArenaSide::A, ArenaSide::B].map(|its| side(its).count()),
+            [8, 8]
+        );
         let first: Vec<ArenaSide> = one.members[..4].iter().map(|(_, side)| *side).collect();
         assert!(first[0] == first[3] && first[1] == first[2] && first[0] != first[1]);
         assert_eq!(left, [16, 17, 18]);
@@ -85,7 +90,12 @@ mod tests {
 
     #[test]
     fn from_level_51_a_match_needs_eight() {
-        let of = |count: u32, level| draw((0..count).map(|id| (id, level)).collect(), &mut Rng::with_seed(1));
+        let of = |count: u32, level| {
+            draw(
+                (0..count).map(|id| (id, level)).collect(),
+                &mut Rng::with_seed(1),
+            )
+        };
         assert_eq!(of(4, 50).0.len(), 1);
         assert_eq!(of(3, 50), (vec![], vec![0, 1, 2]));
         assert_eq!(of(7, 51), (vec![], (0..7).collect()));

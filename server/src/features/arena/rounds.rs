@@ -120,7 +120,9 @@ fn tick(world: &mut World) {
         }
     }
     let on = world.state::<Rounds>().on.iter();
-    let on: Vec<(ArenaKind, u64)> = on.map(|(kind, round)| (*kind, now - round.opened)).collect();
+    let on: Vec<(ArenaKind, u64)> = on
+        .map(|(kind, round)| (*kind, now - round.opened))
+        .collect();
     for (kind, since) in on {
         if tick::fires(since, STEPS_PER_SECOND) {
             second(world, kind, since / STEPS_PER_SECOND);

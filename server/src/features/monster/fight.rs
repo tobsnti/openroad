@@ -323,11 +323,18 @@ pub(super) fn sees(
         let boosts = world.boosts(owner);
         boosts.unseen_by(monster.data.rarity, monster.data.level)
     };
-    let wanted = |foe: u32| side.is_none_or(|side| preys(world, side, foe));
+    let wanted =
+        |foe: u32| side.is_none_or(|side| preys(world, side, foe)) && !kept_off(world, uid, foe);
     let seen = gaps.filter(|(gap, foe)| *gap <= sight && wanted(*foe) && !hidden(*foe));
     let (_, foe) = seen.min_by(|a, b| a.0.total_cmp(&b.0))?;
     let hunting = world.state::<Fights>().hunting(foe).count();
     (hunting < MOST || side.is_some()).then_some(foe)
+}
+
+/// Whether a match keeps the monster `uid` off the character or pet `foe` for now
+/// ([`World::bout`]).
+fn kept_off(world: &World, uid: u32, foe: u32) -> bool {
+    world.bout(uid, world.master(foe)) == Some(false)
 }
 
 /// Whether a robber on the side of `side` goes for the character or pet `foe` of itself
@@ -372,6 +379,7 @@ pub(super) fn decide(world: &mut World, uid: u32) {
     let (here, home) = (in_world(monster.position), in_world(monster.home));
     let leash = leash(here, home, monster.tactics);
     let target = combat::stands(world, fight.target.uid);
+    let target = target.filter(|_| !kept_off(world, uid, fight.target.uid));
     let target = target.filter(|(at, _)| distance(monster.position, *at) <= leash);
     let target = target.filter(|(at, _)| gets_to(world, monster.position, *at));
     let Some((target, walks)) = target else {

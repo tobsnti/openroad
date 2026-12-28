@@ -56,6 +56,7 @@ pub mod world;
 
 /// What the program needs of the features for its database, its admin commands
 /// and fixtures.
+pub use features::arena::open as open_arena;
 pub use features::chat::api::announce;
 pub use features::combat::api::kill;
 pub use features::gm::api::set_level as set_gm_level;

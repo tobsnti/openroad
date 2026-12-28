@@ -44,7 +44,9 @@ pub(crate) fn barred(world: &World, uid: u32, target: Option<u32>) -> Option<u16
             return world.structure_barred(uid, target);
         }
         let is_foe = |side| is_robbed_by(world.refdata(), &own.character, side);
-        return (!monster.data.side.is_none_or(is_foe)).then_some(NO_TARGET);
+        let bout = world.bout(uid, target);
+        let foe = bout.unwrap_or_else(|| monster.data.side.is_none_or(is_foe));
+        return (!foe).then_some(NO_TARGET);
     }
     let owner = world.master(target);
     let other = world.player(owner)?;

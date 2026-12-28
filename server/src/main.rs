@@ -64,6 +64,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use packets::agent::barena::ArenaKind;
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use serde_json::{json, Map, Value};
 use server::gateway::Gateway;
@@ -425,6 +426,16 @@ fn answer(command: &str, running: &Running) -> Value {
             match turned {
                 Some(true) => json!({"ok": true}),
                 _ => json!({"ok": false, "error": "there is a war already, or none to end"}),
+            }
+        }
+        Some("arena") => {
+            let kind = match command.split_whitespace().collect::<Vec<_>>()[..] {
+                [_, "random"] => ArenaKind::Random,
+                _ => return json!({"ok": false, "error": "usage: arena random"}),
+            };
+            match running.act(move |world| server::open_arena(world, kind)) {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "it is open already, or there is no arena"}),
             }
         }
         Some("notice") => {

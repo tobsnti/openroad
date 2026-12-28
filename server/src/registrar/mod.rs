@@ -685,9 +685,10 @@ impl Registrar {
         self.foes.push((cause, foes));
     }
 
-    /// Who fights whom in a match: `bout` says whether the characters `a` and `b` are enemies
-    /// in the one that either is in, and `None` if neither is in one. There nothing else makes
-    /// a foe or a friend, neither [`Registrar::foes`] nor a party [F OpenVSRO, e404152d5]. One
+    /// Who fights whom in a match: `bout` says whether the characters `a` and `b`, of which one
+    /// may be a monster, are enemies in the one that either is in, and `None` if neither is in
+    /// one. There nothing else makes a foe or a friend, neither [`Registrar::foes`] nor a party,
+    /// and who falls has died in free battle, by a monster too [F OpenVSRO, e404152d5]. One
     /// module says so.
     pub(crate) fn bout(&mut self, bout: fn(&World, a: u32, b: u32) -> Option<bool>) {
         let other = self.bout.replace(bout);
@@ -1266,8 +1267,8 @@ impl World {
         causes.min_by_key(|cause| (*cause != CharacterDied::FORTRESS_WAR, *cause))
     }
 
-    /// Whether the characters `a` and `b` are enemies in the match that either is in, `None` if
-    /// neither is in one ([`Registrar::bout`]).
+    /// Whether `a` and `b` are enemies in the match that either is in, `None` if neither is in
+    /// one ([`Registrar::bout`]).
     pub(crate) fn bout(&self, a: u32, b: u32) -> Option<bool> {
         self.registrar().bout?(self, a, b)
     }

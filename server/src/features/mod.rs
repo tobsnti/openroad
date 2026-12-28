@@ -4,6 +4,7 @@
 
 mod academy;
 mod alchemy;
+mod arena;
 mod berserk;
 mod boost;
 pub(crate) mod buff;
@@ -54,6 +55,7 @@ use crate::{casting, companion, mount, outfit, question, skill_object, talk};
 fn register(r: &mut Registrar) {
     academy::register(r);
     alchemy::register(r);
+    arena::register(r);
     berserk::register(r);
     boost::register(r);
     buff::register(r);
