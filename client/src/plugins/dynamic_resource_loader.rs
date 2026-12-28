@@ -15,7 +15,7 @@ use crate::assets::bsk::BskAsset;
 use crate::assets::bsr::resource::SroResource;
 use crate::assets::resinfo::item_rare::RareEffect;
 use crate::assets::textdata::itemdata::ItemDataRow;
-use crate::commands::outfit::{CostumeClips, Worn};
+use crate::commands::outfit::{change_clothes, CostumeClips, Worn};
 use crate::commands::{MaterialVariant, SkeletonBinding, SpawnedFromResource};
 use crate::plugins::effects::EffectCommandsExt;
 use crate::plugins::player::Player;
@@ -169,7 +169,7 @@ impl Plugin for DynamicResourceLoaderPlugin {
                 Update,
                 (
                     spawn_resources_when_loaded,
-                    attach_pending_items,
+                    (change_clothes, attach_pending_items).chain(),
                     apply_weapon_shine,
                     apply_rare_aura,
                 ),

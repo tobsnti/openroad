@@ -10,6 +10,7 @@ use bevy::prelude::*;
 
 use crate::assets::bsr::resource::SroResource;
 use crate::commands::{MeshIndexMap, SpawnedFromResource};
+use crate::plugins::dynamic_resource_loader::PendingItemAttachment;
 
 /// The `attach_method` of a piece that takes the place of the body's own parts. Others lie on
 /// the bare skin, as bracers do.
@@ -91,7 +92,7 @@ struct Piece {
 
 /// The pieces on a body.
 #[derive(Component, Default)]
-struct Outfit(Vec<Piece>);
+pub(crate) struct Outfit(Vec<Piece>);
 
 impl Outfit {
     fn piece(&self, model: AssetId<SroResource>) -> Worn {
@@ -111,7 +112,7 @@ impl Outfit {
     }
 }
 
-/// `model` has been hung on the `body`.
+/// `model` has been hung on the `body`. What it covers goes a frame later ([`change_clothes`]).
 pub(super) fn put_on(
     world: &mut World,
     body: Entity,
@@ -124,7 +125,6 @@ pub(super) fn put_on(
     };
     let mut outfit = wearer.entry::<Outfit>().or_default();
     outfit.get_mut().0.push(Piece { model, worn, clips });
-    show(world, body);
 }
 
 /// `model` is gone from the `body`.
@@ -135,9 +135,58 @@ pub(super) fn take_off(world: &mut World, body: Entity, model: AssetId<SroResour
     show(world, body);
 }
 
-/// The item that a character wears as `worn` goes, one that still loads as well. Of a swap the
-/// wire tells only what is put on: two equips into slot 1 at 22:15:10 and 22:15:25 in
-/// `packet_dump/0x3038.log`, and nothing between them in `0x3039.log`.
+/// A piece whose place another one takes. It stays until that one hangs on the body.
+#[derive(Component)]
+pub(crate) struct Leaving {
+    character: Entity,
+    body: Entity,
+    worn: Worn,
+}
+
+/// What the new pieces cover goes, and a [`Leaving`] one once none of its kind waits for its
+/// model. A piece is drawn a frame after it was hung on, so this has to run before
+/// `attach_pending_items`. Else the wearer stands there without legs for that frame.
+pub(crate) fn change_clothes(
+    changed: Query<Entity, Changed<Outfit>>,
+    leaving: Query<(Entity, &Leaving)>,
+    pending: Query<(&PendingItemAttachment, &Worn, &ChildOf)>,
+    asset_server: Res<AssetServer>,
+    mut commands: Commands,
+) {
+    for body in &changed {
+        commands.queue(move |world: &mut World| show(world, body));
+    }
+    for (piece, old) in &leaving {
+        let waits = pending.iter().any(|(item, worn, on)| {
+            let model = asset_server.recursive_dependency_load_state(&item.0);
+            *worn == old.worn && on.parent() == old.character && !model.is_failed()
+        });
+        if !waits {
+            let body = old.body;
+            commands.queue(move |world: &mut World| take_away(world, body, piece));
+        }
+    }
+}
+
+/// Only this `piece` goes from the `body`: the new one may be of the same model.
+fn take_away(world: &mut World, body: Entity, piece: Entity) {
+    let Some(model) = world.get::<SpawnedFromResource>(piece) else {
+        return;
+    };
+    let model = model.0.id();
+    world.despawn(piece);
+    if let Some(mut outfit) = world.get_mut::<Outfit>(body) {
+        if let Some(place) = outfit.0.iter().position(|piece| piece.model == model) {
+            outfit.0.remove(place);
+        }
+    }
+    show(world, body);
+}
+
+/// The item that a character wears as `worn` goes, one that still loads as well. Clothes stay
+/// until the new ones are there ([`Leaving`]), a weapon does not: its glow is hung on the first
+/// piece of its model. Of a swap the wire tells only what is put on: two equips into slot 1 at
+/// 22:15:10 and 22:15:25 in `packet_dump/0x3038.log`, and nothing between them in `0x3039.log`.
 pub struct MakeRoom {
     pub character: Entity,
     pub worn: Worn,
@@ -163,12 +212,16 @@ impl Command for MakeRoom {
             let mut old = hanging_on(world, part);
             old.retain(|(_, model)| outfit.piece(*model) == self.worn);
             for (piece, _) in old {
-                world.despawn(piece);
+                if self.worn.is_never_covered() {
+                    take_away(world, part, piece);
+                    continue;
+                }
+                world.entity_mut(piece).insert(Leaving {
+                    character: self.character,
+                    body: part,
+                    worn: self.worn,
+                });
             }
-            if let Some(mut outfit) = world.get_mut::<Outfit>(part) {
-                outfit.0.retain(|piece| piece.worn != self.worn);
-            }
-            show(world, part);
         }
     }
 }
@@ -321,6 +374,42 @@ mod tests {
         assert_eq!(left_by(arrows), [false, false, true, true, false, true]);
     }
 
+    /// The new mail is of the same model, as one of +5 for one of +0.
+    #[test]
+    fn clothes_stay_until_the_new_ones_hang() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<SroResource>()
+            .add_systems(Update, change_clothes);
+        let world = app.world_mut();
+        let mut models = world.resource_mut::<Assets<SroResource>>();
+        let mail = models.add(SroResource::default());
+        let character = world.spawn_empty().id();
+        let body = world.spawn(ChildOf(character)).id();
+        let hang = |world: &mut World| {
+            put_on(world, body, mail.id(), MAIL, None);
+            let piece = (SpawnedFromResource(mail.clone()), ChildOf(body));
+            world.spawn(piece).id()
+        };
+
+        let old = hang(world);
+        let worn = MAIL;
+        MakeRoom { character, worn }.apply(world);
+        let loading = PendingItemAttachment(mail.clone());
+        let loading = world.spawn((loading, MAIL, ChildOf(character))).id();
+        app.update();
+        assert!(app.world().get_entity(old).is_ok());
+
+        let world = app.world_mut();
+        world.despawn(loading);
+        let new = hang(world);
+        app.update();
+        let hanging = hanging_on(app.world(), body);
+        assert_eq!(hanging, [(new, mail.id())]);
+        let outfit = app.world().get::<Outfit>(body);
+        assert_eq!(outfit.map(|outfit| outfit.0.len()), Some(1));
+    }
+
     /// Hair is place 0 of the body and the bare chest place 2.
     #[test]
     fn a_dress_that_goes_uncovers_the_armour() {
@@ -351,6 +440,7 @@ mod tests {
             let hanging = hanging.id();
             let clips = (piece == Worn::Dress).then(|| CostumeClips("avatar_wing".into()));
             put_on(world, body, model.id(), piece, clips);
+            show(world, body);
             hanging
         };
         let seen = |world: &World, parts: [Entity; 3]| {
