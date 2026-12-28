@@ -157,12 +157,10 @@ fn scale(world: &World, uid: u32, transport: &Transport) -> u32 {
     (scale as u32).max(1)
 }
 
-/// What a character may carry by the highest level it had: a number that grows with the
-/// gold monsters of that level drop, 0 without the user's data.
+/// What a character may carry, by the highest level it had.
 fn load(world: &World, uid: u32) -> u32 {
     let player = world.player(uid).expect("a transport has an owner");
-    let gold = world.refdata().gold_at(player.character.max_level);
-    gold.map_or(0, |gold| gold.start() * 10 / 8)
+    world.refdata().worth_of(player.character.max_level)
 }
 
 /// How much more than another `transport` carries if it is of a rare kind.

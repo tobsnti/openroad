@@ -1,6 +1,8 @@
 //! The jobs in-process: Hero and Kiro by a master of the traders and one of the
 //! hunters.
 
+mod rival;
+
 use packets::agent::cape::CapeRequest;
 use packets::agent::character_data::ItemTypeData;
 use packets::agent::entity_spawn::SpawnKind;

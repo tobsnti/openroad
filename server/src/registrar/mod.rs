@@ -63,6 +63,7 @@ pub struct Registrar {
     heals: Vec<fn(&mut World, u32, u32, u32)>,
     kills: Vec<fn(&mut World, u32, u32)>,
     deaths: Vec<fn(&mut World, u32, u32, u8)>,
+    companion_deaths: Vec<fn(&mut World, u32, u32)>,
     earns: Vec<fn(&mut World, u32, u32)>,
     regains: Vec<fn(&mut World, u32, u32)>,
     trades: Vec<fn(&mut World, u32, u64, u64)>,
@@ -451,6 +452,13 @@ impl Registrar {
     /// told that it died. No order is promised between the hooks.
     pub fn on_death(&mut self, hook: fn(&mut World, uid: u32, by: u32, cause: u8)) {
         self.deaths.push(hook);
+    }
+
+    /// Calls `hook` with the unique id of a character whose companion a blow killed, the
+    /// mount under it too, and that of the monster or the character that struck it, as
+    /// [`Self::on_death`] does.
+    pub fn on_companion_death(&mut self, hook: fn(&mut World, owner: u32, by: u32)) {
+        self.companion_deaths.push(hook);
     }
 
     /// Calls `hook` with the unique id of a character that earned skill points
@@ -856,6 +864,14 @@ impl World {
     pub(crate) fn died(&mut self, uid: u32, by: u32, cause: u8) {
         for hook in &self.registrar().deaths {
             hook(self, uid, by, cause);
+        }
+    }
+
+    /// Tells the modules that a blow of `by` killed a companion of the character `owner`
+    /// ([`Registrar::on_companion_death`]).
+    pub(crate) fn companion_died(&mut self, owner: u32, by: u32) {
+        for hook in &self.registrar().companion_deaths {
+            hook(self, owner, by);
         }
     }
 
