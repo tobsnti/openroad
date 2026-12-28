@@ -872,12 +872,16 @@ fn plausible(region: u16, x: f32, y: f32, z: f32) -> bool {
     sane && y.is_finite() && y.abs() <= 5000.0
 }
 
-/// A region-local horizontal coordinate lies in `[0, REGION_SIZE]`. Reject sub-unit
-/// magnitudes (subnormals and other near-zero floats): real spawn coordinates
-/// are whole-ish values in the hundreds, and admitting tiny floats lets random
-/// blob bytes pass as a position when scanning without a known unique id.
+/// A region-local horizontal coordinate lies in `[0, REGION_SIZE]`. Below a
+/// hundredth it is no place but a stray float (subnormals and the like), which
+/// would let random blob bytes pass as a position when scanning without a known
+/// unique id. A player does stand between 0.01 and 1: 12 of 495 captured spawn
+/// records do, at 6 places on the south edge of Jangan's region (z 0.15 to
+/// 0.19), for one region 25000 at z 0.1627 (`packet_dump/0x3013.log`,
+/// 2026-08-17T09:21:07.937Z). The bound of a dungeon is the same
+/// ([`plausible`]).
 fn sane_coord(v: f32) -> bool {
-    v == 0.0 || (v.is_normal() && (1.0..=REGION_SIZE).contains(&v))
+    v == 0.0 || (v.is_normal() && (0.01..=REGION_SIZE).contains(&v))
 }
 
 fn read_u32_at(raw: &[u8], off: usize) -> Option<u32> {
@@ -2072,6 +2076,26 @@ mod test {
         let parsed = parse_character_data(&b, Some(222)).expect("id B resolves");
         assert_eq!(parsed.unique_id, 222);
         assert_eq!(parsed.x, 900.0);
+    }
+
+    /// A player at the very edge of a region (z 0.16, as captured south of
+    /// Jangan) is still found under its id.
+    #[test]
+    fn a_place_at_the_regions_edge_is_taken() {
+        let b = body(352808, 0x61A8, 514.37, 0.0, 0.1627, 0);
+        let parsed = parse_character_data(&b, Some(352808)).expect("the edge is a place");
+        assert_eq!((parsed.region, parsed.z), (0x61A8, 0.1627));
+    }
+
+    /// Below a hundredth a coordinate is a stray float, not a place: the scan
+    /// does not take it, with the id or without.
+    #[test]
+    fn a_near_zero_float_is_no_place() {
+        for z in [0.005, 1e-30, f32::MIN_POSITIVE / 2.0] {
+            let b = body(352808, 0x61A8, 514.37, 0.0, z, 0);
+            assert!(parse_character_data(&b, Some(352808)).is_none(), "{z}");
+            assert!(parse_character_data(&b, None).is_none(), "{z}");
+        }
     }
 
     #[test]
