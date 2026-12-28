@@ -24,7 +24,6 @@ use crate::plugins::dynamic_resource_loader::{
     hang_item, AttachmentShine, MirroredResource, PreferredAnimationGroup, UnloadedResource,
 };
 use crate::plugins::hud::layer;
-use crate::plugins::hud::modal_dialog::{modal_plate, modal_scrim};
 use crate::plugins::map::terrain::Terrain;
 use crate::plugins::player::body_shape::BodyShape;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
@@ -36,6 +35,7 @@ use crate::util::mesh::mirrored;
 use crate::util::tweening_ext::keyframe_tween;
 
 use super::assets::IntroV2Assets;
+use super::char_delete_window::{CharDeleteWindow, CharRemainWindow, DeleteRemain, DeleteWarning};
 use super::char_info_window::{CharInfo, CharInfoWindow, Shown};
 use super::chrome::InfoTextV2Update;
 use super::error_text::lobby_failure_line;
@@ -56,10 +56,6 @@ pub struct SelectedCharControls;
 /// Marker on the Start button, used to re-enable it when a join fails.
 #[derive(Component, Default, Clone)]
 pub struct StartButton;
-
-/// Root marker of the delete confirmation modal.
-#[derive(Component, Default, Clone)]
-pub struct DeleteConfirmModal;
 
 /// Root marker of the fullscreen loading overlay shown while joining the
 /// world.
@@ -210,26 +206,6 @@ pub(crate) fn selected_control_buttons(assets: &IntroV2Assets, fonts: &FontAsset
     }
 }
 
-/// How long the soft-deletion window still has to run, as the player reads it.
-///
-/// IDEA. `LobbyCharacter::deletion_time` is the remaining window **in minutes**
-/// (a fresh delete carries `60 27 00 00` = 10080 = 7 days). Nothing read it:
-/// the only cue a pending character gave was that its button row had changed
-/// to Restore + Cancel. Days and hours are what a 7-day window is about;
-/// minutes are shown only in the last hour, where they are the whole story.
-fn deletion_countdown(minutes: u32) -> String {
-    let days = minutes / (24 * 60);
-    let hours = (minutes % (24 * 60)) / 60;
-    let mins = minutes % 60;
-    if days > 0 {
-        format!("{days}d {hours}h")
-    } else if hours > 0 {
-        format!("{hours}h {mins}m")
-    } else {
-        format!("{mins}m")
-    }
-}
-
 /// Control row for a character inside the deletion-pending window: the
 /// original swaps Start/Delete for **Restore + Cancel**
 /// (`UIO_CTL_CHARACTER_DELETE_CONDITION`, `resinfo/pscharacterselect.txt`), so
@@ -239,10 +215,7 @@ pub(crate) fn deleting_control_buttons(
     assets: &IntroV2Assets,
     fonts: &FontAssets,
     ui_strings: &ClientUiStrings,
-    deletion_time: Option<u32>,
 ) -> impl Scene {
-    let countdown_font = fonts.nine.clone();
-    let countdown = deletion_time.map(deletion_countdown).unwrap_or_default();
     let restore_font = fonts.nine.clone();
     let cancel_font = fonts.nine.clone();
     let restore_sound = assets.sound_button_sound_a.clone();
@@ -264,11 +237,6 @@ pub(crate) fn deleting_control_buttons(
             column_gap: px(15),
         }
         Children [
-            @label(&countdown, countdown_font, 16.0)
-            TextColor(Color::srgb_u8(255, 200, 120))
-            Node { align_self: AlignSelf::Center }
-            Pickable::IGNORE
-        --
             @image_button(main_button_style(assets), 91.0, 41.0)
             ButtonSound({restore_sound})
             Children [ @label(&restore_label, restore_font, 16.0) TextColor(Color::WHITE) ]
@@ -708,6 +676,7 @@ pub fn spawn_selection_ui(
     fonts: Res<FontAssets>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut char_info: ResMut<CharInfo>,
+    mut remain: ResMut<DeleteRemain>,
     mut windows: Windows,
     mut commands: Commands,
 ) {
@@ -726,15 +695,14 @@ pub fn spawn_selection_ui(
     char_info.0 = Some(Shown::of(&info.0, &tables.level_data));
     windows.open(CharInfoWindow::ID);
     // A character awaiting deletion gets Restore + Cancel instead of
-    // Start/Delete/Cancel (#202).
+    // Start/Delete/Cancel (#202), and the time it still has.
     if info.0.is_deleting {
+        if let Some(minutes) = info.0.deletion_time {
+            *remain = DeleteRemain::of(minutes, ui_strings);
+            windows.open(CharRemainWindow::ID);
+        }
         commands
-            .spawn_scene(deleting_control_buttons(
-                &assets,
-                &fonts,
-                &ui_strings,
-                info.0.deletion_time,
-            ))
+            .spawn_scene(deleting_control_buttons(&assets, &fonts, &ui_strings))
             .insert((UiTargetCamera(camera), IntroV2Ui));
     } else {
         commands
@@ -748,7 +716,7 @@ pub fn spawn_selection_ui(
 /// respawned row starts transparent, so `show_screen::<CharSelectControls>`
 /// is chained after this system to fade it in.
 pub fn on_deselect(
-    selection_ui: Query<Entity, Or<(With<SelectedCharControls>, With<DeleteConfirmModal>)>>,
+    selection_ui: Query<Entity, With<SelectedCharControls>>,
     existing_controls: Query<(), With<CharSelectControls>>,
     mut windows: Windows,
     assets: Res<IntroV2Assets>,
@@ -759,7 +727,13 @@ pub fn on_deselect(
     for entity in selection_ui.iter() {
         commands.entity(entity).despawn();
     }
-    windows.close(CharInfoWindow::ID);
+    for id in [
+        CharInfoWindow::ID,
+        CharDeleteWindow::ID,
+        CharRemainWindow::ID,
+    ] {
+        windows.close(id);
+    }
 
     // `resource_removed` can fire once spuriously when the state is
     // re-entered (the resource was dropped while this system wasn't
@@ -805,124 +779,10 @@ pub(super) fn warning_button_style(assets: &IntroV2Assets) -> ImageButtonStyle {
     }
 }
 
-// Native size of the warning_delete.ddj window frame and its
-// warning_button.ddj buttons.
-const DELETE_MODAL_WIDTH: f32 = 344.0;
-const DELETE_MODAL_HEIGHT: f32 = 192.0;
-/// `GDR_BTN_WACCEPT` `90,145,76,32` / `GDR_BTN_WCANCEL` `178,145,76,32`.
-const WARNING_BUTTON_Y: f32 = 145.0;
-const WARNING_BUTTON_WIDTH: f32 = 76.0;
-const WARNING_BUTTON_HEIGHT: f32 = 32.0;
-/// `GDR_STA_WNAME` `0,24,344,15`, FontIndex 2: the name of the character.
-const DELETE_NAME_Y: f32 = 24.0;
-const DELETE_NAME_HEIGHT: f32 = 15.0;
-const DELETE_NAME_COLOR: Color = Color::srgb(1.0, 239.0 / 255.0, 153.0 / 255.0);
-/// `GDR_TB_INFO` `16,48,316,90`, FontIndex 0: six lines, all above the buttons.
-const DELETE_TEXT_Y: f32 = 48.0;
-const DELETE_TEXT_HEIGHT: f32 = 90.0;
-
-/// Deletion confirmation modal, following the captcha modal's template: a
-/// dimming fullscreen scrim (which deliberately blocks clicks on the
-/// characters and the underbar) with the centered warning window.
 /// Button geometry from `resinfo/pscharacterselect.txt`: every `GDR_BTN_*` on
 /// this screen is `0,0,92,41` (we had 91 wide).
 const MAIN_BUTTON_W: f32 = 92.0;
 const MAIN_BUTTON_H: f32 = 41.0;
-
-fn delete_modal(
-    character_name: &str,
-    assets: &IntroV2Assets,
-    fonts: &FontAssets,
-    ui_strings: &ClientUiStrings,
-) -> impl Scene {
-    let window = assets.warning_delete_window.clone();
-    let name_font = fonts.nine.clone();
-    let text_font = fonts.nine.clone();
-    let confirm_font = fonts.nine.clone();
-    let cancel_font = fonts.nine.clone();
-    let button_sound = assets.sound_button_sound_a.clone();
-    let cancel_sound = button_sound.clone();
-
-    // The original's copy carries the 7-day reservation warning, which our
-    // hand-written line dropped entirely (UIO_STT_CHAR_DEL_CONFIRM).
-    let warning = super::unescape_newlines(
-        ui_strings
-            .get("UIO_STT_CHAR_DEL_CONFIRM")
-            .unwrap_or("The character will be deleted."),
-    );
-    // The accept button reads "Delete" in the original, not "Confirm".
-    let accept_label = ui_strings
-        .get("UIO_SELCHAR_CTL_DELETE")
-        .unwrap_or("Delete")
-        .to_string();
-    let cancel_label = ui_strings
-        .get("UIO_COMMON_CTL_CANCEL")
-        .unwrap_or("Cancel")
-        .to_string();
-
-    bsn! {
-        @modal_scrim()
-        DeleteConfirmModal
-        Name("Delete Confirmation Modal V2")
-        Children [
-            @modal_plate(window, DELETE_MODAL_WIDTH, DELETE_MODAL_HEIGHT)
-            Children [
-                    // @label() starts transparent for the fade systems,
-                    // which never run on this modal, so each text names its colour.
-                @label(character_name, name_font, 16.0)
-                TextColor(DELETE_NAME_COLOR)
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(0),
-                    top: px(DELETE_NAME_Y),
-                    width: px(DELETE_MODAL_WIDTH),
-                    height: px(DELETE_NAME_HEIGHT),
-                }
-            --
-                @label(&warning, text_font, 12.0)
-                TextColor(Color::WHITE)
-                TextLayout::justify(Justify::Left)
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(16),
-                    top: px(DELETE_TEXT_Y),
-                    width: px(316),
-                    height: px(DELETE_TEXT_HEIGHT),
-                }
-            --
-                @image_button(warning_button_style(assets), WARNING_BUTTON_WIDTH, WARNING_BUTTON_HEIGHT)
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(90),
-                    top: px(WARNING_BUTTON_Y),
-                    width: px(WARNING_BUTTON_WIDTH),
-                    height: px(WARNING_BUTTON_HEIGHT),
-                }
-                ButtonSound({button_sound})
-                Children [ @label(&accept_label, confirm_font, 12.0) TextColor(Color::WHITE) ]
-                on(on_delete_confirm_activate)
-            --
-                @image_button(warning_button_style(assets), WARNING_BUTTON_WIDTH, WARNING_BUTTON_HEIGHT)
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(178),
-                    top: px(WARNING_BUTTON_Y),
-                    width: px(WARNING_BUTTON_WIDTH),
-                    height: px(WARNING_BUTTON_HEIGHT),
-                }
-                ButtonSound({cancel_sound})
-                Children [ @label(&cancel_label, cancel_font, 12.0) TextColor(Color::WHITE) ]
-                on(|_activate: On<Activate>,
-                    modal_query: Query<Entity, With<DeleteConfirmModal>>,
-                    mut commands: Commands| {
-                    for modal in modal_query.iter() {
-                        commands.entity(modal).despawn();
-                    }
-                })
-        ]
-    ]
-    }
-}
 
 /// The string that sends a character out of its guild or its academy before it can be
 /// deleted. The class in either is 1 for a member, 2 for who leads it
@@ -937,22 +797,18 @@ fn leave_first(guild_class: u8, academy_class: u8) -> Option<&'static str> {
     }
 }
 
-/// `Activate` observer of the Delete button: opens the confirmation modal, or says
-/// what the character has to leave first.
+/// `Activate` observer of the Delete button: opens the delete warning, or says what
+/// the character has to leave first.
 pub fn on_delete_activate(
     _activate: On<Activate>,
     selected: Option<Res<SelectedCharacterV2>>,
     info_query: Query<&CharacterInfoV2>,
     mut info_text_writer: MessageWriter<InfoTextV2Update>,
-    existing_modal: Query<(), With<DeleteConfirmModal>>,
-    assets: Res<IntroV2Assets>,
-    fonts: Res<FontAssets>,
     tables: Res<Tables>,
-    cam_query: Query<Entity, With<Camera2d>>,
-    mut commands: Commands,
+    mut warning: ResMut<DeleteWarning>,
+    mut windows: Windows,
 ) {
-    let ui_strings = &tables.ui_strings;
-    if !existing_modal.is_empty() {
+    if windows.is_open(CharDeleteWindow::ID) {
         return;
     }
     let Some(selected) = selected else {
@@ -962,34 +818,27 @@ pub fn on_delete_activate(
         return;
     };
     if let Some(key) = leave_first(info.0.guild_member_class, info.0.academy_member_class) {
-        let line = ui_strings.get_message_or(key, "Leave the guild or the academy first.");
+        let line = tables
+            .ui_strings
+            .get_message_or(key, "Leave the guild or the academy first.");
         info_text_writer.write(InfoTextV2Update(line));
         return;
     }
-    let Some(camera) = cam_query.iter().next() else {
-        warn!("no 2d camera found");
-        return;
-    };
-
-    commands
-        .spawn_scene(delete_modal(&info.0.name, &assets, &fonts, &ui_strings))
-        .insert((UiTargetCamera(camera), IntroV2Ui));
+    *warning = DeleteWarning::of(&info.0.name, &tables.ui_strings);
+    windows.open(CharDeleteWindow::ID);
 }
 
-/// `Activate` observer of the modal's Confirm button: sends the deletion
-/// request and closes the modal; [`on_character_delete_response`] handles
+/// `Activate` observer of the warning's Delete button: sends the deletion
+/// request and closes the warning; [`on_character_delete_response`] handles
 /// the outcome.
 pub fn on_delete_confirm_activate(
     _activate: On<Activate>,
     selected: Option<Res<SelectedCharacterV2>>,
     info_query: Query<&CharacterInfoV2>,
     out: NetOut,
-    modal_query: Query<Entity, With<DeleteConfirmModal>>,
-    mut commands: Commands,
+    mut windows: Windows,
 ) {
-    for modal in modal_query.iter() {
-        commands.entity(modal).despawn();
-    }
+    windows.close(CharDeleteWindow::ID);
 
     let Some(selected) = selected else {
         return;
@@ -1203,14 +1052,20 @@ pub fn despawn_controls(query: Query<Entity, With<CharSelectControls>>, mut comm
 /// Despawns the selection UI (info box, Start/Delete/Cancel row, modal) and
 /// drops the selection when the character list state is left.
 pub fn despawn_selection_ui(
-    query: Query<Entity, Or<(With<SelectedCharControls>, With<DeleteConfirmModal>)>>,
+    query: Query<Entity, With<SelectedCharControls>>,
     mut windows: Windows,
     mut commands: Commands,
 ) {
     for entity in query.iter() {
         commands.entity(entity).despawn();
     }
-    windows.close(CharInfoWindow::ID);
+    for id in [
+        CharInfoWindow::ID,
+        CharDeleteWindow::ID,
+        CharRemainWindow::ID,
+    ] {
+        windows.close(id);
+    }
     commands.remove_resource::<SelectedCharacterV2>();
 }
 
@@ -1293,14 +1148,6 @@ mod tests {
         assert_eq!((MAIN_BUTTON_W, MAIN_BUTTON_H), (92.0, 41.0));
     }
 
-    /// The delete-warning modal's two buttons are `GDR_BTN_WACCEPT`
-    /// `90,145,76,32` and `GDR_BTN_WCANCEL` `178,145,76,32`. We had y=136.
-    #[test]
-    fn delete_modal_buttons_match_the_resinfo_rects() {
-        assert_eq!(WARNING_BUTTON_Y, 145.0);
-        assert_eq!((WARNING_BUTTON_WIDTH, WARNING_BUTTON_HEIGHT), (76.0, 32.0));
-    }
-
     /// The server deletes nobody who is in a guild or an academy, and the guild comes first.
     #[test]
     fn who_belongs_to_a_guild_or_an_academy_leaves_it_first() {
@@ -1313,43 +1160,5 @@ mod tests {
         ] {
             assert!(leave_first(guild, academy).unwrap().ends_with(end));
         }
-    }
-
-    /// The warning once ran over the buttons, for the name stood in the same narrow text.
-    #[test]
-    fn the_deletion_warning_ends_above_the_buttons() {
-        assert!(DELETE_NAME_Y + DELETE_NAME_HEIGHT <= DELETE_TEXT_Y);
-        assert!(DELETE_TEXT_Y + DELETE_TEXT_HEIGHT <= WARNING_BUTTON_Y);
-    }
-
-    /// `UIO_STT_CHAR_DEL_CONFIRM` stores its line breaks as the two characters
-    /// `\` `n`, so the raw string has to be unescaped or the whole 7-day
-    /// warning renders as one run-on line.
-    #[test]
-    fn the_deletion_warning_unescapes_its_line_breaks() {
-        let raw = "The character will be deleted.\\nIf you delete the character, \
-                   it will be reserved for 7 days.";
-        let shown = super::super::unescape_newlines(raw);
-        assert!(shown.contains('\n'), "literal \\n must become a real break");
-        assert!(!shown.contains("\\n"), "no escapes may survive");
-        assert_eq!(shown.lines().count(), 2);
-    }
-}
-
-#[cfg(test)]
-mod lineup_test {
-    use super::*;
-
-    /// `deletion_time` is minutes, and a fresh delete carries 10080 of them
-    /// (`60 27 00 00` on the wire = 7 days). Nothing read it before: the only
-    /// cue a pending character gave was that its button row had changed.
-    #[test]
-    fn the_deletion_countdown_reads_minutes_as_days_and_hours() {
-        assert_eq!(deletion_countdown(10080), "7d 0h");
-        assert_eq!(deletion_countdown(10080 - 90), "6d 22h");
-        // under a day the hours matter, under an hour only the minutes do
-        assert_eq!(deletion_countdown(125), "2h 5m");
-        assert_eq!(deletion_countdown(45), "45m");
-        assert_eq!(deletion_countdown(0), "0m");
     }
 }

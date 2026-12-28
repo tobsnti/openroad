@@ -31,6 +31,7 @@ use sro_ui::windows::{UiAppExt, WindowLook};
 
 pub mod assets;
 pub mod captcha;
+pub mod char_delete_window;
 pub mod char_info_window;
 pub mod character_create;
 pub mod character_select;
@@ -120,6 +121,14 @@ impl Plugin for IntroV2ScenePlugin {
             .init_resource::<char_info_window::CharInfo>()
             .add_window::<char_info_window::CharInfoWindow>()
             .add_observer(char_info_window::wire_char_info)
+            // the delete warning and the remaining time of a pending
+            // character, from the same file (`char_delete_window`)
+            .init_resource::<char_delete_window::DeleteWarning>()
+            .init_resource::<char_delete_window::DeleteRemain>()
+            .add_window::<char_delete_window::CharDeleteWindow>()
+            .add_window::<char_delete_window::CharRemainWindow>()
+            .add_observer(char_delete_window::wire_char_delete)
+            .add_observer(char_delete_window::unwire_char_delete)
             .add_systems(
                 OnEnter(SceneState::IntroV2),
                 (
