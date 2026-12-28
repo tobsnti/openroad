@@ -21,6 +21,7 @@ mod berserk;
 pub mod book;
 pub mod cast;
 pub mod ground;
+mod item_use;
 pub mod status;
 
 /// Keeps skill projectile MODELS (bow arrows) loaded and cached, so a cast's
@@ -177,7 +178,8 @@ impl Plugin for SkillsPlugin {
             .add_systems(Update, (preload_skill_models, book::index_skill_groups))
             .add_systems(
                 Update,
-                ground::show_skill_objects.run_if(in_state(SceneState::GameWorld)),
+                (ground::show_skill_objects, item_use::show_used_items)
+                    .run_if(in_state(SceneState::GameWorld)),
             )
             // Its own registration, not the `in_skill_scenes` tuple below:
             // that tuple is at Bevy's 20-system limit, and this is

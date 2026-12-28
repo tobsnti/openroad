@@ -216,9 +216,27 @@ impl ClientSkillData {
 pub struct ClientSkillEffects(Option<SkillEffectTable>);
 
 impl ClientSkillEffects {
+    /// A sheet with these emissions, each by its code name, its phase, its file and its bone.
     #[cfg(test)]
-    pub(crate) fn from_table(table: SkillEffectTable) -> Self {
-        Self(Some(table))
+    pub(crate) fn from_emissions(emissions: &[[&str; 4]]) -> Self {
+        let row = |width: usize, cells: &[(usize, &str)]| {
+            let mut row = vec![""; width];
+            for &(at, cell) in cells {
+                row[at] = cell;
+            }
+            row.join("\t")
+        };
+        let mut sheet = vec!["#section\tskillaniset2".to_string()];
+        sheet.extend(
+            emissions
+                .iter()
+                .map(|[of, ..]| row(27, &[(0, "1"), (2, of)])),
+        );
+        sheet.push("#section\tskilleffectset".to_string());
+        sheet.extend(emissions.iter().map(|[of, phase, file, bone]| {
+            row(28, &[(1, of), (2, phase), (18, file), (19, bone)])
+        }));
+        Self(Some(parse_skilleffect(&sheet.join("\n")).unwrap()))
     }
 
     /// Animation binding + effect emissions for a skill's basic-group

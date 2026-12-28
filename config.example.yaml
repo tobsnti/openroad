@@ -767,37 +767,6 @@ input:
   #   implement yet, so that device currently does nothing).
   mouse_scheme: zoom_orbit
 
-# Particle effect played on your character when the server confirms an item use
-# (0xB04C). The client ships a small default table: HP/MP/vigour potions, the
-# revival item and the return scroll, using your own Particles.pk2's
-# system/item_*.efp effects. Requires network_settings.item_use_enabled —
-# without it no use is ever sent, so nothing can play.
-#
-# `item_use` below is COMMENTED OUT on purpose. Uncommenting it REPLACES the
-# whole shipped table, so an empty map here means "no effects at all" rather
-# than "the defaults". Only set it to override.
-#
-# Keys are type-id prefixes and the longest match wins, so "3.3.1" can set every
-# potion and "3.3.1.1" override just the HP line. A value is either one path or a
-# list of paths played together. Using an item with no row logs the exact key to
-# add; to see what your archive offers:
-#   make pk2 list PK2=assets/Particles.pk2 | grep -iE '^(system/item_|battle/status_|skill/china/)'
-#
-# The "3.3.2" row (the cure branch: universal pill, purification pill, COS
-# cure-all) plays two effects, and its first one IS OUR PICK. The archive keys
-# cure bursts to the ailment — battle/status_cure_{blind,burn,eshock,frostbite,
-# poison,zombie} — and ships no "cure all", so a pill that clears everything has
-# no burst of its own; poison is our choice among the six. The ring is sourced:
-# skilleffect.txt binds water_cure_effect_a to SKILL_CH_WATER_CURE_A, the CH
-# Force mastery's "Force Cure - Poison".
-effects:
-  # item_use:
-  #   "3.3.1.1": "particles://system/item_hpotion.efp"
-  #   "3.3.3.1": "particles://system/item_returnscroll_use.efp"
-  #   "3.3.2":
-  #     - "particles://battle/status_cure_poison.efp"
-  #     - "particles://skill/china/water_cure_effect_a.efp"
-  item_use_seconds: 2.0 # how long the effect wrapper lives (ours; .efp has no play-once flag)
 fonts:
   # Which face the HUD draws with.
   # false (default): the bundled OFL face, Arimo — metric-compatible with
