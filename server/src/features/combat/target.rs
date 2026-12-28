@@ -4,7 +4,7 @@
 
 use packets::agent::pet::CosKind;
 
-use super::attack::NO_TARGET;
+use super::attack::{CHARACTER_RADIUS, NO_TARGET};
 use super::blow::{radius, striker};
 use super::damage::{self, Guard};
 use super::death;
@@ -99,20 +99,29 @@ pub(crate) fn stands(world: &World, uid: u32) -> Option<(Position, bool)> {
     death::attackable(world, uid).then_some((position, walk.is_some()))
 }
 
-/// Where `target` is, and the radius of its body, if it lives, the character `uid` may
-/// attack it and `skill` reaches it, standing or lying ([`knockdown::taken`]).
+/// Where `target` is, and what the bodies of both add to a reach, if it lives, the character
+/// `uid` may attack it and `skill` reaches it, standing or lying ([`knockdown::taken`]). Of a
+/// structure it is the place nearest to `uid`, and no body counts ([`super::batter`]).
 pub(super) fn aim(
     world: &World,
     uid: u32,
     target: u32,
     skill: Option<u32>,
 ) -> Option<(Position, f32)> {
-    let place = place(world, target, skill)?;
-    let free = barred(world, uid, Some(target)).is_none();
-    free.then_some(place)
+    let (at, radius) = place(world, target, skill)?;
+    if barred(world, uid, Some(target)).is_some() {
+        return None;
+    }
+    let Some(structure) = world.monster(target).and_then(|m| m.structure) else {
+        return Some((at, CHARACTER_RADIUS + radius));
+    };
+    let from = world.player(uid)?.character.position;
+    let edge = world.refdata().beside_structure(structure.place, from);
+    Some((edge.unwrap_or(at), 0.0))
 }
 
-/// The same, whoever attacks. A structure takes no skill [F OpenVSRO, e404152d5].
+/// Where `target` is, and the radius of its body, whoever attacks it. A structure takes no
+/// skill [F OpenVSRO, e404152d5].
 fn place(world: &World, target: u32, skill: Option<u32>) -> Option<(Position, f32)> {
     knockdown::taken(world, target, skill)?;
     let structure = world.monster(target).filter(|m| m.structure.is_some());

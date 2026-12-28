@@ -53,11 +53,12 @@ impl AssetLoader for BsrLoaderV2 {
             mesh.push(a);
         }
 
-        let materials: Vec<Handle<JMXVBMT>> = parsed
+        let materials = parsed
             .material_sets
             .iter()
-            .map(|material_data| {
-                load_context.load(format!("data://{}", material_data.path.display()))
+            .map(|set| {
+                let path = format!("data://{}", set.path.display());
+                (set.id, load_context.load::<JMXVBMT>(path))
             })
             .collect();
 

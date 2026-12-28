@@ -1,6 +1,7 @@
 //! Guilds in-process: three characters by the NPC for guilds, and what their
 //! clients send and get.
 
+mod election;
 mod founding;
 mod history;
 mod letters;
@@ -10,6 +11,7 @@ mod nickname;
 mod notice;
 mod points;
 mod presence;
+mod recall;
 mod storage;
 mod stored;
 mod union;
@@ -48,6 +50,7 @@ fn refdata() -> RefData {
         .unwrap();
     refdata.add_npcs(NPCPOS).unwrap();
     storage::add_items(&mut refdata);
+    recall::add_scroll(&mut refdata);
     refdata
 }
 
@@ -143,8 +146,9 @@ fn told(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
     let mut frames = testing::frames(world, session);
     let ours = [
         0x304E, 0x3080, 0x30EF, 0x30FF, 0x3100, 0x3101, 0x3102, 0x3109, 0x3256, 0x34B3, 0x34B4,
-        0x38F5, 0xB0F0, 0xB0F1, 0xB0F2, 0xB0F3, 0xB0F4, 0xB0F8, 0xB0F9, 0xB0FA, 0xB0FB, 0xB0FC,
-        0xB0FD, 0xB103, 0xB104, 0xB110, 0xB112, 0xB113, 0xB114, 0xB256, 0xB258, 0xB501,
+        0x38F5, 0x3908, 0xB0F0, 0xB0F1, 0xB0F2, 0xB0F3, 0xB0F4, 0xB0F8, 0xB0F9, 0xB0FA, 0xB0FB,
+        0xB0FC, 0xB0FD, 0xB103, 0xB104, 0xB105, 0xB106, 0xB107, 0xB110, 0xB112, 0xB113, 0xB114,
+        0xB256, 0xB258, 0xB501,
     ];
     frames.retain(|(opcode, _)| ours.contains(opcode));
     frames

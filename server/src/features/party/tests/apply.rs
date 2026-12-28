@@ -84,23 +84,39 @@ fn a_leader_alone_founds_a_party_with_the_applicant() {
     assert_eq!(listed(&mut world, rin), [(1, String::from("Hero"), 2)]);
 }
 
+/// The leader's client says itself with a 2 that its player let the question
+/// pass. The leader hears of neither end [F OpenVSRO, e404152d5].
 #[test]
-fn both_hear_a_no_and_that_no_answer_came() {
+fn only_the_applicant_hears_a_no_and_that_no_answer_came() {
     let (mut world, cast) = applied();
     let [(hero, _), _, _, _, (far, _)] = cast;
-    reply(&mut world, hero, (1, 5), 0);
-    party(&mut world, hero);
-    assert_eq!(party(&mut world, far), [ended(0)]);
-
-    apply(&mut world, far, 1);
+    for (number, accept) in [(1, 0), (2, 2)] {
+        assert_eq!(party(&mut world, hero).len(), 1);
+        reply(&mut world, hero, (number, 5), accept);
+        assert_eq!(party(&mut world, far), [ended(accept)]);
+        assert_eq!(party(&mut world, hero), []);
+        apply(&mut world, far, 1);
+    }
     party(&mut world, hero);
     steps(&mut world, 15 * STEPS_PER_SECOND - 1);
     assert_eq!(party(&mut world, far), []);
     steps(&mut world, 1);
     assert_eq!(party(&mut world, far), [ended(2)]);
-    assert_eq!(party(&mut world, hero), [ended(2)]);
-    reply(&mut world, hero, (2, 5), 1);
+    assert_eq!(party(&mut world, hero), []);
+    reply(&mut world, hero, (3, 5), 1);
     assert_eq!(world.take_events(), [not_handled(hero, 0x306E, 9)]);
+}
+
+/// Another byte than the three is dropped, and the leader may still answer.
+#[test]
+fn an_answer_that_is_none_leaves_the_question_open() {
+    let (mut world, cast) = applied();
+    let [(hero, _), _, _, _, (far, _)] = cast;
+    reply(&mut world, hero, (1, 5), 3);
+    assert_eq!(world.take_events(), [not_handled(hero, 0x306E, 9)]);
+    assert_eq!(party(&mut world, far), []);
+    reply(&mut world, hero, (1, 5), 1);
+    assert_eq!(party(&mut world, far)[0], ended(1));
 }
 
 #[test]

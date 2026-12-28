@@ -7,7 +7,9 @@ use super::life::die;
 use crate::features::jobs::goes_by;
 use crate::features::testing::fight::{arena, MANGNYANG};
 use crate::features::testing::transport::{add_suits, SUITS};
-use crate::features::testing::{character, frames, shard, steps, wire};
+use crate::features::testing::{character, frames, opcodes, shard, steps, wire};
+use crate::gameworld::GameWorld;
+use crate::layer::Layer;
 use crate::outfit::SUIT_SLOT;
 use crate::store::{Character, Item};
 
@@ -90,5 +92,24 @@ fn an_ordinary_monster_and_one_without_a_killer_are_not_told_of() {
             let notices = frames.iter().filter(|frame| frame.0 == 0x300C);
             assert!(notices.eq(&told), "{frames:?}");
         }
+    }
+}
+
+/// In turn: a copy of a world that is quiet about its unique monsters, and one of another.
+#[test]
+fn of_a_quiet_world_nobody_is_told() {
+    for (quiet, told) in [(true, false), (false, true)] {
+        let mut refdata = arena(TIGER_WOMAN);
+        let nests = std::mem::take(&mut refdata.nests);
+        let world = GameWorld {
+            quiet,
+            nests,
+            ..GameWorld::default()
+        };
+        refdata.worlds.insert(63, world);
+        let (mut world, cast) = shard(refdata, |_| {}, vec![hero()]);
+        world.open(Layer::copy(63, 1));
+        let sent = opcodes(&frames(&mut world, cast[0].0));
+        assert_eq!(sent.contains(&0x300C), told);
     }
 }

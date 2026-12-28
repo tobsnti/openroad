@@ -74,6 +74,28 @@ fn a_nest_fills_up_one_by_one_and_so_replaces_its_dead() {
     }
 }
 
+/// The nest has two monsters in all, though each dies as soon as it is up.
+#[test]
+fn where_monsters_come_up_once_none_replaces_the_dead() {
+    let mut world = nests(1, |nest| (nest.count, nest.once) = (2, true));
+    let mut died = 0;
+    for _ in 0..2000 {
+        let up = world.monsters().find(|(_, m)| m.hp > 0);
+        if let Some(uid) = up.map(|(uid, _)| uid) {
+            die(&mut world, uid);
+            died += 1;
+        }
+        world.step();
+    }
+    assert_eq!((died, world.monsters().count()), (2, 0));
+}
+
+#[test]
+fn a_nest_that_sleeps_has_no_monsters() {
+    let mut world = nests(1, |nest| nest.asleep = true);
+    assert_eq!(counts(&mut world, 1500), [(0, 0)]);
+}
+
 /// Nests next to a wall, on ground 40 units above their rows: every monster
 /// comes up in front of it and on the ground. A nest whose place fell behind it
 /// has no monster at first, but tries again long before the 8 s are over that

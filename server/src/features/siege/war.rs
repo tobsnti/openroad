@@ -57,7 +57,7 @@ const MINUTE: u64 = 60 * STEPS_PER_SECOND;
 pub(super) fn register(r: &mut Registrar) {
     r.state::<War>();
     r.structures(barred, struck);
-    r.foes(CharacterDied::GUILD_WAR, foes);
+    r.foes(CharacterDied::FORTRESS_WAR, foes);
     r.bars_gate(shut);
     r.timer(Stage::World, tick);
 }

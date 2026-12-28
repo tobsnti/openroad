@@ -15,7 +15,8 @@
 //! is for who never rose above level 10, and who fell in free battle stands up
 //! there whatever it chose [F OpenVSRO, e404152d5]; else the vSRO server left it
 //! unanswered (5 of 5) [V capture, peer vSRO], and so does this server. Another
-//! character's skill raises the dead there too, if they say yes ([`offer`]).
+//! character's skill raises the dead there too, if they say yes ([`offer`]); and a
+//! scroll from the bag does without anyone ([`read`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -42,6 +43,7 @@ use crate::world::{Phase, Reason, SessionId, World};
 pub(crate) fn register(r: &mut Registrar) {
     r.state::<Risen>();
     r.handle(get_up, Phases::GAME);
+    r.item_use((3, 3, 13, 6), may_read, read);
     r.on_enter(arrived);
     r.timer(Stage::World, tend);
     r.on_leave(left);
@@ -223,8 +225,6 @@ fn get_up(world: &mut World, session: SessionId, request: GetUpRequest) -> Resul
         || (may_choose && request.option == GetUpRequest::PRESENT_POINT);
     if player.dead && here {
         let [hp, mp] = [full.0, full.1].map(|max| max * ON_THE_SPOT / 100);
-        // What another character offered it is void then.
-        world.state_mut::<Risen>().offered.remove(&uid);
         stand_up(world, uid, Offer { hp, mp, exp: 0 });
         return Ok(());
     }
@@ -243,16 +243,10 @@ fn get_up(world: &mut World, session: SessionId, request: GetUpRequest) -> Resul
 /// asked (0x3080 4), and `by` is told nothing, nor asks it who is asked something else.
 /// What `uid` is to get is reckoned here already [F OpenVSRO, e404152d5].
 pub(super) fn offer(world: &mut World, by: u32, uid: u32, revival: &Revival) {
-    let Some(player) = world.player(uid).filter(|p| p.dead) else {
+    if !world.player(uid).is_some_and(|player| player.dead) {
         return;
-    };
-    let (max_hp, max_mp) = values::maxima(&player.character, &world.boosts(uid));
-    let gives = |n: usize, max: u32| revival.fixed[n] + max * revival.of_max[n] / 100;
-    let offer = Offer {
-        hp: gives(0, max_hp),
-        mp: gives(1, max_mp),
-        exp: penalty::part(world, uid, revival.exp),
-    };
+    }
+    let offer = gives(world, uid, revival.fixed, revival.of_max, revival.exp);
     let petition = InvitePetition::new(PETITION_RESURRECTION, by);
     if question::ask(world, uid, petition, answered).is_ok() {
         world.state_mut::<Risen>().offered.insert(uid, offer);
@@ -268,10 +262,58 @@ fn answered(world: &mut World, question: Question, end: End) {
     }
 }
 
+/// What the dead character `uid` stands up with, if it is given `fixed` HP and MP, `of_max`
+/// percent of its maxima, and `exp` percent of the EXP its death took.
+fn gives(world: &World, uid: u32, fixed: [u32; 2], of_max: [u32; 2], exp: u32) -> Offer {
+    let player = world.player(uid).expect("who stands up is a player");
+    let (max_hp, max_mp) = values::maxima(&player.character, &world.boosts(uid));
+    let give = |n: usize, max: u32| fixed[n] + max * of_max[n] / 100;
+    Offer {
+        hp: give(0, max_hp),
+        mp: give(1, max_mp),
+        exp: penalty::part(world, uid, exp),
+    }
+}
+
+/// The refusal of the scroll that raises the dead, for a character that lives
+/// [F OpenVSRO, e404152d5].
+const NOT_DEAD: u16 = 0x1887;
+
+/// Only the dead read the scroll that raises them (TypeIDs 3/3/13/6), and `inventory`
+/// lets them use no other item.
+fn may_read(world: &World, uid: u32, _: u32) -> Result<(), u16> {
+    let dead = world.player(uid).is_some_and(|player| player.dead);
+    dead.then_some(()).ok_or(NOT_DEAD)
+}
+
+/// The dead character `uid` read the scroll `ref_id` and stands up where it lies. The scroll
+/// gives HP and MP, `Param1` of each or, if that is 0, `Param2` percent of the maxima, and
+/// `Param3` percent of the EXP its death took [F OpenVSRO, e404152d5]. In the user's data
+/// all of them have `Param1` 0 and 100 percent, and give back 0 to 100 percent of the EXP.
+fn read(world: &mut World, uid: u32, ref_id: u32) {
+    let item = world.refdata().item(ref_id);
+    let param = |n| {
+        let value = item.and_then(|item| item.param(n));
+        value
+            .and_then(|value| u32::try_from(value).ok())
+            .unwrap_or(0)
+    };
+    let [amount, percent, exp] = [1, 2, 3].map(param);
+    let (fixed, of_max) = if amount == 0 {
+        ([0; 2], [percent; 2])
+    } else {
+        ([amount; 2], [0; 2])
+    };
+    let gets = gives(world, uid, fixed, of_max, exp);
+    stand_up(world, uid, gets);
+}
+
 /// The dead character `uid` stands up where it lies, with 1 HP, and then gets the EXP of
-/// `gets` back and its HP and MP [F OpenVSRO, e404152d5].
+/// `gets` back and its HP and MP [F OpenVSRO, e404152d5]. What another character offered it
+/// is void then.
 fn stand_up(world: &mut World, uid: u32, gets: Offer) {
     world.player_mut(uid).expect("it is dead").dead = false;
+    world.state_mut::<Risen>().offered.remove(&uid);
     lives(world, uid);
     penalty::settle(world, uid, gets.exp);
     values::heal(world, uid, (1 + gets.hp, gets.mp), SOURCE_RISEN);
