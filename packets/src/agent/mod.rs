@@ -13,6 +13,7 @@ pub mod exchange;
 pub mod friend;
 pub mod guide;
 pub mod guild;
+pub mod guild_crest;
 pub mod guild_leadership;
 pub mod guild_storage;
 pub mod guild_union;
@@ -63,6 +64,7 @@ pub mod prelude {
     pub use crate::agent::friend::*;
     pub use crate::agent::guide::*;
     pub use crate::agent::guild::*;
+    pub use crate::agent::guild_crest::*;
     pub use crate::agent::guild_leadership::*;
     pub use crate::agent::guild_storage::*;
     pub use crate::agent::guild_union::*;

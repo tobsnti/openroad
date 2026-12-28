@@ -667,6 +667,8 @@ packets! {
     0xB103 => GuildMasterTransferAck { s2c },
     0xB256 => GuildNicknameAck { s2c },
     0x3256 => GuildNicknameUpdate { s2c },
+    // The crests of guilds and unions (see agent/guild_crest.rs).
+    0x3257 => CrestUpdate { s2c },
     0xB105 => GuildElectionStartAck { s2c },
     0xB106 => GuildElectionRoster { s2c },
     0xB107 => GuildElectionVoteAck { s2c },
