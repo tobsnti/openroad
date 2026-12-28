@@ -484,7 +484,7 @@ pub fn reset_all_bindings(options: &mut GameOptions) {
 /// The name of a key as the original writes it [F OpenVSRO, e404152d5:
 /// `CIFOption_Input::SetKeyLabel`]. The letters, the digits and the rest have theirs
 /// in the `Debug` of `KeyCode`.
-fn key_caption(key: KeyCode) -> String {
+pub fn key_caption(key: KeyCode) -> String {
     let name = match key {
         KeyCode::Backspace => "\u{2190}",
         KeyCode::CapsLock => "C/L",

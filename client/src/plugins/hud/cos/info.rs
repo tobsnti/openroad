@@ -46,7 +46,7 @@ use packets::agent::pet::CosKind;
 use crate::assets::FontAssets;
 use crate::plugins::cos::ActiveCosList;
 use crate::plugins::hud::cos::name::spawn_name_button;
-use crate::plugins::hud::cos::state::{Cos, CosState};
+use crate::plugins::hud::cos::state::{Cos, ShownCos};
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::scale::text_px;
 use crate::plugins::net::entities::{EntityVitals, NetworkEntities};
@@ -537,7 +537,7 @@ pub fn build_info_page(
 /// which move with no COS packet in sight.
 #[allow(clippy::type_complexity)]
 pub fn apply_cos_info(
-    state: Res<CosState>,
+    shown: ShownCos,
     tables: Res<Tables>,
     list: Res<ActiveCosList>,
     index: Res<NetworkEntities>,
@@ -550,7 +550,7 @@ pub fn apply_cos_info(
     let ui_strings = &tables.ui_strings;
     let char_data = &tables.character_data;
     let level_data = &tables.level_data;
-    let cos = state.active_pet();
+    let cos = shown.get();
     // Live HP over the growth stage's own characterdata maximum, with the
     // summon-time seed as the fallback while the entity has not spawned.
     let hp_fraction = cos
@@ -583,7 +583,7 @@ pub fn apply_cos_info(
         }
     }
 
-    if !state.is_changed() {
+    if !shown.is_changed() {
         return;
     }
     let level = cos.and_then(|cos| pet_level(cos, &char_data));
@@ -625,10 +625,10 @@ pub fn apply_cos_info(
 }
 
 /// Show what is there for the pet that is out.
-pub fn show_parts(state: Res<CosState>, mut parts: Query<(Ref<CosInfoPart>, &mut Visibility)>) {
-    let pet = state.active_pet().map(|pet| pet.kind);
+pub fn show_parts(shown: ShownCos, mut parts: Query<(Ref<CosInfoPart>, &mut Visibility)>) {
+    let pet = shown.get().map(|pet| pet.kind);
     for (part, mut visibility) in &mut parts {
-        if state.is_changed() || part.is_added() {
+        if shown.is_changed() || part.is_added() {
             visibility.set_if_neq(if part.is_for(pet) {
                 Visibility::Inherited
             } else {
