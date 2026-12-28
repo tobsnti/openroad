@@ -42,6 +42,9 @@ fn regions(first: u16, columns: u16, rows: u16) -> Vec<u16> {
 struct Load {
     world: World,
     sessions: Vec<SessionId>,
+    /// The allocations that the arrival of each took, when it is shown to all who
+    /// stand there and they to it.
+    arrivals: Vec<u64>,
     /// Where characters and monsters stand at first, dealt out in turn.
     regions: Vec<u16>,
     /// How many regions to the east of its own a character walks to.
@@ -124,8 +127,9 @@ fn send(world: &mut World, session: SessionId, packet: Packet) {
     world.receive(session, opcode, body);
 }
 
-/// Account `n`'s character in the game, as its client gets it there.
-fn enter(world: &mut World, store: &MemoryStore, n: usize) -> SessionId {
+/// Account `n`'s character in the game, as its client gets it there, and what
+/// [`Load::arrivals`] holds of it.
+fn enter(world: &mut World, store: &MemoryStore, n: usize) -> (SessionId, u64) {
     let user = format!("u{n}");
     let account = login(store, &user, &user).unwrap();
     let token = world.admit(account, &user).unwrap();
@@ -143,9 +147,11 @@ fn enter(world: &mut World, store: &MemoryStore, n: usize) -> SessionId {
         character_name: format!("P{n}"),
     };
     send(world, s, Packet::CharacterJoinRequest(join));
+    let before = ALLOCATIONS.load(Ordering::Relaxed);
     world.receive(s, 0x3012, Bytes::new());
+    let arrival = ALLOCATIONS.load(Ordering::Relaxed) - before;
     assert!(matches!(world.phase(s), Some(Phase::Game { .. })));
-    s
+    (s, arrival)
 }
 
 impl Load {
@@ -173,12 +179,13 @@ impl Load {
         let mut world = World::seeded(store.clone(), refdata, 1);
         (0..age).for_each(|_| world.step());
         let enter = |n| enter(&mut world, &store, n);
-        let sessions = (0..characters).map(enter).collect();
+        let (sessions, arrivals) = (0..characters).map(enter).unzip();
         // As on a server: the step gives its orders and does not do them.
         world.take_store();
         Load {
             world,
             sessions,
+            arrivals,
             regions,
             east,
             chance: fastrand::Rng::with_seed(2),
@@ -271,6 +278,9 @@ fn spread(name: &str, mut cost: Vec<u64>) -> (u64, u64) {
 fn the_step_of_a_busy_world_stays_within_its_budget() {
     let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
     let mut load = Load::new(200, vec![REGION], 0);
+    // They all arrive at one place: the last is shown 199 others, and they it.
+    let (_, most) = spread("allocations of an arrival", load.arrivals.clone());
+    assert!(most <= 1_000_000, "an arrival"); // measured MESSEN
     load.place(1_000);
     let budget = Budget {
         allocations: (6_870, 11_756), // measured 5,725 and 9,796
