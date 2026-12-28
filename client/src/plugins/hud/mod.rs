@@ -44,6 +44,7 @@ pub mod cos_command;
 pub mod cos_status;
 pub mod death;
 pub mod exchange;
+pub mod file_window;
 pub mod flipbook;
 pub mod focus;
 pub mod free_pvp;
