@@ -202,6 +202,22 @@ grenze = 0
 ziel = 0
 herkunft = "A3 §4 (31 Huellen); C-BESCHLUSS L-3; PLAN M1.13"
 pflanze = { datei = "client/src/plugins/textdata.rs", zeile = "app.init_resource::<ClientX>();" }
+
+# Media paths built by hand beside `sro_textdata::media_path`, the one way from a
+# path in the data to an asset (KONZEPT/06 6.6.1): the bare prefix, or a format
+# string that starts with it. Counted at the string, so no line break hides one.
+[[ratsche]]
+name = "media_pfad"
+gruppe = "welt"
+glob = "**/*.rs"
+regex = '"media://(?:"|[^"]*\{)'
+ohne = ["sro_textdata/**", "sro_ui/**"]
+bis_testmodul = true
+grenze = 61
+ziel = 0
+herkunft = "61 in 32 files on 07225a8b8 (arch/m3-7a-login) and 233e1d2d1, 64 in 35 on 9bbdafbe6 (zug15); KONZEPT/06 6.6.1 (45 there)"
+pflanze = { datei = "client/src/plugins/x.rs", zeile = 'let path = format!("media://icon/{name}.ddj");' }
+
 # Windows that build from the old `.2dt` record API instead of the layout
 # tree. They move with their group's window wave; no new window takes it up.
 [[ratsche]]

@@ -87,8 +87,7 @@ pub struct MasteryRow {
 // Unlike skilldata's icon column, the path here already starts with `icon\`.
 fn icon_path(raw: &str) -> Option<String> {
     let raw = raw.trim();
-    (!raw.is_empty() && raw != "xxx")
-        .then(|| format!("media://{}", raw.replace('\\', "/").to_lowercase()))
+    (!raw.is_empty() && raw != "xxx").then(|| crate::media_path(raw))
 }
 
 impl MasteryData {

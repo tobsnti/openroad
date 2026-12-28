@@ -227,11 +227,8 @@ const BAR_CLASS: &str = "CIFBarWnd";
 /// How far the text of a strip stays from its ends.
 const BAR_MARGIN: i32 = 5;
 
-/// A resinfo `DDJ` value as an asset path: the data spells paths with
-/// (doubled) backslashes and relative to the Media root.
-pub fn media_path(ddj: &str) -> String {
-    format!("media://{}", ddj.replace("\\\\", "/").replace('\\', "/"))
-}
+/// A resinfo `DDJ` value as an asset path, by the one rule of the data.
+pub use sro_textdata::media_path;
 
 /// Classify a control's art.
 pub fn art_of(element: &Element) -> Art {

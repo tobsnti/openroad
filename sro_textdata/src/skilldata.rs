@@ -129,11 +129,7 @@ impl SkillDataRow {
     /// UI icon of the skill as an asset path (`media://icon/...`), or `None`
     /// when the column is empty or a placeholder.
     pub fn icon_path(&self) -> Option<String> {
-        let path = authored(&self.icon_path)?;
-        Some(format!(
-            "media://icon/{}",
-            path.replace('\\', "/").to_lowercase()
-        ))
+        authored(&self.icon_path).map(|path| crate::media_path(&format!("icon/{path}")))
     }
 
     /// Key of the skill's display name in the textdata name tables (`SN_*`).
