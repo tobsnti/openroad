@@ -273,6 +273,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 | `0xB0A1` | SkillLearnResponse | S→C | wired |  |
 | `0x70A2` | MasteryLearnRequest | C→S | wired | AGENT_SKILL_MASTERY_LEARN |
 | `0xB0A2` | MasteryLearnResponse | S→C | wired |  |
+| `0x3204` | SkillWithdrawalOffer | S→C | wired | no body: a dealer lets the character take skills back with its potions; from OpenVSRO, no capture |
 | `0x7202` | SkillLevelDownRequest | C→S | wired | reset item ref `u32`, skill `u32`, new level `u8` (9 B) — the original's builder |
 | `0xB202` | MasterySkillLevelDownResponse | S→C | wired | success returns the new (lower) skill id; `02` + u16 code on failure |
 | `0x7203` | MasteryLevelDownRequest | C→S | wired | reset item ref `u32`, mastery `u32`, new level `u8` (9 B) — the original's builder |

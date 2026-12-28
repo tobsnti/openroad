@@ -1,10 +1,10 @@
 //! What a potion takes back: levels of a skill (0x7202) or of a mastery (0x7203), a potion for
 //! each. It gives back the skill points they cost, or 80 percent of them where it takes gold as
-//! well. All of it [F OpenVSRO, e404152d5].
+//! well. That one is used at a herb dealer. All of it [F OpenVSRO, e404152d5].
 
 use packets::agent::ingame::{
     MasteryLevelDownRequest, MasteryLevelDownResponse, MasterySkillLevelDownResponse,
-    SkillLevelDownRequest,
+    SkillLevelDownRequest, SkillWithdrawalOffer,
 };
 use packets::Packet;
 
@@ -13,12 +13,61 @@ use crate::features::inventory::api::{held, take, tell_gold, tell_left};
 use crate::refdata::RefData;
 use crate::registrar::{Phases, Registrar};
 use crate::store::Character;
+use crate::talk::{self, Entry};
 use crate::values;
 use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
+    r.topics(topics);
     r.handle(withdraw_skill, Phases::GAME);
     r.handle(withdraw_mastery, Phases::GAME);
+}
+
+/// The herb dealers, and the number of what each says to who has no potion.
+const DEALERS: [(&str, u32); 5] = [
+    ("NPC_CH_POTION", 5),
+    ("NPC_WC_POTION", 5),
+    ("NPC_KT_POTION", 17),
+    ("NPC_EU_POTION", 22),
+    ("NPC_CA_POTION", 22),
+];
+
+/// The level from which they talk about it.
+const FROM_LEVEL: u8 = 20;
+
+fn topics(world: &World, uid: u32, npc: u32) -> Vec<Entry> {
+    let level = world.player(uid).map_or(0, |player| player.character.level);
+    let npc = world.npc(npc);
+    let name = npc.and_then(|npc| world.refdata().code_name(npc.ref_id));
+    let mut dealers = DEALERS.into_iter().filter(|_| level >= FROM_LEVEL);
+    let dealer = dealers.find(|(dealer, _)| name == Some(*dealer));
+    let entry = |(_, refusal)| Entry::new("SN_QSP_ALL_POTION_1", explain, refusal);
+    dealer.map(entry).into_iter().collect()
+}
+
+/// The dealer says what the potion does.
+fn explain(world: &mut World, uid: u32, refusal: u32) {
+    let entries = vec![Entry::new("SN_TALK_QSP_ALL_POTION_1_07", offer, refusal)];
+    let text = "SN_TALK_QSP_ALL_POTION_1_00".to_owned();
+    talk::say(world, uid, text, entries);
+}
+
+/// The client of who has such a potion opens its window for it. To anyone else the dealer says
+/// the text with the number `refusal`.
+fn offer(world: &mut World, uid: u32, refusal: u32) {
+    let Some(player) = world.player(uid) else {
+        return;
+    };
+    let session = player.session;
+    let mut bag = player.character.bag.iter();
+    if bag.any(|item| is_paid(world.refdata(), item.ref_id) == Some(true)) {
+        let offer = Packet::SkillWithdrawalOffer(SkillWithdrawalOffer);
+        world.send(session, offer);
+        return;
+    }
+    let entries = vec![Entry::new("SN_TALK_COMMON_OK", explain, refusal)];
+    let text = format!("SN_TALK_QSP_ALL_POTION_1_{refusal:02}");
+    talk::say(world, uid, text, entries);
 }
 
 /// The potions by their code names, and whether one takes gold as well: that of the herb

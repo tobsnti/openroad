@@ -475,7 +475,8 @@ packets! {
     0xB0A2 => MasteryLearnResponse { s2c },
 
     // Skill/mastery level-DOWN — the mirror of the four above, with the potion that
-    // each request uses up in front.
+    // each request uses up in front, and what opens the window for it at a dealer.
+    0x3204 => SkillWithdrawalOffer { s2c },
     0x7202 => SkillLevelDownRequest { c2s, rate: Action },
     0xB202 => MasterySkillLevelDownResponse { s2c },
     0x7203 => MasteryLevelDownRequest { c2s, rate: Action },
