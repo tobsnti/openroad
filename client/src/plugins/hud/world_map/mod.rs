@@ -9,9 +9,11 @@ pub struct WorldMapPlugin;
 
 impl Plugin for WorldMapPlugin {
     fn build(&self, app: &mut App) {
+        use crate::core::keys::KeyAppExt;
         use crate::scenes::SceneState;
 
         app.init_resource::<model::WorldMapState>()
+            .add_key_action(model::WORLD_MAP_KEY)
             .init_resource::<model::MapMarkers>()
             .init_resource::<model::WorldMapFollow>()
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_world_map)
@@ -21,8 +23,7 @@ impl Plugin for WorldMapPlugin {
             .add_systems(
                 Update,
                 (
-                    model::toggle_world_map
-                        .run_if(not(crate::plugins::settings::keymap::text_field_focused)),
+                    model::toggle_world_map,
                     model::sync_party_markers,
                     model::sync_quest_markers,
                     model::publish_static_location_markers,
