@@ -8,8 +8,9 @@
 //! window or a lattice's cells were just built. It compares the operations
 //! with the ones it wrote last (`LastBind` on the root) and writes only those
 //! that differ: the text of a label, an image, shown or hidden, enabled,
-//! ticked, a gauge's share. What a later building block brings (rows, a
-//! choice, a cell's icon, a text key) waits for that block and says so once.
+//! ticked, a gauge's share, a cell's icon with its count and plus level. What
+//! a later building block brings (rows, a choice, a text key) waits for that
+//! block and says so once.
 
 use std::collections::{HashMap, HashSet};
 
@@ -22,8 +23,9 @@ use sro_layout::tree::CtlKey;
 use crate::bind::{Bind, Op, Target, WindowSpec};
 use crate::command::{UiCells, UiCtl};
 use crate::gauge::Gauge;
+use crate::lattice::{write_icon, CellFace};
 use crate::layout::media_path;
-use crate::windows::WindowRoot;
+use crate::windows::{WindowLook, WindowRoot};
 
 /// What the binding system last wrote onto a window. A window built anew has
 /// none, so it gets everything.
@@ -116,10 +118,12 @@ pub(crate) fn apply_bind<W: WindowSpec>(
 #[derive(SystemParam)]
 pub(crate) struct Controls<'w, 's> {
     cells: Query<'w, 's, &'static UiCells>,
+    faces: Query<'w, 's, &'static CellFace>,
     children: Query<'w, 's, &'static Children>,
     texts: Query<'w, 's, &'static mut Text>,
     images: Query<'w, 's, &'static mut ImageNode>,
     asset_server: Res<'w, AssetServer>,
+    look: Res<'w, WindowLook>,
     commands: Commands<'w, 's>,
 }
 
@@ -184,7 +188,15 @@ impl Controls<'_, '_> {
             Op::Progress(share) => {
                 self.commands.entity(entity).insert(Gauge(*share));
             }
-            Op::TextKey(_) | Op::Rows(_) | Op::Selected(_) | Op::Icon { .. } => {
+            Op::Icon { path, count, plus } => match self.faces.get(entity) {
+                Ok(face) => {
+                    let (font, path) = (&self.look.font, path.as_deref());
+                    let assets = &self.asset_server;
+                    write_icon(&mut self.commands, assets, font, face, path, *count, *plus);
+                }
+                Err(_) => warn_once!("bind: an icon outside a lattice waits for the slot block"),
+            },
+            Op::TextKey(_) | Op::Rows(_) | Op::Selected(_) => {
                 warn_once!("bind: {op:?} waits for its building block");
             }
         }
@@ -249,18 +261,25 @@ mod test {
         world.spawn((Node::default(), UiCtl(ui))).id()
     }
 
-    /// The state goes onto the window's controls and a lattice's cells by
-    /// their names, the window built anew shows it at once, a change writes
-    /// only what differs, and a name the layout lacks is passed over.
-    #[test]
-    fn the_state_is_written_onto_the_controls() {
+    /// An app with the binding system of `W` and what it needs.
+    fn app_for<W: WindowSpec>() -> App {
         let mut app = App::new();
         app.add_plugins((
             bevy::app::TaskPoolPlugin::default(),
             bevy::asset::AssetPlugin::default(),
         ))
         .init_asset::<Image>()
-        .add_systems(Update, apply_bind::<LoginWindow>);
+        .init_resource::<WindowLook>()
+        .add_systems(Update, apply_bind::<W>);
+        app
+    }
+
+    /// The state goes onto the window's controls and a lattice's cells by
+    /// their names, the window built anew shows it at once, a change writes
+    /// only what differs, and a name the layout lacks is passed over.
+    #[test]
+    fn the_state_is_written_onto_the_controls() {
+        let mut app = app_for::<LoginWindow>();
         let world = app.world_mut();
         let server = control(world, "GDR_STA_SERVER");
         let label = world.spawn((Text::new(""), ChildOf(server))).id();
@@ -294,5 +313,68 @@ mod test {
         assert!(world.get::<InteractionDisabled>(ok).is_some());
         assert!(world.get::<InteractionDisabled>(cells[1]).is_some());
         assert!(world.get::<InteractionDisabled>(cells[0]).is_none());
+    }
+
+    #[derive(Resource)]
+    struct Bag(Option<(u32, u8)>);
+
+    struct BagWindow;
+
+    impl WindowSpec for BagWindow {
+        const ID: WindowId = WindowId("bag");
+        const LAYOUT: LayoutRef = LayoutRef::Class("CIFInventory");
+        type Zustand = Bag;
+        fn bind(z: &Bag, b: &mut Bind) {
+            let (icon, count, plus) = match z.0 {
+                Some((count, plus)) => (Some("media://icon/item/bag.ddj"), Some(count), plus),
+                None => (None, None, 0),
+            };
+            b.cell("GDR_LATTICE", 0).icon(icon, count).plus(plus);
+        }
+    }
+
+    /// A cell's icon is loaded as its path comes, its count and plus level
+    /// lie over it, and no icon takes all three away.
+    #[test]
+    fn a_cell_shows_its_icon_count_and_plus_level() {
+        let mut app = app_for::<BagWindow>();
+        let world = app.world_mut();
+        let ui = UiRef {
+            window: BagWindow::ID,
+            key: CtlKey("GDR_LATTICE".into()),
+            cell: None,
+        };
+        let lattice = world.spawn((Node::default(), UiCtl(ui))).id();
+        let (icon, overlay) = (
+            world.spawn(Node::default()).id(),
+            world.spawn(Node::default()).id(),
+        );
+        let face = CellFace {
+            icon,
+            overlay,
+            scale: 1.0,
+        };
+        let cell = world.spawn(face).id();
+        world.entity_mut(lattice).insert(UiCells(vec![cell]));
+        world.spawn(WindowRoot(BagWindow::ID));
+        world.insert_resource(Bag(Some((12, 3))));
+        app.update();
+
+        let world = app.world();
+        let art = world.get::<ImageNode>(icon).unwrap().image.path().unwrap();
+        assert_eq!(art.to_string(), "media://icon/item/bag.ddj");
+        let over = world.get::<Children>(overlay).unwrap();
+        // two digits and the plus level
+        assert_eq!(over.len(), 3);
+        let plus = over.iter().find_map(|kid| world.get::<Text>(kid));
+        assert_eq!(plus.unwrap().0, "+3");
+
+        app.world_mut().resource_mut::<Bag>().0 = None;
+        app.update();
+        let world = app.world();
+        assert!(world.get::<ImageNode>(icon).is_none());
+        assert!(world
+            .get::<Children>(overlay)
+            .is_none_or(|kids| kids.is_empty()));
     }
 }

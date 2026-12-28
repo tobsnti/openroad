@@ -84,10 +84,12 @@ pub enum Op {
     Rows(u16),
     /// Combo, radio group, list, tab.
     Selected(Option<u16>),
-    /// A slot or cell: icon and stack count.
+    /// A slot or cell: its icon (a loadable path, `media://…`, as
+    /// `ItemDataRow::icon_path` gives it), stack count and plus level.
     Icon {
         path: Option<String>,
         count: Option<u32>,
+        plus: u8,
     },
 }
 
@@ -164,7 +166,21 @@ pub struct CellBind<'a> {
 impl CellBind<'_> {
     pub fn icon(self, path: Option<&str>, count: Option<u32>) -> Self {
         let path = path.map(str::to_string);
-        self.op(Op::Icon { path, count })
+        self.op(Op::Icon {
+            path,
+            count,
+            plus: 0,
+        })
+    }
+    /// The plus level of the icon just given to this cell: `+N` over it when
+    /// N > 0.
+    pub fn plus(self, level: u8) -> Self {
+        if let Some((at, Op::Icon { plus, .. })) = self.b.ops.last_mut() {
+            if *at == self.at {
+                *plus = level;
+            }
+        }
+        self
     }
     pub fn enabled(self, on: bool) -> Self {
         self.op(Op::Enabled(on))
@@ -320,7 +336,8 @@ mod tests {
                 Target::Cell(key("GDR_EXCHANGE_LAT_OTHER"), 1),
                 Op::Icon {
                     path: Some("item\\7.ddj".into()),
-                    count: Some(7)
+                    count: Some(7),
+                    plus: 0
                 }
             )
         );
@@ -328,12 +345,30 @@ mod tests {
             cells[12].1,
             Op::Icon {
                 path: None,
-                count: None
+                count: None,
+                plus: 0
             }
         );
         assert!(b
             .ops()
             .contains(&ctl("GDR_EXCHANGE_BUTTON_EXCHANGE", Op::Enabled(false))));
+    }
+
+    /// The plus level goes onto the icon the cell was just given, and only
+    /// onto that cell's.
+    #[test]
+    fn a_plus_level_goes_onto_the_cells_icon() {
+        let mut b = Bind::default();
+        let sword = Some("media://icon/sword.ddj");
+        b.cell("GDR_EXCHANGE_LAT_MY", 0).icon(sword, None).plus(5);
+        b.cell("GDR_EXCHANGE_LAT_MY", 1).plus(3);
+        let icon = Op::Icon {
+            path: sword.map(str::to_string),
+            count: None,
+            plus: 5,
+        };
+        let cell = Target::Cell(key("GDR_EXCHANGE_LAT_MY"), 0);
+        assert_eq!(b.ops(), [(cell, icon)]);
     }
 
     /// A key the layout does not have is found; a cell counts by its lattice.
