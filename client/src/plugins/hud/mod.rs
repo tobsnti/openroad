@@ -51,6 +51,7 @@ pub mod free_pvp;
 pub mod game_guide;
 pub mod game_window;
 pub mod gauge;
+pub mod global_chat;
 pub mod gold_amount;
 pub mod guild_storage;
 pub mod head;
@@ -221,6 +222,7 @@ impl Plugin for HudPlugin {
                 academy::AcademyPlugin,
                 combo_box::ComboBoxPlugin,
                 consignment::ConsignmentPlugin,
+                global_chat::GlobalChatPlugin,
                 page_spin::PageSpinPlugin,
                 page_strip::PageStripPlugin,
                 worn_gear::WornGearPlugin,

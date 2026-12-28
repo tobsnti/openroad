@@ -4,13 +4,12 @@
 
 use bevy::input_focus::{FocusCause, InputFocus};
 use bevy::prelude::*;
-use bevy::text::EditableText;
+use bevy::text::{EditableText, TextEdit};
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Activate;
 use packets::agent::prelude::ItemUseRequest;
 
 use crate::plugins::hud::message_box::MessageBoxes;
-use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::underbar::cast::{pack_type_id, ItemUses, UseItemRequest};
 use crate::plugins::net::inventory::{stack_count, Inventory};
 use crate::plugins::player::Player;
@@ -93,7 +92,11 @@ fn sync_box(
     let Some(controls) = boxes.controls_in(FILE, SECTION, &[SEND, CANCEL, COUNT, FIELD]) else {
         return;
     };
-    let root = (GlobalChatBox, Name::from("Global Chat"));
+    let root = (
+        GlobalChatBox,
+        Name::from("Global Chat"),
+        DespawnOnExit(SceneState::GameWorld),
+    );
     let Some(opened) = boxes.open(root, SIZE, TITLE) else {
         return;
     };
@@ -125,8 +128,9 @@ fn count_left(
     let (Some(used), Ok(bag)) = (chat.0, bags.single()) else {
         return;
     };
-    let item = used.item(bag);
-    let left = item.map_or(0, |item| stack_count(item).unwrap_or(1));
+    let left = used
+        .item(bag)
+        .map_or(0, |item| stack_count(item).unwrap_or(1));
     for mut text in &mut texts {
         text.set_if_neq(Text(left.to_string()));
     }
@@ -146,13 +150,171 @@ fn on_send(
     bags: Query<&Inventory, With<Player>>,
     mut fields: Query<(Entity, &mut EditableText), With<LineField>>,
     tables: Res<Tables>,
-    mut log: ResMut<SystemMessageLog>,
-    mut focus: ResMut<InputFocus>,
     mut uses: ItemUses,
+    mut focus: ResMut<InputFocus>,
 ) {
-    todo!("WIP: see tausch-notizen 2g44")
+    let (Some(used), Ok(bag), Ok((field, mut line))) = (chat.0, bags.single(), fields.single_mut())
+    else {
+        return;
+    };
+    // The click on the button took the keys away from the field.
+    focus.set(field, FocusCause::Navigated);
+    let Some(item) = used.item(bag) else {
+        return;
+    };
+    let name = line.value().to_string();
+    if name.is_empty() {
+        let (key, english) = NOTHING_WRITTEN;
+        uses.log.tell(tables.ui_strings.get_or(key, english));
+        return;
+    }
+    let (t1, t2, t3, t4) = GLOBAL_CHAT;
+    let request = ItemUseRequest::WithName {
+        slot: item.slot,
+        type_id: pack_type_id(t1, t2, t3, t4),
+        name,
+    };
+    if uses.send(item.ref_id, request) {
+        for edit in [TextEdit::SelectAll, TextEdit::Delete] {
+            line.queue_edit(edit);
+        }
+    }
 }
 
 fn on_cancel(_: On<Activate>, mut chat: ResMut<GlobalChat>) {
     chat.0 = None;
+}
+
+fn close(mut chat: ResMut<GlobalChat>) {
+    chat.0 = None;
+}
+
+pub struct GlobalChatPlugin;
+
+impl Plugin for GlobalChatPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<GlobalChat>()
+            .add_systems(OnExit(SceneState::GameWorld), close)
+            .add_systems(
+                Update,
+                (open_by_use, sync_box, count_left)
+                    .chain()
+                    .run_if(in_state(SceneState::GameWorld)),
+            );
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::assets::textdata::itemdata::ItemData;
+    use crate::assets::textdata::test_row;
+    use crate::net::connection::{AgentConnection, SilkroadConnection};
+    use crate::plugins::config::tests::example_config;
+    use crate::plugins::cos::ActiveCosList;
+    use crate::plugins::hud::message_box::testing::{
+        box_app, control, file_comes_in, text_on, type_into,
+    };
+    use crate::plugins::hud::skill_window::model::SkillTreeRace;
+    use crate::plugins::hud::store::ui::testing::stack;
+    use crate::plugins::hud::system_message::model::SystemMessageLog;
+    use crate::plugins::hud::underbar::cast::{dispatch_item_use, ItemUseGate};
+    use crate::plugins::textdata::ClientItemData;
+
+    const REF_ID: u32 = 3851;
+
+    /// A player that has two of the item and has just used it.
+    fn opened() -> App {
+        let mut row = vec![String::from("0"); 161];
+        let (t1, t2, t3, t4) = GLOBAL_CHAT;
+        for (column, id) in (9..).zip([t1, t2, t3, t4]) {
+            row[column] = id.to_string();
+        }
+        let items = ItemData([(REF_ID as i32, test_row(row))].into());
+        let mut app = box_app();
+        app.insert_resource(Tables {
+            item_data: ClientItemData::from_data(items),
+            ..default()
+        })
+        .insert_resource(example_config())
+        .init_resource::<ActiveCosList>()
+        .init_resource::<GlobalChat>()
+        .init_resource::<ItemUseGate>()
+        .init_resource::<SkillTreeRace>()
+        .init_resource::<SystemMessageLog>()
+        .init_resource::<Time>()
+        .add_message::<UseItemRequest>()
+        .add_systems(
+            Update,
+            (dispatch_item_use, open_by_use, sync_box, count_left).chain(),
+        );
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let mut bag = Inventory {
+            slots: vec![None; 45],
+            ..default()
+        };
+        bag.slots[13] = Some(stack(REF_ID, 2));
+        let world = app.world_mut();
+        world.spawn((connection, AgentConnection));
+        world.spawn((Player, bag));
+        world.write_message(UseItemRequest {
+            ref_id: REF_ID,
+            slot: None,
+            target_slot: None,
+        });
+        app.update();
+        file_comes_in(&mut app, FILE, SECTION, [SEND, CANCEL, COUNT, FIELD]);
+        app
+    }
+
+    /// Presses the control `id` and gives what the server gets.
+    fn press(app: &mut App, id: i32) -> Vec<(u16, Vec<u8>)> {
+        let entity = control(app.world_mut(), id).expect("a button");
+        app.world_mut().trigger(Activate { entity });
+        app.update();
+        let mut servers = app.world_mut().query::<&SilkroadConnection>();
+        let server = servers.single(app.world()).expect("one server");
+        server.queued()
+    }
+
+    /// Nothing goes out when the item is used, nor for an empty line. After a line the box
+    /// stays, and its field is empty and has the keys.
+    #[test]
+    fn each_line_uses_one_of_the_item() {
+        let mut app = opened();
+        assert_eq!(press(&mut app, SEND), []);
+        let told = app.world().resource::<SystemMessageLog>().iter().count();
+        assert_eq!(told, 1);
+
+        type_into::<LineField>(&mut app, "Hi");
+        app.world_mut().resource_mut::<InputFocus>().clear();
+        let line = b"\x0d\xec\x29\x02\0Hi".to_vec();
+        assert_eq!(press(&mut app, SEND), [(0x704C, line)]);
+        let world = app.world_mut();
+        let mut fields = world.query_filtered::<(Entity, &EditableText), With<LineField>>();
+        let (field, line) = fields.single(world).expect("the box is open");
+        let emptied = [TextEdit::SelectAll, TextEdit::Delete];
+        assert!(line.pending_edits.ends_with(&emptied));
+        assert_eq!(world.resource::<InputFocus>().get(), Some(field));
+    }
+
+    #[test]
+    fn without_the_item_nothing_is_sent() {
+        let mut app = opened();
+        assert_eq!(text_on(app.world_mut(), COUNT).as_deref(), Some("2"));
+
+        let world = app.world_mut();
+        let mut bags = world.query::<&mut Inventory>();
+        bags.single_mut(world).expect("one bag").slots[13] = None;
+        app.update();
+        let world = app.world_mut();
+        assert_eq!(text_on(world, COUNT).as_deref(), Some("0"));
+        let button = control(world, SEND).expect("a button");
+        assert!(world.entity(button).contains::<InteractionDisabled>());
+        type_into::<LineField>(&mut app, "Hi");
+        assert_eq!(press(&mut app, SEND), []);
+
+        press(&mut app, CANCEL);
+        assert_eq!(control(app.world_mut(), SEND), None);
+    }
 }
