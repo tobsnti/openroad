@@ -56,6 +56,7 @@ impl Plugin for NpcDialogPlugin {
                         academy::on_found_academy,
                         guild::on_guild_line,
                         job::on_job_line,
+                        job::on_reward,
                         former_jobs::show_former_jobs,
                         job_alias::sync_alias_box,
                         guild::close_guild_questions,
