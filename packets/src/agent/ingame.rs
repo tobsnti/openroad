@@ -7052,8 +7052,9 @@ mod test {
         );
     }
 
-    /// The shrine that opens for all is packet_dump/0x300c.log line 1, the others are
-    /// [F OpenVSRO, e404152d5].
+    /// What a notice carries, by its code.
+    /// Witness: capture for the shrine that opens for all, packet_dump/0x300c.log line 1; for
+    /// the others OpenVSRO alone, `[F OpenVSRO, e404152d5]`.
     #[test]
     fn a_notice_reads_what_follows_its_code() {
         let times = ShrineTimes {

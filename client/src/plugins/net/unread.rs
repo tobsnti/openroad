@@ -28,10 +28,6 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0x7030, "RecallQuestion"),
     (0xB030, "RecallFailure"),
     (0xB031, "RecallAnswerAck"),
-    (0xB105, "GuildElectionStartAck"),
-    (0xB106, "GuildElectionRoster"),
-    (0xB107, "GuildElectionVoteAck"),
-    (0x3908, "GuildElectionUpdate"),
     // Nothing that a player sees follows from it in the original: who is an enemy
     // comes in 0x3109 and 0x38F5 [F OpenVSRO, e404152d5].
     (0x30EF, "GuildRelationUpdate"),
@@ -43,6 +39,9 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0x3103, "SiegeAuthorityUpdate"),
     // The client slows a body by the mask of its ailments in 0x3057.
     (0x3200, "EntityHwanSpeedUpdate"),
+    // The sign of an item's parameter that runs for a time.
+    (0x325F, "ItemParamStarted"),
+    (0x3261, "ItemParamEnded"),
 ];
 
 /// Logs a decoded packet whose type nothing reads: `warn` on the first frame

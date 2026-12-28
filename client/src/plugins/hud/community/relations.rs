@@ -33,6 +33,12 @@ const TABS: [(RelationsHalf, &str, f32); 2] = [
 #[derive(Component)]
 pub(super) struct RelationsTab(pub(super) RelationsHalf);
 
+fn on_tab(press: On<Activate>, tabs: Query<&RelationsTab>, mut seen: ResMut<RelationsHalf>) {
+    if let Ok(RelationsTab(half)) = tabs.get(press.entity) {
+        *seen = *half;
+    }
+}
+
 impl RelationsHalf {
     /// Its control in the page's tree.
     pub(super) fn place(self) -> &'static str {
@@ -68,7 +74,7 @@ impl RelationsHalf {
             let place = plate_node((x, 6.0, 76.0, 28.0));
             commands
                 .spawn((RelationsTab(half), Button, place, image, ChildOf(page)))
-                .observe(move |_: On<Activate>, mut seen: ResMut<RelationsHalf>| *seen = half);
+                .observe(on_tab);
         }
         let drawn = draw(commands, self.place());
         drawn.by_name.get(self.place()).copied()
