@@ -747,11 +747,16 @@ fn retarget_notify(projection: &mut Mut<Projection>) {
 #[derive(Component)]
 pub struct RenderScaled;
 
+/// Whether the environment asks for this rule to be broken: `BROKEN=saddle`.
+pub(crate) fn broken(rule: &str) -> bool {
+    std::env::var("BROKEN").is_ok_and(|broken| broken == rule)
+}
+
 /// Whether a 3D camera shows the world: it draws into the window, or into the
 /// image [`apply_render_scale`] lays under the HUD. The HUD portrait and the
 /// inventory paper doll are `Camera3d`s too, and draw into images of their own.
 pub(crate) fn shows_the_world(target: &RenderTarget, scaled: bool) -> bool {
-    scaled || matches!(target, RenderTarget::Window(_))
+    (scaled && !broken("window")) || matches!(target, RenderTarget::Window(_))
 }
 
 /// Among these [`main_world_camera`] finds the one the player looks through.
@@ -1380,7 +1385,9 @@ fn follow_player_camera(
     // The height follows like the camera itself: a saddle lifts the character by
     // about his own height within one frame.
     let height = player.translation.y + CAMERA_TARGET_HEIGHT;
-    let height = aimed_at.map_or(height, |last| last.lerp(height, t));
+    let height = aimed_at
+        .filter(|_| !broken("saddle"))
+        .map_or(height, |last| last.lerp(height, t));
     *aimed_at = Some(height);
     let target = player.translation.with_y(height);
     // Offset direction on the orbit sphere: yaw around Y, pitch above the plane.

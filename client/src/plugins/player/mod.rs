@@ -15,6 +15,7 @@ use crate::assets::bsr::resource::{
 };
 use crate::commands::outfit::CostumeClips;
 use crate::commands::{animation_events, AnimEvent, SpawnedFromResource};
+use crate::plugins::camera::broken;
 use crate::plugins::combat::{AttackSwing, Blow, DamagePopup, EntityDied, Fallen, HitcountSet};
 use crate::plugins::cursor::interactions::GameCursorTarget;
 use crate::plugins::dynamic_resource_loader::MirroredResource;
@@ -862,7 +863,9 @@ fn holds_the_body(running: ClipPriority, finished: bool, stood: bool, gait: Gait
     let moves = gait != Gait::Standing;
     let left = match running {
         ClipPriority::Emote => moves,
-        ClipPriority::Reaction | ClipPriority::Action => moves && stood,
+        ClipPriority::Reaction | ClipPriority::Action => {
+            moves && (stood || broken("always")) && !broken("never")
+        }
         ClipPriority::Cast | ClipPriority::Knockdown => false,
     };
     !finished && !left
@@ -1126,7 +1129,11 @@ fn drive_character_animation(
 
         // Already set up: switch the played clip only when movement state flips.
         if let Some(mut movement) = movement {
-            let stood = std::mem::replace(&mut movement.stood, gait == Gait::Standing);
+            let stood = if broken("unset") {
+                movement.stood
+            } else {
+                std::mem::replace(&mut movement.stood, gait == Gait::Standing)
+            };
             // A one-shot attack owns the player until it finishes; `current`
             // is parked at the sentinel, so the switch below then fires.
             if let Some(running) = running {
