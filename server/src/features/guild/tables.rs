@@ -4,12 +4,15 @@
 
 use std::collections::BTreeMap;
 
+use packets::agent::guild_crest::CrestPicture;
+
+use super::crest::Crest;
 use super::history::Spending;
 use super::penalty::{Penalties, Penalty};
 use super::recall::{Recall, Recalls};
 use super::roster::{member, Guild, Guilds};
 use super::war::War;
-use crate::persist::rows::{Reader, Row, Rows, Table};
+use crate::persist::rows::{FromValue, Reader, Row, Rows, Table, Value};
 use crate::persist::tables::{add_items, read_items, read_known, GUILD_STORAGE};
 use crate::persist::{Kept, Persist, Record};
 use crate::store::{Storage, Store};
@@ -61,6 +64,14 @@ static WARS: Table = Table {
         "prize",
         "ends",
     ],
+    unique: &[],
+};
+
+/// What stands for a crest, also for one that was deleted.
+static CRESTS: Table = Table {
+    name: "guild_crests",
+    key: 2,
+    columns: &["guild_id", "of_union", "revision", "picture"],
     unique: &[],
 };
 
@@ -118,6 +129,29 @@ impl Record for Guild {
                 s.reason.into(),
             ];
             rows.add(&SPENDINGS, spending);
+        }
+        for (of_union, crest) in [(false, &self.crest), (true, &self.union_crest)] {
+            if crest.last != 0 {
+                let picture = crest.picture.iter().flat_map(|picture| picture.iter());
+                let picture = Value::Ints(picture.copied().map(i64::from).collect());
+                let crest = vec![id.into(), of_union.into(), crest.last.into(), picture];
+                rows.add(&CRESTS, crest);
+            }
+        }
+    }
+}
+
+/// No places are no picture.
+impl FromValue for Option<Box<CrestPicture>> {
+    fn from_value(value: &Value) -> Option<Self> {
+        let Value::Ints(places) = value else {
+            return None;
+        };
+        let places = places.iter().map(|place| u8::try_from(*place).ok());
+        let places: Vec<u8> = places.collect::<Option<_>>()?;
+        match places.is_empty() {
+            true => Some(None),
+            false => places.try_into().ok().map(Some),
         }
     }
 }
@@ -177,6 +211,8 @@ impl Persist for Guilds {
                 members: Vec::new(),
                 seen: BTreeMap::new(),
                 election: None,
+                crest: Crest::default(),
+                union_crest: Crest::default(),
             };
             guilds.insert(number, guild);
         }
@@ -211,6 +247,19 @@ impl Persist for Guilds {
         }
         for guild in guilds.values_mut() {
             guild.spent.sort_by_key(|spending| spending.id);
+        }
+        for row in store.read(&CRESTS, &[])? {
+            let mut row = Reader::new(&CRESTS, &row);
+            let number: u32 = row.take()?;
+            let guild = guilds.get_mut(&number).ok_or("a crest is of no guild")?;
+            let crest = match row.take()? {
+                true => &mut guild.union_crest,
+                false => &mut guild.crest,
+            };
+            *crest = Crest {
+                last: row.take()?,
+                picture: row.take()?,
+            };
         }
         let wars: Result<Kept<War>, String> = store.read(&WARS, &[])?.iter().map(war).collect();
         Ok(Self {

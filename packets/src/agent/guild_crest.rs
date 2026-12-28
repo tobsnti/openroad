@@ -1,8 +1,9 @@
 //! The crests of guilds and unions (0x3257).
 //!
 //! The original gets the picture of a crest from an FTP server, under a name made of the number
-//! of the guild and the revision of its crest [F OpenVSRO, e404152d5]. Here it comes with two
-//! kinds of 0x3257 that the original does not know and passes over [V original handler].
+//! of the guild and the revision of its crest [F OpenVSRO, e404152d5]. Here the picture comes on
+//! the game's own connection: the kinds 3 and 4 of 0x3257 are **ours**. The original's client
+//! knows only 1 and 2 and passes over any other [V original handler].
 
 use sro_macro::{ByteSize, Deserialize, SerializationError, Serialize};
 use sro_macro_derive::*;
@@ -25,23 +26,16 @@ pub enum CrestUpdate {
     #[sro_packet(value = 2)]
     Union {
         union_id: u32,
+        #[sro_packet(max = 8)]
         guild_names: Vec<String>,
         revision: u32,
     },
-    /// **Ours**: what the crest of a guild looks like.
+    /// **Ours**, no kind of the original's: what the crest of a guild looks like.
     #[sro_packet(value = 3)]
-    GuildPicture {
-        guild_id: u32,
-        revision: u32,
-        picture: CrestPicture,
-    },
-    /// **Ours**: the same for a union.
+    GuildPicture { guild_id: u32, picture: [u8; 256] },
+    /// **Ours** as well: the same for a union.
     #[sro_packet(value = 4)]
-    UnionPicture {
-        union_id: u32,
-        revision: u32,
-        picture: CrestPicture,
-    },
+    UnionPicture { union_id: u32, picture: [u8; 256] },
 }
 
 #[cfg(test)]
@@ -70,11 +64,10 @@ mod tests {
     fn a_picture_has_256_pixels() {
         let update = CrestUpdate::GuildPicture {
             guild_id: 7,
-            revision: 1,
             picture: [9; 256],
         };
         let wire = Bytes::from(update.clone());
-        assert_eq!(wire.len(), 1 + 4 + 4 + 256);
+        assert_eq!(wire.len(), 1 + 4 + 256);
         assert_eq!(CrestUpdate::try_from(wire).expect("our own bytes"), update);
     }
 }

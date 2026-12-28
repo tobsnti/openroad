@@ -177,8 +177,11 @@ pub(crate) const COUNTS_DOWN: u8 = 4;
 pub struct KnownGuild<'a> {
     pub name: &'a str,
     pub master: &'a str,
+    /// The revision of its crest, 0 without one.
+    pub crest: u32,
     /// The number of its union, 0 without one.
     pub union: u32,
+    pub union_crest: u32,
 }
 
 /// The bag of a transport pet that is in the game ([`Registrar::cargo`]).
@@ -272,8 +275,8 @@ pub(crate) enum ItemUse {
     },
     /// The request says more than which item it is ([`Registrar::item_with`]).
     With {
-        may: fn(&World, u32, &ItemUseRequest) -> Result<(), u16>,
-        used: fn(&mut World, u32, ItemUseRequest),
+        may: fn(&World, u32, u32, &ItemUseRequest) -> Result<(), u16>,
+        used: fn(&mut World, u32, u32, ItemUseRequest),
     },
 }
 
@@ -858,12 +861,12 @@ impl Registrar {
     }
 
     /// As [`Registrar::item_use`], for an item whose request brings what the player chose or
-    /// wrote, such as the words for all players: `may` and `used` are given the request.
+    /// wrote, such as the words for all players: `may` and `used` are given the request too.
     pub fn item_with(
         &mut self,
         kind: (u32, u32, u32, u32),
-        may: fn(&World, uid: u32, request: &ItemUseRequest) -> Result<(), u16>,
-        used: fn(&mut World, uid: u32, request: ItemUseRequest),
+        may: fn(&World, uid: u32, ref_id: u32, request: &ItemUseRequest) -> Result<(), u16>,
+        used: fn(&mut World, uid: u32, ref_id: u32, request: ItemUseRequest),
     ) {
         self.add_item_use(kind, ItemUse::With { may, used });
     }

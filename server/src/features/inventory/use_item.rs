@@ -69,7 +69,7 @@ enum Use {
     /// The same for an item that is used on this: a slot, or a COS.
     On(fn(&mut World, u32, u32, u32), u32),
     /// The same for an item whose request the module is given.
-    With(fn(&mut World, u32, ItemUseRequest)),
+    With(fn(&mut World, u32, u32, ItemUseRequest)),
 }
 
 /// 0x704C. An item in the bag that can be used loses one, unless it is of a kind
@@ -112,7 +112,7 @@ fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> R
                 Use::Module(used) => used(world, uid, ref_id),
                 Use::Stays(used, item) => used(world, uid, item),
                 Use::On(used, on) => used(world, uid, ref_id, on),
-                Use::With(used) => used(world, uid, request),
+                Use::With(used) => used(world, uid, ref_id, request),
             }
         }
         Err(code) => world.send(
@@ -182,7 +182,7 @@ fn take(world: &mut World, uid: u32, request: &ItemUseRequest) -> Result<(u32, u
                 Use::On(used, on)
             }
             ItemUse::With { may, used } => {
-                may(world, uid, request)?;
+                may(world, uid, ref_id, request)?;
                 Use::With(used)
             }
         },

@@ -467,6 +467,7 @@ CRT's `_localtime32_s`.
 | `0xB103` | GuildMasterTransferAck | S→C | wired | shared ack form; carries no successor id |
 | `0xB256` | GuildNicknameAck | S→C | wired | on success the guild, the member and the nickname |
 | `0x3256` | GuildNicknameUpdate | S→C | wired | `u32 guild_id`, the member's name, the nickname; the guild hears it and who sees the member |
+| `0x3257` | CrestUpdate | S→C | wired | the crest of a guild (kind 1: number, name, revision) or a union (kind 2: number, `u8` count, the names of its guilds, revision) has changed; revision 0 is no crest. **Kinds 3 and 4 are ours**: number and the picture, 256 places in the palette of Windows, which the original gets by FTP; its client passes over them |
 | `0xB105` | GuildElectionStartAck | S→C | wired | shared ack form; `0x4C33` = "not vote time" |
 | `0xB106` | GuildElectionRoster | S→C | experimental | `u32 election_id`, `u32` milliseconds left, then per candidate `u32 member_id`, `u8 votes` |
 | `0xB107` | GuildElectionVoteAck | S→C | wired | shared ack form (error category `0x15`); only a refusal is sent |

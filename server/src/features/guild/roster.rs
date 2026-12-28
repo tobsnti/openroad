@@ -10,6 +10,7 @@ use packets::agent::guild_union::{UnionGuildChange, UnionLoss};
 use packets::Packet;
 
 use super::codes::MEMBER_FULL;
+use super::crest::{self, Crest};
 use super::election::Election;
 use super::history::Spending;
 use super::level::Level;
@@ -34,6 +35,7 @@ pub(super) fn register(r: &mut Registrar) {
         include_str!("migrations/0008_wars.sql"),
         include_str!("migrations/0009_war_records.sql"),
         include_str!("migrations/0010_last_seen.sql"),
+        include_str!("migrations/0011_crests.sql"),
     ];
     r.persist::<Guilds>("guild", steps);
     r.guilds(|world, uid| Some(guild_of(world, uid)?.0), shown);
@@ -76,6 +78,9 @@ pub(super) struct Guild {
     pub union: Option<u32>,
     /// The gold it has won in wars and its master has not fetched.
     pub prize: u32,
+    pub crest: Crest,
+    /// The crest of the union that it is the master guild of.
+    pub union_crest: Crest,
 }
 
 /// [`GuildMember::fortress_position`] of the master.
@@ -121,7 +126,9 @@ fn shown(world: &World, number: u32) -> Option<KnownGuild<'_>> {
     Some(KnownGuild {
         name: &guild.name,
         master: &master.name,
+        crest: guild.crest.revision(),
         union: guild.union.unwrap_or(0),
+        union_crest: crest::of_union(world, number),
     })
 }
 
@@ -161,6 +168,8 @@ pub(super) fn found(world: &mut World, uid: u32, name: String) -> u32 {
         open_to: None,
         union: None,
         prize: 0,
+        crest: Crest::default(),
+        union_crest: Crest::default(),
     };
     guilds.open.insert(number, guild);
     number
@@ -329,7 +338,7 @@ impl Guild {
         (self.members.len() < room).then_some(()).ok_or(MEMBER_FULL)
     }
 
-    /// The whole guild as the wire has it at `step`. No crest or mercenaries yet.
+    /// The whole guild as the wire has it at `step`. No mercenaries yet.
     pub fn record(&self, number: u32, step: u64) -> GuildData {
         let election = self.election.iter();
         GuildData {
@@ -339,7 +348,7 @@ impl Guild {
             guild_points: self.points,
             notice: self.notice.clone(),
             message: self.message.clone(),
-            crest: 0,
+            crest: self.crest.revision(),
             mercenary_attr: 0,
             member_count: self.members.len() as u8,
             members: self.members.clone(),
