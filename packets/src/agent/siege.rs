@@ -27,6 +27,18 @@ pub enum SiegeUpdate {
         /// The one that the player's guild holds or has applied for, 0 without one.
         own_fortress: u32,
     },
+    /// A guild has taken a fortress.
+    #[sro_packet(value = 8)]
+    Taken {
+        fortress_id: u32,
+        guild: String,
+        master: String,
+        greeting: String,
+        guild_id: u32,
+        crest: u32,
+        union_id: u32,
+        union_crest: u32,
+    },
     /// The hearer has another rank in the war, or one of its side has.
     #[sro_packet(value = 14)]
     Rank { gained: SiegeRank },
@@ -142,6 +154,24 @@ mod tests {
             &[1, 6, 0, 0, 0],
         ];
         check(&wire.concat(), list);
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_fortress_that_is_taken_names_who_took_it() {
+        let taken = SiegeUpdate::Taken {
+            fortress_id: 6,
+            guild: "Reds".to_owned(),
+            master: "Kong".to_owned(),
+            greeting: String::new(),
+            guild_id: 0x11,
+            crest: 0x22,
+            union_id: 0x33,
+            union_crest: 0x44,
+        };
+        let numbers = [0x11, 0, 0, 0, 0x22, 0, 0, 0, 0x33, 0, 0, 0, 0x44, 0, 0, 0];
+        let texts = b"\x04\0Reds\x04\0Kong\0\0";
+        check(&[&[8, 6, 0, 0, 0][..], texts, &numbers].concat(), taken);
     }
 
     /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture. That the name is there

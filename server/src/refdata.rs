@@ -1470,6 +1470,10 @@ impl RefData {
         Ok(())
     }
 
+    pub fn fortresses(&self) -> &[Fortress] {
+        self.fortresses.rows()
+    }
+
     /// Whether the original client reads a fortress's two bytes when an
     /// entity of model `ref_id` is selected: for an NPC row and a TID1 4 row
     /// whose fortress `siegefortress.txt` lists [V original handler]. The TID1

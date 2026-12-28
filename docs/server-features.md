@@ -389,6 +389,14 @@ r.item_look(look); // fn(&World, &Item, &mut InventoryItem)
 
 - The item's `serial` tells it from every other one, also when it changes hands.
 
+### Its guild
+
+A module that is not the guilds' own asks `world.guild_of(uid)` for the number of a character's
+guild and `world.known_guild(number)` for what others know of one: its name, its master and its
+union (`Registrar::guilds`). The fortresses do, which keep the number of the guild that holds
+each (`server/src/features/siege/`). The admin command `fortress <id> <uid>` gives a fortress to
+the guild of a character in the game, and all clients are told (0x385F).
+
 ## What a character's own client is told of it
 
 On its way into the world, at the login and after every teleport, the client of a character is

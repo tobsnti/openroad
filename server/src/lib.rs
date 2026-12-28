@@ -57,4 +57,5 @@ pub use features::combat::api::kill;
 pub use features::gm::api::set_level as set_gm_level;
 pub use features::migrations;
 pub use features::progress::api::grant_exp;
+pub use features::siege::api::give as give_fortress;
 pub use features::travel::api::start_teleport;

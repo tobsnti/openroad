@@ -393,6 +393,19 @@ fn answer(command: &str, running: &Running) -> Value {
                 }
             }
         }
+        Some("fortress") => {
+            let mut args = command.split_whitespace().skip(1).map(str::parse::<u32>);
+            let (Some(Ok(id)), Some(Ok(uid)), None) = (args.next(), args.next(), args.next())
+            else {
+                return json!({"ok": false, "error": "usage: fortress <id> <uid>"});
+            };
+            match running.act(move |world| server::give_fortress(world, id, uid)) {
+                Some(true) => json!({"ok": true}),
+                _ => {
+                    json!({"ok": false, "error": "no such fortress, or nobody in the game with a guild"})
+                }
+            }
+        }
         _ => json!({"ok": false, "error": "unknown command"}),
     }
 }

@@ -15,7 +15,7 @@ use super::storage::Holder;
 use super::{penalty, union};
 use crate::persist::tables::Known;
 use crate::persist::Kept;
-use crate::registrar::Registrar;
+use crate::registrar::{KnownGuild, Registrar};
 use crate::store::{Character, Storage};
 use crate::world::{Player, SessionId, World};
 
@@ -28,6 +28,7 @@ pub(super) fn register(r: &mut Registrar) {
         include_str!("migrations/0005_union.sql"),
     ];
     r.persist::<Guilds>("guild", steps);
+    r.guilds(|world, uid| Some(guild_of(world, uid)?.0), shown);
 }
 
 /// The guilds by their number.
@@ -91,6 +92,17 @@ pub(super) fn class(world: &World, character: u32) -> u8 {
         Some((number, place)) if guild(world, number).is_master(place) => 2,
         Some(_) => 1,
     }
+}
+
+/// For [`Registrar::guilds`].
+fn shown(world: &World, number: u32) -> Option<KnownGuild<'_>> {
+    let guild = world.state::<Guilds>().open.get(number)?;
+    let master = guild.members.iter().find(|member| member.is_master())?;
+    Some(KnownGuild {
+        name: &guild.name,
+        master: &master.name,
+        union: guild.union.unwrap_or(0),
+    })
 }
 
 /// The name of the guild the character is in, empty without one. `character` is

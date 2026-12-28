@@ -97,6 +97,7 @@ pub struct Registrar {
     gate_bars: Vec<fn(&World, u32, &TeleportInfo) -> Option<u16>>,
     gainers: Option<Gainers>,
     gm_level: Option<GmLevel>,
+    guilds: Option<(GuildOf, KnownGuildOf)>,
     /// What becomes of a used item, by its TypeIDs.
     item_uses: BTreeMap<(u32, u32, u32, u32), ItemUse>,
     /// The worn slots that are not the inventory's own.
@@ -124,10 +125,20 @@ type Together = fn(&World, u32) -> Option<Vec<u32>>;
 type Gainers = fn(&World, u32, Position) -> Option<Vec<(u32, f32)>>;
 type Foes = fn(&World, u32, u32) -> bool;
 type GmLevel = fn(&World, AccountId) -> u8;
+type GuildOf = fn(&World, u32) -> Option<u32>;
+type KnownGuildOf = fn(&World, u32) -> Option<KnownGuild<'_>>;
 type WornSlot = fn(&mut World, u32, InventoryMoveRequest) -> Result<(), u16>;
 type MemberClass = fn(&World, u32) -> u8;
 type CargoOf = fn(&World, u32) -> Option<Cargo<'_>>;
 type CargoMut = fn(&mut World, u32) -> Option<&mut Vec<Item>>;
+
+/// What others know of a guild ([`Registrar::guilds`]).
+pub struct KnownGuild<'a> {
+    pub name: &'a str,
+    pub master: &'a str,
+    /// The number of its union, 0 without one.
+    pub union: u32,
+}
 
 /// The bag of a transport pet that is in the game ([`Registrar::cargo`]).
 pub struct Cargo<'a> {
@@ -594,6 +605,14 @@ impl Registrar {
         assert!(other.is_none(), "two modules give the GM levels");
     }
 
+    /// The guilds, for the modules that are not theirs: `of` gives the number of the guild that
+    /// the character `uid` is in, and `known` what others know of the guild with a number, or
+    /// `None` if it is no more. One module says so.
+    pub fn guilds(&mut self, of: GuildOf, known: KnownGuildOf) {
+        let other = self.guilds.replace((of, known));
+        assert!(other.is_none(), "two modules have the guilds");
+    }
+
     /// The use of the items with the TypeIDs `kind` (0x704C): `may` says whether
     /// the character `uid` can use the item `ref_id` now, or the code its client
     /// is told while it keeps the item. `used` is called when it has one less
@@ -964,6 +983,19 @@ impl World {
     pub(crate) fn is_gm(&self, uid: u32) -> bool {
         let account = self.jid(uid).map(AccountId);
         account.is_some_and(|account| self.gm_level(account) > 0)
+    }
+
+    /// The number of the guild that the character `uid` is in ([`Registrar::guilds`]). For the
+    /// fortresses.
+    pub(crate) fn guild_of(&self, uid: u32) -> Option<u32> {
+        let (of, _) = self.registrar().guilds?;
+        of(self, uid)
+    }
+
+    /// What others know of the guild `number` ([`Registrar::guilds`]). For the fortresses.
+    pub(crate) fn known_guild(&self, number: u32) -> Option<KnownGuild<'_>> {
+        let (_, known) = self.registrar().guilds?;
+        known(self, number)
     }
 
     /// What falls from `monster`, which the character `killer` killed, besides its

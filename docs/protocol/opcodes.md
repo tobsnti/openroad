@@ -488,11 +488,11 @@ carried as `unk_*`. `0x7113` stays unwired.
 `0x385F` is a `u8` kind with a body of its own. The original's client has one for each of the
 kinds 0 to 22 and 49 to 52. Our capture is from peace and has two of them: 0, all fortresses,
 where nobody holds one (`1 + 1 + 3 x 28 + 1 + 4 = 91` bytes), and 52. What the fields of a held
-fortress are, and the kinds 14 and 17, is `[F OpenVSRO, e404152d5]`.
+fortress are, and the kinds 8, 14 and 17, is `[F OpenVSRO, e404152d5]`.
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
-| `0x385F` | SiegeUpdate | S→C | experimental | 0 all fortresses, 14 a new rank, 17 kills and deaths, 52 the applications have ended |
+| `0x385F` | SiegeUpdate | S→C | experimental | 0 all fortresses, 8 a guild takes one, 14 a new rank, 17 kills and deaths, 52 the applications have ended |
 
 ## Academy (`packets/src/agent/academy.rs`, `academy_match.rs`)
 
