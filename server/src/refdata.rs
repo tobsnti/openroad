@@ -1014,9 +1014,7 @@ impl RefData {
     /// or links (537 rows of a character: 121 ask for a target, 31 go to the party around
     /// the caster and 20 lie on the ground), [`Music`] (61 auras), a [`Wall`] (44), or one
     /// that heals over its time (41: 31 and 10, and 12 auras). It is 0 for what works once, a
-    /// heal (181: 84 and 49) or a cure (59: 44 and 15) [F OpenVSRO, e404152d5]. Those with
-    /// `'getv'` (263) would do more, last longer or cost less MP by passive skills, which is
-    /// not built.
+    /// heal (181: 84 and 49) or a cure (59: 44 and 15) [F OpenVSRO, e404152d5].
     pub fn buff(&self, id: u32) -> Option<Buff> {
         let row = self.skill(id)?;
         let at_once = row.activity() == 1;
@@ -1170,6 +1168,35 @@ impl RefData {
             curse: None,
             boosts: Boosts::of(row),
         })
+    }
+
+    /// The buff `id` as who has `learned` it casts it: their passive skills add percents to
+    /// what it heals and points to what it adds, make it reach further, and let fewer hits end
+    /// it. Each adds what the row names it for, where the original server takes the STR and the
+    /// INT of a blessing and how a dance ends from others' names [F OpenVSRO, e404152d5].
+    pub fn learned_buff(&self, learned: &[u32], id: u32) -> Option<Buff> {
+        let row = self.skill(id).filter(|_| learned.contains(&id))?;
+        let mut buff = self.buff(id)?;
+        let named = |name: &&str| row.carries(name);
+        let adds = |name: &str| self.passive(learned, Some(name).filter(named));
+        if let Some(heal) = &mut buff.heal {
+            let percent = adds("HLRU") as u32;
+            heal.fixed = heal.fixed.map(|n| n + n * percent / 100);
+        }
+        if let Some(area) = &mut buff.area {
+            area.radius += adds("MUER") + adds("DSER");
+        }
+        let seldom = adds("MUCR") + adds("DSCR");
+        buff.breaks = buff.breaks.saturating_sub(seldom as u32);
+        for (value, name) in [
+            (Value::Strength, "HLFS"),
+            (Value::Intellect, "HLMI"),
+            (Value::PhyDefense, "HLBP"),
+            (Value::MagDefense, "HLSM"),
+        ] {
+            buff.boosts.more(value, adds(name));
+        }
+        Some(buff)
     }
 
     /// The TypeID3 and TypeID4 of a piece of equipment.

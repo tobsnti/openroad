@@ -132,11 +132,10 @@ pub(super) fn all(world: &World) -> impl Iterator<Item = (u32, &Active)> {
     running.flat_map(|(uid, buffs)| buffs.iter().map(|b| (*uid, b)))
 }
 
-/// The buff `id`, if `uid` learned it.
+/// The buff `id` as `uid` casts it, if they learned it.
 pub(crate) fn learned(world: &World, uid: u32, id: u32) -> Option<Buff> {
-    let c = &world.player(uid)?.character;
-    let learned = c.skills.contains(&id);
-    learned.then(|| world.refdata().buff(id)).flatten()
+    let learned = &world.player(uid)?.character.skills;
+    world.refdata().learned_buff(learned, id)
 }
 
 /// Why `uid` may not cast `buff` now, if it may not: as an attack skill
