@@ -46,6 +46,8 @@ struct Load {
     regions: Vec<u16>,
     /// How many regions to the east of its own a character walks to.
     east: u16,
+    /// Between which x and z of a region it walks.
+    within: std::ops::Range<i32>,
     chance: fastrand::Rng,
 }
 
@@ -142,8 +144,15 @@ fn enter(world: &mut World, store: &MemoryStore, n: usize) -> SessionId {
     let join = CharacterJoinRequest {
         character_name: format!("P{n}"),
     };
+    let started = Instant::now();
     send(world, s, Packet::CharacterJoinRequest(join));
     world.receive(s, 0x3012, Bytes::new());
+    if n % 100 == 99 {
+        eprintln!(
+            "  arrival of number {n}: {} us",
+            started.elapsed().as_micros()
+        );
+    }
     assert!(matches!(world.phase(s), Some(Phase::Game { .. })));
     s
 }
@@ -181,6 +190,7 @@ impl Load {
             sessions,
             regions,
             east,
+            within: 100..1800,
             chance: fastrand::Rng::with_seed(2),
         }
     }
@@ -248,9 +258,9 @@ impl Load {
         let at = self.world.player(uid).unwrap().character.position.region;
         let walk = MovementRequest::ToLocation {
             region: at + self.east,
-            x: self.chance.i32(100..1800),
+            x: self.chance.i32(self.within.clone()),
             y: 0,
-            z: self.chance.i32(100..1800),
+            z: self.chance.i32(self.within.clone()),
         };
         send(&mut self.world, session, Packet::MovementRequest(walk));
     }
@@ -279,6 +289,133 @@ fn the_step_of_a_busy_world_stays_within_its_budget() {
         p99_us: 1_499,
     };
     load.check(9_000, &budget);
+}
+
+/// MESSUNG: so viele Leute auf einem Platz, die einander alle sehen.
+#[test]
+#[ignore = "measures"]
+fn a_crowd_is_measured() {
+    let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+    for many in [100, 300, 500] {
+        let started = Instant::now();
+        let mut load = Load::new(many, vec![REGION], 0);
+        load.within = 650..1270;
+        eprintln!("== {many} in {} ms", started.elapsed().as_millis());
+        let (mut heard, mut steps, mut taken) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut made, mut frames, mut bytes) = (Vec::new(), Vec::new(), Vec::new());
+        for step in 0..900 {
+            let before = ALLOCATIONS.load(Ordering::Relaxed);
+            let at = Instant::now();
+            for n in (0..many).filter(|n| step % WALK_EVERY == n % WALK_EVERY) {
+                load.walk_on(load.sessions[n]);
+            }
+            heard.push(at.elapsed().as_micros() as u64);
+            let at = Instant::now();
+            load.world.step();
+            steps.push(at.elapsed().as_micros() as u64);
+            let at = Instant::now();
+            let sent: Vec<_> = load
+                .sessions
+                .iter()
+                .map(|&s| load.world.take_frames(s))
+                .collect();
+            taken.push(at.elapsed().as_micros() as u64);
+            made.push(ALLOCATIONS.load(Ordering::Relaxed) - before);
+            frames.push(sent.iter().map(|sent| sent.len() as u64).sum());
+            bytes.push(sent.iter().flatten().map(|f| f.body.len() as u64 + 6).sum());
+            load.world.take_events();
+            load.world.take_orders();
+        }
+        spread("receive us", heard);
+        spread("step us", steps);
+        spread("take us", taken);
+        spread("allocations", made);
+        spread("frames", frames);
+        spread("bytes", bytes);
+        let started = Instant::now();
+        let store = load.world.phase(load.sessions[0]);
+        assert!(store.is_some());
+        let leaves = load.sessions[0];
+        load.world.disconnect(leaves);
+        eprintln!("  one leaves: {} us", started.elapsed().as_micros());
+    }
+}
+
+/// MESSUNG: so viele kämpfen auf einer Wiese der Daten des Nutzers mit Flächenschlägen.
+#[test]
+#[ignore = "measures"]
+fn a_battle_is_measured() {
+    let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let textdata = std::env::var("OPENROAD_TEXTDATA_DIR").expect("OPENROAD_TEXTDATA_DIR");
+    let weapon: u32 = std::env::var("WEAPON").unwrap().parse().unwrap();
+    for many in [100, 300, 500] {
+        let refdata = RefData::load(Path::new(&textdata)).expect("the textdata loads");
+        let mut store = MemoryStore::default();
+        for n in 0..many {
+            let user = format!("u{n}");
+            let mut hero = character(&format!("P{n}"), 24744);
+            (hero.position.x, hero.position.z) = (
+                700.0 + (n % 25) as f32 * 20.0,
+                500.0 + (n / 25) as f32 * 20.0,
+            );
+            (hero.level, hero.max_level, hero.strength, hero.mp) = (60, 60, 300, 1_000_000);
+            hero.skills = vec![53, 47];
+            hero.masteries = vec![(257, 60), (258, 60), (259, 60)];
+            hero.equipment = vec![server::store::Item::one(6, weapon)];
+            store.add_account(&user, &user, vec![hero]);
+        }
+        let store = Arc::new(store);
+        let mut world = World::seeded(store.clone(), refdata, 1);
+        (0..9_000).for_each(|_| world.step());
+        let sessions: Vec<_> = (0..many).map(|n| enter(&mut world, &store, n)).collect();
+        world.take_store();
+        eprintln!("== battle of {many}, {} monsters", world.monsters().count());
+        let (mut heard, mut steps, mut taken, mut frames) = (vec![], vec![], vec![], vec![]);
+        let mut kinds = std::collections::BTreeMap::<u16, u64>::new();
+        for step in 0..900 {
+            let at = Instant::now();
+            for n in (0..many).filter(|n| step % 60 == n % 60) {
+                let Some(Phase::Game { uid, .. }) = world.phase(sessions[n]) else {
+                    continue;
+                };
+                let here = world.player(uid).unwrap().character.position;
+                let far = |p: Position| (p.x - here.x).powi(2) + (p.z - here.z).powi(2);
+                let near = world
+                    .monsters()
+                    .filter(|(_, m)| m.hp > 0 && m.position.region == here.region);
+                let near = near.min_by(|a, b| far(a.1.position).total_cmp(&far(b.1.position)));
+                let Some((target, _)) = near else { continue };
+                let mut ask = vec![1, 4];
+                ask.extend([53_u32, 47][(step / 60) % 2].to_le_bytes());
+                ask.push(1);
+                ask.extend(target.to_le_bytes());
+                world.receive(sessions[n], 0x7074, ask.into());
+            }
+            heard.push(at.elapsed().as_micros() as u64);
+            let at = Instant::now();
+            world.step();
+            steps.push(at.elapsed().as_micros() as u64);
+            let at = Instant::now();
+            let sent: Vec<_> = sessions.iter().map(|&s| world.take_frames(s)).collect();
+            taken.push(at.elapsed().as_micros() as u64);
+            frames.push(sent.iter().map(|sent| sent.len() as u64).sum());
+            for frame in sent.iter().flatten() {
+                *kinds.entry(frame.opcode).or_default() += 1;
+            }
+            world.take_events();
+            world.take_orders();
+        }
+        spread("receive us", heard);
+        spread("step us", steps);
+        spread("take us", taken);
+        spread("frames", frames);
+        let mut kinds: Vec<_> = kinds
+            .into_iter()
+            .map(|(op, n)| (n, format!("{op:04X}")))
+            .collect();
+        kinds.sort();
+        eprintln!("  {:?}", kinds.iter().rev().take(9).collect::<Vec<_>>());
+    }
 }
 
 /// 1,000 characters who walk over all of a world as large as the user's data,
