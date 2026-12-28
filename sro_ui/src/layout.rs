@@ -603,6 +603,18 @@ pub struct LayoutFrame {
     scale: f32,
 }
 
+impl LayoutFrame {
+    /// The 8-piece frame `prefix` (a media path) around a node of `size`.
+    pub(crate) fn of(asset_server: &AssetServer, prefix: &str, size: Vec2, scale: f32) -> Self {
+        Self {
+            pieces: FRAME_PIECES.map(|p| asset_server.load(format!("{prefix}{p}.ddj"))),
+            turns_sides: false,
+            size,
+            scale,
+        }
+    }
+}
+
 fn resolve_layout_art(
     mut commands: Commands,
     images: Res<Assets<Image>>,

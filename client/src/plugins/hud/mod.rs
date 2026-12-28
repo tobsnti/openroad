@@ -91,6 +91,7 @@ pub mod system_message;
 pub mod target_menu;
 pub mod target_window;
 pub mod toast;
+pub mod tooltip_look;
 pub mod ui_parking;
 pub mod unavailable;
 pub mod underbar;
@@ -240,6 +241,8 @@ impl Plugin for HudPlugin {
                 layout::HudLayoutPlugin,
                 // The bars of the lists that scroll.
                 scroll_bar::ScrollBarPlugin,
+                // The one tooltip's layer, font and colour.
+                tooltip_look::TooltipLookPlugin,
                 // Opens and closes the windows built from data alone.
                 sro_ui::windows::WindowServicePlugin::<crate::plugins::textdata::Tables>::default(),
             ),

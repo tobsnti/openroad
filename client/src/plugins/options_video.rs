@@ -36,7 +36,7 @@ use crate::plugins::config::graphics::{FoliageMode, RenderMode, RenderScale, Wat
 use crate::plugins::config::preset::QualityPreset;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::settings::options::{GameOptions, GraphicProfile};
-use crate::plugins::settings::tooltip::{attach_tooltip, spawn_tooltip_line};
+use crate::plugins::settings::tooltip::attach_tooltip;
 use crate::plugins::textdata::ClientUiStrings;
 
 /// Page-local geometry, all `[V]` from `resinfo/ifoption_video.txt`.
@@ -823,10 +823,6 @@ pub(crate) fn spawn_video_pane(
             spawn_extra_row(list, &font, row);
         }
     });
-
-    // The pane's hover-help footer (see `settings::tooltip`), spanning the
-    // detail list's width so it lines up with the rows it describes.
-    spawn_tooltip_line(pane, &font, LIST_X, LIST_W);
 }
 
 // ---------------------------------------------------------------------------
