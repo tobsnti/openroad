@@ -11,6 +11,7 @@ use std::path::Path;
 
 use bevy_pk2::prelude::Archive;
 
+mod film;
 mod news;
 mod pk2;
 mod ui;
@@ -66,9 +67,19 @@ pub fn main() -> iced::Result {
             ..Default::default()
         })
         .run_with(move || {
+            let film = film::Film::from_env();
+            let first_tick = if film.is_some() {
+                Task::done(Message::FilmTick)
+            } else {
+                Task::none()
+            };
             (
-                Launcher::default(),
+                Launcher {
+                    film,
+                    ..Launcher::default()
+                },
                 Task::batch(vec![
+                    first_tick,
                     Task::done(load_background_sync(&media_pk2)).map(Message::BackgroundLoaded),
                     Task::done(load_exit_image_sync(&media_pk2)).map(Message::ExitImageLoaded),
                     Task::done(load_launcher_buttons_sync(&media_pk2)).map(Message::ButtonsLoaded),
@@ -93,6 +104,7 @@ struct Launcher {
     pressed_button: Option<LauncherButtonKind>,
     error: Option<String>,
     news: Vec<NewsItem>,
+    film: Option<film::Film>,
 }
 
 impl Default for Launcher {
@@ -106,6 +118,7 @@ impl Default for Launcher {
             pressed_button: None,
             error: None,
             news: news::default(),
+            film: None,
         }
     }
 }
@@ -130,6 +143,8 @@ enum Message {
     ButtonRelease(LauncherButtonKind),
     NewsLoaded(Result<Vec<NewsItem>, String>),
     OpenNewsLink(markdown::Url),
+    FilmTick,
+    FilmFrame(u32, window::Screenshot),
 }
 
 const MAX_NEWS: usize = 6;
@@ -236,6 +251,11 @@ fn update(state: &mut Launcher, message: Message) -> Task<Message> {
                     LauncherButtonKind::Exit => {
                         return exit();
                     }
+                    // The film hands over to the client here; a dialog would
+                    // stop the recording.
+                    LauncherButtonKind::Start if state.film.is_some() => {
+                        return exit();
+                    }
                     LauncherButtonKind::Start => {
                         utils::show_error("Start is not implemented yet.");
                     }
@@ -261,6 +281,16 @@ fn update(state: &mut Launcher, message: Message) -> Task<Message> {
         }
         Message::OpenNewsLink(url) => {
             utils::open_url(url.as_str());
+            Task::none()
+        }
+        Message::FilmTick => state
+            .film
+            .as_mut()
+            .map_or_else(Task::none, film::Film::tick),
+        Message::FilmFrame(n, shot) => {
+            if let Some(film) = &state.film {
+                film.save(n, &shot);
+            }
             Task::none()
         }
     }

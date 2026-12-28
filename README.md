@@ -168,7 +168,9 @@ make run launcher
 
 Launcher environment (optional):
 - `DISCORD_URL` and `YOUTUBE_URL` for the footer buttons.
-- `NEWS_JSON_URL` base HTTP URL where `news.json` and `posts/*.md` live.
+- `NEWS_JSON_URL` base HTTP URL (or a local folder) where `news.json` and `posts/*.md` live.
+- `OPENROAD_FILM=<dir>` records the launcher frame by frame for a film; see
+  [docs/launcher-film.md](docs/launcher-film.md).
 
 Run a specific scene:
 ```bash
