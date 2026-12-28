@@ -37,9 +37,10 @@ use bevy::ui_widgets::{Activate, Button, ButtonPlugin, TextInput};
 use bevy::window::PrimaryWindow;
 use packets::agent::character_data::{InventoryItem, ItemTypeData};
 
+use super::academy::AcademyWindowState;
 use super::community::letter_sub::LetterSubRoot;
 use super::community::model::{CommunityState, LetterSubWindow, Receivers};
-use super::community::notice_write::{GuildNoticeWrite, GuildNoticeWriteRoot};
+use super::community::notice_write::{GuildNoticeWrite, GuildNoticeWriteRoot, NoticeOf};
 use super::context_menu::{ContextMenuOwner, ContextMenuRoot};
 use super::cos::unsummon_confirm::{CosUnsummonConfirm, CosUnsummonDialog};
 use super::exchange::model::ExchangeState;
@@ -500,9 +501,6 @@ pub(crate) fn squeezed_picture(app: &mut App) -> Option<String> {
     Some(path.map(ToString::to_string).unwrap_or_default())
 }
 
-/// Windows that still write smaller than the original.
-const SMALL_WORDS: [&str; 2] = ["alchemy", "alchemy_grant"];
-
 /// The words under `roots` that a player cannot read or that do not stand where they were put. The
 /// original writes in 12 and in 11, never smaller. And a line that may not break is as wide as its
 /// words, so there is no right or middle of it: its box has to place it.
@@ -572,7 +570,7 @@ fn open_and_close(window: &str, set_open: impl Fn(&mut World, bool)) {
     );
     let misset = misset_words(&mut app, &opened);
     assert!(
-        SMALL_WORDS.contains(&window) || misset.is_empty(),
+        misset.is_empty(),
         "`{window}` has these words too small, or on one line and not to the left: {misset:?}"
     );
     set_open(app.world_mut(), false);
@@ -692,7 +690,15 @@ fn quest_reward_confirm() {
 fn guild_notice() {
     open_and_close_over::<GuildNoticeWriteRoot>("guild_notice", |world, open| {
         world.resource_mut::<CommunityState>().open = open;
-        world.resource_mut::<GuildNoticeWrite>().0 = open;
+        world.resource_mut::<GuildNoticeWrite>().0 = open.then_some(NoticeOf::Guild);
+    });
+}
+
+#[test]
+fn academy_notice() {
+    open_and_close_over::<GuildNoticeWriteRoot>("academy_notice", |world, open| {
+        world.resource_mut::<AcademyWindowState>().open = open;
+        world.resource_mut::<GuildNoticeWrite>().0 = open.then_some(NoticeOf::Academy);
     });
 }
 

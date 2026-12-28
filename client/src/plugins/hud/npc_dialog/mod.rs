@@ -1,3 +1,4 @@
+pub mod academy;
 pub mod former_jobs;
 pub mod guild;
 pub mod guild_level;
@@ -23,6 +24,7 @@ impl Plugin for NpcDialogPlugin {
             .add_message::<model::OpenStorage>()
             .add_message::<model::OpenGuildStorage>()
             .add_message::<model::OpenConsignment>()
+            .add_message::<academy::FoundAcademy>()
             .add_message::<guild::GuildLine>()
             .add_message::<job::JobLine>()
             .add_message::<trade_info::OpenTradeInfo>()
@@ -50,6 +52,7 @@ impl Plugin for NpcDialogPlugin {
                     ui::hide_dialog_while_store_open,
                     ui::tint_dialog_lines,
                     (
+                        academy::on_found_academy,
                         guild::on_guild_line,
                         job::on_job_line,
                         former_jobs::show_former_jobs,
