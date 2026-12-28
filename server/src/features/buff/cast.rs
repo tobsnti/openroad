@@ -46,6 +46,9 @@ pub(crate) fn register(r: &mut Registrar) {
         }
     });
     r.on_kill(|world, _, uid| end(world, uid, |_| true));
+    r.on_unlearn(|world, uid, skill| {
+        end(world, uid, |b| b.of.is_none() && b.buff.cast.skill == skill);
+    });
     r.on_leave(|world, uid| {
         let running = world.state_mut::<Running>().0.remove(&uid);
         scroll::note(world, uid, &running.unwrap_or_default());

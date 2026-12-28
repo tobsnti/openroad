@@ -64,6 +64,7 @@ pub struct Registrar {
     kills: Vec<fn(&mut World, u32, u32)>,
     deaths: Vec<fn(&mut World, u32, u32, u8)>,
     earns: Vec<fn(&mut World, u32, u32)>,
+    unlearns: Vec<fn(&mut World, u32, u32)>,
     regains: Vec<fn(&mut World, u32, u32)>,
     trades: Vec<fn(&mut World, u32, u64)>,
     talk_ends: Vec<fn(&mut World, u32, u32)>,
@@ -451,6 +452,12 @@ impl Registrar {
     /// told that it died. No order is promised between the hooks.
     pub fn on_death(&mut self, hook: fn(&mut World, uid: u32, by: u32, cause: u8)) {
         self.deaths.push(hook);
+    }
+
+    /// Calls `hook` with the unique id of a character and the id of the skill that a
+    /// potion took from it, or a level of it. The character knows it no more by then.
+    pub fn on_unlearn(&mut self, hook: fn(&mut World, uid: u32, skill: u32)) {
+        self.unlearns.push(hook);
     }
 
     /// Calls `hook` with the unique id of a character that earned skill points
@@ -856,6 +863,14 @@ impl World {
     pub(crate) fn died(&mut self, uid: u32, by: u32, cause: u8) {
         for hook in &self.registrar().deaths {
             hook(self, uid, by, cause);
+        }
+    }
+
+    /// Tells the modules that the character `uid` no longer knows `skill`
+    /// ([`Registrar::on_unlearn`]).
+    pub(crate) fn unlearned(&mut self, uid: u32, skill: u32) {
+        for hook in &self.registrar().unlearns {
+            hook(self, uid, skill);
         }
     }
 

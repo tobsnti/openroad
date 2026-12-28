@@ -13,6 +13,8 @@ use crate::refdata::RefData;
 use crate::store::Character;
 use crate::world::{Event, Reason, SessionId, World};
 
+mod withdraw;
+
 /// Level 10 with STR and INT 20 and one free stat point.
 fn hero() -> Character {
     Character {

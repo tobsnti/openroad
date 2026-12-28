@@ -322,6 +322,10 @@ A module that has something to do then registers a function.
 - `on_earn`: the character whose unique id it gets earned that many skill points with its
   SP-EXP, by a kill or a quest. That is how its guild gets as many
   (`server/src/features/guild/points.rs`).
+- `on_unlearn`: a potion took a level of a skill back from the character whose unique id it gets,
+  or all of it (`server/src/features/progress/withdraw.rs`). The second number is the id of the
+  skill that the character knows no more. That is how the buffs of that skill end
+  (`server/src/features/buff/cast.rs`).
 
 Who hunts together counts as one there. The party says who that is, with
 `r.hunters(hunters); // fn(&World, uid: u32) -> Option<Vec<u32>>`, and any module asks the world:

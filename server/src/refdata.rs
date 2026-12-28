@@ -978,6 +978,19 @@ impl RefData {
         self.skills.get(&i32::try_from(id).ok()?)
     }
 
+    /// The skills of the group `group`, by their levels. Of the steps of a chain, which share
+    /// both, that is the first one, whose id is the lowest [F OpenVSRO, e404152d5].
+    pub fn skill_levels(&self, group: i32) -> BTreeMap<u8, &SkillDataRow> {
+        let mut levels = BTreeMap::new();
+        for row in self.skills.values().filter(|row| row.group_id() == group) {
+            let level = levels.entry(row.basic_level()).or_insert(row);
+            if row.id() < level.id() {
+                *level = row;
+            }
+        }
+        levels
+    }
+
     /// The skill with the code name `name`: a scroll names the one it casts.
     pub fn skill_named(&self, name: &str) -> Option<u32> {
         self.skill_names.get(name).copied()
