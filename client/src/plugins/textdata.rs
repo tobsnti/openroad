@@ -50,6 +50,7 @@ use bevy_pk2::prelude::Archive;
 use packets::agent::entity_spawn::{RefResolver, RefType};
 use sro_textdata::siegefortress::Fortress;
 use sro_textdata::spawn::SpawnTables;
+use sro_textdata::structeffect::StructEffects;
 use sro_textdata::{decode_textdata, Table};
 
 #[derive(Default)]
@@ -1178,6 +1179,7 @@ pub struct Tables {
     pub skill_effects: ClientSkillEffects,
     pub skill_groups: ClientSkillGroups,
     pub speech_text: ClientSpeechText,
+    pub struct_effects: StructEffects,
     pub teleport: ClientTeleport,
     pub text_names: ClientTextNames,
     pub trade_scale: ClientTradeScale,
@@ -1384,6 +1386,9 @@ impl Tables {
             speech.0.extend(quests.0);
             Ok(speech)
         });
+        let struct_effects = table("atstructeffect", || {
+            Ok(StructEffects::parse(&textdata("atstructeffect.txt")?)?)
+        });
         let teleport = table("teleportdata", || {
             Ok(TeleportTable::parse(
                 &textdata("teleportdata.txt")?,
@@ -1482,6 +1487,7 @@ impl Tables {
             skill_effects: ClientSkillEffects(skill_effects),
             skill_groups: ClientSkillGroups(skill_groups),
             speech_text: ClientSpeechText(speech_text),
+            struct_effects: struct_effects.unwrap_or_default(),
             teleport: ClientTeleport(teleport),
             text_names: ClientTextNames(text_names),
             trade_scale: ClientTradeScale(trade_scale),

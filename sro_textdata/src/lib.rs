@@ -41,6 +41,7 @@ pub mod skilldata;
 pub mod skilleffect;
 pub mod skillgroup;
 pub mod spawn;
+pub mod structeffect;
 mod table;
 pub mod teleport;
 pub mod teleportbuilding;
