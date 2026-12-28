@@ -164,6 +164,11 @@ pub struct NameplateAbove;
 #[derive(Component)]
 pub struct NameplateSubLines;
 
+/// Whether the environment asks for this rule to be broken: `BROKEN=camera`.
+fn broken(rule: &str) -> bool {
+    std::env::var("BROKEN").is_ok_and(|broken| broken == rule)
+}
+
 /// What a slot shows this frame.
 struct Label {
     entity: Entity,
@@ -540,6 +545,7 @@ pub fn update_nameplates(
     let middle = local
         .single()
         .map_or(cam_pos, |(_, head, ..)| head.over(NAME_GAP));
+    let middle = if broken("camera") { cam_pos } else { middle };
     let rank = |entity: Entity, world: Vec3| {
         let distance = world.distance(middle);
         match have_slot.contains(&entity) {
@@ -664,7 +670,7 @@ pub fn update_nameplates(
         };
         if let Ok((mut transform, mut z)) = roots.get_mut(plate.anchor) {
             move_ui_node(&mut transform, label.at);
-            let first = label.rank == 0.0;
+            let first = label.rank == 0.0 && !broken("layer");
             z.set_if_neq(if first {
                 layer::OWN_NAMEPLATE
             } else {
