@@ -782,6 +782,7 @@ mod test {
     fn a_trader_reads_how_many_safe_trades_it_began() {
         let mut app = hud_app();
         let npc = app.world_mut().spawn(NetworkId(7)).id();
+        app.insert_resource(SelectedEntity(Some(npc)));
         let mut notes = |offers| {
             let world = app.world_mut();
             world.resource_mut::<OwnTrade>().safe_trades = Some((3, 8));
