@@ -658,10 +658,10 @@ impl PendingSwing {
 /// Anti-stall bound: how long a queued swing may wait for the body to free up
 /// before it is released anyway.
 ///
-/// Purely a safety valve — the real release condition is the body actually
-/// being free (see [`advance_pending_swings`]). It only has to be longer than
-/// any legitimate clip, and the longest authored chain animation in the corpus
-/// is `skill_ch_sword_chain_h.ban` at 5.1 s. Past this the wrapper is stuck
+/// Purely a safety valve — the real release condition is that no cast is on the
+/// body (see [`advance_pending_swings`]). It only has to be longer than any
+/// legitimate clip, and the longest authored chain animation in the corpus is
+/// `skill_ch_sword_chain_h.ban` at 5.1 s. Past this the wrapper is stuck
 /// (a lost `all_finished`, a body that never streamed in), and showing the
 /// swing late beats never showing it or its damage numbers.
 const MAX_SWING_QUEUE_LAG_SECS: f64 = 6.0;
