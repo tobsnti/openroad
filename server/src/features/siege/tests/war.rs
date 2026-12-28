@@ -1,7 +1,9 @@
 //! The war for the fortress of Jangan, which the Reds hold.
 
 use packets::agent::entity_spawn::STRUCTURE_DESTROYED;
-use packets::agent::ingame::{ActionKind, HitEffect, ObjectActionUpdate, SkillPartDamage};
+use packets::agent::ingame::{
+    ActionKind, CharacterDied, HitEffect, ObjectActionUpdate, SkillPartDamage,
+};
 use packets::agent::siege::LastName;
 
 use super::structures::{built, structure, GATE, HEART, INSIDE, TOWER};
@@ -236,7 +238,7 @@ fn only_a_guild_goes_into_a_fortress_in_a_war_and_only_where_there_is_a_place() 
 #[test]
 fn the_guilds_in_a_fortress_are_foes_while_there_is_war() {
     let (mut world, [(_, hero), (_, kiro), _, (_, nemo)]) = war();
-    assert!(world.foes(hero, kiro));
+    assert_eq!(world.foes_by(hero, kiro), Some(CharacterDied::FORTRESS_WAR));
     assert!(!world.foes(hero, nemo));
     end(&mut world);
     assert!(!world.foes(hero, kiro));

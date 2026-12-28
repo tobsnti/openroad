@@ -41,14 +41,15 @@ struct Price {
     points: u32,
 }
 
-/// The price of a death by a monster, by an enemy in a guild war or by a character that is no
-/// foe [F OpenVSRO, e404152d5].
+/// The price of a death by a monster, by an enemy in a guild war or for a fortress, or by a
+/// character that is no foe [F OpenVSRO, e404152d5].
 fn price(cause: u8, murderer: bool) -> Option<Price> {
     let (monsters, most, points) = match (cause, murderer) {
         (CharacterDied::MONSTER, false) => (100, 0.02, 0),
         (CharacterDied::MONSTER, true) => (300, 0.06, 60),
         (CharacterDied::CHARACTER, true) => (100, 0.02, 20),
         (CharacterDied::CHARACTER | CharacterDied::GUILD_WAR, _) => (20, 0.004, 0),
+        (CharacterDied::FORTRESS_WAR, _) => (4, 0.004, 0),
         _ => return None,
     };
     Some(Price {
@@ -163,7 +164,8 @@ mod test {
     /// character falls to level 16. At level 60 it takes 100 times a monster's
     /// EXP, which is less than 2 %. From a murderer it takes three times as much at both, and
     /// another character takes a fifth of what a monster does, but from a murderer as much
-    /// outside of a guild war.
+    /// outside of a guild war. In a war for a fortress it is a fifth of that, and no
+    /// greater share.
     #[test]
     fn a_death_costs_exp_and_at_worst_a_level() {
         let rows = "16\t127840\t1\t0\t0\t376\r\n17\t161798\t1\t0\t0\t400";
@@ -177,6 +179,7 @@ mod test {
         assert_eq!(exp(CharacterDied::CHARACTER, false), [647, 57_260]);
         assert_eq!(exp(CharacterDied::CHARACTER, true), [3_235, 286_300]);
         assert_eq!(exp(CharacterDied::GUILD_WAR, true), [647, 57_260]);
+        assert_eq!(exp(CharacterDied::FORTRESS_WAR, true), [647, 11_452]);
         assert!(price(CharacterDied::FREE_BATTLE, true).is_none());
         assert_eq!(after(&levels, 3_235, 17, 3_235), (17, 0));
         assert_eq!(after(&levels, 3_235, 17, 35), (16, 124_640));
