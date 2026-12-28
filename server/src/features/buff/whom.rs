@@ -20,7 +20,7 @@ pub(super) fn whom(world: &World, uid: u32, buff: &Buff, target: u32) -> Vec<(u3
         0 => world.comrades(uid),
         _ => {
             let all = world.players().map(|(uid, _)| uid);
-            all.filter(|other| !world.foes(uid, *other)).collect()
+            all.filter(|other| !world.shuns(uid, *other)).collect()
         }
     };
     let character = |of: u32| &world.player(of).expect("it is in the game").character;

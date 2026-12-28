@@ -174,6 +174,15 @@ fn rarity_factor(monster: &MonsterRef) -> f32 {
     }
 }
 
+/// The EXP a character of `level` gains for the death of one of level `other` in a fight that
+/// was none of the capes or the jobs: that of a monster of the lower of the two levels, by
+/// [`level_factors`] [F OpenVSRO, e404152d5].
+pub(crate) fn exp_of_character(world: &World, level: u8, other: u8) -> u32 {
+    let exp = world.refdata().levels().mob_exp(level.min(other));
+    let (below, above) = level_factors(level, other);
+    exp.map_or(0, |exp| times(exp, below * above))
+}
+
 /// The two factors of the gap from the character's level to the monster's.
 /// The first takes off: 0.9 for a monster 4 to 6 levels below, from 7 below
 /// 0.15 less per level, from 11 above 0.02 less per level, never under 0.1.

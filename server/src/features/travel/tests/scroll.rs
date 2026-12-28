@@ -9,6 +9,7 @@ use packets::agent::prelude::{ItemUseRequest, MovementRequest};
 use packets::Packet;
 
 use crate::features::combat::api::kill;
+use crate::features::murder::testing::guilty;
 use crate::features::testing::transport::{add_transport, transport_is_out, SUITS};
 use crate::features::testing::{
     arrive, character, frames, model_row, opcodes, row, send, shard, steps,
@@ -144,6 +145,16 @@ fn who_has_a_transport_out_reads_no_scroll() {
     transport_is_out(&mut world, (s, uid), vec![]);
     use_scroll(&mut world, s);
     assert_eq!(frames(&mut world, s), [(0xB04C, vec![2, 0x5E, 0x18])]);
+}
+
+/// [F OpenVSRO, e404152d5].
+#[test]
+fn a_murderer_reads_no_scroll() {
+    let (mut world, s, uid) = entered();
+    guilty(&mut world, uid, 1);
+    frames(&mut world, s);
+    use_scroll(&mut world, s);
+    assert_eq!(frames(&mut world, s), [(0xB04C, vec![2, 0x75, 0x18])]);
 }
 
 /// The user keeps where it stood as the point it returned from, which kind 5

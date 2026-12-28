@@ -540,6 +540,11 @@ packets! {
     0x3041 => OutfitChangeBegin { s2c },
     0x3042 => OutfitChangeCancel { s2c },
 
+    // Murder (agent/murder.rs).
+    0x30CD => PenaltyPointsUpdate { s2c },
+    0x30CE => MurdersTodayUpdate { s2c },
+    0x30D3 => MurdersUpdate { s2c },
+
     // Party wire family (see agent/party.rs, docs/net-party-0x3065.md).
     // Spec-derived: no packet_dump exists for any of these yet.
     0x3065 => PartyData { s2c },

@@ -24,6 +24,7 @@ mod login;
 mod loot;
 mod monster;
 pub(crate) mod movement;
+mod murder;
 mod npc;
 pub(crate) mod party;
 mod posture;
@@ -71,6 +72,7 @@ fn register(r: &mut Registrar) {
     monster::register(r);
     mount::register(r);
     movement::register(r);
+    murder::register(r);
     npc::register(r);
     outfit::register(r);
     party::register(r);

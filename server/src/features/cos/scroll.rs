@@ -23,12 +23,12 @@ const IN_A_DUNGEON: u16 = 0x1879;
 const HAS_ONE: u16 = 0x185C;
 const NO_TRADER_OR_THIEF: u16 = 0x1849;
 const FIGHTS: u16 = 0x1878;
+const MURDERER: u16 = 0x1876;
 
 /// Whether the scroll `ref_id` calls a mount or a transport for the character `uid` now.
 /// The questions stand in the original's order. What counts is the level the scroll
-/// asks for, not the mount's own [F OpenVSRO, 3fd41c714]. Two of its refusals are
-/// missing: to who is about to log out (0x186B), and to a murderer (0x1876),
-/// which this server does not know.
+/// asks for, not the mount's own [F OpenVSRO, 3fd41c714]. One of its refusals is
+/// missing: to who is about to log out (0x186B), which this server does not know.
 pub(super) fn may_call(world: &World, uid: u32, ref_id: u32) -> Result<(), u16> {
     let player = world.player(uid).expect("who uses an item is a player");
     let (level, at) = (player.character.level, player.character.position);
@@ -49,6 +49,7 @@ pub(super) fn may_call(world: &World, uid: u32, ref_id: u32) -> Result<(), u16> 
         (combat::casts(world, uid), NOT_NOW),
         (has_one, HAS_ONE),
         (is_transport && !may_trade, NO_TRADER_OR_THIEF),
+        (!is_transport && world.is_murderer(uid), MURDERER),
         (combat::fights(world, uid), FIGHTS),
     ])
 }

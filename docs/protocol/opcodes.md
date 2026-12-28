@@ -191,7 +191,7 @@ dispatcher.
 | `0x30BF` | EntityStateUpdate | S→C | wired |  |
 | `0x3054` | EntityLevelUp | S→C | wired |  |
 | `0x300C` | NoticeUpdate | S→C | wired | unique spawned/killed; subtype 5 capture-verified, others kept raw |
-| `0x3011` | CharacterDied | S→C | wired | 1-byte kind of the death, 1 = by a foe of its job, 2 = in free battle, 4 = by a monster [F OpenVSRO, e404152d5] |
+| `0x3011` | CharacterDied | S→C | wired | 1-byte kind of the death, 1 = by a foe of its job, 2 = in free battle, 3 = by another character, 4 = by a monster [F OpenVSRO, e404152d5] |
 | `0x30D1` | FalconStrike | S→C | wired | the falcon of an archer strikes: `{u32 buff, u32 target, u16 damage}`, 0x8000 if the target dies [F OpenVSRO, e404152d5] |
 | `0x30D2` | StateBoard | S→C | wired | the abnormal states the local character has: a `u32` mask with the bits of `0x3057`, then per set bit how long the state lasts (`u32`) and how much of that is over (`u16`), in tenths of a second, and its strength (`u16`) `[F OpenVSRO, e404152d5]`; all 11 captured frames are the empty board, before a teleport and after a death |
 | `0x304D` | DropUnlocked | S→C | wired | drop `unique_id`: its owner's right to it is over, 30 s after it fell `[V capture, peer vSRO]` (2130 frames) |
@@ -588,6 +588,21 @@ reads and builds them and the original server writes them [F OpenVSRO, e404152d5
 | `0xB516` | CapeResponse | S→C | experimental | `01`, `u32` unique id, `u8 cape`: the change is over, for everyone who sees the character. `02` and a `u16` (`0x8006` to `0x800B`): refused, for who asked |
 | `0x3041` | OutfitChangeBegin | S→C | experimental | a character begins to change its cape or its job suit: `u32` unique id, `u8 kind` (2; behind any other the original client reads nothing more), `u8 outfit` (1 cape, 2 job suit), `u8 seconds` |
 | `0x3042` | OutfitChangeCancel | S→C | experimental | it broke the change off: `u32` unique id, `u8 kind` (2 cape, 0 job suit) |
+
+## Murder
+
+Who strikes a character that is no foe of its, by cape or by job, is marked for it, and who kills
+one that did nothing has penalty points (`packets/src/agent/murder.rs`). No frame of the three is
+captured. They are as the original client reads and the original server writes them [F OpenVSRO,
+e404152d5]. What everybody sees of it is kind 7 of `0x30BF`: 0 nothing, 1 it struck one lately,
+2 a murderer. The records of a character have the same byte, in `0x3015` behind its job, and so
+has `0x30CA` for its companions. Only its own client is sent the three:
+
+| opcode | type | dir | status | notes |
+|---|---|---|---|---|
+| `0x30CD` | PenaltyPointsUpdate | S→C | experimental | `u32`: its penalty points, up to 200,000 |
+| `0x30CE` | MurdersTodayUpdate | S→C | experimental | `u8`: how many it murdered today, up to 15 |
+| `0x30D3` | MurdersUpdate | S→C | experimental | `u16`: how many murders are not forgiven yet, up to 15 |
 
 ## Quests
 

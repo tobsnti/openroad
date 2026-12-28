@@ -24,6 +24,7 @@ use bytes::Bytes;
 use packets::agent::character_data::{InventoryItem, ParsedCharacterInfo};
 use packets::agent::entity_spawn::SpawnedEntity;
 use packets::agent::inventory::InventoryMoveRequest;
+use packets::agent::murder::Mark;
 use packets::identity;
 use packets::judge::{decode_exact, decode_exact_as};
 use packets::{C2s, Packet, S2c, SubKind};
@@ -63,6 +64,7 @@ pub struct Registrar {
     heals: Vec<fn(&mut World, u32, u32, u32)>,
     kills: Vec<fn(&mut World, u32, u32)>,
     deaths: Vec<fn(&mut World, u32, u32, u8)>,
+    strikes: Vec<fn(&mut World, u32, u32)>,
     earns: Vec<fn(&mut World, u32, u32)>,
     regains: Vec<fn(&mut World, u32, u32)>,
     trades: Vec<fn(&mut World, u32, u64)>,
@@ -95,6 +97,8 @@ pub struct Registrar {
     cargo: Option<(CargoOf, CargoMut)>,
     comrades: Option<Together>,
     foes: Vec<Foes>,
+    assault: Option<fn(&World, u32, u32) -> Assault>,
+    guilt: Option<fn(&World, u32) -> Guilt>,
     attack_bars: Vec<fn(&World, u32, u32) -> Option<u16>>,
     logout_bars: Vec<fn(&World, u32) -> Option<u16>>,
     gate_bars: Vec<fn(&World, u32, &TeleportInfo) -> Option<u16>>,
@@ -152,6 +156,25 @@ impl Cargo<'_> {
         const ABOVE: [u32; 5] = [0, 510, 918, 1428, 2142];
         ABOVE.map(|below| u8::from(self.scale > below)).iter().sum()
     }
+}
+
+/// How far a character may go with one that is no foe of its ([`Registrar::assault`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Assault {
+    /// As far as with a foe.
+    Open,
+    /// It may attack the other, but what hits more than one leaves the other out.
+    Aimed,
+    /// Its attack is refused with the code.
+    Barred(u16),
+}
+
+/// What a character has done to others that were no foes of its ([`Registrar::guilt`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Guilt {
+    pub mark: Mark,
+    /// Its penalty points: with any it is a murderer.
+    pub points: u32,
 }
 
 /// What a character belongs to until it leaves ([`Registrar::member_class`]).
@@ -453,6 +476,13 @@ impl Registrar {
         self.deaths.push(hook);
     }
 
+    /// Calls `hook` with the unique ids of two characters when an attack of the one took HP
+    /// off the other. The companion of either counts for it. Who died of it is dead by then,
+    /// and [`Registrar::on_death`] was called.
+    pub fn on_strike(&mut self, hook: fn(&mut World, by: u32, uid: u32)) {
+        self.strikes.push(hook);
+    }
+
     /// Calls `hook` with the unique id of a character that earned skill points
     /// with its SP-EXP, and how many. It has them, and its client was told. Those
     /// a quest gives as they are do not count.
@@ -461,7 +491,8 @@ impl Registrar {
     }
 
     /// Calls `hook` with the unique id of a character that stood up where it died, and the
-    /// EXP it gets back of what the death took. Who sees it was told that it lives.
+    /// EXP it gets back of what the death took, which may be none. Who sees it was told that
+    /// it lives.
     pub fn on_regain(&mut self, hook: fn(&mut World, uid: u32, exp: u32)) {
         self.regains.push(hook);
     }
@@ -549,8 +580,22 @@ impl Registrar {
         self.foes.push(foes);
     }
 
-    /// `barred` says why the character `by` may not attack its foe `target` now, if it may
-    /// not: the code its attack is refused with.
+    /// How far one may go with who is no foe ([`Registrar::foes`]): `assault` says it for the
+    /// character `by` and the character `target`. One module says so, and without it nobody
+    /// is attacked but a foe.
+    pub(crate) fn assault(&mut self, assault: fn(&World, by: u32, target: u32) -> Assault) {
+        let other = self.assault.replace(assault);
+        assert!(other.is_none(), "two modules say who may be attacked");
+    }
+
+    /// Who is a murderer: `guilt` says what the character `uid` has done. One module says so.
+    pub fn guilt(&mut self, guilt: fn(&World, uid: u32) -> Guilt) {
+        let other = self.guilt.replace(guilt);
+        assert!(other.is_none(), "two modules say who is a murderer");
+    }
+
+    /// `barred` says why the character `by` may not attack the character `target` now, a foe
+    /// or not, if it may not: the code its attack is refused with.
     pub fn bars_attack(&mut self, barred: fn(&World, by: u32, target: u32) -> Option<u16>) {
         self.attack_bars.push(barred);
     }
@@ -859,6 +904,16 @@ impl World {
         }
     }
 
+    /// Tells the modules that an attack of `by` took HP off the character `uid` or its
+    /// companion, unless `by` is no character ([`Registrar::on_strike`]).
+    pub(crate) fn struck(&mut self, by: u32, uid: u32) {
+        if self.player(by).is_some() && by != uid {
+            for hook in &self.registrar().strikes {
+                hook(self, by, uid);
+            }
+        }
+    }
+
     /// Tells the modules that the character `uid` earned `points` skill points
     /// ([`Registrar::on_earn`]).
     pub(crate) fn earned(&mut self, uid: u32, points: u32) {
@@ -937,7 +992,37 @@ impl World {
         a != b && self.registrar().foes.iter().any(|foes| foes(self, a, b))
     }
 
-    /// Why the character `by` may not attack its foe `target` now, if a module minds
+    /// How far the character `by` may go with the character `target`, which is no foe of its
+    /// ([`Registrar::assault`]); `None` where no module says so.
+    pub(crate) fn assault(&self, by: u32, target: u32) -> Option<Assault> {
+        let assault = self.registrar().assault?;
+        Some(assault(self, by, target))
+    }
+
+    /// What the character `uid` has done to others that were no foes of its
+    /// ([`Registrar::guilt`]).
+    pub fn guilt(&self, uid: u32) -> Guilt {
+        let guilt = self.registrar().guilt;
+        guilt.map_or(Guilt::default(), |of| of(self, uid))
+    }
+
+    /// Whether the characters `a` and `b` do each other no good outside of a party: foes do
+    /// not, and from level 20 on nobody does to who has a [`Mark`], nor as long as it has one
+    /// itself [F OpenVSRO, e404152d5].
+    pub(crate) fn shuns(&self, a: u32, b: u32) -> bool {
+        const GROWN: u8 = 20;
+        let grown = |uid| self.player(uid).is_some_and(|p| p.character.level >= GROWN);
+        let marked = |uid| self.guilt(uid).mark != Mark::None;
+        let outlaws = || grown(a) && grown(b) && (marked(a) || marked(b));
+        a != b && (self.foes(a, b) || outlaws())
+    }
+
+    /// Whether the character `uid` has penalty points ([`Registrar::guilt`]).
+    pub(crate) fn is_murderer(&self, uid: u32) -> bool {
+        self.guilt(uid).mark == Mark::Murderer
+    }
+
+    /// Why the character `by` may not attack the character `target` now, if a module minds
     /// ([`Registrar::bars_attack`]).
     pub(crate) fn attack_barred(&self, by: u32, target: u32) -> Option<u16> {
         let registrar = self.registrar();

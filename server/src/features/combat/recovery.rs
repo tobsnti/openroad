@@ -7,7 +7,8 @@
 //! the vSRO server did in 752 of 752 captured steps, and nothing while it goes:
 //! 47 of the beats that fell into a walk were left out, and 1 to 16 were not,
 //! by how fast it is taken to run [V capture, peer vSRO]. Sitting it regains
-//! ten times as much [F OpenVSRO, e404152d5].
+//! ten times as much. A murderer regains nothing in a town, where its guard strikes it on
+//! each of these beats [F OpenVSRO, e404152d5].
 //!
 //! A potion of a flat amount heals a fifth of it with its use and a fifth on each
 //! of the next four beats (`packet_dump/0x3057.log:724-729`) [V capture, peer
@@ -24,6 +25,7 @@ use packets::agent::prelude::ITEM_USE_ERROR_REUSE_DELAY;
 
 use super::ailment;
 use super::attack::held;
+use super::blow::guard_strikes;
 use crate::boosts::{Boosts, Value};
 use crate::features::movement::api::{motion, Motion};
 use crate::registrar::Registrar;
@@ -244,14 +246,21 @@ fn tend(world: &mut World) {
         let [hp, mp] = drunk.map_or([0; 2], |drunk| drunk.cures.each_mut().map(Cures::part));
         heal(world, uid, (hp, mp), SOURCE_POTION);
         if fires(age, REGEN_STEPS) {
+            let player = world.player(uid).expect("listed above");
+            let (c, boosts) = (&player.character, world.boosts(uid));
+            let in_town = !world.refdata().is_battlefield(c.position.region);
+            if in_town && world.is_murderer(uid) {
+                let (max_hp, _) = maxima(c, &boosts);
+                guard_strikes(world, uid, max_hp);
+                continue;
+            }
             let thousandths = match motion(world, uid) {
                 _ if held(world, uid) => 0.0,
                 Motion::Stands => 8.0,
                 Motion::Sits => 80.0,
                 Motion::Walks | Motion::Runs | Motion::Changes => 0.0,
             };
-            let boosts = world.boosts(uid);
-            let maxima = maxima(&world.player(uid).expect("listed above").character, &boosts);
+            let maxima = maxima(c, &boosts);
             let share = |max: u32, regen| {
                 let thousandths = f64::from(boosts.on(regen, thousandths));
                 (f64::from(max) * thousandths / 1000.0) as u32

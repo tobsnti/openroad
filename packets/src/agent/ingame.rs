@@ -547,6 +547,8 @@ pub const BARS_SOURCE_REGEN: u16 = 0x10;
 pub const BARS_SOURCE_LEVEL_UP: u16 = 0x80;
 /// The ailments changed: a burn began or ended [V capture, peer vSRO].
 pub const BARS_SOURCE_BAD_STATUS: u16 = 0x100;
+/// What the guard of a town takes off a murderer [F OpenVSRO, e404152d5].
+pub const BARS_SOURCE_GUARD: u16 = 0x400;
 
 /// [`EntityBarsUpdate::flag`] bits — the body carries one block per set bit.
 pub const BARS_FLAG_HP: u8 = 0x01;
@@ -3028,6 +3030,9 @@ pub const STATE_KIND_MOTION: u8 = 1;
 /// [`EntityStateUpdate::kind`]: the entity's body state changed (invisibility,
 /// invincibility, stealth, berserk — skrillax `UpdatedState::Body`).
 pub const STATE_KIND_BODY: u8 = 4;
+/// [`EntityStateUpdate::kind`]: the character has another
+/// [`Mark`](crate::agent::murder::Mark) [F OpenVSRO, e404152d5].
+pub const STATE_KIND_MURDER: u8 = 7;
 /// Life-state values (kind 0).
 pub const LIFE_STATE_ALIVE: u8 = 1;
 pub const LIFE_STATE_DEAD: u8 = 2;
@@ -3765,6 +3770,8 @@ impl CharacterDied {
     pub const JOB: u8 = 1;
     /// In a fight of capes, in an arena or in a flag world.
     pub const FREE_BATTLE: u8 = 2;
+    /// By another character that was no enemy of its.
+    pub const CHARACTER: u8 = 3;
     pub const MONSTER: u8 = 4;
 }
 
@@ -3893,7 +3900,7 @@ impl TryFrom<Bytes> for ReceiveExperience {
                 return Err(SerializationError::IoError(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
                     "0x3056: neither nothing nor the u16 of stat points left",
-                )))
+                )));
             }
         };
         Ok(ReceiveExperience {

@@ -348,6 +348,26 @@ pub(super) fn carry_out(world: &mut World, uid: u32, exchanges: &[Exchange]) {
     values::tell(world, uid);
 }
 
+/// What the character `uid` wears in `slot`, if anything, is taken from it. Whoever sees it is
+/// told as when it takes that off, and its client the values.
+pub(crate) fn strip(world: &mut World, uid: u32, slot: u8) -> Option<Item> {
+    let worn = &mut world.player_mut(uid)?.character.equipment;
+    let at = worn.iter().position(|item| item.slot == slot)?;
+    let item = worn.remove(at);
+    if slot <= LAST_SEEN_SLOT {
+        let told = EntityUnequip {
+            unique_id: uid,
+            slot,
+            ref_id: item.ref_id,
+        };
+        let observers = world.observers(uid);
+        world.broadcast(&observers, Packet::EntityUnequip(told));
+    }
+    tell_speeds(world, uid, item);
+    values::tell(world, uid);
+    Some(item)
+}
+
 /// A piece of armour came or went: the speeds of the character `uid`.
 fn tell_speeds(world: &mut World, uid: u32, item: Item) {
     let kind = kind_of(item, world.refdata());

@@ -45,6 +45,9 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0xB112, "GuildWarEndAck"),
     (0xB114, "GuildWarRewardAck"),
     (0x30CA, "PetStateUpdate"),
+    (0x30CD, "PenaltyPointsUpdate"),
+    (0x30CE, "MurdersTodayUpdate"),
+    (0x30D3, "MurdersUpdate"),
     (0xB0E5, "JobRewardResponse"),
     // The client slows a body by the mask of its ailments in 0x3057.
     (0x3200, "EntityHwanSpeedUpdate"),

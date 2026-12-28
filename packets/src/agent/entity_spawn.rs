@@ -118,7 +118,7 @@ pub const NO_MODEL: u32 = u32::MAX;
 
 /// The bytes of a player record that the original client reads
 /// [V original handler]. The first five stand before the equipment, with the
-/// names they have in the original [F OpenVSRO, e404152d5]. But for the job,
+/// names they have in the original [F OpenVSRO, e404152d5]. But for the job, [`Self::mark`],
 /// [`Self::fighting`], [`Self::trade_stage`] and [`Self::outfit_seconds`] the meanings of
 /// the others are [U], so each is named by its place in the record.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -136,7 +136,8 @@ pub struct PlayerBytes {
     /// came in it, 1 without one [F OpenVSRO, e404152d5].
     pub job: u8,
     pub job_level: u8,
-    pub after_job: u8,
+    /// The byte of its [`Mark`](crate::agent::murder::Mark) [F OpenVSRO, e404152d5].
+    pub mark: u8,
     /// After the riding flag: 1 while the player is in a fight, as in the state
     /// kind 8 of 0x30BF (14 of 14 records with such a frame within 25 s)
     /// [V capture, peer vSRO].
@@ -712,7 +713,7 @@ fn parse_player(r: &mut Reader, ref_id: u32, resolver: &impl RefResolver) -> Opt
     let movement = r.movement()?;
     let state = r.character_state(resolver)?;
     let name = r.string()?;
-    [bytes.job, bytes.job_level, bytes.after_job] = r.array()?;
+    [bytes.job, bytes.job_level, bytes.mark] = r.array()?;
     // A mounted player inserts its COS's unique id between the riding and
     // scroll flags ([S] xBot PacketParser.cs:744-747; the old flat skip(8)
     // desynced the batch by 4 bytes whenever a rider was in view).
@@ -2186,7 +2187,7 @@ mod test {
             between_lists: 6,
             job: 7,
             job_level: 8,
-            after_job: 9,
+            mark: 9,
             fighting: 10,
             before_mode: 11,
             trade_stage: 12,

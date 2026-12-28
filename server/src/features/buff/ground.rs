@@ -41,7 +41,7 @@ pub(super) fn step(world: &mut World) {
         let centre = in_world(object.position);
         let inside = world.players().filter(|(who, p)| {
             let far = apart(centre, in_world(p.character.position));
-            let friend = !world.foes(object.caster, *who);
+            let friend = !world.shuns(object.caster, *who);
             !over && p.character.hp > 0 && friend && far <= area.radius
         });
         let inside: Vec<u32> = inside.map(|(who, _)| who).collect();

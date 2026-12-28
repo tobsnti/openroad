@@ -141,8 +141,8 @@ pub fn kill(world: &mut World, uid: u32) -> bool {
 }
 
 /// What the character `uid` dies of by a blow of `by`, as 0x3011 calls it: of a foe of its
-/// job, of a monster, or else in free battle; of nobody if `by` is gone, whose state goes on
-/// [F OpenVSRO, e404152d5].
+/// job, of a monster, in free battle if they are foes otherwise, or else of a character; of
+/// nobody if `by` is gone, whose state goes on [F OpenVSRO, e404152d5].
 pub(super) fn cause(world: &World, uid: u32, by: u32) -> u8 {
     let refdata = world.refdata();
     let character = |uid| world.player(uid).map(|player| &player.character);
@@ -154,7 +154,10 @@ pub(super) fn cause(world: &World, uid: u32, by: u32) -> u8 {
             (is_foe, CharacterDied::MONSTER)
         }
         None => match character(by) {
-            Some(by) => (rivals(refdata, own, by), CharacterDied::FREE_BATTLE),
+            Some(rival) if world.foes(uid, by) => {
+                (rivals(refdata, own, rival), CharacterDied::FREE_BATTLE)
+            }
+            Some(_) => (false, CharacterDied::CHARACTER),
             None => (false, CharacterDied::NOBODY),
         },
     };

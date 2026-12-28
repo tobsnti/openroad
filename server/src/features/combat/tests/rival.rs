@@ -70,16 +70,16 @@ fn a_transport_shows_the_suit_of_its_owner() {
     }
 }
 
-/// The transport of a trader is struck for it by a thief, until it is dead, but neither by a
-/// hunter nor by its owner.
+/// The transport of a trader is struck for it by a thief, until it is dead, but not by its
+/// owner, nor by a hunter below level 20, for which the trader is no foe.
 #[test]
 fn a_foe_strikes_the_transport_of_a_trader() {
     let [trader, thief, hunter] = SUITS;
     let (mut world, cast) = suited(&[trader, thief, hunter]);
     let transport = transport_is_out(&mut world, cast[0], Vec::new());
     let [trader, thief, hunter] = [0, 1, 2].map(|at| cast[at].0);
-    for friend in [trader, hunter] {
-        assert_eq!(refused(&mut world, friend, attack(transport)), Some(0x3006));
+    for (friend, code) in [(trader, 0x3006), (hunter, 0x3016)] {
+        assert_eq!(refused(&mut world, friend, attack(transport)), Some(code));
     }
     let hp = world.companion(transport).unwrap().hp;
     assert_eq!(refused(&mut world, thief, attack(transport)), None);

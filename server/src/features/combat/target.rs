@@ -12,6 +12,7 @@ use super::knockdown;
 use crate::boosts::Value;
 use crate::outfit::is_robbed_by;
 use crate::refdata::AttackSkill;
+use crate::registrar::Assault;
 use crate::store::Position;
 use crate::world::{Player, SessionId, World};
 
@@ -22,13 +23,11 @@ const SPARED: u16 = 0x3020;
 const SAME_PARTY: u16 = 0x3022;
 
 /// Why the character `uid` may not attack `target`, if it may not: of the robbers it may its
-/// foes ([`is_robbed_by`]) and every other monster, and of the characters its foes
-/// ([`World::foes`]) that live, if both are outside of the towns and in no party together.
-/// A companion that lives counts as its owner, a dead one too, but nobody may attack a grab
-/// pet. Around itself, which has no `target`, it may not strike in a town [F OpenVSRO,
-/// e404152d5]. In the original it may attack who wears no cape as well and becomes a
-/// murderer by it, and a swing at one in the same is refused with 0x3020 [F OpenVSRO,
-/// e404152d5]; here none of them is a target (ADR-0009).
+/// foes ([`is_robbed_by`]) and every other monster, and of the characters that live its foes
+/// ([`World::foes`]) and whom else a module lets it ([`World::assault`]), if both are outside
+/// of the towns and in no party together. A companion that lives counts as its owner, a dead
+/// one too, but nobody may attack a grab pet. Around itself, which has no `target`, it may not
+/// strike in a town [F OpenVSRO, e404152d5].
 pub(crate) fn barred(world: &World, uid: u32, target: Option<u32>) -> Option<u16> {
     let in_town = |p: &Player| {
         let region = p.character.position.region;
@@ -56,11 +55,26 @@ pub(crate) fn barred(world: &World, uid: u32, target: Option<u32>) -> Option<u16
         Some(TOWN)
     } else if world.comrades(uid).contains(&owner) {
         Some(SAME_PARTY)
-    } else if !world.foes(uid, owner) {
-        Some(NO_TARGET)
+    } else if let Some(code) = world.attack_barred(uid, owner) {
+        Some(code)
+    } else if world.foes(uid, owner) {
+        None
     } else {
-        world.attack_barred(uid, owner)
+        match world.assault(uid, owner) {
+            Some(Assault::Open | Assault::Aimed) => None,
+            Some(Assault::Barred(code)) => Some(code),
+            None => Some(NO_TARGET),
+        }
     }
+}
+
+/// Whether an attack of the character `uid` that hits more than its target takes in `other`:
+/// one that it may attack ([`barred`]), but no character that has to be aimed at.
+pub(super) fn taken_in(world: &World, uid: u32, other: u32) -> bool {
+    let owner = world.master(other);
+    let aimed = || world.player(owner).is_some() && !world.foes(uid, owner);
+    barred(world, uid, Some(other)).is_none()
+        && !(aimed() && world.assault(uid, owner) == Some(Assault::Aimed))
 }
 
 /// Where the monster, the companion or the character `uid` is and whether it walks, if it can

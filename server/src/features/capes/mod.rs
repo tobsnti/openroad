@@ -31,11 +31,19 @@ pub(crate) fn register(r: &mut Registrar) {
         |world, c| byte(worn(world, c.id)),
     );
     r.foes(foes);
+    r.bars_attack(|world, by, target| {
+        let [own, other] = [by, target].map(|uid| worn(world, id(world, uid)));
+        let together = own.is_some() && own == other && !foes(world, by, target);
+        together.then_some(SAME_CAPE)
+    });
     r.bars_logout(|world, uid| {
         let caped = worn(world, id(world, uid)).is_some();
         (caped && fights(world, uid)).then_some(LOGOUT_ERROR_IN_BATTLE)
     });
 }
+
+/// Who wears the same cape is not attacked [F OpenVSRO, e404152d5].
+const SAME_CAPE: u16 = 0x3020;
 
 /// The capes the characters wear, by their ids in the store.
 #[derive(Default)]
