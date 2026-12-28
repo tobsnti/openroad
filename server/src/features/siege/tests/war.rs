@@ -1,16 +1,18 @@
 //! The war for the fortress of Jangan, which the Reds hold.
 
 use packets::agent::entity_spawn::STRUCTURE_DESTROYED;
+use packets::agent::ingame::{ActionKind, HitEffect, ObjectActionUpdate, SkillPartDamage};
 use packets::agent::siege::LastName;
 
-use super::structures::{structure, GATE, HEART, INSIDE, TOWER};
+use super::structures::{built, structure, GATE, HEART, INSIDE, TOWER};
 use super::*;
 use crate::features::siege::war::{begin, end};
-use crate::features::testing::fight::{attack, refused};
+use crate::features::testing::fight::{attack, over, refused};
 use crate::features::testing::{steps, REGION};
 use crate::outfit::SUIT_SLOT;
 use crate::store::Item;
 use crate::tick::STEPS_PER_SECOND;
+use crate::values;
 
 /// The teleporter in the fortress.
 const INNER_GATE: u32 = 49;
@@ -30,7 +32,11 @@ fn heard(world: &mut World, session: SessionId) -> Vec<SiegeUpdate> {
 /// [`siege`] six seconds after a war of an hour has begun, with Kiro and Zoe back in the
 /// fortress, by its things.
 fn war() -> (World, [(SessionId, u32); 4]) {
-    let (mut world, [hero, kiro, zoe, nemo]) = siege();
+    war_in(structures::fortress())
+}
+
+fn war_in(refdata: RefData) -> (World, [(SessionId, u32); 4]) {
+    let (mut world, [hero, kiro, zoe, nemo]) = siege_in(refdata);
     assert!(begin(&mut world, 60));
     steps(&mut world, 6 * STEPS_PER_SECOND);
     let mut back = |(session, _)| {
@@ -120,6 +126,40 @@ fn a_structure_is_struck_in_a_war_and_only_by_those_who_may() {
     let uid = arrive(&mut world, kiro);
     goes_in(&mut world, (kiro, uid));
     assert_eq!(refused(&mut world, kiro, attack(tower)), Some(0x3041));
+}
+
+/// The sword reaches 6 units, a character walks one further, and the tower ends at 720. Of the
+/// attack a sword brings 0.3 to it [F OpenVSRO, e404152d5].
+#[test]
+fn a_structure_is_struck_from_its_edge_and_for_a_share_of_the_attack() {
+    let (mut world, [_, (kiro, uid), ..]) = war_in(built());
+    let tower = structure(&world, TOWER);
+    send(&mut world, kiro, attack(tower));
+    let told = over(&mut world, kiro, 12 * STEPS_PER_SECOND).into_iter();
+    let c = &world.player(uid).unwrap().character;
+    let edge = c.position.x - 720.0;
+    assert!((4.0..6.0).contains(&edge), "{edge}");
+    let boosts = world.boosts(uid);
+    let stats = values::stats(c, &boosts);
+    let worn = &c.equipment;
+    let values = values::of(c.level, stats, &c.masteries, worn, &boosts, world.refdata());
+    let (least, most) = values.phy_attack;
+    let part = (least * 0.3) as u32..=(most * 0.3) as u32;
+    let swings = told.filter_map(|(_, packet)| match packet {
+        Packet::ObjectActionUpdate(ObjectActionUpdate::Success {
+            kind: ActionKind::Attack { damage },
+            ..
+        }) => Some(damage?.entities[0].hits.clone()),
+        _ => None,
+    });
+    let hits: Vec<SkillPartDamage> = swings.flatten().collect();
+    assert!(hits.len() > 5);
+    for hit in hits {
+        let HitEffect::Damage { value, .. } = hit.effect else {
+            panic!("{hit:?}");
+        };
+        assert!(part.contains(&value.amount), "{value:?} of {part:?}");
+    }
 }
 
 /// Its last tower falls: the heart can be struck three minutes later. Kiro takes its last HP,
