@@ -5,13 +5,15 @@
 //! Idea: how far a quest is follows from that and from what lies in the
 //! character's bag, so it is not kept.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use packets::agent::character_data::{
     ActiveQuest, QuestObjective, OBJECTIVE_DONE, OBJECTIVE_OPEN, QUEST_HAS_NPCS,
     QUEST_HAS_OBJECTIVES, QUEST_HAS_STATE,
 };
-use packets::agent::quest::{QuestJournalUpdate, QuestNotice, QUEST_UPDATE_ADD, QUEST_UPDATE_END};
+use packets::agent::quest::{
+    QuestJournalUpdate, QuestNotice, QUEST_UPDATE_ABANDON, QUEST_UPDATE_ADD, QUEST_UPDATE_END,
+};
 use packets::Packet;
 
 use super::news::news;
@@ -26,6 +28,7 @@ pub(super) fn register(r: &mut Registrar) {
     let steps = &[
         include_str!("migrations/0001_quests.sql"),
         include_str!("migrations/0002_times.sql"),
+        include_str!("migrations/0003_lost.sql"),
     ];
     r.persist::<Journals>("quest", steps);
     r.record(|record| record.completed_quests.as_mut(), finished);
@@ -44,6 +47,8 @@ pub(super) struct Journal {
     pub taken: BTreeMap<u32, Deeds>,
     /// How often it finished a quest.
     pub finished: BTreeMap<u32, u32>,
+    /// The quests it gave up and cannot take again.
+    pub lost: BTreeSet<u32>,
 }
 
 impl Journal {
@@ -243,8 +248,12 @@ pub(super) fn leave(world: &mut World, uid: u32, id: u32, kind: u8) {
         return;
     };
     let (character, session) = (player.character.id, player.session);
+    let once = quest(world, id).is_some_and(|quest| quest.once);
     if let Some(journal) = world.state_mut::<Journals>().0.get_mut(character) {
         journal.taken.remove(&id);
+        if once && kind == QUEST_UPDATE_ABANDON {
+            journal.lost.insert(id);
+        }
     }
     let update = QuestJournalUpdate {
         kind,

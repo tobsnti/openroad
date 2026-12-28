@@ -12,7 +12,8 @@ use packets::Packet;
 
 use super::codes::NO_GUILD_TO_TALK_TO;
 use super::roster::{self, guild, guild_mut, guild_of, player, tell};
-use super::union;
+use super::{union, war};
+use crate::clock::unix_now;
 use crate::registrar::Registrar;
 use crate::tick::Stage;
 use crate::world::{Player, SessionId, World};
@@ -25,15 +26,11 @@ pub(super) fn register(r: &mut Registrar) {
     r.timer(Stage::Timers, tell_levels);
 }
 
-/// The byte behind a member's part in a siege where its guild fights no other,
-/// as captured [V capture, peer vSRO: 18 of 18]. There is no guild war yet.
-const AT_PEACE: u8 = 1;
-
 /// A character is in the game, by its login or a teleport, or it has just
 /// joined. The client of a member is sent the whole record each time, and its
-/// union behind it [F OpenVSRO, 3fd41c714] [V capture, peer vSRO: 16 logins
-/// without a union]. The record fits one frame: 50 members and the longest notice
-/// are about 5,000 bytes.
+/// union and its wars behind it [F OpenVSRO, e404152d5] [V capture, peer vSRO: 16
+/// logins without either]. The record fits one frame: 50 members and the longest
+/// notice are about 5,000 bytes.
 pub(super) fn enters(world: &mut World, uid: u32) {
     let player = player(world, uid);
     let (session, character) = (player.session, player.character.id);
@@ -43,13 +40,16 @@ pub(super) fn enters(world: &mut World, uid: u32) {
         }
         return;
     };
-    let data = Bytes::from(guild(world, number).record(number));
+    let data = Bytes::from(guild(world, number).record(number, world.steps()));
     world.send(session, Packet::GuildDataBegin(GuildDataBegin));
     world.send(session, Packet::GuildDataBody(GuildDataBody { data }));
     world.send(session, Packet::GuildDataEnd(GuildDataEnd));
     if let Some(union) = guild(world, number).union {
         let union = union::record(world, union);
         world.send(session, Packet::UnionData(union));
+    }
+    if let Some(wars) = war::record(world, number) {
+        world.send(session, Packet::GuildWarInfo(wars));
     }
     comes_in(world, uid, number, place);
 }
@@ -58,10 +58,14 @@ pub(super) fn enters(world: &mut World, uid: u32) {
 /// told its guild, and the members hear of it unless it was in the game before.
 /// It hears that of itself too [V capture, peer vSRO].
 pub(super) fn comes_in(world: &mut World, uid: u32, number: u32, place: usize) {
+    let at_peace = war::at_peace(world, number);
     let guild = guild_mut(world, number);
     let member = &mut guild.members[place];
     let was_offline = std::mem::replace(&mut member.is_offline, false);
     let member_id = member.member_id;
+    if was_offline {
+        guild.seen.insert(member_id, unix_now());
+    }
     let shown = EntityGuild {
         entity_id: uid,
         guild_id: number,
@@ -71,7 +75,7 @@ pub(super) fn comes_in(world: &mut World, uid: u32, number: u32, place: usize) {
         union_id: guild.union.unwrap_or(0),
         union_crest: 0,
         fortress_position: member.fortress_position,
-        at_peace: AT_PEACE,
+        at_peace,
     };
     let observers = world.observers(uid);
     world.broadcast(&observers, Packet::EntityGuild(shown));
@@ -92,10 +96,11 @@ fn leaves(world: &mut World, uid: u32) {
     let Some((number, place)) = guild_of(world, uid) else {
         return;
     };
-    let member = &mut guild_mut(world, number).members[place];
-    if std::mem::replace(&mut member.is_offline, true) {
+    let guild = guild_mut(world, number);
+    if std::mem::replace(&mut guild.members[place].is_offline, true) {
         return;
     }
+    guild.seen.insert(character, unix_now());
     let change = GuildUpdate::Member {
         member_id: character,
         change: GuildMemberChange::offline(true),
@@ -142,7 +147,8 @@ fn look(world: &World, uid: u32, shown: &mut SpawnedEntity) {
         *guild_after_name = number;
         // The crest before the union and the union's own behind it stay 0.
         guild_tail[4..8].copy_from_slice(&guild.union.unwrap_or(0).to_le_bytes());
-        guild_tail[12..].copy_from_slice(&[AT_PEACE, member.fortress_position]);
+        let at_peace = war::at_peace(world, number);
+        guild_tail[12..].copy_from_slice(&[at_peace, member.fortress_position]);
     }
 }
 

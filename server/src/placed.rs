@@ -198,6 +198,16 @@ pub(crate) const CONSIGNMENT: u8 = 0x23;
 /// this one has no quest of theirs yet.
 const TALKERS: [u32; 7] = [2003, 2004, 2005, 2008, 2009, 2021, 3861];
 
+/// The herb dealers, who talk about taking skills back, which is a quest of theirs in the
+/// original [F OpenVSRO, e404152d5].
+pub(crate) const HERB_DEALERS: [&str; 5] = [
+    "NPC_CH_POTION",
+    "NPC_WC_POTION",
+    "NPC_KT_POTION",
+    "NPC_EU_POTION",
+    "NPC_CA_POTION",
+];
+
 /// What a click on NPC model `ref_id` offers, ascending, as the original sends
 /// it in the NPC's spawn and in its selection (0xB045): what its code name says,
 /// its store if it has one, a talk if it gives a quest, and the services of the
@@ -230,7 +240,8 @@ pub(crate) fn options(refdata: &RefData, ref_id: u32) -> Vec<u8> {
         options.push(GUIDE);
     }
     let mut quests = refdata.quests().iter();
-    if quests.any(|quest| quest.concerns(ref_id)) || TALKERS.contains(&ref_id) {
+    let has_a_quest = quests.any(|quest| quest.concerns(ref_id)) || HERB_DEALERS.contains(&name);
+    if has_a_quest || TALKERS.contains(&ref_id) {
         options.push(TALK);
     }
     options.sort_unstable();

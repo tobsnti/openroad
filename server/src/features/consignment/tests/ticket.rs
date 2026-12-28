@@ -31,14 +31,13 @@ fn ticket_data() -> RefData {
     refdata
 }
 
-/// Hero, with his tickets, deals with the merchant.
+/// Hero with his tickets, of which he can use none while he deals with the merchant.
 fn with_tickets() -> (World, SessionId, u32) {
     let mut hero = hero();
     let tickets = [item(TWO, TICKET, 2), item(OTHER, OTHER_KIND, 1)];
     hero.bag.extend(tickets);
-    let (mut world, cast) = shard(ticket_data(), |_| {}, vec![hero]);
+    let (world, cast) = shard(ticket_data(), |_| {}, vec![hero]);
     let (session, uid) = cast[0];
-    talk(&mut world, session);
     (world, session, uid)
 }
 
@@ -66,6 +65,7 @@ fn a_ticket_betters_the_terms_of_the_merchant() {
     let sent = use_ticket(&mut world, session, TWO);
     assert_eq!(told(&sent), (0x3530, RUNS));
 
+    talk(&mut world, session);
     for id in 101..139 {
         is_there(&mut world, id, blade(id, 1, consignment_state::SOLD));
     }

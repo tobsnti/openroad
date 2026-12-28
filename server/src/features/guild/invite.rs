@@ -51,12 +51,7 @@ fn ask(world: &mut World, number: u32, uid: u32, target: u32) -> Result<(), u16>
         return Err(INVALID_TARGET);
     }
     may_join(world, number, target)?;
-    let petition = InvitePetition {
-        petition: PETITION_GUILD,
-        unique_id: uid,
-        setup: None,
-        academy_text: None,
-    };
+    let petition = InvitePetition::new(PETITION_GUILD, uid);
     question::ask(world, target, petition, answered)
 }
 

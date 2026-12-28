@@ -98,6 +98,9 @@ fn look(world: &World, uid: u32, shown: &mut SpawnedEntity) {
 
 /// A trader on a safe trade and a thief leave each other alone.
 fn barred(world: &World, by: u32, target: u32) -> Option<u16> {
+    if !world.foes(by, target) {
+        return None;
+    }
     let is_safe = |uid| of_trader(world, uid).is_some_and(|safe| safe.on) && stars(world, uid) == 1;
     if is_safe(target) {
         Some(TRADES_SAFELY)

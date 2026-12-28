@@ -39,6 +39,9 @@ const SITS: u16 = 5;
 /// The refusal of a return scroll while one works [F OpenVSRO, e404152d5].
 const SCROLL_WORKS: u16 = 0x185D;
 
+/// The refusal of a return scroll for a murderer [F OpenVSRO, e404152d5].
+const MURDERER: u16 = 0x1875;
+
 /// The refusal of a return scroll for who has a transport out. The one to the
 /// thieves' den takes it along [F OpenVSRO, e404152d5].
 const HAS_TRANSPORT: u16 = 0x185E;
@@ -47,9 +50,12 @@ const HAS_TRANSPORT: u16 = 0x185E;
 /// of a thief [F OpenVSRO, e404152d5].
 const NO_THIEF: u16 = 0x186A;
 
-/// The dead use no item. The original leaves them one, which raises them
-/// (TypeID 3/3/13/6) [F OpenVSRO, 3fd41c714]; it is missing here.
+/// The dead use no item but one, the scroll that raises them ([`RAISES`])
+/// [F OpenVSRO, e404152d5].
 const DEAD: u16 = 0x1889;
+
+/// The TypeIDs of that scroll. `features/combat/death.rs` has its use.
+const RAISES: (u32, u32, u32, u32) = (3, 3, 13, 6);
 
 /// What a used item does.
 #[derive(Clone, Copy)]
@@ -144,10 +150,10 @@ fn take(world: &mut World, uid: u32, slot: u8, on: Option<u32>) -> Result<(u32, 
     let held = character.bag.iter().find(|item| item.slot == slot);
     let held = *held.ok_or(ITEM_USE_ERROR_ITEM_GONE)?;
     let ref_id = held.ref_id;
-    if player.dead {
+    let row = world.refdata().item(ref_id);
+    if player.dead && row.and_then(|row| row.type_ids()) != Some(RAISES) {
         return Err(DEAD);
     }
-    let row = world.refdata().item(ref_id);
     let den = row.and_then(|row| row.den_gate());
     let scroll = row
         .filter(|row| row.is_return_scroll() || den.is_some())
@@ -155,6 +161,7 @@ fn take(world: &mut World, uid: u32, slot: u8, on: Option<u32>) -> Result<(u32, 
     let usage = match scroll {
         Some(_) if motion(world, uid) == Motion::Sits => return Err(SITS),
         Some(_) if travel::scroll_works(world, uid) => return Err(SCROLL_WORKS),
+        Some(_) if world.is_murderer(uid) => return Err(MURDERER),
         Some(ms) => Use::Scroll(ms, leads_to(world, uid, den)?),
         None => match world.item_use(ref_id).ok_or(CANNOT_BE_USED)? {
             ItemUse::Up { may, used } => {

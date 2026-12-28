@@ -1,12 +1,17 @@
 //! A party plays a quest together.
 
 use packets::agent::character_data::OBJECTIVE_OPEN;
-use packets::agent::party::PartySetup;
+use packets::agent::party::{PartyLeave, PartySetup};
 
-use super::{hunted, kill, line, refdata, state, take_from, MERCHANT, SOLDIER};
+use super::{
+    choose, hunted, kill, last_word, line, offer, refdata, state, take, take_from, talk,
+    with_givers, MERCHANT, SOLDIER,
+};
 use crate::features::combat;
 use crate::features::quest::journal::Journals;
-use crate::features::testing::{character, found_party, frames, shard, teleport};
+use crate::features::testing::{character, found_party, frames, opcodes, send, shard, teleport};
+use crate::quests::tests::{given_muster, given_to_parties};
+use crate::refdata::RefData;
 use crate::store::Character;
 use crate::world::{SessionId, World};
 
@@ -15,23 +20,29 @@ const WEASEL: u32 = 1936;
 /// The party shares its EXP and its items.
 const SHARED: u8 = PartySetup::EXP_SHARED | PartySetup::ITEM_SHARED;
 
-/// Hero and Kiro, who stand side by side and took the quest of `giver`. They are
-/// in a party with `setup`, which Hero leads.
-fn two(giver: u32, setup: u8) -> (World, [(SessionId, u32); 2]) {
+/// Hero and Kiro, who stand side by side.
+fn pair(refdata: RefData) -> (World, [(SessionId, u32); 2]) {
     let cast = ["Hero", "Kiro"].map(|name| Character {
         level: 13,
         max_level: 13,
         ..character(name, 350.0, 1419.0)
     });
-    let (mut world, cast) = shard(refdata(), |_| {}, cast.to_vec());
-    for &(session, _) in &cast {
+    let (world, cast) = shard(refdata, |_| {}, cast.to_vec());
+    (world, cast.try_into().expect("two came in"))
+}
+
+/// The two of [`pair`], who took the quest of `giver`. They are in a party with
+/// `setup`, which Hero leads.
+fn two(giver: u32, setup: u8) -> (World, [(SessionId, u32); 2]) {
+    let (mut world, cast) = pair(refdata());
+    for (session, _) in cast {
         take_from(&mut world, session, giver);
     }
     found_party(&mut world, &cast, setup);
-    for &(session, _) in &cast {
+    for (session, _) in cast {
         frames(&mut world, session);
     }
-    (world, cast.try_into().expect("two came in"))
+    (world, cast)
 }
 
 /// Hero kills a weasel. How many each of the two has then.
@@ -104,4 +115,42 @@ fn a_party_gathers_in_turn() {
     assert!((400..600).contains(&owners.len()), "{}", owners.len());
     let turns = [hero, kiro].into_iter().cycle();
     assert!(turns.zip(&owners).all(|(turn, owner)| turn == *owner));
+}
+
+/// What the soldier says of his quest to the character of `session`.
+fn hear(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
+    talk(world, session);
+    let said = choose(world, session, 0);
+    choose(world, session, 0);
+    said
+}
+
+/// The soldier gives the hunt to nobody who is alone or whose party does not share both,
+/// and no weasel counts for one who has left it.
+#[test]
+fn a_hunt_can_be_for_parties() {
+    for (setup, answer) in [(PartySetup::EXP_SHARED, last_word("07")), (SHARED, offer())] {
+        let (mut world, cast) = pair(with_givers(given_to_parties()));
+        let (hers, hero) = cast[0];
+        assert_eq!(hear(&mut world, hers), [last_word("07")]);
+        found_party(&mut world, &cast, setup);
+        assert_eq!(hear(&mut world, hers), [answer]);
+        if setup == SHARED {
+            assert_eq!(kill(&mut world, hers, hero, WEASEL).len(), 2);
+            send(&mut world, hers, PartyLeave);
+            assert_eq!(kill(&mut world, hers, hero, WEASEL), []);
+        }
+    }
+}
+
+/// Hero can take the quest alone, but the soldier pays for it only in a party.
+#[test]
+fn a_quest_can_be_to_come_back_in_a_party() {
+    let (mut world, cast) = pair(with_givers(given_muster()));
+    let (hers, _) = cast[0];
+    let taken = take(&mut world, hers);
+    assert_eq!(taken[1..], [last_word("02")]);
+    assert_eq!(hear(&mut world, hers), [last_word("07")]);
+    found_party(&mut world, &cast, SHARED);
+    assert_eq!(opcodes(&hear(&mut world, hers)), [0x3514]);
 }

@@ -8,13 +8,21 @@
 //!   the old kind fades out in steps of about 30 every 10 s and the kind turns at
 //!   0, in 264 of 264 captured changes [V capture, peer vSRO].
 //!
+//! While the winter event runs (`0x34BA`) it snows everywhere, and the player reads
+//! when it begins and ends [F OpenVSRO, e404152d5].
+//!
 //! Not gated on `GameState::Game`: a packet that arrives on the same frame as the
 //! change of state is kept. Leaving the world drops the weather.
 
 use bevy::prelude::*;
 use bevy_inspector_egui::prelude::ReflectInspectorOptions;
 use bevy_inspector_egui::InspectorOptions;
-use packets::agent::ingame::{WeatherUpdate, WEATHER_CLEAR, WEATHER_RAIN, WEATHER_SNOW};
+use packets::agent::ingame::{
+    ServerEventUpdate, WeatherUpdate, SNOW_EVENT, WEATHER_CLEAR, WEATHER_RAIN, WEATHER_SNOW,
+};
+
+use crate::plugins::error_text::Shown;
+use crate::plugins::net::news::{News, NewsTeller, Row};
 
 /// The weather over the character.
 #[derive(Resource, Reflect, InspectorOptions, Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,27 +51,60 @@ impl Weather {
     }
 }
 
-/// Applies `0x3809` to [`Weather`]. It writes only a change: a server may repeat
-/// the packet every 10 s.
+/// Whether the winter event runs, and the weather that is there without it.
+#[derive(Resource, Debug, Default)]
+pub struct WinterEvent {
+    runs: bool,
+    zone: Weather,
+}
+
+/// The weather of the event [F OpenVSRO, e404152d5].
+const EVENT_SNOW: Weather = Weather {
+    kind: WEATHER_SNOW,
+    intensity: 20,
+};
+
+const EVENT_BEGINS: Row = Row(Shown::Both, "UIIT_MSG_EVENT_START", "Event has started.");
+const EVENT_ENDS: Row = Row(Shown::Both, "UIIT_MSG_EVENT_END", "Event has ended.");
+
+/// Applies `0x3809` and `0x34BA` to [`Weather`]. It writes only a change: a server may
+/// repeat the first every 10 s.
 pub fn apply_weather_update(
-    mut reader: MessageReader<WeatherUpdate>,
+    mut updates: MessageReader<WeatherUpdate>,
+    mut events: MessageReader<ServerEventUpdate>,
+    mut event: ResMut<WinterEvent>,
     mut weather: ResMut<Weather>,
+    mut news: NewsTeller,
 ) {
-    for update in reader.read() {
+    if updates.is_empty() && events.is_empty() {
+        return;
+    }
+    for update in updates.read() {
         let kind = match update.weather_type {
             kind @ (WEATHER_RAIN | WEATHER_SNOW) => kind,
             _ => WEATHER_CLEAR,
         };
-        weather.set_if_neq(Weather {
+        event.zone = Weather {
             kind,
             intensity: update.intensity,
-        });
+        };
     }
+    for update in events.read().filter(|update| update.event == SNOW_EVENT) {
+        let runs = update.state == 1;
+        if event.runs != runs {
+            event.runs = runs;
+            let row = if runs { EVENT_BEGINS } else { EVENT_ENDS };
+            news.tell(News(row, Vec::new()));
+        }
+    }
+    let there = if event.runs { EVENT_SNOW } else { event.zone };
+    weather.set_if_neq(there);
 }
 
-/// Leaving the world drops the zone's weather (see the module doc).
-pub fn reset_weather(mut weather: ResMut<Weather>) {
+/// Leaving the world drops the weather (see the module doc).
+pub fn reset_weather(mut weather: ResMut<Weather>, mut event: ResMut<WinterEvent>) {
     *weather = Weather::default();
+    *event = WinterEvent::default();
 }
 
 #[cfg(test)]
@@ -73,9 +114,11 @@ mod tests {
     fn app() -> App {
         let mut app = App::new();
         app.init_resource::<Weather>()
-            // In the real app this comes from the `packets!` registration,
+            .init_resource::<WinterEvent>()
+            // In the real app these come from the `packets!` registration,
             // which a bare test App does not run.
             .add_message::<WeatherUpdate>()
+            .add_message::<ServerEventUpdate>()
             .add_systems(Update, apply_weather_update);
         app
     }
@@ -103,6 +146,28 @@ mod tests {
         }
     }
 
+    /// The zone's own weather goes on, and shows when the event is over.
+    #[test]
+    fn it_snows_everywhere_while_the_winter_event_runs() {
+        let mut app = app();
+        let event = |app: &mut App, state| {
+            app.world_mut().write_message(ServerEventUpdate {
+                event: SNOW_EVENT,
+                state,
+            });
+            app.update();
+            *app.world().resource::<Weather>()
+        };
+        send(&mut app, WEATHER_RAIN, 90);
+        assert_eq!(event(&mut app, 1), EVENT_SNOW);
+        assert_eq!(send(&mut app, WEATHER_CLEAR, 60), EVENT_SNOW);
+        let clear = Weather {
+            kind: WEATHER_CLEAR,
+            intensity: 60,
+        };
+        assert_eq!(event(&mut app, 0), clear);
+    }
+
     #[test]
     fn a_repeated_packet_does_not_mark_the_resource_changed() {
         let mut app = app();
@@ -118,6 +183,7 @@ mod tests {
             kind: 2,
             intensity: 120,
         })
+        .init_resource::<WinterEvent>()
         .add_systems(Update, reset_weather);
         app.update();
         assert_eq!(*app.world().resource::<Weather>(), Weather::default());

@@ -24,7 +24,6 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0xA104, "NoticeResponse"),
     (0x34BE, "ServerTime"),
     (0x3405, "PenaltyNotice"),
-    (0xB478, "AcademyRankingResponse"),
     (0xB05B, "TransitionCastingCancelResponse"),
     (0xB402, "NameFlagsUpdate"),
     (0xB059, "TeleportRecallResponse"),
@@ -34,14 +33,12 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0xB105, "GuildElectionStartAck"),
     (0xB106, "GuildElectionRoster"),
     (0xB107, "GuildElectionVoteAck"),
-    (0xB501, "GuildGpHistoryResponse"),
-    (0x3109, "GuildWarInfo"),
+    (0x3908, "GuildElectionUpdate"),
+    // Nothing that a player sees follows from it in the original: who is an enemy
+    // comes in 0x3109 and 0x38F5 [F OpenVSRO, e404152d5].
     (0x30EF, "GuildRelationUpdate"),
     // Another guild's declaration, in the body the client sends its own with.
     (0x7110, "GuildWarStartRequest"),
-    (0xB110, "GuildWarStartAck"),
-    (0xB112, "GuildWarEndAck"),
-    (0xB114, "GuildWarRewardAck"),
     (0xB05E, "SiegeResponse"),
     (0xB05D, "SiegeReturnResponse"),
     (0xB0FF, "SiegeAuthorityUpdateAck"),
