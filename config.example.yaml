@@ -571,9 +571,9 @@ hud:
   # skill window board from skilldata's native grid columns (vanilla
   # placement); false = the derived skillgroup.txt layout
   skill_window_native_grid: true
-  # seconds the zone-entry region banner stays up (0 = off). The original's
-  # dwell time is code-side and unknown, so it is a knob, not a constant.
-  region_banner_seconds: 4.0
+  # seconds the name of a part of the world stays up when you come into it
+  # (0 = off); the original's 3
+  region_banner_seconds: 3.0
   # seconds a CIFNotify toast stays up (0 = off). No timer exists anywhere in
   # resinfo, so this is ours, not the original's.
   toast_seconds: 4.0
