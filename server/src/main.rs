@@ -12,11 +12,13 @@
 //!   As the fixture's own rule says, a suffixed entry names only what differs:
 //!   it is laid over its unsuffixed one. A character wears the items its
 //!   `ausruestung` and `avatar` name by itemdata code name. The `abnutzung` of
-//!   a piece of equipment is what is gone of its durability. Each of the
-//!   `mobs` stands as a monster of its `ref` at its `region`, `x`, `y` and
-//!   `z`; its uid and HP are the server's (decision 0019), so the entry's
-//!   `uid` and `hp` are left to the frozen stub.
-//! - `BENCH_START_POS`: `<region> <x> <y> <z>`, where the character stands.
+//!   a piece of equipment is what is gone of its durability. The character
+//!   stands at the `region`, `x`, `y` and `z` of its `steht`, if it has one.
+//!   Each of the `mobs` stands as a monster of its `ref` at its `region`, `x`,
+//!   `y` and `z`; its uid and HP are the server's (decision 0019), so the
+//!   entry's `uid` and `hp` are left to the frozen stub.
+//! - `BENCH_START_POS`: `<region> <x> <y> <z>`, where a character without a
+//!   `steht` stands.
 //! - `BENCH_EVENTS`: a file the events go to, one JSON line each: `ready`,
 //!   `player.joined`, `c2s.rejected`, `session.opened` (a handshake's seeds)
 //!   and `session.ended` (why the server ended a connection, or the client
@@ -248,7 +250,11 @@ fn add_accounts(
         let account = laid_over(entries, "konto", key)?;
         let name = format!("charakter{suffix}");
         let entry = laid_over(entries, "charakter", &name)?;
-        let character = character(&entry, &name, start, refdata)?;
+        let at = match entry.get("steht") {
+            Some(at) => place(at, &format!("{name}.steht"))?,
+            None => start,
+        };
+        let character = character(&entry, &name, at, refdata)?;
         let user = text(&account, key, "name")?;
         let password = text(&account, key, "passwort")?;
         let storage = storage(entries, suffix, refdata)?;
@@ -752,23 +758,28 @@ fn place_mobs(fixture: &Value, world: &mut World) -> Result<(), String> {
     let mobs = mobs.as_array().ok_or("BENCH_FIXTURE mobs is not a list")?;
     for (i, entry) in mobs.iter().enumerate() {
         let key = format!("mobs[{i}]");
-        let coordinate = |field: &str| {
-            let value = entry[field].as_f64().map(|v| v as f32);
-            value.ok_or(format!("BENCH_FIXTURE {key}.{field} is not a number"))
-        };
-        let at = Position {
-            region: number(entry, &key, "region")?,
-            x: coordinate("x")?,
-            y: coordinate("y")?,
-            z: coordinate("z")?,
-            heading: 0,
-        };
+        let at = place(entry, &key)?;
         let ref_id = number(entry, &key, "ref")?;
         world.place_monster(ref_id, at).ok_or(format!(
             "BENCH_FIXTURE {key}.ref {ref_id} is no monster model in characterdata"
         ))?;
     }
     Ok(())
+}
+
+/// Where the fixture's entry `key` stands: its `region`, `x`, `y` and `z`.
+fn place(entry: &Value, key: &str) -> Result<Position, String> {
+    let coordinate = |field: &str| {
+        let value = entry[field].as_f64().map(|v| v as f32);
+        value.ok_or(format!("BENCH_FIXTURE {key}.{field} is not a number"))
+    };
+    Ok(Position {
+        region: number(entry, key, "region")?,
+        x: coordinate("x")?,
+        y: coordinate("y")?,
+        z: coordinate("z")?,
+        heading: 0,
+    })
 }
 
 fn start_position(text: &str) -> Result<Position, String> {
@@ -911,6 +922,31 @@ mod tests {
             items: vec![Item::one(0, 4), sword],
         };
         assert_eq!(storage(entries, "", &potion_and_sword()), Ok(expected));
+    }
+
+    #[test]
+    fn a_character_stands_at_its_own_place_or_at_the_start() {
+        let fixture = serde_json::json!({
+            "konto": { "name": "a", "passwort": "a" },
+            "konto_b": { "name": "b" },
+            "charakter": { "name": "Ann", "ref": 1907, "level": 1, "exp": 0, "gold": 0, "str": 20,
+                "int": 20, "statuspunkte": 0, "hp": 200, "mp": 200 },
+            "charakter_b": { "name": "Bob",
+                "steht": { "region": 25000, "x": 900.5, "y": 0, "z": 1400 } }
+        });
+        let at = |x, z| Position {
+            region: 25000,
+            x,
+            y: 0.0,
+            z,
+            heading: 0,
+        };
+        let store = MemoryStore::default();
+        add_accounts(&store, &fixture, at(100.0, 200.0), &RefData::default()).unwrap();
+        for (account, place) in [("a", at(100.0, 200.0)), ("b", at(900.5, 1400.0))] {
+            let (id, _) = store.account(account).unwrap().unwrap();
+            assert_eq!(store.characters(id).unwrap()[0].position, place);
+        }
     }
 
     #[test]
