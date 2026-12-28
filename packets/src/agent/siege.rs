@@ -4,9 +4,13 @@
 //! each of the kinds 0 to 22 and 49 to 52 and passes over the others [V original handler]. Our
 //! capture is from peace and has the kinds 0 and 52. What it cannot show, the fields of a
 //! fortress that somebody holds and the kinds of the war, is as [F OpenVSRO, e404152d5] sends
-//! it.
+//! it. All of those kinds are modelled; the rest are `Other`.
+
+use std::io::{ErrorKind, Read};
 
 use crate::Message;
+use byteorder::{LittleEndian, ReadBytesExt};
+use bytes::{BufMut, BytesMut};
 
 use sro_macro::ByteSize;
 use sro_macro::Deserialize;
@@ -27,6 +31,22 @@ pub enum SiegeUpdate {
         /// The one that the player's guild holds or has applied for, 0 without one.
         own_fortress: u32,
     },
+    /// The war begins in 30 minutes. The notices of the war, 1 to 6 and 9, go to everybody.
+    #[sro_packet(value = 1)]
+    WarInThirtyMinutes,
+    #[sro_packet(value = 2)]
+    WarBegins,
+    #[sro_packet(value = 3)]
+    WarEndsInThirtyMinutes,
+    #[sro_packet(value = 4)]
+    WarEndsInTwentyMinutes,
+    #[sro_packet(value = 5)]
+    WarEndsInTenMinutes,
+    #[sro_packet(value = 6)]
+    WarEnds,
+    /// A fortress has another tax rate, in percent, to everybody. A master sets it from -20 to 20.
+    #[sro_packet(value = 7)]
+    TaxRate { fortress_id: u32, percent: i16 },
     /// A guild has taken a fortress.
     #[sro_packet(value = 8)]
     Taken {
@@ -39,9 +59,50 @@ pub enum SiegeUpdate {
         union_id: u32,
         union_crest: u32,
     },
+    #[sro_packet(value = 9)]
+    WarEndsInOneMinute,
+    /// The towers that hold the seal of the heart have fallen. For 180 seconds more the heart
+    /// cannot be struck. To those in the fortress.
+    #[sro_packet(value = 10)]
+    SealBroken { fortress_id: u32 },
+    /// A structure is destroyed, or a gate opens or shuts. To those in the fortress.
+    #[sro_packet(value = 11)]
+    StructureChanged {
+        fortress_id: u32,
+        /// The unique id of the structure in the world.
+        uid: u32,
+        /// Its place, a number in `eventzonedata.txt`.
+        place: u32,
+        /// As in [`StructureStatus`].
+        state: u16,
+        /// The guild of a command post, behind the others.
+        guild: LastName,
+    },
+    /// The application of the guild for the war is taken, to the guild. `side` is 0 for the
+    /// attack and 1 for the defence.
+    #[sro_packet(value = 12)]
+    Applied { fortress_id: u32, side: u8 },
+    /// The application of the guild is taken back, to the guild.
+    #[sro_packet(value = 13)]
+    Withdrawn { fortress_id: u32, side: u8 },
     /// The hearer has another rank in the war, or one of its side has.
     #[sro_packet(value = 14)]
     Rank { gained: SiegeRank },
+    /// All structures of a fortress, to those in it: every 30 seconds in a war, and after a
+    /// build.
+    #[sro_packet(value = 15)]
+    Structures {
+        fortress_id: u32,
+        #[sro_packet(max = none, reason = "s2c: only the server builds it")]
+        structures: Vec<StructureStatus>,
+    },
+    /// The guilds that defend a fortress, to those in it.
+    #[sro_packet(value = 16)]
+    Defenders {
+        fortress_id: u32,
+        #[sro_packet(max = none, reason = "s2c: only the server builds it")]
+        guilds: Vec<u32>,
+    },
     /// What the player did in this war.
     #[sro_packet(value = 17)]
     Score {
@@ -49,6 +110,31 @@ pub enum SiegeUpdate {
         kills: u32,
         deaths: u32,
     },
+    /// The helpers that the guild of the fortress has hired, a bit each, to the guild.
+    #[sro_packet(value = 18)]
+    Helpers { fortress_id: u32, hired: u8 },
+    /// The reward for the fortress has come, to the guild or its union.
+    #[sro_packet(value = 19)]
+    Rewarded,
+    /// The master's bag had no room for the item of the reward, to the master.
+    #[sro_packet(value = 20)]
+    RewardDidNotFit {
+        /// 0 from the server. The original's client shows its notice for 0 only.
+        other: u8,
+    },
+    /// The cave of the fortress is open, to the guild or its union.
+    #[sro_packet(value = 21)]
+    CaveOpened,
+    #[sro_packet(value = 22)]
+    CaveClosed,
+    /// The time for the taxes begins. It and the three kinds behind it go to everybody.
+    #[sro_packet(value = 49)]
+    TaxesOpen,
+    #[sro_packet(value = 50)]
+    TaxesClosed,
+    /// Guilds can apply for the next war.
+    #[sro_packet(value = 51)]
+    ApplicationsOpen,
     /// Nobody can apply for the next war any more.
     #[sro_packet(value = 52)]
     ApplicationsEnded,
@@ -76,6 +162,54 @@ pub struct FortressStatus {
     pub closed_for: Option<u32>,
     /// For how many seconds more its heart cannot be struck, after its towers have fallen.
     pub heart_guarded_for: Option<u32>,
+}
+
+/// One structure of a fortress: a gate, a tower, the heart, a command post, a barricade or a
+/// stand.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct StructureStatus {
+    /// Its place, a number in `eventzonedata.txt`.
+    pub place: u32,
+    /// What it is, a row of `characterdata`.
+    pub ref_id: u32,
+    pub hp: u32,
+    /// Bit 0: destroyed. A gate has bit 1 while it is open.
+    pub state: u16,
+    /// The guild of a command post.
+    pub guild: Option<String>,
+}
+
+/// A name that ends a body when there is one, and is left out when there is none. The fields
+/// before it are the same either way, so it is read to the end of the body.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LastName(pub Option<String>);
+
+impl Deserialize for LastName {
+    fn read_from<T: Read + ReadBytesExt>(reader: &mut T) -> Result<Self, SerializationError> {
+        let len = match reader.read_u16::<LittleEndian>() {
+            Ok(len) => len,
+            Err(e) if e.kind() == ErrorKind::UnexpectedEof => return Ok(Self(None)),
+            Err(e) => return Err(e.into()),
+        };
+        let mut bytes = vec![0; usize::from(len)];
+        reader.read_exact(&mut bytes)?;
+        Ok(Self(Some(String::from_utf8(bytes)?)))
+    }
+}
+
+impl Serialize for LastName {
+    fn serialize_to(&self, buf: &mut BytesMut) {
+        if let Some(name) = &self.0 {
+            (name.len() as u16).serialize_to(buf);
+            buf.put_slice(name.as_bytes());
+        }
+    }
+}
+
+impl ByteSize for LastName {
+    fn byte_size(&self) -> usize {
+        self.0.as_ref().map_or(0, |name| 2 + name.len())
+    }
 }
 
 /// A rank that a character has gained in the war, by its kills.
@@ -198,5 +332,119 @@ mod tests {
             deaths: 7,
         };
         check(&[17, 1, 0, 0, 0, 42, 0, 0, 0, 7, 0, 0, 0], score);
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture. The kind is all of these.
+    #[test]
+    fn the_kinds_without_fields_are_one_byte() {
+        let kinds = [
+            (1, SiegeUpdate::WarInThirtyMinutes),
+            (2, SiegeUpdate::WarBegins),
+            (3, SiegeUpdate::WarEndsInThirtyMinutes),
+            (4, SiegeUpdate::WarEndsInTwentyMinutes),
+            (5, SiegeUpdate::WarEndsInTenMinutes),
+            (6, SiegeUpdate::WarEnds),
+            (9, SiegeUpdate::WarEndsInOneMinute),
+            (19, SiegeUpdate::Rewarded),
+            (21, SiegeUpdate::CaveOpened),
+            (22, SiegeUpdate::CaveClosed),
+            (49, SiegeUpdate::TaxesOpen),
+            (50, SiegeUpdate::TaxesClosed),
+            (51, SiegeUpdate::ApplicationsOpen),
+        ];
+        for (kind, update) in kinds {
+            check(&[kind], update);
+        }
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture. The rate is a signed
+    /// word, as the fortress table keeps it.
+    #[test]
+    fn the_small_kinds_name_the_fortress_and_one_number() {
+        let fortress = |kind: u8, tail: &[u8]| [&[kind, 6, 0, 0, 0][..], tail].concat();
+        let rate = SiegeUpdate::TaxRate {
+            fortress_id: 6,
+            percent: -20,
+        };
+        check(&fortress(7, &[0xEC, 0xFF]), rate);
+        check(
+            &fortress(10, &[]),
+            SiegeUpdate::SealBroken { fortress_id: 6 },
+        );
+        let applied = SiegeUpdate::Applied {
+            fortress_id: 6,
+            side: 1,
+        };
+        check(&fortress(12, &[1]), applied);
+        let withdrawn = SiegeUpdate::Withdrawn {
+            fortress_id: 6,
+            side: 0,
+        };
+        check(&fortress(13, &[0]), withdrawn);
+        let helpers = SiegeUpdate::Helpers {
+            fortress_id: 6,
+            hired: 3,
+        };
+        check(&fortress(18, &[3]), helpers);
+        check(&[20, 0], SiegeUpdate::RewardDidNotFit { other: 0 });
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture. Only the body that ends
+    /// there says that no guild follows.
+    #[test]
+    fn a_command_post_names_its_guild_behind_the_state() {
+        let changed = |guild: Option<&str>| SiegeUpdate::StructureChanged {
+            fortress_id: 6,
+            uid: 0x1234,
+            place: 42,
+            state: 1,
+            guild: LastName(guild.map(str::to_owned)),
+        };
+        let wire = [11, 6, 0, 0, 0, 0x34, 0x12, 0, 0, 42, 0, 0, 0, 1, 0];
+        check(&wire, changed(None));
+        check(&[&wire[..], b"\x04\0Reds"].concat(), changed(Some("Reds")));
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn the_structures_of_a_fortress_name_the_guild_of_a_command_post() {
+        let gate = StructureStatus {
+            place: 3,
+            ref_id: 0x4C4B,
+            hp: 936_000,
+            state: 2,
+            guild: None,
+        };
+        let post = StructureStatus {
+            place: 9,
+            ref_id: 0x4D00,
+            hp: 300_000,
+            state: 0,
+            guild: Some("Reds".to_owned()),
+        };
+        let list = SiegeUpdate::Structures {
+            fortress_id: 1,
+            structures: vec![gate, post],
+        };
+        let wire = [
+            &[15, 1, 0, 0, 0, 2][..],
+            &[3, 0, 0, 0, 0x4B, 0x4C, 0, 0, 0x40, 0x48, 0x0E, 0, 2, 0, 0],
+            &[9, 0, 0, 0, 0, 0x4D, 0, 0, 0xE0, 0x93, 4, 0, 0, 0, 1],
+            b"\x04\0Reds",
+        ];
+        check(&wire.concat(), list);
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn the_defenders_are_the_ids_of_their_guilds() {
+        let defenders = SiegeUpdate::Defenders {
+            fortress_id: 1,
+            guilds: vec![0x11, 0x22],
+        };
+        check(
+            &[16, 1, 0, 0, 0, 2, 0x11, 0, 0, 0, 0x22, 0, 0, 0],
+            defenders,
+        );
     }
 }
