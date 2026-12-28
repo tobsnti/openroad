@@ -180,7 +180,7 @@ pub(super) fn key(app: &mut App, key_code: KeyCode, state: ButtonState) {
 }
 
 /// The HUD as the game runs it, one frame into `GameWorld`.
-pub(super) fn hud_app() -> App {
+pub(crate) fn hud_app() -> App {
     let mut config = ClientConfig::from_file(
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../config.example")

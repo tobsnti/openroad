@@ -1,8 +1,6 @@
 //! What the player can do about an academy at the keeper of a warehouse: found one, once it is
-//! asked about in the box of `hud::petition` [F OpenVSRO, e404152d5].
-//!
-//! The original's menu has a line for the honor list too. It is not here yet: the server does not
-//! answer it.
+//! asked about in the box of `hud::petition`, and read which are the best, in the window of
+//! `features::honor_ranking` [F OpenVSRO, e404152d5].
 
 use bevy::prelude::*;
 
@@ -15,8 +13,9 @@ use crate::plugins::net::entities::NetworkId;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
 
-/// The key of the line, and what to show without one.
+/// The keys of the two lines, and what to show without one.
 pub const LABEL: (&str, &str) = ("UIIT_STT_TC_OPEN", "Academy Establishment");
+pub const HONOR_RANKING: (&str, &str) = ("UIIT_STT_TC_HONOR_RANKING", "Honor Rank");
 
 const FOUNDING_LEVEL: u8 = 60;
 const FOUNDING_PRICE: u64 = 100_000;

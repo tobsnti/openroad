@@ -8,6 +8,7 @@
 //! of its Cargo feature.
 
 pub mod exchange;
+mod honor_ranking;
 
 use bevy::app::plugin_group;
 
@@ -15,5 +16,6 @@ plugin_group! {
     /// The plugin of every feature.
     pub struct FeaturePlugins {
         exchange:::ExchangePlugin,
+        honor_ranking:::HonorRankingPlugin,
     }
 }

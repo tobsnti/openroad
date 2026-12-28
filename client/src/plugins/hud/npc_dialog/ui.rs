@@ -24,6 +24,7 @@ use bevy::prelude::*;
 use bevy::text::LineHeight;
 use bevy::ui_widgets::{Activate, Button};
 
+use packets::agent::academy::AcademyRankingRequest;
 use packets::agent::ingame::TeleportRequest;
 use packets::agent::quest::{TalkMenu, TalkMenuAnswer, TALK_FIRST_ENTRY};
 
@@ -115,6 +116,7 @@ enum DialogAction {
     Guild(GuildLine),
     Job(JobLine),
     Academy,
+    HonorRanking,
     TradeInfo,
     /// Answers what the NPC says, by the number of the answer.
     Answer(u8),
@@ -366,6 +368,10 @@ pub fn sync_dialog_window(
                             let (key, fallback) = academy::LABEL;
                             lines.push((ui(key, fallback), DialogAction::Academy, true));
                         }
+                        if has_storage {
+                            let (key, fallback) = academy::HONOR_RANKING;
+                            lines.push((ui(key, fallback), DialogAction::HonorRanking, true));
+                        }
                         if offers.contains(&CONSIGNMENT) {
                             let label = speech
                                 .get("SN_NPC_OPEN_MARKET_START")
@@ -574,6 +580,13 @@ fn on_dialog_line(
         }
         DialogAction::Academy => {
             academy.write(FoundAcademy);
+        }
+        DialogAction::HonorRanking => {
+            if let Ok(id) = ids.get(npc) {
+                out.send(AcademyRankingRequest {
+                    npc_unique_id: id.0,
+                });
+            }
         }
         DialogAction::TradeInfo => {
             trade_info.write(OpenTradeInfo);
