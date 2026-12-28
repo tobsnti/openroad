@@ -924,9 +924,10 @@ fn on_thumb_drag(
     drag: On<PointerDrag>,
     thumbs: Query<&ApThumb>,
     mut draft: ResMut<AutoPotionDraft>,
+    screen: sro_ui::screen::UiScreen,
 ) {
     if let Ok(thumb) = thumbs.get(drag.entity) {
-        let percent = dragged(thumb.from, drag.distance.x / hud_scale());
+        let percent = dragged(thumb.from, screen.ui(drag.distance).x / hud_scale());
         draft.0.potions[thumb.potion as usize].percent = percent;
     }
 }
