@@ -97,6 +97,9 @@ pub(super) const RIGHT_IN_USE: u16 = 0x4C4C;
 pub(super) const NICKNAME_NOT_ALLOWED: u16 = 0x4C4D;
 /// The client has no text for it.
 pub(super) const TOO_LOW_FOR_NICKNAMES: u16 = 0x4C51;
+/// The target wears the suit of a job.
+pub(super) const TARGET_IN_SUIT: u16 = 0x4C56;
+pub(super) const FOUNDER_IN_SUIT: u16 = 0x4C57;
 pub(super) const STAKE_TOO_HIGH: u16 = 0x4C5E;
 /// The master of the other guild is not in the game, or too far away.
 pub(super) const MASTER_NOT_NEAR: u16 = 0x4C60;
