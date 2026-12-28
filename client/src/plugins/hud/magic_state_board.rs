@@ -32,6 +32,7 @@ use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::net::entities::EntityAilments;
 use crate::plugins::net::job::OwnTrade;
+use crate::plugins::net::own_ailments::OwnAilments;
 use crate::plugins::player::Player;
 use crate::plugins::skills::status::{self, ActiveBuffs, Frozen, Stunned};
 use crate::plugins::textdata::{ClientSkillData, Tables};
@@ -68,8 +69,7 @@ pub enum GaugeSource {
     Buff(String),
     Stunned,
     Frozen,
-    /// A server-reported ailment (0x3057). Has no gauge: the wire carries the
-    /// set bits, never a remaining duration.
+    /// A server-reported ailment (0x3057), with its time from 0x30D2.
     Ailment(Ailment),
     /// The safe trade of the player (0x34D5), which has no end of its own.
     SafeTrade,
@@ -183,10 +183,8 @@ pub fn update_magic_state_board(
         ));
         curse += 1;
     }
-    // The server-owned ailments (0x3057). They carry no client-side timer —
-    // the wire says which bits are set, never for how long — so they get an
-    // icon with no gauge, unlike the two skilldata-inferred flags above.
-    // Truncated at the authored nine slots like the bless row.
+    // The server-owned ailments (0x3057), truncated at the authored nine
+    // slots like the bless row.
     for ailment in BadStatus(current.ailments).ailments() {
         if curse >= SLOTS {
             break;
@@ -327,6 +325,8 @@ pub fn update_state_gauges(
     buffs: Query<&ActiveBuffs, With<Player>>,
     stunned: Query<&Stunned, With<Player>>,
     frozen: Query<&Frozen, With<Player>>,
+    ailments: Res<OwnAilments>,
+    time: Res<Time>,
     mut gauges: Query<(&GaugeSource, &mut Node)>,
 ) {
     for (source, mut node) in gauges.iter_mut() {
@@ -338,10 +338,12 @@ pub fn update_state_gauges(
                 .map(|buff| buff.timer.fraction_remaining()),
             GaugeSource::Stunned => stunned.single().ok().map(|s| s.0.fraction_remaining()),
             GaugeSource::Frozen => frozen.single().ok().map(|f| f.0.fraction_remaining()),
-            // The wire reports which ailments are set, never for how long, so
-            // there is no fraction to draw. Empty rather than full: a
-            // permanently-full bar would read as "just applied, forever".
-            GaugeSource::Ailment(_) | GaugeSource::SafeTrade => None,
+            GaugeSource::Ailment(ailment) => ailments
+                .get(*ailment)
+                .map(|ailment| ailment.part_left(time.elapsed())),
+            // Empty rather than full: a permanently-full bar would read as
+            // "just applied, forever".
+            GaugeSource::SafeTrade => None,
         }
         .unwrap_or(0.0);
         // Drives the crop node (`gauge_crop_node`), never the art node.
@@ -409,6 +411,7 @@ impl Plugin for MagicStateBoardPlugin {
         use crate::scenes::SceneState;
 
         app.init_resource::<OwnTrade>()
+            .init_resource::<OwnAilments>()
             .add_systems(OnExit(SceneState::GameWorld), cleanup_magic_state_board)
             .add_systems(OnExit(SceneState::Skills), cleanup_magic_state_board)
             // buff/debuff board: only where the skills sim runs (GameWorld +

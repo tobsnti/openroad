@@ -56,6 +56,7 @@ use crate::plugins::hud::skill_window::withdrawal::SkillWithdrawalState;
 use crate::plugins::hud::underbar::carry::Carry;
 use crate::plugins::hud::underbar::model::{PlayerProgress, QuickSlots, SlotAction};
 use crate::plugins::hud::underbar::ui::{UbSlotCell, UbSpecialSlotCell};
+use crate::plugins::net::own_ailments::{self, OwnAilments};
 use crate::plugins::skills::book::{self, LearnBlock, LearnReq, SkillBook, SkillGroupIndex};
 use crate::plugins::skills::status::{ActiveBuffs, Frozen, Stunned};
 use crate::plugins::textdata::{
@@ -2004,7 +2005,7 @@ pub fn update_skill_tooltip(
             Without<SkillTooltipDesc>,
         ),
     >,
-    (reqs, ub_cells, ub_special, quickslots, buff_icons, player_status): (
+    (reqs, ub_cells, ub_special, quickslots, buff_icons, player_status, ailments, time): (
         Query<Entity, With<SkillTooltipReqs>>,
         Query<(&UbSlotCell, &Hovered)>,
         Query<&Hovered, With<UbSpecialSlotCell>>,
@@ -2014,6 +2015,8 @@ pub fn update_skill_tooltip(
             (Option<&ActiveBuffs>, Option<&Stunned>, Option<&Frozen>),
             With<crate::plugins::player::Player>,
         >,
+        Res<OwnAilments>,
+        Res<Time>,
     ),
     mut req_cache: Local<Vec<(String, bool)>>,
 ) {
@@ -2181,7 +2184,8 @@ pub fn update_skill_tooltip(
         {
             // a hovered magic-state-board icon: buff name + remaining time
             // (whole seconds, so the panel diff rebuilds once per second) +
-            // the buff's stat lines; debuffs show their state name
+            // the buff's stat lines; an ailment says what it does
+            let (mut effect, mut power) = (None, None);
             let (title, remaining, row) = match &icon.0 {
                 crate::plugins::hud::magic_state_board::GaugeSource::Buff(codename) => {
                     let buff = player_status.single().ok().and_then(|(buffs, _, _)| {
@@ -2226,10 +2230,12 @@ pub fn update_skill_tooltip(
                         .unwrap_or(0.0),
                     None,
                 ),
-                // A server-reported ailment: the wire names the state but
-                // carries no duration, so there is no remaining time to show.
                 crate::plugins::hud::magic_state_board::GaugeSource::Ailment(ailment) => {
-                    (format!("{ailment:?}"), f32::NAN, None)
+                    let own = ailments.get(*ailment);
+                    let left = own.map_or(f32::NAN, |own| own.left(time.elapsed()).as_secs_f32());
+                    let tip = own_ailments::tip(*ailment, own, ui_strings);
+                    (effect, power) = (Some(tip.effect), tip.power);
+                    (tip.title, left, None)
                 }
                 crate::plugins::hud::magic_state_board::GaugeSource::SafeTrade => {
                     let key = "UIIT_STT_SAFETRADE_PROGRESS";
@@ -2244,7 +2250,8 @@ pub fn update_skill_tooltip(
             // (`skills::status::apply_network_buffs`), and it counts down with
             // time spent in the game rather than with the clock — a buff with
             // 37 h left does not end 37 h from now unless they are all played.
-            let mut lines = Vec::new();
+            let power = power.into_iter().map(|line| (line, true));
+            let mut lines: Vec<_> = power.collect();
             if !remaining.is_nan() {
                 lines.push((remaining_line(remaining.ceil() as u32, &ui_strings), true));
             }
@@ -2257,8 +2264,8 @@ pub fn update_skill_tooltip(
             let description = row
                 .and_then(|r| r.tooltip_key())
                 .and_then(|key| names.name(key))
-                .unwrap_or("")
-                .to_string();
+                .map(str::to_string);
+            let description = effect.or(description).unwrap_or_default();
             (title, description, lines, String::new(), true)
         } else {
             if root.display != Display::None {
