@@ -866,6 +866,8 @@ pub fn rearm_object_passes_on_region_unload(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assets::ban::{AnimationType, JMXVBAN};
+    use crate::assets::bsk::JMXVBSK;
     use crate::assets::ifo::object::ObjectInfo;
     use crate::plugins::map::terrain::TerrainId;
     use std::path::PathBuf;
@@ -1119,13 +1121,6 @@ mod tests {
             "nothing cached for a material that never built"
         );
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::assets::ban::{AnimationType, JMXVBAN};
-    use crate::assets::bsk::JMXVBSK;
 
     /// The next body of a kind finds the clips the last one gave up, and they
     /// go when nobody has the `.ban` any more.
