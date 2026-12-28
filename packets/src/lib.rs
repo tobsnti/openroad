@@ -372,6 +372,7 @@ packets! {
     // The fortresses and the war for them (agent/siege.rs, agent/siege_request.rs).
     0x385F => SiegeUpdate { s2c },
     0x705E => SiegeRequest { c2s, rate: Rare },
+    0xB05E => SiegeResponse { s2c },
 
     // Invites (docs/net-invite-0x3080.md). The four funnel requests all carry a
     // bare target uid; the server raises the 0x3080 popup on that target. It
