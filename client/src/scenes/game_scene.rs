@@ -1796,11 +1796,6 @@ fn spawn_remote_entity(
             let body = dress.as_ref().map_or(row, |dress| dress.body);
             if let Some(path) = char_data.model_path(body) {
                 cmd.insert(UnloadedResource(asset_server.load(path)));
-                // A variant reusing a base model wears the base's `_clone`
-                // material recolor (falls back to base if the model has none).
-                if body.resource_path().is_none() {
-                    cmd.insert(crate::commands::MaterialVariant::Clone);
-                }
             }
             // Buffs the entity already carries when it comes into view. The
             // spawn record has always parsed them (`net/reader.rs`'s
@@ -1825,10 +1820,8 @@ fn spawn_remote_entity(
                 if rarity.kind() == 3 {
                     cmd.insert(UniqueMonster);
                 }
-                // Champions render with the `_champ.bmt` recolor their .bsr
-                // ships (mobs without one fall back to the base look).
-                if rarity.kind() == 1 {
-                    cmd.insert(crate::commands::MaterialVariant::Champion);
+                if dress.is_none() {
+                    cmd.insert(rarity.material_set(row));
                 }
                 // Live HP bar: full at spawn, updated by EntityBarsUpdate.
                 if let Some(max_hp) = rarity.max_hp(row) {
