@@ -75,6 +75,7 @@ use crate::assets::dof::DofAsset;
 use crate::assets::resinfo::interface_text::{font_index_px, InterfaceText, InterfaceTextAsset};
 use crate::assets::twodt::TwoDtAsset;
 use crate::assets::FontAssets;
+use crate::features::FeaturePlugins;
 use crate::net::connection::{AgentConnection, SilkroadConnection};
 use crate::plugins::camera::CameraRig;
 use crate::plugins::combat::{AttackOrder, DamagePopup, LocalAttackLanded, PickupOrder};
@@ -256,7 +257,9 @@ pub(super) fn hud_app() -> App {
         .add_plugins(ButtonPlugin)
         // Both run headless already (the netcheck harness and the tables'
         // empty defaults), so they come in whole rather than copied out.
-        .add_plugins((NetworkCorePlugin, TextdataPlugin, HudPlugin));
+        .add_plugins((NetworkCorePlugin, TextdataPlugin, HudPlugin))
+        // the features, whose state the HUD's windows show
+        .add_plugins(FeaturePlugins);
     // CameraPlugin's persistent UI camera, which every window attaches to
     app.world_mut().spawn(Camera2d);
     app.world_mut()
