@@ -62,4 +62,5 @@ pub use features::migrations;
 pub use features::penalty::api::{punish, Penalty};
 pub use features::progress::api::grant_exp;
 pub use features::siege::api::{begin as begin_war, end as end_war, give as give_fortress};
+pub use features::sky::api::snow;
 pub use features::travel::api::start_teleport;

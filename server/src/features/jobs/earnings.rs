@@ -40,9 +40,10 @@ impl Earnings {
         }
     }
 
-    pub(super) fn add(&mut self, amount: u32) {
+    /// `amount` more is earned, or as much less below 0.
+    pub(super) fn add(&mut self, amount: i32) {
         *self = self.now();
-        self.this_week = self.this_week.saturating_add(amount).min(MOST);
+        self.this_week = self.this_week.saturating_add_signed(amount).min(MOST);
     }
 }
 

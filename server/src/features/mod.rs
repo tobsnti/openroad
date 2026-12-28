@@ -26,6 +26,7 @@ mod loot;
 pub(crate) mod mall;
 mod monster;
 pub(crate) mod movement;
+mod murder;
 mod npc;
 pub(crate) mod party;
 pub(crate) mod penalty;
@@ -34,7 +35,7 @@ pub(crate) mod progress;
 mod quest;
 mod settings;
 pub(crate) mod siege;
-mod sky;
+pub(crate) mod sky;
 mod stall;
 #[cfg(test)]
 pub(crate) mod testing;
@@ -77,6 +78,7 @@ fn register(r: &mut Registrar) {
     monster::register(r);
     mount::register(r);
     movement::register(r);
+    murder::register(r);
     npc::register(r);
     outfit::register(r);
     party::register(r);
