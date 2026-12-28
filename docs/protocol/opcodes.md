@@ -461,27 +461,25 @@ Details: .
 
 ### Guild war & siege authority
 
-`0x30EF` keys a **guild-id** set, not an entity flag — one packet changes the
-relation to every member of that guild. `0xB114`'s `u32` is the compensation
-amount, named by the server writer itself (`0x4C45` = "no compensation" appears
-on both sides). `0x3109 GuildWarInfo` is a `u8` count and that many entries,
-each led by a `u32` that decides its own length: zero ends the entry there,
-non-zero means seven more scalars and a name. That shape is read out of the
-original (handler `0x0087FD90`, list reader `0x0099AB20`, record reader
-`0x0087FF10`), not out of a capture — nothing names the fields, so they are
-carried as `unk_*`. `0x7113` stays unwired.
+A war is one record, `GuildWar`. The guild gets all of its wars in `0x3109` as a
+member enters the world, and `0x38F5` says what happens after that: a war begins
+(25), a member killed or was killed (29), the time that is left (31), somebody gives
+up (26, 27), the war is over (28). `0x30EF` goes to all who see a member. The fields
+are named after `[F OpenVSRO, e404152d5]`; no capture has a war.
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
-| `0x3109` | GuildWarInfo | S→C | experimental | `u8` count, entries of variable length; field names `[U]` |
-| `0x30EF` | GuildRelationUpdate | S→C | wired | `u8 flag, u32 guild_id`; set polarity `[U]` |
+| `0x3109` | GuildWarInfo | S→C | experimental | `u8` count, then wars; four zero bytes stand for one whose other guild is gone |
+| `0x30EF` | GuildRelationUpdate | S→C | wired | `u8` 0 at war, 1 at peace; `u32 guild_id` |
 | `0x70FF` | SiegeAuthorityUpdateRequest | C→S | wired | `u32`, `u8` |
-| `0x7110` | GuildWarStartRequest | both | wired | opposing guild name + four scalars. The original client also has a handler for it, reads the same body and opens its guild war dialog. A vSRO server asks the other guild's master with a `0x3080` petition of type 10 instead, which ends in that handler `[F OpenVSRO, e404152d5]` |
-| `0x7112` | GuildWarEndRequest | C→S | wired | `u32` |
-| `0x7114` | GuildWarRewardRequest | C→S | wired | `u32` |
-| `0xB110` | GuildWarStartAck | S→C | wired | shared ack form; tears down the dialog on **both** arms |
+| `0x7110` | GuildWarStartRequest | both | wired | the other guild's name, then the terms: `u8` 0, `u32` period, `u8` goal, `u32` stake. The question to the other master is a `0x3080` of type 10 with the same body |
+| `0x7112` | GuildWarEndRequest | C→S | wired | `u32 war_id`: the guild gives the war up |
+| `0x7113` | GuildWarPrizeRequest | C→S | wired | `u32 npc`: the master fetches the prize |
+| `0x7114` | GuildWarRewardRequest | C→S | wired | `u32 npc`: a member asks how much it is |
+| `0xB110` | GuildWarStartAck | S→C | wired | shared ack form; only a refusal is sent |
 | `0xB112` | GuildWarEndAck | S→C | wired | shared ack form |
-| `0xB114` | GuildWarRewardAck | S→C | wired | `u32` compensation on success |
+| `0xB113` | GuildWarPrizeAck | S→C | wired | shared ack form; `0x4C45` = nothing to fetch |
+| `0xB114` | GuildWarRewardAck | S→C | wired | `u32` gold on success |
 
 ## Fortress war (wire only — no consumer yet, see #156)
 

@@ -26,6 +26,7 @@
 use std::io::Read;
 
 use crate::agent::cursor::{put_string, Cursor};
+use crate::agent::guild_war::GuildWarStartRequest;
 use crate::region::is_dungeon;
 use crate::Message;
 use byteorder::ReadBytesExt;
@@ -3939,6 +3940,8 @@ pub const PETITION_RESURRECTION: u8 = 4;
 pub const PETITION_GUILD: u8 = 5;
 pub const PETITION_UNION: u8 = 6;
 pub const PETITION_ACADEMY: u8 = 9;
+/// [F OpenVSRO, e404152d5]
+pub const PETITION_GUILD_WAR: u8 = 10;
 
 /// `SRParty.Setup` flags carried by the two party petitions.
 pub const PARTY_SETUP_EXP_SHARED: u8 = 1;
@@ -3963,6 +3966,9 @@ pub struct InvitePetition {
     /// Academy petitions only: a string `[V original handler]`; what it names
     /// is [U].
     pub academy_text: Option<String>,
+    /// Guild war petitions only: the guild that declares the war, and its terms
+    /// [F OpenVSRO, e404152d5].
+    pub war: Option<GuildWarStartRequest>,
 }
 
 impl InvitePetition {
@@ -3973,6 +3979,7 @@ impl InvitePetition {
             unique_id,
             setup: None,
             academy_text: None,
+            war: None,
         }
     }
 
@@ -4036,6 +4043,9 @@ impl TryFrom<Bytes> for InvitePetition {
             let len = r.u16()? as usize;
             invite.academy_text = Some(String::from_utf8_lossy(r.take(len)?).into_owned());
         }
+        if petition == PETITION_GUILD_WAR {
+            invite.war = Some(GuildWarStartRequest::read_from(&mut &value[r.pos..])?);
+        }
         Ok(invite)
     }
 }
@@ -4051,6 +4061,9 @@ impl From<InvitePetition> for Bytes {
         if let Some(text) = p.academy_text {
             buf.put_u16_le(text.len() as u16);
             buf.extend_from_slice(text.as_bytes());
+        }
+        if let Some(war) = p.war {
+            war.serialize_to(&mut buf);
         }
         buf.freeze()
     }

@@ -643,12 +643,8 @@ packets! {
     0xB107 => GuildElectionVoteAck { s2c },
     0xB501 => GuildGpHistoryResponse { s2c },
 
-    // Guild war & siege authority (see agent/guild_war.rs,
-    // docs/net-guild-war.md). 0x3109 has no capture, but it does have a layout
-    // now: the original's own reader gives it, down to the `u32` that decides
-    // whether the rest of an entry is there. 0x7113 is a bare u32 whose verb
-    // nobody has named, so it is documented rather than modelled. 0x7110 travels
-    // both ways: the original also reads it, as another guild's declaration.
+    // Guild war & siege authority (see agent/guild_war.rs). 0x7110 travels both
+    // ways: the original also reads it, as another guild's declaration.
     0x3109 => GuildWarInfo { s2c },
     0x30EF => GuildRelationUpdate { s2c },
     0x70FF => SiegeAuthorityUpdateRequest { c2s, rate: Rare },
@@ -656,9 +652,11 @@ packets! {
         both, evidence: "built and read by the original client", rate: Rare
     },
     0x7112 => GuildWarEndRequest { c2s, rate: Rare },
+    0x7113 => GuildWarPrizeRequest { c2s, rate: Rare },
     0x7114 => GuildWarRewardRequest { c2s, rate: Rare },
     0xB110 => GuildWarStartAck { s2c },
     0xB112 => GuildWarEndAck { s2c },
+    0xB113 => GuildWarPrizeAck { s2c },
     0xB114 => GuildWarRewardAck { s2c },
 
     // Inventory (see agent/inventory.rs).

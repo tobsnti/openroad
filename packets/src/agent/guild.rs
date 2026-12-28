@@ -22,6 +22,7 @@
 use std::io::Read;
 
 use crate::agent::guild_union::{UnionGuild, UnionGuildChange, UnionLoss};
+use crate::agent::guild_war::{GuildWar, GuildWarKill};
 use crate::Message;
 use byteorder::ReadBytesExt;
 use bytes::{BufMut, Bytes, BytesMut};
@@ -218,8 +219,8 @@ pub struct EntityGuild {
     pub union_crest: u32,
     /// See [`GuildMember::fortress_position`].
     pub fortress_position: u8,
-    /// 1 where the guild fights no other [U]. A player's spawn record has it
-    /// before the fortress position.
+    /// 1 where the guild fights no other, 0 where it does. A player's spawn
+    /// record has it before the fortress position.
     pub at_peace: u8,
 }
 
@@ -263,7 +264,24 @@ pub enum GuildUpdate {
     /// the old one.
     #[sro_packet(value = 22)]
     Members { changes: GuildMembersChange },
-    /// Every other kind. Among them are 25 to 31 for the guild war.
+    /// The guild is at war with one more.
+    #[sro_packet(value = 25)]
+    WarBegan { war: GuildWar },
+    /// The guild gives the war up: a minute from now the other one wins it.
+    #[sro_packet(value = 26)]
+    WarGivenUp { war_id: u32 },
+    /// The other guild gives the war up.
+    #[sro_packet(value = 27)]
+    WarYielded { war_id: u32 },
+    /// Both guilds hear it.
+    #[sro_packet(value = 28)]
+    WarOver { war_id: u32, winner: u32 },
+    #[sro_packet(value = 29)]
+    WarKill { kill: GuildWarKill },
+    /// How long the war still lasts, once a minute.
+    #[sro_packet(value = 31)]
+    WarTime { war_id: u32, seconds_left: u32 },
+    /// Every other kind.
     #[sro_packet(other)]
     Other { kind: u8 },
 }
