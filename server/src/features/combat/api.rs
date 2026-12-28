@@ -1,6 +1,7 @@
 //! What the other modules may use of this feature (ADR 0016).
 
-pub(crate) use super::attack::{actions, break_off, casts, picked, pickers, slay, tell_hp};
+pub(crate) use super::ailment::pace;
+pub(crate) use super::attack::{actions, break_off, casts, held, picked, pickers, slay, tell_hp};
 pub(crate) use super::blow::{choose, forget, pause, radius, strike};
 pub(crate) use super::credit::groups;
 pub use super::death::kill;

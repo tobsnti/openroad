@@ -23,7 +23,7 @@ use crate::boosts::Value;
 use crate::casting;
 use crate::companion::Task;
 use crate::features::buff::api as buff;
-use crate::features::movement::api::{dismount, rise, tell_mount_hp};
+use crate::features::movement::api::{dismount, rise};
 use crate::monster::Pace;
 use crate::refdata::{AttackSkill, MonsterRef};
 use crate::registrar::{Death, Registrar};
@@ -152,7 +152,10 @@ fn step(world: &mut World) {
     for blow in due.unwrap_or_default() {
         let strikes = match world.monster(blow.by) {
             Some(monster) => monster.hp > 0 && monster.still_until <= now,
-            None => world.companion(blow.by).is_some_and(|pet| pet.hp > 0),
+            None => {
+                let lives = world.companion(blow.by).is_some_and(|pet| pet.hp > 0);
+                lives && !attack::held(world, blow.by)
+            }
         };
         let there = world.mover(blow.target) == blow.takes;
         if !strikes || !there || !death::attackable(world, blow.target) {
@@ -358,16 +361,11 @@ pub(super) fn hurt(world: &mut World, uid: u32, skill: u32, toll: Toll, by: u32)
 /// then it has [`lost`] what they dealt, and after it the others their parts.
 fn suffer(world: &mut World, uid: u32, skill: u32, toll: Toll, by: u32) {
     if let Some(companion) = world.companion(uid) {
-        let died = companion.hp == 0;
         if !matches!(companion.task, Task::Fights(_)) && !attacks(world, uid).is_empty() {
             world.companion_mut(uid).expect("just seen").task = Task::Fights(by);
         }
         if toll.dealt > 0 {
-            world.companion_mut(uid).expect("just seen").hurt_by = by;
-            world.tell_companion_hp(uid, BARS_SOURCE_DAMAGE);
-            if died {
-                world.companion_died(world.master(uid), world.master(by));
-            }
+            bled(world, uid, by, BARS_SOURCE_DAMAGE);
         }
         return;
     }
@@ -413,34 +411,35 @@ fn take_part(world: &mut World, uid: u32, skill: u32, parts: &[u32], by: u32) {
     lost(world, uid, by);
 }
 
-/// Character `uid` has lost HP to `by`: its client, and no other, is told what is left
-/// (0x3057), or it dies (3 of 3) [V capture, peer vSRO], which may cost it EXP
-/// ([`penalty`]) and is told to the modules ([`Registrar::on_death`]). That it is told of
-/// the EXP before its death is [U]; both came in the same millisecond (3 of 3).
-///
-/// In the saddle the mount has lost them: without any left that is gone, and its rider on
-/// foot [F OpenVSRO, 3fd41c714].
+/// Character `uid`, or the mount under it, has lost HP to `by` ([`bled`]).
 fn lost(world: &mut World, uid: u32, by: u32) {
-    if let Some(mount) = world.mount(uid) {
-        if mount.hp == 0 {
-            dismount(world, uid);
-            world.companion_died(uid, by);
-        } else {
-            tell_mount_hp(world, uid, BARS_SOURCE_DAMAGE);
-        }
-        return;
-    }
-    bled(world, uid, by, BARS_SOURCE_DAMAGE);
+    let struck = world.mover(uid);
+    bled(world, struck, by, BARS_SOURCE_DAMAGE);
 }
 
-/// [`lost`] for HP of its own, which the character `uid` loses by a state in the saddle too.
+/// `uid`, which is no monster, has lost HP of its own to `by`. The one client that shows them
+/// is told what is left (0x3057), or a character dies (3 of 3) [V capture, peer vSRO], which
+/// may cost it EXP ([`penalty`]) and is told to the modules ([`Registrar::on_death`]). That it
+/// is told of the EXP before its death is [U]; both came in the same millisecond (3 of 3).
+///
+/// A mount without any left is gone, and its rider on foot [F OpenVSRO, 3fd41c714].
 pub(super) fn bled(world: &mut World, uid: u32, by: u32, source: u16) {
-    let hp = *target::own_hp(world, uid);
-    if hp == 0 {
+    let died = *target::own_hp(world, uid) == 0;
+    if let Some(companion) = world.companion_mut(uid) {
+        companion.hurt_by = by;
+        attack::tell_hp(world, uid, source);
+        if died {
+            world.companion_died(world.master(uid), world.master(by));
+        }
+    } else if !died {
+        attack::tell_hp(world, uid, source);
+    } else if let Some((rider, _)) = world.ridden(uid) {
+        dismount(world, rider);
+        world.companion_died(rider, by);
+    } else {
         let cause = death::cause(world, uid, by);
-        return fall(world, uid, by, cause);
+        fall(world, uid, by, cause);
     }
-    attack::tell_hp(world, uid, source);
 }
 
 /// The character `uid` has no HP left and dies of `cause` by `by`.

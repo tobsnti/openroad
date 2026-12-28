@@ -3,6 +3,7 @@ mod ailment;
 mod ammo;
 mod area;
 mod attack;
+mod beasts;
 mod bleed;
 mod blow;
 mod curse;

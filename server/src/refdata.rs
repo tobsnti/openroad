@@ -1520,15 +1520,16 @@ impl RefData {
         Ok(())
     }
 
-    /// What monsters resist, from the exported tables; `text` as for
-    /// [`RefData::add_drops`]. The rows of the monsters come before
-    /// ([`RefData::add_characters`]).
+    /// What monsters, companions and mounts resist, from the exported tables; `text` as for
+    /// [`RefData::add_drops`]. Their rows come before ([`RefData::add_characters`]).
     pub fn add_resists<'a>(&mut self, text: impl Fn(&str) -> &'a str) -> Result<(), LoadError> {
         let characters = Table::<RefObjChar>::parse(text(RefObjChar::FILES[0]))?;
         let models = Table::<RefObjCommon>::parse(text(RefObjCommon::FILES[0]))?;
-        for (&id, monster) in &mut self.monsters {
+        let monsters = self.monsters.iter_mut();
+        let creatures = monsters.chain(&mut self.companions).chain(&mut self.mounts);
+        for (&id, creature) in creatures {
             let row = models.get(id).and_then(|model| characters.get(model.link));
-            monster.resists = row.copied().unwrap_or_default();
+            creature.resists = row.copied().unwrap_or_default();
         }
         Ok(())
     }

@@ -12,7 +12,6 @@ use super::pets::{stored_mut, tell_state, Pets};
 use super::rent::{in_bag, summoner};
 use super::{beside, first_of};
 use crate::features::combat::api as combat;
-use crate::features::movement::api::tell_mount_hp;
 use crate::registrar::Registrar;
 use crate::tick::STEPS_PER_SECOND;
 use crate::world::World;
@@ -63,13 +62,13 @@ fn heal(world: &mut World, uid: u32, ref_id: u32, target: u32) {
     let healed = combat::potion_hp(world, uid, ref_id);
     if let Some(pet) = world.companion_mut(target) {
         pet.hp = pet.data.max_hp.min(pet.hp + healed);
-        return world.tell_companion_hp(target, combat::SOURCE_POTION);
+    } else {
+        let mount = world.mount(uid).expect("it was asked for");
+        let row = world.refdata().mount(mount.ref_id);
+        let max = row.expect("a mount has its row").max_hp;
+        world.mount_mut(uid).expect("just seen").hp = max.min(mount.hp + healed);
     }
-    let mount = world.mount(uid).expect("it was asked for");
-    let row = world.refdata().mount(mount.ref_id);
-    let max = row.expect("a mount has its row").max_hp;
-    world.mount_mut(uid).expect("just seen").hp = max.min(mount.hp + healed);
-    tell_mount_hp(world, uid, combat::SOURCE_POTION);
+    combat::tell_hp(world, target, combat::SOURCE_POTION);
 }
 
 /// Whether the item in `slot` of the character `uid` has called a pet that is dead now.
