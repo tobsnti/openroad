@@ -19,6 +19,7 @@ use super::attack::{self, seeing_both, CHARACTER_RADIUS, SWING_WORD};
 use super::damage::{self, Dice};
 use super::wear::{self, Hits};
 use super::{ailment, death, penalty, stance, target, wall};
+use crate::boosts::Value;
 use crate::casting;
 use crate::companion::Task;
 use crate::features::buff::api as buff;
@@ -277,7 +278,8 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, Toll) {
         ..
     } = blow;
     let (_, data) = striker(world, by).expect("who strikes is there");
-    let hitter = damage::monster_hitter(&data, &skill);
+    let mut hitter = damage::monster_hitter(&data, &skill);
+    hitter.hit = world.boosts(by).on(Value::Hit, hitter.hit).max(0.0);
     let mut parts = [(hitter, target::guard(world, target, &skill))];
     let dice = &world.state::<Blows>().dice;
     let dice = dice.get(&by).and_then(|dice| dice.get(&skill.cast.skill));

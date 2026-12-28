@@ -5,8 +5,10 @@ use packets::Packet;
 
 use super::kill::novice;
 use super::skill::cast;
-use crate::features::testing::fight::{against, arena, learn, over, MANGNYANG};
+use crate::boosts::Value;
+use crate::features::testing::fight::{against, arena, lair, learn, over, MANGNYANG};
 use crate::features::testing::send;
+use crate::refdata::RefData;
 use crate::store::Character;
 use crate::world::{SessionId, World};
 
@@ -14,10 +16,14 @@ use crate::world::{SessionId, World};
 const BURN: &str = "40 677 1 2 0 1166 3000 0 21 nbuf bbuf lnks 9 0 2 0 lks2 dura 12000 \
     puls 2000 att 8 37 32 39 0";
 
-/// Hero, who learned `skills`, next to the Mangnyangs of `npcpos`, which do not strike back:
-/// the world, its session, its uid and that of the first.
-fn versed(skills: &str, npcpos: &str) -> (World, SessionId, u32, u32) {
-    let mut refdata = arena(npcpos);
+/// SKILL_CH_WATER_CANCEL_A_01 from level 1 on and a later one of its group, which takes the hit
+/// rate instead.
+const WEAKEN: &str = "43 307 1 2 0 1000 2000 0 110 bbuf dura 10000 terd 43 tant 329
+44 307 2 2 0 1000 2000 0 20 bbuf dura 10000 thrd 60 tant 329";
+
+/// Hero, who learned `skills`, next to the Mangnyangs of `refdata`: the world, its session,
+/// its uid and that of the first.
+fn versed(skills: &str, mut refdata: RefData) -> (World, SessionId, u32, u32) {
     let skills = learn(&mut refdata, skills);
     let (mut world, a, uid, mob) = against(refdata, Character { skills, ..novice() });
     world.monster_mut(mob).unwrap().hp = 9000;
@@ -50,7 +56,7 @@ fn ends(told: &[(u64, Packet)]) -> Vec<u64> {
 /// then every 2 s, 6 times in its 12 s, for its MP once [F OpenVSRO, e404152d5].
 #[test]
 fn a_curse_hits_again_and_again() {
-    let (mut world, a, uid, mob) = versed(BURN, MANGNYANG);
+    let (mut world, a, uid, mob) = versed(BURN, arena(MANGNYANG));
     let mp = |world: &World| world.player(uid).unwrap().character.mp;
     let had = mp(&world);
     send(&mut world, a, cast(40, mob));
@@ -78,7 +84,7 @@ fn a_curse_hits_again_and_again() {
 #[test]
 fn two_different_curses_are_the_most() {
     let [other, third] = ["41", "42"].map(|id| BURN.replacen("40", id, 1));
-    let (mut world, a, _, mob) = versed(&[BURN, &other, &third].join("\n"), MANGNYANG);
+    let (mut world, a, _, mob) = versed(&[BURN, &other, &third].join("\n"), arena(MANGNYANG));
     let refusal = |skill| {
         send(&mut world, a, cast(skill, mob));
         let mut told = over(&mut world, a, 100).into_iter();
@@ -94,7 +100,7 @@ fn two_different_curses_are_the_most() {
 /// Both ends of a curse go with its target.
 #[test]
 fn a_curse_ends_with_its_target() {
-    let (mut world, a, _, mob) = versed(BURN, MANGNYANG);
+    let (mut world, a, _, mob) = versed(BURN, arena(MANGNYANG));
     world.monster_mut(mob).unwrap().hp = 1;
     send(&mut world, a, cast(40, mob));
     let told = over(&mut world, a, 100);
@@ -106,7 +112,8 @@ fn a_curse_ends_with_its_target() {
 fn a_curse_comes_on_all_in_its_circle() {
     let more = [975, 983, 987].map(|x| MANGNYANG.replace("979.0", &format!("{x}.0")));
     let row = format!("{BURN} efr 1 2 70 3 0 24");
-    let (mut world, a, ..) = versed(&row, &(MANGNYANG.to_owned() + &more.concat()));
+    let refdata = arena(&(MANGNYANG.to_owned() + &more.concat()));
+    let (mut world, a, ..) = versed(&row, refdata);
     for uid in world.monsters().map(|(uid, _)| uid).collect::<Vec<_>>() {
         world.monster_mut(uid).unwrap().hp = 9000;
     }
@@ -117,4 +124,27 @@ fn a_curse_comes_on_all_in_its_circle() {
     hit.sort_by_key(|turn| turn.1);
     hit.dedup_by_key(|turn| turn.1);
     assert_eq!(hit.len(), 3);
+}
+
+/// A curse without turns takes from what a monster parries and hits with for 10 s, brings it
+/// upon its caster, and gives way to a later one of its group [F OpenVSRO, e404152d5].
+#[test]
+fn a_curse_weakens_a_monster() {
+    let (mut world, a, _, mob) = versed(WEAKEN, lair(MANGNYANG, "0"));
+    let has = |world: &World| [Value::Parry, Value::Hit].map(|v| world.boosts(mob).on(v, 100.0));
+    let (mut told, mut seen) = (Vec::new(), Vec::new());
+    for skill in [43, 44] {
+        send(&mut world, a, cast(skill, mob));
+        told.extend(over(&mut world, a, 60));
+        seen.push(has(&world));
+    }
+    assert_eq!(seen, [[57.0, 100.0], [100.0, 40.0]]);
+    let bites = |(_, packet): &(u64, Packet)| match packet {
+        Packet::ObjectActionUpdate(ObjectActionUpdate::Success { source, .. }) => *source == mob,
+        _ => false,
+    };
+    assert!(turns(&told).is_empty() && told.iter().any(bites));
+    assert_eq!(world.monster(mob).unwrap().hp, 9000);
+    over(&mut world, a, 260);
+    assert_eq!(has(&world), [100.0; 2]);
 }

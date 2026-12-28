@@ -129,6 +129,10 @@ const KEYS: [(&str, usize, Value, Kind); 24] = [
     ("stri", 0, Value::Strength, Kind::Fixed),
 ];
 
+/// The parameters that take from a value of a foe, by a fixed amount [F OpenVSRO,
+/// e404152d5].
+const LESS: [(&str, Value); 2] = [("terd", Value::Parry), ("thrd", Value::Hit)];
+
 /// The blue values of worn items that boost a value, by the tags of their rows, and how
 /// [F OpenVSRO, e404152d5]. STR, INT, HP and MP were captured so [V capture, peer vSRO].
 const BLUE: [(&str, Value, Kind); 11] = [
@@ -169,6 +173,9 @@ impl Boosts {
         let mut boosts = Boosts::default();
         for (key, at, value, kind) in KEYS {
             boosts.add(value, kind, arg(key, at) as f32);
+        }
+        for (key, value) in LESS {
+            boosts.add(value, Kind::Fixed, -arg(key, 0) as f32);
         }
         for (at, (bit, block)) in HITS.into_iter().enumerate() {
             if arg("br", 0) & bit != 0 {

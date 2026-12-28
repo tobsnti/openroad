@@ -644,6 +644,7 @@ pub(super) fn resolve(world: &World, uid: u32, skill: Option<u32>) -> Option<Att
         Some(id) => {
             let skill = world.refdata().attack_skill(id, held, &boosts)?;
             let whole = skill.harmless.is_none() || skill.leaps.is_some();
+            let whole = whole || skill.curse.is_some();
             let whole = whole || ailment::only_brings(world.refdata(), id);
             whole.then_some(skill)
         }
@@ -780,8 +781,8 @@ fn struck(
 }
 
 /// After the frame of `uid`'s `attack` with `skill`: what its hits did ([`landed`]), the
-/// curse comes on all it reaches ([`buff::curse`]), and `uid` pays the MP of the skill once
-/// ([`casting::pay`]).
+/// curse comes on all it reaches ([`buff::curse`]), whom it threatens if it hits nobody ever,
+/// and `uid` pays the MP of the skill once ([`casting::pay`]).
 fn complete(
     world: &mut World,
     uid: u32,
@@ -793,6 +794,10 @@ fn complete(
     if skill.curse.is_some() {
         for (on, ..) in reached(world, uid, attack.target, skill, None) {
             buff::curse(world, uid, skill, on);
+            if let Some(threat) = skill.harmless.filter(|_| world.monster(on).is_some()) {
+                stance::engage(world, uid);
+                threaten(world, uid, on, threat);
+            }
         }
     }
     casting::pay(world, uid, &skill.cast);

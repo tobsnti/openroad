@@ -459,7 +459,7 @@ pub(super) fn steps_of(world: &World, uid: u32, ms: u32) -> u64 {
     steps((ms as f32 / pace) as u32)
 }
 
-/// What the states of the character `uid` take off its values [F OpenVSRO, e404152d5].
+/// What the states of `uid` take off its values [F OpenVSRO, e404152d5].
 fn weakened(world: &World, uid: u32) -> Boosts {
     let loses = |r: &Running| match r.kind.effect {
         Effect::Slows => Boosts::losing(Value::Speed, ((1.0 - SLOWED) * 100.0) as u32),
@@ -467,13 +467,6 @@ fn weakened(world: &World, uid: u32) -> Boosts {
         Effect::Takes(_) | Effect::Freezes | Effect::Stuns => Boosts::default(),
     };
     running(world, uid).map(loses).sum()
-}
-
-/// The part of its parry that monster `uid` has: under a shock, less the
-/// shock's third argument, in percent [F OpenVSRO, e404152d5].
-pub(super) fn parry_left(world: &World, uid: u32) -> f32 {
-    let shock = running(world, uid).find(|r| matches!(r.kind.effect, Effect::Shocks));
-    shock.map_or(1.0, |r| 1.0 - r.argument.min(100) as f32 / 100.0)
 }
 
 /// The mask of the states of `uid` and the level of each that has one, for who is told
