@@ -1100,6 +1100,14 @@ pub struct ClientGameGuide {
 }
 
 impl ClientGameGuide {
+    #[cfg(test)]
+    pub(crate) fn from_index(index: GuideIndex) -> Self {
+        Self {
+            index: Some(index),
+            bodies: None,
+        }
+    }
+
     /// The guide tree in file order, empty until `gameguidedata.txt` loads.
     pub fn nodes(&self) -> &[GuideNode] {
         self.index
@@ -1134,6 +1142,11 @@ impl ClientGameGuide {
 pub struct ClientHints(Vec<HintRow>);
 
 impl ClientHints {
+    #[cfg(test)]
+    pub(crate) fn from_rows(rows: Vec<HintRow>) -> Self {
+        Self(rows)
+    }
+
     /// The hint that comes with `which` of the things of `kind`.
     pub fn of(&self, kind: u8, which: &str) -> Option<&HintRow> {
         let mut rows = self.0.iter();

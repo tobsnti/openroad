@@ -55,6 +55,7 @@ pub mod gold_amount;
 pub mod guild_storage;
 pub mod head;
 pub mod hide_all;
+pub mod hints;
 pub mod hitcount;
 pub mod inventory;
 pub mod item_mall;
@@ -235,6 +236,8 @@ impl Plugin for HudPlugin {
                 head::HeadPlugin,
                 // The row of marks under the minimap.
                 edge_marks::EdgeMarksPlugin,
+                // What a new player reads of the help book, when it matters.
+                hints::HintsPlugin,
                 // Which windows are open, and in which order.
                 window_order::WindowOrderPlugin,
                 // The one reader that tells the player a control does nothing
