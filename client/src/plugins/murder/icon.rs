@@ -8,14 +8,16 @@ use sro_ui::tooltip::{TipLine, TipText, Tooltip, TooltipSource};
 
 use super::Crimes;
 use crate::assets::resinfo::interface_text::InterfaceTextAsset;
-use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::player_mini_info::PlayerMiniInfoRoot;
-use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 const LAYOUT_FILE: &str = "ifplayerminiinfo.txt";
 const CONTROL: &str = "GDR_PMI_PK";
+
+/// How large the panel is in the files. The icon's place is a part of that, so it goes along
+/// with the panel's scale.
+const PANEL: (f32, f32) = (212.0, 70.0);
 
 #[derive(Component)]
 pub(super) struct Icon;
@@ -48,12 +50,24 @@ pub(super) fn hang(
     };
     let mut hung = commands.spawn((
         Icon,
-        abs_node(control_rect(icon), hud_scale()),
+        place(control_rect(icon)),
         Visibility::Hidden,
         ChildOf(panel),
     ));
     if let Art::Image { path, .. } = art_of(icon) {
         hung.insert(ImageNode::new(asset_server.load(path)));
+    }
+}
+
+fn place((x, y, width, height): (f32, f32, f32, f32)) -> Node {
+    let part = |length: f32, of: f32| percent(100.0 * length / of);
+    Node {
+        position_type: PositionType::Absolute,
+        left: part(x, PANEL.0),
+        top: part(y, PANEL.1),
+        width: part(width, PANEL.0),
+        height: part(height, PANEL.1),
+        ..default()
     }
 }
 
@@ -160,7 +174,7 @@ Rect=RECT,"11,103,20,20"
         let shown = |app: &App| *app.world().get::<Visibility>(icon).unwrap();
         assert_eq!(shown(&app), Visibility::Hidden);
         let node = app.world().get::<Node>(icon).unwrap();
-        assert_eq!(*node, abs_node((11.0, 103.0, 20.0, 20.0), hud_scale()));
+        assert_eq!(*node, place((11.0, 103.0, 20.0, 20.0)));
 
         *app.world_mut().resource_mut::<Crimes>() = Crimes {
             points: 4_800,
