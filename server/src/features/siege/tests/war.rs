@@ -16,6 +16,7 @@ const INNER_GATE: u32 = 49;
 /// What the client of `session` was told of the fortresses since the last time, read.
 fn heard(world: &mut World, session: SessionId) -> Vec<SiegeUpdate> {
     let frames = world.take_frames(session).into_iter();
+    let frames = frames.filter(|f| f.opcode == 0x385F);
     let packets = frames.map(|f| Packet::deserialize(f.opcode, f.body).unwrap());
     let updates = packets.filter_map(|packet| match packet {
         Packet::SiegeUpdate(update) => Some(update),
