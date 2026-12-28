@@ -13,6 +13,9 @@
 //! Everything [`hud_app`] adds must be something the game always has. A window
 //! that needs more than that is the finding, not a gap in this fixture.
 
+use std::io::Read;
+use std::net::TcpStream;
+
 use bevy::camera::{NormalizedRenderTarget, RenderTarget};
 use bevy::ecs::entity::EntityHashMap;
 use bevy::ecs::error::{BevyError, ErrorContext, FallbackErrorHandler, Severity};
@@ -30,7 +33,7 @@ use bevy::scene::ScenePlugin;
 use bevy::state::app::StatesPlugin;
 use bevy::text::EditableText;
 use bevy::ui::{RelativeCursorPosition, UiGlobalTransform};
-use bevy::ui_widgets::{Activate, Button, TextInput};
+use bevy::ui_widgets::{Activate, Button, ButtonPlugin, TextInput};
 use bevy::window::PrimaryWindow;
 use packets::agent::character_data::{InventoryItem, ItemTypeData};
 
@@ -248,6 +251,8 @@ pub(super) fn hud_app() -> App {
         .init_resource::<RiderState>()
         .add_message::<CosCommand>()
         .add_message::<PetCommand>()
+        // UiV2Plugin
+        .add_plugins(ButtonPlugin)
         // Both run headless already (the netcheck harness and the tables'
         // empty defaults), so they come in whole rather than copied out.
         .add_plugins((NetworkCorePlugin, TextdataPlugin, HudPlugin));
@@ -317,6 +322,29 @@ pub(crate) fn click(app: &mut App, entity: Entity) {
         count: 1,
     });
     app.update();
+}
+
+/// The bodies of the `opcode` frames that have reached the server since the last
+/// look. The app sends a packet with the frame it was queued in, so a test that has
+/// run a frame finds it at the other end.
+pub(crate) fn reached(server: &mut TcpStream, opcode: u16) -> Vec<Vec<u8>> {
+    let wait = std::time::Duration::from_millis(50);
+    server.set_read_timeout(Some(wait)).expect("a timeout");
+    let mut wire = Vec::new();
+    // The timeout ends it: the connection stays open.
+    let _ = server.read_to_end(&mut wire);
+    let mut bodies = Vec::new();
+    let mut rest = wire.as_slice();
+    // size, opcode, count, crc, body
+    while let [low, high, code_low, code_high, _, _, tail @ ..] = rest {
+        let size = u16::from_le_bytes([*low, *high]);
+        let (body, tail) = tail.split_at(usize::from(size));
+        if u16::from_le_bytes([*code_low, *code_high]) == opcode {
+            bodies.push(body.to_vec());
+        }
+        rest = tail;
+    }
+    bodies
 }
 
 /// An app that runs bevy's text fields: what [`type_text`] types goes into the one
