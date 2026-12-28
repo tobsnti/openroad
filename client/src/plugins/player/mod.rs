@@ -956,11 +956,10 @@ fn build_movement_clip(
     let ban_handle = resource.animation.animations.get(idx)?;
     let ban = ban_assets.get(ban_handle)?;
     // Same cache key the spawn used (`SpawnResource::prepare_skeleton`), so this
-    // normally hands back the clip already built for the wrapper.
+    // hands back the clip already built for the wrapper.
     Some(animation_clips.get_or_build(
         (ban_handle.id(), ban),
         (resource.skeleton.as_ref()?.id(), skeleton),
-        &resource.object_info.name,
     ))
 }
 
@@ -1156,7 +1155,12 @@ fn drive_character_animation(
             continue;
         }
 
-        // First sight of the loaded body: build the combined stand/run graph.
+        // First sight of the loaded body: build the combined stand/run graph,
+        // for so many a frame. Who has to wait keeps `MovementAnims` absent and
+        // comes here again.
+        if *budget <= 0 {
+            continue;
+        }
         let Some(resource) = sro_resources.get(&spawned.0) else {
             continue;
         };
@@ -1214,16 +1218,6 @@ fn drive_character_animation(
             continue;
         }
 
-        // Budgeted: this entity's clips are all decoded and ready to build,
-        // but building spends real CPU on decoding into an AnimationClip —
-        // see ANIMATION_BUILDS_PER_FRAME. A skipped entity costs nothing to
-        // retry: it simply keeps `MovementAnims` absent, which is exactly
-        // the condition that routed it into this branch.
-        if *budget <= 0 {
-            continue;
-        }
-        *budget -= 1;
-
         let Some(stand_idx) = resource.find_animation(group, ANIM_TYPE_STAND) else {
             continue;
         };
@@ -1253,6 +1247,7 @@ fn drive_character_animation(
                 build_movement_clip(resource, skeleton, idx, ban_assets, animation_clips)
             });
 
+        *budget -= 1;
         let mut graph = AnimationGraph::new();
         let stand = graph.add_clip(stand_clip, 1.0, graph.root);
         let run = graph.add_clip(run_clip, 1.0, graph.root);
@@ -1421,23 +1416,13 @@ fn drive_character_animation(
     }
 }
 
-/// First-sight AnimationGraph builds budgeted per frame, across every
-/// remote entity `update_character_animation` walks this call. A single
-/// build decodes every stand/run/walk/attack/damage/die/pickup/stun `.ban`
-/// clip a group resolves (`drive_character_animation`'s first-sight
-/// branch) — real CPU decode work, not just a spawn. Many `RemoteEntity`s
-/// can lose their `MovementAnims` at once (a region crossing into a
-/// crowded town/battlefield, or a batch of nearby-entity spawns landing
-/// together), which would otherwise build all of them in the same frame.
-/// Same idiom as the terrain budgets (`OBJECT_SPAWNS_PER_FRAME`,
-/// `GROUP_BUILDS_PER_FRAME`) that fixed the measured 208ms region-crossing
-/// hitch (`docs/perf-remote.md`). Unlike those, this value is **not**
-/// backed by a live capture yet — it's a conservative starting estimate
-/// (a build is multi-clip-decode work, closer in cost to
-/// `GROUP_BUILDS_PER_FRAME`'s per-unit cost than to the plain-spawn
-/// `OBJECT_SPAWNS_PER_FRAME`) and should be retuned once this is profiled
-/// live.
-const ANIMATION_BUILDS_PER_FRAME: i32 = 4;
+/// First-sight AnimationGraph builds budgeted per frame, across every remote
+/// entity `update_character_animation` walks this call. The clips are there
+/// already, from the spawn ([`SroAnimationClips`]); a build is the graph over
+/// them, what Bevy makes of it per bone, and the library. In a crowd that comes
+/// into view at once, those whose turn it is not yet glide without moving their
+/// legs. A starting value, not a measurement.
+const ANIMATION_BUILDS_PER_FRAME: i32 = 16;
 
 /// Whether the server says that a body is stunned ([`EntityAilments`]).
 fn is_stunned(ailments: Option<&EntityAilments>) -> bool {

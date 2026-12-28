@@ -1,5 +1,5 @@
 use bevy::animation::graph::{AnimationGraphHandle, AnimationNodeIndex};
-use bevy::animation::{AnimatedBy, AnimationPlayer, AnimationTargetId};
+use bevy::animation::{AnimatedBy, AnimationPlayer};
 use std::collections::HashMap;
 
 use crate::assets::ban::{bone_target_id, BanAsset};
@@ -623,7 +623,7 @@ impl SpawnResource {
         world
             .entity_mut(entity)
             .with_children(|resource_entity| {
-                Self::spawn_bone_entities(bones, resource_entity, &name, &mut bone_entities);
+                Self::spawn_bone_entities(bones, resource_entity, &mut bone_entities);
                 mesh_entities = mesh_groups.spawn(resource_entity, &bone_entities);
             })
             .insert((
@@ -697,8 +697,6 @@ impl SpawnResource {
             world.entity_mut(entity).insert((
                 anim_player,
                 AnimationGraphHandle(graph),
-                AnimatedBy(entity),
-                AnimationTargetId::from_names(vec![Name::from(name.clone())].iter()),
                 AnimationLibrary { entries: library },
             ));
             if !animation_effects.is_empty() {
@@ -860,7 +858,6 @@ impl SpawnResource {
                             clips,
                             (animation.id(), ban),
                             (skeleton_handle.id(), skeleton),
-                            &resource.object_info.name,
                         )
                     }));
                 }
@@ -1040,7 +1037,6 @@ impl SpawnResource {
     fn spawn_bone_entities(
         bones: Vec<(Transform, String, String)>,
         resource_entity: &mut ChildSpawner,
-        root_name: &String,
         bone_entities: &mut HashMap<String, Entity>,
     ) {
         let e = resource_entity.target_entity();
@@ -1050,8 +1046,7 @@ impl SpawnResource {
             .map(|(_, name, parent_name)| (name.clone(), parent_name.clone()))
             .collect::<HashMap<_, _>>();
         for bone in bones {
-            trace!("adding root name: {root_name}");
-            let anim_target_id = bone_target_id(&bone.1, &parent_bones, root_name);
+            let anim_target_id = bone_target_id(&bone.1, &parent_bones);
             let name = bone.1.clone();
             // Bones carry `Visibility` so the visibility chain stays intact for
             // content parented to them (equip effects, gear meshes). Without it,
