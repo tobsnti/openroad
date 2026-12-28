@@ -5,8 +5,8 @@
 //! ([`super::job_alias`]), and so have the former jobs ([`super::former_jobs`])
 //! [F OpenVSRO, e404152d5].
 //!
-//! The original's menu has more: the ranks of a guild's members, and the rewards of thieves and
-//! hunters. They are not here yet.
+//! The best of the guild's members stand in a window ([`super::ranking`]). The original's menu
+//! has more: who earned the most, and the rewards of thieves and hunters. They are not here yet.
 
 use bevy::prelude::*;
 use packets::agent::character_data::JobInfo;
@@ -40,6 +40,7 @@ pub enum JobLine {
     Leave(Job),
     TakeAlias(Job),
     ChangeAlias(Job),
+    Ranking(Job),
     FormerJobs,
 }
 
@@ -55,7 +56,7 @@ impl JobLine {
             _ if own.job_name.is_empty() => vec![JobLine::Leave(guild), JobLine::TakeAlias(guild)],
             _ => vec![JobLine::Leave(guild), JobLine::ChangeAlias(guild)],
         };
-        lines.push(JobLine::FormerJobs);
+        lines.extend([JobLine::Ranking(guild), JobLine::FormerJobs]);
         lines
     }
 
@@ -66,6 +67,7 @@ impl JobLine {
             JobLine::Leave(guild) => (guild, "WITHD", "Leave", "guild"),
             JobLine::TakeAlias(guild) => (guild, "ALIASCREATE", "Make", "alias"),
             JobLine::ChangeAlias(guild) => (guild, "ALIASMODIFY", "Modify", "alias"),
+            JobLine::Ranking(guild) => (guild, "JOBRANK", "Ranking -", "activity"),
             JobLine::FormerJobs => {
                 return (
                     "UIIT_STT_NPC_CHATTING_JOBINFO_OLD".into(),
@@ -102,7 +104,8 @@ pub fn ask(action: JobAction, text: &str) -> Question {
     Question::Job { action, lines }
 }
 
-/// A picked line asks whether to do it, for the alias, or the master about the former jobs.
+/// A picked line asks whether to do it, for the alias, or the master about the best of the guild
+/// or the former jobs.
 #[allow(clippy::too_many_arguments)]
 pub fn on_job_line(
     mut lines: MessageReader<JobLine>,
@@ -134,6 +137,9 @@ pub fn on_job_line(
                 let alias = own.map_or("", |job| job.job_name.as_str());
                 open_alias_box(npc, alias, vitals.level, &boxes, &mut commands);
             }
+            JobLine::Ranking(job) => {
+                actions.write(JobAction::AskRanking { npc, job });
+            }
             JobLine::FormerJobs => {
                 actions.write(JobAction::AskFormerJobs { npc });
             }
@@ -152,20 +158,13 @@ mod tests {
         assert_eq!(guild, Job::Thief);
         assert_eq!(JobLine::of(guild, None), []);
 
-        let former = JobLine::FormerJobs;
-        for (job, alias, lines) in [
-            (0, "", vec![JobLine::Join(guild), former]),
-            (
-                2,
-                "",
-                vec![JobLine::Leave(guild), JobLine::TakeAlias(guild), former],
-            ),
-            (
-                2,
-                "Fox",
-                vec![JobLine::Leave(guild), JobLine::ChangeAlias(guild), former],
-            ),
-            (3, "Fox", vec![former]),
+        let always = vec![JobLine::Ranking(guild), JobLine::FormerJobs];
+        let leave = JobLine::Leave(guild);
+        for (job, alias, first) in [
+            (0, "", vec![JobLine::Join(guild)]),
+            (2, "", vec![leave, JobLine::TakeAlias(guild)]),
+            (2, "Fox", vec![leave, JobLine::ChangeAlias(guild)]),
+            (3, "Fox", vec![]),
         ] {
             let own = JobInfo {
                 job_name: alias.to_string(),
@@ -175,6 +174,7 @@ mod tests {
                 job_contribution: 0,
                 job_reward: 0,
             };
+            let lines = [first, always.clone()].concat();
             assert_eq!(JobLine::of(guild, Some(&own)), lines, "{job} {alias}");
         }
     }
