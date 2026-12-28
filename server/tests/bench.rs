@@ -410,6 +410,15 @@ fn a_per_address_count_of_0_ends_the_server() {
     assert!(wrong.contains(named), "{wrong}");
 }
 
+/// So does a line about the steps every 0 seconds.
+#[test]
+fn step_times_every_0_seconds_end_the_server() {
+    let env = [("BENCH_STEP_TIMES", "0")];
+    let wrong = ended_with("bad-step-times", &bench_fixture(), &env);
+    let named = "BENCH_STEP_TIMES is not 1 or more: 0";
+    assert!(wrong.contains(named), "{wrong}");
+}
+
 /// A group part of 0 bytes ends the server with its key.
 #[test]
 fn a_group_part_of_0_bytes_ends_the_server() {
