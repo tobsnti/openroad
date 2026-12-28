@@ -818,6 +818,8 @@ packets! {
     0xB0E5 => JobRewardResponse { s2c },
     0xB0E6 => JobHistoryResponse { s2c },
     0x30E6 => JobProgressUpdate { s2c },
+    0x30E8 => TradeStageUpdate { s2c },
+    0x34D5 => SafeTradeUpdate { s2c },
 
     // The trade between the towns (agent/market.rs).
     0x30E0 => GoodsPricesUpdate { s2c },

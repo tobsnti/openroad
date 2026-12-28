@@ -6,6 +6,8 @@
 //! is up to [`market`]. A good keeps who bought it, and whoever else has it can sell it
 //! only to who buys robbed goods.
 
+use std::iter;
+
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use packets::agent::inventory::{CargoBuyRequest, CargoSellRequest, InventoryOperationResult};
 use packets::agent::job::Job;
@@ -15,7 +17,7 @@ use super::{character, market, selling};
 use crate::features::inventory::api::{
     in_slot, operation, tell_gold, NOTHING_THERE, NOT_ENOUGH_GOLD, NOT_POSSIBLE, NO_AMOUNT, NO_ROOM,
 };
-use crate::outfit::worn_suit;
+use crate::outfit::{partners, worn_suit};
 use crate::placed::{options, ROBBED_GOODS, TRADE};
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
@@ -170,13 +172,41 @@ fn sell(
     })
 }
 
-/// How much more than their price `quantity` pieces of `good` brought, 0 for what is no trade
-/// good.
-pub(super) fn profit(refdata: &RefData, good: u32, quantity: u16, gold: u64) -> u64 {
-    let row = refdata.item(good).filter(|_| refdata.is_trade_good(good));
-    row.map_or(0, |row| {
-        gold.saturating_sub(row.price() * u64::from(quantity))
-    })
+/// How much more than their price `quantity` pieces of `good` brought, 0 for less and `None`
+/// for what is no trade good.
+pub(super) fn profit(refdata: &RefData, good: u32, quantity: u16, gold: u64) -> Option<u64> {
+    let row = refdata.item(good).filter(|_| refdata.is_trade_good(good))?;
+    Some(gold.saturating_sub(row.price() * u64::from(quantity)))
+}
+
+/// What the goods that the character `uid` sells for `paid` earn, that is `profit` without its
+/// party, and who gets how much gold for them, by their unique ids.
+///
+/// Thieves get the same each, and all of them 5 % more for each but the first. The goods of a
+/// trader earn 5 % more for each other trader. If there are hunters, four parts of that are for
+/// the trader and one, and 5 % on top, for each of them.
+pub(super) fn shared(world: &World, uid: u32, profit: u64, paid: u64) -> (u64, Vec<(u32, u64)>) {
+    let suit = worn_suit(world.refdata(), character(world, uid));
+    match suit.filter(|_| profit > 0) {
+        Some(Job::Thief) => {
+            let thieves = partners(world, uid, Job::Thief);
+            let n = thieves.len() as u64;
+            let each = paid * (19 + n) / (20 * n);
+            (profit, thieves.into_iter().map(|uid| (uid, each)).collect())
+        }
+        Some(Job::Trader) => {
+            let traders = partners(world, uid, Job::Trader).len() as u64;
+            let profit_of_all = profit * (19 + traders) / 20;
+            let hunters = partners(world, uid, Job::Hunter);
+            let parts = 4 + hunters.len() as u64;
+            let own = paid - profit + profit_of_all * 4 / parts;
+            let each = profit_of_all * 21 / (20 * parts);
+            let hunters = hunters.into_iter().map(|uid| (uid, each));
+            let shares = iter::once((uid, own)).chain(hunters);
+            (profit_of_all, shares.collect())
+        }
+        _ => (profit, vec![(uid, paid)]),
+    }
 }
 
 /// Whether the trader takes `item` of the character `uid`: a good only from who bought it,

@@ -65,12 +65,14 @@ pub struct Registrar {
     deaths: Vec<fn(&mut World, u32, u32, u8)>,
     earns: Vec<fn(&mut World, u32, u32)>,
     regains: Vec<fn(&mut World, u32, u32)>,
-    profits: Vec<fn(&mut World, u32, u64)>,
+    trades: Vec<fn(&mut World, u32, u64)>,
+    talk_ends: Vec<fn(&mut World, u32, u32)>,
     zones: Vec<fn(&mut World, u32, &str)>,
     drops: Vec<Drops>,
     wants: Vec<Wants>,
     items: Vec<fn(&mut World, u32, u32, i32)>,
     topics: Vec<Topics>,
+    greetings: Vec<fn(&World, u32, u32) -> Vec<u8>>,
     erases: Vec<fn(&mut World, &Character)>,
     states: Vec<Load>,
     /// Of the states that outlive the process.
@@ -93,6 +95,7 @@ pub struct Registrar {
     cargo: Option<(CargoOf, CargoMut)>,
     comrades: Option<Together>,
     foes: Vec<Foes>,
+    attack_bars: Vec<fn(&World, u32, u32) -> Option<u16>>,
     logout_bars: Vec<fn(&World, u32) -> Option<u16>>,
     gate_bars: Vec<fn(&World, u32, &TeleportInfo) -> Option<u16>>,
     gainers: Option<Gainers>,
@@ -463,11 +466,17 @@ impl Registrar {
         self.regains.push(hook);
     }
 
-    /// Calls `hook` with the unique id of a character that sells trade goods for more than
-    /// they cost, and with how much more. It has the gold by then, and the goods still lie
-    /// where they were.
-    pub fn on_profit(&mut self, hook: fn(&mut World, uid: u32, gold: u64)) {
-        self.profits.push(hook);
+    /// Calls `hook` with the unique id of a character that sells trade goods, and with how
+    /// much more than they cost they bring, 0 for less. What its party adds to that counts
+    /// too. The gold is paid by then, and the goods still lie where they were.
+    pub fn on_trade(&mut self, hook: fn(&mut World, uid: u32, gold: u64)) {
+        self.trades.push(hook);
+    }
+
+    /// Calls `hook` with the unique ids of a character whose talk with an NPC ends, or whose
+    /// time at a menu of it, and of the NPC. It is still at it by then.
+    pub fn on_talk_end(&mut self, hook: fn(&mut World, uid: u32, npc: u32)) {
+        self.talk_ends.push(hook);
     }
 
     /// Calls `hook` with the unique id of a character that walked into a zone,
@@ -512,6 +521,12 @@ impl Registrar {
         self.topics.push(topics);
     }
 
+    /// What the character `uid` hears of the NPC `npc` as it selects it, by their unique ids:
+    /// the bytes `greeting` gives stand behind what the NPC offers (0xB045).
+    pub fn greeting(&mut self, greeting: fn(&World, uid: u32, npc: u32) -> Vec<u8>) {
+        self.greetings.push(greeting);
+    }
+
     /// Who hunts as one: `hunters` gives the unique ids of the characters in the
     /// game that hunt together with the character `uid`, itself among them, or
     /// `None` where it hunts alone. One module says so.
@@ -532,6 +547,12 @@ impl Registrar {
     /// enemies, in either order. Of several modules one is enough.
     pub fn foes(&mut self, foes: fn(&World, a: u32, b: u32) -> bool) {
         self.foes.push(foes);
+    }
+
+    /// `barred` says why the character `by` may not attack its foe `target` now, if it may
+    /// not: the code its attack is refused with.
+    pub fn bars_attack(&mut self, barred: fn(&World, by: u32, target: u32) -> Option<u16>) {
+        self.attack_bars.push(barred);
     }
 
     /// `barred` says why the character `uid` may not log out now, if it may not: the
@@ -854,11 +875,19 @@ impl World {
         }
     }
 
-    /// Tells the modules that the character `uid` earns `gold` with the trade goods it sells
-    /// ([`Registrar::on_profit`]).
-    pub(crate) fn profited(&mut self, uid: u32, gold: u64) {
-        for hook in &self.registrar().profits {
+    /// Tells the modules that the character `uid` sells trade goods and earns `gold` with them
+    /// ([`Registrar::on_trade`]).
+    pub(crate) fn traded(&mut self, uid: u32, gold: u64) {
+        for hook in &self.registrar().trades {
             hook(self, uid, gold);
+        }
+    }
+
+    /// Tells the modules that the character `uid` is about to leave the NPC `npc`
+    /// ([`Registrar::on_talk_end`]).
+    pub(crate) fn talk_ends(&mut self, uid: u32, npc: u32) {
+        for hook in &self.registrar().talk_ends {
+            hook(self, uid, npc);
         }
     }
 
@@ -876,6 +905,15 @@ impl World {
         let registrar = self.registrar();
         let modules = registrar.topics.iter();
         modules.flat_map(|topics| topics(self, uid, npc)).collect()
+    }
+
+    /// What the character `uid` hears of the NPC `npc` as it selects it
+    /// ([`Registrar::greeting`]).
+    pub(crate) fn greeting(&self, uid: u32, npc: u32) -> Vec<u8> {
+        let registrar = self.registrar();
+        let modules = registrar.greetings.iter();
+        let of_all = modules.flat_map(|greeting| greeting(self, uid, npc));
+        of_all.collect()
     }
 
     /// The unique ids of the characters that hunt together with the character
@@ -897,6 +935,13 @@ impl World {
     /// ([`RefData::is_battlefield`](crate::refdata::RefData::is_battlefield)).
     pub fn foes(&self, a: u32, b: u32) -> bool {
         a != b && self.registrar().foes.iter().any(|foes| foes(self, a, b))
+    }
+
+    /// Why the character `by` may not attack its foe `target` now, if a module minds
+    /// ([`Registrar::bars_attack`]).
+    pub(crate) fn attack_barred(&self, by: u32, target: u32) -> Option<u16> {
+        let mut bars = self.registrar().attack_bars.iter();
+        bars.find_map(|barred| barred(self, by, target))
     }
 
     /// Why the character `uid` may not log out now, if a module minds

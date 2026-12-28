@@ -8,7 +8,7 @@ use packets::agent::inventory::InventoryMoveRequest;
 use packets::agent::job::Job;
 use sro_textdata::itemdata::ItemDataRow;
 
-use super::{career, character};
+use super::{career, character, safe_trade};
 use crate::features::combat::api::fights;
 use crate::features::inventory::api::{exchange, finish_move, in_slot};
 use crate::outfit::{self, in_suit, SUIT_SLOT};
@@ -42,6 +42,9 @@ fn change(world: &mut World, uid: u32, request: InventoryMoveRequest) -> Result<
     may_change(world, uid, &request)?;
     outfit::begin(world, uid, outfit::SUIT, |world, uid| {
         let may = may_change(world, uid, &request);
+        if may.is_ok() && request.target != SUIT_SLOT {
+            safe_trade::end(world, uid);
+        }
         finish_move(world, uid, may.map(|()| request));
     });
     Ok(())

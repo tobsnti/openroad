@@ -338,7 +338,9 @@ Who is an enemy of whom is asked of the world too: `r.foes(foes)` and `world.foe
 several modules one is enough: the capes make enemies (`server/src/features/capes/mod.rs`), and so
 do the job suits, a thief's of a trader's and a hunter's (`server/src/features/jobs/rival.rs`).
 Whether two enemies may fight where they stand is a matter of the regions of both:
-`world.refdata().is_battlefield(region)`.
+`world.refdata().is_battlefield(region)`. A module that spares an enemy all the same says so with
+`r.bars_attack(barred)`, which gives the code the attack is refused with, as the jobs do for a
+trader on a safe trade (`server/src/features/jobs/safe_trade.rs`).
 
 A module that keeps a character in the game says so with `r.bars_logout(barred)`, which gives the
 code its logout is refused with, as the capes and the job suits do in a fight. One that keeps it
@@ -425,6 +427,17 @@ r.topics(topics); // fn(&World, uid: u32, npc: u32) -> Vec<Entry>, with crate::t
   ends. A module keeps nothing for that.
 - The topics of all modules stand in the same menu. A shop, a warehouse or a guild is no topic:
   it has an option of its own.
+
+What else a character hears as it selects an NPC, and what comes of leaving it:
+
+```rust
+r.greeting(greeting); // fn(&World, uid: u32, npc: u32) -> Vec<u8>
+r.on_talk_end(on_talk_end); // fn(&mut World, uid: u32, npc: u32)
+```
+
+- The bytes of all modules end the answer to the selection.
+- `on_talk_end` is called when a talk ends, or the time at a menu such as a store, and before
+  the character hears of it. Who only selected the NPC did neither.
 
 ## Which quests there are
 
