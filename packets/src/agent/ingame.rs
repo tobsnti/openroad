@@ -2097,15 +2097,20 @@ fn write_action_kind(buf: &mut BytesMut, kind: &ActionKind) {
         ActionKind::Attack { damage } => {
             buf.put_u8(1);
             if let Some(damage) = damage {
-                buf.put_u8(damage.instance_count);
-                buf.put_u8(damage.entities.len() as u8);
-                for entity in &damage.entities {
-                    buf.put_u32_le(entity.target);
-                    for hit in &entity.hits {
-                        write_hit(buf, hit);
-                    }
-                }
+                write_damage(buf, damage);
             }
+        }
+    }
+}
+
+/// Encode a damage block — the inverse of `ObjectActionUpdate::parse_damage`.
+fn write_damage(buf: &mut BytesMut, damage: &DamageContent) {
+    buf.put_u8(damage.instance_count);
+    buf.put_u8(damage.entities.len() as u8);
+    for entity in &damage.entities {
+        buf.put_u32_le(entity.target);
+        for hit in &entity.hits {
+            write_hit(buf, hit);
         }
     }
 }
@@ -3174,12 +3179,20 @@ pub enum SkillEvent {
         target: u32,
         damage: Vec<u32>,
     },
+    /// `2`: the hits that `ref_skill_id` of `source` deals at one of its turns, long after
+    /// its cast.
+    Pulse {
+        source: u32,
+        ref_skill_id: u32,
+        damage: DamageContent,
+    },
     /// A body that is not read here, whole.
     Other { kind: u8, body: Bytes },
 }
 
 impl SkillEvent {
     const DAMAGE: u8 = 1;
+    const PULSE: u8 = 2;
     const KILLING_BLOW: u8 = 0x80;
 }
 
@@ -3188,6 +3201,16 @@ impl TryFrom<Bytes> for SkillEvent {
     fn try_from(value: Bytes) -> Result<Self, Self::Error> {
         let mut r = Reader::new(&value);
         let kind = r.u8()?;
+        if kind == Self::PULSE {
+            let (source, ref_skill_id) = (r.u32()?, r.u32()?);
+            if let Some(damage) = ObjectActionUpdate::parse_damage(&mut r) {
+                return Ok(SkillEvent::Pulse {
+                    source,
+                    ref_skill_id,
+                    damage,
+                });
+            }
+        }
         if kind != Self::DAMAGE {
             let body = value.slice(1..);
             return Ok(SkillEvent::Other { kind, body });
@@ -3231,6 +3254,16 @@ impl From<SkillEvent> for Bytes {
                 for amount in damage {
                     buf.put_uint_le(amount.into(), 3);
                 }
+            }
+            SkillEvent::Pulse {
+                source,
+                ref_skill_id,
+                damage,
+            } => {
+                buf.put_u8(SkillEvent::PULSE);
+                buf.put_u32_le(source);
+                buf.put_u32_le(ref_skill_id);
+                write_damage(&mut buf, &damage);
             }
             SkillEvent::Other { kind, body } => {
                 buf.put_u8(kind);
@@ -6405,6 +6438,29 @@ mod test {
         assert_eq!(Bytes::from(event.clone())[..], body);
         let read = SkillEvent::try_from(Bytes::copy_from_slice(&body));
         assert_eq!(read.unwrap(), event);
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_turn_of_a_skill_is_told_like_a_hit() {
+        let body = [
+            2, 0x28, 0x62, 0x05, 0, 0xA5, 0x29, 0, 0, 1, 1, 0x0C, 0xC4, 0, 0, 0, 1, 0x97, 0, 0, 0,
+            0, 0, 0,
+        ];
+        let event = SkillEvent::try_from(Bytes::copy_from_slice(&body)).unwrap();
+        let SkillEvent::Pulse {
+            source,
+            ref_skill_id,
+            damage,
+        } = &event
+        else {
+            panic!("{event:?}");
+        };
+        assert_eq!((*source, *ref_skill_id), (352808, 10661));
+        let hit = &damage.entities[0];
+        let value = hit.hits[0].value().unwrap();
+        assert_eq!((hit.target, value.amount), (0xC40C, 151));
+        assert_eq!(Bytes::from(event)[..], body);
     }
 
     /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
