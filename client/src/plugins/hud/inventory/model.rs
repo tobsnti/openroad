@@ -469,6 +469,8 @@ pub fn on_inventory_operation_response(
                 ),
                 _,
             ) => {}
+            // `hud::item_mall` puts into the bag what it sold.
+            (Some(InventoryOperationResult::BuyFromMall { .. }), _) => {}
             // `hud::store::goods` trades them, and knows which good it was.
             (
                 Some(

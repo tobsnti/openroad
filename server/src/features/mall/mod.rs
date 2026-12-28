@@ -4,6 +4,7 @@
 //! website sells it: whoever runs the server grants it ([`api::grant`]).
 
 pub(crate) mod api;
+mod buy;
 mod silk;
 mod tables;
 #[cfg(test)]
@@ -12,5 +13,6 @@ mod tests;
 use crate::registrar::Registrar;
 
 pub(crate) fn register(r: &mut Registrar) {
+    buy::register(r);
     silk::register(r);
 }

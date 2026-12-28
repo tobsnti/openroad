@@ -671,7 +671,8 @@ packets! {
     0x3052 => InventoryItemDurabilityUpdate { s2c },
     0x3092 => InventoryCapacityUpdate { s2c },
 
-    // The item mall (agent/mall.rs). How much silk an account has comes with 0x3153.
+    // The item mall (agent/mall.rs). A buy there is op 24 of 0x7034, and the
+    // silk that is left comes with 0x3153.
     0x3154 => SilkNotice { s2c },
 
     // Item use (0x704C = CLIENT_ITEM_USE per SilkroadDoc). The request body is

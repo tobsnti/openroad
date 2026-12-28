@@ -19,10 +19,11 @@ use sro_textdata::itemdata::{ItemData, ItemDataRow};
 use sro_textdata::leveldata::LevelData;
 use sro_textdata::magicoption::MagicOptionData;
 use sro_textdata::magicoptionassign::MagicOptionAssign;
+use sro_textdata::mall::MallTable;
 use sro_textdata::nest::{RefObjChar, RefObjCommon};
 use sro_textdata::npcpos::NpcPos;
 use sro_textdata::quotation::ItemQuotation;
-use sro_textdata::shops::{ShopCurrency, ShopTab, ShopTable};
+use sro_textdata::shops::{ShopCurrency, ShopLayout, ShopTab, ShopTable};
 use sro_textdata::siegefortress::Fortress;
 use sro_textdata::skilldata::{SkillData, SkillDataRow};
 use sro_textdata::spawn::SpawnTables;
@@ -48,6 +49,10 @@ pub const SHOP_FILES: [&str; 7] = [
     "refscrapofpackageitem.txt",
     "refpricepolicyofitem.txt",
 ];
+
+/// What the item mall has besides the tables of the stores: its packages, and when
+/// it sells those that it does not always sell (`sro_textdata::mall`).
+const MALL_FILES: [&str; 2] = ["refpackageitem.txt", "refshopitemstockperiod.txt"];
 
 /// The tables of the teleporters, as the client reads them:
 /// the teleporters with their owners and places, the links between them, and
@@ -517,6 +522,7 @@ pub struct RefData {
     /// Weapon type (TypeID4) → its basic attack's skill id.
     basic_skills: HashMap<u8, i32>,
     shops: ShopTable,
+    mall: MallTable,
     teleports: TeleportTable,
     collection_book: CollectionBookTable,
     /// What the monsters stand on; the program reads it ([`Ground::read`]).
@@ -552,6 +558,7 @@ impl Default for RefData {
             skill_names: HashMap::new(),
             basic_skills: HashMap::new(),
             shops: ShopTable::default(),
+            mall: MallTable::default(),
             teleports: TeleportTable::default(),
             collection_book: CollectionBookTable::default(),
             ground: Ground::default(),
@@ -566,7 +573,8 @@ impl RefData {
     /// under `textdata`, `npcpos.txt`, `siegefortress.txt`, `levelgold.txt`,
     /// `leveldata.txt`, `refregion.txt`, `fmntidgroupmapdata.txt`,
     /// `magicoption.txt`, the seven
-    /// files of the stores ([`SHOP_FILES`]), the three of the teleporters
+    /// files of the stores ([`SHOP_FILES`]), the two of the item mall
+    /// ([`MALL_FILES`]), the three of the teleporters
     /// ([`TELEPORT_FILES`]), the two of the collection book
     /// ([`COLLECTION_FILES`]), the eight of the quests ([`QUEST_FILES`]) and, if
     /// the user exported them, those of the nests ([`NEST_FILES`]), of what
@@ -576,6 +584,7 @@ impl RefData {
     pub fn load(textdata: &Path) -> std::io::Result<RefData> {
         let mut data = RefData::default();
         let mut shops: [String; 7] = Default::default();
+        let mut mall: [String; 2] = Default::default();
         let mut teleports: [String; 3] = Default::default();
         let mut collection_book: [String; 2] = Default::default();
         let mut quests: [String; 8] = Default::default();
@@ -619,6 +628,8 @@ impl RefData {
                     .map_err(std::io::Error::other)?;
             } else if let Some(at) = SHOP_FILES.iter().position(|file| *file == name) {
                 shops[at] = decode_textdata(&std::fs::read(&path)?);
+            } else if let Some(at) = MALL_FILES.iter().position(|file| *file == name) {
+                mall[at] = decode_textdata(&std::fs::read(&path)?);
             } else if let Some(at) = TELEPORT_FILES.iter().position(|file| *file == name) {
                 teleports[at] = decode_textdata(&std::fs::read(&path)?);
             } else if let Some(at) = COLLECTION_FILES.iter().position(|file| *file == name) {
@@ -630,6 +641,8 @@ impl RefData {
             }
         }
         data.add_shops(shops.each_ref().map(String::as_str))
+            .map_err(std::io::Error::other)?;
+        data.add_mall([&shops[0], &shops[1], &mall[0], &mall[1]])
             .map_err(std::io::Error::other)?;
         data.add_teleports(teleports.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
@@ -698,6 +711,24 @@ impl RefData {
         Ok(())
     }
 
+    /// The item mall, from the first two tables of [`SHOP_FILES`] and those of
+    /// [`MALL_FILES`]. What its shops sell comes with [`RefData::add_shops`].
+    pub fn add_mall(&mut self, tables: [&str; 4]) -> Result<(), LoadError> {
+        self.mall = MallTable::parse(tables)?;
+        Ok(())
+    }
+
+    /// The packages of the item mall.
+    pub fn mall(&self) -> &MallTable {
+        &self.mall
+    }
+
+    /// What the shop at `place` of the item mall sells. `group` is the id of the
+    /// mall's shop group.
+    pub fn mall_shop(&self, group: u16, place: u8) -> Option<&ShopLayout> {
+        self.shops.store(self.mall.shop(group, place)?)
+    }
+
     /// Whether NPC `npc` has a store.
     pub fn has_store(&self, npc: u32) -> bool {
         let row = self.row(npc);
@@ -707,9 +738,7 @@ impl RefData {
     /// Tab `tab` of NPC `npc`'s store, counted across its pages, as the buy
     /// request counts.
     pub fn shop_tab(&self, npc: u32, tab: u8) -> Option<&ShopTab> {
-        let layout = self.shops.get(self.row(npc)?.code_name())?;
-        let mut tabs = layout.pages.iter().flat_map(|page| &page.tabs);
-        tabs.nth(usize::from(tab))
+        self.shops.get(self.row(npc)?.code_name())?.tab(tab)
     }
 
     /// What slot `slot` of `tab` sells for gold. Goods sold at a plus or for no

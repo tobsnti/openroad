@@ -1,15 +1,43 @@
-//! The silk that pays for what the item mall sells. How much an account has
-//! ([`SilkUpdate`](crate::agent::ingame::SilkUpdate), 0x3153) was captured. What
-//! stands here is as the original's client and server build and read it
-//! `[F OpenVSRO, e404152d5]`.
+//! The item mall and the silk that pays for it. How much silk an account has
+//! ([`SilkUpdate`](crate::agent::ingame::SilkUpdate), 0x3153) is the only one of
+//! these that was captured. The others are as the original's client and server
+//! build and read them `[F OpenVSRO, e404152d5]`.
 
-use crate::Message;
+use crate::agent::inventory::InventoryOperationRequest;
+use crate::{Message, SubKind};
 
 use sro_macro::ByteSize;
 use sro_macro::Deserialize;
 use sro_macro::SerializationError;
 use sro_macro::Serialize;
 use sro_macro_derive::*;
+
+/// Op 24 of 0x7034: buy `quantity` of the good in `slot` of the `tab` of a shop
+/// of the item mall. The answer is
+/// [`BuyFromMall`](crate::agent::inventory::InventoryOperationResult::BuyFromMall).
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct MallBuyRequest {
+    /// The id of the mall's row in `refshopgroup.txt`.
+    pub group: u16,
+    /// The place of the shop among the mall's rows of `refmappingshopgroup.txt`.
+    pub shop: u8,
+    /// Counted across the pages of the shop, as in a buy at an NPC's store.
+    pub tab: u8,
+    pub slot: u8,
+    /// The code name of the package that the client shows there. The server
+    /// refuses the buy if it sells another one there.
+    pub package: String,
+    pub quantity: u16,
+    /// How much of the price is paid with silk points.
+    pub points: u64,
+    /// The package's id. The server goes by its code name.
+    pub package_id: u32,
+}
+
+impl SubKind for MallBuyRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 24;
+}
 
 /// The three kinds of silk an account has, by their byte in [`SilkNotice`]. In
 /// 0x3153 they stand in this order.
@@ -36,4 +64,55 @@ pub struct SilkNotice {
 impl SilkNotice {
     pub const GIFT: u8 = 2;
     pub const POINTS: u8 = 4;
+}
+
+#[cfg(test)]
+mod tests {
+    use bytes::Bytes;
+
+    use super::*;
+    use crate::agent::inventory::{InventoryOperationResponse, InventoryOperationResult};
+
+    /// Witness: the original's client writes these fields in this order and its
+    /// server reads them so [F OpenVSRO, e404152d5].
+    #[test]
+    fn a_buy_names_the_good_and_its_package() {
+        let buy = InventoryOperationRequest::BuyFromMall(MallBuyRequest {
+            group: 1051,
+            shop: 0,
+            tab: 1,
+            slot: 2,
+            package: "PACKAGE_X".to_owned(),
+            quantity: 3,
+            points: 0,
+            package_id: 77062,
+        });
+        let body = Bytes::from(buy.clone());
+        let wire = b"\x18\x1b\x04\x00\x01\x02\x09\x00PACKAGE_X\x03\x00\
+                     \0\0\0\0\0\0\0\0\x06\x2d\x01\x00";
+        assert_eq!(body, wire.as_slice());
+        assert_eq!(InventoryOperationRequest::try_from(body).unwrap(), buy);
+    }
+
+    /// Witness: as the original's server writes it [F OpenVSRO, e404152d5], one
+    /// block for the rent of each slot, 0 for none.
+    #[test]
+    fn a_buy_is_answered_with_the_slots() {
+        let bought = InventoryOperationResponse {
+            result: 1,
+            operation: Some(InventoryOperationResult::BuyFromMall {
+                group: 1051,
+                shop: 0,
+                tab: 1,
+                slot: 2,
+                destinations: vec![13, 15],
+                quantity: 2,
+            }),
+            error: None,
+        };
+        let body = Bytes::from(bought.clone());
+        let wire = b"\x01\x18\x1b\x04\x00\x01\x02\x02\x0d\x0f\x02\x00\0\0\0\0\0\0\0\0";
+        assert_eq!(body, wire.as_slice());
+        assert_eq!(InventoryOperationResponse::try_from(body).unwrap(), bought);
+    }
 }

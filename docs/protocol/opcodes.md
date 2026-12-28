@@ -826,7 +826,11 @@ and one opcode maps to one type.
 
 ## Item mall (`packets/src/agent/mall.rs`)
 
-As the original builds it `[F OpenVSRO, e404152d5]`, no capture.
+A buy in the mall has no opcode of its own: it is sub-op 24 of `0x7034`, `{u16 group, u8 shop,
+u8 tab, u8 slot, u16-length package name, u16 quantity, u64 points, u32 package id}`, answered on
+`0xB034` with `{u16 group, u8 shop, u8 tab, u8 slot, u8 n, n × u8 bag slot, u16 quantity,
+n × rent block}`. The new balance (`0x3153`) comes before it. All of it is
+`[F OpenVSRO, e404152d5]`, no capture.
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|

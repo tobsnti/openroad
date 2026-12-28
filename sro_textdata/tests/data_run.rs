@@ -23,6 +23,7 @@ use sro_textdata::itemkinds::ItemKindRow;
 use sro_textdata::leveldata::Level;
 use sro_textdata::magicoption::MagicOptionRow;
 use sro_textdata::magicoptionassign::MagicOptionAssignRow;
+use sro_textdata::mall::{Package, SalePeriod};
 use sro_textdata::mallmenu::{MallDivision, MallTab};
 use sro_textdata::masterydata::MasteryRow;
 use sro_textdata::nest::{RefAiSkill, RefHive, RefNest, RefObjChar, RefObjCommon, RefTactics};
@@ -115,6 +116,8 @@ fn every_textdata_file_reads() {
         check::<MagicOptionRow>,
         check::<MagicOptionAssignRow>,
         check::<MallTab>,
+        check::<Package>,
+        check::<SalePeriod>,
         check::<MallDivision>,
         check::<CollectionTheme>,
         check::<CollectionItem>,

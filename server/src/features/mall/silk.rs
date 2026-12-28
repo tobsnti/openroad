@@ -35,6 +35,9 @@ pub(super) struct Grant {
     pub at: u64,
 }
 
+/// The original's refusal of who has too little silk [F OpenVSRO, e404152d5].
+const NOT_ENOUGH_SILK: u16 = 0x1880;
+
 fn purse(world: &World, account: u32) -> Purse {
     let purse = world.state::<Silk>().purses.get(account);
     purse.copied().unwrap_or_default()
@@ -48,6 +51,20 @@ fn tell(world: &mut World, uid: u32) {
     };
     let Purse([own, gift, point]) = purse(world, account);
     world.send(session, Packet::SilkUpdate(SilkUpdate { own, gift, point }));
+}
+
+/// The account that plays the character `uid` pays `price` with its own silk. A
+/// price in silk takes neither gift silk nor points [F OpenVSRO, e404152d5], and
+/// none of the user's data is in those.
+pub(super) fn pay(world: &mut World, uid: u32, price: u64) -> Result<(), u16> {
+    let account = world.jid(uid).ok_or(NOT_ENOUGH_SILK)?;
+    let mut purse = purse(world, account);
+    let own = &mut purse.0[SilkKind::Own as usize];
+    let price = u32::try_from(price).map_err(|_| NOT_ENOUGH_SILK)?;
+    *own = own.checked_sub(price).ok_or(NOT_ENOUGH_SILK)?;
+    world.state_mut::<Silk>().purses.insert(account, purse);
+    tell(world, uid);
+    Ok(())
 }
 
 /// The account that plays the character `uid` gets as much of each [`SilkKind`] as

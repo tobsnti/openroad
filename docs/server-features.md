@@ -751,9 +751,12 @@ a line in the log, a refused one too: `gm: account 1 (level 2) as 17: GoTown: 1 
 ## Silk
 
 Silk pays for what the item mall sells. An account has three kinds of it, its own, gift silk and
-points, in the table `mall_silk` (`server/src/features/mall/`). No money buys it: the admin command
+points, in the table `mall_silk`. No money buys it: the admin command
 `silk <uid> <own> <gift> <points>` grants it to the account of a character in the game, whose client
 hears of it at once. All 101 goods of the user's data cost own silk; the other two are only shown.
+
+`server/src/features/mall/` has the silk and the buying (sub-kind 24 of 0x7034). `RefData::mall` says
+what the mall is called on the wire: a buy names a shop by its place in `refmappingshopgroup.txt`.
 
 ## Tests
 
