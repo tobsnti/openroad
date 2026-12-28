@@ -54,6 +54,10 @@ pub enum Value {
     HealMp,
     /// How many percent less MP its skills cost.
     MpSaved,
+    /// By how much the chance of an elixir is better, in a hundred.
+    Luck,
+    /// The percent of its hits on what is no character that its defense does nothing against.
+    Pierce,
     /// The gold of a monster that falls for it.
     Gold,
     /// The share of its damage that each hit of the character and each hit on it has,
@@ -143,7 +147,8 @@ const LESS: [(&str, Value); 2] = [("terd", Value::Parry), ("thrd", Value::Hit)];
 
 /// The blue values of worn items that boost a value, by the tags of their rows, and how
 /// [F OpenVSRO, e404152d5]. STR, INT, HP and MP were captured so [V capture, peer vSRO].
-const BLUE: [(&str, Value, Kind); 11] = [
+/// Those that only a costume has come last.
+const BLUE: [(&str, Value, Kind); 23] = [
     ("bri", Value::PhyBlock, Kind::Fixed),
     ("bri", Value::MagBlock, Kind::Fixed),
     ("cri", Value::Critical, Kind::Fixed),
@@ -155,7 +160,23 @@ const BLUE: [(&str, Value, Kind); 11] = [
     ("int", Value::Intellect, Kind::Fixed),
     ("mp", Value::MaxMp, Kind::Fixed),
     ("str", Value::Strength, Kind::Fixed),
+    ("drua", Value::PhyDamage, Kind::Fixed),
+    ("drua", Value::MagDamage, Kind::Fixed),
+    ("era", Value::Parry, Kind::Percent),
+    ("hpa", Value::MaxHp, Kind::Fixed),
+    ("hprg", Value::HpRegen, Kind::Percent),
+    ("hra", Value::Hit, Kind::Percent),
+    ("inta", Value::Intellect, Kind::Fixed),
+    ("luca", Value::Luck, Kind::Fixed),
+    ("mdia", Value::Pierce, Kind::Fixed),
+    ("mpa", Value::MaxMp, Kind::Fixed),
+    ("mprg", Value::MpRegen, Kind::Percent),
+    ("stra", Value::Strength, Kind::Fixed),
 ];
+
+/// The blue value of a costume by which each hit on its wearer loses so many percent of its
+/// damage [F OpenVSRO, e404152d5].
+const ABSORBS: &str = "dara";
 
 /// The states that a blue value of a worn item is against, by the tag of its row
 /// [F OpenVSRO, e404152d5]. Those of states that nothing brings here are not among them.
@@ -221,6 +242,9 @@ impl Boosts {
         }
         for (_, state) in RESISTS.into_iter().filter(|(tag, _)| row.is(tag)) {
             boosts.resists[state as usize] = u32::from(amount);
+        }
+        if row.is(ABSORBS) {
+            boosts.spared = [f32::from(amount); 2];
         }
         boosts
     }

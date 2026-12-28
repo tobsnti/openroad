@@ -178,6 +178,12 @@ impl MagicOptionRow {
         amounts.map(|amount| amount as u16).collect()
     }
 
+    /// How much of it a smith gives a costume: from the second of the amounts to the third
+    /// [F OpenVSRO, e404152d5], and the two are the same for all that a costume can have.
+    pub fn of_a_costume(&self) -> u16 {
+        self.amounts[1] as u16
+    }
+
     /// By how many percent an `amount` of it raises or lowers the durability its item has
     /// at most. An item that nobody can repair has much more, whatever its amount
     /// [F OpenVSRO, e404152d5].

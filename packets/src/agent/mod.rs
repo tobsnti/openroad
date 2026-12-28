@@ -23,6 +23,7 @@ pub mod job;
 pub mod letter;
 pub mod lobby;
 pub mod mall;
+pub mod magic_option;
 pub mod market;
 pub mod party;
 pub mod pet;
@@ -68,6 +69,7 @@ pub mod prelude {
     pub use crate::agent::letter::*;
     pub use crate::agent::lobby::*;
     pub use crate::agent::mall::*;
+    pub use crate::agent::magic_option::*;
     pub use crate::agent::market::*;
     pub use crate::agent::party::*;
     pub use crate::agent::pet::*;

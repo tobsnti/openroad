@@ -1290,7 +1290,11 @@ impl InventoryOperationResult {
 }
 
 /// An item from its slot and the rest of its record, as [`record`] splits it.
-fn read_record(slot: u8, tail: &Bytes, resolver: &impl ItemClassResolver) -> Option<InventoryItem> {
+pub(super) fn read_record(
+    slot: u8,
+    tail: &Bytes,
+    resolver: &impl ItemClassResolver,
+) -> Option<InventoryItem> {
     let mut buf = Vec::with_capacity(tail.len() + 1);
     buf.push(slot);
     buf.extend_from_slice(tail);
@@ -1299,7 +1303,10 @@ fn read_record(slot: u8, tail: &Bytes, resolver: &impl ItemClassResolver) -> Opt
 
 /// The slot of `item` and the rest of its record. `None` when its data does not
 /// fit its class.
-fn record(item: &InventoryItem, resolver: &impl ItemClassResolver) -> Option<(u8, Bytes)> {
+pub(super) fn record(
+    item: &InventoryItem,
+    resolver: &impl ItemClassResolver,
+) -> Option<(u8, Bytes)> {
     let mut record = BytesMut::new();
     item.write_with(&mut record, resolver)?;
     let slot = record.get_u8();
