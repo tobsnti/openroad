@@ -108,7 +108,8 @@ fn who_kills_an_innocent_is_a_murderer() {
     assert_eq!(marks(&mut world, cleo), [(a, 2)]);
 
     let a = teleport(&mut world, ada, 969.0, 1419.0);
-    let own = own_record(&world, &frames(&mut world, ada));
+    let entered = frames(&mut world, ada);
+    let own = own_record(&world, &entered);
     let stats = own.stats.unwrap();
     let counted = (stats.pk_penalty, stats.daily_pk, stats.total_pk);
     assert_eq!(counted, (1200, 1, 1));
@@ -232,7 +233,9 @@ fn a_murderer_works_off_its_points() {
         guilty(&mut world, a, 100);
         frames(&mut world, ada);
         let mob = world.monsters().next().unwrap().0;
-        world.act(|world| slay(world, Some(a), mob));
+        world.act(|world| {
+            slay(world, Some(a), mob);
+        });
         assert_eq!(world.guilt(a).points, left);
         let points = (0x30CD, left.to_le_bytes().to_vec());
         assert!(frames(&mut world, ada).contains(&points));
