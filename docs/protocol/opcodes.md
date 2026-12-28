@@ -625,17 +625,34 @@ resolver-taking accessors — no derive list mode can express either half.
 | `0x70B3` | StallTalkRequest | C→S | wired | the owner's uid; answered by `0xB0B3` |
 | `0x70B4` | StallBuyRequest | C→S | wired | one slot byte |
 | `0x70B5` | StallLeaveRequest | C→S | wired | empty body |
-| `0x70BA` | StallUpdateRequest | C→S | wired | derived enum over the update type; trailing `unknown0` on the item types and State only |
+| `0x70BA` | StallUpdateRequest | C→S | wired | derived enum over the update type; a trailing `u16` on the item types and State only, with which State asks for a place in the stall network |
 | `0xB0B1` | StallCreateResponse | S→C | wired | `result == 2` carries a u16 error code |
 | `0xB0B2` | StallDestroyResponse | S→C | wired | same result/error shape |
 | `0xB0B4` | StallBuyResponse | S→C | wired | slot on success, u16 error otherwise (branches on `!= 1`) |
 | `0xB0B5` | StallLeaveResponse | S→C | wired | the result byte, then the code after `02` |
 | `0xB0BA` | StallUpdateResponse | S→C | experimental | per-type body after `01`, the code after `02`; add/remove carry the whole listing as raw rows |
-| `0x30B7` | StallEntityAction | S→C | experimental | enter/exit carry a viewer id; buy carries the buyer and the remaining listing |
+| `0x30B7` | StallEntityAction | S→C | experimental | enter/exit carry a viewer id; buy (3, or 4 through the stall network) carries the buyer and the remaining listing |
 | `0x30B8` | EntityStallCreate | S→C | wired | uid + title + decoration id |
 | `0x30B9` | EntityStallDestroy | S→C | wired | uid, then a u16 the original reads too |
 | `0x30BB` | EntityStallTitleUpdate | S→C | wired | title edits arrive here, not on 0xB0BA |
 | `0xB0B3` | StallTalkResponse | S→C | experimental | the viewer's snapshot on entering a stall: header, the listing as raw rows, then the viewer id list (#759) |
+
+### Stall network (`packets/src/agent/stall_network.rs`)
+
+From anywhere in a town a character searches what all stalls in the network sell, and buys it
+without going there. The layouts are the ones the original client builds and reads
+`[F OpenVSRO, e404152d5]`; no capture has one of them. What a server of the original answers is
+not known: OpenVSRO has no reader for the three requests.
+
+| opcode | type | dir | status | notes |
+|---|---|---|---|---|
+| `0x7461` | StallNetworkSearchRequest | C→S | experimental | search, or turn the page of the last search: step, page from 0, kind, grade |
+| `0xB461` | StallNetworkSearchResponse | S→C | experimental | a page of at most 15 goods, each with its item, stall, seller's name, slot, pieces, level, price and number |
+| `0x7462` | StallNetworkLeaveRequest | C→S | experimental | empty: the window closed after a search |
+| `0x7463` | StallNetworkBuyRequest | C→S | experimental | a found good, every field as the search said it |
+| `0xB463` | StallNetworkBuyResponse | S→C | experimental | `1`, or `2` and a `u16` code |
+
+The client reads the one byte of `0xB462` and does nothing with it, so this server sends none.
 
 ## Jobs
 
@@ -707,8 +724,10 @@ fetches the gold. The empty request `0x750E` and its answer `01 00` are captured
 | `0x750B` | ConsignmentSettleRequest | C→S | experimental | the numbers of the sold goods whose gold is fetched |
 | `0xB50B` | ConsignmentSettleResponse | S→C | experimental | those numbers |
 
-The empty `0x7507` tells that the client closed its window. The original server has no reader
-for it, and neither has this one.
+The empty `0x7507` tells that the client closed its window. In the original server it ends the
+market search, an occupation in which a character neither walks nor opens a stall, and is
+answered with `0xB507` and a `1` `[F OpenVSRO, e404152d5: CGObjPC::OnOpenMarketSearchEndReq]`.
+This server has no such occupation, so it has no reader for it, and this client sends none.
 
 ## Friends (`packets/src/agent/friend.rs`)
 

@@ -612,10 +612,12 @@ mod test {
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::hud::inventory::model::InventoryState;
     use crate::plugins::hud::stall::model::{self, StallRow};
+    use crate::plugins::hud::stall::network_question::NetworkQuestion;
     use crate::plugins::hud::stall::stock::{StallCarry, StockTarget};
     use crate::plugins::hud::storage::model::StorageHoveredItem;
     use crate::plugins::hud::window_smoke::click;
     use crate::plugins::textdata::ClientItemData;
+    use crate::plugins::world_origin::WorldOrigin;
 
     #[test]
     fn the_tooltip_is_about_the_good_under_the_pointer() {
@@ -661,6 +663,8 @@ mod test {
         .init_asset::<Image>()
         .init_resource::<Tables>()
         .init_resource::<StallWording>()
+        .init_resource::<NetworkQuestion>()
+        .init_resource::<WorldOrigin>()
         .insert_resource(FontAssets {
             one: Handle::default(),
             two: Handle::default(),

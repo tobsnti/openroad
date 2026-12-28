@@ -825,7 +825,7 @@ impl ClientWorldMap {
 /// `regioninfo.txt` x `effectenvsnd.txt` — which zone a region id belongs to
 /// and what that zone sounds like (EP-22.1). Playback lives elsewhere.
 #[derive(Default)]
-pub struct ClientZoneSounds(Option<ZoneSoundTable>);
+pub struct ClientZoneSounds(pub(crate) Option<ZoneSoundTable>);
 
 // Consumed by the playback half (#771).
 #[allow(dead_code)]
