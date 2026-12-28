@@ -7,6 +7,7 @@ mod berserk;
 pub(crate) mod buff;
 mod capes;
 mod chat;
+mod collection;
 pub(crate) mod combat;
 mod consignment;
 mod cos;
@@ -50,6 +51,7 @@ fn register(r: &mut Registrar) {
     capes::register(r);
     casting::register(r);
     chat::register(r);
+    collection::register(r);
     combat::register(r);
     companion::register(r);
     consignment::register(r);
