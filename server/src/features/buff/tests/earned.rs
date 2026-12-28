@@ -43,7 +43,7 @@ fn an_earned_buff_runs_until_it_is_not_earned_any_more() {
     let (mut world, session, hero, told) = rich();
     assert_eq!(told, [0xB0BD, 0x30D0]);
     send(&mut world, session, cancel(12001, None));
-    assert_eq!(in_a_second(&mut world, session), []);
+    assert_eq!(in_a_second(&mut world, session), [0; 0]);
     world.player_mut(hero).unwrap().character.gold = 0;
     assert_eq!(in_a_second(&mut world, session), [0xB072, 0x30D0]);
 }
@@ -52,5 +52,5 @@ fn an_earned_buff_runs_until_it_is_not_earned_any_more() {
 fn an_earned_buff_outlives_who_has_it() {
     let (mut world, session, hero, _) = rich();
     kill(&mut world, hero);
-    assert_eq!(in_a_second(&mut world, session), []);
+    assert_eq!(in_a_second(&mut world, session), [0; 0]);
 }

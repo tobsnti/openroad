@@ -12,4 +12,4 @@ pub(crate) use super::operation::{
 };
 pub(crate) use super::storing::{stored_items, Stored};
 pub(crate) use super::taking::{held, take, tell_left, TAKEN};
-pub(crate) use super::wearing::{exchange, fits};
+pub(crate) use super::wearing::{exchange, fits, strip};

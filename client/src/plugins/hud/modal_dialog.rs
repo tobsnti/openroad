@@ -28,13 +28,16 @@ use bevy::ecs::system::SystemParam;
 use bevy::input_focus::AutoFocus;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::text::{EditableText, TextCursorStyle};
+use bevy::text::{EditableText, LineHeight, TextCursorStyle};
 use bevy::ui::{InteractionDisabled, UiTargetCamera};
 use bevy::ui_widgets::{Button, TextInput};
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::hud::focus::{HudDialog, HudWindow};
-use crate::plugins::hud::game_window::{abs_node, art_piece, edge_image_mode, spawn_box_grip};
+use crate::plugins::hud::game_window::{
+    abs_node, art_piece, edge_image_mode, spawn_box_grip, text_line,
+};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::textdata::Tables;
@@ -262,6 +265,13 @@ const GROUND_DDJ: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_b.ddj";
 const BUTTON_DDJ: &str = "media://interface/ifcommon/com_button.ddj";
 const GREY_BUTTON_DDJ: &str = "media://interface/ifcommon/com_button_disable.ddj";
 const BUTTON_TEXT: Color = Color::srgb(1.0, 245.0 / 255.0, 218.0 / 255.0);
+/// The `FontIndex` of all that the original writes in its boxes.
+const FONT_INDEX: usize = 0;
+
+/// The size of the words in a box on the screen.
+pub(super) fn text_size() -> f32 {
+    text_px(font_index_px(FONT_INDEX), hud_scale())
+}
 
 /// The places and the title of a box.
 pub struct BoxPlan {
@@ -287,7 +297,7 @@ pub struct BoxButton {
 pub struct BoxBuilder<'w, 's> {
     pub asset_server: Res<'w, AssetServer>,
     tables: Res<'w, Tables>,
-    fonts: Res<'w, FontAssets>,
+    pub fonts: Res<'w, FontAssets>,
     cameras: Query<'w, 's, Entity, With<Camera2d>>,
 }
 
@@ -348,7 +358,7 @@ impl BoxBuilder<'_, '_> {
 
     /// A button with the text of `key`.
     pub fn button(&self, area: Area, key: &str, english: &str) -> impl Bundle {
-        let inside = (0.0, 6.0, area.2, 12.0);
+        let inside = (0.0, 0.0, area.2, area.3);
         let text = self.text(key, english);
         let label = self.label(inside, text, BUTTON_TEXT, Justify::Center);
         (
@@ -383,11 +393,13 @@ impl BoxBuilder<'_, '_> {
         self.tables.ui_strings.get_or(key, english).to_string()
     }
 
+    /// One line of text in the middle of its area.
     pub fn label(&self, area: Area, text: String, color: Color, justify: Justify) -> impl Bundle {
-        (plate_node(area), self.words(text, color, justify))
+        let line = text_line(&self.fonts, FONT_INDEX, justify, area);
+        (Text::new(text), TextColor(color), line)
     }
 
-    /// A label without its place.
+    /// Text without its place, which wraps where it has to.
     pub fn words(&self, text: String, color: Color, justify: Justify) -> impl Bundle {
         (
             Text::new(text),
@@ -415,7 +427,7 @@ impl BoxBuilder<'_, '_> {
                 ..default()
             },
             plate_node(area),
-            self.font(),
+            (self.font(), LineHeight::Px(text_size())),
             TextColor(Color::WHITE),
             TextLayout::justify(justify),
             TextCursorStyle {
@@ -428,7 +440,7 @@ impl BoxBuilder<'_, '_> {
     fn font(&self) -> TextFont {
         TextFont {
             font: self.fonts.nine.clone().into(),
-            font_size: FontSize::Px(text_px(9.0, hud_scale())),
+            font_size: FontSize::Px(text_size()),
             ..default()
         }
     }

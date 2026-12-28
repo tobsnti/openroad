@@ -11,7 +11,7 @@ use crate::features::testing::enter;
 
 /// Hero, Kiro and Rin, the first `count` of them, are each the master of a guild at
 /// level 2: 1, `OpenRoad`, 2, `Wolves`, and 3, `Ravens`.
-fn masters(count: usize) -> (World, [(SessionId, u32); 3], u32) {
+pub(super) fn masters(count: usize) -> (World, [(SessionId, u32); 3], u32) {
     let (mut world, cast, npc) = guild();
     for (at, name) in ["OpenRoad", "Wolves", "Ravens"].into_iter().enumerate() {
         if (1..count).contains(&at) {

@@ -247,7 +247,7 @@ impl World {
     /// [F OpenVSRO, e404152d5]. The original also says it right after the record that has
     /// said so.
     pub(crate) fn tell_owner_job(&mut self, owner: u32) {
-        let job = job_of(self, owner);
+        let job = job_state(job_of(self, owner));
         let own = self.companions_of(owner);
         let own = own.filter(|(_, companion)| companion.kind != CosKind::GrabPet);
         for uid in own.map(|(uid, _)| uid).collect::<Vec<_>>() {
@@ -292,20 +292,20 @@ fn walk_on(world: &mut World) {
 }
 
 /// What the record of a COS says of its owner, the character `uid`: its name, which is
-/// its alias in the suit of a job, that job, whether it is a murderer, which the record
-/// of a grab pet leaves out, and its unique id [F OpenVSRO, e404152d5].
+/// its alias in the suit of a job, that job, its [`Mark`](packets::agent::murder::Mark),
+/// which the record of a grab pet leaves out, and its unique id [F OpenVSRO, e404152d5].
 pub(crate) fn owned(
     world: &World,
     kind: CosKind,
     uid: u32,
     owner: Option<&SpawnedEntity>,
 ) -> SpawnKind {
-    let murderer = (kind != CosKind::GrabPet).then_some(0);
+    let mark = (kind != CosKind::GrabPet).then(|| world.guilt(uid).mark as u8);
     SpawnKind::Cos {
         kind,
         pet_name: None,
         owner_name: owner.and_then(|owner| owner.name.clone()),
-        owner_bytes: Some((job_state(job_of(world, uid)), murderer, None)),
+        owner_bytes: Some((job_state(job_of(world, uid)), mark, None)),
         owner_uid: Some(uid),
     }
 }

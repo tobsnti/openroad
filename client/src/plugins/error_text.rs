@@ -37,6 +37,7 @@ pub enum Refusal {
     Ride(u16),
     Cape(u16),
     Job(u16),
+    Notice(u16),
     Consignment(u16),
     Academy(u16),
     MagicOption(u16),
@@ -62,6 +63,7 @@ impl Refusal {
             Refusal::Ride(code) => (RIDE, code),
             Refusal::Cape(code) => (CAPE, code),
             Refusal::Job(code) => (JOB, code),
+            Refusal::Notice(code) => (NOTICE, code),
             Refusal::Consignment(code) => (CONSIGNMENT, code),
             Refusal::Academy(code) => (ACADEMY, code),
             Refusal::MagicOption(code) => (MAGIC_OPTION, code),
@@ -75,13 +77,18 @@ impl Refusal {
     }
 }
 
-/// Where the original shows a refusal: as a system message, as a notice over
-/// the world, or as both [F OpenVSRO, e404152d5].
+/// Where the original shows a refusal, or what happened to the player: as a
+/// system message, as a notice over the world, or as both
+/// [F OpenVSRO, e404152d5].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shown {
     Line,
     Notice,
     Both,
+    /// In a box to confirm. No refusal of this file has one.
+    Alarm,
+    /// In the same box, under the title of the answers to what the player did.
+    Confirmation,
 }
 
 /// One code of a category: its place, its `textuisystem` key and the English
@@ -432,6 +439,18 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Cannot collect quest items anymore since requirements for completion have been met.",
     },
     ErrorRow {
+        code: 0x1875,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_MURDERER_CANT_USE_PORTAL_SCROLL",
+        fallback: "Cannot use return scroll with murderer status.",
+    },
+    ErrorRow {
+        code: 0x1876,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_MURDERER_CANT_SUMMON_VEHICLE",
+        fallback: "Cannot use a transport with murderer status.",
+    },
+    ErrorRow {
         code: 0x1878,
         shown: Shown::Both,
         key: "UIIT_MSG_COS_CAN_NOT_CREATE_BATTLE",
@@ -661,6 +680,12 @@ const INTERACTION: &[ErrorRow] = &[
         fallback: "Cannot transport because your level is too low.",
     },
     ErrorRow {
+        code: 0x1C16,
+        shown: Shown::Both,
+        key: "UIIT_MSG_INTERACTION_FAIL_MURDERER_CAN_USE_PORTAL_STRUCTURE",
+        fallback: "Cannot teleport through the dimensional gate with murderer status.",
+    },
+    ErrorRow {
         code: 0x1C18,
         shown: Shown::Both,
         key: "UIIT_INTERACTION_FAIL_ONLY_ROBBER_CAN_TELEPORT_TO_THIEFDEN",
@@ -754,6 +779,31 @@ const SKILL_USE: &[ErrorRow] = &[
         shown: Shown::Notice,
         key: "UIIT_SKILL_USE_FAIL_NOTENOUGHHP",
         fallback: "Cannot use due to insufficient HP",
+    },
+    ErrorRow {
+        code: 0x3014,
+        shown: Shown::Line,
+        key: "UIIT_MSG_SKILL_USE_FAIL_DAILY_PKLIMIT_EXCEEDED",
+        fallback:
+            "Cannot attack first because you have exceeded the daily cumulative PK(15 point)limit.",
+    },
+    ErrorRow {
+        code: 0x3015,
+        shown: Shown::Line,
+        key: "UIIT_MSG_SKILL_USE_FAIL_TOTAL_PKLIMIT_EXCEEDED",
+        fallback: "Cannot attack the opponent due to high murderer reputation.",
+    },
+    ErrorRow {
+        code: 0x3016,
+        shown: Shown::Line,
+        key: "UIIT_MSG_SKILL_USE_FAIL_YOUR_LEVEL_TOO_LOW_TO_PK",
+        fallback: "Cannot PK at your level.",
+    },
+    ErrorRow {
+        code: 0x3017,
+        shown: Shown::Line,
+        key: "UIIT_MSG_SKILL_USE_FAIL_TARGET_LEVEL_TOO_LOW_TO_PK",
+        fallback: "Cannot attack because your level is too low.",
     },
     ErrorRow {
         code: 0x3018,
@@ -1250,10 +1300,46 @@ const GUILD: &[ErrorRow] = &[
         fallback: "You are the leader of the guild and you cannot be banned",
     },
     ErrorRow {
+        code: 0x4C3A,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILDWARERR_ENEMYGUILD",
+        fallback: "The selected guild and you are already in hostile relationship.",
+    },
+    ErrorRow {
         code: 0x4C3D,
         shown: Shown::Both,
         key: "UIIT_MSG_GUILD_PENALTY",
         fallback: "Currently, this user is not allowed to join a guild.",
+    },
+    ErrorRow {
+        code: 0x4C3E,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILDWARERR_MAX_HOSTILE_GUILD",
+        fallback: "Can not make more hostile guild.",
+    },
+    ErrorRow {
+        code: 0x4C3F,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILDWARERR_TARGET_MAX_HOSTILE_GUILD",
+        fallback: "Opposite guild can not make more hostile guilds.",
+    },
+    ErrorRow {
+        code: 0x4C41,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILDWARERR_ALLYGUILD",
+        fallback: "The selected guild is your ally, so you can't be hostile against it.",
+    },
+    ErrorRow {
+        code: 0x4C42,
+        shown: Shown::Both,
+        key: "UIIT_MSG_QUESTION_GUILD_RESPECT_ALLY_NOTALLY",
+        fallback: "Cannot propose an alliance to a hostile guild.",
+    },
+    ErrorRow {
+        code: 0x4C46,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_ERROR_BREAK_WAR",
+        fallback: "Cannot disband the guild during a war",
     },
     ErrorRow {
         code: 0x4C4A,
@@ -1267,6 +1353,18 @@ const GUILD: &[ErrorRow] = &[
         key: "UIIT_MSG_GUILD_UNION_CHAT_FULL",
         fallback: "Max allowed number of union chatting privileges is full.",
     },
+    ErrorRow {
+        code: GUILD_NICKNAME_NOT_ALLOWED,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_ERROR_NAME_GRANT_SPECIAL_LETTER",
+        fallback: "The current name is invalid because it includes special or invalid letters",
+    },
+    ErrorRow {
+        code: 0x4C60,
+        shown: Shown::Both,
+        key: "UIIT_STT_ERR_COMMON_TOO_FAR",
+        fallback: "The object is too far.",
+    },
 ];
 
 /// Nobody answered the question into a guild in time.
@@ -1277,6 +1375,11 @@ pub const GUILD_NAME_LENGTH: u16 = 0x4C18;
 pub const GUILD_NAME_NOT_ALLOWED: u16 = 0x4C19;
 pub const GUILD_NOT_PERMITTED: u16 = 0x4C1E;
 pub const GUILD_HIGHEST_LEVEL: u16 = 0x4C21;
+/// The master that declares a war has not the gold it wants to lay down, which a
+/// box tells it in two lines (`net::guild::war`).
+pub const GUILD_NO_STAKE: u16 = 0x4C43;
+/// A nickname has more than 12 letters, or some that no name may have.
+pub const GUILD_NICKNAME_NOT_ALLOWED: u16 = 0x4C4D;
 
 /// Category 25 — an object action refused by a failed 0xB074. The original's
 /// client lets the player follow while a transport is out; the server refuses
@@ -1467,6 +1570,48 @@ const CAPE: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MGS_ERR_FRPVP_CHANGE_TEAM",
         fallback: "Cannot change teams right now.",
+    },
+];
+
+/// Category 17: a notice of the server that is only a code, by 0x300C [F OpenVSRO,
+/// e404152d5].
+const NOTICE: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x0C01,
+        shown: Shown::Line,
+        key: "UIIT_MSG_JSERR_ROBBER_CANT_ENTER_TOWN_WITH_CART",
+        fallback: "Under thief status, you are not allowed to trade stolen goods in the towns.",
+    },
+    ErrorRow {
+        code: 0x0C03,
+        shown: Shown::Line,
+        key: "UIIT_MSG_JSERR_PREVIOUS_TELEPORT_WORKING",
+        fallback:
+            "Cannot enter the dungeon because the previously used teleport is wating for you.",
+    },
+    ErrorRow {
+        code: 0x0C04,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COS_CAN_NOT_ENTER_DUNGEON",
+        fallback: "Cannot enter the dungeon while being on a vehicle to move or transport.",
+    },
+    ErrorRow {
+        code: 0x0C08,
+        shown: Shown::Both,
+        key: "UIIT_MSG_SPECIALTY_ANNOUNCE_SELL_READY",
+        fallback: "Special trader shops with Bargain goods will start in 30 minutes.",
+    },
+    ErrorRow {
+        code: 0x0C09,
+        shown: Shown::Both,
+        key: "UIIT_MSG_SPECIALTY_ANNOUNCE_SELL_START",
+        fallback: "Special trader shops with Bargain goods has started.",
+    },
+    ErrorRow {
+        code: 0x0C0A,
+        shown: Shown::Both,
+        key: "UIIT_MSG_SPECIALTY_ANNOUNCE_SELL_END",
+        fallback: "Special trader shops with Bargain goods has ended.",
     },
 ];
 

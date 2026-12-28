@@ -465,7 +465,7 @@ pub(crate) fn character(world: &World, uid: u32, p: &Player) -> SpawnedEntity {
                 between_lists: 5,
                 job: 0,
                 job_level: 1,
-                after_job: 0,
+                mark: 0,
                 fighting: 0,
                 before_mode: 0,
                 trade_stage: 0,
