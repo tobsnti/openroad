@@ -224,6 +224,11 @@ impl ClientSkillData {
 pub struct ClientSkillEffects(Option<SkillEffectTable>);
 
 impl ClientSkillEffects {
+    #[cfg(test)]
+    pub(crate) fn from_table(table: SkillEffectTable) -> Self {
+        Self(Some(table))
+    }
+
     /// A sheet with these emissions, each by its code name, its phase, its file and its bone.
     #[cfg(test)]
     pub(crate) fn from_emissions(emissions: &[[&str; 4]]) -> Self {
@@ -244,7 +249,7 @@ impl ClientSkillEffects {
         sheet.extend(emissions.iter().map(|[of, phase, file, bone]| {
             row(28, &[(1, of), (2, phase), (18, file), (19, bone)])
         }));
-        Self(Some(parse_skilleffect(&sheet.join("\n")).unwrap()))
+        Self::from_table(parse_skilleffect(&sheet.join("\n")).unwrap())
     }
 
     /// Animation binding + effect emissions for a skill's basic-group
