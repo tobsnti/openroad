@@ -110,7 +110,6 @@ fn too_little(currency: ShopCurrency) -> u16 {
     match currency {
         ShopCurrency::Silk => 0x1880,
         ShopCurrency::GuildPoints => 0x18C4,
-        ShopCurrency::HonorPoints => 0x18D4,
         ShopCurrency::ArenaCoins => 0x184D,
         _ => 0x184A,
     }
