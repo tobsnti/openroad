@@ -3453,6 +3453,7 @@ mod test {
                 let popup = test_popup(0.0, false, false);
                 world.write_message(AttackSwing {
                     owner,
+                    skill: None,
                     popups: vec![QueuedPopup {
                         hit_index: 0,
                         popup,

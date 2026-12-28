@@ -12,6 +12,7 @@
 use bevy::prelude::*;
 
 pub mod action_slot;
+mod afterimage;
 mod hit_effects;
 mod hit_sounds;
 mod leap;
@@ -61,6 +62,8 @@ pub struct PickupOrder(pub Entity);
 #[derive(Message)]
 pub struct AttackSwing {
     pub owner: Entity,
+    /// Ref id of the skill the blow is. Until its echo the predicted one has none.
+    pub skill: Option<u32>,
     pub popups: Vec<QueuedPopup>,
     /// Whether to actually (re)start the attack clip.
     ///
@@ -336,7 +339,7 @@ pub struct CombatPlugin;
 
 impl Plugin for CombatPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(orbs::OrbsPlugin)
+        app.add_plugins((orbs::OrbsPlugin, afterimage::plugin))
             .init_resource::<ActiveAttack>()
             .init_resource::<action_slot::ActionSlot>()
             .add_message::<action_slot::ActionRefused>()
@@ -473,6 +476,7 @@ fn send_attack_request(
         ) {
             swings.write(AttackSwing {
                 owner: player,
+                skill: None,
                 popups: Vec::new(),
                 replay_clip: true,
                 waited: false,
@@ -1051,6 +1055,7 @@ fn on_object_action_update(
                     && predicted.claim_auto_attack_echo(time.elapsed_secs_f64());
                 let attack = AttackSwing {
                     owner,
+                    skill: Some(*skill_id),
                     popups: queued,
                     replay_clip: !echo,
                     waited: false,
