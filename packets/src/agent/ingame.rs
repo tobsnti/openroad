@@ -4375,7 +4375,7 @@ mod test {
         assert_eq!(monster.safe_trades(), None);
 
         for of_town in [&[][..], &[0, 0]] {
-            let tail = [&[0, 2, 1, 12, 0], of_town, &[0, 8, 3]].concat();
+            let tail = [&[0, 2, 1, 12, 0][..], of_town, &[0, 8, 3]].concat();
             let to_trader = SelectEntityResponse {
                 result: 1,
                 unique_id: 7,
