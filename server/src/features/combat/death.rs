@@ -258,12 +258,7 @@ pub(super) fn offer(world: &mut World, by: u32, uid: u32, revival: &Revival) {
         mp: gives(1, max_mp),
         exp: penalty::part(world, uid, revival.exp),
     };
-    let petition = InvitePetition {
-        petition: PETITION_RESURRECTION,
-        unique_id: by,
-        setup: None,
-        academy_text: None,
-    };
+    let petition = InvitePetition::new(PETITION_RESURRECTION, by);
     if question::ask(world, uid, petition, answered).is_ok() {
         world.state_mut::<Risen>().offered.insert(uid, offer);
     }

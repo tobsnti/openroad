@@ -3966,6 +3966,16 @@ pub struct InvitePetition {
 }
 
 impl InvitePetition {
+    /// What every kind says. A party, an academy and a war say more.
+    pub fn new(petition: u8, unique_id: u32) -> Self {
+        Self {
+            petition,
+            unique_id,
+            setup: None,
+            academy_text: None,
+        }
+    }
+
     pub fn is_party(&self) -> bool {
         matches!(
             self.petition,
@@ -4017,12 +4027,7 @@ impl TryFrom<Bytes> for InvitePetition {
         let mut r = Reader::new(&value);
         let petition = r.u8()?;
         let unique_id = r.u32()?;
-        let mut invite = InvitePetition {
-            petition,
-            unique_id,
-            setup: None,
-            academy_text: None,
-        };
+        let mut invite = InvitePetition::new(petition, unique_id);
         // the setup byte is party-only; tolerate its absence rather than fail
         if invite.is_party() {
             invite.setup = r.u8().ok();
