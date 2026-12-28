@@ -433,10 +433,14 @@ fn a_job_outlives_the_server_and_goes_with_the_character() {
     let uid = world.uid(hero).unwrap();
     let shown = record(&mut world, kiro, uid);
     assert_eq!(shown.name.as_deref(), Some("Fox"));
-    let SpawnKind::Player { bytes, .. } = shown.kind else {
+    let SpawnKind::Player {
+        bytes, equipment, ..
+    } = shown.kind
+    else {
         panic!("a player");
     };
     assert_eq!((bytes.job, bytes.job_level), (1, 1));
+    assert_eq!(equipment, [(TRADERS_SUIT, 0)]);
 
     let character = world.player(uid).unwrap().character.clone();
     world.disconnect(hero);
