@@ -49,7 +49,9 @@
 //! without that, one press would confirm the dialog *and* drop the player into
 //! the chat input, the exact double-consumption `EscConsumed` exists to stop.
 
-use bevy::input_focus::tab_navigation::{TabIndex, TabNavigationPlugin};
+use bevy::ecs::system::SystemParam;
+use bevy::input_focus::tab_navigation::{TabGroup, TabIndex, TabNavigationPlugin};
+use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy::text::EditableText;
 use bevy::ui::ComputedStackIndex;
@@ -127,6 +129,31 @@ pub enum FocusSystems {
     Confirm,
     /// Escape closes the focused window.
     Close,
+}
+
+/// Whether a field has the keyboard: the focus is on a living text field, or on
+/// something inside an open modal tab group. A shortcut on a key a field also
+/// uses (Tab) yields then. Narrower than "anything has the focus": a clicked
+/// button keeps the focus until the next click, and that must not hold a key.
+#[derive(SystemParam)]
+pub struct FieldFocus<'w, 's> {
+    focus: Option<Res<'w, InputFocus>>,
+    fields: Query<'w, 's, (), With<EditableText>>,
+    groups: Query<'w, 's, &'static TabGroup>,
+    parents: Query<'w, 's, &'static ChildOf>,
+}
+
+impl FieldFocus<'_, '_> {
+    pub fn holds_keys(&self) -> bool {
+        let Some(focused) = self.focus.as_ref().and_then(|focus| focus.get()) else {
+            return false;
+        };
+        let modal = |entity| self.groups.get(entity).is_ok_and(|group| group.modal);
+        self.fields.contains(focused)
+            || std::iter::once(focused)
+                .chain(self.parents.iter_ancestors(focused))
+                .any(modal)
+    }
 }
 
 /// True on the frame Escape went down. The one place that names the key, so a

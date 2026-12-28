@@ -1299,7 +1299,7 @@ pub fn berserk_hotkey(
     keys: Res<ButtonInput<KeyCode>>,
     options: Res<GameOptions>,
     chat: Option<Res<ChatState>>,
-    focus: Option<Res<bevy::input_focus::InputFocus>>,
+    field: crate::plugins::hud::focus::FieldFocus,
     vitals: Res<PlayerVitals>,
     out: NetOut,
 ) {
@@ -1307,9 +1307,8 @@ pub fn berserk_hotkey(
         .key_for(KEY_BERSERKER_MODE)
         .is_some_and(|key| keys.just_pressed(key));
     // Tab is also the key that moves the focus through a window's fields
-    // (`sro_ui::focus`): while something has the focus, the press is its.
-    let typing = chat.is_some_and(|chat| chat.input_open)
-        || focus.is_some_and(|focus| focus.get().is_some());
+    // (`sro_ui::focus`): while a field has the keyboard, the press is its.
+    let typing = chat.is_some_and(|chat| chat.input_open) || field.holds_keys();
     if !berserk_hotkey_fires(vitals.berserk_pips, pressed, typing) {
         return;
     }
@@ -1789,6 +1788,31 @@ mod tests {
     /// Red controls for the two inputs that are not the gauge: no press means
     /// no packet, and the key never fires while the chat line is open — the
     /// same rule every other shortcut follows (`cos_command.rs`).
+    #[test]
+    fn closing_the_window_with_the_field_gives_tab_back_to_berserk() {
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::input_focus::tab_navigation::TabGroup;
+        use bevy::input_focus::InputFocus;
+        use bevy::text::EditableText;
+
+        let mut world = World::new();
+        let window = world.spawn(TabGroup::modal()).id();
+        let field = world.spawn((EditableText::new(""), ChildOf(window))).id();
+        let mut focus = InputFocus::default();
+        focus.set(field, bevy::input_focus::FocusCause::Navigated);
+        world.insert_resource(focus);
+        let fires = |world: &mut World| {
+            let typing = world
+                .run_system_once(|field: crate::plugins::hud::focus::FieldFocus| field.holds_keys())
+                .unwrap();
+            berserk_hotkey_fires(BERSERK_FULL_GAUGE, true, typing)
+        };
+        assert!(!fires(&mut world), "Tab belongs to the field");
+        world.despawn(window);
+        // the focus still names the despawned field until Bevy clears it
+        assert!(fires(&mut world), "Tab is berserk again");
+    }
+
     #[test]
     fn the_berserk_key_stays_silent_without_a_press_or_while_typing() {
         assert!(!berserk_hotkey_fires(BERSERK_FULL_GAUGE, false, false));
