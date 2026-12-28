@@ -10,12 +10,15 @@
 //! component, set at spawn for players (packet name) and NPCs/monsters
 //! (localized characterdata name).
 //!
+//! In a crowd larger than the pool the own name, the target's and the nearest ones
+//! are shown. Who is shown keeps his node, whoever comes and goes.
+//!
 //! A player's guild stands over the name. For the others it is the
 //! [`GuildTag`] on them, for the own character the [`GuildRoster`].
 
+use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::ecs::system::SystemParam;
 use bevy::light::NotShadowCaster;
-use bevy::log::warn_once;
 use bevy::mesh::skinning::SkinnedMesh;
 use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings};
 use bevy::prelude::*;
@@ -40,8 +43,12 @@ use crate::plugins::settings::keymap::KEY_VIEW_DROP_ITEM;
 use crate::plugins::settings::options::GameOptions;
 use packets::agent::spawn_reader::GuildTag;
 
-/// Pooled nameplate nodes; labels beyond this many on screen at once are dropped.
+/// Pooled nameplate nodes: this many labels are on screen at once, see
+/// [`Label::rank`] for who has one in a larger crowd.
 const POOL_SIZE: usize = 96;
+/// Who has a slot counts as this much nearer than he is. Two who run side by
+/// side would otherwise take it from each other every frame.
+const KEEPS_SLOT: f32 = 0.9;
 /// How far over the top of a character its name hangs, in world units. **Ours**.
 pub(super) const NAME_GAP: f32 = 5.0;
 /// Label anchor above a ground item (a small pile, not a standing body).
@@ -55,12 +62,11 @@ const MAX_DISTANCE: f32 = 600.0;
 /// client can least afford it. A label reacting to cover ~0.15 s late is not
 /// perceptible; a stutter in a crowded town is.
 const OCCLUSION_REFRESH_SECS: f32 = 0.15;
+/// Most line-of-sight checks in one frame. A full pool at 60 frames a second
+/// is checked every 0.2 s with it, and a larger crowd costs no more.
+const CHECKS_PER_FRAME: usize = 8;
 
 /// Per-entity line-of-sight verdicts and when each is next due for a re-cast.
-///
-/// Refreshes are staggered by entity index so a crowd that spawns together does
-/// not then re-cast together on one frame, which would just move the spike
-/// rather than remove it.
 #[derive(Default)]
 pub struct OcclusionCache {
     /// entity -> (occluded, earliest time to cast again)
@@ -79,9 +85,27 @@ pub struct Occlusion<'w, 's> {
 }
 
 impl OcclusionCache {
-    /// Spread of the refresh deadline across the interval, from the entity id.
-    fn stagger(entity: Entity) -> f32 {
-        (entity.to_bits() % 16) as f32 / 16.0 * OCCLUSION_REFRESH_SECS
+    /// Whose line of sight is checked at `now`: of those who may get a slot,
+    /// who has waited longest. `labels` stand in the order of their rank.
+    fn due(&self, labels: &[Label], now: f32) -> Vec<(Entity, Vec3)> {
+        let mut slots = POOL_SIZE;
+        let mut due = Vec::new();
+        for label in labels {
+            let verdict = self.verdicts.get(&label.entity).copied();
+            let (occluded, since) = verdict.unwrap_or((false, f32::MIN));
+            if since <= now {
+                due.push((since, label.entity, label.head));
+            }
+            slots -= usize::from(!occluded);
+            if slots == 0 {
+                break;
+            }
+        }
+        due.sort_by(|(a, ..), (b, ..)| a.total_cmp(b));
+        due.truncate(CHECKS_PER_FRAME);
+        due.into_iter()
+            .map(|(_, entity, head)| (entity, head))
+            .collect()
     }
 }
 const FONT_SIZE: f32 = 13.0;
@@ -101,6 +125,9 @@ const OPT_GUILD_NAME: u16 = 2014;
 /// One slot of the nameplate pool: the text with the name.
 #[derive(Component)]
 pub struct Nameplate {
+    /// Whose name it is. He keeps the slot while his name is shown: one that
+    /// changes hands has to lay out its texts again.
+    of: Option<Entity>,
     /// What moves with the head.
     anchor: Entity,
     /// The text over the name.
@@ -120,6 +147,12 @@ pub struct NameplateSubLines;
 
 /// What a slot shows this frame.
 struct Label {
+    entity: Entity,
+    /// How far it is from the camera, and 0 for the own name, the target's and
+    /// the one under the cursor. The lowest ranks have the slots.
+    rank: f32,
+    /// The point in the world it hangs at.
+    head: Vec3,
     /// In pixels of the viewport.
     at: Vec2,
     name: String,
@@ -339,7 +372,11 @@ pub fn spawn_nameplate_pool(
             .id();
         let name = commands
             .spawn((
-                Nameplate { anchor, guild },
+                Nameplate {
+                    of: None,
+                    anchor,
+                    guild,
+                },
                 Text::default(),
                 font.clone(),
                 layout,
@@ -377,7 +414,8 @@ pub fn cleanup_nameplates(mut commands: Commands, plates: Query<&Nameplate>) {
 }
 
 /// Project each labelled entity's head into the viewport and drive the pool:
-/// on-screen, in-range labels take a slot; the remainder are hidden.
+/// on-screen, in-range labels take a slot in the order of their rank; the
+/// remainder are hidden.
 pub fn update_nameplates(
     colors: Res<NameplateColors>,
     options: Res<GameOptions>,
@@ -406,7 +444,7 @@ pub fn update_nameplates(
     mut plates: Query<
         (
             Entity,
-            &Nameplate,
+            &mut Nameplate,
             &mut Text,
             &mut TextFont,
             &mut TextColor,
@@ -459,34 +497,34 @@ pub fn update_nameplates(
             .verdicts
             .retain(|_, (_, due)| *due > now - OCCLUSION_REFRESH_SECS * 10.0);
     }
-    let mut occluded = |entity: Entity, world: Vec3| -> bool {
-        if let Some((verdict, due)) = occlusion.verdicts.get(&entity) {
-            if now < *due {
-                return *verdict;
-            }
-        }
+    let mut occluded = |world: Vec3| -> bool {
         let delta = world - cam_pos;
         let distance = delta.length();
         let Ok(direction) = Dir3::new(delta) else {
             return false;
         };
         let settings = MeshRayCastSettings::default().with_filter(&occluder);
-        let verdict = raycast
+        raycast
             .cast_ray(Ray3d::new(cam_pos, direction), &settings)
             .first()
-            .is_some_and(|(_, hit)| hit.distance + 1.0 < distance);
-        occlusion.verdicts.insert(
-            entity,
-            (
-                verdict,
-                now + OCCLUSION_REFRESH_SECS + OcclusionCache::stagger(entity),
-            ),
-        );
-        verdict
+            .is_some_and(|(_, hit)| hit.distance + 1.0 < distance)
     };
 
     // Underline the hovered and selected entities' labels.
     let underlined = |entity: Entity| hovered.0 == Some(entity) || selected.0 == Some(entity);
+
+    let have_slot: EntityHashSet = plates
+        .iter()
+        .filter_map(|(_, plate, ..)| plate.of)
+        .collect();
+    let rank = |entity: Entity, world: Vec3| {
+        let distance = world.distance(cam_pos);
+        match have_slot.contains(&entity) {
+            _ if underlined(entity) => 0.0,
+            true => distance * KEEPS_SLOT,
+            false => distance,
+        }
+    };
 
     let show_guild = toggle_on(&options, OPT_GUILD_NAME);
     let show_dropped_items = drop_item_names_held(&input.keys, &options, input.chat.input_open);
@@ -503,7 +541,7 @@ pub fn update_nameplates(
             .unwrap_or_default()
     };
 
-    let mut visible: Vec<Label> = Vec::new();
+    let mut labels: Vec<Label> = Vec::new();
     for (entity, head, name, kind, unique, guild, stall, cos_owner, drop, seal) in remotes.iter() {
         if Some(entity) == ridden {
             continue;
@@ -527,15 +565,15 @@ pub fn update_nameplates(
         let Some(at) = project(world) else {
             continue;
         };
-        if occluded(entity, world) {
-            continue;
-        }
         let (name, below) = if shows_name {
             (name.0.clone(), sub_lines_text(stall, cos_owner))
         } else {
             default()
         };
-        visible.push(Label {
+        labels.push(Label {
+            entity,
+            rank: rank(entity, world),
+            head: world,
             at,
             name,
             color: label_color(&colors, *kind, unique, drop, seal),
@@ -543,13 +581,9 @@ pub fn update_nameplates(
             below,
             guild,
         });
-        if visible.len() >= POOL_SIZE {
-            warn_once!("nameplates: more than {POOL_SIZE} labels in view, dropping overflow");
-            break;
-        }
     }
-    // our own character's plate, if there's still room (never a hover target)
-    if let (true, Ok((entity, head, name))) = (visible.len() < POOL_SIZE, local.single()) {
+    // our own character's plate (never a hover target)
+    if let Ok((entity, head, name)) = local.single() {
         let guild = guild_over(input.roster.tag(&name.0).as_ref());
         let name = if toggle_on(&options, OPT_OWN_NAME) {
             name.0.clone()
@@ -558,8 +592,11 @@ pub fn update_nameplates(
         };
         let world = head.over(NAME_GAP);
         let at = project(world).filter(|_| !(name.is_empty() && guild.0.is_empty()));
-        if let Some(at) = at.filter(|_| !occluded(entity, world)) {
-            visible.push(Label {
+        if let Some(at) = at {
+            labels.push(Label {
+                entity,
+                rank: 0.0,
+                head: world,
                 at,
                 name,
                 color: colors.local_player,
@@ -570,11 +607,28 @@ pub fn update_nameplates(
         }
     }
 
-    let mut pending = visible.into_iter();
-    for (slot, plate, mut text, mut font, mut color, mut visibility, has_underline) in
+    labels.sort_by(|a, b| a.rank.total_cmp(&b.rank));
+    for (entity, head) in occlusion.due(&labels, now) {
+        let verdict = (occluded(head), now + OCCLUSION_REFRESH_SECS);
+        occlusion.verdicts.insert(entity, verdict);
+    }
+    // who was never looked at waits for his turn
+    labels.retain(|label| matches!(occlusion.verdicts.get(&label.entity), Some((false, _))));
+    labels.truncate(POOL_SIZE);
+
+    let (kept, new): (Vec<_>, Vec<_>) = labels
+        .into_iter()
+        .map(|label| (label.entity, label))
+        .partition(|(entity, _)| have_slot.contains(entity));
+    let mut kept: EntityHashMap<Label> = kept.into_iter().collect();
+    let mut new = new.into_iter().map(|(_, label)| label);
+    for (slot, mut plate, mut text, mut font, mut color, mut visibility, has_underline) in
         plates.iter_mut()
     {
-        let Some(label) = pending.next() else {
+        let label = plate.of.and_then(|entity| kept.remove(&entity));
+        let label = label.or_else(|| new.next());
+        plate.of = label.as_ref().map(|label| label.entity);
+        let Some(label) = label else {
             visibility.set_if_neq(Visibility::Hidden);
             if has_underline {
                 commands.entity(slot).remove::<Underline>();
@@ -656,12 +710,150 @@ pub fn apply_nameplate_colors(
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use bevy::camera::primitives::Aabb;
+    use bevy::camera::{ComputedCameraValues, RenderTargetInfo};
+    use bevy::time::TimeUpdateStrategy;
     use packets::agent::guild_union::UnionData;
 
     use super::*;
     use crate::plugins::config::nameplates::NameplateSettings;
     use crate::plugins::hud::community::guild::test::record;
+    use crate::plugins::hud::window_smoke::hud_app;
     use crate::plugins::net::guild::union::tests::guild;
+
+    /// The HUD with a camera that looks along -z, 50 ms a frame.
+    fn app() -> App {
+        let mut app = hud_app();
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            50,
+        )));
+        app.world_mut().spawn((
+            PlayerCamera,
+            Camera {
+                computed: ComputedCameraValues {
+                    clip_from_view: Mat4::perspective_infinite_reverse_rh(1.0, 1.0, 0.1),
+                    target_info: Some(RenderTargetInfo {
+                        physical_size: UVec2::splat(1000),
+                        scale_factor: 1.0,
+                    }),
+                    ..default()
+                },
+                ..default()
+            },
+            GlobalTransform::default(),
+        ));
+        app
+    }
+
+    /// Somebody this far in front of the camera.
+    fn stand(app: &mut App, name: &str, distance: usize) -> Entity {
+        let at = GlobalTransform::from_translation(Vec3::NEG_Z * distance as f32);
+        let who = (RemoteEntity::Player, DisplayName(name.into()), at);
+        app.world_mut().spawn(who).id()
+    }
+
+    /// The names on screen, and the slot each of them is in.
+    fn names(app: &mut App) -> std::collections::BTreeMap<String, Entity> {
+        let world = app.world_mut();
+        let mut plates = world.query_filtered::<(&Text, Entity, &Visibility), With<Nameplate>>();
+        let shown = plates
+            .iter(world)
+            .filter(|(.., visibility)| **visibility != Visibility::Hidden);
+        shown
+            .map(|(text, slot, _)| (text.0.clone(), slot))
+            .collect()
+    }
+
+    #[test]
+    fn who_is_shown_keeps_his_plate() {
+        let mut app = app();
+        let first = stand(&mut app, "first", 100);
+        stand(&mut app, "second", 110);
+        app.update();
+        let plate = names(&mut app)["second"];
+
+        app.world_mut().entity_mut(first).despawn();
+        app.update();
+        let shown = names(&mut app);
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown["second"], plate);
+    }
+
+    #[test]
+    fn in_a_crowd_the_own_name_the_targets_and_the_nearest_are_shown() {
+        let mut app = app();
+        let crowd = POOL_SIZE + 4;
+        let everyone: Vec<Entity> = (0..crowd)
+            .map(|i| stand(&mut app, &format!("{i}"), 100 + i))
+            .collect();
+        let at = GlobalTransform::from_translation(Vec3::NEG_Z * 500.0);
+        let own = (Player, DisplayName("own".into()), at);
+        app.world_mut().spawn(own);
+        app.world_mut().resource_mut::<SelectedEntity>().0 = everyone.last().copied();
+
+        for _ in 0..crowd {
+            app.update();
+        }
+        let shown = names(&mut app);
+        assert_eq!(shown.len(), POOL_SIZE);
+        assert!(shown.contains_key("own"));
+        assert!(shown.contains_key(&format!("{}", crowd - 1)));
+        for nearest in 0..POOL_SIZE - 2 {
+            assert!(shown.contains_key(&format!("{nearest}")), "{nearest}");
+        }
+    }
+
+    /// Two who run side by side at the edge do not take the last slot from each
+    /// other in turn.
+    #[test]
+    fn a_step_ahead_does_not_take_the_slot() {
+        let mut app = app();
+        for i in 0..POOL_SIZE {
+            stand(&mut app, &format!("{i}"), 100 + i);
+        }
+        for _ in 0..POOL_SIZE {
+            app.update();
+        }
+        stand(&mut app, "a step ahead", 100 + POOL_SIZE - 2);
+        stand(&mut app, "much nearer", 50);
+        for _ in 0..POOL_SIZE {
+            app.update();
+        }
+        let shown = names(&mut app);
+        assert!(!shown.contains_key("a step ahead"));
+        assert!(shown.contains_key("much nearer"));
+    }
+
+    /// However many there are, a frame checks [`CHECKS_PER_FRAME`] of them, and
+    /// everyone gets his turn: behind a wall no name is left.
+    #[test]
+    fn a_crowd_is_checked_in_turns() {
+        let mut app = app();
+        let crowd = 5 * CHECKS_PER_FRAME;
+        for i in 0..crowd {
+            stand(&mut app, &format!("{i}"), 100 + i);
+        }
+        for turn in 1..=5 {
+            app.update();
+            assert_eq!(names(&mut app).len(), turn * CHECKS_PER_FRAME);
+        }
+
+        let wall = Cuboid::new(500.0, 500.0, 1.0);
+        let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(wall);
+        app.world_mut().spawn((
+            Mesh3d(mesh),
+            Aabb::from_min_max(-wall.half_size, wall.half_size),
+            GlobalTransform::from_translation(Vec3::NEG_Z * 50.0),
+            InheritedVisibility::VISIBLE,
+            ViewVisibility::VISIBLE,
+        ));
+        for _ in 0..2 * 5 {
+            app.update();
+        }
+        assert_eq!(names(&mut app).len(), 0);
+    }
 
     fn pressed(key: KeyCode) -> ButtonInput<KeyCode> {
         let mut input = ButtonInput::default();
