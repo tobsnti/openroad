@@ -26,7 +26,7 @@ pub const CELL_FALLBACK: u32 = 36;
 /// The side of a slot: 254 of the 259 `CIFSlotWithHelp` controls in the
 /// player's `resinfo/*.txt` are 32 x 32. A cell's slot is its upper left; the
 /// rest is the lattice's lines.
-const SLOT_SIDE: f32 = 32.0;
+pub(crate) const SLOT_SIDE: f32 = 32.0;
 
 /// The side of a count digit: `interface/item_number/item_number_<d>.ddj` is
 /// 8 x 8 by its texture header.
@@ -144,7 +144,8 @@ pub(crate) fn resolve_layout_lattices(
             let mut cells = Vec::with_capacity(grid.len());
             lattice.with_children(|parent| {
                 for index in 0..grid.len() {
-                    let mut cell = parent.spawn((Node::default(), Pickable::IGNORE));
+                    // the pointer's target: what lies on it lets the pointer through
+                    let mut cell = parent.spawn(Node::default());
                     if let Some(image) = &drawn[grid.piece(index)] {
                         cell.insert(ImageNode::new(image.clone()));
                     }

@@ -62,10 +62,11 @@ layout files.
 
 Input comes back as one message, `UiCommand { ui, art }`. `ui` names the window,
 the control by its NAME, and a cell or row when there is one; `art` is a click,
-a toggle, a value or a selection. A feature reads its window's commands with
-`sro_ui::command::for_window`; a drop between the inventory and another window
-is that window's either way (`reader_of`). A widget whose own system makes its
-commands carries `OwnCommand`, and the translator passes over it.
+a toggle, a value, a selection or a step of dragging a cell (slot grid, below).
+A feature reads its window's commands with `sro_ui::command::for_window`; a
+drop between the inventory and another window is that window's either way
+(`reader_of`). A widget whose own system makes its commands carries
+`OwnCommand`, and the translator passes over it.
 
 ## Opening and closing
 
@@ -128,7 +129,13 @@ Outside the table:
   cell size (36 when it is missing); the rect divided by it gives the columns
   and rows. The cells are listed row by row in `UiCells`; `Bind::cell` and a
   command name a cell by its place there, counted from `Bind::cells_from`
-  (0 without it). They take no pointer yet; where the data has slot controls
+  (0 without it). A press on a cell is a click; a left press on a full cell
+  also takes its icon up (`DragStart`), and the icon follows the pointer on
+  the client's layer (`CarryLook`). Letting go puts it down: on a cell as
+  `Drop` there, on the rest of a window as `Drop` at the window's root (no
+  cell), over no window as `DropOutside`. Let go on its own cell, it stays at
+  the pointer until the next press. A right press or Esc puts it back
+  (`DragCancel`). The cells take the pointer; where the data has slot controls
   over the grid, those do. A cell without an image stays empty but keeps its
   place.
 - A class without a row stays image and text. Frames, tiles, stretch and bar
