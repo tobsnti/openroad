@@ -29,6 +29,12 @@
 //!   art, and `mid` between them. Its text is in the middle, whatever the
 //!   data says [F OpenVSRO, e404152d5: `CIFBarWnd::OnCreate`].
 //! - **Tiles.** `CIFNormalTile` repeats its art instead of stretching it.
+//! - **Pointer.** A frame and a tile take the pointer where they stand, so no
+//!   click on a window reaches the world. Other art, text, strips and grids of
+//!   cells let it through, and a button takes it for itself.
+//! - **Captions.** The `Text` of a frame is its caption, set by `HAlign`,
+//!   `VAlign` and `ClientRect` like any text. A `CIFSubFrame` always has one,
+//!   for its window to write into as into a label.
 //! - **Gauges.** A `CIFGauge` crops its art to how full it is
 //!   ([`crate::gauge`]).
 //! - **Slot grids.** A `CIFLattice`'s prefix names cell images, not a
@@ -226,6 +232,8 @@ const LYING: [usize; 2] = [1, 6];
 const BAR_CLASS: &str = "CIFBarWnd";
 /// How far the text of a strip stays from its ends.
 const BAR_MARGIN: i32 = 5;
+/// A grid of slot cells: its prefix names cell images, not a frame.
+const LATTICE_CLASS: &str = "CIFLattice";
 
 /// A resinfo `DDJ` value as an asset path, by the one rule of the data.
 pub use sro_textdata::media_path;
@@ -372,20 +380,28 @@ pub fn spawn_node(
 ) -> (Entity, Option<Entity>) {
     let rect = rect_of(node);
     let art_sized = rect.2 == 0.0 || rect.3 == 0.0;
-    let mut entity = commands.spawn((
-        Name::new(node.name.clone()),
-        abs_node(rect, s),
-        Pickable::IGNORE,
-        ChildOf(parent),
-    ));
-
     let art = node_art(node);
     // An art-less control is a label: it gets its text node even when the
     // data leaves `Text` empty, because that is the control a window fills
     // with a live value (a counter, a name).
     let is_label = art == Art::None;
     let is_bar = node.class == BAR_CLASS;
-    let is_frame = matches!(art, Art::Frame { .. }) && !is_bar;
+    let is_lattice = node.class == LATTICE_CLASS;
+    let is_frame = matches!(art, Art::Frame { .. }) && !is_bar && !is_lattice;
+    // A frame and a tiled ground are what a window stands on: the pointer over
+    // them is the window's and does not reach the world. Pictures and labels
+    // on them let it through to them, and a button takes it for itself.
+    let stands_on = is_frame || matches!(art, Art::Image { tiled: true, .. });
+    let mut entity = commands.spawn((
+        Name::new(node.name.clone()),
+        abs_node(rect, s),
+        if stands_on {
+            Pickable::default()
+        } else {
+            Pickable::IGNORE
+        },
+        ChildOf(parent),
+    ));
     let mut widget_art = None;
     // `Style` 1 (2 of the 63) stretches its art [U]: drawn as an image for now
     let is_gauge = kind_of(&node.class) == Some(Kind::Gauge) && node.style == 0;
@@ -456,7 +472,7 @@ pub fn spawn_node(
                 });
             });
         }
-        Art::Frame { prefix } if node.class == "CIFLattice" => {
+        Art::Frame { prefix } if is_lattice => {
             entity.insert(LayoutLattice {
                 pieces: CELL_PIECES.map(|p| asset_server.load(format!("{prefix}{p}.ddj"))),
                 size: IVec2::new(node.rect.w, node.rect.h),
@@ -485,12 +501,15 @@ pub fn spawn_node(
         insert_widget(&mut entity, asset_server, kind, art);
     }
 
-    // A frame's `Text` (the party sub-frame's `UIIT_STT_PARTY_INFO`) is a
-    // caption its window code places, not a label over the ring.
+    // A frame's `Text` (the party sub-frame's `UIIT_STT_PARTY_INFO`) is its
+    // caption. A sub-frame has one even when the data leaves it empty: its
+    // window writes it, as into a label (the exchange's two). Where it lies
+    // the data says, as for every control.
     let mut text_entity = None;
     let is_edit = kind_of(&node.class) == Some(Kind::Edit);
+    let is_sub_frame = is_a(node, "CIFSubFrame");
     // an edit with art of its own still needs its input
-    if is_label || is_edit || (node.text_key.is_some() && !is_frame) {
+    if node.text_key.is_some() || is_label || is_edit || is_sub_frame {
         let key = node.text_key.as_deref().unwrap_or_default();
         let text = strings.get(key).unwrap_or(key).to_string();
         let font_index = usize::try_from(node.font_index).unwrap_or_default();
@@ -1163,5 +1182,94 @@ mod test {
         // GDR_LABEL is listed first, so it is spawned last and draws on top
         let order = &world.get::<Children>(parent).unwrap()[..];
         assert_eq!(order, &[button, boxed, label]);
+    }
+
+    /// A frame and a tiled ground take the pointer, so a click on a window does
+    /// not reach the world; a picture, a label, a strip and a grid of cells let
+    /// it through. The caption of a frame lies where the data puts it, and a
+    /// sub-frame has one though the data leaves it empty.
+    #[test]
+    fn a_frame_takes_the_pointer_and_carries_its_caption() {
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+        ))
+        .init_asset::<Image>();
+        let block = |name: &str, class: &str, ddj: &str, more: &str| {
+            format!("{name}:{class}\n{{\nRect=RECT,\"0,0,40,20\"\nDDJ=STRING,\"{ddj}\"\n{more}}}\n")
+        };
+        let caption = "Text=STRING,\"UIIT_STT_CAPTION\"\nClientRect=RECT,\"2,3,4,5\"\n\
+                       HAlign=INTEGER,\"1\"\nVAlign=INTEGER,\"2\"\n";
+        let blocks = [
+            block("FRAME", "CIFFrame", "interface\\\\x\\\\frame_", ""),
+            block("CAPTION", "CIFSubFrame", "interface\\\\x\\\\sub_", caption),
+            block("LIVE", "CIFSubFrame", "interface\\\\x\\\\sub_", ""),
+            block("TILE", "CIFNormalTile", "interface\\\\x\\\\tile.ddj", ""),
+            block("PICTURE", "CIFStatic", "interface\\\\x\\\\picture.ddj", ""),
+            block("LABEL", "CIFStatic", "", "Text=STRING,\"UIIT_STT_LABEL\"\n"),
+            block("STRIP", "CIFBarWnd", "interface\\\\x\\\\strip_", ""),
+            block("CELLS", "CIFLattice", "interface\\\\x\\\\cell_", ""),
+        ]
+        .concat();
+        let text =
+            format!("Interface Text\nSection = Create,\"0,0,100,100\",\"0\"\n{{\n{blocks}}}\n");
+        let doc = sro_layout::tree::read_resinfo(
+            "ifx.txt",
+            text.as_bytes(),
+            &sro_layout::preprocess::Defines::default(),
+        )
+        .unwrap();
+        let world = app.world_mut();
+        let server = world.resource::<AssetServer>().clone();
+        let parent = world.spawn(Node::default()).id();
+        let strings: HashMap<String, String> = HashMap::new();
+        let made: HashMap<String, (Entity, Option<Entity>)> = doc.windows[0]
+            .root
+            .iter()
+            .map(|node| {
+                let made = spawn_node(
+                    &mut world.commands(),
+                    &server,
+                    &strings,
+                    &TextFont::default(),
+                    node,
+                    parent,
+                    1.0,
+                );
+                (node.name.clone(), made)
+            })
+            .collect();
+        world.flush();
+
+        let pointer = |name: &str| world.get::<Pickable>(made[name].0).copied();
+        for name in ["FRAME", "CAPTION", "LIVE", "TILE"] {
+            let takes = pointer(name) == Some(Pickable::default());
+            assert!(takes, "{name} takes the pointer");
+        }
+        for name in ["PICTURE", "LABEL", "STRIP", "CELLS"] {
+            let lets_through = pointer(name) == Some(Pickable::IGNORE);
+            assert!(lets_through, "{name} lets the pointer through");
+        }
+
+        let line = made["CAPTION"]
+            .1
+            .expect("a frame with a `Text` has its caption");
+        assert_eq!(world.get::<Text>(line).unwrap().0, "UIIT_STT_CAPTION");
+        let frame = world.get::<Node>(made["CAPTION"].0).unwrap();
+        let [left, top, right, bottom] = [2.0, 3.0, 4.0, 5.0].map(Val::Px);
+        assert_eq!(frame.padding, UiRect::new(left, right, top, bottom));
+        assert_eq!(
+            (frame.justify_content, frame.align_items),
+            (JustifyContent::Center, AlignItems::FlexEnd)
+        );
+        assert!(
+            made["LIVE"].1.is_some(),
+            "a sub-frame is written into like a label"
+        );
+        assert!(
+            made["FRAME"].1.is_none(),
+            "a frame without `Text` has no caption"
+        );
     }
 }
