@@ -1,7 +1,8 @@
 //! Alchemy: an elixir strengthens equipment (0x7150), an attribute stone gives one
 //! of its white values another roll, a magic stone gives it a blue value (0x7151),
 //! either may change another value too ([`assimilation`]), equipment can be taken apart
-//! (0x7157, [`apart`]), and a tablet and elements become a stone (0x7155, [`tablet`]).
+//! (0x7157, [`apart`]), so can material (0x7155, [`disjoin`]), and with a tablet the
+//! elements of both become a stone (0x7155 too, [`tablet`]).
 //! The checks, their order and their codes, the chance, the price of a failure and the
 //! order of the packets are the original's [F OpenVSRO, 3fd41c714], as far as this
 //! server has what they read: some blue values help ([`charges`]), but no avatar and no
@@ -21,6 +22,7 @@ mod assimilation;
 mod attribute;
 mod charges;
 mod codes;
+mod disjoin;
 mod fuse;
 mod magic;
 mod stone;
@@ -46,25 +48,31 @@ use stuff::Stuff;
 
 pub(crate) fn register(r: &mut Registrar) {
     r.state::<Works>();
+    r.state::<disjoin::Waiting>();
     r.handle(with_elixir, Phases::GAME);
     r.handle(with_stone, Phases::GAME);
     r.handle(apart::take_apart, Phases::GAME);
     r.handle(tablet::make, Phases::GAME);
     r.refusal::<Alchemy7155Request>(|_, _| tablet::answer(Err(codes::BUSY)));
     r.timer(Stage::Timers, tend);
+    r.timer(Stage::Timers, disjoin::tend);
     r.on_interrupt(interrupted);
+    r.on_interrupt(disjoin::interrupted);
     r.dimension("alchemy", |world, uid| {
         let works = world.state::<Works>().0.contains_key(&uid);
         if works {
             AT_WORK
+        } else if disjoin::waits(world, uid) {
+            CRAFTS
         } else {
             0
         }
     });
 }
 
-/// The original's value of the alchemy dimension (`server/data/msgfilter.tsv`).
+/// The original's values of the alchemy dimension (`server/data/msgfilter.tsv`).
 const AT_WORK: u8 = 2;
+const CRAFTS: u8 = 1;
 
 /// The beats until alchemy runs.
 const BEATS: u8 = 4;

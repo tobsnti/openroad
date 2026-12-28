@@ -16,8 +16,10 @@ use packets::agent::character_data::{ItemClass, ItemClassResolver};
 
 use crate::{LoadError, Row, Table};
 
-/// What equipment is taken apart with, the newer rondo of the two there are.
+/// What equipment is taken apart with, the game's Destroyer Rondo.
 pub const RONDO: &str = "ITEM_ETC_ARCHEMY_RONDO_02";
+/// What alchemy material is taken apart with, the game's Void Rondo.
+pub const VOID_RONDO: &str = "ITEM_ETC_ARCHEMY_RONDO_01";
 
 #[cfg_attr(feature = "bevy", derive(Asset, TypePath))]
 #[derive(Debug, Clone)]
@@ -375,6 +377,12 @@ impl ItemDataRow {
     /// its price, begun or full [F OpenVSRO, e404152d5].
     pub fn rondo(&self) -> u64 {
         self.price / 20_000 + 1
+    }
+
+    /// How much [`VOID_RONDO`] it takes to take one piece of this material apart, by its
+    /// price as well [F OpenVSRO, e404152d5].
+    pub fn void_rondo(&self) -> u64 {
+        self.price / 1_000 + 1
     }
 
     /// UI icon of the item as an asset path (`media://icon/...`), or `None`
