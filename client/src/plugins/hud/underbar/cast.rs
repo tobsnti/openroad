@@ -24,6 +24,7 @@ use packets::agent::prelude::{BadStatus, ItemUseRequest, ItemUseResponse};
 use packets::identity::Service;
 
 use crate::assets::textdata::itemdata::ItemDataRow;
+use crate::features::reverse_return::REVERSE_RETURN;
 use crate::net::out::NetOut;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::cos::ActiveCosList;
@@ -286,6 +287,10 @@ pub fn dispatch_item_use(
             continue;
         };
         if is_used_here(row.code_name()) || type_ids == GLOBAL_CHAT {
+            continue;
+        }
+        // The box that asks where the reverse return scroll leads uses it, with the answer.
+        if type_ids == REVERSE_RETURN && request.target_slot.is_none() {
             continue;
         }
         let wait = uses.gate.waits.get(&type_ids);

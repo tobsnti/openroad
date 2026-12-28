@@ -472,6 +472,18 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "This purchase cannot complete due to insufficient silks.",
     },
     ErrorRow {
+        code: 0x1885,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_CANT_FIND_LAST_TELEPOS",
+        fallback: "Cannot find the place where you selected as recall point.",
+    },
+    ErrorRow {
+        code: 0x1886,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_CANT_FIND_LAST_DIEDPOS",
+        fallback: "Cannot find the place where you died.",
+    },
+    ErrorRow {
         code: 0x1887,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_ONLY_THE_DEAD_CAN_USE_RESURRECT_SCROLL",
@@ -626,6 +638,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_PARTY_INVENTORY_FULL",
         fallback: "Inventory slot of the target to be distributed to is full, thus item distribution has failed.",
+    },
+    ErrorRow {
+        code: 0x18F5,
+        shown: Shown::Line,
+        key: "UIIT_MSG_ITEM_USE_REVERSE_PORTAL_RETRUN_TO_INS",
+        fallback: "Unable to use that item at this area.",
     },
 ];
 
