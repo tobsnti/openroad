@@ -10,7 +10,7 @@ use super::knockdown;
 use crate::outfit::is_robbed_by;
 use crate::refdata::AttackSkill;
 use crate::store::Position;
-use crate::world::{Player, World};
+use crate::world::{Player, SessionId, World};
 
 /// One of the two is in a town.
 const TOWN: u16 = 0x3018;
@@ -68,11 +68,15 @@ pub(super) fn aim(world: &World, uid: u32, target: u32) -> Option<(Position, f32
     free.then_some(place)
 }
 
-/// Whoever lives and the character `uid` may attack, each as [`aim`] has it.
-pub(super) fn all(world: &World, uid: u32) -> impl Iterator<Item = (u32, Position, f32)> + '_ {
-    let monsters = world.monsters().map(|(target, _)| target);
-    let characters = world.players().map(|(target, _)| target);
-    monsters.chain(characters).filter_map(move |target| {
+/// Whoever lives and the character `uid`, whose client is `session`, may attack, each as
+/// [`aim`] has it. It hits only whom its client knows, so nobody else is looked at: the
+/// world holds tens of thousands of monsters, and hundreds of players strike at many.
+pub(super) fn all(
+    world: &World,
+    session: SessionId,
+    uid: u32,
+) -> impl Iterator<Item = (u32, Position, f32)> + '_ {
+    world.known(session).into_iter().filter_map(move |target| {
         let (at, radius) = aim(world, uid, target)?;
         Some((target, at, radius))
     })

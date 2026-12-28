@@ -788,11 +788,10 @@ fn around(world: &World, uid: u32, target: Option<u32>, area: &Area, reach: f32)
         return Vec::new();
     };
     let way = [from, centre].map(in_world);
-    let around = target::all(world, uid).filter(|&(other, at, radius)| {
+    let around = target::all(world, player.session, uid).filter(|&(other, at, radius)| {
         Some(other) != target
             && on_one_floor(from, at)
             && covers(area, reach, way, in_world(at), radius)
-            && world.knows(player.session, other)
     });
     let mut around: Vec<_> = around.collect();
     if area.shape == Shape::Chain {
