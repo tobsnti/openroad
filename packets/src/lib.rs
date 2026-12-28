@@ -316,6 +316,7 @@ packets! {
     0x7158 => ClientSettingsSave { c2s, rate: Action },
     0x30D0 => EntitySpeedUpdate { s2c },
     0x3200 => EntityHwanSpeedUpdate { s2c },
+    0x3201 => AmmoLeft { s2c },
     0x30BF => EntityStateUpdate { s2c },
     0x3054 => EntityLevelUp { s2c },
 

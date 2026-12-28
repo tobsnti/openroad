@@ -704,6 +704,13 @@ impl ByteSize for EntityBarsUpdate {
     }
 }
 
+/// 0x3201 — server → client: what is left of the arrows or bolts the character shoots
+/// [F OpenVSRO, e404152d5].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct AmmoLeft {
+    pub count: u16,
+}
+
 /// 0x3058 — server → client: what an ailment took off `unique_id`, for the
 /// number over its head. It goes to the character that brought the ailment,
 /// whatever it has selected, and to a character that suffers one

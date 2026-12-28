@@ -485,10 +485,15 @@ fn attack(world: &mut World, uid: u32) {
         }
         attack.started = true;
     }
-    attack.swing_ends = None;
-    fighter(world, uid).attack = Some(attack);
     let buff = buff_of(world, uid, attack);
     let skill = resolve(world, uid, attack.skill);
+    // The last arrow may have gone with the swing before.
+    if skill.is_some_and(|skill| casting::unloaded(world, uid, &skill.cast)) {
+        refuse(world, uid, casting::NO_AMMO);
+        return;
+    }
+    attack.swing_ends = None;
+    fighter(world, uid).attack = Some(attack);
     let done = buff.map(|b| (b.cast, b.reach));
     let done = done.or(skill.map(|s| (s.cast, s.reach)));
     let target = aim(world, uid, attack);
