@@ -427,17 +427,13 @@ pub fn begin_take_down(
 
 /// Cursor-follow for the take-down ghost.
 pub fn update_stall_ghost(
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    screen: sro_ui::screen::UiScreen,
     mut ghosts: Query<&mut Node, With<StallCarryGhost>>,
 ) {
     if ghosts.is_empty() {
         return;
     }
-    let Some(cursor) = windows
-        .single()
-        .ok()
-        .and_then(|window| window.cursor_position())
-    else {
+    let Some(cursor) = screen.cursor() else {
         return;
     };
     let size = super::ui::SLOT_ICON.2 * hud_scale();
