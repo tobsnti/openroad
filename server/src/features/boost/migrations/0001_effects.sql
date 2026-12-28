@@ -6,6 +6,6 @@ CREATE TABLE boost_effects (
     character_id INTEGER NOT NULL
         REFERENCES characters DEFERRABLE INITIALLY DEFERRED,
     item_id      BIGINT  NOT NULL CHECK (item_id BETWEEN 0 AND 4294967295),
-    ends         BIGINT  NOT NULL CHECK (ends >= 0),
+    ends_at      BIGINT  NOT NULL CHECK (ends_at >= 0),
     PRIMARY KEY (character_id, item_id)
 );

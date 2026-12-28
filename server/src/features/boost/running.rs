@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use packets::agent::item_param::{param_code, ItemParamEnded, ItemParamStarted};
 use packets::Packet;
 
-use super::item::{effect, Effect};
+use super::item::{effect_of, Effect};
 use crate::boosts::{Boosts, Value};
 use crate::clock::unix_now;
 use crate::persist::Kept;
@@ -42,7 +42,7 @@ fn running(world: &World, uid: u32) -> Vec<(u32, u64)> {
 /// Whether an effect with the parameter `code` runs on the character `uid`.
 pub(super) fn runs(world: &World, uid: u32, code: u32) -> bool {
     let now = unix_now();
-    let of_code = |item| effect(world.refdata(), item).is_some_and(|one| one.code == code);
+    let of_code = |item| effect_of(world.refdata(), item).is_some_and(|one| one.code == code);
     let mut all = running(world, uid).into_iter();
     all.any(|(item, end)| end > now && of_code(item))
 }
@@ -68,7 +68,7 @@ pub(super) fn start(world: &mut World, uid: u32, effects: &[Effect]) {
 /// ([`Value::Exp`]).
 fn adds(world: &World, uid: u32) -> Boosts {
     let items = running(world, uid).into_iter().map(|(item, _)| item);
-    let effects = items.filter_map(|item| effect(world.refdata(), item));
+    let effects = items.filter_map(|item| effect_of(world.refdata(), item));
     effects
         .map(|one| {
             let value = match one.code == param_code::EXP {
@@ -87,7 +87,7 @@ fn resume(world: &mut World, uid: u32) {
     let now = unix_now();
     for (item, end) in running(world, uid) {
         let left = end.checked_sub(now).filter(|left| *left > 0);
-        match (left, effect(world.refdata(), item)) {
+        match (left, effect_of(world.refdata(), item)) {
             (Some(left), Some(one)) => {
                 let left = u32::try_from(left).unwrap_or(u32::MAX);
                 tell_started(world, uid, &one, left);
@@ -129,7 +129,7 @@ fn over(world: &mut World, uid: u32, item: u32) {
     if emptied {
         all.remove(character);
     }
-    if let Some(one) = effect(world.refdata(), item) {
+    if let Some(one) = effect_of(world.refdata(), item) {
         let ended = ItemParamEnded {
             unique_id: uid,
             ref_id: item,

@@ -10,7 +10,7 @@ use crate::store::Store;
 static EFFECTS: Table = Table {
     name: "boost_effects",
     key: 2,
-    columns: &["character_id", "item_id", "ends"],
+    columns: &["character_id", "item_id", "ends_at"],
     unique: &[],
 };
 

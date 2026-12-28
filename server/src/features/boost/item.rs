@@ -32,7 +32,7 @@ pub(super) struct Effect {
 }
 
 /// The effect of the item `ref_id`, if it has one that this server knows.
-pub(super) fn effect(refdata: &RefData, ref_id: u32) -> Option<Effect> {
+pub(super) fn effect_of(refdata: &RefData, ref_id: u32) -> Option<Effect> {
     let row = refdata.item(ref_id)?;
     if row.type_ids() != Some((3, 3, 3, 10)) {
         return None;
@@ -61,7 +61,7 @@ fn of_scroll(refdata: &RefData, ref_id: u32) -> Option<Vec<Effect>> {
     let listed = lists.filter_map(|n| row.param_desc(n)).flat_map(streams);
     let effects: Option<Vec<Effect>> = listed
         .map(|(tag, name)| match tag {
-            "UIU1" => effect(refdata, refdata.item_named(name)?),
+            "UIU1" => effect_of(refdata, refdata.item_named(name)?),
             _ => None,
         })
         .collect();
@@ -90,12 +90,12 @@ fn use_scroll(world: &mut World, uid: u32, ref_id: u32) {
 }
 
 fn may_use_one(world: &World, uid: u32, ref_id: u32) -> Result<(), u16> {
-    let one = effect(world.refdata(), ref_id).ok_or(UNKNOWN)?;
+    let one = effect_of(world.refdata(), ref_id).ok_or(UNKNOWN)?;
     may_run(world, uid, &[one])
 }
 
 fn use_one(world: &mut World, uid: u32, ref_id: u32) {
-    let one = effect(world.refdata(), ref_id).expect("it was asked for its effect");
+    let one = effect_of(world.refdata(), ref_id).expect("it was asked for its effect");
     start(world, uid, &[one]);
 }
 
