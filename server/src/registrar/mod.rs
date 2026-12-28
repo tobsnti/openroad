@@ -107,6 +107,7 @@ pub struct Registrar {
     worn_slots: BTreeMap<u8, WornSlot>,
     member_classes: BTreeMap<Group, MemberClass>,
     guild_name: Option<GuildName>,
+    earned_buffs: Vec<EarnedBuffs>,
 }
 
 type Run = dyn Fn(&mut World, SessionId, &[u8]) -> Outcome + Send + Sync;
@@ -133,6 +134,7 @@ type GmLevel = fn(&World, AccountId) -> u8;
 type WornSlot = fn(&mut World, u32, InventoryMoveRequest) -> Result<(), u16>;
 type MemberClass = fn(&World, u32) -> u8;
 type GuildName = fn(&World, u32) -> &str;
+type EarnedBuffs = (&'static [u32], fn(&World, u32) -> &'static [u32]);
 type CargoOf = fn(&World, u32) -> Option<Cargo<'_>>;
 type CargoMut = fn(&mut World, u32) -> Option<&mut Vec<Item>>;
 
@@ -707,6 +709,16 @@ impl Registrar {
         assert!(other.is_none(), "two modules name the guilds");
     }
 
+    /// Gives characters the buffs of `skills` as long as they earn them: `earned` says which of
+    /// them the character `uid` earns now.
+    pub fn earned_buffs(
+        &mut self,
+        skills: &'static [u32],
+        earned: fn(&World, uid: u32) -> &'static [u32],
+    ) {
+        self.earned_buffs.push((skills, earned));
+    }
+
     /// Calls `hook` with a character that is gone for good after this action.
     /// Its account is not connected. The rows that a module keeps of it have to
     /// go now: with one that is left, the store refuses the change set.
@@ -1105,6 +1117,11 @@ impl World {
     pub(crate) fn guild_name(&self, character: u32) -> &str {
         let name = self.registrar().guild_name;
         name.map_or("", |name| name(self, character))
+    }
+
+    /// What [`Registrar::earned_buffs`] was told. For the buffs.
+    pub(crate) fn earned_buffs(&self) -> Vec<EarnedBuffs> {
+        self.registrar().earned_buffs.clone()
     }
 
     /// Tells the modules that `character` is gone for good

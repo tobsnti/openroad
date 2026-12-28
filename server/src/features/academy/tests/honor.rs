@@ -4,6 +4,7 @@ use packets::agent::academy::AcademyRankingRequest;
 
 use super::*;
 use crate::features::academy::honor::rank_of;
+use crate::features::testing::fight::{arena, learn};
 use crate::features::testing::{enter, steps};
 
 /// The academy `number` has `rating` points, and is ranked by them from midnight on.
@@ -96,4 +97,43 @@ fn the_next_server_ranks_the_academies_as_it_starts() {
     let (hero, _) = enter(&mut world, "Hero");
     let (opcode, academy) = &told(&mut world, hero)[0];
     assert_eq!((*opcode, academy[20]), (0x3C81, 1));
+}
+
+/// SKILL_TC_COPPER_BUFF_01, SILVER, GOLD and CROWN, rows of the user's skilldata as [`learn`]
+/// takes them.
+const BUFFS: &str = "\
+    12000 811 1 1 0 0 1000 0 0 nbuf hr 0 10\n\
+    12001 812 1 1 0 0 1000 0 0 nbuf hst3 20\n\
+    12002 813 1 1 0 0 1000 0 0 nbuf dru 5 5 odar 15 5\n\
+    12003 814 1 1 0 0 1000 0 0 nbuf hwir 120";
+
+/// Who gets the buff of which skill in the next second (0xB0BD), and how many buffs end
+/// (0xB072), as `session` is told.
+fn buffs(world: &mut World, session: SessionId) -> (Vec<(u32, u32)>, usize) {
+    steps(world, 30);
+    let told = testing::frames(world, session);
+    let of = |kind| told.iter().filter(move |(opcode, _)| *opcode == kind);
+    let number = |body: &[u8]| u32::from_le_bytes(body.try_into().unwrap());
+    let begun = of(0xB0BD).map(|(_, body)| (number(&body[..4]), number(&body[4..8])));
+    (begun.collect(), of(0xB072).count())
+}
+
+/// The first rank has the buffs of all four. Kiro is an apprentice, and has none.
+#[test]
+fn the_honor_of_an_academy_strengthens_its_leader() {
+    let mut refdata = arena("");
+    learn(&mut refdata, BUFFS);
+    let two = ["Hero", "Kiro"].map(|name| character(name, 969.0, 1419.0));
+    let (mut world, two) = shard(refdata, |_| {}, two.into());
+    let (hero, kiro) = (two[0], two[1]);
+    roster::found(&mut world, hero.1);
+    comes(&mut world, hero.0, kiro);
+    is_rated(&mut world, 1, 11);
+    assert_eq!(buffs(&mut world, kiro.0), (vec![], 0));
+    a_night_goes_by(&mut world);
+    let all = [12000, 12001, 12002, 12003].map(|skill| (hero.1, skill));
+    assert_eq!(buffs(&mut world, kiro.0), (all.into(), 0));
+    is_rated(&mut world, 1, 10);
+    a_night_goes_by(&mut world);
+    assert_eq!(buffs(&mut world, kiro.0), (vec![], 4));
 }
