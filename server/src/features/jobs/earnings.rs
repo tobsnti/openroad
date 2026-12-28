@@ -9,7 +9,7 @@
 use crate::clock::unix_now;
 
 /// More does not count [F OpenVSRO, e404152d5].
-const MOST: u32 = 2_000_000_000;
+pub(super) const MOST: u32 = 2_000_000_000;
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Earnings {
@@ -24,15 +24,19 @@ impl Earnings {
     /// What they are by now, however long ago they were counted.
     pub(super) fn now(self) -> Self {
         let week = this_week();
-        let (this_week, last_week) = match week.saturating_sub(self.week) {
-            0 => (self.this_week, self.last_week),
-            1 => (0, self.this_week),
-            _ => (0, 0),
-        };
         Self {
             week,
-            this_week,
-            last_week,
+            this_week: self.in_week(week),
+            last_week: self.in_week(week - 1),
+        }
+    }
+
+    /// What was earned in `week`, if that is not too long ago.
+    pub(super) fn in_week(self, week: u32) -> u32 {
+        match self.week.checked_sub(week) {
+            Some(0) => self.this_week,
+            Some(1) => self.last_week,
+            _ => 0,
         }
     }
 

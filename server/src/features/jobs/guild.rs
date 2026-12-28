@@ -96,6 +96,7 @@ fn left(world: &mut World, uid: u32, npc: u32) -> Result<(), u16> {
     }
     career.alias.clear();
     career.earnings = Earnings::default();
+    career.reward = 0;
     career.barred_until = unix_now() + WEEK;
     set_career(world, id, career);
     Ok(())

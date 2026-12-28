@@ -19,7 +19,7 @@ use packets::Packet;
 
 use super::{npc, npc_row};
 use crate::features::inventory::api::answer;
-use crate::features::jobs::{earned, has_job};
+use crate::features::jobs::{earned, has_job, pot};
 use crate::features::testing::transport::{add_transport, load, transport_is_out, SUITS};
 use crate::features::testing::{
     character, enter, found_party, frames, on_store, row, send, shard, steps, unnumbered, wire,
@@ -324,7 +324,8 @@ fn silk_goes_from_one_town_to_the_other() {
 
 /// 4 silks bring 400 more than they cost. Of that a trader learns 8 tenths while its pet
 /// carries little and 5 when it carries more, and a thief 4. A trader earns a tenth of what it
-/// is paid, and a thief what it learns. Pearls bring less there than they cost.
+/// is paid, and a thief what it learns. A tenth of the pay is in the pot of a guild then. Pearls
+/// bring less there than they cost.
 #[test]
 fn a_sale_teaches_by_what_it_earns() {
     for (job, suit, more, experience, earnings) in [
@@ -360,6 +361,8 @@ fn a_sale_teaches_by_what_it_earns() {
         }]);
         assert_eq!(hears(town.sell(BUYER, 0, 4)), town.sold(4, 1800 + 200));
         assert_eq!(earned(&town.world, town.hero.1), earnings);
+        let guild = if job == Job::Trader { Job::Hunter } else { job };
+        assert_eq!(pot(&town.world, guild), 80);
     }
 }
 

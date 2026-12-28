@@ -4,6 +4,7 @@
 use packets::agent::job::{Job, JobProgress, JobProgressUpdate};
 use packets::Packet;
 
+use super::reward::give;
 use super::{career, character, set_career};
 use crate::outfit::{partners, worn_suit};
 use crate::registrar::Registrar;
@@ -18,7 +19,8 @@ pub(super) fn register(r: &mut Registrar) {
 
 /// The character `uid` learns by the `profit` it makes with trade goods: a thief 4 tenths of it,
 /// and a trader 8 while its pet carries little, the goods it sells now among them, else 5. A
-/// trader earns a tenth of what it is `paid`.
+/// trader earns a tenth of what it is `paid`, and as much goes into the pot of the hunters. What
+/// a thief is paid adds to that of the thieves ([`super::reward`]).
 ///
 /// Its party learns too. Thieves share what one of them learns, and all learn 5 % more for each
 /// but the first. Hunters learn by the gold of a trader, which has four parts for that and one
@@ -28,7 +30,9 @@ fn learn_by_trade(world: &mut World, uid: u32, paid: u64, profit: u64) {
         return;
     }
     let learns = |tenths| (profit * tenths / 10).max(1);
+    let tenth = paid / 10;
     if worn_suit(world.refdata(), character(world, uid)) == Some(Job::Thief) {
+        give(world, Job::Thief, tenth);
         let thieves = partners(world, uid, Job::Thief);
         let n = thieves.len() as u64;
         let each = learns(4) * (19 + n) / (20 * n);
@@ -38,8 +42,9 @@ fn learn_by_trade(world: &mut World, uid: u32, paid: u64, profit: u64) {
     gain(world, uid, learns(if carries_little { 8 } else { 5 }));
     let id = character(world, uid).id;
     let mut trader = career(world, id);
-    trader.earnings.add(to_u32(paid / 10));
+    trader.earnings.add(to_u32(tenth));
     set_career(world, id, trader);
+    give(world, Job::Hunter, tenth);
     let hunters = partners(world, uid, Job::Hunter);
     let n = hunters.len() as u64;
     let each = profit * (19 + n) / (20 * (n + 4));
