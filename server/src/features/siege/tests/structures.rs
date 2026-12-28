@@ -95,7 +95,9 @@ fn a_client_is_shown_a_structure_as_one() {
     let gate = structure(&world, GATE);
     goes_in(&mut world, hero);
     let seen = frames(&mut world, hero.0);
-    let group = seen.iter().position(|f| f.0 == 0x3017).unwrap();
+    // The first group is of what the character has left.
+    let shows = |f: &(u16, Vec<u8>)| f.0 == 0x3017 && f.1[0] == 1;
+    let group = seen.iter().position(shows).unwrap();
     let (count, client) = (seen[group].1[1].into(), world.refdata().spawn_tables());
     let group = parse_group_spawn(&seen[group + 1].1, true, count, &client);
     let mut shown = group.spawns.into_iter();
