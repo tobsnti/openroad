@@ -21,6 +21,7 @@ use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::gm::SlashCommand;
 use crate::plugins::hud::chat::blocked::{BlockList, BlockOrder};
+use crate::plugins::hud::cos_command::CosOrder;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::stall::owner::OpenStallCommand;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
@@ -101,6 +102,20 @@ const BLOCK_COMMANDS: [(&str, BlockList, WhisperBlockAction); 4] = [
     ("/unban", BlockList::Chat, WhisperBlockAction::Unblock), // L688 _ADMISSION
     ("/mute", BlockList::Whispers, WhisperBlockAction::Block), // L689 _WHISPER_BLOCK
     ("/unmute", BlockList::Whispers, WhisperBlockAction::Unblock), // L690 _WHISPER_ADMISSION
+];
+
+/// The commands for the summon whose bar is up, `UIIT_KEY_COS_*` in
+/// textuisystem. `/charm` (L2026) is not among them: it presses the key that
+/// tames, and we have none.
+const PET_COMMANDS: [(&str, CosOrder); 8] = [
+    ("/attack", CosOrder::Attack),              // L2025 _ATTACK
+    ("/unsummon", CosOrder::Recall),            // L2027 _RETURN
+    ("/board", CosOrder::Ride),                 // L2028 _RIDING
+    ("/dismount", CosOrder::Ride),              // L2029 _DISMOUNT
+    ("/vanish", CosOrder::Release),             // L2030 _LEAVEOUT
+    ("/follow", CosOrder::Follow),              // L2031 _FOLLOW
+    ("/offensive", CosOrder::Offensive(true)),  // L2032 _AGGRESSIVE
+    ("/defensive", CosOrder::Offensive(false)), // L2033 _DEFENSIVE
 ];
 
 /// What a command asks a player nearby for.
@@ -197,6 +212,8 @@ pub enum SlashRoute {
     Party(PartySlash),
     /// Sit down, or get up again.
     Sit,
+    /// Tell the summon whose bar is up. Without one nothing happens.
+    Pet(CosOrder),
     /// `/Stall [title]` (`UIIT_STT_CHAT_COMMAND_STREETSTORE`, L669): open a
     /// player stall. It left [`SlashRoute::Unsupported`] the moment its
     /// request path existed — `0x70B1 StallCreateRequest{title}` (#781).
@@ -224,11 +241,11 @@ fn named(rest: &str, route: impl FnOnce(String) -> SlashRoute) -> SlashRoute {
 }
 
 /// Idea: the original ships a localizable slash-command vocabulary
-/// (`UIIT_STT_CHAT_COMMAND_*`, textuisystem L663-692 and L4584-4589) that is
-/// resolved *before* anything else looks at the leading `/`. We implement the
-/// commands whose request path exists, name the rest as
-/// [`SlashRoute::Unsupported`], and leave everything outside the vocabulary to
-/// the GM dispatcher.
+/// (`UIIT_STT_CHAT_COMMAND_*`, textuisystem L663-692 and L4584-4589, and
+/// `UIIT_KEY_COS_*`, L2025-2033) that is resolved *before* anything else looks
+/// at the leading `/`. We implement the commands whose request path exists, name
+/// the rest as [`SlashRoute::Unsupported`], and leave everything outside the
+/// vocabulary to the GM dispatcher.
 ///
 /// `last_whisper_from` is [`ChatState::last_whisper_from`], recorded on the
 /// incoming-whisper path in `net.rs`; it is the only source for `/Reply`'s
@@ -284,6 +301,9 @@ pub fn route_slash(text: &str, last_whisper_from: Option<&str>) -> SlashRoute {
 
     if command == SIT_COMMAND {
         return SlashRoute::Sit;
+    }
+    if let Some((_, order)) = PET_COMMANDS.iter().find(|(word, _)| *word == command) {
+        return SlashRoute::Pet(*order);
     }
 
     let block = BLOCK_COMMANDS.iter().find(|(word, ..)| *word == command);
@@ -341,6 +361,7 @@ pub struct Orders<'w> {
     target: MessageWriter<'w, TargetMenuAction>,
     stall: MessageWriter<'w, OpenStallCommand>,
     block: MessageWriter<'w, BlockOrder>,
+    pet: MessageWriter<'w, CosOrder>,
 }
 
 /// Enter/Esc handling for the input row (vanilla toggle behavior).
@@ -429,6 +450,10 @@ pub fn handle_chat_enter(
             }
             SlashRoute::Block(order) => {
                 orders.block.write(order);
+                None
+            }
+            SlashRoute::Pet(order) => {
+                orders.pet.write(order);
                 None
             }
             SlashRoute::Sit => {
@@ -886,6 +911,7 @@ mod tests {
             .add_message::<TargetMenuAction>()
             .add_message::<OpenStallCommand>()
             .add_message::<BlockOrder>()
+            .add_message::<CosOrder>()
             .add_systems(Update, handle_chat_enter);
         let world = app.world_mut();
         world.spawn((connection, AgentConnection));
@@ -915,6 +941,8 @@ mod tests {
         assert_eq!(drained::<GuildAction>(&mut app), [GuildAction::Invite(7)]);
         enter(&mut app, "/ban Ann");
         assert_eq!(drained::<BlockOrder>(&mut app).len(), 1);
+        enter(&mut app, "/follow");
+        assert_eq!(drained::<CosOrder>(&mut app), [CosOrder::Follow]);
 
         enter(&mut app, "/guild Bob");
         assert!(drained::<GuildAction>(&mut app).is_empty());

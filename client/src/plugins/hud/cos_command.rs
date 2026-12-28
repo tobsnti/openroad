@@ -676,7 +676,37 @@ fn on_toggle(
     }
 }
 
-/// What a cell acts with. The cell and its key both go through
+/// What a chat command tells the summon the bar shows.
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CosOrder {
+    Ride,
+    Attack,
+    Follow,
+    /// Call a pet back into its item.
+    Recall,
+    /// Let a horse or a transport go for good.
+    Release,
+    /// Attack what comes near, or only what attacks.
+    Offensive(bool),
+}
+
+impl CosOrder {
+    /// The cell that does it, if a summon of `kind` hears the order.
+    fn cell(self, kind: CosKind, offensive: bool) -> Option<CosBarButton> {
+        let pet = matches!(kind, CosKind::GrowthPet | CosKind::GrabPet);
+        match self {
+            CosOrder::Ride => Some(CosBarButton::BoardToggle),
+            CosOrder::Attack => Some(CosBarButton::Attack),
+            CosOrder::Follow => Some(CosBarButton::Follow),
+            CosOrder::Recall => pet.then_some(CosBarButton::Unsummon),
+            CosOrder::Release => (!pet).then_some(CosBarButton::Unsummon),
+            // The cell switches the mode, so it is left alone where it is right.
+            CosOrder::Offensive(mode) => (mode != offensive).then_some(CosBarButton::AiMode),
+        }
+    }
+}
+
+/// What a cell acts with. The cell, its key and its chat command all go through
 /// [`CosBar::press`], as they go one way in the original
 /// [F OpenVSRO, e404152d5: CIFCOSCommand::ExecuteCommand].
 #[derive(SystemParam)]
@@ -882,6 +912,17 @@ pub fn cos_command_hotkeys(
     }
 }
 
+pub fn on_cos_order(mut orders: MessageReader<CosOrder>, mut bar: CosBar) {
+    for order in orders.read() {
+        let Some((status, offensive)) = bar.shown() else {
+            continue;
+        };
+        if let Some(action) = order.cell(status.kind, offensive) {
+            bar.press(action);
+        }
+    }
+}
+
 // --- Per-frame refresh ---------------------------------------------------------
 
 /// The two-faced cells' art, the Attack cell's enabled tint, the toggle's
@@ -1005,15 +1046,18 @@ pub struct CosCommandPlugin;
 
 impl Plugin for CosCommandPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<CosBarSubject>().add_systems(
-            Update,
-            (
-                sync_cos_command_bar,
-                update_cos_command_bar,
-                cos_command_hotkeys.run_if(not(text_field_focused)),
-            )
-                .run_if(crate::scenes::in_playable_world),
-        );
+        app.init_resource::<CosBarSubject>()
+            .add_message::<CosOrder>()
+            .add_systems(
+                Update,
+                (
+                    sync_cos_command_bar,
+                    update_cos_command_bar,
+                    cos_command_hotkeys.run_if(not(text_field_focused)),
+                    on_cos_order,
+                )
+                    .run_if(crate::scenes::in_playable_world),
+            );
     }
 }
 
@@ -1378,8 +1422,9 @@ mod tests {
             .init_resource::<CosUnsummonConfirm>()
             .add_message::<CosCommand>()
             .add_message::<PetCommand>()
+            .add_message::<CosOrder>()
             .insert_resource(ActiveCosList(vec![pet_status(kind)]))
-            .add_systems(Update, cos_command_hotkeys);
+            .add_systems(Update, (cos_command_hotkeys, on_cos_order));
         let world = app.world_mut();
         let monster = world.spawn(NetworkId(909)).id();
         world.insert_resource(SelectedEntity(Some(monster)));
@@ -1410,6 +1455,43 @@ mod tests {
         ] {
             let press = |world: &mut World| world.resource_mut::<ButtonInput<KeyCode>>().press(key);
             assert_eq!(said(kind, press), want, "{key:?} {kind:?}");
+        }
+    }
+
+    /// An order is for the kinds that hear it in the original: only a pet is
+    /// called back, only a horse or a transport is let go.
+    #[test]
+    fn an_order_reaches_the_kinds_that_hear_it() {
+        use CosKind::{GrabPet, GrowthPet, Transport, Vehicle};
+
+        for (order, kind, want) in [
+            (CosOrder::Ride, Vehicle, "Board(11)"),
+            (CosOrder::Ride, GrowthPet, ""),
+            (
+                CosOrder::Attack,
+                GrowthPet,
+                "Attack { unique_id: 11, target_unique_id: 909 }",
+            ),
+            (CosOrder::Attack, GrabPet, ""),
+            (CosOrder::Follow, GrabPet, "Follow(11)"),
+            (CosOrder::Recall, GrabPet, "Unsummon(11)"),
+            (CosOrder::Recall, Vehicle, ""),
+            (CosOrder::Release, Vehicle, "Unsummon(11)"),
+            (CosOrder::Release, Transport, "asked: 11"),
+            (CosOrder::Release, GrowthPet, ""),
+            (
+                CosOrder::Offensive(true),
+                GrowthPet,
+                "SetAiMode { unique_id: 11, offensive: true }",
+            ),
+            // It is defensive already, and the cell would switch it.
+            (CosOrder::Offensive(false), GrowthPet, ""),
+            (CosOrder::Offensive(true), Vehicle, ""),
+        ] {
+            let tell = |world: &mut World| {
+                world.write_message(order);
+            };
+            assert_eq!(said(kind, tell), want, "{order:?} {kind:?}");
         }
     }
 
