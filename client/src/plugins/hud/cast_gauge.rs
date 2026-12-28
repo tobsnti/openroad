@@ -65,10 +65,9 @@
 //! `UIIT_MSG_TRANSITION_CANCEL_RESULT`. See
 //! `docs/re/net/outbound/progression-teleport.md`.
 //!
-//! One caveat, stated rather than discovered the hard way: **vSRO never writes
-//! `0xB05B`**, so a go-sro-derived server will most likely ignore the request.
-//! The bar dismisses locally regardless, and [`on_cancel`] logs whether the
-//! teleport lands anyway — which is the experiment that settles it.
+//! The bar goes when the server says that the cast broke off: kind 11 of
+//! `0x30BF` with 0, for a cancel as for its caster's death
+//! [F OpenVSRO, e404152d5].
 //!
 //! Not to be confused with `0x7074 ObjectActionRequest::Cancel` (byte `02`),
 //! which this client already sends: that aborts the *object-action* loop
@@ -90,10 +89,11 @@ use crate::plugins::hud::game_window::{abs_node, text_line};
 use crate::plugins::hud::gauge::{gauge_crop_node, gauge_fill_width, GaugeArt};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::underbar::cast::UseItemRequest;
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::Tables;
+use crate::plugins::textdata::{item_name, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// `GDR_DELAY_GAUGE_BOARD` `Rect="416,606,192,112"` on the vanilla 1024x768
@@ -146,9 +146,9 @@ pub const CAST_GAUGE_SECONDS: f32 = 15.4;
 /// `0x30BF` state kind that announces a cast. Five occurrences in the capture,
 /// value `1` every time, each ~30-100 ms before the matching `0xB04C` ack.
 ///
-/// `[S]`: the census in `packets::agent::ingame` names kinds 0/1/4/8; this one
-/// is new, and only its *set* transition has ever been observed — there is no
-/// `→ 0` and no cast-complete push anywhere in the dump.
+/// The scroll to the thieves' den sets 2, and 0 says that the cast broke off
+/// [F OpenVSRO, e404152d5]. The dump has neither, and no push for a cast that
+/// ends.
 const STATE_KIND_CASTING: u8 = 0x0B;
 
 /// The itemdata `Param<n>` carrying an item's cast time in **milliseconds**:
@@ -252,15 +252,15 @@ pub fn item_cast_seconds(row: Option<&ItemDataRow>) -> Option<f32> {
 #[derive(Resource, Default)]
 pub struct CastGauge {
     pub active: Option<ActiveCast>,
-    /// The cast length of the item we just asked to use, waiting for the
-    /// server's `0x30BF` to turn it into a running bar.
+    /// The name and the cast length of the item we just asked to use, waiting
+    /// for the server's `0x30BF` to turn them into a running bar.
     ///
     /// Armed on the **outgoing** `0x704C` rather than the incoming ack: the ack
     /// arrives 30-100 ms *after* the cast-start push, and by the time it lands
     /// the slot it names may already be empty (one captured return exhausted its
     /// stack, `remaining == 0`), so the item is no longer there to look up. On
     /// the request side we still hold it.
-    pub pending_seconds: Option<f32>,
+    pub pending: Option<(String, f32)>,
 }
 
 pub struct ActiveCast {
@@ -307,65 +307,69 @@ impl Plugin for CastGaugePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CastGauge>().add_systems(
             Update,
-            (
-                arm_cast_duration,
-                start_cast_on_state_update,
-                advance_cast,
-                sync_cast_gauge,
-            )
+            (arm_cast, start_or_stop_cast, advance_cast, sync_cast_gauge)
                 .chain()
                 .run_if(super::hud_scenes),
         );
     }
 }
 
-/// Remember how long the item we are about to use casts for.
+/// Remember the name of the item we are about to use, and how long it casts for.
 ///
 /// Reads the same [`UseItemRequest`] the under-bar dispatches on, so the length
 /// is known before the server's cast-start push comes back. An item with no cast
 /// time in its row arms nothing, and the bar falls back to the config value.
-fn arm_cast_duration(
+fn arm_cast(
     mut requests: MessageReader<UseItemRequest>,
     tables: Res<Tables>,
     mut gauge: ResMut<CastGauge>,
 ) {
     let item_data = &tables.item_data;
     for request in requests.read() {
-        gauge.pending_seconds = item_cast_seconds(item_data.get(&(request.ref_id as i32)));
+        let ref_id = request.ref_id;
+        let seconds = item_cast_seconds(item_data.get(&(ref_id as i32)));
+        let name = item_name(item_data, &tables.text_names, ref_id);
+        gauge.pending = seconds.map(|seconds| (name, seconds));
     }
 }
 
-/// Start the bar when the server says a cast began.
-fn start_cast_on_state_update(
+/// Start the bar when the server says a cast began, and take it away when it says
+/// that the cast broke off [F OpenVSRO, e404152d5].
+fn start_or_stop_cast(
     mut reader: MessageReader<EntityStateUpdate>,
     players: Query<&NetworkId, With<Player>>,
     config: Option<Res<crate::plugins::config::ClientConfig>>,
+    tables: Res<Tables>,
     mut gauge: ResMut<CastGauge>,
+    mut log: ResMut<SystemMessageLog>,
 ) {
     let fallback = config
         .as_deref()
         .map_or(CAST_GAUGE_SECONDS, |c| c.hud.cast_gauge_seconds);
     for msg in reader.read() {
-        if msg.kind != STATE_KIND_CASTING || msg.value == 0 {
-            continue;
-        }
         // Only our own cast gets a bar — the packet is broadcast per entity.
-        if !players.iter().any(|NetworkId(uid)| *uid == msg.unique_id) {
+        let own = players.iter().any(|NetworkId(uid)| *uid == msg.unique_id);
+        if msg.kind != STATE_KIND_CASTING || !own {
             continue;
         }
-        let armed = gauge.pending_seconds.take();
-        let seconds = armed.unwrap_or(fallback);
+        if msg.value == 0 {
+            if gauge.active.take().is_some() {
+                let key = "UIIT_MSG_TRANSITION_CANCEL_RESULT";
+                let ui = &tables.ui_strings;
+                log.tell(ui.get_message_or(key, "The teleportation has been cancelled."));
+            }
+            continue;
+        }
+        let armed = gauge.pending.take();
+        let source = match armed {
+            Some(_) => "itemdata",
+            None => "the config fallback",
+        };
+        let (label, seconds) = armed.unwrap_or((String::new(), fallback));
         // Return is the only kind this state has ever been seen for; a second
         // kind would need its own trigger, not a guess here.
-        info!(
-            "cast: started, {seconds:.1}s from {} (0x30BF kind {STATE_KIND_CASTING:#04x})",
-            if armed.is_some() {
-                "itemdata"
-            } else {
-                "the config fallback"
-            }
-        );
-        gauge.start(CastKind::Return, "Return", seconds);
+        info!("cast: started, {seconds:.1}s from {source} (0x30BF kind {STATE_KIND_CASTING:#04x})");
+        gauge.start(CastKind::Return, label, seconds);
     }
 }
 
@@ -552,25 +556,10 @@ fn build_row(
         .observe(on_cancel);
 }
 
-/// Cancel the cast: ask the server to abort it, and dismiss the bar either way.
-///
-/// Sends `0x705B` **TELEPORT / TRANSITION CASTING CANCEL** (empty body), which
-/// is `[V]` from the original client's own sender — see the module docs. The
-/// local dismiss is unconditional because the request may well go unanswered:
-/// **vSRO never writes the `0xB05B` reply**, so on a go-sro-derived server this
-/// is expected to be ignored and the teleport to land anyway.
-///
-/// That is the experiment, and the log line is how it is read: if `0x34B5` still
-/// arrives after this, the opcode is not honoured here and the button is
-/// cosmetic; if the teleport does not come, it works.
-fn on_cancel(_: On<Activate>, mut gauge: ResMut<CastGauge>, out: NetOut) {
-    if gauge.active.take().is_none() || !out.send(TransitionCastingCancelRequest) {
-        return;
-    }
-    info!(
-        "cast: cancel requested (0x705B) and gauge dismissed — a teleport (0x34B5) \
-         arriving anyway means the server did not honour it"
-    );
+/// Asks the server to stop the cast. The bar goes when it does
+/// ([`start_or_stop_cast`]).
+fn on_cancel(_: On<Activate>, out: NetOut) {
+    out.send(TransitionCastingCancelRequest);
 }
 
 #[cfg(test)]
@@ -723,6 +712,33 @@ mod test {
         assert_eq!(gauge_fill_width(0.0, track), Val::Px(0.0));
         assert_eq!(gauge_fill_width(1.0, track), Val::Px(track));
         assert_eq!(gauge_fill_width(0.5, track), Val::Px((track / 2.0).round()));
+    }
+
+    /// It goes with a line in the log when the server says that the cast broke off.
+    #[test]
+    fn a_cast_that_breaks_off_leaves_no_bar() {
+        let mut app = App::new();
+        app.init_resource::<CastGauge>()
+            .init_resource::<Tables>()
+            .init_resource::<SystemMessageLog>()
+            .add_message::<EntityStateUpdate>()
+            .add_systems(Update, start_or_stop_cast);
+        app.world_mut().spawn((Player, NetworkId(7)));
+        let mut told = |value| {
+            app.world_mut().write_message(EntityStateUpdate {
+                unique_id: 7,
+                kind: STATE_KIND_CASTING,
+                value,
+                unk_u8_00: None,
+            });
+            app.update();
+            let gauge = app.world().resource::<CastGauge>();
+            let label = gauge.active.as_ref().map(|cast| cast.label.clone());
+            (label, app.world().resource::<SystemMessageLog>().len())
+        };
+        assert_eq!(told(2), (Some(String::new()), 0));
+        assert_eq!(told(0), (None, 1));
+        assert_eq!(told(0), (None, 1));
     }
 
     /// The clock must let the bar be *seen* at 1.0 before it clears.

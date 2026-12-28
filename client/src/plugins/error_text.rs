@@ -318,6 +318,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Cannot summon more than one transport.",
     },
     ErrorRow {
+        code: 0x185D,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_PREV_TELESCROLL_ALREADY_WORKING",
+        fallback: "Cannot choose another teleport method because you are now being teleported.",
+    },
+    ErrorRow {
         code: 0x185E,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_CANT_TELEPORT_WITH_CART",
@@ -354,6 +360,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Cannot trade the stolen goods at the special products shop. They can only be traded at the swag shop.",
     },
     ErrorRow {
+        code: 0x186A,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_ONLY_ROBBER_CAN_USE_THIS_ITEM",
+        fallback: "The selected item can be used only by a thief.",
+    },
+    ErrorRow {
         code: 0x186C,
         shown: Shown::Both,
         key: "UIIT_MSG_STRGERR_HIGHER_LEVEL_REQUIRED_TO_USE_THISITEM",
@@ -364,6 +376,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_CANT_DROP_EQUIPED_ITEM_DIRECTLY",
         fallback: "Cannot drop the equipped item.",
+    },
+    ErrorRow {
+        code: 0x186E,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_CANT_PICK_ITEM_WHILE_TELEPORT_WORK",
+        fallback: "Cannot obtain the dropped special items after using returning scroll to thief town.",
     },
     ErrorRow {
         code: 0x186F,
@@ -581,6 +599,12 @@ const INTERACTION: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_MSG_INTERACTION_FAIL_OUT_OF_REQUIRED_LEVEL_FOR_TELEPORT",
         fallback: "Cannot transport because your level is too low.",
+    },
+    ErrorRow {
+        code: 0x1C18,
+        shown: Shown::Both,
+        key: "UIIT_INTERACTION_FAIL_ONLY_ROBBER_CAN_TELEPORT_TO_THIEFDEN",
+        fallback: "Only players with the thief job or no job at all can be teleported to the thieves' town.",
     },
     ErrorRow {
         code: 0x1C20,
