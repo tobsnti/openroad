@@ -8,6 +8,8 @@
 //! vSRO]. The frame names the monster as the origin (142 of 142 EXP frames
 //! after a kill) [V capture, peer vSRO].
 
+use packets::agent::ingame::CharacterDied;
+
 use super::level::gain;
 use crate::features::combat::api as combat;
 use crate::refdata::MonsterRef;
@@ -16,6 +18,7 @@ use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
     r.on_kill(|world, _, uid| killed(world, uid));
+    r.on_death(beaten);
 }
 
 /// What a character has a right to of the EXP of a dead monster.
@@ -78,6 +81,29 @@ fn killed(world: &mut World, uid: u32) {
         }
         gain(world, gainer, uid, exp, sp_exp);
     }
+}
+
+/// The character `by` killed the character `uid`, a foe neither by cape nor by job, and gains
+/// EXP as by a monster of its level that gives what one of the lower level of the two does,
+/// and by a murderer twice as much, but not in a guild war. Its masteries and its party count
+/// for nothing there [F OpenVSRO, e404152d5].
+fn beaten(world: &mut World, uid: u32, by: u32, cause: u8) {
+    let times = match cause {
+        CharacterDied::CHARACTER if world.is_murderer(uid) => 2,
+        CharacterDied::CHARACTER | CharacterDied::GUILD_WAR => 1,
+        _ => return,
+    };
+    let level = |uid| world.player(uid).map(|player| player.character.level);
+    let (Some(own), Some(level)) = (level(by), level(uid)) else {
+        return;
+    };
+    let of_lower = world.refdata().levels().mob_exp(own.min(level));
+    let as_monster = MonsterRef {
+        level,
+        exp: of_lower.unwrap_or(0),
+        ..MonsterRef::default()
+    };
+    gain(world, by, uid, times * exp(&as_monster, 1.0, own, 1.0), 0);
 }
 
 /// What is left of the gain of `gainers`, who gain as one: half for a party
@@ -172,15 +198,6 @@ fn rarity_factor(monster: &MonsterRef) -> f32 {
     } else {
         class
     }
-}
-
-/// The EXP a character of `level` gains for the death of one of level `other` in a fight that
-/// was none of the capes or the jobs: that of a monster of the lower of the two levels, by
-/// [`level_factors`] [F OpenVSRO, e404152d5].
-pub(crate) fn exp_of_character(world: &World, level: u8, other: u8) -> u32 {
-    let exp = world.refdata().levels().mob_exp(level.min(other));
-    let (below, above) = level_factors(level, other);
-    exp.map_or(0, |exp| times(exp, below * above))
 }
 
 /// The two factors of the gap from the character's level to the monster's.

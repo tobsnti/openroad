@@ -1,19 +1,22 @@
-//! Guild war and siege authority: the war lifecycle (0x7110 start, 0x7112 end,
-//! 0x7114 reward and their acks), the siege-authority update 0x70FF, and the
-//! guild-hostility toggle 0x30EF.
+//! Guild war and siege authority: the war from its declaration (0x7110) to its
+//! end (0x7112) and the prize (0x7113, 0x7114), the wars a guild has (0x3109),
+//! who is at war in the eyes of all others (0x30EF), and the siege-authority
+//! update 0x70FF.
 //!
-//! Idea: two of the three war acks are the shared guild ack form again; the
-//! reward ack is not, and it is the one field in this family that a *server*
-//! decompile names outright. `0x30EF` is the interesting one — it looks like a
-//! per-entity flag and is not: the handler keys a **global guild-id set**, so
-//! one packet changes the relation to every member of that guild at once.
+//! Idea: a war is one record, [`GuildWar`]. The whole list comes as the
+//! character enters the world, and what happens after that comes as kinds of
+//! [`GuildUpdate`](crate::agent::guild::GuildUpdate). The question to the other
+//! guild's master is a kind of 0x3080 with the body of the declaration.
 //!
-//! Layouts and evidence: `docs/net-guild-war.md`.
+//! The layouts are read from the original's builders and readers
+//! [V original client]; what the fields mean is [F OpenVSRO, e404152d5]. No
+//! capture has a war.
+
+use std::io::Read;
 
 use crate::Message;
-use bytes::{BufMut, Bytes, BytesMut};
-
-use crate::agent::cursor::{put_string, Cursor};
+use byteorder::ReadBytesExt;
+use bytes::{BufMut, BytesMut};
 
 use crate::agent::guild::guild_op_ack;
 
@@ -23,35 +26,31 @@ use sro_macro::SerializationError;
 use sro_macro::Serialize;
 use sro_macro_derive::*;
 
-/// The one guild-war error code recovered from both sides of the wire: the
-/// client special-cases it with `UIIT_CTL_GUILDWAR_NOTCOMPENSATION` and the
-/// server writes it when the compensation value is `<= 0`
-/// [V original server].
+/// The points that win a war at once, by [`GuildWarTerms::goal`]. The first is
+/// no goal [F OpenVSRO, e404152d5].
+pub const GUILD_WAR_GOALS: [u32; 8] =
+    [0, 5_000, 10_000, 50_000, 100_000, 150_000, 250_000, 300_000];
+
+/// The most a side lays down [F OpenVSRO, e404152d5].
+pub const GUILD_WAR_MAX_STAKE: u32 = 500_000_000;
+
+/// [`GuildWarTerms::period`] and [`GuildWar::seconds_left`] of a war without an
+/// end.
+pub const GUILD_WAR_ENDLESS: u32 = 0x7FFF_FFFF;
+
+/// Nobody has a prize to fetch ([`GuildWarRewardAck`], [`GuildWarPrizeAck`]). The
+/// original has a window of its own for it.
 pub const GUILD_WAR_NO_COMPENSATION: u16 = 0x4C45;
 
-/// 0x30EF — server → client: add or remove a guild from the client's
-/// **guild-relation set**.
-///
-/// Despite the inherited name "entity update", the original handler keys a
-/// global red-black tree by *guild id*, not by entity uid: the same set is
-/// queried elsewhere with one field of the guild object, and that field is where
-/// the guild id lives (it is the `%u` in the `"G%u_%u_%u.crb"` crest filename).
-/// So one packet affects every member of that guild.
-///
-/// `flag == 1` inserts, `flag == 0` erases. Whether membership means "hostile"
-/// or "friendly" is [U] — the two consumer functions gate name-tag and targeting
-/// behaviour, but their branch sense is not readable without their full context.
+/// 0x30EF — server → client: whether the guild fights any other. It goes to all
+/// who see a member, as its first war begins and its last one ends. Who comes
+/// into sight later has it in its spawn record, as
+/// [`EntityGuild::at_peace`](crate::agent::guild::EntityGuild).
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct GuildRelationUpdate {
-    /// 1 = add to the set, 0 = remove.
-    pub flag: u8,
+    /// 0 for a guild at war, 1 for one at peace.
+    pub at_peace: u8,
     pub guild_id: u32,
-}
-
-impl GuildRelationUpdate {
-    pub fn is_add(&self) -> bool {
-        self.flag == 1
-    }
 }
 
 /// 0x70FF — client → server: update a member's siege authority.
@@ -64,52 +63,85 @@ pub struct SiegeAuthorityUpdateRequest {
     pub unk_u8_00: u8,
 }
 
-/// 0x7110 — client → server: declare a guild war; server → client: another
-/// guild declares one.
-/// Body `strS b1 b4 b1 b4` [V original builder].
+/// 0x7110 — client → server: declare a war. The server asks the other guild's
+/// master, and answers only a refusal (0xB110).
 ///
-/// The only request in the guild family with a mixed body, and the only one that
-/// names anything: the string is the opposing guild, which is how the original's
-/// war dialog addresses it. The four scalars are [U].
-///
-/// The original client reads the same body and opens that dialog with it
-/// [V original handler]. A vSRO server asks the other guild's master with a
-/// `0x3080` petition of type 10 instead, which ends in the same handler
-/// [F OpenVSRO, e404152d5].
-#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+/// The question is a 0x3080 of kind 10 with this body behind the asker's unique
+/// id. The original client also reads it as a packet of its own, which opens the
+/// same window [V original handler]; no server is known to send that.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq, Eq)]
 pub struct GuildWarStartRequest {
-    pub target_guild: String,
-    /// [U] — verbatim.
-    pub unk_u8_00: u8,
-    /// [U] — verbatim.
-    pub unk_u32_00: u32,
-    /// [U] — verbatim.
-    pub unk_u8_01: u8,
-    /// [U] — verbatim.
-    pub unk_u32_01: u32,
+    /// The guild to fight; in the question the one that asks.
+    pub guild: String,
+    pub terms: GuildWarTerms,
 }
 
-/// 0x7112 — client → server: end a guild war. Body `b4` [V original builder].
+/// What a war is about, which is the same for both guilds.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq, Eq)]
+pub struct GuildWarTerms {
+    /// 0 from the original client. Its servers do not look at it.
+    pub kind: u8,
+    /// How long the war lasts, as [`Self::lasting`] packs it.
+    pub period: u32,
+    /// Its place in [`GUILD_WAR_GOALS`].
+    pub goal: u8,
+    /// The gold each of the two masters lays down.
+    pub stake: u32,
+}
+
+impl GuildWarTerms {
+    /// The [`Self::period`] of so many days, hours and minutes: five bits, five
+    /// and six from bit 10 up.
+    pub fn lasting(days: u32, hours: u32, minutes: u32) -> u32 {
+        days << 10 | hours << 15 | minutes << 20
+    }
+
+    /// The seconds the war lasts, `None` if it has no end.
+    pub fn seconds(&self) -> Option<u32> {
+        let (days, hours, minutes) = self.parts();
+        let ends = self.period < GUILD_WAR_ENDLESS;
+        ends.then_some(((days * 24 + hours) * 60 + minutes) * 60)
+    }
+
+    /// Whether a client offers such a period: up to 30 days, 23 hours and 50
+    /// minutes, or no end.
+    pub fn is_offered(&self) -> bool {
+        let (days, hours, minutes) = self.parts();
+        self.period >= GUILD_WAR_ENDLESS || (days <= 30 && hours <= 23 && minutes <= 50)
+    }
+
+    fn parts(&self) -> (u32, u32, u32) {
+        let part = |from: u32, bits: u32| self.period >> from & ((1 << bits) - 1);
+        (part(10, 5), part(15, 5), part(20, 6))
+    }
+}
+
+/// 0x7112 — client → server: the master gives a war up. The other guild wins it a
+/// minute later. Only a refusal is answered (0xB112).
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct GuildWarEndRequest {
-    /// [U] — verbatim.
-    pub unk_u32_00: u32,
+    /// [`GuildWar::war_id`].
+    pub war_id: u32,
 }
 
-/// 0x7114 — client → server: claim the war compensation.
-/// Body `b4` [V original builder].
+/// 0x7113 — client → server: the master fetches the prize of the wars its guild
+/// has won.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct GuildWarPrizeRequest {
+    /// The NPC for guilds the client talks to.
+    pub npc_unique_id: u32,
+}
+
+/// 0x7114 — client → server: a member asks how much there is to fetch with 0x7113.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct GuildWarRewardRequest {
-    /// [U] — verbatim.
-    pub unk_u32_00: u32,
+    /// The NPC for guilds the client talks to.
+    pub npc_unique_id: u32,
 }
 
 guild_op_ack! {
-    /// 0xB110 — ack for [`GuildWarStartRequest`] [V original handler].
-    ///
-    /// Its tail runs **unconditionally**: the war-declaration dialog is torn
-    /// down whether the request succeeded or failed. A consumer should close the
-    /// dialog on both arms rather than only on success.
+    /// 0xB110 — the refusal of a [`GuildWarStartRequest`], or why nothing came of
+    /// the question. A war that begins shows in 0x38F5.
     GuildWarStartAck when "result == 2"
 }
 
@@ -118,310 +150,277 @@ guild_op_ack! {
     GuildWarEndAck when "result == 2"
 }
 
+guild_op_ack! {
+    /// 0xB113 — ack for [`GuildWarPrizeRequest`] [V original handler].
+    GuildWarPrizeAck when "result == 2"
+}
+
 /// 0xB114 — ack for [`GuildWarRewardRequest`] [V original handler].
-///
-/// The one war ack with a payload, and the one field in this family that a
-/// server of the original names outright: it loads the compensation value,
-/// refuses with [`GUILD_WAR_NO_COMPENSATION`] when it is `<= 0`, and otherwise
-/// writes `u8 result = 1` followed by that `u32`. Reader and writer agree,
-/// including the error constant [V original server].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct GuildWarRewardAck {
     pub result: u8,
+    /// The gold there is to fetch.
     #[sro_packet(when = "result == 1")]
-    pub compensation: Option<u32>,
+    pub gold: Option<u32>,
     #[sro_packet(when = "result == 2")]
     pub error_code: Option<u16>,
 }
 
 impl GuildWarRewardAck {
-    pub fn is_success(&self) -> bool {
-        self.result == 1
-    }
-
-    /// The refusal the original words itself
-    /// (`UIIT_CTL_GUILDWAR_NOTCOMPENSATION`) instead of sending it to the
-    /// generic error box.
-    pub fn is_no_compensation(&self) -> bool {
-        self.error_code == Some(GUILD_WAR_NO_COMPENSATION)
+    /// The answer that tells `outcome`: 1 and the gold, or 2 and the code.
+    pub fn of(outcome: Result<u32, u16>) -> Self {
+        Self {
+            result: if outcome.is_ok() { 1 } else { 2 },
+            gold: outcome.ok(),
+            error_code: outcome.err(),
+        }
     }
 }
 
-/// 0x3109 — server → client: the guild-war list.
-///
-/// A `u8` count, then that many entries. An entry leads with a `u32` that also
-/// decides its length: on zero the entry ends there, otherwise seven more
-/// scalars and a name follow. The original's reader is the pair
-/// "record reader + the name behind it": the record reader stops right after
-/// the leading `u32` when that `u32` is zero, and the caller reads the string
-/// only for a non-zero one. So a list mixes long and short entries, and a
-/// decoder that reads a fixed record length loses the rest of the list.
-///
-/// Measured in our own binary. The client registers the pair itself
-/// (opcode 0x3109 next to its handler), the handler hands the stream to a
-/// list reader, and that reads the `u8` count and then calls the record
-/// reader once per entry. The gate is explicit in both halves: a test of the
-/// leading `u32` against zero ends the record reader after it, and a test in
-/// the caller is what decides whether the name is read at all.
-///
-/// Field *meanings* are not readable from the reader — it stores the record and
-/// hands it on whole — so everything but the structural count keeps an `unk_*`
-/// name. One outside document (a single witness, no licence, nothing copied)
-/// reads the eight scalars as war id, end time, victory-point index, lodged
-/// gold, the two guild ids and their two point gains, and the string as the
-/// hostile guild's name. That is `[F]`: it matches our widths and our order
-/// exactly, which is a real check — but a name is not a width, and one witness
-/// is one witness.
-#[derive(Message, Clone, Debug, PartialEq)]
+/// 0x3109 — server → client: the wars of the player's guild. It comes behind the
+/// guild and its union as a member enters the world, if there are any.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct GuildWarInfo {
-    pub entries: Vec<GuildWarInfoEntry>,
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
+    pub wars: Vec<GuildWarEntry>,
 }
 
-/// One entry of [`GuildWarInfo`].
+/// One entry of a [`GuildWarInfo`]: a war, or four zero bytes for one whose other
+/// guild is no more.
 #[derive(Clone, Debug, PartialEq)]
-pub struct GuildWarInfoEntry {
-    /// Zero ends the entry here.
-    pub unk_u32_00: u32,
-    /// Present exactly when [`Self::unk_u32_00`] is non-zero.
-    pub detail: Option<GuildWarInfoDetail>,
+pub struct GuildWarEntry(pub Option<GuildWar>);
+
+/// A war of two guilds.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct GuildWar {
+    pub war_id: u32,
+    /// [`GUILD_WAR_ENDLESS`] without an end.
+    pub seconds_left: u32,
+    /// Its place in [`GUILD_WAR_GOALS`].
+    pub goal: u8,
+    /// What the winner gets, which is what both have laid down.
+    pub prize: u32,
+    /// The guild that declared the war, and the one that took it on.
+    pub declarer: u32,
+    pub defender: u32,
+    pub declarer_points: u32,
+    pub defender_points: u32,
+    /// The name of the guild that is not the player's.
+    pub enemy: String,
 }
 
-/// The long form of a [`GuildWarInfoEntry`].
-#[derive(Clone, Debug, PartialEq)]
-pub struct GuildWarInfoDetail {
-    pub unk_u32_00: u32,
-    pub unk_u8_00: u8,
-    pub unk_u32_01: u32,
-    pub unk_u32_02: u32,
-    pub unk_u32_03: u32,
-    pub unk_u32_04: u32,
-    pub unk_u32_05: u32,
-    pub unk_str_00: String,
-}
-
-/// A body that carries more bytes than the list describes. It is refused rather
-/// than truncated: the surplus would mean the entry shape is wrong, and a
-/// half-read war list is worse than a logged decode failure.
-fn trailing() -> SerializationError {
-    SerializationError::IoError(std::io::Error::new(
-        std::io::ErrorKind::InvalidData,
-        "trailing bytes in 0x3109 body",
-    ))
-}
-
-impl TryFrom<Bytes> for GuildWarInfo {
-    type Error = SerializationError;
-    fn try_from(value: Bytes) -> Result<Self, SerializationError> {
-        let mut c = Cursor::new(&value, "short 0x3109 body");
-        let count = c.u8()?;
-        let mut entries = Vec::with_capacity(count as usize);
-        for _ in 0..count {
-            let unk_u32_00 = c.u32()?;
-            let detail = if unk_u32_00 == 0 {
-                None
-            } else {
-                Some(GuildWarInfoDetail {
-                    unk_u32_00: c.u32()?,
-                    unk_u8_00: c.u8()?,
-                    unk_u32_01: c.u32()?,
-                    unk_u32_02: c.u32()?,
-                    unk_u32_03: c.u32()?,
-                    unk_u32_04: c.u32()?,
-                    unk_u32_05: c.u32()?,
-                    unk_str_00: c.string()?,
-                })
-            };
-            entries.push(GuildWarInfoEntry { unk_u32_00, detail });
+impl Deserialize for GuildWarEntry {
+    fn read_from<T: Read + ReadBytesExt>(reader: &mut T) -> Result<Self, SerializationError> {
+        let war_id = u32::read_from(reader)?;
+        if war_id == 0 {
+            return Ok(Self(None));
         }
-        if !c.at_end() {
-            return Err(trailing());
-        }
-        Ok(GuildWarInfo { entries })
+        let mut war = (&war_id.to_le_bytes()[..]).chain(reader);
+        GuildWar::read_from(&mut war).map(|war| Self(Some(war)))
     }
 }
 
-impl From<GuildWarInfo> for Bytes {
-    fn from(p: GuildWarInfo) -> Self {
-        let mut buf = BytesMut::new();
-        buf.put_u8(p.entries.len() as u8);
-        for entry in &p.entries {
-            buf.put_u32_le(entry.unk_u32_00);
-            // The leading `u32` decides the length, so a detail is written only
-            // where the reader would look for one.
-            if entry.unk_u32_00 == 0 {
-                continue;
-            }
-            if let Some(detail) = &entry.detail {
-                buf.put_u32_le(detail.unk_u32_00);
-                buf.put_u8(detail.unk_u8_00);
-                buf.put_u32_le(detail.unk_u32_01);
-                buf.put_u32_le(detail.unk_u32_02);
-                buf.put_u32_le(detail.unk_u32_03);
-                buf.put_u32_le(detail.unk_u32_04);
-                buf.put_u32_le(detail.unk_u32_05);
-                put_string(&mut buf, &detail.unk_str_00);
-            }
+impl Serialize for GuildWarEntry {
+    fn serialize_to(&self, buf: &mut BytesMut) {
+        match &self.0 {
+            Some(war) => war.serialize_to(buf),
+            None => buf.put_u32_le(0),
         }
-        buf.freeze()
     }
+}
+
+impl ByteSize for GuildWarEntry {
+    fn byte_size(&self) -> usize {
+        self.0.as_ref().map_or(4, ByteSize::byte_size)
+    }
+}
+
+/// A member killed one of the other guild or was killed by one, as its own guild
+/// is told ([`GuildUpdate::WarKill`](crate::agent::guild::GuildUpdate)).
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct GuildWarKill {
+    /// 1 if the member killed, 2 if it was killed.
+    pub side: u8,
+    pub war_id: u32,
+    /// What the guild of the killer gets.
+    pub points: u32,
+    /// The guild's own member, by its
+    /// [`member_id`](crate::agent::guild::GuildMember).
+    pub member_id: u32,
+    /// The other one. It is empty for who wears the suit of a job, whose
+    /// [`Self::alias`] stands behind it.
+    pub name: String,
+    #[sro_packet(when = "name.is_empty()")]
+    pub alias: Option<String>,
+}
+
+impl GuildWarKill {
+    pub const KILLED: u8 = 1;
+    pub const DIED: u8 = 2;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bytes::{BufMut, Bytes, BytesMut};
+    use crate::agent::guild::GuildUpdate;
+    use crate::judge::{decode_exact_as, judge, Verdict};
+    use bytes::Bytes;
 
-    /// Five fixed bytes, and the `u32` is a guild id — not an entity uid.
+    /// Witness: only OpenVSRO; no capture has a war.
     #[test]
-    fn the_relation_update_is_a_flag_and_a_guild_id() {
-        let wire = Bytes::from_static(&[0x01, 0x2A, 0x00, 0x00, 0x00]);
-        let decoded = GuildRelationUpdate::try_from(wire.clone()).unwrap();
-        assert!(decoded.is_add());
-        assert_eq!(decoded.guild_id, 0x2A);
-        assert_eq!(Bytes::from(decoded), wire);
-
-        let removal = Bytes::from_static(&[0x00, 0x2A, 0x00, 0x00, 0x00]);
-        assert!(!GuildRelationUpdate::try_from(removal).unwrap().is_add());
+    fn a_declaration_names_the_guild_and_the_terms() {
+        let wire = [
+            &[5, 0][..],
+            b"Rival",
+            &[0, 0, 0x04, 0x20, 0, 2, 0x40, 0x42, 0x0F, 0],
+        ];
+        let request: GuildWarStartRequest = decode_exact_as(&wire.concat()).unwrap();
+        assert_eq!(request.guild, "Rival");
+        let terms = GuildWarTerms {
+            kind: 0,
+            period: GuildWarTerms::lasting(1, 0, 2),
+            goal: 2,
+            stake: 1_000_000,
+        };
+        assert_eq!(request.terms, terms);
+        assert_eq!(terms.seconds(), Some(86_520));
     }
 
-    /// The war declaration is the family's only mixed body: a name first, then
-    /// four scalars in the builder's order.
     #[test]
-    fn the_war_declaration_leads_with_the_opposing_guild_name() {
-        let mut body = BytesMut::new();
-        body.put_u16_le(5);
-        body.put_slice(b"Rival");
-        body.put_u8(1);
-        body.put_u32_le(2);
-        body.put_u8(3);
-        body.put_u32_le(4);
-        let wire = body.freeze();
+    fn a_period_is_no_longer_than_a_client_offers() {
+        let terms = |period| GuildWarTerms {
+            kind: 0,
+            period,
+            goal: 0,
+            stake: 0,
+        };
+        let lasting = |days, hours, minutes| terms(GuildWarTerms::lasting(days, hours, minutes));
+        let longest = lasting(30, 23, 50);
+        assert!(longest.is_offered());
+        assert_eq!(longest.seconds(), Some(2_677_800));
+        assert_eq!(lasting(0, 5, 0).seconds(), Some(18_000));
+        for longer in [lasting(31, 0, 0), lasting(0, 24, 0), lasting(0, 0, 51)] {
+            assert!(!longer.is_offered(), "{longer:?}");
+        }
+        let endless = terms(GUILD_WAR_ENDLESS);
+        assert!(endless.is_offered());
+        assert_eq!(endless.seconds(), None);
+    }
 
-        let decoded = GuildWarStartRequest::try_from(wire.clone()).unwrap();
-        assert_eq!(decoded.target_guild, "Rival");
-        assert_eq!(
-            (
-                decoded.unk_u8_00,
-                decoded.unk_u32_00,
-                decoded.unk_u8_01,
-                decoded.unk_u32_01
-            ),
-            (1, 2, 3, 4)
+    /// A refusal ends with its code, a success with the gold.
+    #[test]
+    fn the_answer_about_the_prize_has_the_gold_or_a_code() {
+        let gold = decode_exact_as(&[1, 0x88, 0x13, 0, 0]);
+        assert_eq!(gold, Ok(GuildWarRewardAck::of(Ok(5000))));
+        let none = decode_exact_as(&[2, 0x45, 0x4C]);
+        let refused = GuildWarRewardAck::of(Err(GUILD_WAR_NO_COMPENSATION));
+        assert_eq!(none, Ok(refused));
+    }
+
+    /// The war 1 of the guilds 6 and 7, and the guild that hears of it is told
+    /// the name "AB".
+    const WAR: &[u8] = &[
+        1, 0, 0, 0, 0x3C, 0, 0, 0, 3, 4, 0, 0, 0, 6, 0, 0, 0, 7, 0, 0, 0, 8, 0, 0, 0, 9, 0, 0, 0,
+        2, 0, b'A', b'B',
+    ];
+
+    fn war() -> GuildWar {
+        GuildWar {
+            war_id: 1,
+            seconds_left: 60,
+            goal: 3,
+            prize: 4,
+            declarer: 6,
+            defender: 7,
+            declarer_points: 8,
+            defender_points: 9,
+            enemy: "AB".into(),
+        }
+    }
+
+    /// The list can have an entry of nothing but four zero bytes, and the war
+    /// behind it is still read. Witness: only OpenVSRO; no capture has a war.
+    #[test]
+    fn the_wars_of_a_guild_come_in_one_list() {
+        let wire = [&[2, 0, 0, 0, 0][..], WAR].concat();
+        let wars = vec![GuildWarEntry(None), GuildWarEntry(Some(war()))];
+        assert_eq!(decode_exact_as(&wire), Ok(GuildWarInfo { wars }));
+        assert_eq!(judge(0x3109, &[0]), Verdict::Exact);
+        assert_eq!(judge(0x3109, &[1, 1, 0, 0, 0]), Verdict::Error);
+        assert_eq!(judge(0x3109, &[1, 0, 0, 0, 0, 0xFF]), Verdict::Short(1));
+    }
+
+    /// Witness: only OpenVSRO; no capture has a war.
+    #[test]
+    fn a_guild_hears_what_happens_in_a_war() {
+        let began = GuildUpdate::WarBegan { war: war() };
+        assert_eq!(decode_exact_as(&[&[25][..], WAR].concat()), Ok(began));
+
+        let ends = |wire: &[u8], update| assert_eq!(decode_exact_as(wire), Ok(update));
+        ends(&[26, 1, 0, 0, 0], GuildUpdate::WarGivenUp { war_id: 1 });
+        ends(&[27, 1, 0, 0, 0], GuildUpdate::WarYielded { war_id: 1 });
+        let (war_id, winner) = (1, 7);
+        ends(
+            &[28, 1, 0, 0, 0, 7, 0, 0, 0],
+            GuildUpdate::WarOver { war_id, winner },
         );
-        assert_eq!(Bytes::from(decoded), wire);
-    }
-
-    /// 5 bytes carrying the compensation on success, 3 on refusal — and the
-    /// refusal the original words itself is recognised by name.
-    #[test]
-    fn the_reward_ack_carries_the_compensation_or_the_no_compensation_code() {
-        let mut ok = BytesMut::new();
-        ok.put_u8(1);
-        ok.put_u32_le(5000);
-        let ok = ok.freeze();
-        let decoded = GuildWarRewardAck::try_from(ok.clone()).unwrap();
-        assert_eq!(decoded.compensation, Some(5000));
-        assert!(!decoded.is_no_compensation());
-        assert_eq!(Bytes::from(decoded), ok);
-
-        let refused = Bytes::from_static(&[0x02, 0x45, 0x4C]);
-        let decoded = GuildWarRewardAck::try_from(refused.clone()).unwrap();
-        assert!(decoded.is_no_compensation());
-        assert_eq!(decoded.compensation, None);
-        assert_eq!(Bytes::from(decoded), refused);
-    }
-
-    /// Start and end acks are the shared cluster form.
-    #[test]
-    fn the_war_lifecycle_acks_are_the_shared_form() {
-        let ok = Bytes::from_static(&[0x01]);
-        assert!(GuildWarStartAck::try_from(ok.clone()).unwrap().is_success());
-        assert!(GuildWarEndAck::try_from(ok).unwrap().is_success());
-
-        let refused = Bytes::from_static(&[0x02, 0x0E, 0x1C]);
-        let ack = GuildWarStartAck::try_from(refused.clone()).unwrap();
-        assert_eq!(ack.error_code, Some(0x1C0E));
-        assert_eq!(Bytes::from(ack), refused);
-    }
-
-    /// The two single-`u32` requests round-trip at four bytes.
-    #[test]
-    fn the_end_and_reward_requests_are_a_single_u32() {
-        let wire = Bytes::from_static(&[0x07, 0x00, 0x00, 0x00]);
-        assert_eq!(
-            GuildWarEndRequest::try_from(wire.clone())
-                .unwrap()
-                .unk_u32_00,
-            7
-        );
-        assert_eq!(GuildWarRewardRequest::try_from(wire).unwrap().unk_u32_00, 7);
-    }
-
-    /// A war-list body, decoded and written back byte for byte.
-    fn war_info(hex: &str) -> GuildWarInfo {
-        let clean: String = hex.chars().filter(|c| !c.is_whitespace()).collect();
-        let wire = Bytes::from(
-            (0..clean.len())
-                .step_by(2)
-                .map(|i| u8::from_str_radix(&clean[i..i + 2], 16).unwrap())
-                .collect::<Vec<u8>>(),
-        );
-        let decoded = GuildWarInfo::try_from(wire.clone()).unwrap();
-        assert_eq!(Bytes::from(decoded.clone()), wire, "write-back differs");
-        decoded
-    }
-
-    /// The list mixes entry lengths: the leading `u32` decides whether the
-    /// seven scalars and the name follow.
-    #[test]
-    fn the_war_list_mixes_short_and_long_entries() {
-        assert_eq!(war_info("00").entries, vec![]);
-
-        assert_eq!(
-            war_info("01 00000000").entries,
-            vec![GuildWarInfoEntry {
-                unk_u32_00: 0,
-                detail: None,
-            }]
-        );
-
-        let both = war_info(
-            "02 01000000 02000000 03 04000000 05000000 06000000 07000000 \
-             08000000 0200 4142 00000000",
-        );
-        assert_eq!(
-            both.entries,
-            vec![
-                GuildWarInfoEntry {
-                    unk_u32_00: 1,
-                    detail: Some(GuildWarInfoDetail {
-                        unk_u32_00: 2,
-                        unk_u8_00: 3,
-                        unk_u32_01: 4,
-                        unk_u32_02: 5,
-                        unk_u32_03: 6,
-                        unk_u32_04: 7,
-                        unk_u32_05: 8,
-                        unk_str_00: "AB".into(),
-                    }),
-                },
-                GuildWarInfoEntry {
-                    unk_u32_00: 0,
-                    detail: None,
-                },
-            ]
+        let seconds_left = 60;
+        ends(
+            &[31, 1, 0, 0, 0, 60, 0, 0, 0],
+            GuildUpdate::WarTime {
+                war_id,
+                seconds_left,
+            },
         );
     }
 
-    /// A fixed-length record would read the second entry out of the first
-    /// entry's name — the count must drive the walk, and the walk must end on
-    /// the last byte.
+    /// Who wears the suit of a job is named by its alias behind an empty name.
+    /// Witness: only OpenVSRO; no capture has a war.
     #[test]
-    fn a_war_list_that_does_not_close_is_refused() {
-        let short = Bytes::from_static(&[0x01, 0x01, 0x00, 0x00, 0x00]);
-        assert!(GuildWarInfo::try_from(short).is_err());
+    fn a_kill_names_the_other_side() {
+        let kill = |side, name: &str, alias: Option<&str>| GuildUpdate::WarKill {
+            kill: GuildWarKill {
+                side,
+                war_id: 1,
+                points: 100,
+                member_id: 5,
+                name: name.into(),
+                alias: alias.map(Into::into),
+            },
+        };
+        let wire = |side: u8, tail: &[u8]| {
+            let head = [29, side, 1, 0, 0, 0, 100, 0, 0, 0, 5, 0, 0, 0];
+            [&head[..], tail].concat()
+        };
+        let killed = wire(GuildWarKill::KILLED, b"\x04\0Kiro");
+        assert_eq!(decode_exact_as(&killed), Ok(kill(1, "Kiro", None)));
+        let died = wire(GuildWarKill::DIED, b"\0\0\x03\0Fox");
+        assert_eq!(decode_exact_as(&died), Ok(kill(2, "", Some("Fox"))));
+    }
 
-        let surplus = Bytes::from_static(&[0x01, 0x00, 0x00, 0x00, 0x00, 0xFF]);
-        assert!(GuildWarInfo::try_from(surplus).is_err());
+    /// The question to the other master has the terms behind the name of the
+    /// guild that asks. Witness: only OpenVSRO; no capture has a war.
+    #[test]
+    fn a_war_is_asked_for_with_its_terms() {
+        use crate::agent::ingame::{InvitePetition, PETITION_GUILD_WAR};
+        let head = [10, 0x2A, 0, 0, 0, 6, 0];
+        let terms = [0, 0xFF, 0xFF, 0xFF, 0x7F, 1, 0x10, 0x27, 0, 0];
+        let wire = [&head[..], b"Wolves", &terms].concat();
+        let petition: InvitePetition = decode_exact_as(&wire).unwrap();
+        let declared = GuildWarStartRequest {
+            guild: "Wolves".into(),
+            terms: GuildWarTerms {
+                kind: 0,
+                period: GUILD_WAR_ENDLESS,
+                goal: 1,
+                stake: 10_000,
+            },
+        };
+        let expected = InvitePetition {
+            war: Some(declared),
+            ..InvitePetition::new(PETITION_GUILD_WAR, 0x2A)
+        };
+        assert_eq!(petition, expected);
+        assert!(Bytes::from(petition).len() == wire.len());
     }
 }

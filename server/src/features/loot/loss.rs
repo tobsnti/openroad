@@ -1,8 +1,8 @@
 //! What a death costs a character of its things. Of 101 by a monster that is no robber of
-//! its or by a character that is no foe, from level 11 on, 6 cost it what lies in one slot of
-//! its bag, a stack as a whole. A murderer loses more often, the more penalty points it has,
-//! and first what it wears. It lands beside the character, and whoever comes first may have
-//! it [F OpenVSRO, e404152d5].
+//! its, by an enemy in a guild war or by a character that is no foe, from level 11 on, 6 cost it
+//! what lies in one slot of its bag, a stack as a whole. A murderer loses more often, the more
+//! penalty points it has, and unless it is in a guild war first what it wears. It lands beside
+//! the character, and whoever comes first may have it [F OpenVSRO, e404152d5].
 
 use packets::agent::ingame::CharacterDied;
 use sro_textdata::itemdata::ItemDataRow;
@@ -21,17 +21,15 @@ pub(super) fn register(r: &mut Registrar) {
     r.on_death(died);
 }
 
-/// The character `uid` died and loses what [`lost`] says, unless a foe killed it. Its client
-/// is told as if it had thrown it away.
+/// The character `uid` died and loses what [`lost`] says. Its client is told as if it had
+/// thrown it away.
 fn died(world: &mut World, uid: u32, _by: u32, cause: u8) {
-    if !matches!(cause, CharacterDied::MONSTER | CharacterDied::CHARACTER) {
-        return;
-    }
     let points = world.guilt(uid).points;
     let mut chance = world.chance().fork();
     let player = world.player(uid).expect("who died is in the world");
     let session = player.session;
-    let slot = lost(&player.character, points, world.refdata(), &mut chance);
+    let data = world.refdata();
+    let slot = lost(&player.character, points, cause, data, &mut chance);
     let item = slot.and_then(|slot| match slot {
         BAG_START.. => out_of_bag(world, uid, slot),
         _ => strip(world, uid, slot),
@@ -53,23 +51,30 @@ fn often(points: u32) -> u8 {
     }
 }
 
-/// The slot whose item a death costs `character`, if any, that has `points`. With some it is
-/// first one that it wears ([`worn`]). Of the slots of the bag each is as likely, and if the
-/// item in the one that is drawn is to stay, none is lost.
+/// The slot whose item a death costs `character`, if any, that has `points`: none by a foe of
+/// its job or in free battle. With some points it is first one that it wears ([`worn`]), but
+/// not in a guild war. Of the slots of the bag each is as likely, and if the item in the one
+/// that is drawn is to stay, none is lost.
 ///
 /// The level is the one the death left it: who falls from level 11 to 10 keeps
 /// everything, while the original draws by the level before.
 pub(super) fn lost(
     character: &Character,
     points: u32,
+    cause: u8,
     data: &RefData,
     chance: &mut fastrand::Rng,
 ) -> Option<u8> {
+    let worn_too = match cause {
+        CharacterDied::MONSTER | CharacterDied::CHARACTER => points > 0,
+        CharacterDied::GUILD_WAR => false,
+        _ => return None,
+    };
     if character.level <= SPARED_LEVEL || chance.u8(..101) >= often(points) {
         return None;
     }
     let goes = |item: &Item| data.item(item.ref_id).is_some_and(falls);
-    let worn = (points > 0).then(|| worn(character, data, chance));
+    let worn = worn_too.then(|| worn(character, data, chance));
     let worn = worn.and_then(|slot| in_slot(&character.equipment, slot));
     if let Some(item) = worn.filter(goes) {
         return Some(item.slot);

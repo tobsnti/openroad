@@ -283,7 +283,8 @@ fn drop_item_names_held(
 }
 
 /// The guild over a head, `[Guild]` or `[Guild * Nickname]`, and its colour, which says
-/// whether it is that of the player or one of its union [F OpenVSRO, e404152d5].
+/// whether it is that of the player, one of its union or an enemy
+/// [F OpenVSRO, e404152d5].
 fn guild_line(tag: &GuildTag, roster: &GuildRoster, colors: &NameplateColors) -> (String, Color) {
     let line = match tag.granted_nick.as_str() {
         "" => format!("[{}]", tag.name),
@@ -295,6 +296,8 @@ fn guild_line(tag: &GuildTag, roster: &GuildRoster, colors: &NameplateColors) ->
         colors.own_guild
     } else if allies.any(|guild| guild.name == tag.name) {
         colors.allied_guild
+    } else if roster.is_enemy(&tag.name) {
+        colors.enemy_guild
     } else {
         colors.guild
     };
@@ -334,6 +337,7 @@ fn label_color(
     colors: &NameplateColors,
     kind: RemoteEntity,
     unique: bool,
+    enemy: bool,
     drop: Option<&DropRarity>,
     seal: bool,
 ) -> Color {
@@ -341,6 +345,7 @@ fn label_color(
         RemoteEntity::Monster if unique => colors.unique_monster,
         RemoteEntity::Monster => colors.monster,
         RemoteEntity::Npc => colors.npc,
+        RemoteEntity::Player if enemy => colors.enemy,
         RemoteEntity::Player => colors.player,
         RemoteEntity::Item if seal => colors.item_rare,
         RemoteEntity::Item if drop.is_some_and(DropRarity::has_options) => colors.item_magic,
@@ -594,13 +599,14 @@ pub fn update_nameplates(
         } else {
             default()
         };
+        let enemy = guild.is_some_and(|guild| input.roster.is_enemy(&guild.name));
         labels.push(Label {
             entity,
             rank: rank(entity, world),
             head: world,
             at,
             name,
-            color: label_color(&colors, *kind, unique, drop, seal),
+            color: label_color(&colors, *kind, unique, enemy, drop, seal),
             underlined: underlined(entity),
             below,
             above,
@@ -754,6 +760,7 @@ mod tests {
     use crate::plugins::hud::community::guild::test::record;
     use crate::plugins::hud::window_smoke::hud_app;
     use crate::plugins::net::guild::union::tests::guild;
+    use crate::plugins::net::guild::war::War;
 
     /// The HUD with a camera that looks along -z, 50 ms a frame.
     fn app() -> App {
@@ -1061,6 +1068,11 @@ mod tests {
             master_guild: 7,
             guilds: vec![guild(7, "Roadmen", 3), guild(8, "Dawn", 2)],
         });
+        let wolves = War {
+            enemy: "Wolves".into(),
+            ..default()
+        };
+        roster.wars.insert(1, wolves);
         for (roster, name, nickname, line, color) in [
             (&GuildRoster::default(), "Dawn", "", "[Dawn]", colors.guild),
             (&roster, "Roadmen", "", "[Roadmen]", colors.own_guild),
@@ -1071,6 +1083,7 @@ mod tests {
                 "[Dawn * Smith]",
                 colors.allied_guild,
             ),
+            (&roster, "Wolves", "", "[Wolves]", colors.enemy_guild),
             (&roster, "Dusk", "", "[Dusk]", colors.guild),
         ] {
             let tag = GuildTag {

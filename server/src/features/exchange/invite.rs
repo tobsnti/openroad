@@ -78,12 +78,7 @@ fn ask(world: &mut World, uid: u32, target: u32) -> Result<(), u16> {
     if dead || asked_into_party(world, target) || world.occupation(target) != 0 {
         return Err(BUSY);
     }
-    let petition = InvitePetition {
-        petition: PETITION_EXCHANGE,
-        unique_id: uid,
-        setup: None,
-        academy_text: None,
-    };
+    let petition = InvitePetition::new(PETITION_EXCHANGE, uid);
     question::ask(world, target, petition, answered)
 }
 

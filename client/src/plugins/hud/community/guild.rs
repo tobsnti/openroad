@@ -692,7 +692,7 @@ pub(crate) mod test {
             mercenary_attr: 0,
             member_count: 2,
             members: vec![member("Grunt", false), member("Master", true)],
-            candidates: vec![],
+            elections: vec![],
         }
     }
 

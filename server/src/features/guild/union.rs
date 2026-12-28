@@ -21,6 +21,7 @@ use packets::Packet;
 use super::codes::*;
 use super::master::mastered_by;
 use super::roster::{guild, guild_mut, guild_of, player, present, tell, Guild, Guilds};
+use super::war;
 use crate::question::{self, End, Question};
 use crate::registrar::{Phases, Registrar};
 use crate::world::{Reason, SessionId, World};
@@ -58,12 +59,7 @@ fn ask(world: &mut World, uid: u32, target: u32) -> Result<(), u16> {
         return Err(INVALID_TARGET);
     }
     may_join(world, number, target)?;
-    let petition = InvitePetition {
-        petition: PETITION_UNION,
-        unique_id: uid,
-        setup: None,
-        academy_text: None,
-    };
+    let petition = InvitePetition::new(PETITION_UNION, uid);
     question::ask(world, target, petition, answered).map_err(|_| INVALID_TARGET)
 }
 
@@ -85,6 +81,9 @@ fn may_ask(world: &World, uid: u32) -> Result<u32, u16> {
 /// into the union of the guild `asking`.
 fn may_join(world: &World, asking: u32, uid: u32) -> Result<u32, u16> {
     let (number, place) = guild_of(world, uid).ok_or(CANT_FIND_TARGET_GUILD)?;
+    if war::are_enemies(world, asking, number) {
+        return Err(CANT_ALLY_TO_ENEMY);
+    }
     if number == asking {
         return Err(CANT_ALLY_TO_OWN_GUILD);
     }
@@ -256,8 +255,7 @@ fn not_invited(code: u16) -> Packet {
 impl Guild {
     /// What its union knows of the guild, whose number is `number`.
     fn brief(&self, number: u32) -> UnionGuild {
-        let master = self.members.iter().find(|m| m.is_master());
-        let master = master.expect("a guild has a master");
+        let master = self.master();
         UnionGuild {
             guild_id: number,
             name: self.name.clone(),

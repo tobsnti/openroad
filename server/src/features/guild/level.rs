@@ -4,6 +4,7 @@
 //! [F OpenVSRO, 3fd41c714].
 
 use packets::agent::guild::{GuildChange, GuildPromoteAck, GuildPromoteRequest, GuildUpdate};
+use packets::agent::guild_leadership::GP_FOR_LEVEL;
 use packets::agent::guild_union::UnionGuildChange;
 use packets::Packet;
 
@@ -11,7 +12,7 @@ use super::codes::*;
 use super::found::GUILD_OPTION;
 use super::master::mastered_by;
 use super::roster::{guild, guild_mut, player, tell};
-use super::union;
+use super::{history, union};
 use crate::features::inventory::api::tell_gold;
 use crate::registrar::{Phases, Registrar};
 use crate::talk::counter;
@@ -82,6 +83,7 @@ fn rise(world: &mut World, uid: u32, npc: u32) -> Result<(), u16> {
     let change = GuildChange::level(level + 1, left);
     tell(world, number, GuildUpdate::Guild { change });
     union::tell_others(world, UnionGuildChange::level(number, level + 1));
+    history::note(world, number, uid, points, GP_FOR_LEVEL);
     let master = world.player_mut(uid).expect("it has the gold");
     master.character.gold -= gold;
     tell_gold(world, uid, 0);

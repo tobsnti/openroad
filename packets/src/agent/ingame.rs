@@ -26,6 +26,7 @@
 use std::io::Read;
 
 use crate::agent::cursor::{put_string, Cursor};
+use crate::agent::guild_war::GuildWarStartRequest;
 use crate::region::is_dungeon;
 use crate::Message;
 use byteorder::ReadBytesExt;
@@ -3773,6 +3774,8 @@ impl CharacterDied {
     /// By another character that was no enemy of its.
     pub const CHARACTER: u8 = 3;
     pub const MONSTER: u8 = 4;
+    /// By a member of a guild that is at war with its own.
+    pub const GUILD_WAR: u8 = 5;
 }
 
 /// 0x30D2 — server → client: the local character's state board, 32 slots.
@@ -3946,6 +3949,8 @@ pub const PETITION_RESURRECTION: u8 = 4;
 pub const PETITION_GUILD: u8 = 5;
 pub const PETITION_UNION: u8 = 6;
 pub const PETITION_ACADEMY: u8 = 9;
+/// [F OpenVSRO, e404152d5]
+pub const PETITION_GUILD_WAR: u8 = 10;
 
 /// `SRParty.Setup` flags carried by the two party petitions.
 pub const PARTY_SETUP_EXP_SHARED: u8 = 1;
@@ -3970,9 +3975,23 @@ pub struct InvitePetition {
     /// Academy petitions only: a string `[V original handler]`; what it names
     /// is [U].
     pub academy_text: Option<String>,
+    /// Guild war petitions only: the guild that declares the war, and its terms
+    /// [F OpenVSRO, e404152d5].
+    pub war: Option<GuildWarStartRequest>,
 }
 
 impl InvitePetition {
+    /// What every kind says. A party, an academy and a war say more.
+    pub fn new(petition: u8, unique_id: u32) -> Self {
+        Self {
+            petition,
+            unique_id,
+            setup: None,
+            academy_text: None,
+            war: None,
+        }
+    }
+
     pub fn is_party(&self) -> bool {
         matches!(
             self.petition,
@@ -4024,12 +4043,7 @@ impl TryFrom<Bytes> for InvitePetition {
         let mut r = Reader::new(&value);
         let petition = r.u8()?;
         let unique_id = r.u32()?;
-        let mut invite = InvitePetition {
-            petition,
-            unique_id,
-            setup: None,
-            academy_text: None,
-        };
+        let mut invite = InvitePetition::new(petition, unique_id);
         // the setup byte is party-only; tolerate its absence rather than fail
         if invite.is_party() {
             invite.setup = r.u8().ok();
@@ -4037,6 +4051,9 @@ impl TryFrom<Bytes> for InvitePetition {
         if petition == PETITION_ACADEMY {
             let len = r.u16()? as usize;
             invite.academy_text = Some(String::from_utf8_lossy(r.take(len)?).into_owned());
+        }
+        if petition == PETITION_GUILD_WAR {
+            invite.war = Some(GuildWarStartRequest::read_from(&mut &value[r.pos..])?);
         }
         Ok(invite)
     }
@@ -4053,6 +4070,9 @@ impl From<InvitePetition> for Bytes {
         if let Some(text) = p.academy_text {
             buf.put_u16_le(text.len() as u16);
             buf.extend_from_slice(text.as_bytes());
+        }
+        if let Some(war) = p.war {
+            war.serialize_to(&mut buf);
         }
         buf.freeze()
     }

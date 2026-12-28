@@ -29,7 +29,7 @@ pub(crate) fn register(r: &mut Registrar) {
 #[derive(Default)]
 struct Lost(BTreeMap<u32, u64>);
 
-/// Up to this level a death by a monster or by who is no foe costs nothing.
+/// Up to this level only a death by a foe of the job costs something.
 pub(crate) const SPARED_LEVEL: u8 = 10;
 
 /// What a death costs: the EXP of so many monsters of the level of the dead, at most this
@@ -41,14 +41,14 @@ struct Price {
     points: u32,
 }
 
-/// The price of a death by a monster or by a character that is no foe [F OpenVSRO,
-/// e404152d5].
+/// The price of a death by a monster, by an enemy in a guild war or by a character that is no
+/// foe [F OpenVSRO, e404152d5].
 fn price(cause: u8, murderer: bool) -> Option<Price> {
     let (monsters, most, points) = match (cause, murderer) {
         (CharacterDied::MONSTER, false) => (100, 0.02, 0),
         (CharacterDied::MONSTER, true) => (300, 0.06, 60),
-        (CharacterDied::CHARACTER, false) => (20, 0.004, 0),
         (CharacterDied::CHARACTER, true) => (100, 0.02, 20),
+        (CharacterDied::CHARACTER | CharacterDied::GUILD_WAR, _) => (20, 0.004, 0),
         _ => return None,
     };
     Some(Price {
@@ -162,7 +162,8 @@ mod test {
     /// At level 17 a monster takes 2 % of 161,798; with less than that the
     /// character falls to level 16. At level 60 it takes 100 times a monster's
     /// EXP, which is less than 2 %. From a murderer it takes three times as much at both, and
-    /// another character takes a fifth of what a monster does, from a murderer as much.
+    /// another character takes a fifth of what a monster does, but from a murderer as much
+    /// outside of a guild war.
     #[test]
     fn a_death_costs_exp_and_at_worst_a_level() {
         let rows = "16\t127840\t1\t0\t0\t376\r\n17\t161798\t1\t0\t0\t400";
@@ -175,6 +176,7 @@ mod test {
         assert_eq!(exp(CharacterDied::MONSTER, true), [9_707, 858_900]);
         assert_eq!(exp(CharacterDied::CHARACTER, false), [647, 57_260]);
         assert_eq!(exp(CharacterDied::CHARACTER, true), [3_235, 286_300]);
+        assert_eq!(exp(CharacterDied::GUILD_WAR, true), [647, 57_260]);
         assert!(price(CharacterDied::FREE_BATTLE, true).is_none());
         assert_eq!(after(&levels, 3_235, 17, 3_235), (17, 0));
         assert_eq!(after(&levels, 3_235, 17, 35), (16, 124_640));

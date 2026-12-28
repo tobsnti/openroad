@@ -28,7 +28,6 @@ use packets::agent::pet::PetStateUpdate;
 use packets::Packet;
 
 use crate::clock::unix_now;
-use crate::features::progress::api::{exp_of_character, gain};
 use crate::registrar::{Assault, Guilt, Registrar};
 use crate::store::Character;
 use crate::world::World;
@@ -142,26 +141,19 @@ fn marked(world: &mut World, uid: u32, change: impl FnOnce(&mut World)) {
 }
 
 /// The character `uid` died by `by`, which atones for some of what it did. If that is a
-/// character and no foe, it gains EXP by it, twice as much by a murderer, and becomes one
-/// itself if it lives and `uid` had done nothing.
+/// character and no foe, it is a murderer, unless `uid` brought it on itself or it is dead too.
 fn died(world: &mut World, uid: u32, by: u32, cause: u8) {
     let atoned = match cause {
         CharacterDied::MONSTER => 600,
         CharacterDied::CHARACTER => 200,
         _ => return,
     };
-    if cause == CharacterDied::CHARACTER {
+    let lives = world.player(by).is_some_and(|by| !by.dead);
+    if cause == CharacterDied::CHARACTER && lives && !provoked(world, by, uid) {
+        let now = unix_now();
         let [own, other] = [by, uid].map(|uid| character(world, uid).level);
-        let innocent = !provoked(world, by, uid);
-        let times = if world.is_murderer(uid) { 2 } else { 1 };
-        let exp = exp_of_character(world, own, other);
-        gain(world, by, uid, times * exp, 0);
-        let lives = world.player(by).is_some_and(|by| !by.dead);
-        if innocent && lives {
-            let now = unix_now();
-            let below = own.saturating_sub(other);
-            crimes::settle(world, by, |crimes| crimes.murdered(below, now));
-        }
+        let below = own.saturating_sub(other);
+        crimes::settle(world, by, |crimes| crimes.murdered(below, now));
     }
     crimes::atones(world, uid, atoned);
 }

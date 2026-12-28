@@ -1,6 +1,6 @@
 //! Whom of the characters and their pets the player may attack: who wears another cape, or
-//! the suit of the other side of the jobs. That a foe is of its party or in a town, the
-//! server says.
+//! the suit of the other side of the jobs, or is of a guild that the player's is at war with.
+//! That a foe is of its party or in a town, the server says.
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -8,11 +8,13 @@ use bevy::prelude::*;
 use packets::agent::cape::Cape;
 use packets::agent::job::Job;
 use packets::agent::pet::CosKind;
+use packets::agent::spawn_reader::GuildTag;
 
 use crate::plugins::capes::WornCape;
 use crate::plugins::combat::Fallen;
 use crate::plugins::cos::CosEntity;
 use crate::plugins::net::entities::NetworkEntities;
+use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::player::Player;
 
 /// The job whose suit a character wears. Who wears none has no such component. That of a
@@ -27,7 +29,9 @@ pub struct Foes<'w, 's> {
     own: Query<'w, 's, Entity, With<Player>>,
     alive: Query<'w, 's, Option<&'static CosEntity>, Without<Fallen>>,
     worn: Query<'w, 's, Worn>,
+    guilds: Query<'w, 's, &'static GuildTag>,
     entities: Res<'w, NetworkEntities>,
+    roster: Res<'w, GuildRoster>,
 }
 
 impl Foes<'_, '_> {
@@ -42,27 +46,33 @@ impl Foes<'_, '_> {
         }
         let owner = pet.and_then(|pet| self.entities.get(pet.owner_uid?));
         let who = owner.unwrap_or(who);
-        match (self.worn.get(own), self.worn.get(who)) {
-            (Ok(worn), Ok(other)) => {
-                who != own && (by_cape(worn.0, other.0) || by_suit(worn.1, other.1))
+        let (Ok(worn), Ok(other)) = (self.worn.get(own), self.worn.get(who)) else {
+            return false;
+        };
+        // two capes or two suits decide before the war of the guilds
+        match (worn.0.zip(other.0), worn.1.zip(other.1)) {
+            _ if who == own => false,
+            (_, Some((own, other))) if by_suit(own, other) => true,
+            (Some((own, other)), _) => by_cape(own, other),
+            (None, Some(_)) => false,
+            (None, None) => {
+                let guild = self.guilds.get(who);
+                guild.is_ok_and(|guild| self.roster.is_enemy(&guild.name))
             }
-            _ => false,
         }
     }
 }
 
 /// Who wears another cape is a foe, and so is who wears a yellow one too
 /// [F OpenVSRO, e404152d5].
-fn by_cape(own: Option<&WornCape>, other: Option<&WornCape>) -> bool {
-    let both = own.zip(other);
-    both.is_some_and(|(own, other)| own != other || own.0 == Cape::Yellow)
+fn by_cape(own: &WornCape, other: &WornCape) -> bool {
+    own != other || own.0 == Cape::Yellow
 }
 
 /// A thief is a foe of the traders and of the hunters, and nobody else of anybody
 /// [F OpenVSRO, e404152d5].
-fn by_suit(own: Option<&WornSuit>, other: Option<&WornSuit>) -> bool {
-    let both = own.zip(other);
-    both.is_some_and(|(own, other)| (own.0 == Job::Thief) != (other.0 == Job::Thief))
+fn by_suit(own: &WornSuit, other: &WornSuit) -> bool {
+    (own.0 == Job::Thief) != (other.0 == Job::Thief)
 }
 
 #[cfg(test)]
@@ -71,6 +81,14 @@ mod tests {
 
     use super::*;
     use crate::plugins::net::entities::{NetworkEntitiesPlugin, NetworkId};
+    use crate::plugins::net::guild::war::War;
+
+    fn app() -> App {
+        let mut app = App::new();
+        app.add_plugins(NetworkEntitiesPlugin)
+            .init_resource::<GuildRoster>();
+        app
+    }
 
     fn is_foe(app: &mut App, who: Entity) -> bool {
         let world = app.world_mut();
@@ -84,8 +102,7 @@ mod tests {
     /// the player's own wolf.
     #[test]
     fn a_thief_and_its_wolf_are_foes_of_a_trader() {
-        let mut app = App::new();
-        app.add_plugins(NetworkEntitiesPlugin);
+        let mut app = app();
         let world = app.world_mut();
         world.spawn((Player, NetworkId(1), WornSuit(Job::Trader)));
         let thief = world.spawn((NetworkId(2), WornSuit(Job::Thief))).id();
@@ -118,5 +135,33 @@ mod tests {
         app.world_mut().entity_mut(thief).insert(Fallen);
         assert!(!is_foe(&mut app, thief));
         assert!(is_foe(&mut app, wolf));
+    }
+
+    /// The guild of the player is at war with the wolves. A cape that both wear goes before.
+    #[test]
+    fn a_member_of_an_enemy_guild_is_a_foe() {
+        let mut app = app();
+        let wolves = War {
+            enemy: "Wolves".into(),
+            ..default()
+        };
+        let mut roster = app.world_mut().resource_mut::<GuildRoster>();
+        roster.wars.insert(1, wolves);
+        let world = app.world_mut();
+        let own = world.spawn((Player, NetworkId(1))).id();
+        let mut other = |uid, guild: &str| {
+            let tag = GuildTag {
+                name: guild.into(),
+                granted_nick: String::new(),
+            };
+            world.spawn((NetworkId(uid), tag)).id()
+        };
+        let (wolf, bear) = (other(2, "Wolves"), other(3, "Bears"));
+        assert!(is_foe(&mut app, wolf));
+        assert!(!is_foe(&mut app, bear));
+        for who in [own, wolf] {
+            app.world_mut().entity_mut(who).insert(WornCape(Cape::Red));
+        }
+        assert!(!is_foe(&mut app, wolf));
     }
 }
