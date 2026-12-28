@@ -1124,6 +1124,12 @@ impl World {
         &self.refdata
     }
 
+    /// Nobody comes onto the structure at the place `id` of a fortress any more, or everybody
+    /// does again.
+    pub(crate) fn shut_structure(&mut self, id: u32, is_shut: bool) {
+        self.refdata.shut_structure(id, is_shut);
+    }
+
     /// Steps since the world started.
     pub fn steps(&self) -> u64 {
         self.step

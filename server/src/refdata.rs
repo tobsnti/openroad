@@ -37,6 +37,7 @@ use crate::ground::Ground;
 use crate::nest::{self, Nest, NEST_FILES};
 use crate::original::Switches;
 use crate::quests::{self, Goal, Quest, Task, QUEST_FILES};
+use crate::store::Position;
 
 /// The tables of the stores, as the client's store window reads them: NPC to
 /// shop group, group to store, store to tab groups, tabs, goods, packages and
@@ -1636,6 +1637,21 @@ impl RefData {
         let places = zones.rows().iter().filter_map(place).collect();
         self.siege_places = places;
         Ok(())
+    }
+
+    /// Nobody comes onto the structure at the place `id` of a fortress any more, or everybody
+    /// does again ([`Ground::shut`]).
+    pub(crate) fn shut_structure(&mut self, id: u32, is_shut: bool) {
+        if let Some(place) = self.siege_places.iter().find(|place| place.id == id) {
+            self.ground.shut(&place.name, is_shut);
+        }
+    }
+
+    /// Before the edge of the structure at the place `id` of a fortress, where it is nearest to
+    /// `from` ([`Ground::beside_named`]).
+    pub(crate) fn beside_structure(&self, id: u32, from: Position) -> Option<Position> {
+        let place = self.siege_places.iter().find(|place| place.id == id)?;
+        self.ground.beside_named(&place.name, from)
     }
 
     /// The fortress that `region` is of, if it is of one.

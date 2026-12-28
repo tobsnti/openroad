@@ -87,7 +87,7 @@ fn killed(world: &mut World, uid: u32) {
 
 /// Who killed a character that is a foe neither by cape nor by job gains EXP as by a monster
 /// of its level that gives what one of the lower level of the two does, and by a murderer twice
-/// as much, but not in a guild war. Its masteries and its party count for nothing there
+/// as much, but not in a war. Its masteries and its party count for nothing there
 /// [F OpenVSRO, e404152d5].
 fn beaten(world: &mut World, death: Death) {
     let Death {
@@ -98,7 +98,7 @@ fn beaten(world: &mut World, death: Death) {
     } = death;
     let times = match cause {
         CharacterDied::CHARACTER if world.is_murderer(uid) => 2,
-        CharacterDied::CHARACTER | CharacterDied::GUILD_WAR => 1,
+        CharacterDied::CHARACTER | CharacterDied::GUILD_WAR | CharacterDied::FORTRESS_WAR => 1,
         _ => return,
     };
     let Some(own) = world.player(by).map(|player| player.character.level) else {

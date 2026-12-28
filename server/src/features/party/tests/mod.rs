@@ -7,6 +7,7 @@ mod chat;
 mod founding;
 mod members;
 mod sharing;
+mod suits;
 
 use bytes::Bytes;
 use packets::agent::ingame::PartyInviteRequest;

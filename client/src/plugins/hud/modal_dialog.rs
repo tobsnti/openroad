@@ -36,7 +36,7 @@ use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::hud::focus::{HudDialog, HudWindow};
 use crate::plugins::hud::game_window::{
-    abs_node, art_piece, edge_image_mode, spawn_box_grip, text_line,
+    abs_node, art_piece, edge_image_mode, spawn_box_grip, spawn_nine_slice, text_line,
 };
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
@@ -264,6 +264,8 @@ impl Ring {
 const GROUND_DDJ: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_b.ddj";
 const BUTTON_DDJ: &str = "media://interface/ifcommon/com_button.ddj";
 const GREY_BUTTON_DDJ: &str = "media://interface/ifcommon/com_button_disable.ddj";
+const FIELD_GROUND_DDJ: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_e.ddj";
+const FIELD_FRAME_DIR: &str = "media://interface/frame/frame_msg_";
 const BUTTON_TEXT: Color = Color::srgb(1.0, 245.0 / 255.0, 218.0 / 255.0);
 /// The `FontIndex` of all that the original writes in its boxes.
 const FONT_INDEX: usize = 0;
@@ -315,7 +317,7 @@ impl BoxBuilder<'_, '_> {
         let Some(camera) = self.cameras.iter().next() else {
             return;
         };
-        let s = hud_scale();
+        let s = self.scale();
         let (width, height) = plan.size;
         let root = commands
             .spawn((
@@ -412,7 +414,21 @@ impl BoxBuilder<'_, '_> {
 
     pub fn art(&self, area: Area, path: &'static str) -> impl Bundle {
         let image = self.asset_server.load(path);
-        art_piece(image, NodeImageMode::Stretch, area, hud_scale())
+        art_piece(image, NodeImageMode::Stretch, area, self.scale())
+    }
+
+    /// The scale of what stands on a plate.
+    pub fn scale(&self) -> f32 {
+        hud_scale()
+    }
+
+    /// Puts the frame of a field on the plate, and the ground inside it.
+    pub fn frame_field(&self, plate: &mut ChildSpawnerCommands, area: Area) {
+        let (x, y, width, height) = area;
+        let ground = (x + 4.0, y + 4.0, width - 8.0, height - 8.0);
+        plate.spawn(self.art(ground, FIELD_GROUND_DDJ));
+        let (server, s) = (&self.asset_server, self.scale());
+        spawn_nine_slice(plate, server, FIELD_FRAME_DIR, area, 8.0, s);
     }
 
     /// A field for one line of up to `longest` characters. It has the focus as the box opens.

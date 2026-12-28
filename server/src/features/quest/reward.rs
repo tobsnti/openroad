@@ -100,7 +100,9 @@ fn pay(world: &mut World, uid: u32, npc: u32, request: &QuestRewardRequest) -> R
     let things = things(world, uid, id);
     hand_in(world, uid, &things);
     hand_over(world, uid, &items);
-    gain(world, uid, npc, exp, skill_exp);
+    if exp > 0 || skill_exp > 0 {
+        gain(world, uid, npc, exp, skill_exp);
+    }
     let player = world.player_mut(uid).ok_or(NO_SUCH_QUEST)?;
     player.character.gold += gold;
     let session = player.session;

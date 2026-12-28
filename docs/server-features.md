@@ -353,7 +353,8 @@ trader on a safe trade (`server/src/features/jobs/safe_trade.rs`).
 A module that keeps a character in the game says so with `r.bars_logout(barred)`, which gives the
 code its logout is refused with, as the capes and the job suits do in a fight. One that keeps it
 from a place says so with `r.bars_gate(barred)`: no teleporter sends it to that teleport point
-(`server/src/features/jobs/den.rs`).
+(`server/src/features/jobs/den.rs`). One that keeps it from changing the suit of its job says so
+with `r.bars_suit(barred)`, as a party does (`server/src/features/party/mod.rs`).
 
 ### The structures of a fortress
 
@@ -425,6 +426,9 @@ r.look(look); // fn(&World, uid: u32, &mut SpawnedEntity)
 - Each module fills in fields of its own; no order is promised between them.
 - It is called for whoever comes near later. A client that sees the character already hears
   of a change from the module's own packets.
+- `sight::shown_name(world, uid)` is the name in that record, which the others read over the
+  character's head: in the suit of a job its alias. A list that names a character it does not
+  want to give away takes this one, as that of a party does.
 
 An item has such a record too, wherever a client is shown it: in the bag, the storage, an
 exchange, a stall or the hand of who picks it up. `server/src/held.rs` writes what the store
@@ -712,6 +716,8 @@ r.item_use((3, 3, 1, 1), may, used);
   the pet itself.
 - Every kind has one module. An item of a kind that no module has cannot be used. Return
   scrolls do not go this way: they start working before the answer.
+- The dead use no item but the scroll that raises them (3, 3, 13, 6), which `combat` has
+  (`server/src/features/combat/death.rs`): its `may` refuses the living.
 
 ## A worn slot that is a module's
 
@@ -779,8 +785,9 @@ outfit::begin(world, uid, outfit::CAPE, done)
   one, which the feature asks before it begins another.
 - What stirs the character breaks the change off, and so does `outfit::break_off(world, uid)`.
 - `outfit::in_suit(character)` says whether a character wears the suit of its job, and
-  `outfit::worn_suit(refdata, character)` of which. A cape and a suit exclude each other, and more
-  is closed to who wears one.
+  `outfit::worn_suit(refdata, character)` or `outfit::job_of(world, uid)` of which. On the wire
+  that is `outfit::job_state(job)`. A cape and a suit exclude each other, and more is closed to
+  who wears one.
 
 ## A chat channel
 
