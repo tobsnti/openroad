@@ -816,7 +816,8 @@ mod tests {
         for _ in 0..POOL_SIZE {
             app.update();
         }
-        stand(&mut app, "a step ahead", 100 + POOL_SIZE - 2);
+        // nearer than two who have a slot: "much nearer" takes one of them
+        stand(&mut app, "a step ahead", 100 + POOL_SIZE - 3);
         stand(&mut app, "much nearer", 50);
         for _ in 0..POOL_SIZE {
             app.update();
