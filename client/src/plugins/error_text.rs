@@ -13,6 +13,7 @@
 use bevy::prelude::*;
 use packets::agent::cape::cape_error;
 use packets::agent::job::job_error;
+use packets::agent::quest::ABANDON_TALKING;
 
 use crate::plugins::hud::system_message::model::SystemMessageClass;
 
@@ -33,6 +34,7 @@ pub enum Refusal {
     Action(u16),
     Letter(u16),
     QuestReward(u16),
+    QuestAbandon(u16),
     Pet(u16),
     Ride(u16),
     Cape(u16),
@@ -59,6 +61,7 @@ impl Refusal {
             Refusal::Action(code) => (ACTION, code),
             Refusal::Letter(code) => (LETTER, code),
             Refusal::QuestReward(code) => (QUEST_REWARD, code),
+            Refusal::QuestAbandon(code) => (QUEST_ABANDON, code),
             Refusal::Pet(code) => (PET, code),
             Refusal::Ride(code) => (RIDE, code),
             Refusal::Cape(code) => (CAPE, code),
@@ -1433,6 +1436,15 @@ const QUEST_REWARD: &[ErrorRow] = &[ErrorRow {
     shown: Shown::Line,
     key: "UIIT_STT_QUESTREWARD_ERROR",
     fallback: "The reward was not given due to an unknown error.",
+}];
+
+/// A quest not given up, by 0xB0D9. The original also has a text for a quest that
+/// cannot be given up at all, which no server sends [F OpenVSRO, e404152d5].
+const QUEST_ABANDON: &[ErrorRow] = &[ErrorRow {
+    code: ABANDON_TALKING as u16,
+    shown: Shown::Line,
+    key: "UIIT_STT_QUEST_GIVEUP_1",
+    fallback: "NPC chat window is on. Therefore unable to process other requests.",
 }];
 
 /// Category 12 — a pet that does not pick something up, by 0xB0C5, that is not put
