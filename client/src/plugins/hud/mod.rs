@@ -67,6 +67,7 @@ pub mod minimap;
 pub mod modal_dialog;
 pub mod nameplates;
 pub mod npc_dialog;
+pub mod page_spin;
 pub mod page_strip;
 pub mod party;
 pub mod party_matching;
@@ -217,6 +218,7 @@ impl Plugin for HudPlugin {
                 academy::AcademyPlugin,
                 combo_box::ComboBoxPlugin,
                 consignment::ConsignmentPlugin,
+                page_spin::PageSpinPlugin,
                 page_strip::PageStripPlugin,
                 worn_gear::WornGearPlugin,
             ),

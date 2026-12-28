@@ -652,6 +652,10 @@ of `0x70E2`. The codes are in `job_error`.
 | `0xB0E2` | JobLeaveResponse | S→C | wired | `01`; or `02`, `u16` code, captured once (`020300`) |
 | `0x70E3` | JobAliasRequest | C→S | experimental | `u32` unique id of the master, `u8 kind`: 0 asks whether the alias is free, 1 takes it; the alias |
 | `0xB0E3` | JobAliasResponse | S→C | experimental | `01`, `u8 kind`, the alias; or `02`, `u16` code, `u8 kind`, the alias |
+| `0x70E4` | JobRankingRequest | C→S | experimental | `u32` unique id of the master, `u8 job`, `u8 kind`: 0 the best by their level, 1 by what they earned |
+| `0xB0E4` | JobRankingResponse | S→C | experimental | `01`, `u8 job`, `u8 kind`, `u8` count, the rows: `u8` rank, alias, `u8` level, then at kind 0 `u32` experience and `u8` origin (0 Chinese, 1 European), at kind 1 `u32` earned; or `02`, `u16` code, `u8 job`, `u8 kind` |
+| `0x70E5` | JobRewardRequest | C→S | experimental | `u32` unique id of the master, `u8 kind`: 0 asks what a thief or a hunter has earned, 1 takes it |
+| `0xB0E5` | JobRewardResponse | S→C | experimental | `01`, `u8 kind`, `u32` gold; or `02`, `u16` code, `u8 kind` |
 | `0x70E6` | JobHistoryRequest | C→S | wired | `u32` unique id of the master, captured twice (`00000000`, `57010000`) |
 | `0xB0E6` | JobHistoryResponse | S→C | wired | `01`, then `u8` level and `u32` experience of the trader, the thief and the hunter `[I]` for the order; or `02`, `u16` code, captured twice (`020300`) |
 | `0x30E6` | JobProgressUpdate | S→C | experimental | `u8` job, `u8` level, `u32` experience of the player in it, to that player alone |
