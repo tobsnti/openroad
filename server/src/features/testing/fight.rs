@@ -8,6 +8,7 @@ use packets::Packet;
 
 use super::{frames, of, row, send, shard};
 use crate::refdata::RefData;
+use crate::registrar::Death;
 use crate::store::{Character, Item};
 use crate::world::{SessionId, World};
 
@@ -228,6 +229,17 @@ pub(crate) fn cancel(skill: u32, instance: Option<u32>) -> ObjectActionRequest {
         ref_skill_id: skill,
         instance: LinkInstance(instance),
     })
+}
+
+/// Tells the modules that a blow of `by` killed the character `uid`, which dies of `cause`.
+pub(crate) fn died(world: &mut World, uid: u32, by: u32, cause: u8) {
+    let level = world.player(uid).unwrap().character.level;
+    world.died(Death {
+        uid,
+        by,
+        cause,
+        level,
+    });
 }
 
 /// The basic attack on `target`.

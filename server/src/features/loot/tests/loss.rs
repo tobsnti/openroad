@@ -6,7 +6,7 @@ use super::super::loss::lost;
 use super::{add_goods, bag, goods, hero, FIREWORK, FOR_A_QUEST, POTION, RARE_BLADE};
 use crate::features::combat::api::strike;
 use crate::features::murder::testing::guilty;
-use crate::features::testing::fight::{lair, MANGNYANG};
+use crate::features::testing::fight::{died, lair, MANGNYANG};
 use crate::features::testing::{character, frames, item_log, opcodes, shard};
 use crate::persist::rows::Value;
 use crate::store::{Character, Item};
@@ -16,7 +16,7 @@ use crate::world::World;
 /// deaths costs her the potions in her bag. Her client is told so after the
 /// death, as if she had thrown them away, Second is shown them, and they are
 /// kept for nobody. The item log has them as thrown away. An enemy in a guild war may
-/// cost her as much, but not a foe of her job or in free battle.
+/// cost her as much, but not a foe of her job or in free battle, nor anything at level 10.
 #[test]
 fn a_blow_that_kills_may_cost_a_stack_of_the_bag() {
     let mut data = lair(MANGNYANG, "0");
@@ -37,13 +37,16 @@ fn a_blow_that_kills_may_cost_a_stack_of_the_bag() {
     let bite = world.refdata().monster_attacks(1933, 0)[0];
     let dies = |world: &mut World, cause| {
         for _ in 0..200 {
-            world.act(|world| world.died(hero, mob, cause));
+            world.act(|world| died(world, hero, mob, cause));
         }
     };
     for cause in [CharacterDied::JOB, CharacterDied::FREE_BATTLE] {
         dies(&mut world, cause);
     }
+    world.player_mut(hero).unwrap().character.level = 10;
+    dies(&mut world, CharacterDied::MONSTER);
     assert!(!bag(&world, hero).is_empty());
+    world.player_mut(hero).unwrap().character.level = 17;
     let mut told = Vec::new();
     for _ in 0..200 {
         let player = world.player_mut(hero).unwrap();
@@ -75,13 +78,13 @@ fn a_blow_that_kills_may_cost_a_stack_of_the_bag() {
 
 /// In 101,000 deaths a slot is drawn about 6,000 times, each of the four 1,500
 /// times. What it holds is lost only if that may be: not a Seal's blade and not
-/// what a quest asks for. A death at level 10 costs nothing.
+/// what a quest asks for.
 #[test]
 fn six_of_101_deaths_cost_what_a_slot_holds() {
     let data = goods();
     let held = [POTION, RARE_BLADE, FOR_A_QUEST, FIREWORK];
     let bag = (13..).zip(held).map(|(slot, id)| Item::one(slot, id));
-    let mut hero = Character {
+    let hero = Character {
         level: 11,
         bag: bag.collect(),
         ..hero()
@@ -98,9 +101,6 @@ fn six_of_101_deaths_cost_what_a_slot_holds() {
     for count in [potion, firework] {
         assert!((1_384..=1_616).contains(&count), "{count}");
     }
-    hero.level = 10;
-    let mut none = || lost(&hero, 0, CharacterDied::MONSTER, &data, &mut chance).is_none();
-    assert!((0..1_000).all(|_| none()));
 }
 
 /// Whoever has 30,000 penalty points loses something at each death: 8 of 78 times what it wears
@@ -156,7 +156,7 @@ fn what_a_murderer_wore_lies_beside_it() {
         for session in [s, other] {
             frames(&mut world, session);
         }
-        world.act(|world| world.died(hero, 0, CharacterDied::MONSTER));
+        world.act(|world| died(world, hero, 0, CharacterDied::MONSTER));
     }
     let told = frames(&mut world, s);
     assert_eq!(told.last(), Some(&(0xB034, vec![1, 7, 0])));

@@ -79,6 +79,18 @@ impl Foes<'_, '_> {
         self.keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight])
     }
 
+    /// Whether the first click on `who`, which only selects it as a rule, attacks it too:
+    /// with Ctrl held on a monster, with Alt on anybody else [F OpenVSRO, e404152d5].
+    pub fn at_once(&self, who: Entity) -> bool {
+        let monster = matches!(self.alive.get(who), Ok((Some(RemoteEntity::Monster), _)));
+        let ctrl = [KeyCode::ControlLeft, KeyCode::ControlRight];
+        if monster {
+            self.keys.any_pressed(ctrl)
+        } else {
+            self.forced()
+        }
+    }
+
     /// What `who` is to the player. A pet counts as its owner, a dead one too.
     pub fn standing(&self, who: Entity) -> Standing {
         let pet = self.pets.get(who).ok();
