@@ -17,6 +17,10 @@ const TOP: f32 = 180.0;
 const SIDE: f32 = 40.0;
 const GAP: f32 = 2.0;
 
+fn scaled(length: f32) -> Val {
+    px(length * hud_scale())
+}
+
 /// The row. A mark is a child of it.
 #[derive(Component)]
 pub struct EdgeMarks;
@@ -39,16 +43,15 @@ fn spawn_edge_marks(mut commands: Commands, cameras: Query<Entity, With<Camera2d
     let Some(camera) = cameras.iter().next() else {
         return;
     };
-    let s = hud_scale();
     commands.spawn((
         EdgeMarks,
         Name::from("Edge Marks"),
         Node {
             position_type: PositionType::Absolute,
-            right: px(RIGHT * s),
-            top: px(TOP * s),
+            right: scaled(RIGHT),
+            top: scaled(TOP),
             flex_direction: FlexDirection::RowReverse,
-            column_gap: px(GAP * s),
+            column_gap: scaled(GAP),
             ..default()
         },
         layer::STANDING,
@@ -64,7 +67,7 @@ fn despawn_edge_marks(mut commands: Commands, rows: Query<Entity, With<EdgeMarks
 
 /// A mark: its picture, and the one that glows over it.
 pub fn mark(asset_server: &AssetServer, [picture, glow]: [&'static str; 2]) -> impl Bundle {
-    let side = px(SIDE * hud_scale());
+    let side = scaled(SIDE);
     let square = Node {
         width: side,
         height: side,
