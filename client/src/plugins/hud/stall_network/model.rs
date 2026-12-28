@@ -208,7 +208,11 @@ pub(super) mod tests {
     #[test]
     fn what_was_bought_goes_into_the_bag_after_the_window_closed() {
         let mut app = app();
-        let bag = app.world_mut().spawn((Player, Inventory::default())).id();
+        let bag = Inventory {
+            slots: vec![None; 45],
+            ..default()
+        };
+        let bag = app.world_mut().spawn((Player, bag)).id();
         let mut state = app.world_mut().resource_mut::<StallNetwork>();
         state.expect(good(1, 300));
         state.expect(good(2, 300));
