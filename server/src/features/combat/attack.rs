@@ -609,7 +609,10 @@ fn refusal_at_start(world: &World, uid: u32, session: SessionId, attack: Attack)
     let there = |target| known(target) && aim(world, uid, attack).is_some();
     let lost = attack.target.is_some_and(|target| !there(target));
     let refusal = refusal.or(lost.then_some(NO_TARGET));
-    let barred = || buff::barred(world, uid, &buff?, attack.target?);
+    let barred = || match &buff {
+        Some(buff) => buff::barred(world, uid, buff, attack.target?),
+        None => buff::refused(world, uid, &resolve(world, uid, attack.skill)?, attack.target?),
+    };
     refusal.or_else(barred)
 }
 
@@ -634,7 +637,7 @@ fn end(world: &mut World, uid: u32) {
 }
 
 /// What `uid` attacks with: the skill `skill`, or its weapon's basic attack.
-fn resolve(world: &World, uid: u32, skill: Option<u32>) -> Option<AttackSkill> {
+pub(super) fn resolve(world: &World, uid: u32, skill: Option<u32>) -> Option<AttackSkill> {
     let held = weapon(&world.player(uid)?.character);
     let boosts = world.boosts(uid);
     match skill {
@@ -665,11 +668,9 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
     let kind = if let Some(to) = leap {
         ActionKind::Teleport { to: leap::told(to) }
     } else if skill.cast.casting_ms == 0 {
-        let damage;
-        (damage, tolls) = hits(world, uid, attack.target, &skill, attack.imbue);
-        ActionKind::Attack {
-            damage: Some(damage),
-        }
+        let kind;
+        (kind, tolls) = struck(world, uid, attack, &skill);
+        kind
     } else {
         attack.hits_at = Some((
             instance,
@@ -691,7 +692,7 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
         sight::put(world, uid, to);
     }
     if skill.cast.casting_ms == 0 {
-        landed(world, uid, &skill, tolls);
+        complete(world, uid, attack, &skill, tolls);
     }
     let lasts = match attack.skill {
         None => ailment::steps_of(world, uid, skill.cast.duration_ms) + SWING_PAUSE,
@@ -751,17 +752,50 @@ fn land(world: &mut World, uid: u32, attack: Attack, instance: u32) {
     let Some(skill) = resolve(world, uid, attack.skill).filter(|_| there) else {
         return;
     };
-    let (damage, tolls) = hits(world, uid, attack.target, &skill, attack.imbue);
+    let (kind, tolls) = struck(world, uid, attack, &skill);
     let end = SkillEnd::Success {
         instance,
         target: attack.target.map_or(0, |target| world.mover(target)),
-        kind: ActionKind::Attack {
-            damage: Some(damage),
-        },
+        kind,
     };
     let both = seeing_both(world, uid, attack.target);
     world.broadcast(&both, Packet::SkillEnd(end));
-    landed(world, uid, &skill, tolls);
+    complete(world, uid, attack, &skill, tolls);
+}
+
+/// The [`hits`] of `uid`'s `attack` with `skill` as its frame tells them, and what they do;
+/// a curse has none of its own.
+fn struck(
+    world: &mut World,
+    uid: u32,
+    attack: Attack,
+    skill: &AttackSkill,
+) -> (ActionKind, Vec<(u32, Toll)>) {
+    if skill.curse.is_some() {
+        return (ActionKind::None, Vec::new());
+    }
+    let (damage, tolls) = hits(world, uid, attack.target, skill, attack.imbue);
+    let damage = Some(damage);
+    (ActionKind::Attack { damage }, tolls)
+}
+
+/// After the frame of `uid`'s `attack` with `skill`: what its hits did ([`landed`]), the
+/// curse comes on all it reaches ([`buff::curse`]), and `uid` pays the MP of the skill once
+/// ([`casting::pay`]).
+fn complete(
+    world: &mut World,
+    uid: u32,
+    attack: Attack,
+    skill: &AttackSkill,
+    tolls: Vec<(u32, Toll)>,
+) {
+    landed(world, uid, skill, tolls);
+    if skill.curse.is_some() {
+        for (on, ..) in reached(world, uid, attack.target, skill, None) {
+            buff::curse(world, uid, skill, on);
+        }
+    }
+    casting::pay(world, uid, &skill.cast);
 }
 
 /// Who sees both the character `uid` and `other`, if there is one; the client of a
@@ -862,7 +896,7 @@ fn covers(area: &Area, reach: f32, [from, to]: [Point; 2], at: Point, radius: f3
 /// The hits of `uid` with `skill` on `target` and the others in its area
 /// ([`reached`]), and what they do to each ([`strike`]), under the imbue that runs or
 /// else `imbue`, the one the cast began under [F OpenVSRO, e404152d5].
-fn hits(
+pub(super) fn hits(
     world: &mut World,
     uid: u32,
     target: Option<u32>,
@@ -993,9 +1027,9 @@ pub(crate) fn tell_hp(world: &mut World, uid: u32, source: u16) {
 }
 
 /// After `uid`'s hits, with what they did to each target: `uid`'s weapon may lose a point,
-/// it is in a fight if there are any, the damage is told, for a monster by [`lost`] and for
-/// a character by [`blow::hurt`], and `uid` pays the MP of `skill` once ([`casting::pay`]).
-fn landed(world: &mut World, uid: u32, skill: &AttackSkill, tolls: Vec<(u32, Toll)>) {
+/// it is in a fight if there are any, and the damage is told, for a monster by [`lost`] and
+/// for a character by [`blow::hurt`].
+pub(super) fn landed(world: &mut World, uid: u32, skill: &AttackSkill, tolls: Vec<(u32, Toll)>) {
     wear::weapon(
         world,
         uid,
@@ -1018,7 +1052,6 @@ fn landed(world: &mut World, uid: u32, skill: &AttackSkill, tolls: Vec<(u32, Tol
             lost(world, uid, target, toll.dealt, BARS_SOURCE_DAMAGE);
         }
     }
-    casting::pay(world, uid, &skill.cast);
 }
 
 /// Monster `uid` lost `damage` by `source`, which counts for the character `by`,

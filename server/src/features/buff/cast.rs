@@ -391,11 +391,12 @@ fn restore(world: &mut World, by: u32, heal: &Heal, uid: u32, (hp, mp): (u32, u3
 }
 
 /// Whether `buff` may join the buffs on `uid` [V original server]: one of its
-/// GroupID that is not [`Buff::kept`] refuses it if of a higher level, or else
-/// gives way to it; any other must leave it its places. The instance of the
-/// buff it takes the place of, or the refusal.
+/// GroupID, unless that is 0, that is not [`Buff::kept`] refuses it if of a higher
+/// level, or else gives way to it; any other must leave it its places. The instance of
+/// the buff it takes the place of, or the refusal.
 pub(super) fn place(world: &World, uid: u32, buff: &Buff) -> Result<Option<u32>, u16> {
-    let same = |b: &&Active| b.buff.group_id == buff.group_id && !b.buff.kept;
+    let group = Some(buff.group_id).filter(|group| *group != 0);
+    let same = |b: &&Active| Some(b.buff.group_id) == group && !b.buff.kept;
     let held = on(world, uid).flat_map(|b| b.buff.places);
     match on(world, uid).find(same) {
         Some(b) if b.buff.level > buff.level => Err(HELD),
