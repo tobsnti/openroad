@@ -70,6 +70,9 @@ pub struct AttackSwing {
     /// need timing, so the swing is delivered either way — the animation layer
     /// reads the keytimes off the clip already playing instead of a fresh one.
     pub replay_clip: bool,
+    /// Whether it waited behind a cast (`PendingSwings`). Who is on the way by then
+    /// does not strike any more, and only the numbers of the blow are left.
+    pub waited: bool,
 }
 
 /// The local player's own attack just landed, carrying how many damage
@@ -466,6 +469,7 @@ fn send_attack_request(
                 owner: player,
                 popups: Vec::new(),
                 replay_clip: true,
+                waited: false,
             });
             predicted.record_auto_attack(time.elapsed_secs_f64());
         }
@@ -997,10 +1001,10 @@ fn on_object_action_update(
                         instance: Some(*instance),
                     };
                     // Queued rather than presented outright, so it cannot cut
-                    // a clip still playing on this body (the server restarts
+                    // a cast still playing on this body (the server restarts
                     // its auto-attack loop while a chain clip is still
                     // running). `advance_pending_swings` releases it as soon
-                    // as the body is free; a standalone cast on an idle body
+                    // as that is over; a standalone cast on an idle body
                     // goes out on the next frame.
                     if let Some(swing) =
                         pending_swings.offer(PendingSwing::Skill(Box::new(swing)), now)
@@ -1043,6 +1047,7 @@ fn on_object_action_update(
                     owner,
                     popups: queued,
                     replay_clip: !echo,
+                    waited: false,
                 };
                 // Through the same per-caster gate as skill segments. The
                 // server restarts its auto-attack loop the instant a chain
