@@ -1,7 +1,10 @@
 //! Silk and what it buys, in-process.
 
+use bytes::Bytes;
 use packets::agent::inventory::{InventoryOperationResponse, InventoryOperationResult};
-use packets::agent::prelude::{InventoryOperationRequest, MallBuyRequest, SilkUpdate};
+use packets::agent::prelude::{
+    InventoryOperationRequest, MallBuyRequest, SilkHistoryRequest, SilkHistoryResponse, SilkUpdate,
+};
 
 use super::api::grant;
 use super::silk::Silk;
@@ -202,4 +205,33 @@ fn granted_silk_outlives_the_server() {
     let (session, _) = enter(&mut world, "Hero");
     assert!(frames(&mut world, session).contains(&balance(530, 0, 4)));
     assert_eq!(world.state::<Silk>().grants.iter().count(), 3);
+}
+
+/// The first list has the account's own silk, the second its gift silk.
+#[test]
+fn the_history_goes_back_as_far_as_it_is_asked() {
+    let (mut world, session, uid) = hero([500, 6, 0], 1);
+    world.act(|world| {
+        assert!(grant(world, uid, [30, 0, 0]));
+        let week = 7 * 24 * 60 * 60;
+        let first = world.state_mut::<Silk>().grants.get_mut(1).unwrap();
+        first.at -= week + 1;
+    });
+    frames(&mut world, session);
+    let mut asked = |list, period| {
+        send(&mut world, session, SilkHistoryRequest { list, period });
+        let answers = frames(&mut world, session).into_iter();
+        let entries = answers.map(|(opcode, body)| {
+            assert_eq!(opcode, 0xB11A);
+            let answer = SilkHistoryResponse::try_from(Bytes::from(body)).unwrap();
+            assert_eq!((answer.list, answer.result), (list, 0));
+            answer.entries
+        });
+        let amounts = entries.map(|entries| entries.iter().map(|entry| entry.amount).collect());
+        amounts.collect::<Vec<Vec<u32>>>()
+    };
+    assert_eq!(asked(1, 2), [vec![30]]);
+    assert_eq!(asked(1, 3), [vec![30, 500]]);
+    assert_eq!(asked(2, 1), [vec![6]]);
+    assert!(asked(1, SilkHistoryRequest::CANCEL).is_empty());
 }

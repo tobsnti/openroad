@@ -3,6 +3,7 @@
 //! these that was captured. The others are as the original's client and server
 //! build and read them `[F OpenVSRO, e404152d5]`.
 
+use crate::agent::ingame::ServerTime;
 use crate::agent::inventory::InventoryOperationRequest;
 use crate::{Message, SubKind};
 
@@ -66,6 +67,38 @@ impl SilkNotice {
     pub const POINTS: u8 = 4;
 }
 
+/// 0x711A — client → server: when the account got silk, and how much.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct SilkHistoryRequest {
+    /// 1 for the account's own silk, 2 for its gift silk.
+    pub list: u8,
+    /// How far back: 1 a day, 2 a week, 3 a month, 4 three months. With
+    /// [`Self::CANCEL`] the client no longer waits for the answer.
+    pub period: u8,
+}
+
+impl SilkHistoryRequest {
+    pub const CANCEL: u8 = 0xFF;
+}
+
+/// 0xB11A — server → client: the answer to [`SilkHistoryRequest`].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct SilkHistoryResponse {
+    pub list: u8,
+    /// The client reads it and does not look at it.
+    pub period: u8,
+    /// 0, or the client reads nothing more and shows nothing.
+    pub result: u8,
+    #[sro_packet(size = 2, max = none, reason = "s2c: only the server builds it")]
+    pub entries: Vec<SilkHistoryEntry>,
+}
+
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct SilkHistoryEntry {
+    pub amount: u32,
+    pub at: ServerTime,
+}
+
 #[cfg(test)]
 mod tests {
     use bytes::Bytes;
@@ -114,5 +147,24 @@ mod tests {
         let wire = b"\x01\x18\x1b\x04\x00\x01\x02\x02\x0d\x0f\x02\x00\0\0\0\0\0\0\0\0";
         assert_eq!(body, wire.as_slice());
         assert_eq!(InventoryOperationResponse::try_from(body).unwrap(), bought);
+    }
+
+    /// Witness: the client reads two bytes for the number of lines, and of each
+    /// its amount and its date [F OpenVSRO, e404152d5].
+    #[test]
+    fn the_history_counts_its_lines_in_two_bytes() {
+        let history = SilkHistoryResponse {
+            list: 1,
+            period: 4,
+            result: 0,
+            entries: vec![SilkHistoryEntry {
+                amount: 500,
+                at: ServerTime { packed: 7 },
+            }],
+        };
+        let body = Bytes::from(history.clone());
+        let wire = b"\x01\x04\x00\x01\x00\xf4\x01\x00\x00\x07\x00\x00\x00";
+        assert_eq!(body, wire.as_slice());
+        assert_eq!(SilkHistoryResponse::try_from(body).unwrap(), history);
     }
 }

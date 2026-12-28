@@ -835,6 +835,8 @@ n × rent block}`. The new balance (`0x3153`) comes before it. All of it is
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
 | `0x3154` | SilkNotice | S→C | wired | the account's silk changed: `{u8 reason, u8 kind, u32 amount}`, the kinds in the order of `0x3153`. The reason picks the line of the chat |
+| `0x711A` | SilkHistoryRequest | C→S | wired | what silk the account got: `{u8 list, u8 period}`, list 1 its own and 2 its gift silk, period 1 to 4 a day, a week, a month and three months, `0xFF` the window closed before the answer |
+| `0xB11A` | SilkHistoryResponse | S→C | wired | `{u8 list, u8 unread, u8 result}`, and with result 0 `{u16 n, n × {u32 amount, u32 packed date}}` |
 
 ## Player exchange / trade
 

@@ -5,6 +5,7 @@
 
 pub(crate) mod api;
 mod buy;
+mod history;
 mod silk;
 mod tables;
 #[cfg(test)]
@@ -14,5 +15,6 @@ use crate::registrar::Registrar;
 
 pub(crate) fn register(r: &mut Registrar) {
     buy::register(r);
+    history::register(r);
     silk::register(r);
 }

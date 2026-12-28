@@ -8,7 +8,7 @@
 
 use bevy::prelude::*;
 use packets::agent::ingame::SilkUpdate;
-use packets::agent::mall::SilkNotice;
+use packets::agent::mall::{SilkHistoryResponse, SilkNotice};
 
 use crate::plugins::error_text::Shown;
 use crate::plugins::net::news::{News, NewsTeller, Row};
@@ -78,6 +78,21 @@ fn on_silk_notice(mut reader: MessageReader<SilkNotice>, mut news: NewsTeller) {
     }
 }
 
+/// The list that the server sent last (`0xB11A`): when the account got silk.
+#[derive(Resource, Default, Debug, PartialEq)]
+pub struct SilkHistory(pub Option<SilkHistoryResponse>);
+
+/// `0xB11A`: the original leaves its list as it is for a result other than 0
+/// [F OpenVSRO, e404152d5].
+fn on_silk_history(
+    mut reader: MessageReader<SilkHistoryResponse>,
+    mut history: ResMut<SilkHistory>,
+) {
+    if let Some(answer) = reader.read().filter(|answer| answer.result == 0).last() {
+        history.0 = Some(answer.clone());
+    }
+}
+
 /// Owns [`SilkBalance`]; part of the networking core so the balance exists
 /// wherever `0x3153` can arrive — it lands with the login push, before a HUD.
 pub struct SilkPlugin;
@@ -85,7 +100,8 @@ pub struct SilkPlugin;
 impl Plugin for SilkPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SilkBalance>()
-            .add_systems(Update, (on_silk_update, on_silk_notice));
+            .init_resource::<SilkHistory>()
+            .add_systems(Update, (on_silk_update, on_silk_notice, on_silk_history));
     }
 }
 
@@ -106,6 +122,7 @@ mod tests {
         let mut app = App::new();
         app.add_message::<SilkUpdate>()
             .add_message::<SilkNotice>()
+            .add_message::<SilkHistoryResponse>()
             .add_plugins(SilkPlugin);
         app.world_mut().write_message(CAPTURED);
         app.update();

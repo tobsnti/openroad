@@ -755,8 +755,9 @@ points, in the table `mall_silk`. No money buys it: the admin command
 `silk <uid> <own> <gift> <points>` grants it to the account of a character in the game, whose client
 hears of it at once. All 101 goods of the user's data cost own silk; the other two are only shown.
 
-`server/src/features/mall/` has the silk and the buying (sub-kind 24 of 0x7034). `RefData::mall` says
-what the mall is called on the wire: a buy names a shop by its place in `refmappingshopgroup.txt`.
+`server/src/features/mall/` has the silk, the buying (sub-kind 24 of 0x7034) and the list of what
+was granted (0x711A). `RefData::mall` says what the mall is called on the wire: a buy names a shop by
+its place in `refmappingshopgroup.txt`.
 
 ## Tests
 
