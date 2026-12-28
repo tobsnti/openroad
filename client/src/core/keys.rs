@@ -118,6 +118,8 @@ pub enum FixedKey {
     ArrowRight,
     /// `F9`: the next sight mode [F OpenVSRO, e404152d5].
     NextSight,
+    /// `F10`: asks before it quits [F OpenVSRO, e404152d5].
+    Quit,
     /// `F12`: takes the HUD away and brings it back [F OpenVSRO, e404152d5].
     HideHud,
     /// The modifiers, either side. The keymap binds none: its Win32 VK table
@@ -139,6 +141,7 @@ impl FixedKey {
             Self::ArrowLeft => &[ArrowLeft],
             Self::ArrowRight => &[ArrowRight],
             Self::NextSight => &[F9],
+            Self::Quit => &[F10],
             Self::HideHud => &[F12],
             Self::Ctrl => &[ControlLeft, ControlRight],
         }

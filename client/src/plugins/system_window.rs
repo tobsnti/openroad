@@ -34,6 +34,7 @@ use packets::agent::prelude::{
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
+use crate::core::keys::{FixedKey, FixedKeys};
 use crate::net::connection::AgentConnection;
 use crate::net::out::NetOut;
 use crate::plugins::error_text::Refusal;
@@ -48,7 +49,6 @@ use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::net::plugin::AgentConnectionDisconnected;
 use crate::plugins::player::PlayerMoveOrder;
-use crate::plugins::settings::keymap::text_field_focused;
 use crate::plugins::small_popup::spawn_small_popup;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
@@ -176,7 +176,7 @@ impl Plugin for SystemWindowPlugin {
                 on_logout_success,
                 on_logout_cancel_response,
                 notify_lost_connection,
-                ask_to_quit.run_if(not(text_field_focused)),
+                ask_to_quit,
             )
                 .run_if(in_state(SceneState::GameWorld)),
         )
@@ -389,13 +389,13 @@ fn quit(out: &NetOut, exit: &mut MessageWriter<AppExit>) {
 /// `F10` asks before it quits [F OpenVSRO, e404152d5]. The countdown that a yes
 /// starts is not asked about again.
 fn ask_to_quit(
-    keys: Res<ButtonInput<KeyCode>>,
+    keys: FixedKeys,
     asked: Query<(), With<QuitBox>>,
     counting_down: Option<Res<LogoutPending>>,
     boxes: BoxBuilder,
     mut commands: Commands,
 ) {
-    if !keys.just_pressed(KeyCode::F10) || !asked.is_empty() || counting_down.is_some() {
+    if keys.pressed(FixedKey::Quit).is_none() || !asked.is_empty() || counting_down.is_some() {
         return;
     }
     let root = (Name::from("Quit Box"), QuitBox);
