@@ -64,12 +64,14 @@ pub struct Registrar {
     deaths: Vec<Hook>,
     earns: Vec<fn(&mut World, u32, u32)>,
     regains: Vec<fn(&mut World, u32, u32)>,
-    profits: Vec<fn(&mut World, u32, u64)>,
+    trades: Vec<fn(&mut World, u32, u64)>,
+    talk_ends: Vec<fn(&mut World, u32, u32)>,
     zones: Vec<fn(&mut World, u32, &str)>,
     drops: Vec<Drops>,
     wants: Vec<Wants>,
     items: Vec<fn(&mut World, u32, u32, i32)>,
     topics: Vec<Topics>,
+    greetings: Vec<fn(&World, u32, u32) -> Vec<u8>>,
     keeps: Vec<fn(&World, u32) -> bool>,
     erases: Vec<fn(&mut World, &Character)>,
     states: Vec<Load>,
@@ -450,11 +452,17 @@ impl Registrar {
         self.regains.push(hook);
     }
 
-    /// Calls `hook` with the unique id of a character that sells trade goods for more than
-    /// they cost, and with how much more. It has the gold by then, and the goods still lie
-    /// where they were.
-    pub fn on_profit(&mut self, hook: fn(&mut World, uid: u32, gold: u64)) {
-        self.profits.push(hook);
+    /// Calls `hook` with the unique id of a character that sells trade goods, and with how
+    /// much more than they cost it gets for them, 0 for less. It has the gold by then, and
+    /// the goods still lie where they were.
+    pub fn on_trade(&mut self, hook: fn(&mut World, uid: u32, gold: u64)) {
+        self.trades.push(hook);
+    }
+
+    /// Calls `hook` with the unique ids of a character whose talk with an NPC ends, or whose
+    /// time at a menu of it, and of the NPC. It is still at it by then.
+    pub fn on_talk_end(&mut self, hook: fn(&mut World, uid: u32, npc: u32)) {
+        self.talk_ends.push(hook);
     }
 
     /// Calls `hook` with the unique id of a character that walked into a zone,
@@ -497,6 +505,12 @@ impl Registrar {
     /// [F OpenVSRO, e404152d5].
     pub fn topics(&mut self, topics: fn(&World, uid: u32, npc: u32) -> Vec<Entry>) {
         self.topics.push(topics);
+    }
+
+    /// What the character `uid` hears of the NPC `npc` as it selects it, by their unique ids:
+    /// the bytes `greeting` gives stand behind what the NPC offers (0xB045).
+    pub fn greeting(&mut self, greeting: fn(&World, uid: u32, npc: u32) -> Vec<u8>) {
+        self.greetings.push(greeting);
     }
 
     /// Who hunts as one: `hunters` gives the unique ids of the characters in the
@@ -835,11 +849,19 @@ impl World {
         }
     }
 
-    /// Tells the modules that the character `uid` earns `gold` with the trade goods it sells
-    /// ([`Registrar::on_profit`]).
-    pub(crate) fn profited(&mut self, uid: u32, gold: u64) {
-        for hook in &self.registrar().profits {
+    /// Tells the modules that the character `uid` sells trade goods and earns `gold` with them
+    /// ([`Registrar::on_trade`]).
+    pub(crate) fn traded(&mut self, uid: u32, gold: u64) {
+        for hook in &self.registrar().trades {
             hook(self, uid, gold);
+        }
+    }
+
+    /// Tells the modules that the character `uid` is about to leave the NPC `npc`
+    /// ([`Registrar::on_talk_end`]).
+    pub(crate) fn talk_ends(&mut self, uid: u32, npc: u32) {
+        for hook in &self.registrar().talk_ends {
+            hook(self, uid, npc);
         }
     }
 
@@ -857,6 +879,15 @@ impl World {
         let registrar = self.registrar();
         let modules = registrar.topics.iter();
         modules.flat_map(|topics| topics(self, uid, npc)).collect()
+    }
+
+    /// What the character `uid` hears of the NPC `npc` as it selects it
+    /// ([`Registrar::greeting`]).
+    pub(crate) fn greeting(&self, uid: u32, npc: u32) -> Vec<u8> {
+        let registrar = self.registrar();
+        let modules = registrar.greetings.iter();
+        let of_all = modules.flat_map(|greeting| greeting(self, uid, npc));
+        of_all.collect()
     }
 
     /// The unique ids of the characters that hunt together with the character

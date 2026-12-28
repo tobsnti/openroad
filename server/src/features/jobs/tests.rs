@@ -7,15 +7,16 @@ use packets::agent::entity_spawn::SpawnKind;
 use packets::agent::ingame::LogoutRequest;
 use packets::agent::inventory::{InventoryMoveRequest, InventoryOperationRequest};
 use packets::agent::job::{
-    job_error, Job, JobAliasRequest, JobAliasResponse, JobHistoryRequest, JobHistoryResponse,
-    JobJoinRequest, JobJoinResponse, JobLeaveRequest, JobLeaveResponse, JobProgress,
-    JobProgressUpdate, JOB_ALIAS_CHECK, JOB_ALIAS_TAKE,
+    job_error, safe_trade, Job, JobAliasRequest, JobAliasResponse, JobHistoryRequest,
+    JobHistoryResponse, JobJoinRequest, JobJoinResponse, JobLeaveRequest, JobLeaveResponse,
+    JobProgress, JobProgressUpdate, SafeTradeUpdate, JOB_ALIAS_CHECK, JOB_ALIAS_TAKE,
 };
 use packets::agent::prelude::{CharacterPointsUpdate, MovementRequest};
 use packets::Packet;
 
 use super::experience::gain;
-use super::{has_job, Careers, BEGINNER};
+use super::safe_trade::{today, SafeTrade};
+use super::{career, has_job, set_career, Career, Careers, BEGINNER};
 use crate::features::combat::api::engage;
 use crate::features::testing::scene::TRADE_GOOD;
 use crate::features::testing::{
@@ -290,6 +291,9 @@ fn the_first_alias_is_free_and_nobody_else_gets_it() {
 fn a_suit_goes_on_and_off_in_ten_seconds() {
     let (mut world, hero, kiro) = fox();
     let uid = world.uid(hero).unwrap();
+    let no_safe_trade = wire(SafeTradeUpdate::Off {
+        why: safe_trade::NONE,
+    });
     let begins = [(0x3041, of(uid, &[2, 2, 10]))];
     for (from, to, shown) in [(13, SUIT, 0x3038), (SUIT, 20, 0x3039)] {
         assert_eq!(shift(&mut world, hero, from, to), begins);
@@ -299,7 +303,9 @@ fn a_suit_goes_on_and_off_in_ten_seconds() {
         assert!(told.iter().all(|(opcode, _)| *opcode != 0xB034));
         world.step();
         let moved = (0xB034, vec![1, 0, from, to, 1, 0, 0]);
-        assert_eq!(frames(&mut world, hero).last(), Some(&moved));
+        let told = frames(&mut world, hero);
+        assert_eq!(told.last(), Some(&moved));
+        assert_eq!(told.contains(&no_safe_trade), from == SUIT);
         let told = frames(&mut world, kiro);
         assert!(told.iter().any(|(opcode, _)| *opcode == shown));
     }
@@ -400,6 +406,21 @@ fn a_job_outlives_the_server_and_goes_with_the_character() {
     let (mut world, hero, _) = fox();
     shift(&mut world, hero, 13, SUIT);
     steps(&mut world, TEN_SECONDS);
+    let uid = world.uid(hero).unwrap();
+    let id = world.player(uid).unwrap().character.id;
+    let safe_trade = SafeTrade {
+        on: true,
+        begun: 3,
+        day: today(),
+    };
+    world.act(|world| {
+        let career = career(world, id);
+        let career = Career {
+            safe_trade,
+            ..career
+        };
+        set_career(world, id, career);
+    });
 
     let mut world = on_store(world.take_store(), refdata(), |_| {});
     let (kiro, _) = enter(&mut world, "Kiro");
@@ -409,6 +430,12 @@ fn a_job_outlives_the_server_and_goes_with_the_character() {
     let of_job = (job.job_name.as_str(), job.job_type, job.job_level);
     assert_eq!(of_job, ("Fox", 1, 1));
     world.receive(hero, 0x3012, Default::default());
+    let goes_on = wire(SafeTradeUpdate::On {
+        why: safe_trade::GOES_ON,
+        count: 3,
+        most: 8,
+    });
+    assert!(frames(&mut world, hero).contains(&goes_on));
     let uid = world.uid(hero).unwrap();
     let shown = record(&mut world, kiro, uid);
     assert_eq!(shown.name.as_deref(), Some("Fox"));

@@ -170,13 +170,11 @@ fn sell(
     })
 }
 
-/// How much more than their price `quantity` pieces of `good` brought, 0 for what is no trade
-/// good.
-pub(super) fn profit(refdata: &RefData, good: u32, quantity: u16, gold: u64) -> u64 {
-    let row = refdata.item(good).filter(|_| refdata.is_trade_good(good));
-    row.map_or(0, |row| {
-        gold.saturating_sub(row.price() * u64::from(quantity))
-    })
+/// How much more than their price `quantity` pieces of `good` brought, 0 for less and `None`
+/// for what is no trade good.
+pub(super) fn profit(refdata: &RefData, good: u32, quantity: u16, gold: u64) -> Option<u64> {
+    let row = refdata.item(good).filter(|_| refdata.is_trade_good(good))?;
+    Some(gold.saturating_sub(row.price() * u64::from(quantity)))
 }
 
 /// Whether the trader takes `item` of the character `uid`: a good only from who bought it.

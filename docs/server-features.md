@@ -419,6 +419,17 @@ r.topics(topics); // fn(&World, uid: u32, npc: u32) -> Vec<Entry>, with crate::t
 - The topics of all modules stand in the same menu. A shop, a warehouse or a guild is no topic:
   it has an option of its own.
 
+What else a character hears as it selects an NPC, and what comes of leaving it:
+
+```rust
+r.greeting(greeting); // fn(&World, uid: u32, npc: u32) -> Vec<u8>
+r.on_talk_end(on_talk_end); // fn(&mut World, uid: u32, npc: u32)
+```
+
+- The bytes of all modules end the answer to the selection.
+- `on_talk_end` is called when a talk ends, or the time at a menu such as a store, and before
+  the character hears of it. Who only selected the NPC did neither.
+
 ## Which quests there are
 
 What a quest asks and gives stands in the user's own files. `server/src/quests.rs` reads it, and

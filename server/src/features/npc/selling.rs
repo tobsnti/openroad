@@ -128,9 +128,8 @@ pub(super) fn pay(world: &mut World, uid: u32, ref_id: u32, quantity: u16, paid:
     let c = &mut world.player_mut(uid).expect("it sells something").character;
     c.gold += paid;
     tell_gold(world, uid, 0);
-    let profit = trade::profit(world.refdata(), ref_id, quantity, paid);
-    if profit > 0 {
-        world.profited(uid, profit);
+    if let Some(profit) = trade::profit(world.refdata(), ref_id, quantity, paid) {
+        world.traded(uid, profit);
     }
 }
 

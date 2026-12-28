@@ -6,6 +6,7 @@
 mod alias;
 mod experience;
 mod guild;
+mod safe_trade;
 mod suit;
 mod tables;
 #[cfg(test)]
@@ -18,6 +19,7 @@ use packets::agent::job::{job_error, Job, JobProgress};
 #[cfg(test)]
 pub(crate) use experience::testing::has_job;
 
+use self::safe_trade::SafeTrade;
 use super::inventory::api::tell_gold;
 use crate::persist::Kept;
 use crate::placed::options;
@@ -27,7 +29,11 @@ use crate::talk;
 use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
-    r.persist::<Careers>("jobs", &[include_str!("migrations/0001_jobs.sql")]);
+    let steps = &[
+        include_str!("migrations/0001_jobs.sql"),
+        include_str!("migrations/0002_safe_trade.sql"),
+    ];
+    r.persist::<Careers>("jobs", steps);
     r.on_erase(|world, character| {
         world.state_mut::<Careers>().0.remove(character.id);
     });
@@ -37,6 +43,7 @@ pub(super) fn register(r: &mut Registrar) {
     guild::register(r);
     alias::register(r);
     suit::register(r);
+    safe_trade::register(r);
     experience::register(r);
 }
 
@@ -54,6 +61,7 @@ struct Career {
     /// How far it came in each job, in the order of [`Job::ALL`]: level 0 in one
     /// it never had.
     progress: [JobProgress; 3],
+    safe_trade: SafeTrade,
 }
 
 impl Career {

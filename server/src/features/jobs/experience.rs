@@ -12,12 +12,15 @@ use crate::world::World;
 const LAST: u8 = 7;
 
 pub(super) fn register(r: &mut Registrar) {
-    r.on_profit(learn_by_trade);
+    r.on_trade(learn_by_trade);
 }
 
 /// The character `uid` learns by the `gold` it earns with trade goods: a thief 4 tenths of it,
 /// and a trader 8 while its pet carries little, the goods it sells now among them, else 5.
 fn learn_by_trade(world: &mut World, uid: u32, gold: u64) {
+    if gold == 0 {
+        return;
+    }
     let carries_little = world.cargo(uid).is_some_and(|cargo| cargo.stage() == 1);
     let tenths = match worn_suit(world.refdata(), character(world, uid)) {
         Some(Job::Thief) => 4,

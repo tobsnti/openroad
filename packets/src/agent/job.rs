@@ -211,8 +211,8 @@ mod tests {
         both_ways(JobLeaveResponse::Refused { code }, &[2, 3, 0]);
     }
 
-    /// All 92 captured frames are the first. Witness of the second: OpenVSRO alone,
-    /// `[F OpenVSRO, e404152d5]`.
+    /// Witness: all 92 captured frames for the first `[V capture, peer vSRO]`, OpenVSRO alone
+    /// for the second `[F OpenVSRO, e404152d5]`.
     #[test]
     fn a_safe_trade_says_how_many_there_were() {
         let why = safe_trade::NONE;
