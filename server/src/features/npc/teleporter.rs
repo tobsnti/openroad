@@ -101,7 +101,7 @@ fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> R
     let barred = to.and_then(|to| world.gate_barred(uid, to));
     let table = world.refdata().teleports();
     let found = match teleporter {
-        _ if world.scroll_works(uid) => Err(SCROLL_WORKS),
+        _ if travel::scroll_works(world, uid) => Err(SCROLL_WORKS),
         None => Err(NO_TELEPORTER),
         Some((_, at, reach, _)) if distance(c.position, at) > reach => Err(TOO_FAR),
         Some((.., services)) if !services.iter().any(|s| TELEPORT_SERVICES.contains(s)) => {

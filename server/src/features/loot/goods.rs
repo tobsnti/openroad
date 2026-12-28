@@ -6,6 +6,7 @@ use packets::agent::job::Job;
 
 use super::pickup::PICKED_UP;
 use crate::features::inventory::api as inventory;
+use crate::features::travel::api::scroll_works;
 use crate::held::held_item;
 use crate::outfit::worn_suit;
 use crate::store::Item;
@@ -42,7 +43,7 @@ pub(super) fn load(
     if !cargo.in_reach {
         return Err(TOO_FAR);
     }
-    if world.scroll_works(uid) {
+    if scroll_works(world, uid) {
         return Err(ON_ITS_WAY);
     }
     let (transport, slots) = (cargo.pet, 0..cargo.size);

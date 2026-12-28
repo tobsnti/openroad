@@ -24,10 +24,10 @@ use crate::features::testing::{
     character, depart, enter, frames, horse_row, opcodes, row, shard, steps, teleport, HORSE,
     REGION,
 };
+use crate::features::travel::api::start_scroll;
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
 use crate::tick::STEPS_PER_SECOND;
-use crate::world::Scroll;
 
 /// ITEM_COS_C_HORSE1, and scrolls that call by the user's level and a
 /// transporter: their refs, levels, and what stands beside `Param1` and `Param2`
@@ -223,7 +223,7 @@ fn a_scroll_that_calls_nothing_says_why_and_is_kept() {
     sit(&mut scene.world, uid);
     refused(&mut scene, TRANSPORT_SCROLL, "0500");
     for (to, code) in [(Some(8), "0500"), (None, "6918")] {
-        scene.world.player_mut(uid).unwrap().scroll = Some(Scroll { due: 900, to });
+        start_scroll(&mut scene.world, uid, 60_000, to);
         refused(&mut scene, TRANSPORT_SCROLL, code);
     }
     scene.character_mut(0).level = 9;

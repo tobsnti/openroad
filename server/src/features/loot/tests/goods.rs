@@ -6,11 +6,12 @@ use super::bag;
 use crate::features::testing::gold::{fall, pickup};
 use crate::features::testing::transport::{add_transport, load, transport_is_out, SUITS};
 use crate::features::testing::{character, frames, row, send, shard, steps, unnumbered};
+use crate::features::travel::api::start_scroll;
 use crate::outfit::SUIT_SLOT;
 use crate::placed::Dropped;
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
-use crate::world::{Scroll, SessionId, World};
+use crate::world::{SessionId, World};
 
 const SILK: u32 = 2147;
 /// A good that may be thrown away.
@@ -107,8 +108,7 @@ fn who_loads_no_goods_is_told_why() {
     let full = [0, 1].map(|slot| Item::new(slot, SILK, 50));
     load(&mut world, hero.1, &full);
     assert_eq!(picks_up(&mut world, hero, HERO), refused(0x1807));
-    let to = Some(8);
-    world.player_mut(hero.1).unwrap().scroll = Some(Scroll { due: 9000, to });
+    start_scroll(&mut world, hero.1, 300_000, Some(8));
     assert_eq!(picks_up(&mut world, hero, HERO), refused(0x186E));
     let transport = world.cargo(hero.1).unwrap().pet;
     world.companion_mut(transport).unwrap().position.x += 1001.0;

@@ -93,15 +93,6 @@ pub enum Event {
     Joined { session: SessionId, uid: u32 },
 }
 
-/// A return scroll that works on a character.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Scroll {
-    /// The step it takes the character away.
-    pub due: u64,
-    /// The teleport point it leads to; without one it is the return point.
-    pub to: Option<u32>,
-}
-
 /// A character in the world.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Player {
@@ -117,8 +108,6 @@ pub struct Player {
     /// keeps this apart from HP: a character enters the world alive, with HP
     /// 0 too (atlas 8.12b) [V original server].
     pub dead: bool,
-    /// The return scroll that works on it.
-    pub scroll: Option<Scroll>,
     /// The step its own one-second timer started, the step it joined
     /// ([`World::beat_after`]).
     pub beat: u64,
@@ -939,20 +928,6 @@ impl World {
             Phase::Game { account, .. } => Some(account.0),
             _ => None,
         }
-    }
-
-    /// Whether a return scroll works on the character `uid`. For the logout and
-    /// the teleport service.
-    pub(crate) fn scroll_works(&self, uid: u32) -> bool {
-        let player = self.players.get(&uid);
-        player.is_some_and(|p| p.scroll.is_some())
-    }
-
-    /// Whether the return scroll that works on the character `uid` lets it do hardly
-    /// anything else: that to the thieves' den does not hold it.
-    pub(crate) fn scroll_holds(&self, uid: u32) -> bool {
-        let scroll = self.players.get(&uid).and_then(|p| p.scroll);
-        scroll.is_some_and(|scroll| scroll.to.is_none())
     }
 
     /// The step on which the character `uid`'s own one-second timer fires for
