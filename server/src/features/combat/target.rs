@@ -4,12 +4,12 @@
 
 use packets::agent::pet::CosKind;
 
-use super::ailment;
 use super::attack::NO_TARGET;
-use super::blow::radius;
+use super::blow::{radius, striker};
 use super::damage::{self, Guard};
 use super::death;
 use super::knockdown;
+use crate::boosts::Value;
 use crate::outfit::is_robbed_by;
 use crate::refdata::AttackSkill;
 use crate::store::Position;
@@ -121,13 +121,18 @@ pub(super) fn level(world: &World, uid: u32) -> u8 {
 /// How `uid` defends itself against `skill`.
 pub(super) fn guard(world: &World, uid: u32, skill: &AttackSkill) -> Guard {
     let refdata = world.refdata();
-    if let Some(monster) = world.monster(uid) {
-        let mut guard = damage::monster_guard(&monster.data, skill);
-        guard.parry *= ailment::parry_left(world, uid);
+    if let Some((_, data)) = striker(world, uid) {
+        let boosts = world.boosts(uid);
+        let mut guard = damage::monster_guard(&data, skill);
+        let defense = if skill.magical {
+            Value::MagDefense
+        } else {
+            Value::PhyDefense
+        };
+        guard.defense = boosts.on(defense, guard.defense);
+        guard.parry = boosts.on(Value::Parry, guard.parry).max(1.0);
+        guard.suffers = boosts.on(Value::Suffered, 1.0);
         return guard;
-    }
-    if let Some(companion) = world.companion(uid) {
-        return damage::monster_guard(&companion.data, skill);
     }
     if let Some(mount) = world.mount(uid) {
         let row = refdata.mount(mount.ref_id).expect("a mount has its row");

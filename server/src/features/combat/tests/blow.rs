@@ -105,7 +105,7 @@ fn tie(world: &mut World, uids: [u32; 3], id: u32) {
 type Part = (Option<usize>, bool, Vec<u32>);
 
 /// The Mangnyang strikes `uid` twice with `attack`, `magical` or not; the skill of its row.
-fn bite(world: &mut World, uid: u32, attack: f32, magical: bool) -> AttackSkill {
+pub(super) fn bite(world: &mut World, uid: u32, attack: f32, magical: bool) -> AttackSkill {
     let bite = AttackSkill {
         hits: 2,
         percent: 100,

@@ -20,6 +20,7 @@ use crate::scenes::SceneState;
 mod berserk;
 pub mod book;
 pub mod cast;
+mod falcon;
 pub mod ground;
 mod item_use;
 pub mod sounds;
@@ -190,6 +191,16 @@ impl Plugin for SkillsPlugin {
             .add_systems(
                 Update,
                 track_equipped_weapon.run_if(in_state(SceneState::GameWorld)),
+            )
+            // Outside the tuple below for the same arity reason, like the next.
+            .add_systems(
+                Update,
+                (
+                    falcon::send.run_if(in_state(SceneState::GameWorld)),
+                    falcon::fly,
+                )
+                    .chain()
+                    .run_if(in_skill_scenes),
             )
             // Outside the tuple below for the same arity reason; before
             // dispatch so a released press goes out in the same frame.

@@ -103,11 +103,24 @@ pub enum HitcountSet {
     Received,
     /// Damage between third parties (gray `_player` digits).
     Other,
-    /// What an ailment took off a monster (the neutral digits, tinted).
-    Ailment,
+    /// What an ailment took off a monster or a character (the neutral digits, tinted).
+    Ailment { on_monster: bool },
     /// The part somebody takes of a hit on another: the red digits for the local
     /// player's `own`, the gray ones for the rest.
     Part { own: bool },
+}
+
+impl HitcountSet {
+    /// The digits of a hit by the local player or by another, on the local player or not.
+    pub(crate) fn of(by_local: bool, on_local: bool) -> Self {
+        if by_local {
+            HitcountSet::Dealt
+        } else if on_local {
+            HitcountSet::Received
+        } else {
+            HitcountSet::Other
+        }
+    }
 }
 
 /// Who strikes, and with which skill.
@@ -361,6 +374,7 @@ impl Plugin for CombatPlugin {
                     on_skill_end.in_set(VitalsSet::Predicted),
                     on_ailment_damage,
                     on_part_taken,
+                    on_turn.in_set(VitalsSet::Predicted),
                 )
                     .run_if(in_state(SceneState::GameWorld)),
             )
@@ -626,13 +640,7 @@ fn queue_damage_popups(
     });
     for per_entity in &damage.entities {
         let target_is_local = local_uid == Some(per_entity.target);
-        let set = if source_is_local {
-            HitcountSet::Dealt
-        } else if target_is_local {
-            HitcountSet::Received
-        } else {
-            HitcountSet::Other
-        };
+        let set = HitcountSet::of(source_is_local, target_is_local);
         let anchor = net.get(per_entity.target);
         let world = anchor
             .and_then(|e| transforms.get(e).ok())
@@ -1448,6 +1456,7 @@ fn on_skill_end(
 fn on_ailment_damage(
     mut told: MessageReader<AilmentDamage>,
     net: Res<NetworkEntities>,
+    kinds: Query<&RemoteEntity>,
     transforms: Query<&GlobalTransform>,
     mut popups: MessageWriter<DamagePopup>,
 ) {
@@ -1455,6 +1464,7 @@ fn on_ailment_damage(
         let Some(anchor) = net.get(told.unique_id) else {
             continue;
         };
+        let on_monster = matches!(kinds.get(anchor), Ok(RemoteEntity::Monster));
         let place = transforms.get(anchor).map(|at| at.translation());
         popups.write(DamagePopup {
             anchor,
@@ -1464,10 +1474,46 @@ fn on_ailment_damage(
             critical: false,
             blocked: false,
             killing_blow: false,
-            set: HitcountSet::Ailment,
+            set: HitcountSet::Ailment { on_monster },
             knockdown: None,
             blow: None,
         });
+    }
+}
+
+/// The hits a curse deals at one of its turns (0xB0BC) are shown like those of a cast, but
+/// at once, for the packet names none.
+fn on_turn(
+    mut told: MessageReader<SkillEvent>,
+    net: Res<NetworkEntities>,
+    player: Query<&NetworkId, With<Player>>,
+    transforms: Query<&GlobalTransform>,
+    mut vitals: Query<&mut EntityVitals>,
+    mut player_vitals: ResMut<PlayerVitals>,
+    mut popups: MessageWriter<DamagePopup>,
+    mut commands: Commands,
+) {
+    let local = player.single().ok().map(|id| id.0);
+    for told in told.read() {
+        let SkillEvent::Pulse {
+            source,
+            ref_skill_id,
+            damage,
+        } = told
+        else {
+            continue;
+        };
+        let hits = queue_damage_popups(
+            damage,
+            Some((*source, *ref_skill_id)),
+            local,
+            &net,
+            &transforms,
+            &mut vitals,
+            &mut player_vitals,
+            &mut commands,
+        );
+        popups.write_batch(hits.into_iter().map(|hit| hit.popup));
     }
 }
 
@@ -1888,23 +1934,25 @@ mod tests {
             .collect()
     }
 
-    /// A burning monster's number is one of the ailments' own, so that it gets
-    /// their colour and no flinch.
+    /// The number of a burning monster or character is one of the ailments' own, so
+    /// that it gets the colour for either and no flinch.
     #[test]
     fn what_an_ailment_takes_pops_as_a_number_of_its_own() {
-        let mut app = damage_app(true);
-        app.add_message::<AilmentDamage>()
-            .add_systems(Update, on_ailment_damage);
-        let monster = app.world_mut().spawn(NetworkId(MONSTER)).id();
-        app.world_mut().write_message(AilmentDamage {
-            unique_id: MONSTER,
-            damage: 24,
-        });
-        app.update();
-        let mut raised = app.world_mut().resource_mut::<Messages<DamagePopup>>();
-        let raised = raised.drain().map(|p| (p.amount, p.anchor, p.set));
-        let raised: Vec<_> = raised.collect();
-        assert_eq!(raised, [(24, monster, HitcountSet::Ailment)]);
+        for (kind, on_monster) in [(RemoteEntity::Monster, true), (RemoteEntity::Player, false)] {
+            let mut app = damage_app(true);
+            app.add_message::<AilmentDamage>()
+                .add_systems(Update, on_ailment_damage);
+            let burning = app.world_mut().spawn((NetworkId(MONSTER), kind)).id();
+            app.world_mut().write_message(AilmentDamage {
+                unique_id: MONSTER,
+                damage: 24,
+            });
+            app.update();
+            let mut raised = app.world_mut().resource_mut::<Messages<DamagePopup>>();
+            let raised = raised.drain().map(|p| (p.amount, p.anchor, p.set));
+            let raised: Vec<_> = raised.collect();
+            assert_eq!(raised, [(24, burning, HitcountSet::Ailment { on_monster })]);
+        }
     }
 
     /// The hit that breaks a wall says BLOCK over its holder, who neither loses HP nor dies.
@@ -1963,6 +2011,27 @@ mod tests {
         let [mine, theirs] = [true, false].map(|own| HitcountSet::Part { own });
         let parts = [(30, player, mine), (31, player, mine), (12, other, theirs)];
         assert_eq!(raised, parts);
+    }
+
+    /// Each hit of a curse pops its number over who has it, and takes it off their HP.
+    #[test]
+    fn a_turn_of_a_curse_pops_its_number() {
+        let mut app = damage_app(true);
+        app.add_message::<SkillEvent>().add_systems(Update, on_turn);
+        app.world_mut().spawn((NetworkId(5), Player));
+        let foe = (NetworkId(6), EntityVitals::full(100));
+        let foe = app.world_mut().spawn(foe).id();
+        app.world_mut().write_message(SkillEvent::Pulse {
+            source: 5,
+            ref_skill_id: 10661,
+            damage: hit_on(6, 30),
+        });
+        app.update();
+        let mut raised = app.world_mut().resource_mut::<Messages<DamagePopup>>();
+        let raised = raised.drain().map(|p| (p.amount, p.anchor, p.set));
+        assert!(raised.eq([(30, foe, HitcountSet::Dealt)]));
+        let left = app.world().get::<EntityVitals>(foe).map(|v| v.hp);
+        assert_eq!(left, Some(70));
     }
 
     /// The defect: a monster comes into view and is hit in the same read. Its

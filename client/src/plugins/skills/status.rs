@@ -27,6 +27,7 @@ use bevy::mesh::MeshTag;
 use bevy::prelude::*;
 use packets::agent::prelude::BuffRemainTime;
 
+use super::falcon;
 use crate::assets::bmt::rim::SroRimMaterial;
 use crate::assets::bmt::sheen::SroSheenMaterial;
 use crate::assets::textdata::skilldata::SkillDataRow;
@@ -193,7 +194,7 @@ pub(crate) fn spawn_emission<'a>(
 /// Spawn a buff's ACT_S burst + ACT_L loop emissions on `wrapper`, with their
 /// sounds. Returns the loop wrappers (the caller despawns them when the buff
 /// ends); ACT_S bursts clean themselves up via [`TimedEffect`] and play once
-/// ([`OneShotEffect`]).
+/// ([`OneShotEffect`]). A falcon is among the loops ([`falcon`]).
 pub(super) fn spawn_buff_auras(
     entry: &SkillEntry,
     wrapper: Entity,
@@ -222,6 +223,11 @@ fn spawn_buff_phase(
     }
     let mut effects = Vec::new();
     for emission in entry.emissions.iter().filter(|row| row.phase == phase) {
+        if emission.mover {
+            let (model, impact) = (&emission.efp_path, entry.aniset.damage_efp.clone());
+            effects.push(falcon::call(model, impact, wrapper, asset_server, commands));
+            continue;
+        }
         let mut spawned = spawn_emission(emission, wrapper, skeletons, asset_server, commands);
         if phase == EffectPhase::ActS {
             spawned.insert((TimedEffect::new(6.0), OneShotEffect));
@@ -767,10 +773,11 @@ pub fn sync_ailment_effects(
     }
 }
 
-/// A frozen body keeps its pose, and one with a frostbite moves at half its
-/// tempo, while the server's mask names them [F OpenVSRO, e404152d5]; a corpse
-/// falls at full tempo. This runs each frame, as every clip starts at full
-/// tempo. That a frozen entity stands is told by the server (0xB023).
+/// A frozen body keeps its pose, one with a frostbite moves at half its tempo and
+/// a slow one at three quarters of it, while the server's mask names them
+/// [F OpenVSRO, e404152d5]; a corpse falls at full tempo. This runs each frame, as
+/// every clip starts at full tempo. That a frozen entity stands is told by the server
+/// (0xB023).
 pub fn pace_ailing_bodies(
     ailing: Query<(&EntityAilments, &Children, Has<Dying>)>,
     mut bodies: Query<&mut AnimationPlayer, With<SpawnedFromResource>>,
@@ -781,6 +788,8 @@ pub fn pace_ailing_bodies(
             0.0
         } else if suffers(Ailment::Frostbite) {
             0.5
+        } else if suffers(Ailment::Dull) {
+            0.75
         } else {
             1.0
         };
@@ -885,10 +894,10 @@ mod tests {
             let clips = world.get::<AnimationPlayer>(body).unwrap();
             clips.animation(clip).unwrap().speed()
         };
-        let (frozen, frostbitten) = (0x1, 0x2);
-        let masks = [frozen, frostbitten, frozen | frostbitten, 0];
+        let (frozen, frostbitten, slow) = (0x1, 0x2, 0x100);
+        let masks = [frozen, frostbitten, slow, slow | 0x3, slow | 0x2, 0];
         let tempos = masks.map(|bits| tempo(&mut world, bits));
-        assert_eq!(tempos, [0.0, 0.5, 0.0, 1.0]);
+        assert_eq!(tempos, [0.0, 0.5, 0.75, 0.0, 0.5, 1.0]);
         world.entity_mut(root).insert(Dying::lingering());
         assert_eq!(tempo(&mut world, frozen), 1.0);
     }

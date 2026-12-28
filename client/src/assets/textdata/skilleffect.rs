@@ -110,6 +110,9 @@ pub struct SkillEmission {
     pub mov_speed: f32,
     /// Sound of the arrival of a projectile (col 27), a path inside Data.pk2.
     pub arrival_sound: Option<String>,
+    /// Its object is a model that moves by itself (`SCT_MOVER` in column 25): the
+    /// falcon of an archer, in 3 rows.
+    pub mover: bool,
 }
 
 /// The sound that a `skilleffectset` row begins with (col 26). A row can have
@@ -355,6 +358,7 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             mov_delay_ms,
             mov_speed: mov_num(2),
             arrival_sound: sound_path(field(&row, 27)),
+            mover: field(&row, 25) == "SCT_MOVER",
         });
     }
     if orphaned > 0 {
@@ -554,6 +558,27 @@ mod tests {
         };
         let hit = emission.arrival_sound.as_deref();
         assert_eq!(hit, Some("prim/snd/hit.wav"));
+    }
+
+    /// The falcon of an archer, whose model moves by itself.
+    #[test]
+    fn a_falcon_is_a_mover() {
+        let skill = "SKILL_CH_BOW_CALL_B";
+        let aniset = row(&[(0, "1"), (2, skill)], 27);
+        let falcon = [
+            (1, skill),
+            (2, "ACT_L"),
+            (17, "res\\npc\\animal\\"),
+            (18, "blackhawk.bsr"),
+            (25, "SCT_MOVER"),
+        ];
+        let falcon = row(&falcon, 28);
+        let content =
+            format!("#section\tskillaniset2\n{aniset}\n#section\tskilleffectset\n{falcon}\n");
+        let table = parse_skilleffect(&content).unwrap();
+        let falcon = &table.skills[0].emissions[0];
+        assert!(falcon.mover);
+        assert_eq!(falcon.efp_path, "res/npc/animal/blackhawk.bsr");
     }
 
     /// End-to-end check of the skill table load path against the real

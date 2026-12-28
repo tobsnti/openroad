@@ -29,7 +29,7 @@ use packets::agent::ingame::{DamageValue, HitEffect, SkillPartDamage, HIT_ARM_AV
 
 use super::leap;
 use crate::boosts::{Boosts, Imbue, Value};
-use crate::refdata::{AttackSkill, MonsterRef, RefData};
+use crate::refdata::{AttackSkill, Cast, MonsterRef, Passives, RefData};
 use crate::store::{Character, Position};
 use crate::values::{self, int_balance};
 
@@ -56,6 +56,8 @@ pub(crate) struct Hitter {
     /// The attack, least and most, not truncated.
     pub attack: (f32, f32),
     pub hit: f32,
+    /// How much nearer to the most each hit is, in percent of the way.
+    pub aim: f32,
     /// The level as it is now: the original counts a level-up at once, before
     /// the next 0x3013 tells it.
     pub level: u8,
@@ -72,6 +74,8 @@ pub(crate) struct Hitter {
     pub ignore_block: f32,
     /// It hits twice as hard and the hit is marked [F OpenVSRO, e404152d5].
     pub berserk: bool,
+    /// The share of its damage that each hit has at the end ([`Value::Dealt`]).
+    pub deals: f32,
     /// What a monster's class makes of the amount in the end ([`monster_hitter`]),
     /// 1 for a character, 0 for a part that is not dealt.
     pub class: f32,
@@ -92,6 +96,8 @@ pub(crate) struct Guard {
     pub ignore_critical: f32,
     /// The share of its damage that the hit keeps.
     pub taken: f32,
+    /// And the one it has at the end ([`Value::Suffered`]).
+    pub suffers: f32,
     /// How the hit may throw it ([`super::knockdown::fall`]).
     pub falls: Option<Fall>,
     /// The wall it holds takes the hit whole ([`super::wall::takes`]).
@@ -127,6 +133,7 @@ pub(crate) fn monster_guard(monster: &MonsterRef, skill: &AttackSkill) -> Guard 
         block: monster.block,
         ignore_critical: 0.0,
         taken: 1.0,
+        suffers: 1.0,
         falls: None,
         walled: false,
     }
@@ -165,10 +172,13 @@ pub(crate) fn hitter(
     let growth = skill
         .masteries
         .map_or(1.0, |pair| values::growth(&c.masteries, pair));
-    let grown = |base: f32, add: f32| values::grown(base + add, growth);
+    let passive = |name| refdata.passive(&c.skills, name);
+    let power = 1.0 + f64::from(passive(skill.cast.passives.power)) / 100.0;
+    let grown = |base: f32, add: f32| values::grown(values::grown(base + add, growth), power);
     Hitter {
         attack: (grown(base.0, skill.adds.0), grown(base.1, skill.adds.1)),
         hit: f32::from(v.hit),
+        aim: passive(skill.cast.passives.aim),
         level: c.level,
         balance,
         percent: f32::from(skill.percent),
@@ -176,16 +186,21 @@ pub(crate) fn hitter(
         critical: i32::from(chance),
         ignore_block: boosts.on(Value::IgnoreBlock, 0.0),
         berserk,
+        deals: boosts.on(Value::Dealt, 1.0),
         class: 1.0,
         magical: skill.magical,
     }
 }
 
 /// The attack an imbue adds to each hit of `skill`: a magical one that no
-/// critical doubles and no 'dru' grows, while the masteries of `skill` do
-/// [F OpenVSRO, e404152d5].
+/// critical doubles and neither a 'dru' nor a passive skill grows, while the masteries of
+/// `skill` do [F OpenVSRO, e404152d5].
 pub(crate) fn imbued(skill: &AttackSkill, imbue: Imbue) -> AttackSkill {
     AttackSkill {
+        cast: Cast {
+            passives: Passives::default(),
+            ..skill.cast
+        },
         percent: imbue.percent,
         adds: imbue.adds,
         critical: false,
@@ -314,6 +329,7 @@ pub(crate) fn monster_hitter(monster: &MonsterRef, skill: &AttackSkill) -> Hitte
     Hitter {
         attack: (attack * least, attack * most),
         hit: monster.hit,
+        aim: 0.0,
         level: monster.level,
         balance: 1.0,
         percent: f32::from(skill.percent),
@@ -321,6 +337,7 @@ pub(crate) fn monster_hitter(monster: &MonsterRef, skill: &AttackSkill) -> Hitte
         critical: if skill.critical { monster.critical } else { 0 },
         ignore_block: 0.0,
         berserk: false,
+        deals: 1.0,
         class,
         magical: skill.magical,
     }
@@ -350,6 +367,7 @@ pub(crate) fn guard(
         block: boosts.on(block, v.block as f32) as i32,
         ignore_critical: boosts.on(Value::IgnoreCritical, 0.0),
         taken: boosts.taken(skill.magical),
+        suffers: boosts.on(Value::Suffered, 1.0),
         falls: None,
         walled: false,
     }
@@ -380,6 +398,27 @@ pub(crate) fn comes_up(counter: &mut i32, chance: i32, rng: &mut Rng) -> bool {
     up
 }
 
+/// What a blow of a fixed `power` deals: neither luck nor the level of who strikes counts
+/// [F OpenVSRO, e404152d5].
+pub(super) fn fixed(power: f32, guard: &Guard, rng: &mut Rng) -> u32 {
+    let hitter = Hitter {
+        attack: (power, power),
+        hit: 0.0,
+        aim: 0.0,
+        level: guard.level,
+        balance: 1.0,
+        percent: 100.0,
+        bonus: 0.0,
+        critical: 0,
+        ignore_block: 0.0,
+        berserk: false,
+        deals: 1.0,
+        class: 1.0,
+        magical: false,
+    };
+    hit(&hitter, guard, false, rng)
+}
+
 /// The amount of one hit of `h` against `guard`.
 fn hit(h: &Hitter, guard: &Guard, critical: bool, rng: &mut Rng) -> u32 {
     let above = f32::from(h.level) - f32::from(guard.level);
@@ -387,7 +426,7 @@ fn hit(h: &Hitter, guard: &Guard, critical: bool, rng: &mut Rng) -> u32 {
     let centre = ((lead + h.hit / guard.parry * 0.5) * 100.0).clamp(10.0, 90.0);
     let stray = 100.0 * draw(rng).min(draw(rng)).min(draw(rng));
     let side = if rng.bool() { -1.0 } else { 1.0 };
-    let roll = (centre + side * stray).clamp(0.0, 100.0);
+    let roll = (centre + side * stray + h.aim).clamp(0.0, 100.0);
     let (least, most) = h.attack;
     let base = least + (most - least) * roll / 100.0;
     let mut x = (base / (guard.absorption / 100.0 + 1.0) - guard.defense).max(0.0);
@@ -410,6 +449,7 @@ fn hit(h: &Hitter, guard: &Guard, critical: bool, rng: &mut Rng) -> u32 {
         let tenth = if tenth > 0.0 { tenth } else { 1.0 };
         x = (tenth - 1.0) * draw(rng) + 1.0;
     }
+    x *= h.deals * guard.suffers;
     (f64::from(x.clamp(0.0, MOST).trunc()) * f64::from(h.class)) as u32
 }
 
@@ -429,7 +469,7 @@ fn balance(strength: f32, max_level: u8) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::collections::{BTreeSet, HashMap};
 
     use super::*;
     use crate::blue::tests::with_rows;
@@ -521,6 +561,7 @@ mod tests {
         let h = Hitter {
             attack: (f32::from(least) + fraction.0, f32::from(most) + fraction.1),
             hit: f32::from(hit),
+            aim: 0.0,
             level: levels.0,
             balance: balance(f32::from(strength), levels.1),
             percent: f32::from(percent),
@@ -528,6 +569,7 @@ mod tests {
             critical: if critical { 100 } else { 0 },
             ignore_block: 0.0,
             berserk: false,
+            deals: 1.0,
             class: 1.0,
             magical: false,
         };
@@ -693,6 +735,7 @@ mod tests {
                     block: 0,
                     ignore_critical: 0.0,
                     taken: 1.0,
+                    suffers: 1.0,
                     falls: None,
                     walled: false,
                 };
@@ -878,6 +921,91 @@ mod tests {
         };
         let by_7 = |a: f32| (f64::from(a) * 1.07) as f32;
         assert_eq!(attack(&smash), (by_7(plain.0 + 15.0), by_7(plain.1 + 18.0)));
+    }
+
+    /// The attack of a European's skill grows by the passive skill that it names, and its hits
+    /// come nearer to the most of it; an imbue's part gains nothing. SHIELDP_ATTACK_A_27 sets
+    /// `E1SA` to 108, DUALP_HITRATE_A_10 `E2AH` to 37 [F OpenVSRO, e404152d5].
+    #[test]
+    fn a_passive_skill_grows_the_attack_that_names_it() {
+        let number =
+            |name: &str| u32::from_be_bytes(name.as_bytes().try_into().unwrap()).to_string();
+        let mut refdata = RefData::default();
+        for (id, name, value) in [("9", "E1SA", "108"), ("10", "E2AH", "37")] {
+            let set = [number("setv"), number(name)];
+            let columns = [(1, id), (69, &set[0]), (70, &set[1]), (71, value)];
+            refdata.add_skills(&row(119, &columns)).unwrap();
+        }
+        let hero = |skills: &[u32]| Character {
+            skills: skills.to_vec(),
+            ..character("Hero", 969.0, 1419.0)
+        };
+        let named = |power, aim| AttackSkill {
+            cast: Cast {
+                passives: Passives {
+                    power: Some(power),
+                    aim: Some(aim),
+                    ..Passives::default()
+                },
+                ..Cast::default()
+            },
+            ..AttackSkill::default()
+        };
+        let brings = |skills: &[u32], skill: &AttackSkill| {
+            let h = hitter(&hero(skills), &Boosts::default(), false, skill, &refdata);
+            (h.attack, h.aim)
+        };
+        let skill = named("E1SA", "E2AH");
+        let (plain, _) = brings(&[], &skill);
+        let grown = |a: f32| (f64::from(a) * 2.08) as f32;
+        let both = ((grown(plain.0), grown(plain.1)), 37.0);
+        assert_eq!(brings(&[9, 10], &skill), both);
+        assert_eq!(brings(&[9, 10], &named("E2SA", "DGHR")), (plain, 0.0));
+        let imbue = Imbue {
+            skill: 90,
+            percent: 100,
+            adds: (0.0, 0.0),
+        };
+        let part = imbued(&skill, imbue);
+        assert_eq!(brings(&[9, 10], &part), brings(&[], &part));
+    }
+
+    /// The shares of who hits and who is hit count last, even after the least that a hit deals
+    /// [F OpenVSRO, e404152d5].
+    #[test]
+    fn the_shares_of_the_damage_count_last() {
+        let (h, guard) = sides(&GROUPS[0], (0.0, 0.0));
+        let guard = Guard {
+            defense: h.attack.1,
+            ..guard
+        };
+        let dealt = |deals, suffers| -> Vec<u32> {
+            let (h, guard) = (Hitter { deals, ..h }, Guard { suffers, ..guard });
+            let hit = |seed| super::hit(&h, &guard, false, &mut Rng::with_seed(seed));
+            (0..50).map(hit).collect()
+        };
+        let least = dealt(1.0, 1.0);
+        assert!(least.iter().all(|hit| (1..=17).contains(hit)));
+        let halves: Vec<_> = dealt(1.0, 2.0).iter().map(|hit| hit / 2).collect();
+        assert_eq!(halves, least);
+        assert_eq!(dealt(0.0, 1.0), [0; 50]);
+    }
+
+    /// With an aim that no stray outweighs, every hit has the most of the attack.
+    #[test]
+    fn an_aim_brings_a_hit_nearer_to_the_most() {
+        let (h, guard) = sides(&GROUPS[0], (0.0, 0.0));
+        let mut rng = Rng::with_seed(7);
+        let mut dealt = |h: Hitter| -> BTreeSet<u32> {
+            let hits = (0..50).map(|_| super::hit(&h, &guard, false, &mut rng));
+            hits.collect()
+        };
+        let most = Hitter {
+            attack: (h.attack.1, h.attack.1),
+            ..h
+        };
+        assert!(dealt(h).len() > 1);
+        assert_eq!(dealt(Hitter { aim: 200.0, ..h }), dealt(most));
     }
 
     /// The first number of a 'dru' is for physical hits and the second one for

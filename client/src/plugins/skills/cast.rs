@@ -320,7 +320,7 @@ pub fn release_queued_press(
 const EMISSION_LINGER_SECS: f32 = 2.5;
 /// Rough mid-body height of a character, in world units (SRO bodies are
 /// ~18 tall) — where projectiles/target flashes anchor.
-const EFFECT_MID_HEIGHT: f32 = 9.0;
+pub(super) const EFFECT_MID_HEIGHT: f32 = 9.0;
 /// Last-resort flight duration, for an emission that authors **no** speed at
 /// all — neither an effectset `MovTypeSpeed` nor a skilldata
 /// `Action_FlyingSpeed`. Kept short so the projectile arrives about when the
@@ -1696,7 +1696,7 @@ pub struct OneShotCastEffect {
 /// so authored translations flip exactly once. Effects anchored under the
 /// caster wrapper inherit it; unparented ones (projectiles, target flashes)
 /// carry it themselves so their `.efp` content mirrors the same single time.
-const SRO_MIRROR: Vec3 = Vec3::new(-1.0, 1.0, 1.0);
+pub(super) const SRO_MIRROR: Vec3 = Vec3::new(-1.0, 1.0, 1.0);
 
 /// A yaw that maps a directional effect's authored local **+Z** onto the
 /// horizontal caster→target shot direction. These `.efp`s emit their particles
@@ -1716,7 +1716,7 @@ fn shot_rotation(from: Vec3, to: Vec3) -> Quat {
 /// facing local **−Z** like character bodies ("SRO bodies face −Z, so add
 /// PI" — see `combat::face_targets`), so their nose points at the target
 /// when −Z maps onto the shot direction — a half turn from the effect frame.
-fn model_shot_rotation(from: Vec3, to: Vec3) -> Quat {
+pub(super) fn model_shot_rotation(from: Vec3, to: Vec3) -> Quat {
     shot_rotation(from, to) * Quat::from_rotation_y(std::f32::consts::PI)
 }
 
@@ -1814,7 +1814,7 @@ fn spawn_arrow_effects(
 /// authored explosion of a projectile on arrival, or an `AT_TARGET` row's
 /// secondary burst. Oriented by [`shot_rotation`] from `from` (the caster) so
 /// the burst faces along the incoming shot rather than a fixed world axis.
-fn spawn_impact_effect(
+pub(super) fn spawn_impact_effect(
     commands: &mut Commands,
     asset_server: &AssetServer,
     efp: &str,
