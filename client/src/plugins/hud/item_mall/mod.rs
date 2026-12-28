@@ -1,44 +1,39 @@
-pub mod shop;
-pub mod ui;
+//! The item mall: what the user's own data sell for silk ([`model`]), the window that shows it
+//! ([`window`]).
+
+pub mod model;
+pub mod window;
 
 use bevy::prelude::*;
 
-/// Self-registration for the Item Mall's My-Info pane (stage (b) of
-/// `SILK-ANZEIGE.md`): the one surface the original shows the silk balance on.
-pub struct ItemMallPlugin;
+pub use model::ItemMallState;
 
-/// Whether the My-Info pane is open. Toggled by the underbar's mall button,
-/// which until now only logged "not implemented yet".
-#[derive(Resource, Default)]
-pub struct ItemMallState {
-    pub open: bool,
-}
+use crate::scenes::SceneState;
+
+pub struct ItemMallPlugin;
 
 impl Plugin for ItemMallPlugin {
     fn build(&self, app: &mut App) {
-        use crate::scenes::SceneState;
-
+        let shows = in_state(SceneState::GameWorld).or_else(in_state(SceneState::UiTesting));
         app.init_resource::<ItemMallState>()
-            .init_resource::<shop::MallShopState>()
-            .add_systems(OnEnter(SceneState::GameWorld), ui::spawn_my_info_window)
-            .add_systems(
-                OnExit(SceneState::GameWorld),
-                (ui::cleanup_my_info_window, shop::cleanup_mall_shop_window),
-            )
+            .add_systems(OnEnter(SceneState::GameWorld), window::request_layouts)
+            .add_systems(OnExit(SceneState::GameWorld), forget)
             .add_systems(
                 Update,
                 (
-                    ui::apply_my_info_visibility,
-                    ui::update_my_info_values,
-                    ui::update_my_info_identity,
-                    ui::update_my_info_portrait,
-                    // The article page builds and rebuilds itself from the
-                    // selection, so it has no spawn-on-enter system.
-                    shop::sync_mall_shop_window,
+                    window::show_window,
+                    window::fill_window,
+                    window::search,
+                    window::show_page,
+                    window::show_info,
                 )
-                    .run_if(
-                        in_state(SceneState::GameWorld).or_else(in_state(SceneState::UiTesting)),
-                    ),
+                    .chain()
+                    .run_if(shows),
             );
     }
+}
+
+/// The next character has reserved nothing.
+fn forget(mut state: ResMut<ItemMallState>) {
+    *state = default();
 }

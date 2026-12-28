@@ -624,7 +624,6 @@ open_flag! {
     game_guide: super::game_guide::GameGuideWindowState,
     inventory: super::inventory::model::InventoryState,
     item_mall: super::item_mall::ItemMallState,
-    item_mall_shop: super::item_mall::shop::MallShopState,
     party: super::party::model::PartyWindowState,
     party_matching: super::party_matching::model::PartyMatchState,
     quest: super::quest::model::QuestWindowState,

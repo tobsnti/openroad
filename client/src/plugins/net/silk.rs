@@ -1,10 +1,9 @@
 //! Silk balance (`0x3153 SilkUpdate`), and what came to it (`0x3154 SilkNotice`).
 //!
 //! The server pushes the account's three silk counters at the login and as they
-//! change. They are kept here for the item mall's "My information" pane, which
-//! shows them in three statics (`resinfo/ifitemmallmyinfo.txt:158` silk, `:139`
-//! gift, `:120` point). Nothing else tells of them, as in the original
-//! [F OpenVSRO, e404152d5].
+//! change. They are kept here for the item mall, which shows the first two
+//! (`resinfo/ifnewitemmallmyinfo.txt`); the points stand outside its window.
+//! Nothing else tells of them, as in the original [F OpenVSRO, e404152d5].
 
 use bevy::prelude::*;
 use packets::agent::ingame::SilkUpdate;
