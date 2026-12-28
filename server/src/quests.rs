@@ -50,6 +50,8 @@ pub struct Quest {
     pub level: u8,
     /// How often a character can do it, 0 for as often as it likes.
     pub times: u8,
+    /// Whether a character that gives it up cannot take it again.
+    pub once: bool,
     /// The quests that a character has to do before it.
     pub after: BTreeSet<u32>,
     /// The NPC that gives it.
@@ -95,8 +97,8 @@ pub enum Text {
     Done,
     /// What the player reads when it has taken the quest.
     Sent,
-    /// That nobody can do it alone. Where this is said the quest is only for who is in a
-    /// party that shares its EXP and its items.
+    /// That nobody can do it alone. Where this is said a hunt is only given to who is in a
+    /// party that shares its EXP and its items, and what is no hunt is only paid then.
     Alone,
 }
 
@@ -135,11 +137,15 @@ pub struct Visit {
     pub gives: Vec<Stack>,
     /// What it says. The one that pays says [`Text::Reward`] instead.
     pub says: Speech,
+    /// The same to one who was with all the others. If this is not empty, only that one
+    /// is given something.
+    pub last: Speech,
     /// The same to one who was there before.
     pub again: Speech,
     /// That the bag is too full for what it gives.
     pub no_room: Speech,
-    /// What the player reads when it was there, but was not everywhere yet.
+    /// What the player reads when it was there, but was not everywhere yet, or was paid
+    /// there.
     pub told: Speech,
 }
 
@@ -164,6 +170,17 @@ impl Quest {
     /// What is said of it, by the numbers of the texts.
     pub fn text(&self, text: Text) -> &Speech {
         &self.texts[text as usize]
+    }
+
+    /// Whether it asks for anything else than a way.
+    pub fn is_hunt(&self) -> bool {
+        self.goals.iter().any(|goal| goal.visit().is_none())
+    }
+
+    /// Whether it gives anything at all.
+    pub fn pays(&self) -> bool {
+        let value = [self.exp, self.skill_exp, self.skill_points];
+        self.gold > 0 || value.iter().any(|value| *value > 0) || !self.items.is_empty()
     }
 
     /// The NPCs that the character is sent to.
