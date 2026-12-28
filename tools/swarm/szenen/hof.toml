@@ -1,0 +1,19 @@
+# The palace court of Jangan, between the two flights of stairs: the bots stroll about their court.
+# The place is that of `PLAETZE["hof"]` in tools/schwarm_welt.py (region 25256, centre x 964, z 500, half width 330, half depth 190).
+name = "hof"
+region = 25256
+x = 964
+y = 20
+z = 500
+radius = 300
+radius_z = 170
+beat_ms = 2500
+say = ["Hello", "Anyone here?", "Selling potions", "Looking for a party", "LOL"]
+emotes = [1, 2, 3, 4]
+
+[weights]
+stand = 4
+walk = 8
+sit = 1
+say = 1
+emote = 1

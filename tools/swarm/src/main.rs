@@ -34,7 +34,10 @@ use fight::{Field, Fighter, Rules};
 use scene::Scene;
 
 /// The scenes that come with the program, by the name `--verhalten` takes.
-const SCENES: [(&str, &str); 1] = [("platz", include_str!("../szenen/platz.toml"))];
+const SCENES: [(&str, &str); 2] = [
+    ("platz", include_str!("../szenen/platz.toml")),
+    ("hof", include_str!("../szenen/hof.toml")),
+];
 
 #[derive(Default)]
 struct Stats {
