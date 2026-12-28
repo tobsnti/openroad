@@ -22,6 +22,7 @@ use bevy_tweening::TweeningPlugin;
 mod app_start;
 mod assets;
 mod commands;
+mod core;
 mod error_handler;
 mod net;
 mod netcheck;
