@@ -13,7 +13,7 @@ use crate::store::Store;
 static ACADEMIES: Table = Table {
     name: "academies",
     key: 1,
-    columns: &["id", "founded", "title", "notice"],
+    columns: &["id", "founded", "title", "notice", "graduates", "rating"],
     unique: &[],
 };
 
@@ -26,6 +26,7 @@ static MEMBERS: Table = Table {
         "role",
         "joined_at_level",
         "joined",
+        "honor_points",
     ],
     unique: &[],
 };
@@ -44,6 +45,8 @@ impl Record for Academy {
             self.founded.into(),
             self.title.as_str().into(),
             self.notice.as_str().into(),
+            self.graduates.into(),
+            self.rating.into(),
         ];
         rows.add(&ACADEMIES, academy);
         for m in &self.members {
@@ -53,6 +56,7 @@ impl Record for Academy {
                 m.role.into(),
                 m.joined_at_level.into(),
                 m.joined.into(),
+                m.honor_points.into(),
             ];
             rows.add(&MEMBERS, member);
         }
@@ -70,6 +74,8 @@ impl Persist for Academies {
                 founded: row.take()?,
                 title: row.take()?,
                 notice: row.take()?,
+                graduates: row.take()?,
+                rating: row.take()?,
                 members: Vec::new(),
             };
             academies.insert(number, academy);
@@ -85,6 +91,7 @@ impl Persist for Academies {
                 role: row.take()?,
                 joined_at_level: row.take()?,
                 joined: row.take()?,
+                honor_points: row.take()?,
                 is_offline: true,
                 position: None,
             };

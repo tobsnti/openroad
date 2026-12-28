@@ -4,6 +4,7 @@
 mod apply;
 mod board;
 mod founding;
+mod graduate;
 mod invite;
 mod leave;
 mod notice;
@@ -104,6 +105,15 @@ fn alone() -> (World, [(SessionId, u32); 3], u32) {
     (world, cast, npc)
 }
 
+/// [`two`] with Rin as a guardian. The first day of both members is over.
+fn three() -> (World, [(SessionId, u32); 3]) {
+    let (mut world, cast, _) = two();
+    comes(&mut world, cast[0].0, cast[2]);
+    days_go_by(&mut world, 1);
+    drop_frames(&mut world, &cast);
+    (world, cast)
+}
+
 /// [`alone`] with Kiro as an apprentice.
 fn two() -> (World, [(SessionId, u32); 3], u32) {
     let (mut world, cast, npc) = alone();
@@ -151,12 +161,12 @@ fn restart(mut world: World) -> World {
     on_store(world.take_store(), refdata(), |_| {})
 }
 
-/// The frames about gold and academies `session` was sent. Others are dropped.
+/// The frames about gold, EXP and academies `session` was sent. Others are dropped.
 fn told(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
     let mut frames = testing::frames(world, session);
     let ours = [
-        0x304E, 0x3080, 0x3C80, 0x3C81, 0x747E, 0xB470, 0xB471, 0xB472, 0xB473, 0xB474, 0xB477,
-        0xB47E,
+        0x304E, 0x3056, 0x3080, 0x3C80, 0x3C81, 0x747E, 0xB470, 0xB471, 0xB472, 0xB473, 0xB474,
+        0xB475, 0xB476, 0xB477, 0xB47E,
     ];
     frames.retain(|(opcode, _)| ours.contains(opcode));
     frames
