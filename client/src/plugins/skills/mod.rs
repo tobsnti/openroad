@@ -17,7 +17,7 @@ use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
 
-mod berserk;
+pub mod berserk;
 pub mod book;
 pub mod cast;
 mod falcon;
