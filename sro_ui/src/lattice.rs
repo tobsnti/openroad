@@ -10,6 +10,7 @@
 
 use bevy::prelude::*;
 
+use crate::command::UiCells;
 use crate::skin::drawable;
 
 /// The four cell images after the prefix, in [`Grid::piece`] order.
@@ -73,11 +74,6 @@ pub struct LayoutLattice {
     pub(crate) scale: f32,
 }
 
-/// The spawned cells of a lattice, row by row: where a window puts its
-/// slots when the layout has no slot controls of its own (`ifinventory.txt`).
-#[derive(Component, Debug)]
-pub struct LatticeCells(pub Vec<Entity>);
-
 pub(crate) fn resolve_layout_lattices(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
@@ -134,7 +130,10 @@ pub(crate) fn resolve_layout_lattices(
                     cells.push(cell.id());
                 }
             });
-            lattice.insert(LatticeCells(cells));
+            // row by row: where a window puts its slots when the layout has no
+            // slot controls of its own (`ifinventory.txt`), and the cell of a
+            // `UiCommand`
+            lattice.insert(UiCells(cells));
         };
         commands.entity(entity).queue_silenced(draw);
     }
@@ -246,7 +245,7 @@ mod test {
             node.grid_template_rows,
             RepeatedGridTrack::px::<Vec<RepeatedGridTrack>>(2, 54.0)
         );
-        let cells = &world.get::<LatticeCells>(lattice).unwrap().0;
+        let cells = &world.get::<UiCells>(lattice).unwrap().0;
         let shown: Vec<_> = cells
             .iter()
             .map(|&c| world.get::<ImageNode>(c).map(|i| i.image.clone()))
