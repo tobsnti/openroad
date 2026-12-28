@@ -41,7 +41,6 @@ const BUTTONS_UP: i32 = 40;
 // The controls the code works with, by their `ID`.
 const BOX: i32 = 1000;
 const GROUND: i32 = 4;
-const TITLE: i32 = 5;
 const ICON: i32 = 11;
 const NAME: i32 = 40;
 const COUNT: i32 = 42;
@@ -137,10 +136,9 @@ pub fn ask(
     for (id, left) in [(BUY, 62), (CANCEL, 185)] {
         place(&mut controls, id, [left, height - BUTTONS_UP, 0, 0]);
     }
-    // the box has a title already, but the plate of the mall covers it
+    // over the box of all other questions, title and all
     boxes.draw(&question, 0.0, &plate, |id| id == BOX);
     let drawn = boxes.draw(&question, 0.0, &controls, |_| true);
-    boxes.write(&drawn, TITLE, boxes.word(title));
     boxes.write(&drawn, NAME, offer.name.clone());
     boxes.picture(drawn.by_id[&ICON], offer.icon.clone());
 
