@@ -27,7 +27,7 @@ use crate::assets::resinfo::interface_text::{font_index_px, InterfaceTextAsset};
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::chat::model::ChatState;
-use crate::plugins::hud::focus::{enter_pressed, esc_pressed, EnterConsumed, EscConsumed};
+use crate::plugins::hud::focus::{EnterConsumed, EscConsumed, FocusKeys};
 use crate::plugins::hud::gold_amount::format_thousands;
 use crate::plugins::hud::layout::{
     art_of, control, control_rect, section_with, spawn_controls, Art, HudLayouts,
@@ -367,7 +367,7 @@ pub fn refresh_chat(
 /// line. Enter in the empty field and Escape give the keyboard back to the game
 /// [F OpenVSRO, e404152d5].
 pub fn say(
-    keys: Res<ButtonInput<KeyCode>>,
+    keys: FocusKeys,
     time: Res<Time>,
     mut fields: Query<&mut EditableText, With<StallChatField>>,
     mut focus: ResMut<InputFocus>,
@@ -378,11 +378,11 @@ pub fn say(
     let Some(mut field) = focus.get().and_then(|at| fields.get_mut(at).ok()) else {
         return;
     };
-    if esc_pressed(&keys) && escape.claim() {
+    if keys.esc() && escape.claim() {
         focus.clear();
         return;
     }
-    if !enter_pressed(&keys) || !enter.claim() || field.is_composing() {
+    if !keys.enter() || !enter.claim() || field.is_composing() {
         return;
     }
     let message = field.value().to_string().trim().to_string();
