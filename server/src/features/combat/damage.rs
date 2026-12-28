@@ -1017,7 +1017,7 @@ mod tests {
         let (h, guard) = sides(&GROUPS[0], (0.0, 0.0));
         let h = Hitter { pierces: 4, ..h };
         // What it stops deals a tenth of the attack at most.
-        let defense = 2.0 * h.attack.1;
+        let (defense, stopped) = (2.0 * h.attack.1, h.attack.1 / 10.0);
         let skill = AttackSkill {
             hits: 1,
             ..AttackSkill::default()
@@ -1043,7 +1043,7 @@ mod tests {
                 )
                 .1
             };
-            let hits = (0..1000).filter(|_| dealt() as f32 > h.attack.0 / 2.0);
+            let hits = (0..1000).filter(|_| dealt() as f32 > stopped);
             hits.count()
         };
         assert!((39..=41).contains(&pierced(true)));
@@ -1077,11 +1077,9 @@ mod tests {
             let columns = [(1, id), (69, "6582901"), (70, physical), (71, magical)];
             refdata.add_skills(&row(119, &columns)).unwrap();
         }
-        let c = Character {
-            skills: vec![1503],
-            ..character("Hero", 969.0, 1419.0)
-        };
-        let buff = Boosts::of(refdata.skill(9).unwrap());
+        let c = character("Hero", 969.0, 1419.0);
+        let boosts = [1503, 9].map(|id| Boosts::of(refdata.skill(id).unwrap()));
+        let boosts: Boosts = boosts.into_iter().sum();
         let physical = AttackSkill {
             dru: true,
             ..AttackSkill::default()
@@ -1096,7 +1094,7 @@ mod tests {
             adds: (16.0, 26.0),
         };
         let imbue = imbued(&magical, imbue);
-        let bonus = |skill| hitter(&c, &buff, false, &skill, &refdata).bonus;
+        let bonus = |skill| hitter(&c, &boosts, false, &skill, &refdata).bonus;
         assert_eq!([physical, magical, imbue].map(bonus), [8.0, 7.0, 0.0]);
     }
 
