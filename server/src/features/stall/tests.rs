@@ -13,10 +13,12 @@ use super::state::Stalls;
 use crate::features::combat::api::kill;
 use crate::features::murder::testing::guilty;
 use crate::features::testing::scene::{item, itemdata, with_bag, Scene, BLADE, POTION, TRADE_GOOD};
+use crate::features::testing::transport::{add_suits, SUITS};
 use crate::features::testing::{
     character, enter, frames, item_log, pet_is_out, pet_rows, send, shard, steps, teleport,
     unnumbered,
 };
+use crate::outfit::SUIT_SLOT;
 use crate::persist::rows::Value;
 use crate::store::{Character, Item};
 use crate::world::{Event, Reason, SessionId, World};
@@ -45,6 +47,7 @@ fn cast() -> Vec<Character> {
 fn scene() -> Scene {
     let mut refdata = itemdata();
     refdata.add_characters(&pet_rows()).unwrap();
+    add_suits(&mut refdata);
     let (world, who) = shard(refdata, |_| {}, cast());
     Scene { world, who }
 }
@@ -257,7 +260,8 @@ fn everyone_at_the_stall_sees_what_its_owner_changes() {
 }
 
 /// A title is 1 to 64 bytes. Who asks or is asked for a trade, or is asked into
-/// a party, neither opens nor enters a stall. A murderer opens none.
+/// a party, neither opens nor enters a stall. A murderer opens none, nor does who
+/// wears the suit of a job.
 #[test]
 fn a_refused_opening() {
     let mut scene = scene();
@@ -282,6 +286,9 @@ fn a_refused_opening() {
         frames(&mut scene.world, session);
     }
     scene.play("A> 70B1 0100 58\nA< B0B1 02 393C");
+    let mut scene = self::scene();
+    scene.character_mut(A).equipment = vec![Item::one(SUIT_SLOT, SUITS[0])];
+    scene.play("A> 70B1 0100 58\nA< B0B1 02 3B3C");
 }
 
 /// Whom a visitor asks for: somebody it was not shown, somebody without a stall,

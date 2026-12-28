@@ -15,6 +15,7 @@ use super::{is_busy, listing, tell_everyone_at, BUSY, DECORATION};
 use crate::features::combat::api::break_off;
 use crate::features::movement::api::rise;
 use crate::held::held_item;
+use crate::outfit::job_of;
 use crate::registrar::{Phases, Registrar};
 use crate::store::{Item, BAG_START};
 use crate::world::{Reason, SessionId, World};
@@ -29,6 +30,8 @@ pub(super) fn register(r: &mut Registrar) {
 const IN_THE_SADDLE: u16 = 0x3C34;
 /// A murderer has no stall [F OpenVSRO, e404152d5].
 const MURDERER: u16 = 0x3C39;
+/// Nor has who wears the suit of a job [F OpenVSRO, e404152d5].
+const IN_A_SUIT: u16 = 0x3C3B;
 /// The character has no stall.
 const NO_STALL: u16 = 0x3C2A;
 /// The original's client has no text for it [F OpenVSRO, 3fd41c714].
@@ -46,6 +49,8 @@ fn open(world: &mut World, session: SessionId, request: StallCreateRequest) -> R
         Err(IN_THE_SADDLE)
     } else if world.is_murderer(uid) {
         Err(MURDERER)
+    } else if job_of(world, uid).is_some() {
+        Err(IN_A_SUIT)
     } else {
         Stall::new(request.title).and_then(|stall| match world.silenced(uid) {
             Some(told) => {
