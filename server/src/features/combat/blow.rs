@@ -279,7 +279,9 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, Toll) {
     } = blow;
     let (_, data) = striker(world, by).expect("who strikes is there");
     let mut hitter = damage::monster_hitter(&data, &skill);
-    hitter.hit = world.boosts(by).on(Value::Hit, hitter.hit).max(0.0);
+    let boosts = world.boosts(by);
+    hitter.hit = boosts.on(Value::Hit, hitter.hit).max(0.0);
+    hitter.deals = boosts.on(Value::Dealt, 1.0);
     let mut parts = [(hitter, target::guard(world, target, &skill))];
     let dice = &world.state::<Blows>().dice;
     let dice = dice.get(&by).and_then(|dice| dice.get(&skill.cast.skill));

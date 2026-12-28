@@ -131,6 +131,7 @@ pub(super) fn guard(world: &World, uid: u32, skill: &AttackSkill) -> Guard {
         };
         guard.defense = boosts.on(defense, guard.defense);
         guard.parry = boosts.on(Value::Parry, guard.parry).max(1.0);
+        guard.suffers = boosts.on(Value::Suffered, 1.0);
         return guard;
     }
     if let Some(mount) = world.mount(uid) {

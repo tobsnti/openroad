@@ -24,7 +24,7 @@ use crate::boosts::{Boosts, Value};
 use crate::features::buff::api as buff;
 use crate::features::movement::api::{halt, update_speeds};
 use crate::monster::Pace;
-use crate::refdata::RefData;
+use crate::refdata::{AttackSkill, RefData};
 use crate::registrar::Registrar;
 use crate::tick::{steps, Stage, STEPS_PER_SECOND};
 use crate::values;
@@ -99,13 +99,19 @@ enum Effect {
     Bleeds,
     /// It stands still, until a hit wakes it ([`rouse`]).
     Stuns,
+    /// It has less of this defense, by its value, but at most by [`spare`].
+    Lowers(Value),
+    /// Its hits deal less, by its value in percent.
+    Dulls,
+    /// Hits on it deal more, by its value in percent.
+    Bares,
 }
 
 /// The captured fires, of strength 30 and 54 on a monster whose row keeps 40
 /// percent off, burned 14.3 and 25.5 s, but burn 13.5 and 24.0 s here: only 36
 /// percent were kept off there, and why is not known [U]. A poison takes its
 /// value, but never the last HP. Only fires were captured.
-static KINDS: [Kind; 8] = [
+static KINDS: [Kind; 12] = [
     Kind {
         key: "fz",
         ailment: Ailment::Freezing,
@@ -167,6 +173,34 @@ static KINDS: [Kind; 8] = [
         resist: |monster| monster.stun,
         runs: Runs::Level,
         effect: Effect::Stuns,
+    },
+    Kind {
+        key: "cspd",
+        ailment: Ailment::Decay,
+        resist: |monster| monster.decay,
+        runs: Runs::Level,
+        effect: Effect::Lowers(Value::PhyDefense),
+    },
+    Kind {
+        key: "csmd",
+        ailment: Ailment::Weaken,
+        resist: |monster| monster.weaken,
+        runs: Runs::Level,
+        effect: Effect::Lowers(Value::MagDefense),
+    },
+    Kind {
+        key: "cssr",
+        ailment: Ailment::Impotent,
+        resist: |monster| monster.impotent,
+        runs: Runs::Level,
+        effect: Effect::Dulls,
+    },
+    Kind {
+        key: "csit",
+        ailment: Ailment::Division,
+        resist: |monster| monster.division,
+        runs: Runs::Level,
+        effect: Effect::Bares,
     },
 ];
 
@@ -290,7 +324,7 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
     };
     let states: Vec<_> = KINDS.iter().filter_map(arguments).collect();
     let mut brought = false;
-    for (state, chance) in states {
+    for (mut state, chance) in states {
         let kind = state.kind;
         if !draws(world, (by, kind.key), chance, struck) || state.strength == 0 {
             continue;
@@ -303,12 +337,17 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
             continue;
         }
         running.retain(|r| !same(r));
+        if let Effect::Lowers(defense) = kind.effect {
+            state.values[0] = state.values[0].min(spare(world, uid, defense));
+        }
+        let ailments = world.state_mut::<Ailments>();
+        let running = &mut ailments.of.entry(uid).or_default().running;
         running.push(state);
         // The order of all that tells of them.
         running.sort_by_key(|r| r.kind.ailment.bit());
         brought = true;
         match kind.effect {
-            Effect::Takes(_) => {}
+            Effect::Takes(_) | Effect::Dulls | Effect::Bares => {}
             Effect::Freezes => {
                 let until = state.ends + THAW;
                 hold(world, uid, until);
@@ -318,12 +357,23 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
             }
             Effect::Stuns => hold(world, uid, state.ends),
             Effect::Slows(_) => set_pace(world, uid),
-            Effect::Shocks | Effect::Bleeds => tell_values(world, uid),
+            Effect::Shocks | Effect::Bleeds | Effect::Lowers(_) => tell_values(world, uid),
         }
     }
     if brought {
         tell_board(world, uid);
     }
+}
+
+/// How much a state may take off this `defense` of `uid`: 70 percent of what it has now, with
+/// all that is added to it [F OpenVSRO, e404152d5].
+fn spare(world: &World, uid: u32, defense: Value) -> u32 {
+    let hit = AttackSkill {
+        magical: defense == Value::MagDefense,
+        ..AttackSkill::default()
+    };
+    let has = f64::from(target::guard(world, uid, &hit).defense.trunc());
+    (has - 0.3 * has) as u32
 }
 
 /// Whether the counter `of` comes up in one of so many draws as `struck` ([`comes_up`]).
@@ -502,11 +552,17 @@ fn weakened(world: &World, uid: u32) -> Boosts {
         Effect::Shocks => Boosts::losing(Value::Parry, r.values[0]),
         Effect::Bleeds => {
             let defenses = [Value::PhyDefense, Value::MagDefense];
-            defenses
-                .map(|v| Boosts::less(v, r.values[1]))
-                .into_iter()
-                .sum()
+            let less = -(r.values[1] as f32);
+            let less = defenses.map(|v| Boosts::percent(v, less));
+            less.into_iter().sum()
         }
+        Effect::Lowers(defense) => {
+            let mut boosts = Boosts::default();
+            boosts.more(defense, -(r.values[0] as f32));
+            boosts
+        }
+        Effect::Dulls => Boosts::percent(Value::Dealt, -(r.values[0] as f32)),
+        Effect::Bares => Boosts::percent(Value::Suffered, r.values[0] as f32),
         Effect::Takes(_) | Effect::Freezes | Effect::Slows(_) | Effect::Stuns => Boosts::default(),
     };
     running(world, uid).map(loses).sum()
@@ -574,8 +630,12 @@ fn step(world: &mut World) {
         for r in &ended {
             match r.kind.effect {
                 Effect::Slows(_) => set_pace(world, uid),
-                Effect::Shocks | Effect::Bleeds => tell_values(world, uid),
-                Effect::Takes(_) | Effect::Freezes | Effect::Stuns => {}
+                Effect::Shocks | Effect::Bleeds | Effect::Lowers(_) => tell_values(world, uid),
+                Effect::Takes(_)
+                | Effect::Freezes
+                | Effect::Stuns
+                | Effect::Dulls
+                | Effect::Bares => {}
             }
         }
         if !ended.is_empty() {

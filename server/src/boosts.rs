@@ -54,6 +54,10 @@ pub enum Value {
     HealMp,
     /// How many percent less MP its skills cost.
     MpSaved,
+    /// The share of its damage that each hit of the character and each hit on it has,
+    /// which counts last.
+    Dealt,
+    Suffered,
     /// Walking and running.
     Speed,
 }
@@ -228,10 +232,10 @@ impl Boosts {
         boosts
     }
 
-    /// What takes `percent` off `value`, along with all other percents that are added to it.
-    pub fn less(value: Value, percent: u32) -> Boosts {
+    /// `percent` is added to `value`, along with all others that are.
+    pub fn percent(value: Value, percent: f32) -> Boosts {
         let mut boosts = Boosts::default();
-        boosts.add(value, Kind::Percent, -(percent as f32));
+        boosts.add(value, Kind::Percent, percent);
         boosts
     }
 

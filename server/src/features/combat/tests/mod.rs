@@ -19,6 +19,7 @@ mod skill;
 mod stance;
 mod stun;
 mod wall;
+mod weaken;
 mod wear;
 
 use crate::features::testing::character;
