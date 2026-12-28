@@ -57,6 +57,7 @@ use bevy::ui_widgets::{Activate, Button};
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::{self, abs_node, spawn_game_window_with, tiles};
+use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
 use crate::plugins::hud::modal_dialog::plate_node;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::stall::chat::ChatPending;
@@ -491,7 +492,7 @@ pub fn refresh_stall_window(
                         Color::WHITE,
                     ));
                     window.spawn(label(
-                        row.quantity.to_string(),
+                        quantity_text(row.quantity, ui_strings.get_or("UIIT_STT_UNIT", "Unit")),
                         (
                             x + SLOT_AMOUNT.0,
                             y + SLOT_AMOUNT.1,
@@ -502,7 +503,7 @@ pub fn refresh_stall_window(
                         Color::WHITE,
                     ));
                     window.spawn(label(
-                        row.price.to_string(),
+                        price_text(row.price, ui_strings.get_or("UIIT_STT_GOLD", "Gold")),
                         (
                             x + SLOT_PRICE.0,
                             y + SLOT_PRICE.1,
@@ -510,7 +511,7 @@ pub fn refresh_stall_window(
                             SLOT_PRICE.3,
                         ),
                         NUMBER_ALIGN,
-                        Color::WHITE,
+                        gold_color(row.price),
                     ));
                     // a visitor has nothing to modify
                     if state.owner {
@@ -547,6 +548,17 @@ pub fn refresh_stall_window(
             }
         });
     }
+}
+
+/// The quantity of a row with its unit [F OpenVSRO, e404152d5: CIFStallSlot::SetQuantity].
+fn quantity_text(quantity: u16, unit: &str) -> String {
+    format!("{quantity} {unit}")
+}
+
+/// The price of a row in groups of three, with the word for gold; its colour tells how large it
+/// is [F OpenVSRO, e404152d5: CIFStallSlot::SetPrice].
+fn price_text(price: u64, gold: &str) -> String {
+    format!("{} {gold}", format_thousands(price))
 }
 
 /// Text box inside a plate, `pad` in from every edge.
@@ -710,6 +722,29 @@ mod test {
         let mut servers = world.query::<&SilkroadConnection>();
         let sent = servers.single(world).expect("one server").queued();
         assert!(sent.is_empty(), "{sent:?}");
+    }
+
+    /// A row says its quantity with the unit, and its price in groups of three with the
+    /// word for gold, in the colour of the amount.
+    #[test]
+    fn a_row_tells_its_quantity_and_price_as_the_original_does() {
+        let (mut app, _peer) = board(false);
+        let world = app.world_mut();
+        world.resource_mut::<StallState>().slots[0] = Some(model::test_row("Potion", 5, 1_234_567));
+        world
+            .run_system_cached(refresh_stall_window)
+            .expect("refresh_stall_window failed");
+        let mut texts = world.query::<(&Text, &TextColor)>();
+        let shown: Vec<(String, Color)> = texts
+            .iter(world)
+            .map(|(text, color)| (text.0.clone(), color.0))
+            .collect();
+        let price = ("1,234,567 Gold".to_owned(), gold_color(1_234_567));
+        assert!(
+            shown.contains(&("5 Unit".to_owned(), Color::WHITE)),
+            "{shown:?}"
+        );
+        assert!(shown.contains(&price), "{shown:?}");
     }
 
     /// The owner's click puts the stall on sale. A visitor sees the same button,
