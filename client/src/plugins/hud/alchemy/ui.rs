@@ -78,6 +78,7 @@ use crate::plugins::hud::game_window::{self, abs_node, art_piece};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::DragGhost;
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::storage::model::HoverTeller;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
@@ -797,6 +798,20 @@ fn on_alchemy_slot_press(
     state.take(cell.index);
 }
 
+/// Tell the tooltip which item on the page is under the pointer: a slot is a `CIFSlotWithHelp`
+/// [F OpenVSRO, e404152d5: CNIFAlchemyWnd].
+pub fn track_alchemy_hover(
+    state: Res<AlchemyState>,
+    cells: Query<(&AlchemySlotCell, &Hovered)>,
+    inventories: Query<&Inventory, With<Player>>,
+    mut tooltip: HoverTeller,
+) {
+    let pointed = cells.iter().find(|(_, hovered)| hovered.get());
+    let slot = pointed.and_then(|(cell, _)| state.slot(cell.index));
+    let bag = inventories.single().ok();
+    tooltip.tell(bag.zip(slot).and_then(|(bag, slot)| bag.get(slot)));
+}
+
 /// Dropping a carried inventory item on a page slot places it there, or tells why
 /// it does not fit. The inventory carry and its ghost are consumed here, so no
 /// 0x7034 move goes out for this drop (the storage-deposit precedent).
@@ -877,9 +892,43 @@ pub fn cleanup_alchemy(
 
 #[cfg(test)]
 pub(super) mod test {
+    use bevy::ecs::system::RunSystemOnce;
+    use packets::agent::character_data::{InventoryItem, ItemTypeData, RentInfo};
+
     use super::*;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
+    use crate::plugins::hud::storage::model::StorageHoveredItem;
     use crate::plugins::hud::window_smoke::{click, hud_app, reached};
+
+    #[test]
+    fn the_tooltip_is_about_the_item_on_the_page_under_the_pointer() {
+        let piece = InventoryItem {
+            slot: 20,
+            rent: RentInfo::default(),
+            ref_id: 7,
+            data: ItemTypeData::Expendable {
+                stack_count: 1,
+                assimilation_prob: None,
+                mag_params: vec![],
+            },
+        };
+        let mut slots = vec![None; 45];
+        slots[20] = Some(piece.clone());
+        for (index, told) in [(EQUIP_SLOT, Some(piece)), (1, None)] {
+            let mut state = AlchemyState::default();
+            state.place(EQUIP_SLOT, 20);
+            let mut world = World::new();
+            let slots = slots.clone();
+            world.spawn((Player, Inventory { slots, ..default() }));
+            world.insert_resource(state);
+            world.init_resource::<StorageHoveredItem>();
+            world.spawn((AlchemySlotCell { index }, Hovered(true)));
+            world
+                .run_system_once(track_alchemy_hover)
+                .expect("the system runs");
+            assert_eq!(world.resource::<StorageHoveredItem>().0, told);
+        }
+    }
 
     /// The shared shell's content origin — the layout constants are rebased on
     /// it (the #310 lesson: derive it from `game_window`, never hand-tune).
