@@ -667,6 +667,30 @@ const INTERACTION: &[ErrorRow] = &[
         fallback: "Only players with the thief job or no job at all can be teleported to the thieves' town.",
     },
     ErrorRow {
+        code: 0x1C1A,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_ENTRANCE_FORTRESS_FAIL_01",
+        fallback: "It is not allowed to enter the fortress wearing the uniform indicating your job.",
+    },
+    ErrorRow {
+        code: 0x1C1B,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_PORTALSTONE_FAIL_04",
+        fallback: "There are too many people inside the fortress, so you can't enter. Retry later.",
+    },
+    ErrorRow {
+        code: 0x1C1C,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_ENTRANCE_FORTRESS_FAIL_02",
+        fallback: "The fortress-owning guild member or the guild members applied for the fortress war are only allowed to enter the fortress during the fortress war.",
+    },
+    ErrorRow {
+        code: 0x1C1E,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_ETC_ERR_CANT_ENTER_5MINBEFORE",
+        fallback: "It is allowed to enter the fortress five minutes after temporarily occupying the fortress.",
+    },
+    ErrorRow {
         code: 0x1C20,
         shown: Shown::Both,
         key: "UIIT_MSG_NEWBIE_RETURN_LV20_OVER",
@@ -791,6 +815,42 @@ const SKILL_USE: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_STT_SKILL_USE_FAIL_MUSICAL_RANGE",
         fallback: "Can only be used within music play area.",
+    },
+    ErrorRow {
+        code: 0x303E,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_BATTLE_ERR_CAN_ATTACK_DEFGUILD",
+        fallback: "It is allowed to attack the defending guild only.",
+    },
+    ErrorRow {
+        code: 0x303F,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_BATTLE_ERR_CAN_ATTACK_ATTGUILD",
+        fallback: "It is allowed to attack the siege guild only.",
+    },
+    ErrorRow {
+        code: 0x3040,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_NOTDESTROYGUARD",
+        fallback: "It is not allowed to attack the heart of the fortress since all of the guard towers forming the seal has not been destroyed.",
+    },
+    ErrorRow {
+        code: 0x3041,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_BATTLE_ERR_CAN_ONLYPERIODFORT",
+        fallback: "It is not allowed to attack the fortress structures in any period other than the fortress war.",
+    },
+    ErrorRow {
+        code: 0x3042,
+        shown: Shown::Line,
+        key: "UIIT_SKILL_USE_FAIL_WRONGTARGET",
+        fallback: "Invalid target",
+    },
+    ErrorRow {
+        code: 0x3046,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_DELAYTIME",
+        fallback: "It is not allowed to attack the heart of the fortress, since the seal of the heart is now being released.",
     },
 ];
 
