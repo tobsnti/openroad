@@ -45,6 +45,9 @@ pub const STALL_UPDATE_TITLE: u8 = 7;
 pub const STALL_ACTION_EXIT: u8 = 1;
 pub const STALL_ACTION_ENTER: u8 = 2;
 pub const STALL_ACTION_BUY: u8 = 3;
+/// As [`STALL_ACTION_BUY`], by a character that bought through the stall network
+/// `[F OpenVSRO, e404152d5]`.
+pub const STALL_ACTION_NETWORK_BUY: u8 = 4;
 
 /// Terminates a stall item list, in the row's stall-slot position.
 const STALL_ROW_SENTINEL: u8 = 0xFF;
@@ -88,8 +91,9 @@ pub struct StallLeaveRequest;
 /// tag — which would fail decoding — cannot arise. Same shape as
 /// `InventoryOperationRequest`.
 ///
-/// The trailing `unknown0` is present on the three item types and on State, and
-/// **absent** on Note and Title — adding it there would desync those two.
+/// The trailing `u16` is present on the three item types and on State, and
+/// **absent** on Note and Title — adding it there would desync those two. It is 0
+/// for a stall that stays out of the [stall network](crate::agent::stall_network).
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub enum StallUpdateRequest {
     #[sro_packet(value = 1)]
@@ -116,7 +120,11 @@ pub enum StallUpdateRequest {
     #[sro_packet(value = 4)]
     FleaMarketMode { mode: u8 },
     #[sro_packet(value = 5)]
-    State { is_open: u8, unknown0: u16 },
+    State {
+        is_open: u8,
+        /// Of [`stall_network_entry`](crate::agent::stall_network::stall_network_entry).
+        network: u16,
+    },
     #[sro_packet(value = 6)]
     Note { note: String },
     #[sro_packet(value = 7)]
@@ -226,8 +234,8 @@ pub struct StallItemRow {
 }
 
 /// SRO `ascii`: u16 byte-length prefix + bytes, the framing the derive uses for
-/// `String`. Needed because these two packets are hand-written.
-fn read_ascii(cursor: &mut Cursor<&[u8]>) -> Result<String, SerializationError> {
+/// `String`. Needed because these packets are hand-written, and those of the stall network.
+pub(super) fn read_ascii(cursor: &mut Cursor<&[u8]>) -> Result<String, SerializationError> {
     let len = u16::read_from(cursor)? as usize;
     let mut bytes = vec![0u8; len];
     std::io::Read::read_exact(cursor, &mut bytes)?;
@@ -239,7 +247,7 @@ fn read_ascii(cursor: &mut Cursor<&[u8]>) -> Result<String, SerializationError> 
     })
 }
 
-fn put_ascii(buf: &mut BytesMut, value: &str) {
+pub(super) fn put_ascii(buf: &mut BytesMut, value: &str) {
     buf.put_u16_le(value.len() as u16);
     buf.extend_from_slice(value.as_bytes());
 }
@@ -309,6 +317,8 @@ pub enum StallEntityAction {
     Buy {
         stall_slot: u8,
         buyer_name: String,
+        /// Through the stall network, so the buyer is not at the stall.
+        by_network: bool,
         /// The 0xFF-terminated rows, undecoded — read with [`Self::rows`].
         raw_rows: Bytes,
     },
@@ -339,13 +349,14 @@ impl TryFrom<Bytes> for StallEntityAction {
             STALL_ACTION_ENTER => Ok(StallEntityAction::Enter {
                 unique_id: u32::read_from(&mut cursor)?,
             }),
-            STALL_ACTION_BUY => {
+            STALL_ACTION_BUY | STALL_ACTION_NETWORK_BUY => {
                 let stall_slot = u8::read_from(&mut cursor)?;
                 let buyer_name = read_ascii(&mut cursor)?;
                 let read = cursor.position() as usize;
                 Ok(StallEntityAction::Buy {
                     stall_slot,
                     buyer_name,
+                    by_network: action == STALL_ACTION_NETWORK_BUY,
                     raw_rows: value.slice(read..),
                 })
             }
@@ -372,9 +383,13 @@ impl From<StallEntityAction> for Bytes {
             StallEntityAction::Buy {
                 stall_slot,
                 buyer_name,
+                by_network,
                 raw_rows,
             } => {
-                buf.put_u8(STALL_ACTION_BUY);
+                buf.put_u8(match by_network {
+                    true => STALL_ACTION_NETWORK_BUY,
+                    false => STALL_ACTION_BUY,
+                });
                 buf.put_u8(stall_slot);
                 put_ascii(&mut buf, &buyer_name);
                 buf.extend_from_slice(&raw_rows);
@@ -559,9 +574,10 @@ pub enum StallUpdateAck {
     ItemRemoved { error_code: u16, raw_rows: Bytes },
     /// Type 4.
     FleaMarketMode { mode: u8 },
-    /// Type 5. `stall_network_result` is the value the client sent, echoed back.
+    /// Type 5.
     State {
         is_open: u8,
+        /// Of [`stall_network_entry`](crate::agent::stall_network::stall_network_entry).
         stall_network_result: u16,
     },
     /// Type 6.
@@ -824,7 +840,7 @@ mod tests {
             (
                 StallUpdateRequest::State {
                     is_open: 1,
-                    unknown0: 0,
+                    network: 0,
                 },
                 1 + 1 + 2,
             ),
@@ -988,6 +1004,23 @@ mod tests {
 
         let back: Bytes = decoded.into();
         assert_eq!(&back[..], &wire[..]);
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_purchase_through_the_network_differs_in_its_action() {
+        for (by_network, body) in [
+            (false, b"\x03\x05\x02\0Bo\xFF"),
+            (true, b"\x04\x05\x02\0Bo\xFF"),
+        ] {
+            let bought = StallEntityAction::Buy {
+                stall_slot: 5,
+                buyer_name: "Bo".into(),
+                by_network,
+                raw_rows: Bytes::from_static(&[STALL_ROW_SENTINEL]),
+            };
+            crate::agent::both_ways(bought, body);
+        }
     }
 
     #[test]

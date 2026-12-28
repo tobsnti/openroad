@@ -21,9 +21,8 @@ pub fn show_skill_objects(
     objects: Query<(Entity, &SkillObject), Added<SkillObject>>,
 ) {
     for (entity, &SkillObject(skill_id)) in &objects {
-        let skill = tables.skill_data.get(&(skill_id as i32));
-        let group = skill.and_then(|row| row.basic_group());
-        let entry = group.and_then(|group| tables.skill_effects.get(group));
+        let look = tables.skill_data.look(skill_id);
+        let entry = look.and_then(|look| tables.skill_effects.get(look));
         let Some(path) = entry.and_then(|entry| entry.aniset.on_ground.as_ref()) else {
             warn!("skills: no effect for what skill {skill_id} left on the ground");
             continue;

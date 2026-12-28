@@ -7,7 +7,8 @@ use packets::agent::consignment::{
 use packets::Packet;
 use sro_textdata::itemdata::ItemDataRow;
 
-use super::goods::{in_days, Good, Goods};
+use super::goods::{now, Good, Goods};
+use super::ticket::terms;
 use super::{account, at_merchant, NOT_THERE};
 use crate::features::inventory::api::tell_gold;
 use crate::held::held_item;
@@ -65,7 +66,8 @@ fn take_in(
     }
     let account = account(world, uid);
     let there = world.state::<Goods>().of(account).count();
-    if there + offers.len() > consignment_terms::MOST_GOODS {
+    let terms = terms(world, uid);
+    if there + offers.len() > terms.most_goods {
         return Err(FULL);
     }
     let deposits = offers
@@ -84,7 +86,7 @@ fn take_in(
         world.log_gold(DEPOSIT, (uid, None), deposits);
         tell_gold(world, uid, 0);
     }
-    let ends = in_days(consignment_terms::DAYS_FOR_SALE);
+    let ends = now() + terms.for_sale;
     let left = |(offer, mut item): (&ConsignmentOffer, Item)| {
         world.log_item(LEFT, (uid, None), &mut item);
         world.items_changed(uid, item.ref_id, -i32::from(item.count));
@@ -96,7 +98,7 @@ fn take_in(
             item: Some(Item { slot: 0, ..item }),
             price: offer.price,
             deposit: consignment_terms::deposit(offer.price),
-            selling_fee: consignment_terms::selling_fee(offer.price),
+            selling_fee: terms.selling_fee(offer.price),
             state: consignment_state::FOR_SALE,
             ends,
         };

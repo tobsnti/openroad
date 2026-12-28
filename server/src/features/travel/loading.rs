@@ -58,7 +58,6 @@ pub(crate) fn load(
         run_speed: speeds.run_speed,
         walk: None,
         dead: false,
-        scroll_due: None,
         beat: world.steps(),
     };
     world.add_player(uid, player);
@@ -168,8 +167,8 @@ fn record(
         unk_u32: 0, // 243 of 243
         hp: c.hp,
         mp: c.mp,
-        // No auto-invest or PK record yet.
-        auto_invest_exp: 0,
+        name_flags: 0,
+        // No PK record yet.
         daily_pk: 0,
         total_pk: 0,
         pk_penalty: 0,
@@ -218,7 +217,7 @@ fn record(
         in_combat: 0,
         transport_id: None,
         pvp_flag: 255,  // 243 of 243
-        guide_flag: 0,  // no guide seen yet [U]
+        guide_flag: 0,  // what hints it has seen (`features/guide`)
         jid: account.0, // the account; the captures carry 1 to 8 [U]
         gm: world.gm_level(account) > 0,
         settings_mark: 0, // with the next five, what the client left (`features/settings`)
@@ -228,7 +227,7 @@ fn record(
         auto_universal: 0,
         auto_potion_delay: 0,
         blocked_whispers: Vec::new(),
-        unk_u32: 0x0001_0001, // 243 of 243, meaning unknown
+        world: at.layer.told(),
         unk_list: Vec::new(), // 243 of 243 carry none
     };
     let masteries = c.masteries.iter();
@@ -263,7 +262,7 @@ fn record(
         mastery_skill_unknown: Some([0, 0]), // 243 of 243
         completed_quests: Some(Vec::new()),
         active_quests: Some(Vec::new()),
-        collection: Some(CollectionBook::default()), // 243 of 243 have none started
+        collection: Some(CollectionBook::default()), // the talismans: `features/collection`
         spawn: Some(spawn),
         movement: Some(movement),
         state: Some(state),

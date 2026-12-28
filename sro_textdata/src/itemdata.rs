@@ -13,11 +13,14 @@ use std::collections::HashMap;
 use std::ops::Deref;
 
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
+use packets::agent::consignment::consignment_terms::{Terms, COMMON};
 
 use crate::{LoadError, Row, Table};
 
-/// What equipment is taken apart with, the newer rondo of the two there are.
+/// What equipment is taken apart with, the game's Destroyer Rondo.
 pub const RONDO: &str = "ITEM_ETC_ARCHEMY_RONDO_02";
+/// What alchemy material is taken apart with, the game's Void Rondo.
+pub const VOID_RONDO: &str = "ITEM_ETC_ARCHEMY_RONDO_01";
 
 #[cfg_attr(feature = "bevy", derive(Asset, TypePath))]
 #[derive(Debug, Clone)]
@@ -377,6 +380,12 @@ impl ItemDataRow {
         self.price / 20_000 + 1
     }
 
+    /// How much [`VOID_RONDO`] it takes to take one piece of this material apart, by its
+    /// price as well [F OpenVSRO, e404152d5].
+    pub fn void_rondo(&self) -> u64 {
+        self.price / 1_000 + 1
+    }
+
     /// UI icon of the item as an asset path (`media://icon/...`), or `None`
     /// when the column is empty or a placeholder.
     pub fn icon_path(&self) -> Option<String> {
@@ -427,6 +436,16 @@ impl ItemDataRow {
         (class > 0).then(|| class.div_ceil(3))
     }
 
+    /// The grade by which a market is searched for the item: the [degree](Self::degree) of
+    /// equipment, and of anything else the ItemClass column as it is. The code names of the
+    /// alchemy stones and tablets end in it, `ITEM_ETC_ARCHEMY_MAGICSTONE_STR_07` in class 7.
+    pub fn grade(&self) -> Option<u32> {
+        match self.type_ids {
+            [3, 1, ..] => self.degree(),
+            _ => (self.item_class > 0).then_some(self.item_class),
+        }
+    }
+
     /// How long the item lies on the ground once dropped, in milliseconds
     /// (RefObjCommon `DecayTime`), or `None` when the column is zero. 180000 on 12,002 of the user's 12,061 items, gold included; the
     /// vSRO server took a drop nobody picked up away after 179.9 s (median of
@@ -461,6 +480,23 @@ impl ItemDataRow {
     /// user's 12,061 items, of the equipment only avatars.
     pub fn is_cash(&self) -> bool {
         self.cash == 1
+    }
+
+    /// What a ticket for the merchant of the consignment (TypeID 3/3/13/19) gives: for how
+    /// many seconds it runs (`Param1`), and the terms of `Param2` to `Param4`. The user's
+    /// data has one, `ITEM_MALL_OPEN_MARKET_TICKET`: 28 days, 30 goods more, 4 days more for
+    /// each of them, and 1 % [F OpenVSRO, e404152d5].
+    pub fn consignment_ticket(&self) -> Option<(u32, Terms)> {
+        if self.type_ids != [3, 3, 13, 19] {
+            return None;
+        }
+        let param = |n| u32::try_from(self.param(n)?).ok();
+        let terms = Terms {
+            most_goods: COMMON.most_goods + usize::try_from(param(2)?).ok()?,
+            for_sale: COMMON.for_sale + param(3)?,
+            percent: param(4)?,
+        };
+        Some((param(1)?, terms))
     }
 
     /// Whether players may trade the item with each other (col 16 `CanTrade`):
@@ -750,10 +786,18 @@ impl ItemDataRow {
 
     /// A return scroll: TypeID 3/3/3/1 with `RESURRECT` beside `Param3`, the
     /// pattern the original GameServer checks [F aegiscore, 076c63663]. It
-    /// takes its user to the return point `Param1` ms after use. The thieves'
-    /// den scroll shares the TypeID and goes to its own gate.
+    /// takes its user to the return point `Param1` ms after use.
     pub fn is_return_scroll(&self) -> bool {
         self.type_ids() == Some((3, 3, 3, 1)) && self.param_desc(3) == Some("RESURRECT")
+    }
+
+    /// The scroll to the thieves' den: the TypeID of a return scroll with `THIEFDEN` beside
+    /// `Param3`. It takes its user to the gate building whose code name stands beside
+    /// `Param4` [F OpenVSRO, e404152d5].
+    pub fn den_gate(&self) -> Option<&str> {
+        let kind = (self.type_ids(), self.param_desc(3));
+        let is_one = kind == (Some((3, 3, 3, 1)), Some("THIEFDEN"));
+        self.param_desc(4).filter(|_| is_one)
     }
 
     // `Param<n>` on alchemy rows packs four values into one column, and the
@@ -911,8 +955,11 @@ mod test {
         assert_eq!(scroll.param_desc(3), Some("RESURRECT"));
         assert_eq!((scroll.param_desc(4), scroll.param_desc(0)), (None, None));
         assert!(scroll.is_return_scroll());
+        assert_eq!(scroll.den_gate(), None);
         scroll.param_pairs[5] = String::from("THIEFDEN");
+        scroll.param_pairs[7] = String::from("STORE_TD_GATE");
         assert!(!scroll.is_return_scroll());
+        assert_eq!(scroll.den_gate(), Some("STORE_TD_GATE"));
     }
 
     /// Of the user's 10 rows with TypeID 3/3/3/1, all but the thieves' den
@@ -1008,6 +1055,28 @@ mod test {
         assert_eq!(typed_row((3, 3, 3, 2)).cos_code_name(), None);
     }
 
+    /// The type ids and the parameters of `ITEM_MALL_OPEN_MARKET_TICKET`, and those of a
+    /// scroll that gives a buff.
+    #[test]
+    fn a_ticket_betters_the_terms_of_the_consignment() {
+        let ticket = |tid4: &str| {
+            let kind = [(9, "3"), (10, "3"), (11, "13"), (12, tid4)];
+            let gives = [(118, "2419200"), (120, "30"), (122, "345600"), (124, "1")];
+            let mut fields = zeros();
+            for (column, value) in kind.into_iter().chain(gives) {
+                fields[column] = value.to_owned();
+            }
+            parse_row(fields).consignment_ticket()
+        };
+        let terms = Terms {
+            most_goods: 40,
+            for_sale: 7 * 24 * 60 * 60,
+            percent: 1,
+        };
+        assert_eq!(ticket("19"), Some((28 * 24 * 60 * 60, terms)));
+        assert_eq!(ticket("1"), None);
+    }
+
     /// The six classes whose 0x704C body carries a target slot. Getting this
     /// set wrong either arms an item that should just be used (the cursor
     /// sticks) or sends a 3-byte body for a class that wants four — which is
@@ -1068,6 +1137,18 @@ mod test {
         fields[113] = String::from("24");
         fields[114] = String::from("30");
         parse_row(fields)
+    }
+
+    #[test]
+    fn the_grade_of_a_stone_is_its_class_and_that_of_equipment_is_not() {
+        for (type_ids, grade) in [(["3", "1", "6", "3"], 3), (["3", "3", "11", "1"], 7)] {
+            let mut fields = zeros();
+            for (field, id) in fields[9..13].iter_mut().zip(type_ids) {
+                *field = id.to_owned();
+            }
+            fields[61] = "7".to_owned();
+            assert_eq!(parse_row(fields).grade(), Some(grade), "{type_ids:?}");
+        }
     }
 
     #[test]

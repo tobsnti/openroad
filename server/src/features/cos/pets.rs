@@ -26,6 +26,7 @@ use crate::clock::unix_now;
 use crate::companion::{Companion, Task};
 use crate::features::combat::api as combat;
 use crate::features::movement::api::{motion, Motion};
+use crate::features::travel::api::scroll_holds;
 use crate::held::{held_item, report_unknown, report_unwritable};
 use crate::persist::Kept;
 use crate::refdata::MonsterRef;
@@ -135,7 +136,7 @@ pub(super) fn may_call(world: &World, uid: u32, item: Item) -> Result<(), u16> {
         companions.any(|(_, companion)| companion.kind == kind && companion.hp > 0)
     });
     first_of([
-        (world.scroll_works(uid), TELEPORTS),
+        (scroll_holds(world, uid), TELEPORTS),
         (sits, NOT_NOW),
         (combat::fights(world, uid), FIGHTS),
         (combat::casts(world, uid), NOT_NOW),
@@ -253,6 +254,7 @@ fn come_up(world: &mut World, uid: u32, item: Item) {
         hp,
         hgp: pet.hgp,
         spared_until: world.steps() + SPARED,
+        hurt_by: 0,
         position: place.unwrap_or_else(|wall| wall),
         walk: None,
         speed: data.run_speed,

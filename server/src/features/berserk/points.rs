@@ -5,6 +5,7 @@
 use packets::agent::ingame::{CharacterPointsUpdate, BODY_STATE_BERSERK};
 use packets::Packet;
 
+use crate::boosts::Value;
 use crate::persist::Kept;
 use crate::refdata::MonsterRef;
 use crate::registrar::Registrar;
@@ -43,7 +44,8 @@ fn killed(world: &mut World, killer: u32, monster: u32) {
     let (Some(player), Some(dead)) = (world.player(killer), world.monster(monster)) else {
         return;
     };
-    let (chance, gain) = gain(player.character.level, &dead.data);
+    let rate = world.boosts(killer).on(Value::Berserk, 0.0) as u32;
+    let (chance, gain) = gain(player.character.level, &dead.data, rate);
     let mut hunters = vec![killer];
     if dead.data.is_party_monster() {
         hunters = world.hunters(killer);
@@ -72,15 +74,19 @@ fn killed(world: &mut World, killer: u32, monster: u32) {
 /// and how many points [F OpenVSRO, e404152d5]. Each level the monster is more
 /// than 5 below takes 25 off; a unique always fills the gauge, a giant gives
 /// five times as often and an elite twice. In admin6, 40 kills gave the five
-/// points [V capture, peer vSRO].
-fn gain(level: u8, monster: &MonsterRef) -> (u32, u8) {
+/// points [V capture, peer vSRO]. `rate` is the character's [`Value::Berserk`].
+fn gain(level: u8, monster: &MonsterRef, rate: u32) -> (u32, u8) {
     let below = u32::from(level.saturating_sub(monster.level));
     let chance = 800u32.saturating_sub(25 * below.saturating_sub(5)).max(25);
-    match monster.rarity & 0xf {
+    let (chance, points) = match monster.rarity & 0xf {
         3 | 8 => (10_000, FULL),
         4 => (5 * chance, 1),
         6 => (2 * chance, 1),
         _ => (chance, 1),
+    };
+    match rate {
+        0 => (chance, points),
+        _ => (chance * rate / 100, points),
     }
 }
 
@@ -106,19 +112,21 @@ mod tests {
     /// The chance of a kill at level 40 for a monster of a level and a rarity.
     #[test]
     fn a_kill_gives_points_by_the_monsters_level_and_rarity() {
-        let of = |level, rarity| {
+        let at = |level, rarity, rate| {
             let monster = MonsterRef {
                 level,
                 rarity,
                 ..MonsterRef::default()
             };
-            gain(40, &monster)
+            gain(40, &monster, rate)
         };
+        let of = |level, rarity| at(level, rarity, 0);
         let normal = [50, 40, 35, 34, 25, 9, 8, 4, 3, 1].map(|level| of(level, 0).0);
         assert_eq!(normal, [800, 800, 800, 775, 550, 150, 125, 25, 25, 25]);
         assert_eq!(of(34, 4), (5 * 775, 1), "a giant");
         assert_eq!(of(34, 6), (2 * 775, 1), "an elite");
         assert_eq!(of(1, 3), (10_000, 5), "a unique");
         assert_eq!(of(34, 1), (775, 1), "a champion as a normal one");
+        assert_eq!(at(34, 1, 120), (930, 1), "with the honor of a king");
     }
 }

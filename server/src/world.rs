@@ -17,11 +17,11 @@ use packets::agent::prelude::{
     MovementResponse, SingleEntityDespawn,
 };
 use packets::judge::Verdict;
+use packets::login::BanInfo;
 use packets::Packet;
 use rand_core::{OsRng, RngCore};
 
 use crate::monster::{self, Monster};
-use crate::nest::Tactics;
 use crate::outbox::{Frame, Outbox};
 use crate::persist::tables::Passed;
 use crate::persist::{ask_content, Order, Question, Saving};
@@ -52,6 +52,9 @@ pub enum Reason {
     NotHandled,
     /// The state of the session's character forbids it ([`crate::filter`]).
     Forbidden,
+    /// A module keeps the character from it, and its client was told
+    /// ([`Registrar::bars_request`]).
+    Barred,
 }
 
 /// What happened that the wire does not show.
@@ -108,8 +111,6 @@ pub struct Player {
     /// keeps this apart from HP: a character enters the world alive, with HP
     /// 0 too (atlas 8.12b) [V original server].
     pub dead: bool,
-    /// The step its working return scroll takes it to the return point.
-    pub scroll_due: Option<u64>,
     /// The step its own one-second timer started, the step it joined
     /// ([`World::beat_after`]).
     pub beat: u64,
@@ -141,6 +142,15 @@ pub(crate) struct Ticket {
     pub username: String,
 }
 
+/// Why an account is not let in ([`World::admit`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum NotAdmitted {
+    /// It is in the world ([`World::connected`]).
+    Connected,
+    /// Why and until when a module keeps it out ([`Registrar::bars_login`]).
+    Banned(BanInfo),
+}
+
 struct Session {
     phase: Phase,
     outbox: Outbox,
@@ -157,11 +167,6 @@ struct Session {
 /// to 0.4 s after its gateway login [V capture, original client]. A session
 /// that has not logged in after 30 s is gone, and its connection is closed.
 const LOGIN_STEPS: u64 = 30 * STEPS_PER_SECOND;
-
-/// The u32 behind the position of a party's or an academy's member: 0x00010001 in every
-/// captured record of a party [V capture, peer vSRO], the world and the layer the member is
-/// in [F OpenVSRO, 3fd41c714]. This server has one of each.
-pub(crate) const WORLD_AND_LAYER: u32 = 0x0001_0001;
 
 pub struct World {
     registrar: Arc<Registrar>,
@@ -271,13 +276,7 @@ impl World {
             .iter()
             .filter_map(|(owner, building)| {
                 let (region, at) = building.place?;
-                let position = Position {
-                    region,
-                    x: at.x,
-                    y: at.y,
-                    z: at.z,
-                    heading: 0,
-                };
+                let position = Position::at(region, at.x, at.y, at.z);
                 Some((u32::try_from(*owner).ok()?, position))
             })
             .collect();
@@ -296,27 +295,17 @@ impl World {
     /// row's times its rarity's factor), as the original does; its unique id,
     /// or `None` when `ref_id` is no monster model.
     pub fn place_monster(&mut self, ref_id: u32, position: Position) -> Option<u32> {
-        let data = self.refdata.monster(ref_id)?;
-        let new_until = self.step + monster::NEW_STEPS;
-        let uid = self.place(sight::square(position));
-        let monster = Monster {
-            ref_id,
-            data,
-            position,
-            hp: data.max_hp,
-            walk: None,
-            home: position,
-            nest: None,
-            tactics: Tactics::default(),
-            running: false,
-            pace: 1.0,
-            still_until: 0,
-            new_until,
-            rest_until: new_until + monster::rest(&mut self.chance),
-            hurt_by: Vec::new(),
-        };
+        let mut monster = Monster::new(ref_id, self.refdata.monster(ref_id)?, position);
+        monster.new_until = self.step + monster::NEW_STEPS;
+        monster.rest_until = monster.new_until + monster::rest(&mut self.chance);
+        Some(self.put_monster(monster))
+    }
+
+    /// Puts `monster` where it says that it stands; its unique id.
+    pub(crate) fn put_monster(&mut self, monster: Monster) -> u32 {
+        let uid = self.place(sight::square(monster.position));
         self.monsters.insert(uid, monster);
-        Some(uid)
+        uid
     }
 
     /// Sends monster `uid` walking to `to`, a point in world coordinates, at
@@ -549,11 +538,13 @@ impl World {
     }
 
     /// Let `account` in after the gateway checked its password: the returned
-    /// token is good for one login as `username`. `None` while the account is
-    /// in the world ([`World::connected`]).
-    pub fn admit(&mut self, account: AccountId, username: &str) -> Option<u32> {
+    /// token is good for one login as `username`.
+    pub fn admit(&mut self, account: AccountId, username: &str) -> Result<u32, NotAdmitted> {
+        if let Some(ban) = self.login_barred(account) {
+            return Err(NotAdmitted::Banned(ban));
+        }
         if self.connected(account) {
-            return None;
+            return Err(NotAdmitted::Connected);
         }
         let ticket = Ticket {
             account,
@@ -563,7 +554,7 @@ impl World {
             let token = OsRng.next_u32();
             if let Entry::Vacant(slot) = self.tickets.entry(token) {
                 slot.insert(ticket);
-                return Some(token);
+                return Ok(token);
             }
         }
     }
@@ -937,13 +928,6 @@ impl World {
         }
     }
 
-    /// Whether a return scroll works on the character `uid`. For the logout and
-    /// the teleport service.
-    pub(crate) fn scroll_works(&self, uid: u32) -> bool {
-        let player = self.players.get(&uid);
-        player.is_some_and(|p| p.scroll_due.is_some())
-    }
-
     /// The step on which the character `uid`'s own one-second timer fires for
     /// the `beats`th time from now. For the logout and the alchemy.
     pub(crate) fn beat_after(&self, uid: u32, beats: u8) -> u64 {
@@ -1128,7 +1112,12 @@ impl World {
     /// has logged out still has its character here until then.
     pub(crate) fn connected(&self, account: AccountId) -> bool {
         let loading = |s: &Session| s.phase == Phase::Loading(account);
-        self.saving.holds(account) || self.sessions.values().any(loading)
+        self.session_on(account).is_some() || self.sessions.values().any(loading)
+    }
+
+    /// The session that is logged in to `account`. For the penalties.
+    pub(crate) fn session_on(&self, account: AccountId) -> Option<SessionId> {
+        self.saving.holder(account)
     }
 
     pub(crate) fn refdata(&self) -> &RefData {

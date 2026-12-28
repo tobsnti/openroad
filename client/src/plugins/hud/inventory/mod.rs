@@ -82,7 +82,11 @@ impl Plugin for InventoryPlugin {
                         paperdoll::maintain_paperdoll_clone,
                         paperdoll::tag_paperdoll_meshes,
                         paperdoll::aim_paperdoll_camera,
-                        paperdoll::update_paperdoll_activity,
+                        (
+                            paperdoll::update_paperdoll_activity,
+                            paperdoll::mark_dressed_paperdoll,
+                        )
+                            .chain(),
                     ),
                     // The drop-to-ground flow: detect, raise, draw, dismiss.
                     (
@@ -95,7 +99,9 @@ impl Plugin for InventoryPlugin {
                     // limit and the second is the drop-to-ground flow, which
                     // this has nothing to do with.
                     (
-                        model::predict_ammo_consumption,
+                        // The next stack comes behind the last arrow of the one before.
+                        model::predict_ammo_consumption
+                            .before(model::on_inventory_operation_response),
                         model::run_rents.run_if(on_timer(Duration::from_secs(1))),
                         paperdoll::turn_paperdoll,
                         wear::flash_repaired,

@@ -99,7 +99,7 @@ impl Monkey {
     fn enter(&mut self, name: &str) -> SessionId {
         let account = self.store.account(name).unwrap().expect("seeded").0;
         let session = self.world.connect();
-        let Some(token) = self.world.admit(account, name) else {
+        let Ok(token) = self.world.admit(account, name) else {
             return session;
         };
         let login = Packet::AgentLoginRequest(AgentLoginRequest {

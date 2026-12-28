@@ -31,6 +31,7 @@
 //! Anchor verified against a live vSRO 1.88 capture (offset 501: unique_id
 //! `0x56228` → region `0x60A8`, x 1058.0, y -7.68, z 1426.0 — a Jangan spawn).
 
+use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
 
 use crate::region::{is_dungeon, REGION_SIZE};
@@ -87,7 +88,8 @@ pub struct CharacterStats {
     pub unk_u32: u32,
     pub hp: u32,
     pub mp: u32,
-    pub auto_invest_exp: u8,
+    /// As in [`PlayerBytes`](crate::agent::entity_spawn::PlayerBytes).
+    pub name_flags: u8,
     pub daily_pk: u8,
     pub total_pk: u16,
     pub pk_penalty: u32,
@@ -539,16 +541,51 @@ pub struct ActiveQuest {
 }
 
 /// What follows the active quests: the quest-mark count, then the collection
-/// book's head. The book's entry shape is unverified, so the parser only
-/// proceeds when no theme was started (go-sro sends none).
-#[derive(Serialize, Deserialize, ByteSize, Clone, Copy, Debug, Default, PartialEq)]
+/// book.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, Default, PartialEq)]
 pub struct CollectionBook {
     /// The third list of the quest part, the quest marks `[V original handler]`;
     /// no captured body carries one. A mark's width depends on a flag of the
     /// character object that the record does not hold, so only a count of 0 is
     /// read on; marks behind a count above 0 would shift the rest.
     pub quest_mark_count: u8,
-    pub started_theme_count: u32,
+    /// The themes in which there is a talisman. The original counts the themes
+    /// here, not the entries [F OpenVSRO, e404152d5]; that is the same as long as
+    /// no theme has more than 32 slots, and in the user's tables each has 8.
+    #[sro_packet(size = 4, max = none, reason = "s2c: only the server builds it")]
+    pub themes: Vec<CollectedTalismans>,
+}
+
+/// Which talismans of a theme are in the collection book, 32 slots to an entry
+/// [F OpenVSRO, e404152d5].
+#[derive(Serialize, Deserialize, ByteSize, Clone, Copy, Debug, PartialEq)]
+pub struct CollectedTalismans {
+    /// The second column of `collectionbook_theme.txt`.
+    pub theme: u32,
+    /// Which 32 slots: 0 for the slots 1 to 32.
+    pub word: u32,
+    /// The first of them is bit 0.
+    pub bits: u32,
+}
+
+impl CollectedTalismans {
+    /// The entries for the talismans `held`, each by its theme and its slot there,
+    /// from 1.
+    pub fn of(held: impl IntoIterator<Item = (u32, u32)>) -> Vec<CollectedTalismans> {
+        let mut words: BTreeMap<(u32, u32), u32> = BTreeMap::new();
+        for (theme, slot) in held {
+            let at = slot - 1;
+            *words.entry((theme, at / 32)).or_default() |= 1 << (at % 32);
+        }
+        let entry = |((theme, word), bits)| CollectedTalismans { theme, word, bits };
+        words.into_iter().map(entry).collect()
+    }
+
+    /// The talismans of the entry, as [`CollectedTalismans::of`] takes them.
+    pub fn held(self) -> impl Iterator<Item = (u32, u32)> {
+        let set = (0..32).filter(move |bit| self.bits & (1 << bit) != 0);
+        set.map(move |bit| (self.theme, self.word * 32 + bit + 1))
+    }
 }
 
 /// SRO position as written by go-sro's `WritePosition`: a region id,
@@ -652,7 +689,9 @@ pub struct JobInfo {
     pub job_type: u8,
     pub job_level: u8,
     pub job_exp: u32,
+    /// What the character earned for its job this week [V PK2, `UIIT_STT_JOBGUILD_MYCONTRIBUTE`].
     pub job_contribution: u32,
+    /// The gold the guild of a thief or a hunter owes it.
     pub job_reward: u32,
 }
 
@@ -718,6 +757,8 @@ pub struct PlayerExtras {
     #[sro_packet(when = "transport_flag == 1")]
     pub transport_id: Option<u32>,
     pub pvp_flag: u8,
+    /// The hints that the character has seen
+    /// ([`crate::agent::guide::GameGuideFlagRequest`]).
     pub guide_flag: u64,
     pub jid: u32,
     pub gm: bool,
@@ -733,7 +774,9 @@ pub struct PlayerExtras {
     pub auto_potion_delay: u8,
     #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub blocked_whispers: Vec<String>,
-    pub unk_u32: u32,
+    /// The game world it is in, in the low half, and which copy of it that is
+    /// [F OpenVSRO, e404152d5]: 0x00010001 in all 243 captured records.
+    pub world: u32,
     /// A count-prefixed list of `u32`: the original reads a `u8` count and that
     /// many four-byte values here `[V original handler]`; what they are is
     /// `[U]`. Read as one byte, a count of 0 — all 243 captured records — is
@@ -774,7 +817,6 @@ pub struct ParsedCharacterInfo {
     pub mastery_skill_unknown: Option<[u8; 2]>,
     pub completed_quests: Option<Vec<u32>>,
     pub active_quests: Option<Vec<ActiveQuest>>,
-    /// The collection-book head; a record with a started theme does not parse.
     pub collection: Option<CollectionBook>,
     pub spawn: Option<ParsedCharacterData>,
     pub movement: Option<EntityMovement>,
@@ -1323,10 +1365,6 @@ fn forward_parse(
     stage!(
         "quest marks",
         nonzero_guard(u32::from(collection.quest_mark_count))
-    );
-    stage!(
-        "collection book",
-        nonzero_guard(collection.started_theme_count)
     );
     info.collection = Some(collection);
 
@@ -2677,7 +2715,7 @@ mod test {
         assert!(extras.gm);
         // The record's final field: proof the reader walked the whole extras
         // block instead of stopping somewhere inside it.
-        assert_eq!(extras.unk_u32, 0x0001_0001);
+        assert_eq!(extras.world, 0x0001_0001);
     }
 
     #[test]
@@ -3036,7 +3074,7 @@ mod test {
             auto_universal: 0,
             auto_potion_delay: 0,
             blocked_whispers: vec!["Spammer".to_string()],
-            unk_u32: 0x00010001,
+            world: 0x00010001,
             unk_list: vec![5, 6],
         };
         let bytes: bytes::Bytes = extras.clone().into();
@@ -3324,19 +3362,44 @@ mod test {
         assert_eq!(info.extras, plain.extras);
     }
 
+    /// Where the tail of a body begins: at the unique id, with the empty collection
+    /// book right before it.
+    fn tail_at(raw: &[u8]) -> usize {
+        let tail = raw
+            .windows(4)
+            .position(|window| window == UNIQUE_ID.to_le_bytes())
+            .expect("the tail's unique id");
+        assert_eq!(raw[tail - 5..tail], [0; 5], "no marks, no talismans");
+        tail
+    }
+
+    /// The last talisman lies beyond the first 32 slots of its theme. Witness: OpenVSRO
+    /// alone, `[F OpenVSRO, e404152d5]`; every captured book is empty.
+    #[test]
+    fn the_talismans_in_the_collection_book_are_read_and_written_back() {
+        let mut raw = full_body();
+        let tail = tail_at(&raw);
+        let book = [2, 1, 0, 0x81, 2, 1, 1].map(u32::to_le_bytes).concat();
+        raw.splice(tail - 4..tail, book);
+
+        let info = parse_character_info(&raw, Some(UNIQUE_ID), &resolver());
+        assert!(info.fully_parsed, "failed at {:?}", info.failed_stage);
+        let written = write_character_info(&info, &resolver()).expect("a fully read record");
+        assert_eq!(written.as_ref(), raw.as_slice());
+
+        let themes = info.collection.expect("the book").themes;
+        let held: Vec<(u32, u32)> = themes.iter().flat_map(|entry| entry.held()).collect();
+        assert_eq!(held, [(1, 1), (1, 8), (2, 33)]);
+        assert_eq!(CollectedTalismans::of(held), themes);
+    }
+
     /// A quest-mark count above 0 ends the forward pass at the marks. Their
     /// width is not known here, so reading on would take what follows them for
     /// the collection book and the tail.
     #[test]
     fn a_quest_mark_count_above_zero_ends_the_forward_pass() {
         let mut raw = full_body();
-        // the count is the byte before the started-theme count, which comes
-        // right before the tail's unique id
-        let tail = raw
-            .windows(4)
-            .position(|window| window == UNIQUE_ID.to_le_bytes())
-            .expect("the tail's unique id");
-        assert_eq!(raw[tail - 5..tail], [0; 5], "no marks, no started theme");
+        let tail = tail_at(&raw);
         raw[tail - 5] = 1;
 
         let info = parse_character_info(&raw, Some(UNIQUE_ID), &resolver());

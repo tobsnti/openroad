@@ -14,8 +14,9 @@
 //! `packets!` block's own comment (`lib.rs`). Inventing a missing body is the
 //! one defect this whole effort exists to avoid, so the requests below carry
 //! their byte layout in a test. The two fuse requests have their answers here
-//! ([`AlchemyReinforceResponse`], [`AlchemyStoneResponse`]); that to `0x7155`
-//! ([`Alchemy7155Response`]) is known from the server's source alone.
+//! ([`AlchemyReinforceResponse`], [`AlchemyStoneResponse`]); those to `0x7155`
+//! ([`Alchemy7155Response`], [`Alchemy7155Stopped`]) are known from the server's
+//! source alone.
 //!
 //! `character_data::EquipmentData` is byte-for-byte the original's item blob,
 //! and every `0xB15x` ack re-emits the mutated item (`alchemy.md:135-137`) —
@@ -166,9 +167,42 @@ pub enum Alchemy7155Step {
     #[sro_packet(value = 1)]
     Closed,
     /// `count` pieces of what lay in `slot`, the material or the recipe, were used
-    /// up. What came of them was told before.
+    /// up. What came of them was told before. *Disjoint* sends one for each slot.
     #[sro_packet(value = 2)]
     Ran { slot: u8, count: u32 },
+}
+
+/// 0x3156 — server → client: a *Disjoint* of more than one slot ended before its
+/// last, and nobody asked for that `[F OpenVSRO, e404152d5]`: the next slot could
+/// not be taken apart for the reason `code`, or, without one, the character died.
+///
+/// `[U]` on the wire, as the request is.
+#[derive(Message, Clone, Debug, PartialEq)]
+pub struct Alchemy7155Stopped {
+    pub code: Option<u16>,
+}
+
+impl TryFrom<Bytes> for Alchemy7155Stopped {
+    type Error = SerializationError;
+    fn try_from(value: Bytes) -> Result<Self, Self::Error> {
+        let code = if value.is_empty() {
+            None
+        } else {
+            AlchemyDismantleResponse::try_from(value)?.error_code
+        };
+        Ok(Self { code })
+    }
+}
+
+impl From<Alchemy7155Stopped> for Bytes {
+    fn from(stopped: Alchemy7155Stopped) -> Self {
+        let mut body = BytesMut::new();
+        if let Some(code) = stopped.code {
+            body.put_u8(ALCHEMY_RESULT_ERROR);
+            body.put_u16_le(code);
+        }
+        body.freeze()
+    }
 }
 
 /// The `result` value that means "refused, an error code follows".
@@ -1073,6 +1107,18 @@ mod tests {
             assert_eq!(read, response);
             assert_eq!(Bytes::from(read), wire);
         }
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn what_stopped_a_disjoint_is_told_but_for_a_death() {
+        for (wire, code) in [(&[][..], None), (&[2, 0x07, 0x58], Some(0x5807))] {
+            let wire = Bytes::from_static(wire);
+            let read = Alchemy7155Stopped::try_from(wire.clone()).unwrap();
+            assert_eq!(read, Alchemy7155Stopped { code });
+            assert_eq!(Bytes::from(read), wire);
+        }
+        assert!(Alchemy7155Stopped::try_from(Bytes::from_static(&[2])).is_err());
     }
 
     /// `{u8 result, if result == 2 u16 errorCode}` — success is one byte, a

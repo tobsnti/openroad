@@ -366,8 +366,11 @@ impl Saving {
         self.held.remove(&session);
     }
 
-    pub fn holds(&self, account: AccountId) -> bool {
-        self.held.values().any(|held| held.account == account)
+    /// The session that is logged in to `account`.
+    pub fn holder(&self, account: AccountId) -> Option<SessionId> {
+        let mut held = self.held.iter();
+        let holder = held.find(|(_, held)| held.account == account);
+        holder.map(|(session, _)| *session)
     }
 
     /// Gives `session`'s account a new character, with its id and its items'
@@ -385,7 +388,7 @@ impl Saving {
 
     /// Takes `character` from `account`, which no session has, for good.
     pub fn erase_character(&mut self, account: AccountId, character: &Character) {
-        assert!(!self.holds(account), "a session has {account:?}");
+        assert!(self.holder(account).is_none(), "a session has {account:?}");
         self.names.remove(&character.name.to_ascii_lowercase());
         tables::add_character(&mut self.rows.0, account, character);
     }

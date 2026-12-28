@@ -10,17 +10,20 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use bevy::prelude::*;
 use packets::agent::character_data::InventoryItem;
+use packets::agent::consignment::consignment_terms::{Terms, COMMON};
 use packets::agent::consignment::{
     consignment_page, consignment_search, consignment_state, ConsignedGood, ConsignmentBuyResponse,
-    ConsignmentChange, ConsignmentItemRequest, ConsignmentListRequest, ConsignmentListResponse,
-    ConsignmentOffer, ConsignmentRegisterResponse, ConsignmentSearchRequest,
-    ConsignmentSearchResponse, ConsignmentSettleResponse, ConsignmentUnregisterResponse,
-    ConsignmentUpdate, FoundGood, RegisteredGood,
+    ConsignmentChange, ConsignmentCloseRequest, ConsignmentCloseResponse, ConsignmentItemRequest,
+    ConsignmentListRequest, ConsignmentListResponse, ConsignmentOffer, ConsignmentRegisterResponse,
+    ConsignmentSearchRequest, ConsignmentSearchResponse, ConsignmentSettleResponse,
+    ConsignmentTicketEnd, ConsignmentTicketExtend, ConsignmentTicketStart,
+    ConsignmentUnregisterResponse, ConsignmentUpdate, FoundGood, RegisteredGood,
 };
 use packets::agent::prelude::CharacterDataEnd;
 
 use crate::net::out::NetOut;
 use crate::plugins::error_text::Refusal;
+use crate::plugins::hud::market_search::{Inquiry, Search, Step};
 use crate::plugins::hud::npc_dialog::model::{NpcDialogState, OpenConsignment};
 use crate::plugins::hud::system_message::model::{format_template, SystemMessageLog};
 use crate::plugins::net::inventory::Inventory;
@@ -154,6 +157,29 @@ impl Balance {
     }
 }
 
+/// A ticket of the item mall, which betters the terms of the merchant for a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ticket {
+    pub ref_id: u32,
+    /// In seconds since 1970.
+    pub ends: u32,
+    /// For how many seconds one ticket runs.
+    pub runs: u32,
+    pub terms: Terms,
+}
+
+impl Ticket {
+    /// In seconds.
+    pub fn left(&self) -> u32 {
+        self.ends.saturating_sub(now())
+    }
+
+    /// How much of one ticket is left. Several run one after the other.
+    pub fn fraction(&self) -> f32 {
+        (self.left() as f32 / self.runs.max(1) as f32).min(1.0)
+    }
+}
+
 #[derive(Resource, Default)]
 pub struct Consignment {
     /// The merchant that the player deals with. The window is there as long as this is.
@@ -166,7 +192,14 @@ pub struct Consignment {
     pub waiting: Vec<ConsignmentOffer>,
     /// Goods that the merchant was asked to take, until it answers.
     leaving: Vec<ConsignmentOffer>,
-    pub search: Search,
+    pub ticket: Option<Ticket>,
+    /// Which ten of the goods that are not sold show, from 0, and which ten of the sold ones.
+    own_page: u8,
+    sold_page: u8,
+    /// What the player searches for, and what the merchant found of it.
+    pub search: Search<FoundGood>,
+    /// Whether the merchant keeps what it found, until it hears that the window closed.
+    searched: bool,
     /// All that there is to know of the goods that the player asked about, by their numbers.
     pub known: BTreeMap<u32, InventoryItem>,
     asked: bool,
@@ -176,6 +209,7 @@ impl Consignment {
     pub fn open(&mut self, npc: Entity) {
         self.npc = Some(npc);
         self.search = Search::default();
+        (self.own_page, self.sold_page) = (0, 0);
         self.show(Page::Search);
     }
 
@@ -191,20 +225,77 @@ impl Consignment {
         self.chosen = None;
     }
 
-    /// The goods on the page that shows.
+    /// What the merchant asks for now.
+    pub fn terms(&self) -> Terms {
+        self.ticket.map_or(COMMON, |ticket| ticket.terms)
+    }
+
+    /// The goods that show.
     pub fn lines(&self) -> Vec<Line> {
-        let own = |sold: bool| {
+        let own = |sold: bool, page: u8| {
             let goods = self.own.iter().map(Line::from);
-            goods.filter(move |line| (line.fate == Fate::Sold) == sold)
+            let goods = goods.filter(move |line| (line.fate == Fate::Sold) == sold);
+            goods.skip(usize::from(page) * ROWS).take(ROWS)
         };
         match self.page {
             Page::Search => self.search.shown().iter().map(Line::from).collect(),
             Page::Register => {
                 let in_the_bag = self.leaving.iter().chain(&self.waiting).map(Line::from);
-                own(false).chain(in_the_bag).collect()
+                own(false, self.own_page).chain(in_the_bag).collect()
             }
-            Page::Settle => own(true).collect(),
+            Page::Settle => own(true, self.sold_page).collect(),
         }
+    }
+
+    /// Over how many pages these goods go, and which one shows.
+    pub fn pages(&self) -> (u8, u8) {
+        let sold = self.sold().len();
+        // Goods that a ticket left behind keep their pages.
+        let room = self.terms().most_goods.max(self.own.len() - sold);
+        match self.page {
+            Page::Search => (self.search.pages, self.search.page),
+            Page::Register => (page_count(room), self.own_page),
+            Page::Settle => (page_count(sold), self.sold_page),
+        }
+    }
+
+    /// The pages of goods that are not sold, up to the first that has room. The merchant takes
+    /// goods page by page.
+    fn begun_pages(&self) -> u8 {
+        let left = self.own.len() - self.sold().len();
+        let has_room = left < self.terms().most_goods;
+        page_count(left + usize::from(has_room))
+    }
+
+    /// Show another ten of the own goods, unless a page before them has room. What waits goes back
+    /// to the bag.
+    pub fn turn_to(&mut self, page: u8) -> bool {
+        if self.page == Page::Settle {
+            self.sold_page = page;
+        } else if page < self.begun_pages() && self.leaving.is_empty() {
+            self.own_page = page;
+            self.waiting.clear();
+        } else {
+            return false;
+        }
+        self.chosen = None;
+        true
+    }
+
+    /// Goods that went may have taken the page that shows with them.
+    fn turn_back(&mut self) {
+        let last = self.begun_pages() - 1;
+        if self.own_page > last {
+            self.own_page = last;
+            self.waiting.clear();
+        }
+        let last = page_count(self.sold().len()).saturating_sub(1);
+        self.sold_page = self.sold_page.min(last);
+    }
+
+    /// Whether no more goods can be left on the page that shows.
+    pub fn is_full(&self) -> bool {
+        self.lines().len() >= ROWS || self.count() >= self.terms().most_goods
     }
 
     pub fn chosen_line(&self) -> Option<Line> {
@@ -325,83 +416,37 @@ impl Consignment {
         } else if let Some(good) = self.own.iter_mut().find(|good| good.id == change.id) {
             good.state = change.state;
             good.ends = change.ends;
+            self.turn_back();
         }
     }
 
     /// The merchant does not have this good any longer.
     fn remove(&mut self, id: u32) {
         self.own.retain(|good| good.id != id);
-        for page in self.search.found.values_mut() {
-            page.retain(|good| good.id != id);
-        }
+        self.search.retain(|good| good.id != id);
         self.chosen = self.chosen.filter(|chosen| *chosen != Which::Good(id));
+        self.turn_back();
     }
 }
 
-/// What the player searches for, and what the merchant found of it.
-#[derive(Default)]
-pub struct Search {
-    /// The kind and the grade to search for next.
-    wanted: Option<(u32, u8)>,
-    kind: u32,
-    /// The page that the next answer brings. An answer does not say which it is, so one is asked
-    /// for at a time.
-    asked: Option<u8>,
-    repeated: bool,
-    /// The page that shows, from 0.
-    pub page: u8,
-    pub pages: u8,
-    found: BTreeMap<u8, Vec<FoundGood>>,
+/// How many pages so many goods fill.
+fn page_count(goods: usize) -> u8 {
+    u8::try_from(goods.div_ceil(ROWS)).unwrap_or(u8::MAX)
 }
 
-impl Search {
-    pub fn look_for(&mut self, kind: u32, grade: u8) {
-        self.wanted = Some((kind, grade));
-    }
-
-    pub fn shown(&self) -> &[FoundGood] {
-        self.found.get(&self.page).map_or(&[], Vec::as_slice)
-    }
-
-    /// The question for a new search, or for the page that shows, if it is not there yet.
-    fn next_request(&mut self) -> Option<ConsignmentSearchRequest> {
-        if self.asked.is_some() {
-            return None;
-        }
-        let (step, grade) = match self.wanted.take() {
-            Some((kind, grade)) => {
-                let step = match self.repeated {
-                    true => consignment_search::AGAIN,
-                    false => consignment_search::FIRST,
-                };
-                *self = Self {
-                    kind,
-                    repeated: true,
-                    ..default()
-                };
-                (step, grade)
-            }
-            None if self.page < self.pages && !self.found.contains_key(&self.page) => {
-                (consignment_search::PAGE, 0)
-            }
-            None => return None,
-        };
-        self.asked = Some(self.page);
-        Some(ConsignmentSearchRequest {
-            step,
-            page: self.page,
-            kind: self.kind,
-            grade,
-            name: String::new(),
-        })
-    }
-
-    /// A page that the merchant refuses stays empty, or it would be asked for again and again.
-    fn answered(&mut self, pages: Option<u8>, goods: Vec<FoundGood>) {
-        if let Some(page) = self.asked.take() {
-            self.pages = pages.unwrap_or(self.pages);
-            self.found.insert(page, goods);
-        }
+/// The question for the merchant. One for another page does not name the grade again.
+fn search_request(next: Inquiry) -> ConsignmentSearchRequest {
+    let (step, grade) = match next.step {
+        Step::First => (consignment_search::FIRST, next.grade),
+        Step::Again => (consignment_search::AGAIN, next.grade),
+        Step::Page => (consignment_search::PAGE, 0),
+    };
+    ConsignmentSearchRequest {
+        step,
+        page: next.page,
+        kind: next.kind,
+        grade,
+        name: String::new(),
     }
 }
 
@@ -487,6 +532,33 @@ pub fn on_change(
             log.tell(line_about(&tables, words, change.ref_id, 0));
         }
         state.change(change);
+    }
+}
+
+/// 0x3530 to 0x3532.
+pub fn on_ticket(
+    mut starts: MessageReader<ConsignmentTicketStart>,
+    mut extensions: MessageReader<ConsignmentTicketExtend>,
+    mut ends: MessageReader<ConsignmentTicketEnd>,
+    tables: Res<Tables>,
+    mut state: ResMut<Consignment>,
+) {
+    let start = |start: &ConsignmentTicketStart| (start.ref_id, start.seconds_left);
+    let extension = |more: &ConsignmentTicketExtend| (more.ref_id, more.seconds_left);
+    let runs = starts.read().map(start);
+    for (ref_id, seconds_left) in runs.chain(extensions.read().map(extension)) {
+        let row = tables.item_data.get(&(ref_id as i32));
+        let gives = row.and_then(|row| row.consignment_ticket());
+        state.ticket = gives.map(|(runs, terms)| Ticket {
+            ref_id,
+            ends: now().saturating_add(seconds_left),
+            runs,
+            terms,
+        });
+    }
+    if ends.read().count() > 0 {
+        state.ticket = None;
+        state.turn_back();
     }
 }
 
@@ -610,10 +682,30 @@ pub fn on_found(
 
 /// 0x750C, whenever the page that shows is not there yet.
 pub fn ask_for_goods(out: NetOut, mut state: ResMut<Consignment>) {
-    let next = state.bypass_change_detection().search.next_request();
-    if let Some(request) = next {
-        state.set_changed();
-        out.send(request);
+    let next = state.bypass_change_detection().search.next_inquiry();
+    if let Some(next) = next {
+        state.searched = true;
+        out.send(search_request(next));
+    }
+}
+
+/// 0x7507, once the window has closed after a search.
+pub fn end_search(out: NetOut, mut state: ResMut<Consignment>) {
+    if state.npc.is_none() && state.searched {
+        out.send(ConsignmentCloseRequest);
+        state.searched = false;
+    }
+}
+
+/// 0xB507.
+pub fn on_search_ended(
+    mut answers: MessageReader<ConsignmentCloseResponse>,
+    mut refusals: MessageWriter<Refusal>,
+) {
+    for answer in answers.read() {
+        if let ConsignmentCloseResponse::Refused { code } = answer {
+            refusals.write(Refusal::Consignment(*code));
+        }
     }
 }
 
@@ -632,12 +724,12 @@ pub fn close_with_dialog(dialog: Res<NpcDialogState>, mut state: ResMut<Consignm
 }
 
 #[cfg(test)]
-mod test {
+pub(super) mod test {
     use super::*;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use packets::agent::character_data::ItemTypeData;
 
-    fn good(id: u32, state: u8) -> ConsignedGood {
+    pub fn good(id: u32, state: u8) -> ConsignedGood {
         ConsignedGood {
             id,
             state,
@@ -731,6 +823,99 @@ mod test {
     }
 
     #[test]
+    fn a_ticket_gives_pages_that_fill_one_after_the_other() {
+        let for_sale = |id| good(id, consignment_state::FOR_SALE);
+        let terms = Terms {
+            most_goods: 40,
+            ..COMMON
+        };
+        let mut state = Consignment {
+            page: Page::Register,
+            own: (1..=9).map(for_sale).collect(),
+            ticket: Some(Ticket {
+                ref_id: 35582,
+                ends: 0,
+                runs: 0,
+                terms,
+            }),
+            ..default()
+        };
+        assert_eq!(state.pages(), (4, 0));
+        assert!(!state.is_full() && !state.turn_to(1), "this one has room");
+        state.own.push(for_sale(10));
+        assert!(state.is_full() && !state.turn_to(2));
+        assert!(state.turn_to(1) && !state.is_full());
+        state.waiting.push(offer(13));
+        assert_eq!(rows(&mut state, Page::Register), [Which::Waiting(13)]);
+
+        state.change(&change(1, consignment_state::SOLD));
+        assert_eq!(state.pages(), (4, 0));
+        assert_eq!(state.lines().len(), 9);
+        assert!(state.waiting.is_empty(), "it was left on another page");
+    }
+
+    #[test]
+    fn two_tickets_fill_the_gauge_of_one() {
+        let fraction = |seconds| {
+            let ticket = Ticket {
+                ref_id: 35582,
+                ends: now() + seconds,
+                runs: 1000,
+                terms: COMMON,
+            };
+            (ticket.fraction() * 10.0).round()
+        };
+        assert_eq!([500, 1500].map(fraction), [5.0, 10.0]);
+    }
+
+    #[test]
+    fn goods_that_a_ticket_left_behind_keep_their_pages() {
+        let goods = |state| (1..=13).map(move |id| good(id, state));
+        let mut state = Consignment {
+            page: Page::Register,
+            own: goods(consignment_state::EXPIRED).collect(),
+            ..default()
+        };
+        assert_eq!(state.pages(), (2, 0));
+        assert!(state.turn_to(1));
+        assert_eq!(state.lines().len(), 3);
+        assert!(state.is_full(), "without a ticket ten are the most");
+
+        state.own = goods(consignment_state::SOLD).collect();
+        assert_eq!(rows(&mut state, Page::Settle).len(), 10);
+        assert!(state.turn_to(1));
+        assert_eq!(state.lines().len(), 3);
+        (11..=13).for_each(|id| state.remove(id));
+        assert_eq!(state.pages(), (1, 0));
+    }
+
+    #[test]
+    fn the_merchant_hears_once_that_the_window_closed_after_a_search() {
+        let mut app = App::new();
+        app.init_resource::<Consignment>()
+            .add_systems(Update, (end_search, ask_for_goods).chain());
+        let (connection, _peer) = SilkroadConnection::loopback();
+        app.world_mut().spawn((connection, AgentConnection));
+        let mut opcodes = |npc: Option<Entity>, search: bool| {
+            let mut state = app.world_mut().resource_mut::<Consignment>();
+            state.npc = npc;
+            if search {
+                state.search.look_for(33, 7);
+            }
+            app.update();
+            let mut servers = app.world_mut().query::<&SilkroadConnection>();
+            let sent = servers.single(app.world()).expect("one server").queued();
+            sent.iter().map(|(opcode, _)| *opcode).collect::<Vec<_>>()
+        };
+        let (merchant, nothing) = (Some(Entity::PLACEHOLDER), [0; 0]);
+        assert_eq!(opcodes(merchant, false), nothing);
+        assert_eq!(opcodes(None, false), nothing, "there was no search");
+        assert_eq!(opcodes(merchant, true), [0x750C]);
+        assert_eq!(opcodes(None, false), [0x7507]);
+        assert_eq!(opcodes(None, false), nothing);
+    }
+
+    #[test]
     fn the_gold_of_the_sold_goods_is_the_price_and_the_deposit_less_the_fee() {
         let state = Consignment {
             own: vec![
@@ -751,33 +936,19 @@ mod test {
     }
 
     #[test]
-    fn a_search_asks_for_one_page_at_a_time() {
-        let mut search = Search::default();
-        let asked = |search: &mut Search| {
-            let request = search.next_request()?;
-            Some((request.step, request.page, request.kind, request.grade))
+    fn a_question_for_another_page_does_not_name_the_grade() {
+        let asked = |step| {
+            let request = search_request(Inquiry {
+                step,
+                page: 1,
+                kind: 33,
+                grade: 7,
+            });
+            (request.step, request.page, request.kind, request.grade)
         };
-        assert_eq!(asked(&mut search), None);
-        search.look_for(33, 7);
-        assert_eq!(asked(&mut search), Some((1, 0, 33, 7)));
-        search.answered(Some(3), vec![found(1)]);
-        assert_eq!(search.shown(), [found(1)]);
-
-        // the player turns two pages before the first answer is here
-        search.page = 1;
-        assert_eq!(asked(&mut search), Some((3, 1, 33, 0)));
-        search.page = 2;
-        assert_eq!(asked(&mut search), None);
-        search.answered(Some(3), vec![found(2)]);
-        assert_eq!(asked(&mut search), Some((3, 2, 33, 0)));
-        search.answered(Some(3), vec![found(3)]);
-        assert_eq!(search.shown(), [found(3)]);
-
-        search.page = 1;
-        assert_eq!(asked(&mut search), None, "this page is here already");
-        search.look_for(34, 0);
-        assert_eq!(asked(&mut search), Some((2, 0, 34, 0)));
-        assert!(search.shown().is_empty());
+        assert_eq!(asked(Step::First), (1, 1, 33, 7));
+        assert_eq!(asked(Step::Again), (2, 1, 33, 7));
+        assert_eq!(asked(Step::Page), (3, 1, 33, 0));
     }
 
     #[test]
@@ -788,7 +959,7 @@ mod test {
             ..default()
         };
         state.search.look_for(3, 0);
-        state.search.next_request();
+        state.search.next_inquiry();
         state.search.answered(Some(1), vec![found(7)]);
         let mut questions = |page| {
             state.show(page);
@@ -811,23 +982,10 @@ mod test {
     }
 
     #[test]
-    fn a_refused_page_is_not_asked_for_again() {
-        let mut search = Search {
-            pages: 2,
-            page: 1,
-            ..default()
-        };
-        assert!(search.next_request().is_some());
-        search.answered(None, Vec::new());
-        assert_eq!(search.next_request(), None);
-        assert_eq!(search.pages, 2);
-    }
-
-    #[test]
     fn a_bought_good_leaves_the_page_and_the_choice() {
         let mut state = Consignment::default();
         state.search.look_for(33, 0);
-        state.search.next_request();
+        state.search.next_inquiry();
         state.search.answered(Some(1), vec![found(1), found(2)]);
         state.chosen = Some(Which::Good(1));
         assert_eq!(state.chosen_line().map(|line| line.price), Some(300));

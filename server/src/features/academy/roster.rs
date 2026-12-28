@@ -9,18 +9,24 @@ use packets::agent::academy::{
 use packets::Packet;
 
 use super::codes::{APPRENTICES_FULL, GUARDIANS_FULL};
+use super::honor::{self, Ranking};
 use super::penalty::DAY;
 use super::presence;
+use super::savings::Points;
 use crate::clock::{civil_time, unix_now};
 use crate::persist::tables::Known;
 use crate::persist::Kept;
 use crate::registrar::{Group, Registrar};
 use crate::sight;
 use crate::store::{Character, Position};
-use crate::world::{Player, SessionId, World, WORLD_AND_LAYER};
+use crate::world::{Player, SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
-    let steps = &[include_str!("migrations/0001_academies.sql")];
+    let steps = &[
+        include_str!("migrations/0001_academies.sql"),
+        include_str!("migrations/0002_graduation.sql"),
+        include_str!("migrations/0003_savings.sql"),
+    ];
     r.persist::<Academies>("academy", steps);
     r.member_class(Group::Academy, class);
 }
@@ -33,6 +39,11 @@ pub(super) struct Academies {
     /// How the last academy of a character ended for it whose client loaded a place then,
     /// by the character's id in the store ([`missed`]). Not stored.
     pub missed: BTreeMap<u32, AcademyUpdate>,
+    /// The last minute in which the members heard how long their points last
+    /// ([`super::savings`]), in Unix time. Not stored.
+    pub minute: u64,
+    /// Not stored.
+    pub ranking: Ranking,
 }
 
 #[derive(Clone)]
@@ -42,6 +53,10 @@ pub(super) struct Academy {
     /// The notice's title and its text.
     pub title: String,
     pub notice: String,
+    /// How many apprentices have graduated.
+    pub graduates: u32,
+    /// The points for what they thought of it, added up ([`super::graduate`]).
+    pub rating: i32,
     pub members: Vec<Member>,
 }
 
@@ -55,6 +70,10 @@ pub(super) struct Member {
     pub joined_at_level: u8,
     /// In Unix time.
     pub joined: u64,
+    /// What the leader and the guardians get for a graduate.
+    pub honor_points: u32,
+    /// Its savings, and what others gave it.
+    pub points: Vec<Points>,
     pub is_offline: bool,
     /// Where the others were last told that it is, since the server started.
     pub position: Option<Position>,
@@ -109,6 +128,8 @@ pub(super) fn found(world: &mut World, uid: u32) -> u32 {
         founded: leader.joined,
         title: String::new(),
         notice: String::new(),
+        graduates: 0,
+        rating: 0,
         members: vec![leader],
     };
     academies.open.insert(number, academy);
@@ -143,15 +164,18 @@ pub(super) fn join(world: &mut World, number: u32, uid: u32) {
     presence::comes_in(world, uid);
 }
 
-/// The member at `place` of the academy `number` goes, for `reason`
-/// ([`packets::agent::academy::ACADEMY_LEFT`]). All hear it, the member too
+/// The member at `place` of the academy `number` goes, and what it gave the others of its
+/// savings with it, as their clients know. All hear `how`, the member too
 /// [F OpenVSRO, e404152d5: CTrainingCamp::OnMemberDeleted].
-pub(super) fn leave(world: &mut World, number: u32, place: usize, reason: u8) {
-    let member_id = academy(world, number).members[place].character;
-    let left = AcademyUpdate::Left { member_id, reason };
-    tell(world, number, left.clone());
-    let member = academy_mut(world, number).members.remove(place);
-    let_go(world, &member, left);
+pub(super) fn leave(world: &mut World, number: u32, place: usize, how: AcademyUpdate) -> Member {
+    tell(world, number, how.clone());
+    let members = &mut academy_mut(world, number).members;
+    let member = members.remove(place);
+    for other in members {
+        other.points.retain(|p| p.from != member.character);
+    }
+    let_go(world, &member, how);
+    member
 }
 
 /// The academy `number` is no more, and all its members hear it, once
@@ -204,12 +228,12 @@ pub(super) fn player(world: &World, uid: u32) -> &Player {
 }
 
 /// The unique id of the character and its player, if it is in the game.
-fn in_the_game(world: &World, character: u32) -> Option<(u32, &Player)> {
+pub(super) fn in_the_game(world: &World, character: u32) -> Option<(u32, &Player)> {
     let mut players = world.players();
     players.find(|(_, player)| player.character.id == character)
 }
 
-/// The whole academy as the wire has it. No honor yet.
+/// The whole academy as the wire has it.
 pub(super) fn record(world: &World, number: u32) -> Record {
     let academy = academy(world, number);
     let member = |m: &Member| {
@@ -219,7 +243,7 @@ pub(super) fn record(world: &World, number: u32) -> Record {
     Record {
         academy_id: number,
         founded: date(academy.founded),
-        honor_rank: 0,
+        honor_rank: honor::rank_of(world, number),
         notice_title: academy.title.clone(),
         notice: academy.notice.clone(),
         members: academy.members.iter().map(member).collect(),
@@ -240,7 +264,8 @@ const APPRENTICES: usize = 5;
 /// The lowest level of a guardian. An apprentice stays one when it gets there.
 const GUARDIAN_LEVEL: u8 = 40;
 
-fn role_at(level: u8) -> u8 {
+/// The role of a character of `level` that joins.
+pub(super) fn role_at(level: u8) -> u8 {
     if level < GUARDIAN_LEVEL {
         ACADEMY_APPRENTICE
     } else {
@@ -249,15 +274,24 @@ fn role_at(level: u8) -> u8 {
 }
 
 impl Academy {
-    /// Whether one more of `level` may come in, or the code of an academy that is full.
-    pub fn room_at(&self, level: u8) -> Result<(), u16> {
-        let role = role_at(level);
-        let there = self.members.iter().filter(|m| m.role == role).count();
+    /// Whether one more may come in as `role`, or the code of an academy that is full.
+    pub fn room_for(&self, role: u8) -> Result<(), u16> {
         let (room, full) = match role {
             ACADEMY_GUARDIAN => (GUARDIANS, GUARDIANS_FULL),
             _ => (APPRENTICES, APPRENTICES_FULL),
         };
-        (there < room).then_some(()).ok_or(full)
+        (self.count(role) < room).then_some(()).ok_or(full)
+    }
+
+    /// How many members have the role `role`.
+    pub fn count(&self, role: u8) -> usize {
+        self.members.iter().filter(|m| m.role == role).count()
+    }
+
+    pub fn leader(&self) -> &Member {
+        let mut members = self.members.iter();
+        let leader = members.find(|member| member.is_leader());
+        leader.expect("an academy has a leader")
     }
 }
 
@@ -270,6 +304,8 @@ impl Member {
             role,
             joined_at_level: character.level,
             joined: unix_now(),
+            honor_points: 0,
+            points: Vec::new(),
             is_offline: true,
             position: None,
         }
@@ -296,7 +332,7 @@ impl Member {
             joined: date(self.joined),
             level: self.who.level,
             highest_level: self.who.max_level,
-            honor_points: 0,
+            honor_points: self.honor_points,
             offline: self.is_offline,
             place: self.position.map(place).unwrap_or_default(),
             shown_name,
@@ -309,7 +345,7 @@ impl Member {
 pub(super) fn place(at: Position) -> AcademyPlace {
     let [x, y, z] = [at.x, at.y, at.z].map(|value| value as i32 as i16);
     AcademyPlace {
-        world: WORLD_AND_LAYER,
+        world: at.layer.told(),
         region: at.region,
         x,
         y,

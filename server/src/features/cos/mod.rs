@@ -30,7 +30,9 @@ mod tables;
 mod tests;
 mod transport;
 
-use packets::agent::pet::{CosKind, PetActionRequest};
+use packets::agent::ingame::EmoteUpdate;
+use packets::agent::pet::{CosKind, PetActionRequest, EMOTE_CHARM};
+use packets::Packet;
 
 use crate::companion::Companion;
 use crate::registrar::{Phases, Registrar};
@@ -73,9 +75,23 @@ fn command(world: &mut World, session: SessionId, request: PetActionRequest) -> 
             item_unique_id: item,
         } => fetch::send(world, uid, pet, item),
         PetActionRequest::Follow { pet_unique_id } => follow::call_back(world, uid, pet_unique_id),
+        PetActionRequest::Charm { pet_unique_id } => charm(world, uid, pet_unique_id),
         _ => return Err(Reason::NotHandled),
     }
     Ok(())
+}
+
+/// The pet of the character `uid` does its trick, and goes on with what it was at.
+fn charm(world: &mut World, uid: u32, pet: u32) {
+    if beside(world, uid, pet).is_none() {
+        return;
+    }
+    let observers = world.observers(pet);
+    let shown = EmoteUpdate {
+        unique_id: pet,
+        emote: EMOTE_CHARM,
+    };
+    world.broadcast(&observers, Packet::EmoteUpdate(shown));
 }
 
 /// The companion `pet`, if it is one of the character `uid` and lives.

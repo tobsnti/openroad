@@ -29,6 +29,7 @@ impl Plugin for CosPlugin {
             .init_resource::<inventory::CosBagPage>()
             .init_resource::<carry::CosCarry>()
             .init_resource::<super::cos_command::CosBarSubject>()
+            .init_resource::<crate::plugins::net::job::OwnTrade>()
             .init_resource::<unsummon_confirm::CosUnsummonConfirm>()
             .add_systems(OnEnter(SceneState::GameWorld), ui::spawn_cos_window)
             .add_systems(
@@ -47,9 +48,9 @@ impl Plugin for CosPlugin {
                     // 0x30C8/0x30C9 -> CosState -> the info page's statics
                     state::on_pet_data,
                     state::on_pet_update,
-                    // 0x30C9 arm 2 (whole-bag refresh) needs the itemdata
+                    // 0x30C9 arm 2 (a bag with more slots) needs the itemdata
                     // resolver, so it is its own system
-                    state::apply_cos_bag_refresh,
+                    state::apply_cos_bag_growth,
                     // 0xB034 pick-pet bag ops -> the COS bag + the inventory
                     state::apply_cos_bag_ops,
                     info::apply_cos_info,
@@ -61,6 +62,7 @@ impl Plugin for CosPlugin {
                     name::enable_name_button,
                     inventory::draw_bag_page,
                     inventory::refresh_cos_inventory,
+                    inventory::show_stars,
                     carry::put_drop_on_cos,
                     carry::throw_away.run_if(not(pointer_over_ui)),
                     carry::tell_tooltip,

@@ -34,12 +34,8 @@ use rand::Rng;
 use crate::assets::textdata::zonesound::{Ambient, TimeOfDay as AmbientPhase, ZoneSound};
 use crate::plugins::environment::celestial::is_night;
 use crate::plugins::environment::TimeOfDay;
-use crate::plugins::hud::minimap::MinimapDungeonContext;
-use crate::plugins::map::terrain::REGION_SIZE;
-use crate::plugins::player::Player;
+use crate::plugins::player_place::PlayerPlace;
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::Tables;
-use crate::plugins::world_origin::WorldOrigin;
 use crate::scenes::SceneState;
 
 /// Marker for a looping ambience bed of the current zone.
@@ -120,53 +116,29 @@ pub fn schedule(
         .collect()
 }
 
-/// Sector-local SRO coordinates, same convention as `zone_bgm::sector_local`
-/// (SRO X grows opposite render X).
-fn sector_local(sro: Vec3) -> (f32, f32) {
-    (
-        (-sro.x).rem_euclid(REGION_SIZE),
-        sro.z.rem_euclid(REGION_SIZE),
-    )
-}
-
 /// Restarts the ambience when the player changes zone or the world clock
 /// crosses dawn/dusk.
 pub fn update_zone_ambience(
-    tables: Res<Tables>,
-    origin: Res<WorldOrigin>,
+    place: PlayerPlace,
     options: Res<GameOptions>,
     time_of_day: Res<TimeOfDay>,
     time: Res<Time>,
     asset_server: Res<AssetServer>,
-    dungeon: Option<Res<MinimapDungeonContext>>,
-    player: Query<&Transform, With<Player>>,
     beds: Query<Entity, With<ZoneAmbienceBed>>,
     mut state: ResMut<ZoneAmbienceState>,
     mut commands: Commands,
 ) {
-    let zone_sounds = &tables.zone_sounds;
     let phase = phase_at(time_of_day.t);
-    let located = match &dungeon {
-        Some(ctx) => Some((ctx.region_id, None)),
-        None => player.single().ok().and_then(|tf| {
-            let sro = origin.to_sro(tf.translation);
-            crate::plugins::hud::region_banner::overworld_region_id(-sro.x, sro.z)
-                .map(|region| (region, Some(sector_local(sro))))
-        }),
-    };
-    let Some((region, local)) = located else {
+    let Some(at) = place.get() else {
         return;
     };
     // The cheap gate: same sector and same phase cannot change anything.
-    if state.region == Some(region) && state.phase == Some(phase) {
+    if state.region == Some(at.region) && state.phase == Some(phase) {
         return;
     }
-    state.region = Some(region);
+    state.region = Some(at.region);
 
-    let zone = match local {
-        Some((x, z)) => zone_sounds.zone_at(region, x, z),
-        None => zone_sounds.zone_for_region(region),
-    };
+    let zone = place.zone(at);
     if !ambience_changed((state.zone.as_deref(), state.phase), zone, phase) {
         return;
     }

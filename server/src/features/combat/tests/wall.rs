@@ -9,7 +9,9 @@ use packets::Packet;
 
 use super::super::ailment::{bring, news};
 use super::super::damage::NOTHING;
+use super::ailing::fiery;
 use super::ailment::FIRE;
+use super::blow::bite;
 use super::foes::{crowd, heard, hp, BLUE, RED};
 use super::kill::{levels, novice};
 use super::skill::cast as cast_on;
@@ -101,6 +103,26 @@ fn a_wall_takes_the_hits_until_it_breaks() {
     let next = next.filter(|told| told[0].target == hero);
     assert_eq!(next.map(|told| told.len()).max(), Some(1));
     assert!(hp(&world, hero) < full);
+}
+
+/// A wall of fire keeps off the fire of a monster too, whose hits it does not take
+/// [F OpenVSRO, e404152d5].
+#[test]
+fn a_wall_keeps_off_the_fire_of_a_monster() {
+    let mut refdata = fiery();
+    let skills = learn(&mut refdata, HEAT);
+    let novice = Character {
+        skills: skills.clone(),
+        ..novice()
+    };
+    let (mut world, session, hero, _) = against(refdata, novice);
+    world.player_mut(hero).unwrap().character.mp = 9_999;
+    send(&mut world, session, cast(skills[0]));
+    steps(&mut world, RAISED);
+    let full = hp(&world, hero);
+    bite(&mut world, hero, 1.0, false);
+    assert!(hp(&world, hero) < full);
+    assert_eq!(news(&mut world, hero).0, 0);
 }
 
 /// Red and Blue, foes 5 units apart who can `skills`, the first of which is the wall that

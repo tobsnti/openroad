@@ -21,7 +21,6 @@
 //! together).
 
 pub mod academy;
-pub mod academy_appraisal;
 pub mod action;
 pub mod alchemy;
 pub mod appearance_change;
@@ -43,7 +42,9 @@ pub mod cos;
 pub mod cos_command;
 pub mod cos_status;
 pub mod death;
+pub mod edge_marks;
 pub mod exchange;
+pub mod file_window;
 pub mod flipbook;
 pub mod focus;
 pub mod free_pvp;
@@ -54,6 +55,7 @@ pub mod gold_amount;
 pub mod guild_storage;
 pub mod head;
 pub mod hide_all;
+pub mod hints;
 pub mod hitcount;
 pub mod inventory;
 pub mod item_mall;
@@ -62,6 +64,7 @@ pub use sro_ui::scroll_bar;
 pub mod layer;
 pub mod magic_state_board;
 pub mod main_popup;
+pub mod market_search;
 pub mod message_box;
 pub mod minimap;
 pub mod modal_dialog;
@@ -91,6 +94,7 @@ pub mod store;
 pub mod system_message;
 pub mod target_menu;
 pub mod target_window;
+pub mod tips;
 pub mod toast;
 pub mod tooltip_look;
 pub mod ui_parking;
@@ -137,7 +141,6 @@ impl Plugin for HudPlugin {
         // the next one rather than growing.
         app.add_plugins((
             (
-                academy_appraisal::AcademyAppraisalPlugin,
                 action::ActionPlugin,
                 alchemy::AlchemyPlugin,
                 appearance_change::AppearanceChangePlugin,
@@ -231,6 +234,12 @@ impl Plugin for HudPlugin {
                 slot::SlotPlugin,
                 // How tall every character is, for what hangs over it.
                 head::HeadPlugin,
+                // The row of marks under the minimap.
+                edge_marks::EdgeMarksPlugin,
+                // What a new player reads of the help book, when it matters.
+                hints::HintsPlugin,
+                // A tip in the system window every minute.
+                tips::TipsPlugin,
                 // Which windows are open, and in which order.
                 window_order::WindowOrderPlugin,
                 // The one reader that tells the player a control does nothing
@@ -377,7 +386,9 @@ mod test {
         // `message_box` builds the boxes of `ifmessagebox.txt` for whoever asks:
         // no systems and no state.
         // `gold_amount` writes an amount of gold and picks its color: two functions.
-        const HELPERS: [&str; 12] = [
+        // `market_search` is what the consignment and the stall network search goods with: each
+        // of the two windows has a state of its own and runs its one system.
+        const HELPERS: [&str; 13] = [
             "art",
             "game_window",
             "modal_dialog",
@@ -390,6 +401,7 @@ mod test {
             "layer",
             "message_box",
             "gold_amount",
+            "market_search",
         ];
 
         let registry = registry();

@@ -138,7 +138,8 @@ pub struct AcademyMatchListPage {
 #[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct AcademyMatchEntry {
     pub entry: AcademyMatchForm,
-    pub academy_id: u32,
+    /// When the entry was written or last changed, in Unix time.
+    pub registered_at: u32,
     pub level: u8,
     pub highest_level: u8,
     pub leader_ref_id: u32,
@@ -199,7 +200,7 @@ mod tests {
     fn a_page_tells_of_the_academy_of_an_entry() {
         let entry = AcademyMatchEntry {
             entry: form(),
-            academy_id: 3,
+            registered_at: 0x6950_D2F0,
             level: 61,
             highest_level: 62,
             leader_ref_id: 1907,
@@ -218,7 +219,7 @@ mod tests {
             }),
             error_code: None,
         };
-        let leader = b"\x03\0\0\0\x3D\x3E\x73\x07\0\0\x04\0Hero";
+        let leader = b"\xF0\xD2\x50\x69\x3D\x3E\x73\x07\0\0\x04\0Hero";
         let counts = [5, 0, 0, 0, 2, 1, 0, 0, 0, 4, 0, 0, 0];
         let wire = [&[1, 2, 1, 1][..], FORM, leader, &counts].concat();
         assert_eq!(decode_exact_as(&wire), Ok(list));

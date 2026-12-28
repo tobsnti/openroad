@@ -10,21 +10,16 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button};
-use sro_layout::tree::{Art, LayoutDoc, LayoutNode};
+use sro_layout::tree::{Art, LayoutNode};
 
 use super::model::{now, Consignment, Fate, Line, Page, ROWS};
 use super::{details, own, search};
-use crate::assets::twodt::TwoDtAsset;
-use crate::assets::FontAssets;
-use crate::plugins::hud::game_window::spawn_game_window;
+use crate::plugins::hud::file_window::FileWindows;
 use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
-use crate::plugins::hud::layout::spawn_node;
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::window_positions::Stand;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::{item_name, Tables};
-use crate::scenes::SceneState;
 
 const LAYOUT: &str = "media://res_ui/open_market_main.2dt";
 /// What the frame of the window leaves of the 662 x 476 in the file.
@@ -45,7 +40,7 @@ const FATE: i32 = 15;
 const PICTURE: i32 = 20;
 const DETAILS: i32 = 21;
 /// The plate of the chosen row. It is not in the file, and lies over the usual one.
-const LIT_PLATE: i32 = -1;
+pub const LIT_PLATE: i32 = -1;
 const LIT_PLATE_ART: &str = "interface\\ifcommon\\com_bar01select_left.ddj";
 
 /// Where a page stands in the file.
@@ -332,64 +327,29 @@ pub fn enable(commands: &mut Commands, button: Entity, enabled: bool) {
 }
 
 /// The window is there as long as the player deals with the merchant.
-#[allow(clippy::too_many_arguments)]
 pub fn sync_window(
     state: Res<Consignment>,
-    tables: Res<Tables>,
-    fonts: Res<FontAssets>,
-    asset_server: Res<AssetServer>,
-    files: Res<Assets<TwoDtAsset>>,
-    mut file: Local<Option<Handle<TwoDtAsset>>>,
-    cameras: Query<Entity, With<Camera2d>>,
     windows: Query<Entity, With<ConsignmentWindow>>,
-    mut commands: Commands,
+    mut files: FileWindows,
 ) {
     if state.npc.is_none() {
         for window in &windows {
-            commands.entity(window).despawn();
+            files.commands.entity(window).despawn();
         }
+    }
+    if state.npc.is_none() || !windows.is_empty() {
         return;
     }
-    let file = file.get_or_insert_with(|| asset_server.load(LAYOUT));
-    let (true, Some(file), Some(camera)) =
-        (windows.is_empty(), files.get(&*file), cameras.iter().next())
-    else {
+    let close = |_: On<Activate>, mut state: ResMut<Consignment>| state.close();
+    // The file has a title of its own.
+    let no_title = ("", "");
+    let opened = files.open(ConsignmentWindow, LAYOUT, CONTENT_SIZE, no_title, close);
+    let Some((window, mut parts)) = opened else {
         return;
     };
-    let s = hud_scale();
-    // The file has a title of its own.
-    let window = spawn_game_window(
-        &mut commands,
-        &asset_server,
-        &fonts,
-        camera,
-        "",
-        CONTENT_SIZE,
-        (0.0, 0.0),
-        s,
-    );
-    commands.entity(window.root).insert((
-        ConsignmentWindow,
-        Stand::Middle,
-        DespawnOnExit(SceneState::GameWorld),
-    ));
-    commands
-        .entity(window.expect_close_button())
-        .observe(|_: On<Activate>, mut state: ResMut<Consignment>| state.close());
-
-    let mut layout = match LayoutDoc::from_2dt(LAYOUT, file) {
-        Ok(layout) => layout,
-        Err(error) => {
-            error!("{LAYOUT}: {error}");
-            return;
-        }
-    };
-    let mut parts = std::mem::take(&mut layout.windows[0].root[0].children);
-    add_lit_plates(&mut parts);
-    let font = TextFont::from(fonts.nine.clone());
-    let strings = &tables.ui_strings;
-    // The file counts from the corner of the window, not from its content.
-    let mut open = vec![(window.root, Vec::new(), &parts)];
+    add_lit_plates(&mut parts, PLATE);
+    let font = files.font();
+    let mut open = vec![(window, Vec::new(), &parts)];
     while let Some((parent, path, parts)) = open.pop() {
         for part in parts {
             let mut path = path.clone();
@@ -397,32 +357,25 @@ pub fn sync_window(
             if path == search::NAME_FIELD {
                 continue;
             }
-            let (control, text) = spawn_node(
-                &mut commands,
-                &asset_server,
-                strings,
-                &font,
-                part,
-                parent,
-                s,
-            );
+            let (control, text) = files.spawn(part, parent);
+            let (commands, asset_server) = (&mut files.commands, &files.asset_server);
             if let (FATE, Some(text)) = (part.id, text) {
                 commands.entity(text).insert(small_font(&font));
             }
-            bind(&mut commands, &path, control, text);
-            search::bind(&mut commands, &asset_server, &font, &path, control, text);
-            own::bind(&mut commands, &path, control);
+            bind(commands, &path, control, text);
+            search::bind(commands, asset_server, &font, &path, control, text);
+            own::bind(commands, &path, control);
             open.push((control, path, &part.children));
         }
     }
 }
 
-/// A chosen row has another plate.
-fn add_lit_plates(parts: &mut Vec<LayoutNode>) {
+/// A chosen row has another plate than its usual `plate`.
+pub fn add_lit_plates(parts: &mut Vec<LayoutNode>, plate: i32) {
     for part in parts.iter_mut() {
-        add_lit_plates(&mut part.children);
+        add_lit_plates(&mut part.children, plate);
     }
-    if let Some(at) = parts.iter().position(|part| part.id == PLATE) {
+    if let Some(at) = parts.iter().position(|part| part.id == plate) {
         let lit = LayoutNode {
             id: LIT_PLATE,
             art: Art::Image(LIT_PLATE_ART.to_owned()),
@@ -590,10 +543,7 @@ pub fn write_rows(
     if !(passed || state.is_changed() || rows.is_changed() || !windows.is_empty()) {
         return;
     }
-    let before = match state.page {
-        Page::Search => usize::from(state.search.page) * ROWS,
-        Page::Register | Page::Settle => 0,
-    };
+    let before = usize::from(state.pages().1) * ROWS;
     for (Cell(row, column), mut text, mut color) in &mut cells {
         text.0 = match rows.good(row) {
             Some((at, line)) => words(&tables, before + at + 1, line, *column),

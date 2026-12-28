@@ -13,8 +13,8 @@ use crate::commands::SkeletonBinding;
 use crate::plugins::net::entities::BodyState;
 use crate::plugins::textdata::Tables;
 
-/// Its rows in `skilleffect.txt`.
-const GLOW: &str = "SYSTEM_CH_HWANMODE";
+/// Its rows in `skilleffect.txt`, as if it were a skill.
+pub const CODENAME: &str = "SYSTEM_CH_HWANMODE";
 
 /// The loops of the glow a character shows.
 #[derive(Component)]
@@ -34,7 +34,7 @@ pub(super) fn show_berserk(
                 let Some(body) = children.iter().find(|child| skeletons.contains(*child)) else {
                     continue;
                 };
-                let rows = tables.skill_effects.get(GLOW);
+                let rows = tables.skill_effects.get(CODENAME);
                 let loops = rows.map(|rows| {
                     spawn_buff_auras(rows, body, &skeletons, &asset_server, &mut commands)
                 });
@@ -68,8 +68,8 @@ mod tests {
     fn tables() -> Tables {
         Tables {
             skill_effects: ClientSkillEffects::from_emissions(&[
-                [GLOW, "ACT_S", "burst.efp", "Bip01"],
-                [GLOW, "ACT_L", "keep.efp", "Bip01 Spine"],
+                [CODENAME, "ACT_S", "burst.efp", "Bip01"],
+                [CODENAME, "ACT_L", "keep.efp", "Bip01 Spine"],
             ]),
             ..default()
         }

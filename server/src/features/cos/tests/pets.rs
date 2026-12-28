@@ -5,6 +5,7 @@ use std::path::Path;
 
 use packets::agent::character_data::{ItemTypeData, COS_STATE_DEAD, COS_STATE_SUMMONED};
 use packets::agent::inventory::InventoryItemUpdate;
+use packets::agent::pet::PetStateUpdate;
 use packets::Packet;
 
 use super::super::pets::{may_call, stored_mut, Pet, Pets};
@@ -12,12 +13,16 @@ use crate::clock::unix_now;
 use crate::features::combat::api::engage;
 use crate::features::movement::api::sit;
 use crate::features::testing::scene::{itemdata, Scene};
+use crate::features::testing::transport::{add_transport, SUITS};
 use crate::features::testing::{
-    character, enter, frames, on_store, opcodes, own_record, pet_rows, row, shard, teleport,
-    RABBIT, WOLF,
+    character, enter, frames, on_store, opcodes, own_record, pet_rows, row, shard, steps, teleport,
+    wire, RABBIT, WOLF,
 };
+use crate::features::travel::api::{start_scroll, Destination};
+use crate::outfit::SUIT_SLOT;
 use crate::refdata::RefData;
 use crate::store::{AccountId, Character, Item};
+use crate::tick::STEPS_PER_SECOND;
 use crate::world::{SessionId, World};
 
 /// ITEM_COS_P_FLUTE and ITEM_COS_P_RABBIT_SCROLL: their refs, TypeID4, minutes of rent
@@ -169,6 +174,36 @@ fn an_item_calls_its_pet_which_goes_back_into_it() {
     }
 }
 
+/// Hero, a trader, takes his suit off with his wolf beside him: Ada, who sees it, is told
+/// that it is no trader's any more.
+#[test]
+fn a_pet_has_the_job_of_the_suit_its_owner_wears() {
+    let mut refdata = refdata();
+    add_transport(&mut refdata, "99");
+    let hero = Character {
+        bag: vec![Item::one(FLUTE, 7488)],
+        equipment: vec![Item::one(SUIT_SLOT, SUITS[0])],
+        ..character("Hero", 969.0, 1419.0)
+    };
+    let cast = vec![hero, character("Ada", 979.0, 1419.0)];
+    let (world, who) = shard(refdata, |_| {}, cast);
+    let mut scene = Scene { world, who };
+    let wolf = called(&mut scene, FLUTE);
+    let ((hero, _), (ada, _)) = (scene.who[0], scene.who[1]);
+    let off = vec![0, SUIT_SLOT, 0x20, 0, 0];
+    scene.world.receive(hero, 0x7034, off.into());
+    steps(&mut scene.world, 10 * STEPS_PER_SECOND);
+    let mut told = frames(&mut scene.world, ada);
+    told.retain(|(opcode, _)| *opcode == 0x30CA);
+    let no_job = PetStateUpdate {
+        unique_id: wolf,
+        mask: 1,
+        state_bit0: Some(4),
+        state_bit1: None,
+    };
+    assert_eq!(told, [wire(no_job)]);
+}
+
 /// The original asks for another pet of the kind before it would put this one away.
 #[test]
 fn a_character_has_one_pet_of_a_kind_with_it() {
@@ -206,7 +241,7 @@ fn an_item_that_calls_nothing_says_why() {
     refused(world, 0x1878);
     sit(world, uid);
     refused(world, 5);
-    world.player_mut(uid).unwrap().scroll_due = Some(900);
+    start_scroll(world, uid, 60_000, Destination::ReturnPoint);
     refused(world, 0x1869);
 }
 

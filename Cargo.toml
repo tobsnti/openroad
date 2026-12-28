@@ -61,6 +61,11 @@ debug = false
 [profile.dev.package.objc2]
 debug-assertions = false
 
+# The client is one large crate. Without incremental compilation rustc cuts it into 16 units,
+# and a machine with ten cores has ten of them in LLVM at once. Smaller units need less memory.
+[profile.dev.package.client]
+codegen-units = 128
+
 # Release exists to do the one thing the dev profile above cannot: dev already builds
 # every dependency at opt-level 3, so the only optimization left to buy is cross-crate
 # inlining — which cargo's default `lto = false` switches off. Thin LTO turns it back on.

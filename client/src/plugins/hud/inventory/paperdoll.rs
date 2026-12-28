@@ -24,7 +24,7 @@ use bevy::ui::Pressed;
 use crate::plugins::animation_culling::AnimationHeld;
 use crate::plugins::camera::CameraLayers;
 use crate::plugins::dynamic_resource_loader::{
-    hang_item, MirroredResource, PreferredAnimationGroup, UnloadedResource,
+    hang_item, MirroredResource, PendingItemAttachment, PreferredAnimationGroup, UnloadedResource,
 };
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::net::character_info::CharacterInfo;
@@ -83,6 +83,10 @@ pub struct PaperDollView;
 pub struct PaperDollClone {
     equipment: Vec<u32>,
 }
+
+/// A clone that wears everything.
+#[derive(Component)]
+pub struct Dressed;
 
 #[derive(Component)]
 pub struct PaperDollCamera;
@@ -218,6 +222,36 @@ pub fn maintain_paperdoll_clone(
     );
 }
 
+/// Marks a clone as [`Dressed`] once its body is there and none of its items waits for a
+/// model. The mark counts from the next frame on, when [`tag_paperdoll_meshes`] has had
+/// what was put on last.
+pub fn mark_dressed_paperdoll(
+    clones: Query<
+        Entity,
+        (
+            With<PaperDollClone>,
+            Without<UnloadedResource>,
+            Without<Dressed>,
+        ),
+    >,
+    items: Query<(&PendingItemAttachment, &ChildOf)>,
+    asset_server: Res<AssetServer>,
+    mut commands: Commands,
+) {
+    let waits = |item: &PendingItemAttachment| {
+        // one without a model is left out, as on the character itself
+        let loads = asset_server.recursive_dependency_load_state(&item.0);
+        !loads.is_failed()
+    };
+    for clone in &clones {
+        let mut its = items.iter().filter(|(_, on)| on.parent() == clone);
+        if !its.any(|(item, _)| waits(item)) {
+            // try_insert: the clone may go in the same frame, for new equipment
+            commands.entity(clone).try_insert(Dressed);
+        }
+    }
+}
+
 /// Move every clone mesh onto the PaperDoll layer (exclusively) as it streams
 /// in, hiding the clone from the main camera.
 #[allow(clippy::type_complexity)]
@@ -327,15 +361,20 @@ pub fn aim_paperdoll_camera(
 /// Render and animate the paper-doll only while the inventory window is open.
 /// Compared every frame rather than on `InventoryState` changes, so a clone
 /// rebuilt while the window is closed (an equipment change) starts out held.
+///
+/// The camera of a new clone waits until it is [`Dressed`], and the window shows the
+/// clone before until then: an image that no camera draws into stays as it is.
 pub fn update_paperdoll_activity(
     state: Res<InventoryState>,
-    mut cameras: Query<&mut Camera, With<PaperDollCamera>>,
+    mut cameras: Query<(&ChildOf, &mut Camera), With<PaperDollCamera>>,
     clones: Query<(Entity, Has<AnimationHeld>), With<PaperDollClone>>,
+    dressed: Query<(), With<Dressed>>,
     mut commands: Commands,
 ) {
-    for mut camera in cameras.iter_mut() {
-        if camera.is_active != state.open {
-            camera.is_active = state.open;
+    for (clone, mut camera) in cameras.iter_mut() {
+        let is_active = state.open && dressed.contains(clone.parent());
+        if camera.is_active != is_active {
+            camera.is_active = is_active;
         }
     }
     for (clone, held) in &clones {
@@ -356,6 +395,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::plugins::hud::window_smoke::hud_app;
 
     #[test]
     fn the_character_turns_as_long_as_an_arrow_is_held() {
@@ -376,5 +416,30 @@ mod tests {
         };
         assert_eq!([turned(true), turned(true)], [-0.75, -1.5]);
         assert_eq!(turned(false), -1.5);
+    }
+
+    #[test]
+    fn a_clone_is_shown_when_it_wears_everything() {
+        let mut app = hud_app();
+        app.world_mut().resource_mut::<InventoryState>().open = true;
+        let clone = PaperDollClone { equipment: vec![] };
+        let clone = app.world_mut().spawn(clone).id();
+        let resting = Camera {
+            is_active: false,
+            ..default()
+        };
+        let camera = (PaperDollCamera, resting, ChildOf(clone));
+        let camera = app.world_mut().spawn(camera).id();
+        let armour = (PendingItemAttachment(Handle::default()), ChildOf(clone));
+        let armour = app.world_mut().spawn(armour).id();
+        let shown = |app: &mut App| {
+            app.update();
+            app.world().get::<Camera>(camera).unwrap().is_active
+        };
+        let while_it_loads = [shown(&mut app), shown(&mut app)];
+        assert_eq!(while_it_loads, [false, false]);
+        app.world_mut().despawn(armour);
+        let after = [shown(&mut app), shown(&mut app)];
+        assert_eq!(after, [false, true]);
     }
 }

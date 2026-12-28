@@ -22,12 +22,14 @@ use crate::features::testing::{
 };
 use crate::features::travel::api::start_teleport;
 use crate::store::{Character, Item};
-use crate::values::maxima;
+use crate::values::{self, maxima};
 use crate::world::{Event, Reason, SessionId, World};
 
+mod earned;
 mod ground;
 mod music;
 mod others;
+mod passive;
 mod scroll;
 
 /// The skills the hero learned, rows of the user's as [`learn`] takes them: the
@@ -606,21 +608,43 @@ fn death_ends_the_buffs_that_are_not_kept() {
     assert_eq!(left, [93]);
 }
 
-/// SKILL_CH_SWORD_SHIELD_A_01 names the Chinese shield (`'reqi' 4 1`): the buff
-/// ends in the step after that breaks [F OpenVSRO, e404152d5].
-#[test]
-fn a_buff_ends_with_the_gear_it_names() {
+/// Hero, who learned `buff`, with a Chinese shield: his session and his uid.
+fn shielded(buff: &str) -> (World, SessionId, u32) {
     let mut refdata = arena(MANGNYANG);
-    let buff = "27 182 1 2 0 0 60000 16777295 25 dura 15000 reqi 4 1 defp 48 0 0";
     let skills = learn(&mut refdata, buff);
-    // ITEM_CH_SHIELD_01_A_DEF (itemdata_15000.txt:491)
+    // ITEM_CH_SHIELD_01_A_DEF (itemdata_15000.txt:491), but with 100 of physical defense
     let kind = [(1, "10886"), (9, "3"), (10, "1"), (11, "4"), (12, "1")];
-    let shield = row(160, &[&kind[..], &[(63, "46")]].concat());
+    let shield = row(160, &[&kind[..], &[(63, "46"), (65, "100")]].concat());
     refdata.add_items(&shield).unwrap();
     let hero = character("Hero", 969.0, 1419.0);
     let (mut world, session, hero, _) = against(refdata, Character { skills, ..hero });
     let c = &mut world.player_mut(hero).unwrap().character;
     c.equipment.push(Item::one(7, 10886));
+    (world, session, hero)
+}
+
+/// SKILL_CH_SWORD_SHIELDPD_A_01 takes 17 % of the physical defense of its caster's shield
+/// from theirs and adds 27 % of it to their physical attack [F OpenVSRO, e404152d5].
+#[test]
+fn a_shield_turns_into_attack() {
+    let buff = "30573 857 1 2 0 0 180000 268435548 98 dura 120000 spda 17 27 reqi 4 1";
+    let (mut world, session, hero) = shielded(buff);
+    let before = values::now(&world, hero);
+    send(&mut world, session, cast(30573));
+    steps(&mut world, 2);
+    let with = values::now(&world, hero);
+    assert_eq!(before.phy_defense - with.phy_defense, 17.0);
+    assert_eq!(with.phy_base.0 - before.phy_base.0, 27.0);
+    assert_eq!(with.phy_base.1 - before.phy_base.1, 27.0);
+    assert!(opcodes(&frames(&mut world, session)).contains(&0x303D));
+}
+
+/// SKILL_CH_SWORD_SHIELD_A_01 names the Chinese shield (`'reqi' 4 1`): the buff
+/// ends in the step after that breaks [F OpenVSRO, e404152d5].
+#[test]
+fn a_buff_ends_with_the_gear_it_names() {
+    let buff = "27 182 1 2 0 0 60000 16777295 25 dura 15000 reqi 4 1 defp 48 0 0";
+    let (mut world, session, hero) = shielded(buff);
     let instance = run_buff(&mut world, session, 27);
     assert_eq!(removals(&mut world, session, 30), []);
     set_wear(&mut world, hero, 7, 46);
@@ -628,6 +652,22 @@ fn a_buff_ends_with_the_gear_it_names() {
         buff_instance_ids: vec![instance],
     };
     assert_eq!(removals(&mut world, session, 30), [(1, removed)]);
+}
+
+/// A potion takes the skill 44 back, which runs beside another buff: it ends at once, and the
+/// other goes on [F OpenVSRO, e404152d5].
+#[test]
+fn a_buff_ends_with_the_skill_of_its_caster() {
+    let (mut world, [a, b], hero, _) = versed(239);
+    let instance = run_buff(&mut world, a, 44);
+    run_buff(&mut world, a, 9834);
+    frames(&mut world, b);
+    world.unlearned(hero, 44);
+    let removed = BuffRemove {
+        buff_instance_ids: vec![instance],
+    };
+    let told = frames(&mut world, b);
+    assert_eq!(told, encoded(&[Packet::BuffRemove(removed)]));
 }
 
 /// FIRE A_01 again within its 5 s reuse (150 steps) is refused (0xB070

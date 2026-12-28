@@ -2,6 +2,7 @@
 //! What the modules let fall besides that is for whom they say.
 
 use super::roll::roll;
+use crate::boosts::Value;
 use crate::features::combat::api as combat;
 use crate::placed::{lay, Dropped};
 use crate::registrar::Registrar;
@@ -46,7 +47,12 @@ fn drop_loot(world: &mut World, uid: u32) {
         return;
     };
     let level = player.character.max_level;
-    for what in roll(world, ref_id, &data, level) {
+    let boosts = world.boosts(killer);
+    for mut what in roll(world, ref_id, &data, level) {
+        // The pile looks like one of what the monster had [F OpenVSRO, e404152d5].
+        if let Dropped::Gold { amount, .. } = &mut what {
+            *amount = boosts.on(Value::Gold, *amount as f32) as u32;
+        }
         lay(world, what, uid, at, Some(jid));
     }
 }
