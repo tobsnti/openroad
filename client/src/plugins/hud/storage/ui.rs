@@ -432,25 +432,14 @@ fn on_money_button(_: On<Activate>, mut modal: ResMut<GoldModal>) {
 /// (`inventory::tooltip`). Storage cells carry no Over/Out observers — hover
 /// is polled from their `Hovered` components — and the result deliberately
 /// lands in its own resource rather than in [`StorageState`], which would
-/// rebuild the window on every mouse move. Suppressed mid-carry, matching the
-/// inventory tooltip's drag behaviour.
+/// rebuild the window on every mouse move.
 pub fn track_storage_hover(
     state: Res<StorageState>,
     cells: Query<(&StorageSlotCell, &Hovered)>,
-    carry: Res<StorageCarry>,
-    inv_state: Res<InventoryState>,
     mut tooltip: HoverTeller,
 ) {
-    let carrying = carry.0.is_some() || inv_state.drag.is_some();
-    let item = (!carrying)
-        .then(|| {
-            cells
-                .iter()
-                .find(|(_, hovered)| hovered.get())
-                .and_then(|(cell, _)| state.items.get(wire_slot(&state, cell.cell)))
-        })
-        .flatten();
-    tooltip.tell(item);
+    let pointed = cells.iter().find(|(_, hovered)| hovered.get());
+    tooltip.tell(pointed.and_then(|(cell, _)| state.items.get(wire_slot(&state, cell.cell))));
 }
 
 /// Press on a storage cell: begin the storage carry (a ghost sticks to the

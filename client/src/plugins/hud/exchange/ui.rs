@@ -59,6 +59,7 @@ use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
 use crate::plugins::hud::storage::gold::{GoldModal, GoldMove};
+use crate::plugins::hud::storage::model::HoverTeller;
 use crate::plugins::net::entities::{DisplayName, NetworkEntities};
 use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::player::Player;
@@ -202,8 +203,28 @@ impl ExchangeSide {
 
 #[derive(Component)]
 pub struct ExchangeSlotCell {
+    /// Whose offer it is in.
+    side: ExchangeSide,
     /// The number in the offer of the item it shows.
     pub index: usize,
+}
+
+/// Tell the tooltip which item of the two offers is under the pointer: a slot is a
+/// `CIFSlotWithHelp` [F OpenVSRO, e404152d5: CIFExchange].
+pub fn track_exchange_hover(
+    state: Res<ExchangeState>,
+    cells: Query<(&ExchangeSlotCell, &Hovered)>,
+    mut tooltip: HoverTeller,
+) {
+    let pointed = cells.iter().find(|(_, hovered)| hovered.get());
+    let pointed = pointed.zip(state.session.as_ref());
+    tooltip.tell(pointed.and_then(|((cell, _), session)| {
+        let is_here = |item: &&InventoryItem| usize::from(item.slot) == cell.index;
+        match cell.side {
+            ExchangeSide::Partner => session.partner_items.iter().find(is_here),
+            ExchangeSide::Own => session.own_items.iter().map(|own| &own.item).find(is_here),
+        }
+    }));
 }
 
 /// The single action button — confirm while our offer is open, approve once
@@ -508,7 +529,7 @@ fn spawn_pane(
     // slots at their exact vanilla rects, over the lattice chrome
     for index in 0..(SLOT_COLS * SLOT_ROWS) {
         let mut cell = body.spawn((
-            ExchangeSlotCell { index },
+            ExchangeSlotCell { side, index },
             Hovered::default(),
             abs_node(slot_rect(side, index), s),
             // the vanilla control id, so the two panes stay tellable apart in
@@ -815,7 +836,40 @@ pub fn cleanup_exchange(
 
 #[cfg(test)]
 mod test {
+    use bevy::ecs::system::RunSystemOnce;
+    use packets::agent::exchange::StagedItem;
+
+    use super::super::model::test::item;
     use super::*;
+    use crate::plugins::hud::storage::model::StorageHoveredItem;
+
+    #[test]
+    fn the_tooltip_is_about_the_offered_item_under_the_pointer() {
+        for (side, index, told) in [
+            (ExchangeSide::Partner, 2, Some(7)),
+            (ExchangeSide::Own, 1, Some(8)),
+            (ExchangeSide::Own, 2, None),
+        ] {
+            let mut world = World::new();
+            world.init_resource::<StorageHoveredItem>();
+            world.insert_resource(ExchangeState {
+                session: Some(ExchangeSession {
+                    partner_items: vec![item(2, 7)],
+                    own_items: vec![StagedItem {
+                        bag_slot: 20,
+                        item: item(1, 8),
+                    }],
+                    ..default()
+                }),
+            });
+            world.spawn((ExchangeSlotCell { side, index }, Hovered(true)));
+            world
+                .run_system_once(track_exchange_hover)
+                .expect("the system runs");
+            let shown = world.resource::<StorageHoveredItem>().0.as_ref();
+            assert_eq!(shown.map(|item| item.ref_id), told, "{side:?} {index}");
+        }
+    }
 
     #[test]
     fn a_pane_names_its_owner_and_the_guild() {
