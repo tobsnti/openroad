@@ -25,7 +25,7 @@ use super::community::model::CommunityState;
 use super::game_guide::GameGuideWindowState;
 use super::system_message::model::SystemMessageLog;
 use super::toast::{ShowToast, ToastKind};
-use crate::core::keys::{KeyAction, KeyActionPressed, KeyAppExt};
+use crate::core::keys::{FixedKey, FixedKeys, KeyAction, KeyActionPressed, KeyAppExt};
 use crate::plugins::camera::{sight_axes, CameraRig};
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::net::entities::RemoteEntity;
@@ -179,13 +179,13 @@ const SIGHTS_TOLD: [(&str, &str); 3] = [
 /// `F9` takes the next sight mode of the options window and says which
 /// [F OpenVSRO, e404152d5].
 pub fn next_sight(
-    keys: Res<ButtonInput<KeyCode>>,
+    keys: FixedKeys,
     tables: Res<Tables>,
     mut options: ResMut<GameOptions>,
     mut log: ResMut<SystemMessageLog>,
     mut toasts: MessageWriter<ShowToast>,
 ) {
-    if !keys.just_pressed(KeyCode::F9) {
+    if keys.pressed(FixedKey::NextSight).is_none() {
         return;
     }
     let sight = options.camera.sight;
