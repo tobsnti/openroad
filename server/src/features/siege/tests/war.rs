@@ -8,6 +8,8 @@ use super::*;
 use crate::features::siege::war::{begin, end};
 use crate::features::testing::fight::{attack, refused};
 use crate::features::testing::{steps, REGION};
+use crate::outfit::SUIT_SLOT;
+use crate::store::Item;
 use crate::tick::STEPS_PER_SECOND;
 
 /// The teleporter in the fortress.
@@ -171,14 +173,22 @@ fn a_fortress_falls_to_the_guild_that_did_the_most_to_its_heart() {
     assert_eq!(barred(&world), [None, None]);
 }
 
-/// Nemo has no guild.
+/// Nemo has no guild. Kiro and Zoe have the two places in the fortress that are not for those
+/// who defend it.
 #[test]
-fn only_a_guild_goes_into_a_fortress_in_a_war() {
-    let (mut world, [_, (_, kiro), _, (_, nemo)]) = war();
-    assert_eq!(world.gate_barred(nemo, INNER_GATE), Some(0x1C1C));
-    assert_eq!(world.gate_barred(kiro, INNER_GATE), None);
+fn only_a_guild_goes_into_a_fortress_in_a_war_and_only_where_there_is_a_place() {
+    let (mut world, [_, (kiro, _), _, (_, nemo)]) = war();
+    let barred = |world: &World, uid| world.gate_barred(uid, INNER_GATE);
+    let kiro_goes_out = teleport(&mut world, kiro, 975.0, 1419.0);
+    assert_eq!(barred(&world, kiro_goes_out), None);
+    let kiro = goes_in(&mut world, (kiro, kiro_goes_out));
+    assert_eq!(barred(&world, kiro), Some(0x1C1B));
+    assert_eq!(barred(&world, nemo), Some(0x1C1C));
     end(&mut world);
-    assert_eq!(world.gate_barred(nemo, INNER_GATE), None);
+    assert_eq!(barred(&world, nemo), None);
+    let character = &mut world.player_mut(nemo).unwrap().character;
+    character.equipment.push(Item::one(SUIT_SLOT, 1));
+    assert_eq!(barred(&world, nemo), Some(0x1C1A));
 }
 
 /// Nemo is in the town.

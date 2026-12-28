@@ -18,7 +18,7 @@ use crate::store::{Character, Position};
 /// The general of Jangan, who is there for guilds.
 const GENERAL: u32 = 2021;
 
-/// The fortresses of Jangan and of the bandits.
+/// The fortresses of Jangan and of the bandits, each with places for four.
 fn refdata() -> RefData {
     town_data(RefData::default())
 }
@@ -28,8 +28,8 @@ fn town_data(mut refdata: RefData) -> RefData {
     refdata.add_characters(&general).unwrap();
     let there = "2021\t25000\t990.0\t0.0\t1419.0\r\n";
     refdata.add_npcs(there).unwrap();
-    let zeros = "\t0".repeat(8);
-    let row = |id, name| format!("1\t{id}\tFORTRESS_{name}\t?\tSN\tGATE_CH{zeros}\r\n");
+    let rest = "0\t4\t30\t25\t63\t1000000\t0\t0";
+    let row = |id, name| format!("1\t{id}\tFORTRESS_{name}\t?\tSN\tGATE_CH\t{rest}\r\n");
     let rows = [row(1, "JANGAN"), row(6, "BIJEOKDAN")].concat();
     refdata.add_fortresses(&rows).unwrap();
     refdata
