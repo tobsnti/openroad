@@ -6,8 +6,9 @@ character), `skillaniset2` (one row per skill: animations + the aniset effect
 slots) and `skilleffectset` (zero or more emission rows per skill, joined by
 codename).
 Parser: `parse_skilleffect` in `client/src/assets/textdata/skilleffect.rs`;
-consumed by the cast pipeline (`client/src/plugins/skills/cast.rs`) and by what a
-hit shows and sounds like (`client/src/plugins/combat/hit_{effects,sounds}.rs`).
+consumed by the cast pipeline (`client/src/plugins/skills/cast.rs`), by what a hit
+shows and sounds like (`client/src/plugins/combat/hit_{effects,sounds}.rs`) and by what
+is left of who dies (`client/src/plugins/player/death_model.rs`).
 
 Headers recovered from real v1.188 data (0-based indices; ✔ = parsed).
 
@@ -17,7 +18,9 @@ Headers recovered from real v1.188 data (0-based indices; ✔ = parsed).
 |-----|-------|-------|
 | 0 | ResourceFileID | ✔ codename of a character, or of a run of them: `COS_P_WOLF_001~039` (26 rows) |
 | 1 | ResourceTypeName | ✔ the `object` of its rows in `effectsound.txt`; 353 of them for 1,296 rows. A character without a row has that of the one it is a copy of (`characterdata` col 4), and one with neither the first of the file, a player's |
-| 2–6 | Size, Ride Type, ride, Die Bsr, Die Effect | |
+| 2–4 | Size, Ride Type, ride | |
+| 5 | Die Bsr | ✔ the model that takes the place of its body when it dies on its feet, such as the shards of a tomb stone: a `.bsr` inside Data.pk2 with a fall (animation type 4) and what follows it (36) and no stand. 20 models on 50 rows, `none` on the others |
+| 6 | Die Effect | |
 | 7 | DamageBone | `none` in all rows |
 | 8 | DamagePos | ✔ where a hit on it shows, `x,height,-reach`: above its feet, and from its middle towards who strikes (`0,13,-2` for players) |
 | 9 | BloodType | ✔ what it gives off, an `.efp` in `hiteffect` by its bare name: blood on 805 rows, stone 114, wood 63, ice 26, metal 25; `none` on 256 |
