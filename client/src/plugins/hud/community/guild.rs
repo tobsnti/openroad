@@ -32,11 +32,11 @@ use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::FontAssets;
 use crate::plugins::hud::community::members::MembersHost;
-use crate::plugins::hud::community::page::label_static;
+use crate::plugins::hud::community::page::{caption, label_static, text_font};
 use crate::plugins::hud::community::rights::RightsHost;
-use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare};
+use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare, text_line};
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
-use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::net::guild::level::GuildLevel;
 use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::textdata::ClientUiStrings;
@@ -326,11 +326,7 @@ pub fn spawn_guild_page(
     ui_strings: &ClientUiStrings,
     s: f32,
 ) {
-    let text_font = |size: f32| TextFont {
-        font: fonts.two.clone().into(),
-        font_size: FontSize::Px(text_px(size, s)),
-        ..default()
-    };
+    let font = text_font(fonts, s);
     let art = |rect: (f32, f32, f32, f32), path: String| {
         (
             abs_node(rect, s),
@@ -489,11 +485,8 @@ pub fn spawn_guild_page(
     ] {
         page.spawn((
             Text::new(ui_strings.get_or(key, fallback).to_string()),
-            text_font(7.5),
             TextColor(color),
-            TextLayout::justify(justify),
-            abs_node(rect, s),
-            Pickable::IGNORE,
+            text_line(fonts, 0, justify, rect),
         ));
     }
 
@@ -509,11 +502,8 @@ pub fn spawn_guild_page(
         page.spawn((
             field,
             Text::new(EMPTY.to_string()),
-            text_font(7.5),
             TextColor(VALUE_COLOR),
-            TextLayout::justify(justify),
-            abs_node(rect, s),
-            Pickable::IGNORE,
+            text_line(fonts, 0, justify, rect),
         ));
     }
 
@@ -530,17 +520,14 @@ pub fn spawn_guild_page(
             .to_string(),
         LABEL_COLOR,
         Justify::Left,
-        &text_font(7.5),
+        &font,
         s,
     ));
     page.spawn((
         GuildNoticeField::Subject,
         Text::new(String::new()),
-        text_font(7.5),
         TextColor(VALUE_COLOR),
-        TextLayout::justify(Justify::Left),
-        abs_node(NOTICE_SUBJECT_TEXT_RECT, s),
-        Pickable::IGNORE,
+        text_line(fonts, 0, Justify::Left, NOTICE_SUBJECT_TEXT_RECT),
     ));
     // the invisible CIFSelectableArea over the strip
     page.spawn((
@@ -593,7 +580,7 @@ pub fn spawn_guild_page(
             pane.spawn((
                 GuildNoticeField::Body,
                 Text::new(String::new()),
-                text_font(7.5),
+                font.clone(),
                 TextColor(VALUE_COLOR),
                 TextLayout::justify(Justify::Left),
                 abs_node(NOTICE_TEXT_RECT, s),
@@ -611,19 +598,8 @@ pub fn spawn_guild_page(
             ))
             .observe(on_notice_confirm)
             .with_children(|button| {
-                button.spawn((
-                    Text::new(ui_strings.get_or("UIIS_CTL_CONFIRM", "OK").to_string()),
-                    text_font(7.5),
-                    TextColor(NOTICE_OK_COLOR),
-                    TextLayout::justify(Justify::Center),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        top: Val::Px(6.0 * s),
-                        width: Val::Percent(100.0),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ));
+                let text = ui_strings.get_or("UIIS_CTL_CONFIRM", "OK");
+                button.spawn(caption(text, &font, NOTICE_OK_COLOR, s));
             });
         });
 }

@@ -35,12 +35,14 @@ use bevy::text::{EditableText, LineHeight, TextCursorStyle};
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button, TextInput};
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::error_text::{Refusal, GUILD_NOT_PERMITTED};
 use crate::plugins::hud::community::guild::NOTICE_OK_COLOR;
 use crate::plugins::hud::community::model::CommunityState;
+use crate::plugins::hud::community::page;
 use crate::plugins::hud::focus::{enter_pressed, EnterConsumed};
-use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare};
+use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare, text_line};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{spawn_modal_frame, MODAL_SCRIM};
 use crate::plugins::hud::scale::{hud_scale, text_px};
@@ -174,18 +176,7 @@ pub fn apply_guild_notice_write(
         return;
     };
     let s = hud_scale();
-    // Rounded to a whole pixel, and the line box with it: in bevy 0.20
-    // `LineHeight` is its own component, so a single-line cell carries the
-    // same rounded value twice (`inventory/split.rs` states the pair rule).
-    // The contents pane is the one multi-line field here and gets no line
-    // height of ours -- a spacing we cannot source would be a layout decision
-    // in disguise.
-    let line_height = |size: f32| LineHeight::Px(text_px(size, s));
-    let text_font = |size: f32| TextFont {
-        font: fonts.two.clone().into(),
-        font_size: FontSize::Px(text_px(size, s)),
-        ..default()
-    };
+    let font = page::text_font(&fonts, s);
     let tile = |rect: (f32, f32, f32, f32), path: &'static str| {
         (
             abs_node(rect, s),
@@ -262,12 +253,8 @@ pub fn apply_guild_notice_write(
                     ] {
                         plate.spawn((
                             Text::new(caption(ui_strings.get_or(key, fallback))),
-                            text_font(7.5),
-                            line_height(7.5),
                             TextColor(CAPTION_COLOR),
-                            TextLayout::justify(Justify::Center),
-                            abs_node(rect, s),
-                            Pickable::IGNORE,
+                            text_line(&fonts, 0, Justify::Center, rect),
                         ));
                     }
 
@@ -278,8 +265,7 @@ pub fn apply_guild_notice_write(
                         title,
                         true,
                         s,
-                        text_font(7.5),
-                        line_height(7.5),
+                        font.clone(),
                     );
                     spawn_field(
                         plate,
@@ -288,8 +274,7 @@ pub fn apply_guild_notice_write(
                         message,
                         false,
                         s,
-                        text_font(7.5),
-                        line_height(7.5),
+                        font.clone(),
                     );
 
                     for (button, x, key, fallback) in [
@@ -320,20 +305,8 @@ pub fn apply_guild_notice_write(
                             ))
                             .observe(on_notice_write_button)
                             .with_children(|b| {
-                                b.spawn((
-                                    Text::new(ui_strings.get_or(key, fallback).to_string()),
-                                    text_font(7.5),
-                                    line_height(7.5),
-                                    TextColor(NOTICE_OK_COLOR),
-                                    TextLayout::justify(Justify::Center),
-                                    Node {
-                                        position_type: PositionType::Absolute,
-                                        top: Val::Px(6.0 * s),
-                                        width: Val::Percent(100.0),
-                                        ..default()
-                                    },
-                                    Pickable::IGNORE,
-                                ));
+                                let text = ui_strings.get_or(key, fallback);
+                                b.spawn(page::caption(text, &font, NOTICE_OK_COLOR, s));
                             });
                     }
                 });
@@ -362,7 +335,6 @@ fn spawn_field(
     single_line: bool,
     s: f32,
     font: TextFont,
-    line: LineHeight,
 ) {
     let mut node = abs_node(rect, s);
     node.padding = UiRect::all(Val::Px(2.0 * s));
@@ -385,7 +357,7 @@ fn spawn_field(
     // Only the subject is one authored line; the contents pane wraps, and a
     // line spacing we cannot source would be a layout decision in disguise.
     if single_line {
-        cell.insert(line);
+        cell.insert(LineHeight::Px(text_px(font_index_px(0), s)));
     }
 }
 

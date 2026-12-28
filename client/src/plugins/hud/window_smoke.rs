@@ -58,6 +58,7 @@ use super::petition::{PendingPetition, Question};
 use super::player_mini_info::{spawn_mini_info, PlayerVitals};
 use super::quest_reward::QuestRewardState;
 use super::quest_reward_confirm::QuestRewardConfirmState;
+use super::scale::{hud_scale, text_px};
 use super::stall::model::{StallState, StallTradingState};
 use super::stall::stock::{StockModal, StockTarget};
 use super::store::model::{RepairConfirm, RepairOp, RepairPrompt, StoreSession, StoreState};
@@ -71,7 +72,7 @@ use super::underbar::ui::spawn_underbar;
 use super::HudPlugin;
 use crate::assets::bsr::resource::SroResource;
 use crate::assets::dof::DofAsset;
-use crate::assets::resinfo::interface_text::{InterfaceText, InterfaceTextAsset};
+use crate::assets::resinfo::interface_text::{font_index_px, InterfaceText, InterfaceTextAsset};
 use crate::assets::twodt::TwoDtAsset;
 use crate::assets::FontAssets;
 use crate::net::connection::{AgentConnection, SilkroadConnection};
@@ -488,6 +489,38 @@ fn stretches_a_ground(app: &mut App) -> bool {
     })
 }
 
+/// Windows that still write smaller than the original.
+const SMALL_WORDS: [&str; 6] = [
+    "alchemy",
+    "alchemy_grant",
+    "collection",
+    "party",
+    "party_form",
+    "party_matching",
+];
+
+/// The words under `roots` that a player cannot read or that do not stand where they were put. The
+/// original writes in 12 and in 11, never smaller. And a line that may not break is as wide as its
+/// words, so there is no right or middle of it: its box has to place it.
+fn misset_words(app: &mut App, roots: &[(String, i32)]) -> Vec<String> {
+    let smallest = text_px(font_index_px(1), hud_scale());
+    let mut words = app
+        .world_mut()
+        .query::<(Entity, &Text, &TextFont, &TextLayout)>();
+    let world = app.world();
+    let misset = words.iter(world).filter(|(entity, _, font, layout)| {
+        let small = matches!(font.font_size, FontSize::Px(size) if size < smallest);
+        let adrift = layout.linebreak == LineBreak::NoWrap && layout.justify != Justify::Left;
+        let ways_up = std::iter::successors(Some(*entity), |at| {
+            world.get::<ChildOf>(*at).map(ChildOf::parent)
+        });
+        let root = ways_up.last().and_then(|root| world.get::<Name>(root));
+        let root = root.map(Name::as_str);
+        (small || adrift) && roots.iter().any(|(name, _)| Some(name.as_str()) == root)
+    });
+    misset.map(|(_, words, ..)| words.0.clone()).collect()
+}
+
 /// Open a window, give it three frames, close it, give it one more. It must
 /// show something while open, or the test opened nothing. All it shows must lie
 /// over what stands on the screen all the time, or that takes its clicks. And
@@ -530,6 +563,11 @@ fn open_and_close(window: &str, set_open: impl Fn(&mut World, bool)) {
         questions.iter(app.world()).count(),
         0,
         "Escape does not take back the question of `{window}`"
+    );
+    let misset = misset_words(&mut app, &opened);
+    assert!(
+        SMALL_WORDS.contains(&window) || misset.is_empty(),
+        "`{window}` has these words too small, or on one line and not to the left: {misset:?}"
     );
     set_open(app.world_mut(), false);
     app.update();

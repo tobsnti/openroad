@@ -80,12 +80,13 @@ use packets::agent::letter::LetterDeleteRequest;
 use packets::agent::pet::PetRenameRequest;
 use packets::agent::spawn_reader::GuildTag;
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::error_text::{GUILD_JOIN_REFUSED, GUILD_QUESTION_EXPIRED};
 use crate::plugins::hud::community::mailbox::PickedLetter;
 use crate::plugins::hud::focus::{HudDialog, HudWindow};
-use crate::plugins::hud::game_window::box_ground;
+use crate::plugins::hud::game_window::{box_ground, text_line};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{
     modal_plate_node, modal_scrim_node, plate_node, spawn_modal_frame,
@@ -525,7 +526,7 @@ pub fn sync_petition_dialog(
 
     let text_font = TextFont {
         font: fonts.nine.clone().into(),
-        font_size: FontSize::Px(text_px(9.0, hud_scale())),
+        font_size: FontSize::Px(text_px(font_index_px(0), hud_scale())),
         ..default()
     };
     // Captured out of the button loop so the root can point Enter and Escape at
@@ -551,11 +552,8 @@ pub fn sync_petition_dialog(
                     for (index, line) in lines.iter().enumerate() {
                         plate.spawn((
                             Text::new(line.clone()),
-                            text_font.clone(),
                             TextColor(Color::WHITE),
-                            TextLayout::justify(Justify::Center),
-                            plate_node(message_rect(index, wider)),
-                            Pickable::IGNORE,
+                            text_line(&fonts, 0, Justify::Center, message_rect(index, wider)),
                         ));
                     }
 
