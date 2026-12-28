@@ -28,7 +28,8 @@ const SAME_PARTY: u16 = 0x3022;
 /// pet. Around itself, which has no `target`, it may not strike in a town [F OpenVSRO,
 /// e404152d5]. In the original it may attack who wears no cape as well and becomes a
 /// murderer by it, and a swing at one in the same is refused with 0x3020 [F OpenVSRO,
-/// e404152d5]; here none of them is a target (ADR-0009).
+/// e404152d5]; here none of them is a target (ADR-0009). Of a structure the war for its
+/// fortress says ([`World::structure_barred`]).
 pub(crate) fn barred(world: &World, uid: u32, target: Option<u32>) -> Option<u16> {
     let in_town = |p: &Player| {
         let region = p.character.position.region;
@@ -39,6 +40,9 @@ pub(crate) fn barred(world: &World, uid: u32, target: Option<u32>) -> Option<u16
         return in_town(own).then_some(TOWN);
     };
     if let Some(monster) = world.monster(target) {
+        if monster.structure.is_some() {
+            return world.structure_barred(uid, target);
+        }
         let is_foe = |side| is_robbed_by(world.refdata(), &own.character, side);
         return (!monster.data.side.is_none_or(is_foe)).then_some(NO_TARGET);
     }
@@ -64,9 +68,13 @@ pub(crate) fn barred(world: &World, uid: u32, target: Option<u32>) -> Option<u16
 }
 
 /// Where the monster, the companion or the character `uid` is and whether it walks, if it can
-/// be struck ([`death::attackable`]).
+/// be struck ([`death::attackable`]). Not of a structure, which only a basic attack of a
+/// character strikes ([`place`]).
 pub(crate) fn stands(world: &World, uid: u32) -> Option<(Position, bool)> {
     let (position, walk) = if let Some(monster) = world.monster(uid) {
+        if monster.structure.is_some() {
+            return None;
+        }
         (monster.position, monster.walk)
     } else if let Some(companion) = world.companion(uid) {
         (companion.position, companion.walk)
@@ -90,10 +98,17 @@ pub(super) fn aim(
     free.then_some(place)
 }
 
-/// The same, whoever attacks.
+/// The same, whoever attacks. A structure takes no skill [F OpenVSRO, e404152d5].
 fn place(world: &World, target: u32, skill: Option<u32>) -> Option<(Position, f32)> {
     knockdown::taken(world, target, skill)?;
-    let (position, _) = stands(world, target)?;
+    let structure = world.monster(target).filter(|m| m.structure.is_some());
+    let position = match structure {
+        Some(structure) => {
+            let struck = skill.is_none() && structure.hp > 0;
+            struck.then_some(structure.position)?
+        }
+        None => stands(world, target)?.0,
+    };
     Some((position, radius(world, target)))
 }
 

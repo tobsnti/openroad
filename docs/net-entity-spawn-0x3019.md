@@ -7,7 +7,7 @@ them [V original handler], the end of a player in a job suit after OpenVSRO
 [F OpenVSRO, e404152d5], with one named exception: the width of a buff entry (see
 Open questions). The COS owner tail and the gate building's tail rest on xBot and
 the captures, not on the original's handler; character rows outside player,
-monster, NPC and COS are read as NPCs. Every record is kept whole; fields nothing
+monster, NPC, COS and fortress structure are read as NPCs. Every record is kept whole; fields nothing
 interprets are named by their place in the record and marked [U]. An opt-in
 census reads every captured 0x3015 and 0x3019 to its last byte (see Open
 questions).
@@ -88,6 +88,7 @@ and the resolved type selects the per-record parser:
 | characterdata, `is_player()` | Player | `parse_player` |
 | characterdata, `is_monster()` | Monster | `parse_character(monster: Some(extra))`, `extra` for TypeID4 2 or 3 |
 | characterdata, `cos_kind()` | COS | `parse_cos` |
+| characterdata, TypeID 1/2/5 | Fortress structure | `parse_siege_structure` |
 | characterdata, other | NPC | `parse_character(monster: None)` |
 | no characterdata loaded | Character (NPC or monster) | `parse_character(monster: None)`, settled by the batch |
 | teleportbuilding.txt gate ref | Structure | `parse_structure` |
@@ -303,6 +304,22 @@ otherwise abort the batch as `Unknown`.
 | +0x04 | unique_id | u32 | |
 | +0x08 | position | 16 B | matches the teleportbuilding.txt row exactly |
 | +0x18 | tail | 12 B | **layout unknown**, kept whole (`SpawnKind::Structure { tail }`) |
+
+### Fortress structure (`parse_siege_structure`)
+
+A heart, tower, gate, defence, command post or barricade of a fortress
+(characterdata 1/2/5, TypeID4 1 to 6): the NPC record with three values between the
+`ref_id` and the `unique_id` [F OpenVSRO, e404152d5]; no capture has one yet.
+
+| Offset | Field | Type | Notes |
+|---|---|---|---|
+| +0x00 | ref_id | u32 | characterdata id; a structure of another level has another one |
+| +0x04 | hp | u32 | what it has left |
+| +0x08 | place | u32 | the number of its place in `eventzonedata.txt` |
+| +0x0C | state | u16 | bit 0 destroyed, bit 1 an open gate |
+| +0x0E | the NPC record from `unique_id` on | | |
+| end | guild | u32 | command post (TypeID4 5) only: whose it is, 0 for a free place |
+| | guild name | string | if the guild is not 0 |
 
 ### Skill object — a trap or a healing circle (`parse_skill`)
 

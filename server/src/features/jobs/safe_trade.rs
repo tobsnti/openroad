@@ -15,7 +15,7 @@ use packets::agent::job::{safe_trade, Job, SafeTradeUpdate, TradeStageUpdate};
 use packets::Packet;
 
 use super::{career, character, set_career};
-use crate::clock::unix_now;
+use crate::clock::today;
 use crate::placed::{options, TRADE};
 use crate::registrar::Registrar;
 use crate::tick::Stage;
@@ -38,7 +38,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.greeting(greeting);
     r.on_enter(resume);
     r.on_talk_end(begin);
-    r.on_trade(|world, uid, _| end(world, uid));
+    r.on_trade(|world, uid, _, _| end(world, uid));
     r.bars_attack(barred);
 }
 
@@ -64,10 +64,6 @@ impl SafeTrade {
             false => 0,
         }
     }
-}
-
-pub(super) fn today() -> u32 {
-    (unix_now() / 86_400) as u32
 }
 
 fn stars(world: &World, uid: u32) -> u8 {

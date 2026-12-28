@@ -13,11 +13,14 @@ use std::collections::HashMap;
 use std::ops::Deref;
 
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
+use packets::agent::consignment::consignment_terms::{Terms, COMMON};
 
 use crate::{LoadError, Row, Table};
 
-/// What equipment is taken apart with, the newer rondo of the two there are.
+/// What equipment is taken apart with, the game's Destroyer Rondo.
 pub const RONDO: &str = "ITEM_ETC_ARCHEMY_RONDO_02";
+/// What alchemy material is taken apart with, the game's Void Rondo.
+pub const VOID_RONDO: &str = "ITEM_ETC_ARCHEMY_RONDO_01";
 
 #[cfg_attr(feature = "bevy", derive(Asset, TypePath))]
 #[derive(Debug, Clone)]
@@ -377,6 +380,12 @@ impl ItemDataRow {
         self.price / 20_000 + 1
     }
 
+    /// How much [`VOID_RONDO`] it takes to take one piece of this material apart, by its
+    /// price as well [F OpenVSRO, e404152d5].
+    pub fn void_rondo(&self) -> u64 {
+        self.price / 1_000 + 1
+    }
+
     /// UI icon of the item as an asset path (`media://icon/...`), or `None`
     /// when the column is empty or a placeholder.
     pub fn icon_path(&self) -> Option<String> {
@@ -471,6 +480,23 @@ impl ItemDataRow {
     /// user's 12,061 items, of the equipment only avatars.
     pub fn is_cash(&self) -> bool {
         self.cash == 1
+    }
+
+    /// What a ticket for the merchant of the consignment (TypeID 3/3/13/19) gives: for how
+    /// many seconds it runs (`Param1`), and the terms of `Param2` to `Param4`. The user's
+    /// data has one, `ITEM_MALL_OPEN_MARKET_TICKET`: 28 days, 30 goods more, 4 days more for
+    /// each of them, and 1 % [F OpenVSRO, e404152d5].
+    pub fn consignment_ticket(&self) -> Option<(u32, Terms)> {
+        if self.type_ids != [3, 3, 13, 19] {
+            return None;
+        }
+        let param = |n| u32::try_from(self.param(n)?).ok();
+        let terms = Terms {
+            most_goods: COMMON.most_goods + usize::try_from(param(2)?).ok()?,
+            for_sale: COMMON.for_sale + param(3)?,
+            percent: param(4)?,
+        };
+        Some((param(1)?, terms))
     }
 
     /// Whether players may trade the item with each other (col 16 `CanTrade`):
@@ -1027,6 +1053,28 @@ mod test {
         assert!(!typed_row((3, 2, 1, 1)).is_cos_summon_scroll());
         assert!(!typed_row((3, 3, 1, 1)).is_cos_summon_scroll());
         assert_eq!(typed_row((3, 3, 3, 2)).cos_code_name(), None);
+    }
+
+    /// The type ids and the parameters of `ITEM_MALL_OPEN_MARKET_TICKET`, and those of a
+    /// scroll that gives a buff.
+    #[test]
+    fn a_ticket_betters_the_terms_of_the_consignment() {
+        let ticket = |tid4: &str| {
+            let kind = [(9, "3"), (10, "3"), (11, "13"), (12, tid4)];
+            let gives = [(118, "2419200"), (120, "30"), (122, "345600"), (124, "1")];
+            let mut fields = zeros();
+            for (column, value) in kind.into_iter().chain(gives) {
+                fields[column] = value.to_owned();
+            }
+            parse_row(fields).consignment_ticket()
+        };
+        let terms = Terms {
+            most_goods: 40,
+            for_sale: 7 * 24 * 60 * 60,
+            percent: 1,
+        };
+        assert_eq!(ticket("19"), Some((28 * 24 * 60 * 60, terms)));
+        assert_eq!(ticket("1"), None);
     }
 
     /// The six classes whose 0x704C body carries a target slot. Getting this

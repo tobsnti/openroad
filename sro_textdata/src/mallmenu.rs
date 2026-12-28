@@ -42,14 +42,16 @@ pub struct MallTab {
     pub icon: String,
 }
 
-/// One row of `ITEMMALL_HOTITEM_LIST`: a caption bound to a bit of the
-/// article's division mask.
+/// One row of `ITEMMALL_HOTITEM_LIST`: a list of the mall's main page, its
+/// caption bound to a bit of the article's division mask.
 #[derive(Debug, Clone, PartialEq, Eq, Row)]
 #[row(files = ["mallitemmenulistdata.txt"], columns = 5, section = "ITEMMALL_HOTITEM_LIST")]
 pub struct MallDivision {
     pub active: bool,
+    /// Column 3, the order the lists stand in.
+    #[row(skip = 1)]
+    pub order: u8,
     /// Column 4 — a power of two, not an index.
-    #[row(skip = 2)]
     pub bit: u32,
     pub text_key: String,
 }
@@ -67,7 +69,8 @@ impl MallMenuTable {
             tab.icon = tab.icon.trim().replace('\\', "/");
         }
         tabs.sort_by_key(|tab| tab.order);
-        let divisions = Table::<MallDivision>::parse(content)?.into_rows();
+        let mut divisions = Table::<MallDivision>::parse(content)?.into_rows();
+        divisions.sort_by_key(|division| division.order);
         Ok(Self { tabs, divisions })
     }
 
@@ -76,12 +79,9 @@ impl MallMenuTable {
         self.tabs.iter().filter(|tab| tab.active)
     }
 
-    /// The caption key for a division bit, when the table has one in service.
-    pub fn division(&self, bit: u32) -> Option<&str> {
-        self.divisions
-            .iter()
-            .find(|division| division.active && division.bit == bit)
-            .map(|division| division.text_key.as_str())
+    /// The lists the table puts in service, in their authored order.
+    pub fn active_divisions(&self) -> impl Iterator<Item = &MallDivision> {
+        self.divisions.iter().filter(|division| division.active)
     }
 }
 
@@ -125,10 +125,15 @@ mod test {
     #[test]
     fn divisions_are_bits_and_recommend_is_one_of_them() {
         let table = MallMenuTable::parse(FIXTURE).unwrap();
-        assert_eq!(table.division(8), Some("UILM_STT_DIVISION_RECOMMENDATION"));
-        assert_eq!(table.division(1), Some("UIIT_STT_SILKMALL_UPDATE_ITEM"));
-        // out of service, so it is not offered as a caption
-        assert_eq!(table.division(4), None);
-        assert_eq!(table.division(3), None, "3 is not a bit this table carries");
+        let shown = table.active_divisions();
+        let shown: Vec<_> = shown
+            .map(|list| (list.bit, list.text_key.as_str()))
+            .collect();
+        // the bit 4 is out of service
+        let expected = [
+            (1, "UIIT_STT_SILKMALL_UPDATE_ITEM"),
+            (8, "UILM_STT_DIVISION_RECOMMENDATION"),
+        ];
+        assert_eq!(shown, expected);
     }
 }

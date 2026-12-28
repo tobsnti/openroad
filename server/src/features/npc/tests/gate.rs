@@ -68,13 +68,7 @@ fn hero(x: f32, z: f32) -> Character {
 
 /// By Donwhang's gate, 292 from it.
 fn by_donwhang() -> Character {
-    let position = Position {
-        region: 26521,
-        x: 962.0,
-        y: -35.0,
-        z: 300.0,
-        heading: 0,
-    };
+    let position = Position::at(26521, 962.0, -35.0, 300.0);
     Character {
         position,
         ..hero(0.0, 0.0)
@@ -83,13 +77,7 @@ fn by_donwhang() -> Character {
 
 /// By the tomb's gate, 100 from it, one region east of Jangan's.
 fn by_the_tomb() -> Character {
-    let position = Position {
-        region: 25001,
-        x: 100.0,
-        y: 0.0,
-        z: 1400.0,
-        heading: 0,
-    };
+    let position = Position::at(25001, 100.0, 0.0, 1400.0);
     Character {
         position,
         ..hero(0.0, 0.0)

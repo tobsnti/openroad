@@ -56,6 +56,24 @@ pub const OTHER_GRADUATED: Row = Row(
     "UIIT_STT_TC_GRADUATION_ANNOUNCE",
     "[%s] has graduated.",
 );
+/// The savings of the player do not grow any more.
+pub const SAVINGS_OVER: Row = Row(
+    Shown::Line,
+    "UIIT_CTL_TC_SAVE_BUFF_TIME_OVER",
+    "Cumulate time of cumulated buff has expired. Experience points will not be cumulated.",
+);
+/// The one of this name gave the player points.
+pub const GIFT: Row = Row(
+    Shown::Line,
+    "UIIT_MSG_TC_RECIEVE_BUFF",
+    "Received accumulated buff from [%s].",
+);
+/// The player could not share its savings.
+pub const LEADER_AWAY: Row = Row(
+    Shown::Line,
+    "UIIT_MSG_TC_PASS_ERROR",
+    "Transfer can only proceed when Guardian is online.",
+);
 /// What the member is, and its name.
 pub const ONLINE: Row = Row(
     Shown::Line,

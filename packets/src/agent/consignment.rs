@@ -6,8 +6,7 @@
 //! The original client asks for its own goods (0x750E) when it enters the world,
 //! and hears of every change after that. This request and the answer without a
 //! good are captured `[V capture, peer vSRO]`. All else here is
-//! `[F OpenVSRO, e404152d5]`, which calls it the "open market". It has tickets of
-//! the item mall for more goods, a longer sale and a lower fee, and ours has not.
+//! `[F OpenVSRO, e404152d5]`, which calls it the "open market".
 
 use std::io::{Cursor, Read};
 
@@ -24,10 +23,11 @@ use sro_macro_derive::*;
 
 /// The terms on which the merchant takes a good.
 pub mod consignment_terms {
-    /// How many goods an account can have here, whatever became of them.
-    pub const MOST_GOODS: usize = 10;
+    /// How many goods can be left at once, as many as a page of the original client has.
+    pub const MOST_AT_ONCE: usize = 10;
+    /// How many goods an account can have here with the one ticket of the user's data.
+    pub const MOST_GOODS: usize = 40;
     pub const HIGHEST_PRICE: u64 = 9_999_999_999;
-    pub const DAYS_FOR_SALE: u32 = 3;
     /// How long the gold of a sold good, or a good nobody bought, waits for the
     /// seller.
     pub const DAYS_TO_FETCH: u32 = 28;
@@ -37,9 +37,29 @@ pub mod consignment_terms {
         percent_of(price, 1)
     }
 
-    /// What the merchant keeps of the price.
-    pub fn selling_fee(price: u64) -> u64 {
-        percent_of(price, 3)
+    /// What a ticket of the item mall makes better.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Terms {
+        /// How many goods an account can have here, whatever became of them.
+        pub most_goods: usize,
+        /// For how many seconds a good is for sale.
+        pub for_sale: u32,
+        /// How many percent of the price the merchant keeps.
+        pub percent: u32,
+    }
+
+    /// Without a ticket.
+    pub const COMMON: Terms = Terms {
+        most_goods: 10,
+        for_sale: 3 * 24 * 60 * 60,
+        percent: 3,
+    };
+
+    impl Terms {
+        /// What the merchant keeps of the price.
+        pub fn selling_fee(&self, price: u64) -> u64 {
+            percent_of(price, self.percent.into())
+        }
     }
 
     /// Nothing for a price below a million.
@@ -113,7 +133,7 @@ pub struct ConsignmentChange {
 /// 0x7508 — client → server: leave goods from the bag for sale.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct ConsignmentRegisterRequest {
-    #[sro_packet(max = consignment_terms::MOST_GOODS)]
+    #[sro_packet(max = consignment_terms::MOST_AT_ONCE)]
     pub offers: Vec<ConsignmentOffer>,
 }
 
@@ -240,6 +260,42 @@ pub struct ConsignmentBuyRequest {
 pub enum ConsignmentBuyResponse {
     #[sro_packet(value = 1)]
     Bought { good: ItemRecords },
+    #[sro_packet(value = 2)]
+    Refused { code: u16 },
+}
+
+/// 0x3530 — server → client: from its use on, and after each entry again, a ticket of the
+/// item mall gives the character better [`consignment_terms::Terms`].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct ConsignmentTicketStart {
+    pub ref_id: u32,
+    pub seconds_left: u32,
+}
+
+/// 0x3531 — server → client: another ticket of the kind that runs was used, so there is
+/// more time left.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct ConsignmentTicketExtend {
+    pub ref_id: u32,
+    pub seconds_left: u32,
+}
+
+/// 0x3532 — server → client: the time of the ticket is over.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct ConsignmentTicketEnd {
+    pub ref_id: u32,
+}
+
+/// 0x7507 — client → server: the window closed, and what the character searched for is
+/// done with.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct ConsignmentCloseRequest;
+
+/// 0xB507 — server → client: the answer to a [`ConsignmentCloseRequest`].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub enum ConsignmentCloseResponse {
+    #[sro_packet(value = 1)]
+    Closed,
     #[sro_packet(value = 2)]
     Refused { code: u16 },
 }
@@ -451,14 +507,15 @@ mod tests {
     /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
     #[test]
     fn what_a_sale_costs() {
-        use consignment_terms::{deposit, selling_fee};
+        use consignment_terms::{deposit, COMMON};
         for (price, both) in [
             (999_999, (0, 0)),
             (1_000_000, (10_000, 30_000)),
             (1_000_099, (10_000, 30_000)),
             (9_999_999_999, (99_999_999, 299_999_997)),
         ] {
-            assert_eq!((deposit(price), selling_fee(price)), both, "{price}");
+            let costs = (deposit(price), COMMON.selling_fee(price));
+            assert_eq!(costs, both, "{price}");
         }
     }
 
@@ -623,6 +680,39 @@ mod tests {
         both_ways(
             ConsignmentSettleResponse::Refused { code: 0x701E },
             &[2, 0x1E, 0x70],
+        );
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_ticket_runs() {
+        let (ref_id, seconds_left) = (35582, 2_419_200);
+        let body = &[0xFE, 0x8A, 0, 0, 0, 0xEA, 0x24, 0];
+        both_ways(
+            ConsignmentTicketStart {
+                ref_id,
+                seconds_left,
+            },
+            body,
+        );
+        both_ways(
+            ConsignmentTicketExtend {
+                ref_id,
+                seconds_left,
+            },
+            body,
+        );
+        both_ways(ConsignmentTicketEnd { ref_id }, &body[..4]);
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn the_window_closes() {
+        both_ways(ConsignmentCloseRequest, &[]);
+        both_ways(ConsignmentCloseResponse::Closed, &[1]);
+        both_ways(
+            ConsignmentCloseResponse::Refused { code: 0x7009 },
+            &[2, 9, 0x70],
         );
     }
 

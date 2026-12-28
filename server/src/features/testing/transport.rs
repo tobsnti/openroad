@@ -4,6 +4,7 @@ use packets::agent::pet::PetMountRequest;
 
 use super::scene::TRADE_GOOD;
 use super::{frames, row, send};
+use crate::outfit::SUIT_SLOT;
 use crate::refdata::RefData;
 use crate::store::Item;
 use crate::world::{SessionId, World};
@@ -50,13 +51,17 @@ pub(crate) fn add_trade_good(refdata: &mut RefData) {
 }
 
 /// The character of `who`, a trader or a thief, calls a transport. It gets a scroll for
-/// that in a slot no test has anything in. The transport's unique id.
+/// that in a slot no test has anything in, and does it in a trader's suit, as a thief may
+/// only on a battlefield. The transport's unique id.
 pub(crate) fn call_transport(world: &mut World, who: (SessionId, u32)) -> u32 {
     const SLOT: u8 = 0x2C;
     let (session, uid) = who;
-    let player = world.player_mut(uid).unwrap();
-    player.character.bag.push(Item::one(SLOT, COW_SCROLL));
+    let character = &mut world.player_mut(uid).unwrap().character;
+    character.bag.push(Item::one(SLOT, COW_SCROLL));
+    let suit = vec![Item::one(SUIT_SLOT, SUITS[0])];
+    let wears = std::mem::replace(&mut character.equipment, suit);
     world.receive(session, 0x704C, vec![SLOT, 0xEC, 0x11].into());
+    world.player_mut(uid).unwrap().character.equipment = wears;
     let transport = world.mount(uid).unwrap().uid;
     frames(world, session);
     transport

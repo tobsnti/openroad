@@ -28,7 +28,7 @@ use crate::monster::Pace;
 use crate::refdata::{AttackSkill, MonsterRef};
 use crate::registrar::Registrar;
 use crate::tick::{steps, Stage};
-use crate::walk::{in_world, span};
+use crate::walk::distance;
 use crate::world::World;
 
 /// How near those of the party are that take a part of each hit [F OpenVSRO, e404152d5].
@@ -270,8 +270,8 @@ impl Shares {
 /// [`SHARED_WITHIN`] of it.
 fn others(world: &World, uid: u32) -> Vec<u32> {
     let character = |of: u32| &world.player(of).expect("it is in the game").character;
-    let place = |of: u32| in_world(character(of).position);
-    let near = |of: &u32| span(place(*of), place(uid)) <= SHARED_WITHIN;
+    let place = |of: u32| character(of).position;
+    let near = |of: &u32| distance(place(*of), place(uid)) <= SHARED_WITHIN;
     let mut others = world.hunters(uid);
     others.retain(|of| *of != uid && character(*of).hp > 0 && near(of));
     others
@@ -351,6 +351,7 @@ pub(super) fn hurt(world: &mut World, uid: u32, skill: u32, toll: Toll, by: u32)
             world.companion_mut(uid).expect("just seen").task = Task::Fights(by);
         }
         if toll.dealt > 0 {
+            world.companion_mut(uid).expect("just seen").hurt_by = by;
             world.tell_companion_hp(uid, BARS_SOURCE_DAMAGE);
         }
         return;

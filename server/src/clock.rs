@@ -21,6 +21,11 @@ pub fn unix_now() -> u64 {
     since.map_or(0, |d| d.as_secs())
 }
 
+/// The days since 1970-01-01, by UTC.
+pub fn today() -> u32 {
+    (unix_now() / 86_400) as u32
+}
+
 /// The game minutes of day 0 that are over at the server's start.
 const START: u64 = 8 * 60;
 

@@ -276,7 +276,7 @@ fn differing<'a, T: PartialEq>(was: &'a [T], now: &'a [T]) -> (&'a [T], &'a [T])
 }
 
 fn character_row(account: AccountId, c: &Character) -> Row {
-    let at = c.position;
+    let at = c.lasting_place();
     let mut row: Row = vec![
         c.id.into(),
         account.0.into(),
@@ -521,13 +521,8 @@ fn read_character(store: &(impl Store + ?Sized), row: &[Value]) -> Result<Charac
         hp: row.take()?,
         mp: row.take()?,
         inventory_size: row.take()?,
-        position: Position {
-            region: row.take()?,
-            x: row.take()?,
-            y: row.take()?,
-            z: row.take()?,
-            heading: row.take()?,
-        },
+        position: read_place(&mut row)?.facing(row.take()?),
+        outside: None,
         return_point: row.take()?,
         returned_from: read_saved_point(&mut row)?,
         died_at: read_saved_point(&mut row)?,
@@ -582,12 +577,11 @@ fn saved_point(point: Option<Position>) -> [Value; 4] {
 }
 
 fn read_saved_point(row: &mut Reader) -> Result<Option<Position>, String> {
-    let point = Position {
-        region: row.take()?,
-        x: row.take()?,
-        y: row.take()?,
-        z: row.take()?,
-        heading: 0,
-    };
+    let point = read_place(row)?;
     Ok((point.region != 0).then_some(point))
+}
+
+fn read_place(row: &mut Reader) -> Result<Position, String> {
+    let at = Position::at(row.take()?, row.take()?, row.take()?, row.take()?);
+    Ok(at)
 }

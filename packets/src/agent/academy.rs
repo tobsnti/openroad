@@ -241,9 +241,10 @@ pub enum AcademyUpdate {
     /// [`ACADEMY_REMOVED`].
     #[sro_packet(value = 3)]
     Left { member_id: u32, reason: u8 },
-    /// Who graduates hears it too. The client reads the last byte and does not use it.
+    /// Who graduates hears it too. `by_itself` is false of one that its leader has graduate
+    /// ([`AcademyForcedGraduationRequest`]); the client does not use it.
     #[sro_packet(value = 4)]
-    Graduated { member_id: u32, unk_u8_00: u8 },
+    Graduated { member_id: u32, by_itself: bool },
     #[sro_packet(value = 5)]
     Member {
         member_id: u32,
@@ -405,12 +406,12 @@ mod tests {
             &[3, 9, 0, 0, 0, 2],
             AcademyUpdate::Left { member_id, reason },
         );
-        let unk_u8_00 = 1;
+        let by_itself = true;
         check_update(
             &[4, 9, 0, 0, 0, 1],
             AcademyUpdate::Graduated {
                 member_id,
-                unk_u8_00,
+                by_itself,
             },
         );
         let notice = AcademyUpdate::Notice {

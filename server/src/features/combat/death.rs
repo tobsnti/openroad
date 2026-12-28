@@ -36,7 +36,6 @@ use crate::outfit::{is_robbed_by, rivals};
 use crate::question::{self, End, Question};
 use crate::refdata::Revival;
 use crate::registrar::{Phases, Registrar};
-use crate::store::Position;
 use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::values;
 use crate::world::{Phase, Reason, SessionId, World};
@@ -180,8 +179,8 @@ pub(super) fn die(world: &mut World, uid: u32, cause: u8) -> bool {
     player.character.hp = 0;
     player.dead = true;
     player.walk = None;
-    let at = player.character.position;
-    player.character.died_at = Some(Position { heading: 0, ..at });
+    let at = player.character.lasting_place();
+    player.character.died_at = Some(at.facing(0));
     let acting = attack::actions(world, uid) > 0;
     attack::stop(world, uid);
     recovery::stop(world, uid);

@@ -43,7 +43,13 @@ fn open(world: &mut World, session: SessionId, request: StallCreateRequest) -> R
     } else if world.rides(uid) {
         Err(IN_THE_SADDLE)
     } else {
-        Stall::new(request.title)
+        Stall::new(request.title).and_then(|stall| match world.silenced(uid) {
+            Some(told) => {
+                world.send(session, told);
+                Stall::new(plain_title(world, uid))
+            }
+            None => Ok(stall),
+        })
     };
     let opened = stall.map(|stall| {
         rise(world, uid);
@@ -63,6 +69,14 @@ fn open(world: &mut World, session: SessionId, request: StallCreateRequest) -> R
     };
     world.send(session, Packet::StallCreateResponse(answer));
     Ok(())
+}
+
+/// The title of who may not write one. The original adds one of eleven endings to the name, by
+/// chance [F OpenVSRO, e404152d5]; most of them are faces, so this server takes the one in words.
+fn plain_title(world: &World, uid: u32) -> String {
+    let owner = world.player(uid);
+    let owner = owner.expect("a character in the game has a player");
+    format!("{}'s Shop", owner.character.name)
 }
 
 /// 0x70B2.
