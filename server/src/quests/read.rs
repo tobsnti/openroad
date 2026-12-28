@@ -9,7 +9,7 @@ use sro_textdata::quest::{QuestRow, QuestTable};
 use sro_textdata::questreward::{QuestRewardItems, QuestRewardRow};
 use sro_textdata::{LoadError, Table};
 
-use super::{spelled, talk_key, Goal, Quest, Speech, Stack, Task, Text, Visit};
+use super::{Goal, Quest, Speech, Stack, Task, Text, Visit};
 use crate::tsv;
 
 /// The quests of `list` that the tables have, by their numbers, with the ways of
@@ -99,6 +99,7 @@ impl Tables<'_> {
         let mut described = self.text(row.description_key.as_deref())?.split("<br>");
         let times = described.find_map(times).or_else(|| times(often));
         let exp = |amount| u32::try_from(amount).map_err(|_| "it gives too much experience");
+        let contents = self.quests.contents(code).ok_or("it has no lines")?;
         let after = self.before(code);
         let items = self.gifts(id)?;
         if reward.selection > 0 {
@@ -128,6 +129,7 @@ impl Tables<'_> {
             code: code.to_owned(),
             level: row.required_level,
             times: times.ok_or_else(|| format!("how often is {often:?}"))?,
+            once: contents.once,
             npc,
             payer,
             texts: self.talk(code, entry.texts, way)?,
@@ -204,11 +206,13 @@ impl Tables<'_> {
             let line: u8 = line.parse().map_err(|_| format!("the line {line}"))?;
             let say =
                 |column| listed(column).map_or(Ok(Speech::new()), |said| self.speech(code, said));
+            let (says, last) = says.split_once('|').unwrap_or((says, "-"));
             let visit = Visit {
                 npc: self.npc(npc)?,
                 takes: self.parcel(takes)?,
                 gives: self.parcel(gives)?,
                 says: say(says)?,
+                last: say(last)?,
                 again: say(again)?,
                 no_room: say(no_room)?,
                 told: say(told)?,
@@ -236,17 +240,21 @@ impl Tables<'_> {
         Ok(parcel)
     }
 
-    /// What the texts of the quest `code` say with the numbers in `said`.
+    /// What is `said` of the quest `code` in a list: the numbers of its texts, 0 for
+    /// "Next", or the whole key of one.
     fn speech(&self, code: &str, said: &str) -> Result<Speech, String> {
-        let numbers = said.split('>').map(|number| number.parse().ok());
-        let speech: Option<Speech> = numbers.collect();
-        let there = |number: &u8| *number == 0 || self.has_text(code, *number);
-        let speech = speech.filter(|speech| speech.len() % 2 == 1 && speech.iter().all(there));
+        let key = |said: &str| match said.parse() {
+            Ok(0) => Some("SN_TALK_COMMON_NEXT".to_owned()),
+            Ok(number) => Some(talk_key(code, number)).filter(|key| self.has_text(key)),
+            Err(_) => Some(said.to_owned()).filter(|key| self.has_text(key)),
+        };
+        let speech: Option<Speech> = said.split('>').map(key).collect();
+        let speech = speech.filter(|speech| speech.len() % 2 == 1);
         speech.ok_or_else(|| format!("its NPC does not say {said}"))
     }
 
-    fn has_text(&self, code: &str, number: u8) -> bool {
-        self.texts.get(&talk_key(code, number)).is_some()
+    fn has_text(&self, key: &str) -> bool {
+        self.texts.get(key).is_some()
     }
 
     fn goals(
@@ -308,13 +316,15 @@ impl Tables<'_> {
         }
         let mut rarities = Vec::new();
         let monsters: Result<Vec<_>, _> = match listed {
-            Some(codes) => {
-                let codes = codes.split('/').map(|code| {
-                    let (code, rarity) = rarity(code)?;
+            Some(groups) => {
+                let groups = groups.split('/').map(|group| {
+                    let (codes, rarity) = rarity(group)?;
                     rarities.push(rarity);
-                    self.monster(code)
+                    let monsters: Result<Vec<_>, _> =
+                        codes.split('+').map(|code| self.monster(code)).collect();
+                    Ok(monsters?.concat())
                 });
-                codes.collect()
+                groups.collect()
             }
             None => {
                 let named = self.hunted(row)?;
@@ -408,7 +418,7 @@ impl Tables<'_> {
             return texts.map_err(|_| format!("the list has {listed} for its texts"));
         }
         let there: Vec<u8> = (1..=9)
-            .filter(|number| self.has_text(code, *number))
+            .filter(|number| self.has_text(&talk_key(code, *number)))
             .collect();
         let empty_handed = way.map(|visit| visit.takes.is_empty());
         let texts = match (empty_handed, &there[..]) {
@@ -434,7 +444,7 @@ impl Tables<'_> {
         };
         let one = |number| match number {
             0 => Speech::new(),
-            number => vec![number],
+            number => vec![talk_key(code, number)],
         };
         let texts = texts.map(|texts| texts.map(one));
         texts.ok_or_else(|| format!("its NPC has the texts {there:?}"))
@@ -525,6 +535,17 @@ impl Tables<'_> {
     }
 }
 
+/// The key of the text `number` of the quest `code`.
+fn talk_key(code: &str, number: u8) -> String {
+    format!("SN_TALK_{}_{number:02}", spelled(code))
+}
+
+/// How the texts and the items of the quest `code` spell its name: that of one NPC in
+/// another way than the quests that it gives.
+fn spelled(code: &str) -> String {
+    code.replace("BAEKRYOUNG", "BAEKRYEONG")
+}
+
 /// The number at the end of a code name, of which it is the `rest`.
 fn number(rest: &str) -> Option<u8> {
     rest.strip_prefix('_')?.parse().ok()
@@ -557,16 +578,16 @@ pub(super) fn times(text: &str) -> Option<u8> {
     }
 }
 
-/// What the list has for a monster: its code name and, after a `=`, the rarity
-/// that it must have.
+/// What the list has for a group of monsters: their code names and, after a `=`, the
+/// rarity that they must have.
 fn rarity(listed: &str) -> Result<(&str, Option<u8>), String> {
-    let Some((code, rarity)) = listed.split_once('=') else {
+    let Some((codes, rarity)) = listed.split_once('=') else {
         return Ok((listed, None));
     };
     match rarity {
-        "normal" => Ok((code, Some(0))),
-        "champion" => Ok((code, Some(1))),
-        "giant" => Ok((code, Some(4))),
+        "normal" => Ok((codes, Some(0))),
+        "champion" => Ok((codes, Some(1))),
+        "giant" => Ok((codes, Some(4))),
         _ => Err(format!("no monster is {rarity}")),
     }
 }

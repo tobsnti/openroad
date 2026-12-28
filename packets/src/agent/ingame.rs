@@ -26,6 +26,7 @@
 use std::io::Read;
 
 use crate::agent::cursor::{put_string, Cursor};
+use crate::agent::guild_war::GuildWarStartRequest;
 use crate::region::is_dungeon;
 use crate::Message;
 use byteorder::ReadBytesExt;
@@ -547,6 +548,8 @@ pub const BARS_SOURCE_REGEN: u16 = 0x10;
 pub const BARS_SOURCE_LEVEL_UP: u16 = 0x80;
 /// The ailments changed: a burn began or ended [V capture, peer vSRO].
 pub const BARS_SOURCE_BAD_STATUS: u16 = 0x100;
+/// What the guard of a town takes off a murderer [F OpenVSRO, e404152d5].
+pub const BARS_SOURCE_GUARD: u16 = 0x400;
 
 /// [`EntityBarsUpdate::flag`] bits — the body carries one block per set bit.
 pub const BARS_FLAG_HP: u8 = 0x01;
@@ -1012,6 +1015,20 @@ pub struct WeatherUpdate {
 pub const WEATHER_CLEAR: u8 = 1;
 pub const WEATHER_RAIN: u8 = 2;
 pub const WEATHER_SNOW: u8 = 3;
+
+/// 0x34BA — server → client: an event of the whole server began or is over
+/// `[F OpenVSRO, e404152d5: CNetProcessIn::OnEventState]`. The original client knows
+/// its events by `eventdata.txt`, which has none in the user's data, and only does
+/// something for [`SNOW_EVENT`]. No capture has it.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Copy, Debug, PartialEq)]
+pub struct ServerEventUpdate {
+    pub event: u32,
+    /// 1 while it runs, 0 when it is over.
+    pub state: u8,
+}
+
+/// It snows everywhere as long as this event runs.
+pub const SNOW_EVENT: u32 = 1;
 
 /// 0x3077 — CharacterFinished: the join-time cooldown replay. Two
 /// count-prefixed lists — item cooldowns then skill cooldowns, keyed by ref-id
@@ -3032,6 +3049,9 @@ pub const STATE_KIND_MOTION: u8 = 1;
 /// [`EntityStateUpdate::kind`]: the entity's body state changed (invisibility,
 /// invincibility, stealth, berserk — skrillax `UpdatedState::Body`).
 pub const STATE_KIND_BODY: u8 = 4;
+/// [`EntityStateUpdate::kind`]: the character has another
+/// [`Mark`](crate::agent::murder::Mark) [F OpenVSRO, e404152d5].
+pub const STATE_KIND_MURDER: u8 = 7;
 /// Life-state values (kind 0).
 pub const LIFE_STATE_ALIVE: u8 = 1;
 pub const LIFE_STATE_DEAD: u8 = 2;
@@ -3769,7 +3789,11 @@ impl CharacterDied {
     pub const JOB: u8 = 1;
     /// In a fight of capes, in an arena or in a flag world.
     pub const FREE_BATTLE: u8 = 2;
+    /// By another character that was no enemy of its.
+    pub const CHARACTER: u8 = 3;
     pub const MONSTER: u8 = 4;
+    /// By a member of a guild that is at war with its own.
+    pub const GUILD_WAR: u8 = 5;
 }
 
 /// 0x30D2 — server → client: the local character's state board, 32 slots.
@@ -3897,7 +3921,7 @@ impl TryFrom<Bytes> for ReceiveExperience {
                 return Err(SerializationError::IoError(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
                     "0x3056: neither nothing nor the u16 of stat points left",
-                )))
+                )));
             }
         };
         Ok(ReceiveExperience {
@@ -3943,6 +3967,8 @@ pub const PETITION_RESURRECTION: u8 = 4;
 pub const PETITION_GUILD: u8 = 5;
 pub const PETITION_UNION: u8 = 6;
 pub const PETITION_ACADEMY: u8 = 9;
+/// [F OpenVSRO, e404152d5]
+pub const PETITION_GUILD_WAR: u8 = 10;
 
 /// `SRParty.Setup` flags carried by the two party petitions.
 pub const PARTY_SETUP_EXP_SHARED: u8 = 1;
@@ -3967,9 +3993,23 @@ pub struct InvitePetition {
     /// Academy petitions only: a string `[V original handler]`; what it names
     /// is [U].
     pub academy_text: Option<String>,
+    /// Guild war petitions only: the guild that declares the war, and its terms
+    /// [F OpenVSRO, e404152d5].
+    pub war: Option<GuildWarStartRequest>,
 }
 
 impl InvitePetition {
+    /// What every kind says. A party, an academy and a war say more.
+    pub fn new(petition: u8, unique_id: u32) -> Self {
+        Self {
+            petition,
+            unique_id,
+            setup: None,
+            academy_text: None,
+            war: None,
+        }
+    }
+
     pub fn is_party(&self) -> bool {
         matches!(
             self.petition,
@@ -4021,12 +4061,7 @@ impl TryFrom<Bytes> for InvitePetition {
         let mut r = Reader::new(&value);
         let petition = r.u8()?;
         let unique_id = r.u32()?;
-        let mut invite = InvitePetition {
-            petition,
-            unique_id,
-            setup: None,
-            academy_text: None,
-        };
+        let mut invite = InvitePetition::new(petition, unique_id);
         // the setup byte is party-only; tolerate its absence rather than fail
         if invite.is_party() {
             invite.setup = r.u8().ok();
@@ -4034,6 +4069,9 @@ impl TryFrom<Bytes> for InvitePetition {
         if petition == PETITION_ACADEMY {
             let len = r.u16()? as usize;
             invite.academy_text = Some(String::from_utf8_lossy(r.take(len)?).into_owned());
+        }
+        if petition == PETITION_GUILD_WAR {
+            invite.war = Some(GuildWarStartRequest::read_from(&mut &value[r.pos..])?);
         }
         Ok(invite)
     }
@@ -4050,6 +4088,9 @@ impl From<InvitePetition> for Bytes {
         if let Some(text) = p.academy_text {
             buf.put_u16_le(text.len() as u16);
             buf.extend_from_slice(text.as_bytes());
+        }
+        if let Some(war) = p.war {
+            war.serialize_to(&mut buf);
         }
         buf.freeze()
     }

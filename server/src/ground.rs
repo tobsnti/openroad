@@ -717,8 +717,7 @@ fn placed(point: Point, like: Position) -> Position {
 /// The place of `object`. What stands there faces as the map says [F OpenVSRO, e404152d5].
 fn place_of(object: &NamedObject) -> Position {
     let [x, y, z] = object.position;
-    let heading = (object.yaw / TAU * 65_536.0) as i32 as u16;
-    Position::at(object.region, x, y, z).facing(heading)
+    Position::at(object.region, x, y, z).facing((object.yaw / TAU * 65_536.0) as i32 as u16)
 }
 
 #[cfg(test)]

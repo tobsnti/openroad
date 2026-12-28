@@ -576,16 +576,16 @@ fn buff_of(world: &World, uid: u32, attack: Attack) -> Option<Buff> {
 
 /// Where the target of `uid`'s `attack` is, and what the two bodies add to a reach, if it is
 /// there, alive and one to be aimed at: one that `uid` may attack
-/// ([`target::aim`]), or for a buff a character of its party, or any other that is no
-/// foe unless it wants one of the party, but `uid` only for a buff that goes on its
-/// caster. What raises the dead may be aimed at the living too, for nothing
+/// ([`target::aim`]), or for a buff a character of its party, or any other that it does not
+/// shun ([`World::shuns`]) unless it wants one of the party, but `uid` only for a buff that
+/// goes on its caster. What raises the dead may be aimed at the living too, for nothing
 /// [F OpenVSRO, e404152d5].
 fn aim(world: &World, uid: u32, attack: Attack) -> Option<(Position, f32)> {
     let Some(buff) = buff_of(world, uid, attack) else {
         return target::aim(world, uid, attack.target?, attack.skill);
     };
     let target = attack.target.filter(|t| *t != uid || buff.on_caster)?;
-    let friend = !buff.party_only && !world.foes(uid, target);
+    let friend = !buff.party_only && !world.shuns(uid, target);
     let theirs = friend || world.comrades(uid).contains(&target);
     let character = &world.player(target)?.character;
     let able = character.hp > 0 || buff.revives.is_some();
@@ -863,10 +863,9 @@ fn reached(
     reached
 }
 
-/// Whom `uid` may attack ([`target::barred`]) in `area` ([`covers`]) of `skill`, which it
-/// casts on `target`, nobody once that is dead. Another floor
-/// shelters them, a wall does not: the original looks for one only on the way to the
-/// target, before the cast. A chain takes the nearest first. Otherwise the original goes
+/// Whom an attack of `uid` takes in ([`target::taken_in`]) in `area` ([`covers`]) of `skill`,
+/// which it casts on `target`, nobody once that is dead. Another floor shelters them, a wall
+/// does not: the original looks for one only on the way to the target, before the cast. A chain takes the nearest first. Otherwise the original goes
 /// by the cells of its map [F OpenVSRO, e404152d5], this server by their uids, so where
 /// more stand in the area than the skill hits, it may hit others.
 fn around(
@@ -889,7 +888,7 @@ fn around(
             && on_one_floor(from, at)
             && covers(area, skill.reach, way, in_world(at), radius)
             // Asked last: it goes through the party of `uid`.
-            && target::barred(world, uid, Some(other)).is_none()
+            && target::taken_in(world, uid, other)
     });
     let mut around: Vec<_> = around.collect();
     if area.shape == Shape::Chain {
