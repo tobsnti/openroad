@@ -24,10 +24,10 @@ use crate::plugins::hud::community::model::CommunityState;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
 use crate::plugins::hud::inventory::model::InventoryState;
-use crate::plugins::hud::inventory::ui::DragGhost;
+use crate::plugins::hud::inventory::ui::{DragGhost, Wearer};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
+use crate::plugins::hud::slot::{over_slot, SlotMark, StackCount, SLOT_SIZE};
 use crate::plugins::hud::underbar::carry::{Carry, SlotDrag};
 use crate::plugins::hud::underbar::cast::SlotUse;
 use crate::plugins::hud::underbar::menu_popup;
@@ -465,6 +465,7 @@ fn spawn_slot_icon(
             Pickable::IGNORE,
         ));
     });
+    cell.spawn(SlotMark::default());
     cell.spawn(StackCount::default());
 }
 
@@ -886,6 +887,34 @@ pub fn count_stacks(
     }
     for children in &special_cells {
         write(children, quickslots.special);
+    }
+}
+
+/// Marks a piece of equipment as it is marked in the bag.
+pub fn mark_slots(
+    quickslots: Res<QuickSlots>,
+    inventories: Query<&Inventory, With<Player>>,
+    wearer: Wearer,
+    cells: Query<(&UbSlotCell, &Children)>,
+    special_cells: Query<&Children, With<UbSpecialSlotCell>>,
+    mut marks: Query<&mut SlotMark>,
+) {
+    let Ok(inventory) = inventories.single() else {
+        return;
+    };
+    let cells = cells
+        .iter()
+        .map(|(cell, children)| (quickslots.visible(cell.0), children));
+    let special = special_cells
+        .iter()
+        .map(|children| (quickslots.special, children));
+    for (action, children) in cells.chain(special) {
+        let slot = match action {
+            Some(SlotAction::Item { ref_id }) => inventory.slot_of(ref_id),
+            _ => None,
+        };
+        let item = slot.and_then(|slot| inventory.get(slot));
+        wearer.mark(item, inventory).put(children, &mut marks);
     }
 }
 

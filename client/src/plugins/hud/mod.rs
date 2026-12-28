@@ -99,6 +99,7 @@ pub mod window_order;
 pub mod window_positions;
 pub mod world_anchor;
 pub mod world_map;
+pub mod worn_gear;
 
 use bevy::prelude::*;
 
@@ -217,6 +218,7 @@ impl Plugin for HudPlugin {
                 combo_box::ComboBoxPlugin,
                 consignment::ConsignmentPlugin,
                 page_strip::PageStripPlugin,
+                worn_gear::WornGearPlugin,
             ),
             (
                 // What serves all windows and is none itself.

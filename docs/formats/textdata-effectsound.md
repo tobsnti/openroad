@@ -67,7 +67,8 @@ The UI rows are the ones a client can use before any game world exists:
 | `SND_ERROR` | `Error.wav` | 80 |
 | `SND_ELIXIR_USE` | `Elixir_Use.wav` | 50 |
 | `SND_ELIXIR_SUCCESS/_FAILURE/_DESTROY` | `Elixir_Suc/Fail/Des.wav` | 100 |
-| `SND_REPAIR` | `itRepair_a/b/c.wav` | 80 |
+| `SND_REPAIR` / `SND_REVIVE` | `itRepair_a/b/c.wav` / `itRevive.wav` | 80 |
+| `SND_EQDANGER` / `SND_EQBREAK` | `itembreak.wav` / `Itemdanger.wav` | 80 |
 
 The per-row `volume` is the number a call site cannot invent, and it is why the
 table has to be loaded rather than hard-coding paths where sounds are played.
