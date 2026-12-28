@@ -28,7 +28,7 @@ use packets::agent::pet::PetStateUpdate;
 use packets::Packet;
 
 use crate::clock::unix_now;
-use crate::registrar::{Assault, Guilt, Registrar};
+use crate::registrar::{Assault, Death, Guilt, Registrar};
 use crate::store::Character;
 use crate::world::World;
 
@@ -80,16 +80,17 @@ fn guilt(world: &World, uid: u32) -> Guilt {
     Guilt { mark, points }
 }
 
-/// Whether the character `target` brought it on itself to be killed by the character `by`.
-fn provoked(world: &World, by: u32, target: u32) -> bool {
-    let grown = |uid| character(world, uid).level >= GROWN;
+/// Whether the character `target` of `level` brought it on itself to be killed by the character
+/// `by`.
+fn provoked(world: &World, by: u32, target: u32, level: u8) -> bool {
     let outlaw = quarrels::has(world, target) || world.is_murderer(target);
-    outlaw && grown(by) && grown(target)
+    outlaw && character(world, by).level.min(level) >= GROWN
 }
 
 /// An assaulter has to be aimed at by who has a clean slate itself.
 fn assault(world: &World, by: u32, target: u32) -> Assault {
-    if provoked(world, by, target) || quarrels::with(world, by, target) {
+    let [level, other_level] = [by, target].map(|uid| character(world, uid).level);
+    if provoked(world, by, target, other_level) || quarrels::with(world, by, target) {
         let marks = [by, target].map(|uid| world.guilt(uid).mark);
         return match marks {
             [Mark::None, Mark::Assaulter] => Assault::Aimed,
@@ -97,9 +98,9 @@ fn assault(world: &World, by: u32, target: u32) -> Assault {
         };
     }
     let crimes = crimes::of(world, character(world, by).id);
-    if character(world, by).level < GROWN {
+    if level < GROWN {
         Assault::Barred(TOO_LOW)
-    } else if character(world, target).level < GROWN {
+    } else if other_level < GROWN {
         Assault::Barred(OTHER_TOO_LOW)
     } else if crimes.points >= crimes::MOST_POINTS {
         Assault::Barred(TOO_MANY_POINTS)
@@ -140,19 +141,24 @@ fn marked(world: &mut World, uid: u32, change: impl FnOnce(&mut World)) {
     }
 }
 
-/// The character `uid` died by `by`, which atones for some of what it did. If that is a
-/// character and no foe, it is a murderer, unless `uid` brought it on itself or it is dead too.
-fn died(world: &mut World, uid: u32, by: u32, cause: u8) {
+/// The death of a character atones for some of what it did. Who killed it is a murderer if it
+/// is a character and no foe, unless the dead brought it on itself or it is dead too.
+fn died(world: &mut World, death: Death) {
+    let Death {
+        uid,
+        by,
+        cause,
+        level,
+    } = death;
     let atoned = match cause {
         CharacterDied::MONSTER => 600,
         CharacterDied::CHARACTER => 200,
         _ => return,
     };
     let lives = world.player(by).is_some_and(|by| !by.dead);
-    if cause == CharacterDied::CHARACTER && lives && !provoked(world, by, uid) {
+    if cause == CharacterDied::CHARACTER && lives && !provoked(world, by, uid, level) {
         let now = unix_now();
-        let [own, other] = [by, uid].map(|uid| character(world, uid).level);
-        let below = own.saturating_sub(other);
+        let below = character(world, by).level.saturating_sub(level);
         crimes::settle(world, by, |crimes| crimes.murdered(below, now));
     }
     crimes::atones(world, uid, atoned);

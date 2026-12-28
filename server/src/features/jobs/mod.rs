@@ -23,8 +23,8 @@ use packets::agent::job::{job_error, Job, JobProgress};
 
 #[cfg(test)]
 pub(crate) use {
-    earnings::testing::earned, experience::testing::has_job, reward::testing::pot,
-    safe_trade::testing::trades_safely,
+    alias::testing::goes_by, earnings::testing::earned, experience::testing::has_job,
+    reward::testing::pot, safe_trade::testing::trades_safely,
 };
 
 use self::earnings::Earnings;

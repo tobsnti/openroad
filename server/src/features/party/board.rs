@@ -11,6 +11,7 @@
 
 use std::collections::BTreeMap;
 
+use packets::agent::job::Job;
 use packets::agent::party::{
     PartyMatchCreationRequest, PartyMatchCreationResponse, PartyMatchDeleteRequest,
     PartyMatchDeleteResponse, PartyMatchEditedRequest, PartyMatchEditedResponse, PartyMatchEntry,
@@ -24,6 +25,7 @@ use super::codes::*;
 use super::member::Member;
 use super::roster::{self, party_of, MIN_LEVEL};
 use crate::clock::unix_now;
+use crate::outfit::job_of;
 use crate::registrar::{Phases, Registrar};
 use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::world::{Reason, SessionId, World};
@@ -49,8 +51,16 @@ const LIFETIME: u64 = 60 * 60 * STEPS_PER_SECOND;
 /// unknown [U]: far more than anybody types, and a page of them fits a frame.
 const MAX_TITLE: usize = 1024;
 
-/// The purposes for characters with a job, which no one has here yet.
-const FOR_JOBS: [u8; 2] = [PARTY_PURPOSE_TRADER, PARTY_PURPOSE_THIEF];
+/// Whether an entry may be for `purpose` when it is of somebody who wears the suit of `job`,
+/// and whether such a one may apply for it: traders and hunters have a purpose of their own, so
+/// do thieves, and the others are for who wears none [F OpenVSRO, e404152d5].
+pub(super) fn fits(purpose: u8, job: Option<Job>) -> bool {
+    match job {
+        Some(Job::Trader | Job::Hunter) => purpose == PARTY_PURPOSE_TRADER,
+        Some(Job::Thief) => purpose == PARTY_PURPOSE_THIEF,
+        None => ![PARTY_PURPOSE_TRADER, PARTY_PURPOSE_THIEF].contains(&purpose),
+    }
+}
 
 /// The entries by their numbers, which count up apart from the parties'
 /// [V capture, peer vSRO: entry 5 of party 9].
@@ -63,7 +73,7 @@ struct Board {
 pub(super) struct Entry {
     owner: Owner,
     setup: u8,
-    purpose: u8,
+    pub purpose: u8,
     pub level_min: u8,
     pub level_max: u8,
     title: String,
@@ -159,7 +169,7 @@ fn owner(world: &World, uid: u32, request: &PartyMatchCreationRequest) -> Result
         None if own.is_some() || asked(world, uid) => return Err(RECORD_DUPLICATE),
         None if me.level < MIN_LEVEL => return Err(TOO_LOW_CREATOR_LEVEL),
         Some((_, place)) if place != 0 => return Err(NOT_LEADER),
-        _ if FOR_JOBS.contains(&request.purpose) => return Err(WRONG_JOB),
+        _ if !fits(request.purpose, me.job) => return Err(WRONG_JOB),
         _ => {}
     }
     let Some((number, _)) = party else {
@@ -210,7 +220,7 @@ fn change(
 
 fn may_change(world: &World, uid: u32, request: &PartyMatchEditedRequest) -> Result<(), u16> {
     let entry = led(world, uid, request.party_number)?;
-    if FOR_JOBS.contains(&request.purpose) {
+    if !fits(request.purpose, job_of(world, uid)) {
         return Err(WRONG_JOB);
     }
     match entry.setup == request.setup {

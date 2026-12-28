@@ -11,7 +11,7 @@
 //! window is a protocol act (0x7084) rather than a UI hide.
 //!
 //! Staging our own items and gold is not an exchange opcode at all: it rides
-//! 0x7034/0xB034 sub-ops 4/5/13 (`super::offer`). The server answers an item
+//! 0x7034/0xB034 sub-ops 4/5/13 (`hud::exchange::offer`). The server answers an item
 //! put in or taken back with the whole list of our side in 0x308C, and gold in
 //! 0xB034.
 //!
@@ -72,7 +72,7 @@ pub struct ExchangeSession {
 }
 
 impl ExchangeSession {
-    pub(super) fn new(partner_unique_id: u32) -> Self {
+    pub(crate) fn new(partner_unique_id: u32) -> Self {
         ExchangeSession {
             partner_unique_id,
             ..default()
@@ -393,7 +393,7 @@ pub fn on_invite_response(
 }
 
 #[cfg(test)]
-pub(super) mod test {
+pub(crate) mod test {
     use std::collections::HashMap;
 
     use super::*;

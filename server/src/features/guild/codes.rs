@@ -20,6 +20,8 @@ pub(super) const NO_SUCH_WAR: u16 = 2;
 pub(super) const WAR_ON_ONESELF: u16 = 3;
 /// The guild, or who gives, would have more points than the original counts.
 pub(super) const TOO_MANY_POINTS: u16 = 2;
+/// Only the master of a guild uses the item, and only if the guild's level is high enough.
+pub(super) const NOT_QUALIFIED: u16 = 0x18BC;
 /// The target has an occupation: a trade, a stall, an NPC.
 pub(super) const TARGET_BUSY: u16 = 0x4C06;
 pub(super) const TOO_LOW_CREATOR_LEVEL: u16 = 0x4C0A;
@@ -63,7 +65,14 @@ pub(super) const NOT_IN_THE_UNION: u16 = 0x4C30;
 pub(super) const NOT_ENOUGH_GOLD_TO_RISE: u16 = 0x4C31;
 /// The guild has too few for the next level, or a member for its gift.
 pub(super) const NOT_ENOUGH_POINTS: u16 = 0x4C32;
+/// The master was in the game in the last 45 days, or is.
+pub(super) use packets::agent::guild_leadership::GUILD_ELECTION_NOT_VOTE_TIME as MASTER_WAS_THERE;
 pub(super) const CANT_EXPEL_ONESELF: u16 = 0x4C36;
+/// The client has no text for it.
+pub(super) const ELECTION_RUNS: u16 = 0x4C37;
+/// Who is on the list of an election stays in the guild until it is over.
+pub(super) const CANT_LEAVE_ELECTION: u16 = 0x4C38;
+pub(super) const CANT_EXPEL_FROM_ELECTION: u16 = 0x4C39;
 pub(super) const AT_WAR_ALREADY: u16 = 0x4C3A;
 /// The target left a guild less than three days ago.
 pub(super) const PENALTY: u16 = 0x4C3D;
@@ -90,9 +99,18 @@ pub(super) const RIGHT_IN_USE: u16 = 0x4C4C;
 pub(super) const NICKNAME_NOT_ALLOWED: u16 = 0x4C4D;
 /// The client has no text for it.
 pub(super) const TOO_LOW_FOR_NICKNAMES: u16 = 0x4C51;
+/// The target wears the suit of a job.
+pub(super) const TARGET_IN_SUIT: u16 = 0x4C56;
+pub(super) const FOUNDER_IN_SUIT: u16 = 0x4C57;
 pub(super) const STAKE_TOO_HIGH: u16 = 0x4C5E;
 /// The master of the other guild is not in the game, or too far away.
 pub(super) const MASTER_NOT_NEAR: u16 = 0x4C60;
+
+// Those of 0xB106 and 0xB107.
+/// The client has no text for it.
+pub(super) const NO_SUCH_ELECTION: u16 = 0x5006;
+/// Who votes, or whom it votes for.
+pub(super) const NOT_ON_THE_LIST: u16 = 0x5008;
 
 /// A line to the union of who is in no guild, in 0xB025.
 pub(super) const NO_GUILD_TO_TALK_TO: u16 = 0x200B;

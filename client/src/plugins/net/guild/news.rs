@@ -149,3 +149,31 @@ pub const NICKNAMED: Row = Row(
     "UIIT_MSG_GUILD_NAME_GRANT_RESULT",
     "You have designated [%s]as [%s].",
 );
+/// Who comes into the game while the guild elects a master.
+pub const ELECTION_RUNS: Row = Row(
+    Shown::Alarm,
+    "UIIT_CTL_MASTERRELEASE_NOTICE",
+    "Vote for a leader is in progress.",
+);
+/// To who started it.
+pub const ELECTION_BEGAN: Row = Row(
+    Shown::Alarm,
+    "UIIT_MSG_MRELEASE_VOTING",
+    "The voting for the leader has just started.",
+);
+pub const NOT_VOTE_TIME: Row = Row(
+    Shown::Alarm,
+    "UIIT_MSG_MRELEASEERR_NOTVOTETIME",
+    "Elections cannot be called during this period.",
+);
+/// The guild, and its new master.
+pub const ELECTED: Row = Row(
+    Shown::Alarm,
+    "UIIT_MSG_MRELEASE_BEELETED",
+    "[%s] Guild's new Guildmaster is now [%s]",
+);
+pub const NOBODY_ELECTED: Row = Row(
+    Shown::Alarm,
+    "UIIT_MSG_MRELEASE_BROKEN",
+    "The election of the leader has been cancelled due to inability to satisfy requirements.",
+);

@@ -1,8 +1,6 @@
 //! What the window of the item mall shows: its tabs, their goods, and what the
 //! player reserved to buy later. All of it comes from the user's own tables.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use bevy::prelude::*;
 use packets::agent::character_data::ItemClassResolver;
 use packets::agent::mall::MallBuyRequest;
@@ -123,10 +121,9 @@ pub fn good_at(tables: &Tables, group: u16, place: Place) -> Option<&ShopGood> {
     tab.goods.iter().find(|good| good.slot == place.slot)
 }
 
-/// All that the mall sells now, in the order of its shops, tabs and slots.
-pub fn offers(tables: &Tables) -> Vec<Offer> {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH);
-    let now = since.map_or(0, |since| since.as_secs());
+/// All that the mall sells at `now`, by the server's clock, in the order of its shops, tabs and
+/// slots.
+pub fn offers(tables: &Tables, now: u64) -> Vec<Offer> {
     let mut offers = Vec::new();
     for (shop, code) in (0_u8..).zip(&tables.mall.shops) {
         for (tab, goods) in (0_u8..).zip(tabs(tables, code)) {
@@ -313,8 +310,11 @@ pub(crate) mod tests {
         }
     }
 
+    /// 2011-03-13, after the winter of the pine.
+    const SPRING: u64 = 1_300_000_000;
+
     fn names(state: &ItemMallState, tables: &Tables) -> Vec<(Option<String>, Vec<String>)> {
-        let offers = offers(tables);
+        let offers = offers(tables, SPRING);
         let lists = on_page(state, tables, &offers).into_iter();
         let named = lists.map(|(heading, goods)| {
             let goods = goods.iter().map(|offer| offer.name.clone());
@@ -326,7 +326,7 @@ pub(crate) mod tests {
     #[test]
     fn the_mall_sells_what_its_tables_say() {
         let tables = mall();
-        let offers = offers(&tables);
+        let offers = offers(&tables, SPRING);
         let [chat, scroll] = &offers[..] else {
             panic!("the pine is out of season: {offers:?}");
         };
@@ -347,7 +347,7 @@ pub(crate) mod tests {
     #[test]
     fn a_tab_is_there_for_what_is_sold() {
         let tables = mall();
-        let tabs = main_tabs(&tables, &offers(&tables));
+        let tabs = main_tabs(&tables, &offers(&tables, SPRING));
         let shown = tabs.into_iter().map(|tab| (tab.text_key, tab.lists));
         let community = ("SN_COMMUNITY".to_owned(), Page::Shop { shop: 1, tab: 0 });
         let recommended = ("GOOD".to_owned(), Page::List(8));

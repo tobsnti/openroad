@@ -1,13 +1,10 @@
 //! Item hover tooltip.
 //!
-//! This panel is an **openroad design**, not the original's
-//! `GDR_HELPBUBBLEWND` (`ginterface.txt:337`/`:358`, `CIFHelperBubbleWindow`,
-//! `Rect="0,0,120,120"`): its chrome, colors, 230 px width and
-//! `hovered_slot` trigger are ours, because a 100x100 text box cannot hold an
-//! item stat readout and the original's bubble carries no data at all
-//! (`HelpString` is empty on all 302 `CIFSlotWithHelp` declarations, so its
-//! content path is code-side and unrecoverable from the archive). Grade this
-//! file as our item-stat panel, not against `docs/re/ui/help-tooltip-widget.md`.
+//! Its rows are those of the original's `GDR_HELPBUBBLEWND`
+//! (`ginterface.txt:337`, `CIFHelperBubbleWindow`), which says there what an
+//! item is: `FontIndex` 0, 18 high, and the bubble as wide as the widest of
+//! them [F OpenVSRO, e404152d5]. The chrome, the colors, the bold name and the
+//! `hovered_slot` trigger are an **openroad design**.
 //!
 //! Idea: a single hidden panel (own root, above the window) is rebuilt when
 //! `InventoryState.hovered_slot` changes and follows the cursor clamped to
@@ -15,6 +12,7 @@
 //! [`white_texts`]'s.
 
 use bevy::prelude::*;
+use bevy::text::LineHeight;
 use bevy::ui::UiTargetCamera;
 use bevy::window::PrimaryWindow;
 
@@ -23,6 +21,7 @@ use packets::agent::character_data::{
     COS_STATE_SUMMONED,
 };
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::textdata::itemdata::{ItemDataRow, SealTier};
 use crate::assets::textdata::magicoption::{MagicOptionRow, REPAIRS};
 use crate::assets::FontAssets;
@@ -36,7 +35,7 @@ use crate::plugins::hud::inventory::ui::{
 };
 use crate::plugins::hud::inventory::white_values::{white_texts, DURABILITY};
 use crate::plugins::hud::layer;
-use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::storage::model::StorageHoveredItem;
 use crate::plugins::hud::store::model::StoreHover;
 use crate::plugins::hud::store::ui::priced;
@@ -49,6 +48,7 @@ use crate::plugins::textdata::{
 #[derive(Component)]
 pub struct InventoryTooltipRoot;
 
+const ROW_H: f32 = 18.0;
 /// Cursor offset and screen margin of the tooltip.
 const CURSOR_OFFSET: f32 = 18.0;
 const SCREEN_MARGIN: f32 = 4.0;
@@ -90,10 +90,8 @@ pub fn spawn_tooltip(commands: &mut Commands, _asset_server: &AssetServer, camer
             position_type: PositionType::Absolute,
             left: Val::Px(0.0),
             top: Val::Px(0.0),
-            max_width: Val::Px(230.0 * s),
             flex_direction: FlexDirection::Column,
             padding: UiRect::all(Val::Px(6.0 * s)),
-            row_gap: Val::Px(1.0 * s),
             border: UiRect::all(Val::Px(1.0)),
             ..default()
         },
@@ -275,26 +273,27 @@ pub fn refresh_tooltip(
     root_commands.despawn_related::<Children>();
     root_commands.with_children(|panel| {
         for (i, (text, color)) in lines.into_iter().enumerate() {
-            // The first line is the item name: bold, larger, with a gap before
-            // the stats block below it. The bold comes from the UI face's own
-            // `wght` axis rather than a second font file — Arimo is variable,
+            // The first line is the item name. Its bold comes from the UI face's
+            // own `wght` axis rather than a second font file — Arimo is variable,
             // so one face covers both weights (see `BUNDLED_FALLBACK_FACE`).
-            let (weight, size, margin) = if i == 0 {
-                (FontWeight::BOLD, 9.5 * s, UiRect::bottom(Val::Px(4.0 * s)))
+            let weight = if i == 0 {
+                FontWeight::BOLD
             } else {
-                (FontWeight::NORMAL, 7.5 * s, UiRect::ZERO)
+                FontWeight::NORMAL
             };
             panel.spawn((
                 Text::new(text),
                 TextFont {
                     font: fonts.two.clone().into(),
-                    font_size: FontSize::Px(size),
+                    font_size: FontSize::Px(text_px(font_index_px(0), s)),
                     weight,
                     ..default()
                 },
+                LineHeight::Px(ROW_H * s),
+                TextLayout::no_wrap(),
                 TextColor(color),
                 Node {
-                    margin,
+                    height: Val::Px(ROW_H * s),
                     ..default()
                 },
                 Pickable::IGNORE,
@@ -343,7 +342,7 @@ pub fn position_tooltip(
 /// The line itself does not change — the original states requirements as plain
 /// facts and so do we. Only which of them are the *reason* the item is greyed
 /// out is new information, and colour is what carries it without adding a
-/// sentence to a panel that is already 230 px wide.
+/// sentence.
 fn criteria_color(met: bool) -> Color {
     if met {
         TEXT_COLOR
@@ -1008,6 +1007,20 @@ mod test {
             .hovered_slot = None;
         app.update();
         assert_eq!(tooltip_state(&app, root).0, Visibility::Hidden);
+    }
+
+    /// As large as the words of the windows, and never two lines in one row.
+    #[test]
+    fn the_rows_are_those_of_the_originals_bubble() {
+        let (mut app, _) = tooltip_app(Some(13));
+        app.update();
+        let size = FontSize::Px(text_px(font_index_px(0), hud_scale()));
+        let mut rows = app.world_mut().query::<(&TextFont, &TextLayout)>();
+        assert!(rows.iter(app.world()).count() > 0);
+        for (font, layout) in rows.iter(app.world()) {
+            assert_eq!(font.font_size, size);
+            assert_eq!(layout.linebreak, bevy::text::LineBreak::NoWrap);
+        }
     }
 
     /// An empty slot and a closed window are hovers that must NOT paint a

@@ -13,6 +13,7 @@ use super::roster::{self, guild, guild_of, player};
 use super::{penalty, presence, war};
 use crate::features::inventory::api::tell_gold;
 use crate::names;
+use crate::outfit::in_suit;
 use crate::registrar::{Phases, Registrar};
 use crate::talk::counter;
 use crate::world::{Reason, SessionId, World};
@@ -52,7 +53,7 @@ fn found(world: &mut World, session: SessionId, request: GuildCreateRequest) -> 
     let number = roster::found(world, uid, request.name);
     let founded = GuildCreatedData {
         result: 1,
-        data: Some(guild(world, number).record(number)),
+        data: Some(guild(world, number).record(number, world.steps())),
         error_code: None,
         penalty_time: None,
     };
@@ -68,6 +69,9 @@ fn may_found(world: &World, uid: u32, request: &GuildCreateRequest) -> Result<()
     }
     if character.gold < PRICE {
         return Err(NOT_ENOUGH_GOLD);
+    }
+    if in_suit(character) {
+        return Err(FOUNDER_IN_SUIT);
     }
     if penalty::left(world, uid).is_some() {
         return Err(GUILD_SECESSION_PENALTY);

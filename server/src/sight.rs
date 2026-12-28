@@ -313,7 +313,7 @@ impl Square {
         Square { region, z, x }
     }
 
-    fn layer(self) -> Layer {
+    pub(crate) fn layer(self) -> Layer {
         self.region.0
     }
 }
@@ -393,6 +393,14 @@ pub(crate) fn walking(walk: Walk, move_type: u8) -> EntityMovement {
         dest_z: Some(to.z as i32),
         ..Default::default()
     }
+}
+
+/// What the others read over the head of the character `uid`, which is in the game: its
+/// alias in the suit of a job.
+pub(crate) fn shown_name(world: &World, uid: u32) -> String {
+    let player = world.player(uid);
+    let player = player.expect("a character in the game has a player");
+    character(world, uid, player).name.unwrap_or_default()
 }
 
 /// The record of a character, with the items it wears as

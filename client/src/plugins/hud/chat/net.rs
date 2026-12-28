@@ -25,6 +25,7 @@ use packets::agent::chat::{
 };
 use packets::agent::ingame::NoticeUpdate;
 
+use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::net::entities::{DisplayName, NetworkEntities, NetworkId};
@@ -311,13 +312,15 @@ const UNKNOWN_KILLER: &str = "???";
 /// message and a toast. The original's client shows it where it tells things of
 /// its own, id 35, not among the server's notices [F OpenVSRO, e404152d5].
 ///
-/// A monster whose row is missing goes by its number. The other codes carry no
-/// recorded field widths, so they are logged and ignored.
+/// A monster whose row is missing goes by its number. A code alone is told as a
+/// [`Refusal`]. The others carry no recorded field widths, so they are logged and
+/// ignored.
 pub fn on_notice_update(
     mut reader: MessageReader<NoticeUpdate>,
     tables: Res<Tables>,
     mut log: ResMut<SystemMessageLog>,
     mut toasts: MessageWriter<ShowToast>,
+    mut refusals: MessageWriter<Refusal>,
 ) {
     let ui_strings = &tables.ui_strings;
     let char_data = &tables.character_data;
@@ -326,6 +329,10 @@ pub fn on_notice_update(
         let (ref_id, killer) = match msg {
             NoticeUpdate::UniqueAppeared { ref_id } => (*ref_id, None),
             NoticeUpdate::UniqueKilled { ref_id, player } => (*ref_id, Some(player.as_str())),
+            NoticeUpdate::Raw { code, tail } if tail.is_empty() => {
+                refusals.write(Refusal::Notice(*code));
+                continue;
+            }
             other => {
                 debug!("notice: unhandled code {:#06x} ({other:?})", other.code());
                 continue;
@@ -366,6 +373,7 @@ fn unique_line(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::error_text::refusals_told;
     use crate::plugins::settings::options::GameOptions;
     use bytes::Bytes;
 
@@ -660,7 +668,7 @@ mod tests {
     }
 
     /// Of the two captured notices, the first is of a monster that is in no
-    /// table here, and what the second means is not known.
+    /// table here, and what the second means is not known. The third is a code alone.
     #[test]
     fn a_unique_monster_without_a_row_goes_by_its_number() {
         let mut app = App::new();
@@ -668,8 +676,10 @@ mod tests {
             .init_resource::<SystemMessageLog>()
             .add_message::<NoticeUpdate>()
             .add_message::<ShowToast>()
+            .add_message::<Refusal>()
             .add_systems(Update, on_notice_update);
-        for body in [&[0x05, 0x0c, 0x43, 0x95, 0, 0][..], &[0x18, 0x0c, 2, 3]] {
+        let known = &[0x05, 0x0c, 0x43, 0x95, 0, 0][..];
+        for body in [known, &[0x18, 0x0c, 2, 3], &[0x01, 0x0c]] {
             let notice = NoticeUpdate::try_from(Bytes::from_static(body)).unwrap();
             app.world_mut().write_message(notice);
         }
@@ -679,5 +689,6 @@ mod tests {
         let mut toasts = app.world_mut().resource_mut::<Messages<ShowToast>>();
         let shown: Vec<_> = toasts.drain().map(|toast| toast.kind).collect();
         assert_eq!(shown, [ToastKind::Warning]);
+        assert_eq!(refusals_told(&mut app), [Refusal::Notice(0x0C01)]);
     }
 }

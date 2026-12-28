@@ -39,10 +39,10 @@
 //! number, so the wire would let it stand beside a petition, and the original
 //! has a box of its own for it; one question at a time is ours. One that a newer
 //! one replaces ends at the server without an answer. Whether to delete a letter
-//! (0x730A) is asked here too, as in the original [F OpenVSRO, e404152d5], and
-//! what the player wants of an NPC for guilds (`hud::npc_dialog::guild`) and of an
-//! academy (`hud::academy::questions`). The original's boxes have a title, these
-//! have none.
+//! (0x730A) and whether to give a quest up (0x70D9) is asked here too, as in the
+//! original [F OpenVSRO, e404152d5], and what the player wants of an NPC for guilds
+//! (`hud::npc_dialog::guild`) and of an academy (`hud::academy::questions`). The
+//! original's boxes have a title, these have none.
 //!
 //! **Chrome and geometry** come from the user's own PK2, not from this file's
 //! judgement: `resinfo/ifmessagebox.txt` `Section = MsgBoxSimple` authors Yes
@@ -74,11 +74,12 @@ use packets::agent::friend::{
 use packets::agent::guild::GuildJoinAck;
 use packets::agent::ingame::{
     InvitePetition, InviteResponse, PARTY_CREATION_REFUSED, PARTY_JOIN_REFUSED, PETITION_ACADEMY,
-    PETITION_EXCHANGE, PETITION_GUILD, PETITION_PARTY_CREATION, PETITION_PARTY_INVITATION,
-    PETITION_RESURRECTION, PETITION_UNION,
+    PETITION_EXCHANGE, PETITION_GUILD, PETITION_GUILD_WAR, PETITION_PARTY_CREATION,
+    PETITION_PARTY_INVITATION, PETITION_RESURRECTION, PETITION_UNION,
 };
 use packets::agent::letter::LetterDeleteRequest;
 use packets::agent::pet::PetRenameRequest;
+use packets::agent::quest::QuestAbandonRequest;
 use packets::agent::spawn_reader::GuildTag;
 
 use crate::assets::resinfo::interface_text::font_index_px;
@@ -128,10 +129,14 @@ const NO_RECT: (f32, f32, f32, f32) = (152.0, 99.0, 76.0, 24.0);
 const FOUNDING_WIDER: f32 = 132.0;
 /// And the one that asks a guild into a union.
 const UNION_WIDER: f32 = 154.0;
+/// And the one that asks whether to give a war up. **Ours**, for the longest of its lines.
+const END_WAR_WIDER: f32 = 100.0;
 /// And the one about a job. **Ours**: the original's is as wide as its text.
 const JOB_WIDER: f32 = 100.0;
 /// And the ones about an academy. **Ours**, for the longest of their lines.
 const ACADEMY_WIDER: f32 = 120.0;
+/// And the one about giving a quest up. **Ours**: the original's is as wide as its text.
+const ABANDON_WIDER: f32 = 200.0;
 /// Nothing says that the question into a union ran out, so its box goes by itself
 /// after this many seconds, and so does that of the question into an academy
 /// [F OpenVSRO, e404152d5].
@@ -218,6 +223,16 @@ const NAME_PET_LINES: [(&str, &str); 2] = [
         "Cannot change pet's name any more.",
     ),
 ];
+/// What the original asks before a quest is given up, one that can be taken again and
+/// one that cannot [F OpenVSRO, e404152d5].
+const ABANDON_ASK: (&str, &str) = (
+    "UIIT_MSG_QUEST_GIVEUP_WINDOW_2",
+    "Even though you choose not to do this, you can do it later. Do you want to quit?",
+);
+const ABANDON_FOR_GOOD_ASK: (&str, &str) = (
+    "UIIT_MSG_QUEST_GIVEUP_WINDOW_1",
+    "If you abandon this quest, you can't do it again later. Do you really want to quit?",
+);
 /// The share-mode pairs the petition's `setup` byte selects, L502-L505.
 const EXP_SHARE: (&str, &str) = ("UIIT_STT_PARTY_EXP_SHARE", "Exp Auto Share");
 const EXP_SELF: (&str, &str) = ("UIIT_STT_PARTY_EXP_SELF", "Exp Free-For-All");
@@ -254,6 +269,9 @@ pub enum Question {
     },
     /// The player's own wish about an academy, before it goes out.
     Academy(AcademyAction),
+    /// The player's own wish to give a quest up, before 0x70D9 goes out, and whether it
+    /// cannot be taken again.
+    AbandonQuest { quest: u32, for_good: bool },
 }
 
 impl Question {
@@ -261,8 +279,10 @@ impl Question {
     fn wider(&self) -> f32 {
         match self {
             Question::Guild(GuildAction::Found { .. }) => FOUNDING_WIDER,
+            Question::Guild(GuildAction::EndWar(_)) => END_WAR_WIDER,
             Question::Job { .. } => JOB_WIDER,
             Question::Academy(_) => ACADEMY_WIDER,
+            Question::AbandonQuest { .. } => ABANDON_WIDER,
             Question::Invite(petition) => match petition.petition {
                 PETITION_UNION => UNION_WIDER,
                 PETITION_ACADEMY => ACADEMY_WIDER,
@@ -361,7 +381,8 @@ fn auto_refused_notice(petition: u8) -> &'static str {
 /// arrival is the only candidate for that. Never two boxes.
 ///
 /// Who asks into a guild or a union has to be in sight with its guild: without the
-/// name of that the original opens no box either [F OpenVSRO, e404152d5].
+/// name of that the original opens no box either [F OpenVSRO, e404152d5]. A war is
+/// asked about in a box of its own (`hud::community::war_box`).
 #[allow(clippy::too_many_arguments)]
 pub fn on_petition(
     mut reader: MessageReader<InvitePetition>,
@@ -373,7 +394,8 @@ pub fn on_petition(
     out: NetOut,
     mut unavailable: MessageWriter<Unavailable>,
 ) {
-    for petition in reader.read() {
+    let petitions = reader.read();
+    for petition in petitions.filter(|petition| petition.petition != PETITION_GUILD_WAR) {
         info!(
             "petition: 0x3080 type={} uid={} setup={:?}",
             petition.petition, petition.unique_id, petition.setup
@@ -546,6 +568,13 @@ pub fn sync_petition_dialog(
         Question::Guild(action) => question(action, &roster, ui_strings),
         Question::Job { lines, .. } => lines.clone(),
         Question::Academy(action) => academy::question(action, ui_strings),
+        Question::AbandonQuest { for_good, .. } => {
+            let ask = match for_good {
+                true => ABANDON_FOR_GOOD_ASK,
+                false => ABANDON_ASK,
+            };
+            rows(&[ask], ui_strings)
+        }
     };
     let wider = asked.wider();
     let width = PLATE.0 + wider;
@@ -723,6 +752,11 @@ fn on_petition_answer(
         Question::Academy(action) => {
             if yes {
                 academy.write(action);
+            }
+        }
+        Question::AbandonQuest { quest, .. } => {
+            if yes {
+                out.send(QuestAbandonRequest { quest });
             }
         }
     }
@@ -1275,28 +1309,35 @@ mod test {
         }
     }
 
-    /// Only a Yes gives the pet its name.
+    /// Only a Yes gives the pet its name and the quest up.
     #[test]
-    fn a_yes_names_the_pet() {
-        let (connection, _peer) = SilkroadConnection::loopback();
-        let mut app = petition_app();
-        let agent = app.world_mut().spawn((connection, AgentConnection)).id();
+    fn a_yes_names_the_pet_and_gives_the_quest_up() {
+        let name = Question::NamePet {
+            unique_id: 11,
+            name: "Rolf".into(),
+        };
         let named = [&[11, 0, 0, 0, 4, 0][..], b"Rolf"].concat();
-
-        for (button, sent) in [
-            (PetitionAnswer::Decline, vec![]),
-            (PetitionAnswer::Accept, vec![(0x7117_u16, named)]),
+        let abandon = Question::AbandonQuest {
+            quest: 57,
+            for_good: false,
+        };
+        for (question, sent) in [
+            (name, (0x7117_u16, named)),
+            (abandon, (0x70D9, vec![57, 0, 0, 0])),
         ] {
-            let name = "Rolf".to_string();
-            let question = Question::NamePet {
-                unique_id: 11,
-                name,
-            };
-            app.insert_resource(PendingPetition(Some(question)));
-            app.update();
-            press(&mut app, button);
-            let connection = app.world().get::<SilkroadConnection>(agent).unwrap();
-            assert_eq!(connection.queued(), sent);
+            let (connection, _peer) = SilkroadConnection::loopback();
+            let mut app = petition_app();
+            let agent = app.world_mut().spawn((connection, AgentConnection)).id();
+            for (button, sent) in [
+                (PetitionAnswer::Decline, vec![]),
+                (PetitionAnswer::Accept, vec![sent]),
+            ] {
+                app.insert_resource(PendingPetition(Some(question.clone())));
+                app.update();
+                press(&mut app, button);
+                let connection = app.world().get::<SilkroadConnection>(agent).unwrap();
+                assert_eq!(connection.queued(), sent);
+            }
         }
     }
 

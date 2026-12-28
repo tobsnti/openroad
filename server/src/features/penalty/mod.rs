@@ -16,8 +16,8 @@ use packets::agent::inventory::{ItemDropRequest, PetBagDropRequest};
 use packets::agent::penalty::penalty_kind;
 use packets::agent::prelude::{
     AcademyNoticeEditRequest, ChatRequest, ExchangeInviteRequest, GuildNoticeEditRequest,
-    LetterGroupRequest, LetterSendRequest, PenaltyNotice, StallCreateRequest,
-    StallNetworkBuyRequest, StallTalkRequest, TalkResponse,
+    ItemUseRequest, ItemUseResponse, LetterGroupRequest, LetterSendRequest, PenaltyNotice,
+    StallCreateRequest, StallNetworkBuyRequest, StallTalkRequest, TalkResponse,
 };
 use packets::login::BanInfo;
 use packets::Packet;
@@ -40,6 +40,7 @@ pub(crate) fn register(r: &mut Registrar) {
     r.bars_request::<LetterGroupRequest>(silent);
     r.bars_request::<GuildNoticeEditRequest>(silent);
     r.bars_request::<AcademyNoticeEditRequest>(silent);
+    r.bars_request::<ItemUseRequest>(no_global_chat);
     r.silences(silence);
 
     r.bars_request::<ExchangeInviteRequest>(no_trade);
@@ -141,6 +142,19 @@ fn notice(world: &World, uid: u32, (penalty, kind): (Penalty, u8)) -> Option<Pac
 /// For what other players would read.
 fn silent<P>(world: &World, uid: u32, _: &P) -> Option<Vec<Packet>> {
     Some(vec![silence(world, uid)?])
+}
+
+/// What the client is told of the item with which it would speak to all players
+/// [F OpenVSRO, e404152d5].
+const NOT_SAID: u16 = 2;
+
+/// Any other item may still be used.
+fn no_global_chat(world: &World, uid: u32, request: &ItemUseRequest) -> Option<Vec<Packet>> {
+    let ItemUseRequest::WithName { .. } = request else {
+        return None;
+    };
+    let refusal = ItemUseResponse::Error { code: NOT_SAID };
+    Some(vec![silence(world, uid)?, Packet::ItemUseResponse(refusal)])
 }
 
 /// For what passes goods on to another player, or could.
