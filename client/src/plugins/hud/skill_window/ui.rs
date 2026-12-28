@@ -2221,7 +2221,7 @@ pub fn update_skill_tooltip(
             }
             if let GaugeSource::Academy(from) = &icon.0 {
                 let points = points.get(*from).into_iter();
-                let of_points = points.flat_map(|p| academy_points::lines(p, roster, ui_strings));
+                let of_points = points.flat_map(|p| academy_points::lines(p, &roster, ui_strings));
                 lines.extend(of_points.map(|line| (line, true)));
             }
             lines.extend(
