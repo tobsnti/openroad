@@ -146,6 +146,15 @@ pub struct GraphicsSettings {
     /// per frame (57-59 -> 63-65 FPS) with identical output. Restart-only.
     #[serde(default)]
     pub bindless_materials: bool,
+    /// Bevy's GPU-driven drawing: compute passes sort and cull the instances and write the
+    /// draw calls. For every (material, mesh buffer) pair in view it uploads three buffers and
+    /// records those passes anew each frame, which pays where one pair holds many meshes. With
+    /// ordinary bind groups ([`Self::bindless_materials`]) nearly every pair holds one, and a
+    /// crowd has hundreds. Off (the default) withholds the features, so each mesh is drawn
+    /// directly, its instances still in one call. `occlusion_culling` and `gpu_only_culling`
+    /// need it. Restart-only.
+    #[serde(default)]
+    pub indirect_drawing: bool,
     /// The sky environment map on the window cameras (`environment::reflections`): every lit
     /// pixel samples its diffuse and specular cubemaps. Off (the default) skips it entirely:
     /// facing the Jangan West waterfall that was 64 -> 71 FPS (~1.6 ms of GPU time) with no
@@ -173,7 +182,7 @@ pub struct GraphicsSettings {
     pub foliage_alpha_to_coverage: bool,
     /// Bevy's two-phase GPU occlusion culling on the window cameras: meshes
     /// hidden behind last frame's depth are dropped before they are drawn.
-    /// Needs `depth_prepass` and a GPU that runs Bevy's GPU culling (Bevy's
+    /// Needs `depth_prepass`, `indirect_drawing` and a GPU that runs Bevy's GPU culling (Bevy's
     /// startup line "GPU preprocessing is fully supported on this device"
     /// says it does); ignored otherwise. Off (the default) until it measures as a win: it
     /// adds a depth-pyramid pass every frame, which only pays where many
@@ -184,8 +193,8 @@ pub struct GraphicsSettings {
     /// Leave the static world's frustum and distance culling (terrain groups,
     /// foliage, map-object parts) to the GPU alone (`plugins/gpu_culling.rs`):
     /// Bevy's GPU preprocessing culls them anyway, so the per-frame CPU pass
-    /// over them is skipped. Only where the GPU culls (Vulkan, Metal; not
-    /// DX12 or GL), ignored otherwise. Off (the default) until it measures as a
+    /// over them is skipped. Only with `indirect_drawing` and where the GPU culls (Vulkan,
+    /// Metal; not DX12 or GL), ignored otherwise. Off (the default) until it measures as a
     /// win, like `occlusion_culling`. Applies to regions loaded afterwards.
     #[serde(default)]
     pub gpu_only_culling: bool,

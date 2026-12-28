@@ -500,6 +500,11 @@ graphics:
   # so materials use ordinary bind groups - identical output, ~1.7 ms of GPU
   # time cheaper per frame at the waterfall on an AMD iGPU. Restart-only.
   bindless_materials: false
+  # Bevy's GPU-driven drawing: the GPU sorts, culls and draws. It costs three
+  # buffer uploads and a few compute passes per material in view and frame, and
+  # a crowd shows hundreds of materials. Off draws each mesh directly.
+  # occlusion_culling and gpu_only_culling need it. Restart-only.
+  indirect_drawing: false
   # Sky environment map on the main cameras: every lit pixel samples it.
   # Off by default: ~1.6 ms of GPU time at the waterfall (64 -> 71 FPS) with
   # no visible difference in vanilla lighting, and the original client had no

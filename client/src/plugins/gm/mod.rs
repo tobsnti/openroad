@@ -591,6 +591,10 @@ fn fade(material: &mut StandardMaterial) {
 /// restore record and the "already handled" mark — which is what lets this run
 /// every frame and still catch late-loading body parts.
 fn set_ghosted(mats: &mut GhostMaterials, commands: &mut Commands, root: Entity, ghost: bool) {
+    // Hardly ever is anyone a ghost, and a crowd has tens of thousands of bones and parts.
+    if !ghost && mats.ghosted.is_empty() {
+        return;
+    }
     let descendants: Vec<Entity> = mats.children.iter_descendants(root).collect();
     for entity in descendants {
         let is_ghosted = mats.ghosted.contains(entity);
