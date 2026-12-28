@@ -90,7 +90,7 @@ const MSG_GRANTED: Row = (
 /// A stone that took and changed nothing that can be read.
 const MSG_FUSED: Row = ("UIIT_MSG_ENCHANT_SUCCEED", "Fusing is successful.");
 /// A stone that did not take.
-const MSG_NOT_FUSED: Row = ("UIIT_MSG_ENCHANT_FAILED", "Fusing has failed.");
+pub(super) const MSG_NOT_FUSED: Row = ("UIIT_MSG_ENCHANT_FAILED", "Fusing has failed.");
 
 /// The original's line for a code that a fuse is refused with, or `None` for one
 /// it has none for `[F OpenVSRO, 3fd41c714]`.

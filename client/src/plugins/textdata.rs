@@ -670,6 +670,13 @@ pub fn plain_text(pml: &str) -> String {
             // the tag, 90 END with it, so an unconditional break would append a
             // trailing newline to all ninety.
             out.push('\n');
+        } else if tag.eq_ignore_ascii_case("/font") || tag.eq_ignore_ascii_case("/strong") {
+            // Ours: the shipped rows leave out the space where a word in another colour
+            // or in bold ends, and here nothing else tells the two words apart.
+            let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+            if word(out.chars().next_back()) && word(tail.chars().next()) {
+                out.push(' ');
+            }
         }
         rest = tail;
     }
@@ -1611,6 +1618,16 @@ mod tests {
         );
         // the opening tag never breaks, and an unknown tag still just vanishes
         assert_eq!(plain_text("<sml2>a<font color=\"x\">b</font></sml2>"), "ab");
+    }
+
+    #[test]
+    fn plain_text_keeps_a_coloured_word_apart_from_the_next() {
+        assert_eq!(
+            plain_text("<strong><font color=\"x\">Equipment Enhance</strong></font>when equipment"),
+            "Equipment Enhance when equipment"
+        );
+        let punctuated = "<font color=\"x\">%d</font>%, <font color=\"x\">Silk</font><br>can";
+        assert_eq!(plain_text(punctuated), "%d%, Silk\ncan");
     }
 
     /// The two `UI / SND_BUTTON_CLICK` rows verbatim from the user's

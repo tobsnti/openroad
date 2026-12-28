@@ -15,7 +15,8 @@ use bevy::render::render_resource::{AsBindGroup, BlendState, RenderPipelineDescr
 use bevy::shader::ShaderRef;
 
 use packets::agent::alchemy::{
-    AlchemyOutcome, AlchemyReinforceResponse, AlchemyStoneResponse, ALCHEMY_ERROR_STONE_FAILED,
+    AlchemyDismantleResponse, AlchemyOutcome, AlchemyReinforceResponse, AlchemyStoneResponse,
+    ALCHEMY_ERROR_STONE_FAILED,
 };
 
 use crate::assets::textdata::effectsound::SoundAddress;
@@ -86,17 +87,17 @@ struct Lit {
 #[derive(Resource, Default)]
 pub struct AlchemyGlow(Option<Lit>);
 
-/// What is lit after `lit`, when a fuse is out or its `answer` has come.
+/// What is lit after `lit`, when a fuse is out or an `answer` with the light it has has come.
 fn next(
     lit: Option<Lit>,
     fusing: bool,
-    answer: Option<&AlchemyReinforceResponse>,
+    answer: Option<Option<Light>>,
     now: Duration,
 ) -> Option<Lit> {
     let new = |light| Lit { light, since: now };
     let running = lit.filter(|lit| now < lit.since + RUN);
     match answer {
-        Some(answer) => Light::of(answer).map(new),
+        Some(light) => light.map(new),
         None if fusing => running
             .filter(|lit| lit.light == Light::Working)
             .or_else(|| Some(new(Light::Working))),
@@ -109,6 +110,7 @@ fn next(
 pub fn light_the_fuse(
     mut elixirs: MessageReader<AlchemyReinforceResponse>,
     mut stones: MessageReader<AlchemyStoneResponse>,
+    mut taken_apart: MessageReader<AlchemyDismantleResponse>,
     state: Res<AlchemyState>,
     time: Res<Time>,
     tables: Res<Tables>,
@@ -117,7 +119,11 @@ pub fn light_the_fuse(
     mut glow: ResMut<AlchemyGlow>,
     mut commands: Commands,
 ) {
-    let answer = elixirs.read().chain(stones.read().map(|ack| &ack.0)).last();
+    let fused = elixirs.read().chain(stones.read().map(|ack| &ack.0)).last();
+    let apart = taken_apart.read().last();
+    let answer = apart
+        .map(|answer| answer.is_success().then_some(Light::Fused))
+        .or_else(|| fused.map(Light::of));
     let lit = next(glow.0, state.pending, answer, time.elapsed());
     if lit == glow.0 {
         return;
@@ -239,7 +245,12 @@ mod test {
     fn the_answer_shows_how_the_fuse_ended() {
         let answered = |answer: AlchemyReinforceResponse| {
             let now = Duration::from_millis(300);
-            next(lit(Light::Working, 100), true, Some(&answer), now)
+            next(
+                lit(Light::Working, 100),
+                true,
+                Some(Light::of(&answer)),
+                now,
+            )
         };
         let ran = |outcome| AlchemyReinforceResponse {
             outcome: Some((outcome, 13)),

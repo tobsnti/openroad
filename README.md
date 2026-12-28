@@ -32,7 +32,7 @@ names the commit they show.
 | **Combat** | Weapons and skills, buffs, healing, area attacks, burning, freezing, poison and shock, levelling up, death and resurrection |
 | **Monsters** | Nests, champions and giants, party monsters, unique monsters, loot from the drop tables |
 | **Quests** | 194 of them, with log, counters, rewards and shared progress in a party |
-| **Items** | Inventory, storage, shops, repair, wear, alchemy with elixirs, attribute stones and magic stones |
+| **Items** | Inventory, storage, shops, repair, wear, alchemy with elixirs, attribute stones and magic stones, taking equipment apart |
 | **Players** | Chat, parties, friends, letters, exchange, market stalls, guilds with points, five levels and a shared storage |
 | **Companions** | Horse, wolf and a pet that picks up loot |
 | **Game masters** | Commands for rights, travel, monsters, items and announcements, with a console in the client |
