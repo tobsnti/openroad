@@ -498,7 +498,7 @@ captured body length. Details:
 |---|---|---|---|---|
 | `0x385F` | SiegeUpdate | S→C | experimental | sub 0 fortress list (capture-verified), sub 0x34 application-period end, everything else raw |
 
-## Academy (`packets/src/agent/academy.rs`, `academy_match.rs`)
+## Academy (`packets/src/agent/academy.rs`, `academy_savings.rs`, `academy_match.rs`)
 
 A leader, two guardians and five apprentices. Captured are the refusal `02 03 00` of an
 invite and an empty page of the board, `01 00 00 00` [V capture, peer vSRO], and `0x747D`
@@ -527,6 +527,11 @@ have the guild ack form. A refusal has its text in group 29 of the client's tabl
 | `0xB478` | AcademyRankingResponse | S→C | experimental | all academies with honor at once, each with its place, its leader and the guild of the leader |
 | `0x3C81` | AcademyData | S→C | experimental | the academy and its members, at every entry into the world. A character without an academy gets none |
 | `0x3C80` | AcademyUpdate | S→C | experimental | by its kind: `1` disbanded, `2` a new member, `3` one less, `4` one graduated, `5` a field of a member, `7` the notice, `10` the player is in or was refused, `12` the honor rank, `13` where a member is |
+| `0x3C82` | AcademySavings | S→C | experimental | what an apprentice puts by as it hunts: `0` begun, `1` going on, `7` out of time, each with the `u32` minutes left and the `u32` points, or an end: `5` shared, `8` the level to graduate, `9` |
+| `0x3C86` | AcademySavingsTime | S→C | experimental | the `u32` minutes for which they still grow. Their points are at the end of `0x3056` |
+| `0x7483` | AcademyPassRequest | C→S | experimental | empty: the apprentice shares its savings with the leader |
+| `0xB483` | AcademyGifts | S→C | experimental | what others gave the player: `0` new, `1` still there, or ended by `5` use or time, `8` the level to graduate, `9`, each with a `u8` count and per gift the minutes left, the member and the points; or `2`, the leader is not in the game |
+| `0x3C87` | AcademyGiftTime | S→C | experimental | the `u32` minutes that a gift still lasts, and the member |
 | `0x747A` | AcademyMatchCreationRequest | C→S | experimental | an entry: its number, the academy, whom it looks for (`1` apprentices, `2` guardians), a title |
 | `0x747B` | AcademyMatchEditedRequest | C→S | experimental | the same |
 | `0x747C` | AcademyMatchDeleteRequest | C→S | experimental | the number of the entry |

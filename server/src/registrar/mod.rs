@@ -99,6 +99,7 @@ pub struct Registrar {
     logout_bars: Vec<fn(&World, u32) -> Option<u16>>,
     gate_bars: Vec<fn(&World, u32, &TeleportInfo) -> Option<u16>>,
     gainers: Option<Gainers>,
+    kill_bonuses: Vec<BonusOf>,
     gm_level: Option<GmLevel>,
     /// What becomes of a used item, by its TypeIDs.
     item_uses: BTreeMap<(u32, u32, u32, u32), ItemUse>,
@@ -125,6 +126,7 @@ type Boost = fn(&World, u32) -> Boosts;
 type Record = dyn Fn(&World, &Character, &mut ParsedCharacterInfo) + Send + Sync;
 type Together = fn(&World, u32) -> Option<Vec<u32>>;
 type Gainers = fn(&World, u32, Position) -> Option<Vec<(u32, f32)>>;
+type BonusOf = fn(&mut World, u32, f32) -> KillBonus;
 type Foes = fn(&World, u32, u32) -> bool;
 type GmLevel = fn(&World, AccountId) -> u8;
 type WornSlot = fn(&mut World, u32, InventoryMoveRequest) -> Result<(), u16>;
@@ -152,6 +154,17 @@ impl Cargo<'_> {
         const ABOVE: [u32; 5] = [0, 510, 918, 1428, 2142];
         ABOVE.map(|below| u8::from(self.scale > below)).iter().sum()
     }
+}
+
+/// What a module adds to what a character gains by a kill ([`Registrar::kill_bonus`]).
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct KillBonus {
+    /// So much more EXP and SP-EXP there is.
+    pub percent: u32,
+    /// What the 0x3056 ends with
+    /// ([`ReceiveExperience`](packets::agent::ingame::ReceiveExperience)).
+    pub cumulated: Option<u32>,
+    pub accumulated: Option<(u32, u32)>,
 }
 
 /// What a character belongs to until it leaves ([`Registrar::member_class`]).
@@ -608,6 +621,13 @@ impl Registrar {
         assert!(other.is_none(), "two modules say who gains");
     }
 
+    /// Adds to what a kill gives: `bonus` says how much more the character `uid` gains,
+    /// whose group took `part` of the monster's HP, and is asked before it gains. What
+    /// several modules add is added up.
+    pub fn kill_bonus(&mut self, bonus: fn(&mut World, uid: u32, part: f32) -> KillBonus) {
+        self.kill_bonuses.push(bonus);
+    }
+
     /// How far an account may go as a game master: `level` gives 0 for a
     /// player's and 1 to 6 for a game master's. One module says so.
     pub fn gm_level(&mut self, level: fn(&World, AccountId) -> u8) {
@@ -997,6 +1017,19 @@ impl World {
         let gainers = self.registrar().gainers;
         let together = gainers.and_then(|of| of(self, uid, killer));
         together.unwrap_or_else(|| vec![(uid, 1.0)])
+    }
+
+    /// What the modules add to what the character `uid` gains by a kill, its group having
+    /// taken `part` of the monster's HP ([`Registrar::kill_bonus`]).
+    pub(crate) fn kill_bonus(&mut self, uid: u32, part: f32) -> KillBonus {
+        let mut bonus = KillBonus::default();
+        for of in &self.registrar().kill_bonuses {
+            let more = of(self, uid, part);
+            bonus.percent += more.percent;
+            bonus.cumulated = bonus.cumulated.or(more.cumulated);
+            bonus.accumulated = bonus.accumulated.or(more.accumulated);
+        }
+        bonus
     }
 
     /// How far `account` may go as a game master, 0 for a player's

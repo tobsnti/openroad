@@ -11,6 +11,7 @@ use packets::Packet;
 use super::codes::{APPRENTICES_FULL, GUARDIANS_FULL};
 use super::penalty::DAY;
 use super::presence;
+use super::savings::Points;
 use crate::clock::{civil_time, unix_now};
 use crate::persist::tables::Known;
 use crate::persist::Kept;
@@ -23,6 +24,7 @@ pub(super) fn register(r: &mut Registrar) {
     let steps = &[
         include_str!("migrations/0001_academies.sql"),
         include_str!("migrations/0002_graduation.sql"),
+        include_str!("migrations/0003_savings.sql"),
     ];
     r.persist::<Academies>("academy", steps);
     r.member_class(Group::Academy, class);
@@ -36,6 +38,9 @@ pub(super) struct Academies {
     /// How the last academy of a character ended for it whose client loaded a place then,
     /// by the character's id in the store ([`missed`]). Not stored.
     pub missed: BTreeMap<u32, AcademyUpdate>,
+    /// The last minute in which the members heard how long their points last
+    /// ([`super::savings`]), in Unix time. Not stored.
+    pub minute: u64,
 }
 
 #[derive(Clone)]
@@ -64,6 +69,8 @@ pub(super) struct Member {
     pub joined: u64,
     /// What the leader and the guardians get for a graduate.
     pub honor_points: u32,
+    /// Its savings, and what others gave it.
+    pub points: Vec<Points>,
     pub is_offline: bool,
     /// Where the others were last told that it is, since the server started.
     pub position: Option<Position>,
@@ -154,11 +161,16 @@ pub(super) fn join(world: &mut World, number: u32, uid: u32) {
     presence::comes_in(world, uid);
 }
 
-/// The member at `place` of the academy `number` goes. All hear `how`, the member too
+/// The member at `place` of the academy `number` goes, and what it gave the others of its
+/// savings with it, as their clients know. All hear `how`, the member too
 /// [F OpenVSRO, e404152d5: CTrainingCamp::OnMemberDeleted].
 pub(super) fn leave(world: &mut World, number: u32, place: usize, how: AcademyUpdate) -> Member {
     tell(world, number, how.clone());
-    let member = academy_mut(world, number).members.remove(place);
+    let members = &mut academy_mut(world, number).members;
+    let member = members.remove(place);
+    for other in members {
+        other.points.retain(|p| p.from != member.character);
+    }
     let_go(world, &member, how);
     member
 }
@@ -290,6 +302,7 @@ impl Member {
             joined_at_level: character.level,
             joined: unix_now(),
             honor_points: 0,
+            points: Vec::new(),
             is_offline: true,
             position: None,
         }
