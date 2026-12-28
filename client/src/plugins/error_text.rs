@@ -450,6 +450,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "This purchase cannot complete due to insufficient silks.",
     },
     ErrorRow {
+        code: 0x1887,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_ONLY_THE_DEAD_CAN_USE_RESURRECT_SCROLL",
+        fallback: "Can use it only in the state of death.",
+    },
+    ErrorRow {
         code: 0x1888,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_THERE_IS_NO_ITEM_TO_REPAIR",
