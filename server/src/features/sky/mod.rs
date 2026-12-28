@@ -9,13 +9,14 @@
 //! every region a character walks into [F OpenVSRO, e404152d5]. Without the
 //! user's `refclimate.tsv` there is no weather, and the clients' sky is clear.
 
+pub(crate) mod api;
 mod climate;
 #[cfg(test)]
 mod tests;
 
 use std::collections::BTreeMap;
 
-use packets::agent::ingame::{CelestialUpdate, WeatherUpdate};
+use packets::agent::ingame::{CelestialUpdate, ServerEventUpdate, WeatherUpdate, SNOW_EVENT};
 use packets::Packet;
 
 use crate::clock::{game_time, server_time, unix_now};
@@ -41,6 +42,12 @@ pub(crate) fn register(r: &mut Registrar) {
     r.state::<Weather>();
     r.on_start(begin);
     r.timer(Stage::World, pass);
+    r.on_enter(|world, uid| {
+        let session = world.session_of(uid);
+        if let (Some(session), true) = (session, world.state::<Weather>().snows) {
+            world.send(session, snow_event(true));
+        }
+    });
     r.on_leave(|world, uid| {
         world.state_mut::<Weather>().told.remove(&uid);
     });
@@ -54,6 +61,8 @@ struct Weather {
     told: BTreeMap<u32, WeatherUpdate>,
     /// Its own, so that no draw of the others changes with the weather.
     chance: fastrand::Rng,
+    /// Whether the operator lets it snow everywhere ([`snow`]).
+    snows: bool,
 }
 
 fn begin(world: &mut World) {
@@ -87,6 +96,23 @@ fn pass(world: &mut World) {
     if fires(now, CLOCKS) {
         tell_everybody(world, Packet::ServerTime(server_time(unix_now())));
     }
+}
+
+/// Lets it snow everywhere, whatever the climates are at, or ends that. The clients hear it
+/// as an event (0x34BA), also who comes in later, whom the original leaves out
+/// [F OpenVSRO, e404152d5].
+pub fn snow(world: &mut World, falls: bool) {
+    let fell = std::mem::replace(&mut world.state_mut::<Weather>().snows, falls);
+    if fell != falls {
+        tell_everybody(world, snow_event(falls));
+    }
+}
+
+fn snow_event(falls: bool) -> Packet {
+    Packet::ServerEventUpdate(ServerEventUpdate {
+        event: SNOW_EVENT,
+        state: falls.into(),
+    })
 }
 
 fn tell_everybody(world: &mut World, packet: Packet) {

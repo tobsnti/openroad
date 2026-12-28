@@ -11,11 +11,13 @@ use packets::agent::stall::{StallCreateRequest, StallTalkRequest};
 
 use super::state::Stalls;
 use crate::features::combat::api::kill;
+use crate::features::murder::testing::guilty;
 use crate::features::testing::scene::{item, itemdata, with_bag, Scene, BLADE, POTION, TRADE_GOOD};
 use crate::features::testing::{
     character, enter, frames, item_log, pet_is_out, pet_rows, send, shard, steps, teleport,
     unnumbered,
 };
+use crate::outfit::SUIT_SLOT;
 use crate::persist::rows::Value;
 use crate::store::{Character, Item};
 use crate::world::{Event, Reason, SessionId, World};
@@ -256,7 +258,7 @@ fn everyone_at_the_stall_sees_what_its_owner_changes() {
 }
 
 /// A title is 1 to 64 bytes. Who asks or is asked for a trade, or is asked into
-/// a party, neither opens nor enters a stall.
+/// a party, neither opens nor enters a stall. A murderer opens none.
 #[test]
 fn a_refused_opening() {
     let mut scene = scene();
@@ -274,6 +276,26 @@ fn a_refused_opening() {
         C< B0B3 02 163C
         ",
     );
+    let mut scene = self::scene();
+    let uid = scene.who[A].1;
+    guilty(&mut scene.world, uid, 1);
+    for (session, _) in scene.who.clone() {
+        frames(&mut scene.world, session);
+    }
+    scene.play("A> 70B1 0100 58\nA< B0B1 02 393C");
+}
+
+/// Who wears the suit of a job opens no stall until it has taken the suit off.
+#[test]
+fn who_wears_a_job_suit_opens_no_stall() {
+    let mut scene = scene();
+    let ada = scene.who[A].1;
+    let worn = &mut scene.world.player_mut(ada).unwrap().character.equipment;
+    worn.push(Item::one(SUIT_SLOT, 1));
+    scene.play("A> 70B1 0400 53686F70\nA< B0B1 02 3B3C");
+    let worn = &mut scene.world.player_mut(ada).unwrap().character.equipment;
+    worn.retain(|item| item.slot != SUIT_SLOT);
+    scene.play(OPEN);
 }
 
 /// Whom a visitor asks for: somebody it was not shown, somebody without a stall,

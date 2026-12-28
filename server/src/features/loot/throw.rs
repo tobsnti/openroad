@@ -9,11 +9,11 @@ use sro_textdata::itemdata::ItemDataRow;
 
 use super::ground::log_gold;
 use crate::features::inventory::api::{
-    operation, tell_gold, NOTHING_THERE, NO_AMOUNT, NO_SUCH_SLOT,
+    in_slot, operation, tell_gold, NOTHING_THERE, NO_AMOUNT, NO_SUCH_SLOT,
 };
 use crate::placed::{lay, Dropped};
 use crate::registrar::Registrar;
-use crate::store::BAG_START;
+use crate::store::{Item, BAG_START};
 use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
@@ -56,25 +56,28 @@ fn throw_away(
     }
     let player = world.player(uid);
     let player = player.expect("a character in the game has a player");
-    let bag = &player.character.bag;
     if slot >= player.character.inventory_size {
         return Err(NO_SUCH_SLOT);
     }
-    let at = bag.iter().position(|item| item.slot == slot);
-    let at = at.ok_or(NOTHING_THERE)?;
-    let row = world.refdata().item(bag[at].ref_id);
+    let item = in_slot(&player.character.bag, slot).ok_or(NOTHING_THERE)?;
+    let row = world.refdata().item(item.ref_id);
     if !row.is_some_and(ItemDataRow::can_drop) {
         return Err(NOT_TO_DROP);
     }
-    Ok(let_go(world, uid, at))
+    let item = out_of_bag(world, uid, slot).expect("just seen");
+    Ok(let_go(world, uid, item))
 }
 
-/// Item `at` of the bag of the character `uid` lands beside it, and nobody owns
-/// it.
-pub(super) fn let_go(world: &mut World, uid: u32, at: usize) -> InventoryOperationResult {
-    let player = world.player_mut(uid).expect("whose bag it is, is there");
+pub(super) fn out_of_bag(world: &mut World, uid: u32, slot: u8) -> Option<Item> {
+    let bag = &mut world.player_mut(uid)?.character.bag;
+    let at = bag.iter().position(|item| item.slot == slot)?;
+    Some(bag.remove(at))
+}
+
+/// `item`, which the character `uid` had, lands beside it, and nobody owns it.
+pub(super) fn let_go(world: &mut World, uid: u32, mut item: Item) -> InventoryOperationResult {
+    let player = world.player(uid).expect("whose item it was, is there");
     let here = player.character.position;
-    let mut item = player.character.bag.remove(at);
     let slot = item.slot;
     world.log_item(THROWN_AWAY, (uid, None), &mut item);
     lay(world, Dropped::Item(item), uid, here, None);

@@ -7,11 +7,9 @@
 //! (0x304E) and then the buy (0xB034). The one captured vSRO buy took exactly
 //! three times the price, in that order [V capture, peer vSRO].
 //!
-//! Some goods cost honour points, guild points or tokens besides the gold. The
-//! master of a guild pays guild points out of those of its guild, as with the
-//! scrolls of the mercenaries ([`pay_points`]). No character has any of the others
-//! on this server yet, so nobody buys such a good: the server says what is missing
-//! ([`too_little`]).
+//! Some goods cost points or tokens besides the gold. The module that keeps them
+//! says who has enough, and takes them ([`Registrar::purse`]). What no module keeps
+//! yet nobody has: the server says that it is missing ([`too_little`]).
 
 use packets::agent::inventory::{InventoryOperationResult, StoreBuyRequest};
 use sro_textdata::shops::{ShopCurrency, ShopGood};
@@ -77,27 +75,21 @@ fn buy(
     if cost > c.gold {
         return Err(NOT_ENOUGH_GOLD);
     }
-    let is_points = |currency: &ShopCurrency| matches!(currency, ShopCurrency::GuildPoints);
-    let other = good
-        .besides
-        .iter()
-        .find(|(currency, price)| *price > 0 && !is_points(currency));
-    if let Some((currency, _)) = other {
-        return Err(too_little(*currency));
-    }
-    let points = good
-        .besides
-        .iter()
-        .filter(|(currency, _)| is_points(currency));
-    let points: u64 = points.map(|(_, price)| price * u64::from(quantity)).sum();
-    if points > 0 {
-        pay_points(world, uid, points)?;
+    let mut dues = Vec::new();
+    for (currency, price) in good.besides.iter().filter(|(_, price)| *price > 0) {
+        let (may, pay) = world.purse(*currency).ok_or(too_little(*currency))?;
+        let due = price * u64::from(quantity);
+        may(world, uid, due)?;
+        dues.push((pay, due));
     }
     let slots: Vec<u8> = bought.iter().map(|item| item.slot).collect();
     let c = &mut world.player_mut(uid).expect("found above").character;
     c.gold -= cost;
     c.bag.extend(bought);
     tell_gold(world, uid, 0);
+    for (pay, due) in dues {
+        pay(world, uid, due);
+    }
     Ok(InventoryOperationResult::buy(tab, slot, &slots, quantity))
 }
 
@@ -109,34 +101,17 @@ pub(super) fn good_at(world: &World, uid: u32, npc: u32, tab: u8, slot: u8) -> R
     refdata.shop_good(goods, slot).ok_or(NOTHING_THERE)
 }
 
-/// The guild of the character `uid` pays `points` for a good, which only its master may buy
-/// [F OpenVSRO, e404152d5: CGShop::CheckPayment]. Who is none, or a guild with too few points,
-/// hears what the guild says; a world without guilds says what [`too_little`] does.
-fn pay_points(world: &mut World, uid: u32, points: u64) -> Result<(), u16> {
-    /// The guild has not that many, or more than any has.
-    const NOT_ENOUGH_POINTS: u16 = 0x18C5;
-    let points = u32::try_from(points).map_err(|_| NOT_ENOUGH_POINTS)?;
-    match world.pay_guild_points(uid, points) {
-        Some(paid) => paid,
-        None => Err(too_little(ShopCurrency::GuildPoints)),
-    }
-}
-
-/// The original's refusal of who has too little of `currency`
-/// [F OpenVSRO, e404152d5]. Guild points are only for the master of a guild,
-/// which is what everybody else hears.
+/// The original's refusal of who has too little of `currency`, which no module
+/// keeps, for a token if it is none of the others [F OpenVSRO, e404152d5]. Guild
+/// points are only for the master of a guild, which is what everybody hears here.
+/// A master with too few of them hears 0x18C5 at the original; that comes with the
+/// guild points themselves.
 fn too_little(currency: ShopCurrency) -> u16 {
     match currency {
-        ShopCurrency::Gold => NOT_ENOUGH_GOLD,
         ShopCurrency::Silk => 0x1880,
         ShopCurrency::GuildPoints => 0x18C4,
-        ShopCurrency::HonorPoints => 0x18D4,
         ShopCurrency::ArenaCoins => 0x184D,
-        ShopCurrency::CopperCoins
-        | ShopCurrency::IronCoins
-        | ShopCurrency::SilverCoins
-        | ShopCurrency::GoldCoins
-        | ShopCurrency::Other(_) => 0x184A,
+        _ => 0x184A,
     }
 }
 

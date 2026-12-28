@@ -13,7 +13,8 @@
 //! gives both more EXP ([`savings`]).
 //!
 //! What its graduates think of an academy gives it an [`honor`] rank every night, and the best
-//! are listed at a keeper of a warehouse (0x7478).
+//! are listed at a keeper of a warehouse (0x7478). Who trained them well gets honor points, which
+//! pay for weapons at the keeper's store ([`spend`]).
 //!
 //! An academy that has room says so on a [`board`] (0x747A to 0x747D), and who reads it
 //! applies there (0x747E, [`apply`]).
@@ -34,6 +35,7 @@ mod penalty;
 mod presence;
 mod roster;
 mod savings;
+mod spend;
 mod tables;
 #[cfg(test)]
 mod tests;
@@ -50,6 +52,7 @@ pub(crate) fn register(r: &mut Registrar) {
     leave::register(r);
     graduate::register(r);
     honor::register(r);
+    spend::register(r);
     notice::register(r);
     board::register(r);
     apply::register(r);

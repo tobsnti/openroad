@@ -109,7 +109,7 @@ fn an_npc_offers_its_trade_in_every_town() {
     for (name, has_store, offered) in [
         ("NPC_WC_SMITH", true, &[0x01, 0x04, 0x20][..]),
         ("NPC_KT_ARMOR_SILSAMO", false, &[0x04]),
-        ("NPC_CA_POTION", true, &[0x01]),
+        ("NPC_CA_POTION", true, &[0x01, 0x02]),
         ("NPC_EU_WAREHOUSE", false, &[0x01, 0x03, 0x23]),
         ("NPC_SD_M_AREA_HORSE", false, &[0x01, 0x0B]),
         ("NPC_SD_T_AREA_GUILD2", false, &[0x01, 0x0F]),

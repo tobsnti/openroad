@@ -3,12 +3,16 @@
 
 use bytes::Bytes;
 use packets::agent::ingame::{GetUpRequest, ReceiveExperience};
+use packets::agent::prelude::ItemUseRequest;
 
 use super::skill::cast;
 use crate::features::combat::api::strike;
 use crate::features::testing::fight::{self, arena, armed, lair, learn_aid, learn_one, MANGNYANG};
-use crate::features::testing::{character, found_party, frames, of, opcodes, send, shard, steps};
-use crate::store::Character;
+use crate::features::testing::{
+    character, found_party, frames, of, opcodes, row, send, shard, steps,
+};
+use crate::store::{Character, Item};
+use crate::values;
 use crate::world::{Player, SessionId, World};
 
 /// SKILL_CH_WATER_RESURRECTION_A_01: a tenth of the HP and MP and 1 % of the EXP, up to
@@ -19,6 +23,44 @@ const RAISE: &str = "152 299 1 2 2000 1000 4000 0 137 heal 0 10 0 10 resu 27 1";
 const RAISE_PARTY: &str = "11812 788 1 2 2668 1166 120000 0 1 efr 1 1 250 8 0 4 \
     heal 763 0 763 0 resu 60 10";
 
+/// ITEM_MALL_RESURRECTION_60P_SCROLL and ITEM_MALL_RESURRECTION_100P_SCROLL of the user's
+/// data, which give back 60 and 100 percent of the EXP, one of ours that gives 50 HP and
+/// MP and no EXP, and a potion.
+const SIXTY: u32 = 3782;
+const ALL: u32 = 3783;
+const FIFTY: u32 = 3784;
+const POTION: u32 = 3785;
+
+/// The use of the scroll in slot 14 (TypeIDs 3/3/13/6), and of the potion there.
+const READ: ItemUseRequest = ItemUseRequest::Simple {
+    slot: 14,
+    type_id: 0x36EC,
+};
+const DRINK: ItemUseRequest = ItemUseRequest::Simple {
+    slot: 14,
+    type_id: 0x08EC,
+};
+
+/// The rows of those items: their `Param1` to `Param3` are the HP and MP, the percent of the
+/// maxima and the percent of the EXP.
+fn items() -> String {
+    let scroll = [(9, "3"), (10, "3"), (11, "13"), (12, "6"), (57, "50")];
+    let potion = [(9, "3"), (10, "3"), (11, "1"), (12, "1"), (57, "50")];
+    let rows = [
+        (SIXTY, &scroll, ["0", "100", "60"]),
+        (ALL, &scroll, ["0", "100", "100"]),
+        (FIFTY, &scroll, ["50", "0", "0"]),
+        (POTION, &potion, ["0", "0", "0"]),
+    ];
+    let rows = rows.map(|(id, kind, [amount, percent, exp])| {
+        let id = id.to_string();
+        let named = [(0, "1"), (1, id.as_str()), (2, id.as_str())];
+        let params = [(118, amount), (120, percent), (122, exp)];
+        row(161, &[&named[..], &kind[..], &params[..]].concat())
+    });
+    rows.join("\n")
+}
+
 /// The world is Hero's, who learned [`RAISE`], and Second's, 20 units east of him, whom
 /// the Mangnyang killed at `level` with `exp` EXP: their sessions and uids.
 fn fallen(level: u8, exp: u64) -> (World, [SessionId; 2], [u32; 2]) {
@@ -27,6 +69,7 @@ fn fallen(level: u8, exp: u64) -> (World, [SessionId; 2], [u32; 2]) {
     refdata.add_levels(&levels.join("\r\n")).unwrap();
     let gate = "1\t1\tGATE_CH\t2094\tSN_ZONE_22001\t25000\t969\t0\t1369\t150\t1\t0\t1\n";
     refdata.add_teleports([gate, "", ""]).unwrap();
+    refdata.add_items(&items()).unwrap();
     let hero = Character {
         skills: vec![learn_aid(&mut refdata, RAISE, false)],
         ..armed(character("Hero", 969.0, 1419.0))
@@ -196,4 +239,91 @@ fn a_party_is_raised_at_once() {
         told.iter().any(|frame| frame.0 == 0x3080)
     });
     assert_eq!(Vec::from_iter(asked), [false, true, false, false]);
+}
+
+/// Second reads a scroll: it is used up, and he stands up where he lies as after a skill,
+/// with HP and MP full, and Hero sees him do so [F OpenVSRO, e404152d5].
+#[test]
+fn a_scroll_raises_who_reads_it_where_it_lies() {
+    let (mut world, [a, b], [_, second]) = fallen(10, 0);
+    let lies = player(&mut world, second).character.position;
+    player(&mut world, second)
+        .character
+        .bag
+        .push(Item::new(14, SIXTY, 2));
+    send(&mut world, b, READ);
+    let told = frames(&mut world, b);
+    assert_eq!(opcodes(&told), [0xB04C, 0x305C, 0x30BF, 0x30BF, 0x3057]);
+    assert_eq!(told[0].1, [1, 14, 1, 0, 0xEC, 0x36]);
+    let bars = [8, 1, 3, 239, 0, 0, 0, 239, 0, 0, 0];
+    let risen = [
+        (0x30BF, of(second, &[0, 1])),
+        (0x30BF, of(second, &[4, 2])),
+        (0x3057, of(second, &bars)),
+    ];
+    assert_eq!(told[2..], risen);
+    let seen = frames(&mut world, a);
+    assert_eq!(opcodes(&seen), [0x305C, 0x30BF, 0x30BF, 0x3057]);
+    assert_eq!(seen[1..], risen);
+    let c = &player(&mut world, second).character;
+    assert_eq!((c.position, c.hp, c.mp), (lies, 239, 239));
+    assert_eq!(c.bag[0].count, 1);
+}
+
+/// Second fell from level 17 to 16 by the 3,235 EXP his death took. A scroll gives back the
+/// part of them that it says, and the level with it, or gives none: it gives HP and MP then
+/// by a number instead of by a percentage [F OpenVSRO, e404152d5].
+#[test]
+fn a_scroll_gives_back_what_it_says() {
+    let cases = [
+        (SIXTY, (17, 1_940), None),
+        (ALL, (17, 3_234), None),
+        (FIFTY, (16, 127_839), Some((51, 50))),
+    ];
+    for (scroll, level_and_exp, hp_and_mp) in cases {
+        let (mut world, [_, b], [_, second]) = fallen(17, 3_234);
+        let bag = &mut player(&mut world, second).character.bag;
+        bag.push(Item::new(14, scroll, 1));
+        send(&mut world, b, READ);
+        let c = player(&mut world, second).character.clone();
+        assert_eq!((c.level, c.exp), level_and_exp, "{scroll}");
+        let full = values::maxima(&c, &world.boosts(second));
+        assert_eq!((c.hp, c.mp), hp_and_mp.unwrap_or(full), "{scroll}");
+    }
+}
+
+/// A character that lives is told that only the dead read the scroll, and keeps it; the
+/// dead use nothing else [F OpenVSRO, e404152d5].
+#[test]
+fn only_the_dead_read_it_and_the_dead_read_nothing_else() {
+    let (mut world, [a, b], [hero, second]) = fallen(10, 0);
+    player(&mut world, hero)
+        .character
+        .bag
+        .push(Item::new(14, ALL, 1));
+    player(&mut world, second)
+        .character
+        .bag
+        .push(Item::new(14, POTION, 1));
+    send(&mut world, a, READ);
+    assert_eq!(frames(&mut world, a), [(0xB04C, vec![2, 0x87, 0x18])]);
+    send(&mut world, b, DRINK);
+    assert_eq!(frames(&mut world, b), [(0xB04C, vec![2, 0x89, 0x18])]);
+    assert_eq!(player(&mut world, hero).character.bag.len(), 1);
+    assert!(player(&mut world, second).dead);
+}
+
+/// What a skill offered Second is void once he stood up by a scroll: his yes brings no
+/// EXP a second time.
+#[test]
+fn a_scroll_voids_what_a_skill_offered() {
+    let (mut world, sessions, uids) = fallen(17, 3_234);
+    let bag = &mut player(&mut world, uids[1]).character.bag;
+    bag.push(Item::new(14, ALL, 1));
+    raise(&mut world, sessions, uids);
+    send(&mut world, sessions[1], READ);
+    frames(&mut world, sessions[1]);
+    let stood = player(&mut world, uids[1]).character.clone();
+    assert_eq!(answer(&mut world, sessions[1], 1), []);
+    assert_eq!(player(&mut world, uids[1]).character, stood);
 }

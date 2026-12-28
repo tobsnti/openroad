@@ -5,6 +5,7 @@
 mod academy;
 mod alchemy;
 mod berserk;
+mod boost;
 pub(crate) mod buff;
 mod capes;
 pub(crate) mod chat;
@@ -26,6 +27,7 @@ mod loot;
 pub(crate) mod mall;
 mod monster;
 pub(crate) mod movement;
+mod murder;
 mod npc;
 pub(crate) mod party;
 pub(crate) mod penalty;
@@ -34,7 +36,7 @@ pub(crate) mod progress;
 mod quest;
 mod settings;
 pub(crate) mod siege;
-mod sky;
+pub(crate) mod sky;
 mod stall;
 #[cfg(test)]
 pub(crate) mod testing;
@@ -53,6 +55,7 @@ fn register(r: &mut Registrar) {
     academy::register(r);
     alchemy::register(r);
     berserk::register(r);
+    boost::register(r);
     buff::register(r);
     capes::register(r);
     casting::register(r);
@@ -77,6 +80,7 @@ fn register(r: &mut Registrar) {
     monster::register(r);
     mount::register(r);
     movement::register(r);
+    murder::register(r);
     npc::register(r);
     outfit::register(r);
     party::register(r);

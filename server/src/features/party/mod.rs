@@ -35,6 +35,10 @@ pub(crate) fn register(r: &mut Registrar) {
     r.sharers(sharing::sharers);
     r.comrades(sharing::comrades);
     r.gainers(sharing::gainers);
+    r.bars_suit(|world, uid| {
+        let party = roster::party_of(world, uid).is_some();
+        (party || board::entry_of(world, uid).is_some()).then_some(codes::IN_PARTY)
+    });
     roster::register(r);
     invite::register(r);
     leave::register(r);

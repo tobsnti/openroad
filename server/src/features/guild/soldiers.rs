@@ -1,11 +1,12 @@
-//! What the guild says to the scrolls of its mercenaries: how many it lets its master call, and
-//! the points that a store takes of it for a scroll (`features/cos/mercenary.rs`,
-//! `features/npc/shop.rs`).
+//! What the guild says to the scrolls of its mercenaries: how many it lets its master call
+//! ([`Registrar::mercenaries`]), and the guild points that a store takes of it for a scroll
+//! ([`Registrar::purse`]).
 //!
 //! Idea: the guild alone knows its level, its master and its union, so it answers what the others
-//! ask through two hooks of the registrar and keeps nothing of its own.
+//! ask through hooks of the registrar and keeps nothing of its own.
 
 use packets::agent::guild::{GuildChange, GuildUpdate};
+use sro_textdata::shops::ShopCurrency;
 
 use super::roster::{guild, guild_mut, guild_of, tell};
 use crate::registrar::Registrar;
@@ -13,7 +14,7 @@ use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
     r.mercenaries(may_call);
-    r.guild_points(pay);
+    r.purse(ShopCurrency::GuildPoints, may_pay, pay);
 }
 
 /// Why a scroll of the guild is not used by who is no master, with a guild or without
@@ -57,17 +58,26 @@ pub(crate) fn raise_to(world: &mut World, uid: u32, level: u8) {
     guild_mut(world, number).level = level;
 }
 
-/// For [`Registrar::guild_points`]: the guild pays for the master's purchase, which the master's
-/// gold does not.
-fn pay(world: &mut World, uid: u32, points: u32) -> Result<(), u16> {
+/// Whether the character `uid` can pay `cost` guild points: its guild pays them, for the master's
+/// purchase, which the master's gold does not.
+fn may_pay(world: &World, uid: u32, cost: u64) -> Result<(), u16> {
     let (number, place) = guild_of(world, uid).ok_or(NOT_QUALIFIED)?;
-    if !guild(world, number).is_master(place) {
+    let guild = guild(world, number);
+    if !guild.is_master(place) {
         return Err(NOT_QUALIFIED);
     }
-    let held = guild(world, number).points;
-    let left = held.checked_sub(points).ok_or(TOO_FEW_POINTS)?;
-    guild_mut(world, number).points = left;
-    let change = GuildChange::points(left);
-    tell(world, number, GuildUpdate::Guild { change });
+    if cost > u64::from(guild.points) {
+        return Err(TOO_FEW_POINTS);
+    }
     Ok(())
+}
+
+/// The guild of the character `uid`, which [`may_pay`] let pay, has `cost` points less, and
+/// all its members see that.
+fn pay(world: &mut World, uid: u32, cost: u64) {
+    let (number, _) = guild_of(world, uid).expect("it is the master of a guild with the points");
+    let guild = guild_mut(world, number);
+    guild.points -= cost as u32;
+    let change = GuildChange::points(guild.points);
+    tell(world, number, GuildUpdate::Guild { change });
 }

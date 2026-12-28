@@ -1,5 +1,7 @@
 //! What the guild lets its master call of mercenaries, and what a store may take of its points.
 
+use sro_textdata::shops::ShopCurrency;
+
 use super::*;
 
 /// The guild has this level.
@@ -39,12 +41,15 @@ fn who_is_no_master_may_call_none() {
 fn a_store_takes_the_points_of_the_guild_of_its_master_alone() {
     let (mut world, [(hero_session, hero), (_, kiro), (_, rin)], _) = two();
     roster::guild_mut(&mut world, 1).points = 6000;
-    assert_eq!(world.pay_guild_points(kiro, 100), Some(Err(0x18C4)));
-    assert_eq!(world.pay_guild_points(rin, 100), Some(Err(0x18C4)));
-    assert_eq!(world.pay_guild_points(hero, 6001), Some(Err(0x18C5)));
-    assert_eq!(roster::guild(&world, 1).points, 6000);
+    let (may, pay) = world
+        .purse(ShopCurrency::GuildPoints)
+        .expect("the guild keeps them");
+    assert_eq!(may(&world, kiro, 100), Err(0x18C4));
+    assert_eq!(may(&world, rin, 100), Err(0x18C4));
+    assert_eq!(may(&world, hero, 6001), Err(0x18C5));
+    assert_eq!(may(&world, hero, 5000), Ok(()));
     told(&mut world, hero_session);
-    assert_eq!(world.pay_guild_points(hero, 5000), Some(Ok(())));
+    pay(&mut world, hero, 5000);
     assert_eq!(roster::guild(&world, 1).points, 1000);
     assert_eq!(told(&mut world, hero_session).len(), 1, "the guild is told");
 }

@@ -13,14 +13,11 @@
 //!
 //! This is the owning shell mail needs (`docs/re/ui/mail-letter-window.md` §8
 //! step 1) and the one `docs/re/ui/hud-guild-window.md:382` prescribes; it
-//! replaces the underbar's "community window not implemented yet" stub. The
-//! guild, the union, the friend, the letter and the blocking page have a body; the
-//! war state stays an empty container.
+//! replaces the underbar's "community window not implemented yet" stub.
 //!
 //! `ifcommunity.txt` declares **no tab strip** for the pages. The trees the
 //! original goes by do, in `res_ui`: one for the guild and one for the community
-//! page, two windows there. Ours is one window, so it gets one strip, with the
-//! tabs of the pages that have a body.
+//! page, two windows there. Ours is one window, so it gets one strip.
 
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
@@ -31,7 +28,9 @@ use crate::plugins::hud::community::guild::spawn_guild_page;
 use crate::plugins::hud::community::letter::spawn_letter_page;
 use crate::plugins::hud::community::letter_guild;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState};
-use crate::plugins::hud::community::{blocking, members, rights, union};
+use crate::plugins::hud::community::{
+    blocking, combat, hostile, members, relations, rights, union,
+};
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::layout::HudLayouts;
 use crate::plugins::hud::scale::hud_scale;
@@ -51,37 +50,24 @@ const CONTENT_H: f32 = WINDOW_SIZE.1
 /// The rect all six page controls share (`ifcommunity.txt`), window space.
 const PAGE_RECT_WINDOW: (f32, f32, f32, f32) = (13.0, 61.0, 451.0, 320.0);
 
-/// The tabs: page, art and window rect. The art is that of `guild.2dt` 72 and 73
-/// and of `cumunity_friend.2dt` 72 and 74. In both files the three records 72 to 74
-/// stand 12, 89 and 165 right of the page frame's corner and 22 above it. The last two
-/// go on from there (**ours**).
-const TABS: [(CommunityPage, &str, (f32, f32, f32, f32)); 5] = [
-    (
-        CommunityPage::Guild,
-        "gil_info_tab",
-        (31.0, 45.0, 72.0, 24.0),
-    ),
-    (
-        CommunityPage::GuildRelations,
-        "gil_relationship_tab",
-        (108.0, 45.0, 72.0, 24.0),
-    ),
-    (
-        CommunityPage::Friend,
-        "gil_friend_tab",
-        (184.0, 45.0, 72.0, 24.0),
-    ),
-    (
-        CommunityPage::Letter,
-        "gil_note_tab",
-        (261.0, 45.0, 72.0, 24.0),
-    ),
-    (
-        CommunityPage::Blocking,
-        "gil_cut_tab",
-        (337.0, 45.0, 72.0, 24.0),
-    ),
+/// The tabs: page and art. The art is that of `guild.2dt` 72 to 74 and of
+/// `cumunity_friend.2dt` 72 and 74.
+const TABS: [(CommunityPage, &str); 6] = [
+    (CommunityPage::Guild, "gil_info_tab"),
+    (CommunityPage::GuildRelations, "gil_relationship_tab"),
+    (CommunityPage::WarState, "gil_war_tab"),
+    (CommunityPage::Friend, "gil_friend_tab"),
+    (CommunityPage::Letter, "gil_note_tab"),
+    (CommunityPage::Blocking, "gil_cut_tab"),
 ];
+
+/// Where tab number `index` stands. In both files the tabs are 77 apart and stand 22 above the
+/// corner of the page frame, and the first 12 right of it. Of six, all have room only from the
+/// left edge of the page on (**ours**).
+fn tab_rect(index: usize) -> (f32, f32, f32, f32) {
+    let left = PAGE_RECT_WINDOW.0 + 1.0 + 75.0 * index as f32;
+    (left, 45.0, 72.0, 24.0)
+}
 
 /// Spawn anchor (right/top, physical px). **Ours**: `GDR_COMMUNITY` is one of
 /// the framed windows `wndpos.dat` does not persist
@@ -100,7 +86,7 @@ fn in_content((x, y, w, h): (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
     )
 }
 
-fn tab_art(asset_server: &AssetServer, art: &str, lit: bool) -> Handle<Image> {
+pub(super) fn tab_art(asset_server: &AssetServer, art: &str, lit: bool) -> Handle<Image> {
     let state = if lit { "on" } else { "off" };
     asset_server.load(format!("media://interface/guild/{art}_{state}.ddj"))
 }
@@ -148,13 +134,17 @@ pub fn spawn_community_window(
         blocking::PAGE_FILE,
         blocking::LIST_FILE,
         blocking::ROW_FILE,
+        combat::PAGE_FILE,
+        combat::WAR_FILE,
+        hostile::HOSTILE_FILE,
+        hostile::ROW_FILE,
         letter_guild::LIST_FILE,
         letter_guild::ROW_FILE,
         members::PAGE_FILE,
         members::ROW_FILE,
+        relations::PAGE_FILE,
         rights::TABLE_FILE,
         rights::ROW_FILE,
-        union::PAGE_FILE,
         union::UNION_FILE,
         union::ROW_FILE,
     ] {
@@ -182,12 +172,12 @@ pub fn spawn_community_window(
 
     commands.entity(window.content).with_children(|content| {
         // Before the pages, whose frame covers the foot of the strip.
-        for (page, art, rect) in TABS {
+        for (index, (page, art)) in TABS.into_iter().enumerate() {
             content
                 .spawn((
                     CommunityTab { page, art },
                     Button,
-                    abs_node(in_content(rect), s),
+                    abs_node(in_content(tab_rect(index)), s),
                     ImageNode {
                         image: tab_art(&asset_server, art, state.page == page),
                         image_mode: NodeImageMode::Stretch,

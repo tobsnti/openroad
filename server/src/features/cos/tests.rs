@@ -1,5 +1,6 @@
 mod bag;
 mod battle;
+mod border;
 mod cure;
 mod fetch;
 mod follow;
@@ -20,6 +21,7 @@ use packets::agent::ingame::{LogoutRequest, LOGOUT_MODE_EXIT};
 use super::scroll::may_call;
 use crate::features::combat::api::{engage, kill};
 use crate::features::movement::api::sit;
+use crate::features::murder::testing::guilty;
 use crate::features::testing::scene::{itemdata, Scene};
 use crate::features::testing::transport::add_transport;
 use crate::features::testing::{
@@ -201,7 +203,7 @@ fn a_rider_and_its_horse_come_and_go_together() {
     scene.told(&named(horse, gone), "a ride two regions on");
 }
 
-/// The scroll is not used up. In turn: a fight, a job missing, a dungeon, a
+/// The scroll is not used up. In turn: a fight, a murder, a job missing, a dungeon, a
 /// character that sits, a working return scroll and a level too low; each is
 /// asked before those that hold already. Then the saddle.
 #[test]
@@ -219,6 +221,8 @@ fn a_scroll_that_calls_nothing_says_why_and_is_kept() {
     scene.character_mut(0).level = 20;
     engage(&mut scene.world, uid);
     refused(&mut scene, HORSE_SCROLL, "7818");
+    guilty(&mut scene.world, uid, 1);
+    refused(&mut scene, HORSE_SCROLL, "7618");
     refused(&mut scene, TRANSPORT_SCROLL, "4918");
     scene.character_mut(0).position.region = 0x8001;
     refused(&mut scene, TRANSPORT_SCROLL, "7918");

@@ -6,10 +6,10 @@ use packets::agent::chat::chat_type;
 use packets::Packet;
 
 use super::codes::NO_ACADEMY_TO_TALK_TO;
-use super::roster::{self, academy, academy_mut, academy_of, place, player, shown_name, tell};
+use super::roster::{self, academy, academy_mut, academy_of, place, player, tell};
 use super::savings;
 use crate::registrar::Registrar;
-use crate::sight::square;
+use crate::sight::{shown_name, square};
 use crate::tick::Stage;
 use crate::world::{Player, SessionId, World};
 

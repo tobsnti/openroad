@@ -15,19 +15,18 @@ use bevy::ui::{InteractionDisabled, ScrollPosition};
 use bevy::ui_widgets::{Activate, Button, TextInput};
 use sro_ui::tooltip::{TipLine, TipText, Tooltip, TooltipSource};
 
+use super::basket::Basket;
+use super::draw::{is_one_of, Drawing};
+use super::history::Inquiry;
 use super::model::{main_tabs, offers, on_page, ItemMallState, Offer, Page};
-use crate::assets::resinfo::interface_text::{Element, InterfaceTextAsset, Value};
-use crate::assets::FontAssets;
-use crate::plugins::hud::community::page::{spawn_tree, text_font};
-use crate::plugins::hud::game_window::{
-    abs_node, spawn_game_window_with, GameWindowStyle, WindowGeometry,
-};
+use crate::assets::resinfo::interface_text::Element;
+use crate::plugins::hud::game_window::{spawn_game_window_with, GameWindowStyle, WindowGeometry};
 use crate::plugins::hud::layout::HudLayouts;
 use crate::plugins::hud::modal_dialog::{plate_node, Area};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
-use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::scroll_bar::spawn_scroll_list;
 use crate::plugins::hud::window_positions::Stand;
+use crate::plugins::net::server_clock::ServerClock;
 use crate::plugins::net::silk::SilkBalance;
 use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
@@ -46,6 +45,11 @@ const TABS: Area = (18.0, 75.0, 124.0, 507.0);
 const MAIN_TAB: (f32, f32) = (116.0, 32.0);
 const LIST: (f32, f32) = (116.0, 23.0);
 const LIST_NAME: Area = (43.0, 5.0, 93.0, 15.0);
+/// What stands there below the tab of what is reserved.
+const OF_THE_RESERVED: [(&str, MallButton); 2] = [
+    ("UIIT_STT_SILKMALL_ZZIM_LUMP_BUY", MallButton::BuyAll),
+    ("UIIT_CTL_SILKMALL_DELETE_BASKET_ALL", MallButton::Empty),
+];
 /// The tiles, two in a row, and the way of the thumb of their bar.
 pub(super) const TILES: Area = (142.0, 75.0, 418.0, 507.0);
 const TILE: (f32, f32) = (199.0, 81.0);
@@ -59,8 +63,9 @@ const MAIN_PAGE: i32 = 104;
 const SEARCH_FIELD: i32 = 106;
 const SEARCH: i32 = 107;
 const INFO: i32 = 120;
-/// Those of a preview and of the lists of what was granted.
-const NOT_YET: [i32; 4] = [109, 110, 131, 132];
+const HISTORY: i32 = 131;
+/// Those of a preview, and the list of gifts, which the original has switched off.
+const NOT_YET: [i32; 3] = [109, 110, 132];
 /// The menu of a tile (`menu.rs`), and the notice about an event, which the user's data have none
 /// of.
 const LEFT_OUT: [i32; 3] = [100, 101, 103];
@@ -97,6 +102,8 @@ const TAB_ART: &str = "media://interface/mall/mall_item_tab.ddj";
 const TAB_ON_ART: &str = "media://interface/mall/mall_item_tab_on.ddj";
 const HEADING_ART: &str = "media://interface/mall/mall_menu_bar.ddj";
 
+/// Where the text begins in the field.
+const IN_THE_FIELD: Area = (8.0, 6.0, 316.0, 14.0);
 const PICKED: Color = Color::srgb_u8(255, 255, 0);
 const LONGEST_NAME: usize = 40;
 
@@ -132,9 +139,14 @@ pub struct SearchField {
 
 #[derive(Component, Clone, Debug, PartialEq)]
 pub enum MallButton {
-    Unfold(String),
+    /// Unfolds a main tab, which may open a page, or folds it again.
+    Unfold(String, Option<Page>),
     Open(Page),
+    /// These two are about all that is reserved.
+    BuyAll,
+    Empty,
     Search,
+    History,
 }
 
 /// A number or a word about the account, by its `ID`.
@@ -152,17 +164,12 @@ pub fn request_layouts(mut layouts: ResMut<HudLayouts>, asset_server: Res<AssetS
     }
 }
 
-pub(super) fn is_one_of(control: &Element, ids: &[i32]) -> bool {
-    let id = control.entries.get("ID");
-    matches!(id, Some(Value::Integer(id)) if ids.contains(id))
-}
-
 /// Opens and closes the window. It opens on its main page.
 pub fn show_window(
     mut state: ResMut<ItemMallState>,
     windows: Query<Entity, With<MallWindow>>,
     cameras: Query<Entity, With<Camera2d>>,
-    (asset_server, fonts, tables): (Res<AssetServer>, Res<FontAssets>, Res<Tables>),
+    with: Drawing,
     mut commands: Commands,
 ) {
     if state.open != windows.is_empty() {
@@ -178,20 +185,19 @@ pub fn show_window(
         return;
     };
     (state.unfolded, state.page) = default();
-    let title = tables.ui_strings.get_or("UIIT_STT_SILKMALL", "Item Mall");
     let window = spawn_game_window_with(
         &mut commands,
-        &asset_server,
-        &fonts,
+        &with.asset_server,
+        &with.fonts,
         camera,
-        title,
+        &with.word("UIIT_STT_SILKMALL"),
         WindowGeometry {
             outer: SIZE,
             content_at: (0.0, 0.0),
         },
         None,
         (0.0, 0.0),
-        hud_scale(),
+        with.scale(),
         GameWindowStyle {
             chrome: FRAME,
             ..default()
@@ -214,29 +220,22 @@ pub fn show_window(
 /// Draws what does not change, once its files have loaded.
 pub fn fill_window(
     boards: Query<Entity, (With<MallBoard>, Without<Children>)>,
-    (layouts, files): (Res<HudLayouts>, Res<Assets<InterfaceTextAsset>>),
-    (asset_server, fonts, tables): (Res<AssetServer>, Res<FontAssets>, Res<Tables>),
+    with: Drawing,
     mut commands: Commands,
 ) {
     let Ok(board) = boards.single() else {
         return;
     };
-    let trees = [WINDOW_FILE, INFO_FILE].map(|file| layouts.get(file, &files));
-    let [Some(window), Some(info)] = trees else {
+    let files = [WINDOW_FILE, INFO_FILE].map(|file| with.controls(file));
+    let [Some(mut window), Some(mut info)] = files else {
         return;
     };
-    let s = hud_scale();
-    let font = TextFont::from(fonts.two.clone());
-    let draw = |commands: &mut Commands, controls: Vec<&Element>, on: Entity| {
-        let strings = &tables.ui_strings;
-        spawn_tree(commands, &asset_server, strings, &font, controls, on, s)
-    };
-    let shown = window.0.iter().flat_map(|section| &section.structs);
-    let shown = shown.filter(|control| !is_one_of(control, &LEFT_OUT));
-    let parts = draw(&mut commands, shown.collect(), board);
+    window.retain(|control| !is_one_of(control, &LEFT_OUT));
+    let parts = with.draw(&mut commands, window, board);
     for (id, button) in [
         (MAIN_PAGE, MallButton::Open(Page::Main)),
         (SEARCH, MallButton::Search),
+        (HISTORY, MallButton::History),
     ] {
         if let Some(control) = parts.by_id.get(&id) {
             let mut control = commands.entity(*control);
@@ -257,8 +256,8 @@ pub fn fill_window(
                 max_characters: Some(LONGEST_NAME),
                 ..default()
             },
-            plate_node((8.0, 6.0, 316.0, 14.0)),
-            text_font(&fonts, s),
+            plate_node(IN_THE_FIELD),
+            with.font(),
             TextColor(Color::WHITE),
             TextCursorStyle {
                 color: Color::WHITE,
@@ -268,9 +267,10 @@ pub fn fill_window(
         ));
     }
     if let Some(place) = parts.by_id.get(&INFO) {
-        let shown = info.0.iter().flat_map(|section| &section.structs);
-        let shown = shown.filter(|control| !is_one_of(control, &NOT_IN_INFO));
-        let info = draw(&mut commands, shown.collect(), *place);
+        // The file has it below the ground it stands on.
+        commands.entity(*place).insert(ZIndex(1));
+        info.retain(|control| !is_one_of(control, &NOT_IN_INFO));
+        let info = with.draw(&mut commands, info, *place);
         for text in [
             InfoText::GiftSilk,
             InfoText::Silk,
@@ -293,8 +293,8 @@ pub fn show_page(
     tabs: Query<Entity, With<Tabs>>,
     tiles: Query<(Entity, Has<Children>), With<Tiles>>,
     lists: Query<(&Shown, &ScrollPosition)>,
-    (layouts, files): (Res<HudLayouts>, Res<Assets<InterfaceTextAsset>>),
-    (asset_server, fonts, tables): (Res<AssetServer>, Res<FontAssets>, Res<Tables>),
+    clock: Res<ServerClock>,
+    with: Drawing,
     mut commands: Commands,
 ) {
     let (Ok(tabs), Ok((tiles, drawn))) = (tabs.single(), tiles.single()) else {
@@ -303,76 +303,64 @@ pub fn show_page(
     if drawn && !state.is_changed() {
         return;
     }
-    let trees = [TAB_FILE, TILE_FILE].map(|file| layouts.get(file, &files));
-    let [Some(tab_tree), Some(tile_tree)] = trees else {
+    let files = [TAB_FILE, TILE_FILE].map(|file| with.controls(file));
+    let [Some(tab_parts), Some(mut tile_parts)] = files else {
         return;
     };
-    let s = hud_scale();
-    let strings = &tables.ui_strings;
-    let font = TextFont::from(fonts.two.clone());
-    let word = |key: &str| strings.get(key).unwrap_or(key).to_owned();
-    let offers = offers(&tables);
+    tile_parts.retain(|control| is_one_of(control, &OF_A_TILE));
+    let offers = offers(&with.tables, clock.now());
 
     commands.entity(tabs).despawn_related::<Children>();
     let mut top = 0.0;
-    for tab in main_tabs(&tables, &offers) {
+    for tab in main_tabs(&with.tables, &offers) {
         let unfolded = state.unfolded.as_ref() == Some(&tab.text_key);
         let art = if unfolded { TAB_ON_ART } else { TAB_ART };
         let (width, height) = MAIN_TAB;
-        let place = (TABS.2 - width, top, width, height);
         let plate = commands
             .spawn((
-                match tab.page {
-                    Some(page) => MallButton::Open(page),
-                    None => MallButton::Unfold(tab.text_key.clone()),
-                },
+                MallButton::Unfold(tab.text_key.clone(), tab.page.clone()),
                 (Button, Hovered::default(), Pickable::default()),
-                (abs_node(place, s), ImageNode::new(asset_server.load(art))),
+                plate_node((TABS.2 - width, top, width, height)),
+                with.picture(art),
                 ChildOf(tabs),
             ))
             .observe(on_button)
             .id();
-        let controls = tab_tree.0.iter().flat_map(|section| &section.structs);
-        let parts = spawn_tree(
-            &mut commands,
-            &asset_server,
-            strings,
-            &font,
-            controls,
-            plate,
-            s,
-        );
+        let parts = with.draw(&mut commands, tab_parts.iter().copied(), plate);
         if let Some(name) = parts.text_by_id.get(&TAB_NAME) {
-            commands.entity(*name).insert(Text(word(&tab.text_key)));
+            let word = with.word(&tab.text_key);
+            commands.entity(*name).insert(Text(word));
         }
         if let Some(icon) = parts.by_id.get(&TAB_ICON) {
-            let art = ImageNode::new(asset_server.load(tab.icon));
-            commands.entity(*icon).insert(art);
+            commands.entity(*icon).insert(with.picture(tab.icon));
         }
         top += height;
-        for (name, page) in tab.lists.into_iter().filter(|_| unfolded) {
+        let lists = tab.lists.into_iter();
+        let lists = lists.map(|(name, page)| (name, MallButton::Open(page)));
+        let own = tab.page.iter().flat_map(|_| OF_THE_RESERVED);
+        let own = own.map(|(name, button)| (name.to_owned(), button));
+        for (name, button) in lists.chain(own).filter(|_| unfolded) {
             let (width, height) = LIST;
-            let picked = state.page == page;
-            let (color, weight) = match picked {
+            let (color, weight) = match button == MallButton::Open(state.page.clone()) {
                 true => (PICKED, FontWeight::BOLD),
                 false => (Color::WHITE, FontWeight::NORMAL),
             };
             let font = TextFont {
                 weight,
-                ..text_font(&fonts, s)
+                ..with.font()
             };
             commands
                 .spawn((
-                    MallButton::Open(page),
+                    button,
                     (Button, Hovered::default(), Pickable::default()),
-                    abs_node((0.0, top, width, height), s),
+                    plate_node((0.0, top, width, height)),
                     ChildOf(tabs),
                 ))
                 .observe(on_button)
                 .with_child((
-                    (Text(word(&name)), font, TextColor(color)),
+                    (Text(with.word(&name)), font, TextColor(color)),
                     TextLayout::no_wrap(),
-                    abs_node(LIST_NAME, s),
+                    plate_node(LIST_NAME),
                     Pickable::IGNORE,
                 ));
             top += height;
@@ -387,29 +375,26 @@ pub fn show_page(
         .entity(tiles)
         .despawn_related::<Children>()
         .with_children(|tiles| {
-            list = spawn_scroll_list(tiles, &asset_server, place, BAR, TILE.1, s)
+            let server = &with.asset_server;
+            list = spawn_scroll_list(tiles, server, place, BAR, TILE.1, with.scale())
                 .insert((Shown(state.page.clone()), position.unwrap_or_default()))
                 .id();
         });
-    let controls = tile_tree.0.iter().flat_map(|section| &section.structs);
-    let controls = controls.filter(|control| is_one_of(control, &OF_A_TILE));
-    let controls: Vec<&Element> = controls.collect();
-    let pieces = word("UIIT_STT_UNIT");
     let mut top = 0.0;
-    for (heading, goods) in on_page(&state, &tables, &offers) {
+    for (heading, goods) in on_page(&state, &with.tables, &offers) {
         if let Some(heading) = heading {
             let (width, height) = HEADING;
             commands
                 .spawn((
-                    abs_node((0.0, top, width, height), s),
-                    ImageNode::new(asset_server.load(HEADING_ART)),
+                    plate_node((0.0, top, width, height)),
+                    with.picture(HEADING_ART),
                     Pickable::IGNORE,
                     ChildOf(list),
                 ))
                 .with_child((
-                    (Text(word(heading)), text_font(&fonts, s)),
+                    (Text(with.word(heading)), with.font()),
                     TextColor(Color::WHITE),
-                    abs_node((10.0, 4.0, width - 20.0, 12.0), s),
+                    plate_node((10.0, 4.0, width - 20.0, 12.0)),
                     Pickable::IGNORE,
                 ));
             top += height;
@@ -417,55 +402,58 @@ pub fn show_page(
         for (number, offer) in goods.iter().enumerate() {
             let (row, column) = (number / IN_A_ROW, number % IN_A_ROW);
             let at = (column as f32 * TILE.0, top + row as f32 * TILE.1);
-            let plate = commands
-                .spawn((
-                    Tile {
-                        offer: (*offer).clone(),
-                        at,
-                    },
-                    (Hovered::default(), Pickable::default()),
-                    abs_node((at.0, at.1, TILE.0, TILE.1), s),
-                    ImageNode::new(asset_server.load(TILE_ART)),
-                    ChildOf(list),
-                ))
-                .id();
-            let parts = spawn_tree(
-                &mut commands,
-                &asset_server,
-                strings,
-                &font,
-                controls.iter().copied(),
-                plate,
-                s,
-            );
-            for (id, text) in [
-                (NAME, offer.name.clone()),
-                (PRICE, offer.price.to_string()),
-                (PIECES, format!("{} {pieces}", offer.pieces)),
-            ] {
-                if let Some(control) = parts.text_by_id.get(&id) {
-                    commands.entity(*control).insert(Text(text));
-                }
-            }
-            if let Some(icon) = parts.by_id.get(&ICON) {
-                let art = ImageNode::new(asset_server.load(offer.icon.clone()));
-                let about = (Pickable::default(), TooltipSource(about(offer)));
-                commands.entity(*icon).insert((art, about));
-            }
-            let marks = MARKS.iter().filter(|(bit, _)| offer.tags & bit != 0);
-            for (number, (_, mark)) in marks.enumerate() {
-                let (x, y, width, height) = FIRST_MARK;
-                let place = (x + number as f32 * MARK_PITCH, y, width, height);
-                let art = format!("media://interface/mall/mall_icon_{mark}.ddj");
-                commands.spawn((
-                    abs_node(place, s),
-                    ImageNode::new(asset_server.load(art)),
-                    Pickable::IGNORE,
-                    ChildOf(plate),
-                ));
-            }
+            draw_tile(&with, &mut commands, &tile_parts, offer, (list, at));
         }
         top += goods.len().div_ceil(IN_A_ROW) as f32 * TILE.1;
+    }
+}
+
+fn draw_tile(
+    with: &Drawing,
+    commands: &mut Commands,
+    parts: &[&Element],
+    offer: &Offer,
+    (list, at): (Entity, (f32, f32)),
+) {
+    let tile = Tile {
+        offer: offer.clone(),
+        at,
+    };
+    let plate = commands
+        .spawn((
+            tile,
+            (Hovered::default(), Pickable::default()),
+            plate_node((at.0, at.1, TILE.0, TILE.1)),
+            with.picture(TILE_ART),
+            ChildOf(list),
+        ))
+        .id();
+    let parts = with.draw(commands, parts.iter().copied(), plate);
+    let pieces = format!("{} {}", offer.pieces, with.word("UIIT_STT_UNIT"));
+    for (id, text) in [
+        (NAME, offer.name.clone()),
+        (PRICE, offer.price.to_string()),
+        (PIECES, pieces),
+    ] {
+        if let Some(control) = parts.text_by_id.get(&id) {
+            commands.entity(*control).insert(Text(text));
+        }
+    }
+    if let Some(icon) = parts.by_id.get(&ICON) {
+        let about = (Pickable::default(), TooltipSource(about(offer)));
+        let art = with.picture(offer.icon.clone());
+        commands.entity(*icon).insert((art, about));
+    }
+    let marks = MARKS.iter().filter(|(bit, _)| offer.tags & bit != 0);
+    for (number, (_, mark)) in marks.enumerate() {
+        let (x, y, width, height) = FIRST_MARK;
+        let x = x + number as f32 * MARK_PITCH;
+        commands.spawn((
+            plate_node((x, y, width, height)),
+            with.picture(format!("media://interface/mall/mall_icon_{mark}.ddj")),
+            Pickable::IGNORE,
+            ChildOf(plate),
+        ));
     }
 }
 
@@ -476,7 +464,7 @@ fn about(offer: &Offer) -> Tooltip {
         color,
     };
     let lines = offer.about.lines().map(|text| line(text, None));
-    let name = line(&offer.name, Some(0xFFD951));
+    let name = line(&offer.name, Some(0xFF_D9_51));
     Tooltip {
         lines: std::iter::once(name).chain(lines).collect(),
     }
@@ -539,13 +527,20 @@ fn on_button(
     buttons: Query<&MallButton>,
     fields: Query<&EditableText, With<SearchField>>,
     mut state: ResMut<ItemMallState>,
+    mut inquiry: ResMut<Inquiry>,
+    mut basket: ResMut<Basket>,
 ) {
     match buttons.get(press.entity) {
-        Ok(MallButton::Unfold(tab)) => {
+        Ok(MallButton::Unfold(tab, page)) => {
             let folds = state.unfolded.as_ref() == Some(tab);
             state.unfolded = (!folds).then(|| tab.clone());
+            if let (Some(page), false) = (page, folds) {
+                state.page = page.clone();
+            }
         }
         Ok(MallButton::Open(page)) => state.page = page.clone(),
+        Ok(MallButton::BuyAll) => basket.ask(&state),
+        Ok(MallButton::Empty) => basket.empty(&mut state),
         Ok(MallButton::Search) => {
             let name = fields.single().map(|text| text.value().to_string());
             let name = name.unwrap_or_default().trim().to_owned();
@@ -553,6 +548,7 @@ fn on_button(
                 state.page = Page::Found(name);
             }
         }
+        Ok(MallButton::History) => inquiry.open = true,
         Err(_) => {}
     }
 }
