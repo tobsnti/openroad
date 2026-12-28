@@ -5,7 +5,6 @@ use packets::region::is_dungeon;
 
 use super::{first_of, transport};
 use crate::features::combat::api as combat;
-use crate::features::login::api::counts_down;
 use crate::features::movement::api::{motion, mount, Motion};
 use crate::features::travel::api::scroll_holds;
 use crate::outfit::worn_suit;
@@ -47,7 +46,7 @@ pub(super) fn may_call(world: &World, uid: u32, ref_id: u32) -> Result<(), u16> 
     let off_the_battlefield = !world.refdata().is_battlefield(at.region);
     first_of([
         (too_low, LEVEL_TOO_LOW),
-        (counts_down(world, uid), LOGS_OUT),
+        (world.logs_out(uid), LOGS_OUT),
         (scroll_holds(world, uid), TELEPORTS),
         (sits || model.is_none(), NOT_NOW),
         (
