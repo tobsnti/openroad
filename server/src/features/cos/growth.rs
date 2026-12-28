@@ -1,7 +1,7 @@
 //! A growth pet gains EXP by what its owner kills. With a new level it is another model:
 //! characterdata has a row for each level of each pet [F OpenVSRO, e404152d5].
 
-use packets::agent::ingame::EntityLevelUp;
+use packets::agent::ingame::{CharacterDied, EntityLevelUp};
 use packets::agent::pet::{
     CosKind, PetUpdatePayload, COS_HGP_FULL, PET_UPDATE_EXP, PET_UPDATE_MODEL_CHANGED,
 };
@@ -9,11 +9,13 @@ use packets::Packet;
 
 use super::pets::{keep, stored, stored_mut, tell, updated};
 use crate::features::progress::api as progress;
-use crate::registrar::Registrar;
+use crate::outfit::rivals;
+use crate::registrar::{Death, Registrar};
 use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
     r.on_kill(|world, _, monster| learn(world, monster));
+    r.on_death(robbed);
 }
 
 /// The monster `uid` died: the pet of each who has a share in it gains by it as well.
@@ -22,15 +24,30 @@ fn learn(world: &mut World, uid: u32) {
         return;
     };
     for share in progress::shares(world, uid) {
-        let grows = world
-            .companions_of(share.uid)
-            .find(|(_, pet)| pet.kind == CosKind::GrowthPet && pet.hp > 0)
-            .map(|(uid, pet)| (uid, pet.data.level));
-        if let Some((pet, level)) = grows {
+        if let Some((pet, level)) = growing(world, share.uid) {
             let exp = progress::exp_of_pet(&monster, &share, level);
             gain(world, pet, uid, exp.into());
         }
     }
+}
+
+/// The pet of who killed a foe of its job gains the EXP of a monster of the lower level of
+/// the pet and the dead [F OpenVSRO, e404152d5].
+fn robbed(world: &mut World, death: Death) {
+    let Some((pet, level)) = growing(world, death.by) else {
+        return;
+    };
+    if death.cause == CharacterDied::JOB {
+        let exp = world.refdata().levels().mob_exp(level.min(death.level));
+        gain(world, pet, death.uid, exp.unwrap_or(0).into());
+    }
+}
+
+/// The growth pet that is with the character `uid` and lives, and its level.
+fn growing(world: &World, uid: u32) -> Option<(u32, u8)> {
+    let mut pets = world.companions_of(uid);
+    let pet = pets.find(|(_, pet)| pet.kind == CosKind::GrowthPet && pet.hp > 0);
+    pet.map(|(uid, pet)| (uid, pet.data.level))
 }
 
 /// The pet `uid` gains `exp` by `origin`. It does not get past the level of its owner,
@@ -81,22 +98,30 @@ fn grow(world: &mut World, uid: u32, ref_id: u32) {
     world.broadcast(&observers, Packet::EntityLevelUp(rose));
 }
 
-/// The pet `uid` was struck dead and loses EXP: 100 times that of a monster of its level,
-/// at most 1 % of what the level takes, and never the level. Nobody struck one that
-/// starved.
+/// The pet `uid` was struck dead and loses EXP, but never its level: to a monster that of
+/// 100 monsters of its level and at most 1 % of what the level takes, to a foe of its
+/// owner's job that of 20 and at most 0.2 %, and to one of free battle none
+/// [F OpenVSRO, e404152d5].
 pub(super) fn lose(world: &mut World, uid: u32) {
     let pet = world.companion(uid).expect("just seen");
     let (summoner, level) = (pet.summoner, pet.data.level);
+    let (owner, by) = (pet.owner, world.master(pet.hurt_by));
+    let character = |uid| world.player(uid).map(|player| &player.character);
+    let is_robbed = |(a, b)| rivals(world.refdata(), a, b);
+    let (part, monsters) = if world.monster(by).is_some() {
+        (0.02_f32, 100)
+    } else if character(owner).zip(character(by)).is_some_and(is_robbed) {
+        (0.004_f32, 20)
+    } else {
+        return;
+    };
     let levels = world.refdata().levels();
     let (Some(need), Some(mob_exp)) = (levels.max_exp(level), levels.mob_exp(level)) else {
         return;
     };
-    if pet.hgp == 0 {
-        return;
-    }
-    let most = (need as f64 * f64::from(0.02_f32)) as u64 / 2;
+    let most = (need as f64 * f64::from(part)) as u64 / 2;
     let had = stored(world, summoner).exp;
-    let loss = (100 * u64::from(mob_exp)).max(1).min(most).min(had);
+    let loss = (monsters * u64::from(mob_exp)).max(1).min(most).min(had);
     stored_mut(world, summoner).exp = had - loss;
     tell_change(world, uid, -(loss as i64), uid);
 }

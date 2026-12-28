@@ -11,6 +11,7 @@ use super::charges::use_one;
 use super::codes::{DEGREE_MISMATCH, ELIXIR_MISMATCH, ELIXIR_NOT_LOADED, EQUIPMENT_NOT_LOADED};
 use super::stuff::{find, Stuff};
 use super::Kind;
+use crate::boosts::Value;
 use crate::durability::weaken;
 use crate::refdata::RefData;
 use crate::store::Item;
@@ -35,9 +36,10 @@ const LUCK: u16 = 5;
 /// but not if the items do not go together.
 pub(super) fn run(world: &mut World, session: SessionId, uid: u32, stuff: Stuff) {
     let mut dice = world.chance().fork();
+    let worn_luck = world.boosts(uid).on(Value::Luck, 0.0) as u16;
     let bag = &world.player(uid).expect("in the game").character.bag;
     let refdata = world.refdata();
-    let fuse = match Fuse::of(stuff, bag, refdata) {
+    let fuse = match Fuse::of(stuff, bag, worn_luck, refdata) {
         Ok(fuse) => fuse,
         Err(code) => return refuse(world, session, Kind::Elixir, code),
     };
@@ -91,7 +93,7 @@ struct Fuse {
 
 impl Fuse {
     /// Of the items of `stuff` in `bag`, or the code of the refusal.
-    fn of(stuff: Stuff, bag: &[Item], refdata: &RefData) -> Result<Fuse, u16> {
+    fn of(stuff: Stuff, bag: &[Item], worn_luck: u16, refdata: &RefData) -> Result<Fuse, u16> {
         let find = |serial| find(serial, bag, refdata);
         let (mut equipment, row) = find(stuff.equipment).ok_or(EQUIPMENT_NOT_LOADED)?;
         let (_, elixir) = find(stuff.elixir).ok_or(ELIXIR_NOT_LOADED)?;
@@ -107,7 +109,7 @@ impl Fuse {
         let plus = equipment.plus;
         let luck = || use_one(&mut equipment, LUCKY, refdata);
         Ok(Fuse {
-            chance: chance(elixir, powder, plus, luck),
+            chance: chance(elixir, powder, plus, luck, worn_luck),
             equipment,
             spared: row.is_cash(),
         })
@@ -115,18 +117,20 @@ impl Fuse {
 }
 
 /// The chance in a hundred to strengthen an item at `plus`: what the elixir gives
-/// there, what the powder adds and, if it is still not sure, what `luck` does, at
-/// least 10. The luck is used up by it, whatever comes of the fuse.
+/// there, what the powder adds, if it is still not sure what `luck` does, and the
+/// `worn_luck` of the character's costume, at least 10. The luck is used up by it, whatever
+/// comes of the fuse.
 pub(super) fn chance(
     elixir: &ItemDataRow,
     powder: Option<&ItemDataRow>,
     plus: u8,
     luck: impl FnOnce() -> bool,
+    worn_luck: u16,
 ) -> u8 {
     let share = |row| u16::from(share(row, plus));
     let sum = share(elixir) + powder.map_or(0, share);
     let luck = if sum < 100 && luck() { LUCK } else { 0 };
-    (sum + luck).clamp(10, 100) as u8
+    (sum + luck + worn_luck).clamp(10, 100) as u8
 }
 
 /// What `row`, an elixir's or a powder's, gives at `plus`: `Param2` to `Param4`

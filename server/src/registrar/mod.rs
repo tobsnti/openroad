@@ -18,14 +18,18 @@ mod state;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::any::{type_name, Any, TypeId};
+use std::collections::{BTreeMap, HashMap};
 
 use bytes::Bytes;
 use packets::agent::character_data::{InventoryItem, ParsedCharacterInfo};
 use packets::agent::entity_spawn::SpawnedEntity;
-use packets::agent::inventory::InventoryMoveRequest;
+use packets::agent::ingame::CharacterDied;
+use packets::agent::inventory::{InventoryMoveRequest, ItemUseRequest};
+use packets::agent::murder::Mark;
 use packets::identity;
 use packets::judge::{decode_exact, decode_exact_as};
+use packets::login::BanInfo;
 use packets::{C2s, Packet, S2c, SubKind};
 use sro_textdata::teleport::TeleportInfo;
 
@@ -34,6 +38,7 @@ pub(crate) use state::States;
 
 use crate::boosts::Boosts;
 use crate::filter::{Answer, Filter};
+use crate::layer::Layer;
 use crate::persist::rows::Rows;
 use crate::persist::{Migrations, Persist};
 use crate::store::{AccountId, Character, Item, Position, Store};
@@ -54,6 +59,8 @@ pub struct Registrar {
     handlers: BTreeMap<(u16, Option<u8>), Box<Run>>,
     timers: Vec<(Stage, Timer)>,
     starts: Vec<fn(&mut World)>,
+    opens: Vec<fn(&mut World, Layer)>,
+    closes: Vec<fn(&mut World, Layer)>,
     enters: Vec<Hook>,
     leaves: Vec<Hook>,
     interrupts: Vec<Hook>,
@@ -62,12 +69,16 @@ pub struct Registrar {
     hurts: Vec<fn(&mut World, u32, u32, u32)>,
     heals: Vec<fn(&mut World, u32, u32, u32)>,
     kills: Vec<fn(&mut World, u32, u32)>,
-    deaths: Vec<fn(&mut World, u32, u32, u8)>,
+    deaths: Vec<fn(&mut World, Death)>,
+    strikes: Vec<fn(&mut World, u32, u32)>,
+    companion_deaths: Vec<fn(&mut World, u32, u32)>,
     earns: Vec<fn(&mut World, u32, u32)>,
+    unlearns: Vec<fn(&mut World, u32, u32)>,
     regains: Vec<fn(&mut World, u32, u32)>,
-    trades: Vec<fn(&mut World, u32, u64)>,
+    trades: Vec<fn(&mut World, u32, u64, u64)>,
     talk_ends: Vec<fn(&mut World, u32, u32)>,
     zones: Vec<fn(&mut World, u32, &str)>,
+    rises: Vec<fn(&mut World, u32, u8)>,
     drops: Vec<Drops>,
     wants: Vec<Wants>,
     items: Vec<fn(&mut World, u32, u32, i32)>,
@@ -94,11 +105,19 @@ pub struct Registrar {
     companion_bag: Option<fn(&mut World, u32, Item) -> Result<Item, u16>>,
     cargo: Option<(CargoOf, CargoMut)>,
     comrades: Option<Together>,
-    foes: Vec<Foes>,
+    foes: Vec<(u8, Foes)>,
+    assault: Option<fn(&World, u32, u32) -> Assault>,
+    guilt: Option<fn(&World, u32) -> Guilt>,
     attack_bars: Vec<fn(&World, u32, u32) -> Option<u16>>,
     logout_bars: Vec<fn(&World, u32) -> Option<u16>>,
+    suit_bars: Vec<fn(&World, u32) -> Option<u16>>,
     gate_bars: Vec<fn(&World, u32, &TeleportInfo) -> Option<u16>>,
+    login_bars: Vec<fn(&World, AccountId) -> Option<BanInfo>>,
+    /// By the type of the request, each a [`RequestBar`] of it.
+    request_bars: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
+    silences: Vec<fn(&World, u32) -> Option<Packet>>,
     gainers: Option<Gainers>,
+    kill_bonuses: Vec<BonusOf>,
     gm_level: Option<GmLevel>,
     guilds: Option<(GuildOf, KnownGuildOf)>,
     structures: Option<(StructureBar, StructureStruck)>,
@@ -107,6 +126,8 @@ pub struct Registrar {
     /// The worn slots that are not the inventory's own.
     worn_slots: BTreeMap<u8, WornSlot>,
     member_classes: BTreeMap<Group, MemberClass>,
+    guild_name: Option<GuildName>,
+    earned_buffs: Vec<EarnedBuffs>,
 }
 
 type Run = dyn Fn(&mut World, SessionId, &[u8]) -> Outcome + Send + Sync;
@@ -127,6 +148,7 @@ type Boost = fn(&World, u32) -> Boosts;
 type Record = dyn Fn(&World, &Character, &mut ParsedCharacterInfo) + Send + Sync;
 type Together = fn(&World, u32) -> Option<Vec<u32>>;
 type Gainers = fn(&World, u32, Position) -> Option<Vec<(u32, f32)>>;
+type BonusOf = fn(&mut World, u32, f32) -> KillBonus;
 type Foes = fn(&World, u32, u32) -> bool;
 type GmLevel = fn(&World, AccountId) -> u8;
 type GuildOf = fn(&World, u32) -> Option<u32>;
@@ -135,8 +157,15 @@ type StructureBar = fn(&World, u32, u32) -> Option<u16>;
 type StructureStruck = fn(&mut World, u32, u32, u32);
 type WornSlot = fn(&mut World, u32, InventoryMoveRequest) -> Result<(), u16>;
 type MemberClass = fn(&World, u32) -> u8;
+type GuildName = fn(&World, u32) -> &str;
+type EarnedBuffs = (&'static [u32], fn(&World, u32) -> &'static [u32]);
 type CargoOf = fn(&World, u32) -> Option<Cargo<'_>>;
 type CargoMut = fn(&mut World, u32) -> Option<&mut Vec<Item>>;
+type RequestBar<P> = fn(&World, u32, &P) -> Option<Vec<Packet>>;
+
+/// The value of the dimension `logout` while a character counts down to it
+/// (`server/data/msgfilter.tsv`).
+pub(crate) const COUNTS_DOWN: u8 = 4;
 
 /// What others know of a guild ([`Registrar::guilds`]).
 pub struct KnownGuild<'a> {
@@ -168,6 +197,48 @@ impl Cargo<'_> {
     }
 }
 
+/// How far a character may go with one that is no foe of its ([`Registrar::assault`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Assault {
+    /// As far as with a foe.
+    Open,
+    /// It may attack the other, but what hits more than one leaves the other out.
+    Aimed,
+    /// Its attack is refused with the code.
+    Barred(u16),
+}
+
+/// A blow killed a character ([`Registrar::on_death`]).
+#[derive(Clone, Copy)]
+pub struct Death {
+    pub uid: u32,
+    /// The monster or the character that struck it. A companion counts for its owner.
+    pub by: u32,
+    /// What it died of ([`CharacterDied::death_cause`]).
+    pub cause: u8,
+    /// The level it died with. By now it may have lost that one.
+    pub level: u8,
+}
+
+/// What a character has done to others that were no foes of its ([`Registrar::guilt`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Guilt {
+    pub mark: Mark,
+    /// Its penalty points: with any it is a murderer.
+    pub points: u32,
+}
+
+/// What a module adds to what a character gains by a kill ([`Registrar::kill_bonus`]).
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct KillBonus {
+    /// So much more EXP and SP-EXP there is.
+    pub percent: u32,
+    /// What the 0x3056 ends with
+    /// ([`ReceiveExperience`](packets::agent::ingame::ReceiveExperience)).
+    pub cumulated: Option<u32>,
+    pub accumulated: Option<(u32, u32)>,
+}
+
 /// What a character belongs to until it leaves ([`Registrar::member_class`]).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Group {
@@ -192,6 +263,11 @@ pub(crate) enum ItemUse {
     On {
         may: fn(&World, u32, u32, u32) -> Result<(), u16>,
         used: fn(&mut World, u32, u32, u32),
+    },
+    /// The request says more than which item it is ([`Registrar::item_with`]).
+    With {
+        may: fn(&World, u32, &ItemUseRequest) -> Result<(), u16>,
+        used: fn(&mut World, u32, ItemUseRequest),
     },
 }
 
@@ -257,13 +333,12 @@ impl Registrar {
         self.add(P::OP, None, move |world, session, body| {
             let request = gate.read(world, session, body);
             let (answer, rejected) = match request {
-                Ok(request) => (handler(world, session, request), None),
-                Err(reason) => (refusal(), Some(reason)),
+                Ok(request) => (Some(handler(world, session, request).into()), None),
+                // Its answer is among what the client was sent.
+                Err(Reason::Barred) => (None, Some(Reason::Barred)),
+                Err(reason) => (Some(refusal().into()), Some(reason)),
             };
-            Outcome {
-                answer: Some(answer.into()),
-                rejected,
-            }
+            Outcome { answer, rejected }
         });
     }
 
@@ -362,7 +437,7 @@ impl Registrar {
 
     /// Adds to the values of characters: `boosts` gives what the module adds to
     /// those of the character `uid`, and is asked whenever one is reckoned with.
-    /// The buffs do so; the passive skills are to.
+    /// The buffs, the passive skills, the states and what is worn do so.
     pub fn boosts(&mut self, boosts: fn(&World, uid: u32) -> Boosts) {
         self.boosts.push(boosts);
     }
@@ -388,6 +463,18 @@ impl Registrar {
     /// nobody is in it yet.
     pub fn on_start(&mut self, hook: fn(&mut World)) {
         self.starts.push(hook);
+    }
+
+    /// Calls `hook` with the layer of a copy of a world that opens. It has its NPCs, and
+    /// nobody is in it yet.
+    pub fn on_open(&mut self, hook: fn(&mut World, Layer)) {
+        self.opens.push(hook);
+    }
+
+    /// Calls `hook` with the layer of a copy of a world that closes. Nobody is in it any
+    /// more; its NPCs and what lies on its ground go after the hooks.
+    pub fn on_close(&mut self, hook: fn(&mut World, Layer)) {
+        self.closes.push(hook);
     }
 
     /// Calls `hook` with the unique id of a character that comes into the game,
@@ -457,14 +544,31 @@ impl Registrar {
         self.kills.push(hook);
     }
 
-    /// Calls `hook` with the unique id of a character that a blow killed, that of the
-    /// monster or the character that struck it, whose companion counts for it, and
-    /// what it died of
-    /// ([`CharacterDied::death_cause`](packets::agent::ingame::CharacterDied)). The
-    /// admin's `kill` is no blow. The dead is still in the world, and who sees it was
-    /// told that it died. No order is promised between the hooks.
-    pub fn on_death(&mut self, hook: fn(&mut World, uid: u32, by: u32, cause: u8)) {
+    /// Calls `hook` when a blow killed a character. The admin's `kill` is no blow. The dead
+    /// is still in the world, and who sees it was told that it died. No order is promised
+    /// between the hooks.
+    pub fn on_death(&mut self, hook: fn(&mut World, Death)) {
         self.deaths.push(hook);
+    }
+
+    /// Calls `hook` with the unique ids of two characters when an attack of the one took HP
+    /// off the other. The companion of either counts for it. Who died of it is dead by then,
+    /// and [`Registrar::on_death`] was called.
+    pub fn on_strike(&mut self, hook: fn(&mut World, by: u32, uid: u32)) {
+        self.strikes.push(hook);
+    }
+
+    /// Calls `hook` with the unique id of a character whose companion a blow killed, the
+    /// mount under it too, and that of the monster or the character that struck it, as
+    /// [`Self::on_death`] does.
+    pub fn on_companion_death(&mut self, hook: fn(&mut World, owner: u32, by: u32)) {
+        self.companion_deaths.push(hook);
+    }
+
+    /// Calls `hook` with the unique id of a character and the id of the skill that a
+    /// potion took from it, or a level of it. The character knows it no more by then.
+    pub fn on_unlearn(&mut self, hook: fn(&mut World, uid: u32, skill: u32)) {
+        self.unlearns.push(hook);
     }
 
     /// Calls `hook` with the unique id of a character that earned skill points
@@ -474,16 +578,23 @@ impl Registrar {
         self.earns.push(hook);
     }
 
+    /// Calls `hook` with the unique id of a character that rose above the highest level it
+    /// had, and that level. It has what the new one gives, and its client was told.
+    pub fn on_rise(&mut self, hook: fn(&mut World, uid: u32, from: u8)) {
+        self.rises.push(hook);
+    }
+
     /// Calls `hook` with the unique id of a character that stood up where it died, and the
-    /// EXP it gets back of what the death took. Who sees it was told that it lives.
+    /// EXP it gets back of what the death took, which may be none. Who sees it was told that
+    /// it lives.
     pub fn on_regain(&mut self, hook: fn(&mut World, uid: u32, exp: u32)) {
         self.regains.push(hook);
     }
 
-    /// Calls `hook` with the unique id of a character that sells trade goods, and with how
-    /// much more than they cost they bring, 0 for less. What its party adds to that counts
-    /// too. The gold is paid by then, and the goods still lie where they were.
-    pub fn on_trade(&mut self, hook: fn(&mut World, uid: u32, gold: u64)) {
+    /// Calls `hook` with the unique id of a character that sells trade goods, what it is `paid`
+    /// for them, and how much more than they cost they bring, 0 for less. What its party adds
+    /// to that counts too. The gold is paid by then, and the goods still lie where they were.
+    pub fn on_trade(&mut self, hook: fn(&mut World, uid: u32, paid: u64, profit: u64)) {
         self.trades.push(hook);
     }
 
@@ -558,13 +669,30 @@ impl Registrar {
     }
 
     /// Who may hurt whom: `foes` says whether the characters `a` and `b` are
-    /// enemies, in either order. Of several modules one is enough.
-    pub fn foes(&mut self, foes: fn(&World, a: u32, b: u32) -> bool) {
-        self.foes.push(foes);
+    /// enemies, in either order, and `cause` what one of them dies of by the other
+    /// ([`CharacterDied`]). Of several modules
+    /// one is enough. A fortress war counts before all else, and then the lowest of their
+    /// causes [F OpenVSRO, e404152d5].
+    pub fn foes(&mut self, cause: u8, foes: fn(&World, a: u32, b: u32) -> bool) {
+        self.foes.push((cause, foes));
     }
 
-    /// `barred` says why the character `by` may not attack its foe `target` now, if it may
-    /// not: the code its attack is refused with.
+    /// How far one may go with who is no foe ([`Registrar::foes`]): `assault` says it for the
+    /// character `by` and the character `target`. One module says so, and without it nobody
+    /// is attacked but a foe.
+    pub(crate) fn assault(&mut self, assault: fn(&World, by: u32, target: u32) -> Assault) {
+        let other = self.assault.replace(assault);
+        assert!(other.is_none(), "two modules say who may be attacked");
+    }
+
+    /// Who is a murderer: `guilt` says what the character `uid` has done. One module says so.
+    pub fn guilt(&mut self, guilt: fn(&World, uid: u32) -> Guilt) {
+        let other = self.guilt.replace(guilt);
+        assert!(other.is_none(), "two modules say who is a murderer");
+    }
+
+    /// `barred` says why the character `by` may not attack the character `target` now, a foe
+    /// or not, if it may not: the code its attack is refused with.
     pub fn bars_attack(&mut self, barred: fn(&World, by: u32, target: u32) -> Option<u16>) {
         self.attack_bars.push(barred);
     }
@@ -575,10 +703,43 @@ impl Registrar {
         self.logout_bars.push(barred);
     }
 
+    /// `barred` says why the character `uid` may not put the suit of its job on or take it off
+    /// now, if it may not: the code its request is refused with.
+    pub fn bars_suit(&mut self, barred: fn(&World, uid: u32) -> Option<u16>) {
+        self.suit_bars.push(barred);
+    }
+
     /// `barred` says why no teleporter may send the character `uid` to the teleport point
     /// `to`, if none may: the code its request is refused with.
     pub fn bars_gate(&mut self, barred: fn(&World, uid: u32, to: &TeleportInfo) -> Option<u16>) {
         self.gate_bars.push(barred);
+    }
+
+    /// `barred` says why and until when an account may not log in, if it may not: what its
+    /// client is told in place of the way to the game.
+    pub fn bars_login(&mut self, barred: fn(&World, AccountId) -> Option<BanInfo>) {
+        self.login_bars.push(barred);
+    }
+
+    /// `barred` says whether the character `uid` is kept from the request `P`, one sub-kind of a
+    /// shared opcode or a whole one: it gives what its client is sent then, with the answer where
+    /// that waits for one. It is asked in the game, right before the handler. One module says so
+    /// of a request.
+    pub fn bars_request<P: Body>(
+        &mut self,
+        barred: fn(&World, uid: u32, request: &P) -> Option<Vec<Packet>>,
+    ) {
+        let other = self
+            .request_bars
+            .insert(TypeId::of::<P>(), Box::new(barred));
+        assert!(other.is_none(), "two modules bar {}", type_name::<P>());
+    }
+
+    /// `silenced` says whether nobody is to read what the character `uid` writes: it gives what
+    /// its client is told then. For the words that a request brings along and that are no reason
+    /// to refuse it, such as the title of a stall.
+    pub fn silences(&mut self, silenced: fn(&World, uid: u32) -> Option<Packet>) {
+        self.silences.push(silenced);
     }
 
     /// Who shares what it picks up: `sharers` gives the unique ids of the
@@ -620,6 +781,13 @@ impl Registrar {
     ) {
         let other = self.gainers.replace(gainers);
         assert!(other.is_none(), "two modules say who gains");
+    }
+
+    /// Adds to what a kill gives: `bonus` says how much more the character `uid` gains,
+    /// whose group took `part` of the monster's HP, and is asked before it gains. What
+    /// several modules add is added up.
+    pub fn kill_bonus(&mut self, bonus: fn(&mut World, uid: u32, part: f32) -> KillBonus) {
+        self.kill_bonuses.push(bonus);
     }
 
     /// How far an account may go as a game master: `level` gives 0 for a
@@ -683,6 +851,17 @@ impl Registrar {
         self.add_item_use(kind, ItemUse::On { may, used });
     }
 
+    /// As [`Registrar::item_use`], for an item whose request brings what the player chose or
+    /// wrote, such as the words for all players: `may` and `used` are given the request.
+    pub fn item_with(
+        &mut self,
+        kind: (u32, u32, u32, u32),
+        may: fn(&World, uid: u32, request: &ItemUseRequest) -> Result<(), u16>,
+        used: fn(&mut World, uid: u32, request: ItemUseRequest),
+    ) {
+        self.add_item_use(kind, ItemUse::With { may, used });
+    }
+
     fn add_item_use(&mut self, kind: (u32, u32, u32, u32), item_use: ItemUse) {
         let other = self.item_uses.insert(kind, item_use);
         assert!(other.is_none(), "two modules use the items {kind:?}");
@@ -707,6 +886,27 @@ impl Registrar {
     pub fn member_class(&mut self, group: Group, class: fn(&World, character: u32) -> u8) {
         let other = self.member_classes.insert(group, class);
         assert!(other.is_none(), "two modules have the group {group:?}");
+    }
+
+    /// Names the guild that a character, given by its id in the store, is in, with an empty
+    /// name for none. Other groups show it beside their members.
+    pub fn guild_name(&mut self, name: GuildName) {
+        let other = self.guild_name.replace(name);
+        assert!(other.is_none(), "two modules name the guilds");
+    }
+
+    /// Gives characters the buffs of `skills` as long as they earn them: `earned` says which of
+    /// them the character `uid` earns now. One module gives a buff.
+    pub fn earned_buffs(
+        &mut self,
+        skills: &'static [u32],
+        earned: fn(&World, uid: u32) -> &'static [u32],
+    ) {
+        for (given, _) in &self.earned_buffs {
+            let twice = skills.iter().find(|skill| given.contains(skill));
+            assert!(twice.is_none(), "two modules give the buff {twice:?}");
+        }
+        self.earned_buffs.push((skills, earned));
     }
 
     /// Calls `hook` with a character that is gone for good after this action.
@@ -812,6 +1012,20 @@ impl World {
         }
     }
 
+    /// Tells the modules that the copy `layer` opens ([`Registrar::on_open`]).
+    pub(crate) fn opened(&mut self, layer: Layer) {
+        for hook in &self.registrar().opens {
+            hook(self, layer);
+        }
+    }
+
+    /// Tells the modules that the copy `layer` closes ([`Registrar::on_close`]).
+    pub(crate) fn closed(&mut self, layer: Layer) {
+        for hook in &self.registrar().closes {
+            hook(self, layer);
+        }
+    }
+
     /// Tells the modules that the character `uid` has come into the game
     /// ([`Registrar::on_enter`]).
     pub(crate) fn entered(&mut self, uid: u32) {
@@ -882,11 +1096,36 @@ impl World {
         boosts.iter().map(|of| of(self, uid)).sum()
     }
 
-    /// Tells the modules that a blow of `by` killed the character `uid`
-    /// ([`Registrar::on_death`]).
-    pub(crate) fn died(&mut self, uid: u32, by: u32, cause: u8) {
+    /// Tells the modules of a `death` by a blow ([`Registrar::on_death`]).
+    pub(crate) fn died(&mut self, death: Death) {
         for hook in &self.registrar().deaths {
-            hook(self, uid, by, cause);
+            hook(self, death);
+        }
+    }
+
+    /// Tells the modules that an attack of `by` took HP off the character `uid` or its
+    /// companion, unless `by` is no character ([`Registrar::on_strike`]).
+    pub(crate) fn struck(&mut self, by: u32, uid: u32) {
+        if self.player(by).is_some() && by != uid {
+            for hook in &self.registrar().strikes {
+                hook(self, by, uid);
+            }
+        }
+    }
+
+    /// Tells the modules that a blow of `by` killed a companion of the character `owner`
+    /// ([`Registrar::on_companion_death`]).
+    pub(crate) fn companion_died(&mut self, owner: u32, by: u32) {
+        for hook in &self.registrar().companion_deaths {
+            hook(self, owner, by);
+        }
+    }
+
+    /// Tells the modules that the character `uid` no longer knows `skill`
+    /// ([`Registrar::on_unlearn`]).
+    pub(crate) fn unlearned(&mut self, uid: u32, skill: u32) {
+        for hook in &self.registrar().unlearns {
+            hook(self, uid, skill);
         }
     }
 
@@ -898,6 +1137,14 @@ impl World {
         }
     }
 
+    /// Tells the modules that the character `uid` rose above `from`, the highest level it had
+    /// ([`Registrar::on_rise`]).
+    pub(crate) fn rose(&mut self, uid: u32, from: u8) {
+        for hook in &self.registrar().rises {
+            hook(self, uid, from);
+        }
+    }
+
     /// Tells the modules that the character `uid` gets back `exp` EXP
     /// ([`Registrar::on_regain`]).
     pub(crate) fn regained(&mut self, uid: u32, exp: u32) {
@@ -906,11 +1153,11 @@ impl World {
         }
     }
 
-    /// Tells the modules that the character `uid` sells trade goods and earns `gold` with them
-    /// ([`Registrar::on_trade`]).
-    pub(crate) fn traded(&mut self, uid: u32, gold: u64) {
+    /// Tells the modules that the character `uid` sells trade goods for what it is `paid`, which
+    /// is `profit` more than they cost ([`Registrar::on_trade`]).
+    pub(crate) fn traded(&mut self, uid: u32, paid: u64, profit: u64) {
         for hook in &self.registrar().trades {
-            hook(self, uid, gold);
+            hook(self, uid, paid, profit);
         }
     }
 
@@ -965,10 +1212,50 @@ impl World {
     /// its own. Whether they may fight where they are is another question
     /// ([`RefData::is_battlefield`](crate::refdata::RefData::is_battlefield)).
     pub fn foes(&self, a: u32, b: u32) -> bool {
-        a != b && self.registrar().foes.iter().any(|foes| foes(self, a, b))
+        self.foes_by(a, b).is_some()
     }
 
-    /// Why the character `by` may not attack its foe `target` now, if a module minds
+    /// What one of the characters `a` and `b` dies of by the other, if they are enemies
+    /// ([`Registrar::foes`]).
+    pub(crate) fn foes_by(&self, a: u32, b: u32) -> Option<u8> {
+        let registrar = self.registrar();
+        let all = registrar.foes.iter();
+        let between = all.filter(|(_, foes)| a != b && foes(self, a, b));
+        let causes = between.map(|(cause, _)| *cause);
+        causes.min_by_key(|cause| (*cause != CharacterDied::FORTRESS_WAR, *cause))
+    }
+
+    /// How far the character `by` may go with the character `target`, which is no foe of its
+    /// ([`Registrar::assault`]); `None` where no module says so.
+    pub(crate) fn assault(&self, by: u32, target: u32) -> Option<Assault> {
+        let assault = self.registrar().assault?;
+        Some(assault(self, by, target))
+    }
+
+    /// What the character `uid` has done to others that were no foes of its
+    /// ([`Registrar::guilt`]).
+    pub fn guilt(&self, uid: u32) -> Guilt {
+        let guilt = self.registrar().guilt;
+        guilt.map_or(Guilt::default(), |of| of(self, uid))
+    }
+
+    /// Whether the characters `a` and `b` do each other no good outside of a party: foes do
+    /// not, and from level 20 on nobody does to who has a [`Mark`], nor as long as it has one
+    /// itself [F OpenVSRO, e404152d5].
+    pub(crate) fn shuns(&self, a: u32, b: u32) -> bool {
+        const GROWN: u8 = 20;
+        let grown = |uid| self.player(uid).is_some_and(|p| p.character.level >= GROWN);
+        let marked = |uid| self.guilt(uid).mark != Mark::None;
+        let outlaws = || grown(a) && grown(b) && (marked(a) || marked(b));
+        a != b && (self.foes(a, b) || outlaws())
+    }
+
+    /// Whether the character `uid` has penalty points ([`Registrar::guilt`]).
+    pub(crate) fn is_murderer(&self, uid: u32) -> bool {
+        self.guilt(uid).mark == Mark::Murderer
+    }
+
+    /// Why the character `by` may not attack the character `target` now, if a module minds
     /// ([`Registrar::bars_attack`]).
     pub(crate) fn attack_barred(&self, by: u32, target: u32) -> Option<u16> {
         let registrar = self.registrar();
@@ -984,6 +1271,14 @@ impl World {
         bars.find_map(|barred| barred(self, uid))
     }
 
+    /// Why the character `uid` may not change the suit of its job now, if a module minds
+    /// ([`Registrar::bars_suit`]).
+    pub(crate) fn suit_barred(&self, uid: u32) -> Option<u16> {
+        let registrar = self.registrar();
+        let mut bars = registrar.suit_bars.iter();
+        bars.find_map(|barred| barred(self, uid))
+    }
+
     /// Why no teleporter may send the character `uid` to the teleport point `to`, if a
     /// module minds ([`Registrar::bars_gate`]).
     pub(crate) fn gate_barred(&self, uid: u32, to: u32) -> Option<u16> {
@@ -991,6 +1286,31 @@ impl World {
         let registrar = self.registrar();
         let mut bars = registrar.gate_bars.iter();
         bars.find_map(|barred| barred(self, uid, to))
+    }
+
+    /// Why and until when `account` may not log in, if a module minds
+    /// ([`Registrar::bars_login`]).
+    pub(crate) fn login_barred(&self, account: AccountId) -> Option<BanInfo> {
+        let registrar = self.registrar();
+        let mut bars = registrar.login_bars.iter();
+        bars.find_map(|barred| barred(self, account))
+    }
+
+    /// What the client of the character `uid` is sent if a module keeps it from `request`
+    /// ([`Registrar::bars_request`]).
+    fn request_barred<P: Body>(&self, uid: u32, request: &P) -> Option<Vec<Packet>> {
+        let registrar = self.registrar();
+        let barred = registrar.request_bars.get(&TypeId::of::<P>())?;
+        let barred: &RequestBar<P> = barred.downcast_ref().expect("kept by its request");
+        barred(self, uid, request)
+    }
+
+    /// What the client of the character `uid` is told if nobody is to read what it writes
+    /// ([`Registrar::silences`]).
+    pub(crate) fn silenced(&self, uid: u32) -> Option<Packet> {
+        let registrar = self.registrar();
+        let mut modules = registrar.silences.iter();
+        modules.find_map(|silenced| silenced(self, uid))
     }
 
     /// The unique ids of the characters that share what they pick up with the
@@ -1028,6 +1348,19 @@ impl World {
         let gainers = self.registrar().gainers;
         let together = gainers.and_then(|of| of(self, uid, killer));
         together.unwrap_or_else(|| vec![(uid, 1.0)])
+    }
+
+    /// What the modules add to what the character `uid` gains by a kill, its group having
+    /// taken `part` of the monster's HP ([`Registrar::kill_bonus`]).
+    pub(crate) fn kill_bonus(&mut self, uid: u32, part: f32) -> KillBonus {
+        let mut bonus = KillBonus::default();
+        for of in &self.registrar().kill_bonuses {
+            let more = of(self, uid, part);
+            bonus.percent += more.percent;
+            bonus.cumulated = bonus.cumulated.or(more.cumulated);
+            bonus.accumulated = bonus.accumulated.or(more.accumulated);
+        }
+        bonus
     }
 
     /// How far `account` may go as a game master, 0 for a player's
@@ -1116,6 +1449,18 @@ impl World {
         class.map_or(0, |class| class(self, character))
     }
 
+    /// The name of the guild that the character with this id in the store is in, empty without
+    /// one ([`Registrar::guild_name`]). For the parties and the academies.
+    pub(crate) fn guild_name(&self, character: u32) -> &str {
+        let name = self.registrar().guild_name;
+        name.map_or("", |name| name(self, character))
+    }
+
+    /// What [`Registrar::earned_buffs`] was told. For the buffs.
+    pub(crate) fn earned_buffs(&self) -> Vec<EarnedBuffs> {
+        self.registrar().earned_buffs.clone()
+    }
+
     /// Tells the modules that `character` is gone for good
     /// ([`Registrar::on_erase`]).
     pub(crate) fn erased(&mut self, character: &Character) {
@@ -1164,6 +1509,12 @@ impl World {
     /// `server/data/msgfilter.tsv` that a module gives it, 0 for none.
     pub fn occupation(&self, uid: u32) -> u8 {
         self.dimension("occupation", uid)
+    }
+
+    /// Whether the character `uid` is about to log out: whether the `logout` that a
+    /// module gives it is [`COUNTS_DOWN`].
+    pub fn logs_out(&self, uid: u32) -> bool {
+        self.dimension("logout", uid) == COUNTS_DOWN
     }
 
     /// The state the body of the character `uid` is in, such as untouchable:
@@ -1240,8 +1591,13 @@ impl Gate {
         }
     }
 
-    /// `body` as a request that `session` may make now.
-    fn read<P: Body>(self, world: &World, session: SessionId, body: &[u8]) -> Result<P, Reason> {
+    /// `body` as a request that `session` may make now. Its client is told if a module bars it.
+    fn read<P: Body>(
+        self,
+        world: &mut World,
+        session: SessionId,
+        body: &[u8],
+    ) -> Result<P, Reason> {
         let request = decode_exact_as(body).map_err(reason_of)?;
         let phase = world.phase(session);
         if !phase.is_some_and(|phase| self.phases.contain(phase)) {
@@ -1250,6 +1606,13 @@ impl Gate {
         let in_game = world.uid(session);
         if self.checked && in_game.is_ok_and(|uid| world.forbids(uid, self.opcode)) {
             return Err(Reason::Forbidden);
+        }
+        let barred = |uid| world.request_barred(uid, &request);
+        if let Some(told) = in_game.ok().and_then(barred) {
+            for packet in told {
+                world.send(session, packet);
+            }
+            return Err(Reason::Barred);
         }
         Ok(request)
     }

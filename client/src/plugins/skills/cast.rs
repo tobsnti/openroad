@@ -28,6 +28,7 @@ use crate::plugins::effects::OneShotEffect;
 use crate::plugins::error_text::{
     Refusal, SKILL_NOT_ENOUGH_HP, SKILL_NOT_ENOUGH_MP, SKILL_NO_TARGET, SKILL_WRONG_WEAPON,
 };
+use crate::plugins::foes::Foes;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::net::entities::{EntityVitals, RemoteEntity};
 use crate::plugins::player::Player;
@@ -1130,6 +1131,7 @@ pub struct CastLookups<'w, 's> {
     busy_wrappers: crate::plugins::player::BusyWrappers<'w, 's>,
     liveness: crate::plugins::combat::TargetLiveness<'w, 's>,
     kinds: Query<'w, 's, &'static RemoteEntity>,
+    foes: Foes<'w, 's>,
 }
 
 /// Whom the server is told a cast of `row` is for. An attack is for what is
@@ -1194,6 +1196,7 @@ pub fn dispatch_casts(
         busy_wrappers,
         liveness,
         kinds,
+        foes,
     } = lookups;
     for request in requests.read() {
         // Any press is newer than the one held for its cooldown.
@@ -1235,6 +1238,13 @@ pub fn dispatch_casts(
                 if let Some(target) = wire_target {
                     if row.targets_enemy() && liveness.is_known_dead(target) {
                         info!("skills: {} — target is already dead", row.code_name());
+                        continue;
+                    }
+                    // The server would let the player strike who did nothing. The
+                    // original asks for Alt first, and says nothing
+                    // [F OpenVSRO, e404152d5].
+                    if row.targets_enemy() && !foes.contains(target) {
+                        info!("skills: {} — target is no foe", row.code_name());
                         continue;
                     }
                 } else if row.target_required() && (row.targets_enemy() || row.targets_ally()) {
@@ -2534,6 +2544,8 @@ mod tests {
     use super::*;
     use crate::assets::textdata::skilleffect::parse_skilleffect;
     use crate::plugins::error_text::refusals_told;
+    use crate::plugins::net::entities::NetworkEntities;
+    use crate::plugins::net::guild::GuildRoster;
 
     /// A skilldata row from its columns, read the way the table reads it.
     fn skill_row(columns: Vec<String>) -> SkillDataRow {
@@ -2863,6 +2875,7 @@ mod tests {
             if one_more {
                 let blow = AttackSwing {
                     owner,
+                    skill: None,
                     popups: Vec::new(),
                     replay_clip: true,
                     waited: false,
@@ -3144,6 +3157,9 @@ mod tests {
         .init_resource::<ChainCast>()
         .init_resource::<PredictedCasts>()
         .init_resource::<QueuedPress>()
+        .init_resource::<NetworkEntities>()
+        .init_resource::<GuildRoster>()
+        .init_resource::<ButtonInput<KeyCode>>()
         .add_message::<CastRequest>()
         .add_message::<SkillSwing>()
         .add_message::<Refusal>()
@@ -3212,6 +3228,23 @@ mod tests {
             [Refusal::SkillUse(SKILL_NO_TARGET); 2]
         );
         assert!(app.world().resource::<Messages<SkillSwing>>().is_empty());
+    }
+
+    /// An attack goes to a monster, but not to a player that did nothing.
+    #[test]
+    fn an_attack_spares_who_is_no_foe() {
+        for (kind, attacks) in [(RemoteEntity::Monster, true), (RemoteEntity::Player, false)] {
+            let mut app = cast_app([attack_columns()]);
+            let target = app.world_mut().spawn(kind).id();
+            app.world_mut().write_message(CastRequest {
+                skill_id: 1,
+                target: Some(target),
+            });
+            app.update();
+            let attacked = app.world().resource::<ActiveAttack>().target;
+            assert_eq!(attacked, Some(target).filter(|_| attacks));
+            assert!(refusals_told(&mut app).is_empty());
+        }
     }
 
     /// A skill that helps others goes to the selected player. With a monster, the

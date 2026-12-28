@@ -657,7 +657,7 @@ Measured at the waterfall or a busy town with the levers each change introduced:
 
 | change | where | measured |
 |---|---|---|
-| effect particles drawn GPU-instanced, one transparent item per (effect, mesh, material) | `plugins/effects/instanced.rs` | transparent draws added by effects ~2,000-2,700 -> ~330-450; their render-thread CPU ~2.8 -> ~1 ms |
+| effect particles drawn GPU-instanced, one transparent item per run of an effect's particles with one mesh and material | `plugins/effects/instanced.rs` | transparent draws added by effects ~2,000-2,700 -> ~330-450; their render-thread CPU ~2.8 -> ~1 ms |
 | instance gather across the compute pool, one flat sort | `instanced.rs` | effects' main-thread cost ~2.5-3.5 -> ~1.5 ms |
 | closed windows' content parked under a non-UI holder | `plugins/hud/ui_parking.rs` | main thread 9.3 -> 8.2 ms with all windows closed (~1,900 of ~2,800 UI nodes) |
 | one packet dispatcher instead of one system per opcode | `packets/src/lib.rs` | ~0.4 ms; ~250 idle systems fewer |

@@ -47,6 +47,8 @@ impl ObjectInfo {
 pub struct NamedObject {
     pub name: String,
     pub region: u16,
+    /// Its number in the region, by which the region's `.nvm` places it too.
+    pub number: u16,
     /// From the corner of the region.
     pub position: [f32; 3],
     /// Its turn about the upright axis, in radians.
@@ -59,7 +61,7 @@ impl NamedObject {
     pub fn parse(line: &str) -> Option<Self> {
         let bits = |word: &str| u32::from_str_radix(word.strip_prefix("0x")?, 16).ok();
         let mut words = line.splitn(9, ' ');
-        let region = (bits(words.next()?)? >> 16) as u16;
+        let whole = bits(words.next()?)?;
         let mut words = words.skip(3);
         let mut float = || Some(f32::from_bits(bits(words.next()?)?));
         let position = [float()?, float()?, float()?];
@@ -67,7 +69,8 @@ impl NamedObject {
         let name = words.next()?.strip_prefix('"')?.strip_suffix('"')?;
         Some(Self {
             name: name.to_owned(),
-            region,
+            region: (whole >> 16) as u16,
+            number: whole as u16,
             position,
             yaw,
         })
@@ -86,7 +89,7 @@ mod tests {
                    \"STRUCTURE_POS_JA_GATE_03\"";
         let gate = NamedObject::parse(row).expect("a row");
         assert_eq!(gate.name, "STRUCTURE_POS_JA_GATE_03");
-        assert_eq!(gate.region, 0x4649);
+        assert_eq!((gate.region, gate.number), (0x4649, 1));
         assert_eq!(gate.position.map(f32::round), [114.0, 30.0, 21.0]);
         assert!((gate.yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
         assert_eq!(NamedObject::parse("189"), None);

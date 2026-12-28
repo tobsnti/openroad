@@ -14,6 +14,7 @@ use packets::Packet;
 
 use super::FORTRESS;
 use crate::features::combat::api::kill;
+use crate::features::murder::testing::guilty;
 use crate::features::testing::{character, empty_shard, frames, loading, model_row, send, wire};
 use crate::refdata::RefData;
 use crate::store::{Character, Position};
@@ -68,13 +69,7 @@ fn hero(x: f32, z: f32) -> Character {
 
 /// By Donwhang's gate, 292 from it.
 fn by_donwhang() -> Character {
-    let position = Position {
-        region: 26521,
-        x: 962.0,
-        y: -35.0,
-        z: 300.0,
-        heading: 0,
-    };
+    let position = Position::at(26521, 962.0, -35.0, 300.0);
     Character {
         position,
         ..hero(0.0, 0.0)
@@ -83,13 +78,7 @@ fn by_donwhang() -> Character {
 
 /// By the tomb's gate, 100 from it, one region east of Jangan's.
 fn by_the_tomb() -> Character {
-    let position = Position {
-        region: 25001,
-        x: 100.0,
-        y: 0.0,
-        z: 1400.0,
-        heading: 0,
-    };
+    let position = Position::at(25001, 100.0, 0.0, 1400.0);
     Character {
         position,
         ..hero(0.0, 0.0)
@@ -342,11 +331,15 @@ fn a_gate_refuses_a_talk_with_3() {
 }
 
 /// The Jangan gate teleports to Donwhang's for its link's 5000 from 310
-/// away, and refuses with 4 from 330 [V original server].
+/// away, and refuses with 4 from 330 [V original server]. It takes no murderer
+/// [F OpenVSRO, e404152d5].
 #[test]
 fn a_gate_teleports_within_320() {
-    let ask = |z: f32| {
+    let ask = |z: f32, points: u32| {
         let (mut world, s, _, _) = entered(hero(1254.0, z));
+        let uid = world.uid(s).unwrap();
+        guilty(&mut world, uid, points);
+        frames(&mut world, s);
         let request = TeleportRequest {
             npc_unique_id: gate(&world, JANGAN_GATE),
             kind: 2,
@@ -359,17 +352,18 @@ fn a_gate_teleports_within_320() {
     let accepted = wire(Packet::TeleportResponse(TeleportResponse::Status {
         code: 1,
     }));
-    let near = ask(1374.0 - 310.0);
+    let near = ask(1374.0 - 310.0, 0);
     assert_eq!(near[0], accepted);
     assert_eq!(
         near.last().unwrap(),
         &(0x34B5, 26265u16.to_le_bytes().to_vec())
     );
-    let far = ask(1374.0 - 330.0);
-    let too_far = wire(Packet::TeleportResponse(TeleportResponse::Status {
-        code: 4,
-    }));
-    assert_eq!(far, [too_far]);
+    let refused = |code| {
+        let status = TeleportResponse::Status { code };
+        wire(Packet::TeleportResponse(status))
+    };
+    assert_eq!(ask(1374.0 - 330.0, 0), [refused(4)]);
+    assert_eq!(ask(1374.0 - 310.0, 1), [refused(0x1C16)]);
 }
 
 /// The frames a 0x7059 for `building` brings.

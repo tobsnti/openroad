@@ -26,6 +26,7 @@
 use std::io::Read;
 
 use crate::agent::cursor::{put_string, Cursor};
+use crate::agent::guild_war::GuildWarStartRequest;
 use crate::region::is_dungeon;
 use crate::Message;
 use byteorder::ReadBytesExt;
@@ -547,6 +548,8 @@ pub const BARS_SOURCE_REGEN: u16 = 0x10;
 pub const BARS_SOURCE_LEVEL_UP: u16 = 0x80;
 /// The ailments changed: a burn began or ended [V capture, peer vSRO].
 pub const BARS_SOURCE_BAD_STATUS: u16 = 0x100;
+/// What the guard of a town takes off a murderer [F OpenVSRO, e404152d5].
+pub const BARS_SOURCE_GUARD: u16 = 0x400;
 
 /// [`EntityBarsUpdate::flag`] bits — the body carries one block per set bit.
 pub const BARS_FLAG_HP: u8 = 0x01;
@@ -1012,6 +1015,20 @@ pub struct WeatherUpdate {
 pub const WEATHER_CLEAR: u8 = 1;
 pub const WEATHER_RAIN: u8 = 2;
 pub const WEATHER_SNOW: u8 = 3;
+
+/// 0x34BA — server → client: an event of the whole server began or is over
+/// `[F OpenVSRO, e404152d5: CNetProcessIn::OnEventState]`. The original client knows
+/// its events by `eventdata.txt`, which has none in the user's data, and only does
+/// something for [`SNOW_EVENT`]. No capture has it.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Copy, Debug, PartialEq)]
+pub struct ServerEventUpdate {
+    pub event: u32,
+    /// 1 while it runs, 0 when it is over.
+    pub state: u8,
+}
+
+/// It snows everywhere as long as this event runs.
+pub const SNOW_EVENT: u32 = 1;
 
 /// 0x3077 — CharacterFinished: the join-time cooldown replay. Two
 /// count-prefixed lists — item cooldowns then skill cooldowns, keyed by ref-id
@@ -2467,7 +2484,7 @@ impl From<MasteryLearnResponse> for Bytes {
 //
 // Only the two codes with a recorded meaning are modelled — `0x0C05` (unique
 // appeared) and `0x0C06` (unique killed) — plus `0x0C18`, whose two leading
-// bytes the capture pins. The other fifteen codes decode to `Raw`: the original's
+// bytes the capture pins, and `0x0C1A`. The other fourteen codes decode to `Raw`: the original's
 // `default:` arm reads nothing either, so raw is the faithful behaviour and
 // inventing widths for them is exactly the defect ADR-0009 names. See
 // docs/net-misc-0x2113.md §0x300C.
@@ -2483,6 +2500,8 @@ pub const NOTICE_UNIQUE_APPEARED: u16 = 0x0C05;
 pub const NOTICE_UNIQUE_KILLED: u16 = 0x0C06;
 /// `0x0C18` — meaning unknown; its two leading bytes are capture-pinned.
 pub const NOTICE_0C18: u16 = 0x0C18;
+/// `0x0C1A` — the copy of a world that one is in ends soon [F OpenVSRO, e404152d5].
+pub const NOTICE_WORLD_ENDS: u16 = 0x0C1A;
 
 /// 0x300C — server → client notice push.
 #[derive(Message, Clone, Debug, PartialEq)]
@@ -2497,6 +2516,8 @@ pub enum NoticeUpdate {
     /// then, on a condition the decompile lost, eight more. Since the gate is
     /// [U], whatever follows is kept verbatim rather than gated on a guess.
     Code0C18 { a: u8, b: u8, tail: Bytes },
+    /// [`NOTICE_WORLD_ENDS`] — in how many minutes.
+    WorldEnds { minutes: u8 },
     /// Any other code — kept whole, code included, because no source records
     /// its field widths.
     Raw { code: u16, tail: Bytes },
@@ -2509,6 +2530,7 @@ impl NoticeUpdate {
             NoticeUpdate::UniqueAppeared { .. } => NOTICE_UNIQUE_APPEARED,
             NoticeUpdate::UniqueKilled { .. } => NOTICE_UNIQUE_KILLED,
             NoticeUpdate::Code0C18 { .. } => NOTICE_0C18,
+            NoticeUpdate::WorldEnds { .. } => NOTICE_WORLD_ENDS,
             NoticeUpdate::Raw { code, .. } => *code,
         }
     }
@@ -2540,6 +2562,9 @@ impl TryFrom<Bytes> for NoticeUpdate {
                     r.pos = value.len();
                     Some(NoticeUpdate::Code0C18 { a, b, tail })
                 }
+                NOTICE_WORLD_ENDS => Some(NoticeUpdate::WorldEnds {
+                    minutes: r.u8().ok()?,
+                }),
                 _ => None,
             }
         })()
@@ -2567,6 +2592,7 @@ impl From<NoticeUpdate> for Bytes {
                 buf.put_u8(b);
                 buf.extend_from_slice(&tail);
             }
+            NoticeUpdate::WorldEnds { minutes } => buf.put_u8(minutes),
             NoticeUpdate::Raw { tail, .. } => buf.extend_from_slice(&tail),
         }
         buf.freeze()
@@ -2580,11 +2606,15 @@ impl From<NoticeUpdate> for Bytes {
 // are not the level-UP siblings' shapes (see each request).
 //
 // The response enums reuse the level-UP shapes verbatim, including the
-// `pos == len` guard. That guard matters more here than it does above: the
-// original reads no error code on the failure branch, so whether a failure is a
-// lone `02` or `02 <code u16>` is unresolved — and the guard makes both safe,
-// because a shape that does not consume the body exactly falls through to
-// `Unknown` raw instead of being misread.
+// `pos == len` guard: a shape that does not consume the body exactly falls
+// through to `Unknown` raw instead of being misread. A failure is `02 <code u16>`
+// [F OpenVSRO, e404152d5].
+
+/// 0x3204 — server → client: the character has potions that take skills back, and the
+/// dealer it asked for that lets it. The client opens its window for them
+/// `[F OpenVSRO, e404152d5]`.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct SkillWithdrawalOffer;
 
 /// 0x7202 — client → server "lower this skill", sent when a skill-reset item is
 /// used: the item's ref id, the skill, and the level it drops to (its current
@@ -2600,7 +2630,7 @@ pub struct SkillLevelDownRequest {
 /// 0xB202 — server → client ack for [`SkillLevelDownRequest`].
 ///
 /// `01 <new_skill_id u32>` on success — a level-down returns the id of the skill at
-/// its new, lower level. Failure shape uncaptured; see the section comment.
+/// its new, lower level, or of the one that is forgotten [F OpenVSRO, e404152d5].
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum MasterySkillLevelDownResponse {
     Success { new_skill_id: u32 },
@@ -2666,7 +2696,7 @@ pub struct MasteryLevelDownRequest {
 /// 0xB203 — server → client ack for [`MasteryLevelDownRequest`].
 ///
 /// `01 <mastery_id u32> <new_level u8>` on success — the exact mirror of
-/// [`MasteryLearnResponse`]. Failure shape uncaptured; see the section comment.
+/// [`MasteryLearnResponse`].
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum MasteryLevelDownResponse {
     Success { mastery_id: u32, new_level: u8 },
@@ -3028,6 +3058,9 @@ pub const STATE_KIND_MOTION: u8 = 1;
 /// [`EntityStateUpdate::kind`]: the entity's body state changed (invisibility,
 /// invincibility, stealth, berserk — skrillax `UpdatedState::Body`).
 pub const STATE_KIND_BODY: u8 = 4;
+/// [`EntityStateUpdate::kind`]: the character has another
+/// [`Mark`](crate::agent::murder::Mark) [F OpenVSRO, e404152d5].
+pub const STATE_KIND_MURDER: u8 = 7;
 /// Life-state values (kind 0).
 pub const LIFE_STATE_ALIVE: u8 = 1;
 pub const LIFE_STATE_DEAD: u8 = 2;
@@ -3765,7 +3798,13 @@ impl CharacterDied {
     pub const JOB: u8 = 1;
     /// In a fight of capes, in an arena or in a flag world.
     pub const FREE_BATTLE: u8 = 2;
+    /// By another character that was no enemy of its.
+    pub const CHARACTER: u8 = 3;
     pub const MONSTER: u8 = 4;
+    /// By a member of a guild that is at war with its own.
+    pub const GUILD_WAR: u8 = 5;
+    /// In a fortress while there is war for it, by whomever.
+    pub const FORTRESS_WAR: u8 = 6;
 }
 
 /// 0x30D2 — server → client: the local character's state board, 32 slots.
@@ -3830,9 +3869,9 @@ impl From<StateBoard> for Bytes {
 /// 0x304D — server → client: a dropped item's owner-lock has expired, so
 /// anyone may pick it up now. Body is the drop entity's unique id.
 ///
-/// The original has no parser for this opcode (an enum entry only). All 2130
-/// captured frames are these four bytes, and 2129 of them name an item that
-/// fell 29.85 to 30.14 s before [V capture, peer vSRO].
+/// The original client lets a grab pet go for it again `[F OpenVSRO, e404152d5]`.
+/// All 2130 captured frames are these four bytes, and 2129 of them name an item
+/// that fell 29.85 to 30.14 s before [V capture, peer vSRO].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct DropUnlocked {
     pub unique_id: u32,
@@ -3893,7 +3932,7 @@ impl TryFrom<Bytes> for ReceiveExperience {
                 return Err(SerializationError::IoError(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
                     "0x3056: neither nothing nor the u16 of stat points left",
-                )))
+                )));
             }
         };
         Ok(ReceiveExperience {
@@ -3939,6 +3978,8 @@ pub const PETITION_RESURRECTION: u8 = 4;
 pub const PETITION_GUILD: u8 = 5;
 pub const PETITION_UNION: u8 = 6;
 pub const PETITION_ACADEMY: u8 = 9;
+/// [F OpenVSRO, e404152d5]
+pub const PETITION_GUILD_WAR: u8 = 10;
 
 /// `SRParty.Setup` flags carried by the two party petitions.
 pub const PARTY_SETUP_EXP_SHARED: u8 = 1;
@@ -3963,9 +4004,23 @@ pub struct InvitePetition {
     /// Academy petitions only: a string `[V original handler]`; what it names
     /// is [U].
     pub academy_text: Option<String>,
+    /// Guild war petitions only: the guild that declares the war, and its terms
+    /// [F OpenVSRO, e404152d5].
+    pub war: Option<GuildWarStartRequest>,
 }
 
 impl InvitePetition {
+    /// What every kind says. A party, an academy and a war say more.
+    pub fn new(petition: u8, unique_id: u32) -> Self {
+        Self {
+            petition,
+            unique_id,
+            setup: None,
+            academy_text: None,
+            war: None,
+        }
+    }
+
     pub fn is_party(&self) -> bool {
         matches!(
             self.petition,
@@ -4017,12 +4072,7 @@ impl TryFrom<Bytes> for InvitePetition {
         let mut r = Reader::new(&value);
         let petition = r.u8()?;
         let unique_id = r.u32()?;
-        let mut invite = InvitePetition {
-            petition,
-            unique_id,
-            setup: None,
-            academy_text: None,
-        };
+        let mut invite = InvitePetition::new(petition, unique_id);
         // the setup byte is party-only; tolerate its absence rather than fail
         if invite.is_party() {
             invite.setup = r.u8().ok();
@@ -4030,6 +4080,9 @@ impl TryFrom<Bytes> for InvitePetition {
         if petition == PETITION_ACADEMY {
             let len = r.u16()? as usize;
             invite.academy_text = Some(String::from_utf8_lossy(r.take(len)?).into_owned());
+        }
+        if petition == PETITION_GUILD_WAR {
+            invite.war = Some(GuildWarStartRequest::read_from(&mut &value[r.pos..])?);
         }
         Ok(invite)
     }
@@ -4046,6 +4099,9 @@ impl From<InvitePetition> for Bytes {
         if let Some(text) = p.academy_text {
             buf.put_u16_le(text.len() as u16);
             buf.extend_from_slice(text.as_bytes());
+        }
+        if let Some(war) = p.war {
+            war.serialize_to(&mut buf);
         }
         buf.freeze()
     }
@@ -6889,6 +6945,18 @@ mod test {
         assert_eq!(back, body);
     }
 
+    /// The code and one byte [F OpenVSRO, e404152d5].
+    #[test]
+    fn a_world_ends_in_so_many_minutes() {
+        let body = Bytes::from_static(&[0x1A, 0x0C, 10]);
+
+        let decoded = NoticeUpdate::try_from(body.clone()).unwrap();
+
+        assert_eq!(decoded, NoticeUpdate::WorldEnds { minutes: 10 });
+        let back: Bytes = decoded.into();
+        assert_eq!(back, body);
+    }
+
     /// A code no source decodes keeps its whole body — including the code — so
     /// nothing is invented and nothing is lost.
     #[test]
@@ -7006,11 +7074,8 @@ mod test {
         assert_eq!(&back[..], &wire[..]);
     }
 
-    /// The failure branch is uncaptured: the original reads no error code. Both
-    /// candidate shapes must survive — `02 <code>` parses as `Failure`, while a
-    /// lone `02` falls through to `Unknown` rather than being misread. That is the
-    /// `pos == len` guard doing its job, and it is why cloning the level-UP shape
-    /// is safe despite the unknown.
+    /// `02 <code>` parses as `Failure`, while a lone `02` falls through to
+    /// `Unknown` rather than being misread: that is the `pos == len` guard.
     #[test]
     fn level_down_failure_shapes_both_degrade_safely() {
         let mut with_code = vec![2u8];

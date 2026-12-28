@@ -6,7 +6,7 @@ use packets::agent::character_data::{
     EquipmentData, InventoryItem, ItemTypeData, KnownSkill, RentInfo, COS_STATE_NEVER_SUMMONED,
 };
 use packets::agent::friend::FriendListInfo;
-use packets::agent::ingame::CharacterStatsUpdate;
+use packets::agent::ingame::{CharacterStatsUpdate, SilkUpdate};
 use packets::agent::prelude::LobbyItem;
 
 use crate::features::testing::{
@@ -123,7 +123,13 @@ fn a_character_enters_the_world_and_nothing_follows_until_game_ready() {
         intelligence: 29,
     };
     let friends = FriendListInfo { friends: vec![] };
-    assert_eq!(frames(&mut world, s), [wire(values), wire(friends)]);
+    let silk = SilkUpdate {
+        own: 0,
+        gift: 0,
+        point: 0,
+    };
+    let told = [wire(values), wire(friends), wire(silk)];
+    assert_eq!(frames(&mut world, s), told);
     assert!(matches!(world.phase(s), Some(Phase::Game { uid: u, .. }) if u == uid));
     assert_eq!(world.take_events(), [Event::Joined { session: s, uid }]);
     let players: Vec<u32> = world.players().map(|(uid, _)| uid).collect();

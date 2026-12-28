@@ -36,11 +36,15 @@ pub struct Fortress {
     pub gate_codename: String,
     /// 1 for a small fortress, 0 for a large one [F OpenVSRO, e404152d5].
     pub small: u32,
-    /// Columns 7..=11, in file order. No header names them and no other table
+    /// So many characters fit into it in a war [F OpenVSRO, e404152d5].
+    pub places: u32,
+    /// Columns 8..=10, in file order. No header names them and no other table
     /// references them, so they are carried rather than christened. In this
-    /// drop they read `300 30 25 63 1000000` for Jangan and Hotan and
-    /// `200 15 20 96 500000` for Bijeokdan.
-    pub unk: [u32; 5],
+    /// drop they read `30 25 63` for Jangan and Hotan and `15 20 96` for
+    /// Bijeokdan.
+    pub unk: [u32; 3],
+    /// The gold that a guild pays to attack it [F OpenVSRO, e404152d5].
+    pub fee: u64,
     /// `etc\fort_jangan.ddj`.
     pub icon: String,
     /// `NPC_CH_FORTRESS_OFFICIAL`.
@@ -126,10 +130,13 @@ mod tests {
     /// differs from the other two in every one of them, which is why guessing a
     /// meaning from a single row would have been easy and wrong.
     #[test]
-    fn the_unnamed_columns_are_carried_not_interpreted() {
+    fn a_fortress_has_places_and_a_fee_and_three_unnamed_columns() {
         let table = Table::<Fortress>::parse(FORTRESS_ROWS).unwrap();
-        assert_eq!(table.get(1).unwrap().unk, [300, 30, 25, 63, 1_000_000]);
-        assert_eq!(table.get(6).unwrap().unk, [200, 15, 20, 96, 500_000]);
+        let [jangan, bandits] = [1, 6].map(|id| table.get(id).unwrap());
+        assert_eq!((jangan.places, jangan.fee), (300, 1_000_000));
+        assert_eq!(jangan.unk, [30, 25, 63]);
+        assert_eq!((bandits.places, bandits.fee), (200, 500_000));
+        assert_eq!(bandits.unk, [15, 20, 96]);
     }
 
     fn ids(table: &Table<Fortress>) -> Vec<u32> {

@@ -645,7 +645,10 @@ pub fn load_terrain_objects_system(
                             .flat_map(|block| block.lod_groups.iter())
                             .for_each(|lod| {
                                 commands.entity(terrain_entity).with_children(|parent| {
-                                    lod.objects.iter().for_each(|object| {
+                                    // The server shows what is marked so, each with a mesh
+                                    // of its own.
+                                    let own = lod.objects.iter().filter(|it| !it.is_struct);
+                                    own.for_each(|object| {
                                         let obj_key: u32 =
                                             ((object.region_id as u32) << 16) | object.uid as u32;
                                         // Cross-frame dedup via the persistent registry;

@@ -1,4 +1,5 @@
-//! Quests: an NPC gives one, and the character hunts or gathers what it asks for.
+//! Quests: an NPC gives one, and the character hunts or gathers what it asks for, or
+//! goes to other NPCs for it.
 //!
 //! Idea: what a quest asks and gives is in the reference data
 //! ([`crate::quests`]), and one set of rules plays all of them. Kept is only
@@ -7,6 +8,7 @@
 //! No capture has a quest that is taken. All here is [F OpenVSRO, e404152d5],
 //! and what is not has its mark.
 
+mod abandon;
 mod gather;
 mod hunt;
 mod journal;
@@ -17,12 +19,14 @@ mod talk;
 #[cfg(test)]
 mod tests;
 mod turns;
+mod visit;
 
-use crate::quests::Quest;
+use crate::quests::{Quest, Text};
 use crate::registrar::Registrar;
 use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
+    abandon::register(r);
     gather::register(r);
     hunt::register(r);
     journal::register(r);
@@ -31,23 +35,9 @@ pub(crate) fn register(r: &mut Registrar) {
     turns::register(r);
 }
 
-/// What the NPC of a quest says, in the order of [`Quest::texts`].
-#[derive(Clone, Copy)]
-enum Text {
-    Offer,
-    Again,
-    Taken,
-    Denied,
-    Running,
-    NoRoom,
-    Reward,
-    Done,
-}
-
-/// The key of what the player reads at a point of `quest`.
-fn text(quest: &Quest, text: Text) -> String {
-    let number = quest.texts[text as usize];
-    format!("SN_TALK_{}_{number:02}", quest.code)
+/// The key of the last thing that is said of `quest` at a point of it, if there is one.
+fn text(quest: &Quest, text: Text) -> Option<String> {
+    quest.text(text).last().cloned()
 }
 
 /// The quest with the number `id`.

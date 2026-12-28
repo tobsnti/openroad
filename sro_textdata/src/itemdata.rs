@@ -10,14 +10,17 @@ use bevy::asset::Asset;
 #[cfg(feature = "bevy")]
 use bevy::prelude::TypePath;
 use std::collections::HashMap;
-use std::ops::Deref;
+use std::ops::{Deref, RangeInclusive};
 
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
+use packets::agent::consignment::consignment_terms::{Terms, COMMON};
 
 use crate::{LoadError, Row, Table};
 
-/// What equipment is taken apart with, the newer rondo of the two there are.
+/// What equipment is taken apart with, the game's Destroyer Rondo.
 pub const RONDO: &str = "ITEM_ETC_ARCHEMY_RONDO_02";
+/// What alchemy material is taken apart with, the game's Void Rondo.
+pub const VOID_RONDO: &str = "ITEM_ETC_ARCHEMY_RONDO_01";
 
 #[cfg_attr(feature = "bevy", derive(Asset, TypePath))]
 #[derive(Debug, Clone)]
@@ -147,6 +150,9 @@ pub struct ItemDataRow {
 
 /// The column of `ItemDataRow::stats[0]`.
 const FIRST_STAT_COLUMN: usize = 63;
+
+/// The kinds of a requirement that are the level of a trader, a thief and a hunter.
+const JOB_KINDS: RangeInclusive<u32> = 2..=4;
 
 /// A text column trimmed, `None` when empty or the `xxx` / `0` placeholder.
 fn authored(value: &str) -> Option<&str> {
@@ -377,6 +383,12 @@ impl ItemDataRow {
         self.price / 20_000 + 1
     }
 
+    /// How much [`VOID_RONDO`] it takes to take one piece of this material apart, by its
+    /// price as well [F OpenVSRO, e404152d5].
+    pub fn void_rondo(&self) -> u64 {
+        self.price / 1_000 + 1
+    }
+
     /// UI icon of the item as an asset path (`media://icon/...`), or `None`
     /// when the column is empty or a placeholder.
     pub fn icon_path(&self) -> Option<String> {
@@ -399,10 +411,24 @@ impl ItemDataRow {
             .filter(|level| *level > 0)
     }
 
-    /// What wearing the item takes: pairs of a kind and the least level of it.
-    /// Kind 1 is the character's level, 0x201 to 0x206 are the ids of the
-    /// European masteries, and 2 to 4 stand on job suits only.
+    /// What wearing the item takes of anybody: pairs of a kind and the least
+    /// level of it. Kind 1 is the character's level, and 0x201 to 0x206 are the
+    /// ids of the European masteries. What a suit takes besides is
+    /// [`Self::job_level`].
     pub fn requirements(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
+        let pairs = self.requirement_pairs();
+        pairs.filter(|(kind, _)| !JOB_KINDS.contains(kind))
+    }
+
+    /// The least level of its job that a suit takes, behind whose suit it is as
+    /// in [`Self::suit`] [F OpenVSRO, e404152d5]. Nothing else takes one.
+    pub fn job_level(&self) -> Option<(u8, u32)> {
+        let mut pairs = self.requirement_pairs();
+        let (kind, level) = pairs.find(|(kind, _)| JOB_KINDS.contains(kind))?;
+        Some((kind as u8 - 1, level))
+    }
+
+    fn requirement_pairs(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
         self.requirements.chunks_exact(2).filter_map(|pair| {
             let kind = u32::try_from(pair[0]).ok().filter(|kind| *kind > 0)?;
             Some((kind, u32::try_from(pair[1]).ok()?))
@@ -471,6 +497,23 @@ impl ItemDataRow {
     /// user's 12,061 items, of the equipment only avatars.
     pub fn is_cash(&self) -> bool {
         self.cash == 1
+    }
+
+    /// What a ticket for the merchant of the consignment (TypeID 3/3/13/19) gives: for how
+    /// many seconds it runs (`Param1`), and the terms of `Param2` to `Param4`. The user's
+    /// data has one, `ITEM_MALL_OPEN_MARKET_TICKET`: 28 days, 30 goods more, 4 days more for
+    /// each of them, and 1 % [F OpenVSRO, e404152d5].
+    pub fn consignment_ticket(&self) -> Option<(u32, Terms)> {
+        if self.type_ids != [3, 3, 13, 19] {
+            return None;
+        }
+        let param = |n| u32::try_from(self.param(n)?).ok();
+        let terms = Terms {
+            most_goods: COMMON.most_goods + usize::try_from(param(2)?).ok()?,
+            for_sale: COMMON.for_sale + param(3)?,
+            percent: param(4)?,
+        };
+        Some((param(1)?, terms))
     }
 
     /// Whether players may trade the item with each other (col 16 `CanTrade`):
@@ -843,6 +886,22 @@ mod test {
         assert_eq!((decay("180000"), decay("0")), (Some(180000), None));
     }
 
+    /// The first two pairs of `ITEM_EU_M_TRADE_THIEF_03`, for level 40 and thieves of level 3,
+    /// and of a sword for a wizard of level 20.
+    #[test]
+    fn a_suit_takes_a_level_of_its_job_besides() {
+        let of = |pairs: [i32; 4]| {
+            let mut fields = zeros();
+            for (field, value) in fields[32..36].iter_mut().zip(pairs) {
+                *field = value.to_string();
+            }
+            let row = parse_row(fields);
+            (row.requirements().collect::<Vec<_>>(), row.job_level())
+        };
+        assert_eq!(of([1, 40, 3, 3]), (vec![(1, 40)], Some((2, 3))));
+        assert_eq!(of([1, 20, 0x202, 20]), (vec![(1, 20), (0x202, 20)], None));
+    }
+
     #[test]
     fn costumes_pets_goods_and_event_items_are_sold_for_good() {
         let comes_back = |name: &str, type_ids: [u8; 4]| {
@@ -1027,6 +1086,28 @@ mod test {
         assert!(!typed_row((3, 2, 1, 1)).is_cos_summon_scroll());
         assert!(!typed_row((3, 3, 1, 1)).is_cos_summon_scroll());
         assert_eq!(typed_row((3, 3, 3, 2)).cos_code_name(), None);
+    }
+
+    /// The type ids and the parameters of `ITEM_MALL_OPEN_MARKET_TICKET`, and those of a
+    /// scroll that gives a buff.
+    #[test]
+    fn a_ticket_betters_the_terms_of_the_consignment() {
+        let ticket = |tid4: &str| {
+            let kind = [(9, "3"), (10, "3"), (11, "13"), (12, tid4)];
+            let gives = [(118, "2419200"), (120, "30"), (122, "345600"), (124, "1")];
+            let mut fields = zeros();
+            for (column, value) in kind.into_iter().chain(gives) {
+                fields[column] = value.to_owned();
+            }
+            parse_row(fields).consignment_ticket()
+        };
+        let terms = Terms {
+            most_goods: 40,
+            for_sale: 7 * 24 * 60 * 60,
+            percent: 1,
+        };
+        assert_eq!(ticket("19"), Some((28 * 24 * 60 * 60, terms)));
+        assert_eq!(ticket("1"), None);
     }
 
     /// The six classes whose 0x704C body carries a target slot. Getting this

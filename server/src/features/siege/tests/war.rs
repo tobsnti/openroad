@@ -1,14 +1,20 @@
 //! The war for the fortress of Jangan, which the Reds hold.
 
 use packets::agent::entity_spawn::STRUCTURE_DESTROYED;
+use packets::agent::ingame::{
+    ActionKind, CharacterDied, HitEffect, ObjectActionUpdate, SkillPartDamage,
+};
 use packets::agent::siege::LastName;
 
-use super::structures::{structure, GATE, HEART, INSIDE, TOWER};
+use super::structures::{built, structure, GATE, HEART, INSIDE, TOWER};
 use super::*;
 use crate::features::siege::war::{begin, end};
-use crate::features::testing::fight::{attack, refused};
+use crate::features::testing::fight::{attack, over, refused};
 use crate::features::testing::{steps, REGION};
+use crate::outfit::SUIT_SLOT;
+use crate::store::Item;
 use crate::tick::STEPS_PER_SECOND;
+use crate::values;
 
 /// The teleporter in the fortress.
 const INNER_GATE: u32 = 49;
@@ -28,7 +34,11 @@ fn heard(world: &mut World, session: SessionId) -> Vec<SiegeUpdate> {
 /// [`siege`] six seconds after a war of an hour has begun, with Kiro and Zoe back in the
 /// fortress, by its things.
 fn war() -> (World, [(SessionId, u32); 4]) {
-    let (mut world, [hero, kiro, zoe, nemo]) = siege();
+    war_in(structures::fortress())
+}
+
+fn war_in(refdata: RefData) -> (World, [(SessionId, u32); 4]) {
+    let (mut world, [hero, kiro, zoe, nemo]) = siege_in(refdata);
     assert!(begin(&mut world, 60));
     steps(&mut world, 6 * STEPS_PER_SECOND);
     let mut back = |(session, _)| {
@@ -45,11 +55,12 @@ fn war() -> (World, [(SessionId, u32); 4]) {
     (world, cast)
 }
 
-/// The character of `session` takes the last HP of `target`.
+/// The character of `session` takes the last HP of `target`, once a swing at something else is
+/// over, and stands idle again.
 fn fells(world: &mut World, session: SessionId, target: u32) {
     world.monster_mut(target).unwrap().hp = 1;
     send(world, session, attack(target));
-    steps(world, STEPS_PER_SECOND);
+    steps(world, 4 * STEPS_PER_SECOND);
 }
 
 fn region(world: &World, session: SessionId) -> u16 {
@@ -112,11 +123,45 @@ fn a_structure_is_struck_in_a_war_and_only_by_those_who_may() {
     assert_eq!(why(kiro, heart), Some(0x3040));
     assert_eq!(why(kiro, tower), None);
     fells(&mut world, kiro, gate);
-    assert_eq!(refused(&mut world, kiro, attack(gate)), Some(0x3006));
+    assert_eq!(refused(&mut world, kiro, attack(gate)), Some(0x3042));
     assert!(end(&mut world));
     let uid = arrive(&mut world, kiro);
     goes_in(&mut world, (kiro, uid));
     assert_eq!(refused(&mut world, kiro, attack(tower)), Some(0x3041));
+}
+
+/// The sword reaches 6 units, a character walks one further, and the tower ends at 720. Of the
+/// attack a sword brings 0.3 to it [F OpenVSRO, e404152d5].
+#[test]
+fn a_structure_is_struck_from_its_edge_and_for_a_share_of_the_attack() {
+    let (mut world, [_, (kiro, uid), ..]) = war_in(built());
+    let tower = structure(&world, TOWER);
+    send(&mut world, kiro, attack(tower));
+    let told = over(&mut world, kiro, 12 * STEPS_PER_SECOND).into_iter();
+    let c = &world.player(uid).unwrap().character;
+    let edge = c.position.x - 720.0;
+    assert!((4.0..6.0).contains(&edge), "{edge}");
+    let boosts = world.boosts(uid);
+    let stats = values::stats(c, &boosts);
+    let worn = &c.equipment;
+    let values = values::of(c.level, stats, &c.masteries, worn, &boosts, world.refdata());
+    let (least, most) = values.phy_attack;
+    let part = (least * 0.3) as u32..=(most * 0.3) as u32;
+    let swings = told.filter_map(|(_, packet)| match packet {
+        Packet::ObjectActionUpdate(ObjectActionUpdate::Success {
+            kind: ActionKind::Attack { damage },
+            ..
+        }) => Some(damage?.entities[0].hits.clone()),
+        _ => None,
+    });
+    let hits: Vec<SkillPartDamage> = swings.flatten().collect();
+    assert!(hits.len() > 5);
+    for hit in hits {
+        let HitEffect::Damage { value, .. } = hit.effect else {
+            panic!("{hit:?}");
+        };
+        assert!(part.contains(&value.amount), "{value:?} of {part:?}");
+    }
 }
 
 /// Its last tower falls: the heart can be struck three minutes later. Kiro takes its last HP,
@@ -171,21 +216,29 @@ fn a_fortress_falls_to_the_guild_that_did_the_most_to_its_heart() {
     assert_eq!(barred(&world), [None, None]);
 }
 
-/// Nemo has no guild.
+/// Nemo has no guild. Kiro and Zoe have the two places in the fortress that are not for those
+/// who defend it.
 #[test]
-fn only_a_guild_goes_into_a_fortress_in_a_war() {
-    let (mut world, [_, (_, kiro), _, (_, nemo)]) = war();
-    assert_eq!(world.gate_barred(nemo, INNER_GATE), Some(0x1C1C));
-    assert_eq!(world.gate_barred(kiro, INNER_GATE), None);
+fn only_a_guild_goes_into_a_fortress_in_a_war_and_only_where_there_is_a_place() {
+    let (mut world, [_, (kiro, _), _, (_, nemo)]) = war();
+    let barred = |world: &World, uid| world.gate_barred(uid, INNER_GATE);
+    let kiro_goes_out = teleport(&mut world, kiro, 975.0, 1419.0);
+    assert_eq!(barred(&world, kiro_goes_out), None);
+    let kiro = goes_in(&mut world, (kiro, kiro_goes_out));
+    assert_eq!(barred(&world, kiro), Some(0x1C1B));
+    assert_eq!(barred(&world, nemo), Some(0x1C1C));
     end(&mut world);
-    assert_eq!(world.gate_barred(nemo, INNER_GATE), None);
+    assert_eq!(barred(&world, nemo), None);
+    let character = &mut world.player_mut(nemo).unwrap().character;
+    character.equipment.push(Item::one(SUIT_SLOT, 1));
+    assert_eq!(barred(&world, nemo), Some(0x1C1A));
 }
 
 /// Nemo is in the town.
 #[test]
 fn the_guilds_in_a_fortress_are_foes_while_there_is_war() {
     let (mut world, [(_, hero), (_, kiro), _, (_, nemo)]) = war();
-    assert!(world.foes(hero, kiro));
+    assert_eq!(world.foes_by(hero, kiro), Some(CharacterDied::FORTRESS_WAR));
     assert!(!world.foes(hero, nemo));
     end(&mut world);
     assert!(!world.foes(hero, kiro));

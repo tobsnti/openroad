@@ -94,13 +94,7 @@ pub(super) fn create(
 fn start(world: &mut World) -> Position {
     let chance = world.chance();
     let (region, [x, y, z]) = STARTS[chance.usize(..STARTS.len())];
-    let place = Position {
-        region,
-        x,
-        y,
-        z,
-        heading: chance.u16(..),
-    };
+    let place = Position::at(region, x, y, z).facing(chance.u16(..));
     travel::around(world, place)
 }
 

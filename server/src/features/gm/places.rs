@@ -57,13 +57,7 @@ fn player(world: &World, uid: u32) -> Result<&Player, u16> {
 /// to lie in it is this server's [S]: a client that is told of one outside
 /// would load a place where the character is not.
 fn place(world: &World, to: GmPlace) -> Result<Position, u16> {
-    let at = Position {
-        region: to.region,
-        x: to.x,
-        y: to.y,
-        z: to.z,
-        heading: 0,
-    };
+    let at = Position::at(to.region, to.x, to.y, to.z);
     let known = to.world == WORLD && world.refdata().regions.contains(&at.region);
     let point = [at.x, at.y, at.z].iter().all(|v| v.is_finite());
     let inside = point && in_region(in_world(at)).0 == at.region;

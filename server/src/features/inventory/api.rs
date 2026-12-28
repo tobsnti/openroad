@@ -11,4 +11,5 @@ pub(crate) use super::operation::{
     NO_SUCH_SLOT, TOO_MANY,
 };
 pub(crate) use super::storing::{stored_items, Stored};
-pub(crate) use super::wearing::{exchange, fits};
+pub(crate) use super::taking::{held, take, tell_left, TAKEN};
+pub(crate) use super::wearing::{exchange, fits, strip};

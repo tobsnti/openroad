@@ -207,7 +207,7 @@ mod tests {
         let left = |(member_id, _): (u32, &str), reason| AcademyUpdate::Left { member_id, reason };
         let graduated = AcademyUpdate::Graduated {
             member_id: OWN.0,
-            unk_u8_00: 0,
+            by_itself: false,
         };
         for (update, expected, still_in_one) in [
             (left(OWN, ACADEMY_LEFT), news(LEFT, &[]), false),

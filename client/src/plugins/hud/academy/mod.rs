@@ -4,15 +4,19 @@
 //! `ifapprenticeshipslot.txt` what a row has. Both are read from the player's own files. What
 //! shows is made anew when it changes. The first two rows are of those who help the leader, the
 //! other five of those who learn. The leader sees a button in each row, and everybody else one in
-//! the own [F OpenVSRO, e404152d5].
+//! the own [F OpenVSRO, e404152d5]. An apprentice that graduates says what it thinks of the academy
+//! ([`appraisal`]).
 //!
 //! The string table calls an academy `TC`, a training camp, and the files an apprenticeship.
 //!
 //! **Stated deviations (ADR 0009).** The original shows this as a page of its main window, and the
 //! head of a member's model as its picture. Here it is a window of its own, and the picture is the
-//! icon of the model. Its button to graduate is not here.
+//! icon of the model.
 
+mod appraisal;
+mod circles;
 pub mod matching;
+pub mod points;
 pub mod questions;
 
 use bevy::picking::hover::Hovered;
@@ -30,6 +34,7 @@ use crate::plugins::hud::community::notice_write::{GuildNoticeWrite, NoticeOf};
 use crate::plugins::hud::community::page::{spawn_tree, text_font, SelectedPlayer};
 use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare, spawn_game_window, text_line};
 use crate::plugins::hud::layout::{HudLayouts, LayoutEntities};
+use crate::plugins::hud::modal_dialog::BoxBuilder;
 use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::hud_scale;
@@ -100,14 +105,18 @@ pub struct AcademyWindowState {
 #[derive(Component)]
 pub struct AcademyWindowRoot;
 
-/// The part of the window that is made anew.
+/// The part of the window that is made anew, at the scale the window was built with.
 #[derive(Component)]
-pub struct AcademyBoard;
+pub struct AcademyBoard {
+    scale: f32,
+}
 
 /// What a press on a button of the window does.
 #[derive(Component, Clone, Debug, PartialEq, Eq)]
 enum AcademyButton {
     Ask(AcademyAction),
+    /// Ask the apprentice what it thinks of the academy.
+    Appraise,
     Invite,
     Match,
     Notice,
@@ -133,8 +142,8 @@ struct MemberView {
     rank: u8,
     /// The number of its model, while it is online.
     model: Option<u32>,
-    /// What the button of its row asks about.
-    parts: Option<AcademyAction>,
+    /// The button of its row.
+    button: Option<AcademyButton>,
 }
 
 impl View {
@@ -149,11 +158,7 @@ impl View {
             level: format!("{}({})", member.level, member.highest_level),
             rank: rank(member.role, member.highest_level),
             model: (!member.offline).then_some(member.ref_id),
-            parts: match (member.name == own, leads) {
-                (true, false) => Some(AcademyAction::Leave),
-                (false, true) => Some(AcademyAction::Expel(member.name.clone())),
-                _ => None,
-            },
+            button: row_button(member, member.name == own, leads),
         };
         let mut members = Vec::new();
         for (role, room) in ROOM {
@@ -170,6 +175,23 @@ impl View {
             members,
         }
     }
+}
+
+/// The button in the row of `member`: with it the member itself goes, or the leader sends it away.
+/// With the level for it the member graduates, and one level later the leader can have it graduate
+/// [F OpenVSRO, e404152d5].
+fn row_button(member: &AcademyMember, is_own: bool, leads: bool) -> Option<AcademyButton> {
+    let is_apprentice = member.role == ACADEMY_APPRENTICE;
+    let level = if is_apprentice { 40 } else { 60 };
+    let action = match (is_own, leads) {
+        (true, false) if member.highest_level < level => AcademyAction::Leave,
+        (true, false) if is_apprentice => return Some(AcademyButton::Appraise),
+        (true, false) => AcademyAction::Graduate(0),
+        (false, true) if member.highest_level <= level => AcademyAction::Expel(member.name.clone()),
+        (false, true) => AcademyAction::HaveGraduate(member.name.clone()),
+        _ => return None,
+    };
+    Some(AcademyButton::Ask(action))
 }
 
 /// The rank of a member, 1 to 7, by its role and the highest level it ever had
@@ -218,6 +240,7 @@ fn spawn_academy_window(
         return;
     };
     *state = AcademyWindowState::default();
+    let scale = hud_scale();
     let window = spawn_game_window(
         &mut commands,
         &asset_server,
@@ -228,7 +251,7 @@ fn spawn_academy_window(
             .get_or("UIIT_CTL_TC_TRAININGCAMP", "Academy"),
         SIZE,
         (150.0, 110.0),
-        hud_scale(),
+        scale,
     );
     commands.entity(window.root).insert(AcademyWindowRoot);
     commands.entity(window.expect_close_button()).observe(
@@ -238,7 +261,7 @@ fn spawn_academy_window(
     );
     commands
         .entity(window.content)
-        .insert(AcademyBoard)
+        .insert(AcademyBoard { scale })
         .despawn_related::<Children>();
 }
 
@@ -251,11 +274,11 @@ fn update_academy_window(
     ),
     (layouts, files): (Res<HudLayouts>, Res<Assets<InterfaceTextAsset>>),
     (asset_server, fonts, tables): (Res<AssetServer>, Res<FontAssets>, Res<Tables>),
-    boards: Query<(Entity, Has<Children>), With<AcademyBoard>>,
+    boards: Query<(Entity, &AcademyBoard, Has<Children>)>,
     mut shown: Local<View>,
     mut commands: Commands,
 ) {
-    let Ok((board, drawn)) = boards.single() else {
+    let Ok((board, &AcademyBoard { scale: s }, drawn)) = boards.single() else {
         return;
     };
     if !state.open {
@@ -271,7 +294,6 @@ fn update_academy_window(
         return;
     };
 
-    let s = hud_scale();
     let ui_strings = &tables.ui_strings;
     let text = |(key, english): (&str, &'static str)| ui_strings.get_or(key, english).to_string();
     let font = TextFont::from(fonts.two.clone());
@@ -349,12 +371,13 @@ fn update_academy_window(
         );
         let mark = mark("icon", member.rank);
         fill(&mut commands, &cells, &ROW_CELLS, member, mark);
-        let label = match member.parts {
-            Some(AcademyAction::Leave) => text(("UIIT_CTL_LEAVE_PARTY", "Leave")),
-            _ => text(("UIIT_CTL_BAN_PARTY", "Banish")),
-        };
-        let does = member.parts.clone().map(AcademyButton::Ask);
-        buttons.push((cells.by_id.get(&ROW_BUTTON).copied(), does, label));
+        let label = text(match member.button {
+            Some(AcademyButton::Ask(AcademyAction::Leave)) => ("UIIT_CTL_LEAVE_PARTY", "Leave"),
+            Some(AcademyButton::Ask(AcademyAction::Expel(_))) => ("UIIT_CTL_BAN_PARTY", "Banish"),
+            _ => ("UIIT_CTL_TC_GRADUATION", "Graduate"),
+        });
+        let button = cells.by_id.get(&ROW_BUTTON).copied();
+        buttons.push((button, member.button.clone(), label));
     }
 
     let part = |id: i32| parts.by_id.get(&id).copied();
@@ -436,11 +459,14 @@ fn on_academy_button(
     mut write: ResMut<GuildNoticeWrite>,
     mut board: ResMut<matching::model::Matching>,
     mut actions: MessageWriter<AcademyAction>,
+    boxes: BoxBuilder,
+    mut commands: Commands,
 ) {
     match buttons.get(press.entity) {
         Ok(AcademyButton::Ask(action)) => {
             pending.0 = Some(Question::Academy(action.clone()));
         }
+        Ok(AcademyButton::Appraise) => appraisal::open_appraisal(&boxes, &mut commands),
         Ok(AcademyButton::Invite) => {
             if let Some(id) = selected.id() {
                 actions.write(AcademyAction::Invite(id));
@@ -501,8 +527,10 @@ impl Plugin for AcademyPlugin {
             .add_systems(OnExit(SceneState::GameWorld), cleanup_academy_window)
             .add_systems(
                 Update,
-                (apply_academy_window_visibility, update_academy_window)
-                    .chain()
+                (
+                    (apply_academy_window_visibility, update_academy_window).chain(),
+                    circles::mark_circle,
+                )
                     .run_if(in_state(SceneState::GameWorld)),
             );
     }
@@ -512,8 +540,10 @@ impl Plugin for AcademyPlugin {
 mod tests {
     use packets::agent::academy::Academy;
 
+    use super::circles::Circle;
     use super::*;
     use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
+    use crate::plugins::hud::modal_dialog;
     use crate::plugins::hud::window_smoke::{hud_app, plant_tree};
     use crate::plugins::net::academy::tests::{academy, member};
     use crate::plugins::net::entities::{NetworkId, RemoteEntity};
@@ -535,6 +565,7 @@ mod tests {
             member(2, "Helper", ACADEMY_GUARDIAN),
             AcademyMember {
                 level: 22,
+                highest_level: 39,
                 offline: true,
                 ..member(3, "Grunt", ACADEMY_APPRENTICE)
             },
@@ -583,7 +614,7 @@ mod tests {
             "Helper",
             "Novice guardian",
             "Grunt",
-            "22(40)",
+            "22(39)",
             "Senior apprentice",
             "Hunt at nine",
         ] {
@@ -622,6 +653,50 @@ mod tests {
                     assert!(matches!(asked, Some(Question::Academy(asked)) if asked == action));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn who_has_the_level_for_it_graduates() {
+        use AcademyAction::{Expel, Graduate, HaveGraduate, Leave};
+        let ask = AcademyButton::Ask;
+        let name = String::from("Grunt");
+        let (expel, graduate) = (Expel(name.clone()), HaveGraduate(name));
+        for (role, level, own, leaders) in [
+            (ACADEMY_APPRENTICE, 39, ask(Leave), &expel),
+            (ACADEMY_APPRENTICE, 40, AcademyButton::Appraise, &expel),
+            (ACADEMY_APPRENTICE, 41, AcademyButton::Appraise, &graduate),
+            (ACADEMY_GUARDIAN, 59, ask(Leave), &expel),
+            (ACADEMY_GUARDIAN, 60, ask(Graduate(0)), &expel),
+            (ACADEMY_GUARDIAN, 61, ask(Graduate(0)), &graduate),
+        ] {
+            let who = AcademyMember {
+                highest_level: level,
+                ..member(3, "Grunt", role)
+            };
+            assert_eq!(row_button(&who, true, false), Some(own), "{level}");
+            let leaders = ask(leaders.clone());
+            assert_eq!(row_button(&who, false, true), Some(leaders), "{level}");
+        }
+    }
+
+    /// Who takes the question back stays.
+    #[test]
+    fn an_apprentice_graduates_with_its_opinion() {
+        let mut app = window("Grunt");
+        let mut roster = app.world_mut().resource_mut::<AcademyRoster>();
+        roster.0.as_mut().unwrap().members[2].highest_level = 40;
+        app.update();
+        for (confirms, sent) in [(false, vec![]), (true, vec![AcademyAction::Graduate(4)])] {
+            press(&mut app, AcademyButton::Appraise);
+            let world = app.world_mut();
+            let mut circles = world.query::<(Entity, &Circle)>();
+            let best = circles.iter(world).find(|(_, circle)| circle.0 == 4);
+            let entity = best.expect("the best opinion").0;
+            world.trigger(Activate { entity });
+            modal_dialog::press(world, confirms);
+            let mut actions = world.resource_mut::<Messages<AcademyAction>>();
+            assert_eq!(actions.drain().collect::<Vec<_>>(), sent);
         }
     }
 

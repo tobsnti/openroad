@@ -1,0 +1,44 @@
+# Where the quests of quests.tsv send the character, if there is more to it than the way to the NPC
+# that pays: a row for each line of the journal that is done with a visit.
+#
+# npc: whom the character goes to.
+# takes, gives: what the NPC takes from it and gives to it, with a `/` between the items and a `=`
+#   before how many pieces there are, if it is not one. What one takes and none gives is handed over
+#   with the quest.
+# says: the numbers of what it says, as in quests.tsv. The one that pays says its text there. After
+#   a `|` what it says to one who was with all the others, and only that one is given something.
+# again: what it says to one who was there before. no_room: that the bag is too full for what it gives.
+# told: what the player reads afterwards, if it was not everywhere yet or was paid there.
+# `-` for nothing.
+#
+# quest	line	npc	takes	gives	says	again	no_room	told
+QNO_CH_SMITH_1	1	NPC_CH_SOLDIER_SO1	-	ITEM_QNO_CH_SMITH_1	6	7	5	-
+QNO_CH_POTION_2	1	NPC_CH_FERRY2	ITEM_QNO_CH_POTION_2_01	-	8	9	-	-
+QNO_CH_POTION_4	1	NPC_CH_FERRY	ITEM_QNO_CH_POTION_4_02	-	6	7	-	12
+QNO_CH_POTION_4	2	NPC_CH_FERRY2	ITEM_QNO_CH_POTION_4_01	-	8	9	-	13
+QNO_EU_CONS_4	1	NPC_EU_SPECIAL	-	-	-	-	-	-
+QNO_EU_CONS_7	1	NPC_EU_WITCH	-	-	6>7>8>9>10	16	-	-
+QNO_EU_EASTEU_8	1	NPC_EU_SMITH	ITEM_QNO_EU_EASTEU_7_01	ITEM_QNO_EU_EASTEU_8_01	6>0>7	8	9	-
+QNO_EU_EASTEU_11	1	NPC_EU_WITCH	ITEM_QNO_EU_EASTEU_11_01	-	-	-	-	-
+QNO_EU_EASTEU_14	1	NPC_EU_WITCH	ITEM_QNO_EU_EASTEU_14_01	-	-	-	-	-
+QNO_EU_EASTEU_17	1	NPC_EU_WITCH	ITEM_QNO_EU_EASTEU_16_01	-	-	-	-	-
+QNO_EU_CONS_3_1	1	NPC_EU_SPECIAL	ITEM_QNO_EU_CONS_3_01	-	-	-	-	-
+QNO_WC_SOLDIER_EA2_3	1	NPC_CH_GENARAL	ITEM_QNO_WC_SOLDIER_EA2_3_01=2	-	6	10	-	-
+QNO_WC_ACCESSORY_3	1	NPC_CH_ACCESSORY	ITEM_QNO_WC_ACCESSORY_3_01	ITEM_QNO_WC_ACCESSORY_3_02	6	10	-	-
+QNO_WC_POTION_3	1	NPC_CH_ACCESSORY	ITEM_QNO_WC_POTION_3_01/ITEM_QNO_WC_POTION_3_02	-	-	-	-	16
+QNO_WC_FERRY4_1	1	NPC_WC_FERRY4	-	-	-	-	-	8
+QNO_WC_POTION_4	1	NPC_WC_SPECIAL	ITEM_QNO_WC_POTION_3_03	-	-	-	-	-
+QNO_CA_HORSE_3	1	NPC_CA_WAREHOUSE	ITEM_QNO_CA_HORSE_2_01=30	-	-	-	-	-
+QNO_CA_THIEF_2	1	NPC_CA_WAREHOUSE	-	ITEM_QNO_CA_THIEF_2_01	5|6	7	9	-
+QNO_CA_THIEF_2	2	NPC_CA_SMITH	-	ITEM_QNO_CA_THIEF_2_01	10|11	7	9	-
+QNO_CA_THIEF_2	3	NPC_CA_ARMOR	-	ITEM_QNO_CA_THIEF_2_01	12|13	7	9	-
+QNO_CA_THIEF_2	4	NPC_CA_POTION	-	ITEM_QNO_CA_THIEF_2_01	14|15	7	9	-
+QNO_CA_THIEF_2	5	NPC_CA_MERCHANT	-	ITEM_QNO_CA_THIEF_2_01	16|17	7	9	-
+QNO_CA_THIEF_4	1	NPC_CA_SPECIAL	ITEM_QNO_CA_THIEF_2_01	-	-	-	-	14
+QNO_CA_THIEF_6_1	1	NPC_CA_HUNTER	ITEM_QNO_CA_THIEF_2_01	-	-	-	-	-
+QNO_CA_THIEF_6_2	1	NPC_CA_HUNTER	ITEM_QNO_CA_THIEF_5_01	-	-	-	-	-
+QNO_CA_TREASURE_4	3	NPC_CA_POTION	-	ITEM_QNO_CA_TREASURE_4_03	7	9	8	-
+QNO_RM_FLYSHIP1_2	1	NPC_RM_YOUNGWOMAN1	ITEM_QNO_RM_FLYSHIP1_2_01	-	7	8	-	-
+QNO_TQ_FINDTHIEF_1	1	NPC_CH_SHAMAN	-	ITEM_QNO_TQ_FINDTHIEF_1_01	5	6	7	-
+QNO_TQ_STONEBOARD_1	1	NPC_WC_GENARAL_SW	ITEM_QNO_TQ_STONEBOARD_1_01	ITEM_QNO_TQ_STONEBOARD_1_03/ITEM_QNO_TQ_STONEBOARD_1_02	6	7	5	-
+QNO_TQ_GENERALORDER_1	1	NPC_CH_INDIA	-	ITEM_QNO_TQ_GENERALORDER_1_01	5	6	7	-

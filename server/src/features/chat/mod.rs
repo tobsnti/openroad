@@ -16,10 +16,13 @@
 //! acknowledgement comes first and the line carries the speaker's name
 //! [F OpenVSRO, 3fd41c714] [V capture, peer vSRO: 3 of 3 lines to a party].
 //!
-//! Whose whispers a character does not hear is in [`blocked`].
+//! Whose whispers a character does not hear is in [`blocked`], and the item that speaks to all
+//! players in [`global`].
 
+pub(crate) mod api;
 mod blocked;
 mod flood;
+mod global;
 mod tables;
 #[cfg(test)]
 mod tests;
@@ -29,6 +32,7 @@ use packets::agent::prelude::{ChatRequest, ChatResponse, ChatUpdate};
 use packets::Packet;
 
 use crate::registrar::{Phases, Registrar};
+use crate::sight::shown_name;
 use crate::world::{Reason, SessionId, World};
 
 use flood::Line;
@@ -36,6 +40,7 @@ use flood::Line;
 pub(crate) fn register(r: &mut Registrar) {
     blocked::register(r);
     flood::register(r);
+    global::register(r);
     r.handle(say, Phases::GAME);
 }
 
@@ -72,10 +77,7 @@ fn say(world: &mut World, session: SessionId, request: ChatRequest) -> Result<()
             }
         },
         chat_type::ALL_GM => Ok(world.observers(uid)),
-        chat_type::NOTICE if gm => {
-            let everyone = world.players().map(|(_, player)| player.session);
-            Ok(everyone.collect())
-        }
+        chat_type::NOTICE if gm => Ok(everyone(world)),
         chat_type::NOTICE => Err(NO_GAME_MASTER),
         chat_type::PM => {
             let name = request.receiver.unwrap_or_default();
@@ -106,10 +108,16 @@ fn say(world: &mut World, session: SessionId, request: ChatRequest) -> Result<()
         _ => {
             let speaker = world.player(uid);
             let speaker = speaker.expect("a character in the game has a player");
+            // In these two a character in the suit of its job goes by its alias
+            // [F OpenVSRO, e404152d5].
+            let sender = match kind {
+                chat_type::PARTY | chat_type::STALL => shown_name(world, uid),
+                _ => speaker.character.name.clone(),
+            };
             // Behind the channel's number every other line is the same two strings.
             ChatUpdate::Other {
                 kind,
-                sender: speaker.character.name.clone(),
+                sender,
                 message,
             }
         }
@@ -122,6 +130,19 @@ fn say(world: &mut World, session: SessionId, request: ChatRequest) -> Result<()
         world.broadcast(&hearers, line);
     }
     Ok(())
+}
+
+/// Everyone in the game reads `message` as a notice. For the operator of the server, who needs
+/// no character for it [F OpenVSRO, e404152d5].
+pub fn announce(world: &mut World, message: String) {
+    let hearers = everyone(world);
+    let message = cut(message);
+    world.broadcast(&hearers, Packet::ChatUpdate(ChatUpdate::Notice { message }));
+}
+
+fn everyone(world: &World) -> Vec<SessionId> {
+    let players = world.players();
+    players.map(|(_, player)| player.session).collect()
 }
 
 /// `message` without what is too long of it, as the original passes it on

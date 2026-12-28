@@ -40,8 +40,8 @@ ROOT = Path(__file__).resolve().parent.parent
 CEILING = {
     "assets": (0, 1, 0),
     "client": (8, 51, 4),
-    "docs": (161, 189, 15),
-    "packets": (0, 64, 0),
+    "docs": (161, 185, 15),
+    "packets": (0, 63, 0),
     "scripts": (8, 24, 11),
     "sro_formats": (0, 8, 0),
     "sro_macro": (0, 1, 0),

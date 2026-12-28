@@ -19,6 +19,7 @@ use packets::agent::academy_match::{
 use packets::Packet;
 
 use super::codes::*;
+use super::honor;
 use super::penalty::{self, Barred};
 use super::roster::{academy, academy_of, player};
 use crate::clock::unix_now;
@@ -90,7 +91,7 @@ fn list(
     Ok(())
 }
 
-/// The entry `number` as the list shows it. Nobody has graduated yet, and there is no honor.
+/// The entry `number` as the list shows it. No honor rank yet.
 fn listed(world: &World, number: u32) -> AcademyMatchEntry {
     let entry = &world.state::<Board>().entries[&number];
     let academy = academy(world, entry.academy);
@@ -102,8 +103,8 @@ fn listed(world: &World, number: u32) -> AcademyMatchEntry {
         highest_level: leader.max_level,
         leader_ref_id: leader.ref_id,
         leader: leader.name.clone(),
-        graduates: 0,
-        honor_rank: 0,
+        graduates: academy.graduates,
+        honor_rank: honor::rank_of(world, entry.academy),
         guardians: academy.count(ACADEMY_GUARDIAN) as u32,
         apprentices: academy.count(ACADEMY_APPRENTICE) as u32,
     }
@@ -131,9 +132,10 @@ fn put_up(
         board.entries.insert(board.last, entry);
         form
     });
+    let graduates = |form: &AcademyMatchForm| academy(world, form.academy_id).graduates;
     let answer = AcademyMatchCreationResponse {
         result: if form.is_ok() { 1 } else { 2 },
-        graduates: form.is_ok().then_some(0),
+        graduates: form.as_ref().ok().map(graduates),
         error_code: form.as_ref().err().copied(),
         entry: form.ok(),
     };

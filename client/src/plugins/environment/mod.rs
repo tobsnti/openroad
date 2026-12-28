@@ -76,9 +76,12 @@ pub struct PbrModeActive;
 #[derive(Resource, Reflect, InspectorOptions)]
 #[reflect(Resource, InspectorOptions)]
 pub struct TimeOfDay {
-    /// Day-cycle progress, 0.0 = midnight, 0.5 = noon; wraps at 1.0.
+    /// Where the sky stands: 0.0 = midnight, 0.25 = sunrise, 0.5 = noon; wraps at 1.0. The
+    /// hour on the server's clock is another number ([`TimeOfDay::set_clock`]).
     #[inspector(min = 0.0, max = 1.0)]
     pub t: f32,
+    /// The day on the server's clock.
+    pub day: u16,
     /// Real-time seconds for one full in-game day.
     pub day_length_secs: f32,
     /// Freeze `t` (hotkey P); K/L scrub backward/forward while held.
@@ -89,11 +92,48 @@ impl Default for TimeOfDay {
     fn default() -> Self {
         Self {
             t: 0.5,
+            day: 0,
             // 1440 game minutes of 1.2 s, the server's rate [V capture, peer
             // vSRO]: at another one the sky drifts away from what others see.
             day_length_secs: 1728.0,
             paused: false,
         }
+    }
+}
+
+/// The hour on the server's clock at which the sun comes up, and how many hours it stays: in
+/// them it crosses the sky, half a turn, and in the others it makes the other half
+/// [F OpenVSRO, e404152d5].
+const SUNRISE: f32 = 4.0;
+const DAYLIGHT: f32 = 16.0;
+
+impl TimeOfDay {
+    /// Puts the sky where it stands at this time of the server's clock.
+    pub fn set_clock(&mut self, day: u16, hour: u8, minute: u8) {
+        let hour = f32::from(hour) + f32::from(minute) / 60.0;
+        let up = (hour - SUNRISE).rem_euclid(24.0);
+        let turn = if up < DAYLIGHT {
+            up / DAYLIGHT
+        } else {
+            1.0 + (up - DAYLIGHT) / (24.0 - DAYLIGHT)
+        };
+        self.t = (0.25 + turn / 2.0).rem_euclid(1.0);
+        self.day = day;
+    }
+
+    /// Lets the sky go on for `secs` of real time.
+    fn advance(&mut self, secs: f32) {
+        let hours = if celestial::is_night(self.t) {
+            24.0 - DAYLIGHT
+        } else {
+            DAYLIGHT
+        };
+        let half_turn = self.day_length_secs.max(1.0) * hours / 24.0;
+        let t = self.t + secs / half_turn / 2.0;
+        if t >= 1.0 {
+            self.day = self.day.wrapping_add(1);
+        }
+        self.t = t.rem_euclid(1.0);
     }
 }
 
@@ -538,6 +578,7 @@ impl Plugin for EnvironmentPlugin {
             .init_resource::<AppliedEnvColors>()
             .register_type::<weather::Weather>()
             .init_resource::<weather::Weather>()
+            .init_resource::<weather::WinterEvent>()
             // Also registered by `add_network_events`; repeated so the plugin
             // stands alone in unit tests.
             .add_message::<WeatherUpdate>()
@@ -649,11 +690,9 @@ impl Plugin for EnvironmentPlugin {
 }
 
 fn advance_time_of_day(time: Res<Time>, mut tod: ResMut<TimeOfDay>) {
-    if tod.paused {
-        return;
+    if !tod.paused {
+        tod.advance(time.delta_secs());
     }
-    let day_length = tod.day_length_secs.max(1.0);
-    tod.t = (tod.t + time.delta_secs() / day_length).rem_euclid(1.0);
 }
 
 fn environment_hotkeys(
@@ -1103,6 +1142,39 @@ fn apply_environment(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn at(day: u16, hour: u8) -> TimeOfDay {
+        let mut tod = TimeOfDay::default();
+        tod.set_clock(day, hour, 0);
+        tod
+    }
+
+    #[test]
+    fn the_sun_is_up_from_four_to_twenty() {
+        for (hour, t) in [(4, 0.25), (12, 0.5), (20, 0.75), (0, 0.0), (2, 0.125)] {
+            assert!((at(0, hour).t - t).abs() < 1e-5, "{hour} is not {t}");
+        }
+    }
+
+    /// The server tells the time every 24 minutes. Until then the sky keeps up by itself.
+    #[test]
+    fn the_sky_goes_on_as_the_servers_clock_does() {
+        let mut tod = at(6, 3);
+        let step = tod.day_length_secs / 2_400.0;
+        for hours in 1..=22 {
+            for _ in 0..100 {
+                tod.advance(step);
+            }
+            let told = match hours {
+                1 => at(6, 4),
+                9 => at(6, 12),
+                22 => at(7, 1),
+                _ => continue,
+            };
+            assert_eq!(tod.day, told.day);
+            assert!((tod.t - told.t).abs() < 1e-3, "{} is not {}", tod.t, told.t);
+        }
+    }
 
     #[test]
     fn rain_makes_the_sky_grey_and_the_fog_start_sooner() {

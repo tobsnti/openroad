@@ -368,9 +368,14 @@ packets! {
     // UNVERIFIED (see the struct docs).
     0x3153 => SilkUpdate { s2c },
     0x3809 => WeatherUpdate { s2c },
+    0x34BA => ServerEventUpdate { s2c },
     0x3077 => CharacterFinished { s2c },
-    // The fortresses and the war for them (agent/siege.rs).
+    // The fortresses and the war for them (agent/siege.rs, agent/siege_request.rs).
     0x385F => SiegeUpdate { s2c },
+    0x705E => SiegeRequest { c2s, rate: Rare },
+    0xB05E => SiegeResponse { s2c },
+    0x705D => SiegeReturnRequest { c2s, rate: Action },
+    0xB05D => SiegeReturnResponse { s2c },
 
     // Invites (docs/net-invite-0x3080.md). The four funnel requests all carry a
     // bare target uid; the server raises the 0x3080 popup on that target. It
@@ -406,6 +411,13 @@ packets! {
     0xB476 => AcademyForcedGraduationAck { s2c },
     0xB477 => AcademyNoticeEditAck { s2c },
     0xB478 => AcademyRankingResponse { s2c },
+
+    // What an apprentice puts by (agent/academy_savings.rs).
+    0x3C82 => AcademySavings { s2c },
+    0x3C86 => AcademySavingsTime { s2c },
+    0x3C87 => AcademyGiftTime { s2c },
+    0x7483 => AcademyPassRequest { c2s, rate: Action },
+    0xB483 => AcademyGifts { s2c },
 
     // The matching board of the academies (agent/academy_match.rs). 0x747E has
     // a body for each direction, in the sections below.
@@ -443,6 +455,11 @@ packets! {
     // for the client's complete ack before replaying CHARACTER_DATA.
     0x34B5 => GameReset { s2c },
     0x34B6 => GameResetComplete { c2s, evidence: "built by the original client", rate: Rare },
+    // A guild's leader calls the guild to it (agent/recall.rs).
+    0x7030 => RecallQuestion { s2c, evidence: "read by the original client" },
+    0x7031 => RecallAnswer { c2s, rate: Action },
+    0xB030 => RecallFailure { s2c },
+    0xB031 => RecallAnswerAck { s2c },
     // Item repair at an NPC (EXPERIMENTAL body — opcode names triple-sourced,
     // layout undocumented; see agent/inventory.rs).
     0x703E => ItemRepairRequest { c2s, rate: Action },
@@ -467,10 +484,9 @@ packets! {
     0x70A2 => MasteryLearnRequest { c2s, rate: Action },
     0xB0A2 => MasteryLearnResponse { s2c },
 
-    // Skill/mastery level-DOWN — the mirror of the four above
-    // (docs/net-mastery-teleport-0x7202.md). Both responses are read from the
-    // original's parsers; neither request has a builder there, so their bodies are
-    // mirrored from the level-UP siblings and stay unverified until a capture.
+    // Skill/mastery level-DOWN — the mirror of the four above, with the potion that
+    // each request uses up in front, and what opens the window for it at a dealer.
+    0x3204 => SkillWithdrawalOffer { s2c },
     0x7202 => SkillLevelDownRequest { c2s, rate: Action },
     0xB202 => MasterySkillLevelDownResponse { s2c },
     0x7203 => MasteryLevelDownRequest { c2s, rate: Action },
@@ -504,6 +520,8 @@ packets! {
     // GM commands (e.g. /invisible).
     0x7010 => GmCommand { c2s, rate: Action },
     0xB010 => GmResponse { s2c },
+    // What a penalty of the operator bars (agent/penalty.rs).
+    0x3405 => PenaltyNotice { s2c },
 
     // Logout (Esc system window Quit/Restart).
     0x7005 => LogoutRequest { c2s, rate: Rare },
@@ -529,12 +547,23 @@ packets! {
     0x3514 => QuestRewardOffer { s2c },
     0x7515 => QuestRewardRequest { c2s, rate: Action },
     0xB515 => QuestRewardResponse { s2c },
+    0x70D9 => QuestAbandonRequest { c2s, rate: Action },
+    0xB0D9 => QuestAbandonResponse { s2c },
 
     // Free battle (agent/cape.rs).
     0x7516 => CapeRequest { c2s, rate: Action },
     0xB516 => CapeResponse { s2c },
     0x3041 => OutfitChangeBegin { s2c },
     0x3042 => OutfitChangeCancel { s2c },
+
+    // Murder (agent/murder.rs).
+    0x30CD => PenaltyPointsUpdate { s2c },
+    0x30CE => MurdersTodayUpdate { s2c },
+    0x30D3 => MurdersUpdate { s2c },
+
+    // The marks by a character's name (agent/name_flags.rs).
+    0x7402 => NameFlagsRequest { c2s, rate: Action },
+    0xB402 => NameFlagsUpdate { s2c },
 
     // Party wire family (see agent/party.rs, docs/net-party-0x3065.md).
     // Spec-derived: no packet_dump exists for any of these yet.
@@ -625,36 +654,39 @@ packets! {
     0xB0FC => UnionLeaveAck { s2c },
     0xB0FD => UnionExpelAck { s2c },
 
-    // Guild leadership: master transfer, the three election opcodes and the GP
-    // history (see agent/guild_leadership.rs, docs/net-guild-leadership.md).
-    // 0xB106 and 0xB501 are the only guild bodies with a repeating record.
+    // Guild leadership: master transfer, nicknames, the election of a master and
+    // what the guild spends its points on (see agent/guild_leadership.rs).
     0x7103 => GuildMasterTransferRequest { c2s, rate: Rare },
+    0x7256 => GuildNicknameRequest { c2s, rate: Rare },
     0x7105 => GuildElectionStartRequest { c2s, rate: Rare },
     0x7106 => GuildElectionParticipateRequest { c2s, rate: Rare },
     0x7107 => GuildElectionVoteRequest { c2s, rate: Rare },
     0x7501 => GuildGpHistoryRequest { c2s, rate: Rare },
     0xB103 => GuildMasterTransferAck { s2c },
+    0xB256 => GuildNicknameAck { s2c },
+    0x3256 => GuildNicknameUpdate { s2c },
     0xB105 => GuildElectionStartAck { s2c },
     0xB106 => GuildElectionRoster { s2c },
     0xB107 => GuildElectionVoteAck { s2c },
+    0x3908 => GuildElectionUpdate { s2c },
     0xB501 => GuildGpHistoryResponse { s2c },
 
-    // Guild war & siege authority (see agent/guild_war.rs,
-    // docs/net-guild-war.md). 0x3109 has no capture, but it does have a layout
-    // now: the original's own reader gives it, down to the `u32` that decides
-    // whether the rest of an entry is there. 0x7113 is a bare u32 whose verb
-    // nobody has named, so it is documented rather than modelled. 0x7110 travels
-    // both ways: the original also reads it, as another guild's declaration.
+    // Guild war & siege authority (see agent/guild_war.rs). 0x7110 travels both
+    // ways: the original also reads it, as another guild's declaration.
     0x3109 => GuildWarInfo { s2c },
     0x30EF => GuildRelationUpdate { s2c },
     0x70FF => SiegeAuthorityUpdateRequest { c2s, rate: Rare },
+    0xB0FF => SiegeAuthorityUpdateAck { s2c },
+    0x3103 => SiegeAuthorityUpdate { s2c },
     0x7110 => GuildWarStartRequest {
         both, evidence: "built and read by the original client", rate: Rare
     },
     0x7112 => GuildWarEndRequest { c2s, rate: Rare },
+    0x7113 => GuildWarPrizeRequest { c2s, rate: Rare },
     0x7114 => GuildWarRewardRequest { c2s, rate: Rare },
     0xB110 => GuildWarStartAck { s2c },
     0xB112 => GuildWarEndAck { s2c },
+    0xB113 => GuildWarPrizeAck { s2c },
     0xB114 => GuildWarRewardAck { s2c },
 
     // Inventory (see agent/inventory.rs).
@@ -666,6 +698,12 @@ packets! {
     0x3040 => InventoryItemUpdate { s2c },
     0x3052 => InventoryItemDurabilityUpdate { s2c },
     0x3092 => InventoryCapacityUpdate { s2c },
+
+    // The item mall (agent/mall.rs). A buy there is op 24 of 0x7034, and the
+    // silk that is left comes with 0x3153.
+    0x3154 => SilkNotice { s2c },
+    0x711A => SilkHistoryRequest { c2s, rate: Rare },
+    0xB11A => SilkHistoryResponse { s2c },
 
     // Item use (0x704C = CLIENT_ITEM_USE per SilkroadDoc). The request body is
     // switched on the item's class — three variants read off the original's two
@@ -746,8 +784,8 @@ packets! {
     // evidence — the success and breakdown arms are read off the client that
     // answers them, which is why the presenter diffs the item instead of
     // trusting a delta field. `0x7155` is the four-tab window's half of the
-    // same grammar; its answer `0xB155` is read off the server's source alone.
-    // Socket 0x716A/0xB16A, the abort 0x3156 and the six unnamed neighbours
+    // same grammar; its answer `0xB155` and the abort `0x3156` are read off the
+    // server's source alone. Socket 0x716A/0xB16A and the six unnamed neighbours
     // stay unwired (#757).
     0x7150 => AlchemyReinforceRequest { c2s, rate: Action },
     0xB150 => AlchemyReinforceResponse { s2c },
@@ -755,8 +793,13 @@ packets! {
     0xB151 => AlchemyStoneResponse { s2c },
     0x7155 => Alchemy7155Request { c2s, rate: Action },
     0xB155 => Alchemy7155Response { s2c },
+    0x3156 => Alchemy7155Stopped { s2c },
     0x7157 => AlchemyDismantleRequest { c2s, rate: Action },
     0xB157 => AlchemyDismantleResponse { s2c },
+    0x34A9 => MagicOptionGrantRequest {
+        c2s, evidence: "built by the original client", rate: Action
+    },
+    0x34AA => MagicOptionGrantResponse { s2c },
 
     // Battle Arena scheduler broadcast (agent/barena.rs,
     // docs/re/systems/battle-arena.md §3a). Capture-verified for ops
@@ -823,11 +866,11 @@ packets! {
     0xB4D4 => GoodsRatesResponse { s2c },
 
     0x70EA => GameGuideFlagRequest { c2s, rate: Action },
+    0xB0EA => GameGuideFlagResponse { s2c },
 
-    // Consignment (see agent/consignment.rs). The empty 0x7507, with which the
-    // original client tells that its window closed, ends the market search in
-    // the original server. This one has no such occupation.
+    // Consignment (see agent/consignment.rs).
     0x7506 => ConsignmentItemRequest { c2s, rate: Action },
+    0x7507 => ConsignmentCloseRequest { c2s, rate: Action },
     0x7508 => ConsignmentRegisterRequest { c2s, rate: Action },
     0x7509 => ConsignmentUnregisterRequest { c2s, rate: Action },
     0x750A => ConsignmentBuyRequest { c2s, rate: Action },
@@ -835,7 +878,11 @@ packets! {
     0x750C => ConsignmentSearchRequest { c2s, rate: Action },
     0x750E => ConsignmentListRequest { c2s, rate: Action },
     0x350D => ConsignmentUpdate { s2c },
+    0x3530 => ConsignmentTicketStart { s2c },
+    0x3531 => ConsignmentTicketExtend { s2c },
+    0x3532 => ConsignmentTicketEnd { s2c },
     0xB506 => ConsignmentItemResponse { s2c },
+    0xB507 => ConsignmentCloseResponse { s2c },
     0xB508 => ConsignmentRegisterResponse { s2c },
     0xB509 => ConsignmentUnregisterResponse { s2c },
     0xB50A => ConsignmentBuyResponse { s2c },
