@@ -88,13 +88,7 @@ impl Nest {
     pub(crate) fn plain(row: &NpcPos) -> Option<Nest> {
         Some(Nest {
             ref_id: u32::try_from(row.ref_id).ok()?,
-            position: Position {
-                region: row.region,
-                x: row.x,
-                y: row.y,
-                z: row.z,
-                heading: 0,
-            },
+            position: Position::at(row.region, row.x, row.y, row.z),
             count: 1,
             spread: 0.0,
             delay: (8, 12),

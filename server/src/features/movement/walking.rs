@@ -74,13 +74,7 @@ pub(crate) fn go(world: &mut World, uid: u32, request: MovementRequest) {
     let (here, walk) = (player.character.position.region, player.walk);
     match request {
         MovementRequest::ToLocation { region, x, y, z } => {
-            let goal = in_world(Position {
-                region,
-                x: x as f32,
-                y: y as f32,
-                z: z as f32,
-                heading: 0,
-            });
+            let goal = in_world(Position::at(region, x as f32, y as f32, z as f32));
             let near = in_reach(here, in_region(goal).0);
             let walk = walk.filter(|walk| !walk.onward);
             let goes_there = walk.is_some_and(|walk| span(walk.goal, goal) <= SAME_GOAL);

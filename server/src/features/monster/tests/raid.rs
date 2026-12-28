@@ -14,7 +14,7 @@ use crate::features::testing::{character, record, send, shard, steps, REGION};
 use crate::outfit::SUIT_SLOT;
 use crate::store::Item;
 use crate::tick::STEPS_PER_SECOND;
-use crate::walk::{distance, in_world};
+use crate::walk::distance;
 use crate::world::{SessionId, World};
 
 /// Rows of `refregion.txt` behind the id: a field of China, a town there, a field of
@@ -145,6 +145,6 @@ fn a_robber_goes_for_the_nearer_of_an_owner_and_its_transport() {
     ];
     for (x, foe, goes_for) in cases {
         at.x = x;
-        assert_eq!(nearer(&world, in_world(at), foe), goes_for);
+        assert_eq!(nearer(&world, at, foe), goes_for);
     }
 }

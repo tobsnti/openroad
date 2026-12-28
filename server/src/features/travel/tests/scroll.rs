@@ -66,13 +66,7 @@ fn entered() -> (World, SessionId, u32) {
     }
     add_transport(&mut refdata, "1");
     let hero = Character {
-        position: Position {
-            region: 25000,
-            x: 976.0,
-            y: -6.0,
-            z: 1834.0,
-            heading: 0x4000,
-        },
+        position: Position::at(25000, 976.0, -6.0, 1834.0).facing(0x4000),
         return_point: 2095,
         bag: vec![Item::new(SLOT, SCROLL, 5), Item::one(DEN_SLOT, DEN_SCROLL)],
         ..character("Hero", 976.0, 1834.0)

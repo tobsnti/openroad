@@ -17,7 +17,7 @@ use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
 
-mod berserk;
+pub mod berserk;
 pub mod book;
 pub mod cast;
 mod falcon;
@@ -215,7 +215,8 @@ impl Plugin for SkillsPlugin {
                 (
                     book::seed_skillbook_from_character_info
                         .run_if(in_state(SceneState::GameWorld)),
-                    book::apply_learn_responses.run_if(in_state(SceneState::GameWorld)),
+                    (book::apply_learn_responses, book::apply_withdrawals)
+                        .run_if(in_state(SceneState::GameWorld)),
                     status::apply_network_buffs.run_if(in_state(SceneState::GameWorld)),
                     cast::apply_cooldown_replay.run_if(in_state(SceneState::GameWorld)),
                     cast::dispatch_casts,

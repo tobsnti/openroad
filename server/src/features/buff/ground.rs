@@ -9,7 +9,7 @@ use super::cast::{all, end, give, place, Active};
 use crate::refdata::Buff;
 use crate::skill_object::SkillObject;
 use crate::tick::steps;
-use crate::walk::{apart, in_world};
+use crate::walk::air_distance;
 use crate::world::World;
 
 /// How many steps pass before it looks around it again, 0.3 s.
@@ -38,9 +38,8 @@ pub(super) fn step(world: &mut World) {
             continue;
         };
         let over = object.ends <= now;
-        let centre = in_world(object.position);
         let inside = world.players().filter(|(who, p)| {
-            let far = apart(centre, in_world(p.character.position));
+            let far = air_distance(object.position, p.character.position);
             let friend = !world.shuns(object.caster, *who);
             !over && p.character.hp > 0 && friend && far <= area.radius
         });

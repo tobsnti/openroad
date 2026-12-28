@@ -53,14 +53,46 @@ pub struct GuildRelationUpdate {
     pub guild_id: u32,
 }
 
-/// 0x70FF — client → server: update a member's siege authority.
-/// Body `b4 b1` [V original builder].
+/// 0x70FF — client → server: give a member of the guild a post in the war for a fortress, or take
+/// it away. Body `b4 b1` [V original builder]; what the two are is [F OpenVSRO, e404152d5]. Only
+/// the master can, and not while the guild is in a war.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct SiegeAuthorityUpdateRequest {
-    /// [U] — verbatim; the builder gives the width, nothing names it.
-    pub unk_u32_00: u32,
-    /// [U] — verbatim.
-    pub unk_u8_00: u8,
+    /// The character id of the member.
+    pub char_id: u32,
+    /// The bit of the post, as in `GuildMember::fortress_position`, or 0 to take it away.
+    pub authority: u8,
+}
+
+/// 0xB0FF — server → client: the answer to a [`SiegeAuthorityUpdateRequest`], to the master. `1`
+/// and the post that the member has now, or `2` and a code [F OpenVSRO, e404152d5].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct SiegeAuthorityUpdateAck {
+    pub result: u8,
+    #[sro_packet(when = "result == 1")]
+    pub post: Option<SiegePost>,
+    #[sro_packet(when = "result == 2")]
+    pub error_code: Option<u16>,
+}
+
+/// A post in the war of a guild.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct SiegePost {
+    pub guild_id: u32,
+    pub char_id: u32,
+    /// 0 when the post was taken away.
+    pub authority: u8,
+}
+
+/// 0x3103 — server → client: a character's post in the war has changed, to all around it
+/// [F OpenVSRO, e404152d5]. The client reads the guild id and does not use it.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct SiegeAuthorityUpdate {
+    pub guild_id: u32,
+    /// The name of the character.
+    pub name: String,
+    /// 0 when the post was taken away.
+    pub authority: u8,
 }
 
 /// 0x7110 — client → server: declare a war. The server asks the other guild's
@@ -265,7 +297,7 @@ mod tests {
     use super::*;
     use crate::agent::guild::GuildUpdate;
     use crate::judge::{decode_exact_as, judge, Verdict};
-    use bytes::Bytes;
+    use bytes::{BufMut, Bytes, BytesMut};
 
     /// Witness: only OpenVSRO; no capture has a war.
     #[test]
@@ -423,5 +455,56 @@ mod tests {
         };
         assert_eq!(petition, expected);
         assert!(Bytes::from(petition).len() == wire.len());
+    }
+
+    /// Witness: the request is the five zeros of a probe of ours, `admin6/c2s/0x70ff.log`, that a
+    /// vSRO server answered; the member and the bit are OpenVSRO, `[F OpenVSRO, e404152d5]`.
+    #[test]
+    fn a_post_in_the_war_is_a_member_and_a_bit() {
+        let probe = SiegeAuthorityUpdateRequest {
+            char_id: 0,
+            authority: 0,
+        };
+        assert_eq!(decode_exact_as(&[0, 0, 0, 0, 0]), Ok(probe));
+        let request = SiegeAuthorityUpdateRequest {
+            char_id: 0x1234,
+            authority: 4,
+        };
+        assert_eq!(decode_exact_as(&[0x34, 0x12, 0, 0, 4]), Ok(request));
+    }
+
+    /// Witness: a vSRO server, `admin6/0xb0ff.log`: the refusal `02 0D 4C` of that probe, for a
+    /// character without a guild. The post is OpenVSRO, `[F OpenVSRO, e404152d5]`.
+    #[test]
+    fn the_answer_to_a_post_names_the_guild_and_the_member() {
+        let refused = SiegeAuthorityUpdateAck {
+            result: 2,
+            post: None,
+            error_code: Some(0x4C0D),
+        };
+        assert_eq!(decode_exact_as(&[2, 0x0D, 0x4C]), Ok(refused));
+        let post = SiegePost {
+            guild_id: 7,
+            char_id: 0x1234,
+            authority: 4,
+        };
+        let granted = SiegeAuthorityUpdateAck {
+            result: 1,
+            post: Some(post),
+            error_code: None,
+        };
+        let wire = [1, 7, 0, 0, 0, 0x34, 0x12, 0, 0, 4];
+        assert_eq!(decode_exact_as(&wire), Ok(granted));
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn those_around_a_member_hear_the_name() {
+        let update = SiegeAuthorityUpdate {
+            guild_id: 7,
+            name: "Kong".to_owned(),
+            authority: 4,
+        };
+        assert_eq!(decode_exact_as(b"\x07\0\0\0\x04\0Kong\x04"), Ok(update));
     }
 }

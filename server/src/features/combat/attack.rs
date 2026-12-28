@@ -760,7 +760,7 @@ fn land(world: &mut World, uid: u32, attack: Attack, instance: u32) {
                 death::offer(world, uid, on, revival);
             }
             if let Some(cure) = &buff.cures {
-                ailment::cure(world, on, [cure.points; 5], cure.most);
+                ailment::cure(world, on, cure);
             }
         }
         return;
@@ -1081,12 +1081,16 @@ pub(super) fn landed(world: &mut World, uid: u32, skill: &AttackSkill, tolls: Ve
 /// or whose companion that is, and threatens it as much, a burn too, unlike in the
 /// original [F OpenVSRO, e404152d5]: who has the monster selected is told its HP
 /// ([`tell_hp`]), who sees it its death (0x30BF) if it died of it, and the modules either
-/// way.
+/// way. A structure is threatened by nobody, and does not die: what becomes of it says
+/// [`World::structure_struck`].
 pub(super) fn lost(world: &mut World, by: u32, uid: u32, damage: u32, source: u16) {
     tell_hp(world, uid, source);
     let master = world.master(by);
     let monster = world.monster_mut(uid).expect("it is there to lose HP");
     monster.hurt(master, damage);
+    if monster.structure.is_some() {
+        return world.structure_struck(master, uid, damage);
+    }
     if monster.hp > 0 {
         return threaten(world, by, uid, damage);
     }

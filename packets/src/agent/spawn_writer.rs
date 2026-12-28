@@ -244,6 +244,30 @@ fn record(w: &mut Writer, e: &SpawnedEntity, resolver: &impl RefResolver) -> Opt
             e.position.serialize_to(&mut w.0);
             w.bytes(tail);
         }
+        (
+            SpawnKind::SiegeStructure {
+                hp,
+                place,
+                state,
+                guild,
+            },
+            RefType::SiegeStructure { command_post },
+        ) => {
+            w.u32(*hp);
+            w.u32(*place);
+            w.u16(*state);
+            w.character_head(e)?;
+            w.interaction(e.interaction.as_ref()?, &e.talk_options)?;
+            match (command_post, guild) {
+                (true, Some((number, name))) => {
+                    w.u32(*number);
+                    w.string(name);
+                }
+                (true, None) => w.u32(0),
+                (false, None) => {}
+                (false, Some(_)) => return None,
+            }
+        }
         (SpawnKind::Skill { unknown, skill_id }, _) if e.ref_id == NO_MODEL => {
             w.u16(*unknown);
             w.u32(*skill_id);

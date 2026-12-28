@@ -292,13 +292,7 @@ pub fn refdata_with_items() -> RefData {
 /// A level 10 character in the start town, with the bench's HP and MP: more
 /// than it can have, so it enters with both full.
 pub fn level_10(name: &str) -> Character {
-    let at = Position {
-        region: 25000,
-        x: 969.0,
-        y: 0.0,
-        z: 1419.0,
-        heading: 0,
-    };
+    let at = Position::at(25000, 969.0, 0.0, 1419.0);
     Character {
         level: 10,
         max_level: 10,

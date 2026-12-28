@@ -3,6 +3,7 @@ pub mod enchant;
 mod fits;
 mod glow;
 pub mod grant;
+mod material;
 pub mod model;
 pub mod outcome;
 pub mod probability;
@@ -23,15 +24,9 @@ impl Plugin for AlchemyPlugin {
             .add_plugins(UiMaterialPlugin::<glow::GlowMaterial>::default())
             .init_resource::<model::AlchemyState>()
             .init_resource::<glow::AlchemyGlow>()
-            .init_resource::<grant::GrantState>()
-            .add_systems(
-                OnExit(SceneState::GameWorld),
-                (ui::cleanup_alchemy, grant::cleanup_grant),
-            )
-            .add_systems(
-                PostUpdate,
-                (ui::despawn_closing_alchemy, grant::despawn_closing_grant),
-            )
+            .add_systems(OnEnter(SceneState::GameWorld), grant::request_layout)
+            .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_alchemy)
+            .add_systems(PostUpdate, ui::despawn_closing_alchemy)
             .add_systems(
                 Update,
                 (
@@ -42,6 +37,7 @@ impl Plugin for AlchemyPlugin {
                     // the world scene like the rest of this module.
                     outcome::apply_fuse_response,
                     elementation::tell_refusal,
+                    material::follow_stacks,
                     model::release_what_left,
                     model::cancel_when_closed,
                     ui::sync_alchemy_window,
@@ -49,8 +45,14 @@ impl Plugin for AlchemyPlugin {
                         .chain()
                         .after(ui::sync_alchemy_window),
                     (ui::place_drop_on_alchemy, ui::track_alchemy_hover),
-                    grant::sync_grant_window,
-                    grant::place_drop_on_grant,
+                    (
+                        grant::open_grant,
+                        grant::place_costume,
+                        grant::read_answer,
+                        grant::show_costume,
+                        grant::track_costume_hover,
+                    )
+                        .chain(),
                 )
                     .run_if(super::hud_scenes),
             );

@@ -23,15 +23,14 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0xA100, "PatchResponse"),
     (0xA104, "NoticeResponse"),
     (0x34BE, "ServerTime"),
-    (0x304D, "DropUnlocked"),
-    (0xB475, "AcademyGraduateAck"),
-    (0xB476, "AcademyForcedGraduationAck"),
+    (0x3405, "PenaltyNotice"),
     (0xB478, "AcademyRankingResponse"),
     (0xB05B, "TransitionCastingCancelResponse"),
-    (0xB202, "MasterySkillLevelDownResponse"),
-    (0xB203, "MasteryLevelDownResponse"),
+    (0xB402, "NameFlagsUpdate"),
     (0xB059, "TeleportRecallResponse"),
-    (0x30D2, "StateBoard"),
+    (0x7030, "RecallQuestion"),
+    (0xB030, "RecallFailure"),
+    (0xB031, "RecallAnswerAck"),
     (0xB105, "GuildElectionStartAck"),
     (0xB106, "GuildElectionRoster"),
     (0xB107, "GuildElectionVoteAck"),
@@ -40,10 +39,12 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     // Nothing that a player sees follows from it in the original: who is an enemy
     // comes in 0x3109 and 0x38F5 [F OpenVSRO, e404152d5].
     (0x30EF, "GuildRelationUpdate"),
-    (0x385F, "SiegeUpdate"),
     // Another guild's declaration, in the body the client sends its own with.
     (0x7110, "GuildWarStartRequest"),
-    (0xB0E5, "JobRewardResponse"),
+    (0xB05E, "SiegeResponse"),
+    (0xB05D, "SiegeReturnResponse"),
+    (0xB0FF, "SiegeAuthorityUpdateAck"),
+    (0x3103, "SiegeAuthorityUpdate"),
     // The client slows a body by the mask of its ailments in 0x3057.
     (0x3200, "EntityHwanSpeedUpdate"),
 ];

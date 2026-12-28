@@ -405,9 +405,6 @@ fn spawn_bar_content(
     );
     spawn_image_button(bar, asset_server, OPTION_BTN_RECT, "ub_option_button")
         .observe(on_option_button);
-    // the mall button opens the one pane of that window we can fill: the
-    // My-Info silk balance (`hud/item_mall`). The shop half waits on a
-    // purchase opcode we do not have.
     spawn_image_button(bar, asset_server, MALL_BTN_RECT, "ub_mall_button").observe(
         |_: On<Activate>, mut mall: ResMut<crate::plugins::hud::item_mall::ItemMallState>| {
             mall.open = !mall.open;

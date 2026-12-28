@@ -13,7 +13,7 @@ use packets::agent::prelude::{
 use packets::Packet;
 
 use crate::features::movement::api::{motion, Motion};
-use crate::features::travel::api as travel;
+use crate::features::travel::api::{self as travel, Destination};
 use crate::outfit::worn_suit;
 use crate::registrar::{ItemUse, Phases, Registrar};
 use crate::store::{Item, BAG_START};
@@ -57,9 +57,8 @@ const DEAD: u16 = 0x1889;
 /// What a used item does.
 #[derive(Clone, Copy)]
 enum Use {
-    /// A return scroll, working its `Param1` in milliseconds, and the teleport
-    /// point it leads to, unless it is the return point.
-    Scroll(u64, Option<u32>),
+    /// A return scroll, working its `Param1` in milliseconds, and where it leads.
+    Scroll(u64, Destination),
     /// What the module does with it that has its kind.
     Module(fn(&mut World, u32, u32)),
     /// The same for an item that stays in the bag.
@@ -119,18 +118,18 @@ fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> R
 }
 
 /// Where the return scroll leads that the character `uid` reads: that to the thieves'
-/// `den` to the gate with this code name, any other to the return point (`None`).
-fn leads_to(world: &World, uid: u32, den: Option<&str>) -> Result<Option<u32>, u16> {
+/// `den` to the gate with this code name, any other to the return point.
+fn leads_to(world: &World, uid: u32, den: Option<&str>) -> Result<Destination, u16> {
     let refdata = world.refdata();
     let player = world.player(uid);
     let suit = player.and_then(|player| worn_suit(refdata, &player.character));
     match den {
         None if world.cargo(uid).is_some() => Err(HAS_TRANSPORT),
-        None => Ok(None),
+        None => Ok(Destination::ReturnPoint),
         Some(_) if suit != Some(Job::Thief) => Err(NO_THIEF),
         Some(gate) => {
             let gate = travel::gate_named(refdata.teleports(), gate);
-            gate.ok_or(travel::NO_TARGET).map(Some)
+            gate.ok_or(travel::NO_TARGET).map(Destination::Point)
         }
     }
 }

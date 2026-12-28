@@ -2,7 +2,7 @@
 
 use packets::agent::cape::CapeRequest;
 use packets::agent::ingame::{
-    ActionKind, GetUpRequest, ObjectActionRequest, ObjectActionUpdate, BODY_STATE_UNTOUCHABLE,
+    ActionKind, GetUpRequest, ObjectActionUpdate, BODY_STATE_UNTOUCHABLE,
 };
 use packets::Packet;
 
@@ -10,6 +10,7 @@ use super::kill::levels;
 use super::skill::cast as cast_on;
 use crate::features::combat::api::kill;
 use crate::features::movement::api::mount;
+pub(super) use crate::features::testing::fight::refused;
 use crate::features::testing::fight::{
     armed, attack, cast as cast_around, learn_aid, learn_one, over,
 };
@@ -161,23 +162,6 @@ fn refusal(capes: [u8; 2], change: impl FnOnce(&mut World, &[(SessionId, u32)]))
     let (mut world, cast) = crowd(levels(), &[], &capes);
     change(&mut world, &cast);
     refused(&mut world, cast[0].0, attack(cast[1].1))
-}
-
-/// The code that what the client of `session` asks for is refused with when it starts.
-pub(super) fn refused(
-    world: &mut World,
-    session: SessionId,
-    asked: ObjectActionRequest,
-) -> Option<u16> {
-    frames(world, session);
-    send(world, session, asked);
-    let seen = over(world, session, 2).into_iter();
-    let mut starts = seen.filter_map(|(_, packet)| match packet {
-        Packet::ObjectActionUpdate(ObjectActionUpdate::Failure { error }) => Some(Some(error)),
-        Packet::ObjectActionUpdate(ObjectActionUpdate::Success { .. }) => Some(None),
-        _ => None,
-    });
-    starts.next().expect("it starts or is refused")
 }
 
 /// Two in different capes may attack each other, and two in yellow. Who wears the same is no
