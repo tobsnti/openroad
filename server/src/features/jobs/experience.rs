@@ -4,7 +4,7 @@ use packets::agent::job::{Job, JobProgress, JobProgressUpdate};
 use packets::Packet;
 
 use super::{career, character, set_career};
-use crate::outfit::worn_suit;
+use crate::outfit::{partners, worn_suit};
 use crate::registrar::Registrar;
 use crate::world::World;
 
@@ -17,28 +17,38 @@ pub(super) fn register(r: &mut Registrar) {
 
 /// The character `uid` learns by the `gold` it earns with trade goods: a thief 4 tenths of it,
 /// and a trader 8 while its pet carries little, the goods it sells now among them, else 5.
+///
+/// Its party learns too. Thieves share what one of them learns, and all learn 5 % more for each
+/// but the first. Hunters learn by the gold of a trader, which has four parts for that and one
+/// for each of them: a hunter learns its part, and 5 % more for each hunter but the first.
 fn learn_by_trade(world: &mut World, uid: u32, gold: u64) {
     if gold == 0 {
         return;
     }
+    let learns = |tenths| (gold * tenths / 10).max(1);
+    if worn_suit(world.refdata(), character(world, uid)) == Some(Job::Thief) {
+        let thieves = partners(world, uid, Job::Thief);
+        let n = thieves.len() as u64;
+        let each = learns(4) * (19 + n) / (20 * n);
+        return thieves.into_iter().for_each(|uid| gain(world, uid, each));
+    }
     let carries_little = world.cargo(uid).is_some_and(|cargo| cargo.stage() == 1);
-    let tenths = match worn_suit(world.refdata(), character(world, uid)) {
-        Some(Job::Thief) => 4,
-        _ if carries_little => 8,
-        _ => 5,
-    };
-    let amount = (gold * tenths / 10).max(1);
-    gain(world, uid, u32::try_from(amount).unwrap_or(u32::MAX));
+    gain(world, uid, learns(if carries_little { 8 } else { 5 }));
+    let hunters = partners(world, uid, Job::Hunter);
+    let n = hunters.len() as u64;
+    let each = gold * (19 + n) / (20 * (n + 4));
+    hunters.into_iter().for_each(|uid| gain(world, uid, each));
 }
 
 /// The character `uid` learns `amount` for the job it has, if any. It rises by one level at
 /// most, and keeps what is left over.
-pub(super) fn gain(world: &mut World, uid: u32, amount: u32) {
+pub(super) fn gain(world: &mut World, uid: u32, amount: u64) {
     let id = character(world, uid).id;
     let mut career = career(world, id);
-    let Some(job) = career.job else {
+    let Some(job) = career.job.filter(|_| amount > 0) else {
         return;
     };
+    let amount = u32::try_from(amount).unwrap_or(u32::MAX);
     let progress = career.progress_in(job);
     let JobProgress { level, experience } = *progress;
     let experience = experience.saturating_add(amount);

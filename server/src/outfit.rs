@@ -26,6 +26,7 @@ use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::Character;
 use crate::tick::{Stage, STEPS_PER_SECOND};
+use crate::walk::distance;
 use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -73,6 +74,26 @@ pub(crate) fn worn_suit(refdata: &RefData, character: &Character) -> Option<Job>
     let suit = worn.find(|item| item.slot == SUIT_SLOT)?;
     let row = refdata.items().get(&(suit.ref_id as i32))?;
     Job::from_wire(row.suit()?)
+}
+
+/// How far from a character its party still shares what it does for its job
+/// [F OpenVSRO, e404152d5].
+const REACH: f32 = 1000.0;
+
+/// Who in the party of the character `uid` lives, is near it and wears the suit of `job`,
+/// itself among them if it does.
+pub(crate) fn partners(world: &World, uid: u32, job: Job) -> Vec<u32> {
+    let here = world.player(uid).expect("who has a party is in the game");
+    let here = here.character.position;
+    let mut partners = world.comrades(uid);
+    partners.retain(|&uid| {
+        world.player(uid).is_some_and(|player| {
+            !player.dead
+                && distance(player.character.position, here) <= REACH
+                && worn_suit(world.refdata(), &player.character) == Some(job)
+        })
+    });
+    partners
 }
 
 /// Whether `a` and `b` are on the two sides of the jobs: a thief is a foe of the traders
