@@ -8,10 +8,13 @@
 //! ([`roster`], [`presence`]). Who ends one, expels an apprentice or leaves has to
 //! wait before it does so again ([`penalty`]). Both outlive the server ([`tables`]).
 //!
+//! An academy that has room says so on a [`board`] (0x747A to 0x747D).
+//!
 //! The rules, their order and their codes are the original's
-//! [F OpenVSRO, e404152d5: CGObjPC::OnCampCreateReq to OnCampReqB477]. The board
-//! (0x747A to 0x747E), the graduation and the honor are to come.
+//! [F OpenVSRO, e404152d5: CGObjPC::OnCampCreateReq to OnCampReqB477]. To apply on the board
+//! (0x747E), the graduation and the honor are to come.
 
+mod board;
 mod codes;
 mod found;
 mod invite;
@@ -34,4 +37,5 @@ pub(crate) fn register(r: &mut Registrar) {
     invite::register(r);
     leave::register(r);
     notice::register(r);
+    board::register(r);
 }

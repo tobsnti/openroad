@@ -1,6 +1,7 @@
 //! Academies in-process: a founder and two who may join, by a keeper of a warehouse, and
 //! what their clients send and get.
 
+mod board;
 mod founding;
 mod invite;
 mod leave;
@@ -8,11 +9,14 @@ mod notice;
 mod presence;
 mod stored;
 
-use packets::agent::academy::{AcademyCreationRequest, AcademyDisbandRequest, AcademyExpelRequest};
+use packets::agent::academy::{
+    AcademyCreationRequest, AcademyDisbandRequest, AcademyExpelRequest, ACADEMY_APPRENTICE,
+    ACADEMY_GUARDIAN,
+};
 use packets::agent::ingame::AcademyInviteRequest;
 
 use super::penalty::{Barred, Penalties, DAY};
-use super::roster::{academy, academy_mut};
+use super::roster::{self, academy, academy_mut, Member};
 use crate::clock::{civil_time, unix_now};
 use crate::features::testing::client::{answer, drop_frames, gold, refusal, select, text};
 use crate::features::testing::{self, character, npc_row, on_store, send, shard};
@@ -111,6 +115,18 @@ fn two() -> (World, [(SessionId, u32); 3], u32) {
 fn comes(world: &mut World, leader: SessionId, who: (SessionId, u32)) {
     invite(world, leader, who.1);
     answer(world, who.0, &[1, 1]);
+}
+
+/// Members with the role `role` come in, until there are `room`.
+fn fill(world: &mut World, role: u8, room: usize) {
+    let members = &mut academy_mut(world, 1).members;
+    let there = members.iter().filter(|m| m.role == role).count();
+    let leader = members[0].clone();
+    members.extend((there..room).map(|n| Member {
+        character: 100 * u32::from(role) + n as u32,
+        role,
+        ..leader.clone()
+    }));
 }
 
 /// The academy and its members are there for `days` days more.

@@ -1,24 +1,10 @@
 //! Coming into an academy: the question, its answer, and who cannot be asked.
 
-use packets::agent::academy::{ACADEMY_APPRENTICE, ACADEMY_GUARDIAN};
 use packets::agent::prelude::{CloseTalkRequest, TalkRequest};
 
 use super::*;
 use crate::features::academy::penalty::impose;
-use crate::features::academy::roster::Member;
 use crate::features::testing::steps;
-
-/// Members with the role `role` come in, until there are `room`.
-fn fill(world: &mut World, role: u8, room: usize) {
-    let members = &mut academy_mut(world, 1).members;
-    let there = members.iter().filter(|m| m.role == role).count();
-    let leader = members[0].clone();
-    members.extend((there..room).map(|n| Member {
-        character: 100 * u32::from(role) + n as u32,
-        role,
-        ..leader.clone()
-    }));
-}
 
 /// Hero asks Kiro and hears nothing before the yes. Then Hero is told the new member, which
 /// is not in the game in its record, where it is, and that it is there. Kiro is sent the

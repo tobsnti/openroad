@@ -1,6 +1,8 @@
 //! The codes a refusal carries, `{2, code}` [F OpenVSRO, e404152d5]; most are named after
 //! the client's text keys for them.
 
+/// The entry on the board is another academy's, or is gone.
+pub(super) const NOT_ONES_ENTRY: u16 = 2;
 /// The target is no character in the game, is dead, or is oneself, or its level is too
 /// high for a member. Also who ends an academy, or asks others into it, has none.
 pub(super) const INVALID_TARGET: u16 = 3;
@@ -33,7 +35,16 @@ pub(super) const EXPELLED_LATELY: u16 = 0x681F;
 pub(super) const TOO_NEW_TO_EXPEL: u16 = 0x6820;
 /// Who wants to leave came less than a day ago.
 pub(super) const TOO_NEW_TO_LEAVE: u16 = 0x6821;
+/// Who puts up an entry wears the suit of a job.
+pub(super) const WEARS_A_SUIT: u16 = 0x6823;
+/// Who puts up, changes or takes down an entry is in no academy.
+pub(super) const IN_NO_ACADEMY: u16 = 0x6824;
+/// The academy has an entry on the board already.
+pub(super) const HAS_ENTRY: u16 = 0x6825;
+pub(super) const NO_ENTRY: u16 = 0x6826;
 pub(super) const APPRENTICES_FULL: u16 = 0x6828;
+/// No member is thrown out while the academy has an entry on the board.
+pub(super) const ENTRY_IS_UP: u16 = 0x6829;
 
 /// A line to the academy of who is in none, in 0xB025.
 pub(super) const NO_ACADEMY_TO_TALK_TO: u16 = 0x200F;
