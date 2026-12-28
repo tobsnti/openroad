@@ -5,14 +5,14 @@ use bevy::camera::primitives::Aabb;
 use bevy::picking::hover::Hovered;
 use bevy::picking::mesh_picking::ray_cast::RayCastBackfaces;
 use bevy::prelude::*;
-use bevy::ui::{InteractionDisabled, Overflow, Pressed};
+use bevy::ui::{InteractionDisabled, Pressed};
 use bevy::ui_widgets::Activate;
 use bevy_tweening::TweenAnim;
 
 use packets::agent::prelude::*;
+use sro_ui::windows::Windows;
 
 use crate::assets::bmt::sheen::ShineColor;
-use crate::assets::textdata::leveldata::max_hp_or_mp;
 use crate::assets::FontAssets;
 use crate::net::connection::AgentConnection;
 use crate::net::out::NetOut;
@@ -27,7 +27,7 @@ use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{modal_plate, modal_scrim};
 use crate::plugins::map::terrain::Terrain;
 use crate::plugins::player::body_shape::BodyShape;
-use crate::plugins::textdata::{ClientLevelData, ClientUiStrings, Tables};
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::{ButtonSound, ImageButtonStyle};
 use crate::plugins::ui_v2::widgets::{image_button, label};
 use crate::plugins::world_origin::{set_world_origin, WorldOrigin};
@@ -36,13 +36,13 @@ use crate::util::mesh::mirrored;
 use crate::util::tweening_ext::keyframe_tween;
 
 use super::assets::IntroV2Assets;
+use super::char_info_window::{CharInfo, CharInfoWindow, Shown};
 use super::chrome::InfoTextV2Update;
 use super::error_text::lobby_failure_line;
 use super::fade::{FadeToBlack, FadeToBlackTimer};
 use super::login_form::main_button_style;
 use super::scene_data::ActiveCharSelectSceneV2;
 use super::{IntroV2State, IntroV2Ui};
-use crate::plugins::hud::scale::{hud_scale, text_px};
 
 /// Root marker of the Create/Cancel button row.
 #[derive(Component, Default, Clone)]
@@ -56,10 +56,6 @@ pub struct SelectedCharControls;
 /// Marker on the Start button, used to re-enable it when a join fails.
 #[derive(Component, Default, Clone)]
 pub struct StartButton;
-
-/// Root marker of the character info box.
-#[derive(Component, Default, Clone)]
-pub struct CharSelectInfoBox;
 
 /// Root marker of the delete confirmation modal.
 #[derive(Component, Default, Clone)]
@@ -703,220 +699,6 @@ fn zoom_out_camera(
         )));
 }
 
-// Info box layout: transplanted from the vanilla UI definition
-// Media.pk2/resinfo/pscharacterselect.txt (Section "Info"). Its
-// GDR_STA_CHARINFO window is info.ddj at the native 228x140, and every child
-// element carries a Rect=RECT,"x,y,w,h" entry in window space — those
-// coordinates are used verbatim below, uniformly scaled by hud_scale().
-
-/// Fill fraction of a `current / max` gauge pair, clamped to `[0, 1]`.
-///
-/// `max == 0` means the maximum could not be derived (an unknown level/stat
-/// combination), and a full bar is the honest fallback there: the lobby never
-/// sends a maximum, so a 0-width bar would be a claim we cannot back.
-fn gauge_fill(current: u32, max: u32) -> f32 {
-    if max == 0 {
-        return 1.0;
-    }
-    (current as f32 / max as f32).clamp(0.0, 1.0)
-}
-
-pub(crate) fn info_box(
-    info: &LobbyCharacter,
-    level_data: &ClientLevelData,
-    assets: &IntroV2Assets,
-    fonts: &FontAssets,
-) -> impl Scene {
-    let window = assets.info_window.clone();
-    let hp_image = assets.hp_bar.clone();
-    let mp_image = assets.mp_bar.clone();
-    let name_font = fonts.nine.clone();
-    let level_cap_font = fonts.nine.clone();
-    let level_font = fonts.nine.clone();
-    let exp_cap_font = fonts.nine.clone();
-    let exp_font = fonts.nine.clone();
-    let sp_cap_font = fonts.nine.clone();
-    let sp_font = fonts.nine.clone();
-
-    let name = info.name.clone();
-    let level_text = format!("{}", info.level);
-    // exp is shown as the percentage of the current level's requirement
-    // (leveldata.txt column 1), like the original client
-    let exp_text = match level_data.max_exp(info.level) {
-        Some(max) if max > 0 => {
-            format!("{:.2}%", info.exp_offset as f64 / max as f64 * 100.0)
-        }
-        _ => "-".to_string(),
-    };
-    let sp_text = format!("{}", info.stat_points);
-
-    // The lobby packet carries current HP/MP but no maximum, so the bars used
-    // to be pinned full. The maximum is reproducible offline from the same
-    // `1.02^(level-1) * stat * 10` curve the server uses — capture-verified
-    // against all 20 of our 0x303D bodies (`docs/stat-derivation-server-spec.md`
-    // §5) — and the lobby's `str`/`int` are the base primaries with no equip or
-    // buff modifiers, which is exactly what that curve wants.
-    //
-    // APPROX: the curve itself is `[S]` (community-derived; only its
-    // `1.02^(lvl-1)` shape is `[V]` from the binary), and whether v1.188's
-    // char-select ever draws a partial bar at all is still `[U]` — one original
-    // screenshot settles it. If it turns out the original always shows a full
-    // bar, delete the two fractions, not the formula.
-    let hp_fill = gauge_fill(info.hp, max_hp_or_mp(info.level, info.str));
-    let mp_fill = gauge_fill(info.mp, max_hp_or_mp(info.level, info.int));
-
-    // gold of the vanilla caption texts (FontColor "255,255,208,81", ARGB)
-    let caption_color = Color::srgb_u8(255, 208, 81);
-
-    let s = hud_scale();
-    // vanilla FontIndex 2 is a small UI font; 11px fits the 13px-high cells
-    let font_size = text_px(11.0, s);
-    let row_h = 13.0 * s;
-
-    let window_w = 228.0 * s;
-    let window_h = 140.0 * s;
-    // GDR_STA_NAME "32,29,177,13"
-    let name_l = 32.0 * s;
-    let name_t = 29.0 * s;
-    let name_w = 177.0 * s;
-    // GDR_GAU_HP "46,50,136,8" / GDR_GAU_MP "46,62,136,8"
-    let bar_l = 46.0 * s;
-    let bar_w = 136.0 * s;
-    let bar_h = 8.0 * s;
-    let hp_t = 50.0 * s;
-    let mp_t = 62.0 * s;
-    // EXP row "38,80,28,13" + "76,80,43,13", SP "126,80,20,13" + "155,80,49,13".
-    // The stat caption cell is widened a little beyond the vanilla 20px: it
-    // was sized for "SP" but reads "Stat" here.
-    let stats_t = 80.0 * s;
-    let exp_cap_l = 38.0 * s;
-    let exp_cap_w = 28.0 * s;
-    let exp_val_l = 76.0 * s;
-    let exp_val_w = 43.0 * s;
-    let sp_cap_l = 122.0 * s;
-    let sp_cap_w = 28.0 * s;
-    let sp_val_l = 155.0 * s;
-    let sp_val_w = 49.0 * s;
-    // LEVEL row "79,102,36,13" + "126,102,25,13"
-    let level_t = 102.0 * s;
-    let level_cap_l = 79.0 * s;
-    let level_cap_w = 36.0 * s;
-    let level_val_l = 126.0 * s;
-    let level_val_w = 25.0 * s;
-
-    bsn! {
-        CharSelectInfoBox
-        Name("Character Info Box V2")
-        ImageNode { image: {window}, image_mode: NodeImageMode::Stretch }
-        Node {
-            position_type: PositionType::Absolute,
-            right: percent(3),
-            top: percent(30),
-            width: px(window_w),
-            height: px(window_h),
-        }
-        Children [
-                // the character name goes into the window's sunken slot
-            @label(&name, name_font, font_size)
-            TextColor(Color::WHITE)
-            Node { position_type: PositionType::Absolute, left: px(name_l), top: px(name_t), width: px(name_w), height: px(row_h) }
-        --
-            // HP/MP gauges. A vanilla `CIFGauge` with `Style=0` CROPS its art
-            // along X at 1:1 texel scale, it does not stretch it to the fill
-            // width (`docs/re/ui/hp-mp-gauge-widget.md`), so the percentage
-            // goes on a clip wrapper and the image keeps its full authored
-            // width. Same three-node recipe as `hud/character_info/ui.rs`,
-            // which is the one site in the tree that already had it right.
-            // Here the two models happen to render identically — `hp.ddj` and
-            // `mp.ddj` are 136x8 with no X structure — so this is for
-            // consistency, not for the pixels.
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(bar_l),
-                top: px(hp_t),
-                width: px(bar_w),
-                height: px(bar_h),
-                overflow: {Overflow::clip()},
-            }
-            Children [
-                Node {
-                    width: percent(hp_fill * 100.0),
-                    height: percent(100),
-                    overflow: {Overflow::clip()},
-                }
-                Pickable::IGNORE
-                Children [
-                    ImageNode { image: {hp_image}, image_mode: NodeImageMode::Stretch }
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: px(0.0),
-                        top: px(0.0),
-                        width: px(bar_w),
-                        height: px(bar_h),
-                    }
-                    Pickable::IGNORE
-            ]
-        ]
-        --
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(bar_l),
-                top: px(mp_t),
-                width: px(bar_w),
-                height: px(bar_h),
-                overflow: {Overflow::clip()},
-            }
-            Children [
-                Node {
-                    width: percent(mp_fill * 100.0),
-                    height: percent(100),
-                    overflow: {Overflow::clip()},
-                }
-                Pickable::IGNORE
-                Children [
-                    ImageNode { image: {mp_image}, image_mode: NodeImageMode::Stretch }
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: px(0.0),
-                        top: px(0.0),
-                        width: px(bar_w),
-                        height: px(bar_h),
-                    }
-                    Pickable::IGNORE
-            ]
-        ]
-        --
-            // EXP and SP share one row, gold caption + white value each
-            @label("EXP", exp_cap_font, font_size)
-            TextColor({caption_color})
-            Node { position_type: PositionType::Absolute, left: px(exp_cap_l), top: px(stats_t), width: px(exp_cap_w), height: px(row_h) }
-        --
-            @label(&exp_text, exp_font, font_size)
-            TextColor(Color::WHITE)
-            Node { position_type: PositionType::Absolute, left: px(exp_val_l), top: px(stats_t), width: px(exp_val_w), height: px(row_h) }
-        --
-            @label("Stat", sp_cap_font, font_size)
-            TextColor({caption_color})
-            Node { position_type: PositionType::Absolute, left: px(sp_cap_l), top: px(stats_t), width: px(sp_cap_w), height: px(row_h) }
-        --
-            @label(&sp_text, sp_font, font_size)
-            TextColor(Color::WHITE)
-            Node { position_type: PositionType::Absolute, left: px(sp_val_l), top: px(stats_t), width: px(sp_val_w), height: px(row_h) }
-        --
-            // LEVEL sits centered in the row below
-            @label("Level", level_cap_font, font_size)
-            TextColor({caption_color})
-            Node { position_type: PositionType::Absolute, left: px(level_cap_l), top: px(level_t), width: px(level_cap_w), height: px(row_h) }
-        --
-            @label(&level_text, level_font, font_size)
-            TextColor(Color::WHITE)
-            Node { position_type: PositionType::Absolute, left: px(level_val_l), top: px(level_t), width: px(level_val_w), height: px(row_h) }
-    ]
-    }
-}
-
-/// Swaps the underbar to Start/Delete/Cancel and shows the info box when a
-/// character gets selected.
 pub fn spawn_selection_ui(
     selected: Res<SelectedCharacterV2>,
     info_query: Query<&CharacterInfoV2>,
@@ -925,10 +707,11 @@ pub fn spawn_selection_ui(
     assets: Res<IntroV2Assets>,
     fonts: Res<FontAssets>,
     cam_query: Query<Entity, With<Camera2d>>,
+    mut char_info: ResMut<CharInfo>,
+    mut windows: Windows,
     mut commands: Commands,
 ) {
     let ui_strings = &tables.ui_strings;
-    let level_data = &tables.level_data;
     let Ok(info) = info_query.get(selected.0) else {
         return;
     };
@@ -940,9 +723,8 @@ pub fn spawn_selection_ui(
     for entity in controls.iter() {
         commands.entity(entity).despawn();
     }
-    commands
-        .spawn_scene(info_box(&info.0, &level_data, &assets, &fonts))
-        .insert((UiTargetCamera(camera), IntroV2Ui));
+    char_info.0 = Some(Shown::of(&info.0, &tables.level_data));
+    windows.open(CharInfoWindow::ID);
     // A character awaiting deletion gets Restore + Cancel instead of
     // Start/Delete/Cancel (#202).
     if info.0.is_deleting {
@@ -966,15 +748,9 @@ pub fn spawn_selection_ui(
 /// respawned row starts transparent, so `show_screen::<CharSelectControls>`
 /// is chained after this system to fade it in.
 pub fn on_deselect(
-    selection_ui: Query<
-        Entity,
-        Or<(
-            With<CharSelectInfoBox>,
-            With<SelectedCharControls>,
-            With<DeleteConfirmModal>,
-        )>,
-    >,
+    selection_ui: Query<Entity, Or<(With<SelectedCharControls>, With<DeleteConfirmModal>)>>,
     existing_controls: Query<(), With<CharSelectControls>>,
+    mut windows: Windows,
     assets: Res<IntroV2Assets>,
     fonts: Res<FontAssets>,
     cam_query: Query<Entity, With<Camera2d>>,
@@ -983,6 +759,7 @@ pub fn on_deselect(
     for entity in selection_ui.iter() {
         commands.entity(entity).despawn();
     }
+    windows.close(CharInfoWindow::ID);
 
     // `resource_removed` can fire once spuriously when the state is
     // re-entered (the resource was dropped while this system wasn't
@@ -1406,19 +1183,14 @@ pub fn despawn_controls(query: Query<Entity, With<CharSelectControls>>, mut comm
 /// Despawns the selection UI (info box, Start/Delete/Cancel row, modal) and
 /// drops the selection when the character list state is left.
 pub fn despawn_selection_ui(
-    query: Query<
-        Entity,
-        Or<(
-            With<CharSelectInfoBox>,
-            With<SelectedCharControls>,
-            With<DeleteConfirmModal>,
-        )>,
-    >,
+    query: Query<Entity, Or<(With<SelectedCharControls>, With<DeleteConfirmModal>)>>,
+    mut windows: Windows,
     mut commands: Commands,
 ) {
     for entity in query.iter() {
         commands.entity(entity).despawn();
     }
+    windows.close(CharInfoWindow::ID);
     commands.remove_resource::<SelectedCharacterV2>();
 }
 
@@ -1499,34 +1271,6 @@ mod tests {
     #[test]
     fn main_buttons_match_the_resinfo_rect() {
         assert_eq!((MAIN_BUTTON_W, MAIN_BUTTON_H), (92.0, 41.0));
-    }
-
-    /// The info box's gauges used to be pinned at 100%. The fill is
-    /// `current / (1.02^(level-1) * stat * 10)`, clamped, with a full bar when
-    /// the maximum cannot be derived.
-    #[test]
-    fn info_box_gauges_fill_from_the_derived_maximum() {
-        // the canonical starting character: level 1, STR/INT 20 -> max 200
-        assert_eq!(max_hp_or_mp(1, 20), 200);
-        assert_eq!(gauge_fill(200, max_hp_or_mp(1, 20)), 1.0);
-        assert_eq!(gauge_fill(100, max_hp_or_mp(1, 20)), 0.5);
-        // the captured level-17 sheet: STR 36 -> 494, INT 84 -> 1153
-        assert_eq!(max_hp_or_mp(17, 36), 494);
-        assert_eq!(max_hp_or_mp(17, 84), 1153);
-        assert_eq!(gauge_fill(247, 494), 0.5);
-    }
-
-    /// No panic and no empty bar when the maximum is unknown, and a server
-    /// value above the derived maximum cannot overflow the track.
-    #[test]
-    fn gauge_fill_is_clamped_and_falls_back_to_full() {
-        assert_eq!(gauge_fill(0, 0), 1.0, "unknown max -> full bar");
-        assert_eq!(gauge_fill(500, 0), 1.0);
-        assert_eq!(gauge_fill(0, 200), 0.0, "a dead character reads empty");
-        assert_eq!(gauge_fill(999, 200), 1.0, "over-max clamps to full");
-        assert!((0.0..=1.0).contains(&gauge_fill(u32::MAX, 1)));
-        // level 0 must not produce a negative exponent
-        assert_eq!(max_hp_or_mp(0, 20), 200);
     }
 
     /// The delete-warning modal's two buttons are `GDR_BTN_WACCEPT`
