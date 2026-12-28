@@ -20,7 +20,8 @@ use crate::assets::textdata::itemkinds::{ItemKindRow, ItemKinds};
 use crate::assets::textdata::leveldata::LevelData;
 use crate::assets::textdata::magicoption::{MagicOptionData, MagicOptionRow};
 use crate::assets::textdata::magicoptionassign::MagicOptionAssign;
-use crate::assets::textdata::mallmenu::{MallMenuTable, MallTab};
+use crate::assets::textdata::mall::MallTable;
+use crate::assets::textdata::mallmenu::{MallDivision, MallMenuTable, MallTab};
 use crate::assets::textdata::masterydata::{MasteryData, MasteryInfo};
 use crate::assets::textdata::messagetip::TipRow;
 use crate::assets::textdata::names::TextdataNames;
@@ -582,14 +583,8 @@ impl ClientActionCommands {
 }
 
 /// The Item Mall's menu table (`mallitemmenulistdata.txt`): which tabs exist,
-/// in which order, with which string key and icon, plus the division bits the
-/// article-list captions come from.
-///
-/// **Two windows need the same rows** and would otherwise transcribe them
-/// twice — the tab strip and the article list, whose caption keys are the
-/// division bits (including the `Recommend` key no `SILKMALL` grep finds).
-/// [`Self::tabs`] has its caller since the mall's article page landed; the
-/// division keys still wait for the article list's caption row.
+/// in which order, with which string key and icon, plus the lists of its main
+/// page, each with the bit of the goods that stand in it.
 #[derive(Default)]
 pub struct ClientMallMenu(Option<MallMenuTable>);
 
@@ -611,12 +606,10 @@ impl ClientMallMenu {
             .unwrap_or_default()
     }
 
-    /// Caption key for a division bit (`8` is `Recommend`). Still without a
-    /// caller: the article list's caption row is the next slice, and the key
-    /// stays here rather than being transcribed there.
-    #[allow(dead_code)]
-    pub fn division(&self, bit: u32) -> Option<&str> {
-        self.0.as_ref().and_then(|table| table.division(bit))
+    /// The lists of the main page that the table puts in service, in authored
+    /// order.
+    pub fn lists(&self) -> impl Iterator<Item = &MallDivision> {
+        self.0.iter().flat_map(|table| table.active_divisions())
     }
 }
 
@@ -1219,6 +1212,9 @@ pub struct Tables {
     #[allow(dead_code)]
     pub magic_option_assign: ClientMagicOptionAssign,
     pub magic_options: ClientMagicOptions,
+    /// Its shops as a buy names them, and its packages. Their goods are in
+    /// [`Self::shops`].
+    pub mall: MallTable,
     pub mall_menu: ClientMallMenu,
     pub mastery_data: ClientMasteryData,
     pub npc_chat: ClientNpcChat,
@@ -1371,6 +1367,14 @@ impl Tables {
         });
         let magic_options = table("magicoption", || {
             Ok(MagicOptionData::parse(&textdata("magicoption.txt")?)?)
+        });
+        let mall = table("refpackageitem", || {
+            Ok(MallTable::parse([
+                &textdata("refshopgroup.txt")?,
+                &textdata("refmappingshopgroup.txt")?,
+                &textdata("refpackageitem.txt")?,
+                &textdata("refshopitemstockperiod.txt")?,
+            ])?)
         });
         let mall_menu = table("mallitemmenulistdata", || {
             Ok(MallMenuTable::parse(&textdata(
@@ -1531,6 +1535,7 @@ impl Tables {
             level_data: ClientLevelData(level_data),
             magic_option_assign: ClientMagicOptionAssign(magic_option_assign),
             magic_options: ClientMagicOptions(magic_options),
+            mall: mall.unwrap_or_default(),
             mall_menu: ClientMallMenu(mall_menu),
             mastery_data: ClientMasteryData(mastery_data),
             npc_chat: ClientNpcChat(npc_chat),

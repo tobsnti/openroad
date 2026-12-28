@@ -35,6 +35,9 @@ pub(super) struct Grant {
     pub at: u64,
 }
 
+/// What the client says of a grant, by its [`SilkKind`].
+const REASONS: [u8; 3] = [SilkNotice::GIFT, SilkNotice::ACTIVITY, SilkNotice::POINTS];
+
 /// The original's refusal of who has too little silk [F OpenVSRO, e404152d5].
 const NOT_ENOUGH_SILK: u16 = 0x1880;
 
@@ -86,12 +89,8 @@ pub fn grant(world: &mut World, uid: u32, silk: [u32; 3]) -> bool {
             at: unix_now(),
         };
         world.state_mut::<Silk>().grants.insert(number, grant);
-        let reason = match kind == SilkKind::Point as u8 {
-            true => SilkNotice::POINTS,
-            false => SilkNotice::GIFT,
-        };
         let notice = SilkNotice {
-            reason,
+            reason: REASONS[usize::from(kind)],
             kind,
             amount,
         };

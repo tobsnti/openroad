@@ -189,22 +189,23 @@ fn granted_silk_outlives_the_server() {
     world.act(|world| {
         assert!(!grant(world, 0, [1, 1, 1]));
         assert!(grant(world, uid, [500, 0, 0]));
-        assert!(grant(world, uid, [30, 0, 4]));
+        assert!(grant(world, uid, [30, 6, 4]));
     });
     let notice = |body: [u8; 6]| (0x3154, body.to_vec());
     let told = [
         notice([2, 0, 244, 1, 0, 0]),
         balance(500, 0, 0),
         notice([2, 0, 30, 0, 0, 0]),
+        notice([1, 1, 6, 0, 0, 0]),
         notice([4, 2, 4, 0, 0, 0]),
-        balance(530, 0, 4),
+        balance(530, 6, 4),
     ];
     assert_eq!(frames(&mut world, session), told);
 
     let mut world = on_store(world.take_store(), refdata(), |_| {});
     let (session, _) = enter(&mut world, "Hero");
-    assert!(frames(&mut world, session).contains(&balance(530, 0, 4)));
-    assert_eq!(world.state::<Silk>().grants.iter().count(), 3);
+    assert!(frames(&mut world, session).contains(&balance(530, 6, 4)));
+    assert_eq!(world.state::<Silk>().grants.iter().count(), 4);
 }
 
 /// The first list has the account's own silk, the second its gift silk.

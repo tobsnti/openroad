@@ -41,7 +41,8 @@ impl SubKind for MallBuyRequest {
 }
 
 /// The three kinds of silk an account has, by their byte in [`SilkNotice`]. In
-/// 0x3153 they stand in this order.
+/// 0x3153 they stand in this order. The texts of the user's client call gift silk
+/// activity points [V PK2].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SilkKind {
     Own = 0,
@@ -54,8 +55,8 @@ pub enum SilkKind {
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct SilkNotice {
     /// What the original client says it was: 0 silk that the player bought, 1
-    /// activity points, 2 a gift that came ([`Self::GIFT`]), 3 one that went, 4
-    /// points that came ([`Self::POINTS`]), 5 points that were used.
+    /// activity points ([`Self::ACTIVITY`]), 2 a gift that came ([`Self::GIFT`]), 3
+    /// one that went, 4 points that came ([`Self::POINTS`]), 5 points that were used.
     pub reason: u8,
     /// Which silk ([`SilkKind`]).
     pub kind: u8,
@@ -63,6 +64,7 @@ pub struct SilkNotice {
 }
 
 impl SilkNotice {
+    pub const ACTIVITY: u8 = 1;
     pub const GIFT: u8 = 2;
     pub const POINTS: u8 = 4;
 }

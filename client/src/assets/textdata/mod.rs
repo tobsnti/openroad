@@ -12,6 +12,7 @@ pub mod job;
 pub use sro_textdata::leveldata;
 pub use sro_textdata::magicoption;
 pub use sro_textdata::magicoptionassign;
+pub use sro_textdata::mall;
 pub use sro_textdata::mallmenu;
 pub use sro_textdata::masterydata;
 pub use sro_textdata::messagetip;

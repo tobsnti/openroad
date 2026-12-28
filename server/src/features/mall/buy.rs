@@ -6,7 +6,7 @@ use packets::agent::mall::MallBuyRequest;
 use sro_textdata::shops::{ShopCurrency, ShopGood};
 
 use super::silk;
-use crate::clock::{civil_time, unix_now};
+use crate::clock::unix_now;
 use crate::features::inventory::api::{operation, NOTHING_THERE, NO_ROOM, NO_SUCH_SLOT};
 use crate::registrar::Registrar;
 use crate::store::Item;
@@ -66,7 +66,7 @@ fn buy(
     if slots.len() < pieces {
         return Err(NO_ROOM);
     }
-    if !refdata.mall().sells(&package, civil_time(unix_now())) {
+    if !refdata.mall().sells(&package, unix_now()) {
         return Err(NOT_ON_SALE_NOW);
     }
     // All that the user's data sell in the mall costs silk, and none takes points.

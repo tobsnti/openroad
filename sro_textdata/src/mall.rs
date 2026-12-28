@@ -38,41 +38,34 @@ impl Package {
     }
 }
 
-/// A date with its time: year, month, day, hour, minute and second.
-pub type DateTime = [u32; 6];
-
-/// `refshopitemstockperiod.txt`: a package that a shop group sells for a while.
+/// `refshopitemstockperiod.txt`: a package that a shop group sells for a while. The
+/// last column says whether it does so every year, which no row of the user's data
+/// has [V PK2].
 #[derive(Debug, Clone, Row)]
 #[row(files = ["refshopitemstockperiod.txt"], columns = 7, service)]
 pub struct SalePeriod {
     #[row(skip = 1)]
     group: String,
     package: String,
-    #[row(with = date_time)]
-    begin: DateTime,
-    #[row(with = date_time)]
-    end: DateTime,
-    /// The same days of every year.
-    yearly: bool,
+    /// In seconds since 1970, as is the end.
+    #[row(with = unix_seconds)]
+    begin: u64,
+    #[row(with = unix_seconds)]
+    end: u64,
 }
 
-/// Reads `2010-12-26 10:00:00`.
-fn date_time(raw: &str) -> Option<DateTime> {
+/// Reads `2010-12-26 10:00:00`, by Howard Hinnant's `days_from_civil`.
+fn unix_seconds(raw: &str) -> Option<u64> {
     let numbers = raw.split(['-', ' ', ':']).map(|number| number.parse().ok());
-    let numbers: Option<Vec<u32>> = numbers.collect();
-    numbers?.try_into().ok()
-}
-
-impl SalePeriod {
-    /// [F OpenVSRO, e404152d5]: a period of every year that goes over new year
-    /// never comes.
-    fn covers(&self, now: DateTime) -> bool {
-        let (mut begin, mut end) = (self.begin, self.end);
-        if self.yearly {
-            (begin[0], end[0]) = (now[0], now[0]);
-        }
-        begin <= now && now < end
-    }
+    let numbers: Option<Vec<i64>> = numbers.collect();
+    let numbers: [i64; 6] = numbers?.try_into().ok()?;
+    let [year, month, day, hour, minute, second] = numbers;
+    let year = year - i64::from(month <= 2);
+    let (era, of_era) = (year.div_euclid(400), year.rem_euclid(400));
+    let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let day_of_era = of_era * 365 + of_era / 4 - of_era / 100 + day_of_year;
+    let days = era * 146_097 + day_of_era - 719_468;
+    u64::try_from(((days * 24 + hour) * 60 + minute) * 60 + second).ok()
 }
 
 #[derive(Debug, Clone, Default)]
@@ -127,10 +120,10 @@ impl MallTable {
         self.packages.get(code)
     }
 
-    /// Whether the mall sells the package `code` at the time `now`.
-    pub fn sells(&self, code: &str, now: DateTime) -> bool {
+    /// Whether the mall sells the package `code` at `now`, in seconds since 1970.
+    pub fn sells(&self, code: &str, now: u64) -> bool {
         let period = self.periods.get(code);
-        period.is_none_or(|period| period.covers(now))
+        period.is_none_or(|period| (period.begin..period.end).contains(&now))
     }
 }
 
@@ -150,8 +143,7 @@ mod test {
              SN_ITEM_ETC_E091216_PINE\tSN_ITEM_ETC_E091216_PINE_TT_DESC\t\
              item\\etc\\e091216_pine.ddj\n",
             "1\t15\tGROUP_MALL\tPACKAGE_ITEM_ETC_E091216_PINE\t2010-12-26 10:00:00\t\
-             2011-01-30 10:00:00\t0\n\
-             1\t15\tGROUP_MALL\tSUMMER\t2010-07-01 00:00:00\t2010-10-30 00:00:00\t1\n",
+             2011-01-30 10:00:00\t0\n",
         ])
         .unwrap()
     }
@@ -170,13 +162,11 @@ mod test {
     #[test]
     fn a_package_with_a_period_is_sold_in_it_alone() {
         let mall = mall();
-        let sells = |code, now| mall.sells(code, now);
-        let pine = "PACKAGE_ITEM_ETC_E091216_PINE";
-        assert!(!sells(pine, [2010, 12, 26, 9, 59, 59]));
-        assert!(sells(pine, [2010, 12, 26, 10, 0, 0]));
-        assert!(!sells(pine, [2011, 1, 30, 10, 0, 0]));
-        assert!(sells("SUMMER", [2026, 8, 1, 0, 0, 0]));
-        assert!(!sells("SUMMER", [2026, 11, 1, 0, 0, 0]));
-        assert!(sells("ALWAYS", [2026, 11, 1, 0, 0, 0]));
+        let sells = |now| mall.sells("PACKAGE_ITEM_ETC_E091216_PINE", now);
+        assert!(!sells(1_293_357_599));
+        assert!(sells(1_293_357_600));
+        assert!(sells(1_296_381_599));
+        assert!(!sells(1_296_381_600));
+        assert!(mall.sells("ALWAYS", 0));
     }
 }
