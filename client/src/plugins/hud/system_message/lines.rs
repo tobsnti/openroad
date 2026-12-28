@@ -60,13 +60,21 @@ pub fn skill_exp_gained(amount: u64, ui: &ClientUiStrings) -> SystemMessageLine 
     acquired(template, &[&amount.to_string()])
 }
 
-/// Skill points that were given, not made of experience. The line has no class.
-pub fn skill_points_gained(amount: u32, ui: &ClientUiStrings) -> String {
-    let template = ui.get_or(
-        "UIIT_STT_SKILL_POINT_RECOVER_RESULT",
-        "[%d]skill point(s) gained.",
-    );
-    format_template(template, &[&amount.to_string()])
+/// Skill points that were given, not made of experience, or that a murderer lost by its
+/// death. The line has no class.
+pub fn skill_points_changed(change: i64, ui: &ClientUiStrings) -> String {
+    let template = if change < 0 {
+        ui.get_or(
+            "UIIT_MSG_JSERR_SINCE_YOU_DIE_IN_MURDERER_SP_DEPRIVED_BY_SERVER",
+            "[%u]of Skill Exp. is lost.",
+        )
+    } else {
+        ui.get_or(
+            "UIIT_STT_SKILL_POINT_RECOVER_RESULT",
+            "[%d]skill point(s) gained.",
+        )
+    };
+    format_template(template, &[&change.unsigned_abs().to_string()])
 }
 
 fn acquired(template: &str, args: &[&str]) -> SystemMessageLine {

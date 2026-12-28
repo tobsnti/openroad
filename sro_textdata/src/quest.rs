@@ -32,10 +32,11 @@
 //! `questcontentsdata.txt` (17 columns): `[0] codename`, `[3]` the codenames of
 //! the follow-up quests (`xxx` = none; 373 of 985 rows carry some, ten of them
 //! several), `[5..=12]` up to eight
-//! `SN_CON_*` objective keys. **Not read:** `[1]` Korean description, `[2]`
-//! (∈ {0,1,3}, unlabelled), `[4]` a 0/1 flag that is *not* an objective count
-//! (160 rows disagree with their own key count), `[13]`/`[16]` 0/1
-//! flags, `[14]`/`[15]` `xxx`.
+//! `SN_CON_*` objective keys, and `[4]` 1 if a character that gives the quest up
+//! can take it again: the original client asks it with another text for 0, which 61
+//! of the 985 rows have [F OpenVSRO, e404152d5]. **Not read:** `[1]` Korean
+//! description, `[2]` (∈ {0,1,3}, unlabelled), `[13]`/`[16]` 0/1 flags,
+//! `[14]`/`[15]` `xxx`.
 
 use std::collections::HashMap;
 
@@ -67,7 +68,7 @@ pub struct QuestContentsRow {
     pub codename: String,
     #[row(skip = 2)]
     pub follow_ups: String,
-    #[row(skip = 1)]
+    pub again: u8,
     pub objective_keys: [String; 8],
 }
 
@@ -97,6 +98,8 @@ pub struct QuestContents {
     /// Column 3: the quests that can be taken once this one is done, as code
     /// names with commas between them, none for `xxx`.
     pub follow_ups: Vec<String>,
+    /// Whether a character that gives the quest up cannot take it again (column 4).
+    pub once: bool,
     /// Columns 5..=12 in file order, `xxx` entries dropped. These are the same
     /// `SN_CON_*` keys the wire sends per objective, which is what lets a
     /// journal cross-check the wire against the table instead of trusting
@@ -136,6 +139,7 @@ impl QuestTable {
             .filter_map(|row| {
                 let quest = QuestContents {
                     follow_ups: row.follow_ups.split(',').filter_map(present).collect(),
+                    once: row.again == 0,
                     objective_keys: row
                         .objective_keys
                         .iter()
@@ -270,6 +274,8 @@ mod test {
             ]
         );
         assert_eq!(genaral.follow_ups, ["QNO_CH_GENARAL_2"]);
+        let tutorial = table.contents("QTUTORIAL2_CH_1").expect("row");
+        assert_eq!([genaral.once, tutorial.once], [false, true]);
         let soldier = table.contents("QNO_KT_SOLDIER_WE2_1").expect("row");
         assert_eq!(
             soldier.follow_ups,

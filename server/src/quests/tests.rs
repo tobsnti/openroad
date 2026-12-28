@@ -280,13 +280,20 @@ fn pieces(line: &str, monsters: &[u32], count: u32, item: u32) -> Goal {
     }
 }
 
-/// Texts that are said at once, by their numbers, 0 for none.
-fn said(numbers: [u8; 10]) -> [Speech; 10] {
-    numbers.map(|number| {
-        Some(number)
-            .filter(|number| *number > 0)
-            .into_iter()
-            .collect()
+/// What is said with the texts `numbers` of the quest `code`, 0 for "Next".
+fn speech(code: &str, numbers: &[u8]) -> Speech {
+    let key = |number: &u8| match number {
+        0 => "SN_TALK_COMMON_NEXT".to_owned(),
+        number => format!("SN_TALK_{code}_{number:02}"),
+    };
+    numbers.iter().map(key).collect()
+}
+
+/// Texts of the quest `code` that are said at once, by their numbers, 0 for none.
+fn said(code: &str, numbers: [u8; 10]) -> [Speech; 10] {
+    numbers.map(|number| match number {
+        0 => Speech::new(),
+        number => speech(code, &[number]),
     })
 }
 
@@ -297,10 +304,11 @@ fn the_three() -> [Quest; 3] {
             code: "QNO_CH_SOLDIER_EA1_1".to_owned(),
             level: 3,
             times: 1,
+            once: false,
             after: BTreeSet::new(),
             npc: 2033,
             payer: 2033,
-            texts: said([1, 1, 2, 3, 4, 0, 5, 6, 0, 0]),
+            texts: said(WEASELS, [1, 1, 2, 3, 4, 0, 5, 6, 0, 0]),
             goals: vec![hunt("SN_CON_QNO_CH_SOLDIER_EA1_1", &[1936, 1937], 14)],
             gold: 1000,
             exp: 2752,
@@ -313,10 +321,11 @@ fn the_three() -> [Quest; 3] {
             code: "QNO_CH_SPECIAL_1".to_owned(),
             level: 13,
             times: 1,
+            once: false,
             after: BTreeSet::new(),
             npc: 2010,
             payer: 2010,
-            texts: said([2, 2, 3, 4, 5, 0, 6, 7, 0, 0]),
+            texts: said(TIGERS, [2, 2, 3, 4, 5, 0, 6, 7, 0, 0]),
             goals: vec![pieces("SN_CON_QNO_CH_SPECIAL_1", &[1946, 1947], 7, 3955)],
             gold: 4400,
             exp: 33660,
@@ -329,10 +338,11 @@ fn the_three() -> [Quest; 3] {
             code: "QNO_EU_CONS_5".to_owned(),
             level: 5,
             times: 1,
+            once: false,
             after: BTreeSet::new(),
             npc: 7500,
             payer: 7500,
-            texts: said([1, 1, 2, 3, 4, 0, 5, 6, 0, 0]),
+            texts: said(WOLVES, [1, 1, 2, 3, 4, 0, 5, 6, 0, 0]),
             goals: vec![hunt("SN_CON_QNO_EU_CONS_5", &[5854], 20)],
             gold: 950,
             exp: 4160,
@@ -506,11 +516,11 @@ fn the_list_says_what_the_texts_leave_open() {
     assert_eq!([quest.npc, quest.payer], [7500, 7500]);
     let line = format!("SN_CON_{WEASELS}");
     assert_eq!(quest.goals, [hunt(&line, &[1947, 1946], 14)]);
-    assert_eq!(quest.texts, said([1, 2, 4, 5, 6, 8, 7, 9, 0, 0]));
+    assert_eq!(quest.texts, said(WEASELS, [1, 2, 4, 5, 6, 8, 7, 9, 0, 0]));
     let data = read("->NPC_EU_SPECIAL", tigers, "1>2>4,2,4,5,6,8,7,9,0,0").unwrap();
     let quest = &data.quests()[0];
     assert_eq!([quest.npc, quest.payer], [2033, 7500]);
-    assert_eq!(quest.text(Text::Offer), &[1, 2, 4]);
+    assert_eq!(quest.text(Text::Offer), &speech(WEASELS, &[1, 2, 4]));
 
     for (npc, monsters, texts) in [
         ("NPC_EU_NOBODY", tigers, "1,2,4,5,6,8,7,9,0,0"),
@@ -556,7 +566,8 @@ fn an_npc_can_say_that_the_bag_is_full() {
     let mut tables = tables();
     tables[5] += &talk(WEASELS, 7..=7);
     let data = refdata(tables).unwrap();
-    assert_eq!(data.quests()[0].texts, said([1, 1, 2, 3, 4, 5, 6, 7, 0, 0]));
+    let texts = said(WEASELS, [1, 1, 2, 3, 4, 5, 6, 7, 0, 0]);
+    assert_eq!(data.quests()[0].texts, texts);
 }
 
 /// The way of the errand, with what the soldier hands over for it.
@@ -588,7 +599,7 @@ fn a_quest_without_a_monster_sends_to_an_npc() {
         assert_eq!([quest.npc, quest.payer], [2033, 7500]);
         assert_eq!(quest.goals, [way(&letter_and_parcel)]);
         assert_eq!(quest.parcel(), letter_and_parcel);
-        assert_eq!(quest.texts, said(order));
+        assert_eq!(quest.texts, said(WEASELS, order));
     }
     let mut tables = errand("Letter Delivery");
     tables[6] = tables[6].replace("Specialty Trader Tina<br>", "Specialty Trader Marta<br>");
@@ -608,15 +619,16 @@ fn the_list_says_where_a_quest_sends() {
         npc: 7500,
         takes: vec![(3950, 1)],
         gives: vec![(3952, 1), (3953, 1)],
-        says: vec![11, 0, 12],
-        again: vec![13],
-        no_room: vec![14],
-        told: vec![15],
+        says: speech(WEASELS, &[11, 0, 12]),
+        again: speech(WEASELS, &[13]),
+        no_room: speech(WEASELS, &[14]),
+        told: speech(WEASELS, &[15]),
+        ..Default::default()
     };
     let to_jodaesan = Visit {
         npc: 2010,
         takes: vec![(3951, 1)],
-        says: vec![16],
+        says: speech(WEASELS, &[16]),
         ..Default::default()
     };
     assert_eq!(ways, [&to_tina, &to_jodaesan]);
