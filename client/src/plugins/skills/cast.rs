@@ -411,8 +411,6 @@ pub struct CastInstances(pub std::collections::HashMap<u32, CastInstanceInfo>);
 pub struct CastInstanceInfo {
     /// Unique id of the casting entity.
     pub source: u32,
-    /// Parsed-but-unconsumed until per-skill damage timing lands.
-    #[allow(dead_code)]
     pub skill_id: u32,
     /// `Time::elapsed_secs_f64` when the 0xB070 arrived, for pruning.
     pub recorded_at: f64,

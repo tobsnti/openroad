@@ -191,6 +191,14 @@ impl ClientSkillData {
         }
     }
 
+    /// The row that says what a skill looks and sounds like: that of the skill it
+    /// is a copy of, else its own.
+    pub fn original(&self, id: u32) -> Option<&SkillDataRow> {
+        let row = self.get(&(id as i32))?;
+        let original = row.original().and_then(|id| self.get(&(id as i32)));
+        Some(original.unwrap_or(row))
+    }
+
     /// Whether the table has arrived (distinguishes "unknown skill id" from
     /// "table not loaded yet" for consumers that want to retry).
     pub fn is_loaded(&self) -> bool {
@@ -228,6 +236,15 @@ impl ClientSkillEffects {
             .by_codename
             .get(codename)
             .map(|&idx| &table.skills[idx])
+    }
+
+    /// The object of a character's rows in `effectsound.txt`. Most copies of a
+    /// monster have none of their own, but that of the monster they are copies of.
+    pub fn sound_class(&self, character: &CharacterDataRow) -> Option<&str> {
+        let classes = &self.0.as_ref()?.sound_classes;
+        let own = classes.get(character.code_name());
+        own.or_else(|| classes.get(character.org_obj_code()?))
+            .map(String::as_str)
     }
 
     /// The unique `.bsr` MODEL paths referenced by skill emissions (bow

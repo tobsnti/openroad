@@ -17,7 +17,7 @@ use bevy::math::Vec3;
 use bevy::prelude::Resource;
 use std::collections::HashMap;
 
-use sro_textdata::skilleffect::{SkillAniSetRow, SkillEffectSetRow};
+use sro_textdata::skilleffect::{CharacterInfoRow, SkillAniSetRow, SkillEffectSetRow};
 use sro_textdata::{LoadError, Table};
 
 /// One `skillaniset2` row: the animation binding of a skill.
@@ -25,6 +25,9 @@ use sro_textdata::{LoadError, Table};
 pub struct SkillAniSet {
     /// Skill codename, e.g. `SKILL_CH_SWORD_SMASH_A` (join key).
     pub codename: String,
+    /// Which of the skills that run at an attacker a hit shows and sounds like: the
+    /// one with the highest number (aniset col 3). A power on the weapon has 2.
+    pub priority: u32,
     /// Animation group name (`SWORD`, `DEFAULT`, ...); matches the .bsr
     /// animation group case-insensitively.
     pub ani_group: String,
@@ -136,6 +139,8 @@ pub struct SkillEntry {
 pub struct SkillEffectTable {
     pub skills: Vec<SkillEntry>,
     pub by_codename: HashMap<String, usize>,
+    /// The object of a character's rows in `effectsound.txt`, by its codename.
+    pub sound_classes: HashMap<String, String>,
 }
 
 /// Maps a symbolic animation slot to the .bsr animation type id.
@@ -239,6 +244,11 @@ fn parse_phase(value: &str) -> EffectPhase {
 /// Parses the decoded file content into a [`SkillEffectTable`].
 pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
     let mut table = SkillEffectTable::default();
+    for row in Table::<CharacterInfoRow>::parse(content)?.rows() {
+        let classes = row.codenames().into_iter();
+        let classes = classes.map(|name| (name, row.sound_class.clone()));
+        table.sound_classes.extend(classes);
+    }
     let mut orphaned = 0usize;
     for aniset in Table::<SkillAniSetRow>::parse(content)?.rows() {
         let row = aniset.cells();
@@ -263,6 +273,7 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
         table.skills.push(SkillEntry {
             aniset: SkillAniSet {
                 codename: codename.to_string(),
+                priority: field(&row, 3).parse().unwrap_or(0),
                 ani_group: field(&row, 6).to_string(),
                 ani_ready: field(&row, 7).to_string(),
                 ani_wait: field(&row, 8).to_string(),
@@ -455,8 +466,7 @@ mod tests {
         let orphan = row(&[(1, "SKILL_UNKNOWN"), (18, "x.efp")], 28);
         let disabled = row(&[(0, "0"), (2, "SKILL_DISABLED")], 27);
         let content = format!(
-            "#section\tcharacterInfo\nignored row\n\
-             #section\tskillaniset2\n//\tSkillName\tSkillID\n{aniset}\n{disabled}\n\
+            "#section\tskillaniset2\n//\tSkillName\tSkillID\n{aniset}\n{disabled}\n\
              #section\tskilleffectset\n{shot}\n{loop_row}\n{orphan}\n"
         );
 
@@ -504,7 +514,8 @@ mod tests {
     /// A row can have a sound and show nothing, and what several rows name is one sound.
     #[test]
     fn a_skill_has_the_sounds_of_its_rows() {
-        let aniset = row(&[(0, "1"), (2, "SKILL_TEST_A")], 27);
+        let wolves = row(&[(0, "WOLF_09~10"), (1, "DOG")], 16);
+        let aniset = row(&[(0, "1"), (2, "SKILL_TEST_A"), (3, "2")], 27);
         let shot = |effect| {
             let cells = [
                 (1, "SKILL_TEST_A"),
@@ -518,6 +529,8 @@ mod tests {
             row(&cells, 28)
         };
         let content = [
+            "#section\tcharacterInfo",
+            &wolves,
             "#section\tskillaniset2",
             &aniset,
             "#section\tskilleffectset",
@@ -526,7 +539,9 @@ mod tests {
         ];
 
         let table = parse_skilleffect(&content.join("\n")).unwrap();
+        assert_eq!(table.sound_classes["WOLF_10"], "DOG");
         let skill = &table.skills[0];
+        assert_eq!(skill.aniset.priority, 2);
         let fire = SkillSound {
             phase: EffectPhase::Shot,
             start_event: 1,

@@ -15,7 +15,7 @@ use crate::assets::bsr::resource::{
 };
 use crate::commands::outfit::CostumeClips;
 use crate::commands::{animation_events, AnimEvent, SpawnedFromResource};
-use crate::plugins::combat::{AttackSwing, DamagePopup, EntityDied, Fallen, HitcountSet};
+use crate::plugins::combat::{AttackSwing, Blow, DamagePopup, EntityDied, Fallen, HitcountSet};
 use crate::plugins::cursor::interactions::GameCursorTarget;
 use crate::plugins::dynamic_resource_loader::MirroredResource;
 use crate::plugins::dynamic_resource_loader::{
@@ -2044,6 +2044,10 @@ fn play_skill_swings(
                     // The offline simulation has no wire to read displacement
                     // arms from, so it never knocks anything down.
                     knockdown: None,
+                    blow: swing.skill_id.map(|skill| Blow {
+                        attacker: swing.owner,
+                        skill,
+                    }),
                 });
                 pending.0.push(PendingHit {
                     target: damage.target,
@@ -3101,6 +3105,7 @@ mod test {
                     z: 0,
                 },
             }),
+            blow: None,
         }
     }
 
