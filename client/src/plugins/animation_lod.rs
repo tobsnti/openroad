@@ -24,16 +24,17 @@
 //! that pose. Rigs are staggered by entity index, so a crowd at one distance
 //! spreads its evaluations over the frames rather than all landing on one.
 //!
-//! The local player (`AnimationCullExempt`) is never skipped, and a rig the
-//! distance/off-screen gate has paused has no handle here to take.
+//! The local player's body is never skipped. `AnimationCullExempt` is no reason
+//! to: it is about the handle being there in `Update`, every character has it.
+//! A rig the distance/off-screen gate has paused has no handle here to take.
 
 use bevy::animation::graph::AnimationGraphHandle;
 use bevy::animation::{advance_animations, animate_targets, AnimationPlayer};
 use bevy::prelude::*;
 
 use crate::commands::{AnimationLibrary, SkeletonBinding};
-use crate::plugins::animation_culling::AnimationCullExempt;
 use crate::plugins::effects::systems::main_world_camera;
+use crate::plugins::player::Player;
 
 /// How many bones are posed every frame, and how many at least every 2nd, the
 /// nearest rigs first. A player has 43, so these are the nearest 46 players and
@@ -94,12 +95,14 @@ pub fn skip_far_poses(
         (
             Entity,
             &GlobalTransform,
+            Option<&ChildOf>,
             Option<&SkeletonBinding>,
             &mut AnimationGraphHandle,
             &mut SkippedPose,
         ),
-        (With<AnimationPlayer>, Without<AnimationCullExempt>),
+        With<AnimationPlayer>,
     >,
+    players: Query<(), With<Player>>,
     mut nearest: Local<Vec<(f32, Entity, usize)>>,
     mut frame: Local<u32>,
 ) {
@@ -112,10 +115,12 @@ pub fn skip_far_poses(
     };
     let eye = camera.translation();
     nearest.clear();
-    nearest.extend(roots.iter().map(|(root, global, skeleton, ..)| {
-        let bones = skeleton.map_or(0, |skeleton| skeleton.bones.len());
-        (global.translation().distance(eye), root, bones)
-    }));
+    for (root, global, parent, skeleton, ..) in &roots {
+        if !parent.is_some_and(|parent| players.contains(parent.0)) {
+            let bones = skeleton.map_or(0, |skeleton| skeleton.bones.len());
+            nearest.push((global.translation().distance(eye), root, bones));
+        }
+    }
     nearest.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
     let mut nearer = 0;
     for &(distance, root, bones) in &*nearest {
@@ -184,6 +189,8 @@ mod tests {
     use bevy::time::TimeUpdateStrategy;
     use bevy::window::WindowRef;
     use std::time::Duration;
+
+    use crate::plugins::animation_culling::AnimationCullExempt;
 
     #[test]
     fn the_tiers_follow_the_distance_and_the_crowd() {
@@ -270,6 +277,8 @@ mod tests {
                         bones: bones.collect(),
                         bind_poses: Default::default(),
                     },
+                    // as `drive_character_animation` leaves every character
+                    AnimationCullExempt,
                     Transform::from_xyz(distance, 0.0, 0.0),
                 ))
                 .id();
@@ -343,5 +352,15 @@ mod tests {
             (100.0, FULL_RATE_BONES),
         ]);
         assert_eq!(poses(&mut app, &rigs), [2, 4, 8]);
+    }
+
+    #[test]
+    fn the_own_body_is_posed_every_frame() {
+        let (mut app, rigs) = stage(&[(5000.0, 1)]);
+        let own = app.world_mut().spawn((Player, Transform::default())).id();
+        app.world_mut()
+            .entity_mut(rigs[0].0)
+            .insert((ChildOf(own), Transform::from_xyz(5000.0, 0.0, 0.0)));
+        assert_eq!(poses(&mut app, &rigs), [8]);
     }
 }
