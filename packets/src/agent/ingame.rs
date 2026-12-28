@@ -2584,6 +2584,12 @@ impl From<NoticeUpdate> for Bytes {
 // through to `Unknown` raw instead of being misread. A failure is `02 <code u16>`
 // [F OpenVSRO, e404152d5].
 
+/// 0x3204 — server → client: the character has potions that take skills back, and the
+/// dealer it asked for that lets it. The client opens its window for them
+/// `[F OpenVSRO, e404152d5]`.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct SkillWithdrawalOffer;
+
 /// 0x7202 — client → server "lower this skill", sent when a skill-reset item is
 /// used: the item's ref id, the skill, and the level it drops to (its current
 /// level minus the levels chosen) `[V original builder]`. It used to be a lone

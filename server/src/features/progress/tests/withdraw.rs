@@ -2,14 +2,19 @@
 
 use packets::agent::ingame::{
     CharacterPointsUpdate, MasteryLevelDownRequest, MasteryLevelDownResponse,
-    MasterySkillLevelDownResponse, SkillLevelDownRequest,
+    MasterySkillLevelDownResponse, SkillLevelDownRequest, SkillWithdrawalOffer,
 };
 use packets::agent::inventory::{
     InventoryItemUpdate, InventoryOperationResponse, InventoryOperationResult,
 };
 
+use packets::agent::prelude::TalkRequest;
+use packets::agent::quest::{TalkMenu, TalkMenuAnswer, TALK_FIRST_ENTRY};
+
 use super::skill;
-use crate::features::testing::{character, frames, opcodes, row, send, shard, wire};
+use crate::features::testing::{
+    character, frames, npc, npc_row, opcodes, row, send, shard, steps, wire,
+};
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
 use crate::world::{Reason, SessionId, World};
@@ -209,4 +214,67 @@ fn what_cannot_go_down_stays() {
     ));
     let c = &world.player(uid).unwrap().character;
     assert_eq!((c.skills.len(), c.skill_points, c.bag.len()), (2, 0, 2));
+}
+
+/// The dealer talks about it from level 20 on. Who has no potion that takes gold hears so, and
+/// who has one is offered the window for it.
+#[test]
+fn a_dealer_lets_who_has_a_potion_use_it() {
+    const DEALER: u32 = 2012;
+    let mut refdata = RefData::default();
+    refdata
+        .add_characters(&npc_row(DEALER, "NPC_CH_POTION"))
+        .unwrap();
+    refdata
+        .add_npcs(&format!("{DEALER}\t25000\t969.0\t0.0\t1400.0"))
+        .unwrap();
+    let potion = [(1, "3673"), (2, "ITEM_QSP_ALL_POTION_1_01"), (9, "3")];
+    refdata.add_items(&row(161, &potion)).unwrap();
+    let hero = |level, bag| Character {
+        level,
+        bag,
+        ..character("Hero", 969.0, 1419.0)
+    };
+    let cast = vec![
+        hero(19, Vec::new()),
+        hero(20, Vec::new()),
+        hero(20, vec![Item::new(13, PAID, 1)]),
+    ];
+    let cast: Vec<Character> = (cast.into_iter().zip(["Young", "Poor", "Rich"]))
+        .map(|(character, name)| Character {
+            name: name.to_owned(),
+            ..character
+        })
+        .collect();
+    let (mut world, cast) = shard(refdata, |_| {}, cast);
+    let menu = |text: &str, entries: &[&str]| {
+        wire(TalkMenu::List {
+            text: text.to_owned(),
+            entries: entries.iter().map(|&key| key.to_owned()).collect(),
+        })
+    };
+    let [young, poor, rich] = [0, 1, 2].map(|at| cast[at].0);
+    for session in [young, poor, rich] {
+        let request = TalkRequest {
+            unique_id: npc(&world, DEALER),
+            talk_flag: 2,
+        };
+        send(&mut world, session, request);
+        steps(&mut world, 1);
+    }
+    assert_eq!(opcodes(&frames(&mut world, young)), [0xB046]);
+    let topic = menu("SN_NPC_CH_POTION_QS", &["SN_QSP_ALL_POTION_1"]);
+    let explains = menu(
+        "SN_TALK_QSP_ALL_POTION_1_00",
+        &["SN_TALK_QSP_ALL_POTION_1_07"],
+    );
+    let refuses = menu("SN_TALK_QSP_ALL_POTION_1_05", &["SN_TALK_COMMON_OK"]);
+    for (session, last) in [(poor, refuses), (rich, wire(SkillWithdrawalOffer))] {
+        assert_eq!(frames(&mut world, session)[1..], [topic.clone()]);
+        for said in [explains.clone(), last] {
+            let answer = TALK_FIRST_ENTRY;
+            send(&mut world, session, TalkMenuAnswer { answer });
+            assert_eq!(frames(&mut world, session), [said]);
+        }
+    }
 }
