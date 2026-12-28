@@ -47,9 +47,12 @@ const HAS_TRANSPORT: u16 = 0x185E;
 /// of a thief [F OpenVSRO, e404152d5].
 const NO_THIEF: u16 = 0x186A;
 
-/// The dead use no item. The original leaves them one, which raises them
-/// (TypeID 3/3/13/6) [F OpenVSRO, 3fd41c714]; it is missing here.
+/// The dead use no item but one, the scroll that raises them ([`RAISES`])
+/// [F OpenVSRO, e404152d5].
 const DEAD: u16 = 0x1889;
+
+/// The TypeIDs of that scroll. `features/combat/death.rs` has its use.
+const RAISES: (u32, u32, u32, u32) = (3, 3, 13, 6);
 
 /// What a used item does.
 #[derive(Clone, Copy)]
@@ -145,10 +148,10 @@ fn take(world: &mut World, uid: u32, slot: u8, on: Option<u32>) -> Result<(u32, 
     let held = character.bag.iter().find(|item| item.slot == slot);
     let held = *held.ok_or(ITEM_USE_ERROR_ITEM_GONE)?;
     let ref_id = held.ref_id;
-    if player.dead {
+    let row = world.refdata().item(ref_id);
+    if player.dead && row.and_then(|row| row.type_ids()) != Some(RAISES) {
         return Err(DEAD);
     }
-    let row = world.refdata().item(ref_id);
     let den = row.and_then(|row| row.den_gate());
     let scroll = row
         .filter(|row| row.is_return_scroll() || den.is_some())
