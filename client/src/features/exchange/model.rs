@@ -30,6 +30,7 @@ use packets::agent::exchange::{
 use packets::agent::inventory::{InventoryOperationResponse, InventoryOperationResult};
 
 use crate::plugins::error_text::Refusal;
+use crate::plugins::hud::slot::ShownItem;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::textdata::{ClientItemData, ClientUiStrings};
 
@@ -61,9 +62,14 @@ pub struct ExchangeSession {
     /// Replaced wholesale on every 0x308C — the original mirrors the peer's
     /// pane rather than diffing it.
     pub partner_items: Vec<InventoryItem>,
+    /// What each cell of the partner's pane shows, by number in the offer,
+    /// worked out from the tables when the list arrives.
+    pub partner_cells: [Option<ShownItem>; EXCHANGE_SLOTS],
     pub partner_gold: u64,
     /// Our own offer, replaced wholesale like the partner's.
     pub own_items: Vec<StagedItem>,
+    /// The cells of our own pane, as the partner's.
+    pub own_cells: [Option<ShownItem>; EXCHANGE_SLOTS],
     pub own_gold: u64,
     /// We sent 0x7082 and the server acked it: our offer is locked.
     pub own_confirmed: bool,
@@ -131,6 +137,21 @@ pub fn owner_line(name: &str, guild: Option<&str>, ui_strings: &ClientUiStrings)
         .replacen("%s", guild.unwrap_or(none), 1)
 }
 
+/// What each cell of a pane shows: the item of its number in the offer. One
+/// the tables have no picture for leaves its cell empty.
+fn cells<'a>(
+    items: impl IntoIterator<Item = &'a InventoryItem>,
+    item_data: &ClientItemData,
+) -> [Option<ShownItem>; EXCHANGE_SLOTS] {
+    let mut shown: [Option<ShownItem>; EXCHANGE_SLOTS] = Default::default();
+    for item in items {
+        if let Some(cell) = shown.get_mut(usize::from(item.slot)) {
+            *cell = ShownItem::of(item, item_data);
+        }
+    }
+    shown
+}
+
 /// The transitions, one per packet. They are pure, so a test needs no app
 /// (KONZEPT/06 §6.4.1). What the state cannot do itself stays with
 /// `super::net`, which reads the packets: it looks up who trades, tells a
@@ -167,7 +188,10 @@ impl ExchangeState {
         };
         if msg.player_unique_id != session.partner_unique_id {
             match msg.own_items(item_data) {
-                Some(items) => session.own_items = items,
+                Some(items) => {
+                    session.own_cells = cells(items.iter().map(|own| &own.item), item_data);
+                    session.own_items = items;
+                }
                 None => warn!("exchange: could not decode our own offer — pane left unchanged"),
             }
             return;
@@ -192,6 +216,7 @@ impl ExchangeState {
             );
         }
         debug!("exchange: partner staged {} item(s)", items.len());
+        session.partner_cells = cells(&items, item_data);
         session.partner_items = items;
     }
 
@@ -511,14 +536,18 @@ pub(crate) mod test {
         assert!(!session.can_approve(), "approve is sent once");
     }
 
-    /// A list replaces the side it names and leaves the other. Gold of our own comes in the
-    /// answer to the request.
+    /// A list replaces the side it names and leaves the other, and each cell
+    /// shows the item of its number. Gold of our own comes in the answer to the
+    /// request.
     #[test]
     fn each_side_shows_what_the_server_says_it_offers() {
         let mut columns = vec![String::from("0"); 161];
-        // a potion, 3/3/1/1
-        for (column, type_id) in [(9, "3"), (10, "3"), (11, "1"), (12, "1")] {
-            columns[column] = String::from(type_id);
+        // a potion, 3/3/1/1, with its picture and stacks of up to 50
+        for (column, value) in [(9, "3"), (10, "3"), (11, "1"), (12, "1")]
+            .into_iter()
+            .chain([(54, "item\\etc\\potion.ddj"), (57, "50")])
+        {
+            columns[column] = String::from(value);
         }
         let row = crate::assets::textdata::test_row(columns);
         let items = ClientItemData::from_data(ItemData(HashMap::from([(42, row)])));
@@ -547,9 +576,20 @@ pub(crate) mod test {
         app.world_mut().write_message(theirs.expect("a potion"));
         app.update();
         let session = app.world().resource::<ExchangeState>().session.clone();
+        let potion = ShownItem {
+            icon: String::from("media://icon/item/etc/potion.ddj"),
+            count: Some(1),
+        };
+        let first = |n: usize| {
+            let mut cells: [Option<ShownItem>; EXCHANGE_SLOTS] = Default::default();
+            cells[..n].fill(Some(potion.clone()));
+            cells
+        };
         let mut want = ExchangeSession {
             own_items: vec![offered(20, 0), offered(21, 1)],
+            own_cells: first(2),
             partner_items: vec![item(0, 42)],
+            partner_cells: first(1),
             ..ExchangeSession::new(7)
         };
         assert_eq!(session.as_ref(), Some(&want));
@@ -562,6 +602,7 @@ pub(crate) mod test {
         });
         app.update();
         want.own_items = vec![offered(21, 0)];
+        want.own_cells = first(1);
         want.own_gold = 100;
         assert_eq!(app.world().resource::<ExchangeState>().session, Some(want));
     }

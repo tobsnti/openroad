@@ -58,7 +58,7 @@ use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
 use crate::plugins::hud::storage::gold::{GoldModal, GoldMove};
 use crate::plugins::hud::storage::model::HoverTeller;
-use crate::plugins::textdata::{ClientItemData, ClientUiStrings, Tables};
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// `ginterface.txt:525` — `Rect="200,200,254,361"`, read as (x, y, w, h).
@@ -256,7 +256,6 @@ pub fn sync_exchange_window(
     mut commands: Commands,
 ) {
     let ui_strings = &tables.ui_strings;
-    let item_data = &tables.item_data;
     if !state.is_changed() {
         return;
     }
@@ -321,7 +320,6 @@ pub fn sync_exchange_window(
                 spawn_pane(
                     body,
                     &asset_server,
-                    &item_data,
                     &ui_strings,
                     &text_font,
                     session,
@@ -440,7 +438,6 @@ pub fn sync_exchange_window(
 fn spawn_pane(
     body: &mut ChildSpawnerCommands,
     asset_server: &AssetServer,
-    item_data: &ClientItemData,
     ui_strings: &ClientUiStrings,
     text_font: &impl Fn(f32) -> TextFont,
     session: &ExchangeSession,
@@ -453,6 +450,11 @@ fn spawn_pane(
     let subframe = if partner { OTHER_SUBFRAME } else { MY_SUBFRAME };
     let outline = if partner { OTHER_OUTLINE } else { MY_OUTLINE };
     let lattice = if partner { OTHER_LATTICE } else { MY_LATTICE };
+    let cells = if partner {
+        &session.partner_cells
+    } else {
+        &session.own_cells
+    };
     let gold_bg = if partner { OTHER_GOLD_BG } else { MY_GOLD_BG };
     let line = if partner { OTHER_LINE } else { MY_LINE };
     let money_btn = if partner {
@@ -488,31 +490,26 @@ fn spawn_pane(
         if !partner {
             cell.observe(on_offered_press);
         }
-        // in the cell of its number in the offer
-        let Some(item) = items.iter().find(|item| usize::from(item.slot) == index) else {
+        // what the model worked out for the cell of its number in the offer
+        let Some(shown) = &cells[index] else {
             continue;
         };
-        let Some(icon) = item_data
-            .get(&(item.ref_id as i32))
-            .and_then(|row| row.icon_path())
-        else {
-            continue;
-        };
-        let opt_level = match &item.data {
-            ItemTypeData::Equipment(equipment) => equipment.opt_level,
+        let item = items.iter().find(|item| usize::from(item.slot) == index);
+        let opt_level = match item.map(|item| &item.data) {
+            Some(ItemTypeData::Equipment(equipment)) => equipment.opt_level,
             _ => 0,
         };
         cell.with_children(|slot| {
             slot.spawn((
                 over_slot(),
                 ImageNode {
-                    image: asset_server.load(icon),
+                    image: asset_server.load(shown.icon.clone()),
                     image_mode: NodeImageMode::Stretch,
                     ..default()
                 },
                 Pickable::IGNORE,
             ));
-            slot.spawn(StackCount::of(Some(item), item_data));
+            slot.spawn(StackCount(shown.count.and_then(|n| u16::try_from(n).ok())));
             if opt_level > 0 {
                 slot.spawn((
                     Text::new(format!("+{opt_level}")),
