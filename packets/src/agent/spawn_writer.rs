@@ -189,9 +189,9 @@ fn record(w: &mut Writer, e: &SpawnedEntity, resolver: &impl RefResolver) -> Opt
             if *riding == 1 {
                 w.u32((*riding_uid)?);
             }
-            w.u8(bytes.around_mode[0]);
+            w.u8(bytes.before_mode);
             w.u8(*interact_mode);
-            w.u8(bytes.around_mode[1]);
+            w.u8(bytes.trade_stage);
             let guild = e.guild.as_ref();
             w.string(guild.map_or("", |g| g.name.as_str()));
             let mut worn = equipment.iter();

@@ -42,7 +42,7 @@ pub(super) const TOO_NEW_TO_EXPEL: u16 = 0x6820;
 pub(super) const TOO_NEW_TO_LEAVE: u16 = 0x6821;
 /// Who puts up an entry wears the suit of a job.
 pub(super) const WEARS_A_SUIT: u16 = 0x6823;
-/// Who asks something as a leader of the board is in no academy.
+/// Who puts up, changes or takes down an entry is in no academy.
 pub(super) const IN_NO_ACADEMY: u16 = 0x6824;
 /// The academy has an entry on the board already.
 pub(super) const HAS_ENTRY: u16 = 0x6825;

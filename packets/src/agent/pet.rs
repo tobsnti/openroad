@@ -2,8 +2,7 @@
 //! command/mount/settings acks (0xB0C5 / 0xB0C6 / 0xB0CB / 0xB116 / 0xB117 /
 //! 0xB420) and the client commands that drive them (0x70C5 action, 0x70C6
 //! terminate, 0x70CB mount, 0x7116 unsummon, 0x7117 rename, 0x7420 settings).
-//! 0x30CA (a state change) is typed from the original's reader alone; its meaning
-//! is still `[U]`.
+//! 0x30CA (a state change) is typed from the original's reader alone.
 //!
 //! **Binary-derived.** Every layout here is read off the original 1.188 client's
 //! own parser/builder functions and, where one exists, cross-checked against the
@@ -1050,8 +1049,9 @@ impl From<PetActionRequest> for Bytes {
 }
 
 /// 0x30CA — a COS state change `[V original handler]`, no capture yet: `mask`
-/// says which of the two state bytes follow (bit 0, bit 1); what they mean is
-/// `[U]`. Named after AegisCore's `COSUpdateState` [F AegisCore, 076c63663].
+/// says which of the two state bytes follow (bit 0, bit 1): the job whose suit its owner
+/// wears, 4 without one, and what kind 7 of 0x30BF says of its owner [F OpenVSRO, e404152d5].
+/// Named after AegisCore's `COSUpdateState` [F AegisCore, 076c63663].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct PetStateUpdate {
     pub unique_id: u32,

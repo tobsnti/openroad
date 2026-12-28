@@ -2,6 +2,7 @@
 
 use packets::agent::pet::PetMountRequest;
 
+use super::scene::TRADE_GOOD;
 use super::{frames, row, send};
 use crate::refdata::RefData;
 use crate::store::Item;
@@ -39,6 +40,13 @@ pub(crate) fn add_transport(refdata: &mut RefData, slots: &str) {
     .concat();
     refdata.add_items(&row(161, &scroll)).unwrap();
     refdata.add_level_gold("10\t60\t124\n20\t95\t197");
+}
+
+/// Adds the [`TRADE_GOOD`] that a transport carries.
+pub(crate) fn add_trade_good(refdata: &mut RefData) {
+    let id = TRADE_GOOD.to_string();
+    let good = [(1, &*id), (9, "3"), (10, "3"), (11, "8"), (12, "1")];
+    refdata.add_items(&row(161, &good)).unwrap();
 }
 
 /// The character of `who`, a trader or a thief, calls a transport. It gets a scroll for

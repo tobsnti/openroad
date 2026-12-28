@@ -51,6 +51,7 @@ use crate::plugins::net::academy::AcademyRoster;
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::entities::{CharacterRef, DisplayName, NetworkId, NpcTalkOptions};
 use crate::plugins::net::guild::GuildRoster;
+use crate::plugins::net::job::OwnTrade;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
 
@@ -91,6 +92,12 @@ const OPTION_HOVER_COLOR: Color = Color::srgb_u8(0xFF, 0x8A, 0x00);
 const OPTION_DISABLED_COLOR: Color = Color::srgb_u8(0xFF, 0x4A, 0x4A);
 /// **Ours**: the answers, once one is given.
 const ANSWERED_COLOR: Color = Color::srgb_u8(0x96, 0x96, 0x96);
+/// What a line above the options tells [F OpenVSRO, e404152d5].
+const NOTE_COLOR: Color = Color::srgb_u8(214, 255, 126);
+const SAFE_TRADES: (&str, &str) = (
+    "UIIT_MSG_SAFETRADE_PROGRESS_NUMBER",
+    "Safe Trade Attempts [%d]/[%d]",
+);
 
 #[derive(Component)]
 pub struct NpcDialogRoot;
@@ -114,6 +121,10 @@ enum DialogAction {
     EndConversation,
 }
 
+/// Tells a trader how many safe trades it began today.
+#[derive(Component)]
+struct SafeTradesNote;
+
 /// An interactive dialog text line (hover tint).
 #[derive(Component)]
 pub struct DialogLine {
@@ -135,6 +146,7 @@ pub fn sync_dialog_window(
     academy_roster: Res<AcademyRoster>,
     player: Query<Ref<CharacterInfo>, With<Player>>,
     vitals: Res<PlayerVitals>,
+    trade: Res<OwnTrade>,
     tables: Res<Tables>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
@@ -290,6 +302,19 @@ pub fn sync_dialog_window(
                 ));
 
                 let ui = |key: &str, fallback: &str| ui_strings.get_or(key, fallback).to_string();
+                let safe_trades = trade.safe_trades.filter(|_| offers.contains(&TRADE));
+                if let (DialogPage::Options, Some((begun, most))) = (page, safe_trades) {
+                    let (key, fallback) = SAFE_TRADES;
+                    let numbers = [begun, most].map(|number| number.to_string());
+                    let numbers = numbers.each_ref().map(|number| &number[..]);
+                    content.spawn((
+                        SafeTradesNote,
+                        Text::new(format_template(&ui(key, fallback), &numbers)),
+                        font.clone(),
+                        TextColor(NOTE_COLOR),
+                        Pickable::IGNORE,
+                    ));
+                }
                 let mut lines: Vec<(String, DialogAction, bool)> = Vec::new();
                 match page {
                     DialogPage::Options => {
@@ -742,6 +767,30 @@ mod test {
         let talk = (0x7046, vec![7, 0, 0, 0, TRADE]);
         assert_eq!(hears(vec![STORE, TRADE]).last(), Some(&talk));
         assert!(hears(vec![STORE]).is_empty());
+    }
+
+    /// Only the NPC that trades between the towns tells it, and above the lines to click.
+    #[test]
+    fn a_trader_reads_how_many_safe_trades_it_began() {
+        let mut app = hud_app();
+        let npc = app.world_mut().spawn(NetworkId(7)).id();
+        app.insert_resource(SelectedEntity(Some(npc)));
+        let mut notes = |offers| {
+            let world = app.world_mut();
+            world.resource_mut::<OwnTrade>().safe_trades = Some((3, 8));
+            world.insert_resource(NpcDialogState::Open {
+                npc,
+                page: DialogPage::Options,
+                offers,
+            });
+            app.update();
+            let world = app.world_mut();
+            let mut notes = world.query_filtered::<&Text, With<SafeTradesNote>>();
+            let notes = notes.iter(world).map(|text| text.0.clone());
+            notes.collect::<Vec<String>>()
+        };
+        assert_eq!(notes(vec![TRADE]), ["Safe Trade Attempts [3]/[8]"]);
+        assert!(notes(vec![TALK]).is_empty());
     }
 
     /// The places are lines of the window the NPC talks in, and one of them asks the

@@ -38,6 +38,7 @@ use crate::assets::textdata::skilleffect::{
 };
 use crate::assets::textdata::skillgroup::SkillGroupTable;
 use crate::assets::textdata::teleport::{GateBuilding, TeleportInfo, TeleportLink, TeleportTable};
+use crate::assets::textdata::tradescale::TradeScale;
 use crate::assets::textdata::uisystem::UiSystemText;
 use crate::assets::textdata::visualchange::AddedModels;
 use crate::assets::textdata::worldmap::WorldMapTable;
@@ -370,6 +371,16 @@ impl ClientLevelData {
     /// SP cost of raising a mastery from `level` to `level + 1` (leveldata col 2).
     pub fn mastery_sp_cost(&self, level: u8) -> Option<u32> {
         self.0.as_ref().and_then(|data| data.mastery_sp_cost(level))
+    }
+}
+
+#[derive(Default)]
+pub struct ClientTradeScale(Option<TradeScale>);
+
+impl ClientTradeScale {
+    /// The most pieces that have this many stars ([`TradeScale::pieces`]).
+    pub fn pieces(&self, stars: usize, level: u8, is_rare: bool) -> Option<u64> {
+        self.0.as_ref()?.pieces(stars, level, is_rare)
     }
 }
 
@@ -1169,6 +1180,7 @@ pub struct Tables {
     pub speech_text: ClientSpeechText,
     pub teleport: ClientTeleport,
     pub text_names: ClientTextNames,
+    pub trade_scale: ClientTradeScale,
     pub ui_strings: ClientUiStrings,
     pub world_map: ClientWorldMap,
     pub zone_names: ClientZoneNames,
@@ -1285,6 +1297,10 @@ impl Tables {
         });
         let level_data = table("leveldata", || {
             Ok(LevelData::parse(&textdata("leveldata.txt")?)?)
+        });
+        let trade_scale = table("maxtradescaledata", || {
+            let steps = textdata("maxtradescaledata.txt")?;
+            Ok(TradeScale::parse(&steps, &textdata("levelgold.txt")?)?)
         });
         let magic_option_assign = table("magicoptionassign", || {
             Ok(MagicOptionAssign::parse(&textdata(
@@ -1468,6 +1484,7 @@ impl Tables {
             speech_text: ClientSpeechText(speech_text),
             teleport: ClientTeleport(teleport),
             text_names: ClientTextNames(text_names),
+            trade_scale: ClientTradeScale(trade_scale),
             ui_strings: ClientUiStrings(ui_strings),
             world_map: ClientWorldMap(world_map),
             zone_names: ClientZoneNames(zone_names),

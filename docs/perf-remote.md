@@ -597,6 +597,21 @@ switches above, one launch per row, same view, window focused:
 - GPU-driven indirect drawing, mappable buffers and the per-pass GPU timers cost
   nothing measurable. The last ~1 ms between 76 and 82 FPS is not attributed yet.
 
+## Worked example: a Mac draws a crowd directly
+
+GPU-driven drawing (`indirect`) uploads three buffers for every pair of material and mesh
+buffer in view, each frame anew. 300 players, each in clothes of their own, are hundreds of
+such pairs with few meshes each. Two film scenes on an Apple M4 (dev build, `medium` at full
+render scale, one run each, same picture):
+
+| scene | `indirect` on | `indirect` off |
+|---|---|---|
+| 300 players in the palace court of Jangan | 43.6 FPS | 56.6 FPS |
+| 150 against 150 players before Jangan | 18.5 FPS | 26.8 FPS |
+
+So `graphics.indirect_drawing` is off by default on macOS. Everywhere else it stays on: a
+crowd is not measured there, and at the waterfall above it made no difference.
+
 ## Worked example: vegetation overdraw, attributed by hiding
 
 The same view shaded **11.8M opaque fragments for a 2.07M-pixel screen**; elsewhere the

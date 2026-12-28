@@ -20,6 +20,7 @@ impl Plugin for NpcDialogPlugin {
         use crate::scenes::SceneState;
 
         app.init_resource::<model::NpcDialogState>()
+            .init_resource::<crate::plugins::net::job::OwnTrade>()
             .add_message::<model::OpenStore>()
             .add_message::<model::OpenStorage>()
             .add_message::<model::OpenGuildStorage>()

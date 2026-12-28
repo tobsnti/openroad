@@ -10,8 +10,8 @@ use crate::assets::bsk::BskAsset;
 use crate::assets::bsr::resource::{
     SroResource, ANIM_GROUP_RIDING, ANIM_TYPE_ATTACKS, ANIM_TYPE_DAMAGE, ANIM_TYPE_DIE,
     ANIM_TYPE_DOWN_DAMAGE, ANIM_TYPE_DOWN_DIE, ANIM_TYPE_DOWN_ENTER, ANIM_TYPE_DOWN_LOOP,
-    ANIM_TYPE_DOWN_UP, ANIM_TYPE_EMOTE, ANIM_TYPE_PICKUP, ANIM_TYPE_RUN, ANIM_TYPE_STAND,
-    ANIM_TYPE_STUN, ANIM_TYPE_WALK,
+    ANIM_TYPE_DOWN_UP, ANIM_TYPE_EMOTE, ANIM_TYPE_IDLE, ANIM_TYPE_PICKUP, ANIM_TYPE_RUN,
+    ANIM_TYPE_STAND, ANIM_TYPE_STUN, ANIM_TYPE_WALK,
 };
 use crate::commands::outfit::CostumeClips;
 use crate::commands::{animation_events, AnimEvent, SpawnedFromResource};
@@ -45,6 +45,8 @@ use crate::scenes::{in_playable_world, SceneState};
 use crate::util::mesh::{mirrored, needs_winding_reversal};
 use crate::util::region::REGION_SIZE;
 
+mod death_model;
+mod idle;
 mod thrown;
 mod wings;
 use thrown::slide_thrown;
@@ -409,7 +411,12 @@ impl Plugin for PlayerPlugin {
             .init_resource::<SroAnimationClips>()
             .add_message::<PlayerMoveOrder>()
             .init_resource::<motion_lock::HeldMoveOrder>()
-            .add_plugins((body_shape::plugin, wings::plugin))
+            .add_plugins((
+                body_shape::plugin,
+                death_model::plugin,
+                idle::plugin,
+                wings::plugin,
+            ))
             .add_systems(OnEnter(SceneState::WorldSandbox), setup_player)
             .add_systems(
                 Update,
@@ -748,6 +755,7 @@ impl Gait {
 }
 
 #[derive(Component)]
+#[require(idle::IdleClock)]
 struct MovementAnims {
     stand: AnimationNodeIndex,
     run: AnimationNodeIndex,
@@ -1160,7 +1168,8 @@ fn drive_character_animation(
                 continue;
             }
             let desired = gait.anim_type(movement.walk.is_some());
-            if movement.current == desired {
+            let idles = ANIM_TYPE_IDLE.contains(&movement.current) && !anim_player.all_finished();
+            if movement.current == desired || (idles && desired == ANIM_TYPE_STAND) {
                 continue;
             }
             let node = match desired {
@@ -1770,6 +1779,9 @@ fn play_attack_swings(
             };
             if dead || movement.attacks.is_empty() {
                 continue;
+            }
+            if swing.waited && !movement.stood {
+                break;
             }
             if !swing.replay_clip {
                 // The echo of a swing the client predicted at the click. The
@@ -2437,7 +2449,9 @@ fn play_emotes(
                 continue;
             };
             // Whatever else a living body does has moved `current` off the stand.
-            if dead || movement.current != ANIM_TYPE_STAND {
+            let stands =
+                movement.current == ANIM_TYPE_STAND || ANIM_TYPE_IDLE.contains(&movement.current);
+            if dead || !stands {
                 continue;
             }
             let Some((emote, _)) = resolve_or_add_clip(
@@ -3386,6 +3400,8 @@ mod test {
     /// still on its way to its place keeps the blow, until it sets off from there.
     #[test]
     fn who_sets_off_leaves_the_rest_of_a_blow() {
+        use crate::plugins::combat::QueuedPopup;
+
         const BLOW: u32 = u32::MAX;
         let mut app = App::new();
         app.init_resource::<PlayerCommands>()
@@ -3429,14 +3445,20 @@ mod test {
         let group = PreferredAnimationGroup("default".to_owned());
         let owner = world.spawn((Player, group)).add_child(body).id();
 
-        // What the body plays once it has struck, or not, and is to go there.
-        let mut then = |strikes: bool, goal: Option<Vec3>| {
+        // What the body plays once it has struck, at once or after a wait, or not, and
+        // is to go there.
+        let mut then = |waited: Option<bool>, goal: Option<Vec3>| {
             let world = app.world_mut();
-            if strikes {
+            if let Some(waited) = waited {
+                let popup = test_popup(0.0, false, false);
                 world.write_message(AttackSwing {
                     owner,
-                    popups: Vec::new(),
+                    popups: vec![QueuedPopup {
+                        hit_index: 0,
+                        popup,
+                    }],
                     replay_clip: true,
+                    waited,
                 });
             }
             let mut orders = world.resource_mut::<PlayerCommands>();
@@ -3447,14 +3469,21 @@ mod test {
             app.update();
             app.world().get::<MovementAnims>(body).unwrap().current
         };
-        assert_eq!(then(true, None), BLOW);
-        assert_eq!(then(false, None), BLOW);
-        assert_eq!(then(false, Some(Vec3::X)), ANIM_TYPE_RUN);
+        assert_eq!(then(Some(false), None), BLOW);
+        assert_eq!(then(None, None), BLOW);
+        assert_eq!(then(None, Some(Vec3::X)), ANIM_TYPE_RUN);
 
-        assert_eq!(then(true, Some(Vec3::X)), BLOW);
-        assert_eq!(then(false, Some(Vec3::X)), BLOW);
-        assert_eq!(then(false, None), BLOW);
-        assert_eq!(then(false, Some(Vec3::Z)), ANIM_TYPE_RUN);
+        assert_eq!(then(Some(false), Some(Vec3::X)), BLOW);
+        assert_eq!(then(None, Some(Vec3::X)), BLOW);
+        assert_eq!(then(None, None), BLOW);
+        assert_eq!(then(None, Some(Vec3::Z)), ANIM_TYPE_RUN);
+
+        // A blow that waited comes too late for who runs by then, but not its number.
+        assert_eq!(then(Some(true), None), BLOW);
+        assert_eq!(then(None, Some(Vec3::X)), ANIM_TYPE_RUN);
+        assert_eq!(then(None, Some(Vec3::X)), ANIM_TYPE_RUN);
+        assert_eq!(then(Some(true), Some(Vec3::X)), ANIM_TYPE_RUN);
+        assert_eq!(app.world().resource::<Messages<DamagePopup>>().len(), 1);
     }
 
     /// An avoided hit landed nothing, so it gets no flinch — otherwise every

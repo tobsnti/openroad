@@ -60,8 +60,10 @@ pub(crate) fn barred(world: &World, uid: u32, target: Option<u32>) -> Option<u16
         Some(TOWN)
     } else if world.comrades(uid).contains(&owner) {
         Some(SAME_PARTY)
+    } else if !world.foes(uid, owner) {
+        Some(NO_TARGET)
     } else {
-        (!world.foes(uid, owner)).then_some(NO_TARGET)
+        world.attack_barred(uid, owner)
     }
 }
 

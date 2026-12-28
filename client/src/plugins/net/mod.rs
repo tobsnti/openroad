@@ -7,7 +7,7 @@ pub mod gateway;
 pub mod guild;
 pub mod inventory;
 pub mod job;
-mod news;
+pub mod news;
 pub mod packet_dump;
 pub mod packet_send;
 pub mod party;

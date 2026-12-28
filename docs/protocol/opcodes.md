@@ -259,7 +259,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
 | `0x7045` | SelectEntityRequest | C→S | wired |  |
-| `0xB045` | SelectEntityResponse | S→C | wired | `u8 result`, `u32 unique_id`, then a **mandatory** type-dependent tail. A five-byte header-only answer makes the v1.188 client assert and die: `MsgStreamBuffer.h:247 MSGID:0xB045,R(5),W(5),T(1)` (measured 2026-11-06). The monster tail is 7 bytes — `01`, `u32` current HP, then `01 05`; 292 captured frames are 12 bytes and every monster one ends `01 05`, with real HP values (54, 108, 249, 2062). An NPC and a gate building have `00`, a `u8` count and the options they offer the character, then `00`, and two more bytes for an NPC of a fortress's town `[V original handler]`; an NPC has option 2 only if there is something to talk about `[F OpenVSRO, e404152d5]`. A player has `01 05 04`, 10 of 10 `[V capture, peer vSRO]`: a count and option 5 as a monster, and a last byte whose meaning is [U] |
+| `0xB045` | SelectEntityResponse | S→C | wired | `u8 result`, `u32 unique_id`, then a **mandatory** type-dependent tail. A five-byte header-only answer makes the v1.188 client assert and die: `MsgStreamBuffer.h:247 MSGID:0xB045,R(5),W(5),T(1)` (measured 2026-11-06). The monster tail is 7 bytes — `01`, `u32` current HP, then `01 05`; 292 captured frames are 12 bytes and every monster one ends `01 05`, with real HP values (54, 108, 249, 2062). An NPC and a gate building have `00`, a `u8` count and the options they offer the character, then `00`, and two more bytes for an NPC of a fortress's town `[V original handler]`; an NPC has option 2 only if there is something to talk about `[F OpenVSRO, e404152d5]`. To a trader, an NPC with option 12 ends with `00`, `u8` how many safe trades a day has, `u8` how many the trader began today `[F OpenVSRO, e404152d5]`. A player has `01 05 04`, 10 of 10 `[V capture, peer vSRO]`: a count and option 5 as a monster, and a last byte whose meaning is [U] |
 
 ## Combat & skills
 
@@ -656,8 +656,8 @@ The client reads the one byte of `0xB462` and does nothing with it, so this serv
 
 The guilds of the traders, the thieves and the hunters (`packets/src/agent/job.rs`). The layouts
 are as the original client builds and reads them and the original server writes them
-`[F OpenVSRO, e404152d5]`. Captured are three refusals alone, all `020300`: two of `0x70E6`, one
-of `0x70E2`. The codes are in `job_error`.
+`[F OpenVSRO, e404152d5]`. Captured are only three refusals, all `020300`, two of `0x70E6`
+and one of `0x70E2`, and the first form of `0x34D5`. The codes are in `job_error`.
 
 | opcode | type | dir | status | notes |
 |---|---|---|---|---|
@@ -673,7 +673,9 @@ of `0x70E2`. The codes are in `job_error`.
 | `0xB0E5` | JobRewardResponse | S→C | experimental | `01`, `u8 kind`, `u32` gold; or `02`, `u16` code, `u8 kind` |
 | `0x70E6` | JobHistoryRequest | C→S | wired | `u32` unique id of the master, captured twice (`00000000`, `57010000`) |
 | `0xB0E6` | JobHistoryResponse | S→C | wired | `01`, then `u8` level and `u32` experience of the trader, the thief and the hunter `[I]` for the order; or `02`, `u16` code, captured twice (`020300`) |
-| `0x30E6` | JobProgressUpdate | S→C | experimental | `u8` job, `u8` level, `u32` experience of the player in it, to that player alone |
+| `0x30E6` | JobProgressUpdate | S→C | wired | `u8` job, `u8` level, `u32` experience of the player in it, to that player alone |
+| `0x30E8` | TradeStageUpdate | S→C | wired | `u8`: how much the goods on the player's transport count, 0 to 5 stars, to that player alone |
+| `0x34D5` | SafeTradeUpdate | S→C | wired | `00`, `u8` why: `40` there is none, `41` no more today; or `01`, `u8` why: `50` it begins, `51` it goes on, `u8` how many today, `u8` how many a day. To a trader alone, also as it enters the game, which is captured 92 times, all `0040` `[V capture, peer vSRO]` |
 
 ## Trade between the towns
 
@@ -796,7 +798,7 @@ some when it is struck dead (`0x30C9` arm 3). With a new level it is another mod
 |---|---|---|---|---|
 | `0x30C8` | PetData | S→C | experimental | header only; the tail layout is chosen by the model's `tid4`, which is not in the body — read through `PetData::body`. The `u32` behind the HP is the MP by the original server's code [F OpenVSRO, 3fd41c714]; the captured horse has 983 in both, the HP of its model |
 | `0x30C9` | PetUpdate | S→C | experimental | all seven arms modelled (`PetUpdatePayload`). Arm 3 is `{i64 exp_delta, u32 source_uid}` — **signed**, a death subtracts. Arm 2's item records need the itemdata resolver, so they are read through `PetUpdate::bag_items` |
-| `0x30CA` | PetStateUpdate | S→C | experimental | `{u32 uid, u8 mask}`, then one byte for each set mask bit (bit 0, bit 1); what the bytes mean is [U] |
+| `0x30CA` | PetStateUpdate | S→C | experimental | `{u32 uid, u8 mask}`, then one byte for each set mask bit: bit 0 the job whose suit the owner wears, 4 without one, bit 1 what kind 7 of `0x30BF` says of the owner [F OpenVSRO, e404152d5] |
 | `0x30E7` | StuckDistanceWarning | S→C | wired | one reason byte; not COS-only (1 = job trade cart, 2 = quest monster). The distances the original prints are its own literals |
 | `0xB0C5` | PetActionResponse | S→C | experimental | 0x70C5 ack. The error code sits **between** the action echo and the uid, so the uid's offset moves with `result`; `item_gid` only on action 8 |
 | `0xB0C6` | PetTerminateResponse | S→C | wired | success body empty; the guard is `result != 1`, not `== 2` |
@@ -813,7 +815,7 @@ some when it is struck dead (`0x30C9` arm 3). With a new level it is another mod
 | `0x7117` | PetRenameRequest | C→S | wired | `{u32, string}` (`IFCOSInfo.cpp`) |
 | `0x7420` | PetSettingsChangeRequest | C→S | wired | shape from the vSRO server's own reader (`u32, u8, u32`), not from a client builder |
 
-`0x30CA` decodes, but nothing uses it: its layout is [V], what it means is [U].
+`0x30CA` decodes, but nothing uses it: its layout is [V], what it means [F OpenVSRO, e404152d5].
 `0x70C0` stays unwired for the same reason.
 `0x706C CLIENT_PET_DESTROY` shares its number with `PartyMatchListRequest` above,
 and one opcode maps to one type.
