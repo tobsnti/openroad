@@ -501,10 +501,9 @@ pub(crate) fn squeezed_picture(app: &mut App) -> Option<String> {
 }
 
 /// Windows that still write smaller than the original.
-const SMALL_WORDS: [&str; 6] = [
+const SMALL_WORDS: [&str; 5] = [
     "alchemy",
     "alchemy_grant",
-    "collection",
     "party",
     "party_form",
     "party_matching",

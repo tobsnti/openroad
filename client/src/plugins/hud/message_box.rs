@@ -8,11 +8,12 @@ use bevy::prelude::*;
 use bevy::text::{EditableText, EditableTextFilter, LineHeight, TextCursorStyle, TextEdit};
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Button, SelectAllOnFocus, TextInput};
-use sro_layout::tree::LayoutWindow;
+use sro_layout::tree::{LayoutDoc, LayoutNode, LayoutWindow};
 use sro_ui::build::spawn_window;
 
 use crate::assets::resinfo::interface_text::layout::{MissingRect, WindowResinfo};
 use crate::assets::resinfo::interface_text::{font_index_px, Element, Value};
+use crate::assets::twodt::TwoDtAsset;
 use crate::assets::FontAssets;
 use crate::plugins::hud::focus::{HudDialog, HudWindow};
 use crate::plugins::hud::game_window::{abs_node, box_ground};
@@ -36,6 +37,31 @@ pub struct MessageBoxes<'w, 's> {
     fonts: Res<'w, FontAssets>,
     cameras: Query<'w, 's, Entity, With<Camera2d>>,
     resinfo: WindowResinfo<'w, 's>,
+}
+
+/// The window in a `.2dt`, if it has all the controls that are `needed`. A box has a ground and a
+/// title of its own, so those of the file are `left_out`.
+pub fn window_of(
+    path: &str,
+    file: &TwoDtAsset,
+    left_out: &[i32],
+    needed: &[i32],
+) -> Option<LayoutWindow> {
+    fn has(parts: &[LayoutNode], id: i32) -> bool {
+        let mut parts = parts.iter();
+        parts.any(|part| part.id == id || has(&part.children, id))
+    }
+    let layout = LayoutDoc::from_2dt(path, file);
+    let layout = layout.inspect_err(|error| error_once!("{path}: {error}"));
+    let mut window = layout.ok()?.windows.swap_remove(0);
+    (window.rect.x, window.rect.y) = (0, 0);
+    window.root = window.root.swap_remove(0).children;
+    window.root.retain(|part| !left_out.contains(&part.id));
+    if let Some(id) = needed.iter().find(|id| !has(&window.root, **id)) {
+        error_once!("{path}: there is no control {id}");
+        return None;
+    }
+    Some(window)
 }
 
 /// A box on the screen.
