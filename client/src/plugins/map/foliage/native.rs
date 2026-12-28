@@ -34,8 +34,7 @@ pub(super) fn extract_model(
     material_pending: &mut std::collections::HashMap<AssetPath<'static>, Handle<StandardMaterial>>,
 ) -> Option<FoliageModel> {
     let material_set_path = resource
-        .materials
-        .first()
+        .material_set(0)
         .and_then(|handle| handle.path())?
         .clone_owned();
 

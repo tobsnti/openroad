@@ -76,6 +76,18 @@ pub(crate) fn worn_suit(refdata: &RefData, character: &Character) -> Option<Job>
     Job::from_wire(row.suit()?)
 }
 
+/// The job whose suit the character `uid` wears.
+pub(crate) fn job_of(world: &World, uid: u32) -> Option<Job> {
+    let player = world.player(uid)?;
+    worn_suit(world.refdata(), &player.character)
+}
+
+/// The job somebody is shown to have, by the suit it wears: 4 is none
+/// [F OpenVSRO, 3fd41c714] [V capture, peer vSRO].
+pub(crate) fn job_state(worn: Option<Job>) -> u8 {
+    worn.map_or(4, |job| job as u8)
+}
+
 /// How far from a character its party still shares what it does for its job
 /// [F OpenVSRO, e404152d5].
 const REACH: f32 = 1000.0;
@@ -100,6 +112,15 @@ pub(crate) fn partners(world: &World, uid: u32, job: Job) -> Vec<u32> {
 /// and of the hunters, and nobody else of anybody [F OpenVSRO, e404152d5].
 fn opposed(a: Job, b: Job) -> bool {
     (a == Job::Thief) != (b == Job::Thief)
+}
+
+/// Whether those who wear the suits of `a` and `b` may be in one party: each side of the jobs
+/// keeps to itself, and so does who wears none [F OpenVSRO, e404152d5].
+pub(crate) fn may_party(a: Option<Job>, b: Option<Job>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => !opposed(a, b),
+        _ => a == b,
+    }
 }
 
 /// Whether the characters `a` and `b` wear the suits of jobs that are [`opposed`].

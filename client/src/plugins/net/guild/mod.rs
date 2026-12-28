@@ -9,12 +9,16 @@
 //! What changes between two pushes comes in 0x38F5 ([`update`]), and [`news`] has
 //! what the player reads of it all.
 
+pub mod election;
 pub mod level;
 mod news;
+pub mod nickname;
 pub mod union;
 mod update;
+pub mod war;
 
 use std::collections::{BTreeMap, HashSet};
+use std::time::Duration;
 
 use bevy::prelude::*;
 
@@ -26,14 +30,23 @@ use packets::agent::guild::{
     GuildNoticeEditRequest, GuildPermissionChange, GuildPermissionUpdateAck,
     GuildPermissionUpdateRequest, GuildPermissions, GuildPromoteAck, GuildPromoteRequest,
 };
-use packets::agent::guild_leadership::GuildMasterTransferAck;
+use packets::agent::guild_leadership::{
+    GuildElectionParticipateRequest, GuildElectionStartRequest, GuildElectionVoteRequest,
+    GuildGpHistoryRequest, GuildMasterTransferAck, GuildMasterTransferRequest,
+    GuildNicknameRequest,
+};
 use packets::agent::guild_union::{
     UnionData, UnionExpelRequest, UnionInviteRequest, UnionLeaveRequest,
+};
+use packets::agent::guild_war::{
+    GuildWarEndRequest, GuildWarPrizeRequest, GuildWarRewardRequest, GuildWarStartRequest,
 };
 use packets::agent::ingame::GuildInviteRequest;
 use packets::agent::spawn_reader::GuildTag;
 
-use self::news::{FOUNDED, GIVEN, HANDED_OVER, NOT_YET};
+use self::election::Election;
+use self::news::{ELECTION_RUNS, FOUNDED, GIVEN, HANDED_OVER, NOT_YET};
+use self::war::War;
 use crate::net::out::NetOut;
 use crate::plugins::error_text::{Refusal, GUILD_QUESTION_EXPIRED};
 use crate::plugins::net::entities::NetworkEntities;
@@ -46,6 +59,12 @@ pub struct GuildRoster {
     pub data: Option<GuildData>,
     /// The union that guild is in.
     pub union: Option<UnionData>,
+    /// Its wars, by their numbers.
+    pub wars: BTreeMap<u32, War>,
+    /// When the war is over that was given up last, on the clock of the app.
+    pub closes: Option<Duration>,
+    /// The election of a new master that runs.
+    pub election: Option<Election>,
     /// Who joined and was not in the game since.
     newcomer: Option<u32>,
     /// Of whose login the player was told. Who logs off is struck out.
@@ -124,11 +143,14 @@ pub fn on_guild_chunk(
     }
 }
 
-/// 0x34B4 — the record is complete: decode it.
+/// 0x34B4 — the record is complete: decode it. Who enters the world while the guild elects
+/// a master is told so.
 pub fn on_guild_end(
     mut reader: MessageReader<GuildDataEnd>,
     mut buffer: ResMut<GuildDataBuffer>,
     mut roster: ResMut<GuildRoster>,
+    time: Res<Time>,
+    mut news: NewsTeller,
 ) {
     for _ in reader.read() {
         let raw = std::mem::take(&mut buffer.0);
@@ -144,7 +166,15 @@ pub fn on_guild_end(
                     data.level,
                     data.members.len()
                 );
-                *roster = GuildRoster::of(data);
+                let election = data.elections.first();
+                let election = election.map(|election| Election::of(election, time.elapsed()));
+                if election.is_some() {
+                    news.tell(News(ELECTION_RUNS, Vec::new()));
+                }
+                *roster = GuildRoster {
+                    election,
+                    ..GuildRoster::of(data)
+                };
             }
             Err(e) => warn!(
                 "guild: record parse failed ({e:?}) — {} bytes: {} — capture for decode",
@@ -222,6 +252,30 @@ pub enum GuildAction {
     LeaveUnion,
     /// 0x70FD — throw the guild of this number out of the union.
     ExpelGuild(u32),
+    /// 0x7110 — ask the master of another guild for a war.
+    DeclareWar(GuildWarStartRequest),
+    /// 0x7112 — give the war of this number up.
+    EndWar(u32),
+    /// 0x7114 — ask what the wars that were won have brought in.
+    AskPrize { npc: u32 },
+    /// 0x7113 — fetch it, which is this much gold: the master's alone.
+    FetchPrize { npc: u32, gold: u32 },
+    /// 0x7256 — give the member of this number a nickname: the master's alone.
+    Nickname { member_id: u32, nickname: String },
+    /// 0x7501 — ask what the guild's points went for.
+    AskHistory { npc: u32 },
+    /// 0x7103 — make the member of this number the master: the master's alone.
+    HandOver { npc: u32, member_id: u32 },
+    /// 0x7105 — have the guild elect a new master.
+    StartElection { npc: u32 },
+    /// 0x7106 — ask who can be elected in the election of this number.
+    AskCandidates(u32),
+    /// 0x7107 — vote for the one at this place of their list.
+    Vote {
+        npc: u32,
+        election_id: u32,
+        choice: u8,
+    },
 }
 
 impl GuildAction {
@@ -231,7 +285,13 @@ impl GuildAction {
             GuildAction::Found { npc, .. }
             | GuildAction::Disband { npc }
             | GuildAction::Leave { npc }
-            | GuildAction::Promote { npc } => Some(*npc),
+            | GuildAction::Promote { npc }
+            | GuildAction::AskPrize { npc }
+            | GuildAction::FetchPrize { npc, .. }
+            | GuildAction::AskHistory { npc }
+            | GuildAction::HandOver { npc, .. }
+            | GuildAction::StartElection { npc }
+            | GuildAction::Vote { npc, .. } => Some(*npc),
             _ => None,
         }
     }
@@ -288,6 +348,43 @@ fn send_guild_action(out: &NetOut, action: &GuildAction) {
         GuildAction::LeaveUnion => out.send(UnionLeaveRequest),
         GuildAction::ExpelGuild(guild_id) => out.send(UnionExpelRequest {
             guild_id: *guild_id,
+        }),
+        GuildAction::DeclareWar(declaration) => out.send(declaration.clone()),
+        GuildAction::EndWar(war_id) => out.send(GuildWarEndRequest { war_id: *war_id }),
+        GuildAction::AskPrize { npc } => out.send(GuildWarRewardRequest {
+            npc_unique_id: *npc,
+        }),
+        GuildAction::FetchPrize { npc, .. } => out.send(GuildWarPrizeRequest {
+            npc_unique_id: *npc,
+        }),
+        GuildAction::Nickname {
+            member_id,
+            nickname,
+        } => out.send(GuildNicknameRequest {
+            member_id: *member_id,
+            nickname: nickname.clone(),
+        }),
+        GuildAction::AskHistory { npc } => out.send(GuildGpHistoryRequest {
+            npc_unique_id: *npc,
+        }),
+        GuildAction::HandOver { npc, member_id } => out.send(GuildMasterTransferRequest {
+            npc_unique_id: *npc,
+            member_id: *member_id,
+        }),
+        GuildAction::StartElection { npc } => out.send(GuildElectionStartRequest {
+            npc_unique_id: *npc,
+        }),
+        GuildAction::AskCandidates(election_id) => out.send(GuildElectionParticipateRequest {
+            election_id: *election_id,
+        }),
+        GuildAction::Vote {
+            npc,
+            election_id,
+            choice,
+        } => out.send(GuildElectionVoteRequest {
+            npc_unique_id: *npc,
+            election_id: *election_id,
+            choice: *choice,
         }),
     };
 }
@@ -426,9 +523,17 @@ impl Plugin for GuildPlugin {
                         on_guild_created,
                         on_guild_join_ack,
                         union::on_union_data,
+                        war::on_guild_wars,
+                        // it names the new master before 0x38F5 changes the members
+                        election::on_election_updates,
+                        election::on_election_acks,
                         update::on_guild_update,
                     )
                         .chain(),
+                    war::count_down,
+                    war::on_war_acks,
+                    nickname::on_nicknames,
+                    nickname::on_nickname_ack,
                     send_guild_actions,
                     on_guild_command_acks,
                     on_guild_master_acks,
@@ -449,7 +554,14 @@ mod tests {
     use crate::net::out::sent_by;
     use bytes::Bytes;
     use packets::agent::guild::{GuildUpdate, GUILD_CLASS_MEMBER};
+    use packets::agent::guild_leadership::{
+        GuildElectionRoster, GuildElectionStartAck, GuildElectionUpdate, GuildElectionVoteAck,
+        GuildNicknameAck, GuildNicknameUpdate,
+    };
     use packets::agent::guild_union::{UnionExpelAck, UnionInviteAck, UnionLeaveAck};
+    use packets::agent::guild_war::{
+        GuildWarEndAck, GuildWarInfo, GuildWarPrizeAck, GuildWarRewardAck, GuildWarStartAck,
+    };
 
     use crate::plugins::net::entities::NetworkId;
 
@@ -483,13 +595,14 @@ mod tests {
             mercenary_attr: 0,
             member_count: members.len() as u8,
             members,
-            candidates: vec![],
+            elections: vec![],
         }
     }
 
     pub(super) fn app() -> App {
         let mut app = App::new();
         app.add_plugins(GuildPlugin)
+            .init_resource::<Time>()
             .init_resource::<NetworkEntities>();
         app.add_message::<GuildDataBegin>()
             .add_message::<GuildDataBody>()
@@ -512,6 +625,17 @@ mod tests {
             .add_message::<UnionInviteAck>()
             .add_message::<UnionLeaveAck>()
             .add_message::<UnionExpelAck>()
+            .add_message::<GuildWarInfo>()
+            .add_message::<GuildWarStartAck>()
+            .add_message::<GuildWarEndAck>()
+            .add_message::<GuildWarPrizeAck>()
+            .add_message::<GuildWarRewardAck>()
+            .add_message::<GuildNicknameUpdate>()
+            .add_message::<GuildNicknameAck>()
+            .add_message::<GuildElectionUpdate>()
+            .add_message::<GuildElectionStartAck>()
+            .add_message::<GuildElectionRoster>()
+            .add_message::<GuildElectionVoteAck>()
             .add_message::<EntityGuild>()
             .add_message::<EntityGuildRemove>();
         app
@@ -594,6 +718,29 @@ mod tests {
         assert_eq!(
             sent(GuildAction::Donate(300)),
             [(0x7258, vec![0x2C, 0x01, 0, 0])]
+        );
+        assert_eq!(
+            sent(GuildAction::HandOver {
+                npc: 7,
+                member_id: 2
+            }),
+            [(0x7103, vec![7, 0, 0, 0, 2, 0, 0, 0])]
+        );
+        assert_eq!(
+            sent(GuildAction::StartElection { npc: 7 }),
+            [(0x7105, vec![7, 0, 0, 0])]
+        );
+        assert_eq!(
+            sent(GuildAction::AskCandidates(42)),
+            [(0x7106, vec![42, 0, 0, 0])]
+        );
+        assert_eq!(
+            sent(GuildAction::Vote {
+                npc: 7,
+                election_id: 42,
+                choice: 3,
+            }),
+            [(0x7107, vec![7, 0, 0, 0, 42, 0, 0, 0, 3])]
         );
     }
 

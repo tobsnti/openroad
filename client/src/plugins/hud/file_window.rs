@@ -1,16 +1,16 @@
 //! The windows that a `.2dt` of the player's data draws, in the frame that all windows share. A
 //! module builds its window once, when it opens, and after that writes only what changes.
 
-use bevy::ecs::system::{IntoObserverSystem, SystemParam};
+use bevy::ecs::observer::IntoEntityObserver;
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy::ui_widgets::Activate;
 use sro_layout::tree::{LayoutDoc, LayoutNode};
 
 use crate::assets::twodt::TwoDtAsset;
 use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::spawn_game_window;
 use crate::plugins::hud::layout::spawn_node;
-use crate::plugins::hud::scale;
+use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::scroll_bar::spawn_scroll_list;
 use crate::plugins::hud::window_positions::Stand;
 use crate::plugins::textdata::Tables;
@@ -39,7 +39,7 @@ impl FileWindows<'_, '_> {
         path: &'static str,
         content_size: (f32, f32),
         (key, english): (&str, &str),
-        on_close: impl IntoObserverSystem<Activate, (), M>,
+        on_close: impl IntoEntityObserver<M>,
     ) -> Option<(Entity, Vec<LayoutNode>)> {
         let asset_server = &self.asset_server;
         let file = self.file.get_or_insert_with(|| asset_server.load(path));
@@ -54,7 +54,7 @@ impl FileWindows<'_, '_> {
             self.tables.ui_strings.get_or(key, english),
             content_size,
             (0.0, 0.0),
-            scale::hud_scale(),
+            scale(),
         );
         self.commands.entity(frame.root).insert((
             window,
@@ -79,7 +79,7 @@ impl FileWindows<'_, '_> {
             &font,
             control,
             parent,
-            scale::hud_scale(),
+            scale(),
         )
     }
 
@@ -94,7 +94,7 @@ impl FileWindows<'_, '_> {
     ) {
         let server = &self.asset_server;
         self.commands.entity(window).with_children(|window| {
-            spawn_scroll_list(window, server, place, bar, step, scale::hud_scale()).insert(list);
+            spawn_scroll_list(window, server, place, bar, step, scale()).insert(list);
         });
     }
 
@@ -102,4 +102,17 @@ impl FileWindows<'_, '_> {
     pub fn font(&self) -> TextFont {
         TextFont::from(self.fonts.nine.clone())
     }
+}
+
+/// **Ours**: for a place that is too narrow for the English words at the size of the others.
+pub fn small_font(font: &TextFont) -> TextFont {
+    TextFont {
+        font_size: FontSize::Px(text_px(9.0, scale())),
+        ..font.clone()
+    }
+}
+
+/// These windows ask for it here only.
+fn scale() -> f32 {
+    hud_scale()
 }

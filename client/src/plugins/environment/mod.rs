@@ -56,6 +56,7 @@ pub mod lens_flare;
 pub mod light_visibility;
 pub mod options;
 mod precipitation;
+mod rain_rings;
 pub mod reflections;
 pub mod underwater;
 pub mod weather;
@@ -578,6 +579,7 @@ impl Plugin for EnvironmentPlugin {
             .init_resource::<AppliedEnvColors>()
             .register_type::<weather::Weather>()
             .init_resource::<weather::Weather>()
+            .init_resource::<weather::WinterEvent>()
             // Also registered by `add_network_events`; repeated so the plugin
             // stands alone in unit tests.
             .add_message::<WeatherUpdate>()

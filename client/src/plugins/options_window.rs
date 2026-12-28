@@ -25,6 +25,9 @@ use bevy::ui_widgets::{Activate, Button};
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::plugins::hud::layer;
 use crate::plugins::options_audio::{refresh_audio_rows, spawn_audio_pane};
+use crate::plugins::options_beginner_mark::{
+    default_beginner_mark, refresh_beginner_mark, save_beginner_mark,
+};
 use crate::plugins::options_camera::{refresh_sight_radios, spawn_camera_pane};
 use crate::plugins::options_game::{refresh_game_toggles, spawn_game_pane};
 use crate::plugins::options_input_tab::{build_input_pane, reset_all_bindings};
@@ -236,6 +239,7 @@ impl Plugin for OptionsWindowPlugin {
                 refresh_extra_rows,
                 refresh_config_rows,
                 refresh_game_toggles,
+                refresh_beginner_mark,
                 refresh_sight_radios,
                 refresh_audio_rows,
             )
@@ -492,6 +496,7 @@ pub(crate) fn spawn_options_window(
                         match action {
                             BottomAction::Confirm => {
                                 session.commit(&options);
+                                commands.run_system_cached(save_beginner_mark);
                                 for (entity, _) in window.iter() {
                                     commands.entity(entity).insert(Closing);
                                 }
@@ -514,12 +519,18 @@ pub(crate) fn spawn_options_window(
                                     return;
                                 };
                                 active.apply_defaults(&mut options);
+                                if active == OptionsTab::Game {
+                                    commands.run_system_cached(default_beginner_mark);
+                                }
                             }
                             // Write-through without closing. Edits already
                             // reach `GameOptions` live (the audio preview), so
                             // Apply's real work is to make them survive a
                             // later Cancel.
-                            BottomAction::Apply => session.commit(&options),
+                            BottomAction::Apply => {
+                                session.commit(&options);
+                                commands.run_system_cached(save_beginner_mark);
+                            }
                         }
                     },
                 )

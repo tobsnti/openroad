@@ -14,6 +14,7 @@ use crate::global::*;
 use crate::login::*;
 
 pub mod agent;
+pub mod date;
 pub mod gateway;
 pub mod global;
 #[macro_use]
@@ -305,6 +306,7 @@ packets! {
     0x7021 => MovementRequest { c2s, rate: Movement },
     0xB021 => MovementResponse { s2c },
     0xB023 => MovementPositionUpdate { s2c },
+    0x3028 => EntityPositionUpdate { s2c },
     0x7023 => MovementStopRequest { c2s, rate: Movement },
     // Turn-in-place, both halves. 0xB024 comes from the original's parser
     // (u32 uid + u16 angle); 0x7024 is the bare heading the client reports
@@ -368,6 +370,7 @@ packets! {
     // UNVERIFIED (see the struct docs).
     0x3153 => SilkUpdate { s2c },
     0x3809 => WeatherUpdate { s2c },
+    0x34BA => ServerEventUpdate { s2c },
     0x3077 => CharacterFinished { s2c },
     // The fortresses and the war for them (agent/siege.rs, agent/siege_request.rs).
     0x385F => SiegeUpdate { s2c },
@@ -555,9 +558,18 @@ packets! {
     0x3041 => OutfitChangeBegin { s2c },
     0x3042 => OutfitChangeCancel { s2c },
 
+    // Murder (agent/murder.rs).
+    0x30CD => PenaltyPointsUpdate { s2c },
+    0x30CE => MurdersTodayUpdate { s2c },
+    0x30D3 => MurdersUpdate { s2c },
+
     // The marks by a character's name (agent/name_flags.rs).
     0x7402 => NameFlagsRequest { c2s, rate: Action },
     0xB402 => NameFlagsUpdate { s2c },
+
+    // What an item sets for a time, such as an EXP scroll (agent/item_param.rs).
+    0x325F => ItemParamStarted { s2c },
+    0x3261 => ItemParamEnded { s2c },
 
     // Party wire family (see agent/party.rs, docs/net-party-0x3065.md).
     // Spec-derived: no packet_dump exists for any of these yet.
@@ -648,26 +660,25 @@ packets! {
     0xB0FC => UnionLeaveAck { s2c },
     0xB0FD => UnionExpelAck { s2c },
 
-    // Guild leadership: master transfer, the three election opcodes and the GP
-    // history (see agent/guild_leadership.rs, docs/net-guild-leadership.md).
-    // 0xB106 and 0xB501 are the only guild bodies with a repeating record.
+    // Guild leadership: master transfer, nicknames, the election of a master and
+    // what the guild spends its points on (see agent/guild_leadership.rs).
     0x7103 => GuildMasterTransferRequest { c2s, rate: Rare },
+    0x7256 => GuildNicknameRequest { c2s, rate: Rare },
     0x7105 => GuildElectionStartRequest { c2s, rate: Rare },
     0x7106 => GuildElectionParticipateRequest { c2s, rate: Rare },
     0x7107 => GuildElectionVoteRequest { c2s, rate: Rare },
     0x7501 => GuildGpHistoryRequest { c2s, rate: Rare },
     0xB103 => GuildMasterTransferAck { s2c },
+    0xB256 => GuildNicknameAck { s2c },
+    0x3256 => GuildNicknameUpdate { s2c },
     0xB105 => GuildElectionStartAck { s2c },
     0xB106 => GuildElectionRoster { s2c },
     0xB107 => GuildElectionVoteAck { s2c },
+    0x3908 => GuildElectionUpdate { s2c },
     0xB501 => GuildGpHistoryResponse { s2c },
 
-    // Guild war & siege authority (see agent/guild_war.rs,
-    // docs/net-guild-war.md). 0x3109 has no capture, but it does have a layout
-    // now: the original's own reader gives it, down to the `u32` that decides
-    // whether the rest of an entry is there. 0x7113 is a bare u32 whose verb
-    // nobody has named, so it is documented rather than modelled. 0x7110 travels
-    // both ways: the original also reads it, as another guild's declaration.
+    // Guild war & siege authority (see agent/guild_war.rs). 0x7110 travels both
+    // ways: the original also reads it, as another guild's declaration.
     0x3109 => GuildWarInfo { s2c },
     0x30EF => GuildRelationUpdate { s2c },
     0x70FF => SiegeAuthorityUpdateRequest { c2s, rate: Rare },
@@ -677,9 +688,11 @@ packets! {
         both, evidence: "built and read by the original client", rate: Rare
     },
     0x7112 => GuildWarEndRequest { c2s, rate: Rare },
+    0x7113 => GuildWarPrizeRequest { c2s, rate: Rare },
     0x7114 => GuildWarRewardRequest { c2s, rate: Rare },
     0xB110 => GuildWarStartAck { s2c },
     0xB112 => GuildWarEndAck { s2c },
+    0xB113 => GuildWarPrizeAck { s2c },
     0xB114 => GuildWarRewardAck { s2c },
 
     // Inventory (see agent/inventory.rs).

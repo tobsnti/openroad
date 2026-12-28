@@ -15,6 +15,9 @@ use sro_macro_derive::*;
 /// The sprout of a beginner.
 pub const NAME_FLAG_BEGINNER: u8 = 1;
 
+/// The highest level a character may ever have had for the sprout `[F OpenVSRO, e404152d5]`.
+pub const BEGINNER_MAX_LEVEL: u8 = 19;
+
 /// 0x7402 — client → server: the marks the player wants by its name from now on.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct NameFlagsRequest {

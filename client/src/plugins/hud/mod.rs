@@ -51,6 +51,7 @@ pub mod free_pvp;
 pub mod game_guide;
 pub mod game_window;
 pub mod gauge;
+pub mod global_chat;
 pub mod gold_amount;
 pub mod guild_storage;
 pub mod head;
@@ -62,6 +63,7 @@ pub mod item_mall;
 pub use sro_ui::layout;
 pub use sro_ui::scroll_bar;
 pub mod layer;
+pub mod layout_window;
 pub mod magic_state_board;
 pub mod main_popup;
 pub mod market_search;
@@ -222,6 +224,7 @@ impl Plugin for HudPlugin {
                 academy::AcademyPlugin,
                 combo_box::ComboBoxPlugin,
                 consignment::ConsignmentPlugin,
+                global_chat::GlobalChatPlugin,
                 page_spin::PageSpinPlugin,
                 page_strip::PageStripPlugin,
                 worn_gear::WornGearPlugin,

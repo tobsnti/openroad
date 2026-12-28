@@ -164,18 +164,18 @@ fn refusal(capes: [u8; 2], change: impl FnOnce(&mut World, &[(SessionId, u32)]))
     refused(&mut world, cast[0].0, attack(cast[1].1))
 }
 
-/// Two in different capes may attack each other, and two in yellow. Who wears none or the
-/// same is no target, nor is a foe who is untouchable or dead, one of the party, or one
-/// where one of the two is in a town [F OpenVSRO, e404152d5].
+/// Two in different capes may attack each other, and two in yellow. Who wears the same is no
+/// target, nor is a foe who is untouchable or dead, one of the party, or one where one of the
+/// two is in a town, and who wears none only from level 20 on [F OpenVSRO, e404152d5].
 #[test]
 fn only_a_foe_is_attacked() {
     let as_they_are = |_: &mut World, _: &[(SessionId, u32)]| {};
     for (capes, refused) in [
         ([RED, BLUE], None),
         ([YELLOW, YELLOW], None),
-        ([RED, RED], Some(0x3006)),
-        ([RED, 0], Some(0x3006)),
-        ([0, 0], Some(0x3006)),
+        ([RED, RED], Some(0x3020)),
+        ([RED, 0], Some(0x3016)),
+        ([0, 0], Some(0x3016)),
     ] {
         assert_eq!(refusal(capes, as_they_are), refused, "{capes:?}");
     }

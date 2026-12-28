@@ -5,8 +5,11 @@ use packets::agent::quest::{
     QUEST_UPDATE_ADD,
 };
 
-use super::{after, ask, hero, hunt, take, take_from, talk, MERCHANT};
-use crate::features::testing::{opcodes, unnumbered, wire};
+use super::{
+    after, ask, hero, hero_among, hunt, nothing, take, take_from, talk, with_givers, MERCHANT,
+};
+use crate::features::testing::{enter, frames, on_store, opcodes, unnumbered, wire};
+use crate::quests::tests::given_with;
 use crate::store::Item;
 use crate::world::{SessionId, World};
 
@@ -40,6 +43,22 @@ fn a_quest_that_is_given_up_starts_again() {
         quest: Some(hunt()),
     };
     assert_eq!(take(&mut world, s)[0], wire(anew));
+}
+
+/// The contents of some quests say so. The server does not forget it.
+#[test]
+fn a_quest_can_be_given_up_for_good() {
+    let once = || with_givers(given_with("\txxx\t1\tSN_CON", "\txxx\t0\tSN_CON"));
+    let (mut world, s, _) = hero_among(once(), 3);
+    take(&mut world, s);
+    assert_eq!(give_up(&mut world, s, 5), given_up(5));
+    assert_eq!(talk(&mut world, s), [nothing()]);
+
+    world.disconnect(s);
+    let mut world = on_store(world.take_store(), once(), |_| {});
+    let (s, _) = enter(&mut world, "Hero");
+    frames(&mut world, s);
+    assert_eq!(talk(&mut world, s), [nothing()]);
 }
 
 /// Every stack of the molars goes, and nothing else.

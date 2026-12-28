@@ -395,13 +395,13 @@ fn a_party_shares_what_a_sale_brings() {
     for (jobs, but, shares) in cases {
         let mut town = Town::new();
         let party = [town.hero, town.kiro, town.rin];
-        found_party(&mut town.world, &party, 0);
         for ((_, uid), job) in party.into_iter().zip(jobs) {
             town.world.act(|world| has_job(world, uid, job, NEW));
             let character = &mut town.world.player_mut(uid).unwrap().character;
             character.gold = 0;
             character.equipment = vec![Item::one(SUIT_SLOT, SUITS[job as usize - 1])];
         }
+        found_party(&mut town.world, &party, 0);
         but(town.world.player_mut(town.rin.1).unwrap());
         town.load(&[silk(0, 4)]);
         town.open(BUYER);

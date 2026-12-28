@@ -8,8 +8,9 @@ use packets::agent::ingame::{GuildInviteRequest, InvitePetition, PETITION_GUILD}
 use packets::Packet;
 
 use super::codes::*;
-use super::roster::{self, guild, guild_of};
+use super::roster::{self, guild, guild_of, player};
 use super::{penalty, presence};
+use crate::outfit::in_suit;
 use crate::question::{self, End, Question};
 use crate::registrar::{Phases, Registrar};
 use crate::world::{Reason, SessionId, World};
@@ -51,22 +52,18 @@ fn ask(world: &mut World, number: u32, uid: u32, target: u32) -> Result<(), u16>
         return Err(INVALID_TARGET);
     }
     may_join(world, number, target)?;
-    let petition = InvitePetition {
-        petition: PETITION_GUILD,
-        unique_id: uid,
-        setup: None,
-        academy_text: None,
-    };
+    let petition = InvitePetition::new(PETITION_GUILD, uid);
     question::ask(world, target, petition, answered)
 }
 
 /// Whether the character `uid` may join the guild `number`, or why not: it left
-/// one less than three days ago, or it is in one.
+/// one less than three days ago, it is in one, or it wears the suit of a job.
 fn may_join(world: &World, number: u32, uid: u32) -> Result<(), u16> {
     if penalty::left(world, uid).is_some() {
         return Err(PENALTY);
     }
     match guild_of(world, uid) {
+        None if in_suit(&player(world, uid).character) => Err(TARGET_IN_SUIT),
         None => Ok(()),
         Some((theirs, _)) if theirs == number => Err(EXISTING_MEMBER),
         Some(_) => Err(MEMBER_OF_ANOTHER_GUILD),

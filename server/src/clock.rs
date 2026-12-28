@@ -93,6 +93,7 @@ mod tests {
             time.second(),
         );
         assert_eq!(read, (2026, 11, 12, 16, 5, 9));
+        assert_eq!(time.unix_seconds(), 1_794_499_509);
     }
 
     #[test]

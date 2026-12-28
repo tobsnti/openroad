@@ -1,6 +1,5 @@
 //! Coming to the agent and leaving it: the login and the logout.
 
-pub(crate) mod api;
 mod logout;
 #[cfg(test)]
 mod tests;

@@ -317,8 +317,10 @@ A module that has something to do then registers a function.
 - `on_death`: a blow killed the character whose unique id it gets first. Then come the unique id
   of the monster or the character that struck it, and what it died of, as 0x3011 calls it. The
   character is still in the world, and what it was at is over. That is how it may lose something
-  from its bag (`server/src/features/loot/loss.rs`), and how a foe of its job gains EXP by it
-  (`server/src/features/jobs/rival.rs`).
+  from its bag (`server/src/features/loot/loss.rs`), and how a foe of its job gains EXP and
+  learns for the job by it (`server/src/features/jobs/rival.rs`).
+- `on_companion_death`: a blow killed a companion, or the mount under its rider. It gets the
+  unique ids of the character it belonged to and of the monster or the character that struck it.
 - `on_earn`: the character whose unique id it gets earned that many skill points with its
   SP-EXP, by a kill or a quest. That is how its guild gets as many
   (`server/src/features/guild/points.rs`).
@@ -338,9 +340,11 @@ factor: `r.gainers(gainers)` and `world.gainers(uid, killer)`
 of the EXP each of them has, for a feature that gives EXP to something of theirs, as
 `server/src/features/cos/growth.rs` does to a pet.
 
-Who is an enemy of whom is asked of the world too: `r.foes(foes)` and `world.foes(a, b)`. Of
+Who is an enemy of whom is asked of the world too: `r.foes(cause, foes)` and `world.foes(a, b)`. Of
 several modules one is enough: the capes make enemies (`server/src/features/capes/mod.rs`), and so
-do the job suits, a thief's of a trader's and a hunter's (`server/src/features/jobs/rival.rs`).
+do the job suits, a thief's of a trader's and a hunter's (`server/src/features/jobs/rival.rs`), and
+two guilds at war (`server/src/features/guild/war/fight.rs`). `cause` is what one dies of by the
+other, as 0x3011 calls it, and what `on_death` gets.
 Whether two enemies may fight where they stand is a matter of the regions of both:
 `world.refdata().is_battlefield(region)`. A module that spares an enemy all the same says so with
 `r.bars_attack(barred)`, which gives the code the attack is refused with, as the jobs do for a
@@ -349,7 +353,10 @@ trader on a safe trade (`server/src/features/jobs/safe_trade.rs`).
 A module that keeps a character in the game says so with `r.bars_logout(barred)`, which gives the
 code its logout is refused with, as the capes and the job suits do in a fight. One that keeps it
 from a place says so with `r.bars_gate(barred)`: no teleporter sends it to that teleport point
-(`server/src/features/jobs/den.rs`).
+(`server/src/features/jobs/den.rs`). One that keeps it from changing the suit of its job says so
+with `r.bars_suit(barred)`, as a party does (`server/src/features/party/mod.rs`). What the user's
+data asks of who goes there (`LinkRestriction`: a level, an item, no suit, no transport) comes on
+top, and is checked in `server/src/features/travel/teleport.rs`.
 
 ### The structures of a fortress
 
@@ -366,13 +373,19 @@ Nobody can strike one while there is no war. The admin command `war <minutes>` b
 fortresses, and `war end` ends it before its time.
 
 ## What the operator can do
+
 The operator of the server writes a line to the admin socket (`BENCH_ADMIN`):
+
 ```text
 notice <text>
+snow <on|off>
 penalty <account> <login|trade|speech> <minutes> [<reason>]
 ```
-`notice` is read by everyone in the game, as a game master's notice is. `penalty` keeps an account
-from logging in, from trading or from speaking for a while:
+
+`notice` is read by everyone in the game, as a game master's notice is. `snow` lets it snow
+everywhere until it is turned off or the server ends. `penalty` keeps an account from logging in,
+from trading or from speaking for a while:
+
 - It counts at once, and 0 minutes end it. Who may not log in is thrown out too, and the gateway
   tells its client the reason and the end (0xA102).
 - What a penalty bars stands in `server/src/features/penalty/mod.rs` alone. The features behind it
@@ -382,6 +395,7 @@ from logging in, from trading or from speaking for a while:
 - `world.silenced(uid)` is for words that come along with something else. The stall opens with a
   title of the server's then (`server/src/features/stall/owner.rs`).
 - The sentences lie in the table `sentences` and outlast the process.
+
 ## Items for a quest or an event
 
 An item with the TypeIDs 3, 3, 9 is for one character. A party does not share it, and nobody can
@@ -414,6 +428,9 @@ r.look(look); // fn(&World, uid: u32, &mut SpawnedEntity)
 - Each module fills in fields of its own; no order is promised between them.
 - It is called for whoever comes near later. A client that sees the character already hears
   of a change from the module's own packets.
+- `sight::shown_name(world, uid)` is the name in that record, which the others read over the
+  character's head: in the suit of a job its alias. A list that names a character it does not
+  want to give away takes this one, as that of a party does.
 
 An item has such a record too, wherever a client is shown it: in the bag, the storage, an
 exchange, a stall or the hand of who picks it up. `server/src/held.rs` writes what the store
@@ -670,6 +687,23 @@ another layer is nowhere near, though it may stand at the same coordinates.
   comes back after a logout, a crash or a restart. Whoever remembers a place of a character
   for later takes this one.
 
+### The copies of a world
+
+`server/src/features/travel/copies.rs` opens and ends copies of the worlds that the user's data
+has (`server/src/gameworld.rs`, [shard-export.md](shard-export.md)). A module that needs one uses
+these functions through `travel/api.rs`:
+
+- `open(world, id, lasts, lasts_empty)` opens the next free copy and gives its layer, or nothing
+  if as many are open as there may be. Both times are in milliseconds. A dungeon has them in its
+  row, `refdata().worlds[&id]`; an arena or a quest brings its own.
+- `has_room(world, layer)` says whether one more character may go in, and `way_in(world, layer)`
+  where it comes in.
+- `close(world, layer)` ends a copy before its time is up.
+
+When its time is up, everybody in a copy goes back to where it was, and then the copy is gone with
+its monsters, its NPCs and what lies on its ground. A module that keeps something for each copy
+sets it up in `r.on_open(hook)` and drops it in `r.on_close(hook)`; both get the layer.
+
 ## Calling characters to a place
 
 A scroll that calls others to its user belongs to the feature that knows whom it calls, such as
@@ -699,8 +733,13 @@ r.item_use((3, 3, 1, 1), may, used);
   functions get the number that the client names, a slot or a unique id, whatever there is with
   it: what makes the rent of a pet longer names the item that calls the pet, a potion for a pet
   the pet itself.
+- An item for which the player also chooses or writes something is registered with
+  `r.item_with`. Both functions get the whole request then: the words for all players are in it
+  (`server/src/features/chat/global.rs`).
 - Every kind has one module. An item of a kind that no module has cannot be used. Return
   scrolls do not go this way: they start working before the answer.
+- The dead use no item but the scroll that raises them (3, 3, 13, 6), which `combat` has
+  (`server/src/features/combat/death.rs`): its `may` refuses the living.
 
 ## A worn slot that is a module's
 
@@ -768,8 +807,9 @@ outfit::begin(world, uid, outfit::CAPE, done)
   one, which the feature asks before it begins another.
 - What stirs the character breaks the change off, and so does `outfit::break_off(world, uid)`.
 - `outfit::in_suit(character)` says whether a character wears the suit of its job, and
-  `outfit::worn_suit(refdata, character)` of which. A cape and a suit exclude each other, and more
-  is closed to who wears one.
+  `outfit::worn_suit(refdata, character)` or `outfit::job_of(world, uid)` of which. On the wire
+  that is `outfit::job_state(job)`. A cape and a suit exclude each other, and more is closed to
+  who wears one.
 
 ## A chat channel
 
