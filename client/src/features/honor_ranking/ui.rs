@@ -9,13 +9,10 @@ use packets::agent::academy::RankedAcademy;
 use super::HonorRanking;
 use crate::assets::resinfo::interface_text::{Element, InterfaceTextAsset};
 use crate::assets::FontAssets;
-use crate::plugins::hud::game_window::{spawn_game_window_with, GameWindowStyle, WindowGeometry};
 use crate::plugins::hud::layout::{spawn_controls, HudLayouts};
+use crate::plugins::hud::layout_window::{open_layout_window, LayoutWindow};
 use crate::plugins::hud::page_spin::PageSpin;
-use crate::plugins::hud::scale::hud_scale;
-use crate::plugins::hud::window_positions::Stand;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
-use crate::scenes::SceneState;
 
 const WINDOW_FILE: &str = "ifapprenticeshiphonorranking.txt";
 const ROW_FILE: &str = "ifapprenticeshiphonorslot.txt";
@@ -41,11 +38,9 @@ const LEVEL: i32 = 4;
 const GRADUATES: i32 = 5;
 const GUILD: i32 = 6;
 
-/// On the root of the window, with the scale it was built with.
+/// On the root of the window.
 #[derive(Component)]
-pub struct RankingWindow {
-    scale: f32,
-}
+pub struct RankingWindow;
 
 #[derive(Component)]
 pub struct RankingPage;
@@ -87,34 +82,15 @@ pub fn show_window(
         return;
     };
 
-    let s = hud_scale();
-    let title = tables
-        .ui_strings
-        .get_or("UIIT_STT_TC_HONOR_RANKING", "Honor Rank");
-    let window = spawn_game_window_with(
+    let LayoutWindow { content, scale } = open_layout_window(
         &mut commands,
-        &asset_server,
-        &fonts,
+        (&asset_server, &fonts, &tables),
         camera,
-        title,
-        WindowGeometry {
-            outer: SIZE,
-            content_at: (0.0, 0.0),
-        },
-        None,
-        (0.0, 0.0),
-        s,
-        GameWindowStyle::default(),
+        RankingWindow,
+        SIZE,
+        ("UIIT_STT_TC_HONOR_RANKING", "Honor Rank"),
+        press_close,
     );
-    commands.entity(window.root).insert((
-        RankingWindow { scale: s },
-        DespawnOnExit(SceneState::GameWorld),
-        Stand::Middle,
-    ));
-    commands
-        .entity(window.expect_close_button())
-        .observe(press_close);
-
     let sections = tree.0.iter().rev();
     let controls = sections.flat_map(|section| &section.structs).map(as_strip);
     let controls: Vec<Element> = controls.collect();
@@ -124,8 +100,8 @@ pub fn show_window(
         &tables.ui_strings,
         &TextFont::from(fonts.two.clone()),
         controls.iter(),
-        window.content,
-        s,
+        content,
+        scale,
     );
     if let Some(plate) = parts.by_id.get(&PLATE) {
         commands
@@ -165,7 +141,7 @@ fn as_strip(control: &Element) -> Element {
 /// Fills the rows when the window has opened, and when its page is turned.
 pub fn show_rows(
     ranking: Res<HonorRanking>,
-    windows: Query<&RankingWindow>,
+    windows: Query<&LayoutWindow, With<RankingWindow>>,
     pages: Query<&PageSpin, (With<RankingPage>, Changed<PageSpin>)>,
     rows: Query<(Entity, &Cells)>,
     (layouts, files): (Res<HudLayouts>, Res<Assets<InterfaceTextAsset>>),

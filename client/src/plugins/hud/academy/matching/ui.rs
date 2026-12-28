@@ -39,18 +39,15 @@ use crate::plugins::hud::community::page::{
     is_european, spawn_row, spawn_tree, text_font, ROW_PITCH,
 };
 use crate::plugins::hud::consignment::ui::{enable, Rest};
-use crate::plugins::hud::game_window::{spawn_game_window_with, GameWindowStyle, WindowGeometry};
 use crate::plugins::hud::layout::HudLayouts;
+use crate::plugins::hud::layout_window::{open_layout_window, LayoutWindow};
 use crate::plugins::hud::modal_dialog::{plate_node, spawn_modal_frame, Area, BoxBuilder};
 use crate::plugins::hud::page_spin::PageSpin;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
-use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::scroll_bar::spawn_scroll_list;
-use crate::plugins::hud::window_positions::Stand;
 use crate::plugins::net::academy::AcademyRoster;
 use crate::plugins::net::news::{News, NewsTeller, Row};
 use crate::plugins::textdata::{plain_text, Tables};
-use crate::scenes::SceneState;
 
 pub(super) const WINDOW_FILE: &str = "ifmentormatch.txt";
 pub(super) const ROW_FILE: &str = "ifmentormatchslot.txt";
@@ -128,12 +125,9 @@ const WAITS: (&str, &str) = (
     "Registration is in process.",
 );
 
-/// On the root of the window, with the scale it was built with.
+/// On the root of the window.
 #[derive(Component)]
-pub struct MatchingWindow {
-    content: Entity,
-    scale: f32,
-}
+pub struct MatchingWindow;
 
 /// What a press on the window does.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
@@ -212,30 +206,13 @@ pub fn show_window(
     };
     out.send(AcademyMatchListRequest { page: 0 });
 
-    let s = hud_scale();
-    let text = |key: &str, english: &'static str| tables.ui_strings.get_or(key, english).to_owned();
-    let window = spawn_game_window_with(
+    let LayoutWindow { content, scale: s } = open_layout_window(
         &mut commands,
-        &asset_server,
-        &fonts,
+        (&asset_server, &fonts, &tables),
         camera,
-        &text("UIIT_STT_TC_MACHING_TITLE", "Guardian Matching"),
-        WindowGeometry {
-            outer: SIZE,
-            content_at: (0.0, 0.0),
-        },
-        None,
-        (0.0, 0.0),
-        s,
-        GameWindowStyle::default(),
-    );
-    let content = window.content;
-    commands.entity(window.root).insert((
-        MatchingWindow { content, scale: s },
-        DespawnOnExit(SceneState::GameWorld),
-        Stand::Middle,
-    ));
-    commands.entity(window.expect_close_button()).observe(
+        MatchingWindow,
+        SIZE,
+        ("UIIT_STT_TC_MACHING_TITLE", "Guardian Matching"),
         |_: On<Activate>, mut matching: ResMut<Matching>| {
             if !matching.asks {
                 matching.open = false;
@@ -263,6 +240,7 @@ pub fn show_window(
         commands.entity(*page).insert((BoardPage, first));
     }
     let font = text_font(&fonts, s);
+    let text = |key: &str, english: &'static str| tables.ui_strings.get_or(key, english).to_owned();
     for (id, choice, size) in CHOICES {
         let Some(&control) = parts.by_id.get(&id) else {
             continue;
@@ -304,7 +282,7 @@ pub fn show_window(
 /// Draws the rows anew when the board has changed, and first when the window has opened.
 pub fn show_rows(
     matching: Res<Matching>,
-    windows: Query<&MatchingWindow>,
+    windows: Query<&LayoutWindow, With<MatchingWindow>>,
     rows: Query<(Entity, Has<Children>), With<Rows>>,
     lists: Query<(&Scrolled, &ScrollPosition)>,
     (layouts, files): (Res<HudLayouts>, Res<Assets<InterfaceTextAsset>>),
@@ -441,14 +419,14 @@ pub fn show_pages(matching: Res<Matching>, mut spins: Query<&mut PageSpin, With<
 pub fn show_wait(
     time: Res<Time>,
     mut matching: ResMut<Matching>,
-    windows: Query<&MatchingWindow>,
+    windows: Query<&LayoutWindow, With<MatchingWindow>>,
     mut boxes: Query<(Entity, &mut WaitBox)>,
     mut bars: Query<&mut Gauge>,
     (layouts, files): (Res<HudLayouts>, Res<Assets<InterfaceTextAsset>>),
     (asset_server, fonts, tables): (Res<AssetServer>, Res<FontAssets>, Res<Tables>),
     mut commands: Commands,
 ) {
-    let Ok(&MatchingWindow { content, scale: s }) = windows.single() else {
+    let Ok(&LayoutWindow { content, scale: s }) = windows.single() else {
         return;
     };
     match (matching.asks, boxes.single_mut().ok()) {
