@@ -2,14 +2,14 @@
 //! surface a mover is on, what stops a step and how high it stands.
 
 use glam::{Affine3A, Vec2, Vec3, Vec3Swizzles};
-use sro_formats::bms::navmesh::{BmsNavMesh, NavCell};
+use sro_formats::bms::navmesh::{BmsNavMesh, NavCell, NavEdge};
 use sro_formats::nvm::REGION_SIZE;
 
 mod circle;
 pub mod edges;
 
 pub use circle::Circle;
-use edges::{classify_crossing, edge_param, segments_intersect, EdgeCross, EdgeProbe};
+use edges::{classify_crossing, edge_param, segments_intersect, side_of, EdgeCross, EdgeProbe};
 
 /// How far above the reference height the downward probe for object nav mesh
 /// surfaces starts (see [`Walk::object_surface_height`]).
@@ -63,6 +63,12 @@ pub trait NavMeshes {
     /// it is gone.
     fn object(&self, object: Self::Object)
         -> Option<(Affine3A, impl Iterator<Item = &BmsNavMesh>)>;
+
+    /// Whether nobody comes onto the object from beside it, such as the shut gate of a
+    /// fortress. Who is on it may leave. The mesh says neither [V PK2].
+    fn is_shut(&self, _object: Self::Object) -> bool {
+        false
+    }
 
     /// The circles nobody walks into. Only dungeons have them, none more than
     /// 14.
@@ -290,7 +296,8 @@ impl<M: NavMeshes> Walk<'_, M> {
             .any(|object| self.blocked_edge_crossed(object, from, to_xz, standing_on.is_none()))
     }
 
-    /// Does the step cross one of this object's *blocked* edges? Object-local
+    /// Does the step cross one of this object's *blocked* edges, or the outline of
+    /// one that [is shut](NavMeshes::is_shut) from outside? Object-local
     /// throughout: the instance transform's X mirror would invert side tests
     /// done in world space.
     fn blocked_edge_crossed(
@@ -307,6 +314,7 @@ impl<M: NavMeshes> Walk<'_, M> {
         let a = inverse.transform_point3(from);
         let b = inverse.transform_point3(Vec3::new(to_xz.x, from.y, to_xz.y));
         let (a, b) = (Vec2::new(a.x, a.z), Vec2::new(b.x, b.z));
+        let is_shut = self.0.is_shut(object);
 
         for nav in meshes {
             let pad = 5.0;
@@ -320,7 +328,7 @@ impl<M: NavMeshes> Walk<'_, M> {
             }
 
             for (edge, is_outline) in nav.edges_near(a, b) {
-                if !edge.flag.is_blocked() {
+                if !edge.flag.is_blocked() && !(is_shut && is_outline) {
                     continue;
                 }
                 let v0 = nav.vertices[edge.src_vertex as usize].position;
@@ -331,10 +339,15 @@ impl<M: NavMeshes> Walk<'_, M> {
                     dst: Vec2::new(v1.x, v1.z),
                     flag: &edge.flag,
                 };
+                let is_stopped = match classify_crossing(a, b, &probe) {
+                    Some(EdgeCross::Blocked) => true,
+                    Some(EdgeCross::Passable) => is_outside(nav, edge, &probe, a),
+                    None => false,
+                };
                 // A wall inside an object holds only on the mover's own storey,
                 // and so does the outline for a mover on another object: a
                 // bridge deck doesn't block the one beneath it.
-                if classify_crossing(a, b, &probe) == Some(EdgeCross::Blocked)
+                if is_stopped
                     && (on_terrain && is_outline
                         || on_movers_storey(&transform, v0, v1, a, b, from.y))
                 {
@@ -887,6 +900,17 @@ fn on_movers_storey(
     let u = edge_param(a, b, v0.xz(), v1.xz());
     let edge_y = transform.transform_point3(v0.lerp(v1, u)).y;
     (edge_y - mover_y).abs() <= OBJECT_BLOCK_Y_BAND
+}
+
+/// Whether `a` lies on the outer side of the outline `edge`, `probe` in the plane. Only its
+/// inner side has a cell, whose corners the line of the edge does not part.
+fn is_outside(nav: &BmsNavMesh, edge: &NavEdge, probe: &EdgeProbe, a: Vec2) -> bool {
+    let cell = nav.cells.get(usize::from(edge.src_cell.min(edge.dst_cell)));
+    let side = |at: Vec2| side_of(probe.src, probe.dst, at);
+    let corner = |vertex: u16| nav.vertices[usize::from(vertex)].position.xz();
+    // The two corners on the edge itself count nothing.
+    let inner = |cell: &NavCell| cell.vertices.map(corner).map(side).iter().sum::<f32>();
+    cell.is_some_and(|cell| inner(cell) * side(a) < 0.0)
 }
 
 /// The triangles a downward probe from `origin` along `dir` (object-local)
