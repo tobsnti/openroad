@@ -45,15 +45,14 @@ pub struct CosEntity {
     pub owner_uid: Option<u32>,
 }
 
-/// Whether an entity takes the **character** interaction path — shift-gated
-/// hover, no dialog — rather than the NPC one.
+/// Whether an entity takes the **character** interaction path, which has no
+/// dialog, rather than the NPC one.
 ///
 /// A COS is an NPC to the pipelines that move and label it, and a character to
 /// the player pointing at it. Reading `RemoteEntity::Npc` alone therefore gave
-/// a pet the talk cursor, made it hoverable without Shift, and opened a
-/// shopkeeper dialog on click. The rule lives here, in one place, because it is
-/// asked at four unrelated call sites (cursor, hover, click, target window) and
-/// four copies of `Has<CosEntity>` would drift apart.
+/// a pet the talk cursor and opened a shopkeeper dialog on click. The rule lives
+/// here, in one place, because it is asked at three unrelated call sites (cursor,
+/// click, target window) and three copies of `Has<CosEntity>` would drift apart.
 ///
 /// This subsumes the narrower carve-out the click path used to carry, which
 /// exempted only the COS you were *riding* — a pet standing next to you still
@@ -650,8 +649,8 @@ mod test {
     const PLAYER_UID: u32 = 42;
 
     /// The defect: a COS spawns as `RemoteEntity::Npc`, so every site that read
-    /// that alone gave a pet the talk cursor, hover without Shift, and a
-    /// shopkeeper dialog on click. One rule, asked at four call sites.
+    /// that alone gave a pet the talk cursor and a shopkeeper dialog on click.
+    /// One rule, asked at three call sites.
     #[test]
     fn a_cos_takes_the_character_path_and_a_real_npc_does_not() {
         // the whole point: same kind, opposite answers
