@@ -1,0 +1,250 @@
+//! `swarm`: bots that log in to a server on this machine and stand in its world.
+//!
+//! Idea: a second player used to be a whole client; a bot is a program that
+//! speaks the protocol (`link.rs`), logs in like a client (`bot.rs`) and then
+//! does what a scene says (`scene.rs`). The bots are programs, not players.
+//!
+//! ```text
+//! swarm run --welt <fixture.json> [--bots N] [--verhalten platz | --scene FILE]
+//!           [--host 127.0.0.1] [--port 4011] [--first K] [--prefix schwarm]
+//!           [--hold SECONDS] [--pause-ms 50]
+//! ```
+//! It logs in the accounts of the world file the server got (`accounts.rs`), one
+//! every `--pause-ms` (20 a second: the handshake has a time limit), lets them
+//! act for `--hold` seconds after the last one and prints one line a second:
+//! bots in the world, failures, packets in and out. A SIGTERM ends it.
+
+mod accounts;
+mod bot;
+mod link;
+mod probe;
+mod scene;
+
+use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use accounts::Account;
+use bot::{Bot, Timings};
+use scene::Scene;
+
+/// The scenes that come with the program, by the name `--verhalten` takes.
+const SCENES: [(&str, &str); 1] = [("platz", include_str!("../szenen/platz.toml"))];
+
+#[derive(Default)]
+struct Stats {
+    in_world: AtomicU64,
+    failed: AtomicU64,
+    packets_in: AtomicU64,
+    packets_out: AtomicU64,
+    actions: Mutex<[u64; 5]>,
+    timings: Mutex<Vec<Timings>>,
+    failures: Mutex<Vec<String>>,
+    /// Bots that are in the world or gave up on the way in.
+    settled: AtomicU64,
+    /// When the last of them settled: the clock of a scene that starts `ready`.
+    ready_at: Mutex<Option<Instant>>,
+}
+
+struct Options {
+    address: SocketAddr,
+    accounts: Vec<Account>,
+    hold: Duration,
+    pause: Duration,
+    scene: Scene,
+}
+
+fn options(args: &[String]) -> Result<Options, String> {
+    let mut host: IpAddr = "127.0.0.1".parse().expect("a literal");
+    let (mut port, mut bots, mut first, mut hold, mut pause) =
+        (4011u16, 1usize, 0usize, 10u64, 50u64);
+    let (mut welt, mut prefix) = (None, "schwarm".to_owned());
+    let mut scene = SCENES[0].1.to_owned();
+    let mut it = args.iter();
+    while let Some(flag) = it.next() {
+        let value = it.next().ok_or(format!("{flag} needs a value"))?;
+        let bad = |_| format!("{flag}: {value} is no number");
+        match flag.as_str() {
+            "--host" => {
+                host = value
+                    .parse()
+                    .map_err(|_| format!("--host: {value} is no address"))?
+            }
+            "--port" => port = value.parse().map_err(bad)?,
+            "--bots" => bots = value.parse().map_err(bad)?,
+            "--first" => first = value.parse().map_err(bad)?,
+            "--hold" => hold = value.parse().map_err(bad)?,
+            "--pause-ms" => pause = value.parse().map_err(bad)?,
+            "--welt" => welt = Some(value.clone()),
+            "--prefix" => prefix = value.clone(),
+            "--verhalten" => {
+                let known = SCENES.iter().find(|(name, _)| name == value);
+                scene = known
+                    .ok_or(format!(
+                        "--verhalten: {value} is not one of the built-in scenes"
+                    ))?
+                    .1
+                    .to_owned();
+            }
+            "--scene" => {
+                scene = std::fs::read_to_string(value).map_err(|e| format!("{value}: {e}"))?
+            }
+            _ => return Err(format!("unknown flag {flag}")),
+        }
+    }
+    let welt = welt.ok_or("--welt <fixture.json> is needed: the accounts come from it")?;
+    let text = std::fs::read_to_string(&welt).map_err(|e| format!("{welt}: {e}"))?;
+    let fixture = serde_json::from_str(&text).map_err(|e| format!("{welt}: {e}"))?;
+    let all = accounts::from_fixture(&fixture, &prefix)?;
+    let accounts: Vec<Account> = all.into_iter().skip(first).take(bots).collect();
+    if accounts.len() < bots {
+        return Err(format!(
+            "{welt} has {} accounts named {prefix}* from #{first} on, not {bots}",
+            accounts.len()
+        ));
+    }
+    Ok(Options {
+        address: SocketAddr::new(host, port),
+        accounts,
+        hold: Duration::from_secs(hold),
+        pause: Duration::from_millis(pause),
+        scene: Scene::parse(&scene)?,
+    })
+}
+
+fn fail(stats: &Stats, who: &str, why: String) {
+    stats
+        .failures
+        .lock()
+        .expect("failures")
+        .push(format!("{who}: {why}"));
+}
+
+/// A bot is in the world or has given up; the last one to settle announces `bereit`.
+fn settle(stats: &Stats, total: usize) {
+    if stats.settled.fetch_add(1, Ordering::SeqCst) + 1 == total as u64 {
+        *stats.ready_at.lock().expect("ready_at") = Some(Instant::now());
+        println!("bereit {}", stats.in_world.load(Ordering::SeqCst));
+    }
+}
+
+fn run_bot(number: usize, options: &Options, stats: &Stats, until: Instant) {
+    let account = &options.accounts[number];
+    let total = options.accounts.len();
+    let scene = &options.scene;
+    let mut bot = match Bot::enter(options.address, account, number, scene) {
+        Ok(bot) => bot,
+        Err(why) => {
+            stats.failed.fetch_add(1, Ordering::Relaxed);
+            fail(stats, &account.user, why);
+            return settle(stats, total);
+        }
+    };
+    stats.in_world.fetch_add(1, Ordering::SeqCst);
+    stats.timings.lock().expect("timings").push(bot.timings);
+    if let Err(why) = bot.start(scene) {
+        fail(stats, &bot.name, why);
+    }
+    settle(stats, total);
+    let beats = scene.weights.total() > 0;
+    let (mut counted, mut next_act) = ((0, 0), Instant::now());
+    while Instant::now() < until {
+        let now = Instant::now();
+        let ready = *stats.ready_at.lock().expect("ready_at");
+        if let Err(why) = bot
+            .play_probe(now)
+            .and_then(|()| bot.play_script(now, scene, ready))
+        {
+            fail(stats, &bot.name, why);
+        }
+        if beats && now >= next_act {
+            match bot.act(scene) {
+                Ok(action) => stats.actions.lock().expect("actions")[action as usize] += 1,
+                Err(why) => fail(stats, &bot.name, why),
+            }
+            let beat = scene.beat_ms * 2 / 3;
+            next_act = Instant::now() + Duration::from_millis(beat + bot.jitter(beat));
+        }
+        if let Err(why) = bot.listen(Duration::from_millis(100)) {
+            stats.in_world.fetch_sub(1, Ordering::Relaxed);
+            stats.failed.fetch_add(1, Ordering::Relaxed);
+            return fail(stats, &bot.name, why);
+        }
+        let now = (bot.link.received, bot.link.sent);
+        stats
+            .packets_in
+            .fetch_add(now.0 - counted.0, Ordering::Relaxed);
+        stats
+            .packets_out
+            .fetch_add(now.1 - counted.1, Ordering::Relaxed);
+        counted = now;
+    }
+    let _ = bot.number();
+}
+
+fn run(options: Options) {
+    let stats = Arc::new(Stats::default());
+    let options = Arc::new(options);
+    let bots = options.accounts.len();
+    let until = Instant::now() + options.pause * bots as u32 + options.hold;
+    let started = Instant::now();
+    let report = {
+        let stats = Arc::clone(&stats);
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(1));
+            println!(
+                "t={} in_world={} failed={} packets_in={} packets_out={}",
+                started.elapsed().as_secs(),
+                stats.in_world.load(Ordering::Relaxed),
+                stats.failed.load(Ordering::Relaxed),
+                stats.packets_in.load(Ordering::Relaxed),
+                stats.packets_out.load(Ordering::Relaxed),
+            );
+        })
+    };
+    let mut threads = Vec::new();
+    for number in 0..bots {
+        let (stats, options) = (Arc::clone(&stats), Arc::clone(&options));
+        threads.push(std::thread::spawn(move || {
+            run_bot(number, &options, &stats, until)
+        }));
+        std::thread::sleep(options.pause);
+    }
+    for thread in threads {
+        let _ = thread.join();
+    }
+    let _ = report;
+    for failure in stats.failures.lock().expect("failures").iter().take(10) {
+        println!("failed: {failure}");
+    }
+    let [stand, walk, sit, say, emote] = *stats.actions.lock().expect("actions");
+    println!("actions: stand {stand} walk {walk} sit {sit} say {say} emote {emote}");
+    let timings = stats.timings.lock().expect("timings");
+    let ms = |pick: fn(&Timings) -> Duration| {
+        let mut all: Vec<u128> = timings.iter().map(|t| pick(t).as_millis()).collect();
+        all.sort_unstable();
+        let at = |i: usize| all.get(i).copied().unwrap_or(0);
+        (at(0), at(all.len() / 2), at(all.len().saturating_sub(1)))
+    };
+    let (g, a, j) = (ms(|t| t.gateway), ms(|t| t.agent), ms(|t| t.join));
+    println!("log-in ms (min/median/max): gateway {g:?} agent {a:?} join {j:?}");
+    std::process::exit(i32::from(stats.failed.load(Ordering::Relaxed) > 0));
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("run") => match options(&args[1..]) {
+            Ok(options) => run(options),
+            Err(why) => {
+                eprintln!("swarm: {why}");
+                std::process::exit(2);
+            }
+        },
+        _ => {
+            eprintln!("usage: swarm run --welt <fixture.json> [--bots N] [--verhalten platz | --scene FILE] [--host H] [--port P] [--first K] [--prefix P] [--hold S] [--pause-ms MS]");
+            std::process::exit(2);
+        }
+    }
+}

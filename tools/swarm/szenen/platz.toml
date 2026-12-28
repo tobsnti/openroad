@@ -1,0 +1,18 @@
+# Jangan's square: the bots gather in front of the gate and walk about.
+# The place is where the test bench puts the character (`orte.stadt` of startwelt.json).
+name = "platz"
+region = 25000
+x = 969
+y = 0
+z = 1419
+radius = 150
+beat_ms = 2500
+say = ["Hello", "Anyone here?", "Selling potions", "Looking for a party", "LOL"]
+emotes = [1, 2, 3, 4]
+
+[weights]
+stand = 4
+walk = 8
+sit = 1
+say = 1
+emote = 1
