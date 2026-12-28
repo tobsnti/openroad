@@ -272,11 +272,7 @@ pub fn sync_quest_reward_window(
     }
     let speech = tables.speech_text.get(&state.text).unwrap_or(&state.text);
     let picked = state.selected.filter(|_| rewards.choose_one(quest));
-    let font = TextFont {
-        font: fonts.nine.clone().into(),
-        font_size: FontSize::Px(9.0),
-        ..default()
-    };
+    let font = TextFont::from(fonts.nine.clone());
 
     // The file counts from the corner of the window, not from its content.
     let mut open = vec![(window.root, &layout.windows[0].root[0])];

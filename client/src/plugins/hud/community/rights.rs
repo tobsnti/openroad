@@ -23,9 +23,7 @@ use crate::assets::resinfo::interface_text::InterfaceTextAsset;
 use crate::assets::FontAssets;
 use crate::plugins::hud::community::guild::GuildPane;
 use crate::plugins::hud::community::members::PAGE_FILE;
-use crate::plugins::hud::community::page::{
-    race_mark, scroll_by_wheel, small_font, spawn_row, spawn_tree,
-};
+use crate::plugins::hud::community::page::{race_mark, scroll_by_wheel, spawn_row, spawn_tree};
 use crate::plugins::hud::layout::{control, control_rect, section_with, HudLayouts};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::hud_scale;
@@ -150,7 +148,7 @@ pub fn update_guild_rights(
 
     let s = hud_scale();
     let ui_strings = &tables.ui_strings;
-    let font = small_font(&fonts);
+    let font = TextFont::from(fonts.two.clone());
     let scrolled = lists.iter().next().cloned().unwrap_or_default();
     commands.entity(host).despawn_related::<Children>();
     let place = spawn_tree(

@@ -67,6 +67,7 @@ pub mod minimap;
 pub mod modal_dialog;
 pub mod nameplates;
 pub mod npc_dialog;
+pub mod page_spin;
 pub mod page_strip;
 pub mod party;
 pub mod party_matching;
@@ -91,6 +92,7 @@ pub mod system_message;
 pub mod target_menu;
 pub mod target_window;
 pub mod toast;
+pub mod tooltip_look;
 pub mod ui_parking;
 pub mod unavailable;
 pub mod underbar;
@@ -98,6 +100,7 @@ pub mod window_order;
 pub mod window_positions;
 pub mod world_anchor;
 pub mod world_map;
+pub mod worn_gear;
 
 use bevy::prelude::*;
 
@@ -215,7 +218,9 @@ impl Plugin for HudPlugin {
                 academy::AcademyPlugin,
                 combo_box::ComboBoxPlugin,
                 consignment::ConsignmentPlugin,
+                page_spin::PageSpinPlugin,
                 page_strip::PageStripPlugin,
+                worn_gear::WornGearPlugin,
             ),
             (
                 // What serves all windows and is none itself.
@@ -240,6 +245,8 @@ impl Plugin for HudPlugin {
                 layout::HudLayoutPlugin,
                 // The bars of the lists that scroll.
                 scroll_bar::ScrollBarPlugin,
+                // The one tooltip's layer, font and colour.
+                tooltip_look::TooltipLookPlugin,
                 // Opens and closes the windows built from data alone.
                 sro_ui::windows::WindowServicePlugin::<crate::plugins::textdata::Tables>::default(),
             ),

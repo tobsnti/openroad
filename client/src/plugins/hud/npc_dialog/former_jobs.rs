@@ -161,7 +161,7 @@ fn spawn_row(
 }
 
 /// How much of the experience `to_next` rank the player has, for the gauge and in words.
-fn share(progress: &JobProgress, to_next: Option<u32>) -> (f32, String) {
+pub(super) fn share(progress: &JobProgress, to_next: Option<u32>) -> (f32, String) {
     if progress.level >= MAX_JOB_RANK {
         return (1.0, "100%".into());
     }

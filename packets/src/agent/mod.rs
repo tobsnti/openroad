@@ -1,4 +1,5 @@
 pub mod academy;
+pub mod academy_match;
 pub mod alchemy;
 pub mod barena;
 pub mod cape;
@@ -41,6 +42,7 @@ use sro_macro_derive::*;
 
 pub mod prelude {
     pub use crate::agent::academy::*;
+    pub use crate::agent::academy_match::*;
     pub use crate::agent::alchemy::*;
     pub use crate::agent::barena::*;
     pub use crate::agent::cape::*;

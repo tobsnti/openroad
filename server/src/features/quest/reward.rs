@@ -10,6 +10,7 @@ use super::{quest, text, Text};
 use crate::features::inventory::api::{give, tell_gold};
 use crate::features::progress::api::{gain, gain_skill_points};
 use crate::registrar::{Phases, Registrar};
+use crate::store::Item;
 use crate::talk;
 use crate::world::{Reason, SessionId, World};
 
@@ -83,7 +84,7 @@ fn pay(world: &mut World, uid: u32, npc: u32, request: &QuestRewardRequest) -> R
     let items = quest.items.clone();
     hand_in(world, uid, &gathered);
     for (item, count) in items {
-        give(world, uid, item, count).expect("there is room");
+        give(world, uid, Item::new(0, item, count)).expect("there is room");
     }
     gain(world, uid, npc, exp, skill_exp);
     let player = world.player_mut(uid).ok_or(NO_SUCH_QUEST)?;

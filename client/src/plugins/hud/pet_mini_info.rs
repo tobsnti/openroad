@@ -26,10 +26,10 @@ use bevy::prelude::*;
 use crate::assets::FontAssets;
 use crate::plugins::cos::ActiveCosList;
 use crate::plugins::hud::cos::state::CosState;
-use crate::plugins::hud::game_window::abs_node;
+use crate::plugins::hud::game_window::{abs_node, text_line};
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
 use crate::plugins::hud::player_mini_info::PlayerMiniInfoRoot;
-use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::net::entities::{EntityVitals, NetworkEntities};
 use crate::plugins::textdata::Tables;
 
@@ -127,15 +127,8 @@ pub fn spawn_pet_mini_info(
                     pet.spawn((
                         PetMiniInfoName,
                         Text::new(""),
-                        TextFont {
-                            font: fonts.nine.clone().into(),
-                            font_size: FontSize::Px(text_px(8.0, s)),
-                            ..default()
-                        },
                         TextColor(NAME_COLOR),
-                        TextLayout::justify(Justify::Left),
-                        abs_node(NAME_RECT, s),
-                        Pickable::IGNORE,
+                        text_line(&fonts, 0, Justify::Left, NAME_RECT),
                     ));
                     // `GDR_PET_MINI_TXT_LEVEL` — the pet's own level off
                     // 0x30C8's growth block, with characterdata `Lvl` as the
@@ -144,15 +137,8 @@ pub fn spawn_pet_mini_info(
                     pet.spawn((
                         PetMiniInfoLevel,
                         Text::new(""),
-                        TextFont {
-                            font: fonts.nine.clone().into(),
-                            font_size: FontSize::Px(text_px(8.0, s)),
-                            ..default()
-                        },
                         TextColor(NAME_COLOR),
-                        TextLayout::justify(Justify::Right),
-                        abs_node(LEVEL_RECT, s),
-                        Pickable::IGNORE,
+                        text_line(&fonts, 0, Justify::Right, LEVEL_RECT),
                     ));
                     // Both gauges are the shared three-node CIFGauge recipe
                     // (`hud/gauge.rs`, #630): the art is never resized, the

@@ -47,7 +47,7 @@ use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::plugins::settings::options::{AudioOptions, GameOptions};
-use crate::plugins::settings::tooltip::{attach_tooltip, spawn_tooltip_line};
+use crate::plugins::settings::tooltip::attach_tooltip;
 use crate::plugins::textdata::ClientUiStrings;
 
 /// `interface\ifcommon\com_radiobutton_off.ddj` — vanilla uses the *radio*
@@ -266,10 +266,6 @@ pub(crate) fn spawn_audio_pane(
             pane, font, ui_strings, channel, index, live, &off, &on, options,
         );
     }
-
-    // Hover-help footer, spanning the channel frames' width
-    // (`ifoption_audio.txt`: `11,10,342,62`).
-    spawn_tooltip_line(pane, font, FRAME_XYWH.0, FRAME_XYWH.2);
 }
 
 /// The `CIFHScroll_Option` track. Vanilla drags a thumb; we drag the whole

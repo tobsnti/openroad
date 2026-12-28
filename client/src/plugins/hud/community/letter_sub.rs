@@ -42,13 +42,13 @@ use crate::plugins::hud::community::letter_guild::GuildLetter;
 use crate::plugins::hud::community::model::{
     CommunityPage, CommunityState, LetterSubWindow, Receivers,
 };
-use crate::plugins::hud::community::page::{caption, label_static, scroll_by_wheel};
+use crate::plugins::hud::community::page::{caption, label_static, scroll_by_wheel, text_font};
 use crate::plugins::hud::focus::{enter_pressed, EnterConsumed, HudWindow};
 use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare, tiles, BLACKSQUARE_PIECE};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{spawn_modal_frame, MODAL_SCRIM};
 use crate::plugins::hud::petition::{PendingPetition, Question};
-use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::textdata::Tables;
@@ -95,7 +95,6 @@ const WRITE_BUTTON_XS: [f32; 2] = [140.0, 228.0];
 const LONGEST_NAME: usize = 12;
 
 const LABEL_COLOR: Color = Color::srgb(0.92, 0.92, 0.92);
-const FIELD_FONT: f32 = 8.0;
 
 // --- Markers ----------------------------------------------------------------
 
@@ -173,11 +172,7 @@ pub fn apply_letter_sub_window(
         return;
     };
     let s = hud_scale();
-    let font = TextFont {
-        font: fonts.two.clone().into(),
-        font_size: FontSize::Px(text_px(FIELD_FONT, s)),
-        ..default()
-    };
+    let font = text_font(&fonts, s);
     let button_style = ImageButtonStyle {
         normal: asset_server.load("media://interface/ifcommon/com_button.ddj"),
         hover: asset_server.load("media://interface/ifcommon/com_button_focus.ddj"),

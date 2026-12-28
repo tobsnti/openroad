@@ -1,89 +1,37 @@
-//! Zone-entry region banner (`GDR_REGION_INFO_VIEW:CIFRegionView`, id 83 —
-//! `resinfo/ginterface.txt:104`, live behind `EUROPE_SYSTEM`, `define.txt:7`).
-//!
-//! Idea: the original shows a decorative plate (`interface/game/area_deco.ddj`,
-//! 708x104 ARGB8888) carrying three `CIFStatic` lines — region name,
-//! description, level range — for a moment after the player crosses into a new
-//! region. Two thirds of the widget's geometry is unusable, so this module
-//! transcribes only what the data actually says and marks the rest:
-//!
-//! * The parent `Rect="981,282,32,192"` in `ginterface.txt` is **not**
-//!   geometry: it is byte-identical to the dead `#ifdef EVENT_FESTIVAL` block
-//!   above it (`:92`), and a 32px-wide box cannot hold 655px children. It is
-//!   editor scratch, the same hazard class as `Color=`, and is deliberately not
-//!   consumed here.
-//! * All three children are authored at `Rect="0,0,w,h"` — same origin, fully
-//!   overlapping — so their *sizes* are data and their *placement* is code-side
-//!   in the original too. The stacked layout and the screen anchor below are
-//!   therefore openroad decisions, labelled as such.
-//!
-//! What IS data and is used verbatim: the three control sizes, their `FontColor`
-//! (ARGB) and `HAlign`, the plate's native art size, and the region name from
-//! `textdata/textzonename.txt` (the same table the minimap's area label binds).
-//! The description and level-range lines have **no known source** — no per-region
-//! text column exists in `refregion.txt`, `regioninfo.txt`, `regioncode.txt` or
-//! `textzonename.txt`, and the only Lv-range strings belong to the world-map
-//! Area tab — so they stay empty rather than invented
-//! (`docs/re/ui/region-banner.md` §9).
-//!
-//! The dwell time is code-side in the original as well; it is a config knob
-//! (`hud.region_banner_seconds`, 0 disables the banner) so the non-original
-//! choice is not baked in. The name is also logged, so a transient overlay is
-//! never the only announcement of a zone change.
+//! The name of a part of the world, when the player comes into it
+//! (`GDR_REGION_INFO_VIEW:CIFRegionView`): the name, a sentence about the part and
+//! the levels of its monsters on a dark band. Fonts and colours are those of
+//! `resinfo/ifregionview.txt`; where the lines stand and how the band comes and
+//! goes the original has in code [F OpenVSRO, e404152d5]. In a fortress town its
+//! third line names the guild that holds the fortress; ours does not yet.
 
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
+use sro_ui::node::text_px;
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::minimap::MinimapDungeonContext;
+use crate::plugins::hud::modal_dialog::plate_node;
+use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
 use crate::plugins::world_origin::WorldOrigin;
 use crate::util::region::{region_id, REGION_SIZE};
 
-const BANNER_DDJ: &str = "media://interface/game/area_deco.ddj";
+/// It comes and goes in half a second.
+const FADE_SECONDS: f32 = 0.5;
 
-/// `area_deco.ddj`, drawn at its native size (708x104, ARGB8888).
-const PLATE: (f32, f32) = (708.0, 104.0);
+/// The band, for as many seconds as it has been there.
+#[derive(Component, Default)]
+pub struct RegionBanner(f32);
 
-/// `GDR_STA_REGIONNAME` `Rect="0,0,655,29"`, `FontColor="255,61,253,255"`
-/// (ARGB), `HAlign=0` (left) — `resinfo/ifregionview.txt:5`.
-const NAME_SIZE: (f32, f32) = (655.0, 29.0);
-const NAME_COLOR: Color = Color::srgb_u8(61, 253, 255);
-/// `GDR_STA_REGIONEXPLAIN` `Rect="0,0,691,13"`, white, `HAlign=1` (centered).
-const EXPLAIN_SIZE: (f32, f32) = (691.0, 13.0);
-/// `GDR_STA_LVEXPLAIN` `Rect="0,0,427,11"`, `FontColor="255,255,255,92"`,
-/// `HAlign=1`.
-const LV_SIZE: (f32, f32) = (427.0, 11.0);
-const LV_COLOR: Color = Color::srgb_u8(255, 255, 92);
-
-/// Font sizes from the only font-index legend in the data —
-/// `server_dep/silkroad/event/event_interface.txt:2`
-/// (`//titlefont : 0 = "9", 1 = "8", 2 = "12", 3 = "11", 4 = "15"`) read as
-/// point sizes, which is [S], not [V]: the resinfo `FontIndex` -> face mapping
-/// is a lane-wide UNKNOWN. The three controls carry FontIndex 4 / 3 / 1.
-const NAME_FONT: f32 = 15.0;
-const EXPLAIN_FONT: f32 = 11.0;
-const LV_FONT: f32 = 8.0;
-
-/// Screen anchor — an **openroad decision**, not data (see the module note):
-/// the plate is centered horizontally and hangs this far below the top edge,
-/// clear of the mini-info panel and the minimap.
-const BANNER_TOP: f32 = 96.0;
-
-#[derive(Component)]
-pub struct RegionBannerRoot;
-
-/// Which region the banner last announced, and how long the current banner has
-/// left. `None` until the first region is seen — entering the world does not
-/// announce the starting region twice.
+/// The part of the world whose name came up last. Many regions are one part, and
+/// the name comes with another part, not with every region.
 #[derive(Resource, Default)]
-pub struct RegionBannerState {
-    pub current: Option<u16>,
-    pub remaining: f32,
-}
+pub struct RegionBannerState(Option<String>);
 
 /// Overworld region id for an SRO-space position. The gate is the 256x128
 /// sector grid, so this only ever hands [`region_id`] an overworld pair.
@@ -96,10 +44,8 @@ pub fn overworld_region_id(sro_x: f32, sro_z: f32) -> Option<u16> {
     Some(region_id(xsec as u8, zsec as u8))
 }
 
-/// Detect the region change and spawn / expire the banner.
 #[allow(clippy::too_many_arguments)]
 pub fn update_region_banner(
-    time: Res<Time>,
     config: Res<ClientConfig>,
     origin: Res<WorldOrigin>,
     tables: Res<Tables>,
@@ -108,16 +54,13 @@ pub fn update_region_banner(
     dungeon: Option<Res<MinimapDungeonContext>>,
     player: Query<&Transform, With<Player>>,
     cameras: Query<Entity, With<Camera2d>>,
-    roots: Query<Entity, With<RegionBannerRoot>>,
+    banners: Query<Entity, With<RegionBanner>>,
     mut state: ResMut<RegionBannerState>,
     mut commands: Commands,
 ) {
-    let zone_names = &tables.zone_names;
-    let dwell = config.hud.region_banner_seconds;
-    if dwell <= 0.0 {
+    if config.hud.region_banner_seconds <= 0.0 {
         return;
     }
-
     let region = match &dungeon {
         Some(ctx) => Some(ctx.region_id),
         None => player.single().ok().and_then(|tf| {
@@ -125,32 +68,21 @@ pub fn update_region_banner(
             overworld_region_id(-sro.x, sro.z)
         }),
     };
-
-    if let Some(region) = region.filter(|region| state.current != Some(*region)) {
-        state.current = Some(region);
-        // An unnamed region announces nothing: textzonename covers 602 of the
-        // grid, and a blank plate would be worse than no plate.
-        if let Some(name) = zone_names.name(region).filter(|name| !name.is_empty()) {
-            // WCAG: the overlay is transient, so the log carries it too.
-            info!("entered region {region}: {name}");
-            for root in roots.iter() {
-                commands.entity(root).despawn();
-            }
-            if let Some(camera) = cameras.iter().next() {
-                spawn_banner(&mut commands, camera, &asset_server, &fonts, name);
-                state.remaining = dwell;
-            }
-        }
+    let (Some(region), Some(camera)) = (region, cameras.iter().next()) else {
+        return;
+    };
+    let title = tables.region_titles.of(region);
+    if state.0.as_deref() == title.map(|(part, _)| part) {
+        return;
     }
-
-    if state.remaining > 0.0 {
-        state.remaining -= time.delta_secs();
-        if state.remaining <= 0.0 {
-            state.remaining = 0.0;
-            for root in roots.iter() {
-                commands.entity(root).despawn();
-            }
+    state.0 = title.map(|(part, _)| part.to_owned());
+    if let Some((_, lines)) = title {
+        // WCAG: the band goes away, so the log has the name too.
+        info!("entered region {region}: {}", lines[0]);
+        for banner in &banners {
+            commands.entity(banner).despawn();
         }
+        spawn_banner(&mut commands, camera, &asset_server, &fonts, lines);
     }
 }
 
@@ -159,140 +91,202 @@ fn spawn_banner(
     camera: Entity,
     asset_server: &AssetServer,
     fonts: &FontAssets,
-    name: &str,
+    lines: &[String; 3],
 ) {
-    // The three statics are stacked inside the plate instead of sharing the
-    // authored 0,0 origin (see the module note); their sizes are the data's.
-    let name_top = (PLATE.1 - NAME_SIZE.1 - EXPLAIN_SIZE.1 - LV_SIZE.1) / 2.0;
+    let s = hud_scale();
+    let band = Node {
+        left: percent(50),
+        margin: UiRect::left(px(-372.0 * s)),
+        ..plate_node((0.0, 95.0, 744.0, 104.0))
+    };
+    let art = ImageNode {
+        image: asset_server.load("media://interface/game/area_deco.ddj"),
+        image_mode: NodeImageMode::Stretch,
+        color: Color::WHITE.with_alpha(0.0),
+        ..default()
+    };
+    // the name is written one and a half times as big as its font
+    let looks = [
+        ((0.0, 16.0, 744.0, 35.0), 1.5 * font_index_px(4)),
+        ((29.0, 61.0, 691.0, 13.0), font_index_px(3)),
+        ((158.0, 82.0, 427.0, 11.0), font_index_px(1)),
+    ];
+    let colors = [
+        Color::srgb_u8(61, 253, 255),
+        Color::WHITE,
+        Color::srgb_u8(255, 255, 92),
+    ];
+    let weights = [FontWeight::BOLD, FontWeight::NORMAL, FontWeight::NORMAL];
     commands
         .spawn((
-            RegionBannerRoot,
+            RegionBanner::default(),
             Name::from("Region Banner"),
-            Node {
-                position_type: PositionType::Absolute,
-                top: Val::Px(BANNER_TOP),
-                left: Val::Percent(50.0),
-                margin: UiRect::left(Val::Px(-PLATE.0 / 2.0)),
-                width: Val::Px(PLATE.0),
-                height: Val::Px(PLATE.1),
-                ..default()
-            },
-            ImageNode {
-                image: asset_server.load(BANNER_DDJ),
-                image_mode: NodeImageMode::Stretch,
-                ..default()
-            },
+            band,
+            art,
             layer::NOTICE,
             Pickable::IGNORE,
             UiTargetCamera(camera),
         ))
-        .with_children(|plate| {
-            // GDR_STA_REGIONNAME — HAlign 0, left-aligned in its slot
-            plate.spawn(banner_line(
-                name.to_string(),
-                fonts.nine.clone(),
-                NAME_FONT,
-                NAME_COLOR,
-                NAME_SIZE,
-                name_top,
-                Justify::Left,
-            ));
-            // GDR_STA_REGIONEXPLAIN — no known text source, left empty
-            plate.spawn(banner_line(
-                String::new(),
-                fonts.nine.clone(),
-                EXPLAIN_FONT,
-                Color::WHITE,
-                EXPLAIN_SIZE,
-                name_top + NAME_SIZE.1,
-                Justify::Center,
-            ));
-            // GDR_STA_LVEXPLAIN — no known per-region level table, left empty
-            plate.spawn(banner_line(
-                String::new(),
-                fonts.nine.clone(),
-                LV_FONT,
-                LV_COLOR,
-                LV_SIZE,
-                name_top + NAME_SIZE.1 + EXPLAIN_SIZE.1,
-                Justify::Center,
-            ));
+        .with_children(|band| {
+            for (line, text) in lines.iter().enumerate() {
+                let (rect, size) = looks[line];
+                // a sentence longer than its box sticks out on both sides
+                let place = Node {
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..plate_node(rect)
+                };
+                let words = (
+                    Text(text.clone()),
+                    TextFont {
+                        font: fonts.nine.clone().into(),
+                        font_size: FontSize::Px(text_px(size, s)),
+                        weight: weights[line],
+                        ..default()
+                    },
+                    TextColor(colors[line].with_alpha(0.0)),
+                    TextShadow {
+                        offset: Vec2::splat(s),
+                        color: Color::BLACK.with_alpha(0.0),
+                    },
+                    TextLayout::no_wrap(),
+                    Pickable::IGNORE,
+                );
+                band.spawn((place, Pickable::IGNORE)).with_child(words);
+            }
         });
 }
 
-fn banner_line(
-    text: String,
-    font: Handle<Font>,
-    font_size: f32,
-    color: Color,
-    size: (f32, f32),
-    top: f32,
-    justify: Justify,
-) -> impl Bundle {
-    (
-        Text(text),
-        TextFont {
-            font: font.into(),
-            font_size: FontSize::Px(font_size),
-            ..default()
-        },
-        TextColor(color),
-        TextLayout::justify(justify),
-        Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px((PLATE.0 - size.0) / 2.0),
-            top: Val::Px(top),
-            width: Val::Px(size.0),
-            height: Val::Px(size.1),
-            ..default()
-        },
-        Pickable::IGNORE,
-    )
+/// How much of the band there is to see `age` seconds after it came, `None` once
+/// it is gone. The time it stays counts from its coming.
+fn opacity(age: f32, stays: f32) -> Option<f32> {
+    if age < stays {
+        return Some((age / FADE_SECONDS).min(1.0));
+    }
+    let left = 1.0 - (age - stays) / FADE_SECONDS;
+    (left > 0.0).then_some(left)
+}
+
+pub fn fade_region_banner(
+    time: Res<Time>,
+    config: Res<ClientConfig>,
+    mut banners: Query<(Entity, &mut RegionBanner, &mut ImageNode)>,
+    children: Query<&Children>,
+    mut words: Query<(&mut TextColor, &mut TextShadow)>,
+    mut commands: Commands,
+) {
+    for (banner, mut age, mut art) in &mut banners {
+        age.0 += time.delta_secs();
+        let Some(opacity) = opacity(age.0, config.hud.region_banner_seconds) else {
+            commands.entity(banner).despawn();
+            continue;
+        };
+        art.color.set_alpha(opacity);
+        for part in children.iter_descendants(banner) {
+            if let Ok((mut color, mut shadow)) = words.get_mut(part) {
+                color.0.set_alpha(opacity);
+                shadow.color.set_alpha(opacity);
+            }
+        }
+    }
 }
 
 pub fn cleanup_region_banner(
     mut commands: Commands,
-    roots: Query<Entity, With<RegionBannerRoot>>,
+    banners: Query<Entity, With<RegionBanner>>,
     mut state: ResMut<RegionBannerState>,
 ) {
-    for root in roots.iter() {
-        commands.entity(root).despawn();
+    for banner in banners.iter() {
+        commands.entity(banner).despawn();
     }
     *state = RegionBannerState::default();
 }
 
 #[cfg(test)]
 mod test {
-    use super::*;
+    use bevy::ui::UiGlobalTransform;
 
-    /// The parent rect in `ginterface.txt` is a copy of the dead
-    /// `EVENT_FESTIVAL` block's (`:92`), so nothing in this module may be
-    /// derived from it. Pin the plate to the ART size instead — the widget's
-    /// only trustworthy extent.
-    #[test]
-    fn the_dead_parent_rect_is_not_consumed() {
-        assert_eq!(PLATE, (708.0, 104.0), "area_deco.ddj's native size");
-        // 981,282,32,192 must not appear as geometry anywhere here.
-        assert_ne!(PLATE, (32.0, 192.0));
-        assert_ne!(BANNER_TOP, 282.0);
-        // A 32px-wide parent cannot contain the authored children; that is the
-        // arithmetic that proves the rect is scratch.
-        assert!(NAME_SIZE.0 > 32.0 && EXPLAIN_SIZE.0 > 32.0 && LV_SIZE.0 > 32.0);
+    use super::*;
+    use crate::assets::textdata::regiontitles::RegionTitles;
+    use crate::plugins::config::tests::example_config;
+    use crate::plugins::hud::window_smoke::layout_app;
+
+    const REGIONS: &str = "1\t1\tRN_CITY\t\n1\t2\tRN_CITY\t\n1\t3\tRN_WOOD\t\n1\t4\txxx\t\n";
+
+    fn stand_in(app: &mut App, region_id: u16) -> Vec<Entity> {
+        app.insert_resource(MinimapDungeonContext {
+            region_id,
+            floor: String::new(),
+            group: None,
+            floor_number: None,
+        });
+        app.update();
+        let mut banners = app
+            .world_mut()
+            .query_filtered::<Entity, With<RegionBanner>>();
+        banners.iter(app.world()).collect()
     }
 
-    /// Sizes and colours are the only usable numbers in `ifregionview.txt`
-    /// (the rects' x/y are all 0,0 — see the module note).
+    fn app() -> App {
+        let (mut app, _) = layout_app(UVec2::new(1600, 900));
+        let row = |key: &str| format!("1\t{key}\t\t\t\t\t\t\t\t{key}\n");
+        let texts = ["RN_CITY_01", "RN_CITY_02", "RN_CITY_03", "RN_WOOD_01"].map(row);
+        let region_titles = RegionTitles::parse(REGIONS, &texts.concat()).unwrap();
+        app.insert_resource(example_config())
+            .init_resource::<WorldOrigin>()
+            .init_resource::<RegionBannerState>()
+            .insert_resource(Tables {
+                region_titles,
+                ..default()
+            })
+            .insert_resource(FontAssets {
+                one: default(),
+                two: default(),
+                three: default(),
+                nine: default(),
+            })
+            .add_systems(Update, update_region_banner);
+        app
+    }
+
+    /// The name comes with another part of the world, and again on the way back
+    /// from a region that is in none.
     #[test]
-    fn control_sizes_match_the_authored_tree() {
-        assert_eq!(NAME_SIZE, (655.0, 29.0));
-        assert_eq!(EXPLAIN_SIZE, (691.0, 13.0));
-        assert_eq!(LV_SIZE, (427.0, 11.0));
-        // FontColor is ARGB: "255,61,253,255" and "255,255,255,92".
-        assert_eq!(NAME_COLOR, Color::srgb_u8(61, 253, 255));
-        assert_eq!(LV_COLOR, Color::srgb_u8(255, 255, 92));
-        // All three fit inside the plate they are drawn on.
-        assert!(EXPLAIN_SIZE.0 <= PLATE.0);
-        assert!(NAME_SIZE.1 + EXPLAIN_SIZE.1 + LV_SIZE.1 <= PLATE.1);
+    fn the_name_comes_with_the_part_not_with_the_region() {
+        let mut app = app();
+        let city = stand_in(&mut app, 1);
+        assert_eq!(city.len(), 1);
+        assert_eq!(stand_in(&mut app, 2), city, "the same part");
+        let wood = stand_in(&mut app, 3);
+        assert!(wood.len() == 1 && wood != city, "another part");
+        assert_eq!(stand_in(&mut app, 4), wood, "no part has no name");
+        assert_ne!(stand_in(&mut app, 3), wood, "back in the wood");
+    }
+
+    #[test]
+    fn the_lines_stand_where_the_original_has_them() {
+        let mut app = app();
+        let banner = stand_in(&mut app, 1)[0];
+        let world = app.world();
+        let middle = |entity| world.get::<UiGlobalTransform>(entity).unwrap().translation;
+        let s = hud_scale();
+        assert!(middle(banner).distance(Vec2::new(800.0, 147.0 * s)) < 1.0);
+        let lines = world.get::<Children>(banner).unwrap();
+        for (line, (x, y)) in lines
+            .iter()
+            .zip([(0.0, 128.5), (2.5, 162.5), (-0.5, 182.5)])
+        {
+            let words = world.get::<Children>(line).unwrap()[0];
+            let want = Vec2::new(800.0 + x * s, y * s);
+            assert!(middle(words).distance(want) < 1.5, "{:?}", middle(words));
+        }
+    }
+
+    #[test]
+    fn it_comes_and_goes_in_half_a_second() {
+        let seen = [0.0, 0.25, 0.5, 2.9, 3.25, 3.5].map(|age| opacity(age, 3.0));
+        let want = [Some(0.0), Some(0.5), Some(1.0), Some(1.0), Some(0.5), None];
+        assert_eq!(seen, want);
     }
 
     /// Region-change detection: the id must pack the way `util::region`
@@ -335,7 +329,7 @@ impl Plugin for RegionBannerPlugin {
             // offline scenes never make (#347)
             .add_systems(
                 Update,
-                update_region_banner.run_if(in_state(SceneState::GameWorld)),
+                (update_region_banner, fade_region_banner).run_if(in_state(SceneState::GameWorld)),
             );
     }
 }

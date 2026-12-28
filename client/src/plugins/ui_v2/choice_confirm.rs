@@ -35,6 +35,7 @@ use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::{box_ground, spawn_blacksquare};
 use crate::plugins::hud::layer;
@@ -193,7 +194,7 @@ pub fn sync_choice_confirm(
     let (pw, ph) = (PLATE.0, plate_height(rows));
     let text_font = TextFont {
         font: fonts.nine.clone().into(),
-        font_size: FontSize::Px(text_px(9.0, s)),
+        font_size: FontSize::Px(text_px(font_index_px(0), s)),
         ..default()
     };
     let img = |rect: (f32, f32, f32, f32), path: String| {

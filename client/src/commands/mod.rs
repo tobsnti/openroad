@@ -25,7 +25,7 @@ use bevy::prelude::{
     MeshMaterial3d, Mut, Name, Transform, Visibility, World,
 };
 
-use crate::assets::bms::{BmsAsset, LightPicture};
+use crate::assets::bms::{BmsAsset, LightPicture, MODEL_JOINT};
 use crate::assets::bmt::material::{material_label, BmtMaterialDefaults};
 use crate::assets::bmt::rim::SroRimMaterial;
 use crate::assets::bmt::sheen::SroSheenMaterial;
@@ -834,8 +834,6 @@ impl SpawnResource {
                     // there flings the skinned vertices toward the feet.
                     let mut bind = parent_mat;
                     let mut cursor = bone;
-                    // Composed edges (parent fields + child lists) so
-                    // multi-root skeletons keep their `[root]` transform;
                     // bounded so a corrupt cycle cannot spin here (#280).
                     for _ in 0..skeleton.bones.len() {
                         let Some(parent) = parent_names
@@ -931,15 +929,7 @@ impl SpawnResource {
                 // the built mesh carries joint attributes. The two must agree —
                 // see `BmsAsset::to_mesh` — so both derive from it.
                 let skinned = use_skinning && mesh.has_skinning_data();
-                let bone_names = if skinned {
-                    mesh.bone_data
-                        .as_ref()
-                        .expect("has_skinning_data")
-                        .bones
-                        .clone()
-                } else {
-                    Vec::new()
-                };
+                let bone_names = if skinned { mesh.joints() } else { Vec::new() };
 
                 let material: Handle<M> = material_for(&mesh.material);
                 // A two-sided part keeps the winding of its file: nothing culls
@@ -988,6 +978,9 @@ impl SpawnResource {
                 // and corrupt skinning, so substitute identity and keep going.
                 let build_bind_poses = || {
                     let bind_poses = bone_names.iter().map(|b| {
+                        if b == MODEL_JOINT {
+                            return Mat4::IDENTITY;
+                        }
                         bind_poses.get(b).copied().unwrap_or_else(|| {
                             warn!("no bind pose for bone {} (likely unused by this mesh); using identity", b);
                             Mat4::IDENTITY
@@ -1117,6 +1110,9 @@ impl SpawnResource {
                         // them, they have no visible effect.
                         let fallback = child.target_entity();
                         let joints = bones.iter().map(|bone| {
+                            if bone == MODEL_JOINT {
+                                return fallback;
+                            }
                             bone_entities.get(bone).copied().unwrap_or_else(|| {
                                 warn!("unresolved bone {} (likely unused by this mesh); mapping to fallback", bone);
                                 fallback

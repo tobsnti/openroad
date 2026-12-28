@@ -48,7 +48,11 @@ fn stone(slots: Vec<u8>) -> AlchemyStoneRequest {
 }
 
 /// What `stone` made of the blue values of `blade`, or what her client was told instead.
-fn used(scene: &mut Scene, blade: Item, stone_: u32) -> Result<Vec<(u32, u16)>, Vec<u8>> {
+pub(super) fn used(
+    scene: &mut Scene,
+    blade: Item,
+    stone_: u32,
+) -> Result<Vec<(u32, u16)>, Vec<u8>> {
     run(scene, &[blade, item(14, stone_, 1)], stone);
     let told = told(scene);
     let bag = &scene.character(A).bag;

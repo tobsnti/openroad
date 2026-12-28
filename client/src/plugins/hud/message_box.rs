@@ -82,7 +82,7 @@ impl MessageBoxes<'_, '_> {
         let s = hud_scale();
         let title = (
             Text::new(self.word(title)),
-            self.font(text_size()),
+            self.font(),
             LineHeight::Px(text_size()),
             TextColor(Color::WHITE),
             TextLayout::justify(Justify::Center),
@@ -136,31 +136,21 @@ impl MessageBoxes<'_, '_> {
         let shown = controls
             .iter()
             .filter(|control| id_of(control).is_some_and(&wanted));
-        let font = self.font(font_index_px(0));
+        let font = self.font();
         let strings = &self.tables.ui_strings;
         let server = &self.asset_server;
-        let drawn = spawn_controls(&mut self.commands, server, strings, &font, shown, part, s);
-        self.on_one_line(&drawn);
-        drawn
+        spawn_controls(&mut self.commands, server, strings, &font, shown, part, s)
     }
 
     /// Draw a window of a `.2dt` on the box.
     pub fn draw_window(&mut self, on: &MessageBox, window: &LayoutWindow) -> LayoutEntities {
         let s = hud_scale();
-        let font = self.font(font_index_px(0));
+        let font = self.font();
         let strings = &self.tables.ui_strings;
         let server = &self.asset_server;
         let (part, drawn) = spawn_window(&mut self.commands, server, strings, &font, window, s);
         self.commands.entity(part).insert(ChildOf(on.plate));
-        self.on_one_line(&drawn);
         drawn
-    }
-
-    fn on_one_line(&mut self, drawn: &LayoutEntities) {
-        for &text in drawn.text_by_id.values() {
-            let one_line = (LineHeight::Px(text_size()), TextLayout::no_wrap());
-            self.commands.entity(text).insert(one_line);
-        }
     }
 
     /// A key in the player's language, or its English.
@@ -173,7 +163,7 @@ impl MessageBoxes<'_, '_> {
     pub fn line(&self, words: String) -> (Text, TextFont, LineHeight, TextColor, TextLayout) {
         (
             Text(words),
-            self.font(text_size()),
+            self.font(),
             LineHeight::Px(text_size()),
             TextColor(Color::WHITE),
             TextLayout::no_wrap(),
@@ -256,7 +246,7 @@ impl MessageBoxes<'_, '_> {
         longest: usize,
         justify: Justify,
     ) -> EntityCommands<'_> {
-        let font = self.font(text_size());
+        let font = self.font();
         self.commands.spawn((
             TextInput,
             EditableText {
@@ -283,10 +273,10 @@ impl MessageBoxes<'_, '_> {
         ))
     }
 
-    fn font(&self, size: f32) -> TextFont {
+    fn font(&self) -> TextFont {
         TextFont {
             font: self.fonts.nine.clone().into(),
-            font_size: FontSize::Px(size),
+            font_size: FontSize::Px(text_size()),
             ..default()
         }
     }

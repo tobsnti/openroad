@@ -31,7 +31,6 @@ pub mod chat;
 pub mod combat;
 pub mod dev_fast_login;
 pub mod division;
-pub mod effects;
 pub mod fonts;
 pub mod gpu_probe;
 pub mod graphics;
@@ -138,9 +137,6 @@ pub struct ClientConfig {
     /// Where the UI face comes from (PK2 vs the bundled OFL fallback).
     #[serde(default)]
     pub fonts: FontSettings,
-    /// Which particle effect an item plays when it is used.
-    #[serde(default)]
-    pub effects: effects::EffectSettings,
     /// Combat presentation (knockdown dwell).
     #[serde(default)]
     pub combat: combat::CombatSettings,

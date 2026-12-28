@@ -1,13 +1,22 @@
-# textdata: skilleffect.txt (skillaniset2 + skilleffectset)
+# textdata: skilleffect.txt (characterInfo + skillaniset2 + skilleffectset)
 
 Location: `Media.pk2/server_dep/silkroad/textdata/skilleffect.txt`. UTF-16LE,
-tab-separated, split into `#section` blocks; the two the client consumes are
-`skillaniset2` (one row per skill: animations + the aniset effect slots) and
-`skilleffectset` (zero or more emission rows per skill, joined by codename).
+tab-separated, split into three `#section` blocks: `characterInfo` (one row per
+character), `skillaniset2` (one row per skill: animations + the aniset effect
+slots) and `skilleffectset` (zero or more emission rows per skill, joined by
+codename).
 Parser: `parse_skilleffect` in `client/src/assets/textdata/skilleffect.rs`;
 consumed by the cast pipeline (`client/src/plugins/skills/cast.rs`).
 
 Headers recovered from real v1.188 data (0-based indices; ✔ = parsed).
+
+## #section characterInfo (16 cols)
+
+| col | field | notes |
+|-----|-------|-------|
+| 0 | ResourceFileID | ✔ codename of a character, or of a run of them: `COS_P_WOLF_001~039` (26 rows) |
+| 1 | ResourceTypeName | ✔ the `object` of its rows in `effectsound.txt`; 353 of them for 1,296 rows. A character without a row has that of the one it is a copy of (`characterdata` col 4) |
+| 2–12 | Size, Ride Type, ride, Die Bsr, Die Effect, DamageBone, DamagePos, BloodType, Dead Effect, … | |
 
 ## #section skillaniset2 (27 cols)
 
@@ -16,7 +25,7 @@ Headers recovered from real v1.188 data (0-based indices; ✔ = parsed).
 | 0 | Service | ✔ 1 = active row |
 | 1 | (korean name) | e.g. `005__항마궁술 탄` |
 | 2 | SkillID | ✔ codename join key = skilldata `basic_group`, e.g. `SKILL_CH_BOW_CRITICAL_A` |
-| 3 | Priority | |
+| 3 | Priority | ✔ which of the skills that run at an attacker its hits sound like: the highest with a `DamageEfp`. 0, 2 on the powers that lie on a weapon (`…_GIGONGTA_…`), 10 on the berserk |
 | 4 | AniTRUE | |
 | 5 | Hide Weapon | |
 | 6 | AniGroup | ✔ lowercased to match `.bsr` animation group names (`BOW`, …) |
@@ -62,7 +71,8 @@ Headers recovered from real v1.188 data (0-based indices; ✔ = parsed).
 | 23 | ObjName2 | ✔ impact `.efp` at the target/arrival |
 | 24 | Rotate | degrees; 90 on the nocked READY arrow, 0 on the flying one (unparsed) |
 | 25 | Script | `SCT_ARROW` on the nocked arrow (unparsed) |
-| 26–27 | SndBegin, SndEnd | |
+| 26 | SndBegin | ✔ sound of the beginning, below `Data.pk2:prim/snd/`; after the delay of col 14. 910 rows, 54 of them show nothing |
+| 27 | SndEnd | ✔ sound of the arrival of what flies, 113 rows |
 
 ## Orientation conventions (why the parsed columns are enough)
 
@@ -128,7 +138,7 @@ with `pitched_shot_rotation` (`cast.rs`).
   as the fallback when a row authors no `MovTypeSpeed`.
   Still simplified: a **ramped** row (`250,300`; `230,0`) keeps only its start
   speed, and the `MovTypeSpeed` delay arg is unused outside the AT_TARGET
-  stagger. Flight time is still not added to the damage schedule.
+  stagger and the sound of a row. Flight time is still not added to the damage schedule.
 - Effectset col 24 `Rotate` (static extra rotation) and col 13 `DefenseEfp`
   (played on the defender) are parsed-but-unused / unparsed.
 - The tooltip stat walker (`skilldata.rs::stat_lines`) still stops at ~35

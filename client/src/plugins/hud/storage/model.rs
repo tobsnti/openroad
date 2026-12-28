@@ -29,6 +29,7 @@ use packets::agent::storage::{
 use packets::hexdump;
 
 use crate::net::out::NetOut;
+use crate::plugins::cursor::Carried;
 use crate::plugins::hud::npc_dialog::model::{NpcDialogState, OpenStorage};
 use crate::plugins::net::entities::{DisplayName, NetworkId};
 use crate::plugins::net::inventory::Inventory;
@@ -38,8 +39,9 @@ use crate::plugins::textdata::Tables;
 /// Storage pages are the vanilla 6x5 grid.
 pub const STORAGE_SLOTS_PER_PAGE: u8 = 30;
 
-/// The item under the cursor in a storage or in the bag of a COS, as a clone so
-/// the tooltip can render it without reaching into the window.
+/// The item under the cursor in a storage, in the bag of a COS, in a trade or in
+/// a stall, as a clone so the tooltip can render it without reaching into the
+/// window.
 ///
 /// Deliberately NOT a field of [`StorageState`]: `sync_storage_window`
 /// rebuilds the whole window whenever that resource changes, so hover state
@@ -51,14 +53,17 @@ pub struct StorageHoveredItem(pub Option<InventoryItem>);
 #[derive(SystemParam)]
 pub struct HoverTeller<'w, 's> {
     hovered: ResMut<'w, StorageHoveredItem>,
+    carried: Query<'w, 's, (), With<Carried>>,
     /// Whether the window told of an item last.
     told: Local<'s, bool>,
 }
 
 impl HoverTeller<'_, '_> {
     /// Every window tells in every frame, and with nothing under the pointer it leaves the item
-    /// of another window alone.
+    /// of another window alone. While something is on the cursor there is no tooltip: it would
+    /// describe the slot the player is about to cover.
     pub fn tell(&mut self, item: Option<&InventoryItem>) {
+        let item = item.filter(|_| self.carried.is_empty());
         let is_ours = item.is_some() || *self.told;
         if is_ours && self.hovered.0.as_ref() != item {
             self.hovered.0 = item.cloned();

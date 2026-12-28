@@ -3,7 +3,6 @@
 use super::*;
 use crate::features::guild::penalty::Penalties;
 use crate::features::testing::{choosing, enter};
-use crate::store::AccountId;
 
 /// The guild is there, and Hero has paid for it once.
 #[test]
@@ -45,14 +44,6 @@ fn a_disbanded_guild_is_gone_for_good() {
     assert_eq!((answer.0, &answer.1[..5]), (0xB0F0, &[1, 2, 0, 0, 0][..]));
 }
 
-/// The character `uid` logs out, and is erased as 7 days after its deletion.
-fn erase(world: &mut World, session: SessionId, uid: u32) {
-    let character = world.player(uid).unwrap().character.clone();
-    world.disconnect(session);
-    let account = AccountId(character.id);
-    world.act(|world| world.erase_character(account, &character));
-}
-
 /// Kiro is a member, and Rin was thrown out. The store would refuse to erase
 /// them with a row of the guilds left.
 #[test]
@@ -83,14 +74,21 @@ fn a_guild_ends_with_its_master() {
     assert_eq!(told(&mut world, kiro), to_kiro);
 }
 
+/// In the captured lists a master has class 2, and who has no guild 0
+/// [V capture, peer vSRO].
 #[test]
-fn the_lobby_does_not_delete_a_master() {
-    let (mut world, [(hero, _), ..], _) = guild();
-    world.disconnect(hero);
-    let hero = choosing(&mut world, "Hero");
-    world.take_frames(hero);
-    let delete = [&[3][..], &text("Hero")].concat();
-    world.receive(hero, 0x7007, Bytes::from(delete));
-    let refused = [(0xB007, vec![3, 2, 0x02, 0x04])];
-    assert_eq!(testing::frames(&mut world, hero), refused);
+fn the_lobby_deletes_nobody_who_is_in_a_guild() {
+    let (mut world, cast, _) = two();
+    let classes = [("Hero", 2), ("Kiro", 1), ("Rin", 0)];
+    for ((session, _), (name, class)) in cast.into_iter().zip(classes) {
+        world.disconnect(session);
+        let session = choosing(&mut world, name);
+        let seen = testing::frames(&mut world, session);
+        assert_eq!(testing::listed(&seen)[0].guild_member_class, class);
+        let delete = [&[3][..], &text(name)].concat();
+        world.receive(session, 0x7007, Bytes::from(delete));
+        let refused = vec![3, 2, 0x02, 0x04];
+        let answer = if class == 0 { vec![3, 1] } else { refused };
+        assert_eq!(testing::frames(&mut world, session), [(0xB007, answer)]);
+    }
 }

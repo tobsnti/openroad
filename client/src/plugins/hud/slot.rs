@@ -6,6 +6,7 @@ use bevy::ui::UiSystems;
 use packets::agent::character_data::InventoryItem;
 
 use crate::assets::textdata::itemdata::ItemDataRow;
+use crate::plugins::hud::flipbook::Flipbook;
 use crate::plugins::hud::game_window::art_piece;
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::net::inventory::stack_count;
@@ -69,11 +70,133 @@ fn write_stack_counts(
     }
 }
 
+/// What lies over the picture of a piece of equipment that is no use to the character, or soon
+/// will be none, as a child of the slot
+/// `[F OpenVSRO, e404152d5: CIFSlotWithHelp::RenderItemOverlays]`.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[require(
+    Node = over_slot(),
+    ImageNode = stretched(),
+    Visibility = Visibility::Hidden,
+    Pickable = Pickable::IGNORE
+)]
+pub enum SlotMark {
+    #[default]
+    None,
+    /// The character cannot wear it.
+    Unusable,
+    /// Nothing is left of its durability.
+    Broken,
+    /// Little is left of its durability. This one blinks.
+    WornOut,
+}
+
+impl SlotMark {
+    /// Lays it over the slot with these `children`.
+    pub fn put(self, children: &Children, marks: &mut Query<&mut SlotMark>) {
+        for child in children {
+            if let Ok(mut shown) = marks.get_mut(*child) {
+                shown.set_if_neq(self);
+            }
+        }
+    }
+}
+
+/// The original shows the 16 pictures in 17 steps of 80 ms.
+const WORN_OUT: Flipbook = Flipbook {
+    frame_count: 16,
+    cols: 8,
+    rows: 4,
+    frame_ms: 85.0,
+    sheet: (128.0, 64.0),
+};
+
+fn stretched() -> ImageNode {
+    ImageNode {
+        image_mode: NodeImageMode::Stretch,
+        ..default()
+    }
+}
+
+/// Draws the marks that are new or have changed.
+fn draw_slot_marks(
+    mut marks: Query<(&SlotMark, &mut ImageNode, &mut Visibility), Changed<SlotMark>>,
+    asset_server: Res<AssetServer>,
+) {
+    for (mark, mut image, mut visibility) in &mut marks {
+        let art = match mark {
+            SlotMark::None => {
+                *visibility = Visibility::Hidden;
+                continue;
+            }
+            SlotMark::Unusable => "disable",
+            SlotMark::Broken => "item_broken",
+            SlotMark::WornOut => "item_warning",
+        };
+        image.image = asset_server.load(format!("media://icon/icon_{art}.ddj"));
+        image.rect = None;
+        *visibility = Visibility::Inherited;
+    }
+}
+
+fn blink(time: Res<Time>, mut marks: Query<(&SlotMark, &mut ImageNode)>) {
+    let frame = Some(WORN_OUT.rect_at(time.elapsed_secs()));
+    for (mark, mut image) in &mut marks {
+        if *mark == SlotMark::WornOut && image.rect != frame {
+            image.rect = frame;
+        }
+    }
+}
+
+/// The light over a slot whose item was repaired, as a child of the slot
+/// `[F OpenVSRO, e404152d5: CIFSlotWithHelp::StartFlash1]`. It goes out by itself.
+#[derive(Component)]
+pub struct RepairFlash(Timer);
+
+const REPAIRED: Flipbook = Flipbook {
+    frame_count: 20,
+    cols: 8,
+    rows: 4,
+    frame_ms: 50.0,
+    sheet: (256.0, 128.0),
+};
+
+pub fn repair_flash(asset_server: &AssetServer) -> impl Bundle {
+    let all = REPAIRED.frame_count as f32 * REPAIRED.frame_ms / 1000.0;
+    let art = asset_server.load("media://icon/icon_mall_repair.ddj");
+    let around = (-20.0, -20.0, 72.0, 72.0);
+    (
+        RepairFlash(Timer::from_seconds(all, TimerMode::Once)),
+        art_piece(art, NodeImageMode::Stretch, around, hud_scale()),
+    )
+}
+
+fn run_repair_flashes(
+    time: Res<Time>,
+    mut flashes: Query<(Entity, &mut RepairFlash, &mut ImageNode)>,
+    mut commands: Commands,
+) {
+    for (entity, mut flash, mut image) in &mut flashes {
+        image.rect = Some(REPAIRED.rect_at(flash.0.elapsed_secs()));
+        if flash.0.tick(time.delta()).is_finished() {
+            commands.entity(entity).despawn();
+        }
+    }
+}
+
 pub struct SlotPlugin;
 
 impl Plugin for SlotPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PostUpdate, write_stack_counts.before(UiSystems::Prepare));
+        app.add_systems(
+            PostUpdate,
+            (
+                write_stack_counts,
+                (draw_slot_marks, blink).chain(),
+                run_repair_flashes,
+            )
+                .before(UiSystems::Prepare),
+        );
     }
 }
 

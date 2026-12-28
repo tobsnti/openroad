@@ -8,6 +8,5 @@ pub mod news_preview;
 #[derive(Debug, Clone)]
 pub struct NewsItem {
     pub title: String,
-    pub preview: String,
     pub markdown: Vec<iced::widget::markdown::Item>,
 }

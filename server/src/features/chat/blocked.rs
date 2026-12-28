@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use packets::agent::chat::WhisperBlockAction::{Block, Unblock};
-use packets::agent::chat::{WhisperBlockRequest, WhisperBlockResponse};
+use packets::agent::chat::{WhisperBlockRequest, WhisperBlockResponse, MOST_BLOCKED_WHISPERS};
 use packets::Packet;
 
 use crate::persist::Kept;
@@ -25,9 +25,6 @@ pub(super) fn register(r: &mut Registrar) {
         world.state_mut::<Blocked>().0.remove(character.id);
     });
 }
-
-/// How many names a character can block [F OpenVSRO, e404152d5].
-const MOST: usize = 20;
 
 /// What 0xB30D says [F OpenVSRO, e404152d5].
 const DONE: u8 = 0;
@@ -60,7 +57,7 @@ fn change(
     // In the original's order.
     let result = match action {
         Block if names.0.contains(&name) => BLOCKED_ALREADY,
-        Block if names.0.len() >= MOST => LIST_FULL,
+        Block if names.0.len() >= MOST_BLOCKED_WHISPERS => LIST_FULL,
         Block if name == my_name => WRONG_NAME,
         Block if !is_name(&name) => NO_NAME,
         Unblock if !names.0.contains(&name) => WRONG_NAME,

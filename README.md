@@ -7,20 +7,23 @@ and a server of its own to play on.
   <a href="https://github.com/tobsnti/openroad/tree/media#readme"><img src="https://raw.githubusercontent.com/tobsnti/openroad/media/gameplay.webp" alt="OpenRoad in play" width="800"></a>
 </p>
 <p align="center">
-  <a href="https://github.com/tobsnti/openroad/tree/media#readme"><b>Watch the film, scene by scene</b></a> ·
+  <a href="https://github.com/tobsnti/openroad/tree/media#readme"><b>Watch it scene by scene, with sound and music</b></a> ·
   <a href="https://github.com/tobsnti/openroad/raw/media/gameplay.mp4">Download it</a> ·
   <a href="CHANGELOG.md">What is new</a>
 </p>
 
 | | | |
 |---|---|---|
-| ![Jangan at dusk](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/jangan.jpg) | ![Creating a character](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/character.jpg) | ![A quest](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/quest.jpg) |
-| ![A new level](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/level-up.jpg) | ![Yetis in the snow](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/yetis.jpg) | ![Rain](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/rain.jpg) |
+| ![Red against blue, 150 on each side](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/battle.jpg) | ![Three hundred players in the palace court](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/crowd.jpg) | ![A hundred thieves raid a caravan](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/raid.jpg) |
+| ![A caravan of a hundred camels](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/caravan.jpg) | ![Market day at the golden dragon](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/market.jpg) | ![Jangan at dusk](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/jangan.jpg) |
+| ![Creating a character](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/character.jpg) | ![A costume with wings](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/wings.jpg) | ![A new level](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/level-up.jpg) |
+| ![Robbers fall upon a transport](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/robbers.jpg) | ![Yetis in the snow](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/yetis.jpg) | ![A quest](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/quest.jpg) |
 
-Everything in the film is this client on this server, recorded in play. The art comes out
-of the player's own PK2 files; none of it is in the source. Film and pictures are renewed
-with every merge to `main`, and [the `media` branch](https://github.com/tobsnti/openroad/tree/media)
-names the commit they show.
+Everything in the film is this client on this server, recorded in play with its own sound, up
+to a battle of three hundred. The players of a crowd are bots: they log in over the network,
+like a client. The art and the music come out of the player's own PK2 files; none of it is in
+the source. Film and pictures are renewed with every merge to `main`, and
+[the `media` branch](https://github.com/tobsnti/openroad/tree/media) names the commit they show.
 
 ## What works today
 
@@ -33,7 +36,7 @@ names the commit they show.
 | **Monsters** | Nests, champions and giants, party monsters, unique monsters, loot from the drop tables |
 | **Quests** | 194 of them, with log, counters, rewards and shared progress in a party |
 | **Items** | Inventory, storage, shops, repair, wear, consignment, costumes, loot with values of its own, alchemy with elixirs, attribute and magic stones, taking gear apart |
-| **Players** | Chat, parties, friends, letters, exchange, market stalls, guilds with points, five levels and a shared storage, unions of guilds |
+| **Players** | Chat with block lists, parties, friends, letters, exchange, market stalls, guilds with points, five levels and a shared storage, unions of guilds |
 | **Jobs** | Traders, thieves and hunters with their guilds, trade between the towns with a transport, robbers on the road, and thieves who take the load |
 | **Companions** | Horse, a wolf that fights and grows, a transport and a pet that picks up loot |
 | **Game masters** | Commands for rights, travel, monsters, items and announcements, with a console in the client |

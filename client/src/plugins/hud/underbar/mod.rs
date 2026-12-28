@@ -64,12 +64,11 @@ impl Plugin for UnderbarPlugin {
                     carry::cancel_slot_drag,
                     cast::dispatch_item_use,
                     cast::log_item_use_response,
-                    cast::play_item_use_effect,
                     // Before the refresh so the frame it disarms is the frame
                     // the ring is hidden, rather than one frame later.
                     ui::fade_armed_slot.before(ui::refresh_underbar),
                     ui::refresh_underbar.run_if(ui::underbar_needs_refresh),
-                    ui::count_stacks,
+                    (ui::count_stacks, ui::mark_slots),
                 )
                     .run_if(super::hud_scenes),
             );

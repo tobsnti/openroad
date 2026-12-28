@@ -18,20 +18,19 @@
 //! **apprenticeship** in the descriptors — neither surface is spelled
 //! "academy", which is why a path-shaped search for it finds nothing.
 //!
-//! No roster arrives yet: `0x3C81`'s handler reads no bytes at all
-//! (`packets/src/agent/academy.rs`) and nothing in our dumps carries an academy
-//! roster. The panel therefore renders whatever state it is given and an empty
-//! state as empty rows, the same way the appraisal dialog renders an empty
-//! option list rather than a guessed one.
+//! Nothing fills the panel yet: the academy comes with 0x3C81 and its changes
+//! with 0x3C80 (`packets::agent::academy`), and no system here reads them. The
+//! panel renders whatever state it is given and an empty state as empty rows,
+//! the same way the appraisal dialog renders an empty option list rather than
+//! a guessed one.
 
 use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::prelude::*;
-use bevy::text::LineHeight;
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::FontAssets;
-use crate::plugins::hud::game_window::{abs_node, box_ground, spawn_game_window, tiles};
-use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::game_window::{abs_node, box_ground, spawn_game_window, text_line, tiles};
+use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::textdata::Tables;
 
 /// `GDR_APPRENTICESHIP_FRAMEL` (`ifapprenticeship.txt:422`) is 364x303; the
@@ -51,9 +50,8 @@ const BGTILE_1: (f32, f32, f32, f32) = (27.0, 300.0, 308.0, 4.0);
 ///
 /// `GDR_APPRENTICESHIP_DISSOLVE_APPRENTICESHIP_BTN` (`:42`, at `316,38`) is
 /// deliberately not drawn: the tree gives it no size, its art is the shared
-/// `com_button.ddj`, and dissolving an academy is a protocol act with no
-/// decoded opcode here. Drawing it would have meant inventing a width and
-/// wiring a button to nothing.
+/// `com_button.ddj`, and nothing here sends 0x7471 yet. Drawing it would have
+/// meant inventing a width and wiring a button to nothing.
 const LEADER_FRAME: (f32, f32, f32, f32) = (6.0, 30.0, 36.0, 36.0);
 const LEADER_RANK_MARK: (f32, f32, f32, f32) = (53.0, 46.0, 16.0, 16.0);
 const LEADER_NAME: (f32, f32, f32, f32) = (71.0, 46.0, 83.0, 17.0);
@@ -89,9 +87,6 @@ const NOTICE_BOARD: (f32, f32, f32, f32) = (0.0, 304.0, 364.0, 36.0);
 const BTN_INVITE: (f32, f32) = (56.0, 339.0);
 const BTN_MATCH: (f32, f32) = (230.0, 339.0);
 const BTN_SIZE: (f32, f32) = (76.0, 24.0);
-
-const LABEL_FONT: f32 = 9.0;
-const ROW_FONT: f32 = 9.0;
 
 const NAME_COLOR: Color = Color::srgb(0.93, 0.89, 0.78);
 const DIM_COLOR: Color = Color::srgb(0.65, 0.63, 0.57);
@@ -203,16 +198,6 @@ pub fn refresh_academy_window(
         return;
     };
     let s = hud_scale();
-    let font = |size: f32| {
-        (
-            TextFont {
-                font: fonts.two.clone().into(),
-                font_size: FontSize::Px(text_px(size, s)),
-                ..default()
-            },
-            LineHeight::Px(text_px(size, s)),
-        )
-    };
     // `&'static str` rather than `&str`: `AssetServer::load` wants a path
     // that outlives the call, and every caller here passes a literal.
     let tile = |path: &'static str| ImageNode {
@@ -246,7 +231,7 @@ pub fn refresh_academy_window(
                 content,
                 &leader,
                 s,
-                &font,
+                &fonts,
                 &lv_caption,
                 (
                     LEADER_RANK_MARK,
@@ -255,7 +240,6 @@ pub fn refresh_academy_window(
                     LEADER_LEVEL_DATA,
                     LEADER_RANK_NAME,
                 ),
-                LABEL_FONT,
             );
             for index in 0..SLOT_COUNT {
                 let (x, y, w, h) = slot_rect(index);
@@ -278,7 +262,7 @@ pub fn refresh_academy_window(
                             row,
                             member,
                             s,
-                            &font,
+                            &fonts,
                             &lv_caption,
                             (
                                 ROW_RANK_MARK,
@@ -287,7 +271,6 @@ pub fn refresh_academy_window(
                                 ROW_LEVEL_DATA,
                                 ROW_RANK_NAME,
                             ),
-                            ROW_FONT,
                         );
                     });
             }
@@ -297,18 +280,14 @@ pub fn refresh_academy_window(
                 tile("media://interface/party/pt_msg.ddj"),
                 Pickable::IGNORE,
             ));
-            let (tf, lh) = font(LABEL_FONT);
             content.spawn((
                 Text::new(
                     ui_strings
                         .get_or("UIIT_CTL_TC_COMMON", "Notice")
                         .to_string(),
                 ),
-                tf,
-                lh,
                 TextColor(DIM_COLOR),
-                abs_node(NOTICE_CAPTION, s),
-                Pickable::IGNORE,
+                text_line(&fonts, 0, Justify::Left, NOTICE_CAPTION),
             ));
 
             for (pos, key, fallback) in [
@@ -322,15 +301,10 @@ pub fn refresh_academy_window(
                         tile("media://interface/ifcommon/com_button.ddj"),
                     ))
                     .with_children(|button| {
-                        let (tf, lh) = font(LABEL_FONT);
                         button.spawn((
                             Text::new(ui_strings.get_or(key, fallback).to_string()),
-                            tf,
-                            lh,
                             TextColor(NAME_COLOR),
-                            TextLayout::justify(Justify::Center),
-                            abs_node((0.0, 5.0, BTN_SIZE.0, 14.0), s),
-                            Pickable::IGNORE,
+                            text_line(&fonts, 0, Justify::Center, (0.0, 5.0, BTN_SIZE.0, 14.0)),
                         ));
                     });
             }
@@ -344,7 +318,7 @@ fn spawn_band(
     parent: &mut RelatedSpawnerCommands<ChildOf>,
     member: &AcademyMember,
     s: f32,
-    font: &impl Fn(f32) -> (TextFont, LineHeight),
+    fonts: &FontAssets,
     lv_caption: &str,
     rects: (
         (f32, f32, f32, f32),
@@ -353,7 +327,6 @@ fn spawn_band(
         (f32, f32, f32, f32),
         (f32, f32, f32, f32),
     ),
-    size: f32,
 ) {
     let (rank_mark, name, lv, level, rank_name) = rects;
     parent.spawn((
@@ -361,23 +334,20 @@ fn spawn_band(
         Pickable::IGNORE,
         BackgroundColor(DIM_COLOR.with_alpha(0.25)),
     ));
-    for (rect, text, color) in [
-        (name, member.name.clone(), NAME_COLOR),
-        (lv, lv_caption.to_string(), DIM_COLOR),
-        (level, member.level.to_string(), NAME_COLOR),
-        (rank_name, member.rank_name.clone(), DIM_COLOR),
+    let (left, middle) = (Justify::Left, Justify::Center);
+    for (rect, text, color, justify) in [
+        (name, member.name.clone(), NAME_COLOR, left),
+        (lv, lv_caption.to_string(), DIM_COLOR, left),
+        (level, member.level.to_string(), NAME_COLOR, left),
+        (rank_name, member.rank_name.clone(), DIM_COLOR, middle),
     ] {
         if text.is_empty() {
             continue;
         }
-        let (tf, lh) = font(size);
         parent.spawn((
             Text::new(text),
-            tf,
-            lh,
             TextColor(color),
-            abs_node(rect, s),
-            Pickable::IGNORE,
+            text_line(fonts, 0, justify, rect),
         ));
     }
 }

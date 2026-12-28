@@ -13,13 +13,15 @@ use bevy::prelude::*;
 use bevy::text::{EditableText, TextEdit};
 use bevy::ui_widgets::{Activate, Button};
 
-use packets::agent::chat::{chat_type, ChatRequest, WhisperBlockAction, WhisperBlockRequest};
+use packets::agent::chat::{chat_type, ChatRequest, WhisperBlockAction};
 use packets::agent::friend::FriendAddRequest;
 use packets::agent::prelude::CharacterActionRequest;
 
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::gm::SlashCommand;
+use crate::plugins::hud::chat::blocked::{BlockList, BlockOrder};
+use crate::plugins::hud::cos_command::CosOrder;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::stall::owner::OpenStallCommand;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
@@ -93,11 +95,28 @@ const REPLY_COMMANDS: [&str; 4] = ["/Reply", "/r", "/re", "/R"];
 /// `[F OpenVSRO, e404152d5]`; the third is in the data with them.
 const FRIEND_COMMANDS: [&str; 3] = ["/invite", "/friend", "/f"];
 
-/// Block the whispers of a character, textuisystem L689, and hear them again,
-/// L690 (0x730D). `/ban` and `/unban` beside them are for a list that the
-/// original's client keeps on its own computer `[F OpenVSRO, e404152d5]`.
-const WHISPER_BLOCK_COMMAND: &str = "/mute";
-const WHISPER_UNBLOCK_COMMAND: &str = "/unmute";
+/// The commands that put a name on one of the two block lists, or take it off
+/// [F OpenVSRO, e404152d5: CIFChatViewer::ProcessChatCommand].
+const BLOCK_COMMANDS: [(&str, BlockList, WhisperBlockAction); 4] = [
+    ("/ban", BlockList::Chat, WhisperBlockAction::Block), // L687 _BLOCK
+    ("/unban", BlockList::Chat, WhisperBlockAction::Unblock), // L688 _ADMISSION
+    ("/mute", BlockList::Whispers, WhisperBlockAction::Block), // L689 _WHISPER_BLOCK
+    ("/unmute", BlockList::Whispers, WhisperBlockAction::Unblock), // L690 _WHISPER_ADMISSION
+];
+
+/// The commands for the summon whose bar is up, `UIIT_KEY_COS_*` in
+/// textuisystem. `/charm` (L2026) is not among them: it presses the key that
+/// tames, and we have none.
+const PET_COMMANDS: [(&str, CosOrder); 8] = [
+    ("/attack", CosOrder::Attack),              // L2025 _ATTACK
+    ("/unsummon", CosOrder::Recall),            // L2027 _RETURN
+    ("/board", CosOrder::Ride),                 // L2028 _RIDING
+    ("/dismount", CosOrder::Ride),              // L2029 _DISMOUNT
+    ("/vanish", CosOrder::Release),             // L2030 _LEAVEOUT
+    ("/follow", CosOrder::Follow),              // L2031 _FOLLOW
+    ("/offensive", CosOrder::Offensive(true)),  // L2032 _AGGRESSIVE
+    ("/defensive", CosOrder::Offensive(false)), // L2033 _DEFENSIVE
+];
 
 /// What a command asks a player nearby for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,18 +151,16 @@ const PARTY_LEAVE_COMMAND: &str = "/LeaveTheParty";
 /// "Sit/Stand" does, so it gets one that sits up again.
 const SIT_COMMAND: &str = "/SitDown";
 
-/// The rest of the original's vocabulary, verbatim from the same table. Every
-/// one of these needs a request path we do not have (finding somebody, PvP
-/// proposal, block lists), so they are **named here
-/// rather than implemented**: a command that parses and then silently does
-/// nothing is the dead wire this file is trying to remove. Reaching one of
-/// them answers with `UIIT_CHATERR_INVALID_COMMAND` and logs the command, so
-/// the player gets feedback and the gap stays visible.
-const UNSUPPORTED_COMMANDS: [&str; 10] = [
+/// The rest of the original's vocabulary, verbatim from the same table. Its own
+/// client does nothing on any of them [F OpenVSRO, e404152d5:
+/// CIFChatViewer::ProcessChatCommand], so they are **named here rather than
+/// implemented**: a command that parses and then silently does nothing is the
+/// dead wire this file is trying to remove. Reaching one of them answers with
+/// `UIIT_CHATERR_INVALID_COMMAND` and logs the command, so the player gets
+/// feedback.
+const UNSUPPORTED_COMMANDS: [&str; 8] = [
     "/Acquire",                // L663 _FINDUSER
     "/Fight",                  // L665 _PVP_PROPOSAL
-    "/ban",                    // L687 _BLOCK
-    "/unban",                  // L688 _ADMISSION
     "/BlockFriendInvitation",  // L4584 _FRIEND_BLOCK
     "/AcceptFriendInvitation", // L4585 _FRIEND_ADMISSION
     "/BlockGuildInvitation",   // L4586 _GUILD_BLOCK
@@ -185,8 +202,8 @@ pub enum SlashRoute {
     /// Ask the character of this name to become a friend. The wire takes the
     /// name, so there is nothing to resolve.
     Friend(String),
-    /// Block the whispers of the character of this name, or hear them again.
-    WhisperBlock(WhisperBlockAction, String),
+    /// Put a name on a block list, or take it off.
+    Block(BlockOrder),
     /// Ask the player of this name for something. The name is still unresolved
     /// here: `route_slash` is a pure parser with no view of the world or the
     /// roster, so resolution happens at the call site.
@@ -195,6 +212,8 @@ pub enum SlashRoute {
     Party(PartySlash),
     /// Sit down, or get up again.
     Sit,
+    /// Tell the summon whose bar is up. Without one nothing happens.
+    Pet(CosOrder),
     /// `/Stall [title]` (`UIIT_STT_CHAT_COMMAND_STREETSTORE`, L669): open a
     /// player stall. It left [`SlashRoute::Unsupported`] the moment its
     /// request path existed — `0x70B1 StallCreateRequest{title}` (#781).
@@ -222,11 +241,11 @@ fn named(rest: &str, route: impl FnOnce(String) -> SlashRoute) -> SlashRoute {
 }
 
 /// Idea: the original ships a localizable slash-command vocabulary
-/// (`UIIT_STT_CHAT_COMMAND_*`, textuisystem L663-692 and L4584-4589) that is
-/// resolved *before* anything else looks at the leading `/`. We implement the
-/// commands whose request path exists, name the rest as
-/// [`SlashRoute::Unsupported`], and leave everything outside the vocabulary to
-/// the GM dispatcher.
+/// (`UIIT_STT_CHAT_COMMAND_*`, textuisystem L663-692 and L4584-4589, and
+/// `UIIT_KEY_COS_*`, L2025-2033) that is resolved *before* anything else looks
+/// at the leading `/`. We implement the commands whose request path exists, name
+/// the rest as [`SlashRoute::Unsupported`], and leave everything outside the
+/// vocabulary to the GM dispatcher.
 ///
 /// `last_whisper_from` is [`ChatState::last_whisper_from`], recorded on the
 /// incoming-whisper path in `net.rs`; it is the only source for `/Reply`'s
@@ -283,19 +302,22 @@ pub fn route_slash(text: &str, last_whisper_from: Option<&str>) -> SlashRoute {
     if command == SIT_COMMAND {
         return SlashRoute::Sit;
     }
+    if let Some((_, order)) = PET_COMMANDS.iter().find(|(word, _)| *word == command) {
+        return SlashRoute::Pet(*order);
+    }
 
-    let block = match command {
-        WHISPER_BLOCK_COMMAND => Some(WhisperBlockAction::Block),
-        WHISPER_UNBLOCK_COMMAND => Some(WhisperBlockAction::Unblock),
-        _ => None,
-    };
-    if let Some(action) = block {
-        // The server blocks a name whether or not somebody has it, so a word too
-        // many must not become part of it.
+    let block = BLOCK_COMMANDS.iter().find(|(word, ..)| *word == command);
+    if let Some((_, list, action)) = block {
+        // A name is blocked whether or not somebody has it, so a word too many
+        // must not become part of it.
         let Some(name) = rest.split_whitespace().next() else {
             return SlashRoute::Incomplete;
         };
-        return SlashRoute::WhisperBlock(action, name.to_string());
+        return SlashRoute::Block(BlockOrder {
+            list: *list,
+            action: *action,
+            name: name.to_string(),
+        });
     }
 
     if command == STALL_COMMAND {
@@ -338,6 +360,8 @@ pub struct Orders<'w> {
     guild: MessageWriter<'w, GuildAction>,
     target: MessageWriter<'w, TargetMenuAction>,
     stall: MessageWriter<'w, OpenStallCommand>,
+    block: MessageWriter<'w, BlockOrder>,
+    pet: MessageWriter<'w, CosOrder>,
 }
 
 /// Enter/Esc handling for the input row (vanilla toggle behavior).
@@ -424,8 +448,12 @@ pub fn handle_chat_enter(
                 out.send(FriendAddRequest { name });
                 None
             }
-            SlashRoute::WhisperBlock(action, name) => {
-                out.send(WhisperBlockRequest { action, name });
+            SlashRoute::Block(order) => {
+                orders.block.write(order);
+                None
+            }
+            SlashRoute::Pet(order) => {
+                orders.pet.write(order);
                 None
             }
             SlashRoute::Sit => {
@@ -776,8 +804,6 @@ mod tests {
         let single = [
             STALL_COMMAND,
             SIT_COMMAND,
-            WHISPER_BLOCK_COMMAND,
-            WHISPER_UNBLOCK_COMMAND,
             PARTY_EXPEL_COMMAND,
             PARTY_LEAVE_COMMAND,
         ];
@@ -786,6 +812,7 @@ mod tests {
             .chain(REPLY_COMMANDS.iter())
             .chain(FRIEND_COMMANDS.iter())
             .chain(ASK_COMMANDS.iter().map(|(command, _)| command))
+            .chain(BLOCK_COMMANDS.iter().map(|(command, ..)| command))
             .chain(single.iter())
             .chain(UNSUPPORTED_COMMANDS.iter())
             .copied()
@@ -883,6 +910,8 @@ mod tests {
             .add_message::<GuildAction>()
             .add_message::<TargetMenuAction>()
             .add_message::<OpenStallCommand>()
+            .add_message::<BlockOrder>()
+            .add_message::<CosOrder>()
             .add_systems(Update, handle_chat_enter);
         let world = app.world_mut();
         world.spawn((connection, AgentConnection));
@@ -910,6 +939,10 @@ mod tests {
         assert_eq!(drained::<PartyAction>(&mut app), [PartyAction::Invite(7)]);
         enter(&mut app, "/guild Ann");
         assert_eq!(drained::<GuildAction>(&mut app), [GuildAction::Invite(7)]);
+        enter(&mut app, "/ban Ann");
+        assert_eq!(drained::<BlockOrder>(&mut app).len(), 1);
+        enter(&mut app, "/follow");
+        assert_eq!(drained::<CosOrder>(&mut app), [CosOrder::Follow]);
 
         enter(&mut app, "/guild Bob");
         assert!(drained::<GuildAction>(&mut app).is_empty());
@@ -940,13 +973,19 @@ mod tests {
 
     /// Only the first word is the name.
     #[test]
-    fn the_mute_commands_block_a_name_and_unblock_it() {
+    fn a_block_command_changes_its_list_by_a_name() {
         use WhisperBlockAction::{Block, Unblock};
 
-        for (command, action) in [("/mute", Block), ("/unmute", Unblock)] {
-            let block = SlashRoute::WhisperBlock(action, "Alice".to_string());
+        for (command, list, action) in [
+            ("/ban", BlockList::Chat, Block),
+            ("/unban", BlockList::Chat, Unblock),
+            ("/mute", BlockList::Whispers, Block),
+            ("/unmute", BlockList::Whispers, Unblock),
+        ] {
+            let name = "Alice".to_string();
+            let order = SlashRoute::Block(BlockOrder { list, action, name });
             for typed in ["Alice", " Alice ", "Alice please"] {
-                assert_eq!(route_slash(&format!("{command} {typed}"), None), block);
+                assert_eq!(route_slash(&format!("{command} {typed}"), None), order);
             }
             for nobody in ["", "  "] {
                 let route = route_slash(&format!("{command}{nobody}"), None);

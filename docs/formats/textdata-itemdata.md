@@ -106,9 +106,11 @@ longer. `MATTR_DEC_MAXDUR`, `MATTR_REINFORCE_ITEM_SET` and the options of avatar
 keep a least and a most amount in columns 9 and 10 instead, one in each.
 
 The table has no localized `SN_*` key, so `MATTR_*` → English is mapped inline
-in `sro_textdata/src/magicoption.rs` (`mattr_display`). Flag-like options
-(`MATTR_ATHANASIA` = Immortal, `MATTR_SOLID` = Steady, `MATTR_LUCK` = Lucky,
-`MATTR_ASTRAL` = Astral) are shown without a magnitude. The related
+in `sro_textdata/src/magicoption.rs` (`mattr_display`). The amount of an option that
+helps in alchemy (`atha` = Immortal, `soli` = Steady, `luck` = Lucky, `astr` = Astral,
+`ape` = Attribute Assimilation, `rep` = Available Number of Repair) is how often it
+still does. The tooltip shows it as the original does, one less of the repairs
+[F OpenVSRO, e404152d5]. The related
 `magicoptionassign.txt` (item class → allowed `MATTR_*` list) **is** loaded, by
 `client/src/assets/textdata/magicoptionassign.rs`: 74 rows keyed on the item's
 `(TID3, TID4)`, covering 68 of the 70 pairs the player's 8650 equipment rows

@@ -17,8 +17,32 @@ use crate::{LoadError, Row, Table};
 /// The name of the option of an item that nobody can repair.
 pub const NOT_REPARABLE: &str = "MATTR_NOT_REPARABLE";
 
-/// The name of the option that the client shows as "Reinforcement".
+/// The name of the option of an honor item: how often it can still be repaired.
 pub const REPAIR: &str = "MATTR_REPAIR";
+
+/// The tag of "Immortal": a failure of an elixir does not destroy the item.
+pub const IMMORTAL: &str = "atha";
+/// The tag of "Steady": a failure costs the item no durability.
+pub const STEADY: &str = "soli";
+/// The tag of "Astral": a failure leaves some of the plus.
+pub const ASTRAL: &str = "astr";
+/// The tag of "Lucky": the chance of an elixir is better.
+pub const LUCKY: &str = "luck";
+/// The tag of "Attribute Assimilation": a stone changes no value but the one it is for.
+pub const ASSIMILATION_GUARD: &str = "ape";
+/// The tag of "Available Number of Repair", which only an honor item has.
+pub const REPAIRS: &str = "rep";
+
+/// The options whose amount counts how often they still help, by their tags, and how often
+/// they do at most by the stones that an item got [F OpenVSRO, e404152d5].
+const COUNTED: [(&str, u16); 6] = [
+    (IMMORTAL, 6),
+    (STEADY, 6),
+    (ASTRAL, 6),
+    (LUCKY, 6),
+    (ASSIMILATION_GUARD, 6),
+    (REPAIRS, 7),
+];
 
 /// One magic option ("blue" stat): what it is on equipment of one degree. Column 0
 /// is `1` in every row and not read.
@@ -121,6 +145,17 @@ impl MagicOptionRow {
         fourcc(tag) == Some(self.tag)
     }
 
+    /// Its tag and how often it helps at most, if its amount counts how often it still
+    /// does.
+    pub fn counted(&self) -> Option<(&'static str, u16)> {
+        COUNTED.into_iter().find(|(tag, _)| self.is(tag))
+    }
+
+    /// Whether it does what `other` does. An item has only one of the two by its stones.
+    pub fn does_as(&self, other: &MagicOptionRow) -> bool {
+        self.tag == other.tag
+    }
+
     /// Whether `item` can have it.
     pub fn fits(&self, item: &ItemDataRow) -> bool {
         let Some((3, 1, tid3, tid4)) = item.type_ids() else {
@@ -155,15 +190,11 @@ impl MagicOptionRow {
         }
     }
 
-    /// Whether the option is a flag-like effect shown without a magnitude
-    /// (Immortal / Steady / Lucky / Astral and their set/avatar variants).
-    pub fn is_flag(&self) -> bool {
+    /// Whether the option is an effect that has no magnitude: the luck of an avatar,
+    /// [`NOT_REPARABLE`] and what only counts how often it helps.
+    fn is_flag(&self) -> bool {
         let c = &self.codename;
-        c.contains("ATHANASIA")
-            || c.contains("SOLID")
-            || c.contains("LUCK")
-            || c.contains("ASTRAL")
-            || c == NOT_REPARABLE
+        self.counted().is_some() || c.starts_with("MATTR_AVATAR_LUCK") || c == NOT_REPARABLE
     }
 
     /// Whether the option is a **drawback** rather than a bonus — a blue line
@@ -193,7 +224,8 @@ impl MagicOptionRow {
             || c.contains("BLOCKRATE")
     }
 
-    /// The tooltip line for this option given the item's rolled `value`.
+    /// The tooltip line for this option given the item's rolled `value`. How often it still
+    /// helps ([`counted`](Self::counted)) is not in it.
     pub fn format(&self, value: u32) -> String {
         let name = mattr_display(&self.codename);
         if self.is_flag() {
@@ -251,7 +283,9 @@ pub fn mattr_display(codename: &str) -> String {
         | "MATTR_AVATAR_LUCK_3"
         | "MATTR_AVATAR_LUCK_4" => "Lucky",
         "MATTR_ASTRAL" => "Astral",
-        "MATTR_REPAIR" | "MATTR_REINFORCE_ITEM" | "MATTR_REINFORCE_ITEM_SET" => "Reinforcement",
+        "MATTR_APE" => "Attribute Assimilation",
+        REPAIR => "Available Number of Repair",
+        "MATTR_REINFORCE_ITEM" | "MATTR_REINFORCE_ITEM_SET" => "Reinforcement",
         NOT_REPARABLE => "Not Repairable",
         "MATTR_RESIST_FROSTBITE" => "Frostbite Resistance",
         "MATTR_RESIST_ESHOCK" => "Electric Shock Resistance",
@@ -423,10 +457,23 @@ mod test {
         );
     }
 
+    /// What helps in alchemy counts how often, and its line leaves that to who shows it.
     #[test]
     fn flag_options_omit_value() {
-        assert_eq!(opt("MATTR_ATHANASIA", "+").format(5), "Immortal");
-        assert_eq!(opt("MATTR_LUCK", "+").format(1), "Lucky");
+        let counted = |codename, tag| {
+            let tag = fourcc(tag).unwrap().to_string();
+            row(&["1", "1", codename, "+", "1", "1", "1", &tag], &[])
+        };
+        let immortal = counted("MATTR_ATHANASIA", "atha");
+        assert_eq!(immortal.counted(), Some((IMMORTAL, 6)));
+        assert_eq!(immortal.format(5), "Immortal");
+        let repairs = counted(REPAIR, "rep");
+        assert_eq!(repairs.counted(), Some((REPAIRS, 7)));
+        assert_eq!(repairs.format(3), "Available Number of Repair");
+
+        let avatar = opt("MATTR_AVATAR_LUCK_2", "+");
+        assert_eq!((avatar.counted(), &avatar.format(1)[..]), (None, "Lucky"));
+        assert_eq!(opt(NOT_REPARABLE, "+").format(1), "Not Repairable");
     }
 
     /// The drawback is exactly one code, and none of the bonuses it ships
@@ -447,7 +494,6 @@ mod test {
 
     #[test]
     fn unknown_code_falls_back_to_title_case() {
-        assert_eq!(mattr_display("MATTR_APE"), "Ape");
         assert_eq!(mattr_display("MATTR_NASRUN_HPNA"), "Nasrun Hpna");
     }
 }

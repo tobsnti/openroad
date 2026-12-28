@@ -180,6 +180,13 @@ The parser, now in `sro_formats/src/bms/`, implements the three corrections abov
   so they are consumed for the stride and dropped rather than blended; reading
   them at the 6 B stride previously left every second vertex with
   `index1 == index2 == 0xFF`, whose zero weight sum became NaN joint weights.
+- **A vertex on no bone** (`0xFF` twice) is also real in `0110`: the feet of the
+  reeds in `w_cd_reeds_l.bms` (69 of 136) and `w_cd_reeds_m.bms` (46 of 96), and a
+  few in `thief_04.bms`, `thief_04_part2.bms`, `heavy_15_ba.BMS`,
+  `sd_t_area_smith_part1.bms` and `electusgoblins_part2_part1.bms`. It keeps its
+  place in the model [F OpenVSRO,
+  e404152d5: `BlendBoneVertexPositions`], so the client hangs it on the model
+  itself (`BmsAsset::joints`).
 - **Morph records are 36 B.** The old code consumed 64 (`copy_to_bytes(32)`
   advances, and it advanced again), which over-ran the section and made all
   five `event_festival_*` meshes fail.

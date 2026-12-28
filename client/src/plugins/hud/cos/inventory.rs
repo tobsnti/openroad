@@ -17,16 +17,14 @@ use packets::agent::pet::{CosKind, COS_INVENTORY_PAGE_SLOTS};
 
 use super::carry::on_cos_slot_press;
 use super::model::CosPage;
-use super::state::{Cos, CosState};
+use super::state::{Cos, ShownCos};
 use super::ui::CosPageRoot;
 use crate::assets::resinfo::interface_text::layout::{MissingRect, WindowResinfo};
-use crate::assets::resinfo::interface_text::{font_index_px, Element, InterfaceText, Value};
+use crate::assets::resinfo::interface_text::{Element, InterfaceText, Value};
 use crate::assets::FontAssets;
-use crate::plugins::cos::{ActiveCosList, RiderState};
-use crate::plugins::hud::cos_command::{bar_subject, CosBarSubject};
-use crate::plugins::hud::game_window::abs_node;
+use crate::plugins::hud::game_window::{abs_node, text_line};
 use crate::plugins::hud::layout::{control_rect, spawn_controls, LayoutEntities};
-use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::slot::{over_slot, StackCount};
 use crate::plugins::net::inventory::stack_count;
 use crate::plugins::textdata::{ClientItemData, Tables};
@@ -119,20 +117,14 @@ impl CosBagPage {
 /// has one.
 #[derive(SystemParam)]
 pub struct ShownBag<'w> {
-    state: Res<'w, CosState>,
-    subject: Res<'w, CosBarSubject>,
-    summons: Res<'w, ActiveCosList>,
-    rider: Res<'w, RiderState>,
+    shown: ShownCos<'w>,
 }
 
 impl ShownBag<'_> {
     pub fn owner(&self) -> Option<&Cos> {
-        let has_bag = |cos: &&Cos| matches!(cos.kind, CosKind::GrabPet | CosKind::Transport);
-        let about = bar_subject(&self.subject, &self.summons, &self.rider);
-        let about = about.and_then(|cos| self.state.get(cos.unique_id));
-        about
-            .filter(has_bag)
-            .or_else(|| self.state.cos.iter().find(has_bag))
+        let has_bag = |cos: &&Cos| CosPage::Inventory.is_for(cos.kind);
+        let about = self.shown.get().filter(has_bag);
+        about.or_else(|| self.shown.state.cos.iter().find(has_bag))
     }
 
     fn capacity(&self) -> u8 {
@@ -140,10 +132,7 @@ impl ShownBag<'_> {
     }
 
     fn is_changed(&self) -> bool {
-        self.state.is_changed()
-            || self.subject.is_changed()
-            || self.summons.is_changed()
-            || self.rider.is_changed()
+        self.shown.is_changed()
     }
 }
 
@@ -164,14 +153,9 @@ pub fn draw_bag_page(
         return;
     };
     let s = hud_scale();
-    let font = |size: f32| TextFont {
-        font: fonts.nine.clone().into(),
-        font_size: FontSize::Px(size),
-        ..default()
-    };
+    let font = TextFont::from(fonts.nine.clone());
     let mut draw = |controls: &[Element], wanted: &dyn Fn(i32) -> bool| -> LayoutEntities {
         let wanted = controls.iter().filter(|control| wanted(id_of(control)));
-        let font = font(font_index_px(0));
         let strings = &tables.ui_strings;
         spawn_controls(
             &mut commands,
@@ -236,10 +220,12 @@ pub fn draw_bag_page(
     commands.spawn((
         BagText::Page,
         Text::default(),
-        font(text_px(font_index_px(0), s)),
-        TextLayout::justify(Justify::Center),
-        abs_node((x + ARROW, y + down, number_width, height), s),
-        Pickable::IGNORE,
+        text_line(
+            &fonts,
+            0,
+            Justify::Center,
+            (x + ARROW, y + down, number_width, height),
+        ),
         ChildOf(page),
     ));
 }
@@ -465,7 +451,10 @@ mod test {
     use crate::assets::resinfo::interface_text::InterfaceTextAsset;
     use crate::assets::textdata::itemdata::ItemData;
     use crate::assets::textdata::test_row;
+    use crate::plugins::cos::{ActiveCosList, RiderState};
     use crate::plugins::hud::cos::info::test::wolf;
+    use crate::plugins::hud::cos::state::CosState;
+    use crate::plugins::hud::cos_command::CosBarSubject;
     use crate::plugins::hud::message_box::testing::box_app;
     use crate::plugins::hud::store::ui::testing::stack;
 

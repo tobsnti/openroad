@@ -18,7 +18,7 @@ use packets::agent::prelude::*;
 use packets::Packet;
 
 use crate::clock::unix_now;
-use crate::registrar::{Phases, Registrar};
+use crate::registrar::{Group, Phases, Registrar};
 use crate::store::Character;
 use crate::tick::Stage;
 use crate::world::{Phase, Reason, SessionId, World};
@@ -74,18 +74,17 @@ fn list(world: &World, session: SessionId) -> CharacterData {
     let (deletions, now) = (&world.state::<Lobby>().deletions, unix_now());
     let characters = world.characters(session).map(|c| {
         let left = deletions.get(c.id).map(|d| d.minutes_left(now));
-        listed(c, left)
+        listed(world, c, left)
     });
     let characters: Vec<LobbyCharacter> = characters.collect();
     let count = u8::try_from(characters.len()).expect("a lobby lists at most 255 characters");
     CharacterData { count, characters }
 }
 
-/// No guild or academy yet: class 0, which 529 of the 531 characters in the
-/// captured vSRO lists carry [V capture, peer vSRO]. The items it wears as
-/// the spawn shows them ([`Character::shown_equipment`]). `minutes_left` are
-/// those of a deleted character.
-fn listed(c: &Character, minutes_left: Option<u32>) -> LobbyCharacter {
+/// The captured lists have a guild's master with class 2, and all others with 0
+/// [V capture, peer vSRO]. The items it wears as the spawn shows them
+/// ([`Character::shown_equipment`]). `minutes_left` are those of a deleted character.
+fn listed(world: &World, c: &Character, minutes_left: Option<u32>) -> LobbyCharacter {
     let shown = |items: Vec<(u32, u8)>| -> Vec<LobbyItem> {
         items
             .into_iter()
@@ -105,10 +104,10 @@ fn listed(c: &Character, minutes_left: Option<u32>) -> LobbyCharacter {
         mp: c.mp,
         is_deleting: minutes_left.is_some(),
         deletion_time: minutes_left,
-        guild_member_class: 0,
+        guild_member_class: world.member_class(Group::Guild, c.id),
         is_guild_rename_required: false,
         current_guild_name: None,
-        academy_member_class: 0,
+        academy_member_class: world.member_class(Group::Academy, c.id),
         char_items: shown(c.shown_equipment()),
         avatar_items: shown(c.shown_avatar()),
     }

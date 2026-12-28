@@ -29,6 +29,7 @@ use crate::assets::textdata::quest::QuestTable;
 use crate::assets::textdata::questreward::{
     QuestRewardItem, QuestRewardItems, QuestRewardModes, QuestRewardValue, QuestRewardValues,
 };
+use crate::assets::textdata::regiontitles::RegionTitles;
 use crate::assets::textdata::shops::{ShopLayout, ShopTable};
 use crate::assets::textdata::skilldata::{SkillData, SkillDataRow};
 use crate::assets::textdata::skilleffect::{parse_skilleffect, SkillEffectTable, SkillEntry};
@@ -191,6 +192,14 @@ impl ClientSkillData {
         }
     }
 
+    /// The row that says what a skill looks and sounds like: that of the skill it
+    /// is a copy of, else its own.
+    pub fn original(&self, id: u32) -> Option<&SkillDataRow> {
+        let row = self.get(&(id as i32))?;
+        let original = row.original().and_then(|id| self.get(&(id as i32)));
+        Some(original.unwrap_or(row))
+    }
+
     /// Whether the table has arrived (distinguishes "unknown skill id" from
     /// "table not loaded yet" for consumers that want to retry).
     pub fn is_loaded(&self) -> bool {
@@ -220,6 +229,29 @@ impl ClientSkillEffects {
         Self(Some(table))
     }
 
+    /// A sheet with these emissions, each by its code name, its phase, its file and its bone.
+    #[cfg(test)]
+    pub(crate) fn from_emissions(emissions: &[[&str; 4]]) -> Self {
+        let row = |width: usize, cells: &[(usize, &str)]| {
+            let mut row = vec![""; width];
+            for &(at, cell) in cells {
+                row[at] = cell;
+            }
+            row.join("\t")
+        };
+        let mut sheet = vec!["#section\tskillaniset2".to_string()];
+        sheet.extend(
+            emissions
+                .iter()
+                .map(|[of, ..]| row(27, &[(0, "1"), (2, of)])),
+        );
+        sheet.push("#section\tskilleffectset".to_string());
+        sheet.extend(emissions.iter().map(|[of, phase, file, bone]| {
+            row(28, &[(1, of), (2, phase), (18, file), (19, bone)])
+        }));
+        Self::from_table(parse_skilleffect(&sheet.join("\n")).unwrap())
+    }
+
     /// Animation binding + effect emissions for a skill's basic-group
     /// codename (skilldata col 5), e.g. `SKILL_CH_SWORD_SMASH_A`.
     pub fn get(&self, codename: &str) -> Option<&SkillEntry> {
@@ -228,6 +260,15 @@ impl ClientSkillEffects {
             .by_codename
             .get(codename)
             .map(|&idx| &table.skills[idx])
+    }
+
+    /// The object of a character's rows in `effectsound.txt`. Most copies of a
+    /// monster have none of their own, but that of the monster they are copies of.
+    pub fn sound_class(&self, character: &CharacterDataRow) -> Option<&str> {
+        let classes = &self.0.as_ref()?.sound_classes;
+        let own = classes.get(character.code_name());
+        own.or_else(|| classes.get(character.org_obj_code()?))
+            .map(String::as_str)
     }
 
     /// The unique `.bsr` MODEL paths referenced by skill emissions (bow
@@ -404,6 +445,19 @@ impl ClientMagicOptions {
     #[cfg(test)]
     pub(crate) fn from_data(data: MagicOptionData) -> Self {
         Self(Some(data))
+    }
+
+    /// Options with these numbers, names and tags (tests only).
+    #[cfg(test)]
+    pub(crate) fn of(options: &[(u32, &str, [u8; 4])]) -> Self {
+        let rows = options.iter().map(|(id, codename, tag)| {
+            let mut columns = vec![String::from("0"); 49];
+            (columns[0], columns[1]) = ("1".into(), id.to_string());
+            (columns[2], columns[3]) = (codename.to_string(), "+".into());
+            columns[7] = u32::from_be_bytes(*tag).to_string();
+            (*id, crate::assets::textdata::test_row(columns))
+        });
+        Self::from_data(MagicOptionData(rows.collect()))
     }
 
     /// Definition of an item magic option by its id (a `MagicParam.kind`).
@@ -1093,6 +1147,7 @@ pub struct Tables {
     pub quest_rewards: ClientQuestRewards,
     pub quest_table: ClientQuestTable,
     pub rare_effects: ClientRareEffects,
+    pub region_titles: RegionTitles,
     pub shops: ClientShops,
     pub skill_data: ClientSkillData,
     pub skill_effects: ClientSkillEffects,
@@ -1318,6 +1373,12 @@ impl Tables {
         let zone_names = table("textzonename", || {
             Ok(ZoneNames::parse(&textdata("textzonename.txt")?)?)
         });
+        let region_titles = table("regioncode", || {
+            Ok(RegionTitles::parse(
+                &textdata("regioncode.txt")?,
+                &textdata("textzonename.txt")?,
+            )?)
+        });
         // regioninfo names the zones and their sectors at the root of
         // Data.pk2; effectenvsnd keys its sounds off the same names (EP-22.1).
         let zone_sounds = table("regioninfo", || {
@@ -1368,6 +1429,7 @@ impl Tables {
             quest_rewards: ClientQuestRewards(quest_rewards),
             quest_table: ClientQuestTable(quest_table),
             rare_effects: ClientRareEffects(rare_effects.unwrap_or_default()),
+            region_titles: region_titles.unwrap_or_default(),
             shops: ClientShops(shops),
             skill_data: ClientSkillData(skill_data),
             skill_effects: ClientSkillEffects(skill_effects),

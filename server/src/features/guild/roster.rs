@@ -84,11 +84,13 @@ pub(super) fn guild_mut(world: &mut World, number: u32) -> &mut Guild {
     open.get_mut(number).expect("the guild is open")
 }
 
-/// Whether the character is the master of a guild. `character` is its id in the
-/// store.
-pub(super) fn is_master(world: &World, character: u32) -> bool {
-    let place = place_of(world, character);
-    place.is_some_and(|(number, place)| guild(world, number).is_master(place))
+/// For [`Registrar::member_class`]. `character` is its id in the store.
+pub(super) fn class(world: &World, character: u32) -> u8 {
+    match place_of(world, character) {
+        None => 0,
+        Some((number, place)) if guild(world, number).is_master(place) => 2,
+        Some(_) => 1,
+    }
 }
 
 /// The name of the guild the character is in, empty without one. `character` is
@@ -201,12 +203,7 @@ fn uid_of(world: &World, character: u32) -> Option<u32> {
 
 /// The id of the character in the store, and what its guild shows of it.
 fn known(c: &Character) -> (u32, Known) {
-    let who = Known {
-        name: c.name.clone(),
-        ref_id: c.ref_id,
-        level: c.level,
-    };
-    (c.id, who)
+    (c.id, Known::of(c))
 }
 
 /// The character with the id `id` as a member that is not in the game.

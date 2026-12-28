@@ -9,6 +9,10 @@ use bevy_pk2::prelude::Archive;
 
 use crate::assets::ddj::placeholder_ddj_bytes;
 
+/// The picture that the original shows for an item or a skill whose own picture the archive does
+/// not have `[F OpenVSRO, e404152d5: CIFSlotWithHelp::SetPrimaryTextureName]`.
+const DEFAULT_ICON: &str = "icon/icon_default.ddj";
+
 /// Wraps a PK2 [`Archive`] and substitutes a warned-about placeholder for a
 /// `.ddj`/`.wav` path the archive doesn't have, instead of the plain
 /// [`AssetReaderError::NotFound`] `Archive` itself returns for every path.
@@ -28,6 +32,8 @@ use crate::assets::ddj::placeholder_ddj_bytes;
 /// Deliberately scoped to `ddj`/`wav`: substituting bytes for a `.txt` path
 /// would silently feed garbage into a structured parser rather than producing
 /// an obviously-fake result, so those keep surfacing `NotFound` unchanged.
+///
+/// An icon has a stand-in in the archive itself, [`DEFAULT_ICON`].
 #[derive(Clone)]
 pub struct FallbackAssetReader {
     pub inner: Archive,
@@ -54,6 +60,11 @@ impl AssetReader for FallbackAssetReader {
                                 "asset missing, using placeholder texture: {}",
                                 missing.display()
                             );
+                        }
+                        if missing.starts_with("icon") {
+                            if let Ok(icon) = self.inner.read(Path::new(DEFAULT_ICON)).await {
+                                return Ok(icon);
+                            }
                         }
                         Ok(Box::new(VecReader::new(placeholder_ddj_bytes())))
                     }
