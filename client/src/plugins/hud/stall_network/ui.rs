@@ -19,9 +19,9 @@ use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::chat::ui::ChatInputBox;
 use crate::plugins::hud::combo_box::ComboBox;
 use crate::plugins::hud::consignment::ui::{
-    add_lit_plates, button, enable, gold, icon, name, shown_if, small_font, Rest, LIT_PLATE,
+    add_lit_plates, button, enable, gold, icon, name, shown_if, Rest, LIT_PLATE,
 };
-use crate::plugins::hud::file_window::FileWindows;
+use crate::plugins::hud::file_window::{small_font, FileWindows};
 use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
 use crate::plugins::hud::market_search::{spawn_field, Field, Picked, SEARCH_REST};
 use crate::plugins::hud::page_strip::{PageStrip, TurnTo};

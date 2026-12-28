@@ -9,8 +9,8 @@
 //! the player may not do what it does [F OpenVSRO, e404152d5].
 //!
 //! **Two stated deviations (ADR 0009).** The list scrolls by the mouse wheel and draws
-//! no scroll bar. And "Grant name" and "Position allocating" stay locked, since the
-//! server does not answer them yet.
+//! no scroll bar. And "Position allocating" stays locked, since the server does not
+//! answer it yet.
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -23,11 +23,13 @@ use crate::assets::resinfo::interface_text::InterfaceTextAsset;
 use crate::assets::FontAssets;
 use crate::plugins::hud::community::guild::GuildPane;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState};
+use crate::plugins::hud::community::nickname::{open_nickname_box, NicknameBox};
 use crate::plugins::hud::community::page::{
     race_mark, scroll_by_wheel, spawn_row, spawn_tree, SelectedPlayer,
 };
 use crate::plugins::hud::gold_amount::format_thousands;
 use crate::plugins::hud::layout::{control, control_rect, section_with, HudLayouts};
+use crate::plugins::hud::modal_dialog::BoxBuilder;
 use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::hud_scale;
@@ -58,6 +60,9 @@ const ROW_NAME: i32 = 11;
 const ROW_LEVEL: i32 = 12;
 const ROW_POSITION: i32 = 13;
 const ROW_POINTS: i32 = 14;
+
+/// The level a guild gives nicknames from [F OpenVSRO, e404152d5].
+const NICKNAMES_FROM: u8 = 4;
 
 const ONLINE_DDJ: &str = "media://interface/guild/gil_contact_on.ddj";
 const OFFLINE_DDJ: &str = "media://interface/guild/gil_contact_off.ddj";
@@ -117,6 +122,7 @@ enum MemberButton {
     Invite,
     Rights,
     Expel,
+    Nickname,
     Unanswered,
 }
 
@@ -130,7 +136,7 @@ const BUTTONS: [(i32, MemberButton); 10] = [
     (101, MemberButton::Invite),
     (RIGHTS, MemberButton::Rights),
     (103, MemberButton::Expel),
-    (LEAVE, MemberButton::Unanswered),
+    (LEAVE, MemberButton::Nickname),
     (ALLOCATE, MemberButton::Unanswered),
 ];
 
@@ -236,6 +242,10 @@ pub fn update_guild_members(
             MemberButton::Invite => rights.can_invite(),
             MemberButton::Rights => own.is_some(),
             MemberButton::Expel => rights.can_kick(),
+            MemberButton::Nickname => {
+                let grown = roster.level().is_some_and(|level| level >= NICKNAMES_FROM);
+                grown && own.is_some_and(GuildMember::is_master)
+            }
             MemberButton::Unanswered => false,
         };
         let mut part = commands.entity(*part);
@@ -315,16 +325,21 @@ fn on_member_row(
 }
 
 /// "Join" asks the player who is selected, and nobody without one. "Withdraw" asks
-/// back first.
+/// back first, and "Grant name" for the name of the member.
+#[allow(clippy::too_many_arguments)]
 fn on_member_button(
     press: On<Activate>,
     buttons: Query<&MemberButton>,
+    (boxes, open): (BoxBuilder, Query<(), With<NicknameBox>>),
     selected: SelectedPlayer,
     roster: Res<GuildRoster>,
     (mut view, mut pane): (ResMut<MembersView>, ResMut<GuildPane>),
     mut pending: ResMut<PendingPetition>,
     mut actions: MessageWriter<GuildAction>,
+    mut commands: Commands,
 ) {
+    let mut members = roster.members().into_iter();
+    let picked = members.find(|member| Some(member.member_id) == view.picked);
     match buttons.get(press.entity) {
         Ok(MemberButton::Sort(order)) => view.order = *order,
         Ok(MemberButton::Nicknames) => view.nicknames = !view.nicknames,
@@ -335,9 +350,13 @@ fn on_member_button(
         }
         Ok(MemberButton::Rights) => *pane = GuildPane::Rights(default()),
         Ok(MemberButton::Expel) => {
-            let mut members = roster.members().into_iter();
-            if let Some(member) = members.find(|member| Some(member.member_id) == view.picked) {
+            if let Some(member) = picked {
                 pending.0 = Some(Question::Guild(GuildAction::Kick(member.name.clone())));
+            }
+        }
+        Ok(MemberButton::Nickname) => {
+            if let Some(member) = picked.filter(|_| open.is_empty()) {
+                open_nickname_box(member, &boxes, &mut commands);
             }
         }
         Ok(MemberButton::Unanswered) | Err(_) => {}
@@ -444,6 +463,21 @@ mod test {
         assert_eq!(locked("Master"), [false; 3]);
         assert_eq!(locked("Bear"), [false, false, true]);
         assert_eq!(locked("Wolf"), [true, false, true]);
+    }
+
+    #[test]
+    fn a_master_gives_nicknames_in_a_guild_of_level_four() {
+        let locked = |own, level| {
+            let mut app = members_page(own);
+            let mut roster = app.world_mut().resource_mut::<GuildRoster>();
+            roster.data.as_mut().unwrap().level = level;
+            app.update();
+            let button = button(&mut app, MemberButton::Nickname);
+            app.world().get::<InteractionDisabled>(button).is_some()
+        };
+        assert!(locked("Master", 3));
+        assert!(!locked("Master", 4));
+        assert!(locked("Bear", 4));
     }
 
     #[test]

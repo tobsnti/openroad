@@ -2,6 +2,7 @@
 //! ([`window`]), what the player can do with a good ([`menu`]), and the buying ([`buy`]).
 
 pub mod buy;
+mod draw;
 pub mod menu;
 pub mod model;
 pub mod window;

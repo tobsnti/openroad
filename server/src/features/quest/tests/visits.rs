@@ -5,6 +5,7 @@ use packets::agent::character_data::{
 };
 use packets::agent::quest::{
     QuestAbandonRequest, QuestJournalUpdate, QuestNotice, QuestRewardOffer, QUEST_UPDATE_ADD,
+    QUEST_UPDATE_END,
 };
 
 use super::{
@@ -12,7 +13,7 @@ use super::{
     talk_to, with_givers, HUNTRESS, MERCHANT, SOLDIER,
 };
 use crate::features::testing::{opcodes, unnumbered, wire};
-use crate::quests::tests::{given_errand, given_round};
+use crate::quests::tests::{given_errand, given_round, given_search, given_tale};
 use crate::refdata::RefData;
 use crate::store::Item;
 use crate::world::{SessionId, World};
@@ -242,4 +243,48 @@ fn a_full_bag_gets_no_answer() {
     let bag = &mut world.player_mut(uid).unwrap().character.bag;
     bag.pop();
     assert_eq!(opcodes(&answer(&mut world)[..3]), [0xB034, 0xB034, 0xB034]);
+}
+
+/// Either could have the letter, and only the last one says so and hands it over.
+#[test]
+fn what_is_sought_is_with_the_last_one() {
+    for asked in [
+        [(HUNTRESS, "07", vec![]), (MERCHANT, "12", vec![LETTER])],
+        [(MERCHANT, "11", vec![]), (HUNTRESS, "08", vec![LETTER])],
+    ] {
+        let (mut world, s, uid, _) = sent(given_search());
+        for (npc, words, found) in asked {
+            talk_to(&mut world, s, npc);
+            assert_eq!(choose(&mut world, s, 0), [page(words, "SN_TALK_COMMON_OK")]);
+            choose(&mut world, s, 0);
+            assert_eq!(bag(&world, uid), found);
+        }
+    }
+}
+
+/// Who takes the quest hears the soldier in the same talk, and it is over with that. There
+/// is no reward to show.
+#[test]
+fn a_quest_can_be_only_to_listen() {
+    let (mut world, s, _) = hero_among(with_givers(given_tale()), 3);
+    talk(&mut world, s);
+    choose(&mut world, s, 0);
+    let taken = choose(&mut world, s, 0);
+    assert_eq!(taken[1..], [page("02", "SN_TALK_COMMON_NEXT")]);
+    assert_eq!(
+        choose(&mut world, s, 0),
+        [page("05", "SN_TALK_COMMON_NEXT")]
+    );
+    assert_eq!(choose(&mut world, s, 0), [page("06", "SN_TALK_COMMON_OK")]);
+    let over = QuestJournalUpdate {
+        kind: QUEST_UPDATE_END,
+        quest_id: 5,
+        quest: None,
+    };
+    let finished = QuestNotice {
+        text: "SN_TALK_COMMON_END".to_owned(),
+    };
+    let told = [wire(over), wire(finished), notice("07"), (0xB04B, vec![1])];
+    assert_eq!(choose(&mut world, s, 0), told);
+    assert_eq!(talk(&mut world, s), [nothing()]);
 }

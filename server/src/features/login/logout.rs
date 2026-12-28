@@ -20,7 +20,7 @@ use packets::agent::ingame::{
 use packets::Packet;
 
 use crate::features::travel::api::scroll_works;
-use crate::registrar::{Phases, Registrar};
+use crate::registrar::{Phases, Registrar, COUNTS_DOWN};
 use crate::tick::Stage;
 use crate::world::{Phase, Reason, SessionId, World};
 
@@ -30,7 +30,8 @@ pub(crate) fn register(r: &mut Registrar) {
     r.handle(cancel, Phases::GAME);
     r.timer(Stage::Timers, tend);
     r.dimension("logout", |world, uid| {
-        if counts_down(world, uid) {
+        let counts = world.state::<Countdowns>().0.contains_key(&uid);
+        if counts {
             COUNTS_DOWN
         } else {
             IN_WORLD
@@ -43,18 +44,12 @@ const COUNTDOWN: u8 = 5;
 /// The same with trade goods in the transport.
 const COUNTDOWN_WITH_GOODS: u8 = 60;
 
-/// The original's values of the logout dimension (`server/data/msgfilter.tsv`).
+/// The value of the dimension `logout` in the world (`server/data/msgfilter.tsv`).
 const IN_WORLD: u8 = 1;
-const COUNTS_DOWN: u8 = 4;
 
 /// The step on which each countdown ends, by the character's uid.
 #[derive(Default)]
 struct Countdowns(BTreeMap<u32, u64>);
-
-/// Whether the character `uid` is about to log out.
-pub(crate) fn counts_down(world: &World, uid: u32) -> bool {
-    world.state::<Countdowns>().0.contains_key(&uid)
-}
 
 /// 0x7005: the countdown starts, and the answer echoes the request's mode.
 /// While it counts, only the cancel, chat and item use come through. An open

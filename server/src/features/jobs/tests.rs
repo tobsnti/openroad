@@ -1,6 +1,8 @@
 //! The jobs in-process: Hero and Kiro by a master of the traders and one of the
 //! hunters.
 
+mod rival;
+
 use packets::agent::cape::CapeRequest;
 use packets::agent::character_data::ItemTypeData;
 use packets::agent::entity_spawn::SpawnKind;
@@ -13,6 +15,7 @@ use packets::agent::job::{
     JobRankingResponse, JobRewardRequest, JobRewardResponse, SafeTradeUpdate, JOB_ALIAS_CHECK,
     JOB_ALIAS_TAKE, JOB_RANKING_EARNINGS, JOB_RANKING_LEVEL, JOB_REWARD_ASK, JOB_REWARD_TAKE,
 };
+use packets::agent::party::{PartyMatchCreationRequest, PARTY_PURPOSE_HUNTING};
 use packets::agent::prelude::{CharacterPointsUpdate, MovementRequest};
 use packets::Packet;
 
@@ -26,8 +29,8 @@ use crate::features::combat::api::engage;
 use crate::features::testing::scene::TRADE_GOOD;
 use crate::features::testing::transport::{add_transport, SUITS};
 use crate::features::testing::{
-    character, enter, frames, loading, npc, npc_row, of, on_store, own_record, record, row, send,
-    shard, steps, wire, REGION,
+    character, enter, found_party, frames, loading, npc, npc_row, of, on_store, own_record, record,
+    row, send, shard, steps, wire, REGION,
 };
 use crate::held::held_item;
 use crate::placed::{lay, Dropped};
@@ -43,6 +46,10 @@ const HUNTERS: u32 = 2020;
 const KISAENG: u32 = 2046;
 const TRADERS_SUIT: u32 = 2160;
 const HUNTERS_SUIT: u32 = 2170;
+/// A trader's suits for level 20 and level 1 of the job, which its masters sell, and for level
+/// 40 and level 3 of the job.
+const SOLD_SUIT: u32 = 8986;
+const BETTER_SUIT: u32 = 9108;
 /// The worn slot of both.
 const SUIT: u8 = 8;
 const TEN_SECONDS: u64 = 10 * STEPS_PER_SECOND;
@@ -82,6 +89,14 @@ fn refdata() -> RefData {
         let (id, type_ids) = (id.to_string(), [(9, "3"), (10, a), (11, b), (12, c)]);
         let for_all = [(1, id.as_str()), (14, "3"), (57, "1"), (58, "2")];
         let columns = [type_ids, for_all].concat();
+        refdata.add_items(&row(160, &columns)).unwrap();
+    }
+    for (id, [level, of_the_job]) in [(SOLD_SUIT, ["20", "1"]), (BETTER_SUIT, ["40", "3"])] {
+        let id = id.to_string();
+        let is = [(1, &*id), (9, "3"), (10, "1"), (11, "7"), (12, "1")];
+        let takes = [(32, "1"), (33, level), (34, "2"), (35, of_the_job)];
+        let for_all = [(14, "3"), (57, "1"), (58, "2")];
+        let columns = [&is[..], &takes, &for_all].concat();
         refdata.add_items(&row(160, &columns)).unwrap();
     }
     refdata.add_levels(LEVELS).unwrap();
@@ -342,6 +357,34 @@ fn a_suit_goes_on_and_off_in_ten_seconds() {
     }
 }
 
+/// The suit that its masters sell is for whoever has the job, a better one for who came
+/// further in it.
+#[test]
+fn a_suit_may_take_a_level_of_the_job() {
+    for (suit, level, fits) in [
+        (SOLD_SUIT, 1, true),
+        (BETTER_SUIT, 2, false),
+        (BETTER_SUIT, 3, true),
+    ] {
+        let (mut world, hero, _) = fox();
+        let uid = world.uid(hero).unwrap();
+        let progress = JobProgress {
+            level,
+            experience: 0,
+        };
+        has_job(&mut world, uid, Job::Trader, progress);
+        let c = &mut world.player_mut(uid).unwrap().character;
+        c.level = 40;
+        c.bag.push(Item::one(15, suit));
+        let told = if fits {
+            vec![(0x3041, of(uid, &[2, 2, 10]))]
+        } else {
+            not_shifted(0x18A3)
+        };
+        assert_eq!(shift(&mut world, hero, 15, SUIT), told);
+    }
+}
+
 #[test]
 fn who_walks_does_not_get_into_its_suit() {
     let (mut world, hero, _) = fox();
@@ -357,6 +400,31 @@ fn who_walks_does_not_get_into_its_suit() {
     assert!(told.contains(&(0x3042, of(uid, &[0]))));
     steps(&mut world, TEN_SECONDS);
     assert!(world.player(uid).unwrap().character.equipment.is_empty());
+}
+
+/// Nobody changes its suit in a party, nor while it looks for the members of one.
+#[test]
+fn who_has_a_party_does_not_get_into_its_suit() {
+    for looks_for_one in [false, true] {
+        let (mut world, hero, kiro) = fox();
+        if looks_for_one {
+            let entry = PartyMatchCreationRequest {
+                party_number: 0,
+                unknown: 0,
+                setup: 0,
+                purpose: PARTY_PURPOSE_HUNTING,
+                level_min: 1,
+                level_max: 100,
+                title: String::from("Come"),
+            };
+            send(&mut world, hero, entry);
+        } else {
+            let who = [hero, kiro].map(|session| (session, world.uid(session).unwrap()));
+            found_party(&mut world, &who, 0);
+        }
+        frames(&mut world, hero);
+        assert_eq!(shift(&mut world, hero, 13, SUIT), not_shifted(0x18A0));
+    }
 }
 
 #[test]
