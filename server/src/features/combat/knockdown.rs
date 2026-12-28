@@ -1,8 +1,11 @@
-//! Hits that knock down (`'ko'`). Who is hit so slides away from the attacker and lies on the
-//! ground for a while. It does nothing then, and no attack hits it. The hit alone tells
-//! where it slid to, and each client lets it get up by itself [F OpenVSRO, e404152d5].
+//! Hits that throw: one with `'ko'` knocks down, one with `'kb'` pushes back. Who is hit so
+//! slides away from the attacker and does nothing for a while; who was knocked down lies on
+//! the ground then, where only some skills reach it ([`taken`]). The hit alone tells where it
+//! slid to, and each client lets it get up by itself [F OpenVSRO, e404152d5].
 
 use std::collections::BTreeMap;
+
+use packets::agent::ingame::{HIT_ARM_BACK, HIT_ARM_DOWN};
 
 use super::ailment::hold;
 use super::damage::Fall;
@@ -14,9 +17,10 @@ use crate::tick::steps;
 use crate::walk::in_world;
 use crate::world::World;
 
-/// The motion of who lies, by its number in the dimension `movement` of
-/// `server/data/msgfilter.tsv`.
+/// The motions of who lies and of who was pushed back, by their numbers in the dimension
+/// `movement` of `server/data/msgfilter.tsv`.
 const MOTION_LYING: u8 = 8;
+const MOTION_PUSHED: u8 = 16;
 
 /// How far a hit throws whom it knocks down, in world units [F OpenVSRO, e404152d5].
 const FAR: f32 = 20.0;
@@ -28,29 +32,33 @@ const MOST: i64 = 75;
 /// [F OpenVSRO, e404152d5].
 const LONGER_MS: u32 = 500;
 
-/// The step until which each monster or character lies.
+/// For how long who is pushed back does nothing, in ms [F OpenVSRO, e404152d5].
+const PUSHED_MS: u32 = 2_000;
+
+/// How each monster or character was thrown ([`Fall::arm`]), and the step until which it does
+/// nothing.
 #[derive(Default)]
-struct Lying(BTreeMap<u32, u64>);
+struct Thrown(BTreeMap<u32, (u8, u64)>);
 
 pub(super) fn register(r: &mut Registrar) {
-    r.state::<Lying>();
-    r.dimension(
-        "movement",
-        |world, uid| {
-            if lies(world, uid) {
-                MOTION_LYING
-            } else {
-                0
-            }
-        },
-    );
+    r.state::<Thrown>();
+    r.dimension("movement", |world, uid| match thrown(world, uid) {
+        Some(HIT_ARM_DOWN) => MOTION_LYING,
+        Some(_) => MOTION_PUSHED,
+        None => 0,
+    });
     r.on_leave(rise);
+}
+
+/// How `uid` was thrown ([`Fall::arm`]), while that lasts.
+pub(super) fn thrown(world: &World, uid: u32) -> Option<u8> {
+    let (arm, until) = world.state::<Thrown>().0.get(&uid)?;
+    (world.steps() < *until).then_some(*arm)
 }
 
 /// Whether `uid` lies on the ground.
 pub(super) fn lies(world: &World, uid: u32) -> bool {
-    let until = world.state::<Lying>().0.get(&uid);
-    until.is_some_and(|until| world.steps() < *until)
+    thrown(world, uid) == Some(HIT_ARM_DOWN)
 }
 
 /// What `uid` takes of a hit with `skill`, in percent, if that reaches it: who lies is
@@ -68,18 +76,19 @@ pub(super) fn taken(world: &World, uid: u32, skill: Option<u32>) -> Option<u32> 
 
 /// `uid` lies no more: it died or left.
 pub(super) fn rise(world: &mut World, uid: u32) {
-    world.state_mut::<Lying>().0.remove(&uid);
+    world.state_mut::<Thrown>().0.remove(&uid);
 }
 
-/// How a hit of the character `by` with `skill` may knock `uid` down: nobody in the saddle or
-/// sitting, and no model without `Knockdown`. The first argument of `'ko'` is the level at
-/// which the chance is the second, in percent. The original slides through walls; here
-/// one ends the way.
+/// How a hit of the character `by` with `skill` may throw `uid`: nobody in the saddle or
+/// sitting, and no model whose `Knockdown` does not have the bit for it. The first argument
+/// of `'ko'` is the level at which the chance is the second, in percent; those of `'kb'` are
+/// the chance and how far. The original slides through walls, where here one ends the way,
+/// and it pushes back who rides or sits as well.
 pub(super) fn fall(world: &World, by: u32, uid: u32, skill: u32) -> Option<Fall> {
     let refdata = world.refdata();
-    let &[level, percent] = refdata.skill(skill)?.param("ko")? else {
-        return None;
-    };
+    let row = refdata.skill(skill)?;
+    let (down, back) = (row.param("ko"), row.param("kb"));
+    down.or(back)?;
     let (model, at) = match world.monster(uid) {
         Some(monster) => {
             let at = refdata.ground.place(monster.walk, monster.position);
@@ -93,29 +102,39 @@ pub(super) fn fall(world: &World, by: u32, uid: u32, skill: u32) -> Option<Fall>
             (c.ref_id, at)
         }
     };
-    let recovers_ms = refdata.row(model)?.knockdown_recover_ms()?;
-    let its_level = i64::from(target::level(world, uid));
-    let chance = 2 * level * percent / (its_level + level).max(1);
+    let body = refdata.row(model)?;
+    let (arm, chance, far, lasts_ms) = match (down, back) {
+        (Some(&[level, percent]), _) => {
+            let its_level = i64::from(target::level(world, uid));
+            let chance = 2 * level * percent / (its_level + level).max(1);
+            let lies_ms = body.knockdown_recover_ms()? + row.action_duration_ms() + LONGER_MS;
+            (HIT_ARM_DOWN, chance.min(MOST), FAR, lies_ms)
+        }
+        (_, Some(&[percent, far])) if body.can_be_pushed() => {
+            (HIT_ARM_BACK, percent, far as f32, PUSHED_MS)
+        }
+        _ => return None,
+    };
     let (from, here) = (world.player(by)?.character.position, in_world(at));
     let from = in_world(from);
     let away = (here.z - from.z).atan2(here.x - from.x);
-    let to = refdata.ground.beside(at, away, FAR);
+    let to = refdata.ground.beside(at, away, far);
     Some(Fall {
-        chance: chance.clamp(0, MOST) as i32,
+        arm,
+        chance: chance.clamp(0, 100) as i32,
         to: to.unwrap_or_else(|before_wall| before_wall),
-        recovers_ms,
+        lasts_ms,
     })
 }
 
-/// A hit of a skill that lasts `duration_ms` knocked `uid` down. A character breaks off
-/// what it does. The original only takes the target from whoever attacks one that lies; that
-/// a monster does nothing then is [S].
-pub(super) fn fell(world: &mut World, uid: u32, fall: Fall, duration_ms: u32) {
+/// A hit threw `uid`. A character breaks off what it does. The original only takes the
+/// target from whoever attacks one that lies; that a monster does nothing then is [S].
+pub(super) fn fell(world: &mut World, uid: u32, fall: Fall) {
     let now = world.steps();
-    let until = now + steps(fall.recovers_ms + duration_ms + LONGER_MS);
+    let until = now + steps(fall.lasts_ms);
     hold(world, uid, until);
     sight::put(world, uid, fall.to);
-    let lying = &mut world.state_mut::<Lying>().0;
-    lying.retain(|_, until| *until > now);
-    lying.insert(uid, until);
+    let thrown = &mut world.state_mut::<Thrown>().0;
+    thrown.retain(|_, (_, until)| *until > now);
+    thrown.insert(uid, (fall.arm, until));
 }

@@ -1774,8 +1774,7 @@ pub enum HitEffect {
     /// survives a round trip).
     Damage { value: DamageValue, unknown: u32 },
     /// Arms 4 and 5 — arm 0 plus where the target slides to
-    /// [V original handler]: [`HIT_ARM_DOWN`] knocks it down, 5 only pushes it back
-    /// [F OpenVSRO, e404152d5].
+    /// [V original handler]: [`HIT_ARM_DOWN`] and [`HIT_ARM_BACK`].
     Displaced {
         arm: u8,
         value: DamageValue,
@@ -1868,6 +1867,10 @@ pub const HIT_ARM_AVOIDED: u8 = 2;
 /// Hit arm 4 — the hit knocked its target down, which then lies until its client lets it get
 /// up by itself [F OpenVSRO, e404152d5].
 pub const HIT_ARM_DOWN: u8 = 4;
+
+/// Hit arm 5 — the hit pushed its target back, which stays on its feet
+/// [F OpenVSRO, e404152d5].
+pub const HIT_ARM_BACK: u8 = 5;
 
 /// Hit arm 8 — **no hit: the target was already dead**, or an earlier hit of the
 /// blow knocked it down [F OpenVSRO, e404152d5]. Also payload-less.

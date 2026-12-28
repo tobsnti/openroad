@@ -15,7 +15,7 @@ const COLUMNS: [usize; 11] = [1, 15, 46, 47, 50, 57, 59, 71, 73, 75, 79];
 
 /// MOB_CH_MANGNYANG, a normal monster, and MOB_CH_TIGERWOMAN, a unique one.
 /// Without the skills of their rows they do not fight back.
-const MONSTERS: [[&str; 11]; 2] = [
+pub(crate) const MONSTERS: [[&str; 11]; 2] = [
     ["1933", "0", "8", "22", "6", "1", "54", "7", "1", "27", "24"],
     [
         "1954", "3", "20", "90", "28", "20", "598720", "42", "20", "65", "451200",
@@ -28,7 +28,7 @@ const BITES: [(&str, &str, &str, &str); 2] =
     [("160", "2400", "200", "1"), ("161", "2500", "100", "2")];
 
 /// A row of characterdata for a monster of [`MONSTERS`], with `more` columns.
-fn monster_row(values: [&str; 11], more: &[(usize, &str)]) -> String {
+pub(crate) fn monster_row(values: [&str; 11], more: &[(usize, &str)]) -> String {
     let kind = [(9, "1"), (10, "2"), (11, "1"), (12, "1")];
     let values: Vec<_> = COLUMNS.into_iter().zip(values).collect();
     row(105, &[&kind[..], &values[..], more].concat())

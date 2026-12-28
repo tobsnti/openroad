@@ -394,9 +394,10 @@ fn queue(
     Packet::ObjectActionResponse(ObjectActionResponse::Started { queue_len })
 }
 
-/// Whether the character `uid` can do nothing now: it is frozen, thaws, is stunned or lies.
+/// Whether the character `uid` can do nothing now: it is frozen, thaws, is stunned or was
+/// thrown.
 pub(super) fn held(world: &World, uid: u32) -> bool {
-    ailment::still(world, uid) || knockdown::lies(world, uid)
+    ailment::still(world, uid) || knockdown::thrown(world, uid).is_some()
 }
 
 /// Each step: every attack whose swing has ended swings again, walks on into
@@ -946,7 +947,7 @@ fn strike(
     }
     let down = |hit: &SkillPartDamage| matches!(hit.effect, HitEffect::Displaced { .. });
     if let Some(fall) = parts[0].1.falls.filter(|_| hits.iter().any(down)) {
-        knockdown::fell(world, target, fall, skill.cast.duration_ms);
+        knockdown::fell(world, target, fall);
     }
     (wall::told(world.mover(target), hits, walled), toll)
 }
