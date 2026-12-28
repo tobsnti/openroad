@@ -57,6 +57,8 @@ const CAMERA_START_PITCH: f32 = 0.5;
 const CAMERA_MIN_PITCH: f32 = 0.1;
 const CAMERA_MAX_PITCH: f32 = 1.45;
 /// How quickly the camera catches up to the character, as a lerp fraction/second.
+/// The height it aims at takes a third of a second into a saddle and out of it,
+/// which is our choice (ADR 0009): what the original does there is unknown.
 const CAMERA_FOLLOW_SPEED: f32 = 8.0;
 /// Fixed pitch of [`SightMode::Quarter`], radians above the horizontal plane.
 ///
@@ -1318,6 +1320,7 @@ fn follow_player_camera(
         With<crate::plugins::hud::system_message::ui::SystemMessageWindow>,
     >,
     obstacles: Obstacles,
+    mut aimed_at: Local<Option<f32>>,
 ) {
     let roles = mouse_camera_roles(
         config.input.mouse_scheme,
@@ -1373,12 +1376,17 @@ fn follow_player_camera(
         return;
     };
 
-    let target = player.translation + Vec3::Y * CAMERA_TARGET_HEIGHT;
+    let t = (CAMERA_FOLLOW_SPEED * time.delta_secs()).min(1.0);
+    // The height follows like the camera itself: a saddle lifts the character by
+    // about his own height within one frame.
+    let height = player.translation.y + CAMERA_TARGET_HEIGHT;
+    let height = aimed_at.map_or(height, |last| last.lerp(height, t));
+    *aimed_at = Some(height);
+    let target = player.translation.with_y(height);
     // Offset direction on the orbit sphere: yaw around Y, pitch above the plane.
     let offset = Quat::from_rotation_y(rig.yaw) * Vec3::new(0.0, rig.pitch.sin(), rig.pitch.cos());
     let desired = target + offset * rig.distance;
 
-    let t = (CAMERA_FOLLOW_SPEED * time.delta_secs()).min(1.0);
     let seat = camera.translation.lerp(desired, t);
     // Closer at once when something comes between, out again at the follow speed.
     camera.translation = target + obstacles.free(target, seat - target);
@@ -1633,6 +1641,55 @@ mod test {
             FAR / NEAR
         );
     }
+
+    /// Who gets into a saddle, or out of it, is there from one frame to the next.
+    /// The view gets there in a third of a second.
+    #[test]
+    fn the_view_glides_into_the_saddle_and_out_of_it() {
+        use crate::assets::{bms::BmsAsset, nvm::NvmAsset};
+
+        const SADDLE: f32 = 18.0;
+        let frame = std::time::Duration::from_secs_f32(1.0 / 60.0);
+        let mut app = App::new();
+        app.insert_resource(super::render_scale_tests::test_config())
+            .init_resource::<Time>()
+            .init_resource::<MouseScrollPixelsPerLine>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<HoverMap>()
+            .init_resource::<GameOptions>()
+            .init_resource::<CameraRig>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<NvmAsset>>()
+            .init_resource::<Assets<BmsAsset>>()
+            .add_message::<MouseWheel>()
+            .add_message::<MouseMotion>()
+            .add_systems(Update, follow_player_camera);
+        let world = app.world_mut();
+        let player = world.spawn((Player, Transform::default())).id();
+        let camera = world.spawn((PlayerCamera, Transform::default())).id();
+        // Where the middle of the picture meets the line he stands on.
+        let mut aim = |feet: f32| {
+            let world = app.world_mut();
+            world.resource_mut::<Time>().advance_by(frame);
+            world.get_mut::<Transform>(player).unwrap().translation.y = feet;
+            app.update();
+            let view = app.world().get::<Transform>(camera).unwrap();
+            let ahead = view.forward();
+            view.translation.y + ahead.y * view.translation.xz().length() / ahead.xz().length()
+        };
+
+        let mut last = (0..60).map(|_| aim(0.0)).last().unwrap();
+        assert!((last - CAMERA_TARGET_HEIGHT).abs() < 0.1, "{last}");
+        for feet in [SADDLE, 0.0] {
+            for _ in 0..20 {
+                let now = aim(feet);
+                assert!((now - last).abs() < 0.2 * SADDLE, "from {last} to {now}");
+                last = now;
+            }
+            let there = feet + CAMERA_TARGET_HEIGHT;
+            assert!((last - there).abs() < 0.1 * SADDLE, "{last} for {there}");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1650,7 +1707,7 @@ mod render_scale_tests {
     /// The shipped example, as everywhere else in the tree: `ClientConfig` has
     /// no `Default`, and the example is the only config whose values are
     /// reviewed.
-    fn test_config() -> ClientConfig {
+    pub(super) fn test_config() -> ClientConfig {
         ClientConfig::from_file(
             std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("../config.example")
