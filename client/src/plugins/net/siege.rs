@@ -8,6 +8,9 @@ use std::time::Duration;
 
 use bevy::prelude::*;
 use packets::agent::siege::{FortressStatus, SiegeUpdate};
+use packets::agent::siege_request::{SiegeResponse, SiegeReturnResponse};
+
+use crate::plugins::error_text::Refusal;
 
 /// The bit of the war in the phases of the list.
 const WAR: u8 = 1;
@@ -164,6 +167,26 @@ fn on_war_update(
     }
 }
 
+/// What a fortress refuses is told as the original tells it, by the group of its table that the
+/// answer belongs to: 30 for a request, 31 for the way back. The answers that say yes are for the
+/// windows of the fortress.
+fn on_refusals(
+    mut requests: MessageReader<SiegeResponse>,
+    mut returns: MessageReader<SiegeReturnResponse>,
+    mut refusals: MessageWriter<Refusal>,
+) {
+    for answer in requests.read() {
+        if let SiegeResponse::Refused { error_code, .. } = answer {
+            refusals.write(Refusal::Fortress(*error_code));
+        }
+    }
+    for answer in returns.read() {
+        if let Some(code) = answer.error_code {
+            refusals.write(Refusal::FortressReturn(code));
+        }
+    }
+}
+
 /// Owns [`FortressHolders`] and [`FortressWar`]. The list comes before there is a HUD.
 pub struct SiegePlugin;
 
@@ -171,21 +194,26 @@ impl Plugin for SiegePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<FortressHolders>()
             .init_resource::<FortressWar>()
-            .add_systems(Update, (on_siege_update, on_war_update));
+            .add_message::<Refusal>()
+            .add_systems(Update, (on_siege_update, on_war_update, on_refusals));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use packets::agent::siege::StructureStatus;
+    use packets::agent::siege_request::SiegeDone;
 
     use super::*;
+    use crate::plugins::error_text::refusals_told;
 
     /// A clock that stands still until a test moves it.
     fn app() -> App {
         let mut app = App::new();
         app.init_resource::<Time>()
             .add_message::<SiegeUpdate>()
+            .add_message::<SiegeResponse>()
+            .add_message::<SiegeReturnResponse>()
             .add_plugins(SiegePlugin);
         app
     }
@@ -306,6 +334,30 @@ mod tests {
             },
         );
         assert_eq!(own(&app), 0);
+    }
+
+    /// A refusal is told by the group of the answer, a request's or the way back's. An answer that
+    /// says yes is told by none.
+    #[test]
+    fn a_refusal_of_a_fortress_goes_to_the_group_of_its_answer() {
+        let mut app = app();
+        let refused = SiegeResponse::Refused {
+            ask: 7,
+            error_code: 0x2814,
+        };
+        let done = SiegeResponse::Done(SiegeDone::Helpers { hired: 3 });
+        app.world_mut().write_message(refused);
+        app.world_mut().write_message(done);
+        let back = SiegeReturnResponse::of(Err(0x7C06));
+        app.world_mut().write_message(back);
+        app.world_mut()
+            .write_message(SiegeReturnResponse::of(Ok(())));
+        app.update();
+        let told = refusals_told(&mut app);
+        assert_eq!(
+            told,
+            [Refusal::Fortress(0x2814), Refusal::FortressReturn(0x7C06)]
+        );
     }
 
     /// What stands at a place is what the last list of its fortress says, and the lists of the
