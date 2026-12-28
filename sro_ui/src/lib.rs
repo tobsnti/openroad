@@ -12,6 +12,7 @@ pub mod node;
 pub mod properties;
 pub mod scroll_bar;
 pub mod skin;
+pub mod sound;
 pub mod strings;
 pub mod widget;
 pub mod windows;
