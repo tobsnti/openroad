@@ -779,6 +779,7 @@ fn on_pan(
     starts: Query<&WmPanStart>,
     mut canvases: Query<(&WmCanvas, &mut Node)>,
     mut follow: ResMut<WorldMapFollow>,
+    screen: sro_ui::screen::UiScreen,
 ) {
     let Ok(start) = starts.get(drag.entity) else {
         return;
@@ -790,7 +791,7 @@ fn on_pan(
     if follow.0 {
         follow.0 = false;
     }
-    let target = start.0 + drag.distance;
+    let target = start.0 + screen.ui(drag.distance);
     apply_pan(canvas, &mut node, target);
 }
 
