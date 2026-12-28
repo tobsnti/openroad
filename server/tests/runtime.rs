@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::ops::Range;
 use std::process::{Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -649,4 +649,97 @@ fn the_server_that_panics() {
         server.act(|_| -> () { panic!("a mistake") });
         thread::sleep(Duration::from_secs(5));
     }
+}
+
+/// MESSUNG: so viele Leute auf einem Platz über echte Leitungen, jeder geht jede Sekunde
+/// woanders hin: wie oft ihre Leitungen etwas bringen, und was der Prozess rechnet.
+#[test]
+#[ignore = "measures"]
+fn a_crowd_over_sockets_is_measured() {
+    let many: usize = std::env::var("MANY").map_or(100, |many| many.parse().unwrap());
+    let names: Vec<String> = (0..many).map(|n| format!("u{n}")).collect();
+    let mut store = MemoryStore::default();
+    for name in &names {
+        store.add_account(name, "secret", vec![level_10(name)]);
+    }
+    let store = Arc::new(store);
+    let (world, _) = common::world_with(store.clone(), &[]);
+    let config = Config {
+        per_address: many + 10,
+        ..config(many as u16 + 10, HANDSHAKE, GATEWAY_IDLE)
+    };
+    let server = start(config, world, |_, _| {}, |_| {}).expect("the server starts");
+    let counts = Arc::new([AtomicU64::new(0), AtomicU64::new(0)]);
+    let mut clients = Vec::new();
+    for name in &names {
+        let (account, _) = store.account(name).unwrap().expect("seeded");
+        let user = name.clone();
+        let token = server.act(move |world| world.admit(account, &user));
+        let mut client = Wire::connect(server.agent);
+        identify(&mut client);
+        let login = AgentLoginRequest {
+            token: token.flatten().expect("nobody has the account"),
+            username: name.clone(),
+            password: "secret".to_owned(),
+            content_id: 22,
+            mac_address: [0; 6],
+        };
+        client.send(0x6103, &bytes(Packet::AgentLoginRequest(login)), true);
+        assert_eq!(client.recv().0, 0xA103);
+        client.send(0x7007, &[0x02], false);
+        assert_eq!(client.recv().0, 0xB007);
+        let join = CharacterJoinRequest {
+            character_name: name.clone(),
+        };
+        client.send(0x7001, &bytes(Packet::CharacterJoinRequest(join)), false);
+        (0..5).for_each(|_| drop(client.recv()));
+        client.send(0x3012, &[], false);
+        let mut reading = client.stream().try_clone().unwrap();
+        let counts = counts.clone();
+        thread::spawn(move || {
+            let mut buf = [0; 1 << 16];
+            while let Ok(n @ 1..) = reading.read(&mut buf) {
+                counts[0].fetch_add(1, Ordering::Relaxed);
+                counts[1].fetch_add(n as u64, Ordering::Relaxed);
+            }
+        });
+        clients.push(client);
+    }
+    thread::sleep(Duration::from_secs(2));
+    let taken = || {
+        let ps = Command::new("ps")
+            .args(["-o", "time=", "-p", &std::process::id().to_string()])
+            .output()
+            .unwrap();
+        let cpu = String::from_utf8(ps.stdout).unwrap();
+        let (minutes, seconds) = cpu.trim().split_once(':').unwrap();
+        let cpu = minutes.parse::<f64>().unwrap() * 60.0 + seconds.parse::<f64>().unwrap();
+        let [reads, bytes] = [&counts[0], &counts[1]].map(|n| n.load(Ordering::Relaxed));
+        (cpu, reads, bytes)
+    };
+    let seconds = 10;
+    let (cpu, reads, read) = taken();
+    let started = Instant::now();
+    let mut chance = fastrand::Rng::with_seed(1);
+    for n in 0..many * seconds {
+        let walk = MovementRequest::ToLocation {
+            region: 25000,
+            x: chance.i32(650..1270),
+            y: 0,
+            z: chance.i32(650..1270),
+        };
+        let walk = bytes(Packet::MovementRequest(walk));
+        clients[n % many].send(0x7021, &walk, false);
+        let due = Duration::from_secs_f64((n + 1) as f64 / many as f64);
+        thread::sleep(due.saturating_sub(started.elapsed()));
+    }
+    let after = taken();
+    let online = server.query(|world| world.online());
+    eprintln!(
+        "NETZ {many}: {online:?} in the game, {:.1} s for {seconds}, cpu {:.2} s, {} reads, {} bytes",
+        started.elapsed().as_secs_f64(),
+        after.0 - cpu,
+        after.1 - reads,
+        after.2 - read
+    );
 }
