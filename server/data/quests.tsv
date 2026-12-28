@@ -6,17 +6,22 @@
 #   who pays for it, where that is another one that its description does not name.
 # monsters: who is hunted, or drops what the quest asks for, where its description calls them
 #   something else than the client does, or others elsewhere have the same name. A `/` stands
-#   between them as it does there. Where a quest tells ordinary ones, champions and giants apart,
-#   the code name is followed by `=normal`, `=champion` or `=giant`.
-# texts: the numbers of what is said, where they are not in the usual order: the offer, the offer
-#   to one who has done the quest, that it is taken, denied and not done yet, that the bag is full,
-#   that the quest is paid, what the player reads when it is done and when it is taken, and that
-#   nobody can do it alone, which makes it a quest for parties. 0 for none. A `>` stands between
-#   what the NPC says, what the character answers (0 for "Next") and what the NPC says then.
+#   between them as it does there, and a `+` between those that count for the same line. Where a
+#   quest tells ordinary ones, champions and giants apart, they are followed by `=normal`,
+#   `=champion` or `=giant`.
+# texts: the numbers of what is said, or the keys, where they are not in the usual order: the offer,
+#   the offer to one who has done the quest, that it is taken, denied and not done yet, that the bag
+#   is full, that the quest is paid, what the player reads when it is done and when it is taken, and
+#   that nobody can do it alone, which makes it a quest for parties. 0 for none. A `>` stands
+#   between what the NPC says, what the character answers (0 for "Next") and what the NPC says then.
 #
 # quest	npc	monsters	texts
+QNO_CH_SMITH_1	-	-	1,1,2,3,4,0,8,9,0,0
 QNO_CH_CHEF_1	-	-	-
+QNO_CH_PRIEST_1	-	MOB_CH_TOMBSTONE+MOB_CH_TOMBSTONE_CLON	1,1,2,3,4,5,7,8,0,0
+QNO_CH_POTION_2	-	-	2,2,3,4,6,5,10,11,0,0
 QNO_CH_EUROPE_1	-	MOB_CH_STONEGHOST/MOB_CH_STONEGHOST_CLON	-
+QNO_CH_POTION_4	-	-	1,1,2,3,4,5,10,11,0,0
 QNO_CH_EUROPE_2	-	-	-
 QNO_CH_FERRY2_1	-	-	-
 QNO_CH_GENARAL_BO_1	-	MOB_CH_BANDITARCHER/MOB_CH_BANDITARCHER_CLON	-
@@ -38,13 +43,18 @@ QNO_CH_SPECIAL_3	-	MOB_CH_WHITETIGER	-
 QNO_EU_CONS_1	-	MOB_EU_EDENP_CLON	-
 QNO_EU_CONS_2	-	-	1,1,2,3,4,7,5,0,6,0
 QNO_EU_CONS_3	-	-	-
+QNO_EU_CONS_4	-	-	1,1,2,3,4,0,6,0,7,5
 QNO_EU_CONS_5	-	-	-
 QNO_EU_CONS_6	-	-	-
+QNO_EU_CONS_7	NPC_EU_UNION1	-	1,1,2,3,4,5,11>12>13,15,14,0
+QNO_EU_CONS_8	NPC_EU_UNION1	-	-
 QNO_EU_CONS_9	NPC_EU_UNION1	-	-
 QNO_EU_CONS_10	NPC_EU_UNION1	-	-
 QNO_EU_CONS_12	-	-	-
+QNO_EU_EASTEU_4	-	MOB_EU_KYKLOPES_CLON2	1>2>3,1>2>3,4,5,6,0,7,8,0,0
 QNO_EU_EASTEU_6	-	-	-
 QNO_EU_EASTEU_7	-	-	-
+QNO_EU_EASTEU_8	-	-	1,1,2,3,4,5,10,12,11,0
 QNO_EU_EASTEU_9	-	-	-
 QNO_EU_EASTEU_10	-	-	-
 QNO_EU_EASTEU_11	->NPC_EU_WITCH	-	-
@@ -65,11 +75,16 @@ QNO_EU_HORSE_1	-	-	1,1,2,3,4,7,5,0,6,0
 QNO_EU_CONS_3_1	->NPC_EU_SPECIAL	-	1,1,2,3,4,5,6>7>8,0,9,0
 QNO_WC_ACCESSORY_1	-	MOB_WC_GUNPOWDERGHOST/MOB_WC_GUNPOWDERGHOST_CLON	-
 QNO_WC_ARMOR_1	-	-	-
+QNO_WC_PRIEST1_1	-	MOB_WC_HYUNGNO/MOB_WC_HYUNGNO_CLON	SN_TALK_QNO_WC_PRIEST1_2,SN_TALK_QNO_WC_PRIEST1_2,SN_TALK_QNO_WC_PRIEST1_3,SN_TALK_QNO_WC_PRIEST1_4,SN_TALK_QNO_WC_PRIEST1_5,0,SN_TALK_QNO_WC_PRIEST1_6,SN_TALK_QNO_WC_PRIEST1_7,0,0
 QNO_WC_GENARAL_SP_1	-	-	-
 QNO_WC_GENARAL_SW_1	-	-	1,1,2,3,4,0,6,7,0,0
+QNO_WC_PRIEST2_1	-	MOB_DH_BUGGHOST_CLON+MOB_DH_WORKEARTHGHOST+MOB_DH_SOLDIEREARTHGHOST_CLON+MOB_DH_BLINDMON+MOB_DH_YACHA+MOB_DH_NACHAL	1>0>2,1>0>2,3,4,5,0,6,7,0,0
+QNO_WC_SOLDIER_EA2_3	-	-	1,1,2,3,4,5,7,9,8,0
 QNO_WC_ACCESSORY_2	-	-	1,1,2,3,4,0,5,8,0,0
 QNO_WC_DOCTOR_1	-	MOB_OA_BLACKROBBER/MOB_OA_BLACKROBBER_CLON/MOB_OA_BLACKROBBERARCHER/MOB_OA_BLACKROBBERARCHER_CLON	-
 QNO_WC_DOCTOR_2	-	-	-
+QNO_WC_ACCESSORY_3	-	-	1,1,2,3,4,5,7,9,8,0
+QNO_WC_POTION_3	->NPC_CH_ACCESSORY	-	1>0>2,1>0>2,3,4,5,6,15,0,7,0
 QNO_WC_DOCTOR_3	-	-	1,6,2,3,4,0,5,7,0,0
 QNO_WC_FERRY2_1	-	-	-
 QNO_WC_GENARAL_BO_1	-	-	-
@@ -90,13 +105,23 @@ QNO_WC_SPECIAL_2	-	-	-
 QNO_WC_WAREHOUSE_M_1	-	MOB_DH_YACHA/MOB_DH_YACHA_CLON	-
 QNO_WC_WAREHOUSE_W_1	-	-	-
 QNO_WC_FERRY3_1	-	-	1,1,2,3,4,0,5,6,0,0
+QNO_WC_FERRY4_1	->NPC_WC_FERRY4	-	1,1,3,7,0,2,4>0>5>0>6,0,0,0
+QNO_WC_POTION_4	NPC_CH_ACCESSORY>NPC_WC_SPECIAL	-	1,1,2,0,3,4,5>0>6,0,7,0
 QNO_CA_HORSE_1	-	-	1,2,3,4,5,0,6,7,0,0
 QNO_CA_HORSE_2	-	-	-
 QNO_CA_HORSE_3	->NPC_CA_WAREHOUSE	-	-
 QNO_CA_HUNTER_1	-	-	-
 QNO_CA_THIEF_1	-	-	-
+QNO_CA_THIEF_2	-	-	1,1,2,3,4,0,18,19,0,0
+QNO_CA_THIEF_3	-	-	1,2,3,4,5,0,6,7,0,0
+QNO_CA_THIEF_4	->NPC_CA_SPECIAL	-	1,1,2,3,4,5,6>7>8>9>10>11>12,0,13,0
+QNO_CA_THIEF_5	-	-	1,1,3,5,7,8,9,10,0,0
+QNO_CA_THIEF_6_1	->NPC_CA_HUNTER	-	-
+QNO_CA_THIEF_6_2	->NPC_CA_HUNTER	-	-
 QNO_CA_TREASURE_1	->NPC_CA_WAREHOUSE	-	-
 QNO_CA_TREASURE_2	-	-	-
+QNO_CA_TREASURE_3	->NPC_CA_SMITH	-	1,1,4,5,6,0,7,0,8,0
+QNO_CA_TREASURE_4	-	MOB_QT_01_ONG_CLON/MOB_CA_ONG	1,1,2,3,4,0,5,6,0,0
 QNO_CA_MERCHANT_1	-	-	-
 QNO_CA_SOLDIER_EA2_1	-	-	1,2,3,4,5,0,6,7,0,0
 QNO_CA_SPECIAL_1	-	-	1,2,3,4,5,0,6,7,0,0
@@ -106,8 +131,10 @@ QNO_CA_POTION_1	-	MOB_CA_ONG=normal/MOB_CA_ONG=champion/MOB_CA_ONG=giant	1,2,3,4
 QNO_CA_SOLDIER_SO1_1	-	MOB_CA_HUNLANCER=normal/MOB_CA_HUNLANCER=champion/MOB_CA_HUNLANCER=giant	1,2,3,4,5,0,6,7,0,0
 QNO_CA_GORIA_1	-	-	-
 QNO_KT_MANAGER_1	-	-	1,1,2,3,4,0,5,6,0,0
+QNO_KT_ARMOR_1	-	MOB_KK_ISHADE/MOB_KK_ISHADE_CLON	1,1,2,3,4,5,6,7,0,0
 QNO_KT_SMITH_1	-	MOB_KK_YETI/MOB_KK_YETI_CLON	1,1,2,3,4,0,5,6,0,0
 QNO_KT_POTION_2	-	-	1,2,3,4,5,0,6,7,0,0
+QNO_KT_HORSE_1	-	MOB_TK_BONEGENERAL_CLON/MOB_TK_BONEGENERAL	1,1,2,3,4,0,5,6,0,0
 QNO_KT_PLUS_001	-	-	-
 QNO_KT_PLUS_002	-	-	-
 QNO_KT_PLUS_003	-	-	-
@@ -156,6 +183,7 @@ QNO_KT_WAREHOUSE_1	-	-	1,1,2,3,4,0,5,6,0,0
 QNO_RM_FLYSHIP1_1	-	-	-
 QNO_RM_FLYSHIP2_1	-	MOB_RM_WINGTRIBE	-
 QNO_RM_SLAVE1_1	-	-	1,6,2,3,4,0,5,7,0,0
+QNO_RM_FLYSHIP1_2	-	-	1,1,2,3,4,5,9,10,0,0
 QNO_RM_SLAVE1_2	-	-	1,7,2,3,4,0,5,6,0,0
 QNO_RM_SLAVE2_1	-	-	1,6,2,3,4,0,5,7,0,0
 QNO_RM_VILLAGECHIEF_1	-	-	-
@@ -168,6 +196,10 @@ QNO_TQ_FINDFRIEND_1	-	-	-
 QNO_TQ_FINDFRIEND_2	-	-	-
 QNO_TQ_FINDFRIEND_3	->NPC_CH_KISAENG5	-	-
 QNO_TQ_FINDFRIEND_4	-	-	-
+QNO_TQ_FINDTHIEF_1	-	-	1,1,2,3,4,0,8,10,9,0
+QNO_TQ_STONEBOARD_1	-	-	1,1,2,3,4,5,8,10,9,0
+QNO_TQ_STONEBOARD_2	-	-	-
+QNO_TQ_STONEBOARD_3	->NPC_CH_SHAMAN	-	-
 QNO_TQ_BESTMEDIC_1	-	-	1,2,3,4,5,0,6,7,0,0
 QNO_TQ_BESTMEDIC_2	-	-	1,2,3,4,5,0,6,7,0,0
 QNO_TQ_BESTMEDIC_3	-	-	1,2,3,4,5,0,6,7,0,0
@@ -191,6 +223,12 @@ QNO_TQ_SPEAR_1	-	-	1,2,4,5,6,0,7,8,0,0
 QNO_TQ_SPEAR_2	-	-	1,2,3,4,5,0,6,7,0,0
 QNO_TQ_SPEAR_3	-	-	1,2,3,4,5,0,6,7,0,0
 QNO_TQ_WINDMONSTER_1	-	-	1,2,3,4,5,0,6,7,0,0
+QNO_TQ_GENERALORDER_1	-	-	1,1,2,3,4,0,8,10,9,0
+QNO_TQ_GENERALORDER_2	-	-	1,2,3,4,5,0,6,7,0,0
+QNO_TQ_GENERALORDER_3	-	-	1,2,3,4,5,0,6,7,0,0
+QNO_TQ_BAEKRYOUNG_1	->NPC_CH_POTION	-	-
+QNO_TQ_BAEKRYOUNG_2	->NPC_CH_MOONSHADOW	-	1>2>3,1>2>3,4,5,6,0,7,0,8,0
+QNO_TQ_BAEKRYOUNG_3	NPC_CH_MOONSHADOW>NPC_CH_POTION	-	-
 QNO_SD_MA_001	-	-	-
 QNO_SD_MA_002	-	-	-
 QNO_SD_MA_003	-	-	-

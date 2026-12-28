@@ -10,6 +10,7 @@ use packets::agent::guild_union::{UnionGuildChange, UnionLoss};
 use packets::Packet;
 
 use super::codes::MEMBER_FULL;
+use super::election::Election;
 use super::history::Spending;
 use super::level::Level;
 use super::storage::Holder;
@@ -32,7 +33,8 @@ pub(super) fn register(r: &mut Registrar) {
         include_str!("migrations/0007_spendings.sql"),
         include_str!("migrations/0008_wars.sql"),
         include_str!("migrations/0009_war_records.sql"),
-        include_str!("migrations/0010_siege_posts.sql"),
+        include_str!("migrations/0010_last_seen.sql"),
+        include_str!("migrations/0011_siege_posts.sql"),
     ];
     r.persist::<Guilds>("guild", steps);
     r.guilds(|world, uid| Some(guild_of(world, uid)?.0), shown, set_post);
@@ -60,6 +62,11 @@ pub(super) struct Guild {
     pub notice: String,
     pub message: String,
     pub members: Vec<GuildMember>,
+    /// When a member came into the game last or left it, in Unix time, by the
+    /// character's id in the store.
+    pub seen: BTreeMap<u32, u64>,
+    /// The election of another master, if one runs ([`super::election`]). Not stored.
+    pub election: Option<Election>,
     pub storage: Storage,
     /// What the points went for, the last at the end ([`super::history`]).
     pub spent: Vec<Spending>,
@@ -161,6 +168,8 @@ pub(super) fn found(world: &mut World, uid: u32, name: String) -> u32 {
         notice: String::new(),
         message: String::new(),
         members: vec![master],
+        seen: BTreeMap::new(),
+        election: None,
         storage: Storage::default(),
         spent: Vec::new(),
         open_to: None,
@@ -192,7 +201,9 @@ pub(super) fn leave(world: &mut World, number: u32, place: usize, reason: u8) {
     let member_id = guild(world, number).members[place].member_id;
     let left = GuildUpdate::Left { member_id, reason };
     tell(world, number, left.clone());
-    let member = guild_mut(world, number).members.remove(place);
+    let guild = guild_mut(world, number);
+    let member = guild.members.remove(place);
+    guild.seen.remove(&member_id);
     let_go(world, &member, left);
     penalty::impose(world, member_id);
     tell_count(world, number);
@@ -332,8 +343,9 @@ impl Guild {
         (self.members.len() < room).then_some(()).ok_or(MEMBER_FULL)
     }
 
-    /// The whole guild as the wire has it. No crest or mercenaries yet.
-    pub fn record(&self, number: u32) -> GuildData {
+    /// The whole guild as the wire has it at `step`. No crest or mercenaries yet.
+    pub fn record(&self, number: u32, step: u64) -> GuildData {
+        let election = self.election.iter();
         GuildData {
             guild_id: number,
             name: self.name.clone(),
@@ -345,7 +357,7 @@ impl Guild {
             mercenary_attr: 0,
             member_count: self.members.len() as u8,
             members: self.members.clone(),
-            elections: Vec::new(),
+            elections: election.map(|e| e.shown(number, step)).collect(),
         }
     }
 }

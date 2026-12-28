@@ -24,6 +24,7 @@ use crate::plugins::hud::modal_dialog::{plate_node, Area};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scroll_bar::spawn_scroll_list;
 use crate::plugins::hud::window_positions::Stand;
+use crate::plugins::net::server_clock::ServerClock;
 use crate::plugins::net::silk::SilkBalance;
 use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
@@ -276,6 +277,7 @@ pub fn show_page(
     tabs: Query<Entity, With<Tabs>>,
     tiles: Query<(Entity, Has<Children>), With<Tiles>>,
     lists: Query<(&Shown, &ScrollPosition)>,
+    clock: Res<ServerClock>,
     with: Drawing,
     mut commands: Commands,
 ) {
@@ -290,7 +292,7 @@ pub fn show_page(
         return;
     };
     tile_parts.retain(|control| is_one_of(control, &OF_A_TILE));
-    let offers = offers(&with.tables);
+    let offers = offers(&with.tables, clock.now());
 
     commands.entity(tabs).despawn_related::<Children>();
     let mut top = 0.0;

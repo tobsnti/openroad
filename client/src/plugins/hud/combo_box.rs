@@ -2,8 +2,8 @@
 //! `[F OpenVSRO, e404152d5: CNIFComboBox::OnCreate, ::OpenDropDown]`.
 //!
 //! The window that has the field fills [`ComboBox::entries`] and reads [`ComboBox::chosen`], or
-//! hears of an [`EntryPicked`]. Without entries the list stays closed. The original shows twelve
-//! entries and scrolls the rest. Ours shows all, for the longest list has sixteen.
+//! hears of an [`EntryPicked`]. Without entries the list stays closed. A list of more entries than
+//! it shows at once scrolls.
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -13,6 +13,7 @@ use crate::plugins::hud::game_window::spawn_blacksquare;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::plate_node;
 use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::hud::scroll_bar::spawn_scroll_list;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 const ARROW: f32 = 20.0;
@@ -20,6 +21,10 @@ const ARROW_ART: &str = "media://interface/ifcommon/com_qst_downarrow_button.ddj
 /// Between the frame and the words on the left, and between the words and the arrow.
 const INDENT: (f32, f32) = (5.0, 10.0);
 const ROW: f32 = 16.0;
+/// The original shows twelve at once. **Ours** is sixteen: only the lists of days and hours are
+/// longer.
+const MOST_SHOWN: usize = 16;
+const BAR: f32 = 16.0;
 /// Between the frame of the list and its entries.
 const MARGIN: f32 = 4.0;
 const LIST_GROUND: Color = Color::srgba(0.0, 0.0, 0.0, 0.85);
@@ -155,7 +160,8 @@ fn open_list(
     look: &Look,
 ) {
     let (width, below) = look.size;
-    let height = ROW * of.entries.len() as f32 + 2.0 * MARGIN;
+    let rows = ROW * of.entries.len().min(MOST_SHOWN) as f32;
+    let height = rows + 2.0 * MARGIN;
     let list = (
         OpenList(control),
         plate_node((0.0, below, width, height)),
@@ -165,12 +171,21 @@ fn open_list(
         ChildOf(control),
     );
     commands.spawn(list).with_children(|parent| {
-        spawn_blacksquare(parent, asset_server, (0.0, 0.0, width, height), hud_scale());
-        for (index, words) in of.entries.iter().enumerate() {
-            let top = MARGIN + ROW * index as f32;
-            let (node, _) = line((MARGIN, top, width - 2.0 * MARGIN, ROW));
-            parent
-                .spawn((
+        let s = hud_scale();
+        spawn_blacksquare(parent, asset_server, (0.0, 0.0, width, height), s);
+        let mut wide = width - 2.0 * MARGIN;
+        let mut list = if of.entries.len() > MOST_SHOWN {
+            wide -= BAR;
+            let place = (MARGIN, MARGIN, wide, rows);
+            let bar = (MARGIN + wide, MARGIN, BAR, rows);
+            spawn_scroll_list(parent, asset_server, place, bar, ROW, s)
+        } else {
+            parent.spawn(plate_node((MARGIN, MARGIN, wide, rows)))
+        };
+        list.with_children(|list| {
+            for (index, words) in of.entries.iter().enumerate() {
+                let (node, _) = line((0.0, ROW * index as f32, wide, ROW));
+                list.spawn((
                     Entry { of: control, index },
                     node,
                     BackgroundColor(Color::NONE),
@@ -184,7 +199,8 @@ fn open_list(
                     TextLayout::no_wrap(),
                     Pickable::IGNORE,
                 ));
-        }
+            }
+        });
     });
 }
 

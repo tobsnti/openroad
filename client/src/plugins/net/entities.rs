@@ -23,6 +23,7 @@ use packets::agent::prelude::{BadStatus, EntityBarsUpdate, SelectEntityResponse}
 
 use crate::assets::nvm::NvmAsset;
 use crate::assets::textdata::characterdata::{hp_factor, CharacterDataRow};
+use crate::commands::MaterialSet;
 use crate::plugins::nav::{NavLocation, NavMeshRaycast};
 
 /// How fast a remote entity turns (radians/sec of slerp weight) to face its
@@ -120,14 +121,22 @@ impl MonsterRarity {
     }
 
     /// How much bigger the class is than its characterdata row says [F OpenVSRO,
-    /// e404152d5]. Champions also swap to their `_champ.bmt` recolor; uniques are
-    /// dedicated rows and need no scaling.
+    /// e404152d5]. Uniques are dedicated rows and need no scaling.
     pub fn scale(&self) -> f32 {
         match self.kind() {
             1 => 1.5, // champion
             4 => 3.0, // giant
             6 => 1.7, // elite
             _ => 1.0,
+        }
+    }
+
+    /// The colours of the monster: a champion has those of its class, unless its row asks
+    /// for the ones of a further clone [F OpenVSRO, e404152d5].
+    pub fn material_set(&self, row: &CharacterDataRow) -> MaterialSet {
+        match row.material_set() {
+            0 | 1 if self.kind() == 1 => MaterialSet(2),
+            own => MaterialSet(own),
         }
     }
 
@@ -562,6 +571,21 @@ mod test {
     use super::*;
     use crate::plugins::nav::index::rebuild_nav_object_grid;
     use crate::plugins::nav::{add_deck, spawn_flat_terrain, NavObjectGrid};
+
+    #[test]
+    fn a_champion_has_its_own_colours_unless_it_is_a_further_clone() {
+        let wears = |rarity: u8| {
+            [0, 1, 3, 4].map(|texture_type: u32| {
+                let mut row = vec![String::from("0"); 105];
+                row[93] = texture_type.to_string();
+                let row = crate::assets::textdata::test_row(row);
+                MonsterRarity(rarity).material_set(&row).0
+            })
+        };
+        assert_eq!(wears(0), [0, 1, 3, 4]);
+        assert_eq!([wears(1), wears(0x11)], [[2, 2, 3, 4]; 2]);
+        assert_eq!(wears(4), [0, 1, 3, 4], "a giant is only bigger");
+    }
 
     /// The ordinary case: the server's number is taken verbatim.
     #[test]

@@ -52,7 +52,7 @@ fn found(world: &mut World, session: SessionId, request: GuildCreateRequest) -> 
     let number = roster::found(world, uid, request.name);
     let founded = GuildCreatedData {
         result: 1,
-        data: Some(guild(world, number).record(number)),
+        data: Some(guild(world, number).record(number, world.steps())),
         error_code: None,
         penalty_time: None,
     };

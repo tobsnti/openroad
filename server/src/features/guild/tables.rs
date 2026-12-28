@@ -35,6 +35,7 @@ static MEMBERS: Table = Table {
         "contribution",
         "war_kills",
         "war_deaths",
+        "last_seen",
         "siege_post",
     ],
     unique: &[],
@@ -96,6 +97,7 @@ impl Record for Guild {
                 m.contribution.into(),
                 m.war_kills.into(),
                 m.war_deaths.into(),
+                self.seen.get(&m.member_id).copied().unwrap_or(0).into(),
                 m.fortress_position.into(),
             ];
             rows.add(&MEMBERS, member);
@@ -167,6 +169,8 @@ impl Persist for Guilds {
                 union: Some(row.take()?).filter(|union| *union != 0),
                 prize: row.take()?,
                 members: Vec::new(),
+                seen: BTreeMap::new(),
+                election: None,
             };
             guilds.insert(number, guild);
         }
@@ -183,6 +187,7 @@ impl Persist for Guilds {
             member.contribution = row.take()?;
             member.war_kills = row.take()?;
             member.war_deaths = row.take()?;
+            guild.seen.insert(character, row.take()?);
             member.fortress_position = row.take()?;
             guild.members.push(member);
             of.insert(character, number);

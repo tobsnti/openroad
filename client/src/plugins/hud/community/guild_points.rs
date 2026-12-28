@@ -11,7 +11,6 @@ use crate::plugins::hud::message_box::read_number;
 use crate::plugins::hud::modal_dialog::{
     plate_node, spawn_inner_box, Area, BoxBuilder, BoxButton, BoxPlan,
 };
-use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::underbar::model::PlayerProgress;
 use crate::plugins::net::guild::{GuildAction, GuildRoster};
 
@@ -75,7 +74,7 @@ pub fn on_gp_button(
     };
     let root = Name::from("Guild Points");
     boxes.open(&mut commands, root, &PLAN, on_points_button, |plate| {
-        spawn_inner_box(plate, &boxes.asset_server, INNER_BOX, hud_scale());
+        spawn_inner_box(plate, &boxes.asset_server, INNER_BOX, boxes.scale());
         plate.spawn(boxes.art(FIELD_GROUND, FIELD_GROUND_DDJ));
         let rows = |area| {
             let rows = Node {

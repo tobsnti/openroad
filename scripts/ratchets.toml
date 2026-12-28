@@ -26,15 +26,16 @@ ziel = 0
 herkunft = "PLAN K14"
 pflanze = { datei = "tools/shard_export/src/x.rs", zeile = "let c = std::process::Command::new(\"sh\");" }
 
-# Fensterbau: the window modules under plugins/hud, the options and system
-# panes and the intro_v2 scene (the 65 modules of A3 §3, plus whatever joins
-# them). ohne = the window shell and gauges, which are the renderer's side.
+# Fensterbau: the window modules under plugins/hud and features, the options
+# and system panes and the intro_v2 scene (the 65 modules of A3 §3, plus
+# whatever joins them). ohne = the window shell and gauges, which are the
+# renderer's side.
 # Text before the test module only.
 
 [[ratsche]]
 name = "rect_konstanten"
 gruppe = "ui"
-glob = ["client/src/plugins/hud/**/*.rs", "client/src/plugins/options_*.rs", "client/src/plugins/system_window.rs", "client/src/plugins/small_popup.rs", "client/src/scenes/intro_v2/**/*.rs"]
+glob = ["client/src/plugins/hud/**/*.rs", "client/src/features/**/*.rs", "client/src/plugins/options_*.rs", "client/src/plugins/system_window.rs", "client/src/plugins/small_popup.rs", "client/src/scenes/intro_v2/**/*.rs"]
 regex = '(?:const|static)\s+[A-Z_0-9]+:\s*\(f32,\s*f32,\s*f32,\s*f32\)'
 ohne = ["client/src/plugins/hud/game_window.rs", "client/src/plugins/hud/gauge.rs", "client/src/plugins/hud/layout.rs", "client/src/plugins/hud/window_positions.rs"]
 bis_testmodul = true
@@ -46,11 +47,11 @@ pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "const RECT: (f32, f3
 [[ratsche]]
 name = "val_px"
 gruppe = "ui"
-glob = ["client/src/plugins/hud/**/*.rs", "client/src/plugins/options_*.rs", "client/src/plugins/system_window.rs", "client/src/plugins/small_popup.rs", "client/src/scenes/intro_v2/**/*.rs"]
+glob = ["client/src/plugins/hud/**/*.rs", "client/src/features/**/*.rs", "client/src/plugins/options_*.rs", "client/src/plugins/system_window.rs", "client/src/plugins/small_popup.rs", "client/src/scenes/intro_v2/**/*.rs"]
 regex = 'Val::Px\('
 ohne = ["client/src/plugins/hud/game_window.rs", "client/src/plugins/hud/gauge.rs", "client/src/plugins/hud/layout.rs", "client/src/plugins/hud/window_positions.rs"]
 bis_testmodul = true
-grenze = 475
+grenze = 472
 ziel = 0
 herkunft = "A3 §3 (768); KONZEPT/06 6.5.1"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "left: Val::Px(1.0)," }
@@ -58,7 +59,7 @@ pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "left: Val::Px(1.0),"
 [[ratsche]]
 name = "abs_node"
 gruppe = "ui"
-glob = ["client/src/plugins/hud/**/*.rs", "client/src/plugins/options_*.rs", "client/src/plugins/system_window.rs", "client/src/plugins/small_popup.rs", "client/src/scenes/intro_v2/**/*.rs"]
+glob = ["client/src/plugins/hud/**/*.rs", "client/src/features/**/*.rs", "client/src/plugins/options_*.rs", "client/src/plugins/system_window.rs", "client/src/plugins/small_popup.rs", "client/src/scenes/intro_v2/**/*.rs"]
 regex = 'abs_node\('
 ohne = ["client/src/plugins/hud/game_window.rs", "client/src/plugins/hud/gauge.rs", "client/src/plugins/hud/layout.rs", "client/src/plugins/hud/window_positions.rs"]
 bis_testmodul = true
@@ -207,7 +208,7 @@ pflanze = { datei = "client/src/plugins/textdata.rs", zeile = "app.init_resource
 [[ratsche]]
 name = "twodt_satz_api"
 gruppe = "ui"
-glob = ["client/src/plugins/**/*.rs", "client/src/scenes/**/*.rs"]
+glob = ["client/src/plugins/**/*.rs", "client/src/features/**/*.rs", "client/src/scenes/**/*.rs"]
 regex = '\bJMXV2DT\b'
 je_datei = true
 grenze = 3
@@ -254,7 +255,7 @@ gruppe = "ui"
 glob = "client/src/**/*.rs"
 regex = '\bhud_scale\b'
 ohne = ["client/src/plugins/hud/scale.rs"]
-grenze = 333
+grenze = 328
 ziel = 0
 herkunft = "PLAN M3.2i, KONZEPT/06 Nachtrag 3 #5; 329 on main f8c8bf6dd, 28.12.2026"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "let s = hud_scale();" }

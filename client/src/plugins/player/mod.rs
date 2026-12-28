@@ -3500,7 +3500,11 @@ mod test {
         assert_eq!(then(None, Some(Vec3::X)), ANIM_TYPE_RUN);
         assert_eq!(then(None, Some(Vec3::X)), ANIM_TYPE_RUN);
         assert_eq!(then(Some(true), Some(Vec3::X)), ANIM_TYPE_RUN);
-        assert_eq!(app.world().resource::<Messages<DamagePopup>>().len(), 1);
+        let world = app.world();
+        assert_eq!(world.resource::<Messages<DamagePopup>>().len(), 1);
+        // The three before it are told as begun, this one is not.
+        let begun = world.resource::<Messages<AttackSwingStarted>>();
+        assert_eq!((begun.oldest_message_count(), begun.len()), (3, 0));
     }
 
     /// An avoided hit landed nothing, so it gets no flinch — otherwise every
