@@ -1,7 +1,8 @@
 //! Wings beat with the one who wears them.
 //!
 //! A worn piece with bones of its own brings its own clips, under the types of a body. In the data
-//! 28 pieces for the back and one hat have one to stand and one to run.
+//! 28 pieces for the back and one hat have one to stand and one to run. The demon of the Saytan
+//! Dress walks as well.
 //!
 //! **Ours** is that a piece stands while its body does what it has no clip for.
 
