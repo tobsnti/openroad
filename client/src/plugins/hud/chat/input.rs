@@ -33,6 +33,7 @@ use crate::plugins::textdata::Tables;
 
 use super::model::{ChatHistory, ChatLine, ChatLineKind, ChatState, ChatTab};
 use super::ui::{ChatInputBox, ChatWhisperEntries};
+use super::unheard::Listeners;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 
 /// A parsed outgoing message.
@@ -379,6 +380,7 @@ pub fn handle_chat_enter(
     mut log: ResMut<SystemMessageLog>,
     nearby: Query<(Entity, &DisplayName, &NetworkId, &RemoteEntity)>,
     roster: Res<PartyRoster>,
+    listeners: Listeners,
     mut orders: Orders,
 ) {
     let ui_strings = &tables.ui_strings;
@@ -520,6 +522,7 @@ pub fn handle_chat_enter(
     } else {
         parse_outgoing(&text, state.mode)
     };
+    let outgoing = outgoing.filter(|line| listeners.hear(line.chat_type, ui_strings, &mut log));
     let Some(outgoing) = outgoing else {
         editable.clear();
         close(&mut state, &mut focus);
@@ -683,7 +686,9 @@ mod tests {
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::net::out::queued;
     use crate::plugins::hud::focus::EnterConsumed;
+    use crate::plugins::net::academy::AcademyRoster;
     use crate::plugins::net::entities::NetworkEntities;
+    use crate::plugins::net::guild::GuildRoster;
 
     /// #293: an unprefixed line follows the chat-mode dropdown, not the tab
     /// being read — that is the whole point of `GDR_CHAT_MODE_*`.
@@ -904,6 +909,8 @@ mod tests {
             .init_resource::<Tables>()
             .init_resource::<SystemMessageLog>()
             .init_resource::<PartyRoster>()
+            .init_resource::<GuildRoster>()
+            .init_resource::<AcademyRoster>()
             .init_resource::<NetworkEntities>()
             .add_message::<SlashCommand>()
             .add_message::<PartyAction>()

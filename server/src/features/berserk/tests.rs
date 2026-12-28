@@ -6,24 +6,30 @@ use packets::agent::ingame::{
     HwanActionRequest, MovementRequest, ObjectActionUpdate, BODY_STATE_UNTOUCHABLE,
 };
 use packets::agent::party::PartySetup;
+use packets::agent::prelude::{ItemUseRequest, ItemUseResponse};
 use packets::Packet;
 
-use super::points::{Gauge, Points};
+use super::points::{points, Gauge, Points};
 use crate::features::combat::api::kill;
 use crate::features::testing::fight::{arena, armed, attack, over};
 use crate::features::testing::{
-    character, found_party, frames, loading, on_store, own_record, send, shard, steps, teleport,
-    wire, REGION,
+    character, found_party, frames, loading, on_store, opcodes, own_record, row, send, shard,
+    steps, teleport, wire, REGION,
 };
 use crate::refdata::{RefData, PARTY};
 use crate::registrar::Registrar;
 use crate::sight;
-use crate::store::AccountId;
+use crate::store::{AccountId, Character, Item};
 use crate::world::{SessionId, World};
 
 /// Of the [`arena`]: a normal monster and a unique one.
 const MANGNYANG: u32 = 1933;
 const TIGER: u32 = 1954;
+
+/// ITEM_EVENT_HWAN_POTION, a Berserk potion (TypeIDs 3/3/1/8) of the user's data, of
+/// which Hero holds three in the first slot of its bag, and the type word of its use.
+const POTION: u32 = 24993;
+const OF_POTION: u16 = 0x40EC;
 
 /// Hero with a sword and Bystander, who sees it; their sessions and uids.
 fn two() -> (World, [(SessionId, u32); 2]) {
@@ -31,6 +37,39 @@ fn two() -> (World, [(SessionId, u32); 2]) {
     let cast = vec![hero, character("Bystander", 969.0, 1419.0)];
     let (world, cast) = shard(arena(""), |_| {}, cast);
     (world, [cast[0], cast[1]])
+}
+
+/// [`two`] with the three Berserk potions in Hero's bag.
+fn drinker() -> (World, [(SessionId, u32); 2]) {
+    let mut refdata = arena("");
+    let named = [(0, "1"), (1, "24993"), (2, "ITEM_EVENT_HWAN_POTION")];
+    let kind = [(9, "3"), (10, "3"), (11, "1"), (12, "8")];
+    refdata
+        .add_items(&row(161, &[&named[..], &kind].concat()))
+        .unwrap();
+    let hero = Character {
+        bag: vec![Item::new(13, POTION, 3)],
+        ..armed(character("Hero", 969.0, 1419.0))
+    };
+    let (world, cast) = shard(
+        refdata,
+        |_| {},
+        vec![hero, character("Bystander", 969.0, 1419.0)],
+    );
+    (world, [cast[0], cast[1]])
+}
+
+/// Hero drinks a potion; what it is sent.
+fn drink(world: &mut World, hero: SessionId) -> Vec<(u16, Vec<u8>)> {
+    send(
+        world,
+        hero,
+        ItemUseRequest::Simple {
+            slot: 13,
+            type_id: OF_POTION,
+        },
+    );
+    frames(world, hero)
 }
 
 /// [`two`] with Hero in berserk.
@@ -315,4 +354,39 @@ fn an_erased_character_leaves_no_points() {
     world.act(|world| world.erase_character(AccountId(1), &character));
     let world = on_store(world.take_store(), arena(""), |_| {});
     assert_eq!(world.state::<Points>().0.iter().count(), 0);
+}
+
+/// A potion fills the gauge to five, and Hero alone is told, with no monster as the
+/// source. With a full gauge it is used up all the same, and nothing is told of
+/// the gauge.
+#[test]
+fn a_potion_fills_the_gauge() {
+    let (mut world, [(hero, uid), (bystander, _)]) = drinker();
+    give(&mut world, 2);
+    let sent = drink(&mut world, hero);
+    assert_eq!(opcodes(&sent), [0xB04C, 0x305C, 0x304E]);
+    assert_eq!(sent[2], gauge(5, 0));
+    assert_eq!(points(&world, 1), 5);
+    assert_eq!(opcodes(&frames(&mut world, bystander)), [0x305C]);
+
+    assert_eq!(opcodes(&drink(&mut world, hero)), [0xB04C, 0x305C]);
+    let bag = &world.player(uid).unwrap().character.bag;
+    assert_eq!(bag[0].count, 1);
+}
+
+/// In berserk a potion is refused, and kept.
+#[test]
+fn a_potion_is_refused_in_berserk() {
+    let (mut world, [(hero, uid), _]) = drinker();
+    give(&mut world, 5);
+    send(&mut world, hero, HwanActionRequest::berserk());
+    frames(&mut world, hero);
+    let error = ItemUseResponse::Error { code: 0x18CE };
+    assert_eq!(
+        drink(&mut world, hero),
+        [wire(Packet::ItemUseResponse(error))]
+    );
+    assert_eq!(points(&world, 1), 0);
+    let bag = &world.player(uid).unwrap().character.bag;
+    assert_eq!(bag[0].count, 3);
 }
