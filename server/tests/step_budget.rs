@@ -195,13 +195,12 @@ impl Load {
     /// Adds `monsters`.
     fn place(&mut self, monsters: usize) {
         for n in 0..monsters {
-            let at = Position {
-                region: self.regions[n % self.regions.len()],
-                x: 100.0 + self.chance.f32() * 1700.0,
-                y: 0.0,
-                z: 100.0 + self.chance.f32() * 1700.0,
-                heading: 0,
-            };
+            let at = Position::at(
+                self.regions[n % self.regions.len()],
+                100.0 + self.chance.f32() * 1700.0,
+                0.0,
+                100.0 + self.chance.f32() * 1700.0,
+            );
             let placed = self.world.place_monster(1933, at);
             placed.expect("1933 is a monster model");
         }
@@ -356,13 +355,7 @@ fn a_sleeping_monster_costs_nothing() {
     let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
     let mut world = Load::new(1, vec![REGION], 0).world;
     for n in 0..200_000_u32 {
-        let at = Position {
-            region: REGION + 10 + (n % 30) as u16,
-            x: 960.0,
-            y: 0.0,
-            z: 960.0,
-            heading: 0,
-        };
+        let at = Position::at(REGION + 10 + (n % 30) as u16, 960.0, 0.0, 960.0);
         world.place_monster(1933, at).unwrap();
     }
     let step = |_| {

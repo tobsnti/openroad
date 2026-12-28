@@ -126,20 +126,29 @@ pub(crate) fn in_region(world: Point) -> (u16, Point) {
     (region, local)
 }
 
-/// The distance between two positions on the ground, across regions.
+/// The distance between two positions on the ground, across regions. Between two
+/// layers there is no way however long, so whatever has a reach stays in its own.
 pub(crate) fn distance(a: Position, b: Position) -> f32 {
+    if a.layer != b.layer {
+        return f32::INFINITY;
+    }
     span(in_world(a), in_world(b))
+}
+
+/// The [`distance`] between two positions, their heights counted.
+pub(crate) fn air_distance(a: Position, b: Position) -> f32 {
+    distance(a, b).hypot(b.y - a.y)
 }
 
 /// Two heights this far apart are on two floors: in a dungeon the one lies at least
 /// 110 units above the other.
 const FLOOR: f32 = 100.0;
 
-/// Whether two positions are on one floor, as all of the land is. Nobody sees, hits or
-/// takes what is on another. The original goes further, it looks only around the room
-/// that one is in and those next to it [F OpenVSRO, e404152d5].
+/// Whether two positions are on one floor, as all of the land of a layer is. Nobody sees,
+/// hits or takes what is on another. The original goes further, it looks only around the
+/// room that one is in and those next to it [F OpenVSRO, e404152d5].
 pub(crate) fn on_one_floor(a: Position, b: Position) -> bool {
-    !is_dungeon(a.region) || (a.y - b.y).abs() < FLOOR
+    a.layer == b.layer && (!is_dungeon(a.region) || (a.y - b.y).abs() < FLOOR)
 }
 
 /// The distance between two points on the ground.
@@ -186,15 +195,10 @@ pub(crate) fn short_of(here: Point, there: Point, short: f32) -> Point {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layer::Layer;
 
     fn at(region: u16, x: f32, z: f32) -> Position {
-        Position {
-            region,
-            x,
-            y: 7.0,
-            z,
-            heading: 0,
-        }
+        Position::at(region, x, 7.0, z)
     }
 
     /// A place in the world is one of its region again, also in the first and
@@ -214,6 +218,20 @@ mod tests {
         }
         let (land, dungeon) = (at(1, 0.0, 0.0), at(0x8001, 0.0, 0.0));
         assert!(distance(land, dungeon) > 128.0 * REGION_SIZE);
+    }
+
+    /// Two layers are infinitely far apart, wherever in them one is.
+    #[test]
+    fn two_layers_are_nowhere_near_each_other() {
+        let here = at(25000, 10.0, 10.0);
+        let copy = here.in_layer(Layer::copy(63, 1));
+        assert_eq!(distance(copy, copy), 0.0);
+        assert!(on_one_floor(copy, copy));
+        for other in [here, copy.in_layer(Layer::copy(63, 2))] {
+            assert_eq!(distance(copy, other), f32::INFINITY);
+            assert_eq!(air_distance(copy, other), f32::INFINITY);
+            assert!(!on_one_floor(copy, other));
+        }
     }
 
     /// A place outside its square is not one of the dungeon.

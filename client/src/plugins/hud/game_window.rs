@@ -91,6 +91,9 @@ const BLACKSQUARE_DIR: &str = "media://interface/ifcommon/com_blacksquare_";
 /// own resinfo tree in a comment — inventing a letter here would be exactly
 /// the kind of unbacked constant this shell exists to avoid.
 pub struct GameWindowStyle {
+    /// The 8 pieces of the frame. Another family has to have the sizes of the
+    /// default's, as `mall_wnd_` does.
+    pub chrome: &'static str,
     /// Interior tile asset. Callers with no located resinfo tree keep the
     /// default.
     pub bg_tile: &'static str,
@@ -103,6 +106,7 @@ pub struct GameWindowStyle {
 impl Default for GameWindowStyle {
     fn default() -> Self {
         Self {
+            chrome: CHROME_DIR,
             bg_tile: BG_TILE_DDJ,
             close_button: true,
         }
@@ -416,7 +420,8 @@ pub fn spawn_game_window_with(
 ) -> GameWindow {
     let s = scale;
     let (window_w, window_h) = geometry.outer;
-    let piece = |name: &str| asset_server.load::<Image>(format!("{CHROME_DIR}{name}.ddj"));
+    let chrome = style.chrome;
+    let piece = |name: &str| asset_server.load::<Image>(format!("{chrome}{name}.ddj"));
 
     let root = commands
         .spawn((

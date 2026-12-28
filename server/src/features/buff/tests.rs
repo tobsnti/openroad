@@ -29,6 +29,7 @@ mod earned;
 mod ground;
 mod music;
 mod others;
+mod passive;
 mod scroll;
 
 /// The skills the hero learned, rows of the user's as [`learn`] takes them: the
@@ -651,6 +652,22 @@ fn a_buff_ends_with_the_gear_it_names() {
         buff_instance_ids: vec![instance],
     };
     assert_eq!(removals(&mut world, session, 30), [(1, removed)]);
+}
+
+/// A potion takes the skill 44 back, which runs beside another buff: it ends at once, and the
+/// other goes on [F OpenVSRO, e404152d5].
+#[test]
+fn a_buff_ends_with_the_skill_of_its_caster() {
+    let (mut world, [a, b], hero, _) = versed(239);
+    let instance = run_buff(&mut world, a, 44);
+    run_buff(&mut world, a, 9834);
+    frames(&mut world, b);
+    world.unlearned(hero, 44);
+    let removed = BuffRemove {
+        buff_instance_ids: vec![instance],
+    };
+    let told = frames(&mut world, b);
+    assert_eq!(told, encoded(&[Packet::BuffRemove(removed)]));
 }
 
 /// FIRE A_01 again within its 5 s reuse (150 steps) is refused (0xB070

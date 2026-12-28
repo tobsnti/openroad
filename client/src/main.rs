@@ -230,8 +230,11 @@ fn add_client_plugins(app: &mut App, dev_tools: bool, diagnostics: bool) {
         .add_plugins((
             // WaterPlugin,
             plugins::input_watchdog::InputWatchdogPlugin,
-            // Inert unless SCREENSHOT=<path> is set (#564).
-            plugins::screenshot::ScreenshotPlugin,
+            (
+                // Inert unless SCREENSHOT=<path> is set (#564).
+                plugins::screenshot::ScreenshotPlugin,
+                plugins::print_screen::PrintScreenPlugin,
+            ),
             plugins::combat::CombatPlugin,
             plugins::skills::SkillsPlugin,
             plugins::gm::GmPlugin,

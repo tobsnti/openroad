@@ -72,6 +72,8 @@ pub(crate) struct Hitter {
     pub critical: i32,
     /// How many percent it ignores of the chance of a block ([`lowered`]).
     pub ignore_block: f32,
+    /// The chance that a hit on what is no character passes its defense ([`comes_up`]).
+    pub pierces: i32,
     /// It hits twice as hard and the hit is marked [F OpenVSRO, e404152d5].
     pub berserk: bool,
     /// The share of its damage that each hit has at the end ([`Value::Dealt`]).
@@ -102,6 +104,19 @@ pub(crate) struct Guard {
     pub falls: Option<Fall>,
     /// The wall it holds takes the hit whole ([`super::wall::takes`]).
     pub walled: bool,
+    /// Whether a hit may pass its defense ([`Hitter::pierces`]).
+    pub pierceable: bool,
+}
+
+impl Guard {
+    /// Without its defense and what it absorbs.
+    fn pierced(self) -> Guard {
+        Guard {
+            absorption: 0.0,
+            defense: 0.0,
+            ..self
+        }
+    }
 }
 
 /// What a hit that throws its target does.
@@ -136,6 +151,7 @@ pub(crate) fn monster_guard(monster: &MonsterRef, skill: &AttackSkill) -> Guard 
         suffers: 1.0,
         falls: None,
         walled: false,
+        pierceable: true,
     }
 }
 
@@ -144,8 +160,7 @@ pub(crate) fn monster_guard(monster: &MonsterRef, skill: &AttackSkill) -> Guard 
 /// which adds nothing, that is the weapon's mastery, as in 0x303D
 /// [V original server]. Its chance of a critical is the CHR of its items if the
 /// attack's 'att' kind has 4 (the melee and the bow basic attacks; the staff's
-/// and the wand's have not), 0 otherwise. The passive skills' 'dru' is for
-/// physical hits alone, as all 9 rows of the user's skilldata have it.
+/// and the wand's have not), 0 otherwise.
 pub(crate) fn hitter(
     c: &Character,
     boosts: &Boosts,
@@ -165,7 +180,7 @@ pub(crate) fn hitter(
     } else {
         (
             v.phy_base,
-            boosts.on(Value::PhyDamage, refdata.passive_bonus(&c.skills)),
+            boosts.on(Value::PhyDamage, 0.0),
             balance(f32::from(stats.0), c.max_level),
         )
     };
@@ -185,6 +200,7 @@ pub(crate) fn hitter(
         bonus: if skill.dru { bonus } else { 0.0 },
         critical: i32::from(chance),
         ignore_block: boosts.on(Value::IgnoreBlock, 0.0),
+        pierces: boosts.on(Value::Pierce, 0.0) as i32,
         berserk,
         deals: boosts.on(Value::Dealt, 1.0),
         class: 1.0,
@@ -210,12 +226,14 @@ pub(crate) fn imbued(skill: &AttackSkill, imbue: Imbue) -> AttackSkill {
     }
 }
 
-/// A skill's counters for its criticals, its blocks and its falls ([`comes_up`]). Each
+/// A skill's counters for its criticals, the hits that pass a defense, its blocks and its
+/// falls ([`comes_up`]), in the order in which the original draws. Each
 /// starts at the chance the skill has when it first draws for it; that they
 /// start anew with each session is [S].
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Dice {
     critical: Option<i32>,
+    pierces: Option<i32>,
     block: Option<i32>,
     fall: Option<i32>,
 }
@@ -262,8 +280,10 @@ pub(crate) fn roll(
         }
         let chance = lowered(h.critical, guard.ignore_critical);
         let critical = comes_up(dice.critical.get_or_insert(chance), chance, rng);
-        // The original draws the block after the critical. With 'att' it never skips
-        // the draw [V original server].
+        let chance = if guard.pierceable { h.pierces } else { 0 };
+        let pierces = comes_up(dice.pierces.get_or_insert(chance), chance, rng);
+        let met = |guard: &Guard| if pierces { guard.pierced() } else { *guard };
+        // With 'att' the original never skips the draw of a block [V original server].
         let block = lowered(guard.block, h.ignore_block);
         if block > 0 && comes_up(dice.block.get_or_insert(block), block, rng) {
             hits.push(SkillPartDamage {
@@ -274,9 +294,9 @@ pub(crate) fn roll(
             });
             continue;
         }
-        let mut amount = hit(h, guard, critical, rng);
+        let mut amount = hit(h, &met(guard), critical, rng);
         if let Some((h, guard)) = imbue {
-            amount += hit(h, guard, false, rng) * u32::from(skill.imbued) / 100;
+            amount += hit(h, &met(guard), false, rng) * u32::from(skill.imbued) / 100;
         }
         let amount = takes(amount);
         *hp = hp.saturating_sub(amount);
@@ -336,6 +356,7 @@ pub(crate) fn monster_hitter(monster: &MonsterRef, skill: &AttackSkill) -> Hitte
         bonus: 0.0,
         critical: if skill.critical { monster.critical } else { 0 },
         ignore_block: 0.0,
+        pierces: 0,
         berserk: false,
         deals: 1.0,
         class,
@@ -370,6 +391,7 @@ pub(crate) fn guard(
         suffers: boosts.on(Value::Suffered, 1.0),
         falls: None,
         walled: false,
+        pierceable: false,
     }
 }
 
@@ -411,6 +433,7 @@ pub(super) fn fixed(power: f32, guard: &Guard, rng: &mut Rng) -> u32 {
         bonus: 0.0,
         critical: 0,
         ignore_block: 0.0,
+        pierces: 0,
         berserk: false,
         deals: 1.0,
         class: 1.0,
@@ -568,6 +591,7 @@ mod tests {
             bonus: f32::from(bonus),
             critical: if critical { 100 } else { 0 },
             ignore_block: 0.0,
+            pierces: 0,
             berserk: false,
             deals: 1.0,
             class: 1.0,
@@ -669,13 +693,7 @@ mod tests {
             ..AttackSkill::default()
         };
         let mut blow = sides(&IMBUED[0], (0.0, 0.0));
-        let to = Position {
-            region: 25000,
-            x: 999.0,
-            y: 0.0,
-            z: 1419.0,
-            heading: 0,
-        };
+        let to = Position::at(25000, 999.0, 0.0, 1419.0);
         blow.1.falls = Some(Fall {
             arm: 4,
             chance: 100,
@@ -738,6 +756,7 @@ mod tests {
                     suffers: 1.0,
                     falls: None,
                     walled: false,
+                    pierceable: false,
                 };
                 let hits = (0..50_000).map(|_| hit(&h, &guard, false, &mut rng));
                 hits.collect()
@@ -989,6 +1008,46 @@ mod tests {
         let halves: Vec<_> = dealt(1.0, 2.0).iter().map(|hit| hit / 2).collect();
         assert_eq!(halves, least);
         assert_eq!(dealt(0.0, 1.0), [0; 50]);
+    }
+
+    /// With four in a hundred, as a dress can have, so many hits on a monster meet no defense,
+    /// and none on a character does [F OpenVSRO, e404152d5].
+    #[test]
+    fn some_hits_on_a_monster_meet_no_defense() {
+        let (h, guard) = sides(&GROUPS[0], (0.0, 0.0));
+        let h = Hitter { pierces: 4, ..h };
+        // What it stops deals a tenth of the attack at most.
+        let defense = 2.0 * h.attack.1;
+        let skill = AttackSkill {
+            hits: 1,
+            ..AttackSkill::default()
+        };
+        let pierced = |pierceable| {
+            let guard = Guard {
+                defense,
+                pierceable,
+                ..guard
+            };
+            let (mut dice, mut rng) = (Dice::default(), Rng::with_seed(7));
+            let mut dealt = || {
+                let mut hp = u32::MAX;
+                let sides = (h, guard);
+                roll(
+                    &sides,
+                    None,
+                    &skill,
+                    |hit| hit,
+                    &mut hp,
+                    &mut dice,
+                    &mut rng,
+                )
+                .1
+            };
+            let hits = (0..1000).filter(|_| dealt() as f32 > h.attack.0 / 2.0);
+            hits.count()
+        };
+        assert!((39..=41).contains(&pierced(true)));
+        assert_eq!(pierced(false), 0);
     }
 
     /// With an aim that no stray outweighs, every hit has the most of the attack.

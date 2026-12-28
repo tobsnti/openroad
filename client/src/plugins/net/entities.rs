@@ -143,7 +143,7 @@ impl MonsterRarity {
 }
 
 /// What a [`RemoteEntity::Item`] is, and the JID of the player it is kept for, as its
-/// record says. A grab pet goes by them (`cos::grab`).
+/// record says and 0x304D ends. A grab pet goes by them (`cos::grab`).
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Loot {
     pub ref_id: u32,

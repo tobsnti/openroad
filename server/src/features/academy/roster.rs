@@ -19,7 +19,7 @@ use crate::persist::Kept;
 use crate::registrar::{Group, Registrar};
 use crate::sight;
 use crate::store::{Character, Position};
-use crate::world::{Player, SessionId, World, WORLD_AND_LAYER};
+use crate::world::{Player, SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
     let steps = &[
@@ -345,7 +345,7 @@ impl Member {
 pub(super) fn place(at: Position) -> AcademyPlace {
     let [x, y, z] = [at.x, at.y, at.z].map(|value| value as i32 as i16);
     AcademyPlace {
-        world: WORLD_AND_LAYER,
+        world: at.layer.told(),
         region: at.region,
         x,
         y,

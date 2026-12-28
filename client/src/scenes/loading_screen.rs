@@ -72,6 +72,55 @@ const GAUGE_DDJ: &str = "media://interface/loading/gauge_loading.ddj";
 const FRAME_DDJ: &str = "media://interface/loading/loading_form.ddj";
 const CAPTION_DDJ: &str = "media://interface/loading/nowloading.ddj";
 
+/// Where the world that loads is, which chooses the picture [F OpenVSRO, e404152d5].
+pub enum Journey {
+    /// The character comes into the game.
+    Login,
+    /// It died and gets up at its return point.
+    Revival,
+    /// It goes to this region.
+    To(u16),
+}
+
+impl Journey {
+    /// The path of the picture.
+    pub fn picture(&self) -> String {
+        let name = match self {
+            Journey::Login if rand::rng().random() => "europe_1",
+            Journey::Login => "europe_2",
+            Journey::Revival => "rebirth",
+            Journey::To(region) => region_picture(*region),
+        };
+        format!("media://interface/loading/loading_{name}.ddj")
+    }
+}
+
+/// The regions a teleporter leads to and the dungeons have a picture of their own.
+fn region_picture(region: u16) -> &'static str {
+    match region {
+        19001 => "valley",
+        19019 => "pharaoh",
+        21067 | 21569 | 22347 => "desert",
+        23088 => "alex",
+        23180 | 23183 | 23436 | 23439 | 24734 | 24993 | 25244 | 25761 => "river",
+        23406 | 25532 | 25533 | 25788 | 25789 | 25792 | 26044..=26046 | 26300..=26302 | 26790 => {
+            "loksan"
+        }
+        23603 => "thiefzone",
+        23687 => "hotan",
+        23856 => "pharos",
+        24758 => "thief",
+        25000 => "zangan",
+        25163 | 25945 | 26457 => "port2",
+        26265 => "dunwhang",
+        26959 => "constantinople",
+        27244 => "samarkand",
+        0x8001 => "dungeons_donwhang",
+        0x8002..=0x8007 => "royalmausoleum",
+        _ => "china_1",
+    }
+}
+
 /// Aspect of everything on this screen. The design canvas is 1600x1200 and
 /// **all 40** loading backgrounds in `Media/interface/loading/` are 1024x768 —
 /// both 4:3. The authored chrome only *looks* right at that ratio, and the data

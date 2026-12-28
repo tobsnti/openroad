@@ -229,8 +229,8 @@ pub(crate) fn options(refdata: &RefData, ref_id: u32) -> Vec<u8> {
     if GUIDES.iter().any(|guide| name.contains(guide)) {
         options.push(GUIDE);
     }
-    let gives_a_quest = refdata.quests().iter().any(|quest| quest.npc == ref_id);
-    if gives_a_quest || TALKERS.contains(&ref_id) {
+    let mut quests = refdata.quests().iter();
+    if quests.any(|quest| quest.concerns(ref_id)) || TALKERS.contains(&ref_id) {
         options.push(TALK);
     }
     options.sort_unstable();

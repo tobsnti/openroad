@@ -1,0 +1,18 @@
+# Where the quests of quests.tsv send the character, if there is more to it than the way to the NPC
+# that pays: a row for each line of the journal that is done with a visit.
+#
+# npc: whom the character goes to.
+# takes, gives: what the NPC takes from it and gives to it, with a `/` between the items and a `=`
+#   before how many pieces there are, if it is not one. What one takes and none gives is handed over
+#   with the quest.
+# says: the numbers of what it says, as in quests.tsv. The one that pays says its text there.
+# again: what it says to one who was there before. no_room: that the bag is too full for what it gives.
+# told: what the player reads afterwards, if it was not everywhere yet.
+# `-` for nothing.
+#
+# quest	line	npc	takes	gives	says	again	no_room	told
+QNO_CA_HORSE_3	1	NPC_CA_WAREHOUSE	ITEM_QNO_CA_HORSE_2_01=30	-	-	-	-	-
+QNO_EU_CONS_3_1	1	NPC_EU_SPECIAL	ITEM_QNO_EU_CONS_3_01	-	-	-	-	-
+QNO_EU_EASTEU_11	1	NPC_EU_WITCH	ITEM_QNO_EU_EASTEU_11_01	-	-	-	-	-
+QNO_EU_EASTEU_14	1	NPC_EU_WITCH	ITEM_QNO_EU_EASTEU_14_01	-	-	-	-	-
+QNO_EU_EASTEU_17	1	NPC_EU_WITCH	ITEM_QNO_EU_EASTEU_16_01	-	-	-	-	-

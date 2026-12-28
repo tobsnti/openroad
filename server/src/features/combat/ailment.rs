@@ -25,7 +25,7 @@ use crate::boosts::{Boosts, Value};
 use crate::features::buff::api as buff;
 use crate::features::movement::api::{halt, update_speeds};
 use crate::monster::Pace;
-use crate::refdata::{AttackSkill, RefData};
+use crate::refdata::{AttackSkill, Cure, RefData};
 use crate::registrar::Registrar;
 use crate::tick::{steps, Stage, STEPS_PER_SECOND};
 use crate::values;
@@ -417,28 +417,37 @@ pub(super) fn rouse(world: &mut World, uid: u32, struck: u32) {
     }
 }
 
-/// The states of `uid`, at most so many of them as `most`, end as much sooner as so many
-/// points of their strength last as there are against each in `points`, in the order of
-/// the `Param1..5` of a pill. Chance says which, if it has more [F OpenVSRO, e404152d5].
-pub(super) fn cure(world: &mut World, uid: u32, points: [u32; 5], most: usize) {
+/// The states of `uid` that `cure` is for: one with a strength ends as much sooner as so
+/// many points of it last as there are against it, and one with a level ends now, if chance
+/// will have it. Chance says also which, if it has more than the cure is for
+/// [F OpenVSRO, e404152d5].
+pub(super) fn cure(world: &mut World, uid: u32, cure: &Cure) {
     let now = world.steps();
+    // How much sooner a state ends, and the chance of that in percent.
     let curable = |(n, r): (usize, &Running)| match r.kind.runs {
-        Runs::Strength { ms, pill } => Some((n, steps(points[pill] * ms))),
-        Runs::Level => None,
+        Runs::Strength { ms, pill } if cure.points[pill] > 0 => {
+            Some((n, steps(cure.points[pill] * ms), 100))
+        }
+        Runs::Level if cure.ends & r.kind.ailment.bit() != 0 => {
+            let above = r.strength.saturating_sub(cure.level).max(1);
+            Some((n, u64::MAX, (cure.percent / above) as i32))
+        }
+        _ => None,
     };
     let mut cured: Vec<_> = running(world, uid)
         .enumerate()
         .filter_map(curable)
         .collect();
-    if cured.len() > most {
+    if cured.len() > cure.most {
         world.chance().shuffle(&mut cured);
-        cured.truncate(most);
+        cured.truncate(cure.most);
     }
+    cured.retain(|(_, _, chance)| *chance >= 100 || draws(world, (uid, "cured"), *chance, 1));
     let Ailments { of, still, .. } = world.state_mut();
     let Some(sufferer) = of.get_mut(&uid) else {
         return;
     };
-    for (n, sooner) in cured {
+    for (n, sooner, _) in cured {
         let r = &mut sufferer.running[n];
         r.ends = r.ends.saturating_sub(sooner).max(now);
         if matches!(r.kind.effect, Effect::Freezes) {

@@ -73,13 +73,15 @@ pub fn start(world: &mut World, uid: u32, destination: Position) -> bool {
         .player_mut(uid)
         .expect("a character in the game has a player");
     player.walk = None;
-    player.character.position = Position {
+    let heading = player.character.position.heading;
+    player.character.go_to(Position {
         region,
         x: local.x,
         y: local.y,
         z: local.z,
-        heading: player.character.position.heading,
-    };
+        heading,
+        ..destination
+    });
     let reset = GameReset { region };
     world.send(session, Packet::GameReset(reset));
     world.enter(session, Phase::Teleporting { account, uid });
@@ -165,11 +167,6 @@ pub(crate) fn gate_named(table: &TeleportTable, name: &str) -> Option<u32> {
 /// keeps the character's heading.
 pub(crate) fn arrival(table: &TeleportTable, id: u32) -> Option<Position> {
     let place = table.info.get(&id)?;
-    Some(Position {
-        region: place.region,
-        x: place.position.x,
-        y: place.position.y,
-        z: place.position.z,
-        heading: 0,
-    })
+    let at = place.position;
+    Some(Position::at(place.region, at.x, at.y, at.z))
 }

@@ -11,6 +11,7 @@ mod hammer;
 mod moving;
 mod operation;
 mod storing;
+mod taking;
 #[cfg(test)]
 mod tests;
 mod use_item;
