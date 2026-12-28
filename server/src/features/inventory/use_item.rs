@@ -129,7 +129,7 @@ fn take(world: &mut World, uid: u32, slot: u8, on: Option<u32>) -> Result<(u32, 
         .and_then(|row| u64::try_from(row.param(1)?).ok());
     let usage = match scroll {
         Some(_) if motion(world, uid) == Motion::Sits => return Err(SITS),
-        Some(_) if world.scroll_works(uid) => return Err(CANNOT_BE_USED),
+        Some(_) if travel::scroll_works(world, uid) => return Err(CANNOT_BE_USED),
         Some(_) if world.cargo(uid).is_some() => return Err(HAS_TRANSPORT),
         Some(ms) => Use::Scroll(ms),
         None => match world.item_use(ref_id).ok_or(CANNOT_BE_USED)? {

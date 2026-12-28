@@ -13,6 +13,8 @@
 //! request passes [F OpenVSRO, e404152d5]. The scroll to the thieves' den
 //! (2128) alone sets 2, which bars less; it is not told apart here.
 
+use std::collections::BTreeMap;
+
 use packets::agent::ingame::{
     EntityStateUpdate, TransitionCastingCancelRequest, TransitionCastingCancelResponse,
 };
@@ -25,16 +27,27 @@ use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
+    r.state::<Scrolls>();
     r.handle(cancel, Phases::GAME);
     r.timer(Stage::Timers, tend);
     r.on_interrupt(stop);
-    r.dimension("teleport", |world, uid| u8::from(world.scroll_works(uid)));
+    r.dimension("teleport", |world, uid| u8::from(scroll_works(world, uid)));
 }
+
+/// The step on which the scroll takes a character away, by the unique id of who
+/// has read one that works.
+#[derive(Default)]
+struct Scrolls(BTreeMap<u32, u64>);
 
 /// The state kind a working return scroll sets (`packet_dump/0x30bf.log:292`);
 /// AegisCore and skrillax both name it the scroll's
 /// [F skrillax, 881ab28fd].
 const STATE_KIND_SCROLL: u8 = 11;
+
+/// Whether a return scroll works on the character `uid`.
+pub(crate) fn scroll_works(world: &World, uid: u32) -> bool {
+    world.state::<Scrolls>().0.contains_key(&uid)
+}
 
 fn state(uid: u32, value: u8) -> Packet {
     Packet::EntityStateUpdate(EntityStateUpdate {
@@ -52,26 +65,27 @@ fn state(uid: u32, value: u8) -> Packet {
 /// is told its scroll state is 1.
 pub(crate) fn start(world: &mut World, uid: u32, ms: u64) {
     let due = world.steps() + (ms * STEPS_PER_SECOND).div_ceil(1000);
+    world.state_mut::<Scrolls>().0.insert(uid, due);
     let player = world.player_mut(uid).expect("a user is a player");
-    player.scroll_due = Some(due);
     let at = player.character.position;
     player.character.returned_from = Some(Position { heading: 0, ..at });
     let observers = world.observers(uid);
     world.broadcast(&observers, state(uid, 1));
 }
 
-/// Sends each character whose scroll has worked to its return point.
+/// Sends each character whose scroll has worked to its return point, unless it
+/// left the game before.
 fn tend(world: &mut World) {
     let now = world.steps();
-    let due: Vec<u32> = world
-        .players()
-        .filter(|(_, p)| p.scroll_due.is_some_and(|step| step <= now))
-        .map(|(uid, _)| uid)
-        .collect();
+    let scrolls = &mut world.state_mut::<Scrolls>().0;
+    let due = scrolls.extract_if(.., |_, due| *due <= now);
+    let due: Vec<u32> = due.map(|(uid, _)| uid).collect();
     for uid in due {
-        world.player_mut(uid).expect("listed above").scroll_due = None;
-        let c = &world.player(uid).expect("listed above").character;
-        if let Some(to) = teleport::return_point(world.refdata().teleports(), c) {
+        let Some(player) = world.player(uid) else {
+            continue;
+        };
+        let table = world.refdata().teleports();
+        if let Some(to) = teleport::return_point(table, &player.character) {
             teleport::start(world, uid, to);
         }
     }
@@ -86,7 +100,7 @@ fn cancel(
 ) -> Result<(), Reason> {
     const NOT_WORKING: u16 = 6;
     let uid = world.uid(session)?;
-    let error = (!world.scroll_works(uid)).then_some(NOT_WORKING);
+    let error = (!scroll_works(world, uid)).then_some(NOT_WORKING);
     let answer = TransitionCastingCancelResponse {
         result: if error.is_none() { 1 } else { 2 },
         error,
@@ -99,9 +113,7 @@ fn cancel(
 /// The return scroll that works on the character `uid`, if one does, stops, and
 /// whoever sees it is told its scroll state is 0.
 fn stop(world: &mut World, uid: u32) {
-    let player = world.player_mut(uid);
-    let due = player.and_then(|player| player.scroll_due.take());
-    if due.is_some() {
+    if world.state_mut::<Scrolls>().0.remove(&uid).is_some() {
         let observers = world.observers(uid);
         world.broadcast(&observers, state(uid, 0));
     }

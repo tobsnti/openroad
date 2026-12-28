@@ -141,7 +141,7 @@ struct Countdowns(BTreeMap<u32, u64>);
   `None`. What has to survive a teleport is kept by the character's `id`, as a drop keeps its
   owner.
 - What a module has to know about a character it asks with a named function of `World`, such
-  as `world.scroll_works(uid)`, and does not read the fields of `Player`. The comment of
+  as `world.jid(uid)`, and does not read the fields of `Player`. The comment of
   such a function names who uses it.
 
 ## What is stored, and when
