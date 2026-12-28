@@ -4,5 +4,5 @@
 
 mod loader;
 
-pub use loader::{BmsAsset, BmsLoader, LightPicture};
+pub use loader::{BmsAsset, BmsLoader, LightPicture, MODEL_JOINT};
 pub use sro_formats::bms::*;
