@@ -1,0 +1,19 @@
+//! The client's features, one folder each (KONZEPT/06 §6.4.1).
+//!
+//! Idea: a feature hangs itself into the app in one place only, its own
+//! plugin, and the app reaches every feature through this one group, a line
+//! each. Bevy's `plugin_group!` rather than a tuple: a tuple of plugins ends at
+//! 15 entries and one more fails the whole nested tuple with an error that
+//! names no type (AGENTS.md), and a line can carry the `#[cfg(feature = ..)]`
+//! of its Cargo feature.
+
+pub mod exchange;
+
+use bevy::app::plugin_group;
+
+plugin_group! {
+    /// The plugin of every feature.
+    pub struct FeaturePlugins {
+        exchange:::ExchangePlugin,
+    }
+}
