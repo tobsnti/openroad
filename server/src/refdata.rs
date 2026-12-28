@@ -34,7 +34,7 @@ use crate::drops::Drops;
 use crate::ground::Ground;
 use crate::nest::{self, Nest, NEST_FILES};
 use crate::original::Switches;
-use crate::quests::{self, Quest, QUEST_FILES};
+use crate::quests::{self, Goal, Quest, Task, QUEST_FILES};
 
 /// The tables of the stores, as the client's store window reads them: NPC to
 /// shop group, group to store, store to tab groups, tabs, goods, packages and
@@ -635,7 +635,8 @@ impl RefData {
             .map_err(std::io::Error::other)?;
         data.add_collection_book(collection_book.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
-        data.add_quests(quests::LIST, quests.each_ref().map(String::as_str))
+        let lists = [quests::LIST, quests::VISITS];
+        data.add_quests(lists, quests.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
         let exported = |file: &str| exported.get(file).map_or("", String::as_str);
         data.add_nests(NEST_FILES.map(exported))
@@ -677,11 +678,12 @@ impl RefData {
         self.collection_book.place_of(code)
     }
 
-    /// The quests of `list`, such as [`quests::LIST`], from the eight tables of
-    /// [`QUEST_FILES`] in that order. The rows of the monsters, the NPCs and the
-    /// items come before ([`RefData::add_characters`], [`RefData::add_items`]).
-    pub fn add_quests(&mut self, list: &str, tables: [&str; 8]) -> Result<(), String> {
-        self.quests = quests::read(list, tables, &self.characters, &self.items)?;
+    /// The quests of `lists`, [`quests::LIST`] and [`quests::VISITS`] or others, from
+    /// the eight tables of [`QUEST_FILES`] in that order. The rows of the monsters, the
+    /// NPCs and the items come before ([`RefData::add_characters`],
+    /// [`RefData::add_items`]).
+    pub fn add_quests(&mut self, lists: [&str; 2], tables: [&str; 8]) -> Result<(), String> {
+        self.quests = quests::read(lists, tables, &self.characters, &self.items)?;
         Ok(())
     }
 
@@ -1339,8 +1341,16 @@ impl RefData {
         let unique = |id| monsters.get(&id).is_some_and(MonsterRef::is_unique);
         nest::describe(&mut self.nests, tables, unique)?;
         if self.nests.iter().all(|nest| nest.champions.is_none()) {
-            let of_any = |quest: &Quest| quest.goals.iter().all(|goal| goal.rarity.is_none());
-            self.quests.retain(of_any);
+            let of_any = |goal: &Goal| {
+                !matches!(
+                    goal.task,
+                    Task::Hunt {
+                        rarity: Some(_),
+                        ..
+                    }
+                )
+            };
+            self.quests.retain(|quest| quest.goals.iter().all(of_any));
         }
         Ok(())
     }
