@@ -121,7 +121,9 @@ impl OcclusionCache {
             }
         }
         due.sort_by(|(a, ..), (b, ..)| a.total_cmp(b));
-        due.truncate(CHECKS_PER_FRAME);
+        if !crate::plugins::camera::broken("turns") {
+            due.truncate(CHECKS_PER_FRAME);
+        }
         due.into_iter()
             .map(|(_, entity, head)| (entity, head))
             .collect()
@@ -540,10 +542,16 @@ pub fn update_nameplates(
     let middle = local
         .single()
         .map_or(cam_pos, |(_, head, ..)| head.over(NAME_GAP));
+    let middle = if crate::plugins::camera::broken("camera") {
+        cam_pos
+    } else {
+        middle
+    };
     let rank = |entity: Entity, world: Vec3| {
         let distance = world.distance(middle);
         match have_slot.contains(&entity) {
             _ if underlined(entity) => 0.0,
+            true if crate::plugins::camera::broken("slot") => distance,
             true => distance * KEEPS_SLOT,
             false => distance,
         }
@@ -619,7 +627,11 @@ pub fn update_nameplates(
         if let Some(at) = at {
             labels.push(Label {
                 entity,
-                rank: 0.0,
+                rank: if crate::plugins::camera::broken("rank") {
+                    world.distance(cam_pos)
+                } else {
+                    0.0
+                },
                 head: world,
                 at,
                 name,
@@ -643,7 +655,9 @@ pub fn update_nameplates(
     let (kept, new): (Vec<_>, Vec<_>) = labels
         .into_iter()
         .map(|label| (label.entity, label))
-        .partition(|(entity, _)| have_slot.contains(entity));
+        .partition(|(entity, _)| {
+            have_slot.contains(entity) && !crate::plugins::camera::broken("plate")
+        });
     let mut kept: EntityHashMap<Label> = kept.into_iter().collect();
     let mut new = new.into_iter().map(|(_, label)| label);
     for (slot, mut plate, mut text, mut font, mut color, mut visibility, has_underline) in
@@ -664,7 +678,7 @@ pub fn update_nameplates(
         };
         if let Ok((mut transform, mut z)) = roots.get_mut(plate.anchor) {
             move_ui_node(&mut transform, label.at);
-            let first = label.rank == 0.0;
+            let first = label.rank == 0.0 && !crate::plugins::camera::broken("layer");
             z.set_if_neq(if first {
                 layer::OWN_NAMEPLATE
             } else {

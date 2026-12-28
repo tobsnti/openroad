@@ -74,7 +74,8 @@ impl AnimationLod {
     /// Evaluate one frame in this many, at `distance` from the camera or the
     /// player, behind rigs with `nearer` bones between them.
     pub fn interval(&self, distance: f32, nearer: usize) -> u32 {
-        if distance > self.half_rate_distance || nearer >= HALF_RATE_BONES {
+        let crowded = nearer >= HALF_RATE_BONES && !crate::plugins::camera::broken("tiers");
+        if distance > self.half_rate_distance || crowded {
             4
         } else if distance > self.full_rate_distance || nearer >= FULL_RATE_BONES {
             2
@@ -110,7 +111,7 @@ pub fn skip_far_poses(
     mut frame: Local<u32>,
 ) {
     *frame = frame.wrapping_add(1);
-    if lod.full_rate_distance <= 0.0 {
+    if lod.full_rate_distance <= 0.0 && !crate::plugins::camera::broken("off") {
         return;
     }
     let Some(camera) = main_world_camera(&cameras) else {
@@ -122,7 +123,12 @@ pub fn skip_far_poses(
     for (root, global, skeleton, ..) in &roots {
         let at = global.translation();
         let bones = skeleton.map_or(0, |skeleton| skeleton.bones.len());
-        nearest.push((at.distance(eye).min(at.distance(player)), root, bones));
+        let near = if crate::plugins::camera::broken("player") {
+            at.distance(eye)
+        } else {
+            at.distance(eye).min(at.distance(player))
+        };
+        nearest.push((near, root, bones));
     }
     nearest.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
     let mut nearer = 0;

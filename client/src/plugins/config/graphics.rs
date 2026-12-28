@@ -752,7 +752,7 @@ pub struct IndirectDrawing(pub bool);
 
 impl Default for IndirectDrawing {
     fn default() -> Self {
-        Self(!cfg!(target_os = "macos"))
+        Self(!cfg!(target_os = "macos") || crate::plugins::camera::broken("indirect"))
     }
 }
 

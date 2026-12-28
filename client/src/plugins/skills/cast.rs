@@ -709,7 +709,7 @@ impl PendingSwings {
             }
             for (swing, _) in &mut queue.queued {
                 if let PendingSwing::Attack(blow) = swing {
-                    blow.waited = true;
+                    blow.waited = !crate::plugins::camera::broken("waited");
                 }
             }
         }
@@ -733,10 +733,14 @@ pub fn advance_pending_swings(
     mut pending: ResMut<PendingSwings>,
     children: Query<&Children>,
     casting: crate::plugins::player::CastingWrappers,
+    busy: crate::plugins::player::BusyWrappers,
     mut swings: MessageWriter<SkillSwing>,
     mut attacks: MessageWriter<AttackSwing>,
 ) {
     let released = pending.drain_due(time.elapsed_secs_f64(), |owner| {
+        if crate::plugins::camera::broken("oneshot") {
+            return !crate::plugins::player::is_mid_one_shot(owner, &children, &busy);
+        }
         !crate::plugins::player::is_mid_cast(owner, &children, &casting)
     });
     for swing in released {

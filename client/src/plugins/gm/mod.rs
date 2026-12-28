@@ -592,7 +592,7 @@ fn fade(material: &mut StandardMaterial) {
 /// every frame and still catch late-loading body parts.
 fn set_ghosted(mats: &mut GhostMaterials, commands: &mut Commands, root: Entity, ghost: bool) {
     // Nobody is a ghost, as good as always: spare a crowd the walk over all its bones and parts.
-    if !ghost && mats.ghosted.is_empty() {
+    if !ghost && (mats.ghosted.is_empty() || crate::plugins::camera::broken("ghosts")) {
         return;
     }
     let descendants: Vec<Entity> = mats.children.iter_descendants(root).collect();
