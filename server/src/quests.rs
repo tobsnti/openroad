@@ -73,10 +73,10 @@ pub struct Quest {
 /// An item and how many pieces of it are in a slot.
 pub type Stack = (u32, u16);
 
-/// What an NPC says until it has said all, by the numbers of the texts: its words,
-/// what the character answers (0 for "Next"), its next words and so on. With its
-/// last words the character can do what there is to do. Empty where there is no text.
-pub type Speech = Vec<u8>;
+/// What an NPC says until it has said all, by the keys of the texts: its words, what the
+/// character answers, its next words and so on. With its last words the character can do
+/// what there is to do. Empty where there is no text.
+pub type Speech = Vec<String>;
 
 /// What is said of a quest, in the order of [`Quest::texts`].
 #[derive(Clone, Copy)]
@@ -167,7 +167,7 @@ impl Goal {
 }
 
 impl Quest {
-    /// What is said of it, by the numbers of the texts.
+    /// What is said of it.
     pub fn text(&self, text: Text) -> &Speech {
         &self.texts[text as usize]
     }
@@ -207,17 +207,6 @@ impl Quest {
         let mut visits = self.visits();
         gathered || visits.any(|visit| held(&visit.takes, item) || held(&visit.gives, item))
     }
-}
-
-/// The key of the text `number` of the quest `code`.
-pub fn talk_key(code: &str, number: u8) -> String {
-    format!("SN_TALK_{}_{number:02}", spelled(code))
-}
-
-/// How the texts and the items of the quest `code` spell its name: that of one NPC in
-/// another way than the quests that it gives.
-fn spelled(code: &str) -> String {
-    code.replace("BAEKRYOUNG", "BAEKRYEONG")
 }
 
 /// Whether `item` is among the `stacks`.

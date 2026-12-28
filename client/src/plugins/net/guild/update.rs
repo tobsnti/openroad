@@ -1,6 +1,8 @@
 //! 0x38F5: what changes in the guild lands in the record, and the player reads
 //! of it what the original tells [F OpenVSRO, e404152d5].
 
+use std::time::Duration;
+
 use bevy::prelude::*;
 
 use packets::agent::guild::{
@@ -18,12 +20,13 @@ use crate::plugins::net::news::{News, NewsTeller};
 pub fn on_guild_update(
     mut reader: MessageReader<GuildUpdate>,
     vitals: Option<Res<PlayerVitals>>,
+    time: Res<Time>,
     mut roster: ResMut<GuildRoster>,
     mut news: NewsTeller,
 ) {
     let own = vitals.as_ref().map_or("", |vitals| vitals.name.as_str());
     for update in reader.read() {
-        for told in roster.apply(update, own) {
+        for told in roster.apply(update, own, time.elapsed()) {
             news.tell(told);
         }
     }
@@ -32,7 +35,7 @@ pub fn on_guild_update(
 impl GuildRoster {
     /// Enters `update` in the record, and returns what the player, the member
     /// `own`, reads of it. Who is in no guild has nothing to enter it in.
-    fn apply(&mut self, update: &GuildUpdate, own: &str) -> Vec<News> {
+    fn apply(&mut self, update: &GuildUpdate, own: &str, now: Duration) -> Vec<News> {
         let Some(guild) = &mut self.data else {
             return Vec::new();
         };
@@ -75,6 +78,21 @@ impl GuildRoster {
                 Vec::new()
             }
             GuildUpdate::UnionLost { loss } => Vec::from_iter(self.guild_leaves_the_union(loss)),
+            GuildUpdate::WarBegan { war } => Vec::from_iter(self.war_begins(war, now)),
+            GuildUpdate::WarGivenUp { war_id } | GuildUpdate::WarYielded { war_id } => {
+                Vec::from_iter(self.war_closes(*war_id, now))
+            }
+            GuildUpdate::WarOver { war_id, winner } => {
+                Vec::from_iter(self.war_ends(*war_id, *winner))
+            }
+            GuildUpdate::WarKill { kill } => Vec::from_iter(self.war_kill(kill)),
+            GuildUpdate::WarTime {
+                war_id,
+                seconds_left,
+            } => {
+                self.war_lasts(*war_id, *seconds_left, now);
+                Vec::new()
+            }
             GuildUpdate::Other { kind } => {
                 info!("guild: nothing reads the kind {kind} of 0x38F5 yet");
                 Vec::new()
@@ -207,6 +225,10 @@ mod tests {
         }
     }
 
+    fn tell(roster: &mut GuildRoster, update: &GuildUpdate) -> Vec<News> {
+        roster.apply(update, OWN.1, Duration::ZERO)
+    }
+
     fn news(row: Row, value: &str) -> Vec<News> {
         vec![News(row, vec![value.into()])]
     }
@@ -218,19 +240,19 @@ mod tests {
         let joined = GuildUpdate::Joined {
             member: named(recruit),
         };
-        assert_eq!(roster.apply(&joined, OWN.1), []);
+        assert_eq!(tell(&mut roster, &joined), []);
         let count = roster.data.as_ref().map(|guild| guild.member_count);
         assert_eq!(count, Some(3));
 
         let login = offline(recruit, false);
-        assert_eq!(roster.apply(&login, OWN.1), news(JOINED, "Recruit"));
-        assert_eq!(roster.apply(&login, OWN.1), []);
+        assert_eq!(tell(&mut roster, &login), news(JOINED, "Recruit"));
+        assert_eq!(tell(&mut roster, &login), []);
     }
 
     #[test]
     fn a_login_is_told_once_until_the_member_logs_off() {
         let mut roster = roster();
-        let mut apply = |update| roster.apply(&update, OWN.1);
+        let mut apply = |update| tell(&mut roster, &update);
         assert_eq!(apply(offline(OTHER, false)), news(ONLINE, "Grunt"));
         assert_eq!(apply(offline(OTHER, false)), []);
         assert_eq!(apply(offline(OTHER, true)), news(OFFLINE, "Grunt"));
@@ -243,8 +265,8 @@ mod tests {
             let mut guild = record(2, vec![named(OWN)]);
             guild.notice = title.into();
             let mut roster = GuildRoster::of(guild);
-            assert_eq!(roster.apply(&offline(OWN, false), OWN.1), told);
-            assert_eq!(roster.apply(&offline(OWN, true), OWN.1), []);
+            assert_eq!(tell(&mut roster, &offline(OWN, false)), told);
+            assert_eq!(tell(&mut roster, &offline(OWN, true)), []);
         }
     }
 
@@ -258,7 +280,7 @@ mod tests {
         ] {
             let mut roster = roster();
             let left = GuildUpdate::Left { member_id, reason };
-            assert_eq!(roster.apply(&left, OWN.1), told, "{name} {reason}");
+            assert_eq!(tell(&mut roster, &left), told, "{name} {reason}");
             let left = roster.data.map(|guild| guild.members.len());
             assert_eq!(left, members, "{name} {reason}");
         }
@@ -274,7 +296,7 @@ mod tests {
         };
         let mut told = news(NEW_LEVEL, "3");
         told.push(News(NEW_NOTICE, vec![]));
-        assert_eq!(roster.apply(&GuildUpdate::Guild { change }, OWN.1), told);
+        assert_eq!(tell(&mut roster, &GuildUpdate::Guild { change }), told);
         let guild = roster.data.expect("the guild");
         assert_eq!(
             (guild.level, guild.notice.as_str(), guild.message.as_str()),
@@ -292,7 +314,7 @@ mod tests {
                 permissions: 3,
             }],
         };
-        assert_eq!(roster.apply(&rights, OWN.1), []);
+        assert_eq!(tell(&mut roster, &rights), []);
         let master = GuildMember {
             class: GUILD_CLASS_MASTER,
             permissions: GuildPermissions::MASTER,
@@ -310,7 +332,7 @@ mod tests {
             .clone()
             .map(|guild| guild.members[1].permissions);
         assert_eq!(before, Some(3));
-        assert_eq!(roster.apply(&update, OWN.1), []);
+        assert_eq!(tell(&mut roster, &update), []);
         assert_eq!(
             roster.data.map(|guild| guild.members[1].clone()),
             Some(master)

@@ -191,7 +191,7 @@ dispatcher.
 | `0x30BF` | EntityStateUpdate | S→C | wired |  |
 | `0x3054` | EntityLevelUp | S→C | wired |  |
 | `0x300C` | NoticeUpdate | S→C | wired | unique spawned/killed; subtype 5 capture-verified, others kept raw. A code alone is told in the original's words, and our server sends two: `0x0C01`, a thief may not bring its transport into a town, and `0x0C04`, who rides does not walk into a dungeon `[F OpenVSRO, e404152d5]` |
-| `0x3011` | CharacterDied | S→C | wired | 1-byte kind of the death, 1 = by a foe of its job, 2 = in free battle, 4 = by a monster [F OpenVSRO, e404152d5] |
+| `0x3011` | CharacterDied | S→C | wired | 1-byte kind of the death, 1 = by a foe of its job, 2 = in free battle, 3 = by another character, 4 = by a monster [F OpenVSRO, e404152d5] |
 | `0x30D1` | FalconStrike | S→C | wired | the falcon of an archer strikes: `{u32 buff, u32 target, u16 damage}`, 0x8000 if the target dies [F OpenVSRO, e404152d5] |
 | `0x30D2` | StateBoard | S→C | wired | the abnormal states the local character has: a `u32` mask with the bits of `0x3057`, then per set bit how long the state lasts (`u32`) and how much of that is over (`u16`), in tenths of a second, and its strength (`u16`) `[F OpenVSRO, e404152d5]`; all 11 captured frames are the empty board, before a teleport and after a death |
 | `0x304D` | DropUnlocked | S→C | wired | drop `unique_id`: its owner's right to it is over, 30 s after it fell `[V capture, peer vSRO]` (2130 frames) |
@@ -448,52 +448,54 @@ the first yes to `0x70FB`. No `packet_dump/` sample exists; the meanings are
 | `0xB0FC` | UnionLeaveAck | S→C | wired | shared guild ack form |
 | `0xB0FD` | UnionExpelAck | S→C | wired | shared guild ack form |
 
-### Guild leadership (transfer, elections, GP history)
+### Guild leadership (transfer, nicknames, elections, GP history)
 
-Three of the four acks are the shared guild ack form; `0xB106` and `0xB501` are
-the only guild bodies with a repeating record. `0xB501`'s row leads with a 32-bit
-`time_t` — `[V]`, because the original passes it to the CRT's `_localtime32_s`.
-Every request field is `[U]`: the builders give widths, nothing names them.
-Details: .
+A guild whose master stays away elects another. The members on the list of the
+election are its candidates and its voters alike, and `0x7107` and `0x3908` name them by
+their place in `0xB106`. What the fields mean is `[F OpenVSRO, e404152d5]`; the
+time of an entry of `0xB501` is a `time_t` `[V]`, because the original passes it to the
+CRT's `_localtime32_s`.
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
 | `0x7103` | GuildMasterTransferRequest | C→S | wired | `u32` NPC, `u32` member id of the new master `[F OpenVSRO, 3fd41c714]` |
-| `0x7105` | GuildElectionStartRequest | C→S | wired | `u32` |
-| `0x7106` | GuildElectionParticipateRequest | C→S | wired | `u32` |
-| `0x7107` | GuildElectionVoteRequest | C→S | wired | `u32`, `u32`, `u8` |
-| `0x7501` | GuildGpHistoryRequest | C→S | wired | `u32` |
+| `0x7256` | GuildNicknameRequest | C→S | wired | `u32 member_id`, the nickname; empty takes it away |
+| `0x7105` | GuildElectionStartRequest | C→S | wired | `u32 npc` |
+| `0x7106` | GuildElectionParticipateRequest | C→S | wired | `u32 election_id`: asks for the list |
+| `0x7107` | GuildElectionVoteRequest | C→S | wired | `u32 npc`, `u32 election_id`, `u8` place in the list |
+| `0x7501` | GuildGpHistoryRequest | C→S | wired | `u32 npc` |
 | `0xB103` | GuildMasterTransferAck | S→C | wired | shared ack form; carries no successor id |
+| `0xB256` | GuildNicknameAck | S→C | wired | on success the guild, the member and the nickname |
+| `0x3256` | GuildNicknameUpdate | S→C | wired | `u32 guild_id`, the member's name, the nickname; the guild hears it and who sees the member |
 | `0xB105` | GuildElectionStartAck | S→C | wired | shared ack form; `0x4C33` = "not vote time" |
-| `0xB106` | GuildElectionRoster | S→C | experimental | `10 + 5*N`; matches the server writer field for field |
-| `0xB107` | GuildElectionVoteAck | S→C | wired | shared ack form (error category `0x15`) |
-| `0xB501` | GuildGpHistoryResponse | S→C | experimental | `{time_t, name, gp, reason}` rows |
+| `0xB106` | GuildElectionRoster | S→C | experimental | `u32 election_id`, `u32` milliseconds left, then per candidate `u32 member_id`, `u8 votes` |
+| `0xB107` | GuildElectionVoteAck | S→C | wired | shared ack form (error category `0x15`); only a refusal is sent |
+| `0x3908` | GuildElectionUpdate | S→C | wired | an election begins (1), is over (3), a vote moves (4), the time left (5) |
+| `0xB501` | GuildGpHistoryResponse | S→C | experimental | `{time_t, name, gp, reason}` rows, the last first |
 
 ### Guild war & siege authority
 
-`0x30EF` keys a **guild-id** set, not an entity flag — one packet changes the
-relation to every member of that guild. `0xB114`'s `u32` is the compensation
-amount, named by the server writer itself (`0x4C45` = "no compensation" appears
-on both sides). `0x3109 GuildWarInfo` is a `u8` count and that many entries,
-each led by a `u32` that decides its own length: zero ends the entry there,
-non-zero means seven more scalars and a name. That shape is read out of the
-original (handler `0x0087FD90`, list reader `0x0099AB20`, record reader
-`0x0087FF10`), not out of a capture — nothing names the fields, so they are
-carried as `unk_*`. `0x7113` stays unwired.
+A war is one record, `GuildWar`. The guild gets all of its wars in `0x3109` as a
+member enters the world, and `0x38F5` says what happens after that: a war begins
+(25), a member killed or was killed (29), the time that is left (31), somebody gives
+up (26, 27), the war is over (28). `0x30EF` goes to all who see a member. The fields
+are named after `[F OpenVSRO, e404152d5]`; no capture has a war.
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
-| `0x3109` | GuildWarInfo | S→C | experimental | `u8` count, entries of variable length; field names `[U]` |
-| `0x30EF` | GuildRelationUpdate | S→C | wired | `u8 flag, u32 guild_id`; set polarity `[U]` |
+| `0x3109` | GuildWarInfo | S→C | experimental | `u8` count, then wars; four zero bytes stand for one whose other guild is gone |
+| `0x30EF` | GuildRelationUpdate | S→C | wired | `u8` 0 at war, 1 at peace; `u32 guild_id` |
 | `0x70FF` | SiegeAuthorityUpdateRequest | C→S | wired | `u32` character id of the member, `u8` bit of the post or 0 to take it away `[F OpenVSRO, e404152d5]`. A probe of ours sent five zeros, and vSRO answered it `[V capture, peer vSRO]` |
 | `0xB0FF` | SiegeAuthorityUpdateAck | S→C | experimental | `1`, the guild id, the character id and the bit `[F OpenVSRO, e404152d5]`, or `2` and a `u16` code: vSRO refused the probe with `02 0D 4C` `[V capture, peer vSRO]` |
 | `0x3103` | SiegeAuthorityUpdate | S→C | experimental | the guild id, the name of the character and the bit; to all around the character `[F OpenVSRO, e404152d5]` |
-| `0x7110` | GuildWarStartRequest | both | wired | opposing guild name + four scalars. The original client also has a handler for it, reads the same body and opens its guild war dialog. A vSRO server asks the other guild's master with a `0x3080` petition of type 10 instead, which ends in that handler `[F OpenVSRO, e404152d5]` |
-| `0x7112` | GuildWarEndRequest | C→S | wired | `u32` |
-| `0x7114` | GuildWarRewardRequest | C→S | wired | `u32` |
-| `0xB110` | GuildWarStartAck | S→C | wired | shared ack form; tears down the dialog on **both** arms |
+| `0x7110` | GuildWarStartRequest | both | wired | the other guild's name, then the terms: `u8` 0, `u32` period, `u8` goal, `u32` stake. The question to the other master is a `0x3080` of type 10 with the same body |
+| `0x7112` | GuildWarEndRequest | C→S | wired | `u32 war_id`: the guild gives the war up |
+| `0x7113` | GuildWarPrizeRequest | C→S | wired | `u32 npc`: the master fetches the prize |
+| `0x7114` | GuildWarRewardRequest | C→S | wired | `u32 npc`: a member asks how much it is |
+| `0xB110` | GuildWarStartAck | S→C | wired | shared ack form; only a refusal is sent |
 | `0xB112` | GuildWarEndAck | S→C | wired | shared ack form |
-| `0xB114` | GuildWarRewardAck | S→C | wired | `u32` compensation on success |
+| `0xB113` | GuildWarPrizeAck | S→C | wired | shared ack form; `0x4C45` = nothing to fetch |
+| `0xB114` | GuildWarRewardAck | S→C | wired | `u32` gold on success |
 
 ## Fortress war (`packets/src/agent/siege.rs`, `siege_request.rs`)
 
@@ -612,6 +614,21 @@ reads and builds them and the original server writes them [F OpenVSRO, e404152d5
 | `0xB516` | CapeResponse | S→C | experimental | `01`, `u32` unique id, `u8 cape`: the change is over, for everyone who sees the character. `02` and a `u16` (`0x8006` to `0x800B`): refused, for who asked |
 | `0x3041` | OutfitChangeBegin | S→C | experimental | a character begins to change its cape or its job suit: `u32` unique id, `u8 kind` (2; behind any other the original client reads nothing more), `u8 outfit` (1 cape, 2 job suit), `u8 seconds` |
 | `0x3042` | OutfitChangeCancel | S→C | experimental | it broke the change off: `u32` unique id, `u8 kind` (2 cape, 0 job suit) |
+
+## Murder
+
+Who strikes a character that is no foe of its, by cape or by job, is marked for it, and who kills
+one that did nothing has penalty points (`packets/src/agent/murder.rs`). No frame of the three is
+captured. They are as the original client reads and the original server writes them [F OpenVSRO,
+e404152d5]. What everybody sees of it is kind 7 of `0x30BF`: 0 nothing, 1 it struck one lately,
+2 a murderer. The records of a character have the same byte, in `0x3015` behind its job, and so
+has `0x30CA` for its companions. Only its own client is sent the three:
+
+| opcode | type | dir | status | notes |
+|---|---|---|---|---|
+| `0x30CD` | PenaltyPointsUpdate | S→C | experimental | `u32`: its penalty points, up to 200,000 |
+| `0x30CE` | MurdersTodayUpdate | S→C | experimental | `u8`: how many it murdered today, up to 15 |
+| `0x30D3` | MurdersUpdate | S→C | experimental | `u16`: how many murders are not forgiven yet, up to 15 |
 
 ## Quests
 
