@@ -126,7 +126,7 @@ impl AttachResource {
             // the item root bone's transform (e.g. a blade's 180° flip) gets
             // cancelled by the inverse bind pose during skinning, but the
             // original engine applies it - so it has to go on the wrapper
-            let mut root_transform = resource
+            let root_origin = resource
                 .skeleton
                 .as_ref()
                 .and_then(|s| world.resource::<Assets<BskAsset>>().get(s))
@@ -135,8 +135,9 @@ impl AttachResource {
                 // parent field, so `find(is_empty)` picked an arbitrary one
                 // and lost the synthetic `[root]` transform (#280).
                 .and_then(|skeleton| skeleton.root_bone())
-                .map(|root| Transform::from_matrix(root.get_origin_matrix()))
+                .map(|root| root.get_origin_matrix())
                 .unwrap_or_default();
+            let mut root_transform = Transform::from_matrix(root_origin);
 
             // NOTE: this note used to say characters "now carry" the world's
             // `scale.x = -1` mirror. That was only half true — the char-select
@@ -192,9 +193,8 @@ impl AttachResource {
                     root_transform.rotation =
                         HAND_GRIP * Quat::from_rotation_y(std::f32::consts::PI);
                 }
-            } else {
-                // Non-hand skeleton attachments - the garment "talisman" paper
-                // wards on the neck. The wards are modelled extending along the
+            } else if bone_name.contains("Neck") {
+                // The paper wards of a garment, its "talisman": modelled extending along the
                 // item's local +X; the neck bone's local +Y is world up, so a
                 // -90 deg turn about Z sends +X to world-down and the wards hang
                 // vertically beside the shoulders. The item's own root origin
@@ -213,6 +213,11 @@ impl AttachResource {
                     rotation *= Quat::from_rotation_x(std::f32::consts::PI);
                 }
                 root_transform.rotation = rotation;
+            } else {
+                // Wings on the back and hats on the head: the root bone of the piece lies on the
+                // bone it hangs on. That of the Fairy Dress is at y 12.7 of its own model, which
+                // is where a body has its `Bip01 Spine1`.
+                root_transform = Transform::from_matrix(root_origin.inverse());
             }
 
             SpawnResource {
