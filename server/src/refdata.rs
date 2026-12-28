@@ -1632,6 +1632,14 @@ impl RefData {
         Ok(())
     }
 
+    /// Nobody comes onto the structure at the place `id` of a fortress any more, or everybody
+    /// does again ([`Ground::shut`]).
+    pub(crate) fn shut_structure(&mut self, id: u32, is_shut: bool) {
+        if let Some(place) = self.siege_places.iter().find(|place| place.id == id) {
+            self.ground.shut(&place.name, is_shut);
+        }
+    }
+
     /// The fortress that `region` is of, if it is of one.
     pub fn fortress_at(&self, region: u16) -> Option<u32> {
         self.fortress_regions.get(&region).copied()
