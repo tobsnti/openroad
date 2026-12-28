@@ -124,6 +124,7 @@ pub enum FixedKey {
     HideHud,
     /// The modifiers, either side. The keymap binds none: its Win32 VK table
     /// (`keycode_to_vk`) has no Shift, Ctrl or Alt.
+    Shift,
     Ctrl,
 }
 
@@ -143,6 +144,7 @@ impl FixedKey {
             Self::NextSight => &[F9],
             Self::Quit => &[F10],
             Self::HideHud => &[F12],
+            Self::Shift => &[ShiftLeft, ShiftRight],
             Self::Ctrl => &[ControlLeft, ControlRight],
         }
     }

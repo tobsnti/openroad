@@ -27,6 +27,7 @@ use packets::agent::prelude::SelectEntityRequest;
 use crate::assets::bmt::material::glow;
 use crate::assets::bmt::rim::{rim_settings, RimExtension, SroRimMaterial};
 use crate::assets::bmt::sheen::SroSheenMaterial;
+use crate::core::keys::{FixedKey, FixedKeys};
 use crate::net::out::NetOut;
 use crate::plugins::camera::PlayerCamera;
 use crate::plugins::combat::{AttackOrder, Dying, Fallen, PickupOrder};
@@ -386,7 +387,7 @@ fn untarget_dying_entities(
 /// none: it is in the way of every step it is told to take.
 /// Nothing while the chat input is focused. [F OpenVSRO, e404152d5]
 fn update_hover_target(
-    keys: Res<ButtonInput<KeyCode>>,
+    keys: FixedKeys,
     chat: Res<ChatState>,
     entities: Query<(Entity, &Hovered), With<RemoteEntity>>,
     riders: Query<(Entity, &RiderOf)>,
@@ -394,7 +395,7 @@ fn update_hover_target(
     fallen: Query<(), With<Fallen>>,
     mut hovered: ResMut<HoveredEntity>,
 ) {
-    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    let shift = keys.held(FixedKey::Shift);
     let under = entities.iter().find(|(_, hover)| hover.0);
     let target = under
         .filter(|_| !chat.input_open)
