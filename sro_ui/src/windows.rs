@@ -97,7 +97,8 @@ impl Windows<'_> {
 }
 
 pub trait UiAppExt {
-    /// Registers window `W` with the window service.
+    /// Registers window `W` with the window service, and the system that
+    /// writes its `bind` onto it.
     fn add_window<W: WindowSpec>(&mut self) -> &mut Self;
 }
 
@@ -105,7 +106,7 @@ impl UiAppExt for App {
     fn add_window<W: WindowSpec>(&mut self) -> &mut Self {
         let mut register = self.world_mut().resource_mut::<WindowRegister>();
         register.0.insert(W::ID, W::LAYOUT);
-        self
+        self.add_systems(Update, crate::apply::apply_bind::<W>)
     }
 }
 
