@@ -10,8 +10,9 @@
 //! with 0xB05B `01` and the state back at 0, and the scroll stays used [U].
 //!
 //! This state is the original's teleport state, and while it is 1 hardly any
-//! request passes [F OpenVSRO, e404152d5]. The scroll to the thieves' den
-//! (2128) alone sets 2, which bars less; it is not told apart here.
+//! request passes. The scroll to the thieves' den (2128) alone sets 2, which
+//! bars nothing: a thief works off its five minutes on the way
+//! [F OpenVSRO, e404152d5].
 
 use packets::agent::ingame::{
     EntityStateUpdate, TransitionCastingCancelRequest, TransitionCastingCancelResponse,
@@ -22,19 +23,30 @@ use super::teleport;
 use crate::registrar::{Phases, Registrar};
 use crate::store::Position;
 use crate::tick::{Stage, STEPS_PER_SECOND};
-use crate::world::{Reason, SessionId, World};
+use crate::world::{Reason, Scroll, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
     r.handle(cancel, Phases::GAME);
     r.timer(Stage::Timers, tend);
     r.on_interrupt(stop);
-    r.dimension("teleport", |world, uid| u8::from(world.scroll_works(uid)));
+    r.dimension("teleport", |world, uid| {
+        let scroll = world.player(uid).and_then(|player| player.scroll);
+        scroll.map_or(0, held)
+    });
 }
 
 /// The state kind a working return scroll sets (`packet_dump/0x30bf.log:292`);
 /// AegisCore and skrillax both name it the scroll's
 /// [F skrillax, 881ab28fd].
 const STATE_KIND_SCROLL: u8 = 11;
+
+/// The state of who has read `scroll`.
+fn held(scroll: Scroll) -> u8 {
+    match scroll.to {
+        None => 1,
+        Some(_) => 2,
+    }
+}
 
 fn state(uid: u32, value: u8) -> Packet {
     Packet::EntityStateUpdate(EntityStateUpdate {
@@ -45,34 +57,41 @@ fn state(uid: u32, value: u8) -> Packet {
     })
 }
 
-/// Player `uid` used a return scroll that works `ms`: the character keeps
-/// where it stands as the point it returned from (kind 5 of 0x705A). The
-/// original writes that point [V original server]; that the scroll does it,
-/// after its checks and before it works, is [U]. Whoever sees the character
-/// is told its scroll state is 1.
-pub(crate) fn start(world: &mut World, uid: u32, ms: u64) {
+/// Player `uid` used a return scroll that works `ms` and leads `to` a teleport
+/// point, or to the return point: the character keeps where it stands as the
+/// point it returned from (kind 5 of 0x705A), as the original does after the
+/// checks of the scroll [F OpenVSRO, e404152d5]. Whoever sees the character is
+/// told its scroll state.
+pub(crate) fn start(world: &mut World, uid: u32, ms: u64, to: Option<u32>) {
     let due = world.steps() + (ms * STEPS_PER_SECOND).div_ceil(1000);
+    let scroll = Scroll { due, to };
     let player = world.player_mut(uid).expect("a user is a player");
-    player.scroll_due = Some(due);
+    player.scroll = Some(scroll);
     let at = player.character.position;
     player.character.returned_from = Some(Position { heading: 0, ..at });
     let observers = world.observers(uid);
-    world.broadcast(&observers, state(uid, 1));
+    world.broadcast(&observers, state(uid, held(scroll)));
 }
 
-/// Sends each character whose scroll has worked to its return point.
+/// Sends each character whose scroll has worked to where it leads.
 fn tend(world: &mut World) {
     let now = world.steps();
-    let due: Vec<u32> = world
+    let scrolls = world
         .players()
-        .filter(|(_, p)| p.scroll_due.is_some_and(|step| step <= now))
-        .map(|(uid, _)| uid)
-        .collect();
-    for uid in due {
-        world.player_mut(uid).expect("listed above").scroll_due = None;
+        .filter_map(|(uid, p)| Some((uid, p.scroll?)));
+    let due = scrolls.filter(|(_, scroll)| scroll.due <= now);
+    let due: Vec<_> = due.collect();
+    for (uid, Scroll { to, .. }) in due {
+        let player = world.player_mut(uid).expect("listed above");
+        player.scroll = None;
         let c = &world.player(uid).expect("listed above").character;
-        if let Some(to) = teleport::return_point(world.refdata().teleports(), c) {
-            teleport::start(world, uid, to);
+        let table = world.refdata().teleports();
+        let place = match to {
+            Some(point) => teleport::arrival(table, point),
+            None => teleport::return_point(table, c),
+        };
+        if let Some(place) = place {
+            teleport::start(world, uid, place);
         }
     }
 }
@@ -100,8 +119,8 @@ fn cancel(
 /// whoever sees it is told its scroll state is 0.
 fn stop(world: &mut World, uid: u32) {
     let player = world.player_mut(uid);
-    let due = player.and_then(|player| player.scroll_due.take());
-    if due.is_some() {
+    let scroll = player.and_then(|player| player.scroll.take());
+    if scroll.is_some() {
         let observers = world.observers(uid);
         world.broadcast(&observers, state(uid, 0));
     }

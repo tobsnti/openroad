@@ -135,7 +135,7 @@ pub(super) fn may_call(world: &World, uid: u32, item: Item) -> Result<(), u16> {
         companions.any(|(_, companion)| companion.kind == kind && companion.hp > 0)
     });
     first_of([
-        (world.scroll_works(uid), TELEPORTS),
+        (world.scroll_holds(uid), TELEPORTS),
         (sits, NOT_NOW),
         (combat::fights(world, uid), FIGHTS),
         (combat::casts(world, uid), NOT_NOW),
