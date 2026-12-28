@@ -335,11 +335,12 @@ fn spawn_band(
         Pickable::IGNORE,
         BackgroundColor(DIM_COLOR.with_alpha(0.25)),
     ));
-    for (rect, text, color) in [
-        (name, member.name.clone(), NAME_COLOR),
-        (lv, lv_caption.to_string(), DIM_COLOR),
-        (level, member.level.to_string(), NAME_COLOR),
-        (rank_name, member.rank_name.clone(), DIM_COLOR),
+    let (left, middle) = (Justify::Left, Justify::Center);
+    for (rect, text, color, justify) in [
+        (name, member.name.clone(), NAME_COLOR, left),
+        (lv, lv_caption.to_string(), DIM_COLOR, left),
+        (level, member.level.to_string(), NAME_COLOR, left),
+        (rank_name, member.rank_name.clone(), DIM_COLOR, middle),
     ] {
         if text.is_empty() {
             continue;
@@ -347,7 +348,7 @@ fn spawn_band(
         parent.spawn((
             Text::new(text),
             TextColor(color),
-            text_line(fonts, 0, Justify::Left, rect),
+            text_line(fonts, 0, justify, rect),
         ));
     }
 }
