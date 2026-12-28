@@ -10,8 +10,9 @@
 //! component, set at spawn for players (packet name) and NPCs/monsters
 //! (localized characterdata name).
 //!
-//! In a crowd larger than the pool the own name, the target's and the nearest ones
-//! are shown. Who is shown keeps his node, whoever comes and goes.
+//! In a crowd larger than the pool the own name, the target's and those next to the
+//! own character are shown, the first two over the others. Who is shown keeps his
+//! node, whoever comes and goes.
 //!
 //! A player's guild stands over the name. For the others it is the
 //! [`GuildTag`] on them, for the own character the [`GuildRoster`]. Over both
@@ -166,8 +167,8 @@ pub struct NameplateSubLines;
 /// What a slot shows this frame.
 struct Label {
     entity: Entity,
-    /// How far it is from the camera, and 0 for the own name, the target's and
-    /// the one under the cursor. The lowest ranks have the slots.
+    /// How far it is from the own character, and 0 for the own name, the
+    /// target's and the one under the cursor. The lowest ranks have the slots.
     rank: f32,
     /// The point in the world it hangs at.
     head: Vec3,
@@ -372,6 +373,7 @@ pub fn spawn_nameplate_pool(
     for _ in 0..POOL_SIZE {
         // moved by its UiTransform, never by its own Node (world_anchor)
         let anchor = spawn_world_anchor_root(&mut commands, camera);
+        commands.entity(anchor).insert(layer::NAMEPLATE);
         let above: [Entity; 2] = std::array::from_fn(|_| {
             let text = (
                 NameplateAbove,
@@ -416,7 +418,6 @@ pub fn spawn_nameplate_pool(
                 // anchor the plate's bottom-centre on the projected head point:
                 // shift left by half its width and up by its full height
                 UiTransform::from_translation(Val2::new(Val::Percent(-50.0), Val::Percent(-100.0))),
-                layer::NAMEPLATE,
                 Pickable::IGNORE,
             ))
             .add_children(&[above[1], above[0], name]);
@@ -472,7 +473,7 @@ pub fn update_nameplates(
         // text colours too, exclude each other.
         Without<NameplateSubLines>,
     >,
-    mut roots: Query<&mut UiTransform, With<WorldAnchorRoot>>,
+    mut roots: Query<(&mut UiTransform, &mut GlobalZIndex), With<WorldAnchorRoot>>,
     mut commands: Commands,
 ) {
     // The World dev sandbox spawns both PlayerCamera and DebugCamera; only one
@@ -534,8 +535,13 @@ pub fn update_nameplates(
         .iter()
         .filter_map(|(_, plate, ..)| plate.of)
         .collect();
+    // The camera can be far from the own character, and the names are for those
+    // around him.
+    let middle = local
+        .single()
+        .map_or(cam_pos, |(_, head, ..)| head.over(NAME_GAP));
     let rank = |entity: Entity, world: Vec3| {
-        let distance = world.distance(cam_pos);
+        let distance = world.distance(middle);
         match have_slot.contains(&entity) {
             _ if underlined(entity) => 0.0,
             true => distance * KEEPS_SLOT,
@@ -656,8 +662,14 @@ pub fn update_nameplates(
             lines.show_above(plate.above, Vec::new());
             continue;
         };
-        if let Ok(mut transform) = roots.get_mut(plate.anchor) {
+        if let Ok((mut transform, mut z)) = roots.get_mut(plate.anchor) {
             move_ui_node(&mut transform, label.at);
+            let first = label.rank == 0.0;
+            z.set_if_neq(if first {
+                layer::OWN_NAMEPLATE
+            } else {
+                layer::NAMEPLATE
+            });
         }
         if text.0 != label.name {
             text.0 = label.name;
@@ -817,6 +829,9 @@ mod tests {
         assert_eq!(shown["second"], plate);
     }
 
+    /// The camera looks over the whole crowd at the character, who stands behind
+    /// it. The names around him are shown, not those next to the camera, and none
+    /// lies over his own and the target's.
     #[test]
     fn in_a_crowd_the_own_name_the_targets_and_the_nearest_are_shown() {
         let mut app = app();
@@ -827,17 +842,22 @@ mod tests {
         let at = GlobalTransform::from_translation(Vec3::NEG_Z * 500.0);
         let own = (Player, DisplayName("own".into()), at);
         app.world_mut().spawn(own);
-        app.world_mut().resource_mut::<SelectedEntity>().0 = everyone.last().copied();
+        app.world_mut().resource_mut::<SelectedEntity>().0 = everyone.first().copied();
 
         for _ in 0..crowd {
             app.update();
         }
         let shown = names(&mut app);
         assert_eq!(shown.len(), POOL_SIZE);
-        assert!(shown.contains_key("own"));
-        assert!(shown.contains_key(&format!("{}", crowd - 1)));
-        for nearest in 0..POOL_SIZE - 2 {
-            assert!(shown.contains_key(&format!("{nearest}")), "{nearest}");
+        let z = |name: &str| {
+            let plate = app.world().get::<Nameplate>(shown[name]).unwrap();
+            app.world().get::<GlobalZIndex>(plate.anchor).unwrap().0
+        };
+        for first in ["own", "0"] {
+            assert_eq!(z(first), layer::OWN_NAMEPLATE.0, "{first}");
+        }
+        for nearest in crowd - (POOL_SIZE - 2)..crowd {
+            assert_eq!(z(&format!("{nearest}")), layer::NAMEPLATE.0);
         }
     }
 
