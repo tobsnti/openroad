@@ -2822,6 +2822,8 @@ mod tests {
     }
 
     /// Three letters behind another type are still a name.
+    ///
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
     #[test]
     fn other_looks_are_a_model_and_a_shape() {
         let looks = ItemUseRequest::WithLooks {
