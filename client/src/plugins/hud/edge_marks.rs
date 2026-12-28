@@ -29,6 +29,10 @@ pub struct EdgeMarks;
 #[derive(Component)]
 struct Glow;
 
+/// A mark with this has nothing new, and does not glow.
+#[derive(Component)]
+pub struct Calm;
+
 pub struct EdgeMarksPlugin;
 
 impl Plugin for EdgeMarksPlugin {
@@ -87,15 +91,23 @@ pub fn mark(asset_server: &AssetServer, [picture, glow]: [&'static str; 2]) -> i
     (Button, Hovered::default(), square, pictures)
 }
 
-fn pulse_glows(time: Res<Time>, mut glows: Query<&mut ImageNode, With<Glow>>) {
-    for mut glow in &mut glows {
-        glow.color.set_alpha(pulse(time.elapsed_secs()));
+fn pulse_glows(
+    time: Res<Time>,
+    calm: Query<(), With<Calm>>,
+    mut glows: Query<(&ChildOf, &mut ImageNode), With<Glow>>,
+) {
+    for (mark, mut glow) in &mut glows {
+        let alpha = match calm.contains(mark.parent()) {
+            true => 0.0,
+            false => pulse(time.elapsed_secs()),
+        };
+        glow.color.set_alpha(alpha);
     }
 }
 
 /// The glow comes within half a second and goes within another
 /// [F OpenVSRO, e404152d5].
-pub fn pulse(seconds: f32) -> f32 {
+fn pulse(seconds: f32) -> f32 {
     1.0 - (seconds.fract() * 2.0 - 1.0).abs()
 }
 
