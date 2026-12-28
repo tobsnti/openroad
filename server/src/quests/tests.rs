@@ -198,7 +198,7 @@ fn errand(line: &str) -> [String; 8] {
 /// the soldier pays when the hero is back from both.
 pub(crate) fn given_round() -> RefData {
     let own = format!("ITEM_{WEASELS}");
-    let answer = "ITEM_QNO_EU_CONS_5_01/ITEM_QNO_EU_CONS_5_02";
+    let answer = "ITEM_QNO_EU_SPECIAL_1_01/ITEM_QNO_EU_SPECIAL_1_02";
     let ways = [
         format!("NPC_EU_SPECIAL\t{own}_01\t{answer}\t11>0>12\t13\t14\t15"),
         format!("NPC_CH_SPECIAL\t{own}_02\t-\t16\t-\t-\t-"),
@@ -268,8 +268,8 @@ fn listed([list, visits]: [&str; 2], tables: [String; 8]) -> Result<RefData, Str
         ("3955", "ITEM_QNO_CH_SPECIAL_1_01"),
         ("3950", "ITEM_QNO_CH_SOLDIER_EA1_1_01"),
         ("3951", "ITEM_QNO_CH_SOLDIER_EA1_1_02"),
-        ("3952", "ITEM_QNO_EU_CONS_5_01"),
-        ("3953", "ITEM_QNO_EU_CONS_5_02"),
+        ("3952", "ITEM_QNO_EU_SPECIAL_1_01"),
+        ("3953", "ITEM_QNO_EU_SPECIAL_1_02"),
     ] {
         data.add_items(&item(id, code)).unwrap();
     }
