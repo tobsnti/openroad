@@ -1,29 +1,19 @@
-//! Academy ("Training Camp") wire opcodes: the notice edit 0x7477, the
-//! matching-board list request 0x747D and its 0xB47D ack. 0x3C81 is
-//! deliberately absent — see below.
+//! The academy ("Training Camp"): up to eight characters that level together, a leader, two
+//! guardians and five apprentices. What they ask for (0x7470 to 0x7478), the answers (0xB470
+//! to 0xB478), all of an academy for a member that comes into the world (0x3C81), and what
+//! happens in it (0x3C80). Its matching board is [`crate::agent::academy_match`].
 //!
-//! Idea: this family was documented as *capture-gated* because xBot decodes
-//! none of it. That premise is retired: the original client's own builders and
-//! handlers are the source, and `CMsgStreamBuffer` reads/writes exactly one
-//! field per call, so the layouts fall out of the decompiles
-//! (`docs/re/net/outbound/academy-arena.md`, `docs/re/net/inbound/academy.md`).
-//! What the decompiles cannot supply is *meaning*: a width and an order are
-//! `[V original builder]` or `[V original handler]`; a field's name, even one
-//! suggested by a sibling opcode, and a branch's semantics stay `[U]` until a
-//! capture exists. This module types what is verified and refuses to name what is
-//! not — the 0xB47D record block is kept as raw bytes rather than decoded into
-//! invented field names.
+//! Idea: as with a guild, an answer mostly says why a request was refused. What came of it
+//! every member hears as an [`AcademyUpdate`].
 //!
-//! **0x3C81 (SERVER_ACADEMY_DATA) is not here on purpose.** Its handler
-//! contains no read call at all `[V original handler]`: the original
-//! consumes zero bytes of it, so there is no layout to model. It is listed in
-//! the client's known-and-ignored opcodes instead
-//! (`client/src/plugins/net/plugin.rs`).
-//!
-//! Layouts: `docs/net-academy-0x3C81.md`.
+//! A vSRO server refused an invite with `02 03 00` [V capture, peer vSRO]. No capture has an
+//! academy, so the rest is the original's [F OpenVSRO, e404152d5].
 
 use crate::Message;
-use bytes::{BufMut, Bytes, BytesMut};
+use bytes::Bytes;
+
+use crate::agent::guild::guild_op_ack;
+use crate::agent::ingame::empty_packet;
 
 use sro_macro::ByteSize;
 use sro_macro::Deserialize;
@@ -31,177 +21,534 @@ use sro_macro::SerializationError;
 use sro_macro::Serialize;
 use sro_macro_derive::*;
 
-/// 0x7477 — client → server: edit the academy notice.
-///
-/// The original's builder writes `strS strS` and nothing else
-/// (`docs/re/net/outbound/academy-arena.md:212`). Which string is the title
-/// and which the body is `[U]`, taken from the guild notice edit 0x70F9, whose
-/// builder writes the same pair in the same order.
+/// 0x7470 — client → server: found an academy at the NPC for them.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct AcademyCreationRequest {
+    pub npc_unique_id: u32,
+}
+
+/// 0x7471 — client → server: the leader ends the academy. Empty body.
+#[derive(Message, Clone, Debug, Default, PartialEq)]
+pub struct AcademyDisbandRequest;
+
+empty_packet!(AcademyDisbandRequest);
+
+/// 0x7473 — client → server: the leader expels a member, by its name.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct AcademyExpelRequest {
+    pub member_name: String,
+}
+
+/// 0x7474 — client → server: leave the academy. Empty body.
+#[derive(Message, Clone, Debug, Default, PartialEq)]
+pub struct AcademyLeaveRequest;
+
+empty_packet!(AcademyLeaveRequest);
+
+/// 0x7475 — client → server: graduate.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct AcademyGraduateRequest {
+    /// What an apprentice thinks of the academy, from 0 to 4 for the best. 0 of a guardian.
+    pub rating: u8,
+}
+
+/// 0x7476 — client → server: the leader has a member graduate, by its name.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct AcademyForcedGraduationRequest {
+    pub member_name: String,
+}
+
+/// 0x7477 — client → server: the leader writes the notice of the academy.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct AcademyNoticeEditRequest {
     pub title: String,
     pub notice: String,
 }
 
-/// 0x747D — client → server: fetch a page of the academy matching board.
-///
-/// The original's builder writes exactly one byte
-/// (`docs/re/net/outbound/academy-arena.md:282`). That the byte is a page
-/// index is `[U]`, by symmetry with the party match list, which pages the same
-/// way — the decompile proves only the width.
+/// 0x7478 — client → server: the academies with the most honor, at the NPC for them.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
-pub struct AcademyMatchListRequest {
-    pub page: u8,
+pub struct AcademyRankingRequest {
+    pub npc_unique_id: u32,
 }
 
-/// 0xB47D — server → client: the matching-board page.
-///
-/// Read trace of the original's handler (`docs/re/net/inbound/academy.md:486-511`):
-/// one byte at depth 1, then **three** bytes at depth 2 followed by a record
-/// loop at depth 4, with a `u16` read on the other depth-2 branch. So the
-/// shape is the family's usual `result` + success/failure arms — but the three
-/// header bytes and the record fields have no names anywhere in the corpus,
-/// and no `packet_dump/0xb47d.log` exists to bind them.
-///
-/// Therefore: the arms are typed, the bytes inside them are not renamed.
-/// [`Self::records`] is the undecoded remainder, and the per-record widths
-/// (`4 4 1 4 1 1 4 strS 4 1 4 4`) stay in the RE doc until a capture can say
-/// what they mean. Inventing twelve field names here is exactly the unsourced
-/// value the project's doctrine forbids.
-#[derive(Message, Clone, Debug, PartialEq)]
-pub struct AcademyMatchListResponse {
+/// The leader ended an academy less than a week ago ([`AcademyCreationResponse`]).
+pub const ACADEMY_ENDED_LATELY: u16 = 0x681C;
+/// The academy began less than a week ago ([`AcademyDisbandAck`]).
+pub const ACADEMY_BEGAN_LATELY: u16 = 0x681D;
+
+/// 0xB470 — server → client: the new academy, or why there is none.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct AcademyCreationResponse {
     pub result: u8,
-    /// Success arm only: the three bytes the handler reads before its record
-    /// loop (`local_d8`, `local_d4`, `local_d9`, L61-63). Which is the page
-    /// index, which the page count and which the record count is `[U]`.
-    pub header: Option<[u8; 3]>,
-    /// Success arm only: the record block, undecoded (see the type docs).
-    pub records: Bytes,
-    /// Failure arm only: the `u16` read at L191.
+    #[sro_packet(when = "result == 1")]
+    pub academy: Option<Academy>,
+    #[sro_packet(when = "result == 2")]
+    pub error_code: Option<u16>,
+    /// For how long it is too soon.
+    #[sro_packet(when = "error_code == Some(ACADEMY_ENDED_LATELY)")]
+    pub seconds_left: Option<u32>,
+}
+
+/// 0xB471 — server → client: ack for [`AcademyDisbandRequest`].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct AcademyDisbandAck {
+    pub result: u8,
+    #[sro_packet(when = "result == 2")]
+    pub error_code: Option<u16>,
+    /// For how long it is too soon.
+    #[sro_packet(when = "error_code == Some(ACADEMY_BEGAN_LATELY)")]
+    pub seconds_left: Option<u32>,
+}
+
+guild_op_ack! {
+    /// 0xB472 — ack for [`AcademyInviteRequest`](crate::agent::ingame::AcademyInviteRequest).
+    AcademyInviteAck when "result == 2"
+}
+
+guild_op_ack! {
+    /// 0xB473 — ack for [`AcademyExpelRequest`].
+    AcademyExpelAck when "result == 2"
+}
+
+guild_op_ack! {
+    /// 0xB474 — ack for [`AcademyLeaveRequest`].
+    AcademyLeaveAck when "result == 2"
+}
+
+guild_op_ack! {
+    /// 0xB475 — ack for [`AcademyGraduateRequest`].
+    AcademyGraduateAck when "result == 2"
+}
+
+guild_op_ack! {
+    /// 0xB476 — ack for [`AcademyForcedGraduationRequest`].
+    AcademyForcedGraduationAck when "result == 2"
+}
+
+guild_op_ack! {
+    /// 0xB477 — ack for [`AcademyNoticeEditRequest`].
+    AcademyNoticeEditAck when "result == 2"
+}
+
+/// 0xB478 — server → client: the academies with the most honor, all at once.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct AcademyRankingResponse {
+    pub result: u8,
+    #[sro_packet(when = "result == 1")]
+    pub ranking: Option<AcademyRanking>,
+    #[sro_packet(when = "result == 2")]
     pub error_code: Option<u16>,
 }
 
-impl AcademyMatchListResponse {
-    /// The original branches on `result == 1`; every other value takes the
-    /// error arm (the shared ack shape of the whole academy family).
-    pub fn is_success(&self) -> bool {
-        self.result == 1
-    }
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct AcademyRanking {
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
+    pub academies: Vec<RankedAcademy>,
 }
 
-impl TryFrom<Bytes> for AcademyMatchListResponse {
-    type Error = SerializationError;
-    fn try_from(value: Bytes) -> Result<Self, SerializationError> {
-        let Some(&result) = value.first() else {
-            // An empty body is not a decode error we can act on; report the
-            // shape we saw rather than failing the whole receive loop.
-            return Ok(AcademyMatchListResponse {
-                result: 0,
-                header: None,
-                records: Bytes::new(),
-                error_code: None,
-            });
-        };
-        let rest = value.slice(1..);
-        if result == 1 {
-            let header = rest.get(0..3).map(|h| [h[0], h[1], h[2]]);
-            let records = if header.is_some() {
-                rest.slice(3..)
-            } else {
-                rest
-            };
-            Ok(AcademyMatchListResponse {
-                result,
-                header,
-                records,
-                error_code: None,
-            })
-        } else {
-            let error_code = rest.get(0..2).map(|b| u16::from_le_bytes([b[0], b[1]]));
-            Ok(AcademyMatchListResponse {
-                result,
-                header: None,
-                records: Bytes::new(),
-                error_code,
-            })
-        }
-    }
+/// [F OpenVSRO, e404152d5: CTrainingCamp::WriteRankingEntry]
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct RankedAcademy {
+    pub place: u32,
+    pub honor_rank: u8,
+    pub leader: String,
+    pub level: u8,
+    pub highest_level: u8,
+    pub graduates: u32,
+    /// The guild of the leader, empty without one.
+    pub guild: String,
 }
 
-impl From<AcademyMatchListResponse> for Bytes {
-    fn from(p: AcademyMatchListResponse) -> Self {
-        let mut buf = BytesMut::new();
-        buf.put_u8(p.result);
-        if let Some(header) = p.header {
-            buf.put_slice(&header);
-        }
-        buf.extend_from_slice(&p.records);
-        if let Some(code) = p.error_code {
-            buf.put_u16_le(code);
-        }
-        buf.freeze()
-    }
+/// 0x3C81 — server → client: the academy of a character that comes into the world. One
+/// without an academy gets nothing.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct AcademyData {
+    pub academy: Academy,
+}
+
+/// An academy and all of its members [F OpenVSRO, e404152d5:
+/// CTrainingCampCommon::WriteToMsg].
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct Academy {
+    pub academy_id: u32,
+    pub founded: AcademyDate,
+    pub honor_rank: u8,
+    pub notice_title: String,
+    pub notice: String,
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
+    pub members: Vec<AcademyMember>,
+}
+
+/// When something happened, as a database keeps it.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Copy, Debug, Default, PartialEq)]
+pub struct AcademyDate {
+    pub year: u16,
+    pub month: u16,
+    pub day: u16,
+    pub hour: u16,
+    pub minute: u16,
+    pub second: u16,
+    /// Of the second, in billionths.
+    pub fraction: u32,
+}
+
+/// The one that founded the academy ([`AcademyMember::role`]).
+pub const ACADEMY_LEADER: u8 = 0;
+/// One of two that help the leader ([`AcademyMember::role`]).
+pub const ACADEMY_GUARDIAN: u8 = 1;
+/// One of five that learn ([`AcademyMember::role`]).
+pub const ACADEMY_APPRENTICE: u8 = 2;
+
+/// [F OpenVSRO, e404152d5: TrainingCampMember::WriteToMsg]
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct AcademyMember {
+    pub academy_id: u32,
+    pub member_id: u32,
+    pub ref_id: u32,
+    pub name: String,
+    pub role: u8,
+    pub joined_at_level: u8,
+    pub joined: AcademyDate,
+    pub level: u8,
+    pub highest_level: u8,
+    pub honor_points: u32,
+    pub offline: bool,
+    pub place: AcademyPlace,
+    /// As in [`AcademyUpdate::Moved`].
+    pub shown_name: String,
+}
+
+/// Where a member is. A map shows only who is in the same world as its player.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Copy, Debug, Default, PartialEq)]
+pub struct AcademyPlace {
+    pub world: u32,
+    pub region: u16,
+    pub x: i16,
+    pub y: i16,
+    pub z: i16,
+}
+
+/// 0x3C80 — server → client: something changed in the player's academy.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub enum AcademyUpdate {
+    /// The academy is no more.
+    #[sro_packet(value = 1)]
+    Disbanded,
+    /// The new member does not hear this, but [`Entered`](Self::Entered).
+    #[sro_packet(value = 2)]
+    Joined { member: AcademyMember },
+    /// Who goes hears it too. See [`ACADEMY_LEFT`], [`ACADEMY_EXPELLED`] and
+    /// [`ACADEMY_REMOVED`].
+    #[sro_packet(value = 3)]
+    Left { member_id: u32, reason: u8 },
+    /// Who graduates hears it too. The client reads the last byte and does not use it.
+    #[sro_packet(value = 4)]
+    Graduated { member_id: u32, unk_u8_00: u8 },
+    #[sro_packet(value = 5)]
+    Member {
+        member_id: u32,
+        change: AcademyMemberChange,
+    },
+    #[sro_packet(value = 7)]
+    Notice { title: String, notice: String },
+    /// The player is in an academy now, or is not after all.
+    #[sro_packet(value = 10)]
+    Entered { entry: AcademyEntry },
+    #[sro_packet(value = 12)]
+    HonorRank { honor_rank: u8 },
+    /// Another member is somewhere else. `shown_name` is what the others see over its head:
+    /// its own name, or that of its job. It is empty if the member is offline.
+    #[sro_packet(value = 13)]
+    Moved {
+        member_id: u32,
+        shown_name: String,
+        place: AcademyPlace,
+    },
+    #[sro_packet(other)]
+    Other { kind: u8 },
+}
+
+/// The member went by itself ([`AcademyUpdate::Left`]).
+pub const ACADEMY_LEFT: u8 = 1;
+/// The leader expelled the member ([`AcademyUpdate::Left`]).
+pub const ACADEMY_EXPELLED: u8 = 2;
+/// The member is gone, and nobody is told how ([`AcademyUpdate::Left`]).
+pub const ACADEMY_REMOVED: u8 = 3;
+
+/// The answer to who said yes to an invite, or asked at the matching board.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct AcademyEntry {
+    pub result: u8,
+    #[sro_packet(when = "result == 1")]
+    pub academy: Option<Academy>,
+    #[sro_packet(when = "result == 2")]
+    pub error_code: Option<u16>,
+}
+
+/// A field of a member, with its new value [F OpenVSRO, e404152d5:
+/// CTrainingCamp::OnMemberValueChanged].
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub enum AcademyMemberChange {
+    #[sro_packet(value = 1)]
+    Offline { offline: bool },
+    #[sro_packet(value = 2)]
+    HighestLevel { level: u8 },
+    #[sro_packet(value = 3)]
+    HonorPoints { points: u32 },
+    /// The original client does not read it.
+    #[sro_packet(value = 5)]
+    Name { name: String },
+    #[sro_packet(value = 6)]
+    Level { level: u8 },
+    #[sro_packet(value = 7)]
+    Model { ref_id: u32 },
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::judge::decode_exact_as;
 
+    /// 28.12.2026, 14:05:30.
+    const DATE: &[u8] = &[0xEA, 0x07, 12, 0, 28, 0, 14, 0, 5, 0, 30, 0, 0, 0, 0, 0];
+    /// World 1, region 25256, at 528, 0 and -1.
+    const PLACE: &[u8] = &[1, 0, 0, 0, 0xA8, 0x62, 0x10, 2, 0, 0, 0xFF, 0xFF];
+    const NAME: &[u8] = b"\x04\0Hero";
+
+    /// The leader of academy 3, who founded it at level 60.
+    fn hero_wire() -> Vec<u8> {
+        let ids = [3, 0, 0, 0, 9, 0, 0, 0, 0x73, 0x07, 0, 0];
+        let progress = [61, 62, 7, 0, 0, 0];
+        let parts: [&[u8]; 8] = [&ids, NAME, &[0, 60], DATE, &progress, &[0], PLACE, NAME];
+        parts.concat()
+    }
+
+    fn hero() -> AcademyMember {
+        AcademyMember {
+            academy_id: 3,
+            member_id: 9,
+            ref_id: 1907,
+            name: "Hero".to_owned(),
+            role: ACADEMY_LEADER,
+            joined_at_level: 60,
+            joined: date(),
+            level: 61,
+            highest_level: 62,
+            honor_points: 7,
+            offline: false,
+            place: place(),
+            shown_name: "Hero".to_owned(),
+        }
+    }
+
+    fn date() -> AcademyDate {
+        AcademyDate {
+            year: 2026,
+            month: 12,
+            day: 28,
+            hour: 14,
+            minute: 5,
+            second: 30,
+            fraction: 0,
+        }
+    }
+
+    fn place() -> AcademyPlace {
+        AcademyPlace {
+            world: 1,
+            region: 25256,
+            x: 528,
+            y: 0,
+            z: -1,
+        }
+    }
+
+    fn academy_wire() -> Vec<u8> {
+        let notice = b"\x02\0Hi\x04\0All!";
+        let parts: [&[u8]; 6] = [&[3, 0, 0, 0], DATE, &[2], notice, &[1], &hero_wire()];
+        parts.concat()
+    }
+
+    fn academy() -> Academy {
+        Academy {
+            academy_id: 3,
+            founded: date(),
+            honor_rank: 2,
+            notice_title: "Hi".to_owned(),
+            notice: "All!".to_owned(),
+            members: vec![hero()],
+        }
+    }
+
+    /// Every byte of `wire` is read as `update`, which writes it again.
+    #[track_caller]
+    fn check_update(wire: &[u8], update: AcademyUpdate) {
+        assert_eq!(decode_exact_as(wire), Ok(update));
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
     #[test]
-    fn notice_edit_writes_two_length_prefixed_strings() {
-        let request = AcademyNoticeEditRequest {
-            title: "hi".to_string(),
-            notice: "there".to_string(),
-        };
-        let bytes: Bytes = request.clone().into();
-        assert_eq!(
-            bytes.as_ref(),
-            &[2, 0, b'h', b'i', 5, 0, b't', b'h', b'e', b'r', b'e']
+    fn an_academy_is_its_notice_and_its_members() {
+        let data = AcademyData { academy: academy() };
+        assert_eq!(decode_exact_as(&academy_wire()), Ok(data));
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn the_members_hear_what_happens_in_their_academy() {
+        let member_id = 9;
+        check_update(&[1], AcademyUpdate::Disbanded);
+        let joined = AcademyUpdate::Joined { member: hero() };
+        check_update(&[&[2][..], &hero_wire()].concat(), joined);
+        let reason = ACADEMY_EXPELLED;
+        check_update(
+            &[3, 9, 0, 0, 0, 2],
+            AcademyUpdate::Left { member_id, reason },
         );
-        assert_eq!(AcademyNoticeEditRequest::try_from(bytes).unwrap(), request);
+        let unk_u8_00 = 1;
+        check_update(
+            &[4, 9, 0, 0, 0, 1],
+            AcademyUpdate::Graduated {
+                member_id,
+                unk_u8_00,
+            },
+        );
+        let notice = AcademyUpdate::Notice {
+            title: "Hi".to_owned(),
+            notice: "All!".to_owned(),
+        };
+        check_update(b"\x07\x02\0Hi\x04\0All!", notice);
+        check_update(&[12, 3], AcademyUpdate::HonorRank { honor_rank: 3 });
+        let moved = AcademyUpdate::Moved {
+            member_id,
+            shown_name: "Hero".to_owned(),
+            place: place(),
+        };
+        check_update(&[&[13, 9, 0, 0, 0][..], NAME, PLACE].concat(), moved);
     }
 
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
     #[test]
-    fn match_list_request_is_a_single_byte() {
-        let request = AcademyMatchListRequest { page: 3 };
-        let bytes: Bytes = request.clone().into();
-        assert_eq!(bytes.as_ref(), &[3]);
-        assert_eq!(AcademyMatchListRequest::try_from(bytes).unwrap(), request);
+    fn an_update_of_a_member_has_one_field() {
+        let name = "Me".to_owned();
+        let changes: [(&[u8], AcademyMemberChange); 6] = [
+            (&[1, 1], AcademyMemberChange::Offline { offline: true }),
+            (&[2, 40], AcademyMemberChange::HighestLevel { level: 40 }),
+            (
+                &[3, 7, 0, 0, 0],
+                AcademyMemberChange::HonorPoints { points: 7 },
+            ),
+            (b"\x05\x02\0Me", AcademyMemberChange::Name { name }),
+            (&[6, 39], AcademyMemberChange::Level { level: 39 }),
+            (
+                &[7, 0x73, 0x07, 0, 0],
+                AcademyMemberChange::Model { ref_id: 1907 },
+            ),
+        ];
+        for (wire, change) in changes {
+            let member = AcademyUpdate::Member {
+                member_id: 9,
+                change,
+            };
+            check_update(&[&[5, 9, 0, 0, 0][..], wire].concat(), member);
+        }
     }
 
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
     #[test]
-    fn match_list_response_splits_the_two_arms_without_naming_the_records() {
-        // success: result, three header bytes, then the record block whole
-        let raw = Bytes::from_static(&[1, 0, 2, 5, 0xAA, 0xBB]);
-        let ack = AcademyMatchListResponse::try_from(raw.clone()).unwrap();
-        assert!(ack.is_success());
-        assert_eq!(ack.header, Some([0, 2, 5]));
-        assert_eq!(&ack.records[..], &[0xAA, 0xBB]);
-        assert_eq!(ack.error_code, None);
-        let back: Bytes = ack.into();
-        assert_eq!(back, raw);
+    fn who_wants_in_gets_the_academy_or_the_reason() {
+        let entry = AcademyEntry {
+            result: 1,
+            academy: Some(academy()),
+            error_code: None,
+        };
+        let entered = AcademyUpdate::Entered { entry };
+        check_update(&[&[10, 1][..], &academy_wire()].concat(), entered);
 
-        // failure: result, u16 error, no records
-        let raw = Bytes::from_static(&[2, 0x0E, 0x1C]);
-        let ack = AcademyMatchListResponse::try_from(raw.clone()).unwrap();
-        assert!(!ack.is_success());
-        assert_eq!(ack.error_code, Some(0x1C0E));
-        assert!(ack.records.is_empty());
-        let back: Bytes = ack.into();
-        assert_eq!(back, raw);
+        let entry = AcademyEntry {
+            result: 2,
+            academy: None,
+            error_code: Some(0x6812),
+        };
+        check_update(&[10, 2, 0x12, 0x68], AcademyUpdate::Entered { entry });
     }
 
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
     #[test]
-    fn match_list_response_degrades_instead_of_erroring() {
-        // no capture exists for this opcode, so a body that does not match the
-        // read trace must not kill the receive loop
-        let ack = AcademyMatchListResponse::try_from(Bytes::new()).unwrap();
-        assert_eq!(ack.result, 0);
-        assert_eq!(ack.header, None);
+    fn a_refusal_in_the_first_week_says_how_long_it_lasts() {
+        let too_soon = AcademyCreationResponse {
+            result: 2,
+            academy: None,
+            error_code: Some(ACADEMY_ENDED_LATELY),
+            seconds_left: Some(86_400),
+        };
+        assert_eq!(
+            decode_exact_as(&[2, 0x1C, 0x68, 0x80, 0x51, 1, 0]),
+            Ok(too_soon)
+        );
+        let too_soon = AcademyDisbandAck {
+            result: 2,
+            error_code: Some(ACADEMY_BEGAN_LATELY),
+            seconds_left: Some(86_400),
+        };
+        assert_eq!(
+            decode_exact_as(&[2, 0x1D, 0x68, 0x80, 0x51, 1, 0]),
+            Ok(too_soon)
+        );
+        let no_academy = AcademyDisbandAck {
+            result: 2,
+            error_code: Some(0x680B),
+            seconds_left: None,
+        };
+        assert_eq!(decode_exact_as(&[2, 0x0B, 0x68]), Ok(no_academy));
+    }
 
-        // success arm too short for the three header bytes: keep them raw
-        let ack = AcademyMatchListResponse::try_from(Bytes::from_static(&[1, 9])).unwrap();
-        assert_eq!(ack.header, None);
-        assert_eq!(&ack.records[..], &[9]);
+    /// Witness: a vSRO server, `0xb472.log`.
+    #[test]
+    fn a_refused_invite_says_why() {
+        let refused = AcademyInviteAck::of(Err(3));
+        assert_eq!(decode_exact_as(&[2, 3, 0]), Ok(refused));
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn the_ranking_names_the_leader_and_the_guild() {
+        let ranked = RankedAcademy {
+            place: 1,
+            honor_rank: 2,
+            leader: "Hero".to_owned(),
+            level: 61,
+            highest_level: 62,
+            graduates: 5,
+            guild: "Wolves".to_owned(),
+        };
+        let ranking = AcademyRankingResponse {
+            result: 1,
+            ranking: Some(AcademyRanking {
+                academies: vec![ranked],
+            }),
+            error_code: None,
+        };
+        let wire = b"\x01\x01\x01\0\0\0\x02\x04\0Hero\x3D\x3E\x05\0\0\0\x06\0Wolves";
+        assert_eq!(decode_exact_as(wire), Ok(ranking));
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_request_says_no_more_than_the_original_client() {
+        let npc_unique_id = 42;
+        let founding = AcademyCreationRequest { npc_unique_id };
+        assert_eq!(decode_exact_as(&[42, 0, 0, 0]), Ok(founding));
+        assert_eq!(decode_exact_as(&[]), Ok(AcademyDisbandRequest));
+        let member_name = "Hero".to_owned();
+        let expelling = AcademyExpelRequest { member_name };
+        assert_eq!(decode_exact_as(NAME), Ok(expelling));
+        let graduating = AcademyGraduateRequest { rating: 4 };
+        assert_eq!(decode_exact_as(&[4]), Ok(graduating));
+        let notice = AcademyNoticeEditRequest {
+            title: "Hi".to_owned(),
+            notice: "All!".to_owned(),
+        };
+        assert_eq!(decode_exact_as(b"\x02\0Hi\x04\0All!"), Ok(notice));
     }
 }

@@ -42,8 +42,8 @@ table and the macro disagree, so coverage stays honest.
 ## What is *not* in this ledger
 
 The original client dispatches **320** opcodes and the vSRO GameServer **172**; both tables
-were read out of the binaries themselves. **241 of those appear nowhere in this file** — see
-[`opcodes-unmodelled.md`](opcodes-unmodelled.md), which also lists the 19 that already have
+were read out of the binaries themselves. **145 of those appear nowhere in this file** — see
+[`opcodes-unmodelled.md`](opcodes-unmodelled.md), which also lists the 5 that already have
 captured frames and can therefore be settled without a server session.
 
 One routing property from the same measurement, because it changes how the numbers read: the
@@ -239,9 +239,6 @@ unverified (see the struct docs in `agent/ingame.rs`).
 | `0x7081` | ExchangeInviteRequest | C→S | wired | funnel |
 | `0x70F3` | GuildInviteRequest | C→S | wired | funnel |
 | `0x7472` | AcademyInviteRequest | C→S | wired | funnel |
-| `0x7477` | AcademyNoticeEditRequest | C→S | wired | academy notice edit, `strS strS` |
-| `0x747D` | AcademyMatchListRequest | C→S | wired | matching-board page request, one byte |
-| `0xB47D` | AcademyMatchListResponse | S→C | experimental | arms typed; the record block stays raw until a capture names it |
 | `0xB081` | ExchangeInviteResponse | S→C | wired | inviter-side ack `{success, uid}` |
 
 Not wired: `0xB060` party-ack — **but the premise for leaving it unwired is false.** The original
@@ -498,6 +495,48 @@ captured body length. Details:
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
 | `0x385F` | SiegeUpdate | S→C | experimental | sub 0 fortress list (capture-verified), sub 0x34 application-period end, everything else raw |
+
+## Academy (`packets/src/agent/academy.rs`, `academy_match.rs`)
+
+A leader, two guardians and five apprentices. Captured are the refusal `02 03 00` of an
+invite and an empty page of the board, `01 00 00 00` [V capture, peer vSRO], and `0x747D`
+of the original client. All else is `[F OpenVSRO, e404152d5]`. The acks `0xB472` to `0xB477`
+have the guild ack form. A refusal has its text in group 29 of the client's table, such as
+`0x680F` for a character that has an academy already.
+
+| Opcode | Name | Direction | Status | Notes |
+|---|---|---|---|---|
+| `0x7470` | AcademyCreationRequest | C→S | experimental | `u32` unique id of the NPC |
+| `0x7471` | AcademyDisbandRequest | C→S | experimental | empty |
+| `0x7473` | AcademyExpelRequest | C→S | experimental | the member's name |
+| `0x7474` | AcademyLeaveRequest | C→S | experimental | empty |
+| `0x7475` | AcademyGraduateRequest | C→S | experimental | what an apprentice thinks of the academy, `0` to `4` for the best |
+| `0x7476` | AcademyForcedGraduationRequest | C→S | experimental | the member's name |
+| `0x7477` | AcademyNoticeEditRequest | C→S | experimental | title and text |
+| `0x7478` | AcademyRankingRequest | C→S | experimental | `u32` unique id of the NPC |
+| `0xB470` | AcademyCreationResponse | S→C | experimental | `1` and the academy, or `2` and a `u16` code. After `0x681C` also a `u32`: the seconds until the character may found one again |
+| `0xB471` | AcademyDisbandAck | S→C | experimental | as the others, after `0x681D` also the seconds until the academy may end |
+| `0xB472` | AcademyInviteAck | S→C | wired | the answer to `0x7472`, above under the invites |
+| `0xB473` | AcademyExpelAck | S→C | experimental | |
+| `0xB474` | AcademyLeaveAck | S→C | experimental | |
+| `0xB475` | AcademyGraduateAck | S→C | experimental | |
+| `0xB476` | AcademyForcedGraduationAck | S→C | experimental | |
+| `0xB477` | AcademyNoticeEditAck | S→C | experimental | |
+| `0xB478` | AcademyRankingResponse | S→C | experimental | all academies with honor at once, each with its place, its leader and the guild of the leader |
+| `0x3C81` | AcademyData | S→C | experimental | the academy and its members, at every entry into the world. A character without an academy gets none |
+| `0x3C80` | AcademyUpdate | S→C | experimental | by its kind: `1` disbanded, `2` a new member, `3` one less, `4` one graduated, `5` a field of a member, `7` the notice, `10` the player is in or was refused, `12` the honor rank, `13` where a member is |
+| `0x747A` | AcademyMatchCreationRequest | C→S | experimental | an entry: its number, the academy, whom it looks for (`1` apprentices, `2` guardians), a title |
+| `0x747B` | AcademyMatchEditedRequest | C→S | experimental | the same |
+| `0x747C` | AcademyMatchDeleteRequest | C→S | experimental | the number of the entry |
+| `0x747D` | AcademyMatchListRequest | C→S | wired | the page |
+| `0x747E` | AcademyMatchJoinRequest | C→S | experimental | the number of the entry |
+| `0x747E` | AcademyMatchJoinNotify | S→C | experimental | who asks, for the leader. S→C in the 0x7xxx range, from the original client's handler |
+| `0x347F` | AcademyMatchJoinResponse | C→S | experimental | the two numbers of the question, and `1` yes or `0` no. C→S in the 0x3xxx range, from the original client's builder |
+| `0xB47A` | AcademyMatchCreationResponse | S→C | experimental | the entry, and how many graduated from the academy |
+| `0xB47B` | AcademyMatchEditedResponse | S→C | experimental | the entry |
+| `0xB47C` | AcademyMatchDeleteResponse | S→C | experimental | the number of the entry |
+| `0xB47D` | AcademyMatchListResponse | S→C | wired | a page. The client takes its first entry for the one of its own academy |
+| `0xB47E` | AcademyMatchJoinAck | S→C | experimental | how the question ended: `1` yes, `0` no, `2` without an answer |
 
 ## Party (wired — EP-14 #96)
 

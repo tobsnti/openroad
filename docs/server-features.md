@@ -290,9 +290,10 @@ a module that name the character (`REFERENCES characters`) have to go in the fun
 that is left the store refuses the change set, and the server ends
 (`server/src/features/lobby/mod.rs`).
 
-`keep` stops the deletion before it begins: the lobby refuses to delete a character while the
-function is true for its `id`, as it is for the master of a guild
-(`server/src/features/guild/leave.rs`).
+`member_class` says what a character is in a group that it has to leave before it can be deleted,
+by its `id`: 0 nothing, 1 a member, 2 who leads it. The lobby shows it in its list and refuses to
+delete whoever is in one (`server/src/features/guild/leave.rs`,
+`server/src/features/academy/roster.rs`).
 
 A character need not be in the game to be found by its name: `World::character_named` gives its
 `id` until it is erased. The lobby goes by it, so that no name is given twice
@@ -626,16 +627,16 @@ r.worn_slot(8, change);
 
 ## Asking another player
 
-Every invitation goes through one popup, 0x3080, to a party, a trade, a guild or a union. Its
-answer names neither the asker nor the kind, so `server/src/question.rs` keeps the open
-questions, and a feature asks with
+Every invitation goes through one popup, 0x3080, to a party, a trade, a guild, a union or an
+academy. Its answer names neither the asker nor the kind, so `server/src/question.rs` keeps
+the open questions, and a feature asks with
 
 ```rust
 question::ask(world, target, petition, ended)
 ```
 
-- `petition` is what the target's client is sent: the kind, the asker's unique id, and for a
-  party its setup.
+- `petition` is what the target's client is sent: the kind, the asker's unique id, for a
+  party its setup, and for an academy the name of its leader.
 - `ended` is a function of the feature, `fn(&mut World, Question, End)`. It is called once:
   with the answer byte, with the client's refusal code, or after 30 s without an answer. What
   a byte or a code means is the feature's: a founding takes any byte but 0 for a yes, a trade
@@ -645,11 +646,12 @@ question::ask(world, target, petition, ended)
 - Until the end the asker is told nothing. Asker and target may both be gone by then:
   `world.session_of` is `None` for one that logged out or teleported.
 - `question::busy_with(world, uid)` lists what keeps a character busy: the question it is
-  asked, and a founding or a trade it asks for. Who asks into its own party, guild or union
-  stays free.
+  asked, and a founding or a trade it asks for. Who asks into its own party, guild, union or
+  academy stays free.
 - `question::withdraw(world, target)` takes a question back. `ended` is not called then.
-- `question::within_reach(world, uid, target)` is what a party and a guild check alike before
-  they ask: the asker's client was shown the target, it is a player in the game, and it is near.
+- `question::within_reach(world, uid, target)` is what a party, a guild and an academy check
+  alike before they ask: the asker's client was shown the target, it is a player in the game,
+  and it is near.
 
 ## A change of clothes that takes time
 
@@ -674,9 +676,9 @@ outfit::begin(world, uid, outfit::CAPE, done)
 
 ## A chat channel
 
-A line of the chat (0x7025) goes into a channel: the local one, a party's, a guild's, a union's.
-`server/src/features/chat/` handles the request for all of them, and the feature that has
-the channel says who hears it. `server/src/features/party/roster.rs`:
+A line of the chat (0x7025) goes into a channel: the local one, a party's, a guild's, a
+union's, an academy's. `server/src/features/chat/` handles the request for all of them, and
+the feature that has the channel says who hears it. `server/src/features/party/roster.rs`:
 
 ```rust
 r.channel(chat_type::PARTY, hearers); // fn(&World, uid: u32) -> Result<Vec<SessionId>, u16>
@@ -736,4 +738,5 @@ a line in the log, a refused one too: `gm: account 1 (level 2) as 17: GoTown: 1 
 A test needs no socket: it gives the world a frame with `World::receive`, lets time pass
 with `World::step` and looks at the answers with `World::take_frames`
 (`server/src/features/login/tests/`). `server/src/features/testing.rs` has a world with
-characters in the game, for a test of several players.
+characters in the game, for a test of several players, and `testing/client.rs` has what the
+clients of several features send and get alike.
