@@ -327,7 +327,7 @@ fn own_job<'a>(player: &'a mut Query<&mut CharacterInfo, With<Player>>) -> Optio
 
 #[cfg(test)]
 mod tests {
-    use packets::agent::job::job_error;
+    use packets::agent::job::{job_error, JOB_REWARD_ASK};
     use sro_textdata::leveldata::LevelData;
 
     use super::*;
@@ -445,6 +445,17 @@ mod tests {
             assert_eq!((own.job_level, own.job_exp), (level, experience));
             assert_eq!(told(&app), line);
             assert_eq!(toasts(&mut app), Vec::from_iter(toast));
+        }
+    }
+
+    #[test]
+    fn the_player_reads_what_its_guild_paid_and_not_what_it_owes() {
+        let mut app = app(3, 1, 0);
+        for (kind, gold) in [(JOB_REWARD_TAKE, 1_234), (JOB_REWARD_ASK, 5_678)] {
+            app.world_mut()
+                .write_message(JobRewardResponse::Known { kind, gold });
+            app.update();
+            assert_eq!(told(&app), "A reward of [1,234]gold has been received.");
         }
     }
 

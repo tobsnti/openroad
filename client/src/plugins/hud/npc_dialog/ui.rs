@@ -800,19 +800,40 @@ mod test {
         assert!(notes(vec![TALK]).is_empty());
     }
 
+    /// The lines to click, and what they read.
+    fn lines(app: &mut App) -> (Vec<Entity>, Vec<String>) {
+        let world = app.world_mut();
+        let mut boxes = world.query_filtered::<&Children, With<NpcSpeechScroll>>();
+        let mut texts = world.query_filtered::<&Text, With<DialogLine>>();
+        let children = boxes.single(world).expect("one window").iter();
+        let lines =
+            children.filter_map(|line| Some((line, texts.get(world, line).ok()?.0.clone())));
+        lines.unzip()
+    }
+
+    #[test]
+    fn a_guild_that_owes_nothing_has_no_line_to_take_it() {
+        let mut app = hud_app();
+        let npc = app.world_mut().spawn(NetworkId(7)).id();
+        app.world_mut().insert_resource(SelectedEntity(Some(npc)));
+        let mut listed = |gold| {
+            app.world_mut().insert_resource(NpcDialogState::Open {
+                npc,
+                page: DialogPage::Reward(gold),
+                offers: Vec::new(),
+            });
+            app.update();
+            lines(&mut app).1
+        };
+        let take = "1. Collect this week's outcome";
+        assert_eq!(listed(1_234), [take, "2. End conversation."]);
+        assert_eq!(listed(0), ["1. End conversation."]);
+    }
+
     /// The places are lines of the window the NPC talks in, and one of them asks the
     /// server for the way there.
     #[test]
     fn a_teleporter_lists_where_it_leads() {
-        fn lines(app: &mut App) -> (Vec<Entity>, Vec<String>) {
-            let world = app.world_mut();
-            let mut boxes = world.query_filtered::<&Children, With<NpcSpeechScroll>>();
-            let mut texts = world.query_filtered::<&Text, With<DialogLine>>();
-            let children = boxes.single(world).expect("one window").iter();
-            let lines =
-                children.filter_map(|line| Some((line, texts.get(world, line).ok()?.0.clone())));
-            lines.unzip()
-        }
         let teleporter = |id, name, owner| {
             format!("1\t{id}\t{name}\t{owner}\tSN_ZONE\t25000\t0\t0\t0\t0\t0\t0\t1\n")
         };

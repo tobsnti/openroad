@@ -252,6 +252,29 @@ mod tests {
     }
 
     #[test]
+    fn the_talk_is_over_once_the_guild_has_paid() {
+        let mut app = App::new();
+        app.add_message::<JobRewardResponse>()
+            .add_systems(Update, on_reward);
+        let npc = app.world_mut().spawn(NetworkId(7)).id();
+        let talk = |page| NpcDialogState::Open {
+            npc,
+            page,
+            offers: Vec::new(),
+        };
+        app.insert_resource(talk(DialogPage::Options));
+        for (kind, after) in [
+            (JOB_REWARD_ASK, talk(DialogPage::Reward(9))),
+            (JOB_REWARD_TAKE, NpcDialogState::Closed),
+        ] {
+            let paid = JobRewardResponse::Known { kind, gold: 9 };
+            app.world_mut().write_message(paid);
+            app.update();
+            assert_eq!(*app.world().resource::<NpcDialogState>(), after);
+        }
+    }
+
+    #[test]
     fn a_question_has_a_line_for_each_of_its_text() {
         let Question::Job { lines, .. } = ask(JobAction::Leave { npc: 7 }, LEAVE.1) else {
             panic!("no question about a job");
