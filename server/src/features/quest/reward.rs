@@ -92,8 +92,10 @@ fn pay(world: &mut World, uid: u32, npc: u32, request: &QuestRewardRequest) -> R
     let (gold, exp, skill_exp) = (quest.gold, quest.exp, quest.skill_exp);
     let skill_points = quest.skill_points;
     let items = quest.items.clone();
-    let mut here = quest.visits().filter(|way| way.npc == quest.payer);
-    let told = here.find_map(|way| way.told.last());
+    let told = quest
+        .visits()
+        .filter(|way| way.npc == quest.payer)
+        .find_map(|way| way.told.last());
     let told = told.map(|number| talk_key(&quest.code, *number));
     let things = things(world, uid, id);
     hand_in(world, uid, &things);
