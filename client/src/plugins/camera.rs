@@ -1678,7 +1678,10 @@ mod test {
             view.translation.y + ahead.y * view.translation.xz().length() / ahead.xz().length()
         };
 
-        let mut last = (0..60).map(|_| aim(0.0)).last().unwrap();
+        let mut last = 0.0;
+        for _ in 0..60 {
+            last = aim(0.0);
+        }
         assert!((last - CAMERA_TARGET_HEIGHT).abs() < 0.1, "{last}");
         for feet in [SADDLE, 0.0] {
             for _ in 0..20 {
