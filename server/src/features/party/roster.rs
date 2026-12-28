@@ -162,7 +162,7 @@ pub(super) fn leave(world: &mut World, number: u32, place: usize, why: Why) {
     party.members.remove(place);
     if place == 0 {
         let leads = PartyUpdate {
-            type9_tail: Some(party.leader().jid),
+            leader_id: Some(party.leader().jid),
             ..update(NEW_LEADER)
         };
         tell(world, number, leads);
@@ -270,7 +270,7 @@ fn update(kind: u8) -> PartyUpdate {
         member_id: None,
         removal_code: None,
         member_update: None,
-        type9_tail: None,
+        leader_id: None,
     }
 }
 
