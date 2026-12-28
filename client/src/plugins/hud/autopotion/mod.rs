@@ -15,11 +15,13 @@ pub struct AutoPotionPlugin;
 
 impl Plugin for AutoPotionPlugin {
     fn build(&self, app: &mut App) {
+        use crate::core::keys::KeyAppExt;
         use crate::plugins::hud::player_mini_info::on_entity_bars_update;
         use crate::plugins::net::entities::VitalsSet;
         use crate::scenes::SceneState;
 
         app.init_resource::<model::AutoPotionState>()
+            .add_key_action(model::AUTO_POTION_KEY)
             .init_resource::<model::AutoPotionSettings>()
             .init_resource::<model::AutoPotionDraft>()
             .add_systems(OnEnter(SceneState::GameWorld), ui::spawn_autopotion_window)
@@ -30,8 +32,7 @@ impl Plugin for AutoPotionPlugin {
                 Update,
                 (
                     model::seed_autopotion_from_character_info,
-                    model::toggle_autopotion_window
-                        .run_if(not(crate::plugins::settings::keymap::text_field_focused)),
+                    model::toggle_autopotion_window,
                     ui::apply_autopotion_visibility,
                     ui::refresh_autopotion.run_if(ui::autopotion_needs_refresh),
                 )

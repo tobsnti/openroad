@@ -9,6 +9,7 @@ use bevy::prelude::*;
 
 use super::cast::SlotUse;
 use super::model::{QuickSlots, PAGES};
+use crate::core::keys::{KeyAction, KeyActionPressed};
 use crate::plugins::camera::mouse_camera_roles;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::chat::model::ChatState;
@@ -86,11 +87,14 @@ pub fn turn_page(keys: Res<ButtonInput<KeyCode>>, mut quickslots: ResMut<QuickSl
     }
 }
 
+/// The `KeyMouseQuickSlot` shortcut, `X` unless the player rebound it.
+pub(crate) const MOUSE_SLOT_KEY: KeyAction = KeyAction {
+    option: KEY_MOUSE_QUICK_SLOT,
+};
+
 /// The key of the mouse's slot went down.
-pub fn mouse_slot_key(keys: Res<ButtonInput<KeyCode>>, options: Res<GameOptions>) -> bool {
-    options
-        .key_for(KEY_MOUSE_QUICK_SLOT)
-        .is_some_and(|key| keys.just_pressed(key))
+pub fn mouse_slot_key(mut pressed: MessageReader<KeyActionPressed>) -> bool {
+    pressed.read().any(|press| press.is(MOUSE_SLOT_KEY))
 }
 
 /// The button of the mouse's slot went down: the right one, or the wheel where
