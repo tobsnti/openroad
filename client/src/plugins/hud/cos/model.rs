@@ -13,6 +13,7 @@
 //! id in both readable installs (`settings/keymap.rs` module note).
 
 use bevy::prelude::*;
+use packets::agent::pet::CosKind;
 
 use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::settings::keymap::KEY_COS_INFO;
@@ -28,6 +29,18 @@ pub enum CosPage {
     Inventory,
     /// `GDR_COS_SETUP:CIFCOSSetup`, id 123 — `ifcossetup.txt`.
     Setup,
+}
+
+impl CosPage {
+    /// Whether the window has the page for a summon of `kind`
+    /// [F OpenVSRO, e404152d5: CIFCOS::SetCosId].
+    pub fn is_for(self, kind: CosKind) -> bool {
+        match self {
+            CosPage::Info => true,
+            CosPage::Inventory => matches!(kind, CosKind::Transport | CosKind::GrabPet),
+            CosPage::Setup => kind == CosKind::GrabPet,
+        }
+    }
 }
 
 /// Open/closed state and page selection of the COS window.

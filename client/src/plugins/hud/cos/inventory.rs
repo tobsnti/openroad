@@ -17,13 +17,11 @@ use packets::agent::pet::{CosKind, COS_INVENTORY_PAGE_SLOTS};
 
 use super::carry::on_cos_slot_press;
 use super::model::CosPage;
-use super::state::{Cos, CosState};
+use super::state::{Cos, ShownCos};
 use super::ui::CosPageRoot;
 use crate::assets::resinfo::interface_text::layout::{MissingRect, WindowResinfo};
 use crate::assets::resinfo::interface_text::{font_index_px, Element, InterfaceText, Value};
 use crate::assets::FontAssets;
-use crate::plugins::cos::{ActiveCosList, RiderState};
-use crate::plugins::hud::cos_command::{bar_subject, CosBarSubject};
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::layout::{control_rect, spawn_controls, LayoutEntities};
 use crate::plugins::hud::scale::{hud_scale, text_px};
@@ -119,20 +117,14 @@ impl CosBagPage {
 /// has one.
 #[derive(SystemParam)]
 pub struct ShownBag<'w> {
-    state: Res<'w, CosState>,
-    subject: Res<'w, CosBarSubject>,
-    summons: Res<'w, ActiveCosList>,
-    rider: Res<'w, RiderState>,
+    shown: ShownCos<'w>,
 }
 
 impl ShownBag<'_> {
     pub fn owner(&self) -> Option<&Cos> {
-        let has_bag = |cos: &&Cos| matches!(cos.kind, CosKind::GrabPet | CosKind::Transport);
-        let about = bar_subject(&self.subject, &self.summons, &self.rider);
-        let about = about.and_then(|cos| self.state.get(cos.unique_id));
-        about
-            .filter(has_bag)
-            .or_else(|| self.state.cos.iter().find(has_bag))
+        let has_bag = |cos: &&Cos| CosPage::Inventory.is_for(cos.kind);
+        let about = self.shown.get().filter(has_bag);
+        about.or_else(|| self.shown.state.cos.iter().find(has_bag))
     }
 
     fn capacity(&self) -> u8 {
@@ -140,10 +132,7 @@ impl ShownBag<'_> {
     }
 
     fn is_changed(&self) -> bool {
-        self.state.is_changed()
-            || self.subject.is_changed()
-            || self.summons.is_changed()
-            || self.rider.is_changed()
+        self.shown.is_changed()
     }
 }
 
@@ -465,7 +454,10 @@ mod test {
     use crate::assets::resinfo::interface_text::InterfaceTextAsset;
     use crate::assets::textdata::itemdata::ItemData;
     use crate::assets::textdata::test_row;
+    use crate::plugins::cos::{ActiveCosList, RiderState};
     use crate::plugins::hud::cos::info::test::wolf;
+    use crate::plugins::hud::cos::state::CosState;
+    use crate::plugins::hud::cos_command::CosBarSubject;
     use crate::plugins::hud::message_box::testing::box_app;
     use crate::plugins::hud::store::ui::testing::stack;
 

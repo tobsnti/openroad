@@ -15,23 +15,25 @@
 //! way `character_info` does (never re-derive that origin from vanilla's
 //! interior art, see #310).
 //!
-//! Two things are deliberately *not* invented here. The pages carry no tab
-//! strip: `ifcos.txt` declares no tab control and `ifcoscommand.txt` is a
-//! two-block stub whose bar the original assembles in code, so page selection
-//! is a code-side `CosPage` (`[U]` in the doc §9) rather than art we made up.
-//! And the window's default position is `[U]` — `wndpos.dat` window[5] persists
-//! it per user (`docs/formats/wndpos.md:21,44`) and openroad has no wndpos
-//! parser yet, so the spawn anchor below is ours, not vanilla's.
+//! No layout has the tabs over the pages; the original builds them in code, and
+//! so do we ([`TABS`]).
+//!
+//! The window's default position is `[U]` — `wndpos.dat` window[5] persists it
+//! per user (`docs/formats/wndpos.md:21,44`) and openroad has no wndpos parser
+//! yet, so the spawn anchor below is ours, not vanilla's.
 
 use bevy::prelude::*;
-use bevy::ui_widgets::Activate;
+use bevy::ui_widgets::{Activate, Button};
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::hud::cos::info;
 use crate::plugins::hud::cos::model::{CosPage, CosWindowState};
 use crate::plugins::hud::cos::setup;
+use crate::plugins::hud::cos::state::ShownCos;
 use crate::plugins::hud::game_window::{self, abs_node};
-use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::hud::modal_dialog::plate_node;
+use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::textdata::Tables;
 
 // --- Layout constants (resinfo, window units) -------------------------------
@@ -55,6 +57,25 @@ const PAGE_RECT_WINDOW: (f32, f32, f32, f32) = (12.0, 66.0, 331.0, 314.0);
 const FRAME_PIECE: f32 = 16.0;
 const FRAME_DIR: &str = "media://interface/inventory/int_window_";
 
+/// The tabs, from the left, with their captions [F OpenVSRO, e404152d5:
+/// CIFCOS::OnCreate].
+const TABS: [(CosPage, &str, &str); 3] = [
+    (
+        CosPage::Info,
+        "UIIT_STT_COSNEWUI_TABMENU_BASICINFO",
+        "Basic Info",
+    ),
+    (CosPage::Inventory, "UIIT_STT_COS_INVENTORY", "Inventory"),
+    (
+        CosPage::Setup,
+        "UIIT_STT_COSNEWUI_TABMENU_TECHNOLOGY",
+        "Setting",
+    ),
+];
+/// The first tab in the content (18, 44 in the window), and how far it is to the next.
+const TABS_AT: (f32, f32) = (6.0, 8.0);
+const TAB_STEP: f32 = 78.0;
+
 /// Spawn anchor (right/top, physical px). **Ours**, not vanilla's — see the
 /// module note on `wndpos.dat`.
 const WINDOW_RIGHT: f32 = 360.0;
@@ -71,6 +92,13 @@ fn page_rect() -> (f32, f32, f32, f32) {
     )
 }
 
+fn tab_art(asset_server: &AssetServer, lit: bool) -> Handle<Image> {
+    let state = if lit { "on" } else { "off" };
+    asset_server.load(format!(
+        "media://interface/ifcommon/com_long_tab_{state}.ddj"
+    ))
+}
+
 /// Whether `page` is the one the shell currently shows.
 fn page_display(selected: CosPage, page: CosPage) -> Display {
     if selected == page {
@@ -84,6 +112,9 @@ fn page_display(selected: CosPage, page: CosPage) -> Display {
 
 #[derive(Component)]
 pub struct CosWindowRoot;
+
+#[derive(Component)]
+pub struct CosTab(CosPage);
 
 /// One of the three page containers; the follow-up pages fill these.
 #[derive(Component)]
@@ -129,6 +160,36 @@ pub fn spawn_cos_window(
 
     let (px, py, pw, ph) = page_rect();
     commands.entity(window.content).with_children(|content| {
+        for (index, (page, key, fallback)) in TABS.into_iter().enumerate() {
+            let x = TABS_AT.0 + index as f32 * TAB_STEP;
+            content
+                .spawn((
+                    CosTab(page),
+                    Button,
+                    plate_node((x, TABS_AT.1, 72.0, 24.0)),
+                    ImageNode {
+                        image: tab_art(&asset_server, state.page == page),
+                        image_mode: NodeImageMode::Stretch,
+                        ..default()
+                    },
+                ))
+                .observe(on_tab)
+                .with_children(|tab| {
+                    tab.spawn((
+                        Text::new(ui_strings.get_or(key, fallback)),
+                        TextFont {
+                            font: fonts.nine.clone().into(),
+                            font_size: FontSize::Px(text_px(font_index_px(0), s)),
+                            ..default()
+                        },
+                        TextColor(Color::WHITE),
+                        TextLayout::justify(Justify::Center),
+                        plate_node((3.0, 6.0, 63.0, 18.0)),
+                        Pickable::IGNORE,
+                    ));
+                });
+        }
+
         // GDR_COS_IFRAME: the int_window_ ring around the page area
         let pieces = [
             ((0.0, 0.0, FRAME_PIECE, FRAME_PIECE), "left_up"),
@@ -228,9 +289,44 @@ fn on_close_button(_: On<Activate>, mut state: ResMut<CosWindowState>) {
     state.open = false;
 }
 
-/// Mirror `CosWindowState` onto the shell and its pages.
+fn on_tab(
+    activate: On<Activate>,
+    tabs: Query<&CosTab>,
+    shown: ShownCos,
+    mut state: ResMut<CosWindowState>,
+) {
+    let (Ok(tab), Some(cos)) = (tabs.get(activate.entity), shown.get()) else {
+        return;
+    };
+    if tab.0.is_for(cos.kind) {
+        state.page = tab.0;
+    }
+}
+
+/// With another summon the window starts at the first page, and it goes with the one that
+/// it was about [F OpenVSRO, e404152d5: CIFCOSManager::SetActiveCOS,
+/// CNetProcessIn::OnCosUpdate].
+pub fn follow_summon(
+    shown: ShownCos,
+    mut last: Local<Option<u32>>,
+    mut state: ResMut<CosWindowState>,
+) {
+    let about = shown.id();
+    if about == *last {
+        return;
+    }
+    if last.is_some_and(|gone| !shown.is_out(gone)) {
+        state.open = false;
+    }
+    state.page = CosPage::Info;
+    *last = about;
+}
+
+/// Mirror `CosWindowState` onto the shell, its tabs and its pages.
 pub fn apply_cos_visibility(
     state: Res<CosWindowState>,
+    asset_server: Res<AssetServer>,
+    mut tabs: Query<(&CosTab, &mut ImageNode)>,
     mut roots: Query<&mut Node, (With<CosWindowRoot>, Without<CosPageRoot>)>,
     mut pages: Query<(&CosPageRoot, &mut Node), Without<CosWindowRoot>>,
 ) {
@@ -244,6 +340,9 @@ pub fn apply_cos_visibility(
             Display::None
         };
     }
+    for (tab, mut image) in &mut tabs {
+        image.image = tab_art(&asset_server, state.page == tab.0);
+    }
     for (page, mut node) in pages.iter_mut() {
         node.display = page_display(state.page, page.0);
     }
@@ -252,6 +351,11 @@ pub fn apply_cos_visibility(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::cos::{ActiveCosList, CosStatus, RiderState};
+    use crate::plugins::hud::cos::info::test::wolf;
+    use crate::plugins::hud::cos::state::{Cos, CosState};
+    use crate::plugins::hud::cos_command::CosBarSubject;
+    use packets::agent::pet::CosKind;
 
     /// The chrome's outer box must come out as vanilla's own shell rect
     /// (`ginterface.txt:1330` `Rect="0,0,355,390"`) — the content box is
@@ -277,6 +381,65 @@ mod test {
             ),
             PAGE_RECT_WINDOW
         );
+    }
+
+    /// A tab turns only to a page that the summon has. With another one the window
+    /// starts at the first page, and it goes with the one it was about.
+    #[test]
+    fn the_window_is_about_the_summon_of_the_bar() {
+        use CosPage::{Info, Inventory, Setup};
+
+        let mut app = App::new();
+        app.init_resource::<CosWindowState>()
+            .init_resource::<CosBarSubject>()
+            .init_resource::<RiderState>()
+            .init_resource::<CosState>()
+            .init_resource::<ActiveCosList>()
+            .add_systems(Update, follow_summon);
+        let tabs = TABS.map(|(page, ..)| {
+            let mut tab = app.world_mut().spawn(CosTab(page));
+            tab.observe(on_tab).id()
+        });
+        let summon = |app: &mut App, unique_id: u32, kind: CosKind| {
+            let status = CosStatus {
+                unique_id,
+                ref_id: 0,
+                kind,
+                name: None,
+                hp: 1,
+                hp_max: 1,
+                local_only: true,
+            };
+            let record = Cos {
+                unique_id,
+                kind,
+                ..wolf(0, None, None)
+            };
+            let world = app.world_mut();
+            world.resource_mut::<ActiveCosList>().0.push(status);
+            world.resource_mut::<CosState>().cos.push(record);
+            app.update();
+        };
+        let pages = |app: &mut App| {
+            tabs.map(|entity| {
+                app.world_mut().trigger(Activate { entity });
+                app.world().resource::<CosWindowState>().page
+            })
+        };
+
+        summon(&mut app, 7, CosKind::GrabPet);
+        app.world_mut().resource_mut::<CosWindowState>().open = true;
+        assert_eq!(pages(&mut app), [Info, Inventory, Setup]);
+        summon(&mut app, 8, CosKind::Transport);
+        assert_eq!(app.world().resource::<CosWindowState>().page, Info);
+        assert_eq!(pages(&mut app), [Info, Inventory, Inventory]);
+        summon(&mut app, 9, CosKind::Vehicle);
+        assert_eq!(pages(&mut app), [Info; 3]);
+        assert!(app.world().resource::<CosWindowState>().open);
+
+        app.world_mut().resource_mut::<ActiveCosList>().0.pop();
+        app.update();
+        assert!(!app.world().resource::<CosWindowState>().open);
     }
 
     /// `ifcos.txt` gives the three pages one rect and the grammar has no
