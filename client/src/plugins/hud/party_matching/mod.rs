@@ -15,7 +15,10 @@ pub struct PartyMatchingPlugin;
 
 impl Plugin for PartyMatchingPlugin {
     fn build(&self, app: &mut App) {
+        use crate::core::keys::KeyAppExt;
         use crate::scenes::SceneState;
+
+        app.add_key_action(model::PARTY_MATCH_KEY);
 
         app.init_resource::<model::PartyMatchState>()
             .add_message::<model::ReloadMatchList>()
@@ -35,8 +38,7 @@ impl Plugin for PartyMatchingPlugin {
                         model::sync_own_party_master,
                     ),
                     (
-                        model::toggle_party_match
-                            .run_if(not(crate::plugins::settings::keymap::text_field_focused)),
+                        model::toggle_party_match,
                         ui::open_from_party_window,
                         ui::request_page_on_open,
                         ui::tick_join_progress,
