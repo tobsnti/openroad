@@ -1147,11 +1147,26 @@ fn delete_modal(
     }
 }
 
-/// `Activate` observer of the Delete button: opens the confirmation modal.
+/// The string that sends a character out of its guild or its academy before it can be
+/// deleted. The class in either is 1 for a member, 2 for who leads it
+/// [F OpenVSRO, e404152d5].
+fn leave_first(guild_class: u8, academy_class: u8) -> Option<&'static str> {
+    match (guild_class, academy_class) {
+        (1, _) => Some("UIO_MSG_CHAR_DEL_WANNING_CONFIRM_MEMBER"),
+        (2, _) => Some("UIO_MSG_CHAR_DEL_WANNING_CONFIRM_MASTER"),
+        (0, 1) => Some("UIO_MSG_CHAR_DEL_WANNING_CONFIRM_STUDENT"),
+        (0, 2) => Some("UIO_MSG_CHAR_DEL_WANNING_CONFIRM_GUARDIAN"),
+        _ => None,
+    }
+}
+
+/// `Activate` observer of the Delete button: opens the confirmation modal, or says
+/// what the character has to leave first.
 pub fn on_delete_activate(
     _activate: On<Activate>,
     selected: Option<Res<SelectedCharacterV2>>,
     info_query: Query<&CharacterInfoV2>,
+    mut info_text_writer: MessageWriter<InfoTextV2Update>,
     existing_modal: Query<(), With<DeleteConfirmModal>>,
     assets: Res<IntroV2Assets>,
     fonts: Res<FontAssets>,
@@ -1169,6 +1184,11 @@ pub fn on_delete_activate(
     let Ok(info) = info_query.get(selected.0) else {
         return;
     };
+    if let Some(key) = leave_first(info.0.guild_member_class, info.0.academy_member_class) {
+        let line = ui_strings.get_message_or(key, "Leave the guild or the academy first.");
+        info_text_writer.write(InfoTextV2Update(line));
+        return;
+    }
     let Some(camera) = cam_query.iter().next() else {
         warn!("no 2d camera found");
         return;
@@ -1535,6 +1555,20 @@ mod tests {
     fn delete_modal_buttons_match_the_resinfo_rects() {
         assert_eq!(WARNING_BUTTON_Y, 145.0);
         assert_eq!((WARNING_BUTTON_WIDTH, WARNING_BUTTON_HEIGHT), (76.0, 32.0));
+    }
+
+    /// The server deletes nobody who is in a guild or an academy, and the guild comes first.
+    #[test]
+    fn who_belongs_to_a_guild_or_an_academy_leaves_it_first() {
+        assert_eq!(leave_first(0, 0), None);
+        for (guild, academy, end) in [
+            (1, 2, "MEMBER"),
+            (2, 0, "MASTER"),
+            (0, 1, "STUDENT"),
+            (0, 2, "GUARDIAN"),
+        ] {
+            assert!(leave_first(guild, academy).unwrap().ends_with(end));
+        }
     }
 
     /// The warning once ran over the buttons, for the name stood in the same narrow text.
