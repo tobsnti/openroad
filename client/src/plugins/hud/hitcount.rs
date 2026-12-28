@@ -280,6 +280,7 @@ pub fn update_hitcounts(
     mut glyphs: GlyphQuery,
     mut pending: Local<Vec<PendingPopup>>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    screen: sro_ui::screen::UiScreen,
 ) {
     let stack_scale = windows
         .single()
@@ -446,7 +447,7 @@ pub fn update_hitcounts(
         // ease-out rise: fast at spawn, settling near the top
         let rise = RISE_PX * t * (2.0 - t) + active.lift * stack_scale;
         if let Ok(mut transform) = roots.get_mut(root.parent()) {
-            move_ui_node(&mut transform, Vec2::new(px.x, px.y - rise));
+            move_ui_node(&mut transform, screen.ui(px) - Vec2::new(0.0, rise));
         }
         let alpha = ((1.0 - t) / (1.0 - FADE_START)).min(1.0);
         for child in children.iter_descendants(entity) {
