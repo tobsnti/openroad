@@ -77,7 +77,7 @@ name = "bsn_fensterbau"
 gruppe = "ui"
 glob = "client/src/**/*.rs"
 regex = '\bbsn!'
-grenze = 42
+grenze = 39
 ziel = 0
 herkunft = "A3 §3 (47 Treffer in 17 Dateien); KONZEPT/06 6.5.1 Fensterbauwege"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "let scene = bsn! { Node };" }

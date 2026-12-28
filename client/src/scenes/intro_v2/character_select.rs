@@ -26,32 +26,27 @@ use crate::plugins::dynamic_resource_loader::{
 use crate::plugins::hud::layer;
 use crate::plugins::map::terrain::Terrain;
 use crate::plugins::player::body_shape::BodyShape;
-use crate::plugins::textdata::{ClientUiStrings, Tables};
-use crate::plugins::ui_v2::style::{ButtonSound, ImageButtonStyle};
-use crate::plugins::ui_v2::widgets::{image_button, label};
+use crate::plugins::textdata::Tables;
+use crate::plugins::ui_v2::style::ImageButtonStyle;
+use crate::plugins::ui_v2::widgets::label;
 use crate::plugins::world_origin::{set_world_origin, WorldOrigin};
 use crate::scenes::SceneState;
 use crate::util::mesh::mirrored;
 use crate::util::tweening_ext::keyframe_tween;
 
 use super::assets::IntroV2Assets;
+use super::char_buttons_window::{CharButtons, CharButtonsWindow};
 use super::char_delete_window::{CharDeleteWindow, CharRemainWindow, DeleteRemain, DeleteWarning};
 use super::char_info_window::{CharInfo, CharInfoWindow, Shown};
 use super::chrome::InfoTextV2Update;
 use super::error_text::lobby_failure_line;
 use super::fade::{FadeToBlack, FadeToBlackTimer};
-use super::login_form::main_button_style;
 use super::scene_data::ActiveCharSelectSceneV2;
 use super::{IntroV2State, IntroV2Ui};
 
-/// Root marker of the Create/Cancel button row.
+/// Root marker of the button row window, for its fade-in.
 #[derive(Component, Default, Clone)]
 pub struct CharSelectControls;
-
-/// Root marker of the Start/Delete/Cancel button row shown while a character
-/// is selected.
-#[derive(Component, Default, Clone)]
-pub struct SelectedCharControls;
 
 /// Marker on the Start button, used to re-enable it when a join fails.
 #[derive(Component, Default, Clone)]
@@ -112,167 +107,40 @@ const CHAR_FOCUS_HEIGHT: f32 = 14.0;
 /// Additive emissive tint of the hover highlight.
 const HOVER_EMISSIVE: LinearRgba = LinearRgba::rgb(0.15, 0.12, 0.05);
 
-pub fn control_buttons(assets: &IntroV2Assets, fonts: &FontAssets) -> impl Scene {
-    let font = fonts.nine.clone();
-    let cancel_font = fonts.nine.clone();
-    let button_sound = assets.sound_button_sound_a.clone();
-    let cancel_sound = button_sound.clone();
-
-    bsn! {
-        CharSelectControls
-        Name("Character Select Controls V2")
-        Node {
-            position_type: PositionType::Absolute,
-            flex_direction: FlexDirection::Row,
-            bottom: percent(7.5),
-            right: percent(1),
-            column_gap: px(15),
-        }
-        Children [
-            @image_button(main_button_style(assets), MAIN_BUTTON_W, MAIN_BUTTON_H)
-            ImageNode { color: Color::NONE }
-            ButtonSound({button_sound})
-            Children [ @label("Create", font, 16.0) ]
-            on(|_activate: On<Activate>,
-                fade_timer: Option<Res<FadeToBlackTimer>>,
-                mut next_state: ResMut<NextState<IntroV2State>>,
-                mut commands: Commands| {
-                // Ignore the click while the Cancel fade is in flight: the
-                // fade overlay doesn't block picking, and the queued
-                // LoginForm switch would then fire from inside
-                // CharacterCreate, skipping the CharacterList exit chain
-                // that restores camera/origin/connection.
-                if fade_timer.is_some() {
-                    return;
-                }
-                // Keep the agent connection across the sub-state switch so
-                // Create/CheckName can use it (see disconnect_from_agent_server).
-                commands.insert_resource(super::character_create::EnteringCharacterCreate);
-                next_state.set(IntroV2State::RegionSelect);
-            })
-        --
-            @image_button(main_button_style(assets), MAIN_BUTTON_W, MAIN_BUTTON_H)
-            ImageNode { color: Color::NONE }
-            ButtonSound({cancel_sound})
-            Children [ @label("Cancel", cancel_font, 16.0) ]
-            on(|_activate: On<Activate>,
-                mut fade_writer: MessageWriter<FadeToBlack>,
-                mut commands: Commands| {
-                fade_writer.write(FadeToBlack);
-                commands.insert_resource(FadeToBlackTimer::to(IntroV2State::LoginForm));
-            })
-    ]
-    }
-}
-
-/// The Start/Delete/Cancel row replacing [`control_buttons`] while a
-/// character is selected. Spawned outside the `show_screen` fade flow, so
-/// buttons and labels start fully visible.
-pub(crate) fn selected_control_buttons(assets: &IntroV2Assets, fonts: &FontAssets) -> impl Scene {
-    let start_font = fonts.nine.clone();
-    let delete_font = fonts.nine.clone();
-    let cancel_font = fonts.nine.clone();
-    let start_sound = assets.sound_button_sound_a.clone();
-    let delete_sound = start_sound.clone();
-    let cancel_sound = start_sound.clone();
-
-    bsn! {
-        SelectedCharControls
-        Name("Selected Character Controls V2")
-        Node {
-            position_type: PositionType::Absolute,
-            flex_direction: FlexDirection::Row,
-            bottom: percent(7.5),
-            right: percent(1),
-            column_gap: px(15),
-        }
-        Children [
-            @image_button(main_button_style(assets), MAIN_BUTTON_W, MAIN_BUTTON_H)
-            StartButton
-            ButtonSound({start_sound})
-            Children [ @label("Start", start_font, 16.0) TextColor(Color::WHITE) ]
-            on(on_start_activate)
-        --
-            @image_button(main_button_style(assets), MAIN_BUTTON_W, MAIN_BUTTON_H)
-            ButtonSound({delete_sound})
-            Children [ @label("Delete", delete_font, 16.0) TextColor(Color::WHITE) ]
-            on(on_delete_activate)
-        --
-            @image_button(main_button_style(assets), MAIN_BUTTON_W, MAIN_BUTTON_H)
-            ButtonSound({cancel_sound})
-            Children [ @label("Cancel", cancel_font, 16.0) TextColor(Color::WHITE) ]
-            on(on_selection_cancel_activate)
-    ]
-    }
-}
-
-/// Control row for a character inside the deletion-pending window: the
-/// original swaps Start/Delete for **Restore + Cancel**
-/// (`UIO_CTL_CHARACTER_DELETE_CONDITION`, `resinfo/pscharacterselect.txt`), so
-/// a pending character can only be recovered or deselected — not started, and
-/// not deleted again.
-pub(crate) fn deleting_control_buttons(
-    assets: &IntroV2Assets,
-    fonts: &FontAssets,
-    ui_strings: &ClientUiStrings,
-) -> impl Scene {
-    let restore_font = fonts.nine.clone();
-    let cancel_font = fonts.nine.clone();
-    let restore_sound = assets.sound_button_sound_a.clone();
-    let cancel_sound = restore_sound.clone();
-    // Captions come from the user's own PK2 (`UIO_STT_CHAR_RECOVERY` =
-    // "Restore"), not from invented wording.
-    let restore_label = ui_strings
-        .get_or("UIO_STT_CHAR_RECOVERY", "Restore")
-        .to_string();
-
-    bsn! {
-        SelectedCharControls
-        Name("Deleting Character Controls V2")
-        Node {
-            position_type: PositionType::Absolute,
-            flex_direction: FlexDirection::Row,
-            bottom: percent(7.5),
-            right: percent(1),
-            column_gap: px(15),
-        }
-        Children [
-            @image_button(main_button_style(assets), 91.0, 41.0)
-            ButtonSound({restore_sound})
-            Children [ @label(&restore_label, restore_font, 16.0) TextColor(Color::WHITE) ]
-            on(on_restore_activate)
-        --
-            @image_button(main_button_style(assets), 91.0, 41.0)
-            ButtonSound({cancel_sound})
-            Children [ @label("Cancel", cancel_font, 16.0) TextColor(Color::WHITE) ]
-            on(on_selection_cancel_activate)
-    ]
-    }
-}
-
-fn spawn_default_controls(
-    commands: &mut Commands,
-    assets: &IntroV2Assets,
-    fonts: &FontAssets,
-    camera: Entity,
-) {
-    commands
-        .spawn_scene(control_buttons(assets, fonts))
-        .insert((UiTargetCamera(camera), IntroV2Ui));
-}
-
-pub fn spawn_control_buttons(
+/// `Activate` observer of Create: on to the region selection.
+pub fn on_create_activate(
+    _activate: On<Activate>,
+    fade_timer: Option<Res<FadeToBlackTimer>>,
+    mut next_state: ResMut<NextState<IntroV2State>>,
     mut commands: Commands,
-    assets: Res<IntroV2Assets>,
-    fonts: Res<FontAssets>,
-    cam_query: Query<Entity, With<Camera2d>>,
 ) {
-    let Some(camera) = cam_query.iter().next() else {
-        warn!("no 2d camera found");
+    // Ignore the click while the Cancel fade is in flight: the fade overlay
+    // doesn't block picking, and the queued LoginForm switch would then fire
+    // from inside CharacterCreate, skipping the CharacterList exit chain that
+    // restores camera/origin/connection.
+    if fade_timer.is_some() {
         return;
-    };
+    }
+    // Keep the agent connection across the sub-state switch so
+    // Create/CheckName can use it (see disconnect_from_agent_server).
+    commands.insert_resource(super::character_create::EnteringCharacterCreate);
+    next_state.set(IntroV2State::RegionSelect);
+}
 
-    spawn_default_controls(&mut commands, &assets, &fonts, camera);
+/// `Activate` observer of Cancel in the character list: back to the login.
+pub fn on_back_activate(
+    _activate: On<Activate>,
+    mut fade_writer: MessageWriter<FadeToBlack>,
+    mut commands: Commands,
+) {
+    fade_writer.write(FadeToBlack);
+    commands.insert_resource(FadeToBlackTimer::to(IntroV2State::LoginForm));
+}
+
+/// The button row, showing Create and Cancel until a character is picked.
+pub fn open_char_buttons(mut row: ResMut<CharButtons>, mut windows: Windows) {
+    *row = CharButtons::List;
+    windows.open(CharButtonsWindow::ID);
 }
 
 pub fn request_character_list(out: NetOut) {
@@ -670,63 +538,34 @@ fn zoom_out_camera(
 pub fn spawn_selection_ui(
     selected: Res<SelectedCharacterV2>,
     info_query: Query<&CharacterInfoV2>,
-    controls: Query<Entity, With<CharSelectControls>>,
     tables: Res<Tables>,
-    assets: Res<IntroV2Assets>,
-    fonts: Res<FontAssets>,
-    cam_query: Query<Entity, With<Camera2d>>,
     mut char_info: ResMut<CharInfo>,
     mut remain: ResMut<DeleteRemain>,
+    mut row: ResMut<CharButtons>,
     mut windows: Windows,
-    mut commands: Commands,
 ) {
-    let ui_strings = &tables.ui_strings;
     let Ok(info) = info_query.get(selected.0) else {
         return;
     };
-    let Some(camera) = cam_query.iter().next() else {
-        warn!("no 2d camera found");
-        return;
-    };
-
-    for entity in controls.iter() {
-        commands.entity(entity).despawn();
-    }
     char_info.0 = Some(Shown::of(&info.0, &tables.level_data));
     windows.open(CharInfoWindow::ID);
     // A character awaiting deletion gets Restore + Cancel instead of
     // Start/Delete/Cancel (#202), and the time it still has.
-    if info.0.is_deleting {
-        if let Some(minutes) = info.0.deletion_time {
-            *remain = DeleteRemain::of(minutes, ui_strings);
-            windows.open(CharRemainWindow::ID);
-        }
-        commands
-            .spawn_scene(deleting_control_buttons(&assets, &fonts, &ui_strings))
-            .insert((UiTargetCamera(camera), IntroV2Ui));
-    } else {
-        commands
-            .spawn_scene(selected_control_buttons(&assets, &fonts))
-            .insert((UiTargetCamera(camera), IntroV2Ui));
+    if !info.0.is_deleting {
+        *row = CharButtons::Selected;
+        return;
+    }
+    *row = CharButtons::Deleting;
+    if let Some(minutes) = info.0.deletion_time {
+        *remain = DeleteRemain::of(minutes, &tables.ui_strings);
+        windows.open(CharRemainWindow::ID);
     }
 }
 
 /// Tears the selection UI down and brings the Create/Cancel row back once
-/// the selection resource disappears (Cancel or successful deletion). The
-/// respawned row starts transparent, so `show_screen::<CharSelectControls>`
-/// is chained after this system to fade it in.
-pub fn on_deselect(
-    selection_ui: Query<Entity, With<SelectedCharControls>>,
-    existing_controls: Query<(), With<CharSelectControls>>,
-    mut windows: Windows,
-    assets: Res<IntroV2Assets>,
-    fonts: Res<FontAssets>,
-    cam_query: Query<Entity, With<Camera2d>>,
-    mut commands: Commands,
-) {
-    for entity in selection_ui.iter() {
-        commands.entity(entity).despawn();
-    }
+/// the selection resource disappears (Cancel or successful deletion).
+pub fn on_deselect(mut row: ResMut<CharButtons>, mut windows: Windows) {
+    *row = CharButtons::List;
     for id in [
         CharInfoWindow::ID,
         CharDeleteWindow::ID,
@@ -734,18 +573,6 @@ pub fn on_deselect(
     ] {
         windows.close(id);
     }
-
-    // `resource_removed` can fire once spuriously when the state is
-    // re-entered (the resource was dropped while this system wasn't
-    // running), so never stack a second row onto an existing one.
-    if !existing_controls.is_empty() {
-        return;
-    }
-    let Some(camera) = cam_query.iter().next() else {
-        warn!("no 2d camera found");
-        return;
-    };
-    spawn_default_controls(&mut commands, &assets, &fonts, camera);
 }
 
 /// `Activate` observer of the Cancel button in the selection underbar: flies
@@ -778,11 +605,6 @@ pub(super) fn warning_button_style(assets: &IntroV2Assets) -> ImageButtonStyle {
         ..Default::default()
     }
 }
-
-/// Button geometry from `resinfo/pscharacterselect.txt`: every `GDR_BTN_*` on
-/// this screen is `0,0,92,41` (we had 91 wide).
-const MAIN_BUTTON_W: f32 = 92.0;
-const MAIN_BUTTON_H: f32 = 41.0;
 
 /// The string that sends a character out of its guild or its academy before it can be
 /// deleted. The class in either is 1 for a member, 2 for who leads it
@@ -1043,23 +865,12 @@ pub fn on_character_join_response(
     }
 }
 
-pub fn despawn_controls(query: Query<Entity, With<CharSelectControls>>, mut commands: Commands) {
-    for entity in query.iter() {
-        commands.entity(entity).despawn();
-    }
-}
-
-/// Despawns the selection UI (info box, Start/Delete/Cancel row, modal) and
-/// drops the selection when the character list state is left.
-pub fn despawn_selection_ui(
-    query: Query<Entity, With<SelectedCharControls>>,
-    mut windows: Windows,
-    mut commands: Commands,
-) {
-    for entity in query.iter() {
-        commands.entity(entity).despawn();
-    }
+/// Closes the windows of the selection (button row, info box, delete warning,
+/// remaining time) and drops the selection when the character list state is
+/// left.
+pub fn despawn_selection_ui(mut windows: Windows, mut commands: Commands) {
     for id in [
+        CharButtonsWindow::ID,
         CharInfoWindow::ID,
         CharDeleteWindow::ID,
         CharRemainWindow::ID,
@@ -1140,13 +951,6 @@ pub fn spawn_lobby_character(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Every `GDR_BTN_*` on this screen is `0,0,92,41` in
-    /// `resinfo/pscharacterselect.txt` — we rendered them 91 wide (#273).
-    #[test]
-    fn main_buttons_match_the_resinfo_rect() {
-        assert_eq!((MAIN_BUTTON_W, MAIN_BUTTON_H), (92.0, 41.0));
-    }
 
     /// The server deletes nobody who is in a guild or an academy, and the guild comes first.
     #[test]

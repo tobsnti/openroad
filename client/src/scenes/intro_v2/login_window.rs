@@ -210,7 +210,7 @@ mod tests {
             .join("../assets/ui/layout/or_login.txt");
         let ours = read_resinfo_text(&std::fs::read(ours).unwrap(), &Defines::default()).unwrap();
         let section = ours.0.iter().find(|s| s.name == "Login").unwrap();
-        let (window, missing) = place_window(&original, "Login", section).unwrap();
+        let (window, missing) = place_window(&original, "Login", section);
         assert!(missing.is_empty(), "{missing:?}");
         for name in [ID_EDIT, PW_EDIT, SERVER_NAME, SERVER_BUTTON, CONNECT, EXIT]
             .into_iter()

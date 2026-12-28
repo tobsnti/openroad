@@ -31,6 +31,7 @@ use sro_ui::windows::{UiAppExt, WindowLook};
 
 pub mod assets;
 pub mod captcha;
+pub mod char_buttons_window;
 pub mod char_delete_window;
 pub mod char_info_window;
 pub mod character_create;
@@ -130,6 +131,10 @@ impl Plugin for IntroV2ScenePlugin {
             .add_window::<char_delete_window::CharRemainWindow>()
             .add_observer(char_delete_window::wire_char_delete)
             .add_observer(char_delete_window::unwire_char_delete)
+            // the button row of the selection (`char_buttons_window`)
+            .init_resource::<char_buttons_window::CharButtons>()
+            .add_window::<char_buttons_window::CharButtonsWindow>()
+            .add_observer(char_buttons_window::wire_char_buttons)
             .add_systems(
                 OnEnter(SceneState::IntroV2),
                 (
@@ -198,8 +203,7 @@ impl Plugin for IntroV2ScenePlugin {
                     character_select::reset_join_state,
                     character_select::start_camera_animation,
                     character_select::request_character_list,
-                    character_select::spawn_control_buttons,
-                    fade::show_screen::<character_select::CharSelectControls>,
+                    character_select::open_char_buttons,
                 )
                     .chain(),
             )
@@ -215,13 +219,7 @@ impl Plugin for IntroV2ScenePlugin {
                         .run_if(resource_added::<character_select::SelectedCharacterV2>),
                     character_select::spawn_selection_ui
                         .run_if(resource_added::<character_select::SelectedCharacterV2>),
-                    // the respawned Create/Cancel row starts transparent, so the
-                    // fade-in is chained right after the teardown
-                    (
-                        character_select::on_deselect,
-                        fade::show_screen::<character_select::CharSelectControls>,
-                    )
-                        .chain()
+                    character_select::on_deselect
                         .run_if(resource_removed::<character_select::SelectedCharacterV2>),
                     character_select::on_character_delete_response,
                     character_select::on_character_join_response,
@@ -231,7 +229,6 @@ impl Plugin for IntroV2ScenePlugin {
             .add_systems(
                 OnExit(IntroV2State::CharacterList),
                 (
-                    character_select::despawn_controls,
                     character_select::despawn_selection_ui,
                     character_select::despawn_characters,
                     character_select::disconnect_from_agent_server,
