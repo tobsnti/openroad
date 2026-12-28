@@ -8,7 +8,10 @@ use bevy::camera::{ClearColorConfig, Hdr, ImageRenderTarget, RenderTarget};
 use bevy::camera_controller::free_camera::{FreeCamera, FreeCameraPlugin};
 use bevy::input::mouse::{MouseMotion, MouseScrollPixelsPerLine, MouseWheel};
 use bevy::pbr::ScreenSpaceTransmission;
+use bevy::picking::backend::ray::{RayId, RayMap};
 use bevy::picking::hover::HoverMap;
+use bevy::picking::pointer::{PointerId, PointerLocation};
+use bevy::picking::PickingSystems;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
 use bevy::transform::TransformSystems;
@@ -286,6 +289,12 @@ impl Plugin for CameraPlugin {
             .add_systems(
                 Update,
                 (apply_window_camera_msaa, apply_render_scale).chain(),
+            )
+            .add_systems(
+                PreUpdate,
+                point_into_the_scaled_view
+                    .after(RayMap::repopulate)
+                    .in_set(PickingSystems::ProcessInput),
             )
             .init_resource::<ViewRange>()
             .add_systems(Update, apply_view_far)
@@ -942,6 +951,26 @@ fn apply_render_scale(
     });
 }
 
+/// The rays of the pointer into a view that [`apply_render_scale`] took off the
+/// window, whose coordinates it has ([`render_scale_target`]). Bevy makes them only
+/// for a camera that draws where the pointer is, and without one nobody in the world
+/// can be clicked.
+fn point_into_the_scaled_view(
+    cameras: Query<(Entity, &Camera, &GlobalTransform), With<RenderScaled>>,
+    pointers: Query<(&PointerId, &PointerLocation)>,
+    mut rays: ResMut<RayMap>,
+) {
+    for (camera, view, transform) in cameras.iter().filter(|(_, view, _)| view.is_active) {
+        for (&pointer, place) in &pointers {
+            let place = place.location();
+            let ray = place.and_then(|at| view.viewport_to_world(transform, at.position).ok());
+            if let Some(ray) = ray {
+                rays.map.insert(RayId::new(camera, pointer), ray);
+            }
+        }
+    }
+}
+
 /// Far enough back that anything else drawn on the UI camera's 2d layers (the
 /// loading screen, debug sprites) composites over the 3D view rather than
 /// under it, and still inside what that camera sees: on its far plane, at
@@ -1581,6 +1610,9 @@ mod render_scale_tests {
     // Named only by the sharpening assertions below; `to_cas` is what the
     // non-test code calls, so a top-level import would be unused.
     use bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening;
+    use bevy::camera::{ComputedCameraValues, NormalizedRenderTarget, RenderTargetInfo};
+    use bevy::picking::pointer::Location;
+    use bevy::window::{PrimaryWindow, WindowRef};
 
     use crate::plugins::config::graphics::RenderScale;
 
@@ -1799,6 +1831,54 @@ mod render_scale_tests {
             other => panic!("late camera left on {other:?}"),
         }
         assert!(world.get::<RenderScaled>(late).is_some());
+    }
+
+    /// What is under the pointer in the world, picking asks with a ray, which Bevy
+    /// makes for the cameras of the window alone. A scaled view has the same one.
+    #[test]
+    fn the_pointer_reaches_into_a_scaled_view() {
+        let window_size = UVec2::new(1600, 900);
+        let mut app = App::new();
+        app.init_resource::<RayMap>().add_systems(
+            Update,
+            (RayMap::repopulate, point_into_the_scaled_view).chain(),
+        );
+        let world = app.world_mut();
+        let window = world.spawn((Window::default(), PrimaryWindow)).id();
+        let mut view = |(physical_size, scale_factor), target: RenderTarget| {
+            let computed = ComputedCameraValues {
+                clip_from_view: Projection::default().get_clip_from_view(),
+                target_info: Some(RenderTargetInfo {
+                    physical_size,
+                    scale_factor,
+                }),
+                ..default()
+            };
+            let camera = Camera {
+                computed,
+                ..default()
+            };
+            world.spawn((camera, target)).id()
+        };
+        let native = view((window_size, 1.0), RenderTarget::default());
+        let finer = view(
+            render_scale_target(window_size, 1.0, 1.5),
+            RenderTarget::Image(Handle::<Image>::default().into()),
+        );
+        world.entity_mut(finer).insert(RenderScaled);
+        let target = WindowRef::Primary.normalize(Some(window)).unwrap();
+        let place = Location {
+            target: NormalizedRenderTarget::Window(target),
+            position: Vec2::new(400.0, 300.0),
+        };
+        world.spawn((PointerId::Mouse, PointerLocation::new(place)));
+
+        app.update();
+
+        let rays = &app.world().resource::<RayMap>().map;
+        let ray = |camera| rays.get(&RayId::new(camera, PointerId::Mouse));
+        assert!(ray(native).is_some());
+        assert_eq!(ray(finer), ray(native));
     }
 
     /// Bloom requires `Hdr`, and an 8-bit target would clip exactly the
