@@ -56,12 +56,14 @@ use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::chat::ui::ChatInputBox;
 use crate::plugins::hud::party_matching::dialogs::{AUTO_MATCH, PROGRESS_TIMEOUT_SECS};
 use crate::plugins::hud::party_matching::model::{
-    MatchDialog, MatchSort, PartyMatchState, ReloadMatchList, MATCH_ROWS,
+    member_of_other_party, MatchDialog, MatchSort, PartyMatchState, ReloadMatchList, IN_PARTY,
+    MATCH_ROWS,
 };
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::system_message::model::{
     SystemMessageClass, SystemMessageLine, SystemMessageLog,
 };
+use crate::plugins::net::party::{report_of, PartyRoster};
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -977,6 +979,7 @@ fn on_page_step(
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn on_action_button(
     activate: On<Activate>,
     actions: Query<&MatchAction>,
@@ -985,6 +988,9 @@ fn on_action_button(
     mut focus: ResMut<InputFocus>,
     mut chat: ResMut<ChatState>,
     mut input: Query<(Entity, &mut EditableText), With<ChatInputBox>>,
+    roster: Option<Res<PartyRoster>>,
+    mut log: Option<ResMut<SystemMessageLog>>,
+    tables: Option<Res<Tables>>,
 ) {
     let Ok(action) = actions.get(activate.entity) else {
         return;
@@ -1021,7 +1027,16 @@ fn on_action_button(
             }
         }
         MatchAction::AutoMatch => state.dialog = MatchDialog::Auto,
-        MatchAction::Register => state.dialog = MatchDialog::Register { editing: None },
+        // A member of somebody else's party has no entry to put up
+        // [F OpenVSRO, e404152d5: CIFPartyMatch::OnRegisterButton].
+        MatchAction::Register => {
+            if roster.as_deref().is_some_and(member_of_other_party) {
+                let strings = tables.as_deref().map(|tables| &tables.ui_strings);
+                report_of(&mut log, strings, IN_PARTY, &[]);
+            } else {
+                state.dialog = MatchDialog::Register { editing: None };
+            }
+        }
         MatchAction::Modify => {
             // Snapshot before writing: the form and the entry live in the same
             // resource, so the read has to finish before the write starts.

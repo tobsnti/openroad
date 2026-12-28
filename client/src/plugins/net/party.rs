@@ -49,7 +49,7 @@ use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 /// A row of the player's `textuisystem.txt`: its key, and the English for where
 /// no textdata is loaded.
-type Text = (&'static str, &'static str);
+pub(crate) type Text = (&'static str, &'static str);
 
 const BROKEN: Text = ("UIIT_MSG_PARTY_BROKEN", "The party is dismissed.");
 const JOINED: Text = ("UIIT_MSG_PARTY_JOIN", "[%s] joined the party.");
@@ -302,7 +302,7 @@ pub fn on_party_update(
     let strings = tables.as_deref().map(|t| &t.ui_strings);
     for update in reader.read() {
         if let Some((text, name)) = roster.news(update) {
-            report_of(&mut log, strings, text, name);
+            report_of(&mut log, strings, text, &[name]);
         }
         roster.apply_update(update);
     }
@@ -379,7 +379,7 @@ pub fn send_party_actions(
         if let PartyAction::Invite(unique_id) = action {
             let player = entities.get(*unique_id);
             if let Some(name) = player.and_then(|player| names.get(player).ok()) {
-                report_of(&mut log, strings, ASKED, &name.0);
+                report_of(&mut log, strings, ASKED, &[name.0.as_str()]);
             }
         }
         info!("party: sending {action:?} (in_party={in_party})");
@@ -534,15 +534,15 @@ fn report(log: &mut Option<ResMut<SystemMessageLog>>, text: String) {
     }
 }
 
-/// The same for a text with a name in it.
-fn report_of(
+/// The same for a text with names in it, in the order its `%s` stand.
+pub(crate) fn report_of(
     log: &mut Option<ResMut<SystemMessageLog>>,
     strings: Option<&ClientUiStrings>,
     (key, english): Text,
-    name: &str,
+    names: &[&str],
 ) {
     let template = strings.map_or(english, |strings| strings.get_or(key, english));
-    report(log, format_template(template, &[name]));
+    report(log, format_template(template, names));
 }
 
 /// 0xB060 — ack for our own 0x7060. Success also carries a `u32` whose meaning

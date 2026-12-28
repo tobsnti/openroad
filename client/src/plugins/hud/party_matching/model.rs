@@ -17,7 +17,8 @@ use packets::agent::party::{
 use crate::plugins::hud::system_message::model::{
     SystemMessageClass, SystemMessageLine, SystemMessageLog,
 };
-use crate::plugins::net::party::{party_error_key, resolve_error_text, PartyRoster};
+use crate::plugins::hud::toast::{ShowToast, ToastKind};
+use crate::plugins::net::party::{party_error_key, resolve_error_text, PartyRoster, Text};
 use crate::plugins::settings::keymap::KEY_PARTY_MATCH;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
@@ -25,6 +26,41 @@ use crate::plugins::textdata::{ClientUiStrings, Tables};
 /// Rows the board draws at once — twelve `CIFPartyMatchSlot` blocks, fixed, no
 /// scrollbar behaviour behind them. Paging is the server's, via the spinner.
 pub const MATCH_ROWS: usize = 12;
+
+/// What the player reads of the board [F OpenVSRO, e404152d5: CNetProcessIn::OnPartyMatchRegistered,
+/// OnPartyMatchModified, OnPartyMatchDeleted, OnPartyMatchJoinAnswer]. There a notice over the world
+/// says these four. The English is ours, for where no textdata is loaded.
+const REGISTERED: Text = (
+    "UIIT_MSG_PARTYMATCH_RECORD_COMPLETE",
+    "Your party is on the board.",
+);
+const CHANGED: Text = (
+    "UIIT_MSG_PARTYMATCH_MODIFY_COMPLETE",
+    "Your entry is changed.",
+);
+const DELETED: Text = (
+    "UIIT_MSG_PARTYMATCH_DELETE_COMPLETE",
+    "Your entry is off the board.",
+);
+const JOINED: Text = (
+    "UIIT_MSG_PARTYMATCH_JOIN_COMPLETE_MASTER",
+    "A member joined the party.",
+);
+
+/// The lines of the party class that the dialogs say before a request goes out
+/// [F OpenVSRO, e404152d5: CIFPartyMatchRegister::OnRegisterButton, CIFPartyMatch::OnRegisterButton].
+pub const NO_TITLE: Text = (
+    "UIIT_MSG_PARTYMATCH_RECORD_ERROR_TITLE",
+    "The party needs a title.",
+);
+pub const IN_PARTY: Text = (
+    "UIIT_MSG_PARTYMATCH_JOIN_ERROR_PARTY",
+    "You are already in a party.",
+);
+
+/// The answer in 0xB06D that says the leader took the player in
+/// [F OpenVSRO, e404152d5: CNetProcessIn::OnPartyMatchJoinAnswer].
+const JOIN_ACCEPTED: u16 = 1;
 
 /// Which column the list is ordered by. The eight header cells are `CIFButton`s
 /// — they are sort buttons, and the sort they drive is ours because the wire
@@ -280,6 +316,7 @@ pub fn on_join_ack(
     mut reader: MessageReader<PartyMatchJoinAck>,
     mut state: ResMut<PartyMatchState>,
     mut log: Option<ResMut<SystemMessageLog>>,
+    mut toasts: Option<MessageWriter<ShowToast>>,
     tables: Option<Res<Tables>>,
 ) {
     let strings = tables.as_deref().map(|t| &t.ui_strings);
@@ -291,6 +328,8 @@ pub fn on_join_ack(
         if message.result != 1 {
             state.dialog = MatchDialog::None;
             report(&mut log, message.error_code, "join", strings.as_deref());
+        } else if message.join_result == Some(JOIN_ACCEPTED) {
+            notice(&mut toasts, strings, JOINED);
         }
     }
 }
@@ -350,6 +389,7 @@ pub fn on_form_acks(
     mut edited: MessageReader<PartyMatchEditedResponse>,
     mut state: ResMut<PartyMatchState>,
     mut log: Option<ResMut<SystemMessageLog>>,
+    mut toasts: Option<MessageWriter<ShowToast>>,
     mut reload: MessageWriter<ReloadMatchList>,
     tables: Option<Res<Tables>>,
 ) {
@@ -363,6 +403,7 @@ pub fn on_form_acks(
             // registration.
             state.own_listing = message.entry.as_ref().map(|entry| entry.party_number);
             reload.write(ReloadMatchList);
+            notice(&mut toasts, strings, REGISTERED);
         } else {
             report(
                 &mut log,
@@ -377,6 +418,7 @@ pub fn on_form_acks(
             state.dialog = MatchDialog::None;
             state.own_listing = message.entry.as_ref().map(|entry| entry.party_number);
             reload.write(ReloadMatchList);
+            notice(&mut toasts, strings, CHANGED);
         } else {
             report(&mut log, message.error_code, "change", strings.as_deref());
         }
@@ -388,6 +430,7 @@ pub fn on_delete_ack(
     mut reader: MessageReader<PartyMatchDeleteResponse>,
     mut state: ResMut<PartyMatchState>,
     mut log: Option<ResMut<SystemMessageLog>>,
+    mut toasts: Option<MessageWriter<ShowToast>>,
     tables: Option<Res<Tables>>,
 ) {
     let strings = tables.as_deref().map(|t| &t.ui_strings);
@@ -405,10 +448,33 @@ pub fn on_delete_ack(
                     state.own_listing = None;
                 }
             }
+            notice(&mut toasts, strings, DELETED);
         } else {
             report(&mut log, message.error_code, "deletion", strings.as_deref());
         }
     }
+}
+
+/// Tell `text` as a notice over the world, where the original does
+/// [F OpenVSRO, e404152d5: CGInterface::ShowNotificationIfNonEmpty]. The rest of the client
+/// takes a toast of the warning kind for that.
+fn notice(
+    toasts: &mut Option<MessageWriter<ShowToast>>,
+    strings: Option<&ClientUiStrings>,
+    (key, english): Text,
+) {
+    let text = strings.map_or(english, |strings| strings.get_or(key, english));
+    match toasts {
+        Some(toasts) => _ = toasts.write(ShowToast::new(ToastKind::Warning, text)),
+        None => info!("party match (headless): {text}"),
+    }
+}
+
+/// Whether the player is in a party that somebody else leads. Only when both ids are known:
+/// a refusal that is wrong is worse than none, and the server says no as well.
+pub fn member_of_other_party(roster: &PartyRoster) -> bool {
+    let ids = roster.master_join_id.zip(roster.own_join_id);
+    roster.is_active() && ids.is_some_and(|(master, own)| master != own)
 }
 
 /// Tell one failure as a system message of the party's class, when there is a log for it.
@@ -840,6 +906,65 @@ mod tests {
             app.world().resource::<PartyMatchState>().dialog,
             MatchDialog::Register { editing: None }
         );
+    }
+
+    /// What went well is a notice over the world, a refusal is a line of the party's class and no
+    /// notice, and the leader's yes is told as well.
+    #[test]
+    fn the_board_tells_what_came_of_a_request() {
+        let mut app = App::new();
+        app.init_resource::<PartyMatchState>()
+            .init_resource::<SystemMessageLog>()
+            .add_message::<PartyMatchCreationResponse>()
+            .add_message::<PartyMatchEditedResponse>()
+            .add_message::<PartyMatchDeleteResponse>()
+            .add_message::<PartyMatchJoinAck>()
+            .add_message::<ReloadMatchList>()
+            .add_message::<ShowToast>()
+            .add_systems(Update, (on_form_acks, on_delete_ack, on_join_ack));
+        let notices = |app: &mut App| {
+            let mut toasts = app.world_mut().resource_mut::<Messages<ShowToast>>();
+            toasts.drain().count()
+        };
+        let world = app.world_mut();
+        world.write_message(PartyMatchCreationResponse {
+            result: 1,
+            entry: None,
+            error_code: None,
+        });
+        world.write_message(PartyMatchJoinAck {
+            result: 1,
+            join_result: Some(JOIN_ACCEPTED),
+            error_code: None,
+        });
+        app.update();
+        assert_eq!(notices(&mut app), 2);
+        assert!(app.world().resource::<SystemMessageLog>().is_empty());
+
+        app.world_mut().write_message(PartyMatchCreationResponse {
+            result: 2,
+            entry: None,
+            error_code: Some(0x2C1B),
+        });
+        app.update();
+        assert_eq!(notices(&mut app), 0);
+        assert_eq!(app.world().resource::<SystemMessageLog>().len(), 1);
+    }
+
+    /// Nobody refuses the entry of a leader, or of a player whose party we cannot read.
+    #[test]
+    fn only_a_known_other_leader_refuses_the_entry() {
+        let party = |master, own| PartyRoster {
+            master_join_id: master,
+            own_join_id: own,
+            members: vec![PartyMemberCore::default()],
+            ..Default::default()
+        };
+        assert!(member_of_other_party(&party(Some(1), Some(2))));
+        assert!(!member_of_other_party(&party(Some(2), Some(2))));
+        assert!(!member_of_other_party(&party(None, Some(2))));
+        assert!(!member_of_other_party(&party(Some(1), None)));
+        assert!(!member_of_other_party(&PartyRoster::default()));
     }
 
     /// An empty answer clears the board. Leaving the previous page up would
