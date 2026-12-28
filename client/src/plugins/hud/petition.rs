@@ -80,6 +80,7 @@ use packets::agent::letter::LetterDeleteRequest;
 use packets::agent::pet::PetRenameRequest;
 use packets::agent::spawn_reader::GuildTag;
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::error_text::{GUILD_JOIN_REFUSED, GUILD_QUESTION_EXPIRED};
@@ -525,7 +526,7 @@ pub fn sync_petition_dialog(
 
     let text_font = TextFont {
         font: fonts.nine.clone().into(),
-        font_size: FontSize::Px(text_px(9.0, hud_scale())),
+        font_size: FontSize::Px(text_px(font_index_px(0), hud_scale())),
         ..default()
     };
     // Captured out of the button loop so the root can point Enter and Escape at
