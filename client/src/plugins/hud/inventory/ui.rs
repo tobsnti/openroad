@@ -25,7 +25,6 @@
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::render::render_resource::TextureFormat;
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
@@ -47,9 +46,7 @@ use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
 use crate::plugins::hud::inventory::avatar::{self, CostumeKind};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::out_of_reach::OutOfReach;
-use crate::plugins::hud::inventory::paperdoll::{
-    PaperDollTarget, PaperDollView, PaperDollYaw, TurnsPaperDoll,
-};
+use crate::plugins::hud::inventory::paperdoll::{Doll, TurnsPaperDoll};
 use crate::plugins::hud::inventory::tooltip;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::plate_node;
@@ -439,13 +436,7 @@ pub fn spawn_inventory_window(
     // fresh session state (mirrors spawn_mini_info's vitals reset)
     *state = InventoryState::default();
 
-    let paperdoll = images.add(Image::new_target_texture(
-        crate::plugins::hud::inventory::paperdoll::RT_W,
-        crate::plugins::hud::inventory::paperdoll::RT_H,
-        TextureFormat::Bgra8UnormSrgb,
-        None,
-    ));
-    commands.insert_resource(PaperDollTarget(paperdoll.clone()));
+    let doll = Doll::in_equipment(&mut images);
 
     let s = hud_scale();
     let window = game_window::spawn_game_window(
@@ -502,7 +493,7 @@ pub fn spawn_inventory_window(
                     spawn_tab_strip(left, &asset_server, &fonts, ui_strings);
                     spawn_inventory_panel(left, &asset_server, &fonts);
                 });
-                spawn_equipment_panel(row, &asset_server, paperdoll);
+                spawn_equipment_panel(row, &asset_server, doll);
             });
     });
 
@@ -530,7 +521,6 @@ pub fn cleanup_inventory_window(
         commands.entity(entity).despawn();
     }
     split.prompt = None;
-    commands.remove_resource::<PaperDollTarget>();
 }
 
 /// The bag page-tab strip (top-left, above the grid panel); unused tabs are
@@ -723,11 +713,7 @@ fn spawn_inventory_panel(
 
 /// Right panel: equipment frame, paper-doll view, the 13 slots and the
 /// paper-doll rotate buttons.
-fn spawn_equipment_panel(
-    root: &mut ChildSpawnerCommands,
-    asset_server: &AssetServer,
-    paperdoll: Handle<Image>,
-) {
+fn spawn_equipment_panel(root: &mut ChildSpawnerCommands, asset_server: &AssetServer, doll: Doll) {
     let s = hud_scale();
     root.spawn((
         Node {
@@ -769,16 +755,13 @@ fn spawn_equipment_panel(
             .observe(on_equip_panel_press)
             .observe(on_equip_panel_release);
         // paper-doll render target view
-        panel.spawn((
-            PaperDollView,
-            abs_node(PAPER_DOLL_RECT, s),
-            ImageNode {
-                image: paperdoll,
-                image_mode: NodeImageMode::Stretch,
-                ..default()
-            },
-            Pickable::IGNORE,
-        ));
+        let image = ImageNode {
+            image: doll.image.clone(),
+            image_mode: NodeImageMode::Stretch,
+            ..default()
+        };
+        let place = abs_node(PAPER_DOLL_RECT, s);
+        let doll = panel.spawn((doll, place, image, Pickable::IGNORE)).id();
 
         for (slot, x, y, stem) in EQUIP_SLOTS {
             // The weapon/shield placeholder textures are 56px where the rest
@@ -873,9 +856,9 @@ fn spawn_equipment_panel(
         // paper-doll rotation buttons
         let speed = TurnsPaperDoll::SPEED;
         for (rect, stem, turns) in [
-            (ROTATE_LEFT_RECT, "left", Some(TurnsPaperDoll(-speed))),
+            (ROTATE_LEFT_RECT, "left", Some(-speed)),
             (ROTATE_RESET_RECT, "reset", None),
-            (ROTATE_RIGHT_RECT, "right", Some(TurnsPaperDoll(speed))),
+            (ROTATE_RIGHT_RECT, "right", Some(speed)),
         ] {
             let style = ImageButtonStyle {
                 normal: asset_server.load(format!("{ROTATE_DIR}{stem}_button.ddj")),
@@ -895,9 +878,11 @@ fn spawn_equipment_panel(
                 style,
             ));
             match turns {
-                Some(turns) => button.insert(turns),
-                None => button.observe(|_: On<Activate>, mut yaw: ResMut<PaperDollYaw>| {
-                    yaw.0 = 0.0;
+                Some(speed) => button.insert(TurnsPaperDoll { doll, speed }),
+                None => button.observe(move |_: On<Activate>, mut dolls: Query<&mut Doll>| {
+                    if let Ok(mut doll) = dolls.get_mut(doll) {
+                        doll.yaw = 0.0;
+                    }
                 }),
             };
         }

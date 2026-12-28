@@ -31,7 +31,6 @@ impl Plugin for InventoryPlugin {
         use crate::scenes::SceneState;
 
         app.init_resource::<model::InventoryState>()
-            .init_resource::<paperdoll::PaperDollYaw>()
             .init_resource::<use_on_item::PendingItemUse>()
             .init_resource::<use_on_item::UseOnItemConfirm>()
             .init_resource::<drop_item::DropConfirm>()

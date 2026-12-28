@@ -5,10 +5,10 @@
 //! character is assembled the same data-driven way as the player and the
 //! char-select previews (body `UnloadedResource` + `PendingItemAttachment`
 //! children from the equipped items) and parked far below the world, where
-//! only the offscreen paper-doll camera (a child of the clone, rendering the
-//! PaperDoll layer into a target texture the UI samples) can see it. With no
+//! only the offscreen paper-doll camera (a child of the clone, rendering its
+//! layer into a target texture the UI samples) can see it. With no
 //! movement input the clone idles in the stand animation — the vanilla look.
-//! Its meshes are re-tagged onto the PaperDoll layer as they stream in, so
+//! Its meshes are re-tagged onto that layer as they stream in, so
 //! the main camera never renders them. The clone is rebuilt whenever the
 //! equipment slots of the player's [`Inventory`] change, and the rotate
 //! buttons orbit the camera around it.
@@ -38,8 +38,11 @@ use crate::plugins::textdata::Tables;
 use crate::util::mesh::{camera_on_mirrored, mirrored, needs_winding_reversal};
 
 const FOV: f32 = 0.5;
-/// How far the camera of a clone sees. Two clones stand further apart.
-const FAR: f32 = 120.0;
+/// Extra view height around the body box.
+const MARGIN: f32 = 1.15;
+/// Where the clone is parked, relative to the player at spawn time: far below
+/// the world so streaming meshes never flash into the main camera's view.
+const CLONE_OFFSET: Vec3 = Vec3::new(0.0, -400.0, 0.0);
 
 /// A picture of the player's character, on the UI node that shows it. The
 /// character is drawn as long as the node takes room.
@@ -48,28 +51,24 @@ pub struct Doll {
     pub image: Handle<Image>,
     /// Camera orbit angle set by the rotate buttons (radians; 0 = front).
     pub yaw: f32,
-    /// How many times as high as the body the picture is.
-    margin: f32,
-    /// Where the clone is parked, relative to the player at spawn time: far
-    /// below the world so streaming meshes never flash into the main camera's
-    /// view.
-    depth: f32,
+    /// Its clone has a layer to itself: no other camera sees it, and the
+    /// headlight of no other falls on it.
+    layer: RenderLayers,
 }
 
 impl Doll {
     pub fn in_equipment(images: &mut Assets<Image>) -> Self {
         // 2x the ~102x300 UI slot, aspect preserved
-        Self::new(images, (204, 600), 1.15, 400.0)
+        Self::new(images, (204, 600), CameraLayers::PaperDoll)
     }
 
-    fn new(images: &mut Assets<Image>, size: (u32, u32), margin: f32, depth: f32) -> Self {
+    fn new(images: &mut Assets<Image>, size: (u32, u32), layer: CameraLayers) -> Self {
         let format = TextureFormat::Bgra8UnormSrgb;
         let image = Image::new_target_texture(size.0, size.1, format, None);
         Self {
             image: images.add(image),
             yaw: 0.0,
-            margin,
-            depth,
+            layer: RenderLayers::layer(layer.into()),
         }
     }
 }
@@ -167,16 +166,15 @@ pub fn maintain_paperdoll_clone(
         let equipment = equipment.clone();
         let clone = PaperDollClone { doll, equipment };
         let body = (body, BodyShape(stats.scale));
-        let place = player_transform.translation - Vec3::Y * look.depth;
-        let picture = RenderTarget::from(look.image.clone());
+        let place = player_transform.translation + CLONE_OFFSET;
         spawn_clone(
             &mut commands,
             &asset_server,
             &tables,
+            look,
             clone,
             body,
             place,
-            picture,
         );
     }
 }
@@ -185,10 +183,10 @@ fn spawn_clone(
     commands: &mut Commands,
     asset_server: &AssetServer,
     tables: &Tables,
+    doll: &Doll,
     clone: PaperDollClone,
     (body, shape): (&CharacterDataRow, BodyShape),
     place: Vec3,
-    picture: RenderTarget,
 ) {
     // Mirrored like the body it echoes (`util::mesh`). Without this the doll
     // renders the opposite handedness to the character standing next to it and
@@ -235,14 +233,14 @@ fn spawn_clone(
                 is_active: false,
                 ..default()
             },
-            picture,
+            RenderTarget::from(doll.image.clone()),
             Projection::Perspective(PerspectiveProjection {
                 fov: FOV,
                 near: 0.5,
-                far: FAR,
+                far: 120.0,
                 ..default()
             }),
-            RenderLayers::layer(CameraLayers::PaperDoll.into()),
+            doll.layer.clone(),
             PaperDollAim::default(),
             Transform::default(),
             AmbientLight {
@@ -259,7 +257,7 @@ fn spawn_clone(
             illuminance: 3_000.0,
             ..default()
         },
-        RenderLayers::layer(CameraLayers::PaperDoll.into()),
+        doll.layer.clone(),
         ChildOf(camera),
     ));
     debug!(
@@ -298,11 +296,12 @@ pub fn mark_dressed_paperdoll(
     }
 }
 
-/// Move every clone mesh onto the PaperDoll layer (exclusively) as it streams
+/// Move every clone mesh onto the layer of its doll (exclusively) as it streams
 /// in, hiding the clone from the main camera.
 #[allow(clippy::type_complexity)]
 pub fn tag_paperdoll_meshes(
-    clones: Query<Entity, With<PaperDollClone>>,
+    dolls: Query<&Doll>,
+    clones: Query<(Entity, &PaperDollClone)>,
     children: Query<&Children>,
     // instanced effect particles (item glows) render by layer too
     meshes: Query<
@@ -314,13 +313,15 @@ pub fn tag_paperdoll_meshes(
     >,
     mut commands: Commands,
 ) {
-    let doll_layer = RenderLayers::layer(CameraLayers::PaperDoll.into());
-    for root in clones.iter() {
+    for (root, clone) in clones.iter() {
+        let Ok(doll) = dolls.get(clone.doll) else {
+            continue;
+        };
         for entity in children.iter_descendants(root) {
             match meshes.get(entity) {
-                Ok(Some(layers)) if *layers == doll_layer => {}
+                Ok(Some(layers)) if *layers == doll.layer => {}
                 Ok(_) => {
-                    commands.entity(entity).insert(doll_layer.clone());
+                    commands.entity(entity).insert(doll.layer.clone());
                 }
                 Err(_) => {}
             }
@@ -395,7 +396,7 @@ pub fn aim_paperdoll_camera(
             let height = (max.y - min.y).max(0.2);
             aim.signature = signature;
             aim.focus = Vec3::from((min + max) * 0.5);
-            aim.distance = height * doll.margin * 0.5 / (FOV * 0.5).tan();
+            aim.distance = height * MARGIN * 0.5 / (FOV * 0.5).tan();
         }
 
         // orbit pose: in front of the body (it faces -Z), rotated by yaw. The body
