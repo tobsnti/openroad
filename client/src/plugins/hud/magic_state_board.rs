@@ -10,9 +10,9 @@
 //! the `icon/StateOdd/` status set. The board rebuilds when the buff/debuff
 //! set changes and the gauge widths track their timers every frame.
 //!
-//! Sources today are the player's [`ActiveBuffs`] component and the
-//! [`Stunned`]/[`Frozen`] status components — item-granted buffs have no
-//! item-use pipeline yet.
+//! Sources today are the player's [`ActiveBuffs`] component, the
+//! [`Stunned`]/[`Frozen`] status components and its [`AcademyPoints`] —
+//! item-granted buffs have no item-use pipeline yet.
 //!
 //! Two visuals here are openroad conventions with no counterpart in the data:
 //! the `GlobalZIndex` (the resinfo grammar has no z-order key) and the slot /
@@ -27,11 +27,13 @@ use packets::agent::prelude::{
 };
 
 use crate::net::out::NetOut;
+use crate::plugins::hud::academy::points as academy;
 use crate::plugins::hud::consignment::model::Consignment;
 use crate::plugins::hud::consignment::ui::icon;
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::net::academy::savings::{AcademyPoints, PointsFrom};
 use crate::plugins::net::entities::EntityAilments;
 use crate::plugins::net::job::OwnTrade;
 use crate::plugins::player::Player;
@@ -77,6 +79,8 @@ pub enum GaugeSource {
     SafeTrade,
     /// The ticket for better terms of the consignment (0x3530).
     ConsignmentTicket,
+    /// Points of the player's academy.
+    Academy(PointsFrom),
 }
 
 /// A hoverable board icon (feeds the skill tooltip; buffs also cancel on
@@ -96,6 +100,7 @@ pub struct BoardSignature {
     safe_trade: bool,
     /// By its item.
     consignment_ticket: Option<u32>,
+    academy: Vec<PointsFrom>,
 }
 
 pub fn cleanup_magic_state_board(
@@ -113,7 +118,12 @@ pub fn update_magic_state_board(
     stunned: Query<(), (With<Stunned>, With<Player>)>,
     frozen: Query<(), (With<Frozen>, With<Player>)>,
     ailing: Query<&EntityAilments, With<Player>>,
-    (trade, consignment, tables): (Res<OwnTrade>, Res<Consignment>, Res<Tables>),
+    (trade, consignment, points, tables): (
+        Res<OwnTrade>,
+        Res<Consignment>,
+        Res<AcademyPoints>,
+        Res<Tables>,
+    ),
     roots: Query<Entity, With<MagicStateBoardRoot>>,
     cam_query: Query<Entity, With<Camera2d>>,
     asset_server: Res<AssetServer>,
@@ -137,6 +147,7 @@ pub fn update_magic_state_board(
         ailments: ailing.single().map(|a| a.0 .0).unwrap_or(0),
         safe_trade: trade.is_safe,
         consignment_ticket: consignment.ticket.map(|ticket| ticket.ref_id),
+        academy: points.0.iter().map(|points| points.from).collect(),
     };
     let root = roots.single().ok();
     if root.is_some() && *signature == current {
@@ -179,6 +190,10 @@ pub fn update_magic_state_board(
     if let Some(ref_id) = current.consignment_ticket.filter(|_| slots.len() < SLOTS) {
         let icon = icon(&tables, ref_id);
         slots.push((slots.len(), 0.0, icon, GaugeSource::ConsignmentTicket));
+    }
+    for &from in current.academy.iter().take(SLOTS - slots.len()) {
+        let icon = Some(academy::icon(from).into());
+        slots.push((slots.len(), 0.0, icon, GaugeSource::Academy(from)));
     }
     let mut curse = 0;
     if current.stunned {
@@ -233,6 +248,9 @@ pub fn update_magic_state_board(
                     BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.55)),
                 ));
                 slot.observe(on_buff_press);
+                if source == GaugeSource::Academy(PointsFrom::Savings) {
+                    slot.observe(academy::on_savings_press);
+                }
                 if let Some(icon) = icon {
                     slot.insert(ImageNode {
                         image: asset_server.load(icon),
@@ -339,6 +357,8 @@ pub fn update_state_gauges(
     stunned: Query<&Stunned, With<Player>>,
     frozen: Query<&Frozen, With<Player>>,
     consignment: Res<Consignment>,
+    points: Res<AcademyPoints>,
+    time: Res<Time>,
     mut gauges: Query<(&GaugeSource, &mut Node)>,
 ) {
     for (source, mut node) in gauges.iter_mut() {
@@ -355,6 +375,9 @@ pub fn update_state_gauges(
             // there is no fraction to draw. Empty rather than full: a
             // permanently-full bar would read as "just applied, forever".
             GaugeSource::Ailment(_) | GaugeSource::SafeTrade => None,
+            GaugeSource::Academy(from) => points
+                .get(*from)
+                .map(|points| points.part_left(time.elapsed())),
         }
         .unwrap_or(0.0);
         // Drives the crop node (`gauge_crop_node`), never the art node.
@@ -449,6 +472,7 @@ impl Plugin for MagicStateBoardPlugin {
 
         app.init_resource::<OwnTrade>()
             .init_resource::<Consignment>()
+            .init_resource::<AcademyPoints>()
             .add_systems(OnExit(SceneState::GameWorld), cleanup_magic_state_board)
             .add_systems(OnExit(SceneState::Skills), cleanup_magic_state_board)
             // buff/debuff board: only where the skills sim runs (GameWorld +

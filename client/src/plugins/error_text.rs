@@ -1692,6 +1692,12 @@ const ACADEMY: &[ErrorRow] = &[
         fallback: "You have no notes.",
     },
     ErrorRow {
+        code: 0x681A,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_GRADUATION_LEVER",
+        fallback: "Your level does not meet the required level for graduation.",
+    },
+    ErrorRow {
         code: 0x681C,
         shown: Shown::Line,
         key: "UIIT_MSG_TC_ERROR_NOT_OPEN_7D",
@@ -1726,6 +1732,12 @@ const ACADEMY: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_TC_ERROR_NOT_OUT_24T",
         fallback: "Leaving the Academy is not allowed for 24 hours after registration.",
+    },
+    ErrorRow {
+        code: 0x6822,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_POSIBLE_41L",
+        fallback: "Forced graduation is possible from level 41.",
     },
     ErrorRow {
         code: 0x6828,

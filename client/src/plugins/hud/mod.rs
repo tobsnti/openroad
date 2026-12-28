@@ -21,7 +21,6 @@
 //! together).
 
 pub mod academy;
-pub mod academy_appraisal;
 pub mod action;
 pub mod alchemy;
 pub mod appearance_change;
@@ -142,7 +141,6 @@ impl Plugin for HudPlugin {
         // the next one rather than growing.
         app.add_plugins((
             (
-                academy_appraisal::AcademyAppraisalPlugin,
                 action::ActionPlugin,
                 alchemy::AlchemyPlugin,
                 appearance_change::AppearanceChangePlugin,
