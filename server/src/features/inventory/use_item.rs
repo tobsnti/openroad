@@ -14,6 +14,7 @@ use packets::Packet;
 
 use crate::features::movement::api::{motion, Motion};
 use crate::features::travel::api::{self as travel, Destination};
+use crate::layer::Layer;
 use crate::outfit::worn_suit;
 use crate::registrar::{ItemUse, Phases, Registrar};
 use crate::store::{Item, BAG_START};
@@ -46,6 +47,28 @@ const HAS_TRANSPORT: u16 = 0x185E;
 /// The refusal of the scroll to the thieves' den for who does not wear the suit
 /// of a thief [F OpenVSRO, e404152d5].
 const NO_THIEF: u16 = 0x186A;
+
+/// The refusal of the reverse return scroll in a copy of a world, which no scroll leads back
+/// from [F OpenVSRO, e404152d5].
+const IN_A_COPY: u16 = 0x18F5;
+
+/// The refusals of the reverse return scroll for who has no place that it last returned from,
+/// or none where it last died [F OpenVSRO, e404152d5].
+const NO_RETURN_PLACE: u16 = 0x1885;
+const NO_DEATH_PLACE: u16 = 0x1886;
+
+/// The refusal of the reverse return scroll for a place that the client names and the server
+/// does not know. The client names the map's own places by 7, which this server does not
+/// carry out [F OpenVSRO, e404152d5].
+const NO_SUCH_PLACE: u16 = 2;
+
+/// The TypeIDs of the reverse return scroll.
+const REVERSE: (u32, u32, u32, u32) = (3, 3, 3, 3);
+
+/// What the client names behind the reverse return scroll: the place where its reader last
+/// returned from, or where it last died [F OpenVSRO, e404152d5].
+const LAST_RETURN: u32 = 2;
+const LAST_DEATH: u32 = 3;
 
 /// The dead use no item but one, the scroll that raises them ([`RAISES`])
 /// [F OpenVSRO, e404152d5].
@@ -134,6 +157,31 @@ fn leads_to(world: &World, uid: u32, den: Option<&str>) -> Result<Destination, u
     }
 }
 
+/// Where the reverse return scroll leads that the character `uid` reads, by what its client
+/// names behind it (`named`): the place it kept where it last returned from, or where it last
+/// died. Unlike a plain return scroll, this one keeps no place for the way.
+fn leads_back(world: &World, uid: u32, named: Option<u32>) -> Result<Destination, u16> {
+    let player = world.player(uid).ok_or(NOT_IN_BAG)?;
+    let character = &player.character;
+    if character.position.layer != Layer::SHARED {
+        return Err(IN_A_COPY);
+    }
+    if world.cargo(uid).is_some() {
+        return Err(HAS_TRANSPORT);
+    }
+    match named {
+        Some(LAST_RETURN) => character
+            .returned_from
+            .map(Destination::Kept)
+            .ok_or(NO_RETURN_PLACE),
+        Some(LAST_DEATH) => character
+            .died_at
+            .map(Destination::Kept)
+            .ok_or(NO_DEATH_PLACE),
+        _ => Err(NO_SUCH_PLACE),
+    }
+}
+
 /// Takes one from the stack in `slot` of `uid`'s bag if its module lets it be
 /// used now, or if it is a return scroll that the character may read: the item's
 /// ref, what is left, the slot emptied at 0, and what it does; or the code of the
@@ -152,12 +200,14 @@ fn take(world: &mut World, uid: u32, slot: u8, on: Option<u32>) -> Result<(u32, 
         return Err(DEAD);
     }
     let den = row.and_then(|row| row.den_gate());
+    let reverse = row.and_then(|row| row.type_ids()) == Some(REVERSE);
     let scroll = row
-        .filter(|row| row.is_return_scroll() || den.is_some())
+        .filter(|row| row.is_return_scroll() || den.is_some() || reverse)
         .and_then(|row| u64::try_from(row.param(1)?).ok());
     let usage = match scroll {
         Some(_) if motion(world, uid) == Motion::Sits => return Err(SITS),
         Some(_) if travel::scroll_works(world, uid) => return Err(SCROLL_WORKS),
+        Some(ms) if reverse => Use::Scroll(ms, leads_back(world, uid, on)?),
         Some(ms) => Use::Scroll(ms, leads_to(world, uid, den)?),
         None => match world.item_use(ref_id).ok_or(CANNOT_BE_USED)? {
             ItemUse::Up { may, used } => {
