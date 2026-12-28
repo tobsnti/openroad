@@ -24,16 +24,14 @@ use packets::agent::character_data::InventoryItem;
 use packets::agent::ingame::ExchangeInviteResponse;
 
 use packets::agent::exchange::{
-    ExchangeApproveResponse, ExchangeCanceled, ExchangeCompleted, ExchangeConfirmResponse,
-    ExchangeExitResponse, ExchangeGoldUpdate, ExchangeItemsUpdate, ExchangePlayerConfirmed,
-    ExchangeStarted, StagedItem,
+    ExchangeApproveResponse, ExchangeCanceled, ExchangeConfirmResponse, ExchangeExitResponse,
+    ExchangeGoldUpdate, ExchangeItemsUpdate, ExchangeStarted, StagedItem,
 };
 use packets::agent::inventory::{InventoryOperationResponse, InventoryOperationResult};
 
 use crate::plugins::error_text::Refusal;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
-use crate::plugins::player::Player;
-use crate::plugins::textdata::Tables;
+use crate::plugins::textdata::ClientItemData;
 
 /// Slots per side. `ifexchange.txt` declares 12 per pane (ids 100-111 and
 /// 200-211); the 0x308C capacity-12 assumption in `docs/re/systems/exchange.md`
@@ -112,54 +110,47 @@ impl ExchangeSession {
     }
 }
 
-/// Open the trade against `partner`, unless it is already open: a server may
-/// announce one trade on both 0xB081 and 0x3085 (ours did), and the second
-/// must not wipe what the first opened.
-fn open_trade(state: &mut ExchangeState, partner: u32) {
-    if state.session.as_ref().map(|s| s.partner_unique_id) != Some(partner) {
-        state.session = Some(ExchangeSession::new(partner));
+/// The transitions, one per packet. They are pure, so a test needs no app
+/// (KONZEPT/06 §6.4.1); what the state cannot do itself, telling a refusal and
+/// settling the bag, they hand back to `super::net`, which reads the packets.
+impl ExchangeState {
+    /// Open the trade against `partner`, unless it is already open: a server
+    /// may announce one trade on both 0xB081 and 0x3085 (ours did), and the
+    /// second must not wipe what the first opened.
+    fn open_trade(&mut self, partner: u32) {
+        if self.session.as_ref().map(|s| s.partner_unique_id) != Some(partner) {
+            self.session = Some(ExchangeSession::new(partner));
+        }
     }
-}
 
-/// 0x3085 — the trade opened against `partner_unique_id` (the target's side).
-pub fn on_exchange_started(
-    mut reader: MessageReader<ExchangeStarted>,
-    mut state: ResMut<ExchangeState>,
-) {
-    for msg in reader.read() {
+    /// 0x3085 — the trade opened against `partner_unique_id` (the target's side).
+    pub fn apply_started(&mut self, msg: &ExchangeStarted) {
         info!(
             "exchange: started with partner {} (0x3085)",
             msg.partner_unique_id
         );
-        open_trade(&mut state, msg.partner_unique_id);
+        self.open_trade(msg.partner_unique_id);
     }
-}
 
-/// 0x308C — the offer of one side, replaced wholesale. The list of our own side
-/// also says where each item lies in our bag.
-pub fn on_items(
-    mut reader: MessageReader<ExchangeItemsUpdate>,
-    tables: Res<Tables>,
-    mut state: ResMut<ExchangeState>,
-) {
-    let item_data = &tables.item_data;
-    for msg in reader.read() {
-        let Some(session) = state.session.as_mut() else {
+    /// 0x308C — the offer of one side, replaced wholesale. The list of our own
+    /// side also says where each item lies in our bag.
+    pub fn apply_items(&mut self, msg: &ExchangeItemsUpdate, item_data: &ClientItemData) {
+        let Some(session) = self.session.as_mut() else {
             warn!("exchange: 0x308C with no open trade — ignored");
-            continue;
+            return;
         };
         if msg.player_unique_id != session.partner_unique_id {
-            match msg.own_items(&*item_data) {
+            match msg.own_items(item_data) {
                 Some(items) => session.own_items = items,
                 None => warn!("exchange: could not decode our own offer — pane left unchanged"),
             }
-            continue;
+            return;
         }
-        let Some(items) = msg.items(&*item_data) else {
+        let Some(items) = msg.items(item_data) else {
             // A partial list would misrepresent what the peer is offering, so
             // the accessor returns None rather than a prefix.
             warn!("exchange: could not decode the partner's staged items — pane left unchanged");
-            continue;
+            return;
         };
         if items.len() > EXCHANGE_SLOTS {
             // The 12-slot capacity is [S], inferred from the window grid
@@ -177,18 +168,13 @@ pub fn on_items(
         debug!("exchange: partner staged {} item(s)", items.len());
         session.partner_items = items;
     }
-}
 
-/// 0x3089 — the partner's staged gold. Its item form changes nothing here:
-/// the partner's pane is replaced wholesale by 0x308C.
-pub fn on_partner_gold(
-    mut reader: MessageReader<ExchangeGoldUpdate>,
-    mut state: ResMut<ExchangeState>,
-) {
-    for msg in reader.read() {
-        let Some(session) = state.session.as_mut() else {
+    /// 0x3089 — the partner's staged gold. Its item form changes nothing here:
+    /// the partner's pane is replaced wholesale by 0x308C.
+    pub fn apply_partner_gold(&mut self, msg: &ExchangeGoldUpdate) {
+        let Some(session) = self.session.as_mut() else {
             warn!("exchange: 0x3089 with no open trade — ignored");
-            continue;
+            return;
         };
         match msg {
             ExchangeGoldUpdate::Gold(gold) => {
@@ -198,111 +184,122 @@ pub fn on_partner_gold(
             other => debug!("exchange: 0x3089 {other:?} — no gold"),
         }
     }
-}
 
-/// 0xB034 op 13 — our own staged gold. A refusal is told by
-/// `inventory::model::on_inventory_operation_response`.
-pub fn on_own_gold(
-    mut reader: MessageReader<InventoryOperationResponse>,
-    mut state: ResMut<ExchangeState>,
-) {
-    for msg in reader.read() {
+    /// 0xB034 op 13 — our own staged gold. A refusal is told by
+    /// `inventory::model::on_inventory_operation_response`.
+    pub fn apply_own_gold(&mut self, msg: &InventoryOperationResponse) {
         let Some(InventoryOperationResult::InventoryGoldToExchange { amount }) = msg.operation
         else {
-            continue;
+            return;
         };
-        if let Some(session) = state.session.as_mut() {
+        if let Some(session) = self.session.as_mut() {
             session.own_gold = amount;
         }
     }
-}
 
-/// 0x3086 — the partner locked their offer.
-pub fn on_partner_confirmed(
-    mut reader: MessageReader<ExchangePlayerConfirmed>,
-    mut state: ResMut<ExchangeState>,
-) {
-    for _ in reader.read() {
-        let Some(session) = state.session.as_mut() else {
-            continue;
+    /// 0x3086 — the partner locked their offer.
+    pub fn apply_partner_confirmed(&mut self) {
+        let Some(session) = self.session.as_mut() else {
+            return;
         };
         info!("exchange: partner confirmed (0x3086)");
         session.partner_confirmed = true;
     }
-}
 
-/// 0xB082 — ack for our confirm. Only a successful ack locks our side; a
-/// refusal must leave the window editable, or the player is stuck.
-pub fn on_confirm_response(
-    mut reader: MessageReader<ExchangeConfirmResponse>,
-    mut state: ResMut<ExchangeState>,
-    mut refusals: MessageWriter<Refusal>,
-) {
-    for msg in reader.read() {
-        let Some(session) = state.session.as_mut() else {
-            continue;
-        };
+    /// 0xB082 — ack for our confirm. Only a successful ack locks our side; a
+    /// refusal must leave the window editable, or the player is stuck.
+    pub fn apply_confirm_response(&mut self, msg: &ExchangeConfirmResponse) -> Option<Refusal> {
+        let session = self.session.as_mut()?;
         if msg.result == 1 {
             info!("exchange: our offer is locked (0xB082)");
             session.own_confirmed = true;
-        } else {
-            warn!(
-                "exchange: confirm refused (0xB082 code {:?})",
-                msg.error_code
-            );
-            refusals.write_batch(msg.error_code.map(Refusal::ItemOperation));
+            return None;
         }
+        warn!(
+            "exchange: confirm refused (0xB082 code {:?})",
+            msg.error_code
+        );
+        msg.error_code.map(Refusal::ItemOperation)
     }
-}
 
-/// 0xB083 — ack for our approve.
-pub fn on_approve_response(
-    mut reader: MessageReader<ExchangeApproveResponse>,
-    mut state: ResMut<ExchangeState>,
-    mut refusals: MessageWriter<Refusal>,
-) {
-    for msg in reader.read() {
-        let Some(session) = state.session.as_mut() else {
-            continue;
-        };
+    /// 0xB083 — ack for our approve.
+    pub fn apply_approve_response(&mut self, msg: &ExchangeApproveResponse) -> Option<Refusal> {
+        let session = self.session.as_mut()?;
         if msg.result == 1 {
             info!("exchange: approved, waiting for the partner (0xB083)");
             session.own_approved = true;
-        } else {
-            warn!(
-                "exchange: approve refused (0xB083 code {:?})",
-                msg.error_code
-            );
-            refusals.write_batch(msg.error_code.map(Refusal::ItemOperation));
+            return None;
         }
+        warn!(
+            "exchange: approve refused (0xB083 code {:?})",
+            msg.error_code
+        );
+        msg.error_code.map(Refusal::ItemOperation)
     }
-}
 
-/// 0x3087 — the trade went through. The client applies the transfer locally
-/// ([`settle`]).
-///
-/// Gold is deliberately **not** touched here. The server sends the
-/// authoritative new total separately (0x304E), and applying the staged
-/// amounts on top of it double-counts — the same trap that made a storage
-/// deposit read as twice the gold until a relog (see
-/// `hud/storage/model.rs::on_storage_response`).
-pub fn on_exchange_completed(
-    mut reader: MessageReader<ExchangeCompleted>,
-    mut state: ResMut<ExchangeState>,
-    mut inventories: Query<&mut Inventory, With<Player>>,
-) {
-    for _ in reader.read() {
-        let Some(session) = state.session.take() else {
-            continue;
-        };
+    /// 0x3087 — the trade went through, and the trade it closes comes back for
+    /// the client to apply the transfer locally ([`settle`]).
+    ///
+    /// Gold is deliberately **not** touched here. The server sends the
+    /// authoritative new total separately (0x304E), and applying the staged
+    /// amounts on top of it double-counts — the same trap that made a storage
+    /// deposit read as twice the gold until a relog (see
+    /// `hud/storage/model.rs::on_storage_response`).
+    pub fn apply_completed(&mut self) -> Option<ExchangeSession> {
+        let session = self.session.take()?;
         info!(
             "exchange: completed (0x3087) — {} item(s) in, {} out",
             session.partner_items.len(),
             session.own_items.len()
         );
-        for mut inventory in inventories.iter_mut() {
-            if !settle(&mut inventory, &session) {
-                warn!("exchange: no free bag slot for a traded item — relog to resync");
+        Some(session)
+    }
+
+    /// 0x3088 — the trade was called off by the peer or the server. The code
+    /// says which.
+    pub fn apply_canceled(&mut self, msg: &ExchangeCanceled) -> Option<Refusal> {
+        if self.session.take().is_some() {
+            info!("exchange: cancelled (0x3088, reason {:?})", msg.code);
+        }
+        msg.code.map(Refusal::ItemOperation)
+    }
+
+    /// 0xB084 — ack for our exit. The window closes on the ack, not on the
+    /// click, so a refused exit keeps the trade visible instead of desyncing us
+    /// from a trade the server still considers open.
+    pub fn apply_exit_response(&mut self, msg: &ExchangeExitResponse) -> Option<Refusal> {
+        if msg.result != 1 {
+            warn!(
+                "exchange: exit refused (0xB084 code {:?}) — window stays open",
+                msg.error_code
+            );
+            return msg.error_code.map(Refusal::ItemOperation);
+        }
+        if self.session.take().is_some() {
+            info!("exchange: exited (0xB084)");
+        }
+        None
+    }
+
+    /// 0xB081 — the inviter's side of our own 0x7081.
+    ///
+    /// `Accepted` opens the trade: a vSRO server sends the inviter no 0x3085
+    /// (see [`ExchangeInviteResponse`]). A refusal is told as every other of
+    /// the trade.
+    pub fn apply_invite_response(&mut self, msg: &ExchangeInviteResponse) -> Option<Refusal> {
+        match msg {
+            ExchangeInviteResponse::Accepted { unique_id } => {
+                info!("exchange: {unique_id} accepted, trade open (0xB081)");
+                self.open_trade(*unique_id);
+                None
+            }
+            ExchangeInviteResponse::Refused { error } => {
+                warn!("exchange: invite refused (0xB081 code {error:#06x})");
+                Some(Refusal::ItemOperation(*error))
+            }
+            ExchangeInviteResponse::Other(result) => {
+                warn!("exchange: invite answered with result {result} and no code (0xB081)");
+                None
             }
         }
     }
@@ -313,7 +310,7 @@ pub fn on_exchange_completed(
 /// free before the trade: the slots ours leave stay empty. The vSRO server
 /// placed the items of both traders of 2026-08-20 so (their 0x3013 before and
 /// after) `[V capture, peer vSRO]`. Whether every item had room.
-fn settle(inventory: &mut Inventory, session: &ExchangeSession) -> bool {
+pub(super) fn settle(inventory: &mut Inventory, session: &ExchangeSession) -> bool {
     let free: Vec<u8> = (BAG_FIRST_SLOT..inventory.size())
         .filter(|slot| inventory.get(*slot).is_none())
         .collect();
@@ -328,78 +325,17 @@ fn settle(inventory: &mut Inventory, session: &ExchangeSession) -> bool {
     session.partner_items.len() <= free.len()
 }
 
-/// 0x3088 — the trade was called off by the peer or the server. The code says
-/// which.
-pub fn on_exchange_canceled(
-    mut reader: MessageReader<ExchangeCanceled>,
-    mut state: ResMut<ExchangeState>,
-    mut refusals: MessageWriter<Refusal>,
-) {
-    for msg in reader.read() {
-        refusals.write_batch(msg.code.map(Refusal::ItemOperation));
-        if state.session.take().is_some() {
-            info!("exchange: cancelled (0x3088, reason {:?})", msg.code);
-        }
-    }
-}
-
-/// 0xB084 — ack for our exit. The window closes on the ack, not on the click,
-/// so a refused exit keeps the trade visible instead of desyncing us from a
-/// trade the server still considers open.
-pub fn on_exit_response(
-    mut reader: MessageReader<ExchangeExitResponse>,
-    mut state: ResMut<ExchangeState>,
-    mut refusals: MessageWriter<Refusal>,
-) {
-    for msg in reader.read() {
-        if msg.result != 1 {
-            warn!(
-                "exchange: exit refused (0xB084 code {:?}) — window stays open",
-                msg.error_code
-            );
-            refusals.write_batch(msg.error_code.map(Refusal::ItemOperation));
-            continue;
-        }
-        if state.session.take().is_some() {
-            info!("exchange: exited (0xB084)");
-        }
-    }
-}
-
-/// 0xB081 — the inviter's side of our own 0x7081.
-///
-/// `Accepted` opens the trade: a vSRO server sends the inviter no 0x3085 (see
-/// [`ExchangeInviteResponse`]). A refusal is told as every other of the trade.
-pub fn on_invite_response(
-    mut reader: MessageReader<ExchangeInviteResponse>,
-    mut state: ResMut<ExchangeState>,
-    mut refusals: MessageWriter<Refusal>,
-) {
-    for msg in reader.read() {
-        match msg {
-            ExchangeInviteResponse::Accepted { unique_id } => {
-                info!("exchange: {unique_id} accepted, trade open (0xB081)");
-                open_trade(&mut state, *unique_id);
-            }
-            ExchangeInviteResponse::Refused { error } => {
-                warn!("exchange: invite refused (0xB081 code {error:#06x})");
-                refusals.write(Refusal::ItemOperation(*error));
-            }
-            ExchangeInviteResponse::Other(result) => {
-                warn!("exchange: invite answered with result {result} and no code (0xB081)");
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod test {
     use std::collections::HashMap;
 
     use super::*;
     use crate::assets::textdata::itemdata::ItemData;
+    use crate::features::exchange::net::{
+        on_exchange_canceled, on_exchange_started, on_invite_response, on_items, on_own_gold,
+    };
     use crate::plugins::error_text::refusals_told;
-    use crate::plugins::textdata::ClientItemData;
+    use crate::plugins::textdata::Tables;
     use packets::agent::character_data::{ItemTypeData, RentInfo};
 
     pub fn item(slot: u8, ref_id: u32) -> InventoryItem {
