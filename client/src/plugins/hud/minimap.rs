@@ -1294,7 +1294,16 @@ pub fn update_minimap_marker_signs(
 
 #[cfg(test)]
 mod tests {
+    use bevy::ui::{ComputedNode, UiGlobalTransform};
+    use sro_layout::preprocess::Defines;
+    use sro_layout::resinfo::DEFINE_FILE;
+    use sro_layout::tree::{read_resinfo, Art};
+    use sro_textdata::decode_textdata;
+
     use super::*;
+    use crate::assets::resinfo::interface_text::InterfaceText;
+    use crate::plugins::hud::layout::media_path;
+    use crate::plugins::hud::window_smoke::layout_app;
 
     /// EP-14.4: a member inside the hole is a dot at their true offset; one
     /// outside is the arrow, clamped to the rim on the same bearing. The
@@ -1537,6 +1546,248 @@ mod tests {
             dcy,
             DOT_SIZE
         ));
+    }
+
+    /// Where the register puts the window in these tests: x, y, width, height.
+    const PLACE: [i32; 4] = [900, 10, 120, 160];
+    /// The frame's art as the data spells a path.
+    const FRAME_ART: &str = r"interface\\minimap\\mm_window.ddj";
+
+    /// The player's file is not here: this is the window of `ifminimap.txt` by the
+    /// names the code finds its controls with, topmost first like the file, at
+    /// places of our own. The readouts are centred like the data's.
+    fn minimap_file() -> InterfaceText {
+        let block = |name: &str, class: &str, id: i32, keys: &str| {
+            format!(
+                "{name}:{class}\n{{\nID=INTEGER,\"{id}\"\nRect=RECT,\"0,0,100,12\"\n{keys}\n}}\n"
+            )
+        };
+        let art = |file: &str| format!("DDJ=STRING,\"interface\\\\minimap\\\\{file}\"");
+        let centred = "HAlign=INTEGER,\"1\"";
+        let blocks = [
+            block(FLOOR_INFO, "CIFStatic", 1, &art("mm_dungeonfloor.ddj")),
+            block(MAP_BUTTON, "CIFButton", 2, &art("mm_map_button.ddj")),
+            block(POS_Y, "CIFStatic", 3, centred),
+            block(POS_X, "CIFStatic", 4, centred),
+            block(AREA_NAME, "CIFStatic", 5, centred),
+            block(ZOOM_OUT, "CIFButton", 6, &art("mm_zoomout.ddj")),
+            block(ZOOM_IN, "CIFButton", 7, &art("mm_zoomin.ddj")),
+            block(ALPHA, "CIFStatic", 8, &art("mm_alpha.ddj")),
+        ]
+        .concat();
+        let text = format!("Section = Create,\"0\",\"0\"\n{{\n{blocks}}}");
+        InterfaceText::from(text.lines().map(str::to_string).collect::<Vec<_>>())
+    }
+
+    /// The register's block of the window: where it stands and what its frame is.
+    fn register_file() -> InterfaceText {
+        let [x, y, w, h] = PLACE;
+        let text = format!(
+            "Section = Create,\"0\",\"0\"\n{{\n{REGISTER_ENTRY}:CIFMinimap\n{{\nID=INTEGER,\"10\"\n\
+             Rect=RECT,\"{x},{y},{w},{h}\"\nDDJ=STRING,\"{FRAME_ART}\"\n}}\n}}"
+        );
+        InterfaceText::from(text.lines().map(str::to_string).collect::<Vec<_>>())
+    }
+
+    /// Put `text` in the place of the player's own `file`, which the minimap has asked for.
+    fn plant(app: &mut App, file: &str, text: InterfaceText) {
+        let handle = app
+            .world()
+            .resource::<AssetServer>()
+            .get_handle::<InterfaceTextAsset>(format!("media://resinfo/{file}"))
+            .expect("the minimap asks for its file");
+        app.world_mut()
+            .resource_mut::<Assets<InterfaceTextAsset>>()
+            .insert(&handle, text.into())
+            .expect("the handle is alive");
+    }
+
+    /// The minimap on a screen, built from the two files above: the first frame
+    /// asks for them, the second builds the window.
+    fn minimap_app() -> App {
+        let (mut app, _) = layout_app(UVec2::new(800, 600));
+        app.init_asset::<InterfaceTextAsset>()
+            .init_resource::<HudLayouts>()
+            .init_resource::<MinimapState>()
+            .init_resource::<Tables>()
+            .insert_resource(FontAssets {
+                one: default(),
+                two: default(),
+                three: default(),
+                nine: default(),
+            })
+            .add_systems(Startup, spawn_minimap)
+            .add_systems(Update, build_minimap);
+        app.update();
+        plant(&mut app, MINIMAP_FILE, minimap_file());
+        plant(&mut app, REGISTER_FILE, register_file());
+        app.update();
+        app
+    }
+
+    fn named(world: &mut World, name: &str) -> Entity {
+        let mut all = world.query::<(Entity, &Name)>();
+        let control = all.iter(world).find(|(_, it)| it.as_str() == name);
+        control
+            .map(|(entity, _)| entity)
+            .unwrap_or_else(|| panic!("no control `{name}`"))
+    }
+
+    /// The name of the control whose text carries `M`.
+    fn text_of<M: Component>(world: &mut World) -> String {
+        let mut texts = world.query_filtered::<&ChildOf, (With<M>, With<Text>)>();
+        let control = texts.single(world).expect("one such text").parent();
+        world
+            .get::<Name>(control)
+            .expect("a named control")
+            .to_string()
+    }
+
+    /// The window is what the two files say, and the map hangs in the control the
+    /// original draws it in: the register places the root and gives the frame its
+    /// art, the frame lies over the map and under the rest and takes the clicks that
+    /// would walk the character, and each readout is the text of its own control.
+    #[test]
+    fn the_window_is_made_of_its_two_files_and_the_map_hangs_in_the_map_control() {
+        let mut app = minimap_app();
+        let s = hud_scale();
+        let world = app.world_mut();
+
+        let [x, y, w, h] = PLACE.map(|n| n as f32);
+        let mut roots = world.query_filtered::<&Node, With<MinimapRoot>>();
+        let root = roots.single(world).expect("one root");
+        assert_eq!(
+            (root.top, root.right, root.width, root.height),
+            (
+                px(y * s),
+                px((DESIGN_SCREEN_W - (x + w)) * s),
+                px(w * s),
+                px(h * s)
+            )
+        );
+        let mut pending = world.query::<&MinimapPending>();
+        assert_eq!(pending.iter(world).count(), 0, "the window is built");
+
+        let alpha = named(world, ALPHA);
+        let window = world.get::<ChildOf>(alpha).expect("in the window").parent();
+        let controls = world.get::<Children>(window).expect("with controls");
+        let names: Vec<String> = controls
+            .iter()
+            .map(|&control| world.get::<Name>(control).expect("named").to_string())
+            .collect();
+        assert_eq!(names[..2], [ALPHA, FRAME]);
+        let mut others = names[2..].to_vec();
+        others.sort();
+        let mut want = [
+            ZOOM_IN, ZOOM_OUT, AREA_NAME, POS_X, POS_Y, MAP_BUTTON, FLOOR_INFO,
+        ];
+        want.sort();
+        assert_eq!(others, want);
+
+        let frame = named(world, FRAME);
+        let picture = world.get::<ImageNode>(frame).expect("a picture");
+        let art = picture.image.path().map(ToString::to_string);
+        assert_eq!(art, Some(media_path(FRAME_ART)));
+        let pickable = world.get::<Pickable>(frame).expect("it takes clicks");
+        assert!(pickable.should_block_lower && pickable.is_hoverable);
+
+        assert_eq!(text_of::<MinimapAreaText>(world), AREA_NAME);
+        assert_eq!(text_of::<MinimapPosXText>(world), POS_X);
+        assert_eq!(text_of::<MinimapPosZText>(world), POS_Y);
+        assert_eq!(text_of::<MinimapFloorText>(world), FLOOR_INFO);
+        let badge = named(world, FLOOR_INFO);
+        assert!(world.get::<MinimapFloorBadge>(badge).is_some());
+        assert_eq!(world.get::<Visibility>(badge), Some(&Visibility::Hidden));
+
+        let mut mounted = world
+            .query_filtered::<&ChildOf, Or<(With<MinimapViewport>, With<MinimapMarkerLayer>)>>();
+        let parents: Vec<Entity> = mounted.iter(world).map(ChildOf::parent).collect();
+        assert_eq!(parents, [alpha; 3], "two bands and the marker layer");
+    }
+
+    /// The buttons are found by their names in the file, so a press on one is a
+    /// step of the zoom.
+    #[test]
+    fn the_zoom_buttons_are_found_by_their_names() {
+        let mut app = minimap_app();
+        let start = app.world().resource::<MinimapState>().zoom_idx;
+        for (control, want) in [
+            (ZOOM_IN, start + 1),
+            (ZOOM_OUT, start),
+            (ZOOM_OUT, start - 1),
+        ] {
+            let entity = named(app.world_mut(), control);
+            app.world_mut().trigger(Activate { entity });
+            assert_eq!(
+                app.world().resource::<MinimapState>().zoom_idx,
+                want,
+                "{control}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_name_wider_than_its_field_keeps_to_one_line_over_the_middle_of_it() {
+        let mut app = minimap_app();
+        let world = app.world_mut();
+        let mut names = world.query_filtered::<(Entity, &mut Text), With<MinimapAreaText>>();
+        let (name, mut text) = names.single_mut(world).expect("one name");
+        text.0 = "Entrance-Western China Donwhang".to_string();
+        app.update();
+
+        let world = app.world();
+        let rect = |entity: Entity| {
+            Rect::from_center_size(
+                world.get::<UiGlobalTransform>(entity).unwrap().translation,
+                world.get::<ComputedNode>(entity).unwrap().size(),
+            )
+        };
+        let field = rect(world.get::<ChildOf>(name).unwrap().parent());
+        let name = rect(name);
+        assert!(name.width() > field.width(), "{name:?} in {field:?}");
+        assert!(
+            name.height() < 1.5 * field.height(),
+            "{name:?} in {field:?}"
+        );
+        assert!((name.center().x - field.center().x).abs() <= 1.0);
+    }
+
+    /// What the code relies on is in the player's data: the controls it finds by
+    /// name, the map square its bands are measured from, and the window in the
+    /// register with art for a frame. Run with
+    /// `SRO_MEDIA_DIR=<dir> cargo test -p client --bin client minimap -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "reads the player's unpacked Media.pk2 (SRO_MEDIA_DIR)"]
+    fn the_controls_the_map_square_and_the_frame_are_in_the_players_data() {
+        let media =
+            std::path::PathBuf::from(std::env::var("SRO_MEDIA_DIR").expect("SRO_MEDIA_DIR"));
+        let defines = Defines::parse(&decode_textdata(
+            &std::fs::read(media.join(DEFINE_FILE)).unwrap(),
+        ));
+        let read = |file: &str| {
+            let bytes = std::fs::read(media.join("resinfo").join(file)).unwrap();
+            read_resinfo(file, &bytes, &defines).unwrap()
+        };
+
+        let doc = read(MINIMAP_FILE);
+        let window = doc.windows.iter().find(|it| it.section == MINIMAP_SECTION);
+        let window = window.expect("the window's section");
+        let control = |name: &str| window.root.iter().find(|node| node.name == name);
+        for name in [
+            ALPHA, AREA_NAME, POS_X, POS_Y, ZOOM_IN, ZOOM_OUT, MAP_BUTTON, FLOOR_INFO,
+        ] {
+            assert!(control(name).is_some(), "no {name} in {MINIMAP_FILE}");
+        }
+        let map = control(ALPHA).unwrap().rect;
+        let map = (map.x as f32, map.y as f32, map.w as f32, map.h as f32);
+        assert_eq!(map, VIEWPORT_RECT);
+
+        let register = Register::from_doc(&read(REGISTER_FILE));
+        let entry = register.entries.iter().find(|it| it.name == REGISTER_ENTRY);
+        let entry = entry.expect("the register names the window");
+        assert_eq!(entry.class, "CIFMinimap");
+        assert!(matches!(entry.frame, Art::Image(_)), "{:?}", entry.frame);
+        assert!(entry.rect.w > 0 && entry.rect.h > 0, "{:?}", entry.rect);
     }
 }
 
