@@ -14,23 +14,16 @@
 //! live rect is `68,191,194,11` with `HAlign=1`, not the `#else` arm's
 //! `94,191,194,11`.
 //!
-//! **What is filled and what is deliberately blank.** Vanilla ships the eight
-//! stat statics and the two time statics with `Text=STRING,""` — they are
-//! server-filled. Name, **level, EXP and HGP** all come off `0x30C8`'s growth
-//! block (see [`packets::agent::pet::CosGrowth`], whose three fields were `[U]`
-//! by name until the 2026-08-19 Grey Wolf capture); HP is the entity's own
-//! vitals over characterdata `MaxHP`. The time that a pet is rented for is on no
+//! **Where the values come from.** Vanilla ships the eight stat statics and the
+//! two time statics with `Text=STRING,""`. Name, **level, EXP and HGP** all come
+//! off `0x30C8`'s growth block (see [`packets::agent::pet::CosGrowth`], whose
+//! three fields were `[U]` by name until the 2026-08-19 Grey Wolf capture); HP is
+//! the entity's own vitals over characterdata `MaxHP`. The time that a pet is rented for is on no
 //! COS packet either: it belongs to the item that called it, and comes with the
 //! character's record and with `0x3040`.
 //!
-//! The six combat stats stay empty, and the reason is now settled rather than
-//! assumed: **no COS packet carries them.** `0x30C8`'s body
-//! is fully accounted for field by field by two independent sources, `0x30C9`'s
-//! seven arms are all decoded, and `0x30CA` is a `u8` mask plus up to two state
-//! bytes (`docs/re/net/inbound/pet-cos.md`). characterdata cannot stand in
-//! either: `_RefObjChar` has PD/MD/PAR/MAR/ER/BR/HR/CHR but **no attack
-//! columns at all**, so four of the six cells would be base defense values and
-//! the other two would have nothing behind them. `GDR_COS_INFO_NONE`
+//! The six combat stats are on no COS packet at all. The client reads them off
+//! its own tables, see [`combat_stat`]. `GDR_COS_INFO_NONE`
 //! (`UIIT_MSG_COS_NOT_ABILITY`) is where the stats are unless a growth pet is
 //! out, and a grab pet shows how long it is rented for where a growth pet has
 //! its gauges ([`CosInfoPart`]).
@@ -60,7 +53,8 @@ const CAPTION_GOLD: Color = Color::srgb_u8(240, 217, 168);
 /// `FontColor=COLOR,"255,255,255,255"` — every value static and the gauge
 /// captions.
 const VALUE_WHITE: Color = Color::WHITE;
-/// `FontColor=COLOR,"255,153,153,153"` — `GDR_COS_INFO_NONE` only.
+/// `FontColor=COLOR,"255,153,153,153"` — `GDR_COS_INFO_NONE`, and the stats of
+/// a weak pet.
 const NONE_GREY: Color = Color::srgb_u8(153, 153, 153);
 
 const ART: &str = "media://interface/";
@@ -244,10 +238,7 @@ pub enum CosInfoField {
     /// resetting exp to 0 per level lands on stage 2. See
     /// [`super::state::apply_pet_exp_gain`], where that replay is a test.
     ExpPercent,
-    /// Blank, and settled: **no COS packet carries the combat stats.** See the
-    /// module header — 0x30C8's body is accounted for field by field, 0x30C9's
-    /// seven arms are all decoded, 0x30CA is a state mask, and characterdata
-    /// has no attack columns to substitute with.
+    /// This one and the five below it: see [`combat_stat`].
     HitRatio,
     PhysicalAttack,
     PhysicalDefense,
@@ -533,7 +524,7 @@ pub fn apply_cos_info(
     list: Res<ActiveCosList>,
     index: Res<NetworkEntities>,
     vitals: Query<&EntityVitals>,
-    mut values: Query<(&CosInfoField, &mut Text)>,
+    mut values: Query<(&CosInfoField, &mut Text, &mut TextColor)>,
     mut hgp_fill: Query<&mut Node, (With<CosHgpFill>, Without<CosHpFill>, Without<CosExpFill>)>,
     mut hp_fill: Query<&mut Node, (With<CosHpFill>, Without<CosHgpFill>, Without<CosExpFill>)>,
     mut exp_fill: Query<&mut Node, (With<CosExpFill>, Without<CosHgpFill>, Without<CosHpFill>)>,
@@ -568,7 +559,7 @@ pub fn apply_cos_info(
         Some(_) => format!("{:.0}%", hp_fraction * 100.0),
         None => String::new(),
     };
-    for (field, mut text) in values.iter_mut() {
+    for (field, mut text, _) in values.iter_mut() {
         if *field == CosInfoField::HpPercent && text.0 != hp_percent {
             text.0.clone_from(&hp_percent);
         }
@@ -579,7 +570,7 @@ pub fn apply_cos_info(
     }
     let level = cos.and_then(|cos| pet_level(cos, &char_data));
     let exp_fraction = cos.and_then(|cos| exp_fraction(cos, level, &level_data));
-    for (field, mut text) in values.iter_mut() {
+    for (field, mut text, mut color) in values.iter_mut() {
         let value = match (field, cos) {
             (_, None) => String::new(),
             // Vanilla's own placeholder, not a blank: an unnamed pet reads
@@ -599,8 +590,14 @@ pub fn apply_cos_info(
             (CosInfoField::ExpPercent, Some(_)) => exp_fraction
                 .map(|f| format!("{:.0}%", f * 100.0))
                 .unwrap_or_default(),
-            // the six combat stats: on no packet, see `CosInfoField::HitRatio`
-            _ => String::new(),
+            (combat, Some(cos)) => {
+                color.0 = if cos.is_weak() {
+                    NONE_GREY
+                } else {
+                    VALUE_WHITE
+                };
+                combat_stat(*combat, cos, &tables).unwrap_or_default()
+            }
         };
         if text.0 != value {
             text.0 = value;
@@ -665,6 +662,35 @@ fn pet_level(cos: &Cos, char_data: &ClientCharacterData) -> Option<u32> {
     })
 }
 
+/// What the combat cell `field` says of a growth pet: values of its characterdata
+/// row, and the power of its attack out of skilldata. A weak pet has half of each
+/// [F OpenVSRO, e404152d5: CCOSDataMgr::RefreshCosStats].
+fn combat_stat(field: CosInfoField, cos: &Cos, tables: &Tables) -> Option<String> {
+    /// The kinds of an attack, bits of the first argument of its `'att'`.
+    const PHYSICAL: i64 = 4;
+    const MAGICAL: i64 = 8;
+
+    let pet = tables.character_data.get(&(cos.ref_obj_id as i32))?;
+    let part: u32 = if cos.is_weak() { 2 } else { 1 };
+    let attack = |kind: i64| {
+        let skills = pet.default_skills();
+        let mut skills = skills.filter_map(|id| tables.skill_data.get(&(id as i32)));
+        let skill = skills.find(|skill| skill.param_after("att").is_some_and(|is| is & kind != 0));
+        let power = |n| Some(skill?.param_arg("att", n)? / i64::from(part));
+        let range = power(2).zip(power(3));
+        range.map_or("0".to_owned(), |(least, most)| format!("{least} ~ {most}"))
+    };
+    Some(match field {
+        CosInfoField::HitRatio => (pet.hit_ratio() / part).to_string(),
+        CosInfoField::PhysicalAttack => attack(PHYSICAL),
+        CosInfoField::PhysicalDefense => (pet.physical_defence()? / part).to_string(),
+        CosInfoField::ParryRatio => (pet.parry_ratio()? / part).to_string(),
+        CosInfoField::MagicalAttack => attack(MAGICAL),
+        CosInfoField::MagicalDefense => (pet.magical_defence() / part).to_string(),
+        _ => return None,
+    })
+}
+
 /// Progress through the current level, `0.0..=1.0`.
 ///
 /// `Cos::exp` is already a *within-level* offset — the arm-3 loop
@@ -687,7 +713,11 @@ fn exp_fraction(cos: &Cos, level: Option<u32>, level_data: &ClientLevelData) -> 
 #[cfg(test)]
 pub(super) mod test {
     use super::*;
+    use crate::assets::textdata::characterdata::CharacterData;
     use crate::assets::textdata::leveldata::LevelData;
+    use crate::assets::textdata::skilldata::SkillData;
+    use crate::assets::textdata::test_row;
+    use crate::plugins::textdata::ClientSkillData;
     use packets::agent::pet::{CosBody, CosGrowth};
 
     pub fn wolf(exp: u64, level: Option<u8>, hgp: Option<u16>) -> Cos {
@@ -759,6 +789,58 @@ pub(super) mod test {
     fn a_level_off_the_end_of_the_table_leaves_the_gauge_blank() {
         let cos = wolf(500, Some(140), None);
         assert_eq!(exp_fraction(&cos, Some(140), &leveldata()), None);
+    }
+
+    /// The wolf of level 40 (6145) and its attack (3863), as they stand in the
+    /// user's own tables. No growth pet there has a magical attack.
+    #[test]
+    fn a_weak_wolf_has_half_its_stats() {
+        let row = |size, columns: &[(usize, &str)]| {
+            let mut row = vec![String::from("0"); size];
+            for (column, value) in columns {
+                row[*column] = value.to_string();
+            }
+            row
+        };
+        let pet = [
+            (71, "199"),
+            (72, "318"),
+            (75, "105"),
+            (77, "105"),
+            (83, "3863"),
+        ];
+        let hit = [
+            (69, "6386804"),
+            (70, "5"),
+            (71, "104"),
+            (72, "504"),
+            (73, "590"),
+            (74, "104"),
+        ];
+        let pets = CharacterData([(6145, test_row(row(105, &pet)))].into());
+        let tables = Tables {
+            character_data: ClientCharacterData::from_table(pets),
+            skill_data: ClientSkillData::from_data(SkillData(
+                [(3863, test_row(row(119, &hit)))].into(),
+            )),
+            ..default()
+        };
+        let stats = |hgp| {
+            use CosInfoField::*;
+            let mut cos = wolf(0, Some(40), Some(hgp));
+            cos.ref_obj_id = 6145;
+            let combat = [
+                HitRatio,
+                PhysicalAttack,
+                PhysicalDefense,
+                ParryRatio,
+                MagicalAttack,
+                MagicalDefense,
+            ];
+            combat.map(|field| combat_stat(field, &cos, &tables).unwrap())
+        };
+        assert_eq!(stats(3_001), ["105", "504 ~ 590", "199", "105", "0", "318"]);
+        assert_eq!(stats(3_000), ["52", "252 ~ 295", "99", "52", "0", "159"]);
     }
 
     /// The kinds with no growth block fall back to the growth stage's own
