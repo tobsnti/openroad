@@ -1,10 +1,9 @@
 //! The jobs: a character joins the guild of the traders, the thieves or the
 //! hunters at one of its masters, takes an alias there, wears the suit of its job,
 //! and leaves the guild again [F OpenVSRO, e404152d5]. What is refused, and in which
-//! order, is the original's.
+//! order, is the original's. It rises in its job by what it learns there.
 
 mod alias;
-pub(crate) mod api;
 mod experience;
 mod guild;
 mod suit;
@@ -15,6 +14,9 @@ mod tests;
 use packets::agent::character_data::{InventoryItem, ItemTypeData, JobInfo};
 use packets::agent::entity_spawn::{SpawnKind, SpawnedEntity};
 use packets::agent::job::{job_error, Job, JobProgress};
+
+#[cfg(test)]
+pub(crate) use experience::testing::has_job;
 
 use super::inventory::api::tell_gold;
 use crate::persist::Kept;
@@ -35,6 +37,7 @@ pub(super) fn register(r: &mut Registrar) {
     guild::register(r);
     alias::register(r);
     suit::register(r);
+    experience::register(r);
 }
 
 /// By the characters' ids in the store.

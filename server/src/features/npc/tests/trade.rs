@@ -15,7 +15,7 @@ use packets::Packet;
 
 use super::{npc, npc_row};
 use crate::features::inventory::api::answer;
-use crate::features::jobs::api::has_job;
+use crate::features::jobs::has_job;
 use crate::features::testing::transport::{add_transport, load, transport_is_out, SUITS};
 use crate::features::testing::{
     character, enter, frames, on_store, row, send, shard, steps, unnumbered, wire,
@@ -240,10 +240,10 @@ fn silk_goes_from_one_town_to_the_other() {
     assert_eq!(town.open(BUYER), agreed);
     steps(&mut town.world, 1);
     assert_eq!(frames(&mut town.world, town.hero.0), [pays(200)]);
-    let four = town.sold(4, 800);
-    assert_eq!(town.sell(BUYER, 0, 4), [&[pays(198)], &four[..]].concat());
-    let six = town.sold(6, 800 + 6 * 198);
-    assert_eq!(town.sell(BUYER, 0, 6), [&[pays(195)], &six[..]].concat());
+    let [gold, sold] = town.sold(4, 800);
+    assert_eq!(town.sell(BUYER, 0, 4), [gold, pays(198), sold]);
+    let [gold, sold] = town.sold(6, 800 + 6 * 198);
+    assert_eq!(town.sell(BUYER, 0, 6), [gold, pays(195), sold]);
     let kiro = frames(&mut town.world, town.kiro.0);
     assert_eq!(kiro, [pays(198), pays(195)]);
     assert!(town.cargo().is_empty());
@@ -296,7 +296,7 @@ fn a_sale_teaches_by_what_it_earns() {
             progress: JobProgress { experience, ..new },
         });
         let [gold, sold] = town.sold(4, 1000 + 800);
-        assert_eq!(town.sell(BUYER, 0, 4), [pays(198), gold, learnt, sold]);
+        assert_eq!(town.sell(BUYER, 0, 4), [gold, learnt, pays(198), sold]);
 
         let pearls = Item::new(0, PEARL, 4);
         let bought_by = 1;

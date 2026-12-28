@@ -64,6 +64,7 @@ pub struct Registrar {
     deaths: Vec<Hook>,
     earns: Vec<fn(&mut World, u32, u32)>,
     regains: Vec<fn(&mut World, u32, u32)>,
+    profits: Vec<fn(&mut World, u32, u64)>,
     zones: Vec<fn(&mut World, u32, &str)>,
     drops: Vec<Drops>,
     wants: Vec<Wants>,
@@ -448,6 +449,13 @@ impl Registrar {
         self.regains.push(hook);
     }
 
+    /// Calls `hook` with the unique id of a character that sells trade goods for more than
+    /// they cost, and with how much more. It has the gold by then, and the goods still lie
+    /// where they were.
+    pub fn on_profit(&mut self, hook: fn(&mut World, uid: u32, gold: u64)) {
+        self.profits.push(hook);
+    }
+
     /// Calls `hook` with the unique id of a character that walked into a zone,
     /// and the name the zone has in the ground's files: a gate, or a place in a
     /// fortress. It is there by then, and may still be on its way. Who is put
@@ -823,6 +831,14 @@ impl World {
     pub(crate) fn regained(&mut self, uid: u32, exp: u32) {
         for hook in &self.registrar().regains {
             hook(self, uid, exp);
+        }
+    }
+
+    /// Tells the modules that the character `uid` earns `gold` with the trade goods it sells
+    /// ([`Registrar::on_profit`]).
+    pub(crate) fn profited(&mut self, uid: u32, gold: u64) {
+        for hook in &self.registrar().profits {
+            hook(self, uid, gold);
         }
     }
 
