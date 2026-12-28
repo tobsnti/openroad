@@ -10,7 +10,7 @@
 use bevy::prelude::*;
 
 use packets::agent::party::{
-    PartyData, PartyMatchCreationResponse, PartyMatchDeleteResponse, PartyMatchEditedResponse,
+    PartyMatchCreationResponse, PartyMatchDeleteResponse, PartyMatchEditedResponse,
     PartyMatchEntry, PartyMatchJoinAck, PartyMatchJoinNotify, PartyMatchListResponse,
 };
 
@@ -18,7 +18,9 @@ use crate::plugins::hud::system_message::model::{
     SystemMessageClass, SystemMessageLine, SystemMessageLog,
 };
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
-use crate::plugins::net::party::{party_error_key, resolve_error_text, PartyRoster, Text};
+use crate::plugins::net::party::{
+    party_error_key, report_of, resolve_error_text, PartyRoster, Text,
+};
 use crate::plugins::settings::keymap::KEY_PARTY_MATCH;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
@@ -58,9 +60,19 @@ pub const IN_PARTY: Text = (
     "You are already in a party.",
 );
 
-/// The answer in 0xB06D that says the leader took the player in
-/// [F OpenVSRO, e404152d5: CNetProcessIn::OnPartyMatchJoinAnswer].
+const REFUSED: Text = (
+    "UIIT_MSG_PARTYERR_CREATE_PARTY_REFUSED",
+    "The request for the party denied.",
+);
+pub const NO_REPLY: Text = (
+    "UIIT_MSG_PARTYMATCH_JOIN_NOREPLY",
+    "The party did not answer your request.",
+);
+
+/// The answers of a leader in 0xB06D.
+const JOIN_REFUSED: u16 = 0;
 const JOIN_ACCEPTED: u16 = 1;
+const JOIN_UNANSWERED: u16 = 2;
 
 /// Which column the list is ordered by. The eight header cells are `CIFButton`s
 /// — they are sort buttons, and the sort they drive is ours because the wire
@@ -307,11 +319,8 @@ pub fn on_join_request(
     }
 }
 
-/// 0xB06D — the ack for our own application.
-///
-/// Success closes the waiting dialog only when the join actually resolved: the
-/// success arm carries a `PartyMatchingJoinResult`, not a bare "yes", and the
-/// party itself arrives separately as 0x3065.
+/// 0xB06D — how an application ended, for who applied, and for the leader that took one in.
+/// Every answer ends the wait [F OpenVSRO, e404152d5: CNetProcessIn::OnPartyMatchJoinAnswer].
 pub fn on_join_ack(
     mut reader: MessageReader<PartyMatchJoinAck>,
     mut state: ResMut<PartyMatchState>,
@@ -325,32 +334,16 @@ pub fn on_join_ack(
             "party match: 0xB06D result={} join_result={:?} error={:?}",
             message.result, message.join_result, message.error_code
         );
-        if message.result != 1 {
+        if matches!(state.dialog, MatchDialog::JoinProgress { .. }) {
             state.dialog = MatchDialog::None;
-            report(&mut log, message.error_code, "join", strings.as_deref());
-        } else if message.join_result == Some(JOIN_ACCEPTED) {
-            notice(&mut toasts, strings, JOINED);
         }
-    }
-}
-
-/// Close the wait dialog when the join actually resolves.
-///
-/// `0xB06D`'s success arm is only an acknowledgement that the request was
-/// accepted for delivery — the join itself completes when the party arrives as
-/// `0x3065`. Nothing closed the dialog on that path, so an accepted applicant
-/// sat behind a modal they could not dismiss.
-pub fn close_join_progress_on_party(
-    mut reader: MessageReader<PartyData>,
-    mut state: ResMut<PartyMatchState>,
-) {
-    // Read first, and only touch the state if something arrived: `ResMut`'s
-    // deref marks the resource changed, and the dialog painter keys off that.
-    if reader.read().count() == 0 {
-        return;
-    }
-    if matches!(state.dialog, MatchDialog::JoinProgress { .. }) {
-        state.dialog = MatchDialog::None;
+        match message.join_result {
+            Some(JOIN_ACCEPTED) => notice(&mut toasts, strings, JOINED),
+            Some(JOIN_REFUSED) => report_of(&mut log, strings, REFUSED, &[]),
+            Some(JOIN_UNANSWERED) => report_of(&mut log, strings, NO_REPLY, &[]),
+            Some(_) => {}
+            None => report(&mut log, message.error_code, "join", strings.as_deref()),
+        }
     }
 }
 
@@ -512,8 +505,8 @@ fn report(
 mod tests {
     use super::*;
     use packets::agent::party::{
-        PartyMatchForm, PartyMatchListPage, PartyMemberCore, PartyMemberMask, PartySetup,
-        PARTY_PURPOSE_HUNTING,
+        PartyData, PartyMatchForm, PartyMatchListPage, PartyMemberCore, PartyMemberMask,
+        PartySetup, PARTY_PURPOSE_HUNTING,
     };
 
     fn entry(number: u32, name: &str, level_min: u8, members: u8) -> PartyMatchEntry {
@@ -851,61 +844,41 @@ mod tests {
         );
     }
 
-    /// The wait dialog closes when the party actually arrives (0x3065) — the
-    /// signal that the join resolved. `0xB06D` only acknowledges delivery, so
-    /// nothing used to close it and the applicant was stuck behind a modal.
+    /// Every answer ends the wait and leaves any other dialog alone. The leader's yes is a notice,
+    /// everything else a line.
     #[test]
-    fn the_party_push_closes_the_wait_dialog() {
-        let mut app = App::new();
-        app.init_resource::<PartyMatchState>()
-            .add_message::<PartyData>()
-            .add_systems(Update, close_join_progress_on_party);
-        app.world_mut().resource_mut::<PartyMatchState>().dialog = MatchDialog::JoinProgress {
+    fn every_answer_ends_the_wait() {
+        let form = || MatchDialog::Register { editing: None };
+        let wait = || MatchDialog::JoinProgress {
             number: 3,
             elapsed: 1.0,
         };
-
-        app.world_mut().write_message(PartyData {
-            presence: 0x03,
-            party_number: 8,
-            master_join_id: Some(4),
-            setup: Some(0),
-            member_count: Some(0),
-            members: Vec::new(),
-        });
-        app.update();
-
-        assert_eq!(
-            app.world().resource::<PartyMatchState>().dialog,
-            MatchDialog::None
-        );
-    }
-
-    /// ...and it leaves any other dialog alone, so a party forming while the
-    /// register form is open does not close the form under the player.
-    #[test]
-    fn the_party_push_does_not_disturb_another_dialog() {
-        let mut app = App::new();
-        app.init_resource::<PartyMatchState>()
-            .add_message::<PartyData>()
-            .add_systems(Update, close_join_progress_on_party);
-        app.world_mut().resource_mut::<PartyMatchState>().dialog =
-            MatchDialog::Register { editing: None };
-
-        app.world_mut().write_message(PartyData {
-            presence: 0x03,
-            party_number: 8,
-            master_join_id: Some(4),
-            setup: Some(0),
-            member_count: Some(0),
-            members: Vec::new(),
-        });
-        app.update();
-
-        assert_eq!(
-            app.world().resource::<PartyMatchState>().dialog,
-            MatchDialog::Register { editing: None }
-        );
+        let refused = (2, None, Some(0x2C1C));
+        let answers = [
+            ((1, Some(JOIN_REFUSED), None), 1),
+            ((1, Some(JOIN_ACCEPTED), None), 0),
+            ((1, Some(JOIN_UNANSWERED), None), 1),
+            (refused, 1),
+        ];
+        for ((result, join_result, error_code), lines) in answers {
+            for (dialog, after) in [(wait(), MatchDialog::None), (form(), form())] {
+                let mut app = App::new();
+                app.init_resource::<PartyMatchState>()
+                    .init_resource::<SystemMessageLog>()
+                    .add_message::<PartyMatchJoinAck>()
+                    .add_message::<ShowToast>()
+                    .add_systems(Update, on_join_ack);
+                app.world_mut().resource_mut::<PartyMatchState>().dialog = dialog;
+                app.world_mut().write_message(PartyMatchJoinAck {
+                    result,
+                    join_result,
+                    error_code,
+                });
+                app.update();
+                assert_eq!(app.world().resource::<PartyMatchState>().dialog, after);
+                assert_eq!(app.world().resource::<SystemMessageLog>().len(), lines);
+            }
+        }
     }
 
     /// What went well is a notice over the world, a refusal is a line of the party's class and no
