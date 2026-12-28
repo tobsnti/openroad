@@ -45,6 +45,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::plugins::net::plugin::carries_credentials;
+use crate::util::date::civil;
 
 const DUMP_DIR: &str = "packet_dump";
 /// Subdirectory of [`DUMP_DIR`] holding the client → server direction.
@@ -268,21 +269,12 @@ fn folder_size(dir: &Path) -> u64 {
 
 /// `at` in RFC 3339, UTC, with milliseconds — `2026-08-10T18:19:22.552Z`, the
 /// stamp every dump line and session line starts with and the dump readers
-/// parse. The civil date comes from the days since 1970 by Howard Hinnant's
-/// `civil_from_days` (public domain), so the dump needs no date crate.
+/// parse.
 pub(crate) fn utc_millis(at: SystemTime) -> String {
     let since = at.duration_since(UNIX_EPOCH).unwrap_or_default();
     let secs = since.as_secs();
     let (days, rem) = (secs / 86_400, secs % 86_400);
-    let z = days + 719_468;
-    let era = z / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + u64::from(month <= 2);
+    let [year, month, day] = civil(days);
     format!(
         "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
         rem / 3_600,
