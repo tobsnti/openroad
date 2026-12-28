@@ -19,9 +19,9 @@ use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::chat::ui::ChatInputBox;
 use crate::plugins::hud::combo_box::ComboBox;
 use crate::plugins::hud::consignment::ui::{
-    add_lit_plates, button, enable, gold, icon, name, shown_if, small_font, Rest, LIT_PLATE,
+    add_lit_plates, button, enable, gold, icon, name, shown_if, Rest, LIT_PLATE,
 };
-use crate::plugins::hud::file_window::FileWindows;
+use crate::plugins::hud::file_window::{small_font, FileWindows};
 use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
 use crate::plugins::hud::market_search::{spawn_field, Field, Picked, SEARCH_REST};
 use crate::plugins::hud::page_strip::{PageStrip, TurnTo};
@@ -34,7 +34,9 @@ use crate::plugins::textdata::Tables;
 const LAYOUT: &str = "media://res_ui/stallnetwork.2dt";
 /// What the frame of the window leaves of the 662 x 561 in the file.
 const CONTENT_SIZE: (f32, f32) = (638.0, 509.0);
-const NOT_REPAIRABLE: Color = Color::srgb_u8(0xFF, 0x4A, 0x4A);
+/// The name of equipment that cannot be repaired, in the stall network and in the stall
+/// [F OpenVSRO, e404152d5: CIFStallNetworkSlot, CIFStallSlot::RefreshDisplay].
+pub(crate) const NOT_REPAIRABLE: Color = Color::srgb_u8(0xFF, 0x4A, 0x4A);
 
 // The numbers of the controls in the file.
 const SEARCH: i32 = 4;

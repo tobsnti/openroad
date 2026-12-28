@@ -8,11 +8,12 @@ use bevy::ui_widgets::Activate;
 
 use super::boxes::Question;
 use super::model::Consignment;
-use super::ui::{button, enable, shown_if, small_font, ConsignmentWindow, Rest};
+use super::ui::{button, enable, shown_if, ConsignmentWindow, Rest};
 use crate::plugins::hud::chat::input::prefill_whisper_input;
 use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::chat::ui::ChatInputBox;
 use crate::plugins::hud::combo_box::ComboBox;
+use crate::plugins::hud::file_window::small_font;
 use crate::plugins::hud::market_search::{spawn_field, Field, Picked, SEARCH_REST};
 use crate::plugins::hud::page_strip::{PageStrip, TurnTo};
 use crate::plugins::hud::system_message::model::SystemMessageLog;

@@ -7,7 +7,7 @@ use super::gather::hand_in;
 use super::journal::{self, DONE};
 use super::talk::{self, Matter};
 use crate::features::inventory::api::give;
-use crate::quests::{talk_key, Quest, Stack, Visit};
+use crate::quests::{Quest, Stack, Visit};
 use crate::store::Item;
 use crate::world::World;
 
@@ -43,11 +43,13 @@ pub(super) fn hand_over(world: &mut World, uid: u32, things: &[Stack]) -> bool {
 /// The character `uid` heard all that the NPC has to say for the quest `id`. The NPC
 /// takes what it is brought, which makes room for what it gives, and the talk ends.
 pub(super) fn arrive(world: &mut World, uid: u32, id: u32) {
-    let Some((quest, Matter::Visit(goal))) = talk::matter_with(world, uid, id) else {
+    let Some((quest, Matter::Visit { goal, last })) = talk::matter_with(world, uid, id) else {
         return crate::talk::dismiss(world, uid);
     };
-    let code = quest.code.clone();
-    let way = of(quest, goal).cloned().unwrap_or_default();
+    let mut way = of(quest, goal).cloned().unwrap_or_default();
+    if !last && !way.last.is_empty() {
+        way.gives.clear();
+    }
     let takes: Vec<u32> = way.takes.iter().map(|(item, _)| *item).collect();
     let room = world.player(uid).map_or(0, |player| {
         let bag = player.character.bag.iter();
@@ -55,20 +57,16 @@ pub(super) fn arrive(world: &mut World, uid: u32, id: u32) {
         player.character.free_slots().count() + taken.count()
     });
     if room < way.gives.len() {
-        let full = way.no_room.last();
-        return talk::last_word(world, uid, full.map(|text| talk_key(&code, *text)));
+        return talk::last_word(world, uid, way.no_room.pop());
     }
     hand_in(world, uid, &takes);
     hand_over(world, uid, &way.gives);
     journal::advance(world, uid, id, |_, deeds| {
         deeds.insert(goal, 1);
     });
-    let next = way
-        .told
-        .last()
-        .filter(|_| journal::state(world, uid, id) != Some(DONE));
+    let next = way.told.pop();
+    let next = next.filter(|_| journal::state(world, uid, id) != Some(DONE));
     if let (Some(text), Some(session)) = (next, world.session_of(uid)) {
-        let text = talk_key(&code, *text);
         world.send(session, QuestNotice { text }.into());
     }
     crate::talk::dismiss(world, uid);

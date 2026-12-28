@@ -76,6 +76,7 @@ use crate::assets::dof::DofAsset;
 use crate::assets::resinfo::interface_text::{font_index_px, InterfaceText, InterfaceTextAsset};
 use crate::assets::twodt::TwoDtAsset;
 use crate::assets::FontAssets;
+use crate::features::FeaturePlugins;
 use crate::net::connection::{AgentConnection, SilkroadConnection};
 use crate::plugins::camera::CameraRig;
 use crate::plugins::combat::{AttackOrder, DamagePopup, LocalAttackLanded, PickupOrder};
@@ -179,7 +180,7 @@ pub(super) fn key(app: &mut App, key_code: KeyCode, state: ButtonState) {
 }
 
 /// The HUD as the game runs it, one frame into `GameWorld`.
-pub(super) fn hud_app() -> App {
+pub(crate) fn hud_app() -> App {
     let mut config = ClientConfig::from_file(
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../config.example")
@@ -257,7 +258,9 @@ pub(super) fn hud_app() -> App {
         .add_plugins(ButtonPlugin)
         // Both run headless already (the netcheck harness and the tables'
         // empty defaults), so they come in whole rather than copied out.
-        .add_plugins((NetworkCorePlugin, TextdataPlugin, HudPlugin));
+        .add_plugins((NetworkCorePlugin, TextdataPlugin, HudPlugin))
+        // the features, whose state the HUD's windows show
+        .add_plugins(FeaturePlugins);
     // CameraPlugin's persistent UI camera, which every window attaches to
     app.world_mut().spawn(Camera2d);
     app.world_mut()
@@ -502,9 +505,6 @@ pub(crate) fn squeezed_picture(app: &mut App) -> Option<String> {
     Some(path.map(ToString::to_string).unwrap_or_default())
 }
 
-/// Windows that still write smaller than the original.
-const SMALL_WORDS: [&str; 3] = ["party", "party_form", "party_matching"];
-
 /// The words under `roots` that a player cannot read or that do not stand where they were put. The
 /// original writes in 12 and in 11, never smaller. And a line that may not break is as wide as its
 /// words, so there is no right or middle of it: its box has to place it.
@@ -573,7 +573,7 @@ fn open_and_close(window: &str, set_open: impl Fn(&mut World, bool)) {
     );
     let misset = misset_words(&mut app, &opened);
     assert!(
-        SMALL_WORDS.contains(&window) || misset.is_empty(),
+        misset.is_empty(),
         "`{window}` has these words too small, or on one line and not to the left: {misset:?}"
     );
     set_open(app.world_mut(), false);

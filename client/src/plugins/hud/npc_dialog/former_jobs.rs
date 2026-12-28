@@ -10,34 +10,35 @@ use packets::agent::job::{JobHistoryResponse, JobProgress};
 use super::guild::AtNpc;
 use super::model::NpcDialogState;
 use crate::assets::textdata::job::{rank_name_key, JobType, RankNameSet, MAX_JOB_RANK};
+use crate::plugins::hud::game_window::text_line;
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
 use crate::plugins::hud::modal_dialog::{plate_node, Area, BoxBuilder, BoxButton, BoxPlan};
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::textdata::Tables;
 
+/// **Ours**: the box is 44 wider than the original's, and its columns with it, for the English words.
 const PLAN: BoxPlan = BoxPlan {
-    size: (364.0, 164.0),
-    title: (10.0, 11.0, 343.0, 12.0),
+    size: (408.0, 164.0),
+    title: (10.0, 11.0, 387.0, 12.0),
     title_text: (
         "UIIT_STT_NPC_CHATTING_JOBINFO_OLD",
         "Check previous job information",
     ),
-    confirm: (143.0, 124.0, 76.0, 24.0),
+    confirm: (166.0, 124.0, 76.0, 24.0),
     cancel: None,
 };
 
 /// The places of the first row, and how far down the next one is.
 const ICON: Area = (14.0, 47.0, 16.0, 16.0);
-/// **Ours**: this and the level are 4 wider than the original's, for our font.
-const JOB: Area = (35.0, 49.0, 61.0, 14.0);
-const LEVEL: Area = (92.0, 49.0, 36.0, 14.0);
-const RANK: Area = (132.0, 49.0, 89.0, 14.0);
+const JOB: Area = (35.0, 49.0, 73.0, 14.0);
+const LEVEL: Area = (112.0, 49.0, 40.0, 14.0);
+const RANK: Area = (157.0, 49.0, 108.0, 14.0);
 const STEP: f32 = 22.0;
 /// The same of what is on the right of a row.
-const BOARD: Area = (226.0, 47.0, 125.0, 12.0);
-const GAUGE: Area = (229.0, 49.0, 120.0, 8.0);
-const SHARE: Area = (229.0, 46.0, 120.0, 14.0);
+const BOARD: Area = (270.0, 47.0, 125.0, 12.0);
+const GAUGE: Area = (273.0, 49.0, 120.0, 8.0);
+const SHARE: Area = (273.0, 46.0, 120.0, 14.0);
 const GAUGE_STEP: f32 = 23.0;
 
 const BOARD_DDJ: &str = "media://interface/character/chr_stat_window02.ddj";
@@ -154,10 +155,14 @@ fn spawn_row(
         ),
         (left(LEVEL), level, Justify::Right),
         (left(RANK), rank, Justify::Center),
-        (right(SHARE), share_text, Justify::Center),
     ] {
         plate.spawn(boxes.label(area, text, Color::WHITE, justify));
     }
+    plate.spawn((
+        Text::new(share_text),
+        TextColor(Color::WHITE),
+        text_line(&boxes.fonts, 1, Justify::Center, right(SHARE)),
+    ));
 }
 
 /// How much of the experience `to_next` rank the player has, for the gauge and in words.

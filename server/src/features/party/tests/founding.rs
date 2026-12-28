@@ -183,12 +183,7 @@ fn who_asks_is_asked_or_is_in_a_party_gets_no_answer() {
 #[test]
 fn who_is_asked_about_a_trade_is_busy() {
     let (mut world, [(hero, _), (_, kiro_uid), (_, rin_uid), ..]) = five();
-    let trade = InvitePetition {
-        petition: PETITION_EXCHANGE,
-        unique_id: kiro_uid,
-        setup: None,
-        academy_text: None,
-    };
+    let trade = InvitePetition::new(PETITION_EXCHANGE, kiro_uid);
     question::ask(&mut world, rin_uid, trade, |_, _, _| {}).unwrap();
     for target in [kiro_uid, rin_uid] {
         ask(&mut world, hero, target);

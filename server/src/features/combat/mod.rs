@@ -5,6 +5,7 @@
 mod ailment;
 pub(crate) mod api;
 mod attack;
+mod batter;
 mod blow;
 mod credit;
 mod curse;

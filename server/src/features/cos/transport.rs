@@ -77,6 +77,11 @@ pub(super) fn is_one(world: &World, ref_id: u32) -> bool {
     world.refdata().companion(ref_id).is_some()
 }
 
+/// The characters whose transports are in the world.
+pub(super) fn owners(world: &World) -> impl Iterator<Item = u32> + '_ {
+    world.state::<Out>().0.keys().copied()
+}
+
 /// The unique id of the transport of the character `uid`, and where it is.
 pub(super) fn out(world: &World, uid: u32) -> Option<(u32, Position)> {
     let transport = *world.state::<Out>().0.get(&uid)?;
@@ -103,8 +108,7 @@ const REACH: f32 = 1000.0;
 /// Who is further away from its transport than that gets no further: it stops, and its
 /// client is told why (0x30E7) [F OpenVSRO, e404152d5].
 fn hold_back(world: &mut World) {
-    let owners = world.state::<Out>().0.keys().copied();
-    let stray: Vec<u32> = owners.filter(|uid| strays(world, *uid)).collect();
+    let stray: Vec<u32> = owners(world).filter(|uid| strays(world, *uid)).collect();
     for uid in stray {
         let reason = STUCK_REASON_TRADE_CART;
         let warning = Packet::StuckDistanceWarning(StuckDistanceWarning { reason });
@@ -152,19 +156,12 @@ fn scale(world: &World, level: u8, transport: &Transport) -> u32 {
     let goods = transport.bag.iter();
     let goods = goods.filter(|item| refdata.is_trade_good(item.ref_id));
     let pieces: u32 = goods.map(|item| u32::from(item.count)).sum();
-    let load = load(world, level);
+    let load = refdata.worth_of(level);
     if pieces == 0 || load == 0 {
         return 0;
     }
     let scale = f64::from(pieces) * 348.0 / f64::from(load) / rare(world, transport);
     (scale as u32).max(1)
-}
-
-/// What a character may carry whose highest level was `level`: a number that grows with the
-/// gold monsters of that level drop, 0 without the user's data.
-fn load(world: &World, level: u8) -> u32 {
-    let gold = world.refdata().gold_at(level);
-    gold.map_or(0, |gold| gold.start() * 10 / 8)
 }
 
 /// How much more than another `transport` carries if it is of a rare kind.
@@ -188,7 +185,7 @@ fn size(world: &World, level: u8, transport: &Transport) -> u8 {
         return 0;
     };
     let silk = if row.is_sold_for_silk() { 1.4 } else { 1.0 };
-    let load = f64::from(load(world, level));
+    let load = f64::from(refdata.worth_of(level));
     let slots = load * 2448.0 / 11_796.0 * rare(world, transport) * silk;
     let taken = transport.bag.iter().map(|item| item.slot + 1).max();
     (slots as u8).clamp(1, most).max(taken.unwrap_or(0))

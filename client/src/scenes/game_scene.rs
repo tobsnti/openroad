@@ -25,10 +25,10 @@ use bytes::Bytes;
 
 use packets::agent::prelude::{
     CelestialPosition, CelestialUpdate, CharacterDataBegin, CharacterDataBody, CharacterDataEnd,
-    EntitySpeedUpdate, GameReady, GameReset, GameResetComplete, MovementAngleResponse,
-    MovementPositionUpdate, MovementRequest, MovementResponse, PetActionRequest,
-    SingleEntityDespawn, SingleEntitySpawn, TeleportResponse, BODY_STATE_NONE, LIFE_STATE_DEAD,
-    MOTION_STATE_SIT, MOTION_STATE_WALK,
+    EntityPositionUpdate, EntitySpeedUpdate, GameReady, GameReset, GameResetComplete,
+    MovementAngleResponse, MovementPositionUpdate, MovementRequest, MovementResponse,
+    PetActionRequest, SingleEntityDespawn, SingleEntitySpawn, TeleportResponse, BODY_STATE_NONE,
+    LIFE_STATE_DEAD, MOTION_STATE_SIT, MOTION_STATE_WALK,
 };
 use packets::Packet;
 
@@ -60,6 +60,7 @@ use crate::plugins::hud::death::PlayerDeath;
 use crate::plugins::hud::layer;
 use crate::plugins::map::objects::ComingModels;
 use crate::plugins::map::terrain::{RegionUnloading, Terrain, TerrainLoadState};
+use crate::plugins::murder;
 use crate::plugins::nav::NavLocation;
 use crate::plugins::net::character_info::{CharacterInfo, MovementSpeed};
 use crate::plugins::net::entities::{
@@ -68,6 +69,7 @@ use crate::plugins::net::entities::{
     UniqueMonster,
 };
 use crate::plugins::net::inventory::Inventory;
+use crate::plugins::net::name_flags::NameFlags;
 use crate::plugins::net::stall::{StallModel, StallOwner};
 use crate::plugins::player::body_shape::BodyShape;
 use crate::plugins::player::sit::{player_sits, Posture};
@@ -156,6 +158,7 @@ impl Plugin for GameScenePlugin {
                     send_movement_request.run_if(not(player_sits)),
                     on_movement_response,
                     on_movement_position_update,
+                    on_entity_position_update,
                     on_movement_angle,
                     on_speed_update,
                 )
@@ -930,6 +933,38 @@ fn on_movement_position_update(
     }
 }
 
+/// How far from the place that the server names one may be shown.
+const SHOWN_OFF: f32 = 50.0;
+
+/// `EntityPositionUpdate` (0x3028): where one is on its way. Only who is shown too far from
+/// there is put there, so that nobody jumps for a step or two, and either way it goes on to
+/// where it was going [F OpenVSRO, e404152d5].
+fn on_entity_position_update(
+    mut reader: MessageReader<EntityPositionUpdate>,
+    origin: Res<WorldOrigin>,
+    entities: Res<NetworkEntities>,
+    mut bodies: Query<(&mut Transform, Has<RemoteMovement>)>,
+    mut commands: Commands,
+) {
+    for told in reader.read() {
+        let Some(entity) = entities.get(told.unique_id) else {
+            continue;
+        };
+        let Ok((mut body, is_remote)) = bodies.get_mut(entity) else {
+            continue;
+        };
+        let place = server_position_to_render(told.region, told.x, told.y, told.z, &origin);
+        if body.translation.xz().distance(place.xz()) <= SHOWN_OFF {
+            continue;
+        }
+        body.translation = place;
+        if is_remote {
+            let server_y = Some(place.y);
+            commands.entity(entity).insert(NeedsGroundSnap { server_y });
+        }
+    }
+}
+
 /// `EntitySpeedUpdate` (0x30D0): the server changed an entity's movement
 /// speeds (buffs, GM speed command, mounts). Update its [`MovementSpeed`] and,
 /// for remotes, the live [`RemoteMovement`] pace; the local player resolves
@@ -1198,10 +1233,13 @@ fn apply_pending_character_data(
             BodyState(body_state.unwrap_or(BODY_STATE_NONE)),
             CharacterInfo::from(&parsed),
             Inventory::from_character(&parsed),
+            NameFlags(parsed.stats.map_or(0, |stats| stats.name_flags)),
             speed,
         ));
         let cape = parsed.stats.map_or(0, |stats| stats.free_pvp);
         wear(&mut commands, entity, cape);
+        let mark = parsed.extras.as_ref().map_or(0, |extras| extras.pvp_state);
+        murder::mark(&mut commands, entity, mark);
         // Logged in (or teleported) while mounted: re-attach to the transport
         // once its entity spawns (0x3013's transport pair, parsed but unused
         // before EP-19.1).
@@ -1646,6 +1684,7 @@ fn spawn_remote_entity(
                 parent_cmd.insert(guild);
             }
             parent_cmd.insert((StallModel::of(row), CapeCut::of(row)));
+            parent_cmd.insert(NameFlags(bytes.name_flags));
             // it was changing its cape when it came into view
             if bytes.outfit_seconds > 0 {
                 parent_cmd.insert(OutfitChange::new(bytes.outfit_seconds, None));
@@ -1679,6 +1718,7 @@ fn spawn_remote_entity(
             }
             let parent = parent_cmd.id();
             wear(commands, parent, bytes.pvp_cape);
+            murder::mark(commands, parent, bytes.mark);
             attach_character_equipment(
                 commands,
                 asset_server,
@@ -1792,11 +1832,6 @@ fn spawn_remote_entity(
             let body = dress.as_ref().map_or(row, |dress| dress.body);
             if let Some(path) = char_data.model_path(body) {
                 cmd.insert(UnloadedResource(asset_server.load(path)));
-                // A variant reusing a base model wears the base's `_clone`
-                // material recolor (falls back to base if the model has none).
-                if body.resource_path().is_none() {
-                    cmd.insert(crate::commands::MaterialVariant::Clone);
-                }
             }
             // Buffs the entity already carries when it comes into view. The
             // spawn record has always parsed them (`net/reader.rs`'s
@@ -1821,10 +1856,8 @@ fn spawn_remote_entity(
                 if rarity.kind() == 3 {
                     cmd.insert(UniqueMonster);
                 }
-                // Champions render with the `_champ.bmt` recolor their .bsr
-                // ships (mobs without one fall back to the base look).
-                if rarity.kind() == 1 {
-                    cmd.insert(crate::commands::MaterialVariant::Champion);
+                if dress.is_none() {
+                    cmd.insert(rarity.material_set(row));
                 }
                 // Live HP bar: full at spawn, updated by EntityBarsUpdate.
                 if let Some(max_hp) = rarity.max_hp(row) {
@@ -1864,6 +1897,9 @@ fn spawn_remote_entity(
                     speed,
                 },
             );
+            if let (Some(cos), Some((_, Some(mark), _))) = (cos, *owner_bytes) {
+                murder::mark(commands, cos, mark);
+            }
             let job = owner_bytes.and_then(|(job, ..)| Job::from_wire(job));
             match (cos, job) {
                 (Some(cos), Some(job)) => {
@@ -2621,6 +2657,40 @@ mod test {
             assert!(way.x > 100_000.0 && way.z.abs() < 1.0, "{way}");
         }
         assert_eq!(sent_west(false), [None, None]);
+    }
+
+    /// One that is shown a little off its place goes on undisturbed. Further off it is put
+    /// there, and still goes where it was going.
+    #[test]
+    fn who_is_shown_far_from_its_place_is_put_there() {
+        let mut app = App::new();
+        app.add_message::<EntityPositionUpdate>()
+            .init_resource::<NetworkEntities>()
+            .init_resource::<WorldOrigin>()
+            .add_systems(Update, on_entity_position_update);
+        let target = Some(Vec3::new(-900.0, 0.0, 0.0));
+        let walk = RemoteMovement {
+            target,
+            ..default()
+        };
+        let body = (NetworkId(2), walk, Transform::default());
+        let body = app.world_mut().spawn(body).id();
+        let shown = [50.0, 51.0, 60.0].map(|x| {
+            app.world_mut().write_message(EntityPositionUpdate {
+                region: 0,
+                x,
+                y: 0.0,
+                z: 0.0,
+                heading: 0,
+                unique_id: 2,
+            });
+            app.update();
+            let body = app.world().entity(body);
+            assert_eq!(body.get::<RemoteMovement>().unwrap().target, target);
+            body.get::<Transform>().unwrap().translation.x
+        });
+        // The client mirrors x.
+        assert_eq!(shown, [0.0, -51.0, -51.0]);
     }
 
     /// What goes out when the player, on foot or on `mount`, is sent `off` from where it is.

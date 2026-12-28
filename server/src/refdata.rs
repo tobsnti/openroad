@@ -15,7 +15,9 @@ use packets::agent::pet::CosKind;
 use sro_textdata::characterdata::{hp_factor, CharacterData, CharacterDataRow, StructureKind};
 use sro_textdata::climate::RefClimate;
 use sro_textdata::collectionbook::CollectionBookTable;
-use sro_textdata::gameworld::{fortress_areas, fortress_of_world, EventZone};
+use sro_textdata::gameworld::{
+    fortress_areas, fortress_of_world, EventZone, RefGameWorld, RefStartPos,
+};
 use sro_textdata::itemdata::{ItemData, ItemDataRow};
 use sro_textdata::leveldata::LevelData;
 use sro_textdata::magicoption::MagicOptionData;
@@ -33,10 +35,13 @@ use sro_textdata::{decode_textdata, LoadError, Row, Table};
 
 use crate::boosts::{Boosts, Value};
 use crate::drops::Drops;
+use crate::gameworld::{self, GameWorld};
 use crate::ground::Ground;
+use crate::layer::Layer;
 use crate::nest::{self, Nest, NEST_FILES};
 use crate::original::Switches;
 use crate::quests::{self, Goal, Quest, Task, QUEST_FILES};
+use crate::store::Position;
 
 /// The tables of the stores, as the client's store window reads them: NPC to
 /// shop group, group to store, store to tab groups, tabs, goods, packages and
@@ -540,8 +545,11 @@ pub struct RefData {
     level_gold: HashMap<u8, RangeInclusive<u32>>,
     drops: Drops,
     levels: LevelData,
-    /// Where the data puts NPCs and monsters, in the order of `npcpos.txt`.
+    /// Where the data puts NPCs and monsters in the world that all share, in the order of
+    /// `npcpos.txt`.
     pub nests: Vec<Nest>,
+    /// The worlds of which there are copies, by their ids.
+    pub(crate) worlds: HashMap<u16, GameWorld>,
     /// The regions of `refregion.txt`: nobody gets into another one [F OpenVSRO,
     /// e404152d5].
     pub regions: Vec<u16>,
@@ -596,6 +604,7 @@ impl Default for RefData {
             drops: Drops::default(),
             levels: LevelData::default(),
             nests: Vec::new(),
+            worlds: HashMap::new(),
             regions: Vec::new(),
             kinds: HashMap::new(),
             battlefields: HashSet::new(),
@@ -631,7 +640,8 @@ impl RefData {
     /// ([`MALL_FILES`]), the three of the teleporters
     /// ([`TELEPORT_FILES`]), the two of the collection book
     /// ([`COLLECTION_FILES`]), the eight of the quests ([`QUEST_FILES`]), the three
-    /// of the fortresses' places ([`SIEGE_FILES`]) and, if the user exported them, those of the nests ([`NEST_FILES`]), of what
+    /// of the fortresses' places ([`SIEGE_FILES`]) and, if the user exported them, those of the
+    /// nests ([`NEST_FILES`]), of the worlds with copies ([`gameworld::read`]), of what
     /// monsters drop ([`Drops`]), of what they resist ([`RefObjChar`]), of the
     /// weather ([`RefClimate`]) and of what the special traders pay
     /// ([`ItemQuotation`]).
@@ -711,6 +721,9 @@ impl RefData {
         data.add_siege_places(siege.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
         let exported = |file: &str| exported.get(file).map_or("", String::as_str);
+        let [worlds, starts] = [RefGameWorld::FILES[0], RefStartPos::FILES[0]].map(exported);
+        data.add_worlds([worlds, starts, &siege[2]])
+            .map_err(std::io::Error::other)?;
         data.add_nests(NEST_FILES.map(exported))
             .map_err(std::io::Error::other)?;
         data.add_drops(exported).map_err(std::io::Error::other)?;
@@ -1029,6 +1042,12 @@ impl RefData {
     /// to 124 and 95 to 197) [V capture, peer vSRO].
     pub fn gold_at(&self, level: u8) -> Option<RangeInclusive<u32>> {
         self.level_gold.get(&level).cloned()
+    }
+
+    /// What `level` is worth to the jobs, which goes by the least gold its monsters drop
+    /// [F OpenVSRO, e404152d5]: 0 without the user's data.
+    pub fn worth_of(&self, level: u8) -> u32 {
+        self.gold_at(level).map_or(0, |gold| gold.start() * 10 / 8)
     }
 
     /// The gold pile that holds `amount`: of the gold items, the one with the
@@ -1444,14 +1463,40 @@ impl RefData {
         Ok(())
     }
 
-    /// What the tables of [`NEST_FILES`], in that order, say of those rows. The
+    /// The worlds of which there are copies, from the tables of [`gameworld::read`].
+    pub fn add_worlds(&mut self, tables: [&str; 3]) -> Result<(), LoadError> {
+        self.worlds = gameworld::read(tables)?;
+        Ok(())
+    }
+
+    /// The world that `layer` is a copy of.
+    pub(crate) fn world_of(&self, layer: Layer) -> Option<&GameWorld> {
+        self.worlds.get(&layer.world()?)
+    }
+
+    /// Where the data puts NPCs and monsters in `layer`.
+    pub(crate) fn nests_in(&self, layer: Layer) -> &[Nest] {
+        if layer == Layer::SHARED {
+            return &self.nests;
+        }
+        self.world_of(layer).map_or(&[], |world| &world.nests)
+    }
+
+    /// What the tables of [`NEST_FILES`], in that order, say of those rows, and the
+    /// nests of the worlds with copies ([`RefData::add_worlds`]). The
     /// rows of the monsters come before ([`RefData::add_characters`]), and the
     /// quests ([`RefData::add_quests`]): without champions in the world none is
     /// given that asks for them.
     pub fn add_nests(&mut self, tables: [&str; 3]) -> Result<(), LoadError> {
+        let tables = nest::Tables::parse(tables)?;
         let monsters = &self.monsters;
         let unique = |id| monsters.get(&id).is_some_and(MonsterRef::is_unique);
-        nest::describe(&mut self.nests, tables, unique)?;
+        tables.describe(&mut self.nests, unique);
+        for (world, nests) in tables.of_worlds() {
+            if let Some(world) = self.worlds.get_mut(&world) {
+                world.nests = nests;
+            }
+        }
         if self.nests.iter().all(|nest| nest.champions.is_none()) {
             let of_any = |goal: &Goal| {
                 !matches!(
@@ -1630,6 +1675,21 @@ impl RefData {
         let places = zones.rows().iter().filter_map(place).collect();
         self.siege_places = places;
         Ok(())
+    }
+
+    /// Nobody comes onto the structure at the place `id` of a fortress any more, or everybody
+    /// does again ([`Ground::shut`]).
+    pub(crate) fn shut_structure(&mut self, id: u32, is_shut: bool) {
+        if let Some(place) = self.siege_places.iter().find(|place| place.id == id) {
+            self.ground.shut(&place.name, is_shut);
+        }
+    }
+
+    /// Before the edge of the structure at the place `id` of a fortress, where it is nearest to
+    /// `from` ([`Ground::beside_named`]).
+    pub(crate) fn beside_structure(&self, id: u32, from: Position) -> Option<Position> {
+        let place = self.siege_places.iter().find(|place| place.id == id)?;
+        self.ground.beside_named(&place.name, from)
     }
 
     /// The fortress that `region` is of, if it is of one.

@@ -66,10 +66,9 @@ pub const GIVEN: Row = Row(
     "UIIT_MSG_GUILD_GP_SUBSCRIPION_RESULT",
     "Contributed [%d]GP.",
 );
-/// The player made another member the master. The original has a window of its
-/// own for it.
+/// The player made another member the master.
 pub const HANDED_OVER: Row = Row(
-    Shown::Both,
+    Shown::Alarm,
     "UIIT_MSG_MLEAVE_SUCCESS",
     "Leadership has been successfully transferred.",
 );
@@ -94,4 +93,87 @@ pub const DISSOLVED: Row = Row(
     Shown::Line,
     "UIIT_MSG_QUESTION_GUILD_RESPECT_ALLY_BREAKUP",
     "Guild alliance has been broken.",
+);
+
+/// The own guild and the other.
+pub const WAR_BEGAN: Row = Row(
+    Shown::Notice,
+    "UIIT_MSG_GUILDWAR_GOTOWAR",
+    "The war between [%s]guild and [%s]guild has now started.",
+);
+pub const WAR_CLOSES: Row = Row(
+    Shown::Alarm,
+    "UIIT_CTL_GUILDWAR_ENDCOUNT",
+    "The war between [%s]guild and [%s]guild is to close in a minute.",
+);
+pub const WAR_SECONDS: Row = Row(
+    Shown::Notice,
+    "UIIT_MSG_GUILDWAR_END_COUNTDOWN",
+    "Until the end of war (%d seconds left)",
+);
+pub const WAR_WON: Row = Row(
+    Shown::Alarm,
+    "UIIT_MSG_GUILDWAR_WINERGUILD",
+    "Won the war against [%s]guild",
+);
+pub const WAR_LOST: Row = Row(
+    Shown::Alarm,
+    "UIIT_MSG_GUILDWAR_LOSEGUILD",
+    "Lost the war against [%s]guild",
+);
+/// Who killed, and twice who was killed.
+pub const WAR_KILL: Row = Row(
+    Shown::Notice,
+    "UIIT_MSG_GUILDWAR_KILLNEWS",
+    "[%s]killed [%s]or [%s]'s belonging.",
+);
+/// The two lines of the box for a master that has not the gold it wants to lay down.
+pub const NO_STAKE: [(&str, &str); 2] = [
+    (
+        "UIIT_MSG_GUILDWAR_SUGGESTIONS_01",
+        "If the leader of guild doesn't have guild war points to spend,",
+    ),
+    (
+        "UIIT_MSG_GUILDWAR_SUGGESTIONS_02",
+        "You can't accept the war proposal.",
+    ),
+];
+pub const NO_PRIZE: Row = Row(
+    Shown::Alarm,
+    "UIIT_CTL_GUILDWAR_NOTCOMPENSATION",
+    "No refundable rewards.",
+);
+/// A member, and the nickname it has from now on.
+pub const NICKNAMED: Row = Row(
+    Shown::Confirmation,
+    "UIIT_MSG_GUILD_NAME_GRANT_RESULT",
+    "You have designated [%s]as [%s].",
+);
+/// Who comes into the game while the guild elects a master.
+pub const ELECTION_RUNS: Row = Row(
+    Shown::Alarm,
+    "UIIT_CTL_MASTERRELEASE_NOTICE",
+    "Vote for a leader is in progress.",
+);
+/// To who started it.
+pub const ELECTION_BEGAN: Row = Row(
+    Shown::Alarm,
+    "UIIT_MSG_MRELEASE_VOTING",
+    "The voting for the leader has just started.",
+);
+pub const NOT_VOTE_TIME: Row = Row(
+    Shown::Alarm,
+    "UIIT_MSG_MRELEASEERR_NOTVOTETIME",
+    "Elections cannot be called during this period.",
+);
+/// The guild, and its new master.
+pub const ELECTED: Row = Row(
+    Shown::Alarm,
+    "UIIT_MSG_MRELEASE_BEELETED",
+    "[%s] Guild's new Guildmaster is now [%s]",
+);
+pub const NOBODY_ELECTED: Row = Row(
+    Shown::Alarm,
+    "UIIT_MSG_MRELEASE_BROKEN",
+    "The election of the leader has been cancelled due to inability to satisfy requirements.",
 );

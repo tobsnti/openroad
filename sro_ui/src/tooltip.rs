@@ -22,6 +22,8 @@ const FRAME: &str = "interface\\frame\\frame_tooltip_";
 /// Room between the frame and the text, in pixels. Ours: the frame pieces
 /// draw the edge, the data gives no inner margin.
 const INSET: f32 = 6.0;
+/// **Ours**: a sentence breaks here. The longest help of the options is 1325 wide on one line.
+const WIDEST: f32 = 400.0;
 
 /// One line's text: a `textuisystem.txt` key, or text as it stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,6 +169,7 @@ fn build_bubble<S: UiStringsSource>(
         Name::new("Tooltip"),
         Node {
             position_type: PositionType::Absolute,
+            max_width: Val::Px(WIDEST),
             flex_direction: FlexDirection::Column,
             padding: UiRect::all(Val::Px(INSET)),
             ..default()

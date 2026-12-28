@@ -92,6 +92,7 @@ fn only_a_keeper_has_the_list() {
 fn the_next_server_ranks_the_academies_as_it_starts() {
     let (mut world, ..) = two();
     is_rated(&mut world, 1, 11);
+    steps(&mut world, 1);
     let mut world = restart(world);
     steps(&mut world, 1);
     let (hero, _) = enter(&mut world, "Hero");
@@ -128,8 +129,8 @@ fn the_honor_of_an_academy_strengthens_its_leader() {
     let (hero, kiro) = (two[0], two[1]);
     roster::found(&mut world, hero.1);
     comes(&mut world, hero.0, kiro);
-    is_rated(&mut world, 1, 11);
     assert_eq!(buffs(&mut world, kiro.0), (vec![], 0));
+    is_rated(&mut world, 1, 11);
     a_night_goes_by(&mut world);
     let all = [12000, 12001, 12002, 12003].map(|skill| (hero.1, skill));
     assert_eq!(buffs(&mut world, kiro.0), (all.into(), 0));

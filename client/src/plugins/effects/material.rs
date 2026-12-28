@@ -69,6 +69,8 @@ pub struct SroEffectMaterial {
     /// Only affects `dst_blend == 2` combos; toggleable live via the
     /// render-debug `effect_ldr_additive` switch for A/B.
     pub ldr_additive: bool,
+    /// Drawn after all else that one sees through.
+    pub last: bool,
     /// Drawn last and over whatever stands before it.
     pub on_top: bool,
 }
@@ -86,6 +88,7 @@ impl Default for SroEffectMaterial {
             dst_blend: 2,
             base_color_scale: 1.0,
             ldr_additive: true,
+            last: false,
             on_top: false,
         }
     }
@@ -249,7 +252,7 @@ impl Material for SroEffectMaterial {
 
     /// Moves a material in the order of the transparent ones, not in depth.
     fn depth_bias(&self) -> f32 {
-        if self.on_top {
+        if self.last || self.on_top {
             DRAWN_LAST
         } else {
             0.0
@@ -409,6 +412,18 @@ mod tests {
         let (key, other) = (SroEffectMaterialKey::from(&on_top), (&among).into());
         assert_ne!(key, other);
         assert!(on_top.depth_bias() > among.depth_bias());
+    }
+
+    #[test]
+    fn what_is_drawn_last_is_still_hidden_by_what_stands_before_it() {
+        let among = SroEffectMaterial::default();
+        let last = SroEffectMaterial {
+            last: true,
+            ..among.clone()
+        };
+        let (key, other) = (SroEffectMaterialKey::from(&last), (&among).into());
+        assert_eq!(key, other);
+        assert!(last.depth_bias() > among.depth_bias());
     }
 
     /// The three LDR modes the shaders branch on, pinned here because the fade
