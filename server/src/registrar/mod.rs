@@ -106,6 +106,7 @@ pub struct Registrar {
     /// The worn slots that are not the inventory's own.
     worn_slots: BTreeMap<u8, WornSlot>,
     member_classes: BTreeMap<Group, MemberClass>,
+    guild_name: Option<GuildName>,
 }
 
 type Run = dyn Fn(&mut World, SessionId, &[u8]) -> Outcome + Send + Sync;
@@ -131,6 +132,7 @@ type Foes = fn(&World, u32, u32) -> bool;
 type GmLevel = fn(&World, AccountId) -> u8;
 type WornSlot = fn(&mut World, u32, InventoryMoveRequest) -> Result<(), u16>;
 type MemberClass = fn(&World, u32) -> u8;
+type GuildName = fn(&World, u32) -> &str;
 type CargoOf = fn(&World, u32) -> Option<Cargo<'_>>;
 type CargoMut = fn(&mut World, u32) -> Option<&mut Vec<Item>>;
 
@@ -698,6 +700,13 @@ impl Registrar {
         assert!(other.is_none(), "two modules have the group {group:?}");
     }
 
+    /// Names the guild that a character, given by its id in the store, is in, with an empty
+    /// name for none. Other groups show it beside their members.
+    pub fn guild_name(&mut self, name: GuildName) {
+        let other = self.guild_name.replace(name);
+        assert!(other.is_none(), "two modules name the guilds");
+    }
+
     /// Calls `hook` with a character that is gone for good after this action.
     /// Its account is not connected. The rows that a module keeps of it have to
     /// go now: with one that is left, the store refuses the change set.
@@ -1089,6 +1098,13 @@ impl World {
     pub(crate) fn member_class(&self, group: Group, character: u32) -> u8 {
         let class = self.registrar().member_classes.get(&group).copied();
         class.map_or(0, |class| class(self, character))
+    }
+
+    /// The name of the guild that the character with this id in the store is in, empty without
+    /// one ([`Registrar::guild_name`]). For the parties and the academies.
+    pub(crate) fn guild_name(&self, character: u32) -> &str {
+        let name = self.registrar().guild_name;
+        name.map_or("", |name| name(self, character))
     }
 
     /// Tells the modules that `character` is gone for good

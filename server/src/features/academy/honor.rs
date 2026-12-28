@@ -21,7 +21,6 @@ use packets::Packet;
 use super::codes::WRONG_NPC;
 use super::roster::{academy, tell, Academies};
 use crate::clock::today;
-use crate::features::guild::api as guild;
 use crate::placed::WAREHOUSE;
 use crate::registrar::{Phases, Registrar};
 use crate::talk::counter;
@@ -107,7 +106,7 @@ fn entry(world: &World, number: u32, place: u32) -> RankedAcademy {
         level: leader.who.level,
         highest_level: leader.who.max_level,
         graduates: academy.graduates,
-        guild: guild::name_of(world, leader.character).to_owned(),
+        guild: world.guild_name(leader.character).to_owned(),
     }
 }
 
