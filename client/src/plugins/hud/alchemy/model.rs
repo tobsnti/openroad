@@ -18,12 +18,11 @@ use packets::agent::alchemy::{
     AlchemyReinforceRequest, AlchemyStoneRequest, ALCHEMY_MIN_FUSE_SLOTS,
 };
 
+use crate::core::keys::{KeyAction, KeyActionPressed};
 use crate::net::out::NetOut;
-use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_ALCHEMY;
-use crate::plugins::settings::options::GameOptions;
 
 /// `GDR_AB_ENCHANT_SLOT_01..04` / `GDR_AB_REINFORCE_SLOT_01..04` — the four
 /// stone slots next to the equipment slot (`ifalchemyenchant.txt` ids 38..41 at
@@ -201,22 +200,18 @@ pub fn cancel_when_closed(out: NetOut, mut state: ResMut<AlchemyState>) {
     }
 }
 
-/// Toggle with the `KeyAlchemy` shortcut (unless the chat input is capturing
-/// keys). Its vanilla default **is** known: `textuisystem.txt` L2273
-/// `UIIT_STT_TOGGLE_ENCHANT` reads `Alchemy ( Y )`, so `keymap.rs` binds `Y`
-/// (#657 — this comment previously claimed vanilla ships no default, which is
-/// what kept the action unbound). A stored `SROptionSet.dat` binding and the
-/// options window's Key Map tab both still override it.
+/// The `KeyAlchemy` shortcut, `Y` unless the player rebound it: `textuisystem.txt`
+/// L2273 `UIIT_STT_TOGGLE_ENCHANT` reads `Alchemy ( Y )` (#657).
+pub(crate) const ALCHEMY_KEY: KeyAction = KeyAction {
+    option: KEY_ALCHEMY,
+};
+
+/// The alchemy shortcut toggles the window.
 pub fn toggle_alchemy_window(
-    keys: Res<ButtonInput<KeyCode>>,
-    chat: Res<ChatState>,
-    options: Res<GameOptions>,
+    mut pressed: MessageReader<KeyActionPressed>,
     mut state: ResMut<AlchemyState>,
 ) {
-    let Some(key) = options.key_for(KEY_ALCHEMY) else {
-        return;
-    };
-    if keys.just_pressed(key) && !chat.input_open {
+    for _ in pressed.read().filter(|press| press.is(ALCHEMY_KEY)) {
         state.open = !state.open;
         if !state.open {
             state.clear();
