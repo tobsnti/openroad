@@ -211,9 +211,9 @@ pub fn refresh_tooltip(
     // `ui::equip_criteria`.
     let empty_inventory = Inventory::default();
     let inventory = inventories.single().unwrap_or(&empty_inventory);
-    let standing = wearer.standing();
+    let profile = wearer.profile();
     let criteria = |row: Option<&ItemDataRow>| {
-        row.map(|row| equip_criteria(row, standing, &item_data, inventory))
+        row.map(|row| equip_criteria(row, profile, &item_data, inventory))
             .unwrap_or(EquipCriteria::MET)
     };
     let lines = match (item, &*hovered_store, &*pointed_good) {

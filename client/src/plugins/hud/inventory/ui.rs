@@ -1569,7 +1569,7 @@ pub struct Wearer<'w, 's> {
 
 /// The character as far as [`equip_criteria`] looks at it.
 #[derive(Clone, Copy, Default)]
-pub(super) struct Standing<'a> {
+pub(super) struct Profile<'a> {
     pub level: u32,
     /// The level it has come to in its job, 0 without one.
     pub job_level: u32,
@@ -1582,12 +1582,12 @@ impl Wearer<'_, '_> {
     /// The character as it is now: its level — its [`CharacterInfo`] keeps the
     /// one it came into the game with — the sex of its `characterdata` row, and
     /// how far it has come in its job and its masteries.
-    pub(super) fn standing(&self) -> Standing<'_> {
+    pub(super) fn profile(&self) -> Profile<'_> {
         let info = self.players.single().ok();
         let stats = info.and_then(|info| info.stats.as_ref());
         let row = stats.and_then(|stats| self.tables.character_data.get(&(stats.ref_id as i32)));
         let job = info.and_then(|info| info.job.as_ref());
-        Standing {
+        Profile {
             level: u32::from(self.progress.level),
             job_level: job.map_or(0, |job| u32::from(job.job_level)),
             sex: row.and_then(|row| row.gender()),
@@ -1604,7 +1604,7 @@ impl Wearer<'_, '_> {
             return SlotMark::None;
         };
         match wear(row, item, &self.tables.magic_options) {
-            _ if !can_equip(row, self.standing(), items, inventory) => SlotMark::Unusable,
+            _ if !can_equip(row, self.profile(), items, inventory) => SlotMark::Unusable,
             Some(Wear::Broken) => SlotMark::Broken,
             Some(Wear::Low) => SlotMark::WornOut,
             None => SlotMark::None,
@@ -1681,7 +1681,7 @@ pub(super) const MASTERIES: [(u32, &str, &str); 6] = [
 /// against the pieces already worn.
 pub(super) fn equip_criteria(
     row: &ItemDataRow,
-    who: Standing,
+    who: Profile,
     item_data: &ClientItemData,
     inventory: &Inventory,
 ) -> EquipCriteria {
@@ -1746,7 +1746,7 @@ pub(super) fn equip_criteria(
 /// "equippable" (never marked).
 fn can_equip(
     row: &ItemDataRow,
-    who: Standing,
+    who: Profile,
     item_data: &ClientItemData,
     inventory: &Inventory,
 ) -> bool {
@@ -2506,8 +2506,8 @@ mod test {
         assert!(equip_criteria(&universal, who(1, Some("Woman")), &item_data, &inventory).sex_ok);
     }
 
-    fn who(level: u32, sex: Option<&str>) -> Standing<'_> {
-        Standing {
+    fn who(level: u32, sex: Option<&str>) -> Profile<'_> {
+        Profile {
             level,
             sex,
             ..default()
@@ -2523,7 +2523,7 @@ mod test {
         (fields[34], fields[35]) = ("3".into(), "3".into());
         let suit: ItemDataRow = crate::assets::textdata::test_row(fields);
         let met = |job_level| {
-            let who = Standing {
+            let who = Profile {
                 job_level,
                 ..who(99, None)
             };
@@ -2546,7 +2546,7 @@ mod test {
         let armour: ItemDataRow = crate::assets::textdata::test_row(fields);
         let by = |learned: &[(u32, u32)]| {
             let learned: HashMap<u32, u32> = learned.iter().copied().collect();
-            let who = Standing {
+            let who = Profile {
                 masteries: Some(&learned),
                 ..who(50, None)
             };
