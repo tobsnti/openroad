@@ -63,6 +63,7 @@ pub mod item_mall;
 pub use sro_ui::layout;
 pub use sro_ui::scroll_bar;
 pub mod layer;
+pub mod layout_window;
 pub mod magic_state_board;
 pub mod main_popup;
 pub mod market_search;
