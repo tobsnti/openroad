@@ -17,6 +17,22 @@ use crate::store::Position;
 use crate::tick::STEPS_PER_SECOND;
 use crate::walk::Walk;
 
+/// How fast a body goes and acts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pace {
+    /// The part of its speed that it goes at.
+    pub goes: f32,
+    /// How many times as long as usual takes what it does.
+    pub lasts: f32,
+}
+
+impl Pace {
+    pub const FULL: Pace = Pace {
+        goes: 1.0,
+        lasts: 1.0,
+    };
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Monster {
     pub ref_id: u32,
@@ -35,8 +51,7 @@ pub struct Monster {
     pub tactics: Tactics,
     /// Whether it runs where it goes, as it does in a fight.
     pub running: bool,
-    /// How fast it goes and acts: 1, or less under a frostbite.
-    pub pace: f32,
+    pub pace: Pace,
     /// The step until which it is frozen or thaws: it neither goes, strikes nor
     /// recovers.
     pub still_until: u64,
@@ -61,7 +76,7 @@ impl Monster {
     /// How fast it goes now, walking and running.
     pub(crate) fn speeds(&self) -> (f32, f32) {
         let speeds = [self.data.walk_speed, self.data.run_speed];
-        speeds.map(|speed| speed * self.pace).into()
+        speeds.map(|speed| speed * self.pace.goes).into()
     }
 }
 
@@ -119,7 +134,7 @@ pub(crate) fn entity(uid: u32, monster: &Monster, ground: &Ground) -> SpawnedEnt
             body_state: 0,
             walk_speed,
             run_speed,
-            hwan_speed: 100.0 / monster.pace,
+            hwan_speed: 100.0 * monster.pace.lasts,
             buffs: Vec::new(),
         }),
         spawn_rarity: Some(monster.data.rarity),

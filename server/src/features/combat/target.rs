@@ -122,8 +122,15 @@ pub(super) fn level(world: &World, uid: u32) -> u8 {
 pub(super) fn guard(world: &World, uid: u32, skill: &AttackSkill) -> Guard {
     let refdata = world.refdata();
     if let Some((_, data)) = striker(world, uid) {
+        let boosts = world.boosts(uid);
         let mut guard = damage::monster_guard(&data, skill);
-        guard.parry = world.boosts(uid).on(Value::Parry, guard.parry).max(1.0);
+        let defense = if skill.magical {
+            Value::MagDefense
+        } else {
+            Value::PhyDefense
+        };
+        guard.defense = boosts.on(defense, guard.defense);
+        guard.parry = boosts.on(Value::Parry, guard.parry).max(1.0);
         return guard;
     }
     if let Some(mount) = world.mount(uid) {

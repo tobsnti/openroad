@@ -228,6 +228,13 @@ impl Boosts {
         boosts
     }
 
+    /// What takes `percent` off `value`, along with all other percents that are added to it.
+    pub fn less(value: Value, percent: u32) -> Boosts {
+        let mut boosts = Boosts::default();
+        boosts.add(value, Kind::Percent, -(percent as f32));
+        boosts
+    }
+
     /// Whether [`Boosts::of`] reads the parameter `key`.
     pub fn reads(key: &str) -> bool {
         let read = matches!(key, "br" | "odar" | "pola" | "bgra" | "dgmp");

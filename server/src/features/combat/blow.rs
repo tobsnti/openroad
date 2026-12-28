@@ -24,6 +24,7 @@ use crate::casting;
 use crate::companion::Task;
 use crate::features::buff::api as buff;
 use crate::features::movement::api::{dismount, rise, tell_mount_hp};
+use crate::monster::Pace;
 use crate::refdata::{AttackSkill, MonsterRef};
 use crate::registrar::Registrar;
 use crate::tick::{steps, Stage};
@@ -103,8 +104,8 @@ pub(crate) fn choose(world: &mut World, uid: u32, gap: f32) -> Option<AttackSkil
 
 /// For how many steps a monster or companion does nothing after it struck with `skill`:
 /// while the blow lasts at its `pace`, and up to as long again.
-pub(crate) fn pause(world: &mut World, skill: &AttackSkill, pace: f32) -> u64 {
-    let lasts = (steps(skill.cast.lasts_ms()) as f32 / pace) as u64;
+pub(crate) fn pause(world: &mut World, skill: &AttackSkill, pace: Pace) -> u64 {
+    let lasts = (steps(skill.cast.lasts_ms()) as f32 * pace.lasts) as u64;
     lasts + world.chance().u64(0..=lasts)
 }
 

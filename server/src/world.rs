@@ -20,7 +20,7 @@ use packets::judge::Verdict;
 use packets::Packet;
 use rand_core::{OsRng, RngCore};
 
-use crate::monster::{self, Monster};
+use crate::monster::{self, Monster, Pace};
 use crate::nest::Tactics;
 use crate::outbox::{Frame, Outbox};
 use crate::persist::tables::Passed;
@@ -309,7 +309,7 @@ impl World {
             nest: None,
             tactics: Tactics::default(),
             running: false,
-            pace: 1.0,
+            pace: Pace::FULL,
             still_until: 0,
             new_until,
             rest_until: new_until + monster::rest(&mut self.chance),
