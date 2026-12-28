@@ -82,8 +82,6 @@ pub struct IntroV2Assets {
     pub server_list_item_select: Handle<Image>,
 
     // Character selection
-    #[asset(path = "media://interface/outer/warning_delete.ddj")]
-    pub warning_delete_window: Handle<Image>,
     /// `GDR_STA_WCREATE` (`pscharactercreate{china,_europe}.txt:25-43`), the
     /// create-confirm modal's 248x128 frame — the create screen's sibling of
     /// `warning_delete.ddj`, which char-select already uses.
