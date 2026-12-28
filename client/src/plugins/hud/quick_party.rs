@@ -46,6 +46,7 @@ use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::FontAssets;
+use crate::core::keys::{FixedKey, FixedKeys};
 use crate::plugins::config::hud::PartyPortraitSource;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
@@ -64,7 +65,6 @@ use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::entities::{DisplayName, EntityVitals, RemoteEntity};
 use crate::plugins::net::party::{PartyAction, PartyRoster};
 use crate::plugins::player::Player;
-use crate::plugins::settings::keymap::text_field_focused;
 use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -732,30 +732,26 @@ pub fn pick_quick_party_menu_row(
 /// Ctrl with `1` selects the player's own character, with `2` to `8` the member of
 /// that row [F OpenVSRO, e404152d5]. One out of sight has no entity to select.
 pub fn select_member(
-    keys: Res<ButtonInput<KeyCode>>,
+    keys: FixedKeys,
     views: Res<QuickPartyViews>,
     own: Query<Entity, With<Player>>,
     nearby: Query<(Entity, &DisplayName), (With<RemoteEntity>, Without<Player>)>,
     mut selected: ResMut<SelectedEntity>,
 ) {
-    const ROW_KEYS: [KeyCode; QUICK_PARTY_ROWS] = [
-        KeyCode::Digit2,
-        KeyCode::Digit3,
-        KeyCode::Digit4,
-        KeyCode::Digit5,
-        KeyCode::Digit6,
-        KeyCode::Digit7,
-        KeyCode::Digit8,
-    ];
-    if !keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) {
+    if !keys.held(FixedKey::Ctrl) {
         return;
     }
-    if let (true, Ok(own)) = (keys.just_pressed(KeyCode::Digit1), own.single()) {
-        selected.0 = Some(own);
+    let Some(digit) = keys.pressed(FixedKey::Digits) else {
         return;
-    }
-    let row = ROW_KEYS.iter().position(|key| keys.just_pressed(*key));
-    let Some(member) = row.and_then(|row| views.0.get(row)?.as_ref()) else {
+    };
+    let Some(row) = digit.checked_sub(1) else {
+        if let Ok(own) = own.single() {
+            selected.0 = Some(own);
+        }
+        return;
+    };
+    let shown = views.0.get(row).filter(|_| row < QUICK_PARTY_ROWS);
+    let Some(member) = shown.and_then(Option::as_ref) else {
         return;
     };
     if let Some((entity, _)) = nearby.iter().find(|(_, name)| name.0 == member.name) {
@@ -782,7 +778,7 @@ impl Plugin for QuickPartyPlugin {
                     // Chained: the painter reads what the compute pass wrote.
                     (compute_quick_party_views, refresh_quick_party).chain(),
                     pick_quick_party_menu_row,
-                    select_member.run_if(not(text_field_focused)),
+                    select_member,
                 )
                     .run_if(
                         in_state(SceneState::GameWorld).or_else(in_state(SceneState::UiTesting)),

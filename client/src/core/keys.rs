@@ -104,7 +104,8 @@ fn press_key_actions(
 /// several keys counts them in the order given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FixedKey {
-    /// `1` to `0`: the quickslots of the page shown [F OpenVSRO, e404152d5].
+    /// `1` to `0`: the quickslots of the page shown, with Ctrl `1` the player
+    /// and `2` to `8` a member of the party [F OpenVSRO, e404152d5].
     Digits,
     /// `F1` to `F4`: the pages of the quickslot bar [F OpenVSRO, e404152d5].
     BarPages,
