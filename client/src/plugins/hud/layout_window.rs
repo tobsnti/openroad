@@ -1,9 +1,8 @@
 //! The windows that a layout of `resinfo` draws, in the frame that all windows share: what
 //! [`file_window`](super::file_window) is for a `.2dt`.
 
-use bevy::ecs::system::IntoObserverSystem;
+use bevy::ecs::observer::IntoEntityObserver;
 use bevy::prelude::*;
-use bevy::ui_widgets::Activate;
 
 use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::{spawn_game_window_with, GameWindowStyle, WindowGeometry};
@@ -30,7 +29,7 @@ pub fn open_layout_window<M>(
     window: impl Component,
     size: (f32, f32),
     (key, english): (&str, &str),
-    on_close: impl IntoObserverSystem<Activate, (), M>,
+    on_close: impl IntoEntityObserver<M>,
 ) -> LayoutWindow {
     let scale = scale::hud_scale();
     let frame = spawn_game_window_with(
