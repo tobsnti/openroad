@@ -3794,6 +3794,8 @@ impl CharacterDied {
     pub const MONSTER: u8 = 4;
     /// By a member of a guild that is at war with its own.
     pub const GUILD_WAR: u8 = 5;
+    /// In a fortress while there is war for it, by whomever.
+    pub const FORTRESS_WAR: u8 = 6;
 }
 
 /// 0x30D2 — server → client: the local character's state board, 32 slots.

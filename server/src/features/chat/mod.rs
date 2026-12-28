@@ -30,6 +30,7 @@ use packets::agent::prelude::{ChatRequest, ChatResponse, ChatUpdate};
 use packets::Packet;
 
 use crate::registrar::{Phases, Registrar};
+use crate::sight::shown_name;
 use crate::world::{Reason, SessionId, World};
 
 use flood::Line;
@@ -104,10 +105,16 @@ fn say(world: &mut World, session: SessionId, request: ChatRequest) -> Result<()
         _ => {
             let speaker = world.player(uid);
             let speaker = speaker.expect("a character in the game has a player");
+            // In these two a character in the suit of its job goes by its alias
+            // [F OpenVSRO, e404152d5].
+            let sender = match kind {
+                chat_type::PARTY | chat_type::STALL => shown_name(world, uid),
+                _ => speaker.character.name.clone(),
+            };
             // Behind the channel's number every other line is the same two strings.
             ChatUpdate::Other {
                 kind,
-                sender: speaker.character.name.clone(),
+                sender,
                 message,
             }
         }

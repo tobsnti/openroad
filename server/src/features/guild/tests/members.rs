@@ -8,7 +8,7 @@ use crate::features::guild::roster;
 use crate::features::testing::{arrive, depart, enter, steps};
 
 /// 0x70F2 from `session`: leave the guild, with `npc` near.
-fn leave(world: &mut World, session: SessionId, npc: u32) {
+pub(super) fn leave(world: &mut World, session: SessionId, npc: u32) {
     let request = GuildLeaveRequest { npc_unique_id: npc };
     send(world, session, request);
 }

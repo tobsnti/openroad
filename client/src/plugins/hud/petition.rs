@@ -74,8 +74,8 @@ use packets::agent::friend::{
 use packets::agent::guild::GuildJoinAck;
 use packets::agent::ingame::{
     InvitePetition, InviteResponse, PARTY_CREATION_REFUSED, PARTY_JOIN_REFUSED, PETITION_ACADEMY,
-    PETITION_EXCHANGE, PETITION_GUILD, PETITION_PARTY_CREATION, PETITION_PARTY_INVITATION,
-    PETITION_RESURRECTION, PETITION_UNION,
+    PETITION_EXCHANGE, PETITION_GUILD, PETITION_GUILD_WAR, PETITION_PARTY_CREATION,
+    PETITION_PARTY_INVITATION, PETITION_RESURRECTION, PETITION_UNION,
 };
 use packets::agent::letter::LetterDeleteRequest;
 use packets::agent::pet::PetRenameRequest;
@@ -128,6 +128,8 @@ const NO_RECT: (f32, f32, f32, f32) = (152.0, 99.0, 76.0, 24.0);
 const FOUNDING_WIDER: f32 = 132.0;
 /// And the one that asks a guild into a union.
 const UNION_WIDER: f32 = 154.0;
+/// And the one that asks whether to give a war up. **Ours**, for the longest of its lines.
+const END_WAR_WIDER: f32 = 100.0;
 /// And the one about a job. **Ours**: the original's is as wide as its text.
 const JOB_WIDER: f32 = 100.0;
 /// And the ones about an academy. **Ours**, for the longest of their lines.
@@ -261,6 +263,7 @@ impl Question {
     fn wider(&self) -> f32 {
         match self {
             Question::Guild(GuildAction::Found { .. }) => FOUNDING_WIDER,
+            Question::Guild(GuildAction::EndWar(_)) => END_WAR_WIDER,
             Question::Job { .. } => JOB_WIDER,
             Question::Academy(_) => ACADEMY_WIDER,
             Question::Invite(petition) => match petition.petition {
@@ -361,7 +364,8 @@ fn auto_refused_notice(petition: u8) -> &'static str {
 /// arrival is the only candidate for that. Never two boxes.
 ///
 /// Who asks into a guild or a union has to be in sight with its guild: without the
-/// name of that the original opens no box either [F OpenVSRO, e404152d5].
+/// name of that the original opens no box either [F OpenVSRO, e404152d5]. A war is
+/// asked about in a box of its own (`hud::community::war_box`).
 #[allow(clippy::too_many_arguments)]
 pub fn on_petition(
     mut reader: MessageReader<InvitePetition>,
@@ -373,7 +377,8 @@ pub fn on_petition(
     out: NetOut,
     mut unavailable: MessageWriter<Unavailable>,
 ) {
-    for petition in reader.read() {
+    let petitions = reader.read();
+    for petition in petitions.filter(|petition| petition.petition != PETITION_GUILD_WAR) {
         info!(
             "petition: 0x3080 type={} uid={} setup={:?}",
             petition.petition, petition.unique_id, petition.setup

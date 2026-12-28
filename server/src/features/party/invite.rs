@@ -16,6 +16,7 @@ use packets::Packet;
 use super::codes::*;
 use super::roster::{self, party_of, MIN_LEVEL};
 use super::{asked, board};
+use crate::outfit::{job_of, may_party};
 use crate::question::{self, End, Question};
 use crate::registrar::{Phases, Registrar};
 use crate::world::{Reason, SessionId, World};
@@ -117,6 +118,7 @@ fn founding_ended(world: &mut World, question: Question, end: End) {
         if answer == 0 {
             return Err(PARTY_CREATION_REFUSED);
         }
+        on_one_side(world, &question)?;
         let setup = question.petition.setup.unwrap_or_default();
         board::may_found(world, question.asker(), setup)?;
         board::found(world, question.asker(), question.target, setup);
@@ -136,6 +138,7 @@ fn invitation_ended(world: &mut World, question: Question, end: End) {
             return Err(PARTY_JOIN_REFUSED);
         }
         let (number, _) = party_of(world, question.asker()).ok_or(CANT_FIND_PARTY)?;
+        on_one_side(world, &question)?;
         roster::party(world, number).room()?;
         roster::join(world, number, question.target);
         Ok(())
@@ -154,6 +157,18 @@ fn answer(world: &World, question: &Question, end: End) -> Result<u8, u16> {
         _ if world.session_of(question.asker()).is_none() => Err(CANT_FIND_CREATOR),
         End::Refusal(code) => Err(code),
         End::Answer(answer) => Ok(answer),
+    }
+}
+
+/// Whether the suits of the two of `question` let them be in one party. The original looks
+/// at them only when the answer is a yes [F OpenVSRO, e404152d5].
+fn on_one_side(world: &World, question: &Question) -> Result<(), u16> {
+    match may_party(
+        job_of(world, question.asker()),
+        job_of(world, question.target),
+    ) {
+        true => Ok(()),
+        false => Err(WRONG_JOB),
     }
 }
 
