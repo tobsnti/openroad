@@ -156,19 +156,12 @@ fn scale(world: &World, level: u8, transport: &Transport) -> u32 {
     let goods = transport.bag.iter();
     let goods = goods.filter(|item| refdata.is_trade_good(item.ref_id));
     let pieces: u32 = goods.map(|item| u32::from(item.count)).sum();
-    let load = load(world, level);
+    let load = refdata.worth_of(level);
     if pieces == 0 || load == 0 {
         return 0;
     }
     let scale = f64::from(pieces) * 348.0 / f64::from(load) / rare(world, transport);
     (scale as u32).max(1)
-}
-
-/// What a character may carry whose highest level was `level`: a number that grows with the
-/// gold monsters of that level drop, 0 without the user's data.
-fn load(world: &World, level: u8) -> u32 {
-    let gold = world.refdata().gold_at(level);
-    gold.map_or(0, |gold| gold.start() * 10 / 8)
 }
 
 /// How much more than another `transport` carries if it is of a rare kind.
@@ -192,7 +185,7 @@ fn size(world: &World, level: u8, transport: &Transport) -> u8 {
         return 0;
     };
     let silk = if row.is_sold_for_silk() { 1.4 } else { 1.0 };
-    let load = f64::from(load(world, level));
+    let load = f64::from(refdata.worth_of(level));
     let slots = load * 2448.0 / 11_796.0 * rare(world, transport) * silk;
     let taken = transport.bag.iter().map(|item| item.slot + 1).max();
     (slots as u8).clamp(1, most).max(taken.unwrap_or(0))

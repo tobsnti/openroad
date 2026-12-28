@@ -1031,6 +1031,12 @@ impl RefData {
         self.level_gold.get(&level).cloned()
     }
 
+    /// What `level` is worth to the jobs, which goes by the least gold its monsters drop
+    /// [F OpenVSRO, e404152d5]: 0 without the user's data.
+    pub fn worth_of(&self, level: u8) -> u32 {
+        self.gold_at(level).map_or(0, |gold| gold.start() * 10 / 8)
+    }
+
     /// The gold pile that holds `amount`: of the gold items, the one with the
     /// largest Param1 not above the amount. Param1 is 1, 1000 and 10000 for
     /// ITEM_ETC_GOLD_01 to _03 (itemdata_5000.txt:1-3), and the vSRO server

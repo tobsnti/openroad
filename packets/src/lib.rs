@@ -368,6 +368,7 @@ packets! {
     // UNVERIFIED (see the struct docs).
     0x3153 => SilkUpdate { s2c },
     0x3809 => WeatherUpdate { s2c },
+    0x34BA => ServerEventUpdate { s2c },
     0x3077 => CharacterFinished { s2c },
     // The fortresses and the war for them (agent/siege.rs, agent/siege_request.rs).
     0x385F => SiegeUpdate { s2c },
@@ -789,7 +790,9 @@ packets! {
     0x3156 => Alchemy7155Stopped { s2c },
     0x7157 => AlchemyDismantleRequest { c2s, rate: Action },
     0xB157 => AlchemyDismantleResponse { s2c },
-    0x34A9 => MagicOptionGrantRequest { c2s, rate: Action },
+    0x34A9 => MagicOptionGrantRequest {
+        c2s, evidence: "built by the original client", rate: Action
+    },
     0x34AA => MagicOptionGrantResponse { s2c },
 
     // Battle Arena scheduler broadcast (agent/barena.rs,

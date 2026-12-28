@@ -578,6 +578,7 @@ impl Plugin for EnvironmentPlugin {
             .init_resource::<AppliedEnvColors>()
             .register_type::<weather::Weather>()
             .init_resource::<weather::Weather>()
+            .init_resource::<weather::WinterEvent>()
             // Also registered by `add_network_events`; repeated so the plugin
             // stands alone in unit tests.
             .add_message::<WeatherUpdate>()

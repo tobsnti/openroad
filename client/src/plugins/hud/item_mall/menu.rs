@@ -10,15 +10,11 @@ use bevy::ui::{InteractionDisabled, ScrollPosition};
 use bevy::ui_widgets::Activate;
 
 use super::buy::Purchase;
+use super::draw::{is_one_of, Drawing};
 use super::model::{ItemMallState, Offer};
-use super::window::{is_one_of, MallBoard, Shown, Tile, SIZE, TILES, TILE_ART, WINDOW_FILE};
-use crate::assets::resinfo::interface_text::InterfaceTextAsset;
-use crate::assets::FontAssets;
-use crate::plugins::hud::community::page::spawn_tree;
-use crate::plugins::hud::game_window::abs_node;
+use super::window::{MallBoard, Shown, Tile, SIZE, TILES, TILE_ART, WINDOW_FILE};
 use crate::plugins::hud::layout::HudLayouts;
-use crate::plugins::hud::scale::hud_scale;
-use crate::plugins::textdata::Tables;
+use crate::plugins::hud::modal_dialog::plate_node;
 
 const FILE: &str = "ifnewitemslotpopupwnd.txt";
 /// The frame of the menu, by its `ID` in the file of the window.
@@ -54,34 +50,21 @@ pub fn request_layouts(mut layouts: ResMut<HudLayouts>, asset_server: Res<AssetS
 pub fn spawn_menu(
     boards: Query<Entity, (With<MallBoard>, With<Children>)>,
     menus: Query<(), With<Menu>>,
-    (layouts, files): (Res<HudLayouts>, Res<Assets<InterfaceTextAsset>>),
-    (asset_server, fonts, tables): (Res<AssetServer>, Res<FontAssets>, Res<Tables>),
+    with: Drawing,
     mut commands: Commands,
 ) {
     let (true, Ok(board)) = (menus.is_empty(), boards.single()) else {
         return;
     };
-    let trees = [WINDOW_FILE, FILE].map(|file| layouts.get(file, &files));
-    let [Some(window), Some(buttons)] = trees else {
+    let files = [WINDOW_FILE, FILE].map(|file| with.controls(file));
+    let [Some(mut frame), Some(buttons)] = files else {
         return;
     };
-    let s = hud_scale();
-    let place = abs_node((0.0, 0.0, MENU.0, MENU.1), s);
+    frame.retain(|control| is_one_of(control, &[FRAME]));
+    let place = plate_node((0.0, 0.0, MENU.0, MENU.1));
     let plate = (Hovered::default(), Pickable::default(), Visibility::Hidden);
     let plate = commands.spawn((plate, place, ChildOf(board))).id();
-    let font = TextFont::from(fonts.two.clone());
-    let frame = window.0.iter().flat_map(|section| &section.structs);
-    let frame = frame.filter(|control| is_one_of(control, &[FRAME]));
-    let buttons = buttons.0.iter().flat_map(|section| &section.structs);
-    let parts = spawn_tree(
-        &mut commands,
-        &asset_server,
-        &tables.ui_strings,
-        &font,
-        buttons.chain(frame),
-        plate,
-        s,
-    );
+    let parts = with.draw(&mut commands, buttons.into_iter().chain(frame), plate);
     for button in [
         MenuButton::TryOn,
         MenuButton::Buy,
@@ -111,7 +94,7 @@ pub fn place_menu(
     mut tiles: Query<(&Tile, &Hovered, &mut ImageNode)>,
     lists: Query<&ScrollPosition, With<Shown>>,
     mut texts: Query<&mut Text>,
-    (asset_server, tables): (Res<AssetServer>, Res<Tables>),
+    with: Drawing,
 ) {
     let Ok((mut menu, on_menu, mut node, mut visibility)) = menus.single_mut() else {
         return;
@@ -125,13 +108,12 @@ pub fn place_menu(
         return;
     }
     if let Some((tile, ..)) = under {
-        let s = hud_scale();
-        let scrolled = lists.single().map_or(0.0, |position| position.y / s);
+        let scrolled = lists.single().map_or(0.0, |position| position.y);
         let left = TILES.0 + tile.at.0 + FROM_TILE.0;
-        let top = TILES.1 + tile.at.1 + FROM_TILE.1 - scrolled;
+        let top = TILES.1 + tile.at.1 + FROM_TILE.1 - scrolled / with.scale();
         // beside a tile of the last row it would hang out of the window
         let top = top.min(SIZE.1 - MENU.1);
-        *node = abs_node((left, top, MENU.0, MENU.1), s);
+        *node = plate_node((left, top, MENU.0, MENU.1));
     }
     *visibility = match now {
         Some(_) => Visibility::Inherited,
@@ -139,19 +121,17 @@ pub fn place_menu(
     };
     let picked = now.as_ref().map(|offer| offer.place);
     for (tile, _, mut image) in &mut tiles {
-        let art = match picked == Some(tile.offer.place) {
+        *image = with.picture(match picked == Some(tile.offer.place) {
             true => TILE_FOCUS_ART,
             false => TILE_ART,
-        };
-        image.image = asset_server.load(art);
+        });
     }
     let reserve = menu.reserve.and_then(|words| texts.get_mut(words).ok());
     if let (Some(place), Some(mut words)) = (picked, reserve) {
-        let (key, english) = match state.reserved.contains(&place) {
-            true => ("UIIT_STT_SILKMALL_DEL", "Delete"),
-            false => ("UIIT_STT_SILKMALL_DO_ZZIM", "Pre-select"),
-        };
-        words.0 = tables.ui_strings.get_or(key, english).to_owned();
+        words.0 = with.word(match state.reserved.contains(&place) {
+            true => "UIIT_STT_SILKMALL_DEL",
+            false => "UIIT_STT_SILKMALL_DO_ZZIM",
+        });
     }
     menu.offer = now;
 }
