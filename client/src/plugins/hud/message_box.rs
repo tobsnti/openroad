@@ -15,6 +15,7 @@ use crate::assets::resinfo::interface_text::layout::{MissingRect, WindowResinfo}
 use crate::assets::resinfo::interface_text::{font_index_px, Element, Value};
 use crate::assets::twodt::TwoDtAsset;
 use crate::assets::FontAssets;
+use crate::plugins::hud::combo_box::{spawn_combo_box, ComboBox};
 use crate::plugins::hud::focus::{HudDialog, HudWindow};
 use crate::plugins::hud::game_window::{abs_node, box_ground};
 use crate::plugins::hud::layer;
@@ -269,6 +270,20 @@ impl MessageBoxes<'_, '_> {
         let digits = EditableTextFilter::new(|c: char| c.is_ascii_digit());
         field.insert((SelectAllOnFocus, digits));
         field
+    }
+
+    /// A list to pick from in a control of this size, on its first entry.
+    pub fn combo_box(
+        &mut self,
+        control: Entity,
+        size: (f32, f32),
+        entries: Vec<String>,
+    ) -> EntityCommands<'_> {
+        let font = self.font();
+        spawn_combo_box(&mut self.commands, &self.asset_server, font, control, size);
+        let mut combo = self.commands.entity(control);
+        combo.insert(ComboBox { entries, chosen: 0 });
+        combo
     }
 
     /// A field in a control for one line of up to `longest` characters, with `text` in it. The

@@ -722,6 +722,13 @@ const SKILL_USE: &[ErrorRow] = &[
         fallback: "Cannot attack the member of the same party.",
     },
     ErrorRow {
+        code: 0x3024,
+        shown: Shown::Both,
+        key: "UIIT_MSG_SKILL_USE_FAIL_CANT_ATTACK_CARAVAN_LEVEL1",
+        fallback:
+            "In the case that the trade level is just one star, you are not allowed to attack traders nor transports.",
+    },
+    ErrorRow {
         code: 0x3029,
         shown: Shown::Line,
         key: "UIIT_STT_SKILL_USE_FAIL_OVERLAP_COUNT",
