@@ -19,6 +19,8 @@ use bevy::prelude::*;
 use bevy::ui::UiTransform;
 use bevy::ui_widgets::{Activate, Button};
 
+use sro_textdata::media_path;
+
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::textdata::worldmap::{
     dungeon_du, DungeonMapDef, MapDef, PoiKind, DU_PER_REGION,
@@ -518,7 +520,7 @@ fn spawn_map_images(
                     },
                     ImageNode {
                         image: asset_server
-                            .load(format!("media://{}{}x{}.ddj", map.texture, tx, tz)),
+                            .load(media_path(&format!("{}{}x{}.ddj", map.texture, tx, tz))),
                         image_mode: NodeImageMode::Stretch,
                         ..default()
                     },
@@ -544,7 +546,7 @@ fn spawn_map_images(
                 ..default()
             },
             ImageNode {
-                image: asset_server.load(format!("media://{}", map.texture)),
+                image: asset_server.load(media_path(&map.texture)),
                 image_mode: NodeImageMode::Stretch,
                 ..default()
             },
@@ -580,7 +582,7 @@ fn spawn_dungeon_map_images(
                 },
                 ImageNode {
                     image: asset_server
-                        .load(format!("media://{}{}x{}.ddj", def.tile_prefix, tx, tz)),
+                        .load(media_path(&format!("{}{}x{}.ddj", def.tile_prefix, tx, tz))),
                     image_mode: NodeImageMode::Stretch,
                     ..default()
                 },
@@ -681,7 +683,7 @@ fn spawn_pois(
                     ..default()
                 };
                 let image = ImageNode {
-                    image: asset_server.load(format!("media://{path}")),
+                    image: asset_server.load(media_path(path)),
                     image_mode: NodeImageMode::Stretch,
                     ..default()
                 };
