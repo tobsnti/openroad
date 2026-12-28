@@ -23,7 +23,7 @@ use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 
 use super::hit_sounds::Fighter;
-use super::AttackSwing;
+use super::AttackSwingStarted;
 use crate::assets::efp::format::EeResource;
 use crate::assets::textdata::skilleffect::Afterimage;
 use crate::commands::attach::WornBy;
@@ -32,7 +32,7 @@ use crate::plugins::effects::material::SroEffectMaterial;
 use crate::plugins::effects::trail::empty_trail_mesh;
 use crate::plugins::effects::{EffectAdditiveIntensity, EffectLdrAdditive, EffectsEnabled};
 use crate::plugins::player::{ClipPriority, KnockedDown, OneShotAttack};
-use crate::plugins::skills::cast::SkillSwing;
+use crate::plugins::skills::cast::SkillSwingStarted;
 use crate::plugins::textdata::Tables;
 
 /// The bones of a blade, at its grip and at its tip.
@@ -72,9 +72,9 @@ fn follow_blades(
     time: Res<Time>,
     enabled: Res<EffectsEnabled>,
     tables: Res<Tables>,
-    mut blows: MessageReader<AttackSwing>,
-    mut casts: MessageReader<SkillSwing>,
-    fighters: Query<(Fighter, &Children)>,
+    mut blows: MessageReader<AttackSwingStarted>,
+    mut casts: MessageReader<SkillSwingStarted>,
+    fighters: Query<Fighter>,
     clips: Query<Ref<OneShotAttack>, Without<KnockedDown>>,
     blades: Query<(Entity, &SkeletonBinding, Option<&WornBy>)>,
     places: Query<&GlobalTransform>,
@@ -83,24 +83,18 @@ fn follow_blades(
 ) {
     let blows = blows.read().map(|blow| {
         let skill = blow.skill.and_then(|skill| tables.skill_data.look(skill));
-        (blow.owner, skill.unwrap_or_default(), blow.replay_clip)
+        (blow.owner, blow.wrapper, skill.unwrap_or_default())
     });
     let casts = casts
         .read()
-        .map(|cast| (cast.owner, cast.codename.as_str(), true));
+        .map(|cast| (cast.owner, cast.wrapper, cast.codename.as_str()));
     let row = |skill: &str| Some(&tables.skill_effects.get(skill)?.aniset);
-    for (owner, skill, begins) in blows.chain(casts) {
-        let Ok((fighter, children)) = fighters.get(owner) else {
+    for (owner, body, skill) in blows.chain(casts) {
+        let (Ok(fighter), Ok(clip)) = (fighters.get(owner), clips.get(body)) else {
             continue;
         };
-        let mut bodies = children
-            .iter()
-            .filter_map(|child| Some((child, clips.get(child).ok()?)));
-        let Some((body, clip)) = bodies.next() else {
-            continue;
-        };
-        // What could not take the body has left it the clip of something else.
-        if clip.0 < ClipPriority::Action || (begins && !clip.is_changed()) {
+        // A power has no clip of its own: who calls one in a dance dances on.
+        if clip.0 < ClipPriority::Action {
             continue;
         }
         if row(skill).is_some_and(|aniset| aniset.hides_weapon) {
@@ -261,4 +255,217 @@ fn curve([a, b, c, d]: [Vec3; 4], part: f32) -> Vec3 {
     let square = 2.0 * a - 5.0 * b + 4.0 * c - d;
     let cube = 3.0 * (b - c) + d - a;
     0.5 * (straight + square * part.powi(2) + cube * part.powi(3))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::assets::textdata::skilldata::SkillData;
+    use crate::assets::textdata::skilleffect::parse_skilleffect;
+    use crate::plugins::combat::hit_sounds::tests::{line, runs, SMASH};
+    use crate::plugins::textdata::{ClientSkillData, ClientSkillEffects};
+
+    const THROW: u32 = 4;
+
+    fn tables() -> Tables {
+        let skill = |id, code, group| line(118, &[(1, id), (3, code), (5, group)]);
+        let skills = [
+            skill("3", "SMASH_A_01", "SMASH_A"),
+            skill("4", "THROW_A_01", "THROW_A"),
+        ];
+        let streak = |name, priority, hides, texture| {
+            let cells = [(0, "1"), (2, name), (3, priority), (5, hides)];
+            let look = [(15, "100"), (16, "200,255,255,255"), (18, texture)];
+            line(27, &[&cells[..], &look].concat())
+        };
+        let effects = [
+            "#section\tskillaniset2".to_string(),
+            streak("SMASH_A", "0", "0", "Smash.ddj"),
+            streak("THROW_A", "0", "2", "Throw.ddj"),
+            streak("POWER_A", "2", "0", "Power.ddj"),
+        ];
+        Tables {
+            skill_data: ClientSkillData::from_data(
+                SkillData::parse_shard(&skills.join("\n")).unwrap(),
+            ),
+            skill_effects: ClientSkillEffects::from_table(
+                parse_skilleffect(&effects.join("\n")).unwrap(),
+            ),
+            ..default()
+        }
+    }
+
+    /// One who strikes with a blade.
+    struct Fight {
+        app: App,
+        who: Entity,
+        body: Entity,
+        blade: Entity,
+        bones: [Entity; 2],
+    }
+
+    impl Fight {
+        fn new() -> Self {
+            let mut app = App::new();
+            app.add_plugins((
+                bevy::app::TaskPoolPlugin::default(),
+                bevy::asset::AssetPlugin::default(),
+                plugin,
+            ))
+            .init_asset::<Mesh>()
+            .init_asset::<Image>()
+            .init_asset::<SroEffectMaterial>()
+            .init_resource::<Time>()
+            .init_resource::<EffectsEnabled>()
+            .init_resource::<EffectAdditiveIntensity>()
+            .init_resource::<EffectLdrAdditive>()
+            .add_message::<AttackSwingStarted>()
+            .add_message::<SkillSwingStarted>()
+            .insert_resource(tables());
+            let world = app.world_mut();
+            let [who, body, grip, tip] = [(); 4].map(|_| world.spawn_empty().id());
+            let bones = [grip, tip];
+            let skeleton = SkeletonBinding {
+                bones: BONES.map(str::to_string).into_iter().zip(bones).collect(),
+                bind_poses: default(),
+            };
+            let blade = (WornBy(body), skeleton, InheritedVisibility::VISIBLE);
+            let blade = world.spawn(blade).id();
+            Self {
+                app,
+                who,
+                body,
+                blade,
+                bones,
+            }
+        }
+
+        /// A clip takes the body.
+        fn clip(&mut self, priority: ClipPriority) {
+            let mut body = self.app.world_mut().entity_mut(self.body);
+            body.insert(OneShotAttack(priority));
+        }
+
+        fn blow(&mut self, skill: Option<u32>) {
+            self.app.world_mut().write_message(AttackSwingStarted {
+                owner: self.who,
+                wrapper: self.body,
+                skill,
+            });
+        }
+
+        /// 40 milliseconds on, the blade stands upright at `x`.
+        fn frame(&mut self, x: f32) {
+            let world = self.app.world_mut();
+            for (bone, height) in self.bones.into_iter().zip([1.0, 2.0]) {
+                let place = GlobalTransform::from_xyz(x, height, 0.0);
+                world.entity_mut(bone).insert(place);
+            }
+            let mut time = world.resource_mut::<Time>();
+            time.advance_by(Duration::from_millis(40));
+            self.app.update();
+        }
+
+        /// The textures of the streaks that are seen.
+        fn seen(&mut self) -> Vec<String> {
+            let world = self.app.world_mut();
+            let mut sheets = world.query::<(&Sheet, &Visibility)>();
+            let sheets = sheets.iter(world);
+            let seen = sheets.filter(|(_, shown)| **shown != Visibility::Hidden);
+            seen.map(|(sheet, _)| sheet.0.clone()).collect()
+        }
+    }
+
+    #[test]
+    fn a_streak_follows_a_blow_and_runs_out_after_it() {
+        let mut fight = Fight::new();
+        fight.clip(ClipPriority::Action);
+        fight.blow(Some(SMASH));
+        fight.frame(0.0);
+        fight.frame(10.0);
+        assert_eq!(fight.seen(), ["textures/smash.ddj"]);
+
+        fight.clip(ClipPriority::Emote);
+        fight.frame(20.0);
+        assert_eq!(fight.seen(), ["textures/smash.ddj"]);
+        fight.frame(30.0);
+        assert!(fight.seen().is_empty());
+
+        // What begins no clip of its own leaves none in a dance.
+        fight.blow(Some(SMASH));
+        fight.frame(40.0);
+        fight.frame(50.0);
+        assert!(fight.seen().is_empty());
+    }
+
+    #[test]
+    fn a_power_colours_a_blow_that_has_no_name_yet() {
+        let mut fight = Fight::new();
+        let who = fight.who;
+        let world = fight.app.world_mut();
+        world.entity_mut(who).insert(runs("POWER_A"));
+        fight.clip(ClipPriority::Action);
+        fight.blow(None);
+        fight.frame(0.0);
+        // The echo of the server names it, and the streak goes on.
+        fight.blow(Some(SMASH));
+        fight.frame(10.0);
+        assert_eq!(fight.seen(), ["textures/power.ddj"]);
+    }
+
+    #[test]
+    fn a_blade_out_of_sight_leaves_no_streak() {
+        let mut fight = Fight::new();
+        fight.clip(ClipPriority::Action);
+        fight.blow(Some(THROW));
+        fight.frame(0.0);
+        fight.frame(10.0);
+        assert!(fight.seen().is_empty());
+
+        let blade = fight.blade;
+        let world = fight.app.world_mut();
+        world.entity_mut(blade).insert(InheritedVisibility::HIDDEN);
+        fight.clip(ClipPriority::Action);
+        fight.blow(Some(SMASH));
+        fight.frame(20.0);
+        fight.frame(30.0);
+        assert!(fight.seen().is_empty());
+    }
+
+    #[test]
+    fn a_band_runs_through_every_place_from_now_to_the_oldest() {
+        let at = |x| ([Vec3::new(x, 1.0, 0.0), Vec3::new(x, 2.0, 0.0)], 0.0);
+        let mut streak = Streak {
+            body: Entity::PLACEHOLDER,
+            clip: Tick::new(0),
+            bones: [Entity::PLACEHOLDER; 2],
+            look: Afterimage {
+                life_ms: 100,
+                colour: Color::WHITE,
+                texture: String::new(),
+            },
+            places: VecDeque::from([at(30.0), at(10.0), at(0.0)]),
+        };
+        let mut band = Band::default();
+        band.add(&streak);
+        let corners = band.positions.len();
+        assert_eq!(band.positions[..2], [[30.0, 1.0, 0.0], [30.0, 2.0, 0.0]]);
+        assert_eq!(band.uvs[..2], [[0.0, 1.0], [0.0, 0.0]]);
+        assert_eq!(band.positions[2 * STEPS], [10.0, 1.0, 0.0]);
+        // Half the way to the next it is not half the way there: it is a curve.
+        assert_eq!(band.positions[3 * STEPS], [3.75, 1.0, 0.0]);
+        let last = corners - 2;
+        assert_eq!(band.positions[last..], [[0.0, 1.0, 0.0], [0.0, 2.0, 0.0]]);
+        assert_eq!(band.uvs[last..], [[1.0, 1.0], [1.0, 0.0]]);
+
+        // The next begins behind it, and one place alone makes none.
+        band.add(&streak);
+        assert_eq!(band.indices[band.indices.len() / 2], corners as u32);
+        assert_eq!(band.indices.iter().max(), Some(&(2 * corners as u32 - 1)));
+        streak.places.truncate(1);
+        band.add(&streak);
+        assert_eq!(band.positions.len(), 2 * corners);
+    }
 }

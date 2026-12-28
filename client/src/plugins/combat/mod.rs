@@ -78,6 +78,15 @@ pub struct AttackSwing {
     pub waited: bool,
 }
 
+/// A blow has the body `wrapper`: its clip began, or the one that the click began has
+/// got the name of its skill.
+#[derive(Message)]
+pub struct AttackSwingStarted {
+    pub owner: Entity,
+    pub wrapper: Entity,
+    pub skill: Option<u32>,
+}
+
 /// The local player's own attack just landed, carrying how many damage
 /// instances it delivered per target — one arrow each for a drawn bow, so a
 /// 2-arrow combo reports 2 and a 3-arrow combo 3.
@@ -346,6 +355,7 @@ impl Plugin for CombatPlugin {
             .add_message::<AttackOrder>()
             .add_message::<PickupOrder>()
             .add_message::<AttackSwing>()
+            .add_message::<AttackSwingStarted>()
             .add_message::<LocalAttackLanded>()
             .add_message::<DamagePopup>()
             .add_message::<EntityDied>()

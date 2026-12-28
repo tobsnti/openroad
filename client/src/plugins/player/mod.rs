@@ -16,7 +16,8 @@ use crate::assets::bsr::resource::{
 use crate::commands::outfit::CostumeClips;
 use crate::commands::{animation_events, AnimEvent, SpawnedFromResource};
 use crate::plugins::combat::{
-    AttackSwing, Blow, DamagePopup, EntityDied, Fallen, HitcountSet, KnockdownHit,
+    AttackSwing, AttackSwingStarted, Blow, DamagePopup, EntityDied, Fallen, HitcountSet,
+    KnockdownHit,
 };
 use crate::plugins::cursor::interactions::GameCursorTarget;
 use crate::plugins::dynamic_resource_loader::MirroredResource;
@@ -1759,6 +1760,7 @@ fn play_attack_swings(
     children_query: Query<&Children>,
     mut wrapper_query: CharacterWrapperQuery,
     mut popups: MessageWriter<DamagePopup>,
+    mut started: MessageWriter<AttackSwingStarted>,
     mut cycle: Local<usize>,
 ) {
     for swing in swings.read() {
@@ -1783,6 +1785,11 @@ fn play_attack_swings(
             if swing.waited && !movement.stood {
                 break;
             }
+            started.write(AttackSwingStarted {
+                owner: swing.owner,
+                wrapper: entity,
+                skill: swing.skill,
+            });
             if !swing.replay_clip {
                 // The echo of a swing the client predicted at the click. The
                 // clip is already running — restarting it would snap it back to
@@ -3412,6 +3419,7 @@ mod test {
             .init_resource::<Assets<BskAsset>>()
             .init_resource::<Assets<BanAsset>>()
             .add_message::<AttackSwing>()
+            .add_message::<AttackSwingStarted>()
             .add_message::<DamagePopup>()
             .add_systems(
                 Update,
