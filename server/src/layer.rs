@@ -24,6 +24,11 @@ impl Layer {
         Layer(u32::from(copy) << 16 | u32::from(world))
     }
 
+    /// The world that it is a copy of.
+    pub(crate) fn world(self) -> Option<u16> {
+        (self != Layer::SHARED).then_some(self.0 as u16)
+    }
+
     /// The layer as a client is told it: the world in the low half and which copy
     /// of it that is in the high one [F OpenVSRO, e404152d5]. The world that all
     /// share is the first one, `INS_DEFAULT`, which has one copy: 0x00010001 in
