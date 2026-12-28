@@ -75,6 +75,7 @@ use crate::assets::dof::DofAsset;
 use crate::assets::resinfo::interface_text::{font_index_px, InterfaceText, InterfaceTextAsset};
 use crate::assets::twodt::TwoDtAsset;
 use crate::assets::FontAssets;
+use crate::core::chat::ChatCommandUsed;
 use crate::net::connection::{AgentConnection, SilkroadConnection};
 use crate::plugins::camera::CameraRig;
 use crate::plugins::combat::{AttackOrder, DamagePopup, LocalAttackLanded, PickupOrder};
@@ -83,7 +84,6 @@ use crate::plugins::cos::{pet::PetCommand, ActiveCosList, CosCommand, CosStatus,
 use crate::plugins::cursor::interactions::entity_select::{HoveredEntity, SelectedEntity};
 use crate::plugins::cursor::interactions::npcs::TalkStarted;
 use crate::plugins::cursor::pointer_over_ui;
-use crate::plugins::gm::SlashCommand;
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::net::plugin::NetworkCorePlugin;
@@ -231,7 +231,7 @@ pub(super) fn hud_app() -> App {
         .init_resource::<HoveredEntity>()
         .init_resource::<SelectedEntity>()
         .add_message::<TalkStarted>()
-        .add_message::<SlashCommand>()
+        .add_message::<ChatCommandUsed>()
         // CameraPlugin
         .init_resource::<CameraRig>()
         // SkillsPlugin and CombatPlugin

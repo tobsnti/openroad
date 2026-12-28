@@ -18,8 +18,8 @@ use packets::agent::friend::FriendAddRequest;
 use packets::agent::prelude::CharacterActionRequest;
 
 use crate::assets::FontAssets;
+use crate::core::chat::{ChatCommandUsed, ChatCommands};
 use crate::net::out::NetOut;
-use crate::plugins::gm::SlashCommand;
 use crate::plugins::hud::chat::blocked::{BlockList, BlockOrder};
 use crate::plugins::hud::cos_command::CosOrder;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
@@ -197,8 +197,9 @@ pub enum SlashRoute {
     /// Answered with `UIIT_CHATERR_INVALID_COMMAND` and logged — never
     /// swallowed, because a parsed command with no effect is a dead wire.
     Unsupported,
-    /// Not in the chat vocabulary — a client-side GM command.
-    Gm,
+    /// Not in the chat vocabulary: one of the chat commands features add
+    /// (`core::chat`), or none.
+    Command,
     /// Ask the character of this name to become a friend. The wire takes the
     /// name, so there is nothing to resolve.
     Friend(String),
@@ -329,7 +330,7 @@ pub fn route_slash(text: &str, last_whisper_from: Option<&str>) -> SlashRoute {
         return SlashRoute::Unsupported;
     }
 
-    SlashRoute::Gm
+    SlashRoute::Command
 }
 
 /// The optimistic own-line parked until the server ack.
@@ -355,7 +356,8 @@ fn own_line(outgoing: &Outgoing, own_name: &str) -> ChatLine {
 /// What a command has others carry out.
 #[derive(SystemParam)]
 pub struct Orders<'w> {
-    gm: MessageWriter<'w, SlashCommand>,
+    commands: Option<Res<'w, ChatCommands>>,
+    used: MessageWriter<'w, ChatCommandUsed>,
     party: MessageWriter<'w, PartyAction>,
     guild: MessageWriter<'w, GuildAction>,
     target: MessageWriter<'w, TargetMenuAction>,
@@ -429,10 +431,10 @@ pub fn handle_chat_enter(
 
     let text = editable.value().to_string();
     // A leading '/' is either one of the original's chat commands (`/w Foo hi`
-    // is a whisper and must reach the server) or a client-side GM command
-    // (e.g. /invisible). Resolve the chat vocabulary first, then fall back to
-    // the GM handler.
-    let outgoing = if let Some(gm_command) = text.trim().strip_prefix('/') {
+    // is a whisper and must reach the server) or a chat command a feature
+    // added (`core::chat`, e.g. GM's /invisible). Resolve the chat vocabulary
+    // first, then the added commands.
+    let outgoing = if text.trim().starts_with('/') {
         match route_slash(&text, state.last_whisper_from.as_deref()) {
             SlashRoute::Chat(outgoing) => Some(outgoing),
             SlashRoute::Incomplete => None,
@@ -509,10 +511,17 @@ pub fn handle_chat_enter(
                 orders.stall.write(OpenStallCommand { title });
                 None
             }
-            SlashRoute::Gm => {
-                let gm_command = gm_command.trim();
-                if !gm_command.is_empty() {
-                    orders.gm.write(SlashCommand(gm_command.to_string()));
+            SlashRoute::Command => {
+                let mut words = text.split_whitespace();
+                let typed = words.next().unwrap_or("/");
+                let known = orders.commands.as_ref().and_then(|c| c.find(typed));
+                match known {
+                    Some(word) => {
+                        let args = words.map(str::to_owned).collect();
+                        orders.used.write(ChatCommandUsed { word, args });
+                    }
+                    None if typed != "/" => log.tell(format!("There is no command {typed}")),
+                    None => {}
                 }
                 None
             }
@@ -747,16 +756,16 @@ mod tests {
     #[test]
     fn whisper_command_vocabulary_is_the_data_one() {
         assert_eq!(WHISPER_COMMANDS, ["/Whisper", "/whisper", "/W", "/w"]);
-        assert_eq!(route_slash("/WHISPER Foo hi", None), SlashRoute::Gm);
+        assert_eq!(route_slash("/WHISPER Foo hi", None), SlashRoute::Command);
     }
 
-    /// Everything outside the chat vocabulary stays with the GM dispatcher;
-    /// an incomplete whisper is dropped instead of leaking to it. `/party` is
-    /// in the vocabulary (L683) and now has a request path, so it routes to
-    /// `Ask` — never to `Gm` (#606, then #32).
+    /// Everything outside the chat vocabulary is looked up among the added
+    /// commands; an incomplete whisper is dropped instead of leaking to them.
+    /// `/party` is in the vocabulary (L683) and now has a request path, so it
+    /// routes to `Ask` — never to `Command` (#606, then #32).
     #[test]
-    fn non_chat_slash_commands_stay_with_the_gm_dispatcher() {
-        assert_eq!(route_slash("/invisible", None), SlashRoute::Gm);
+    fn non_chat_slash_commands_go_to_the_added_commands() {
+        assert_eq!(route_slash("/invisible", None), SlashRoute::Command);
         assert_eq!(
             route_slash("/party come", None),
             SlashRoute::Ask(Ask::Party, "come".to_string())
@@ -888,6 +897,8 @@ mod tests {
     /// name, not for a monster that has it too, and for nobody else.
     #[test]
     fn a_typed_command_is_carried_out() {
+        use crate::core::chat::{Case, ChatAppExt, ChatCommand};
+
         fn drained<M: Message>(app: &mut App) -> Vec<M> {
             let mut messages = app.world_mut().resource_mut::<Messages<M>>();
             messages.drain().collect()
@@ -905,13 +916,16 @@ mod tests {
             .init_resource::<SystemMessageLog>()
             .init_resource::<PartyRoster>()
             .init_resource::<NetworkEntities>()
-            .add_message::<SlashCommand>()
             .add_message::<PartyAction>()
             .add_message::<GuildAction>()
             .add_message::<TargetMenuAction>()
             .add_message::<OpenStallCommand>()
             .add_message::<BlockOrder>()
             .add_message::<CosOrder>()
+            .add_chat_command(ChatCommand {
+                words: &["/wave"],
+                case: Case::Any,
+            })
             .add_systems(Update, handle_chat_enter);
         let world = app.world_mut();
         world.spawn((connection, AgentConnection));
@@ -947,6 +961,14 @@ mod tests {
         enter(&mut app, "/guild Bob");
         assert!(drained::<GuildAction>(&mut app).is_empty());
         assert_eq!(app.world().resource::<SystemMessageLog>().pushed(), 1);
+
+        enter(&mut app, "/Wave Ann");
+        let used = drained::<ChatCommandUsed>(&mut app);
+        let used: Vec<_> = used.iter().map(|c| (c.word, c.args.clone())).collect();
+        assert_eq!(used, [("/wave", vec!["Ann".to_string()])]);
+        enter(&mut app, "/nod");
+        assert!(drained::<ChatCommandUsed>(&mut app).is_empty());
+        assert_eq!(app.world().resource::<SystemMessageLog>().pushed(), 2);
 
         enter(&mut app, "/SitDown");
         let sent = queued::<AgentConnection>(app.world_mut());
@@ -1009,7 +1031,7 @@ mod tests {
         assert_eq!(route_slash("/Stall   ", None), SlashRoute::OpenStall(None));
         // the original's table is case-sensitive (see WHISPER_COMMANDS), so
         // the lowercase spelling is not in the vocabulary at all
-        assert_eq!(route_slash("/stall", None), SlashRoute::Gm);
+        assert_eq!(route_slash("/stall", None), SlashRoute::Command);
         assert!(!UNSUPPORTED_COMMANDS.contains(&"/Stall"));
     }
 }

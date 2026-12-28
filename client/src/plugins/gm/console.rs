@@ -45,7 +45,6 @@ pub(super) fn command(
         "worldstatus" => alone(GmCommand::WorldStatus),
         "stat" => named(|name| GmCommand::Stat { name }),
         "movetouser" => named(|name| GmCommand::MoveToUser { name }),
-        "ban" => named(|name| GmCommand::Ban { name }),
         "posto" => place(args)
             .map(|to| GmCommand::PosTo { to })
             .ok_or_else(|| "usage: /posto <region x> <region z> <x> <y> <z>".to_owned()),
@@ -145,7 +144,6 @@ mod tests {
             ("worldstatus", GmCommand::WorldStatus),
             ("stat Hero", GmCommand::Stat { name: name() }),
             ("movetouser Hero", GmCommand::MoveToUser { name: name() }),
-            ("ban Hero", GmCommand::Ban { name: name() }),
             ("posto 1 128 1011 0 -862", GmCommand::PosTo { to }),
             (
                 "recalluser Hero",
@@ -161,7 +159,7 @@ mod tests {
         }
         for line in [
             "finduser",
-            "ban Hero Kiro",
+            "movetouser Hero Kiro",
             "gotown now",
             "posto 1 128 1011 0",
             "posto 1 256 1011 0 -862",
