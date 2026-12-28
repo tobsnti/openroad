@@ -25,13 +25,11 @@ use crate::plugins::dynamic_resource_loader::{
 use crate::plugins::map::terrain::Terrain;
 use crate::plugins::player::body_shape::BodyShape;
 use crate::plugins::textdata::Tables;
-use crate::plugins::ui_v2::style::ImageButtonStyle;
 use crate::plugins::world_origin::{set_world_origin, WorldOrigin};
 use crate::scenes::SceneState;
 use crate::util::mesh::mirrored;
 use crate::util::tweening_ext::keyframe_tween;
 
-use super::assets::IntroV2Assets;
 use super::char_buttons_window::{CharButtons, CharButtonsWindow};
 use super::char_delete_window::{CharDeleteWindow, CharRemainWindow, DeleteRemain, DeleteWarning};
 use super::char_info_window::{CharInfo, CharInfoWindow, Shown};
@@ -585,18 +583,6 @@ pub fn on_selection_cancel_activate(
 
     zoom_out_camera(&cam_query, &char_select_scene, &origin, &mut commands);
     commands.remove_resource::<SelectedCharacterV2>();
-}
-
-/// The shared `warning_button.ddj` three-state style. Both confirm modals in
-/// the intro (delete on char-select, create on char-create) sit on the same
-/// 76x32 art, so they share one style rather than each minting their own.
-pub(super) fn warning_button_style(assets: &IntroV2Assets) -> ImageButtonStyle {
-    ImageButtonStyle {
-        normal: assets.warning_button.clone(),
-        hover: assets.warning_button_focus.clone(),
-        press: assets.warning_button_press.clone(),
-        ..Default::default()
-    }
 }
 
 /// `Activate` observer of the Delete button: opens the delete warning.

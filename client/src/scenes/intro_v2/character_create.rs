@@ -16,13 +16,13 @@ use bevy::prelude::*;
 use bevy::text::EditableText;
 use bevy::ui::{InteractionDisabled, Pressed};
 use bevy::ui_widgets::Activate;
+use sro_ui::windows::Windows;
 
 use packets::agent::prelude::*;
 
 use crate::net::out::NetOut;
 use crate::plugins::camera::CinematicCamera2;
 use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource};
-use crate::plugins::hud::modal_dialog::{modal_plate, modal_scrim};
 use crate::plugins::player::body_shape::BodyShape;
 use crate::plugins::textdata::{ClientCharacterData, ClientItemIndex, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::{ButtonSound, ImageButtonStyle};
@@ -31,6 +31,7 @@ use crate::plugins::world_origin::WorldOrigin;
 use crate::util::mesh::mirrored;
 
 use super::assets::IntroV2Assets;
+use super::char_create_confirm_window::{CharCreateConfirmWindow, CreateConfirm};
 use super::character_select;
 use super::chrome::InfoTextV2Update;
 use super::error_text::lobby_failure_line;
@@ -122,10 +123,6 @@ pub struct NameInput;
 /// Marker on the Create button, used to re-enable it when the server rejects.
 #[derive(Component, Default, Clone)]
 pub struct CreateButton;
-
-/// Root of the `Section = WCreate` confirmation modal.
-#[derive(Component, Default, Clone)]
-pub struct CreateConfirmModal;
 
 /// Marker on a gender toggle *button*. It sits on the button and not on its
 /// caption because the original expresses selection as a texture swap
@@ -256,28 +253,6 @@ fn slider_thumb_left(index: usize, count: usize) -> f32 {
     let travel = SLIDER_NEXT_RECT.0 - start - SLIDER_THUMB_RECT.2;
     start + travel * index.min(count - 1) as f32 / (count - 1) as f32
 }
-
-// --- `Section = WCreate` — the create-confirm modal --------------------------
-//
-// Idea: the same shape char-select's delete-confirm already has — a dimming
-// full-screen scrim (which is what actually makes the modal modal: it eats the
-// clicks behind it) carrying the warning frame at its native size. Only the
-// art and the child rects differ, so the button style is shared rather than
-// re-minted.
-
-/// `GDR_STA_WCREATE` (`:25-43`), `warning_create.ddj` at its native size.
-const WCREATE_W: f32 = 248.0;
-const WCREATE_H: f32 = 128.0;
-/// `GDR_STA_WNAME` (`:805-823`) — the name being created, FontIndex 2.
-const WCREATE_NAME_RECT: (f32, f32, f32, f32) = (4.0, 23.0, 239.0, 15.0);
-/// `GDR_STATIC1` (`:786-804`), `UIO_NEWCHAR_MSG_CREATE`.
-const WCREATE_MSG_RECT: (f32, f32, f32, f32) = (4.0, 47.0, 239.0, 13.0);
-/// `GDR_BTN_WCREATE` (`:767-785`) `UIO_COMMON_CTL_CREATE` — this is where that
-/// key belongs; the screen's own `GDR_BTN_OK` carries `UIO_NEWCHAR_CTL_CONFIRM`
-/// and a stale comment used to misattribute it to this button.
-const WCREATE_OK_RECT: (f32, f32, f32, f32) = (42.0, 75.0, 76.0, 32.0);
-/// `GDR_BTN_WCANCEL` (`:748-766`) `UIO_COMMON_CTL_CANCEL`.
-const WCREATE_CANCEL_RECT: (f32, f32, f32, f32) = (130.0, 75.0, 76.0, 32.0);
 
 /// `GDR_STA_EXPLAIN` (`:101-119`) and its `Section = Explain` children
 /// (`:582-622`): the description panel right of the customize window.
@@ -1477,94 +1452,24 @@ pub fn on_check_name_response(
     }
 }
 
-/// The `Section = WCreate` confirmation modal: the name about to be created,
-/// the original's own confirmation question, and the two 76x32 buttons.
-///
-/// The same shape as the question before a character is deleted. The original
-/// puts the frame in the middle of the screen too [F OpenVSRO, e404152d5].
-fn create_confirm_modal(
-    character_name: &str,
-    assets: &IntroV2Assets,
-    fonts: &FontAssets,
-    ui_strings: &ClientUiStrings,
-) -> impl Scene {
-    let window = assets.warning_create_window.clone();
-    let name_font = fonts.nine.clone();
-    let msg_font = fonts.nine.clone();
-    let ok_font = fonts.nine.clone();
-    let cancel_font = fonts.nine.clone();
-    let ok_sound = assets.sound_button_sound_a.clone();
-    let cancel_sound = assets.sound_button_sound_a.clone();
-    let name_text = character_name.to_string();
-    let message = super::unescape_newlines(ui_strings.get_or(
-        "UIO_NEWCHAR_MSG_CREATE",
-        "Do you want to create a new character?",
-    ));
-    let ok_text = ui_strings.get_or("UIO_COMMON_CTL_CREATE", "Create");
-    let cancel_text = ui_strings.get_or("UIO_COMMON_CTL_CANCEL", "Cancel");
-    let (nx, ny, nw, nh) = WCREATE_NAME_RECT;
-    let (mx, my, mw, mh) = WCREATE_MSG_RECT;
-    let (ox, oy, ow, oh) = WCREATE_OK_RECT;
-    let (cx, cy, cw, chh) = WCREATE_CANCEL_RECT;
-
-    bsn! {
-        @modal_scrim()
-        CreateConfirmModal
-        CharCreateRoot
-        Name("Character Create Confirm Modal")
-        Children [
-            @modal_plate(window, WCREATE_W, WCREATE_H)
-            Children [
-                    // @label() starts transparent for the intro fade
-                    // systems, which never run on this modal.
-                @label(&name_text, name_font, 12.0) TextColor(Color::WHITE)
-                Node { position_type: PositionType::Absolute, left: px(nx), top: px(ny), width: px(nw), height: px(nh) }
-            --
-                @label(&message, msg_font, 11.0) TextColor(Color::WHITE)
-                Node { position_type: PositionType::Absolute, left: px(mx), top: px(my), width: px(mw), height: px(mh) }
-            --
-                @image_button(character_select::warning_button_style(assets), ow, oh)
-                ButtonSound({ok_sound})
-                Node { position_type: PositionType::Absolute, left: px(ox), top: px(oy), width: px(ow), height: px(oh) }
-                Children [ @label(ok_text, ok_font, 11.0) TextColor(Color::WHITE) ]
-                on(on_create_confirm_activate)
-            --
-                @image_button(character_select::warning_button_style(assets), cw, chh)
-                ButtonSound({cancel_sound})
-                Node { position_type: PositionType::Absolute, left: px(cx), top: px(cy), width: px(cw), height: px(chh) }
-                Children [ @label(cancel_text, cancel_font, 11.0) TextColor(Color::WHITE) ]
-                on(|_a: On<Activate>,
-                    modal_query: Query<Entity, With<CreateConfirmModal>>,
-                    mut commands: Commands| {
-                    for modal in modal_query.iter() {
-                        commands.entity(modal).despawn();
-                    }
-                })
-        ]
-    ]
-    }
-}
-
-/// `Activate` observer of the screen's Confirm button. It no longer sends
-/// anything: the original asks `UIO_NEWCHAR_MSG_CREATE` first, so this
-/// validates the name, proves the starter set resolves, and opens the modal.
-/// The request itself leaves from [`on_create_confirm_activate`].
+/// `Activate` observer of the screen's Confirm button. It sends nothing:
+/// the original asks `UIO_NEWCHAR_MSG_CREATE` first, so this validates the
+/// name, proves the starter set resolves, and opens the question
+/// ([`CharCreateConfirmWindow`]). The request leaves from
+/// [`on_create_confirm_activate`].
 pub fn on_create_activate(
     _activate: On<Activate>,
     selection: Res<CharCreateSelection>,
     name_query: Query<&EditableText, With<NameInput>>,
     tables: Res<Tables>,
-    existing_modal: Query<(), With<CreateConfirmModal>>,
-    assets: Res<IntroV2Assets>,
-    fonts: Res<FontAssets>,
-    cam_query: Query<Entity, With<Camera2d>>,
+    mut question: ResMut<CreateConfirm>,
+    mut windows: Windows,
     mut info_text_writer: MessageWriter<InfoTextV2Update>,
-    mut commands: Commands,
 ) {
     let ui_strings = &tables.ui_strings;
     let item_index = &tables.item_index;
     let char_data = &tables.character_data;
-    if !existing_modal.is_empty() {
+    if windows.is_open(CharCreateConfirmWindow::ID) {
         return;
     }
     let name = current_name(&name_query);
@@ -1578,17 +1483,13 @@ pub fn on_create_activate(
         ));
         return;
     }
-    let Some(camera) = cam_query.iter().next() else {
-        return;
-    };
-    commands
-        .spawn_scene(create_confirm_modal(&name, &assets, &fonts, &ui_strings))
-        .insert((UiTargetCamera(camera), IntroV2Ui));
+    question.name = name;
+    windows.open(CharCreateConfirmWindow::ID);
 }
 
-/// `Activate` observer of the modal's Create button: the only place the
+/// `Activate` observer of the question's Create button: the only place the
 /// `Create` request leaves the client. [`on_character_create_response`] handles
-/// the outcome and closes the modal.
+/// the outcome and closes the question.
 pub fn on_create_confirm_activate(
     activate: On<Activate>,
     selection: Res<CharCreateSelection>,
@@ -1636,8 +1537,8 @@ pub fn on_character_create_response(
     mut info_text_writer: MessageWriter<InfoTextV2Update>,
     mut next_state: ResMut<NextState<IntroV2State>>,
     create_buttons: Query<Entity, (With<CreateButton>, With<InteractionDisabled>)>,
-    modal_query: Query<Entity, With<CreateConfirmModal>>,
     tables: Res<Tables>,
+    mut windows: Windows,
     mut commands: Commands,
 ) {
     let ui_strings = &tables.ui_strings;
@@ -1659,13 +1560,11 @@ pub fn on_character_create_response(
             for entity in create_buttons.iter() {
                 commands.entity(entity).remove::<InteractionDisabled>();
             }
-            // The request left from the modal, so the modal is what has to go:
-            // leaving a disabled Create button behind a scrim would strand the
+            // The request left from the question, so the question is what has
+            // to go: a disabled Create button behind a scrim would strand the
             // screen. Closing it puts the user back on the panel to fix the
             // name or the selection and ask again.
-            for modal in modal_query.iter() {
-                commands.entity(modal).despawn();
-            }
+            windows.close(CharCreateConfirmWindow::ID);
         }
     }
 }
@@ -1675,11 +1574,13 @@ pub fn on_character_create_response(
 pub fn despawn_character_create(
     ui: Query<Entity, With<CharCreateRoot>>,
     preview: Query<Entity, With<CharCreatePreview>>,
+    mut windows: Windows,
     mut commands: Commands,
 ) {
     for entity in ui.iter().chain(preview.iter()) {
         commands.entity(entity).despawn();
     }
+    windows.close(CharCreateConfirmWindow::ID);
     commands.remove_resource::<CharCreateSelection>();
     commands.remove_resource::<CharCreatePreviewView>();
     commands.remove_resource::<CharCreateFocus>();
@@ -1804,32 +1705,6 @@ mod tests {
         assert_eq!(explanation(&ui, "UIO_NEWCHAR_STT_EU_HARP"), "A harp.");
         assert_eq!(explanation(&ui, "UIO_NEWCHAR_STT_EU_ROBE"), "A robe.");
         assert_eq!(explanation(&ui, "UIO_NEWCHAR_STT_EU_DAGGER"), "");
-    }
-
-    /// `Section = WCreate` is a complete authored modal and is transcribed
-    /// verbatim: the two 76x32 buttons, the name line and the message line.
-    /// The arithmetic closes inside the 248x128 frame, so nothing here is a
-    /// magic number: 4+239 = 243 < 248, and 130+76 = 206 < 248.
-    #[test]
-    fn the_create_confirm_modal_uses_the_authored_wcreate_rects() {
-        assert_eq!((WCREATE_W, WCREATE_H), (248.0, 128.0));
-        assert_eq!(WCREATE_NAME_RECT, (4.0, 23.0, 239.0, 15.0));
-        assert_eq!(WCREATE_MSG_RECT, (4.0, 47.0, 239.0, 13.0));
-        assert_eq!(WCREATE_OK_RECT, (42.0, 75.0, 76.0, 32.0));
-        assert_eq!(WCREATE_CANCEL_RECT, (130.0, 75.0, 76.0, 32.0));
-        // every child stays inside the frame
-        for (x, y, w, h) in [
-            WCREATE_NAME_RECT,
-            WCREATE_MSG_RECT,
-            WCREATE_OK_RECT,
-            WCREATE_CANCEL_RECT,
-        ] {
-            assert!(x + w <= WCREATE_W, "{x}+{w} escapes the frame");
-            assert!(y + h <= WCREATE_H, "{y}+{h} escapes the frame");
-        }
-        // the two buttons share a row and do not overlap
-        assert_eq!(WCREATE_OK_RECT.1, WCREATE_CANCEL_RECT.1);
-        assert!(WCREATE_OK_RECT.0 + WCREATE_OK_RECT.2 <= WCREATE_CANCEL_RECT.0);
     }
 
     /// The customize panel and every `Section = Custom` child are transcribed

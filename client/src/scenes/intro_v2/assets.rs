@@ -81,19 +81,6 @@ pub struct IntroV2Assets {
     #[asset(path = "media://interface/outer/server_select.ddj")]
     pub server_list_item_select: Handle<Image>,
 
-    // Character selection
-    /// `GDR_STA_WCREATE` (`pscharactercreate{china,_europe}.txt:25-43`), the
-    /// create-confirm modal's 248x128 frame — the create screen's sibling of
-    /// `warning_delete.ddj`, which char-select already uses.
-    #[asset(path = "media://interface/outer/warning_create.ddj")]
-    pub warning_create_window: Handle<Image>,
-    #[asset(path = "media://interface/outer/warning_button.ddj")]
-    pub warning_button: Handle<Image>,
-    #[asset(path = "media://interface/outer/warning_button_focus.ddj")]
-    pub warning_button_focus: Handle<Image>,
-    #[asset(path = "media://interface/outer/warning_button_press.ddj")]
-    pub warning_button_press: Handle<Image>,
-
     // Character create chrome — the panels and buttons the screen's own
     // resinfo trees name. Both race trees are read: `pscharactercreatechina`
     // and `pscharactercreate_europe` diverge on exactly five assets, and
