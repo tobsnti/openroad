@@ -25,6 +25,7 @@ use bevy::ui::UiTargetCamera;
 use packets::agent::prelude::{
     ActionCommand, Ailment, BadStatus, LinkInstance, ObjectActionRequest,
 };
+use sro_textdata::media_path;
 
 use crate::net::out::NetOut;
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
@@ -93,6 +94,11 @@ pub fn cleanup_magic_state_board(
     for root in roots.iter() {
         commands.entity(root).despawn();
     }
+}
+
+/// The icon of a server-owned ailment, on this board and in the target window.
+pub fn ailment_icon(ailment: Ailment) -> String {
+    media_path(&format!("icon/stateodd/{}.ddj", ailment.icon_name()))
 }
 
 /// Spawn/rebuild the board when the player's buff/debuff set changes.
@@ -182,7 +188,7 @@ pub fn update_magic_state_board(
         slots.push((
             curse,
             CURSE_Y,
-            Some(ailment.icon_path()),
+            Some(ailment_icon(ailment)),
             GaugeSource::Ailment(ailment),
         ));
         curse += 1;

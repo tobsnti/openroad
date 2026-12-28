@@ -31,6 +31,7 @@ use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::game_window::scaled;
 use crate::plugins::hud::gauge::{gauge, gauge_fill_width, GaugeArt};
 use crate::plugins::hud::layer;
+use crate::plugins::hud::magic_state_board::ailment_icon;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::entities::{
@@ -666,7 +667,7 @@ pub fn update_target_buff_row(
     let icons: Vec<String> = wanted
         .iter()
         .cloned()
-        .chain(ailments.ailments().map(|a| a.icon_path()))
+        .chain(ailments.ailments().map(ailment_icon))
         .collect();
     commands
         .entity(row)
