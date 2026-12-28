@@ -37,6 +37,7 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0xB105, "GuildElectionStartAck"),
     (0xB106, "GuildElectionRoster"),
     (0xB107, "GuildElectionVoteAck"),
+    (0x3908, "GuildElectionUpdate"),
     (0xB501, "GuildGpHistoryResponse"),
     (0x3109, "GuildWarInfo"),
     (0x30EF, "GuildRelationUpdate"),

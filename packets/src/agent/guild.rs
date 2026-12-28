@@ -21,6 +21,7 @@
 
 use std::io::Read;
 
+use crate::agent::guild_leadership::GuildElection;
 use crate::agent::guild_union::{UnionGuild, UnionGuildChange, UnionLoss};
 use crate::agent::guild_war::{GuildWar, GuildWarKill};
 use crate::Message;
@@ -143,17 +144,9 @@ pub struct GuildData {
     #[sro_packet(list_type = "by-size-field", size_field = "member_count")]
     #[sro_packet(max = none, reason = "s2c: another server may allow more")]
     pub members: Vec<GuildMember>,
-    /// Who can be elected while the guild elects a master.
+    /// The election of a new master, while one runs.
     #[sro_packet(max = none, reason = "s2c: only the server builds it")]
-    pub candidates: Vec<GuildDataEntry>,
-}
-
-/// One entry of [`GuildData::candidates`], read verbatim: its fields are [U].
-#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
-pub struct GuildDataEntry {
-    pub unk_u32_00: u32,
-    pub unk_u8_00: u8,
-    pub unk_u32_01: u32,
+    pub elections: Vec<GuildElection>,
 }
 
 impl GuildData {
@@ -759,7 +752,7 @@ mod tests {
             out.push(u8::from(*perms == GuildPermissions::MASTER));
             out.push(0); // is_offline
         }
-        out.push(0); // candidates: none
+        out.push(0); // elections: none
         out
     }
 
@@ -788,7 +781,7 @@ mod tests {
         *wire.last_mut().unwrap() = 1;
         wire.extend([7, 0, 0, 0, 2, 9, 0, 0, 0]);
         let decoded = GuildData::parse(Bytes::from(wire.clone())).unwrap();
-        assert_eq!(decoded.candidates.len(), 1);
+        assert_eq!(decoded.elections.len(), 1);
         assert_eq!(&Bytes::from(decoded)[..], &wire[..]);
 
         let created: Vec<u8> = "010100000008004f70656e526f616405000000000000000000000000000105000000040044657669004400000000ffffffff00000000000000000000000000008b070000010100"

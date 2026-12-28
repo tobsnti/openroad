@@ -438,29 +438,30 @@ the first yes to `0x70FB`. No `packet_dump/` sample exists; the meanings are
 | `0xB0FC` | UnionLeaveAck | S→C | wired | shared guild ack form |
 | `0xB0FD` | UnionExpelAck | S→C | wired | shared guild ack form |
 
-### Guild leadership (transfer, elections, GP history)
+### Guild leadership (transfer, nicknames, elections, GP history)
 
-Three of the four acks are the shared guild ack form; `0xB106` and `0xB501` are
-the only guild bodies with a repeating record. `0xB501`'s row leads with a 32-bit
-`time_t` — `[V]`, because the original passes it to the CRT's `_localtime32_s`.
-Every request field is `[U]`: the builders give widths, nothing names them.
-Details: .
+A guild whose master stays away elects another. The members on the list of the
+election are its candidates and its voters alike, and `0x7107` and `0x3908` name them by
+their place in `0xB106`. What the fields mean is `[F OpenVSRO, e404152d5]`; the
+time of an entry of `0xB501` is a `time_t` `[V]`, because the original passes it to the
+CRT's `_localtime32_s`.
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
 | `0x7103` | GuildMasterTransferRequest | C→S | wired | `u32` NPC, `u32` member id of the new master `[F OpenVSRO, 3fd41c714]` |
 | `0x7256` | GuildNicknameRequest | C→S | wired | `u32 member_id`, the nickname; empty takes it away |
-| `0x7105` | GuildElectionStartRequest | C→S | wired | `u32` |
-| `0x7106` | GuildElectionParticipateRequest | C→S | wired | `u32` |
-| `0x7107` | GuildElectionVoteRequest | C→S | wired | `u32`, `u32`, `u8` |
-| `0x7501` | GuildGpHistoryRequest | C→S | wired | `u32` |
+| `0x7105` | GuildElectionStartRequest | C→S | wired | `u32 npc` |
+| `0x7106` | GuildElectionParticipateRequest | C→S | wired | `u32 election_id`: asks for the list |
+| `0x7107` | GuildElectionVoteRequest | C→S | wired | `u32 npc`, `u32 election_id`, `u8` place in the list |
+| `0x7501` | GuildGpHistoryRequest | C→S | wired | `u32 npc` |
 | `0xB103` | GuildMasterTransferAck | S→C | wired | shared ack form; carries no successor id |
 | `0xB256` | GuildNicknameAck | S→C | wired | on success the guild, the member and the nickname |
 | `0x3256` | GuildNicknameUpdate | S→C | wired | `u32 guild_id`, the member's name, the nickname; the guild hears it and who sees the member |
 | `0xB105` | GuildElectionStartAck | S→C | wired | shared ack form; `0x4C33` = "not vote time" |
-| `0xB106` | GuildElectionRoster | S→C | experimental | `10 + 5*N`; matches the server writer field for field |
-| `0xB107` | GuildElectionVoteAck | S→C | wired | shared ack form (error category `0x15`) |
-| `0xB501` | GuildGpHistoryResponse | S→C | experimental | `{time_t, name, gp, reason}` rows |
+| `0xB106` | GuildElectionRoster | S→C | experimental | `u32 election_id`, `u32` milliseconds left, then per candidate `u32 member_id`, `u8 votes` |
+| `0xB107` | GuildElectionVoteAck | S→C | wired | shared ack form (error category `0x15`); only a refusal is sent |
+| `0x3908` | GuildElectionUpdate | S→C | wired | an election begins (1), is over (3), a vote moves (4), the time left (5) |
+| `0xB501` | GuildGpHistoryResponse | S→C | experimental | `{time_t, name, gp, reason}` rows, the last first |
 
 ### Guild war & siege authority
 

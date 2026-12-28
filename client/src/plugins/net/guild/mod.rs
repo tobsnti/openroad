@@ -483,7 +483,7 @@ mod tests {
             mercenary_attr: 0,
             member_count: members.len() as u8,
             members,
-            candidates: vec![],
+            elections: vec![],
         }
     }
 

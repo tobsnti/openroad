@@ -629,9 +629,8 @@ packets! {
     0xB0FC => UnionLeaveAck { s2c },
     0xB0FD => UnionExpelAck { s2c },
 
-    // Guild leadership: master transfer, the three election opcodes and the GP
-    // history (see agent/guild_leadership.rs, docs/net-guild-leadership.md).
-    // 0xB106 and 0xB501 are the only guild bodies with a repeating record.
+    // Guild leadership: master transfer, nicknames, the election of a master and
+    // what the guild spends its points on (see agent/guild_leadership.rs).
     0x7103 => GuildMasterTransferRequest { c2s, rate: Rare },
     0x7256 => GuildNicknameRequest { c2s, rate: Rare },
     0x7105 => GuildElectionStartRequest { c2s, rate: Rare },
@@ -644,6 +643,7 @@ packets! {
     0xB105 => GuildElectionStartAck { s2c },
     0xB106 => GuildElectionRoster { s2c },
     0xB107 => GuildElectionVoteAck { s2c },
+    0x3908 => GuildElectionUpdate { s2c },
     0xB501 => GuildGpHistoryResponse { s2c },
 
     // Guild war & siege authority (see agent/guild_war.rs). 0x7110 travels both

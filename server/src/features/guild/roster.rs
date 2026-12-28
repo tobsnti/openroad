@@ -294,7 +294,7 @@ impl Guild {
             mercenary_attr: 0,
             member_count: self.members.len() as u8,
             members: self.members.clone(),
-            candidates: Vec::new(),
+            elections: Vec::new(),
         }
     }
 }
