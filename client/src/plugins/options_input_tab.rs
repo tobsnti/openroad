@@ -21,6 +21,7 @@
 use bevy::input::InputSystems;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use bevy::ui::VisualBox;
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::font_index_px;
@@ -280,7 +281,9 @@ fn spawn_key_row(
         column_gap: px(FIELD_GAP),
         ..default()
     };
-    list.spawn((Button, place, ImageNode::new(picture.clone())))
+    // the padding moves the two fields, not the picture
+    let picture = ImageNode::new(picture.clone()).with_visual_box(VisualBox::BorderBox);
+    list.spawn((Button, place, picture))
         .observe(
             move |_activate: On<Activate>, mut capture: ResMut<KeyCapture>| {
                 // Clicking the armed row disarms it, so a mis-click is
@@ -516,7 +519,7 @@ fn key_caption(key: KeyCode) -> String {
 mod tests {
     use super::*;
     use crate::plugins::camera::{mouse_camera_roles, MouseCameraRoles};
-    use crate::plugins::hud::window_smoke::layout_app;
+    use crate::plugins::hud::window_smoke::{layout_app, squeezed_picture};
     use crate::plugins::settings::keymap::{action, keycode_to_vk};
 
     /// The two mouse rows carry `UIIT_STT_INPUT_TTDESC_01/02` (:996-997),
@@ -664,10 +667,8 @@ mod tests {
         assert_eq!(caption(target_enemy), "", "no key by default");
     }
 
-    /// The list shows ten of its 32 rows. The others have to be there, at
-    /// their full height, for the wheel and the bar to reach them.
-    #[test]
-    fn the_key_list_scrolls_through_all_its_rows() {
+    /// The whole page, laid out.
+    fn laid_out() -> App {
         let (mut app, _) = layout_app(UVec2::new(800, 600));
         let assets = app.world().resource::<AssetServer>().clone();
         let (strings, options) = (ClientUiStrings::default(), GameOptions::default());
@@ -677,7 +678,19 @@ mod tests {
             .with_children(|pane| build_input_pane(pane, &assets, &strings, &options));
         app.world_mut().flush();
         app.update();
+        app
+    }
 
+    #[test]
+    fn the_padding_of_a_row_leaves_its_picture_alone() {
+        assert_eq!(squeezed_picture(&mut laid_out()), None);
+    }
+
+    /// The list shows ten of its 32 rows. The others have to be there, at
+    /// their full height, for the wheel and the bar to reach them.
+    #[test]
+    fn the_key_list_scrolls_through_all_its_rows() {
+        let mut app = laid_out();
         let world = app.world_mut();
         let mut nodes = world.query::<(&Node, &ComputedNode)>();
         let (_, list) = nodes
