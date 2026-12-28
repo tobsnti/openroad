@@ -414,8 +414,12 @@ pub struct Buff {
     /// it takes from this, and how many it adds to their physical attack (`'spda'`)
     /// [F OpenVSRO, e404152d5].
     pub of_shield: Option<[u32; 2]>,
-    /// `None` for a heal that works once, and for what has an [`Upkeep`].
+    /// `None` for a heal that works once, and for what has an [`Upkeep`] or only ends when
+    /// who gave it takes it back.
     pub dura_ms: Option<u32>,
+    /// Whether it goes on through a death, and its wearer cannot end it (`'nbuf'`)
+    /// [F OpenVSRO, e404152d5].
+    pub stays: bool,
     /// It runs until its caster ends it or has too few MP for this (`'onff'`).
     pub upkeep: Option<Upkeep>,
     pub music: Option<Music>,
@@ -456,7 +460,7 @@ pub struct Buff {
 impl Buff {
     /// Whether it runs on whom it is on, or works once.
     pub fn runs(&self) -> bool {
-        self.dura_ms.is_some() || self.upkeep.is_some()
+        self.dura_ms.is_some() || self.upkeep.is_some() || self.stays
     }
 }
 
@@ -1171,7 +1175,7 @@ impl RefData {
         let imbue = at_once && row.param("att").is_some();
         let heals = row.param("heal").is_some();
         let read = |key| match key {
-            "dura" | "cbuf" | "reqi" | "getv" | "efr" | "efta" | "eshp" => true,
+            "dura" | "cbuf" | "nbuf" | "reqi" | "getv" | "efr" | "efta" | "eshp" => true,
             "heal" | "mwhh" | "mwmh" | "puls" | "resu" => true,
             "curt" | "curl" | "rcur" => true,
             "lnks" | "lkdd" | "lkdr" | "lkag" => true,
@@ -1214,8 +1218,10 @@ impl RefData {
         };
         // A falcon is gone long before the 21 days of its row are over.
         let falcon_ms = row.param_after("summ").and_then(whole);
+        let stays = row.param("nbuf").is_some();
         let dura_ms = match row.column_68() {
             3 if upkeep.is_some() => None,
+            3 if stays => row.duration_ms(),
             3 => Some(falcon_ms.or(row.duration_ms())?),
             0 if heals || cures.is_some() => None,
             _ => return None,
@@ -1312,6 +1318,7 @@ impl RefData {
             most_stat: most("stri", 1).or_else(|| most("inti", 1)),
             of_shield,
             dura_ms,
+            stays,
             upkeep,
             music,
             breaks,

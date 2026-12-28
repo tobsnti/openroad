@@ -5,6 +5,7 @@ mod apply;
 mod board;
 mod founding;
 mod graduate;
+mod honor;
 mod invite;
 mod leave;
 mod notice;
@@ -19,7 +20,7 @@ use packets::agent::academy::{
 use packets::agent::ingame::AcademyInviteRequest;
 
 use super::penalty::{Barred, Penalties, DAY};
-use super::roster::{self, academy, academy_mut, Member};
+use super::roster::{self, academy, academy_mut, Academies, Member};
 use crate::clock::{civil_time, unix_now};
 use crate::features::testing::client::{answer, drop_frames, gold, refusal, select, text};
 use crate::features::testing::{self, character, npc_row, on_store, send, shard};
@@ -212,10 +213,10 @@ fn as_member(world: &World, id: u8, seen: Seen) -> Vec<u8> {
     [&head[..], &text(name), &since, &offline, &at, &shown].concat()
 }
 
-/// The record of academy 1 without a notice and honor, and with these members.
+/// The record of academy 1 without a notice and a rank, and with these members.
 fn record(world: &World, members: &[Vec<u8>]) -> Vec<u8> {
     let founded = date(academy(world, 1).founded);
-    let head = [&[1, 0, 0, 0][..], &founded, &[0, 0, 0, 0, 0]].concat();
+    let head = [&[1, 0, 0, 0][..], &founded, &[5, 0, 0, 0, 0]].concat();
     [&head[..], &[members.len() as u8], &members.concat()].concat()
 }
 

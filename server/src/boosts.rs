@@ -60,6 +60,9 @@ pub enum Value {
     Pierce,
     /// The gold of a monster that falls for it.
     Gold,
+    /// How many percent of the usual chance its kills have to give points for a berserk, 0
+    /// where nothing says so.
+    Berserk,
     /// The share of its damage that each hit of the character and each hit on it has,
     /// which counts last.
     Dealt,
@@ -112,7 +115,7 @@ enum Kind {
 /// that adds to [F OpenVSRO, e404152d5]. `'br'` and `'odar'` are not among them,
 /// since their first argument tells which hits their second one is for
 /// ([`Boosts::of`]).
-const KEYS: [(&str, usize, Value, Kind); 26] = [
+const KEYS: [(&str, usize, Value, Kind); 28] = [
     ("apau", 0, Value::PhyAttack, Kind::Fixed),
     ("apau", 1, Value::MagAttack, Kind::Fixed),
     ("dcmp", 0, Value::MpSaved, Kind::Fixed),
@@ -129,7 +132,9 @@ const KEYS: [(&str, usize, Value, Kind); 26] = [
     ("hr", 0, Value::Hit, Kind::Fixed),
     ("hr", 1, Value::Hit, Kind::Percent),
     ("hst2", 0, Value::Speed, Kind::Percent),
+    ("hst3", 0, Value::Speed, Kind::Percent),
     ("hste", 0, Value::Speed, Kind::Percent),
+    ("hwir", 0, Value::Berserk, Kind::Fixed),
     ("inti", 0, Value::Intellect, Kind::Fixed),
     ("irgc", 0, Value::HpRegen, Kind::Percent),
     ("irgc", 1, Value::MpRegen, Kind::Percent),

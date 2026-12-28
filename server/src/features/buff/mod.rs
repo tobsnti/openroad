@@ -4,6 +4,7 @@
 pub(crate) mod api;
 mod cast;
 mod curse;
+mod earned;
 mod ground;
 mod music;
 mod passive;
@@ -20,5 +21,6 @@ pub(crate) fn register(r: &mut Registrar) {
     cast::register(r);
     passive::register(r);
     scroll::register(r);
+    earned::register(r);
     wall::register(r);
 }

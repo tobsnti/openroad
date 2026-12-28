@@ -9,6 +9,7 @@ use packets::agent::academy::{
 use packets::Packet;
 
 use super::codes::{APPRENTICES_FULL, GUARDIANS_FULL};
+use super::honor::{self, Ranking};
 use super::penalty::DAY;
 use super::presence;
 use super::savings::Points;
@@ -41,6 +42,8 @@ pub(super) struct Academies {
     /// The last minute in which the members heard how long their points last
     /// ([`super::savings`]), in Unix time. Not stored.
     pub minute: u64,
+    /// Not stored.
+    pub ranking: Ranking,
 }
 
 #[derive(Clone)]
@@ -230,7 +233,7 @@ pub(super) fn in_the_game(world: &World, character: u32) -> Option<(u32, &Player
     players.find(|(_, player)| player.character.id == character)
 }
 
-/// The whole academy as the wire has it. No honor rank yet.
+/// The whole academy as the wire has it.
 pub(super) fn record(world: &World, number: u32) -> Record {
     let academy = academy(world, number);
     let member = |m: &Member| {
@@ -240,7 +243,7 @@ pub(super) fn record(world: &World, number: u32) -> Record {
     Record {
         academy_id: number,
         founded: date(academy.founded),
-        honor_rank: 0,
+        honor_rank: honor::rank_of(world, number),
         notice_title: academy.title.clone(),
         notice: academy.notice.clone(),
         members: academy.members.iter().map(member).collect(),

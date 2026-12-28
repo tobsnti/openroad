@@ -12,18 +12,21 @@
 //! An apprentice puts by points as it hunts, and shares them with its leader (0x7483), which
 //! gives both more EXP ([`savings`]).
 //!
+//! What its graduates think of an academy gives it an [`honor`] rank every night, and the best
+//! are listed at a keeper of a warehouse (0x7478).
+//!
 //! An academy that has room says so on a [`board`] (0x747A to 0x747D), and who reads it
 //! applies there (0x747E, [`apply`]).
 //!
 //! The rules, their order and their codes are the original's
-//! [F OpenVSRO, e404152d5: CGObjPC::OnCampCreateReq to OnCampReqB477]. The rank by honor is to
-//! come.
+//! [F OpenVSRO, e404152d5: CGObjPC::OnCampCreateReq to OnCampReqB477].
 
 mod apply;
 mod board;
 mod codes;
 mod found;
 mod graduate;
+mod honor;
 mod invite;
 mod leave;
 mod notice;
@@ -46,6 +49,7 @@ pub(crate) fn register(r: &mut Registrar) {
     invite::register(r);
     leave::register(r);
     graduate::register(r);
+    honor::register(r);
     notice::register(r);
     board::register(r);
     apply::register(r);

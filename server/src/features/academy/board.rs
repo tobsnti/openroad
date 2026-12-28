@@ -19,6 +19,7 @@ use packets::agent::academy_match::{
 use packets::Packet;
 
 use super::codes::*;
+use super::honor;
 use super::penalty::{self, Barred};
 use super::roster::{academy, academy_of, player};
 use crate::clock::unix_now;
@@ -103,7 +104,7 @@ fn listed(world: &World, number: u32) -> AcademyMatchEntry {
         leader_ref_id: leader.ref_id,
         leader: leader.name.clone(),
         graduates: academy.graduates,
-        honor_rank: 0,
+        honor_rank: honor::rank_of(world, entry.academy),
         guardians: academy.count(ACADEMY_GUARDIAN) as u32,
         apprentices: academy.count(ACADEMY_APPRENTICE) as u32,
     }
