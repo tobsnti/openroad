@@ -97,8 +97,11 @@ window's font size is *not* in its descriptor — unlike the classic trees, wher
   tab-group discriminator rather than the command id the table above guesses.
 * `Style` carries only the alignment bits.
 
-So a module drawing a 4th-gen window picks its own text size and has to say so
-(`hud/alchemy/enchant.rs`, `hud/collection.rs`, `hud/free_pvp.rs`).
+Its words are in the font of index 0, `font_index_px(0)`: every part of a window
+starts with that one, and a 4th-gen window has nothing to change it with
+[F OpenVSRO, e404152d5]. Our font is wider than the original's, so where the words
+do not fit, a module picks a smaller size and says so (`hud/underbar/menu_popup.rs`).
+`hud/alchemy/enchant.rs` and `hud/collection.rs` still have sizes of their own.
 
 **Generation boundary.** The classic `resinfo/*.txt` grammar (see `resinfo.md`)
 and these descriptors are disjoint *sets of windows*, not two encodings of one

@@ -24,6 +24,7 @@ use bevy::prelude::*;
 use bevy::ui::{Overflow, UiTargetCamera, UiTransform, Val2};
 use bevy::ui_widgets::{Activate, Button};
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::cos::{interacts_as_character, CosEntity};
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
@@ -76,7 +77,9 @@ const CLOSE_RECT: (f32, f32, f32, f32) = (176.0, 9.0, 16.0, 16.0);
 /// Centered `[icon] Class` row on the special frame's translucent lower strip
 /// (the strip spans rows ~52..72 of the art).
 const RARITY_ROW: (f32, f32, f32, f32) = (0.0, 54.0, 196.0, 16.0);
-const NAME_FONT_SIZE: f32 = 10.0;
+/// The name of the target and the class of a monster carry `FontIndex=0` in every
+/// `resinfo/iftw_*.txt`.
+const NAME_FONT_SIZE: f32 = font_index_px(0);
 const ICON_SIZE: f32 = 16.0;
 
 /// `GDR_TW_BUFF:CIFBuffViewer` (`resinfo/iftargetwindow.txt:6`) is
@@ -311,7 +314,7 @@ pub fn spawn_target_window(
             }
             Pickable::IGNORE
             Children [
-                @label("", name_font.clone(), NAME_FONT_SIZE * s)
+                @label("", name_font.clone(), text_px(NAME_FONT_SIZE, s))
                 TwNameText
                 TextColor(Color::WHITE)
         ]
