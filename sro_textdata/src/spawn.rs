@@ -1,8 +1,8 @@
 //! Which spawn record a ref id has, read from the reference tables: the one
 //! [`RefResolver`] the spawn reader in `packets` asks, for the client and the
 //! server alike. An item row comes first (a dropped item), then a
-//! characterdata row (a player, a monster, a COS, or the NPC layout for every
-//! other character), then a gate building, which has no characterdata row. The
+//! characterdata row (a player, a monster, a COS, a fortress structure, or the NPC
+//! layout for every other character), then a gate building, which has none. The
 //! skilldata row of a buff tells an aura, whose entry is longer.
 
 use std::collections::HashMap;
@@ -44,6 +44,10 @@ impl RefResolver for SpawnTables<'_> {
             }
             if let Some(kind) = ch.cos_kind() {
                 return RefType::Cos { kind };
+            }
+            if let Some((1, 2, 5, kind)) = ch.type_ids() {
+                let command_post = kind == 5;
+                return RefType::SiegeStructure { command_post };
             }
             // is_npc, plus any remaining uncategorized character-family row
             // (quest clones 1/2/3/6..8, …), parses with the NPC record layout.
@@ -117,6 +121,14 @@ mod test {
             (2003, character(row(2003, "NPC_CH_SMITH", [1, 2, 2, 0]))),
             (3, character(row(3, "COS_C_HORSE1", [1, 2, 3, 1]))),
             (8, character(row(8, "SHADOWED_BY_AN_ITEM", [1, 2, 2, 0]))),
+            (
+                19504,
+                character(row(19504, "STRUCTURE_BIG_GATE_JA_01", [1, 2, 5, 3])),
+            ),
+            (
+                19544,
+                character(row(19544, "STRUCTURE_HEADQUARTERS_01", [1, 2, 5, 5])),
+            ),
         ]));
         let items = ItemData(HashMap::from([
             (8, item(row(8, "ITEM_CH_SWORD_01_A", [3, 1, 6, 2]))),
@@ -154,6 +166,9 @@ mod test {
         assert_eq!(tables.resolve(1), item(false, true, false));
         assert_eq!(tables.resolve(3862), item(false, false, true));
         assert_eq!(tables.resolve(2094), RefType::Structure);
+        let siege = |command_post| RefType::SiegeStructure { command_post };
+        assert_eq!(tables.resolve(19504), siege(false));
+        assert_eq!(tables.resolve(19544), siege(true));
         assert_eq!(tables.resolve(9999), RefType::Unknown);
         assert!(tables.item_is_equipment(8) && !tables.item_is_equipment(1));
         assert_eq!(SpawnTables::default().resolve(1907), RefType::Unknown);
