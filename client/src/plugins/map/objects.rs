@@ -563,8 +563,9 @@ fn object_details<'a>(
 }
 
 /// A map placement spawned only for its collision: a vegetation placement
-/// thinned out by `graphics.objects.nature_density`. It stays hidden — the
-/// fog cull and the render-debug toggle leave it alone — and is not a cursor
+/// thinned out by `graphics.objects.nature_density`, or a structure of a fortress
+/// or a door of a dungeon (`is_struct`), which the server shows. It stays hidden —
+/// the fog cull and the render-debug toggle leave it alone — and is not a cursor
 /// target, but its nav mesh blocks movement like any other object's.
 #[derive(Component)]
 pub struct CollisionOnly;
@@ -708,11 +709,14 @@ pub fn load_terrain_objects_system(
                                             // mesh is collision the server enforces: a
                                             // graphics setting must not open walkable
                                             // gaps the server then rubber-bands.
-                                            let collision_only = !keeps_nature_placement(
-                                                &path,
-                                                obj_key,
-                                                config.graphics.objects.nature_density,
-                                            );
+                                            // What the server puts up is drawn as its
+                                            // entity, if and as it stands.
+                                            let collision_only = object.is_struct
+                                                || !keeps_nature_placement(
+                                                    &path,
+                                                    obj_key,
+                                                    config.graphics.objects.nature_density,
+                                                );
 
                                             // Map objects are placed with a mirroring transform
                                             // (scale.x = -1). Derive whether their meshes need
