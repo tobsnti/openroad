@@ -236,6 +236,13 @@ impl Boosts {
         }
     }
 
+    /// `defense` is taken from the physical defense, and `attack` added to the physical
+    /// attack.
+    pub fn trade(&mut self, [defense, attack]: [f32; 2]) {
+        self.add(Value::PhyDefense, Kind::Fixed, -defense);
+        self.add(Value::PhyAttack, Kind::Fixed, attack);
+    }
+
     /// `base` with what is added to `value`: first what is fixed, and then the
     /// percents, added up, of all of that. Reckoned in double and rounded once
     /// [F OpenVSRO, e404152d5].
