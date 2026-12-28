@@ -115,7 +115,7 @@ fn seed_mock_guild(mut roster: ResMut<GuildRoster>, mut state: ResMut<CommunityS
         mercenary_attr: 0,
         member_count: 3,
         members: members.into(),
-        candidates: vec![],
+        elections: vec![],
     });
     state.letter_sub = LetterSubWindow::Write {
         to: Receivers::Guild(vec!["Solveig".into(), "Baekho".into()]),
