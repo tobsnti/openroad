@@ -240,7 +240,7 @@ glob = "client/src/**/*.rs"
 regex = 'ButtonInput<KeyCode>'
 ohne = ["client/src/core/keys.rs", "client/src/plugins/settings/keymap.rs", "client/src/plugins/dev/**"]
 bis_testmodul = true
-grenze = 26
+grenze = 25
 ziel = 0
 herkunft = "A3 §4 (>= 21 Direktleser); PLAN M3.3b; 54 in 40 files at 233e1d2d1, 51 after inventory, character, map, 42 after action, autopotion, shortcuts, mouse slot"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "fn toggle(keys: Res<ButtonInput<KeyCode>>) {}" }
