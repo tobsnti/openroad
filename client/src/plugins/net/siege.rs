@@ -130,14 +130,17 @@ fn on_war_update(
             } => {
                 war.on = phases & WAR != 0;
                 war.own_fortress = *own_fortress;
-                let ending = |seconds: fn(&FortressStatus) -> Option<u32>| -> BTreeMap<_, _> {
-                    let ends = |one: &FortressStatus| {
-                        Some((one.fortress_id, ends_in(seconds(one)?.into())))
-                    };
-                    fortresses.iter().filter_map(ends).collect()
+                let ends = |one: &FortressStatus, seconds: Option<u32>| {
+                    Some((one.fortress_id, ends_in(seconds?.into())))
                 };
-                war.closed_until = ending(|one| one.closed_for);
-                war.sealed_until = ending(|one| one.heart_guarded_for);
+                war.closed_until = fortresses
+                    .iter()
+                    .filter_map(|one| ends(one, one.closed_for))
+                    .collect();
+                war.sealed_until = fortresses
+                    .iter()
+                    .filter_map(|one| ends(one, one.heart_guarded_for))
+                    .collect();
             }
             SiegeUpdate::WarBegins => war.on = true,
             SiegeUpdate::WarEnds => {

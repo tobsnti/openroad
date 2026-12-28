@@ -214,6 +214,7 @@ fn time_words(seconds: u32, minute: &str, second: &str) -> String {
 #[cfg(test)]
 mod tests {
     use packets::agent::siege::{FortressStatus, SiegeUpdate};
+    use packets::agent::siege_request::{SiegeResponse, SiegeReturnResponse};
 
     use super::*;
     use crate::plugins::hud::system_message::model::SystemMessageLog;
@@ -229,6 +230,8 @@ mod tests {
             .init_resource::<Tables>()
             .init_resource::<SystemMessageLog>()
             .add_message::<SiegeUpdate>()
+            .add_message::<SiegeResponse>()
+            .add_message::<SiegeReturnResponse>()
             .add_message::<ShowToast>()
             .add_plugins(SiegePlugin)
             .add_systems(Update, (tell_countdowns, show_icon));
