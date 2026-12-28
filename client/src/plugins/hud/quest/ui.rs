@@ -21,6 +21,7 @@ use bevy::prelude::*;
 use bevy::ui::{Overflow, ScrollPosition};
 use bevy::ui_widgets::{Activate, Button};
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::{abs_node, spawn_game_window};
 use crate::plugins::hud::quest::model::{
@@ -47,7 +48,7 @@ const ROW_H: f32 = 18.0;
 const DETAIL_RECT: (f32, f32, f32, f32) = (0.0, 186.0, 364.0, 170.0);
 const DETAIL_HEADER_H: f32 = 24.0;
 const PAD: f32 = 6.0;
-const FONT: f32 = 9.0;
+const FONT: f32 = font_index_px(0);
 
 const TAB_DDJ: &str = "media://interface/ifcommon/com_mid_button02.ddj";
 const BG_TILE_E: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_e.ddj";

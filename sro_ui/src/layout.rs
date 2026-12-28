@@ -1067,6 +1067,14 @@ mod test {
         assert_eq!(label_node.padding, UiRect::new(left, right, top, bottom));
         let child = world.get::<Children>(label).unwrap()[0];
         assert_eq!(world.get::<Text>(child).unwrap().0, "Skill point");
+        let font = world.get::<TextFont>(child).unwrap();
+        let line = world.get::<LineHeight>(child).unwrap();
+        let layout = world.get::<TextLayout>(child).unwrap();
+        assert_eq!(
+            (font.font_size, *line, layout.linebreak),
+            (FontSize::Px(24.0), LineHeight::Px(24.0), LineBreak::NoWrap),
+            "one line of the file's font 0, at the scale"
+        );
         assert_eq!(
             spawned.text_by_id[&21], child,
             "the label's text is bindable by ID"
