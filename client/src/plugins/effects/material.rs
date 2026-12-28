@@ -250,6 +250,7 @@ impl Material for SroEffectMaterial {
             key_data.src_blend,
             key_data.dst_blend,
             key_data.ldr_additive,
+            false,
         );
         Ok(())
     }
@@ -258,12 +259,13 @@ impl Material for SroEffectMaterial {
 /// The fixed-function state every effect draw shares, for both draw paths —
 /// this `Material` (trails) and the instanced particle pipeline
 /// (`effects::instanced`): the D3D blend factors (or the LDR-additive
-/// saturation emulation), no depth write, no culling.
+/// saturation emulation), no culling. Only meshes without a colour graph write depth.
 pub(crate) fn apply_effect_render_state(
     descriptor: &mut RenderPipelineDescriptor,
     src_blend: u32,
     dst_blend: u32,
     ldr_additive: bool,
+    depth_write: bool,
 ) {
     let (src_factor, dst_factor) = if ldr_mode(src_blend, dst_blend, ldr_additive) != 0.0 {
         // Saturating LDR-additive emulation: the shader premultiplies
@@ -287,7 +289,7 @@ pub(crate) fn apply_effect_render_state(
         }
     }
     if let Some(depth) = descriptor.depth_stencil.as_mut() {
-        depth.depth_write_enabled = Some(false);
+        depth.depth_write_enabled = Some(depth_write);
     }
     // Effect plates/meshes are authored assuming no backface culling;
     // this also sidesteps winding flips under mirrored (scale.x = -1)
