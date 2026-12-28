@@ -2496,7 +2496,10 @@ struct PendingHitReactions(Vec<(Entity, f32)>);
 /// popup this reads, so both are queued from one place with one delay and
 /// cannot drift apart.
 fn reaction_delay(popup: &DamagePopup) -> Option<f32> {
-    let blow = !matches!(popup.set, HitcountSet::Ailment | HitcountSet::Part { .. });
+    let blow = !matches!(
+        popup.set,
+        HitcountSet::Ailment { .. } | HitcountSet::Part { .. }
+    );
     let falls = popup.knockdown.is_some_and(|hit| hit.arm == HIT_ARM_DOWN);
     (blow && !popup.killing_blow && !popup.blocked && !falls).then(|| popup.delay.max(0.0))
 }
@@ -3470,7 +3473,8 @@ mod test {
         };
         assert_eq!(reaction_delay(&blocked), None);
         // ...nor does what an ailment takes, or a part of a hit on another.
-        for set in [HitcountSet::Ailment, HitcountSet::Part { own: true }] {
+        let by_fire = HitcountSet::Ailment { on_monster: true };
+        for set in [by_fire, HitcountSet::Part { own: true }] {
             let taken = DamagePopup { set, ..hit.clone() };
             assert_eq!(reaction_delay(&taken), None);
         }
