@@ -1042,11 +1042,13 @@ const DELETE_MODAL_HEIGHT: f32 = 192.0;
 const WARNING_BUTTON_Y: f32 = 145.0;
 const WARNING_BUTTON_WIDTH: f32 = 76.0;
 const WARNING_BUTTON_HEIGHT: f32 = 32.0;
-/// `GDR_STA_WNAME`, FontIndex 2: the name of the character.
-const DELETE_NAME_RECT: (f32, f32, f32, f32) = (0.0, 24.0, 344.0, 15.0);
+/// `GDR_STA_WNAME` `0,24,344,15`, FontIndex 2: the name of the character.
+const DELETE_NAME_Y: f32 = 24.0;
+const DELETE_NAME_HEIGHT: f32 = 15.0;
 const DELETE_NAME_COLOR: Color = Color::srgb(1.0, 239.0 / 255.0, 153.0 / 255.0);
-/// `GDR_TB_INFO`, FontIndex 0: six lines, all above the buttons.
-const DELETE_TEXT_RECT: (f32, f32, f32, f32) = (16.0, 48.0, 316.0, 90.0);
+/// `GDR_TB_INFO` `16,48,316,90`, FontIndex 0: six lines, all above the buttons.
+const DELETE_TEXT_Y: f32 = 48.0;
+const DELETE_TEXT_HEIGHT: f32 = 90.0;
 
 /// Deletion confirmation modal, following the captcha modal's template: a
 /// dimming fullscreen scrim (which deliberately blocks clicks on the
@@ -1069,8 +1071,6 @@ fn delete_modal(
     let cancel_font = fonts.nine.clone();
     let button_sound = assets.sound_button_sound_a.clone();
     let cancel_sound = button_sound.clone();
-    let (nx, ny, nw, nh) = DELETE_NAME_RECT;
-    let (tx, ty, tw, th) = DELETE_TEXT_RECT;
 
     // The original's copy carries the 7-day reservation warning, which our
     // hand-written line dropped entirely (UIO_STT_CHAR_DEL_CONFIRM).
@@ -1100,12 +1100,24 @@ fn delete_modal(
                     // which never run on this modal, so each text names its colour.
                 @label(character_name, name_font, 16.0)
                 TextColor(DELETE_NAME_COLOR)
-                Node { position_type: PositionType::Absolute, left: px(nx), top: px(ny), width: px(nw), height: px(nh) }
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(0),
+                    top: px(DELETE_NAME_Y),
+                    width: px(DELETE_MODAL_WIDTH),
+                    height: px(DELETE_NAME_HEIGHT),
+                }
             --
                 @label(&warning, text_font, 12.0)
                 TextColor(Color::WHITE)
                 TextLayout::justify(Justify::Left)
-                Node { position_type: PositionType::Absolute, left: px(tx), top: px(ty), width: px(tw), height: px(th) }
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(16),
+                    top: px(DELETE_TEXT_Y),
+                    width: px(316),
+                    height: px(DELETE_TEXT_HEIGHT),
+                }
             --
                 @image_button(warning_button_style(assets), WARNING_BUTTON_WIDTH, WARNING_BUTTON_HEIGHT)
                 Node {
@@ -1534,9 +1546,8 @@ mod tests {
     /// The warning once ran over the buttons, for the name stood in the same narrow text.
     #[test]
     fn the_deletion_warning_ends_above_the_buttons() {
-        let below = |(_, y, _, height): (f32, f32, f32, f32)| y + height;
-        assert!(below(DELETE_NAME_RECT) <= DELETE_TEXT_RECT.1);
-        assert!(below(DELETE_TEXT_RECT) <= WARNING_BUTTON_Y);
+        assert!(DELETE_NAME_Y + DELETE_NAME_HEIGHT <= DELETE_TEXT_Y);
+        assert!(DELETE_TEXT_Y + DELETE_TEXT_HEIGHT <= WARNING_BUTTON_Y);
     }
 
     /// `UIO_STT_CHAR_DEL_CONFIRM` stores its line breaks as the two characters
