@@ -38,6 +38,7 @@ use bevy::ui_widgets::{Activate, Button, TextInput};
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::error_text::{Refusal, GUILD_NOT_PERMITTED};
+use crate::plugins::hud::academy::AcademyWindowState;
 use crate::plugins::hud::community::guild::NOTICE_OK_COLOR;
 use crate::plugins::hud::community::model::CommunityState;
 use crate::plugins::hud::community::page;
@@ -46,6 +47,7 @@ use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare, text_line};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{spawn_modal_frame, MODAL_SCRIM};
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::net::academy::{AcademyAction, AcademyRoster};
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::guild::{GuildAction, GuildRoster};
 use crate::plugins::player::Player;
@@ -95,12 +97,19 @@ const CAPTION_COLOR: Color = Color::srgb(239.0 / 255.0, 218.0 / 255.0, 164.0 / 2
 
 // --- State ------------------------------------------------------------------
 
-/// Is the write modal up? A resource rather than a field on `CommunityState`
-/// because the modal outlives no page state and the community shell already
-/// owns one such flag per sub-window (`CommunityState::letter_sub`) — this one
-/// belongs to the guild page alone.
+/// Whose notice the modal writes, while it is up. A resource rather than a field
+/// on `CommunityState` because the modal outlives no page state and the community
+/// shell already owns one such flag per sub-window (`CommunityState::letter_sub`).
 #[derive(Resource, Default, Debug, PartialEq, Eq)]
-pub struct GuildNoticeWrite(pub bool);
+pub struct GuildNoticeWrite(pub Option<NoticeOf>);
+
+/// The leader of an academy writes its notice in the modal of the guild
+/// [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoticeOf {
+    Guild,
+    Academy,
+}
 
 /// Root of the modal (scrim + plate).
 #[derive(Component)]
@@ -142,7 +151,7 @@ pub fn on_notice_edit(
         refusals.write(Refusal::Guild(GUILD_NOT_PERMITTED));
         return;
     }
-    write.0 = true;
+    write.0 = Some(NoticeOf::Guild);
 }
 
 /// Spawn / despawn the modal when [`GuildNoticeWrite`] changes — the shape
@@ -150,8 +159,8 @@ pub fn on_notice_edit(
 /// system beats a hidden tree that has to be kept in sync with the record.
 pub fn apply_guild_notice_write(
     write: Res<GuildNoticeWrite>,
-    state: Res<CommunityState>,
-    roster: Res<GuildRoster>,
+    (community, academy_window): (Res<CommunityState>, Res<AcademyWindowState>),
+    (guild, academy): (Res<GuildRoster>, Res<AcademyRoster>),
     existing: Query<Entity, With<GuildNoticeWriteRoot>>,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
@@ -160,17 +169,33 @@ pub fn apply_guild_notice_write(
     mut commands: Commands,
 ) {
     let ui_strings = &tables.ui_strings;
-    if !write.is_changed() && !state.is_changed() {
+    let (open, is_changed) = match write.0 {
+        Some(NoticeOf::Guild) => (community.open, community.is_changed()),
+        Some(NoticeOf::Academy) => (academy_window.open, academy_window.is_changed()),
+        None => (false, false),
+    };
+    if !write.is_changed() && !is_changed {
         return;
     }
     for entity in existing.iter() {
         commands.entity(entity).despawn();
     }
-    // The modal belongs to the guild page: closing the community window has to
-    // take it with it rather than leave a dialog floating over the game.
-    if !write.0 || !state.open {
+    // The modal belongs to a window: closing that has to take it with it rather
+    // than leave a dialog floating over the game.
+    if !open {
         return;
     }
+    let notice = match write.0 {
+        Some(NoticeOf::Academy) => {
+            let academy = academy.0.as_ref();
+            academy.map(|academy| (academy.notice_title.clone(), academy.notice.clone()))
+        }
+        _ => {
+            let guild = guild.data.as_ref();
+            guild.map(|guild| (guild.notice.clone(), guild.message.clone()))
+        }
+    };
+    let (title, message) = notice.unwrap_or_default();
     let Ok(camera) = cam_query.single() else {
         warn!("guild notice write: no 2d camera to attach to");
         return;
@@ -191,10 +216,6 @@ pub fn apply_guild_notice_write(
             },
             Pickable::IGNORE,
         )
-    };
-    let (title, message) = match roster.data.as_ref() {
-        Some(data) => (data.notice.clone(), data.message.clone()),
-        None => (String::new(), String::new()),
     };
 
     commands
@@ -374,29 +395,40 @@ pub fn keep_enter_in_the_notice(
     }
 }
 
-/// Completed sends 0x70F9 with what is in the two fields; Cancel drops it.
-/// Both close the modal — the strip shows the guild's record, which this does
-/// not touch.
+/// Completed sends 0x70F9 or 0x7477 with what is in the two fields; Cancel drops
+/// it. Both close the modal — the strip shows the record, which this does not touch.
 fn on_notice_write_button(
     activate: On<Activate>,
     buttons: Query<&GuildNoticeWriteButton>,
     fields: Query<(&GuildNoticeWriteField, &EditableText)>,
     mut write: ResMut<GuildNoticeWrite>,
-    mut actions: MessageWriter<GuildAction>,
+    mut guild: MessageWriter<GuildAction>,
+    mut academy: MessageWriter<AcademyAction>,
 ) {
     let Ok(button) = buttons.get(activate.entity) else {
         return;
     };
-    if *button == GuildNoticeWriteButton::Ok {
-        actions.write(notice_edit_action(&fields));
+    let notice = write.0.take();
+    if *button != GuildNoticeWriteButton::Ok {
+        return;
     }
-    write.0 = false;
+    let (title, text) = written(&fields);
+    match notice {
+        Some(NoticeOf::Guild) => {
+            let message = text;
+            guild.write(GuildAction::EditNotice { title, message });
+        }
+        Some(NoticeOf::Academy) => {
+            let notice = text;
+            academy.write(AcademyAction::EditNotice { title, notice });
+        }
+        None => {}
+    }
 }
 
-/// The two fields, read in the request's own order. Split out so the mapping
-/// is testable without a window: a swap here would put the body in the strip
-/// on every other client in the guild.
-fn notice_edit_action(fields: &Query<(&GuildNoticeWriteField, &EditableText)>) -> GuildAction {
+/// The title and the text in the two fields. A swap here would put the body in the
+/// strip on every other client in the guild.
+fn written(fields: &Query<(&GuildNoticeWriteField, &EditableText)>) -> (String, String) {
     let mut title = String::new();
     let mut message = String::new();
     for (field, editable) in fields.iter() {
@@ -405,7 +437,7 @@ fn notice_edit_action(fields: &Query<(&GuildNoticeWriteField, &EditableText)>) -
             GuildNoticeWriteField::Contents => message = editable.value().to_string(),
         }
     }
-    GuildAction::EditNotice { title, message }
+    (title, message)
 }
 
 /// Leaving the world takes the modal with it — the flag is a resource, so
@@ -419,7 +451,7 @@ pub fn cleanup_guild_notice_write(
     for entity in existing.iter() {
         commands.entity(entity).despawn();
     }
-    write.0 = false;
+    write.0 = None;
 }
 
 #[cfg(test)]
@@ -437,10 +469,12 @@ mod test {
         let mut app = typing_app();
         app.init_asset::<Image>()
             .init_resource::<CommunityState>()
+            .init_resource::<AcademyWindowState>()
             .init_resource::<EnterConsumed>()
             .init_resource::<GuildRoster>()
+            .init_resource::<AcademyRoster>()
             .init_resource::<Tables>()
-            .insert_resource(GuildNoticeWrite(true))
+            .insert_resource(GuildNoticeWrite(Some(NoticeOf::Guild)))
             .insert_resource(FontAssets {
                 one: default(),
                 two: default(),
@@ -550,37 +584,42 @@ mod test {
         );
     }
 
-    /// The whole chain in one app: two fields with text, and a
-    /// `GuildAction::EditNotice` carrying them in the request's order.
+    /// The whole chain in one app: two fields with text, and the action of whose
+    /// notice it is carries them in the request's order.
     #[test]
     fn completed_sends_the_two_fields_in_the_requests_order() {
         let mut app = App::new();
         app.add_message::<GuildAction>()
+            .add_message::<AcademyAction>()
             .init_resource::<GuildNoticeWrite>();
-        app.world_mut().spawn((
+        let world = app.world_mut();
+        world.spawn((
             GuildNoticeWriteField::Contents,
             EditableText::new("Tonight, 8pm."),
         ));
-        app.world_mut()
-            .spawn((GuildNoticeWriteField::Subject, EditableText::new("Raid")));
-        app.add_systems(
-            Update,
-            |fields: Query<(&GuildNoticeWriteField, &EditableText)>,
-             mut actions: MessageWriter<GuildAction>| {
-                actions.write(notice_edit_action(&fields));
-            },
-        );
-        app.update();
+        world.spawn((GuildNoticeWriteField::Subject, EditableText::new("Raid")));
+        let mut ok = world.spawn(GuildNoticeWriteButton::Ok);
+        let entity = ok.observe(on_notice_write_button).id();
+        for of in [NoticeOf::Guild, NoticeOf::Academy] {
+            world.resource_mut::<GuildNoticeWrite>().0 = Some(of);
+            world.trigger(Activate { entity });
+            assert_eq!(world.resource::<GuildNoticeWrite>().0, None);
+        }
 
-        let messages = app.world().resource::<Messages<GuildAction>>();
-        let sent: Vec<GuildAction> = messages.iter_current_update_messages().cloned().collect();
-        assert_eq!(
-            sent,
-            vec![GuildAction::EditNotice {
-                title: "Raid".into(),
-                message: "Tonight, 8pm.".into(),
-            }],
-            "the strip's subject is the title, the pane's body is the message"
-        );
+        let (title, text) = (String::from("Raid"), String::from("Tonight, 8pm."));
+        let mut sent = world.resource_mut::<Messages<GuildAction>>();
+        let sent: Vec<_> = sent.drain().collect();
+        let action = GuildAction::EditNotice {
+            title: title.clone(),
+            message: text.clone(),
+        };
+        assert_eq!(sent, [action]);
+        let mut sent = world.resource_mut::<Messages<AcademyAction>>();
+        let sent: Vec<_> = sent.drain().collect();
+        let action = AcademyAction::EditNotice {
+            title,
+            notice: text,
+        };
+        assert_eq!(sent, [action]);
     }
 }

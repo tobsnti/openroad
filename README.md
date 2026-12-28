@@ -35,14 +35,14 @@ the source. Film and pictures are renewed with every merge to `main`, and
 | **Combat** | Weapons and nearly all Chinese skills, buffs, healing, area attacks, burning, freezing, poison, shock and knock-downs, fights between players with capes, levelling up, death and resurrection |
 | **Monsters** | Nests, champions and giants, party monsters, unique monsters, loot from the drop tables |
 | **Quests** | 194 of them, with log, counters, rewards and shared progress in a party |
-| **Items** | Inventory, storage, shops, repair, wear, consignment, costumes, loot with values of its own, alchemy with elixirs, attribute and magic stones, taking gear apart |
-| **Players** | Chat with block lists, parties, friends, letters, exchange, market stalls, guilds with points, five levels and a shared storage, unions of guilds |
+| **Items** | Inventory, storage, shops, repair, wear, consignment, costumes, loot with values of its own, alchemy with elixirs, attribute and magic stones, stones made from tablets, taking gear apart |
+| **Players** | Chat with block lists, parties, friends, letters, exchange, market stalls, guilds with points, five levels and a shared storage, unions of guilds, academies in which stronger players take in new ones |
 | **Jobs** | Traders, thieves and hunters with their guilds, trade between the towns with a transport, robbers on the road, and thieves who take the load |
 | **Companions** | Horse, a wolf that fights and grows, a transport and a pet that picks up loot |
 | **Game masters** | Commands for rights, travel, monsters, items and announcements, with a console in the client |
 
-**Not there yet:** the academy and fortress war. European skills are mostly missing. This is
-early development: expect rough edges.
+**Not there yet:** graduating from an academy, and fortress war. European skills are mostly
+missing. This is early development: expect rough edges.
 
 The client is not tied to our server. Against a real vSRO server, login, character select,
 world streaming, movement, combat and a good part of the windows work as well.

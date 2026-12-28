@@ -8,18 +8,18 @@ use packets::agent::guild::{
 };
 
 use super::news::{
-    GuildNews, News, DISBANDED, EXPELLED, JOINED, LEFT, NEW_LEVEL, NEW_NOTICE, NOTICE_TITLE,
-    OFFLINE, ONLINE,
+    DISBANDED, EXPELLED, JOINED, LEFT, NEW_LEVEL, NEW_NOTICE, NOTICE_TITLE, OFFLINE, ONLINE,
 };
 use super::GuildRoster;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
+use crate::plugins::net::news::{News, NewsTeller};
 
 /// 0x38F5: something changed in the player's guild.
 pub fn on_guild_update(
     mut reader: MessageReader<GuildUpdate>,
     vitals: Option<Res<PlayerVitals>>,
     mut roster: ResMut<GuildRoster>,
-    mut news: GuildNews,
+    mut news: NewsTeller,
 ) {
     let own = vitals.as_ref().map_or("", |vitals| vitals.name.as_str());
     for update in reader.read() {
@@ -180,10 +180,10 @@ mod tests {
         GUILD_CLASS_MASTER,
     };
 
-    use super::super::news::Row;
     use super::super::tests::{app, member, record};
     use super::*;
     use crate::plugins::hud::system_message::model::SystemMessageLog;
+    use crate::plugins::net::news::Row;
 
     const OWN: (u32, &str) = (7, "Me");
     const OTHER: (u32, &str) = (8, "Grunt");

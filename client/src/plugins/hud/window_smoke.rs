@@ -37,9 +37,10 @@ use bevy::ui_widgets::{Activate, Button, ButtonPlugin, TextInput};
 use bevy::window::PrimaryWindow;
 use packets::agent::character_data::{InventoryItem, ItemTypeData};
 
+use super::academy::AcademyWindowState;
 use super::community::letter_sub::LetterSubRoot;
 use super::community::model::{CommunityState, LetterSubWindow, Receivers};
-use super::community::notice_write::{GuildNoticeWrite, GuildNoticeWriteRoot};
+use super::community::notice_write::{GuildNoticeWrite, GuildNoticeWriteRoot, NoticeOf};
 use super::context_menu::{ContextMenuOwner, ContextMenuRoot};
 use super::cos::unsummon_confirm::{CosUnsummonConfirm, CosUnsummonDialog};
 use super::exchange::model::ExchangeState;
@@ -501,14 +502,7 @@ pub(crate) fn squeezed_picture(app: &mut App) -> Option<String> {
 }
 
 /// Windows that still write smaller than the original.
-const SMALL_WORDS: [&str; 6] = [
-    "alchemy",
-    "alchemy_grant",
-    "collection",
-    "party",
-    "party_form",
-    "party_matching",
-];
+const SMALL_WORDS: [&str; 4] = ["collection", "party", "party_form", "party_matching"];
 
 /// The words under `roots` that a player cannot read or that do not stand where they were put. The
 /// original writes in 12 and in 11, never smaller. And a line that may not break is as wide as its
@@ -698,7 +692,15 @@ fn quest_reward_confirm() {
 fn guild_notice() {
     open_and_close_over::<GuildNoticeWriteRoot>("guild_notice", |world, open| {
         world.resource_mut::<CommunityState>().open = open;
-        world.resource_mut::<GuildNoticeWrite>().0 = open;
+        world.resource_mut::<GuildNoticeWrite>().0 = open.then_some(NoticeOf::Guild);
+    });
+}
+
+#[test]
+fn academy_notice() {
+    open_and_close_over::<GuildNoticeWriteRoot>("academy_notice", |world, open| {
+        world.resource_mut::<AcademyWindowState>().open = open;
+        world.resource_mut::<GuildNoticeWrite>().0 = open.then_some(NoticeOf::Academy);
     });
 }
 
