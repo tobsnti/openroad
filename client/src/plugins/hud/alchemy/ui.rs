@@ -1107,6 +1107,11 @@ pub(super) mod test {
             row((3, 3, 10, 2), (1, [840832008, 134678022, 101057538]))
         }
 
+        /// What the third page works with, TID `3.3.11.kind`.
+        pub fn stuff(kind: u32) -> ItemDataRow {
+            row((3, 3, 11, kind), (0, [0; 3]))
+        }
+
         /// `ITEM_ETC_ARCHEMY_MAGICSTONE_STR_01`, id 6679 — TID `3.3.11.1`.
         pub fn magic_stone() -> ItemDataRow {
             stone("1", "MATTR_STR")
