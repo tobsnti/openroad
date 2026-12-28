@@ -14,7 +14,7 @@ use bevy::prelude::*;
 
 use packets::agent::job::Job;
 use packets::agent::prelude::{
-    CharacterPointsUpdate, EntityEquip, EntityUnequip, InventoryCapacityUpdate,
+    AmmoLeft, CharacterPointsUpdate, EntityEquip, EntityUnequip, InventoryCapacityUpdate,
     InventoryItemDurabilityUpdate, InventoryItemUpdate, InventoryOperationResponse,
     InventoryOperationResult, ItemUseResponse, CAPACITY_BAG_INVENTORY,
 };
@@ -162,9 +162,11 @@ pub fn run_rents(mut inventories: Query<&mut Inventory, With<Player>>) {
     }
 }
 
-/// Predict ammunition spend: one arrow per basic bow/crossbow swing.
+/// The arrows or bolts left after a shot, as the server tells them (0x3201), or else
+/// predicted: one arrow per basic bow/crossbow swing. A server that told them once is
+/// believed alone.
 ///
-/// **`[S]`, and predicted rather than authoritative** — this server never
+/// **`[S]`, and predicted rather than authoritative** — the captured vSRO server never
 /// reports ammo consumption at all. Capture-verified across one session: 500
 /// arrows at the 20:49 login and 402 at the 21:04 login, with no `0x3040`
 /// whatsoever, no quantity in any `0xB034` move ack (the unequip ack carries
@@ -183,13 +185,24 @@ pub fn run_rents(mut inventories: Query<&mut Inventory, With<Player>>) {
 /// straight off the server's 0xB070.
 pub fn predict_ammo_consumption(
     mut landed: MessageReader<crate::plugins::combat::LocalAttackLanded>,
+    mut left: MessageReader<AmmoLeft>,
+    mut told: Local<bool>,
     weapon: Res<crate::plugins::skills::EquippedWeapon>,
     mut inventories: Query<&mut Inventory, With<Player>>,
 ) {
     let Ok(mut inventory) = inventories.single_mut() else {
         landed.clear();
+        left.clear();
         return;
     };
+    if let Some(left) = left.read().last() {
+        *told = true;
+        inventory.set_stack_count(AMMO_SLOT, left.count);
+    }
+    if *told {
+        landed.clear();
+        return;
+    }
     // Only a drawn bow or crossbow spends ammo (itemdata TID4 6 / 12); a blade
     // swings for free, which is why the count correctly never moved for one.
     if !matches!(weapon.class, Some(6) | Some(12)) {
@@ -829,6 +842,7 @@ mod test {
             });
         }
         app.add_message::<LocalAttackLanded>()
+            .add_message::<AmmoLeft>()
             .insert_resource(EquippedWeapon { class, reach: None })
             .add_systems(Update, predict_ammo_consumption);
         app.world_mut().spawn((
@@ -882,6 +896,17 @@ mod test {
 
         fire(&mut app, 3);
         assert_eq!(stack_at(&app, AMMO_SLOT), Some(495));
+    }
+
+    /// Where the server tells what is left, no shot costs anything on top of it.
+    #[test]
+    fn what_the_server_says_is_left_counts() {
+        let mut app = bow_app(Some(6), Some(500));
+
+        app.world_mut().write_message(AmmoLeft { count: 498 });
+        fire(&mut app, 2);
+        fire(&mut app, 2);
+        assert_eq!(stack_at(&app, AMMO_SLOT), Some(498));
     }
 
     /// A blade swings for free — which is why the count correctly never moved
