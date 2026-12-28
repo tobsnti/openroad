@@ -6,6 +6,7 @@ mod apart;
 mod assimilation;
 mod magic;
 mod stones;
+mod tablet;
 
 use std::collections::{BTreeMap, BTreeSet};
 

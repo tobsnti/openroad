@@ -1,12 +1,12 @@
 //! Alchemy: an elixir strengthens equipment (0x7150), an attribute stone gives one
 //! of its white values another roll, a magic stone gives it a blue value (0x7151),
-//! either may change another value too ([`assimilation`]), and equipment can be taken
-//! apart (0x7157, [`apart`]). The checks, their order and their
-//! codes, the chance, the price of a failure and the order of the packets are the
-//! original's [F OpenVSRO, 3fd41c714], as far as this server has what they read: its
-//! items carry no stones that help a fuse or soften its failure and are not rented,
-//! and an advanced elixir is refused as no stuff for alchemy. So is, which is ours, a
-//! magic stone whose value comes to nothing here yet.
+//! either may change another value too ([`assimilation`]), equipment can be taken apart
+//! (0x7157, [`apart`]), and a tablet and elements become a stone (0x7155, [`tablet`]).
+//! The checks, their order and their codes, the chance, the price of a failure and the
+//! order of the packets are the original's [F OpenVSRO, 3fd41c714], as far as this
+//! server has what they read: its items carry no stones that help a fuse or soften its
+//! failure and are not rented, and an advanced elixir is refused as no stuff for
+//! alchemy. So is, which is ours, a magic stone whose value comes to nothing here yet.
 //!
 //! Idea: the request only names the items. The alchemy runs on the fourth beat of
 //! the character's own one-second timer, and until then the `alchemy` dimension
@@ -23,13 +23,14 @@ mod fuse;
 mod magic;
 mod stone;
 mod stuff;
+mod tablet;
 #[cfg(test)]
 mod tests;
 
 use std::collections::BTreeMap;
 
 use packets::agent::alchemy::{
-    AlchemyReinforceRequest, AlchemyReinforceResponse, AlchemyStoneRequest,
+    Alchemy7155Request, AlchemyReinforceRequest, AlchemyReinforceResponse, AlchemyStoneRequest,
     ALCHEMY_TYPE_ADVANCED_ELIXIR, ALCHEMY_TYPE_ATTRIBUTE_STONE, ALCHEMY_TYPE_ELIXIR,
     ALCHEMY_TYPE_MAGIC_STONE,
 };
@@ -46,6 +47,8 @@ pub(crate) fn register(r: &mut Registrar) {
     r.handle(with_elixir, Phases::GAME);
     r.handle(with_stone, Phases::GAME);
     r.handle(apart::take_apart, Phases::GAME);
+    r.handle(tablet::make, Phases::GAME);
+    r.refusal::<Alchemy7155Request>(|_, _| tablet::answer(Err(codes::BUSY)));
     r.timer(Stage::Timers, tend);
     r.on_interrupt(interrupted);
     r.dimension("alchemy", |world, uid| {

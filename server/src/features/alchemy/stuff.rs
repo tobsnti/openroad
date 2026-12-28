@@ -6,15 +6,16 @@ use std::ops::RangeInclusive;
 use sro_textdata::itemdata::ItemDataRow;
 
 use super::codes::{
-    CANT_BE_REINFORCED, ELIXIR_NOT_LOADED, INVALID_SLOT, LOADED_TWICE, NOTHING_THERE,
+    CANT_BE_REINFORCED, ELIXIR_NOT_LOADED, INVALID_SLOT, LOADED_TWICE, NOTHING_THERE, NO_BAG_SLOT,
     NO_ITEM_LOADED, NO_REINFORCE_STUFF, ONLY_EQUIPMENT,
 };
 use super::Kind;
+use crate::features::inventory::api as inventory;
 use crate::refdata::RefData;
 use crate::store::{Item, BAG_START};
 
 /// The slots alchemy takes its items from, whatever the size of the bag.
-pub(super) const SLOTS: RangeInclusive<u8> = BAG_START..=111;
+const SLOTS: RangeInclusive<u8> = BAG_START..=111;
 
 /// The highest plus there is.
 const HIGHEST_PLUS: u8 = 250;
@@ -72,6 +73,14 @@ impl Stuff {
         }
         Ok(self)
     }
+}
+
+/// What lies in `slot`, for all that is no fuse.
+pub(super) fn in_bag(slot: u8, bag: &[Item]) -> Result<Item, u16> {
+    if !SLOTS.contains(&slot) {
+        return Err(NO_BAG_SLOT);
+    }
+    inventory::in_slot(bag, slot).ok_or(NOTHING_THERE)
 }
 
 /// The item `serial` of `bag` and its row.

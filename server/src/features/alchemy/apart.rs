@@ -17,10 +17,10 @@ use sro_textdata::magicoption::{NOT_REPARABLE, REPAIR};
 use super::answer::{take, tell_left};
 use super::assimilation::new_stone;
 use super::codes::{
-    AVATAR, MORE_THAN_ONE, NASRUN, NOTHING_THERE, NOTHING_TO_TAKE_APART, NOT_ENOUGH_RONDO,
-    NOT_EQUIPMENT, NOT_POSSIBLE, NO_BAG_SLOT, NO_ROOM_IN_THE_BAG, REINFORCED, UNREPAIRABLE,
+    AVATAR, MORE_THAN_ONE, NASRUN, NOTHING_NAMED, NOT_ENOUGH_RONDO, NOT_POSSIBLE,
+    NO_ROOM_IN_THE_BAG, REINFORCED, UNREPAIRABLE, WRONG_KIND,
 };
-use super::stuff::SLOTS;
+use super::stuff::in_bag;
 use crate::blue;
 use crate::drops::{weighted, Kind};
 use crate::features::inventory::api as inventory;
@@ -91,16 +91,13 @@ fn loaded<'a>(
 ) -> Result<(Item, &'a ItemDataRow), u16> {
     let mut loaded = None;
     for slot in slots {
-        if !SLOTS.contains(slot) {
-            return Err(NO_BAG_SLOT);
-        }
-        let item = inventory::in_slot(bag, *slot).ok_or(NOTHING_THERE)?;
-        let row = refdata.item(item.ref_id).ok_or(NOT_EQUIPMENT)?;
+        let item = in_bag(*slot, bag)?;
+        let row = refdata.item(item.ref_id).ok_or(WRONG_KIND)?;
         match row.type_ids() {
             Some((3, 1, 13, _)) => return Err(AVATAR),
             Some((3, 1, 14, _)) => return Err(NASRUN),
             Some((3, 1, tid3, _)) if tid3 != 7 => {}
-            _ => return Err(NOT_EQUIPMENT),
+            _ => return Err(WRONG_KIND),
         }
         if blue::has(&item, NOT_REPARABLE, refdata) {
             return Err(UNREPAIRABLE);
@@ -112,7 +109,7 @@ fn loaded<'a>(
             return Err(MORE_THAN_ONE);
         }
     }
-    loaded.ok_or(NOTHING_TO_TAKE_APART)
+    loaded.ok_or(NOTHING_NAMED)
 }
 
 /// The stacks that `needed` pieces of rondo come from, by their serial numbers, and how
