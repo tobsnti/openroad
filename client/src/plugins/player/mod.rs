@@ -10,8 +10,8 @@ use crate::assets::bsk::BskAsset;
 use crate::assets::bsr::resource::{
     SroResource, ANIM_GROUP_RIDING, ANIM_TYPE_ATTACKS, ANIM_TYPE_DAMAGE, ANIM_TYPE_DIE,
     ANIM_TYPE_DOWN_DAMAGE, ANIM_TYPE_DOWN_DIE, ANIM_TYPE_DOWN_ENTER, ANIM_TYPE_DOWN_LOOP,
-    ANIM_TYPE_DOWN_UP, ANIM_TYPE_EMOTE, ANIM_TYPE_PICKUP, ANIM_TYPE_RUN, ANIM_TYPE_STAND,
-    ANIM_TYPE_STUN, ANIM_TYPE_WALK,
+    ANIM_TYPE_DOWN_UP, ANIM_TYPE_EMOTE, ANIM_TYPE_IDLE, ANIM_TYPE_PICKUP, ANIM_TYPE_RUN,
+    ANIM_TYPE_STAND, ANIM_TYPE_STUN, ANIM_TYPE_WALK,
 };
 use crate::commands::outfit::CostumeClips;
 use crate::commands::{animation_events, AnimEvent, SpawnedFromResource};
@@ -45,6 +45,7 @@ use crate::scenes::{in_playable_world, SceneState};
 use crate::util::mesh::{mirrored, needs_winding_reversal};
 use crate::util::region::REGION_SIZE;
 
+mod idle;
 mod thrown;
 mod wings;
 use thrown::slide_thrown;
@@ -409,7 +410,7 @@ impl Plugin for PlayerPlugin {
             .init_resource::<SroAnimationClips>()
             .add_message::<PlayerMoveOrder>()
             .init_resource::<motion_lock::HeldMoveOrder>()
-            .add_plugins((body_shape::plugin, wings::plugin))
+            .add_plugins((body_shape::plugin, idle::plugin, wings::plugin))
             .add_systems(OnEnter(SceneState::WorldSandbox), setup_player)
             .add_systems(
                 Update,
@@ -748,6 +749,7 @@ impl Gait {
 }
 
 #[derive(Component)]
+#[require(idle::IdleClock)]
 struct MovementAnims {
     stand: AnimationNodeIndex,
     run: AnimationNodeIndex,
@@ -1160,7 +1162,8 @@ fn drive_character_animation(
                 continue;
             }
             let desired = gait.anim_type(movement.walk.is_some());
-            if movement.current == desired {
+            let idles = ANIM_TYPE_IDLE.contains(&movement.current) && !anim_player.all_finished();
+            if movement.current == desired || (idles && desired == ANIM_TYPE_STAND) {
                 continue;
             }
             let node = match desired {
@@ -2437,7 +2440,9 @@ fn play_emotes(
                 continue;
             };
             // Whatever else a living body does has moved `current` off the stand.
-            if dead || movement.current != ANIM_TYPE_STAND {
+            let stands =
+                movement.current == ANIM_TYPE_STAND || ANIM_TYPE_IDLE.contains(&movement.current);
+            if dead || !stands {
                 continue;
             }
             let Some((emote, _)) = resolve_or_add_clip(
