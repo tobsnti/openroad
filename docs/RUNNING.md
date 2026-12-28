@@ -265,3 +265,25 @@ to `config.yaml` (same doc, "Known limitation of the resolution restore").
 The client writes what it resolved to the log on startup — the PK2 directory and
 the cutscene it picked are both printed there, which is usually enough to tell a
 path problem from a data problem.
+
+### When the client crashes
+
+A crash leaves a report in `crash/`, next to `config.yaml` in the directory you
+started the client from: one file per crash, named by the time in UTC
+(`crash/2026-12-28T13-05-02.123Z.txt`). It holds the time, the build, the
+scene the client was in, the panic message and where it happened, and the
+backtrace. Nothing is sent anywhere. When you report a crash, attach that file.
+
+### The packet capture
+
+With `network_settings.packet_dump` on (the default), the client records the
+packets in `packet_dump/`. The folder is bounded: once it holds 256 MiB, it is
+closed as `packet_dump.<UTC time>/` and a new `packet_dump/` begins, so there
+are never more than two of them. The closed one is deleted only after it has
+been exported into the capture corpus, which the export marks with an empty
+file named `exported` inside it.
+
+Without that file the client deletes nothing; it stops recording instead and
+says so once in the log. To record again, either export the closed folder or,
+if you do not need it, put an empty file named `exported` into it (or move the
+folder away), then restart the client.
