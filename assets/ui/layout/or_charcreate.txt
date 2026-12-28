@@ -17,3 +17,17 @@ GDR_STA_WCREATE:CIFStatic
 {
 }
 }
+
+// The turn and zoom bar under the preview. Herkunft: [U] Lage setzt im
+// Original das Programm. Our earlier place, centred with its lower edge 18 %
+// of the screen above the bottom, on the 800x600 client the char selection
+// is placed for: its middle 164 px below the screen's (300 + 164 + 28 = 492
+// = 82 % of 600).
+Section = Rotate,"0,164,152,56","0"
+{
+// pscharactercreate*.txt CreateChina/CreateEurope have it at 0,0,152,56
+// (rotate_window.ddj).
+GDR_STA_ROTATE:CIFStatic
+{
+}
+}

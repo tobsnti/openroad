@@ -36,6 +36,7 @@ pub mod char_create_confirm_window;
 pub mod char_delete_window;
 pub mod char_info_window;
 pub mod char_loading_window;
+pub mod char_rotate_window;
 pub mod character_create;
 pub mod character_select;
 pub mod chrome;
@@ -146,6 +147,10 @@ impl Plugin for IntroV2ScenePlugin {
             .init_resource::<char_create_confirm_window::CreateConfirm>()
             .add_window::<char_create_confirm_window::CharCreateConfirmWindow>()
             .add_observer(char_create_confirm_window::wire_char_create_confirm)
+            // the turn and zoom bar under the preview (`char_rotate_window`)
+            .init_resource::<char_rotate_window::CharRotate>()
+            .add_window::<char_rotate_window::CharRotateWindow>()
+            .add_observer(char_rotate_window::wire_char_rotate)
             .add_systems(
                 OnEnter(SceneState::IntroV2),
                 (

@@ -32,6 +32,7 @@ use crate::util::mesh::mirrored;
 
 use super::assets::IntroV2Assets;
 use super::char_create_confirm_window::{CharCreateConfirmWindow, CreateConfirm};
+use super::char_rotate_window::{CharRotateWindow, ZoomFaces};
 use super::character_select;
 use super::chrome::InfoTextV2Update;
 use super::error_text::lobby_failure_line;
@@ -105,16 +106,6 @@ pub struct CharCreatePreviewView {
     /// `GDR_BTN_ZOOM` state: the art swaps `zoomin` <-> `zoomout`.
     pub zoomed_in: bool,
 }
-
-/// One of the two rotate buttons; the sign is the yaw direction. `Default`
-/// is required by `bsn!` (every templated component must be constructible)
-/// and is never the value used: both call sites pass their own step.
-#[derive(Component, Clone, Default)]
-pub struct PreviewRotateButton(pub f32);
-
-/// `GDR_BTN_ZOOM` — its texture set is swapped on toggle.
-#[derive(Component, Default, Clone)]
-pub struct PreviewZoomButton;
 
 /// Marker on the name `EditableText`.
 #[derive(Component, Default, Clone)]
@@ -292,24 +283,12 @@ fn gear_row_tops(race: Race, tops: (f32, f32)) -> (f32, f32) {
     }
 }
 
-/// `GDR_STA_ROTATE` (`pscharactercreate{china,_europe}.txt:120-138`): the
-/// 152x56 `rotate_window.ddj` panel holding the preview controls. Both race
-/// trees are byte-identical here, so there is no `_europe` variant to pick.
-const ROTATE_WINDOW_W: f32 = 152.0;
-const ROTATE_WINDOW_H: f32 = 56.0;
-/// `Section = Rotate` (`:624-683`), child rects as authored, in the section's
-/// own space: `GDR_BTN_LROTATE` (:664-682), `GDR_BTN_ZOOM` (:645-663),
-/// `GDR_BTN_RROTATE` (:626-644). `(left, top, width, height)`.
-const ROTATE_LEFT_RECT: (f32, f32, f32, f32) = (12.0, 11.0, 42.0, 35.0);
-const ROTATE_ZOOM_RECT: (f32, f32, f32, f32) = (57.0, 11.0, 39.0, 35.0);
-const ROTATE_RIGHT_RECT: (f32, f32, f32, f32) = (99.0, 11.0, 42.0, 35.0);
-
 /// Yaw applied per rotate click. **Deviation / openroad choice:** the resinfo
 /// tree authors the buttons but not what they do — no step, speed or limit
 /// ships anywhere in the data (`docs/re/ui/scene-intro-character-create.md`
 /// §9). 15 deg is a 24-click full turn, which reads as a deliberate step on
 /// both mouse and keyboard rather than a spin.
-const PREVIEW_ROTATE_STEP: f32 = PI / 12.0;
+pub(super) const PREVIEW_ROTATE_STEP: f32 = PI / 12.0;
 /// Dolly of the zoomed-in create camera along its own view axis, in world
 /// units. **Deviation / openroad choice:** `zoomin.ddj`/`zoomout.ddj` prove
 /// the control is a two-state toggle, but no distance ships. The create pose
@@ -876,107 +855,6 @@ fn gender_button_style(assets: &IntroV2Assets, gender: Gender, selected: bool) -
     }
 }
 
-/// The original's preview controls: `GDR_STA_ROTATE`'s 152x56 window with
-/// `Section = Rotate`'s three buttons at their authored child rects.
-///
-/// Idea: the window is a fixed-size sprite, so its children are absolutely
-/// placed inside it with the resinfo rects used verbatim — no flex, no
-/// padding, nothing to tune. The screen POSITION of the window is the one
-/// invented value here: the resinfo rect is `0,0,152,56` like every other
-/// panel on this screen, i.e. the original places it from code
-/// (`docs/re/ui/scene-intro-character-create.md` §9-U3, UNKNOWN). It is
-/// centred under the podium, which is where the preview it drives stands.
-fn create_rotate_window(assets: &IntroV2Assets) -> impl Scene {
-    let window = assets.rotate_window.clone();
-    let left_style = ImageButtonStyle {
-        normal: assets.rotate_left.clone(),
-        hover: assets.rotate_left_focus.clone(),
-        press: assets.rotate_left_press.clone(),
-        ..Default::default()
-    };
-    let right_style = ImageButtonStyle {
-        normal: assets.rotate_right.clone(),
-        hover: assets.rotate_right_focus.clone(),
-        press: assets.rotate_right_press.clone(),
-        ..Default::default()
-    };
-    let zoom_style = zoom_button_style(assets, false);
-    let left_sound = assets.sound_button_sound_a.clone();
-    let right_sound = assets.sound_button_sound_a.clone();
-    let zoom_sound = assets.sound_button_sound_a.clone();
-    let (lx, ly, lw, lh) = ROTATE_LEFT_RECT;
-    let (zx, zy, zw, zh) = ROTATE_ZOOM_RECT;
-    let (rx, ry, rw, rh) = ROTATE_RIGHT_RECT;
-
-    bsn! {
-        CharCreateRoot
-        Name("Character Create Rotate Window")
-        Node {
-            position_type: PositionType::Absolute,
-            bottom: percent(18),
-            left: percent(50),
-            width: px(ROTATE_WINDOW_W),
-            height: px(ROTATE_WINDOW_H),
-            margin: {UiRect::left(Val::Px(-ROTATE_WINDOW_W / 2.0))},
-        }
-        ImageNode { image: {window} }
-        Children [
-            @image_button(left_style, lw, lh)
-            PreviewRotateButton({-PREVIEW_ROTATE_STEP})
-            ButtonSound({left_sound})
-            Node { position_type: PositionType::Absolute, left: px(lx), top: px(ly), width: px(lw), height: px(lh) }
-            on(|activate: On<Activate>,
-                buttons: Query<&PreviewRotateButton>,
-                mut view: ResMut<CharCreatePreviewView>| {
-                if let Ok(button) = buttons.get(activate.entity) {
-                    view.yaw += button.0;
-                }
-            })
-        --
-            @image_button(zoom_style, zw, zh)
-            PreviewZoomButton
-            ButtonSound({zoom_sound})
-            Node { position_type: PositionType::Absolute, left: px(zx), top: px(zy), width: px(zw), height: px(zh) }
-            on(|_a: On<Activate>, mut view: ResMut<CharCreatePreviewView>| {
-                view.zoomed_in = !view.zoomed_in;
-            })
-        --
-            @image_button(right_style, rw, rh)
-            PreviewRotateButton(PREVIEW_ROTATE_STEP)
-            ButtonSound({right_sound})
-            Node { position_type: PositionType::Absolute, left: px(rx), top: px(ry), width: px(rw), height: px(rh) }
-            on(|activate: On<Activate>,
-                buttons: Query<&PreviewRotateButton>,
-                mut view: ResMut<CharCreatePreviewView>| {
-                if let Ok(button) = buttons.get(activate.entity) {
-                    view.yaw += button.0;
-                }
-            })
-    ]
-    }
-}
-
-/// `GDR_BTN_ZOOM` is authored with `zoomin.ddj`; `zoomout.ddj` (and both
-/// their focus/press variants) ship alongside it, so the zoomed-in state
-/// shows the way back out.
-fn zoom_button_style(assets: &IntroV2Assets, zoomed_in: bool) -> ImageButtonStyle {
-    if zoomed_in {
-        ImageButtonStyle {
-            normal: assets.zoomout.clone(),
-            hover: assets.zoomout_focus.clone(),
-            press: assets.zoomout_press.clone(),
-            ..Default::default()
-        }
-    } else {
-        ImageButtonStyle {
-            normal: assets.zoomin.clone(),
-            hover: assets.zoomin_focus.clone(),
-            press: assets.zoomin_press.clone(),
-            ..Default::default()
-        }
-    }
-}
-
 /// Bottom-right Create / Cancel row, positioned like the char-select controls
 /// (original: GDR_BTN_WCREATE / GDR_BTN_WCANCEL).
 fn create_controls(
@@ -1032,6 +910,7 @@ pub fn enter_character_create(
     asset_server: Res<AssetServer>,
     selection: Option<Res<CharCreateSelection>>,
     cam_query: Query<Entity, With<Camera2d>>,
+    mut windows: Windows,
 ) {
     let ui_strings = &tables.ui_strings;
     commands.remove_resource::<EnteringCharacterCreate>();
@@ -1053,9 +932,7 @@ pub fn enter_character_create(
     commands
         .spawn_scene(create_controls(&assets, &fonts, &ui_strings))
         .insert((UiTargetCamera(camera), IntroV2Ui));
-    commands
-        .spawn_scene(create_rotate_window(&assets))
-        .insert((UiTargetCamera(camera), IntroV2Ui));
+    windows.open(CharRotateWindow::ID);
 
     // `GDR_STA_TITLE` (:215-233): a baked 428x36 image at 47,111 in the
     // 1600x1200 design space — the same shape region-select already uses for
@@ -1178,16 +1055,15 @@ fn create_camera_pose(
 /// Applies `Section = Rotate`'s state: the accumulated yaw turns the preview
 /// on the podium, and the zoom toggle dollies the create camera along its own
 /// view axis (so the pose the scene data holds stays the anchor — the zoom is
-/// an offset from it, never a second source of truth). The zoom button's own
-/// art swaps `zoomin` <-> `zoomout` with the state.
+/// an offset from it, never a second source of truth). The zoom button's
+/// faces swap `zoomin` <-> `zoomout` with the state ([`ZoomFaces`]).
 pub fn apply_preview_view(
     view: Res<CharCreatePreviewView>,
-    assets: Res<IntroV2Assets>,
     scene: Res<ActiveCharSelectSceneV2>,
     origin: Res<WorldOrigin>,
     mut preview: Query<&mut Transform, With<CharCreatePreview>>,
     mut camera: Query<&mut Transform, (With<CinematicCamera2>, Without<CharCreatePreview>)>,
-    mut zoom_button: Query<(&mut ImageNode, &mut ImageButtonStyle), With<PreviewZoomButton>>,
+    mut zoom_button: Query<(&mut ImageButtonStyle, &mut ZoomFaces)>,
 ) {
     for mut transform in preview.iter_mut() {
         transform.rotation = preview_rotation(view.yaw);
@@ -1203,9 +1079,11 @@ pub fn apply_preview_view(
         transform.translation = translation + rotation * (Vec3::NEG_Z * dolly);
         transform.rotation = rotation;
     }
-    for (mut image, mut style) in zoom_button.iter_mut() {
-        *style = zoom_button_style(&assets, view.zoomed_in);
-        image.image = style.normal.clone();
+    for (mut style, mut faces) in zoom_button.iter_mut() {
+        if faces.zoomed_in != view.zoomed_in {
+            std::mem::swap(&mut *style, &mut faces.other);
+            faces.zoomed_in = view.zoomed_in;
+        }
     }
 }
 
@@ -1581,6 +1459,7 @@ pub fn despawn_character_create(
         commands.entity(entity).despawn();
     }
     windows.close(CharCreateConfirmWindow::ID);
+    windows.close(CharRotateWindow::ID);
     commands.remove_resource::<CharCreateSelection>();
     commands.remove_resource::<CharCreatePreviewView>();
     commands.remove_resource::<CharCreateFocus>();
@@ -1798,21 +1677,6 @@ mod tests {
     fn the_title_is_baked_art_at_its_resinfo_size() {
         assert_eq!((TITLE_ART_W, TITLE_ART_H), (428.0, 36.0));
         assert!(TITLE_CUSTOM_DDJ.ends_with("outer/text-custom.ddj"));
-    }
-
-    /// `Section = Rotate` is a complete authored template and is transcribed
-    /// verbatim: the 152x56 window (`GDR_STA_ROTATE`, :120-138) and the three
-    /// child rects (`:626-682`). Nothing here is padding or taste.
-    #[test]
-    fn the_rotate_window_and_its_buttons_use_the_authored_resinfo_rects() {
-        assert_eq!((ROTATE_WINDOW_W, ROTATE_WINDOW_H), (152.0, 56.0));
-        assert_eq!(ROTATE_LEFT_RECT, (12.0, 11.0, 42.0, 35.0));
-        assert_eq!(ROTATE_ZOOM_RECT, (57.0, 11.0, 39.0, 35.0));
-        assert_eq!(ROTATE_RIGHT_RECT, (99.0, 11.0, 42.0, 35.0));
-        // the two rotate buttons are the same size and sit symmetrically
-        // about the zoom button's centre seam
-        assert_eq!(ROTATE_LEFT_RECT.2, ROTATE_RIGHT_RECT.2);
-        assert_eq!(ROTATE_LEFT_RECT.1, ROTATE_ZOOM_RECT.1);
     }
 
     /// Rotating is a symmetric step around the podium pose, and the podium
