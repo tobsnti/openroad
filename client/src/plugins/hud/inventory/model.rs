@@ -23,13 +23,13 @@ use crate::assets::bmt::sheen::ShineColor;
 use crate::assets::bsr::resource::SroResource;
 use crate::commands::outfit::{MakeRoom, Worn};
 use crate::commands::SkeletonBinding;
+use crate::core::keys::{KeyAction, KeyActionPressed};
 use crate::plugins::dynamic_resource_loader::{
     hang_item, AttachmentRareAura, AttachmentShine, PendingItemAttachment, PendingRareAura,
     PendingWeaponShine, PreferredAnimationGroup,
 };
 use crate::plugins::error_text::Refusal;
 use crate::plugins::foes::WornSuit;
-use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::inventory::avatar::CostumeKind;
 use crate::plugins::hud::inventory::wear::DurabilityChanged;
 use crate::plugins::hud::system_message::lines;
@@ -38,7 +38,6 @@ use crate::plugins::net::entities::{NetworkId, RemoteEntity};
 use crate::plugins::net::inventory::{came_in, Inventory, AMMO_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_INVENTORY;
-use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::{item_name, Tables};
 use crate::util::commands_ext::CommandsExt;
 
@@ -58,18 +57,17 @@ pub struct InventoryState {
     pub avatar_view: bool,
 }
 
-/// The `KeyInventory` shortcut toggles the window — unless the chat input is
-/// capturing keystrokes. Rebindable via the Key Map tab; `I` by default.
+/// The `KeyInventory` shortcut, `I` unless the player rebound it.
+pub(crate) const INVENTORY_KEY: KeyAction = KeyAction {
+    option: KEY_INVENTORY,
+};
+
+/// The inventory shortcut toggles the window.
 pub fn toggle_inventory(
-    keys: Res<ButtonInput<KeyCode>>,
-    chat: Res<ChatState>,
-    options: Res<GameOptions>,
+    mut pressed: MessageReader<KeyActionPressed>,
     mut state: ResMut<InventoryState>,
 ) {
-    let Some(key) = options.key_for(KEY_INVENTORY) else {
-        return;
-    };
-    if keys.just_pressed(key) && !chat.input_open {
+    for _ in pressed.read().filter(|press| press.is(INVENTORY_KEY)) {
         state.open = !state.open;
     }
 }

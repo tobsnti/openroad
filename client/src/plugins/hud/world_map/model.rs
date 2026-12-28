@@ -17,7 +17,7 @@
 use bevy::prelude::*;
 
 use crate::assets::textdata::teleport::{TeleportInfo, TeleportTable};
-use crate::plugins::hud::chat::model::ChatState;
+use crate::core::keys::{KeyAction, KeyActionPressed};
 use crate::plugins::hud::minimap::MinimapDungeonContext;
 use crate::plugins::map::terrain::REGION_SIZE;
 use crate::plugins::net::academy::AcademyRoster;
@@ -26,7 +26,6 @@ use crate::plugins::net::party::PartyRoster;
 use crate::plugins::net::quest::{QuestMarkTarget, QuestMarks};
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_WORLD_MAP;
-use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::{authored_npc_name, ClientTextNames, ClientWorldMap, Tables};
 use crate::plugins::world_origin::WorldOrigin;
 use crate::scenes::game_scene::server_position_to_sro;
@@ -392,12 +391,15 @@ pub fn publish_static_location_markers(tables: Res<Tables>, mut markers: ResMut<
     markers.0.extend(fresh);
 }
 
-/// Toggle with M (unless the chat input is capturing keys). Opening picks the
-/// map for the player's current region: a covering city map, else the world.
+/// The `KeyWorldMap` shortcut, `M` unless the player rebound it.
+pub(crate) const WORLD_MAP_KEY: KeyAction = KeyAction {
+    option: KEY_WORLD_MAP,
+};
+
+/// The map shortcut toggles the map. Opening picks the map for the player's
+/// current region: a covering city map, else the world.
 pub fn toggle_world_map(
-    keys: Res<ButtonInput<KeyCode>>,
-    chat: Res<ChatState>,
-    options: Res<GameOptions>,
+    mut pressed: MessageReader<KeyActionPressed>,
     origin: Res<WorldOrigin>,
     tables: Res<Tables>,
     dungeon: Option<Res<MinimapDungeonContext>>,
@@ -405,11 +407,7 @@ pub fn toggle_world_map(
     mut state: ResMut<WorldMapState>,
 ) {
     let worldmap = &tables.world_map;
-    // Rebindable via the Key Map tab; M by default.
-    let Some(key) = options.key_for(KEY_WORLD_MAP) else {
-        return;
-    };
-    if !keys.just_pressed(key) || chat.input_open {
+    if !pressed.read().any(|press| press.is(WORLD_MAP_KEY)) {
         return;
     }
     if state.open {
