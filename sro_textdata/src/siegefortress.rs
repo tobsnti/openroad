@@ -8,7 +8,7 @@
 //! Fortress"**. The ids the table carries are 1, 3 and 6 — the same three the
 //! capture shows in all 117 bodies of `packet_dump/0x385f.log`.
 //!
-//! The file ships no header, so its six numeric middle columns are carried
+//! The file ships no header, so five of its numeric columns are carried
 //! verbatim; the sibling `siegefortressreward.txt` is the only table in this
 //! family that names its own columns, and it names different ones.
 //!
@@ -34,11 +34,13 @@ pub struct Fortress {
     pub name_key: String,
     /// `GATE_CH` / `GATE_KT`.
     pub gate_codename: String,
-    /// Columns 6..=11, in file order. No header names them and no other table
+    /// 1 for a small fortress, 0 for a large one [F OpenVSRO, e404152d5].
+    pub small: u32,
+    /// Columns 7..=11, in file order. No header names them and no other table
     /// references them, so they are carried rather than christened. In this
-    /// drop they read `0 300 30 25 63 1000000` for Jangan and Hotan and
-    /// `1 200 15 20 96 500000` for Bijeokdan.
-    pub unk: [u32; 6],
+    /// drop they read `300 30 25 63 1000000` for Jangan and Hotan and
+    /// `200 15 20 96 500000` for Bijeokdan.
+    pub unk: [u32; 5],
     /// `etc\fort_jangan.ddj`.
     pub icon: String,
     /// `NPC_CH_FORTRESS_OFFICIAL`.
@@ -120,14 +122,14 @@ mod tests {
         assert_eq!(jangan.official_codename, "NPC_CH_FORTRESS_OFFICIAL");
     }
 
-    /// The six unnamed columns are carried verbatim, not interpreted. Bijeokdan
+    /// The five unnamed columns are carried verbatim, not interpreted. Bijeokdan
     /// differs from the other two in every one of them, which is why guessing a
     /// meaning from a single row would have been easy and wrong.
     #[test]
     fn the_unnamed_columns_are_carried_not_interpreted() {
         let table = Table::<Fortress>::parse(FORTRESS_ROWS).unwrap();
-        assert_eq!(table.get(1).unwrap().unk, [0, 300, 30, 25, 63, 1_000_000]);
-        assert_eq!(table.get(6).unwrap().unk, [1, 200, 15, 20, 96, 500_000]);
+        assert_eq!(table.get(1).unwrap().unk, [300, 30, 25, 63, 1_000_000]);
+        assert_eq!(table.get(6).unwrap().unk, [200, 15, 20, 96, 500_000]);
     }
 
     fn ids(table: &Table<Fortress>) -> Vec<u32> {

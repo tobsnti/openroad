@@ -31,6 +31,7 @@ use crate::assets::textdata::questreward::{
 };
 use crate::assets::textdata::regiontitles::RegionTitles;
 use crate::assets::textdata::shops::{ShopLayout, ShopTable};
+use crate::assets::textdata::siegefortressreward::FortressRewardTable;
 use crate::assets::textdata::skilldata::{SkillData, SkillDataRow};
 use crate::assets::textdata::skilleffect::{
     parse_skilleffect, CharacterEffects, SkillEffectTable, SkillEntry,
@@ -46,8 +47,9 @@ use crate::plugins::assets::sro::{DataArchive, MediaArchive};
 use crate::scenes::SceneState;
 use bevy_pk2::prelude::Archive;
 use packets::agent::entity_spawn::{RefResolver, RefType};
-use sro_textdata::decode_textdata;
+use sro_textdata::siegefortress::Fortress;
 use sro_textdata::spawn::SpawnTables;
+use sro_textdata::{decode_textdata, Table};
 
 #[derive(Default)]
 pub struct TextdataPlugin;
@@ -1140,6 +1142,8 @@ pub struct Tables {
     pub collection_book: ClientCollectionBook,
     pub dungeon_info: ClientDungeonInfo,
     pub effect_sounds: ClientEffectSounds,
+    pub fortress_rewards: FortressRewardTable,
+    pub fortresses: Table<Fortress>,
     pub game_guide: ClientGameGuide,
     pub item_data: ClientItemData,
     pub item_index: ClientItemIndex,
@@ -1215,6 +1219,13 @@ fn sharded<K: Eq + Hash, V>(
 }
 
 impl Tables {
+    /// The fortress whose town the part of the world `part` of `regioncode.txt` is.
+    pub fn fortress_of_town(&self, part: &str) -> Option<&Fortress> {
+        let codename = &self.fortress_rewards.of_town(part)?.codename;
+        let mut fortresses = self.fortresses.rows().iter();
+        fortresses.find(|row| row.codename == *codename)
+    }
+
     /// The models of a worn item: its own, and what it brings on top, such as wings.
     pub fn models(&self, item: &ItemDataRow) -> Vec<String> {
         let own = item.resource_path();
@@ -1389,6 +1400,14 @@ impl Tables {
                 &textdata("textzonename.txt")?,
             )?)
         });
+        let fortresses = table("siegefortress", || {
+            Ok(Table::parse(&textdata("siegefortress.txt")?)?)
+        });
+        let fortress_rewards = table("siegefortressreward", || {
+            Ok(FortressRewardTable::parse(&textdata(
+                "siegefortressreward.txt",
+            )?)?)
+        });
         // regioninfo names the zones and their sectors at the root of
         // Data.pk2; effectenvsnd keys its sounds off the same names (EP-22.1).
         let zone_sounds = table("regioninfo", || {
@@ -1421,6 +1440,8 @@ impl Tables {
             collection_book: ClientCollectionBook(collection_book),
             dungeon_info: ClientDungeonInfo(dungeon_info),
             effect_sounds: ClientEffectSounds(effect_sounds),
+            fortress_rewards: fortress_rewards.unwrap_or_default(),
+            fortresses: fortresses.unwrap_or_default(),
             game_guide: ClientGameGuide {
                 index: guide_index,
                 bodies: guide_bodies,
