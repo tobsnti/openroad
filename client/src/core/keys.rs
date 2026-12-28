@@ -126,6 +126,7 @@ pub enum FixedKey {
     /// (`keycode_to_vk`) has no Shift, Ctrl or Alt.
     Shift,
     Ctrl,
+    Alt,
 }
 
 impl FixedKey {
@@ -146,6 +147,7 @@ impl FixedKey {
             Self::HideHud => &[F12],
             Self::Shift => &[ShiftLeft, ShiftRight],
             Self::Ctrl => &[ControlLeft, ControlRight],
+            Self::Alt => &[AltLeft, AltRight],
         }
     }
 }
