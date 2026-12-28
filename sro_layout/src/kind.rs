@@ -21,6 +21,8 @@ pub enum Kind {
     /// A group of radio options. The data has one block for the whole group
     /// and none per option, so the options are state, not layout.
     Radio,
+    /// A bar that shows how full something is, by cropping its art.
+    Gauge,
 }
 
 /// Class name -> building block.
@@ -30,6 +32,7 @@ pub const CLASS_KIND: &[(&str, Kind)] = &[
     ("CIFDropDownButton", Kind::DropDown),
     ("CIFCheckBox", Kind::Check),
     ("CIFRadioButton", Kind::Radio),
+    ("CIFGauge", Kind::Gauge),
 ];
 
 /// The building block of `class`, if a widget group has given it one. A

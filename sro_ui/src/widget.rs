@@ -30,6 +30,8 @@ pub(crate) fn insert_widget(
         Kind::Check => entity.insert((Checkbox, pointer)),
         // the options the window adds are what the pointer hits
         Kind::Radio => entity.insert(RadioGroup),
+        // no input: drawn by `spawn_node` ([`crate::gauge`])
+        Kind::Gauge => return,
     };
     let Some((path, image)) = art else {
         return;
@@ -212,8 +214,8 @@ mod test {
         assert_eq!(app.world().get::<ImageNode>(tick).unwrap().image, on);
     }
 
-    /// KONZEPT/06 §6.2.2 "Daten-Lauf zaehlt Bloecke je Kind", for the rows of
-    /// the button family, and the boxes whose `_on` image lies next to their
+    /// KONZEPT/06 §6.2.2 "Daten-Lauf zaehlt Bloecke je Kind", for every row
+    /// of `CLASS_KIND` (the gauges since M3.2d "Anzeige"), and the boxes whose `_on` image lies next to their
     /// `_off` image in Media.
     /// Run with `SRO_MEDIA_DIR=<dir> cargo test -p sro_ui widget -- --ignored --nocapture`.
     #[test]
@@ -269,6 +271,7 @@ mod test {
                 ("Check", 48),
                 ("Close", 6),
                 ("DropDown", 2),
+                ("Gauge", 63),
                 ("Radio", 11)
             ]
         );

@@ -29,6 +29,8 @@
 //!   art, and `mid` between them. Its text is in the middle, whatever the
 //!   data says [F OpenVSRO, e404152d5: `CIFBarWnd::OnCreate`].
 //! - **Tiles.** `CIFNormalTile` repeats its art instead of stretching it.
+//! - **Gauges.** A `CIFGauge` crops its art to how full it is
+//!   ([`crate::gauge`]).
 //! - **Slot grids.** A `CIFLattice`'s prefix names cell images, not a
 //!   frame ([`crate::lattice`]).
 //! - **Buttons.** The button family (`CIFButton`, `CIFCheckBox`, …) becomes
@@ -59,10 +61,11 @@
 use std::collections::HashMap;
 
 use bevy::prelude::*;
-use sro_layout::kind::kind_of;
+use sro_layout::kind::{kind_of, Kind};
 use sro_layout::resinfo::{Element, InterfaceText, Section, Value};
 use sro_layout::tree::{self, CtlKey, IRect, LayoutNode};
 
+use crate::gauge::{fill_gauges, insert_gauge};
 use crate::lattice::{resolve_layout_lattices, LayoutLattice, CELL_PIECES};
 use crate::loader::InterfaceTextAsset;
 use crate::node::{abs_node, quarter_turned, text_px};
@@ -84,6 +87,7 @@ impl Plugin for HudLayoutPlugin {
                 resolve_layout_art,
                 resolve_layout_frames,
                 resolve_layout_lattices,
+                fill_gauges,
                 update_image_button_visuals,
             ),
         );
@@ -374,6 +378,8 @@ pub fn spawn_node(
     let is_bar = node.class == BAR_CLASS;
     let is_frame = matches!(art, Art::Frame { .. }) && !is_bar;
     let mut widget_art = None;
+    // `Style` 1 (2 of the 63) stretches its art [U]: drawn as an image for now
+    let is_gauge = kind_of(&node.class) == Some(Kind::Gauge) && node.style == 0;
     match art {
         Art::None => {}
         Art::Image { path, .. } if is_a(node, "CIFBarWnd") => {
@@ -381,6 +387,9 @@ pub fn spawn_node(
             let pieces =
                 ["left", "mid", "right"].map(|p| asset_server.load(format!("{stem}{p}.ddj")));
             entity.with_children(|bar| spawn_bar(bar, pieces));
+        }
+        Art::Image { path, .. } if is_gauge => {
+            insert_gauge(&mut entity, asset_server.load(&path), art_sized, s);
         }
         Art::Image { path, tiled } => {
             let image_mode = if tiled {
