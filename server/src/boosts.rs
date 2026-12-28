@@ -63,6 +63,9 @@ pub enum Value {
     /// How many percent of the usual chance its kills have to give points for a berserk, 0
     /// where nothing says so.
     Berserk,
+    /// The EXP and the SP-EXP that a kill gives it, the percents of which add up.
+    Exp,
+    SkillExp,
     /// The share of its damage that each hit of the character and each hit on it has,
     /// which counts last.
     Dealt,

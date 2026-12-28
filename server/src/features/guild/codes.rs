@@ -20,6 +20,8 @@ pub(super) const NO_SUCH_WAR: u16 = 2;
 pub(super) const WAR_ON_ONESELF: u16 = 3;
 /// The guild, or who gives, would have more points than the original counts.
 pub(super) const TOO_MANY_POINTS: u16 = 2;
+/// Only the master of a guild uses the item, and only if the guild's level is high enough.
+pub(super) const NOT_QUALIFIED: u16 = 0x18BC;
 /// The target has an occupation: a trade, a stall, an NPC.
 pub(super) const TARGET_BUSY: u16 = 0x4C06;
 pub(super) const TOO_LOW_CREATOR_LEVEL: u16 = 0x4C0A;
@@ -97,6 +99,9 @@ pub(super) const RIGHT_IN_USE: u16 = 0x4C4C;
 pub(super) const NICKNAME_NOT_ALLOWED: u16 = 0x4C4D;
 /// The client has no text for it.
 pub(super) const TOO_LOW_FOR_NICKNAMES: u16 = 0x4C51;
+/// The target wears the suit of a job.
+pub(super) const TARGET_IN_SUIT: u16 = 0x4C56;
+pub(super) const FOUNDER_IN_SUIT: u16 = 0x4C57;
 pub(super) const STAKE_TOO_HIGH: u16 = 0x4C5E;
 /// The master of the other guild is not in the game, or too far away.
 pub(super) const MASTER_NOT_NEAR: u16 = 0x4C60;
