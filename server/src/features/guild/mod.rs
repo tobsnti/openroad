@@ -24,7 +24,7 @@ mod penalty;
 mod points;
 mod presence;
 mod roster;
-mod soldiers;
+pub(crate) mod soldiers;
 mod storage;
 mod tables;
 #[cfg(test)]

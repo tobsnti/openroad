@@ -49,6 +49,14 @@ fn may_call(world: &World, uid: u32) -> Result<u8, u16> {
     called.get(usize::from(from)).copied().ok_or(NOT_NOW)
 }
 
+/// The guild of the character `uid` is of this level, for the tests of whoever asks what it lets
+/// its master call.
+#[cfg(test)]
+pub(crate) fn raise_to(world: &mut World, uid: u32, level: u8) {
+    let (number, _) = guild_of(world, uid).expect("it is in a guild");
+    guild_mut(world, number).level = level;
+}
+
 /// For [`Registrar::guild_points`]: the guild pays for the master's purchase, which the master's
 /// gold does not.
 fn pay(world: &mut World, uid: u32, points: u32) -> Result<(), u16> {

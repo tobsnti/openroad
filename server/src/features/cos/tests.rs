@@ -5,6 +5,7 @@ mod fetch;
 mod follow;
 mod growth;
 mod hunger;
+mod mercenary;
 mod name;
 mod pets;
 mod rent;
