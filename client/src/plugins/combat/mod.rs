@@ -103,8 +103,8 @@ pub enum HitcountSet {
     Received,
     /// Damage between third parties (gray `_player` digits).
     Other,
-    /// What an ailment took off a monster (the neutral digits, tinted).
-    Ailment,
+    /// What an ailment took off a monster or a character (the neutral digits, tinted).
+    Ailment { on_monster: bool },
     /// The part somebody takes of a hit on another: the red digits for the local
     /// player's `own`, the gray ones for the rest.
     Part { own: bool },
@@ -1449,6 +1449,7 @@ fn on_skill_end(
 fn on_ailment_damage(
     mut told: MessageReader<AilmentDamage>,
     net: Res<NetworkEntities>,
+    kinds: Query<&RemoteEntity>,
     transforms: Query<&GlobalTransform>,
     mut popups: MessageWriter<DamagePopup>,
 ) {
@@ -1456,6 +1457,7 @@ fn on_ailment_damage(
         let Some(anchor) = net.get(told.unique_id) else {
             continue;
         };
+        let on_monster = matches!(kinds.get(anchor), Ok(RemoteEntity::Monster));
         let place = transforms.get(anchor).map(|at| at.translation());
         popups.write(DamagePopup {
             anchor,
@@ -1465,7 +1467,7 @@ fn on_ailment_damage(
             critical: false,
             blocked: false,
             killing_blow: false,
-            set: HitcountSet::Ailment,
+            set: HitcountSet::Ailment { on_monster },
             knockdown: None,
             blow: None,
         });
@@ -1925,23 +1927,25 @@ mod tests {
             .collect()
     }
 
-    /// A burning monster's number is one of the ailments' own, so that it gets
-    /// their colour and no flinch.
+    /// The number of a burning monster or character is one of the ailments' own, so
+    /// that it gets the colour for either and no flinch.
     #[test]
     fn what_an_ailment_takes_pops_as_a_number_of_its_own() {
-        let mut app = damage_app(true);
-        app.add_message::<AilmentDamage>()
-            .add_systems(Update, on_ailment_damage);
-        let monster = app.world_mut().spawn(NetworkId(MONSTER)).id();
-        app.world_mut().write_message(AilmentDamage {
-            unique_id: MONSTER,
-            damage: 24,
-        });
-        app.update();
-        let mut raised = app.world_mut().resource_mut::<Messages<DamagePopup>>();
-        let raised = raised.drain().map(|p| (p.amount, p.anchor, p.set));
-        let raised: Vec<_> = raised.collect();
-        assert_eq!(raised, [(24, monster, HitcountSet::Ailment)]);
+        for (kind, on_monster) in [(RemoteEntity::Monster, true), (RemoteEntity::Player, false)] {
+            let mut app = damage_app(true);
+            app.add_message::<AilmentDamage>()
+                .add_systems(Update, on_ailment_damage);
+            let burning = app.world_mut().spawn((NetworkId(MONSTER), kind)).id();
+            app.world_mut().write_message(AilmentDamage {
+                unique_id: MONSTER,
+                damage: 24,
+            });
+            app.update();
+            let mut raised = app.world_mut().resource_mut::<Messages<DamagePopup>>();
+            let raised = raised.drain().map(|p| (p.amount, p.anchor, p.set));
+            let raised: Vec<_> = raised.collect();
+            assert_eq!(raised, [(24, burning, HitcountSet::Ailment { on_monster })]);
+        }
     }
 
     /// The hit that breaks a wall says BLOCK over its holder, who neither loses HP nor dies.
