@@ -231,7 +231,7 @@ pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "GlobalZIndex(50)," }
 # Packet tests with fixed bytes that do not name where the bytes come from
 # (ADR-0017 no. 5): a `Witness:` line in the test's doc comment, form as in
 # packets/src/agent/guild.rs. Counted per test; existing tests are not marked in bulk.
-# Escape is read in one place (`sro_ui::focus::esc_pressed`), so a reader
+# Escape is read in one place (`sro_ui::focus::FocusKeys`), so a reader
 # cannot leave the chain that decides which stage takes the press.
 
 [[ratsche]]

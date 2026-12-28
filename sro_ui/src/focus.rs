@@ -175,16 +175,6 @@ impl FocusKeys<'_> {
     }
 }
 
-/// True on the frame Escape went down.
-pub fn esc_pressed(keys: &ButtonInput<KeyCode>) -> bool {
-    keys.just_pressed(KeyCode::Escape)
-}
-
-/// True on the frame Enter (either one) went down.
-pub fn enter_pressed(keys: &ButtonInput<KeyCode>) -> bool {
-    keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter)
-}
-
 /// The chain: the per-frame claims, the two stages, and focus for text fields.
 pub struct FocusPlugin;
 
