@@ -156,11 +156,6 @@ struct Session {
 /// that has not logged in after 30 s is gone, and its connection is closed.
 const LOGIN_STEPS: u64 = 30 * STEPS_PER_SECOND;
 
-/// The u32 behind the position of a party's or an academy's member: 0x00010001 in every
-/// captured record of a party [V capture, peer vSRO], the world and the layer the member is
-/// in [F OpenVSRO, 3fd41c714]. This server has one of each.
-pub(crate) const WORLD_AND_LAYER: u32 = 0x0001_0001;
-
 pub struct World {
     registrar: Arc<Registrar>,
     states: States,
@@ -269,13 +264,7 @@ impl World {
             .iter()
             .filter_map(|(owner, building)| {
                 let (region, at) = building.place?;
-                let position = Position {
-                    region,
-                    x: at.x,
-                    y: at.y,
-                    z: at.z,
-                    heading: 0,
-                };
+                let position = Position::at(region, at.x, at.y, at.z);
                 Some((u32::try_from(*owner).ok()?, position))
             })
             .collect();

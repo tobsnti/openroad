@@ -33,13 +33,7 @@ const AROUND: &str = "1933\t25000\t979.0\t0.0\t1439.0\r\n\
 fn a_strike_at_many_does_not_look_at_the_whole_world() {
     let (mut world, s, _, near) = against(lair(MANGNYANG, "0"), novice());
     for n in 0..100_000_u32 {
-        let at = Position {
-            region: REGION + 10 + (n % 30) as u16,
-            x: 960.0,
-            y: 0.0,
-            z: 960.0,
-            heading: 0,
-        };
+        let at = Position::at(REGION + 10 + (n % 30) as u16, 960.0, 0.0, 960.0);
         world.place_monster(1933, at).unwrap();
     }
     let look = |_| {
@@ -224,13 +218,7 @@ fn a_circle_ends_at_the_floor() {
     let mut refdata = lair(&(there(0) + &there(140)), "0");
     let hero = versed(&mut refdata, "att 1 1 0 0 0 efr 1 1 200 5 35 24", false);
     refdata.add_regions("-32767\t0\t0\tx\tx\t1\t1\t-1\n");
-    let position = Position {
-        region: 0x8001,
-        x: 0.0,
-        y: 0.0,
-        z: 0.0,
-        heading: 0,
-    };
+    let position = Position::at(0x8001, 0.0, 0.0, 0.0);
     let (mut world, s, ..) = against(refdata, Character { position, ..hero });
     send(&mut world, s, fight::cast(1));
     steps(&mut world, 4);

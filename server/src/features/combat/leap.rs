@@ -34,7 +34,7 @@ pub(super) fn end(
         x: place.x as f32,
         y: place.y as f32,
         z: place.z as f32,
-        heading: here.heading,
+        ..here
     };
     let (from, to) = (in_world(here), in_world(there));
     let angle = (to.z - from.z).atan2(to.x - from.x);

@@ -257,7 +257,7 @@ impl Ground {
                 x: local.x,
                 y: local.y,
                 z: local.z,
-                heading: at.heading,
+                ..at
             }
         };
         let way = self.way(at, there);
@@ -293,13 +293,7 @@ impl Ground {
             return at;
         };
         let (region, from) = in_region(walk.from);
-        let from = Position {
-            region,
-            x: from.x,
-            y: from.y,
-            z: from.z,
-            heading: 0,
-        };
+        let from = Position::at(region, from.x, from.y, from.z);
         let height = self.way(from, in_world(at));
         Position {
             y: height.unwrap_or_else(|stop| stop.y),
@@ -771,13 +765,7 @@ mod tests {
     const REGION: u16 = 25000;
 
     fn at(x: f32, z: f32) -> Position {
-        Position {
-            region: REGION,
-            x,
-            y: 0.0,
-            z,
-            heading: 0,
-        }
+        Position::at(REGION, x, 0.0, z)
     }
 
     /// A region 40 units high with a wall along x = 500, up to z = 1000.
@@ -1013,13 +1001,7 @@ mod tests {
                 let corners = triangles.concat();
                 let middle = corners.iter().sum::<Vec3>() / corners.len() as f32;
                 let (region, middle) = in_region(View::from(&ground, *region).world(middle));
-                let middle = Position {
-                    region,
-                    x: middle.x,
-                    y: middle.y,
-                    z: middle.z,
-                    heading: 0,
-                };
+                let middle = Position::at(region, middle.x, middle.y, middle.z);
                 let ways_in = (0..8).filter(|eighth| {
                     let away = ground.beside(middle, *eighth as f32 * FRAC_PI_4, 40.0);
                     zones(&ground, away.unwrap_or_else(|stop| stop), middle) == [name]

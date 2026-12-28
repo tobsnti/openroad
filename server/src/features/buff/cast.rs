@@ -28,7 +28,7 @@ use crate::refdata::{Buff, Falcon, Heal, Shape};
 use crate::registrar::Registrar;
 use crate::tick::{steps, Stage, STEPS_PER_SECOND};
 use crate::values;
-use crate::walk::{apart, in_world};
+use crate::walk::air_distance;
 use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -447,12 +447,12 @@ fn part(world: &mut World) {
             return true;
         };
         let has = |uid, end: &dyn Fn(&Active) -> bool| running(world, uid).iter().any(end);
-        let place = |uid| in_world(world.player(uid).expect("it has it").character.position);
+        let place = |uid| world.player(uid).expect("it has it").character.position;
         match (b.of, b.to) {
             (Some((by, instance)), _) => has(by, &|b| b.instance == instance),
             (_, Some(to)) => {
                 has(to, &|there| there.of == Some((*uid, b.instance)))
-                    && (link.range == 0.0 || apart(place(*uid), place(to)) <= link.range)
+                    && (link.range == 0.0 || air_distance(place(*uid), place(to)) <= link.range)
             }
             _ => true,
         }
