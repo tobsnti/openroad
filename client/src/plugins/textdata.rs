@@ -29,6 +29,7 @@ use crate::assets::textdata::quest::QuestTable;
 use crate::assets::textdata::questreward::{
     QuestRewardItem, QuestRewardItems, QuestRewardModes, QuestRewardValue, QuestRewardValues,
 };
+use crate::assets::textdata::regiontitles::RegionTitles;
 use crate::assets::textdata::shops::{ShopLayout, ShopTable};
 use crate::assets::textdata::skilldata::{SkillData, SkillDataRow};
 use crate::assets::textdata::skilleffect::{parse_skilleffect, SkillEffectTable, SkillEntry};
@@ -1093,6 +1094,7 @@ pub struct Tables {
     pub quest_rewards: ClientQuestRewards,
     pub quest_table: ClientQuestTable,
     pub rare_effects: ClientRareEffects,
+    pub region_titles: RegionTitles,
     pub shops: ClientShops,
     pub skill_data: ClientSkillData,
     pub skill_effects: ClientSkillEffects,
@@ -1318,6 +1320,12 @@ impl Tables {
         let zone_names = table("textzonename", || {
             Ok(ZoneNames::parse(&textdata("textzonename.txt")?)?)
         });
+        let region_titles = table("regioncode", || {
+            Ok(RegionTitles::parse(
+                &textdata("regioncode.txt")?,
+                &textdata("textzonename.txt")?,
+            )?)
+        });
         // regioninfo names the zones and their sectors at the root of
         // Data.pk2; effectenvsnd keys its sounds off the same names (EP-22.1).
         let zone_sounds = table("regioninfo", || {
@@ -1368,6 +1376,7 @@ impl Tables {
             quest_rewards: ClientQuestRewards(quest_rewards),
             quest_table: ClientQuestTable(quest_table),
             rare_effects: ClientRareEffects(rare_effects.unwrap_or_default()),
+            region_titles: region_titles.unwrap_or_default(),
             shops: ClientShops(shops),
             skill_data: ClientSkillData(skill_data),
             skill_effects: ClientSkillEffects(skill_effects),

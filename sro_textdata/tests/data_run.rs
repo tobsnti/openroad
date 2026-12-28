@@ -31,6 +31,7 @@ use sro_textdata::npcpos::NpcPos;
 use sro_textdata::optionalteleport::OptionalTeleport;
 use sro_textdata::quest::{QuestContentsRow, QuestDataRow};
 use sro_textdata::questreward::{QuestRewardItemRow, QuestRewardRow};
+use sro_textdata::regiontitles::RegionCodeRow;
 use sro_textdata::shops::{
     PackageItemRow, PackagePriceRow, ShopGoodsRow, ShopGroupRow, ShopGroupStoreRow, ShopTabRow,
     StoreTabGroupRow,
@@ -124,6 +125,7 @@ fn every_textdata_file_reads() {
         check::<QuestContentsRow>,
         check::<EffectSoundRow>,
         check::<RegionInfoRow>,
+        check::<RegionCodeRow>,
         check::<EnvSoundRow>,
         check::<SkillGroupRow>,
         check::<FortressRewardRow>,

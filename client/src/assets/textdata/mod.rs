@@ -19,6 +19,7 @@ pub mod npcpos;
 pub use sro_textdata::optionalteleport;
 pub use sro_textdata::quest;
 pub use sro_textdata::questreward;
+pub use sro_textdata::regiontitles;
 pub use sro_textdata::shops;
 pub mod siegefortressreward;
 pub use sro_textdata::skilldata;

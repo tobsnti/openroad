@@ -60,9 +60,8 @@ const FONT_SIZE: f32 = font_index_px(0);
 const NOTICE_PADDING: f32 = 6.0;
 
 /// Where the topmost instance hangs. **openroad choice**: the original's is at
-/// 100 px [F OpenVSRO, e404152d5]. Ours is below the region banner
-/// (`region_banner::BANNER_TOP` 96 + its 104px plate) so a zone change and a
-/// toast do not overlap.
+/// 100 px [F OpenVSRO, e404152d5], where the name of a part of the world comes
+/// up too (`region_banner`); ours is under that name.
 const TOP: f32 = 208.0;
 
 /// From one instance down to the next [F OpenVSRO, e404152d5].
