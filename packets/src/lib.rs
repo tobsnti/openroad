@@ -825,8 +825,8 @@ packets! {
     0x70EA => GameGuideFlagRequest { c2s, rate: Action },
 
     // Consignment (see agent/consignment.rs). The empty 0x7507, with which the
-    // original client tells that its window closed, has no reader in the
-    // original server either.
+    // original client tells that its window closed, ends the market search in
+    // the original server. This one has no such occupation.
     0x7506 => ConsignmentItemRequest { c2s, rate: Action },
     0x7508 => ConsignmentRegisterRequest { c2s, rate: Action },
     0x7509 => ConsignmentUnregisterRequest { c2s, rate: Action },

@@ -724,8 +724,10 @@ fetches the gold. The empty request `0x750E` and its answer `01 00` are captured
 | `0x750B` | ConsignmentSettleRequest | C→S | experimental | the numbers of the sold goods whose gold is fetched |
 | `0xB50B` | ConsignmentSettleResponse | S→C | experimental | those numbers |
 
-The empty `0x7507` tells that the client closed its window. The original server has no reader
-for it, and neither has this one.
+The empty `0x7507` tells that the client closed its window. In the original server it ends the
+market search, an occupation in which a character neither walks nor opens a stall, and is
+answered with `0xB507` and a `1` `[F OpenVSRO, e404152d5: CGObjPC::OnOpenMarketSearchEndReq]`.
+This server has no such occupation, so it has no reader for it, and this client sends none.
 
 ## Friends (`packets/src/agent/friend.rs`)
 
