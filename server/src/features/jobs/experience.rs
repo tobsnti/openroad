@@ -29,7 +29,7 @@ fn learn_by_trade(world: &mut World, uid: u32, paid: u64, profit: u64) {
     if profit == 0 {
         return;
     }
-    let learns = |tenths| (profit * tenths / 10).max(1);
+    let learns = |tenths: u64| (profit * tenths / 10).max(1);
     let tenth = paid / 10;
     if worn_suit(world.refdata(), character(world, uid)) == Some(Job::Thief) {
         give(world, Job::Thief, tenth);
