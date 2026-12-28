@@ -24,6 +24,7 @@ use bevy::prelude::*;
 use packets::agent::prelude::{PetData, PetPlayerMounted, PetStateUpdate, PetUpdate};
 
 use crate::plugins::combat::{Dying, EntityDied, Slain};
+use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::death::player_is_dead;
 use crate::plugins::net::character_info::MovementSpeed;
 use crate::plugins::net::entities::{
@@ -545,6 +546,7 @@ fn on_pet_mounted(
     players: Query<Has<Player>>,
     mut rider: ResMut<RiderState>,
     mut deferred: Local<Vec<(PetPlayerMounted, u8)>>,
+    mut refusals: MessageWriter<Refusal>,
     mut commands: Commands,
 ) {
     // Acks held from earlier frames go first, so a rider that has since
@@ -554,7 +556,7 @@ fn on_pet_mounted(
 
     for (msg, age) in pending {
         if msg.result != 1 {
-            info!("cos: mount request rejected by server");
+            refusals.write_batch(msg.error_code.map(Refusal::Ride));
             continue;
         }
         let (Some(player_uid), Some(is_mounting)) = (msg.player_unique_id, msg.is_mounting) else {
@@ -639,6 +641,7 @@ mod test {
     use crate::assets::bsr::resource::SroResource;
     use crate::assets::textdata::characterdata::CharacterData;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
+    use crate::plugins::error_text::refusals_told;
     use crate::plugins::net::character_info::MovementSpeed;
     use crate::plugins::net::entities::{CharacterRef, NeedsGroundSnap, NetworkId, RemoteMovement};
     use crate::plugins::player::{PlayerCommands, PlayerMoveOrder};
@@ -681,8 +684,23 @@ mod test {
         app.init_resource::<NetworkEntities>()
             .init_resource::<RiderState>()
             .add_message::<PetPlayerMounted>()
+            .add_message::<Refusal>()
             .add_systems(Update, (on_pet_mounted, resolve_pending_mounts));
         app
+    }
+
+    #[test]
+    fn who_cannot_get_on_reads_why() {
+        let mut app = ack_app();
+        app.world_mut().write_message(PetPlayerMounted {
+            result: 2,
+            player_unique_id: None,
+            is_mounting: None,
+            riding_unique_id: None,
+            error_code: Some(4),
+        });
+        app.update();
+        assert_eq!(refusals_told(&mut app), [Refusal::Ride(4)]);
     }
 
     fn mount_ack(player_uid: u32, cos_uid: u32) -> PetPlayerMounted {
@@ -860,6 +878,7 @@ mod test {
             .add_message::<CosCommand>()
             .add_message::<PlayerMoveOrder>()
             .add_message::<PetPlayerMounted>()
+            .add_message::<Refusal>()
             .add_systems(
                 Update,
                 (
