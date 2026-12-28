@@ -45,6 +45,8 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0x305C, "ItemUseEffect"),
     (0x30CA, "PetStateUpdate"),
     (0x30E6, "JobProgressUpdate"),
+    (0xB0E4, "JobRankingResponse"),
+    (0xB0E5, "JobRewardResponse"),
     // The client slows a body by the mask of its ailments in 0x3057.
     (0x3200, "EntityHwanSpeedUpdate"),
 ];
