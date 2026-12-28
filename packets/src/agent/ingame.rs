@@ -27,6 +27,7 @@ use std::io::Read;
 
 use crate::agent::cursor::{put_string, Cursor};
 use crate::agent::guild_war::GuildWarStartRequest;
+use crate::agent::job::Job;
 use crate::region::is_dungeon;
 use crate::Message;
 use byteorder::ReadBytesExt;
@@ -1104,7 +1105,11 @@ pub struct SelectEntityRequest {
 /// `select_entity.go`:
 ///   * monster: `u8` (=1), `u32` current HP (go-sro hardcodes 0), `u8`, `u8`
 ///   * player:  `u32`, `u8` trader lvl, `u8` hunter lvl, `u8` thief lvl, `u8`;
-///     the vSRO server sends `01 05 04`, 10 of 10 [V capture, peer vSRO]
+///     the vSRO server sends `01 05 04`, 10 of 10 [V capture, peer vSRO]: a count
+///     and option 5 as of a monster, and the job state, which is 4 without the
+///     suit of a job. In the suit of one it is the job, and a `u8` level in it
+///     follows [F OpenVSRO, e404152d5] ([`SelectEntityResponse::player`]). Who
+///     clicks on itself gets the header alone ([`SelectEntityResponse::oneself`]).
 ///   * NPC:     go-sro never sends the response at all (handler bug).
 ///
 /// **The monster tail is mandatory, and the original client proves it.** On
@@ -1119,8 +1124,7 @@ pub struct SelectEntityRequest {
 /// The monster tail's seven bytes are corroborated by traffic: across every
 /// captured `0xB045` in the corpus, **292 frames are 12 bytes** (5 + 7), every
 /// monster one ends `01 05`, and the HP word carries real values — 54, 108,
-/// 249, 2062 — not go-sro's hardcoded zero. What stays `[U]` is the meaning of
-/// the last byte of the player's tail.
+/// 249, 2062 — not go-sro's hardcoded zero.
 #[derive(Message, Clone, Debug, PartialEq)]
 pub struct SelectEntityResponse {
     /// 1 = ok, anything else = failure (tail then carries an error byte).
@@ -1132,6 +1136,44 @@ pub struct SelectEntityResponse {
 }
 
 impl SelectEntityResponse {
+    /// The answer to a click on a player. `job` is the job state it is shown at: 4 without
+    /// the suit of a job, else the job (1 trader, 2 thief, 3 hunter) and then `level` is how
+    /// far it came in it [F OpenVSRO, e404152d5].
+    pub fn player(unique_id: u32, job: u8, level: Option<u8>) -> Self {
+        let mut tail = vec![1, 5, job];
+        tail.extend(level);
+        SelectEntityResponse {
+            result: 1,
+            unique_id,
+            tail: tail.into(),
+        }
+    }
+
+    /// The answer to a click on one's own character: the header alone. The original has
+    /// nothing to say of it, and its client reads no more [F OpenVSRO, e404152d5].
+    pub fn oneself(unique_id: u32) -> Self {
+        SelectEntityResponse {
+            result: 1,
+            unique_id,
+            tail: Bytes::new(),
+        }
+    }
+
+    /// The job and the level in it of a selected player in the suit of one
+    /// ([`Self::player`]); `None` for one without a suit.
+    pub fn player_job(&self) -> Option<(Job, u8)> {
+        if self.result != 1 {
+            return None;
+        }
+        let [options, rest @ ..] = &self.tail[..] else {
+            return None;
+        };
+        let [job, level] = rest.get(usize::from(*options)..)? else {
+            return None;
+        };
+        Some((Job::from_wire(*job)?, *level))
+    }
+
     /// Interpret the tail as the monster shape and return the current HP, if
     /// the shape matches and the server filled it in (go-sro sends 0 = unknown).
     pub fn monster_hp(&self) -> Option<u32> {
@@ -4537,6 +4579,26 @@ mod test {
             };
             assert_eq!(to_trader.safe_trades(), Some((3, 8)));
         }
+    }
+
+    /// Witness: the answer of a vSRO server to a click on a player without a suit
+    /// (`0xb045.log`, 10 of 10 `01 05 04`).
+    #[test]
+    fn a_selected_player_says_what_job_it_is_at() {
+        let bare = SelectEntityResponse::player(7, 4, None);
+        assert_eq!(&bare.tail[..], &[1, 5, 4]);
+        assert_eq!(bare.player_job(), None);
+
+        let thief = SelectEntityResponse::player(7, 2, Some(9));
+        assert_eq!(&thief.tail[..], &[1, 5, 2, 9]);
+        assert_eq!(thief.player_job(), Some((Job::Thief, 9)));
+        let wire: Bytes = thief.clone().into();
+        let read: SelectEntityResponse = wire.try_into().unwrap();
+        assert_eq!(read, thief);
+
+        let own = SelectEntityResponse::oneself(7);
+        assert!(own.tail.is_empty());
+        assert_eq!(own.player_job(), None);
     }
 
     /// Real captured C->S frames, so the two discriminants this window now
