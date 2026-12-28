@@ -10,7 +10,7 @@ use packets::Packet;
 use super::pets::{keep, stored, stored_mut, tell, updated};
 use crate::features::progress::api as progress;
 use crate::outfit::rivals;
-use crate::registrar::Registrar;
+use crate::registrar::{Death, Registrar};
 use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
@@ -31,16 +31,15 @@ fn learn(world: &mut World, uid: u32) {
     }
 }
 
-/// The character `by` killed the character `uid`, a foe of its job: its pet gains the EXP of
-/// a monster of the lower level of the pet and the dead [F OpenVSRO, e404152d5].
-fn robbed(world: &mut World, uid: u32, by: u32, cause: u8) {
-    let dead = world.player(uid).map(|player| player.character.level);
-    let (Some(dead), Some((pet, level))) = (dead, growing(world, by)) else {
+/// The pet of who killed a foe of its job gains the EXP of a monster of the lower level of
+/// the pet and the dead [F OpenVSRO, e404152d5].
+fn robbed(world: &mut World, death: Death) {
+    let Some((pet, level)) = growing(world, death.by) else {
         return;
     };
-    if cause == CharacterDied::JOB {
-        let exp = world.refdata().levels().mob_exp(level.min(dead));
-        gain(world, pet, uid, exp.unwrap_or(0).into());
+    if death.cause == CharacterDied::JOB {
+        let exp = world.refdata().levels().mob_exp(level.min(death.level));
+        gain(world, pet, death.uid, exp.unwrap_or(0).into());
     }
 }
 

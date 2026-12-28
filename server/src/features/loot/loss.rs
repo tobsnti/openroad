@@ -12,7 +12,7 @@ use crate::features::combat::api::SPARED_LEVEL;
 use crate::features::inventory::api::{answer, in_slot, strip};
 use crate::outfit::SUIT_SLOT;
 use crate::refdata::RefData;
-use crate::registrar::Registrar;
+use crate::registrar::{Death, Registrar};
 use crate::store::{Character, Item, BAG_START};
 use crate::values::WEAPON_SLOT;
 use crate::world::World;
@@ -21,15 +21,18 @@ pub(super) fn register(r: &mut Registrar) {
     r.on_death(died);
 }
 
-/// The character `uid` died and loses what [`lost`] says. Its client is told as if it had
-/// thrown it away.
-fn died(world: &mut World, uid: u32, _by: u32, cause: u8) {
+/// The dead loses what [`lost`] says. Its client is told as if it had thrown it away.
+fn died(world: &mut World, death: Death) {
+    if death.level <= SPARED_LEVEL {
+        return;
+    }
+    let uid = death.uid;
     let points = world.guilt(uid).points;
     let mut chance = world.chance().fork();
     let player = world.player(uid).expect("who died is in the world");
     let session = player.session;
     let data = world.refdata();
-    let slot = lost(&player.character, points, cause, data, &mut chance);
+    let slot = lost(&player.character, points, death.cause, data, &mut chance);
     let item = slot.and_then(|slot| match slot {
         BAG_START.. => out_of_bag(world, uid, slot),
         _ => strip(world, uid, slot),
@@ -55,9 +58,6 @@ fn often(points: u32) -> u8 {
 /// its job or in free battle. With some points it is first one that it wears ([`worn`]), but
 /// not in a guild war. Of the slots of the bag each is as likely, and if the item in the one
 /// that is drawn is to stay, none is lost.
-///
-/// The level is the one the death left it: who falls from level 11 to 10 keeps
-/// everything, while the original draws by the level before.
 pub(super) fn lost(
     character: &Character,
     points: u32,
@@ -70,7 +70,7 @@ pub(super) fn lost(
         CharacterDied::GUILD_WAR => false,
         _ => return None,
     };
-    if character.level <= SPARED_LEVEL || chance.u8(..101) >= often(points) {
+    if chance.u8(..101) >= often(points) {
         return None;
     }
     let goes = |item: &Item| data.item(item.ref_id).is_some_and(falls);

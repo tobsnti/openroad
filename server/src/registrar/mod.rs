@@ -66,7 +66,7 @@ pub struct Registrar {
     hurts: Vec<fn(&mut World, u32, u32, u32)>,
     heals: Vec<fn(&mut World, u32, u32, u32)>,
     kills: Vec<fn(&mut World, u32, u32)>,
-    deaths: Vec<fn(&mut World, u32, u32, u8)>,
+    deaths: Vec<fn(&mut World, Death)>,
     strikes: Vec<fn(&mut World, u32, u32)>,
     companion_deaths: Vec<fn(&mut World, u32, u32)>,
     earns: Vec<fn(&mut World, u32, u32)>,
@@ -203,6 +203,18 @@ pub(crate) enum Assault {
     Aimed,
     /// Its attack is refused with the code.
     Barred(u16),
+}
+
+/// A blow killed a character ([`Registrar::on_death`]).
+#[derive(Clone, Copy)]
+pub struct Death {
+    pub uid: u32,
+    /// The monster or the character that struck it. A companion counts for its owner.
+    pub by: u32,
+    /// What it died of ([`CharacterDied::death_cause`]).
+    pub cause: u8,
+    /// The level it died with. By now it may have lost that one.
+    pub level: u8,
 }
 
 /// What a character has done to others that were no foes of its ([`Registrar::guilt`]).
@@ -512,13 +524,10 @@ impl Registrar {
         self.kills.push(hook);
     }
 
-    /// Calls `hook` with the unique id of a character that a blow killed, that of the
-    /// monster or the character that struck it, whose companion counts for it, and
-    /// what it died of
-    /// ([`CharacterDied::death_cause`]). The
-    /// admin's `kill` is no blow. The dead is still in the world, and who sees it was
-    /// told that it died. No order is promised between the hooks.
-    pub fn on_death(&mut self, hook: fn(&mut World, uid: u32, by: u32, cause: u8)) {
+    /// Calls `hook` when a blow killed a character. The admin's `kill` is no blow. The dead
+    /// is still in the world, and who sees it was told that it died. No order is promised
+    /// between the hooks.
+    pub fn on_death(&mut self, hook: fn(&mut World, Death)) {
         self.deaths.push(hook);
     }
 
@@ -1042,11 +1051,10 @@ impl World {
         boosts.iter().map(|of| of(self, uid)).sum()
     }
 
-    /// Tells the modules that a blow of `by` killed the character `uid`
-    /// ([`Registrar::on_death`]).
-    pub(crate) fn died(&mut self, uid: u32, by: u32, cause: u8) {
+    /// Tells the modules of a `death` by a blow ([`Registrar::on_death`]).
+    pub(crate) fn died(&mut self, death: Death) {
         for hook in &self.registrar().deaths {
-            hook(self, uid, by, cause);
+            hook(self, death);
         }
     }
 
