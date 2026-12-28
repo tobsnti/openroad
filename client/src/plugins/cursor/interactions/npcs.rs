@@ -3,7 +3,8 @@
 //! Idea: per vanilla, a single click on an NPC both selects it and starts the
 //! talk approach. The way there is ordered like a click on the ground, since the
 //! server looks where the character stands before it lets it talk. [`PendingTalk`]
-//! steers the player until within [`TALK_GAP_STOP`] of the NPC, then
+//! steers the player until within [`TALK_GAP_STOP`] of the NPC, or to where the
+//! way there ends if that is within [`TALK_REACH`], then
 //! the close→select→talk packet sequence goes out (0x704B/0x7045/0x7046,
 //! capture-informed) and a [`TalkStarted`] message hands over to the dialog
 //! HUD (which opens immediately; the 0xB046 ack is logging-only). A manual
@@ -32,6 +33,9 @@ use crate::scenes::SceneState;
 const TALK_GAP_STOP: f32 = 24.0;
 /// Hysteresis so a marginally-out-of-range NPC doesn't retrigger walks.
 const TALK_GAP_SLACK: f32 = 4.0;
+/// From how far the server lets it deal with an NPC [F OpenVSRO, e404152d5]. A
+/// gate building may be 20 farther away.
+const TALK_REACH: f32 = 300.0;
 /// How far from a stall's owner the original's client stops, and from how far
 /// the server lets a visitor in [F OpenVSRO, 3fd41c714].
 const STALL_GAP_STOP: f32 = 80.0;
@@ -191,22 +195,29 @@ fn approach_talk_target(
         pending.target = None;
         return;
     };
-    let (gap, reach) = if has_stall {
-        (STALL_GAP_STOP, STALL_REACH)
+    let (gap, reach, heard) = if has_stall {
+        (STALL_GAP_STOP, STALL_REACH, STALL_REACH)
     } else if matches!(kind, RemoteEntity::Player) {
         // the stall closed mid-approach
         pending.target = None;
         return;
     } else {
-        (TALK_GAP_STOP, TALK_GAP_STOP + TALK_GAP_SLACK)
+        (TALK_GAP_STOP, TALK_GAP_STOP + TALK_GAP_SLACK, TALK_REACH)
     };
     let target_xz = target_tf.translation.xz();
     let arrival = gap + TALK_GAP_SLACK;
-    let on_the_way = player_commands
-        .move_destination()
-        .is_some_and(|goal| target_xz.distance(goal.xz()) <= arrival);
+    let goal = player_commands.move_destination();
+    let on_the_way = goal.is_some_and(|goal| target_xz.distance(goal.xz()) <= arrival);
+    // The gate of Jangan stands on a platform that ends the way there early.
+    let stopped_short = pending.ordered.is_some() && goal.is_none();
     // On the way the server is a step behind, so it is asked at the end of it.
-    let trigger = if on_the_way { arrival } else { reach };
+    let trigger = if on_the_way {
+        arrival
+    } else if stopped_short {
+        heard
+    } else {
+        reach
+    };
 
     if target_xz.distance(player.translation.xz()) > trigger {
         // mid-walk: leave a still-valid destination alone (NPCs don't move,
@@ -259,12 +270,11 @@ mod test {
     use super::*;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use bevy::ecs::message::{MessageCursor, Messages};
+    use std::net::TcpStream;
 
-    /// The click on a player with a stall walks up to it, on the server too, and
-    /// asks to enter from the end of the way.
-    #[test]
-    fn a_stall_is_entered_from_within_its_reach() {
-        let (connection, _peer) = SilkroadConnection::loopback();
+    /// A player at the origin and `target` 300 to the east of it.
+    fn scene(target: impl Bundle) -> (App, Entity, Entity, TcpStream, Entity) {
+        let (connection, peer) = SilkroadConnection::loopback();
         let mut app = App::new();
         app.init_resource::<PendingTalk>()
             .init_resource::<PlayerCommands>()
@@ -275,15 +285,23 @@ mod test {
                 Update,
                 (on_talk_order, cancel_talk_on_move, approach_talk_target).chain(),
             );
-        let agent = app.world_mut().spawn((connection, AgentConnection)).id();
-        let player = app.world_mut().spawn((Player, Transform::default())).id();
+        let world = app.world_mut();
+        let agent = world.spawn((connection, AgentConnection)).id();
+        let player = world.spawn((Player, Transform::default())).id();
+        let there = Transform::from_xyz(300.0, 0.0, 0.0);
+        let target = world.spawn((NetworkId(7), there, target)).id();
+        (app, agent, player, peer, target)
+    }
+
+    /// The click on a player with a stall walks up to it, on the server too, and
+    /// asks to enter from the end of the way.
+    #[test]
+    fn a_stall_is_entered_from_within_its_reach() {
         let shop = StallOwner {
             title: "Shop".into(),
             decoration_id: 0,
         };
-        let there = Transform::from_xyz(300.0, 0.0, 0.0);
-        let owner = (RemoteEntity::Player, NetworkId(7), there, shop);
-        let owner = app.world_mut().spawn(owner).id();
+        let (mut app, agent, player, _peer, owner) = scene((RemoteEntity::Player, shop));
         // Where the player is ordered to and what is sent as it clicks the stall at `x`.
         let mut read = MessageCursor::<PlayerMoveOrder>::default();
         let mut click = |app: &mut App, x: f32| {
@@ -319,5 +337,24 @@ mod test {
         app.world_mut().entity_mut(owner).remove::<StallOwner>();
         app.update();
         assert_eq!(approached(&app), None);
+    }
+
+    #[test]
+    fn he_asks_from_where_his_way_ends() {
+        let (mut app, agent, player, _peer, gate) = scene(RemoteEntity::Npc);
+        app.world_mut().write_message(TalkOrder(gate));
+        app.update();
+        // What he asks once something at `x` has stopped him.
+        let mut stopped = |x: f32| {
+            let world = app.world_mut();
+            world.get_mut::<Transform>(player).unwrap().translation.x = x;
+            world.resource_mut::<PlayerCommands>().stop();
+            app.update();
+            let connection = app.world().get::<SilkroadConnection>(agent);
+            let sent = connection.expect("connected").queued();
+            sent.iter().map(|(opcode, _)| *opcode).collect::<Vec<_>>()
+        };
+        assert!(stopped(-50.0).is_empty());
+        assert_eq!(stopped(50.0), [0x704B, 0x7045, 0x7046]);
     }
 }
