@@ -32,13 +32,15 @@ use bevy::prelude::*;
 use rand::Rng;
 
 use crate::assets::textdata::effectsound::{EffectSound, SoundAddress};
+use crate::plugins::hud::inventory::wear::DurabilityChanged;
 use crate::plugins::hud::window_order::WindowToggled;
 use crate::plugins::net::entities::NetworkEntities;
+use crate::plugins::net::inventory::{BAG_FIRST_SLOT, LOW_DURABILITY};
 use crate::plugins::player::Player;
 use crate::plugins::settings::options::{AudioOptions, GameOptions};
 use crate::plugins::textdata::{ClientEffectSounds, Tables};
 
-use packets::agent::prelude::{EntityEquip, EntityLevelUp, ItemRepairResponse};
+use packets::agent::prelude::{EntityEquip, EntityLevelUp};
 use packets::agent::quest::{QuestNotice, QUEST_FINISHED};
 
 /// The four sounds `scenes/intro_v2/assets.rs` still loads by fixed path, and
@@ -99,6 +101,13 @@ const WINDOW_CLOSE: (&str, &str) = ("UI", "SND_WINDOW_CLOSE");
 const LEVUP: (&str, &str) = ("UI", "SND_LEVUP");
 /// `UI / SND_REPAIR` -> `ui\itRepair_a|b|c.wav` (80).
 const REPAIR: (&str, &str) = ("UI", "SND_REPAIR");
+/// `UI / SND_REVIVE` -> `ui\itRevive.wav` (80): the repair of a broken item.
+const REVIVE: (&str, &str) = ("UI", "SND_REVIVE");
+/// `UI / SND_EQBREAK` -> `ui\Itemdanger.wav` (80).
+const BROKEN: (&str, &str) = ("UI", "SND_EQBREAK");
+/// `UI / SND_EQDANGER` -> `ui\itembreak.wav` (80). The table has the two files
+/// crosswise.
+const NEARLY_BROKEN: (&str, &str) = ("UI", "SND_EQDANGER");
 /// `UI / SND_QUEST_END` -> `ui\ItQuest.wav` (80).
 const QUEST_END: (&str, &str) = ("UI", "SND_QUEST_END");
 /// `ITEM / SND_EQUIP` -> one row per equipment class (38 rows, `event1` is
@@ -130,7 +139,7 @@ impl Plugin for AudioEventsPlugin {
                 // so each one is gated on its own message store.
                 play_window_sounds.run_if(resource_exists::<Messages<WindowToggled>>),
                 play_level_up_sound.run_if(resource_exists::<Messages<EntityLevelUp>>),
-                play_repair_sound.run_if(resource_exists::<Messages<ItemRepairResponse>>),
+                play_durability_sounds.run_if(resource_exists::<Messages<DurabilityChanged>>),
                 play_quest_end_sound.run_if(resource_exists::<Messages<QuestNotice>>),
                 play_equip_sound.run_if(resource_exists::<Messages<EntityEquip>>),
             ),
@@ -294,31 +303,46 @@ fn play_level_up_sound(
     }
 }
 
-/// `SND_REPAIR` on a *successful*
-/// repair answer (0xB034 `result == 1`). A rejected repair is an error, not a
-/// repair, and the original has a separate handle for that.
-fn play_repair_sound(
-    mut reader: MessageReader<ItemRepairResponse>,
+/// How the durability of one item sounds when the server tells it (0x3052)
+/// [F OpenVSRO, e404152d5]. What lies in the bag sounds only when it is repaired.
+fn durability_sound(change: DurabilityChanged) -> Option<(&'static str, &'static str)> {
+    let DurabilityChanged { slot, before, now } = change;
+    let worn = slot < BAG_FIRST_SLOT;
+    match now {
+        _ if now > before && before == 0 => Some(REVIVE),
+        _ if now > before => Some(REPAIR),
+        0 if worn => Some(BROKEN),
+        LOW_DURABILITY if worn => Some(NEARLY_BROKEN),
+        _ => None,
+    }
+}
+
+/// Several items repaired at once are one sound.
+fn play_durability_sounds(
+    mut changes: MessageReader<DurabilityChanged>,
     options: Res<GameOptions>,
     tables: Option<Res<Tables>>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
-    let sounds = tables.as_deref().map(|t| &t.effect_sounds);
-    let Some(sounds) = sounds else {
-        reader.clear();
+    let mut heard: Vec<_> = changes
+        .read()
+        .copied()
+        .filter_map(durability_sound)
+        .collect();
+    heard.sort_unstable();
+    heard.dedup();
+    let Some(tables) = tables else {
         return;
     };
-    for response in reader.read() {
-        if response.is_success() {
-            play(
-                &mut commands,
-                &asset_server,
-                sounds,
-                &options.audio,
-                &address(REPAIR),
-            );
-        }
+    for sound in heard {
+        play(
+            &mut commands,
+            &asset_server,
+            &tables.effect_sounds,
+            &options.audio,
+            &address(sound),
+        );
     }
 }
 
@@ -523,6 +547,19 @@ mod test {
         );
         // a roll of exactly 1.0 must not index past the end
         assert!(pick_variant(rows, 1.0).is_some());
+    }
+
+    #[test]
+    fn what_is_worn_down_or_repaired_is_heard() {
+        let sound = |slot, before, now| durability_sound(DurabilityChanged { slot, before, now });
+        let bag = BAG_FIRST_SLOT;
+        assert_eq!(sound(6, 7, 6), Some(NEARLY_BROKEN));
+        assert_eq!(sound(6, 6, 5), None);
+        assert_eq!(sound(6, 1, 0), Some(BROKEN));
+        assert_eq!(sound(6, 0, 42), Some(REVIVE));
+        assert_eq!(sound(6, 5, 42), Some(REPAIR));
+        assert_eq!(sound(bag, 5, 42), Some(REPAIR));
+        assert_eq!(sound(bag, 1, 0), None);
     }
 
     #[test]

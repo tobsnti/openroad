@@ -51,22 +51,18 @@ use crate::plugins::hud::inventory::paperdoll::{
 use crate::plugins::hud::inventory::tooltip;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
+use crate::plugins::hud::slot::{over_slot, SlotMark, StackCount, SLOT_SIZE};
 use crate::plugins::hud::storage::gold::on_bag_gold_button;
 use crate::plugins::hud::underbar::model::PlayerProgress;
 use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
 use crate::plugins::net::character_info::CharacterInfo;
-use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT, SLOTS_PER_PAGE};
+use crate::plugins::net::inventory::{wear, Inventory, Wear, BAG_FIRST_SLOT, SLOTS_PER_PAGE};
 use crate::plugins::player::Player;
 use crate::plugins::settings::window_positions::WndPosSlot;
 use crate::plugins::textdata::{ClientItemData, ClientMagicOptions, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 // --- Layout constants (resinfo window space, scaled by hud_scale()) -----
-
-/// Multiplicative icon tint for bag items the player cannot currently equip
-/// (level/sex/armor-mixing) — a desaturated red wash over the icon.
-const UNEQUIPPABLE_TINT: Color = Color::srgb(1.0, 0.45, 0.45);
 
 /// Multiplicative icon tint for a COS scroll whose pet is dead.
 ///
@@ -658,6 +654,7 @@ fn spawn_inventory_panel(
                     // icon, then its animated edge on top, then the count
                     spawn_slot_icon(cell);
                     spawn_slot_icon_effect(cell);
+                    cell.spawn(SlotMark::default());
                     cell.spawn(StackCount::default());
                 });
             }
@@ -816,6 +813,7 @@ fn spawn_equipment_panel(
                     // and the bag was the only grid that said so.
                     spawn_slot_icon(cell);
                     spawn_slot_icon_effect(cell);
+                    cell.spawn(SlotMark::default());
                     // Equipment stacks: ammunition is the one equippable
                     // expendable, and slot 7 holds a quiver of up to 10000.
                     cell.spawn(StackCount::default());
@@ -1269,7 +1267,6 @@ pub fn refresh_inventory(
     mut state: ResMut<InventoryState>,
     inventories: Query<&Inventory, With<Player>>,
     out_of_reach: OutOfReach,
-    wearer: Wearer,
     tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     grid_cells: Query<(&InventoryGridCell, &Children)>,
@@ -1289,9 +1286,6 @@ pub fn refresh_inventory(
     let empty = Inventory::default();
     let inventory = inventories.single().unwrap_or(&empty);
 
-    // Local player's level and sex drive the un-equippable red tint below.
-    let (player_level, player_gender) = wearer.level_and_sex();
-
     // keep the page valid as the inventory (re)arrives
     let pages = inventory.page_count();
     if state.active_page >= pages {
@@ -1304,17 +1298,11 @@ pub fn refresh_inventory(
         let item = inventory.get(slot);
         let row = item.and_then(|item| item_data.get(&(item.ref_id as i32)));
         let icon = row.and_then(|row| row.icon_path());
-        // Wash the icon when the item cannot be used as-is: red for gear the
-        // character cannot equip, blue for a COS scroll whose pet is dead
-        // (the server refuses the summon until it is revived). The dead-pet
-        // check comes first — it is a property of *this* scroll's pet, where
-        // the equip check is about the character.
+        // Wash the icon of a COS scroll whose pet is dead: the server refuses
+        // the summon until it is revived.
         let tint = match row {
             _ if out_of_reach.holds(slot) => OUT_OF_REACH_TINT,
             _ if item.is_some_and(|item| item.data.cos_is_dead()) => DEAD_PET_TINT,
-            Some(row) if !can_equip(row, player_level, player_gender, &item_data, inventory) => {
-                UNEQUIPPABLE_TINT
-            }
             _ => Color::WHITE,
         };
         // The animated edge, gated on the icon: an overlay with no icon under
@@ -1567,10 +1555,10 @@ fn armor_family(tid3: u32) -> Option<u8> {
 
 /// What [`equip_criteria`] needs about the *player* rather than the item.
 ///
-/// Shared because it has two consumers ([`refresh_inventory`]'s slot wash and
-/// the tooltip's requirement lines) and they must not disagree: a tooltip that
-/// reddened `Required level` for a level the wash considered fine would be two
-/// answers to one question, visible at once.
+/// Shared because it has two consumers (the mark on a slot and the tooltip's
+/// requirement lines) and they must not disagree: a tooltip that reddened
+/// `Required level` for a level the mark considered fine would be two answers
+/// to one question, visible at once.
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct Wearer<'w, 's> {
     progress: Res<'w, PlayerProgress>,
@@ -1587,20 +1575,37 @@ impl Wearer<'_, '_> {
         let row = stats.and_then(|stats| self.tables.character_data.get(&(stats.ref_id as i32)));
         (self.progress.level as u32, row.and_then(|row| row.gender()))
     }
+
+    /// The mark that `item` of `inventory` has on its slot. Only what the
+    /// character could wear is shown as worn down.
+    pub fn mark(&self, item: Option<&InventoryItem>, inventory: &Inventory) -> SlotMark {
+        let items = &self.tables.item_data;
+        let row = item.and_then(|item| items.get(&(item.ref_id as i32)));
+        let Some((item, row)) = item.zip(row) else {
+            return SlotMark::None;
+        };
+        let (level, sex) = self.level_and_sex();
+        match wear(row, item, &self.tables.magic_options) {
+            _ if !can_equip(row, level, sex, items, inventory) => SlotMark::Unusable,
+            Some(Wear::Broken) => SlotMark::Broken,
+            Some(Wear::Low) => SlotMark::WornOut,
+            None => SlotMark::None,
+        }
+    }
 }
 
 /// Which of the vanilla equip conditions this character meets for one item.
 ///
 /// Idea: this used to be a bare `bool` ([`can_equip`], still here as the
-/// one-question wrapper), which was enough for the slot icon's red wash — a
-/// wash has nothing to say about *why*. The tooltip does: it already prints
+/// one-question wrapper), which was enough for the mark on a slot — a mark has
+/// nothing to say about *why*. The tooltip does: it already prints
 /// `Sex:` and `Required level` as neutral facts, and the only thing missing to
 /// turn them into the reason was carrying the individual verdicts out of here.
 /// So the checks are unchanged and in the same order; only the return type
 /// grew.
 ///
 /// A non-equipment item meets everything by construction, which keeps the
-/// wrapper's "never tinted" behaviour without a special case at each caller.
+/// wrapper's "never marked" behaviour without a special case at each caller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct EquipCriteria {
     /// `required_level()` against the character's level.
@@ -1679,8 +1684,8 @@ pub(super) fn equip_criteria(
 }
 
 /// Whether the local player can equip `row` — [`equip_criteria`] reduced to the
-/// one question the slot wash asks. Non-equipment items are always
-/// "equippable" (never tinted).
+/// one question the mark on a slot asks. Non-equipment items are always
+/// "equippable" (never marked).
 fn can_equip(
     row: &ItemDataRow,
     player_level: u32,
@@ -2261,9 +2266,11 @@ mod test {
     use super::*;
     use crate::plugins::hud::inventory::tooltip::InventoryTooltipRoot;
     use bevy::camera::NormalizedRenderTarget;
+    use bevy::ecs::system::RunSystemOnce;
     use bevy::picking::backend::HitData;
     use bevy::picking::pointer::{Location, PointerId};
     use bevy::window::WindowRef;
+    use packets::agent::character_data::EquipmentData;
 
     /// An itemdata row carrying only the columns the equip criteria read:
     /// TID1..4 (9..12), required level (33) and sex (58; 0 = Woman, 1 = Man,
@@ -2430,8 +2437,40 @@ mod test {
         assert!(equip_criteria(&universal, 1, Some("Woman"), &item_data, &inventory).sex_ok);
     }
 
+    /// A sword of 42 points for level 20.
+    #[test]
+    fn a_slot_shows_what_the_character_cannot_use() {
+        let mut app = inventory_app();
+        app.init_resource::<PlayerProgress>();
+        let mut fields = criteria_fields((3, 1, 6, 2), 20, None);
+        (fields[63], fields[64]) = ("42".into(), "42".into());
+        let sword = [(7, crate::assets::textdata::test_row(fields))].into();
+        let items = crate::assets::textdata::itemdata::ItemData(sword);
+        app.world_mut().resource_mut::<Tables>().item_data = ClientItemData::from_data(items);
+        let mut mark = |level, durability| {
+            app.world_mut().resource_mut::<PlayerProgress>().level = level;
+            let mut sword = item(BAG_FIRST_SLOT, 7);
+            sword.data = ItemTypeData::Equipment(EquipmentData {
+                opt_level: 0,
+                variance: 0,
+                durability,
+                mag_params: Vec::new(),
+                socket_tag: 1,
+                sockets: Vec::new(),
+                elixir_tag: 2,
+                adv_elixirs: Vec::new(),
+            });
+            let marked = move |wearer: Wearer| wearer.mark(Some(&sword), &default());
+            app.world_mut().run_system_once(marked).unwrap()
+        };
+        assert_eq!(mark(20, 42), SlotMark::None);
+        assert_eq!(mark(20, 6), SlotMark::WornOut);
+        assert_eq!(mark(20, 0), SlotMark::Broken);
+        assert_eq!(mark(19, 0), SlotMark::Unusable);
+    }
+
     /// Non-equipment meets everything by construction — that is what keeps the
-    /// slot wash off potions and scrolls without a special case per caller.
+    /// mark off potions and scrolls without a special case per caller.
     #[test]
     fn non_equipment_meets_every_criterion() {
         let item_data = ClientItemData::default();

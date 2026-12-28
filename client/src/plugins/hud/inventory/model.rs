@@ -31,6 +31,7 @@ use crate::plugins::error_text::Refusal;
 use crate::plugins::foes::WornSuit;
 use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::inventory::avatar::CostumeKind;
+use crate::plugins::hud::inventory::wear::DurabilityChanged;
 use crate::plugins::hud::system_message::lines;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
@@ -84,11 +85,15 @@ pub fn toggle_inventory(
 ///
 /// Unknown `0x3040` update types are logged and skipped, matching the original
 /// parser's `default`-less switch — the wire decode already tolerates them.
+///
+/// Only 0x3052 is told on as a [`DurabilityChanged`], as only it sounds in the
+/// original [F OpenVSRO, e404152d5].
 pub fn on_inventory_deltas(
     mut durability: MessageReader<InventoryItemDurabilityUpdate>,
     mut items: MessageReader<InventoryItemUpdate>,
     mut capacity: MessageReader<InventoryCapacityUpdate>,
     mut inventories: Query<&mut Inventory, With<Player>>,
+    mut changes: MessageWriter<DurabilityChanged>,
 ) {
     let Ok(mut inventory) = inventories.single_mut() else {
         return;
@@ -98,7 +103,10 @@ pub fn on_inventory_deltas(
             "inventory: slot {} durability -> {}",
             msg.slot, msg.durability
         );
-        inventory.set_durability(msg.slot, msg.durability);
+        let (slot, now) = (msg.slot, msg.durability);
+        if let Some(before) = inventory.set_durability(slot, now) {
+            changes.write(DurabilityChanged { slot, before, now });
+        }
     }
     for msg in items.read() {
         // Every block the mask announced is applied, not just the first one
