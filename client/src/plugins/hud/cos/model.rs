@@ -8,16 +8,13 @@
 //! has no `Visible` key, so "one page at a time" is the inferred reading of
 //! that shared rect (`docs/re/ui/cos-pet-window.md` §3, marked `[S]`) and the
 //! selection lives here in code, exactly as it does in the original.
-//! The window is opened by the vanilla `KeyCOSInfo` shortcut (OptionSet.csv id
+//! The Info cell of the command bar opens it, and so does its key
+//! (`hud::cos_command`): the vanilla `KeyCOSInfo` shortcut (OptionSet.csv id
 //! 3016), which ships on **Insert**: `SROptionSet.dat` stores `0x2D` for that
 //! id in both readable installs (`settings/keymap.rs` module note).
 
 use bevy::prelude::*;
 use packets::agent::pet::CosKind;
-
-use crate::plugins::hud::chat::model::ChatState;
-use crate::plugins::settings::keymap::KEY_COS_INFO;
-use crate::plugins::settings::options::GameOptions;
 
 /// The shell's three pages, in the order `ifcos.txt` declares them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -48,22 +45,6 @@ impl CosPage {
 pub struct CosWindowState {
     pub open: bool,
     pub page: CosPage,
-}
-
-/// Toggle with the `KeyCOSInfo` shortcut (unless the chat input is capturing
-/// keys) — Insert out of the box, see the module note.
-pub fn toggle_cos_window(
-    keys: Res<ButtonInput<KeyCode>>,
-    chat: Res<ChatState>,
-    options: Res<GameOptions>,
-    mut state: ResMut<CosWindowState>,
-) {
-    let Some(key) = options.key_for(KEY_COS_INFO) else {
-        return;
-    };
-    if keys.just_pressed(key) && !chat.input_open {
-        state.open = !state.open;
-    }
 }
 
 #[cfg(test)]
