@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 
 use bytes::Bytes;
+use packets::agent::barena::ArenaSide;
 use packets::agent::character_data::{EntityMovement, EntityState};
 use packets::agent::entity_spawn::{
     Interaction, PlayerBytes, SingleTail, SpawnKind, SpawnedEntity,
@@ -462,7 +463,7 @@ pub(crate) fn character(world: &World, uid: u32, p: &Player) -> SpawnedEntity {
                 before_mode: 0,
                 trade_stage: 0,
                 outfit_seconds: 0,
-                tail: 0xFF,
+                team: ArenaSide::byte(None),
             },
         },
     };
