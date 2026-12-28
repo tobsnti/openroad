@@ -229,6 +229,7 @@ unverified (see the struct docs in `agent/ingame.rs`).
 |---|---|---|---|---|
 | `0x3153` | SilkUpdate | S→C | wired | account silks `{own, gift, point}` (u32×3); capture-verified; kept in `net::silk::SilkBalance` and shown in the mall's My-Info pane (`resinfo/ifitemmallmyinfo.txt:120,139,158`) |
 | `0x3809` | WeatherUpdate | S→C | experimental | `{weather_type, intensity}` (u8×2); EP-27 (environment/weather) |
+| `0x34BA` | ServerEventUpdate | S→C | wired | `{u32 event, u8 state}`: an event of the whole server runs (1) or is over (0); event 1 makes it snow everywhere [F OpenVSRO, e404152d5]. In no capture |
 | `0x3077` | CharacterFinished | S→C | wired | join-time cooldown replay (item + skill lists); captured empty; EP-07 |
 
 ## Invites & petitions

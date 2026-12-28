@@ -402,6 +402,15 @@ fn answer(command: &str, running: &Running) -> Value {
             running.act(move |world| server::announce(world, text));
             json!({"ok": true})
         }
+        Some("snow") => {
+            let falls = match command.split_whitespace().skip(1).collect::<Vec<_>>()[..] {
+                ["on"] => true,
+                ["off"] => false,
+                _ => return json!({"ok": false, "error": "usage: snow <on|off>"}),
+            };
+            running.act(move |world| server::snow(world, falls));
+            json!({"ok": true})
+        }
         Some("penalty") => {
             let mut args = command.split_whitespace().skip(1);
             let username = args.next();

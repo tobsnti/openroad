@@ -1013,6 +1013,20 @@ pub const WEATHER_CLEAR: u8 = 1;
 pub const WEATHER_RAIN: u8 = 2;
 pub const WEATHER_SNOW: u8 = 3;
 
+/// 0x34BA — server → client: an event of the whole server began or is over
+/// `[F OpenVSRO, e404152d5: CNetProcessIn::OnEventState]`. The original client knows
+/// its events by `eventdata.txt`, which has none in the user's data, and only does
+/// something for [`SNOW_EVENT`]. No capture has it.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Copy, Debug, PartialEq)]
+pub struct ServerEventUpdate {
+    pub event: u32,
+    /// 1 while it runs, 0 when it is over.
+    pub state: u8,
+}
+
+/// It snows everywhere as long as this event runs.
+pub const SNOW_EVENT: u32 = 1;
+
 /// 0x3077 — CharacterFinished: the join-time cooldown replay. Two
 /// count-prefixed lists — item cooldowns then skill cooldowns, keyed by ref-id
 /// (openroad RE wave A3 / skrillax `item_cooldowns` + `skill_cooldowns`).

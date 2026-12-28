@@ -368,6 +368,7 @@ packets! {
     // UNVERIFIED (see the struct docs).
     0x3153 => SilkUpdate { s2c },
     0x3809 => WeatherUpdate { s2c },
+    0x34BA => ServerEventUpdate { s2c },
     0x3077 => CharacterFinished { s2c },
     // Fortress war (see agent/siege.rs, docs/net-siege-0x385F.md). 0x385F is a
     // u8 sub-command family; only the two arms our capture holds are decoded

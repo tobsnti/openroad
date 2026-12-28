@@ -31,7 +31,7 @@ mod posture;
 pub(crate) mod progress;
 mod quest;
 mod settings;
-mod sky;
+pub(crate) mod sky;
 mod stall;
 #[cfg(test)]
 pub(crate) mod testing;

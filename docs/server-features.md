@@ -353,11 +353,13 @@ The operator of the server writes a line to the admin socket (`BENCH_ADMIN`):
 
 ```text
 notice <text>
+snow <on|off>
 penalty <account> <login|trade|speech> <minutes> [<reason>]
 ```
 
-`notice` is read by everyone in the game, as a game master's notice is. `penalty` keeps an account
-from logging in, from trading or from speaking for a while:
+`notice` is read by everyone in the game, as a game master's notice is. `snow` lets it snow
+everywhere until it is turned off or the server ends. `penalty` keeps an account from logging in,
+from trading or from speaking for a while:
 
 - It counts at once, and 0 minutes end it. Who may not log in is thrown out too, and the gateway
   tells its client the reason and the end (0xA102).
