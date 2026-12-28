@@ -110,6 +110,19 @@ pub enum HitcountSet {
     Part { own: bool },
 }
 
+impl HitcountSet {
+    /// The digits of a hit by the local player or by another, on the local player or not.
+    pub(crate) fn of(by_local: bool, on_local: bool) -> Self {
+        if by_local {
+            HitcountSet::Dealt
+        } else if on_local {
+            HitcountSet::Received
+        } else {
+            HitcountSet::Other
+        }
+    }
+}
+
 /// Who strikes, and with which skill.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Blow {
@@ -627,13 +640,7 @@ fn queue_damage_popups(
     });
     for per_entity in &damage.entities {
         let target_is_local = local_uid == Some(per_entity.target);
-        let set = if source_is_local {
-            HitcountSet::Dealt
-        } else if target_is_local {
-            HitcountSet::Received
-        } else {
-            HitcountSet::Other
-        };
+        let set = HitcountSet::of(source_is_local, target_is_local);
         let anchor = net.get(per_entity.target);
         let world = anchor
             .and_then(|e| transforms.get(e).ok())
