@@ -37,6 +37,9 @@
 //! - `BENCH_WORLD_SEED`: the seed of the world's chance (a `u64`), so that a
 //!   run repeats; drawn from the system unless set. The log names the seed in
 //!   force either way.
+//! - `BENCH_PER_ADDRESS`: how many connections one address may hold, 1 or
+//!   more (`runtime::PER_ADDRESS`, 64, unless set), so that a swarm of bots
+//!   from 127.0.0.1 can pass the 64 a real address never needs.
 //! - `BENCH_GOLD_DROP_PERMILLE`: 0 to 1000, the chance of the one pile of
 //!   gold a kill then drops (the contract's test knob); unset, a kill drops
 //!   gold as measured on the vSRO server.
@@ -166,7 +169,7 @@ fn run() -> Result<(), String> {
         handshake: HANDSHAKE,
         gateway_idle: GATEWAY_IDLE,
         agent_idle: AGENT_IDLE,
-        per_address: PER_ADDRESS,
+        per_address: per_address()?,
     };
     let mut world = World::seeded(store, refdata, world_seed()?);
     if let Some(bytes) = group_part()? {
@@ -801,6 +804,17 @@ fn world_seed() -> Result<u64, String> {
     };
     eprintln!("world seed: {seed} ({from})");
     Ok(seed)
+}
+
+/// `BENCH_PER_ADDRESS`, when set; the log names it. Unset it is [`PER_ADDRESS`].
+fn per_address() -> Result<usize, String> {
+    let Ok(value) = std::env::var("BENCH_PER_ADDRESS") else {
+        return Ok(PER_ADDRESS);
+    };
+    let count = value.parse().ok().filter(|n| *n >= 1);
+    let count = count.ok_or(format!("BENCH_PER_ADDRESS is not 1 or more: {value}"))?;
+    eprintln!("connections per address: {count} (BENCH_PER_ADDRESS)");
+    Ok(count)
 }
 
 /// `BENCH_GOLD_DROP_PERMILLE`, when set; the log names it.
