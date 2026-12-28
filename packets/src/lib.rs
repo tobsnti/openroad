@@ -447,6 +447,11 @@ packets! {
     // for the client's complete ack before replaying CHARACTER_DATA.
     0x34B5 => GameReset { s2c },
     0x34B6 => GameResetComplete { c2s, evidence: "built by the original client", rate: Rare },
+    // A guild's leader calls the guild to it (agent/recall.rs).
+    0x7030 => RecallQuestion { s2c, evidence: "read by the original client" },
+    0x7031 => RecallAnswer { c2s, rate: Action },
+    0xB030 => RecallFailure { s2c },
+    0xB031 => RecallAnswerAck { s2c },
     // Item repair at an NPC (EXPERIMENTAL body — opcode names triple-sourced,
     // layout undocumented; see agent/inventory.rs).
     0x703E => ItemRepairRequest { c2s, rate: Action },

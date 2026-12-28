@@ -614,6 +614,14 @@ another layer is nowhere near, though it may stand at the same coordinates.
   comes back after a logout, a crash or a restart. Whoever remembers a place of a character
   for later takes this one.
 
+## Calling characters to a place
+
+A scroll that calls others to its user belongs to the feature that knows whom it calls, such as
+the guild. That feature asks `travel::api::may_call(world, uid)` whether the place allows it, and
+then `travel::api::call(world, uid, &called, seconds)` asks each of `called` (0x7030). What they
+answer, for how long that counts and how they get there is in
+`server/src/features/travel/recall.rs`.
+
 ## Using an item
 
 `server/src/features/inventory/use_item.rs` answers 0x704C and takes one from the stack. What

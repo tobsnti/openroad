@@ -23,6 +23,7 @@ use packets::Packet;
 
 use super::teleport;
 use crate::registrar::{Phases, Registrar};
+use crate::store::Position;
 use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::world::{Reason, SessionId, World};
 
@@ -41,8 +42,16 @@ struct Scrolls(BTreeMap<u32, Scroll>);
 struct Scroll {
     /// The step it takes the character away.
     due: u64,
-    /// The teleport point it leads to; without one it is the return point.
-    to: Option<u32>,
+    to: Destination,
+}
+
+/// Where a character goes that has read a scroll or is called ([`super::recall`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Destination {
+    ReturnPoint,
+    /// The teleport point with this number, to which only a thief's scroll leads.
+    Point(u32),
+    Place(Position),
 }
 
 /// The state kind a working return scroll sets (`packet_dump/0x30bf.log:292`);
@@ -54,8 +63,10 @@ const STATE_KIND_SCROLL: u8 = 11;
 fn held(world: &World, uid: u32) -> u8 {
     match world.state::<Scrolls>().0.get(&uid) {
         None => 0,
-        Some(Scroll { to: None, .. }) => 1,
-        Some(Scroll { to: Some(_), .. }) => 2,
+        Some(scroll) => match scroll.to {
+            Destination::ReturnPoint | Destination::Place(_) => 1,
+            Destination::Point(_) => 2,
+        },
     }
 }
 
@@ -79,12 +90,12 @@ fn state(uid: u32, value: u8) -> Packet {
     })
 }
 
-/// Player `uid` used a return scroll that works `ms` and leads `to` a teleport
-/// point, or to the return point: the character keeps where it stands as the
-/// point it returned from (kind 5 of 0x705A), as the original does after the
+/// Player `uid` used a return scroll that works `ms` and leads `to` somewhere, or
+/// goes to who calls it ([`super::recall`]): the character keeps where it stands as
+/// the point it returned from (kind 5 of 0x705A), as the original does after the
 /// checks of the scroll [F OpenVSRO, e404152d5]. Whoever sees the character is
 /// told its scroll state.
-pub(crate) fn start(world: &mut World, uid: u32, ms: u64, to: Option<u32>) {
+pub(crate) fn start(world: &mut World, uid: u32, ms: u64, to: Destination) {
     let due = world.steps() + (ms * STEPS_PER_SECOND).div_ceil(1000);
     let scrolls = &mut world.state_mut::<Scrolls>().0;
     scrolls.insert(uid, Scroll { due, to });
@@ -109,8 +120,9 @@ fn tend(world: &mut World) {
         };
         let table = world.refdata().teleports();
         let place = match to {
-            Some(point) => teleport::arrival(table, point),
-            None => teleport::return_point(table, &player.character),
+            Destination::ReturnPoint => teleport::return_point(table, &player.character),
+            Destination::Point(point) => teleport::arrival(table, point),
+            Destination::Place(place) => Some(place),
         };
         if let Some(place) = place {
             teleport::start(world, uid, place);
