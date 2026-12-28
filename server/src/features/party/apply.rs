@@ -1,7 +1,7 @@
 //! Applying for an entry on the board (0x706D). The entry's leader is asked and
-//! has 15 s to answer (0x306E), and both hear with 0xB06D how it ended. The
-//! checks, their order and their codes are the original's, as far as this
-//! server has the states they read [F OpenVSRO, 3fd41c714].
+//! has 15 s to answer (0x306E), and 0xB06D says how it ended. The checks, their
+//! order and their codes are the original's, as far as this server has the
+//! states they read [F OpenVSRO, 3fd41c714].
 //!
 //! Idea: who applies is as busy as who is asked into a party ([`super::asked`])
 //! and so comes into no other one meanwhile. The leader stays free. Therefore a
@@ -32,7 +32,7 @@ pub(super) fn register(r: &mut Registrar) {
 /// The leader's time to answer [F OpenVSRO, 3fd41c714].
 const ANSWER_STEPS: u64 = 15 * STEPS_PER_SECOND;
 
-// How an application ended, as 0xB06D `{1, result}` says it
+// How an application ended, as 0x306E and 0xB06D `{1, result}` say it
 // [F OpenVSRO, 3fd41c714].
 const DECLINED: u16 = 0;
 const ACCEPTED: u16 = 1;
@@ -137,8 +137,11 @@ fn leader_to_ask(world: &World, uid: u32, number: u32) -> Result<(u32, SessionId
     Ok((uid, player.session))
 }
 
-/// 0x306E: the leader's answer, of which only 1 is a yes. An answer to no
-/// question of its is dropped.
+/// 0x306E: the leader's answer. Its client sends [`UNANSWERED`] itself when the
+/// player lets the question pass. An answer to no question of its is dropped.
+///
+/// Both hear of a yes and of what keeps the applicant from the party after it.
+/// Any other end is told to the applicant alone [F OpenVSRO, e404152d5].
 fn answer(
     world: &mut World,
     session: SessionId,
@@ -148,13 +151,19 @@ fn answer(
     let open = &mut world.state_mut::<Applications>().open;
     let application = open.get(&response.request_id).filter(|a| a.leader == uid);
     let application = *application.ok_or(Reason::NotHandled)?;
+    let end = u16::from(response.accept);
+    if ![DECLINED, ACCEPTED, UNANSWERED].contains(&end) {
+        return Err(Reason::NotHandled);
+    }
     open.remove(&response.request_id);
-    if response.accept != 1 {
-        tell(world, application, Ok(DECLINED));
+    if end != ACCEPTED {
+        tell(world, application.applicant, Ok(end));
         return Ok(());
     }
     let admitted = may_come(world, application);
-    tell(world, application, admitted.map(|()| ACCEPTED));
+    for uid in [application.applicant, application.leader] {
+        tell(world, uid, admitted.map(|()| ACCEPTED));
+    }
     if admitted.is_ok() {
         board::admit(world, application.entry, uid, application.applicant);
     }
@@ -178,16 +187,14 @@ fn tend(world: &mut World) {
         .map(|(_, application)| application)
         .collect();
     for application in late {
-        tell(world, application, Ok(UNANSWERED));
+        tell(world, application.applicant, Ok(UNANSWERED));
     }
 }
 
-/// Tells both sides the end of `application`, as far as they are in the game.
-fn tell(world: &mut World, application: Application, end: Result<u16, u16>) {
-    for uid in [application.applicant, application.leader] {
-        if let Some(session) = world.session_of(uid) {
-            world.send(session, ended(end));
-        }
+/// Tells the character `uid` how the application ended, if it is in the game.
+fn tell(world: &mut World, uid: u32, end: Result<u16, u16>) {
+    if let Some(session) = world.session_of(uid) {
+        world.send(session, ended(end));
     }
 }
 

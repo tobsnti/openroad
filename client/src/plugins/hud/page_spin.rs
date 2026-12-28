@@ -6,6 +6,7 @@
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use bevy::ui::UiSystems;
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::FontAssets;
@@ -23,7 +24,9 @@ pub struct PageSpinPlugin;
 
 impl Plugin for PageSpinPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, draw_spins.run_if(super::hud_scenes));
+        // After `Update`, in which the windows open and close: a spin that is drawn is still there.
+        let draw = draw_spins.before(UiSystems::Prepare);
+        app.add_systems(PostUpdate, draw.run_if(super::hud_scenes));
     }
 }
 

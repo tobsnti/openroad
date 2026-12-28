@@ -42,6 +42,11 @@ impl NewsTeller<'_> {
         let template = self.text(key, english);
         let values: Vec<&str> = values.iter().map(String::as_str).collect();
         let text = format_template(template, &values);
+        self.show(shown, text);
+    }
+
+    /// Shows a text that is made up already.
+    pub fn show(&mut self, shown: Shown, text: String) {
         info!("news: {text}");
         if let (Shown::Notice | Shown::Both, Some(toasts)) = (shown, &mut self.toasts) {
             toasts.write(ShowToast::new(ToastKind::Warning, text.clone()));
