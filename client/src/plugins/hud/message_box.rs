@@ -12,16 +12,16 @@ use sro_layout::tree::LayoutWindow;
 use sro_ui::build::spawn_window;
 
 use crate::assets::resinfo::interface_text::layout::{MissingRect, WindowResinfo};
-use crate::assets::resinfo::interface_text::{font_index_px, Element, Value};
+use crate::assets::resinfo::interface_text::{Element, Value};
 use crate::assets::FontAssets;
 use crate::plugins::hud::focus::{HudDialog, HudWindow};
 use crate::plugins::hud::game_window::{abs_node, box_ground};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::layout::{control_by_id, spawn_controls, LayoutEntities};
 use crate::plugins::hud::modal_dialog::{
-    modal_interior, modal_plate_node, modal_scrim_node, plate_node, spawn_modal_frame,
+    modal_interior, modal_plate_node, modal_scrim_node, plate_node, spawn_modal_frame, text_size,
 };
-use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -306,11 +306,6 @@ pub fn place(controls: &mut [Element], id: i32, [x, y, width, height]: [i32; 4])
         height,
     };
     change(controls, id, "Rect", rect);
-}
-
-/// The size of the words on the screen.
-fn text_size() -> f32 {
-    text_px(font_index_px(0), hud_scale())
 }
 
 /// Put `number` into the field. Selected and inserted, not cleared and inserted: `clear()` empties

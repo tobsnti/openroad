@@ -35,7 +35,7 @@ use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::input_focus::InputFocus;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::text::{EditableText, LineBreak};
+use bevy::text::EditableText;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::party::{
@@ -45,7 +45,7 @@ use packets::agent::party::{
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::game_window::{
-    self, abs_node, box_ground, spawn_blacksquare, spawn_nine_slice,
+    self, abs_node, box_ground, spawn_blacksquare, spawn_nine_slice, text_line,
 };
 use bevy::log::warn_once;
 
@@ -58,7 +58,7 @@ use crate::plugins::hud::party_matching::dialogs::{AUTO_MATCH, PROGRESS_TIMEOUT_
 use crate::plugins::hud::party_matching::model::{
     MatchDialog, MatchSort, PartyMatchState, ReloadMatchList, MATCH_ROWS,
 };
-use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::system_message::model::{
     SystemMessageClass, SystemMessageLine, SystemMessageLog,
 };
@@ -306,12 +306,6 @@ pub fn spawn_match_window(
         .entity(window.expect_close_button())
         .observe(on_close_button);
 
-    let font = |size: f32| TextFont {
-        font: fonts.two.clone().into(),
-        font_size: FontSize::Px(text_px(size, s)),
-        ..default()
-    };
-
     commands.entity(window.content).with_children(|content| {
         let img = |rect: (f32, f32, f32, f32), path: String| {
             (
@@ -370,11 +364,9 @@ pub fn spawn_match_window(
             (SEARCH_LEVEL_LABEL, "UIIT_STT_LEVEL", "Level"),
         ] {
             content.spawn((
-                Text::new(ui_strings.get_or(key, fallback).to_string()),
-                font(8.5),
+                Text::new(ui_strings.get_or(key, fallback)),
                 TextColor(LABEL_COLOR),
-                abs_node(rect, s),
-                Pickable::IGNORE,
+                text_line(&fonts, 0, Justify::Right, rect),
             ));
         }
         for rect in [
@@ -388,12 +380,9 @@ pub fn spawn_match_window(
         // The 9 px separator between the two level fields. Its glyph is not in
         // the data (`Text=""`), so a tilde is ours — stated, not sourced.
         content.spawn((
-            Text::new("~".to_string()),
-            font(8.5),
+            Text::new("~"),
             TextColor(LABEL_COLOR),
-            TextLayout::justify(Justify::Center),
-            abs_node(SEARCH_DIV, s),
-            Pickable::IGNORE,
+            text_line(&fonts, 0, Justify::Center, SEARCH_DIV),
         ));
 
         // --- column headers -------------------------------------------------
@@ -439,18 +428,9 @@ pub fn spawn_match_window(
                     );
                 }
                 header.spawn((
-                    Text::new(ui_strings.get_or(key, fallback).to_string()),
-                    font(8.5),
+                    Text::new(ui_strings.get_or(key, fallback)),
                     TextColor(TEXT_COLOR),
-                    TextLayout::justify(Justify::Center),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: Val::Px(0.0),
-                        top: Val::Px(6.0 * s),
-                        width: Val::Px(opaque_w * s),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
+                    text_line(&fonts, 0, Justify::Center, (0.0, 0.0, opaque_w, HEADER_H)),
                 ));
             });
         }
@@ -480,40 +460,32 @@ pub fn spawn_match_window(
                         s,
                         move |piece| MatchRowBar(row, piece),
                     );
+                    let cell = |column, rect, justify| {
+                        (
+                            MatchCell(row, column),
+                            Text::default(),
+                            TextColor(TEXT_COLOR),
+                            text_line(&fonts, 0, justify, rect),
+                        )
+                    };
                     for (column, rect, justify) in [
                         (MatchColumn::Number, CELL_ID, Justify::Center),
                         (MatchColumn::Race, CELL_RACE, Justify::Center),
                         (MatchColumn::Name, CELL_NAME, Justify::Left),
-                        (MatchColumn::Title, CELL_TITLE, Justify::Left),
                         (MatchColumn::Purpose, CELL_PURPOSE, Justify::Center),
                         (MatchColumn::Members, CELL_MEMBERS, Justify::Center),
                         (MatchColumn::Level, CELL_LEVEL, Justify::Center),
                     ] {
-                        slot.spawn((
-                            MatchCell(row, column),
-                            Text::new(""),
-                            font(8.5),
-                            TextColor(TEXT_COLOR),
-                            // One line, clipped to the authored box. Every
-                            // cell of `ifpartymatchslot.txt` is a `CIFStatic`
-                            // with `Style=0` and a height of **11** — a single
-                            // line, with no multiline flag anywhere in the row
-                            // template. Wrapping instead is what cut "Trade
-                            // Union" and "Thief Union" in half across the
-                            // 11 px box (`evidence/gallery-2026-10-23/
-                            // party.png`): the second line had nowhere to go.
-                            TextLayout {
-                                justify,
-                                linebreak: LineBreak::NoWrap,
-                                ..default()
-                            },
-                            Node {
-                                overflow: Overflow::clip(),
-                                ..abs_node(rect, s)
-                            },
-                            Pickable::IGNORE,
-                        ));
+                        slot.spawn(cell(column, rect, justify));
                     }
+                    // A title is as long as its writer liked, so its box cuts it off.
+                    let title_box = Node {
+                        overflow: Overflow::clip_x(),
+                        ..abs_node(CELL_TITLE, s)
+                    };
+                    let (_, _, w, h) = CELL_TITLE;
+                    let title = cell(MatchColumn::Title, (0.0, 0.0, w, h), Justify::Left);
+                    slot.spawn((title_box, Pickable::IGNORE)).with_child(title);
                     // The Type column is a 16x16 icon the data does not name
                     // (`DDJ=""`), but the original picks it on a bit we already
                     // read: see `mark_art`.
@@ -557,12 +529,14 @@ pub fn spawn_match_window(
         }
         content.spawn((
             MatchPageLabel,
-            Text::new(""),
-            font(8.5),
+            Text::default(),
             TextColor(TEXT_COLOR),
-            TextLayout::justify(Justify::Center),
-            abs_node((SPIN_RECT.0 + 16.0, SPIN_RECT.1 + 2.0, 18.0, 12.0), s),
-            Pickable::IGNORE,
+            text_line(
+                &fonts,
+                0,
+                Justify::Center,
+                (SPIN_RECT.0 + 16.0, SPIN_RECT.1, 18.0, SPIN_RECT.3),
+            ),
         ));
 
         // --- footer + search buttons ----------------------------------------
@@ -701,22 +675,9 @@ fn spawn_action_button(
         .observe(on_action_button)
         .with_children(|button| {
             button.spawn((
-                Text::new(caption.to_string()),
-                TextFont {
-                    font: fonts.two.clone().into(),
-                    font_size: FontSize::Px(text_px(8.5, s)),
-                    ..default()
-                },
+                Text::new(caption),
                 TextColor(Color::srgb_u8(255, 247, 202)),
-                TextLayout::justify(Justify::Center),
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(0.0),
-                    top: Val::Px(6.0 * s),
-                    width: Val::Px(rect.2 * s),
-                    ..default()
-                },
-                Pickable::IGNORE,
+                text_line(fonts, 0, Justify::Center, (0.0, 0.0, rect.2, rect.3)),
             ));
         });
 }
@@ -1410,10 +1371,9 @@ mod tests {
         assert!(xs[5] + FOOTER_W <= INNER_FRAME_RECT.2);
     }
 
-    /// The premise of the row cells' `LineBreak::NoWrap`: `ifpartymatchslot`
-    /// authors every cell as a single 11 px line, so a value too wide for its
-    /// box is clipped, never wrapped. Wrapping is what cut "Trade Union" and
-    /// "Thief Union" in half.
+    /// `ifpartymatchslot` authors every cell as a single 11 px line, so a value too wide for its
+    /// box stands over it and never wraps. Wrapping is what cut "Trade Union" and "Thief Union"
+    /// in half.
     #[test]
     fn every_row_cell_is_one_authored_line() {
         for rect in [
@@ -1427,9 +1387,6 @@ mod tests {
         ] {
             assert_eq!(rect.3, 11.0, "{rect:?} is not the authored line height");
         }
-        // the widest shipped purpose string has no chance in 37 px, which is
-        // why the answer is a clip and not a layout change
-        assert_eq!(CELL_PURPOSE.2, 37.0);
     }
 
     /// "Whisper" addresses the chat input to the selected party's master, the
