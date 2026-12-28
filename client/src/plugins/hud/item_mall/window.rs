@@ -256,6 +256,8 @@ pub fn fill_window(
         ));
     }
     if let Some(place) = parts.by_id.get(&INFO) {
+        // The file has it below the ground it stands on.
+        commands.entity(*place).insert(ZIndex(1));
         info.retain(|control| !is_one_of(control, &NOT_IN_INFO));
         let info = with.draw(&mut commands, info, *place);
         for text in [
