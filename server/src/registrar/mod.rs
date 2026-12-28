@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, HashMap};
 use bytes::Bytes;
 use packets::agent::character_data::{InventoryItem, ParsedCharacterInfo};
 use packets::agent::entity_spawn::SpawnedEntity;
-use packets::agent::inventory::InventoryMoveRequest;
+use packets::agent::inventory::{InventoryMoveRequest, ItemUseRequest};
 use packets::identity;
 use packets::judge::{decode_exact, decode_exact_as};
 use packets::login::BanInfo;
@@ -219,6 +219,11 @@ pub(crate) enum ItemUse {
     On {
         may: fn(&World, u32, u32, u32) -> Result<(), u16>,
         used: fn(&mut World, u32, u32, u32),
+    },
+    /// The request says more than which item it is ([`Registrar::item_with`]).
+    With {
+        may: fn(&World, u32, &ItemUseRequest) -> Result<(), u16>,
+        used: fn(&mut World, u32, ItemUseRequest),
     },
 }
 
@@ -760,6 +765,17 @@ impl Registrar {
         used: fn(&mut World, uid: u32, ref_id: u32, on: u32),
     ) {
         self.add_item_use(kind, ItemUse::On { may, used });
+    }
+
+    /// As [`Registrar::item_use`], for an item whose request brings what the player chose or
+    /// wrote, such as the words for all players: `may` and `used` are given the request.
+    pub fn item_with(
+        &mut self,
+        kind: (u32, u32, u32, u32),
+        may: fn(&World, uid: u32, request: &ItemUseRequest) -> Result<(), u16>,
+        used: fn(&mut World, uid: u32, request: ItemUseRequest),
+    ) {
+        self.add_item_use(kind, ItemUse::With { may, used });
     }
 
     fn add_item_use(&mut self, kind: (u32, u32, u32, u32), item_use: ItemUse) {

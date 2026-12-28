@@ -16,11 +16,13 @@
 //! acknowledgement comes first and the line carries the speaker's name
 //! [F OpenVSRO, 3fd41c714] [V capture, peer vSRO: 3 of 3 lines to a party].
 //!
-//! Whose whispers a character does not hear is in [`blocked`].
+//! Whose whispers a character does not hear is in [`blocked`], and the item that speaks to all
+//! players in [`global`].
 
 pub(crate) mod api;
 mod blocked;
 mod flood;
+mod global;
 mod tables;
 #[cfg(test)]
 mod tests;
@@ -37,6 +39,7 @@ use flood::Line;
 pub(crate) fn register(r: &mut Registrar) {
     blocked::register(r);
     flood::register(r);
+    global::register(r);
     r.handle(say, Phases::GAME);
 }
 
