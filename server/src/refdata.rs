@@ -388,6 +388,7 @@ pub struct Buff {
     /// [`Buff::music`] has only that one [F OpenVSRO, e404152d5].
     pub places: [u8; 4],
     pub wall: Option<Wall>,
+    pub falcon: Option<Falcon>,
     /// The hits of its caster on whom it is on, again and again.
     pub curse: Option<Curse>,
     /// What it adds to the values of whom it is on while it runs.
@@ -412,6 +413,14 @@ pub struct Wall {
     /// What it sets against a hit, the absorption in percent.
     pub defense: f32,
     pub absorption: f32,
+}
+
+/// A falcon that strikes whom its caster fights (`'summ'`): how often, and with what physical
+/// power. All 17 rows of the user's skilldata have no magical one [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Falcon {
+    pub every_ms: u32,
+    pub power: u32,
 }
 
 /// The MP a buff takes of its caster each time so long has passed.
@@ -1012,7 +1021,7 @@ impl RefData {
     /// read here, so that nobody pays for a skill that does less than its row says.
     /// Column 68 is 3 for a buff [V original server]: one of what [`Boosts`] reads
     /// or links (537 rows of a character: 121 ask for a target, 31 go to the party around
-    /// the caster and 20 lie on the ground), [`Music`] (61 auras), a [`Wall`] (44), or one
+    /// the caster and 20 lie on the ground), [`Music`] (61 auras), a [`Wall`] (44), a [`Falcon`] (17), or one
     /// that heals over its time (41: 31 and 10, and 12 auras). It is 0 for what works once, a
     /// heal (181: 84 and 49) or a cure (59: 44 and 15) [F OpenVSRO, e404152d5].
     pub fn buff(&self, id: u32) -> Option<Buff> {
@@ -1025,7 +1034,7 @@ impl RefData {
             "heal" | "mwhh" | "mwmh" | "puls" | "resu" => true,
             "curt" | "curl" | "rcur" => true,
             "lnks" | "lkdd" | "lkdr" | "lkag" => true,
-            "onff" | "scls" | "reqc" | "skc" | "ovl2" | "pw" | "spda" => true,
+            "onff" | "scls" | "reqc" | "skc" | "ovl2" | "pw" | "spda" | "summ" => true,
             _ => Boosts::reads(key),
         };
         let aura = row.param("efta").is_some();
@@ -1060,9 +1069,11 @@ impl RefData {
             (None, None) => None,
             _ => return None,
         };
+        // A falcon is gone long before the 21 days of its row are over.
+        let falcon_ms = row.param_after("summ").and_then(whole);
         let dura_ms = match row.column_68() {
             3 if upkeep.is_some() => None,
-            3 => Some(row.duration_ms()?),
+            3 => Some(falcon_ms.or(row.duration_ms())?),
             0 if heals || cures.is_some() => None,
             _ => return None,
         };
@@ -1122,6 +1133,14 @@ impl RefData {
             }),
             _ => None,
         };
+        let falcon = match row.param("summ") {
+            Some(&[_, _, every_ms, power, 0]) => Some(Falcon {
+                every_ms: whole(every_ms)?,
+                power: whole(power)?,
+            }),
+            Some(_) => return None,
+            None => None,
+        };
         let of_shield = match row.param("spda") {
             Some(&[defense, attack, ..]) => Some([whole(defense)?, whole(attack)?]),
             _ => None,
@@ -1165,6 +1184,7 @@ impl RefData {
             level: row.basic_level(),
             places,
             wall,
+            falcon,
             curse: None,
             boosts: Boosts::of(row),
         })

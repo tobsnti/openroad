@@ -6,6 +6,7 @@ mod bleed;
 mod blow;
 mod curse;
 mod death;
+mod falcon;
 mod foes;
 mod kill;
 mod knockdown;

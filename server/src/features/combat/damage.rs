@@ -398,6 +398,27 @@ pub(crate) fn comes_up(counter: &mut i32, chance: i32, rng: &mut Rng) -> bool {
     up
 }
 
+/// What a blow of a fixed `power` deals: neither luck nor the level of who strikes counts
+/// [F OpenVSRO, e404152d5].
+pub(super) fn fixed(power: f32, guard: &Guard, rng: &mut Rng) -> u32 {
+    let hitter = Hitter {
+        attack: (power, power),
+        hit: 0.0,
+        aim: 0.0,
+        level: guard.level,
+        balance: 1.0,
+        percent: 100.0,
+        bonus: 0.0,
+        critical: 0,
+        ignore_block: 0.0,
+        berserk: false,
+        deals: 1.0,
+        class: 1.0,
+        magical: false,
+    };
+    hit(&hitter, guard, false, rng)
+}
+
 /// The amount of one hit of `h` against `guard`.
 fn hit(h: &Hitter, guard: &Guard, critical: bool, rng: &mut Rng) -> u32 {
     let above = f32::from(h.level) - f32::from(guard.level);

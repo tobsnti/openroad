@@ -715,6 +715,21 @@ pub struct AilmentDamage {
     pub damage: u32,
 }
 
+/// 0x30D1 — server → client: the falcon of an archer strikes
+/// [F OpenVSRO, e404152d5].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct FalconStrike {
+    /// The buff that called it, as its 0xB0BD names it.
+    pub instance: u32,
+    pub target: u32,
+    /// What the target loses, with [`FalconStrike::KILLS`] if it dies of it.
+    pub damage: u16,
+}
+
+impl FalconStrike {
+    pub const KILLS: u16 = 0x8000;
+}
+
 /// The 0x3057 abnormal-state bitmask.
 ///
 /// **The bit → ailment mapping is `[U]`, SPEC-derived**, from ducksoup's
