@@ -289,10 +289,11 @@ fn walk_on(world: &mut World) {
     }
 }
 
+/// The job of who wears no suit, even if it has one.
+const NO_JOB: u8 = 4;
+
 /// The job whose suit the character `uid` wears, as a COS of its has it.
 fn job_of(world: &World, uid: u32) -> u8 {
-    /// Of who wears no suit, one with a job too.
-    const NO_JOB: u8 = 4;
     let player = world.player(uid);
     let job = player.and_then(|player| worn_suit(world.refdata(), &player.character));
     job.map_or(NO_JOB, |job| job as u8)
@@ -318,7 +319,8 @@ pub(crate) fn owned(
 }
 
 /// The record of the companion `uid`: an NPC's without an offer, then its name, and
-/// its owner ([`owned`]).
+/// its owner ([`owned`]). In the suit of a job an owner goes by its alias, and the name of
+/// its pet, which would give it away, is left out [F OpenVSRO, e404152d5].
 pub(crate) fn entity(uid: u32, companion: &Companion, world: &World) -> SpawnedEntity {
     let (motion_state, movement) = match companion.walk {
         Some(walk) => (MOTION_STATE_RUN, sight::walking(walk, 1)),
@@ -329,7 +331,8 @@ pub(crate) fn entity(uid: u32, companion: &Companion, world: &World) -> SpawnedE
     let owner = owner.map(|owner| sight::character(world, companion.owner, owner));
     let mut kind = owned(world, companion.kind, companion.owner, owner.as_ref());
     if let SpawnKind::Cos { pet_name, .. } = &mut kind {
-        *pet_name = Some(companion.name.clone());
+        let open = job_of(world, companion.owner) == NO_JOB;
+        *pet_name = open.then(|| companion.name.clone());
     }
     SpawnedEntity {
         ref_id: companion.ref_id,
@@ -364,9 +367,11 @@ mod tests {
     use packets::region::{region_id, sector};
 
     use super::*;
+    use crate::features::testing::transport::{add_transport, SUITS};
     use crate::features::testing::{
         character, frames, opcodes, pet_rows, record, shard, steps, REGION, WOLF,
     };
+    use crate::outfit::SUIT_SLOT;
     use crate::refdata::RefData;
     use crate::world::SessionId;
 
@@ -375,6 +380,7 @@ mod tests {
     fn scene() -> (World, [(SessionId, u32); 2], u32) {
         let mut refdata = RefData::default();
         refdata.add_characters(&pet_rows()).unwrap();
+        add_transport(&mut refdata, "99");
         let mut ada = character("Ada", 400.0, 1419.0);
         let (x, z) = sector(REGION);
         ada.position.region = region_id(x + 1, z);
@@ -427,6 +433,18 @@ mod tests {
         let gone = (0x3016, wolf.to_le_bytes().to_vec());
         assert_eq!(frames(&mut world, hero), [gone]);
         assert_eq!(world.companions().count(), 0);
+    }
+
+    #[test]
+    fn who_wears_a_suit_does_not_show_the_name_of_its_pet() {
+        let (mut world, [(_, uid), _], wolf) = scene();
+        let hero = &mut world.player_mut(uid).unwrap().character;
+        hero.equipment = vec![Item::one(SUIT_SLOT, SUITS[0])];
+        let shown = entity(wolf, world.companion(wolf).unwrap(), &world);
+        let SpawnKind::Cos { pet_name, .. } = shown.kind else {
+            panic!("{shown:?} is no companion");
+        };
+        assert_eq!(pet_name, None);
     }
 
     #[test]
