@@ -75,6 +75,7 @@ pub struct Monster {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Structure {
     pub kind: StructureKind,
+    pub fortress: u32,
     /// The number of its place ([`crate::refdata::SiegePlace`]).
     pub place: u32,
     /// The bits [`STRUCTURE_DESTROYED`] and [`STRUCTURE_OPEN`].

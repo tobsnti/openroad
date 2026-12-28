@@ -1,0 +1,302 @@
+//! The war for the fortresses: what may be struck in it, and which guild takes a fortress.
+//!
+//! Idea: there is one war for all fortresses, and in peace [`War`] is empty. No list says who
+//! fights for whom: the guild that holds a fortress and its union defend it, and everybody else
+//! attacks it. So a fortress that is taken changes its sides by its holder alone.
+
+use std::collections::BTreeMap;
+
+use packets::agent::entity_spawn::STRUCTURE_DESTROYED;
+use packets::agent::siege::SiegeUpdate;
+use sro_textdata::characterdata::StructureKind;
+use sro_textdata::teleport::TeleportInfo;
+
+use super::{announce, defends, hold, kin, structures};
+use super::{tell_all, tell_everybody, tell_those_in, those_in};
+use crate::features::travel::api::{arrival, start_teleport};
+use crate::registrar::Registrar;
+use crate::tick::{Stage, STEPS_PER_SECOND};
+use crate::world::World;
+
+/// Why a character may not strike a structure, each [F OpenVSRO, e404152d5]: there is no war.
+const NO_WAR: u16 = 0x3041;
+/// It is destroyed or not built yet.
+const NO_TARGET: u16 = 0x3006;
+/// It is a gate that is open or destroyed.
+const OPEN: u16 = 0x3042;
+/// It is a command post of the own guild or its union.
+const OWN_POST: u16 = 0x303E;
+/// It is another structure of the own guild or its union. They may strike their gates.
+const OWN: u16 = 0x303F;
+/// It is the heart, whose seal a tower still holds.
+const SEALED: u16 = 0x3040;
+/// It is the heart, whose seal broke less than [`SEAL_STEPS`] ago.
+const SEAL_BREAKS: u16 = 0x3046;
+
+/// Why a teleporter sends nobody into a fortress in a war: only guilds go there, and no attacker
+/// for [`SHUT_STEPS`] after somebody took it [F OpenVSRO, e404152d5].
+const NO_GUILD: u16 = 0x1C1C;
+const SHUT: u16 = 0x1C1E;
+
+/// These times are the original's [F OpenVSRO, e404152d5].
+const SEAL_STEPS: u64 = 180 * STEPS_PER_SECOND;
+const SHUT_STEPS: u64 = 300 * STEPS_PER_SECOND;
+/// So long after the war began, whoever does not defend a fortress is put out of it.
+const OUST_STEPS: u64 = 5 * STEPS_PER_SECOND;
+/// So often everybody in a fortress is told of its structures.
+const LIST_STEPS: u64 = 30 * STEPS_PER_SECOND;
+const MINUTE: u64 = 60 * STEPS_PER_SECOND;
+
+pub(super) fn register(r: &mut Registrar) {
+    r.state::<War>();
+    r.structures(barred, struck);
+    r.foes(foes);
+    r.bars_gate(shut);
+    r.timer(Stage::World, tick);
+}
+
+#[derive(Default)]
+struct War {
+    /// The steps in which it began and in which it ends, `None` in peace.
+    span: Option<(u64, u64)>,
+    fronts: BTreeMap<u32, Front>,
+}
+
+/// What the war has done to one fortress since it began or somebody took it.
+#[derive(Default)]
+struct Front {
+    /// The step from which on the heart can be struck, once its last tower is destroyed.
+    bare_from: Option<u64>,
+    /// The damage to the heart by each guild, the first to strike it in front.
+    damage: Vec<(u32, u64)>,
+    /// The step in which attackers get in again, if somebody took it in this war.
+    open_from: Option<u64>,
+}
+
+/// A war of `minutes` begins for all fortresses, and their structures stand whole. Whether it
+/// does: there is one at a time. The times of the original's wars are not in the user's data [U].
+pub fn begin(world: &mut World, minutes: u32) -> bool {
+    let all = fortresses(world);
+    if minutes == 0 || all.is_empty() || world.state::<War>().span.is_some() {
+        return false;
+    }
+    let now = world.steps();
+    let span = Some((now, now + u64::from(minutes) * MINUTE));
+    let fronts = BTreeMap::new();
+    *world.state_mut() = War { span, fronts };
+    tell_everybody(world, SiegeUpdate::WarBegins);
+    for fortress in all {
+        structures::renew(world, fortress);
+    }
+    true
+}
+
+/// The war ends: who took a fortress keeps it, and whoever does not defend one is put out of it.
+/// Whether there was a war.
+pub fn end(world: &mut World) -> bool {
+    let war: War = std::mem::take(world.state_mut());
+    if war.span.is_none() {
+        return false;
+    }
+    tell_everybody(world, SiegeUpdate::WarEnds);
+    for fortress in fortresses(world) {
+        oust(world, fortress);
+    }
+    let taken = war
+        .fronts
+        .iter()
+        .filter(|(_, front)| front.open_from.is_some());
+    for (fortress, _) in taken {
+        announce(world, *fortress);
+    }
+    true
+}
+
+pub(super) fn is_on(world: &World) -> bool {
+    world.state::<War>().span.is_some()
+}
+
+/// For how many seconds more the war lets no attacker into the fortress, and then for how many
+/// nobody may strike its heart, `None` where it does not mind.
+pub(super) fn waits(world: &World, fortress: u32) -> [Option<u32>; 2] {
+    let front = world.state::<War>().fronts.get(&fortress);
+    let until = front.map_or([None; 2], |front| [front.open_from, front.bare_from]);
+    until.map(|until| {
+        let steps = until?.saturating_sub(world.steps());
+        let seconds = u32::try_from(steps.div_ceil(STEPS_PER_SECOND)).ok()?;
+        (seconds > 0).then_some(seconds)
+    })
+}
+
+fn fortresses(world: &World) -> Vec<u32> {
+    let rows = world.refdata().fortresses().iter();
+    rows.map(|row| row.id).collect()
+}
+
+fn tick(world: &mut World) {
+    let Some((from, until)) = world.state::<War>().span else {
+        return;
+    };
+    let now = world.steps();
+    if now >= until {
+        end(world);
+        return;
+    }
+    let left = until - now;
+    let notice = [
+        (30, SiegeUpdate::WarEndsInThirtyMinutes),
+        (20, SiegeUpdate::WarEndsInTwentyMinutes),
+        (10, SiegeUpdate::WarEndsInTenMinutes),
+        (1, SiegeUpdate::WarEndsInOneMinute),
+    ];
+    for (minutes, notice) in notice {
+        if left == minutes * MINUTE {
+            tell_everybody(world, notice);
+        }
+    }
+    for fortress in fortresses(world) {
+        if now == from + OUST_STEPS {
+            oust(world, fortress);
+        }
+        if (now - from) % LIST_STEPS == 0 {
+            structures::tell(world, fortress);
+        }
+    }
+}
+
+/// Why the character `uid` may not attack the structure `target`, if it may not.
+fn barred(world: &World, uid: u32, target: u32) -> Option<u16> {
+    if !is_on(world) {
+        return Some(NO_WAR);
+    }
+    let monster = world.monster(target)?;
+    let structure = monster.structure?;
+    let own = defends(world, uid, structure.fortress);
+    match structure.kind {
+        StructureKind::Gate if structure.state != 0 => Some(OPEN),
+        _ if monster.hp == 0 => Some(NO_TARGET),
+        StructureKind::Gate => None,
+        StructureKind::CommandPost => own.then_some(OWN_POST),
+        _ if own => Some(OWN),
+        StructureKind::Heart if structures::is_sealed(world, structure.fortress) => Some(SEALED),
+        StructureKind::Heart => {
+            let [_, bare] = waits(world, structure.fortress);
+            bare.is_some().then_some(SEAL_BREAKS)
+        }
+        _ => None,
+    }
+}
+
+/// A hit of the character `by` took `damage` HP of the structure `uid`. All that a guild does to
+/// the heart counts for it [F OpenVSRO, e404152d5].
+fn struck(world: &mut World, by: u32, uid: u32, damage: u32) {
+    let monster = world.monster(uid).expect("it was just struck");
+    let is_destroyed = monster.hp == 0;
+    let Some(structure) = monster.structure else {
+        return;
+    };
+    let (guild, now) = (world.guild_of(by), world.steps());
+    if is_destroyed {
+        structures::turn(world, uid, STRUCTURE_DESTROYED);
+    }
+    if !is_on(world) {
+        return;
+    }
+    let is_bare = is_destroyed
+        && structure.kind == StructureKind::Tower
+        && !structures::is_sealed(world, structure.fortress);
+    let fronts = &mut world.state_mut::<War>().fronts;
+    let front = fronts.entry(structure.fortress).or_default();
+    if is_bare {
+        front.bare_from = Some(now + SEAL_STEPS);
+        let fortress_id = structure.fortress;
+        let broken = SiegeUpdate::SealBroken { fortress_id };
+        return tell_those_in(world, fortress_id, broken);
+    }
+    if structure.kind != StructureKind::Heart {
+        return;
+    }
+    if let Some(guild) = guild {
+        match front.damage.iter_mut().find(|(of, _)| *of == guild) {
+            Some((_, sum)) => *sum += u64::from(damage),
+            None => front.damage.push((guild, u64::from(damage))),
+        }
+    }
+    if is_destroyed {
+        fall(world, structure.fortress);
+    }
+}
+
+/// The heart of the fortress is destroyed. The guild that has done the most to it holds the
+/// fortress now, of several the first to strike it. The structures stand whole again, and
+/// attackers are put out, but the war goes on [F OpenVSRO, e404152d5].
+fn fall(world: &mut World, fortress: u32) {
+    let open_from = Some(world.steps() + SHUT_STEPS);
+    let front = world.state_mut::<War>().fronts.entry(fortress).or_default();
+    let most = front.damage.iter().map(|(_, sum)| *sum).max();
+    let winner = front.damage.iter().find(|(_, sum)| Some(*sum) == most);
+    let Some((winner, _)) = winner.copied() else {
+        return;
+    };
+    *front = Front {
+        open_from,
+        ..Front::default()
+    };
+    hold(world, fortress, winner);
+    let everyone: Vec<u32> = world.players().map(|(uid, _)| uid).collect();
+    for uid in everyone {
+        tell_all(world, uid);
+    }
+    structures::renew(world, fortress);
+    oust(world, fortress);
+}
+
+/// Whoever is in the fortress and does not defend it stands before the teleporter of its town.
+fn oust(world: &mut World, fortress: u32) {
+    let refdata = world.refdata();
+    let row = refdata.fortresses().iter().find(|row| row.id == fortress);
+    let teleports = refdata.teleports();
+    let gate = row.and_then(|row| {
+        // Blanks follow some of these names in the user's data.
+        let is_it = |point: &TeleportInfo| point.codename.trim_end() == row.gate_codename;
+        let (id, _) = teleports.info.iter().find(|(_, point)| is_it(point))?;
+        arrival(teleports, *id)
+    });
+    let Some(before) = gate else {
+        return;
+    };
+    let inside = those_in(world, fortress);
+    let out: Vec<u32> = inside
+        .filter(|uid| !defends(world, *uid, fortress))
+        .collect();
+    for uid in out {
+        start_teleport(world, uid, before);
+    }
+}
+
+/// In a war, those in one fortress are foes unless they are of one guild or one union
+/// [F OpenVSRO, e404152d5].
+fn foes(world: &World, a: u32, b: u32) -> bool {
+    let at = |uid| {
+        let position = world.player(uid)?.character.position;
+        world.refdata().fortress_at(position.region)
+    };
+    let are_kin = || match (world.guild_of(a), world.guild_of(b)) {
+        (Some(a), Some(b)) => kin(world, a, b),
+        _ => false,
+    };
+    is_on(world) && at(a).is_some_and(|fortress| at(b) == Some(fortress)) && !are_kin()
+}
+
+/// Why no teleporter sends the character `uid` to the point `to`, if it is in a fortress.
+fn shut(world: &World, uid: u32, to: &TeleportInfo) -> Option<u16> {
+    let fortress = world.refdata().fortress_at(to.region)?;
+    if !is_on(world) {
+        return None;
+    }
+    if world.guild_of(uid).is_none() {
+        return Some(NO_GUILD);
+    }
+    let [shut, _] = waits(world, fortress);
+    (shut.is_some() && !defends(world, uid, fortress)).then_some(SHUT)
+}

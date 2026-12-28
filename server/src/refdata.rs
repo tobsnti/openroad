@@ -15,7 +15,7 @@ use packets::agent::pet::CosKind;
 use sro_textdata::characterdata::{hp_factor, CharacterData, CharacterDataRow, StructureKind};
 use sro_textdata::climate::RefClimate;
 use sro_textdata::collectionbook::CollectionBookTable;
-use sro_textdata::gameworld::{fortress_of_world, EventZone};
+use sro_textdata::gameworld::{fortress_areas, fortress_of_world, EventZone};
 use sro_textdata::itemdata::{ItemData, ItemDataRow};
 use sro_textdata::leveldata::LevelData;
 use sro_textdata::magicoption::MagicOptionData;
@@ -523,6 +523,8 @@ pub struct RefData {
     kinds: HashMap<(u32, u32, u32, u32), u32>,
     /// The regions in which characters may fight each other.
     battlefields: HashSet<u16>,
+    /// The name of the land that a region is of.
+    lands: HashMap<u16, String>,
     /// The regions whose robbers are Europe's.
     european: HashSet<u16>,
     /// The climates of the regions, by the regions' ids.
@@ -534,6 +536,8 @@ pub struct RefData {
     fortresses: Table<Fortress>,
     /// The places for structures in them, in the order of `eventzonedata.txt`.
     pub siege_places: Vec<SiegePlace>,
+    /// Which fortress a region is of, if it is of one.
+    fortress_regions: HashMap<u16, u32>,
     skills: SkillData,
     /// Their ids by their code names.
     skill_names: HashMap<String, u32>,
@@ -566,12 +570,14 @@ impl Default for RefData {
             regions: Vec::new(),
             kinds: HashMap::new(),
             battlefields: HashSet::new(),
+            lands: HashMap::new(),
             european: HashSet::new(),
             region_climates: HashMap::new(),
             climates: Table::default(),
             quotations: BTreeMap::new(),
             fortresses: Table::default(),
             siege_places: Vec::new(),
+            fortress_regions: HashMap::new(),
             skills: SkillData(HashMap::new()),
             skill_names: HashMap::new(),
             basic_skills: HashMap::new(),
@@ -886,8 +892,11 @@ impl RefData {
                 continue;
             };
             self.regions.push(id);
-            if cells.get(3).is_some_and(|land| EUROPE.contains(land)) {
-                self.european.insert(id);
+            if let Some(land) = cells.get(3) {
+                if EUROPE.contains(land) {
+                    self.european.insert(id);
+                }
+                self.lands.insert(id, (*land).to_owned());
             }
             if cells.get(5) == Some(&"1") {
                 self.battlefields.insert(id);
@@ -1504,8 +1513,8 @@ impl RefData {
     }
 
     /// The places in the fortresses for structures, from the three tables of [`SIEGE_FILES`] in
-    /// that order. The rows of the fortresses and of the structures come before
-    /// ([`RefData::add_fortresses`], [`RefData::add_characters`]).
+    /// that order. The rows of the fortresses, of the structures and of the regions come before
+    /// ([`RefData::add_fortresses`], [`RefData::add_characters`], [`RefData::add_regions`]).
     pub fn add_siege_places(&mut self, tables: [&str; 3]) -> Result<(), LoadError> {
         let [zones, worlds, settings] = tables;
         let zones = Table::<EventZone>::parse(zones)?;
@@ -1515,12 +1524,21 @@ impl RefData {
         let structures: HashMap<&str, u32> = rows
             .filter_map(|(id, row)| Some((row.code_name().as_str(), u32::try_from(*id).ok()?)))
             .collect();
+        let id_of = |fortress: &str| {
+            let mut fortresses = self.fortresses.rows().iter();
+            Some(fortresses.find(|row| row.codename == fortress)?.id)
+        };
+        let areas = fortress_areas(&settings);
+        let areas = areas.filter_map(|(area, fortress)| Some((area, id_of(fortress)?)));
+        let areas: HashMap<&str, u32> = areas.collect();
+        let regions = self.lands.iter();
+        let regions = regions.filter_map(|(id, land)| Some((*id, *areas.get(land.as_str())?)));
+        self.fortress_regions = regions.collect();
         let place = |zone: &EventZone| {
             let fortress = fortress_of_world(&worlds, &settings, &zone.world)?;
-            let mut fortresses = self.fortresses.rows().iter();
             Some(SiegePlace {
                 id: zone.id,
-                fortress_id: fortresses.find(|row| row.codename == fortress)?.id,
+                fortress_id: id_of(fortress)?,
                 name: zone.name.clone(),
                 structure: *structures.get(zone.object.as_str())?,
             })
@@ -1528,6 +1546,11 @@ impl RefData {
         let places = zones.rows().iter().filter_map(place).collect();
         self.siege_places = places;
         Ok(())
+    }
+
+    /// The fortress that `region` is of, if it is of one.
+    pub fn fortress_at(&self, region: u16) -> Option<u32> {
+        self.fortress_regions.get(&region).copied()
     }
 
     /// The structure `ref_id` of a fortress (characterdata type ids 1/2/5); `None` for any

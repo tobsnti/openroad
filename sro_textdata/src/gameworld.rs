@@ -55,9 +55,23 @@ pub fn fortress_of_world<'a>(
     world: &str,
 ) -> Option<&'a str> {
     let world = worlds.rows().iter().find(|row| row.codename == world)?;
+    fortress_of_group(settings, &world.group)
+}
+
+/// The areas of `refregion.txt` in which the fortresses lie, each with the code name of its
+/// fortress.
+pub fn fortress_areas(settings: &Table<WorldSetting>) -> impl Iterator<Item = (&str, &str)> {
+    let areas = settings.rows().iter();
+    let areas = areas.filter(|row| row.key == "REF_REGION_BIND_ASSOC_SERVER");
+    areas.filter_map(|area| {
+        let fortress = fortress_of_group(settings, &area.group)?;
+        Some((area.value.as_str(), fortress))
+    })
+}
+
+fn fortress_of_group<'a>(settings: &'a Table<WorldSetting>, group: &str) -> Option<&'a str> {
     let mut settings = settings.rows().iter();
-    let fortress =
-        settings.find(|row| row.group == world.group && row.key == "REF_SIEGE_FORTRESS")?;
+    let fortress = settings.find(|row| row.group == group && row.key == "REF_SIEGE_FORTRESS")?;
     Some(&fortress.value)
 }
 
@@ -84,5 +98,7 @@ mod tests {
         let fortress = |world| fortress_of_world(&worlds, &settings, world);
         assert_eq!(fortress(&gate.world), Some("FORTRESS_JANGAN"));
         assert_eq!(fortress("INS_DEFAULT"), None);
+        let areas: Vec<_> = fortress_areas(&settings).collect();
+        assert_eq!(areas, [("FORT_JA_AREA", "FORTRESS_JANGAN")]);
     }
 }

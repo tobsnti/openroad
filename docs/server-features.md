@@ -356,7 +356,8 @@ state says that it is destroyed. The module that has the structures says so with
   it may. It is asked before every basic attack.
 - `struck` is called when a hit has taken HP of the structure, with how many.
 
-Nobody can strike one while there is no war.
+Nobody can strike one while there is no war. The admin command `war <minutes>` begins a war for all
+fortresses, and `war end` ends it before its time.
 
 ## Items for a quest or an event
 

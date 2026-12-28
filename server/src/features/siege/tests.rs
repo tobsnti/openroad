@@ -1,6 +1,7 @@
 //! Who hears of the holders of the fortresses, with two characters by the NPC for guilds.
 
 mod structures;
+mod war;
 
 use packets::agent::guild::{GuildCreateRequest, GuildDisbandRequest};
 use packets::Packet;
