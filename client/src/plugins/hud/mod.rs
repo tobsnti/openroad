@@ -94,6 +94,7 @@ pub mod store;
 pub mod system_message;
 pub mod target_menu;
 pub mod target_window;
+pub mod tips;
 pub mod toast;
 pub mod tooltip_look;
 pub mod ui_parking;
@@ -238,6 +239,8 @@ impl Plugin for HudPlugin {
                 edge_marks::EdgeMarksPlugin,
                 // What a new player reads of the help book, when it matters.
                 hints::HintsPlugin,
+                // A tip in the system window every minute.
+                tips::TipsPlugin,
                 // Which windows are open, and in which order.
                 window_order::WindowOrderPlugin,
                 // The one reader that tells the player a control does nothing
