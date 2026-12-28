@@ -161,7 +161,7 @@ impl Running {
     }
 
     /// [`Self::query`] for a change of the world, such as an admin grant;
-    /// what it sends leaves with the frames of that turn.
+    /// what it sends leaves with the frames of the next step.
     pub fn act<T: Send + 'static>(
         &self,
         change: impl FnOnce(&mut World) -> T + Send + 'static,
@@ -332,29 +332,35 @@ fn simulate(
     mut report: impl FnMut(&World, &Event),
 ) {
     let mut connections: HashMap<SessionId, Connection> = HashMap::new();
+    let mut asked = Vec::new();
     let mut due = Instant::now() + STEP;
     loop {
         let now = Instant::now();
         let until = if now < due { due } else { now + LATE_SHARE };
         match inbox.recv_timeout(due.saturating_duration_since(now)) {
             Ok(command) => {
-                apply(&mut world, &mut connections, command);
+                apply(&mut world, &mut connections, &mut asked, command);
                 while Instant::now() < until {
                     let Ok(command) = inbox.try_recv() else { break };
-                    apply(&mut world, &mut connections, command);
+                    apply(&mut world, &mut connections, &mut asked, command);
                 }
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
+        // Who asked is answered at once. What it did reaches the others with the step:
+        // among hundreds on one square each request would else wake all of their threads.
+        let mut told = std::mem::take(&mut asked);
         if Instant::now() >= due {
             world.step();
             due += STEP;
+            told = connections.keys().copied().collect();
         }
-        for (session, connection) in &connections {
+        for session in told {
             // One of the clones is the connection's own.
-            if Arc::strong_count(&connection.writing) <= WRITING {
-                hand_over(&mut world, *session, connection);
+            let free = |c: &&Connection| Arc::strong_count(&c.writing) <= WRITING;
+            if let Some(connection) = connections.get(&session).filter(free) {
+                hand_over(&mut world, session, connection);
             }
         }
         for order in world.take_orders() {
@@ -385,7 +391,13 @@ fn simulate(
     }
 }
 
-fn apply(world: &mut World, connections: &mut HashMap<SessionId, Connection>, command: Command) {
+/// Does what `command` says. `asked` gets the session whose client sent it.
+fn apply(
+    world: &mut World,
+    connections: &mut HashMap<SessionId, Connection>,
+    asked: &mut Vec<SessionId>,
+    command: Command,
+) {
     match command {
         Command::Connect { connection, reply } => {
             let session = world.connect();
@@ -400,6 +412,7 @@ fn apply(world: &mut World, connections: &mut HashMap<SessionId, Connection>, co
         } => {
             world.receive(session, opcode, body);
             drop(waiting);
+            asked.push(session);
         }
         Command::Disconnect(session) => {
             world.disconnect(session);
