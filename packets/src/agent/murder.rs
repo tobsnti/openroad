@@ -37,16 +37,24 @@ impl Mark {
 }
 
 /// 0x30CD — server → client: how many penalty points the player's character has, up to
-/// 200,000.
+/// [`Self::MOST`].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct PenaltyPointsUpdate {
     pub points: u32,
 }
 
-/// 0x30CE — server → client: how many it murdered today, up to 15.
+impl PenaltyPointsUpdate {
+    pub const MOST: u32 = 200_000;
+}
+
+/// 0x30CE — server → client: how many it murdered today, up to [`Self::MOST`].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct MurdersTodayUpdate {
     pub murders: u8,
+}
+
+impl MurdersTodayUpdate {
+    pub const MOST: u8 = 15;
 }
 
 /// 0x30D3 — server → client: how many of its murders are not forgiven yet, up to 15.

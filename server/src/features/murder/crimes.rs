@@ -41,8 +41,8 @@ pub(super) fn register(r: &mut Registrar) {
 }
 
 /// The most penalty points and the most murders that count.
-pub(super) const MOST_POINTS: u32 = 200_000;
-pub(super) const MOST_MURDERS: u8 = 15;
+pub(super) const MOST_POINTS: u32 = PenaltyPointsUpdate::MOST;
+pub(super) const MOST_MURDERS: u8 = MurdersTodayUpdate::MOST;
 
 const DAY: u64 = 86_400;
 /// How long it takes until a murder is forgiven.

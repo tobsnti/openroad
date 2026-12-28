@@ -59,6 +59,7 @@ use crate::plugins::foes::WornSuit;
 use crate::plugins::hud::layer;
 use crate::plugins::map::objects::ComingModels;
 use crate::plugins::map::terrain::{RegionUnloading, Terrain, TerrainLoadState};
+use crate::plugins::murder;
 use crate::plugins::nav::NavLocation;
 use crate::plugins::net::character_info::{CharacterInfo, MovementSpeed};
 use crate::plugins::net::entities::{
@@ -1182,6 +1183,8 @@ fn apply_pending_character_data(
         ));
         let cape = parsed.stats.map_or(0, |stats| stats.free_pvp);
         wear(&mut commands, entity, cape);
+        let mark = parsed.extras.as_ref().map_or(0, |extras| extras.pvp_state);
+        murder::mark(&mut commands, entity, mark);
         // Logged in (or teleported) while mounted: re-attach to the transport
         // once its entity spawns (0x3013's transport pair, parsed but unused
         // before EP-19.1).
@@ -1659,6 +1662,7 @@ fn spawn_remote_entity(
             }
             let parent = parent_cmd.id();
             wear(commands, parent, bytes.pvp_cape);
+            murder::mark(commands, parent, bytes.mark);
             attach_character_equipment(
                 commands,
                 asset_server,
@@ -1844,6 +1848,9 @@ fn spawn_remote_entity(
                     speed,
                 },
             );
+            if let (Some(cos), Some((_, Some(mark), _))) = (cos, *owner_bytes) {
+                murder::mark(commands, cos, mark);
+            }
             let job = owner_bytes.and_then(|(job, ..)| Job::from_wire(job));
             match (cos, job) {
                 (Some(cos), Some(job)) => {
