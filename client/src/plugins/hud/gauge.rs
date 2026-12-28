@@ -1,6 +1,6 @@
 //! The gauge recipe lives in [`sro_ui::gauge`], which `spawn_node` builds
-//! every `CIFGauge` of a layout with; here is its scene for the `bsn!`-built
-//! windows.
+//! every `CIFGauge` of a layout with; here is its scene for the windows
+//! built as scenes.
 
 use bevy::prelude::*;
 pub use sro_ui::gauge::{
