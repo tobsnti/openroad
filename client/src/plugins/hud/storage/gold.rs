@@ -269,9 +269,8 @@ fn on_cancel(_: On<Activate>, mut modal: ResMut<GoldModal>) {
 /// the gold.
 const ROW: Area = (9.0, 283.0, 236.0, 24.0);
 /// Where the words lie in the row: `GDR_STORAGE_TXT_MONEY_TITLE`, `GDR_STORAGE_STA_MONEY` and
-/// `GDR_STORAGE_STA_GOLD` of `ifstorageroom.txt`, inside the margins of their `ClientRect`. The
-/// title has two more on each side, as our font is wider.
-const ROW_TITLE: Area = (15.0, 287.0, 58.0, 17.0);
+/// `GDR_STORAGE_STA_GOLD` of `ifstorageroom.txt`, inside the margins of their `ClientRect`.
+const ROW_TITLE: Area = (17.0, 287.0, 54.0, 17.0);
 const ROW_GOLD: Area = (104.0, 290.0, 97.0, 11.0);
 const ROW_UNIT: Area = (210.0, 287.0, 27.0, 17.0);
 
