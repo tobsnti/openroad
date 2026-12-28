@@ -468,8 +468,10 @@ pub fn focus_captcha_input(
 /// mechanism: `bevy_ui_widgets`' button already handles Enter when the *button*
 /// holds focus, so the only gap is Enter while the caret is in the edit row,
 /// which is where a code is actually typed. It goes through `Activate` on the
-/// real Confirm button so the send, the sound and the "window stays up until
-/// the server answers" rule all stay in the one observer the mouse uses.
+/// real Confirm button so the send and the "window stays up until the server
+/// answers" rule stay in the one observer the mouse uses. It makes no click:
+/// the original's code box confirms on Enter without pressing its button
+/// [F OpenVSRO, e404152d5: `CIFConfirmbox::OnChar`].
 ///
 /// The guard is the focus itself: only a caret sitting in `CaptchaInput`
 /// submits, so Enter on some other focused widget still does that widget's own
@@ -841,24 +843,27 @@ mod test {
         assert_ne!(CONFIRM_LABEL_COLOR, Color::WHITE);
     }
 
-    /// Confirm clicks once, as every button does through `UiSound`, by the
-    /// mouse and by Enter in the code field. It used to spawn its own click
-    /// next to that one.
+    /// Confirm clicks once by the mouse, as every button does through
+    /// `UiSound` (it used to spawn its own click next to that one), and not by
+    /// Enter in the code field, which presses no button (`sro_ui::sound`).
     #[test]
-    fn confirming_clicks_once() {
+    fn confirming_clicks_once_by_the_mouse_and_not_by_enter() {
         use bevy::app::TaskPoolPlugin;
         use bevy::asset::AssetPlugin;
         use bevy::ecs::message::Messages;
         use bevy::scene::{ScenePlugin, WorldSceneExt};
+        use bevy::ui_widgets::ButtonPlugin;
         use sro_ui::sound::{UiSound, UiSoundPlugin};
 
         use crate::net::connection::{GatewayConnection, SilkroadConnection};
+        use crate::plugins::hud::window_smoke::click;
 
         let mut app = App::new();
         app.add_plugins((
             TaskPoolPlugin::default(),
             AssetPlugin::default(),
             ScenePlugin,
+            ButtonPlugin,
             UiSoundPlugin,
         ))
         .init_resource::<ButtonInput<KeyCode>>()
@@ -895,11 +900,10 @@ mod test {
             .query_filtered::<Entity, With<CaptchaConfirmButton>>()
             .single(app.world())
             .unwrap();
-        app.world_mut().trigger(Activate { entity: confirm });
-        app.world_mut().flush();
+        click(&mut app, confirm);
         assert_eq!(clicks(&mut app), 1, "by the mouse");
 
         press_enter(&mut app);
-        assert_eq!(clicks(&mut app), 1, "by Enter in the code field");
+        assert_eq!(clicks(&mut app), 0, "by Enter in the code field");
     }
 }
