@@ -53,8 +53,11 @@ pub mod world;
 
 /// What the program needs of the features for its database, its admin commands
 /// and fixtures.
+pub use features::chat::api::announce;
 pub use features::combat::api::kill;
 pub use features::gm::api::set_level as set_gm_level;
 pub use features::migrations;
+pub use features::penalty::api::{punish, Penalty};
 pub use features::progress::api::grant_exp;
+pub use features::sky::api::snow;
 pub use features::travel::api::start_teleport;

@@ -23,6 +23,7 @@ pub mod letter;
 pub mod lobby;
 pub mod market;
 pub mod party;
+pub mod penalty;
 pub mod pet;
 pub mod quest;
 pub mod siege;
@@ -65,6 +66,7 @@ pub mod prelude {
     pub use crate::agent::lobby::*;
     pub use crate::agent::market::*;
     pub use crate::agent::party::*;
+    pub use crate::agent::penalty::*;
     pub use crate::agent::pet::*;
     pub use crate::agent::quest::*;
     pub use crate::agent::siege::*;
