@@ -38,7 +38,7 @@ Headers recovered from real v1.188 data (0-based indices; ✔ = parsed).
 | 2 | SkillID | ✔ codename join key = skilldata `basic_group`, e.g. `SKILL_CH_BOW_CRITICAL_A`. A skill without a group is here under its codename, a copy (skilldata col 6) as its original: it has no row of its own |
 | 3 | Priority | ✔ which of the skills that run at an attacker its hits look and sound like: the highest with a `DamageEfp`. 0, 2 on the powers that lie on a weapon (`…_GIGONGTA_…`), 10 on the berserk |
 | 4 | AniTRUE | |
-| 5 | Hide Weapon | |
+| 5 | Hide Weapon | ✔ not 0: the weapon is out of sight while the skill runs, and leaves no streak |
 | 6 | AniGroup | ✔ lowercased to match `.bsr` animation group names (`BOW`, …) |
 | 7 | AniReady | ✔ charge/wind-up clip slot (`ANI_READY01`) |
 | 8 | AniWait | ✔ |
@@ -46,11 +46,11 @@ Headers recovered from real v1.188 data (0-based indices; ✔ = parsed).
 | 10–12 | Ani play Timing, Act W, Act S | |
 | 13 | DefenseEfp | ✔ of a skill that guards: its `.efp` at who is hit, instead of the `DamageEfp`. 71 rows |
 | 14 | DamageEfp | ✔ `.efp` of every hit on every target (`hiteffect\hit_3_critical.efp`), 1,250 rows |
-| 15 | Length | |
-| 16 | Color | `0,0,0,0` |
-| 17 | Op. | blend op (`ONE`) |
-| 18 | Texture | |
-| 19 | start timing | |
+| 15 | Length | ✔ of the streak behind the blade: milliseconds a point of it lasts, 0 to 240; with 0 (29 rows) there is nothing to see |
+| 16 | Color | ✔ of the streak, `a,r,g,b` |
+| 17 | Op. | how the streak is laid over the picture: `ONE` (added) in every row that has one |
+| 18 | Texture | ✔ of the streak, in `textures\` of Particles.pk2: one of eight `mirage_texture_*.ddj`, 221 rows |
+| 19 | start timing | `none` in every row with a streak |
 | 20 | 화살 꼬리 (arrow tail) | ✔ trail `.efp` riding the projectile (`skill\china\mirage_bow_critical.efp`) |
 | 21 | 화살 포스 (arrow force) | ✔ force aura `.efp`: draw phase + riding the projectile |
 | 22 | Light Effect | `LIGHT_4` (unparsed) |
@@ -68,6 +68,21 @@ At who is hit, in the place of `DamagePos`, turned like who strikes [F OpenVSRO,
 2. with either, the `BloodType` of who is hit, unless a wall took the whole hit.
 
 The rows of `skilleffectset` play besides, once per cast.
+
+### The streak behind a blade
+
+While a skill runs, from the wind-up to the end of its clip [F OpenVSRO, e404152d5]:
+
+1. whose: the one of the strongest skill that runs at who strikes and has a `Texture`, the
+   blow itself last among equals. So a power on the weapon (2) colours every blow, also
+   the blows of a weapon that leaves none of its own, and the berserk (10) all of them;
+2. where: between the bones `ai_start` (grip, v = 1) and `ai_end` (tip, v = 0) of what is
+   worn, or of the body itself, which 18 monsters have. At most the 20 youngest pairs, on
+   a Catmull-Rom spline with four steps each, u = 0 now and 1 at the oldest;
+3. how: `Texture` × `Color` × 2, times its alpha, added to the picture, over everything
+   that stands before it.
+
+The one row with a `Length` of 800 lasts 32 there, as the number is kept in a byte.
 
 ## #section skilleffectset (28 cols)
 

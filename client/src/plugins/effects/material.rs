@@ -17,8 +17,8 @@ use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey};
 use bevy::prelude::{AlphaMode, Handle};
 use bevy::reflect::TypePath;
 use bevy::render::render_resource::{
-    AsBindGroup, BlendComponent, BlendFactor, BlendOperation, BlendState, RenderPipelineDescriptor,
-    SpecializedMeshPipelineError,
+    AsBindGroup, BlendComponent, BlendFactor, BlendOperation, BlendState, CompareFunction,
+    RenderPipelineDescriptor, SpecializedMeshPipelineError,
 };
 use bevy::shader::ShaderRef;
 
@@ -29,6 +29,10 @@ use crate::assets::efp::format::EeResource;
 /// `1.0` matches the authored data. (An earlier `8.0` HDR fudge over-brightened
 /// dense additive stacks to white; dropped per playtest.)
 const ADDITIVE_EFFECT_BOOST: f32 = 1.0;
+
+/// Added to the distance the transparent things are sorted by, in world units: more
+/// than the picture is deep.
+const DRAWN_LAST: f32 = 1.0e6;
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 #[bind_group_data(SroEffectMaterialKey)]
@@ -65,6 +69,8 @@ pub struct SroEffectMaterial {
     /// Only affects `dst_blend == 2` combos; toggleable live via the
     /// render-debug `effect_ldr_additive` switch for A/B.
     pub ldr_additive: bool,
+    /// Drawn last and over whatever stands before it.
+    pub on_top: bool,
 }
 
 impl Default for SroEffectMaterial {
@@ -80,6 +86,7 @@ impl Default for SroEffectMaterial {
             dst_blend: 2,
             base_color_scale: 1.0,
             ldr_additive: true,
+            on_top: false,
         }
     }
 }
@@ -171,6 +178,7 @@ pub struct SroEffectMaterialKey {
     src_blend: u32,
     dst_blend: u32,
     ldr_additive: bool,
+    on_top: bool,
 }
 
 impl From<&SroEffectMaterial> for SroEffectMaterialKey {
@@ -179,6 +187,7 @@ impl From<&SroEffectMaterial> for SroEffectMaterialKey {
             src_blend: material.src_blend,
             dst_blend: material.dst_blend,
             ldr_additive: material.ldr_additive,
+            on_top: material.on_top,
         }
     }
 }
@@ -238,6 +247,15 @@ impl Material for SroEffectMaterial {
         AlphaMode::Blend
     }
 
+    /// Moves a material in the order of the transparent ones, not in depth.
+    fn depth_bias(&self) -> f32 {
+        if self.on_top {
+            DRAWN_LAST
+        } else {
+            0.0
+        }
+    }
+
     fn specialize(
         _pipeline: &MaterialPipeline,
         descriptor: &mut RenderPipelineDescriptor,
@@ -252,6 +270,10 @@ impl Material for SroEffectMaterial {
             key_data.ldr_additive,
             false,
         );
+        let depth = descriptor.depth_stencil.as_mut();
+        if let Some(depth) = depth.filter(|_| key_data.on_top) {
+            depth.depth_compare = Some(CompareFunction::Always);
+        }
         Ok(())
     }
 }
@@ -374,6 +396,19 @@ mod tests {
         let before = SroEffectMaterialKey::from(&material);
         material.set_soft_fade(3.0);
         assert_eq!(before, SroEffectMaterialKey::from(&material));
+    }
+
+    /// Without the depth test of the others it has to have a pipeline of its own.
+    #[test]
+    fn what_lies_on_top_is_drawn_last_and_without_the_depth_test_of_the_others() {
+        let among = SroEffectMaterial::default();
+        let on_top = SroEffectMaterial {
+            on_top: true,
+            ..among.clone()
+        };
+        let (key, other) = (SroEffectMaterialKey::from(&on_top), (&among).into());
+        assert_ne!(key, other);
+        assert!(on_top.depth_bias() > among.depth_bias());
     }
 
     /// The three LDR modes the shaders branch on, pinned here because the fade

@@ -14,7 +14,7 @@
 //! files; `none` marks empty fields and `//` starts a comment row.
 
 use bevy::math::Vec3;
-use bevy::prelude::Resource;
+use bevy::prelude::{Color, Resource};
 use std::collections::HashMap;
 
 use sro_textdata::skilleffect::{CharacterInfoRow, SkillAniSetRow, SkillEffectSetRow};
@@ -53,6 +53,22 @@ pub struct SkillAniSet {
     /// effect of a trap or a circle. `particles://` path. Nine rows name a model
     /// there instead, the traps of quests, which are not read.
     pub on_ground: Option<String>,
+    /// What the blade leaves in the air while the skill runs.
+    pub afterimage: Option<Afterimage>,
+    /// Whether the weapon is out of sight while the skill runs (aniset col 5).
+    pub hides_weapon: bool,
+}
+
+/// The streak behind a blade (aniset cols 15, 16 and 18). Col 17 names how it is laid
+/// over the picture: `ONE` in every row, added to what is behind it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Afterimage {
+    /// Milliseconds a point of it lasts; with 0 there is nothing to see. The original
+    /// keeps them in a byte: the one row of 800 lasts 32 `[F OpenVSRO, e404152d5]`.
+    pub life_ms: u8,
+    pub colour: Color,
+    /// `particles://` path.
+    pub texture: String,
 }
 
 /// AniType phase of a `skilleffectset` row.
@@ -257,6 +273,24 @@ fn is_none(value: &str) -> bool {
     value.is_empty() || value.eq_ignore_ascii_case("none")
 }
 
+/// The [`Afterimage`] of a `skillaniset2` row, whose colour is `a,r,g,b`.
+fn parse_afterimage(row: &[&str]) -> Option<Afterimage> {
+    let texture = field(row, 18);
+    if is_none(texture) {
+        return None;
+    }
+    let mut colour = field(row, 16)
+        .split(',')
+        .map(|part| part.trim().parse::<u8>());
+    let mut channel = || colour.next()?.ok();
+    let (alpha, red, green, blue) = (channel()?, channel()?, channel()?, channel()?);
+    Some(Afterimage {
+        life_ms: field(row, 15).parse::<u32>().ok()? as u8,
+        colour: Color::srgba_u8(red, green, blue, alpha),
+        texture: format!("textures/{}", texture.to_lowercase()),
+    })
+}
+
 /// The path inside Data.pk2 of a sound column's file. All sounds lie in one folder.
 fn sound_path(value: &str) -> Option<String> {
     let file = value.replace('\\', "/").to_lowercase();
@@ -345,6 +379,8 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
                 arrow_tail: efp_field(20),
                 arrow_force: efp_field(21),
                 on_ground: efp_field(23).filter(|path| path.ends_with(".efp")),
+                afterimage: parse_afterimage(&row),
+                hides_weapon: !matches!(field(&row, 5), "" | "0"),
             },
             emissions: Vec::new(),
             sounds: Vec::new(),
@@ -575,6 +611,33 @@ mod tests {
         assert_eq!(keep.impact_efp, None);
     }
 
+    #[test]
+    fn a_skill_names_the_streak_of_its_blade() {
+        let streak = |length: &str, colour: &str, texture: &str| {
+            let cells = [
+                (0, "1"),
+                (2, "SKILL_TEST_A"),
+                (15, length),
+                (16, colour),
+                (18, texture),
+            ];
+            let content = format!("#section\tskillaniset2\n{}\n", row(&cells, 27));
+            let table = parse_skilleffect(&content).unwrap();
+            table.skills[0].aniset.afterimage.clone()
+        };
+        let fire = Afterimage {
+            life_ms: 120,
+            colour: Color::srgba_u8(255, 128, 0, 200),
+            texture: "textures/mirage_texture_fire.ddj".to_string(),
+        };
+        let named = streak("120", "200,255,128,0", "mirage_texture_fire.ddj");
+        assert_eq!(named, Some(fire));
+        assert_eq!(streak("120", "200,255,128,0", "none"), None);
+
+        let too_long = streak("800", "200,255,128,0", "mirage_texture_fire.ddj");
+        assert_eq!(too_long.unwrap().life_ms, 32);
+    }
+
     /// A row can have a sound and show nothing, and what several rows name is one sound.
     #[test]
     fn a_skill_has_the_sounds_of_its_rows() {
@@ -719,6 +782,8 @@ mod tests {
             .expect("smash cut emission");
         assert_eq!(cut.phase, EffectPhase::Shot);
         assert_eq!(cut.start_event, 1);
+        let streak = smash.aniset.afterimage.as_ref().expect("smash streak");
+        assert_eq!(streak.texture, "textures/mirage_texture_smash.ddj");
 
         // bow critical: the arrow trail + force glow live in the aniset row
         // (cols 20/21), not the effectset — they ride the flying arrow.
