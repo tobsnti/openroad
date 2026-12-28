@@ -3,6 +3,7 @@ mod ailment;
 mod area;
 mod attack;
 mod blow;
+mod curse;
 mod death;
 mod foes;
 mod kill;
