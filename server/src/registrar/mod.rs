@@ -95,6 +95,7 @@ pub struct Registrar {
     cargo: Option<(CargoOf, CargoMut)>,
     comrades: Option<Together>,
     foes: Vec<Foes>,
+    attack_bars: Vec<fn(&World, u32, u32) -> Option<u16>>,
     logout_bars: Vec<fn(&World, u32) -> Option<u16>>,
     gainers: Option<Gainers>,
     gm_level: Option<GmLevel>,
@@ -538,6 +539,12 @@ impl Registrar {
         self.foes.push(foes);
     }
 
+    /// `barred` says why the character `by` may not attack its foe `target` now, if it may
+    /// not: the code its attack is refused with.
+    pub fn bars_attack(&mut self, barred: fn(&World, by: u32, target: u32) -> Option<u16>) {
+        self.attack_bars.push(barred);
+    }
+
     /// `barred` says why the character `uid` may not log out now, if it may not: the
     /// code its request is refused with.
     pub fn bars_logout(&mut self, barred: fn(&World, uid: u32) -> Option<u16>) {
@@ -911,6 +918,13 @@ impl World {
     /// ([`RefData::is_battlefield`](crate::refdata::RefData::is_battlefield)).
     pub fn foes(&self, a: u32, b: u32) -> bool {
         a != b && self.registrar().foes.iter().any(|foes| foes(self, a, b))
+    }
+
+    /// Why the character `by` may not attack its foe `target` now, if a module minds
+    /// ([`Registrar::bars_attack`]).
+    pub(crate) fn attack_barred(&self, by: u32, target: u32) -> Option<u16> {
+        let mut bars = self.registrar().attack_bars.iter();
+        bars.find_map(|barred| barred(self, by, target))
     }
 
     /// Why the character `uid` may not log out now, if a module minds

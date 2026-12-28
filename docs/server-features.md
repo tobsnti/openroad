@@ -337,7 +337,9 @@ Who is an enemy of whom is asked of the world too: `r.foes(foes)` and `world.foe
 several modules one is enough: the capes make enemies (`server/src/features/capes/mod.rs`), and so
 do the job suits, a thief's of a trader's and a hunter's (`server/src/features/jobs/rival.rs`).
 Whether two enemies may fight where they stand is a matter of the regions of both:
-`world.refdata().is_battlefield(region)`.
+`world.refdata().is_battlefield(region)`. A module that spares an enemy all the same says so with
+`r.bars_attack(barred)`, which gives the code the attack is refused with, as the jobs do for a
+trader on a safe trade (`server/src/features/jobs/safe_trade.rs`).
 
 A module that keeps a character in the game says so with `r.bars_logout(barred)`, which gives the
 code its logout is refused with, as the capes and the job suits do in a fight.

@@ -9,8 +9,8 @@ use crate::features::testing::fight::{
     add_robbers, armed, attack, lair, HUNTER, THIEF, THIEF_OF_EUROPE,
 };
 use crate::features::testing::scene::TRADE_GOOD;
-use crate::features::testing::transport::{add_transport, transport_is_out, SUITS};
-use crate::features::testing::{character, record, row, send, shard, steps, REGION};
+use crate::features::testing::transport::{add_trade_good, add_transport, transport_is_out, SUITS};
+use crate::features::testing::{character, record, send, shard, steps, REGION};
 use crate::outfit::SUIT_SLOT;
 use crate::store::Item;
 use crate::tick::STEPS_PER_SECOND;
@@ -35,9 +35,7 @@ fn caravan(
     let mut refdata = lair("", "0");
     add_robbers(&mut refdata);
     add_transport(&mut refdata, "99");
-    let good = TRADE_GOOD.to_string();
-    let good = [(1, &*good), (9, "3"), (10, "3"), (11, "8"), (12, "1")];
-    refdata.add_items(&row(161, &good)).unwrap();
+    add_trade_good(&mut refdata);
     refdata.add_regions(&format!("{REGION}{land}"));
     let mut trader = armed(hero());
     trader.equipment.push(Item::one(SUIT_SLOT, suit));

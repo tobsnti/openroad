@@ -3,7 +3,8 @@
 //! trader sells goods, carries more or none, or takes off its suit. And everybody is told how
 //! many stars the goods on its transport have (0x30E8) [F OpenVSRO, e404152d5].
 //!
-//! What it is good for, that no thief may attack such a trader, is not there yet.
+//! Meanwhile no thief may attack the trader, nor the trader a thief. The robbers among the
+//! monsters do not care.
 //!
 //! **Stated deviation:** a day ends at midnight in UTC, in the original where its server stands.
 
@@ -22,6 +23,8 @@ use crate::world::World;
 
 /// How many a trader may have on a day [V Shard, _RefShardContentConfig.Value].
 const MOST: u8 = 8;
+const TRADES_SAFELY: u16 = 0x3024;
+const NO_FOE: u16 = 0x3006;
 /// The answer to the selection of a trader names [`MOST`] behind this.
 const COUNTED: u8 = 0;
 
@@ -36,6 +39,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.on_enter(resume);
     r.on_talk_end(begin);
     r.on_trade(|world, uid, _| end(world, uid));
+    r.bars_attack(barred);
 }
 
 /// How many stars the goods of each character had when it was told so last, by its unique id.
@@ -94,6 +98,16 @@ fn weigh(world: &mut World) {
 fn look(world: &World, uid: u32, shown: &mut SpawnedEntity) {
     if let SpawnKind::Player { bytes, .. } = &mut shown.kind {
         bytes.trade_stage = stars(world, uid);
+    }
+}
+
+/// A trader on a safe trade and a thief leave each other alone.
+fn barred(world: &World, by: u32, target: u32) -> Option<u16> {
+    let is_safe = |uid| of_trader(world, uid).is_some_and(|safe| safe.on) && stars(world, uid) == 1;
+    if is_safe(target) {
+        Some(TRADES_SAFELY)
+    } else {
+        is_safe(by).then_some(NO_FOE)
     }
 }
 
@@ -182,4 +196,19 @@ fn trades(world: &World, npc: u32) -> bool {
 fn send(world: &mut World, uid: u32, news: Packet) {
     let player = world.player(uid).expect("who trades is in the game");
     world.send(player.session, news);
+}
+
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+
+    /// The trader `uid` begins its first safe trade of the day.
+    pub(crate) fn trades_safely(world: &mut World, uid: u32) {
+        let safe = SafeTrade {
+            on: true,
+            begun: 1,
+            day: today(),
+        };
+        settle(world, uid, safe, safe_trade::BEGINS);
+    }
 }

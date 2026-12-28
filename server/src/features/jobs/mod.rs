@@ -18,7 +18,7 @@ use packets::agent::entity_spawn::{SpawnKind, SpawnedEntity};
 use packets::agent::job::{job_error, Job, JobProgress};
 
 #[cfg(test)]
-pub(crate) use experience::testing::has_job;
+pub(crate) use {experience::testing::has_job, safe_trade::testing::trades_safely};
 
 use self::safe_trade::SafeTrade;
 use super::inventory::api::tell_gold;
