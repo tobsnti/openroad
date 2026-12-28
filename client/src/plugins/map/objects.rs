@@ -133,10 +133,9 @@ impl SroAnimationClips {
         (ban_id, ban): (AssetId<BanAsset>, &BanAsset),
         (skeleton_id, skeleton): (AssetId<BskAsset>, &BskAsset),
     ) -> Handle<AnimationClip> {
-        self.0
-            .entry((ban_id, skeleton_id))
-            .or_insert_with(|| clips.add(ban.to_animation_clip(skeleton)))
-            .clone()
+        let clip = clips.add(ban.to_animation_clip(skeleton));
+        self.0.insert((ban_id, skeleton_id), clip.clone());
+        clip
     }
 }
 

@@ -159,7 +159,6 @@ pub fn bone_target_id(
 ) -> AnimationTargetId {
     let mut entity_path_parts = vec![bone_name.to_string()];
     add_parent_bones(parent_bones, &mut entity_path_parts, &bone_name.to_string());
-    entity_path_parts.reverse();
     let parts = entity_path_parts
         .iter()
         .map(|bone| Name::from(bone.clone()))

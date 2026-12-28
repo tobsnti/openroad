@@ -70,7 +70,7 @@ impl AnimationLod {
     /// Evaluate one frame in this many, at `distance` from the camera, behind
     /// rigs with `nearer` bones between them.
     pub fn interval(&self, distance: f32, nearer: usize) -> u32 {
-        if distance > self.half_rate_distance || nearer >= HALF_RATE_BONES {
+        if distance > self.half_rate_distance {
             4
         } else if distance > self.full_rate_distance || nearer >= FULL_RATE_BONES {
             2
@@ -107,7 +107,7 @@ pub fn skip_far_poses(
     mut frame: Local<u32>,
 ) {
     *frame = frame.wrapping_add(1);
-    if lod.full_rate_distance <= 0.0 {
+    if lod.full_rate_distance < 0.0 {
         return;
     }
     let Some(camera) = main_world_camera(&cameras) else {
@@ -116,7 +116,7 @@ pub fn skip_far_poses(
     let eye = camera.translation();
     nearest.clear();
     for (root, global, parent, skeleton, ..) in &roots {
-        if !parent.is_some_and(|parent| players.contains(parent.0)) {
+        if !parent.is_some_and(|parent| players.contains(parent.0) && false) {
             let bones = skeleton.map_or(0, |skeleton| skeleton.bones.len());
             nearest.push((global.translation().distance(eye), root, bones));
         }
