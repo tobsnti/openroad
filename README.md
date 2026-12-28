@@ -7,20 +7,22 @@ and a server of its own to play on.
   <a href="https://github.com/tobsnti/openroad/tree/media#readme"><img src="https://raw.githubusercontent.com/tobsnti/openroad/media/gameplay.webp" alt="OpenRoad in play" width="800"></a>
 </p>
 <p align="center">
-  <a href="https://github.com/tobsnti/openroad/tree/media#readme"><b>Watch the film, scene by scene</b></a> ·
+  <a href="https://github.com/tobsnti/openroad/tree/media#readme"><b>Watch it scene by scene, with sound and music</b></a> ·
   <a href="https://github.com/tobsnti/openroad/raw/media/gameplay.mp4">Download it</a> ·
   <a href="CHANGELOG.md">What is new</a>
 </p>
 
 | | | |
 |---|---|---|
-| ![Jangan at dusk](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/jangan.jpg) | ![Creating a character](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/character.jpg) | ![A quest](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/quest.jpg) |
-| ![A new level](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/level-up.jpg) | ![Yetis in the snow](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/yetis.jpg) | ![Rain](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/rain.jpg) |
+| ![Red against blue, 150 on each side](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/battle.jpg) | ![Three hundred players in the palace court](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/crowd.jpg) | ![Jangan at dusk](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/jangan.jpg) |
+| ![Creating a character](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/character.jpg) | ![A new level](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/level-up.jpg) | ![Robbers fall upon a transport](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/robbers.jpg) |
+| ![Yetis in the snow](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/yetis.jpg) | ![A quest](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/quest.jpg) | ![Rain](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/rain.jpg) |
 
-Everything in the film is this client on this server, recorded in play. The art comes out
-of the player's own PK2 files; none of it is in the source. Film and pictures are renewed
-with every merge to `main`, and [the `media` branch](https://github.com/tobsnti/openroad/tree/media)
-names the commit they show.
+Everything in the film is this client on this server, recorded in play with its own sound, up
+to a battle of three hundred. The players of a crowd are bots: they log in over the network,
+like a client. The art and the music come out of the player's own PK2 files; none of it is in
+the source. Film and pictures are renewed with every merge to `main`, and
+[the `media` branch](https://github.com/tobsnti/openroad/tree/media) names the commit they show.
 
 ## What works today
 
