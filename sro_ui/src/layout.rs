@@ -29,8 +29,13 @@
 //!   art, and `mid` between them. Its text is in the middle, whatever the
 //!   data says [F OpenVSRO, e404152d5: `CIFBarWnd::OnCreate`].
 //! - **Tiles.** `CIFNormalTile` repeats its art instead of stretching it.
-//! - **Buttons.** A `CIFButton` gets its state images, found next to its
-//!   base image by name ending ([`crate::skin`]).
+//! - **Gauges.** A `CIFGauge` crops its art to how full it is
+//!   ([`crate::gauge`]).
+//! - **Slot grids.** A `CIFLattice`'s prefix names cell images, not a
+//!   frame ([`crate::lattice`]).
+//! - **Buttons.** The button family (`CIFButton`, `CIFCheckBox`, …) becomes
+//!   its `bevy_ui_widgets` widget ([`crate::widget`]) with its state images,
+//!   found next to its base image by name ending ([`crate::skin`]).
 //! - **Atlas cut-outs.** `UV_LT`/`UV_RB` other than the full `0,0`-`1,1`
 //!   select a sub-rect of the art; it is converted to pixels once the image's
 //!   size is known.
@@ -56,17 +61,21 @@
 use std::collections::HashMap;
 
 use bevy::prelude::*;
+use sro_layout::kind::{kind_of, Kind};
 use sro_layout::resinfo::{Element, InterfaceText, Section, Value};
 use sro_layout::tree::{self, CtlKey, IRect, LayoutNode};
 
+use crate::gauge::{fill_gauges, insert_gauge};
+use crate::lattice::{resolve_layout_lattices, LayoutLattice, CELL_PIECES};
 use crate::loader::InterfaceTextAsset;
 use crate::node::{abs_node, quarter_turned, text_px};
 use crate::properties::Properties;
-use crate::skin::{drawable, update_image_button_visuals, ImageButtonStyle};
+use crate::skin::{drawable, update_image_button_visuals};
 use crate::strings::UiStrings;
+use crate::widget::insert_widget;
 
 /// Registers the layout cache, the systems that finish art-size-dependent
-/// controls (atlas cut-outs and frames) once their images have loaded, and
+/// controls (atlas cut-outs, frames, slot grids) once their images have loaded, and
 /// the one system that shows each button's state image, in every scene.
 pub struct HudLayoutPlugin;
 
@@ -77,6 +86,8 @@ impl Plugin for HudLayoutPlugin {
             (
                 resolve_layout_art,
                 resolve_layout_frames,
+                resolve_layout_lattices,
+                fill_gauges,
                 update_image_button_visuals,
             ),
         );
@@ -366,6 +377,9 @@ pub fn spawn_node(
     let is_label = art == Art::None;
     let is_bar = node.class == BAR_CLASS;
     let is_frame = matches!(art, Art::Frame { .. }) && !is_bar;
+    let mut widget_art = None;
+    // `Style` 1 (2 of the 63) stretches its art [U]: drawn as an image for now
+    let is_gauge = kind_of(&node.class) == Some(Kind::Gauge) && node.style == 0;
     match art {
         Art::None => {}
         Art::Image { path, .. } if is_a(node, "CIFBarWnd") => {
@@ -373,6 +387,9 @@ pub fn spawn_node(
             let pieces =
                 ["left", "mid", "right"].map(|p| asset_server.load(format!("{stem}{p}.ddj")));
             entity.with_children(|bar| spawn_bar(bar, pieces));
+        }
+        Art::Image { path, .. } if is_gauge => {
+            insert_gauge(&mut entity, asset_server.load(&path), art_sized, s);
         }
         Art::Image { path, tiled } => {
             let image_mode = if tiled {
@@ -392,12 +409,7 @@ pub fn spawn_node(
                 visual_box: VisualBox::BorderBox,
                 ..default()
             });
-            if is_a(node, "CIFButton") {
-                if let Some(style) = ImageButtonStyle::from_base(asset_server, &path, image.clone())
-                {
-                    entity.insert(style);
-                }
-            }
+            widget_art = Some((path.clone(), image.clone()));
             let cut = node.uv.map(|[lt, rb]| (Vec2::from(lt), Vec2::from(rb)));
             if cut.is_some() || art_sized {
                 entity.insert(LayoutArt {
@@ -435,6 +447,13 @@ pub fn spawn_node(
                 });
             });
         }
+        Art::Frame { prefix } if node.class == "CIFLattice" => {
+            entity.insert(LayoutLattice {
+                pieces: CELL_PIECES.map(|p| asset_server.load(format!("{prefix}{p}.ddj"))),
+                size: IVec2::new(node.rect.w, node.rect.h),
+                scale: s,
+            });
+        }
         Art::Frame { prefix } => {
             let turns_sides = is_a(node, "CIFStretchWnd");
             let pieces = if turns_sides {
@@ -449,6 +468,12 @@ pub fn spawn_node(
                 scale: s,
             });
         }
+    }
+    if let Some(kind) = kind_of(&node.class) {
+        let art = widget_art
+            .as_ref()
+            .map(|(path, image)| (path.as_str(), image));
+        insert_widget(&mut entity, asset_server, kind, art);
     }
 
     // A frame's `Text` (the party sub-frame's `UIIT_STT_PARTY_INFO`) is a

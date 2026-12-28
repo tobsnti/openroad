@@ -11,6 +11,9 @@ use thiserror::Error;
 
 use crate::tree::{Art, IRect, LayoutDoc};
 
+/// `assets/ui/class_layouts.tsv`, built into the program.
+pub const CLASS_LAYOUTS: &str = include_str!("../../assets/ui/class_layouts.tsv");
+
 /// The windows `ginterface.txt` declares, after the `#ifdef` pass.
 #[derive(Debug)]
 pub struct Register {
@@ -133,7 +136,7 @@ mod test {
     use crate::preprocess::Defines;
     use crate::read_resinfo;
 
-    const TABLE: &str = include_str!("../../assets/ui/class_layouts.tsv");
+    const TABLE: &str = CLASS_LAYOUTS;
 
     fn block(name: &str, class: &str, rect: &str, ddj: &str, text: &str) -> String {
         format!(

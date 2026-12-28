@@ -10,7 +10,7 @@ use bevy::asset::HandleTemplate;
 use bevy::log::warn_once;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::{InteractionDisabled, Pressed};
+use bevy::ui::{Checked, InteractionDisabled, Pressed};
 
 /// Image handles for the four visual states of an image button.
 ///
@@ -39,6 +39,12 @@ pub(crate) fn drawable<'a>(images: &'a Assets<Image>, handle: &Handle<Image>) ->
     let image = images.get(handle)?;
     (image.texture_descriptor.label != Some(MISSING)).then_some(image)
 }
+
+/// The image of a ticked box: `com_checkbutton_on.ddj` next to the data's
+/// `com_checkbutton_off.ddj`. While the box is [`Checked`], it takes the
+/// place of `normal`, also for a state without its own image.
+#[derive(Component, Clone)]
+pub struct CheckedImage(pub Handle<Image>);
 
 /// The name endings of a button's states, next to its base image.
 pub const BUTTON_STATES: [&str; 3] = ["_focus", "_press", "_disable"];
@@ -69,19 +75,25 @@ pub fn update_image_button_visuals(
         &Hovered,
         Has<Pressed>,
         Has<InteractionDisabled>,
+        Has<Checked>,
         &ImageButtonStyle,
+        Option<&CheckedImage>,
         &mut ImageNode,
     )>,
 ) {
-    for (hovered, pressed, disabled, style, mut image) in query.iter_mut() {
+    for (hovered, pressed, disabled, checked, style, on, mut image) in query.iter_mut() {
+        let base = match on {
+            Some(on) if checked && drawable(&images, &on.0).is_some() => &on.0,
+            _ => &style.normal,
+        };
         let mut target = match (disabled, pressed, hovered.get()) {
             (true, _, _) => disabled_art(style),
             (_, true, _) => &style.press,
             (_, _, true) => &style.hover,
-            _ => &style.normal,
+            _ => base,
         };
         if drawable(&images, target).is_none() {
-            target = &style.normal;
+            target = base;
         }
         if image.image != *target {
             image.image = target.clone();

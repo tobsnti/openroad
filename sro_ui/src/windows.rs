@@ -1,0 +1,352 @@
+//! The one window service (KONZEPT/06 §6.2.5): `add_window::<W>()` names a
+//! window and its layout, `Windows` opens and closes it.
+//!
+//! Idea: a window is built from data alone. Opening asks for its layout file
+//! (and for `ginterface.txt`, where the register gives a class its place), and
+//! once both are loaded one system builds it with [`spawn_window`], tags its
+//! controls for `UiCommand` and marks the root [`WindowRoot`]. The order of the
+//! windows, their remembered places and Esc stay with the client's services,
+//! which hang on to that root; sro_ui does not know them.
+
+use std::collections::{HashMap, HashSet};
+use std::marker::PhantomData;
+
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+use sro_layout::register::{read_class_layouts, Register, CLASS_LAYOUTS};
+use sro_layout::tree::{IRect, LayoutDoc, LayoutWindow};
+
+use crate::bind::{LayoutRef, WindowSpec};
+use crate::build::spawn_window;
+use crate::command::{tag_controls, WindowId};
+use crate::layout::HudLayouts;
+use crate::loader::InterfaceTextAsset;
+use crate::strings::UiStrings;
+
+/// The register of the original's windows.
+const REGISTER_FILE: &str = "ginterface.txt";
+
+/// The original's design space: 2,211 of the 2,312 `.2dt` records lie in it
+/// (KONZEPT/06 §6.2.4, A5b §2.2). A window with no place of its own stands in
+/// its middle.
+const DESIGN_SPACE: (i32, i32) = (1024, 768);
+
+/// The root of a window the service built.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowRoot(pub WindowId);
+
+/// The font and scale windows are built with; the client sets them.
+#[derive(Resource, Debug, Clone)]
+pub struct WindowLook {
+    pub font: TextFont,
+    pub scale: f32,
+}
+
+impl Default for WindowLook {
+    fn default() -> Self {
+        Self {
+            font: TextFont::default(),
+            scale: 1.0,
+        }
+    }
+}
+
+/// The windows that can be opened, by name.
+#[derive(Resource, Default)]
+pub struct WindowRegister(HashMap<WindowId, LayoutRef>);
+
+/// Which windows are wanted open, and the root of each one built.
+#[derive(Resource, Default)]
+pub struct WindowStack {
+    wanted: HashSet<WindowId>,
+    built: HashMap<WindowId, Entity>,
+}
+
+#[derive(SystemParam)]
+pub struct Windows<'w> {
+    register: Res<'w, WindowRegister>,
+    stack: ResMut<'w, WindowStack>,
+}
+
+impl Windows<'_> {
+    /// Opens a registered window; it is built once its layout is loaded.
+    pub fn open(&mut self, id: WindowId) {
+        if self.register.0.contains_key(&id) {
+            self.stack.wanted.insert(id);
+        } else {
+            warn!("window {:?} is not registered", id.0);
+        }
+    }
+
+    pub fn close(&mut self, id: WindowId) {
+        self.stack.wanted.remove(&id);
+    }
+
+    pub fn toggle(&mut self, id: WindowId) {
+        if self.is_open(id) {
+            self.close(id);
+        } else {
+            self.open(id);
+        }
+    }
+
+    /// Whether the window is wanted open (built or still loading).
+    pub fn is_open(&self, id: WindowId) -> bool {
+        self.stack.wanted.contains(&id)
+    }
+}
+
+pub trait UiAppExt {
+    /// Registers window `W` with the window service.
+    fn add_window<W: WindowSpec>(&mut self) -> &mut Self;
+}
+
+impl UiAppExt for App {
+    fn add_window<W: WindowSpec>(&mut self) -> &mut Self {
+        let mut register = self.world_mut().resource_mut::<WindowRegister>();
+        register.0.insert(W::ID, W::LAYOUT);
+        self
+    }
+}
+
+/// The resource a window's text keys are looked up in (the client's tables).
+pub trait UiStringsSource: Resource {
+    fn ui_strings(&self) -> &dyn UiStrings;
+}
+
+/// The window service; `S` holds the client's text table.
+pub struct WindowServicePlugin<S>(PhantomData<S>);
+
+impl<S> Default for WindowServicePlugin<S> {
+    fn default() -> Self {
+        Self(PhantomData)
+    }
+}
+
+impl<S: UiStringsSource> Plugin for WindowServicePlugin<S> {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<WindowRegister>()
+            .init_resource::<WindowStack>()
+            .init_resource::<WindowLook>()
+            .add_systems(Update, (close_windows, build_windows::<S>).chain());
+    }
+}
+
+/// Where a window stands: the register's place when it has one (61 of its 90
+/// blocks say `0,0`, "placed by the window service"), else its own section's,
+/// else the middle of the design space. The size is the section's.
+pub fn place(register: Option<IRect>, section: IRect) -> IRect {
+    let set = |r: &IRect| (r.x, r.y) != (0, 0);
+    let (x, y) = match (register.filter(set), set(&section)) {
+        (Some(r), _) => (r.x, r.y),
+        (None, true) => (section.x, section.y),
+        (None, false) => (
+            (DESIGN_SPACE.0 - section.w) / 2,
+            (DESIGN_SPACE.1 - section.h) / 2,
+        ),
+    };
+    IRect { x, y, ..section }
+}
+
+/// The file and section of a layout, and the class whose register place counts.
+fn resolve(layout: LayoutRef) -> Option<(String, String, Option<&'static str>)> {
+    match layout {
+        LayoutRef::File { file, section } => Some((file.into(), section.into(), None)),
+        LayoutRef::Class(class) => {
+            let rows = read_class_layouts(CLASS_LAYOUTS).ok()?;
+            let row = rows.into_iter().find(|row| row.class == class)?;
+            Some((row.file?, row.section?, Some(class)))
+        }
+    }
+}
+
+fn close_windows(mut stack: ResMut<WindowStack>, mut commands: Commands) {
+    let WindowStack { wanted, built } = &mut *stack;
+    built.retain(|id, root| {
+        let keep = wanted.contains(id);
+        if !keep {
+            commands.entity(*root).despawn();
+        }
+        keep
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_windows<S: UiStringsSource>(
+    mut stack: ResMut<WindowStack>,
+    register: Res<WindowRegister>,
+    mut layouts: ResMut<HudLayouts>,
+    texts: Res<Assets<InterfaceTextAsset>>,
+    asset_server: Res<AssetServer>,
+    strings: Res<S>,
+    look: Res<WindowLook>,
+    mut commands: Commands,
+) {
+    let waiting: Vec<WindowId> = (stack.wanted.iter())
+        .filter(|id| !stack.built.contains_key(*id))
+        .copied()
+        .collect();
+    for id in waiting {
+        let Some((file, section, class)) = resolve(register.0[&id]) else {
+            warn!("window {:?}: its layout is not in class_layouts.tsv", id.0);
+            stack.wanted.remove(&id);
+            continue;
+        };
+        layouts.request(&asset_server, &file);
+        if class.is_some() {
+            layouts.request(&asset_server, REGISTER_FILE);
+        }
+        let failed = |f: &str| layouts.failed(f, &asset_server);
+        if failed(&file) || (class.is_some() && failed(REGISTER_FILE)) {
+            warn!("window {:?}: {file} or {REGISTER_FILE} did not load", id.0);
+            stack.wanted.remove(&id);
+            continue;
+        }
+        let Some(text) = layouts.get(&file, &texts) else {
+            continue;
+        };
+        let register_place = match class {
+            None => None,
+            Some(class) => {
+                let Some(ginterface) = layouts.get(REGISTER_FILE, &texts) else {
+                    continue;
+                };
+                let doc = LayoutDoc::from_resinfo(REGISTER_FILE, ginterface);
+                let entries = Register::from_doc(&doc).entries;
+                entries
+                    .into_iter()
+                    .find(|e| e.class == class)
+                    .map(|e| e.rect)
+            }
+        };
+        let doc = LayoutDoc::from_resinfo(&file, text);
+        let Some(window) = doc.windows.into_iter().find(|w| w.section == section) else {
+            warn!("window {:?}: {file} has no section {section}", id.0);
+            stack.wanted.remove(&id);
+            continue;
+        };
+        let window = LayoutWindow {
+            rect: place(register_place, window.rect),
+            ..window
+        };
+        let (root, controls) = spawn_window(
+            &mut commands,
+            &asset_server,
+            strings.ui_strings(),
+            &look.font,
+            &window,
+            look.scale,
+        );
+        tag_controls(&mut commands, id, &controls);
+        commands.entity(root).insert(WindowRoot(id));
+        stack.built.insert(id, root);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+
+    use super::*;
+
+    fn rect(x: i32, y: i32, w: i32, h: i32) -> IRect {
+        IRect { x, y, w, h }
+    }
+
+    /// The register's place first, then the section's, then the middle; the
+    /// size is always the section's.
+    #[test]
+    fn a_window_stands_where_the_data_puts_it() {
+        let section = rect(0, 0, 254, 361);
+        assert_eq!(
+            place(Some(rect(200, 150, 363, 363)), section),
+            rect(200, 150, 254, 361)
+        );
+        let own = rect(40, 30, 254, 361);
+        assert_eq!(place(Some(rect(0, 0, 363, 363)), own), own);
+        assert_eq!(place(None, own), own);
+        assert_eq!(place(None, section), rect(385, 203, 254, 361));
+    }
+
+    /// A class layout resolves through class_layouts.tsv.
+    #[test]
+    fn a_class_finds_its_file_and_section() {
+        assert_eq!(
+            resolve(LayoutRef::Class("CCountBox")),
+            Some(("ifbattery.txt".into(), "Create".into(), Some("CCountBox")))
+        );
+        assert_eq!(resolve(LayoutRef::Class("CNoSuchWindow")), None);
+    }
+
+    #[derive(Resource, Default)]
+    struct NoStrings;
+
+    impl UiStrings for NoStrings {
+        fn get(&self, _: &str) -> Option<&str> {
+            None
+        }
+    }
+
+    impl UiStringsSource for NoStrings {
+        fn ui_strings(&self) -> &dyn UiStrings {
+            self
+        }
+    }
+
+    struct Trade;
+
+    #[derive(Resource)]
+    struct TradeState;
+
+    impl WindowSpec for Trade {
+        const ID: WindowId = WindowId("exchange");
+        const LAYOUT: LayoutRef = LayoutRef::File {
+            file: "ifexchange.txt",
+            section: "Create",
+        };
+        type Zustand = TradeState;
+        fn bind(_: &TradeState, _: &mut crate::bind::Bind) {}
+    }
+
+    fn open(app: &mut App, f: impl Fn(&mut Windows) + Send + Sync + 'static) {
+        app.world_mut()
+            .run_system_once(move |mut windows: Windows| f(&mut windows))
+            .unwrap();
+    }
+
+    /// Open, toggle and close a registered window; an unknown one is not opened.
+    #[test]
+    fn a_registered_window_opens_and_closes() {
+        let mut app = App::new();
+        app.add_plugins(WindowServicePlugin::<NoStrings>::default())
+            .add_window::<Trade>();
+        let is_open = |app: &mut App, id| {
+            app.world_mut()
+                .run_system_once(move |windows: Windows| windows.is_open(id))
+                .unwrap()
+        };
+        open(&mut app, |w| w.open(Trade::ID));
+        assert!(is_open(&mut app, Trade::ID));
+        open(&mut app, |w| w.toggle(Trade::ID));
+        assert!(!is_open(&mut app, Trade::ID));
+        open(&mut app, |w| w.toggle(Trade::ID));
+        open(&mut app, |w| w.close(Trade::ID));
+        assert!(!is_open(&mut app, Trade::ID));
+        open(&mut app, |w| w.open(WindowId("party")));
+        assert!(!is_open(&mut app, WindowId("party")));
+    }
+
+    /// A built window goes when it is closed.
+    #[test]
+    fn closing_despawns_the_root() {
+        let mut app = App::new();
+        app.init_resource::<WindowStack>()
+            .add_systems(Update, close_windows);
+        let root = app.world_mut().spawn(WindowRoot(Trade::ID)).id();
+        let mut stack = app.world_mut().resource_mut::<WindowStack>();
+        stack.built.insert(Trade::ID, root);
+        app.update();
+        assert!(app.world().get_entity(root).is_err());
+        assert!(app.world().resource::<WindowStack>().built.is_empty());
+    }
+}
