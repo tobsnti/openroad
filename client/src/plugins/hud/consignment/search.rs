@@ -9,13 +9,12 @@ use sro_textdata::itemkinds::ItemKindRow;
 
 use super::boxes::Question;
 use super::model::Consignment;
-use super::ui::{button, enable, shown_if, ConsignmentWindow, Rest, SMALL_FONT_SIZE};
+use super::ui::{button, enable, shown_if, small_font, ConsignmentWindow, Rest};
 use crate::plugins::hud::chat::input::prefill_whisper_input;
 use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::chat::ui::ChatInputBox;
 use crate::plugins::hud::combo_box::{spawn_combo_box, ComboBox};
 use crate::plugins::hud::page_strip::{PageStrip, TurnTo};
-use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::textdata::Tables;
 
@@ -83,11 +82,7 @@ pub fn bind(
             if let Some(field) = field {
                 entity.insert(Field(field));
                 let size = (FIELDS[field].1, FIELD_HEIGHT);
-                let font = TextFont {
-                    font_size: FontSize::Px(text_px(SMALL_FONT_SIZE, hud_scale())),
-                    ..font.clone()
-                };
-                spawn_combo_box(commands, asset_server, font, control, size);
+                spawn_combo_box(commands, asset_server, small_font(font), control, size);
             }
         }
         _ => {}

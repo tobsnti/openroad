@@ -31,14 +31,16 @@ use std::panic::Location;
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use bevy::text::LineHeight;
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::Button;
 use sro_ui::node::quarter_turned;
 pub use sro_ui::node::{abs_node, scaled};
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::hud::layer;
-use crate::plugins::hud::scale::text_px;
+use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::window_order::raise_by_title_bar;
 use crate::plugins::hud::window_positions::{record_dragged_window, Stand};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
@@ -183,6 +185,38 @@ pub fn tiles(
         stretch_value: s,
     };
     art_piece(asset_server.load(path), tiled, rect, s)
+}
+
+/// One line of text in the box of its control: in the font that `FontIndex` of
+/// the layout names, and as high as the box, so that it stands in its middle.
+///
+/// A line longer than its box stands over, as in the original. One that may
+/// not wrap is as wide as its words, where nothing can centre it or set it to
+/// the right; such a line gets room to stand over instead.
+pub(crate) fn text_line(
+    fonts: &FontAssets,
+    font_index: usize,
+    justify: Justify,
+    rect: (f32, f32, f32, f32),
+) -> impl Bundle {
+    let s = hud_scale();
+    let (x, y, w, h) = rect;
+    let (layout, rect) = match justify {
+        Justify::Left => (TextLayout::no_wrap(), rect),
+        Justify::Right => (TextLayout::justify(justify), (x - w, y, 2.0 * w, h)),
+        _ => (TextLayout::justify(justify), (x - w, y, 3.0 * w, h)),
+    };
+    (
+        TextFont {
+            font: fonts.two.clone().into(),
+            font_size: FontSize::Px(text_px(font_index_px(font_index), s)),
+            ..default()
+        },
+        LineHeight::Px(h * s),
+        layout,
+        abs_node(rect, s),
+        Pickable::IGNORE,
+    )
 }
 
 /// The ground of the original's boxes over `rect`.
@@ -480,7 +514,7 @@ pub fn spawn_game_window_with(
                         Text::new(title.to_string()),
                         TextFont {
                             font: fonts.two.clone().into(),
-                            font_size: FontSize::Px(text_px(8.5, s)),
+                            font_size: FontSize::Px(text_px(font_index_px(0), s)),
                             ..default()
                         },
                         TextColor(TITLE_COLOR),
