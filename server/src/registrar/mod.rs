@@ -457,8 +457,8 @@ impl Registrar {
     }
 
     /// Calls `hook` with the unique id of a character that sells trade goods, and with how
-    /// much more than they cost it gets for them, 0 for less. It has the gold by then, and
-    /// the goods still lie where they were.
+    /// much more than they cost they bring, 0 for less. What its party adds to that counts
+    /// too. The gold is paid by then, and the goods still lie where they were.
     pub fn on_trade(&mut self, hook: fn(&mut World, uid: u32, gold: u64)) {
         self.trades.push(hook);
     }
