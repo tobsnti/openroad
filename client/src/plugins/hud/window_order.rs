@@ -12,6 +12,7 @@
 
 use bevy::prelude::*;
 use bevy::ui::UiSystems;
+use sro_ui::windows::WindowRoot;
 
 use crate::plugins::hud::game_window::{ChromeDragTarget, WindowAnchor};
 use crate::plugins::hud::inventory::ui::InventoryRoot;
@@ -38,7 +39,21 @@ impl Plugin for WindowOrderPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<WindowOrder>()
             .add_message::<WindowToggled>()
+            .add_observer(anchor_service_window)
             .add_systems(PostUpdate, order_windows.before(UiSystems::Stack));
+    }
+}
+
+/// A window the window service built takes its place in the order by its name.
+fn anchor_service_window(
+    add: On<Add, WindowRoot>,
+    roots: Query<&WindowRoot>,
+    mut commands: Commands,
+) {
+    if let Ok(WindowRoot(id)) = roots.get(add.entity) {
+        commands
+            .entity(add.entity)
+            .insert(WindowAnchor::named(id.0));
     }
 }
 

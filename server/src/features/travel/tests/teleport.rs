@@ -125,6 +125,45 @@ fn a_teleport_reloads_the_character_at_the_destination_under_a_new_uid() {
     assert_eq!((moved.region, moved.x, moved.z), (REGION + 2, 100.0, 100.0));
 }
 
+/// A place given past the region's east edge (2,000 of 1,920) is the place 80
+/// units into the next region: so 0x34B5 and the record name it, the client
+/// takes the spawn, and a walk it asks for there is answered.
+#[test]
+fn a_teleport_past_the_regions_edge_lands_in_the_next_region() {
+    let (mut world, cast) = world(vec![hero()]);
+    let (s, hero) = cast[0];
+    let past = Position {
+        region: REGION,
+        x: 2000.0,
+        y: 0.0,
+        z: 100.0,
+        heading: 0,
+    };
+    assert!(start(&mut world, hero, past));
+    let left = frames(&mut world, s);
+    assert_eq!(&left.last().unwrap().1[..], &(REGION + 1).to_le_bytes());
+
+    world.receive(s, 0x34B6, Bytes::new());
+    let loaded = frames(&mut world, s);
+    let Some(Phase::Joining { uid: again, .. }) = world.phase(s) else {
+        panic!("the client loads the world");
+    };
+    let info = parse_character_info(&loaded[1].1, Some(again), &NoItems);
+    let at = info.spawn.map(|p| (p.region, p.x, p.z));
+    assert_eq!(at, Some((REGION + 1, 80.0, 100.0)));
+
+    world.receive(s, 0x3012, Bytes::new());
+    frames(&mut world, s);
+    let walk = MovementRequest::ToLocation {
+        region: REGION + 1,
+        x: 120,
+        y: 0,
+        z: 100,
+    };
+    send(&mut world, s, walk);
+    assert!(opcodes(&frames(&mut world, s)).contains(&0xB021));
+}
+
 /// Hero runs at a Mangnyang 400 units away when it leaves, and its client
 /// takes a second to reset: Hero is not carried off on the way to its target,
 /// and its client is told nothing more of the attack.
