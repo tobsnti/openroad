@@ -10,7 +10,7 @@ use packets::agent::job::{
     safe_trade, Job, JobAliasRequest, JobAliasResponse, JobHistoryRequest, JobHistoryResponse,
     JobJoinRequest, JobJoinResponse, JobLeaveRequest, JobLeaveResponse, JobProgress,
     JobProgressUpdate, JobRankingRequest, JobRankingResponse, SafeTradeUpdate, TradeStageUpdate,
-    JOB_ALIAS_CHECK, JOB_ALIAS_TAKE, JOB_RANKING_LEVEL,
+    JOB_ALIAS_CHECK, JOB_ALIAS_TAKE,
 };
 
 use crate::assets::textdata::job::{rank_name_key, JobType, RankNameSet};
@@ -36,8 +36,8 @@ pub enum JobAction {
     CheckAlias { npc: u32, alias: String },
     /// 0x70E3.
     TakeAlias { npc: u32, alias: String },
-    /// 0x70E4.
-    AskRanking { npc: u32, job: Job },
+    /// 0x70E4, with the `kind` of list.
+    AskRanking { npc: u32, job: Job, kind: u8 },
     /// 0x70E6.
     AskFormerJobs { npc: u32 },
 }
@@ -103,10 +103,10 @@ fn send_actions(mut actions: MessageReader<JobAction>, out: NetOut) {
                 kind: JOB_ALIAS_TAKE,
                 alias,
             }),
-            JobAction::AskRanking { npc, job } => out.send(JobRankingRequest {
+            JobAction::AskRanking { npc, job, kind } => out.send(JobRankingRequest {
                 npc_unique_id: npc,
                 job: job as u8,
-                kind: JOB_RANKING_LEVEL,
+                kind,
             }),
             JobAction::AskFormerJobs { npc } => out.send(JobHistoryRequest { npc_unique_id: npc }),
         };
@@ -161,6 +161,7 @@ fn on_answers(
                 if let Some(own) = own_job(&mut player) {
                     own.job_name.clear();
                     (own.job_type, own.job_level, own.job_exp) = (0, 0, 0);
+                    own.job_contribution = 0;
                 }
                 say(LEFT);
             }

@@ -5,12 +5,12 @@
 //! ([`super::job_alias`]), and so have the former jobs ([`super::former_jobs`])
 //! [F OpenVSRO, e404152d5].
 //!
-//! The best of the guild's members stand in a window ([`super::ranking`]). The original's menu
-//! has more: who earned the most, and the rewards of thieves and hunters. They are not here yet.
+//! The best of the guild's members stand in two windows ([`super::ranking`]). The original's menu
+//! has the rewards of thieves and hunters, too. They are not here yet.
 
 use bevy::prelude::*;
 use packets::agent::character_data::JobInfo;
-use packets::agent::job::Job;
+use packets::agent::job::{Job, JOB_RANKING_EARNINGS, JOB_RANKING_LEVEL};
 
 use super::job_alias::open_alias_box;
 use super::model::NpcDialogState;
@@ -40,6 +40,8 @@ pub enum JobLine {
     Leave(Job),
     TakeAlias(Job),
     ChangeAlias(Job),
+    /// Who earned the most in the last week.
+    Earnings(Job),
     Ranking(Job),
     FormerJobs,
 }
@@ -56,33 +58,43 @@ impl JobLine {
             _ if own.job_name.is_empty() => vec![JobLine::Leave(guild), JobLine::TakeAlias(guild)],
             _ => vec![JobLine::Leave(guild), JobLine::ChangeAlias(guild)],
         };
-        lines.extend([JobLine::Ranking(guild), JobLine::FormerJobs]);
+        lines.extend([
+            JobLine::Earnings(guild),
+            JobLine::Ranking(guild),
+            JobLine::FormerJobs,
+        ]);
         lines
     }
 
     /// The key of its text, and what to show without one.
     pub fn label(self) -> (String, String) {
+        let line = |key: &str, english: &str| {
+            let key = format!("UIIT_STT_NPC_CHATTING_{key}");
+            (key, english.to_string())
+        };
         let (guild, end, does, what) = match self {
             JobLine::Join(guild) => (guild, "JOIN", "Join", "guild"),
             JobLine::Leave(guild) => (guild, "WITHD", "Leave", "guild"),
             JobLine::TakeAlias(guild) => (guild, "ALIASCREATE", "Make", "alias"),
             JobLine::ChangeAlias(guild) => (guild, "ALIASMODIFY", "Modify", "alias"),
             JobLine::Ranking(guild) => (guild, "JOBRANK", "Ranking -", "activity"),
-            JobLine::FormerJobs => {
-                return (
-                    "UIIT_STT_NPC_CHATTING_JOBINFO_OLD".into(),
-                    "Check previous job information".into(),
-                )
+            JobLine::Earnings(Job::Trader) => {
+                return line("TRADERMENU_DONATIONRANK", "Ranking - weekly donation")
             }
+            // the thieves have the line of the hunters
+            JobLine::Earnings(_) => {
+                return line("HUNTERMENU_CONTRIBUTERANK", "Ranking - weekly contribution")
+            }
+            JobLine::FormerJobs => return line("JOBINFO_OLD", "Check previous job information"),
         };
         let (key, name) = match guild {
             Job::Trader => ("TRADER", "merchant"),
             Job::Thief => ("THIEF", "thief"),
             Job::Hunter => ("HUNTER", "hunter"),
         };
-        (
-            format!("UIIT_STT_NPC_CHATTING_{key}MENU_{end}"),
-            format!("{does} {name} {what}"),
+        line(
+            &format!("{key}MENU_{end}"),
+            &format!("{does} {name} {what}"),
         )
     }
 }
@@ -137,8 +149,13 @@ pub fn on_job_line(
                 let alias = own.map_or("", |job| job.job_name.as_str());
                 open_alias_box(npc, alias, vitals.level, &boxes, &mut commands);
             }
+            JobLine::Earnings(job) => {
+                let kind = JOB_RANKING_EARNINGS;
+                actions.write(JobAction::AskRanking { npc, job, kind });
+            }
             JobLine::Ranking(job) => {
-                actions.write(JobAction::AskRanking { npc, job });
+                let kind = JOB_RANKING_LEVEL;
+                actions.write(JobAction::AskRanking { npc, job, kind });
             }
             JobLine::FormerJobs => {
                 actions.write(JobAction::AskFormerJobs { npc });
@@ -158,7 +175,11 @@ mod tests {
         assert_eq!(guild, Job::Thief);
         assert_eq!(JobLine::of(guild, None), []);
 
-        let always = vec![JobLine::Ranking(guild), JobLine::FormerJobs];
+        let always = vec![
+            JobLine::Earnings(guild),
+            JobLine::Ranking(guild),
+            JobLine::FormerJobs,
+        ];
         let leave = JobLine::Leave(guild);
         for (job, alias, first) in [
             (0, "", vec![JobLine::Join(guild)]),
