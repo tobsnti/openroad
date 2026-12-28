@@ -154,6 +154,8 @@ pub struct SkillEffectTable {
 pub struct CharacterEffects {
     /// The object of its rows in `effectsound.txt`.
     pub sound_class: String,
+    /// The model it dies into, an asset path.
+    pub death_model: Option<String>,
     /// What it gives off when it is hit, such as blood. A path inside Particles.pk2.
     pub hit_efp: Option<String>,
     /// How far above its feet a hit on it shows, in units.
@@ -266,8 +268,10 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
     for row in Table::<CharacterInfoRow>::parse(content)?.rows() {
         let hit = parse_vec3(&row.hit_position);
         let efp = row.hit_effect.trim().to_lowercase();
+        let model = row.death_model.trim().replace('\\', "/").to_lowercase();
         let effects = CharacterEffects {
             sound_class: row.sound_class.clone(),
+            death_model: (!is_none(&model)).then(|| format!("data://{model}")),
             hit_efp: (!is_none(&efp)).then(|| format!("hiteffect/{efp}.efp")),
             hit_height: hit.y,
             hit_reach: -hit.z,
@@ -544,7 +548,11 @@ mod tests {
     #[test]
     fn a_skill_has_the_sounds_of_its_rows() {
         let hit = [(8, "0,14,-3.6"), (9, "hit_2_RedBlood")];
-        let wolves = row(&[&[(0, "WOLF_09~10"), (1, "DOG")][..], &hit].concat(), 16);
+        let fall = [(5, "res\\mob\\Wolf_die.bsr")];
+        let wolves = row(
+            &[&[(0, "WOLF_09~10"), (1, "DOG")][..], &fall, &hit].concat(),
+            16,
+        );
         let aniset = row(&[(0, "1"), (2, "SKILL_TEST_A"), (3, "2")], 27);
         let shot = |effect| {
             let cells = [
@@ -571,6 +579,7 @@ mod tests {
         let table = parse_skilleffect(&content.join("\n")).unwrap();
         let wolf = CharacterEffects {
             sound_class: "DOG".to_string(),
+            death_model: Some("data://res/mob/wolf_die.bsr".to_string()),
             hit_efp: Some("hiteffect/hit_2_redblood.efp".to_string()),
             hit_height: 14.0,
             hit_reach: 3.6,

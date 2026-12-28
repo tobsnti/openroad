@@ -207,6 +207,9 @@ pub const ANIM_TYPE_ATTACKS: [u32; 4] = [2, 5, 16, 17];
 /// the death-smoke `AnimationEffects` automatically once played).
 pub const ANIM_TYPE_DIE: u32 = 4;
 
+/// Animation type id of what follows the fall of a body, for most its last picture.
+pub const ANIM_TYPE_DEAD: u32 = 36;
+
 /// Animation type id of the item pickup bow-down (verified: chinaman's
 /// default group maps 38 → `chinaman_pickup.ban`).
 pub const ANIM_TYPE_PICKUP: u32 = 38;
