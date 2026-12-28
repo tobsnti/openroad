@@ -22,14 +22,16 @@ use packets::gateway::{
 };
 use packets::global::ModuleIdentification;
 use packets::judge::decode_exact;
-use packets::login::{LoginError, LoginInfo, LoginRequest, LoginResponse, WrongAttempt};
+use packets::login::{
+    AccountBlockedError, LoginError, LoginInfo, LoginRequest, LoginResponse, WrongAttempt,
+};
 use packets::Packet;
 
 use crate::outbox::Frame;
 use crate::persist::ask_account;
 use crate::store::{verify, AccountId};
 use crate::wirelog::{Dir, WireLog};
-use crate::world::{reason_of, Reason, World};
+use crate::world::{reason_of, NotAdmitted, Reason, World};
 
 /// Failed logins a connection may make. Six is the limit the captured vSRO
 /// gateway names in its refusals ("attempt n of 6") [V capture, peer vSRO].
@@ -41,15 +43,18 @@ const LOGIN_ATTEMPTS: u32 = 6;
 /// handler].
 const ALREADY_CONNECTED: u8 = 3;
 
+/// The account may not log in, and the kind of it that says why and until when.
+const BLOCKED: u8 = 2;
+const BANNED: u8 = 1;
+
 /// What the gateway needs from the shard behind it.
 pub trait Shard {
     /// The account `username` names, if `password` is its password.
     fn login(&mut self, username: &str, password: &str) -> Option<AccountId>;
     /// Characters in the game.
     fn online(&mut self) -> usize;
-    /// A token for one agent login, or `None` while the account is in the world
-    /// ([`World::admit`]).
-    fn admit(&mut self, account: AccountId, username: &str) -> Option<u32>;
+    /// A token for one agent login ([`World::admit`]).
+    fn admit(&mut self, account: AccountId, username: &str) -> Result<u32, NotAdmitted>;
 }
 
 impl Shard for World {
@@ -63,7 +68,7 @@ impl Shard for World {
         World::online(self)
     }
 
-    fn admit(&mut self, account: AccountId, username: &str) -> Option<u32> {
+    fn admit(&mut self, account: AccountId, username: &str) -> Result<u32, NotAdmitted> {
         World::admit(self, account, username)
     }
 }
@@ -172,13 +177,13 @@ impl GatewayConnection {
         shard: &mut dyn Shard,
         request: LoginRequest,
     ) -> LoginResponse {
-        let refused = |error_code, wrong_attempt| LoginResponse {
+        let refused = |error_code, wrong_attempt, account_blocked_err| LoginResponse {
             result: 2,
             login_info: None,
             login_error: Some(LoginError {
                 error_code,
                 wrong_attempt,
-                account_blocked_err: None,
+                account_blocked_err,
             }),
             custom: None,
         };
@@ -189,10 +194,18 @@ impl GatewayConnection {
                 max_attempts: LOGIN_ATTEMPTS,
                 cur_attempts: self.failed_logins,
             };
-            return refused(1, Some(attempt));
+            return refused(1, Some(attempt), None);
         };
-        let Some(agent_token) = shard.admit(account, &request.username) else {
-            return refused(ALREADY_CONNECTED, None);
+        let agent_token = match shard.admit(account, &request.username) {
+            Ok(token) => token,
+            Err(NotAdmitted::Connected) => return refused(ALREADY_CONNECTED, None, None),
+            Err(NotAdmitted::Banned(ban)) => {
+                let blocked = AccountBlockedError {
+                    block_type: BANNED,
+                    ban_info: Some(ban),
+                };
+                return refused(BLOCKED, None, Some(blocked));
+            }
         };
         let agent = LoginInfo {
             agent_token,

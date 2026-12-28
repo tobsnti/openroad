@@ -30,6 +30,7 @@ use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::action::ActionOrder;
 use crate::plugins::hud::skill_window::model::SkillTreeRace;
+use crate::plugins::hud::skill_window::withdrawal::is_used_here;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::underbar::model::SlotAction;
 use crate::plugins::net::entities::EntityAilments;
@@ -246,6 +247,9 @@ pub fn dispatch_item_use(
             );
             continue;
         };
+        if is_used_here(row.code_name()) {
+            continue;
+        }
         let wait = gate.waits.get(&type_ids);
         if wait.is_some_and(|wait| time.elapsed() < wait.over) {
             continue;

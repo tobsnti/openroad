@@ -43,6 +43,7 @@ use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::textdata::gameguide::{GuideKind, GuideNode};
 use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::{abs_node, spawn_game_window};
+use crate::plugins::hud::hints::Hints;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::textdata::{ClientGameGuide, Tables};
 use crate::scenes::SceneState;
@@ -108,6 +109,15 @@ pub struct GameGuideWindowState {
     pub expanded: HashSet<u32>,
     /// The selected leaf id, `None` on the start page.
     pub page: Option<u32>,
+}
+
+impl GameGuideWindowState {
+    /// Open the book at a page of a category.
+    pub fn show(&mut self, category: u32, page: u32) {
+        self.open = true;
+        self.expanded.insert(category);
+        self.page = Some(page);
+    }
 }
 
 #[derive(Component)]
@@ -220,16 +230,18 @@ pub fn refresh_game_guide_window(
     fonts: Res<FontAssets>,
     tables: Res<Tables>,
     state: Res<GameGuideWindowState>,
+    hints: Res<Hints>,
     boards: Query<Entity, With<GameGuideBoard>>,
 ) {
     let ui_strings = &tables.ui_strings;
     let guide = &tables.game_guide;
-    if !state.is_changed() && !tables.is_changed() {
+    if !state.is_changed() && !tables.is_changed() && !hints.is_changed() {
         return;
     }
     let s = hud_scale();
     let nodes = guide.nodes();
-    let rows = drawer_rows(nodes, &state.expanded);
+    let mut rows = drawer_rows(nodes, &state.expanded);
+    rows.retain(|row| !hints.hides(row.id));
     let font = fonts.nine.clone();
 
     let text = |content: String, size: f32, rect: (f32, f32, f32, f32)| {

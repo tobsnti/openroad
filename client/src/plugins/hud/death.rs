@@ -19,6 +19,7 @@ use crate::assets::resinfo::interface_text::Value;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::{ray_intersects_aabb, transform_aabb_to_world};
 use crate::plugins::cursor::{pointer_over_ui, GameCursorCamera};
+use crate::plugins::hud::hints::{Ask, Kind};
 use crate::plugins::hud::message_box::{change, MessageBoxes};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::{hud_scale, text_px};
@@ -196,9 +197,12 @@ pub fn sync_death_window(
             font.and_modify(move |mut font| font.font_size = size);
         }
         boxes.button(drawn.by_id[&id], BUTTON_ART).observe(
-            move |_: On<Activate>, out: NetOut, mut death: ResMut<PlayerDeath>| {
+            move |_: On<Activate>, out: NetOut, mut ask: Ask, mut death: ResMut<PlayerDeath>| {
                 if let Some(request) = &request {
                     out.send(request.clone());
+                }
+                if id == LEFT {
+                    ask.hint(Kind::Other, "4");
                 }
                 death.window_hidden = true;
             },
@@ -277,6 +281,7 @@ mod tests {
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::net::out::queued;
     use crate::plugins::hud::focus::{HudDialog, HudWindow};
+    use crate::plugins::hud::hints::Hints;
     use crate::plugins::hud::message_box::testing::{box_app, control, file_comes, text_on};
     use crate::plugins::textdata::ClientUiStrings;
 
@@ -324,6 +329,7 @@ mod tests {
             cause,
             ..default()
         })
+        .init_resource::<Hints>()
         .add_systems(Update, sync_death_window);
         app.update();
         file_comes(&mut app, SECTION, SHOWN);

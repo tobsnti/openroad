@@ -18,6 +18,7 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::UiTransform;
 use bevy::ui_widgets::{Activate, Button};
+use sro_ui::tooltip::{Tooltip, TooltipSource};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::textdata::worldmap::{
@@ -30,9 +31,10 @@ use crate::plugins::hud::window_positions::PersistedWindow;
 use crate::plugins::hud::world_map::model::{
     player_global_xz, MapMarkers, MarkerKind, WorldMapFollow, WorldMapState,
 };
+use crate::plugins::net::siege::FortressHolders;
 use crate::plugins::player::Player;
 use crate::plugins::settings::window_positions::WndPosSlot;
-use crate::plugins::textdata::{ClientTextNames, ClientUiStrings, Tables};
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 use crate::plugins::world_origin::WorldOrigin;
 use crate::util::region::world_to_du;
@@ -153,6 +155,7 @@ pub fn sync_world_map_window(
     existing: Query<Entity, With<WmWindowRoot>>,
     tables: Res<Tables>,
     markers: Res<MapMarkers>,
+    holders: Res<FortressHolders>,
     follow: Res<WorldMapFollow>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
@@ -163,7 +166,7 @@ pub fn sync_world_map_window(
     let names = &tables.text_names;
     let worldmap = &tables.world_map;
     let zone_names = &tables.zone_names;
-    if !state.is_changed() && !markers.is_changed() {
+    if !state.is_changed() && !markers.is_changed() && !holders.is_changed() {
         return;
     }
     for entity in existing.iter() {
@@ -279,7 +282,15 @@ pub fn sync_world_map_window(
                             (None, Some(map)) => {
                                 let k = map.px_per_du();
                                 spawn_map_images(canvas, map, k, s, &asset_server);
-                                spawn_pois(canvas, table, map, s, &names, &fonts, &asset_server);
+                                spawn_pois(
+                                    canvas,
+                                    &tables,
+                                    &holders,
+                                    map,
+                                    s,
+                                    &fonts,
+                                    &asset_server,
+                                );
 
                                 // marker layer (party/academy plug in later)
                                 for marker in &markers.0 {
@@ -627,17 +638,42 @@ fn name_text(fonts: &FontAssets, name: &str, weight: FontWeight) -> impl Bundle 
     )
 }
 
+/// What the picture of a fortress on the map of the world says when pointed at: its name and size
+/// and who holds it [F OpenVSRO, e404152d5]. `name_key` is the name of the map behind it, which can
+/// be that of a city.
+fn fortress_tip(tables: &Tables, holders: &FortressHolders, name_key: &str) -> Option<Tooltip> {
+    let mut fortresses = tables.fortresses.rows().iter();
+    let fortress = fortresses.find(|row| row.name_key == name_key)?;
+    let text = |key, fallback| tables.ui_strings.get_or(key, fallback);
+    let size = match fortress.small {
+        0 => text("UIIT_STT_FORT_SCALE_BIG", "Large"),
+        _ => text("UIIT_STT_FORT_SCALE_SMALL", "Small"),
+    };
+    let name = tables.text_names.name(name_key);
+    let mut lines = vec![format!("{}({size})", name.unwrap_or(&fortress.codename))];
+    if let Some(holder) = holders.of(fortress.id) {
+        let holds = text("UIIT_STT_FORT_OFFICAL_OCCUPYGUILD", "Occupying guild");
+        lines.push(format!("{holds} : {}", holder.guild));
+        let master = text("UIIT_STT_MAP_FORTRESS_GUILD_MASTER", "Guild Master: %s");
+        lines.push(master.replacen("%s", &holder.master, 1));
+    }
+    Some(Tooltip::plain(lines.join("\n")))
+}
+
 /// The localinfo POIs of the current map: all pictures, and the names over
 /// them. The name of a capital belongs on the plate at the foot of its button.
 fn spawn_pois(
     canvas: &mut ChildSpawnerCommands,
-    table: &crate::assets::textdata::worldmap::WorldMapTable,
+    tables: &Tables,
+    holders: &FortressHolders,
     map: &MapDef,
     s: f32,
-    names: &ClientTextNames,
     fonts: &FontAssets,
     asset_server: &AssetServer,
 ) {
+    let Some(table) = tables.world_map.table() else {
+        return;
+    };
     let (labels, icons): (Vec<_>, Vec<_>) = table
         .pois_for(map.id)
         .partition(|poi| matches!(poi.kind, PoiKind::Label(_)));
@@ -645,7 +681,7 @@ fn spawn_pois(
         let px = poi.map_px(map) * s;
         match &poi.kind {
             PoiKind::Label(key) => {
-                let Some(name) = names.name(key) else {
+                let Some(name) = tables.text_names.name(key) else {
                     continue;
                 };
                 let [r, g, b] = poi.color;
@@ -686,15 +722,19 @@ fn spawn_pois(
                     ..default()
                 };
                 if let Some(link_map) = poi.link_map {
-                    canvas
-                        .spawn((
-                            WmCityButton { link_map },
-                            Button,
-                            Hovered::default(),
-                            node,
-                            image,
-                        ))
-                        .observe(on_city_button);
+                    let mut button = canvas.spawn((
+                        WmCityButton { link_map },
+                        Button,
+                        Hovered::default(),
+                        node,
+                        image,
+                    ));
+                    button.observe(on_city_button);
+                    let behind = table.map(link_map);
+                    let tip = behind.and_then(|map| fortress_tip(tables, holders, &map.name_key));
+                    if let Some(tip) = tip {
+                        button.insert(TooltipSource(tip));
+                    }
                 } else {
                     canvas.spawn((node, image, Pickable::IGNORE));
                 }
@@ -921,7 +961,26 @@ pub fn cleanup_world_map(
 
 #[cfg(test)]
 mod test {
+    use sro_textdata::Table;
+
     use super::*;
+
+    /// The names are the rows' own words where the texts are missing, as here.
+    #[test]
+    fn a_fortress_on_the_map_says_who_holds_it() {
+        let row = "1\t6\tFORTRESS_A\t\tSN_A\tGATE\t1\t0\t0\t0\t0\t0\t\t\n";
+        let tables = Tables {
+            fortresses: Table::parse(row).unwrap(),
+            ..default()
+        };
+        let tip = |holders: FortressHolders, key| fortress_tip(&tables, &holders, key);
+        let nobodys = tip(default(), "SN_A");
+        assert_eq!(nobodys, Some(Tooltip::plain("FORTRESS_A(Small)")));
+        let reds = tip(FortressHolders::with(6, "Reds", "Hero"), "SN_A");
+        let says = "FORTRESS_A(Small)\nOccupying guild : Reds\nGuild Master: Hero";
+        assert_eq!(reds, Some(Tooltip::plain(says)));
+        assert_eq!(tip(default(), "SN_CITY"), None);
+    }
 
     /// The generic location sign is a strip, not a single image: 432 = 12 * 36.
     /// A frame that does not divide the strip would show parts of two signs,

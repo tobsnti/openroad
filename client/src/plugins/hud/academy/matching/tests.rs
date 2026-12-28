@@ -16,11 +16,12 @@ use packets::agent::academy_match::{
 };
 use packets::judge::decode_exact_as;
 
-use super::boxes::{Circle, EntryBox, JoinBox, TitleField};
+use super::boxes::{EntryBox, JoinBox, TitleField};
 use super::model::Matching;
 use super::ui::{BoardButton, MatchingWindow, Rows, Scrolled, WaitBox};
 use super::ui::{ROW_FILE, WAIT_FILE, WINDOW_FILE};
 use crate::net::connection::{AgentConnection, SilkroadConnection};
+use crate::plugins::hud::academy::circles::Circle;
 use crate::plugins::hud::modal_dialog;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::window_smoke::{hud_app, plant_tree, reached};
