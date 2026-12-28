@@ -942,7 +942,8 @@ impl World {
     /// What one of the characters `a` and `b` dies of by the other, if they are enemies
     /// ([`Registrar::foes`]).
     pub(crate) fn foes_by(&self, a: u32, b: u32) -> Option<u8> {
-        let all = self.registrar().foes.iter();
+        let registrar = self.registrar();
+        let all = registrar.foes.iter();
         let between = all.filter(|(_, foes)| a != b && foes(self, a, b));
         between.map(|(cause, _)| *cause).min()
     }
