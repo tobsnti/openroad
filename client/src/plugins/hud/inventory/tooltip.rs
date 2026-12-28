@@ -16,7 +16,6 @@
 
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
-use bevy::window::PrimaryWindow;
 
 use packets::agent::character_data::{
     EquipmentData, InventoryItem, ItemTypeData, COS_STATE_DEAD, COS_STATE_NEVER_SUMMONED,
@@ -308,13 +307,10 @@ pub fn refresh_tooltip(
 
 /// Follow the cursor while visible, clamped into the window.
 pub fn position_tooltip(
-    windows: Query<&Window, With<PrimaryWindow>>,
+    screen: sro_ui::screen::UiScreen,
     mut roots: Query<(&mut Node, &ComputedNode, &Visibility), With<InventoryTooltipRoot>>,
 ) {
-    let Ok(window) = windows.single() else {
-        return;
-    };
-    let Some(cursor) = window.cursor_position() else {
+    let (Some(window), Some(cursor)) = (screen.size(), screen.cursor()) else {
         return;
     };
     for (mut node, computed, visibility) in roots.iter_mut() {
@@ -322,8 +318,8 @@ pub fn position_tooltip(
             continue;
         }
         let size = computed.size * computed.inverse_scale_factor;
-        let max_x = (window.width() - size.x - SCREEN_MARGIN).max(0.0);
-        let max_y = (window.height() - size.y - SCREEN_MARGIN).max(0.0);
+        let max_x = (window.x - size.x - SCREEN_MARGIN).max(0.0);
+        let max_y = (window.y - size.y - SCREEN_MARGIN).max(0.0);
         // prefer left of the cursor (the vanilla tooltip side for a
         // right-anchored window), fall back to the right
         let x = if cursor.x - size.x - CURSOR_OFFSET >= 0.0 {

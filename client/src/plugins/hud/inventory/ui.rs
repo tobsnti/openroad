@@ -2239,7 +2239,7 @@ pub fn on_bag_panel_release(
 
 /// Keep the carried item's ghost icon under the cursor.
 pub fn update_drag_ghost(
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    screen: sro_ui::screen::UiScreen,
     mut ghosts: Query<&mut Node, With<DragGhost>>,
 ) {
     // no drag gate: any carry (inventory item OR skill-window icon) owns a
@@ -2247,7 +2247,7 @@ pub fn update_drag_ghost(
     if ghosts.is_empty() {
         return;
     }
-    let Some(cursor) = windows.single().ok().and_then(|w| w.cursor_position()) else {
+    let Some(cursor) = screen.cursor() else {
         return;
     };
     let size = SLOT_SIZE * hud_scale();
