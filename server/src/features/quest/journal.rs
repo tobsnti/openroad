@@ -194,17 +194,26 @@ pub(super) fn take(world: &mut World, uid: u32, id: u32) {
 
 /// The quest `id`, which the character `uid` took, is finished.
 pub(super) fn finish(world: &mut World, uid: u32, id: u32) {
+    let character = world.player(uid).map(|player| player.character.id);
+    let journals = &mut world.state_mut::<Journals>().0;
+    if let Some(journal) = character.and_then(|character| journals.get_mut(character)) {
+        *journal.finished.entry(id).or_default() += 1;
+    }
+    leave(world, uid, id, QUEST_UPDATE_END);
+}
+
+/// The quest `id` leaves the journal of the character `uid`, whose client is told by
+/// the `kind` whether it is finished or given up.
+pub(super) fn leave(world: &mut World, uid: u32, id: u32, kind: u8) {
     let Some(player) = world.player(uid) else {
         return;
     };
     let (character, session) = (player.character.id, player.session);
-    let Some(journal) = world.state_mut::<Journals>().0.get_mut(character) else {
-        return;
-    };
-    journal.taken.remove(&id);
-    *journal.finished.entry(id).or_default() += 1;
+    if let Some(journal) = world.state_mut::<Journals>().0.get_mut(character) {
+        journal.taken.remove(&id);
+    }
     let update = QuestJournalUpdate {
-        kind: QUEST_UPDATE_END,
+        kind,
         quest_id: id,
         quest: None,
     };

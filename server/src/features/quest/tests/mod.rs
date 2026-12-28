@@ -1,5 +1,6 @@
 //! A character plays a quest in-process.
 
+mod abandon;
 mod gather;
 mod gifts;
 mod party;
