@@ -249,7 +249,7 @@ fn alone(world: &World, uid: u32) -> Bytes {
         (skill_object::entity(uid, object), false)
     } else {
         let m = world.monster(uid).expect("a placed monster");
-        let entity = monster::entity(uid, m, &world.refdata().ground);
+        let entity = monster::entity(uid, m, world);
         (entity, m.walk.is_some())
     };
     let last = if walks { 4 } else { 1 };
@@ -268,7 +268,7 @@ fn placed_record(world: &World, uid: u32) -> Bytes {
     let entity = if let Some(npc) = world.npc(uid) {
         placed::npc_entity(uid, npc, world.refdata())
     } else if let Some(m) = world.monster(uid) {
-        monster::entity(uid, m, &world.refdata().ground)
+        monster::entity(uid, m, world)
     } else if let Some(c) = world.companion(uid) {
         companion::entity(uid, c, world)
     } else if let Some(gate) = world.gate(uid) {

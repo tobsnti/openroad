@@ -18,7 +18,10 @@ pub(super) const INSIDE: u16 = 17221;
 pub(super) const HEART: u32 = 19538;
 pub(super) const TOWER: u32 = 19521;
 pub(super) const GATE: u32 = 19504;
-const POST: u32 = 19543;
+/// A place for a command post, and the command post.
+pub(super) const POST: u32 = 19543;
+pub(super) const BUILT_POST: u32 = 19544;
+pub(super) const BARRICADE: u32 = 19643;
 
 /// Of the user's data (`eventzonedata.txt`, `characterdata_20000.txt`): the number of a place, its
 /// name, what stands there, the kind and the row of that, and its HP.
@@ -33,7 +36,7 @@ const PLACES: [(u32, &str, &str, &str, u32, &str); 5] = [
     ),
     (85, "GUARD_TOWER_01", "GUARD_TOWER_01", "2", TOWER, "464000"),
     (88, "GATE_01", "BIG_GATE_JA_01", "3", GATE, "936000"),
-    (109, "BARRICADE_01", "BARRICADE_05", "6", 19643, "80000"),
+    (109, "BARRICADE_01", "BARRICADE_05", "6", BARRICADE, "80000"),
     (127, "HEADQUARTERS_01", "HEADQUARTERS_00", "5", POST, "0"),
 ];
 
@@ -65,10 +68,20 @@ pub(super) fn fortress() -> RefData {
         zones += &format!("1\t{zone}\tINS_FORT_JA\tx\tx\tx\n");
         refdata.ground = refdata.ground.with_named(&name, inside(x.into()));
     }
+    let post = [
+        (1, "19544"),
+        (2, "STRUCTURE_HEADQUARTERS_01"),
+        (59, "300000"),
+    ];
+    let kinds = [(9, "1"), (10, "2"), (11, "5"), (12, "5"), (71, "320")];
+    let post = row(105, &[&post[..], &kinds].concat());
+    refdata.add_characters(&post).unwrap();
     let worlds = "2\tINS_FORT_JA\t0\t1\t300\tGROUP_FORTRESS_JANGAN\t\n";
     let settings = "GROUP_FORTRESS_JANGAN\tREF_SIEGE_FORTRESS\tSTRING\tFORTRESS_JANGAN\t\n\
         GROUP_FORTRESS_JANGAN\tREF_REGION_BIND_ASSOC_SERVER\tSTRING\tFORT_JA_AREA\t\n";
-    let tables = [&zones, worlds, settings];
+    let upgrades = "1\tSTRUCTURE_HEADQUARTERS_00\tSTRUCTURE_HEADQUARTERS_00\t\
+        STRUCTURE_HEADQUARTERS_01\txxx\txxx\txxx\t\n";
+    let tables = [&zones, worlds, settings, upgrades];
     refdata.add_siege_places(tables).unwrap();
     refdata
 }

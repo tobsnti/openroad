@@ -26,6 +26,18 @@ pub struct EventZone {
     pub world: String,
 }
 
+/// One row of `siegestructupgradedata.txt`.
+#[derive(Debug, Clone, PartialEq, Eq, Row)]
+#[row(files = ["siegestructupgradedata.txt"], columns = 7, service)]
+pub struct StructureUpgrade {
+    /// The structure, by its code name.
+    pub object: String,
+    /// What it is again when it is destroyed.
+    pub first: String,
+    /// What it becomes when a player builds it up, `xxx` for nothing.
+    pub next: String,
+}
+
 /// One row of `gameworlddata.txt`.
 #[derive(Debug, Clone, PartialEq, Eq, Row)]
 #[row(files = ["gameworlddata.txt"], columns = 7)]

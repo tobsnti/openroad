@@ -6,7 +6,6 @@
 
 use std::collections::BTreeMap;
 
-use packets::agent::entity_spawn::STRUCTURE_DESTROYED;
 use packets::agent::ingame::CharacterDied;
 use packets::agent::siege::SiegeUpdate;
 use sro_textdata::characterdata::StructureKind;
@@ -204,7 +203,7 @@ fn struck(world: &mut World, by: u32, uid: u32, damage: u32) {
     };
     let (guild, now) = (world.guild_of(by), world.steps());
     if is_destroyed {
-        structures::turn(world, uid, STRUCTURE_DESTROYED);
+        structures::destroy(world, uid);
     }
     if !is_on(world) {
         return;

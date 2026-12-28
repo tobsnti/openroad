@@ -8,6 +8,7 @@
 //! the war for them ([`war`]), or by the admin command `fortress`.
 
 pub(crate) mod api;
+mod build;
 mod officers;
 mod structures;
 mod tables;
@@ -25,6 +26,7 @@ use crate::world::{SessionId, World};
 pub(crate) fn register(r: &mut Registrar) {
     r.persist::<Holders>("siege", &[include_str!("migrations/0001_holders.sql")]);
     r.on_enter(tell_all);
+    build::register(r);
     officers::register(r);
     structures::register(r);
     war::register(r);
