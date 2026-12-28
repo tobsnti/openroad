@@ -1,5 +1,5 @@
-//! What casting a skill takes of a character: the right weapon, the MP, and
-//! the time until it casts the skill again.
+//! What casting a skill takes of a character: the right weapon, the MP, what a bow
+//! shoots, and the time until it casts the skill again.
 //!
 //! Idea: attacks and buffs are modules of their own, and both cast. What the
 //! original checks and takes at every cast is here, so neither needs the other
@@ -12,6 +12,7 @@ use packets::agent::ingame::{
 };
 use packets::Packet;
 
+use crate::ammo;
 use crate::boosts::Value;
 use crate::durability::is_broken;
 use crate::refdata::Cast;
@@ -36,6 +37,8 @@ struct Cooldowns(BTreeMap<u32, HashMap<Cooling, u64>>);
 const NO_MP: u16 = 0x3004;
 const COOLING: u16 = 0x3005;
 const WRONG_WEAPON: u16 = 0x300D;
+/// "Insufficient arrows."
+pub(crate) const NO_AMMO: u16 = 0x300E;
 /// "Cannot attack because the weapon is broken."
 pub(crate) const BROKEN_WEAPON: u16 = 0x300F;
 
@@ -78,11 +81,19 @@ pub(crate) fn refusal(world: &World, uid: u32, skill: &Cast) -> Option<u16> {
 }
 
 /// Why `uid` is not able to cast `skill`, or to end its cast, if it is not:
-/// what it wears does not do ([`unfit`]), or its MP falls short of the cost
-/// ([`cost`]).
+/// what it wears does not do ([`unfit`]), its MP falls short of the cost
+/// ([`cost`]), or it has nothing to shoot ([`unloaded`]).
 pub(crate) fn unable(world: &World, uid: u32, skill: &Cast) -> Option<u16> {
     let short = world.player(uid)?.character.mp < cost(world, uid, skill);
-    unfit(world, uid, skill).or(short.then_some(NO_MP))
+    let refusal = unfit(world, uid, skill).or(short.then_some(NO_MP));
+    refusal.or(unloaded(world, uid, skill).then_some(NO_AMMO))
+}
+
+/// Whether `skill` shoots what `uid` does not wear.
+pub(crate) fn unloaded(world: &World, uid: u32, skill: &Cast) -> bool {
+    skill
+        .ammo
+        .is_some_and(|ammo| !ammo::loaded(world, uid, ammo))
 }
 
 /// Whether `skill` names gear of which `uid` wears no whole piece, which ends its
@@ -183,9 +194,12 @@ pub(crate) fn cool(world: &mut World, uid: u32, skill: &Cast) {
     cooldowns.or_default().insert(Cooling::of(skill), from);
 }
 
-/// `uid` pays the MP of `skill` ([`cost`]) as it takes effect.
+/// `uid` pays the MP of `skill` ([`cost`]) and what it shoots as it takes effect.
 pub(crate) fn pay(world: &mut World, uid: u32, skill: &Cast) {
     spend(world, uid, cost(world, uid, skill));
+    if let Some(ammo) = skill.ammo {
+        ammo::shoot(world, uid, ammo);
+    }
 }
 
 /// `uid` has `mp` less, and its client alone is told what is left (0x3057): a client that

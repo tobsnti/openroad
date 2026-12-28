@@ -174,7 +174,17 @@ pub struct Cast {
     /// (4, 1) is a shield, (6, 6) a bow. No cast skill of the user's
     /// skilldata names more than three; 64 passive ones want all they name.
     pub gear: [Option<(u8, u8)>; 3],
+    pub ammo: Option<Ammo>,
     pub passives: Passives,
+}
+
+/// What a cast shoots (`'cnsm'`): 320 rows of the user's skilldata do, all of them attacks with
+/// a bow or a crossbow.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ammo {
+    /// Its TypeID4: 1 for arrows, 2 for bolts.
+    pub kind: u8,
+    pub count: u16,
 }
 
 /// The values of passive skills that change what a skill does, by the names in its `'getv'`
@@ -1227,6 +1237,14 @@ impl RefData {
         }
     }
 
+    /// The TypeID4 of arrows (1) and bolts (2).
+    pub fn ammo(&self, ref_id: u32) -> Option<u8> {
+        match self.item(ref_id)?.type_ids()? {
+            (3, 3, 4, kind) => u8::try_from(kind).ok(),
+            _ => None,
+        }
+    }
+
     /// The type (TypeID4) of `weapon`, 1 for bare hands; `None` for an item
     /// that is no weapon.
     pub fn weapon_kind(&self, weapon: Option<u32>) -> Option<u8> {
@@ -1538,8 +1556,18 @@ fn cast(skill: u32, row: &SkillDataRow) -> Cast {
         mp: row.mp_cost(),
         weapons: row.required_weapons(),
         gear: std::array::from_fn(|_| named.next()),
+        ammo: ammo(row),
         passives: passives(row),
     }
+}
+
+/// Each hit takes as many as the row names [F OpenVSRO, e404152d5].
+fn ammo(row: &SkillDataRow) -> Option<Ammo> {
+    let named = |n| u16::try_from(row.param_arg("cnsm", n)?).ok();
+    Some(Ammo {
+        kind: u8::try_from(named(1)?).ok()?,
+        count: named(2)? * u16::from(row.hit_count()),
+    })
 }
 
 /// The row names each of them alone, of those for one use [S].
