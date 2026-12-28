@@ -158,7 +158,7 @@ impl PacketDump {
 /// stamp every dump line and session line starts with and the dump readers
 /// parse. The civil date comes from the days since 1970 by Howard Hinnant's
 /// `civil_from_days` (public domain), so the dump needs no date crate.
-fn utc_millis(at: SystemTime) -> String {
+pub(crate) fn utc_millis(at: SystemTime) -> String {
     let since = at.duration_since(UNIX_EPOCH).unwrap_or_default();
     let secs = since.as_secs();
     let (days, rem) = (secs / 86_400, secs % 86_400);
