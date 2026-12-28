@@ -25,9 +25,7 @@
 //! [F OpenVSRO, e404152d5].
 
 use fastrand::Rng;
-use packets::agent::ingame::{
-    DamageValue, HitEffect, SkillPartDamage, HIT_ARM_AVOIDED, HIT_ARM_DOWN,
-};
+use packets::agent::ingame::{DamageValue, HitEffect, SkillPartDamage, HIT_ARM_AVOIDED};
 
 use super::leap;
 use crate::boosts::{Boosts, Imbue, Value};
@@ -94,21 +92,24 @@ pub(crate) struct Guard {
     pub ignore_critical: f32,
     /// The share of its damage that the hit keeps.
     pub taken: f32,
-    /// How the hit may knock it down ([`super::knockdown::fall`]).
+    /// How the hit may throw it ([`super::knockdown::fall`]).
     pub falls: Option<Fall>,
     /// The wall it holds takes the hit whole ([`super::wall::takes`]).
     pub walled: bool,
 }
 
-/// What a hit that knocks down does.
+/// What a hit that throws its target does.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Fall {
+    /// Whether it knocks the target down (`HIT_ARM_DOWN`) or only pushes it back
+    /// (`HIT_ARM_BACK`).
+    pub arm: u8,
     /// The chance that it does ([`comes_up`]).
     pub chance: i32,
     /// Where the target slides to.
     pub to: Position,
-    /// How long its model takes to recover.
-    pub recovers_ms: u32,
+    /// How long the target does nothing then.
+    pub lasts_ms: u32,
 }
 
 /// What `monster`, or a mount, sets against a hit with `skill` ([`guard`]).
@@ -212,7 +213,7 @@ pub(crate) struct Dice {
 /// The part of an `imbue` goes with its hit: a block stops both, and one amount
 /// tells both, of which the target takes what `takes` makes of it
 /// [F OpenVSRO, e404152d5]. A skill that brings states alone always lands, and takes
-/// nothing off [F OpenVSRO, e404152d5]. A hit that knocks the target down (arm 4) says
+/// nothing off [F OpenVSRO, e404152d5]. A hit that throws the target (arm 4 or 5) says
 /// where to, and those after it land on nothing [F OpenVSRO, e404152d5]. So do all behind
 /// a wall that takes them whole.
 pub(crate) fn roll(
@@ -277,8 +278,8 @@ pub(crate) fn roll(
             .filter(|Fall { chance, .. }| comes_up(dice.fall.get_or_insert(*chance), *chance, rng));
         fell = thrown.is_some();
         let effect = match thrown {
-            Some(Fall { to, .. }) => HitEffect::Displaced {
-                arm: HIT_ARM_DOWN,
+            Some(Fall { arm, to, .. }) => HitEffect::Displaced {
+                arm,
                 value,
                 unknown: 0,
                 pos: leap::told(to),
@@ -634,9 +635,10 @@ mod tests {
             heading: 0,
         };
         blow.1.falls = Some(Fall {
+            arm: 4,
             chance: 100,
             to,
-            recovers_ms: 3000,
+            lasts_ms: 3000,
         });
         let (mut hp, mut dice) = (u32::MAX, Dice::default());
         let mut rng = Rng::with_seed(7);

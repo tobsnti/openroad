@@ -394,9 +394,10 @@ fn queue(
     Packet::ObjectActionResponse(ObjectActionResponse::Started { queue_len })
 }
 
-/// Whether the character `uid` can do nothing now: it is frozen, thaws, is stunned or lies.
+/// Whether the character `uid` can do nothing now: it is frozen, thaws, is stunned or was
+/// thrown.
 pub(super) fn held(world: &World, uid: u32) -> bool {
-    ailment::still(world, uid) || knockdown::lies(world, uid)
+    ailment::still(world, uid) || knockdown::thrown(world, uid).is_some()
 }
 
 /// Each step: every attack whose swing has ended swings again, walks on into
@@ -573,7 +574,7 @@ fn buff_of(world: &World, uid: u32, attack: Attack) -> Option<Buff> {
 /// [F OpenVSRO, e404152d5].
 fn aim(world: &World, uid: u32, attack: Attack) -> Option<(Position, f32)> {
     let Some(buff) = buff_of(world, uid, attack) else {
-        return target::aim(world, uid, attack.target?);
+        return target::aim(world, uid, attack.target?, attack.skill);
     };
     let target = attack.target.filter(|t| *t != uid || buff.on_caster)?;
     let friend = !buff.party_only && !world.foes(uid, target);
@@ -743,8 +744,9 @@ fn land(world: &mut World, uid: u32, attack: Attack, instance: u32) {
         }
         return;
     }
-    let there = |t| world.monster(t).is_some() || target::aim(world, uid, t).is_some();
-    let there = |t| there(t) && !knockdown::lies(world, t);
+    let aim = |t| target::aim(world, uid, t, attack.skill);
+    let there = |t| world.monster(t).is_some() || aim(t).is_some();
+    let there = |t| there(t) && knockdown::taken(world, t, attack.skill).is_some();
     let there = attack.target.is_none_or(there);
     let Some(skill) = resolve(world, uid, attack.skill).filter(|_| there) else {
         return;
@@ -790,7 +792,7 @@ fn reached(
             continue;
         };
         let first = reached.first().map(|(first, ..)| *first);
-        let others = around(world, uid, first, &area, skill.reach);
+        let others = around(world, uid, first, &area, skill);
         let left = area.most.saturating_sub(reached.len());
         let mut share = 100;
         for other in others.into_iter().take(left) {
@@ -801,24 +803,31 @@ fn reached(
     reached
 }
 
-/// Whom `uid` may attack ([`target::barred`]) in `area` ([`covers`]) of a skill that reaches
-/// `reach` far and that it casts on `target`, nobody once that is dead. Another floor
+/// Whom `uid` may attack ([`target::barred`]) in `area` ([`covers`]) of `skill`, which it
+/// casts on `target`, nobody once that is dead. Another floor
 /// shelters them, a wall does not: the original looks for one only on the way to the
 /// target, before the cast. A chain takes the nearest first. Otherwise the original goes
 /// by the cells of its map [F OpenVSRO, e404152d5], this server by their uids, so where
 /// more stand in the area than the skill hits, it may hit others.
-fn around(world: &World, uid: u32, target: Option<u32>, area: &Area, reach: f32) -> Vec<u32> {
+fn around(
+    world: &World,
+    uid: u32,
+    target: Option<u32>,
+    area: &Area,
+    skill: &AttackSkill,
+) -> Vec<u32> {
+    let used = Some(skill.cast.skill);
     let player = world.player(uid).expect("an attacker is a player");
     let from = player.character.position;
-    let centre = target.map_or(Some(from), |t| Some(target::aim(world, uid, t)?.0));
+    let centre = target.map_or(Some(from), |t| Some(target::aim(world, uid, t, used)?.0));
     let Some(centre) = centre else {
         return Vec::new();
     };
     let way = [from, centre].map(in_world);
-    let around = target::known(world, player.session).filter(|&(other, at, radius)| {
+    let around = target::known(world, player.session, used).filter(|&(other, at, radius)| {
         Some(other) != target
             && on_one_floor(from, at)
-            && covers(area, reach, way, in_world(at), radius)
+            && covers(area, skill.reach, way, in_world(at), radius)
             // Asked last: it goes through the party of `uid`.
             && target::barred(world, uid, Some(other)).is_none()
     });
@@ -904,6 +913,10 @@ fn strike(
     if !jumped {
         parts[0].1.falls = knockdown::fall(world, uid, target, skill.cast.skill);
     }
+    let taken = knockdown::taken(world, target, Some(skill.cast.skill)).unwrap_or(0);
+    for (_, guard) in &mut parts {
+        guard.taken *= taken as f32 / 100.0;
+    }
     let mut shares = Shares::of(world, target, skill);
     let mut hp = *target::hp(world, target);
     let dice = fighter(world, uid).dice.get(&skill.cast.skill).copied();
@@ -934,7 +947,7 @@ fn strike(
     }
     let down = |hit: &SkillPartDamage| matches!(hit.effect, HitEffect::Displaced { .. });
     if let Some(fall) = parts[0].1.falls.filter(|_| hits.iter().any(down)) {
-        knockdown::fell(world, target, fall, skill.cast.duration_ms);
+        knockdown::fell(world, target, fall);
     }
     (wall::told(world.mover(target), hits, walled), toll)
 }
