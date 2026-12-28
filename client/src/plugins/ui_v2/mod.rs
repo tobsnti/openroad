@@ -1,4 +1,3 @@
-use bevy::input_focus::tab_navigation::TabNavigationPlugin;
 use bevy::prelude::*;
 use bevy::text::EditableText;
 
@@ -22,8 +21,8 @@ pub struct UiV2Plugin;
 
 impl Plugin for UiV2Plugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(TabNavigationPlugin)
-            .init_resource::<choice_confirm::ChoiceConfirmState>()
+        // Tab navigation comes with the one focus chain (`sro_ui::focus`).
+        app.init_resource::<choice_confirm::ChoiceConfirmState>()
             .add_message::<choice_confirm::ChoiceConfirmed>()
             .add_systems(
                 Update,

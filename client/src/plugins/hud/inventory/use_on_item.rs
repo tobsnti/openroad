@@ -319,7 +319,7 @@ pub fn cancel_armed_item(
     mut confirm: ResMut<UseOnItemConfirm>,
     mut consumed: ResMut<crate::plugins::hud::focus::EscConsumed>,
 ) {
-    if !keys.just_pressed(KeyCode::Escape) {
+    if !crate::plugins::hud::focus::esc_pressed(&keys) {
         return;
     }
     // Nothing armed and no prompt open: this press is not ours.
