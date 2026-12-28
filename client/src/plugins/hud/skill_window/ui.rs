@@ -37,6 +37,7 @@ use bevy::ui::{ComputedNode, ScrollPosition, UiTargetCamera};
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::ingame::CharacterStatsUpdate;
+use sro_textdata::media_path;
 
 use crate::assets::resinfo::interface_text::{font_index_px, InterfaceTextAsset, Value};
 use crate::assets::textdata::skilldata::SkillData;
@@ -1029,7 +1030,8 @@ fn branch_icon(
     }
     for candidate in candidates {
         if GROUP_ICON_PACKS.contains(&candidate.as_str()) {
-            return (format!("media://icon/skillgroup/{candidate}.ddj"), true);
+            let path = media_path(&format!("icon/skillgroup/{candidate}.ddj"));
+            return (path, true);
         }
     }
     (root_icon.to_string(), false)
