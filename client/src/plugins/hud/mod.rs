@@ -43,6 +43,7 @@ pub mod cos;
 pub mod cos_command;
 pub mod cos_status;
 pub mod death;
+pub mod edge_marks;
 pub mod exchange;
 pub mod flipbook;
 pub mod focus;
@@ -232,6 +233,8 @@ impl Plugin for HudPlugin {
                 slot::SlotPlugin,
                 // How tall every character is, for what hangs over it.
                 head::HeadPlugin,
+                // The row of marks under the minimap.
+                edge_marks::EdgeMarksPlugin,
                 // Which windows are open, and in which order.
                 window_order::WindowOrderPlugin,
                 // The one reader that tells the player a control does nothing

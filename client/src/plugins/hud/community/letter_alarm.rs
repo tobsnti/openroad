@@ -1,38 +1,22 @@
 //! The mark of a new letter (`GDR_LETTER_ALARM_GUIDE:CIFLetterAlarmGuide`,
 //! `ginterface.txt:1054`). A letter that comes while its page does not show
-//! lights it, and it stands under the minimap until the page does. A press on it
-//! opens the page [F OpenVSRO, e404152d5].
-//!
-//! The original has a row of such marks there, for events and quests too. This is
-//! the first one here, so it has the first place of that row.
+//! lights it, and it stands at the edge of the screen until the page does. A
+//! press on it opens the page [F OpenVSRO, e404152d5].
 
-use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::UiTargetCamera;
-use bevy::ui_widgets::{Activate, Button};
+use bevy::ui_widgets::Activate;
 
 use crate::plugins::hud::community::mailbox::Letters;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState};
-use crate::plugins::hud::community::page::image;
-use crate::plugins::hud::game_window::abs_node;
-use crate::plugins::hud::layer;
-use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::hud::edge_marks::{mark, EdgeMarks};
 
-/// The first place of the row, from the top right corner of the screen
-/// [F OpenVSRO, e404152d5].
-const LEFT: f32 = -48.0;
-const TOP: f32 = 180.0;
-const SIDE: f32 = 40.0;
-
-const MARK_DDJ: &str = "media://icon/etc/letteralarm_1.ddj";
-/// Lies over the mark, and comes and goes.
-const GLOW_DDJ: &str = "media://icon/etc/letteralarm_2.ddj";
+const ART: [&str; 2] = [
+    "media://icon/etc/letteralarm_1.ddj",
+    "media://icon/etc/letteralarm_2.ddj",
+];
 
 #[derive(Component)]
 pub struct LetterAlarm;
-
-#[derive(Component)]
-pub struct LetterAlarmGlow;
 
 /// Light the mark, or put it out.
 pub fn apply_letter_alarm(
@@ -41,7 +25,7 @@ pub fn apply_letter_alarm(
     state: Res<CommunityState>,
     mut letters: ResMut<Letters>,
     marks: Query<Entity, With<LetterAlarm>>,
-    cameras: Query<Entity, With<Camera2d>>,
+    rows: Query<Entity, With<EdgeMarks>>,
 ) {
     if letters.unseen && state.shows(CommunityPage::Letter) {
         letters.unseen = false;
@@ -52,52 +36,20 @@ pub fn apply_letter_alarm(
         }
         return;
     }
-    let Some(camera) = cameras.iter().next().filter(|_| marks.is_empty()) else {
+    let Some(row) = rows.iter().next().filter(|_| marks.is_empty()) else {
         return;
     };
-    let s = hud_scale();
-    let picture = |path: &str| image(&asset_server, (0.0, 0.0, SIDE, SIDE), s, path.into());
     commands
         .spawn((
             LetterAlarm,
             Name::from("Letter Alarm"),
-            Node {
-                position_type: PositionType::Absolute,
-                right: Val::ZERO,
-                top: Val::ZERO,
-                ..default()
-            },
-            layer::STANDING,
-            UiTargetCamera(camera),
+            mark(&asset_server, ART),
+            ChildOf(row),
         ))
-        .with_children(|corner| {
-            corner
-                .spawn((
-                    Button,
-                    Hovered::default(),
-                    abs_node((LEFT, TOP, SIDE, SIDE), s),
-                    children![picture(MARK_DDJ), (LetterAlarmGlow, picture(GLOW_DDJ))],
-                ))
-                .observe(|_: On<Activate>, mut state: ResMut<CommunityState>| {
-                    state.open = true;
-                    state.page = CommunityPage::Letter;
-                });
+        .observe(|_: On<Activate>, mut state: ResMut<CommunityState>| {
+            state.open = true;
+            state.page = CommunityPage::Letter;
         });
-}
-
-pub fn pulse_letter_alarm(
-    time: Res<Time>,
-    mut glows: Query<&mut ImageNode, With<LetterAlarmGlow>>,
-) {
-    for mut glow in &mut glows {
-        glow.color.set_alpha(pulse(time.elapsed_secs()));
-    }
-}
-
-/// The glow comes within half a second and goes within another
-/// [F OpenVSRO, e404152d5].
-fn pulse(seconds: f32) -> f32 {
-    1.0 - (seconds.fract() * 2.0 - 1.0).abs()
 }
 
 #[cfg(test)]
@@ -132,17 +84,10 @@ mod tests {
         assert_eq!(lit.len(), 1);
         assert_eq!(marks_after(&mut app, 1), lit);
 
-        let button = app.world().get::<Children>(lit[0]).unwrap()[0];
-        app.world_mut().trigger(Activate { entity: button });
+        app.world_mut().trigger(Activate { entity: lit[0] });
         assert!(marks_after(&mut app, 0).is_empty());
         let state = app.world().resource::<CommunityState>();
         assert!(state.shows(CommunityPage::Letter));
         assert!(marks_after(&mut app, 1).is_empty());
-    }
-
-    #[test]
-    fn the_glow_comes_and_goes_within_a_second() {
-        let glow = [0.0, 0.25, 0.5, 0.75, 7.0].map(pulse);
-        assert_eq!(glow, [0.0, 0.5, 1.0, 0.5, 0.0]);
     }
 }
