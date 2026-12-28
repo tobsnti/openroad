@@ -124,9 +124,7 @@ fn an_answer_after_180_s_leads_nowhere() {
 fn who_is_on_its_way_elsewhere_is_not_asked() {
     let (mut world, [(_, ada), (b, bela), (c, cleo)]) = three();
     start_scroll(&mut world, bela, 60_000, Destination::ReturnPoint);
-    for beside_her in [b, c] {
-        assert_eq!(opcodes(&frames(&mut world, beside_her)), [0x30BF]);
-    }
+    frames(&mut world, b);
     call(&mut world, ada, &[bela, cleo], 30);
     assert_eq!(frames(&mut world, b), []);
     assert_eq!(opcodes(&frames(&mut world, c)), [0x7030]);

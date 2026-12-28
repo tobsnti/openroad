@@ -25,6 +25,7 @@ pub mod map;
 pub mod murder;
 pub mod nav;
 pub mod options_audio;
+pub mod options_beginner_mark;
 pub mod options_camera;
 pub mod options_game;
 pub mod options_input_tab;

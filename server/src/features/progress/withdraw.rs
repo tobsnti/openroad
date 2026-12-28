@@ -11,7 +11,6 @@ use sro_textdata::levelgold::Restoration;
 
 use super::level::gain_skill_points;
 use crate::features::inventory::api::{held, take, tell_gold, tell_left};
-use crate::placed::HERB_DEALERS;
 use crate::refdata::RefData;
 use crate::registrar::{Phases, Registrar};
 use crate::store::Character;
@@ -25,8 +24,14 @@ pub(crate) fn register(r: &mut Registrar) {
     r.handle(withdraw_mastery, Phases::GAME);
 }
 
-/// The number of what each of the [`HERB_DEALERS`] says to who has no potion.
-const REFUSALS: [u32; 5] = [5, 5, 17, 22, 22];
+/// The herb dealers, and the number of what each says to who has no potion.
+const DEALERS: [(&str, u32); 5] = [
+    ("NPC_CH_POTION", 5),
+    ("NPC_WC_POTION", 5),
+    ("NPC_KT_POTION", 17),
+    ("NPC_EU_POTION", 22),
+    ("NPC_CA_POTION", 22),
+];
 
 /// The level from which they talk about it.
 const FROM_LEVEL: u8 = 20;
@@ -35,8 +40,7 @@ fn topics(world: &World, uid: u32, npc: u32) -> Vec<Entry> {
     let level = world.player(uid).map_or(0, |player| player.character.level);
     let npc = world.npc(npc);
     let name = npc.and_then(|npc| world.refdata().code_name(npc.ref_id));
-    let dealers = HERB_DEALERS.into_iter().zip(REFUSALS);
-    let mut dealers = dealers.filter(|_| level >= FROM_LEVEL);
+    let mut dealers = DEALERS.into_iter().filter(|_| level >= FROM_LEVEL);
     let dealer = dealers.find(|(dealer, _)| name == Some(*dealer));
     let entry = |(_, refusal)| Entry::new("SN_QSP_ALL_POTION_1", explain, refusal);
     dealer.map(entry).into_iter().collect()

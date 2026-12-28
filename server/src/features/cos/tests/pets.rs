@@ -76,12 +76,8 @@ pub(super) fn with_pets(mut refdata: RefData) -> RefData {
         (59, "1317"),
     ];
     refdata.add_characters(&row(105, &grown)).unwrap();
-    let levels = [
-        "1\t118\t1\t0\t0\t24",
-        "2\t470\t1\t0\t0\t47",
-        "17\t161798\t1\t0\t0\t400",
-    ];
-    refdata.add_levels(&levels.join("\r\n")).unwrap();
+    let levels = "1\t118\t1\t0\t0\t24\r\n2\t470\t1\t0\t0\t47";
+    refdata.add_levels(levels).unwrap();
     refdata
 }
 

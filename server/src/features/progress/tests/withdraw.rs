@@ -220,10 +220,10 @@ fn what_cannot_go_down_stays() {
 /// who has one is offered the window for it.
 #[test]
 fn a_dealer_lets_who_has_a_potion_use_it() {
-    const DEALER: u32 = 2053;
+    const DEALER: u32 = 2012;
     let mut refdata = RefData::default();
     refdata
-        .add_characters(&npc_row(DEALER, "NPC_WC_POTION"))
+        .add_characters(&npc_row(DEALER, "NPC_CH_POTION"))
         .unwrap();
     refdata
         .add_npcs(&format!("{DEALER}\t25000\t969.0\t0.0\t1400.0"))
@@ -263,7 +263,7 @@ fn a_dealer_lets_who_has_a_potion_use_it() {
         steps(&mut world, 1);
     }
     assert_eq!(opcodes(&frames(&mut world, young)), [0xB046]);
-    let topic = menu("SN_NPC_WC_POTION_QS", &["SN_QSP_ALL_POTION_1"]);
+    let topic = menu("SN_NPC_CH_POTION_QS", &["SN_QSP_ALL_POTION_1"]);
     let explains = menu(
         "SN_TALK_QSP_ALL_POTION_1_00",
         &["SN_TALK_QSP_ALL_POTION_1_07"],

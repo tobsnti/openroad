@@ -69,6 +69,7 @@ use crate::plugins::net::entities::{
     UniqueMonster,
 };
 use crate::plugins::net::inventory::Inventory;
+use crate::plugins::net::name_flags::NameFlags;
 use crate::plugins::net::stall::{StallModel, StallOwner};
 use crate::plugins::player::body_shape::BodyShape;
 use crate::plugins::player::sit::{player_sits, Posture};
@@ -1199,6 +1200,7 @@ fn apply_pending_character_data(
             BodyState(body_state.unwrap_or(BODY_STATE_NONE)),
             CharacterInfo::from(&parsed),
             Inventory::from_character(&parsed),
+            NameFlags(parsed.stats.map_or(0, |stats| stats.name_flags)),
             speed,
         ));
         let cape = parsed.stats.map_or(0, |stats| stats.free_pvp);
@@ -1649,6 +1651,7 @@ fn spawn_remote_entity(
                 parent_cmd.insert(guild);
             }
             parent_cmd.insert((StallModel::of(row), CapeCut::of(row)));
+            parent_cmd.insert(NameFlags(bytes.name_flags));
             // it was changing its cape when it came into view
             if bytes.outfit_seconds > 0 {
                 parent_cmd.insert(OutfitChange::new(bytes.outfit_seconds, None));

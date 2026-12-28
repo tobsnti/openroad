@@ -24,7 +24,7 @@ fn the_members_see_what_the_points_went_for() {
     world.player_mut(hero_uid).unwrap().character.gold = 3_000_000;
     roster::guild_mut(&mut world, 1).points = 5_400;
     points::raise(&mut world, hero, npc);
-    world.act(|world| note(world, 1, hero_uid, 1_000, GP_FOR_GOODS));
+    note(&mut world, 1, hero_uid, 1_000, GP_FOR_GOODS);
 
     let mut world = restart(world);
     let (kiro, _) = enter(&mut world, "Kiro");
