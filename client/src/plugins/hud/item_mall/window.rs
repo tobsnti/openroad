@@ -16,6 +16,7 @@ use bevy::ui_widgets::{Activate, Button, TextInput};
 use sro_ui::tooltip::{TipLine, TipText, Tooltip, TooltipSource};
 
 use super::draw::{is_one_of, Drawing};
+use super::history::Inquiry;
 use super::model::{main_tabs, offers, on_page, ItemMallState, Offer, Page};
 use crate::assets::resinfo::interface_text::Element;
 use crate::plugins::hud::game_window::{spawn_game_window_with, GameWindowStyle, WindowGeometry};
@@ -55,8 +56,9 @@ const MAIN_PAGE: i32 = 104;
 const SEARCH_FIELD: i32 = 106;
 const SEARCH: i32 = 107;
 const INFO: i32 = 120;
-/// Those of a preview and of the lists of what was granted.
-const NOT_YET: [i32; 4] = [109, 110, 131, 132];
+const HISTORY: i32 = 131;
+/// Those of a preview, and the list of gifts, which the original has switched off.
+const NOT_YET: [i32; 3] = [109, 110, 132];
 /// The menu of a tile (`menu.rs`), and the notice about an event, which the user's data have none
 /// of.
 const LEFT_OUT: [i32; 3] = [100, 101, 103];
@@ -133,6 +135,7 @@ pub enum MallButton {
     Unfold(String),
     Open(Page),
     Search,
+    History,
 }
 
 /// A number or a word about the account, by its `ID`.
@@ -221,6 +224,7 @@ pub fn fill_window(
     for (id, button) in [
         (MAIN_PAGE, MallButton::Open(Page::Main)),
         (SEARCH, MallButton::Search),
+        (HISTORY, MallButton::History),
     ] {
         if let Some(control) = parts.by_id.get(&id) {
             let mut control = commands.entity(*control);
@@ -508,6 +512,7 @@ fn on_button(
     buttons: Query<&MallButton>,
     fields: Query<&EditableText, With<SearchField>>,
     mut state: ResMut<ItemMallState>,
+    mut inquiry: ResMut<Inquiry>,
 ) {
     match buttons.get(press.entity) {
         Ok(MallButton::Unfold(tab)) => {
@@ -522,6 +527,7 @@ fn on_button(
                 state.page = Page::Found(name);
             }
         }
+        Ok(MallButton::History) => inquiry.open = true,
         Err(_) => {}
     }
 }
