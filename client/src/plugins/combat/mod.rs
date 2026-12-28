@@ -241,8 +241,14 @@ pub struct Dying {
 impl Dying {
     /// A fresh corpse, lingering for [`CORPSE_LINGER_SECS`].
     pub fn lingering() -> Self {
+        Self::for_at_least(0.0)
+    }
+
+    /// A fresh corpse whose fall takes `secs`.
+    pub fn for_at_least(secs: f32) -> Self {
+        let secs = secs.max(CORPSE_LINGER_SECS);
         Dying {
-            timer: Timer::from_seconds(CORPSE_LINGER_SECS, TimerMode::Once),
+            timer: Timer::from_seconds(secs, TimerMode::Once),
         }
     }
 }
