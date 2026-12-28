@@ -21,7 +21,7 @@ mod tests;
 mod turns;
 mod visit;
 
-use crate::quests::{talk_key, Quest, Text};
+use crate::quests::{Quest, Text};
 use crate::registrar::Registrar;
 use crate::world::World;
 
@@ -37,8 +37,7 @@ pub(crate) fn register(r: &mut Registrar) {
 
 /// The key of the last thing that is said of `quest` at a point of it, if there is one.
 fn text(quest: &Quest, text: Text) -> Option<String> {
-    let last = quest.text(text).last()?;
-    Some(talk_key(&quest.code, *last))
+    quest.text(text).last().cloned()
 }
 
 /// The quest with the number `id`.

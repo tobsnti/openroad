@@ -14,9 +14,8 @@ use sro_layout::tree::{Art, LayoutNode};
 
 use super::model::{now, Consignment, Fate, Line, Page, ROWS};
 use super::{details, own, search};
-use crate::plugins::hud::file_window::FileWindows;
+use crate::plugins::hud::file_window::{small_font, FileWindows};
 use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
-use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::{item_name, Tables};
@@ -24,13 +23,6 @@ use crate::plugins::textdata::{item_name, Tables};
 const LAYOUT: &str = "media://res_ui/open_market_main.2dt";
 /// What the frame of the window leaves of the 662 x 476 in the file.
 const CONTENT_SIZE: (f32, f32) = (638.0, 424.0);
-/// **Ours**: for a place that is too narrow for the English words at the size of the others.
-pub fn small_font(font: &TextFont) -> TextFont {
-    TextFont {
-        font_size: FontSize::Px(text_px(9.0, hud_scale())),
-        ..font.clone()
-    }
-}
 
 // The numbers of the controls in the file.
 const TITLE: i32 = 10;

@@ -415,6 +415,8 @@ fn update_hover_target(
 /// A click on the *already selected* monster or foe orders an attack: because the
 /// selection persists, this single rule covers both "double-click" (first
 /// press selects, second attacks) and "click again later" without any timer.
+/// With Alt held the first click on a character does, as it is meant for one that
+/// did nothing [F OpenVSRO, e404152d5].
 fn update_selection(
     buttons: Res<ButtonInput<MouseButton>>,
     chat: Res<ChatState>,
@@ -454,9 +456,13 @@ fn update_selection(
                 talks.write(super::npcs::TalkOrder(target));
             }
         }
-        if selected.0 != Some(target) {
+        let selects = selected.0 != Some(target);
+        if selects {
             selected.0 = Some(target);
-        } else if matches!(kinds.get(target), Ok(RemoteEntity::Monster)) || foes.contains(target) {
+        }
+        let monster = matches!(kinds.get(target), Ok(RemoteEntity::Monster));
+        let at_once = foes.forced() && !monster;
+        if (!selects || at_once) && foes.contains(target) {
             attacks.write(AttackOrder(target));
         }
     }
@@ -772,6 +778,7 @@ mod tests {
     use crate::plugins::capes::WornCape;
     use crate::plugins::cursor::interactions::npcs::TalkOrder;
     use crate::plugins::net::entities::NetworkEntities;
+    use crate::plugins::net::guild::GuildRoster;
     use crate::plugins::player::Player;
     use packets::agent::cape::Cape;
 
@@ -843,15 +850,17 @@ mod tests {
     }
 
     /// The first click on another player selects it, and the second attacks it if it
-    /// wears another cape, or yellow like the player, and lives.
+    /// wears another cape, or yellow like the player, and lives. With Alt held both
+    /// attack one that wears none.
     #[test]
     fn a_second_click_attacks_a_foe() {
-        for (own, other, dead, attacks) in [
-            (Cape::Red, Some(Cape::Blue), false, 1),
-            (Cape::Yellow, Some(Cape::Yellow), false, 1),
-            (Cape::Red, Some(Cape::Blue), true, 0),
-            (Cape::Red, Some(Cape::Red), false, 0),
-            (Cape::Red, None, false, 0),
+        for (own, other, dead, alt, attacks) in [
+            (Cape::Red, Some(Cape::Blue), false, false, [0, 1]),
+            (Cape::Yellow, Some(Cape::Yellow), false, false, [0, 1]),
+            (Cape::Red, Some(Cape::Blue), true, false, [0, 0]),
+            (Cape::Red, Some(Cape::Red), false, true, [0, 0]),
+            (Cape::Red, None, false, false, [0, 0]),
+            (Cape::Red, None, false, true, [1, 1]),
         ] {
             let mut app = App::new();
             app.add_message::<AttackOrder>()
@@ -860,8 +869,14 @@ mod tests {
                 .init_resource::<ChatState>()
                 .init_resource::<SelectedEntity>()
                 .init_resource::<NetworkEntities>()
+                .init_resource::<GuildRoster>()
                 .add_systems(Update, update_selection);
             let world = app.world_mut();
+            let mut keys = ButtonInput::default();
+            if alt {
+                keys.press(KeyCode::AltLeft);
+            }
+            world.insert_resource(keys);
             world.spawn((Player, WornCape(own)));
             let mut who = world.spawn(RemoteEntity::Player);
             if let Some(cape) = other {
@@ -876,12 +891,13 @@ mod tests {
             buttons.press(MouseButton::Left);
             world.insert_resource(buttons);
 
-            app.update();
-            assert_eq!(app.world().resource::<SelectedEntity>().0, Some(who));
-            assert!(app.world().resource::<Messages<AttackOrder>>().is_empty());
-            app.update();
-            let ordered = app.world().resource::<Messages<AttackOrder>>().len();
-            assert_eq!(ordered, attacks, "{own:?} {other:?} {dead}");
+            let ordered = attacks.map(|_| {
+                app.update();
+                assert_eq!(app.world().resource::<SelectedEntity>().0, Some(who));
+                let mut orders = app.world_mut().resource_mut::<Messages<AttackOrder>>();
+                orders.drain().count()
+            });
+            assert_eq!(ordered, attacks, "{own:?} {other:?} {dead} {alt}");
         }
     }
 }

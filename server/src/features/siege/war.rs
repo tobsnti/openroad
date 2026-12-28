@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 use packets::agent::entity_spawn::STRUCTURE_DESTROYED;
+use packets::agent::ingame::CharacterDied;
 use packets::agent::siege::SiegeUpdate;
 use sro_textdata::characterdata::StructureKind;
 use sro_textdata::teleport::TeleportInfo;
@@ -56,7 +57,7 @@ const MINUTE: u64 = 60 * STEPS_PER_SECOND;
 pub(super) fn register(r: &mut Registrar) {
     r.state::<War>();
     r.structures(barred, struck);
-    r.foes(foes);
+    r.foes(CharacterDied::GUILD_WAR, foes);
     r.bars_gate(shut);
     r.timer(Stage::World, tick);
 }

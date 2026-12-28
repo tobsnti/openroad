@@ -217,12 +217,7 @@ mod tests {
     }
 
     fn petition(kind: u8, asker: u32) -> InvitePetition {
-        InvitePetition {
-            petition: kind,
-            unique_id: asker,
-            setup: None,
-            academy_text: None,
-        }
+        InvitePetition::new(kind, asker)
     }
 
     fn trade(world: &mut World, asker: u32, target: u32) -> Result<(), u16> {
