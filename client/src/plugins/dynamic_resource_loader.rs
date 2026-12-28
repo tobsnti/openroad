@@ -5,8 +5,8 @@ use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::system::EntityCommands;
 use bevy::prelude::{
     trace, warn, AssetServer, Assets, Camera, Camera3d, Children, Commands, Component, Entity,
-    GlobalTransform, Handle, Has, Image, MeshMaterial3d, Name, Plugin, Query, Res, ResMut,
-    Resource, Startup, Time, Timer, TimerMode, Transform, Update, With,
+    GlobalTransform, Handle, Has, Image, IntoScheduleConfigs, MeshMaterial3d, Name, Plugin, Query,
+    Res, ResMut, Resource, Startup, Time, Timer, TimerMode, Transform, Update, With,
 };
 
 use crate::assets::bmt::material::sheen_probe_textures;

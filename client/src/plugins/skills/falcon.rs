@@ -109,8 +109,8 @@ pub(super) fn send(
             knockdown: None,
             blow: None,
         };
-        let mut falcons = falcons.iter_many_mut(effects);
-        let Some(mut falcon) = falcons.fetch_next() else {
+        let falcon = effects.iter().find(|effect| falcons.contains(**effect));
+        let Some(mut falcon) = falcon.and_then(|falcon| falcons.get_mut(*falcon).ok()) else {
             popups.write(blow);
             continue;
         };
@@ -145,8 +145,9 @@ pub(super) fn fly(
         let (Some((master, ..)), Ok(body)) = (master, body) else {
             continue;
         };
-        let mut bodies = bodies.iter_many_mut(children.into_iter().flat_map(|own| own.iter()));
-        let clips = bodies.fetch_next();
+        let mut children = children.into_iter().flatten();
+        let animated = children.find(|child| bodies.contains(**child));
+        let clips = animated.and_then(|child| bodies.get_mut(*child).ok());
         let strikes = clips.as_ref().is_some_and(|(anim, library)| {
             let strike = clip(library, ANIM_TYPE_STRIKE).and_then(|clip| anim.animation(clip.node));
             strike.is_some_and(|strike| !strike.is_finished())
