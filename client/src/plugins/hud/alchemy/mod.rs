@@ -47,7 +47,7 @@ impl Plugin for AlchemyPlugin {
                     (glow::light_the_fuse, glow::draw_glow)
                         .chain()
                         .after(ui::sync_alchemy_window),
-                    ui::place_drop_on_alchemy,
+                    (ui::place_drop_on_alchemy, ui::track_alchemy_hover),
                     grant::sync_grant_window,
                     grant::place_drop_on_grant,
                 )
