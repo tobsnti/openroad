@@ -36,6 +36,7 @@ use crate::outfit::is_robbed_by;
 use crate::question::{self, End, Question};
 use crate::refdata::Revival;
 use crate::registrar::{Phases, Registrar};
+use crate::store::Position;
 use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::values;
 use crate::world::{Phase, Reason, SessionId, World};
