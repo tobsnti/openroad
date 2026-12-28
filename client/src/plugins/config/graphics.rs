@@ -798,10 +798,11 @@ impl Default for ObjectLodSettings {
     }
 }
 
-/// Distance animation LOD (`plugins/animation_lod.rs`): how often a rig's
-/// bones are re-posed, by its distance from the camera. Its clock runs every
-/// frame regardless, so this trades pose smoothness at a distance for the
-/// bone sampling a crowd costs, never timing.
+/// Animation LOD (`plugins/animation_lod.rs`): how often a rig's bones are
+/// re-posed, by its distance from the camera and by how many stand nearer
+/// (that part is not a setting). Its clock runs every frame regardless, so this
+/// trades pose smoothness at a distance for the bone sampling a crowd costs,
+/// never timing.
 ///
 /// **openroad choice**, not a value from the data: the full-rate range is the
 /// distance labels, hit numbers and chat bubbles are drawn to

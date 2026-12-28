@@ -331,6 +331,9 @@ graphics:
     # animate: true
   # How often far characters and props are re-posed. Within full_rate_distance
   # every frame, up to half_rate_distance every 2nd frame, beyond it every 4th.
+  # In a crowd only the nearest 46 players are posed every frame, the 93 behind
+  # them every 2nd and the rest every 4th, however near they stand; your own
+  # character always is.
   # Their animation clocks run every frame either way, so nothing plays late;
   # only the pose of a far rig is a frame or three old. full_rate_distance 600
   # is the range labels and hit numbers are drawn to (an openroad choice, not a
