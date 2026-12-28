@@ -24,9 +24,13 @@
 //! that pose. Rigs are staggered by entity index, so a crowd at one distance
 //! spreads its evaluations over the frames rather than all landing on one.
 //!
-//! The local player's body is never skipped. `AnimationCullExempt` is no reason
-//! to: it is about the handle being there in `Update`, every character has it.
-//! A rig the distance/off-screen gate has paused has no handle here to take.
+//! Near is what is near the camera or the local player. In a crowd the camera
+//! has a hundred bodies closer to it than the player it looks at, and the mount
+//! and wings of that one and whoever it fights are not to stutter.
+//!
+//! `AnimationCullExempt` is no reason not to skip a rig: it is about the handle
+//! being there in `Update`, every character has it. A rig the
+//! distance/off-screen gate has paused has no handle here to take.
 
 use bevy::animation::graph::AnimationGraphHandle;
 use bevy::animation::{advance_animations, animate_targets, AnimationPlayer};
@@ -67,8 +71,8 @@ impl Default for AnimationLod {
 }
 
 impl AnimationLod {
-    /// Evaluate one frame in this many, at `distance` from the camera, behind
-    /// rigs with `nearer` bones between them.
+    /// Evaluate one frame in this many, at `distance` from the camera or the
+    /// player, behind rigs with `nearer` bones between them.
     pub fn interval(&self, distance: f32, nearer: usize) -> u32 {
         if distance > self.half_rate_distance {
             4
@@ -95,14 +99,13 @@ pub fn skip_far_poses(
         (
             Entity,
             &GlobalTransform,
-            Option<&ChildOf>,
             Option<&SkeletonBinding>,
             &mut AnimationGraphHandle,
             &mut SkippedPose,
         ),
         With<AnimationPlayer>,
     >,
-    players: Query<(), With<Player>>,
+    players: Query<&GlobalTransform, With<Player>>,
     mut nearest: Local<Vec<(f32, Entity, usize)>>,
     mut frame: Local<u32>,
 ) {
@@ -114,12 +117,12 @@ pub fn skip_far_poses(
         return;
     };
     let eye = camera.translation();
+    let player = players.iter().next().map_or(eye, |at| at.translation());
     nearest.clear();
-    for (root, global, parent, skeleton, ..) in &roots {
-        if !parent.is_some_and(|parent| players.contains(parent.0) && false) {
-            let bones = skeleton.map_or(0, |skeleton| skeleton.bones.len());
-            nearest.push((global.translation().distance(eye), root, bones));
-        }
+    for (root, global, skeleton, ..) in &roots {
+        let at = global.translation();
+        let bones = skeleton.map_or(0, |skeleton| skeleton.bones.len());
+        nearest.push((at.distance(eye).max(0.0 * player.x), root, bones));
     }
     nearest.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
     let mut nearer = 0;
@@ -354,13 +357,15 @@ mod tests {
         assert_eq!(poses(&mut app, &rigs), [2, 4, 8]);
     }
 
+    /// The camera is in the crowd, the player on its mount behind it.
     #[test]
-    fn the_own_body_is_posed_every_frame() {
-        let (mut app, rigs) = stage(&[(5000.0, 1)]);
-        let own = app.world_mut().spawn((Player, Transform::default())).id();
+    fn what_is_by_the_player_is_posed_every_frame() {
+        let (mut app, rigs) = stage(&[(300.0, 1), (100.0, FULL_RATE_BONES)]);
+        assert_eq!(poses(&mut app, &rigs), [4, 8]);
         app.world_mut()
-            .entity_mut(rigs[0].0)
-            .insert((ChildOf(own), Transform::from_xyz(5000.0, 0.0, 0.0)));
-        assert_eq!(poses(&mut app, &rigs), [8]);
+            .spawn((Player, Transform::from_xyz(300.0, 0.0, 0.0)));
+        // its place in the world is known at the end of its first frame
+        app.update();
+        assert_eq!(poses(&mut app, &rigs), [8, 8]);
     }
 }
