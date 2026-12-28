@@ -1,6 +1,6 @@
 //! The places of the map that the server puts something at (`eventzonedata.txt`), and which world
 //! they are in (`gameworlddata.txt`, `gameworldconfigdata.txt`). A fortress is such a world: its
-//! gates, towers and heart stand at such places.
+//! gates, towers and heart stand at such places. So is each arena of the Battle Arena.
 //!
 //! Idea: no row names the fortress of a place. A place names its world, the world its group, and
 //! a setting of the group the fortress, all by code names.
@@ -29,8 +29,10 @@ pub struct EventZone {
 #[derive(Debug, Clone, PartialEq, Eq, Row)]
 #[row(files = ["gameworlddata.txt"], columns = 7)]
 pub struct GameWorld {
+    /// The number by which the clients are told of it.
+    #[row(key)]
+    pub id: u32,
     /// `INS_FORT_JA`.
-    #[row(skip = 1)]
     pub codename: String,
     /// `GROUP_FORTRESS_JANGAN`: the settings that it has.
     #[row(skip = 3)]
@@ -42,7 +44,7 @@ pub struct GameWorld {
 #[row(files = ["gameworldconfigdata.txt"], columns = 5)]
 pub struct WorldSetting {
     pub group: String,
-    /// `REF_SIEGE_FORTRESS` and others.
+    /// `REF_SIEGE_FORTRESS`, `BATTLE_ARENA_REWARD_WIN` and others.
     pub key: String,
     #[row(skip = 1)]
     pub value: String,
@@ -70,9 +72,14 @@ pub fn fortress_areas(settings: &Table<WorldSetting>) -> impl Iterator<Item = (&
 }
 
 fn fortress_of_group<'a>(settings: &'a Table<WorldSetting>, group: &str) -> Option<&'a str> {
+    setting(settings, group, "REF_SIEGE_FORTRESS")
+}
+
+/// What the setting `key` of the group `group` of worlds is.
+pub fn setting<'a>(settings: &'a Table<WorldSetting>, group: &str, key: &str) -> Option<&'a str> {
     let mut settings = settings.rows().iter();
-    let fortress = settings.find(|row| row.group == group && row.key == "REF_SIEGE_FORTRESS")?;
-    Some(&fortress.value)
+    let setting = settings.find(|row| row.group == group && row.key == key)?;
+    Some(&setting.value)
 }
 
 #[cfg(test)]
@@ -98,6 +105,10 @@ mod tests {
         let fortress = |world| fortress_of_world(&worlds, &settings, world);
         assert_eq!(fortress(&gate.world), Some("FORTRESS_JANGAN"));
         assert_eq!(fortress("INS_DEFAULT"), None);
+        assert_eq!(
+            worlds.get(2).map(|row| row.codename.as_str()),
+            Some("INS_FORT_JA")
+        );
         let areas: Vec<_> = fortress_areas(&settings).collect();
         assert_eq!(areas, [("FORT_JA_AREA", "FORTRESS_JANGAN")]);
     }

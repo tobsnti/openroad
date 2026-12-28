@@ -9,13 +9,15 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::RangeInclusive;
 use std::path::Path;
 
+use packets::agent::barena::{ArenaGame, ArenaSide};
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use packets::agent::job::Job;
 use packets::agent::pet::CosKind;
 use sro_textdata::characterdata::{hp_factor, CharacterData, CharacterDataRow, StructureKind};
 use sro_textdata::climate::RefClimate;
 use sro_textdata::collectionbook::CollectionBookTable;
-use sro_textdata::gameworld::{fortress_areas, fortress_of_world, EventZone};
+use sro_textdata::gameworld::{fortress_areas, fortress_of_world, setting};
+use sro_textdata::gameworld::{EventZone, GameWorld, WorldSetting};
 use sro_textdata::itemdata::{ItemData, ItemDataRow};
 use sro_textdata::leveldata::LevelData;
 use sro_textdata::magicoption::MagicOptionData;
@@ -70,7 +72,7 @@ pub const TELEPORT_FILES: [&str; 3] = [
 const COLLECTION_FILES: [&str; 2] = ["collectionbook_theme.txt", "collectionbook_item.txt"];
 
 /// The tables of what stands in the fortresses: its places, the worlds of those, and the
-/// settings of the worlds (`sro_textdata::gameworld`).
+/// settings of the worlds (`sro_textdata::gameworld`). The last two have the arenas as well.
 const SIEGE_FILES: [&str; 3] = [
     "eventzonedata.txt",
     "gameworlddata.txt",
@@ -87,6 +89,24 @@ pub struct SiegePlace {
     pub name: String,
     /// What stands there at first, a model of characterdata.
     pub structure: u32,
+}
+
+/// An arena of the Battle Arena, a world of its own.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArenaWorld {
+    /// Its number in `gameworlddata.txt`.
+    pub id: u16,
+    /// The teleport points at which the teams come in, that of [`ArenaSide::A`] first.
+    pub gates: [u32; 2],
+    /// How many times the EXP of a monster of its level who won, lost or drew there gets as
+    /// SP-EXP.
+    pub rewards: [f32; 3],
+}
+
+impl ArenaWorld {
+    pub fn gate(&self, side: ArenaSide) -> u32 {
+        self.gates[side as usize]
+    }
 }
 
 /// A good a store sells for gold: its item, its price in gold and what it costs
@@ -563,6 +583,8 @@ pub struct RefData {
     fortresses: Table<Fortress>,
     /// The places for structures in them, in the order of `eventzonedata.txt`.
     pub siege_places: Vec<SiegePlace>,
+    /// The arenas, by the game and by how many characters a team may have in them.
+    arenas: HashMap<(ArenaGame, u8), ArenaWorld>,
     /// Which fortress a region is of, if it is of one.
     fortress_regions: HashMap<u16, u32>,
     skills: SkillData,
@@ -607,6 +629,7 @@ impl Default for RefData {
             quotations: BTreeMap::new(),
             fortresses: Table::default(),
             siege_places: Vec::new(),
+            arenas: HashMap::new(),
             fortress_regions: HashMap::new(),
             skills: SkillData(HashMap::new()),
             skill_names: HashMap::new(),
@@ -710,6 +733,8 @@ impl RefData {
         data.add_quests(lists, quests.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
         data.add_siege_places(siege.each_ref().map(String::as_str))
+            .map_err(std::io::Error::other)?;
+        data.add_arenas([&siege[1], &siege[2]])
             .map_err(std::io::Error::other)?;
         let exported = |file: &str| exported.get(file).map_or("", String::as_str);
         data.add_nests(NEST_FILES.map(exported))
@@ -1637,6 +1662,46 @@ impl RefData {
         let places = zones.rows().iter().filter_map(place).collect();
         self.siege_places = places;
         Ok(())
+    }
+
+    /// The arenas, from `gameworlddata.txt` and `gameworldconfigdata.txt`. The teleporters come
+    /// before ([`RefData::add_teleports`]).
+    pub fn add_arenas(&mut self, tables: [&str; 2]) -> Result<(), LoadError> {
+        let [worlds, settings] = tables;
+        let worlds = Table::<GameWorld>::parse(worlds)?;
+        let settings = Table::<WorldSetting>::parse(settings)?;
+        let points = self.teleports.info.iter();
+        let points = points.map(|(id, point)| (point.codename.as_str(), *id));
+        let points: HashMap<&str, u32> = points.collect();
+        let arena = |name: String| {
+            let world = worlds.rows().iter().find(|row| row.codename == name)?;
+            let of = |key: &str| setting(&settings, &world.group, key);
+            let gate = |side| {
+                let name = of(&format!("REF_TELEPORT_BATTLE_ARENA_{side}_GATE"))?;
+                points.get(name).copied()
+            };
+            let reward = |end| of(&format!("BATTLE_ARENA_REWARD_{end}"))?.parse().ok();
+            Some(ArenaWorld {
+                id: world.id.try_into().ok()?,
+                gates: [gate("A")?, gate("B")?],
+                rewards: [reward("WIN")?, reward("LOSE")?, reward("DRAW")?],
+            })
+        };
+        let games = [(ArenaGame::Score, "SCORE"), (ArenaGame::Flag, "FLAG")];
+        let kinds = games
+            .iter()
+            .flat_map(|game| [8, 16, 32].map(|size| (game, size)));
+        let arenas = kinds.filter_map(|((game, name), size)| {
+            let arena = arena(format!("INS_ARENA_{name}_{size}"))?;
+            Some(((*game, size), arena))
+        });
+        self.arenas = arenas.collect();
+        Ok(())
+    }
+
+    /// The arena for `game` in which a team may have `size` characters: 8, 16 or 32.
+    pub fn arena(&self, game: ArenaGame, size: u8) -> Option<&ArenaWorld> {
+        self.arenas.get(&(game, size))
     }
 
     /// Nobody comes onto the structure at the place `id` of a fortress any more, or everybody

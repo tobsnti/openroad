@@ -64,9 +64,9 @@ pub(crate) fn register(r: &mut Registrar) {
 /// Who came back from death.
 #[derive(Default)]
 struct Risen {
-    /// The characters on their way to the return point, by `id`, which a
-    /// teleport leaves them; each lives again once its client has loaded the
-    /// world.
+    /// The characters on their way to where they are to be untouchable, by `id`,
+    /// which a teleport leaves them; each lives there once its client has loaded
+    /// the world.
     under_way: BTreeSet<u32>,
     /// The step the untouchability of each ends, by uid.
     untouchable: BTreeMap<u32, u64>,
@@ -143,8 +143,8 @@ pub fn kill(world: &mut World, uid: u32) -> bool {
 
 /// What the character `uid` dies of by a blow of `by`, as 0x3011 calls it: of a robber that
 /// is a foe of its job, or of any other monster; of a character by what makes the two foes, or
-/// just of a character if nothing does; of nobody if `by` is gone, whose state goes on
-/// [F OpenVSRO, e404152d5].
+/// just of a character if nothing does; of nobody if `by` is gone, whose state goes on. In a
+/// match it falls in free battle, even if that is over [F OpenVSRO, e404152d5].
 pub(super) fn cause(world: &World, uid: u32, by: u32) -> u8 {
     if let Some(monster) = world.monster(by) {
         let own = world.player(uid).expect("who dies is a character");
@@ -157,6 +157,9 @@ pub(super) fn cause(world: &World, uid: u32, by: u32) -> u8 {
     }
     if world.player(by).is_none() {
         return CharacterDied::NOBODY;
+    }
+    if world.bout(uid, by).is_some() {
+        return CharacterDied::FREE_BATTLE;
     }
     let foes_by = world.foes_by(uid, by);
     foes_by.unwrap_or(CharacterDied::CHARACTER)
@@ -208,11 +211,15 @@ pub(super) fn die(world: &mut World, uid: u32, cause: u8) -> bool {
     true
 }
 
-/// 0x3053, the death window: the dead character stands up on the spot, if it fell in free
-/// battle or may choose that, and else option 1 takes it to its return point with HP and
-/// MP full. Anything else is not acted on.
+/// 0x3053, the death window: a match brings back who fell in it ([`Registrar::raises`]). Else
+/// the dead character stands up on the spot, if it fell in free battle or may choose that, and
+/// else option 1 takes it to its return point with HP and MP full. Anything else is not acted
+/// on.
 fn get_up(world: &mut World, session: SessionId, request: GetUpRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
+    if world.player(uid).is_some_and(|player| player.dead) && world.raises(uid) {
+        return Ok(());
+    }
     let player = world
         .player(uid)
         .expect("a character in the game has a player");
@@ -231,12 +238,28 @@ fn get_up(world: &mut World, session: SessionId, request: GetUpRequest) -> Resul
     let (true, GetUpRequest::RETURN_TO_TOWN, Some(to)) = (player.dead, request.option, to) else {
         return Err(Reason::NotHandled);
     };
-    let player = world.player_mut(uid).expect("checked above");
+    rise_at(world, uid, to);
+    Ok(())
+}
+
+/// The character `uid`, dead or not, goes to `to` with HP and MP full, and is [`spared`] there.
+pub(crate) fn rise_at(world: &mut World, uid: u32, to: Position) {
+    let c = &world
+        .player(uid)
+        .expect("who rises is in the game")
+        .character;
+    let full = values::maxima(c, &world.boosts(uid));
+    let player = world.player_mut(uid).expect("just seen");
     (player.character.hp, player.character.mp) = full;
-    let id = player.character.id;
+    spared(world, uid, to);
+}
+
+/// The character `uid` goes to `to` and is untouchable for a while once its client has loaded
+/// the world.
+pub(crate) fn spared(world: &mut World, uid: u32, to: Position) {
+    let id = world.player(uid).expect("it is in the game").character.id;
     world.state_mut::<Risen>().under_way.insert(id);
     travel::start_teleport(world, uid, to);
-    Ok(())
 }
 
 /// The character `by` offers to raise the character `uid`, if that is dead: its client is

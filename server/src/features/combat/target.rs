@@ -27,7 +27,8 @@ const SAME_PARTY: u16 = 0x3022;
 /// ([`World::foes`]) and whom else a module lets it ([`World::assault`]), if both are outside
 /// of the towns and in no party together. A companion that lives counts as its owner, a dead
 /// one too, but nobody may attack a grab pet. Around itself, which has no `target`, it may not
-/// strike in a town [F OpenVSRO, e404152d5]. Of a structure the war for its fortress says
+/// strike in a town [F OpenVSRO, e404152d5]. Of who is in a match only that says
+/// ([`World::bout`]), and of a structure the war for its fortress
 /// ([`World::structure_barred`]).
 pub(crate) fn barred(world: &World, uid: u32, target: Option<u32>) -> Option<u16> {
     let in_town = |p: &Player| {
@@ -57,6 +58,8 @@ pub(crate) fn barred(world: &World, uid: u32, target: Option<u32>) -> Option<u16
         Some(SPARED)
     } else if in_town(own) || in_town(other) {
         Some(TOWN)
+    } else if let Some(foes) = world.bout(uid, owner) {
+        (!foes).then_some(NO_TARGET)
     } else if world.comrades(uid).contains(&owner) {
         Some(SAME_PARTY)
     } else if let Some(code) = world.attack_barred(uid, owner) {

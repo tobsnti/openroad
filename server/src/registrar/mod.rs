@@ -103,6 +103,8 @@ pub struct Registrar {
     cargo: Option<(CargoOf, CargoMut)>,
     comrades: Option<Together>,
     foes: Vec<(u8, Foes)>,
+    bout: Option<fn(&World, u32, u32) -> Option<bool>>,
+    raises: Option<fn(&mut World, u32) -> bool>,
     assault: Option<fn(&World, u32, u32) -> Assault>,
     guilt: Option<fn(&World, u32) -> Guilt>,
     attack_bars: Vec<fn(&World, u32, u32) -> Option<u16>>,
@@ -657,6 +659,22 @@ impl Registrar {
         self.foes.push((cause, foes));
     }
 
+    /// Who fights whom in a match: `bout` says whether the characters `a` and `b` are enemies
+    /// in the one that either is in, and `None` if neither is in one. There nothing else makes
+    /// a foe or a friend, neither [`Registrar::foes`] nor a party [F OpenVSRO, e404152d5]. One
+    /// module says so.
+    pub(crate) fn bout(&mut self, bout: fn(&World, a: u32, b: u32) -> Option<bool>) {
+        let other = self.bout.replace(bout);
+        assert!(other.is_none(), "two modules say who fights in a match");
+    }
+
+    /// Where a match brings back who falls in it: `raises` says whether it takes care of the
+    /// dead character `uid`, whose client asks to get up. One module does so.
+    pub(crate) fn raises(&mut self, raises: fn(&mut World, uid: u32) -> bool) {
+        let other = self.raises.replace(raises);
+        assert!(other.is_none(), "two modules raise the dead of a match");
+    }
+
     /// How far one may go with who is no foe ([`Registrar::foes`]): `assault` says it for the
     /// character `by` and the character `target`. One module says so, and without it nobody
     /// is attacked but a foe.
@@ -1173,11 +1191,26 @@ impl World {
     /// What one of the characters `a` and `b` dies of by the other, if they are enemies
     /// ([`Registrar::foes`]).
     pub(crate) fn foes_by(&self, a: u32, b: u32) -> Option<u8> {
+        if let Some(foes) = self.bout(a, b) {
+            return foes.then_some(CharacterDied::FREE_BATTLE);
+        }
         let registrar = self.registrar();
         let all = registrar.foes.iter();
         let between = all.filter(|(_, foes)| a != b && foes(self, a, b));
         let causes = between.map(|(cause, _)| *cause);
         causes.min_by_key(|cause| (*cause != CharacterDied::FORTRESS_WAR, *cause))
+    }
+
+    /// Whether the characters `a` and `b` are enemies in the match that either is in, `None` if
+    /// neither is in one ([`Registrar::bout`]).
+    pub(crate) fn bout(&self, a: u32, b: u32) -> Option<bool> {
+        self.registrar().bout?(self, a, b)
+    }
+
+    /// Whether a match takes care of the dead character `uid` ([`Registrar::raises`]).
+    pub(crate) fn raises(&mut self, uid: u32) -> bool {
+        let raises = self.registrar().raises;
+        raises.is_some_and(|raises| raises(self, uid))
     }
 
     /// How far the character `by` may go with the character `target`, which is no foe of its
