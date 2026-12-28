@@ -37,6 +37,14 @@ pub struct CharacterInfo {
     pub body_state: Option<u8>,
 }
 
+impl CharacterInfo {
+    /// The highest level it ever had. The record does not follow a level-up, so the `level` it
+    /// has now counts as well.
+    pub fn highest_level(&self, level: u8) -> u8 {
+        self.stats.map_or(level, |stats| stats.max_level.max(level))
+    }
+}
+
 impl From<&ParsedCharacterInfo> for CharacterInfo {
     fn from(info: &ParsedCharacterInfo) -> Self {
         Self {
