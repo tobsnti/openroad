@@ -23,6 +23,9 @@ use crate::plugins::hud::system_message::model::SystemMessageClass;
 pub enum Refusal {
     ItemOperation(u16),
     SkillUse(u16),
+    SkillLearn(u16),
+    MasteryLearn(u16),
+    SkillWithdrawal(u16),
     Stall(u16),
     Interaction(u16),
     Logout(u16),
@@ -43,6 +46,9 @@ impl Refusal {
         let (rows, code) = match self {
             Refusal::ItemOperation(code) => (ITEM_OPERATION, code),
             Refusal::SkillUse(code) => (SKILL_USE, code),
+            Refusal::SkillLearn(code) => (SKILL_LEARN, code),
+            Refusal::MasteryLearn(code) => (MASTERY_LEARN, code),
+            Refusal::SkillWithdrawal(code) => (SKILL_WITHDRAWAL, code),
             Refusal::Stall(code) => (STALL, code),
             Refusal::Interaction(code) => (INTERACTION, code),
             Refusal::Logout(code) => (LOGOUT, code),
@@ -748,6 +754,93 @@ pub const SKILL_NOT_ENOUGH_MP: u16 = 0x3004;
 pub const SKILL_WRONG_WEAPON: u16 = 0x300D;
 pub const SKILL_NO_TARGET: u16 = 0x3011;
 pub const SKILL_NOT_ENOUGH_HP: u16 = 0x3013;
+
+/// Category 5 — a skill is not learned, by 0xB0A1. The other codes of our server (`0x3401`,
+/// `0x3402`, `0x3405` to `0x340C`), which this client gives no cause for, have no text in the
+/// original either [F OpenVSRO, e404152d5].
+const SKILL_LEARN: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x3403,
+        shown: Shown::Line,
+        key: "UIIT_STT_SKILL_LEARN_STR_INSUFFICIENCY",
+        fallback: "Cannot learn the skill due to insufficient strength.",
+    },
+    ErrorRow {
+        code: 0x3404,
+        shown: Shown::Line,
+        key: "UIIT_STT_SKILL_LEARN_INT_INSUFFICIENCY",
+        fallback: "Cannot learn the skill due to insufficient intelligence.",
+    },
+    ErrorRow {
+        code: 0x340A,
+        shown: Shown::Line,
+        key: "UIIT_STT_SKILL_POINT_INSUFFICIENCY",
+        fallback: "You can't learn the current skill due to insufficient skill points.",
+    },
+];
+
+/// Category 7 — a mastery does not rise, by 0xB0A2 [F OpenVSRO, e404152d5].
+const MASTERY_LEARN: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x3802,
+        shown: Shown::Line,
+        key: "UIIT_STT_SKILL_POINT_INSUFFICIENCY_MASTERY",
+        fallback: "You can't learn mastery due to insufficient skill points.",
+    },
+    ErrorRow {
+        code: 0x3804,
+        shown: Shown::Line,
+        key: "UIIT_STT_SKILL_LEARN_MASTERY_LIMIT",
+        fallback: "Cannot learn it any longer due to mastery limit.",
+    },
+    ErrorRow {
+        code: 0x3805,
+        shown: Shown::Both,
+        key: "UIIT_STT_SKILL_LEARN_MASTERY_TOTAL_LIMIT",
+        fallback: "Cannot learn due to total mastery limit.",
+    },
+];
+
+/// Category 8 — a potion does not take a skill or a mastery back, by 0xB202 and 0xB203
+/// [F OpenVSRO, e404152d5].
+const SKILL_WITHDRAWAL: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x7801,
+        shown: Shown::Line,
+        key: "UIIT_MSG_WITHDRAW_SKILL_FAIL_NOT_LEARN",
+        fallback: "Cannot withdraw the skill that you have not yet learned.",
+    },
+    ErrorRow {
+        code: 0x7802,
+        shown: Shown::Line,
+        key: "UIIT_MSG_WITHDRAW_SKILL_FAIL_INVALID_LEVEL",
+        fallback: "Cannot withdraw the skill because your current skill level is lower than the requested skill level.",
+    },
+    ErrorRow {
+        code: 0x7803,
+        shown: Shown::Line,
+        key: "UIIT_MSG_WITHDRAW_SKILL_FAIL_UNKNOWN",
+        fallback: "Cannot withdraw the skill due to an unknown error.",
+    },
+    ErrorRow {
+        code: 0x7804,
+        shown: Shown::Line,
+        key: "UIIT_MSG_WITHDRAW_SKILL_FAIL_NOT_ENOUGH_GOLD",
+        fallback: "Cannot withdraw the skill due to insufficient gold.",
+    },
+    ErrorRow {
+        code: 0x7805,
+        shown: Shown::Line,
+        key: "UIIT_MSG_WITHDRAW_SKILL_FAIL_NOT_ENOUGH_POTION",
+        fallback: "Cannot withdraw the skill due to insufficient liquid of refreshment.",
+    },
+    ErrorRow {
+        code: 0x7806,
+        shown: Shown::Line,
+        key: "UIIT_MSG_WITHDRAW_SKILL_FAIL_DEPENDANCY_LIMIT",
+        fallback: "Cannot withdraw the skill because it is required by other skill.",
+    },
+];
 
 const NO_LONGER_THE_SAME: &str =
     "Purchase has failed because search result and current item data does not match.";

@@ -7,6 +7,7 @@ use packets::agent::ingame::{
     SkillLevelDownRequest, SkillWithdrawalOffer,
 };
 use packets::Packet;
+use sro_textdata::levelgold::Restoration;
 
 use super::level::gain_skill_points;
 use crate::features::inventory::api::{held, take, tell_gold, tell_left};
@@ -60,7 +61,8 @@ fn offer(world: &mut World, uid: u32, refusal: u32) {
     };
     let session = player.session;
     let mut bag = player.character.bag.iter();
-    if bag.any(|item| is_paid(world.refdata(), item.ref_id) == Some(true)) {
+    let paid = Some(Restoration::Paid);
+    if bag.any(|item| kind(world.refdata(), item.ref_id) == paid) {
         let offer = Packet::SkillWithdrawalOffer(SkillWithdrawalOffer);
         world.send(session, offer);
         return;
@@ -69,17 +71,6 @@ fn offer(world: &mut World, uid: u32, refusal: u32) {
     let text = format!("SN_TALK_QSP_ALL_POTION_1_{refusal:02}");
     talk::say(world, uid, text, entries);
 }
-
-/// The potions by their code names, and whether one takes gold as well: that of the herb
-/// dealers does, that of the item mall and that of a quest do not.
-const POTIONS: [(&str, bool); 3] = [
-    ("ITEM_QSP_ALL_POTION_1_01", true),
-    ("ITEM_MALL_SKILL_RESTORATION_POTION", false),
-    ("ITEM_QNO_RM_OLDWOMAN_2_02", false),
-];
-
-/// The percent of the skill points that stay away where gold is taken as well.
-const KEPT: u32 = 20;
 
 /// Why a potion is gone, as 0xB034 tells it.
 const WITHDRAWN: u8 = 3;
@@ -121,10 +112,10 @@ fn withdraw_skill(
     let uid = world.uid(session)?;
     let (potion, old) = (request.ref_item_id, request.ref_skill_id);
     let (c, refdata) = (character(world, uid), world.refdata());
-    let paid = is_paid(refdata, potion).ok_or(Reason::NotHandled)?;
+    let kind = kind(refdata, potion).ok_or(Reason::NotHandled)?;
     let lowered = lowered_skill(c, refdata, old, request.new_level);
     let priced = lowered.and_then(|(descent, new)| {
-        let price = price(c, refdata, potion, paid, &descent)?;
+        let price = price(c, refdata, potion, kind, &descent)?;
         match new {
             None if descent.new > 0 => Err(IMPOSSIBLE),
             new => Ok((price, new)),
@@ -162,9 +153,9 @@ fn withdraw_mastery(
     let uid = world.uid(session)?;
     let (potion, id, new) = (request.ref_item_id, request.mastery_id, request.new_level);
     let (c, refdata) = (character(world, uid), world.refdata());
-    let paid = is_paid(refdata, potion).ok_or(Reason::NotHandled)?;
+    let kind = kind(refdata, potion).ok_or(Reason::NotHandled)?;
     let lowered = lowered_mastery(c, refdata, id, new);
-    match lowered.and_then(|descent| price(c, refdata, potion, paid, &descent)) {
+    match lowered.and_then(|descent| price(c, refdata, potion, kind, &descent)) {
         Ok(price) => {
             let c = &mut world.player_mut(uid).expect("in the game").character;
             let mut masteries = c.masteries.iter_mut();
@@ -190,12 +181,10 @@ fn character(world: &World, uid: u32) -> &Character {
     &world.player(uid).expect("in the game").character
 }
 
-/// Whether the potion `ref_id` takes gold as well, `None` for any other item, to which the
-/// original does not answer.
-fn is_paid(refdata: &RefData, ref_id: u32) -> Option<bool> {
-    let name = refdata.item(ref_id)?.code_name();
-    let mut potions = POTIONS.into_iter();
-    potions.find_map(|(potion, paid)| (name == potion).then_some(paid))
+/// What kind of potion the item `ref_id` is, `None` for any other item, to which the original does
+/// not answer.
+fn kind(refdata: &RefData, ref_id: u32) -> Option<Restoration> {
+    Restoration::of(refdata.item(ref_id)?.code_name())
 }
 
 /// How the skill `id` of `c` goes down to the level `new`, and the skill it is then, if it has
@@ -246,7 +235,7 @@ fn price(
     c: &Character,
     refdata: &RefData,
     potion: u32,
-    paid: bool,
+    kind: Restoration,
     descent: &Descent,
 ) -> Result<Price, u16> {
     let Descent { level, new, .. } = *descent;
@@ -254,24 +243,19 @@ fn price(
         return Err(NOT_LOWER);
     }
     let levels = level - new;
-    let points: u32 = descent.lost.iter().map(|(points, _)| points).sum();
-    let grades = descent.lost.iter().map(|(_, grade)| *grade);
-    let price = match paid {
-        true => Price {
-            potion,
-            levels,
-            gold: grades.map(|grade| gold_for(c, refdata, grade)).sum(),
-            points: points - points * KEPT / 100,
-        },
-        false => Price {
-            potion,
-            levels,
-            gold: 0,
-            points,
-        },
+    let least = refdata.gold_at(c.max_level).map_or(0, |gold| *gold.start());
+    let lost = descent.lost.iter();
+    let price = Price {
+        potion,
+        levels,
+        gold: lost
+            .clone()
+            .map(|(_, grade)| kind.gold(least, *grade))
+            .sum(),
+        points: kind.points(lost.map(|(points, _)| points).sum()),
     };
     let nothing = price.points == 0 && level > 1;
-    if levels == 0 || paid && price.gold == 0 {
+    if levels == 0 || kind == Restoration::Paid && price.gold == 0 {
         Err(IMPOSSIBLE)
     } else if price.gold > c.gold {
         Err(GOLD_SHORT)
@@ -284,14 +268,6 @@ fn price(
     } else {
         Ok(price)
     }
-}
-
-/// The gold that a level of this `grade` takes of `c`: by the least that a monster of the
-/// highest level it had drops.
-fn gold_for(c: &Character, refdata: &RefData, grade: u32) -> u64 {
-    let drops = refdata.gold_at(c.max_level).map_or(0, |gold| *gold.start());
-    let base = f64::from(drops) / 0.8 * 80.0;
-    ((f64::from(grade) / 10.0 + 1.0) * base + 0.5) as u64
 }
 
 /// `uid` pays `price` and gets its points back, and its client hears of it with the `answer`,
