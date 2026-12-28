@@ -481,6 +481,11 @@ impl ClientMagicOptions {
         self.0.as_ref().and_then(|data| data.get(&id))
     }
 
+    /// The option with this code name, of the lowest degree that has one.
+    pub fn named(&self, codename: &str) -> Option<&MagicOptionRow> {
+        self.0.as_ref()?.degrees(codename).into_iter().next()
+    }
+
     /// What `stone`, a magic stone, gives to equipment of its own degree.
     pub fn given_by(&self, stone: &ItemDataRow) -> Option<&MagicOptionRow> {
         self.0.as_ref()?.given_by(stone)

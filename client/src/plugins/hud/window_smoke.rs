@@ -614,7 +614,6 @@ open_flag! {
     academy_appraisal: super::academy_appraisal::AcademyAppraisalState,
     action: super::action::ActionWindowState,
     alchemy: super::alchemy::model::AlchemyState,
-    alchemy_grant: super::alchemy::grant::GrantState,
     appearance_change: super::appearance_change::AppearanceChangeState,
     auto_potion: super::autopotion::model::AutoPotionState,
     character_info: super::character_info::model::CharacterInfoState,

@@ -35,6 +35,7 @@ pub enum Refusal {
     Job(u16),
     Consignment(u16),
     Academy(u16),
+    MagicOption(u16),
 }
 
 impl Refusal {
@@ -55,6 +56,7 @@ impl Refusal {
             Refusal::Job(code) => (JOB, code),
             Refusal::Consignment(code) => (CONSIGNMENT, code),
             Refusal::Academy(code) => (ACADEMY, code),
+            Refusal::MagicOption(code) => (MAGIC_OPTION, code),
         };
         rows.iter().find(|row| row.code == code)
     }
@@ -1559,6 +1561,30 @@ const ACADEMY: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_TC_ERROR_STUDENT_COUNT_OVER",
         fallback: "You have exceeded maximum number of Apprentice.",
+    },
+];
+
+/// Category 32: a smith does not give a costume a magic option (0x34AA), or the client did not
+/// ask. The other codes of our server (`0x0002`, `0x0003`, `0x0009`), for what the window never
+/// asks, have no text in the original either [F OpenVSRO, e404152d5].
+const MAGIC_OPTION: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x0006,
+        shown: Shown::Line,
+        key: "UIIT_MSG_AVATAR_MAGICOPTION_ADD_ERORR",
+        fallback: "Additional magic options cannot be granted.",
+    },
+    ErrorRow {
+        code: 0x0008,
+        shown: Shown::Line,
+        key: "UIIT_STT_AVATAR_MAGICOPTION_ONLY_AVATAR",
+        fallback: "Granting of magic option is only possible on avatar items.",
+    },
+    ErrorRow {
+        code: 0x000A,
+        shown: Shown::Line,
+        key: "UIIT_STT_AVATAR_MAGICOPTION_WRONG",
+        fallback: "Incorrect magic option.",
     },
 ];
 

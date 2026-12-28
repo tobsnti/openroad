@@ -57,6 +57,8 @@ pub enum TalkOption {
     Teleport,
     /// Open the goods that the NPC sells for the players.
     Consignment,
+    /// Open the window in which a smith gives costumes magic options.
+    MagicOption,
 }
 
 /// "Walk to this NPC and talk", or to this player and into its stall — written
