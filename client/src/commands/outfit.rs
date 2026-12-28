@@ -15,15 +15,19 @@ use crate::commands::{MeshIndexMap, SpawnedFromResource};
 /// the bare skin, as bracers do.
 const REPLACES: u32 = 1;
 
-/// What a piece is to the others on the same body.
+/// What a piece is to the others on the same body, which wears one item of each kind.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Worn {
-    /// A weapon or a shield. Nothing lies over it.
+    /// No item to wear, or none that is seen, as a ring.
     #[default]
-    Held,
+    Other,
+    /// Nothing lies over it, nor over a shield.
+    Weapon,
+    /// A shield, or the arrows in its slot.
+    Shield,
     Helmet,
-    /// Any armour but the helmet.
-    Armour,
+    /// Any armour but the helmet, by the last number of its type: the shoulders are 2.
+    Armour(u32),
     Hat,
     Dress,
     /// Wings and the like.
@@ -38,31 +42,37 @@ pub enum Worn {
 impl Worn {
     pub fn of(type_ids: Option<(u32, u32, u32, u32)>) -> Self {
         match type_ids {
+            Some((3, 1, 6, _)) => Self::Weapon,
+            Some((3, 1, 4, _) | (3, 3, 4, _)) => Self::Shield,
             Some((3, 1, 1..=3 | 9..=11, 1)) => Self::Helmet,
-            Some((3, 1, 1..=3 | 9..=11, _)) => Self::Armour,
+            Some((3, 1, 1..=3 | 9..=11, part)) => Self::Armour(part),
             Some((3, 1, 7, 2 | 6 | 7)) => Self::Suit,
             Some((3, 1, 7, _)) => Self::Cape,
             Some((3, 1, 13, 1)) => Self::Hat,
             Some((3, 1, 13, 2)) => Self::Dress,
             Some((3, 1, 13, 3)) => Self::Attachment,
             Some((3, 1, 13, 4)) => Self::Flag,
-            _ => Self::Held,
+            _ => Self::Other,
         }
     }
 
     /// Whether `other` does not appear where this one does.
     fn hides(self, other: Self) -> bool {
         match self {
-            Self::Suit => other != Self::Held && other != Self::Suit,
+            Self::Suit => other != Self::Suit && !other.is_never_covered(),
             Self::Cape => {
                 let costumes = [Self::Hat, Self::Dress, Self::Attachment, Self::Flag];
                 costumes.contains(&other)
             }
             Self::Hat => other == Self::Helmet,
-            Self::Dress => other == Self::Armour,
+            Self::Dress => matches!(other, Self::Armour(_)),
             Self::Attachment => other == Self::Flag,
-            Self::Held | Self::Helmet | Self::Armour | Self::Flag => false,
+            _ => false,
         }
+    }
+
+    fn is_never_covered(self) -> bool {
+        matches!(self, Self::Other | Self::Weapon | Self::Shield)
     }
 }
 
@@ -86,7 +96,7 @@ struct Outfit(Vec<Piece>);
 impl Outfit {
     fn piece(&self, model: AssetId<SroResource>) -> Worn {
         let piece = self.0.iter().find(|piece| piece.model == model);
-        piece.map_or(Worn::Held, |piece| piece.worn)
+        piece.map_or(Worn::Other, |piece| piece.worn)
     }
 
     fn shows(&self, piece: Worn) -> bool {
@@ -125,6 +135,44 @@ pub(super) fn take_off(world: &mut World, body: Entity, model: AssetId<SroResour
     show(world, body);
 }
 
+/// The item that a character wears as `worn` goes, one that still loads as well. Of a swap the
+/// wire tells only what is put on: two equips into slot 1 at 22:15:10 and 22:15:25 in
+/// `packet_dump/0x3038.log`, and nothing between them in `0x3039.log`.
+pub struct MakeRoom {
+    pub character: Entity,
+    pub worn: Worn,
+}
+
+impl Command for MakeRoom {
+    type Out = ();
+
+    fn apply(self, world: &mut World) {
+        if self.worn == Worn::Other {
+            return;
+        }
+        let parts = world.get::<Children>(self.character);
+        let parts: Vec<Entity> = parts.into_iter().flatten().copied().collect();
+        for part in parts {
+            if world.get::<Worn>(part) == Some(&self.worn) {
+                world.despawn(part);
+                continue;
+            }
+            let Some(outfit) = world.get::<Outfit>(part) else {
+                continue;
+            };
+            let mut old = hanging_on(world, part);
+            old.retain(|(_, model)| outfit.piece(*model) == self.worn);
+            for (piece, _) in old {
+                world.despawn(piece);
+            }
+            if let Some(mut outfit) = world.get_mut::<Outfit>(part) {
+                outfit.0.retain(|piece| piece.worn != self.worn);
+            }
+            show(world, part);
+        }
+    }
+}
+
 /// Shows each piece that nothing lies over, and the body's own parts (hair, bare chest)
 /// where no such piece replaces them. The clips of what is seen go to the body. All anew each
 /// time, for what goes uncovers others.
@@ -142,7 +190,7 @@ fn show(world: &mut World, body: Entity) {
         let piece = outfit.piece(model);
         let shows = outfit.shows(piece);
         // What is held disappears in the saddle, and only `cos::riding` knows of that.
-        if piece != Worn::Held {
+        if !piece.is_never_covered() {
             shown.push((entity, shows));
         }
         if let Some(info) = places(model).filter(|info| shows && info.attach_method == REPLACES) {
@@ -194,6 +242,8 @@ mod tests {
     use super::*;
     use crate::assets::bsr::bsr::ResAttachInfo;
 
+    const MAIL: Worn = Worn::Armour(3);
+
     #[test]
     fn a_costume_lies_over_the_armour_and_a_cape_over_the_costume() {
         use Worn::*;
@@ -207,14 +257,17 @@ mod tests {
             let shows = |piece: &Worn| outfit.shows(*piece);
             worn.iter().copied().filter(shows).collect()
         };
-        assert_eq!(seen(&[Held, Helmet, Armour, Dress]), [Held, Helmet, Dress]);
-        assert_eq!(seen(&[Held, Helmet, Armour, Hat]), [Held, Armour, Hat]);
+        assert_eq!(
+            seen(&[Weapon, Helmet, MAIL, Dress]),
+            [Weapon, Helmet, Dress]
+        );
+        assert_eq!(seen(&[Shield, Helmet, MAIL, Hat]), [Shield, MAIL, Hat]);
         assert_eq!(seen(&[Dress, Attachment, Flag]), [Dress, Attachment]);
         assert_eq!(
-            seen(&[Helmet, Armour, Hat, Dress, Cape]),
-            [Helmet, Armour, Cape]
+            seen(&[Helmet, MAIL, Hat, Dress, Cape]),
+            [Helmet, MAIL, Cape]
         );
-        assert_eq!(seen(&[Held, Helmet, Armour, Dress, Suit]), [Held, Suit]);
+        assert_eq!(seen(&[Weapon, Helmet, MAIL, Dress, Suit]), [Weapon, Suit]);
     }
 
     #[test]
@@ -225,13 +278,47 @@ mod tests {
             clips: clips.map(|set| CostumeClips(set.into())),
         };
         let mut outfit = Outfit(vec![
-            piece(Worn::Armour, None),
+            piece(MAIL, None),
             piece(Worn::Dress, Some("avatar_wing")),
         ]);
         let flying = CostumeClips("avatar_wing".into());
         assert_eq!(outfit.clips(), Some(&flying));
         outfit.0.push(piece(Worn::Cape, None));
         assert_eq!(outfit.clips(), None);
+    }
+
+    /// As another player takes a bow for sword and shield, and arrows for it.
+    #[test]
+    fn an_item_takes_the_place_of_one_of_its_kind_alone() {
+        let mut world = World::new();
+        world.init_resource::<Assets<SroResource>>();
+        let character = world.spawn_empty().id();
+        let body = world.spawn(ChildOf(character)).id();
+        let hang = |world: &mut World, worn| {
+            let mut models = world.resource_mut::<Assets<SroResource>>();
+            let model = models.add(SroResource::default());
+            put_on(world, body, model.id(), worn, None);
+            world
+                .spawn((SpawnedFromResource(model), ChildOf(body)))
+                .id()
+        };
+        let hanging = [Worn::Weapon, Worn::Shield, MAIL, Worn::Armour(6)];
+        let hanging = hanging.map(|worn| hang(&mut world, worn));
+        let loading = [Worn::Weapon, MAIL].map(|worn| world.spawn((worn, ChildOf(character))).id());
+        let mut left_by = |type_ids| {
+            let worn = Worn::of(Some(type_ids));
+            MakeRoom { character, worn }.apply(&mut world);
+            let pieces = hanging.iter().chain(&loading);
+            let left = pieces.map(|piece| world.get_entity(*piece).is_ok());
+            left.collect::<Vec<_>>()
+        };
+
+        let ring = (3, 1, 5, 3);
+        assert_eq!(left_by(ring), [true; 6]);
+        let bow = (3, 1, 6, 6);
+        assert_eq!(left_by(bow), [false, true, true, true, false, true]);
+        let arrows = (3, 3, 4, 1);
+        assert_eq!(left_by(arrows), [false, false, true, true, false, true]);
     }
 
     /// Hair is place 0 of the body and the bare chest place 2.
@@ -270,7 +357,7 @@ mod tests {
             parts.map(|part| world.get::<Visibility>(part) == Some(&Visibility::Inherited))
         };
 
-        let armour = hang(&mut world, &mail, Worn::Armour);
+        let armour = hang(&mut world, &mail, MAIL);
         assert_eq!(seen(&world, [hair, chest, armour]), [true, false, true]);
         let dress = hang(&mut world, &silk, Worn::Dress);
         assert_eq!(seen(&world, [chest, armour, dress]), [false, false, true]);
