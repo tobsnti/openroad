@@ -63,6 +63,7 @@ use crate::plugins::hud::stall::chat::ChatPending;
 use crate::plugins::hud::stall::model::{StallState, StallTradingState};
 use crate::plugins::hud::stall::stock::{row_prompt, StockModal, StockModalRoot};
 use crate::plugins::hud::stall::wording::{on_text_button, StallText, StallWording, WordingBox};
+use crate::plugins::hud::storage::model::HoverTeller;
 use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -209,6 +210,18 @@ pub struct StallBoard;
 /// One of the ten grid cells, in reading order (row-major).
 #[derive(Component, Clone, Copy)]
 pub struct StallSlot(pub usize);
+
+/// Tell the tooltip which good is under the pointer: its slot is a `CIFSlotWithHelp`
+/// [F OpenVSRO, e404152d5: CIFStall].
+pub fn track_stall_hover(
+    state: Res<StallState>,
+    cells: Query<(&StallSlot, &Hovered)>,
+    mut tooltip: HoverTeller,
+) {
+    let pointed = cells.iter().find(|(_, hovered)| hovered.get());
+    let row = pointed.and_then(|(cell, _)| state.slots.get(cell.0)?.as_ref());
+    tooltip.tell(row.map(|row| &row.item));
+}
 
 /// The edit button of row `index` (`GDR_STALLSLOT_MODIFY`), owner only.
 #[derive(Component)]
@@ -590,6 +603,7 @@ pub fn cleanup_stall(
 
 #[cfg(test)]
 mod test {
+    use bevy::ecs::system::RunSystemOnce;
     use packets::agent::character_data::{InventoryItem, ItemTypeData, RentInfo};
 
     use super::*;
@@ -599,8 +613,28 @@ mod test {
     use crate::plugins::hud::inventory::model::InventoryState;
     use crate::plugins::hud::stall::model::{self, StallRow};
     use crate::plugins::hud::stall::stock::{StallCarry, StockTarget};
+    use crate::plugins::hud::storage::model::StorageHoveredItem;
     use crate::plugins::hud::window_smoke::click;
     use crate::plugins::textdata::ClientItemData;
+
+    #[test]
+    fn the_tooltip_is_about_the_good_under_the_pointer() {
+        let good = model::test_row("Potion", 5, 70);
+        let shown = |cell| {
+            let mut state = StallState::default();
+            state.slots[0] = Some(good.clone());
+            let mut world = World::new();
+            world.insert_resource(state);
+            world.init_resource::<StorageHoveredItem>();
+            world.spawn((StallSlot(cell), Hovered(true)));
+            world
+                .run_system_once(track_stall_hover)
+                .expect("the system runs");
+            world.resource::<StorageHoveredItem>().0.clone()
+        };
+        assert_eq!(shown(0), Some(good.item.clone()));
+        assert_eq!(shown(1), None);
+    }
 
     /// The edit button sits where the row template puts it, at the size its
     /// art measures: `183 + 24 = 207`, one pixel inside the 208-wide plate

@@ -749,25 +749,13 @@ struct GuildMoneyButton;
 
 /// Publish the hovered guild item for the shared item tooltip, the same way
 /// the personal warehouse does — one resource, one tooltip, two windows.
-/// Suppressed while something is on the cursor: a tooltip under a carried
-/// icon describes the slot the player is about to cover.
 pub fn track_guild_storage_hover(
     state: Res<GuildStorageState>,
     cells: Query<(&GuildStorageSlotCell, &Hovered)>,
-    carry: Res<GuildStorageCarry>,
-    inv_state: Res<InventoryState>,
     mut tooltip: HoverTeller,
 ) {
-    let carrying = carry.0.is_some() || inv_state.drag.is_some();
-    let item = (!carrying)
-        .then(|| {
-            cells
-                .iter()
-                .find(|(_, hovered)| hovered.get())
-                .and_then(|(cell, _)| state.items.get(wire_slot(&state, cell.cell)))
-        })
-        .flatten();
-    tooltip.tell(item);
+    let pointed = cells.iter().find(|(_, hovered)| hovered.get());
+    tooltip.tell(pointed.and_then(|(cell, _)| state.items.get(wire_slot(&state, cell.cell))));
 }
 
 /// OnExit cleanup — the window and the mirrored contents both go, so a second

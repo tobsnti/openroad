@@ -38,7 +38,7 @@ impl Plugin for ExchangePlugin {
                     model::on_exchange_canceled,
                     model::on_exit_response,
                     carry::put_drop_on_exchange,
-                    ui::sync_exchange_window,
+                    (ui::sync_exchange_window, ui::track_exchange_hover),
                     // behind the end of the trade, or it would begin once more
                     words::tell_trade.after(model::on_exchange_completed),
                     words::tell_to_check.after(model::on_confirm_response),

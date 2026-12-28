@@ -148,9 +148,10 @@ pub fn on_slot_out(
 /// Rebuild the tooltip lines when the hovered slot changes; hidden when
 /// nothing (or an empty slot) is hovered, or while dragging.
 ///
-/// Serves four windows: the inventory publishes its hovered slot in
-/// [`InventoryState`], the storage window publishes the hovered item itself in
-/// [`StorageHoveredItem`], the NPC shop publishes a good or a sold item in
+/// Serves many windows: the inventory publishes its hovered slot in
+/// [`InventoryState`]; the storages, the bag of a COS, a trade and a stall
+/// publish the hovered item itself in [`StorageHoveredItem`] (through
+/// `HoverTeller`), the NPC shop publishes a good or a sold item in
 /// [`StoreHover`], and the window of the consigned goods one of those in
 /// [`PointedGood`] (none of the latter three has Over/Out observers — all poll
 /// `Hovered`). The inventory wins when several are hovered, since it draws on
