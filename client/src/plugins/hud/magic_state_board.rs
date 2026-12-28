@@ -31,6 +31,7 @@ use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_wid
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::net::entities::EntityAilments;
+use crate::plugins::net::job::OwnTrade;
 use crate::plugins::player::Player;
 use crate::plugins::skills::status::{self, ActiveBuffs, Frozen, Stunned};
 use crate::plugins::textdata::{ClientSkillData, Tables};
@@ -54,6 +55,8 @@ const SLOTS: usize = 9;
 const GAUGE_DDJ: &str = "media://icon/stateodd/s_stateodd_time_gauge.ddj";
 const STUN_ICON: &str = "media://icon/stateodd/s_stun_icon.ddj";
 const FREEZE_ICON: &str = "media://icon/stateodd/s_freeze_icon.ddj";
+/// [F OpenVSRO, e404152d5]
+const SAFE_TRADE_ICON: &str = "media://icon/etc/icon_safetrade_progress.ddj";
 
 #[derive(Component)]
 pub struct MagicStateBoardRoot;
@@ -68,6 +71,8 @@ pub enum GaugeSource {
     /// A server-reported ailment (0x3057). Has no gauge: the wire carries the
     /// set bits, never a remaining duration.
     Ailment(Ailment),
+    /// The safe trade of the player (0x34D5), which has no end of its own.
+    SafeTrade,
 }
 
 /// A hoverable board icon (feeds the skill tooltip; buffs also cancel on
@@ -84,6 +89,7 @@ pub struct BoardSignature {
     /// The local player's 0x3057 bad-status mask — the live, server-owned
     /// ailment source, as against the two skilldata-inferred flags above.
     ailments: u32,
+    safe_trade: bool,
 }
 
 pub fn cleanup_magic_state_board(
@@ -101,6 +107,7 @@ pub fn update_magic_state_board(
     stunned: Query<(), (With<Stunned>, With<Player>)>,
     frozen: Query<(), (With<Frozen>, With<Player>)>,
     ailing: Query<&EntityAilments, With<Player>>,
+    trade: Res<OwnTrade>,
     roots: Query<Entity, With<MagicStateBoardRoot>>,
     cam_query: Query<Entity, With<Camera2d>>,
     asset_server: Res<AssetServer>,
@@ -122,6 +129,7 @@ pub fn update_magic_state_board(
         stunned: !stunned.is_empty(),
         frozen: !frozen.is_empty(),
         ailments: ailing.single().map(|a| a.0 .0).unwrap_or(0),
+        safe_trade: trade.is_safe,
     };
     let root = roots.single().ok();
     if root.is_some() && *signature == current {
@@ -156,6 +164,10 @@ pub fn update_magic_state_board(
     let mut slots: Vec<(usize, f32, Option<String>, GaugeSource)> = Vec::new();
     for (i, (codename, icon)) in current.buffs.iter().enumerate() {
         slots.push((i, 0.0, icon.clone(), GaugeSource::Buff(codename.clone())));
+    }
+    if current.safe_trade && slots.len() < SLOTS {
+        let icon = Some(SAFE_TRADE_ICON.into());
+        slots.push((slots.len(), 0.0, icon, GaugeSource::SafeTrade));
     }
     let mut curse = 0;
     if current.stunned {
@@ -329,7 +341,7 @@ pub fn update_state_gauges(
             // The wire reports which ailments are set, never for how long, so
             // there is no fraction to draw. Empty rather than full: a
             // permanently-full bar would read as "just applied, forever".
-            GaugeSource::Ailment(_) => None,
+            GaugeSource::Ailment(_) | GaugeSource::SafeTrade => None,
         }
         .unwrap_or(0.0);
         // Drives the crop node (`gauge_crop_node`), never the art node.
@@ -396,7 +408,8 @@ impl Plugin for MagicStateBoardPlugin {
     fn build(&self, app: &mut App) {
         use crate::scenes::SceneState;
 
-        app.add_systems(OnExit(SceneState::GameWorld), cleanup_magic_state_board)
+        app.init_resource::<OwnTrade>()
+            .add_systems(OnExit(SceneState::GameWorld), cleanup_magic_state_board)
             .add_systems(OnExit(SceneState::Skills), cleanup_magic_state_board)
             // buff/debuff board: only where the skills sim runs (GameWorld +
             // the Skills test scene)

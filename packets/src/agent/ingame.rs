@@ -1107,6 +1107,17 @@ impl SelectEntityResponse {
             _ => &[],
         }
     }
+
+    /// How many safe trades a trader began today, and how many it may have on a day. An NPC
+    /// that trades between the towns tells a trader so last, behind the two bytes of one in a
+    /// fortress's town [F OpenVSRO, e404152d5].
+    pub fn safe_trades(&self) -> Option<(u8, u8)> {
+        let behind = 3 + self.talk_options().len();
+        match self.tail.get(behind..)? {
+            [0, most, begun] | [_, _, 0, most, begun] => Some((*begun, *most)),
+            _ => None,
+        }
+    }
 }
 
 impl TryFrom<Bytes> for SelectEntityResponse {
@@ -4425,10 +4436,22 @@ mod test {
         let wire = Bytes::from_static(&[1, 0xF3, 0, 0, 0, 0, 2, 1, 2, 0, 0, 0]);
         let npc: SelectEntityResponse = wire.try_into().unwrap();
         assert_eq!(npc.talk_options(), [1, 2]);
+        assert_eq!(npc.safe_trades(), None);
 
         let monster = Bytes::from_static(&[1, 0x39, 0x30, 0, 0, 1, 0xA0, 0x0F, 0, 0, 1, 5]);
         let monster: SelectEntityResponse = monster.try_into().unwrap();
         assert!(monster.talk_options().is_empty());
+        assert_eq!(monster.safe_trades(), None);
+
+        for of_town in [&[][..], &[0, 0]] {
+            let tail = [&[0, 2, 1, 12, 0][..], of_town, &[0, 8, 3]].concat();
+            let to_trader = SelectEntityResponse {
+                result: 1,
+                unique_id: 7,
+                tail: tail.into(),
+            };
+            assert_eq!(to_trader.safe_trades(), Some((3, 8)));
+        }
     }
 
     /// Real captured C->S frames, so the two discriminants this window now

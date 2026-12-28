@@ -1,9 +1,9 @@
 //! A field with a list to pick from, the original's `CNIFComboBox`
 //! `[F OpenVSRO, e404152d5: CNIFComboBox::OnCreate, ::OpenDropDown]`.
 //!
-//! The window that has the field fills [`ComboBox::entries`] and reads [`ComboBox::chosen`]. The
-//! original shows twelve entries and scrolls the rest. Ours shows all, for the longest list has
-//! sixteen.
+//! The window that has the field fills [`ComboBox::entries`] and reads [`ComboBox::chosen`], or
+//! hears of an [`EntryPicked`]. Without entries the list stays closed. The original shows twelve
+//! entries and scrolls the rest. Ours shows all, for the longest list has sixteen.
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -41,6 +41,13 @@ pub struct ComboBox {
     pub entries: Vec<String>,
     /// Into `entries`.
     pub chosen: usize,
+}
+
+/// The player picked an entry of this box.
+#[derive(EntityEvent)]
+pub struct EntryPicked {
+    pub entity: Entity,
+    pub index: usize,
 }
 
 /// How the list of a box is drawn.
@@ -119,7 +126,9 @@ pub fn spawn_combo_box(
                     for (list, _) in &lists {
                         commands.entity(list).despawn();
                     }
-                    if let (false, Ok((of, look))) = (was_open, boxes.get(control)) {
+                    let filled = boxes.get(control).ok();
+                    let filled = filled.filter(|(of, _)| !of.entries.is_empty());
+                    if let (false, Some((of, look))) = (was_open, filled) {
                         open_list(&mut commands, &asset_server, control, of, look);
                     }
                 },
@@ -191,6 +200,10 @@ fn choose(
     };
     if let Ok(mut of) = boxes.get_mut(entry.of) {
         of.chosen = entry.index;
+        commands.trigger(EntryPicked {
+            entity: entry.of,
+            index: entry.index,
+        });
     }
     for list in &lists {
         commands.entity(list).despawn();
