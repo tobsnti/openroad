@@ -553,7 +553,7 @@ pub(crate) mod test {
             Some(UVec2::new(if piece == "mid.ddj" { 24 } else { 12 }, 120))
         };
         let mut app = ui_app();
-        let (_, spawned) = spawn(&mut app, &window);
+        let (_, spawned) = spawn(&mut app, &window, 1.0);
         give_art(&mut app, &sizes);
         let world = app.world();
         let plate = world.get::<Children>(spawned.by_name["GDR_FRAME"]).unwrap()[0];
