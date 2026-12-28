@@ -53,6 +53,7 @@ use bevy::prelude::*;
 use bevy::text::{FontSize, LineHeight};
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button};
+use sro_ui::tooltip::{Tooltip, TooltipSource};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
@@ -405,6 +406,9 @@ pub fn refresh_stall_window(
         StallTradingState::Open => ("UIIT_STT_END_STALL", "Modify stall"),
         StallTradingState::Modifying => ("UIIT_STT_START_STALL", "Open stall"),
     };
+    // What a button says it is for, when the pointer rests on it.
+    let tip =
+        |key: &str, english: &str| TooltipSource(Tooltip::plain(ui_strings.get_or(key, english)));
 
     for board in boards.iter() {
         commands.entity(board).despawn_related::<Children>();
@@ -424,7 +428,11 @@ pub fn refresh_stall_window(
                 Color::WHITE,
             ));
             let title = window
-                .spawn((StallText::Title, button(TITLE_BUTTON, TITLE_BUTTON_ART)))
+                .spawn((
+                    StallText::Title,
+                    button(TITLE_BUTTON, TITLE_BUTTON_ART),
+                    tip("UIIT_STT_TOGGLE_STORE_TITLE_CHANGE", "Change stall name"),
+                ))
                 .observe(on_text_button)
                 .id();
 
@@ -527,7 +535,12 @@ pub fn refresh_stall_window(
                     let mut edit =
                         window.spawn((StallModifyButton(index), button(place, MODIFY_BUTTON_ART)));
                     edit.observe(on_stall_modify_button);
-                    if !(state.owner && state.trading == StallTradingState::Modifying) {
+                    if state.owner && state.trading == StallTradingState::Modifying {
+                        edit.insert(tip(
+                            "UIIT_STT_TOGGLE_STORE_PRICE_CHANGE",
+                            "Modify item price",
+                        ));
+                    } else {
                         edit.insert(InteractionDisabled);
                     }
                 }
@@ -545,6 +558,10 @@ pub fn refresh_stall_window(
                 .spawn((
                     StallText::Greeting,
                     button(GREETING_BUTTON, WORD_BUTTON_ART),
+                    tip(
+                        "UIIT_STT_TOGGLE_STORE_MASTER_MESSAGE",
+                        "Stall manager's remarks",
+                    ),
                 ))
                 .observe(on_text_button)
                 .id();
@@ -799,6 +816,30 @@ mod test {
                 .find(|(text, _)| **text == StallText::Title);
             let title = title.map(|(_, locked)| locked);
             assert_eq!(title, Some(locked), "{owner} {trading:?}");
+        }
+    }
+
+    /// The two text buttons always say what they are for. The button of a row does only while its
+    /// owner may use it.
+    #[test]
+    fn the_buttons_of_the_stall_say_what_they_are_for() {
+        let (mut app, _peer) = board(true);
+        let world = app.world_mut();
+        world.resource_mut::<StallState>().slots[0] = Some(model::test_row("Potion", 5, 70));
+        for (trading, tipped) in [
+            (StallTradingState::Modifying, true),
+            (StallTradingState::Open, false),
+        ] {
+            world.resource_mut::<StallState>().trading = trading;
+            world
+                .run_system_cached(refresh_stall_window)
+                .expect("refresh_stall_window failed");
+            let mut texts = world.query::<(&StallText, Has<TooltipSource>)>();
+            let texts: Vec<bool> = texts.iter(world).map(|(_, tip)| tip).collect();
+            assert_eq!(texts, [true, true], "{trading:?}");
+            let mut edits = world.query::<(&StallModifyButton, Has<TooltipSource>)>();
+            let edits: Vec<bool> = edits.iter(world).map(|(_, tip)| tip).collect();
+            assert_eq!(edits, [tipped], "{trading:?}");
         }
     }
 
