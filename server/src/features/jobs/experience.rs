@@ -25,7 +25,7 @@ fn learn_by_trade(world: &mut World, uid: u32, gold: u64) {
     if gold == 0 {
         return;
     }
-    let learns = |tenths| (gold * tenths / 10).max(1);
+    let learns = |tenths: u64| (gold * tenths / 10).max(1);
     if worn_suit(world.refdata(), character(world, uid)) == Some(Job::Thief) {
         let thieves = partners(world, uid, Job::Thief);
         let n = thieves.len() as u64;

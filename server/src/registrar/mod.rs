@@ -955,7 +955,8 @@ impl World {
     /// Why the character `by` may not attack its foe `target` now, if a module minds
     /// ([`Registrar::bars_attack`]).
     pub(crate) fn attack_barred(&self, by: u32, target: u32) -> Option<u16> {
-        let mut bars = self.registrar().attack_bars.iter();
+        let registrar = self.registrar();
+        let mut bars = registrar.attack_bars.iter();
         bars.find_map(|barred| barred(self, by, target))
     }
 

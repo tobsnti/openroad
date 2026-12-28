@@ -6,7 +6,7 @@ use packets::Packet;
 
 use super::{against, hero};
 use crate::features::testing::fight::{arena, attack, over, MANGNYANG};
-use crate::features::testing::{row, send};
+use crate::features::testing::{row, send, unnumbered};
 use crate::store::Item;
 use crate::world::{SessionId, World};
 
@@ -113,8 +113,8 @@ fn a_bow_shoots_its_arrows() {
     ];
     assert_eq!(told(&mut world, session), expected);
     let archer = &world.player(uid).unwrap().character;
-    assert_eq!(archer.equipment, [Item::one(6, BOW)]);
-    assert_eq!(archer.bag, [Item::new(13, BOLTS, 9)]);
+    assert_eq!(unnumbered(&archer.equipment), [Item::one(6, BOW)]);
+    assert_eq!(unnumbered(&archer.bag), [Item::new(13, BOLTS, 9)]);
     send(&mut world, session, attack(mob));
     assert_eq!(told(&mut world, session), ["refused for 0x300e"]);
 }
@@ -126,5 +126,5 @@ fn a_bow_does_not_shoot_bolts() {
     send(&mut world, session, attack(mob));
     assert_eq!(told(&mut world, session), ["refused for 0x300e"]);
     let archer = &world.player(uid).unwrap().character;
-    assert_eq!(archer.equipment[1], bolts);
+    assert_eq!(unnumbered(&archer.equipment)[1], bolts);
 }
