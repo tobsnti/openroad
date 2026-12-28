@@ -106,40 +106,25 @@ impl SkeletonBone {
 }
 
 impl JMXVBSK {
-    /// Effective parent of every bone, by name.
+    /// The parent of every bone that names one.
     ///
-    /// A bone's `parent_bone_name` is the usual edge, but 82 corpus skeletons
-    /// join several roots under a synthetic `[root]` super-root that links its
-    /// sub-roots **only through its child-name list** (375 such edges) — those
-    /// sub-roots carry an empty parent field. Walking parent fields alone
-    /// therefore drops `[root]`'s transform and leaves several apparent roots.
-    /// Composing both directions is what makes artifact/building/boss
-    /// skeletons (`fort_stone_ht.bsk`, `flame_crazy_stand01.bsk`) resolve;
-    /// Bip01 character rigs are single-rooted and unaffected.
+    /// The `[root]` of 84 skeletons lists bones as its children that name no parent. They stand
+    /// on their own, as in vanilla [F OpenVSRO, e404152d5: `CPrimBranch::LinkHierarchy`]. What
+    /// `[root]` has for a transform is what lay in memory, up to 8e31 or NaN, and the
+    /// `origin` of its children is free of it in all 84.
     pub fn parent_map(&self) -> HashMap<&str, &str> {
-        let mut parents: HashMap<&str, &str> = HashMap::new();
-        for bone in &self.bones {
-            if !bone.parent_bone_name.is_empty() {
-                parents.insert(bone.name.as_str(), bone.parent_bone_name.as_str());
-            }
-        }
-        // child lists fill in the edges the parent fields omit
-        for bone in &self.bones {
-            for child in &bone.child_bones {
-                parents.entry(child.as_str()).or_insert(bone.name.as_str());
-            }
-        }
-        parents
+        let bones = self.bones.iter();
+        let bones = bones.filter(|bone| !bone.parent_bone_name.is_empty());
+        let parents = bones.map(|bone| (bone.name.as_str(), bone.parent_bone_name.as_str()));
+        parents.collect()
     }
 
-    /// The skeleton's true root: the bone no other bone parents. Falls back to
-    /// the first bone so a malformed file still yields something.
+    /// The bone that all others hang on, which a skeleton with a `[root]` does not have.
     pub fn root_bone(&self) -> Option<&SkeletonBone> {
-        let parents = self.parent_map();
-        self.bones
-            .iter()
-            .find(|b| !parents.contains_key(b.name.as_str()))
-            .or_else(|| self.bones.first())
+        let bones = self.bones.iter();
+        let mut roots = bones.filter(|bone| bone.parent_bone_name.is_empty());
+        let root = roots.next()?;
+        roots.next().is_none().then_some(root)
     }
 
     pub fn calculate_bind_pose_for_bone(&self, bone: &SkeletonBone) -> Mat4 {
@@ -191,15 +176,12 @@ mod tests {
         }
     }
 
-    /// The 82 multi-root skeletons: `[root]` links its sub-roots only through
-    /// its child-name list, and their parent fields are empty. Parent-field
-    /// walking alone dropped `[root]`'s transform (#280).
-    fn multi_root() -> JMXVBSK {
+    fn with_a_super_root() -> JMXVBSK {
         JMXVBSK {
             int0: 0,
             int1: 0,
             bones: vec![
-                bone("[root]", "", &["subA", "subB"], 10.0),
+                bone("[root]", "", &["subA", "subB"], f32::NAN),
                 bone("subA", "", &["leafA"], 1.0),
                 bone("leafA", "subA", &[], 0.5),
                 bone("subB", "", &[], 2.0),
@@ -208,42 +190,30 @@ mod tests {
     }
 
     #[test]
-    fn child_lists_supply_the_edges_parent_fields_omit() {
-        let skeleton = multi_root();
+    fn a_bone_hangs_on_the_parent_that_it_names() {
+        let skeleton = with_a_super_root();
         let parents = skeleton.parent_map();
-        assert_eq!(parents.get("subA"), Some(&"[root]"));
-        assert_eq!(parents.get("subB"), Some(&"[root]"));
-        // an explicit parent field still wins
-        assert_eq!(parents.get("leafA"), Some(&"subA"));
-        // the super-root itself has no parent
-        assert!(!parents.contains_key("[root]"));
+        assert_eq!(parents, HashMap::from([("leafA", "subA")]));
     }
 
-    /// `find(|b| b.parent_bone_name.is_empty())` matched three of these four
-    /// bones, so the root was whichever came first.
     #[test]
-    fn the_root_is_the_bone_nobody_parents() {
-        assert_eq!(
-            multi_root().root_bone().map(|b| b.name.as_str()),
-            Some("[root]")
-        );
-        // the old predicate is genuinely ambiguous here
-        let ambiguous = multi_root()
-            .bones
-            .iter()
-            .filter(|b| b.parent_bone_name.is_empty())
-            .count();
-        assert_eq!(ambiguous, 3, "three empty parent fields, one real root");
+    fn only_a_bone_that_all_others_hang_on_is_the_root() {
+        assert!(with_a_super_root().root_bone().is_none());
+        let single = JMXVBSK {
+            int0: 0,
+            int1: 0,
+            bones: vec![bone("a", "", &["b"], 1.0), bone("b", "a", &[], 1.0)],
+        };
+        assert_eq!(single.root_bone().map(|b| b.name.as_str()), Some("a"));
     }
 
-    /// The bind pose must include `[root]`'s transform for a sub-root chain.
+    /// The field of reeds `w_cd_reeds_l.bsk` has 3.7e24 there. It threw the tips of the reeds
+    /// so far that they stood across the whole view as a wall.
     #[test]
-    fn the_bind_pose_includes_the_super_root_transform() {
-        let skeleton = multi_root();
-        let leaf = skeleton.bones.iter().find(|b| b.name == "leafA").unwrap();
-        let bind = skeleton.calculate_bind_pose_for_bone(leaf);
-        // [root] 10 + subA 1 + leafA 0.5
-        assert_eq!(bind.w_axis.y, 11.5);
+    fn the_transform_of_a_super_root_moves_no_bone() {
+        let skeleton = with_a_super_root();
+        let bind = skeleton.calculate_bind_pose_for_bone(&skeleton.bones[2]);
+        assert_eq!(bind.w_axis.y, 1.5);
     }
 
     /// A cycle in a corrupt file must terminate, not spin forever.
