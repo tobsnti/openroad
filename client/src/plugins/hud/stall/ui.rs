@@ -58,6 +58,7 @@ use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::{self, abs_node, spawn_game_window_with, tiles};
 use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
+use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::modal_dialog::plate_node;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::stall::chat::ChatPending;
@@ -590,6 +591,19 @@ pub fn open_pending_stall(state: Res<StallState>, roots: Query<(), With<StallWin
     state.open && roots.is_empty()
 }
 
+/// The window brings the bag with it, to drag items from and into. Once: what the player
+/// closes afterwards stays closed [F OpenVSRO, e404152d5: CIFStall::SetVisible].
+pub fn open_bag_with_stall(
+    stall: Res<StallState>,
+    mut bag: ResMut<InventoryState>,
+    mut was_open: Local<bool>,
+) {
+    if stall.open && !*was_open {
+        bag.open = true;
+    }
+    *was_open = stall.open;
+}
+
 /// Scene exit tears the window down with everything else.
 pub fn cleanup_stall(
     mut commands: Commands,
@@ -622,7 +636,6 @@ mod test {
     use crate::assets::textdata::itemdata::ItemData;
     use crate::assets::textdata::test_row;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
-    use crate::plugins::hud::inventory::model::InventoryState;
     use crate::plugins::hud::stall::model::{self, StallRow};
     use crate::plugins::hud::stall::network_question::NetworkQuestion;
     use crate::plugins::hud::stall::stock::{StallCarry, StockTarget};
@@ -722,6 +735,25 @@ mod test {
         let mut servers = world.query::<&SilkroadConnection>();
         let sent = servers.single(world).expect("one server").queued();
         assert!(sent.is_empty(), "{sent:?}");
+    }
+
+    /// The window brings the bag with it, once.
+    #[test]
+    fn the_stall_window_opens_the_bag_with_it() {
+        let mut app = App::new();
+        app.init_resource::<StallState>()
+            .init_resource::<InventoryState>()
+            .add_systems(Update, open_bag_with_stall);
+        app.update();
+        assert!(!app.world().resource::<InventoryState>().open);
+
+        app.world_mut().resource_mut::<StallState>().open = true;
+        app.update();
+        assert!(app.world().resource::<InventoryState>().open);
+
+        app.world_mut().resource_mut::<InventoryState>().open = false;
+        app.update();
+        assert!(!app.world().resource::<InventoryState>().open);
     }
 
     /// A row says its quantity with the unit, and its price in groups of three with the
