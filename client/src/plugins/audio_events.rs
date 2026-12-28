@@ -32,13 +32,14 @@ use bevy::prelude::*;
 use rand::Rng;
 
 use crate::assets::textdata::effectsound::{EffectSound, SoundAddress};
+use crate::plugins::hud::underbar::cast::unpack_type_id;
 use crate::plugins::hud::window_order::WindowToggled;
 use crate::plugins::net::entities::NetworkEntities;
 use crate::plugins::player::Player;
 use crate::plugins::settings::options::{AudioOptions, GameOptions};
 use crate::plugins::textdata::{ClientEffectSounds, Tables};
 
-use packets::agent::prelude::{EntityEquip, EntityLevelUp, ItemRepairResponse};
+use packets::agent::prelude::{EntityEquip, EntityLevelUp, ItemRepairResponse, ItemUseResponse};
 use packets::agent::quest::{QuestNotice, QUEST_FINISHED};
 
 /// The four sounds `scenes/intro_v2/assets.rs` still loads by fixed path, and
@@ -101,6 +102,8 @@ const LEVUP: (&str, &str) = ("UI", "SND_LEVUP");
 const REPAIR: (&str, &str) = ("UI", "SND_REPAIR");
 /// `UI / SND_QUEST_END` -> `ui\ItQuest.wav` (80).
 const QUEST_END: (&str, &str) = ("UI", "SND_QUEST_END");
+/// `UI / SND_POTION` -> `ui\itpotiondrink.wav` (80).
+const POTION: (&str, &str) = ("UI", "SND_POTION");
 /// `ITEM / SND_EQUIP` -> one row per equipment class (38 rows, `event1` is
 /// the class).
 const EQUIP: (&str, &str) = ("ITEM", "SND_EQUIP");
@@ -132,6 +135,7 @@ impl Plugin for AudioEventsPlugin {
                 play_level_up_sound.run_if(resource_exists::<Messages<EntityLevelUp>>),
                 play_repair_sound.run_if(resource_exists::<Messages<ItemRepairResponse>>),
                 play_quest_end_sound.run_if(resource_exists::<Messages<QuestNotice>>),
+                play_potion_sound.run_if(resource_exists::<Messages<ItemUseResponse>>),
                 play_equip_sound.run_if(resource_exists::<Messages<EntityEquip>>),
             ),
         );
@@ -343,6 +347,37 @@ fn play_quest_end_sound(
     );
 }
 
+/// Whether the player has taken a potion or a cure. They sound alike [F OpenVSRO, e404152d5].
+fn drunk(used: &ItemUseResponse) -> bool {
+    match used {
+        ItemUseResponse::Success { type_id, .. } => {
+            matches!(unpack_type_id(*type_id), (3, 3, 1 | 2, _))
+        }
+        ItemUseResponse::Error { .. } => false,
+    }
+}
+
+/// `SND_POTION` for what the player itself drinks.
+fn play_potion_sound(
+    mut reader: MessageReader<ItemUseResponse>,
+    options: Res<GameOptions>,
+    tables: Option<Res<Tables>>,
+    asset_server: Res<AssetServer>,
+    mut commands: Commands,
+) {
+    let drunk = reader.read().any(drunk);
+    let Some(tables) = tables.filter(|_| drunk) else {
+        return;
+    };
+    play(
+        &mut commands,
+        &asset_server,
+        &tables.effect_sounds,
+        &options.audio,
+        &address(POTION),
+    );
+}
+
 /// `event1` of the `ITEM / SND_EQUIP` rows for a weapon, from its `TypeID4`.
 ///
 /// **Ours, and the reason is written down**: the table keys its 38 equip rows
@@ -504,6 +539,18 @@ mod test {
         let t = table();
         assert!(pick_variant(t.sounds(&SoundAddress::new("UI", "SND_WARP")), 0.0).is_none());
         assert!(pick_variant(t.sounds(&SoundAddress::new("UI", "SND_WINDOW_OPEN")), 0.0).is_some());
+    }
+
+    #[test]
+    fn a_potion_is_heard_and_a_scroll_is_not() {
+        let used = |type_id| ItemUseResponse::Success {
+            slot: 13,
+            remaining: 49,
+            type_id,
+        };
+        assert!(drunk(&used(0x08EC)));
+        assert!(!drunk(&used(0x09EC)));
+        assert!(!drunk(&ItemUseResponse::Error { code: 0x185B }));
     }
 
     /// The click still sounds — and both variants can, which `first()` would

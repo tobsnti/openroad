@@ -173,7 +173,7 @@ fn pack_type_id(tid1: u32, tid2: u32, tid3: u32, tid4: u32) -> u16 {
 }
 
 /// The inverse of [`pack_type_id`] — recover the four ids from the word.
-fn unpack_type_id(word: u16) -> (u32, u32, u32, u32) {
+pub(crate) fn unpack_type_id(word: u16) -> (u32, u32, u32, u32) {
     let word = word as u32;
     (
         (word >> 2) & 0b111,
