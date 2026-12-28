@@ -1,8 +1,12 @@
 pub mod carry;
-pub mod model;
 pub mod offer;
 pub mod ui;
 pub mod words;
+
+// The model's old path, a bridge until M3.4 lands. Then its readers here and
+// in out_of_reach.rs, storage/gold.rs, target_menu.rs and window_smoke.rs use
+// `crate::features::exchange`, and this line goes.
+pub use crate::features::exchange::model;
 
 use bevy::prelude::*;
 
@@ -14,8 +18,7 @@ impl Plugin for ExchangePlugin {
     fn build(&self, app: &mut App) {
         use crate::scenes::SceneState;
 
-        app.init_resource::<model::ExchangeState>()
-            .init_resource::<carry::TakeBack>()
+        app.init_resource::<carry::TakeBack>()
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_exchange)
             .add_systems(
                 PostUpdate,

@@ -1,18 +1,15 @@
-//! The Union page — page 11 of the Community window
-//! (`GDR_COMMUNITY_GUILD_RELATIONS`).
+//! The union on the page of the guild's relations ([`super::relations`]).
 //!
-//! `ifguildrelations.txt` says where on the page the union stands,
-//! `ifallianceguild.txt` what is there and `ifallianceguildslot.txt` what a row of
-//! its list has. All three are read from the player's own files. What shows is made
-//! anew when the guild, its union or the view of it changes.
+//! `ifallianceguild.txt` says what is there and `ifallianceguildslot.txt` what a row of
+//! its list has. Both are read from the player's own files. What shows is made anew when
+//! the guild, its union or the view of it changes.
 //!
 //! The list goes by the numbers of the guilds until a press on its head sorts it by
 //! the name or by the level. A press on a row picks the guild that the lower box and
 //! "Expel" are about [F OpenVSRO, e404152d5].
 //!
-//! **Two stated deviations (ADR 0009).** The list draws no scroll bar, since it has
-//! room for every guild of a union. And the guilds that the player's is at war with,
-//! which the original shows on this page too, are not here yet.
+//! **Stated deviation (ADR 0009).** The list draws no scroll bar, since it has room for
+//! every guild of a union.
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -25,6 +22,7 @@ use crate::assets::resinfo::interface_text::InterfaceTextAsset;
 use crate::assets::FontAssets;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState};
 use crate::plugins::hud::community::page::{race_mark, spawn_row, spawn_tree, SelectedPlayer};
+use crate::plugins::hud::community::relations::{RelationsHalf, PAGE_FILE};
 use crate::plugins::hud::community::ui::CommunityPageRoot;
 use crate::plugins::hud::layout::{
     control, control_rect, section_with, spawn_controls, HudLayouts,
@@ -38,14 +36,11 @@ use crate::plugins::net::guild::union::UNION_ROOM;
 use crate::plugins::net::guild::{GuildAction, GuildRoster};
 use crate::plugins::textdata::Tables;
 
-/// The trees of the page, of the union in it and of one row.
-pub(super) const PAGE_FILE: &str = "ifguildrelations.txt";
+/// The trees of the union and of one row.
 pub(super) const UNION_FILE: &str = "ifallianceguild.txt";
 pub(super) const ROW_FILE: &str = "ifallianceguildslot.txt";
 
-/// Their controls, in the data's own spelling.
-const PLACE: &str = "GDR_GUILD_RELATIONS_ALLIANCE";
-const PAGE_TILE: &str = "GDR_GUILD_RELATIONS_BG";
+/// The list in the first of them.
 const LIST: &str = "GDR_ALLIANCE_LIST_SCROLLMGR";
 
 /// The statics that a live value goes into, by their `ID`.
@@ -136,7 +131,8 @@ fn shows(id: i32, union: bool, picked: bool) -> bool {
 /// Make the page anew when what it shows has changed, and first when its trees have
 /// loaded.
 pub fn update_union_page(
-    (state, roster, view): (Res<CommunityState>, Res<GuildRoster>, Res<UnionView>),
+    (state, half): (Res<CommunityState>, Res<RelationsHalf>),
+    (roster, view): (Res<GuildRoster>, Res<UnionView>),
     vitals: Res<PlayerVitals>,
     (layouts, files): (Res<HudLayouts>, Res<Assets<InterfaceTextAsset>>),
     (asset_server, fonts, tables): (Res<AssetServer>, Res<FontAssets>, Res<Tables>),
@@ -148,8 +144,10 @@ pub fn update_union_page(
     else {
         return;
     };
-    let changed = state.is_changed() || roster.is_changed() || view.is_changed();
-    if !state.shows(CommunityPage::GuildRelations) || (drawn && !changed) {
+    let turned = state.is_changed() || half.is_changed();
+    let changed = turned || roster.is_changed() || view.is_changed();
+    let seen = state.shows(CommunityPage::GuildRelations) && *half == RelationsHalf::Union;
+    if !seen || (drawn && !changed) {
         return;
     }
     let [Some(page_tree), Some(union_tree), Some(row_tree)] =
@@ -157,25 +155,15 @@ pub fn update_union_page(
     else {
         return;
     };
-    let Some(back) = section_with(page_tree, PLACE) else {
-        return;
-    };
 
     let s = hud_scale();
     let ui_strings = &tables.ui_strings;
     let font = TextFont::from(fonts.two.clone());
-    commands.entity(page).despawn_related::<Children>();
-    let back = back.structs.iter();
-    let place = spawn_controls(
-        &mut commands,
-        &asset_server,
-        ui_strings,
-        &font,
-        back.filter(|part| [PAGE_TILE, PLACE].contains(&part.name.as_str())),
-        page,
-        s,
-    )
-    .by_name[PLACE];
+    let look = (&*asset_server, ui_strings, &font);
+    let place = half.spawn_place(&mut commands, look, (page, page_tree), s);
+    let Some(place) = place else {
+        return;
+    };
     // The first section lies under the others, and in each the first control on top.
     let sections = union_tree.0.iter().rev();
     let parts = spawn_tree(
@@ -336,6 +324,7 @@ mod test {
     use super::*;
     use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
     use crate::plugins::hud::community::guild::test::{member, record};
+    use crate::plugins::hud::community::relations::TILE;
     use crate::plugins::hud::window_smoke::{click, hud_app, plant_tree};
     use crate::plugins::net::entities::{NetworkId, RemoteEntity};
     use crate::plugins::net::guild::union::tests::guild;
@@ -359,7 +348,8 @@ mod test {
         ];
         let union = statics.into_iter().chain(BUTTONS.map(|(id, _)| id));
         let union: Vec<_> = union.map(|id| ("STATIC", id)).chain([(LIST, 62)]).collect();
-        plant_tree(&mut app, PAGE_FILE, &[(PLACE, 9), (PAGE_TILE, 1)]);
+        let place = RelationsHalf::Union.place();
+        plant_tree(&mut app, PAGE_FILE, &[(place, 9), (TILE, 1)]);
         plant_tree(&mut app, UNION_FILE, &union);
         plant_tree(
             &mut app,
