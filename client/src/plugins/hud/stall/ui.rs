@@ -53,6 +53,7 @@ use bevy::prelude::*;
 use bevy::text::{FontSize, LineHeight};
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button};
+use packets::agent::character_data::{InventoryItem, ItemTypeData};
 use sro_ui::tooltip::{Tooltip, TooltipSource};
 
 use crate::assets::resinfo::interface_text::font_index_px;
@@ -66,7 +67,9 @@ use crate::plugins::hud::stall::chat::ChatPending;
 use crate::plugins::hud::stall::model::{StallState, StallTradingState};
 use crate::plugins::hud::stall::stock::{row_prompt, StockModal, StockModalRoot};
 use crate::plugins::hud::stall::wording::{on_text_button, StallText, StallWording, WordingBox};
+use crate::plugins::hud::stall_network::ui::NOT_REPAIRABLE;
 use crate::plugins::hud::storage::model::HoverTeller;
+use crate::plugins::net::inventory::is_repairable;
 use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -513,7 +516,7 @@ pub fn refresh_stall_window(
                         row.name.clone(),
                         (x + SLOT_NAME.0, y + SLOT_NAME.1, SLOT_NAME.2, SLOT_NAME.3),
                         NAME_ALIGN,
-                        Color::WHITE,
+                        name_color(&row.item, &tables),
                     ));
                     window.spawn(label(
                         quantity_text(row.quantity, ui_strings.get_or("UIIT_STT_UNIT", "Unit")),
@@ -585,6 +588,15 @@ pub fn refresh_stall_window(
                 window.commands().entity(title).insert(InteractionDisabled);
             }
         });
+    }
+}
+
+/// The colour of the name of a row: red for equipment that cannot be repaired
+/// [F OpenVSRO, e404152d5: CIFStallSlot::RefreshDisplay].
+fn name_color(item: &InventoryItem, tables: &Tables) -> Color {
+    match &item.data {
+        ItemTypeData::Equipment(of) if !is_repairable(of, &tables.magic_options) => NOT_REPAIRABLE,
+        _ => Color::WHITE,
     }
 }
 
@@ -667,7 +679,7 @@ pub fn cleanup_stall(
 #[cfg(test)]
 mod test {
     use bevy::ecs::system::RunSystemOnce;
-    use packets::agent::character_data::{InventoryItem, ItemTypeData, RentInfo};
+    use packets::agent::character_data::{EquipmentData, MagicParam, RentInfo};
 
     use super::*;
     use crate::assets::textdata::itemdata::ItemData;
@@ -678,7 +690,7 @@ mod test {
     use crate::plugins::hud::stall::stock::{StallCarry, StockTarget};
     use crate::plugins::hud::storage::model::StorageHoveredItem;
     use crate::plugins::hud::window_smoke::click;
-    use crate::plugins::textdata::ClientItemData;
+    use crate::plugins::textdata::{ClientItemData, ClientMagicOptions};
     use crate::plugins::world_origin::WorldOrigin;
 
     #[test]
@@ -918,6 +930,44 @@ mod test {
             "{plates:?}"
         );
         assert_eq!(plates.len(), STALL_SLOTS);
+    }
+
+    /// The name of equipment that cannot be repaired is red, any other name is white.
+    #[test]
+    fn the_name_of_what_cannot_be_repaired_is_red() {
+        let equipment = |mag_params| {
+            ItemTypeData::Equipment(EquipmentData {
+                opt_level: 0,
+                variance: 0,
+                durability: 1,
+                mag_params,
+                socket_tag: 1,
+                sockets: vec![],
+                elixir_tag: 2,
+                adv_elixirs: vec![],
+            })
+        };
+        let curse = vec![MagicParam { kind: 65, value: 1 }];
+        for (data, color) in [
+            (equipment(curse), NOT_REPAIRABLE),
+            (equipment(vec![]), Color::WHITE),
+        ] {
+            let (mut app, _peer) = board(false);
+            let world = app.world_mut();
+            world.insert_resource(Tables {
+                magic_options: ClientMagicOptions::of(&[(65, "MATTR_NOT_REPARABLE", [0; 4])]),
+                ..default()
+            });
+            let mut row = model::test_row("Blade", 1, 70);
+            row.item.data = data;
+            world.resource_mut::<StallState>().slots[0] = Some(row);
+            world
+                .run_system_cached(refresh_stall_window)
+                .expect("refresh_stall_window failed");
+            let mut texts = world.query::<(&Text, &TextColor)>();
+            let name = texts.iter(world).find(|(text, _)| text.0 == "Blade");
+            assert_eq!(name.map(|(_, shown)| shown.0), Some(color));
+        }
     }
 
     /// A row says its quantity with the unit, and its price in groups of three with the

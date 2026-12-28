@@ -34,7 +34,9 @@ use crate::plugins::textdata::Tables;
 const LAYOUT: &str = "media://res_ui/stallnetwork.2dt";
 /// What the frame of the window leaves of the 662 x 561 in the file.
 const CONTENT_SIZE: (f32, f32) = (638.0, 509.0);
-const NOT_REPAIRABLE: Color = Color::srgb_u8(0xFF, 0x4A, 0x4A);
+/// The name of equipment that cannot be repaired, in the stall network and in the stall
+/// [F OpenVSRO, e404152d5: CIFStallNetworkSlot, CIFStallSlot::RefreshDisplay].
+pub(crate) const NOT_REPAIRABLE: Color = Color::srgb_u8(0xFF, 0x4A, 0x4A);
 
 // The numbers of the controls in the file.
 const SEARCH: i32 = 4;
