@@ -592,8 +592,9 @@ reads and builds them and the original server writes them [F OpenVSRO, e404152d5
 ## Quests
 
 Only the two rows of the marks are **capture-verified**. The talk (`0x30D4`), the notice
-(`0x30EC`) and the reward (`0x3514`, `0x7515`, `0xB515`) are as the original client reads and
-builds them [F OpenVSRO, e404152d5]; no frame of them is captured. `0x30D0`, `0x30D2`, `0x30D3`
+(`0x30EC`), the reward (`0x3514`, `0x7515`, `0xB515`) and the giving up (`0x70D9`, `0xB0D9`) are
+as the original client reads and builds them [F OpenVSRO, e404152d5]; no frame of them is
+captured. `0x30D0`, `0x30D2`, `0x30D3`
 and `0x30DF` are not quest opcodes at all.
 
 | opcode | type | dir | status | notes |
@@ -607,6 +608,8 @@ and `0x30DF` are not quest opcodes at all.
 | `0x3514` | QuestRewardOffer | S→C | wired | opens the reward of a finished quest: `u32` quest, a `u8` the client does not use (4), the key of what the NPC says. The reward itself is in the client's `refqusetreward.txt` |
 | `0x7515` | QuestRewardRequest | C→S | wired | take it: `u32` quest, `u8` count and as many `u32` item ids, the ones chosen |
 | `0xB515` | QuestRewardResponse | S→C | wired | `01`, or `02` and a `u8`: 1 for a quest there is not, 2 for a wrong number of items, the only one the original client shows |
+| `0x70D9` | QuestAbandonRequest | C→S | wired | the player gives up a quest it has taken: `u32` quest |
+| `0xB0D9` | QuestAbandonResponse | S→C | wired | `01` and the `u32` quest, which leaves the journal with the `0x30D5` of kind 4 behind it; or `02` and a `u8`: 5 while the character talks to an NPC. The original client has a text for 4, too: this quest cannot be given up |
 
 ## Player stall / private shop
 
