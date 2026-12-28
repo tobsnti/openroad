@@ -76,11 +76,11 @@ fn newest(world: &World, kind: u32, grade: u8) -> Vec<u32> {
     let refdata = world.refdata();
     let now = now();
     let is_meant = |good: &Good| {
-        let degree = || refdata.item(good.ref_id).and_then(ItemDataRow::degree);
+        let of_grade = || refdata.item(good.ref_id).and_then(ItemDataRow::grade);
         good.state == consignment_state::FOR_SALE
             && good.ends > now
             && refdata.kind(good.ref_id) == Some(kind)
-            && (grade == 0 || degree() == Some(grade.into()))
+            && (grade == 0 || of_grade() == Some(grade.into()))
     };
     let goods = world.state::<Goods>().0.iter();
     let meant = goods.filter(|(_, good)| is_meant(good));
