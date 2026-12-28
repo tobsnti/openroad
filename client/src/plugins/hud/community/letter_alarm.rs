@@ -96,7 +96,7 @@ pub fn pulse_letter_alarm(
 
 /// The glow comes within half a second and goes within another
 /// [F OpenVSRO, e404152d5].
-fn pulse(seconds: f32) -> f32 {
+pub(in crate::plugins::hud) fn pulse(seconds: f32) -> f32 {
     1.0 - (seconds.fract() * 2.0 - 1.0).abs()
 }
 
