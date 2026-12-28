@@ -1,4 +1,4 @@
-//! Silk balance (`0x3153 SilkUpdate`).
+//! Silk balance (`0x3153 SilkUpdate`), and what came to it (`0x3154 SilkNotice`).
 //!
 //! The server pushes the account's three silk counters at the login and as they
 //! change. They are kept here for the item mall's "My information" pane, which
@@ -8,6 +8,10 @@
 
 use bevy::prelude::*;
 use packets::agent::ingame::SilkUpdate;
+use packets::agent::mall::SilkNotice;
+
+use crate::plugins::error_text::Shown;
+use crate::plugins::net::news::{News, NewsTeller, Row};
 
 /// The account's silk counters as last pushed, `None` before the first
 /// `0x3153`. `None` rather than zeroes because zero is a real balance (40 of
@@ -36,6 +40,44 @@ pub fn on_silk_update(mut reader: MessageReader<SilkUpdate>, mut balance: ResMut
     }
 }
 
+/// What the original says of silk that came or went, by the reason the notice
+/// gives [F OpenVSRO, e404152d5].
+const REASONS: [(&str, &str); 6] = [
+    ("UIIT_STT_SILK_BUY_RESULT", "You have bought [%d] silk."),
+    (
+        "UIIT_STT_SILK_BUY_CANCLE",
+        "You have gained %d Activity Points.",
+    ),
+    (
+        "UIIT_STT_SILK_BUY_RECEIVE",
+        "You have received [%d] silk as gift.",
+    ),
+    (
+        "UIIT_STT_SILK_SEND_RESULT",
+        "You have sent [%d] silk as gift.",
+    ),
+    (
+        "UIIT_STT_SILK_POINT_BUY_RECEIVE",
+        "You have received [%d] points.",
+    ),
+    (
+        "UIIT_STT_SILK_POINT_USE_RECEIVE",
+        "You have used [%d] points.",
+    ),
+];
+
+/// `0x3154`: a line for what came or went. The new balance follows it.
+fn on_silk_notice(mut reader: MessageReader<SilkNotice>, mut news: NewsTeller) {
+    for msg in reader.read() {
+        let Some((key, english)) = REASONS.get(usize::from(msg.reason)) else {
+            warn!("silk: 0x3154 with the unknown reason {}", msg.reason);
+            continue;
+        };
+        let line = Row(Shown::Line, key, english);
+        news.tell(News(line, vec![msg.amount.to_string()]));
+    }
+}
+
 /// Owns [`SilkBalance`]; part of the networking core so the balance exists
 /// wherever `0x3153` can arrive — it lands with the login push, before a HUD.
 pub struct SilkPlugin;
@@ -43,7 +85,7 @@ pub struct SilkPlugin;
 impl Plugin for SilkPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SilkBalance>()
-            .add_systems(Update, on_silk_update);
+            .add_systems(Update, (on_silk_update, on_silk_notice));
     }
 }
 
@@ -62,7 +104,9 @@ mod tests {
     #[test]
     fn the_pushed_balance_is_kept() {
         let mut app = App::new();
-        app.add_message::<SilkUpdate>().add_plugins(SilkPlugin);
+        app.add_message::<SilkUpdate>()
+            .add_message::<SilkNotice>()
+            .add_plugins(SilkPlugin);
         app.world_mut().write_message(CAPTURED);
         app.update();
         assert_eq!(

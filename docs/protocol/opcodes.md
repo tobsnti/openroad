@@ -824,6 +824,14 @@ some when it is struck dead (`0x30C9` arm 3). With a new level it is another mod
 `0x706C CLIENT_PET_DESTROY` shares its number with `PartyMatchListRequest` above,
 and one opcode maps to one type.
 
+## Item mall (`packets/src/agent/mall.rs`)
+
+As the original builds it `[F OpenVSRO, e404152d5]`, no capture.
+
+| Opcode | Name | Direction | Status | Notes |
+|---|---|---|---|---|
+| `0x3154` | SilkNotice | S→C | wired | the account's silk changed: `{u8 reason, u8 kind, u32 amount}`, the kinds in the order of `0x3153`. The reason picks the line of the chat |
+
 ## Player exchange / trade
 
 The layouts were read from the original client's parser and builder; the trades recorded

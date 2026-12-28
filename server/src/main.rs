@@ -379,6 +379,17 @@ fn answer(command: &str, running: &Running) -> Value {
                 _ => json!({"ok": false, "error": "no such player"}),
             }
         }
+        Some("silk") => {
+            let numbers = command.split_whitespace().skip(1).map(str::parse);
+            let numbers: Vec<u32> = numbers.collect::<Result<_, _>>().unwrap_or_default();
+            let [uid, own, gift, points] = numbers[..] else {
+                return json!({"ok": false, "error": "usage: silk <uid> <own> <gift> <points>"});
+            };
+            match running.act(move |world| server::grant_silk(world, uid, [own, gift, points])) {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "no such player in the game"}),
+            }
+        }
         Some("gm") => {
             let mut args = command.split_whitespace().skip(1);
             let uid = args.next().and_then(|uid| uid.parse::<u32>().ok());
