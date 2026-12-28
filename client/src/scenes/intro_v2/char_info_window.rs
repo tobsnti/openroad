@@ -108,38 +108,25 @@ pub fn wire_char_info(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    fn our_section() -> sro_layout::resinfo::Section {
+    /// Section `name` of our `or_charselect.txt`.
+    pub(in crate::scenes::intro_v2) fn our_section(name: &str) -> sro_layout::resinfo::Section {
         use sro_layout::preprocess::Defines;
         use sro_layout::tree::read_resinfo_text;
 
         let ours = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../assets/ui/layout/or_charselect.txt");
         let ours = read_resinfo_text(&std::fs::read(ours).unwrap(), &Defines::default()).unwrap();
-        ours.0.into_iter().find(|s| s.name == "Info").unwrap()
+        ours.0.into_iter().find(|s| s.name == name).unwrap()
     }
 
-    /// Our layout file builds without the player's data: it only places the
-    /// frame, and copies nothing.
-    #[test]
-    fn our_info_layout_only_places() {
-        use sro_layout::places::is_placement;
-
-        let section = our_section();
-        assert_eq!(section.rect, [243, -103, 228, 140]);
-        let names: Vec<&str> = section.structs.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, ["GDR_STA_CHARINFO"]);
-        assert!(section.structs.iter().all(is_placement));
-    }
-
-    /// The placement names a control of the player's `pscharacterselect.txt`,
-    /// and the box has every control `bind` writes.
-    /// Run with `SRO_MEDIA_DIR=<dir> cargo test -p client char_info -- --ignored`.
-    #[test]
-    #[ignore = "reads the player's unpacked Media.pk2 (SRO_MEDIA_DIR)"]
-    fn our_placement_is_in_the_players_pscharacterselect() {
+    /// Section `name` of the player's `pscharacterselect.txt` at the place
+    /// of ours; every placement of ours must name a control of it.
+    pub(in crate::scenes::intro_v2) fn placed_in_the_players_file(
+        name: &str,
+    ) -> sro_layout::tree::LayoutWindow {
         use sro_layout::places::place_window;
         use sro_layout::preprocess::Defines;
         use sro_layout::resinfo::DEFINE_FILE;
@@ -153,8 +140,31 @@ mod tests {
         ));
         let bytes = std::fs::read(media.join("resinfo/pscharacterselect.txt")).unwrap();
         let original = read_resinfo("pscharacterselect.txt", &bytes, &defines).unwrap();
-        let (window, missing) = place_window(&original, "Info", &our_section()).unwrap();
+        let (window, missing) = place_window(&original, name, &our_section(name)).unwrap();
         assert!(missing.is_empty(), "{missing:?}");
+        window
+    }
+
+    /// Our layout file builds without the player's data: it only places the
+    /// frame, and copies nothing.
+    #[test]
+    fn our_info_layout_only_places() {
+        use sro_layout::places::is_placement;
+
+        let section = our_section("Info");
+        assert_eq!(section.rect, [243, -103, 228, 140]);
+        let names: Vec<&str> = section.structs.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["GDR_STA_CHARINFO"]);
+        assert!(section.structs.iter().all(is_placement));
+    }
+
+    /// The placement names a control of the player's `pscharacterselect.txt`,
+    /// and the box has every control `bind` writes.
+    /// Run with `SRO_MEDIA_DIR=<dir> cargo test -p client char_info -- --ignored`.
+    #[test]
+    #[ignore = "reads the player's unpacked Media.pk2 (SRO_MEDIA_DIR)"]
+    fn our_placement_is_in_the_players_pscharacterselect() {
+        let window = placed_in_the_players_file("Info");
         for name in [NAME, LEVEL, EXP, SP, HP, MP, "GDR_STA_CHARINFO"] {
             assert!(window.root.iter().any(|n| n.name == name), "{name}");
         }

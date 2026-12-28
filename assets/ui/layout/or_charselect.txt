@@ -15,3 +15,25 @@ GDR_STA_CHARINFO:CIFStatic
 Rect=RECT,"0,0,228,140"
 }
 }
+
+// Herkunft: [U] no capture of the warning; it stands in the middle of the
+// screen, where our modal stood.
+Section = Warning,"0,0,344,192","0"
+{
+// Herkunft: pscharacterselect.txt Select has it at 0,0,344,192 (warning_delete.ddj).
+GDR_STA_WPOPUP:CIFStatic
+{
+Rect=RECT,"0,0,344,192"
+}
+}
+
+// Herkunft: [U] no capture of a pending character; the window stands in the
+// middle, 150 px below it, so it ends above the button row at 800x600.
+Section = Remain,"0,150,328,92","0"
+{
+// Herkunft: pscharacterselect.txt Select has it at 0,0,328,92 (delete_time_window.ddj).
+GDR_STA_REMAINTIME:CIFStatic
+{
+Rect=RECT,"0,0,328,92"
+}
+}

@@ -13,6 +13,7 @@ use crate::assets::FontAssets;
 use crate::plugins::camera::{spawn_player_camera, DebugCamera, PlayerCamera};
 use crate::plugins::textdata::Tables;
 use crate::scenes::intro_v2::assets::IntroV2Assets;
+use crate::scenes::intro_v2::char_delete_window::{CharRemainWindow, DeleteRemain};
 use crate::scenes::intro_v2::char_info_window::{CharInfo, CharInfoWindow, Shown};
 use crate::scenes::intro_v2::character_select::spawn_lobby_character;
 use crate::scenes::intro_v2::{character_select, chrome, fade};
@@ -64,6 +65,7 @@ fn spawn_preview(
     tables: Res<Tables>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut char_info: ResMut<CharInfo>,
+    mut remain: ResMut<DeleteRemain>,
     mut windows: Windows,
     mut commands: Commands,
 ) {
@@ -98,14 +100,15 @@ fn spawn_preview(
     char_info.0 = Some(Shown::of(&character, &tables.level_data));
     windows.open(CharInfoWindow::ID);
     if deleting {
+        // A preview must seed the value it is meant to show: 10080 minutes
+        // is the fresh 7-day window the wire carries.
+        *remain = DeleteRemain::of(10080, ui_strings);
+        windows.open(CharRemainWindow::ID);
         commands
-            // A preview must seed the value it is meant to show: 10080
-            // minutes is the fresh 7-day window the wire carries.
             .spawn_scene(character_select::deleting_control_buttons(
                 &assets,
                 &fonts,
                 &ui_strings,
-                Some(10080),
             ))
             .insert(UiTargetCamera(camera));
     } else {
