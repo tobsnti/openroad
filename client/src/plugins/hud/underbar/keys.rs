@@ -8,22 +8,17 @@
 use bevy::prelude::*;
 
 use super::cast::SlotUse;
-use super::model::{QuickSlots, PAGES};
-use crate::core::keys::{KeyAction, KeyActionPressed};
+use super::model::QuickSlots;
+use crate::core::keys::{FixedKey, FixedKeys, KeyAction, KeyActionPressed};
 use crate::plugins::camera::mouse_camera_roles;
 use crate::plugins::config::ClientConfig;
-use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::store::ui::QuantityModal;
 use crate::plugins::settings::keymap::KEY_MOUSE_QUICK_SLOT;
 use crate::plugins::settings::options::GameOptions;
 
 /// Shows the slots 41 to 50 while the space bar is held and writes no space.
-pub fn hold_space(
-    In(typing): In<bool>,
-    keys: Res<ButtonInput<KeyCode>>,
-    mut quickslots: ResMut<QuickSlots>,
-) {
-    let held = keys.pressed(KeyCode::Space) && !typing;
+pub fn hold_space(keys: FixedKeys, mut quickslots: ResMut<QuickSlots>) {
+    let held = keys.held(FixedKey::Space);
     if quickslots.space != held {
         quickslots.space = held;
     }
@@ -32,58 +27,35 @@ pub fn hold_space(
 /// Number keys 1-0 arm + activate the matching column of what shows. With
 /// Ctrl held they select a member of the party instead (`hud::quick_party`).
 pub fn handle_slot_keys(
-    keys: Res<ButtonInput<KeyCode>>,
-    chat: Res<ChatState>,
+    keys: FixedKeys,
     store_modal: Res<QuantityModal>,
     mut quickslots: ResMut<QuickSlots>,
     time: Res<Time>,
     mut slot_use: SlotUse,
 ) {
-    // typing digits into the store's amount modal must not fire quickslots
-    if chat.input_open || store_modal.prompt.is_some() {
+    // typing digits into the store's amount modal must not fire quickslots,
+    // and with Ctrl the digits pick a member of the party
+    if store_modal.prompt.is_some() || keys.held(FixedKey::Ctrl) {
         return;
     }
-    if keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) {
+    let Some(column) = keys.pressed(FixedKey::Digits) else {
         return;
-    }
-    const DIGITS: [KeyCode; 10] = [
-        KeyCode::Digit1,
-        KeyCode::Digit2,
-        KeyCode::Digit3,
-        KeyCode::Digit4,
-        KeyCode::Digit5,
-        KeyCode::Digit6,
-        KeyCode::Digit7,
-        KeyCode::Digit8,
-        KeyCode::Digit9,
-        KeyCode::Digit0,
-    ];
-    for (column, key) in DIGITS.iter().enumerate() {
-        if !keys.just_pressed(*key) {
-            continue;
-        }
-        let index = quickslots.slot_at(column as u8);
-        let action = quickslots.visible(column as u8);
-        // Re-arm even when this slot is already the armed one: the stamp is
-        // what keeps the ring lit, so holding down a rotation must refresh it
-        // rather than let it fade under the player's own keypresses.
-        if action.is_some() {
-            quickslots.arm(index, time.elapsed_secs_f64());
-        }
-        if let Some(action) = action {
-            slot_use.activate(action);
-        }
+    };
+    let index = quickslots.slot_at(column as u8);
+    let action = quickslots.visible(column as u8);
+    // Re-arm even when this slot is already the armed one: the stamp is
+    // what keeps the ring lit, so holding down a rotation must refresh it
+    // rather than let it fade under the player's own keypresses.
+    if let Some(action) = action {
+        quickslots.arm(index, time.elapsed_secs_f64());
+        slot_use.activate(action);
     }
 }
 
 /// `F1` to `F4` show their page.
-pub fn turn_page(keys: Res<ButtonInput<KeyCode>>, mut quickslots: ResMut<QuickSlots>) {
-    const PAGE_KEYS: [KeyCode; PAGES as usize] =
-        [KeyCode::F1, KeyCode::F2, KeyCode::F3, KeyCode::F4];
-    for (page, key) in (0..).zip(PAGE_KEYS) {
-        if keys.just_pressed(key) {
-            quickslots.page = page;
-        }
+pub fn turn_page(keys: FixedKeys, mut quickslots: ResMut<QuickSlots>) {
+    if let Some(page) = keys.pressed(FixedKey::BarPages) {
+        quickslots.page = page as u8;
     }
 }
 

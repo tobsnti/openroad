@@ -9,7 +9,10 @@
 //! `KeyCode`; nothing fires while a text field has the focus.
 
 use bevy::app::{RunFixedMainLoop, RunFixedMainLoopSystems};
+use bevy::ecs::system::SystemParam;
+use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
+use bevy::text::EditableText;
 
 use crate::plugins::settings::keymap::{action, text_field_focused};
 use crate::plugins::settings::options::GameOptions;
@@ -95,10 +98,75 @@ fn press_key_actions(
     }
 }
 
+/// The keys the game binds for good. `OptionSet.csv` has a row for each of the
+/// 32 actions a player can rebind; these are not among them, so no binding moves
+/// them. A feature names its entry here instead of a `KeyCode`. An entry with
+/// several keys counts them in the order given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FixedKey {
+    /// `1` to `0`: the quickslots of the page shown [F OpenVSRO, e404152d5].
+    Digits,
+    /// `F1` to `F4`: the pages of the quickslot bar [F OpenVSRO, e404152d5].
+    BarPages,
+    /// Space held: the quickslots 41 to 50 [F OpenVSRO, e404152d5].
+    Space,
+    /// `F12`: takes the HUD away and brings it back [F OpenVSRO, e404152d5].
+    HideHud,
+    /// The modifiers, either side. The keymap binds none: its Win32 VK table
+    /// (`keycode_to_vk`) has no Shift, Ctrl or Alt.
+    Ctrl,
+}
+
+impl FixedKey {
+    const fn keys(self) -> &'static [KeyCode] {
+        use KeyCode::*;
+        match self {
+            Self::Digits => &[
+                Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9, Digit0,
+            ],
+            Self::BarPages => &[F1, F2, F3, F4],
+            Self::Space => &[Space],
+            Self::HideHud => &[F12],
+            Self::Ctrl => &[ControlLeft, ControlRight],
+        }
+    }
+}
+
+/// The fixed keys, read with the same guard as the actions: while a text field
+/// has the focus, none is pressed or held.
+#[derive(SystemParam)]
+pub struct FixedKeys<'w, 's> {
+    keys: Option<Res<'w, ButtonInput<KeyCode>>>,
+    focus: Option<Res<'w, InputFocus>>,
+    fields: Query<'w, 's, (), With<EditableText>>,
+}
+
+impl FixedKeys<'_, '_> {
+    fn free(&self) -> Option<&ButtonInput<KeyCode>> {
+        let typing = self
+            .focus
+            .as_ref()
+            .and_then(|focus| focus.get())
+            .is_some_and(|entity| self.fields.contains(entity));
+        self.keys.as_deref().filter(|_| !typing)
+    }
+
+    /// Which key of `key` went down this frame, counted in its order.
+    pub fn pressed(&self, key: FixedKey) -> Option<usize> {
+        let keys = self.free()?;
+        key.keys().iter().position(|code| keys.just_pressed(*code))
+    }
+
+    /// Whether a key of `key` is held.
+    pub fn held(&self, key: FixedKey) -> bool {
+        self.free()
+            .is_some_and(|keys| keys.any_pressed(key.keys().iter().copied()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use bevy::input_focus::InputFocus;
-    use bevy::text::EditableText;
+    use bevy::ecs::system::RunSystemOnce;
 
     use super::*;
     use crate::plugins::settings::keymap::{KEY_INVENTORY, KEY_SKILL, KEY_TARGET_SEE};
@@ -191,6 +259,28 @@ mod tests {
         let mut reader = pressed.get_cursor();
         let options: Vec<_> = reader.read(pressed).map(|p| p.option).collect();
         assert_eq!(options, [KEY_INVENTORY]);
+    }
+
+    /// A fixed key counts its keys in order, a modifier is either side, and
+    /// typing presses and holds none.
+    #[test]
+    fn fixed_keys_are_named_and_wait_while_typing() {
+        let mut app = app();
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(KeyCode::Digit0);
+        keys.press(KeyCode::ControlRight);
+        let read = |fixed: FixedKeys| {
+            (
+                fixed.pressed(FixedKey::Digits),
+                fixed.held(FixedKey::Ctrl),
+                fixed.held(FixedKey::Space),
+            )
+        };
+        let world = app.world_mut();
+        assert_eq!(world.run_system_once(read).unwrap(), (Some(9), true, false));
+        let field = world.spawn(EditableText::new("")).id();
+        world.insert_resource(InputFocus::from_entity(field));
+        assert_eq!(world.run_system_once(read).unwrap(), (None, false, false));
     }
 
     #[test]
