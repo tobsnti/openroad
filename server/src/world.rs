@@ -20,8 +20,7 @@ use packets::judge::Verdict;
 use packets::Packet;
 use rand_core::{OsRng, RngCore};
 
-use crate::monster::{self, Monster, Pace};
-use crate::nest::Tactics;
+use crate::monster::{self, Monster};
 use crate::outbox::{Frame, Outbox};
 use crate::persist::tables::Passed;
 use crate::persist::{ask_content, Order, Question, Saving};
@@ -294,27 +293,17 @@ impl World {
     /// row's times its rarity's factor), as the original does; its unique id,
     /// or `None` when `ref_id` is no monster model.
     pub fn place_monster(&mut self, ref_id: u32, position: Position) -> Option<u32> {
-        let data = self.refdata.monster(ref_id)?;
-        let new_until = self.step + monster::NEW_STEPS;
-        let uid = self.place(sight::square(position));
-        let monster = Monster {
-            ref_id,
-            data,
-            position,
-            hp: data.max_hp,
-            walk: None,
-            home: position,
-            nest: None,
-            tactics: Tactics::default(),
-            running: false,
-            pace: Pace::FULL,
-            still_until: 0,
-            new_until,
-            rest_until: new_until + monster::rest(&mut self.chance),
-            hurt_by: Vec::new(),
-        };
+        let mut monster = Monster::new(ref_id, self.refdata.monster(ref_id)?, position);
+        monster.new_until = self.step + monster::NEW_STEPS;
+        monster.rest_until = monster.new_until + monster::rest(&mut self.chance);
+        Some(self.put_monster(monster))
+    }
+
+    /// Puts `monster` where it says that it stands; its unique id.
+    pub(crate) fn put_monster(&mut self, monster: Monster) -> u32 {
+        let uid = self.place(sight::square(monster.position));
         self.monsters.insert(uid, monster);
-        Some(uid)
+        uid
     }
 
     /// Sends monster `uid` walking to `to`, a point in world coordinates, at

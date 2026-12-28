@@ -9,7 +9,7 @@ use packets::agent::prelude::{
 use packets::Packet;
 
 use super::{gate, trade};
-use crate::monster;
+use crate::monster::{self, Monster};
 use crate::placed::{self, options};
 use crate::registrar::{Phases, Registrar};
 use crate::talk::{self, near, NOT_TALKING, UNKNOWN};
@@ -32,7 +32,8 @@ const PLAYER: [u8; 3] = [1, 5, 4];
 /// NPC's options, the NPC byte 0, and for an NPC of a listed fortress two
 /// more bytes, 0, as the vSRO server sent for the Jangan smith
 /// [V capture, peer vSRO]. A monster the client was shown answers with its HP
-/// ([`monster::selection`]), a gate building with its options
+/// ([`monster::selection`]), a structure of a fortress too unless it is
+/// [vacant](Monster::is_vacant), a gate building with its options
 /// ([`gate::selection`]), a player with [`PLAYER`]. Selecting anything else is
 /// not handled yet.
 fn select(
@@ -43,6 +44,9 @@ fn select(
     let character = world.uid(session)?;
     let uid = request.unique_id;
     let monster = world.monster(uid).filter(|_| sees(world, session, uid));
+    if monster.is_some_and(Monster::is_vacant) {
+        return Err(Reason::NotHandled);
+    }
     let gate = world.gate(uid).filter(|_| sees(world, session, uid));
     let player = uid == character || (world.player(uid).is_some() && sees(world, session, uid));
     let answer = match (monster, gate) {

@@ -12,9 +12,10 @@ use std::path::Path;
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use packets::agent::job::Job;
 use packets::agent::pet::CosKind;
-use sro_textdata::characterdata::{hp_factor, CharacterData, CharacterDataRow};
+use sro_textdata::characterdata::{hp_factor, CharacterData, CharacterDataRow, StructureKind};
 use sro_textdata::climate::RefClimate;
 use sro_textdata::collectionbook::CollectionBookTable;
+use sro_textdata::gameworld::{fortress_of_world, EventZone};
 use sro_textdata::itemdata::{ItemData, ItemDataRow};
 use sro_textdata::leveldata::LevelData;
 use sro_textdata::magicoption::MagicOptionData;
@@ -61,6 +62,26 @@ pub const TELEPORT_FILES: [&str; 3] = [
 /// The tables of the collection book: its themes, and the talismans of each
 /// (`sro_textdata::collectionbook`).
 const COLLECTION_FILES: [&str; 2] = ["collectionbook_theme.txt", "collectionbook_item.txt"];
+
+/// The tables of what stands in the fortresses: its places, the worlds of those, and the
+/// settings of the worlds (`sro_textdata::gameworld`).
+const SIEGE_FILES: [&str; 3] = [
+    "eventzonedata.txt",
+    "gameworlddata.txt",
+    "gameworldconfigdata.txt",
+];
+
+/// A place in a fortress at which a structure stands or can be built.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SiegePlace {
+    /// The number by which the clients are told of it.
+    pub id: u32,
+    pub fortress_id: u32,
+    /// The object of the map that is where it is ([`Ground::named`]).
+    pub name: String,
+    /// What stands there at first, a model of characterdata.
+    pub structure: u32,
+}
 
 /// A good a store sells for gold: its item, its price in gold and what it costs
 /// besides (`sro_textdata::shops::ShopGood::besides`), and whether a buy of it
@@ -511,6 +532,8 @@ pub struct RefData {
     /// the good.
     quotations: BTreeMap<(u32, u32), ItemQuotation>,
     fortresses: Table<Fortress>,
+    /// The places for structures in them, in the order of `eventzonedata.txt`.
+    pub siege_places: Vec<SiegePlace>,
     skills: SkillData,
     /// Their ids by their code names.
     skill_names: HashMap<String, u32>,
@@ -548,6 +571,7 @@ impl Default for RefData {
             climates: Table::default(),
             quotations: BTreeMap::new(),
             fortresses: Table::default(),
+            siege_places: Vec::new(),
             skills: SkillData(HashMap::new()),
             skill_names: HashMap::new(),
             basic_skills: HashMap::new(),
@@ -568,8 +592,8 @@ impl RefData {
     /// `magicoption.txt`, the seven
     /// files of the stores ([`SHOP_FILES`]), the three of the teleporters
     /// ([`TELEPORT_FILES`]), the two of the collection book
-    /// ([`COLLECTION_FILES`]), the eight of the quests ([`QUEST_FILES`]) and, if
-    /// the user exported them, those of the nests ([`NEST_FILES`]), of what
+    /// ([`COLLECTION_FILES`]), the eight of the quests ([`QUEST_FILES`]), the three
+    /// of the fortresses' places ([`SIEGE_FILES`]) and, if the user exported them, those of the nests ([`NEST_FILES`]), of what
     /// monsters drop ([`Drops`]), of what they resist ([`RefObjChar`]), of the
     /// weather ([`RefClimate`]) and of what the special traders pay
     /// ([`ItemQuotation`]).
@@ -579,6 +603,7 @@ impl RefData {
         let mut teleports: [String; 3] = Default::default();
         let mut collection_book: [String; 2] = Default::default();
         let mut quests: [String; 8] = Default::default();
+        let mut siege: [String; 3] = Default::default();
         let mut exported = HashMap::new();
         for entry in std::fs::read_dir(textdata)? {
             let path = entry?.path();
@@ -625,6 +650,8 @@ impl RefData {
                 collection_book[at] = decode_textdata(&std::fs::read(&path)?);
             } else if let Some(at) = QUEST_FILES.iter().position(|file| *file == name) {
                 quests[at] = decode_textdata(&std::fs::read(&path)?);
+            } else if let Some(at) = SIEGE_FILES.iter().position(|file| *file == name) {
+                siege[at] = decode_textdata(&std::fs::read(&path)?);
             } else if name.ends_with(".tsv") {
                 exported.insert(name, decode_textdata(&std::fs::read(&path)?));
             }
@@ -636,6 +663,8 @@ impl RefData {
         data.add_collection_book(collection_book.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
         data.add_quests(quests::LIST, quests.each_ref().map(String::as_str))
+            .map_err(std::io::Error::other)?;
+        data.add_siege_places(siege.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
         let exported = |file: &str| exported.get(file).map_or("", String::as_str);
         data.add_nests(NEST_FILES.map(exported))
@@ -1406,7 +1435,7 @@ impl RefData {
     /// The monster model `ref_id` with `rarity` in place of its row's.
     pub(crate) fn monster_as(&self, ref_id: u32, rarity: u8) -> Option<MonsterRef> {
         let resists = self.monster(ref_id)?.resists;
-        let ordinary = ordinary(self.row(ref_id)?)?;
+        let ordinary = ordinary(self.row(ref_id)?);
         Some(MonsterRef {
             resists,
             ..ordinary.of_rarity(rarity)
@@ -1474,6 +1503,40 @@ impl RefData {
         self.fortresses.rows()
     }
 
+    /// The places in the fortresses for structures, from the three tables of [`SIEGE_FILES`] in
+    /// that order. The rows of the fortresses and of the structures come before
+    /// ([`RefData::add_fortresses`], [`RefData::add_characters`]).
+    pub fn add_siege_places(&mut self, tables: [&str; 3]) -> Result<(), LoadError> {
+        let [zones, worlds, settings] = tables;
+        let zones = Table::<EventZone>::parse(zones)?;
+        let (worlds, settings) = (Table::parse(worlds)?, Table::parse(settings)?);
+        let rows = self.characters.0.iter();
+        let rows = rows.filter(|(_, row)| row.structure_kind().is_some());
+        let structures: HashMap<&str, u32> = rows
+            .filter_map(|(id, row)| Some((row.code_name().as_str(), u32::try_from(*id).ok()?)))
+            .collect();
+        let place = |zone: &EventZone| {
+            let fortress = fortress_of_world(&worlds, &settings, &zone.world)?;
+            let mut fortresses = self.fortresses.rows().iter();
+            Some(SiegePlace {
+                id: zone.id,
+                fortress_id: fortresses.find(|row| row.codename == fortress)?.id,
+                name: zone.name.clone(),
+                structure: *structures.get(zone.object.as_str())?,
+            })
+        };
+        let places = zones.rows().iter().filter_map(place).collect();
+        self.siege_places = places;
+        Ok(())
+    }
+
+    /// The structure `ref_id` of a fortress (characterdata type ids 1/2/5); `None` for any
+    /// other model. One that is a place to build at has no HP.
+    pub(crate) fn structure(&self, ref_id: u32) -> Option<(StructureKind, MonsterRef)> {
+        let row = self.row(ref_id)?;
+        Some((row.structure_kind()?, ordinary(row)))
+    }
+
     /// Whether the original client reads a fortress's two bytes when an
     /// entity of model `ref_id` is selected: for an NPC row and a TID1 4 row
     /// whose fortress `siegefortress.txt` lists [V original handler]. The TID1
@@ -1509,15 +1572,17 @@ impl RefData {
 /// The lands of `refregion.txt` that are Europe or lie behind it [F OpenVSRO, e404152d5].
 const EUROPE: [&str; 6] = ["Eu", "Am", "Ca", "DELTA", "SD", "KingsValley"];
 
-/// What the server takes of `row`, a monster's, a mount's or a companion's.
+/// What the server takes of `row`, a monster's, a mount's or a companion's; `None` for a row
+/// without HP.
 fn figure(row: &CharacterDataRow) -> Option<MonsterRef> {
-    Some(ordinary(row)?.of_rarity(row.rarity()))
+    row.max_hp()?;
+    Some(ordinary(row).of_rarity(row.rarity()))
 }
 
 /// [`figure`] without what the row's rarity makes of it.
-fn ordinary(row: &CharacterDataRow) -> Option<MonsterRef> {
-    Some(MonsterRef {
-        max_hp: row.max_hp()?,
+fn ordinary(row: &CharacterDataRow) -> MonsterRef {
+    MonsterRef {
+        max_hp: row.max_hp().unwrap_or(0),
         rarity: 0,
         level: row.level().and_then(|l| u8::try_from(l).ok()).unwrap_or(0),
         exp: row.exp_to_give().unwrap_or(0),
@@ -1542,7 +1607,7 @@ fn ordinary(row: &CharacterDataRow) -> Option<MonsterRef> {
             Some((1, 2, 1, 3)) => Some(Job::Hunter),
             _ => None,
         },
-    })
+    }
 }
 
 /// The basic attack of each weapon type (TypeID4; bare hands are type 1,

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use packets::agent::entity_spawn::{RefResolver, RefType};
 
-use crate::characterdata::CharacterData;
+use crate::characterdata::{CharacterData, StructureKind};
 use crate::itemdata::ItemData;
 use crate::skilldata::SkillData;
 use crate::teleportbuilding::GateBuilding;
@@ -45,8 +45,8 @@ impl RefResolver for SpawnTables<'_> {
             if let Some(kind) = ch.cos_kind() {
                 return RefType::Cos { kind };
             }
-            if let Some((1, 2, 5, kind)) = ch.type_ids() {
-                let command_post = kind == 5;
+            if let Some(kind) = ch.structure_kind() {
+                let command_post = kind == StructureKind::CommandPost;
                 return RefType::SiegeStructure { command_post };
             }
             // is_npc, plus any remaining uncategorized character-family row

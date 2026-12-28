@@ -1,0 +1,131 @@
+//! What stands in the fortress of Jangan, and what is said of it. The things stand here within
+//! reach of a sword of each other.
+
+use packets::agent::entity_spawn::{parse_group_spawn, SpawnKind};
+
+use super::*;
+use crate::features::testing::empty_shard;
+use crate::features::testing::fight::arena;
+
+/// A region of the fortress (`refregion.txt`: `FORT_JA_AREA`).
+pub(super) const INSIDE: u16 = 17221;
+
+pub(super) const HEART: u32 = 19538;
+pub(super) const TOWER: u32 = 19521;
+pub(super) const GATE: u32 = 19504;
+const POST: u32 = 19543;
+
+/// Of the user's data (`eventzonedata.txt`, `characterdata_20000.txt`): the number of a place, its
+/// name, what stands there, the kind and the row of that, and its HP.
+const PLACES: [(u32, &str, &str, &str, u32, &str); 5] = [
+    (
+        84,
+        "FORT_STONE_01",
+        "FORT_STONE_JA_01",
+        "1",
+        HEART,
+        "936000",
+    ),
+    (85, "GUARD_TOWER_01", "GUARD_TOWER_01", "2", TOWER, "464000"),
+    (88, "GATE_01", "BIG_GATE_JA_01", "3", GATE, "936000"),
+    (109, "BARRICADE_01", "BARRICADE_05", "6", 19643, "80000"),
+    (127, "HEADQUARTERS_01", "HEADQUARTERS_00", "5", POST, "0"),
+];
+
+pub(super) fn inside(x: f32) -> Position {
+    Position {
+        region: INSIDE,
+        ..character("", x, 960.0).position
+    }
+}
+
+/// [`refdata`] with the fortress of Jangan, a teleporter there and in the town, and a sword to
+/// fight with.
+pub(super) fn fortress() -> RefData {
+    let mut refdata = town_data(arena(""));
+    // Blanks follow this name in the user's data.
+    let gates = "1\t1\tGATE_CH   \t2094\tSN\t25000\t969\t0\t1369\t150\t1\t0\t1\n\
+                 1\t49\tGATE_JA_FORT_GATE1\t0\tSN\t17221\t812\t31\t677\t200\t0\t0\t2\n";
+    refdata.add_teleports([gates, "", ""]).unwrap();
+    refdata.add_regions(&format!("{INSIDE}\t0\t0\tFORT_JA_AREA\tx\t1\t1\t-1\n"));
+    let mut zones = String::new();
+    for (x, (place, name, object, kind, id, hp)) in (950_u16..).zip(PLACES) {
+        let (id, object) = (id.to_string(), format!("STRUCTURE_{object}"));
+        let what = [(1, &*id), (2, &*object), (59, hp), (71, "320")];
+        let kinds = [(9, "1"), (10, "2"), (11, "5"), (12, kind)];
+        let structure = row(105, &[what, kinds].concat());
+        refdata.add_characters(&structure).unwrap();
+        let name = format!("STRUCTURE_POS_JA_{name}");
+        let zone = [&*place.to_string(), &name, "x", kind, "0\t0\t0\t0", &object].join("\t");
+        zones += &format!("1\t{zone}\tINS_FORT_JA\tx\tx\tx\n");
+        refdata.ground = refdata.ground.with_named(&name, inside(x.into()));
+    }
+    let worlds = "2\tINS_FORT_JA\t0\t1\t300\tGROUP_FORTRESS_JANGAN\t\n";
+    let settings = "GROUP_FORTRESS_JANGAN\tREF_SIEGE_FORTRESS\tSTRING\tFORTRESS_JANGAN\t\n\
+        GROUP_FORTRESS_JANGAN\tREF_REGION_BIND_ASSOC_SERVER\tSTRING\tFORT_JA_AREA\t\n";
+    let tables = [&zones, worlds, settings];
+    refdata.add_siege_places(tables).unwrap();
+    refdata
+}
+
+/// The unique id of the structure `ref_id`.
+pub(super) fn structure(world: &World, ref_id: u32) -> u32 {
+    let mut monsters = world.monsters();
+    monsters.find(|(_, m)| m.ref_id == ref_id).unwrap().0
+}
+
+/// A place for a barricade is empty until players build one [F OpenVSRO, e404152d5].
+#[test]
+fn what_a_fortress_has_stands_where_the_map_says() {
+    let world = empty_shard(fortress(), |_| {}, Vec::new());
+    let stands = world.monsters().map(|(_, monster)| {
+        let place = monster.structure.expect("only structures are here").place;
+        (place, monster.position.x, monster.hp)
+    });
+    let mut stands: Vec<_> = stands.collect();
+    stands.sort_by_key(|(place, ..)| *place);
+    let heart = (84, 950.0, 936_000);
+    let rest = [(85, 951.0, 464_000), (88, 952.0, 936_000), (127, 954.0, 0)];
+    assert_eq!(stands, [&[heart][..], &rest].concat());
+}
+
+#[test]
+fn a_client_is_shown_a_structure_as_one() {
+    let (mut world, [hero, ..]) = siege();
+    let gate = structure(&world, GATE);
+    goes_in(&mut world, hero);
+    let seen = frames(&mut world, hero.0);
+    let group = seen.iter().position(|f| f.0 == 0x3017).unwrap();
+    let (count, client) = (seen[group].1[1].into(), world.refdata().spawn_tables());
+    let group = parse_group_spawn(&seen[group + 1].1, true, count, &client);
+    let mut shown = group.spawns.into_iter();
+    let shown = shown.find(|shown| shown.unique_id == gate).unwrap();
+    let whole = SpawnKind::SiegeStructure {
+        hp: 936_000,
+        place: 88,
+        state: 0,
+        guild: None,
+    };
+    assert_eq!(shown.kind, whole);
+}
+
+/// The original refuses the second with a code that our packet has no room for.
+#[test]
+fn a_gate_is_selected_until_it_is_destroyed() {
+    let (mut world, [(hero, _), ..]) = siege();
+    let gate = structure(&world, GATE);
+    select(&mut world, hero, gate);
+    let told = frames(&mut world, hero);
+    let hp = [
+        &[1],
+        &gate.to_le_bytes()[..],
+        &[1],
+        &936_000_u32.to_le_bytes(),
+    ]
+    .concat();
+    assert_eq!((told.len(), told[0].0), (1, 0xB045));
+    assert!(told[0].1.starts_with(&hp), "{told:?}");
+    world.monster_mut(gate).unwrap().hp = 0;
+    select(&mut world, hero, gate);
+    assert_eq!(frames(&mut world, hero), []);
+}

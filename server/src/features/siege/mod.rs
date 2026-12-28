@@ -1,5 +1,6 @@
-//! The fortresses: which guild holds which one. Whoever comes into the world is told of all
-//! of them, and everybody of one that a guild takes (0x385F).
+//! The fortresses: which guild holds which one, and what stands in them ([`structures`]).
+//! Whoever comes into the world is told of all of them, and everybody of one that a guild takes
+//! (0x385F).
 //!
 //! Idea: the number of a guild is all that is kept of who holds a fortress. Its name, its master
 //! and its union are asked for whenever a client is told ([`World::known_guild`]). So they are
@@ -7,6 +8,7 @@
 //! still to come: until then the admin command `fortress` gives one to a guild.
 
 pub(crate) mod api;
+mod structures;
 mod tables;
 #[cfg(test)]
 mod tests;
@@ -21,6 +23,7 @@ use crate::world::{SessionId, World};
 pub(crate) fn register(r: &mut Registrar) {
     r.persist::<Holders>("siege", &[include_str!("migrations/0001_holders.sql")]);
     r.on_enter(enters);
+    structures::register(r);
 }
 
 /// By the fortresses' ids. One that nobody holds has no entry.

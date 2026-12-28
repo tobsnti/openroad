@@ -345,6 +345,19 @@ code its logout is refused with, as the capes and the job suits do in a fight. O
 from a place says so with `r.bars_gate(barred)`: no teleporter sends it to that teleport point
 (`server/src/features/jobs/den.rs`).
 
+### The structures of a fortress
+
+The heart, a tower or a gate of a fortress is a monster with a `structure`. It has HP and is
+struck like one, but it never moves, and it is not dead when its last HP is gone: it stays, and its
+state says that it is destroyed. The module that has the structures says so with
+`r.structures(barred, struck)` (`server/src/features/siege/`):
+
+- `barred` gives the code a character is refused with that may not strike the structure, `None` if
+  it may. It is asked before every basic attack.
+- `struck` is called when a hit has taken HP of the structure, with how many.
+
+Nobody can strike one while there is no war.
+
 ## Items for a quest or an event
 
 An item with the TypeIDs 3, 3, 9 is for one character. A party does not share it, and nobody can

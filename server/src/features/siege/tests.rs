@@ -1,21 +1,28 @@
 //! Who hears of the holders of the fortresses, with two characters by the NPC for guilds.
 
+mod structures;
+
 use packets::agent::guild::{GuildCreateRequest, GuildDisbandRequest};
 use packets::Packet;
 
-use super::*;
+use super::{defends, give, FortressStatus, SessionId, SiegeUpdate, World};
 use crate::features::testing::client::{drop_frames, select};
+use crate::features::testing::fight::armed;
+use crate::features::testing::{arrive, row, teleport, wire};
 use crate::features::testing::{character, enter, frames, npc, npc_row, on_store, send, shard};
-use crate::features::testing::{teleport, wire};
+use crate::features::travel::api::start_teleport;
 use crate::refdata::RefData;
-use crate::store::Character;
+use crate::store::{Character, Position};
 
 /// The general of Jangan, who is there for guilds.
 const GENERAL: u32 = 2021;
 
 /// The fortresses of Jangan and of the bandits.
 fn refdata() -> RefData {
-    let mut refdata = RefData::default();
+    town_data(RefData::default())
+}
+
+fn town_data(mut refdata: RefData) -> RefData {
     let general = npc_row(GENERAL, "NPC_CH_GENARAL_SP");
     refdata.add_characters(&general).unwrap();
     let there = "2021\t25000\t990.0\t0.0\t1419.0\r\n";
@@ -27,26 +34,55 @@ fn refdata() -> RefData {
     refdata
 }
 
-/// Hero, who has founded the guild Reds, and Kiro, who is in none.
-fn town() -> (World, [(SessionId, u32); 2]) {
-    let rich = |name, x| Character {
+/// Who can found a guild.
+fn rich(name: &str, x: f32) -> Character {
+    Character {
         level: 20,
         max_level: 20,
         gold: 600_000,
         ..character(name, x, 1419.0)
-    };
-    let cast = vec![rich("Hero", 969.0), rich("Kiro", 975.0)];
-    let (mut world, entered) = shard(refdata(), |_| {}, cast);
-    let cast: [(SessionId, u32); 2] = entered.try_into().expect("two came in");
-    let hero = cast[0].0;
-    let npc_unique_id = npc(&world, GENERAL);
-    select(&mut world, hero, npc_unique_id);
-    let name = "Reds".to_owned();
+    }
+}
+
+/// The character of `session`, by the general, founds the guild `name`.
+fn founds(world: &mut World, session: SessionId, name: &str) {
+    let npc_unique_id = npc(world, GENERAL);
+    select(world, session, npc_unique_id);
+    let name = name.to_owned();
     let founds = GuildCreateRequest {
         npc_unique_id,
         name,
     };
-    send(&mut world, hero, founds);
+    send(world, session, founds);
+}
+
+/// Hero, Kiro and Zoe, whose guilds are the Reds, the Blues and the Greens, and Nemo, who is in
+/// none, in the fortress of Jangan by its things. The Reds hold it.
+fn siege() -> (World, [(SessionId, u32); 4]) {
+    let cast = ["Hero", "Kiro", "Zoe", "Nemo"].map(|name| armed(rich(name, 980.0)));
+    let (mut world, entered) = shard(structures::fortress(), |_| {}, cast.into());
+    let cast: [(SessionId, u32); 4] = entered.try_into().expect("four came in");
+    for ((session, _), guild) in cast.iter().zip(["Reds", "Blues", "Greens"]) {
+        founds(&mut world, *session, guild);
+    }
+    assert!(give(&mut world, 1, cast[0].1));
+    let cast = cast.map(|who| (who.0, goes_in(&mut world, who)));
+    drop_frames(&mut world, &cast);
+    (world, cast)
+}
+
+/// The character comes to the things of the fortress; its new unique id.
+fn goes_in(world: &mut World, (session, uid): (SessionId, u32)) -> u32 {
+    assert!(start_teleport(world, uid, structures::inside(952.0)));
+    arrive(world, session)
+}
+
+/// Hero, who has founded the guild Reds, and Kiro, who is in none.
+fn town() -> (World, [(SessionId, u32); 2]) {
+    let cast = vec![rich("Hero", 969.0), rich("Kiro", 975.0)];
+    let (mut world, entered) = shard(refdata(), |_| {}, cast);
+    let cast: [(SessionId, u32); 2] = entered.try_into().expect("two came in");
+    founds(&mut world, cast[0].0, "Reds");
     assert!(world.guild_of(cast[0].1).is_some());
     drop_frames(&mut world, &cast);
     (world, cast)
