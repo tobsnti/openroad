@@ -14,12 +14,12 @@ use packets::agent::party::{
     PartyMatchEntry, PartyMatchJoinAck, PartyMatchJoinNotify, PartyMatchListResponse,
 };
 
+use crate::core::keys::{KeyAction, KeyActionPressed};
 use crate::plugins::hud::system_message::model::{
     SystemMessageClass, SystemMessageLine, SystemMessageLog,
 };
 use crate::plugins::net::party::{party_error_key, resolve_error_text, PartyRoster};
 use crate::plugins::settings::keymap::KEY_PARTY_MATCH;
-use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 /// Rows the board draws at once — twelve `CIFPartyMatchSlot` blocks, fixed, no
@@ -198,17 +198,17 @@ impl PartyMatchState {
     }
 }
 
-/// `KeyPartyMatch` toggles the board — `E` by default.
+/// The `KeyPartyMatch` shortcut, `E` unless the player rebound it.
+pub(crate) const PARTY_MATCH_KEY: KeyAction = KeyAction {
+    option: KEY_PARTY_MATCH,
+};
+
+/// The party-match shortcut toggles the board.
 pub fn toggle_party_match(
-    keys: Res<ButtonInput<KeyCode>>,
-    chat: Res<crate::plugins::hud::chat::model::ChatState>,
-    options: Res<GameOptions>,
+    mut pressed: MessageReader<KeyActionPressed>,
     mut state: ResMut<PartyMatchState>,
 ) {
-    let Some(key) = options.key_for(KEY_PARTY_MATCH) else {
-        return;
-    };
-    if keys.just_pressed(key) && !chat.input_open {
+    for _ in pressed.read().filter(|press| press.is(PARTY_MATCH_KEY)) {
         state.open = !state.open;
     }
 }
