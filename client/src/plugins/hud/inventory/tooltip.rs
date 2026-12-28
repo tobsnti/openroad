@@ -33,7 +33,7 @@ use crate::plugins::hud::cos::state::CosState;
 use crate::plugins::hud::inventory::avatar;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{
-    equip_criteria, EquipCriteria, EquipSlotCell, InventoryGridCell, Wearer,
+    equip_criteria, EquipCriteria, EquipSlotCell, InventoryGridCell, Wearer, MASTERIES,
 };
 use crate::plugins::hud::inventory::white_values::{white_texts, DURABILITY};
 use crate::plugins::hud::layer;
@@ -213,20 +213,10 @@ pub fn refresh_tooltip(
     // `ui::equip_criteria`.
     let empty_inventory = Inventory::default();
     let inventory = inventories.single().unwrap_or(&empty_inventory);
-    let (player_level, player_gender) = wearer.level_and_sex();
-    let job_level = wearer.job_level();
+    let standing = wearer.standing();
     let criteria = |row: Option<&ItemDataRow>| {
-        row.map(|row| {
-            equip_criteria(
-                row,
-                player_level,
-                job_level,
-                player_gender,
-                &item_data,
-                inventory,
-            )
-        })
-        .unwrap_or(EquipCriteria::MET)
+        row.map(|row| equip_criteria(row, standing, &item_data, inventory))
+            .unwrap_or(EquipCriteria::MET)
     };
     let lines = match (item, &*hovered_store, &*pointed_good) {
         (Some(item), ..) => {
@@ -396,6 +386,27 @@ fn job_grade_line(
     let title = ui_strings.get_or(&key, &number);
     let label = ui_strings.get_or("UIIT_STT_CHAR_JOBGRADE", "Job level");
     Some((format!("{label}: {title}"), criteria_color(criteria.job_ok)))
+}
+
+/// What an item takes of the masteries it names, a line for each: `Mastery level: <name> Mastery
+/// <level>`, in the colour of the test of its own [F OpenVSRO, e404152d5].
+fn mastery_lines(
+    row: &ItemDataRow,
+    criteria: EquipCriteria,
+    names: &ClientTextNames,
+    ui_strings: &ClientUiStrings,
+) -> Vec<(String, Color)> {
+    let label = ui_strings.get_or("PARAM_MASTERY_LEVEL", "Mastery level");
+    let word = ui_strings.get_or("PARAM_MASTERY", "Mastery");
+    let named = MASTERIES.iter().zip(criteria.masteries);
+    named
+        .filter_map(|(&(id, key, english), met)| {
+            let (_, level) = row.requirements().find(|(kind, _)| *kind == id)?;
+            let name = names.name(key).unwrap_or(english);
+            let line = format!("{label}: {name} {word} {level}");
+            Some((line, criteria_color(met?)))
+        })
+        .collect()
 }
 
 /// What the COS arm needs to name a pet's level.
@@ -618,6 +629,7 @@ fn tooltip_lines(
         ));
     }
     lines.extend(job_grade_line(row, criteria, ui_strings));
+    lines.extend(mastery_lines(row, criteria, names, ui_strings));
     if let Some(line) = armor_mix_line(criteria) {
         lines.push(line);
     }
@@ -697,6 +709,7 @@ fn catalog_tooltip_lines(
         ));
     }
     lines.extend(job_grade_line(row, criteria, ui_strings));
+    lines.extend(mastery_lines(row, criteria, names, ui_strings));
     if let Some(line) = armor_mix_line(criteria) {
         lines.push(line);
     }
@@ -860,6 +873,7 @@ mod test {
     use crate::plugins::hud::inventory::white_values::test::armour;
     use crate::plugins::hud::underbar::model::PlayerProgress;
     use crate::plugins::net::character_info::CharacterInfo;
+    use crate::plugins::skills::book::SkillBook;
     use crate::plugins::textdata::ClientItemData;
     use packets::agent::character_data::{JobInfo, MagicParam, RentInfo};
     use packets::agent::pet::{CosBody, CosGrowth, CosKind};
@@ -1244,15 +1258,47 @@ mod test {
                     prices: Vec::new(),
                 };
                 app.update();
-                let world = app.world();
-                let told = format!("Job level: {title}");
-                let line = world.get::<Children>(root).unwrap()[..]
-                    .iter()
-                    .find(|line| world.get::<Text>(**line).unwrap().0 == told);
-                world.get::<TextColor>(*line.unwrap()).unwrap().0
+                color_of(&app, root, &format!("Job level: {title}"))
             };
             assert_eq!([2, 3].map(color_at), [WARN_COLOR, TEXT_COLOR]);
         }
+    }
+
+    /// A European armour names the masteries it is for, and a line is red unless the character has
+    /// that mastery to the level asked.
+    #[test]
+    fn an_armour_tells_the_masteries_it_is_for() {
+        let (mut app, root) = tooltip_app(None);
+        let mut columns = vec![String::from("0"); 161];
+        let kind = [(9, 3), (10, 1), (11, 10), (12, 3), (14, 1), (33, 1)];
+        let asked = [(34, 513), (35, 20), (36, 515), (37, 20)];
+        for (column, value) in kind.into_iter().chain(asked) {
+            columns[column] = value.to_string();
+        }
+        let light = crate::assets::textdata::test_row(columns);
+        app.world_mut().resource_mut::<Tables>().item_data = ClientItemData::from_data(
+            crate::assets::textdata::itemdata::ItemData([(107, light)].into()),
+        );
+        let mut book = SkillBook::default();
+        book.masteries.insert(515, 20);
+        app.insert_resource(book);
+        *app.world_mut().resource_mut::<StoreHover>() = StoreHover::Good {
+            ref_id: 107,
+            prices: Vec::new(),
+        };
+        app.update();
+        let warrior = color_of(&app, root, "Mastery level: Warrior Mastery 20");
+        let rogue = color_of(&app, root, "Mastery level: Rogue Mastery 20");
+        assert_eq!([warrior, rogue], [WARN_COLOR, TEXT_COLOR]);
+    }
+
+    /// The colour of the line of the panel that says `text`.
+    fn color_of(app: &App, root: Entity, text: &str) -> Color {
+        let world = app.world();
+        let line = world.get::<Children>(root).unwrap()[..]
+            .iter()
+            .find(|line| world.get::<Text>(**line).unwrap().0 == text);
+        world.get::<TextColor>(*line.unwrap()).unwrap().0
     }
 
     /// 10 percent of the 44 points of its kind are 4 more.
