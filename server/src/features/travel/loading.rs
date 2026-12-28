@@ -58,7 +58,7 @@ pub(crate) fn load(
         run_speed: speeds.run_speed,
         walk: None,
         dead: false,
-        scroll_due: None,
+        scroll: None,
         beat: world.steps(),
     };
     world.add_player(uid, player);

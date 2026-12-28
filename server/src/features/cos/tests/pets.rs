@@ -18,7 +18,7 @@ use crate::features::testing::{
 };
 use crate::refdata::RefData;
 use crate::store::{AccountId, Character, Item};
-use crate::world::{SessionId, World};
+use crate::world::{Scroll, SessionId, World};
 
 /// ITEM_COS_P_FLUTE and ITEM_COS_P_RABBIT_SCROLL: their refs, TypeID4, minutes of rent
 /// and pets in the user's itemdata.
@@ -206,7 +206,7 @@ fn an_item_that_calls_nothing_says_why() {
     refused(world, 0x1878);
     sit(world, uid);
     refused(world, 5);
-    world.player_mut(uid).unwrap().scroll_due = Some(900);
+    world.player_mut(uid).unwrap().scroll = Some(Scroll { due: 900, to: None });
     refused(world, 0x1869);
 }
 

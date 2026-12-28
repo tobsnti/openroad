@@ -27,6 +27,7 @@ use crate::features::testing::{
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
 use crate::tick::STEPS_PER_SECOND;
+use crate::world::Scroll;
 
 /// ITEM_COS_C_HORSE1, and scrolls that call by the user's level and a
 /// transporter: their refs, levels, and what stands beside `Param1` and `Param2`
@@ -221,7 +222,7 @@ fn a_scroll_that_calls_nothing_says_why_and_is_kept() {
     refused(&mut scene, TRANSPORT_SCROLL, "7918");
     sit(&mut scene.world, uid);
     refused(&mut scene, TRANSPORT_SCROLL, "0500");
-    scene.world.player_mut(uid).unwrap().scroll_due = Some(900);
+    scene.world.player_mut(uid).unwrap().scroll = Some(Scroll { due: 900, to: None });
     refused(&mut scene, TRANSPORT_SCROLL, "6918");
     scene.character_mut(0).level = 9;
     refused(&mut scene, TRANSPORT_SCROLL, "6C18");

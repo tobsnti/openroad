@@ -147,7 +147,7 @@ fn a_used_scroll_keeps_where_its_user_stood() {
 }
 
 /// While the scroll works, the state filter drops a request to a teleporter and
-/// a walk [F OpenVSRO, e404152d5]. A second scroll passes it and is refused [U].
+/// a walk. A second scroll passes it and is refused [F OpenVSRO, e404152d5].
 #[test]
 fn a_working_scroll_bars_a_teleporter_and_a_second_scroll() {
     let (mut world, s, _) = entered();
@@ -164,7 +164,7 @@ fn a_working_scroll_bars_a_teleporter_and_a_second_scroll() {
     send(&mut world, s, MovementRequest::ToAngle { angle: 90 });
     assert_eq!(frames(&mut world, s), []);
     use_scroll(&mut world, s);
-    assert_eq!(frames(&mut world, s), [(0xB04C, vec![2, 0x3E, 0x18])]);
+    assert_eq!(frames(&mut world, s), [(0xB04C, vec![2, 0x5D, 0x18])]);
 }
 
 /// While the scroll works, a logout is refused with 0x0802, the original's

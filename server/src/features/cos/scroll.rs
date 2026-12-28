@@ -42,7 +42,7 @@ pub(super) fn may_call(world: &World, uid: u32, ref_id: u32) -> Result<(), u16> 
     let may_trade = matches!(suit, Some(Job::Trader | Job::Thief));
     first_of([
         (too_low, LEVEL_TOO_LOW),
-        (world.scroll_works(uid), TELEPORTS),
+        (world.scroll_holds(uid), TELEPORTS),
         (sits || model.is_none(), NOT_NOW),
         (is_dungeon(at.region), IN_A_DUNGEON),
         (combat::casts(world, uid), NOT_NOW),
