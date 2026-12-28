@@ -354,7 +354,9 @@ A module that keeps a character in the game says so with `r.bars_logout(barred)`
 code its logout is refused with, as the capes and the job suits do in a fight. One that keeps it
 from a place says so with `r.bars_gate(barred)`: no teleporter sends it to that teleport point
 (`server/src/features/jobs/den.rs`). One that keeps it from changing the suit of its job says so
-with `r.bars_suit(barred)`, as a party does (`server/src/features/party/mod.rs`).
+with `r.bars_suit(barred)`, as a party does (`server/src/features/party/mod.rs`). What the user's
+data asks of who goes there (`LinkRestriction`: a level, an item, no suit, no transport) comes on
+top, and is checked in `server/src/features/travel/teleport.rs`.
 
 ### The structures of a fortress
 
