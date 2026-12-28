@@ -39,6 +39,9 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0x3103, "SiegeAuthorityUpdate"),
     // The client slows a body by the mask of its ailments in 0x3057.
     (0x3200, "EntityHwanSpeedUpdate"),
+    // The sign of an item's parameter that runs for a time.
+    (0x325F, "ItemParamStarted"),
+    (0x3261, "ItemParamEnded"),
 ];
 
 /// Logs a decoded packet whose type nothing reads: `warn` on the first frame
