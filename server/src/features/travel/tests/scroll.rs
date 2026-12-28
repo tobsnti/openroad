@@ -10,16 +10,19 @@ use packets::Packet;
 
 use crate::features::combat::api::kill;
 use crate::features::testing::transport::{add_transport, transport_is_out, SUITS};
-use crate::features::testing::{character, frames, model_row, opcodes, send, shard, steps};
+use crate::features::testing::{
+    arrive, character, frames, model_row, opcodes, row, send, shard, steps,
+};
 use crate::outfit::SUIT_SLOT;
 use crate::refdata::RefData;
 use crate::store::{Character, Item, Position};
 use crate::world::{SessionId, World};
 
-/// Jangan's and Donwhang's gates and the soldier EM1
-/// (`teleportdata.txt:1,2,36`).
+/// Jangan's and Donwhang's gates, the thieves' den and the soldier EM1
+/// (`teleportdata.txt:1,2,8,36`).
 const TELEPORTERS: &str = "1\t1\tGATE_CH\t2094\tSN_ZONE_22001\t25000\t969\t0\t1369\t150\t1\t0\t1\n\
      1\t2\tGATE_WC\t2095\tSN_ZONE_22002\t26265\t957\t-80\t1508\t200\t1\t0\t1\n\
+     1\t8\tGATE_TD\t2197\tSN_ZONE_25022\t24758\t760\t-28\t900\t80\t0\t1\t1\n\
      1\t42\tGATE_NPC_CH_SOLDIER_EM1\t2031\tSN_ZONE_13002\t25000\t976\t-6\t1834\t60\t0\t0\t1\n";
 
 /// Where the user's data puts the soldier EM1 (`npcpos.txt:7`).
@@ -30,16 +33,18 @@ const NPCPOS: &str = "2031\t25000\t1009.54\t0.0\t1902.64\r\n";
 const SCROLL: u32 = 10382;
 const SLOT: u8 = 14;
 
-/// The scroll's itemdata row as far as the server reads it: TypeID 3/3/3/1,
-/// `Param1` 30000 and `RESURRECT` beside `Param3`.
-fn scroll_row() -> String {
-    let mut row = vec![String::from("0"); 161];
-    (row[0], row[1], row[2]) = ("1".into(), SCROLL.to_string(), "SCROLL".into());
-    for (at, tid) in [(9, "3"), (10, "3"), (11, "3"), (12, "1")] {
-        row[at] = tid.into();
-    }
-    (row[118], row[123]) = ("30000".into(), "RESURRECT".into());
-    row.join("\t")
+/// `ITEM_ETC_SCROLL_RETURN_THIEFDEN_01`, one of them beside the others.
+const DEN_SCROLL: u32 = 2128;
+const DEN_SLOT: u8 = 15;
+
+/// A return scroll's itemdata row as far as the server reads it: TypeID 3/3/3/1,
+/// `Param1` 30000 (300000 for the den's in the user's data), and what stands
+/// beside `Param3` and `Param4`.
+fn scroll_row(ref_id: u32, leads: [&str; 2]) -> String {
+    let ref_id = ref_id.to_string();
+    let type_ids = [(9, "3"), (10, "3"), (11, "3"), (12, "1")];
+    let params = [(118, "30000"), (123, leads[0]), (125, leads[1])];
+    row(161, &[&[(1, &*ref_id)][..], &type_ids, &params].concat())
 }
 
 /// Hero by the soldier EM1 with the scrolls, in the game, its return point
@@ -50,8 +55,14 @@ fn entered() -> (World, SessionId, u32) {
         .add_characters(&model_row(2031, [1, 2, 2], [0, 0]))
         .unwrap();
     refdata.add_npcs(NPCPOS).unwrap();
-    refdata.add_teleports([TELEPORTERS, "", ""]).unwrap();
-    refdata.add_items(&scroll_row()).unwrap();
+    let den = row(58, &[(1, "2197"), (2, "STORE_TD_GATE")]);
+    refdata.add_teleports([TELEPORTERS, "", &den]).unwrap();
+    for (scroll, leads) in [
+        (SCROLL, ["RESURRECT", "xxx"]),
+        (DEN_SCROLL, ["THIEFDEN", "STORE_TD_GATE"]),
+    ] {
+        refdata.add_items(&scroll_row(scroll, leads)).unwrap();
+    }
     add_transport(&mut refdata, "1");
     let hero = Character {
         position: Position {
@@ -62,7 +73,7 @@ fn entered() -> (World, SessionId, u32) {
             heading: 0x4000,
         },
         return_point: 2095,
-        bag: vec![Item::new(SLOT, SCROLL, 5)],
+        bag: vec![Item::new(SLOT, SCROLL, 5), Item::one(DEN_SLOT, DEN_SCROLL)],
         ..character("Hero", 976.0, 1834.0)
     };
     let (world, cast) = shard(refdata, |_| {}, vec![hero]);
@@ -77,11 +88,19 @@ fn of(uid: u32, rest: &[u8]) -> Vec<u8> {
 
 /// Hero uses a scroll, with the type word of the vSRO capture's.
 fn use_scroll(world: &mut World, session: SessionId) {
-    let request = ItemUseRequest::Simple {
-        slot: SLOT,
-        type_id: 0x09EC,
-    };
+    read(world, session, SLOT);
+}
+
+fn read(world: &mut World, session: SessionId, slot: u8) {
+    let type_id = 0x09EC;
+    let request = ItemUseRequest::Simple { slot, type_id };
     send(world, session, Packet::ItemUseRequest(request));
+}
+
+/// Hero wears `suit`.
+fn put_on(world: &mut World, uid: u32, suit: u32) {
+    let player = world.player_mut(uid).unwrap();
+    player.character.equipment = vec![Item::one(SUIT_SLOT, suit)];
 }
 
 /// As at the vSRO server (2026-08-17 14:57:51, `0x30bf.log:292`,
@@ -121,8 +140,7 @@ fn who_sits_reads_no_scroll() {
 #[test]
 fn who_has_a_transport_out_reads_no_scroll() {
     let (mut world, s, uid) = entered();
-    let player = world.player_mut(uid).unwrap();
-    player.character.equipment = vec![Item::one(SUIT_SLOT, SUITS[0])];
+    put_on(&mut world, uid, SUITS[0]);
     transport_is_out(&mut world, (s, uid), vec![]);
     use_scroll(&mut world, s);
     assert_eq!(frames(&mut world, s), [(0xB04C, vec![2, 0x5E, 0x18])]);
@@ -165,6 +183,57 @@ fn a_working_scroll_bars_a_teleporter_and_a_second_scroll() {
     assert_eq!(frames(&mut world, s), []);
     use_scroll(&mut world, s);
     assert_eq!(frames(&mut world, s), [(0xB04C, vec![2, 0x5D, 0x18])]);
+}
+
+/// A thief goes there with its transport. Its scroll state is 2 meanwhile, and bars
+/// neither a walk nor anything else but another way out [F OpenVSRO, e404152d5].
+#[test]
+fn the_dens_scroll_takes_a_thief_and_its_transport_there() {
+    let (mut world, s, uid) = entered();
+    put_on(&mut world, uid, SUITS[1]);
+    transport_is_out(&mut world, (s, uid), vec![]);
+    read(&mut world, s, DEN_SLOT);
+    let told = frames(&mut world, s);
+    assert_eq!(told[0], (0x30BF, of(uid, &[11, 2])));
+    let (x, y, z) = (976, -6, 1800);
+    let region = 25000;
+    send(
+        &mut world,
+        s,
+        MovementRequest::ToLocation { region, x, y, z },
+    );
+    assert!(world.player(uid).unwrap().walk.is_some());
+    frames(&mut world, s);
+    use_scroll(&mut world, s);
+    assert_eq!(frames(&mut world, s), [(0xB04C, vec![2, 0x5D, 0x18])]);
+    let soldier = world.npcs().find(|(_, n)| n.ref_id == 2031).unwrap().0;
+    let home = TeleportRequest {
+        npc_unique_id: soldier,
+        kind: 1,
+        destination_id: None,
+        extra: None,
+    };
+    send(&mut world, s, home);
+    assert_eq!(frames(&mut world, s), [(0xB05A, vec![2, 0x14, 0x1C])]);
+
+    steps(&mut world, 900);
+    let told = frames(&mut world, s);
+    let there = told.iter().find(|(opcode, _)| *opcode == 0x34B5);
+    assert_eq!(there.unwrap().1, 24758u16.to_le_bytes());
+    let uid = arrive(&mut world, s);
+    assert!(world.cargo(uid).is_some());
+}
+
+/// The den's scroll is for who wears the suit of a thief.
+#[test]
+fn who_is_no_thief_reads_no_scroll_to_the_den() {
+    let (mut world, s, uid) = entered();
+    let refused = [(0xB04C, vec![2, 0x6A, 0x18])];
+    read(&mut world, s, DEN_SLOT);
+    assert_eq!(frames(&mut world, s), refused);
+    put_on(&mut world, uid, SUITS[0]);
+    read(&mut world, s, DEN_SLOT);
+    assert_eq!(frames(&mut world, s), refused);
 }
 
 /// While the scroll works, a logout is refused with 0x0802, the original's
