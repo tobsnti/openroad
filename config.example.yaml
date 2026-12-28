@@ -500,6 +500,12 @@ graphics:
   # so materials use ordinary bind groups - identical output, ~1.7 ms of GPU
   # time cheaper per frame at the waterfall on an AMD iGPU. Restart-only.
   bindless_materials: false
+  # GPU-driven drawing: the GPU sorts and culls the meshes and writes its own
+  # draw calls. Off draws them directly: the same picture, and on an Apple M4
+  # a crowd of 300 players runs 30 to 45 % faster. Off by default on macOS, on
+  # everywhere else. occlusion_culling and gpu_only_culling need it.
+  # Restart-only.
+  # indirect_drawing: true
   # Sky environment map on the main cameras: every lit pixel samples it.
   # Off by default: ~1.6 ms of GPU time at the waterfall (64 -> 71 FPS) with
   # no visible difference in vanilla lighting, and the original client had no
