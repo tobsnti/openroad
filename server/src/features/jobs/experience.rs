@@ -42,7 +42,7 @@ fn learn_by_trade(world: &mut World, uid: u32, paid: u64, profit: u64) {
     gain(world, uid, learns(if carries_little { 8 } else { 5 }));
     let id = character(world, uid).id;
     let mut trader = career(world, id);
-    trader.earnings.add(to_u32(tenth));
+    trader.earnings.add(to_i32(tenth));
     set_career(world, id, trader);
     give(world, Job::Hunter, tenth);
     let hunters = partners(world, uid, Job::Hunter);
@@ -51,22 +51,28 @@ fn learn_by_trade(world: &mut World, uid: u32, paid: u64, profit: u64) {
     hunters.into_iter().for_each(|uid| gain(world, uid, each));
 }
 
-fn to_u32(amount: u64) -> u32 {
-    u32::try_from(amount).unwrap_or(u32::MAX)
+fn to_i32(amount: u64) -> i32 {
+    i32::try_from(amount).unwrap_or(i32::MAX)
 }
 
-/// The character `uid` learns `amount` for the job it has, if any. It rises by one level at
-/// most, and keeps what is left over. A thief or a hunter earns as much.
+/// The character `uid` learns `amount` for the job it has, if any ([`change`]).
 pub(super) fn gain(world: &mut World, uid: u32, amount: u64) {
+    change(world, uid, to_i32(amount));
+}
+
+/// The character `uid` learns `amount` for the job it has, if any, or forgets as much below 0.
+/// It rises by one level at most, and keeps what is left over. It never falls by one. A thief or
+/// a hunter earns as much, or that much less.
+pub(super) fn change(world: &mut World, uid: u32, amount: i32) {
     let id = character(world, uid).id;
     let mut career = career(world, id);
-    let Some(job) = career.job.filter(|_| amount > 0) else {
+    let Some(job) = career.job.filter(|_| amount != 0) else {
         return;
     };
-    let amount = to_u32(amount);
     let progress = career.progress_in(job);
-    let JobProgress { level, experience } = *progress;
-    let experience = experience.saturating_add(amount);
+    let before = *progress;
+    let level = before.level;
+    let experience = before.experience.saturating_add_signed(amount);
     let needed = world.refdata().levels().job_exp.get(&level);
     let needed = needed.copied().filter(|_| level < LAST);
     *progress = match needed.and_then(|needed| experience.checked_sub(needed)) {
@@ -76,16 +82,17 @@ pub(super) fn gain(world: &mut World, uid: u32, amount: u64) {
         },
         None => JobProgress { level, experience },
     };
-    let news = JobProgressUpdate {
-        job: job as u8,
-        progress: *progress,
-    };
+    let progress = *progress;
     if job != Job::Trader {
         career.earnings.add(amount);
     }
     set_career(world, id, career);
-    let player = world.player(uid).expect("who learns is in the game");
-    world.send(player.session, Packet::JobProgressUpdate(news));
+    if progress != before {
+        let job = job as u8;
+        let news = JobProgressUpdate { job, progress };
+        let player = world.player(uid).expect("who learns is in the game");
+        world.send(player.session, Packet::JobProgressUpdate(news));
+    }
 }
 
 #[cfg(test)]
