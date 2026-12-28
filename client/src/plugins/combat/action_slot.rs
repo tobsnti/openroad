@@ -325,6 +325,7 @@ pub fn drive_action_slot(
     players: Query<Entity, With<crate::plugins::player::Player>>,
     children: Query<&Children>,
     casting: crate::plugins::player::CastingWrappers,
+    aim: super::leap::Aim,
     out: NetOut,
 ) {
     let now = time.elapsed_secs_f64();
@@ -361,7 +362,10 @@ pub fn drive_action_slot(
                         return;
                     }
                 },
-                None => ActionTarget::None,
+                None => match aim.place(skill_id) {
+                    Some(place) => ActionTarget::Ground { place },
+                    None => ActionTarget::None,
+                },
             };
             ActionCommand::CastSkill {
                 ref_skill_id: skill_id,

@@ -672,6 +672,18 @@ fn dungeon_to_server_position(
     (region, -sro.x, sro.y, sro.z)
 }
 
+/// A render-space point as the server counts it: in the `dungeon` one is in, else on the land.
+pub(crate) fn to_server_position(
+    render: Vec3,
+    origin: &WorldOrigin,
+    dungeon: Option<&ActiveDungeon>,
+) -> (u16, f32, f32, f32) {
+    match dungeon {
+        Some(dungeon) => dungeon_to_server_position(dungeon.region_id, render, origin),
+        None => render_to_server_position(render, origin),
+    }
+}
+
 /// Whether the server lets one at `here` set out for `goal`: for a place in its own
 /// region or one of the eight around it. It does not answer for one further off.
 fn in_reach(here: Vec3, goal: Vec3, origin: &WorldOrigin) -> bool {
@@ -718,10 +730,7 @@ fn send_movement_request(
             }
             continue;
         }
-        let (region, x, y, z) = match &dungeon {
-            Some(dungeon) => dungeon_to_server_position(dungeon.region_id, order.0, &origin),
-            None => render_to_server_position(order.0, &origin),
-        };
+        let (region, x, y, z) = to_server_position(order.0, &origin, dungeon.as_deref());
         let (x, y, z) = (x.round() as i32, y.round() as i32, z.round() as i32);
         debug!(
             "network: walk to render={} region={region:#06X} local=({x},{y},{z}) mount={:?}",
