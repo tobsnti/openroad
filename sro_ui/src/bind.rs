@@ -91,6 +91,8 @@ pub enum Op {
         count: Option<u32>,
         plus: u8,
     },
+    /// The number of a lattice's first cell ([`Bind::cells_from`]).
+    CellsFrom(u16),
 }
 
 /// The operations one `bind` call wrote, in order.
@@ -138,6 +140,13 @@ impl Bind {
     }
     pub fn rows(&mut self, list: &str, n: u16) {
         self.ctl(list, Op::Rows(n));
+    }
+
+    /// The cells of `lattice` count from `first`: `cell(lattice, first)` is
+    /// its first cell, and a `UiCommand` names a cell by the same number. A
+    /// page of a bag numbers its cells by their slot on the wire.
+    pub fn cells_from(&mut self, lattice: &str, first: u16) {
+        self.ctl(lattice, Op::CellsFrom(first));
     }
 
     /// Cell `i` of the lattice `lattice`.

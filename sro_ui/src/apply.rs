@@ -8,9 +8,9 @@
 //! window or a lattice's cells were just built. It compares the operations
 //! with the ones it wrote last (`LastBind` on the root) and writes only those
 //! that differ: the text of a label, an image, shown or hidden, enabled,
-//! ticked, a gauge's share, a cell's icon with its count and plus level. What
-//! a later building block brings (rows, a choice, a text key) waits for that
-//! block and says so once.
+//! ticked, a gauge's share, a cell's icon with its count and plus level, the
+//! number a lattice's cells count from. What a later building block brings
+//! (rows, a choice, a text key) waits for that block and says so once.
 
 use std::collections::{HashMap, HashSet};
 
@@ -21,7 +21,7 @@ use bevy::ui::{Checked, InteractionDisabled};
 use sro_layout::tree::CtlKey;
 
 use crate::bind::{Bind, Op, Target, WindowSpec};
-use crate::command::{UiCells, UiCtl};
+use crate::command::{CellsFrom, UiCells, UiCtl};
 use crate::gauge::Gauge;
 use crate::lattice::{write_icon, CellFace};
 use crate::layout::media_path;
@@ -87,13 +87,21 @@ pub(crate) fn apply_bind<W: WindowSpec>(
         .filter(|(_, ctl)| ctl.0.window == W::ID && ctl.0.cell.is_none())
         .map(|(entity, ctl)| (&ctl.0.key, entity))
         .collect();
+    // the number of each lattice's first cell, from this bind: it may be new
+    let firsts: HashMap<&CtlKey, u16> = (b.ops().iter())
+        .filter_map(|(at, op)| match (at, op) {
+            (Target::Ctl(key), Op::CellsFrom(first)) => Some((key, *first)),
+            _ => None,
+        })
+        .collect();
     let written: &[(Target, Op)] = match &last {
         Some(last) if !cells_made => last.0.ops(),
         _ => &[],
     };
     for (at, op) in changed(written, b.ops()) {
         let (Target::Ctl(key) | Target::Cell(key, _) | Target::Row(key, _, _)) = at;
-        let wrote = (controls.find(&by_key, at)).and_then(|entity| controls.write(entity, op));
+        let found = controls.find(&by_key, &firsts, at);
+        let wrote = found.and_then(|entity| controls.write(entity, op));
         match wrote {
             Ok(()) | Err(Miss::Pending) => {}
             // one line per window and name; the log target names the count
@@ -132,14 +140,21 @@ pub(crate) struct Controls<'w, 's> {
 }
 
 impl Controls<'_, '_> {
-    fn find(&self, by_key: &HashMap<&CtlKey, Entity>, at: &Target) -> Result<Entity, Miss> {
+    fn find(
+        &self,
+        by_key: &HashMap<&CtlKey, Entity>,
+        firsts: &HashMap<&CtlKey, u16>,
+        at: &Target,
+    ) -> Result<Entity, Miss> {
         let (Target::Ctl(key) | Target::Cell(key, _) | Target::Row(key, _, _)) = at;
         let &control = by_key.get(key).ok_or(Miss::Unknown)?;
         match at {
             Target::Ctl(_) => Ok(control),
-            Target::Cell(_, i) => {
+            Target::Cell(_, n) => {
                 let cells = self.cells.get(control).map_err(|_| Miss::Pending)?;
-                cells.0.get(usize::from(*i)).copied().ok_or(Miss::Unknown)
+                let first = firsts.get(key).copied().unwrap_or(0);
+                let i = n.checked_sub(first).ok_or(Miss::Unknown)?;
+                cells.0.get(usize::from(i)).copied().ok_or(Miss::Unknown)
             }
             Target::Row(..) => Err(Miss::Waits),
         }
@@ -200,6 +215,9 @@ impl Controls<'_, '_> {
                 }
                 Err(_) => warn_once!("bind: an icon outside a lattice waits for the slot block"),
             },
+            Op::CellsFrom(first) => {
+                self.commands.entity(entity).insert(CellsFrom(*first));
+            }
             Op::TextKey(_) | Op::Rows(_) | Op::Selected(_) => {
                 warn_once!("bind: {op:?} waits for its building block");
             }
@@ -381,5 +399,53 @@ mod test {
         assert!(world
             .get::<Children>(overlay)
             .is_none_or(|kids| kids.is_empty()));
+    }
+
+    #[derive(Resource)]
+    struct Page(u16);
+
+    struct PageWindow;
+
+    impl WindowSpec for PageWindow {
+        const ID: WindowId = WindowId("page");
+        const LAYOUT: LayoutRef = LayoutRef::Class("CIFInventory");
+        type Zustand = Page;
+        fn bind(z: &Page, b: &mut Bind) {
+            b.cells_from("GDR_LATTICE", z.0);
+            // two cells a page; slot 14 is locked, 12 lies before both pages
+            for slot in [12, z.0, z.0 + 1] {
+                b.cell("GDR_LATTICE", slot).enabled(slot != 14);
+            }
+        }
+    }
+
+    /// A lattice whose cells count from 13 has slot 14 as its second cell and
+    /// learns its first number; the next page moves both.
+    #[test]
+    fn a_lattice_counts_its_cells_from_its_first() {
+        let mut app = app_for::<PageWindow>();
+        let world = app.world_mut();
+        let ui = UiRef {
+            window: PageWindow::ID,
+            key: CtlKey("GDR_LATTICE".into()),
+            cell: None,
+        };
+        let lattice = world.spawn((Node::default(), UiCtl(ui))).id();
+        let cells = [(); 2].map(|_| world.spawn(Node::default()).id());
+        world.entity_mut(lattice).insert(UiCells(cells.to_vec()));
+        world.spawn(WindowRoot(PageWindow::ID));
+        world.insert_resource(Page(13));
+        app.update();
+
+        let world = app.world();
+        assert_eq!(world.get::<CellsFrom>(lattice), Some(&CellsFrom(13)));
+        assert!(world.get::<InteractionDisabled>(cells[0]).is_none());
+        assert!(world.get::<InteractionDisabled>(cells[1]).is_some());
+
+        app.world_mut().resource_mut::<Page>().0 = 15;
+        app.update();
+        let world = app.world();
+        assert_eq!(world.get::<CellsFrom>(lattice), Some(&CellsFrom(15)));
+        assert!(world.get::<InteractionDisabled>(cells[1]).is_none());
     }
 }

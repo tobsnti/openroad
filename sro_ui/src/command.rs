@@ -6,8 +6,9 @@
 //! translator turns `Activate` and `ValueChange` into a `UiCommand` for the
 //! first `UiCtl` above the event's target. A control whose children are cells,
 //! rows or tabs lists them in `UiCells`; the child the event came through gives
-//! `cell` (or, for a choice, `index`).
+//! `cell`, counted from the lattice's `CellsFrom` (or, for a choice, `index`).
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, ValueChange};
 use sro_layout::tree::CtlKey;
@@ -87,6 +88,18 @@ pub struct UiCtl(pub UiRef);
 /// order (a lattice: row by row, left to right).
 #[derive(Component, Debug, Clone, Default, PartialEq)]
 pub struct UiCells(pub Vec<Entity>);
+
+/// The number a lattice's cells count from
+/// ([`Bind::cells_from`](crate::bind::Bind::cells_from)); a command names a
+/// cell by it.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellsFrom(pub u16);
+
+/// A widget whose input its own system turns into commands (a spin button's
+/// arrows make a `Select` at the spin, not a `Click`); the translator passes
+/// over its events.
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct OwnCommand;
 
 /// Every control of a spawned window, by its key, as `UiRef` without a cell.
 pub fn control_refs(
@@ -184,28 +197,58 @@ impl Plugin for UiCommandPlugin {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
-struct Translate<'w, 's> {
+/// The controls the window service tagged, found from the entity an event
+/// came to.
+#[derive(SystemParam)]
+struct Tagged<'w, 's> {
     ctls: Query<'w, 's, &'static UiCtl>,
     cells: Query<'w, 's, &'static UiCells>,
+    firsts: Query<'w, 's, &'static CellsFrom>,
     parents: Query<'w, 's, &'static ChildOf>,
+}
+
+impl Tagged<'_, '_> {
+    fn cells(&self, control: Entity) -> Option<Vec<Entity>> {
+        self.cells.get(control).ok().map(|c| c.0.clone())
+    }
+
+    fn parent(&self, entity: Entity) -> Option<Entity> {
+        self.parents.get(entity).ok().map(ChildOf::parent)
+    }
+
+    /// The control at or above `target` ([`control_at`]) with its cell
+    /// numbered from the lattice's [`CellsFrom`].
+    fn at(&self, target: Entity) -> Option<(Entity, UiRef)> {
+        let (control, mut ui) = control_at(
+            target,
+            |e| self.ctls.get(e).ok().map(|c| c.0.clone()),
+            |e| self.cells(e),
+            |e| self.parent(e),
+        )?;
+        let first = self.firsts.get(control).map_or(0, |first| first.0);
+        ui.cell = ui.cell.map(|i| i + first);
+        Some((control, ui))
+    }
+}
+
+#[derive(SystemParam)]
+struct Translate<'w, 's> {
+    tagged: Tagged<'w, 's>,
+    own: Query<'w, 's, (), With<OwnCommand>>,
     out: MessageWriter<'w, UiCommand>,
 }
 
 impl Translate<'_, '_> {
     fn send(mut self, target: Entity, input: WidgetInput) {
-        let cells = |e| self.cells.get(e).ok().map(|c| c.0.clone());
-        let Some((control, ui)) = control_at(
-            target,
-            |e| self.ctls.get(e).ok().map(|c| c.0.clone()),
-            cells,
-            |e| self.parents.get(e).ok().map(ChildOf::parent),
-        ) else {
+        if self.own.contains(target) {
+            return;
+        }
+        let Some((control, ui)) = self.tagged.at(target) else {
             return;
         };
         // A choice is one of the control's cells.
         let choices = match input {
-            WidgetInput::Choice(_) => cells(control),
+            WidgetInput::Choice(_) => self.tagged.cells(control),
             _ => None,
         };
         if let Some(cmd) = command(ui, input, choices.as_deref()) {
@@ -214,12 +257,28 @@ impl Translate<'_, '_> {
     }
 }
 
-/// The commands of one window, for its feature's `MessageReader<UiCommand>`.
+/// The inventory's window. Every way of `InventoryOperationRequest` between
+/// two containers has the inventory at one end (`packets::agent::inventory`),
+/// so a drop between it and another window is that window's to read.
+pub const INVENTORY: WindowId = WindowId("inventory");
+
+/// The window whose feature reads `cmd` (KONZEPT/06 §6.3.4): a drop goes to
+/// its target, everything else to its own window; a drop between the
+/// inventory and a window W goes to W either way.
+pub fn reader_of(cmd: &UiCommand) -> WindowId {
+    match &cmd.art {
+        UiArt::Drop { from } if cmd.ui.window == INVENTORY => from.window,
+        _ => cmd.ui.window,
+    }
+}
+
+/// The commands one window's feature reads ([`reader_of`]), for its
+/// `MessageReader<UiCommand>`.
 pub fn for_window<'a>(
     reader: &'a mut MessageReader<UiCommand>,
     window: WindowId,
 ) -> impl Iterator<Item = &'a UiCommand> + 'a {
-    reader.read().filter(move |c| c.ui.window == window)
+    reader.read().filter(move |c| reader_of(c) == window)
 }
 
 #[cfg(test)]
@@ -330,8 +389,9 @@ mod tests {
         seen.0.extend(for_window(&mut reader, EXCHANGE).cloned());
     }
 
-    /// In an app: one event at a widget is exactly one command, and a window's
-    /// reader sees only its own window's.
+    /// In an app: one event at a widget is exactly one command, a cell is
+    /// named by its lattice's numbering, a widget that makes its own commands
+    /// makes none here, and a window's reader sees only its own window's.
     #[test]
     fn a_window_reads_its_commands() {
         let mut app = App::new();
@@ -344,9 +404,14 @@ mod tests {
         let mut other = ui("BTN", None);
         other.window = WindowId("party");
         let elsewhere = world.spawn(UiCtl(other)).id();
+        let lattice = world.spawn((UiCtl(ui("LAT", None)), CellsFrom(13))).id();
+        let cell = world.spawn(ChildOf(lattice)).id();
+        world.entity_mut(lattice).insert(UiCells(vec![cell]));
+        let arrow = world.spawn((UiCtl(ui("PREV", None)), OwnCommand)).id();
 
-        world.trigger(Activate { entity: label });
-        world.trigger(Activate { entity: elsewhere });
+        for entity in [label, elsewhere, cell, arrow] {
+            world.trigger(Activate { entity });
+        }
         world.trigger(ValueChange {
             source: ok,
             value: false,
@@ -354,18 +419,47 @@ mod tests {
         });
         app.update();
 
-        let seen = &app.world().resource::<Seen>().0;
+        let click = UiArt::Click {
+            button: Btn::Left,
+            count: 1,
+        };
         let want = [
-            UiArt::Click {
-                button: Btn::Left,
-                count: 1,
-            },
-            UiArt::Toggle { on: false },
-        ]
-        .map(|art| UiCommand {
-            ui: ui("BTN", None),
+            cmd(&ui("BTN", None), click.clone()),
+            cmd(&ui("LAT", Some(13)), click),
+            cmd(&ui("BTN", None), UiArt::Toggle { on: false }),
+        ];
+        assert_eq!(app.world().resource::<Seen>().0, want);
+    }
+
+    fn cmd(ui: &UiRef, art: UiArt) -> UiCommand {
+        UiCommand {
+            ui: ui.clone(),
             art,
-        });
-        assert_eq!(seen[..], want);
+        }
+    }
+
+    /// A drop is its target's, except one between the inventory and a window
+    /// W, which is W's either way; the rest is its own window's.
+    #[test]
+    fn every_command_has_one_reader() {
+        let at = |window, key: &str| UiRef {
+            window,
+            key: CtlKey(key.into()),
+            cell: Some(0),
+        };
+        let (storage, quickbar) = (WindowId("storage"), WindowId("quickbar"));
+        let (bag, store) = (at(INVENTORY, "BAG"), at(storage, "STORE"));
+        let onto = |to: &UiRef, from: &UiRef| cmd(to, UiArt::Drop { from: from.clone() });
+        let skill = at(WindowId("skill"), "SKILLS");
+        let cases = [
+            (onto(&store, &bag), storage),
+            (onto(&bag, &store), storage),
+            (onto(&bag, &bag), INVENTORY),
+            (onto(&at(quickbar, "BAR"), &skill), quickbar),
+            (cmd(&bag, UiArt::DragStart), INVENTORY),
+        ];
+        for (c, reader) in cases {
+            assert_eq!(reader_of(&c), reader, "{c:?}");
+        }
     }
 }
