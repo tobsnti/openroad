@@ -30,6 +30,7 @@ pub mod party;
 pub mod penalty;
 pub mod pet;
 pub mod quest;
+pub mod recall;
 pub mod siege;
 pub mod siege_request;
 pub mod spawn_reader;
@@ -78,6 +79,7 @@ pub mod prelude {
     pub use crate::agent::penalty::*;
     pub use crate::agent::pet::*;
     pub use crate::agent::quest::*;
+    pub use crate::agent::recall::*;
     pub use crate::agent::siege::*;
     pub use crate::agent::siege_request::*;
     pub use crate::agent::stall::*;
