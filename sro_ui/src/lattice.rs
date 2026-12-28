@@ -238,8 +238,14 @@ mod test {
         let world = app.world();
         let node = world.get::<Node>(lattice).unwrap();
         assert_eq!(node.display, Display::Grid);
-        assert_eq!(node.grid_template_columns, RepeatedGridTrack::px(6, 54.0));
-        assert_eq!(node.grid_template_rows, RepeatedGridTrack::px(2, 54.0));
+        assert_eq!(
+            node.grid_template_columns,
+            RepeatedGridTrack::px::<Vec<RepeatedGridTrack>>(6, 54.0)
+        );
+        assert_eq!(
+            node.grid_template_rows,
+            RepeatedGridTrack::px::<Vec<RepeatedGridTrack>>(2, 54.0)
+        );
         let cells = &world.get::<LatticeCells>(lattice).unwrap().0;
         let shown: Vec<_> = cells
             .iter()
