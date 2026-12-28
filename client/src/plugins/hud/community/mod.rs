@@ -12,6 +12,7 @@ pub mod letter_sub;
 pub mod mailbox;
 pub mod members;
 pub mod model;
+pub mod new_master;
 pub mod nickname;
 pub mod notice_write;
 pub mod page;
@@ -46,6 +47,7 @@ impl Plugin for CommunityPlugin {
             .init_resource::<notice_write::GuildNoticeWrite>()
             .init_resource::<relations::RelationsHalf>()
             .init_resource::<union::UnionView>()
+            .init_resource::<new_master::MasterBox>()
             .init_resource::<war_box::WarBox>()
             .add_systems(OnEnter(SceneState::GameWorld), ui::spawn_community_window)
             .add_systems(
@@ -69,6 +71,19 @@ impl Plugin for CommunityPlugin {
                     war_box::draw_take_on,
                     war_box::lock_terms,
                     war_box::watch_stake,
+                )
+                    .chain()
+                    .run_if(in_state(SceneState::GameWorld)),
+            )
+            .add_systems(
+                Update,
+                (
+                    new_master::on_candidates,
+                    new_master::clear_master_box,
+                    new_master::draw_hand_over,
+                    new_master::draw_election,
+                    new_master::show_tick,
+                    new_master::show_election,
                 )
                     .chain()
                     .run_if(in_state(SceneState::GameWorld)),

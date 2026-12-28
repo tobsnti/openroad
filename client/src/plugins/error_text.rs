@@ -629,6 +629,10 @@ const ITEM_OPERATION: &[ErrorRow] = &[
     },
 ];
 
+/// What two codes of [`INTERACTION`] are told with, for a gate that wants a key and no suit.
+const NOT_TO_THE_ROC: &str =
+    "Either, wearing Job suit, missing Key of bloodline, or not met the require level.";
+
 /// Category 13 — an NPC interaction refused: a teleport (0x705A), a repair
 /// (0x703E) and their kin. The rows are the codes with a text that the original
 /// server answers these two with; their other codes (1, 2, 3, 5, `0x1C09`,
@@ -711,6 +715,18 @@ const INTERACTION: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_MSG_NEWBIE_RETURN_ERROR",
         fallback: "Cannot reverse return because you have not returned or died.",
+    },
+    ErrorRow {
+        code: 0x1C23,
+        shown: Shown::Both,
+        key: "UIIT_MSG_QUEST_ROC_CANNOT_ENTRANCE",
+        fallback: NOT_TO_THE_ROC,
+    },
+    ErrorRow {
+        code: 0x1C24,
+        shown: Shown::Both,
+        key: "UIIT_MSG_QUEST_ROC_CANNOT_ENTRANCE",
+        fallback: NOT_TO_THE_ROC,
     },
     ErrorRow {
         code: 0x1C31,
