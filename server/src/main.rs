@@ -43,6 +43,9 @@
 //! - `BENCH_PER_ADDRESS`: how many connections one address may hold, 1 or
 //!   more (`runtime::PER_ADDRESS`, 64, unless set), so that a swarm of bots
 //!   from 127.0.0.1 can pass the 64 a real address never needs.
+//! - `BENCH_STEP_TIMES`: every how many seconds, 1 or more, stderr gets a line
+//!   about what the steps take, how busy their thread is, who is in the game and
+//!   what goes out (`busy`); never unless set.
 //! - `BENCH_GOLD_DROP_PERMILLE`: 0 to 1000, the chance of the one pile of
 //!   gold a kill then drops (the contract's test knob); unset, a kill drops
 //!   gold as measured on the vSRO server.
@@ -173,6 +176,7 @@ fn run() -> Result<(), String> {
         gateway_idle: GATEWAY_IDLE,
         agent_idle: AGENT_IDLE,
         per_address: per_address()?,
+        step_times: step_times()?,
     };
     let mut world = World::seeded(store, refdata, world_seed()?);
     if let Some(bytes) = group_part()? {
@@ -840,6 +844,16 @@ fn per_address() -> Result<usize, String> {
     let count = count.ok_or(format!("BENCH_PER_ADDRESS is not 1 or more: {value}"))?;
     eprintln!("connections per address: {count} (BENCH_PER_ADDRESS)");
     Ok(count)
+}
+
+/// `BENCH_STEP_TIMES`, when set.
+fn step_times() -> Result<Option<u32>, String> {
+    let Ok(value) = std::env::var("BENCH_STEP_TIMES") else {
+        return Ok(None);
+    };
+    let seconds = value.parse().ok().filter(|n| *n >= 1);
+    let named = || format!("BENCH_STEP_TIMES is not 1 or more: {value}");
+    seconds.map(Some).ok_or_else(named)
 }
 
 /// `BENCH_GOLD_DROP_PERMILLE`, when set; the log names it.

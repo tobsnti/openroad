@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 
+use crate::busy::Busy;
 use crate::gateway::{Gateway, GatewayConnection, Shard};
 use crate::outbox::Frame;
 use crate::persist::{self, ask_account, Order};
@@ -95,6 +96,9 @@ pub struct Config {
     /// How many connections one address may have on each listener. All clients
     /// of a relay come from its address.
     pub per_address: usize,
+    /// Every how many seconds stderr gets a line about what the steps take
+    /// ([`crate::busy`]); never unless set.
+    pub step_times: Option<u32>,
 }
 
 /// The connection a [`Notice`] is about.
@@ -231,7 +235,10 @@ pub fn start(
         }
     })?;
     let world_orders = orders.clone();
-    named(WORLD).spawn(move || simulate(world, inbox, world_orders, report))?;
+    let busy = config
+        .step_times
+        .map(|every| Busy::new(every, Instant::now()));
+    named(WORLD).spawn(move || simulate(world, inbox, world_orders, report, busy))?;
 
     let agent_commands = commands.clone();
     let agent_idle = config.agent_idle;
@@ -312,10 +319,12 @@ impl Connection {
     }
 }
 
-/// Gives the thread that writes `connection` what the world queued for it. The
-/// event of a frame that does not go out cuts the connection off.
-fn hand_over(world: &mut World, session: SessionId, connection: &Connection) {
+/// Gives the thread that writes `connection` what the world queued for it, and says how
+/// many frames that were. The event of a frame that does not go out cuts the connection
+/// off.
+fn hand_over(world: &mut World, session: SessionId, connection: &Connection) -> usize {
     let frames = world.take_frames(session);
+    let count = frames.len();
     if let Err(TooLong { opcode, len }) = connection.write(frames) {
         world.report(Event::TooLong {
             session,
@@ -323,6 +332,7 @@ fn hand_over(world: &mut World, session: SessionId, connection: &Connection) {
             len,
         });
     }
+    count
 }
 
 fn simulate(
@@ -330,13 +340,18 @@ fn simulate(
     inbox: Receiver<Command>,
     orders: SyncSender<Order>,
     mut report: impl FnMut(&World, &Event),
+    mut busy: Option<Busy>,
 ) {
     let mut connections: HashMap<SessionId, Connection> = HashMap::new();
     let mut due = Instant::now() + STEP;
     loop {
         let now = Instant::now();
         let until = if now < due { due } else { now + LATE_SHARE };
-        match inbox.recv_timeout(due.saturating_duration_since(now)) {
+        let command = inbox.recv_timeout(due.saturating_duration_since(now));
+        if let Some(busy) = &mut busy {
+            busy.waited += now.elapsed();
+        }
+        match command {
             Ok(command) => {
                 apply(&mut world, &mut connections, command);
                 while Instant::now() < until {
@@ -347,14 +362,24 @@ fn simulate(
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
-        if Instant::now() >= due {
+        let started = Instant::now();
+        if started >= due {
             world.step();
             due += STEP;
+            let line = busy
+                .as_mut()
+                .and_then(|b| b.stepped(started, Instant::now(), &world));
+            if let Some(line) = line {
+                eprintln!("{line}");
+            }
         }
         for (session, connection) in &connections {
             // One of the clones is the connection's own.
             if Arc::strong_count(&connection.writing) <= WRITING {
-                hand_over(&mut world, *session, connection);
+                let frames = hand_over(&mut world, *session, connection);
+                if let Some(busy) = &mut busy {
+                    busy.frames += frames;
+                }
             }
         }
         for order in world.take_orders() {
