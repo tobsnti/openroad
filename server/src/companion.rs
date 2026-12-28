@@ -14,7 +14,7 @@ use packets::agent::ingame::{
     EntityBarsUpdate, EntitySpeedUpdate, BARS_FLAG_BAD_STATUS, BARS_FLAG_HP, LIFE_STATE_ALIVE,
     LIFE_STATE_DEAD, MOTION_STATE_RUN,
 };
-use packets::agent::pet::{CosKind, PetActionResponse, PET_ACTION_ITEM_PICKUP};
+use packets::agent::pet::{CosKind, PetActionResponse, PetStateUpdate, PET_ACTION_ITEM_PICKUP};
 use packets::Packet;
 
 use crate::outfit::worn_suit;
@@ -240,6 +240,26 @@ impl World {
         }
     }
 
+    /// The character `owner` put the suit of a job on, or took it off: whoever sees what
+    /// belongs to it is told (0x30CA), but not of its grab pet, which nobody can attack
+    /// [F OpenVSRO, e404152d5]. The original also says it right after the record that has
+    /// said so.
+    pub(crate) fn tell_owner_job(&mut self, owner: u32) {
+        let job = job_of(self, owner);
+        let own = self.companions_of(owner);
+        let own = own.filter(|(_, companion)| companion.kind != CosKind::GrabPet);
+        for uid in own.map(|(uid, _)| uid).collect::<Vec<_>>() {
+            let state = PetStateUpdate {
+                unique_id: uid,
+                mask: 1,
+                state_bit0: Some(job),
+                state_bit1: None,
+            };
+            let observers = self.observers(uid);
+            self.broadcast(&observers, Packet::PetStateUpdate(state));
+        }
+    }
+
     /// The companion `uid` is at `place` at once. Whoever sees that place is shown
     /// it, or told where it stands (0xB023).
     pub(crate) fn bring_companion(&mut self, uid: u32, place: Position) {
@@ -269,6 +289,15 @@ fn walk_on(world: &mut World) {
     }
 }
 
+/// The job whose suit the character `uid` wears, as a COS of its has it.
+fn job_of(world: &World, uid: u32) -> u8 {
+    /// Of who wears no suit, one with a job too.
+    const NO_JOB: u8 = 4;
+    let player = world.player(uid);
+    let job = player.and_then(|player| worn_suit(world.refdata(), &player.character));
+    job.map_or(NO_JOB, |job| job as u8)
+}
+
 /// What the record of a COS says of its owner, the character `uid`: its name, which is
 /// its alias in the suit of a job, that job, whether it is a murderer, which the record
 /// of a grab pet leaves out, and its unique id [F OpenVSRO, e404152d5].
@@ -278,16 +307,12 @@ pub(crate) fn owned(
     uid: u32,
     owner: Option<&SpawnedEntity>,
 ) -> SpawnKind {
-    /// The job of who wears no suit, one with a job too.
-    const NO_JOB: u8 = 4;
-    let player = world.player(uid);
-    let job = player.and_then(|player| worn_suit(world.refdata(), &player.character));
     let murderer = (kind != CosKind::GrabPet).then_some(0);
     SpawnKind::Cos {
         kind,
         pet_name: None,
         owner_name: owner.and_then(|owner| owner.name.clone()),
-        owner_bytes: Some((job.map_or(NO_JOB, |job| job as u8), murderer, None)),
+        owner_bytes: Some((job_of(world, uid), murderer, None)),
         owner_uid: Some(uid),
     }
 }

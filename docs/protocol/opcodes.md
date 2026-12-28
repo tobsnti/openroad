@@ -819,8 +819,8 @@ some when it is struck dead (`0x30C9` arm 3). With a new level it is another mod
 | `0x7117` | PetRenameRequest | C→S | wired | `{u32, string}` (`IFCOSInfo.cpp`) |
 | `0x7420` | PetSettingsChangeRequest | C→S | wired | shape from the vSRO server's own reader (`u32, u8, u32`), not from a client builder |
 
-`0x30CA` decodes, but nothing uses it: its layout is [V], what it means [F OpenVSRO, e404152d5].
-`0x70C0` stays unwired for the same reason.
+Of `0x30CA` only the job is used; nothing asks yet whether the owner is a murderer.
+`0x70C0` stays unwired: the original's server ignores it [F OpenVSRO, e404152d5].
 `0x706C CLIENT_PET_DESTROY` shares its number with `PartyMatchListRequest` above,
 and one opcode maps to one type.
 

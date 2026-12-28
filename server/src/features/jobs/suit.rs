@@ -45,7 +45,11 @@ fn change(world: &mut World, uid: u32, request: InventoryMoveRequest) -> Result<
         if may.is_ok() && request.target != SUIT_SLOT {
             safe_trade::end(world, uid);
         }
+        let changes = may.is_ok();
         finish_move(world, uid, may.map(|()| request));
+        if changes {
+            world.tell_owner_job(uid);
+        }
     });
     Ok(())
 }

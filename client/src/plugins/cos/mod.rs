@@ -21,7 +21,7 @@ pub mod spawn;
 
 use bevy::prelude::*;
 
-use packets::agent::prelude::{PetData, PetPlayerMounted, PetUpdate};
+use packets::agent::prelude::{PetData, PetPlayerMounted, PetStateUpdate, PetUpdate};
 
 use crate::plugins::combat::{Dying, EntityDied, Slain};
 use crate::plugins::hud::death::player_is_dead;
@@ -143,6 +143,7 @@ impl Plugin for CosPlugin {
             .add_message::<PetData>()
             .add_message::<PetUpdate>()
             .add_message::<PetPlayerMounted>()
+            .add_message::<PetStateUpdate>()
             .add_systems(
                 Update,
                 (
@@ -164,6 +165,7 @@ impl Plugin for CosPlugin {
                     grab::on_refused_loot,
                     pet::on_pet_acks,
                     pet::on_pet_settings_response,
+                    pet::on_pet_state,
                     pet::on_stuck_distance_warning,
                     riding::handle_cos_commands,
                     riding::route_move_orders_while_mounted,

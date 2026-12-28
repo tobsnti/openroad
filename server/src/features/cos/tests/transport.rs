@@ -2,7 +2,9 @@
 
 use packets::agent::entity_spawn::SpawnKind;
 use packets::agent::ingame::{MovementRequest, BODY_STATE_GM_INVINCIBLE, BODY_STATE_NONE};
-use packets::agent::pet::{CosKind, PetMountRequest, PetTerminateRequest, TransportSellRequest};
+use packets::agent::pet::{
+    CosKind, PetMountRequest, PetStateUpdate, PetTerminateRequest, TransportSellRequest,
+};
 use packets::agent::prelude::{SelectEntityRequest, TalkRequest};
 
 use super::super::scroll::may_call;
@@ -18,7 +20,7 @@ use crate::features::testing::transport::{
 };
 use crate::features::testing::{
     character, enter, frames, npc_row, on_store, opcodes, record, row, send, shard, steps,
-    teleport, unnumbered, REGION,
+    teleport, unnumbered, wire, REGION,
 };
 use crate::outfit::SUIT_SLOT;
 use crate::placed::{Dropped, STABLE};
@@ -70,6 +72,25 @@ fn on_ground(world: &World) -> Vec<u16> {
     let mut stacks: Vec<u16> = stacks.collect();
     stacks.sort_unstable();
     stacks
+}
+
+/// Hero takes his suit off: Ada, who sees his transport, is told that it is no trader's.
+#[test]
+fn a_transport_has_the_job_of_the_suit_its_owner_wears() {
+    let (mut scene, transport) = scene_with(Vec::new());
+    let ((hero, _), (ada, _)) = (scene.who[0], scene.who[1]);
+    let off = vec![0, SUIT_SLOT, 0x20, 0, 0];
+    scene.world.receive(hero, 0x7034, off.into());
+    steps(&mut scene.world, 10 * STEPS_PER_SECOND);
+    let mut told = frames(&mut scene.world, ada);
+    told.retain(|(opcode, _)| *opcode == 0x30CA);
+    let no_job = PetStateUpdate {
+        unique_id: transport,
+        mask: 1,
+        state_bit0: Some(4),
+        state_bit1: None,
+    };
+    assert_eq!(told, [wire(no_job)]);
 }
 
 /// A Mangnyang that attacks of itself goes for Hero's transport, which stands nearer than
