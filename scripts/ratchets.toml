@@ -231,6 +231,34 @@ pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "GlobalZIndex(50)," }
 # Packet tests with fixed bytes that do not name where the bytes come from
 # (ADR-0017 no. 5): a `Witness:` line in the test's doc comment, form as in
 # packets/src/agent/guild.rs. Counted per test; existing tests are not marked in bulk.
+# Escape is read in one place (`sro_ui::focus::esc_pressed`), so a reader
+# cannot leave the chain that decides which stage takes the press.
+
+[[ratsche]]
+name = "esc_leser"
+gruppe = "ui"
+glob = "client/src/**/*.rs"
+regex = 'just_pressed\(KeyCode::Escape\)'
+bis_testmodul = true
+grenze = 0
+ziel = 0
+herkunft = "PLAN M3.2i; 8 readers on main 538a225dd, 28.12.2026"
+pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "if keys.just_pressed(KeyCode::Escape) {" }
+
+# The scale of the HUD as a process-wide number (`hud/scale.rs`), until `UiScale`
+# takes over (PLAN M3.2i, after probe V6). It may only fall from here.
+
+[[ratsche]]
+name = "hud_scale"
+gruppe = "ui"
+glob = "client/src/**/*.rs"
+regex = '\bhud_scale\b'
+ohne = ["client/src/plugins/hud/scale.rs"]
+grenze = 329
+ziel = 0
+herkunft = "PLAN M3.2i, KONZEPT/06 Nachtrag 3 #5; 329 on main f8c8bf6dd, 28.12.2026"
+pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "let s = hud_scale();" }
+
 [[ratsche]]
 name = "bytes_ohne_zeuge"
 gruppe = "draht"
