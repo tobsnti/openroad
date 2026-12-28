@@ -43,11 +43,14 @@ pub(super) fn hand_over(world: &mut World, uid: u32, things: &[Stack]) -> bool {
 /// The character `uid` heard all that the NPC has to say for the quest `id`. The NPC
 /// takes what it is brought, which makes room for what it gives, and the talk ends.
 pub(super) fn arrive(world: &mut World, uid: u32, id: u32) {
-    let Some((quest, Matter::Visit(goal))) = talk::matter_with(world, uid, id) else {
+    let Some((quest, Matter::Visit { goal, last })) = talk::matter_with(world, uid, id) else {
         return crate::talk::dismiss(world, uid);
     };
     let code = quest.code.clone();
-    let way = of(quest, goal).cloned().unwrap_or_default();
+    let mut way = of(quest, goal).cloned().unwrap_or_default();
+    if !last && !way.last.is_empty() {
+        way.gives.clear();
+    }
     let takes: Vec<u32> = way.takes.iter().map(|(item, _)| *item).collect();
     let room = world.player(uid).map_or(0, |player| {
         let bag = player.character.bag.iter();

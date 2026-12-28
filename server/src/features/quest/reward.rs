@@ -10,7 +10,7 @@ use super::visit::hand_over;
 use super::{journal, quest, text};
 use crate::features::inventory::api::tell_gold;
 use crate::features::progress::api::{gain, gain_skill_points};
-use crate::quests::Text;
+use crate::quests::{talk_key, Text};
 use crate::registrar::{Phases, Registrar};
 use crate::talk;
 use crate::world::{Reason, SessionId, World};
@@ -41,6 +41,18 @@ pub(super) fn has_room(world: &World, uid: u32, id: u32) -> bool {
         return false;
     };
     player.character.free_slots().count() >= quest.items.len()
+}
+
+/// The quest `id` of the character `uid` is over, without a reward to show.
+pub(super) fn settle(world: &mut World, uid: u32, id: u32) {
+    if let Some(npc) = talk::partner(world, uid) {
+        let request = QuestRewardRequest {
+            quest: id,
+            chosen: Vec::new(),
+        };
+        let _ = pay(world, uid, npc, &request);
+    }
+    talk::dismiss(world, uid);
 }
 
 /// 0x7515: the character takes the reward. The talk ends, whether it gets it or
@@ -80,6 +92,9 @@ fn pay(world: &mut World, uid: u32, npc: u32, request: &QuestRewardRequest) -> R
     let (gold, exp, skill_exp) = (quest.gold, quest.exp, quest.skill_exp);
     let skill_points = quest.skill_points;
     let items = quest.items.clone();
+    let mut here = quest.visits().filter(|way| way.npc == quest.payer);
+    let told = here.find_map(|way| way.told.last());
+    let told = told.map(|number| talk_key(&quest.code, *number));
     let things = things(world, uid, id);
     hand_in(world, uid, &things);
     hand_over(world, uid, &items);
@@ -98,5 +113,8 @@ fn pay(world: &mut World, uid: u32, npc: u32, request: &QuestRewardRequest) -> R
         text: QUEST_FINISHED.to_owned(),
     };
     world.send(session, over.into());
+    if let Some(text) = told {
+        world.send(session, QuestNotice { text }.into());
+    }
     Ok(())
 }
