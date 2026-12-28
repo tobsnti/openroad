@@ -750,10 +750,18 @@ impl ItemDataRow {
 
     /// A return scroll: TypeID 3/3/3/1 with `RESURRECT` beside `Param3`, the
     /// pattern the original GameServer checks [F aegiscore, 076c63663]. It
-    /// takes its user to the return point `Param1` ms after use. The thieves'
-    /// den scroll shares the TypeID and goes to its own gate.
+    /// takes its user to the return point `Param1` ms after use.
     pub fn is_return_scroll(&self) -> bool {
         self.type_ids() == Some((3, 3, 3, 1)) && self.param_desc(3) == Some("RESURRECT")
+    }
+
+    /// The scroll to the thieves' den: the TypeID of a return scroll with `THIEFDEN` beside
+    /// `Param3`. It takes its user to the gate building whose code name stands beside
+    /// `Param4` [F OpenVSRO, e404152d5].
+    pub fn den_gate(&self) -> Option<&str> {
+        let kind = (self.type_ids(), self.param_desc(3));
+        let is_one = kind == (Some((3, 3, 3, 1)), Some("THIEFDEN"));
+        self.param_desc(4).filter(|_| is_one)
     }
 
     // `Param<n>` on alchemy rows packs four values into one column, and the
@@ -911,8 +919,11 @@ mod test {
         assert_eq!(scroll.param_desc(3), Some("RESURRECT"));
         assert_eq!((scroll.param_desc(4), scroll.param_desc(0)), (None, None));
         assert!(scroll.is_return_scroll());
+        assert_eq!(scroll.den_gate(), None);
         scroll.param_pairs[5] = String::from("THIEFDEN");
+        scroll.param_pairs[7] = String::from("STORE_TD_GATE");
         assert!(!scroll.is_return_scroll());
+        assert_eq!(scroll.den_gate(), Some("STORE_TD_GATE"));
     }
 
     /// Of the user's 10 rows with TypeID 3/3/3/1, all but the thieves' den

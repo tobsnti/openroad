@@ -16,6 +16,7 @@ use crate::features::testing::{
     character, enter, frames, on_store, opcodes, own_record, pet_rows, row, shard, teleport,
     RABBIT, WOLF,
 };
+use crate::features::travel::api::start_scroll;
 use crate::refdata::RefData;
 use crate::store::{AccountId, Character, Item};
 use crate::world::{SessionId, World};
@@ -206,7 +207,7 @@ fn an_item_that_calls_nothing_says_why() {
     refused(world, 0x1878);
     sit(world, uid);
     refused(world, 5);
-    world.player_mut(uid).unwrap().scroll_due = Some(900);
+    start_scroll(world, uid, 60_000, None);
     refused(world, 0x1869);
 }
 

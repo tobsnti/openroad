@@ -27,6 +27,7 @@ use packets::agent::inventory::InventoryMoveRequest;
 use packets::identity;
 use packets::judge::{decode_exact, decode_exact_as};
 use packets::{C2s, Packet, S2c, SubKind};
+use sro_textdata::teleport::TeleportInfo;
 
 pub use phases::Phases;
 pub(crate) use state::States;
@@ -93,6 +94,7 @@ pub struct Registrar {
     comrades: Option<Together>,
     foes: Vec<Foes>,
     logout_bars: Vec<fn(&World, u32) -> Option<u16>>,
+    gate_bars: Vec<fn(&World, u32, &TeleportInfo) -> Option<u16>>,
     gainers: Option<Gainers>,
     gm_level: Option<GmLevel>,
     /// What becomes of a used item, by its TypeIDs.
@@ -538,6 +540,12 @@ impl Registrar {
         self.logout_bars.push(barred);
     }
 
+    /// `barred` says why no teleporter may send the character `uid` to the teleport point
+    /// `to`, if none may: the code its request is refused with.
+    pub fn bars_gate(&mut self, barred: fn(&World, uid: u32, to: &TeleportInfo) -> Option<u16>) {
+        self.gate_bars.push(barred);
+    }
+
     /// Who shares what it picks up: `sharers` gives the unique ids of the
     /// characters in the game that share it with the character `uid`, itself
     /// among them and first who has the first turn, or `None` where it keeps it.
@@ -897,6 +905,15 @@ impl World {
         let registrar = self.registrar();
         let mut bars = registrar.logout_bars.iter();
         bars.find_map(|barred| barred(self, uid))
+    }
+
+    /// Why no teleporter may send the character `uid` to the teleport point `to`, if a
+    /// module minds ([`Registrar::bars_gate`]).
+    pub(crate) fn gate_barred(&self, uid: u32, to: u32) -> Option<u16> {
+        let to = self.refdata().teleports().info.get(&to)?;
+        let registrar = self.registrar();
+        let mut bars = registrar.gate_bars.iter();
+        bars.find_map(|barred| barred(self, uid, to))
     }
 
     /// The unique ids of the characters that share what they pick up with the
