@@ -146,6 +146,19 @@ pub fn refusal(code: u16) -> Option<Row> {
             "UIIT_MSG_ENCHANT_EQUIPCLASS_MISMATCH",
             "The degree does not match the corresponding item.",
         ),
+        0x5422 => (
+            "UIIT_MSG_STRGERR_MAGICSTONE2_MAX",
+            "The maximum value that this stat can increase to is 6.",
+        ),
+        0x5424 => (
+            "UIIT_MSG_STRGERR_ASTRAL",
+            "Can only be used when number of astral is lower than immortal.",
+        ),
+        0x5425 => (
+            "UIIT_MSG_TC_ERROR_ENCHANT_HONOR_ITEM",
+            "This is not an honor item. Available Repair Frequency magic option can only be \
+             enchanted on an honor item.",
+        ),
         ALCHEMY_ERROR_STONE_FAILED => MSG_NOT_FUSED,
         _ => return None,
     };

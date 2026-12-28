@@ -24,6 +24,7 @@ use packets::agent::character_data::{
 };
 
 use crate::assets::textdata::itemdata::{ItemDataRow, SealTier};
+use crate::assets::textdata::magicoption::{MagicOptionRow, REPAIRS};
 use crate::assets::FontAssets;
 use crate::plugins::hud::consignment::details::PointedGood;
 use crate::plugins::hud::cos::info::rent_text;
@@ -716,6 +717,18 @@ fn white_lines(
     }
 }
 
+/// The line of a blue value. One that helps in alchemy tells how often it still does; of
+/// the repairs the original shows one less [F OpenVSRO, e404152d5].
+fn blue_line(option: &MagicOptionRow, value: u32, ui_strings: &ClientUiStrings) -> String {
+    let line = option.format(value);
+    let Some((tag, _)) = option.counted() else {
+        return line;
+    };
+    let left = value.saturating_sub((tag == REPAIRS).into());
+    let times = ui_strings.get_or("UIIT_STT_COUNT", "times");
+    format!("{line} ({left} {times})")
+}
+
 fn equipment_lines(
     lines: &mut Vec<(String, Color)>,
     row: &ItemDataRow,
@@ -738,7 +751,7 @@ fn equipment_lines(
     for param in &eq.mag_params {
         let (text, color) = match magic_options.get(param.kind) {
             Some(info) => (
-                info.format(param.value),
+                blue_line(info, param.value, ui_strings),
                 if info.is_penalty() {
                     WARN_COLOR
                 } else {
@@ -1127,6 +1140,22 @@ mod test {
         );
         let durability = "Durability 44/48 (+6%)";
         assert!(lines.iter().any(|(line, _)| line == durability));
+    }
+
+    #[test]
+    fn what_helps_in_alchemy_tells_how_often_it_still_does() {
+        let options = ClientMagicOptions::of(&[
+            (11, "MATTR_STR", *b"\0str"),
+            (53, "MATTR_SOLID", *b"soli"),
+            (234, "MATTR_REPAIR", *b"\0rep"),
+        ]);
+        let line = |id| {
+            let option = options.get(id).unwrap();
+            blue_line(option, 3, &ClientUiStrings::default())
+        };
+        assert_eq!(line(11), "STR +3");
+        assert_eq!(line(53), "Steady (3 times)");
+        assert_eq!(line(234), "Available Number of Repair (2 times)");
     }
 
     #[test]

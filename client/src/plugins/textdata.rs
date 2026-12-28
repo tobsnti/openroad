@@ -447,6 +447,19 @@ impl ClientMagicOptions {
         Self(Some(data))
     }
 
+    /// Options with these numbers, names and tags (tests only).
+    #[cfg(test)]
+    pub(crate) fn of(options: &[(u32, &str, [u8; 4])]) -> Self {
+        let rows = options.iter().map(|(id, codename, tag)| {
+            let mut columns = vec![String::from("0"); 49];
+            (columns[0], columns[1]) = ("1".into(), id.to_string());
+            (columns[2], columns[3]) = (codename.to_string(), "+".into());
+            columns[7] = u32::from_be_bytes(*tag).to_string();
+            (*id, crate::assets::textdata::test_row(columns))
+        });
+        Self::from_data(MagicOptionData(rows.collect()))
+    }
+
     /// Definition of an item magic option by its id (a `MagicParam.kind`).
     pub fn get(&self, id: u32) -> Option<&MagicOptionRow> {
         self.0.as_ref().and_then(|data| data.get(&id))
