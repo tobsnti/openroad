@@ -17,7 +17,7 @@ use bevy::prelude::*;
 use packets::agent::prelude::CharacterFinished;
 
 use crate::assets::textdata::skilldata::SkillDataRow;
-use crate::assets::textdata::skilleffect::{slot_to_anim_type, EffectPhase};
+use crate::assets::textdata::skilleffect::{slot_to_anim_type, EffectPhase, SkillAniSet};
 use crate::commands::SkeletonBinding;
 use crate::plugins::combat::action_slot::{Action, ActionRefused, ActionSlot};
 use crate::plugins::combat::{
@@ -73,7 +73,8 @@ pub struct SkillSwing {
     /// Wind-up before the shot fires, in seconds (skilldata preparing +
     /// casting time) — the charge phase plays the ready clip then the wait
     /// clip (each held for its own authored sub-duration) + READY
-    /// emissions throughout, then the shot lands.
+    /// emissions throughout, then the shot lands. Zero where the wind-up is
+    /// in the shot clip itself (see `wind_up`).
     pub charge_secs: f32,
     /// The `preparing_secs` (skilldata col 11) portion of `charge_secs` —
     /// the ready pose's own duration; the remainder (`charge_secs -
@@ -902,20 +903,32 @@ pub fn resolve_online_swing(
     let codename = skill_data.look(skill_id)?.to_string();
     let aniset = &skill_effects.get(&codename)?.aniset;
     let anim_type = slot_to_anim_type(&aniset.ani_shot)?;
+    let (charge_secs, preparing_secs) = wind_up(row, Some(aniset));
     Some(OnlineSwingSpec {
         anim_group: Some(aniset.ani_group.to_lowercase()).filter(|g| !g.is_empty()),
         ready_anim_type: slot_to_anim_type(&aniset.ani_ready),
         wait_anim_type: slot_to_anim_type(&aniset.ani_wait),
         anim_type: Some(anim_type),
-        // The full authored wind-up. Only the click PREDICTION should actually
-        // play it (it fires at the keypress, before the server charges); the
-        // server-announced path zeroes it — see the `SkillSwing` built in
-        // `combat::on_object_action_update`.
-        charge_secs: (row.preparing_time_ms() + row.casting_time_ms()) as f32 / 1000.0,
-        preparing_secs: row.preparing_time_ms() as f32 / 1000.0,
+        // A packet that brings its hits along zeroes it: see the `SkillSwing`
+        // built in `combat::on_object_action_update`.
+        charge_secs,
+        preparing_secs,
         flying_speed: row.flying_speed(),
         codename,
     })
+}
+
+/// How long a cast winds up before its shot, in seconds: in all, and the part of it the
+/// READY clip has. Where the shot is the only clip the wind-up is in it, its hit lying on
+/// the casting time, so it starts at once.
+fn wind_up(row: &SkillDataRow, aniset: Option<&SkillAniSet>) -> (f32, f32) {
+    let has = |slot: &str| slot_to_anim_type(slot).is_some();
+    if aniset.is_some_and(|a| has(&a.ani_shot) && !has(&a.ani_ready) && !has(&a.ani_wait)) {
+        return (0.0, 0.0);
+    }
+    let secs = |ms: u32| ms as f32 / 1000.0;
+    let preparing = row.preparing_time_ms();
+    (secs(preparing + row.casting_time_ms()), secs(preparing))
 }
 
 /// The player's last cast that should resume auto-attacking once it ends —
@@ -1525,6 +1538,7 @@ fn build_swing(
 ) -> SkillSwing {
     let codename = row.basic_group().unwrap_or(row.code_name()).to_string();
     let aniset = skill_effects.get(&codename).map(|entry| &entry.aniset);
+    let (charge_secs, preparing_secs) = wind_up(row, aniset);
     SkillSwing {
         owner: caster,
         skill_id: Some(skill_id),
@@ -1535,8 +1549,8 @@ fn build_swing(
         ready_anim_type: aniset.and_then(|a| slot_to_anim_type(&a.ani_ready)),
         wait_anim_type: aniset.and_then(|a| slot_to_anim_type(&a.ani_wait)),
         anim_type: aniset.and_then(|a| slot_to_anim_type(&a.ani_shot)),
-        charge_secs: (row.preparing_time_ms() + row.casting_time_ms()) as f32 / 1000.0,
-        preparing_secs: row.preparing_time_ms() as f32 / 1000.0,
+        charge_secs,
+        preparing_secs,
         flying_speed: row.flying_speed(),
         damage: target.map(|target| SwingDamage {
             target,
@@ -3098,6 +3112,18 @@ mod tests {
         assert_eq!(swing.codename, "BITE");
         assert_eq!(swing.anim_type, slot_to_anim_type("ANI_ATTACK2"));
         assert_eq!((swing.charge_secs, swing.preparing_secs), (0.9, 0.2));
+    }
+
+    /// A shot with no clip before it starts at once, for the wind-up is in the shot.
+    #[test]
+    fn only_a_clip_before_the_shot_holds_it_back() {
+        let wind_up = |clips| {
+            let swing = copied_swing(clips);
+            (swing.charge_secs, swing.preparing_secs)
+        };
+        assert_eq!(wind_up(["none", "none", "ANI_ATTACK2"]), (0.0, 0.0));
+        assert_eq!(wind_up(["ANI_READY01", "none", "ANI_ATTACK2"]), (0.9, 0.2));
+        assert_eq!(wind_up(["none", "ANI_WAIT01", "ANI_ATTACK2"]), (0.9, 0.2));
     }
 
     /// An app that casts from these rows, their ids from 1 on.
