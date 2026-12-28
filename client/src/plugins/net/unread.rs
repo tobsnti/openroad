@@ -22,7 +22,6 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0x2113, "XTrapIdentification"),
     (0xA100, "PatchResponse"),
     (0xA104, "NoticeResponse"),
-    (0x34BE, "ServerTime"),
     (0x3405, "PenaltyNotice"),
     (0xB05B, "TransitionCastingCancelResponse"),
     (0xB059, "TeleportRecallResponse"),
