@@ -5,6 +5,7 @@
 mod academy;
 mod alchemy;
 mod berserk;
+mod boost;
 pub(crate) mod buff;
 mod capes;
 pub(crate) mod chat;
@@ -54,6 +55,7 @@ fn register(r: &mut Registrar) {
     academy::register(r);
     alchemy::register(r);
     berserk::register(r);
+    boost::register(r);
     buff::register(r);
     capes::register(r);
     casting::register(r);

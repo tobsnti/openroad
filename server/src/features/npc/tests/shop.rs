@@ -124,7 +124,8 @@ fn refused(code: u16) -> [(u16, Vec<u8>); 1] {
 
 /// A buy is refused for the first of its reasons in the original's order
 /// [F OpenVSRO, e404152d5]. The bag has room for one thing, and that counts
-/// ahead of the gold, which is enough for no blade.
+/// ahead of the gold, which is enough for no blade. The first one costs honour
+/// points as well, which count behind the gold.
 #[test]
 fn a_buy_is_refused_for_the_first_of_its_reasons() {
     let mut scene = Scene::new(100, vec![], 1);
@@ -137,7 +138,7 @@ fn a_buy_is_refused_for_the_first_of_its_reasons() {
         (0, HERBS, 51, 2),
         (0, BLADES, 6, 2),
         (0, BLADES, 5, 0x1807),
-        (0, BLADES, 1, 0x180F),
+        (0, 0, 1, 0x180F),
     ] {
         let buy = scene.buy(tab, slot, quantity);
         assert_eq!(buy, refused(code), "{quantity} of tab {tab}, slot {slot}");
