@@ -8,6 +8,7 @@
 //! Where it knows no region, the world is flat and has no walls.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::f32::consts::TAU;
 #[cfg(test)]
 use std::io::Cursor;
 use std::ops::Range;
@@ -22,7 +23,7 @@ use sro_formats::cpd;
 use sro_formats::dof::{self, DofBlockObject};
 use sro_formats::nvm::height_map::HeightMap;
 use sro_formats::nvm::{JMXVNVM, REGION_SIZE};
-use sro_formats::object_ifo::ObjectInfo;
+use sro_formats::object_ifo::{NamedObject, ObjectInfo};
 use sro_formats::pk2::{Archive, Pk2Key};
 use sro_formats::xz_buckets::XzBuckets;
 use sro_nav::{ray_triangle_intersection, Circle, Location, NavMeshes, Step, Walk};
@@ -60,6 +61,8 @@ pub struct Ground {
     meshes: Vec<BmsNavMesh>,
     /// By the region one walks into them from or in.
     zones: BTreeMap<u16, Vec<Zone>>,
+    /// Where the objects of the map stand that have a name.
+    named: HashMap<String, Position>,
 }
 
 struct Region {
@@ -150,6 +153,12 @@ impl Ground {
         }
         ground.read_dungeons(&archive, regions)?;
         ground.zones = ground.find_zones();
+        let named = archive.read_file_bytes(Path::new("navmesh/objectstring.ifo"));
+        let named = decode_textdata(&named.ok_or("navmesh/objectstring.ifo is missing")?);
+        for object in named.lines().filter_map(NamedObject::parse) {
+            let at = place_of(&object);
+            ground.named.insert(object.name, at);
+        }
         Ok(ground)
     }
 
@@ -305,6 +314,12 @@ impl Ground {
             y: height.unwrap_or_else(|stop| stop.y),
             ..at
         }
+    }
+
+    /// Where the object `name` of the map stands. The server puts there what the map leaves out,
+    /// such as the gate of a fortress.
+    pub(crate) fn named(&self, name: &str) -> Option<Position> {
+        self.named.get(name).copied()
     }
 
     /// The zone that the step from `from` to `to` on `walk` leads into. Who
@@ -646,6 +661,18 @@ impl NavMeshes for View<'_> {
     }
 }
 
+/// The place of `object`. What stands there faces as the map says [F OpenVSRO, e404152d5].
+fn place_of(object: &NamedObject) -> Position {
+    let [x, y, z] = object.position;
+    Position {
+        region: object.region,
+        x,
+        y,
+        z,
+        heading: (object.yaw / TAU * 65_536.0) as i32 as u16,
+    }
+}
+
 #[cfg(test)]
 impl Ground {
     /// `region` alone, flat at `height`, with `walls` in its own coordinates.
@@ -742,6 +769,12 @@ impl Ground {
             let region = self.regions[usize::from(at.region)].as_mut().unwrap();
             region.objects.push(object);
         }
+        self
+    }
+
+    /// With an object `name` at `at`.
+    pub(crate) fn with_named(mut self, name: &str, at: Position) -> Ground {
+        self.named.insert(name.to_owned(), at);
         self
     }
 

@@ -17,6 +17,7 @@ pub mod drops;
 pub mod dungeoninfo;
 pub mod effectsound;
 pub mod gameguide;
+pub mod gameworld;
 pub mod itemdata;
 pub mod itemkinds;
 pub mod leveldata;
