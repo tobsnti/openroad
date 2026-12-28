@@ -35,7 +35,6 @@ use crate::plugins::net::entities::{
     EntityAilments, NetworkEntities, RemoteEntity, RemoteMovement,
 };
 use crate::plugins::net::stall::StallOwner;
-use crate::plugins::settings::keymap::text_field_focused;
 use crate::plugins::skills::cast::{PendingHit, PendingHits, SkillSwing, SkillSwingStarted};
 use crate::plugins::skills::sounds::DelayedSound;
 use crate::plugins::skills::status::{Frozen, Stunned};
@@ -481,8 +480,7 @@ impl Plugin for PlayerPlugin {
             )
             .add_systems(
                 Update,
-                text_field_focused
-                    .pipe(steer::steer)
+                steer::steer
                     .before(apply_local_move_order)
                     .run_if(in_playable_world)
                     .run_if(not(player_is_dead)),
