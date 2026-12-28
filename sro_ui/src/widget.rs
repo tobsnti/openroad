@@ -106,8 +106,9 @@ mod test {
         (app, window)
     }
 
-    /// Press, release and click on `target`, as the picking backend sends
-    /// them (`bevy_ui_widgets`' own tests do the same).
+    /// Press, click and release on `target`, in the order the picking
+    /// backend sends them: a button activates on the click only while it
+    /// is `Pressed`.
     fn click(app: &mut App, target: Entity, window: Entity) {
         let location = Location {
             target: NormalizedRenderTarget::Window(
@@ -128,19 +129,21 @@ mod test {
             hit: hit.clone(),
             count: 1,
         });
-        world.trigger(PointerRelease {
+        // the widget's `Pressed` is a command; picking sends the click later
+        world.flush();
+        world.trigger(PointerClick {
             entity: target,
             pointer: pointer.clone(),
             button,
             hit: hit.clone(),
+            duration: std::time::Duration::from_millis(10),
+            count: 1,
         });
-        world.trigger(PointerClick {
+        world.trigger(PointerRelease {
             entity: target,
             pointer,
             button,
             hit,
-            duration: std::time::Duration::from_millis(10),
-            count: 1,
         });
         app.update();
     }
@@ -162,18 +165,21 @@ mod test {
         let server = world.resource::<AssetServer>().clone();
         let parent = world.spawn(Node::default()).id();
         let strings: HashMap<String, String> = HashMap::new();
-        let [ok, tick, pick] = [0, 1, 2].map(|i| {
+        // by name: the tree lists the file's controls back to front
+        let [ok, tick, pick] = ["GDR_OK", "GDR_TICK", "GDR_PICK"].map(|name| {
+            let node = doc.windows[0].root.iter().find(|n| n.name == name).unwrap();
             crate::layout::spawn_node(
                 &mut world.commands(),
                 &server,
                 &strings,
                 &TextFont::default(),
-                &doc.windows[0].root[i],
+                node,
                 parent,
                 1.0,
             )
             .0
         });
+        world.flush();
         // the window's options, as it adds them
         let option = world.spawn((RadioButton, ChildOf(pick))).id();
         world.flush();
