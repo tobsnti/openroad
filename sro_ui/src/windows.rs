@@ -273,7 +273,11 @@ mod tests {
     fn a_class_finds_its_file_and_section() {
         assert_eq!(
             resolve(LayoutRef::Class("CCountBox")),
-            Some(("ifbattery.txt".into(), "Create".into(), Some("CCountBox")))
+            Some((
+                String::from("ifbattery.txt"),
+                String::from("Create"),
+                Some("CCountBox")
+            ))
         );
         assert_eq!(resolve(LayoutRef::Class("CNoSuchWindow")), None);
     }
@@ -345,6 +349,7 @@ mod tests {
         let root = app.world_mut().spawn(WindowRoot(Trade::ID)).id();
         let mut stack = app.world_mut().resource_mut::<WindowStack>();
         stack.built.insert(Trade::ID, root);
+        drop(stack);
         app.update();
         assert!(app.world().get_entity(root).is_err());
         assert!(app.world().resource::<WindowStack>().built.is_empty());
