@@ -28,6 +28,7 @@ use crate::world::{Event, Reason, SessionId, World};
 mod ground;
 mod music;
 mod others;
+mod passive;
 mod scroll;
 
 /// The skills the hero learned, rows of the user's as [`learn`] takes them: the

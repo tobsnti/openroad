@@ -348,7 +348,7 @@ impl Registrar {
 
     /// Adds to the values of characters: `boosts` gives what the module adds to
     /// those of the character `uid`, and is asked whenever one is reckoned with.
-    /// The buffs do so; the passive skills are to.
+    /// The buffs, the passive skills, the states and what is worn do so.
     pub fn boosts(&mut self, boosts: fn(&World, uid: u32) -> Boosts) {
         self.boosts.push(boosts);
     }
