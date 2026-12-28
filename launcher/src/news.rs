@@ -5,7 +5,6 @@ use iced::widget::markdown;
 fn build_news_item(title: &str, preview: &str) -> NewsItem {
     NewsItem {
         title: title.to_string(),
-        preview: preview.to_string(),
         markdown: markdown::parse(preview).collect(),
     }
 }
