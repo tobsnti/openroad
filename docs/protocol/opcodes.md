@@ -553,7 +553,7 @@ column below says per opcode which of the two it is.
 | opcode | type | dir | status | notes |
 |---|---|---|---|---|
 | `0x3065` | PartyData | S→C | wired | full roster; the header is `u8 presence mask` + `u32 number` + *conditional* `u32 master_jid`/`u8 setup` — resolved against a capture: go-sro's split is right and xBot's is wrong ( |
-| `0x3864` | PartyUpdate | S→C | wired | delta, 153 frames captured; type 3 for *our own* JID means we left (the roster dismisses itself, see `net/party.rs`); type 9 (new master) body unknown |
+| `0x3864` | PartyUpdate | S→C | wired | delta, 153 frames captured; type 3 for *our own* JID means we left (the roster dismisses itself, see `net/party.rs`), and its last byte why; type 9 names the new leader [F OpenVSRO, e404152d5] |
 | `0x306E` | PartyMatchJoinResponse | C→S | wired | C→S despite the 0x3xxx range |
 | `0x7060` | PartyCreationRequest | C→S | wired | `unique_id` invitee-vs-self is [U] |
 | `0x7061` | PartyLeave | C→S | wired | empty body |

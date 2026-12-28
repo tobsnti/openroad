@@ -291,7 +291,6 @@ impl PartyData {
 /// Modelled with `when`-conditional fields rather than a derived enum so an
 /// unrecognised update type decodes to "no payload" instead of failing the
 /// packet — go-sro documents types 1/2/3/6/9 but xBot only handles four of them.
-/// Type 9 carries one `u32` `[V original handler]`, kept in [`Self::type9_tail`].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct PartyUpdate {
     /// 1 dismissed · 2 joined · 3 left/kicked · 6 member update · 9 new master.
@@ -305,11 +304,10 @@ pub struct PartyUpdate {
     pub joined: Option<PartyMemberCore>,
     #[sro_packet(when = "update_type == 3 || update_type == 6")]
     pub member_id: Option<u32>,
-    /// Type 3's tail, one byte. Captured as `0x01` in one departure and `0x02`
-    /// in another; **[U]** which is "left" and which is "kicked". What it is
-    /// *not* is an observer-relative "it was you" flag: both departures carry
-    /// the same byte to every observer, including the leaving player's own
-    /// session (three logs, timestamps within 10 ms).
+    /// Why a member went, as type 3 says it: 1 its session ended, 2 it left, 3 it
+    /// went to another server, 4 it was expelled [F OpenVSRO, e404152d5:
+    /// CNetProcessIn::OnPartyUpdate]. All members get the same byte, the one that
+    /// goes too (1 and 2 captured, three logs, timestamps within 10 ms).
     #[sro_packet(when = "update_type == 3")]
     pub removal_code: Option<u8>,
     /// Type 6's payload is the **same** mask record as everything else in this
@@ -318,9 +316,10 @@ pub struct PartyUpdate {
     /// nothing at all for a combined mask such as `0x24` (level *and* hp/mp).
     #[sro_packet(when = "update_type == 6")]
     pub member_update: Option<PartyMemberCore>,
-    /// Type 9's tail `[V original handler]`; what it holds is [U].
+    /// The member that leads from now on [F OpenVSRO, e404152d5:
+    /// CNetProcessIn::OnPartyUpdate].
     #[sro_packet(when = "update_type == 9")]
-    pub type9_tail: Option<u32>,
+    pub leader_id: Option<u32>,
 }
 
 /// 0x306E — client → server answer to an incoming 0x706D join request. Sits in

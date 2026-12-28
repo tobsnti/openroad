@@ -41,11 +41,31 @@ use packets::agent::party::{
 
 use crate::net::out::NetOut;
 use crate::plugins::hud::system_message::model::{
-    SystemMessageClass, SystemMessageLine, SystemMessageLog,
+    format_template, SystemMessageClass, SystemMessageLine, SystemMessageLog,
 };
-use crate::plugins::net::entities::DisplayName;
+use crate::plugins::net::entities::{DisplayName, NetworkEntities};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
+
+/// A row of the player's `textuisystem.txt`: its key, and the English for where
+/// no textdata is loaded.
+type Text = (&'static str, &'static str);
+
+const BROKEN: Text = ("UIIT_MSG_PARTY_BROKEN", "The party is dismissed.");
+const JOINED: Text = ("UIIT_MSG_PARTY_JOIN", "[%s] joined the party.");
+const DISCONNECTED: Text = ("UIIT_MSG_PARTY_LOGOUT", "[%s] has been disconnected.");
+const LEFT: Text = ("UIIT_MSG_PARTY_SECEDE", "[%s] has left the party.");
+const EXPELLED: Text = ("UIIT_MSG_PARTY_BOOTED", "[%s] is banned from the party.");
+const NEW_LEADER: Text = (
+    "UIIT_MSG_PARTY_HOST_ROLE_DELEGATED",
+    "[%s] leads the party now.",
+);
+/// The player asked the one of this name in [F OpenVSRO, e404152d5:
+/// CInterfaceNetSender::SendPartyInviteRequest].
+const ASKED: Text = (
+    "UIIT_STT_PARTY_PROPOSAL_PENDING",
+    "[%s] is requesting to party.",
+);
 
 /// The party the local player is in. Empty when there is no party.
 #[derive(Resource, Default, Debug)]
@@ -186,9 +206,26 @@ impl PartyRoster {
                     }
                 }
             }
-            // 9's `u32` is not applied, and nothing else is defined.
+            // 9 — the leader went, and another member leads.
+            9 => self.master_join_id = update.leader_id,
             _ => {}
         }
+    }
+
+    /// What the player reads of `update`, before it is applied, and whose name
+    /// stands in it [F OpenVSRO, e404152d5: CNetProcessIn::OnPartyUpdate].
+    fn news<'a>(&'a self, update: &'a PartyUpdate) -> Option<(Text, &'a str)> {
+        let name = |id: Option<u32>| self.member(id?)?.name.as_deref();
+        let gone = name(update.member_id);
+        Some(match (update.update_type, update.removal_code) {
+            (1, _) => (BROKEN, ""),
+            (2, _) => (JOINED, update.joined.as_ref()?.name.as_deref()?),
+            (3, Some(1)) => (DISCONNECTED, gone?),
+            (3, Some(2)) => (LEFT, gone?),
+            (3, Some(4)) => (EXPELLED, gone?),
+            (9, _) => (NEW_LEADER, name(update.leader_id)?),
+            _ => return None,
+        })
     }
 
     /// Merge a record onto the member it names, or append it as a new one.
@@ -256,8 +293,17 @@ pub fn on_party_data(
     }
 }
 
-pub fn on_party_update(mut reader: MessageReader<PartyUpdate>, mut roster: ResMut<PartyRoster>) {
+pub fn on_party_update(
+    mut reader: MessageReader<PartyUpdate>,
+    mut roster: ResMut<PartyRoster>,
+    mut log: Option<ResMut<SystemMessageLog>>,
+    tables: Option<Res<Tables>>,
+) {
+    let strings = tables.as_deref().map(|t| &t.ui_strings);
     for update in reader.read() {
+        if let Some((text, name)) = roster.news(update) {
+            report_of(&mut log, strings, text, name);
+        }
         roster.apply_update(update);
     }
 }
@@ -308,7 +354,11 @@ pub fn send_party_actions(
     roster: Res<PartyRoster>,
     setup: Res<PartyCreateSetup>,
     out: NetOut,
+    (entities, names): (Res<NetworkEntities>, Query<&DisplayName>),
+    mut log: Option<ResMut<SystemMessageLog>>,
+    tables: Option<Res<Tables>>,
 ) {
+    let strings = tables.as_deref().map(|t| &t.ui_strings);
     let in_party = roster.is_active();
     for action in reader.read() {
         // The original gates its own kick button on "am I the master", read
@@ -324,6 +374,12 @@ pub fn send_party_actions(
                     roster.master_join_id, roster.own_join_id
                 );
                 continue;
+            }
+        }
+        if let PartyAction::Invite(unique_id) = action {
+            let player = entities.get(*unique_id);
+            if let Some(name) = player.and_then(|player| names.get(player).ok()) {
+                report_of(&mut log, strings, ASKED, &name.0);
             }
         }
         info!("party: sending {action:?} (in_party={in_party})");
@@ -459,16 +515,16 @@ pub(crate) fn resolve_error_text(key: &str, strings: Option<&ClientUiStrings>) -
     }
 }
 
-/// Tell one ack as a system message of the party's class, when there is a log
-/// for it.
+/// Tell `text` as a system message of the party's class, when there is a log for
+/// it.
 ///
 /// `SystemMessageLog` is a **HUD** resource and this is the **net** layer. The
 /// headless netcheck harness builds the networking core with no HUD at all, and
 /// Bevy 0.19 does not skip a system whose `ResMut` is missing — it fails
 /// parameter validation and panics the schedule, which killed the harness
 /// outright. So the dependency is optional by construction: without a HUD the
-/// ack still reaches the log, it just has no window to print in.
-fn report_ack(log: &mut Option<ResMut<SystemMessageLog>>, text: String) {
+/// text still reaches the log, it just has no window to print in.
+fn report(log: &mut Option<ResMut<SystemMessageLog>>, text: String) {
     match log {
         Some(log) => log.push(SystemMessageLine {
             class: Some(SystemMessageClass::Party),
@@ -476,6 +532,17 @@ fn report_ack(log: &mut Option<ResMut<SystemMessageLog>>, text: String) {
         }),
         None => info!("party (headless): {text}"),
     }
+}
+
+/// The same for a text with a name in it.
+fn report_of(
+    log: &mut Option<ResMut<SystemMessageLog>>,
+    strings: Option<&ClientUiStrings>,
+    (key, english): Text,
+    name: &str,
+) {
+    let template = strings.map_or(english, |strings| strings.get_or(key, english));
+    report(log, format_template(template, &[name]));
 }
 
 /// 0xB060 — ack for our own 0x7060. Success also carries a `u32` whose meaning
@@ -495,7 +562,7 @@ pub fn on_party_create_response(
         );
         if let Some(text) = ack_feedback("creation", msg.result, msg.error_code, strings.as_deref())
         {
-            report_ack(&mut log, text);
+            report(&mut log, text);
         }
     }
 }
@@ -521,7 +588,7 @@ pub fn on_party_join_response(
         }
         if let Some(text) = ack_feedback("joining", msg.result, msg.error_code, strings.as_deref())
         {
-            report_ack(&mut log, text);
+            report(&mut log, text);
         }
     }
 }
@@ -541,7 +608,7 @@ pub fn on_party_invite_response(
         if let Some(text) =
             ack_feedback("invitation", msg.result, msg.error_code, strings.as_deref())
         {
-            report_ack(&mut log, text);
+            report(&mut log, text);
         }
     }
 }
@@ -609,6 +676,19 @@ pub(crate) mod tests {
         };
         apply(&mut record);
         record
+    }
+
+    /// An 0x3864 of this type that says no more.
+    fn update(update_type: u8) -> PartyUpdate {
+        PartyUpdate {
+            update_type,
+            dismiss_reason: None,
+            joined: None,
+            member_id: None,
+            removal_code: None,
+            member_update: None,
+            leader_id: None,
+        }
     }
 
     pub(crate) fn party_data(members: Vec<PartyMemberCore>) -> PartyData {
@@ -743,26 +823,18 @@ pub(crate) mod tests {
 
         // Somebody else leaving only prunes that member.
         roster.apply_update(&PartyUpdate {
-            update_type: 3,
-            dismiss_reason: None,
             removal_code: Some(0x02),
-            joined: None,
             member_id: Some(2),
-            member_update: None,
-            type9_tail: None,
+            ..update(3)
         });
         assert!(roster.is_active(), "the party outlives another member");
         assert_eq!(roster.members.len(), 1);
 
         // Our own id in the same update type ends the party.
         roster.apply_update(&PartyUpdate {
-            update_type: 3,
-            dismiss_reason: None,
             removal_code: Some(0x02),
-            joined: None,
             member_id: Some(4),
-            member_update: None,
-            type9_tail: None,
+            ..update(3)
         });
         assert!(
             !roster.is_active(),
@@ -787,13 +859,9 @@ pub(crate) mod tests {
             core(2, "Bob", 25000),
         ]));
         roster.apply_update(&PartyUpdate {
-            update_type: 3,
-            dismiss_reason: None,
             removal_code: Some(0x02),
-            joined: None,
             member_id: Some(4),
-            member_update: None,
-            type9_tail: None,
+            ..update(3)
         });
         assert!(roster.is_active());
         assert_eq!(roster.members.len(), 1);
@@ -816,65 +884,105 @@ pub(crate) mod tests {
 
         // type 2 — joined.
         roster.apply_update(&PartyUpdate {
-            update_type: 2,
-            dismiss_reason: None,
-            removal_code: None,
             joined: Some(core(2, "Bob", 25000)),
-            member_id: None,
-            member_update: None,
-            type9_tail: None,
+            ..update(2)
         });
         assert_eq!(roster.members.len(), 2);
 
         // type 6 — a level-only delta.
         roster.apply_update(&PartyUpdate {
-            update_type: 6,
-            dismiss_reason: None,
-            removal_code: None,
-            joined: None,
             member_id: Some(2),
             member_update: Some(delta(PartyMemberMask::LEVEL, |r| r.level = Some(42))),
-            type9_tail: None,
+            ..update(6)
         });
         assert_eq!(roster.member(2).unwrap().level, Some(42));
 
         // type 3 — left/kicked.
         roster.apply_update(&PartyUpdate {
-            update_type: 3,
-            dismiss_reason: None,
             removal_code: Some(0x02),
-            joined: None,
             member_id: Some(2),
-            member_update: None,
-            type9_tail: None,
+            ..update(3)
         });
         assert!(roster.member(2).is_none());
 
         // An unknown update type must not touch the roster.
-        roster.apply_update(&PartyUpdate {
-            update_type: 9,
-            dismiss_reason: None,
-            removal_code: None,
-            joined: None,
-            member_id: None,
-            member_update: None,
-            type9_tail: None,
-        });
+        roster.apply_update(&update(7));
         assert_eq!(roster.members.len(), 1);
 
         // type 1 — dismissed.
         roster.apply_update(&PartyUpdate {
-            update_type: 1,
             dismiss_reason: Some(11),
-            removal_code: None,
-            joined: None,
-            member_id: None,
-            member_update: None,
-            type9_tail: None,
+            ..update(1)
         });
         assert!(roster.members.is_empty());
         assert!(!roster.is_active());
         assert_eq!(roster.master_join_id, None);
+    }
+
+    /// The leader goes, and the server names the next one. Without that nobody
+    /// has the crown, and the new leader expels nobody.
+    #[test]
+    fn the_next_leader_is_known() {
+        let mut roster = PartyRoster {
+            own_join_id: Some(2),
+            ..Default::default()
+        };
+        let members = [(1, "Alice"), (2, "Bob"), (3, "Carol")];
+        let members = members.map(|(id, name)| core(id, name, 25000));
+        roster.apply_data(&party_data(members.to_vec()));
+        assert!(!roster.is_local_master());
+
+        roster.apply_update(&PartyUpdate {
+            member_id: Some(1),
+            removal_code: Some(2),
+            ..update(3)
+        });
+        roster.apply_update(&PartyUpdate {
+            leader_id: Some(2),
+            ..update(9)
+        });
+        assert!(roster.is_local_master());
+        assert!(roster.is_leader(2));
+    }
+
+    /// Who comes, who goes and who leads is told by name, and who goes while the
+    /// roster still has it. Other changes of a member are no news.
+    #[test]
+    fn the_player_reads_who_comes_and_goes() {
+        let mut app = App::new();
+        let mut roster = PartyRoster::default();
+        roster.apply_data(&party_data(vec![core(1, "Alice", 0), core(2, "Bob", 0)]));
+        app.insert_resource(roster)
+            .init_resource::<SystemMessageLog>()
+            .add_message::<PartyUpdate>()
+            .add_systems(Update, on_party_update);
+        for update in [
+            PartyUpdate {
+                joined: Some(core(3, "Carol", 0)),
+                ..update(2)
+            },
+            PartyUpdate {
+                member_id: Some(2),
+                member_update: Some(delta(PartyMemberMask::LEVEL, |r| r.level = Some(42))),
+                ..update(6)
+            },
+            PartyUpdate {
+                member_id: Some(1),
+                removal_code: Some(1),
+                ..update(3)
+            },
+            PartyUpdate {
+                leader_id: Some(2),
+                ..update(9)
+            },
+        ] {
+            app.world_mut().write_message(update);
+        }
+        app.update();
+
+        let log = app.world().resource::<SystemMessageLog>();
+        let named = log.iter().map(|line| line.text.split(' ').next().unwrap());
+        assert_eq!(named.collect::<Vec<_>>(), ["[Carol]", "[Alice]", "[Bob]"]);
     }
 
     /// The regression the presence-mask rewrite exists to prevent: a delta names
@@ -888,13 +996,9 @@ pub(crate) mod tests {
         roster.apply_data(&party_data(vec![core(1, "Alice", 25000)]));
 
         roster.apply_update(&PartyUpdate {
-            update_type: 6,
-            dismiss_reason: None,
-            removal_code: None,
-            joined: None,
             member_id: Some(1),
             member_update: Some(delta(PartyMemberMask::HP_MP, |r| r.hp_mp = Some(0x12))),
-            type9_tail: None,
+            ..update(6)
         });
 
         let member = roster.member(1).unwrap();
@@ -915,17 +1019,13 @@ pub(crate) mod tests {
         assert!(roster.member(1).unwrap().position_world.is_some());
 
         roster.apply_update(&PartyUpdate {
-            update_type: 6,
-            dismiss_reason: None,
-            removal_code: None,
-            joined: None,
             member_id: Some(1),
             member_update: Some(delta(PartyMemberMask::POSITION, |r| {
                 r.region = Some(0x8001);
                 r.position_dungeon =
                     Some(packets::agent::party::PartyPositionDungeon { x: 1, y: 2, z: 3 });
             })),
-            type9_tail: None,
+            ..update(6)
         });
 
         let member = roster.member(1).unwrap();
