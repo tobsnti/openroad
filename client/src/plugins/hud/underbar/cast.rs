@@ -30,6 +30,7 @@ use crate::plugins::cos::ActiveCosList;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::action::ActionOrder;
+use crate::plugins::hud::community::guild_scroll::RECALL;
 use crate::plugins::hud::global_chat::GLOBAL_CHAT;
 use crate::plugins::hud::skill_window::model::SkillTreeRace;
 use crate::plugins::hud::skill_window::withdrawal::is_used_here;
@@ -54,7 +55,7 @@ pub const ITEM_USE_DISABLED_NOTICE: &str =
 /// Use an item, identified by its ref id. Emitted by the underbar and by
 /// right-clicking an inventory slot; resolved to a 0x704C send by
 /// [`dispatch_item_use`].
-#[derive(Message, Clone, Copy)]
+#[derive(Message, Clone, Copy, Debug)]
 pub struct UseItemRequest {
     pub ref_id: u32,
     /// The exact slot to use, when the caller knows it (an inventory click
@@ -285,7 +286,7 @@ pub fn dispatch_item_use(
             );
             continue;
         };
-        if is_used_here(row.code_name()) || type_ids == GLOBAL_CHAT {
+        if is_used_here(row.code_name()) || [GLOBAL_CHAT, RECALL].contains(&type_ids) {
             continue;
         }
         let wait = uses.gate.waits.get(&type_ids);

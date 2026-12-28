@@ -602,10 +602,54 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "The selected item is unusable.",
     },
     ErrorRow {
+        code: 0x18BB,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_ITEM_RIGHT_LIMIT",
+        fallback: "You are not qualified to use the item.",
+    },
+    ErrorRow {
+        code: 0x18BC,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_ITEM_RIGHT_LIMIT",
+        fallback: "You are not qualified to use the item.",
+    },
+    ErrorRow {
+        code: 0x18BD,
+        shown: Shown::Line,
+        key: "UIIT_MSG_UNION_NOT_ERROR",
+        fallback: "The command cannot be carried out because you are not under union state.",
+    },
+    ErrorRow {
+        code: 0x18C1,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILD_RECALL_ERROR",
+        fallback:
+            "Currently guild member recall will not work, or guild members are unable to return.",
+    },
+    ErrorRow {
+        code: 0x18C2,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILD_RECALL_ERROR",
+        fallback:
+            "Currently guild member recall will not work, or guild members are unable to return.",
+    },
+    ErrorRow {
         code: 0x18C4,
         shown: Shown::Line,
         key: "UIIT_MSG_GUILD_STORE_BUY_LIMIT",
         fallback: "You are not qualified to purchase the item.",
+    },
+    ErrorRow {
+        code: 0x18C5,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILD_LACK_GP",
+        fallback: "Item cannot be purchased due to lack of guild points.",
+    },
+    ErrorRow {
+        code: 0x18C7,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_RECALL_LIMIT",
+        fallback: "Guild member recall scroll can only be used at towns.",
     },
     ErrorRow {
         code: 0x18CA,

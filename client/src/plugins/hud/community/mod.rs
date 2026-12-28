@@ -4,6 +4,7 @@ pub mod friend;
 pub mod gp_history;
 pub mod guild;
 pub mod guild_points;
+pub mod guild_scroll;
 pub mod hostile;
 pub mod letter;
 pub mod letter_alarm;
@@ -49,6 +50,7 @@ impl Plugin for CommunityPlugin {
             .init_resource::<union::UnionView>()
             .init_resource::<new_master::MasterBox>()
             .init_resource::<war_box::WarBox>()
+            .add_message::<guild_scroll::GuildScroll>()
             .add_systems(OnEnter(SceneState::GameWorld), ui::spawn_community_window)
             .add_systems(
                 OnExit(SceneState::GameWorld),
@@ -90,7 +92,13 @@ impl Plugin for CommunityPlugin {
             )
             .add_systems(
                 Update,
-                (gp_history::show_history, war_prize::ask_to_fetch)
+                (
+                    gp_history::show_history,
+                    guild_scroll::ask_first,
+                    guild_scroll::use_scrolls,
+                    guild_scroll::tell_used,
+                    war_prize::ask_to_fetch,
+                )
                     .run_if(in_state(SceneState::GameWorld)),
             )
             .add_systems(
