@@ -27,14 +27,21 @@
 //! them. So every connection also appends one line to `packet_dump/
 //! sessions.log`: `<RFC3339-ms UTC> peer=<addr> module=<name> client=<build>`.
 //! A frame belongs to the latest session line before its timestamp.
+//!
+//! The folder is bounded (C E-12, Nachtrag 1 L-7): once a generation holds
+//! [`GENERATION_MIB`], `packet_dump/` is closed as `packet_dump.<UTC time>/`
+//! and a new one begins, with the current session line again. There are at
+//! most two generations. The closed one goes only once the export into the
+//! capture corpus has marked it ([`EXPORTED`]); until then the dump stops,
+//! warns once and counts what it drops.
 
-use bevy::log::warn;
+use bevy::log::{info, warn};
 use bevy::prelude::Resource;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs::{File, OpenOptions};
 use std::io::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::plugins::net::plugin::carries_credentials;
@@ -44,6 +51,14 @@ const DUMP_DIR: &str = "packet_dump";
 const SENT_SUBDIR: &str = "c2s";
 /// One line per connection, naming its peer (see the module doc).
 const SESSIONS_FILE: &str = "sessions.log";
+/// The size of one generation [F PLAN M3.10, C E-12 / Nachtrag 1 L-7: a day of
+/// capture at today's rate].
+pub const GENERATION_MIB: u64 = 256;
+/// The running generation and one closed one (C Nachtrag 1 L-7).
+const GENERATIONS: usize = 2;
+/// The file the export tool puts into a closed generation once it is in the
+/// capture corpus (KONZEPT/06 §6.6.3).
+pub const EXPORTED: &str = "exported";
 
 #[derive(Resource)]
 pub struct PacketDump {
@@ -55,6 +70,14 @@ pub struct PacketDump {
     /// Set after the first unrecoverable I/O error so we warn once instead of
     /// spamming the log every packet.
     failed: bool,
+    /// Bytes one generation may hold.
+    limit: u64,
+    /// Bytes in the running generation, counted from the disk on first use.
+    written: Option<u64>,
+    /// The session line, written again at the top of a new generation.
+    session: Option<String>,
+    /// Lines not written because the closed generation awaits its export.
+    dropped: u64,
 }
 
 impl Default for PacketDump {
@@ -63,6 +86,10 @@ impl Default for PacketDump {
             root: PathBuf::from(DUMP_DIR),
             files: HashMap::new(),
             failed: false,
+            limit: GENERATION_MIB << 20,
+            written: None,
+            session: None,
+            dropped: 0,
         }
     }
 }
@@ -76,14 +103,19 @@ impl PacketDump {
 
     /// Record that a connection to `peer` began (see the module doc).
     pub fn session(&mut self, peer: &str) {
-        if self.failed {
-            return;
-        }
         let line = format!(
             "{} {peer} client={}\n",
             utc_millis(SystemTime::now()),
             crate::plugins::dev::build_info::build_label()
         );
+        self.session = Some(line.clone());
+        self.write_session(&line);
+    }
+
+    fn write_session(&mut self, line: &str) {
+        if self.failed {
+            return;
+        }
         let written = std::fs::create_dir_all(&self.root).and_then(|()| {
             OpenOptions::new()
                 .create(true)
@@ -91,10 +123,18 @@ impl PacketDump {
                 .open(self.root.join(SESSIONS_FILE))?
                 .write_all(line.as_bytes())
         });
-        if let Err(e) = written {
-            warn!("packet_dump: disabled after I/O error on {SESSIONS_FILE}: {e}");
-            self.failed = true;
+        match written {
+            Ok(()) => *self.written() += line.len() as u64,
+            Err(e) => {
+                warn!("packet_dump: disabled after I/O error on {SESSIONS_FILE}: {e}");
+                self.failed = true;
+            }
         }
+    }
+
+    /// Lines not written since the closed generation awaits its export.
+    pub fn dropped(&self) -> u64 {
+        self.dropped
     }
 
     /// Record a sent (client → server) payload. Call before serialization so
@@ -124,14 +164,9 @@ impl PacketDump {
         data: Option<&[u8]>,
         encrypted: bool,
     ) -> std::io::Result<()> {
-        if !self.files.contains_key(&(subdir, opcode)) {
-            let dir = self.root.join(subdir);
-            std::fs::create_dir_all(&dir)?;
-            let file = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(dir.join(format!("{opcode:#06x}.log")))?;
-            self.files.insert((subdir, opcode), file);
+        if self.dropped > 0 {
+            self.dropped += 1;
+            return Ok(());
         }
         let mut line = String::with_capacity(32 + data.map_or(1, |data| data.len() * 2));
         line.push_str(&utc_millis(SystemTime::now()));
@@ -147,11 +182,88 @@ impl PacketDump {
         line.push(' ');
         line.push(if encrypted { 'E' } else { 'P' });
         line.push('\n');
+        if *self.written() + line.len() as u64 > self.limit && !self.rotate()? {
+            if self.dropped == 0 {
+                warn!(
+                    "packet_dump: stopped, the closed generation beside {} waits for its export",
+                    self.root.display()
+                );
+            }
+            self.dropped += 1;
+            return Ok(());
+        }
+        if !self.files.contains_key(&(subdir, opcode)) {
+            let dir = self.root.join(subdir);
+            std::fs::create_dir_all(&dir)?;
+            let file = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dir.join(format!("{opcode:#06x}.log")))?;
+            self.files.insert((subdir, opcode), file);
+        }
+        *self.written() += line.len() as u64;
         self.files
             .get_mut(&(subdir, opcode))
             .expect("inserted above")
             .write_all(line.as_bytes())
     }
+
+    fn written(&mut self) -> &mut u64 {
+        let root = &self.root;
+        self.written.get_or_insert_with(|| folder_size(root))
+    }
+
+    /// Close the running generation and begin a new one, or `false` when the
+    /// closed one may not go yet because it has not been exported.
+    fn rotate(&mut self) -> std::io::Result<bool> {
+        let name = self.root.file_name().unwrap_or_default().to_string_lossy();
+        let prefix = format!("{name}.");
+        let parent = match self.root.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent,
+            _ => Path::new("."),
+        };
+        let mut closed: Vec<PathBuf> = std::fs::read_dir(parent)?
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .filter(|path| path.is_dir())
+            .filter(|path| {
+                let file = path.file_name().unwrap_or_default().to_string_lossy();
+                file.starts_with(&prefix)
+            })
+            .collect();
+        closed.sort();
+        while closed.len() >= GENERATIONS - 1 {
+            let oldest = closed.remove(0);
+            if !oldest.join(EXPORTED).exists() {
+                return Ok(false);
+            }
+            std::fs::remove_dir_all(&oldest)?;
+        }
+        self.files.clear();
+        let stamp = utc_millis(SystemTime::now()).replace(':', "-");
+        let to = self.root.with_file_name(format!("{prefix}{stamp}"));
+        std::fs::rename(&self.root, &to)?;
+        info!("packet_dump: generation closed as {}", to.display());
+        self.written = Some(0);
+        if let Some(line) = self.session.clone() {
+            self.write_session(&line);
+        }
+        Ok(true)
+    }
+}
+
+/// The bytes of the files in `dir` and its subfolders (0 when it is not there).
+fn folder_size(dir: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .filter_map(Result::ok)
+        .map(|entry| match entry.metadata() {
+            Ok(meta) if meta.is_dir() => folder_size(&entry.path()),
+            Ok(meta) => meta.len(),
+            Err(_) => 0,
+        })
+        .sum()
 }
 
 /// `at` in RFC 3339, UTC, with milliseconds — `2026-08-10T18:19:22.552Z`, the
@@ -295,5 +407,85 @@ mod tests {
         }
 
         std::fs::remove_dir_all(&root).expect("clean up");
+    }
+
+    /// A dump under `<temp>/<name>/packet_dump` with a generation of `limit`
+    /// bytes; the closed generations lie beside it.
+    fn bounded(name: &str, limit: u64) -> (PacketDump, PathBuf) {
+        let parent = std::env::temp_dir().join(format!("openroad-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&parent);
+        std::fs::create_dir_all(&parent).expect("the parent");
+        let dump = PacketDump {
+            root: parent.join(DUMP_DIR),
+            limit,
+            ..Default::default()
+        };
+        (dump, parent)
+    }
+
+    fn closed(parent: &Path) -> Vec<PathBuf> {
+        let mut closed: Vec<PathBuf> = std::fs::read_dir(parent)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                path.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("packet_dump.")
+            })
+            .collect();
+        closed.sort();
+        closed
+    }
+
+    /// PLAN M3.10 with a generation of 300 bytes instead of 256 MiB: while
+    /// the export marks each closed generation, the dump goes on through
+    /// generation after generation and the folder stays under two of them.
+    /// A new generation begins with the session line again.
+    #[test]
+    fn the_folder_stays_under_two_generations() {
+        let (mut dump, parent) = bounded("dump-rot", 300);
+        dump.session("peer=127.0.0.1:4012 module=AgentServer");
+        let (mut rotations, mut lines) = (0, 0);
+        for _ in 0..40 {
+            dump.dump(0x3020, &[0xB5; 8], false);
+            for generation in closed(&parent) {
+                if generation.join(EXPORTED).exists() {
+                    continue;
+                }
+                // what the export tool does once the corpus has the generation
+                let log = std::fs::read_to_string(generation.join("0x3020.log")).unwrap();
+                lines += log.lines().count();
+                rotations += 1;
+                std::fs::write(generation.join(EXPORTED), "").unwrap();
+            }
+            assert!(folder_size(&parent) <= 2 * 300, "{}", folder_size(&parent));
+        }
+        let running = std::fs::read_to_string(dump.root.join("0x3020.log")).unwrap();
+        assert!(rotations >= 3, "{rotations}");
+        assert_eq!(lines + running.lines().count(), 40, "no line is lost");
+        assert_eq!(closed(&parent).len(), 1);
+        assert_eq!(dump.dropped(), 0);
+        let sessions = std::fs::read_to_string(dump.root.join(SESSIONS_FILE)).unwrap();
+        assert!(sessions.contains("module=AgentServer"), "{sessions:?}");
+
+        std::fs::remove_dir_all(&parent).expect("clean up");
+    }
+
+    /// A closed generation without the export marker is never deleted: the
+    /// dump stops instead and counts what it drops.
+    #[test]
+    fn an_unexported_generation_stays_and_the_dump_stops() {
+        let (mut dump, parent) = bounded("dump-keep", 300);
+        for _ in 0..40 {
+            dump.dump(0x3020, &[0xB5; 8], false);
+        }
+        let closed = closed(&parent);
+        assert_eq!(closed.len(), 1, "{closed:?}");
+        assert!(closed[0].join("0x3020.log").exists());
+        assert!(dump.dropped() > 0);
+        assert!(folder_size(&dump.root) <= 300);
+
+        std::fs::remove_dir_all(&parent).expect("clean up");
     }
 }
