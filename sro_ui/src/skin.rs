@@ -110,7 +110,8 @@ const DISABLED_LABEL: Color = Color::srgb_u8(230, 230, 230);
 pub struct EnabledColor(TextColor);
 
 /// Writes the label of a disabled button in [`DISABLED_LABEL`] and gives it its own color back
-/// once the button is enabled.
+/// once the button is enabled. A label that is still fading in has not got its own color yet
+/// and is left alone.
 pub fn update_button_labels(
     mut commands: Commands,
     buttons: Query<(&Children, Has<InteractionDisabled>), With<ImageButtonStyle>>,
@@ -122,7 +123,7 @@ pub fn update_button_labels(
                 continue;
             };
             match (disabled, before) {
-                (true, None) => {
+                (true, None) if color.0.is_fully_opaque() => {
                     commands.entity(label).try_insert(EnabledColor(*color));
                     color.0 = DISABLED_LABEL;
                 }
@@ -274,6 +275,28 @@ mod tests {
         button.remove::<InteractionDisabled>();
         app.update();
         assert_eq!(written(&app), own);
+    }
+
+    /// "Select" of the server list is disabled before its label has faded in.
+    #[test]
+    fn a_label_that_faded_in_on_a_disabled_button_can_be_read_once_it_is_enabled() {
+        let mut app = App::new();
+        app.add_systems(Update, update_button_labels);
+        let faded_out = (Text::new("Select"), TextColor(Color::NONE));
+        let label = app.world_mut().spawn(faded_out).id();
+        let button = (ImageButtonStyle::default(), InteractionDisabled);
+        let button = app.world_mut().spawn(button).add_child(label).id();
+        app.update();
+        app.world_mut()
+            .entity_mut(label)
+            .insert(TextColor(Color::WHITE));
+        app.update();
+        app.world_mut()
+            .entity_mut(button)
+            .remove::<InteractionDisabled>();
+        app.update();
+        let written = app.world().get::<TextColor>(label).unwrap();
+        assert_eq!(*written, TextColor(Color::WHITE));
     }
 
     /// The one registration: `HudLayoutPlugin` runs the state system in
