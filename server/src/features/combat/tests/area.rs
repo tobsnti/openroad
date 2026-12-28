@@ -31,7 +31,7 @@ const AROUND: &str = "1933\t25000\t979.0\t0.0\t1439.0\r\n\
 /// any machine.
 #[test]
 fn a_strike_at_many_does_not_look_at_the_whole_world() {
-    let (mut world, s, uid, near) = against(lair(MANGNYANG, "0"), novice());
+    let (mut world, s, _, near) = against(lair(MANGNYANG, "0"), novice());
     for n in 0..100_000_u32 {
         let at = Position {
             region: REGION + 10 + (n % 30) as u16,
@@ -44,8 +44,8 @@ fn a_strike_at_many_does_not_look_at_the_whole_world() {
     }
     let look = |_| {
         let started = Instant::now();
-        let all: Vec<u32> = target::all(&world, s, uid).map(|(uid, ..)| uid).collect();
-        assert_eq!(all, [near]);
+        let known: Vec<u32> = target::known(&world, s).map(|(uid, ..)| uid).collect();
+        assert_eq!(known, [near]);
         started.elapsed()
     };
     let mut times: Vec<Duration> = (0..100).map(look).collect();
