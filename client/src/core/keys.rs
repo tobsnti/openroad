@@ -111,6 +111,11 @@ pub enum FixedKey {
     BarPages,
     /// Space held: the quickslots 41 to 50 [F OpenVSRO, e404152d5].
     Space,
+    /// The arrow keys steer the character [F OpenVSRO, e404152d5].
+    ArrowUp,
+    ArrowDown,
+    ArrowLeft,
+    ArrowRight,
     /// `F12`: takes the HUD away and brings it back [F OpenVSRO, e404152d5].
     HideHud,
     /// The modifiers, either side. The keymap binds none: its Win32 VK table
@@ -127,6 +132,10 @@ impl FixedKey {
             ],
             Self::BarPages => &[F1, F2, F3, F4],
             Self::Space => &[Space],
+            Self::ArrowUp => &[ArrowUp],
+            Self::ArrowDown => &[ArrowDown],
+            Self::ArrowLeft => &[ArrowLeft],
+            Self::ArrowRight => &[ArrowRight],
             Self::HideHud => &[F12],
             Self::Ctrl => &[ControlLeft, ControlRight],
         }
