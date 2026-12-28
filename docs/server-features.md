@@ -317,8 +317,10 @@ A module that has something to do then registers a function.
 - `on_death`: a blow killed the character whose unique id it gets first. Then come the unique id
   of the monster or the character that struck it, and what it died of, as 0x3011 calls it. The
   character is still in the world, and what it was at is over. That is how it may lose something
-  from its bag (`server/src/features/loot/loss.rs`), and how a foe of its job gains EXP by it
-  (`server/src/features/jobs/rival.rs`).
+  from its bag (`server/src/features/loot/loss.rs`), and how a foe of its job gains EXP and
+  learns for the job by it (`server/src/features/jobs/rival.rs`).
+- `on_companion_death`: a blow killed a companion, or the mount under its rider. It gets the
+  unique ids of the character it belonged to and of the monster or the character that struck it.
 - `on_earn`: the character whose unique id it gets earned that many skill points with its
   SP-EXP, by a kill or a quest. That is how its guild gets as many
   (`server/src/features/guild/points.rs`).
@@ -368,13 +370,19 @@ Nobody can strike one while there is no war. The admin command `war <minutes>` b
 fortresses, and `war end` ends it before its time.
 
 ## What the operator can do
+
 The operator of the server writes a line to the admin socket (`BENCH_ADMIN`):
+
 ```text
 notice <text>
+snow <on|off>
 penalty <account> <login|trade|speech> <minutes> [<reason>]
 ```
-`notice` is read by everyone in the game, as a game master's notice is. `penalty` keeps an account
-from logging in, from trading or from speaking for a while:
+
+`notice` is read by everyone in the game, as a game master's notice is. `snow` lets it snow
+everywhere until it is turned off or the server ends. `penalty` keeps an account from logging in,
+from trading or from speaking for a while:
+
 - It counts at once, and 0 minutes end it. Who may not log in is thrown out too, and the gateway
   tells its client the reason and the end (0xA102).
 - What a penalty bars stands in `server/src/features/penalty/mod.rs` alone. The features behind it
@@ -384,6 +392,7 @@ from logging in, from trading or from speaking for a while:
 - `world.silenced(uid)` is for words that come along with something else. The stall opens with a
   title of the server's then (`server/src/features/stall/owner.rs`).
 - The sentences lie in the table `sentences` and outlast the process.
+
 ## Items for a quest or an event
 
 An item with the TypeIDs 3, 3, 9 is for one character. A party does not share it, and nobody can

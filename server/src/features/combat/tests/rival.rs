@@ -6,15 +6,22 @@ use packets::agent::job::{Job, JobProgress};
 use super::foes::{crowd, refused, OF_17};
 use super::kill::levels;
 use crate::companion::entity;
-use crate::features::jobs::{has_job, trades_safely};
+use crate::features::jobs::{earned, has_job, trades_safely};
 use crate::features::testing::fight::attack;
 use crate::features::testing::scene::TRADE_GOOD;
-use crate::features::testing::transport::{add_trade_good, add_transport, transport_is_out, SUITS};
+use crate::features::testing::transport::{
+    add_trade_good, add_transport, call_transport, transport_is_out, SUITS,
+};
 use crate::features::testing::{frames, send, steps};
 use crate::outfit::SUIT_SLOT;
 use crate::store::Item;
 use crate::tick::STEPS_PER_SECOND;
 use crate::world::{SessionId, World};
+
+const NEW: JobProgress = JobProgress {
+    level: 1,
+    experience: 0,
+};
 
 /// Characters 5 units apart in `suits` and in no cape, who may fight.
 fn suited(suits: &[u32]) -> (World, Vec<(SessionId, u32)>) {
@@ -90,6 +97,31 @@ fn a_foe_strikes_the_transport_of_a_trader() {
     assert!(dead);
 }
 
+/// A thief learns for its job by the blow that kills the transport of a trader, on its own legs
+/// or under that one: 75 at the level of both, which is worth so much.
+#[test]
+fn a_thief_learns_by_the_transport_it_kills() {
+    let [trader, thief, _] = SUITS;
+    for is_ridden in [false, true] {
+        let (mut world, cast) = suited(&[trader, thief]);
+        let [owner, (session, uid)] = cast[..] else {
+            panic!("two characters");
+        };
+        let target = if is_ridden {
+            call_transport(&mut world, owner);
+            world.mount_mut(owner.1).unwrap().hp = 1;
+            owner.1
+        } else {
+            let transport = transport_is_out(&mut world, owner, Vec::new());
+            world.companion_mut(transport).unwrap().hp = 1;
+            transport
+        };
+        world.act(|world| has_job(world, uid, Job::Thief, NEW));
+        assert_eq!(refused(&mut world, session, attack(target)), None);
+        assert_eq!(earned(&world, uid), 75);
+    }
+}
+
 /// No thief strikes a trader on a safe trade or its transport, nor does that one strike a
 /// thief. A hunter still does [F OpenVSRO, e404152d5].
 #[test]
@@ -101,11 +133,7 @@ fn a_thief_leaves_a_safe_trade_alone() {
         panic!("three characters");
     };
     world.act(|world| {
-        let new = JobProgress {
-            level: 1,
-            experience: 0,
-        };
-        has_job(world, uid, Job::Trader, new);
+        has_job(world, uid, Job::Trader, NEW);
         trades_safely(world, uid);
     });
     for target in [uid, transport] {

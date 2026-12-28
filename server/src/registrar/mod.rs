@@ -67,6 +67,7 @@ pub struct Registrar {
     kills: Vec<fn(&mut World, u32, u32)>,
     deaths: Vec<fn(&mut World, u32, u32, u8)>,
     strikes: Vec<fn(&mut World, u32, u32)>,
+    companion_deaths: Vec<fn(&mut World, u32, u32)>,
     earns: Vec<fn(&mut World, u32, u32)>,
     unlearns: Vec<fn(&mut World, u32, u32)>,
     regains: Vec<fn(&mut World, u32, u32)>,
@@ -520,6 +521,13 @@ impl Registrar {
     /// and [`Registrar::on_death`] was called.
     pub fn on_strike(&mut self, hook: fn(&mut World, by: u32, uid: u32)) {
         self.strikes.push(hook);
+    }
+
+    /// Calls `hook` with the unique id of a character whose companion a blow killed, the
+    /// mount under it too, and that of the monster or the character that struck it, as
+    /// [`Self::on_death`] does.
+    pub fn on_companion_death(&mut self, hook: fn(&mut World, owner: u32, by: u32)) {
+        self.companion_deaths.push(hook);
     }
 
     /// Calls `hook` with the unique id of a character and the id of the skill that a
@@ -1032,6 +1040,14 @@ impl World {
             for hook in &self.registrar().strikes {
                 hook(self, by, uid);
             }
+        }
+    }
+
+    /// Tells the modules that a blow of `by` killed a companion of the character `owner`
+    /// ([`Registrar::on_companion_death`]).
+    pub(crate) fn companion_died(&mut self, owner: u32, by: u32) {
+        for hook in &self.registrar().companion_deaths {
+            hook(self, owner, by);
         }
     }
 
