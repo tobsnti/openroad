@@ -88,7 +88,8 @@ pub struct CharacterStats {
     pub unk_u32: u32,
     pub hp: u32,
     pub mp: u32,
-    pub auto_invest_exp: u8,
+    /// As in [`PlayerBytes`](crate::agent::entity_spawn::PlayerBytes).
+    pub name_flags: u8,
     pub daily_pk: u8,
     pub total_pk: u16,
     pub pk_penalty: u32,

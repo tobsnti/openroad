@@ -25,6 +25,7 @@ pub mod lobby;
 pub mod mall;
 pub mod magic_option;
 pub mod market;
+pub mod name_flags;
 pub mod party;
 pub mod pet;
 pub mod quest;
@@ -71,6 +72,7 @@ pub mod prelude {
     pub use crate::agent::mall::*;
     pub use crate::agent::magic_option::*;
     pub use crate::agent::market::*;
+    pub use crate::agent::name_flags::*;
     pub use crate::agent::party::*;
     pub use crate::agent::pet::*;
     pub use crate::agent::quest::*;

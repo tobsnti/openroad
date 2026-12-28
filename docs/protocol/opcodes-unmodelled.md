@@ -13,7 +13,7 @@ Cross-checked both ways:
   **artefacts**: the constants never appear in those bodies, the operands are
   function-internal jump targets. The real neighbours are `0x70B1` and `0x7063`.
 
-**119 opcodes below appear in neither** `docs/protocol/opcodes.md` nor its prose. That is the
+**117 opcodes below appear in neither** `docs/protocol/opcodes.md` nor its prose. That is the
 unexplored surface, not a defect list: an opcode the original dispatches may still be dead in
 practice.
 
@@ -25,7 +25,7 @@ routing, is not encoded the way our three-space reading of the numbers suggests.
 
 ### Where to start
 
-1 of the 119 already have captured frames in `packet_dump/`, so they are measurable today
+1 of the 117 already have captured frames in `packet_dump/`, so they are measurable today
 without a server session. The counts here are what a single tree held when the table was
 written; a sweep over every dump tree can be much larger — `0x70EA` stood at 2 and turned out
 to have 118:
@@ -34,7 +34,7 @@ to have 118:
 |---|---|---|
 | `0x74D3` | server | 2 |
 
-### The remaining 118, grouped by high byte
+### The remaining 116, grouped by high byte
 
 - **0x0Fxx** (2): `0x0FFC`, `0x0FFD`
 - **0x20xx** (1): `0x2000`
@@ -50,12 +50,12 @@ to have 118:
 - **0x71xx** (7): `0x7118`, `0x7119`, `0x711A`, `0x7121`, `0x715F`, `0x7160`, `0x716A`
 - **0x72xx** (2): `0x7256`, `0x7259`
 - **0x73xx** (1): `0x7303`
-- **0x74xx** (7): `0x7402`, `0x747F`, `0x7483`, `0x74A9`, `0x74B2`, `0x74DF`, `0x74E0`
+- **0x74xx** (6): `0x747F`, `0x7483`, `0x74A9`, `0x74B2`, `0x74DF`, `0x74E0`
 - **0x75xx** (5): `0x7518`, `0x7519`, `0x751A`, `0x751C`, `0x751D`
 - **0xB0xx** (8): `0xB030`, `0xB031`, `0xB03F`, `0xB04F`, `0xB0C0`, `0xB0D8`, `0xB0DB`, `0xB0ED`
 - **0xB1xx** (8): `0xB113`, `0xB118`, `0xB119`, `0xB11A`, `0xB121`, `0xB15F`, `0xB160`, `0xB16A`
 - **0xB2xx** (3): `0xB256`, `0xB259`, `0xB25A`
-- **0xB4xx** (5): `0xB402`, `0xB462`, `0xB483`, `0xB4DF`, `0xB4E0`
+- **0xB4xx** (4): `0xB462`, `0xB483`, `0xB4DF`, `0xB4E0`
 - **0xB5xx** (4): `0xB519`, `0xB51A`, `0xB51C`, `0xB51D`
 
 Handler addresses are deliberately not published here; they live in the local RE notes, the

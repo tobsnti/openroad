@@ -548,6 +548,10 @@ packets! {
     0x3041 => OutfitChangeBegin { s2c },
     0x3042 => OutfitChangeCancel { s2c },
 
+    // The marks by a character's name (agent/name_flags.rs).
+    0x7402 => NameFlagsRequest { c2s, rate: Action },
+    0xB402 => NameFlagsUpdate { s2c },
+
     // Party wire family (see agent/party.rs, docs/net-party-0x3065.md).
     // Spec-derived: no packet_dump exists for any of these yet.
     0x3065 => PartyData { s2c },

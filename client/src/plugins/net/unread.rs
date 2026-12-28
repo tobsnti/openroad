@@ -35,6 +35,7 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0x3204, "SkillWithdrawalOffer"),
     (0xB202, "MasterySkillLevelDownResponse"),
     (0xB203, "MasteryLevelDownResponse"),
+    (0xB402, "NameFlagsUpdate"),
     (0xB059, "TeleportRecallResponse"),
     (0x30D2, "StateBoard"),
     (0xB105, "GuildElectionStartAck"),

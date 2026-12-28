@@ -167,8 +167,8 @@ fn record(
         unk_u32: 0, // 243 of 243
         hp: c.hp,
         mp: c.mp,
-        // No auto-invest or PK record yet.
-        auto_invest_exp: 0,
+        name_flags: 0,
+        // No PK record yet.
         daily_pk: 0,
         total_pk: 0,
         pk_penalty: 0,
