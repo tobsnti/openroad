@@ -409,6 +409,18 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Cannot collect quest items anymore since requirements for completion have been met.",
     },
     ErrorRow {
+        code: 0x1875,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_MURDERER_CANT_USE_PORTAL_SCROLL",
+        fallback: "Cannot use return scroll with murderer status.",
+    },
+    ErrorRow {
+        code: 0x1876,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_MURDERER_CANT_SUMMON_VEHICLE",
+        fallback: "Cannot use a transport with murderer status.",
+    },
+    ErrorRow {
         code: 0x1878,
         shown: Shown::Both,
         key: "UIIT_MSG_COS_CAN_NOT_CREATE_BATTLE",
@@ -614,6 +626,12 @@ const INTERACTION: &[ErrorRow] = &[
         fallback: "Cannot transport because your level is too low.",
     },
     ErrorRow {
+        code: 0x1C16,
+        shown: Shown::Both,
+        key: "UIIT_MSG_INTERACTION_FAIL_MURDERER_CAN_USE_PORTAL_STRUCTURE",
+        fallback: "Cannot teleport through the dimensional gate with murderer status.",
+    },
+    ErrorRow {
         code: 0x1C18,
         shown: Shown::Both,
         key: "UIIT_INTERACTION_FAIL_ONLY_ROBBER_CAN_TELEPORT_TO_THIEFDEN",
@@ -707,6 +725,31 @@ const SKILL_USE: &[ErrorRow] = &[
         shown: Shown::Notice,
         key: "UIIT_SKILL_USE_FAIL_NOTENOUGHHP",
         fallback: "Cannot use due to insufficient HP",
+    },
+    ErrorRow {
+        code: 0x3014,
+        shown: Shown::Line,
+        key: "UIIT_MSG_SKILL_USE_FAIL_DAILY_PKLIMIT_EXCEEDED",
+        fallback:
+            "Cannot attack first because you have exceeded the daily cumulative PK(15 point)limit.",
+    },
+    ErrorRow {
+        code: 0x3015,
+        shown: Shown::Line,
+        key: "UIIT_MSG_SKILL_USE_FAIL_TOTAL_PKLIMIT_EXCEEDED",
+        fallback: "Cannot attack the opponent due to high murderer reputation.",
+    },
+    ErrorRow {
+        code: 0x3016,
+        shown: Shown::Line,
+        key: "UIIT_MSG_SKILL_USE_FAIL_YOUR_LEVEL_TOO_LOW_TO_PK",
+        fallback: "Cannot PK at your level.",
+    },
+    ErrorRow {
+        code: 0x3017,
+        shown: Shown::Line,
+        key: "UIIT_MSG_SKILL_USE_FAIL_TARGET_LEVEL_TOO_LOW_TO_PK",
+        fallback: "Cannot attack because your level is too low.",
     },
     ErrorRow {
         code: 0x3018,

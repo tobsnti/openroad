@@ -404,8 +404,9 @@ pub fn on_experience_gain(
     }
 }
 
-/// Apply 0x304E: the SP amount (the berserk variant feeds the mini info). What came in is
-/// told when the server asks for it, as for the reward of a quest [F OpenVSRO, e404152d5].
+/// Apply 0x304E: the SP amount (the berserk variant feeds the mini info). What came in or
+/// went is told when the server asks for it, as for the reward of a quest
+/// [F OpenVSRO, e404152d5].
 pub fn on_sp_update(
     mut reader: MessageReader<CharacterPointsUpdate>,
     mut progress: ResMut<PlayerProgress>,
@@ -415,9 +416,9 @@ pub fn on_sp_update(
     for msg in reader.read() {
         if let CharacterPointsUpdate::Sp { amount, display } = msg {
             debug!("underbar: skill points now {}", amount);
-            let gained = amount.saturating_sub(progress.skill_points);
-            if *display != 0 && gained > 0 {
-                log.tell(lines::skill_points_gained(gained, &tables.ui_strings));
+            let change = i64::from(*amount) - i64::from(progress.skill_points);
+            if *display != 0 && change != 0 {
+                log.tell(lines::skill_points_changed(change, &tables.ui_strings));
             }
             if progress.skill_points != *amount {
                 progress.skill_points = *amount;
@@ -672,11 +673,11 @@ mod test {
     }
 
     /// The points that experience made come without a word, the reward of a quest
-    /// with one.
+    /// with one, and so go those that a murderer loses.
     #[test]
     fn given_skill_points_are_told() {
         let mut app = app_at_level_17(0);
-        for (amount, display) in [(3, 0), (1603, 1)] {
+        for (amount, display) in [(3, 0), (1603, 1), (1543, 1)] {
             let points = CharacterPointsUpdate::Sp { amount, display };
             app.world_mut().write_message(points);
         }
@@ -684,8 +685,9 @@ mod test {
 
         let log = app.world().resource::<SystemMessageLog>();
         let told: Vec<&str> = log.iter().map(|line| line.text.as_str()).collect();
-        assert_eq!(told, ["[1600]skill point(s) gained."]);
-        assert_eq!(app.world().resource::<PlayerProgress>().skill_points, 1603);
+        let expected = ["[1600]skill point(s) gained.", "[60]of Skill Exp. is lost."];
+        assert_eq!(told, expected);
+        assert_eq!(app.world().resource::<PlayerProgress>().skill_points, 1543);
     }
 
     /// A new level shows over the world, a lost one shows nothing.
