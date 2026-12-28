@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use super::penalty::{Penalties, Penalty};
 use super::roster::{Academies, Academy, Member};
+use super::savings::Points;
 use crate::persist::rows::{Reader, Row, Rows, Table};
 use crate::persist::tables::read_known;
 use crate::persist::{Kept, Persist, Record};
@@ -28,6 +29,13 @@ static MEMBERS: Table = Table {
         "joined",
         "honor_points",
     ],
+    unique: &[],
+};
+
+static POINTS: Table = Table {
+    name: "academy_points",
+    key: 2,
+    columns: &["character_id", "giver_id", "points", "since"],
     unique: &[],
 };
 
@@ -59,6 +67,15 @@ impl Record for Academy {
                 m.honor_points.into(),
             ];
             rows.add(&MEMBERS, member);
+            for p in &m.points {
+                let points = vec![
+                    m.character.into(),
+                    p.from.into(),
+                    p.left.into(),
+                    p.since.into(),
+                ];
+                rows.add(&POINTS, points);
+            }
         }
     }
 }
@@ -80,11 +97,24 @@ impl Persist for Academies {
             };
             academies.insert(number, academy);
         }
+        let mut points = BTreeMap::<u32, Vec<Points>>::new();
+        for row in store.read(&POINTS, &[])? {
+            let mut row = Reader::new(&POINTS, &row);
+            let of_member = points.entry(row.take()?).or_default();
+            of_member.push(Points {
+                from: row.take()?,
+                left: row.take()?,
+                since: row.take()?,
+            });
+        }
         let mut of = BTreeMap::new();
         let mut known = read_known(store)?;
         for row in store.read(&MEMBERS, &[])? {
             let mut row = Reader::new(&MEMBERS, &row);
             let (character, number): (u32, u32) = (row.take()?, row.take()?);
+            // In the order in which it got them.
+            let mut points = points.remove(&character).unwrap_or_default();
+            points.sort_by_key(|p| p.since);
             let member = Member {
                 character,
                 who: known.remove(&character).ok_or("a member is no character")?,
@@ -92,6 +122,7 @@ impl Persist for Academies {
                 joined_at_level: row.take()?,
                 joined: row.take()?,
                 honor_points: row.take()?,
+                points,
                 is_offline: true,
                 position: None,
             };
@@ -105,6 +136,7 @@ impl Persist for Academies {
             open: academies.into_iter().collect(),
             of,
             missed: BTreeMap::new(),
+            minute: 0,
         })
     }
 

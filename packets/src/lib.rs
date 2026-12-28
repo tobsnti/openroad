@@ -411,6 +411,13 @@ packets! {
     0xB477 => AcademyNoticeEditAck { s2c },
     0xB478 => AcademyRankingResponse { s2c },
 
+    // What an apprentice puts by (agent/academy_savings.rs).
+    0x3C82 => AcademySavings { s2c },
+    0x3C86 => AcademySavingsTime { s2c },
+    0x3C87 => AcademyGiftTime { s2c },
+    0x7483 => AcademyPassRequest { c2s, rate: Action },
+    0xB483 => AcademyGifts { s2c },
+
     // The matching board of the academies (agent/academy_match.rs). 0x747E has
     // a body for each direction, in the sections below.
     0x347F => AcademyMatchJoinResponse {

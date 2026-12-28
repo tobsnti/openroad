@@ -99,6 +99,12 @@ fn send_off(world: &mut World, uid: u32, name: &str) -> Result<(), u16> {
     Ok(())
 }
 
+/// Whether `member` has had the level to graduate by itself.
+pub(super) fn may_graduate(member: &Member) -> bool {
+    let level = level_to_graduate(member.role);
+    level.is_some_and(|level| member.who.max_level >= level)
+}
+
 /// The level a member of `role` must have had to graduate. The leader does not graduate.
 fn level_to_graduate(role: u8) -> Option<u8> {
     match role {

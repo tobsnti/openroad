@@ -9,6 +9,7 @@ mod invite;
 mod leave;
 mod notice;
 mod presence;
+mod savings;
 mod stored;
 
 use packets::agent::academy::{
@@ -165,8 +166,8 @@ fn restart(mut world: World) -> World {
 fn told(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
     let mut frames = testing::frames(world, session);
     let ours = [
-        0x304E, 0x3056, 0x3080, 0x3C80, 0x3C81, 0x747E, 0xB470, 0xB471, 0xB472, 0xB473, 0xB474,
-        0xB475, 0xB476, 0xB477, 0xB47E,
+        0x304E, 0x3056, 0x3080, 0x3C80, 0x3C81, 0x3C82, 0x3C86, 0x3C87, 0x747E, 0xB470, 0xB471,
+        0xB472, 0xB473, 0xB474, 0xB475, 0xB476, 0xB477, 0xB47E, 0xB483,
     ];
     frames.retain(|(opcode, _)| ours.contains(opcode));
     frames
