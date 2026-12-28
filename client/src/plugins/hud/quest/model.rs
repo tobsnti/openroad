@@ -26,12 +26,11 @@ use bevy::prelude::*;
 
 use crate::assets::textdata::quest::{conventional_title_key, QuestTable};
 use crate::assets::textdata::questreward::QuestRewardValue;
-use crate::plugins::hud::chat::model::ChatState;
+use crate::core::keys::{KeyAction, KeyActionPressed};
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_QUEST;
-use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::Tables;
 use crate::scenes::intro_v2::fill_placeholders;
 use packets::agent::character_data::{
@@ -182,18 +181,15 @@ fn admits(quest: &ActiveQuest, table: Option<&QuestTable>) -> bool {
     timed || !missing
 }
 
-/// The `KeyQuest` shortcut toggles the window, unless the chat input is
-/// capturing keystrokes. Rebindable via the Key Map tab.
+/// The `KeyQuest` shortcut, `Q` unless the player rebound it.
+pub(crate) const QUEST_KEY: KeyAction = KeyAction { option: KEY_QUEST };
+
+/// The quest shortcut toggles the window.
 pub fn toggle_quest(
-    keys: Res<ButtonInput<KeyCode>>,
-    chat: Res<ChatState>,
-    options: Res<GameOptions>,
+    mut pressed: MessageReader<KeyActionPressed>,
     mut state: ResMut<QuestWindowState>,
 ) {
-    let Some(key) = options.key_for(KEY_QUEST) else {
-        return;
-    };
-    if keys.just_pressed(key) && !chat.input_open {
+    for _ in pressed.read().filter(|press| press.is(QUEST_KEY)) {
         state.open = !state.open;
     }
 }
