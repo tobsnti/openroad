@@ -389,6 +389,15 @@ impl GuildMemberChange {
         }
     }
 
+    /// [`GuildMember::fortress_position`].
+    pub fn post(fortress_position: u8) -> Self {
+        Self {
+            mask: 0x40,
+            fortress_position: Some(fortress_position),
+            ..Self::default()
+        }
+    }
+
     /// All that makes `member` the master or not.
     pub fn role(member: &GuildMember) -> Self {
         Self {

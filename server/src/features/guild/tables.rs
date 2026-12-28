@@ -35,6 +35,7 @@ static MEMBERS: Table = Table {
         "contribution",
         "war_kills",
         "war_deaths",
+        "siege_post",
     ],
     unique: &[],
 };
@@ -95,6 +96,7 @@ impl Record for Guild {
                 m.contribution.into(),
                 m.war_kills.into(),
                 m.war_deaths.into(),
+                m.fortress_position.into(),
             ];
             rows.add(&MEMBERS, member);
         }
@@ -181,6 +183,7 @@ impl Persist for Guilds {
             member.contribution = row.take()?;
             member.war_kills = row.take()?;
             member.war_deaths = row.take()?;
+            member.fortress_position = row.take()?;
             guild.members.push(member);
             of.insert(character, number);
         }
