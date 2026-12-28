@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use super::honor::Ranking;
 use super::penalty::{Penalties, Penalty};
 use super::roster::{Academies, Academy, Member};
 use super::savings::Points;
@@ -137,6 +138,7 @@ impl Persist for Academies {
             of,
             missed: BTreeMap::new(),
             minute: 0,
+            ranking: Ranking::default(),
         })
     }
 
