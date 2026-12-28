@@ -81,6 +81,40 @@ fn a_monster_lies_where_the_hit_threw_it() {
     assert!(over(&mut world, a, 150).iter().any(strikes));
 }
 
+/// Who stands is hit by a skill with `'da'` like by any other, and not by one with `'reqc'` 1.
+/// Who lies is hit by no other than these two, for the percentage of their `'da'`
+/// [F OpenVSRO, e404152d5].
+#[test]
+fn some_skills_reach_who_lies() {
+    let mut refdata = lair(MANGNYANG, "0");
+    let either = KNOCKDOWN
+        .replace("33 225", "34 226")
+        .replace("ko 19 50", "da 1000");
+    let lying = either.replace("34 226", "35 227") + " reqc 1";
+    let skills = learn(&mut refdata, &[KNOCKDOWN, &either, &lying].join("\n"));
+    let (mut world, a, _, mob) = against(refdata, Character { skills, ..novice() });
+    let mut taken = |world: &mut World, skill: u32| {
+        world.monster_mut(mob).unwrap().hp = 9000;
+        send(world, a, skill::cast(skill, mob));
+        steps(world, 36);
+        9000 - world.monster(mob).unwrap().hp
+    };
+    let standing = [34, 35].map(|skill| taken(&mut world, skill));
+    assert!(standing[0] > 0 && standing[1] == 0, "{standing:?}");
+    let down = Fall {
+        chance: 0,
+        to: world.monster(mob).unwrap().position,
+        recovers_ms: 3000,
+    };
+    fell(&mut world, mob, down, 1100);
+    let down = [33, 34, 35].map(|skill| taken(&mut world, skill));
+    assert!(lies(&world, mob) && down[0] == 0, "{down:?}");
+    assert!(
+        down[1].min(down[2]) > 5 * standing[0],
+        "{down:?} {standing:?}"
+    );
+}
+
 /// Red and Blue, foes 5 units apart who can knock down.
 fn rivals() -> (World, [(SessionId, u32); 2]) {
     let mut refdata = levels();
