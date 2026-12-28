@@ -114,7 +114,7 @@ fn blow_addresses(
     attacker: &FighterItem,
     tables: &Tables,
 ) -> Vec<SoundAddress> {
-    let Some(row) = tables.skill_data.original(blow.skill) else {
+    let Some(own) = tables.skill_data.look(blow.skill) else {
         return Vec::new();
     };
     // The last of the strongest counts, and the blow is the last to begin.
@@ -122,7 +122,6 @@ fn blow_addresses(
         let aniset = &tables.skill_effects.get(skill)?.aniset;
         aniset.damage_efp.as_ref().map(|_| aniset.priority)
     };
-    let own = row.basic_group().unwrap_or(row.code_name());
     let running = attacker.running().chain([own]);
     let skill = running.max_by_key(priority).unwrap_or(own);
     let of_skill = |object: &str, handle: &str| SoundAddress::new(object, handle).with_skill(skill);

@@ -76,7 +76,8 @@ table has to be loaded rather than hard-coding paths where sounds are played.
 ## What a hit sounds like
 
 `client/src/plugins/combat/hit_sounds.rs`, 100 ms after the hit, at who strikes. The
-skill is its `basic_group`, or its codename where it has none (monsters).
+skill is its `basic_group`, or its codename where it has none (monsters). A copy is heard
+as its original.
 
 | who | address |
 |---|---|

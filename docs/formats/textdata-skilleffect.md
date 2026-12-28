@@ -24,14 +24,14 @@ Headers recovered from real v1.188 data (0-based indices; ✔ = parsed).
 |-----|-------|-------|
 | 0 | Service | ✔ 1 = active row |
 | 1 | (korean name) | e.g. `005__항마궁술 탄` |
-| 2 | SkillID | ✔ codename join key = skilldata `basic_group`, e.g. `SKILL_CH_BOW_CRITICAL_A` |
+| 2 | SkillID | ✔ codename join key = skilldata `basic_group`, e.g. `SKILL_CH_BOW_CRITICAL_A`. A skill without a group is here under its codename, a copy (skilldata col 6) as its original: it has no row of its own |
 | 3 | Priority | ✔ which of the skills that run at an attacker its hits sound like: the highest with a `DamageEfp`. 0, 2 on the powers that lie on a weapon (`…_GIGONGTA_…`), 10 on the berserk |
 | 4 | AniTRUE | |
 | 5 | Hide Weapon | |
 | 6 | AniGroup | ✔ lowercased to match `.bsr` animation group names (`BOW`, …) |
 | 7 | AniReady | ✔ charge/wind-up clip slot (`ANI_READY01`) |
 | 8 | AniWait | ✔ |
-| 9 | AniShot | ✔ shot clip slot (`ANI_SKILL_40`, mapped by `slot_to_anim_type`) |
+| 9 | AniShot | ✔ shot clip slot (`ANI_SKILL_40`, mapped by `slot_to_anim_type`). Where 7 and 8 are `none` the wind-up is in this clip, which starts at once: most have a hit on the casting time (skilldata col 12) |
 | 10–12 | Ani play Timing, Act W, Act S | |
 | 13 | DefenseEfp | played on the defender (unparsed) |
 | 14 | DamageEfp | ✔ on-hit `.efp` at the target (`hiteffect\hit_3_critical.efp`) |

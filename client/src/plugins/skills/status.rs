@@ -458,7 +458,8 @@ pub fn apply_network_buffs(
                      instance_id: u32,
                      partner: Option<&str>,
                      begins: bool| {
-        let Some(row) = skill_data.get(&(skill_id as i32)) else {
+        let row = skill_data.get(&(skill_id as i32));
+        let (Some(row), Some(look)) = (row, skill_data.look(skill_id)) else {
             debug!("skills: buff add for unknown skill {skill_id}");
             return;
         };
@@ -466,7 +467,7 @@ pub fn apply_network_buffs(
         let duration = wire_remaining
             .remove(&instance_id)
             .map_or_else(|| buff_secs(row), buff_timer_secs);
-        let mut codename = row.basic_group().unwrap_or(row.code_name()).to_string();
+        let mut codename = look.to_string();
         if partner.is_some() {
             codename = format!("{codename} {instance_id}");
         }
