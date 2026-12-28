@@ -6,6 +6,7 @@ use packets::agent::inventory::{
     StoreBuyBackRequest, StoreBuyBackResponse, StoreBuyRequest, StoreSellRequest,
     BUYBACK_SLOT_NONE,
 };
+use packets::agent::job::{Job, JobProgress, JobProgressUpdate};
 use packets::agent::market::{
     GoodsPrice, GoodsPricesUpdate, GoodsRate, GoodsRatesRequest, GoodsRatesResponse,
 };
@@ -14,6 +15,7 @@ use packets::Packet;
 
 use super::{npc, npc_row};
 use crate::features::inventory::api::answer;
+use crate::features::jobs::api::has_job;
 use crate::features::testing::transport::{add_transport, load, transport_is_out, SUITS};
 use crate::features::testing::{
     character, enter, frames, on_store, row, send, shard, steps, unnumbered, wire,
@@ -32,6 +34,7 @@ const BUYER: u32 = 2059;
 const SMITH: u32 = 2003;
 
 const SILK: u32 = 100;
+const PEARL: u32 = 101;
 const HERB: u32 = 102;
 
 /// Where the traders sell the silk, the pearl and the herb.
@@ -264,6 +267,45 @@ fn silk_goes_from_one_town_to_the_other() {
         npc_unique_id,
     }));
     assert_eq!(town.hero().gold, 800 + 6 * 198 + 4 * 195);
+}
+
+/// 4 silks bring 400 more than they cost. Of that a trader learns 8 tenths while its pet
+/// carries little and 5 when it carries more, and a thief 4. Pearls bring less there than
+/// they cost.
+#[test]
+fn a_sale_teaches_by_what_it_earns() {
+    let new = JobProgress {
+        level: 1,
+        experience: 0,
+    };
+    for (job, suit, more, experience) in [
+        (Job::Trader, SUITS[0], 1, 320),
+        (Job::Trader, SUITS[0], 200, 200),
+        (Job::Thief, SUITS[1], 1, 160),
+    ] {
+        let mut town = Town::new();
+        let (hero, uid) = town.hero;
+        town.world.act(|world| has_job(world, uid, job, new));
+        town.wear(suit);
+        town.open(BUYER);
+        steps(&mut town.world, 1);
+        town.load(&[silk(0, 4), silk(1, more)]);
+        frames(&mut town.world, hero);
+        let learnt = wire(JobProgressUpdate {
+            job: job as u8,
+            progress: JobProgress { experience, ..new },
+        });
+        let [gold, sold] = town.sold(4, 1000 + 800);
+        assert_eq!(town.sell(BUYER, 0, 4), [pays(198), gold, learnt, sold]);
+
+        let pearls = Item::new(0, PEARL, 4);
+        let bought_by = 1;
+        town.load(&[Item {
+            bought_by,
+            ..pearls
+        }]);
+        assert_eq!(town.sell(BUYER, 0, 4), town.sold(4, 1800 + 200));
+    }
 }
 
 /// The menu of a trader keeps a character in its place only if the trader has rates.

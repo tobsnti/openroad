@@ -4,6 +4,8 @@
 //! order, is the original's.
 
 mod alias;
+pub(crate) mod api;
+mod experience;
 mod guild;
 mod suit;
 mod tables;

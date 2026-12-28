@@ -20,6 +20,7 @@ use crate::features::inventory::api::{
     in_slot, operation, tell_gold, NOTHING_THERE, NOT_ENOUGH_GOLD, NO_AMOUNT, NO_ROOM,
     NO_SUCH_SLOT, TOO_MANY,
 };
+use crate::features::jobs::api::gain;
 use crate::registrar::{Phases, Registrar};
 use crate::store::{Item, BAG_START};
 use crate::talk::counter;
@@ -78,16 +79,23 @@ fn sell(
     }
     let store = counter(world, uid, npc, STORE_OPTION)?;
     let held = in_slot(&c.bag, slot).ok_or(NOTHING_THERE)?;
-    let paid = offer(world, uid, store, &held, quantity)?;
+    let offer = offer(world, uid, store, &held, quantity)?;
     market::stock_up(world, npc, held.ref_id, quantity);
     let c = &mut world.player_mut(uid).expect("found above").character;
     let item = take(&mut c.bag, slot, quantity);
-    let number = pay(world, uid, item, paid);
+    let number = pay(world, uid, item, offer);
     world.items_changed(uid, item.ref_id, -i32::from(quantity));
     Ok(InventoryOperationResult::sell(slot, quantity, npc, number))
 }
 
-/// What the model `store` pays the character `uid` for `quantity` of `held`, or the
+/// What somebody gets for what it sells.
+pub(super) struct Offer {
+    gold: u64,
+    /// The experience for its job.
+    experience: u32,
+}
+
+/// What the character `uid` gets of the model `store` for `quantity` of `held`, or the
 /// code of the refusal.
 pub(super) fn offer(
     world: &World,
@@ -95,7 +103,7 @@ pub(super) fn offer(
     store: u32,
     held: &Item,
     quantity: u16,
-) -> Result<u64, u16> {
+) -> Result<Offer, u16> {
     if world.is_out(held) {
         return Err(ITS_PET_IS_OUT);
     }
@@ -109,7 +117,11 @@ pub(super) fn offer(
         return Err(TOO_MANY);
     }
     let each = market::paid(world, store, held.ref_id).unwrap_or(usual);
-    Ok(each * u64::from(quantity))
+    let gold = each * u64::from(quantity);
+    Ok(Offer {
+        gold,
+        experience: trade::experience(world, uid, held.ref_id, quantity, gold),
+    })
 }
 
 /// Takes `quantity` of what lies in `slot`, where there is as much, out of `items`.
@@ -122,13 +134,17 @@ pub(super) fn take(items: &mut Vec<Item>, slot: u8, quantity: u16) -> Item {
     }
 }
 
-/// The character `uid` gets the gold for `item`, and can buy it back from now on if the
-/// item is not sold for good. Its number in the list of what the character can.
-pub(super) fn pay(world: &mut World, uid: u32, item: Item, paid: u64) -> u8 {
+/// The character `uid` gets what it is offered for `item`, and can buy it back from now on if
+/// the item is not sold for good. Its number in the list of what the character can.
+pub(super) fn pay(world: &mut World, uid: u32, item: Item, offer: Offer) -> u8 {
+    let Offer { gold, experience } = offer;
     let c = &mut world.player_mut(uid).expect("it sells something").character;
-    c.gold += paid;
+    c.gold += gold;
     let id = c.id;
     tell_gold(world, uid, 0);
+    if experience > 0 {
+        gain(world, uid, experience);
+    }
     let row = world.refdata().item(item.ref_id);
     if !row.is_some_and(|row| row.can_be_bought_back()) {
         return BUYBACK_SLOT_NONE;
@@ -137,7 +153,7 @@ pub(super) fn pay(world: &mut World, uid: u32, item: Item, paid: u64) -> u8 {
     if sold.len() == KEPT {
         sold.remove(0);
     }
-    sold.push((item, paid));
+    sold.push((item, gold));
     sold.len() as u8
 }
 

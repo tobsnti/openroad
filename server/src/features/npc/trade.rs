@@ -155,11 +155,11 @@ fn sell(
     let cargo = world.cargo(uid).filter(|cargo| cargo.pet == pet);
     let good = cargo.and_then(|cargo| in_slot(cargo.items, slot));
     let good = good.ok_or(NOTHING_THERE)?;
-    let paid = selling::offer(world, uid, trader, &good, quantity)?;
+    let offer = selling::offer(world, uid, trader, &good, quantity)?;
     market::stock_up(world, npc, good.ref_id, quantity);
     let cargo = world.cargo_mut(uid).expect("it was just looked into");
     let sold = selling::take(cargo, slot, quantity);
-    let number = selling::pay(world, uid, sold, paid);
+    let number = selling::pay(world, uid, sold, offer);
     Ok(InventoryOperationResult::SellFromPet {
         cos_unique_id: pet,
         slot,
@@ -167,6 +167,26 @@ fn sell(
         npc_unique_id: npc,
         number,
     })
+}
+
+/// The experience for its job that the character `uid` gets when it sells `quantity` of `good`
+/// for `gold`: a part of what it earned by that, and a greater one while its pet carries
+/// little, the goods it sells now among them [F OpenVSRO, e404152d5].
+pub(super) fn experience(world: &World, uid: u32, good: u32, quantity: u16, gold: u64) -> u32 {
+    let refdata = world.refdata();
+    let row = refdata.item(good).filter(|_| refdata.is_trade_good(good));
+    let spent = row.map_or(gold, |row| row.price() * u64::from(quantity));
+    let earned = gold.saturating_sub(spent);
+    if earned == 0 {
+        return 0;
+    }
+    let carries_little = world.cargo(uid).is_some_and(|cargo| cargo.stage() == 1);
+    let tenths = match worn_suit(refdata, character(world, uid)) {
+        Some(Job::Thief) => 4,
+        _ if carries_little => 8,
+        _ => 5,
+    };
+    u32::try_from((earned * tenths / 10).max(1)).unwrap_or(u32::MAX)
 }
 
 /// Whether the trader takes `item` of the character `uid`: a good only from who bought it.
