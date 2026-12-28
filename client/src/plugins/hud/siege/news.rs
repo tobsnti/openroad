@@ -66,14 +66,14 @@ pub(super) fn tell_war_news(
 /// What the player is told of an announcement, if anything. A gate that opens or shuts is seen,
 /// not told [F OpenVSRO, e404152d5].
 fn news_of(update: &SiegeUpdate, war: &FortressWar, tables: &Tables) -> Option<News> {
-    let minutes = |row, minutes: u32| Some(News(row, vec![minutes.to_string()]));
+    let said = |row, minutes: u32| Some(News(row, vec![minutes.to_string()]));
     match update {
-        SiegeUpdate::WarInThirtyMinutes => minutes(BEFORE_BEGIN, 30),
+        SiegeUpdate::WarInThirtyMinutes => said(BEFORE_BEGIN, 30),
         SiegeUpdate::WarBegins => Some(News(BEGAN, Vec::new())),
-        SiegeUpdate::WarEndsInThirtyMinutes => minutes(BEFORE_END, 30),
-        SiegeUpdate::WarEndsInTwentyMinutes => minutes(BEFORE_END, 20),
-        SiegeUpdate::WarEndsInTenMinutes => minutes(BEFORE_END, 10),
-        SiegeUpdate::WarEndsInOneMinute => minutes(BEFORE_END, 1),
+        SiegeUpdate::WarEndsInThirtyMinutes => said(BEFORE_END, 30),
+        SiegeUpdate::WarEndsInTwentyMinutes => said(BEFORE_END, 20),
+        SiegeUpdate::WarEndsInTenMinutes => said(BEFORE_END, 10),
+        SiegeUpdate::WarEndsInOneMinute => said(BEFORE_END, 1),
         SiegeUpdate::WarEnds => Some(News(ENDED, Vec::new())),
         SiegeUpdate::SealBroken { .. } => Some(News(SEAL_BROKEN, Vec::new())),
         SiegeUpdate::StructureChanged {

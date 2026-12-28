@@ -218,6 +218,7 @@ mod tests {
     use super::*;
     use crate::plugins::hud::system_message::model::SystemMessageLog;
     use crate::plugins::hud::toast::ShowToast;
+    use crate::plugins::hud::window_smoke::{hud_app, plant_tree};
     use crate::plugins::net::siege::SiegePlugin;
 
     /// A war in which the guild of the player holds the fortress 6, which stays shut for
@@ -275,6 +276,28 @@ mod tests {
         let mut told = vec![90, 60];
         told.extend((1..=30).rev());
         assert_eq!(said, told);
+    }
+
+    /// The real HUD gives the window of the player its icon from the file of the window, hidden
+    /// until there is a war.
+    #[test]
+    fn the_window_of_the_player_gets_the_icon_from_its_file() {
+        let mut app = hud_app();
+        let controls = [("GDR_PMI_FORTRESS_INFO", ICON_ID)];
+        plant_tree(&mut app, WINDOW_FILE, &controls);
+        app.update();
+        let mut icons = app
+            .world_mut()
+            .query_filtered::<(&ChildOf, &Visibility), With<WarIcon>>();
+        let icons: Vec<_> = icons
+            .iter(app.world())
+            .map(|(parent, visibility)| (parent.parent(), *visibility))
+            .collect();
+        let mut roots = app
+            .world_mut()
+            .query_filtered::<Entity, With<PlayerMiniInfoRoot>>();
+        let root = roots.iter(app.world()).next().expect("the window");
+        assert_eq!(icons, [(root, Visibility::Hidden)]);
     }
 
     /// The icon is there while the guild is in a war: it lists the fortress, its guild and the
