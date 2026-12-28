@@ -8,17 +8,18 @@
 //! skill group + level, SP cost). [`SkillGroupIndex`] pre-sorts the ladders
 //! and the per-mastery root list once per skilldata load so the window and
 //! the cast pipeline never scan the whole table. The SP wallet is the
-//! underbar's [`PlayerProgress::skill_points`]. Offline simplifications
-//! (documented for the server iteration): mastery level-up costs no SP and
-//! is capped by character level; withdrawing refunds the full SP sum with no
-//! gold cost and no dependency cascade onto skills that required the
-//! withdrawn levels.
+//! underbar's [`PlayerProgress::skill_points`]. Offline, mastery level-up
+//! costs no SP and is capped by character level. A potion takes levels back
+//! only from the server.
 
 use bevy::prelude::*;
-use packets::agent::ingame::CharacterStatsUpdate;
+use packets::agent::ingame::{
+    CharacterStatsUpdate, MasteryLevelDownResponse, MasterySkillLevelDownResponse,
+};
 use std::collections::HashMap;
 
 use crate::assets::textdata::skilldata::{SkillData, SkillDataRow};
+use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::underbar::model::PlayerProgress;
 use crate::plugins::textdata::Tables;
 
@@ -276,41 +277,29 @@ pub fn learn_next(
     Some(next_id)
 }
 
-/// Withdraw a ladder down to `target_level` (0 = unlearn entirely),
-/// refunding the SP of every removed rung. Returns the refund.
-pub fn withdraw_to(
-    book: &mut SkillBook,
-    index: &SkillGroupIndex,
-    skill_data: &SkillData,
-    progress: &mut PlayerProgress,
-    group_id: i32,
-    target_level: u8,
-) -> u32 {
-    let current = book.learned_level(group_id);
-    if target_level >= current {
-        return 0;
-    }
-    let Some(ladder) = index.ladders.get(&group_id) else {
-        return 0;
-    };
-    let refund: u32 = ladder[target_level as usize..current as usize]
-        .iter()
-        .filter_map(|id| skill_data.get(id))
-        .map(|row| row.sp_cost())
-        .sum();
-    if target_level == 0 {
-        book.learned.remove(&group_id);
-    } else if let Some(&id) = ladder.get(target_level as usize - 1) {
-        book.learned.insert(
-            group_id,
-            LearnedSkill {
-                skill_id: id,
-                level: target_level,
-            },
-        );
-    }
-    progress.skill_points += refund;
-    refund
+/// How many levels of a learned skill no other skill asks for. So many a potion takes back
+/// [F OpenVSRO, e404152d5].
+pub fn free_skill_levels(book: &SkillBook, skill_data: &SkillData, group_id: i32) -> u8 {
+    let asked = learned_rows(book, skill_data).flat_map(|row| row.skill_prereqs());
+    let asked = asked.filter_map(|(group, level)| (group == group_id).then_some(level));
+    let level = book.learned_level(group_id);
+    level.saturating_sub(asked.max().unwrap_or(0))
+}
+
+/// The same of a mastery.
+pub fn free_mastery_levels(book: &SkillBook, skill_data: &SkillData, mastery: u32) -> u32 {
+    let asked = learned_rows(book, skill_data).filter_map(|row| row.mastery_req());
+    let asked = asked.filter_map(|(id, level)| (id == mastery).then_some(level));
+    let level = book.mastery_level(mastery);
+    level.saturating_sub(asked.max().unwrap_or(0))
+}
+
+fn learned_rows<'a>(
+    book: &'a SkillBook,
+    skill_data: &'a SkillData,
+) -> impl Iterator<Item = &'a SkillDataRow> {
+    let learned = book.learned.values();
+    learned.filter_map(move |learned| skill_data.get(&learned.skill_id))
 }
 
 /// Seed the book from CHARACTER_DATA in the networked scene (mirrors the
@@ -391,6 +380,7 @@ pub fn apply_learn_responses(
     mut mastery_acks: MessageReader<packets::agent::prelude::MasteryLearnResponse>,
     tables: Res<Tables>,
     mut book: ResMut<SkillBook>,
+    mut refusals: MessageWriter<Refusal>,
 ) {
     let skill_data = &tables.skill_data;
     use packets::agent::prelude::{MasteryLearnResponse, SkillLearnResponse};
@@ -425,7 +415,7 @@ pub fn apply_learn_responses(
                 );
             }
             SkillLearnResponse::Failure(code) => {
-                warn!("skills: learn rejected (code {code:#06x})");
+                refusals.write(Refusal::SkillLearn(*code));
             }
             SkillLearnResponse::Unknown { result, tail } => {
                 warn!("skills: unexpected 0xB0A1 shape (result {result} tail {tail:02x?})");
@@ -442,11 +432,58 @@ pub fn apply_learn_responses(
                 book.masteries.insert(*mastery_id, *new_level as u32);
             }
             MasteryLearnResponse::Failure(code) => {
-                warn!("skills: mastery raise rejected (code {code:#06x})");
+                refusals.write(Refusal::MasteryLearn(*code));
             }
             MasteryLearnResponse::Unknown { result, tail } => {
                 warn!("skills: unexpected 0xB0A2 shape (result {result} tail {tail:02x?})");
             }
+        }
+    }
+}
+
+/// What a potion took back (0xB202, 0xB203) goes out of the book, or a refusal is told. A skill
+/// is named by the level that is left of it, or by the one it had where none is
+/// [F OpenVSRO, e404152d5].
+pub fn apply_withdrawals(
+    mut skills: MessageReader<MasterySkillLevelDownResponse>,
+    mut masteries: MessageReader<MasteryLevelDownResponse>,
+    tables: Res<Tables>,
+    mut book: ResMut<SkillBook>,
+    mut refusals: MessageWriter<Refusal>,
+) {
+    for answer in skills.read() {
+        match *answer {
+            MasterySkillLevelDownResponse::Success { new_skill_id } => {
+                let skill_id = new_skill_id as i32;
+                let Some(row) = tables.skill_data.get(&skill_id) else {
+                    continue;
+                };
+                let (group, level) = (row.group_id(), row.basic_level());
+                if book.knows(group, skill_id) {
+                    book.learned.remove(&group);
+                } else {
+                    let left = LearnedSkill { skill_id, level };
+                    book.learned.insert(group, left);
+                }
+            }
+            MasterySkillLevelDownResponse::Failure(code) => {
+                refusals.write(Refusal::SkillWithdrawal(code));
+            }
+            MasterySkillLevelDownResponse::Unknown { .. } => {}
+        }
+    }
+    for answer in masteries.read() {
+        match *answer {
+            MasteryLevelDownResponse::Success {
+                mastery_id,
+                new_level,
+            } => {
+                book.masteries.insert(mastery_id, new_level.into());
+            }
+            MasteryLevelDownResponse::Failure(code) => {
+                refusals.write(Refusal::SkillWithdrawal(code));
+            }
+            MasteryLevelDownResponse::Unknown { .. } => {}
         }
     }
 }
@@ -733,27 +770,24 @@ mod tests {
         );
     }
 
+    /// Skill 300 (group 175) asks for 174 at level 2 and for the mastery at 10.
     #[test]
-    fn withdraw_refunds_removed_rungs() {
-        let (data, index) = table();
+    fn a_level_that_another_skill_asks_for_is_not_free() {
+        let (data, _) = table();
         let mut book = SkillBook::default();
         book.masteries.insert(257, 20);
-        let mut sp = progress(10);
-        learn_next(&mut book, &index, &data, &mut sp, 174);
-        learn_next(&mut book, &index, &data, &mut sp, 174);
-        assert_eq!(sp.skill_points, 5);
-
-        // down one level: refund rung 2's cost, learned falls back to rung 1
-        assert_eq!(withdraw_to(&mut book, &index, &data, &mut sp, 174, 1), 3);
-        assert_eq!(sp.skill_points, 8);
-        assert!(book.knows(174, 291));
-
-        // unlearn entirely
-        assert_eq!(withdraw_to(&mut book, &index, &data, &mut sp, 174, 0), 2);
-        assert_eq!(sp.skill_points, 10);
-        assert_eq!(book.learned_level(174), 0);
-
-        // nothing to withdraw
-        assert_eq!(withdraw_to(&mut book, &index, &data, &mut sp, 174, 0), 0);
+        let learn = |book: &mut SkillBook, group, skill_id, level| {
+            book.learned.insert(group, LearnedSkill { skill_id, level });
+        };
+        learn(&mut book, 174, 292, 2);
+        let free = |book: &SkillBook| {
+            let of_skill = free_skill_levels(book, &data, 174);
+            (of_skill, free_mastery_levels(book, &data, 257))
+        };
+        let alone = free(&book);
+        learn(&mut book, 175, 300, 1);
+        assert_eq!((alone.0, free(&book)), (2, (0, 10)));
+        assert_eq!(free_skill_levels(&book, &data, 175), 1);
+        assert_eq!(free_skill_levels(&book, &data, 176), 0);
     }
 }

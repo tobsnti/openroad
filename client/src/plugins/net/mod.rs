@@ -8,6 +8,7 @@ pub mod guild;
 pub mod inventory;
 pub mod job;
 pub mod news;
+pub mod own_ailments;
 pub mod packet_dump;
 pub mod packet_send;
 pub mod party;

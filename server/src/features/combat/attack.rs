@@ -760,7 +760,7 @@ fn land(world: &mut World, uid: u32, attack: Attack, instance: u32) {
                 death::offer(world, uid, on, revival);
             }
             if let Some(cure) = &buff.cures {
-                ailment::cure(world, on, [cure.points; 5], cure.most);
+                ailment::cure(world, on, cure);
             }
         }
         return;

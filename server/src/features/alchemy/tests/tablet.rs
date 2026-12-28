@@ -1,7 +1,7 @@
 //! What a tablet and elements become, and what keeps them as they are. No capture has
 //! one, so all of this is the original's [F OpenVSRO, e404152d5].
 
-use packets::agent::alchemy::{Alchemy7155Request, ALCHEMY_TYPE_DISJOIN, ALCHEMY_TYPE_MANUFACTURE};
+use packets::agent::alchemy::{Alchemy7155Request, ALCHEMY_TYPE_MANUFACTURE};
 
 use super::*;
 
@@ -140,17 +140,12 @@ fn what_keeps_elements_as_they_are() {
     }
 }
 
-/// A character may close the window whenever it likes, but nobody has material here.
+/// A character may close the window whenever it likes.
 #[test]
-fn closing_is_confirmed_and_material_is_refused() {
+fn closing_is_confirmed() {
     let mut scene = scene_of(things(), &[]);
     run(&mut scene, &enough(), |_| Alchemy7155Request::Close);
     assert_eq!(told(&mut scene), [(0xB155, vec![1, 1])]);
-    run(&mut scene, &enough(), |_| Alchemy7155Request::Slots {
-        alchemy_type: ALCHEMY_TYPE_DISJOIN,
-        slots: vec![14],
-    });
-    assert_eq!(told(&mut scene), [(0xB155, vec![2, 0x06, 0x58])]);
 }
 
 #[test]

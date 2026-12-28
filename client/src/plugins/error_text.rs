@@ -23,6 +23,9 @@ use crate::plugins::hud::system_message::model::SystemMessageClass;
 pub enum Refusal {
     ItemOperation(u16),
     SkillUse(u16),
+    SkillLearn(u16),
+    MasteryLearn(u16),
+    SkillWithdrawal(u16),
     Stall(u16),
     Interaction(u16),
     Logout(u16),
@@ -31,10 +34,12 @@ pub enum Refusal {
     Letter(u16),
     QuestReward(u16),
     Pet(u16),
+    Ride(u16),
     Cape(u16),
     Job(u16),
     Consignment(u16),
     Academy(u16),
+    MagicOption(u16),
 }
 
 impl Refusal {
@@ -43,6 +48,9 @@ impl Refusal {
         let (rows, code) = match self {
             Refusal::ItemOperation(code) => (ITEM_OPERATION, code),
             Refusal::SkillUse(code) => (SKILL_USE, code),
+            Refusal::SkillLearn(code) => (SKILL_LEARN, code),
+            Refusal::MasteryLearn(code) => (MASTERY_LEARN, code),
+            Refusal::SkillWithdrawal(code) => (SKILL_WITHDRAWAL, code),
             Refusal::Stall(code) => (STALL, code),
             Refusal::Interaction(code) => (INTERACTION, code),
             Refusal::Logout(code) => (LOGOUT, code),
@@ -51,10 +59,12 @@ impl Refusal {
             Refusal::Letter(code) => (LETTER, code),
             Refusal::QuestReward(code) => (QUEST_REWARD, code),
             Refusal::Pet(code) => (PET, code),
+            Refusal::Ride(code) => (RIDE, code),
             Refusal::Cape(code) => (CAPE, code),
             Refusal::Job(code) => (JOB, code),
             Refusal::Consignment(code) => (CONSIGNMENT, code),
             Refusal::Academy(code) => (ACADEMY, code),
+            Refusal::MagicOption(code) => (MAGIC_OPTION, code),
         };
         rows.iter().find(|row| row.code == code)
     }
@@ -88,8 +98,8 @@ pub struct ErrorRow {
 /// refused or called off, by 0xB081 to 0xB084 and 0x3088. The rows are the codes with
 /// a text that our server refuses with what this client can ask for. Our server's
 /// other codes (`0x0002`, `0x0004`, `0x0005`, `0x1806`, `0x1809`, `0x181B`,
-/// `0x181D`, `0x1824`, `0x182D`, `0x1842`, `0x1864`, `0x1869`, `0x1C0D`) have none in
-/// the original either [F OpenVSRO, e404152d5].
+/// `0x181D`, `0x1824`, `0x182D`, `0x1842`, `0x1864`, `0x1869`, `0x18AB`, `0x1C0D`) have
+/// none in the original either [F OpenVSRO, e404152d5].
 const ITEM_OPERATION: &[ErrorRow] = &[
     ErrorRow {
         code: 0x0003,
@@ -314,6 +324,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Unable to buy from current level.",
     },
     ErrorRow {
+        code: 0x185A,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_CANT_HAVE_CART",
+        fallback: "Cannot unequip job equipment while summoning a transport.",
+    },
+    ErrorRow {
         code: 0x185B,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_WAIT_FOR_REUSE_DELAY",
@@ -374,6 +390,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "The selected item can be used only by a thief.",
     },
     ErrorRow {
+        code: 0x186B,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_CANT_OPERATE_REQUESTED_JOB_DURING_LOGOUT",
+        fallback: "Cannot be performed during logout countdown.",
+    },
+    ErrorRow {
         code: 0x186C,
         shown: Shown::Both,
         key: "UIIT_MSG_STRGERR_HIGHER_LEVEL_REQUIRED_TO_USE_THISITEM",
@@ -396,6 +418,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_ROBBER_CANT_PICK_HIS_ITEM",
         fallback: "Cannot obtain the items that you bought in the thief status.",
+    },
+    ErrorRow {
+        code: 0x1871,
+        shown: Shown::Notice,
+        key: "UIIT_MSG_CANNOT_BE_USED_ITEM_CART",
+        fallback: "Cannot use without a transport.",
     },
     ErrorRow {
         code: 0x1874,
@@ -438,6 +466,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_SKILL_USE_FAIL_OVERLAP",
         fallback: "The selected item cannot be used together or the skill is already in use.",
+    },
+    ErrorRow {
+        code: 0x1895,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_ROBBER_CANT_SUMMON_CART_IN_TOWN",
+        fallback: "A thief cannot recall transport in the town.",
     },
     ErrorRow {
         code: 0x189E,
@@ -488,16 +522,34 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Same type of summon items cannot be used.",
     },
     ErrorRow {
+        code: 0x18AA,
+        shown: Shown::Both,
+        key: "UIIT_MSG_SILKMALL_SOLDOUT_ITEM",
+        fallback: "Already sold out",
+    },
+    ErrorRow {
         code: 0x18AF,
         shown: Shown::Line,
         key: "UIIT_MSG_SPECIALTY_ERR_NOTSELL",
         fallback: "At the moment there is no selling of bargain priced special goods.",
     },
     ErrorRow {
+        code: 0x18B1,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COSPETERR_CANT_MOVETO_SUMITEM",
+        fallback: "The item cannot be stored in the pet's inventory.",
+    },
+    ErrorRow {
         code: 0x18B2,
         shown: Shown::Both,
         key: "UIIT_MSG_COSPETERR_CANT_MOVETO_CHEST2",
         fallback: "Summon item cannot be stored at storage because pet is summoned.",
+    },
+    ErrorRow {
+        code: 0x18B3,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COSPETERR_HGPFULL_NODRINK",
+        fallback: "HGP recovery potion cannot be used because the pet is not hungry.",
     },
     ErrorRow {
         code: 0x18B6,
@@ -748,6 +800,93 @@ pub const SKILL_NOT_ENOUGH_MP: u16 = 0x3004;
 pub const SKILL_WRONG_WEAPON: u16 = 0x300D;
 pub const SKILL_NO_TARGET: u16 = 0x3011;
 pub const SKILL_NOT_ENOUGH_HP: u16 = 0x3013;
+
+/// Category 5 — a skill is not learned, by 0xB0A1. The other codes of our server (`0x3401`,
+/// `0x3402`, `0x3405` to `0x340C`), which this client gives no cause for, have no text in the
+/// original either [F OpenVSRO, e404152d5].
+const SKILL_LEARN: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x3403,
+        shown: Shown::Line,
+        key: "UIIT_STT_SKILL_LEARN_STR_INSUFFICIENCY",
+        fallback: "Cannot learn the skill due to insufficient strength.",
+    },
+    ErrorRow {
+        code: 0x3404,
+        shown: Shown::Line,
+        key: "UIIT_STT_SKILL_LEARN_INT_INSUFFICIENCY",
+        fallback: "Cannot learn the skill due to insufficient intelligence.",
+    },
+    ErrorRow {
+        code: 0x340A,
+        shown: Shown::Line,
+        key: "UIIT_STT_SKILL_POINT_INSUFFICIENCY",
+        fallback: "You can't learn the current skill due to insufficient skill points.",
+    },
+];
+
+/// Category 7 — a mastery does not rise, by 0xB0A2 [F OpenVSRO, e404152d5].
+const MASTERY_LEARN: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x3802,
+        shown: Shown::Line,
+        key: "UIIT_STT_SKILL_POINT_INSUFFICIENCY_MASTERY",
+        fallback: "You can't learn mastery due to insufficient skill points.",
+    },
+    ErrorRow {
+        code: 0x3804,
+        shown: Shown::Line,
+        key: "UIIT_STT_SKILL_LEARN_MASTERY_LIMIT",
+        fallback: "Cannot learn it any longer due to mastery limit.",
+    },
+    ErrorRow {
+        code: 0x3805,
+        shown: Shown::Both,
+        key: "UIIT_STT_SKILL_LEARN_MASTERY_TOTAL_LIMIT",
+        fallback: "Cannot learn due to total mastery limit.",
+    },
+];
+
+/// Category 8 — a potion does not take a skill or a mastery back, by 0xB202 and 0xB203
+/// [F OpenVSRO, e404152d5].
+const SKILL_WITHDRAWAL: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x7801,
+        shown: Shown::Line,
+        key: "UIIT_MSG_WITHDRAW_SKILL_FAIL_NOT_LEARN",
+        fallback: "Cannot withdraw the skill that you have not yet learned.",
+    },
+    ErrorRow {
+        code: 0x7802,
+        shown: Shown::Line,
+        key: "UIIT_MSG_WITHDRAW_SKILL_FAIL_INVALID_LEVEL",
+        fallback: "Cannot withdraw the skill because your current skill level is lower than the requested skill level.",
+    },
+    ErrorRow {
+        code: 0x7803,
+        shown: Shown::Line,
+        key: "UIIT_MSG_WITHDRAW_SKILL_FAIL_UNKNOWN",
+        fallback: "Cannot withdraw the skill due to an unknown error.",
+    },
+    ErrorRow {
+        code: 0x7804,
+        shown: Shown::Line,
+        key: "UIIT_MSG_WITHDRAW_SKILL_FAIL_NOT_ENOUGH_GOLD",
+        fallback: "Cannot withdraw the skill due to insufficient gold.",
+    },
+    ErrorRow {
+        code: 0x7805,
+        shown: Shown::Line,
+        key: "UIIT_MSG_WITHDRAW_SKILL_FAIL_NOT_ENOUGH_POTION",
+        fallback: "Cannot withdraw the skill due to insufficient liquid of refreshment.",
+    },
+    ErrorRow {
+        code: 0x7806,
+        shown: Shown::Line,
+        key: "UIIT_MSG_WITHDRAW_SKILL_FAIL_DEPENDANCY_LIMIT",
+        fallback: "Cannot withdraw the skill because it is required by other skill.",
+    },
+];
 
 const NO_LONGER_THE_SAME: &str =
     "Purchase has failed because search result and current item data does not match.";
@@ -1235,6 +1374,42 @@ const PET: &[ErrorRow] = &[
 /// with a character that none may have.
 pub const PET_NAME_NOT_ALLOWED: u16 = 0x440E;
 
+/// Category 14: a horse or a transport that the character does not get on, by 0xB0CB. Our
+/// server's other codes (2, 3 and 5) have no text in the original either [F OpenVSRO,
+/// e404152d5].
+const RIDE: &[ErrorRow] = &[
+    ErrorRow {
+        code: 4,
+        shown: Shown::Line,
+        key: "UIIT_MSG_CMSERR_TOO_FAR",
+        fallback: "Cannot board because you are too far from the transport to move or transport.",
+    },
+    ErrorRow {
+        code: 7,
+        shown: Shown::Line,
+        key: "UIIT_MSG_CMSERR_ITS_NOT_MY_COS_OBJ",
+        fallback: "Cannot command other's transport to move or transport.",
+    },
+    ErrorRow {
+        code: 8,
+        shown: Shown::Line,
+        key: "UIIT_MSG_CMSERR_CANT_RIDE_ON_IT",
+        fallback: "Unable to board.",
+    },
+    ErrorRow {
+        code: 0xA,
+        shown: Shown::Line,
+        key: "UIIT_MSG_CMSERR_HUNTER_CANT_RIDE_CART",
+        fallback: "Only trader or thief can board a transport.",
+    },
+    ErrorRow {
+        code: 0xB,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COS_CAN_NOT_RIDE_BATTLE",
+        fallback: "Cannot board a transport for 20 seconds after the end of combat.",
+    },
+];
+
 /// Category 20 — a letter refused, by a failed 0xB309 or by the write window
 /// itself. The original tells the sender of a full mailbox in words meant for
 /// its owner, and has no text for a letter without a receiver
@@ -1295,9 +1470,9 @@ const CAPE: &[ErrorRow] = &[
     },
 ];
 
-/// Category 24 — what the master of a job guild refuses, by 0xB0E1, 0xB0E2, 0xB0E3 and
-/// 0xB0E6. Our server's `OTHER_GUILD` and `NO_JOB`, which this client never asks for,
-/// have no text in the original either [F OpenVSRO, e404152d5].
+/// Category 24 — what the master of a job guild refuses, by 0xB0E1, 0xB0E2, 0xB0E3, 0xB0E5
+/// and 0xB0E6. Our server's `OTHER_GUILD`, `NO_JOB` and `NO_REWARD`, which this client never
+/// asks for, have no text in the original either [F OpenVSRO, e404152d5].
 const JOB: &[ErrorRow] = &[
     ErrorRow {
         code: job_error::NOT_NEAR,
@@ -1519,6 +1694,12 @@ const ACADEMY: &[ErrorRow] = &[
         fallback: "You have no notes.",
     },
     ErrorRow {
+        code: 0x681A,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_GRADUATION_LEVER",
+        fallback: "Your level does not meet the required level for graduation.",
+    },
+    ErrorRow {
         code: 0x681C,
         shown: Shown::Line,
         key: "UIIT_MSG_TC_ERROR_NOT_OPEN_7D",
@@ -1555,10 +1736,40 @@ const ACADEMY: &[ErrorRow] = &[
         fallback: "Leaving the Academy is not allowed for 24 hours after registration.",
     },
     ErrorRow {
+        code: 0x6822,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_POSIBLE_41L",
+        fallback: "Forced graduation is possible from level 41.",
+    },
+    ErrorRow {
         code: 0x6828,
         shown: Shown::Line,
         key: "UIIT_MSG_TC_ERROR_STUDENT_COUNT_OVER",
         fallback: "You have exceeded maximum number of Apprentice.",
+    },
+];
+
+/// Category 32: a smith does not give a costume a magic option (0x34AA), or the client did not
+/// ask. The other codes of our server (`0x0002`, `0x0003`, `0x0009`), for what the window never
+/// asks, have no text in the original either [F OpenVSRO, e404152d5].
+const MAGIC_OPTION: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x0006,
+        shown: Shown::Line,
+        key: "UIIT_MSG_AVATAR_MAGICOPTION_ADD_ERORR",
+        fallback: "Additional magic options cannot be granted.",
+    },
+    ErrorRow {
+        code: 0x0008,
+        shown: Shown::Line,
+        key: "UIIT_STT_AVATAR_MAGICOPTION_ONLY_AVATAR",
+        fallback: "Granting of magic option is only possible on avatar items.",
+    },
+    ErrorRow {
+        code: 0x000A,
+        shown: Shown::Line,
+        key: "UIIT_STT_AVATAR_MAGICOPTION_WRONG",
+        fallback: "Incorrect magic option.",
     },
 ];
 

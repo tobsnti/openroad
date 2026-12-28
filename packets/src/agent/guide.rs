@@ -1,4 +1,4 @@
-//! Game-guide flag packets (`0x70EA`), the client's own "I have seen this
+//! Game-guide flag packets (`0x70EA`, `0xB0EA`), the client's own "I have seen this
 //! topic" marks.
 //!
 //! Named for what the client's handler does with the word, not for a
@@ -73,14 +73,10 @@ use sro_macro_derive::*;
 /// — bit 6 fourteen times in one session. The repetition we had recorded as a
 /// trait of the opcode was a retry against our own silence.
 ///
-/// **Which bit means which topic is `[U]`.** The caller decides the mask, and
-/// `0081eda0` has **no caller in this binary** at all: zero direct `E8` calls,
-/// the address appears nowhere as a 4-byte constant (so no vtable), and the one
-/// `E9` candidate lands mid-instruction — measured against a positive control
-/// of 345 and 816 callers for two neighbours in the same body. That route is
-/// closed, not merely incomplete. Three outside projects do name the bits, but
-/// they are licence-classed read-only for us and no bit is named here on their
-/// word alone.
+/// **Bit n stands for the topic 50001 + n of the help book** [V PK2, `gameguidedata.txt`], one
+/// of 28 hints for new players in the chapter 50000. When each of them comes stands in
+/// `eventguidedata.txt`. The bits of a fresh character fit that: the welcome, the minimap, how
+/// to fight and how to recover.
 ///
 /// The server in the older capture sessions is **skrillax**, and in the 2026-10
 /// ones our own stub — neither is vanilla, so only the **c2s** half proves
@@ -90,9 +86,21 @@ use sro_macro_derive::*;
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct GameGuideFlagRequest {
     /// One 64-bit word with exactly one bit set in every captured frame; nine
-    /// bits observed and the upper half zero in all 177. Raw rather than a
-    /// named enum because a name would have to name the bits.
+    /// bits observed and the upper half zero in all 177. Raw, for the hints
+    /// have their names in the client's tables.
     pub flags: u64,
+}
+
+/// 0xB0EA — server → client. The client takes the bits for hints that the character has seen,
+/// and shows the one of the highest bit [F OpenVSRO, e404152d5].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub enum GameGuideFlagResponse {
+    #[sro_packet(value = 1)]
+    Seen { flags: u64 },
+    /// With the code 0x5C01 for a character without the quest that the original keeps the bits
+    /// in. Our server never sends it.
+    #[sro_packet(value = 2)]
+    Refused { code: u16 },
 }
 
 impl GameGuideFlagRequest {
@@ -114,6 +122,7 @@ mod tests {
     use std::io::Cursor;
 
     use super::*;
+    use crate::agent::both_ways;
     use bytes::Bytes;
 
     /// Every captured single-bit form, decoded and re-encoded. Pinned as a
@@ -171,5 +180,16 @@ mod tests {
         };
         assert_eq!(two_bits.single_bit(), None);
         assert_eq!(two_bits.byte_size(), 8);
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn the_answer_has_the_bits_or_a_code() {
+        let seen = GameGuideFlagResponse::Seen { flags: 1 << 8 };
+        both_ways(seen, &[1, 0, 1, 0, 0, 0, 0, 0, 0]);
+        both_ways(
+            GameGuideFlagResponse::Refused { code: 0x5C01 },
+            &[2, 1, 0x5C],
+        );
     }
 }

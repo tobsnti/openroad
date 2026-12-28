@@ -56,6 +56,7 @@ use crate::plugins::effects::{rare, EffectCommandsExt};
 use crate::plugins::environment::TimeOfDay;
 use crate::plugins::error_text::Refusal;
 use crate::plugins::foes::WornSuit;
+use crate::plugins::hud::death::PlayerDeath;
 use crate::plugins::hud::layer;
 use crate::plugins::map::objects::ComingModels;
 use crate::plugins::map::terrain::{RegionUnloading, Terrain, TerrainLoadState};
@@ -79,7 +80,7 @@ use crate::plugins::textdata::{Tables, TextdataResolver};
 use crate::plugins::world_origin::{set_dungeon_origin, set_world_origin, WorldOrigin};
 use crate::scenes::ground_item;
 use crate::scenes::intro_v2::character_select::{JoiningCharacter, PendingWorldJoin};
-use crate::scenes::loading_screen::{spawn_loading_surface, LoadingProgress};
+use crate::scenes::loading_screen::{spawn_loading_surface, Journey, LoadingProgress};
 use crate::scenes::robber::dress;
 use crate::scenes::world_scene::{preload_starting_area, set_origin_to_spawn_point, SpawnPoints};
 use crate::scenes::SceneState;
@@ -148,9 +149,7 @@ impl Plugin for GameScenePlugin {
                     on_character_data_end,
                     on_teleport_response,
                     on_game_reset,
-                    spawn_game_loading_overlay
-                        .run_if(on_message::<GameReset>)
-                        .run_if(not(any_with_component::<GameLoadingOverlay>)),
+                    spawn_teleport_overlay.run_if(not(any_with_component::<GameLoadingOverlay>)),
                     on_group_spawn,
                     on_single_spawn,
                     mark_item_drops_no_shadow,
@@ -398,22 +397,48 @@ fn setup_fog(
     }
 }
 
-/// Fullscreen loading overlay of a world entry or a teleport, drawn on top of
-/// the 3d scene by the persistent 2d UI camera (see `ui::setup_cameras`),
-/// reusing the vanilla loading artwork.
-/// Torn down by `dismiss_loading_overlay_when_ready` once the world is ready.
+/// The overlay while the character comes into the game.
 fn spawn_game_loading_overlay(
-    mut commands: Commands,
+    commands: Commands,
     asset_server: Res<AssetServer>,
-    cam_query: Query<Entity, With<Camera2d>>,
+    cameras: Query<Entity, With<Camera2d>>,
 ) {
-    let Some(camera) = cam_query.iter().next() else {
+    spawn_overlay(commands, &asset_server, cameras, Journey::Login);
+}
+
+/// The overlay while it goes to another place (0x34B5). It is still dead if it gets up there.
+fn spawn_teleport_overlay(
+    mut resets: MessageReader<GameReset>,
+    death: Res<PlayerDeath>,
+    commands: Commands,
+    asset_server: Res<AssetServer>,
+    cameras: Query<Entity, With<Camera2d>>,
+) {
+    let Some(reset) = resets.read().last() else {
+        return;
+    };
+    let journey = match death.dead {
+        true => Journey::Revival,
+        false => Journey::To(reset.region),
+    };
+    spawn_overlay(commands, &asset_server, cameras, journey);
+}
+
+/// Fullscreen loading overlay, drawn on top of the 3d scene by the persistent
+/// 2d UI camera (see `ui::setup_cameras`), reusing the vanilla loading artwork.
+/// Torn down by `dismiss_loading_overlay_when_ready` once the world is ready.
+fn spawn_overlay(
+    mut commands: Commands,
+    asset_server: &AssetServer,
+    cameras: Query<Entity, With<Camera2d>>,
+    journey: Journey,
+) {
+    let Some(camera) = cameras.iter().next() else {
         warn!("no 2d camera found for the game loading overlay");
         return;
     };
 
-    let background: Handle<Image> =
-        asset_server.load("media://interface/loading/loading_default.ddj");
+    let background: Handle<Image> = asset_server.load(journey.picture());
 
     commands
         .spawn((
@@ -440,7 +465,7 @@ fn spawn_game_loading_overlay(
             // both to the window distorts them (`loading_screen::DESIGN_ASPECT`).
             // With the gauge: `dismiss_loading_overlay_when_ready` reports the
             // world-entry readiness into it.
-            spawn_loading_surface(parent, &asset_server, background, true);
+            spawn_loading_surface(parent, asset_server, background, true);
         });
 }
 
@@ -577,11 +602,6 @@ fn dismiss_loading_overlay_when_ready(
             commands.entity(entity).despawn();
         }
     }
-}
-
-/// Day-cycle fraction (0.0 = midnight, 0.5 = noon) for a server clock time.
-fn time_of_day_fraction(hour: u8, minute: u8) -> f32 {
-    ((hour as f32 + minute as f32 / 60.0) / 24.0).clamp(0.0, 1.0)
 }
 
 /// Convert a server spawn position (region + region-local x/y/z) to render
@@ -980,7 +1000,7 @@ fn on_celestial_position(
             commands.entity(entity).insert(NetworkId(msg.unique_id));
         }
         if let Some(tod) = tod.as_mut() {
-            tod.t = time_of_day_fraction(msg.hour, msg.minute);
+            tod.set_clock(msg.day, msg.hour, msg.minute);
         }
     }
 }
@@ -990,7 +1010,7 @@ fn on_celestial_update(mut reader: MessageReader<CelestialUpdate>, tod: Option<R
     let mut tod = tod;
     for msg in reader.read() {
         if let Some(tod) = tod.as_mut() {
-            tod.t = time_of_day_fraction(msg.hour, msg.minute);
+            tod.set_clock(msg.day, msg.hour, msg.minute);
         }
     }
 }

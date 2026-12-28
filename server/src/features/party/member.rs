@@ -9,9 +9,10 @@ use packets::agent::party::{
 use packets::region::is_dungeon;
 
 use crate::boosts::Boosts;
+use crate::layer::Layer;
 use crate::store::{Character, Position};
 use crate::values::maxima;
-use crate::world::{Player, WORLD_AND_LAYER};
+use crate::world::Player;
 
 /// A member's job type: 4, none [F OpenVSRO, 3fd41c714] [V capture, peer vSRO].
 const NO_JOB: u8 = 4;
@@ -147,6 +148,7 @@ fn masteries(c: &Character) -> [u32; 2] {
 /// A place in its region, truncated.
 #[derive(Clone, Copy)]
 struct Place {
+    layer: Layer,
     region: u16,
     x: i32,
     y: i32,
@@ -157,6 +159,7 @@ impl Place {
     fn of(p: Position) -> Self {
         let (x, y, z) = (p.x as i32, p.y as i32, p.z as i32);
         Self {
+            layer: p.layer,
             region: p.region,
             x,
             y,
@@ -165,14 +168,15 @@ impl Place {
     }
 
     /// The block of 320 by 320 units it lies in.
-    fn block(self) -> (u16, i32, i32) {
-        (self.region, self.x.div_euclid(320), self.z.div_euclid(320))
+    fn block(self) -> (Layer, u16, i32, i32) {
+        let (x, z) = (self.x.div_euclid(320), self.z.div_euclid(320));
+        (self.layer, self.region, x, z)
     }
 
     /// In the overworld three u16, where a height below 0 wraps (-33 is
     /// 65503), in a dungeon three i32.
     fn write(self, record: &mut PartyMemberCore) {
-        let Self { region, x, y, z } = self;
+        let (region, x, y, z) = (self.region, self.x, self.y, self.z);
         record.region = Some(region);
         if is_dungeon(region) {
             record.position_dungeon = Some(PartyPositionDungeon { x, y, z });
@@ -180,6 +184,6 @@ impl Place {
             let (x, y, z) = (x as u16, y as u16, z as u16);
             record.position_world = Some(PartyPositionWorld { x, y, z });
         }
-        record.position_tail = Some(WORLD_AND_LAYER);
+        record.position_tail = Some(self.layer.told());
     }
 }

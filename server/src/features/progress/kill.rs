@@ -8,7 +8,7 @@
 //! vSRO]. The frame names the monster as the origin (142 of 142 EXP frames
 //! after a kill) [V capture, peer vSRO].
 
-use super::level::gain;
+use super::level::gain_with;
 use crate::features::combat::api as combat;
 use crate::refdata::MonsterRef;
 use crate::registrar::Registrar;
@@ -56,7 +56,8 @@ pub(crate) fn shares(world: &World, uid: u32) -> Vec<Share> {
     shares
 }
 
-/// Monster `uid` died: who has a share in it gains its EXP and SP-EXP.
+/// Monster `uid` died: who has a share in it gains its EXP and SP-EXP, and what the
+/// modules add ([`World::kill_bonus`]).
 fn killed(world: &mut World, uid: u32) {
     let Some(data) = world.monster(uid).map(|monster| monster.data) else {
         return;
@@ -68,15 +69,16 @@ fn killed(world: &mut World, uid: u32) {
         };
         let mob_exp = world.refdata().levels().mob_exp(c.level).unwrap_or(0);
         let (exp, sp_exp) = exp_and_sp(&data, share.damage, c.level, &c.masteries, mob_exp);
-        let factor = share.factor;
-        gains.push((share.uid, times(exp, factor), times(sp_exp, factor)));
+        let gain = [exp, sp_exp].map(|gain| times(gain, share.factor));
+        gains.push((share, gain));
     }
     // Only now, for a level-up would change the shares of the others.
-    for (gainer, exp, sp_exp) in gains {
-        if world.hunters(gainer).len() > 1 {
-            combat::engage(world, gainer);
+    for (share, [exp, sp_exp]) in gains {
+        if world.hunters(share.uid).len() > 1 {
+            combat::engage(world, share.uid);
         }
-        gain(world, gainer, uid, exp, sp_exp);
+        let bonus = world.kill_bonus(share.uid, share.damage);
+        gain_with(world, share.uid, uid, exp, sp_exp, bonus);
     }
 }
 

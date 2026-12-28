@@ -17,6 +17,7 @@ use packets::agent::prelude::{
     MovementResponse, SingleEntityDespawn,
 };
 use packets::judge::Verdict;
+use packets::login::BanInfo;
 use packets::Packet;
 use rand_core::{OsRng, RngCore};
 
@@ -51,6 +52,9 @@ pub enum Reason {
     NotHandled,
     /// The state of the session's character forbids it ([`crate::filter`]).
     Forbidden,
+    /// A module keeps the character from it, and its client was told
+    /// ([`Registrar::bars_request`]).
+    Barred,
 }
 
 /// What happened that the wire does not show.
@@ -138,6 +142,15 @@ pub(crate) struct Ticket {
     pub username: String,
 }
 
+/// Why an account is not let in ([`World::admit`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum NotAdmitted {
+    /// It is in the world ([`World::connected`]).
+    Connected,
+    /// Why and until when a module keeps it out ([`Registrar::bars_login`]).
+    Banned(BanInfo),
+}
+
 struct Session {
     phase: Phase,
     outbox: Outbox,
@@ -154,11 +167,6 @@ struct Session {
 /// to 0.4 s after its gateway login [V capture, original client]. A session
 /// that has not logged in after 30 s is gone, and its connection is closed.
 const LOGIN_STEPS: u64 = 30 * STEPS_PER_SECOND;
-
-/// The u32 behind the position of a party's or an academy's member: 0x00010001 in every
-/// captured record of a party [V capture, peer vSRO], the world and the layer the member is
-/// in [F OpenVSRO, 3fd41c714]. This server has one of each.
-pub(crate) const WORLD_AND_LAYER: u32 = 0x0001_0001;
 
 pub struct World {
     registrar: Arc<Registrar>,
@@ -268,13 +276,7 @@ impl World {
             .iter()
             .filter_map(|(owner, building)| {
                 let (region, at) = building.place?;
-                let position = Position {
-                    region,
-                    x: at.x,
-                    y: at.y,
-                    z: at.z,
-                    heading: 0,
-                };
+                let position = Position::at(region, at.x, at.y, at.z);
                 Some((u32::try_from(*owner).ok()?, position))
             })
             .collect();
@@ -536,11 +538,13 @@ impl World {
     }
 
     /// Let `account` in after the gateway checked its password: the returned
-    /// token is good for one login as `username`. `None` while the account is
-    /// in the world ([`World::connected`]).
-    pub fn admit(&mut self, account: AccountId, username: &str) -> Option<u32> {
+    /// token is good for one login as `username`.
+    pub fn admit(&mut self, account: AccountId, username: &str) -> Result<u32, NotAdmitted> {
+        if let Some(ban) = self.login_barred(account) {
+            return Err(NotAdmitted::Banned(ban));
+        }
         if self.connected(account) {
-            return None;
+            return Err(NotAdmitted::Connected);
         }
         let ticket = Ticket {
             account,
@@ -550,7 +554,7 @@ impl World {
             let token = OsRng.next_u32();
             if let Entry::Vacant(slot) = self.tickets.entry(token) {
                 slot.insert(ticket);
-                return Some(token);
+                return Ok(token);
             }
         }
     }
@@ -1108,7 +1112,12 @@ impl World {
     /// has logged out still has its character here until then.
     pub(crate) fn connected(&self, account: AccountId) -> bool {
         let loading = |s: &Session| s.phase == Phase::Loading(account);
-        self.saving.holds(account) || self.sessions.values().any(loading)
+        self.session_on(account).is_some() || self.sessions.values().any(loading)
+    }
+
+    /// The session that is logged in to `account`. For the penalties.
+    pub(crate) fn session_on(&self, account: AccountId) -> Option<SessionId> {
+        self.saving.holder(account)
     }
 
     pub(crate) fn refdata(&self) -> &RefData {

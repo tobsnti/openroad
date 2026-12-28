@@ -29,6 +29,7 @@ pub(super) fn register(r: &mut Registrar) {
     ];
     r.persist::<Guilds>("guild", steps);
     r.guilds(|world, uid| Some(guild_of(world, uid)?.0), shown);
+    r.guild_name(name_of);
 }
 
 /// The guilds by their number.
@@ -105,9 +106,8 @@ fn shown(world: &World, number: u32) -> Option<KnownGuild<'_>> {
     })
 }
 
-/// The name of the guild the character is in, empty without one. `character` is
-/// its id in the store.
-pub(crate) fn name_of(world: &World, character: u32) -> &str {
+/// For [`Registrar::guild_name`]. `character` is its id in the store.
+fn name_of(world: &World, character: u32) -> &str {
     let number = world.state::<Guilds>().of.get(&character);
     number.map_or("", |number| &guild(world, *number).name)
 }

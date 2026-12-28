@@ -9,10 +9,9 @@
 //! without a word; the original says no then, which our server does by itself.
 
 use bevy::input_focus::{FocusCause, InputFocus};
-use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::EditableText;
-use bevy::ui_widgets::{Activate, Button};
+use bevy::ui_widgets::Activate;
 
 use packets::agent::academy_match::{
     AcademyMatchCreationRequest, AcademyMatchEditedRequest, AcademyMatchForm,
@@ -23,6 +22,7 @@ use packets::agent::academy_match::{
 use super::model::{has_room, Entry, ANSWER_TIME};
 use crate::net::out::NetOut;
 use crate::plugins::error_text::Shown;
+use crate::plugins::hud::academy::circles::{spawn_circle, Picked};
 use crate::plugins::hud::community::page::is_european;
 use crate::plugins::hud::game_window::spawn_nine_slice;
 use crate::plugins::hud::modal_dialog::{plate_node, Area, BoxBuilder, BoxButton, BoxPlan};
@@ -73,8 +73,6 @@ const LONGEST_TITLE: usize = 50;
 
 const FRAME_DIR: &str = "media://interface/frame/frame_msg_";
 const GROUND_DDJ: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_e.ddj";
-const CIRCLE_DDJ: &str = "media://interface/ifcommon/com_radiobutton_off.ddj";
-const PICKED_DDJ: &str = "media://interface/ifcommon/com_radiobutton_on.ddj";
 
 const JOIN: BoxPlan = BoxPlan {
     size: (360.0, 215.0),
@@ -104,17 +102,12 @@ const GUARDIANS_FULL: Row = Row(
     "You have exceeded maximum number of Assistants Guardian.",
 );
 
-/// On the box in which the leader writes.
+/// On the box in which the leader writes. It has [`Picked`] whom the entry looks for.
 #[derive(Component)]
 pub struct EntryBox {
     /// The entry to change, none for a new one.
     number: Option<u32>,
-    seeks: u8,
 }
-
-/// On the circle of those whom the entry can look for.
-#[derive(Component)]
-pub struct Circle(pub(super) u8);
 
 #[derive(Component)]
 pub struct TitleField;
@@ -129,18 +122,13 @@ pub struct JoinBox {
 
 /// Has the leader write a new entry, or change its `own`.
 pub fn open_entry_box(own: Option<&Entry>, boxes: &BoxBuilder, commands: &mut Commands) {
-    let root = EntryBox {
-        number: own.map(|own| own.number),
-        seeks: own.map_or(ACADEMY_SEEKS_APPRENTICES, |own| own.seeks),
-    };
+    let number = own.map(|own| own.number);
+    let seeks = own.map_or(ACADEMY_SEEKS_APPRENTICES, |own| own.seeks);
+    let root = (EntryBox { number }, Picked(seeks));
     boxes.open(commands, root, &ENTRY, on_entry_button, |plate| {
         plate.spawn((plate_node(SOUGHT_GROUND), BackgroundColor(Color::BLACK)));
         for (seeks, circle, words, key, english) in SOUGHT {
-            let art = boxes.art(circle, CIRCLE_DDJ);
-            plate
-                .spawn((Circle(seeks), art))
-                .insert((Button, Hovered::default(), Pickable::default()))
-                .observe(on_circle);
+            spawn_circle(plate, boxes, circle, seeks);
             let text = boxes.text(key, english);
             plate.spawn(boxes.label(words, text, Color::WHITE, Justify::Left));
         }
@@ -165,31 +153,10 @@ pub fn open_entry_box(own: Option<&Entry>, boxes: &BoxBuilder, commands: &mut Co
     });
 }
 
-fn on_circle(press: On<Activate>, circles: Query<&Circle>, mut entries: Query<&mut EntryBox>) {
-    if let (Ok(circle), Ok(mut entry)) = (circles.get(press.entity), entries.single_mut()) {
-        entry.seeks = circle.0;
-    }
-}
-
-/// Fills the circle of those whom the entry looks for.
-pub fn mark_circle(
-    entries: Query<&EntryBox, Changed<EntryBox>>,
-    mut circles: Query<(&Circle, &mut ImageNode)>,
-    asset_server: Res<AssetServer>,
-) {
-    let Ok(entry) = entries.single() else {
-        return;
-    };
-    for (circle, mut art) in &mut circles {
-        let is_picked = entry.seeks == circle.0;
-        art.image = asset_server.load(if is_picked { PICKED_DDJ } else { CIRCLE_DDJ });
-    }
-}
-
 /// An entry without a title leaves the box open. One for which there is no room closes it.
 fn on_entry_button(
     press: On<Activate>,
-    (buttons, entries): (Query<&BoxButton>, Query<&EntryBox>),
+    (buttons, entries): (Query<&BoxButton>, Query<(&EntryBox, &Picked)>),
     fields: Query<(Entity, &EditableText), With<TitleField>>,
     roster: Res<AcademyRoster>,
     out: NetOut,
@@ -201,7 +168,7 @@ fn on_entry_button(
         return;
     };
     let (entry, field) = (entries.get(root), fields.single());
-    if let (true, Ok(entry), Ok((field, typed)), Some(academy)) =
+    if let (true, Ok((entry, &Picked(seeks))), Ok((field, typed)), Some(academy)) =
         (confirms, entry, field, &roster.0)
     {
         let title = typed.value().to_string().trim().to_owned();
@@ -213,10 +180,10 @@ fn on_entry_button(
         let form = AcademyMatchForm {
             number: entry.number.unwrap_or_default(),
             academy_id: academy.academy_id,
-            seeks: entry.seeks,
+            seeks,
             title,
         };
-        match (has_room(&roster, entry.seeks), entry.number, entry.seeks) {
+        match (has_room(&roster, seeks), entry.number, seeks) {
             (true, None, _) => {
                 out.send(AcademyMatchCreationRequest { entry: form });
             }

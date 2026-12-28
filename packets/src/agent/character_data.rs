@@ -88,7 +88,8 @@ pub struct CharacterStats {
     pub unk_u32: u32,
     pub hp: u32,
     pub mp: u32,
-    pub auto_invest_exp: u8,
+    /// As in [`PlayerBytes`](crate::agent::entity_spawn::PlayerBytes).
+    pub name_flags: u8,
     pub daily_pk: u8,
     pub total_pk: u16,
     pub pk_penalty: u32,
@@ -688,7 +689,9 @@ pub struct JobInfo {
     pub job_type: u8,
     pub job_level: u8,
     pub job_exp: u32,
+    /// What the character earned for its job this week [V PK2, `UIIT_STT_JOBGUILD_MYCONTRIBUTE`].
     pub job_contribution: u32,
+    /// The gold the guild of a thief or a hunter owes it.
     pub job_reward: u32,
 }
 
@@ -754,6 +757,8 @@ pub struct PlayerExtras {
     #[sro_packet(when = "transport_flag == 1")]
     pub transport_id: Option<u32>,
     pub pvp_flag: u8,
+    /// The hints that the character has seen
+    /// ([`crate::agent::guide::GameGuideFlagRequest`]).
     pub guide_flag: u64,
     pub jid: u32,
     pub gm: bool,
@@ -769,7 +774,9 @@ pub struct PlayerExtras {
     pub auto_potion_delay: u8,
     #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub blocked_whispers: Vec<String>,
-    pub unk_u32: u32,
+    /// The game world it is in, in the low half, and which copy of it that is
+    /// [F OpenVSRO, e404152d5]: 0x00010001 in all 243 captured records.
+    pub world: u32,
     /// A count-prefixed list of `u32`: the original reads a `u8` count and that
     /// many four-byte values here `[V original handler]`; what they are is
     /// `[U]`. Read as one byte, a count of 0 — all 243 captured records — is
@@ -2708,7 +2715,7 @@ mod test {
         assert!(extras.gm);
         // The record's final field: proof the reader walked the whole extras
         // block instead of stopping somewhere inside it.
-        assert_eq!(extras.unk_u32, 0x0001_0001);
+        assert_eq!(extras.world, 0x0001_0001);
     }
 
     #[test]
@@ -3067,7 +3074,7 @@ mod test {
             auto_universal: 0,
             auto_potion_delay: 0,
             blocked_whispers: vec!["Spammer".to_string()],
-            unk_u32: 0x00010001,
+            world: 0x00010001,
             unk_list: vec![5, 6],
         };
         let bytes: bytes::Bytes = extras.clone().into();

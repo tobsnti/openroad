@@ -160,9 +160,10 @@ pub struct QuestMarkRemove {
 /// original's switch.
 pub const QUEST_UPDATE_ADD: u8 = 1;
 pub const QUEST_UPDATE_CHANGE: u8 = 2;
-/// The quest is over, done or failed. Kind 4 says that the player gave it up
-/// `[F OpenVSRO, e404152d5]`.
+/// The quest is over, done or failed.
 pub const QUEST_UPDATE_END: u8 = 3;
+/// The player gave the quest up `[F OpenVSRO, e404152d5]`.
+pub const QUEST_UPDATE_ABANDON: u8 = 4;
 
 /// 0x30D5 — server → client journal delta: a quest was added, changed or
 /// finished.
@@ -185,10 +186,10 @@ pub struct QuestJournalUpdate {
 }
 
 impl QuestJournalUpdate {
-    /// [`QUEST_UPDATE_END`] and 4 are one branch in the original: the quest leaves
-    /// the window and its id goes on the completed list `[V original handler]`.
+    /// Both are one branch in the original: the quest leaves the window and its id
+    /// goes on the completed list `[V original handler]`.
     pub fn removes_quest(&self) -> bool {
-        matches!(self.kind, 3 | 4)
+        matches!(self.kind, QUEST_UPDATE_END | QUEST_UPDATE_ABANDON)
     }
 }
 
@@ -316,9 +317,46 @@ pub enum QuestRewardResponse {
     Refused { code: u8 },
 }
 
+/// 0x70D9 — client → server: the player gives up `quest`, which it has taken.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct QuestAbandonRequest {
+    pub quest: u32,
+}
+
+/// 0xB0D9 — server → client: the answer to a [`QuestAbandonRequest`]. The original
+/// client reads the quest and does nothing with it: the quest leaves its journal
+/// with the [`QUEST_UPDATE_ABANDON`] that follows.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub enum QuestAbandonResponse {
+    #[sro_packet(value = 1)]
+    Abandoned { quest: u32 },
+    /// The original client has a text for [`ABANDON_TALKING`] and
+    /// [`ABANDON_NOT_ALLOWED`], and for 2, that the quest does not run, none.
+    #[sro_packet(value = 2)]
+    Refused { code: u8 },
+}
+
+/// The original client says that this quest cannot be given up. The original server
+/// never sends it.
+pub const ABANDON_NOT_ALLOWED: u8 = 4;
+/// The character talks to an NPC.
+pub const ABANDON_TALKING: u8 = 5;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture has one.
+    #[test]
+    fn a_quest_is_given_up() {
+        let wire = Bytes::from_static(b"\x05\0\0\0");
+        let request = QuestAbandonRequest::try_from(wire.clone()).unwrap();
+        assert_eq!(request.quest, 5);
+        let done = QuestAbandonResponse::Abandoned { quest: 5 };
+        assert_eq!(Bytes::from(done)[..], [&[1], &wire[..]].concat());
+        let refused = QuestAbandonResponse::Refused { code: 5 };
+        assert_eq!(&Bytes::from(refused)[..], [2, 5]);
+    }
 
     /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture has a menu.
     #[test]

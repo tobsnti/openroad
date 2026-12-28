@@ -290,8 +290,8 @@ fn apply_pet_exp_gain(level: u8, exp: u64, delta: i64, level_data: &ClientLevelD
 /// ignores ([`PetUpdatePayload::Unknown6`] and unrecognised types) are dropped
 /// deliberately rather than by omission.
 ///
-/// Note what is *not* here: the bag refresh (arm 2) needs the itemdata
-/// resolver, so it runs in [`apply_cos_bag_refresh`] where that resource is
+/// Note what is *not* here: a bag that gets more slots (arm 2) needs the itemdata
+/// resolver, so it runs in [`apply_cos_bag_growth`] where that resource is
 /// available.
 pub fn on_pet_update(
     mut reader: MessageReader<PetUpdate>,
@@ -350,11 +350,11 @@ pub fn on_pet_update(
     }
 }
 
-/// Apply `0x30C9` arm 2: the server replacing a pet's whole bag.
+/// Apply `0x30C9` arm 2: a bag has more slots, as a transport's when its owner rises.
 ///
 /// Separate from [`on_pet_update`] only because the item records are decoded
 /// against the loaded itemdata, the same split `0x30C8`'s body uses.
-pub fn apply_cos_bag_refresh(
+pub fn apply_cos_bag_growth(
     mut reader: MessageReader<PetUpdate>,
     tables: Res<Tables>,
     mut state: ResMut<CosState>,
@@ -374,8 +374,7 @@ pub fn apply_cos_bag_refresh(
         let Some(cos) = state.get_mut(msg.unique_id) else {
             continue;
         };
-        cos.body.inventory_size = *slot_capacity;
-        cos.body.items = items;
+        cos.widen_bag(*slot_capacity, items);
     }
 }
 
@@ -412,6 +411,15 @@ impl Cos {
     pub fn bag_put(&mut self, item: InventoryItem) {
         self.bag_take(item.slot);
         self.body.items.push(item);
+    }
+
+    /// The bag has `slots` slots from now on, with `new` in those that were not there
+    /// before [F OpenVSRO, e404152d5].
+    fn widen_bag(&mut self, slots: u8, new: Vec<InventoryItem>) {
+        self.body.inventory_size = slots;
+        for item in new {
+            self.bag_put(item);
+        }
     }
 
     /// Move a bag entry between two of the pet's own slots (op 16). As in a chest, two
@@ -763,6 +771,15 @@ mod test {
         cos.bag_move(7, 1, 1, &items);
         assert_eq!(cos.body.items.len(), 2);
         assert!(cos.bag_get(1).is_none());
+    }
+
+    #[test]
+    fn a_wider_bag_keeps_what_lies_in_it() {
+        let mut cos = pick_pet(vec![bag_item(0, 11)]);
+        cos.widen_bag(12, vec![bag_item(9, 22)]);
+        assert_eq!(cos.body.inventory_size, 12);
+        assert_eq!(cos.bag_get(0).map(|item| item.ref_id), Some(11));
+        assert_eq!(cos.bag_get(9).map(|item| item.ref_id), Some(22));
     }
 
     /// Of a stack as much goes onto another one as that has room for.

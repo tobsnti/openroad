@@ -254,6 +254,7 @@ fn come_up(world: &mut World, uid: u32, item: Item) {
         hp,
         hgp: pet.hgp,
         spared_until: world.steps() + SPARED,
+        hurt_by: 0,
         position: place.unwrap_or_else(|wall| wall),
         walk: None,
         speed: data.run_speed,
