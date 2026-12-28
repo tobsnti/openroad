@@ -9,7 +9,7 @@ use packets::agent::ingame::CharacterDied;
 use super::{are_enemies, between, end};
 use crate::features::guild::roster::{guild_mut, guild_of, player, tell, Guilds};
 use crate::outfit::in_suit;
-use crate::registrar::Registrar;
+use crate::registrar::{Death, Registrar};
 use crate::sight;
 use crate::world::World;
 
@@ -26,10 +26,11 @@ fn foes(world: &World, a: u32, b: u32) -> bool {
     both.is_some_and(|(a, b)| are_enemies(world, a, b))
 }
 
-/// The character `by` killed the character `uid`, which counts with the level its death
-/// left it. In the original a killed companion counts as its owner, with its own level.
-fn killed(world: &mut World, uid: u32, by: u32, cause: u8) {
-    if cause != CharacterDied::GUILD_WAR {
+/// Who killed a character of a guild at war with its own brings that points. In the original
+/// a killed companion counts as its owner, with its own level.
+fn killed(world: &mut World, death: Death) {
+    let Death { uid, by, .. } = death;
+    if death.cause != CharacterDied::GUILD_WAR {
         return;
     }
     let sides = guild_of(world, by).zip(guild_of(world, uid));
@@ -39,8 +40,7 @@ fn killed(world: &mut World, uid: u32, by: u32, cause: u8) {
     let Some(war_id) = between(world, winner.0, loser.0) else {
         return;
     };
-    let level = |uid| player(world, uid).character.level;
-    let points = worth(level(uid), level(by));
+    let points = worth(death.level, player(world, by).character.level);
     let (killer, victim) = (names(world, by), names(world, uid));
 
     let member = &mut guild_mut(world, winner.0).members[winner.1];
