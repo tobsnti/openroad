@@ -410,6 +410,21 @@ mod tests {
         assert!(!is_open(&mut app, WindowId("party")));
     }
 
+    /// A feature's plugin may add its window before the window service is
+    /// built; the service keeps it registered.
+    #[test]
+    fn a_window_added_before_the_service_stays_registered() {
+        let mut app = App::new();
+        app.add_window::<Trade>()
+            .add_plugins(WindowServicePlugin::<NoStrings>::default());
+        open(&mut app, |w| w.open(Trade::ID));
+        let is_open = app
+            .world_mut()
+            .run_system_once(|windows: Windows| windows.is_open(Trade::ID))
+            .unwrap();
+        assert!(is_open);
+    }
+
     /// A built window goes when it is closed.
     #[test]
     fn closing_despawns_the_root() {
