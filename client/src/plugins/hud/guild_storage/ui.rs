@@ -35,10 +35,11 @@ use packets::agent::prelude::{
     InventoryOperationRequest, StorageMoveRequest, StoragePutRequest, StorageTakeRequest,
 };
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::Carried;
-use crate::plugins::hud::game_window::{self, abs_node};
+use crate::plugins::hud::game_window::{self, abs_node, text_line};
 use crate::plugins::hud::guild_storage::model::GuildStorageState;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{DragGhost, InventoryRoot};
@@ -227,11 +228,8 @@ pub fn sync_guild_storage_window(
                     .get_or("UIIT_STT_DEPOSITTEDITEM", "Deposit Items")
                     .to_string(),
             ),
-            text_font(8.0),
             TextColor(NAME_COLOR),
-            TextLayout::justify(Justify::Center),
-            abs_node((9.0, 18.0, 216.0, 14.0), s),
-            Pickable::IGNORE,
+            text_line(&fonts, 0, Justify::Center, (9.0, 18.0, 216.0, 14.0)),
         ));
 
         content
@@ -300,7 +298,7 @@ pub fn sync_guild_storage_window(
                         if opt_level > 0 {
                             slot.spawn((
                                 Text::new(format!("+{opt_level}")),
-                                text_font(7.0),
+                                text_font(font_index_px(1)),
                                 TextColor(PRICE_COLOR),
                                 Node {
                                     position_type: PositionType::Absolute,
@@ -363,11 +361,13 @@ pub fn sync_guild_storage_window(
         }
         content.spawn((
             Text::new(format!("{}", state.active_page + 1)),
-            text_font(8.0),
             TextColor(Color::srgb(0.85, 0.85, 0.85)),
-            TextLayout::justify(Justify::Center),
-            abs_node((SPIN_RECT.0 + 16.0, SPIN_RECT.1 + 2.0, 18.0, 12.0), s),
-            Pickable::IGNORE,
+            text_line(
+                &fonts,
+                0,
+                Justify::Center,
+                (SPIN_RECT.0 + 16.0, SPIN_RECT.1 + 2.0, 18.0, 12.0),
+            ),
         ));
 
         // the guild account's gold (0x3253's `u64`)
@@ -749,25 +749,13 @@ struct GuildMoneyButton;
 
 /// Publish the hovered guild item for the shared item tooltip, the same way
 /// the personal warehouse does — one resource, one tooltip, two windows.
-/// Suppressed while something is on the cursor: a tooltip under a carried
-/// icon describes the slot the player is about to cover.
 pub fn track_guild_storage_hover(
     state: Res<GuildStorageState>,
     cells: Query<(&GuildStorageSlotCell, &Hovered)>,
-    carry: Res<GuildStorageCarry>,
-    inv_state: Res<InventoryState>,
     mut tooltip: HoverTeller,
 ) {
-    let carrying = carry.0.is_some() || inv_state.drag.is_some();
-    let item = (!carrying)
-        .then(|| {
-            cells
-                .iter()
-                .find(|(_, hovered)| hovered.get())
-                .and_then(|(cell, _)| state.items.get(wire_slot(&state, cell.cell)))
-        })
-        .flatten();
-    tooltip.tell(item);
+    let pointed = cells.iter().find(|(_, hovered)| hovered.get());
+    tooltip.tell(pointed.and_then(|(cell, _)| state.items.get(wire_slot(&state, cell.cell))));
 }
 
 /// OnExit cleanup — the window and the mirrored contents both go, so a second

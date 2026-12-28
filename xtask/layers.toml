@@ -76,6 +76,11 @@ ebene = 3
 bevy_frei = true
 
 [[crate]]
+name = "swarm"
+ebene = 3
+bevy_frei = true
+
+[[crate]]
 name = "launcher"
 ebene = 3
 

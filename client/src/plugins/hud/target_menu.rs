@@ -45,6 +45,9 @@ use packets::agent::prelude::{
 };
 
 use crate::assets::FontAssets;
+use crate::core::context::{
+    ContextAppExt, ContextChosen, ContextEntries, ContextEntry, TargetKind,
+};
 use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::cursor::pointer_over_ui;
@@ -109,6 +112,26 @@ impl TargetAction {
         }
     }
 
+    /// Its context-menu entry: the id its choice comes back under, and its place.
+    fn entry(self, place: usize) -> ContextEntry {
+        ContextEntry {
+            id: self.id(),
+            label: self.label(),
+            target: TargetKind::Player,
+            order: place as u16 * 10,
+        }
+    }
+
+    fn id(self) -> &'static str {
+        match self {
+            TargetAction::Whisper => "target.whisper",
+            TargetAction::Exchange => "target.exchange",
+            TargetAction::AddFriend => "target.add_friend",
+            TargetAction::InviteParty => "target.invite_party",
+            TargetAction::Trace => "target.trace",
+        }
+    }
+
     /// The descriptor's control id — documentation only, never an ordering key.
     pub fn original_id(self) -> u32 {
         match self {
@@ -150,6 +173,7 @@ pub fn open_target_menu(
     ui_nodes: Query<(), With<Node>>,
     selected: Res<SelectedEntity>,
     remotes: Query<&RemoteEntity>,
+    entries: Res<ContextEntries>,
     tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
@@ -192,10 +216,11 @@ pub fn open_target_menu(
         return;
     };
 
-    let items: Vec<ContextMenuItem> = TargetAction::ORDER
+    let items: Vec<ContextMenuItem> = entries
+        .for_target(TargetKind::Player)
         .iter()
-        .map(|action| {
-            let (key, fallback) = action.label();
+        .map(|entry| {
+            let (key, fallback) = entry.label;
             ContextMenuItem {
                 label: ui_strings.get_or(key, fallback).to_string(),
                 enabled: true,
@@ -220,14 +245,16 @@ pub fn open_target_menu(
     *owner = ContextMenuOwner::Target;
 }
 
-/// Fire the picked row's action and close the menu.
+/// Send the picked row to its owner as [`ContextChosen`] and close the menu.
+#[allow(clippy::too_many_arguments)]
 pub fn activate_target_menu_row(
     buttons: Res<ButtonInput<MouseButton>>,
     rows: Query<(&ContextMenuRow, &Hovered)>,
     open: Query<Entity, With<ContextMenuRoot>>,
+    entries: Res<ContextEntries>,
     mut target: ResMut<TargetMenuTarget>,
     mut owner: ResMut<ContextMenuOwner>,
-    mut actions: MessageWriter<TargetMenuAction>,
+    mut chosen: MessageWriter<ContextChosen>,
     mut commands: Commands,
 ) {
     if !buttons.just_released(MouseButton::Left) {
@@ -237,19 +264,37 @@ pub fn activate_target_menu_row(
         return;
     }
     let Some(entity) = target.0 else { return };
+    let shown = entries.for_target(TargetKind::Player);
     let picked = rows
         .iter()
         .find(|(_, hovered)| hovered.get())
-        .and_then(|(row, _)| TargetAction::ORDER.get(row.0).copied());
-    if let Some(action) = picked {
-        actions.write(TargetMenuAction {
+        .and_then(|(row, _)| shown.get(row.0));
+    if let Some(entry) = picked {
+        chosen.write(ContextChosen {
+            id: entry.id,
             target: entity,
-            action,
         });
     }
     // any left click dismisses the menu, picked or not
     close_context_menus(&mut commands, &open, &mut owner);
     target.0 = None;
+}
+
+/// The target menu's own entries go on as [`TargetMenuAction`], the seam the
+/// action window and the chat share with it.
+pub fn relay_target_menu_choice(
+    mut chosen: MessageReader<ContextChosen>,
+    mut actions: MessageWriter<TargetMenuAction>,
+) {
+    for choice in chosen.read() {
+        let action = TargetAction::ORDER.into_iter().find(|a| choice.is(a.id()));
+        if let Some(action) = action {
+            actions.write(TargetMenuAction {
+                target: choice.target,
+                action,
+            });
+        }
+    }
 }
 
 /// Close the menu when its target goes away (deselected, out of range, dead).
@@ -453,6 +498,42 @@ mod test {
         assert_ne!(ids, sorted);
     }
 
+    /// The menu's entries keep the visual order, and a choice of one comes
+    /// back as its verb.
+    #[test]
+    fn a_chosen_entry_comes_back_as_its_verb() {
+        let mut app = App::new();
+        for (place, action) in TargetAction::ORDER.into_iter().enumerate() {
+            app.add_context_entry(action.entry(place));
+        }
+        app.add_message::<TargetMenuAction>()
+            .add_systems(Update, relay_target_menu_choice);
+        let shown = app.world().resource::<ContextEntries>();
+        let ids: Vec<_> = shown
+            .for_target(TargetKind::Player)
+            .iter()
+            .map(|e| e.id)
+            .collect();
+        let want: Vec<_> = TargetAction::ORDER.iter().map(|a| a.id()).collect();
+        assert_eq!(ids, want);
+
+        let target = app.world_mut().spawn_empty().id();
+        let id = TargetAction::Exchange.id();
+        app.world_mut().write_message(ContextChosen { id, target });
+        app.world_mut().write_message(ContextChosen {
+            id: "other.entry",
+            target,
+        });
+        app.update();
+        let relayed: Vec<_> = app
+            .world_mut()
+            .resource_mut::<Messages<TargetMenuAction>>()
+            .drain()
+            .map(|a| a.action)
+            .collect();
+        assert_eq!(relayed, [TargetAction::Exchange]);
+    }
+
     /// The five keys, verbatim from `targetmenu.2dt`'s `Text` fields.
     #[test]
     fn the_five_keys_match_the_descriptor() {
@@ -522,6 +603,9 @@ impl Plugin for TargetMenuPlugin {
     fn build(&self, app: &mut App) {
         use crate::scenes::SceneState;
 
+        for (place, action) in TargetAction::ORDER.into_iter().enumerate() {
+            app.add_context_entry(action.entry(place));
+        }
         app.init_resource::<TargetMenuTarget>()
             .init_resource::<ContextMenuOwner>()
             .add_message::<TargetMenuAction>()
@@ -533,6 +617,7 @@ impl Plugin for TargetMenuPlugin {
                 (
                     open_target_menu,
                     activate_target_menu_row,
+                    relay_target_menu_choice,
                     close_target_menu_on_deselect,
                     send_target_menu_party_invite,
                     send_target_menu_exchange_invite,

@@ -12,6 +12,7 @@ pub mod split;
 pub mod tooltip;
 pub mod ui;
 pub mod use_on_item;
+pub mod wear;
 pub mod white_values;
 
 use std::time::Duration;
@@ -36,6 +37,7 @@ impl Plugin for InventoryPlugin {
             .init_resource::<drop_item::DropConfirm>()
             .init_resource::<split::SplitPrompt>()
             .add_message::<drop_item::DroppedOnNothing>()
+            .add_message::<wear::DurabilityChanged>()
             .add_systems(OnEnter(SceneState::GameWorld), ui::spawn_inventory_window)
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_inventory_window)
             // The inventory also runs in the World dev sandbox (its player has
@@ -71,7 +73,9 @@ impl Plugin for InventoryPlugin {
                         ui::apply_inventory_visibility,
                         ui::apply_avatar_view,
                         ui::update_drag_ghost,
-                        ui::refresh_inventory.run_if(ui::inventory_needs_refresh),
+                        (ui::refresh_inventory, wear::mark_slots)
+                            .chain()
+                            .run_if(ui::inventory_needs_refresh),
                         ui::animate_slot_icon_effects,
                         tooltip::refresh_tooltip,
                         tooltip::position_tooltip,
@@ -94,6 +98,7 @@ impl Plugin for InventoryPlugin {
                         model::predict_ammo_consumption,
                         model::run_rents.run_if(on_timer(Duration::from_secs(1))),
                         paperdoll::turn_paperdoll,
+                        wear::flash_repaired,
                         split::sync_split_modal,
                         split::watch_split_modal,
                     ),

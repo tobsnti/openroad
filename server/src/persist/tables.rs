@@ -447,6 +447,18 @@ pub struct Known {
     pub name: String,
     pub ref_id: u32,
     pub level: u8,
+    pub max_level: u8,
+}
+
+impl Known {
+    pub fn of(c: &Character) -> Self {
+        Self {
+            name: c.name.clone(),
+            ref_id: c.ref_id,
+            level: c.level,
+            max_level: c.max_level,
+        }
+    }
 }
 
 /// Every character there is, by its id: for a module that shows some that are
@@ -460,11 +472,12 @@ pub fn read_known(store: &(impl Store + ?Sized)) -> Result<BTreeMap<u32, Known>,
         let _account: u32 = row.take()?;
         let (name, ref_id) = (row.take()?, row.take()?);
         let _scale: u8 = row.take()?;
-        let level = row.take()?;
+        let (level, max_level) = (row.take()?, row.take()?);
         let character = Known {
             name,
             ref_id,
             level,
+            max_level,
         };
         known.insert(id, character);
     }

@@ -3,7 +3,7 @@
 
 use packets::agent::party::{PartyLeave, PartyMatchJoinRequest, PartyMatchJoinResponse};
 
-use super::board::{listed, put_up, refusal, take_down};
+use super::board::{listed, put_up, take_down};
 use super::*;
 use crate::features::testing::steps;
 use crate::tick::STEPS_PER_SECOND;

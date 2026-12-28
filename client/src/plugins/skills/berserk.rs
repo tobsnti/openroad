@@ -62,32 +62,15 @@ mod tests {
 
     use super::*;
     use crate::assets::efp::JMXVEFF;
-    use crate::assets::textdata::skilleffect::parse_skilleffect;
     use crate::plugins::textdata::ClientSkillEffects;
-
-    fn row(width: usize, cells: &[(usize, &str)]) -> String {
-        let mut row = vec![""; width];
-        for &(at, cell) in cells {
-            row[at] = cell;
-        }
-        row.join("\t")
-    }
 
     /// Tables with a glow of one burst and one loop.
     fn tables() -> Tables {
-        let effect = |phase: &str, file: &str, bone: &str| {
-            row(28, &[(1, GLOW), (2, phase), (18, file), (19, bone)])
-        };
-        let sheet = [
-            "#section\tskillaniset2".to_string(),
-            row(27, &[(0, "1"), (2, GLOW)]),
-            "#section\tskilleffectset".to_string(),
-            effect("ACT_S", "burst.efp", "Bip01"),
-            effect("ACT_L", "keep.efp", "Bip01 Spine"),
-        ];
-        let effects = parse_skilleffect(&sheet.join("\n")).expect("two sections of a sheet");
         Tables {
-            skill_effects: ClientSkillEffects::from_table(effects),
+            skill_effects: ClientSkillEffects::from_emissions(&[
+                [GLOW, "ACT_S", "burst.efp", "Bip01"],
+                [GLOW, "ACT_L", "keep.efp", "Bip01 Spine"],
+            ]),
             ..default()
         }
     }

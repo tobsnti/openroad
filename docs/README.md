@@ -28,6 +28,9 @@ evidence — are not published; see [`../CONTRIBUTING.md`](../CONTRIBUTING.md)
 ## Client architecture
 - [`settings-live-apply.md`](settings-live-apply.md) — how a changed setting reaches
   its consumer without a restart, and the audit of every `ClientConfig` group
+- [`ui-windows.md`](ui-windows.md) — how a window is built from the original's layout
+  data: adding one with `add_window`, `WindowSpec` and `Bind`, opening it, where it
+  stands, the building blocks and the tests behind them
 
 ## Server architecture
 - [`server-features.md`](server-features.md) — how a server module registers the client

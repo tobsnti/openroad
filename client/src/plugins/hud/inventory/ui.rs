@@ -32,6 +32,7 @@ use bevy::ui_widgets::{Activate, Button};
 use packets::agent::character_data::{InventoryItem, ItemTypeData, COS_STATE_SUMMONED};
 use packets::agent::prelude::{InventoryMoveRequest, InventoryOperationRequest};
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::textdata::itemdata::ItemDataRow;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
@@ -50,23 +51,20 @@ use crate::plugins::hud::inventory::paperdoll::{
 };
 use crate::plugins::hud::inventory::tooltip;
 use crate::plugins::hud::layer;
+use crate::plugins::hud::modal_dialog::plate_node;
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
+use crate::plugins::hud::slot::{over_slot, SlotMark, StackCount, SLOT_SIZE};
 use crate::plugins::hud::storage::gold::on_bag_gold_button;
 use crate::plugins::hud::underbar::model::PlayerProgress;
 use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
 use crate::plugins::net::character_info::CharacterInfo;
-use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT, SLOTS_PER_PAGE};
+use crate::plugins::net::inventory::{wear, Inventory, Wear, BAG_FIRST_SLOT, SLOTS_PER_PAGE};
 use crate::plugins::player::Player;
 use crate::plugins::settings::window_positions::WndPosSlot;
-use crate::plugins::textdata::{ClientItemData, ClientMagicOptions, Tables};
+use crate::plugins::textdata::{ClientItemData, ClientMagicOptions, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 // --- Layout constants (resinfo window space, scaled by hud_scale()) -----
-
-/// Multiplicative icon tint for bag items the player cannot currently equip
-/// (level/sex/armor-mixing) — a desaturated red wash over the icon.
-const UNEQUIPPABLE_TINT: Color = Color::srgb(1.0, 0.45, 0.45);
 
 /// Multiplicative icon tint for a COS scroll whose pet is dead.
 ///
@@ -184,8 +182,8 @@ const CELL: f32 = 36.0;
 const MONEY_BTN_RECT: (f32, f32, f32, f32) = (12.0, 310.0, 20.0, 20.0);
 /// Gold amount: right-aligned ending a little before the vanilla "Gold"
 /// label, which sits at GDR_INVENTORY_STA_GOLD Rect "143,314,24,12".
-const GOLD_TEXT_RECT: (f32, f32, f32, f32) = (30.0, 313.0, 104.0, 14.0);
-const GOLD_LABEL_RECT: (f32, f32, f32, f32) = (143.0, 313.0, 26.0, 14.0);
+const GOLD_TEXT_RECT: (f32, f32, f32, f32) = (30.0, 314.0, 104.0, 12.0);
+const GOLD_LABEL_RECT: (f32, f32, f32, f32) = (143.0, 314.0, 24.0, 12.0);
 /// int_window_* frame pieces are 16px (corners/sides).
 const INV_FRAME_BORDER: f32 = 16.0;
 
@@ -238,14 +236,30 @@ const EQUIP_SLOTS: [(u8, f32, f32, &str); 13] = [
     (12, 141.0, 258.0, "r_ring"),
 ];
 
-/// Bag page tabs: com_tab art is 60x24, drawn slightly narrower like vanilla.
-const TAB_W: f32 = 52.0;
-const TAB_H: f32 = 20.0;
-const MAX_TABS: u8 = 4;
+/// The tabs of the bag's pages: x, width, art and the key of the word. The
+/// original makes them in code, and no bag has more pages
+/// [F OpenVSRO, e404152d5].
+const TABS: [(f32, f32, &str, &str); 3] = [
+    (4.0, 60.0, "com_tab", "UIIT_CTL_BELOINGING"),
+    (
+        64.0,
+        56.0,
+        "com_short_tab",
+        "UIIT_STT_INVENTORY_EXTENSION_TEB",
+    ),
+    (
+        118.0,
+        57.0,
+        "com_short_tab",
+        "UIIT_STT_INVENTORY_EXTENSION_TEB2",
+    ),
+];
+const TAB_H: f32 = 24.0;
+/// How far above the bag the tabs start; their lowest pixel row is empty.
+const TAB_RISE: f32 = 23.0;
 /// The band above the bag that the tabs stand in: `GDR_INVENTORY` starts at
 /// y 63, 25 below the y 38 the other MainPopup pages start at
-/// (`ifmainpopup.txt:150,55`). The original draws the tabs in code, so their
-/// shape stays [U]; they keep their size and stand on the bag.
+/// (`ifmainpopup.txt:150,55`).
 const TAB_BAND_H: f32 = 25.0;
 
 /// The window content: the left column (tab band over the inventory panel)
@@ -254,8 +268,6 @@ const TAB_BAND_H: f32 = 25.0;
 const CONTENT_W: f32 = INV_W + PANEL_GAP + EQ_W;
 const CONTENT_H: f32 = TAB_BAND_H + INV_H;
 
-const TAB_ON_DDJ: &str = "media://interface/ifcommon/com_tab_on.ddj";
-const TAB_OFF_DDJ: &str = "media://interface/ifcommon/com_tab_off.ddj";
 const MONEY_BTN_DDJ: &str = "media://interface/ifcommon/com_moneybutton.ddj";
 const DOWNBOX_DDJ: &str = "media://interface/inventory/int_window_downbox.ddj";
 const BG_TILE_DDJ: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_d.ddj";
@@ -486,7 +498,7 @@ pub fn spawn_inventory_window(
                     Pickable::IGNORE,
                 ))
                 .with_children(|left| {
-                    spawn_tab_strip(left, &asset_server, &fonts);
+                    spawn_tab_strip(left, &asset_server, &fonts, ui_strings);
                     spawn_inventory_panel(left, &asset_server, &fonts);
                 });
                 spawn_equipment_panel(row, &asset_server, paperdoll);
@@ -526,27 +538,23 @@ fn spawn_tab_strip(
     content: &mut ChildSpawnerCommands,
     asset_server: &AssetServer,
     fonts: &FontAssets,
+    ui_strings: &ClientUiStrings,
 ) {
     let s = hud_scale();
     content
         .spawn((
             Node {
                 height: Val::Px(TAB_BAND_H * s),
-                align_items: AlignItems::FlexEnd,
-                padding: UiRect::left(Val::Px(6.0 * s)),
-                column_gap: Val::Px(2.0 * s),
                 ..default()
             },
             Pickable::IGNORE,
         ))
         .with_children(|tabs| {
-            for page in 0..MAX_TABS {
+            for (page, (x, w, _, key)) in (0..).zip(TABS) {
                 tabs.spawn((
                     InventoryTabCell { page },
                     Button,
                     Node {
-                        width: Val::Px(TAB_W * s),
-                        height: Val::Px(TAB_H * s),
                         justify_content: JustifyContent::Center,
                         align_items: AlignItems::Center,
                         display: if page == 0 {
@@ -554,30 +562,35 @@ fn spawn_tab_strip(
                         } else {
                             Display::None
                         },
-                        ..default()
+                        ..plate_node((x, TAB_BAND_H - TAB_RISE, w, TAB_H))
                     },
                     ImageNode {
-                        image: asset_server.load(TAB_ON_DDJ),
+                        image: asset_server.load(tab_art(page, page == 0)),
                         image_mode: NodeImageMode::Stretch,
                         ..default()
                     },
                 ))
                 .observe(on_tab_activate)
-                .with_children(|tab| {
-                    tab.spawn((
-                        InventoryTabLabel { page },
-                        Text::new(format!("Page {}", page + 1)),
-                        TextFont {
-                            font: fonts.two.clone().into(),
-                            font_size: FontSize::Px(text_px(7.0, s)),
-                            ..default()
-                        },
-                        TextColor(Color::WHITE),
-                        Pickable::IGNORE,
-                    ));
-                });
+                .with_child((
+                    InventoryTabLabel { page },
+                    Text::new(ui_strings.get_or(key, &format!("Page {}", page + 1))),
+                    TextFont {
+                        font: fonts.two.clone().into(),
+                        font_size: FontSize::Px(text_px(font_index_px(0), s)),
+                        ..default()
+                    },
+                    TextColor(Color::WHITE),
+                    Pickable::IGNORE,
+                ));
             }
         });
+}
+
+/// The art of the tab of a page; that of the open page is lit.
+fn tab_art(page: u8, open: bool) -> String {
+    let (_, _, art, _) = TABS[usize::from(page)];
+    let state = if open { "on" } else { "off" };
+    format!("media://interface/ifcommon/{art}_{state}.ddj")
 }
 
 /// Left panel: the framed 4x8 item grid with the gold row.
@@ -658,6 +671,7 @@ fn spawn_inventory_panel(
                     // icon, then its animated edge on top, then the count
                     spawn_slot_icon(cell);
                     spawn_slot_icon_effect(cell);
+                    cell.spawn(SlotMark::default());
                     cell.spawn(StackCount::default());
                 });
             }
@@ -692,33 +706,16 @@ fn spawn_inventory_panel(
             },
         ))
         .observe(on_bag_gold_button);
-        let gold_node = abs_node(GOLD_TEXT_RECT, s);
         body.spawn((
             GoldText,
             Text::new("0"),
-            TextFont {
-                font: fonts.two.clone().into(),
-                font_size: FontSize::Px(text_px(7.5, s)),
-                ..default()
-            },
             TextColor(gold_color(0)),
-            TextLayout::justify(Justify::Right),
-            Node {
-                justify_content: JustifyContent::FlexEnd,
-                ..gold_node
-            },
-            Pickable::IGNORE,
+            game_window::text_line(fonts, 0, Justify::Right, GOLD_TEXT_RECT),
         ));
         body.spawn((
             Text::new("Gold"),
-            TextFont {
-                font: fonts.two.clone().into(),
-                font_size: FontSize::Px(text_px(7.5, s)),
-                ..default()
-            },
             TextColor(Color::WHITE),
-            abs_node(GOLD_LABEL_RECT, s),
-            Pickable::IGNORE,
+            game_window::text_line(fonts, 0, Justify::Left, GOLD_LABEL_RECT),
         ));
     });
 }
@@ -816,6 +813,7 @@ fn spawn_equipment_panel(
                     // and the bag was the only grid that said so.
                     spawn_slot_icon(cell);
                     spawn_slot_icon_effect(cell);
+                    cell.spawn(SlotMark::default());
                     // Equipment stacks: ammunition is the one equippable
                     // expendable, and slot 7 holds a quiver of up to 10000.
                     cell.spawn(StackCount::default());
@@ -1269,7 +1267,6 @@ pub fn refresh_inventory(
     mut state: ResMut<InventoryState>,
     inventories: Query<&Inventory, With<Player>>,
     out_of_reach: OutOfReach,
-    wearer: Wearer,
     tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     grid_cells: Query<(&InventoryGridCell, &Children)>,
@@ -1282,15 +1279,12 @@ pub fn refresh_inventory(
     mut effects: IconEffects,
     mut counts: Query<&mut StackCount>,
     mut tabs: Query<(&InventoryTabCell, &mut ImageNode, &mut Node), Without<SlotIcon>>,
-    mut tab_labels: Query<(&InventoryTabLabel, &mut TextColor)>,
-    mut gold: Query<(&mut Text, &mut TextColor), (With<GoldText>, Without<InventoryTabLabel>)>,
+    mut tab_labels: Query<(&InventoryTabLabel, &mut TextFont)>,
+    mut gold: Query<(&mut Text, &mut TextColor), With<GoldText>>,
 ) {
     let item_data = &tables.item_data;
     let empty = Inventory::default();
     let inventory = inventories.single().unwrap_or(&empty);
-
-    // Local player's level and sex drive the un-equippable red tint below.
-    let (player_level, player_gender) = wearer.level_and_sex();
 
     // keep the page valid as the inventory (re)arrives
     let pages = inventory.page_count();
@@ -1304,17 +1298,11 @@ pub fn refresh_inventory(
         let item = inventory.get(slot);
         let row = item.and_then(|item| item_data.get(&(item.ref_id as i32)));
         let icon = row.and_then(|row| row.icon_path());
-        // Wash the icon when the item cannot be used as-is: red for gear the
-        // character cannot equip, blue for a COS scroll whose pet is dead
-        // (the server refuses the summon until it is revived). The dead-pet
-        // check comes first — it is a property of *this* scroll's pet, where
-        // the equip check is about the character.
+        // Wash the icon of a COS scroll whose pet is dead: the server refuses
+        // the summon until it is revived.
         let tint = match row {
             _ if out_of_reach.holds(slot) => OUT_OF_REACH_TINT,
             _ if item.is_some_and(|item| item.data.cos_is_dead()) => DEAD_PET_TINT,
-            Some(row) if !can_equip(row, player_level, player_gender, &item_data, inventory) => {
-                UNEQUIPPABLE_TINT
-            }
             _ => Color::WHITE,
         };
         // The animated edge, gated on the icon: an overlay with no icon under
@@ -1397,20 +1385,16 @@ pub fn refresh_inventory(
         if node.display != display {
             node.display = display;
         }
-        image.image = asset_server.load(if tab.page == page {
-            TAB_ON_DDJ
-        } else {
-            TAB_OFF_DDJ
-        });
+        image.image = asset_server.load(tab_art(tab.page, tab.page == page));
     }
-    for (label, mut color) in tab_labels.iter_mut() {
-        let target = if label.page == page {
-            Color::WHITE
+    for (label, mut font) in tab_labels.iter_mut() {
+        let weight = if label.page == page {
+            FontWeight::BOLD
         } else {
-            Color::srgb(0.65, 0.65, 0.65)
+            FontWeight::NORMAL
         };
-        if color.0 != target {
-            color.0 = target;
+        if font.weight != weight {
+            font.weight = weight;
         }
     }
 
@@ -1567,10 +1551,10 @@ fn armor_family(tid3: u32) -> Option<u8> {
 
 /// What [`equip_criteria`] needs about the *player* rather than the item.
 ///
-/// Shared because it has two consumers ([`refresh_inventory`]'s slot wash and
-/// the tooltip's requirement lines) and they must not disagree: a tooltip that
-/// reddened `Required level` for a level the wash considered fine would be two
-/// answers to one question, visible at once.
+/// Shared because it has two consumers (the mark on a slot and the tooltip's
+/// requirement lines) and they must not disagree: a tooltip that reddened
+/// `Required level` for a level the mark considered fine would be two answers
+/// to one question, visible at once.
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct Wearer<'w, 's> {
     progress: Res<'w, PlayerProgress>,
@@ -1587,20 +1571,37 @@ impl Wearer<'_, '_> {
         let row = stats.and_then(|stats| self.tables.character_data.get(&(stats.ref_id as i32)));
         (self.progress.level as u32, row.and_then(|row| row.gender()))
     }
+
+    /// The mark that `item` of `inventory` has on its slot. Only what the
+    /// character could wear is shown as worn down.
+    pub fn mark(&self, item: Option<&InventoryItem>, inventory: &Inventory) -> SlotMark {
+        let items = &self.tables.item_data;
+        let row = item.and_then(|item| items.get(&(item.ref_id as i32)));
+        let Some((item, row)) = item.zip(row) else {
+            return SlotMark::None;
+        };
+        let (level, sex) = self.level_and_sex();
+        match wear(row, item, &self.tables.magic_options) {
+            _ if !can_equip(row, level, sex, items, inventory) => SlotMark::Unusable,
+            Some(Wear::Broken) => SlotMark::Broken,
+            Some(Wear::Low) => SlotMark::WornOut,
+            None => SlotMark::None,
+        }
+    }
 }
 
 /// Which of the vanilla equip conditions this character meets for one item.
 ///
 /// Idea: this used to be a bare `bool` ([`can_equip`], still here as the
-/// one-question wrapper), which was enough for the slot icon's red wash — a
-/// wash has nothing to say about *why*. The tooltip does: it already prints
+/// one-question wrapper), which was enough for the mark on a slot — a mark has
+/// nothing to say about *why*. The tooltip does: it already prints
 /// `Sex:` and `Required level` as neutral facts, and the only thing missing to
 /// turn them into the reason was carrying the individual verdicts out of here.
 /// So the checks are unchanged and in the same order; only the return type
 /// grew.
 ///
 /// A non-equipment item meets everything by construction, which keeps the
-/// wrapper's "never tinted" behaviour without a special case at each caller.
+/// wrapper's "never marked" behaviour without a special case at each caller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct EquipCriteria {
     /// `required_level()` against the character's level.
@@ -1679,8 +1680,8 @@ pub(super) fn equip_criteria(
 }
 
 /// Whether the local player can equip `row` — [`equip_criteria`] reduced to the
-/// one question the slot wash asks. Non-equipment items are always
-/// "equippable" (never tinted).
+/// one question the mark on a slot asks. Non-equipment items are always
+/// "equippable" (never marked).
 fn can_equip(
     row: &ItemDataRow,
     player_level: u32,
@@ -2261,9 +2262,11 @@ mod test {
     use super::*;
     use crate::plugins::hud::inventory::tooltip::InventoryTooltipRoot;
     use bevy::camera::NormalizedRenderTarget;
+    use bevy::ecs::system::RunSystemOnce;
     use bevy::picking::backend::HitData;
     use bevy::picking::pointer::{Location, PointerId};
     use bevy::window::WindowRef;
+    use packets::agent::character_data::EquipmentData;
 
     /// An itemdata row carrying only the columns the equip criteria read:
     /// TID1..4 (9..12), required level (33) and sex (58; 0 = Woman, 1 = Man,
@@ -2430,8 +2433,40 @@ mod test {
         assert!(equip_criteria(&universal, 1, Some("Woman"), &item_data, &inventory).sex_ok);
     }
 
+    /// A sword of 42 points for level 20.
+    #[test]
+    fn a_slot_shows_what_the_character_cannot_use() {
+        let mut app = inventory_app();
+        app.init_resource::<PlayerProgress>();
+        let mut fields = criteria_fields((3, 1, 6, 2), 20, None);
+        (fields[63], fields[64]) = ("42".into(), "42".into());
+        let sword = [(7, crate::assets::textdata::test_row(fields))].into();
+        let items = crate::assets::textdata::itemdata::ItemData(sword);
+        app.world_mut().resource_mut::<Tables>().item_data = ClientItemData::from_data(items);
+        let mut mark = |level, durability| {
+            app.world_mut().resource_mut::<PlayerProgress>().level = level;
+            let mut sword = item(BAG_FIRST_SLOT, 7);
+            sword.data = ItemTypeData::Equipment(EquipmentData {
+                opt_level: 0,
+                variance: 0,
+                durability,
+                mag_params: Vec::new(),
+                socket_tag: 1,
+                sockets: Vec::new(),
+                elixir_tag: 2,
+                adv_elixirs: Vec::new(),
+            });
+            let marked = move |wearer: Wearer| wearer.mark(Some(&sword), &default());
+            app.world_mut().run_system_once(marked).unwrap()
+        };
+        assert_eq!(mark(20, 42), SlotMark::None);
+        assert_eq!(mark(20, 6), SlotMark::WornOut);
+        assert_eq!(mark(20, 0), SlotMark::Broken);
+        assert_eq!(mark(19, 0), SlotMark::Unusable);
+    }
+
     /// Non-equipment meets everything by construction — that is what keeps the
-    /// slot wash off potions and scrolls without a special case per caller.
+    /// mark off potions and scrolls without a special case per caller.
     #[test]
     fn non_equipment_meets_every_criterion() {
         let item_data = ClientItemData::default();

@@ -31,13 +31,14 @@ use sro_textdata::npcpos::NpcPos;
 use sro_textdata::optionalteleport::OptionalTeleport;
 use sro_textdata::quest::{QuestContentsRow, QuestDataRow};
 use sro_textdata::questreward::{QuestRewardItemRow, QuestRewardRow};
+use sro_textdata::regiontitles::RegionCodeRow;
 use sro_textdata::shops::{
     PackageItemRow, PackagePriceRow, ShopGoodsRow, ShopGroupRow, ShopGroupStoreRow, ShopTabRow,
     StoreTabGroupRow,
 };
 use sro_textdata::siegefortress::{BattleRank, Fortress, FortressRewardRow};
 use sro_textdata::skilldata::SkillDataRow;
-use sro_textdata::skilleffect::{SkillAniSetRow, SkillEffectSetRow};
+use sro_textdata::skilleffect::{CharacterInfoRow, SkillAniSetRow, SkillEffectSetRow};
 use sro_textdata::skillgroup::SkillGroupRow;
 use sro_textdata::teleport::{TeleportDataRow, TeleportLinkRow};
 use sro_textdata::teleportbuilding::GateBuildingRow;
@@ -124,12 +125,14 @@ fn every_textdata_file_reads() {
         check::<QuestContentsRow>,
         check::<EffectSoundRow>,
         check::<RegionInfoRow>,
+        check::<RegionCodeRow>,
         check::<EnvSoundRow>,
         check::<SkillGroupRow>,
         check::<FortressRewardRow>,
         check::<WorldMapRow>,
         check::<DungeonMapRow>,
         check::<LocalInfoRow>,
+        check::<CharacterInfoRow>,
         check::<SkillAniSetRow>,
         check::<SkillEffectSetRow>,
     ];

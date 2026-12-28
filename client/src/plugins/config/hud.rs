@@ -86,9 +86,8 @@ pub struct HudSettings {
     /// (`docs/re/ui/hud-player-mini-info.md` §9), so this is a knob, not a
     /// constant; `0` (the default) keeps the overlays off entirely.
     pub low_vitals_caution_percent: u8,
-    /// Seconds the zone-entry region banner stays up. The original's dwell
-    /// time is code-side and unknown (`docs/re/ui/region-banner.md` §9), so it
-    /// is a knob rather than a baked constant; `0` disables the banner.
+    /// Seconds the name of a part of the world stays up when the player comes
+    /// into it, 3 in the original [F OpenVSRO, e404152d5]; `0` disables it.
     pub region_banner_seconds: f32,
     /// Seconds a `CIFNotify` toast stays up. The corpus has no timer field of
     /// any kind (`docs/re/ui/notify-toast-widgets.md` §3.2), so the dwell is
@@ -170,7 +169,7 @@ impl Default for HudSettings {
         Self {
             skill_window_native_grid: true,
             low_vitals_caution_percent: 0,
-            region_banner_seconds: 4.0,
+            region_banner_seconds: 3.0,
             toast_seconds: 4.0,
             hud_scale: crate::plugins::hud::scale::DEFAULT_HUD_SCALE,
             toast_original_warning_color: false,

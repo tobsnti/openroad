@@ -21,6 +21,7 @@ use bevy::prelude::*;
 
 use packets::agent::character_data::ItemTypeData;
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::text_px;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
@@ -233,7 +234,7 @@ pub fn sync_use_on_item_confirm(
                 .with_children(|panel| {
                     panel.spawn((
                         Text::new(prompt.message.clone()),
-                        text_font(8.0),
+                        text_font(font_index_px(0)),
                         TextColor(Color::srgb(1.0, 0.85, 0.32)),
                         TextLayout::justify(Justify::Center),
                         crate::plugins::hud::game_window::abs_node((10.0, 12.0, 220.0, 34.0), s),
@@ -263,12 +264,12 @@ pub fn sync_use_on_item_confirm(
                             .with_children(|b| {
                                 b.spawn((
                                     Text::new(ui_strings.get_or(key, fallback).to_string()),
-                                    text_font(8.0),
+                                    text_font(font_index_px(0)),
                                     TextColor(Color::WHITE),
                                     TextLayout::justify(Justify::Center),
                                     Node {
                                         position_type: PositionType::Absolute,
-                                        top: Val::Px(6.0 * s),
+                                        top: Val::Px(5.0 * s),
                                         width: Val::Percent(100.0),
                                         ..default()
                                     },

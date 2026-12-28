@@ -94,7 +94,8 @@ pub struct Item {
     pub count: u16,
     /// How much of its durability is gone, nothing of a new item's.
     pub wear: u32,
-    /// What elixirs strengthened it to, the +3 behind its name.
+    /// What elixirs strengthened it to, the +3 behind its name. That of a stone is how
+    /// often, in percent, it changes another value of its item too.
     pub plus: u8,
     /// How many percent of the durability of its kind it lost for good to elixirs
     /// that failed, 99 at most.

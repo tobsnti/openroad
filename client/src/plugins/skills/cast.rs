@@ -32,6 +32,7 @@ use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::net::entities::{EntityVitals, RemoteEntity};
 use crate::plugins::player::Player;
 use crate::plugins::skills::book::SkillBook;
+use crate::plugins::skills::sounds::sound_in;
 use crate::plugins::skills::status::{apply_status_effects, IncapacitatedFilter};
 use crate::plugins::skills::{EquippedWeapon, LocalCombat};
 use crate::plugins::textdata::{ClientSkillData, ClientSkillEffects, Tables};
@@ -410,8 +411,6 @@ pub struct CastInstances(pub std::collections::HashMap<u32, CastInstanceInfo>);
 pub struct CastInstanceInfo {
     /// Unique id of the casting entity.
     pub source: u32,
-    /// Parsed-but-unconsumed until per-skill damage timing lands.
-    #[allow(dead_code)]
     pub skill_id: u32,
     /// `Time::elapsed_secs_f64` when the 0xB070 arrived, for pruning.
     pub recorded_at: f64,
@@ -1830,6 +1829,27 @@ fn spawn_impact_effect(
     ));
 }
 
+/// When what a row of `phase` shows or sounds like begins, in seconds after the
+/// cast. `None` for the phases of a buff, which `spawn_buff_auras` shows.
+fn begins_at(swing: &SkillSwingStarted, phase: EffectPhase, start_event: u32) -> Option<f32> {
+    match phase {
+        EffectPhase::Ready => Some(0.0),
+        EffectPhase::Shot => {
+            let event = match start_event {
+                0 => 0.0,
+                n => swing
+                    .hit_times
+                    .get(n as usize - 1)
+                    .or(swing.hit_times.last())
+                    .copied()
+                    .unwrap_or(0.0),
+            };
+            Some(swing.charge_secs + event)
+        }
+        _ => None,
+    }
+}
+
 /// Fire a started swing's emissions across both phases: READY at the charge
 /// start (looping through the wind-up, cleaned up when the shot lands), SHOT
 /// at `charge_secs` + the combat-hit keytime, routed by act-type —
@@ -1889,24 +1909,16 @@ pub fn spawn_cast_effects(
         // (see [`AdoptEffectAtLaunch`]).
         let mut drawn_force: Option<Entity> = None;
 
+        for sound in &entry.sounds {
+            if let Some(begin) = begins_at(swing, sound.phase, sound.start_event) {
+                let delay = begin + sound.delay_ms as f32 / 1000.0;
+                sound_in(delay, swing.wrapper, &sound.path, &mut commands);
+            }
+        }
+
         for emission in &entry.emissions {
-            // when the emission fires, relative to the cast start
-            let delay = match emission.phase {
-                EffectPhase::Ready => 0.0,
-                EffectPhase::Shot => {
-                    let event = match emission.start_event {
-                        0 => 0.0,
-                        n => swing
-                            .hit_times
-                            .get(n as usize - 1)
-                            .or(swing.hit_times.last())
-                            .copied()
-                            .unwrap_or(0.0),
-                    };
-                    swing.charge_secs + event
-                }
-                // ActS/ActL (self-buff auras) are handled by apply_self_buffs
-                _ => continue,
+            let Some(delay) = begins_at(swing, emission.phase, emission.start_event) else {
+                continue;
             };
             let name = Name::new(format!("skill effect: {}", emission.efp_path));
 
@@ -2032,6 +2044,9 @@ pub fn spawn_cast_effects(
                     );
                     let arrival = delay + flight_secs;
                     projectile_arrival = Some(arrival);
+                    if let Some(sound) = &emission.arrival_sound {
+                        sound_in(arrival, swing.wrapper, sound, &mut commands);
+                    }
                     // ObjName2: the arrow's impact explosion at the target.
                     if let Some(impact) = &emission.impact_efp {
                         spawn_impact_effect(
@@ -2172,6 +2187,9 @@ pub fn spawn_cast_effects(
                         sample: Timer::from_seconds(0.0, TimerMode::Once),
                     });
                 }
+                if let Some(sound) = &emission.arrival_sound {
+                    sound_in(delay + flight_secs, swing.wrapper, sound, &mut commands);
+                }
                 // ObjName2: impact explosion where the projectile lands.
                 if let Some(impact) = &emission.impact_efp {
                     spawn_impact_effect(
@@ -2250,6 +2268,10 @@ pub fn spawn_cast_effects(
                         Visibility::Visible,
                         name,
                     ));
+                    if let Some(sound) = &emission.arrival_sound {
+                        let arrival = delay + travel.length() / speed;
+                        sound_in(arrival, swing.wrapper, sound, &mut commands);
+                    }
                     // ObjName2: the landing burst, when the flyer arrives.
                     if let Some(impact) = &emission.impact_efp {
                         spawn_impact_effect(

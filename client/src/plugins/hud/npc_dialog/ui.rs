@@ -21,11 +21,13 @@
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use bevy::text::LineHeight;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::ingame::TeleportRequest;
 use packets::agent::quest::{TalkMenu, TalkMenuAnswer, TALK_FIRST_ENTRY};
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::textdata::teleport::TeleportLink;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
@@ -74,13 +76,19 @@ const CONTENT_H: f32 = INNER_FRAME_RECT.3;
 /// (23 + 302 + 11 = 336).
 const TALKBOX: (f32, f32, f32, f32) = (23.0, 23.0, 302.0, 343.0);
 const SCROLL_RECT: (f32, f32, f32, f32) = (336.0, 27.0, 16.0, 320.0);
-/// One arrow click scrolls two option lines' worth.
-const SCROLL_STEP: f32 = 40.0;
+/// How far one line of the box stands below the other, spoken or to choose
+/// [F OpenVSRO, e404152d5: `CIF_NPCTalk::OnCreate`; the colours are from the head of its file].
+const ROW: f32 = 18.0;
+/// One arrow click scrolls two lines.
+const SCROLL_STEP: f32 = 2.0 * ROW;
 
-const SPEECH_COLOR: Color = Color::srgb(0.92, 0.92, 0.88);
-const OPTION_COLOR: Color = Color::srgb_u8(150, 220, 120);
-const OPTION_HOVER_COLOR: Color = Color::srgb_u8(255, 240, 160);
-const OPTION_DISABLED_COLOR: Color = Color::srgb(0.5, 0.5, 0.5);
+const SPEECH_COLOR: Color = Color::WHITE;
+const OPTION_COLOR: Color = Color::srgb_u8(0xEF, 0xDA, 0xA4);
+const OPTION_HOVER_COLOR: Color = Color::srgb_u8(0xFF, 0x8A, 0x00);
+/// A line this character may not take.
+const OPTION_DISABLED_COLOR: Color = Color::srgb_u8(0xFF, 0x4A, 0x4A);
+/// **Ours**: the answers, once one is given.
+const ANSWERED_COLOR: Color = Color::srgb_u8(0x96, 0x96, 0x96);
 
 #[derive(Component)]
 pub struct NpcDialogRoot;
@@ -213,11 +221,14 @@ pub fn sync_dialog_window(
         );
     }
 
-    let text_font = |size: f32| TextFont {
-        font: fonts.two.clone().into(),
-        font_size: FontSize::Px(text_px(size, s)),
-        ..default()
-    };
+    let font = (
+        TextFont {
+            font: fonts.two.clone().into(),
+            font_size: FontSize::Px(text_px(font_index_px(0), s)),
+            ..default()
+        },
+        LineHeight::Px(text_px(ROW, s)),
+    );
 
     let window = game_window::spawn_game_window_with(
         &mut commands,
@@ -256,19 +267,16 @@ pub fn sync_dialog_window(
         spawn_scroll_list(window, &asset_server, TALKBOX, SCROLL_RECT, SCROLL_STEP, s)
             .insert(NpcSpeechScroll)
             .entry::<Node>()
-            .and_modify(move |mut node| {
-                node.flex_direction = FlexDirection::Column;
-                node.row_gap = Val::Px(6.0 * s);
-            })
+            .and_modify(|mut node| node.flex_direction = FlexDirection::Column)
             .entity()
             .with_children(|content| {
                 content.spawn((
                     Text::new(speech_text),
-                    text_font(9.0),
+                    font.clone(),
                     TextColor(SPEECH_COLOR),
                     Node {
                         width: Val::Percent(100.0),
-                        margin: UiRect::bottom(Val::Px(12.0 * s)),
+                        margin: UiRect::bottom(Val::Px(ROW * s)),
                         ..default()
                     },
                     Pickable::IGNORE,
@@ -374,7 +382,7 @@ pub fn sync_dialog_window(
                         Button,
                         Hovered::default(),
                         Text::new(format!("{}. {label}", at + 1)),
-                        text_font(9.5),
+                        font.clone(),
                         TextColor(color),
                         Node::default(),
                     ));
@@ -535,7 +543,7 @@ fn on_dialog_line(
             out.send(TalkMenuAnswer { answer });
             for (_, mut line, mut color) in &mut lines {
                 line.enabled = false;
-                color.0 = OPTION_DISABLED_COLOR;
+                color.0 = ANSWERED_COLOR;
             }
         }
         DialogAction::EndConversation => end_talk(&out, &ids, &mut state),

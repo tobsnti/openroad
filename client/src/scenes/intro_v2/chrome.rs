@@ -22,10 +22,14 @@
 //! resolves to exactly the pre-resolved `pstitle_europe.txt` pair.
 //!
 //! Because the bars are spawned once for the whole scene, the art is swapped on
-//! state change ([`update_chrome_art`]) rather than re-spawned.
+//! state change ([`update_chrome_art`]) rather than re-spawned. The notice line
+//! moves with it.
 
 use bevy::prelude::*;
+use bevy::text::LineHeight;
 
+use crate::assets::resinfo::interface_text::font_index_px;
+use crate::assets::FontAssets;
 use crate::plugins::settings::options::GameOptions;
 
 use super::assets::IntroV2Assets;
@@ -45,25 +49,21 @@ const BAR_H_PCT: f32 = 100.0 * BAR_H / DESIGN_H;
 /// Notice-line colour: `GDR_TEXT_MESSAGE` (`CIFTextBox`, id 500)
 /// `FontColor="255,255,103,29"` — resinfo COLOR is ARGB, so RGB(255,103,29).
 /// Byte-exact; do not "fix" it against the editor-scratch `Color=` on the same
-/// block (`255,23,9,242`).
+/// block (`255,23,9,242`). The create tree has it white.
 const NOTICE_COLOR: Color = Color::srgb_u8(255, 103, 29);
-/// **openroad choice.** Id 500's `Rect="0,0,0,0"` — the notice line's placement
-/// and size are code-side in the original, and `FontIndex=0` carries no size
-/// (the lane-wide FontIndex -> face mapping is UNKNOWN), so the size below is
-/// ours.
-const NOTICE_FONT_SIZE: f32 = 16.0;
-/// **openroad choice**, and the bar is where it belongs: the notice is spawned
-/// after the footer, so it draws *on* the bar rather than behind it. Sitting
-/// it inside the bar is the original's look; lifting it clear of the bar — as
-/// a derived `BAR_H_PCT + one line` offset does — centres it in empty space
-/// above the frame, which is the look the player vetoed.
-const NOTICE_BOTTOM_PCT: f32 = 10.0;
-/// Width of the trees' design space; the height counterpart of `DESIGN_H`,
-/// matching `region_select::DESIGN`.
-const DESIGN_W: f32 = 1600.0;
-/// Left inset of the notice in that space. The notice reads as a status line
-/// at the bar's left edge, not as a centred banner.
-const NOTICE_LEFT_PCT: f32 = 100.0 * 24.0 / DESIGN_W;
+/// How high a row of the notice is [F OpenVSRO, e404152d5].
+const NOTICE_ROW: f32 = 15.0;
+
+/// Where the notice begins, right of and below the upper left corner of the
+/// lower bar, in pixels of the screen, and its colour. The `Rect` of id 500 is
+/// empty: the original places it in code [F OpenVSRO, e404152d5].
+fn notice_look(tree: BarTree) -> (Vec2, Color) {
+    match tree {
+        BarTree::Title => (Vec2::new(9.0, 24.0), NOTICE_COLOR),
+        BarTree::Select => (Vec2::new(26.0, 29.0), NOTICE_COLOR),
+        BarTree::Create => (Vec2::new(26.0, 29.0), Color::WHITE),
+    }
+}
 
 /// How long a notice stands [F OpenVSRO, e404152d5].
 const NOTICE_SECONDS: f32 = 15.0;
@@ -152,34 +152,41 @@ pub fn footer(assets: &IntroV2Assets) -> impl Scene {
     }
 }
 
-pub fn info_text() -> impl Scene {
-    bsn! {
-        InfoTextV2
-        Name("Info Text V2")
-        Text("")
-        TextFont { font_size: {FontSize::Px(NOTICE_FONT_SIZE)} }
-        TextColor(NOTICE_COLOR)
-        TextLayout::justify(Justify::Left)
+/// Its place and its colour come with the state, see [`update_chrome_art`].
+pub fn info_text(fonts: &FontAssets) -> impl Bundle {
+    (
+        InfoTextV2,
+        Name::new("Info Text V2"),
+        Text::default(),
+        TextFont {
+            font: fonts.nine.clone().into(),
+            font_size: FontSize::Px(font_index_px(0)),
+            ..default()
+        },
+        LineHeight::Px(NOTICE_ROW),
+        TextColor(NOTICE_COLOR),
         Node {
             position_type: PositionType::Absolute,
-            bottom: percent(NOTICE_BOTTOM_PCT),
-            left: percent(NOTICE_LEFT_PCT),
-            right: percent(NOTICE_LEFT_PCT),
-            justify_content: JustifyContent::FlexStart,
-        }
-        Pickable::IGNORE
-    }
+            top: percent(100.0 - BAR_H_PCT),
+            left: px(0),
+            right: px(0),
+            ..default()
+        },
+        Pickable::IGNORE,
+    )
 }
 
 /// Swap the bars to the art the current intro state's tree declares. The bars
 /// are spawned once for the whole scene, so without this the create screen
-/// keeps the select screen's black bars where the data says red.
+/// keeps the select screen's black bars where the data says red. The notice line
+/// goes to where that tree has it.
 pub fn update_chrome_art(
     // Option: the sub-state resource only exists while the intro scene runs
     state: Option<Res<State<IntroV2State>>>,
     assets: Option<Res<IntroV2Assets>>,
     mut headers: Query<&mut ImageNode, (With<HeaderV2>, Without<FooterV2>)>,
     mut footers: Query<&mut ImageNode, (With<FooterV2>, Without<HeaderV2>)>,
+    mut notices: Query<(&mut Node, &mut TextColor), With<InfoTextV2>>,
 ) {
     let (Some(state), Some(assets)) = (state, assets) else {
         return;
@@ -194,6 +201,14 @@ pub fn update_chrome_art(
         if image.image != down {
             image.image = down.clone();
         }
+    }
+    let (corner, color) = notice_look(bar_tree(**state));
+    let margin = UiRect::px(corner.x, 0.0, corner.y, 0.0);
+    for (mut node, mut text_color) in &mut notices {
+        if node.margin != margin {
+            node.margin = margin;
+        }
+        text_color.set_if_neq(TextColor(color));
     }
 }
 
@@ -228,7 +243,10 @@ pub fn update_info_text(
 
 #[cfg(test)]
 mod test {
+    use bevy::ui::UiGlobalTransform;
+
     use super::*;
+    use crate::plugins::hud::window_smoke::layout_app;
 
     /// The bar height is the authored one, not a round percentage: 172 of the
     /// 1600x1200 design space. The old 15% was unsourced and 8px too tall.
@@ -241,21 +259,48 @@ mod test {
         assert_eq!(1030.0 + BAR_H - DESIGN_H, 2.0);
     }
 
-    /// The notice line and the footer bar are both laid out from the bottom
-    /// edge, so the notice offset has to clear the bar height — otherwise the
-    /// sentence is composed into a region the bar covers and never reaches the
-    /// player. Measured at 720p with the old literal `10.0`: node y 628..648,
-    /// bar from y 616.8.
+    /// The line begins in the lower bar, where the original has it on each
+    /// screen, and is written in the font of the game.
     #[test]
-    fn the_notice_sits_inside_the_footer_bar() {
-        // The notice is spawned after the footer, so it draws on the bar.
-        // Its whole line must fit within the bar's height, measured from the
-        // bar's bottom edge, or it reads as a caption floating above the frame.
-        let line_pct = 100.0 * NOTICE_FONT_SIZE / DESIGN_H;
-        assert!(
-            NOTICE_BOTTOM_PCT > 0.0 && NOTICE_BOTTOM_PCT + line_pct <= BAR_H_PCT,
-            "notice at {NOTICE_BOTTOM_PCT}% + {line_pct}% line must fit a {BAR_H_PCT}% bar"
-        );
+    fn the_notice_begins_where_the_original_has_it() {
+        let (mut app, _) = layout_app(UVec2::new(1024, 768));
+        app.init_resource::<IntroV2Assets>()
+            .add_systems(Update, update_chrome_art);
+        let font = app.world().resource::<Assets<Font>>().reserve_handle();
+        let fonts = FontAssets {
+            one: default(),
+            two: default(),
+            three: default(),
+            nine: font.clone(),
+        };
+        let line = app.world_mut().spawn(info_text(&fonts)).id();
+        let written_in = &app.world().get::<TextFont>(line).unwrap().font;
+        assert_eq!(*written_in, font.into());
+
+        let bar = 768.0 - (768.0 * BAR_H / DESIGN_H).round();
+        for (state, corner, color) in [
+            (IntroV2State::LoginForm, (9.0, bar + 24.0), NOTICE_COLOR),
+            (
+                IntroV2State::CharacterList,
+                (26.0, bar + 29.0),
+                NOTICE_COLOR,
+            ),
+            (
+                IntroV2State::CharacterCreate,
+                (26.0, bar + 29.0),
+                Color::WHITE,
+            ),
+        ] {
+            app.insert_resource(State::new(state));
+            app.update();
+            let world = app.world();
+            let middle = world.get::<UiGlobalTransform>(line).unwrap().translation;
+            let half = world.get::<ComputedNode>(line).unwrap().size() / 2.0;
+            let begins = (middle - half).round();
+            assert_eq!(begins, Vec2::from(corner), "{state:?}");
+            let shown_in = world.get::<TextColor>(line).unwrap().0;
+            assert_eq!(shown_in, color, "{state:?}");
+        }
     }
 
     /// Three trees, three bar pairs — and the create screen's are RED. A

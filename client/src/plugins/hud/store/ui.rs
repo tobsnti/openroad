@@ -38,16 +38,17 @@ use packets::agent::prelude::{
     StoreSellRequest,
 };
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::textdata::shops::{ShopCurrency, ShopGood};
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::Carried;
 use crate::plugins::hud::focus::{HudDialog, HudWindow};
-use crate::plugins::hud::game_window::{self, abs_node};
+use crate::plugins::hud::game_window::{self, abs_node, text_line};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::message_box::{read_number, write_number, MessageBoxes};
-use crate::plugins::hud::npc_dialog::model::NpcDialogState;
+use crate::plugins::hud::npc_dialog::model::{NpcDialogState, REPAIR};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
 use crate::plugins::hud::store::for_good::SaleForGood;
@@ -362,6 +363,7 @@ fn buyback_strip(list: &[InventoryItem], item_data: &ClientItemData) -> Vec<(u8,
 #[allow(clippy::too_many_arguments)]
 pub fn sync_store_window(
     state: Res<StoreState>,
+    dialog: Res<NpcDialogState>,
     existing: Query<(Entity, &Node), With<StoreWindowRoot>>,
     tables: Res<Tables>,
     inventories: Query<&Inventory, With<Player>>,
@@ -453,12 +455,13 @@ pub fn sync_store_window(
                     StoreTabCell { tab: tab_index },
                     Button,
                     Hovered::default(),
-                    abs_node(
+                    Node {
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
                         // pitch = art width, no gap: the tab art carries its
                         // own bevel
-                        (9.0 + tab_index as f32 * TAB_W, TAB_Y, TAB_W, TAB_H),
-                        s,
-                    ),
+                        ..abs_node((9.0 + tab_index as f32 * TAB_W, TAB_Y, TAB_W, TAB_H), s)
+                    },
                     ImageNode {
                         image: asset_server.load(if on { TAB_ON_DDJ } else { TAB_OFF_DDJ }),
                         image_mode: NodeImageMode::Stretch,
@@ -469,19 +472,14 @@ pub fn sync_store_window(
                 .with_children(|cell| {
                     cell.spawn((
                         Text::new(tab_label(&tab.name_key, &names, &ui_strings)),
-                        text_font(7.5),
+                        // the original's 12 would not fit: our font is wider
+                        text_font(font_index_px(1)),
                         TextColor(if on {
                             Color::srgb(0.95, 0.9, 0.75)
                         } else {
                             Color::srgb(0.6, 0.6, 0.6)
                         }),
-                        TextLayout::justify(Justify::Center),
-                        Node {
-                            position_type: PositionType::Absolute,
-                            top: Val::Px(5.0 * s),
-                            width: Val::Percent(100.0),
-                            ..default()
-                        },
+                        TextLayout::no_wrap(),
                         Pickable::IGNORE,
                     ));
                 });
@@ -542,7 +540,7 @@ pub fn sync_store_window(
                                 if good.opt_level > 0 {
                                     slot.spawn((
                                         Text::new(format!("+{}", good.opt_level)),
-                                        text_font(7.0),
+                                        text_font(font_index_px(1)),
                                         TextColor(PRICE_COLOR),
                                         Node {
                                             position_type: PositionType::Absolute,
@@ -594,11 +592,13 @@ pub fn sync_store_window(
         }
         content.spawn((
             Text::new(format!("{}", session.page + 1)),
-            text_font(8.0),
             TextColor(Color::srgb(0.85, 0.85, 0.85)),
-            TextLayout::justify(Justify::Center),
-            abs_node((SPIN_RECT.0 + 16.0, SPIN_RECT.1 + 2.0, 18.0, 12.0), s),
-            Pickable::IGNORE,
+            text_line(
+                &fonts,
+                0,
+                Justify::Center,
+                (SPIN_RECT.0 + 16.0, SPIN_RECT.1 + 2.0, 18.0, 12.0),
+            ),
         ));
 
         // the board behind the repurchase strip
@@ -616,21 +616,9 @@ pub fn sync_store_window(
             Pickable::IGNORE,
         ));
 
-        // repair buttons — only for shops that actually sell equipment
-        // (blacksmith/armorer; potion and stable shops have none in vanilla)
-        let sells_equipment = session
-            .layout
-            .pages
-            .iter()
-            .flat_map(|page| &page.tabs)
-            .flat_map(|tab| &tab.goods)
-            .any(|good| {
-                item_index
-                    .id(&good.item_codename)
-                    .and_then(|id| item_data.get(&id))
-                    .is_some_and(|row| row.is_equipment())
-            });
-        if sells_equipment {
+        // The smiths of Samarkand and Constantinople have nothing to sell in the
+        // user's data, and repair like the others.
+        if dialog.listed_offers().contains(&REPAIR) {
             // enabled state is a snapshot at open/rebuild — a stale enable
             // is harmless (the server arbitrates)
             let nothing_damaged = inventories
@@ -671,12 +659,12 @@ pub fn sync_store_window(
                 cmd.with_children(|b| {
                     b.spawn((
                         Text::new(ui_strings.get_or(key, fallback).to_string()),
-                        text_font(8.0),
+                        text_font(font_index_px(0)),
                         TextColor(Color::srgb_u8(254, 251, 216)),
                         TextLayout::justify(Justify::Center),
                         Node {
                             position_type: PositionType::Absolute,
-                            top: Val::Px(6.0 * s),
+                            top: Val::Px(5.0 * s),
                             width: Val::Percent(100.0),
                             ..default()
                         },
@@ -703,11 +691,9 @@ pub fn sync_store_window(
                     .get_or("UIIT_STT_RE_BUY_OBJECT", "Buy back")
                     .to_string(),
             ),
-            text_font(7.5),
             // GDR_STORE_CHARGY_STATIC FontColor="255,255,255,255" (ARGB).
             TextColor(Color::srgb_u8(255, 255, 255)),
-            abs_node(BUYBACK_LABEL_RECT, s),
-            Pickable::IGNORE,
+            text_line(&fonts, 0, Justify::Left, BUYBACK_LABEL_RECT),
         ));
         let strip = buyback_strip(&state.buyback, &item_data);
         for (x, (index, art)) in BUYBACK_SLOT_XS.into_iter().zip(strip) {
@@ -883,7 +869,7 @@ pub fn sync_repair_confirm(
                 .with_children(|panel| {
                     panel.spawn((
                         Text::new(prompt.message.clone()),
-                        text_font(8.0),
+                        text_font(font_index_px(0)),
                         TextColor(NAME_COLOR),
                         TextLayout::justify(Justify::Center),
                         abs_node((10.0, 10.0, 220.0, 34.0), s),
@@ -891,7 +877,7 @@ pub fn sync_repair_confirm(
                     ));
                     panel.spawn((
                         Text::new(cost_line),
-                        text_font(8.0),
+                        text_font(font_index_px(0)),
                         TextColor(PRICE_COLOR),
                         TextLayout::justify(Justify::Center),
                         abs_node((10.0, 48.0, 220.0, 14.0), s),
@@ -928,12 +914,12 @@ pub fn sync_repair_confirm(
                         spawned.with_children(|b| {
                             b.spawn((
                                 Text::new(ui_strings.get_or(key, fallback).to_string()),
-                                text_font(8.0),
+                                text_font(font_index_px(0)),
                                 TextColor(Color::WHITE),
                                 TextLayout::justify(Justify::Center),
                                 Node {
                                     position_type: PositionType::Absolute,
-                                    top: Val::Px(6.0 * s),
+                                    top: Val::Px(5.0 * s),
                                     width: Val::Percent(100.0),
                                     ..default()
                                 },
@@ -1811,7 +1797,7 @@ mod test {
 
     use packets::agent::inventory::StoragePutRequest;
 
-    use super::testing::{stack, tables};
+    use super::testing::{stack, store_of, tables};
     use super::*;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::net::out::sent_by;
@@ -2085,5 +2071,25 @@ mod test {
             count: StackCount(None),
         };
         assert_eq!(strip, [(1, last), (0, first)]);
+    }
+
+    /// The buttons go by what the NPC offers, not by its goods: this shop has none.
+    #[test]
+    fn whoever_offers_to_repair_does_so_without_goods() {
+        for (offers, buttons) in [(vec![1, REPAIR], 2), (vec![1], 0)] {
+            let mut app = box_app();
+            let npc = app.world_mut().spawn_empty().id();
+            app.insert_resource(store_of(7))
+                .insert_resource(NpcDialogState::Open {
+                    npc,
+                    page: DialogPage::Options,
+                    offers,
+                })
+                .add_systems(Update, sync_store_window);
+            app.update();
+            let world = app.world_mut();
+            let drawn = world.query::<&RepairButton>().iter(world).count();
+            assert_eq!(drawn, buttons);
+        }
     }
 }

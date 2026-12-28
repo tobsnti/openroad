@@ -23,7 +23,7 @@ use bevy::picking::events::{PointerDrag, PointerDragStart, PointerScroll};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::EditableText;
-use bevy::ui::{InteractionDisabled, Overflow, ScrollPosition, UiTargetCamera};
+use bevy::ui::{InteractionDisabled, Overflow, ScrollPosition, UiTargetCamera, VisualBox};
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::font_index_px;
@@ -645,7 +645,12 @@ fn chat_window(
             ]
             --
                 ChatInputRow
-                ImageNode { image: {atlas_input}, image_mode: NodeImageMode::Stretch, rect: {Some(input_crop)} }
+                ImageNode {
+                    image: {atlas_input},
+                    image_mode: NodeImageMode::Stretch,
+                    rect: {Some(input_crop)},
+                    visual_box: {VisualBox::BorderBox},
+                }
                 Node {
                     position_type: PositionType::Absolute,
                     left: px(ir_l), top: px(ir_t),
@@ -660,7 +665,12 @@ fn chat_window(
         --
             // --- whisper-partner panel (floats above the tab bar) -----------
             ChatWhisperPanel
-            ImageNode { image: {atlas_whisper}, image_mode: NodeImageMode::Stretch, rect: {Some(whisper_crop)} }
+            ImageNode {
+                image: {atlas_whisper},
+                image_mode: NodeImageMode::Stretch,
+                rect: {Some(whisper_crop)},
+                visual_box: {VisualBox::BorderBox},
+            }
             Node {
                 position_type: PositionType::Absolute,
                 left: px(wp_l), top: px(wp_t),
@@ -702,7 +712,12 @@ fn tab_cell(asset_server: &AssetServer, fonts: &FontAssets, tab: ChatTab) -> imp
         ChatTabCell { tab: {tab} }
         Button
         Hovered
-        ImageNode { image: {cell_bg}, image_mode: NodeImageMode::Stretch, rect: {Some(art_crop)} }
+        ImageNode {
+            image: {cell_bg},
+            image_mode: NodeImageMode::Stretch,
+            rect: {Some(art_crop)},
+            visual_box: {VisualBox::BorderBox},
+        }
         Node {
             width: px(TAB_W * hud_scale()),
             height: percent(100),

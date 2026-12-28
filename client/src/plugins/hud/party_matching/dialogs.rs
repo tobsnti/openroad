@@ -203,6 +203,10 @@ const TITLE_PAD_TOP: f32 = 2.0;
 #[derive(Component)]
 struct OpenPartyModeRow;
 
+/// A line of section 3, by its place in [`sharing_labels`].
+#[derive(Component)]
+pub struct SharingLine(usize);
+
 /// The wait bar's crop node — the one thing in a dialog that changes while the
 /// dialog stays the same dialog, so it is **repainted** rather than rebuilt.
 #[derive(Component)]
@@ -222,28 +226,43 @@ pub struct JoinProgressFill;
 /// Sorting a column or a page arriving would have done the same thing to an
 /// open dialog even after the per-frame tick was fixed.
 ///
-/// The register key carries the **sharing byte** for the opposite reason: its
-/// section 3 renders that byte, and the byte changes behind the dialog's back.
-/// The mode modal opens *over* the register dialog, so OK leaves the register
-/// dialog standing and only `PartyCreateSetup` moves — with the byte out of the
-/// key, the labels stayed on whatever they said when the dialog was built and
-/// the setting looked as though it had not taken.
+/// The sharing mode is absent as well, though the register dialog shows it: the
+/// mode modal changes it behind the open dialog, and a rebuilt one would lose
+/// what the player typed and stand in the middle again. [`show_sharing_mode`]
+/// writes it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DialogKey {
     None,
-    Register(Option<u32>, u8),
+    Register(Option<u32>),
     Auto,
     ReqJoin(u32),
     JoinProgress(u32),
 }
 
-fn dialog_key(dialog: &MatchDialog, setup: u8) -> DialogKey {
+fn dialog_key(dialog: &MatchDialog) -> DialogKey {
     match dialog {
         MatchDialog::None => DialogKey::None,
-        MatchDialog::Register { editing } => DialogKey::Register(*editing, setup),
+        MatchDialog::Register { editing } => DialogKey::Register(*editing),
         MatchDialog::Auto => DialogKey::Auto,
         MatchDialog::ReqJoin(notify) => DialogKey::ReqJoin(notify.request_id),
         MatchDialog::JoinProgress { number, .. } => DialogKey::JoinProgress(*number),
+    }
+}
+
+/// Name the sharing mode in an open register dialog. The same pair
+/// [`on_dialog_button`] takes, so what section 3 *shows* and what registration
+/// *sends* come out of one function and cannot drift.
+pub fn show_sharing_mode(
+    tables: Res<Tables>,
+    roster: Option<Res<PartyRoster>>,
+    pending: Option<Res<PartyCreateSetup>>,
+    mut lines: Query<(&SharingLine, &mut Text)>,
+) {
+    let pending = pending.map(|pending| pending.0).unwrap_or_default();
+    let labels = sharing_labels(effective_setup(roster.as_deref(), pending).0);
+    for (line, mut text) in &mut lines {
+        let (key, fallback) = labels[line.0];
+        text.set_if_neq(Text::new(tables.ui_strings.get_or(key, fallback)));
     }
 }
 
@@ -256,21 +275,12 @@ pub fn sync_match_dialogs(
     fonts: Res<FontAssets>,
     cameras: Query<Entity, With<Camera2d>>,
     roots: Query<Entity, With<MatchDialogRoot>>,
-    // The same pair `on_dialog_button` takes, so what section 3 *shows* and what
-    // registration *sends* come out of one function and cannot drift.
-    roster: Option<Res<PartyRoster>>,
-    pending: Option<Res<PartyCreateSetup>>,
     mut built: Local<Option<DialogKey>>,
     mut commands: Commands,
 ) {
     let ui_strings = &tables.ui_strings;
     let mastery_data = &tables.mastery_data;
-    let setup = effective_setup(
-        roster.as_deref(),
-        pending.map(|pending| pending.0).unwrap_or_default(),
-    )
-    .0;
-    let key = dialog_key(&state.dialog, setup);
+    let key = dialog_key(&state.dialog);
     if *built == Some(key) {
         return;
     }
@@ -331,7 +341,6 @@ pub fn sync_match_dialogs(
                             &ui_strings,
                             &state,
                             editing.is_some(),
-                            setup,
                             &font,
                             s,
                         ),
@@ -450,7 +459,6 @@ fn build_register(
     ui_strings: &ClientUiStrings,
     state: &PartyMatchState,
     editing: bool,
-    setup: u8,
     font: &impl Fn(f32) -> TextFont,
     s: f32,
 ) -> KeyButtons {
@@ -516,18 +524,12 @@ fn build_register(
         ));
     }
 
-    // Section 3 — read-only sharing mode, two diamonds and two statics.
-    //
-    // Read-only is the data's own reading (no input control is declared here),
-    // but it is not *static*: each flag picks one of the string pair the mode
-    // modal owns, `_SHARE` when the bit is set and `_SELF` when it is not.
-    // Hardcoding the `_SHARE` half made the row read "Auto Share" whatever the
-    // mode was, which is what made the setting look as though it never took.
-    let [exp, item] = sharing_labels(setup);
-    for (deco, text_rect, key, fallback) in [
-        (EXP_DECO, EXP_TEXT, exp.0, exp.1),
-        (ITEM_DECO, ITEM_TEXT, item.0, item.1),
-    ] {
+    // Section 3 — the sharing mode, two diamonds and two lines. The data declares
+    // no input control here, so it is read-only.
+    for (line, (deco, text_rect)) in [(EXP_DECO, EXP_TEXT), (ITEM_DECO, ITEM_TEXT)]
+        .into_iter()
+        .enumerate()
+    {
         plate.spawn((
             abs_node(deco, s),
             ImageNode {
@@ -538,7 +540,8 @@ fn build_register(
             Pickable::IGNORE,
         ));
         plate.spawn((
-            Text::new(ui_strings.get_or(key, fallback).to_string()),
+            SharingLine(line),
+            Text::default(),
             font(8.5),
             TextColor(LABEL_COLOR),
             abs_node(text_rect, s),
@@ -1346,14 +1349,14 @@ mod tests {
             number: 7,
             elapsed: 12.5,
         };
-        assert_eq!(dialog_key(&early, 0), dialog_key(&late, 0));
+        assert_eq!(dialog_key(&early), dialog_key(&late));
 
         // ...but a different party really is a different dialog
         let other = MatchDialog::JoinProgress {
             number: 8,
             elapsed: 0.0,
         };
-        assert_ne!(dialog_key(&early, 0), dialog_key(&other, 0));
+        assert_ne!(dialog_key(&early), dialog_key(&other));
     }
 
     /// Section 3 is read-only, not fixed: each half follows its own bit. This
@@ -1399,49 +1402,43 @@ mod tests {
         assert_eq!(sharing_labels(sent)[1].0, "UIIT_STT_PARTY_ITEM_SHARE");
     }
 
-    /// The register dialog DOES rebuild when the sharing mode moves — the mode
-    /// modal opens over it, so OK changes the byte behind a dialog that is
-    /// still standing. Without this the row kept its old labels and the
-    /// setting looked as though it had been ignored.
+    /// The mode modal opens over the register dialog, so its OK changes the mode
+    /// behind a dialog that is still standing. The two lines follow it.
     #[test]
-    fn the_register_key_follows_the_sharing_mode() {
-        let register = MatchDialog::Register { editing: None };
-        assert_ne!(
-            dialog_key(&register, 0),
-            dialog_key(&register, PartySetup::EXP_SHARED)
-        );
-        // ...and nothing else does: the other dialogs do not render it.
-        for dialog in [
-            MatchDialog::Auto,
-            MatchDialog::None,
-            MatchDialog::JoinProgress {
-                number: 1,
-                elapsed: 0.0,
-            },
-        ] {
-            assert_eq!(
-                dialog_key(&dialog, 0),
-                dialog_key(&dialog, PartySetup::EXP_SHARED),
-                "{dialog:?} rebuilt for a byte it does not draw"
-            );
-        }
+    fn the_lines_of_an_open_dialog_follow_the_sharing_mode() {
+        let mut app = App::new();
+        app.init_resource::<Tables>()
+            .init_resource::<PartyCreateSetup>()
+            .add_systems(Update, show_sharing_mode);
+        let lines = [0, 1].map(|line| {
+            let line = (SharingLine(line), Text::default());
+            app.world_mut().spawn(line).id()
+        });
+        let shown = |app: &App| {
+            let text = |line| app.world().get::<Text>(line).unwrap().0.clone();
+            lines.map(text)
+        };
+        app.update();
+        assert_eq!(shown(&app), ["Exp Free-For-All", "Item Free-For-All"]);
+
+        let shared = PartySetup(PartySetup::EXP_SHARED);
+        app.world_mut().resource_mut::<PartyCreateSetup>().0 = shared;
+        app.update();
+        assert_eq!(shown(&app), ["Exp Auto Share", "Item Free-For-All"]);
     }
 
     /// Each dialog is its own identity, so switching between them rebuilds.
     #[test]
     fn every_dialog_kind_has_its_own_key() {
         let keys = [
-            dialog_key(&MatchDialog::None, 0),
-            dialog_key(&MatchDialog::Register { editing: None }, 0),
-            dialog_key(&MatchDialog::Register { editing: Some(3) }, 0),
-            dialog_key(&MatchDialog::Auto, 0),
-            dialog_key(
-                &MatchDialog::JoinProgress {
-                    number: 1,
-                    elapsed: 0.0,
-                },
-                0,
-            ),
+            dialog_key(&MatchDialog::None),
+            dialog_key(&MatchDialog::Register { editing: None }),
+            dialog_key(&MatchDialog::Register { editing: Some(3) }),
+            dialog_key(&MatchDialog::Auto),
+            dialog_key(&MatchDialog::JoinProgress {
+                number: 1,
+                elapsed: 0.0,
+            }),
         ];
         for (i, a) in keys.iter().enumerate() {
             for b in keys.iter().skip(i + 1) {

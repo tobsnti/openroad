@@ -1,4 +1,5 @@
-//! The third page of the alchemy box: it takes equipment apart.
+//! The third page of the alchemy box: it takes equipment apart, or makes a stone of a
+//! [`Tablet`] and its elements.
 //!
 //! Idea: the rondo that this takes comes out of the bag by itself, whichever stack it is in,
 //! as in the newer window of the original. So only the equipment is laid on the page, wherever
@@ -14,7 +15,9 @@ use bevy::prelude::*;
 use bevy::text::LineHeight;
 use bevy::ui_widgets::Activate;
 
-use packets::agent::alchemy::{AlchemyDismantleRequest, AlchemyDismantleResponse};
+use packets::agent::alchemy::{
+    Alchemy7155Response, AlchemyDismantleRequest, AlchemyDismantleResponse,
+};
 use packets::agent::character_data::{InventoryItem, ItemTypeData};
 use sro_textdata::itemdata::RONDO;
 
@@ -23,6 +26,7 @@ use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::alchemy::model::{AlchemyState, EQUIP_SLOT};
 use crate::plugins::hud::alchemy::outcome::{fill, Row, MSG_NOT_FUSED};
+use crate::plugins::hud::alchemy::tablet::{is_tablet, Tablet, NO_ELEMENTS};
 use crate::plugins::hud::alchemy::ui::{
     spawn_button, spawn_slot, LayoutRect, BUTTON_RECT, EQUIP_RECT, PAGE_RECT, PAGE_TEXT_COLOR,
     SLOT, SLOT_DDJ, TEXT_FONT_SIZE,
@@ -36,10 +40,11 @@ use crate::plugins::net::inventory::{stack_count, Inventory};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::{item_name, plain_text, ClientItemData, ClientUiStrings, Tables};
 
-/// The page slot of the equipment. In that of the others the rondo is shown.
+/// The page slot of the equipment or the tablet. In that of the others the rondo is shown.
 pub const PIECE: usize = 1;
 
-/// `_SLOT_01..08`: two rows of four. The first is for the equipment, the others take nothing.
+/// `_SLOT_01..08`: two rows of four. The first is for the equipment, and the first four are
+/// for the elements of a tablet. The others take nothing.
 const XS: [f32; 4] = [164.0, 212.0, 260.0, 308.0];
 const YS: [f32; 2] = [PAGE_RECT.1 + 51.0, PAGE_RECT.1 + 98.0];
 /// `_EDIT_COUNT` `156,183,65,20`, for one line of text in its middle.
@@ -48,6 +53,8 @@ const COUNT: LayoutRect = (156.0, PAGE_RECT.1 + 187.0, 65.0, 12.0);
 const BUTTON: LayoutRect = (253.0, PAGE_RECT.1 + 179.0, BUTTON_RECT.2, BUTTON_RECT.3);
 /// Ours: two lines in the band between the slots and the button.
 const NOTE: LayoutRect = (20.0, PAGE_RECT.1 + 140.0, 336.0, 28.0);
+/// Ours: how much one sees of an element that the bag has too few of.
+const MISSING: f32 = 0.35;
 
 const BUY_RONDO: Row = (
     "UIIT_STT_ALCHEMYBOX_TIP_DISMANTLING_MAIN_SLOT",
@@ -66,7 +73,14 @@ const TOO_LITTLE_RONDO: Row = (
     "Insufficient amount of destroyer rondo.",
 );
 
-/// The question before it, whose words the newer window of the original has too.
+const MAKES_A_STONE: Row = (
+    "UIIT_STT_ALCHEMYBOX_TIP_MANUFACTURING_BUTTON",
+    "You can make an attribute stone by fusing tablet and elements.",
+);
+const DISMANTLE: Row = ("UIIT_CTL_ALCHEMYBOX_BUTTON_DISMANTLING", "Dismantle");
+const MANUFACTURE: Row = ("UIIT_CTL_ALCHEMYBOX_BUTTON_MANUFACTURING", "Manufacture");
+
+/// The question before equipment is taken apart, whose words the newer window of the original has too.
 const QUESTION: BoxPlan = BoxPlan {
     size: (360.0, 130.0),
     title: (60.0, 12.0, 240.0, 14.0),
@@ -122,6 +136,7 @@ struct Laid<'a> {
     pieces: u64,
     /// The equipment on the page, with its slot of the bag.
     equipment: Option<(u8, &'a InventoryItem, &'a ItemDataRow)>,
+    tablet: Option<Tablet<'a>>,
 }
 
 impl<'a> Laid<'a> {
@@ -134,25 +149,38 @@ impl<'a> Laid<'a> {
                 pieces += u64::from(stack_count(item).unwrap_or(1));
             }
         }
-        let equipment = state.slot(PIECE).and_then(|slot| {
+        let laid = state.slot(PIECE).and_then(|slot| {
             let item = bag.get(slot)?;
             Some((slot, item, row_of(item)?))
         });
+        let tablet = laid.filter(|(_, _, row)| is_tablet(row));
         Self {
             rondo,
             pieces,
-            equipment,
+            equipment: laid.filter(|(_, _, row)| !is_tablet(row)),
+            tablet: tablet.and_then(|(slot, _, row)| Tablet::new(slot, row, bag, items)),
         }
     }
 
-    /// Whether there is equipment, and rondo enough for it.
+    /// Whether there is equipment, and rondo enough for it, or a tablet and its elements.
     fn can_go(&self) -> bool {
+        if let Some(tablet) = &self.tablet {
+            return tablet.request().is_some();
+        }
         let takes = self.equipment.map(|(_, _, row)| row.rondo());
         takes.is_some_and(|takes| takes <= self.pieces)
     }
 
     /// What the page says: how much rondo there is and is needed, or what is missing.
     fn note(&self, ui_strings: &ClientUiStrings) -> String {
+        if self.tablet.is_some() {
+            let line = if self.can_go() {
+                MAKES_A_STONE
+            } else {
+                NO_ELEMENTS
+            };
+            return fill(ui_strings, line, &[]);
+        }
         match self.equipment {
             Some((_, _, row)) => {
                 let numbers = fill(ui_strings, HAS_AND_TAKES, &[&self.pieces, &row.rondo()]);
@@ -176,28 +204,34 @@ pub(super) fn spawn_page(
 ) {
     let ui_strings = &tables.ui_strings;
     let laid = Laid::new(state, bag, &tables.item_data);
+    let mut places = YS.into_iter().flat_map(|y| XS.map(|x| (x, y, SLOT, SLOT)));
 
-    let rondo = laid.rondo.and_then(|row| row.icon_path());
-    spawn_slot(
-        content,
-        asset_server,
-        (EQUIP_SLOT, EQUIP_RECT),
-        true,
-        rondo,
-        s,
-    )
-    .with_child(StackCount(
-        u16::try_from(laid.pieces).ok().filter(|pieces| *pieces > 0),
-    ));
-    let places = YS.into_iter().flat_map(|y| XS.map(|x| (x, y, SLOT, SLOT)));
-    for (nth, rect) in places.enumerate() {
-        if nth == 0 {
+    if let Some(tablet) = &laid.tablet {
+        let icon = tablet.row.icon_path();
+        spawn_slot(content, asset_server, (PIECE, EQUIP_RECT), true, icon, s);
+        for (element, rect) in tablet.elements.iter().zip(&mut places) {
+            let icon = element.row.icon_path().map(|path| asset_server.load(path));
+            let picture = art_piece(icon.unwrap_or_default(), NodeImageMode::Stretch, rect, s);
+            let mut place = content.spawn(picture);
+            place.with_child(StackCount(Some(element.takes)));
+            if element.stack.is_none() {
+                let mut picture = place.entry::<ImageNode>();
+                picture.and_modify(|mut picture| picture.color.set_alpha(MISSING));
+            }
+        }
+    } else {
+        let rondo = laid.rondo.and_then(|row| row.icon_path());
+        let pieces = u16::try_from(laid.pieces).ok().filter(|pieces| *pieces > 0);
+        let place = (EQUIP_SLOT, EQUIP_RECT);
+        spawn_slot(content, asset_server, place, true, rondo, s).with_child(StackCount(pieces));
+        if let Some(rect) = places.next() {
             let icon = laid.equipment.and_then(|(_, _, row)| row.icon_path());
             spawn_slot(content, asset_server, (PIECE, rect), true, icon, s);
-        } else {
-            let lid = asset_server.load(SLOT_DDJ);
-            content.spawn(art_piece(lid, NodeImageMode::Stretch, rect, s));
         }
+    }
+    for rect in places {
+        let lid = asset_server.load(SLOT_DDJ);
+        content.spawn(art_piece(lid, NodeImageMode::Stretch, rect, s));
     }
 
     let count = if laid.can_go() { "1/1" } else { "0/0" };
@@ -217,16 +251,46 @@ pub(super) fn spawn_page(
         ));
     }
 
-    let word = ui_strings.get_or("UIIT_CTL_ALCHEMYBOX_BUTTON_DISMANTLING", "Dismantle");
-    spawn_button(content, asset_server, fonts, BUTTON, word, s).observe(on_button);
+    let makes = laid.tablet.is_some();
+    let (key, fallback) = if makes { MANUFACTURE } else { DISMANTLE };
+    let word = ui_strings.get_or(key, fallback);
+    let mut button = spawn_button(content, asset_server, fonts, BUTTON, word, s);
+    if makes {
+        button.observe(on_manufacture);
+    } else {
+        button.observe(on_dismantle);
+    }
 }
 
 /// On the question whether to take the equipment in this slot of the bag apart.
 #[derive(Component)]
 struct Asked(u8);
 
+fn on_manufacture(
+    press: On<PointerPress>,
+    state: Res<AlchemyState>,
+    bags: Query<&Inventory, With<Player>>,
+    tables: Res<Tables>,
+    out: NetOut,
+    mut log: ResMut<SystemMessageLog>,
+) {
+    let Ok(bag) = bags.single() else {
+        return;
+    };
+    let laid = Laid::new(&state, bag, &tables.item_data);
+    let (PointerButton::Primary, Some(tablet)) = (press.button, laid.tablet) else {
+        return;
+    };
+    match tablet.request() {
+        Some(request) => {
+            out.send(request);
+        }
+        None => log.tell(fill(&tables.ui_strings, NO_ELEMENTS, &[])),
+    }
+}
+
 /// Asks before anything is sent, for the equipment is gone after it: that is ours on this page.
-fn on_button(
+fn on_dismantle(
     press: On<PointerPress>,
     state: Res<AlchemyState>,
     bags: Query<&Inventory, With<Player>>,
@@ -283,13 +347,19 @@ fn on_answer(
     commands.entity(button.root).despawn();
 }
 
-/// 0xB157. What came of it is told before it, so only a refusal has a line.
+/// 0xB157 and 0xB155. What came of it is told before it, so only a refusal has a line.
 pub fn tell_refusal(
-    mut answers: MessageReader<AlchemyDismantleResponse>,
+    mut apart: MessageReader<AlchemyDismantleResponse>,
+    mut made: MessageReader<Alchemy7155Response>,
     tables: Res<Tables>,
     mut log: ResMut<SystemMessageLog>,
 ) {
-    for code in answers.read().filter_map(|answer| answer.error_code) {
+    let apart = apart.read().filter_map(|answer| answer.error_code);
+    let made = made.read().filter_map(|answer| match answer {
+        Alchemy7155Response::Refused { code } => Some(*code),
+        Alchemy7155Response::Accepted(_) => None,
+    });
+    for code in apart.chain(made) {
         log.tell(fill(&tables.ui_strings, refusal(code), &[]));
     }
 }
@@ -305,7 +375,7 @@ mod test {
     use crate::plugins::hud::alchemy::model::AlchemyPage;
     use crate::plugins::hud::modal_dialog;
     use crate::plugins::hud::store::ui::testing::stack;
-    use crate::plugins::hud::window_smoke::{click, hud_app};
+    use crate::plugins::hud::window_smoke::{click, hud_app, reached};
 
     const BLADE: u32 = 107;
     const RONDO_ID: u32 = 7492;
@@ -317,15 +387,31 @@ mod test {
         (id as i32, test_row(fields))
     }
 
-    /// A blade that takes two rondos lies on the page, out of a bag with one.
-    fn page() -> App {
+    /// The page with what lies in slot 20 of this bag.
+    fn page_of(rows: Vec<(i32, ItemDataRow)>, bag: Vec<(usize, InventoryItem)>) -> App {
         let mut app = hud_app();
         let world = app.world_mut();
-        let rows = [
+        let rows = ItemData(rows.into_iter().collect());
+        world.resource_mut::<Tables>().item_data = ClientItemData::from_data(rows);
+        let mut slots = vec![None; 45];
+        for (slot, item) in bag {
+            slots[slot] = Some(item);
+        }
+        world.spawn((Player, Inventory { slots, ..default() }));
+        let mut state = world.resource_mut::<AlchemyState>();
+        state.open = true;
+        state.page = AlchemyPage::Elementation;
+        state.place(PIECE, 20);
+        app.update();
+        app
+    }
+
+    /// A blade that takes two rondos lies on the page, out of a bag with one.
+    fn page() -> App {
+        let rows = vec![
             row(BLADE, "ITEM_CH_BLADE_01_A", 39_999),
             row(RONDO_ID, RONDO, 400),
         ];
-        world.resource_mut::<Tables>().item_data = ClientItemData::from_data(ItemData(rows.into()));
         let mut blade = stack(BLADE, 1);
         blade.data = ItemTypeData::Equipment(EquipmentData {
             opt_level: 3,
@@ -337,16 +423,12 @@ mod test {
             elixir_tag: 2,
             adv_elixirs: vec![],
         });
-        let mut slots = vec![None; 45];
-        slots[20] = Some(blade);
-        slots[30] = Some(stack(RONDO_ID, 1));
-        world.spawn((Player, Inventory { slots, ..default() }));
-        let mut state = world.resource_mut::<AlchemyState>();
-        state.open = true;
-        state.page = AlchemyPage::Elementation;
-        state.place(PIECE, 20);
-        app.update();
-        app
+        page_of(rows, vec![(20, blade), (30, stack(RONDO_ID, 1))])
+    }
+
+    fn last_line(app: &App) -> Option<String> {
+        let log = app.world().resource::<SystemMessageLog>();
+        log.iter().last().map(|line| line.text.clone())
     }
 
     /// What has this text on it, if the player sees it.
@@ -403,15 +485,63 @@ mod test {
     #[test]
     fn only_a_refusal_has_a_line() {
         let mut app = page();
-        let mut last_line = |result, error_code| {
+        let mut line_after = |result, error_code| {
             let answer = AlchemyDismantleResponse { result, error_code };
             app.world_mut().write_message(answer);
             app.update();
-            let log = app.world().resource::<SystemMessageLog>();
-            log.iter().last().map(|line| line.text.clone())
+            last_line(&app)
         };
-        assert_eq!(last_line(1, None), None);
-        let refused = last_line(2, Some(0x5813)).expect("a line");
+        assert_eq!(line_after(1, None), None);
+        let refused = line_after(2, Some(0x5813)).expect("a line");
         assert_eq!(refused, "Repair invalid items cannot be disjointed.");
+    }
+
+    /// A tablet has its elements out of the bag, each from one stack, and makes the stone
+    /// without a question. While there are too few of one it says so and sends nothing.
+    #[test]
+    fn a_tablet_finds_its_elements_in_the_bag() {
+        const TABLET: u32 = 6295;
+        let mut tablet = vec![String::from("0"); 161];
+        for (column, id) in [(9, "3"), (10, "3"), (11, "11"), (12, "3")] {
+            tablet[column] = id.to_owned();
+        }
+        for nth in 1..=4 {
+            tablet[116 + 2 * nth] = String::from("10");
+            tablet[117 + 2 * nth] = format!("ELEMENT_{nth}");
+        }
+        let mut rows = vec![(TABLET as i32, test_row(tablet))];
+        rows.extend((1..=4).map(|id| row(id, &format!("ELEMENT_{id}"), 0)));
+        let elements = [
+            (30, 1, 10),
+            (31, 2, 10),
+            (32, 3, 12),
+            (33, 4, 9),
+            (34, 4, 9),
+        ];
+        let mut bag = vec![(20, stack(TABLET, 1))];
+        bag.extend(elements.map(|(slot, id, pieces)| (slot, stack(id, pieces))));
+        let mut app = page_of(rows, bag);
+        let (connection, mut server) = SilkroadConnection::loopback();
+        app.world_mut().spawn((connection, AgentConnection));
+        let mut press = |app: &mut App| {
+            let button = shown(app, "Manufacture").expect("a button");
+            click(app, button);
+            reached(&mut server, 0x7155)
+        };
+
+        assert!(press(&mut app).is_empty());
+        assert_eq!(last_line(&app).as_deref(), Some(NO_ELEMENTS.1));
+
+        let mut bags = app.world_mut().query::<&mut Inventory>();
+        let mut bag = bags.single_mut(app.world_mut()).expect("one bag");
+        bag.slots[34] = Some(stack(4, 10));
+        app.update();
+        let request = [2, 2, 5, 20, 30, 31, 32, 34];
+        assert_eq!(press(&mut app), [request]);
+
+        let refused = Alchemy7155Response::Refused { code: 0x5808 };
+        app.world_mut().write_message(refused);
+        app.update();
+        assert_eq!(last_line(&app).as_deref(), Some(refusal(0x5808).1));
     }
 }

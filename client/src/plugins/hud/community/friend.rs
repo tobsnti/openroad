@@ -46,18 +46,16 @@ use bevy::ui_widgets::Activate;
 use packets::agent::friend::MOST_FRIENDS;
 
 use crate::assets::FontAssets;
-use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::chat::input::{prefill_input, prefill_whisper_input};
 use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::chat::ui::ChatInputBox;
 use crate::plugins::hud::community::page::{
     bar, bar_art, caption, count_text, image, spawn_base, spawn_command, spawn_count, text_font,
-    HEADER_CAP_RIGHT, HEADER_CAP_RIGHT_DDJ, LIST_RECT, RACE_MARK_DDJ, ROW_HEIGHT, ROW_PITCH,
-    VALUE_COLOR,
+    SelectedPlayer, HEADER_CAP_RIGHT, HEADER_CAP_RIGHT_DDJ, LIST_RECT, RACE_MARK_DDJ, ROW_HEIGHT,
+    ROW_PITCH, VALUE_COLOR,
 };
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::petition::{PendingPetition, Question};
-use crate::plugins::net::entities::{DisplayName, RemoteEntity};
 use crate::plugins::net::friend::FriendRoster;
 use crate::plugins::textdata::ClientUiStrings;
 
@@ -284,17 +282,12 @@ fn on_friend_whisper(
 /// targeted, if one is. Enter sends it.
 fn on_friend_add(
     _: On<Activate>,
-    selected: Res<SelectedEntity>,
-    remotes: Query<(&RemoteEntity, &DisplayName)>,
+    selected: SelectedPlayer,
     mut focus: ResMut<InputFocus>,
     mut chat: ResMut<ChatState>,
     mut input: Query<(Entity, &mut EditableText), With<ChatInputBox>>,
 ) {
-    let name = selected
-        .0
-        .and_then(|entity| remotes.get(entity).ok())
-        .filter(|(kind, _)| **kind == RemoteEntity::Player)
-        .map_or("", |(_, name)| name.0.as_str());
+    let name = selected.name().unwrap_or_default();
     prefill_input(format!("/friend {name}"), &mut focus, &mut chat, &mut input);
 }
 

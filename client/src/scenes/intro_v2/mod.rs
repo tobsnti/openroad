@@ -449,7 +449,7 @@ fn spawn_chrome(
         .spawn_scene(chrome::footer(&assets))
         .insert((UiTargetCamera(camera), IntroV2Ui));
     commands
-        .spawn_scene(chrome::info_text())
+        .spawn(chrome::info_text(&fonts))
         .insert((UiTargetCamera(camera), IntroV2Ui));
     commands
         .spawn_scene(splash::splash_logo(&assets))

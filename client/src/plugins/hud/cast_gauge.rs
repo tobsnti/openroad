@@ -86,10 +86,10 @@ use packets::agent::prelude::{EntityStateUpdate, TransitionCastingCancelRequest}
 use crate::assets::textdata::itemdata::ItemDataRow;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
-use crate::plugins::hud::game_window::abs_node;
+use crate::plugins::hud::game_window::{abs_node, text_line};
 use crate::plugins::hud::gauge::{gauge_crop_node, gauge_fill_width, GaugeArt};
 use crate::plugins::hud::layer;
-use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::underbar::cast::UseItemRequest;
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::player::Player;
@@ -491,15 +491,8 @@ fn build_row(
     board.spawn((
         CastGaugeLabel,
         Text::new(cast.label.clone()),
-        TextFont {
-            font: fonts.two.clone().into(),
-            font_size: bevy::text::FontSize::Px(text_px(8.0, s)),
-            ..default()
-        },
         TextColor(NAME_COLOR),
-        TextLayout::justify(Justify::Center),
-        abs_node(NAME_RECT, s),
-        Pickable::IGNORE,
+        text_line(fonts, 0, Justify::Center, NAME_RECT),
     ));
 
     // The gauge, per `hud::gauge`: track (authored rect, clipped) -> crop -> art

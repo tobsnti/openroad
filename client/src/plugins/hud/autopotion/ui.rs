@@ -27,12 +27,13 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::autopotion::model::{
     AutoPotionDraft, AutoPotionSettings, AutoPotionState, Potion, OWN_DELAY,
 };
-use crate::plugins::hud::game_window::{self, abs_node, spawn_blacksquare};
+use crate::plugins::hud::game_window::{self, abs_node, spawn_blacksquare, text_line};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::underbar::model::SLOTS_PER_PAGE;
 use crate::plugins::textdata::Tables;
@@ -352,7 +353,7 @@ pub fn spawn_autopotion_window(
                  will be in use. To not use auto recovery for a certain category, remove the \
                  check from the check box.",
             ))),
-            text_font(&fonts, 7.5, s),
+            text_font(&fonts, font_index_px(0), s),
             TextColor(TEXT_COLOR),
             abs_node(DESC_RECT, s),
             Pickable::IGNORE,
@@ -386,7 +387,6 @@ pub fn spawn_autopotion_window(
             ui("UIIT_STT_MACROPOTION_ABNORMAL", "Abnormal status"),
             TEXT_COLOR,
             Justify::Left,
-            s,
         ));
         for (rect, label) in [
             (ABNORMAL_BELT_LABEL_RECT, belt),
@@ -398,7 +398,6 @@ pub fn spawn_autopotion_window(
                 label,
                 LABEL_COLOR,
                 Justify::Right,
-                s,
             ));
         }
         spawn_lists(
@@ -427,7 +426,6 @@ pub fn spawn_autopotion_window(
             ui("UIIT_STT_MACROPOTION_DELAY", "Potion use delay"),
             TEXT_COLOR,
             Justify::Left,
-            s,
         ));
         spawn_delay_spin(content, &asset_server, &fonts, s);
 
@@ -477,7 +475,6 @@ fn spawn_slot(
                 name.to_string(),
                 TEXT_COLOR,
                 Justify::Left,
-                s,
             ));
             slot.spawn((
                 abs_node(L_DATA_BOX, s),
@@ -490,7 +487,7 @@ fn spawn_slot(
             ));
             slot.spawn((
                 ApText::Percent(potion),
-                static_text(fonts, L_DATA, String::new(), TEXT_COLOR, Justify::Right, s),
+                static_text(fonts, L_DATA, String::new(), TEXT_COLOR, Justify::Right),
             ));
             slot.spawn(static_text(
                 fonts,
@@ -498,7 +495,6 @@ fn spawn_slot(
                 "%".to_string(),
                 TEXT_COLOR,
                 Justify::Left,
-                s,
             ));
             for (rect, label) in [(L_BELT_LABEL, belt), (L_QUICK_LABEL, quickslot)] {
                 slot.spawn(static_text(
@@ -507,7 +503,6 @@ fn spawn_slot(
                     label.to_string(),
                     LABEL_COLOR,
                     Justify::Right,
-                    s,
                 ));
             }
             let lists = [L_BELT_COMBO, L_QUICK_COMBO];
@@ -515,13 +510,10 @@ fn spawn_slot(
             spawn_slider(slot, asset_server, potion, s);
             let (min, max) = PERCENT;
             for (rect, mark) in [(L_MIN, min), (L_CENTER, max / 2), (L_MAX, max)] {
-                slot.spawn(static_text(
-                    fonts,
-                    rect,
-                    mark.to_string(),
-                    LABEL_COLOR,
-                    Justify::Left,
-                    s,
+                slot.spawn((
+                    Text::new(mark.to_string()),
+                    TextColor(LABEL_COLOR),
+                    text_line(fonts, 1, Justify::Left, rect),
                 ));
             }
         });
@@ -676,15 +668,11 @@ fn static_text(
     text: String,
     color: Color,
     justify: Justify,
-    s: f32,
 ) -> impl Bundle {
     (
         Text::new(text),
-        text_font(fonts, 8.0, s),
         TextColor(color),
-        TextLayout::justify(justify),
-        abs_node(rect, s),
-        Pickable::IGNORE,
+        text_line(fonts, 0, justify, rect),
     )
 }
 
@@ -734,7 +722,6 @@ fn spawn_plate(
             String::new(),
             TEXT_COLOR,
             Justify::Center,
-            s,
         ),
     ));
 }
@@ -780,12 +767,12 @@ fn spawn_text_button<'a>(
     button.with_children(|button| {
         button.spawn((
             Text::new(label),
-            text_font(fonts, 8.5, s),
+            text_font(fonts, font_index_px(0), s),
             TextColor(BUTTON_TEXT_COLOR),
             TextLayout::justify(Justify::Center),
             Node {
                 position_type: PositionType::Absolute,
-                top: Val::Px(6.0 * s),
+                top: Val::Px(5.0 * s),
                 width: Val::Percent(100.0),
                 ..default()
             },
