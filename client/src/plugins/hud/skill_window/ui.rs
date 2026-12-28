@@ -445,11 +445,7 @@ pub fn spawn_skill_layout(
     }
     commands.entity(page).remove::<SkillLayoutPending>();
     let s = hud_scale();
-    let font = |size: f32| TextFont {
-        font: fonts.two.clone().into(),
-        font_size: FontSize::Px(size),
-        ..default()
-    };
+    let font = TextFont::from(fonts.two.clone());
 
     // page chrome + board frame (`Create`)
     let Some(create) = section_with(file, BOARD) else {
@@ -461,7 +457,7 @@ pub fn spawn_skill_layout(
         &mut commands,
         &asset_server,
         ui_strings,
-        &font(8.0),
+        &font,
         create.structs.iter(),
         page,
         s,
@@ -481,7 +477,7 @@ pub fn spawn_skill_layout(
             &mut commands,
             &asset_server,
             ui_strings,
-            &font(8.0),
+            &font,
             controls.collect::<Vec<_>>().into_iter(),
             page,
             s,
@@ -526,7 +522,7 @@ pub fn spawn_skill_layout(
         &mut commands,
         &asset_server,
         ui_strings,
-        &font(9.0),
+        &font,
         header.collect::<Vec<_>>().into_iter(),
         board,
         s,

@@ -24,9 +24,7 @@ use packets::agent::guild_union::UnionGuild;
 use crate::assets::resinfo::interface_text::InterfaceTextAsset;
 use crate::assets::FontAssets;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState};
-use crate::plugins::hud::community::page::{
-    race_mark, small_font, spawn_row, spawn_tree, SelectedPlayer,
-};
+use crate::plugins::hud::community::page::{race_mark, spawn_row, spawn_tree, SelectedPlayer};
 use crate::plugins::hud::community::ui::CommunityPageRoot;
 use crate::plugins::hud::layout::{
     control, control_rect, section_with, spawn_controls, HudLayouts,
@@ -165,7 +163,7 @@ pub fn update_union_page(
 
     let s = hud_scale();
     let ui_strings = &tables.ui_strings;
-    let font = small_font(&fonts);
+    let font = TextFont::from(fonts.two.clone());
     commands.entity(page).despawn_related::<Children>();
     let back = back.structs.iter();
     let place = spawn_controls(
