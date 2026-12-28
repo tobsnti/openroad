@@ -626,6 +626,7 @@ mod test {
         StallEntityAction::Buy {
             stall_slot,
             buyer_name: "Bela".into(),
+            by_network: false,
             raw_rows: Bytes::from_static(&[0xFF]),
         }
     }

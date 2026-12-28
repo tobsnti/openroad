@@ -458,6 +458,7 @@ mod tests {
             world.write_message(StallEntityAction::Buy {
                 stall_slot,
                 buyer_name: "Bo".into(),
+                by_network: false,
                 raw_rows: Bytes::new(),
             });
         }

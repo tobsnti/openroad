@@ -28,6 +28,7 @@ use packets::agent::stall::{
     EntityStallDestroy, EntityStallTitleUpdate, StallCreateRequest, StallCreateResponse,
     StallDestroyResponse, StallUpdateAck, StallUpdateRequest, StallUpdateResponse,
 };
+use packets::agent::stall_network::stall_network_entry;
 
 use crate::net::out::NetOut;
 use crate::plugins::error_text::Refusal;
@@ -294,11 +295,7 @@ pub fn on_trading_state_button(_: On<Activate>, out: NetOut, state: Res<StallSta
     info!("stall: asking for trading state open={wanted_open} (0x70BA type 5)");
     out.send(StallUpdateRequest::State {
         is_open: u8::from(wanted_open),
-        // The original writes a trailing u16 on this arm and go-sro reads it
-        // back as `stall_network_result`; it is the client's own value, and 0
-        // is what a stall that is not using the ware network sends
-        // (`docs/net-stall-0x30B7.md`, 0x70BA type 5).
-        unknown0: 0,
+        network: stall_network_entry::NONE,
     });
 }
 

@@ -153,6 +153,7 @@ fn buy(world: &mut World, session: SessionId, request: StallBuyRequest) -> Resul
         let bought = StallEntityAction::Buy {
             stall_slot: slot,
             buyer_name: buyer.map_or(String::new(), |b| b.character.name.clone()),
+            by_network: false,
             raw_rows: listing(world, owner),
         };
         tell_everyone_at(world, owner, Packet::StallEntityAction(bought));
