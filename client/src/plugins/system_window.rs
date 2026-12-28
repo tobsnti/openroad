@@ -190,7 +190,7 @@ impl Plugin for SystemWindowPlugin {
 /// Esc toggles the window; Esc while a logout is counting down cancels it.
 /// `pub(crate)` so the chat input's Esc handling can order itself after it.
 pub(crate) fn toggle_system_window(
-    keys: Res<ButtonInput<KeyCode>>,
+    keys: crate::plugins::hud::focus::FocusKeys,
     pending: Option<Res<LogoutPending>>,
     consumed: Res<crate::plugins::hud::focus::EscConsumed>,
     chat: Res<crate::plugins::hud::chat::model::ChatState>,
@@ -204,7 +204,7 @@ pub(crate) fn toggle_system_window(
     mut commands: Commands,
 ) {
     let ui_strings = &tables.ui_strings;
-    if !crate::plugins::hud::focus::esc_pressed(&keys) {
+    if !keys.esc() {
         return;
     }
     // An earlier stage of the Escape chain already used this press — a

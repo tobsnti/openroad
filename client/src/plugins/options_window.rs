@@ -583,12 +583,12 @@ fn apply_active_tab(
 /// Esc closes the options window (before the Esc menu logic runs —
 /// `toggle_system_window` early-returns while this window exists).
 fn close_on_esc(
-    keys: Res<ButtonInput<KeyCode>>,
+    keys: crate::plugins::hud::focus::FocusKeys,
     chat: Res<crate::plugins::hud::chat::model::ChatState>,
     window: Query<Entity, With<OptionsWindow>>,
     mut commands: Commands,
 ) {
-    if !crate::plugins::hud::focus::esc_pressed(&keys) || chat.input_open {
+    if !keys.esc() || chat.input_open {
         return;
     }
     for entity in window.iter() {
