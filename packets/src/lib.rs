@@ -559,6 +559,10 @@ packets! {
     0x7402 => NameFlagsRequest { c2s, rate: Action },
     0xB402 => NameFlagsUpdate { s2c },
 
+    // What an item sets for a time, such as an EXP scroll (agent/item_param.rs).
+    0x325F => ItemParamStarted { s2c },
+    0x3261 => ItemParamEnded { s2c },
+
     // Party wire family (see agent/party.rs, docs/net-party-0x3065.md).
     // Spec-derived: no packet_dump exists for any of these yet.
     0x3065 => PartyData { s2c },

@@ -19,6 +19,7 @@ pub mod guild_union;
 pub mod guild_war;
 pub mod ingame;
 pub mod inventory;
+pub mod item_param;
 pub mod job;
 pub mod letter;
 pub mod lobby;
@@ -68,6 +69,7 @@ pub mod prelude {
     pub use crate::agent::guild_war::*;
     pub use crate::agent::ingame::*;
     pub use crate::agent::inventory::*;
+    pub use crate::agent::item_param::*;
     pub use crate::agent::job::*;
     pub use crate::agent::letter::*;
     pub use crate::agent::lobby::*;
