@@ -110,12 +110,12 @@ fn a_stack_becomes_the_elements_of_its_row() {
 }
 
 /// The second stack comes apart on the fourth beat after the first, each other one three
-/// beats after the one before it. Until the last did, the bag stays as it is and no other
-/// request is heard.
+/// beats after the one before it. Until the last did, the bag stays as it is and what else is
+/// asked for is refused.
 #[test]
 fn each_other_stack_waits_for_its_beat() {
     let mut scene = at_work(&enough());
-    scene.play("A> 7155 02 01 01 0F");
+    scene.play("A> 7155 02 01 01 0F\nA< B155 02 1458");
     assert!(!moves(&mut scene));
     let beats = [(119, vec![]), (1, vec![14]), (89, vec![]), (1, vec![15])];
     for (some, slots) in beats {
