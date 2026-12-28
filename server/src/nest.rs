@@ -6,6 +6,9 @@
 //! that table only if its user exported it from their database
 //! (`docs/shard-export.md`). Without it a row is a nest of one monster, and the
 //! nests of a unique monster have one together.
+//!
+//! The nests of the worlds of which there are copies ([`crate::gameworld`]) are in
+//! that table alone.
 
 use std::collections::HashMap;
 
@@ -32,6 +35,10 @@ pub struct Nest {
     pub delay: (u32, u32),
     /// The hive whose nests together have at most so many monsters.
     pub hive: Option<(u32, u32)>,
+    /// Whether its monsters come up once, `count` of them, and none for a dead one.
+    pub once: bool,
+    /// Whether it has no monsters until something wakes it.
+    pub asleep: bool,
     pub tactics: Tactics,
     /// How many of 101 new monsters are champions or giants, and how those
     /// behave; `None` where there are none.
@@ -82,69 +89,108 @@ impl Default for Tactics {
 }
 
 impl Nest {
-    /// What `row` is when nothing more is known of it: one monster, which comes
-    /// back after the delay of most nests (4,282 of 12,110) [V Shard]. `None`
-    /// for a row without a model.
-    pub(crate) fn plain(row: &NpcPos) -> Option<Nest> {
-        Some(Nest {
-            ref_id: u32::try_from(row.ref_id).ok()?,
-            position: Position::at(row.region, row.x, row.y, row.z),
+    /// One at `position` of which nothing more is known: one monster, which comes back
+    /// after the delay of most nests (4,282 of 12,110) [V Shard].
+    fn new(ref_id: u32, position: Position) -> Nest {
+        Nest {
+            ref_id,
+            position,
             count: 1,
             spread: 0.0,
             delay: (8, 12),
             hive: None,
+            once: false,
+            asleep: false,
             tactics: Tactics::default(),
             champions: None,
-        })
+        }
+    }
+
+    /// The nest of `row`; `None` for a row without a model.
+    pub(crate) fn plain(row: &NpcPos) -> Option<Nest> {
+        let position = Position::at(row.region, row.x, row.y, row.z);
+        Some(Nest::new(u32::try_from(row.ref_id).ok()?, position))
     }
 }
 
-/// Tells `nests` what the texts of [`NEST_FILES`] say of them. The original
-/// leaves out a nest without its tactics (2,407 of 16,563); none of those is in
-/// `npcpos.txt` [V Shard].
-///
-/// Of which they say nothing, those of a monster that is `unique` have one
-/// together, and the next comes after 3 to 6 hours. That is what the tables say
-/// of all 70 in the open world [V Shard].
-pub(crate) fn describe(
-    nests: &mut [Nest],
-    tables: [&str; 3],
-    unique: impl Fn(u32) -> bool,
-) -> Result<(), LoadError> {
-    let [rows, hives, tactics] = tables;
-    let hives = Table::<RefHive>::parse(hives)?;
-    let all = Table::<RefTactics>::parse(tactics)?;
-    let mut rows_of = HashMap::<(u32, u16), Vec<(RefNest, &RefTactics)>>::new();
-    for row in Table::<RefNest>::parse(rows)?.into_rows() {
-        if let Some(tactics) = all.get(row.tactics) {
+/// What the texts of [`NEST_FILES`] say.
+pub(crate) struct Tables {
+    nests: Vec<RefNest>,
+    hives: Table<RefHive>,
+    tactics: Table<RefTactics>,
+}
+
+impl Tables {
+    pub(crate) fn parse([nests, hives, tactics]: [&str; 3]) -> Result<Tables, LoadError> {
+        Ok(Tables {
+            nests: Table::parse(nests)?.into_rows(),
+            hives: Table::parse(hives)?,
+            tactics: Table::parse(tactics)?,
+        })
+    }
+
+    /// The rows of the nests with their tactics. The original leaves out a nest without
+    /// them (2,407 of 16,563); none of those is in `npcpos.txt` [V Shard].
+    fn rows(&self) -> impl Iterator<Item = (&RefNest, &RefTactics)> {
+        let rows = self.nests.iter();
+        rows.filter_map(|row| Some((row, self.tactics.get(row.tactics)?)))
+    }
+
+    /// Tells `nests`, which are rows of `npcpos.txt`, what these tables say of them.
+    ///
+    /// Of which they say nothing, those of a monster that is `unique` have one
+    /// together, and the next comes after 3 to 6 hours. That is what the tables say
+    /// of all 70 in the open world [V Shard].
+    pub(crate) fn describe(&self, nests: &mut [Nest], unique: impl Fn(u32) -> bool) {
+        let mut rows_of = HashMap::<(u32, u16), Vec<_>>::new();
+        for (row, tactics) in self.rows() {
             let of = rows_of.entry((tactics.monster, row.region)).or_default();
             of.push((row, tactics));
         }
-    }
-    for nest in nests {
-        let place = nest.position;
-        let same = |a: f32, b: f32| (a - b).abs() < 0.1;
-        let rows = rows_of.get(&(nest.ref_id, place.region));
-        let mut rows = rows.into_iter().flatten();
-        let here = |(row, _): &&(RefNest, _)| same(row.x, place.x) && same(row.z, place.z);
-        let Some((row, tactics)) = rows.find(here) else {
-            if unique(nest.ref_id) {
+        for nest in nests {
+            let place = nest.position;
+            let same = |a: f32, b: f32| (a - b).abs() < 0.1;
+            let rows = rows_of.get(&(nest.ref_id, place.region));
+            let mut rows = rows.into_iter().flatten();
+            let here = |(row, _): &&(&RefNest, _)| same(row.x, place.x) && same(row.z, place.z);
+            if let Some((row, tactics)) = rows.find(here) {
+                self.tell(nest, row, tactics);
+            } else if unique(nest.ref_id) {
                 nest.delay = (10_800, 21_600);
                 nest.hive = Some((nest.ref_id, 1));
             }
-            continue;
-        };
+        }
+    }
+
+    /// The nests of every world by its id.
+    pub(crate) fn of_worlds(&self) -> HashMap<u16, Vec<Nest>> {
+        let mut worlds = HashMap::<u16, Vec<Nest>>::new();
+        for (row, tactics) in self.rows() {
+            if let Some(hive) = self.hives.get(row.hive) {
+                let position = Position::at(row.region, row.x, row.y, row.z);
+                let mut nest = Nest::new(tactics.monster, position);
+                self.tell(&mut nest, row, tactics);
+                worlds.entry(hive.world).or_default().push(nest);
+            }
+        }
+        worlds
+    }
+
+    /// Tells `nest` what `row` and `tactics` say of it. A limited hive lets neither a
+    /// nest sleep nor its monsters come up only once [F OpenVSRO, e404152d5].
+    fn tell(&self, nest: &mut Nest, row: &RefNest, tactics: &RefTactics) {
+        let hive = self.hives.get(row.hive).filter(|hive| hive.count > 0);
+        let champions = self.tactics.get(tactics.champion);
         nest.position.heading = row.heading;
         nest.count = row.count;
         nest.spread = row.spawn_radius as f32;
         nest.delay = (row.delay_min, row.delay_max);
-        let hive = hives.get(row.hive).filter(|hive| hive.count > 0);
         nest.hive = hive.map(|hive| (hive.id, hive.count));
+        nest.once = hive.is_none() && row.respawn == 0;
+        nest.asleep = hive.is_none() && row.kind != 0;
         nest.tactics = Tactics::of(tactics, row);
-        let theirs = all.get(tactics.champion);
-        nest.champions = theirs.map(|theirs| (row.champion_percent, Tactics::of(theirs, row)));
+        nest.champions = champions.map(|theirs| (row.champion_percent, Tactics::of(theirs, row)));
     }
-    Ok(())
 }
 
 #[cfg(test)]

@@ -37,6 +37,7 @@ pub(crate) use state::States;
 
 use crate::boosts::Boosts;
 use crate::filter::{Answer, Filter};
+use crate::layer::Layer;
 use crate::persist::rows::Rows;
 use crate::persist::{Migrations, Persist};
 use crate::store::{AccountId, Character, Item, Position, Store};
@@ -57,6 +58,8 @@ pub struct Registrar {
     handlers: BTreeMap<(u16, Option<u8>), Box<Run>>,
     timers: Vec<(Stage, Timer)>,
     starts: Vec<fn(&mut World)>,
+    opens: Vec<fn(&mut World, Layer)>,
+    closes: Vec<fn(&mut World, Layer)>,
     enters: Vec<Hook>,
     leaves: Vec<Hook>,
     interrupts: Vec<Hook>,
@@ -441,6 +444,18 @@ impl Registrar {
     /// nobody is in it yet.
     pub fn on_start(&mut self, hook: fn(&mut World)) {
         self.starts.push(hook);
+    }
+
+    /// Calls `hook` with the layer of a copy of a world that opens. It has its NPCs, and
+    /// nobody is in it yet.
+    pub fn on_open(&mut self, hook: fn(&mut World, Layer)) {
+        self.opens.push(hook);
+    }
+
+    /// Calls `hook` with the layer of a copy of a world that closes. Nobody is in it any
+    /// more; its NPCs and what lies on its ground go after the hooks.
+    pub fn on_close(&mut self, hook: fn(&mut World, Layer)) {
+        self.closes.push(hook);
     }
 
     /// Calls `hook` with the unique id of a character that comes into the game,
@@ -956,6 +971,20 @@ impl World {
     pub(crate) fn started(&mut self) {
         for hook in &self.registrar().starts {
             hook(self);
+        }
+    }
+
+    /// Tells the modules that the copy `layer` opens ([`Registrar::on_open`]).
+    pub(crate) fn opened(&mut self, layer: Layer) {
+        for hook in &self.registrar().opens {
+            hook(self, layer);
+        }
+    }
+
+    /// Tells the modules that the copy `layer` closes ([`Registrar::on_close`]).
+    pub(crate) fn closed(&mut self, layer: Layer) {
+        for hook in &self.registrar().closes {
+            hook(self, layer);
         }
     }
 

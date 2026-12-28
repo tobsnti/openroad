@@ -50,7 +50,7 @@ pub struct WorldSetting {
 }
 
 /// `_RefGame_World`, a table of the vSRO server's shard database: `gameworlddata.txt` with how
-/// long a copy of a world is there. What the server does with a column is
+/// many copies there are of a world, and how long. What the server does with a column is
 /// [F OpenVSRO, e404152d5].
 #[derive(Debug, Clone, PartialEq, Row)]
 #[row(files = ["refgame_world.tsv"], columns = 11)]
@@ -60,19 +60,20 @@ pub struct RefGameWorld {
     pub codename: String,
     /// 0: it has one copy, which is always there. 1: copies come and go.
     pub kind: u8,
-    /// The most copies at a time, 0 for no limit.
+    /// The most copies at a time.
     pub copies: u16,
-    /// The most characters in a copy, 0 for no limit.
+    /// The most characters in a copy; 0 for a world that all share.
     pub players: u16,
-    /// How long a copy is there, and how long one that nobody is in, in milliseconds;
-    /// 0 for no end.
+    /// How long a copy is there, and how long one that nobody is in, in milliseconds. Both
+    /// are 0 for 41 of the 81 worlds of kind 1: who opens a copy of them says it.
     #[row(skip = 3)]
     pub lasts: u32,
     pub lasts_empty: u32,
+    /// `GROUP_GOD_TOGUI_35_50_LEVEL_1`: the settings that it has.
+    pub group: String,
 }
 
-/// `_RefInstance_World_Start_Pos`, from there too: a place where characters come into a
-/// world. A world can have several.
+/// `_RefInstance_World_Start_Pos`, from there too: where characters come into a world.
 #[derive(Debug, Clone, Copy, PartialEq, Row)]
 #[row(files = ["refinstance_world_start_pos.tsv"], columns = 6)]
 pub struct RefStartPos {
