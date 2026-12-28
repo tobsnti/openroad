@@ -16,14 +16,11 @@
 //! Only whether there is something to talk about and whether the NPC is one for
 //! guilds comes from the server, and with it what the NPC then says and the
 //! answers to it ([`DialogPage::Menu`]).
-//! The window rebuilds from [`NpcDialogState`] on every state change (a
-//! dragged position survives) and tears down via the deferred
-//! `DialogClosing` PostUpdate despawn so the closing click never falls
-//! through to click-to-move.
+//! The window rebuilds from [`NpcDialogState`] on every state change; a
+//! dragged position survives.
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::{ComputedNode, Overflow, ScrollPosition};
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::ingame::TeleportRequest;
@@ -35,18 +32,22 @@ use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::npcs::{request_talk, TalkOption};
 use crate::plugins::hud::game_window;
 use crate::plugins::hud::npc_dialog::guild::GuildLine;
+use crate::plugins::hud::npc_dialog::job::{guild_of, JobLine};
 use crate::plugins::hud::npc_dialog::model::{
-    end_talk, DialogPage, NpcDialogState, OpenStorage, OpenStore, GUILD, TALK,
+    end_talk, DialogPage, NpcDialogState, OpenStorage, OpenStore, CONSIGNMENT, GUILD, TALK, TRADE,
 };
+use crate::plugins::hud::npc_dialog::trade_info::{self, OpenTradeInfo};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::quest_reward::QuestRewardState;
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::scroll_bar::spawn_scroll_list;
 use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::hud::window_positions::Stand;
+use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::entities::{CharacterRef, DisplayName, NetworkId, NpcTalkOptions};
 use crate::plugins::net::guild::GuildRoster;
+use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
-use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// Both of vanilla's frames, as authored. The `mframe_wnd_` shell
 /// `GDR_NPCWINDOW` is `200,200,386,451` (`ginterface.txt:495`) and it nests a
@@ -73,7 +74,7 @@ const CONTENT_H: f32 = INNER_FRAME_RECT.3;
 const TALKBOX: (f32, f32, f32, f32) = (23.0, 23.0, 302.0, 343.0);
 const SCROLL_RECT: (f32, f32, f32, f32) = (336.0, 27.0, 16.0, 320.0);
 /// One arrow click scrolls two option lines' worth.
-const SCROLL_ARROW_STEP: f32 = 40.0;
+const SCROLL_STEP: f32 = 40.0;
 
 const SPEECH_COLOR: Color = Color::srgb(0.92, 0.92, 0.88);
 const OPTION_COLOR: Color = Color::srgb_u8(150, 220, 120);
@@ -83,20 +84,9 @@ const OPTION_DISABLED_COLOR: Color = Color::srgb(0.5, 0.5, 0.5);
 #[derive(Component)]
 pub struct NpcDialogRoot;
 
-/// The scrolling talk box (`GDR_NT_TALKBOX`) and its scrollbar parts.
+/// The scrolling talk box (`GDR_NT_TALKBOX`).
 #[derive(Component)]
 pub struct NpcSpeechScroll;
-
-#[derive(Component)]
-pub struct NpcScrollTrack;
-
-#[derive(Component)]
-pub struct NpcScrollThumb;
-
-/// Deferred despawn marker (PostUpdate), so the click that closed the dialog
-/// doesn't fall through to click-to-move.
-#[derive(Component)]
-pub struct DialogClosing;
 
 /// What clicking a dialog line does.
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
@@ -105,6 +95,8 @@ enum DialogAction {
     /// Takes the character to the teleporter with this id.
     Teleport(u32),
     Guild(GuildLine),
+    Job(JobLine),
+    TradeInfo,
     /// Answers what the NPC says, by the number of the answer.
     Answer(u8),
     EndConversation,
@@ -116,8 +108,8 @@ pub struct DialogLine {
     enabled: bool,
 }
 
-/// Rebuild the dialog window whenever the session state changes, or the guild an NPC's menu is
-/// about.
+/// Rebuild the dialog window whenever the session state changes, or the guild or the job an NPC's
+/// menu is about.
 #[allow(clippy::too_many_arguments)]
 pub fn sync_dialog_window(
     state: Res<NpcDialogState>,
@@ -128,6 +120,7 @@ pub fn sync_dialog_window(
         Option<&NpcTalkOptions>,
     )>,
     roster: Res<GuildRoster>,
+    player: Query<Ref<CharacterInfo>, With<Player>>,
     vitals: Res<PlayerVitals>,
     tables: Res<Tables>,
     fonts: Res<FontAssets>,
@@ -141,14 +134,21 @@ pub fn sync_dialog_window(
     let shops = &tables.shops;
     let speech = &tables.speech_text;
     let npc_chat = &tables.npc_chat;
-    if !state.is_changed() && !(roster.is_changed() && state.shows_a_guild_line()) {
+    let offers = state.listed_offers();
+    let guild_changed = roster.is_changed() && offers.contains(&GUILD);
+    let own = player.single().ok();
+    let job_guild = guild_of(offers);
+    let job_changed = job_guild.is_some() && own.as_ref().is_some_and(|own| own.is_changed());
+    if !(state.is_changed() || guild_changed || job_changed) {
         return;
     }
+    let own_job = own.as_ref().and_then(|own| own.job.as_ref());
+    let job_lines = job_guild.map_or(Vec::new(), |guild| JobLine::of(guild, own_job));
     // page switches rebuild the window — keep a dragged position
     let mut anchor = None;
     for (entity, node) in existing.iter() {
         anchor = game_window::anchor_of(node).or(anchor);
-        commands.entity(entity).insert(DialogClosing);
+        commands.entity(entity).despawn();
     }
     let NpcDialogState::Open { npc, page, offers } = &*state else {
         return;
@@ -252,27 +252,14 @@ pub fn sync_dialog_window(
         // live in the same text box (shared class with the chat viewers).
         // The name lives in the shell's title band. Scrolls, with the matched
         // GDR_NPCTALK_SCROLL gutter to its right.
-        let content_node = Node {
-            flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(6.0 * s),
-            overflow: Overflow::scroll_y(),
-            ..game_window::abs_node(TALKBOX, s)
-        };
-        window
-            .spawn((NpcSpeechScroll, Hovered::default(), content_node))
-            .observe(
-                |mut scroll: On<PointerScroll>,
-                 mut lists: Query<(&mut ScrollPosition, &ComputedNode), With<NpcSpeechScroll>>| {
-                    let Ok((mut pos, computed)) = lists.single_mut() else {
-                        return;
-                    };
-                    let max = ((computed.content_size().y - computed.size().y)
-                        * computed.inverse_scale_factor())
-                    .max(0.0);
-                    pos.y = (pos.y - scroll.y * 30.0).clamp(0.0, max);
-                    scroll.propagate(false);
-                },
-            )
+        spawn_scroll_list(window, &asset_server, TALKBOX, SCROLL_RECT, SCROLL_STEP, s)
+            .insert(NpcSpeechScroll)
+            .entry::<Node>()
+            .and_modify(move |mut node| {
+                node.flex_direction = FlexDirection::Column;
+                node.row_gap = Val::Px(6.0 * s);
+            })
+            .entity()
             .with_children(|content| {
                 content.spawn((
                     Text::new(speech_text),
@@ -333,9 +320,24 @@ pub fn sync_dialog_window(
                                 true,
                             ));
                         }
+                        if offers.contains(&CONSIGNMENT) {
+                            let label = speech
+                                .get("SN_NPC_OPEN_MARKET_START")
+                                .unwrap_or("Access consignment/purchases/settlements.");
+                            let action = DialogAction::Option(TalkOption::Consignment);
+                            lines.push((label.to_owned(), action, true));
+                        }
                         for line in guild_lines {
                             let (key, fallback) = line.label();
                             lines.push((ui(key, fallback), DialogAction::Guild(*line), true));
+                        }
+                        for line in &job_lines {
+                            let (key, fallback) = line.label();
+                            lines.push((ui(&key, &fallback), DialogAction::Job(*line), true));
+                        }
+                        if offers.contains(&TRADE) {
+                            let (key, fallback) = trade_info::TITLE;
+                            lines.push((ui(key, fallback), DialogAction::TradeInfo, true));
                         }
                     }
                     DialogPage::Teleport => {
@@ -379,132 +381,7 @@ pub fn sync_dialog_window(
                     }
                 }
             });
-
-        // GDR_NPCTALK_SCROLL 336,27,16,320 — up/down arrows over the
-        // com_scroll track with a thumb mirroring the box's scroll fraction
-        // (same recipe as the skill window's row list).
-        let (bar_x, bar_y, bar_w, bar_h) = SCROLL_RECT;
-        let scroll_by = |delta: f32| {
-            move |_: On<Activate>,
-                  mut lists: Query<(&mut ScrollPosition, &ComputedNode), With<NpcSpeechScroll>>| {
-                let Ok((mut pos, computed)) = lists.single_mut() else {
-                    return;
-                };
-                let max = ((computed.content_size().y - computed.size().y)
-                    * computed.inverse_scale_factor())
-                .max(0.0);
-                pos.y = (pos.y + delta).clamp(0.0, max);
-            }
-        };
-        window
-            .spawn(Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(bar_x * s),
-                top: Val::Px(bar_y * s),
-                width: Val::Px(bar_w * s),
-                height: Val::Px(bar_h * s),
-                flex_direction: FlexDirection::Column,
-                ..default()
-            })
-            .with_children(|gutter| {
-                let arrow = |gutter: &mut ChildSpawnerCommands, stem: &str| -> Entity {
-                    let style = ImageButtonStyle {
-                        normal: asset_server
-                            .load(format!("media://interface/chattingwnd/{stem}.ddj")),
-                        hover: asset_server
-                            .load(format!("media://interface/chattingwnd/{stem}_focus.ddj")),
-                        press: asset_server
-                            .load(format!("media://interface/chattingwnd/{stem}_press.ddj")),
-                        ..Default::default()
-                    };
-                    gutter
-                        .spawn((
-                            Button,
-                            Hovered::default(),
-                            Node {
-                                width: Val::Px(bar_w * s),
-                                height: Val::Px(bar_w * s),
-                                flex_shrink: 0.0,
-                                ..default()
-                            },
-                            ImageNode {
-                                image: style.normal.clone(),
-                                image_mode: NodeImageMode::Stretch,
-                                ..default()
-                            },
-                            style,
-                        ))
-                        .id()
-                };
-                let up = arrow(gutter, "chat_arrow_up");
-                gutter
-                    .spawn((
-                        NpcScrollTrack,
-                        Node {
-                            width: Val::Px(bar_w * s),
-                            flex_grow: 1.0,
-                            ..default()
-                        },
-                        ImageNode {
-                            image: asset_server
-                                .load("media://interface/ifcommon/com_scroll_bar.ddj"),
-                            image_mode: NodeImageMode::Stretch,
-                            ..default()
-                        },
-                    ))
-                    .with_children(|track| {
-                        track.spawn((
-                            NpcScrollThumb,
-                            Node {
-                                position_type: PositionType::Absolute,
-                                left: Val::Px(0.0),
-                                top: Val::Px(0.0),
-                                width: Val::Px(bar_w * s),
-                                height: Val::Px(bar_w * s),
-                                ..default()
-                            },
-                            ImageNode {
-                                image: asset_server
-                                    .load("media://interface/ifcommon/com_scroll_button.ddj"),
-                                image_mode: NodeImageMode::Stretch,
-                                ..default()
-                            },
-                            Pickable::IGNORE,
-                        ));
-                    });
-                let down = arrow(gutter, "chat_arrow_down");
-                gutter
-                    .commands()
-                    .entity(up)
-                    .observe(scroll_by(-SCROLL_ARROW_STEP));
-                gutter
-                    .commands()
-                    .entity(down)
-                    .observe(scroll_by(SCROLL_ARROW_STEP));
-            });
     });
-}
-
-/// Mirror the talk box's scroll fraction onto the scrollbar thumb.
-pub fn update_npc_dialog_scroll_thumb(
-    lists: Query<&ComputedNode, With<NpcSpeechScroll>>,
-    tracks: Query<&ComputedNode, With<NpcScrollTrack>>,
-    mut thumbs: Query<&mut Node, With<NpcScrollThumb>>,
-) {
-    let (Ok(list), Ok(track), Ok(mut thumb)) =
-        (lists.single(), tracks.single(), thumbs.single_mut())
-    else {
-        return;
-    };
-    let max_scroll = (list.content_size().y - list.size().y).max(0.0);
-    let fraction = if max_scroll > 0.0 {
-        (list.scroll_position.y / max_scroll).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    let travel =
-        ((track.size().y - SCROLL_RECT.2 * hud_scale()) * track.inverse_scale_factor()).max(0.0);
-    thumb.top = Val::Px(travel * fraction);
 }
 
 /// The places a teleporter leads to, and what that costs if it costs anything
@@ -596,6 +473,8 @@ fn on_dialog_line(
     mut store: MessageWriter<OpenStore>,
     mut storage: MessageWriter<OpenStorage>,
     mut guild: MessageWriter<GuildLine>,
+    mut jobs: MessageWriter<JobLine>,
+    mut trade_info: MessageWriter<OpenTradeInfo>,
 ) {
     let Ok((action, DialogLine { enabled: true }, _)) = lines.get(activate.entity) else {
         return;
@@ -611,6 +490,10 @@ fn on_dialog_line(
             }
         }
         DialogAction::Option(TalkOption::Store) => {
+            // A trader of goods names its prices to who asks for the trade.
+            if let (Ok(id), true) = (ids.get(npc), state.listed_offers().contains(&TRADE)) {
+                request_talk(&out, id.0, TRADE);
+            }
             store.write(OpenStore { npc });
         }
         DialogAction::Option(TalkOption::Teleport) => {
@@ -631,8 +514,19 @@ fn on_dialog_line(
         DialogAction::Option(TalkOption::Storage) => {
             storage.write(OpenStorage { npc });
         }
+        DialogAction::Option(TalkOption::Consignment) => {
+            if let Ok(id) = ids.get(npc) {
+                request_talk(&out, id.0, CONSIGNMENT);
+            }
+        }
         DialogAction::Guild(line) => {
             guild.write(line);
+        }
+        DialogAction::Job(line) => {
+            jobs.write(line);
+        }
+        DialogAction::TradeInfo => {
+            trade_info.write(OpenTradeInfo);
         }
         // The NPC takes one answer to what it says.
         DialogAction::Answer(answer) => {
@@ -646,16 +540,6 @@ fn on_dialog_line(
     }
 }
 
-/// PostUpdate: actually despawn windows marked [`DialogClosing`].
-pub fn despawn_closing_dialogs(
-    closing: Query<Entity, With<DialogClosing>>,
-    mut commands: Commands,
-) {
-    for entity in closing.iter() {
-        commands.entity(entity).despawn();
-    }
-}
-
 /// Vanilla: a shop, a storage or the reward window swaps IN PLACE OF the dialog. The dialog
 /// window is only hidden, never state-closed — those sessions live inside the
 /// talk session and `close_*_with_dialog` would end them — so the dialog
@@ -664,6 +548,7 @@ pub fn hide_dialog_while_store_open(
     store: Res<crate::plugins::hud::store::model::StoreState>,
     storage: Res<crate::plugins::hud::storage::model::StorageState>,
     guild_storage: Res<crate::plugins::hud::guild_storage::model::GuildStorageState>,
+    consignment: Res<crate::plugins::hud::consignment::model::Consignment>,
     reward: Res<QuestRewardState>,
     dialog: Res<NpcDialogState>,
     mut dialogs: Query<&mut Visibility, With<NpcDialogRoot>>,
@@ -684,6 +569,7 @@ pub fn hide_dialog_while_store_open(
             .session
             .as_ref()
             .is_some_and(|s| open_npc == Some(s.npc))
+        || (consignment.npc.is_some() && consignment.npc == open_npc)
         || reward.quest.is_some();
     let wanted = if hide {
         Visibility::Hidden
@@ -778,38 +664,58 @@ mod test {
         assert_eq!(numbers(&TalkMenu::Confirm { text: text() }), [1]);
     }
 
-    /// The server would take a second click for the answer to what the NPC says
-    /// next.
-    #[test]
-    fn what_the_npc_says_is_answered_once() {
+    /// What the server hears when these of the `lines` of the NPC 7 are clicked, in this order.
+    fn heard(
+        page: DialogPage,
+        offers: Vec<u8>,
+        lines: &[DialogAction],
+        clicks: &[usize],
+    ) -> Vec<(u16, Vec<u8>)> {
         let (connection, _peer) = SilkroadConnection::loopback();
         let mut app = App::new();
         app.add_message::<OpenStore>()
             .add_message::<OpenStorage>()
-            .add_message::<GuildLine>();
+            .add_message::<GuildLine>()
+            .add_message::<JobLine>()
+            .add_message::<OpenTradeInfo>();
         let world = app.world_mut();
         let agent = world.spawn((connection, AgentConnection)).id();
         let npc = world.spawn(NetworkId(7)).id();
-        world.insert_resource(NpcDialogState::Open {
-            npc,
-            page: DialogPage::Menu(TalkMenu::Confirm {
-                text: "SN_TALK".to_owned(),
-            }),
-            offers: Vec::new(),
+        world.insert_resource(NpcDialogState::Open { npc, page, offers });
+        let lines = lines.iter().map(|&action| {
+            let enabled = DialogLine { enabled: true };
+            let line = (action, enabled, TextColor(OPTION_COLOR));
+            world.spawn(line).observe(on_dialog_line).id()
         });
-        let line = |answer| {
-            (
-                DialogAction::Answer(answer),
-                DialogLine { enabled: true },
-                TextColor(OPTION_COLOR),
-            )
-        };
-        let [yes, no] = [2, 3].map(|n| world.spawn(line(n)).observe(on_dialog_line).id());
-        for entity in [yes, yes, no] {
+        let lines: Vec<Entity> = lines.collect();
+        for &click in clicks {
+            let entity = lines[click];
             world.trigger(Activate { entity });
         }
         let connection = world.get::<SilkroadConnection>(agent).unwrap();
-        assert_eq!(connection.queued(), [(0x30D4_u16, vec![2_u8])]);
+        connection.queued()
+    }
+
+    /// The server would take a second click for the answer to what the NPC says
+    /// next.
+    #[test]
+    fn what_the_npc_says_is_answered_once() {
+        let text = "SN_TALK".to_owned();
+        let menu = DialogPage::Menu(TalkMenu::Confirm { text });
+        let lines = [2, 3].map(DialogAction::Answer);
+        let heard = heard(menu, Vec::new(), &lines, &[0, 0, 1]);
+        assert_eq!(heard, [(0x30D4, vec![2])]);
+    }
+
+    /// Without the talk about the trade it does not name its prices.
+    #[test]
+    fn the_store_of_a_trader_comes_with_the_talk_about_the_trade() {
+        const STORE: u8 = 1;
+        let line = [DialogAction::Option(TalkOption::Store)];
+        let hears = |offers| heard(DialogPage::Options, offers, &line, &[0]);
+        let talk = (0x7046, vec![7, 0, 0, 0, TRADE]);
+        assert_eq!(hears(vec![STORE, TRADE]).last(), Some(&talk));
+        assert!(hears(vec![STORE]).is_empty());
     }
 
     /// The places are lines of the window the NPC talks in, and one of them asks the

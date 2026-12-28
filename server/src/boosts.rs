@@ -30,12 +30,21 @@ pub enum Value {
     /// The percent of the hits that are blocked.
     PhyBlock,
     MagBlock,
+    /// STR and INT, with all that comes of them.
+    Strength,
+    Intellect,
     /// The most HP and MP the character can have.
     MaxHp,
     MaxMp,
     /// How much of these it regains.
     HpRegen,
     MpRegen,
+    /// The percent by which the HP and MP grow that its heals give, but for what they
+    /// have of its weapon.
+    HealHp,
+    HealMp,
+    /// How many percent less MP its skills cost.
+    MpSaved,
     /// Walking and running.
     Speed,
 }
@@ -47,9 +56,19 @@ const VALUES: usize = Value::Speed as usize + 1;
 pub struct Boosts {
     fixed: [f32; VALUES],
     percent: [f32; VALUES],
+    /// The percent of each value, with all that is added to it, that is lost.
+    lost: [f32; VALUES],
     /// The percent that a physical and a magical hit on the character loses of
     /// its damage.
     spared: [f32; 2],
+    /// Which monsters pass the character by ([`Boosts::unseen_by`]): the bits of their
+    /// kinds, and the highest level of them (`'pola'`).
+    unseen: [i64; 2],
+    /// The percent of its strength that each state loses which comes onto the character, in
+    /// the order of the bits of `'bgra'` ([`Boosts::weakened`]).
+    resists: [u32; 6],
+    /// The percent of each hit on the character that costs it MP instead (`'dgmp'`).
+    pub by_mp: u32,
     /// The imbue that runs: one at most, since all of them hold one place.
     pub imbue: Option<Imbue>,
 }
@@ -73,9 +92,10 @@ enum Kind {
 /// that adds to [F OpenVSRO, e404152d5]. `'br'` and `'odar'` are not among them,
 /// since their first argument tells which hits their second one is for
 /// ([`Boosts::of`]).
-const KEYS: [(&str, usize, Value, Kind); 19] = [
+const KEYS: [(&str, usize, Value, Kind); 24] = [
     ("apau", 0, Value::PhyAttack, Kind::Fixed),
     ("apau", 1, Value::MagAttack, Kind::Fixed),
+    ("dcmp", 0, Value::MpSaved, Kind::Fixed),
     ("defp", 0, Value::PhyDefense, Kind::Fixed),
     ("defp", 1, Value::MagDefense, Kind::Fixed),
     ("dru", 0, Value::PhyDamage, Kind::Fixed),
@@ -88,17 +108,21 @@ const KEYS: [(&str, usize, Value, Kind); 19] = [
     ("hr", 1, Value::Hit, Kind::Percent),
     ("hst2", 0, Value::Speed, Kind::Percent),
     ("hste", 0, Value::Speed, Kind::Percent),
+    ("inti", 0, Value::Intellect, Kind::Fixed),
     ("irgc", 0, Value::HpRegen, Kind::Percent),
     ("irgc", 1, Value::MpRegen, Kind::Percent),
     ("mpi", 0, Value::MaxMp, Kind::Fixed),
     ("mpi", 1, Value::MaxMp, Kind::Percent),
+    ("rhru", 0, Value::HealHp, Kind::Fixed),
+    ("rhru", 1, Value::HealMp, Kind::Fixed),
     ("ru", 0, Value::Reach, Kind::Fixed),
+    ("stri", 0, Value::Strength, Kind::Fixed),
 ];
 
 /// Physical and magical hits: their bit in the first argument of `'br'` and
 /// `'odar'`, and the block that `'br'` boosts. Two more bits, 1 for near and 2 for
 /// far attacks, are both set in all rows of the user's skilldata that a buff can
-/// come from.
+/// come from, or neither is, which is the same [F OpenVSRO, e404152d5].
 const HITS: [(i64, Value); 2] = [(4, Value::PhyBlock), (8, Value::MagBlock)];
 
 impl Boosts {
@@ -121,6 +145,11 @@ impl Boosts {
                 boosts.spared[at] = arg("odar", 1) as f32;
             }
         }
+        boosts.unseen = [arg("pola", 0), arg("pola", 1)];
+        let percent = |key, at| u32::try_from(arg(key, at)).unwrap_or(0).min(100);
+        let resists = |n: i64| ((arg("bgra", 0) >> n) & 1) as u32 * percent("bgra", 1);
+        boosts.resists = [0, 1, 2, 3, 4, 5].map(resists);
+        boosts.by_mp = percent("dgmp", 0);
         let percent = row.attack_percent().filter(|_| row.activity() == 1);
         boosts.imbue = percent.map(|percent| Imbue {
             skill: row.id(),
@@ -130,16 +159,26 @@ impl Boosts {
         boosts
     }
 
-    /// Whether [`Boosts::of`] reads the parameter `key`.
-    pub fn reads(key: &str) -> bool {
-        matches!(key, "br" | "odar") || KEYS.iter().any(|(read, ..)| *read == key)
+    /// `percent` of `value` is lost, of all that is added to it too
+    /// [F OpenVSRO, e404152d5].
+    pub fn losing(value: Value, percent: u32) -> Boosts {
+        let mut boosts = Boosts::default();
+        boosts.lost[value as usize] = percent.min(100) as f32;
+        boosts
     }
 
-    /// It adds no more than `most` to the physical and the magical defense.
-    pub fn limit_defenses(&mut self, most: [f32; 2]) {
-        for (value, most) in [Value::PhyDefense, Value::MagDefense].into_iter().zip(most) {
+    /// Whether [`Boosts::of`] reads the parameter `key`.
+    pub fn reads(key: &str) -> bool {
+        let read = matches!(key, "br" | "odar" | "pola" | "bgra" | "dgmp");
+        read || KEYS.iter().any(|(read, ..)| *read == key)
+    }
+
+    /// It adds to each of `values` at most `percent` of what the character `has` of it, in
+    /// whole points.
+    pub fn limit(&mut self, values: [Value; 2], percent: u32, has: [f32; 2]) {
+        for (value, has) in values.into_iter().zip(has) {
             let fixed = &mut self.fixed[value as usize];
-            *fixed = fixed.min(most);
+            *fixed = fixed.min((has * percent as f32 / 100.0).trunc());
         }
     }
 
@@ -149,12 +188,19 @@ impl Boosts {
     pub fn on(&self, value: Value, base: f32) -> f32 {
         let fixed = f64::from(base) + f64::from(self.fixed[value as usize]);
         let percent = f64::from(self.percent[value as usize]) + 100.0;
-        (percent * fixed / 100.0) as f32
+        let left = 1.0 - f64::from(self.lost[value as usize]) / 100.0;
+        (percent * fixed / 100.0 * left) as f32
     }
 
     /// The share of its damage that a hit on the character keeps.
     pub fn taken(&self, magical: bool) -> f32 {
         1.0 - self.spared[usize::from(magical)] / 100.0
+    }
+
+    /// What is left of the `strength` of the state with the bit `n` of `'bgra'` for the
+    /// character [F OpenVSRO, e404152d5].
+    pub fn weakened(&self, strength: u32, n: usize) -> u32 {
+        strength * 100u32.saturating_sub(self.resists[n]) / 100
     }
 
     /// Whether anything is added to a value; an imbue adds to none.
@@ -167,6 +213,21 @@ impl Boosts {
     pub fn changes(&self, value: Value) -> bool {
         self.fixed[value as usize] != 0.0 || self.percent[value as usize] != 0.0
     }
+
+    /// Whether a monster of this `rarity` and `level` passes the character by while it looks
+    /// for whom to attack: a common one by the first bit, then a champion, a unique one and
+    /// one of rarity 6 [F OpenVSRO, e404152d5].
+    pub fn unseen_by(&self, rarity: u8, level: u8) -> bool {
+        let [kinds, most] = self.unseen;
+        let kind = match rarity & 0xf {
+            0 => 1,
+            1 => 2,
+            3 => 4,
+            6 => 8,
+            _ => 0,
+        };
+        kinds & kind != 0 && i64::from(level) <= most
+    }
 }
 
 impl Sum for Boosts {
@@ -176,10 +237,17 @@ impl Sum for Boosts {
                 sum.fixed[at] += boosts.fixed[at];
                 sum.percent[at] += boosts.percent[at];
             }
-            // Each spares its percent of what the others leave.
-            for (sum, spared) in sum.spared.iter_mut().zip(boosts.spared) {
-                *sum += spared - *sum * spared / 100.0;
+            // Each takes its percent of what the others leave.
+            let lost = sum.lost.iter_mut().zip(boosts.lost);
+            for (sum, taken) in lost.chain(sum.spared.iter_mut().zip(boosts.spared)) {
+                *sum += taken - *sum * taken / 100.0;
             }
+            let ([kinds, most], [others, higher]) = (sum.unseen, boosts.unseen);
+            sum.unseen = [kinds | others, most.max(higher)];
+            for (sum, resists) in sum.resists.iter_mut().zip(boosts.resists) {
+                *sum += resists;
+            }
+            sum.by_mp = sum.by_mp.max(boosts.by_mp);
             sum.imbue = sum.imbue.or(boosts.imbue);
             sum
         })
@@ -223,6 +291,16 @@ mod tests {
         assert_eq!(blocks("7"), [10.0, 0.0]);
         assert_eq!(blocks("11"), [0.0, 10.0]);
         assert_eq!(blocks("15"), [10.0, 10.0]);
+    }
+
+    /// `'bgra' 9 18` takes 18 % off the strength of the states 0 and 3, and two such 36 %.
+    #[test]
+    fn a_resistance_is_for_the_states_its_mask_names() {
+        let one = boosts(&["1650946657", "9", "18"]);
+        let both: Boosts = [one, one].into_iter().sum();
+        let left = |boosts: Boosts| [0, 1, 2, 3, 4, 5].map(|n| boosts.weakened(100, n));
+        assert_eq!(left(one), [82, 100, 100, 82, 100, 100]);
+        assert_eq!(left(both), [64, 100, 100, 64, 100, 100]);
     }
 
     /// `'odar' 7 20` takes a fifth off a physical hit and nothing off a magical

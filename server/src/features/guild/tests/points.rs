@@ -12,7 +12,7 @@ fn give(world: &mut World, session: SessionId, amount: u32) {
 }
 
 /// 0x70FA from `session`: the next level, at `npc`.
-fn raise(world: &mut World, session: SessionId, npc: u32) {
+pub(super) fn raise(world: &mut World, session: SessionId, npc: u32) {
     send(world, session, GuildPromoteRequest { npc_unique_id: npc });
 }
 

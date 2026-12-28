@@ -10,7 +10,10 @@ use std::collections::BTreeMap;
 
 use packets::agent::character_data::EntityState;
 use packets::agent::entity_spawn::{Interaction, SpawnKind, SpawnedEntity};
-use packets::agent::ingame::{EntitySpeedUpdate, LIFE_STATE_ALIVE, MOTION_STATE_RUN};
+use packets::agent::ingame::{
+    EntityBarsUpdate, EntitySpeedUpdate, BARS_FLAG_BAD_STATUS, BARS_FLAG_HP, LIFE_STATE_ALIVE,
+    LIFE_STATE_DEAD, MOTION_STATE_RUN,
+};
 use packets::agent::pet::{CosKind, PetActionResponse, PET_ACTION_ITEM_PICKUP};
 use packets::Packet;
 
@@ -39,27 +42,38 @@ pub(crate) enum Task {
     Follows,
     /// It goes for the item on the ground with this unique id.
     Fetches(u32),
-    /// It picked something up, and waits up to this step to be sent for more.
-    Waits(u64),
+    /// It fights the monster with this unique id.
+    Fights(u32),
+    /// It is dead, and its body lies there up to this step.
+    Lies(u64),
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct Companion {
     /// The unique id of the character it belongs to.
     pub owner: u32,
-    /// The serial number of the item that called it.
+    /// The serial number of the item that called it, 0 for a transport, whose scroll is
+    /// used up.
     pub summoner: u64,
     pub ref_id: u32,
     pub kind: CosKind,
     pub data: MonsterRef,
     /// Empty until its owner gives it one.
     pub name: String,
+    pub hp: u32,
+    /// How full a growth pet is, of 10,000: with 0 it dies.
+    pub hgp: u16,
+    /// The step until which it cannot be hurt.
+    pub spared_until: u64,
     pub position: Position,
     pub walk: Option<Walk>,
     /// How fast it runs, in world units per second: it never walks [F OpenVSRO,
     /// e404152d5].
     pub speed: f32,
     pub task: Task,
+    /// The step up to which it stays where it is of itself: after a blow, and after it
+    /// picked something up, to be sent for more.
+    pub rests_until: u64,
 }
 
 impl World {
@@ -83,11 +97,17 @@ impl World {
         self.companions().filter(own)
     }
 
+    /// The character that `uid` is, or that the companion `uid` belongs to: what a
+    /// companion does counts for it.
+    pub(crate) fn master(&self, uid: u32) -> u32 {
+        self.companion(uid).map_or(uid, |companion| companion.owner)
+    }
+
     /// Whether what `item` calls is in the world: as long as it is, its owner
     /// cannot part with the item.
     pub(crate) fn is_out(&self, item: &Item) -> bool {
         let mut all = self.companions();
-        all.any(|(_, companion)| companion.summoner == item.serial)
+        all.any(|(_, pet)| pet.kind != CosKind::Transport && pet.summoner == item.serial)
     }
 
     /// `companion` comes up where it says it is, and whoever sees that place is
@@ -99,10 +119,24 @@ impl World {
         uid
     }
 
-    /// The companion `uid` is gone for everyone who saw it.
-    pub(crate) fn remove_companion(&mut self, uid: u32) -> Option<Companion> {
+    /// The mount `uid` has lost its rider and gets about on its own legs from here on,
+    /// as `companion`: whoever knows it still does.
+    pub(crate) fn unsaddle(&mut self, uid: u32, companion: Companion) {
+        self.stand_in(sight::square(companion.position), uid);
+        self.state_mut::<Companions>().0.insert(uid, companion);
+    }
+
+    /// The companion `uid` is about to carry its owner, who is where it is: it has no
+    /// place of its own any more, and nobody is told that it is gone.
+    pub(crate) fn saddle(&mut self, uid: u32) -> Option<Companion> {
         let companion = self.state_mut::<Companions>().0.remove(&uid)?;
         self.unplace(uid, sight::square(companion.position));
+        Some(companion)
+    }
+
+    /// The companion `uid` is gone for everyone who saw it.
+    pub(crate) fn remove_companion(&mut self, uid: u32) -> Option<Companion> {
+        let companion = self.saddle(uid)?;
         for session in self.observers(uid) {
             self.hide(session, uid);
         }
@@ -170,6 +204,40 @@ impl World {
         }
     }
 
+    /// The companion `uid` stops where it is, as [`Self::halt_monster`].
+    pub(crate) fn halt_companion(&mut self, uid: u32) {
+        let companion = self.companion(uid).filter(|c| c.walk.is_some());
+        let Some(companion) = companion else {
+            return;
+        };
+        let ground = &self.refdata().ground;
+        let at = ground.place(companion.walk, companion.position);
+        let companion = self.companion_mut(uid).expect("just seen");
+        (companion.position, companion.walk) = (at, None);
+        self.tell_stop(uid);
+    }
+
+    /// The owner of the companion `uid`, and nobody else, is told its HP after `source`
+    /// changed them (0x3057), and that no bad state is on it, but not its MP
+    /// [F OpenVSRO, 3fd41c714].
+    pub(crate) fn tell_companion_hp(&mut self, uid: u32, source: u16) {
+        let companion = self.companion(uid).expect("it was just hurt or healed");
+        let (owner, hp) = (companion.owner, companion.hp);
+        let bars = EntityBarsUpdate {
+            unique_id: uid,
+            source,
+            flag: BARS_FLAG_HP | BARS_FLAG_BAD_STATUS,
+            hp: Some(hp),
+            mp: None,
+            unknown16: None,
+            bad_status: Some(0),
+            bad_status_levels: Vec::new(),
+        };
+        if let Some(session) = self.session_of(owner) {
+            self.send(session, Packet::EntityBarsUpdate(bars));
+        }
+    }
+
     /// The companion `uid` is at `place` at once. Whoever sees that place is shown
     /// it, or told where it stands (0xB023).
     pub(crate) fn bring_companion(&mut self, uid: u32, place: Position) {
@@ -199,21 +267,40 @@ fn walk_on(world: &mut World) {
     }
 }
 
-/// The job of who has none, as a companion's record names it for its owner
-/// [F OpenVSRO, 3fd41c714].
-const NO_JOB: u8 = 4;
+/// What the record of a COS says of its owner, the character `uid`: its name, which is
+/// its alias in the suit of a job, that job, whether it is a murderer, which the record
+/// of a grab pet leaves out, and its unique id [F OpenVSRO, e404152d5].
+pub(crate) fn owned(kind: CosKind, uid: u32, owner: Option<&SpawnedEntity>) -> SpawnKind {
+    /// The job of who has none.
+    const NO_JOB: u8 = 4;
+    let job = owner.and_then(|owner| match &owner.kind {
+        SpawnKind::Player { bytes, .. } => Some(bytes.job).filter(|job| *job != 0),
+        _ => None,
+    });
+    let murderer = (kind != CosKind::GrabPet).then_some(0);
+    SpawnKind::Cos {
+        kind,
+        pet_name: None,
+        owner_name: owner.and_then(|owner| owner.name.clone()),
+        owner_bytes: Some((job.unwrap_or(NO_JOB), murderer, None)),
+        owner_uid: Some(uid),
+    }
+}
 
-/// The record of the companion `uid`: an NPC's without an offer, then its name,
-/// its owner's name, that one's job and unique id, and whether that one is a
-/// murderer, which the record of a grab pet leaves out [F OpenVSRO, 3fd41c714].
+/// The record of the companion `uid`: an NPC's without an offer, then its name, and
+/// its owner ([`owned`]).
 pub(crate) fn entity(uid: u32, companion: &Companion, world: &World) -> SpawnedEntity {
     let (motion_state, movement) = match companion.walk {
         Some(walk) => (MOTION_STATE_RUN, sight::walking(walk, 1)),
         None => (0, sight::standing(companion.position.heading)),
     };
-    let murderer = (companion.kind != CosKind::GrabPet).then_some(0);
     let ground = &world.refdata().ground;
     let owner = world.player(companion.owner);
+    let owner = owner.map(|owner| sight::character(world, companion.owner, owner));
+    let mut kind = owned(companion.kind, companion.owner, owner.as_ref());
+    if let SpawnKind::Cos { pet_name, .. } = &mut kind {
+        *pet_name = Some(companion.name.clone());
+    }
     SpawnedEntity {
         ref_id: companion.ref_id,
         unique_id: uid,
@@ -222,7 +309,10 @@ pub(crate) fn entity(uid: u32, companion: &Companion, world: &World) -> SpawnedE
         guild: None,
         movement: Some(movement),
         state: Some(EntityState {
-            life_state: LIFE_STATE_ALIVE,
+            life_state: match companion.hp {
+                0 => LIFE_STATE_DEAD,
+                _ => LIFE_STATE_ALIVE,
+            },
             unk: 0,
             motion_state,
             body_state: 0,
@@ -234,18 +324,13 @@ pub(crate) fn entity(uid: u32, companion: &Companion, world: &World) -> SpawnedE
         spawn_rarity: None,
         talk_options: Vec::new(),
         interaction: Some(Interaction::default()),
-        kind: SpawnKind::Cos {
-            kind: companion.kind,
-            pet_name: Some(companion.name.clone()),
-            owner_name: owner.map(|owner| owner.character.name.clone()),
-            owner_bytes: Some((NO_JOB, murderer, None)),
-            owner_uid: Some(companion.owner),
-        },
+        kind,
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use packets::agent::pet::COS_HGP_FULL;
     use packets::region::{region_id, sector};
 
     use super::*;
@@ -273,10 +358,15 @@ mod tests {
             kind,
             data,
             name: "Rex".to_owned(),
+            hp: data.max_hp,
+            // The pets do not know this one, and look it up whenever a tenth is gone.
+            hgp: COS_HGP_FULL / 20,
+            spared_until: 0,
             position: character("", 1910.0, 1419.0).position,
             walk: None,
             speed: data.run_speed,
             task: Task::Follows,
+            rests_until: 0,
         });
         (world, [who[0], who[1]], wolf)
     }

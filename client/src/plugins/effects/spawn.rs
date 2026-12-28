@@ -182,11 +182,7 @@ pub fn sync_animation_effects(
                             TimerMode::Once,
                         ),
                     },
-                    // ModData scale covers the effect geometry only — the
-                    // offset is resource-local and unscaled, like the
-                    // always-on path in `commands::mod`.
-                    Transform::from_translation(entry_mod.offset)
-                        .with_scale(bevy::math::Vec3::splat(entry_mod.scale)),
+                    Transform::from_translation(entry_mod.offset),
                     Visibility::Inherited,
                     Name::new(format!("anim effect: {}", entry_mod.path)),
                     ChildOf(anchor),
@@ -710,7 +706,9 @@ pub fn reset_pooled_particle(
         Visibility::default(),
         ChildOf(parent),
     ))
-    .remove::<PooledParticle>();
+    .remove::<PooledParticle>()
+    .entry::<EffectTrail>()
+    .and_modify(|mut trail| trail.restart());
     true
 }
 

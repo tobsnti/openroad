@@ -32,6 +32,7 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::character_data::{InventoryItem, ItemClassResolver};
+use packets::agent::pet::{TransportSellRequest, SELLS_TRANSPORT};
 use packets::agent::prelude::{
     CloseTalkRequest, InventoryOperationRequest, StoreBuyBackRequest, StoreBuyRequest,
     StoreSellRequest,
@@ -49,6 +50,7 @@ use crate::plugins::hud::message_box::{read_number, write_number, MessageBoxes};
 use crate::plugins::hud::npc_dialog::model::NpcDialogState;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
+use crate::plugins::hud::store::goods::GoodsPrices;
 use crate::plugins::hud::store::model::{PendingStoreOp, StoreHover, StoreOp, StoreState};
 use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
 use crate::plugins::net::entities::NetworkId;
@@ -206,7 +208,7 @@ pub struct QuantityPrompt {
     pub ref_id: i32,
     pub name: String,
     /// What one costs, all of it due. An NPC buys and sells back for gold alone
-    /// (itemdata col 31); its goods follow their price policy. The fee of a
+    /// ([`GoodsPrices::paid`]); its goods follow their price policy. The fee of a
     /// storage is for all of them together.
     pub prices: Vec<(ShopCurrency, u64)>,
     pub max: u16,
@@ -224,6 +226,8 @@ pub enum Trade {
     BuyBack { index: u8 },
     /// All that lies in an inventory slot goes into a storage, by its request.
     Deposit(InventoryOperationRequest),
+    /// The player's transport, of which it has one at most.
+    Transport,
 }
 
 /// The active buy carry (a good picked up from the grid) and its ghost icon.
@@ -338,10 +342,13 @@ struct BuybackSlotArt {
 
 /// The filled slots of the strip from the left, each with the place of its item
 /// in the buyback list: the last sale comes first [F OpenVSRO, e404152d5].
-fn buyback_strip(list: &[InventoryItem], item_data: &ClientItemData) -> Vec<(u8, BuybackSlotArt)> {
+fn buyback_strip(
+    list: &[(InventoryItem, u64)],
+    item_data: &ClientItemData,
+) -> Vec<(u8, BuybackSlotArt)> {
     let newest_first = list.iter().enumerate().rev();
     newest_first
-        .map(|(index, item)| {
+        .map(|(index, (item, _))| {
             let art = BuybackSlotArt {
                 icon: item_data
                     .get(&(item.ref_id as i32))
@@ -1068,7 +1075,7 @@ pub fn track_store_hover(
     });
     let sold = sold.iter().find(|(_, hovered)| hovered.get());
     let sold = sold.and_then(|(slot, _)| state.buyback.get(usize::from(slot.0)));
-    let sold = sold.map(|item| StoreHover::Sold(item.clone()));
+    let sold = sold.map(|(item, _)| StoreHover::Sold(item.clone()));
     hover.set_if_neq(good.or(sold).unwrap_or_default());
 }
 
@@ -1240,6 +1247,7 @@ pub fn sell_drop_on_store(
     store_roots: Query<&Hovered, With<StoreWindowRoot>>,
     inventories: Query<&Inventory, With<Player>>,
     tables: Res<Tables>,
+    prices: Res<GoodsPrices>,
     ghosts: Query<Entity, With<crate::plugins::hud::inventory::ui::DragGhost>>,
     mut inv_state: ResMut<InventoryState>,
     mut modal: ResMut<QuantityModal>,
@@ -1269,25 +1277,13 @@ pub fn sell_drop_on_store(
         return;
     };
     let trade = Trade::Sell { slot };
-    let prompt = prompt_at_npc_price(trade, &item, session.npc_id, &tables);
+    let paid = prices.paid(&tables.item_data, item.ref_id);
+    let prompt = paid.and_then(|paid| prompt_for_gold(trade, &item, paid, session.npc_id, &tables));
     if prompt.is_none() {
         info!("store: ref {} cannot be sold to NPCs", item.ref_id);
         return;
     }
     modal.prompt = prompt;
-}
-
-/// The prompt for an item at the price the NPC pays, which is also what it takes
-/// to give the item back: itemdata col 31, gated by col 17 `CanSell`. `None` for
-/// an item no NPC buys (quest/mall).
-fn prompt_at_npc_price(
-    trade: Trade,
-    item: &InventoryItem,
-    npc_id: u32,
-    tables: &Tables,
-) -> Option<QuantityPrompt> {
-    let price = tables.item_data.get(&(item.ref_id as i32))?.sell_price()?;
-    prompt_for_gold(trade, item, price, npc_id, tables)
 }
 
 /// The prompt before all of `item` goes into a storage, here and in the one of a
@@ -1343,11 +1339,11 @@ fn on_buyback_slot(
     else {
         return;
     };
-    let Some(item) = store.buyback.get(usize::from(index)) else {
+    let Some((item, paid)) = store.buyback.get(usize::from(index)) else {
         return;
     };
     let trade = Trade::BuyBack { index };
-    modal.prompt = prompt_at_npc_price(trade, item, session.npc_id, &tables);
+    modal.prompt = prompt_for_gold(trade, item, *paid, session.npc_id, &tables);
 }
 
 /// The section of the original's box for the question of a sale.
@@ -1450,14 +1446,17 @@ pub fn sync_quantity_modal(
         return;
     };
     // buying starts at one piece and selling at the whole stack; what is bought back or stored goes
-    // whole
+    // whole, as a transport does
     let (answer, initial) = match prompt.trade {
         Trade::Buy { .. } => (("UIIT_STT_BUY", "Buy"), 1),
-        Trade::Sell { .. } => (("UIIT_STT_SELL", "Sell"), prompt.max),
+        Trade::Sell { .. } | Trade::Transport => (("UIIT_STT_SELL", "Sell"), prompt.max),
         Trade::BuyBack { .. } => (("UIIT_STT_RE_BUY_OBJECT", "Buy back"), prompt.max),
         Trade::Deposit(_) => (("UIIT_STT_DEPOSIT", "Deposit"), prompt.max),
     };
-    let fixed = matches!(prompt.trade, Trade::BuyBack { .. } | Trade::Deposit(_));
+    let fixed = matches!(
+        prompt.trade,
+        Trade::BuyBack { .. } | Trade::Deposit(_) | Trade::Transport
+    );
     let priced = match prompt.trade {
         Trade::Deposit(_) => 1,
         _ => u64::from(initial),
@@ -1488,8 +1487,13 @@ pub fn sync_quantity_modal(
     boxes.write(&goods, NAME, prompt.name.clone());
     let answer = boxes.word(answer);
     boxes.write(&answers, OK, answer);
-    let item = boxes.tables.item_data.get(&prompt.ref_id);
-    if let Some(icon) = item.and_then(|row| row.icon_path()) {
+    let (items, characters) = (&boxes.tables.item_data, &boxes.tables.character_data);
+    let ref_id = &prompt.ref_id;
+    let icon = match prompt.trade {
+        Trade::Transport => characters.get(ref_id).and_then(|row| row.icon_path()),
+        _ => items.get(ref_id).and_then(|row| row.icon_path()),
+    };
+    if let Some(icon) = icon {
         boxes.picture(goods.by_id[&ICON], icon);
     }
     for (button, drawn, id, art) in [
@@ -1578,7 +1582,12 @@ fn on_modal_button(
                     }))
                 }
                 Trade::Sell { slot } => {
-                    pending.0 = Some(StoreOp::Sell { slot, quantity });
+                    let paid = prompt.prices[0].1;
+                    pending.0 = Some(StoreOp::Sell {
+                        slot,
+                        quantity,
+                        paid,
+                    });
                     out.send(InventoryOperationRequest::Sell(StoreSellRequest {
                         slot,
                         quantity,
@@ -1590,6 +1599,10 @@ fn on_modal_button(
                     index,
                 }),
                 Trade::Deposit(request) => out.send(request),
+                Trade::Transport => out.send(TransportSellRequest {
+                    npc_unique_id,
+                    kind: SELLS_TRANSPORT,
+                }),
             };
         }
     }
@@ -1680,6 +1693,8 @@ pub(crate) mod testing {
 
     use super::*;
     use crate::assets::textdata::itemdata::ItemData;
+    use crate::assets::textdata::shops::{ShopLayout, ShopPage, ShopTab};
+    use crate::plugins::hud::store::model::StoreSession;
 
     /// `pieces` of an item, in slot 13.
     pub(crate) fn stack(ref_id: u32, pieces: u16) -> InventoryItem {
@@ -1695,10 +1710,47 @@ pub(crate) mod testing {
         }
     }
 
-    /// The tables with item 7, of which one piece costs `fee` to store.
+    /// A store with these goods, by their code names, for 100 gold each.
+    pub(crate) fn store(goods: &[&str]) -> ShopLayout {
+        let goods = goods.iter().zip(0..).map(|(code, slot)| ShopGood {
+            slot,
+            item_codename: code.to_string(),
+            opt_level: 0,
+            price: 100,
+            currency: ShopCurrency::Gold,
+            besides: Vec::new(),
+            data: 0,
+        });
+        let tab = ShopTab {
+            name_key: String::new(),
+            goods: goods.collect(),
+        };
+        ShopLayout {
+            pages: vec![ShopPage { tabs: vec![tab] }],
+        }
+    }
+
+    /// The store of this NPC is open.
+    pub(crate) fn store_of(npc_id: u32) -> StoreState {
+        StoreState {
+            session: Some(StoreSession {
+                npc: Entity::PLACEHOLDER,
+                npc_id,
+                title: String::new(),
+                layout: default(),
+                tab: 0,
+                page: 0,
+            }),
+            ..default()
+        }
+    }
+
+    /// The tables with item 7, of which one piece costs `fee` to store and is sold for 90.
     pub(crate) fn tables(fee: u64) -> Tables {
         let mut fields = vec![String::from("0"); 161];
+        fields[17] = String::from("1");
         fields[30] = fee.to_string();
+        fields[31] = String::from("90");
         let rows = [(7, crate::assets::textdata::test_row(fields))];
         Tables {
             item_data: ClientItemData::from_data(ItemData(rows.into())),
@@ -1706,12 +1758,8 @@ pub(crate) mod testing {
         }
     }
 
-    /// What OK sends and what it costs, once `drop` has run for a player who lets go of slot 13:
-    /// 5 pieces, each 3 gold to store.
-    pub(crate) fn asks_on_drop<M>(
-        world: &mut World,
-        drop: impl IntoSystem<(), (), M>,
-    ) -> Option<(InventoryOperationRequest, u64)> {
+    /// `drop` has run for a player who lets go of slot 13: 5 pieces, each 3 gold to store.
+    pub(crate) fn drop_slot_13<M>(world: &mut World, drop: impl IntoSystem<(), (), M>) {
         let mut slots = vec![None; 14];
         slots[13] = Some(stack(7, 5));
         world.spawn((Player, Inventory { slots, ..default() }));
@@ -1726,7 +1774,14 @@ pub(crate) mod testing {
         world.init_resource::<QuantityModal>();
         world.run_system_once(drop).expect("the system runs");
         assert_eq!(world.resource::<InventoryState>().drag, None);
+    }
 
+    /// What OK sends then and what it costs.
+    pub(crate) fn asks_on_drop<M>(
+        world: &mut World,
+        drop: impl IntoSystem<(), (), M>,
+    ) -> Option<(InventoryOperationRequest, u64)> {
+        drop_slot_13(world, drop);
         let prompt = world.resource_mut::<QuantityModal>().prompt.take()?;
         match prompt.trade {
             Trade::Deposit(request) => Some((request, prompt.prices[0].1)),
@@ -1740,14 +1795,17 @@ mod test {
     use bevy::ecs::system::RunSystemOnce;
     use bevy::text::TextEdit;
 
-    use packets::agent::inventory::StoragePutRequest;
+    use packets::agent::inventory::{
+        InventoryOperationResponse, InventoryOperationResult, StoragePutRequest,
+    };
 
-    use super::testing::{stack, tables};
+    use super::testing::{drop_slot_13, stack, store_of, tables};
     use super::*;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::net::out::sent_by;
     use crate::plugins::hud::message_box::testing::{box_app, control, file_comes};
     use crate::plugins::hud::npc_dialog::model::DialogPage;
+    use crate::plugins::hud::store::model::on_store_response;
 
     /// Four `GDR_STORE` blocks exist at 370 / 317 / 360 / 317; the 370 one is
     /// gated on `RENEWAL_SHOP_SYSTEM` + `RESTORE_SOLDITEM_INSHOP`, both defined
@@ -1872,6 +1930,7 @@ mod test {
             (sell, 1, 1, Some("1"), false, 4),
             (back, 50, 50, None, false, 2),
             (Trade::Deposit(deposit()), 50, 50, None, false, 2),
+            (Trade::Transport, 1, 1, None, false, 2),
         ] {
             let mut app = asked(trade.clone(), max, &[(ShopCurrency::Gold, 30)]);
             let world = app.world_mut();
@@ -1951,6 +2010,51 @@ mod test {
         }
     }
 
+    /// A trader names its own price for goods, which go for 90 in the table. It names a lower one
+    /// as soon as it has them.
+    #[test]
+    fn goods_come_back_for_what_the_trader_paid() {
+        let mut app = box_app();
+        app.init_resource::<ModalAmount>()
+            .init_resource::<PendingStoreOp>()
+            .insert_resource(store_of(7))
+            .insert_resource(GoodsPrices([(7, 150)].into()))
+            .add_message::<InventoryOperationResponse>()
+            .add_systems(
+                Update,
+                (sync_quantity_modal, sync_modal_amount, on_store_response).chain(),
+            );
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let world = app.world_mut();
+        world.spawn((connection, AgentConnection));
+        world.spawn((StoreWindowRoot, Hovered(true)));
+        let slot = world.spawn(BuybackSlot(0)).observe(on_buyback_slot).id();
+        let asks = |app: &App| {
+            let prompt = app.world().resource::<QuantityModal>().prompt.as_ref();
+            prompt.map(|prompt| prompt.prices.clone())
+        };
+        let paid = Some(vec![(ShopCurrency::Gold, 150)]);
+
+        drop_slot_13(world, sell_drop_on_store);
+        assert_eq!(asks(&app), paid);
+        app.update();
+        file_comes(&mut app, QUESTION_SECTION, ICON..=PRICE_UNIT);
+        let world = app.world_mut();
+        let entity = control(world, OK).expect("the box is drawn");
+        world.trigger(Activate { entity });
+        assert_eq!(asks(&app), None);
+
+        app.insert_resource(GoodsPrices([(7, 140)].into()));
+        app.world_mut().write_message(InventoryOperationResponse {
+            result: 1,
+            operation: Some(InventoryOperationResult::sell(13, 5, 7, 1)),
+            error: None,
+        });
+        app.update();
+        app.world_mut().trigger(Activate { entity: slot });
+        assert_eq!(asks(&app), paid);
+    }
+
     #[test]
     fn a_question_ends_with_the_talk_to_its_npc() {
         for (talks_to, stays) in [(Some(7), true), (Some(8), false), (None, false)] {
@@ -2000,7 +2104,7 @@ mod test {
         let rows = [(7, crate::assets::textdata::test_row(fields))];
         let item_data = ClientItemData::from_data(ItemData(rows.into()));
 
-        let strip = buyback_strip(&[stack(7, 1), stack(9, 12)], &item_data);
+        let strip = buyback_strip(&[(stack(7, 1), 90), (stack(9, 12), 90)], &item_data);
         let spear = "media://icon/item/china/weapon/icon_spear.ddj";
         let first = BuybackSlotArt {
             icon: Some(spear.to_string()),

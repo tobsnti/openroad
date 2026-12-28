@@ -9,8 +9,9 @@
 //! no authored rect, the stack's anchor is OURS: directly left of the minimap
 //! window (whose rect is authored at 892,6 on the 1024-wide canvas). Clicking a
 //! slot selects the COS (the 0x7045 send piggybacks on `SelectedEntity`'s
-//! change detection). The command bar under the stack is a separate widget —
-//! see `super::cos_command`.
+//! change detection), or sells a transport to the stable whose store is open.
+//! The command bar under the stack is a separate widget — see
+//! `super::cos_command`.
 //!
 //! Note the HGP gauge's authored y of 56 sits **below** the 44×56 frame art, so
 //! a pet slot occupies 60px of layout while its frame stays 56. The slot root
@@ -22,6 +23,8 @@ use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
+use packets::agent::pet::CosKind;
+
 use crate::plugins::cos::ActiveCosList;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::cos::state::CosState;
@@ -29,6 +32,7 @@ use crate::plugins::hud::game_window::scaled;
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::hud::store::stable::OpenStable;
 use crate::plugins::net::entities::{EntityVitals, NetworkEntities};
 use crate::plugins::textdata::Tables;
 
@@ -168,8 +172,9 @@ pub fn sync_cos_status_slots(
                 .id(&format!("ITEM_{}", row?.code_name()))?;
             item_data.as_deref()?.get(&item_ref)?.icon_path()
         });
-        let uid = status.unique_id;
+        let (uid, ref_id) = (status.unique_id, status.ref_id);
         let is_pet = status.kind.is_pet();
+        let is_transport = status.kind == CosKind::Transport;
         let s = hud_scale();
         let (icon_l, icon_t, icon_w, icon_h) = scaled(ICON_RECT, s);
         let (out_l, out_t, out_w, out_h) = scaled(OUTLINE_RECT, s);
@@ -190,7 +195,11 @@ pub fn sync_cos_status_slots(
             move |_: On<Activate>,
                   index: Res<NetworkEntities>,
                   mut selected: ResMut<SelectedEntity>,
-                  mut subject: ResMut<super::cos_command::CosBarSubject>| {
+                  mut subject: ResMut<super::cos_command::CosBarSubject>,
+                  mut stable: OpenStable| {
+                if is_transport && stable.asks_for(ref_id) {
+                    return;
+                }
                 // Selecting via the slot; the 0x7045 send rides the change.
                 selected.0 = index.get(uid);
                 // ...and the command bar switches to this summon, since its
@@ -403,7 +412,6 @@ mod tests {
     use super::*;
     use crate::plugins::cos::{CosStatus, RiderState};
     use crate::plugins::hud::cos::state::HGP_FULL;
-    use packets::agent::pet::CosKind;
 
     fn app_with(summons: Vec<CosStatus>) -> App {
         // `AssetServer::load` schedules on the IO task pool, which `App::new`

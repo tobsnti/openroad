@@ -8,6 +8,7 @@ use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::prelude::{Entity, Handle, Mesh, Mut, Name, Quat, Transform, Visibility, World};
 
 use crate::assets::bms::BmsAsset;
+use crate::assets::bmt::material::JMXVBMT;
 use crate::assets::bsk::BskAsset;
 use crate::assets::bsr::bsr::ResAttachInfo;
 use crate::assets::bsr::resource::SroResource;
@@ -275,6 +276,7 @@ impl AttachResource {
                 bms_assets,
                 material_set,
                 material_set_path,
+                world.resource::<Assets<JMXVBMT>>().get(material_set),
                 variants.zip(variant_sources.as_ref()),
                 &binding.bind_poses,
                 true,

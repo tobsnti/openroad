@@ -573,6 +573,15 @@ pub fn apply_cos_info(
             node.width = width;
         }
     }
+    let hp_percent = match cos {
+        Some(_) => format!("{:.0}%", hp_fraction * 100.0),
+        None => String::new(),
+    };
+    for (field, mut text) in values.iter_mut() {
+        if *field == CosInfoField::HpPercent && text.0 != hp_percent {
+            text.0.clone_from(&hp_percent);
+        }
+    }
 
     if !state.is_changed() {
         return;
@@ -595,7 +604,7 @@ pub fn apply_cos_info(
                 .hgp_fraction()
                 .map(|f| format!("{:.0}%", f * 100.0))
                 .unwrap_or_default(),
-            (CosInfoField::HpPercent, Some(_)) => format!("{:.0}%", hp_fraction * 100.0),
+            (CosInfoField::HpPercent, Some(_)) => continue,
             (CosInfoField::ExpPercent, Some(_)) => exp_fraction
                 .map(|f| format!("{:.0}%", f * 100.0))
                 .unwrap_or_default(),

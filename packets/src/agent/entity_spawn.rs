@@ -103,11 +103,21 @@ pub enum SpawnKind {
     Structure {
         tail: [u8; 12],
     },
+    /// What a skill leaves on the ground, a trap or a circle; its `ref_id` is
+    /// [`NO_MODEL`]. The original writes 0x54 as `unknown` [F OpenVSRO, e404152d5],
+    /// its meaning is [U].
+    Skill {
+        unknown: u16,
+        skill_id: u32,
+    },
 }
+
+/// The `ref_id` of what has no model [F OpenVSRO, e404152d5].
+pub const NO_MODEL: u32 = u32::MAX;
 
 /// The bytes of a player record that the original client reads
 /// [V original handler]. The first five stand before the equipment, with the
-/// names they have in the original [F OpenVSRO, e404152d5]. But for
+/// names they have in the original [F OpenVSRO, e404152d5]. But for the job,
 /// [`Self::fighting`] and [`Self::outfit_seconds`] the meanings of the others are
 /// [U], so each is named by its place in the record.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -121,8 +131,11 @@ pub struct PlayerBytes {
     pub inventory_size: u8,
     /// The byte between the equipment and the avatar items.
     pub between_lists: u8,
-    /// The three bytes after the name.
-    pub after_name: [u8; 3],
+    /// The byte of its [`Job`](crate::agent::job::Job), 0 for none, and how far it
+    /// came in it, 1 without one [F OpenVSRO, e404152d5].
+    pub job: u8,
+    pub job_level: u8,
+    pub after_job: u8,
     /// After the riding flag: 1 while the player is in a fight, as in the state
     /// kind 8 of 0x30BF (14 of 14 records with such a frame within 25 s)
     /// [V capture, peer vSRO].
@@ -335,6 +348,9 @@ pub trait RefResolver {
     /// Whether an *item* ref id (inside a player's equipment list) is equipment,
     /// which decides its extra optimization-level byte.
     fn item_is_equipment(&self, ref_id: u32) -> bool;
+    /// Whether an *item* ref id (inside a player's equipment list) is the suit of a
+    /// job, which leaves only the name of the guild in the player's record.
+    fn item_is_suit(&self, ref_id: u32) -> bool;
     /// Whether a *skill* id (inside a character's buff list) is an aura, whose
     /// buff has one byte more.
     fn skill_is_aura(&self, skill_id: u32) -> bool;
@@ -601,6 +617,9 @@ fn settle_character<R: RefResolver>(
 
 fn parse_spawn_record(r: &mut Reader, resolver: &impl RefResolver) -> Option<SpawnedEntity> {
     let ref_id = r.u32()?;
+    if ref_id == NO_MODEL {
+        return parse_skill(r);
+    }
     match resolver.resolve(ref_id) {
         RefType::Player => parse_player(r, ref_id, resolver),
         RefType::Monster { extra } => parse_character(r, ref_id, Some(extra), resolver),
@@ -645,8 +664,29 @@ fn parse_structure(r: &mut Reader, ref_id: u32) -> Option<SpawnedEntity> {
     })
 }
 
-/// A player record. A player in a job suit takes another path in the original
-/// client, which is not known [U]; it is read like any other here.
+/// The record of what a skill leaves on the ground [F OpenVSRO, e404152d5].
+fn parse_skill(r: &mut Reader) -> Option<SpawnedEntity> {
+    let kind = SpawnKind::Skill {
+        unknown: r.u16()?,
+        skill_id: r.u32()?,
+    };
+    Some(SpawnedEntity {
+        ref_id: NO_MODEL,
+        unique_id: r.u32()?,
+        position: r.position()?,
+        name: None,
+        guild: None,
+        movement: None,
+        state: None,
+        spawn_rarity: None,
+        talk_options: Vec::new(),
+        interaction: None,
+        kind,
+    })
+}
+
+/// A player record. Of the guild of a player in the suit of a job it has only the
+/// name [F OpenVSRO, e404152d5].
 fn parse_player(r: &mut Reader, ref_id: u32, resolver: &impl RefResolver) -> Option<SpawnedEntity> {
     let mut bytes = PlayerBytes {
         scale: r.u8()?,
@@ -668,7 +708,7 @@ fn parse_player(r: &mut Reader, ref_id: u32, resolver: &impl RefResolver) -> Opt
     let movement = r.movement()?;
     let state = r.character_state(resolver)?;
     let name = r.string()?;
-    bytes.after_name = r.array()?;
+    [bytes.job, bytes.job_level, bytes.after_job] = r.array()?;
     // A mounted player inserts its COS's unique id between the riding and
     // scroll flags ([S] xBot PacketParser.cs:744-747; the old flat skip(8)
     // desynced the batch by 4 bytes whenever a rider was in view).
@@ -680,7 +720,15 @@ fn parse_player(r: &mut Reader, ref_id: u32, resolver: &impl RefResolver) -> Opt
     let interact_mode = r.u8()?;
     bytes.around_mode = [before_mode, r.u8()?];
     // guildless players send an empty name here, not an absent block
-    let (guild, guild_after_name, guild_tail) = r.guild()?;
+    let mut worn = equipment.iter();
+    let (guild, guild_after_name, guild_tail) =
+        if worn.any(|(ref_id, _)| resolver.item_is_suit(*ref_id)) {
+            let name = r.string()?;
+            let granted_nick = String::new();
+            (GuildTag { name, granted_nick }, 0, [0; 14])
+        } else {
+            r.guild()?
+        };
     let stall = if interact_mode == 4 {
         Some((r.string()?, r.u32()?))
     } else {
@@ -965,10 +1013,16 @@ mod test {
                 })
             )
         }
+        fn item_is_suit(&self, ref_id: u32) -> bool {
+            ref_id == SUIT
+        }
         fn skill_is_aura(&self, skill_id: u32) -> bool {
             skill_id == AURA
         }
     }
+
+    /// ITEM_CH_M_TRADE_TRADER_02.
+    const SUIT: u32 = 2160;
 
     /// SKILL_EU_CLERIC_RECOVERYA_GROUP_A_01.
     const AURA: u32 = 11784;
@@ -1794,6 +1848,36 @@ mod test {
         );
     }
 
+    /// Harmony Therapy (skill 155) on the ground.
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture has one.
+    #[test]
+    fn reads_and_writes_what_a_skill_leaves_on_the_ground() {
+        let raw = [
+            0xff, 0xff, 0xff, 0xff, // no model
+            0x54, 0x00, // [U]
+            0x9b, 0x00, 0x00, 0x00, // skill 155
+            0x09, 0x00, 0x00, 0x00, // uid 9
+            0xa8, 0x61, // region 25000
+            0x00, 0xc0, 0x9c, 0x44, // x 1254.0
+            0x00, 0x00, 0xc0, 0xc0, // y -6.0
+            0x00, 0xc0, 0xab, 0x44, // z 1374.0
+            0x00, 0x00, // heading 0
+            0x01, // the byte behind every record that is no item's
+        ];
+        let res = resolver(&[]);
+        let (circle, tail) = parse_single_spawn(&raw, &res).unwrap();
+        assert_eq!((circle.ref_id, circle.unique_id), (NO_MODEL, 9));
+        assert_eq!((circle.position.region, circle.position.z), (25000, 1374.0));
+        let kind = SpawnKind::Skill {
+            unknown: 0x54,
+            skill_id: 155,
+        };
+        assert_eq!(circle.kind, kind);
+        assert_eq!(tail, SingleTail::Figure(1));
+        let written = write_single_spawn(&circle, &tail, &res);
+        assert_eq!(written.as_deref(), Some(&raw[..]));
+    }
+
     /// The shared NPC head of a COS record (uid + position/movement/state +
     /// empty talk block), ready for the kind-specific owner tail.
     fn cos_head(ref_id: u32, uid: u32) -> Body {
@@ -2096,7 +2180,9 @@ mod test {
             name_flags: 4,
             inventory_size: 5,
             between_lists: 6,
-            after_name: [7, 8, 9],
+            job: 7,
+            job_level: 8,
+            after_job: 9,
             fighting: 10,
             around_mode: [11, 12],
             outfit_seconds: 28,
@@ -2258,6 +2344,57 @@ mod test {
             Some("Ironclad")
         );
         assert_eq!(parsed.spawns[1].guild, None);
+    }
+
+    /// A record without the rest of its guild's block, read and written back; a
+    /// follower record proves the boundary.
+    ///
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn of_the_guild_of_a_player_in_a_suit_only_the_name_is_told() {
+        const PLAYER_REF: u32 = 1907;
+        const NPC_REF: u32 = 1900;
+        let res = resolver(&[
+            (PLAYER_REF, RefType::Player),
+            (NPC_REF, RefType::Npc),
+            (
+                SUIT,
+                RefType::Item {
+                    equipment: true,
+                    gold: false,
+                    named: false,
+                },
+            ),
+        ]);
+        let mut body = Body::default()
+            .u32(PLAYER_REF)
+            .raw(&[0; 5])
+            .u8(1)
+            .u32(SUIT)
+            .u8(0)
+            // no avatar items, no mask
+            .raw(&[0; 3])
+            .u32(352808)
+            .pos_move_state(0x60A8, 1058.0, -7.68, 1426.0, 12268)
+            .string("Fox")
+            // a trader of level 1
+            .raw(&[1, 1, 0])
+            // on foot, no interact mode
+            .raw(&[0; 5])
+            .string("Ironclad")
+            .raw(&[0, 0xFF])
+            .0;
+        body.extend_from_slice(&follower_npc(Body::default(), NPC_REF, 99).0);
+
+        let parsed = parse_group_spawn(&body, true, 2, &res);
+        assert_eq!(parsed.spawns.len(), 2, "suited player + follower");
+        let guild = GuildTag {
+            name: "Ironclad".into(),
+            granted_nick: String::new(),
+        };
+        assert_eq!(parsed.spawns[0].guild, Some(guild));
+        let written = write_group_spawn(&parsed.spawns, &res);
+        assert_eq!(written.as_deref(), Some(&body[..]));
     }
 
     /// Every record kind, read and written back, gives the same bytes: the

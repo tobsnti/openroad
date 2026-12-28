@@ -5,13 +5,12 @@ use std::sync::Arc;
 use glam::Vec2;
 use packets::agent::entity_spawn::{parse_single_spawn, SingleTail, SpawnKind};
 
-use super::super::ground::lay;
 use super::{add_goods, golden, hero, POTION};
 use crate::features::testing::fight::{against, arena, armed, until_dead};
 use crate::features::testing::gold::{add_piles, LIES};
 use crate::features::testing::{character, enter, on_store, row, shard, REGION};
 use crate::ground::Ground;
-use crate::placed::Dropped;
+use crate::placed::{lay, Dropped};
 use crate::store::{Character, Item, MemoryStore};
 use crate::world::World;
 

@@ -11,18 +11,15 @@ use crate::world::World;
 /// another item [F OpenVSRO, e404152d5].
 pub(super) const BUSY: u16 = 0x189C;
 
-/// The character `uid` sends its pet `pet` for `item`. One that waits after it picked
+/// The character `uid` sends its pet `pet` for `item`. One that rests after it picked
 /// something up goes at once.
 pub(super) fn send(world: &mut World, uid: u32, pet: u32, item: u32) {
     let grabs = own(world, uid, pet).filter(|pet| pet.kind == CosKind::GrabPet);
     let Some(companion) = grabs else {
         return;
     };
-    let is_free = match companion.task {
-        Task::Follows => companion.walk.is_none(),
-        Task::Fetches(_) => false,
-        Task::Waits(_) => true,
-    };
+    let rests = companion.rests_until > world.steps();
+    let is_free = companion.task == Task::Follows && (rests || companion.walk.is_none());
     if is_free {
         world.companion_mut(pet).expect("just seen").task = Task::Fetches(item);
     } else {

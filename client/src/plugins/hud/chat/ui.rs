@@ -38,8 +38,7 @@ use crate::plugins::ui_v2::widgets::{image_button, label, text_input};
 
 use super::model::{
     format_restriction, ChatHistory, ChatState, ChatTab, CANT_CHATTING_FALLBACK, CANT_CHATTING_KEY,
-    MAX_RENDERED_LINES, WHISPER_FROM_FALLBACK, WHISPER_FROM_KEY, WHISPER_TO_FALLBACK,
-    WHISPER_TO_KEY,
+    MAX_RENDERED_LINES,
 };
 use crate::plugins::hud::scale::{hud_scale, text_px};
 
@@ -177,6 +176,9 @@ const TAB_BG: &str = "media://interface/chattingwnd/chat_tab.ddj";
 /// origin rather than by agreement with `super::super::chat_bubble`.
 const MESSAGE_FONT_SIZE: f32 = font_index_px(0);
 const TAB_FONT_SIZE: f32 = 11.0;
+/// The names on the tabs: our face is wider than the original's, and the
+/// longest, "&Academy", has 41 px beside its lamp. Ours.
+const TAB_NAME_SIZE: f32 = 8.5;
 
 /// Logical-px scroll steps: mouse wheel notch and scrollbar arrow click.
 const WHEEL_STEP: f32 = 36.0;
@@ -685,7 +687,7 @@ fn chat_window(
 
 /// One fixed-width tab cell: `chat_tab` background (with its baked lamp
 /// recess), the lamp overlay at its absolute resinfo offset inside that
-/// recess, and a centered label.
+/// recess, and the name centered beside it.
 fn tab_cell(asset_server: &AssetServer, fonts: &FontAssets, tab: ChatTab) -> impl Scene {
     let cell_bg: Handle<Image> = asset_server.load(TAB_BG);
     let lamp: Handle<Image> = asset_server.load(lamp_texture(tab));
@@ -702,6 +704,7 @@ fn tab_cell(asset_server: &AssetServer, fonts: &FontAssets, tab: ChatTab) -> imp
         Node {
             width: px(TAB_W * hud_scale()),
             height: percent(100),
+            padding: {UiRect::left(px((LAMP_OFFSET.0 + LAMP_SIZE.0 + 1.0) * hud_scale()))},
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
         }
@@ -735,7 +738,7 @@ fn tab_cell(asset_server: &AssetServer, fonts: &FontAssets, tab: ChatTab) -> imp
             Pickable::IGNORE
         --
             ChatTabLabel { tab: {tab} }
-            @label(text, font, TAB_FONT_SIZE * hud_scale())
+            @label(text, font, TAB_NAME_SIZE * hud_scale())
     ]
     }
 }
@@ -916,8 +919,6 @@ pub fn refresh_chat_list(
     };
     let s = hud_scale();
     let font = fonts.three.clone();
-    let whisper_from = ui_strings.get_or(WHISPER_FROM_KEY, WHISPER_FROM_FALLBACK);
-    let whisper_to = ui_strings.get_or(WHISPER_TO_KEY, WHISPER_TO_FALLBACK);
 
     let visible: Vec<_> = history
         .iter()
@@ -930,7 +931,7 @@ pub fn refresh_chat_list(
         for line in visible.into_iter().skip(skip) {
             let row = (
                 ChatMessageRow,
-                Text(line.display_with(whisper_from, whisper_to)),
+                Text(line.display_with(ui_strings)),
                 TextFont {
                     font: font.clone().into(),
                     font_size: FontSize::Px(text_px(MESSAGE_FONT_SIZE, s)),

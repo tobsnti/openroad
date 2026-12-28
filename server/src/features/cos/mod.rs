@@ -5,27 +5,32 @@
 //! away, as in the capture of the vSRO server, and nothing of it is stored. It
 //! comes along to another place, but a client that leaves loses it
 //! [F OpenVSRO, 3fd41c714]. A pet is on its own legs ([`Companion`]), and belongs to
-//! the item that calls it (`pets`).
-//!
-//! Transporters are missing.
+//! the item that calls it (`pets`). A transport is both in turn, and belongs to its
+//! owner (`transport`).
 //!
 //! [`Companion`]: crate::companion::Companion
 //! [`Mount`]: crate::mount::Mount
 
 mod bag;
+mod battle;
+mod cure;
 mod fetch;
 mod follow;
+mod growth;
+mod hunger;
 mod name;
 mod pets;
 mod rent;
 mod riding;
 mod scroll;
 mod settings;
+mod stable;
 mod tables;
 #[cfg(test)]
 mod tests;
+mod transport;
 
-use packets::agent::pet::PetActionRequest;
+use packets::agent::pet::{CosKind, PetActionRequest};
 
 use crate::companion::Companion;
 use crate::registrar::{Phases, Registrar};
@@ -33,13 +38,19 @@ use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
     bag::register(r);
+    battle::register(r);
+    cure::register(r);
     follow::register(r);
+    growth::register(r);
+    hunger::register(r);
     name::register(r);
     pets::register(r);
     rent::register(r);
     riding::register(r);
     scroll::register(r);
     settings::register(r);
+    stable::register(r);
+    transport::register(r);
     r.handle(command, Phases::GAME);
 }
 
@@ -51,6 +62,10 @@ fn command(world: &mut World, session: SessionId, request: PetActionRequest) -> 
         PetActionRequest::Movement { .. } | PetActionRequest::Turn { .. } => {
             riding::ride(world, uid, request);
         }
+        PetActionRequest::Attack {
+            pet_unique_id: pet,
+            target_unique_id: target,
+        } => battle::send(world, uid, pet, target),
         PetActionRequest::ItemPickUp {
             pet_unique_id: pet,
             item_unique_id: item,
@@ -61,9 +76,15 @@ fn command(world: &mut World, session: SessionId, request: PetActionRequest) -> 
     Ok(())
 }
 
-/// The companion `pet`, if it is one of the character `uid`.
+/// The companion `pet`, if it is one of the character `uid` and lives.
+fn beside(world: &World, uid: u32, pet: u32) -> Option<&Companion> {
+    let pet = world.companion(pet)?;
+    (pet.owner == uid && pet.hp > 0).then_some(pet)
+}
+
+/// The same, if an item called it: a pet, and no transport.
 fn own(world: &World, uid: u32, pet: u32) -> Option<&Companion> {
-    world.companion(pet).filter(|pet| pet.owner == uid)
+    beside(world, uid, pet).filter(|pet| pet.kind != CosKind::Transport)
 }
 
 /// The code of the first of `refusals` that applies.

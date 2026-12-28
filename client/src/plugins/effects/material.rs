@@ -89,8 +89,8 @@ impl SroEffectMaterial {
         // texture_stage = [SrcArg1, SrcArg2, SrcColorOp, DstArg1, DstArg2,
         // DstAlphaOp]; the color/alpha ops carry the D3D MODULATE2X/4X
         // brightness the original client authored (see `texture_op_scale`).
-        let color_scale =
-            intensity_for_blend(resource.dst_blend) * texture_op_scale(resource.texture_stage[2]);
+        let color_scale = intensity_for_blend(resource.dst_blend)
+            * in_light(texture_op_scale(resource.texture_stage[2]));
         let alpha_scale = texture_op_scale(resource.texture_stage[5]);
         let mut material = Self {
             texture,
@@ -158,6 +158,12 @@ fn texture_op_scale(op: u32) -> f32 {
         9 => 2.0, // ADDSIGNED2X (approx: the 2x brightening)
         _ => 1.0, // DISABLE / SELECTARG1/2 / MODULATE / ADD ...
     }
+}
+
+/// What a color is multiplied by here, where it is light, so that the screen shows
+/// it `scale` times as bright. The original multiplied what the screen shows.
+fn in_light(scale: f32) -> f32 {
+    scale.powf(2.2)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -291,6 +297,8 @@ pub(crate) fn apply_effect_render_state(
 
 #[cfg(test)]
 mod tests {
+    use bevy::prelude::Color;
+
     use super::*;
 
     #[test]
@@ -298,6 +306,18 @@ mod tests {
         assert_eq!(intensity_for_blend(2), ADDITIVE_EFFECT_BOOST); // ONE
         assert_eq!(intensity_for_blend(6), 1.0); // INVSRCALPHA
         assert_eq!(intensity_for_blend(1), 1.0); // ZERO
+    }
+
+    /// Half of a color twice is all of it, and so is a quarter four times.
+    #[test]
+    fn a_doubled_color_is_twice_as_bright_on_the_screen() {
+        for (op, tint) in [(4, 1.0), (5, 0.5), (6, 0.25)] {
+            let mut resource = EeResource::default();
+            resource.texture_stage[2] = op;
+            let material = SroEffectMaterial::from_resource(&resource, None);
+            let shown = Color::srgb(tint, tint, tint).to_linear().red * material.params.x;
+            assert!((shown - 1.0).abs() < 0.08, "op {op}: {shown}");
+        }
     }
 
     #[test]

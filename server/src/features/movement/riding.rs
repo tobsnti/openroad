@@ -15,24 +15,12 @@ use crate::sight;
 use crate::world::World;
 
 /// The character `uid` stops and is in the saddle of a new mount of the model
-/// `ref_id`, which has `hp` HP. Whoever sees it is shown the mount (0x3015), and
-/// told its gait (0x30BF), its speeds (0x30D0) and its rider (0xB0CB), and its
-/// own client alone the mount's HP (0x30C8), in the order of the capture
+/// `ref_id`, which has `hp` HP. Its own client alone is told them (0x30C8)
 /// [V capture, peer vSRO].
 pub(crate) fn mount(world: &mut World, uid: u32, ref_id: u32, hp: u32) {
-    halt(world, uid);
     let model = world.refdata().mount(ref_id);
     let max_hp = model.expect("what is ridden has a mount's model").max_hp;
-    let session = world.player(uid).expect("who rides is a player").session;
     let unique_id = world.next_uid();
-    let mount = Mount {
-        uid: unique_id,
-        ref_id,
-        hp,
-    };
-    world.set_mount(uid, Some(mount));
-    sight::mount_came(world, uid);
-    tell(world, unique_id, gait(world, uid));
     // Behind the HP stands the MP by the original's code [F OpenVSRO, 3fd41c714].
     // The captured horse has 983 in both, the HP of its model, which has no MP
     // [V capture, peer vSRO]. That it is the model's HP for a hurt one too is
@@ -46,35 +34,71 @@ pub(crate) fn mount(world: &mut World, uid: u32, ref_id: u32, hp: u32) {
         ref_obj_id: ref_id,
         tail: tail.freeze(),
     };
-    world.send(session, Packet::PetData(data));
+    let mount = Mount {
+        uid: unique_id,
+        ref_id,
+        hp,
+    };
+    get_on(world, uid, mount, Some(data));
+}
+
+/// The character `uid` stops and is in the saddle of `mount`. Whoever sees it is shown
+/// the mount (0x3015), unless they know it already, and told its gait (0x30BF), its
+/// speeds (0x30D0) and its rider (0xB0CB). Its own client is sent the `data` of a new
+/// one between them, in the order of the capture [V capture, peer vSRO].
+pub(crate) fn get_on(world: &mut World, uid: u32, mount: Mount, data: Option<PetData>) {
+    halt(world, uid);
+    let session = world.player(uid).expect("who rides is a player").session;
+    world.set_mount(uid, Some(mount));
+    sight::mount_came(world, uid);
+    tell(world, mount.uid, gait(world, uid));
+    if let Some(data) = data {
+        world.send(session, Packet::PetData(data));
+    }
     update_speeds(world, uid);
     let observers = world.observers(uid);
-    world.broadcast(&observers, seated(uid, true, unique_id));
+    world.broadcast(&observers, seated(uid, true, mount.uid));
 }
 
 /// The character `uid` leaves the saddle, and its mount is gone. Whoever sees it
 /// is told its own speeds, that the mount left and that it does not ride any
 /// more, in the order of the capture [V capture, peer vSRO]. Whether it rode.
 pub(crate) fn dismount(world: &mut World, uid: u32) -> bool {
-    let Some(Mount { uid: mount, .. }) = world.mount(uid) else {
+    let Some(mount) = leave_saddle(world, uid) else {
         return false;
     };
     let session = world.player(uid).expect("who rides is a player").session;
-    halt(world, uid);
-    world.set_mount(uid, None);
-    update_speeds(world, uid);
-    for observer in world.observers(mount) {
-        world.hide(observer, mount);
+    for observer in world.observers(mount.uid) {
+        world.hide(observer, mount.uid);
     }
     let gone = PetUpdate {
-        unique_id: mount,
+        unique_id: mount.uid,
         update_type: PET_UPDATE_UNSUMMONED,
         payload: PetUpdatePayload::Unsummoned,
     };
     world.send(session, Packet::PetUpdate(gone));
     let observers = world.observers(uid);
-    world.broadcast(&observers, seated(uid, false, mount));
+    world.broadcast(&observers, seated(uid, false, mount.uid));
     true
+}
+
+/// The character `uid` leaves the saddle of a mount that stays where it is. From here
+/// on that one is in the world only if its feature puts it there
+/// ([`World::unsaddle`]).
+pub(crate) fn get_off(world: &mut World, uid: u32) -> Option<Mount> {
+    let mount = leave_saddle(world, uid)?;
+    let observers = world.observers(uid);
+    world.broadcast(&observers, seated(uid, false, mount.uid));
+    Some(mount)
+}
+
+/// What the character `uid` rode: it stops, and has its own speeds again.
+fn leave_saddle(world: &mut World, uid: u32) -> Option<Mount> {
+    let mount = world.mount(uid)?;
+    halt(world, uid);
+    world.set_mount(uid, None);
+    update_speeds(world, uid);
+    Some(mount)
 }
 
 /// The client of the rider `uid`, and no other, is told what HP its mount has

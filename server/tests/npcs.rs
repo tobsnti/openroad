@@ -326,7 +326,7 @@ fn the_npc_group_reads_back_as_the_npcs() {
         .collect();
     let expected = vec![
         (smith, SpawnKind::Npc, vec![0x01, 0x02, 0x04, 0x20]),
-        (warehouse, SpawnKind::Npc, vec![0x01, 0x03]),
+        (warehouse, SpawnKind::Npc, vec![0x01, 0x03, 0x23]),
     ];
     assert_eq!((read, parsed.end), (expected, data.len()));
 }

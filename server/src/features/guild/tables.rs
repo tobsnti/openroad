@@ -14,7 +14,9 @@ use crate::store::{Storage, Store};
 static GUILDS: Table = Table {
     name: "guilds",
     key: 1,
-    columns: &["id", "name", "level", "points", "notice", "message", "gold"],
+    columns: &[
+        "id", "name", "level", "points", "notice", "message", "gold", "union_id",
+    ],
     unique: &["name"],
 };
 
@@ -42,6 +44,7 @@ impl Record for Guild {
             self.notice.as_str().into(),
             self.message.as_str().into(),
             self.storage.gold.into(),
+            self.union.unwrap_or(0).into(),
         ];
         rows.add(&GUILDS, guild);
         add_items(rows, (GUILD_STORAGE, id), &self.storage.items);
@@ -76,6 +79,7 @@ impl Persist for Guilds {
                     items: read_items(store, (GUILD_STORAGE, number))?,
                 },
                 open_to: None,
+                union: Some(row.take()?).filter(|union| *union != 0),
                 members: Vec::new(),
             };
             guilds.insert(number, guild);

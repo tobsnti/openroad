@@ -8,11 +8,13 @@ use packets::agent::guild::{
     GUILD_CLASS_MEMBER,
 };
 use packets::agent::guild_leadership::{GuildMasterTransferAck, GuildMasterTransferRequest};
+use packets::agent::guild_union::UnionGuildChange;
 use packets::Packet;
 
 use super::codes::*;
 use super::found::GUILD_OPTION;
 use super::roster::{guild, guild_mut, guild_of, part_in_siege, player, tell, tell_one};
+use super::union;
 use crate::placed::options;
 use crate::registrar::{Phases, Registrar};
 use crate::talk;
@@ -139,8 +141,10 @@ fn replace_master(
     let rights = others.map(|m| (m.member_id, GuildMemberChange::permissions(m.permissions)));
     let rights = GuildMembersChange(rights.collect());
     let roles = GuildMembersChange(roles.to_vec());
+    let (name, ref_id) = (members[new].name.clone(), members[new].model_id);
     tell(world, number, GuildUpdate::Members { changes: roles });
     let to_master = GuildUpdate::Members { changes: rights };
     tell_one(world, request.member_id, to_master);
+    union::tell_others(world, UnionGuildChange::master(number, name, ref_id));
     Ok(())
 }

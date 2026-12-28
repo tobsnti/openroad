@@ -67,7 +67,7 @@ pub(super) fn decide(world: &mut World, uid: u32) {
     if strays(monster) {
         let ends = radius * draw(HOME, world.chance());
         let to = short_of(here, home, ends);
-        let next = detour(world, uid, to);
+        let next = detour(world, uid, to, home);
         (lasts, arrives) = (set_out(world, uid, next, true), next == to);
     } else if world.chance().u8(0..100) < WALKS {
         let to = step(here, at.heading, world.chance());

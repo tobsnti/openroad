@@ -4,6 +4,7 @@
 /// A slot named for the fuse is empty.
 pub(super) const NOTHING_THERE: u16 = 3;
 pub(super) const EQUIPMENT_NOT_LOADED: u16 = 0x5406;
+/// Or no stone.
 pub(super) const ELIXIR_NOT_LOADED: u16 = 0x5407;
 pub(super) const ONLY_EQUIPMENT: u16 = 0x5408;
 /// The elixir is for another kind of equipment.
@@ -17,3 +18,5 @@ pub(super) const NO_REINFORCE_STUFF: u16 = 0x5410;
 pub(super) const LOADED_TWICE: u16 = 0x5412;
 pub(super) const NO_ITEM_LOADED: u16 = 0x5413;
 pub(super) const INVALID_SLOT: u16 = 0x5414;
+/// The stone is for equipment of another degree or another kind.
+pub(super) const STONE_MISMATCH: u16 = 0x5421;

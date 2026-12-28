@@ -2,11 +2,13 @@
 //! captured; no capture has a fuse that ran, so the rest of what is expected here
 //! is the original's [F OpenVSRO, 3fd41c714].
 
+mod stones;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use packets::agent::alchemy::{AlchemyReinforceRequest, ALCHEMY_TYPE_ELIXIR};
 use packets::agent::ingame::CelestialUpdate;
-use packets::S2c;
+use packets::{Packet, S2c};
 
 use super::fuse::chance;
 use crate::features::combat::api::kill;
@@ -36,28 +38,28 @@ const NASRUN_ELIXIR: u32 = 24417;
 const MAGIC_CUBE: u32 = 24663;
 const ADVANCED_ELIXIR: u32 = 25873;
 
-/// These items in the user's itemdata: ref, type ids, `CashItem`, `Dur_L` and
-/// `Param1` to `Param5`.
+/// These items in the user's itemdata: ref, type ids, `CashItem`, `Dur_L`, `Dur_U`
+/// and `Param1` to `Param5`.
 const ITEMS: &str = "
-    4      3 3 1 1   0 0   0 0 0 0 0
-    107    3 1 6 3   0 69  -1 -1 -1 -1 -1
-    3675   3 3 10 1  0 0   100663296 420744970 168430090 168101125 0
-    3679   3 3 10 1  0 0   100663296 841489939 286331153 286002188 0
-    3681   3 3 10 1  0 0   16909056 841489939 286331153 286002188 151653120
-    3683   3 3 10 2  0 0   1 840832008 134678022 101057538 -1
-    3684   3 3 10 2  0 0   2 840832008 134678022 101057538 -1
-    8986   3 1 7 1   0 0   0 1 -1 -1 -1
-    11623  3 1 9 3   0 32  -1 -1 -1 -1 -1
-    24405  3 1 14 1  1 0   2419200 1 -1 -1 -1
-    24413  3 1 14 1  0 0   604800 0 -1 -1 -1
-    24417  3 3 10 1  0 0   234881024 1346780210 673061145 421075225 0
-    24663  3 2 3 1   1 0   100663296 -1 -1 -1 0
-    25873  3 3 10 4  0 0   100663296 -1 -1 -1 0
+    4      3 3 1 1   0  0 0    0 0 0 0 0
+    107    3 1 6 3   0  69 84  -1 -1 -1 -1 -1
+    3675   3 3 10 1  0  0 0    100663296 420744970 168430090 168101125 0
+    3679   3 3 10 1  0  0 0    100663296 841489939 286331153 286002188 0
+    3681   3 3 10 1  0  0 0    16909056 841489939 286331153 286002188 151653120
+    3683   3 3 10 2  0  0 0    1 840832008 134678022 101057538 -1
+    3684   3 3 10 2  0  0 0    2 840832008 134678022 101057538 -1
+    8986   3 1 7 1   0  0 0    0 1 -1 -1 -1
+    11623  3 1 9 3   0  32 49  -1 -1 -1 -1 -1
+    24405  3 1 14 1  1  0 0    2419200 1 -1 -1 -1
+    24413  3 1 14 1  0  0 0    604800 0 -1 -1 -1
+    24417  3 3 10 1  0  0 0    234881024 1346780210 673061145 421075225 0
+    24663  3 2 3 1   1  0 0    100663296 -1 -1 -1 0
+    25873  3 3 10 4  0  0 0    100663296 -1 -1 -1 0
 ";
 
 fn refdata() -> RefData {
     let rows = ITEMS.trim().lines().map(|line| {
-        let columns = [1, 9, 10, 11, 12, 7, 63, 118, 120, 122, 124, 126];
+        let columns = [1, 9, 10, 11, 12, 7, 63, 64, 118, 120, 122, 124, 126];
         let values = columns.into_iter().zip(line.split_whitespace());
         row(161, &values.chain([(61, "1")]).collect::<Vec<_>>())
     });
@@ -84,26 +86,37 @@ fn sure() -> Scene {
 /// The request to fuse what [`sure`] has.
 const FUSE: &str = "A> 7150 02 03 03 0D 14 0E";
 
-/// Ada has `bag` now, and a fuse of all of it runs.
-fn run(scene: &mut Scene, bag: &[Item]) {
+/// Ada has `bag` now, and what `request` makes of its slots runs.
+fn run<R: Into<Packet>>(scene: &mut Scene, bag: &[Item], request: impl Fn(Vec<u8>) -> R) {
     let (session, uid) = scene.who[A];
     let world = &mut scene.world;
     world.act(|world| world.player_mut(uid).unwrap().character.bag = bag.to_vec());
-    let request = AlchemyReinforceRequest::Fuse {
-        alchemy_type: ALCHEMY_TYPE_ELIXIR,
-        slots: bag.iter().map(|item| item.slot).collect(),
-    };
-    send(world, session, request);
+    send(
+        world,
+        session,
+        request(bag.iter().map(|item| item.slot).collect()),
+    );
     steps(world, 120);
 }
 
-/// The same, and what her client is sent. So many fuses take longer than the
-/// time of day stays untold.
-fn fuse(scene: &mut Scene, bag: &[Item]) -> Vec<(u16, Vec<u8>)> {
-    run(scene, bag);
+/// What her client was sent. So much alchemy takes longer than the time of day
+/// stays untold.
+fn told(scene: &mut Scene) -> Vec<(u16, Vec<u8>)> {
     let mut told = frames(&mut scene.world, scene.who[A].0);
     told.retain(|(opcode, _)| *opcode != CelestialUpdate::OP);
     told
+}
+
+fn elixir(slots: Vec<u8>) -> AlchemyReinforceRequest {
+    AlchemyReinforceRequest::Fuse {
+        alchemy_type: ALCHEMY_TYPE_ELIXIR,
+        slots,
+    }
+}
+
+fn fuse(scene: &mut Scene, bag: &[Item]) -> Vec<(u16, Vec<u8>)> {
+    run(scene, bag, elixir);
+    told(scene)
 }
 
 /// A fuse of `equipment` and `elixir` ran, and the client was told what came of
@@ -221,7 +234,7 @@ fn a_spared_blade_lost_durability_for_good() {
     };
     let mut losses = BTreeSet::new();
     for _ in 0..1000 {
-        run(&mut scene, &[blade, item(14, ELIXIR, 1)]);
+        run(&mut scene, &[blade, item(14, ELIXIR, 1)], elixir);
         let left = scene.character(A).bag.first();
         let percent = left.map_or(0, |left| left.max_durability_cut);
         if percent == 0 {

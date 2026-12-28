@@ -33,6 +33,7 @@ pub(crate) fn held_item(item: &Item, world: &World) -> Option<InventoryItem> {
     let mut data = ItemTypeData::new_item(class, item.count, durability::left(item, refdata))?;
     if let ItemTypeData::Equipment(equipment) = &mut data {
         equipment.opt_level = item.plus;
+        equipment.variance = item.variance;
         if item.max_durability_cut > 0 {
             equipment.mag_params.push(MagicParam {
                 kind: LESS_DURABILITY,

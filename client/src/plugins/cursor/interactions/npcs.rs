@@ -51,6 +51,8 @@ pub enum TalkOption {
     Storage,
     /// Open the teleport destination list.
     Teleport,
+    /// Open the goods that the NPC sells for the players.
+    Consignment,
 }
 
 /// "Walk to this NPC and talk", or to this player and into its stall — written

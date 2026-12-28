@@ -52,6 +52,9 @@ impl Plugin for UnderbarPlugin {
                         .chain(),
                     model::on_experience_gain,
                     model::on_sp_update,
+                    text_field_focused
+                        .pipe(keys::hold_space)
+                        .before(keys::handle_slot_keys),
                     (keys::handle_slot_keys, keys::turn_page).run_if(not(text_field_focused)),
                     keys::use_mouse_slot.run_if(
                         keys::mouse_slot_key

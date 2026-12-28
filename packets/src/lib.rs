@@ -589,10 +589,9 @@ packets! {
     0x7104 => GuildPermissionUpdateRequest { c2s, rate: Rare },
     0x7258 => GuildDonateRequest { c2s, rate: Rare },
 
-    // Guild union / alliance (see agent/guild_union.rs, docs/net-guild-union.md).
-    // The acks are the same body form as the guild cluster above. 0x3102
-    // (union roster push) stays unwired: its record was never decoded and the
-    // one published reading of it is a handler-VA misattribution.
+    // Guild unions (see agent/guild_union.rs). The acks are the same body form as
+    // the guild cluster above.
+    0x3102 => UnionData { s2c },
     0x70FB => UnionInviteRequest { c2s, rate: Rare },
     0x70FC => UnionLeaveRequest { c2s, rate: Rare },
     0x70FD => UnionExpelRequest { c2s, rate: Rare },
@@ -761,43 +760,54 @@ packets! {
     0x30E7 => StuckDistanceWarning { s2c },
     0xB0C5 => PetActionResponse { s2c },
     0xB0C6 => PetTerminateResponse { s2c },
-    0xB0C7 => PetUnknownResponse { s2c },
+    0xB0C7 => TransportSellResponse { s2c },
     0xB0CB => PetPlayerMounted { s2c },
     0xB116 => PetUnsummonResponse { s2c },
     0xB117 => PetRenameResponse { s2c },
     0xB420 => PetSettingsChangeResponse { s2c },
     0x70C5 => PetActionRequest { c2s, rate: Movement },
     0x70C6 => PetTerminateRequest { c2s, rate: Action },
-    0x70C7 => PetUnknownRequest { c2s, rate: Action },
+    0x70C7 => TransportSellRequest { c2s, rate: Action },
     0x70CB => PetMountRequest { c2s, rate: Action },
     0x7116 => PetUnsummonRequest { c2s, rate: Action },
     0x7117 => PetRenameRequest { c2s, rate: Action },
     0x7420 => PetSettingsChangeRequest { c2s, rate: Action },
 
-    // Job league (see agent/job.rs). The one pair our own captures decode:
-    // 0x70E6 carries the gid of an NPC (the same four bytes the selection
-    // request 0x7045 sends), 0xB0E6 answers with the family's shared
-    // result/code shape. The other ten opcodes the client dispatches in this
-    // block stay unwired — three of them have frames whose fields cannot be
-    // split from one constant value, and naming the rest would mean naming an
-    // action no capture of ours shows. agent/job.rs lists each with its bodies.
-    0x70E6 => JobNpcRequest { c2s, rate: Action },
-    0x70EA => GameGuideFlagRequest { c2s, rate: Action },
-    0xB0E6 => JobNpcResponse { s2c },
+    // The guilds of the jobs (agent/job.rs).
+    0x70E1 => JobJoinRequest { c2s, rate: Action },
+    0x70E2 => JobLeaveRequest { c2s, rate: Action },
+    0x70E3 => JobAliasRequest { c2s, rate: Action },
+    0x70E6 => JobHistoryRequest { c2s, rate: Action },
+    0xB0E1 => JobJoinResponse { s2c },
+    0xB0E2 => JobLeaveResponse { s2c },
+    0xB0E3 => JobAliasResponse { s2c },
+    0xB0E6 => JobHistoryResponse { s2c },
 
-    // Consignment "avatar market" (see agent/consignment.rs,
-    // docs/net-mail-consignment-0x7309.md). Spec-derived: no packet_dump exists
-    // for any of these yet. 0xB509's records are variable-length and their width
-    // depends on the client's itemdata, so its list stays raw behind a
-    // resolver-taking accessor.
-    //
-    // Two siblings stay unwired because their bodies are entirely unverified —
-    // the consignment register/unregister REQUESTS. Wiring them needs
-    // packet_dump/0x7508.log and 0x7509.log respectively.
+    // The trade between the towns (agent/market.rs).
+    0x30E0 => GoodsPricesUpdate { s2c },
+    0x74D4 => GoodsRatesRequest { c2s, rate: Action },
+    0xB4D4 => GoodsRatesResponse { s2c },
+
+    0x70EA => GameGuideFlagRequest { c2s, rate: Action },
+
+    // Consignment (see agent/consignment.rs). The empty 0x7507, with which the
+    // original client tells that its window closed, has no reader in the
+    // original server either.
+    0x7506 => ConsignmentItemRequest { c2s, rate: Action },
+    0x7508 => ConsignmentRegisterRequest { c2s, rate: Action },
+    0x7509 => ConsignmentUnregisterRequest { c2s, rate: Action },
+    0x750A => ConsignmentBuyRequest { c2s, rate: Action },
+    0x750B => ConsignmentSettleRequest { c2s, rate: Action },
+    0x750C => ConsignmentSearchRequest { c2s, rate: Action },
     0x750E => ConsignmentListRequest { c2s, rate: Action },
-    0xB50E => ConsignmentListResponse { s2c },
+    0x350D => ConsignmentUpdate { s2c },
+    0xB506 => ConsignmentItemResponse { s2c },
     0xB508 => ConsignmentRegisterResponse { s2c },
     0xB509 => ConsignmentUnregisterResponse { s2c },
+    0xB50A => ConsignmentBuyResponse { s2c },
+    0xB50B => ConsignmentSettleResponse { s2c },
+    0xB50C => ConsignmentSearchResponse { s2c },
+    0xB50E => ConsignmentListResponse { s2c },
 
     // Letters (agent/letter.rs). Of a new one tells 0x3B07, by the friends.
     0x730B => LetterListRequest { c2s, rate: Rare },

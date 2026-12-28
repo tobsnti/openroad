@@ -19,7 +19,7 @@ use sro_formats::bms::navmesh::BmsNavMesh;
 use sro_formats::bms::parse_bms;
 use sro_formats::bsr::parse_bsr;
 use sro_formats::cpd;
-use sro_formats::dof;
+use sro_formats::dof::{self, DofBlockObject};
 use sro_formats::nvm::height_map::HeightMap;
 use sro_formats::nvm::{JMXVNVM, REGION_SIZE};
 use sro_formats::object_ifo::ObjectInfo;
@@ -31,6 +31,8 @@ use sro_textdata::dungeoninfo::DungeonInfo;
 
 use crate::store::Position;
 use crate::walk::{self, in_region, in_world, Point};
+
+mod rooms;
 
 /// The tiles of a region, on both axes, and the side of one.
 const TILES: usize = 96;
@@ -177,12 +179,7 @@ impl Ground {
                 });
                 let Some(mesh) = mesh else { continue };
                 let object = Object::new(region, room.position, room.yaw, mesh, &self.meshes);
-                circles.extend(room.objects.iter().filter_map(|thing| {
-                    let radius = thing.collision_radius()?;
-                    let middle = object.transform.transform_point3(thing.position);
-                    let (center, y) = (middle.xz(), middle.y);
-                    Some(Circle { center, y, radius })
-                }));
+                circles.extend(room.objects.iter().filter_map(circle));
                 self.objects.push(object);
             }
             let rooms = first..self.objects.len() as u32;
@@ -413,6 +410,16 @@ impl Walls {
         let near = XzBuckets::build(&boxes.collect::<Vec<_>>(), 4.0 * TILE, 64);
         Walls { lines, near }
     }
+}
+
+/// The circle around a thing of a dungeon that nobody walks into, if it has
+/// one. The place of the thing counts from the dungeon's middle, not from that
+/// of the room that lists it.
+fn circle(thing: &DofBlockObject) -> Option<Circle> {
+    let radius = thing.collision_radius()?;
+    let Vec3 { x, y, z } = thing.position;
+    let center = Vec2::new(-x, z);
+    Some(Circle { center, y, radius })
 }
 
 impl Object {
@@ -671,7 +678,7 @@ impl Ground {
     /// With a floor of 40 by 40 units around `at`, `height` high, whose outline
     /// has the flags `outline`. In a dungeon it is a room.
     pub(crate) fn with_floor(mut self, at: Position, height: f32, outline: u8) -> Ground {
-        use sro_formats::bms::navmesh::{NavCell, NavEdge, NavVertex, OutlineLookupGrid};
+        use sro_formats::bms::navmesh::{NavCell, NavEdge, NavVertex, OutlineLookupGrid, NO_CELL};
         use sro_formats::nav_mesh_edge_flag::NavMeshEdgeFlag;
 
         let half = 20.0;
@@ -679,11 +686,11 @@ impl Ground {
             position: Vec3::new(x * half, 0.0, z * half),
             bisector_index: 0,
         };
-        let edge = |src_vertex, dst_vertex| NavEdge {
+        let edge = |src_vertex, dst_vertex, src_cell| NavEdge {
             src_vertex,
             dst_vertex,
-            src_cell: 0,
-            dst_cell: u16::MAX,
+            src_cell,
+            dst_cell: NO_CELL,
             flag: NavMeshEdgeFlag(outline),
             event_zone: None,
         };
@@ -700,8 +707,12 @@ impl Ground {
                 vertex(-1.0, 1.0),
             ],
             cells: vec![cell([0, 1, 2]), cell([0, 2, 3])],
-            outline_edges: vec![edge(0, 1), edge(1, 2), edge(2, 3), edge(3, 0)],
-            inline_edges: Vec::new(),
+            outline_edges: vec![edge(0, 1, 0), edge(1, 2, 0), edge(2, 3, 1), edge(3, 0, 1)],
+            inline_edges: vec![NavEdge {
+                dst_cell: 1,
+                flag: NavMeshEdgeFlag(4),
+                ..edge(0, 2, 0)
+            }],
             events: Vec::new(),
             outline_lookup: OutlineLookupGrid {
                 origin: Vec2::ZERO,
@@ -894,16 +905,22 @@ mod tests {
         assert_eq!(stop, Err(in_world(outside)));
     }
 
-    /// A circle stops who would walk through it.
+    /// A thing that blocks stops who would walk through it.
     #[test]
-    fn a_way_in_a_dungeon_stops_before_a_circle() {
+    fn a_way_in_a_dungeon_stops_before_a_stone() {
         let mut ground = rooms();
         let dungeon = ground.dungeons.get_mut(&0x8001).unwrap();
-        dungeon.circles.push(Circle {
-            center: Vec2::new(-40.0, 0.0),
-            y: 42.0,
-            radius: 10.0,
-        });
+        dungeon.circles.extend(circle(&DofBlockObject {
+            name: String::new(),
+            path: String::new(),
+            position: Vec3::new(40.0, 42.0, 0.0),
+            rotation: Vec3::ZERO,
+            scale: Vec3::ONE,
+            flag: DofBlockObject::FLAG_COLLISION,
+            light: 0,
+            radius_sqrt: 100.0,
+            water_color: None,
+        }));
         let first = ground.nearest(inside(0.0, 0.0));
         let stop = ground.way(first, in_world(inside(55.0, 0.0)));
         let short = in_world(inside(30.0, 0.0)).x - stop.unwrap_err().x;
@@ -1013,15 +1030,21 @@ mod tests {
         assert_eq!(gates.len(), 68);
     }
 
+    /// The dungeons of the user's data.
+    pub(super) fn dungeons() -> (RefData, Ground) {
+        let [textdata, folder] = user_data();
+        let mut refdata = RefData::load(&textdata).unwrap();
+        refdata.regions.retain(|region| is_dungeon(*region));
+        let ground = Ground::read(&folder, &refdata.regions).unwrap();
+        (refdata, ground)
+    }
+
     /// Every dungeon of `refregion.txt` is there, and its monsters come up in its
     /// rooms: of 1,785 nests, 1,752 are within a unit of a floor.
     #[test]
     #[ignore = "needs OPENROAD_TEXTDATA_DIR, SRO_PK2_PATH, the folder of the user's Data.pk2, and its key"]
     fn the_nests_of_the_dungeons_are_in_their_rooms() {
-        let [textdata, folder] = user_data();
-        let mut refdata = RefData::load(&textdata).unwrap();
-        refdata.regions.retain(|region| is_dungeon(*region));
-        let ground = Ground::read(&folder, &refdata.regions).unwrap();
+        let (refdata, ground) = dungeons();
         assert_eq!(ground.size().0, refdata.regions.len());
         let nests = refdata.nests.iter().map(|nest| nest.position);
         for nest in nests.filter(|nest| is_dungeon(nest.region)) {

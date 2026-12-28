@@ -28,7 +28,7 @@ use packets::agent::pet::{
 
 use crate::plugins::hud::system_message::lines;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
-use crate::plugins::net::inventory::{came_in, merged, set_stack, Inventory};
+use crate::plugins::net::inventory::{came_in, merged, set_stack, stack_count, Inventory};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::{
     item_name, ClientCharacterData, ClientItemData, ClientLevelData, Tables,
@@ -343,6 +343,19 @@ impl Cos {
         Some(self.body.items.remove(index))
     }
 
+    /// Take `pieces` out of `slot`, or all that lies there if it is no more than that.
+    pub fn bag_split(&mut self, slot: u8, pieces: u16) -> Option<InventoryItem> {
+        let mut part = self.bag_take(slot)?;
+        let left = stack_count(&part).and_then(|all| all.checked_sub(pieces));
+        if let Some(left @ 1..) = left {
+            let mut rest = part.clone();
+            set_stack(Some(&mut rest), left);
+            self.body.items.push(rest);
+            set_stack(Some(&mut part), pieces);
+        }
+        Some(part)
+    }
+
     /// Place `item` at its own `slot`, replacing whatever was there. The
     /// server's acks are authoritative post-state (the same rule
     /// `Inventory::gain_item` follows), so this replaces rather than merges.
@@ -474,7 +487,6 @@ mod test {
 
     use crate::assets::textdata::itemdata::ItemData;
     use crate::assets::textdata::test_row;
-    use crate::plugins::net::inventory::stack_count;
 
     fn bag_item(slot: u8, ref_id: u32) -> InventoryItem {
         InventoryItem {
@@ -739,6 +751,19 @@ mod test {
         cos.bag_put(bag_item(4, 44));
         assert_eq!(cos.bag_get(4).map(|i| i.ref_id), Some(44));
         assert_eq!(cos.body.items.len(), 1);
+    }
+
+    /// All of it is taken when there is no more than that.
+    #[test]
+    fn a_part_of_a_stack_leaves_the_rest_in_its_slot() {
+        for (pieces, taken, left) in [(2, 2, Some(3)), (5, 5, None), (9, 5, None)] {
+            let mut stack = bag_item(0, 4);
+            set_stack(Some(&mut stack), 5);
+            let mut cos = pick_pet(vec![stack]);
+            let part = cos.bag_split(0, pieces).expect("the stack");
+            assert_eq!(stack_count(&part), Some(taken));
+            assert_eq!(cos.bag_get(0).and_then(stack_count), left);
+        }
     }
 
     /// Everything on 0xB034 that is not about a pet's bag must fall through this

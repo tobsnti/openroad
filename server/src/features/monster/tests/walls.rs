@@ -133,22 +133,43 @@ fn a_monster_goes_around_a_wall_to_its_target() {
     );
 }
 
-/// Three rooms of a dungeon in a row, 40 units long each, the middle one lower.
-/// Hero stands in the first and a Mangnyang in the last, 80 units away.
-fn rooms() -> (RefData, Character) {
-    let room = |x| Position {
+/// Three rooms of a dungeon in a row, the middle one lower: their middles.
+const ROW: [(f32, f32, f32); 3] = [
+    (-100.0, 40.0, 1419.0),
+    (-140.0, 38.0, 1419.0),
+    (-180.0, 40.0, 1419.0),
+];
+
+/// Seven rooms around three sides of a square: from the first to the last it is
+/// 80 units, and 240 by the others.
+const BEND: [(f32, f32, f32); 7] = [
+    (-100.0, 40.0, 1419.0),
+    (-140.0, 40.0, 1419.0),
+    (-180.0, 40.0, 1419.0),
+    (-180.0, 40.0, 1459.0),
+    (-180.0, 40.0, 1499.0),
+    (-140.0, 40.0, 1499.0),
+    (-100.0, 40.0, 1499.0),
+];
+
+/// `rooms` of a dungeon, 40 units long each. Hero stands in the first and a
+/// Mangnyang in the last.
+fn dungeon(rooms: &[(f32, f32, f32)]) -> (RefData, Character) {
+    let at = |&(x, y, z): &(f32, f32, f32)| Position {
         region: 0x8001,
         x,
-        y: 40.0,
-        ..hero().position
+        y,
+        z,
+        heading: 0,
     };
-    let mut refdata = lair("1933\t-32767\t-180.0\t40.0\t1419.0\r\n", "0");
-    refdata.ground = Ground::default()
-        .with_floor(room(-100.0), 40.0, 8)
-        .with_floor(room(-140.0), 38.0, 8)
-        .with_floor(room(-180.0), 40.0, 8);
+    let (x, y, z) = rooms[rooms.len() - 1];
+    let mut refdata = lair(&format!("1933\t-32767\t{x}\t{y}\t{z}\r\n"), "0");
+    let floors = rooms.iter().map(at);
+    refdata.ground = floors.fold(Ground::default(), |ground, room| {
+        ground.with_floor(room, room.y, 8)
+    });
     let hero = Character {
-        position: room(-100.0),
+        position: at(&rooms[0]),
         ..hero()
     };
     (refdata, hero)
@@ -158,7 +179,7 @@ fn rooms() -> (RefData, Character) {
 /// and strikes him.
 #[test]
 fn a_monster_goes_from_room_to_room_to_its_target() {
-    let (mut refdata, hero) = rooms();
+    let (mut refdata, hero) = dungeon(&ROW);
     let tactics = &mut refdata.nests[0].tactics;
     (tactics.aggressive, tactics.sight) = (true, 300.0);
     let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
@@ -169,10 +190,53 @@ fn a_monster_goes_from_room_to_room_to_its_target() {
     assert_eq!(at.region, 0x8001);
 }
 
+/// It finds the way around a bend, where no step aside brings it any nearer. When
+/// Hero is dead it runs home the same way, to two thirds of its 40 units at most.
+#[test]
+fn a_monster_finds_the_way_through_the_rooms() {
+    let (mut refdata, hero) = dungeon(&BEND);
+    let tactics = &mut refdata.nests[0].tactics;
+    (tactics.aggressive, tactics.sight) = (true, 300.0);
+    tactics.home_radius = 40.0;
+    let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
+    let (mob, monster) = world.monsters().next().expect("it came up");
+    let home = in_world(monster.home);
+    let away = |world: &World| span(in_world(world.monster(mob).unwrap().position), home);
+    let (session, uid) = cast[0];
+    let blows = blows(&mut world, session, mob, 20 * 30);
+    assert!(!blows.is_empty(), "{}", away(&world));
+    world.player_mut(uid).unwrap().character.hp = 0;
+    let steps = (0..30 * 30).take_while(|_| {
+        world.step();
+        away(&world) > 40.0 * 2.0 / 3.0 + 1.0
+    });
+    assert!(steps.count() < 30 * 30, "{}", away(&world));
+}
+
+/// From the next room it strikes him. Lifted to the floor above, 140 units up as in the
+/// Donwhang cave, it does not any more, and one that comes up there does not see him.
+#[test]
+fn a_monster_lets_be_who_is_on_another_floor() {
+    let [here, above, beside] =
+        [(-100.0, 40.0), (-100.0, 180.0), (-140.0, 40.0)].map(|(x, y)| (x, y, 1419.0));
+    for (rooms, strikes) in [(&[here, above, beside][..], true), (&[here, above], false)] {
+        let (mut refdata, hero) = dungeon(rooms);
+        let tactics = &mut refdata.nests[0].tactics;
+        (tactics.aggressive, tactics.sight) = (true, 300.0);
+        let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
+        let (mob, _) = world.monsters().next().expect("it came up");
+        let struck = blows(&mut world, cast[0].0, mob, 10 * 30);
+        assert_eq!(!struck.is_empty(), strikes, "{rooms:?}");
+        world.halt_monster(mob);
+        world.monster_mut(mob).unwrap().position.y = 180.0;
+        assert_eq!(blows(&mut world, cast[0].0, mob, 10 * 30), []);
+    }
+}
+
 /// A calm one wanders about there, but never to where no room is.
 #[test]
 fn a_calm_monster_stays_in_its_rooms() {
-    let (refdata, hero) = rooms();
+    let (refdata, hero) = dungeon(&ROW);
     let (mut world, _) = shard(refdata, |_| {}, vec![hero]);
     let (mob, _) = world.monsters().next().expect("it came up");
     let mut seen = BTreeSet::new();

@@ -447,6 +447,14 @@ pub fn on_inventory_operation_response(
                 ),
                 _,
             ) => {}
+            // `hud::store::goods` trades them, and knows which good it was.
+            (
+                Some(
+                    InventoryOperationResult::BuyIntoPet { .. }
+                    | InventoryOperationResult::SellFromPet { .. },
+                ),
+                _,
+            ) => {}
             // the pick-pet bag ops are applied by
             // `hud::cos::state::apply_cos_bag_ops` — ops 26/27 carry only two
             // slot numbers, so the moved item record is known only to the

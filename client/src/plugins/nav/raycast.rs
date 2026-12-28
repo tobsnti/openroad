@@ -206,6 +206,14 @@ impl NavMeshRaycast<'_, '_> {
     pub fn surface_height(&self, world_xz: Vec2) -> Option<f32> {
         Walk(self).surface_height(world_xz)
     }
+
+    /// Whether map objects came, went or moved since the calling system last
+    /// ran. Always true without the index that would know.
+    pub fn objects_changed(&self) -> bool {
+        self.object_grid
+            .as_ref()
+            .is_none_or(|grid| grid.is_changed())
+    }
 }
 
 impl NavMeshes for NavMeshRaycast<'_, '_> {
@@ -232,18 +240,10 @@ impl NavMeshes for NavMeshRaycast<'_, '_> {
     fn is_open(region: &JMXVNVM, local: Vec2) -> bool {
         // A frozen plane is walkable regardless of the terrain cell
         // openness beneath it: you can cross a lake's ice even where its
-        // bed is deep, closed water.
-        if region.is_ice_at(local.x, local.y) {
-            return true;
-        }
-        // Under open water the cell map says nothing useful: a lake
-        // bed is open *ground*, it is just submerged (measured on
-        // the user's `nv_64a8.nvm`: 5906 of 9216 tiles below the
-        // 50.0 water plane, exactly one of them flagged blocked).
-        // Without this the mover walked that bed and the camera
-        // came up underneath the rendered water surface, which is
-        // the "grey box" of the §7 sighting report.
-        !region.is_submerged_at(local.x, local.y) && region.is_walkable_at(local)
+        // bed is deep, closed water. Open water keeps nobody out: half of all
+        // ways that the vSRO server let a mover go touch it, at the height of
+        // the bed [V capture, peer vSRO].
+        region.is_ice_at(local.x, local.y) || region.is_walkable_at(local)
     }
 
     fn walls(region: &JMXVNVM, min: Vec2, max: Vec2) -> impl Iterator<Item = (Vec2, Vec2)> {
@@ -850,7 +850,7 @@ pub(super) mod tests {
     }
 
     /// Spawn a second deck into an existing test world at `deck_y`.
-    fn add_deck(app: &mut App, deck_y: f32) -> Entity {
+    pub fn add_deck(app: &mut App, deck_y: f32) -> Entity {
         let handle = app
             .world_mut()
             .resource_mut::<Assets<BmsAsset>>()
@@ -946,12 +946,11 @@ pub(super) mod tests {
 
     /// A region whose terrain is flat at `height`, spawned at the world origin.
     /// Its footprint is world x in [-1920, 0], z in [0, 1920] (see `to_local`).
-    fn spawn_flat_terrain(app: &mut App, height: f32) -> Entity {
+    pub fn spawn_flat_terrain(app: &mut App, height: f32) -> Entity {
         spawn_flat_terrain_with_plane(app, height, None)
     }
 
-    /// Same region, optionally covered by one plane type at one plane height —
-    /// the two maps `is_submerged_at` and `is_ice_at` read.
+    /// Same region, optionally covered by one plane type at one plane height.
     fn spawn_flat_terrain_with_plane(
         app: &mut App,
         height: f32,
@@ -1018,14 +1017,10 @@ pub(super) mod tests {
             .id()
     }
 
-    /// The §7 defect, at the layer that decides it: a lake bed under open
-    /// water is *open ground* in the cell map (measured on the user's
-    /// `nv_64a8.nvm`: 5906 of 9216 tiles below the 50.0 water plane, one
-    /// flagged blocked), so only the water plane can keep a mover out. Without
-    /// this the player walked the bed and the camera surfaced underneath the
-    /// rendered water.
+    /// The meadow before Jangan's south gate: at (1200, 600) in region 24744 the
+    /// land is at -29.89, under a plane of water at -20.
     #[test]
-    fn a_submerged_terrain_cell_stops_the_mover() {
+    fn water_keeps_nobody_out() {
         use crate::assets::nvm::plane_type::PlaneType;
 
         let mut app = App::new();
@@ -1035,51 +1030,16 @@ pub(super) mod tests {
         ))
         .init_asset::<NvmAsset>()
         .init_asset::<BmsAsset>();
-        // Bed at 22.4, water plane at 50.0 — the two numbers of region 0x64A8.
-        spawn_flat_terrain_with_plane(&mut app, 22.41, Some((PlaneType::Water, 50.0)));
+        spawn_flat_terrain_with_plane(&mut app, -29.89, Some((PlaneType::Water, -20.0)));
 
-        let from = Vec3::new(-500.0, 22.41, 500.0);
-        assert_eq!(
-            run_step(
-                &mut app,
-                from,
-                Vec2::new(-540.0, 500.0),
-                NavLocation::Terrain
-            ),
-            NavStep::Blocked,
-            "walking into water the bed of which lies below the surface must be refused"
-        );
-    }
-
-    /// The shore control on the same data: land standing above the water plane
-    /// stays walkable, so a beach inside a water plane cell is not walled off.
-    #[test]
-    fn a_shore_above_the_water_plane_still_walks() {
-        use crate::assets::nvm::plane_type::PlaneType;
-
-        let mut app = App::new();
-        app.add_plugins((
-            bevy::app::TaskPoolPlugin::default(),
-            bevy::asset::AssetPlugin::default(),
-        ))
-        .init_asset::<NvmAsset>()
-        .init_asset::<BmsAsset>();
-        // Same plane, terrain above it (0x64A8's height map reaches 159.57).
-        spawn_flat_terrain_with_plane(&mut app, 159.57, Some((PlaneType::Water, 50.0)));
-
-        let from = Vec3::new(-500.0, 159.57, 500.0);
-        assert!(
-            matches!(
-                run_step(
-                    &mut app,
-                    from,
-                    Vec2::new(-540.0, 500.0),
-                    NavLocation::Terrain
-                ),
-                NavStep::Moved { .. }
-            ),
-            "dry land inside a water plane cell must stay walkable"
-        );
+        let from = Vec3::new(-500.0, -29.89, 500.0);
+        let to = Vec2::new(-540.0, 500.0);
+        let step = run_step(&mut app, from, to, NavLocation::Unresolved);
+        let NavStep::Moved { position, location } = step else {
+            panic!("{step:?}")
+        };
+        assert!(position.distance(from.with_x(-540.0)) < 0.01, "{position}");
+        assert_eq!(location, NavLocation::Terrain);
     }
 
     /// Solid ground stops a mover even with no blocked edge fencing it off.

@@ -9,8 +9,8 @@
 //!    Shift is held, so the ground stays clickable), writing [`HoveredEntity`];
 //!  - [`update_selection`] promotes a left-click into the persistent
 //!    [`SelectedEntity`];
-//!  - [`apply_highlights`] drives a subtle fresnel-rim + emissive lighten on the
-//!    union of the two, cloning materials (never mutating the shared handles,
+//!  - [`apply_highlights`] drives a subtle fresnel rim and a glow on the union
+//!    of the two, cloning materials (never mutating the shared handles,
 //!    which are loaded by asset path). The nameplate underline lives in the HUD
 //!    and reads the same two resources.
 
@@ -24,10 +24,12 @@ use bevy::prelude::*;
 
 use packets::agent::prelude::SelectEntityRequest;
 
+use crate::assets::bmt::material::glow;
 use crate::assets::bmt::rim::{rim_settings, RimExtension, SroRimMaterial};
 use crate::assets::bmt::sheen::SroSheenMaterial;
 use crate::net::out::NetOut;
 use crate::plugins::camera::PlayerCamera;
+use crate::plugins::capes::Foes;
 use crate::plugins::combat::{AttackOrder, Dying, PickupOrder};
 use crate::plugins::config::selection::{HighlightColors, SelectionDecalColors};
 use crate::plugins::config::ClientConfig;
@@ -36,6 +38,7 @@ use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::nav::decal::{decal_mesh, NavMeshDecal};
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
 use crate::plugins::net::stall::StallOwner;
+use crate::plugins::player::Player;
 use crate::scenes::SceneState;
 
 // --- Selection state --------------------------------------------------------
@@ -47,7 +50,8 @@ pub struct HoveredEntity(pub Option<Entity>);
 
 /// The persistent click-selected target — the entity later interactions
 /// (attack, talk, trade) act on. Set on left-click of a hovered entity, cleared
-/// by clicking empty ground.
+/// by clicking empty ground. The player's own character is one too, taken on its
+/// panel or by key: only a skill that helps does something with it.
 #[derive(Resource, Default)]
 pub struct SelectedEntity(pub Option<Entity>);
 
@@ -62,8 +66,8 @@ enum HighlightKind {
 #[derive(Component)]
 struct OriginalStandardMaterial(Handle<StandardMaterial>);
 
-/// The `SroSheenMaterial` a highlighted mesh had before its emissive-lighten
-/// clone; restored when the highlight ends.
+/// The `SroSheenMaterial` a highlighted mesh had before its glowing clone;
+/// restored when the highlight ends.
 #[derive(Component)]
 struct OriginalSheenMaterial(Handle<SroSheenMaterial>);
 
@@ -419,7 +423,7 @@ fn update_hover_target(
 /// Ground clicks (movement) deliberately do NOT clear it — the selection only
 /// ends when the target despawns ([`clear_dangling_selection`]).
 ///
-/// A click on the *already selected* monster orders an attack: because the
+/// A click on the *already selected* monster or foe orders an attack: because the
 /// selection persists, this single rule covers both "double-click" (first
 /// press selects, second attacks) and "click again later" without any timer.
 fn update_selection(
@@ -430,6 +434,7 @@ fn update_selection(
     kinds: Query<&RemoteEntity>,
     cos: Query<(), With<CosEntity>>,
     stalls: Query<(), With<StallOwner>>,
+    foes: Foes,
     mut attacks: MessageWriter<AttackOrder>,
     mut pickups: MessageWriter<PickupOrder>,
     mut talks: MessageWriter<super::npcs::TalkOrder>,
@@ -446,7 +451,7 @@ fn update_selection(
         }
         // Per vanilla, ANY click on an NPC (first or repeat) also starts the
         // walk-up-and-talk interaction, and one on a player with a stall the
-        // way into it; other player re-clicks need PVP state.
+        // way into it.
         //
         // A COS spawns as an NPC and must never talk. This used to exempt only
         // the COS you were *riding* — enough to stop the rider walking up to
@@ -462,7 +467,7 @@ fn update_selection(
         }
         if selected.0 != Some(target) {
             selected.0 = Some(target);
-        } else if matches!(kinds.get(target), Ok(RemoteEntity::Monster)) {
+        } else if matches!(kinds.get(target), Ok(RemoteEntity::Monster)) || foes.contains(target) {
             attacks.write(AttackOrder(target));
         }
     }
@@ -471,7 +476,7 @@ fn update_selection(
 /// Drop a selection whose entity has despawned (e.g. a killed monster).
 fn clear_dangling_selection(
     mut selected: ResMut<SelectedEntity>,
-    entities: Query<(), With<RemoteEntity>>,
+    entities: Query<(), Or<(With<RemoteEntity>, With<Player>)>>,
 ) {
     if let Some(entity) = selected.0 {
         if entities.get(entity).is_err() {
@@ -489,6 +494,7 @@ fn clear_dangling_selection(
 fn apply_highlights(
     hovered: Res<HoveredEntity>,
     selected: Res<SelectedEntity>,
+    own: Query<(), With<Player>>,
     colors: Res<HighlightColors>,
     mut active: Local<HashMap<Entity, HighlightKind>>,
     children: Query<&Children>,
@@ -505,7 +511,8 @@ fn apply_highlights(
 ) {
     // Desired highlight per root; a selected entity outranks a hovered one.
     let mut desired: HashMap<Entity, HighlightKind> = HashMap::new();
-    if let Some(entity) = selected.0 {
+    // The player's own character is marked on its panel instead.
+    if let Some(entity) = selected.0.filter(|&entity| !own.contains(entity)) {
         desired.insert(entity, HighlightKind::Selected);
     }
     if let Some(entity) = hovered.0 {
@@ -554,9 +561,9 @@ fn apply_highlights(
             // Character meshes carrying the always-on rim (`graphics.rim`):
             // the highlight is a rim-parameter override on a clone — the
             // subtle ambient rim becomes the stronger selection color, plus
-            // the usual emissive lighten. (A std mesh already swapped by the
-            // branch below also matches this query; its OriginalStandard
-            // stash marks it as handled.)
+            // the usual glow. (A std mesh already swapped by the branch below
+            // also matches this query; its OriginalStandard stash marks it as
+            // handled.)
             if let Ok(material) = rim_meshes.get(entity) {
                 if rim_originals.contains(entity) || std_originals.contains(entity) {
                     continue;
@@ -564,7 +571,7 @@ fn apply_highlights(
                 let Some(mut cloned) = rim_assets.get(&material.0).cloned() else {
                     continue;
                 };
-                cloned.base.emissive = lighten(cloned.base.emissive, colors.emissive_strength);
+                glow(&mut cloned.base, colors.glow_strength);
                 cloned.extension.settings = rim_settings(
                     rim_color,
                     colors.rim_strength,
@@ -578,8 +585,7 @@ fn apply_highlights(
                 ));
                 continue;
             }
-            // Body/cloth (StandardMaterial): swap to a rim clone with a small
-            // emissive lighten.
+            // Body/cloth (StandardMaterial): swap to a rim clone that glows.
             if let Ok(material) = std_meshes.get(entity) {
                 if std_originals.contains(entity) {
                     continue;
@@ -587,7 +593,7 @@ fn apply_highlights(
                 let Some(mut base) = std_assets.get(&material.0).cloned() else {
                     continue;
                 };
-                base.emissive = lighten(base.emissive, colors.emissive_strength);
+                glow(&mut base, colors.glow_strength);
                 let handle = rim_assets.add(SroRimMaterial {
                     base,
                     extension: RimExtension {
@@ -608,7 +614,7 @@ fn apply_highlights(
                     .remove::<MeshMaterial3d<StandardMaterial>>();
                 continue;
             }
-            // Weapons/metal (sheen): emissive lighten (keep its type), plus —
+            // Weapons/metal (sheen): the glow (keep its type), plus —
             // behind `selection.highlight.rim_boost` — the selection color on
             // the sheen material's own rim term, so the outline matches the
             // body's instead of only brightening.
@@ -619,7 +625,7 @@ fn apply_highlights(
                 let Some(mut cloned) = sheen_assets.get(&material.0).cloned() else {
                     continue;
                 };
-                cloned.base.emissive = lighten(cloned.base.emissive, colors.emissive_strength);
+                glow(&mut cloned.base, colors.glow_strength);
                 if colors.rim_boost {
                     let boost = rim_settings(
                         rim_color,
@@ -754,19 +760,6 @@ fn send_select_request(selected: Res<SelectedEntity>, ids: Query<&NetworkId>, ou
     out.send(SelectEntityRequest { unique_id: id.0 });
 }
 
-/// Add a neutral value to each emissive channel (the whole-model lighten).
-fn lighten(e: LinearRgba, strength: f32) -> LinearRgba {
-    LinearRgba::new(
-        e.red + strength,
-        e.green + strength,
-        e.blue + strength,
-        // alpha 0: bevy scales emissive by `mix(1.0, view.exposure, a)` —
-        // at the default alpha 1.0 the +0.06 lighten was multiplied by
-        // exposure (~0.001) and contributed nothing visible
-        0.0,
-    )
-}
-
 /// Re-resolves the hover/selection rim + decal palettes from `config.yaml`
 /// ([`crate::plugins::settings::live`]).
 ///
@@ -782,4 +775,82 @@ pub fn apply_selection_colors(
     colors.rim_relative =
         config.graphics.rim.mode == crate::plugins::config::graphics::RimMode::Relative;
     *decal_colors = config.selection.decal.resolved();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plugins::capes::WornCape;
+    use crate::plugins::combat::Fallen;
+    use crate::plugins::cursor::interactions::npcs::TalkOrder;
+    use crate::plugins::player::Player;
+    use packets::agent::cape::Cape;
+
+    #[test]
+    fn a_selected_body_glows_in_the_colours_of_its_texture() {
+        let mut app = App::new();
+        app.add_plugins((bevy::app::TaskPoolPlugin::default(), AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<SroSheenMaterial>()
+            .init_asset::<SroRimMaterial>()
+            .init_resource::<HoveredEntity>()
+            .init_resource::<HighlightColors>()
+            .add_systems(Update, apply_highlights);
+        let texture = app.world().resource::<AssetServer>().load("body.png");
+        let body = StandardMaterial::from(texture.clone());
+        let world = app.world_mut();
+        let body = world.resource_mut::<Assets<StandardMaterial>>().add(body);
+        let mesh = world.spawn(MeshMaterial3d(body)).id();
+        let root = world.spawn_empty().add_child(mesh).id();
+        world.insert_resource(SelectedEntity(Some(root)));
+        app.update();
+
+        let world = app.world();
+        let shown = world.get::<MeshMaterial3d<SroRimMaterial>>(mesh).unwrap();
+        let shown = world.resource::<Assets<SroRimMaterial>>().get(&shown.0);
+        assert_eq!(shown.unwrap().base.emissive_texture, Some(texture));
+    }
+
+    /// The first click on another player selects it, and the second attacks it if it
+    /// wears another cape, or yellow like the player, and lives.
+    #[test]
+    fn a_second_click_attacks_a_foe() {
+        for (own, other, dead, attacks) in [
+            (Cape::Red, Some(Cape::Blue), false, 1),
+            (Cape::Yellow, Some(Cape::Yellow), false, 1),
+            (Cape::Red, Some(Cape::Blue), true, 0),
+            (Cape::Red, Some(Cape::Red), false, 0),
+            (Cape::Red, None, false, 0),
+        ] {
+            let mut app = App::new();
+            app.add_message::<AttackOrder>()
+                .add_message::<PickupOrder>()
+                .add_message::<TalkOrder>()
+                .init_resource::<ChatState>()
+                .init_resource::<SelectedEntity>()
+                .add_systems(Update, update_selection);
+            let world = app.world_mut();
+            world.spawn((Player, WornCape(own)));
+            let mut who = world.spawn(RemoteEntity::Player);
+            if let Some(cape) = other {
+                who.insert(WornCape(cape));
+            }
+            if dead {
+                who.insert(Fallen);
+            }
+            let who = who.id();
+            world.insert_resource(HoveredEntity(Some(who)));
+            let mut buttons = ButtonInput::default();
+            buttons.press(MouseButton::Left);
+            world.insert_resource(buttons);
+
+            app.update();
+            assert_eq!(app.world().resource::<SelectedEntity>().0, Some(who));
+            assert!(app.world().resource::<Messages<AttackOrder>>().is_empty());
+            app.update();
+            let ordered = app.world().resource::<Messages<AttackOrder>>().len();
+            assert_eq!(ordered, attacks, "{own:?} {other:?} {dead}");
+        }
+    }
 }

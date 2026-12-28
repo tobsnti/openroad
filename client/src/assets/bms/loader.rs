@@ -5,30 +5,47 @@
 use std::ops::Deref;
 
 use bevy::asset::io::Reader;
-use bevy::asset::{Asset, AssetLoader, LoadContext, RenderAssetUsages};
+use bevy::asset::{Asset, AssetLoader, AssetPath, Handle, LoadContext, RenderAssetUsages};
+use bevy::image::Image;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::Mesh;
 use bevy::reflect::TypePath;
 
 use crate::assets::bms::mesh::JMXVBMS;
 use crate::assets::bms::{parse_bms, BmsLoaderError};
+use crate::assets::texture_detail::in_folder;
 
 /// A parsed `.bms` as a Bevy asset.
 #[derive(Asset, TypePath)]
-pub struct BmsAsset(pub JMXVBMS);
+pub struct BmsAsset {
+    bms: JMXVBMS,
+    /// The light in a room of a dungeon, a picture that its second texture
+    /// coordinates lay over the mesh.
+    #[dependency]
+    pub room_light: Option<Handle<Image>>,
+}
 
 impl Deref for BmsAsset {
     type Target = JMXVBMS;
 
     fn deref(&self) -> &JMXVBMS {
-        &self.0
+        &self.bms
     }
 }
 
 impl From<JMXVBMS> for BmsAsset {
     fn from(bms: JMXVBMS) -> Self {
-        Self(bms)
+        let room_light = None;
+        Self { bms, room_light }
     }
+}
+
+/// Where the light of a dungeon's room is. A building outside brings such a
+/// picture along too, which the client does not show.
+fn room_light(bms: &JMXVBMS) -> Option<AssetPath<'static>> {
+    let path = bms.vertex_data.lightmap_path.as_ref()?;
+    let path = AssetPath::from(format!("data://{}", path.display()));
+    in_folder(&path, "data", "prim/lightmap/dun/").then_some(path)
 }
 
 #[derive(Default, TypePath)]
@@ -42,11 +59,13 @@ impl AssetLoader for BmsLoader {
         &self,
         reader: &mut dyn Reader,
         _settings: &Self::Settings,
-        _load_context: &mut LoadContext<'_>,
+        load_context: &mut LoadContext<'_>,
     ) -> Result<Self::Asset, Self::Error> {
         let mut buf = Vec::new();
         reader.read_to_end(&mut buf).await?;
-        parse_bms(&buf).map(BmsAsset)
+        let bms = parse_bms(&buf)?;
+        let room_light = room_light(&bms).map(|path| load_context.load(path));
+        Ok(BmsAsset { bms, room_light })
     }
 
     fn extensions(&self) -> &[&str] {
@@ -64,8 +83,9 @@ impl BmsAsset {
     /// makes backface culling discard the front faces (walls disappear, character
     /// surfaces turn inside-out). Reversing the winding here compensates. The flag
     /// is derived from the placement transform's determinant via the single shared
-    /// rule (`util::mesh::needs_winding_reversal`); only positive-determinant
-    /// placements pass `false` and keep the source order.
+    /// rule (`util::mesh::needs_winding_reversal`); positive-determinant placements
+    /// and two-sided parts (`commands::SpawnResource`) pass `false` and keep the
+    /// source order.
     ///
     /// `with_skinning` controls whether the JOINT_INDEX/JOINT_WEIGHT attributes go
     /// in, and MUST match whether the spawning entity gets a `SkinnedMesh`: Bevy
@@ -114,6 +134,11 @@ impl BmsAsset {
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv0);
+        if self.room_light.is_some() {
+            let uv1 = bms.vertex_data.vertices.iter();
+            let uv1 = uv1.map(|vertex| vertex.uv_1.unwrap_or_default().to_array());
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, uv1.collect::<Vec<_>>());
+        }
 
         if let Some(bone_data) = bms.bone_data.as_ref().filter(|_| with_skinning) {
             let mut joint_indices: Vec<[u16; 4]> = Vec::with_capacity(bone_data.bone_data.len());
@@ -247,7 +272,7 @@ mod tests {
             ],
         });
 
-        let mesh = BmsAsset(bms).to_mesh(false, true, RenderAssetUsages::default());
+        let mesh = BmsAsset::from(bms).to_mesh(false, true, RenderAssetUsages::default());
         let Some(VertexAttributeValues::Float32x4(weights)) =
             mesh.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT)
         else {
@@ -265,7 +290,7 @@ mod tests {
 
     #[test]
     fn joint_attributes_follow_with_skinning_flag() {
-        let bms = BmsAsset(fixture(true));
+        let bms = BmsAsset::from(fixture(true));
         let skinned = bms.to_mesh(false, true, RenderAssetUsages::default());
         assert!(skinned.contains_attribute(Mesh::ATTRIBUTE_JOINT_INDEX));
         assert!(skinned.contains_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT));
@@ -275,6 +300,35 @@ mod tests {
         let unskinned = bms.to_mesh(false, false, RenderAssetUsages::default());
         assert!(!unskinned.contains_attribute(Mesh::ATTRIBUTE_JOINT_INDEX));
         assert!(!unskinned.contains_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT));
+    }
+
+    /// A room of a dungeon has its light laid over it, a building outside not.
+    #[test]
+    fn only_a_room_brings_its_light() {
+        let lit = |folder: &str| {
+            let mut bms = fixture(false);
+            bms.vertex_data.lightmap_path = Some(format!("Prim/LightMap/{folder}/a.ddj").into());
+            for (i, vertex) in bms.vertex_data.vertices.iter_mut().enumerate() {
+                vertex.uv_1 = Some(Vec2::new(0.25 * i as f32, 1.0));
+            }
+            bms
+        };
+        let room = lit("Dun");
+        let path = room_light(&room).unwrap();
+        assert_eq!(path.to_string(), "data://Prim/LightMap/Dun/a.ddj");
+        assert_eq!(room_light(&lit("bldg")), None);
+        assert_eq!(room_light(&fixture(false)), None);
+
+        let mesh = |bms: &BmsAsset| bms.to_mesh(false, false, RenderAssetUsages::default());
+        let mut room = BmsAsset::from(room);
+        assert!(!mesh(&room).contains_attribute(Mesh::ATTRIBUTE_UV_1));
+        room.room_light = Some(Handle::default());
+        let mesh = mesh(&room);
+        let Some(VertexAttributeValues::Float32x2(uv)) = mesh.attribute(Mesh::ATTRIBUTE_UV_1)
+        else {
+            panic!("no second texture coordinates")
+        };
+        assert_eq!(uv, &[[0.0, 1.0], [0.25, 1.0], [0.5, 1.0]]);
     }
 
     #[test]

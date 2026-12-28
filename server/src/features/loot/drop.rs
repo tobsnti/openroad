@@ -1,10 +1,9 @@
 //! What a killed monster drops lands around it, for who did the most to kill it.
 //! What the modules let fall besides that is for whom they say.
 
-use super::ground::lay;
 use super::roll::roll;
 use crate::features::combat::api as combat;
-use crate::placed::Dropped;
+use crate::placed::{lay, Dropped};
 use crate::registrar::Registrar;
 use crate::tick::Stage;
 use crate::world::World;

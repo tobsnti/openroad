@@ -291,7 +291,11 @@ fn an_open_storage_keeps_the_guild_and_the_member() {
 /// member takes the herbs out, the same ones.
 #[test]
 fn what_one_puts_in_another_takes_out() {
-    let mut scene = Scene::new(vec![Item::new(13, HERB, 10), Item::one(14, SWORD)]);
+    let sword = Item {
+        variance: 5,
+        ..Item::one(14, SWORD)
+    };
+    let mut scene = Scene::new(vec![Item::new(13, HERB, 10), sword]);
     let [herbs, sword] = scene.bag(HERO)[..] else {
         panic!("two items");
     };

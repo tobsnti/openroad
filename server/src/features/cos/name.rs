@@ -1,11 +1,11 @@
 //! A pet gets its name (0x7117), once and for good.
 
 use packets::agent::pet::{
-    PetRenameRequest, PetRenameResponse, PetUpdate, PetUpdatePayload, PET_UPDATE_RENAMED,
+    PetRenameRequest, PetRenameResponse, PetUpdatePayload, PET_UPDATE_RENAMED,
 };
 use packets::Packet;
 
-use super::pets::{stored_mut, Pets};
+use super::pets::{stored_mut, updated, Pets};
 use super::{first_of, own};
 use crate::names;
 use crate::registrar::{Phases, Registrar};
@@ -38,13 +38,9 @@ fn give(world: &mut World, session: SessionId, request: PetRenameRequest) -> Res
     pet.name.clone_from(&name);
     let summoner = pet.summoner;
     stored_mut(world, summoner).name.clone_from(&name);
-    let named = PetUpdate {
-        unique_id,
-        update_type: PET_UPDATE_RENAMED,
-        payload: PetUpdatePayload::Renamed { name },
-    };
+    let named = PetUpdatePayload::Renamed { name };
     let observers = world.observers(unique_id);
-    world.broadcast(&observers, Packet::PetUpdate(named));
+    world.broadcast(&observers, updated(unique_id, PET_UPDATE_RENAMED, named));
     Ok(())
 }
 

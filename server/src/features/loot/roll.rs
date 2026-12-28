@@ -3,16 +3,19 @@
 //!
 //! The original draws a monster's loot when it spawns, and at its death only
 //! which of it falls. Here both happen at its death, which comes to the same.
-//! Equipment has no plus and no options yet.
+//! Equipment has no blue values yet.
 
 use fastrand::Rng;
-use sro_textdata::itemdata::ItemDataRow;
+use sro_textdata::itemdata::{with_roll, ItemDataRow, HIGHEST_ROLL};
 
 use crate::drops::Kind;
 use crate::placed::Dropped;
 use crate::refdata::{MonsterRef, RefData};
 use crate::store::Item;
 use crate::world::World;
+
+/// The last class of equipment that falls with a plus.
+const LAST_WITH_PLUS: u32 = 23;
 
 /// How much a monster drops. Of a pair of numbers one between them is drawn.
 struct Share {
@@ -193,8 +196,10 @@ impl Draw<'_> {
         for _ in 0..self.between(share.unrepairable) + self.between(share.equipment) {
             // Only a piece with a magic option falls, and 3 of 10 have one.
             if self.chance.f32() < 0.3 {
-                let item = self.item(Kind::Equip, class, no_jewellery);
-                self.found.extend(item);
+                let piece = self.item(Kind::Equip, class, no_jewellery);
+                let plus = self.chance.u8(1..=5).min(self.chance.u8(1..=5));
+                self.found
+                    .extend(piece.map(|piece| Dropped::Item(Item { plus, ..piece })));
             }
         }
         for _ in 0..self.between(share.elixirs) {
@@ -210,8 +215,20 @@ impl Draw<'_> {
 
     /// One of the item `ref_id`, if there is one.
     fn give(&mut self, ref_id: Option<u32>) {
-        let item = ref_id.map(|ref_id| Dropped::Item(Item::one(0, ref_id)));
-        self.found.extend(item);
+        let item = ref_id.map(|ref_id| self.rolled(Item::one(0, ref_id)));
+        self.found.extend(item.map(Dropped::Item));
+    }
+
+    /// `item` with a roll for each white value it has. The lowest of three draws
+    /// makes it, so that good ones are rare.
+    fn rolled(&mut self, mut item: Item) -> Item {
+        let row = self.data.item(item.ref_id);
+        for place in 0..row.map_or(0, |row| row.white_values().len()) {
+            let lowest = (0..3).map(|_| self.chance.f32()).fold(1.0, f32::min);
+            let roll = (lowest * f32::from(HIGHEST_ROLL)) as u8;
+            item.variance = with_roll(item.variance, place, roll);
+        }
+        item
     }
 
     /// A number from the first to the second, or the first if a row has them the
@@ -221,7 +238,7 @@ impl Draw<'_> {
     }
 
     /// What only monsters of this `ref_id` drop: items of a group, any of them
-    /// each time, and single ones.
+    /// each time, and single ones, which fall as their row has them.
     fn given(&mut self, ref_id: u32) {
         let drops = self.data.drops();
         for row in drops.given_groups(ref_id) {
@@ -235,8 +252,10 @@ impl Draw<'_> {
         }
         for row in drops.given(ref_id) {
             for _ in 0..self.between([row.draws_min.into(), row.draws_max.into()]) {
+                let mut item = Item::one(0, row.item);
+                item.plus = row.plus;
                 let falls = self.chance.f32() < row.chance;
-                self.give(falls.then_some(row.item));
+                self.found.extend(falls.then_some(Dropped::Item(item)));
             }
         }
     }
@@ -265,10 +284,22 @@ impl Draw<'_> {
         for kind in kinds {
             let item = (0..tries).find_map(|_| {
                 let class = self.class(kind)?;
-                self.item(kind, class, |_| true)
+                let item = self.item(kind, class, |_| true)?;
+                self.with_plus(item)
             });
-            self.found.extend(item);
+            self.found.extend(item.map(Dropped::Item));
         }
+    }
+
+    /// `item`, with a plus if it is equipment. `None` for a piece that draws one but is
+    /// of too high a class for it.
+    fn with_plus(&mut self, item: Item) -> Option<Item> {
+        let row = self.data.item(item.ref_id)?;
+        if !row.is_equipment() {
+            return Some(item);
+        }
+        let plus = self.data.drops().plus(self.chance.f32());
+        (plus == 0 || row.class() <= LAST_WITH_PLUS).then_some(Item { plus, ..item })
     }
 
     /// The class that is drawn for an item of `kind`, `None` for no item.
@@ -286,7 +317,7 @@ impl Draw<'_> {
         kind: Kind,
         mut class: u32,
         fits: impl Fn(&ItemDataRow) -> bool,
-    ) -> Option<Dropped> {
+    ) -> Option<Item> {
         let below = if kind == Kind::RareEquip { 3 } else { 1 };
         // A monster of country 3 is of both.
         let country = match self.country {
@@ -304,7 +335,7 @@ impl Draw<'_> {
             let (row, item) = rows[at];
             if item.required_level().unwrap_or(0) <= self.level.into() {
                 let falls = self.chance.u32(0..100) < row.percent;
-                return falls.then(|| Dropped::Item(Item::new(0, row.item, row.count)));
+                return falls.then(|| self.rolled(Item::new(0, row.item, row.count)));
             }
             type_ids = Some(item.type_ids());
             class = class.checked_sub(below)?;

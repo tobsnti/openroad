@@ -18,35 +18,58 @@ pub(crate) fn register(r: &mut Registrar) {
     r.on_kill(|world, _, uid| killed(world, uid));
 }
 
-/// Monster `uid` died: who hurt it gains its EXP and SP-EXP. The members of a
+/// What a character has a right to of the EXP of a dead monster.
+pub(crate) struct Share {
+    pub uid: u32,
+    /// The part of the monster's HP that its group took.
+    damage: f32,
+    /// What its group leaves it of that.
+    factor: f32,
+}
+
+/// Who hurt the monster `uid`, which died, and so gains by it. The members of a
 /// party gain by how far they are from the one that did the most damage in the
 /// group that did the most, not from who struck last [F OpenVSRO, 3fd41c714].
 /// A group's share is its damage, at most the monster's HP, over that HP, at
 /// least a millionth [V original server].
-fn killed(world: &mut World, uid: u32) {
+pub(crate) fn shares(world: &World, uid: u32) -> Vec<Share> {
     let Some(monster) = world.monster(uid) else {
-        return;
+        return Vec::new();
     };
     let data = monster.data;
     let groups = combat::groups(world, &monster.hurt_by);
     let Some(killer) = groups.first().and_then(|group| world.player(group.best)) else {
-        return;
+        return Vec::new();
     };
     let at = killer.character.position;
-    let mut gains = Vec::new();
+    let mut shares = Vec::new();
     for group in groups {
-        let share = (group.damage.min(data.max_hp) as f32 / data.max_hp as f32).clamp(1e-6, 1.0);
+        let damage = (group.damage.min(data.max_hp) as f32 / data.max_hp as f32).clamp(1e-6, 1.0);
         let gainers = world.gainers(group.best, at);
         let reached = reached(world, &data, &gainers);
-        for (gainer, factor) in gainers {
-            let Some(c) = world.player(gainer).map(|p| &p.character) else {
-                continue;
-            };
-            let mob_exp = world.refdata().levels().mob_exp(c.level).unwrap_or(0);
-            let (exp, sp_exp) = exp_and_sp(&data, share, c.level, &c.masteries, mob_exp);
-            let factor = factor * reached;
-            gains.push((gainer, times(exp, factor), times(sp_exp, factor)));
-        }
+        shares.extend(gainers.into_iter().map(|(uid, factor)| Share {
+            uid,
+            damage,
+            factor: factor * reached,
+        }));
+    }
+    shares
+}
+
+/// Monster `uid` died: who has a share in it gains its EXP and SP-EXP.
+fn killed(world: &mut World, uid: u32) {
+    let Some(data) = world.monster(uid).map(|monster| monster.data) else {
+        return;
+    };
+    let mut gains = Vec::new();
+    for share in shares(world, uid) {
+        let Some(c) = world.player(share.uid).map(|p| &p.character) else {
+            continue;
+        };
+        let mob_exp = world.refdata().levels().mob_exp(c.level).unwrap_or(0);
+        let (exp, sp_exp) = exp_and_sp(&data, share.damage, c.level, &c.masteries, mob_exp);
+        let factor = share.factor;
+        gains.push((share.uid, times(exp, factor), times(sp_exp, factor)));
     }
     // Only now, for a level-up would change the shares of the others.
     for (gainer, exp, sp_exp) in gains {
@@ -100,21 +123,36 @@ fn exp_and_sp(
     let rarity = rarity_factor(monster);
     let (below, above) = level_factors(level, monster.level);
     let (for_exp, for_sp) = mastery_factors(level, masteries);
-    let share = f64::from(share);
-    let base = (f64::from(rarity) * f64::from(monster.exp)) as f32;
-    let exp = f64::from(base) * share * f64::from(below) * f64::from(for_exp) * f64::from(above);
     let sp_exp = match mob_exp {
         0 => 0,
         _ => {
             let sp = f64::from(monster.exp) * (f64::from(rarity) * 100.0) / f64::from(mob_exp)
-                * share
+                * f64::from(share)
                 * f64::from(below)
                 * f64::from(for_sp)
                 * f64::from(above);
             (sp as f32).max(1.0) as u32
         }
     };
-    ((exp as u32).max(1), sp_exp)
+    (exp(monster, share, level, for_exp), sp_exp)
+}
+
+/// The EXP of [`exp_and_sp`], `for_exp` being what the masteries make of it.
+fn exp(monster: &MonsterRef, share: f32, level: u8, for_exp: f32) -> u32 {
+    let (below, above) = level_factors(level, monster.level);
+    let base = (f64::from(rarity_factor(monster)) * f64::from(monster.exp)) as f32;
+    let exp = f64::from(base)
+        * f64::from(share)
+        * f64::from(below)
+        * f64::from(for_exp)
+        * f64::from(above);
+    (exp as u32).max(1)
+}
+
+/// The EXP that a growth pet of `level` gains by `monster`, in which its owner has the
+/// `share`: a pet has no masteries [F OpenVSRO, e404152d5].
+pub(crate) fn exp_of_pet(monster: &MonsterRef, share: &Share, level: u8) -> u32 {
+    times(exp(monster, share.damage, level, 1.0), share.factor)
 }
 
 /// The factor of a monster's rarity: a champion gives twice, a giant 15 times,

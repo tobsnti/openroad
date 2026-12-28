@@ -1,4 +1,4 @@
-//! A wall between Hero and the Mangnyang that he attacks.
+//! A wall or a floor between Hero and the Mangnyang that he attacks.
 
 use glam::Vec2;
 use packets::agent::ingame::{ActionCommand, ActionTarget, ObjectActionRequest};
@@ -7,7 +7,7 @@ use super::hero;
 use crate::features::testing::fight::{against, arena, attack, learn};
 use crate::features::testing::{frames, opcodes, send, steps, REGION};
 use crate::ground::Ground;
-use crate::store::Character;
+use crate::store::{Character, Position};
 use crate::world::{SessionId, World};
 
 /// An attack skill that strikes at once.
@@ -71,4 +71,27 @@ fn a_wall_counts_only_in_between() {
     steps(&mut world, 40);
     let seen = frames(&mut world, s);
     assert_eq!(seen[seen.len() - 2..], barred());
+}
+
+/// The Mangnyang is 5 units away and 140 below him. On the land that is a steep slope,
+/// and he swings at it; in a dungeon it is on another floor, and he is refused.
+#[test]
+fn a_floor_hides_what_is_below_it() {
+    let from = hero().position;
+    for (region, hidden) in [(REGION, false), (0x8001, true)] {
+        let (id, x, z) = (region as i16, from.x + 5.0, from.z);
+        let refdata = arena(&format!("1933\t{id}\t{x}\t-140.0\t{z}\r\n"));
+        let hero = Character {
+            position: Position { region, ..from },
+            ..hero()
+        };
+        let (mut world, s, _, mob) = against(refdata, hero);
+        send(&mut world, s, attack(mob));
+        steps(&mut world, 2);
+        assert_eq!(
+            frames(&mut world, s).ends_with(&barred()),
+            hidden,
+            "{region}"
+        );
+    }
 }

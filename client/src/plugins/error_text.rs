@@ -12,6 +12,7 @@
 
 use bevy::prelude::*;
 use packets::agent::cape::cape_error;
+use packets::agent::job::job_error;
 
 use crate::plugins::hud::system_message::model::SystemMessageClass;
 
@@ -31,6 +32,8 @@ pub enum Refusal {
     QuestReward(u16),
     Pet(u16),
     Cape(u16),
+    Job(u16),
+    Consignment(u16),
 }
 
 impl Refusal {
@@ -48,6 +51,8 @@ impl Refusal {
             Refusal::QuestReward(code) => (QUEST_REWARD, code),
             Refusal::Pet(code) => (PET, code),
             Refusal::Cape(code) => (CAPE, code),
+            Refusal::Job(code) => (JOB, code),
+            Refusal::Consignment(code) => (CONSIGNMENT, code),
         };
         rows.iter().find(|row| row.code == code)
     }
@@ -81,8 +86,8 @@ pub struct ErrorRow {
 /// refused or called off, by 0xB081 to 0xB084 and 0x3088. The rows are the codes with
 /// a text that our server refuses with what this client can ask for. Our server's
 /// other codes (`0x0002`, `0x0004`, `0x0005`, `0x1806`, `0x1809`, `0x181B`,
-/// `0x181D`, `0x1824`, `0x182D`, `0x1842`, `0x1869`, `0x1C0D`) have none in the
-/// original either [F OpenVSRO, e404152d5].
+/// `0x181D`, `0x1824`, `0x182D`, `0x1842`, `0x1864`, `0x1869`, `0x1C0D`) have none in
+/// the original either [F OpenVSRO, e404152d5].
 const ITEM_OPERATION: &[ErrorRow] = &[
     ErrorRow {
         code: 0x0003,
@@ -95,6 +100,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_INVENTORY_FULL",
         fallback: "The inventory is full.",
+    },
+    ErrorRow {
+        code: 0x180B,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_CANT_BE_STORED",
+        fallback: "The selected item cannot be saved at the designated place.",
     },
     ErrorRow {
         code: 0x180E,
@@ -253,6 +264,24 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "The selected item cannot be stored.",
     },
     ErrorRow {
+        code: 0x1845,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_DEALER_DONT_TREAT_THIS_ITEM",
+        fallback: "Cannot trade the selected item at the current shop.",
+    },
+    ErrorRow {
+        code: 0x1846,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_CANT_SWAP_JOBITEM",
+        fallback: "Have to unequip the previous job item before wearing a new job item.",
+    },
+    ErrorRow {
+        code: 0x1848,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_CANT_DETACH_JOBITEM_IN_BATTLESTATE",
+        fallback: "Cannot unarm for 20 seconds after the end of combat.",
+    },
+    ErrorRow {
         code: 0x1849,
         shown: Shown::Both,
         key: "UIIT_MSG_STRGERR_YOU_CANT_ACTIVATE_CART",
@@ -271,6 +300,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Not enough coin to purchase that item",
     },
     ErrorRow {
+        code: 0x184E,
+        shown: Shown::Line,
+        key: "UIIT_MSG_SPECIALTY_ERR_NOTTRADE",
+        fallback: "Unable to buy from current level.",
+    },
+    ErrorRow {
         code: 0x185B,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_WAIT_FOR_REUSE_DELAY",
@@ -283,6 +318,42 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Cannot summon more than one transport.",
     },
     ErrorRow {
+        code: 0x185E,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_CANT_TELEPORT_WITH_CART",
+        fallback: "Cannot teleport in the case of having already summoned a transport. (Can use a ferry)",
+    },
+    ErrorRow {
+        code: 0x1860,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_ONLY_TRADER_CAN_BUY_SPECIALTY",
+        fallback: "Can use special products only when the trader job is activated.",
+    },
+    ErrorRow {
+        code: 0x1861,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_DONT_HAVE_ANY_TRADECART_TO_PICK_SPECIALTY",
+        fallback: "Cannot obtain special products without a summoned transport.",
+    },
+    ErrorRow {
+        code: 0x1863,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_YOU_ARENT_BUYER_OF_THIS_SPECIALTY",
+        fallback: "You cannot obtain another players' special trade items.",
+    },
+    ErrorRow {
+        code: 0x1865,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_CANT_DEAL_SPECIALTY_SINCE_TOO_FAR_FROM_CART",
+        fallback: "Cannot trade special products because you are too far from your transport.",
+    },
+    ErrorRow {
+        code: 0x1868,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_DEALER_DONT_TREAT_STOLEN_ITEM",
+        fallback: "Cannot trade the stolen goods at the special products shop. They can only be traded at the swag shop.",
+    },
+    ErrorRow {
         code: 0x186C,
         shown: Shown::Both,
         key: "UIIT_MSG_STRGERR_HIGHER_LEVEL_REQUIRED_TO_USE_THISITEM",
@@ -293,6 +364,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_CANT_DROP_EQUIPED_ITEM_DIRECTLY",
         fallback: "Cannot drop the equipped item.",
+    },
+    ErrorRow {
+        code: 0x186F,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_ROBBER_CANT_PICK_HIS_ITEM",
+        fallback: "Cannot obtain the items that you bought in the thief status.",
     },
     ErrorRow {
         code: 0x1874,
@@ -337,6 +414,36 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "The selected item cannot be used together or the skill is already in use.",
     },
     ErrorRow {
+        code: 0x189E,
+        shown: Shown::Line,
+        key: "UIIT_MSG_JOBITEM_WEAR_ERR_NOJOB",
+        fallback: "Must join the corresponding job league to equip job items.",
+    },
+    ErrorRow {
+        code: 0x189F,
+        shown: Shown::Line,
+        key: "UIIT_MSG_JOBITEM_WEAR_ERR_NOALIAS",
+        fallback: "Can equip the job item after creating alias.",
+    },
+    ErrorRow {
+        code: 0x18A0,
+        shown: Shown::Line,
+        key: "UIIT_MSG_JOBITEM_WEAR_ERR_PARTY",
+        fallback: "Cannot equip/unequip job items during the party.",
+    },
+    ErrorRow {
+        code: 0x18A2,
+        shown: Shown::Line,
+        key: "UIIT_MSG_JOBITEM_WEAR_ERR_NOPOSITION",
+        fallback: "Can equip/unequip job item only in towns.",
+    },
+    ErrorRow {
+        code: 0x18A3,
+        shown: Shown::Line,
+        key: "UIIT_MSG_JOBITEM_WEAR_ERR_WEARLIMIT",
+        fallback: "Cannot equip job item.",
+    },
+    ErrorRow {
         code: 0x18A4,
         shown: Shown::Both,
         key: "UIIT_MSG_COS_STATE_IS_NOT_SUMMONABLE",
@@ -353,6 +460,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_MSG_COS_CANT_SUMMON_DUPLICATE_PETTYPE",
         fallback: "Same type of summon items cannot be used.",
+    },
+    ErrorRow {
+        code: 0x18AF,
+        shown: Shown::Line,
+        key: "UIIT_MSG_SPECIALTY_ERR_NOTSELL",
+        fallback: "At the moment there is no selling of bargain priced special goods.",
     },
     ErrorRow {
         code: 0x18B2,
@@ -383,6 +496,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_GUILD_STORE_BUY_LIMIT",
         fallback: "You are not qualified to purchase the item.",
+    },
+    ErrorRow {
+        code: 0x18CA,
+        shown: Shown::Line,
+        key: "UIIT_MSG_JOBITEM_WEAR_ERR_RIDE",
+        fallback: "When using transport/movement methods you cannot equip/unequip job items.",
     },
     ErrorRow {
         code: 0x18D3,
@@ -428,6 +547,12 @@ const INTERACTION: &[ErrorRow] = &[
         fallback: "Not enough gold",
     },
     ErrorRow {
+        code: 0x1C10,
+        shown: Shown::Both,
+        key: "UIIT_MSG_INTERACTION_FAIL_CANT_USE_TELEPORT_WITH_TRADECART",
+        fallback: "Cannot teleport while utilizing a transport.",
+    },
+    ErrorRow {
         code: 0x1C11,
         shown: Shown::Both,
         key: "UIIT_MSG_INTERACTION_FAIL_CANNOT_BE_REPAIRED",
@@ -438,6 +563,12 @@ const INTERACTION: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_MSG_INTERACTION_FAIL_CANNOT_BE_REVIVED",
         fallback: "The selected item is unreproducable.",
+    },
+    ErrorRow {
+        code: 0x1C13,
+        shown: Shown::Both,
+        key: "UIIT_MSG_INTERACTION_FAIL_TOO_FAR_FROM_TRADECART",
+        fallback: "Cannot use a riverside ferry. Too far from the dock.",
     },
     ErrorRow {
         code: 0x1C14,
@@ -475,10 +606,10 @@ const INTERACTION: &[ErrorRow] = &[
 /// Category 4 — a skill or attack refused, by the server's failed 0xB070 or by
 /// the client's own checks before a cast goes out; the original raises both
 /// through this category `[V original handler]`. The rows are the codes a vSRO
-/// server refused actions with `[V capture, peer vSRO]` and the ones our cast
-/// gates raise, and our own server's for a buff that is weaker than the running
-/// one (`0x300C`); cooldown (0x3005) is in the capture and has no text in the
-/// original.
+/// server refused actions with `[V capture, peer vSRO]`, the ones our cast gates
+/// raise, and our own server's; their texts are the original's
+/// `[F OpenVSRO, e404152d5]`. Cooldown (0x3005) is in the capture and has no text
+/// in the original.
 const SKILL_USE: &[ErrorRow] = &[
     ErrorRow {
         code: SKILL_NOT_ENOUGH_MP,
@@ -523,10 +654,46 @@ const SKILL_USE: &[ErrorRow] = &[
         fallback: "The target is not selected.",
     },
     ErrorRow {
+        code: 0x3012,
+        shown: Shown::Notice,
+        key: "UIIT_SKILL_USE_FAIL_RESURRECT",
+        fallback: "Cannot resurrect the other player because his level is higher than you.",
+    },
+    ErrorRow {
         code: SKILL_NOT_ENOUGH_HP,
         shown: Shown::Notice,
         key: "UIIT_SKILL_USE_FAIL_NOTENOUGHHP",
         fallback: "Cannot use due to insufficient HP",
+    },
+    ErrorRow {
+        code: 0x3018,
+        shown: Shown::Both,
+        key: "UIIT_MSG_SKILL_USE_FAIL_ITS_NOT_A_BATTLE_FIELD",
+        fallback: "Cannot attack in the safe zone.",
+    },
+    ErrorRow {
+        code: 0x3020,
+        shown: Shown::Both,
+        key: "UIIT_MSG_SKILL_USE_FAIL_CANT_ATTACK_TEMPORARILY",
+        fallback: "Cannot attack or be attacked for 5 seconds during untouchable status.",
+    },
+    ErrorRow {
+        code: 0x3022,
+        shown: Shown::Both,
+        key: "UIIT_MSG_SKILL_USE_FAIL_CANT_ATTACK_PARTY_MEMBER",
+        fallback: "Cannot attack the member of the same party.",
+    },
+    ErrorRow {
+        code: 0x3029,
+        shown: Shown::Line,
+        key: "UIIT_STT_SKILL_USE_FAIL_OVERLAP_COUNT",
+        fallback: "The available number of people for this skill is maxed.",
+    },
+    ErrorRow {
+        code: 0x3032,
+        shown: Shown::Line,
+        key: "UIIT_STT_SKILL_USE_FAIL_MUSICAL_RANGE",
+        fallback: "Can only be used within music play area.",
     },
 ];
 
@@ -780,6 +947,50 @@ const GUILD: &[ErrorRow] = &[
         fallback: "The title has no entry.",
     },
     ErrorRow {
+        code: 0x4C24,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_TARGET_PERMISSION_DENIED",
+        fallback: "The other player is not authorized.",
+    },
+    ErrorRow {
+        code: 0x4C25,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILDERR_CANT_FIND_TARGET_GUILD",
+        fallback: "The selected guild doesn't exist.",
+    },
+    ErrorRow {
+        code: 0x4C26,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_CANT_ALLY_TO_OWN_GUILD",
+        fallback: "Cannot form an alliance with your own guild.",
+    },
+    ErrorRow {
+        code: 0x4C28,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_TARGET_GUILD_HAS_ALLIANCE_ALREADY",
+        fallback:
+            "Cannot propose an alliance because the selected player belongs to your alliance.",
+    },
+    ErrorRow {
+        code: 0x4C29,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_ALLIANCE_FULL",
+        fallback: "You have already reached the max amount of guilds that can form an alliance.",
+    },
+    ErrorRow {
+        code: 0x4C2A,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_TOO_LOW_CREATOR_ALLIANCE",
+        fallback: "Your guild level is below the minimum level required to create an alliance.",
+    },
+    ErrorRow {
+        code: 0x4C2B,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_TOO_LOW_JOINER_ALLIANCE",
+        fallback:
+            "Level of invited guild is below the required level to participate in the alliance.",
+    },
+    ErrorRow {
         code: 0x4C31,
         shown: Shown::Line,
         key: "UIIT_MSG_ERROR_GUILD_LEVEL_UP_GOLD_DEFICIT",
@@ -862,10 +1073,11 @@ const QUEST_REWARD: &[ErrorRow] = &[ErrorRow {
 }];
 
 /// Category 12 — a pet that does not pick something up, by 0xB0C5, that is not put
-/// away, by 0xB116, or that gets no name, by 0xB117 or by the window it is typed in.
+/// away, by 0xB116, or that gets no name, by 0xB117 or by the window it is typed in,
+/// and a transport that no stable buys, by 0xB0C7.
 /// Our server's other codes (`0x0003`, `0x0004`, `0x0005`, and with 0xB0C5 `0x1812`,
-/// `0x1839`, `0x1874`, `0x1899` and `0x189C`) have no text in the original either
-/// [F OpenVSRO, e404152d5].
+/// `0x1839`, `0x1874`, `0x1899`, `0x189C` and `0x18B1`) have no text in the original
+/// either [F OpenVSRO, e404152d5].
 const PET: &[ErrorRow] = &[
     ErrorRow {
         code: 0x18B4,
@@ -878,6 +1090,24 @@ const PET: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_MSG_COSPETERR_CANT_PICKITEM2",
         fallback: "The grab setting has been set OFF because the character's inventory is full, thus items cannot be grabbed anymore.",
+    },
+    ErrorRow {
+        code: 0x4409,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COSERR_CANT_SELL_RIDING_COS",
+        fallback: "Cannot sell the transport while boarding on it.",
+    },
+    ErrorRow {
+        code: 0x440A,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COSERR_CANT_SELL_REQUESTED_COS",
+        fallback: "Cannot sell the vehicle.",
+    },
+    ErrorRow {
+        code: 0x440B,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COSERR_CANT_SELL_COS_HAVE_ITEMS",
+        fallback: "Cannot sell the transport while possessing special products.",
     },
     ErrorRow {
         code: 0x440D,
@@ -960,6 +1190,151 @@ const CAPE: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MGS_ERR_FRPVP_CHANGE_TEAM",
         fallback: "Cannot change teams right now.",
+    },
+];
+
+/// Category 24 — what the master of a job guild refuses, by 0xB0E1, 0xB0E2, 0xB0E3 and
+/// 0xB0E6. Our server's `OTHER_GUILD` and `NO_JOB`, which this client never asks for,
+/// have no text in the original either [F OpenVSRO, e404152d5].
+const JOB: &[ErrorRow] = &[
+    ErrorRow {
+        code: job_error::NOT_NEAR,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_INVALID_TARGET",
+        fallback: "Cannot find target",
+    },
+    ErrorRow {
+        code: job_error::NOT_ENOUGH_GOLD,
+        shown: Shown::Both,
+        key: "UIIT_MSG_INTERACTION_FAIL_NOT_ENOUGH_MONEY",
+        fallback: "Not enough gold",
+    },
+    ErrorRow {
+        code: job_error::LEVEL_TOO_LOW,
+        shown: Shown::Line,
+        key: "UIIT_MSG_JOBGUILD_JOIN_ERR_LEVEL",
+        fallback: "Can join the league from level 20 or above.",
+    },
+    ErrorRow {
+        code: job_error::HAS_JOB,
+        shown: Shown::Line,
+        key: "UIIT_MSG_JOBGUILD_JOIN_ERR_OVERLAP",
+        fallback: "Can only join one job league.",
+    },
+    ErrorRow {
+        code: job_error::IN_SUIT,
+        shown: Shown::Line,
+        key: "UIIT_CTL_JOBGUILD_WITHD_ERR_WEARITEM",
+        fallback: "Have not unequipped job cloth yet.",
+    },
+    ErrorRow {
+        code: job_error::NO_ALIAS,
+        shown: Shown::Line,
+        key: "UIIT_MSG_ALIAS_CREATE_ERR_NOTRULE",
+        fallback: "Name cannot be used.",
+    },
+    ErrorRow {
+        code: job_error::LEFT_LATELY,
+        shown: Shown::Line,
+        key: "UIIT_MSG_JOBGUILD_JOIN_ERR_EXPIRE",
+        fallback: "Cannot join a job league within 7 days after leaving a league.",
+    },
+    ErrorRow {
+        code: job_error::ALIAS_TAKEN,
+        shown: Shown::Line,
+        key: "UIIT_MSG_ALIAS_CREATE_ERR_NAMEDULPLICATE",
+        fallback: "Name already exists. Choose another name.",
+    },
+    ErrorRow {
+        code: job_error::NAME_TAKEN,
+        shown: Shown::Line,
+        key: "UIIT_MSG_ALIAS_CREATE_ERR_NAMEDULPLICATE",
+        fallback: "Name already exists. Choose another name.",
+    },
+    ErrorRow {
+        code: job_error::NO_FORMER_JOB,
+        shown: Shown::Line,
+        key: "UIIT_MSG_JOBINFO_OLD_NOTEXIST",
+        fallback: "There is no past job information.",
+    },
+];
+
+/// Category 34 — the merchant for consigned goods refuses, by 0xB506 to 0xB50E. The
+/// rows are the codes with a text that our server refuses with. Its other codes
+/// (`0x0002`, `0x0003`, `0x7009`, `0x700C`, `0x700F`, `0x7010`, `0x7017`, `0x7018`)
+/// have none in the original either [F OpenVSRO, e404152d5].
+const CONSIGNMENT: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x7008,
+        shown: Shown::Line,
+        key: "UIIT_STT_OPEN_MARKET_ENTER_ERROR",
+        fallback: "You have no or insufficient deposit to register the item(s).",
+    },
+    ErrorRow {
+        code: 0x700A,
+        shown: Shown::Line,
+        key: "UIIT_STT_OPEN_MARKET_SELL_IMPOSSIBLE",
+        fallback: "This item cannot be consigned.",
+    },
+    ErrorRow {
+        code: 0x700D,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILD_LACK_GOLD",
+        fallback: "Item cannot be purchased due to lack of gold.",
+    },
+    ErrorRow {
+        code: 0x700E,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_INVENTORY_FULL",
+        fallback: "The inventory is full.",
+    },
+    ErrorRow {
+        code: 0x7019,
+        shown: Shown::Line,
+        key: "UIIT_STT_OPEN_MARKET_BUYING_ERROR",
+        fallback: "The item has expired or already sold and cannot be purchased.",
+    },
+    ErrorRow {
+        code: 0x701A,
+        shown: Shown::Line,
+        key: "UIIT_STT_OPEN_MARKET_BUYING_ERROR",
+        fallback: "The item has expired or already sold and cannot be purchased.",
+    },
+    ErrorRow {
+        code: 0x701B,
+        shown: Shown::Line,
+        key: "UIIT_STT_OPEN_MARKET_FIND_ERROR",
+        fallback: "Invalid search criteria.  Cannot search items.",
+    },
+    ErrorRow {
+        code: 0x701C,
+        shown: Shown::Line,
+        key: "UIIT_STT_OPEN_MARKET_COST_OVER_ERROR",
+        fallback: "The price range has been exceeded.",
+    },
+    ErrorRow {
+        code: 0x701E,
+        shown: Shown::Line,
+        key: "UIIT_STT_OPEN_MARKET_RECEIPTED_ITEM_ERROR",
+        fallback: "Settlement is in progress, or settlement has already been completed.",
+    },
+    ErrorRow {
+        code: 0x701F,
+        shown: Shown::Line,
+        key: "UIIT_STT_OPEN_MARKET_CANCEL_ITEM_ERROR",
+        fallback: "There are no items to cancel, or there is insufficient space in the inventory.",
+    },
+    ErrorRow {
+        code: 0x7020,
+        shown: Shown::Line,
+        key: "UIIT_STT_OPEN_MARKET_CANCEL_ITEM_ERROR",
+        fallback: "There are no items to cancel, or there is insufficient space in the inventory.",
+    },
+    ErrorRow {
+        code: 0x7022,
+        shown: Shown::Line,
+        key: "UIIT_STT_OPEN_MARKET_ENTERD_PET_ERROR",
+        fallback: "A pet that is being summoned cannot be registered.",
     },
 ];
 

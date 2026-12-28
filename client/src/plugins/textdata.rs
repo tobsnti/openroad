@@ -15,6 +15,7 @@ use crate::assets::textdata::dungeoninfo::{DungeonEntry, DungeonInfo};
 use crate::assets::textdata::effectsound::{EffectSound, EffectSoundTable, SoundAddress};
 use crate::assets::textdata::gameguide::{GuideIndex, GuideNode};
 use crate::assets::textdata::itemdata::{ItemData, ItemDataRow};
+use crate::assets::textdata::itemkinds::{ItemKindRow, ItemKinds};
 use crate::assets::textdata::leveldata::LevelData;
 use crate::assets::textdata::magicoption::{MagicOptionData, MagicOptionInfo};
 use crate::assets::textdata::magicoptionassign::MagicOptionAssign;
@@ -155,6 +156,9 @@ impl RefResolver for TextdataResolver<'_> {
 
     fn item_is_equipment(&self, ref_id: u32) -> bool {
         self.tables().item_is_equipment(ref_id)
+    }
+    fn item_is_suit(&self, ref_id: u32) -> bool {
+        self.tables().item_is_suit(ref_id)
     }
 
     fn skill_is_aura(&self, skill_id: u32) -> bool {
@@ -302,6 +306,11 @@ impl ClientLevelData {
     /// The EXP of a usual monster of `level` (leveldata col 5).
     pub fn mob_exp(&self, level: u8) -> Option<u32> {
         self.0.as_ref().and_then(|data| data.mob_exp(level))
+    }
+
+    /// The experience to advance from this rank of a job (leveldata col 6).
+    pub fn job_exp(&self, rank: u8) -> Option<u32> {
+        self.0.as_ref()?.job_exp.get(&rank).copied()
     }
 
     /// SP cost of raising a mastery from `level` to `level + 1` (leveldata col 2).
@@ -868,6 +877,22 @@ impl ClientNpcChat {
     }
 }
 
+/// The tree of item kinds that the merchant for consigned goods is searched by
+/// (`fmncategorytreedata.txt`).
+#[derive(Default)]
+pub struct ClientItemKinds(Option<ItemKinds>);
+
+impl ClientItemKinds {
+    pub fn kinds(&self) -> impl Iterator<Item = &ItemKindRow> {
+        self.0.iter().flat_map(|tree| tree.kinds())
+    }
+
+    /// The parts of the kind with this key.
+    pub fn parts<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a ItemKindRow> {
+        self.0.iter().flat_map(move |tree| tree.parts(kind))
+    }
+}
+
 /// The authored NPC spawn positions (`npcpos.txt`).
 #[derive(Default)]
 pub struct ClientNpcPos(Option<NpcPositions>);
@@ -1022,6 +1047,7 @@ pub struct Tables {
     pub game_guide: ClientGameGuide,
     pub item_data: ClientItemData,
     pub item_index: ClientItemIndex,
+    pub item_kinds: ClientItemKinds,
     pub level_data: ClientLevelData,
     // Read by `alchemy_fusion_allowed` once the alchemy window asks it.
     #[allow(dead_code)]
@@ -1129,6 +1155,9 @@ impl Tables {
             Ok(ItemData(sharded(&textdata, "itemdata.txt", |content| {
                 Ok(ItemData::parse_shard(content)?.0)
             })?))
+        });
+        let item_kinds = table("fmncategorytreedata", || {
+            Ok(ItemKinds::parse(&textdata("fmncategorytreedata.txt")?)?)
         });
         let level_data = table("leveldata", || {
             Ok(LevelData::parse(&textdata("leveldata.txt")?)?)
@@ -1278,6 +1307,7 @@ impl Tables {
             },
             item_data: ClientItemData(item_data),
             item_index,
+            item_kinds: ClientItemKinds(item_kinds),
             level_data: ClientLevelData(level_data),
             magic_option_assign: ClientMagicOptionAssign(magic_option_assign),
             magic_options: ClientMagicOptions(magic_options),
@@ -1359,6 +1389,9 @@ impl Tables {
         }
         if let Some(masteries) = &self.mastery_data.0 {
             info!("loaded {} masteries", masteries.len());
+        }
+        if let Some(kinds) = &self.item_kinds.0 {
+            info!("loaded {} item kinds", kinds.len());
         }
         if let Some(chat) = &self.npc_chat.0 {
             info!("loaded {} npc chat entries", chat.0.len());

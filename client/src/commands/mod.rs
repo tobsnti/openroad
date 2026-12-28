@@ -6,6 +6,7 @@ use crate::assets::ban::{bone_target_id, BanAsset};
 use crate::plugins::camera::obstacle::SeeThrough;
 use crate::plugins::config::graphics::ObjectLodSettings;
 use crate::plugins::config::ClientConfig;
+use crate::plugins::dungeon::RoomLight;
 use crate::plugins::map::objects::{
     SroAnimationClips, SroBindPoses, SroMaterialVariants, SroMeshes, VariantSources,
 };
@@ -18,7 +19,7 @@ use bevy::log::trace;
 use bevy::math::{Mat4, Vec2, Vec3};
 use bevy::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
 
-use crate::assets::bmt::material::JMXVBMT;
+use crate::assets::bmt::material::{SroMaterial, JMXVBMT};
 use bevy::pbr::{Material, StandardMaterial};
 use bevy::prelude::{
     warn, AlphaMode, AnimationClip, AnimationGraph, Component, Entity, Handle, Mesh, Mesh3d,
@@ -76,8 +77,8 @@ pub struct MeshIndexMap(pub HashMap<u32, Entity>);
 
 /// One prepared mesh part: mesh index within its group, the mesh + material, the
 /// bone names for skinning (empty if unskinned), the bind poses, the
-/// per-part LOD cull range (see `mesh_visibility_range`), and whether a ray
-/// stops at it (`SroResource::mesh_stops_rays`).
+/// per-part LOD cull range (see `mesh_visibility_range`), whether a ray stops at
+/// it (`SroResource::mesh_stops_rays`), and the light that came with it.
 type MeshPartBundle<M> = (
     u32,
     Mesh3d,
@@ -86,6 +87,7 @@ type MeshPartBundle<M> = (
     Option<Handle<SkinnedMeshInverseBindposes>>,
     (VisibilityRange, PartLod),
     bool,
+    Option<RoomLight>,
 );
 
 // Object-part distance LOD. Every object mesh part stops drawing past a distance
@@ -547,6 +549,7 @@ impl SpawnResource {
             bms_assets,
             material_set,
             material_set_path,
+            world.resource::<Assets<JMXVBMT>>().get(material_set),
             variants.zip(variant_sources.as_ref()),
             &bind_poses,
             has_skeleton,
@@ -759,26 +762,17 @@ impl SpawnResource {
                 None => entity,
             };
             bevy::log::debug!(
-                "effect mod on {name}: {} bone={:?} offset={:?} scale={}",
+                "effect mod on {name}: {} bone={:?} offset={:?}",
                 entry.path,
                 entry.bone,
-                entry.offset,
-                entry.scale
+                entry.offset
             );
             let spawned = world
                 .spawn((
                     crate::plugins::effects::EffectInstance { handle },
                     crate::plugins::effects::EffectPendingInit,
-                    // The ModData scale applies to the effect geometry only
-                    // (exe: wrapper+0xc0 → SetScale); the attach offset is
-                    // already in resource-local units and must stay unscaled.
-                    // Verified against world data (2026-07-30): cj_lamp01's
-                    // flame is authored at y=16.32 on a 19.95-unit lamp and
-                    // cj_weap_chimn's smoke at y=57.85 on the chimney top —
-                    // multiplying by the ubiquitous Float0=0.5 put the flame
-                    // mid-post and the smoke inside the roof.
-                    Transform::from_translation(entry.offset)
-                        .with_scale(bevy::math::Vec3::splat(entry.scale)),
+                    // Its size is that of the model it hangs on.
+                    Transform::from_translation(entry.offset),
                     Visibility::Inherited,
                     Name::from(format!("effect: {}", entry.path)),
                     ChildOf(anchor),
@@ -895,6 +889,7 @@ impl SpawnResource {
     fn prepare_mesh_groups<M: Material>(
         resource: &SroResource,
         bms_assets: &Assets<BmsAsset>,
+        materials: Option<&JMXVBMT>,
         bind_poses: &HashMap<String, Mat4>,
         use_skinning: bool,
         reverse_winding: bool,
@@ -951,6 +946,16 @@ impl SpawnResource {
                 };
 
                 let material: Handle<M> = material_for(&mesh.material);
+                // A two-sided part keeps the winding of its file: nothing culls
+                // it, and Bevy finds the side its normal points to from the
+                // winding and the placement (`winding_corrected_front_facing`),
+                // so that a mirror is already allowed for. With the triangles
+                // reversed as well, the normal pointed away from the viewer: the
+                // part was lit from behind, and a glossy one shone white.
+                let two_sided = materials
+                    .and_then(|set| set.material(&mesh.material))
+                    .is_some_and(SroMaterial::is_two_sided);
+                let reverse_winding = reverse_winding && !two_sided;
                 // Weak cache: resolve the cached id to a fresh strong handle;
                 // a dead id (last using entity despawned, asset freed) falls
                 // through to a rebuild. See `SroMeshes`.
@@ -1025,6 +1030,7 @@ impl SpawnResource {
                     bind_poses_handle,
                     mesh_visibility_range(mesh.bounding_box, lod),
                     resource.mesh_stops_rays.get(*i as usize) != Some(&false),
+                    mesh.room_light.clone().map(RoomLight),
                 ));
             }
             group_bundles.push((group_name, bundles));
@@ -1088,6 +1094,7 @@ impl SpawnResource {
                     inverse_bindposes,
                     visibility_range,
                     stops_rays,
+                    room_light,
                 ) in children
                 {
                     if bones.is_empty() {
@@ -1100,6 +1107,9 @@ impl SpawnResource {
                         ));
                         if !stops_rays {
                             part.insert(SeeThrough);
+                        }
+                        if let Some(room_light) = room_light {
+                            part.insert(room_light);
                         }
                         mesh_entities.insert(mesh_idx, part.id());
                     } else {
@@ -1266,9 +1276,10 @@ enum PreparedMeshGroups {
 }
 
 impl PreparedMeshGroups {
-    /// `variants` resolves the rim/sheen variants (built on demand, see
-    /// [`SroMaterialVariants`]); `None` only in apps without the client's
-    /// material plugins, where those resources fall back to the plain material.
+    /// `materials` is the loaded `material_set`. `variants` resolves the
+    /// rim/sheen variants (built on demand, see [`SroMaterialVariants`]);
+    /// `None` only in apps without the client's material plugins, where those
+    /// resources fall back to the plain material.
     #[allow(clippy::too_many_arguments)]
     fn prepare(
         asset_server: &AssetServer,
@@ -1276,6 +1287,7 @@ impl PreparedMeshGroups {
         bms_assets: &Assets<BmsAsset>,
         material_set: &Handle<JMXVBMT>,
         material_set_path: &AssetPath,
+        materials: Option<&JMXVBMT>,
         variants: Option<(&SroMaterialVariants, &VariantSources)>,
         bind_poses: &HashMap<String, Mat4>,
         use_skinning: bool,
@@ -1300,6 +1312,7 @@ impl PreparedMeshGroups {
                 Self::Standard(SpawnResource::prepare_mesh_groups(
                     resource,
                     bms_assets,
+                    materials,
                     bind_poses,
                     use_skinning,
                     reverse_winding,
@@ -1319,6 +1332,7 @@ impl PreparedMeshGroups {
                 Self::Sheen(SpawnResource::prepare_mesh_groups(
                     resource,
                     bms_assets,
+                    materials,
                     bind_poses,
                     use_skinning,
                     reverse_winding,
@@ -1334,6 +1348,7 @@ impl PreparedMeshGroups {
             Some((variants, sources)) if rim => Self::Rim(SpawnResource::prepare_mesh_groups(
                 resource,
                 bms_assets,
+                materials,
                 bind_poses,
                 use_skinning,
                 reverse_winding,
@@ -1348,6 +1363,7 @@ impl PreparedMeshGroups {
             _ => Self::Standard(SpawnResource::prepare_mesh_groups(
                 resource,
                 bms_assets,
+                materials,
                 bind_poses,
                 use_skinning,
                 reverse_winding,
@@ -1390,8 +1406,86 @@ impl PreparedMeshGroups {
 mod tests {
     use std::path::Path;
 
+    use bevy::utils::default;
+
     use super::*;
+    use crate::assets::bms::mesh::JMXVBMS;
+    use crate::assets::bms::vertex::VertexData;
     use crate::assets::bsr::bsr::PrimitiveAnimationEvent;
+
+    /// The triangles that a wall and a fence, which shows both its sides, are
+    /// built with under a placement that mirrors or not.
+    fn triangles_of_a_wall_and_a_fence(mirrored: bool) -> [Vec<usize>; 2] {
+        let material = |name: &str, flag| SroMaterial {
+            name: name.to_owned(),
+            flag,
+            ..default()
+        };
+        let materials = JMXVBMT {
+            materials: vec![material("wall", 0), material("Fence", 0x1)],
+            diffuse_textures: default(),
+        };
+        let mut parts = Assets::<BmsAsset>::default();
+        let mut part = |material: &str| {
+            parts.add(BmsAsset::from(JMXVBMS {
+                name: default(),
+                vertex_data: VertexData {
+                    vertices: Vec::new(),
+                    lightmap_path: None,
+                    new_vertex_data: None,
+                },
+                indices: vec![(0, 1, 2)],
+                bounding_box: (Vec3::ZERO, Vec3::ONE),
+                navmesh: None,
+                material: material.to_owned(),
+                bone_data: None,
+            }))
+        };
+        let resource = SroResource {
+            mesh: vec![part("wall"), part("fence")],
+            ..default()
+        };
+        let mut meshes = Assets::<Mesh>::default();
+        let groups = SpawnResource::prepare_mesh_groups::<StandardMaterial>(
+            &resource,
+            &parts,
+            Some(&materials),
+            &HashMap::new(),
+            false,
+            mirrored,
+            None,
+            &mut default(),
+            &mut default(),
+            &mut meshes,
+            &mut default(),
+            &PartLodContext {
+                lod: default(),
+                nature: false,
+                ceiling: 1000.0,
+            },
+            |_| default(),
+        );
+        let (_, parts) = &groups[0];
+        [&parts[0], &parts[1]].map(|(_, mesh, ..)| {
+            let mesh = meshes.get(&mesh.0).expect("just built");
+            mesh.indices().expect("an indexed mesh").iter().collect()
+        })
+    }
+
+    /// A mirror turns the triangles of a part round, or its front would be
+    /// culled. Of a two-sided part Bevy turns the normal instead.
+    #[test]
+    fn a_two_sided_part_keeps_its_triangles_in_a_mirror() {
+        let as_in_the_file = vec![0, 1, 2];
+        assert_eq!(
+            triangles_of_a_wall_and_a_fence(false),
+            [as_in_the_file.clone(), as_in_the_file.clone()]
+        );
+        assert_eq!(
+            triangles_of_a_wall_and_a_fence(true),
+            [vec![0, 2, 1], as_in_the_file]
+        );
+    }
 
     /// The crossfade `ObjectLodSettings::part_range` asks for only happens if
     /// the material's fragment entry runs the dither. bevy's own `pbr.wesl`

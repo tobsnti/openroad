@@ -867,7 +867,7 @@ enum ObjectCrossing {
 /// authored to meet, but not always to the unit: endpoints a few units apart
 /// still form one portal. 5 absorbs that slop while staying far below the
 /// length of any real outline edge, so unrelated edges never match.
-const SEAM_EPSILON: f32 = 5.0;
+pub const SEAM_EPSILON: f32 = 5.0;
 
 /// Whether the step `a`→`b` (object-local XZ) crosses the object edge
 /// `v0`→`v1` on the mover's own storey: the edge's world height *where the
@@ -914,7 +914,7 @@ fn probe_cells<'a>(
 /// encodes (a Global edge of one instance linked to a Global edge of another),
 /// recovered from geometry instead — which also covers the object↔terrain case
 /// `LinkEdge` has no entry for.
-fn edges_coincide(a: (Vec3, Vec3), b: (Vec3, Vec3)) -> bool {
+pub fn edges_coincide(a: (Vec3, Vec3), b: (Vec3, Vec3)) -> bool {
     let same = |p: Vec3, q: Vec3| p.distance_squared(q) <= SEAM_EPSILON * SEAM_EPSILON;
     (same(a.0, b.0) && same(a.1, b.1)) || (same(a.0, b.1) && same(a.1, b.0))
 }

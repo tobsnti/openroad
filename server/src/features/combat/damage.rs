@@ -26,11 +26,13 @@
 //! Not modelled yet: the target's part of the critical chance.
 
 use fastrand::Rng;
-use packets::agent::ingame::{DamageValue, HitEffect, SkillPartDamage, HIT_ARM_AVOIDED};
+use packets::agent::ingame::{
+    DamageValue, HitEffect, HitPosition, SkillPartDamage, HIT_ARM_AVOIDED, HIT_ARM_DOWN,
+};
 
 use crate::boosts::{Boosts, Imbue, Value};
 use crate::refdata::{AttackSkill, MonsterRef, RefData};
-use crate::store::Character;
+use crate::store::{Character, Position};
 use crate::values::{self, int_balance};
 
 /// The original's draws are `rand()`, 0 to 32767.
@@ -82,6 +84,19 @@ pub(crate) struct Guard {
     pub block: i32,
     /// The share of its damage that the hit keeps.
     pub taken: f32,
+    /// How the hit may knock it down ([`super::knockdown::fall`]).
+    pub falls: Option<Fall>,
+}
+
+/// What a hit that knocks down does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Fall {
+    /// The chance that it does ([`comes_up`]).
+    pub chance: i32,
+    /// Where the target slides to.
+    pub to: Position,
+    /// How long its model takes to recover.
+    pub recovers_ms: u32,
 }
 
 /// What `monster`, or a mount, sets against a hit with `skill` ([`guard`]).
@@ -98,6 +113,7 @@ pub(crate) fn monster_guard(monster: &MonsterRef, skill: &AttackSkill) -> Guard 
         defense,
         block: monster.block,
         taken: 1.0,
+        falls: None,
     }
 }
 
@@ -115,20 +131,20 @@ pub(crate) fn hitter(
     skill: &AttackSkill,
     refdata: &RefData,
 ) -> Hitter {
-    let stats = (c.strength, c.intellect);
+    let stats = values::stats(c, boosts);
     let v = values::of(c.level, stats, &c.masteries, &c.equipment, boosts, refdata);
     let chance = if skill.critical { v.critical } else { 0 };
     let (base, bonus, balance) = if skill.magical {
         (
             v.mag_attack,
             boosts.on(Value::MagDamage, 0.0),
-            int_balance(f32::from(c.intellect), c.max_level),
+            int_balance(f32::from(stats.1), c.max_level),
         )
     } else {
         (
             v.phy_base,
             boosts.on(Value::PhyDamage, refdata.passive_bonus(&c.skills)),
-            balance(f32::from(c.strength), c.max_level),
+            balance(f32::from(stats.0), c.max_level),
         )
     };
     let growth = skill
@@ -163,13 +179,14 @@ pub(crate) fn imbued(skill: &AttackSkill, imbue: Imbue) -> AttackSkill {
     }
 }
 
-/// A skill's counters for its criticals and its blocks ([`comes_up`]). Each
+/// A skill's counters for its criticals, its blocks and its falls ([`comes_up`]). Each
 /// starts at the chance the skill has when it first draws for it; that they
 /// start anew with each session is [S].
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Dice {
     critical: Option<i32>,
     block: Option<i32>,
+    fall: Option<i32>,
 }
 
 /// The hits of `skill` by `h` against `guard`, each taken off the target's
@@ -179,7 +196,9 @@ pub(crate) struct Dice {
 /// the target blocks is arm 2 alone and takes nothing off [V original server].
 /// The part of an `imbue` goes with its hit: a block stops both, and one amount
 /// tells both, of which the target takes what `takes` makes of it
-/// [F OpenVSRO, e404152d5].
+/// [F OpenVSRO, e404152d5]. A skill that brings states alone always lands, and takes
+/// nothing off [F OpenVSRO, e404152d5]. A hit that knocks the target down (arm 4) says
+/// where to, and those after it land on nothing [F OpenVSRO, e404152d5].
 pub(crate) fn roll(
     (h, guard): &(Hitter, Guard),
     imbue: Option<&(Hitter, Guard)>,
@@ -189,23 +208,32 @@ pub(crate) fn roll(
     dice: &mut Dice,
     rng: &mut Rng,
 ) -> (Vec<SkillPartDamage>, u32) {
+    let berserk = if h.berserk { DamageValue::BERSERK } else { 0 };
+    if skill.harmless.is_some() {
+        let kind = DamageValue::KIND_NORMAL | DamageValue::STATES_ALONE | berserk;
+        let value = DamageValue { kind, amount: 0 };
+        let hit = SkillPartDamage {
+            killing_blow: false,
+            effect: HitEffect::Damage { value, unknown: 0 },
+        };
+        return (vec![hit; usize::from(skill.hits)], 0);
+    }
     let nothing = |arm| SkillPartDamage {
         killing_blow: false,
         effect: HitEffect::NoPayload { arm },
     };
     let mut hits = Vec::new();
-    let mut dealt = 0;
+    let (mut dealt, mut fell) = (0, false);
     for _ in 0..skill.hits {
-        if *hp == 0 {
+        if *hp == 0 || fell {
             hits.push(nothing(8));
             continue;
         }
         let critical = comes_up(dice.critical.get_or_insert(h.critical), h.critical, rng);
         // The original draws the block after the critical, at the target's
         // chance over 1 plus a hundredth of one of the attacker's blue options
-        // [V original server], which does not exist here yet. Every attack here
-        // carries 'att', for which the original never skips the draw
-        // [V original server].
+        // [V original server], which does not exist here yet. With 'att' it never
+        // skips the draw [V original server].
         let block = guard.block;
         if block > 0 && comes_up(dice.block.get_or_insert(block), block, rng) {
             hits.push(nothing(HIT_ARM_AVOIDED));
@@ -218,18 +246,34 @@ pub(crate) fn roll(
         let amount = takes(amount);
         *hp = hp.saturating_sub(amount);
         dealt += amount;
-        let mut kind = if critical {
-            DamageValue::KIND_CRITICAL
-        } else {
-            DamageValue::KIND_NORMAL
-        };
-        if h.berserk {
-            kind |= DamageValue::BERSERK;
-        }
+        let kind = berserk
+            | if critical {
+                DamageValue::KIND_CRITICAL
+            } else {
+                DamageValue::KIND_NORMAL
+            };
         let value = DamageValue { kind, amount };
+        let thrown = guard
+            .falls
+            .filter(|Fall { chance, .. }| comes_up(dice.fall.get_or_insert(*chance), *chance, rng));
+        fell = thrown.is_some();
+        let effect = match thrown {
+            Some(Fall { to, .. }) => HitEffect::Displaced {
+                arm: HIT_ARM_DOWN,
+                value,
+                unknown: 0,
+                pos: HitPosition {
+                    region: to.region,
+                    x: to.x as i32,
+                    y: to.y as i32,
+                    z: to.z as i32,
+                },
+            },
+            None => HitEffect::Damage { value, unknown: 0 },
+        };
         hits.push(SkillPartDamage {
             killing_blow: *hp == 0,
-            effect: HitEffect::Damage { value, unknown: 0 },
+            effect,
         });
     }
     (hits, dealt)
@@ -275,7 +319,7 @@ pub(crate) fn guard(
     skill: &AttackSkill,
     refdata: &RefData,
 ) -> Guard {
-    let stats = (c.strength, c.intellect);
+    let stats = values::stats(c, boosts);
     let v = values::of(c.level, stats, &c.masteries, &c.equipment, boosts, refdata);
     let (absorption, defense, block) = if skill.magical {
         (v.mag_absorption, v.mag_defense, Value::MagBlock)
@@ -289,6 +333,7 @@ pub(crate) fn guard(
         defense,
         block: boosts.on(block, v.block as f32) as i32,
         taken: boosts.taken(skill.magical),
+        falls: None,
     }
 }
 
@@ -548,6 +593,37 @@ mod tests {
         }
     }
 
+    /// Who falls is hit no more by the same blow [F OpenVSRO, e404152d5].
+    #[test]
+    fn nothing_lands_after_a_fall() {
+        let skill = AttackSkill {
+            hits: 3,
+            ..AttackSkill::default()
+        };
+        let mut blow = sides(&IMBUED[0], (0.0, 0.0));
+        let to = Position {
+            region: 25000,
+            x: 999.0,
+            y: 0.0,
+            z: 1419.0,
+            heading: 0,
+        };
+        blow.1.falls = Some(Fall {
+            chance: 100,
+            to,
+            recovers_ms: 3000,
+        });
+        let (mut hp, mut dice) = (u32::MAX, Dice::default());
+        let mut rng = Rng::with_seed(7);
+        let whole = |amount| amount;
+        let (hits, _) = roll(&blow, None, &skill, whole, &mut hp, &mut dice, &mut rng);
+        let arm = |hit: &SkillPartDamage| match hit.effect {
+            HitEffect::Displaced { arm, .. } | HitEffect::NoPayload { arm } => arm,
+            _ => 0,
+        };
+        assert_eq!(hits.iter().map(arm).collect::<Vec<_>>(), [4, 8, 8]);
+    }
+
     /// The hits of a Yeoha (1943) and a Mangnyang (1933) in the captures, by
     /// the character they hit: its level and parry, its physical and magical
     /// defence as 0x303D truncated them, the monster, its skill's `'att'`
@@ -589,6 +665,7 @@ mod tests {
                     defense: whole + fraction,
                     block: 0,
                     taken: 1.0,
+                    falls: None,
                 };
                 let hits = (0..50_000).map(|_| hit(&h, &guard, false, &mut rng));
                 hits.collect()

@@ -52,9 +52,8 @@ pub struct Frozen(pub Timer);
 pub type IncapacitatedFilter = Or<(With<Stunned>, With<Frozen>)>;
 
 /// Fallback duration for status params that carry no duration argument
-/// (freeze & co.), and for buffs without a `'dura'` tag.
+/// (freeze & co.).
 const STATUS_FALLBACK_SECS: f32 = 5.0;
-const BUFF_FALLBACK_SECS: f32 = 10.0;
 
 /// One active self-buff on an entity, owning its aura effect wrappers.
 pub struct BuffInstance {
@@ -247,13 +246,11 @@ pub fn apply_self_buffs(
                         .find(|r| r.basic_group() == Some(swing.codename.as_str()))
                 })
             });
-        let is_buff = row.is_some_and(|r| r.column_68() == 3 && !r.target_required());
-        if !is_buff {
+        let buff = row.filter(|r| r.column_68() == 3 && !r.target_required());
+        let Some(buff) = buff else {
             continue;
-        }
-        let duration = row
-            .and_then(|r| r.duration_ms())
-            .map_or(BUFF_FALLBACK_SECS, buff_timer_secs);
+        };
+        let duration = buff_secs(buff);
 
         // re-cast of an active buff just refreshes its timer (only the
         // timer: an adopted 0xB0BD instance_id must survive the refresh)
@@ -361,6 +358,13 @@ fn buff_timer_secs(remaining_ms: u32) -> f32 {
     (remaining_ms as f32 / 1000.0).max(0.1)
 }
 
+/// How long a buff of `row` is shown if the server does not say it: for its `'dura'`, or,
+/// like a song, until the server ends it.
+fn buff_secs(row: &SkillDataRow) -> f32 {
+    row.duration_ms()
+        .map_or(PERMANENT_BUFF_SECS, buff_timer_secs)
+}
+
 /// 0xB0BD/0xB072/0x3206 — server-driven buff add, remove and remaining time
 /// (the join-time auto-buffs and every networked cast's authoritative buff
 /// state). Network adds also
@@ -434,14 +438,10 @@ pub fn apply_network_buffs(
             debug!("skills: buff add for unknown skill {skill_id}");
             return;
         };
-        // 0xB0BD carries no duration of its own, so: the server's remaining
-        // time when its 0x3206 arrived with the add, then skilldata's 'dura',
-        // else permanent-until-0xB072. NOT the 10s BUFF_FALLBACK — that would
-        // silently expire real permanent buffs.
+        // 0xB0BD carries no duration of its own, but its 0x3206 may have come with it.
         let duration = wire_remaining
             .remove(&instance_id)
-            .or_else(|| row.duration_ms())
-            .map_or(PERMANENT_BUFF_SECS, buff_timer_secs);
+            .map_or_else(|| buff_secs(row), buff_timer_secs);
         let mut codename = row.basic_group().unwrap_or(row.code_name()).to_string();
         if partner.is_some() {
             codename = format!("{codename} {instance_id}");
@@ -983,6 +983,18 @@ mod tests {
             columns[1] = id.to_string();
             (id, test_row(columns))
         }))
+    }
+
+    /// Most buffs have a `'dura'`; a bard's song has `'onff'`, the MP it runs on.
+    #[test]
+    fn a_song_is_shown_until_it_ends() {
+        let secs = |params: [&str; 3]| {
+            let mut columns = vec!["0".to_string(); 119];
+            columns[69..72].clone_from_slice(&params.map(str::to_string));
+            buff_secs(&test_row(columns))
+        };
+        assert_eq!(secs(["1685418593", "60000", "0"]), 60.0);
+        assert_eq!(secs(["1869506150", "5000", "63"]), PERMANENT_BUFF_SECS);
     }
 
     /// The levels of a skill are one buff to the board: it is the one the server

@@ -37,7 +37,7 @@ fn finds(world: &mut World, hero: SessionId, item: Item, apart: f32) -> (u32, Ve
 
 /// A worn Seal blade is shown on the ground with its plus and rarity 2, and goes
 /// into the first free slot as what it was. Hero's client is told it like an item
-/// of her record: no rent, ref 4052, plus 4, variance 0, 70 of its durability of
+/// of her record: no rent, ref 4052, plus 4, its variance, 70 of its durability of
 /// 79, no magic options and two empty lists.
 #[test]
 fn an_item_goes_into_the_first_free_slot() {
@@ -47,6 +47,7 @@ fn an_item_goes_into_the_first_free_slot() {
         serial: 77,
         wear: 9,
         plus: 4,
+        variance: 0x0102_0300,
         ..Item::one(30, RARE_BLADE)
     };
     let uid = fall(&mut world, Dropped::Item(blade), 974.0, 1419.0);
@@ -69,7 +70,7 @@ fn an_item_goes_into_the_first_free_slot() {
         rotation: 0,
     };
     let mut told = vec![1, 6, 14, 0, 0, 0, 0, 0xD4, 0x0F, 0, 0, 4];
-    told.extend([0; 8]);
+    told.extend([0, 3, 2, 1, 0, 0, 0, 0]);
     told.extend([70, 0, 0, 0, 0, 1, 0, 2, 0]);
     let picked_up = [
         (0x3016, uid.to_le_bytes().to_vec()),

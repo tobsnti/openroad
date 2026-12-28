@@ -16,11 +16,12 @@
 //! except that guild records need no itemdata resolver, so [`GuildData`] is a
 //! plain derive and [`GuildData::parse`] is all the staging that is required.
 //!
-//! Guild storage (0x7250/0xB250), guild chat and alliance/union live in their
-//! own docs and are not here.
+//! Guild storage (0x7250/0xB250), guild chat and unions
+//! ([`crate::agent::guild_union`]) are not here.
 
 use std::io::Read;
 
+use crate::agent::guild_union::{UnionGuild, UnionGuildChange, UnionLoss};
 use crate::Message;
 use byteorder::ReadBytesExt;
 use bytes::{BufMut, Bytes, BytesMut};
@@ -242,6 +243,16 @@ pub enum GuildUpdate {
         member_id: u32,
         change: GuildMemberChange,
     },
+    /// Another guild came into the union. The new one gets the whole union
+    /// (0x3102) instead.
+    #[sro_packet(value = 13)]
+    UnionJoined { guild: UnionGuild },
+    /// Another guild of the union is not what it was.
+    #[sro_packet(value = 14)]
+    UnionChanged { change: UnionGuildChange },
+    /// The guild that goes hears it too.
+    #[sro_packet(value = 18)]
+    UnionLost { loss: UnionLoss },
     /// The master set the rights of these members.
     #[sro_packet(value = 20)]
     Permissions {
@@ -252,8 +263,7 @@ pub enum GuildUpdate {
     /// the old one.
     #[sro_packet(value = 22)]
     Members { changes: GuildMembersChange },
-    /// Every other kind. Among them are 13, 14 and 18 for the union and 25 to
-    /// 31 for the guild war.
+    /// Every other kind. Among them are 25 to 31 for the guild war.
     #[sro_packet(other)]
     Other { kind: u8 },
 }

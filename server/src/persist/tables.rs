@@ -87,17 +87,21 @@ pub static ITEMS: Table = Table {
         "wear",
         "plus",
         "max_durability_cut",
+        "variance",
     ],
     unique: &["place", "owner", "slot"],
 };
 
 /// The places an item can be in: a character's inventory and avatar slots, an
-/// account's storage, a guild's, and the bag of a pet.
+/// account's storage, a guild's, the bag of a pet, the merchant of the consignment and
+/// the bag of a character's transport.
 const INVENTORY: u8 = 0;
 const AVATAR: u8 = 1;
 const STORAGE: u8 = 2;
 pub const GUILD_STORAGE: u8 = 3;
 pub const PET_BAG: u8 = 4;
+pub const CONSIGNMENT: u8 = 5;
+pub const TRANSPORT_BAG: u8 = 6;
 
 pub static ITEM_LOG: Table = Table {
     name: "item_log",
@@ -362,6 +366,7 @@ pub fn add_items(rows: &mut Rows, (place, owner): (u8, u32), items: &[Item]) {
             item.wear.into(),
             item.plus.into(),
             item.max_durability_cut.into(),
+            item.variance.into(),
         ];
         rows.add(&ITEMS, row);
     }
@@ -387,6 +392,7 @@ pub fn read_items(
             wear: row.take()?,
             plus: row.take()?,
             max_durability_cut: row.take()?,
+            variance: row.take()?,
         });
     }
     items.sort_unstable_by_key(|item| item.slot);

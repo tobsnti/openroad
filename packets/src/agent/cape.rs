@@ -57,8 +57,9 @@ pub enum CapeResponse {
 }
 
 /// Why a [`CapeRequest`] is refused, named after the text the original client
-/// shows. The original server gives `ON`, `OFF` or `CHANGE_TEAM`, by what was
-/// asked for and not by what is in its way.
+/// shows. The original server gives `JOB_STATE` to who wears a job suit, and else
+/// `ON`, `OFF` or `CHANGE_TEAM`, by what was asked for and not by what is in its
+/// way.
 pub mod cape_error {
     /// No cape can be put on now.
     pub const ON: u16 = 0x8006;
@@ -76,8 +77,12 @@ pub mod cape_error {
 
 /// The `kind` of a cape in [`OutfitChangeBegin`] and [`OutfitChangeCancel`].
 pub const OUTFIT_KIND_CAPE: u8 = 2;
-/// [`OutfitChangeBegin::outfit`] of a cape. That of a job suit is 2.
+/// The [`OutfitChangeCancel::kind`] of a job suit.
+pub const OUTFIT_KIND_SUIT: u8 = 0;
+/// [`OutfitChangeBegin::outfit`] of a cape.
 pub const OUTFIT_CAPE: u8 = 1;
+/// [`OutfitChangeBegin::outfit`] of a job suit.
+pub const OUTFIT_SUIT: u8 = 2;
 
 /// 0x3041 — server → client: the character `unique_id` begins to change its cape
 /// or its job suit, and is done in `seconds`. The original sends both with

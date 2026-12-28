@@ -6,11 +6,13 @@
 pub mod avatar;
 pub mod drop_item;
 pub mod model;
+pub mod out_of_reach;
 pub mod paperdoll;
 pub mod split;
 pub mod tooltip;
 pub mod ui;
 pub mod use_on_item;
+pub mod white_values;
 
 use std::time::Duration;
 

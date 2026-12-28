@@ -22,6 +22,7 @@ use packets::agent::inventory::{
     BUYBACK_SLOT_NONE,
 };
 
+use super::goods::is_for_a_sale;
 use crate::assets::textdata::shops::{ShopCurrency, ShopLayout};
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::npc_dialog::model::{NpcDialogState, OpenStore};
@@ -34,8 +35,9 @@ use crate::plugins::textdata::{ClientItemData, Tables};
 pub struct StoreState {
     pub session: Option<StoreSession>,
     /// What can be bought back, oldest first, at most [`BUYBACK_DEPTH`]: each
-    /// item as it was, since the server names only its place when it comes back.
-    pub buyback: Vec<InventoryItem>,
+    /// item as it was, since the server names only its place when it comes back,
+    /// and what each piece brought, which is what it costs then.
+    pub buyback: Vec<(InventoryItem, u64)>,
 }
 
 /// What the store window has under the cursor, for the shared item tooltip
@@ -98,6 +100,8 @@ pub enum StoreOp {
     Sell {
         slot: u8,
         quantity: u16,
+        /// For each piece.
+        paid: u64,
     },
 }
 
@@ -237,11 +241,18 @@ pub fn open_store(
             warn!("store: no shop data for {codename}");
             continue;
         };
+        let mut layout = layout.clone();
+        for tab in layout.pages.iter_mut().flat_map(|page| &mut page.tabs) {
+            tab.goods.retain(|good| {
+                let ref_id = tables.item_index.id(&good.item_codename);
+                !ref_id.is_some_and(|ref_id| is_for_a_sale(&tables.item_data, ref_id as u32))
+            });
+        }
         state.session = Some(StoreSession {
             npc: *npc,
             npc_id: network_id.0,
             title: display_name.map(|n| n.0.clone()).unwrap_or_default(),
-            layout: layout.clone(),
+            layout,
             tab: 0,
             page: 0,
         });
@@ -323,7 +334,12 @@ pub fn on_store_response(
                 }
             }
             op @ InventoryOperationResult::Sell { tail } => {
-                let Some(StoreOp::Sell { slot, quantity }) = pending.0.take() else {
+                let Some(StoreOp::Sell {
+                    slot,
+                    quantity,
+                    paid,
+                }) = pending.0.take()
+                else {
                     warn!("store: unsolicited 0xB034 sell ack");
                     continue;
                 };
@@ -343,7 +359,7 @@ pub fn on_store_response(
                 }
                 if let (Some(mut sold), Some((_, number))) = (sold, op.sold_buyback()) {
                     set_stack(Some(&mut sold), quantity);
-                    record_buyback(&mut store.buyback, number, sold);
+                    record_buyback(&mut store.buyback, number, (sold, paid));
                 }
             }
             InventoryOperationResult::BuyBack {
@@ -356,7 +372,7 @@ pub fn on_store_response(
                     warn!("store: bought back number {index}, which the list does not hold");
                     continue;
                 }
-                let mut item = store.buyback.remove(index);
+                let (mut item, _) = store.buyback.remove(index);
                 item.slot = *slot;
                 set_stack(Some(&mut item), *quantity);
                 for mut inventory in inventories.iter_mut() {
@@ -371,7 +387,11 @@ pub fn on_store_response(
 /// Put a sold stack at the end of the list; out of a full one the oldest goes
 /// first, as in the server's. The `number` of the sell ack only tells whether
 /// that one took it ([`BUYBACK_SLOT_NONE`] if not).
-fn record_buyback(list: &mut Vec<InventoryItem>, number: u8, sold: InventoryItem) {
+pub(super) fn record_buyback(
+    list: &mut Vec<(InventoryItem, u64)>,
+    number: u8,
+    sold: (InventoryItem, u64),
+) {
     if number == BUYBACK_SLOT_NONE {
         return;
     }
@@ -394,12 +414,63 @@ pub fn on_buyback_refused(
 
 #[cfg(test)]
 mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+
     use super::*;
+    use crate::assets::textdata::characterdata::CharacterData;
     use crate::assets::textdata::itemdata::ItemData;
+    use crate::assets::textdata::shops::ShopTable;
+    use crate::assets::textdata::test_row;
     use crate::plugins::error_text::refusals_told;
+    use crate::plugins::hud::inventory::model::InventoryState;
+    use crate::plugins::hud::store::ui::testing::store;
+    use crate::plugins::textdata::{ClientCharacterData, ClientItemIndex, ClientShops};
 
     const BLADE: u32 = 107;
     const POTION: u32 = 4;
+
+    #[test]
+    fn the_goods_of_a_sale_are_not_in_the_store_without_one() {
+        let good = |tid4: &str| {
+            let mut fields = vec![String::from("0"); 161];
+            for (column, value) in [(9, "3"), (10, "3"), (11, "8"), (12, tid4)] {
+                fields[column] = value.into();
+            }
+            test_row(fields)
+        };
+        let goods = ItemData([(1, good("1")), (2, good("2"))].into());
+        let ids = [("ITEM_SILK", 1), ("ITEM_SALE", 2)];
+        let ids = ids.map(|(code, id)| (code.to_owned(), id));
+        let mut trader = vec![String::from("0"); 105];
+        trader[2] = "NPC_CH_SPECIAL".into();
+        let traders = CharacterData([(3, test_row(trader))].into());
+        let stores = [(
+            "NPC_CH_SPECIAL".to_owned(),
+            store(&["ITEM_SILK", "ITEM_SALE"]),
+        )];
+        let mut world = World::new();
+        world.insert_resource(Tables {
+            character_data: ClientCharacterData::from_table(traders),
+            item_data: ClientItemData::from_data(goods),
+            item_index: ClientItemIndex::from_pairs(ids),
+            shops: ClientShops::from_table(ShopTable {
+                by_npc: stores.into(),
+                ..default()
+            }),
+            ..default()
+        });
+        world.init_resource::<StoreState>();
+        world.init_resource::<InventoryState>();
+        world.init_resource::<Messages<OpenStore>>();
+        let npc = world.spawn((CharacterRef(3), NetworkId(7))).id();
+        world.write_message(OpenStore { npc });
+
+        world.run_system_once(open_store).expect("the system runs");
+        let session = world.resource::<StoreState>().session.as_ref();
+        let goods = &session.expect("the store").layout.pages[0].tabs[0].goods;
+        let goods = goods.iter().map(|good| good.item_codename.as_str());
+        assert_eq!(goods.collect::<Vec<_>>(), ["ITEM_SILK"]);
+    }
 
     /// A blade of 42 durability that costs 198 gold to repair and 297 on top
     /// once it is broken, and a potion.
@@ -420,7 +491,7 @@ mod tests {
             for (column, value) in values {
                 columns[*column] = value.to_string();
             }
-            crate::assets::textdata::test_row(columns)
+            test_row(columns)
         };
         let rows = [
             (BLADE as i32, row(&of_the_blade)),
@@ -521,9 +592,9 @@ mod tests {
         let mut list = Vec::new();
         let numbers = [1, BUYBACK_SLOT_NONE, 2, 3, 4, 5, 5];
         for (slot, number) in (1..).zip(numbers) {
-            record_buyback(&mut list, number, blade(slot, 42));
+            record_buyback(&mut list, number, (blade(slot, 42), 99));
         }
-        let kept: Vec<u8> = list.iter().map(|sold| sold.slot).collect();
+        let kept: Vec<u8> = list.iter().map(|(sold, _)| sold.slot).collect();
         assert_eq!(kept, [3, 4, 5, 6, 7]);
     }
 
@@ -560,9 +631,14 @@ mod tests {
     #[test]
     fn what_was_sold_comes_back_as_it_was() {
         let mut app = app_with_bag(vec![Some(blade(13, 32)), Some(potions(14, 50))]);
-        for (slot, quantity, number) in [(13, 1, 1), (14, 30, 2)] {
+        for (slot, quantity, paid, number) in [(13, 1, 99, 1), (14, 30, 5, 2)] {
             let sale = InventoryOperationResult::sell(slot, quantity, 0xD7, number);
-            bag_after(&mut app, Some(StoreOp::Sell { slot, quantity }), sale);
+            let asked = StoreOp::Sell {
+                slot,
+                quantity,
+                paid,
+            };
+            bag_after(&mut app, Some(asked), sale);
         }
         let blade_back = InventoryOperationResult::BuyBack {
             slot: 15,
@@ -572,7 +648,7 @@ mod tests {
         let bag = bag_after(&mut app, None, blade_back);
         assert_eq!(bag, [None, Some(potions(14, 20)), Some(blade(15, 32))]);
         let list = |app: &App| app.world().resource::<StoreState>().buyback.clone();
-        assert_eq!(list(&app), [potions(14, 30)]);
+        assert_eq!(list(&app), [(potions(14, 30), 5)]);
         let potions_back = InventoryOperationResult::BuyBack {
             slot: 13,
             slot_buyback: 0,

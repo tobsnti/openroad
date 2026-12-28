@@ -21,7 +21,7 @@ const PLAN: BoxPlan = BoxPlan {
     title: (99.0, 12.0, 162.0, 14.0),
     title_text: ("UIIT_STT_GUILD_LEVEL_UP", "Guild promotion"),
     confirm: (98.0, 178.0, 76.0, 24.0),
-    cancel: (178.0, 178.0, 76.0, 24.0),
+    cancel: Some((178.0, 178.0, 76.0, 24.0)),
 };
 const GUILD: Area = (14.0, 45.0, 333.0, 15.0);
 /// From the left end of the guild's name, and from its right end.

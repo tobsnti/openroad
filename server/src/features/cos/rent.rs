@@ -60,9 +60,8 @@ const NOT_IN_BAG: u16 = 3;
 const NO_GRAB_PET: u16 = 0x18B8;
 
 /// Whether the item in `slot` has called a grab pet that is rented.
-fn may_extend(world: &World, uid: u32, _: u32, slot: u8) -> Result<(), u16> {
-    let player = world.player(uid).expect("who uses an item is a player");
-    if !(BAG_START..player.character.inventory_size).contains(&slot) {
+fn may_extend(world: &World, uid: u32, _: u32, slot: u32) -> Result<(), u16> {
+    if !in_bag(world, uid, slot) {
         return Err(NOT_IN_BAG);
     }
     let pet = summoner(world, uid, slot);
@@ -76,13 +75,13 @@ fn may_extend(world: &World, uid: u32, _: u32, slot: u8) -> Result<(), u16> {
 
 /// The item `ref_id` makes the rent of the pet of the item in `slot` longer. One that is
 /// over runs from now on.
-fn extend(world: &mut World, uid: u32, ref_id: u32, slot: u8) {
+fn extend(world: &mut World, uid: u32, ref_id: u32, slot: u32) {
     let more = seconds(world, ref_id).unwrap_or(0);
     let summoner = summoner(world, uid, slot).expect("it was asked for");
     let pet = stored_mut(world, summoner.serial);
     pet.ends = pet.ends.map(|ends| ends.max(unix_now()) + more);
     let update = InventoryItemUpdate {
-        slot,
+        slot: summoner.slot,
         mask: InventoryItemUpdate::COS_STATE | InventoryItemUpdate::DURATION,
         cos_state: Some(pet.state()),
         duration_seconds: pet.rent_left(),
@@ -91,7 +90,14 @@ fn extend(world: &mut World, uid: u32, ref_id: u32, slot: u8) {
     tell(world, uid, Packet::InventoryItemUpdate(update));
 }
 
-fn summoner(world: &World, uid: u32, slot: u8) -> Option<Item> {
+/// Whether the bag of the character `uid` has a slot `slot`.
+pub(super) fn in_bag(world: &World, uid: u32, slot: u32) -> bool {
+    let player = world.player(uid).expect("who uses an item is a player");
+    (BAG_START.into()..player.character.inventory_size.into()).contains(&slot)
+}
+
+/// What lies in `slot` of the bag of the character `uid`.
+pub(super) fn summoner(world: &World, uid: u32, slot: u32) -> Option<Item> {
     let mut bag = world.player(uid)?.character.bag.iter();
-    bag.find(|item| item.slot == slot).copied()
+    bag.find(|item| u32::from(item.slot) == slot).copied()
 }

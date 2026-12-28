@@ -43,9 +43,10 @@ offset of 0 means the section is absent.
 ## VertexBuffer
 
 At `VertexOffset`: a `u32` count, then that many vertices. The record shape is
-selected by `VertexFlag` — the `0x400` bit adds a second UV set. Each vertex
-carries position, normal and texture coordinates; see `bms/vertex.rs` for the
-exact ordering, which is what the loader actually reads.
+selected by `VertexFlag` — the `0x400` bit adds a second UV set and, after the
+vertices, the path of the lightmap it belongs to. Each vertex carries position,
+normal and texture coordinates; see `bms/vertex.rs` for the exact ordering,
+which is what the loader actually reads.
 
 ## SkinningData
 

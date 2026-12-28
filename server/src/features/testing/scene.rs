@@ -31,6 +31,7 @@ pub(crate) fn itemdata() -> RefData {
         let type_ids = [(9, a), (10, b), (11, c), (12, d)];
         let rest = [
             (1, &*id),
+            (13, "60000"),
             (16, can_trade),
             (63, durability),
             (64, durability),

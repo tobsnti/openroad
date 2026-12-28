@@ -27,6 +27,7 @@ use crate::plugins::config::nameplates::NameplateColors;
 use crate::plugins::cos::CosOwner;
 use crate::plugins::cursor::interactions::entity_select::{HoveredEntity, SelectedEntity};
 use crate::plugins::hud::chat::model::ChatState;
+use crate::plugins::hud::head::Head;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::world_anchor::{move_ui_node, spawn_world_anchor_root, WorldAnchorRoot};
 use crate::plugins::net::entities::{
@@ -41,10 +42,8 @@ use packets::agent::spawn_reader::GuildTag;
 
 /// Pooled nameplate nodes; labels beyond this many on screen at once are dropped.
 const POOL_SIZE: usize = 96;
-/// Height above an entity's origin (its feet) to anchor the label, in render
-/// units. The follow camera targets height 20 (`CAMERA_TARGET_HEIGHT` in
-/// `camera.rs`), so a head sits a little above that — tune visually.
-pub(super) const HEAD_OFFSET: f32 = 23.0;
+/// How far over the top of a character its name hangs, in world units. **Ours**.
+pub(super) const NAME_GAP: f32 = 5.0;
 /// Label anchor above a ground item (a small pile, not a standing body).
 const ITEM_OFFSET: f32 = 8.0;
 /// Labels farther than this from the camera are hidden.
@@ -227,20 +226,21 @@ fn drop_item_names_held(
             .is_some_and(|k| keys.pressed(k))
 }
 
-/// The guild over a head, `[Guild]` or `[Guild * Nickname]`, and its colour
-/// [F OpenVSRO, e404152d5].
-fn guild_line(
-    tag: &GuildTag,
-    own_guild: Option<&str>,
-    colors: &NameplateColors,
-) -> (String, Color) {
+/// The guild over a head, `[Guild]` or `[Guild * Nickname]`, and its colour, which says
+/// whether it is that of the player or one of its union [F OpenVSRO, e404152d5].
+fn guild_line(tag: &GuildTag, roster: &GuildRoster, colors: &NameplateColors) -> (String, Color) {
     let line = match tag.granted_nick.as_str() {
         "" => format!("[{}]", tag.name),
         nickname => format!("[{} * {nickname}]", tag.name),
     };
-    let color = match own_guild {
-        Some(own) if own == tag.name => colors.own_guild,
-        _ => colors.guild,
+    let own_guild = roster.data.as_ref().map(|guild| &guild.name);
+    let mut allies = roster.union.iter().flat_map(|union| &union.guilds);
+    let color = if own_guild == Some(&tag.name) {
+        colors.own_guild
+    } else if allies.any(|guild| guild.name == tag.name) {
+        colors.allied_guild
+    } else {
+        colors.guild
     };
     (line, color)
 }
@@ -388,8 +388,7 @@ pub fn update_nameplates(
     camera: Query<(&Camera, &GlobalTransform), With<PlayerCamera>>,
     remotes: Query<(
         Entity,
-        &GlobalTransform,
-        &Transform,
+        Head,
         &DisplayName,
         &RemoteEntity,
         Has<UniqueMonster>,
@@ -399,7 +398,7 @@ pub fn update_nameplates(
         Option<&DropRarity>,
         Has<SealDrop>,
     )>,
-    local: Query<(Entity, &GlobalTransform, &DisplayName), With<Player>>,
+    local: Query<(Entity, Head, &DisplayName), With<Player>>,
     // The mount the local player is sitting on, so it can be skipped below.
     rider: Query<&crate::plugins::cos::RiderOf, With<Player>>,
     mut lines: NameplateLines,
@@ -428,10 +427,6 @@ pub fn update_nameplates(
     };
     let cam_pos = cam_gt.translation();
     let viewport = camera.logical_viewport_size().unwrap_or(Vec2::ZERO);
-
-    // Head anchor above the feet, tracking the model scale (giants & co.).
-    let head =
-        |gt: &GlobalTransform, scale_y: f32| gt.translation() + Vec3::Y * HEAD_OFFSET * scale_y;
 
     // World head point → viewport px, or None if too far, behind the camera, or
     // off-screen.
@@ -502,17 +497,14 @@ pub fn update_nameplates(
     // camera. Skipped before projection so it doesn't consume a pool slot.
     let ridden = rider.single().ok().map(|rider| rider.0);
 
-    let own_guild = input.roster.data.as_ref().map(|guild| &*guild.name);
     let guild_over = |tag: Option<&GuildTag>| {
         let tag = tag.filter(|_| show_guild);
-        tag.map(|tag| guild_line(tag, own_guild, &colors))
+        tag.map(|tag| guild_line(tag, &input.roster, &colors))
             .unwrap_or_default()
     };
 
     let mut visible: Vec<Label> = Vec::new();
-    for (entity, gt, transform, name, kind, unique, guild, stall, cos_owner, drop, seal) in
-        remotes.iter()
-    {
+    for (entity, head, name, kind, unique, guild, stall, cos_owner, drop, seal) in remotes.iter() {
         if Some(entity) == ridden {
             continue;
         }
@@ -528,9 +520,9 @@ pub fn update_nameplates(
             if !show_dropped_items && hovered.0 != Some(entity) {
                 continue;
             }
-            gt.translation() + Vec3::Y * ITEM_OFFSET
+            head.feet.translation() + Vec3::Y * ITEM_OFFSET
         } else {
-            head(gt, transform.scale.y)
+            head.over(NAME_GAP)
         };
         let Some(at) = project(world) else {
             continue;
@@ -557,14 +549,14 @@ pub fn update_nameplates(
         }
     }
     // our own character's plate, if there's still room (never a hover target)
-    if let (true, Ok((entity, gt, name))) = (visible.len() < POOL_SIZE, local.single()) {
+    if let (true, Ok((entity, head, name))) = (visible.len() < POOL_SIZE, local.single()) {
         let guild = guild_over(input.roster.tag(&name.0).as_ref());
         let name = if toggle_on(&options, OPT_OWN_NAME) {
             name.0.clone()
         } else {
             String::new()
         };
-        let world = head(gt, 1.0);
+        let world = head.over(NAME_GAP);
         let at = project(world).filter(|_| !(name.is_empty() && guild.0.is_empty()));
         if let Some(at) = at.filter(|_| !occluded(entity, world)) {
             visible.push(Label {
@@ -664,8 +656,12 @@ pub fn apply_nameplate_colors(
 
 #[cfg(test)]
 mod tests {
+    use packets::agent::guild_union::UnionData;
+
     use super::*;
     use crate::plugins::config::nameplates::NameplateSettings;
+    use crate::plugins::hud::community::guild::test::record;
+    use crate::plugins::net::guild::union::tests::guild;
 
     fn pressed(key: KeyCode) -> ButtonInput<KeyCode> {
         let mut input = ButtonInput::default();
@@ -763,22 +759,35 @@ mod tests {
     }
 
     #[test]
-    fn a_guild_shows_its_nickname_and_whether_it_is_the_own_one() {
+    fn a_guild_shows_its_nickname_and_whose_it_is() {
         let colors = NameplateColors::default();
-        let tag = |granted_nick: &str| GuildTag {
-            name: "Dawn".to_string(),
-            granted_nick: granted_nick.to_string(),
-        };
-        let line = |nick, own| guild_line(&tag(nick), own, &colors);
-        assert_eq!(line("", None), ("[Dawn]".to_string(), colors.guild));
-        assert_eq!(
-            line("Smith", Some("Dusk")),
-            ("[Dawn * Smith]".to_string(), colors.guild)
-        );
-        assert_eq!(
-            line("", Some("Dawn")),
-            ("[Dawn]".to_string(), colors.own_guild)
-        );
+        let mut roster = GuildRoster::default();
+        roster.data = Some(record());
+        roster.union = Some(UnionData {
+            union_id: 7,
+            crest: 0,
+            master_guild: 7,
+            guilds: vec![guild(7, "Roadmen", 3), guild(8, "Dawn", 2)],
+        });
+        for (roster, name, nickname, line, color) in [
+            (&GuildRoster::default(), "Dawn", "", "[Dawn]", colors.guild),
+            (&roster, "Roadmen", "", "[Roadmen]", colors.own_guild),
+            (
+                &roster,
+                "Dawn",
+                "Smith",
+                "[Dawn * Smith]",
+                colors.allied_guild,
+            ),
+            (&roster, "Dusk", "", "[Dusk]", colors.guild),
+        ] {
+            let tag = GuildTag {
+                name: name.to_string(),
+                granted_nick: nickname.to_string(),
+            };
+            let shown = guild_line(&tag, roster, &colors);
+            assert_eq!(shown, (line.to_string(), color));
+        }
     }
 
     /// A stall whose title is empty (or blank) adds no line at all — an empty

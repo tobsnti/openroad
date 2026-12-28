@@ -1,7 +1,7 @@
 //! NPCs and gate buildings: where they stand, what their models offer and the
 //! record that shows each to a client. How a click on one is answered is not
 //! here but with the requests (`features/npc/`). Of an item on the ground, what
-//! it is and its record are here, too.
+//! it is, where it lands and its record are here, too.
 //!
 //! NPCs stand where the user's data puts them: the server places one per NPC
 //! row of `npcpos.txt` when it starts. The vSRO server does the same; every NPC
@@ -22,6 +22,9 @@
 //! a teleporter (`teleportdata.txt`), whose row gives it its services
 //! ([`services`]).
 
+use std::f32::consts::TAU;
+use std::ops::RangeInclusive;
+
 use packets::agent::character_data::EntityState;
 use packets::agent::entity_spawn::{Interaction, SpawnKind, SpawnedEntity};
 use sro_textdata::itemdata::ItemDataRow;
@@ -30,6 +33,8 @@ use sro_textdata::teleport::TeleportTable;
 use crate::refdata::RefData;
 use crate::sight;
 use crate::store::{Item, Position};
+use crate::tick::STEPS_PER_SECOND;
+use crate::world::World;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Npc {
@@ -84,31 +89,104 @@ pub struct GroundItem {
     pub decays: u64,
 }
 
+/// How many steps an item is kept for its owner: 30 s [F OpenVSRO, 3fd41c714].
+/// The vSRO server told the end of it 29.85 to 30.14 s after the drop, 2129
+/// times [V capture, peer vSRO].
+const KEPT: u64 = 30 * STEPS_PER_SECOND;
+
+/// How far from `dropper`, a monster or a character, lands what it drops
+/// [F OpenVSRO, e404152d5], unless a wall is nearer ([`near`]). Of 1,524 drops
+/// of the vSRO server 1,501 lay so far away, and 23 before a wall
+/// [V capture, peer vSRO].
+fn scatter(world: &World, dropper: u32) -> RangeInclusive<f32> {
+    let monster = world.monster(dropper);
+    match monster.map(|monster| monster.data.rarity & 0xf) {
+        Some(3 | 8) => 10.0..=30.0,
+        Some(4) => 10.0..=40.0,
+        Some(5) => 20.0..=100.0,
+        _ => 8.0..=20.0,
+    }
+}
+
+/// `dropper`, which is at `from`, drops `what`, and the clients that see where
+/// it lands are shown it. It is kept for the player `jid`, if there is one.
+pub(crate) fn lay(
+    world: &mut World,
+    what: Dropped,
+    dropper: u32,
+    from: Position,
+    jid: Option<u32>,
+) {
+    let now = world.steps();
+    let decay_ms = world.refdata().decay_ms(what.ref_id());
+    let until = now + KEPT;
+    let scatter = scatter(world, dropper);
+    let item = GroundItem {
+        what,
+        position: near(world, from, scatter),
+        owner: jid.map(|jid| Owner { jid, until }),
+        dropper,
+        decays: now + u64::from(decay_ms) * STEPS_PER_SECOND / 1000,
+    };
+    let uid = world.place_ground_item(item);
+    sight::item_dropped(world, uid);
+}
+
+/// A place on the ground as far as `scatter` says from `at`, in any direction
+/// and with any heading, or before the first wall on the way there.
+fn near(world: &mut World, at: Position, scatter: RangeInclusive<f32>) -> Position {
+    let chance = world.chance();
+    let (angle, roll) = (chance.f32() * TAU, chance.f32());
+    let heading = chance.u16(..);
+    let distance = scatter.start() + roll * (scatter.end() - scatter.start());
+    let place = world.refdata().ground.beside(at, angle, distance);
+    Position {
+        heading,
+        ..place.unwrap_or_else(|stop| stop)
+    }
+}
+
 /// The towns, as the code names of their NPCs begin after `NPC_`.
 const TOWNS: [&str; 7] = ["CH", "WC", "KT", "EU", "CA", "SD_M_AREA", "SD_T_AREA"];
 
 /// What an NPC of a town offers by its trade, which its code name has next: the
-/// smiths repair, the stables keep animals, and the guilds are founded at the
-/// last [F OpenVSRO, e404152d5].
-const TRADES: [(&str, &[u8]); 4] = [
+/// smiths repair, the stables keep animals, the guilds are founded at the
+/// fourth, and the others are masters of the traders (0x14), the thieves and the
+/// hunters [F OpenVSRO, e404152d5].
+const TRADES: [(&str, &[u8]); 11] = [
     ("SMITH", &[0x04, 0x20]),
     ("ARMOR", &[0x04]),
-    ("HORSE", &[STORE, 0x0B]),
+    ("HORSE", &[STORE, STABLE]),
     ("GUILD", &[STORE, 0x0F]),
+    ("DOCTOR", &[0x14]),
+    ("DESIGNER", &[0x14]),
+    ("MERCHANT", &[0x14]),
+    ("THIEF", &[0x15]),
+    ("GENARAL_SW", &[0x16]),
+    ("MINISTER", &[0x16]),
+    ("HUNTER", &[0x16]),
 ];
 
 /// Who founds the guilds in Jangan. The general of this name in Donwhang does
 /// not.
 const GUILDS_IN_JANGAN: &str = "NPC_CH_GENARAL_SP";
 
+/// The master of the thieves in their den. `NPC_TD_THIEF_BUY` and `_A` to `_D`
+/// beside it are none.
+const THIEVES_IN_THE_DEN: &str = "NPC_TD_THIEF_SELL";
+
 /// The guides, 2031 and 19497 in the user's data [V original server].
 const GUIDES: [&str; 2] = ["NPC_CH_SOLDIER_EM1", "NPC_EU_ADVICE3"];
 
-/// The options of a store, of a talk, of a warehouse and of a guide.
+/// The options of a store, of a talk, of a warehouse, of a stable, of the trade
+/// between the towns, of a guide and of the consignment.
 const STORE: u8 = 0x01;
 pub(crate) const TALK: u8 = 0x02;
 const WAREHOUSE: u8 = 0x03;
+pub(crate) const STABLE: u8 = 0x0B;
+pub(crate) const TRADE: u8 = 0x0C;
 const GUIDE: u8 = 0x1E;
+pub(crate) const CONSIGNMENT: u8 = 0x23;
 
 /// The NPCs a vSRO server's records give a talk [V capture, peer vSRO] while
 /// this one has no quest of theirs yet.
@@ -120,18 +198,24 @@ const TALKERS: [u32; 7] = [2003, 2004, 2005, 2008, 2009, 2021, 3861];
 /// teleport point it owns ([`services`]) [F OpenVSRO, e404152d5]. All ten NPCs of
 /// the captures have just that [V capture, peer vSRO].
 ///
-/// Who sells trade goods, a `SPECIAL` by name, opens no store here, for there is
-/// no trade yet. What the original adds for the jobs, the fortresses and the
-/// arena is left out, too.
+/// The keepers of the warehouses have the consignment here. The original gives it
+/// to a merchant of its own, Juel, who has neither a model nor a place in the
+/// user's data.
+///
+/// Who sells trade goods is a `SPECIAL` by name. What the original adds for the
+/// buyers of robbed goods, the fortresses and the arena is left out.
 pub(crate) fn options(refdata: &RefData, ref_id: u32) -> Vec<u8> {
     let name = refdata.code_name(ref_id).unwrap_or_default();
     let mut options = services(refdata.teleports(), ref_id);
     options.extend(by_trade(name));
-    if refdata.has_store(ref_id) && !name.contains("SPECIAL") {
+    if refdata.has_store(ref_id) {
         options.push(STORE);
     }
+    if name.contains("SPECIAL") {
+        options.push(TRADE);
+    }
     if name.contains("WAREHOUSE") {
-        options.extend([STORE, WAREHOUSE]);
+        options.extend([STORE, WAREHOUSE, CONSIGNMENT]);
     }
     if GUIDES.iter().any(|guide| name.contains(guide)) {
         options.push(GUIDE);
@@ -154,6 +238,7 @@ fn by_trade(name: &str) -> &'static [u8] {
     };
     let trade = match name {
         GUILDS_IN_JANGAN => "GUILD",
+        THIEVES_IN_THE_DEN => "THIEF",
         _ => TOWNS.iter().find_map(after).unwrap_or_default(),
     };
     let its = TRADES.iter().find(|(start, _)| trade.starts_with(start));

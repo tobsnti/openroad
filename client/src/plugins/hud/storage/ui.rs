@@ -35,9 +35,7 @@ use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
 use crate::plugins::hud::storage::gold::{spawn_gold_row, GoldModal, GoldModalRoot, GoldMove};
-use crate::plugins::hud::storage::model::{
-    StorageHoveredItem, StorageState, STORAGE_SLOTS_PER_PAGE,
-};
+use crate::plugins::hud::storage::model::{HoverTeller, StorageState, STORAGE_SLOTS_PER_PAGE};
 use crate::plugins::hud::store::ui::{prompt_at_storage, QuantityModal};
 use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
@@ -441,7 +439,7 @@ pub fn track_storage_hover(
     cells: Query<(&StorageSlotCell, &Hovered)>,
     carry: Res<StorageCarry>,
     inv_state: Res<InventoryState>,
-    mut hovered: ResMut<StorageHoveredItem>,
+    mut tooltip: HoverTeller,
 ) {
     let carrying = carry.0.is_some() || inv_state.drag.is_some();
     let item = (!carrying)
@@ -452,9 +450,7 @@ pub fn track_storage_hover(
                 .and_then(|(cell, _)| state.items.get(wire_slot(&state, cell.cell)))
         })
         .flatten();
-    if hovered.0.as_ref() != item {
-        hovered.0 = item.cloned();
-    }
+    tooltip.tell(item);
 }
 
 /// Press on a storage cell: begin the storage carry (a ghost sticks to the

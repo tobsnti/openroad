@@ -25,6 +25,9 @@
 //!   A `CIFStretchWnd` has art for six: its top and its bottom are the left
 //!   and the right side, a quarter turned
 //!   [F OpenVSRO, e404152d5: `CIFStretchWnd::LoadFrameTextures`].
+//!   A `CIFBarWnd` has three in a row: `left` and `right`, as wide as their
+//!   art, and `mid` between them. Its text is in the middle, whatever the
+//!   data says [F OpenVSRO, e404152d5: `CIFBarWnd::OnCreate`].
 //! - **Tiles.** `CIFNormalTile` repeats its art instead of stretching it.
 //! - **Buttons.** A `CIFButton` gets its state images, found next to its
 //!   base image by name ending ([`crate::skin`]).
@@ -54,7 +57,7 @@ use std::collections::HashMap;
 
 use bevy::prelude::*;
 use sro_layout::resinfo::{Element, InterfaceText, Section, Value};
-use sro_layout::tree::{self, CtlKey, LayoutNode};
+use sro_layout::tree::{self, CtlKey, IRect, LayoutNode};
 
 use crate::loader::InterfaceTextAsset;
 use crate::node::{abs_node, quarter_turned, text_px};
@@ -162,7 +165,7 @@ pub enum Art {
         path: String,
         tiled: bool,
     },
-    /// An 8-piece frame: `{prefix}left_up.ddj` … `{prefix}right_down.ddj`.
+    /// A frame of 8 pieces, `{prefix}left_up.ddj` … `{prefix}right_down.ddj`, or a strip of 3.
     Frame {
         prefix: String,
     },
@@ -195,6 +198,11 @@ const STRETCH_PIECES: [&str; 8] = [
 /// The places of the top and the bottom among the 8.
 const LYING: [usize; 2] = [1, 6];
 
+/// A strip: the header or a row of a list.
+const BAR_CLASS: &str = "CIFBarWnd";
+/// How far the text of a strip stays from its ends.
+const BAR_MARGIN: i32 = 5;
+
 /// A resinfo `DDJ` value as an asset path: the data spells paths with
 /// (doubled) backslashes and relative to the Media root.
 pub fn media_path(ddj: &str) -> String {
@@ -206,6 +214,12 @@ pub fn art_of(element: &Element) -> Art {
     node_art(&LayoutNode::from_element(element))
 }
 
+/// Whether the control is of this class of the resinfo files. A `.2dt` has the
+/// class of the later generation in its place, `CNIFButton` for `CIFButton`.
+fn is_a(node: &LayoutNode, class: &str) -> bool {
+    node.class == class || node.class.strip_prefix("CN") == class.strip_prefix('C')
+}
+
 fn node_art(node: &LayoutNode) -> Art {
     match &node.art {
         tree::Art::None => Art::None,
@@ -214,7 +228,7 @@ fn node_art(node: &LayoutNode) -> Art {
         },
         tree::Art::Image(path) => Art::Image {
             path: media_path(path),
-            tiled: matches!(node.class.as_str(), "CIFNormalTile" | "CNIFNormalTile"),
+            tiled: is_a(node, "CIFNormalTile"),
         },
     }
 }
@@ -350,9 +364,16 @@ pub fn spawn_node(
     // data leaves `Text` empty, because that is the control a window fills
     // with a live value (a counter, a name).
     let is_label = art == Art::None;
-    let is_frame = matches!(art, Art::Frame { .. });
+    let is_bar = node.class == BAR_CLASS;
+    let is_frame = matches!(art, Art::Frame { .. }) && !is_bar;
     match art {
         Art::None => {}
+        Art::Image { path, .. } if is_a(node, "CIFBarWnd") => {
+            let stem = path.trim_end_matches("left.ddj");
+            let pieces =
+                ["left", "mid", "right"].map(|p| asset_server.load(format!("{stem}{p}.ddj")));
+            entity.with_children(|bar| spawn_bar(bar, pieces));
+        }
         Art::Image { path, tiled } => {
             let image_mode = if tiled {
                 NodeImageMode::Tiled {
@@ -371,7 +392,7 @@ pub fn spawn_node(
                 visual_box: VisualBox::BorderBox,
                 ..default()
             });
-            if node.class == "CIFButton" {
+            if is_a(node, "CIFButton") {
                 if let Some(style) = ImageButtonStyle::from_base(asset_server, &path, image.clone())
                 {
                     entity.insert(style);
@@ -387,8 +408,35 @@ pub fn spawn_node(
                 });
             }
         }
+        Art::Frame { prefix } if is_bar => {
+            let pieces = [
+                ("left", NodeImageMode::Auto, 0.0),
+                ("mid", NodeImageMode::Stretch, 1.0),
+                ("right", NodeImageMode::Auto, 0.0),
+            ];
+            let plate = (abs_node((0.0, 0.0, rect.2, rect.3), s), Pickable::IGNORE);
+            entity.with_children(|bar| {
+                bar.spawn(plate).with_children(|plate| {
+                    for (piece, image_mode, flex_grow) in pieces {
+                        plate.spawn((
+                            Node {
+                                height: Val::Percent(100.0),
+                                flex_grow,
+                                ..default()
+                            },
+                            ImageNode {
+                                image: asset_server.load(format!("{prefix}{piece}.ddj")),
+                                image_mode,
+                                ..default()
+                            },
+                            Pickable::IGNORE,
+                        ));
+                    }
+                });
+            });
+        }
         Art::Frame { prefix } => {
-            let turns_sides = node.class == "CIFStretchWnd";
+            let turns_sides = is_a(node, "CIFStretchWnd");
             let pieces = if turns_sides {
                 STRETCH_PIECES
             } else {
@@ -425,16 +473,25 @@ pub fn spawn_node(
                 .id(),
         );
         let mut ui = abs_node(rect, s);
-        let margins = node.client_rect;
+        let (margins, halign, valign) = if is_bar {
+            let sides = IRect {
+                x: BAR_MARGIN,
+                w: BAR_MARGIN,
+                ..default()
+            };
+            (sides, 1, 1)
+        } else {
+            (node.client_rect, node.halign, node.valign)
+        };
         let [left, top, right, bottom] =
             [margins.x, margins.y, margins.w, margins.h].map(|margin| Val::Px(margin as f32 * s));
         ui.padding = UiRect::new(left, right, top, bottom);
-        ui.justify_content = match align_arm("HAlign", node.halign) {
+        ui.justify_content = match align_arm("HAlign", halign) {
             1 => JustifyContent::Center,
             2 => JustifyContent::FlexEnd,
             _ => JustifyContent::FlexStart,
         };
-        ui.align_items = match align_arm("VAlign", node.valign) {
+        ui.align_items = match align_arm("VAlign", valign) {
             1 => AlignItems::Center,
             2 => AlignItems::FlexEnd,
             _ => AlignItems::FlexStart,
@@ -442,6 +499,38 @@ pub fn spawn_node(
         entity.insert(ui);
     }
     (entity.id(), text_entity)
+}
+
+/// A bar over its whole parent: the caps are as wide as their art asks for at that height, and the
+/// middle takes the rest.
+fn spawn_bar(parent: &mut ChildSpawnerCommands, [left, mid, right]: [Handle<Image>; 3]) {
+    let whole = Node {
+        position_type: PositionType::Absolute,
+        width: Val::Percent(100.0),
+        height: Val::Percent(100.0),
+        ..default()
+    };
+    parent
+        .spawn((whole, Pickable::IGNORE))
+        .with_children(|bar| {
+            for (image, image_mode, flex_grow) in [
+                (left, NodeImageMode::Auto, 0.0),
+                (mid, NodeImageMode::Stretch, 1.0),
+                (right, NodeImageMode::Auto, 0.0),
+            ] {
+                let node = Node {
+                    height: Val::Percent(100.0),
+                    flex_grow,
+                    ..default()
+                };
+                let art = ImageNode {
+                    image,
+                    image_mode,
+                    ..default()
+                };
+                bar.spawn((node, art, Pickable::IGNORE));
+            }
+        });
 }
 
 fn scaled_font_size(size: &bevy::text::FontSize, s: f32) -> bevy::text::FontSize {
@@ -744,6 +833,20 @@ mod test {
             art_of(control(section, "GDR_TILE").unwrap()),
             Art::Image { tiled: true, .. }
         ));
+    }
+
+    #[test]
+    fn a_2dt_has_another_name_for_the_same_class() {
+        let text = fixture();
+        let mut tile = LayoutNode::from_element(control(&text.0[0], "GDR_TILE").unwrap());
+        for (class, is_tile) in [
+            ("CIFNormalTile", true),
+            ("CNIFNormalTile", true),
+            ("CNIFStatic", false),
+        ] {
+            tile.class = class.into();
+            assert_eq!(is_a(&tile, "CIFNormalTile"), is_tile, "{class}");
+        }
     }
 
     #[test]

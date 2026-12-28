@@ -75,7 +75,8 @@ pub(crate) fn arena(npcpos: &str) -> RefData {
 /// and its attacks, whose hits land `casting` ms after the blow.
 pub(crate) fn lair(npcpos: &str, casting: &str) -> RefData {
     let mut refdata = arena(npcpos);
-    let own = [(77, "27"), (78, "2"), (83, "160"), (84, "161")];
+    let hits = [(77, "27"), (78, "2"), (83, "160"), (84, "161")];
+    let own = [&hits[..], &[(81, "3"), (82, "3000")]].concat();
     let mangnyang = monster_row(MONSTERS[0], &own);
     refdata.add_characters(&mangnyang).unwrap();
     for (id, duration, percent, hits) in BITES {
@@ -124,9 +125,10 @@ pub(crate) const DIVIDE: &str = "8527 543 1 2 0 500 2000 75 17 \
     lnks 0 1500 2 1 dura 300000 lkdd 35 reqi 6 2";
 
 /// Puts the skill rows `skills` into `refdata` ([`learn_one`]); their ids. An
-/// attack of its own (Activity 2 with `'att'`) is cast at a target.
+/// attack of its own (Activity 2 with `'att'` or `'tant'`) is cast at a target.
 pub(crate) fn learn(refdata: &mut RefData, skills: &str) -> Vec<u32> {
-    let attacks = |line: &str| line.split(' ').nth(3) == Some("2") && line.contains(" att ");
+    let strikes = |line: &str| line.contains(" att ") || line.contains(" tant ");
+    let attacks = |line: &str| line.split(' ').nth(3) == Some("2") && strikes(line);
     let ids = skills
         .lines()
         .map(|line| learn_one(refdata, line, attacks(line)));
@@ -155,14 +157,15 @@ pub(crate) fn learn_aid(refdata: &mut RefData, line: &str, own: bool) -> u32 {
 /// Puts the skill row `line` with the target columns `target` into `refdata`; its
 /// id. It has these columns of the user's: id, GroupID, level, Activity, casting
 /// time, duration, reuse, Action_Overlap, MP and the parameters, of which column
-/// 68 comes first: 0 for a heal that works once, 3 for any other. A heal that counts
-/// the weapon is one that monsters mind (column 67). The skill 124 has the code name
-/// `SKILL_124`.
+/// 68 comes first: 0 for a heal or a cure that works once, 3 for any other. A heal that
+/// counts the weapon is one that monsters mind (column 67). The skill 124 has the code
+/// name `SKILL_124`.
 fn learn_for(refdata: &mut RefData, line: &str, target: &[(usize, &str)]) -> u32 {
     let words: Vec<String> = line.split(' ').map(number).collect();
     let columns = [1, 2, 7, 8, 12, 13, 14, 18, 53].into_iter().chain(69..);
     let name = format!("SKILL_{}", words[0]);
-    let at_once = line.contains(" heal ") && !line.contains(" dura ");
+    let at_once = [" heal ", " curt "].iter().any(|key| line.contains(key));
+    let at_once = at_once && !line.contains(" dura ");
     let kind = if at_once { "0" } else { "3" };
     let of_weapon = [" mwhh ", " mwmh "].iter().any(|key| line.contains(key));
     let minded = if of_weapon { "72" } else { "0" };

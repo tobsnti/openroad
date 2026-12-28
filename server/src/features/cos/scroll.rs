@@ -1,10 +1,12 @@
-//! What a scroll calls, and whether it does now.
+//! What a scroll calls, a mount or a transport, and whether it does now.
 
+use packets::agent::job::Job;
 use packets::region::is_dungeon;
 
-use super::first_of;
+use super::{first_of, transport};
 use crate::features::combat::api as combat;
 use crate::features::movement::api::{motion, mount, Motion};
+use crate::outfit::worn_suit;
 use crate::registrar::Registrar;
 use crate::world::World;
 
@@ -17,13 +19,12 @@ const LEVEL_TOO_LOW: u16 = 0x186C;
 const TELEPORTS: u16 = 0x1869;
 const NOT_NOW: u16 = 5;
 const IN_A_DUNGEON: u16 = 0x1879;
-const RIDES: u16 = 0x185C;
-/// A transporter is for who has a job, which no character has yet.
-const WITHOUT_A_JOB: u16 = 0x1849;
+const HAS_ONE: u16 = 0x185C;
+const NO_TRADER_OR_THIEF: u16 = 0x1849;
 const FIGHTS: u16 = 0x1878;
 
-/// Whether the scroll `ref_id` calls a mount for the character `uid` now. The
-/// questions stand in the original's order. What counts is the level the scroll
+/// Whether the scroll `ref_id` calls a mount or a transport for the character `uid` now.
+/// The questions stand in the original's order. What counts is the level the scroll
 /// asks for, not the mount's own [F OpenVSRO, 3fd41c714]. Two of its refusals are
 /// missing: to who is about to log out (0x186B), and to a murderer (0x1876),
 /// which this server does not know.
@@ -34,14 +35,19 @@ pub(super) fn may_call(world: &World, uid: u32, ref_id: u32) -> Result<(), u16> 
     let least = scroll.and_then(|scroll| scroll.required_level());
     let too_low = least.is_some_and(|least| u32::from(level) < least);
     let sits = matches!(motion(world, uid), Motion::Sits | Motion::Changes);
+    let model = called(world, uid, ref_id);
+    let is_transport = model.is_some_and(|model| transport::is_one(world, model));
+    let has_one = world.rides(uid) || transport::stored(world, uid).is_some();
+    let suit = worn_suit(world.refdata(), &player.character);
+    let may_trade = matches!(suit, Some(Job::Trader | Job::Thief));
     first_of([
         (too_low, LEVEL_TOO_LOW),
         (world.scroll_works(uid), TELEPORTS),
-        (sits, NOT_NOW),
+        (sits || model.is_none(), NOT_NOW),
         (is_dungeon(at.region), IN_A_DUNGEON),
         (combat::casts(world, uid), NOT_NOW),
-        (world.rides(uid), RIDES),
-        (called(world, uid, ref_id).is_none(), WITHOUT_A_JOB),
+        (has_one, HAS_ONE),
+        (is_transport && !may_trade, NO_TRADER_OR_THIEF),
         (combat::fights(world, uid), FIGHTS),
     ])
 }
@@ -53,7 +59,11 @@ fn call(world: &mut World, uid: u32, ref_id: u32) {
     let model = world.refdata().mount(called);
     let hp = model.expect("a scroll calls a mount's model").max_hp;
     combat::break_off(world, uid);
-    mount(world, uid, called, hp);
+    if transport::is_one(world, called) {
+        transport::call(world, uid, called, hp);
+    } else {
+        mount(world, uid, called, hp);
+    }
 }
 
 /// The model of the mount the scroll `ref_id` calls for the character `uid`, by

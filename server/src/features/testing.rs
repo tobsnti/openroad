@@ -3,6 +3,7 @@
 pub(crate) mod fight;
 pub(crate) mod gold;
 pub(crate) mod scene;
+pub(crate) mod transport;
 
 use std::sync::Arc;
 
@@ -11,6 +12,7 @@ use packets::agent::character_data::{parse_character_info, ParsedCharacterInfo};
 use packets::agent::entity_spawn::{parse_single_spawn, SpawnedEntity};
 use packets::agent::ingame::PartyInviteRequest;
 use packets::agent::party::PartyCreationRequest;
+use packets::agent::pet::COS_HGP_FULL;
 use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, LobbyCharacter};
 use packets::Packet;
 
@@ -40,12 +42,13 @@ pub(crate) fn row(width: usize, values: &[(usize, &str)]) -> String {
 }
 
 /// The characterdata row of model `id`: its type ids behind the first, and its
-/// walk and run speeds.
+/// walk and run speeds. One that is knocked down lies for 3 s, as in the user's rows.
 pub(crate) fn model_row(id: u32, tid: [u32; 3], speeds: [u32; 2]) -> String {
     let mut row = vec![0; 105];
     row[1] = id;
     row[9..12].copy_from_slice(&tid);
     row[46..48].copy_from_slice(&speeds);
+    row[81..83].copy_from_slice(&[3, 3000]);
     let row: Vec<String> = row.iter().map(u32::to_string).collect();
     row.join("\t")
 }
@@ -78,23 +81,28 @@ pub(crate) fn horse_row() -> String {
 }
 
 /// COS_P_WOLF_001 of the user's characterdata, a growth pet: it walks 50 and runs
-/// 75 units a second and has 360 HP.
+/// 75 units a second, has 360 HP, and attacks with the skill 3824 alone.
 pub(crate) const WOLF: u32 = 6106;
 /// COS_P_RABBIT, a grab pet: it walks 50 and runs 120 units a second and has 109
 /// HP.
 pub(crate) const RABBIT: u32 = 10369;
 
-/// The characterdata rows of [`WOLF`] and [`RABBIT`].
+/// The characterdata rows of [`WOLF`] at levels 1 and 2 and of [`RABBIT`].
 pub(crate) fn pet_rows() -> String {
     let rows = [
-        ["6106", "COS_P_WOLF_001", "3", "75", "3", "360"],
-        ["10369", "COS_P_RABBIT", "4", "120", "6", "109"],
+        ["6106", "COS_P_WOLF_001", "3", "75", "3", "1", "360", "3824"],
+        ["6107", "COS_P_WOLF_002", "3", "75", "3", "2", "441", "3825"],
+        ["10369", "COS_P_RABBIT", "4", "120", "6", "1", "109", "0"],
     ];
-    let rows = rows.map(|[id, name, kind, run, radius, hp]| {
+    let rows = rows.map(|[id, name, kind, run, radius, level, hp, skill]| {
         let type_ids = [(9, "1"), (10, "2"), (11, "3"), (12, kind)];
-        let speeds = [(46, "50"), (47, run)];
-        let rest = [(1, id), (2, name), (50, radius), (57, "1"), (59, hp)];
-        row(105, &[&type_ids[..], &speeds[..], &rest[..]].concat())
+        let speeds = [(46, "50"), (47, run), (6, "COS_P_WOLF_002")];
+        let rest = [(1, id), (2, name), (50, radius), (57, level), (59, hp)];
+        let fight = [(71, "8"), (75, "27"), (77, "27"), (78, "2"), (83, skill)];
+        row(
+            105,
+            &[&type_ids[..], &speeds[..], &rest[..], &fight[..]].concat(),
+        )
     });
     rows.join("\n")
 }
@@ -114,10 +122,14 @@ pub(crate) fn pet_is_out(world: &mut World, owner: u32, slot: u8) {
         kind,
         data,
         name: String::new(),
+        hp: data.max_hp,
+        hgp: COS_HGP_FULL,
+        spared_until: 0,
         position,
         walk: None,
         speed: 0.0,
         task: Task::Follows,
+        rests_until: 0,
     });
 }
 

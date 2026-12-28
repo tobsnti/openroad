@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use bevy::asset::{io::Reader, Asset, AssetLoader, AssetServer, LoadContext};
+use bevy::camera::Exposure;
 use bevy::color::LinearRgba;
 use bevy::pbr::ExtendedMaterial;
 use bevy::prelude::{trace, AlphaMode, Color, Handle, Image, StandardMaterial};
@@ -45,15 +46,17 @@ impl JMXVBMT {
     }
 
     /// The material `name` refers to (case-insensitively, see
-    /// [`material_label`]) and its diffuse texture, if both exist.
-    pub fn material_with_texture(&self, name: &str) -> Option<(&SroMaterial, &Handle<Image>)> {
+    /// [`material_label`]).
+    pub fn material(&self, name: &str) -> Option<&SroMaterial> {
         let label = material_label(name);
-        let texture = self.diffuse_textures.get(&label)?;
-        let material = self
-            .materials
-            .iter()
-            .find(|mat| material_label(&mat.name) == label)?;
-        Some((material, texture))
+        let mut materials = self.materials.iter();
+        materials.find(|material| material_label(&material.name) == label)
+    }
+
+    /// The material `name` refers to and its diffuse texture, if both exist.
+    pub fn material_with_texture(&self, name: &str) -> Option<(&SroMaterial, &Handle<Image>)> {
+        let texture = self.diffuse_textures.get(&material_label(name))?;
+        Some((self.material(name)?, texture))
     }
 }
 
@@ -431,6 +434,7 @@ impl SroMaterialExt for SroMaterial {
         match texture {
             Some(texture) => {
                 let mut material = StandardMaterial::from(texture);
+                material.lightmap_exposure = full_light();
                 material.alpha_mode =
                     if self.has_alpha_channel() && variant == MaterialVariant::Masked {
                         // the original engine's alpha test uses ref 0x80 with
@@ -468,8 +472,7 @@ impl SroMaterialExt for SroMaterial {
                     // glow in their own texture colors; always on until a
                     // day/night cycle exists to drive it. The factor keeps
                     // the glow visible under daylight tonemapping.
-                    material.emissive_texture = Some(material.base_color_texture.clone().unwrap());
-                    material.emissive = LinearRgba::WHITE * EMISSIVE_BOOST;
+                    glow(&mut material, EMISSIVE_BOOST);
                 }
                 if self.is_two_sided() {
                     // Bit1 (0x1) meshes are single-sided quads (talismans, hair,
@@ -483,9 +486,26 @@ impl SroMaterialExt for SroMaterial {
                 }
                 material
             }
-            None => StandardMaterial::from(color(self.ambient)),
+            None => StandardMaterial {
+                lightmap_exposure: full_light(),
+                ..color(self.ambient).into()
+            },
         }
     }
+}
+
+/// Lets `material` give off light in the colours of its own texture. The same grey
+/// on every pixel would lie over the dark ones like a veil.
+pub fn glow(material: &mut StandardMaterial, strength: f32) {
+    material.emissive_texture = material.base_color_texture.clone();
+    material.emissive += LinearRgba::WHITE * strength;
+}
+
+/// The strength of a light in which a surface shows the very colour of its
+/// texture: what the camera's exposure takes away. The original has no
+/// exposure, its lights go up to there.
+pub fn full_light() -> f32 {
+    1.0 / Exposure::default().exposure()
 }
 
 /// A `.bmt` colour as Bevy's: the file's RGBA, read as sRGB.

@@ -8,7 +8,7 @@ use packets::agent::prelude::{
 };
 use packets::Packet;
 
-use super::gate;
+use super::{gate, trade};
 use crate::monster;
 use crate::placed::{self, options};
 use crate::registrar::{Phases, Registrar};
@@ -80,7 +80,8 @@ fn offered(world: &World, uid: u32, npc: u32, ref_id: u32) -> Vec<u8> {
 }
 
 /// 0x7046. Talking to an NPC about an option it offers is answered `01` and the
-/// option; option 0x0C carries one byte more (A3). The refusals 0, 3, 4 and 5
+/// option; option 0x0C carries one byte more (A3), 1 while there is a sale of
+/// special goods [F OpenVSRO, e404152d5]: never here. The refusals 0, 3, 4 and 5
 /// are the vSRO server's too, 3 for a gate building [V capture, peer vSRO].
 fn talk(world: &mut World, session: SessionId, request: TalkRequest) -> TalkResponse {
     let Ok(uid) = world.uid(session) else {
@@ -95,6 +96,9 @@ fn talk(world: &mut World, session: SessionId, request: TalkRequest) -> TalkResp
         return TalkResponse::Failure(NOT_OFFERED);
     }
     talk::begin(world, uid, request.unique_id, option);
+    if option == placed::TRADE {
+        trade::open(world, uid, request.unique_id);
+    }
     TalkResponse::Success {
         talk_id: option,
         extra: (option == TALK_OPTION_WITH_EXTRA).then_some(0),

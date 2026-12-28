@@ -1,0 +1,139 @@
+//! The jobs: a character joins the guild of the traders, the thieves or the
+//! hunters at one of its masters, takes an alias there, wears the suit of its job,
+//! and leaves the guild again [F OpenVSRO, e404152d5]. What is refused, and in which
+//! order, is the original's.
+
+mod alias;
+mod guild;
+mod suit;
+mod tables;
+#[cfg(test)]
+mod tests;
+
+use packets::agent::character_data::JobInfo;
+use packets::agent::entity_spawn::{SpawnKind, SpawnedEntity};
+use packets::agent::job::{job_error, Job, JobProgress};
+
+use super::inventory::api::tell_gold;
+use crate::persist::Kept;
+use crate::placed::options;
+use crate::registrar::Registrar;
+use crate::store::Character;
+use crate::talk;
+use crate::world::World;
+
+pub(super) fn register(r: &mut Registrar) {
+    r.persist::<Careers>("jobs", &[include_str!("migrations/0001_jobs.sql")]);
+    r.on_erase(|world, character| {
+        world.state_mut::<Careers>().0.remove(character.id);
+    });
+    r.record(|record| record.job.as_mut(), info);
+    r.look(look);
+    guild::register(r);
+    alias::register(r);
+    suit::register(r);
+}
+
+/// By the characters' ids in the store.
+struct Careers(Kept<Career>);
+
+/// What a character has to do with the jobs.
+#[derive(Clone, Default)]
+struct Career {
+    job: Option<Job>,
+    /// Empty until it takes one.
+    alias: String,
+    /// Until when it may join no guild, in seconds since 1970.
+    barred_until: u64,
+    /// How far it came in each job, in the order of [`Job::ALL`]: level 0 in one
+    /// it never had.
+    progress: [JobProgress; 3],
+}
+
+impl Career {
+    fn progress_in(&mut self, job: Job) -> &mut JobProgress {
+        &mut self.progress[job as usize - 1]
+    }
+
+    /// The job and how far the character came in it, as its records say it.
+    /// Without a job that is level 1 [V capture, peer vSRO].
+    fn shown(mut self) -> (u8, JobProgress) {
+        match self.job {
+            Some(job) => (job as u8, *self.progress_in(job)),
+            None => (0, BEGINNER),
+        }
+    }
+}
+
+const BEGINNER: JobProgress = JobProgress {
+    level: 1,
+    experience: 0,
+};
+
+/// The career of the character with the id `character` in the store, a blank one
+/// if it never had a job.
+fn career(world: &World, character: u32) -> Career {
+    let careers = &world.state::<Careers>().0;
+    careers.get(character).cloned().unwrap_or_default()
+}
+
+fn set_career(world: &mut World, character: u32, career: Career) {
+    world.state_mut::<Careers>().0.insert(character, career);
+}
+
+fn character(world: &World, uid: u32) -> &Character {
+    let player = world.player(uid);
+    &player
+        .expect("a character in the game has a player")
+        .character
+}
+
+/// The model of the NPC `npc`, which has to be near the character `uid`.
+fn master(world: &World, uid: u32, npc: u32) -> Result<u32, u16> {
+    let npc = talk::near(world, uid, npc);
+    npc.map(|npc| npc.ref_id).or(Err(job_error::NOT_NEAR))
+}
+
+/// An error unless the NPCs of the model `ref_id` are masters of the guild of
+/// `job`.
+fn serves(world: &World, ref_id: u32, job: Job) -> Result<(), u16> {
+    let option = match job {
+        Job::Trader => 0x14,
+        Job::Thief => 0x15,
+        Job::Hunter => 0x16,
+    };
+    let offered = options(world.refdata(), ref_id).contains(&option);
+    offered.then_some(()).ok_or(job_error::OTHER_GUILD)
+}
+
+/// The character `uid`, which has as much, pays `price`.
+fn pay(world: &mut World, uid: u32, price: u64) {
+    let player = world.player_mut(uid);
+    let player = player.expect("a character in the game has a player");
+    player.character.gold -= price;
+    tell_gold(world, uid, 0);
+}
+
+/// The job in the character's own record (0x3013).
+fn info(world: &World, character: &Character) -> JobInfo {
+    let career = career(world, character.id);
+    let job_name = career.alias.clone();
+    let (job_type, JobProgress { level, experience }) = career.shown();
+    JobInfo {
+        job_name,
+        job_type,
+        job_level: level,
+        job_exp: experience,
+        job_contribution: 0,
+        job_reward: 0,
+    }
+}
+
+/// The job in the character's record for the others (0x3015).
+fn look(world: &World, uid: u32, shown: &mut SpawnedEntity) {
+    let career = career(world, character(world, uid).id);
+    if let SpawnKind::Player { bytes, .. } = &mut shown.kind {
+        let (job, progress) = career.shown();
+        (bytes.job, bytes.job_level) = (job, progress.level);
+    }
+}

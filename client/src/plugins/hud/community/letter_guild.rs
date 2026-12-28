@@ -27,10 +27,9 @@ use crate::assets::resinfo::interface_text::InterfaceTextAsset;
 use crate::assets::FontAssets;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState, Receivers};
 use crate::plugins::hud::community::page::{
-    bar, bar_art, caption, image, scroll_by_wheel, spawn_list_plate, text_font, value, LIST_RECT,
-    RACE_MARK_DDJ, ROW_HEIGHT, ROW_PITCH, VALUE_COLOR,
+    caption, image, race_mark, scroll_by_wheel, spawn_list_plate, spawn_row, text_font, value,
+    LIST_RECT, VALUE_COLOR,
 };
-use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::layout::{
     control, control_rect, section_with, spawn_controls, HudLayouts,
 };
@@ -58,8 +57,6 @@ const NAME: &str = "GDR_MULTILETTER_SLOT_NAME";
 const TICK_SIZE: f32 = 16.0;
 const TICK_ON_DDJ: &str = "media://interface/ifcommon/com_checkbutton_on.ddj";
 const TICK_OFF_DDJ: &str = "media://interface/ifcommon/com_checkbutton_off.ddj";
-/// The mark is that of the member's race [F OpenVSRO, e404152d5].
-const EUROPE_MARK_DDJ: &str = "media://interface/ifcommon/com_kindred_europe16.ddj";
 
 /// The members that are ticked, by their number in the guild. `None` while the
 /// list is away.
@@ -70,7 +67,8 @@ impl GuildLetter {
     /// Whom the next letter goes to: those that are ticked, or else one whose name
     /// is still to be typed.
     pub fn receivers(&self, roster: &GuildRoster) -> Receivers {
-        let names: Vec<_> = members(roster)
+        let names: Vec<_> = roster
+            .members()
             .into_iter()
             .filter(|member| self.is_ticked(member))
             .map(|member| member.name.clone())
@@ -85,15 +83,6 @@ impl GuildLetter {
         let ticked = self.0.as_ref();
         ticked.is_some_and(|ticked| ticked.contains(&member.member_id))
     }
-}
-
-/// Everybody in the guild, the player too, in the order of their numbers
-/// [F OpenVSRO, e404152d5].
-fn members(roster: &GuildRoster) -> Vec<&GuildMember> {
-    let guild = roster.data.iter();
-    let mut members: Vec<_> = guild.flat_map(|guild| &guild.members).collect();
-    members.sort_by_key(|member| member.member_id);
-    members
 }
 
 /// The page's "Guild msg".
@@ -185,7 +174,7 @@ fn tick_everybody(
     roster: Res<GuildRoster>,
     mut guild_letter: ResMut<GuildLetter>,
 ) {
-    let members = members(&roster);
+    let members = roster.members();
     let ticked = match members.iter().all(|member| guild_letter.is_ticked(member)) {
         true => default(),
         false => members.iter().map(|member| member.member_id).collect(),
@@ -260,38 +249,28 @@ pub fn update_guild_letter(
     *host = Visibility::Inherited;
     let s = hud_scale();
     let font = text_font(&fonts, s);
-    let mut rows = commands.entity(rows);
-    rows.despawn_related::<Children>().with_children(|rows| {
-        for (row, member) in members(&roster).into_iter().enumerate() {
-            let plate = (0.0, row as f32 * ROW_PITCH, LIST_RECT.2, ROW_HEIGHT);
-            let model = tables.character_data.get(&(member.model_id as i32));
-            let mark = match model.is_some_and(|row| row.code_name().starts_with("CHAR_EU")) {
-                true => EUROPE_MARK_DDJ,
-                false => RACE_MARK_DDJ,
-            };
-            let tick = match guild_letter.is_ticked(member) {
-                true => TICK_ON_DDJ,
-                false => TICK_OFF_DDJ,
-            };
-            rows.spawn((abs_node(plate, s), Pickable::IGNORE))
-                .with_children(|row| {
-                    let image = |rect, path: &str| image(&asset_server, rect, s, path.to_string());
-                    for (rect, piece) in bar((0.0, 0.0, plate.2, plate.3)) {
-                        row.spawn(image(rect, &bar_art(piece, false)));
-                    }
-                    row.spawn(image((tick_x, tick_y, TICK_SIZE, TICK_SIZE), tick))
-                        .insert((
-                            GuildLetterTick(member.member_id),
-                            Button,
-                            Hovered::default(),
-                            Pickable::default(),
-                        ))
-                        .observe(tick_member);
-                    row.spawn(image(place(RACE_MARK), mark));
-                    row.spawn(value(place(NAME), member.name.clone(), &font, s));
-                });
-        }
-    });
+    commands.entity(rows).despawn_related::<Children>();
+    for (row, member) in roster.members().into_iter().enumerate() {
+        let tick = match guild_letter.is_ticked(member) {
+            true => TICK_ON_DDJ,
+            false => TICK_OFF_DDJ,
+        };
+        let list = (rows, LIST_RECT.2);
+        spawn_row(&mut commands, &asset_server, list, row, false, s).with_children(|row| {
+            let image = |rect, path: &str| image(&asset_server, rect, s, path.to_string());
+            row.spawn(image((tick_x, tick_y, TICK_SIZE, TICK_SIZE), tick))
+                .insert((
+                    GuildLetterTick(member.member_id),
+                    Button,
+                    Hovered::default(),
+                    Pickable::default(),
+                ))
+                .observe(tick_member);
+            let mark = race_mark(&tables, member.model_id);
+            row.spawn(image(place(RACE_MARK), mark));
+            row.spawn(value(place(NAME), member.name.clone(), &font, s));
+        });
+    }
 }
 
 #[cfg(test)]
@@ -299,33 +278,16 @@ mod test {
     use packets::agent::guild::GuildData;
 
     use super::*;
-    use crate::assets::resinfo::interface_text::InterfaceText;
     use crate::plugins::hud::community::guild::test::{member, record};
     use crate::plugins::hud::community::model::LetterSubWindow;
-    use crate::plugins::hud::window_smoke::hud_app;
+    use crate::plugins::hud::window_smoke::{hud_app, plant_tree};
 
     /// The page of letters in the whole HUD, in a guild of three. The player's own
     /// files are not here, so the two trees name their controls and no more.
     fn letter_page() -> App {
         let mut app = hud_app();
-        for (file, names) in [
-            (LIST_FILE, [SELECT, HEAD, ROWS]),
-            (ROW_FILE, [TICK, RACE_MARK, NAME]),
-        ] {
-            let controls =
-                names.map(|name| format!("{name}:CIFStatic\n{{\nRect=RECT,\"0,0,9,9\"\n}}\n"));
-            let text = format!("Section = Create,\"0\",\"0\"\n{{\n{}}}", controls.concat());
-            let text = InterfaceText::from(text.lines().map(str::to_string).collect::<Vec<_>>());
-            let handle = app
-                .world()
-                .resource::<AssetServer>()
-                .get_handle::<InterfaceTextAsset>(format!("media://resinfo/{file}"))
-                .expect("the window asks for its file");
-            app.world_mut()
-                .resource_mut::<Assets<InterfaceTextAsset>>()
-                .insert(&handle, text.into())
-                .expect("the handle is alive");
-        }
+        plant_tree(&mut app, LIST_FILE, &[(SELECT, 1), (HEAD, 2), (ROWS, 3)]);
+        plant_tree(&mut app, ROW_FILE, &[(TICK, 1), (RACE_MARK, 2), (NAME, 3)]);
         let member = |member_id, name| GuildMember {
             member_id,
             ..member(name, false)

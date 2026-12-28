@@ -10,7 +10,6 @@ use bevy::prelude::*;
 use bevy::text::EditableText;
 use bevy::ui_widgets::Activate;
 
-use packets::agent::character_data::ItemTypeData;
 use packets::agent::prelude::{InventoryMoveRequest, InventoryOperationRequest};
 
 use crate::assets::resinfo::interface_text::Value;
@@ -54,17 +53,12 @@ impl SplitRequest {
     /// piece cannot be split.
     fn of(inventory: &Inventory, slot: u8) -> Option<Self> {
         let item = inventory.get(slot).filter(|_| slot >= BAG_FIRST_SLOT)?;
-        match item.data {
-            ItemTypeData::Expendable {
-                stack_count: stack @ 2..,
-                ..
-            } => Some(Self {
-                source: slot,
-                stack,
-                ref_id: item.ref_id,
-            }),
-            _ => None,
-        }
+        let stack = item.data.stack_count().filter(|stack| *stack > 1)?;
+        Some(Self {
+            source: slot,
+            stack,
+            ref_id: item.ref_id,
+        })
     }
 
     /// One piece stays behind.
@@ -213,7 +207,7 @@ pub fn despawn_closing_split(closing: Query<Entity, With<SplitClosing>>, mut com
 
 #[cfg(test)]
 mod tests {
-    use packets::agent::character_data::{InventoryItem, RentInfo};
+    use packets::agent::character_data::{InventoryItem, ItemTypeData, RentInfo};
 
     use super::*;
     use crate::net::connection::{AgentConnection, SilkroadConnection};

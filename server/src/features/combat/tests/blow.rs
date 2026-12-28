@@ -5,7 +5,9 @@ use super::hero;
 use crate::features::buff::api as buff;
 use crate::features::combat::blow::strike;
 use crate::features::movement::api::{dismount, mount};
-use crate::features::testing::fight::{against, armed, lair, learn_aid, over, DIVIDE, MANGNYANG};
+use crate::features::testing::fight::{
+    against, armed, lair, learn_aid, learn_one, over, DIVIDE, MANGNYANG,
+};
 use crate::features::testing::{
     character, found_party, frames, horse_row, opcodes, shard, steps, HORSE,
 };
@@ -102,6 +104,21 @@ fn tie(world: &mut World, uids: [u32; 3], id: u32) {
 /// whether it killed, and the damage of each.
 type Part = (Option<usize>, bool, Vec<u32>);
 
+/// The Mangnyang strikes `uid` twice with `attack`, `magical` or not; the skill of its row.
+fn bite(world: &mut World, uid: u32, attack: f32, magical: bool) -> AttackSkill {
+    let bite = AttackSkill {
+        hits: 2,
+        percent: 100,
+        adds: (attack, attack),
+        magical,
+        critical: false,
+        ..world.refdata().monster_attacks(1933, 0)[0]
+    };
+    let mob = world.monsters().next().unwrap().0;
+    strike(world, mob, uid, bite);
+    bite
+}
+
 /// What Hero, Near and Third have [`left`] when Hero took two hits of `attack`, `magical`
 /// or not, with the link [`DIVIDE`] on him that Near cast, and the parts that Third is told
 /// of after them. Their party has `setup`, and `before` is done with them first.
@@ -125,16 +142,7 @@ fn divided(
     before(&mut world, uids);
     frames(&mut world, all[2].0);
 
-    let bite = AttackSkill {
-        hits: 2,
-        percent: 100,
-        adds: (attack, attack),
-        magical,
-        critical: false,
-        ..world.refdata().monster_attacks(1933, 0)[0]
-    };
-    let mob = world.monsters().next().unwrap().0;
-    strike(&mut world, mob, uids[0], bite);
+    let bite = bite(&mut world, uids[0], attack, magical);
     let told = over(&mut world, all[2].0, 1).into_iter();
     let told = told.skip_while(|(_, packet)| !matches!(packet, Packet::ObjectActionUpdate(_)));
     let parts = told.filter_map(|(_, packet)| match packet {
@@ -212,6 +220,37 @@ fn the_party_takes_a_part_of_each_hit() {
     assert_eq!(ridden, divided((100.0, false), 0, rides));
     let small = divided((0.0, false), 1, |_, _| {});
     assert_eq!(small, ([(237, None), (239, None), (239, None)], vec![]));
+}
+
+/// SKILL_CH_COLD_SHIELD_A_01.
+const SNOW: &str = "8092 483 1 2 0 1000 180000 973078611 98 dura 120000 dgmp 20";
+
+/// The HP and the MP that two hits cost Hero, who has `mp` and the buff `line`.
+fn cost(line: &str, mp: u32) -> (u32, u32) {
+    let mut refdata = lair(MANGNYANG, "0");
+    let snow = learn_one(&mut refdata, line, false);
+    let (mut world, all) = shard(refdata, |_| {}, vec![hero()]);
+    let uid = all[0].1;
+    let snow = world.refdata().buff(snow).unwrap();
+    buff::finish(&mut world, uid, &snow, 0, Some(uid));
+    of(&mut world, uid).mp = mp;
+    bite(&mut world, uid, 60.0, false);
+    world.step();
+    let hero = of(&mut world, uid);
+    (239 - hero.hp, mp - hero.mp)
+}
+
+/// A shield of snow has its percent of each hit paid with MP, 3 for 2 points, and with HP
+/// what there are no MP for [F OpenVSRO, e404152d5].
+#[test]
+fn a_shield_of_snow_pays_a_part_of_each_hit_with_mp() {
+    let (whole, none) = cost(&SNOW.replace("dgmp 20", "dgmp 0"), 200);
+    assert_eq!(none, 0);
+    let part = whole / 2 * 20 / 100;
+    let price = part * 3 / 2;
+    assert_eq!(cost(SNOW, 200), (whole - 2 * part, 2 * price));
+    let unpaid = (price - 1) * 2 / 3 + price * 2 / 3;
+    assert_eq!(cost(SNOW, 1), (whole - 2 * part + unpaid, 1));
 }
 
 /// Who tied it to itself takes its percent of each hit of the kind the link is for, and the

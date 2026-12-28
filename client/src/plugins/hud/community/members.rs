@@ -1,0 +1,498 @@
+//! The members on the Guild page: their list, its head and the buttons beside it.
+//!
+//! `ifguild.txt` says where all three stand and `ifguildmemberslot.txt` what a row
+//! has. Both are read from the player's own files. What shows is made anew when the
+//! guild or the view of it changes.
+//!
+//! The master comes first until a press on the head sorts the list by it. A press on
+//! a row picks the member that "Withdraw" is about. A button is locked for as long as
+//! the player may not do what it does [F OpenVSRO, e404152d5].
+//!
+//! **Two stated deviations (ADR 0009).** The list scrolls by the mouse wheel and draws
+//! no scroll bar. And "Grant name" and "Position allocating" stay locked, since the
+//! server does not answer them yet.
+
+use bevy::picking::hover::Hovered;
+use bevy::prelude::*;
+use bevy::ui::{InteractionDisabled, Overflow, ScrollPosition};
+use bevy::ui_widgets::{Activate, Button};
+
+use packets::agent::guild::GuildMember;
+
+use crate::assets::resinfo::interface_text::InterfaceTextAsset;
+use crate::assets::FontAssets;
+use crate::plugins::hud::community::guild::GuildPane;
+use crate::plugins::hud::community::model::{CommunityPage, CommunityState};
+use crate::plugins::hud::community::page::{
+    race_mark, scroll_by_wheel, small_font, spawn_row, spawn_tree, SelectedPlayer,
+};
+use crate::plugins::hud::gold_amount::format_thousands;
+use crate::plugins::hud::layout::{control, control_rect, section_with, HudLayouts};
+use crate::plugins::hud::petition::{PendingPetition, Question};
+use crate::plugins::hud::player_mini_info::PlayerVitals;
+use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::net::guild::{GuildAction, GuildRoster};
+use crate::plugins::textdata::Tables;
+
+/// The trees of the page and of one row.
+pub(super) const PAGE_FILE: &str = "ifguild.txt";
+pub(super) const ROW_FILE: &str = "ifguildmemberslot.txt";
+
+/// A control of each section that is about the members, in the data's own spelling.
+const LIST: &str = "GDR_GUILD_USERVIEW_SCROLLMGR";
+const HEAD: &str = "GDR_GUILD_SORT_BUTTON_1";
+const COMMAND: &str = "GDR_GUILD_COMMAND_BUTTON_1";
+
+/// What a live value goes into, by its `ID`.
+const NAME_HEAD: i32 = 121;
+const RIGHTS: i32 = 102;
+/// "Leave" has a place in the tree but none on the page of the original: a member
+/// leaves at an NPC. "Grant name" moves up into it, out of the place that it has in
+/// common with "Position allocating".
+const LEAVE: i32 = 104;
+const GRANT_NAME: i32 = 105;
+const ALLOCATE: i32 = 106;
+const ROW_ONLINE: i32 = 9;
+const ROW_RACE: i32 = 10;
+const ROW_NAME: i32 = 11;
+const ROW_LEVEL: i32 = 12;
+const ROW_POSITION: i32 = 13;
+const ROW_POINTS: i32 = 14;
+
+const ONLINE_DDJ: &str = "media://interface/guild/gil_contact_on.ddj";
+const OFFLINE_DDJ: &str = "media://interface/guild/gil_contact_off.ddj";
+
+/// How the page shows the members.
+#[derive(Resource, Default, Debug, PartialEq, Eq)]
+pub struct MembersView {
+    /// The number of the member whose row was pressed.
+    picked: Option<u32>,
+    order: Order,
+    /// Whether they stand there by the names that the master gave them.
+    nicknames: bool,
+}
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+enum Order {
+    #[default]
+    Position,
+    Name,
+    Level,
+    Points,
+}
+
+impl MembersView {
+    /// The members of the guild, from the top of the list. By the level and by the
+    /// points the highest comes first, and of two alike the one with the higher number.
+    fn members<'a>(&self, roster: &'a GuildRoster) -> Vec<&'a GuildMember> {
+        let mut members = roster.members();
+        match self.order {
+            Order::Position => members.sort_by_key(|member| member.class),
+            Order::Name => members.sort_by(|one, other| self.name(one).cmp(self.name(other))),
+            Order::Level => {
+                members.sort_by_key(|member| member.level);
+                members.reverse();
+            }
+            Order::Points => {
+                members.sort_by_key(|member| member.guild_points);
+                members.reverse();
+            }
+        }
+        members
+    }
+
+    fn name<'a>(&self, member: &'a GuildMember) -> &'a str {
+        match self.nicknames {
+            true => &member.nickname,
+            false => &member.name,
+        }
+    }
+}
+
+/// What there is to press besides the rows.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+enum MemberButton {
+    Sort(Order),
+    Nicknames,
+    Invite,
+    Rights,
+    Expel,
+    Unanswered,
+}
+
+/// The buttons by their `ID`.
+const BUTTONS: [(i32, MemberButton); 10] = [
+    (NAME_HEAD, MemberButton::Sort(Order::Name)),
+    (122, MemberButton::Sort(Order::Level)),
+    (123, MemberButton::Sort(Order::Position)),
+    (124, MemberButton::Sort(Order::Points)),
+    (126, MemberButton::Nicknames),
+    (101, MemberButton::Invite),
+    (RIGHTS, MemberButton::Rights),
+    (103, MemberButton::Expel),
+    (LEAVE, MemberButton::Unanswered),
+    (ALLOCATE, MemberButton::Unanswered),
+];
+
+/// Where the list, its head and the buttons are.
+#[derive(Component)]
+pub struct MembersHost;
+
+/// What scrolls; its children are the rows.
+#[derive(Component)]
+pub struct MembersList;
+
+/// A row, by the number of its member.
+#[derive(Component)]
+struct MemberRow(u32);
+
+/// The master stands out, and who is not in the game is darker [F OpenVSRO, e404152d5].
+fn color_of(member: &GuildMember) -> Color {
+    match (member.is_master(), member.is_offline) {
+        (true, false) => Color::srgb_u8(0xFF, 0xB5, 0x41),
+        (true, true) => Color::srgb_u8(0xA1, 0x72, 0x33),
+        (false, false) => Color::WHITE,
+        (false, true) => Color::srgb_u8(0x80, 0x80, 0x80),
+    }
+}
+
+/// Make the members anew when what they show has changed, and first when the trees
+/// have loaded. The list stays where it was scrolled to.
+pub fn update_guild_members(
+    (state, pane): (Res<CommunityState>, Res<GuildPane>),
+    (roster, view, vitals): (Res<GuildRoster>, Res<MembersView>, Res<PlayerVitals>),
+    (layouts, files): (Res<HudLayouts>, Res<Assets<InterfaceTextAsset>>),
+    (asset_server, fonts, tables): (Res<AssetServer>, Res<FontAssets>, Res<Tables>),
+    mut hosts: Query<(Entity, &mut Visibility, Has<Children>), With<MembersHost>>,
+    lists: Query<&ScrollPosition, With<MembersList>>,
+    mut commands: Commands,
+) {
+    let Ok((host, mut visibility, drawn)) = hosts.single_mut() else {
+        return;
+    };
+    let seen = match *pane {
+        GuildPane::Members => Visibility::Inherited,
+        _ => Visibility::Hidden,
+    };
+    visibility.set_if_neq(seen);
+    let changed = state.is_changed() || roster.is_changed() || view.is_changed();
+    if !state.shows(CommunityPage::Guild) || (drawn && !changed) {
+        return;
+    }
+    let [Some(page_tree), Some(row_tree)] =
+        [PAGE_FILE, ROW_FILE].map(|file| layouts.get(file, &files))
+    else {
+        return;
+    };
+
+    let s = hud_scale();
+    let ui_strings = &tables.ui_strings;
+    let font = small_font(&fonts);
+    let scrolled = lists.iter().next().cloned().unwrap_or_default();
+    commands.entity(host).despawn_related::<Children>();
+    // In each section the first control lies on top, and the head over the list.
+    let sections = [COMMAND, HEAD, LIST].map(|name| section_with(page_tree, name));
+    let parts = spawn_tree(
+        &mut commands,
+        &asset_server,
+        ui_strings,
+        &font,
+        sections
+            .iter()
+            .flatten()
+            .flat_map(|section| &section.structs),
+        host,
+        s,
+    );
+    let own = roster.member(&vitals.name);
+    let rights = own.map(GuildMember::permissions).unwrap_or_default();
+    let rights_caption = match own.is_some_and(GuildMember::is_master) {
+        true => ("UIIT_CTL_GUILD_UNION_CHAT_GRANT", "Give authority"),
+        false => ("UIIT_CTL_GUILD_UNION_CHAT_CONFIRM", "Check authority"),
+    };
+    let name_caption = match view.nicknames {
+        true => ("UIIT_STT_TITLE", "Name"),
+        false => ("UIIT_STT_GUILDSMAN", "Member"),
+    };
+    for (id, (key, fallback)) in [
+        (NAME_HEAD, name_caption),
+        (RIGHTS, rights_caption),
+        (LEAVE, ("UIIT_STT_GUILD_NAME_GRANT", "Grant name")),
+    ] {
+        if let Some(text) = parts.text_by_id.get(&id) {
+            let caption = ui_strings.get_or(key, fallback).to_string();
+            commands.entity(*text).insert(Text::new(caption));
+        }
+    }
+    if let Some(part) = parts.by_id.get(&GRANT_NAME) {
+        commands.entity(*part).despawn();
+    }
+    for (id, button) in BUTTONS {
+        let Some(part) = parts.by_id.get(&id) else {
+            continue;
+        };
+        let may = match button {
+            MemberButton::Sort(_) | MemberButton::Nicknames => true,
+            MemberButton::Invite => rights.can_invite(),
+            MemberButton::Rights => own.is_some(),
+            MemberButton::Expel => rights.can_kick(),
+            MemberButton::Unanswered => false,
+        };
+        let mut part = commands.entity(*part);
+        part.insert((button, Button, Hovered::default(), Pickable::default()))
+            .observe(on_member_button);
+        if !may {
+            part.insert(InteractionDisabled);
+        }
+    }
+
+    let (Some(list), Some(rect)) = (
+        parts.by_name.get(LIST),
+        section_with(page_tree, LIST).and_then(|section| control(section, LIST)),
+    ) else {
+        return;
+    };
+    commands
+        .entity(*list)
+        .insert((MembersList, scrolled, Pickable::default()))
+        .observe(scroll_by_wheel)
+        .entry::<Node>()
+        .and_modify(|mut node| node.overflow = Overflow::scroll_y());
+    let (.., width, _) = control_rect(rect);
+    for (row, member) in view.members(&roster).into_iter().enumerate() {
+        let picked = view.picked == Some(member.member_id);
+        let row = spawn_row(&mut commands, &asset_server, (*list, width), row, picked, s)
+            .insert(MemberRow(member.member_id))
+            .observe(on_member_row)
+            .id();
+        let cells = spawn_tree(
+            &mut commands,
+            &asset_server,
+            ui_strings,
+            &font,
+            row_tree.0.iter().flat_map(|section| &section.structs),
+            row,
+            s,
+        );
+        let (key, fallback) = match member.is_master() {
+            true => ("UIIT_STT_LEADER", "Master"),
+            false => ("UIIT_STT_GUILDSMAN", "Member"),
+        };
+        for (id, text) in [
+            (ROW_NAME, view.name(member).to_string()),
+            (ROW_LEVEL, member.level.to_string()),
+            (ROW_POSITION, ui_strings.get_or(key, fallback).to_string()),
+            (ROW_POINTS, format_thousands(u64::from(member.guild_points))),
+        ] {
+            if let Some(cell) = cells.text_by_id.get(&id) {
+                let color = TextColor(color_of(member));
+                commands.entity(*cell).insert((Text::new(text), color));
+            }
+        }
+        let online = match member.is_offline {
+            true => OFFLINE_DDJ,
+            false => ONLINE_DDJ,
+        };
+        let race = race_mark(&tables, member.model_id);
+        for (id, art) in [(ROW_ONLINE, online), (ROW_RACE, race)] {
+            if let Some(cell) = cells.by_id.get(&id) {
+                let image = ImageNode::new(asset_server.load(art));
+                commands.entity(*cell).insert(image);
+            }
+        }
+    }
+}
+
+fn on_member_row(
+    mut press: On<PointerPress>,
+    rows: Query<&MemberRow>,
+    mut view: ResMut<MembersView>,
+) {
+    press.propagate(false);
+    if let Ok(row) = rows.get(press.entity) {
+        view.picked = Some(row.0);
+    }
+}
+
+/// "Join" asks the player who is selected, and nobody without one. "Withdraw" asks
+/// back first.
+fn on_member_button(
+    press: On<Activate>,
+    buttons: Query<&MemberButton>,
+    selected: SelectedPlayer,
+    roster: Res<GuildRoster>,
+    (mut view, mut pane): (ResMut<MembersView>, ResMut<GuildPane>),
+    mut pending: ResMut<PendingPetition>,
+    mut actions: MessageWriter<GuildAction>,
+) {
+    match buttons.get(press.entity) {
+        Ok(MemberButton::Sort(order)) => view.order = *order,
+        Ok(MemberButton::Nicknames) => view.nicknames = !view.nicknames,
+        Ok(MemberButton::Invite) => {
+            if let Some(id) = selected.id() {
+                actions.write(GuildAction::Invite(id));
+            }
+        }
+        Ok(MemberButton::Rights) => *pane = GuildPane::Rights(default()),
+        Ok(MemberButton::Expel) => {
+            let mut members = roster.members().into_iter();
+            if let Some(member) = members.find(|member| Some(member.member_id) == view.picked) {
+                pending.0 = Some(Question::Guild(GuildAction::Kick(member.name.clone())));
+            }
+        }
+        Ok(MemberButton::Unanswered) | Err(_) => {}
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use packets::agent::guild::GuildPermissions;
+
+    use super::*;
+    use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
+    use crate::plugins::hud::community::guild::test::{member, record};
+    use crate::plugins::hud::window_smoke::{click, hud_app, plant_tree};
+    use crate::plugins::net::entities::{NetworkId, RemoteEntity};
+
+    /// The page as `own` has it, in a guild of Wolf, 1, who may do nothing, the master,
+    /// 2, and Bear, 3, who may ask others in.
+    fn members_page(own: &str) -> App {
+        let mut app = hud_app();
+        let buttons = BUTTONS.map(|(id, button)| match button {
+            MemberButton::Sort(Order::Name) => (HEAD, id),
+            MemberButton::Invite => (COMMAND, id),
+            _ => ("BUTTON", id),
+        });
+        let page: Vec<_> = buttons.into_iter().chain([(LIST, 82)]).collect();
+        plant_tree(&mut app, PAGE_FILE, &page);
+        plant_tree(&mut app, ROW_FILE, &[("NAME", ROW_NAME)]);
+        let people = [
+            ("Wolf", 60, 10, 0),
+            ("Master", 40, 0, GuildPermissions::MASTER),
+            ("Bear", 20, 500, GuildPermissions::JOIN),
+        ];
+        let mut data = record();
+        let people = people.into_iter().zip(1..);
+        data.members = people
+            .map(
+                |((name, level, guild_points, permissions), member_id)| GuildMember {
+                    member_id,
+                    level,
+                    guild_points,
+                    permissions,
+                    ..member(name, name == "Master")
+                },
+            )
+            .collect();
+        app.world_mut().resource_mut::<GuildRoster>().data = Some(data);
+        app.world_mut().resource_mut::<PlayerVitals>().name = own.into();
+        let mut state = app.world_mut().resource_mut::<CommunityState>();
+        state.open = true;
+        state.page = CommunityPage::Guild;
+        app.update();
+        app
+    }
+
+    fn button(app: &mut App, which: MemberButton) -> Entity {
+        let mut buttons = app.world_mut().query::<(Entity, &MemberButton)>();
+        let mut buttons = buttons.iter(app.world());
+        buttons.find(|(_, button)| **button == which).unwrap().0
+    }
+
+    fn press(app: &mut App, which: MemberButton) {
+        let entity = button(app, which);
+        app.world_mut().trigger(Activate { entity });
+        app.update();
+    }
+
+    fn rows(app: &mut App) -> Vec<(Entity, u32)> {
+        let world = app.world_mut();
+        let mut lists = world.query_filtered::<&Children, With<MembersList>>();
+        let rows = lists.single(world).unwrap();
+        let row = |row| Some((row, world.get::<MemberRow>(row)?.0));
+        rows.iter().filter_map(row).collect()
+    }
+
+    #[test]
+    fn the_head_sorts_the_members() {
+        let mut app = members_page("Wolf");
+        let mut numbers = |order| {
+            press(&mut app, MemberButton::Sort(order));
+            let rows = rows(&mut app).into_iter();
+            rows.map(|(_, member)| member).collect::<Vec<_>>()
+        };
+        assert_eq!(numbers(Order::Position), [2, 1, 3]);
+        assert_eq!(numbers(Order::Name), [3, 2, 1]);
+        assert_eq!(numbers(Order::Level), [1, 2, 3]);
+        assert_eq!(numbers(Order::Points), [3, 1, 2]);
+    }
+
+    #[test]
+    fn a_button_is_free_to_who_may_do_what_it_does() {
+        let locked = |own| {
+            let mut app = members_page(own);
+            let buttons = [
+                MemberButton::Invite,
+                MemberButton::Rights,
+                MemberButton::Expel,
+            ];
+            buttons.map(|which| {
+                let button = button(&mut app, which);
+                app.world().get::<InteractionDisabled>(button).is_some()
+            })
+        };
+        assert_eq!(locked("Master"), [false; 3]);
+        assert_eq!(locked("Bear"), [false, false, true]);
+        assert_eq!(locked("Wolf"), [true, false, true]);
+    }
+
+    #[test]
+    fn who_was_pressed_is_expelled_after_a_question() {
+        let mut app = members_page("Master");
+        let asked = |app: &App| match &app.world().resource::<PendingPetition>().0 {
+            Some(Question::Guild(action)) => Some(action.clone()),
+            _ => None,
+        };
+        press(&mut app, MemberButton::Expel);
+        assert_eq!(asked(&app), None);
+        let (bear, _) = rows(&mut app)[2];
+        click(&mut app, bear);
+        press(&mut app, MemberButton::Expel);
+        assert_eq!(asked(&app), Some(GuildAction::Kick("Bear".into())));
+    }
+
+    /// A player who is selected is asked, and what else is selected is not.
+    #[test]
+    fn join_asks_the_selected_player() {
+        let mut app = members_page("Master");
+        let mut asks = |kind| {
+            let entity = button(&mut app, MemberButton::Invite);
+            let world = app.world_mut();
+            let selected = world.spawn((NetworkId(77), kind)).id();
+            world.resource_mut::<SelectedEntity>().0 = Some(selected);
+            world.resource_mut::<Messages<GuildAction>>().clear();
+            world.trigger(Activate { entity });
+            world.flush();
+            let mut actions = world.resource_mut::<Messages<GuildAction>>();
+            actions.drain().collect::<Vec<_>>()
+        };
+        assert_eq!(asks(RemoteEntity::Player), [GuildAction::Invite(77)]);
+        assert_eq!(asks(RemoteEntity::Npc), []);
+    }
+
+    #[test]
+    fn what_takes_the_place_of_the_members_hides_them() {
+        let mut app = members_page("Master");
+        let mut seen = |pane| {
+            *app.world_mut().resource_mut::<GuildPane>() = pane;
+            app.update();
+            let mut hosts = app
+                .world_mut()
+                .query_filtered::<&Visibility, With<MembersHost>>();
+            *hosts.single(app.world()).unwrap() != Visibility::Hidden
+        };
+        assert!(!seen(GuildPane::Notice));
+        assert!(seen(GuildPane::Members));
+        assert!(!seen(GuildPane::Rights(default())));
+    }
+}

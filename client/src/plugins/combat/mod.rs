@@ -153,15 +153,12 @@ pub struct DamagePopup {
     pub knockdown: Option<KnockdownHit>,
 }
 
-/// The displacement payload of a hit that knocked its target down.
-///
-/// Both fields are carried uninterpreted — see [`queue_damage_popups`] for why
-/// `arm` is not resolved into knockback-vs-pull and why `position` is not
-/// applied to the victim's transform.
+/// What a hit that threw its target carries: the arm, of which only
+/// [`packets::agent::ingame::HIT_ARM_DOWN`] is known to be sent, and where the body slides
+/// to.
 #[derive(Clone, Copy, Debug)]
 pub struct KnockdownHit {
     pub arm: u8,
-    #[allow(dead_code, reason = "awaits a capture confirming the tail's scaling")]
     pub position: HitPosition,
 }
 
@@ -340,7 +337,8 @@ impl Plugin for CombatPlugin {
                     tell_refused_actions,
                     on_entity_state_update,
                     on_character_died,
-                    on_entity_level_up,
+                    // A pet that rises is another entity from then on.
+                    on_entity_level_up.after(crate::plugins::cos::respawn_grown_cos),
                     handle_entity_death,
                     close_attack_gap,
                     finish_dying,
@@ -651,8 +649,10 @@ fn queue_damage_popups(
                 }
                 continue;
             }
-            // every other payload-less arm carries no popup (#547)
-            let Some(value) = hit.value() else { continue };
+            // every other payload-less arm carries no popup (#547), nor does a hit that
+            // brings states alone: a 0 would say that it did nothing [assumed].
+            let value = hit.value().filter(|value| !value.is_states_alone());
+            let Some(value) = value else { continue };
             let killing_blow = hit.killing_blow;
             total += value.amount;
             let Some(anchor) = anchor else {
@@ -1180,9 +1180,6 @@ fn on_entity_state_update(
 /// life→Dead path above still does the same, but only once the local player's
 /// uid resolves through [`NetworkEntities`]; this one carries no uid and needs
 /// no lookup. Both are idempotent, and the revive (life→Alive) clears the flag.
-///
-/// `death_cause` is deliberately not branched on — only `0x04` has ever been
-/// observed and its value space is UNKNOWN (docs/net-entity-events-0x3011.md).
 fn on_character_died(
     mut reader: MessageReader<CharacterDied>,
     mut death: ResMut<PlayerDeath>,
@@ -1191,6 +1188,7 @@ fn on_character_died(
     for msg in reader.read() {
         debug!("character died, cause byte {:#04x}", msg.death_cause);
         death.set_dead();
+        death.cause = msg.death_cause;
         // Drop the engagement: the gap-close chase re-queues a move order
         // every frame while a target is held, and the movement gate alone
         // would leave that queue churning behind a frozen corpse.

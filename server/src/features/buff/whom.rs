@@ -18,7 +18,10 @@ pub(super) fn whom(world: &World, uid: u32, buff: &Buff, target: u32) -> Vec<(u3
     };
     let all = match area.whom & 2 {
         0 => world.comrades(uid),
-        _ => world.players().map(|(uid, _)| uid).collect(),
+        _ => {
+            let all = world.players().map(|(uid, _)| uid);
+            all.filter(|other| !world.foes(uid, *other)).collect()
+        }
     };
     let character = |of: u32| &world.player(of).expect("it is in the game").character;
     let around = |centre: u32| {

@@ -5,6 +5,7 @@ mod shop;
 mod storage;
 mod talk;
 mod teleporter;
+mod trade;
 
 use crate::features::testing::{self, npc};
 use crate::refdata::RefData;

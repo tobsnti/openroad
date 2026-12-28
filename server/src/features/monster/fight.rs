@@ -25,8 +25,9 @@ use crate::nest::Tactics;
 use crate::refdata::AttackSkill;
 use crate::registrar::Registrar;
 use crate::sight::{self, Square};
-use crate::tick::{steps, AI_STEPS, STEPS_PER_SECOND};
-use crate::walk::{distance, heading, in_world, short_of, span, Point};
+use crate::store::Position;
+use crate::tick::{AI_STEPS, STEPS_PER_SECOND};
+use crate::walk::{distance, heading, in_world, on_one_floor, short_of, span, Point};
 use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -110,7 +111,7 @@ impl Fight {
     }
 }
 
-/// A character the monster fights, and how much he hurt it.
+/// A character or a pet that the monster fights, and how much he hurt it.
 #[derive(Clone, Copy)]
 struct Foe {
     uid: u32,
@@ -158,8 +159,8 @@ const NEARLY_THERE: f32 = 30.0;
 /// Or when the way to its target has turned by 5 degrees: their cosine.
 const TURNED: f32 = 0.996_194_7;
 
-/// Character `by` took `damage` off monster `uid`. The hit that opens its fight
-/// counts more, and others join in ([`called`]), each half as much as the one
+/// The character or pet `by` took `damage` off monster `uid`. The hit that opens its
+/// fight counts more, and others join in ([`called`]), each half as much as the one
 /// before.
 fn hurt(world: &mut World, by: u32, uid: u32, damage: u32) {
     let (threat, now) = (damage as f32, world.steps());
@@ -187,11 +188,12 @@ fn healed(world: &mut World, by: u32, uid: u32, hp: u32) {
     }
 }
 
-/// Who joins in when character `by` opens the fight of monster `uid`, passive
-/// ones too: where he does not hunt alone ([`World::hunters`]), as many of the
+/// Who joins in when character `by`, or its pet, opens the fight of monster `uid`,
+/// passive ones too: where he does not hunt alone ([`World::hunters`]), as many of the
 /// [`JOINING`] nearest monsters that it sees as living hunters are near it,
 /// himself counted.
 fn called(world: &World, by: u32, uid: u32) -> Vec<u32> {
+    let by = world.master(by);
     let hunters = world.hunters(by);
     let monster = world.monster(uid).zip(world.player(by));
     let Some((monster, player)) = monster.filter(|_| hunters.len() > 1) else {
@@ -211,8 +213,8 @@ fn called(world: &World, by: u32, uid: u32) -> Vec<u32> {
     let others = squares.flat_map(|square| world.placed_in(square));
     let others = others.filter(|other| **other != uid);
     let gaps = others.filter_map(|other| {
-        let other_at = in_world(world.monster(*other).filter(|m| m.hp > 0)?.position);
-        Some((span(here, other_at), *other))
+        let at = world.monster(*other).filter(|m| m.hp > 0)?.position;
+        on_one_floor(at, monster.position).then_some((span(here, in_world(at)), *other))
     });
     let mut near: Vec<(f32, u32)> = gaps.filter(|(gap, _)| *gap <= sight).collect();
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -224,7 +226,7 @@ fn called(world: &World, by: u32, uid: u32) -> Vec<u32> {
     joining.map(|(_, other)| other).collect()
 }
 
-/// Character `by` threatens monster `uid` with `threat`. The first to do so is
+/// The character or pet `by` threatens monster `uid` with `threat`. The first to do so is
 /// its target, the next one its second, and nobody else counts. The second
 /// becomes the target when he threatens it more, a third when he stands nearer,
 /// and either when the monster cannot attack its target any more; the old target
@@ -237,7 +239,7 @@ fn threaten(world: &mut World, by: u32, uid: u32, threat: f32) {
         return;
     };
     let here = world.monster(uid).map(|m| in_world(m.position));
-    let gap = |foe: u32| Some(span(here?, stands(world, foe)?.0));
+    let gap = |foe: u32| Some(span(here?, in_world(stands(world, foe)?.0)));
     let target = fight.target.uid;
     let (old, new) = (gap(target), gap(by));
     if by == target {
@@ -272,9 +274,12 @@ pub(super) fn fights(world: &World, uid: u32) -> bool {
     world.state::<Fights>().of.contains_key(&uid)
 }
 
-/// Whom the calm `monster` with `uid` goes for: the nearest of those whom it
-/// sees and can attack, if it attacks of itself, looks around at this turn and
-/// fewer than [`MOST`] are after that one.
+/// Whom the calm `monster` with `uid` goes for: the nearest of those, a pet as well as
+/// its owner [F OpenVSRO, e404152d5], whom it sees and can attack, if it attacks of
+/// itself, looks around at this turn and fewer than [`MOST`] are after that one. A buff may
+/// hide both from it while it looks ([`Boosts::unseen_by`]).
+///
+/// [`Boosts::unseen_by`]: crate::boosts::Boosts::unseen_by
 pub(super) fn sees(
     world: &World,
     uid: u32,
@@ -298,16 +303,21 @@ pub(super) fn sees(
     let near = sight::around(monster.position, sight);
     let near = near.flat_map(|square| characters_in(characters, square));
     let gaps = near.filter_map(|foe| {
-        let there = world.player(foe)?.character.position;
-        Some((span(here, in_world(there)), foe))
+        let at = stands(world, foe)?.0;
+        on_one_floor(at, monster.position).then_some((span(here, in_world(at)), foe))
     });
-    let seen = gaps.filter(|(gap, foe)| *gap <= sight && combat::attackable(world, *foe));
+    let hidden = |foe: u32| {
+        let owner = world.companion(foe).map_or(foe, |pet| pet.owner);
+        let boosts = world.boosts(owner);
+        boosts.unseen_by(monster.data.rarity, monster.data.level)
+    };
+    let seen = gaps.filter(|(gap, foe)| *gap <= sight && !hidden(*foe));
     let (_, foe) = seen.min_by(|a, b| a.0.total_cmp(&b.0))?;
     let hunting = world.state::<Fights>().hunting(foe).count();
     (hunting < MOST).then_some(foe)
 }
 
-/// Monster `uid` goes for character `foe` of itself.
+/// Monster `uid` goes for the character or pet `foe` of itself.
 pub(super) fn open(world: &mut World, uid: u32, foe: u32) {
     let fight = Fight::with(foe, 0.0, world.steps());
     world.state_mut::<Fights>().set(uid, Some(fight));
@@ -322,20 +332,24 @@ pub(super) fn decide(world: &mut World, uid: u32) {
     };
     let (moving, pace) = (monster.walk.is_some(), monster.pace);
     let region = monster.position.region;
-    let radii = monster.data.radius + combat::CHARACTER_RADIUS;
+    let radii = monster.data.radius + combat::radius(world, fight.target.uid);
     let (here, home) = (in_world(monster.position), in_world(monster.home));
     let leash = leash(here, home, monster.tactics);
     let target = stands(world, fight.target.uid);
-    let target = target.filter(|(there, _)| span(here, *there) <= leash);
-    let Some((there, walks)) = target else {
+    let target = target.filter(|(at, _)| span(here, in_world(*at)) <= leash);
+    let Some((target, walks)) = target else {
         return let_go(world, uid);
     };
+    let there = in_world(target);
+    let level = on_one_floor(target, monster.position);
     let now = world.steps();
     if now < fight.busy_until {
         return;
     }
     let gap = span(here, there);
-    let next = fight.next.or_else(|| choose(world, uid, gap - radii));
+    let next = fight
+        .next
+        .or_else(|| combat::choose(world, uid, gap - radii));
     let Some(skill) = next else {
         // A monster without an attack stands and takes it.
         return world.halt_monster(uid);
@@ -348,39 +362,37 @@ pub(super) fn decide(world: &mut World, uid: u32) {
         place: Some(place),
         ..fight
     };
-    let looks = (now / AI_STEPS + u64::from(uid)) % PACES == 0;
+    let looks = (now / AI_STEPS + u64::from(uid)).is_multiple_of(PACES);
     if looks && now >= fight.since + TIRES {
         fight.runs = gap < near(region, walks);
     }
     // On its way to its place, it goes on to it, unless the target walks.
-    if gap.trunc() <= reach && (walks || !moving) {
+    if gap.trunc() <= reach && level && (walks || !moving) {
         world.halt_monster(uid);
         combat::strike(world, uid, fight.target.uid, skill);
-        let lasts = (steps(skill.cast.lasts_ms()) as f32 / pace) as u64;
-        fight.busy_until = now + lasts + world.chance().u64(0..=lasts);
+        fight.busy_until = now + combat::pause(world, &skill, pace);
         fight.since = now;
         fight.next = None;
     } else {
-        let at = around(there, place, CLOSE * reach);
+        let at = around(world, target, place, CLOSE * reach);
         let to = if walks {
             short_of(here, at, span(here, at) - gap)
         } else {
             at
         };
-        follow(world, uid, to, fight.runs);
+        follow(world, uid, to, at, fight.runs);
     }
     world.state_mut::<Fights>().set(uid, Some(fight));
 }
 
 /// Place `place` around a target at `there`, `away` from it. The first is at 22.5
-/// degrees, so each lies in the middle of its side.
-fn around(there: Point, place: u16, away: f32) -> Point {
-    let (sin, cos) = ((f32::from(place) + 0.5) / f32::from(PLACES) * TAU).sin_cos();
-    Point {
-        x: there.x + away * cos,
-        y: there.y,
-        z: there.z + away * sin,
-    }
+/// degrees, so each lies in the middle of its side. If there is a wall on the way
+/// from the target, the place is before that. The original draws one without
+/// ground towards the target [F OpenVSRO, e404152d5].
+fn around(world: &World, there: Position, place: u16, away: f32) -> Point {
+    let angle = (f32::from(place) + 0.5) / f32::from(PLACES) * TAU;
+    let (Ok(place) | Err(place)) = world.refdata().ground.beside(there, angle, away);
+    in_world(place)
 }
 
 /// How far away the target of a monster at `here` may be: its chase, less what
@@ -400,42 +412,26 @@ fn near(region: u16, walks: bool) -> f32 {
     }
 }
 
-/// Where character `uid` stands, and whether it walks; `None` if a monster
+/// Where the character or pet `uid` stands, and whether it walks; `None` if a monster
 /// cannot attack it.
-fn stands(world: &World, uid: u32) -> Option<(Point, bool)> {
-    let player = world
-        .player(uid)
-        .filter(|_| combat::attackable(world, uid))?;
-    Some((in_world(player.character.position), player.walk.is_some()))
-}
-
-/// What monster `uid` strikes with next, `gap` from its target's body: drawn by
-/// the weights of its attacks, to which one that reaches further adds half of
-/// what it reaches beyond.
-fn choose(world: &mut World, uid: u32, gap: f32) -> Option<AttackSkill> {
-    let monster = world.monster(uid)?;
-    let class = monster.data.rarity & 0xf;
-    let mut attacks = world.refdata().monster_attacks(monster.ref_id, class);
-    for attack in &mut attacks {
-        attack.weight += ((attack.reach - gap).max(0.0) / 2.0) as u32;
-    }
-    let sum: u32 = attacks.iter().map(|attack| attack.weight).sum();
-    let mut lot = world.chance().u32(0..sum.max(1));
-    attacks.into_iter().find(|attack| {
-        let drawn = lot < attack.weight;
-        if !drawn {
-            lot -= attack.weight;
+fn stands(world: &World, uid: u32) -> Option<(Position, bool)> {
+    let (position, walk) = match world.companion(uid) {
+        Some(pet) => (pet.position, pet.walk),
+        None => {
+            let player = world.player(uid)?;
+            (player.character.position, player.walk)
         }
-        drawn
-    })
+    };
+    combat::attackable(world, uid).then_some((position, walk.is_some()))
 }
 
-/// Monster `uid` runs or walks to `to`, its place or, behind a target that walks,
+/// Monster `uid` runs or walks to `to`, its `place` or, behind a target that walks,
 /// as far in that direction as the target is away. On its way there it goes on
 /// as it goes, unless it is nearly there or `to` lies elsewhere by now. If a wall
-/// is in the way it goes aside ([`detour`]), in one go unless the way gets free.
-fn follow(world: &mut World, uid: u32, to: Point, running: bool) {
-    let next = detour(world, uid, to);
+/// is in the way it goes around it ([`detour`]), 20 units in one go unless the way
+/// gets free.
+fn follow(world: &mut World, uid: u32, to: Point, place: Point, running: bool) {
+    let next = detour(world, uid, to, place);
     let monster = world.monster(uid).expect("a monster that fights is there");
     let here = in_world(monster.position);
     if let Some(walk) = monster.walk.filter(|_| monster.running == running) {
@@ -467,9 +463,32 @@ fn let_go(world: &mut World, uid: u32) {
 
 #[cfg(test)]
 mod tests {
+    use glam::Vec2;
+
     use super::*;
     use crate::features::testing::fight::{lair, MANGNYANG};
-    use crate::features::testing::{empty_shard, row};
+    use crate::features::testing::{character, empty_shard, row, REGION};
+    use crate::ground::Ground;
+    use crate::refdata::RefData;
+    use crate::walk::in_region;
+
+    /// Around a target 10 units south of a wall, the four places on that side lie
+    /// before the wall and the others 30 units away.
+    #[test]
+    fn no_place_is_behind_a_wall() {
+        let wall = 1429.0;
+        let across = (Vec2::new(0.0, wall), Vec2::new(1920.0, wall));
+        let mut refdata = RefData::default();
+        refdata.ground = Ground::flat(REGION, 0.0, vec![across]);
+        let world = empty_shard(refdata, |_| {}, vec![]);
+        let target = character("Hero", 969.0, wall - 10.0).position;
+        for place in 0..PLACES {
+            let at = around(&world, target, place, 30.0);
+            let away = span(at, in_world(target));
+            assert!(in_region(at).1.z < wall, "{place}: {at:?}");
+            assert_eq!(place < 4, away < 29.0, "{place}: {at:?}");
+        }
+    }
 
     /// An attack with `'mscc'` 18, as five monsters of the user's data have one,
     /// is for champions and giants alone.
@@ -485,7 +504,7 @@ mod tests {
         let mob = world.monsters().next().unwrap().0;
         let mut strikes = |rarity| {
             world.monster_mut(mob).unwrap().data.rarity = rarity;
-            let drawn = (0..100).filter_map(|_| choose(&mut world, mob, 0.0));
+            let drawn = (0..100).filter_map(|_| combat::choose(&mut world, mob, 0.0));
             BTreeSet::from_iter(drawn.map(|attack| attack.cast.skill))
         };
         assert_eq!(strikes(0), BTreeSet::from([160]));

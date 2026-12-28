@@ -15,7 +15,9 @@ use super::TIGER;
 use crate::features::testing::fight::{
     against, arena, armed, attack, cast, lair, learn, over, MANGNYANG,
 };
-use crate::features::testing::{character, empty_shard, enter, frames, of, row, send, steps, wire};
+use crate::features::testing::{
+    character, empty_shard, enter, frames, of, row, send, shard, steps, wire,
+};
 use crate::monster::entity;
 use crate::refdata::RefData;
 use crate::store::Character;
@@ -25,7 +27,7 @@ use crate::world::{SessionId, World};
 /// The imbue SKILL_CH_FIRE_GIGONGTA_A_01, with a fire that every hit lights
 /// instead of 25 in 100: it burns 22.5 s and takes 8 HP, as these monsters have
 /// no MAR.
-const FIRE: &str = "124 271 1 1 0 0 5000 1 52 dura 5000 att 8 100 16 26 100 bu 30 100 1";
+pub(super) const FIRE: &str = "124 271 1 1 0 0 5000 1 52 dura 5000 att 8 100 16 26 100 bu 30 100 1";
 
 /// The imbue SKILL_EU_ROG_POISONA_BLADE_A_01, with a poison in every hit instead
 /// of 20 in 100.
@@ -33,21 +35,27 @@ const POISON: &str = "9402 594 1 1 0 0 6000 1 26 dura 6000 att 8 0 0 0 0 ps 48 1
 
 /// The imbue SKILL_CH_COLD_GIGONGTA_A_01 with one of its two states each, in
 /// every hit instead of 5 and 25 in 100.
-const FROST: &str = "90 237 1 1 0 0 5000 1 52 dura 5000 att 8 100 13 19 100 fz 30 100 5";
-const FROSTBITE: &str = "90 237 1 1 0 0 5000 1 52 dura 5000 att 8 100 13 19 100 fb 30 100";
+pub(super) const FROST: &str = "90 237 1 1 0 0 5000 1 52 dura 5000 att 8 100 13 19 100 fz 30 100 5";
+pub(super) const FROSTBITE: &str =
+    "90 237 1 1 0 0 5000 1 52 dura 5000 att 8 100 13 19 100 fb 30 100";
 
 /// The imbue SKILL_CH_LIGHTNING_GIGONGTA_A_01, with a shock in every hit instead
 /// of 20 in 100, but for the last argument: how much of the parry it takes, in
 /// percent.
-const SHOCK: &str = "107 254 1 1 0 0 5000 1 52 dura 5000 att 8 100 12 23 100 es 30 100";
+pub(super) const SHOCK: &str = "107 254 1 1 0 0 5000 1 52 dura 5000 att 8 100 12 23 100 es 30 100";
 
 /// The wave SKILL_CH_FIRE_GIGONGSUL_E_01, as weak as [`FIRE`] and with its fire.
 const WAVE: &str = "8278 411 1 2 0 1000 0 0 1 att 10 100 16 26 100 bu 30 100 1";
 
+/// SKILL_CH_COLD_GIGONGJANG_A_01, for 0 MP, which has no `'att'`; and one that would do
+/// more, with the `'terd'` of SKILL_CH_WATER_CANCEL_A_01, which is not read.
+const TOUCHES: &str = "96 243 1 2 0 1000 4000 822083584 0 fb 44 100 tant 118 0
+157 305 1 2 0 1000 2000 0 0 fb 44 100 terd 43 tant 329 0";
+
 /// What tells the states only (0x3057 with flag 4), after its unique id: a fire
 /// was lit by a hit, and it went out.
 const LIT: [u8; 7] = [1, 1, 4, 8, 0, 0, 0];
-const OUT: [u8; 7] = [0, 1, 4, 0, 0, 0, 0];
+pub(super) const OUT: [u8; 7] = [0, 1, 4, 0, 0, 0, 0];
 
 /// Hero under `imbue` attacks the monster of `refdata`, which it has selected;
 /// Second looks on, and Third has yet to come into the game. The two sessions
@@ -88,7 +96,7 @@ fn until_brought(world: &mut World, [a, b]: [SessionId; 2], mob: u32) {
 }
 
 /// The bars (0x3057) among `seen`, with the step they came in.
-fn bars(seen: &[(u64, Packet)]) -> Vec<(u64, EntityBarsUpdate)> {
+pub(super) fn bars(seen: &[(u64, Packet)]) -> Vec<(u64, EntityBarsUpdate)> {
     let bars = |(step, packet): &(u64, Packet)| match packet {
         Packet::EntityBarsUpdate(bars) => Some((*step, bars.clone())),
         _ => None,
@@ -351,6 +359,48 @@ fn a_shocked_monster_parries_half_as_well() {
     assert_eq!(parry_left(&world, mob), 0.5);
     steps(&mut world, 1);
     assert_eq!(parry_left(&world, mob), 1.0);
+}
+
+/// Hero touches a Mangnyang, which gets the state and is as threatened as by 119 damage,
+/// but loses no HP: it goes for Hero, though Second strikes it from then on. The touch that
+/// would do more is not taken.
+#[test]
+fn a_touch_deals_nothing_but_brings_its_state_and_a_threat() {
+    let mut refdata = lair(MANGNYANG, "0");
+    let skills = learn(&mut refdata, TOUCHES);
+    let hero = Character {
+        skills,
+        ..armed(novice())
+    };
+    let second = armed(character("Second", 989.0, 1419.0));
+    let (mut world, cast) = shard(refdata, |_| {}, vec![hero, second]);
+    let [(a, hero), (b, _)] = cast[..] else {
+        panic!("two characters")
+    };
+    let (mob, monster) = world.monsters().next().expect("it is placed");
+    let hp = monster.hp;
+    send(&mut world, a, skill::cast(157, mob));
+    steps(&mut world, 2);
+    assert!(frames(&mut world, b).is_empty());
+    send(&mut world, a, skill::cast(96, mob));
+    steps(&mut world, 2);
+    let seen = frames(&mut world, b);
+    let nothing = [&[1, 1][..], &of(mob, &[0, 0x11, 0, 0, 0, 0, 0, 0, 0])].concat();
+    let touch = |(opcode, body): &(u16, Vec<u8>)| *opcode == 0xB070 && body.ends_with(&nothing);
+    assert!(seen.iter().any(touch), "{seen:x?}");
+    assert!(seen.contains(&(0x3057, of(mob, &[1, 1, 4, 2, 0, 0, 0]))));
+    assert_eq!(world.monster(mob).unwrap().hp, hp);
+
+    send(&mut world, b, attack(mob));
+    let bitten = |(_, packet): &(u64, Packet)| match packet {
+        Packet::ObjectActionUpdate(ObjectActionUpdate::Success { source, target, .. }) => {
+            (*source == mob).then_some(*target)
+        }
+        _ => None,
+    };
+    let bitten: Vec<u32> = over(&mut world, b, 150).iter().filter_map(bitten).collect();
+    assert!(!bitten.is_empty() && bitten.iter().all(|uid| *uid == hero));
+    assert!(world.monster(mob).unwrap().hp < hp);
 }
 
 /// An attack brings the states of its own row besides those of the imbue

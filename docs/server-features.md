@@ -282,7 +282,7 @@ dies, or its client asks to log out. A trade ends with either, as it does with a
 `on_stir` is for what lasts only while a character keeps still: it sets out, asks for an action
 (0x7074), moves an item (0x7034), or gives or takes a hit. An attack it asks for stirs it at the
 request and again at every hit, so the function has to take that nothing is left to end
-(`server/src/features/capes/mod.rs`).
+(`server/src/outfit.rs`).
 
 `on_erase` is for a character that is gone for good, 7 days after its player deleted it in the
 lobby. The function gets the character as the store had it; its account is not connected. Rows of
@@ -327,11 +327,16 @@ Who hunts together counts as one there. The party says who that is, with
 asked in the same way: `r.sharers(sharers)` and `world.sharers(uid)`
 (`server/src/features/loot/pickup.rs`). So is who gains EXP by a monster's death, each with a
 factor: `r.gainers(gainers)` and `world.gainers(uid, killer)`
-(`server/src/features/progress/kill.rs`).
+(`server/src/features/progress/kill.rs`). `progress::api::shares(world, monster)` says what part
+of the EXP each of them has, for a feature that gives EXP to something of theirs, as
+`server/src/features/cos/growth.rs` does to a pet.
 
 Who is an enemy of whom is asked of the world too: `r.foes(foes)` and `world.foes(a, b)`
 (`server/src/features/capes/mod.rs`). Whether two enemies may fight where they stand is a matter
 of the regions of both: `world.refdata().is_battlefield(region)`.
+
+A module that keeps a character in the game says so with `r.bars_logout(barred)`, which gives the
+code its logout is refused with, as the capes and the job suits do in a fight.
 
 ## Items for a quest or an event
 
@@ -472,6 +477,10 @@ where its rider is.
 - `movement::api::mount` puts a character into the saddle of a new mount, and `dismount` out
   of it: the mount is gone then. `go` and `face` move the mount for its rider. When all this
   happens is up to a feature, for the horse `server/src/features/cos/`.
+- A mount can also stay when its rider gets off, as a transport does
+  (`server/src/features/cos/transport.rs`). `movement::api::get_off` lets the character out of
+  the saddle, and `world.unsaddle(uid, companion)` puts the mount beside it, on its own legs and
+  under the same unique id. `world.saddle(uid)` and `movement::api::get_on` are the way back.
 - A monster's blow at a rider hits the mount (`server/src/features/combat/blow.rs`). A mount
   without HP is gone. `movement::api::tell_mount_hp` tells the rider what is left.
 
@@ -488,12 +497,25 @@ clients see it as they see a monster.
 - Who calls it, where it goes and what it does is up to a feature, for the pets
   `server/src/features/cos/`. What outlasts it, such as its name, is that feature's as well.
 - `Companion::task` says what it is about. It follows its owner, goes for an item on the ground,
-  or waits to be sent for the next. A module that moves one looks at this first, and only acts on
-  its own task: `server/src/features/cos/follow.rs` on the first and the last,
-  `server/src/features/loot/fetch.rs` on the second.
+  fights a monster, or lies there dead. A module that moves one looks at this first, and only acts
+  on its own task: `server/src/features/cos/follow.rs` on the first,
+  `server/src/features/loot/fetch.rs` on the second, `server/src/features/cos/battle.rs` on the
+  last two. Before `Companion::rests_until` it does not go after its owner again.
+- One that fights hits and is hit as a monster is, by `combat::api::strike`. What it hits and
+  kills counts for its owner, but the monster goes after the companion. Nothing goes for one
+  before `Companion::spared_until`.
 - `r.companion_bag(stow)` says how something gets into the bag of one, and
   `world.stow_in_companion(uid, item)` puts it there. That is how the loot fills the bag of a
   pet without knowing the pets. The item needs its serial number before (`world.number(&mut item)`).
+- `r.cargo(of, of_mut)` says what a transport pet carries. `world.cargo(uid)` shows the bag of the
+  one that the character `uid` has in the game, with how much it holds and whether the pet is near
+  enough to its owner. `world.cargo_mut(uid)` gives what lies in it, to change it. That is how the
+  traders buy and sell goods (`server/src/features/npc/trade.rs`), how goods get up from the ground
+  (`server/src/features/loot/goods.rs`), and how a gate or a scroll knows that somebody has a
+  transport out, all without knowing the pets.
+- `placed::lay(world, what, dropper, from, jid)` lets something fall to the ground near a place,
+  for the player `jid` first or for anybody. The loot does so with what a monster leaves, and the
+  transports with their goods.
 - `Companion::summoner` is the serial number of the item that called it. As long as it is out,
   its owner cannot part with that item. So whoever takes an item from a character for good asks
   `world.is_out(&item)` first, as the exchange, the stall, the storage and the NPC do that buys.
@@ -529,6 +551,9 @@ A character sees what it could walk straight up to. An attack on anything else i
 (0xB070 `02 10 30`, `sees` in `server/src/features/combat/attack.rs`). A monster strikes through
 a wall, as in the original.
 
+A dungeon may have floors above each other. Nobody goes for, hits or picks up what is on
+another one than its own (`on_one_floor` in `server/src/walk.rs`). Everybody is still shown it.
+
 The server reads the ground at its start from the user's `Data.pk2`, for the regions in
 `refregion.txt`: nobody gets into another one. It finds the archive and its key as the client
 does, in `SRO_PK2_PATH`, `SRO_PK2_KEY` and `SRO_PK2_SALT`. Without `SRO_PK2_PATH` no ground is
@@ -553,17 +578,38 @@ r.item_use((3, 3, 1, 1), may, used);
 - An item that is not used up is registered with `r.item_stays` instead. Both functions get
   the `Item` then, with its slot and its serial number: what calls a companion stands for that
   one companion.
-- An item that is used on another one is registered with `r.item_on`. Both functions get the
-  slot that the client names, whatever lies there: what makes the rent of a pet longer names
-  the item that calls the pet.
+- An item that is used on another one, or on somebody, is registered with `r.item_on`. Both
+  functions get the number that the client names, a slot or a unique id, whatever there is with
+  it: what makes the rent of a pet longer names the item that calls the pet, a potion for a pet
+  the pet itself.
 - Every kind has one module. An item of a kind that no module has cannot be used. Return
   scrolls do not go this way: they start working before the answer.
 
+## A worn slot that is a module's
+
+Slots 0 to 12 of the inventory are worn, and `server/src/features/inventory/wearing.rs` says
+what goes into them. A module that decides over one of them itself has it with
+
+```rust
+r.worn_slot(8, change);
+// change: fn(&mut World, uid: u32, request: InventoryMoveRequest) -> Result<(), u16>
+```
+
+- `change` is given every move into the slot and out of it (0x7034 op 0), after the checks that
+  all operations share. With a code it refuses the move, and the client is told at once.
+- With `Ok(())` the move is in the module's hand, and the client waits for its answer. The module
+  gives it with `inventory::api::finish_move(world, uid, request)`: the move, which is done and
+  told then as any other change, or the code of a refusal.
+- `inventory::api::exchange` says before that whether the character may wear the item: by its sex,
+  its level and its race, and whether it is broken. Whether it belongs into the slot is the
+  module's to say.
+- A slot has one module.
+
 ## Asking another player
 
-Every invitation goes through one popup, 0x3080, to a party, a trade or a guild. Its answer
-names neither the asker nor the kind, so `server/src/question.rs` keeps the open questions,
-and a feature asks with
+Every invitation goes through one popup, 0x3080, to a party, a trade, a guild or a union. Its
+answer names neither the asker nor the kind, so `server/src/question.rs` keeps the open
+questions, and a feature asks with
 
 ```rust
 question::ask(world, target, petition, ended)
@@ -580,15 +626,36 @@ question::ask(world, target, petition, ended)
 - Until the end the asker is told nothing. Asker and target may both be gone by then:
   `world.session_of` is `None` for one that logged out or teleported.
 - `question::busy_with(world, uid)` lists what keeps a character busy: the question it is
-  asked, and a founding or a trade it asks for. Who asks into its own party or guild stays
-  free.
+  asked, and a founding or a trade it asks for. Who asks into its own party, guild or union
+  stays free.
 - `question::withdraw(world, target)` takes a question back. `ended` is not called then.
 - `question::within_reach(world, uid, target)` is what a party and a guild check alike before
   they ask: the asker's client was shown the target, it is a player in the game, and it is near.
 
+## A change of clothes that takes time
+
+A cape of the free battle or the suit of a job goes on or off in ten seconds, for which its
+character has to keep still. Everybody who sees it gets a bar for them (0x3041), and is told
+when the change is broken off (0x3042). `server/src/outfit.rs` does this, and a feature begins
+a change with
+
+```rust
+outfit::begin(world, uid, outfit::CAPE, done)
+```
+
+- `done` is an `FnOnce(&mut World, u32)` that is called when the time is up, with the unique id
+  the character has by then: a change outlasts a teleport. It is not called when the change is
+  broken off or the character logs out.
+- A character is at one change at a time. `outfit::changes(world, uid)` says whether it is at
+  one, which the feature asks before it begins another.
+- What stirs the character breaks the change off, and so does `outfit::break_off(world, uid)`.
+- `outfit::in_suit(character)` says whether a character wears the suit of its job, and
+  `outfit::worn_suit(refdata, character)` of which. A cape and a suit exclude each other, and more
+  is closed to who wears one.
+
 ## A chat channel
 
-A line of the chat (0x7025) goes into a channel: the local one, a party's, a guild's.
+A line of the chat (0x7025) goes into a channel: the local one, a party's, a guild's, a union's.
 `server/src/features/chat/` handles the request for all of them, and the feature that has
 the channel says who hears it. `server/src/features/party/roster.rs`:
 

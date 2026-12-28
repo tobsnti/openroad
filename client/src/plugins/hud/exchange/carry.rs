@@ -34,12 +34,6 @@ pub struct Offer<'w, 's> {
 }
 
 impl Offer<'_, '_> {
-    /// Whether the item in the bag's `slot` lies in our offer.
-    pub fn holds(&self, slot: u8) -> bool {
-        let session = self.state.session.as_ref();
-        session.is_some_and(|session| session.offers(slot))
-    }
-
     /// Puts the item in the bag's `slot` into our offer, if it may go there.
     fn put(&self, slot: u8) -> bool {
         let session = self

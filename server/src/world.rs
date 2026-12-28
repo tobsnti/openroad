@@ -388,8 +388,13 @@ impl World {
     /// A unique id for an entity that comes to stand in `square`, for sight.
     pub(crate) fn place(&mut self, square: Square) -> u32 {
         let uid = self.next_uid();
-        self.placed_in.entry(square).or_default().push(uid);
+        self.stand_in(square, uid);
         uid
+    }
+
+    /// The entity `uid` stands in `square` from here on, for sight.
+    pub(crate) fn stand_in(&mut self, square: Square, uid: u32) {
+        self.placed_in.entry(square).or_default().push(uid);
     }
 
     /// The entity `uid` stands in `square` no longer.
@@ -403,7 +408,7 @@ impl World {
     /// square `to`.
     pub(crate) fn move_placed(&mut self, uid: u32, from: Square, to: Square) {
         self.unplace(uid, from);
-        self.placed_in.entry(to).or_default().push(uid);
+        self.stand_in(to, uid);
     }
 
     /// Rows of `npcpos.txt` that were not placed ([`crate::placed`]).
@@ -779,12 +784,13 @@ impl World {
     }
 
     /// The entities `session`'s client was shown that are NPCs, monsters,
-    /// companions, gate buildings or items on the ground.
+    /// companions, gate buildings, items or what skills left on the ground.
     pub(crate) fn shown_placed(&self, session: SessionId) -> Vec<u32> {
         let placed = |uid: &u32| {
             self.npcs.contains_key(uid)
                 || self.monsters.contains_key(uid)
                 || self.companion(*uid).is_some()
+                || self.skill_object(*uid).is_some()
                 || self.gates.contains_key(uid)
                 || self.ground.contains_key(uid)
         };

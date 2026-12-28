@@ -41,6 +41,7 @@ use crate::commands::{MeshIndexMap, SpawnedFromResource};
 use crate::net::out::NetOut;
 use crate::plugins::camera::CameraLayers;
 use crate::plugins::config::ClientConfig;
+use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::character_info::model::{balance_text, CharacterInfoState, PlayerStats};
 use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::flipbook::Flipbook;
@@ -50,7 +51,7 @@ use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::character_info::CharacterInfo;
-use crate::plugins::net::entities::NetworkId;
+use crate::plugins::net::entities::{NetworkId, VitalsSet};
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_BERSERKER_MODE;
 use crate::plugins::settings::options::GameOptions;
@@ -200,6 +201,41 @@ const JAHWAN_GLOW_RECT: (f32, f32, f32, f32) = (-4.0, -3.0, 220.0, 80.0);
 const JAHWAN_GLOW_ART: &str = "media://interface/playerminiinfo/pmi_jahwan_glow.ddj";
 /// The 220x80 region of the 256x128 sheet (see the note above).
 const JAHWAN_GLOW_SHEET: (f32, f32) = (220.0, 80.0);
+
+/// `GDR_PMI_SELECT` (id 200): a line around the panel. It has the rect and the UVs
+/// of the aura, so it takes both from it.
+const SELECT_ART: &str = "media://interface/playerminiinfo/pmi_select.ddj";
+
+/// The line around the panel while the player's own character is the target.
+#[derive(Component, Default, Clone)]
+pub struct MiniInfoSelectFrame;
+
+/// A click on the panel selects the player's own character. **Ours**: the data has
+/// the line for it, but not where the original takes the click.
+fn select_yourself(
+    _: On<Activate>,
+    own: Query<Entity, With<Player>>,
+    mut selected: ResMut<SelectedEntity>,
+) {
+    if let Ok(own) = own.single() {
+        selected.0 = Some(own);
+    }
+}
+
+pub fn frame_own_selection(
+    selected: Res<SelectedEntity>,
+    own: Query<(), With<Player>>,
+    mut frame: Query<&mut Visibility, With<MiniInfoSelectFrame>>,
+) {
+    let shown = if selected.0.is_some_and(|target| own.contains(target)) {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+    for mut visibility in &mut frame {
+        visibility.set_if_neq(shown);
+    }
+}
 
 /// Marker on the hwan aura.
 #[derive(Component, Default, Clone)]
@@ -451,7 +487,8 @@ pub fn spawn_mini_info(
 
     commands
         .spawn_scene(mini_info(&asset_server, &fonts, &ui_strings, portrait))
-        .insert(UiTargetCamera(camera));
+        .insert((UiTargetCamera(camera), Button))
+        .observe(select_yourself);
 }
 
 pub fn cleanup_mini_info(mut commands: Commands, roots: Query<Entity, With<PlayerMiniInfoRoot>>) {
@@ -502,6 +539,7 @@ fn mini_info(
     let (glow_l, glow_t, glow_w, glow_h) = scaled(JAHWAN_GLOW_RECT, s);
     let jahwan_glow: Handle<Image> = asset_server.load(JAHWAN_GLOW_ART);
     let jahwan_glow_crop = Rect::new(0.0, 0.0, JAHWAN_GLOW_SHEET.0, JAHWAN_GLOW_SHEET.1);
+    let select_frame: Handle<Image> = asset_server.load(SELECT_ART);
     let (cbt_l, cbt_t, cbt_w, cbt_h) = scaled(CINFO_BUTTON_RECT, s);
     let cinfo_normal: Handle<Image> = asset_server.load(CINFO_BUTTON_NORMAL);
     let cinfo_focus: Handle<Image> = asset_server.load(CINFO_BUTTON_FOCUS);
@@ -534,6 +572,12 @@ fn mini_info(
             // hidden; `update_jahwan_glow` is the only thing that shows it.
             MiniInfoJahwanGlow
             ImageNode { image: {jahwan_glow}, image_mode: NodeImageMode::Stretch, rect: {Some(jahwan_glow_crop)} }
+            Node { position_type: PositionType::Absolute, left: px(glow_l), top: px(glow_t), width: px(glow_w), height: px(glow_h) }
+            Visibility::Hidden
+            Pickable::IGNORE
+        --
+            MiniInfoSelectFrame
+            ImageNode { image: {select_frame}, image_mode: NodeImageMode::Stretch, rect: {Some(jahwan_glow_crop)} }
             Node { position_type: PositionType::Absolute, left: px(glow_l), top: px(glow_t), width: px(glow_w), height: px(glow_h) }
             Visibility::Hidden
             Pickable::IGNORE
@@ -1678,6 +1722,33 @@ mod tests {
     use bytes::Bytes;
     use packets::{NetworkExt, Packet};
 
+    use crate::plugins::hud::pet_mini_info::PetMiniInfoRoot;
+    use crate::plugins::hud::window_smoke::{click, hud_app};
+
+    /// A click on the panel selects the player's own character, and the line around it
+    /// says so. One on the pet, whose panel hangs from it, selects nobody.
+    #[test]
+    fn a_click_on_the_panel_selects_oneself() {
+        let mut app = hud_app();
+        let world = app.world_mut();
+        let own = world.spawn(Player).id();
+        app.update();
+        let world = app.world_mut();
+        let mut roots = world.query_filtered::<Entity, With<PlayerMiniInfoRoot>>();
+        let panel = roots.single(world).expect("the panel is up");
+        let mut pets = world.query_filtered::<Entity, With<PetMiniInfoRoot>>();
+        let pet = pets.single(world).expect("the pet hangs from it");
+        for (clicked, selected) in [(pet, None), (panel, Some(own))] {
+            click(&mut app, clicked);
+            assert_eq!(app.world().resource::<SelectedEntity>().0, selected);
+            let mut frame = app
+                .world_mut()
+                .query_filtered::<&Visibility, With<MiniInfoSelectFrame>>();
+            let line = *frame.single(app.world()).expect("one line");
+            assert_eq!(line == Visibility::Inherited, selected.is_some());
+        }
+    }
+
     /// The panel is the one place in the HUD where the tree names **two**
     /// slots: the HP/MP overlays are its only `FontIndex=1` blocks and the
     /// drawer is slot 0. Slot 1 is the *smaller* size, so the higher index must
@@ -2151,7 +2222,7 @@ impl Plugin for PlayerMiniInfoPlugin {
                 Update,
                 (
                     seed_vitals_from_character_info,
-                    on_entity_bars_update,
+                    on_entity_bars_update.in_set(VitalsSet::Authoritative),
                     on_points_update,
                     on_stats_update,
                     on_hwan_action_response,
@@ -2166,7 +2237,7 @@ impl Plugin for PlayerMiniInfoPlugin {
                     wire_statup_button,
                     refresh_statup_button,
                     update_caution_overlays,
-                    update_jahwan_glow,
+                    (update_jahwan_glow, frame_own_selection),
                     // the pet panel is a child control of this one (#303)
                     crate::plugins::hud::pet_mini_info::spawn_pet_mini_info,
                     crate::plugins::hud::pet_mini_info::refresh_pet_mini_info,

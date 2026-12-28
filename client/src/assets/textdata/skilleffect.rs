@@ -43,6 +43,10 @@ pub struct SkillAniSet {
     /// Arrow force/aura effect (aniset col 21, "화살 포스") — rides the
     /// flying arrow projectile; bow skills only. `particles://` path.
     pub arrow_force: Option<String>,
+    /// What the skill leaves on the ground (aniset col 23, "Skill Object"): the
+    /// effect of a trap or a circle. `particles://` path. Nine rows name a model
+    /// there instead, the traps of quests, which are not read.
+    pub on_ground: Option<String>,
 }
 
 /// AniType phase of a `skilleffectset` row.
@@ -243,6 +247,7 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
                 damage_efp: efp_field(14),
                 arrow_tail: efp_field(20),
                 arrow_force: efp_field(21),
+                on_ground: efp_field(23).filter(|path| path.ends_with(".efp")),
             },
             emissions: Vec::new(),
         });
@@ -373,6 +378,7 @@ mod tests {
                 (14, "hiteffect\\hit_3_bow.efp"),
                 (20, "skill\\china\\mirage_bow_critical.efp"),
                 (21, "none"),
+                (23, "skill\\china\\water_harmony_keep_a.efp"),
             ],
             27,
         );
@@ -428,6 +434,10 @@ mod tests {
             Some("skill/china/mirage_bow_critical.efp")
         );
         assert_eq!(entry.aniset.arrow_force, None);
+        assert_eq!(
+            entry.aniset.on_ground.as_deref(),
+            Some("skill/china/water_harmony_keep_a.efp")
+        );
         assert_eq!(entry.emissions.len(), 2);
 
         let shot = &entry.emissions[0];

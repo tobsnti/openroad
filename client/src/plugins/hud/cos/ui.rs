@@ -28,7 +28,6 @@ use bevy::ui_widgets::Activate;
 
 use crate::assets::FontAssets;
 use crate::plugins::hud::cos::info;
-use crate::plugins::hud::cos::inventory;
 use crate::plugins::hud::cos::model::{CosPage, CosWindowState};
 use crate::plugins::hud::cos::setup;
 use crate::plugins::hud::game_window::{self, abs_node};
@@ -205,11 +204,8 @@ pub fn spawn_cos_window(
                         info::build_info_page(info_page, &asset_server, &fonts, &ui_strings, s);
                     });
                 }
-                CosPage::Inventory => {
-                    container.with_children(|bag_page| {
-                        inventory::build_inventory_page(bag_page, &asset_server, &fonts, s);
-                    });
-                }
+                // `inventory::draw_bag_page` draws it
+                CosPage::Inventory => {}
                 CosPage::Setup => {
                     container.with_children(|setup_page| {
                         setup::build_setup_page(setup_page, &asset_server, &fonts, &ui_strings, s);

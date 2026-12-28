@@ -97,7 +97,6 @@ impl AssetLoader for BsrLoaderV2 {
                     offset: raw.offset,
                     delay_ms: raw.delay_ms,
                     night_only: raw.night_only,
-                    scale: raw.scale,
                     owner,
                 }
             })

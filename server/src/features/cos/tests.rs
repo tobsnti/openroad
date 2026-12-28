@@ -1,9 +1,14 @@
 mod bag;
+mod battle;
+mod cure;
 mod fetch;
 mod follow;
+mod growth;
+mod hunger;
 mod name;
 mod pets;
 mod rent;
+mod transport;
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -14,6 +19,7 @@ use super::scroll::may_call;
 use crate::features::combat::api::{engage, kill};
 use crate::features::movement::api::sit;
 use crate::features::testing::scene::{itemdata, Scene};
+use crate::features::testing::transport::add_transport;
 use crate::features::testing::{
     character, depart, enter, frames, horse_row, opcodes, row, shard, steps, teleport, HORSE,
     REGION,
@@ -59,6 +65,7 @@ fn refdata() -> RefData {
     });
     refdata.add_characters(&horse_row()).unwrap();
     refdata.add_characters(&ostriches.join("\n")).unwrap();
+    add_transport(&mut refdata, "99");
     refdata
 }
 

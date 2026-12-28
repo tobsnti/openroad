@@ -318,31 +318,58 @@ fn move_remote_entities(
     }
 }
 
-/// Marks a [`RemoteEntity`] whose Y still needs reconciling with the walkable
-/// surface — set at spawn and after a teleport. The region's nav mesh may not be
-/// streamed in yet at that moment (so the height query returns `None`), so
-/// [`snap_remote_entities_to_ground`] retries each frame until it succeeds.
-#[derive(Component, Default, Clone, Copy, Debug)]
-pub struct NeedsGroundSnap;
+/// How far a surface may lie from the server's height and still be the one the
+/// server meant.
+const GROUND_MATCH: f32 = 1.0;
 
-/// Snap [`NeedsGroundSnap`] entities down onto the walkable surface once the
-/// covering nav mesh has loaded, then drop the marker. Stationary spawns and
-/// teleports go through here (walking entities are snapped by
-/// [`move_remote_entities`] every frame).
+/// Marks a [`RemoteEntity`] whose Y still needs reconciling with the walkable
+/// surface — set at spawn and after a teleport. The region's nav mesh streams
+/// in after that moment, and the bridges and platforms standing on it later
+/// still, so [`snap_remote_entities_to_ground`] keeps looking.
+#[derive(Component, Default, Clone, Copy, Debug)]
+pub struct NeedsGroundSnap {
+    /// The height the server gave. It is what tells the platform that has not
+    /// loaded yet from the terrain below it. `None` takes the first ground.
+    pub server_y: Option<f32>,
+}
+
+/// Snap [`NeedsGroundSnap`] entities onto the best walkable surface there is,
+/// and drop the marker once that surface is the one the server meant.
+/// Stationary spawns and teleports go through here (walking entities are
+/// snapped by [`move_remote_entities`] every frame).
 fn snap_remote_entities_to_ground(
     mut commands: Commands,
     nav: NavMeshRaycast,
-    mut query: Query<(Entity, &mut Transform, &mut NavLocation), With<NeedsGroundSnap>>,
+    mut query: Query<(
+        Entity,
+        Ref<NeedsGroundSnap>,
+        Option<&RemoteMovement>,
+        &mut Transform,
+        &mut NavLocation,
+    )>,
 ) {
-    for (entity, mut transform, mut nav_location) in query.iter_mut() {
+    let objects_changed = nav.objects_changed();
+    for (entity, snap, movement, mut transform, mut nav_location) in query.iter_mut() {
+        if nav_location.is_resolved() && !snap.is_changed() && !objects_changed {
+            continue;
+        }
         let xz = transform.translation.xz();
+        let reference_y = snap.server_y.unwrap_or(transform.translation.y);
         // The marker means the position moved discontinuously (spawn,
         // teleport), so any tracked surface is meaningless — resolve afresh.
-        if let Some((y, location)) =
-            nav.ground(xz, transform.translation.y, NavLocation::Unresolved)
-        {
-            transform.translation.y = y;
-            *nav_location = location;
+        let Some((y, location)) = nav.ground(xz, reference_y, NavLocation::Unresolved) else {
+            continue;
+        };
+        transform.translation.y = y;
+        *nav_location = location;
+        let is_meant = snap
+            .server_y
+            .is_none_or(|server_y| (y - server_y).abs() <= GROUND_MATCH);
+        // A walk leaves the server's height behind, and follows the object it
+        // is on by itself.
+        let walks_on_object =
+            location.object().is_some() && movement.is_some_and(|walk| walk.target.is_some());
+        if is_meant || walks_on_object {
             commands.entity(entity).remove::<NeedsGroundSnap>();
         }
     }
@@ -534,6 +561,8 @@ impl Plugin for NetworkEntitiesPlugin {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::nav::index::rebuild_nav_object_grid;
+    use crate::plugins::nav::{add_deck, spawn_flat_terrain, NavObjectGrid};
 
     /// The ordinary case: the server's number is taken verbatim.
     #[test]
@@ -582,12 +611,11 @@ mod test {
         assert_eq!(vitals.hp, 62, "the bug, kept here to document the ordering");
     }
 
-    #[test]
-    fn index_tracks_add_and_despawn() {
+    /// The plugin's systems read `Res<Time>` (movement) and the nav-mesh asset
+    /// collections via `NavMeshRaycast`, so `app.update()` needs both the time
+    /// plugin and the registered `NvmAsset`/`BmsAsset` asset resources.
+    fn network_app() -> App {
         let mut app = App::new();
-        // The plugin's systems read `Res<Time>` (movement) and the nav-mesh asset
-        // collections via `NavMeshRaycast`, so `app.update()` below needs both the
-        // time plugin and the registered `NvmAsset`/`BmsAsset` asset resources.
         app.add_plugins((
             bevy::time::TimePlugin,
             bevy::app::TaskPoolPlugin::default(),
@@ -596,6 +624,49 @@ mod test {
         ))
         .init_asset::<crate::assets::nvm::NvmAsset>()
         .init_asset::<crate::assets::bms::BmsAsset>();
+        app
+    }
+
+    /// A region's platforms load after its terrain. Who already stood on one
+    /// when we arrived used to be put on the terrain for good, out of sight
+    /// under the slabs.
+    #[test]
+    fn who_stands_on_a_platform_is_lifted_onto_it_once_it_loads() {
+        let mut app = network_app();
+        app.init_resource::<NavObjectGrid>()
+            .add_systems(PostUpdate, rebuild_nav_object_grid);
+        spawn_flat_terrain(&mut app, -25.0);
+        let server_y = 1.4;
+        let figure = app
+            .world_mut()
+            .spawn((
+                RemoteEntity::Player,
+                RemoteMovement::default(),
+                Transform::from_xyz(-10.0, server_y, 10.0),
+                NeedsGroundSnap {
+                    server_y: Some(server_y),
+                },
+            ))
+            .id();
+        let height = |app: &App| app.world().get::<Transform>(figure).unwrap().translation.y;
+
+        app.update();
+        app.update();
+        assert_eq!(height(&app), -25.0, "the terrain is all there is so far");
+
+        add_deck(&mut app, server_y);
+        app.update();
+        app.update();
+        assert!((height(&app) - server_y).abs() < 0.01);
+        assert!(
+            app.world().get::<NeedsGroundSnap>(figure).is_none(),
+            "and it is done: this is the ground the server meant"
+        );
+    }
+
+    #[test]
+    fn index_tracks_add_and_despawn() {
+        let mut app = network_app();
 
         let e1 = app.world_mut().spawn(NetworkId(100)).id();
         let e2 = app.world_mut().spawn(NetworkId(200)).id();

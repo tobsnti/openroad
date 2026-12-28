@@ -13,6 +13,7 @@ use packets::agent::character_data::{
     InventoryItem, ItemClass, ItemClassResolver, ItemTypeData, COS_STATE_DEAD, COS_STATE_SUMMONED,
     COS_STATE_UNSUMMONED,
 };
+use packets::agent::ingame::{EntityStateUpdate, LIFE_STATE_DEAD, STATE_KIND_LIFE};
 use packets::agent::inventory::InventoryItemUpdate;
 use packets::agent::pet::{
     CosBody, CosGrowth, CosKind, PetData, PetUnsummonRequest, PetUnsummonResponse, PetUpdate,
@@ -20,7 +21,7 @@ use packets::agent::pet::{
 };
 use packets::Packet;
 
-use super::{bag, first_of, own, rent, settings};
+use super::{bag, first_of, hunger, own, rent, settings};
 use crate::clock::unix_now;
 use crate::companion::{Companion, Task};
 use crate::features::combat::api as combat;
@@ -30,6 +31,7 @@ use crate::persist::Kept;
 use crate::refdata::MonsterRef;
 use crate::registrar::{Phases, Registrar};
 use crate::store::Item;
+use crate::tick::STEPS_PER_SECOND;
 use crate::walk;
 use crate::world::{Reason, SessionId, World};
 
@@ -37,6 +39,8 @@ pub(super) fn register(r: &mut Registrar) {
     const MIGRATIONS: &[&str] = &[
         include_str!("migrations/0001_pets.sql"),
         include_str!("migrations/0002_bag_and_settings.sql"),
+        include_str!("migrations/0003_hp.sql"),
+        include_str!("migrations/0004_growth.sql"),
     ];
     r.persist::<Pets>("cos", MIGRATIONS);
     r.item_stays((3, 2, 1, 1), may_call, call);
@@ -66,6 +70,12 @@ pub(super) struct Pet {
     pub is_out: bool,
     /// When its rent is over, in Unix seconds; `None` for one that is not rented.
     pub ends: Option<u64>,
+    /// What it had left of its HP when it was last in the world, 0 if it died there.
+    pub hp: u32,
+    /// The EXP that it has of its level.
+    pub exp: u64,
+    /// How full it was when it was last in the world ([`hunger`]).
+    pub hgp: u16,
     /// What its owner's client does with it ([`settings`]).
     pub settings: u32,
     /// What it carries ([`bag`]).
@@ -86,7 +96,7 @@ pub(super) fn stored_mut(world: &mut World, summoner: u64) -> &mut Pet {
 impl Pet {
     /// What its item shows of it.
     pub fn state(&self) -> u8 {
-        if self.rent_is_over() {
+        if self.hp == 0 || self.rent_is_over() {
             COS_STATE_DEAD
         } else if self.is_out {
             COS_STATE_SUMMONED
@@ -102,7 +112,8 @@ const NOT_NOW: u16 = 5;
 const FIGHTS: u16 = 0x1878;
 const LEVEL_TOO_LOW: u16 = 0x186C;
 const PET_LEVEL_TOO_HIGH: u16 = 0x18A5;
-const RENT_IS_OVER: u16 = 0x18A4;
+/// It is dead, or its rent is over.
+const GONE: u16 = 0x18A4;
 const ONE_IS_OUT: u16 = 0x18A9;
 
 /// The level from which on a character can have a pet.
@@ -121,7 +132,7 @@ pub(super) fn may_call(world: &World, uid: u32, item: Item) -> Result<(), u16> {
     let too_high = model.is_some_and(|(_, _, data)| data.level > level);
     let one_is_out = model.is_some_and(|(_, kind, _)| {
         let mut companions = world.companions_of(uid);
-        companions.any(|(_, companion)| companion.kind == kind)
+        companions.any(|(_, companion)| companion.kind == kind && companion.hp > 0)
     });
     first_of([
         (world.scroll_works(uid), TELEPORTS),
@@ -131,7 +142,7 @@ pub(super) fn may_call(world: &World, uid: u32, item: Item) -> Result<(), u16> {
         (level < LEAST_LEVEL, LEVEL_TOO_LOW),
         (model.is_none(), NOT_NOW),
         (too_high, PET_LEVEL_TOO_HIGH),
-        (known.is_some_and(Pet::rent_is_over), RENT_IS_OVER),
+        (known.is_some_and(|pet| pet.state() == COS_STATE_DEAD), GONE),
         (one_is_out, ONE_IS_OUT),
     ])
 }
@@ -184,13 +195,16 @@ fn call(world: &mut World, uid: u32, item: Item) {
 
 /// The pet that `item` calls for the first time.
 fn new(world: &mut World, item: Item) -> Pet {
-    let (ref_id, kind, _) = model(world, item).expect("it was asked whether the item calls");
+    let (ref_id, kind, data) = model(world, item).expect("it was asked whether the item calls");
     Pet {
         number: world.next_number("pet"),
         ref_id,
         name: String::new(),
         is_out: true,
         ends: rented(world, item),
+        hp: data.max_hp,
+        exp: 0,
+        hgp: COS_HGP_FULL,
         settings: settings::at_first(kind),
         bag: Vec::new(),
     }
@@ -203,7 +217,7 @@ pub(super) fn tell(world: &mut World, uid: u32, packet: Packet) {
 }
 
 /// The client of `uid` is told what became of the pet of the item in `slot`.
-fn tell_state(world: &mut World, uid: u32, slot: u8, state: u8) {
+pub(super) fn tell_state(world: &mut World, uid: u32, slot: u8, state: u8) {
     let update = InventoryItemUpdate {
         slot,
         mask: InventoryItemUpdate::COS_STATE,
@@ -218,6 +232,8 @@ fn tell_state(world: &mut World, uid: u32, slot: u8, state: u8) {
 /// it has (0x30C8). Nothing happens if the user's data lack its model.
 fn come_up(world: &mut World, uid: u32, item: Item) {
     const AHEAD: f32 = 20.0;
+    /// For so long nobody can strike it, and it strikes nobody [F OpenVSRO, e404152d5].
+    const SPARED: u64 = 6 * STEPS_PER_SECOND;
     let Some((ref_id, kind, data)) = model(world, item) else {
         return;
     };
@@ -226,24 +242,29 @@ fn come_up(world: &mut World, uid: u32, item: Item) {
     let at = player.character.position;
     let ahead = f32::from(at.heading) / 65_536.0 * TAU;
     let place = world.refdata().ground.beside(at, ahead, AHEAD);
+    let hp = pet.hp.min(data.max_hp);
     let companion = world.add_companion(Companion {
         owner: uid,
         summoner: item.serial,
         ref_id,
         kind,
-        data,
+        data: hunger::fit(data, pet.hgp),
         name: pet.name.clone(),
+        hp,
+        hgp: pet.hgp,
+        spared_until: world.steps() + SPARED,
         position: place.unwrap_or_else(|wall| wall),
         walk: None,
         speed: data.run_speed,
         task: Task::Follows,
+        rests_until: 0,
     });
     let (growth, inventory_size) = match kind {
         CosKind::GrowthPet => {
             let growth = CosGrowth {
-                exp: 0,
+                exp: pet.exp,
                 level: data.level,
-                hgp: COS_HGP_FULL,
+                hgp: pet.hgp,
             };
             (Some(growth), 0)
         }
@@ -251,7 +272,7 @@ fn come_up(world: &mut World, uid: u32, item: Item) {
     };
     let carried = pet.bag.iter().filter_map(|item| held_item(item, world));
     let body = CosBody {
-        hp: data.max_hp,
+        hp,
         unk_b: 0,
         growth,
         unk_f: Some(pet.settings),
@@ -313,7 +334,15 @@ fn put_away(
 
 /// The pet `pet` of the character `uid` goes back into its item.
 pub(super) fn go_back(world: &mut World, uid: u32, pet: u32) {
-    let summoner = world.companion(pet).expect("it is out").summoner;
+    is_in(world, uid, pet);
+    vanish(world, pet);
+}
+
+/// The pet `pet` of the character `uid` is out no more: its item shows that, and whether
+/// it is dead, and it is gone from its owner's windows.
+fn is_in(world: &mut World, uid: u32, pet: u32) {
+    keep(world, pet);
+    let summoner = world.companion(pet).expect("it was out").summoner;
     let stored = stored_mut(world, summoner);
     stored.is_out = false;
     let state = stored.state();
@@ -322,7 +351,41 @@ pub(super) fn go_back(world: &mut World, uid: u32, pet: u32) {
     if let Some(item) = bag.find(|item| item.serial == summoner) {
         tell_state(world, uid, item.slot, state);
     }
-    go(world, uid, pet);
+    tell_gone(world, uid, pet);
+}
+
+/// What the pet `uid` has left of its HP and how full it is get stored.
+pub(super) fn keep(world: &mut World, uid: u32) {
+    let companion = world.companion(uid).expect("it is out");
+    let (summoner, hp, hgp) = (companion.summoner, companion.hp, companion.hgp);
+    let stored = stored_mut(world, summoner);
+    (stored.hp, stored.hgp) = (hp, hgp);
+}
+
+/// The pet `uid` lost its last HP.
+pub(super) fn dies(world: &mut World, uid: u32) {
+    let owner = falls(world, uid);
+    is_in(world, owner, uid);
+}
+
+/// The companion `uid` is dead. Whoever sees it is told (0x30BF), and its body lies there
+/// for a while. Its owner.
+pub(super) fn falls(world: &mut World, uid: u32) -> u32 {
+    /// As a monster's.
+    const BODY_STEPS: u64 = 5 * STEPS_PER_SECOND;
+
+    world.halt_companion(uid);
+    let died = EntityStateUpdate {
+        unique_id: uid,
+        kind: STATE_KIND_LIFE,
+        value: LIFE_STATE_DEAD,
+        unk_u8_00: None,
+    };
+    world.broadcast(&world.observers(uid), Packet::EntityStateUpdate(died));
+    let gone = world.steps() + BODY_STEPS;
+    let companion = world.companion_mut(uid).expect("just seen");
+    companion.task = Task::Lies(gone);
+    companion.owner
 }
 
 /// Whether the character `uid` can put the pet `pet` away now. The questions stand in
@@ -340,23 +403,38 @@ fn may_put_away(world: &World, uid: u32, pet: u32) -> Result<(), u16> {
     ])
 }
 
-/// The pet `pet` of the character `uid` is gone from the world (0x3016), and from its
-/// owner's windows (0x30C9).
-fn go(world: &mut World, uid: u32, pet: u32) {
-    let gone = PetUpdate {
-        unique_id: pet,
-        update_type: PET_UPDATE_UNSUMMONED,
-        payload: PetUpdatePayload::Unsummoned,
-    };
-    tell(world, uid, Packet::PetUpdate(gone));
-    world.remove_companion(pet);
+/// The pet `pet` is gone from the windows of its owner `uid` (0x30C9).
+fn tell_gone(world: &mut World, uid: u32, pet: u32) {
+    let gone = updated(pet, PET_UPDATE_UNSUMMONED, PetUpdatePayload::Unsummoned);
+    tell(world, uid, gone);
+}
+
+/// 0x30C9 about the pet `uid`.
+pub(super) fn updated(uid: u32, update_type: u8, payload: PetUpdatePayload) -> Packet {
+    Packet::PetUpdate(PetUpdate {
+        unique_id: uid,
+        update_type,
+        payload,
+    })
+}
+
+/// The pet `uid`, or its body, is gone from the world (0x3016).
+pub(super) fn vanish(world: &mut World, uid: u32) {
+    world.remove_companion(uid);
+    combat::forget(world, uid);
 }
 
 /// The character `uid` leaves, and its pets with it. They stay called.
 fn leaves(world: &mut World, uid: u32) {
-    let pets: Vec<u32> = world.companions_of(uid).map(|(pet, _)| pet).collect();
-    for pet in pets {
-        go(world, uid, pet);
+    let all = world.companions_of(uid);
+    let pets = all.filter(|(_, companion)| companion.kind != CosKind::Transport);
+    let pets = pets.map(|(pet, companion)| (pet, companion.hp));
+    for (pet, hp) in pets.collect::<Vec<_>>() {
+        if hp > 0 {
+            keep(world, pet);
+            tell_gone(world, uid, pet);
+        }
+        vanish(world, pet);
     }
 }
 
