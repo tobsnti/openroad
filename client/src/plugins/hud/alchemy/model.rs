@@ -127,6 +127,12 @@ impl AlchemyState {
         self.current().get(index).copied().flatten()
     }
 
+    /// Whether page slot `index` takes something now: the stones wait for the
+    /// equipment.
+    pub fn is_open(&self, index: usize) -> bool {
+        index == EQUIP_SLOT || self.slot(EQUIP_SLOT).is_some()
+    }
+
     /// Put an inventory item into page slot `index` of the front page. An item
     /// can only sit in one slot, so placing it again moves it rather than
     /// duplicating it — the slots are references, and two references to one
@@ -243,6 +249,16 @@ mod test {
         assert_eq!(state.take(1), Some(20));
         assert_eq!(state.slot(1), None);
         assert_eq!(state.take(1), None);
+    }
+
+    /// The lids are on the slots for the stones until there is equipment.
+    #[test]
+    fn the_stones_wait_for_the_equipment() {
+        let mut state = AlchemyState::default();
+        let open = |state: &AlchemyState| (0..=STONE_SLOTS).filter(|i| state.is_open(*i)).count();
+        assert_eq!(open(&state), 1);
+        state.place(EQUIP_SLOT, 13);
+        assert_eq!(open(&state), 1 + STONE_SLOTS);
     }
 
     /// One inventory item cannot occupy two page slots at once.

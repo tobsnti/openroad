@@ -73,7 +73,7 @@ use crate::plugins::hud::alchemy::outcome;
 use crate::plugins::hud::alchemy::probability::{
     is_elixir, is_lucky_powder, is_magic_stone, reinforce_chance, stone_chance, ReinforceChance,
 };
-use crate::plugins::hud::game_window::{self, abs_node};
+use crate::plugins::hud::game_window::{self, abs_node, art_piece};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::DragGhost;
 use crate::plugins::hud::scale::{hud_scale, text_px};
@@ -206,7 +206,7 @@ const ELEM_BUTTON_Y: f32 = PAGE_RECT.1 + 179.0;
 /// ours, and it is why none of the controls above takes a press.
 const ELEM_NOTE: (f32, f32, f32, f32) = (20.0, PAGE_RECT.1 + 140.0, 336.0, 28.0);
 
-/// 32x32 in its DDS header — the exact slot extent.
+/// The lid of a slot, 32x32 in its DDS header — the exact slot extent.
 const SLOT_DDJ: &str = "media://interface/alchemy/alcm_slot_closed.ddj";
 /// The face of `_BUTTON_PROCESS`, named by that control's own `DDJ` field, and
 /// **the only face this button ever wears**. The archive does ship an
@@ -603,37 +603,15 @@ pub fn sync_alchemy_window(
 
         // the five item slots (equipment + four stones)
         for index in 0..=STONE_SLOTS {
-            let rect = slot_rect(index);
-            let mut cell = content.spawn((
-                AlchemySlotCell { index },
-                Hovered::default(),
-                abs_node(rect, s),
-                ImageNode {
-                    image: asset_server.load(SLOT_DDJ),
-                    image_mode: NodeImageMode::Stretch,
-                    ..default()
-                },
-            ));
-            cell.observe(on_alchemy_slot_press);
-            let Some(icon) = icon_of(index) else {
-                continue;
-            };
-            cell.with_children(|slot| {
-                slot.spawn((
-                    Node {
-                        position_type: PositionType::Absolute,
-                        width: Val::Px(SLOT * s),
-                        height: Val::Px(SLOT * s),
-                        ..default()
-                    },
-                    ImageNode {
-                        image: asset_server.load(icon),
-                        image_mode: NodeImageMode::Stretch,
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ));
-            });
+            let slot = (index, slot_rect(index));
+            spawn_slot(
+                content,
+                &asset_server,
+                slot,
+                state.is_open(index),
+                icon_of(index),
+                s,
+            );
         }
 
         // Over the slots, as in the original `[F OpenVSRO, e404152d5]`.
@@ -829,6 +807,28 @@ fn spawn_elementation_page(
         abs_node(ELEM_NOTE, s),
         Pickable::IGNORE,
     ));
+}
+
+/// A slot of a page with the picture of what lies in it. The art of the page has the
+/// hollow, and a slot that takes nothing now has its lid on, as in the original
+/// `[F OpenVSRO, e404152d5]`.
+fn spawn_slot(
+    content: &mut ChildSpawnerCommands,
+    asset_server: &AssetServer,
+    (index, rect): (usize, LayoutRect),
+    open: bool,
+    icon: Option<String>,
+    s: f32,
+) {
+    let cell = (AlchemySlotCell { index }, Hovered::default());
+    let mut slot = content.spawn((cell, abs_node(rect, s)));
+    slot.observe(on_alchemy_slot_press);
+    let lid = (!open).then(|| SLOT_DDJ.to_owned());
+    for path in lid.into_iter().chain(icon) {
+        let art = asset_server.load(path);
+        let over_it = (0.0, 0.0, SLOT, SLOT);
+        slot.with_child(art_piece(art, NodeImageMode::Stretch, over_it, s));
+    }
 }
 
 /// Page-slot rect in content space: index 0 is the equipment slot, 1..=4 the
