@@ -37,8 +37,7 @@ use super::char_rotate_window::{CharRotateWindow, ZoomFaces};
 use super::character_select;
 use super::chrome::InfoTextV2Update;
 use super::error_text::lobby_failure_line;
-use super::login_form::main_button_style;
-use super::people::{explain_of, China, Europe, People};
+use super::people::{all_windows, windows_of};
 use super::scene_data::ActiveCharSelectSceneV2;
 use super::{IntroV2State, IntroV2Ui};
 use crate::assets::FontAssets;
@@ -112,10 +111,6 @@ pub struct CharCreatePreviewView {
 #[derive(Component, Default, Clone)]
 pub struct NameInput;
 
-/// Marker on the Create button, used to re-enable it when the server rejects.
-#[derive(Component, Default, Clone)]
-pub struct CreateButton;
-
 /// Marker on a gender toggle *button*. It sits on the button and not on its
 /// caption because the original expresses selection as a texture swap
 /// (`man_on` <-> `man_off`), which is a property of the button.
@@ -151,11 +146,6 @@ pub struct SliderThumb(pub SliderRow);
 pub struct CharCreateFocus(pub SliderRow);
 
 /// Dimmed caption of a data-blocked option.
-/// `GDR_STA_TITLE` art (`text-custom.ddj`), `Rect=47,111,428,36` in both the
-/// CH and EU create trees.
-const TITLE_CUSTOM_DDJ: &str = "media://interface/outer/text-custom.ddj";
-const TITLE_ART_W: f32 = 428.0;
-const TITLE_ART_H: f32 = 36.0;
 
 // --- `GDR_STA_CUSTOM` and its `Section = Custom` children --------------------
 //
@@ -823,50 +813,6 @@ fn gender_button_style(assets: &IntroV2Assets, gender: Gender, selected: bool) -
     }
 }
 
-/// Bottom-right Create / Cancel row, positioned like the char-select controls
-/// (original: GDR_BTN_WCREATE / GDR_BTN_WCANCEL).
-fn create_controls(
-    assets: &IntroV2Assets,
-    fonts: &FontAssets,
-    ui_strings: &ClientUiStrings,
-) -> impl Scene {
-    let create_font = fonts.nine.clone();
-    let back_font = fonts.nine.clone();
-    let create_sound = assets.sound_button_sound_a.clone();
-    let back_sound = assets.sound_button_sound_a.clone();
-    // `GDR_BTN_OK` (pscharactercreate{china,_europe}.txt:82) carries
-    // `UIO_NEWCHAR_CTL_CONFIRM` -> "Confirm". `UIO_COMMON_CTL_CREATE`
-    // ("Create") is the *modal's* button, not this one.
-    let create_text = ui_strings.get_or("UIO_NEWCHAR_CTL_CONFIRM", "Confirm");
-    let back_text = ui_strings.get_or("UIO_COMMON_CTL_CANCEL", "Cancel");
-
-    bsn! {
-        CharCreateRoot
-        Name("Character Create Controls V2")
-        Node {
-            position_type: PositionType::Absolute,
-            flex_direction: FlexDirection::Row,
-            bottom: percent(7.5),
-            right: percent(1),
-            column_gap: px(15),
-        }
-        Children [
-            @image_button(main_button_style(assets), 91.0, 41.0)
-            CreateButton
-            ButtonSound({create_sound})
-            Children [ @label(create_text, create_font, 16.0) TextColor(Color::WHITE) ]
-            on(on_create_activate)
-        --
-            @image_button(main_button_style(assets), 91.0, 41.0)
-            ButtonSound({back_sound})
-            Children [ @label(back_text, back_font, 16.0) TextColor(Color::WHITE) ]
-            on(|_a: On<Activate>, mut next_state: ResMut<NextState<IntroV2State>>| {
-                next_state.set(IntroV2State::CharacterList);
-            })
-    ]
-    }
-}
-
 /// `OnEnter(CharacterCreate)`: clears the keep-alive marker and spawns the
 /// creation UI; the preview is spawned by [`update_preview`] on the first
 /// change of the freshly-inserted [`CharCreateSelection`].
@@ -875,7 +821,6 @@ pub fn enter_character_create(
     assets: Res<IntroV2Assets>,
     fonts: Res<FontAssets>,
     tables: Res<Tables>,
-    asset_server: Res<AssetServer>,
     selection: Option<Res<CharCreateSelection>>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut windows: Windows,
@@ -897,33 +842,10 @@ pub fn enter_character_create(
     commands
         .spawn_scene(create_panel(&assets, &fonts, &ui_strings, race))
         .insert((UiTargetCamera(camera), IntroV2Ui));
-    commands
-        .spawn_scene(create_controls(&assets, &fonts, &ui_strings))
-        .insert((UiTargetCamera(camera), IntroV2Ui));
     windows.open(CharRotateWindow::ID);
-
-    // `GDR_STA_TITLE` (:215-233): a baked 428x36 image at 47,111 in the
-    // 1600x1200 design space — the same shape region-select already uses for
-    // `text-region.ddj`, so the position is expressed as the design-space
-    // fraction and the art keeps its native size.
-    commands.spawn((
-        CharCreateRoot,
-        IntroV2Ui,
-        UiTargetCamera(camera),
-        Name::from("Character Create Title"),
-        Node {
-            position_type: PositionType::Absolute,
-            left: Val::Percent(47.0 / 16.0),
-            top: Val::Percent(111.0 / 12.0),
-            width: Val::Px(TITLE_ART_W),
-            height: Val::Px(TITLE_ART_H),
-            ..default()
-        },
-        ImageNode::new(asset_server.load(TITLE_CUSTOM_DDJ)),
-        Pickable::IGNORE,
-    ));
-
-    windows.open(explain_of(race));
+    for id in windows_of(race) {
+        windows.open(id);
+    }
 }
 
 /// `OnEnter(CharacterCreate)`: snaps the stage camera to the scene data's held
@@ -1312,7 +1234,6 @@ pub fn on_character_create_response(
     mut reader: MessageReader<CharacterSelectionActionResponse>,
     mut info_text_writer: MessageWriter<InfoTextV2Update>,
     mut next_state: ResMut<NextState<IntroV2State>>,
-    create_buttons: Query<Entity, (With<CreateButton>, With<InteractionDisabled>)>,
     tables: Res<Tables>,
     mut windows: Windows,
     mut commands: Commands,
@@ -1332,9 +1253,6 @@ pub fn on_character_create_response(
             // every one of them.
             if let Some(line) = lobby_failure_line(&ui_strings, code) {
                 info_text_writer.write(InfoTextV2Update(line));
-            }
-            for entity in create_buttons.iter() {
-                commands.entity(entity).remove::<InteractionDisabled>();
             }
             // The request left from the question, so the question is what has
             // to go: a disabled Create button behind a scrim would strand the
@@ -1358,8 +1276,9 @@ pub fn despawn_character_create(
     }
     windows.close(CharCreateConfirmWindow::ID);
     windows.close(CharRotateWindow::ID);
-    windows.close(China::EXPLAIN);
-    windows.close(Europe::EXPLAIN);
+    for id in all_windows() {
+        windows.close(id);
+    }
     commands.remove_resource::<CharCreateSelection>();
     commands.remove_resource::<CharCreatePreviewView>();
     commands.remove_resource::<CharCreateFocus>();
@@ -1555,15 +1474,6 @@ mod tests {
         assert_eq!(selection.shape, BodyShape(0x24));
         selection.set_row(SliderRow::Volume, 1);
         assert_eq!(selection.shape, BodyShape(0x14));
-    }
-
-    /// `GDR_STA_TITLE` (`pscharactercreate{china,_europe}.txt:215`) is a baked
-    /// 428x36 image at 47,111 — `text-custom.ddj`, shared by both race trees.
-    /// We drew a hardcoded "Create Character" string with no textuisystem key.
-    #[test]
-    fn the_title_is_baked_art_at_its_resinfo_size() {
-        assert_eq!((TITLE_ART_W, TITLE_ART_H), (428.0, 36.0));
-        assert!(TITLE_CUSTOM_DDJ.ends_with("outer/text-custom.ddj"));
     }
 
     /// Rotating is a symmetric step around the podium pose, and the podium
