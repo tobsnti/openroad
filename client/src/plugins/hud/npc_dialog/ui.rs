@@ -25,6 +25,7 @@ use bevy::text::LineHeight;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::ingame::TeleportRequest;
+use packets::agent::job::JOB_REWARD_TAKE;
 use packets::agent::quest::{TalkMenu, TalkMenuAnswer, TALK_FIRST_ENTRY};
 
 use crate::assets::resinfo::interface_text::font_index_px;
@@ -35,7 +36,7 @@ use crate::plugins::cursor::interactions::npcs::{request_talk, TalkOption};
 use crate::plugins::hud::game_window;
 use crate::plugins::hud::npc_dialog::academy::{self, FoundAcademy};
 use crate::plugins::hud::npc_dialog::guild::GuildLine;
-use crate::plugins::hud::npc_dialog::job::{guild_of, JobLine};
+use crate::plugins::hud::npc_dialog::job::{guild_of, reward_text, JobLine};
 use crate::plugins::hud::npc_dialog::model::{
     end_talk, DialogPage, NpcDialogState, OpenStorage, OpenStore, CONSIGNMENT, GUILD, ROBBED_GOODS,
     TALK, TRADE,
@@ -212,11 +213,12 @@ pub fn sync_dialog_window(
         .unwrap_or("");
     // A key without a text is shown, so that a gap in the data is seen.
     let speech_text = match page {
-        DialogPage::Options | DialogPage::Teleport => greeting_text,
+        DialogPage::Options | DialogPage::Teleport => greeting_text.to_owned(),
         DialogPage::Menu(menu) => {
             let key = said(menu);
-            speech.get(key).unwrap_or(key)
+            speech.get(key).unwrap_or(key).to_owned()
         }
+        DialogPage::Reward(gold) => reward_text(*gold, &vitals.name, ui_strings),
     }
     .replace("\\n", "\n");
 
@@ -396,6 +398,12 @@ pub fn sync_dialog_window(
                             let label = label.unwrap_or_else(|| ui(key, fallback));
                             lines.push((label, DialogAction::Answer(answer), true));
                         }
+                    }
+                    DialogPage::Reward(0) => {}
+                    DialogPage::Reward(_) => {
+                        let line = JobLine::Reward(JOB_REWARD_TAKE);
+                        let (key, fallback) = line.label();
+                        lines.push((ui(&key, &fallback), DialogAction::Job(line), true));
                     }
                 }
                 if !matches!(page, DialogPage::Menu(_)) {
@@ -793,19 +801,40 @@ mod test {
         assert!(notes(vec![TALK]).is_empty());
     }
 
+    /// The lines to click, and what they read.
+    fn lines(app: &mut App) -> (Vec<Entity>, Vec<String>) {
+        let world = app.world_mut();
+        let mut boxes = world.query_filtered::<&Children, With<NpcSpeechScroll>>();
+        let mut texts = world.query_filtered::<&Text, With<DialogLine>>();
+        let children = boxes.single(world).expect("one window").iter();
+        let lines =
+            children.filter_map(|line| Some((line, texts.get(world, line).ok()?.0.clone())));
+        lines.unzip()
+    }
+
+    #[test]
+    fn a_guild_that_owes_nothing_has_no_line_to_take_it() {
+        let mut app = hud_app();
+        let npc = app.world_mut().spawn(NetworkId(7)).id();
+        app.world_mut().insert_resource(SelectedEntity(Some(npc)));
+        let mut listed = |gold| {
+            app.world_mut().insert_resource(NpcDialogState::Open {
+                npc,
+                page: DialogPage::Reward(gold),
+                offers: Vec::new(),
+            });
+            app.update();
+            lines(&mut app).1
+        };
+        let take = "1. Collect this week's outcome";
+        assert_eq!(listed(1_234), [take, "2. End conversation."]);
+        assert_eq!(listed(0), ["1. End conversation."]);
+    }
+
     /// The places are lines of the window the NPC talks in, and one of them asks the
     /// server for the way there.
     #[test]
     fn a_teleporter_lists_where_it_leads() {
-        fn lines(app: &mut App) -> (Vec<Entity>, Vec<String>) {
-            let world = app.world_mut();
-            let mut boxes = world.query_filtered::<&Children, With<NpcSpeechScroll>>();
-            let mut texts = world.query_filtered::<&Text, With<DialogLine>>();
-            let children = boxes.single(world).expect("one window").iter();
-            let lines =
-                children.filter_map(|line| Some((line, texts.get(world, line).ok()?.0.clone())));
-            lines.unzip()
-        }
         let teleporter = |id, name, owner| {
             format!("1\t{id}\t{name}\t{owner}\tSN_ZONE\t25000\t0\t0\t0\t0\t0\t0\t1\n")
         };

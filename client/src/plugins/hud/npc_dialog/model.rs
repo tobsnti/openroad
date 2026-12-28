@@ -59,6 +59,8 @@ pub enum DialogPage {
     Teleport,
     /// What the NPC says, which waits for an answer.
     Menu(TalkMenu),
+    /// How much gold a job guild owes the player.
+    Reward(u32),
 }
 
 #[derive(Resource, Default, Clone, Debug, PartialEq)]

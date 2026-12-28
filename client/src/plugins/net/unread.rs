@@ -50,8 +50,6 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0xB110, "GuildWarStartAck"),
     (0xB112, "GuildWarEndAck"),
     (0xB114, "GuildWarRewardAck"),
-    (0xB0E5, "JobRewardResponse"),
-    (0xB0EA, "GameGuideFlagResponse"),
     (0xB05E, "SiegeResponse"),
     (0xB05D, "SiegeReturnResponse"),
     (0xB0FF, "SiegeAuthorityUpdateAck"),

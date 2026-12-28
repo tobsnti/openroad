@@ -1375,9 +1375,9 @@ const CAPE: &[ErrorRow] = &[
     },
 ];
 
-/// Category 24 — what the master of a job guild refuses, by 0xB0E1, 0xB0E2, 0xB0E3 and
-/// 0xB0E6. Our server's `OTHER_GUILD` and `NO_JOB`, which this client never asks for,
-/// have no text in the original either [F OpenVSRO, e404152d5].
+/// Category 24 — what the master of a job guild refuses, by 0xB0E1, 0xB0E2, 0xB0E3, 0xB0E5
+/// and 0xB0E6. Our server's `OTHER_GUILD`, `NO_JOB` and `NO_REWARD`, which this client never
+/// asks for, have no text in the original either [F OpenVSRO, e404152d5].
 const JOB: &[ErrorRow] = &[
     ErrorRow {
         code: job_error::NOT_NEAR,

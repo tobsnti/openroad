@@ -17,6 +17,7 @@ use sro_textdata::characterdata::CharacterDataRow;
 use sro_textdata::collectionbook::{CollectionItem, CollectionTheme};
 use sro_textdata::drops::*;
 use sro_textdata::effectsound::EffectSoundRow;
+use sro_textdata::eventguide::HintRow;
 use sro_textdata::gameguide::GuideRow;
 use sro_textdata::gameworld::{EventZone, GameWorld, WorldSetting};
 use sro_textdata::itemdata::ItemDataRow;
@@ -126,6 +127,7 @@ fn every_textdata_file_reads() {
         check::<CollectionTheme>,
         check::<CollectionItem>,
         check::<GuideRow>,
+        check::<HintRow>,
         check::<BattleRank>,
         check::<QuestRewardRow>,
         check::<QuestRewardItemRow>,

@@ -15,7 +15,7 @@ use sro_layout::tree::{Art, LayoutNode};
 
 use super::model::{now, Consignment};
 use super::ui::{button, name, small_font};
-use crate::plugins::hud::community::letter_alarm::pulse;
+use crate::plugins::hud::edge_marks::pulse;
 use crate::plugins::hud::file_window::FileWindows;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::layout::rect_of;
