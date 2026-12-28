@@ -262,7 +262,7 @@ fn record(
         mastery_skill_unknown: Some([0, 0]), // 243 of 243
         completed_quests: Some(Vec::new()),
         active_quests: Some(Vec::new()),
-        collection: Some(CollectionBook::default()), // 243 of 243 have none started
+        collection: Some(CollectionBook::default()), // the talismans: `features/collection`
         spawn: Some(spawn),
         movement: Some(movement),
         state: Some(state),

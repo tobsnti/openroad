@@ -595,6 +595,11 @@ impl ClientMallMenu {
 pub struct ClientCollectionBook(Option<CollectionBookTable>);
 
 impl ClientCollectionBook {
+    #[cfg(test)]
+    pub(crate) fn from_table(table: CollectionBookTable) -> Self {
+        Self(Some(table))
+    }
+
     pub fn table(&self) -> Option<&CollectionBookTable> {
         self.0.as_ref()
     }
