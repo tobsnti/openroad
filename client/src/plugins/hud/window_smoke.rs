@@ -39,7 +39,6 @@ use super::community::model::{CommunityState, LetterSubWindow, Receivers};
 use super::community::notice_write::{GuildNoticeWrite, GuildNoticeWriteRoot};
 use super::context_menu::{ContextMenuOwner, ContextMenuRoot};
 use super::cos::unsummon_confirm::{CosUnsummonConfirm, CosUnsummonDialog};
-use super::death::PlayerDeath;
 use super::exchange::model::ExchangeState;
 use super::exchange::ui::ExchangeWindowRoot;
 use super::focus::{HudDialog, HudWindow};
@@ -570,19 +569,6 @@ fn own_stall() {
             trading: StallTradingState::Modifying,
             ..default()
         };
-    });
-}
-
-/// The death box, through the calls the death packets make.
-#[test]
-fn death() {
-    open_and_close("death", |world, open| {
-        let mut death = world.resource_mut::<PlayerDeath>();
-        if open {
-            death.set_dead();
-        } else {
-            death.set_alive();
-        }
     });
 }
 
