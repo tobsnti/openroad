@@ -245,8 +245,18 @@ const EQUIP_SLOTS: [(u8, f32, f32, &str); 13] = [
 /// [F OpenVSRO, e404152d5].
 const TABS: [(f32, f32, &str, &str); 3] = [
     (4.0, 60.0, "com_tab", "UIIT_CTL_BELOINGING"),
-    (64.0, 56.0, "com_short_tab", "UIIT_STT_INVENTORY_EXTENSION_TEB"),
-    (118.0, 57.0, "com_short_tab", "UIIT_STT_INVENTORY_EXTENSION_TEB2"),
+    (
+        64.0,
+        56.0,
+        "com_short_tab",
+        "UIIT_STT_INVENTORY_EXTENSION_TEB",
+    ),
+    (
+        118.0,
+        57.0,
+        "com_short_tab",
+        "UIIT_STT_INVENTORY_EXTENSION_TEB2",
+    ),
 ];
 const TAB_H: f32 = 24.0;
 /// How far above the bag the tabs start; their lowest pixel row is empty.

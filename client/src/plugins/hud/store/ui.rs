@@ -38,8 +38,8 @@ use packets::agent::prelude::{
     StoreSellRequest,
 };
 
-use crate::assets::textdata::shops::{ShopCurrency, ShopGood};
 use crate::assets::resinfo::interface_text::font_index_px;
+use crate::assets::textdata::shops::{ShopCurrency, ShopGood};
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::Carried;
@@ -459,10 +459,7 @@ pub fn sync_store_window(
                         align_items: AlignItems::Center,
                         // pitch = art width, no gap: the tab art carries its
                         // own bevel
-                        ..abs_node(
-                            (9.0 + tab_index as f32 * TAB_W, TAB_Y, TAB_W, TAB_H),
-                            s,
-                        )
+                        ..abs_node((9.0 + tab_index as f32 * TAB_W, TAB_Y, TAB_W, TAB_H), s)
                     },
                     ImageNode {
                         image: asset_server.load(if on { TAB_ON_DDJ } else { TAB_OFF_DDJ }),
