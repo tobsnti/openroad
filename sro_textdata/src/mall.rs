@@ -47,25 +47,19 @@ pub struct SalePeriod {
     #[row(skip = 1)]
     group: String,
     package: String,
-    /// In seconds since 1970, as is the end.
+    /// In seconds since 1970 by the server's clock, as is the end.
     #[row(with = unix_seconds)]
     begin: u64,
     #[row(with = unix_seconds)]
     end: u64,
 }
 
-/// Reads `2010-12-26 10:00:00`, by Howard Hinnant's `days_from_civil`.
+/// Reads `2010-12-26 10:00:00`.
 fn unix_seconds(raw: &str) -> Option<u64> {
     let numbers = raw.split(['-', ' ', ':']).map(|number| number.parse().ok());
     let numbers: Option<Vec<i64>> = numbers.collect();
-    let numbers: [i64; 6] = numbers?.try_into().ok()?;
-    let [year, month, day, hour, minute, second] = numbers;
-    let year = year - i64::from(month <= 2);
-    let (era, of_era) = (year.div_euclid(400), year.rem_euclid(400));
-    let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
-    let day_of_era = of_era * 365 + of_era / 4 - of_era / 100 + day_of_year;
-    let days = era * 146_097 + day_of_era - 719_468;
-    u64::try_from(((days * 24 + hour) * 60 + minute) * 60 + second).ok()
+    let date: [i64; 6] = numbers?.try_into().ok()?;
+    u64::try_from(packets::date::unix_seconds(date)).ok()
 }
 
 #[derive(Debug, Clone, Default)]
@@ -120,7 +114,8 @@ impl MallTable {
         self.packages.get(code)
     }
 
-    /// Whether the mall sells the package `code` at `now`, in seconds since 1970.
+    /// Whether the mall sells the package `code` at `now`, in seconds since 1970 by the
+    /// server's clock.
     pub fn sells(&self, code: &str, now: u64) -> bool {
         let period = self.periods.get(code);
         period.is_none_or(|period| (period.begin..period.end).contains(&now))

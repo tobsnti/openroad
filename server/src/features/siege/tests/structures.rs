@@ -1,11 +1,16 @@
 //! What stands in the fortress of Jangan, and what is said of it. The things stand here within
 //! reach of a sword of each other.
 
-use packets::agent::entity_spawn::{parse_group_spawn, SpawnKind};
+use packets::agent::entity_spawn::{
+    parse_group_spawn, SpawnKind, STRUCTURE_DESTROYED, STRUCTURE_OPEN,
+};
 
 use super::*;
+use crate::features::siege::structures::{renew, turn};
 use crate::features::testing::empty_shard;
 use crate::features::testing::fight::arena;
+use crate::ground::Ground;
+use crate::walk::in_world;
 
 /// A region of the fortress (`refregion.txt`: `FORT_JA_AREA`).
 pub(super) const INSIDE: u16 = 17221;
@@ -68,6 +73,19 @@ pub(super) fn fortress() -> RefData {
     refdata
 }
 
+/// [`fortress`] on flat land with no more than the gate and the tower, each on a floor of 40 by
+/// 40 units: the gate around 500 and the tower around 700.
+pub(super) fn built() -> RefData {
+    let mut ground = Ground::flat(INSIDE, 0.0, Vec::new());
+    for (name, x) in [("GATE_01", 500.0), ("GUARD_TOWER_01", 700.0)] {
+        ground = ground.with_floor(inside(x), 0.0, 0);
+        ground = ground.with_named_floor(&format!("STRUCTURE_POS_JA_{name}"), inside(x));
+    }
+    let mut refdata = fortress();
+    refdata.ground = ground;
+    refdata
+}
+
 /// The unique id of the structure `ref_id`.
 pub(super) fn structure(world: &World, ref_id: u32) -> u32 {
     let mut monsters = world.monsters();
@@ -87,6 +105,27 @@ fn what_a_fortress_has_stands_where_the_map_says() {
     let heart = (84, 950.0, 936_000);
     let rest = [(85, 951.0, 464_000), (88, 952.0, 936_000), (127, 954.0, 0)];
     assert_eq!(stands, [&[heart][..], &rest].concat());
+}
+
+/// Whoever stands on it may leave either way.
+#[test]
+fn only_an_open_or_a_destroyed_gate_lets_people_in() {
+    let mut world = empty_shard(built(), |_| {}, Vec::new());
+    let is_free = |world: &World, from, to| {
+        let ground = &world.refdata().ground;
+        ground.way(inside(from), in_world(inside(to))).is_ok()
+    };
+    let through = |world: &World| [500.0, 700.0].map(|x| is_free(world, x - 60.0, x + 60.0));
+    assert_eq!(through(&world), [false, false]);
+    assert!(is_free(&world, 500.0, 560.0));
+    let [gate, tower] = [GATE, TOWER].map(|id| structure(&world, id));
+    turn(&mut world, tower, STRUCTURE_DESTROYED);
+    for state in [STRUCTURE_OPEN, STRUCTURE_DESTROYED] {
+        turn(&mut world, gate, state);
+        assert_eq!(through(&world), [true, false]);
+    }
+    renew(&mut world, 1);
+    assert_eq!(through(&world), [false, false]);
 }
 
 #[test]

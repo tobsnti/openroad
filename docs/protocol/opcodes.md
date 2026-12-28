@@ -42,9 +42,8 @@ table and the macro disagree, so coverage stays honest.
 ## What is *not* in this ledger
 
 The original client dispatches **320** opcodes and the vSRO GameServer **172**; both tables
-were read out of the binaries themselves. **145 of those appear nowhere in this file** — see
-[`opcodes-unmodelled.md`](opcodes-unmodelled.md), which also lists the 5 that already have
-captured frames and can therefore be settled without a server session.
+were read out of the binaries themselves. Those that appear nowhere in this file are in
+[`opcodes-unmodelled.md`](opcodes-unmodelled.md).
 
 One routing property from the same measurement, because it changes how the numbers read: the
 server indexes its tables with `opcode & 0x7FF`, so `0x3010`, `0x7010` and `0xB010` reach the
@@ -161,7 +160,7 @@ dispatcher.
 | `0x34A6` | CharacterDataEnd | S→C | wired |  |
 | `0x3020` | CelestialPosition | S→C | wired |  |
 | `0x3027` | CelestialUpdate | S→C | wired |  |
-| `0x34BE` | ServerTime | S→C | wired | real-world server clock, packed u32, ~10 min cadence; capture-verified |
+| `0x34BE` | ServerTime | S→C | wired | real-world server clock, packed u32, ~10 min cadence; capture-verified. By the clock where the server is, as the dates in its tables: the client sells by it what the mall has for a season |
 | `0x3012` | GameReady | C→S | wired | client loading-finished ack, against the `0x3xxx` convention: over 130 frames of the original client in the workspace's dumps (counted like `0x2005`), and none received |
 
 ## Entity spawn / despawn
@@ -182,6 +181,7 @@ dispatcher.
 | `0xB021` | MovementResponse | S→C | wired | as `0x7021`; behind it `01` and the place it sets out from, which all 26 captured answers with a direction have |
 | `0x7023` | MovementStopRequest | C→S | wired | who goes in a direction stands `[F OpenVSRO, e404152d5]`; no capture |
 | `0xB023` | MovementPositionUpdate | S→C | wired |  |
+| `0x3028` | EntityPositionUpdate | S→C | wired | `{u16 region, f32 x, y, z, u16 heading, u32 unique id}`: where one is on its way, without stopping it `[V original handler]`. In no capture, though the vSRO server has code that sends it every five seconds for whoever goes in a direction `[F OpenVSRO, e404152d5]`; ours does not |
 | `0xB024` | MovementAngleResponse | S→C | wired | turn-in-place; layout from the original's parser, still no capture |
 | `0x7024` | MovementAngleRequest | C→S | wired | the heading the client reports **while** turning; bare `u16`, no tail. 80 original-client frames in two sessions, all 2 bytes, 49 distinct values; each of the 24 `0x7021` frames with a direction there is followed 6-20 ms later by a `0x7024` with the same heading (22 of 24 within two units). Earlier "no builder, no capture" was xBot's `PacketBuilder.cs`, not the original |
 | `0x7158` | ClientSettingsSave | C→S | wired | the client's own settings, which the server keeps and sends back with the next `0x3013`, kind-discriminated: **0** = reset (`u8 mark`): all kept so far is void and the mark stands from now on; the original client sends `00 07` after GameReady when the mark of its record was not 7 (81 original frames, every one `00 07`; 13 of 308 captured records carry mark 0, none of them a quickslot, the rest 7), **1** = quickslot (`u8 slot, u8 kind, u32 data` — the same triple as the `hotkeys` record in `0x3013`; kind and data 0 empty it; 29 original frames), **2** = the three auto-potion words + delay: bit 15 on, bits 8–14 the percentage, low byte the quickslot (tens + 1, ones, a ten as 10), delay in 100 ms with bit 7 for the player's own (the one original frame, `02 11b2 4a01 4a00 05`, has the HP on at 50 % from slot 1). Meanings `[F OpenVSRO, e404152d5]`. Measured over every `0x7158.log` in the workspace (39 files): 118 frames, 112 independent, 118 of 118 c2s. Nothing answers it in any session |
@@ -284,6 +284,8 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 | `0xB0BE` | LinkAdd | S→C | wired | the caster's end of a link, told to it alone: skill, instance id, the partner and its name; from OpenVSRO, no capture |
 | `0xB0BC` | SkillEvent | S→C | wired | after `1` the part an entity takes of the hits on another: skill, `0x80` if it dies, entity, then a u24 for each hit; any other kind is kept whole; from OpenVSRO, no capture |
 | `0x3206` | BuffRemainTime | S→C | wired | `u8` sub-type: 0 = the player's own character, 8 = a named entity ([U], no body seen); any other sub-type, and any body that does not end where its fields do, is kept whole |
+| `0x325F` | ItemParamStarted | S→C | wired | an item's parameter starts: `u32` unique id of the character (the client does nothing with it), `u32` item behind it, `u32` code (four characters: `urep` EXP, `ursp` and `ures` SP-EXP), `u32` value in percent, `i32` seconds left. The server sends it with the use of the item and again at the login and after a teleport; the client shows a sign for the item if its `Param4` is 1 and the seconds are above 0. No capture [F OpenVSRO, e404152d5] |
+| `0x3261` | ItemParamEnded | S→C | wired | an item's parameter is over: `u32` unique id, `u32` item, `u32` code. The client takes the sign off for `urep` and `ursp`. No capture [F OpenVSRO, e404152d5] |
 
 ## GM commands
 

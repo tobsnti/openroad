@@ -17,7 +17,7 @@ use crate::clock::{civil_time, unix_now};
 use crate::persist::tables::Known;
 use crate::persist::Kept;
 use crate::registrar::{Group, Registrar};
-use crate::sight;
+use crate::sight::shown_name;
 use crate::store::{Character, Position};
 use crate::world::{Player, SessionId, World};
 
@@ -250,13 +250,6 @@ pub(super) fn record(world: &World, number: u32) -> Record {
     }
 }
 
-/// What the others see over the head of the character `uid`: in the suit of a job its
-/// alias. The map of a client finds a member in sight by it.
-pub(super) fn shown_name(world: &World, uid: u32) -> String {
-    let shown = sight::character(world, uid, player(world, uid));
-    shown.name.unwrap_or_default()
-}
-
 /// How many guardians and apprentices an academy has room for.
 const GUARDIANS: usize = 2;
 const APPRENTICES: usize = 5;
@@ -320,7 +313,8 @@ impl Member {
         unix_now() < self.joined + DAY
     }
 
-    /// `shown_name` is [`shown_name`], empty if it is not in the game.
+    /// `shown_name` is what the others read over its head, by which the map of a client finds a
+    /// member in sight, and empty if it is not in the game.
     fn record(&self, academy_id: u32, shown_name: String) -> AcademyMember {
         AcademyMember {
             academy_id,

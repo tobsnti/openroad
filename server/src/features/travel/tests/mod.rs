@@ -1,3 +1,4 @@
+mod copies;
 mod gates;
 mod layers;
 mod loading;

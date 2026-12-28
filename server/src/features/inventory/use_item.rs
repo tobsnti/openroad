@@ -91,6 +91,8 @@ enum Use {
     Stays(fn(&mut World, u32, Item), Item),
     /// The same for an item that is used on this: a slot, or a COS.
     On(fn(&mut World, u32, u32, u32), u32),
+    /// The same for an item whose request the module is given.
+    With(fn(&mut World, u32, ItemUseRequest)),
 }
 
 /// 0x704C. An item in the bag that can be used loses one, unless it is of a kind
@@ -103,7 +105,7 @@ enum Use {
 fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
     let (slot, type_id) = (request.slot(), request.type_id());
-    match take(world, uid, slot, request.target()) {
+    match take(world, uid, &request) {
         Ok((ref_id, remaining, usage)) => {
             if let Use::Scroll(ms, to) = usage {
                 travel::start_scroll(world, uid, ms, to);
@@ -133,6 +135,7 @@ fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> R
                 Use::Module(used) => used(world, uid, ref_id),
                 Use::Stays(used, item) => used(world, uid, item),
                 Use::On(used, on) => used(world, uid, ref_id, on),
+                Use::With(used) => used(world, uid, request),
             }
         }
         Err(code) => world.send(
@@ -185,11 +188,12 @@ fn leads_back(world: &World, uid: u32, named: Option<u32>) -> Result<Destination
     }
 }
 
-/// Takes one from the stack in `slot` of `uid`'s bag if its module lets it be
+/// Takes one from the stack in the slot of `uid`'s bag that is asked for if its module lets it be
 /// used now, or if it is a return scroll that the character may read: the item's
 /// ref, what is left, the slot emptied at 0, and what it does; or the code of the
 /// refusal. An item that stays loses none.
-fn take(world: &mut World, uid: u32, slot: u8, on: Option<u32>) -> Result<(u32, u16, Use), u16> {
+fn take(world: &mut World, uid: u32, request: &ItemUseRequest) -> Result<(u32, u16, Use), u16> {
+    let slot = request.slot();
     let player = world.player(uid).ok_or(NOT_IN_BAG)?;
     let character = &player.character;
     if !(BAG_START..character.inventory_size).contains(&slot) {
@@ -211,7 +215,7 @@ fn take(world: &mut World, uid: u32, slot: u8, on: Option<u32>) -> Result<(u32, 
         Some(_) if motion(world, uid) == Motion::Sits => return Err(SITS),
         Some(_) if travel::scroll_works(world, uid) => return Err(SCROLL_WORKS),
         Some(_) if world.is_murderer(uid) => return Err(MURDERER),
-        Some(ms) if reverse => Use::Scroll(ms, leads_back(world, uid, on)?),
+        Some(ms) if reverse => Use::Scroll(ms, leads_back(world, uid, request.target())?),
         Some(ms) => Use::Scroll(ms, leads_to(world, uid, den)?),
         None => match world.item_use(ref_id).ok_or(CANNOT_BE_USED)? {
             ItemUse::Up { may, used } => {
@@ -223,9 +227,13 @@ fn take(world: &mut World, uid: u32, slot: u8, on: Option<u32>) -> Result<(u32, 
                 return Ok((ref_id, held.count, Use::Stays(used, held)));
             }
             ItemUse::On { may, used } => {
-                let on = on.ok_or(CANNOT_BE_USED)?;
+                let on = request.target().ok_or(CANNOT_BE_USED)?;
                 may(world, uid, ref_id, on)?;
                 Use::On(used, on)
+            }
+            ItemUse::With { may, used } => {
+                may(world, uid, request)?;
+                Use::With(used)
             }
         },
     };

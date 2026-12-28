@@ -34,7 +34,8 @@
 //! messages 2008 (`hud/system_message/ui.rs`) — those are `Backing::Live`;
 //! every other row renders but is inert and dimmed rather than silently doing
 //! nothing. 2024 `MonsterConditionCheckbox` has no reader in the tree either,
-//! so it is inert like its three siblings.
+//! so it is inert like its three siblings. The beginner's mark has no id: it
+//! belongs to the own character ([`crate::plugins::options_beginner_mark`]).
 //!
 //! Why 2021/2022/2023/2024 are inert: the four ids 2021-2024 are **one** family,
 //! not four features. Their keys are `UIIT_STT_QUICKSTATE_OWNER` / `_COS` /
@@ -57,6 +58,7 @@ use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::plugins::hud::scroll_bar::wheel_way;
+use crate::plugins::options_beginner_mark::{on_click, MarkRow};
 use crate::plugins::settings::options::{default_toggle, GameOptions};
 use crate::plugins::settings::persistence::{sroptionset_import_path, ImportOriginalSettings};
 use crate::plugins::settings::tooltip::attach_tooltip;
@@ -151,12 +153,13 @@ const ROW_CHECKBOX_DRAWN: (f32, f32, f32, f32) = (
 #[cfg(test)]
 const WIDEST_LABEL_PX: f32 = 115.0;
 
-const CHECKBOX_OFF: &str = "media://interface/ifcommon/com_checkbutton_off.ddj";
-const CHECKBOX_ON: &str = "media://interface/ifcommon/com_checkbutton_on.ddj";
-const CHECKBOX_DISABLED: &str = "media://interface/ifcommon/com_checkbutton_on_disable.ddj";
+pub(super) const CHECKBOX_OFF: &str = "media://interface/ifcommon/com_checkbutton_off.ddj";
+pub(super) const CHECKBOX_ON: &str = "media://interface/ifcommon/com_checkbutton_on.ddj";
+pub(super) const CHECKBOX_DISABLED: &str =
+    "media://interface/ifcommon/com_checkbutton_on_disable.ddj";
 
 /// `FontColor="255,255,255,255"` on the slot prototype (`ifgameoptionslot.txt:11`).
-const LABEL_COLOR: Color = Color::srgb_u8(255, 255, 255);
+pub(super) const LABEL_COLOR: Color = Color::srgb_u8(255, 255, 255);
 /// The two section headers are gold, not white: `FontColor="255,239,218,164"`
 /// (AARRGGBB) on both `CIFStatic`s in `ifoption_game.txt`. They also carry
 /// `DDJ="interface\option\opt_video_quality_tab.ddj"` with `ClientRect="28,12,0,0"`,
@@ -164,7 +167,7 @@ const LABEL_COLOR: Color = Color::srgb_u8(255, 255, 255);
 const HEADER_COLOR: Color = Color::srgb_u8(239, 218, 164);
 /// openroad-only: rows whose toggle nothing reads yet are dimmed and inert, so
 /// they read as present-but-unimplemented instead of as silent no-ops.
-const LABEL_INERT: Color = Color::srgb_u8(128, 128, 128);
+pub(super) const LABEL_INERT: Color = Color::srgb_u8(128, 128, 128);
 
 /// The row prototype's **second** static column, `GDR_GAME_OPTION_SLOT_STA2`
 /// (`ifgameoptionslot.txt:25`, `CIFStatic` id 2, rect `93,8,31,16`) — the one
@@ -191,7 +194,7 @@ const STATE_ON_FALLBACK: &str = "On";
 const STATE_OFF_FALLBACK: &str = "Off";
 /// What an *inert* row (no consumer yet) puts in that column instead: a dash,
 /// so "present but not wired" stays visible rather than implied.
-const STATE_INERT_MARK: &str = "-";
+pub(super) const STATE_INERT_MARK: &str = "-";
 
 /// The original's hover help for this pane: `UIIT_STT_GAMESET_TTDESC_01..05`
 /// (textuisystem :985-989). **Five strings for seven rows**, and not in row
@@ -277,6 +280,8 @@ enum Backing {
     Live,
     /// Stored and persisted, but nothing consumes it yet.
     Inert,
+    /// No option but the beginner's mark of the own character, see [`MarkRow`].
+    Mark,
 }
 
 /// One checkbox row.
@@ -324,13 +329,11 @@ const NAME_VIEW_ROWS: [ToggleRow; 6] = [
         english: "Guild Name",
         backing: Backing::Live,
     },
-    // The NAMEVIEW section has six rows but only five known ids — the beginner's
-    // mark has a label and a tooltip (TTDESC_06) and no id we can place.
     ToggleRow {
         id: None,
         key: "UIIT_STT_FIRSTSTEP_MARK_SIGN",
         english: "Beginner\u{2019}s Mark",
-        backing: Backing::Inert,
+        backing: Backing::Mark,
     },
 ];
 
@@ -751,14 +754,7 @@ fn spawn_scrollbar(
     let (thumb_h, thumb_top) = thumb_geometry(rows, viewport.3, 0.0);
     let left = viewport.0 + viewport.2 - SCROLLBAR_W;
     pane.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(left),
-            top: Val::Px(viewport.1),
-            width: Val::Px(SCROLLBAR_W),
-            height: Val::Px(viewport.3),
-            ..default()
-        },
+        abs((left, viewport.1, SCROLLBAR_W, viewport.3)),
         Pickable::default(),
     ))
     .with_children(|bar| {
@@ -851,6 +847,14 @@ fn spawn_toggle_row(
             Pickable::default(),
         ));
         entity.observe(on_toggle_activate);
+    } else if row.backing == Backing::Mark {
+        entity.insert((
+            MarkRow::default(),
+            Button,
+            Hovered::default(),
+            Pickable::default(),
+        ));
+        entity.observe(on_click);
     } else {
         entity.insert(Pickable::IGNORE);
     }
@@ -919,7 +923,7 @@ pub(crate) struct StateColumn {
 }
 
 /// `On` / `Off` for one toggle, from the original's own two keys.
-fn state_text(ui_strings: &ClientUiStrings, on: bool) -> String {
+pub(super) fn state_text(ui_strings: &ClientUiStrings, on: bool) -> String {
     if on {
         ui_strings
             .get_or(STATE_ON_KEY, STATE_ON_FALLBACK)

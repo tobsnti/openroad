@@ -18,6 +18,7 @@ use packets::Packet;
 use super::codes::*;
 use super::roster::{self, party_of};
 use super::{asked, board};
+use crate::outfit::worn_suit;
 use crate::registrar::{Phases, Registrar};
 use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::world::{Reason, SessionId, World};
@@ -77,7 +78,13 @@ fn apply(
             return Ok(());
         }
     };
-    let (_, applicant) = roster::coming(world, uid).expect("a character in the game has a session");
+    let coming = roster::coming(world, uid);
+    let (_, mut applicant) = coming.expect("a character in the game has a session");
+    if applicant.job.is_some() {
+        // In the suit of a job it does not name its guild before it is a member
+        // [F OpenVSRO, e404152d5].
+        applicant.guild.clear();
+    }
     let applicant = applicant.record(PartyMemberMask::ALL);
     let application = Application {
         entry,
@@ -119,11 +126,13 @@ fn leader_to_ask(world: &World, uid: u32, number: u32) -> Result<(u32, SessionId
     let entry = board::entry(world, number).ok_or(CANT_FIND_ENTRY)?;
     entry.room(world)?;
     let player = world.player(uid);
-    let level = player
+    let c = &player
         .expect("a character in the game has a player")
-        .character
-        .level;
-    if !(entry.level_min..=entry.level_max).contains(&level) {
+        .character;
+    if !board::fits(entry.purpose, worn_suit(world.refdata(), c)) {
+        return Err(WRONG_JOB);
+    }
+    if !(entry.level_min..=entry.level_max).contains(&c.level) {
         return Err(OUT_OF_LEVEL);
     }
     let mut open = world.state::<Applications>().open.values();

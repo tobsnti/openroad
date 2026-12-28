@@ -24,6 +24,7 @@ use bevy::ui_widgets::{Activate, Button};
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::{abs_node, spawn_game_window};
+use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::quest::model::{
     quest_detail, row_title, ObjectiveLine, QuestJournal, QuestTab, QuestWindowState,
 };
@@ -50,7 +51,7 @@ const DETAIL_HEADER_H: f32 = 24.0;
 const PAD: f32 = 6.0;
 const FONT: f32 = font_index_px(0);
 
-const TAB_DDJ: &str = "media://interface/ifcommon/com_mid_button02.ddj";
+const BUTTON_DDJ: &str = "media://interface/ifcommon/com_mid_button02.ddj";
 const BG_TILE_E: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_e.ddj";
 const BAR02: &str = "media://interface/ifcommon/com_bar02_left.ddj";
 
@@ -207,7 +208,7 @@ pub fn refresh_quest_board(
                     } else {
                         Color::NONE
                     }),
-                    stretch(&asset_server, TAB_DDJ),
+                    stretch(&asset_server, BUTTON_DDJ),
                 ))
                 .observe(
                     |activate: On<Activate>,
@@ -340,6 +341,36 @@ pub fn refresh_quest_board(
                     pane.spawn(text(line.0, line.1));
                 }
             });
+            if journal.active_quest(id).is_none() {
+                return;
+            }
+            // Right of the two short lines that the pane begins with.
+            let (x, y) = (dx + dw - PAD - TAB_W, dy + DETAIL_HEADER_H + PAD);
+            let for_good = detail.once;
+            page.spawn((
+                Button,
+                Hovered::default(),
+                Node {
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..abs_node((x, y, TAB_W, TAB_H), s)
+                },
+                stretch(&asset_server, BUTTON_DDJ),
+            ))
+            .observe(
+                move |_: On<Activate>, mut pending: ResMut<PendingPetition>| {
+                    pending.0 = Some(Question::AbandonQuest {
+                        quest: id,
+                        for_good,
+                    });
+                },
+            )
+            .with_children(|button| {
+                let label = tables
+                    .ui_strings
+                    .get_or("UIIT_STT_QUEST_GIVEUP", "Abandon quest");
+                button.spawn(text(label.to_string(), Color::WHITE));
+            });
         });
     }
 }
@@ -424,9 +455,13 @@ fn tile(asset_server: &AssetServer, path: &str, s: f32) -> ImageNode {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::assets::textdata::quest::QuestTable;
     use crate::assets::textdata::questreward::QuestRewardValue;
     use crate::plugins::hud::game_window::outer_size;
     use crate::plugins::hud::quest::model::QuestDetail;
+    use crate::plugins::hud::window_smoke::{click, hud_app};
+    use crate::plugins::textdata::ClientQuestTable;
+    use packets::agent::character_data::ActiveQuest;
 
     /// The shell frames to exactly the authored MainPopup rect.
     #[test]
@@ -467,6 +502,7 @@ mod test {
                 exp: 2,
                 ..default()
             }),
+            ..default()
         };
         let lines = detail_lines(&full, &strings).into_iter();
         let lines: Vec<String> = lines.map(|line| line.0).collect();
@@ -482,6 +518,56 @@ mod test {
                 "Next: n"
             ]
         );
+    }
+
+    /// The question knows whether the quest would be gone for good.
+    #[test]
+    fn a_quest_in_progress_can_be_given_up() {
+        let mut app = hud_app();
+        for (again, tab, expected) in [
+            (1, QuestTab::InProgress, Some((57, false))),
+            (0, QuestTab::InProgress, Some((57, true))),
+            (1, QuestTab::Completed, None),
+        ] {
+            let quests = "1\t57\tQNO_A\t0\t<KOR>\txxx\tx\txxx\tx\tx\tx\t";
+            let keys = "\txxx".repeat(8);
+            let contents = format!("QNO_A\t<KOR>\t0\txxx\t{again}{keys}\t0\txxx\txxx\t0");
+            let table = QuestTable::parse(quests, &contents).unwrap();
+            let runs = ActiveQuest {
+                ref_id: 57,
+                ..default()
+            };
+            let in_progress = tab == QuestTab::InProgress;
+            app.insert_resource(Tables {
+                quest_table: ClientQuestTable::from_table(table),
+                ..default()
+            })
+            .insert_resource(QuestJournal {
+                completed: if in_progress { vec![] } else { vec![57] },
+                active: Some(if in_progress { vec![runs] } else { vec![] }),
+            })
+            .insert_resource(QuestWindowState {
+                open: true,
+                tab,
+                selected: Some(57),
+            });
+            app.update();
+
+            let mut labels = app.world_mut().query::<(&Text, &ChildOf)>();
+            let button = labels
+                .iter(app.world())
+                .find(|(text, _)| text.0 == "Abandon quest")
+                .map(|(_, label)| label.parent());
+            if let Some(button) = button {
+                click(&mut app, button);
+            }
+            let mut pending = app.world_mut().resource_mut::<PendingPetition>();
+            let asked = pending.0.take().map(|question| match question {
+                Question::AbandonQuest { quest, for_good } => (quest, for_good),
+                other => panic!("{other:?}"),
+            });
+            assert_eq!(asked, expected);
+        }
     }
 
     #[test]

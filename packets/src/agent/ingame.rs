@@ -137,6 +137,20 @@ impl ServerTime {
     pub fn second(&self) -> u8 {
         (self.packed >> 26) as u8
     }
+
+    /// In seconds since 1970, by the clock of the place where the server is.
+    pub fn unix_seconds(&self) -> u64 {
+        let fields = [
+            self.month(),
+            self.day(),
+            self.hour(),
+            self.minute(),
+            self.second(),
+        ];
+        let [month, day, hour, minute, second] = fields.map(i64::from);
+        let date = [self.year().into(), month, day, hour, minute, second];
+        crate::date::unix_seconds(date) as u64
+    }
 }
 
 /// 0x3012 — client → server "loading finished / game ready". Empty body; the
@@ -454,6 +468,21 @@ pub struct MovementPositionUpdate {
     pub y: f32,
     pub z: f32,
     pub heading: u16,
+}
+
+/// 0x3028 — server → client: where an entity is while it goes on as it goes. Unlike
+/// [`MovementPositionUpdate`] it stops nobody [V original handler]. By its code the vSRO
+/// server sends one every five seconds for whoever goes in a direction and is 100 units
+/// further [F OpenVSRO, e404152d5]; a captured one was silent through 95 s of such a walk
+/// [V capture, peer vSRO], and ours is.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct EntityPositionUpdate {
+    pub region: u16,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub heading: u16,
+    pub unique_id: u32,
 }
 
 /// 0xB024 — server → client: an entity turned **in place**. Without this an
@@ -2484,7 +2513,7 @@ impl From<MasteryLearnResponse> for Bytes {
 //
 // Only the two codes with a recorded meaning are modelled — `0x0C05` (unique
 // appeared) and `0x0C06` (unique killed) — plus `0x0C18`, whose two leading
-// bytes the capture pins. The other fifteen codes decode to `Raw`: the original's
+// bytes the capture pins, and `0x0C1A`. The other fourteen codes decode to `Raw`: the original's
 // `default:` arm reads nothing either, so raw is the faithful behaviour and
 // inventing widths for them is exactly the defect ADR-0009 names. See
 // docs/net-misc-0x2113.md §0x300C.
@@ -2500,6 +2529,8 @@ pub const NOTICE_UNIQUE_APPEARED: u16 = 0x0C05;
 pub const NOTICE_UNIQUE_KILLED: u16 = 0x0C06;
 /// `0x0C18` — meaning unknown; its two leading bytes are capture-pinned.
 pub const NOTICE_0C18: u16 = 0x0C18;
+/// `0x0C1A` — the copy of a world that one is in ends soon [F OpenVSRO, e404152d5].
+pub const NOTICE_WORLD_ENDS: u16 = 0x0C1A;
 
 /// 0x300C — server → client notice push.
 #[derive(Message, Clone, Debug, PartialEq)]
@@ -2514,6 +2545,8 @@ pub enum NoticeUpdate {
     /// then, on a condition the decompile lost, eight more. Since the gate is
     /// [U], whatever follows is kept verbatim rather than gated on a guess.
     Code0C18 { a: u8, b: u8, tail: Bytes },
+    /// [`NOTICE_WORLD_ENDS`] — in how many minutes.
+    WorldEnds { minutes: u8 },
     /// Any other code — kept whole, code included, because no source records
     /// its field widths.
     Raw { code: u16, tail: Bytes },
@@ -2526,6 +2559,7 @@ impl NoticeUpdate {
             NoticeUpdate::UniqueAppeared { .. } => NOTICE_UNIQUE_APPEARED,
             NoticeUpdate::UniqueKilled { .. } => NOTICE_UNIQUE_KILLED,
             NoticeUpdate::Code0C18 { .. } => NOTICE_0C18,
+            NoticeUpdate::WorldEnds { .. } => NOTICE_WORLD_ENDS,
             NoticeUpdate::Raw { code, .. } => *code,
         }
     }
@@ -2557,6 +2591,9 @@ impl TryFrom<Bytes> for NoticeUpdate {
                     r.pos = value.len();
                     Some(NoticeUpdate::Code0C18 { a, b, tail })
                 }
+                NOTICE_WORLD_ENDS => Some(NoticeUpdate::WorldEnds {
+                    minutes: r.u8().ok()?,
+                }),
                 _ => None,
             }
         })()
@@ -2584,6 +2621,7 @@ impl From<NoticeUpdate> for Bytes {
                 buf.put_u8(b);
                 buf.extend_from_slice(&tail);
             }
+            NoticeUpdate::WorldEnds { minutes } => buf.put_u8(minutes),
             NoticeUpdate::Raw { tail, .. } => buf.extend_from_slice(&tail),
         }
         buf.freeze()
@@ -3794,6 +3832,8 @@ impl CharacterDied {
     pub const MONSTER: u8 = 4;
     /// By a member of a guild that is at war with its own.
     pub const GUILD_WAR: u8 = 5;
+    /// In a fortress while there is war for it, by whomever.
+    pub const FORTRESS_WAR: u8 = 6;
 }
 
 /// 0x30D2 — server → client: the local character's state board, 32 slots.
@@ -6509,6 +6549,29 @@ mod test {
         assert_eq!(decoded, p);
     }
 
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_place_on_the_way_names_the_entity_last() {
+        let place = EntityPositionUpdate {
+            region: 0x60A8,
+            x: 1058.0,
+            y: -8.0,
+            z: 1426.0,
+            heading: 0x4000,
+            unique_id: 0x0A0B_0C0D,
+        };
+        let coords = [1058.0_f32, -8.0, 1426.0].map(f32::to_le_bytes).concat();
+        let wire = [
+            &[0xA8, 0x60][..],
+            &coords,
+            &[0x00, 0x40, 0x0D, 0x0C, 0x0B, 0x0A],
+        ]
+        .concat();
+        assert_eq!(Bytes::from(place.clone()), wire);
+        let read = EntityPositionUpdate::try_from(Bytes::from(wire)).unwrap();
+        assert_eq!(read, place);
+    }
+
     #[test]
     fn entity_speed_update_roundtrips() {
         let p = EntitySpeedUpdate {
@@ -6930,6 +6993,19 @@ mod test {
                 tail: Bytes::new(),
             }
         );
+        let back: Bytes = decoded.into();
+        assert_eq!(back, body);
+    }
+
+    /// The code and one byte.
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_world_ends_in_so_many_minutes() {
+        let body = Bytes::from_static(&[0x1A, 0x0C, 10]);
+
+        let decoded = NoticeUpdate::try_from(body.clone()).unwrap();
+
+        assert_eq!(decoded, NoticeUpdate::WorldEnds { minutes: 10 });
         let back: Bytes = decoded.into();
         assert_eq!(back, body);
     }
