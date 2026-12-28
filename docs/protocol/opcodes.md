@@ -42,8 +42,8 @@ table and the macro disagree, so coverage stays honest.
 ## What is *not* in this ledger
 
 The original client dispatches **320** opcodes and the vSRO GameServer **172**; both tables
-were read out of the binaries themselves. **241 of those appear nowhere in this file** — see
-[`opcodes-unmodelled.md`](opcodes-unmodelled.md), which also lists the 19 that already have
+were read out of the binaries themselves. **145 of those appear nowhere in this file** — see
+[`opcodes-unmodelled.md`](opcodes-unmodelled.md), which also lists the 5 that already have
 captured frames and can therefore be settled without a server session.
 
 One routing property from the same measurement, because it changes how the numbers read: the
