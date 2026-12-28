@@ -133,6 +133,37 @@ Outside the table:
 - The scroll bar (`CIFVerticalScroll`) is not a building block yet: the window
   with the list builds it itself.
 
+## Tooltips
+
+A control that explains itself carries `TooltipSource(Tooltip)` (`sro_ui::tooltip`).
+A `Tooltip` is plain data: lines, each a text key or text as it stands, with an
+optional colour, so a binding test can check it. While the pointer is over the
+control, one bubble shows the lines:
+
+- It stands at the control's lower right and is moved back onto the screen at
+  its edge.
+- Its frame is the data's tooltip frame, `interface\frame\frame_tooltip_`, all
+  eight pieces.
+- It lies on the layer `HELP`, over every window it describes, the system
+  windows too. The client sets this layer, the font and the colour
+  (`TooltipLook`).
+- It shows at once: the original's delay is not known.
+
+The options window is the first user. The item and skill tooltips still have
+their own way and move to this one in later steps.
+
+## Sounds
+
+`sro_ui` does not play sounds; it asks for them. It writes `UiSound { handle,
+source }` (`sro_ui::sound`), where `handle` names a `UI` row of
+`effectsound.txt`. The client plays each one through `audio_events::play`, which
+takes the file and the volume from that row.
+
+The layout data names no sound for a control, so a button click (`Activate`)
+takes the row of the button family, `SND_BUTTON_CLICK`. Check boxes and radio
+buttons stay silent: they raise `ValueChange`, not `Activate`, and whether the
+original's check box clicks is not known.
+
 ## Tests
 
 | Test | What it holds |
@@ -140,6 +171,8 @@ Outside the table:
 | `sro_ui::bind` | A window's `bind` on an empty, a full and a broken state. `missing_keys` finds every key the layout does not have. |
 | `sro_ui::command` | A control's NAME becomes its `UiRef`; a sequence of widget events becomes the same sequence of commands; a window reads only its own. |
 | `sro_ui::windows` | Open, toggle and close; the place rule; a class finds its file and section. |
+| `sro_ui::tooltip` | The bubble's place at the screen edge; keys are looked up; one bubble for the control under the pointer, none once it has left. |
+| `sro_ui::sound` | A layout's button, activated, asks for the button family's row, and that row is in the table. |
 | `sro_ui::build`, `lattice`, `gauge`, `widget`, `skin` | The renderer lays out each control at its rect; grids, gauges, buttons and their state images. |
 
 The data runs read the player's unpacked `Media.pk2` and are `#[ignore]`d in a
