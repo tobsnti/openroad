@@ -1116,6 +1116,18 @@ const GUILD: &[ErrorRow] = &[
         fallback: "You are the leader of the guild and you cannot be banned",
     },
     ErrorRow {
+        code: 0x4C38,
+        shown: Shown::Line,
+        key: "UIIT_MSG_MRELEASEERR_NOTSECEDE",
+        fallback: "Voters and candidates cannot leave the guild during the election.",
+    },
+    ErrorRow {
+        code: 0x4C39,
+        shown: Shown::Line,
+        key: "UIIT_MSG_MRELEASEERR_NOTREMOVE",
+        fallback: "Voters and candidates cannot be banned from the guild during the election.",
+    },
+    ErrorRow {
         code: 0x4C3A,
         shown: Shown::Both,
         key: "UIIT_MSG_GUILDWARERR_ENEMYGUILD",
@@ -1180,6 +1192,13 @@ const GUILD: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_STT_ERR_COMMON_TOO_FAR",
         fallback: "The object is too far.",
+    },
+    ErrorRow {
+        code: 0x5008,
+        shown: Shown::Line,
+        key: "UIIT_MSG_MRELEASEERR_NOTVOTING",
+        fallback:
+            "Voting rights suspended because you have not connected to the server for last three days.",
     },
 ];
 
