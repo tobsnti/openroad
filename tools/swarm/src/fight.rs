@@ -5,31 +5,45 @@
 //! whom it strikes. No bot has to read whom it sees. Before the fight it learns the skills
 //! of its weapon and puts on the cape of its side; from the signal on it strikes the
 //! nearest foe that lives, and the server walks it there. Who falls stays where it fell.
-//! Nothing here has a connection: a bot gives in what it hears ([`Fighter::hear`]) and
-//! sends what comes out ([`Fighter::act`]).
+//! A side can **hunt** instead: its foes are the monsters, which the table gets from the
+//! server's admin socket ([`Field::watch`]), and its bots go in parties, each around the
+//! one that leads it. Nothing else here has a connection: a bot gives in what it hears
+//! ([`Fighter::hear`]) and sends what comes out ([`Fighter::act`]).
 
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use packets::agent::cape::{Cape, CapeRequest, CapeResponse};
 use packets::agent::ingame::{
-    ActionCommand, ActionTarget, MovementResponse, ObjectActionRequest, ObjectActionUpdate,
-    SkillLearnRequest,
+    ActionCommand, ActionTarget, InviteResponse, MovementResponse, ObjectActionRequest,
+    ObjectActionUpdate, PartyInviteRequest, SkillLearnRequest, PARTY_SETUP_EXP_SHARED,
+    PARTY_SETUP_ITEM_SHARED,
 };
+use packets::agent::party::PartyCreationRequest;
 use packets::region::{sector, REGION_SIZE};
 use packets::Packet;
 use serde::Deserialize;
+use serde_json::Value;
 
 use crate::accounts::Account;
 use crate::scene::Rng;
 
 /// What a bot in a fight reads: its unique id (0x3020), where it goes (0xB021), its cape
-/// (0xB516), its death (0x3011), who strikes whom (0xB070) and who dies (0x30BF).
-const HEARD: [u16; 6] = [0x3020, 0xB021, 0xB516, 0x3011, 0xB070, 0x30BF];
+/// (0xB516), its death (0x3011), who strikes whom (0xB070), who dies (0x30BF), who asks it
+/// into a party (0x3080) and the party it is in (0x3065).
+const HEARD: [u16; 8] = [
+    0x3020, 0xB021, 0xB516, 0x3011, 0xB070, 0x30BF, 0x3080, 0x3065,
+];
 
-/// How much farther a foe counts for every bot that strikes it already, in the game's
-/// units: a side spreads over the other instead of falling on one.
+/// A place on the ground in the game's units, across regions.
+type Spot = [f64; 2];
+
+/// How much farther a foe counts for every bot that strikes it already: a side spreads
+/// over the other instead of falling on one.
 const CROWD: f64 = 40.0;
 /// How much nearer the foe counts that the bot has.
 const STAYS: f64 = 30.0;
@@ -42,6 +56,10 @@ const DRESSES: Duration = Duration::from_secs(12);
 const REFUSED: Duration = Duration::from_secs(6);
 /// The refusal of a strike whose target is dead or gone.
 const NO_TARGET: u16 = 0x3006;
+/// How long who leads a party waits for one to come in before it asks the next.
+const COMES_IN: Duration = Duration::from_secs(1);
+/// The parties share what they gain, so they hold eight.
+const SHARED: u8 = PARTY_SETUP_EXP_SHARED | PARTY_SETUP_ITEM_SHARED;
 
 /// `[fight]` of a scene.
 #[derive(Debug, Deserialize)]
@@ -64,7 +82,12 @@ pub struct Rules {
 pub struct Side {
     pub prefix: String,
     /// As on the wire: 1 red, 2 gray, 3 blue, 4 white, 5 yellow.
-    pub cape: u8,
+    pub cape: Option<u8>,
+    /// They strike the monsters and not the other sides.
+    #[serde(default)]
+    pub hunts: bool,
+    /// How many of them at a time are a party. The first of these leads it.
+    pub party: Option<usize>,
 }
 
 /// Skills for the bots that hold one of the weapons (`SWORD` of `ITEM_CH_SWORD_07_A`), all
@@ -93,13 +116,20 @@ impl Rules {
                 "fight: beat_ms goes from above 0 up, at and spread are not below 0".to_owned(),
             );
         }
-        if let Some(side) = self.side.iter().find(|s| Cape::from_wire(s.cape).is_none()) {
-            return Err(format!("fight: {} has no cape {}", side.prefix, side.cape));
+        let unknown = |cape: u8| Cape::from_wire(cape).is_none();
+        if self.side.iter().any(|side| side.cape.is_some_and(unknown)) {
+            return Err("fight: cape is a color from 1 to 5".to_owned());
         }
-        if self.skills.iter().any(|skills| skills.every == Some(0)) {
-            return Err("fight: every is above 0".to_owned());
+        let every = self.skills.iter().filter_map(|skills| skills.every);
+        let party = self.side.iter().filter_map(|side| side.party);
+        if every.chain(party).any(|number| number == 0) {
+            return Err("fight: every and party are above 0".to_owned());
         }
         Ok(())
+    }
+
+    pub fn hunts(&self) -> bool {
+        self.side.iter().any(|side| side.hunts)
     }
 }
 
@@ -113,23 +143,30 @@ impl Skills {
     }
 }
 
-/// What the bots of a fight know of each other.
+/// What the bots of a fight know of each other and of the monsters they hunt.
 pub struct Field {
     sides: usize,
     bodies: Mutex<Vec<Body>>,
+    /// Those that live, by their unique ids.
+    monsters: Mutex<Vec<(u32, Spot)>>,
 }
 
 struct Body {
     side: Option<usize>,
+    hunts: bool,
+    /// The number of the bot that leads its party, its own if it is to be in none.
+    leader: usize,
+    /// Whether it is in a party.
+    joined: bool,
     /// Its unique id, once it is in the world.
     uid: Option<u32>,
-    at: [f64; 2],
+    at: Spot,
     lives: bool,
-    foe: Option<usize>,
+    /// The unique id of whom it strikes.
+    foe: Option<u32>,
 }
 
-/// A place on the ground, across regions.
-fn place(region: u16, x: f64, z: f64) -> [f64; 2] {
+fn place(region: u16, x: f64, z: f64) -> Spot {
     let (east, north) = sector(region);
     let size = f64::from(REGION_SIZE);
     [f64::from(east) * size + x, f64::from(north) * size + z]
@@ -138,23 +175,56 @@ fn place(region: u16, x: f64, z: f64) -> [f64; 2] {
 impl Field {
     pub fn new(rules: &Rules, accounts: &[Account]) -> Field {
         let of = |account: &Account, side: &Side| account.user.starts_with(&side.prefix);
-        let body = |account: &Account| Body {
-            side: rules.side.iter().position(|side| of(account, side)),
-            uid: None,
-            at: account
-                .place
-                .map_or([0.0; 2], |at| place(at.region, at.x, at.z)),
-            lives: true,
-            foe: None,
+        let mut before = vec![0; rules.side.len()];
+        let body = |(me, account): (usize, &Account)| {
+            let side = rules.side.iter().position(|side| of(account, side));
+            let party = side.and_then(|side| rules.side[side].party);
+            let nth = side.map_or(0, |side| {
+                before[side] += 1;
+                before[side] - 1
+            });
+            Body {
+                side,
+                hunts: side.is_some_and(|side| rules.side[side].hunts),
+                leader: me - party.map_or(0, |party| nth % party),
+                joined: false,
+                uid: None,
+                at: account
+                    .place
+                    .map_or([0.0; 2], |at| place(at.region, at.x, at.z)),
+                lives: true,
+                foe: None,
+            }
         };
+        let bodies = accounts.iter().enumerate().map(body).collect();
         Field {
             sides: rules.side.len(),
-            bodies: Mutex::new(accounts.iter().map(body).collect()),
+            bodies: Mutex::new(bodies),
+            monsters: Mutex::default(),
         }
     }
 
     fn bodies(&self) -> MutexGuard<'_, Vec<Body>> {
         self.bodies.lock().expect("the field")
+    }
+
+    fn monsters(&self) -> MutexGuard<'_, Vec<(u32, Spot)>> {
+        self.monsters.lock().expect("the monsters")
+    }
+
+    /// Asks the server's admin socket every second which monsters live and where.
+    pub fn watch(&self, socket: &str) -> Result<(), String> {
+        loop {
+            let link = UnixStream::connect(socket).map_err(|e| format!("{socket}: {e}"))?;
+            let mut answer = String::new();
+            (&link)
+                .write_all(b"mobs\n")
+                .and_then(|()| BufReader::new(&link).read_line(&mut answer))
+                .map_err(|e| format!("{socket}: {e}"))?;
+            let answer: Value = serde_json::from_str(&answer).map_err(|e| e.to_string())?;
+            *self.monsters() = monsters(&answer);
+            std::thread::sleep(Duration::from_secs(1));
+        }
     }
 
     /// How many of each side live.
@@ -166,31 +236,51 @@ impl Field {
             .collect()
     }
 
-    /// The unique id of the foe that bot `me` strikes from now on: the nearest that lives
-    /// ([`CROWD`], [`STAYS`]).
+    /// The unique id of the foe that bot `me` strikes from now on: the one that lives nearest
+    /// to who leads its party, or to itself ([`CROWD`], [`STAYS`]).
     fn foe(&self, me: usize) -> Option<u32> {
         let mut bodies = self.bodies();
-        let mut strikers = vec![0.0; bodies.len()];
-        for (_, body) in bodies.iter().enumerate().filter(|(at, _)| *at != me) {
-            if let Some(foe) = body.foe.filter(|_| body.lives) {
-                strikers[foe] += 1.0;
-            }
-        }
         let own = &bodies[me];
-        let far = |at: usize, body: &Body| {
-            let [x, z] = [body.at[0] - own.at[0], body.at[1] - own.at[1]];
-            let stays = if own.foe == Some(at) { STAYS } else { 0.0 };
-            x.hypot(z) + CROWD * strikers[at] - stays
+        let foes: Vec<(u32, Spot)> = if own.hunts {
+            self.monsters().clone()
+        } else {
+            let foes = bodies.iter().filter(|body| body.lives && !body.hunts);
+            let foes = foes.filter(|body| body.side.is_some() && body.side != own.side);
+            foes.filter_map(|body| Some((body.uid?, body.at))).collect()
         };
-        let foe = bodies
-            .iter()
-            .enumerate()
-            .filter(|(_, body)| body.lives && body.side.is_some() && body.side != own.side)
-            .filter_map(|(at, body)| Some((at, body.uid?, far(at, body))))
-            .min_by(|(.., a), (.., b)| a.total_cmp(b));
-        bodies[me].foe = foe.map(|(at, ..)| at);
-        foe.map(|(_, uid, _)| uid)
+        let mut strikers = HashMap::new();
+        let others = bodies.iter().enumerate().filter(|(at, _)| *at != me);
+        for foe in others.filter_map(|(_, body)| body.foe.filter(|_| body.lives)) {
+            *strikers.entry(foe).or_insert(0.0) += CROWD;
+        }
+        let from = bodies[own.leader].at;
+        let far = |(uid, at): &(u32, Spot)| {
+            let stays = if own.foe == Some(*uid) { STAYS } else { 0.0 };
+            let crowd = strikers.get(uid).copied().unwrap_or_default();
+            (at[0] - from[0]).hypot(at[1] - from[1]) + crowd - stays
+        };
+        let nearest = foes.iter().min_by(|a, b| far(a).total_cmp(&far(b)));
+        let foe = nearest.map(|(uid, _)| *uid);
+        bodies[me].foe = foe;
+        foe
     }
+
+    /// The monster `uid` is dead or gone.
+    fn lose(&self, uid: u32) {
+        self.monsters().retain(|(monster, _)| *monster != uid);
+    }
+}
+
+/// The monsters that live in the answer of the admin socket to `mobs`.
+fn monsters(answer: &Value) -> Vec<(u32, Spot)> {
+    let one = |mob: &Value| {
+        let region = u16::try_from(mob["region"].as_u64()?).ok()?;
+        let at = place(region, mob["x"].as_f64()?, mob["z"].as_f64()?);
+        let lives = mob["hp"].as_u64()? > 0;
+        lives.then_some((u32::try_from(mob["uid"].as_u64()?).ok()?, at))
+    };
+    let mobs = answer["mobs"].as_array().into_iter().flatten();
+    mobs.filter_map(one).collect()
 }
 
 /// A skill, how long it cannot be cast again, and from when on it can.
@@ -219,7 +309,11 @@ pub struct Fighter {
     me: usize,
     field: Arc<Field>,
     uid: Option<u32>,
-    cape: u8,
+    /// It said yes to who asked it into a party, or will.
+    answers: Vec<Packet>,
+    /// When it asks the next one into the party it leads.
+    asks: Option<Instant>,
+    cape: Option<u8>,
     /// When it asks for its cape, until that sits.
     dresses: Option<Instant>,
     learn: Vec<u32>,
@@ -246,6 +340,8 @@ impl Fighter {
             me,
             field: Arc::clone(field),
             uid: None,
+            answers: Vec::new(),
+            asks: None,
             cape: side.cape,
             dresses: None,
             learn: skills().flat_map(|s| s.learn.clone()).collect(),
@@ -274,7 +370,7 @@ impl Fighter {
             Packet::CelestialPosition(own) => {
                 self.uid = Some(own.unique_id);
                 self.field.bodies()[self.me].uid = self.uid;
-                self.dresses = Some(now + SETTLES);
+                self.dresses = self.cape.map(|_| now + SETTLES);
             }
             Packet::MovementResponse(MovementResponse {
                 unique_id,
@@ -305,18 +401,23 @@ impl Fighter {
             }
             Packet::ObjectActionUpdate(ObjectActionUpdate::Failure { error }) => {
                 if error == NO_TARGET {
-                    self.stranger = None;
+                    let foe = self.field.bodies()[self.me].foe;
+                    let gone = self.stranger.take().or(foe);
+                    gone.into_iter().for_each(|uid| self.field.lose(uid));
                 } else if let Some(asked) = self.asked.take() {
                     // It strikes with something else at once.
                     self.strikes[asked].ready = Some(now + REFUSED);
                     self.next = Some(now);
                 }
             }
-            Packet::EntityStateUpdate(state)
-                if self.stranger == Some(state.unique_id) && state.is_death() =>
-            {
-                self.stranger = None;
+            Packet::EntityStateUpdate(state) if state.is_death() => {
+                self.stranger = self.stranger.filter(|uid| *uid != state.unique_id);
+                self.field.lose(state.unique_id);
             }
+            Packet::InvitePetition(petition) if petition.is_party() => {
+                self.answers.push(InviteResponse::ACCEPT.into());
+            }
+            Packet::PartyData(_) => self.field.bodies()[self.me].joined = true,
             _ => {}
         }
     }
@@ -329,11 +430,13 @@ impl Fighter {
         let learn = std::mem::take(&mut self.learn).into_iter();
         let learn = learn.map(|ref_skill_id| SkillLearnRequest { ref_skill_id }.into());
         let mut out: Vec<Packet> = learn.collect();
+        out.append(&mut self.answers);
+        out.extend(self.asks_in(now));
         // A strike would take the cape off that it is putting on.
-        if let Some(at) = self.dresses {
+        if let (Some(at), Some(cape)) = (self.dresses, self.cape) {
             if at <= now {
                 self.dresses = Some(now + DRESSES);
-                out.push(CapeRequest { cape: self.cape }.into());
+                out.push(CapeRequest { cape }.into());
             }
             return out;
         }
@@ -370,6 +473,26 @@ impl Fighter {
     }
 }
 
+impl Fighter {
+    /// Who leads a party asks the others in, one after another.
+    fn asks_in(&mut self, now: Instant) -> Option<Packet> {
+        if self.asks.is_some_and(|at| now < at) {
+            return None;
+        }
+        let bodies = self.field.bodies();
+        let others = bodies.iter().enumerate().filter(|(at, _)| *at != self.me);
+        let mut waiting = others.filter(|(_, body)| body.leader == self.me && !body.joined);
+        let unique_id = waiting.find_map(|(_, body)| body.uid)?;
+        self.asks = Some(now + COMES_IN);
+        Some(if bodies[self.me].joined {
+            PartyInviteRequest { unique_id }.into()
+        } else {
+            let setup = SHARED;
+            PartyCreationRequest { unique_id, setup }.into()
+        })
+    }
+}
+
 fn cast(ref_skill_id: u32, target: ActionTarget) -> Packet {
     let cast = ActionCommand::CastSkill {
         ref_skill_id,
@@ -380,6 +503,8 @@ fn cast(ref_skill_id: u32, target: ActionTarget) -> Packet {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
     use crate::accounts::Place;
 
@@ -406,12 +531,11 @@ imbue = [90, 5.5]
 learn = [90]
 "#;
 
-    /// Two of each side, the blue ones 100 and 130 units from the red ones. All are in the
-    /// world and wear their capes, but `rot001`, the first given back, which is only about
-    /// to enter.
-    fn field(now: Instant) -> [Fighter; 4] {
-        let rules: Rules = toml::from_str(RULES).unwrap();
-        let account = |(user, x, z): (&str, f64, f64)| Account {
+    /// The bots with these account names, each at its x and z. None is in the world yet.
+    fn bots(rules: &str, accounts: [(&str, f64, f64); 4]) -> [Fighter; 4] {
+        let rules: Rules = toml::from_str(rules).unwrap();
+        rules.check().unwrap();
+        let accounts = accounts.map(|(user, x, z)| Account {
             user: user.to_owned(),
             password: String::new(),
             place: Some(Place {
@@ -422,22 +546,49 @@ learn = [90]
             }),
             probe: String::new(),
             weapon: "ITEM_CH_BLADE_07_B".to_owned(),
-        };
+        });
+        let field = Arc::new(Field::new(&rules, &accounts));
+        let bot = |me| Fighter::new(&rules, &field, me, &accounts[me]);
+        [0, 1, 2, 3].map(|me| bot(me).expect("on a side"))
+    }
+
+    /// Two of each side, the blue ones 100 and 130 units from the red ones. All are in the
+    /// world and wear their capes, but `rot001`, the first given back, which is only about
+    /// to enter.
+    fn field(now: Instant) -> [Fighter; 4] {
         let accounts = [
             ("rot001", 1900.0, 0.0),
             ("rot002", 1900.0, 10.0),
             ("blau001", 2000.0, 0.0),
             ("blau002", 2030.0, 10.0),
-        ]
-        .map(account);
-        let field = Arc::new(Field::new(&rules, &accounts));
-        let mut bots = [0, 1, 2, 3]
-            .map(|me| Fighter::new(&rules, &field, me, &accounts[me]).expect("on a side"));
+        ];
+        let mut bots = bots(RULES, accounts);
         for bot in &mut bots[1..] {
             enters(bot, now);
             bot.act(now, None);
             wears(bot, now);
         }
+        bots
+    }
+
+    /// A party of three and a fourth that finds nobody, 100 units apart, all in the world.
+    fn hunters(now: Instant) -> [Fighter; 4] {
+        let rules = r#"
+beat_ms = [1000, 1000]
+
+[[side]]
+prefix = "jagd"
+hunts = true
+party = 3
+"#;
+        let accounts = [
+            ("jagd001", 0.0, 0.0),
+            ("jagd002", 100.0, 0.0),
+            ("jagd003", 200.0, 0.0),
+            ("jagd004", 300.0, 0.0),
+        ];
+        let mut bots = bots(rules, accounts);
+        bots.iter_mut().for_each(|bot| enters(bot, now));
         bots
     }
 
@@ -552,5 +703,48 @@ learn = [90]
         hears(&mut bot, at(2100), 0xB070, &[&[2, 4, 0x30]]);
         let swing = sends(&mut bot, at(2100), Some(now));
         assert_eq!(swing, ["7074:01010166000000"]);
+    }
+
+    #[test]
+    fn who_leads_a_party_asks_the_others_in_and_they_come() {
+        let now = Instant::now();
+        let at = |ms| now + Duration::from_millis(ms);
+        let [mut leads, mut second, mut third, mut alone] = hunters(now);
+        let comes = |bot: &mut Fighter| {
+            let roster = [&[1][..], &[0; 4], &[1, 0, 0, 0, 3]].concat();
+            hears(bot, now, 0x3065, &[&roster]);
+        };
+        assert_eq!(sends(&mut leads, now, None), ["7060:6500000003"]);
+        assert!(sends(&mut leads, at(500), None).is_empty());
+        hears(&mut second, now, 0x3080, &[&[2, 100, 0, 0, 0, 3]]);
+        assert_eq!(sends(&mut second, now, None), ["3080:0101"]);
+        comes(&mut leads);
+        comes(&mut second);
+        assert_eq!(sends(&mut leads, at(1000), None), ["7062:66000000"]);
+        comes(&mut third);
+        for bot in [&mut leads, &mut second, &mut third, &mut alone] {
+            assert!(sends(bot, at(3000), None).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_party_strikes_the_monsters_nearest_to_who_leads_it() {
+        let now = Instant::now();
+        let at = |seconds| now + Duration::from_secs(seconds);
+        let [mut leads, _, mut third, mut alone] = hunters(now);
+        let mob = |uid, x, hp| json!({"uid": uid, "region": 24744, "x": x, "z": 0.0, "hp": hp});
+        let mobs = [mob(1, -40.0, 9), mob(2, 5.0, 0), mob(3, 250.0, 9)];
+        *leads.field.monsters() = monsters(&json!({ "ok": true, "mobs": mobs }));
+        assert!(sends(&mut third, now, None)
+            .iter()
+            .all(|f| !f.starts_with("7074")));
+        let strike = |bot: &mut Fighter, seconds| sends(bot, at(seconds), Some(now)).pop();
+        let swing = |uid| Some(format!("7074:0101010{uid}000000"));
+        assert_eq!(strike(&mut third, 1), swing(1));
+        assert_eq!(strike(&mut alone, 1), swing(3));
+        hears(&mut leads, now, 0x30BF, &[&1u32.to_le_bytes(), &[0, 2]]);
+        assert_eq!(strike(&mut third, 2), swing(3));
+        hears(&mut third, now, 0xB070, &[&[2, 6, 0x30]]);
+        assert_eq!(strike(&mut third, 3), None);
     }
 }

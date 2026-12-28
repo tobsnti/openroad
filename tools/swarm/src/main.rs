@@ -7,13 +7,14 @@
 //! ```text
 //! swarm run --welt <fixture.json> [--bots N] [--verhalten platz | --scene FILE]
 //!           [--host 127.0.0.1] [--port 4011] [--first K] [--prefix schwarm]
-//!           [--hold SECONDS] [--pause-ms 50]
+//!           [--hold SECONDS] [--pause-ms 50] [--admin SOCKET]
 //! ```
 //! It logs in the accounts of the world file the server got (`accounts.rs`), one
 //! every `--pause-ms` (20 a second: the handshake has a time limit), lets them
 //! act for `--hold` seconds after the last one and prints one line a second:
 //! bots in the world, failures, packets in and out, and in a fight how many of
-//! each side stand. A SIGTERM ends it.
+//! each side stand. Bots that hunt learn from the server's admin socket where the
+//! monsters are. A SIGTERM ends it.
 
 mod accounts;
 mod bot;
@@ -29,7 +30,7 @@ use std::time::{Duration, Instant};
 
 use accounts::Account;
 use bot::{Bot, Timings};
-use fight::{Field, Fighter};
+use fight::{Field, Fighter, Rules};
 use scene::Scene;
 
 /// The scenes that come with the program, by the name `--verhalten` takes.
@@ -58,13 +59,14 @@ struct Options {
     scene: Scene,
     /// What the bots of a fight know of each other.
     field: Option<Arc<Field>>,
+    admin: Option<String>,
 }
 
 fn options(args: &[String]) -> Result<Options, String> {
     let mut host: IpAddr = "127.0.0.1".parse().expect("a literal");
     let (mut port, mut bots, mut first, mut hold, mut pause) =
         (4011u16, 1usize, 0usize, 10u64, 50u64);
-    let (mut welt, mut prefix) = (None, "schwarm".to_owned());
+    let (mut welt, mut prefix, mut admin) = (None, "schwarm".to_owned(), None);
     let mut scene = SCENES[0].1.to_owned();
     let mut it = args.iter();
     while let Some(flag) = it.next() {
@@ -83,6 +85,7 @@ fn options(args: &[String]) -> Result<Options, String> {
             "--pause-ms" => pause = value.parse().map_err(bad)?,
             "--welt" => welt = Some(value.clone()),
             "--prefix" => prefix = value.clone(),
+            "--admin" => admin = Some(value.clone()),
             "--verhalten" => {
                 let known = SCENES.iter().find(|(name, _)| name == value);
                 scene = known
@@ -110,6 +113,9 @@ fn options(args: &[String]) -> Result<Options, String> {
         ));
     }
     let scene = Scene::parse(&scene)?;
+    if admin.is_none() && scene.fight.as_ref().is_some_and(Rules::hunts) {
+        return Err("--admin <socket> is needed: it knows the monsters to hunt".to_owned());
+    }
     let field = scene.fight.as_ref();
     let field = field.map(|rules| Arc::new(Field::new(rules, &accounts)));
     Ok(Options {
@@ -119,6 +125,7 @@ fn options(args: &[String]) -> Result<Options, String> {
         pause: Duration::from_millis(pause),
         scene,
         field,
+        admin,
     })
 }
 
@@ -218,6 +225,14 @@ fn run(options: Options) {
             );
         })
     };
+    if let Some((field, admin)) = options.field.clone().zip(options.admin.clone()) {
+        let stats = Arc::clone(&stats);
+        std::thread::spawn(move || {
+            if let Err(why) = field.watch(&admin) {
+                fail(&stats, "the monsters", why);
+            }
+        });
+    }
     let mut threads = Vec::new();
     let pause = options.pause;
     for number in 0..bots {

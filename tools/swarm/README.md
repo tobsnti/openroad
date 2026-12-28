@@ -24,8 +24,11 @@ swarm run --welt <fixture.json> --bots 50 --verhalten platz --port 4011
 Behaviour lives only there. `region`, `x`, `y`, `z` name the centre. Three things may stand in it, alone or together:
 - **Beat:** `radius` (and `radius_z`, the same along z, `radius` unless set), `beat_ms`, `[weights]` (`stand`, `walk`, `sit`, `say`, `emote`; relative), `say` (lines), `emotes` (codes).
 - **Cues:** `[[cue]]` entries with `at` (seconds after the start), `each` (bot *n* is `each * n` later), `who` (bot numbers) or `every`/`from`, and one of `emote`, `say` (lines; with `who`, the *k*-th line goes to the *k*-th of `who`), `sit`, `stand`. `start` is `"ready"` (the line `bereit`) or `"first_emote"` (the first `0x3091` a bot receives); `face_step` makes a bot take one step towards the centre once it is in the world, from where the world file's `steht` put it.
-- **Fight:** `[fight]`, two or more sides that strike each other until they fall (`szenen/schlacht.toml`).
-  - `[[fight.side]]`: `prefix` of the account names and `cape` (1 red, 2 gray, 3 blue, 4 white, 5 yellow). A cape goes on in ten seconds, only where the server allows free battle and only while its wearer stands still; so give the bots 15 seconds before the start.
+- **Fight:** `[fight]`, sides that strike each other until they fall (`szenen/schlacht.toml`), or that hunt.
+  - `[[fight.side]]`: `prefix` of the account names, and any of these:
+    - `cape` (1 red, 2 gray, 3 blue, 4 white, 5 yellow). It goes on in ten seconds, only where the server allows free battle and only while its wearer stands still; so give the bots 15 seconds before the start.
+    - `hunts = true`: they strike monsters and no other side. Where these are the program asks the server's admin socket (`--admin SOCKET`).
+    - `party = 8`: so many of them at a time are a party. The first asks the others in, one a second, and all strike the monsters nearest to it.
   - `[[fight.skills]]`: what the bots with one of the weapons `weapon` learn (`learn`, in this order), strike with (`strike`, each with the seconds until it can again) and lay on their weapon (`imbue`, with the seconds it lasts). Without `weapon` it is for all, with `every`/`from` for some of them. The numbers are ids of the server's own skill data. Who has no skill ready swings its weapon.
   - The bots set out `at` seconds after the start of the clock, each up to `spread` seconds later, and strike every `beat_ms` (shortest and longest). Each takes the nearest foe that lives, and rather one whom fewer strike. Who is struck by somebody that is no bot strikes back.
 
