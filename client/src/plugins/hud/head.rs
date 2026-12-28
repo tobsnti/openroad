@@ -32,10 +32,14 @@ pub struct Head {
 }
 
 impl HeadItem<'_, '_> {
+    /// How high over its feet a child of the character is on its top.
+    pub fn top(&self) -> f32 {
+        self.height.map_or(MAN, |height| height.0)
+    }
+
     /// The point `gap` over the top of the character.
     pub fn over(&self, gap: f32) -> Vec3 {
-        let top = self.height.map_or(MAN, |height| height.0);
-        self.feet.transform_point(Vec3::Y * top) + Vec3::Y * gap
+        self.feet.transform_point(Vec3::Y * self.top()) + Vec3::Y * gap
     }
 }
 
