@@ -43,6 +43,7 @@ use super::ailment;
 use super::blow::{self, Shares, Toll};
 use super::damage::{self, Dice};
 use super::death;
+use super::falcon;
 use super::knockdown;
 use super::leap;
 use super::stance;
@@ -674,6 +675,9 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
     let instance = world.next_action();
     let chained = attack.imbue.filter(|_| attack.skill.is_some());
     attack.imbue = world.boosts(uid).imbue.or(chained);
+    if let Some(target) = attack.target {
+        falcon::shows(world, uid, target);
+    }
     let mut tolls = Vec::new();
     let leap = leap::end(world, uid, &skill, attack.place);
     let kind = if let Some(to) = leap {

@@ -182,6 +182,14 @@ pub(super) struct Toll {
 }
 
 impl Toll {
+    /// What is no hit of a skill `dealt`: it wears nothing and breaks no song.
+    pub(super) fn plain(dealt: u32) -> Self {
+        Toll {
+            dealt,
+            ..Toll::default()
+        }
+    }
+
     pub(super) fn new(dealt: u32, hits: &[SkillPartDamage], shares: Shares) -> Self {
         Toll {
             dealt,

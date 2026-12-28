@@ -24,7 +24,7 @@ use super::{ground, music, scroll, wall};
 use crate::boosts::{Boosts, Value};
 use crate::casting;
 use crate::features::movement::api::update_speeds;
-use crate::refdata::{Buff, Heal, Shape};
+use crate::refdata::{Buff, Falcon, Heal, Shape};
 use crate::registrar::Registrar;
 use crate::tick::{steps, Stage, STEPS_PER_SECOND};
 use crate::values;
@@ -466,6 +466,11 @@ fn part(world: &mut World) {
 /// The percent of each hit on `uid` that its party takes for it ([`Buff::divides`]).
 pub(crate) fn divides(world: &World, uid: u32) -> Option<u32> {
     on(world, uid).find_map(|b| b.buff.divides)
+}
+
+/// The falcon of `uid`, if it has one, and the instance of the buff that called it.
+pub(crate) fn falcon(world: &World, uid: u32) -> Option<(Falcon, u32)> {
+    on(world, uid).find_map(|b| Some((b.buff.falcon?, b.instance)))
 }
 
 /// Who takes a part of each hit on `uid`, a `magical` or a physical one, for a link to it

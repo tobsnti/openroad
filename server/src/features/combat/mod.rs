@@ -10,6 +10,7 @@ mod credit;
 mod curse;
 mod damage;
 mod death;
+mod falcon;
 mod knockdown;
 mod leap;
 mod penalty;
@@ -29,6 +30,7 @@ pub(crate) fn register(r: &mut Registrar) {
     ailment::register(r);
     blow::register(r);
     death::register(r);
+    falcon::register(r);
     knockdown::register(r);
     penalty::register(r);
     recovery::register(r);

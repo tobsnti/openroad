@@ -330,6 +330,7 @@ packets! {
     // sections: it is aliased in both directions AND carries a different body
     // each way, which is exactly what those sections are for.
     0x3011 => CharacterDied { s2c },
+    0x30D1 => FalconStrike { s2c },
     0x30D2 => StateBoard { s2c },
     0x304D => DropUnlocked { s2c },
 
