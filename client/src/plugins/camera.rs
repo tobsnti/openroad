@@ -749,7 +749,8 @@ pub struct RenderScaled;
 /// image [`apply_render_scale`] lays under the HUD. The HUD portrait and the
 /// inventory paper doll are `Camera3d`s too, and draw into images of their own.
 pub(crate) fn shows_the_world(target: &RenderTarget, scaled: bool) -> bool {
-    scaled || matches!(target, RenderTarget::Window(_))
+    let _ = scaled;
+    matches!(target, RenderTarget::Window(_))
 }
 
 /// Among these [`main_world_camera`] finds the one the player looks through.
