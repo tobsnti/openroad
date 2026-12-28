@@ -756,6 +756,8 @@ pub struct PlayerExtras {
     #[sro_packet(when = "transport_flag == 1")]
     pub transport_id: Option<u32>,
     pub pvp_flag: u8,
+    /// The hints that the character has seen
+    /// ([`crate::agent::guide::GameGuideFlagRequest`]).
     pub guide_flag: u64,
     pub jid: u32,
     pub gm: bool,

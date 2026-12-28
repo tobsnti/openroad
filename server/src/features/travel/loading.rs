@@ -217,7 +217,7 @@ fn record(
         in_combat: 0,
         transport_id: None,
         pvp_flag: 255,  // 243 of 243
-        guide_flag: 0,  // no guide seen yet [U]
+        guide_flag: 0,  // what hints it has seen (`features/guide`)
         jid: account.0, // the account; the captures carry 1 to 8 [U]
         gm: world.gm_level(account) > 0,
         settings_mark: 0, // with the next five, what the client left (`features/settings`)
