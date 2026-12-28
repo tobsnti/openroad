@@ -250,6 +250,11 @@ impl Boosts {
         }
     }
 
+    /// `amount` more is added to `value`.
+    pub fn more(&mut self, value: Value, amount: f32) {
+        self.add(value, Kind::Fixed, amount);
+    }
+
     /// `defense` is taken from the physical defense, and `attack` added to the physical
     /// attack.
     pub fn trade(&mut self, [defense, attack]: [f32; 2]) {
