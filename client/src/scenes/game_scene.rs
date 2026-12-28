@@ -70,6 +70,7 @@ use crate::plugins::net::inventory::Inventory;
 use crate::plugins::net::stall::{StallModel, StallOwner};
 use crate::plugins::player::body_shape::BodyShape;
 use crate::plugins::player::sit::{player_sits, Posture};
+use crate::plugins::player::structure::SiegeStructure;
 use crate::plugins::player::{
     ahead, spawn_player_character, Player, PlayerCommands, PlayerConfig, PlayerMoveOrder,
 };
@@ -1817,6 +1818,11 @@ fn spawn_remote_entity(
                     }
                     cmd.insert(vitals);
                 }
+            }
+            if let (SpawnKind::SiegeStructure { place, state, .. }, Some(kind)) =
+                (&entity.kind, row.structure_kind())
+            {
+                cmd.insert(SiegeStructure::new(*place, *state, kind));
             }
             if let Some(dress) = dress {
                 // default stance; a weapon overrides it
