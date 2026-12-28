@@ -7,7 +7,7 @@ use packets::agent::ingame::{
 use packets::Packet;
 
 use super::{raise, refdata, told, two};
-use crate::features::combat::api::{attackable, kill};
+use crate::features::combat::api::{kill, stands};
 use crate::features::testing::fight::{lair, over, MANGNYANG};
 use crate::features::testing::{
     arrive, character, frames, horse_row, of, record, send, shard, steps, teleport, HORSE,
@@ -64,7 +64,7 @@ fn a_game_master_is_invisible_or_invincible() {
         let answer = (0xB010, vec![1, code, 0]);
         assert_eq!(frames(&mut world, op), [body(uid, state), answer]);
         assert_eq!(states(&mut world, hero), [body(uid, state)]);
-        assert_eq!(attackable(&world, uid), state == 0);
+        assert_eq!(stands(&world, uid).is_some(), state == 0);
     }
 
     let raging = |r: &mut crate::registrar::Registrar| {

@@ -313,9 +313,11 @@ A module that has something to do then registers a function.
   that needs an order notes the kill and acts at a later stage of the step, as the loot does.
 - `on_hurt`: it gets the damage as well, once for all the hits of an attack that the monster
   survives. That is how a monster fights back (`server/src/features/monster/fight.rs`).
-- `on_death`: a blow killed the character whose unique id it gets. The character is still in the
-  world, and what it was at is over. That is how it may lose something from its bag
-  (`server/src/features/loot/loss.rs`).
+- `on_death`: a blow killed the character whose unique id it gets first. Then come the unique id
+  of the monster or the character that struck it, and what it died of, as 0x3011 calls it. The
+  character is still in the world, and what it was at is over. That is how it may lose something
+  from its bag (`server/src/features/loot/loss.rs`), and how a foe of its job gains EXP by it
+  (`server/src/features/jobs/rival.rs`).
 - `on_earn`: the character whose unique id it gets earned that many skill points with its
   SP-EXP, by a kill or a quest. That is how its guild gets as many
   (`server/src/features/guild/points.rs`).
@@ -331,9 +333,11 @@ factor: `r.gainers(gainers)` and `world.gainers(uid, killer)`
 of the EXP each of them has, for a feature that gives EXP to something of theirs, as
 `server/src/features/cos/growth.rs` does to a pet.
 
-Who is an enemy of whom is asked of the world too: `r.foes(foes)` and `world.foes(a, b)`
-(`server/src/features/capes/mod.rs`). Whether two enemies may fight where they stand is a matter
-of the regions of both: `world.refdata().is_battlefield(region)`.
+Who is an enemy of whom is asked of the world too: `r.foes(foes)` and `world.foes(a, b)`. Of
+several modules one is enough: the capes make enemies (`server/src/features/capes/mod.rs`), and so
+do the job suits, a thief's of a trader's and a hunter's (`server/src/features/jobs/rival.rs`).
+Whether two enemies may fight where they stand is a matter of the regions of both:
+`world.refdata().is_battlefield(region)`.
 
 A module that keeps a character in the game says so with `r.bars_logout(barred)`, which gives the
 code its logout is refused with, as the capes and the job suits do in a fight.
@@ -503,13 +507,16 @@ clients see it as they see a monster.
 - Who calls it, where it goes and what it does is up to a feature, for the pets
   `server/src/features/cos/`. What outlasts it, such as its name, is that feature's as well.
 - `Companion::task` says what it is about. It follows its owner, goes for an item on the ground,
-  fights a monster, or lies there dead. A module that moves one looks at this first, and only acts
+  fights a monster or a foe, or lies there dead. A module that moves one looks at this first, and only acts
   on its own task: `server/src/features/cos/follow.rs` on the first,
   `server/src/features/loot/fetch.rs` on the second, `server/src/features/cos/battle.rs` on the
   last two. Before `Companion::rests_until` it does not go after its owner again.
 - One that fights hits and is hit as a monster is, by `combat::api::strike`. What it hits and
   kills counts for its owner, but the monster goes after the companion. Nothing goes for one
   before `Companion::spared_until`.
+- The foes of its owner may strike it as they may strike him, but nobody strikes a grab pet
+  (`server/src/features/combat/target.rs`). A client tells whose foe a transport is by the job in
+  its record, which is there while its owner wears the suit.
 - `r.companion_bag(stow)` says how something gets into the bag of one, and
   `world.stow_in_companion(uid, item)` puts it there. That is how the loot fills the bag of a
   pet without knowing the pets. The item needs its serial number before (`world.number(&mut item)`).
@@ -520,8 +527,9 @@ clients see it as they see a monster.
   (`server/src/features/loot/goods.rs`), and how a gate or a scroll knows that somebody has a
   transport out, all without knowing the pets.
 - `Item::bought_by` is the character that bought a good. It decides who may pick the good up and
-  who may sell it, and what two characters bought does not become one stack
-  (`Item::stacks_with`). A client reads there the alias that character has now.
+  who may sell it to a trader, and what two characters bought does not become one stack
+  (`Item::stacks_with`). Only the fence in the den of the thieves (`placed::ROBBED_GOODS`) takes
+  it from anybody. A client reads there the alias that character has now.
 - `placed::lay(world, what, dropper, from, jid)` lets something fall to the ground near a place,
   for the player `jid` first or for anybody. The loot does so with what a monster leaves, and the
   transports with their goods.

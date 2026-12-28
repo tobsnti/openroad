@@ -12,6 +12,7 @@
 
 use bevy::prelude::*;
 
+use packets::agent::job::Job;
 use packets::agent::prelude::{
     CharacterPointsUpdate, EntityEquip, EntityUnequip, InventoryCapacityUpdate,
     InventoryItemDurabilityUpdate, InventoryItemUpdate, InventoryOperationResponse,
@@ -27,6 +28,7 @@ use crate::plugins::dynamic_resource_loader::{
     PendingWeaponShine, PreferredAnimationGroup,
 };
 use crate::plugins::error_text::Refusal;
+use crate::plugins::foes::WornSuit;
 use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::inventory::avatar::CostumeKind;
 use crate::plugins::hud::system_message::lines;
@@ -564,6 +566,9 @@ pub fn on_entity_equip(
                 .entity(entity)
                 .insert(PreferredAnimationGroup(group.to_string()));
         }
+        if let Some(job) = item_row.suit().and_then(Job::from_wire) {
+            commands.entity(entity).insert(WornSuit(job));
+        }
         commands.queue(MakeRoom {
             character: entity,
             worn: Worn::of(item_row.type_ids()),
@@ -642,6 +647,9 @@ pub fn on_entity_unequip(
             );
             continue;
         };
+        if item_row.suit().is_some() {
+            commands.entity(entity).remove::<WornSuit>();
+        }
         // Taking a weapon off returns the character to the unarmed stance.
         //
         // `"default"` is not a guess: it is the group `SroResource::

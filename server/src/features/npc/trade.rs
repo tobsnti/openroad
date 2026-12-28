@@ -3,8 +3,8 @@
 //! trader of another town (op 20) [F OpenVSRO, e404152d5].
 //!
 //! What such a pet carries the pets say ([`World::cargo`]), and what a trader pays
-//! is up to [`market`]. A good keeps who bought it, and whoever else has it cannot sell
-//! it here.
+//! is up to [`market`]. A good keeps who bought it, and whoever else has it can sell it
+//! only to who buys robbed goods.
 
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use packets::agent::inventory::{CargoBuyRequest, CargoSellRequest, InventoryOperationResult};
@@ -16,7 +16,7 @@ use crate::features::inventory::api::{
     in_slot, operation, tell_gold, NOTHING_THERE, NOT_ENOUGH_GOLD, NOT_POSSIBLE, NO_AMOUNT, NO_ROOM,
 };
 use crate::outfit::worn_suit;
-use crate::placed::{options, TRADE};
+use crate::placed::{options, ROBBED_GOODS, TRADE};
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::Item;
@@ -179,10 +179,12 @@ pub(super) fn profit(refdata: &RefData, good: u32, quantity: u16, gold: u64) -> 
     })
 }
 
-/// Whether the trader takes `item` of the character `uid`: a good only from who bought it.
+/// Whether the trader takes `item` of the character `uid`: a good only from who bought it,
+/// unless it buys robbed ones.
 pub(super) fn takes(world: &World, uid: u32, trader: u32, item: &Item) -> Result<(), u16> {
     let refdata = world.refdata();
-    let trades = options(refdata, trader).contains(&TRADE);
+    let offers = options(refdata, trader);
+    let trades = offers.contains(&TRADE);
     if !refdata.is_trade_good(item.ref_id) {
         return if trades { Err(TAKES_NO_SUCH) } else { Ok(()) };
     }
@@ -191,7 +193,7 @@ pub(super) fn takes(world: &World, uid: u32, trader: u32, item: &Item) -> Result
     match worn_suit(refdata, c) {
         None | Some(Job::Hunter) => Err(NOT_POSSIBLE),
         _ if !trades => Err(TAKES_NO_SUCH),
-        _ if item.bought_by != c.id => Err(NOT_ITS_OWN),
+        _ if item.bought_by != c.id && !offers.contains(&ROBBED_GOODS) => Err(NOT_ITS_OWN),
         _ if !in_reach => Err(PET_TOO_FAR),
         _ => Ok(()),
     }

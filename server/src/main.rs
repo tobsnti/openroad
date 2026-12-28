@@ -574,7 +574,7 @@ fn character(
         hp: number(c, key, "hp")?,
         mp: number(c, key, "mp")?,
         masteries: masteries(c, key)?,
-        equipment: worn(c, key, "ausruestung", refdata, 0..=7)?,
+        equipment: worn(c, key, "ausruestung", refdata, 0..=8)?,
         avatar: worn(c, key, "avatar", refdata, 0..=4)?,
         bag: bag(c, key, refdata)?,
         ..new
@@ -705,9 +705,9 @@ fn held(entry: &Value, at: &str, refdata: &RefData, slot: u8) -> Result<Item, St
 /// (`platz`) and an itemdata code name (`codename`). No list wears nothing. A
 /// code name the user's itemdata does not hold, an item that is no equipment,
 /// or a slot out of `slots` or taken twice ends the server, naming the entry.
-/// Inventory slots end at 7, the last the lobby and the spawn show
-/// [V capture, peer vSRO], so that each item worn can be seen; avatar slots at
-/// 4, the last of the five the record announces.
+/// Inventory slots end at 8, that of the suit of a job and the last the lobby and
+/// the spawn show [F OpenVSRO, e404152d5], so that each item worn can be seen;
+/// avatar slots at 4, the last of the five the record announces.
 fn worn(
     c: &Value,
     key: &str,
@@ -980,7 +980,7 @@ mod tests {
             let mut entry = serde_json::json!({ "platz": 6, "codename": "ITEM_CH_SWORD_01_A" });
             entry["abnutzung"] = wear;
             let c = serde_json::json!({ "ausruestung": [entry] });
-            worn(&c, "charakter", "ausruestung", &potion_and_sword(), 0..=7)
+            worn(&c, "charakter", "ausruestung", &potion_and_sword(), 0..=8)
         };
         let mut expected = Item::one(6, 71);
         expected.wear = 40;

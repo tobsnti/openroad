@@ -3679,6 +3679,8 @@ pub struct CharacterDied {
 }
 
 impl CharacterDied {
+    /// By a foe of its job, a robber too.
+    pub const JOB: u8 = 1;
     /// In a fight of capes, in an arena or in a flag world.
     pub const FREE_BATTLE: u8 = 2;
     pub const MONSTER: u8 = 4;

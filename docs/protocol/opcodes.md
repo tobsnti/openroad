@@ -190,7 +190,7 @@ dispatcher.
 | `0x30BF` | EntityStateUpdate | S→C | wired |  |
 | `0x3054` | EntityLevelUp | S→C | wired |  |
 | `0x300C` | NoticeUpdate | S→C | wired | unique spawned/killed; subtype 5 capture-verified, others kept raw |
-| `0x3011` | CharacterDied | S→C | wired | 1-byte kind of the death, 2 = in free battle, 4 = by a monster [F OpenVSRO, e404152d5] |
+| `0x3011` | CharacterDied | S→C | wired | 1-byte kind of the death, 1 = by a foe of its job, 2 = in free battle, 4 = by a monster [F OpenVSRO, e404152d5] |
 | `0x30D2` | StateBoard | S→C | wired | the abnormal states the local character has: a `u32` mask with the bits of `0x3057`, then per set bit how long the state lasts (`u32`) and how much of that is over (`u16`), in tenths of a second, and its strength (`u16`) `[F OpenVSRO, e404152d5]`; all 11 captured frames are the empty board, before a teleport and after a death |
 | `0x304D` | DropUnlocked | S→C | wired | drop `unique_id`: its owner's right to it is over, 30 s after it fell `[V capture, peer vSRO]` (2130 frames) |
 

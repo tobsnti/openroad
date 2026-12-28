@@ -1,5 +1,5 @@
-//! A growth pet fights the monster its owner sends it at (0x70C5), or the one that struck
-//! it (`features/combat/blow.rs`), until that is dead. Only then it follows its owner
+//! A growth pet fights whom its owner sends it at (0x70C5), a monster or a foe, or who
+//! struck it (`features/combat/blow.rs`), until that is dead. Only then it follows its owner
 //! again, however far that one is by then [F OpenVSRO, e404152d5]. A transport that has an
 //! attack fights who struck it too, but only at its owner's side.
 //!
@@ -29,10 +29,10 @@ pub(super) fn register(r: &mut Registrar) {
 /// yet either, or its owner may not attack the target [F OpenVSRO, e404152d5].
 const NOT_THIS: u16 = 0x3009;
 
-/// The character `uid` sends its pet `pet` at `target`. Only monsters are fought so far.
+/// The character `uid` sends its pet `pet` at `target`, which it may attack itself.
 pub(super) fn send(world: &mut World, uid: u32, pet: u32, target: u32) {
     let fights = own(world, uid, pet).filter(|pet| pet.kind == CosKind::GrowthPet);
-    let Some(companion) = fights.filter(|_| world.monster(target).is_some_and(|m| m.hp > 0)) else {
+    let Some(companion) = fights.filter(|_| combat::stands(world, target).is_some()) else {
         return;
     };
     let is_new = companion.spared_until > world.steps();
@@ -100,29 +100,29 @@ fn step(world: &mut World) {
 }
 
 /// The pet `uid` strikes `target` if it is in reach, or runs there, straight. It lets go
-/// of one that is dead or gone, or on another floor, and a transport of any once its owner
-/// is too far away.
+/// of one that is dead or gone, on another floor or safe from its owner, and a transport of
+/// any once its owner is too far away.
 fn decide(world: &mut World, uid: u32, target: u32) {
     /// It stops at this part of its reach, as monsters do.
     const CLOSE: f32 = 0.8;
 
     let pet = world.companion(uid).expect("it was just looked at");
     let left = pet.kind == CosKind::Transport && away(world, pet) > TOO_FAR;
-    let monster = world.monster(target).filter(|monster| monster.hp > 0);
-    let monster = monster.filter(|monster| on_one_floor(pet.position, monster.position));
-    let Some(monster) = monster.filter(|_| !left) else {
+    let safe = combat::barred(world, pet.owner, Some(target)).is_some();
+    let stands = combat::stands(world, target).filter(|_| !left && !safe);
+    let Some((there, walks)) = stands.filter(|(at, _)| on_one_floor(pet.position, *at)) else {
         world.companion_mut(uid).expect("just seen").task = Task::Follows;
         return world.halt_companion(uid);
     };
-    let radii = pet.data.radius + monster.data.radius;
-    let (here, there) = (in_world(pet.position), in_world(monster.position));
+    let radii = pet.data.radius + combat::radius(world, target);
+    let (here, there) = (in_world(pet.position), in_world(there));
     let (gap, speed) = (span(here, there), pet.data.run_speed);
-    let (moving, walks) = (pet.walk.is_some(), monster.walk.is_some());
+    let moving = pet.walk.is_some();
     let Some(skill) = combat::choose(world, uid, gap - radii) else {
         return world.halt_companion(uid);
     };
     let reach = skill.reach + radii;
-    // On its way it goes on up to there, unless the monster walks.
+    // On its way it goes on up to there, unless the target walks.
     if gap.trunc() > reach || moving && !walks && gap > CLOSE * reach {
         return run(world, uid, short_of(here, there, CLOSE * reach), speed);
     }

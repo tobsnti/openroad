@@ -18,6 +18,7 @@ use super::experience::gain;
 use super::{has_job, Careers, BEGINNER};
 use crate::features::combat::api::engage;
 use crate::features::testing::scene::TRADE_GOOD;
+use crate::features::testing::transport::{add_transport, SUITS};
 use crate::features::testing::{
     character, enter, frames, loading, npc, npc_row, of, on_store, own_record, record, row, send,
     shard, steps, wire, REGION,
@@ -335,6 +336,34 @@ fn a_fight_bars_the_way_out_of_a_suit_and_of_the_game() {
     assert_eq!(logout, [(0xB005, vec![2, 1, 8])]);
 }
 
+/// In their suits a thief and who is none are enemies, without a cape.
+#[test]
+fn a_thief_is_the_enemy_of_the_traders_and_the_hunters() {
+    let mut refdata = RefData::default();
+    add_transport(&mut refdata, "1");
+    let [trader, thief, hunter] = SUITS;
+    let wearers = [
+        ("Hero", trader),
+        ("Kiro", thief),
+        ("Rin", hunter),
+        ("Bela", thief),
+    ];
+    let wearers = wearers.map(|(name, suit)| Character {
+        equipment: vec![Item::one(SUIT, suit)],
+        ..character(name, 969.0, 1419.0)
+    });
+    let (world, entered) = shard(refdata, |_| {}, wearers.into());
+    let [trader, thief, hunter, other] = [0, 1, 2, 3].map(|at| entered[at].1);
+    for (a, b, foes) in [
+        (trader, thief, true),
+        (thief, hunter, true),
+        (trader, hunter, false),
+        (thief, other, false),
+    ] {
+        assert_eq!([world.foes(a, b), world.foes(b, a)], [foes; 2]);
+    }
+}
+
 /// The suit of its own job, once it has an alias, and not over a cape. In the suit
 /// it takes no cape, keeps its alias and stays in the guild.
 #[test]
@@ -412,10 +441,14 @@ fn a_job_outlives_the_server_and_goes_with_the_character() {
     let uid = world.uid(hero).unwrap();
     let shown = record(&mut world, kiro, uid);
     assert_eq!(shown.name.as_deref(), Some("Fox"));
-    let SpawnKind::Player { bytes, .. } = shown.kind else {
+    let SpawnKind::Player {
+        bytes, equipment, ..
+    } = shown.kind
+    else {
         panic!("a player");
     };
     assert_eq!((bytes.job, bytes.job_level), (1, 1));
+    assert_eq!(equipment, [(TRADERS_SUIT, 0)]);
 
     let character = world.player(uid).unwrap().character.clone();
     world.disconnect(hero);

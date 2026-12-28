@@ -301,12 +301,15 @@ fn start(
     if let Some(buff) = skill.and_then(|id| buff::learned(world, uid, id)) {
         return start_buff(world, session, uid, target, &buff);
     }
-    // Only monsters and characters are attacked: a target the client knows that
-    // is something else is not handled. One it does not know, or no longer, is
-    // taken and refused when the attack starts.
+    // Only monsters, characters and their companions are attacked: a target the
+    // client knows that is something else is not handled. One it does not know, or
+    // no longer, is taken and refused when the attack starts.
     target = target.map(|t| world.rider(t));
-    let other = |t| world.monster(t).is_none() && world.player(t).is_none();
-    if target.is_some_and(|t| world.knows(session, t) && other(t)) {
+    let fights = |t| {
+        let is_creature = world.monster(t).is_some() || world.player(t).is_some();
+        is_creature || world.companion(t).is_some()
+    };
+    if target.is_some_and(|t| world.knows(session, t) && !fights(t)) {
         return Err(Reason::NotHandled);
     }
     if let Some(id) = skill {
@@ -995,7 +998,7 @@ fn landed(world: &mut World, uid: u32, skill: &AttackSkill, tolls: Vec<(u32, Tol
             tell_hp(world, target, BARS_SOURCE_DAMAGE);
         }
         if world.monster(target).is_none() {
-            blow::hurt(world, target, skill.cast.skill, toll, None);
+            blow::hurt(world, target, skill.cast.skill, toll, uid);
         } else if let Some(threat) = skill.harmless {
             threaten(world, uid, target, threat);
         } else if toll.dealt > 0 {

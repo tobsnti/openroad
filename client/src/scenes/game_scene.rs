@@ -55,6 +55,7 @@ use crate::plugins::dynamic_resource_loader::{
 use crate::plugins::effects::{rare, EffectCommandsExt};
 use crate::plugins::environment::TimeOfDay;
 use crate::plugins::error_text::Refusal;
+use crate::plugins::foes::WornSuit;
 use crate::plugins::hud::layer;
 use crate::plugins::map::objects::ComingModels;
 use crate::plugins::map::terrain::{RegionUnloading, Terrain, TerrainLoadState};
@@ -85,6 +86,7 @@ use crate::scenes::SceneState;
 use crate::util::mesh::{mirrored, needs_winding_reversal};
 use crate::util::region::{region_id, RegionIdExt, REGION_SIZE};
 use packets::agent::entity_spawn::{parse_group_spawn, SpawnKind, SpawnedEntity};
+use packets::agent::job::Job;
 
 /// How far past the engagement's own reach a server destination may land and
 /// still count as an attack approach — one that gets projected onto our direct
@@ -340,6 +342,9 @@ fn attach_character_equipment(
             commands
                 .entity(parent)
                 .insert(PreferredAnimationGroup(group.to_string()));
+        }
+        if let Some(job) = item_row.suit().and_then(Job::from_wire) {
+            commands.entity(parent).insert(WornSuit(job));
         }
         // items without a 3d resource (e.g. pure stat items) cannot be rendered
         let Some(mut item) = hang_item(commands, asset_server, tables, parent, item_row) else {
@@ -1819,9 +1824,9 @@ fn spawn_remote_entity(
             pet_name,
             owner_name,
             owner_uid,
-            ..
+            owner_bytes,
         } => {
-            if crate::plugins::cos::spawn::spawn_cos_entity(
+            let cos = crate::plugins::cos::spawn::spawn_cos_entity(
                 commands,
                 asset_server,
                 char_data,
@@ -1838,10 +1843,14 @@ fn spawn_remote_entity(
                     movement,
                     speed,
                 },
-            )
-            .is_none()
-            {
-                warn!("network: no characterdata for COS ref {}", entity.ref_id);
+            );
+            let job = owner_bytes.and_then(|(job, ..)| Job::from_wire(job));
+            match (cos, job) {
+                (Some(cos), Some(job)) => {
+                    commands.entity(cos).insert(WornSuit(job));
+                }
+                (Some(_), None) => {}
+                _ => warn!("network: no characterdata for COS ref {}", entity.ref_id),
             }
         }
         SpawnKind::Item {

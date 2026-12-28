@@ -31,6 +31,7 @@ use packets::Packet;
 use super::{attack, knockdown, penalty, recovery, stance};
 use crate::features::buff::api as buff;
 use crate::features::travel::api as travel;
+use crate::outfit::{is_robbed_by, rivals};
 use crate::question::{self, End, Question};
 use crate::refdata::Revival;
 use crate::registrar::{Phases, Registrar};
@@ -102,10 +103,10 @@ pub(super) fn state(uid: u32, kind: u8, value: u8) -> Packet {
     })
 }
 
-/// Whether `uid` can be struck by who is no character: a monster that lives; a growth
-/// pet or a transport that lives, is not new ([`Companion::spared_until`]) and whose owner
-/// is not spared, never a grab pet; a character in the game, alive and neither untouchable
-/// nor an invincible or invisible game master [F OpenVSRO, e404152d5].
+/// Whether `uid` can be struck, by whomever: a monster that lives; a growth pet or a
+/// transport that lives, is not new ([`Companion::spared_until`]) and whose owner is not
+/// spared, never a grab pet; a character in the game, alive and neither untouchable nor an
+/// invincible or invisible game master [F OpenVSRO, e404152d5].
 ///
 /// [`Companion::spared_until`]: crate::companion::Companion::spared_until
 pub(crate) fn attackable(world: &World, uid: u32) -> bool {
@@ -137,6 +138,30 @@ pub(crate) fn attackable(world: &World, uid: u32) -> bool {
 /// end first is [U]. Whether there was such a player.
 pub fn kill(world: &mut World, uid: u32) -> bool {
     die(world, uid, CharacterDied::MONSTER)
+}
+
+/// What the character `uid` dies of by a blow of `by`, as 0x3011 calls it: of a foe of its
+/// job, of a monster, or else in free battle [F OpenVSRO, e404152d5].
+pub(super) fn cause(world: &World, uid: u32, by: u32) -> u8 {
+    let refdata = world.refdata();
+    let character = |uid| world.player(uid).map(|player| &player.character);
+    let own = character(uid).expect("who dies is a character");
+    let (is_foe, other) = match world.monster(by) {
+        Some(monster) => {
+            let side = monster.data.side;
+            let is_foe = side.is_some_and(|side| is_robbed_by(refdata, own, side));
+            (is_foe, CharacterDied::MONSTER)
+        }
+        None => {
+            let is_foe = character(by).is_some_and(|by| rivals(refdata, own, by));
+            (is_foe, CharacterDied::FREE_BATTLE)
+        }
+    };
+    if is_foe {
+        CharacterDied::JOB
+    } else {
+        other
+    }
 }
 
 /// [`kill`] by what 0x3011 calls `cause`: 4 at all six captured deaths, the admin's too.

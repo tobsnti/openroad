@@ -2,8 +2,11 @@
 //! in the saddle. The uid of a target is its own, and that of the character then
 //! [F OpenVSRO, e404152d5].
 
+use packets::agent::pet::CosKind;
+
 use super::ailment;
-use super::attack::{CHARACTER_RADIUS, NO_TARGET};
+use super::attack::NO_TARGET;
+use super::blow::radius;
 use super::damage::{self, Guard};
 use super::death;
 use super::knockdown;
@@ -21,7 +24,8 @@ const SAME_PARTY: u16 = 0x3022;
 /// Why the character `uid` may not attack `target`, if it may not: of the robbers it may its
 /// foes ([`is_robbed_by`]) and every other monster, and of the characters its foes
 /// ([`World::foes`]) that live, if both are outside of the towns and in no party together.
-/// Around itself, which has no `target`, it may not strike in a town [F OpenVSRO,
+/// A companion that lives counts as its owner, a dead one too, but nobody may attack a grab
+/// pet. Around itself, which has no `target`, it may not strike in a town [F OpenVSRO,
 /// e404152d5]. In the original it may attack who wears no cape as well and becomes a
 /// murderer by it, and a swing at one in the same is refused with 0x3020 [F OpenVSRO,
 /// e404152d5]; here none of them is a target (ADR-0009).
@@ -38,18 +42,37 @@ pub(crate) fn barred(world: &World, uid: u32, target: Option<u32>) -> Option<u16
         let is_foe = |side| is_robbed_by(world.refdata(), &own.character, side);
         return (!monster.data.side.is_none_or(is_foe)).then_some(NO_TARGET);
     }
-    let other = world.player(target)?;
-    if uid == target || other.dead {
+    let owner = world.master(target);
+    let other = world.player(owner)?;
+    let there = match world.companion(target) {
+        Some(pet) => pet.hp > 0 && pet.kind != CosKind::GrabPet,
+        None => !other.dead,
+    };
+    if uid == owner || !there {
         Some(NO_TARGET)
     } else if !death::attackable(world, target) {
         Some(SPARED)
     } else if in_town(own) || in_town(other) {
         Some(TOWN)
-    } else if world.comrades(uid).contains(&target) {
+    } else if world.comrades(uid).contains(&owner) {
         Some(SAME_PARTY)
     } else {
-        (!world.foes(uid, target)).then_some(NO_TARGET)
+        (!world.foes(uid, owner)).then_some(NO_TARGET)
     }
+}
+
+/// Where the monster, the companion or the character `uid` is and whether it walks, if it can
+/// be struck ([`death::attackable`]).
+pub(crate) fn stands(world: &World, uid: u32) -> Option<(Position, bool)> {
+    let (position, walk) = if let Some(monster) = world.monster(uid) {
+        (monster.position, monster.walk)
+    } else if let Some(companion) = world.companion(uid) {
+        (companion.position, companion.walk)
+    } else {
+        let player = world.player(uid)?;
+        (player.character.position, player.walk)
+    };
+    death::attackable(world, uid).then_some((position, walk.is_some()))
 }
 
 /// Where `target` is, and the radius of its body, if it lives, stands and the character
@@ -63,14 +86,8 @@ pub(super) fn aim(world: &World, uid: u32, target: u32) -> Option<(Position, f32
 
 /// The same, whoever attacks.
 fn place(world: &World, target: u32) -> Option<(Position, f32)> {
-    if knockdown::lies(world, target) {
-        return None;
-    }
-    match world.monster(target) {
-        Some(monster) if monster.hp == 0 => None,
-        Some(monster) => Some((monster.position, monster.data.radius)),
-        None => Some((world.player(target)?.character.position, CHARACTER_RADIUS)),
-    }
+    let (position, _) = stands(world, target)?;
+    (!knockdown::lies(world, target)).then(|| (position, radius(world, target)))
 }
 
 /// Whoever may be hit of those that the client of `session` knows, each with its

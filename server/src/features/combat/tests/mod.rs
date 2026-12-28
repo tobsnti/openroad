@@ -10,6 +10,7 @@ mod knockdown;
 mod leap;
 mod recovery;
 mod revive;
+mod rival;
 mod robber;
 mod sight;
 mod skill;

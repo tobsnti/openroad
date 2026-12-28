@@ -32,6 +32,7 @@ type Frame = (u16, Vec<u8>);
 const SELLER: u32 = 2010;
 const BUYER: u32 = 2059;
 const SMITH: u32 = 2003;
+const FENCE: u32 = 2177;
 
 const SILK: u32 = 100;
 const PEARL: u32 = 101;
@@ -49,14 +50,14 @@ const QUOTATIONS: &str = "\
     2\t0\t2059\t101\t2.0\t1.9\t2.1\t1000\t2\t1000";
 
 /// `line` for each of `names`, which stands there for every `*`.
-fn lines(line: &str, names: [&str; 3]) -> String {
+fn lines<const N: usize>(line: &str, names: [&str; N]) -> String {
     names.map(|name| line.replace('*', name)).join("\n")
 }
 
 fn refdata() -> RefData {
     let mut refdata = RefData::default();
-    let npcs = ["CH_SPECIAL", "WC_SPECIAL", "CH_SMITH"];
-    for (id, name) in [SELLER, BUYER, SMITH].into_iter().zip(npcs) {
+    let npcs = ["CH_SPECIAL", "WC_SPECIAL", "CH_SMITH", "TD_THIEF_BUY"];
+    for (id, name) in [SELLER, BUYER, SMITH, FENCE].into_iter().zip(npcs) {
         let row = npc_row(id, &format!("NPC_{name}"), "xxx");
         refdata.add_characters(&row).unwrap();
         let place = format!("{id}\t25000\t980.0\t0.0\t1419.0\r\n");
@@ -370,6 +371,23 @@ fn a_sale_of_goods_is_refused_for_the_first_of_its_reasons() {
     town.stands(1000.0);
     assert_eq!(town.sell(BUYER, 0, 51), refused(0x1815));
     assert_eq!(town.sell(BUYER, 0, 11), refused(0x1814));
+}
+
+/// Who buys robbed goods pays 75 % of the price of each, whoever bought it, but takes none
+/// from a hunter [F OpenVSRO, e404152d5].
+#[test]
+fn a_fence_takes_goods_whoever_bought_them() {
+    let mut town = Town::new();
+    town.open(FENCE);
+    let robbed = (SUITS[1], Item::new(0, SILK, 4), 1225);
+    let own = (SUITS[0], silk(0, 4), 1450);
+    for (suit, good, gold) in [robbed, own] {
+        town.wear(suit);
+        town.load(&[good]);
+        assert_eq!(town.sell(FENCE, 0, 3)[0], has(gold));
+    }
+    town.wear(SUITS[2]);
+    assert_eq!(town.sell(FENCE, 0, 1), refused(5));
 }
 
 /// Goods go into no bag of a character, and a trader takes nothing else.

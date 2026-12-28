@@ -13,6 +13,7 @@ pub mod dynamic_resolution;
 pub mod environment;
 /// A server refusal resolved to the original's text, one way for every feature.
 pub mod error_text;
+pub mod foes;
 pub mod frame_pacing;
 pub mod gm;
 pub mod gpu_culling;

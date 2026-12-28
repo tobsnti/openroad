@@ -57,6 +57,7 @@ use crate::plugins::textdata::TextdataResolver;
 use packets::agent::entity_spawn::{
     parse_group_spawn, RefResolver, RefType, SpawnKind, SpawnedEntity,
 };
+use packets::agent::pet::PetData;
 use packets::agent::{AgentLoginRequest, AgentLoginResponse};
 use packets::identity::Service;
 use packets::login::{
@@ -1112,6 +1113,7 @@ mod tests {
                 .map(|(opcode, tag)| ProbeFrame {
                     opcode,
                     body: Bytes::from(vec![tag]),
+                    mount: None,
                     drop: false,
                     wait: None,
                 })
@@ -1281,6 +1283,17 @@ mod tests {
         assert_eq!(
             probe.take_ready(&lock, 1.0, &[0xB045]),
             [(0x7074, Bytes::from_static(&[1, 2, 1, 4, 3, 2, 1]))]
+        );
+    }
+
+    /// Nor that of a pet, which stands in the middle of a body too.
+    #[test]
+    fn a_body_takes_the_uid_of_the_pet() {
+        let mut probe = OpcodeProbe::parse("70C5:01mount09");
+        probe.mount = 0x0102_0304;
+        assert_eq!(
+            probe.take_ready(&ResponseLock::default(), 0.0, &[]),
+            [(0x70C5, Bytes::from_static(&[1, 4, 3, 2, 1, 9]))]
         );
     }
 
@@ -1592,7 +1605,9 @@ mod tests {
 // first one's answer, `wait:3080:90,3080:0101` accepts a petition once it comes.
 //
 // `drop` at the end of a body stands for the uid of the item that fell last, or
-// 0 before one did: `7074:010201drop` picks it up.
+// 0 before one did: `7074:010201drop` picks it up. `mount` anywhere in one stands
+// for that of the pet or transport the character called last: `70CB:00mount` gets
+// off it.
 // ---------------------------------------------------------------------------
 
 /// A `wait:<opcode-hex>:<seconds>` entry: the frames behind it go out once
@@ -1622,6 +1637,8 @@ impl Wait {
 struct ProbeFrame {
     opcode: u16,
     body: Bytes,
+    /// Where in the body the uid of the character's pet goes.
+    mount: Option<usize>,
     /// Whether the uid of the last drop goes behind the body.
     drop: bool,
     wait: Option<Wait>,
@@ -1650,6 +1667,8 @@ struct OpcodeProbe {
     waiting_for: Option<(Wait, f64)>,
     /// The uid of the item that fell last.
     last_drop: u32,
+    /// The uid of the pet or transport that the character called last.
+    mount: u32,
 }
 
 impl OpcodeProbe {
@@ -1689,6 +1708,10 @@ impl OpcodeProbe {
                 Some(body) => (body, true),
                 None => (body, false),
             };
+            let (body, mount) = match body.split_once("mount") {
+                Some((front, back)) => (format!("{front}{back}"), Some(front.len() / 2)),
+                None => (body.to_owned(), None),
+            };
             let bytes: Vec<u8> = (0..body.len())
                 .step_by(2)
                 .map(|i| {
@@ -1699,6 +1722,7 @@ impl OpcodeProbe {
             frames.push(ProbeFrame {
                 opcode,
                 body: Bytes::from(bytes),
+                mount,
                 drop,
                 wait: None,
             });
@@ -1746,6 +1770,9 @@ impl OpcodeProbe {
             let frame = self.frames.remove(0);
             let ProbeFrame { opcode, wait, .. } = frame;
             let mut body = Vec::from(frame.body);
+            if let Some(at) = frame.mount {
+                body.splice(at..at, self.mount.to_le_bytes());
+            }
             if frame.drop {
                 body.extend(self.last_drop.to_le_bytes());
             }
@@ -1799,12 +1826,15 @@ impl OpcodeProbe {
 fn netcheck_fire_probe(
     mut probe: ResMut<OpcodeProbe>,
     mut arrivals: ResMut<ArrivedOpcodes>,
-    mut spawns: MessageReader<SingleEntitySpawn>,
+    (mut spawns, mut pets): (MessageReader<SingleEntitySpawn>, MessageReader<PetData>),
     game_data: Res<GameData>,
     time: Res<Time>,
     conn: Query<&SilkroadConnection, With<AgentConnection>>,
     out: NetOut,
 ) {
+    if let Some(pet) = pets.read().last() {
+        probe.mount = pet.unique_id;
+    }
     if probe.frames.iter().any(|frame| frame.drop) {
         let resolver = game_data.resolver();
         let spawns = spawns.read();

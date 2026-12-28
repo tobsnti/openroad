@@ -116,6 +116,7 @@ fn an_npc_offers_its_trade_in_every_town() {
         ("NPC_WC_GENARAL_SP", false, &[]),
         ("NPC_CH_FORTRESS_SMITH1", false, &[]),
         ("NPC_WC_SPECIAL", true, &[0x01, 0x0C]),
+        ("NPC_TD_THIEF_BUY", true, &[0x01, 0x0C, 0x0D]),
     ] {
         let mut refdata = RefData::default();
         refdata.add_characters(&npc_row(1, name, "xxx")).unwrap();

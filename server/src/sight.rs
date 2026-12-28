@@ -469,7 +469,7 @@ fn under(world: &World, rider: &mut SpawnedEntity, mount: Mount) -> SpawnedEntit
     let model = world.refdata().mount(mount.ref_id);
     let model = model.expect("what is ridden has a mount's model");
     let kind = match world.refdata().companion(mount.ref_id) {
-        Some((kind, _)) => companion::owned(kind, rider.unique_id, Some(rider)),
+        Some((kind, _)) => companion::owned(world, kind, rider.unique_id, Some(rider)),
         None => SpawnKind::Cos {
             kind: CosKind::Vehicle,
             pet_name: None,
