@@ -521,9 +521,9 @@ mod tests {
         );
     }
 
-    /// The item-use effect picks its table entry from the ack's own `type_id`,
-    /// so the unpack has to be the exact inverse of the pack — a shifted field
-    /// would look up the wrong effect for every item rather than failing.
+    /// The wait after a use and the sound of a potion go by the ack's own
+    /// `type_id`, so the unpack has to be the exact inverse of the pack: a
+    /// shifted field would take every item for another one rather than fail.
     #[test]
     fn the_type_id_word_round_trips() {
         // one from each family, at the top of each field's range
