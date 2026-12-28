@@ -28,6 +28,7 @@ use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::npc_dialog::model::{end_talk, NpcDialogState, OpenGuildStorage};
 use crate::plugins::hud::storage::model::STORAGE_SLOTS_PER_PAGE;
+use crate::plugins::hud::storage::view::ShownItem;
 use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::entities::NetworkId;
@@ -72,6 +73,9 @@ pub struct GuildStorageState {
     /// Which page of [`STORAGE_SLOTS_PER_PAGE`] the window shows. Lives in the
     /// model, not the window, so a rebuild (every arriving 0x3254) keeps it.
     pub active_page: u8,
+    /// What the cells of the page in view show, ready to show: kept by `view::refresh_shown`, as
+    /// `StorageState::cells` is for the account's storage.
+    pub cells: Vec<Option<ShownItem>>,
 }
 
 impl GuildStorageState {
