@@ -290,6 +290,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 |---|---|---|---|---|
 | `0x7010` | GmCommand | C→S | wired | `{u16 sub_id, …typed args}`; sub-ids from the original's own command registry — `0x06` LoadMonster, `0x07` MakeItem, `0x0C` Zoe, `0x0E`/`0x0F` the toggles; `0x01` to `0x05`, `0x08`, `0x0D`, `0x10`, `0x11` and `0x14` are typed too, any other keeps its bytes. What our server does with each: `docs/server-features.md`. **MakeItem was wrongly `0x06` (= LoadMonster) until 2026-08-18.** Note `/zoe` and `/zoe2` share `0x0C`: Zoe2 is a client-side batching wrapper, not a separate sub-command.  |
 | `0xB010` | GmResponse | S→C | wired | `{u8 result, u16 gm_command_id, …}` — on ok the u16 echoes the request's sub-command; on fail it is a code (5 no such command, 0x1402 to 0x1406) or, for some commands (0x06, 0x0C, 0x20), the sub-command here too `[F OpenVSRO, e404152d5]`; any other `result` ends after its byte |
+| `0x3405` | PenaltyNotice | S→C | wired | `{u8 kind, u32 ends}`: the operator of the server barred the account for a while, from speaking (kind 0) or from trading (kind 1); it comes in place of the answer to what is barred, and `ends` is packed as in `0x34BE` [F OpenVSRO, e404152d5]. In no capture |
 
 ## Logout
 

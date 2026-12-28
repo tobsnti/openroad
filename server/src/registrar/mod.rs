@@ -18,7 +18,8 @@ mod state;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::any::{type_name, Any, TypeId};
+use std::collections::{BTreeMap, HashMap};
 
 use bytes::Bytes;
 use packets::agent::character_data::{InventoryItem, ParsedCharacterInfo};
@@ -26,6 +27,7 @@ use packets::agent::entity_spawn::SpawnedEntity;
 use packets::agent::inventory::InventoryMoveRequest;
 use packets::identity;
 use packets::judge::{decode_exact, decode_exact_as};
+use packets::login::BanInfo;
 use packets::{C2s, Packet, S2c, SubKind};
 use sro_textdata::teleport::TeleportInfo;
 
@@ -100,6 +102,10 @@ pub struct Registrar {
     attack_bars: Vec<fn(&World, u32, u32) -> Option<u16>>,
     logout_bars: Vec<fn(&World, u32) -> Option<u16>>,
     gate_bars: Vec<fn(&World, u32, &TeleportInfo) -> Option<u16>>,
+    login_bars: Vec<fn(&World, AccountId) -> Option<BanInfo>>,
+    /// By the type of the request, each a [`RequestBar`] of it.
+    request_bars: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
+    silences: Vec<fn(&World, u32) -> Option<Packet>>,
     gainers: Option<Gainers>,
     kill_bonuses: Vec<BonusOf>,
     gm_level: Option<GmLevel>,
@@ -141,6 +147,7 @@ type WornSlot = fn(&mut World, u32, InventoryMoveRequest) -> Result<(), u16>;
 type MemberClass = fn(&World, u32) -> u8;
 type CargoOf = fn(&World, u32) -> Option<Cargo<'_>>;
 type CargoMut = fn(&mut World, u32) -> Option<&mut Vec<Item>>;
+type RequestBar<P> = fn(&World, u32, &P) -> Option<Vec<Packet>>;
 
 /// What others know of a guild ([`Registrar::guilds`]).
 pub struct KnownGuild<'a> {
@@ -272,13 +279,12 @@ impl Registrar {
         self.add(P::OP, None, move |world, session, body| {
             let request = gate.read(world, session, body);
             let (answer, rejected) = match request {
-                Ok(request) => (handler(world, session, request), None),
-                Err(reason) => (refusal(), Some(reason)),
+                Ok(request) => (Some(handler(world, session, request).into()), None),
+                // Its answer is among what the client was sent.
+                Err(Reason::Barred) => (None, Some(Reason::Barred)),
+                Err(reason) => (Some(refusal().into()), Some(reason)),
             };
-            Outcome {
-                answer: Some(answer.into()),
-                rejected,
-            }
+            Outcome { answer, rejected }
         });
     }
 
@@ -606,6 +612,33 @@ impl Registrar {
     /// `to`, if none may: the code its request is refused with.
     pub fn bars_gate(&mut self, barred: fn(&World, uid: u32, to: &TeleportInfo) -> Option<u16>) {
         self.gate_bars.push(barred);
+    }
+
+    /// `barred` says why and until when an account may not log in, if it may not: what its
+    /// client is told in place of the way to the game.
+    pub fn bars_login(&mut self, barred: fn(&World, AccountId) -> Option<BanInfo>) {
+        self.login_bars.push(barred);
+    }
+
+    /// `barred` says whether the character `uid` is kept from the request `P`, one sub-kind of a
+    /// shared opcode or a whole one: it gives what its client is sent then, with the answer where
+    /// that waits for one. It is asked in the game, right before the handler. One module says so
+    /// of a request.
+    pub fn bars_request<P: Body>(
+        &mut self,
+        barred: fn(&World, uid: u32, request: &P) -> Option<Vec<Packet>>,
+    ) {
+        let other = self
+            .request_bars
+            .insert(TypeId::of::<P>(), Box::new(barred));
+        assert!(other.is_none(), "two modules bar {}", type_name::<P>());
+    }
+
+    /// `silenced` says whether nobody is to read what the character `uid` writes: it gives what
+    /// its client is told then. For the words that a request brings along and that are no reason
+    /// to refuse it, such as the title of a stall.
+    pub fn silences(&mut self, silenced: fn(&World, uid: u32) -> Option<Packet>) {
+        self.silences.push(silenced);
     }
 
     /// Who shares what it picks up: `sharers` gives the unique ids of the
@@ -1043,6 +1076,31 @@ impl World {
         bars.find_map(|barred| barred(self, uid, to))
     }
 
+    /// Why and until when `account` may not log in, if a module minds
+    /// ([`Registrar::bars_login`]).
+    pub(crate) fn login_barred(&self, account: AccountId) -> Option<BanInfo> {
+        let registrar = self.registrar();
+        let mut bars = registrar.login_bars.iter();
+        bars.find_map(|barred| barred(self, account))
+    }
+
+    /// What the client of the character `uid` is sent if a module keeps it from `request`
+    /// ([`Registrar::bars_request`]).
+    fn request_barred<P: Body>(&self, uid: u32, request: &P) -> Option<Vec<Packet>> {
+        let registrar = self.registrar();
+        let barred = registrar.request_bars.get(&TypeId::of::<P>())?;
+        let barred: &RequestBar<P> = barred.downcast_ref().expect("kept by its request");
+        barred(self, uid, request)
+    }
+
+    /// What the client of the character `uid` is told if nobody is to read what it writes
+    /// ([`Registrar::silences`]).
+    pub(crate) fn silenced(&self, uid: u32) -> Option<Packet> {
+        let registrar = self.registrar();
+        let mut modules = registrar.silences.iter();
+        modules.find_map(|silenced| silenced(self, uid))
+    }
+
     /// The unique ids of the characters that share what they pick up with the
     /// character `uid`, itself among them ([`Registrar::sharers`]). For the
     /// loot, and for the quests, whose monsters they hunt in turn.
@@ -1303,8 +1361,13 @@ impl Gate {
         }
     }
 
-    /// `body` as a request that `session` may make now.
-    fn read<P: Body>(self, world: &World, session: SessionId, body: &[u8]) -> Result<P, Reason> {
+    /// `body` as a request that `session` may make now. Its client is told if a module bars it.
+    fn read<P: Body>(
+        self,
+        world: &mut World,
+        session: SessionId,
+        body: &[u8],
+    ) -> Result<P, Reason> {
         let request = decode_exact_as(body).map_err(reason_of)?;
         let phase = world.phase(session);
         if !phase.is_some_and(|phase| self.phases.contain(phase)) {
@@ -1313,6 +1376,13 @@ impl Gate {
         let in_game = world.uid(session);
         if self.checked && in_game.is_ok_and(|uid| world.forbids(uid, self.opcode)) {
             return Err(Reason::Forbidden);
+        }
+        let barred = |uid| world.request_barred(uid, &request);
+        if let Some(told) = in_game.ok().and_then(barred) {
+            for packet in told {
+                world.send(session, packet);
+            }
+            return Err(Reason::Barred);
         }
         Ok(request)
     }

@@ -17,6 +17,7 @@ use packets::agent::prelude::{
     MovementResponse, SingleEntityDespawn,
 };
 use packets::judge::Verdict;
+use packets::login::BanInfo;
 use packets::Packet;
 use rand_core::{OsRng, RngCore};
 
@@ -51,6 +52,9 @@ pub enum Reason {
     NotHandled,
     /// The state of the session's character forbids it ([`crate::filter`]).
     Forbidden,
+    /// A module keeps the character from it, and its client was told
+    /// ([`Registrar::bars_request`]).
+    Barred,
 }
 
 /// What happened that the wire does not show.
@@ -136,6 +140,15 @@ pub enum Phase {
 pub(crate) struct Ticket {
     pub account: AccountId,
     pub username: String,
+}
+
+/// Why an account is not let in ([`World::admit`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum NotAdmitted {
+    /// It is in the world ([`World::connected`]).
+    Connected,
+    /// Why and until when a module keeps it out ([`Registrar::bars_login`]).
+    Banned(BanInfo),
 }
 
 struct Session {
@@ -525,11 +538,13 @@ impl World {
     }
 
     /// Let `account` in after the gateway checked its password: the returned
-    /// token is good for one login as `username`. `None` while the account is
-    /// in the world ([`World::connected`]).
-    pub fn admit(&mut self, account: AccountId, username: &str) -> Option<u32> {
+    /// token is good for one login as `username`.
+    pub fn admit(&mut self, account: AccountId, username: &str) -> Result<u32, NotAdmitted> {
+        if let Some(ban) = self.login_barred(account) {
+            return Err(NotAdmitted::Banned(ban));
+        }
         if self.connected(account) {
-            return None;
+            return Err(NotAdmitted::Connected);
         }
         let ticket = Ticket {
             account,
@@ -539,7 +554,7 @@ impl World {
             let token = OsRng.next_u32();
             if let Entry::Vacant(slot) = self.tickets.entry(token) {
                 slot.insert(ticket);
-                return Some(token);
+                return Ok(token);
             }
         }
     }
@@ -1097,7 +1112,12 @@ impl World {
     /// has logged out still has its character here until then.
     pub(crate) fn connected(&self, account: AccountId) -> bool {
         let loading = |s: &Session| s.phase == Phase::Loading(account);
-        self.saving.holds(account) || self.sessions.values().any(loading)
+        self.session_on(account).is_some() || self.sessions.values().any(loading)
+    }
+
+    /// The session that is logged in to `account`. For the penalties.
+    pub(crate) fn session_on(&self, account: AccountId) -> Option<SessionId> {
+        self.saving.holder(account)
     }
 
     pub(crate) fn refdata(&self) -> &RefData {

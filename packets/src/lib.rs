@@ -514,6 +514,8 @@ packets! {
     // GM commands (e.g. /invisible).
     0x7010 => GmCommand { c2s, rate: Action },
     0xB010 => GmResponse { s2c },
+    // What a penalty of the operator bars (agent/penalty.rs).
+    0x3405 => PenaltyNotice { s2c },
 
     // Logout (Esc system window Quit/Restart).
     0x7005 => LogoutRequest { c2s, rate: Rare },

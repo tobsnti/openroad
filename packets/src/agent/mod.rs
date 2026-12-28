@@ -27,6 +27,7 @@ pub mod magic_option;
 pub mod market;
 pub mod name_flags;
 pub mod party;
+pub mod penalty;
 pub mod pet;
 pub mod quest;
 pub mod siege;
@@ -74,6 +75,7 @@ pub mod prelude {
     pub use crate::agent::market::*;
     pub use crate::agent::name_flags::*;
     pub use crate::agent::party::*;
+    pub use crate::agent::penalty::*;
     pub use crate::agent::pet::*;
     pub use crate::agent::quest::*;
     pub use crate::agent::siege::*;
