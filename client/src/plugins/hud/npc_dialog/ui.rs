@@ -46,6 +46,7 @@ use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::quest_reward::QuestRewardState;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::scroll_bar::spawn_scroll_list;
+use crate::plugins::hud::skill_window::withdrawal::Withdrawal;
 use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::hud::window_positions::Stand;
 use crate::plugins::net::academy::AcademyRoster;
@@ -608,6 +609,7 @@ pub fn hide_dialog_while_store_open(
     guild_storage: Res<crate::plugins::hud::guild_storage::model::GuildStorageState>,
     consignment: Res<crate::plugins::hud::consignment::model::Consignment>,
     reward: Res<QuestRewardState>,
+    withdrawal: Res<Withdrawal>,
     dialog: Res<NpcDialogState>,
     mut dialogs: Query<&mut Visibility, With<NpcDialogRoot>>,
 ) {
@@ -628,7 +630,8 @@ pub fn hide_dialog_while_store_open(
             .as_ref()
             .is_some_and(|s| open_npc == Some(s.npc))
         || (consignment.npc.is_some() && consignment.npc == open_npc)
-        || reward.quest.is_some();
+        || reward.quest.is_some()
+        || withdrawal.is_in_talk();
     let wanted = if hide {
         Visibility::Hidden
     } else {

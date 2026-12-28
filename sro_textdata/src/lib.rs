@@ -22,6 +22,7 @@ pub mod gameworld;
 pub mod itemdata;
 pub mod itemkinds;
 pub mod leveldata;
+pub mod levelgold;
 pub mod magicoption;
 pub mod magicoptionassign;
 pub mod mall;

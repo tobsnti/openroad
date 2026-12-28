@@ -380,9 +380,20 @@ impl ClientLevelData {
 pub struct ClientTradeScale(Option<TradeScale>);
 
 impl ClientTradeScale {
+    /// Seed the resource directly, bypassing the asset pipeline (tests only).
+    #[cfg(test)]
+    pub(crate) fn from_data(data: TradeScale) -> Self {
+        Self(Some(data))
+    }
+
     /// The most pieces that have this many stars ([`TradeScale::pieces`]).
     pub fn pieces(&self, stars: usize, level: u8, is_rare: bool) -> Option<u64> {
         self.0.as_ref()?.pieces(stars, level, is_rare)
+    }
+
+    /// The least gold that a monster of this `level` drops.
+    pub fn least_gold(&self, level: u8) -> Option<u32> {
+        self.0.as_ref()?.least_gold(level)
     }
 }
 
