@@ -1,3 +1,8 @@
+#[allow(
+    dead_code,
+    reason = "called by the window of the renderer in slice 3 of plan M3.5"
+)]
+pub mod actions;
 pub mod gold;
 pub mod model;
 pub mod ui;
