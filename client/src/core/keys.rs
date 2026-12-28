@@ -1,6 +1,7 @@
 //! Key actions as an extension point (KONZEPT/06 §6.4.6): a feature adds the
 //! KeyMap action it carries out with [`KeyAppExt::add_key_action`] and reads
-//! its presses as [`KeyActionPressed`].
+//! its presses as [`KeyActionPressed`], or, for an action that lasts while its
+//! key is down, asks [`KeyActionsHeld`].
 //!
 //! Idea: the key is the player's, not the feature's. `settings/keymap.rs` stays
 //! the one binding (the 32 actions of `OptionSet.csv`, their defaults and what
@@ -41,6 +42,17 @@ impl KeyActionPressed {
     }
 }
 
+/// The added actions whose key is down this frame.
+#[derive(Resource, Debug, Default, PartialEq)]
+pub struct KeyActionsHeld(Vec<u16>);
+
+impl KeyActionsHeld {
+    /// Whether the key of `action` is held.
+    pub fn holds(&self, action: KeyAction) -> bool {
+        self.0.contains(&action.option)
+    }
+}
+
 pub trait KeyAppExt {
     /// Adds `action` to the keys that are read. An id `OptionSet.csv` does not
     /// have, and an action added twice, are programming errors and panic at
@@ -59,11 +71,12 @@ impl KeyAppExt for App {
             // Between `PreUpdate`, where the options pane takes a key it is
             // binding, and `Update`, where the features read the press.
             self.init_resource::<KeyActions>()
+                .init_resource::<KeyActionsHeld>()
                 .add_message::<KeyActionPressed>()
                 .add_systems(
                     RunFixedMainLoop,
-                    press_key_actions
-                        .run_if(not(text_field_focused))
+                    text_field_focused
+                        .pipe(read_key_actions)
                         .in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
                 );
         }
@@ -78,24 +91,33 @@ impl KeyAppExt for App {
     }
 }
 
-/// The added actions whose key went down, as the keymap binds them.
-fn press_key_actions(
+/// The added actions whose key went down or is held, as the keymap binds them.
+/// While the player types, no key presses or holds an action.
+fn read_key_actions(
+    In(typing): In<bool>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
     options: Option<Res<GameOptions>>,
     actions: Res<KeyActions>,
     mut pressed: MessageWriter<KeyActionPressed>,
+    mut held: ResMut<KeyActionsHeld>,
 ) {
-    let (Some(keys), Some(options)) = (keys, options) else {
+    let (Some(keys), Some(options), false) = (keys, options, typing) else {
+        held.set_if_neq(KeyActionsHeld::default());
         return;
     };
+    let mut down = Vec::new();
     for key in &actions.0 {
-        if options
-            .key_for(key.option)
-            .is_some_and(|code| keys.just_pressed(code))
-        {
+        let Some(code) = options.key_for(key.option) else {
+            continue;
+        };
+        if keys.just_pressed(code) {
             pressed.write(KeyActionPressed { option: key.option });
         }
+        if keys.pressed(code) {
+            down.push(key.option);
+        }
     }
+    held.set_if_neq(KeyActionsHeld(down));
 }
 
 /// The keys the game binds for good. `OptionSet.csv` has a row for each of the
@@ -265,6 +287,32 @@ mod tests {
             .insert_resource(InputFocus::from_entity(field));
         press(&mut app, KeyCode::KeyI);
         assert!(app.world().resource::<Got>().0.is_empty());
+    }
+
+    /// A held key holds its action until it is let go, and typing holds nothing.
+    #[test]
+    fn a_held_key_holds_its_action() {
+        let mut app = app();
+        let held = |app: &App| app.world().resource::<KeyActionsHeld>().holds(BAG);
+        press(&mut app, KeyCode::KeyI);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+        app.update();
+        assert!(held(&app));
+        let field = app.world_mut().spawn(EditableText::new("")).id();
+        app.world_mut()
+            .insert_resource(InputFocus::from_entity(field));
+        app.update();
+        assert!(!held(&app));
+        app.world_mut().remove_resource::<InputFocus>();
+        app.update();
+        assert!(held(&app));
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::KeyI);
+        app.update();
+        assert!(!held(&app));
     }
 
     /// An action that ships unbound has no key to press.
