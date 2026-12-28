@@ -9,9 +9,10 @@ use bevy::prelude::*;
 
 use packets::agent::academy::{
     Academy, AcademyCreationRequest, AcademyCreationResponse, AcademyData, AcademyDisbandAck,
-    AcademyDisbandRequest, AcademyExpelAck, AcademyExpelRequest, AcademyInviteAck, AcademyLeaveAck,
-    AcademyLeaveRequest, AcademyMember, AcademyNoticeEditAck, AcademyNoticeEditRequest,
-    ACADEMY_LEADER,
+    AcademyDisbandRequest, AcademyExpelAck, AcademyExpelRequest, AcademyForcedGraduationAck,
+    AcademyForcedGraduationRequest, AcademyGraduateAck, AcademyGraduateRequest, AcademyInviteAck,
+    AcademyLeaveAck, AcademyLeaveRequest, AcademyMember, AcademyNoticeEditAck,
+    AcademyNoticeEditRequest, ACADEMY_LEADER,
 };
 use packets::agent::ingame::AcademyInviteRequest;
 
@@ -51,6 +52,11 @@ pub enum AcademyAction {
     Expel(String),
     /// 0x7474, for everybody but the leader.
     Leave,
+    /// 0x7475, for everybody but the leader, with what an apprentice thinks of the academy: 0 to
+    /// 4, for the best.
+    Graduate(u8),
+    /// 0x7476, the leader's alone. It names the member.
+    HaveGraduate(String),
     /// 0x7477, the leader's alone.
     EditNotice { title: String, notice: String },
 }
@@ -75,6 +81,10 @@ fn send_academy_actions(
             }
             AcademyAction::Expel(member_name) => out.send(AcademyExpelRequest { member_name }),
             AcademyAction::Leave => out.send(AcademyLeaveRequest),
+            AcademyAction::Graduate(rating) => out.send(AcademyGraduateRequest { rating }),
+            AcademyAction::HaveGraduate(member_name) => {
+                out.send(AcademyForcedGraduationRequest { member_name })
+            }
             AcademyAction::EditNotice { title, notice } => {
                 out.send(AcademyNoticeEditRequest { title, notice })
             }
@@ -114,6 +124,8 @@ fn on_academy_acks(
     mut invites: MessageReader<AcademyInviteAck>,
     mut expels: MessageReader<AcademyExpelAck>,
     mut leaves: MessageReader<AcademyLeaveAck>,
+    mut graduations: MessageReader<AcademyGraduateAck>,
+    mut forced: MessageReader<AcademyForcedGraduationAck>,
     mut notices: MessageReader<AcademyNoticeEditAck>,
     mut refusals: MessageWriter<Refusal>,
 ) {
@@ -128,6 +140,12 @@ fn on_academy_acks(
     }
     for code in leaves.read().filter_map(|ack| ack.error_code) {
         refuse("leave", code, &mut refusals);
+    }
+    for code in graduations.read().filter_map(|ack| ack.error_code) {
+        refuse("graduate", code, &mut refusals);
+    }
+    for code in forced.read().filter_map(|ack| ack.error_code) {
+        refuse("have a member graduate", code, &mut refusals);
     }
     for code in notices.read().filter_map(|ack| ack.error_code) {
         refuse("change the notice", code, &mut refusals);
@@ -207,6 +225,8 @@ pub(crate) mod tests {
             .add_message::<AcademyInviteAck>()
             .add_message::<AcademyExpelAck>()
             .add_message::<AcademyLeaveAck>()
+            .add_message::<AcademyGraduateAck>()
+            .add_message::<AcademyForcedGraduationAck>()
             .add_message::<AcademyNoticeEditAck>()
             .add_message::<AcademyUpdate>();
         app

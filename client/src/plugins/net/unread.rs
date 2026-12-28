@@ -24,8 +24,6 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0xA104, "NoticeResponse"),
     (0x34BE, "ServerTime"),
     (0x304D, "DropUnlocked"),
-    (0xB475, "AcademyGraduateAck"),
-    (0xB476, "AcademyForcedGraduationAck"),
     (0xB478, "AcademyRankingResponse"),
     (0xB05B, "TransitionCastingCancelResponse"),
     (0xB202, "MasterySkillLevelDownResponse"),
