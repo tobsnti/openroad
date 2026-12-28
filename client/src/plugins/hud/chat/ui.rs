@@ -25,6 +25,7 @@ use bevy::prelude::*;
 use bevy::text::EditableText;
 use bevy::ui::{InteractionDisabled, Overflow, ScrollPosition, UiTargetCamera, VisualBox};
 use bevy::ui_widgets::{Activate, Button};
+use sro_ui::screen::UiScreen;
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
@@ -539,7 +540,8 @@ fn chat_window(
                             starts: Query<&ChatThumbDrag>,
                             track: Query<&ComputedNode, With<ChatScrollTrack>>,
                             mut list: Query<(&mut ScrollPosition, &ComputedNode), With<ChatMessageList>>,
-                            mut state: ResMut<ChatState>| {
+                            mut state: ResMut<ChatState>,
+                            screen: UiScreen| {
                             let Ok(ChatThumbDrag(start)) = starts.get(drag.entity) else { return };
                             let Ok(track) = track.single() else { return };
                             let Ok((mut pos, computed)) = list.single_mut() else { return };
@@ -547,7 +549,7 @@ fn chat_window(
                             if track_h <= 0.0 { return }
                             let content_h = computed.content_size.y * computed.inverse_scale_factor;
                             // thumb px -> scroll px: linear with ratio content/track
-                            let delta = drag.distance.y * content_h / track_h;
+                            let delta = screen.ui(drag.distance).y * content_h / track_h;
                             scroll_list_to(&mut pos, computed, &mut state, start + delta);
                         })
                 ]

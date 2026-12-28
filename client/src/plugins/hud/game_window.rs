@@ -36,6 +36,7 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::Button;
 use sro_ui::node::quarter_turned;
 pub use sro_ui::node::{abs_node, scaled};
+use sro_ui::screen::UiScreen;
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
@@ -733,6 +734,7 @@ fn on_chrome_drag(
     drag: On<PointerDrag>,
     starts: Query<(&ChromeDragStart, &ChromeDragTarget)>,
     mut roots: Query<&mut Node>,
+    screen: UiScreen,
 ) {
     let Ok((start, target)) = starts.get(drag.entity) else {
         return;
@@ -740,8 +742,9 @@ fn on_chrome_drag(
     let Ok(mut node) = roots.get_mut(target.0) else {
         return;
     };
-    node.right = Val::Px(start.right - drag.distance.x);
-    node.top = Val::Px(start.top + drag.distance.y);
+    let by = screen.ui(drag.distance);
+    node.right = Val::Px(start.right - by.x);
+    node.top = Val::Px(start.top + by.y);
 }
 
 /// The band over the title of a box of this width, by which the box is moved. It has no art
@@ -756,7 +759,12 @@ pub(super) fn spawn_box_grip(plate: &mut ChildSpawnerCommands, width: f32, s: f3
 }
 
 /// Move a box with the pointer, away from the middle of the screen where its scrim puts it.
-fn on_box_drag(drag: On<PointerDrag>, grips: Query<&ChildOf>, mut plates: Query<&mut Node>) {
+fn on_box_drag(
+    drag: On<PointerDrag>,
+    grips: Query<&ChildOf>,
+    mut plates: Query<&mut Node>,
+    screen: UiScreen,
+) {
     if drag.button != PointerButton::Primary {
         return;
     }
@@ -770,13 +778,53 @@ fn on_box_drag(drag: On<PointerDrag>, grips: Query<&ChildOf>, mut plates: Query<
         Val::Px(at) => Val::Px(at + by),
         _ => Val::Px(by),
     };
-    plate.left = moved(plate.left, drag.delta.x);
-    plate.top = moved(plate.top, drag.delta.y);
+    let by = screen.ui(drag.delta);
+    plate.left = moved(plate.left, by.x);
+    plate.top = moved(plate.top, by.y);
 }
 
 #[cfg(test)]
 mod test {
     use super::*;
+
+    /// A window follows the pointer at UiScale 1.5: a drag of 30 x 12 logical
+    /// pixels moves the anchor by 20 x 8 UI pixels, which Bevy draws as 30 x 12.
+    #[test]
+    fn a_window_follows_the_pointer_under_ui_scale() {
+        use bevy::camera::NormalizedRenderTarget;
+        use bevy::picking::pointer::{Location, PointerId};
+        use bevy::ui::UiScale;
+
+        let mut app = App::new();
+        app.insert_resource(UiScale(1.5));
+        let root = app.world_mut().spawn(Node::default()).id();
+        let start = ChromeDragStart {
+            right: 100.0,
+            top: 50.0,
+        };
+        let bar = app
+            .world_mut()
+            .spawn((start, ChromeDragTarget(root)))
+            .observe(on_chrome_drag)
+            .id();
+        let somewhere = Location {
+            target: NormalizedRenderTarget::None {
+                width: 1,
+                height: 1,
+            },
+            position: Vec2::ZERO,
+        };
+        let distance = Vec2::new(30.0, -12.0);
+        app.world_mut().trigger(PointerDrag {
+            entity: bar,
+            pointer: Pointer::new(PointerId::Mouse, somewhere),
+            button: PointerButton::Primary,
+            distance,
+            delta: distance,
+        });
+        let node = app.world().get::<Node>(root).unwrap();
+        assert_eq!(anchor_of(node), Some((80.0, 42.0)));
+    }
 
     /// The close art is 16x16 in every state (DDS headers of
     /// `interface/ifcommon/com_windowclose{,_focus,_press}.ddj`), so the button

@@ -6,6 +6,7 @@
 
 use bevy::prelude::*;
 use bevy::ui::{UiTransform, Val2};
+use sro_ui::screen::UiScreen;
 
 use super::head::Head;
 use super::layer;
@@ -75,6 +76,7 @@ fn show_change_bars(
     camera: Query<(&Camera, &GlobalTransform), With<PlayerCamera>>,
     ui_camera: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
+    screen: UiScreen,
 ) {
     let camera = camera.iter().find(|(camera, _)| camera.is_active);
     for (bar, root, mut cut, mut visibility) in bars.iter_mut() {
@@ -88,7 +90,7 @@ fn show_change_bars(
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         };
-        move_ui_node(&mut root, name);
+        move_ui_node(&mut root, screen.ui(name));
         *cut = cut_to(change.left.remaining_secs());
         visibility.set_if_neq(Visibility::Inherited);
     }

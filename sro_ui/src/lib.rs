@@ -10,6 +10,7 @@ pub mod layout;
 pub mod loader;
 pub mod node;
 pub mod properties;
+pub mod screen;
 pub mod scroll_bar;
 pub mod skin;
 pub mod sound;

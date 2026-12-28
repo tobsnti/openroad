@@ -32,8 +32,8 @@
 //! the original's file, so its legal negative offsets never reach this code.
 
 use bevy::prelude::*;
-use bevy::ui::{UiScale, UiSystems};
-use bevy::window::PrimaryWindow;
+use bevy::ui::UiSystems;
+use sro_ui::screen::UiScreen;
 
 use crate::plugins::hud::game_window::{anchor_of, ChromeDragTarget};
 use crate::plugins::hud::scale::hud_scale;
@@ -116,26 +116,20 @@ pub fn clamp_anchor(anchor: (f32, f32), size: (f32, f32), viewport: (f32, f32)) 
     (right.clamp(right_min, right_max), top.clamp(0.0, top_max))
 }
 
-/// The screen in the units of `Val::Px`. Bevy's layout multiplies those by
-/// `UiScale` (`bevy_ui` `update.rs`: scale factor = target scale x `UiScale`),
-/// so the screen is that much smaller in them than in the window's logical
-/// pixels; measured in those, a window at UiScale 1.5 stood 435 px too low.
-fn viewport_size(primary: &Query<&Window, With<PrimaryWindow>>, ui_scale: &UiScale) -> (f32, f32) {
-    let (w, h) = primary
-        .single()
-        .map(|w| (w.width(), w.height()))
-        .unwrap_or((1280.0, 720.0));
-    (w / ui_scale.0, h / ui_scale.0)
+/// The screen in UI pixels, the units of `Val::Px`.
+fn viewport_size(screen: &UiScreen) -> (f32, f32) {
+    screen
+        .size()
+        .map_or((1280.0, 720.0), |size| (size.x, size.y))
 }
 
 /// Put the windows nobody has dragged where they stand.
 fn stand_windows(
-    primary: Query<&Window, With<PrimaryWindow>>,
-    ui_scale: Res<UiScale>,
+    screen: UiScreen,
     mut windows: Query<(Ref<Stand>, &mut Node)>,
     mut last: Local<(f32, f32)>,
 ) {
-    let viewport = viewport_size(&primary, &ui_scale);
+    let viewport = viewport_size(&screen);
     let resized = std::mem::replace(&mut *last, viewport) != viewport;
     for (stand, mut node) in windows.iter_mut() {
         if !resized && !stand.is_added() {
@@ -153,15 +147,14 @@ fn stand_windows(
 /// Apply the saved anchor to a window that just spawned.
 fn restore_window_positions(
     options: Res<GameOptions>,
-    primary: Query<&Window, With<PrimaryWindow>>,
-    ui_scale: Res<UiScale>,
+    screen: UiScreen,
     mut windows: Query<(Entity, &PersistedWindow, &mut Node), Added<PersistedWindow>>,
     mut commands: Commands,
 ) {
     if windows.is_empty() {
         return;
     }
-    let viewport = viewport_size(&primary, &ui_scale);
+    let viewport = viewport_size(&screen);
     for (root, persisted, mut node) in windows.iter_mut() {
         let Some(anchor) = options.windows.get(persisted.0) else {
             continue;
@@ -207,6 +200,8 @@ pub(super) fn record_dragged_window(
 #[cfg(test)]
 mod test {
     use super::*;
+    use bevy::ui::UiScale;
+    use bevy::window::PrimaryWindow;
 
     /// The bag stands at the right and the shop at the left, so what is bought or sold
     /// can be dragged from one to the other.
