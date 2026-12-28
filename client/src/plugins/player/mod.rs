@@ -42,6 +42,7 @@ use crate::util::mesh::{mirrored, needs_winding_reversal};
 use crate::util::region::REGION_SIZE;
 
 mod thrown;
+mod wings;
 use thrown::slide_thrown;
 pub(crate) use thrown::Thrown;
 
@@ -404,7 +405,7 @@ impl Plugin for PlayerPlugin {
             .init_resource::<SroAnimationClips>()
             .add_message::<PlayerMoveOrder>()
             .init_resource::<motion_lock::HeldMoveOrder>()
-            .add_plugins(body_shape::plugin)
+            .add_plugins((body_shape::plugin, wings::plugin))
             .add_systems(OnEnter(SceneState::WorldSandbox), setup_player)
             .add_systems(
                 Update,

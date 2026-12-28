@@ -5,7 +5,9 @@ use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::system::Command;
 use bevy::log::{debug, trace, warn};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
-use bevy::prelude::{Entity, Handle, Mesh, Mut, Name, Quat, Transform, Visibility, World};
+use bevy::prelude::{
+    Component, Entity, Handle, Mesh, Mut, Name, Quat, Transform, Visibility, World,
+};
 
 use crate::assets::bms::BmsAsset;
 use crate::assets::bmt::material::JMXVBMT;
@@ -32,6 +34,10 @@ pub struct AttachResource {
     pub character_wrapper: Entity,
     pub worn: Worn,
 }
+
+/// The body a piece with bones of its own hangs on.
+#[derive(Component)]
+pub struct WornBy(pub Entity);
 
 impl Command for AttachResource {
     type Out = ();
@@ -220,7 +226,7 @@ impl AttachResource {
                 root_transform = Transform::from_matrix(root_origin.inverse());
             }
 
-            SpawnResource {
+            let piece = SpawnResource {
                 resource: self.item,
                 transform: root_transform,
                 parent: Some(bone_entity),
@@ -236,6 +242,10 @@ impl AttachResource {
                 meshes,
                 inverse_bindposes,
             );
+            if let Some(piece) = piece {
+                let worn_by = WornBy(self.character_wrapper);
+                world.entity_mut(piece).insert(worn_by);
+            }
             trace!("attached {} to bone {}", name, bone_name);
         } else {
             // clothes/armor bring no skeleton of their own: their meshes are
