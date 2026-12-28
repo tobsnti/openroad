@@ -113,7 +113,7 @@ fn a_wolf_leaves_a_robber_alone_as_hero_must() {
     let robber = world.place_monster(THIEF, at).unwrap();
     steps(&mut world, SPARED);
     sends(&mut world, hero, wolf, robber);
-    let refused = [&[2, 2, 0x09, 0x30][..], &wolf.to_le_bytes()].concat();
+    let refused = [&[2, 2, 0x06, 0x30][..], &wolf.to_le_bytes()].concat();
     assert_eq!(told(&mut world, hero, 0xB0C5), [refused]);
     assert_eq!(world.companion(wolf).unwrap().task, Task::Follows);
 }
