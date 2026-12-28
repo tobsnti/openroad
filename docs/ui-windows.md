@@ -128,6 +128,12 @@ Outside the table:
   cell carries. They take no pointer yet; where the data has slot controls
   over the grid, those do. A cell without an image stays empty but keeps its
   place.
+- **Tab strip** (no class: the classic windows draw theirs in code, so a
+  window builds it with `spawn_tabs` from a `Strip`). A `TabList` of `Tab`
+  headers, each a label on its `_off` image from the data, with the `_on`
+  image next to it while chosen. A click is a `UiCommand` select of the
+  header's place (the headers are the strip's `UiCells`); the window says
+  its choice back as `Chosen`, and the strip shows it.
 - A class without a row stays image and text. Frames, tiles, stretch and bar
   windows are drawn by their own drawing rule.
 - The scroll bar (`CIFVerticalScroll`) is not a building block yet: the window

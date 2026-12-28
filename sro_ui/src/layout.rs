@@ -74,6 +74,7 @@ use crate::node::{abs_node, quarter_turned, text_px};
 use crate::properties::{font_index_px, Properties};
 use crate::skin::{drawable, update_button_labels, update_image_button_visuals};
 use crate::strings::UiStrings;
+use crate::tabs::{paint_tabs, show_tabs};
 use crate::widget::insert_widget;
 
 /// Registers the layout cache, the systems that finish art-size-dependent
@@ -94,6 +95,7 @@ impl Plugin for HudLayoutPlugin {
                 update_button_labels,
             ),
         );
+        app.add_systems(Update, (show_tabs, paint_tabs));
     }
 }
 
