@@ -37,7 +37,6 @@
 //!   original stretches across those spans is [U]. The six that do exist are
 //!   drawn where the data places them unambiguously.
 
-use bevy::ecs::system::SystemParam;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::LineHeight;
@@ -47,7 +46,6 @@ use packets::agent::character_data::{InventoryItem, ItemTypeData};
 use packets::agent::exchange::{
     ExchangeApproveRequest, ExchangeConfirmRequest, ExchangeExitRequest,
 };
-use packets::agent::spawn_reader::GuildTag;
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
@@ -60,9 +58,6 @@ use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
 use crate::plugins::hud::storage::gold::{GoldModal, GoldMove};
 use crate::plugins::hud::storage::model::HoverTeller;
-use crate::plugins::net::entities::{DisplayName, NetworkEntities};
-use crate::plugins::net::guild::GuildRoster;
-use crate::plugins::player::Player;
 use crate::plugins::textdata::{ClientItemData, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -246,52 +241,14 @@ fn slot_rect(side: ExchangeSide, index: usize) -> (f32, f32, f32, f32) {
     )
 }
 
-/// The two who trade.
-#[derive(SystemParam)]
-pub struct Traders<'w, 's> {
-    entities: Res<'w, NetworkEntities>,
-    near: Query<'w, 's, (&'static DisplayName, Option<&'static GuildTag>)>,
-    own: Query<'w, 's, &'static DisplayName, With<Player>>,
-    roster: Res<'w, GuildRoster>,
-}
-
-impl Traders<'_, '_> {
-    /// Whose things lie in a pane. No words for one who is not there.
-    fn line(&self, side: ExchangeSide, partner: u32, ui_strings: &ClientUiStrings) -> String {
-        let (name, guild) = match side {
-            ExchangeSide::Own => {
-                let guild = self.roster.data.as_ref();
-                (self.own.single().ok(), guild.map(|guild| &*guild.name))
-            }
-            ExchangeSide::Partner => {
-                let there = self.entities.get(partner);
-                let there = there.and_then(|entity| self.near.get(entity).ok());
-                let guild = there.and_then(|(_, tag)| tag);
-                (there.map(|(name, _)| name), guild.map(|tag| &*tag.name))
-            }
-        };
-        name.map_or_else(String::new, |name| owner_line(&name.0, guild, ui_strings))
-    }
-}
-
 /// Where the title of a `CIFSubFrame` lies: 10 in from both sides, 7 down, one line high.
 fn title_of((x, y, w, _): (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
     (x + 10.0, y + 7.0, w - 20.0, font_index_px(0))
 }
 
-/// `[F OpenVSRO, e404152d5: CIFExchange::BuildNameLine]`
-fn owner_line(name: &str, guild: Option<&str>, ui_strings: &ClientUiStrings) -> String {
-    let none = ui_strings.get_or("UIIT_STT_WITH_OUT_GUILD", "Did not join any guild");
-    ui_strings
-        .get_or("UIIT_STT_SOMEONESITEM_GUILD", "[%s - %s]'s item")
-        .replacen("%s", name, 1)
-        .replacen("%s", guild.unwrap_or(none), 1)
-}
-
 /// Rebuild the window whenever the trade state changes.
 pub fn sync_exchange_window(
     state: Res<ExchangeState>,
-    traders: Traders,
     existing: Query<(Entity, &Node), With<ExchangeWindowRoot>>,
     (tables, fonts): (Res<Tables>, Res<FontAssets>),
     asset_server: Res<AssetServer>,
@@ -373,12 +330,12 @@ pub fn sync_exchange_window(
                     gold,
                     s,
                 );
-                let subframe = match side {
-                    ExchangeSide::Partner => OTHER_SUBFRAME,
-                    ExchangeSide::Own => MY_SUBFRAME,
+                let (subframe, line) = match side {
+                    ExchangeSide::Partner => (OTHER_SUBFRAME, &session.names.partner_line),
+                    ExchangeSide::Own => (MY_SUBFRAME, &session.names.own_line),
                 };
                 body.spawn((
-                    Text(traders.line(side, session.partner_unique_id, ui_strings)),
+                    Text(line.clone()),
                     TextColor(Color::WHITE),
                     text_line(&fonts, 0, Justify::Center, title_of(subframe)),
                 ));
@@ -862,14 +819,6 @@ mod test {
             let shown = world.resource::<StorageHoveredItem>().0.as_ref();
             assert_eq!(shown.map(|item| item.ref_id), told, "{side:?} {index}");
         }
-    }
-
-    #[test]
-    fn a_pane_names_its_owner_and_the_guild() {
-        let strings = ClientUiStrings::default();
-        let ann = |guild| owner_line("Ann", guild, &strings);
-        assert_eq!(ann(Some("Foxes")), "[Ann - Foxes]'s item");
-        assert_eq!(ann(None), "[Ann - Did not join any guild]'s item");
     }
 
     /// The window must measure the vanilla `ginterface.txt:525` 254x361. The

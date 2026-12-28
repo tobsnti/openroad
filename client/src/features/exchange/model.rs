@@ -31,7 +31,7 @@ use packets::agent::inventory::{InventoryOperationResponse, InventoryOperationRe
 
 use crate::plugins::error_text::Refusal;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
-use crate::plugins::textdata::ClientItemData;
+use crate::plugins::textdata::{ClientItemData, ClientUiStrings};
 
 /// Slots per side. `ifexchange.txt` declares 12 per pane (ids 100-111 and
 /// 200-211); the 0x308C capacity-12 assumption in `docs/re/systems/exchange.md`
@@ -55,6 +55,9 @@ pub struct ExchangeSession {
     /// The partner's spawn unique id (0x3085, or 0xB081 on the inviter's
     /// side), used to reject a 0x308C that describes somebody else.
     pub partner_unique_id: u32,
+    /// Who trades, looked up once when the trade opens, as the original does
+    /// when its window shows (`[F OpenVSRO, e404152d5: CIFExchange::SetVisible]`).
+    pub names: TradeNames,
     /// Replaced wholesale on every 0x308C — the original mirrors the peer's
     /// pane rather than diffing it.
     pub partner_items: Vec<InventoryItem>,
@@ -110,26 +113,49 @@ impl ExchangeSession {
     }
 }
 
+/// The title of each pane, as the window shows it
+/// (`[F OpenVSRO, e404152d5: CIFExchange::RefreshNames]`). Empty for one who
+/// is not there.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TradeNames {
+    pub own_line: String,
+    pub partner_line: String,
+}
+
+/// `[F OpenVSRO, e404152d5: CIFExchange::BuildNameLine]`
+pub fn owner_line(name: &str, guild: Option<&str>, ui_strings: &ClientUiStrings) -> String {
+    let none = ui_strings.get_or("UIIT_STT_WITH_OUT_GUILD", "Did not join any guild");
+    ui_strings
+        .get_or("UIIT_STT_SOMEONESITEM_GUILD", "[%s - %s]'s item")
+        .replacen("%s", name, 1)
+        .replacen("%s", guild.unwrap_or(none), 1)
+}
+
 /// The transitions, one per packet. They are pure, so a test needs no app
-/// (KONZEPT/06 §6.4.1); what the state cannot do itself, telling a refusal and
-/// settling the bag, they hand back to `super::net`, which reads the packets.
+/// (KONZEPT/06 §6.4.1). What the state cannot do itself stays with
+/// `super::net`, which reads the packets: it looks up who trades, tells a
+/// refusal and settles the bag.
 impl ExchangeState {
     /// Open the trade against `partner`, unless it is already open: a server
     /// may announce one trade on both 0xB081 and 0x3085 (ours did), and the
-    /// second must not wipe what the first opened.
-    fn open_trade(&mut self, partner: u32) {
+    /// second must not wipe what the first opened. `names` looks up who
+    /// trades, for a new trade only.
+    fn open_trade(&mut self, partner: u32, names: impl FnOnce(u32) -> TradeNames) {
         if self.session.as_ref().map(|s| s.partner_unique_id) != Some(partner) {
-            self.session = Some(ExchangeSession::new(partner));
+            self.session = Some(ExchangeSession {
+                names: names(partner),
+                ..ExchangeSession::new(partner)
+            });
         }
     }
 
     /// 0x3085 — the trade opened against `partner_unique_id` (the target's side).
-    pub fn apply_started(&mut self, msg: &ExchangeStarted) {
+    pub fn apply_started(&mut self, msg: &ExchangeStarted, names: impl FnOnce(u32) -> TradeNames) {
         info!(
             "exchange: started with partner {} (0x3085)",
             msg.partner_unique_id
         );
-        self.open_trade(msg.partner_unique_id);
+        self.open_trade(msg.partner_unique_id, names);
     }
 
     /// 0x308C — the offer of one side, replaced wholesale. The list of our own
@@ -286,11 +312,15 @@ impl ExchangeState {
     /// `Accepted` opens the trade: a vSRO server sends the inviter no 0x3085
     /// (see [`ExchangeInviteResponse`]). A refusal is told as every other of
     /// the trade.
-    pub fn apply_invite_response(&mut self, msg: &ExchangeInviteResponse) -> Option<Refusal> {
+    pub fn apply_invite_response(
+        &mut self,
+        msg: &ExchangeInviteResponse,
+        names: impl FnOnce(u32) -> TradeNames,
+    ) -> Option<Refusal> {
         match msg {
             ExchangeInviteResponse::Accepted { unique_id } => {
                 info!("exchange: {unique_id} accepted, trade open (0xB081)");
-                self.open_trade(*unique_id);
+                self.open_trade(*unique_id, names);
                 None
             }
             ExchangeInviteResponse::Refused { error } => {
@@ -335,8 +365,12 @@ pub(crate) mod test {
         on_exchange_canceled, on_exchange_started, on_invite_response, on_items, on_own_gold,
     };
     use crate::plugins::error_text::refusals_told;
+    use crate::plugins::net::entities::{DisplayName, NetworkEntities, NetworkId};
+    use crate::plugins::net::guild::GuildRoster;
+    use crate::plugins::player::Player;
     use crate::plugins::textdata::Tables;
     use packets::agent::character_data::{ItemTypeData, RentInfo};
+    use packets::agent::spawn_reader::GuildTag;
 
     pub fn item(slot: u8, ref_id: u32) -> InventoryItem {
         InventoryItem {
@@ -357,6 +391,9 @@ pub(crate) mod test {
     fn every_refusal_of_a_trade_is_told() {
         let mut app = App::new();
         app.init_resource::<ExchangeState>()
+            .init_resource::<NetworkEntities>()
+            .init_resource::<GuildRoster>()
+            .init_resource::<Tables>()
             .add_message::<ExchangeInviteResponse>()
             .add_message::<ExchangeCanceled>()
             .add_message::<Refusal>()
@@ -380,15 +417,29 @@ pub(crate) mod test {
 
     /// A vSRO server opens the inviter's trade with 0xB081 alone — openroad
     /// waited for a 0x3085 that never came. Our stub announced the trade on
-    /// both, so the second announcement must keep what the first opened.
+    /// both, so the second announcement must keep what the first opened. The
+    /// trade names both traders when it opens.
     #[test]
     fn the_inviters_trade_opens_on_0xb081_and_a_repeat_keeps_it() {
         let mut app = App::new();
         app.init_resource::<ExchangeState>()
+            .init_resource::<NetworkEntities>()
+            .init_resource::<GuildRoster>()
+            .init_resource::<Tables>()
             .add_message::<Refusal>()
             .add_message::<ExchangeInviteResponse>()
             .add_message::<ExchangeStarted>()
             .add_systems(Update, (on_invite_response, on_exchange_started));
+        app.world_mut()
+            .spawn((Player, DisplayName(String::from("Ann"))));
+        app.world_mut().spawn((
+            NetworkId(7),
+            DisplayName(String::from("Bob")),
+            GuildTag {
+                name: String::from("Foxes"),
+                granted_nick: String::new(),
+            },
+        ));
 
         app.world_mut()
             .write_message(ExchangeInviteResponse::Accepted { unique_id: 7 });
@@ -400,6 +451,13 @@ pub(crate) mod test {
             .as_mut()
             .expect("no trade opened");
         assert_eq!(session.partner_unique_id, 7);
+        assert_eq!(
+            session.names,
+            TradeNames {
+                own_line: String::from("[Ann - Did not join any guild]'s item"),
+                partner_line: String::from("[Bob - Foxes]'s item"),
+            }
+        );
         session.own_confirmed = true;
 
         app.world_mut().write_message(ExchangeStarted {
@@ -411,6 +469,14 @@ pub(crate) mod test {
             session.expect("the trade closed").own_confirmed,
             "0x3085 reset the open trade"
         );
+    }
+
+    #[test]
+    fn a_pane_names_its_owner_and_the_guild() {
+        let strings = ClientUiStrings::default();
+        let ann = |guild| owner_line("Ann", guild, &strings);
+        assert_eq!(ann(Some("Foxes")), "[Ann - Foxes]'s item");
+        assert_eq!(ann(None), "[Ann - Did not join any guild]'s item");
     }
 
     /// The anti-scam gate is the whole point of the two-stage lock: approve

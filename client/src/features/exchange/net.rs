@@ -1,8 +1,10 @@
 //! The trade's packets in (KONZEPT/06 §6.4.1): one system per message, each
 //! hands its packet to a transition of [`ExchangeState`] and does only what
-//! the state cannot, telling a refusal and settling the bag. They run in every
-//! scene, so the trade follows the server whatever is on screen.
+//! the state cannot: looking up who trades, telling a refusal and settling the
+//! bag. They run in every scene, so the trade follows the server whatever is
+//! on screen.
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use packets::agent::exchange::{
@@ -12,29 +14,63 @@ use packets::agent::exchange::{
 };
 use packets::agent::ingame::ExchangeInviteResponse;
 use packets::agent::inventory::InventoryOperationResponse;
+use packets::agent::spawn_reader::GuildTag;
 
-use super::model::{settle, ExchangeState};
+use super::model::{owner_line, settle, ExchangeState, TradeNames};
 use crate::plugins::error_text::Refusal;
+use crate::plugins::net::entities::{DisplayName, NetworkEntities};
+use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::Tables;
+use crate::plugins::textdata::{ClientUiStrings, Tables};
+
+/// The two who trade.
+#[derive(SystemParam)]
+pub struct Traders<'w, 's> {
+    entities: Res<'w, NetworkEntities>,
+    near: Query<'w, 's, (&'static DisplayName, Option<&'static GuildTag>)>,
+    own: Query<'w, 's, &'static DisplayName, With<Player>>,
+    roster: Res<'w, GuildRoster>,
+}
+
+impl Traders<'_, '_> {
+    /// Whose things lie in each pane, for a trade with `partner`.
+    fn names(&self, partner: u32, ui_strings: &ClientUiStrings) -> TradeNames {
+        let line = |name: Option<&DisplayName>, guild| {
+            name.map_or_else(String::new, |name| owner_line(&name.0, guild, ui_strings))
+        };
+        let own_guild = self.roster.data.as_ref().map(|guild| &*guild.name);
+        let there = self.entities.get(partner);
+        let there = there.and_then(|entity| self.near.get(entity).ok());
+        let partner_guild = there.and_then(|(_, tag)| tag).map(|tag| &*tag.name);
+        TradeNames {
+            own_line: line(self.own.single().ok(), own_guild),
+            partner_line: line(there.map(|(name, _)| name), partner_guild),
+        }
+    }
+}
 
 pub fn on_invite_response(
     mut reader: MessageReader<ExchangeInviteResponse>,
+    traders: Traders,
+    tables: Res<Tables>,
     mut state: ResMut<ExchangeState>,
     mut refusals: MessageWriter<Refusal>,
 ) {
     for msg in reader.read() {
-        refusals.write_batch(state.apply_invite_response(msg));
+        let names = |partner| traders.names(partner, &tables.ui_strings);
+        refusals.write_batch(state.apply_invite_response(msg, names));
     }
 }
 
 pub fn on_exchange_started(
     mut reader: MessageReader<ExchangeStarted>,
+    traders: Traders,
+    tables: Res<Tables>,
     mut state: ResMut<ExchangeState>,
 ) {
     for msg in reader.read() {
-        state.apply_started(msg);
+        state.apply_started(msg, |partner| traders.names(partner, &tables.ui_strings));
     }
 }
 
