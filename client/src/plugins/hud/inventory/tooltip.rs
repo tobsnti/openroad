@@ -508,6 +508,15 @@ fn tooltip_lines(
         | ItemTypeData::TradeGood { stack_count, .. } => {
             let max = row.max_stack().unwrap_or(*stack_count as u32);
             lines.push((format!("Stack: {stack_count} / {max}"), TEXT_COLOR));
+            if let ItemTypeData::Expendable {
+                assimilation_prob: Some(percent),
+                ..
+            } = item.data
+            {
+                let what = ui_strings.get_or("PARAM_ATTR_ASSIMILATION", "Attribute Assimilation");
+                let probability = ui_strings.get_or("UIIT_STT_PROBABILITY", "Probability");
+                lines.push((format!("{what} {probability}: {percent}%"), TEXT_COLOR));
+            }
         }
         ItemTypeData::MagicCube { elixir_count } => {
             lines.push((format!("Contains {elixir_count} elixirs"), TEXT_COLOR));
@@ -1036,6 +1045,35 @@ mod test {
         let (visibility, lines) = tooltip_state(&app, root);
         assert_eq!(visibility, Visibility::Inherited);
         assert!(lines > 0);
+    }
+
+    /// How often a stone changes a value that it is not for.
+    #[test]
+    fn a_stone_tells_how_likely_it_assimilates() {
+        let (mut app, root) = tooltip_app(None);
+        let mut columns = vec![String::from("0"); 161];
+        for (column, value) in [(9, 3), (10, 3), (11, 11), (12, 1)] {
+            columns[column] = value.to_string();
+        }
+        let stone = crate::assets::textdata::test_row(columns);
+        let items = crate::assets::textdata::itemdata::ItemData([(4, stone)].into());
+        let mut tables = app.world_mut().resource_mut::<Tables>();
+        tables.item_data = ClientItemData::from_data(items);
+        app.world_mut().resource_mut::<StorageHoveredItem>().0 = Some(InventoryItem {
+            slot: 0,
+            rent: RentInfo::default(),
+            ref_id: 4,
+            data: ItemTypeData::Expendable {
+                stack_count: 1,
+                assimilation_prob: Some(20),
+                mag_params: vec![],
+            },
+        });
+        app.update();
+        let world = app.world();
+        let mut lines = world.get::<Children>(root).unwrap()[..].iter();
+        let told = "Attribute Assimilation Probability: 20%";
+        assert!(lines.any(|line| world.get::<Text>(*line).unwrap().0 == told));
     }
 
     /// The panel stays up while the merchant tells all of a good that so far
