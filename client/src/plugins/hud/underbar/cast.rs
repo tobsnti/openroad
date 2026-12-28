@@ -30,6 +30,7 @@ use crate::plugins::cos::ActiveCosList;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::action::ActionOrder;
+use crate::plugins::hud::appearance_change::OTHER_LOOKS;
 use crate::plugins::hud::global_chat::GLOBAL_CHAT;
 use crate::plugins::hud::skill_window::model::SkillTreeRace;
 use crate::plugins::hud::skill_window::withdrawal::is_used_here;
@@ -285,7 +286,7 @@ pub fn dispatch_item_use(
             );
             continue;
         };
-        if is_used_here(row.code_name()) || type_ids == GLOBAL_CHAT {
+        if is_used_here(row.code_name()) || matches!(type_ids, GLOBAL_CHAT | OTHER_LOOKS) {
             continue;
         }
         let wait = uses.gate.waits.get(&type_ids);

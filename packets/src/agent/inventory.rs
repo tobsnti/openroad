@@ -665,7 +665,7 @@ pub enum ItemUseRequest {
         name: String,
     },
     /// The item that gives the character other looks (TID `3,3,13,9`): the characterdata row
-    /// of its new model, and its volume in the low half of a byte with its height in the high
+    /// of its new model, and its height in the low half of a byte with its volume in the high
     /// one, as the lobby makes one [F OpenVSRO, e404152d5].
     WithLooks {
         slot: u8,
