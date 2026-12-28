@@ -201,12 +201,7 @@ fn uid_of(world: &World, character: u32) -> Option<u32> {
 
 /// The id of the character in the store, and what its guild shows of it.
 fn known(c: &Character) -> (u32, Known) {
-    let who = Known {
-        name: c.name.clone(),
-        ref_id: c.ref_id,
-        level: c.level,
-    };
-    (c.id, who)
+    (c.id, Known::of(c))
 }
 
 /// The character with the id `id` as a member that is not in the game.
