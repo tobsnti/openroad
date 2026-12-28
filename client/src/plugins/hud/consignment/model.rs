@@ -21,6 +21,7 @@ use packets::agent::prelude::CharacterDataEnd;
 
 use crate::net::out::NetOut;
 use crate::plugins::error_text::Refusal;
+use crate::plugins::hud::market_search::{Inquiry, Search, Step};
 use crate::plugins::hud::npc_dialog::model::{NpcDialogState, OpenConsignment};
 use crate::plugins::hud::system_message::model::{format_template, SystemMessageLog};
 use crate::plugins::net::inventory::Inventory;
@@ -166,7 +167,8 @@ pub struct Consignment {
     pub waiting: Vec<ConsignmentOffer>,
     /// Goods that the merchant was asked to take, until it answers.
     leaving: Vec<ConsignmentOffer>,
-    pub search: Search,
+    /// What the player searches for, and what the merchant found of it.
+    pub search: Search<FoundGood>,
     /// All that there is to know of the goods that the player asked about, by their numbers.
     pub known: BTreeMap<u32, InventoryItem>,
     asked: bool,
@@ -331,77 +333,24 @@ impl Consignment {
     /// The merchant does not have this good any longer.
     fn remove(&mut self, id: u32) {
         self.own.retain(|good| good.id != id);
-        for page in self.search.found.values_mut() {
-            page.retain(|good| good.id != id);
-        }
+        self.search.retain(|good| good.id != id);
         self.chosen = self.chosen.filter(|chosen| *chosen != Which::Good(id));
     }
 }
 
-/// What the player searches for, and what the merchant found of it.
-#[derive(Default)]
-pub struct Search {
-    /// The kind and the grade to search for next.
-    wanted: Option<(u32, u8)>,
-    kind: u32,
-    /// The page that the next answer brings. An answer does not say which it is, so one is asked
-    /// for at a time.
-    asked: Option<u8>,
-    repeated: bool,
-    /// The page that shows, from 0.
-    pub page: u8,
-    pub pages: u8,
-    found: BTreeMap<u8, Vec<FoundGood>>,
-}
-
-impl Search {
-    pub fn look_for(&mut self, kind: u32, grade: u8) {
-        self.wanted = Some((kind, grade));
-    }
-
-    pub fn shown(&self) -> &[FoundGood] {
-        self.found.get(&self.page).map_or(&[], Vec::as_slice)
-    }
-
-    /// The question for a new search, or for the page that shows, if it is not there yet.
-    fn next_request(&mut self) -> Option<ConsignmentSearchRequest> {
-        if self.asked.is_some() {
-            return None;
-        }
-        let (step, grade) = match self.wanted.take() {
-            Some((kind, grade)) => {
-                let step = match self.repeated {
-                    true => consignment_search::AGAIN,
-                    false => consignment_search::FIRST,
-                };
-                *self = Self {
-                    kind,
-                    repeated: true,
-                    ..default()
-                };
-                (step, grade)
-            }
-            None if self.page < self.pages && !self.found.contains_key(&self.page) => {
-                (consignment_search::PAGE, 0)
-            }
-            None => return None,
-        };
-        self.asked = Some(self.page);
-        Some(ConsignmentSearchRequest {
-            step,
-            page: self.page,
-            kind: self.kind,
-            grade,
-            name: String::new(),
-        })
-    }
-
-    /// A page that the merchant refuses stays empty, or it would be asked for again and again.
-    fn answered(&mut self, pages: Option<u8>, goods: Vec<FoundGood>) {
-        if let Some(page) = self.asked.take() {
-            self.pages = pages.unwrap_or(self.pages);
-            self.found.insert(page, goods);
-        }
+/// The question for the merchant. One for another page does not name the grade again.
+fn search_request(next: Inquiry) -> ConsignmentSearchRequest {
+    let (step, grade) = match next.step {
+        Step::First => (consignment_search::FIRST, next.grade),
+        Step::Again => (consignment_search::AGAIN, next.grade),
+        Step::Page => (consignment_search::PAGE, 0),
+    };
+    ConsignmentSearchRequest {
+        step,
+        page: next.page,
+        kind: next.kind,
+        grade,
+        name: String::new(),
     }
 }
 
@@ -610,10 +559,10 @@ pub fn on_found(
 
 /// 0x750C, whenever the page that shows is not there yet.
 pub fn ask_for_goods(out: NetOut, mut state: ResMut<Consignment>) {
-    let next = state.bypass_change_detection().search.next_request();
-    if let Some(request) = next {
+    let next = state.bypass_change_detection().search.next_inquiry();
+    if let Some(next) = next {
         state.set_changed();
-        out.send(request);
+        out.send(search_request(next));
     }
 }
 
@@ -751,33 +700,19 @@ mod test {
     }
 
     #[test]
-    fn a_search_asks_for_one_page_at_a_time() {
-        let mut search = Search::default();
-        let asked = |search: &mut Search| {
-            let request = search.next_request()?;
-            Some((request.step, request.page, request.kind, request.grade))
+    fn a_question_for_another_page_does_not_name_the_grade() {
+        let asked = |step| {
+            let request = search_request(Inquiry {
+                step,
+                page: 1,
+                kind: 33,
+                grade: 7,
+            });
+            (request.step, request.page, request.kind, request.grade)
         };
-        assert_eq!(asked(&mut search), None);
-        search.look_for(33, 7);
-        assert_eq!(asked(&mut search), Some((1, 0, 33, 7)));
-        search.answered(Some(3), vec![found(1)]);
-        assert_eq!(search.shown(), [found(1)]);
-
-        // the player turns two pages before the first answer is here
-        search.page = 1;
-        assert_eq!(asked(&mut search), Some((3, 1, 33, 0)));
-        search.page = 2;
-        assert_eq!(asked(&mut search), None);
-        search.answered(Some(3), vec![found(2)]);
-        assert_eq!(asked(&mut search), Some((3, 2, 33, 0)));
-        search.answered(Some(3), vec![found(3)]);
-        assert_eq!(search.shown(), [found(3)]);
-
-        search.page = 1;
-        assert_eq!(asked(&mut search), None, "this page is here already");
-        search.look_for(34, 0);
-        assert_eq!(asked(&mut search), Some((2, 0, 34, 0)));
-        assert!(search.shown().is_empty());
+        assert_eq!(asked(Step::First), (1, 1, 33, 7));
+        assert_eq!(asked(Step::Again), (2, 1, 33, 7));
+        assert_eq!(asked(Step::Page), (3, 1, 33, 0));
     }
 
     #[test]
@@ -788,7 +723,7 @@ mod test {
             ..default()
         };
         state.search.look_for(3, 0);
-        state.search.next_request();
+        state.search.next_inquiry();
         state.search.answered(Some(1), vec![found(7)]);
         let mut questions = |page| {
             state.show(page);
@@ -811,23 +746,10 @@ mod test {
     }
 
     #[test]
-    fn a_refused_page_is_not_asked_for_again() {
-        let mut search = Search {
-            pages: 2,
-            page: 1,
-            ..default()
-        };
-        assert!(search.next_request().is_some());
-        search.answered(None, Vec::new());
-        assert_eq!(search.next_request(), None);
-        assert_eq!(search.pages, 2);
-    }
-
-    #[test]
     fn a_bought_good_leaves_the_page_and_the_choice() {
         let mut state = Consignment::default();
         state.search.look_for(33, 0);
-        state.search.next_request();
+        state.search.next_inquiry();
         state.search.answered(Some(1), vec![found(1), found(2)]);
         state.chosen = Some(Which::Good(1));
         assert_eq!(state.chosen_line().map(|line| line.price), Some(300));
