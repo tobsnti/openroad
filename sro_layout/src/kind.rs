@@ -3,8 +3,8 @@
 //! Idea: ONE table from class name to building block, here and not in
 //! `sro_ui`, so that tools read the mapping the renderer uses. Each widget
 //! group of PLAN M3.2d brings its rows; a class without a row is drawn as
-//! image and text, as before. `.2dt` classes (`CNIF…`) come with spike P9
-//! (§6.3.5).
+//! image and text, as before. A `.2dt` class (`CNIF…`) has the row of its
+//! resinfo class; what else a `.2dt` needs comes with spike P9 (§6.3.5).
 
 /// A building block of the renderer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,10 +32,27 @@ pub const CLASS_KIND: &[(&str, Kind)] = &[
     ("CIFRadioButton", Kind::Radio),
 ];
 
-/// The building block of `class`, if a widget group has given it one.
+/// The building block of `class`, if a widget group has given it one. A
+/// `.2dt` has the class of the later generation in its place, `CNIFButton`
+/// for `CIFButton`: it takes the row of that class.
 pub fn kind_of(class: &str) -> Option<Kind> {
+    let resinfo = class.strip_prefix("CN").map(|rest| format!("C{rest}"));
+    let class = resinfo.as_deref().unwrap_or(class);
     CLASS_KIND
         .iter()
         .find(|(name, _)| *name == class)
         .map(|&(_, kind)| kind)
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn a_2dt_class_takes_the_row_of_its_resinfo_class() {
+        assert_eq!(kind_of("CIFButton"), Some(Kind::Button));
+        assert_eq!(kind_of("CNIFButton"), Some(Kind::Button));
+        assert_eq!(kind_of("CNIFCheckBox"), Some(Kind::Check));
+        assert_eq!(kind_of("CIFStatic"), None);
+    }
 }
