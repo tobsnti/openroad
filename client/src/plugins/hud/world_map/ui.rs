@@ -19,6 +19,7 @@ use bevy::prelude::*;
 use bevy::ui::UiTransform;
 use bevy::ui_widgets::{Activate, Button};
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::textdata::worldmap::{
     dungeon_du, DungeonMapDef, MapDef, PoiKind, DU_PER_REGION,
 };
@@ -64,10 +65,9 @@ const ARROW_SIZE: f32 = 16.0;
 const WORLD_BTN_DDJ: &str = "media://interface/worldmap/wmap_button_world";
 const FOLLOW_BTN_DDJ: &str = "media://interface/ifcommon/com_mid_button";
 
-/// Marker labels — the player's party and the teleporter sign strip — are not
-/// `worldmap_localinfo` rows, so they have no colour column to read. They keep
-/// a single tone until their own source is found; the icons' `0,0,0` is not it.
-const MARKER_LABEL_COLOR: Color = Color::srgb_u8(235, 225, 190);
+/// The ground behind the name of a marker: a quarter black, under white words
+/// in font 0. [F OpenVSRO, e404152d5: the labels of the map's party members]
+const MARKER_LABEL_GROUND: Color = Color::srgba(0.0, 0.0, 0.0, 0.25);
 
 /// `wmap_sign_location.ddj` is not one sign: it is a 432x36 strip of twelve
 /// 36x36 frames. Drawn whole into the 16x16 marker box it collapses into a
@@ -233,10 +233,16 @@ pub fn sync_world_map_window(
         .entity(window.expect_close_button())
         .observe(on_close_button);
 
-    let text_font = |size: f32| TextFont {
-        font: fonts.two.clone().into(),
-        font_size: FontSize::Px(text_px(size, s)),
-        ..default()
+    let button_label = || {
+        (
+            TextFont {
+                font: fonts.two.clone().into(),
+                font_size: FontSize::Px(text_px(font_index_px(1), s)),
+                ..default()
+            },
+            TextLayout::no_wrap(),
+            Pickable::IGNORE,
+        )
     };
     let canvas_size = match (dungeon, map) {
         (Some((_, def)), _) => Vec2::new(def.logical_w, def.logical_h) * s,
@@ -273,16 +279,7 @@ pub fn sync_world_map_window(
                             (None, Some(map)) => {
                                 let k = map.px_per_du();
                                 spawn_map_images(canvas, map, k, s, &asset_server);
-                                spawn_pois(
-                                    canvas,
-                                    table,
-                                    map,
-                                    s,
-                                    &names,
-                                    &ui_strings,
-                                    &asset_server,
-                                    &text_font,
-                                );
+                                spawn_pois(canvas, table, map, s, &names, &fonts, &asset_server);
 
                                 // marker layer (party/academy plug in later)
                                 for marker in &markers.0 {
@@ -335,17 +332,12 @@ pub fn sync_world_map_window(
                                             // window's periodic rebuild.
                                             sign.spawn((
                                                 WmMarkerLabel,
-                                                Text::new(marker.name.clone()),
-                                                text_font(7.0),
-                                                TextColor(MARKER_LABEL_COLOR),
-                                                Node {
-                                                    position_type: PositionType::Absolute,
-                                                    left: Val::Px(0.0),
-                                                    top: Val::Px(-9.0 * s),
-                                                    ..default()
-                                                },
                                                 Visibility::Hidden,
-                                                Pickable::IGNORE,
+                                                name_anchor(Vec2::new(8.0, -14.0) * s),
+                                            ))
+                                            .with_child((
+                                                name_text(&fonts, &marker.name, FontWeight::NORMAL),
+                                                BackgroundColor(MARKER_LABEL_GROUND),
                                             ));
                                         });
                                 }
@@ -396,7 +388,7 @@ pub fn sync_world_map_window(
                             },
                             Button,
                             Hovered::default(),
-                            abs_node((4.0 + index as f32 * 34.0, CONTENT_H - 22.0, 30.0, 20.0), s),
+                            label_box((4.0 + index as f32 * 34.0, CONTENT_H - 22.0, 30.0, 20.0)),
                             ImageNode {
                                 image: if selected {
                                     button_style.press.clone()
@@ -412,20 +404,12 @@ pub fn sync_world_map_window(
                         .with_children(|button| {
                             button.spawn((
                                 Text::new(floor_label(def)),
-                                text_font(7.0),
                                 TextColor(if selected {
                                     Color::WHITE
                                 } else {
                                     Color::srgb(0.8, 0.8, 0.8)
                                 }),
-                                TextLayout::justify(Justify::Center),
-                                Node {
-                                    position_type: PositionType::Absolute,
-                                    top: Val::Px(5.0 * s),
-                                    width: Val::Percent(100.0),
-                                    ..default()
-                                },
-                                Pickable::IGNORE,
+                                button_label(),
                             ));
                         });
                 }
@@ -444,7 +428,7 @@ pub fn sync_world_map_window(
             .spawn((
                 Button,
                 Hovered::default(),
-                abs_node(AUTO_MOVE_BTN_RECT, s),
+                label_box(AUTO_MOVE_BTN_RECT),
                 ImageNode {
                     image: follow_style.normal.clone(),
                     image_mode: NodeImageMode::Stretch,
@@ -456,17 +440,10 @@ pub fn sync_world_map_window(
             .with_children(|button| {
                 button.spawn((
                     WmFollowLabel,
+                    // the original's 12 would not fit: our font is wider
                     Text::new(follow_label(&ui_strings, follow.0)),
-                    text_font(7.0),
                     TextColor(Color::srgb(0.92, 0.92, 0.92)),
-                    TextLayout::justify(Justify::Center),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        top: Val::Px(5.0 * s),
-                        width: Val::Percent(100.0),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
+                    button_label(),
                 ));
             });
     });
@@ -613,39 +590,80 @@ fn spawn_dungeon_map_images(
     }
 }
 
-/// The localinfo POIs of the current map.
-#[allow(clippy::too_many_arguments)]
+/// The box of a button whose label stands in its middle.
+fn label_box(rect: (f32, f32, f32, f32)) -> Node {
+    Node {
+        justify_content: JustifyContent::Center,
+        align_items: AlignItems::Center,
+        ..abs_node(rect, hud_scale())
+    }
+}
+
+/// The point of the map a name hangs from by the middle of its upper edge.
+/// The point is 0 wide, so that the name stands over on both sides alike.
+fn name_anchor(point: Vec2) -> impl Bundle {
+    let node = Node {
+        position_type: PositionType::Absolute,
+        left: Val::Px(point.x),
+        top: Val::Px(point.y),
+        width: Val::ZERO,
+        justify_content: JustifyContent::Center,
+        ..default()
+    };
+    (node, Pickable::IGNORE)
+}
+
+fn name_text(fonts: &FontAssets, name: &str, weight: FontWeight) -> impl Bundle {
+    (
+        Text::new(name),
+        TextFont {
+            font: fonts.two.clone().into(),
+            font_size: FontSize::Px(text_px(font_index_px(0), hud_scale())),
+            weight,
+            ..default()
+        },
+        TextLayout::no_wrap(),
+        Pickable::IGNORE,
+    )
+}
+
+/// The localinfo POIs of the current map: all pictures, and the names over
+/// them. The name of a capital belongs on the plate at the foot of its button.
 fn spawn_pois(
     canvas: &mut ChildSpawnerCommands,
     table: &crate::assets::textdata::worldmap::WorldMapTable,
     map: &MapDef,
     s: f32,
     names: &ClientTextNames,
-    ui_strings: &ClientUiStrings,
+    fonts: &FontAssets,
     asset_server: &AssetServer,
-    text_font: &dyn Fn(f32) -> TextFont,
 ) {
-    for poi in table.pois_for(map.id) {
+    let (labels, icons): (Vec<_>, Vec<_>) = table
+        .pois_for(map.id)
+        .partition(|poi| matches!(poi.kind, PoiKind::Label(_)));
+    for poi in icons.into_iter().chain(labels) {
         let px = poi.map_px(map) * s;
         match &poi.kind {
             PoiKind::Label(key) => {
                 let Some(name) = names.name(key) else {
                     continue;
                 };
-                // anchored at the data point (vanilla draws from it, not
-                // centered)
-                canvas.spawn((
-                    Text::new(name.to_string()),
-                    text_font(7.0),
-                    TextColor(Color::srgb_u8(poi.color[0], poi.color[1], poi.color[2])),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: Val::Px(px.x),
-                        top: Val::Px(px.y),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ));
+                let [r, g, b] = poi.color;
+                let weight = if poi.bold {
+                    FontWeight::BOLD
+                } else {
+                    FontWeight::NORMAL
+                };
+                canvas.spawn(name_anchor(px)).with_children(|anchor| {
+                    let mut text = anchor.spawn(name_text(fonts, name, weight));
+                    text.insert(TextColor(Color::srgb_u8(r, g, b)));
+                    if poi.shadow {
+                        text.insert(TextShadow {
+                            offset: Vec2::ONE,
+                            color: Color::BLACK,
+                        });
+                    }
+                });
             }
             PoiKind::Icon(path) => {
                 let (w, h) = if poi.w > 0.0 {
@@ -677,31 +695,6 @@ fn spawn_pois(
                             image,
                         ))
                         .observe(on_city_button);
-                    // the city art's lower ~30% is an empty name plate —
-                    // the display name renders inside it
-                    let city_name = table.map(link_map).and_then(|city| {
-                        if city.name_key.starts_with("SN_") {
-                            names.name(&city.name_key)
-                        } else {
-                            ui_strings.get(&city.name_key)
-                        }
-                    });
-                    if let Some(city_name) = city_name {
-                        canvas.spawn((
-                            Text::new(city_name.to_string()),
-                            text_font(7.0),
-                            TextColor(Color::srgb(0.2, 0.15, 0.08)),
-                            TextLayout::justify(Justify::Center),
-                            Node {
-                                position_type: PositionType::Absolute,
-                                left: Val::Px(px.x),
-                                top: Val::Px(px.y + h * 0.72 * s),
-                                width: Val::Px(w * s),
-                                ..default()
-                            },
-                            Pickable::IGNORE,
-                        ));
-                    }
                 } else {
                     canvas.spawn((node, image, Pickable::IGNORE));
                 }
