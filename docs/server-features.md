@@ -354,7 +354,9 @@ A module that keeps a character in the game says so with `r.bars_logout(barred)`
 code its logout is refused with, as the capes and the job suits do in a fight. One that keeps it
 from a place says so with `r.bars_gate(barred)`: no teleporter sends it to that teleport point
 (`server/src/features/jobs/den.rs`). One that keeps it from changing the suit of its job says so
-with `r.bars_suit(barred)`, as a party does (`server/src/features/party/mod.rs`).
+with `r.bars_suit(barred)`, as a party does (`server/src/features/party/mod.rs`). What the user's
+data asks of who goes there (`LinkRestriction`: a level, an item, no suit, no transport) comes on
+top, and is checked in `server/src/features/travel/teleport.rs`.
 
 ### The structures of a fortress
 
@@ -685,6 +687,23 @@ another layer is nowhere near, though it may stand at the same coordinates.
   comes back after a logout, a crash or a restart. Whoever remembers a place of a character
   for later takes this one.
 
+### The copies of a world
+
+`server/src/features/travel/copies.rs` opens and ends copies of the worlds that the user's data
+has (`server/src/gameworld.rs`, [shard-export.md](shard-export.md)). A module that needs one uses
+these functions through `travel/api.rs`:
+
+- `open(world, id, lasts, lasts_empty)` opens the next free copy and gives its layer, or nothing
+  if as many are open as there may be. Both times are in milliseconds. A dungeon has them in its
+  row, `refdata().worlds[&id]`; an arena or a quest brings its own.
+- `has_room(world, layer)` says whether one more character may go in, and `way_in(world, layer)`
+  where it comes in.
+- `close(world, layer)` ends a copy before its time is up.
+
+When its time is up, everybody in a copy goes back to where it was, and then the copy is gone with
+its monsters, its NPCs and what lies on its ground. A module that keeps something for each copy
+sets it up in `r.on_open(hook)` and drops it in `r.on_close(hook)`; both get the layer.
+
 ## Calling characters to a place
 
 A scroll that calls others to its user belongs to the feature that knows whom it calls, such as
@@ -714,6 +733,9 @@ r.item_use((3, 3, 1, 1), may, used);
   functions get the number that the client names, a slot or a unique id, whatever there is with
   it: what makes the rent of a pet longer names the item that calls the pet, a potion for a pet
   the pet itself.
+- An item for which the player also chooses or writes something is registered with
+  `r.item_with`. Both functions get the whole request then: the words for all players are in it
+  (`server/src/features/chat/global.rs`).
 - Every kind has one module. An item of a kind that no module has cannot be used. Return
   scrolls do not go this way: they start working before the answer.
 - The dead use no item but the scroll that raises them (3, 3, 13, 6), which `combat` has

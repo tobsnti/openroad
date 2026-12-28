@@ -17,7 +17,8 @@
 //! A player's guild stands over the name. For the others it is the
 //! [`GuildTag`] on them, for the own character the [`GuildRoster`]. Over both
 //! stands the title of an open stall ([`StallOwner`]), which stays when the names
-//! are switched off [F OpenVSRO, e404152d5].
+//! are switched off [F OpenVSRO, e404152d5]. A beginner has a sprout left of its name
+//! ([`NameFlags`]).
 
 use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::ecs::system::SystemParam;
@@ -42,6 +43,7 @@ use crate::plugins::net::entities::{
     DisplayName, DropRarity, RemoteEntity, SealDrop, UniqueMonster,
 };
 use crate::plugins::net::guild::GuildRoster;
+use crate::plugins::net::name_flags::NameFlags;
 use crate::plugins::net::stall::StallOwner;
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_VIEW_DROP_ITEM;
@@ -134,6 +136,10 @@ const FONT_SIZE: f32 = 13.0;
 /// How far a line over the name stands over the one below it, which is what the
 /// original has for the guild [F OpenVSRO, e404152d5].
 const LINE_RISE: f32 = 20.0;
+/// The sprout of a beginner, 16x16, and how far left of the name it begins
+/// [F OpenVSRO, e404152d5].
+const SPROUT_DDJ: &str = "media://icon/etc/icon_rudiment.ddj";
+const SPROUT_LEFT: f32 = -20.0;
 
 /// `SROptionSet` display toggles that gate the plates (docs/formats/sroptionset.md,
 /// `UIIT_STT_*_SIGN`): own name, other players, monsters, NPCs — and the guild
@@ -155,6 +161,7 @@ pub struct Nameplate {
     anchor: Entity,
     /// The texts over the name, the lowest first.
     above: [Entity; 2],
+    sprout: Entity,
 }
 
 /// A text of a plate over the name. It is a text of its own because it has its
@@ -166,6 +173,10 @@ pub struct NameplateAbove;
 /// name.
 #[derive(Component)]
 pub struct NameplateSubLines;
+
+/// The sprout of a beginner on a plate, hidden for everybody else.
+#[derive(Component)]
+pub struct NameplateSprout;
 
 /// What a slot shows this frame.
 struct Label {
@@ -184,6 +195,7 @@ struct Label {
     below: String,
     /// The lines over the name, the lowest first: [`guild_line`], [`stall_line`].
     above: Vec<(String, Color)>,
+    beginner: bool,
 }
 
 /// Whether a display toggle is on. Ids we have never been told about default to
@@ -232,6 +244,7 @@ pub struct NameplateLines<'w, 's> {
             Without<NameplateSubLines>,
         ),
     >,
+    sprouts: Query<'w, 's, &'static mut Visibility, (With<NameplateSprout>, Without<Nameplate>)>,
 }
 
 impl NameplateLines<'_, '_> {
@@ -260,6 +273,16 @@ impl NameplateLines<'_, '_> {
                 text.0 = line;
             }
             text_color.set_if_neq(TextColor(color));
+        }
+    }
+
+    fn show_sprout(&mut self, sprout: Entity, beginner: bool) {
+        if let Ok(mut visibility) = self.sprouts.get_mut(sprout) {
+            visibility.set_if_neq(if beginner {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            });
         }
     }
 }
@@ -371,6 +394,7 @@ fn mark_color(colors: &NameplateColors, mark: Mark) -> Color {
 pub fn spawn_nameplate_pool(
     mut commands: Commands,
     fonts: Res<FontAssets>,
+    asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
 ) {
     let Some(camera) = cam_query.iter().next() else {
@@ -409,12 +433,25 @@ pub fn spawn_nameplate_pool(
             );
             commands.spawn(text).id()
         });
+        let sprout = (
+            NameplateSprout,
+            ImageNode::new(asset_server.load(SPROUT_DDJ)),
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(SPROUT_LEFT),
+                ..default()
+            },
+            Visibility::Hidden,
+            Pickable::IGNORE,
+        );
+        let sprout = commands.spawn(sprout).id();
         let name = commands
             .spawn((
                 Nameplate {
                     of: None,
                     anchor,
                     above,
+                    sprout,
                 },
                 Text::default(),
                 font.clone(),
@@ -425,6 +462,10 @@ pub fn spawn_nameplate_pool(
             ))
             // filled per frame, and blanked for who has none
             .with_child((NameplateSubLines, TextSpan::default(), font.clone()))
+            .id();
+        let name = commands
+            .spawn((Node::default(), Pickable::IGNORE))
+            .add_children(&[name, sprout])
             .id();
         commands
             .spawn((
@@ -473,6 +514,7 @@ pub fn update_nameplates(
         Option<&CosOwner>,
         Option<&DropRarity>,
         Has<SealDrop>,
+        Option<&NameFlags>,
     )>,
     local: Query<
         (
@@ -481,6 +523,7 @@ pub fn update_nameplates(
             &DisplayName,
             Option<&StallOwner>,
             Option<&Marked>,
+            Option<&NameFlags>,
         ),
         With<Player>,
     >,
@@ -594,8 +637,11 @@ pub fn update_nameplates(
         guild.into_iter().chain(stall).collect()
     };
 
+    let is_beginner = |flags: Option<&NameFlags>| flags.is_some_and(|flags| flags.beginner());
     let mut labels: Vec<Label> = Vec::new();
-    for (entity, head, name, kind, unique, guild, stall, cos_owner, drop, seal) in remotes.iter() {
+    for (entity, head, name, kind, unique, guild, stall, cos_owner, drop, seal, flags) in
+        remotes.iter()
+    {
         if Some(entity) == ridden {
             continue;
         }
@@ -634,12 +680,14 @@ pub fn update_nameplates(
             underlined: underlined(entity),
             below,
             above,
+            beginner: shows_name && is_beginner(flags),
         });
     }
     // our own character's plate (never a hover target)
-    if let Ok((entity, head, name, stall, marked)) = local.single() {
+    if let Ok((entity, head, name, stall, marked, flags)) = local.single() {
         let above = lines_above(input.roster.tag(&name.0).as_ref(), stall);
-        let name = if toggle_on(&options, OPT_OWN_NAME) {
+        let shows_name = toggle_on(&options, OPT_OWN_NAME);
+        let name = if shows_name {
             name.0.clone()
         } else {
             String::new()
@@ -657,6 +705,7 @@ pub fn update_nameplates(
                 underlined: false,
                 below: String::new(),
                 above,
+                beginner: shows_name && is_beginner(flags),
             });
         }
     }
@@ -690,6 +739,7 @@ pub fn update_nameplates(
             // a freed slot must not keep what else the previous entity had
             lines.show_below(slot, String::new(), Color::WHITE);
             lines.show_above(plate.above, Vec::new());
+            lines.show_sprout(plate.sprout, false);
             continue;
         };
         if let Ok((mut transform, mut z)) = roots.get_mut(plate.anchor) {
@@ -737,6 +787,7 @@ pub fn update_nameplates(
         // same size and colour as the name (§9-U4)
         lines.show_below(slot, label.below, label.color);
         lines.show_above(plate.above, label.above);
+        lines.show_sprout(plate.sprout, label.beginner);
     }
 }
 
@@ -778,6 +829,7 @@ mod tests {
     use bevy::math::proj;
     use bevy::time::TimeUpdateStrategy;
     use packets::agent::guild_union::UnionData;
+    use packets::agent::prelude::NAME_FLAG_BEGINNER;
 
     use super::*;
     use crate::plugins::config::nameplates::NameplateSettings;
@@ -1079,6 +1131,42 @@ mod tests {
         app.world_mut().entity_mut(own).remove::<StallOwner>();
         app.update();
         assert_eq!(plates(&mut app), [(String::new(), [elixirs, none])]);
+    }
+
+    /// The names on screen with a sprout by them.
+    fn sprouts(app: &mut App) -> Vec<String> {
+        let mut shown = names(app);
+        let world = app.world();
+        shown.retain(|_, slot| {
+            let sprout = world.get::<Nameplate>(*slot).expect("a plate").sprout;
+            world.get::<Visibility>(sprout) == Some(&Visibility::Inherited)
+        });
+        shown.into_keys().collect()
+    }
+
+    #[test]
+    fn a_beginner_has_a_sprout_by_its_name() {
+        let mut app = app();
+        let beginner = NameFlags(NAME_FLAG_BEGINNER);
+        let other = stand(&mut app, "other", 100);
+        app.world_mut().entity_mut(other).insert(beginner);
+        stand(&mut app, "veteran", 110);
+        let at = GlobalTransform::from_translation(Vec3::NEG_Z * 150.0);
+        let stall = StallOwner {
+            title: "Bows".to_owned(),
+            decoration_id: 0,
+        };
+        let own = (Player, DisplayName("own".into()), at, stall, beginner);
+        app.world_mut().spawn(own);
+        app.update();
+        assert_eq!(sprouts(&mut app), ["other", "own"]);
+
+        // the other one took its mark off, and of the own plate only the stall is left
+        app.world_mut().entity_mut(other).insert(NameFlags(0));
+        let mut options = app.world_mut().resource_mut::<GameOptions>();
+        options.gameplay.toggles.insert(OPT_OWN_NAME, false);
+        app.update();
+        assert!(sprouts(&mut app).is_empty());
     }
 
     #[test]

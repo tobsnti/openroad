@@ -25,7 +25,7 @@ use bytes::Bytes;
 use packets::agent::character_data::{InventoryItem, ParsedCharacterInfo};
 use packets::agent::entity_spawn::SpawnedEntity;
 use packets::agent::ingame::CharacterDied;
-use packets::agent::inventory::InventoryMoveRequest;
+use packets::agent::inventory::{InventoryMoveRequest, ItemUseRequest};
 use packets::agent::murder::Mark;
 use packets::identity;
 use packets::judge::{decode_exact, decode_exact_as};
@@ -38,6 +38,7 @@ pub(crate) use state::States;
 
 use crate::boosts::Boosts;
 use crate::filter::{Answer, Filter};
+use crate::layer::Layer;
 use crate::persist::rows::Rows;
 use crate::persist::{Migrations, Persist};
 use crate::store::{AccountId, Character, Item, Position, Store};
@@ -58,6 +59,8 @@ pub struct Registrar {
     handlers: BTreeMap<(u16, Option<u8>), Box<Run>>,
     timers: Vec<(Stage, Timer)>,
     starts: Vec<fn(&mut World)>,
+    opens: Vec<fn(&mut World, Layer)>,
+    closes: Vec<fn(&mut World, Layer)>,
     enters: Vec<Hook>,
     leaves: Vec<Hook>,
     interrupts: Vec<Hook>,
@@ -66,7 +69,7 @@ pub struct Registrar {
     hurts: Vec<fn(&mut World, u32, u32, u32)>,
     heals: Vec<fn(&mut World, u32, u32, u32)>,
     kills: Vec<fn(&mut World, u32, u32)>,
-    deaths: Vec<fn(&mut World, u32, u32, u8)>,
+    deaths: Vec<fn(&mut World, Death)>,
     strikes: Vec<fn(&mut World, u32, u32)>,
     companion_deaths: Vec<fn(&mut World, u32, u32)>,
     earns: Vec<fn(&mut World, u32, u32)>,
@@ -205,6 +208,18 @@ pub(crate) enum Assault {
     Barred(u16),
 }
 
+/// A blow killed a character ([`Registrar::on_death`]).
+#[derive(Clone, Copy)]
+pub struct Death {
+    pub uid: u32,
+    /// The monster or the character that struck it. A companion counts for its owner.
+    pub by: u32,
+    /// What it died of ([`CharacterDied::death_cause`]).
+    pub cause: u8,
+    /// The level it died with. By now it may have lost that one.
+    pub level: u8,
+}
+
 /// What a character has done to others that were no foes of its ([`Registrar::guilt`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Guilt {
@@ -248,6 +263,11 @@ pub(crate) enum ItemUse {
     On {
         may: fn(&World, u32, u32, u32) -> Result<(), u16>,
         used: fn(&mut World, u32, u32, u32),
+    },
+    /// The request says more than which item it is ([`Registrar::item_with`]).
+    With {
+        may: fn(&World, u32, &ItemUseRequest) -> Result<(), u16>,
+        used: fn(&mut World, u32, ItemUseRequest),
     },
 }
 
@@ -445,6 +465,18 @@ impl Registrar {
         self.starts.push(hook);
     }
 
+    /// Calls `hook` with the layer of a copy of a world that opens. It has its NPCs, and
+    /// nobody is in it yet.
+    pub fn on_open(&mut self, hook: fn(&mut World, Layer)) {
+        self.opens.push(hook);
+    }
+
+    /// Calls `hook` with the layer of a copy of a world that closes. Nobody is in it any
+    /// more; its NPCs and what lies on its ground go after the hooks.
+    pub fn on_close(&mut self, hook: fn(&mut World, Layer)) {
+        self.closes.push(hook);
+    }
+
     /// Calls `hook` with the unique id of a character that comes into the game,
     /// at its login and after every teleport. Its client has loaded the world
     /// (0x3012), was sent its values and what stands around it, and gets what
@@ -512,13 +544,10 @@ impl Registrar {
         self.kills.push(hook);
     }
 
-    /// Calls `hook` with the unique id of a character that a blow killed, that of the
-    /// monster or the character that struck it, whose companion counts for it, and
-    /// what it died of
-    /// ([`CharacterDied::death_cause`]). The
-    /// admin's `kill` is no blow. The dead is still in the world, and who sees it was
-    /// told that it died. No order is promised between the hooks.
-    pub fn on_death(&mut self, hook: fn(&mut World, uid: u32, by: u32, cause: u8)) {
+    /// Calls `hook` when a blow killed a character. The admin's `kill` is no blow. The dead
+    /// is still in the world, and who sees it was told that it died. No order is promised
+    /// between the hooks.
+    pub fn on_death(&mut self, hook: fn(&mut World, Death)) {
         self.deaths.push(hook);
     }
 
@@ -822,6 +851,17 @@ impl Registrar {
         self.add_item_use(kind, ItemUse::On { may, used });
     }
 
+    /// As [`Registrar::item_use`], for an item whose request brings what the player chose or
+    /// wrote, such as the words for all players: `may` and `used` are given the request.
+    pub fn item_with(
+        &mut self,
+        kind: (u32, u32, u32, u32),
+        may: fn(&World, uid: u32, request: &ItemUseRequest) -> Result<(), u16>,
+        used: fn(&mut World, uid: u32, request: ItemUseRequest),
+    ) {
+        self.add_item_use(kind, ItemUse::With { may, used });
+    }
+
     fn add_item_use(&mut self, kind: (u32, u32, u32, u32), item_use: ItemUse) {
         let other = self.item_uses.insert(kind, item_use);
         assert!(other.is_none(), "two modules use the items {kind:?}");
@@ -972,6 +1012,20 @@ impl World {
         }
     }
 
+    /// Tells the modules that the copy `layer` opens ([`Registrar::on_open`]).
+    pub(crate) fn opened(&mut self, layer: Layer) {
+        for hook in &self.registrar().opens {
+            hook(self, layer);
+        }
+    }
+
+    /// Tells the modules that the copy `layer` closes ([`Registrar::on_close`]).
+    pub(crate) fn closed(&mut self, layer: Layer) {
+        for hook in &self.registrar().closes {
+            hook(self, layer);
+        }
+    }
+
     /// Tells the modules that the character `uid` has come into the game
     /// ([`Registrar::on_enter`]).
     pub(crate) fn entered(&mut self, uid: u32) {
@@ -1042,11 +1096,10 @@ impl World {
         boosts.iter().map(|of| of(self, uid)).sum()
     }
 
-    /// Tells the modules that a blow of `by` killed the character `uid`
-    /// ([`Registrar::on_death`]).
-    pub(crate) fn died(&mut self, uid: u32, by: u32, cause: u8) {
+    /// Tells the modules of a `death` by a blow ([`Registrar::on_death`]).
+    pub(crate) fn died(&mut self, death: Death) {
         for hook in &self.registrar().deaths {
-            hook(self, uid, by, cause);
+            hook(self, death);
         }
     }
 
