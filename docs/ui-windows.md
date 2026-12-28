@@ -43,7 +43,7 @@ impl WindowSpec for TradeWindow {
 
     fn bind(z: &Trade, b: &mut Bind) {
         b.text("GDR_EXCHANGE_USER_NAME", &z.partner);
-        b.text("GDR_EXCHANGE_STATIC_MYGOLD", z.my_gold.to_string());
+        b.text("GDR_EXCHANGE_STATIC_MYMONEY", z.my_gold.to_string());
     }
 }
 

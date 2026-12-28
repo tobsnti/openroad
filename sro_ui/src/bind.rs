@@ -250,8 +250,8 @@ mod tests {
 
         fn bind(z: &Trade, b: &mut Bind) {
             b.text("GDR_EXCHANGE_USER_NAME", &z.partner);
-            b.text("GDR_EXCHANGE_STATIC_MYGOLD", z.my_gold.to_string());
-            b.text("GDR_EXCHANGE_STATIC_OTHERGOLD", z.other_gold.to_string());
+            b.text("GDR_EXCHANGE_STATIC_MYMONEY", z.my_gold.to_string());
+            b.text("GDR_EXCHANGE_STATIC_OTHERMONEY", z.other_gold.to_string());
             for (lattice, items) in [
                 ("GDR_EXCHANGE_LAT_MY", &z.mine),
                 ("GDR_EXCHANGE_LAT_OTHER", &z.theirs),
@@ -287,8 +287,8 @@ mod tests {
             b.ops(),
             [
                 ctl("GDR_EXCHANGE_USER_NAME", Op::Text(String::new())),
-                ctl("GDR_EXCHANGE_STATIC_MYGOLD", Op::Text("0".into())),
-                ctl("GDR_EXCHANGE_STATIC_OTHERGOLD", Op::Text("0".into())),
+                ctl("GDR_EXCHANGE_STATIC_MYMONEY", Op::Text("0".into())),
+                ctl("GDR_EXCHANGE_STATIC_OTHERMONEY", Op::Text("0".into())),
                 ctl("GDR_EXCHANGE_BUTTON_MONEYBTN", Op::Enabled(true)),
                 ctl("GDR_EXCHANGE_BUTTON_EXCHANGE", Op::Enabled(true)),
             ]
