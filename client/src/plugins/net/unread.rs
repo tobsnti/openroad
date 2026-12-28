@@ -47,6 +47,9 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0x30E6, "JobProgressUpdate"),
     (0xB0E5, "JobRewardResponse"),
     (0xB05E, "SiegeResponse"),
+    (0xB05D, "SiegeReturnResponse"),
+    (0xB0FF, "SiegeAuthorityUpdateAck"),
+    (0x3103, "SiegeAuthorityUpdate"),
     // The client slows a body by the mask of its ailments in 0x3057.
     (0x3200, "EntityHwanSpeedUpdate"),
 ];

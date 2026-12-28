@@ -373,6 +373,8 @@ packets! {
     0x385F => SiegeUpdate { s2c },
     0x705E => SiegeRequest { c2s, rate: Rare },
     0xB05E => SiegeResponse { s2c },
+    0x705D => SiegeReturnRequest { c2s, rate: Action },
+    0xB05D => SiegeReturnResponse { s2c },
 
     // Invites (docs/net-invite-0x3080.md). The four funnel requests all carry a
     // bare target uid; the server raises the 0x3080 popup on that target. It
@@ -650,6 +652,8 @@ packets! {
     0x3109 => GuildWarInfo { s2c },
     0x30EF => GuildRelationUpdate { s2c },
     0x70FF => SiegeAuthorityUpdateRequest { c2s, rate: Rare },
+    0xB0FF => SiegeAuthorityUpdateAck { s2c },
+    0x3103 => SiegeAuthorityUpdate { s2c },
     0x7110 => GuildWarStartRequest {
         both, evidence: "built and read by the original client", rate: Rare
     },

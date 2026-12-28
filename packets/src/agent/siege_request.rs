@@ -1,14 +1,17 @@
-//! What a player asks of a fortress, and what it answers (`0x705E`, `0xB05E`).
+//! What a player asks of a fortress, and what it answers (`0x705E`, `0xB05E`), and the way back to
+//! it (`0x705D`, `0xB05D`).
 //!
 //! Idea: one request carries all that the windows of a fortress do: the tax, the helpers, the
 //! application for the war, the structures, the forge and the trainer, the gate, the greeting,
 //! the blessing and the cave. It is a `u32` target, a `u8` kind and the fields of that kind. The
 //! answer says the kind again, then 1 and the fields of the kind, or 2 and an error code. The
 //! answers that follow a database job have the fields that the job writes. All of it is as
-//! [F OpenVSRO, e404152d5] reads and writes it, server and client; no capture has one.
+//! [F OpenVSRO, e404152d5] reads and writes it, server and client; no capture has one. The way
+//! back has the request of a probe of ours and a refusal of vSRO [V capture, peer vSRO].
 
 use std::io::Read;
 
+use crate::agent::guild::guild_op_ack;
 use crate::agent::guild_leadership::GuildGpHistoryEntry;
 use crate::agent::inventory::LastByte;
 use crate::Message;
@@ -417,6 +420,19 @@ impl From<SiegeResponse> for Bytes {
     }
 }
 
+/// 0x705D — client → server: go to the fortress that the guild holds.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct SiegeReturnRequest {
+    pub fortress_id: u32,
+}
+
+guild_op_ack! {
+    /// 0xB05D — server → client: the refusal of a [`SiegeReturnRequest`]. The server of the
+    /// original sends no other: a success moves the player. The text of the code is in group 31
+    /// of the client's table.
+    SiegeReturnResponse when "result == 2"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -576,6 +592,16 @@ mod tests {
             count: 5,
         };
         asks(20, &item(&[5, 0]), collect);
+    }
+
+    /// Witness: a probe of ours, `admin6/c2s/0x705d.log`, asked for fortress 0, and a vSRO server
+    /// refused it with `02 01 00`, `admin6/0xb05d.log`.
+    #[test]
+    fn the_way_back_to_a_fortress_names_it() {
+        let request = SiegeReturnRequest { fortress_id: 0 };
+        assert_eq!(decode_exact_as(&[0, 0, 0, 0]), Ok(request));
+        let refused = SiegeReturnResponse::of(Err(1));
+        assert_eq!(decode_exact_as(&[2, 1, 0]), Ok(refused));
     }
 
     /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture. A refusal is the kind, 2 and
