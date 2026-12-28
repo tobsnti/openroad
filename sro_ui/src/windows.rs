@@ -404,10 +404,12 @@ mod tests {
         .unwrap();
         let root = &doc.windows[0].root;
         assert_eq!(close_button(root), Some(&CtlKey("GDR_X_CLOSE".into())));
-        let mut framed = root[0].clone();
+        // The file lists the topmost control first, the tree last.
+        let title = &root[1..];
+        let mut framed = title[0].clone();
         framed.children = root.to_vec();
         assert_eq!(close_button(&[framed]), Some(&CtlKey("GDR_X_CLOSE".into())));
-        assert_eq!(close_button(&root[..1]), None);
+        assert_eq!(close_button(title), None);
     }
 
     /// Pressing a window's close button closes that window (as Escape does).
