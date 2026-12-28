@@ -394,6 +394,14 @@ fn answer(command: &str, running: &Running) -> Value {
                 }
             }
         }
+        Some("notice") => {
+            let text = command["notice".len()..].trim().to_owned();
+            if text.is_empty() {
+                return json!({"ok": false, "error": "usage: notice <text>"});
+            }
+            running.act(move |world| server::announce(world, text));
+            json!({"ok": true})
+        }
         Some("penalty") => {
             let mut args = command.split_whitespace().skip(1);
             let username = args.next();

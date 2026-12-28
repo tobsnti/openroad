@@ -7,7 +7,7 @@ mod alchemy;
 mod berserk;
 pub(crate) mod buff;
 mod capes;
-mod chat;
+pub(crate) mod chat;
 mod collection;
 pub(crate) mod combat;
 mod consignment;

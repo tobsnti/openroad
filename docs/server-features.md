@@ -352,10 +352,12 @@ from a place says so with `r.bars_gate(barred)`: no teleporter sends it to that 
 The operator of the server writes a line to the admin socket (`BENCH_ADMIN`):
 
 ```text
+notice <text>
 penalty <account> <login|trade|speech> <minutes> [<reason>]
 ```
 
-It keeps an account from logging in, from trading or from speaking for a while:
+`notice` is read by everyone in the game, as a game master's notice is. `penalty` keeps an account
+from logging in, from trading or from speaking for a while:
 
 - It counts at once, and 0 minutes end it. Who may not log in is thrown out too, and the gateway
   tells its client the reason and the end (0xA102).

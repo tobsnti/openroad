@@ -1,5 +1,6 @@
 //! What a client shows of the sky over its character: the weather (0x3809) and
-//! the time of day (0x3027).
+//! the time of day (0x3027). Of the two clocks it is told about ([`crate::clock`]),
+//! the other one goes out here as well (0x34BE).
 //!
 //! Idea: a climate has one weather, which changes by itself ([`climate`]), and a
 //! client is told whenever the weather over its character is not what it was
@@ -17,7 +18,7 @@ use std::collections::BTreeMap;
 use packets::agent::ingame::{CelestialUpdate, WeatherUpdate};
 use packets::Packet;
 
-use crate::clock::game_time;
+use crate::clock::{game_time, server_time, unix_now};
 use crate::registrar::Registrar;
 use crate::tick::{fires, Stage, STEPS_PER_SECOND};
 use crate::world::World;
@@ -31,6 +32,10 @@ const LOOKS: u64 = STEPS_PER_SECOND;
 /// How often a client is told the time, which it counts on by itself. A captured
 /// one was told every 23:52 min [V capture, peer vSRO].
 const TIMES: u64 = 24 * 60 * STEPS_PER_SECOND;
+
+/// How often a client is told the server's time, after which it says when something
+/// ends: six in a row came ten minutes apart [V capture, peer vSRO].
+const CLOCKS: u64 = 10 * 60 * STEPS_PER_SECOND;
 
 pub(crate) fn register(r: &mut Registrar) {
     r.state::<Weather>();
@@ -77,9 +82,16 @@ fn pass(world: &mut World) {
     if fires(now, TIMES) {
         let (day, hour, minute) = game_time(now);
         let time = CelestialUpdate { day, hour, minute };
-        let everybody: Vec<_> = world.players().map(|(_, player)| player.session).collect();
-        world.broadcast(&everybody, Packet::CelestialUpdate(time));
+        tell_everybody(world, Packet::CelestialUpdate(time));
     }
+    if fires(now, CLOCKS) {
+        tell_everybody(world, Packet::ServerTime(server_time(unix_now())));
+    }
+}
+
+fn tell_everybody(world: &mut World, packet: Packet) {
+    let everybody: Vec<_> = world.players().map(|(_, player)| player.session).collect();
+    world.broadcast(&everybody, packet);
 }
 
 /// Whoever is under another weather than its client knows is told.
