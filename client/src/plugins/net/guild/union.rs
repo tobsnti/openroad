@@ -8,10 +8,11 @@ use packets::agent::guild_union::{
     UnionLoss,
 };
 
-use super::news::{News, ALLIED, DISSOLVED, UNION_EXPELLED, UNION_LEFT};
+use super::news::{ALLIED, DISSOLVED, UNION_EXPELLED, UNION_LEFT};
 use super::update::set;
 use super::{refuse, GuildRoster};
 use crate::plugins::error_text::Refusal;
+use crate::plugins::net::news::News;
 
 /// How many guilds a union has room for.
 pub const UNION_ROOM: usize = 8;
