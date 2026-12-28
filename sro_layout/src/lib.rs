@@ -5,6 +5,7 @@
 
 #[cfg(test)]
 mod corpus;
+pub mod kind;
 pub mod preprocess;
 pub mod register;
 pub mod resinfo;

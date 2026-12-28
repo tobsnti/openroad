@@ -240,6 +240,8 @@ impl Plugin for HudPlugin {
                 layout::HudLayoutPlugin,
                 // The bars of the lists that scroll.
                 scroll_bar::ScrollBarPlugin,
+                // Opens and closes the windows built from data alone.
+                sro_ui::windows::WindowServicePlugin::<crate::plugins::textdata::Tables>::default(),
             ),
         ));
     }

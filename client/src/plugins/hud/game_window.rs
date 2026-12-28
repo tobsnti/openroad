@@ -272,14 +272,26 @@ impl GameWindow {
 /// ([`crate::plugins::hud::window_order`]).
 ///
 /// It tells them apart by the place in the code that builds them: a title will not
-/// do, a shop and the person who keeps it carry the same one.
+/// do, a shop and the person who keeps it carry the same one. A window the window
+/// service builds from data has no such place; it goes by its name.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WindowAnchor(&'static Location<'static>);
+pub struct WindowAnchor(Anchor);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Anchor {
+    Code(&'static Location<'static>),
+    Named(&'static str),
+}
 
 impl WindowAnchor {
     #[track_caller]
     pub fn here() -> Self {
-        Self(Location::caller())
+        Self(Anchor::Code(Location::caller()))
+    }
+
+    /// A window of the window service (`sro_ui::windows`).
+    pub fn named(name: &'static str) -> Self {
+        Self(Anchor::Named(name))
     }
 }
 

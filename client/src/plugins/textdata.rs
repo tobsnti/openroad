@@ -549,6 +549,13 @@ impl ClientCollectionBook {
 #[derive(Default)]
 pub struct ClientUiStrings(Option<UiSystemText>);
 
+/// The window service looks its text keys up here.
+impl sro_ui::windows::UiStringsSource for Tables {
+    fn ui_strings(&self) -> &dyn sro_ui::strings::UiStrings {
+        &self.ui_strings
+    }
+}
+
 impl sro_ui::strings::UiStrings for ClientUiStrings {
     fn get(&self, key: &str) -> Option<&str> {
         ClientUiStrings::get(self, key)

@@ -51,9 +51,11 @@ pub fn normalize_base_url(value: &str) -> String {
     }
 }
 
+/// An http(s) URL, or else a local file (news for a film from a local folder).
 pub fn read_text_resource(path: &str) -> Result<String, String> {
     if !is_http_url(path) {
-        return Err(format!("news fetch failed ({path}): URL must be http(s)"));
+        return std::fs::read_to_string(path)
+            .map_err(|e| format!("news read failed ({path}): {e}"));
     }
     ureq::get(path)
         .call()
