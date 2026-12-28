@@ -11,7 +11,9 @@
 //! Its meshes are re-tagged onto the PaperDoll layer as they stream in, so
 //! the main camera never renders them. The clone is rebuilt whenever the
 //! equipment slots of the player's [`Inventory`] change, and the rotate
-//! buttons orbit the camera around it via [`PaperDollYaw`].
+//! buttons orbit the camera around it.
+//!
+//! Each window that shows the character has a [`Doll`] with a clone of its own.
 
 use bevy::camera::primitives::Aabb;
 use bevy::camera::visibility::RenderLayers;
@@ -19,6 +21,7 @@ use bevy::camera::RenderTarget;
 use bevy::light::AmbientLight;
 use bevy::math::Vec3A;
 use bevy::prelude::*;
+use bevy::render::render_resource::TextureFormat;
 use bevy::ui::Pressed;
 
 use crate::plugins::animation_culling::AnimationHeld;
@@ -26,7 +29,6 @@ use crate::plugins::camera::CameraLayers;
 use crate::plugins::dynamic_resource_loader::{
     hang_item, MirroredResource, PendingItemAttachment, PreferredAnimationGroup, UnloadedResource,
 };
-use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::inventory::{Inventory, EQUIP_SLOT_COUNT};
 use crate::plugins::player::body_shape::BodyShape;
@@ -34,28 +36,50 @@ use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
 use crate::util::mesh::{camera_on_mirrored, mirrored, needs_winding_reversal};
 
-/// Render-target resolution (2x the ~102x300 UI slot, aspect preserved).
-pub const RT_W: u32 = 204;
-pub const RT_H: u32 = 600;
 const FOV: f32 = 0.5;
-/// Extra view height around the body box.
-const MARGIN: f32 = 1.15;
-/// Where the clone is parked, relative to the player at spawn time: far below
-/// the world so streaming meshes never flash into the main camera's view.
-const CLONE_OFFSET: Vec3 = Vec3::new(0.0, -400.0, 0.0);
+/// How far the camera of a clone sees. Two clones stand further apart.
+const FAR: f32 = 120.0;
 
-/// The paper-doll's render-target image, sampled by the UI view node.
-#[derive(Resource)]
-pub struct PaperDollTarget(pub Handle<Image>);
-
-/// Camera orbit angle set by the rotate buttons (radians; 0 = front).
-#[derive(Resource, Default)]
-pub struct PaperDollYaw(pub f32);
-
-/// A button that turns the character while it is held, by this many radians in a
-/// second.
+/// A picture of the player's character, on the UI node that shows it. The
+/// character is drawn as long as the node takes room.
 #[derive(Component)]
-pub struct TurnsPaperDoll(pub f32);
+pub struct Doll {
+    pub image: Handle<Image>,
+    /// Camera orbit angle set by the rotate buttons (radians; 0 = front).
+    pub yaw: f32,
+    /// How many times as high as the body the picture is.
+    margin: f32,
+    /// Where the clone is parked, relative to the player at spawn time: far
+    /// below the world so streaming meshes never flash into the main camera's
+    /// view.
+    depth: f32,
+}
+
+impl Doll {
+    pub fn in_equipment(images: &mut Assets<Image>) -> Self {
+        // 2x the ~102x300 UI slot, aspect preserved
+        Self::new(images, (204, 600), 1.15, 400.0)
+    }
+
+    fn new(images: &mut Assets<Image>, size: (u32, u32), margin: f32, depth: f32) -> Self {
+        let format = TextureFormat::Bgra8UnormSrgb;
+        let image = Image::new_target_texture(size.0, size.1, format, None);
+        Self {
+            image: images.add(image),
+            yaw: 0.0,
+            margin,
+            depth,
+        }
+    }
+}
+
+/// A button that turns a [`Doll`] while it is held.
+#[derive(Component)]
+pub struct TurnsPaperDoll {
+    pub doll: Entity,
+    /// In radians a second.
+    pub speed: f32,
+}
 
 impl TurnsPaperDoll {
     /// [F OpenVSRO, e404152d5: `CIFEquipment::OnRotateLeft`, 0.0015 in a
@@ -66,21 +90,20 @@ impl TurnsPaperDoll {
 pub fn turn_paperdoll(
     time: Res<Time>,
     held: Query<&TurnsPaperDoll, With<Pressed>>,
-    mut yaw: ResMut<PaperDollYaw>,
+    mut dolls: Query<&mut Doll>,
 ) {
     for turns in &held {
-        yaw.0 += turns.0 * time.delta_secs();
+        if let Ok(mut doll) = dolls.get_mut(turns.doll) {
+            doll.yaw += turns.speed * time.delta_secs();
+        }
     }
 }
 
-/// The UI node showing the render target (in the equipment panel).
-#[derive(Component)]
-pub struct PaperDollView;
-
-/// The display-only character clone; carries the equipment ref ids it was
-/// built with so equipment changes trigger a rebuild.
+/// The display-only character clone of a [`Doll`]; carries the equipment ref
+/// ids it was built with so equipment changes trigger a rebuild.
 #[derive(Component)]
 pub struct PaperDollClone {
+    doll: Entity,
     equipment: Vec<u32>,
 }
 
@@ -107,23 +130,22 @@ fn equipment_refs(inventory: &Inventory) -> Vec<u32> {
     equipped.chain(costumes).map(|item| item.ref_id).collect()
 }
 
-/// Build (and on equipment changes rebuild) the paper-doll clone: the same
+/// Build (and on equipment changes rebuild) the clone of each doll: the same
 /// assembly recipe as `game_scene::spawn_selected_player`, minus the gameplay
 /// markers — body resource from the player's characterdata ref, one pending
 /// attachment per equipped item, stand animation by default.
-#[allow(clippy::too_many_arguments)]
 pub fn maintain_paperdoll_clone(
-    target: Option<Res<PaperDollTarget>>,
+    dolls: Query<(Entity, &Doll)>,
     players: Query<(&CharacterInfo, &Inventory, &Transform), With<Player>>,
     clones: Query<(Entity, &PaperDollClone)>,
     tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
-    let item_data = &tables.item_data;
-    let char_data = &tables.character_data;
-    if target.is_none() {
-        return;
+    for (entity, clone) in &clones {
+        if !dolls.contains(clone.doll) {
+            commands.entity(entity).despawn();
+        }
     }
     let Ok((info, inventory, player_transform)) = players.single() else {
         return;
@@ -131,43 +153,66 @@ pub fn maintain_paperdoll_clone(
     let Some(stats) = &info.stats else {
         return;
     };
-    let equipment = equipment_refs(inventory);
-    match clones.single() {
-        Ok((_, clone)) if clone.equipment == equipment => return,
-        Ok((entity, _)) => commands.entity(entity).despawn(),
-        Err(_) => {}
-    }
-
-    let Some(char_row) = char_data.get(&(stats.ref_id as i32)) else {
+    let Some(body) = tables.character_data.get(&(stats.ref_id as i32)) else {
         return;
     };
+    let equipment = equipment_refs(inventory);
+    for (doll, look) in &dolls {
+        match clones.iter().find(|(_, clone)| clone.doll == doll) {
+            Some((_, clone)) if clone.equipment == equipment => continue,
+            Some((entity, _)) => commands.entity(entity).despawn(),
+            None => {}
+        }
+        let equipment = equipment.clone();
+        let clone = PaperDollClone { doll, equipment };
+        let body = (body, BodyShape(stats.scale));
+        let place = player_transform.translation - Vec3::Y * look.depth;
+        let picture = RenderTarget::from(look.image.clone());
+        spawn_clone(
+            &mut commands,
+            &asset_server,
+            &tables,
+            clone,
+            body,
+            place,
+            picture,
+        );
+    }
+}
+
+fn spawn_clone(
+    commands: &mut Commands,
+    asset_server: &AssetServer,
+    tables: &Tables,
+    clone: PaperDollClone,
+    (body, shape): (&CharacterDataRow, BodyShape),
+    place: Vec3,
+    picture: RenderTarget,
+) {
     // Mirrored like the body it echoes (`util::mesh`). Without this the doll
     // renders the opposite handedness to the character standing next to it and
     // to the char-select preview it is modelled on — the equipped weapon shows
     // in the wrong hand.
-    let transform = mirrored(Transform::from_translation(
-        player_transform.translation + CLONE_OFFSET,
-    ));
+    let transform = mirrored(Transform::from_translation(place));
+    let equipment = clone.equipment.clone();
     let mut clone_cmd = commands.spawn((
-        PaperDollClone {
-            equipment: equipment.clone(),
-        },
+        clone,
         Name::from("Paper Doll Clone"),
         // stand stance fallback; the equipped weapon overrides it below
         PreferredAnimationGroup("sword".to_string()),
         transform,
-        BodyShape(stats.scale),
+        shape,
         Visibility::default(),
     ));
     if needs_winding_reversal(&transform.to_matrix()) {
         clone_cmd.insert(MirroredResource);
     }
-    if let Some(path) = char_row.resource_path() {
+    if let Some(path) = body.resource_path() {
         clone_cmd.insert(UnloadedResource(asset_server.load(path)));
     }
     let clone = clone_cmd.id();
     for item_ref in &equipment {
-        let Some(item_row) = item_data.get(&(*item_ref as i32)) else {
+        let Some(item_row) = tables.item_data.get(&(*item_ref as i32)) else {
             continue;
         };
         if let Some(group) = item_row.animation_group() {
@@ -175,7 +220,7 @@ pub fn maintain_paperdoll_clone(
                 .entity(clone)
                 .insert(PreferredAnimationGroup(group.to_string()));
         }
-        hang_item(&mut commands, &asset_server, &tables, clone, item_row);
+        hang_item(commands, asset_server, tables, clone, item_row);
     }
     // the camera rig hangs off the clone and dies with it on rebuilds
     let camera = commands
@@ -189,11 +234,11 @@ pub fn maintain_paperdoll_clone(
                 is_active: false,
                 ..default()
             },
-            RenderTarget::from(target.unwrap().0.clone()),
+            picture,
             Projection::Perspective(PerspectiveProjection {
                 fov: FOV,
                 near: 0.5,
-                far: 120.0,
+                far: FAR,
                 ..default()
             }),
             RenderLayers::layer(CameraLayers::PaperDoll.into()),
@@ -286,21 +331,23 @@ pub fn tag_paperdoll_meshes(
 /// yaw changes. Mesh-set signature instead of measured height because skinned
 /// meshes sway with the stand animation.
 pub fn aim_paperdoll_camera(
-    state: Res<InventoryState>,
-    yaw: Res<PaperDollYaw>,
-    clones: Query<&GlobalTransform, With<PaperDollClone>>,
+    dolls: Query<(Ref<Doll>, &ComputedNode)>,
+    clones: Query<(&PaperDollClone, &GlobalTransform)>,
     children: Query<&Children>,
     meshes: Query<(&GlobalTransform, &Aabb, &InheritedVisibility), With<Mesh3d>>,
     mut cameras: Query<(&ChildOf, &mut Transform, &mut PaperDollAim), With<PaperDollCamera>>,
 ) {
-    if !state.open {
-        return;
-    }
     for (child_of, mut transform, mut aim) in cameras.iter_mut() {
         let clone = child_of.parent();
-        let Ok(clone_gt) = clones.get(clone) else {
+        let Ok((of, clone_gt)) = clones.get(clone) else {
             continue;
         };
+        let Ok((doll, node)) = dolls.get(of.doll) else {
+            continue;
+        };
+        if node.is_empty() {
+            continue;
+        }
 
         let mut signature = 0u64;
         for entity in children.iter_descendants(clone) {
@@ -310,7 +357,7 @@ pub fn aim_paperdoll_camera(
                 }
             }
         }
-        if signature == 0 || (signature == aim.signature && !yaw.is_changed()) {
+        if signature == 0 || (signature == aim.signature && !doll.is_changed()) {
             continue;
         }
 
@@ -347,43 +394,47 @@ pub fn aim_paperdoll_camera(
             let height = (max.y - min.y).max(0.2);
             aim.signature = signature;
             aim.focus = Vec3::from((min + max) * 0.5);
-            aim.distance = height * MARGIN * 0.5 / (FOV * 0.5).tan();
+            aim.distance = height * doll.margin * 0.5 / (FOV * 0.5).tan();
         }
 
         // orbit pose: in front of the body (it faces -Z), rotated by yaw. The body
         // scales its camera too, which would hide its height.
         let height = clone_gt.scale().y;
-        let offset = Quat::from_rotation_y(yaw.0) * Vec3::new(0.0, 0.0, -aim.distance);
+        let offset = Quat::from_rotation_y(doll.yaw) * Vec3::new(0.0, 0.0, -aim.distance);
         *transform = camera_on_mirrored((aim.focus + offset) / height, aim.focus / height);
     }
 }
 
-/// Render and animate the paper-doll only while the inventory window is open.
-/// Compared every frame rather than on `InventoryState` changes, so a clone
-/// rebuilt while the window is closed (an equipment change) starts out held.
+/// Render and animate a clone only while its [`Doll`] is to be seen. Compared
+/// every frame, so a clone rebuilt while the window is closed (an equipment
+/// change) starts out held.
 ///
 /// The camera of a new clone waits until it is [`Dressed`], and the window shows the
 /// clone before until then: an image that no camera draws into stays as it is.
 pub fn update_paperdoll_activity(
-    state: Res<InventoryState>,
+    dolls: Query<&ComputedNode, With<Doll>>,
     mut cameras: Query<(&ChildOf, &mut Camera), With<PaperDollCamera>>,
-    clones: Query<(Entity, Has<AnimationHeld>), With<PaperDollClone>>,
-    dressed: Query<(), With<Dressed>>,
+    clones: Query<(Entity, &PaperDollClone, Has<AnimationHeld>, Has<Dressed>)>,
     mut commands: Commands,
 ) {
-    for (clone, mut camera) in cameras.iter_mut() {
-        let is_active = state.open && dressed.contains(clone.parent());
+    let shown = |clone: &PaperDollClone| {
+        let node = dolls.get(clone.doll);
+        node.is_ok_and(|node| !node.is_empty())
+    };
+    for (on, mut camera) in cameras.iter_mut() {
+        let clone = clones.get(on.parent());
+        let is_active = clone.is_ok_and(|(_, clone, _, dressed)| dressed && shown(clone));
         if camera.is_active != is_active {
             camera.is_active = is_active;
         }
     }
-    for (clone, held) in &clones {
-        match (state.open, held) {
+    for (entity, clone, held, _) in &clones {
+        match (shown(clone), held) {
             (true, true) => {
-                commands.entity(clone).remove::<AnimationHeld>();
+                commands.entity(entity).remove::<AnimationHeld>();
             }
             (false, false) => {
-                commands.entity(clone).insert(AnimationHeld);
+                commands.entity(entity).insert(AnimationHeld);
             }
             _ => {}
         }
@@ -401,9 +452,11 @@ mod tests {
     fn the_character_turns_as_long_as_an_arrow_is_held() {
         let mut app = App::new();
         app.init_resource::<Time>()
-            .init_resource::<PaperDollYaw>()
             .add_systems(Update, turn_paperdoll);
-        let left = TurnsPaperDoll(-TurnsPaperDoll::SPEED);
+        let doll = Doll::in_equipment(&mut Assets::default());
+        let doll = app.world_mut().spawn(doll).id();
+        let speed = -TurnsPaperDoll::SPEED;
+        let left = TurnsPaperDoll { doll, speed };
         let arrow = app.world_mut().spawn((left, Pressed)).id();
         let mut turned = |held: bool| {
             if !held {
@@ -412,7 +465,7 @@ mod tests {
             let mut time = app.world_mut().resource_mut::<Time>();
             time.advance_by(Duration::from_millis(500));
             app.update();
-            app.world().resource::<PaperDollYaw>().0
+            app.world().get::<Doll>(doll).unwrap().yaw
         };
         assert_eq!([turned(true), turned(true)], [-0.75, -1.5]);
         assert_eq!(turned(false), -1.5);
@@ -421,8 +474,14 @@ mod tests {
     #[test]
     fn a_clone_is_shown_when_it_wears_everything() {
         let mut app = hud_app();
-        app.world_mut().resource_mut::<InventoryState>().open = true;
-        let clone = PaperDollClone { equipment: vec![] };
+        let doll = Doll::in_equipment(&mut Assets::default());
+        let on_screen = ComputedNode {
+            size: Vec2::ONE,
+            ..default()
+        };
+        let doll = app.world_mut().spawn((doll, on_screen)).id();
+        let equipment = vec![];
+        let clone = PaperDollClone { doll, equipment };
         let clone = app.world_mut().spawn(clone).id();
         let resting = Camera {
             is_active: false,
