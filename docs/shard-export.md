@@ -29,6 +29,7 @@ The worlds of which there are copies, such as dungeons and arenas:
 |---|---|---|---|
 | `refgame_world.tsv` | `_RefGame_World` | `RefGameWorld` | how many copies of a world there may be, for how many characters each, and how long one is there |
 | `refinstance_world_start_pos.tsv` | `_RefInstance_World_Start_Pos` | `RefStartPos` | where characters come into one |
+| `refgameworldnpc.tsv` | `_RefGameWorldNPC` | `RefWorldNpc` | which monsters the arenas have, for which levels, and what a team gets for killing one |
 
 The weather:
 

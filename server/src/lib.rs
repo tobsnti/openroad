@@ -10,6 +10,7 @@
 //! without sockets, one step at a time ([`tick`]).
 
 mod ammo;
+mod arena;
 pub mod blue;
 mod boosts;
 mod busy;

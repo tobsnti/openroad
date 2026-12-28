@@ -59,17 +59,36 @@ pub struct Tactics {
 }
 
 impl Tactics {
-    /// What `row` says of the monsters of `nest`. Kind 1 of `btHomingType`
-    /// strays half as far again; kinds 0 and 3 of `btAggressType` attack who
+    /// What `row` says of monsters that have `radius` around their place. Kind 1 of
+    /// `btHomingType` strays half as far again; kinds 0 and 3 of `btAggressType` attack who
     /// comes in sight [F OpenVSRO, e404152d5].
-    fn of(row: &RefTactics, nest: &RefNest) -> Tactics {
+    fn of(row: &RefTactics, radius: u32) -> Tactics {
         let homing = if row.homing == 1 { 1.5 } else { 1.0 };
         Tactics {
-            home_radius: nest.radius as f32 * homing,
+            home_radius: radius as f32 * homing,
             chase: row.pursuit_range as f32,
             sight: row.sight as f32,
             aggressive: matches!(row.aggression, 0 | 3),
         }
+    }
+}
+
+impl Tactics {
+    /// Those of a monster `ref_id` without a nest, by `rows`: an ordinary one, of `rarity` 0,
+    /// has those that name others for its champions, if there are any. With a radius of 0 it
+    /// goes where it likes [F OpenVSRO, e404152d5].
+    pub(crate) fn alone(rows: &Table<RefTactics>, ref_id: u32, rarity: u8) -> Tactics {
+        let mut own = rows.rows().iter().filter(|row| row.monster == ref_id);
+        let Some(first) = own.clone().next() else {
+            return Tactics::default();
+        };
+        let row = own.find(|row| (row.champion != 0) == (rarity == 0));
+        let row = row.unwrap_or(first);
+        let mut tactics = Tactics::of(row, row.homing_radius);
+        if row.homing_radius == 0 {
+            tactics.home_radius = f32::INFINITY;
+        }
+        tactics
     }
 }
 
@@ -188,8 +207,9 @@ impl Tables {
         nest.hive = hive.map(|hive| (hive.id, hive.count));
         nest.once = hive.is_none() && row.respawn == 0;
         nest.asleep = hive.is_none() && row.kind != 0;
-        nest.tactics = Tactics::of(tactics, row);
-        nest.champions = champions.map(|theirs| (row.champion_percent, Tactics::of(theirs, row)));
+        nest.tactics = Tactics::of(tactics, row.radius);
+        let champions = champions.map(|theirs| Tactics::of(theirs, row.radius));
+        nest.champions = champions.map(|theirs| (row.champion_percent, theirs));
     }
 }
 
@@ -254,6 +274,23 @@ mod tests {
             ..plain[0]
         };
         assert_eq!(data.nests, [told, plain[1]]);
+    }
+
+    /// The Mangnyang's first row names the second for its champions. Neither says how far one
+    /// strays that has no nest. Of another monster there is no row.
+    #[test]
+    fn a_monster_without_a_nest_has_a_row_of_its_own() {
+        let rows = tactics("1", "100", "0", "3") + &tactics("3", "150", "0", "0");
+        let rows = Table::<RefTactics>::parse(&rows).unwrap();
+        let of = |sight| Tactics {
+            home_radius: f32::INFINITY,
+            chase: 300.0,
+            sight,
+            aggressive: true,
+        };
+        assert_eq!(Tactics::alone(&rows, 1933, 0), of(100.0));
+        assert_eq!(Tactics::alone(&rows, 1933, 4), of(150.0));
+        assert_eq!(Tactics::alone(&rows, 1934, 0), Tactics::default());
     }
 
     /// The first nest of world 63 sleeps, and the monsters of the second come up once. The

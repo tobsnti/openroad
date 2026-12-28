@@ -30,10 +30,8 @@ pub struct EventZone {
 #[derive(Debug, Clone, PartialEq, Eq, Row)]
 #[row(files = ["gameworlddata.txt"], columns = 7)]
 pub struct GameWorld {
-    /// The number by which the clients are told of it.
-    #[row(key)]
-    pub id: u32,
     /// `INS_FORT_JA`.
+    #[row(skip = 1)]
     pub codename: String,
     /// `GROUP_FORTRESS_JANGAN`: the settings that it has.
     #[row(skip = 3)]
@@ -86,6 +84,34 @@ pub struct RefStartPos {
     pub x: f32,
     pub y: f32,
     pub z: f32,
+}
+
+/// `_RefGameWorldNPC`, from there too: the monsters and the flagpoles of the Battle Arena,
+/// and where the unique monsters of two tombs call theirs. Its last ten columns have no names;
+/// what the arena reads in them is [F OpenVSRO, e404152d5].
+#[derive(Debug, Clone, PartialEq, Row)]
+#[row(files = ["refgameworldnpc.tsv"], columns = 17)]
+pub struct RefWorldNpc {
+    /// `INS_ARENA_SCORE_8`.
+    #[row(skip = 1)]
+    pub world: String,
+    /// `MOB_WC_DEVILBUG`.
+    pub codename: String,
+    #[row(with = unsigned)]
+    pub region: u16,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    /// The levels it is there for, 1 the lowest and 6 the highest.
+    pub levels: u8,
+    /// What a team gets for killing one.
+    pub points: u32,
+    pub count: u32,
+    /// How many seconds after its death the next one comes.
+    pub delay: u32,
+    /// 0 an ordinary one, 1 a champion, 4 a giant, 7 an elite one.
+    pub rarity: u8,
+    pub radius: f32,
 }
 
 /// The fortress that the world `world` is, by the code name of `siegefortress.txt`.
@@ -143,10 +169,6 @@ mod tests {
         let fortress = |world| fortress_of_world(&worlds, &settings, world);
         assert_eq!(fortress(&gate.world), Some("FORTRESS_JANGAN"));
         assert_eq!(fortress("INS_DEFAULT"), None);
-        assert_eq!(
-            worlds.get(2).map(|row| row.codename.as_str()),
-            Some("INS_FORT_JA")
-        );
         let areas: Vec<_> = fortress_areas(&settings).collect();
         assert_eq!(areas, [("FORT_JA_AREA", "FORTRESS_JANGAN")]);
     }
