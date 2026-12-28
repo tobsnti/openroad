@@ -37,3 +37,40 @@ GDR_STA_REMAINTIME:CIFStatic
 Rect=RECT,"0,0,328,92"
 }
 }
+
+// The button row. The original's buttons are all 0,0,92,41 in Select; our
+// section is a window of its own with three slots, and bind shows the
+// buttons of the current row.
+// Herkunft: [V capture-orig 28-12-selected.jpg and 28-10-charselect.jpg,
+// 800x600 client, the gold edge of button_europe.ddj column 1 at x 488, 592,
+// 696, row 1 at y 543]: the slots stand at 487, 591 and 695, top 542, so the
+// row's middle is 237 px right of and 263 px below the screen's (42 high so
+// the middle is a whole pixel). Create stands in the slot of Delete, as in
+// 28-10; Restore there too [U].
+Section = Buttons,"237,263,300,42","0"
+{
+GDR_BTN_START:CIFButton
+{
+Rect=RECT,"0,0,92,41"
+}
+GDR_BTN_DELETE:CIFButton
+{
+Rect=RECT,"104,0,92,41"
+}
+GDR_BTN_CREATE:CIFButton
+{
+Rect=RECT,"104,0,92,41"
+}
+GDR_BTN_RESTORE:CIFButton
+{
+Rect=RECT,"104,0,92,41"
+}
+GDR_BTN_CANCEL:CIFButton
+{
+Rect=RECT,"208,0,92,41"
+}
+GDR_BTN_BACK:CIFButton
+{
+Rect=RECT,"208,0,92,41"
+}
+}
