@@ -7,6 +7,7 @@ pub(crate) mod api;
 mod attack;
 mod blow;
 mod credit;
+mod curse;
 mod damage;
 mod death;
 mod knockdown;
@@ -24,6 +25,7 @@ use crate::registrar::Registrar;
 
 pub(crate) fn register(r: &mut Registrar) {
     attack::register(r);
+    curse::register(r);
     ailment::register(r);
     blow::register(r);
     death::register(r);

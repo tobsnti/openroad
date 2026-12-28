@@ -5,6 +5,7 @@ use packets::agent::ingame::SkillEvent;
 use packets::Packet;
 
 use super::attack::{hits, landed, resolve, seeing_both};
+use super::target;
 use crate::features::buff::api as buff;
 use crate::refdata::AttackSkill;
 use crate::registrar::{Registrar, Stage};
@@ -17,7 +18,7 @@ pub(crate) fn register(r: &mut Registrar) {
 /// Each step: the hits of the curses whose turn it is (0xB0BC) [F OpenVSRO, e404152d5].
 fn step(world: &mut World) {
     for (uid, target, skill) in buff::turns(world) {
-        let there = super::target::aim(world, uid, target, None).is_some();
+        let there = target::aim(world, uid, target, Some(skill)).is_some();
         let Some(skill) = resolve(world, uid, Some(skill)).filter(|_| there) else {
             continue;
         };

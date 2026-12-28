@@ -25,8 +25,12 @@ pub(crate) fn refused(world: &World, uid: u32, skill: &AttackSkill, target: u32)
     (there.len() >= curse.most).then_some(TOO_MANY)
 }
 
-/// The curse `skill` of `uid` is on `target` from here.
+/// The curse `skill` of `uid` is on `target` from here, unless it may not be ([`refused`]).
+/// It belongs to no group, for a curse takes the place of none [F OpenVSRO, e404152d5].
 pub(crate) fn curse(world: &mut World, uid: u32, skill: &AttackSkill, target: u32) {
+    if refused(world, uid, skill, target).is_some() {
+        return;
+    }
     let buff = Buff {
         cast: skill.cast,
         dura_ms: skill.curse.map(|curse| curse.lasts_ms),
