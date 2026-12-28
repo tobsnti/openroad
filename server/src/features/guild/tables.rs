@@ -1,5 +1,5 @@
-//! The tables of the guilds and the penalties, the rows that stand for one, and
-//! how both are read when the server starts. The items of a guild lie in the
+//! The tables of the guilds, their wars and the penalties, the rows that stand for
+//! one, and how all are read when the server starts. The items of a guild lie in the
 //! table that all items lie in.
 
 use std::collections::BTreeMap;
@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use super::history::Spending;
 use super::penalty::{Penalties, Penalty};
 use super::roster::{member, Guild, Guilds};
+use super::war::War;
 use crate::persist::rows::{Reader, Row, Rows, Table};
 use crate::persist::tables::{add_items, read_items, read_known, GUILD_STORAGE};
 use crate::persist::{Kept, Persist, Record};
@@ -16,7 +17,7 @@ static GUILDS: Table = Table {
     name: "guilds",
     key: 1,
     columns: &[
-        "id", "name", "level", "points", "notice", "message", "gold", "union_id",
+        "id", "name", "level", "points", "notice", "message", "gold", "union_id", "prize",
     ],
     unique: &["name"],
 };
@@ -42,6 +43,22 @@ static SPENDINGS: Table = Table {
     unique: &[],
 };
 
+static WARS: Table = Table {
+    name: "guild_wars",
+    key: 1,
+    columns: &[
+        "id",
+        "declarer",
+        "defender",
+        "declarer_points",
+        "defender_points",
+        "goal",
+        "prize",
+        "ends",
+    ],
+    unique: &[],
+};
+
 static PENALTIES: Table = Table {
     name: "guild_penalties",
     key: 1,
@@ -60,6 +77,7 @@ impl Record for Guild {
             self.message.as_str().into(),
             self.storage.gold.into(),
             self.union.unwrap_or(0).into(),
+            self.prize.into(),
         ];
         rows.add(&GUILDS, guild);
         add_items(rows, (GUILD_STORAGE, id), &self.storage.items);
@@ -88,6 +106,37 @@ impl Record for Guild {
     }
 }
 
+impl Record for War {
+    fn add_rows(&self, id: u32, rows: &mut Rows) {
+        let ([declarer, defender], [of_declarer, of_defender]) = (self.guilds, self.points);
+        let war = vec![
+            id.into(),
+            declarer.into(),
+            defender.into(),
+            of_declarer.into(),
+            of_defender.into(),
+            self.goal.into(),
+            self.prize.into(),
+            self.ends.unwrap_or(0).into(),
+        ];
+        rows.add(&WARS, war);
+    }
+}
+
+fn war(row: &Row) -> Result<(u32, War), String> {
+    let mut row = Reader::new(&WARS, row);
+    let id = row.take()?;
+    let war = War {
+        guilds: [row.take()?, row.take()?],
+        points: [row.take()?, row.take()?],
+        goal: row.take()?,
+        prize: row.take()?,
+        ends: Some(row.take()?).filter(|ends| *ends != 0),
+        given_up: None,
+    };
+    Ok((id, war))
+}
+
 impl Persist for Guilds {
     /// No member is in the game yet, so none has the storage open.
     fn load(store: &dyn Store) -> Result<Self, String> {
@@ -108,6 +157,7 @@ impl Persist for Guilds {
                 spent: Vec::new(),
                 open_to: None,
                 union: Some(row.take()?).filter(|union| *union != 0),
+                prize: row.take()?,
                 members: Vec::new(),
             };
             guilds.insert(number, guild);
@@ -140,8 +190,10 @@ impl Persist for Guilds {
         for guild in guilds.values_mut() {
             guild.spent.sort_by_key(|spending| spending.id);
         }
+        let wars: Result<Kept<War>, String> = store.read(&WARS, &[])?.iter().map(war).collect();
         Ok(Self {
             open: guilds.into_iter().collect(),
+            wars: wars?,
             of,
             missed: BTreeMap::new(),
         })
@@ -149,6 +201,7 @@ impl Persist for Guilds {
 
     fn changed(&mut self, before: &mut Rows, after: &mut Rows) {
         self.open.changed(before, after);
+        self.wars.changed(before, after);
     }
 }
 

@@ -4,7 +4,7 @@
 //! guild over (0x7103), write a notice (0x70F9), give it points (0x7258), raise
 //! its level (0x70FA), look up what the points went for (0x7501), share a storage
 //! ([`storage`]), talk to the members, write them all one letter ([`letters`]),
-//! and bring guilds together in a union ([`union`]).
+//! bring guilds together in a union ([`union`]) and fight others ([`war`]).
 //!
 //! Idea: a guild is the list of its members, and each is kept as the record the
 //! wire has of it (0x3101) ([`roster`]). It names a member by the character's
@@ -32,6 +32,7 @@ mod tables;
 #[cfg(test)]
 mod tests;
 mod union;
+mod war;
 
 use crate::registrar::Registrar;
 
@@ -51,4 +52,5 @@ pub(crate) fn register(r: &mut Registrar) {
     history::register(r);
     storage::register(r);
     union::register(r);
+    war::register(r);
 }
