@@ -84,16 +84,11 @@ pub struct IntroV2Assets {
     // Character create chrome — the panels and buttons the screen's own
     // resinfo trees name. Both race trees are read: `pscharactercreatechina`
     // and `pscharactercreate_europe` diverge on exactly five assets, and
-    // `customize_window` / `explain-window` are two of them (:139-157 and
-    // :101-119 in either file).
+    // `customize_window` is one of them (:139-157 in either file).
     #[asset(path = "media://interface/outer/customize_window.ddj")]
     pub customize_window: Handle<Image>,
     #[asset(path = "media://interface/outer/customize_window_europe.ddj")]
     pub customize_window_europe: Handle<Image>,
-    #[asset(path = "media://interface/outer/explain-window.ddj")]
-    pub explain_window: Handle<Image>,
-    #[asset(path = "media://interface/outer/explain-window_02.ddj")]
-    pub explain_window_02: Handle<Image>,
     // `GDR_BTN_MALE` / `GDR_BTN_FEMALE` (:390-408 / :371-389): the selected
     // state is a TEXTURE swap (`man_on` <-> `man_off`), not a text colour —
     // the data gives both captions the same `255,249,212`.

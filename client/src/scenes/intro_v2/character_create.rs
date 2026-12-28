@@ -32,14 +32,15 @@ use crate::util::mesh::mirrored;
 
 use super::assets::IntroV2Assets;
 use super::char_create_confirm_window::{CharCreateConfirmWindow, CreateConfirm};
+use super::char_explain_window::CharExplain;
 use super::char_rotate_window::{CharRotateWindow, ZoomFaces};
 use super::character_select;
 use super::chrome::InfoTextV2Update;
 use super::error_text::lobby_failure_line;
 use super::login_form::main_button_style;
+use super::people::{explain_of, China, Europe, People};
 use super::scene_data::ActiveCharSelectSceneV2;
 use super::{IntroV2State, IntroV2Ui};
-use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 
 /// Marker resource set by the char-select Create button so the char-list exit
@@ -149,14 +150,6 @@ pub struct SliderThumb(pub SliderRow);
 #[derive(Resource, Default)]
 pub struct CharCreateFocus(pub SliderRow);
 
-/// Marker on the figure-story title (the figure's display name).
-#[derive(Component, Default, Clone)]
-pub struct FigureStoryTitle;
-
-/// Marker on the figure-story body (the vanilla `*_EXPLANATION` text).
-#[derive(Component, Default, Clone)]
-pub struct FigureStoryText;
-
 /// Dimmed caption of a data-blocked option.
 /// `GDR_STA_TITLE` art (`text-custom.ddj`), `Rect=47,111,428,36` in both the
 /// CH and EU create trees.
@@ -244,31 +237,6 @@ fn slider_thumb_left(index: usize, count: usize) -> f32 {
     let travel = SLIDER_NEXT_RECT.0 - start - SLIDER_THUMB_RECT.2;
     start + travel * index.min(count - 1) as f32 / (count - 1) as f32
 }
-
-/// `GDR_STA_EXPLAIN` (`:101-119`) and its `Section = Explain` children
-/// (`:582-622`): the description panel right of the customize window.
-/// **The one rect/art mismatch in the tree** (RE doc §9-U7): the European tree
-/// declares `0,0,212,250` but ships `explain-window_02.ddj` at 220x236. We
-/// draw the ART at its own size, because a stretched 9-slice-less sprite would
-/// visibly distort; the declared rect is recorded here and not silently lost.
-const EXPLAIN_CH_SIZE: (f32, f32) = (212.0, 180.0);
-/// Recorded, not consumed: the declared European rect. Kept as a constant so
-/// the mismatch stays in the source next to the art size we actually draw.
-#[allow(dead_code)]
-const EXPLAIN_EU_RECT: (f32, f32) = (212.0, 250.0);
-const EXPLAIN_EU_ART: (f32, f32) = (220.0, 236.0);
-/// `GDR_STA_EXPLAINNAME` (`:603-621`), FontColor `255,255,239,153`, and
-/// `GDR_TEXT_EXPLAIN` (`:584-602`).
-const EXPLAIN_NAME_RECT: (f32, f32, f32, f32) = (15.0, 18.0, 183.0, 14.0);
-const EXPLAIN_BODY_RECT: (f32, f32, f32, f32) = (15.0, 42.0, 183.0, 122.0);
-/// Both blocks carry `FontIndex=0` = 12 px ([`font_index_px`]) — indices on
-/// `:609` (the title) and `:590` (the body), identical in the china and the
-/// europe tree. The title already drew 12; the body drew 11, which is slot 1
-/// and belongs to no control on this screen.
-const EXPLAIN_FONT_INDEX: usize = 0;
-/// `GDR_STA_EXPLAINNAME`'s authored `FontColor` — a warm parchment, distinct
-/// from the char-select gold this panel used to borrow.
-const EXPLAIN_NAME_COLOR: Color = Color::srgb(1.0, 239.0 / 255.0, 153.0 / 255.0);
 
 /// The gear rows swap between the race trees — this is behavioural fidelity,
 /// not decoration. Chinese authors `GDR_SLI_PROTECTOR` at y=224 and
@@ -955,70 +923,7 @@ pub fn enter_character_create(
         Pickable::IGNORE,
     ));
 
-    // `GDR_STA_EXPLAIN` + `Section = Explain`: the figure's vanilla name and
-    // backstory on the screen's own panel art, replacing the hand-built box
-    // that borrowed the char-select chrome. The European tree swaps both the
-    // art and the size (see EXPLAIN_EU_* for the one rect/art mismatch).
-    let (explain_art, (explain_w, explain_h)) = match race {
-        Race::Chinese => (assets.explain_window.clone(), EXPLAIN_CH_SIZE),
-        Race::European => (assets.explain_window_02.clone(), EXPLAIN_EU_ART),
-    };
-    commands
-        .spawn((
-            CharCreateRoot,
-            IntroV2Ui,
-            UiTargetCamera(camera),
-            Name::from("Character Create Story V2"),
-            Node {
-                position_type: PositionType::Absolute,
-                right: Val::Percent(3.0),
-                top: Val::Percent(22.0),
-                width: Val::Px(explain_w),
-                height: Val::Px(explain_h),
-                ..default()
-            },
-            ImageNode::new(explain_art),
-            Pickable::IGNORE,
-        ))
-        .with_children(|panel| {
-            panel.spawn((
-                FigureStoryTitle,
-                Text::new(""),
-                TextFont {
-                    font: fonts.nine.clone().into(),
-                    font_size: FontSize::Px(font_index_px(EXPLAIN_FONT_INDEX)),
-                    ..default()
-                },
-                TextColor(EXPLAIN_NAME_COLOR),
-                explain_child_node(EXPLAIN_NAME_RECT),
-                Pickable::IGNORE,
-            ));
-            panel.spawn((
-                FigureStoryText,
-                Text::new(""),
-                TextFont {
-                    font: fonts.nine.clone().into(),
-                    font_size: FontSize::Px(font_index_px(EXPLAIN_FONT_INDEX)),
-                    ..default()
-                },
-                TextColor(Color::WHITE),
-                explain_child_node(EXPLAIN_BODY_RECT),
-                Pickable::IGNORE,
-            ));
-        });
-}
-
-/// A `Section = Explain` child at its authored rect, in the panel's own space.
-fn explain_child_node(rect: (f32, f32, f32, f32)) -> Node {
-    let (left, top, width, height) = rect;
-    Node {
-        position_type: PositionType::Absolute,
-        left: Val::Px(left),
-        top: Val::Px(top),
-        width: Val::Px(width),
-        height: Val::Px(height),
-        ..default()
-    }
+    windows.open(explain_of(race));
 }
 
 /// `OnEnter(CharacterCreate)`: snaps the stage camera to the scene data's held
@@ -1194,10 +1099,7 @@ pub fn update_explain_panel(
     selection: Res<CharCreateSelection>,
     focus: Res<CharCreateFocus>,
     tables: Res<Tables>,
-    mut texts: ParamSet<(
-        Query<&mut Text, With<FigureStoryTitle>>,
-        Query<&mut Text, With<FigureStoryText>>,
-    )>,
+    mut explain: ResMut<CharExplain>,
 ) {
     let ui_strings = &tables.ui_strings;
     let item_index = &tables.item_index;
@@ -1245,12 +1147,8 @@ pub fn update_explain_panel(
             }
         }
     };
-    if let Ok(mut text) = texts.p0().single_mut() {
-        text.0 = name;
-    }
-    if let Ok(mut text) = texts.p1().single_mut() {
-        text.0 = super::unescape_newlines(&body);
-    }
+    explain.name = name;
+    explain.text = super::unescape_newlines(&body);
 }
 
 /// `UIO_NEWCHAR_STT_<X>` -> `UIO_NEWCHAR_EXPLANATION_<X>`; a key that does not
@@ -1460,6 +1358,8 @@ pub fn despawn_character_create(
     }
     windows.close(CharCreateConfirmWindow::ID);
     windows.close(CharRotateWindow::ID);
+    windows.close(China::EXPLAIN);
+    windows.close(Europe::EXPLAIN);
     commands.remove_resource::<CharCreateSelection>();
     commands.remove_resource::<CharCreatePreviewView>();
     commands.remove_resource::<CharCreateFocus>();
@@ -1644,19 +1544,6 @@ mod tests {
         let (cp, cw) = gear_row_tops(Race::Chinese, ROW_GEAR_TOPS);
         let (ep, ew) = gear_row_tops(Race::European, ROW_GEAR_TOPS);
         assert_eq!((cp.min(cw), cp.max(cw)), (ep.min(ew), ep.max(ew)));
-    }
-
-    /// The Explain panel's children are authored; its European art is the
-    /// tree's one rect/art mismatch and is kept visible rather than lost.
-    #[test]
-    fn the_explain_panel_records_the_eu_rect_art_mismatch() {
-        assert_eq!(EXPLAIN_NAME_RECT, (15.0, 18.0, 183.0, 14.0));
-        assert_eq!(EXPLAIN_BODY_RECT, (15.0, 42.0, 183.0, 122.0));
-        assert_eq!(EXPLAIN_CH_SIZE, (212.0, 180.0));
-        // The EU tree declares 212x250 but ships a 220x236 sprite; we draw the
-        // art at its own size, and this pins that the two genuinely differ.
-        assert_ne!(EXPLAIN_EU_RECT, EXPLAIN_EU_ART);
-        assert_eq!(EXPLAIN_EU_ART, (220.0, 236.0));
     }
 
     /// Both sliders of the body are in one byte, and each leaves the other alone.
