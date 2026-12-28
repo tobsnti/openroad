@@ -369,8 +369,9 @@ packets! {
     0x3153 => SilkUpdate { s2c },
     0x3809 => WeatherUpdate { s2c },
     0x3077 => CharacterFinished { s2c },
-    // The fortresses and the war for them (agent/siege.rs).
+    // The fortresses and the war for them (agent/siege.rs, agent/siege_request.rs).
     0x385F => SiegeUpdate { s2c },
+    0x705E => SiegeRequest { c2s, rate: Rare },
 
     // Invites (docs/net-invite-0x3080.md). The four funnel requests all carry a
     // bare target uid; the server raises the 0x3080 popup on that target. It
