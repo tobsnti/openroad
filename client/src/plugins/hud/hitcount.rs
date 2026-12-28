@@ -140,17 +140,19 @@ fn digits_of(amount: u32, blocked: bool) -> Vec<usize> {
 
 fn set_index(set: HitcountSet) -> usize {
     match set {
-        HitcountSet::Dealt | HitcountSet::Ailment => 0,
+        HitcountSet::Dealt | HitcountSet::Ailment { .. } => 0,
         HitcountSet::Received | HitcountSet::Part { own: true } => 1,
         HitcountSet::Other | HitcountSet::Part { own: false } => 2,
     }
 }
 
 /// The colour over a set's digits: the original draws what an ailment takes off
-/// a monster in this orange [F OpenVSRO, e404152d5].
+/// a monster in this orange, and off a character in this yellow
+/// [F OpenVSRO, e404152d5].
 fn tint(set: HitcountSet) -> Color {
     match set {
-        HitcountSet::Ailment => Color::srgb_u8(0xFF, 0x71, 0x3A),
+        HitcountSet::Ailment { on_monster: true } => Color::srgb_u8(0xFF, 0x71, 0x3A),
+        HitcountSet::Ailment { on_monster: false } => Color::srgb_u8(0xFF, 0xD3, 0x3A),
         _ => Color::WHITE,
     }
 }

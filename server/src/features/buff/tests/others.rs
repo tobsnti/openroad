@@ -15,12 +15,13 @@ use crate::boosts::{Boosts, Value};
 use crate::features::buff::cast::{barred, finish, running};
 use crate::features::combat::api::kill;
 use crate::features::testing::fight::{
-    self, arena, armed, cancel, lair, learn_aid, learn_one, over, DIVIDE, MANGNYANG,
+    self, arena, armed, cancel, lair, learn, learn_aid, learn_one, over, DIVIDE, MANGNYANG,
 };
 use crate::features::testing::{
     character, found_party, frames, record, row, send, shard, steps, teleport, REGION,
 };
 use crate::ground::Ground;
+use crate::refdata::RefData;
 use crate::store::{Character, Item};
 use crate::values::maxima;
 use crate::world::{SessionId, World};
@@ -51,6 +52,25 @@ const DRAWING: [&str; 2] = [
 /// SKILL_EU_CLERIC_BLESSA_PHYSICAL_A_01.
 const BLESSING: &str = "11971 807 1 2 0 500 500 1728053250 146 dura 1800000 defp 23 0 100 \
     getv HLBP reqi 6 15";
+
+/// The highest passive skills of a cleric and a bard, and what they are for:
+/// SKILL_EU_CLERIC_HEALA_TARGET_B_01, the last _BLESSA_STR_B, _INT_B, _PHYSICAL_B and _MAGICAL_B,
+/// SKILL_EU_BARD_BATTLAA_GUARD_B_01 and _DANCEA_WARRIOR_B_01.
+const TRAINED: &str = "11666 787 17 0 0 0 0 0 0 setv HLRU 20 0 setv HLMD 16 0
+11849 799 17 0 0 0 0 0 0 setv HLFS 15 0 setv HLMI 15 0 setv HLBP 106 0 setv HLSM 169 0
+11199 722 7 0 0 0 0 0 0 setv MUER 175 0
+11217 723 6 0 0 0 0 0 0 setv MUCR 16 0
+11480 751 6 0 0 0 0 0 0 setv DSER 175 0
+11486 752 5 0 0 0 0 0 0 setv DSCR 16 0
+11612 767 1 2 0 1000 1000 0 9 heal 1347 0 0 0 mwhh 150 getv HLRU getv HLMD
+11952 804 1 2 0 1000 1000 0 9 lnks 5 1500 4 1 dura 1800000 stri 48 50 getv HLFS
+11968 806 1 2 0 1000 1000 0 9 lnks 6 1500 4 1 dura 1800000 inti 47 50 getv HLMI
+11984 808 1 2 0 1000 1000 0 9 dura 1800000 defp 356 0 100 getv HLBP
+11997 810 1 2 0 1000 1000 0 9 dura 1800000 defp 0 538 100 getv HLSM
+11313 731 1 2 0 1000 1000 0 9 efta scls 1 onff 5000 109 efr 2 1 700 8 0 5 ovl2 31 odar 8 23 \
+    getv BDMD getv MUER getv MUCR skc 15 0 80
+11493 755 1 2 0 1000 1000 0 9 efta onff 5000 527 efr 2 1 700 8 0 5 ovl2 56 dru 30 0 \
+    getv BDMD getv DSER getv DSCR skc 15 0 80";
 
 /// SKILL_EU_BARD_SPEEDUPA_MSPEED_A_01, for 0 MP.
 const SPEED: &str = "11290 728 1 2 0 2000 10000 1073741830 0 dura 600000 efr 1 1 300 8 0 5 \
@@ -758,4 +778,30 @@ fn a_link_ends_for_both() {
         steps(&mut world, 2);
         assert_eq!(run(&world), [0, 0], "{n}");
     }
+}
+
+/// A heal gives a fifth more, a blessing adds more, and a song and a dance reach further and
+/// are ended by fewer hits, by the passive skills of who casts them, and by nobody else's.
+#[test]
+fn passive_skills_add_to_what_a_buff_gives() {
+    let mut refdata = RefData::default();
+    let learned = learn(&mut refdata, TRAINED);
+    let gives = |passives: &[u32]| {
+        let all = [passives, &learned[6..]].concat();
+        let buff = |id| refdata.learned_buff(&all, id).unwrap();
+        let adds = |id, value| buff(id).boosts.on(value, 0.0);
+        let played = |id| (buff(id).area.unwrap().radius, buff(id).breaks);
+        let blessings = [
+            adds(11952, Value::Strength),
+            adds(11968, Value::Intellect),
+            adds(11984, Value::PhyDefense),
+            adds(11997, Value::MagDefense),
+        ];
+        let heal = buff(11612).heal.unwrap().fixed;
+        (heal, blessings, [11313, 11493].map(played))
+    };
+    let plain = ([1347, 0], [48.0, 47.0, 356.0, 538.0], [(700.0, 20); 2]);
+    assert_eq!(gives(&[]), plain);
+    let more = ([1616, 0], [63.0, 62.0, 462.0, 707.0], [(875.0, 4); 2]);
+    assert_eq!(gives(&learned[..6]), more);
 }

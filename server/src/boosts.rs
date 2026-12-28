@@ -56,6 +56,10 @@ pub enum Value {
     MpSaved,
     /// The gold of a monster that falls for it.
     Gold,
+    /// The share of its damage that each hit of the character and each hit on it has,
+    /// which counts last.
+    Dealt,
+    Suffered,
     /// Walking and running.
     Speed,
 }
@@ -132,6 +136,10 @@ const KEYS: [(&str, usize, Value, Kind); 25] = [
     ("stri", 0, Value::Strength, Kind::Fixed),
 ];
 
+/// The parameters that take from a value of a foe, by a fixed amount [F OpenVSRO,
+/// e404152d5].
+const LESS: [(&str, Value); 2] = [("terd", Value::Parry), ("thrd", Value::Hit)];
+
 /// The blue values of worn items that boost a value, by the tags of their rows, and how
 /// [F OpenVSRO, e404152d5]. STR, INT, HP and MP were captured so [V capture, peer vSRO].
 const BLUE: [(&str, Value, Kind); 11] = [
@@ -172,6 +180,9 @@ impl Boosts {
         let mut boosts = Boosts::default();
         for (key, at, value, kind) in KEYS {
             boosts.add(value, kind, arg(key, at) as f32);
+        }
+        for (key, value) in LESS {
+            boosts.add(value, Kind::Fixed, -arg(key, 0) as f32);
         }
         for (at, (bit, block)) in HITS.into_iter().enumerate() {
             if arg("br", 0) & bit != 0 {
@@ -224,6 +235,13 @@ impl Boosts {
         boosts
     }
 
+    /// `percent` is added to `value`, along with all others that are.
+    pub fn percent(value: Value, percent: f32) -> Boosts {
+        let mut boosts = Boosts::default();
+        boosts.add(value, Kind::Percent, percent);
+        boosts
+    }
+
     /// Whether [`Boosts::of`] reads the parameter `key`.
     pub fn reads(key: &str) -> bool {
         let read = matches!(key, "br" | "odar" | "pola" | "bgra" | "dgmp");
@@ -237,6 +255,18 @@ impl Boosts {
             let fixed = &mut self.fixed[value as usize];
             *fixed = fixed.min((has * percent as f32 / 100.0).trunc());
         }
+    }
+
+    /// `amount` more is added to `value`.
+    pub fn more(&mut self, value: Value, amount: f32) {
+        self.add(value, Kind::Fixed, amount);
+    }
+
+    /// `defense` is taken from the physical defense, and `attack` added to the physical
+    /// attack.
+    pub fn trade(&mut self, [defense, attack]: [f32; 2]) {
+        self.add(Value::PhyDefense, Kind::Fixed, -defense);
+        self.add(Value::PhyAttack, Kind::Fixed, attack);
     }
 
     /// `base` with what is added to `value`: first what is fixed, and then the
