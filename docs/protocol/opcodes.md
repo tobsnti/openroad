@@ -477,7 +477,9 @@ carried as `unk_*`. `0x7113` stays unwired.
 |---|---|---|---|---|
 | `0x3109` | GuildWarInfo | S→C | experimental | `u8` count, entries of variable length; field names `[U]` |
 | `0x30EF` | GuildRelationUpdate | S→C | wired | `u8 flag, u32 guild_id`; set polarity `[U]` |
-| `0x70FF` | SiegeAuthorityUpdateRequest | C→S | wired | `u32`, `u8` |
+| `0x70FF` | SiegeAuthorityUpdateRequest | C→S | wired | `u32` character id of the member, `u8` bit of the post or 0 to take it away `[F OpenVSRO, e404152d5]`. A probe of ours sent five zeros, and vSRO answered it `[V capture, peer vSRO]` |
+| `0xB0FF` | SiegeAuthorityUpdateAck | S→C | experimental | `1`, the guild id, the character id and the bit `[F OpenVSRO, e404152d5]`, or `2` and a `u16` code: vSRO refused the probe with `02 0D 4C` `[V capture, peer vSRO]` |
+| `0x3103` | SiegeAuthorityUpdate | S→C | experimental | the guild id, the name of the character and the bit; to all around the character `[F OpenVSRO, e404152d5]` |
 | `0x7110` | GuildWarStartRequest | both | wired | opposing guild name + four scalars. The original client also has a handler for it, reads the same body and opens its guild war dialog. A vSRO server asks the other guild's master with a `0x3080` petition of type 10 instead, which ends in that handler `[F OpenVSRO, e404152d5]` |
 | `0x7112` | GuildWarEndRequest | C→S | wired | `u32` |
 | `0x7114` | GuildWarRewardRequest | C→S | wired | `u32` |
@@ -485,16 +487,25 @@ carried as `unk_*`. `0x7113` stays unwired.
 | `0xB112` | GuildWarEndAck | S→C | wired | shared ack form |
 | `0xB114` | GuildWarRewardAck | S→C | wired | `u32` compensation on success |
 
-## Fortress war (`packets/src/agent/siege.rs`)
+## Fortress war (`packets/src/agent/siege.rs`, `siege_request.rs`)
 
 `0x385F` is a `u8` kind with a body of its own. The original's client has one for each of the
 kinds 0 to 22 and 49 to 52. Our capture is from peace and has two of them: 0, all fortresses,
 where nobody holds one (`1 + 1 + 3 x 28 + 1 + 4 = 91` bytes), and 52. What the fields of a held
 fortress are, and all kinds but 0 and 52, is `[F OpenVSRO, e404152d5]`.
 
+`0x705E` carries every request that the windows of a fortress make: a `u32` target, a `u8` kind
+from 0 to 32 and the fields of the kind. The target is the NPC, and for the kinds 22 and 23 the
+guard or the barricade itself. The answer `0xB05E` says the kind again. All of it is
+`[F OpenVSRO, e404152d5]`; no capture has one.
+
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
 | `0x385F` | SiegeUpdate | S→C | experimental | 0 all fortresses, 1 to 6 and 9 the notices of the war, 7 a tax rate, 8 a guild takes a fortress, 10 the seal of the heart has fallen, 11 a structure changes (the guild of a command post is behind it when it has one, else the body ends), 12 and 13 an application is taken or taken back, 14 a new rank, 15 all structures, 16 the defenders, 17 kills and deaths, 18 the hired helpers, 19 and 20 the reward, 21 and 22 the cave, 49 to 52 the times of the taxes and of the applications |
+| `0x705E` | SiegeRequest | C→S | experimental | the kinds: 0 to 5 the tax chest, the rate and the helpers, 6 to 8 the application for the war, 9 to 12 and 24 the structures, 13 to 20 the smith and the trainer, 21 a gate, 22 and 23 a guard or a barricade, 25 to 28 the greeting, the points and the blessing, 29 to 32 the cave. A withdrawal (8) has the side behind the fortress when the original's client sends it |
+| `0xB05E` | SiegeResponse | S→C | experimental | the kind of the request, then `1` and the fields of that kind (the body of each is in `SiegeDone`), or `2` and a `u16` code, whose text is in group 30 of the client's table. Nothing answers kind 9, and 31 and 32 take the player there |
+| `0x705D` | SiegeReturnRequest | C→S | experimental | the fortress that the guild holds: go there. A probe of ours sent four zeros, and vSRO answered it `[V capture, peer vSRO]` |
+| `0xB05D` | SiegeReturnResponse | S→C | experimental | shared ack form; only a refusal is sent, a success moves the player. vSRO refused the probe with `02 01 00` `[V capture, peer vSRO]` |
 
 ## Academy (`packets/src/agent/academy.rs`, `academy_savings.rs`, `academy_match.rs`)
 

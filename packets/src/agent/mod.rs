@@ -28,6 +28,7 @@ pub mod party;
 pub mod pet;
 pub mod quest;
 pub mod siege;
+pub mod siege_request;
 pub mod spawn_reader;
 pub mod spawn_writer;
 pub mod stall;
@@ -72,6 +73,7 @@ pub mod prelude {
     pub use crate::agent::pet::*;
     pub use crate::agent::quest::*;
     pub use crate::agent::siege::*;
+    pub use crate::agent::siege_request::*;
     pub use crate::agent::stall::*;
     pub use crate::agent::stall_network::*;
     pub use crate::agent::storage::*;
