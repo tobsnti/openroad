@@ -1,8 +1,8 @@
 //! A pet on its way after its owner.
 
 use glam::Vec2;
-use packets::agent::ingame::{CharacterActionRequest, EntitySpeedUpdate};
-use packets::agent::pet::PetActionRequest;
+use packets::agent::ingame::{CharacterActionRequest, EmoteUpdate, EntitySpeedUpdate};
+use packets::agent::pet::{PetActionRequest, EMOTE_CHARM};
 use packets::agent::prelude::MovementRequest;
 use packets::region::{region_id, sector};
 
@@ -198,4 +198,29 @@ fn a_pet_comes_when_it_is_called_back() {
     steps(&mut world, 60);
     assert_eq!(at(&world, wolf), (976.2, 1419.0, true));
     assert_eq!(world.companion(wolf).unwrap().ref_id, WOLF);
+}
+
+/// Everybody around sees the trick, and only its owner can ask for it. The wolf
+/// runs on meanwhile.
+#[test]
+fn a_pet_does_its_trick_for_its_owner() {
+    let (mut world, [(hero, _), (ada, _)], wolf) = pair();
+    world.companion_mut(wolf).unwrap().position.x = 1040.0;
+    steps(&mut world, 3);
+    frames(&mut world, ada);
+    let trick = PetActionRequest::Charm {
+        pet_unique_id: wolf,
+    };
+    send(&mut world, ada, trick.clone());
+    assert_eq!(frames(&mut world, ada), []);
+    frames(&mut world, hero);
+    send(&mut world, hero, trick);
+    let shown = wire(EmoteUpdate {
+        unique_id: wolf,
+        emote: EMOTE_CHARM,
+    });
+    for who in [hero, ada] {
+        assert_eq!(frames(&mut world, who), [shown.clone()]);
+    }
+    assert!(!at(&world, wolf).2);
 }

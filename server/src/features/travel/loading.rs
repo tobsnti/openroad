@@ -167,8 +167,8 @@ fn record(
         unk_u32: 0, // 243 of 243
         hp: c.hp,
         mp: c.mp,
-        // No auto-invest or PK record yet.
-        auto_invest_exp: 0,
+        name_flags: 0,
+        // No PK record yet.
         daily_pk: 0,
         total_pk: 0,
         pk_penalty: 0,
@@ -217,7 +217,7 @@ fn record(
         in_combat: 0,
         transport_id: None,
         pvp_flag: 255,  // 243 of 243
-        guide_flag: 0,  // no guide seen yet [U]
+        guide_flag: 0,  // what hints it has seen (`features/guide`)
         jid: account.0, // the account; the captures carry 1 to 8 [U]
         gm: world.gm_level(account) > 0,
         settings_mark: 0, // with the next five, what the client left (`features/settings`)

@@ -7,6 +7,7 @@ use packets::agent::pet::PetActionRequest;
 use super::pets::{call, stored, with_pets, FLUTE};
 use crate::companion::Task;
 use crate::features::testing::fight::{add_robbers, lair, MANGNYANG, THIEF};
+use crate::features::testing::transport::add_transport;
 use crate::features::testing::{character, frames, opcodes, row, send, shard, steps, REGION};
 use crate::store::{Character, Item};
 use crate::world::{SessionId, World};
@@ -15,10 +16,12 @@ use crate::world::{SessionId, World};
 pub(super) const SPARED: u64 = 180;
 
 /// Hero at x `x` with his wolf, which came up 20 units east of him, Ada, who sees both,
-/// and the Mangnyang at x 979.
+/// and the Mangnyang at x 979. There are the suits of the jobs and the level 17.
 pub(super) fn scene(x: f32) -> (World, [(SessionId, u32); 2], u32, u32) {
     let mut refdata = with_pets(lair(MANGNYANG, "0"));
     add_robbers(&mut refdata);
+    add_transport(&mut refdata, "99");
+    refdata.add_levels("17\t161798\t1\t0\t0\t400").unwrap();
     refdata.add_regions(&format!("{REGION}\t0\t0\tx\tx\t1\t1\t-1\n"));
     let kind = [(1, "3824"), (7, "1"), (8, "2"), (14, "1566")];
     let reach = [(21, "10"), (22, "1"), (66, "100"), (67, "80")];
@@ -113,7 +116,7 @@ fn a_wolf_leaves_a_robber_alone_as_hero_must() {
     let robber = world.place_monster(THIEF, at).unwrap();
     steps(&mut world, SPARED);
     sends(&mut world, hero, wolf, robber);
-    let refused = [&[2, 2, 0x09, 0x30][..], &wolf.to_le_bytes()].concat();
+    let refused = [&[2, 2, 0x06, 0x30][..], &wolf.to_le_bytes()].concat();
     assert_eq!(told(&mut world, hero, 0xB0C5), [refused]);
     assert_eq!(world.companion(wolf).unwrap().task, Task::Follows);
 }

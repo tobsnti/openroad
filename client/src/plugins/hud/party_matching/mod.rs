@@ -32,9 +32,6 @@ impl Plugin for PartyMatchingPlugin {
                         model::on_join_ack,
                         model::on_form_acks,
                         model::on_delete_ack,
-                        // After the roster has folded 0x3065, so the wait
-                        // dialog closes on the push that actually resolved it.
-                        model::close_join_progress_on_party,
                         model::sync_own_party_master,
                     ),
                     (
@@ -43,6 +40,7 @@ impl Plugin for PartyMatchingPlugin {
                         ui::open_from_party_window,
                         ui::request_page_on_open,
                         ui::tick_join_progress,
+                        ui::let_request_pass,
                         ui::reload_match_list,
                     ),
                     (

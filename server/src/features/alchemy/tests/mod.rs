@@ -5,6 +5,8 @@
 mod apart;
 mod assimilation;
 mod charges;
+mod costume;
+mod disjoin;
 mod magic;
 mod stones;
 mod tablet;
@@ -21,7 +23,7 @@ use crate::features::testing::scene::{item, with_bag, Scene};
 use crate::features::testing::{enter, frames, on_store, row, send, shard, steps, unnumbered};
 use crate::refdata::RefData;
 use crate::store::Item;
-use crate::world::{Event, Reason};
+use crate::world::{Event, Reason, World};
 
 const POTION: u32 = 4;
 const BLADE: u32 = 107;
@@ -205,7 +207,7 @@ fn the_chance_falls_with_the_plus() {
     let refdata = refdata();
     let row = |ref_id| refdata.item(ref_id).unwrap();
     let chances = |elixir, powder: Option<u32>, luck| -> Vec<u8> {
-        let chance = |plus| chance(row(elixir), powder.map(row), plus, || luck);
+        let chance = |plus| chance(row(elixir), powder.map(row), plus, || luck, 0);
         (0..=12).chain([249]).map(chance).collect()
     };
     let alone = [50, 40, 30, 19, 17, 17, 17, 17, 17, 12, 12, 12, 12, 12];
@@ -399,23 +401,25 @@ fn who_dies_drops_its_fuse() {
     assert_eq!(scene.held(), held);
 }
 
+/// Whether what lies in slot 14 can be moved.
+fn moves(scene: &mut Scene) -> bool {
+    let session = scene.who[A].0;
+    scene.world.take_events();
+    let there = bytes::Bytes::from_static(&[0, 14, 30, 1, 0]);
+    scene.world.receive(session, 0x7034, there);
+    let refused = Event::Rejected {
+        session,
+        opcode: 0x7034,
+        len: 5,
+        reason: Reason::Forbidden,
+    };
+    scene.world.take_events() != [refused]
+}
+
 /// Until the fuse ran, its items cannot be moved.
 #[test]
 fn the_items_of_a_fuse_stay_where_they_are() {
     let mut scene = sure();
-    let session = scene.who[A].0;
-    let moves = |scene: &mut Scene| {
-        scene.world.take_events();
-        let there = bytes::Bytes::from_static(&[0, 14, 30, 1, 0]);
-        scene.world.receive(session, 0x7034, there);
-        let refused = Event::Rejected {
-            session,
-            opcode: 0x7034,
-            len: 5,
-            reason: Reason::Forbidden,
-        };
-        scene.world.take_events() != [refused]
-    };
     scene.play(FUSE);
     assert!(!moves(&mut scene));
     steps(&mut scene.world, 120);

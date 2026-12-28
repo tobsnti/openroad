@@ -1,11 +1,13 @@
-//! The talk in which an NPC gives its quests.
+//! The talk in which an NPC gives its quests, hears of those that send to it, and
+//! pays.
 //!
-//! Idea: what the character can say leads to what the NPC says next, so each step
-//! of the talk is a function and nothing has to be kept between them.
+//! Idea: what there is to say follows from the journal ([`matter`]), and what the
+//! character can say leads to what the NPC says next, so each step of the talk is a
+//! function and nothing has to be kept between them.
 
-use super::journal::{self, Journals, DONE};
-use super::{quest, reward, text, Text};
-use crate::quests::Quest;
+use super::journal::{self, Journals};
+use super::{quest, reward, text, turns, visit};
+use crate::quests::{talk_key, Goal, Quest, Speech, Text};
 use crate::registrar::Registrar;
 use crate::talk::{self, Entry};
 use crate::world::World;
@@ -14,68 +16,197 @@ pub(super) fn register(r: &mut Registrar) {
     r.topics(topics);
 }
 
-/// The quests the NPC `npc` has for the character `uid`: those it took, and those
-/// it is of the level for and can do again or for the first time, once it has done
-/// those that come before.
-fn topics(world: &World, uid: u32, npc: u32) -> Vec<Entry> {
-    let (Some(player), Some(npc)) = (world.player(uid), world.npc(npc)) else {
-        return Vec::new();
-    };
-    let journal = world.state::<Journals>().0.get(player.character.id);
-    let times = |id| journal.map_or(0, |journal| journal.times(id));
-    let can_take = |quest: &Quest| {
+/// What an NPC has to do with a quest of a character.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Matter {
+    /// It has the quest to give, once more if the character has done it.
+    Offer { again: bool },
+    /// It has something for who is in a party, and the character is in none.
+    Alone,
+    /// It gave the quest, which is not done.
+    Running,
+    /// It pays for the quest, which is done but for the way to it.
+    Reward,
+    /// The quest sends the character to it, for the goal of this number. It is the last
+    /// one if the character was with all the others.
+    Visit { goal: u8, last: bool },
+    /// The character was there for that goal.
+    Visited(u8),
+}
+
+/// What the NPC with the model `npc` has to do with `quest` for the character `uid`, if
+/// anything. It gives a quest to who is of the level and can do it again or for the
+/// first time, once those that come before are done. Without what it is to be brought
+/// it has nothing to say.
+fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option<Matter> {
+    let character = &world.player(uid)?.character;
+    let journal = world.state::<Journals>().0.get(character.id);
+    let bag = &character.bag;
+    let alone = !turns::suits(world, uid, quest);
+    let Some(counts) = journal.and_then(|journal| journal.counts(quest, bag)) else {
+        let times = |id| journal.map_or(0, |journal| journal.times(id));
         let left = quest.times == 0 || times(quest.id) < quest.times.into();
         let next = quest.after.iter().all(|before| times(*before) > 0);
-        left && next && player.character.level >= quest.level
+        let lost = journal.is_some_and(|journal| journal.lost.contains(&quest.id));
+        let can = left && next && !lost && character.level >= quest.level;
+        let offer = match alone && quest.is_hunt() {
+            true => Matter::Alone,
+            false => Matter::Offer {
+                again: times(quest.id) > 0,
+            },
+        };
+        return (quest.npc == npc && can).then_some(offer);
     };
-    let has = |quest: &&Quest| {
-        let taken = journal.is_some_and(|journal| journal.taken.contains_key(&quest.id));
-        quest.npc == npc.ref_id && (taken || can_take(quest))
+
+    let goals = || journal::goals(quest).zip(&counts);
+    let done = goals().all(|((_, goal), &count)| match goal.visit() {
+        Some(way) if way.npc == quest.payer => visit::carries(bag, &way.takes),
+        _ => count >= goal.count,
+    });
+    if npc == quest.payer && done {
+        let alone = alone && !quest.is_hunt();
+        return Some(if alone { Matter::Alone } else { Matter::Reward });
+    }
+    let ways = || goals().filter(|((_, goal), _)| goal.visit().is_some());
+    let left = ways().filter(|(_, &count)| count == 0).count();
+    let here = |((number, goal), &count): ((u8, &Goal), &u32)| {
+        let way = goal.visit().filter(|way| way.npc == npc)?;
+        match count {
+            0 => visit::carries(bag, &way.takes).then_some(Matter::Visit {
+                goal: number,
+                last: left == 1,
+            }),
+            _ => (!way.again.is_empty()).then_some(Matter::Visited(number)),
+        }
     };
-    let quests = world.refdata().quests().iter().filter(has);
+    let here: Vec<Matter> = goals()
+        .filter_map(here)
+        .filter(|_| npc != quest.payer)
+        .collect();
+    let open = here
+        .iter()
+        .find(|matter| matches!(matter, Matter::Visit { .. }));
+    let running = (npc == quest.npc).then_some(Matter::Running);
+    open.or(here.first()).copied().or(running)
+}
+
+/// The quest `id`, and what the NPC that talks to the character `uid` has to do with it.
+pub(super) fn matter_with(world: &World, uid: u32, id: u32) -> Option<(&Quest, Matter)> {
+    let npc = world.npc(talk::partner(world, uid)?)?.ref_id;
+    let quest = quest(world, id)?;
+    Some((quest, matter(world, uid, npc, quest)?))
+}
+
+/// The quests that the NPC `npc` has to do with for the character `uid`.
+fn topics(world: &World, uid: u32, npc: u32) -> Vec<Entry> {
+    let Some(npc) = world.npc(npc).map(|npc| npc.ref_id) else {
+        return Vec::new();
+    };
+    let quests = world.refdata().quests().iter();
+    let quests = quests.filter(|quest| matter(world, uid, npc, quest).is_some());
     let entries = quests.map(|quest| Entry::new(format!("SN_{}", quest.code), open, quest.id));
     entries.collect()
 }
 
-/// The character asks for the quest `id`.
-fn open(world: &mut World, uid: u32, id: u32) {
-    match journal::state(world, uid, id) {
-        None => {
-            let words = if journal::times(world, uid, id) > 0 {
-                Text::Again
-            } else {
-                Text::Offer
-            };
-            let entries = vec![
-                Entry::new("SN_TALK_COMMON_ACCEPT", accept, id),
-                Entry::new("SN_TALK_COMMON_DENY", deny, id),
-            ];
-            say(world, uid, id, words, entries);
-        }
-        Some(DONE) if reward::has_room(world, uid, id) => reward::show(world, uid, id),
-        Some(DONE) => last_word(world, uid, id, Text::NoRoom),
-        Some(_) => last_word(world, uid, id, Text::Running),
+/// What the first page of a talk adds to the number of its quest, the second twice and
+/// so on. The numbers of the user's quests end long before it.
+const PAGE: u32 = 1 << 24;
+
+/// The character asks for a quest, or answers what the NPC said of it: `about` is the
+/// number of the quest and how many answers there were before ([`PAGE`]).
+fn open(world: &mut World, uid: u32, about: u32) {
+    let (id, page) = (about % PAGE, (about / PAGE) as usize);
+    let Some((quest, matter)) = matter_with(world, uid, id) else {
+        return talk::dismiss(world, uid);
+    };
+    let (room, pays) = (reward::has_room(world, uid, id), quest.pays());
+    let speech = speech(quest, matter, room);
+    let key = |at: usize| speech.get(at).map(|number| said(quest, *number));
+    let (words, answer) = (key(2 * page), key(2 * page + 1));
+    if let Some(answer) = answer {
+        let entries = vec![Entry::new(answer, open, about + PAGE)];
+        return say(world, uid, words, entries);
+    }
+    let entries = match matter {
+        Matter::Offer { .. } => vec![
+            Entry::new("SN_TALK_COMMON_ACCEPT", accept, id),
+            Entry::new("SN_TALK_COMMON_DENY", deny, id),
+        ],
+        Matter::Reward if room && pays => return reward::show(world, uid, id),
+        // There is nothing to show, and it may have nothing to say either.
+        Matter::Reward if room && words.is_none() => return reward::settle(world, uid, id),
+        Matter::Reward if room => vec![Entry::new("SN_TALK_COMMON_OK", reward::settle, id)],
+        Matter::Visit { .. } => vec![Entry::new("SN_TALK_COMMON_OK", visit::arrive, id)],
+        _ => return last_word(world, uid, words),
+    };
+    say(world, uid, words, entries);
+}
+
+/// What the NPC says of a `matter` with `quest`, where the bag has `room` for what the
+/// quest gives.
+fn speech(quest: &Quest, matter: Matter, room: bool) -> &Speech {
+    const NOTHING: &Speech = &Speech::new();
+    match matter {
+        Matter::Offer { again: false } => quest.text(Text::Offer),
+        Matter::Offer { again: true } => quest.text(Text::Again),
+        Matter::Alone => quest.text(Text::Alone),
+        Matter::Running => quest.text(Text::Running),
+        Matter::Reward if room => quest.text(Text::Reward),
+        Matter::Reward => quest.text(Text::NoRoom),
+        Matter::Visit { goal, last } => match visit::of(quest, goal) {
+            Some(way) if last && !way.last.is_empty() => &way.last,
+            way => way.map_or(NOTHING, |way| &way.says),
+        },
+        Matter::Visited(goal) => visit::of(quest, goal).map_or(NOTHING, |way| &way.again),
     }
 }
 
+/// The key of a text of `quest`, by its number in a [`Speech`].
+fn said(quest: &Quest, number: u8) -> String {
+    match number {
+        0 => "SN_TALK_COMMON_NEXT".to_owned(),
+        number => talk_key(&quest.code, number),
+    }
+}
+
+/// The NPC hands over what goes with the quest, if there is room in the bag. If it can be
+/// paid for at once, as a quest that only asks to listen, the talk goes on.
 fn accept(world: &mut World, uid: u32, id: u32) {
-    journal::take(world, uid, id);
-    last_word(world, uid, id, Text::Taken);
+    let parcel = quest(world, id).map(Quest::parcel).unwrap_or_default();
+    let taken = visit::hand_over(world, uid, &parcel);
+    if taken {
+        journal::take(world, uid, id);
+    }
+    let words = if taken { Text::Taken } else { Text::NoRoom };
+    let words = quest(world, id).and_then(|quest| text(quest, words));
+    if let Some((_, Matter::Reward)) = matter_with(world, uid, id) {
+        let on = vec![Entry::new("SN_TALK_COMMON_NEXT", open, id)];
+        return say(world, uid, words, on);
+    }
+    last_word(world, uid, words);
 }
 
 fn deny(world: &mut World, uid: u32, id: u32) {
-    last_word(world, uid, id, Text::Denied);
+    let words = quest(world, id).and_then(|quest| text(quest, Text::Denied));
+    last_word(world, uid, words);
 }
 
-/// The NPC says `words` of the quest `id`, after which there is only to go.
-fn last_word(world: &mut World, uid: u32, id: u32, words: Text) {
+/// The NPC says `words`, after which there is only to go.
+pub(super) fn last_word(world: &mut World, uid: u32, words: Option<String>) {
     let go = |world: &mut World, uid, _| talk::dismiss(world, uid);
-    let entries = vec![Entry::new("SN_TALK_COMMON_OK", go, id)];
-    say(world, uid, id, words, entries);
+    say(
+        world,
+        uid,
+        words,
+        vec![Entry::new("SN_TALK_COMMON_OK", go, 0)],
+    );
 }
 
-fn say(world: &mut World, uid: u32, id: u32, words: Text, entries: Vec<Entry>) {
-    if let Some(quest) = quest(world, id) {
-        talk::say(world, uid, text(quest, words), entries);
+/// The NPC says `words`, to which the character can answer with one of the `entries`.
+/// Without words the talk is over.
+fn say(world: &mut World, uid: u32, words: Option<String>, entries: Vec<Entry>) {
+    match words {
+        Some(words) => talk::say(world, uid, words, entries),
+        None => talk::dismiss(world, uid),
     }
 }

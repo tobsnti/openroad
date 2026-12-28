@@ -118,7 +118,7 @@ macro_rules! into_value {
         }
     )*};
 }
-into_value!(u8, u16, u32);
+into_value!(u8, u16, u32, i32);
 
 macro_rules! from_value {
     ($($integer:ty),*) => {$(
@@ -132,7 +132,7 @@ macro_rules! from_value {
         }
     )*};
 }
-from_value!(u8, u16, u32, u64);
+from_value!(u8, u16, u32, u64, i32);
 
 impl FromValue for f32 {
     fn from_value(value: &Value) -> Option<f32> {

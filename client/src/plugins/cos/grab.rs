@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use bevy::prelude::*;
 
+use packets::agent::ingame::DropUnlocked;
 use packets::agent::pet::{CosKind, PetActionResponse, PickPetSettings, PET_ACTION_ITEM_PICKUP};
 
 use super::pet::PetCommand;
@@ -146,6 +147,28 @@ pub fn on_refused_loot(
     }
 }
 
+/// 0x304D: an item is kept for nobody any longer, so a pet that takes everything may be sent for
+/// it again [F OpenVSRO, e404152d5].
+pub fn on_unlocked_loot(
+    mut unlocked: MessageReader<DropUnlocked>,
+    index: Res<NetworkEntities>,
+    mut items: Query<(&mut Loot, Option<&Errand>)>,
+    mut commands: Commands,
+) {
+    for DropUnlocked { unique_id } in unlocked.read() {
+        let Some(item) = index.get(*unique_id) else {
+            continue;
+        };
+        let Ok((mut loot, errand)) = items.get_mut(item) else {
+            continue;
+        };
+        loot.kept_for = None;
+        if errand == Some(&Errand::Refused) {
+            commands.entity(item).try_remove::<Errand>();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,6 +234,7 @@ mod tests {
         let mut app = App::new();
         app.add_message::<PetCommand>()
             .add_message::<PetActionResponse>()
+            .add_message::<DropUnlocked>()
             .init_resource::<NetworkEntities>()
             .init_resource::<Time>()
             .insert_resource(CosState {
@@ -227,7 +251,10 @@ mod tests {
                 item_data: items(),
                 ..default()
             })
-            .add_systems(Update, (on_refused_loot, send_for_loot).chain());
+            .add_systems(
+                Update,
+                (on_refused_loot, on_unlocked_loot, send_for_loot).chain(),
+            );
         app.world_mut().spawn((NetworkId(11), Transform::default()));
         for (id, far) in far {
             let loot = Loot {
@@ -291,6 +318,18 @@ mod tests {
 
         app.world_mut().resource_mut::<CosState>().cos[0].unique_id = 12;
         app.world_mut().spawn((NetworkId(12), Transform::default()));
+        assert_eq!(sent(&mut app), [21]);
+    }
+    /// While it is another's, the server refuses the potion.
+    #[test]
+    fn a_pet_gets_what_was_refused_once_it_is_nobodys() {
+        let everything = PickPetSettings::OTHER_ITEMS | PickPetSettings::GRAB_ALL_ITEMS;
+        let mut app = world(PickPetSettings::ENABLED | everything, &[(21, 30.0)]);
+        assert_eq!(sent(&mut app), [21]);
+        refuse(&mut app, 21, 0x1812);
+        assert!(sent(&mut app).is_empty());
+        app.world_mut()
+            .write_message(DropUnlocked { unique_id: 21 });
         assert_eq!(sent(&mut app), [21]);
     }
 }

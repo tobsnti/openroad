@@ -5,19 +5,18 @@
 //! stop being individual render objects. Instead of `Mesh3d` +
 //! `MeshMaterial3d` they carry [`EffectInstanced`]; once transforms and
 //! visibility are final, [`gather_effect_instances`] packs every visible one
-//! into a per-frame instance list, grouped by (effect root, mesh, material) and
-//! sorted back to front inside each group. The render world uploads that list as
-//! one instance-rate vertex buffer and draws each group with a single
-//! `Transparent3d` item through a small custom pipeline
-//! (`sro_effect_instanced.wesl`, blend state shared with the material path via
-//! `material::apply_effect_render_state`).
+//! into a per-frame instance list, effect by effect in the original's draw order
+//! (`assets::efp::draw_order`), and splits it into batches where the mesh or the
+//! material changes. The render world uploads that list as one instance-rate
+//! vertex buffer and draws each batch with a single `Transparent3d` item through
+//! a small custom pipeline (`sro_effect_instanced.wesl`, blend state shared with
+//! the material path via `material::apply_effect_render_state`).
 //!
 //! Why: a waterfall's mist is ~2,300 particles, and as separate mesh entities
 //! each one was visibility-tested, extracted, specialized, sorted and prepared
 //! every frame — measured at 5–7 ms per frame with the waterfall in view.
 //! Grouping per effect root keeps different effects sorting against each other
-//! (and against water) as before; within a group, the CPU sort keeps alpha-
-//! blended particles back to front. Modeled on Bevy's
+//! (and against water) as before. Modeled on Bevy's
 //! `custom_shader_instancing` example, minus its mesh bind group: the per-
 //! instance world matrix comes from the instance buffer, so the camera keeps
 //! indirect drawing. Ribbon trails keep the `Material` path (their mesh is
@@ -54,7 +53,7 @@ use bevy::transform::TransformSystems;
 use bevy::utils::Parallel;
 use bytemuck::{Pod, Zeroable};
 
-use crate::plugins::camera::{main_world_camera, WorldCameras};
+use crate::assets::efp::draw_order::{draw_runs, DrawSlot};
 use crate::plugins::effects::components::{EffectNode, EffectVisual};
 use crate::plugins::effects::material::{apply_effect_render_state, SroEffectMaterial};
 
@@ -68,6 +67,7 @@ const SHADER_PATH: &str = "shaders/sro_effect_instanced.wesl";
 pub struct EffectInstanced {
     pub mesh: Handle<Mesh>,
     pub material: Handle<SroEffectMaterial>,
+    pub slot: DrawSlot,
 }
 
 /// One particle as the instanced shader reads it (locations 8–13 in
@@ -84,7 +84,7 @@ pub struct EffectInstance {
     _pad: [u32; 3],
 }
 
-/// One draw: the instances of one effect root that share a mesh and a
+/// One draw: neighbours in one effect's draw order that share a mesh and a
 /// material.
 #[derive(Clone)]
 pub struct EffectBatch {
@@ -93,6 +93,8 @@ pub struct EffectBatch {
     pub layers: RenderLayers,
     /// Where the batch sorts against other transparent draws.
     pub center: Vec3,
+    /// Writes depth.
+    pub solid: bool,
     pub instances: Range<u32>,
 }
 
@@ -105,8 +107,6 @@ pub struct EffectInstanceFrame {
 }
 
 const DEFAULT_UV: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
-
-type BatchKey = (Entity, AssetId<Mesh>, AssetId<SroEffectMaterial>);
 
 pub struct InstancedEffectsPlugin;
 
@@ -154,9 +154,12 @@ impl Plugin for InstancedEffectsPlugin {
 
 /// One visible particle on its way into the instance list.
 struct GatheredInstance {
-    key: BatchKey,
-    /// Squared distance to the camera, for the back-to-front order.
-    depth: f32,
+    root: Entity,
+    /// When it was born, and where in the tree; the entity keeps the order of twins steady.
+    birth: (u32, u16, Entity),
+    slot: DrawSlot,
+    mesh: AssetId<Mesh>,
+    material: AssetId<SroEffectMaterial>,
     layers: Option<RenderLayers>,
     instance: EffectInstance,
 }
@@ -166,7 +169,7 @@ struct GatheredInstance {
 /// effects toggle) are skipped through `InheritedVisibility`.
 ///
 /// The per-node work runs across the compute pool into per-thread lists; one
-/// flat sort by (batch key, farthest first) then lays the batches out
+/// flat sort by (effect, youngest first) then lays the effects out
 /// contiguously. Grouping through a hash map on one thread instead cost
 /// ~0.6 ms per frame at the Jangan West waterfall (trace of 2026-10-05).
 #[allow(clippy::type_complexity)]
@@ -174,8 +177,10 @@ fn gather_effect_instances(
     mut frame: ResMut<EffectInstanceFrame>,
     mut gathered: Local<Vec<GatheredInstance>>,
     mut per_thread: Local<Parallel<Vec<GatheredInstance>>>,
-    cameras: WorldCameras,
+    mut runs: Local<Vec<u32>>,
+    mut order: Local<Vec<usize>>,
     nodes: Query<(
+        Entity,
         &EffectInstanced,
         &EffectNode,
         &GlobalTransform,
@@ -188,16 +193,18 @@ fn gather_effect_instances(
     let frame = &mut *frame;
     frame.instances.clear();
     frame.batches.clear();
-    let camera = main_world_camera(&cameras).map_or(Vec3::ZERO, |t| t.translation());
 
     nodes.par_iter().for_each(
-        |(instanced, node, global, inherited, tag, visual, layers)| {
+        |(entity, instanced, node, global, inherited, tag, visual, layers)| {
             if !inherited.get() {
                 return;
             }
             per_thread.borrow_local_mut().push(GatheredInstance {
-                key: (node.root, instanced.mesh.id(), instanced.material.id()),
-                depth: global.translation().distance_squared(camera),
+                root: node.root,
+                birth: (node.born, instanced.slot.place, entity),
+                slot: instanced.slot,
+                mesh: instanced.mesh.id(),
+                material: instanced.material.id(),
                 layers: layers.cloned(),
                 instance: EffectInstance {
                     world_from_local: global.to_matrix().to_cols_array_2d(),
@@ -211,28 +218,38 @@ fn gather_effect_instances(
     gathered.clear();
     per_thread.drain_into(&mut gathered);
 
-    // Batches in key order (the phase sort is stable, so batches of one
-    // effect that tie on distance keep a fixed draw order); inside a batch
-    // back to front (farthest first) for alpha-blended combos.
-    gathered.sort_unstable_by(|a, b| a.key.cmp(&b.key).then(b.depth.total_cmp(&a.depth)));
-    for group in gathered.chunk_by(|a, b| a.key == b.key) {
-        let (_, mesh, material) = group[0].key;
-        let start = frame.instances.len() as u32;
-        let mut sum = Vec3::ZERO;
-        for gathered in group {
-            let t = gathered.instance.world_from_local[3];
-            sum += Vec3::new(t[0], t[1], t[2]);
-            frame.instances.push(gathered.instance);
+    gathered.sort_unstable_by(|a, b| a.root.cmp(&b.root).then(b.birth.cmp(&a.birth)));
+    for effect in gathered.chunk_by(|a, b| a.root == b.root) {
+        // One distance for all of an effect's batches: the phase sort is stable, so they stay in
+        // this order.
+        let places = effect.iter().map(|g| g.instance.world_from_local[3]);
+        let sum: Vec3 = places.map(|[x, y, z, _]| Vec3::new(x, y, z)).sum();
+        let center = sum / effect.len() as f32;
+
+        draw_runs(effect.iter().map(|g| g.slot), &mut runs);
+        let drawn_by = |at: usize| (effect[at].mesh, effect[at].material);
+        order.clear();
+        order.extend(0..effect.len());
+        // Light looks the same in any order, so its batches need not alternate.
+        order
+            .sort_unstable_by_key(|&at| (runs[at], effect[at].slot.adds.then(|| drawn_by(at)), at));
+        for batch in order.chunk_by(|&a, &b| runs[a] == runs[b] && drawn_by(a) == drawn_by(b)) {
+            let first = &effect[batch[0]];
+            let start = frame.instances.len() as u32;
+            frame
+                .instances
+                .extend(batch.iter().map(|&at| effect[at].instance));
+            frame.batches.push(EffectBatch {
+                mesh: first.mesh,
+                material: first.material,
+                // one effect's nodes share their layers (the paper doll tags its
+                // whole clone), so any node of the group decides
+                layers: first.layers.clone().unwrap_or_default(),
+                center,
+                solid: first.slot.solid,
+                instances: start..frame.instances.len() as u32,
+            });
         }
-        frame.batches.push(EffectBatch {
-            mesh,
-            material,
-            // one effect's nodes share their layers (the paper doll tags its
-            // whole clone), so any node of the group decides
-            layers: group[0].layers.clone().unwrap_or_default(),
-            center: sum / group.len() as f32,
-            instances: start..frame.instances.len() as u32,
-        });
     }
 }
 
@@ -365,6 +382,7 @@ struct EffectInstancedKey {
     src_blend: u32,
     dst_blend: u32,
     ldr_additive: bool,
+    solid: bool,
 }
 
 impl SpecializedMeshPipeline for EffectInstancedPipeline {
@@ -429,6 +447,7 @@ impl SpecializedMeshPipeline for EffectInstancedPipeline {
             key.src_blend,
             key.dst_blend,
             key.ldr_additive,
+            key.solid,
         );
         Ok(descriptor)
     }
@@ -489,6 +508,7 @@ fn queue_effect_instances(
                 src_blend: material.src_blend,
                 dst_blend: material.dst_blend,
                 ldr_additive: material.ldr_additive,
+                solid: batch.solid,
             };
             let pipeline_id =
                 match pipelines.specialize(&pipeline_cache, &pipeline, key, &mesh.layout) {
@@ -713,78 +733,117 @@ impl<P: PhaseItem> RenderCommand<P> for DrawEffectBatch {
 mod tests {
     use super::*;
     use bevy::asset::uuid_handle;
-    use bevy::camera::RenderTarget;
     use bevy::ecs::system::RunSystemOnce;
-    use bevy::window::WindowRef;
 
+    use crate::assets::efp::draw_order::draw_slots;
+    use crate::assets::efp::format::{EeResource, EfStoredEffect, EfStoredObject, RenderShape};
     use crate::plugins::effects::components::Lifespan;
 
     const QUAD: Handle<Mesh> = uuid_handle!("6a1c0f3e-2a55-4d3b-9b1e-6f2f6c0d7a01");
     const GLOW: Handle<SroEffectMaterial> = uuid_handle!("6a1c0f3e-2a55-4d3b-9b1e-6f2f6c0d7a02");
+    const SHADE: Handle<SroEffectMaterial> = uuid_handle!("6a1c0f3e-2a55-4d3b-9b1e-6f2f6c0d7a03");
 
-    fn node(world: &mut World, root: Entity, at: Vec3, visible: bool) {
-        world.spawn((
+    /// A particle of the glowing node 0 or of its dark backing, node 1.
+    fn particle(root: Entity, node: usize, born: u32, z: f32) -> impl Bundle {
+        let plate = |dst_blend| EfStoredObject {
+            render_shape: RenderShape::Plate,
+            resource: EeResource {
+                src_blend: 5,
+                dst_blend,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let twins = EfStoredEffect {
+            nodes: vec![
+                plate(2),
+                plate(6),
+                EfStoredObject {
+                    children: vec![0, 1],
+                    ..Default::default()
+                },
+            ],
+            root: 2,
+            ..Default::default()
+        };
+        (
             EffectInstanced {
                 mesh: QUAD,
-                material: GLOW,
+                material: [GLOW, SHADE][node].clone(),
+                slot: draw_slots(&twins)[node],
             },
             EffectNode {
                 handle: Handle::default(),
-                node: 0,
+                node,
                 age: 0.0,
+                born,
                 lifespan: Lifespan::Once(1.0),
                 root,
             },
-            GlobalTransform::from_translation(at),
-            if visible {
-                InheritedVisibility::VISIBLE
-            } else {
-                InheritedVisibility::HIDDEN
-            },
+            GlobalTransform::from_xyz(0.0, 0.0, z),
+            InheritedVisibility::VISIBLE,
             MeshTag::new(0xFF80_4020),
-        ));
+        )
     }
 
-    #[test]
-    fn gathers_one_back_to_front_batch_per_effect() {
-        let mut world = World::new();
+    /// The material and the depths of every batch, in draw order.
+    fn gathered(world: &mut World) -> Vec<(AssetId<SroEffectMaterial>, Vec<f32>)> {
         world.init_resource::<EffectInstanceFrame>();
-        world.spawn((
-            Camera3d::default(),
-            Camera::default(),
-            RenderTarget::Window(WindowRef::Primary),
-            GlobalTransform::IDENTITY,
-        ));
-        let fountain = world.spawn_empty().id();
-        let torch = world.spawn_empty().id();
-        node(&mut world, fountain, Vec3::new(0.0, 0.0, -1.0), true);
-        node(&mut world, fountain, Vec3::new(0.0, 0.0, -5.0), true);
-        node(&mut world, fountain, Vec3::new(0.0, 0.0, -3.0), true);
-        // parked pool particle / culled effect: not drawn
-        node(&mut world, fountain, Vec3::new(0.0, 0.0, -9.0), false);
-        node(&mut world, torch, Vec3::new(4.0, 0.0, 0.0), true);
-
         world
             .run_system_once(gather_effect_instances)
             .expect("system runs");
-
         let frame = world.resource::<EffectInstanceFrame>();
-        assert_eq!(frame.instances.len(), 4);
-        assert_eq!(frame.batches.len(), 2, "one batch per effect root");
-        let fountain_batch = frame
+        let depths = |batch: &EffectBatch| {
+            let of = batch.instances.start as usize..batch.instances.end as usize;
+            let instances = frame.instances[of].iter();
+            instances.map(|i| i.world_from_local[3][2]).collect()
+        };
+        frame
             .batches
             .iter()
-            .find(|b| b.instances.len() == 3)
-            .expect("fountain batch");
-        let depths: Vec<f32> = frame.instances
-            [fountain_batch.instances.start as usize..fountain_batch.instances.end as usize]
+            .map(|b| (b.material, depths(b)))
+            .collect()
+    }
+
+    #[test]
+    fn gathers_one_batch_per_effect_youngest_first() {
+        let mut world = World::new();
+        let smoke = world.spawn_empty().id();
+        let torch = world.spawn_empty().id();
+        for (born, z) in [(2, -1.0), (4, -5.0), (3, -3.0)] {
+            world.spawn(particle(smoke, 1, born, z));
+        }
+        // parked pool particle / culled effect: not drawn
+        let parked = world.spawn(particle(smoke, 1, 5, -9.0)).id();
+        world.entity_mut(parked).insert(InheritedVisibility::HIDDEN);
+        world.spawn(particle(torch, 1, 0, 4.0));
+
+        let batches = gathered(&mut world);
+        assert_eq!(batches.len(), 2);
+        assert!(batches.contains(&(SHADE.id(), vec![-5.0, -3.0, -1.0])));
+        assert!(batches.contains(&(SHADE.id(), vec![4.0])));
+        let frame = world.resource::<EffectInstanceFrame>();
+        let smoke = frame.batches.iter().find(|b| b.instances.len() == 3);
+        assert_eq!(smoke.map(|b| b.center), Some(Vec3::new(0.0, 0.0, -3.0)));
+        assert_eq!(frame.instances[0].tint, 0xFF80_4020);
+        assert_eq!(
+            frame.instances[0].uv_offset_scale, DEFAULT_UV,
+            "no EffectVisual"
+        );
+    }
+
+    #[test]
+    fn a_dark_backing_is_drawn_first_from_one_shared_center() {
+        let mut world = World::new();
+        let glyph = world.spawn_empty().id();
+        world.spawn(particle(glyph, 0, 0, -1.0));
+        world.spawn(particle(glyph, 1, 0, -3.0));
+
+        let batches = gathered(&mut world);
+        assert_eq!(batches, [(SHADE.id(), vec![-3.0]), (GLOW.id(), vec![-1.0])]);
+        let centers = &world.resource::<EffectInstanceFrame>().batches;
+        assert!(centers
             .iter()
-            .map(|i| i.world_from_local[3][2])
-            .collect();
-        assert_eq!(depths, [-5.0, -3.0, -1.0], "farthest first");
-        assert_eq!(fountain_batch.center, Vec3::new(0.0, 0.0, -3.0));
-        let instance = frame.instances[0];
-        assert_eq!(instance.tint, 0xFF80_4020);
-        assert_eq!(instance.uv_offset_scale, DEFAULT_UV, "no EffectVisual");
+            .all(|b| b.center == Vec3::new(0.0, 0.0, -2.0)));
     }
 }

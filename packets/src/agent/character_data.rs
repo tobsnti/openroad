@@ -88,7 +88,8 @@ pub struct CharacterStats {
     pub unk_u32: u32,
     pub hp: u32,
     pub mp: u32,
-    pub auto_invest_exp: u8,
+    /// As in [`PlayerBytes`](crate::agent::entity_spawn::PlayerBytes).
+    pub name_flags: u8,
     pub daily_pk: u8,
     pub total_pk: u16,
     pub pk_penalty: u32,
@@ -688,7 +689,9 @@ pub struct JobInfo {
     pub job_type: u8,
     pub job_level: u8,
     pub job_exp: u32,
+    /// What the character earned for its job this week [V PK2, `UIIT_STT_JOBGUILD_MYCONTRIBUTE`].
     pub job_contribution: u32,
+    /// The gold the guild of a thief or a hunter owes it.
     pub job_reward: u32,
 }
 
@@ -754,6 +757,8 @@ pub struct PlayerExtras {
     #[sro_packet(when = "transport_flag == 1")]
     pub transport_id: Option<u32>,
     pub pvp_flag: u8,
+    /// The hints that the character has seen
+    /// ([`crate::agent::guide::GameGuideFlagRequest`]).
     pub guide_flag: u64,
     pub jid: u32,
     pub gm: bool,
