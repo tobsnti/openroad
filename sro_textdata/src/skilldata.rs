@@ -440,6 +440,16 @@ impl SkillDataRow {
         fourcc(tag).is_some_and(|tag| self.params.contains(&tag))
     }
 
+    /// What this passive skill sets the value `name` to (`'setv'`): the skills it changes
+    /// name that in their `'getv'` [F OpenVSRO, e404152d5].
+    pub fn sets(&self, name: &str) -> Option<i64> {
+        let name = fourcc(name)?;
+        self.params().find_map(|(key, args)| match *args {
+            [set, to, _] if key == "setv" && set == name => Some(to),
+            _ => None,
+        })
+    }
+
     /// The `n`-th argument after a fourcc parameter tag, 0 being the one
     /// right after it.
     pub fn param_arg(&self, tag: &str, n: usize) -> Option<i64> {

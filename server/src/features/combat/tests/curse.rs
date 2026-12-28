@@ -3,6 +3,7 @@
 use packets::agent::ingame::{ActionKind, ObjectActionUpdate, PerEntityDamage, SkillEvent};
 use packets::Packet;
 
+use super::super::attack::resolve;
 use super::kill::novice;
 use super::skill::cast;
 use crate::boosts::Value;
@@ -50,6 +51,34 @@ fn ends(told: &[(u64, Packet)]) -> Vec<u64> {
         _ => Vec::new(),
     };
     told.iter().flat_map(ends).collect()
+}
+
+/// The passive skills that a skill names make it last 80 percent longer, so that this curse
+/// hits 11 times, cost 17 percent less MP and reach 40 units further [F OpenVSRO,
+/// e404152d5].
+#[test]
+fn passive_skills_change_what_a_skill_does() {
+    let burn = format!(
+        "{BURN} getv DTDR getv WIMD getv WIRU
+46 900 1 0 0 0 0 0 0 setv DTDR 80 0
+47 901 1 0 0 0 0 0 0 setv WIMD 17 0
+48 902 1 0 0 0 0 0 0 setv WIRU 40 0"
+    );
+    let (mut world, a, uid, mob) = versed(&burn, arena(MANGNYANG));
+    let reach = |world: &World| resolve(world, uid, Some(40)).unwrap().reach;
+    let further = reach(&world);
+    let skills = &mut world.player_mut(uid).unwrap().character.skills;
+    let passive = skills.split_off(1);
+    assert_eq!(further, reach(&world) + 40.0);
+    let skills = &mut world.player_mut(uid).unwrap().character.skills;
+    skills.extend(passive);
+    let mp = |world: &World| world.player(uid).unwrap().character.mp;
+    let had = mp(&world);
+    send(&mut world, a, cast(40, mob));
+    let first = over(&mut world, a, 2);
+    assert_eq!(mp(&world), had - 17);
+    let rest = over(&mut world, a, 900);
+    assert_eq!(turns(&first).len() + turns(&rest).len(), 11);
 }
 
 /// The cast hits nobody. From there the curse is on its target, which it hits at once and

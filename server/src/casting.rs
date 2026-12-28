@@ -131,14 +131,16 @@ pub(crate) fn weapon_broke(world: &World, uid: u32, skill: &Cast) -> bool {
 }
 
 /// The MP `uid` pays for `skill`: its Consume_MP, less for a light armour set
-/// ([`values::mp_percent`]) and by what saves MP. The original adds a share of the maximum
-/// MP (Consume_MPRatio) [V original server]; that share is 0 in all 30,661 rows
-/// of the user's skilldata, so it is left out.
+/// ([`values::mp_percent`]), by what saves MP and by a passive skill. The original
+/// adds a share of the maximum MP (Consume_MPRatio) [V original server]; that share
+/// is 0 in all 30,661 rows of the user's skilldata, so it is left out.
 fn cost(world: &World, uid: u32, skill: &Cast) -> u32 {
     let c = &world.player(uid).expect("who casts is a player").character;
     let percent = values::mp_percent(&c.equipment, world.refdata());
     let saved = world.boosts(uid).on(Value::MpSaved, 0.0) as u32;
-    skill.mp * percent.saturating_sub(saved) / 100
+    let mp = skill.mp * percent.saturating_sub(saved) / 100;
+    let less = world.refdata().passive(&c.skills, skill.passives.mp);
+    (f64::from(mp) * (1.0 - f64::from(less) / 100.0)) as u32
 }
 
 /// What a cast cools down: the group of its skill, when it has one, or else

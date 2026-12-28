@@ -641,18 +641,25 @@ fn end(world: &mut World, uid: u32) {
 
 /// What `uid` attacks with: the skill `skill`, or its weapon's basic attack.
 pub(super) fn resolve(world: &World, uid: u32, skill: Option<u32>) -> Option<AttackSkill> {
-    let held = weapon(&world.player(uid)?.character);
-    let boosts = world.boosts(uid);
-    match skill {
+    let c = &world.player(uid)?.character;
+    let (held, boosts, refdata) = (weapon(c), world.boosts(uid), world.refdata());
+    let mut skill = match skill {
         Some(id) => {
-            let skill = world.refdata().attack_skill(id, held, &boosts)?;
+            let skill = refdata.attack_skill(id, held, &boosts)?;
             let whole = skill.harmless.is_none() || skill.leaps.is_some();
             let whole = whole || skill.curse.is_some();
-            let whole = whole || ailment::only_brings(world.refdata(), id);
-            whole.then_some(skill)
+            let whole = whole || ailment::only_brings(refdata, id);
+            whole.then_some(skill)?
         }
-        None => world.refdata().basic_attack(held, &boosts),
+        None => refdata.basic_attack(held, &boosts)?,
+    };
+    let passives = skill.cast.passives;
+    skill.reach += refdata.passive(&c.skills, passives.reach);
+    if let Some(curse) = &mut skill.curse {
+        let longer = refdata.passive(&c.skills, passives.lasts) / 100.0;
+        curse.lasts_ms += (curse.lasts_ms as f32 * longer) as u32;
     }
+    Some(skill)
 }
 
 /// `uid` swings or casts `skill` at its attack's target, and who sees both is
