@@ -23,6 +23,7 @@ use std::collections::BTreeMap;
 use bytes::Bytes;
 use packets::agent::character_data::{InventoryItem, ParsedCharacterInfo};
 use packets::agent::entity_spawn::SpawnedEntity;
+use packets::agent::inventory::InventoryMoveRequest;
 use packets::identity;
 use packets::judge::{decode_exact, decode_exact_as};
 use packets::{C2s, Packet, S2c, SubKind};
@@ -88,12 +89,16 @@ pub struct Registrar {
     hunters: Option<Together>,
     sharers: Option<Together>,
     companion_bag: Option<fn(&mut World, u32, Item) -> Result<Item, u16>>,
+    cargo: Option<(CargoOf, CargoMut)>,
     comrades: Option<Together>,
     foes: Option<Foes>,
+    logout_bars: Vec<fn(&World, u32) -> Option<u16>>,
     gainers: Option<Gainers>,
     gm_level: Option<GmLevel>,
     /// What becomes of a used item, by its TypeIDs.
     item_uses: BTreeMap<(u32, u32, u32, u32), ItemUse>,
+    /// The worn slots that are not the inventory's own.
+    worn_slots: BTreeMap<u8, WornSlot>,
 }
 
 type Run = dyn Fn(&mut World, SessionId, &[u8]) -> Outcome + Send + Sync;
@@ -116,6 +121,20 @@ type Together = fn(&World, u32) -> Option<Vec<u32>>;
 type Gainers = fn(&World, u32, Position) -> Option<Vec<(u32, f32)>>;
 type Foes = fn(&World, u32, u32) -> bool;
 type GmLevel = fn(&World, AccountId) -> u8;
+type WornSlot = fn(&mut World, u32, InventoryMoveRequest) -> Result<(), u16>;
+type CargoOf = fn(&World, u32) -> Option<Cargo<'_>>;
+type CargoMut = fn(&mut World, u32) -> Option<&mut Vec<Item>>;
+
+/// The bag of a transport pet that is in the game ([`Registrar::cargo`]).
+pub struct Cargo<'a> {
+    /// The unique id of the pet.
+    pub pet: u32,
+    /// How many slots the bag has, from 0 on.
+    pub size: u8,
+    pub items: &'a [Item],
+    /// Whether the pet is near enough to its owner to trade out of its bag.
+    pub in_reach: bool,
+}
 
 /// What a module has said of the use of an item.
 #[derive(Clone, Copy)]
@@ -130,10 +149,10 @@ pub(crate) enum ItemUse {
         may: fn(&World, u32, Item) -> Result<(), u16>,
         used: fn(&mut World, u32, Item),
     },
-    /// The item is used on another one ([`Registrar::item_on`]).
+    /// The item is used on another one or on a COS ([`Registrar::item_on`]).
     On {
-        may: fn(&World, u32, u32, u8) -> Result<(), u16>,
-        used: fn(&mut World, u32, u32, u8),
+        may: fn(&World, u32, u32, u32) -> Result<(), u16>,
+        used: fn(&mut World, u32, u32, u32),
     },
 }
 
@@ -484,6 +503,12 @@ impl Registrar {
         assert!(other.is_none(), "two modules say who are enemies");
     }
 
+    /// `barred` says why the character `uid` may not log out now, if it may not: the
+    /// code its request is refused with.
+    pub fn bars_logout(&mut self, barred: fn(&World, uid: u32) -> Option<u16>) {
+        self.logout_bars.push(barred);
+    }
+
     /// Who shares what it picks up: `sharers` gives the unique ids of the
     /// characters in the game that share it with the character `uid`, itself
     /// among them and first who has the first turn, or `None` where it keeps it.
@@ -500,6 +525,17 @@ impl Registrar {
     pub fn companion_bag(&mut self, stow: fn(&mut World, u32, Item) -> Result<Item, u16>) {
         let other = self.companion_bag.replace(stow);
         assert!(other.is_none(), "two modules say what a companion carries");
+    }
+
+    /// The bag of the transport pet of the character with the unique id, `None` while
+    /// it has none in the game: `of` shows it, and `of_mut` gives what lies in it, to
+    /// change it. One module says so.
+    pub fn cargo(&mut self, of: CargoOf, of_mut: CargoMut) {
+        let other = self.cargo.replace((of, of_mut));
+        assert!(
+            other.is_none(),
+            "two modules say what a transport pet carries"
+        );
     }
 
     /// Who gains by a monster's death: `gainers` gives the unique ids of the
@@ -547,13 +583,13 @@ impl Registrar {
     }
 
     /// As [`Registrar::item_use`], for an item that is used on another one, such as what
-    /// makes the rent of a pet longer: `may` and `used` are told the slot that the client
-    /// names, whatever lies there.
+    /// makes the rent of a pet longer, or on a COS: `may` and `used` are told the slot or
+    /// the unique id that the client names, whatever is there.
     pub fn item_on(
         &mut self,
         kind: (u32, u32, u32, u32),
-        may: fn(&World, uid: u32, ref_id: u32, on: u8) -> Result<(), u16>,
-        used: fn(&mut World, uid: u32, ref_id: u32, on: u8),
+        may: fn(&World, uid: u32, ref_id: u32, on: u32) -> Result<(), u16>,
+        used: fn(&mut World, uid: u32, ref_id: u32, on: u32),
     ) {
         self.add_item_use(kind, ItemUse::On { may, used });
     }
@@ -561,6 +597,19 @@ impl Registrar {
     fn add_item_use(&mut self, kind: (u32, u32, u32, u32), item_use: ItemUse) {
         let other = self.item_uses.insert(kind, item_use);
         assert!(other.is_none(), "two modules use the items {kind:?}");
+    }
+
+    /// What goes into the worn slot `slot` and out of it is the module's: `change`
+    /// is given every such move of the character `uid` (0x7034 op 0) and refuses it
+    /// with a code, or has it in hand from then on. The client waits until the
+    /// module ends the move with `inventory::api::finish_move`.
+    pub fn worn_slot(
+        &mut self,
+        slot: u8,
+        change: fn(&mut World, uid: u32, request: InventoryMoveRequest) -> Result<(), u16>,
+    ) {
+        let other = self.worn_slots.insert(slot, change);
+        assert!(other.is_none(), "two modules have the worn slot {slot}");
     }
 
     /// Keeps the lobby from deleting a character for as long as `needed` is true
@@ -712,8 +761,8 @@ impl World {
         }
     }
 
-    /// Tells the modules that the character `by` took `damage` off `monster`,
-    /// which lives on ([`Registrar::on_hurt`]).
+    /// Tells the modules that the character `by` took `damage` off `monster`, or
+    /// threatens it as much, which lives on ([`Registrar::on_hurt`]).
     pub(crate) fn hurt(&mut self, by: u32, monster: u32, damage: u32) {
         for hook in &self.registrar().hurts {
             hook(self, by, monster, damage);
@@ -804,6 +853,14 @@ impl World {
         a != b && self.registrar().foes.is_some_and(|foes| foes(self, a, b))
     }
 
+    /// Why the character `uid` may not log out now, if a module minds
+    /// ([`Registrar::bars_logout`]).
+    pub(crate) fn logout_barred(&self, uid: u32) -> Option<u16> {
+        let registrar = self.registrar();
+        let mut bars = registrar.logout_bars.iter();
+        bars.find_map(|barred| barred(self, uid))
+    }
+
     /// The unique ids of the characters that share what they pick up with the
     /// character `uid`, itself among them ([`Registrar::sharers`]). For the
     /// loot, and for the quests, whose monsters they hunt in turn.
@@ -817,6 +874,19 @@ impl World {
     pub(crate) fn stow_in_companion(&mut self, uid: u32, item: Item) -> Result<Item, u16> {
         let stow = self.registrar().companion_bag;
         stow.expect("a module says what a companion carries")(self, uid, item)
+    }
+
+    /// The bag of the transport pet of the character `uid` ([`Registrar::cargo`]).
+    /// For the trade between the towns.
+    pub(crate) fn cargo(&self, uid: u32) -> Option<Cargo<'_>> {
+        let (of, _) = self.registrar().cargo?;
+        of(self, uid)
+    }
+
+    /// What lies in [`Self::cargo`], to change it.
+    pub(crate) fn cargo_mut(&mut self, uid: u32) -> Option<&mut Vec<Item>> {
+        let (_, of_mut) = self.registrar().cargo?;
+        of_mut(self, uid)
     }
 
     /// The unique ids of the characters that gain for the damage of the character
@@ -872,6 +942,12 @@ impl World {
     pub(crate) fn item_use(&self, ref_id: u32) -> Option<ItemUse> {
         let kind = self.refdata().item(ref_id)?.type_ids()?;
         self.registrar().item_uses.get(&kind).copied()
+    }
+
+    /// What is asked before the worn slot `slot` changes, `None` where the inventory
+    /// itself decides ([`Registrar::worn_slot`]). For the inventory.
+    pub(crate) fn worn_slot(&self, slot: u8) -> Option<WornSlot> {
+        self.registrar().worn_slots.get(&slot).copied()
     }
 
     /// Whether a module needs the character with this id in the store, so that it

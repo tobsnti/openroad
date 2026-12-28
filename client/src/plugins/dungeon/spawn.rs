@@ -6,22 +6,29 @@
 //! arrival point (unsnapped — ADR-0006 amendment), spawns one root entity
 //! with a child per block (each block's `.bsr` room resource through the
 //! existing `UnloadedResource` chain, which also attaches `ObjectNavMesh`
-//! from the room's nav sections), fans out props and point lights as raw
-//! local children (see the module doc in `mod.rs` for the mirror math), and
-//! finally places the local player.
+//! from the room's nav sections), fans out props and point lights as its
+//! children (see the module doc in `mod.rs` for the mirror math), and finally
+//! places the local player.
 
+use std::collections::HashMap;
+
+use bevy::pbr::Lightmap;
 use bevy::prelude::*;
+use sro_ui::skin::MISSING;
 
+use super::atmosphere::light_on_thing;
 use super::{
-    dof_local_to_sro, mirror_matrix, raw_block_matrix, raw_prop_matrix, ActiveDungeon,
-    DungeonBlock, EnterDungeon, LeaveDungeon,
+    dof_local_to_sro, in_block, mirror_matrix, raw_block_matrix, raw_prop_matrix, ActiveDungeon,
+    DungeonBlock, EnterDungeon, LeaveDungeon, RoomLight, ThingLight,
 };
 use crate::assets::dof::format::DofBlockLight;
 use crate::assets::dof::DofAsset;
 use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource};
+use crate::plugins::environment::celestial::CelestialBody;
 use crate::plugins::map::terrain::Terrain;
 use crate::plugins::nav::NavLocation;
 use crate::plugins::player::{Player, PlayerCommands};
+use crate::plugins::skybox::Skybox;
 use crate::plugins::textdata::Tables;
 use crate::plugins::world_origin::{set_dungeon_origin, set_world_origin, WorldOrigin};
 use crate::util::mesh::needs_winding_reversal;
@@ -44,10 +51,7 @@ pub struct DungeonRoot;
 #[derive(Component)]
 pub struct DungeonLight;
 
-/// An arrival waiting to be snapped onto the room floor: the block `.bms`
-/// nav meshes load async, so the downward probe retries every frame,
-/// widening a spiral around the arrival when the point itself has no floor
-/// under it (teleportdata rows that sit beside the geometry).
+/// An arrival waiting to be put on the floor of its room, once the rooms are in.
 #[derive(Resource)]
 pub struct PendingArrivalSnap {
     /// Arrival point in render space.
@@ -174,18 +178,17 @@ pub fn spawn_dungeon_when_loaded(
             if obj.is_collision_only() {
                 continue;
             }
-            // Children of the block root carry the *raw* local matrix — the
-            // parent's mirrored matrix lifts them into render space.
             let raw = raw_prop_matrix(obj);
             let mut prop = commands.spawn((
-                Transform::from_matrix(raw),
+                Transform::from_matrix(in_block(block, raw)),
                 Visibility::default(),
                 Name::new(format!("prop {}", obj.name)),
                 UnloadedResource(asset_server.load(data_path(&obj.path))),
+                ThingLight(light_on_thing(block, obj)),
                 ChildOf(block_entity),
             ));
             // Winding is decided by the full world-space matrix.
-            if needs_winding_reversal(&(world_mat * raw)) {
+            if needs_winding_reversal(&mirror_matrix(raw)) {
                 prop.insert(MirroredResource);
             }
             // Water props (flag 4) currently render through their authored
@@ -194,8 +197,9 @@ pub fn spawn_dungeon_when_loaded(
         }
 
         for light in &block.lights {
+            let raw = Mat4::from_translation(light.position);
             commands.spawn((
-                Transform::from_translation(light.position),
+                Transform::from_matrix(in_block(block, raw)),
                 Visibility::default(),
                 point_light(light),
                 DungeonLight,
@@ -312,11 +316,12 @@ fn snap_probe_offsets(attempts: u32) -> Vec<Vec2> {
     offsets
 }
 
-/// Land the player on the nearest walkable floor around the arrival point.
-/// Runs while [`PendingArrivalSnap`] exists; the room nav meshes stream in
-/// async, so early frames legitimately find nothing. It looks around the point
-/// only once every room is there: the server puts who arrives on a floor, and
-/// the floor of another room may come first.
+/// Put the player on the floor that he arrived on, as soon as every room is
+/// there: what has just come in lies at the origin for a frame, and a dungeon
+/// has its origin where the player arrived. The server puts who arrives on a
+/// floor, so that is the one at his height: storeys lie on top of each other.
+/// Only a point without one, as some rows of teleportdata name it, is looked for
+/// from above, on a widening spiral.
 pub fn snap_arrival_to_floor(
     snap: Option<ResMut<PendingArrivalSnap>>,
     nav: crate::plugins::nav::NavMeshRaycast,
@@ -325,11 +330,27 @@ pub fn snap_arrival_to_floor(
     mut commands: Commands,
 ) {
     let Some(mut snap) = snap else { return };
+    if !coming.is_empty() {
+        return;
+    }
     let Ok((mut transform, mut nav_location)) = player.single_mut() else {
         return;
     };
-    if coming.is_empty() {
-        snap.attempts += 1;
+    // Not the arrival point: he may have walked on while the rooms came in.
+    let here = transform.translation;
+    if let Some((height, location)) = nav.ground(here.xz(), here.y, *nav_location) {
+        transform.translation.y = height;
+        *nav_location = location;
+        info!(
+            "dungeon: arrived on the floor at {:?}",
+            transform.translation
+        );
+        commands.remove_resource::<PendingArrivalSnap>();
+        return;
+    }
+    snap.attempts += 1;
+    if snap.attempts < SNAP_ATTEMPTS_PER_RING {
+        return;
     }
     for offset in snap_probe_offsets(snap.attempts) {
         let probe = snap.center + Vec3::new(offset.x, SNAP_PROBE_HEIGHT, offset.y);
@@ -354,28 +375,95 @@ pub fn snap_arrival_to_floor(
     }
 }
 
-/// Hide overworld terrain roots while a dungeon is active (their render
-/// positions are hundreds of kilo-units off after the dungeon origin
-/// re-anchor; fog mostly swallows them but hiding is exact) and restore them
-/// on leave — the resumed streamer re-evaluates their visibility anyway.
-pub fn hide_terrain_in_dungeon(
+/// Lay the light of a room over its parts as they appear. A thing in the room
+/// may bring its own light as well; for one without see [`light_things`].
+/// A part whose light the data only names (`piety_boss_width.bms`,
+/// `demon_tower_start_ice.bms`) is lit as if it named none: under the
+/// magenta of the stand-in it would be purple.
+pub fn light_rooms(
+    parts: Query<(Entity, &RoomLight), Added<RoomLight>>,
+    parents: Query<&ChildOf>,
+    blocks: Query<(), With<DungeonBlock>>,
+    images: Res<Assets<Image>>,
+    mut commands: Commands,
+) {
+    for (part, light) in &parts {
+        let picture = images.get(&light.0);
+        if picture.is_some_and(|it| it.texture_descriptor.label == Some(MISSING)) {
+            continue;
+        }
+        if parents.iter_ancestors(part).any(|it| blocks.contains(it)) {
+            let image = light.0.clone();
+            commands
+                .entity(part)
+                .insert(Lightmap { image, ..default() });
+        }
+    }
+}
+
+/// Give the parts of a thing, as they appear, its own light and none of the lamps:
+/// at a torch a lamp of ours is hundreds of times as bright as where people walk.
+/// What gives off light itself shows its texture in full.
+pub fn light_things(
     active: Option<Res<ActiveDungeon>>,
-    mut terrain: Query<&mut Visibility, With<Terrain>>,
+    mut parts: Query<
+        (Entity, &mut MeshMaterial3d<StandardMaterial>),
+        (Added<MeshMaterial3d<StandardMaterial>>, Without<RoomLight>),
+    >,
+    parents: Query<&ChildOf>,
+    things: Query<&ThingLight>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    // Torches of one light share their material, and so a draw call.
+    mut lit: Local<HashMap<(AssetId<StandardMaterial>, [u32; 4]), Handle<StandardMaterial>>>,
+) {
+    if active.is_none() {
+        lit.clear();
+        return;
+    }
+    for (part, mut material) in &mut parts {
+        let mut above = parents.iter_ancestors(part);
+        let Some(ThingLight(light)) = above.find_map(|it| things.get(it).ok()) else {
+            continue;
+        };
+        let key = (
+            material.id(),
+            light.to_linear().to_f32_array().map(f32::to_bits),
+        );
+        if !lit.contains_key(&key) {
+            let Some(mut own) = materials.get(&material.0).cloned() else {
+                continue;
+            };
+            let glows = own.emissive_texture.is_some();
+            own.base_color = if glows { Color::WHITE } else { *light };
+            own.unlit = true;
+            lit.insert(key, materials.add(own));
+        }
+        material.0 = lit[&key].clone();
+    }
+}
+
+/// Hide the land and the sky while a dungeon is active, and show them again on
+/// leave. The land lies hundreds of kilo-units off after the dungeon origin
+/// re-anchor; the sky would show wherever a room ends.
+pub fn hide_outdoors_in_dungeon(
+    active: Option<Res<ActiveDungeon>>,
+    mut outdoors: Query<&mut Visibility, Or<(With<Terrain>, With<Skybox>, With<CelestialBody>)>>,
     mut was_active: Local<bool>,
 ) {
     let is_active = active.is_some();
-    if is_active == *was_active {
-        return;
-    }
-    *was_active = is_active;
     let target = if is_active {
         Visibility::Hidden
     } else {
         Visibility::Inherited
     };
-    for mut visibility in terrain.iter_mut() {
-        *visibility = target;
+    // Every frame, not once: what shows the sky outside may still run in the
+    // frame that the dungeon begins with.
+    if is_active || *was_active {
+        for mut visibility in &mut outdoors {
+            visibility.set_if_neq(target);
+        }
     }
+    *was_active = is_active;
 }
 
 /// A DOF-stored path (`Dungeon\china\room.bsr`) as a `data://` asset path.
@@ -388,8 +476,8 @@ fn data_path(dof_path: &str) -> String {
 /// Approximation (documented in ADR-0008): D3D lights attenuate as
 /// `1 / (a0 + a1·d + a2·d²)` with no hard range; Bevy point lights need one.
 /// The range is where attenuation falls to [`ATTENUATION_CUTOFF`], solved
-/// from the stored coefficients; intensity scales with the diffuse color's
-/// magnitude. Constants are calibration points, not PK2 data.
+/// from the stored coefficients. How bright a lamp is lies in its diffuse
+/// color; a room has its light in it already and takes none from the lamp.
 fn point_light(light: &DofBlockLight) -> PointLight {
     let color = Color::srgb(
         light.diffuse.x.clamp(0.0, 1.0),
@@ -398,17 +486,20 @@ fn point_light(light: &DofBlockLight) -> PointLight {
     );
     PointLight {
         color,
-        intensity: LIGHT_INTENSITY * light.diffuse.length().min(2.0),
+        intensity: LIGHT_INTENSITY,
         range: attenuation_range(light.attenuation),
         shadow_maps_enabled: false,
+        affects_lightmapped_mesh_diffuse: false,
         ..default()
     }
 }
 
 /// Attenuation value below which a light no longer contributes visibly.
 const ATTENUATION_CUTOFF: f32 = 0.02;
-/// Base lumen output per unit of diffuse magnitude — visual calibration.
-const LIGHT_INTENSITY: f32 = 400_000.0;
+/// The lumens of a lamp of full diffuse color. With them the median place on
+/// the floors of the Donwhang cave, 93 units from the next lamp, gets the light
+/// that the original's falloff gives it.
+const LIGHT_INTENSITY: f32 = 3.2e7;
 const LIGHT_RANGE_FALLBACK: f32 = 600.0;
 
 fn attenuation_range([a0, a1, a2]: [f32; 3]) -> f32 {
@@ -432,6 +523,7 @@ fn attenuation_range([a0, a1, a2]: [f32; 3]) -> f32 {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::nav::add_deck;
 
     #[test]
     fn data_path_normalizes() {
@@ -439,6 +531,131 @@ mod test {
             data_path(r"Dungeon\wchina\Dunhwang_Cv.bsr"),
             "data://dungeon/wchina/dunhwang_cv.bsr"
         );
+    }
+
+    #[test]
+    fn only_the_parts_of_a_room_get_its_light() {
+        let mut app = App::new();
+        app.add_systems(Update, light_rooms);
+        let mut images = Assets::<Image>::default();
+        let lights = [None, Some(MISSING), None].map(|label| {
+            let mut picture = Image::default();
+            picture.texture_descriptor.label = label;
+            RoomLight(images.add(picture))
+        });
+        app.insert_resource(images);
+        let world = app.world_mut();
+        let room = world.spawn(DungeonBlock { index: 0 }).id();
+        let prop = world.spawn(ChildOf(room)).id();
+        let [inside, without_a_file, outside] = lights;
+        let [inside, without_a_file, outside] = [
+            world.spawn((inside, ChildOf(prop))).id(),
+            world.spawn((without_a_file, ChildOf(prop))).id(),
+            world.spawn(outside).id(),
+        ];
+        app.update();
+        assert!(app.world().get::<Lightmap>(inside).is_some());
+        assert!(app.world().get::<Lightmap>(without_a_file).is_none());
+        assert!(app.world().get::<Lightmap>(outside).is_none());
+    }
+
+    #[test]
+    fn the_lamps_do_not_shine_on_the_things_of_a_room() {
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+        ))
+        .init_asset::<StandardMaterial>()
+        .insert_resource(ActiveDungeon {
+            region_id: 0x8001,
+            root: Entity::PLACEHOLDER,
+            dof: Handle::default(),
+            current_block: None,
+        })
+        .add_systems(Update, light_things);
+        let mut materials = app.world_mut().resource_mut::<Assets<StandardMaterial>>();
+        let iron = materials.add(StandardMaterial::default());
+        let light = Color::srgb(0.7, 0.7, 0.5);
+        let world = app.world_mut();
+        let part = || MeshMaterial3d(iron.clone());
+        let figure = world.spawn(part()).id();
+        let torches = [0, 1].map(|_| {
+            let thing = world.spawn(ThingLight(light)).id();
+            world.spawn((part(), ChildOf(thing))).id()
+        });
+
+        app.update();
+        let of = |part| {
+            &app.world()
+                .get::<MeshMaterial3d<StandardMaterial>>(part)
+                .unwrap()
+                .0
+        };
+        assert_eq!(
+            of(figure),
+            &iron,
+            "a figure stands in the light of the lamps"
+        );
+        assert_eq!(of(torches[0]), of(torches[1]));
+        let materials = app.world().resource::<Assets<StandardMaterial>>();
+        let torch = materials.get(of(torches[0])).unwrap();
+        assert!(torch.unlit);
+        assert_eq!(torch.base_color, light);
+    }
+
+    #[test]
+    fn a_dungeon_has_no_sky() {
+        let mut app = App::new();
+        app.add_systems(Update, hide_outdoors_in_dungeon);
+        let sky = app.world_mut().spawn((Skybox, Visibility::Inherited)).id();
+        let shown = |app: &mut App| {
+            app.update();
+            *app.world().get::<Visibility>(sky).unwrap()
+        };
+        assert_eq!(shown(&mut app), Visibility::Inherited);
+        app.insert_resource(ActiveDungeon {
+            region_id: 0x8001,
+            root: Entity::PLACEHOLDER,
+            dof: Handle::default(),
+            current_block: None,
+        });
+        assert_eq!(shown(&mut app), Visibility::Hidden);
+        app.world_mut().remove_resource::<ActiveDungeon>();
+        assert_eq!(shown(&mut app), Visibility::Inherited);
+    }
+
+    #[test]
+    fn who_arrives_stands_on_the_floor_at_his_height() {
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+        ))
+        .init_asset::<crate::assets::nvm::NvmAsset>()
+        .init_asset::<crate::assets::bms::BmsAsset>()
+        .insert_resource(PendingArrivalSnap {
+            center: Vec3::ZERO,
+            attempts: 0,
+        })
+        .add_systems(Update, snap_arrival_to_floor);
+        let player = app.world_mut().spawn((Player, Transform::default())).id();
+        let room = (DungeonBlock { index: 0 }, UnloadedResource(default()));
+        let room = app.world_mut().spawn(room).id();
+        let height = |app: &mut App| {
+            app.update();
+            app.world().get::<Transform>(player).unwrap().translation.y
+        };
+
+        add_deck(&mut app, 22.3);
+        assert_eq!(height(&mut app), 0.0, "a room is still to come");
+
+        app.world_mut()
+            .entity_mut(room)
+            .remove::<UnloadedResource>();
+        add_deck(&mut app, -0.5);
+        assert!((height(&mut app) + 0.5).abs() < 0.01);
+        assert!(!app.world().contains_resource::<PendingArrivalSnap>());
     }
 
     #[test]

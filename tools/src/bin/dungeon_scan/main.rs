@@ -129,7 +129,7 @@ fn scan_dofs(archive: &Archive, paths: &[PathBuf], verbose: bool) -> Vec<ParsedD
     let mut unk_byte1 = BTreeMap::new();
     let mut is_entrance = BTreeMap::new();
     let mut obj_flags = BTreeMap::new();
-    let mut obj_unk0 = BTreeMap::new();
+    let mut obj_lights = BTreeMap::new();
     let mut group_flags = BTreeMap::new();
     let mut info_tuples = BTreeMap::new();
     let mut height_fog_blocks = 0usize;
@@ -209,7 +209,7 @@ fn scan_dofs(archive: &Archive, paths: &[PathBuf], verbose: bool) -> Vec<ParsedD
                     light_counts.push(block.lights.len());
                     for obj in &block.objects {
                         *obj_flags.entry(obj.flag).or_insert(0usize) += 1;
-                        *obj_unk0.entry(obj.unk0).or_insert(0usize) += 1;
+                        *obj_lights.entry(obj.light).or_insert(0usize) += 1;
                     }
                     for idx in &block.connected_block_indices {
                         if *idx >= block_count {
@@ -288,7 +288,7 @@ fn scan_dofs(archive: &Archive, paths: &[PathBuf], verbose: bool) -> Vec<ParsedD
     println!("  block.unkByte1: {:?}", unk_byte1);
     println!("  block.IsEntrance: {:?}", is_entrance);
     println!("  obj.Flag: {:?}", obj_flags);
-    println!("  obj.Int0: {:?}", trim(&obj_unk0));
+    println!("  obj.Light: {:?}", trim(&obj_lights));
     println!("  group.Flag: {:?}", group_flags);
     ok
 }

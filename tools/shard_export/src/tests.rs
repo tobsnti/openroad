@@ -28,6 +28,19 @@ const HIVE: Columns = &[
     ("szDescString128", VARCHAR),
 ];
 
+const QUOTATION: Columns = &[
+    ("ID", INT),
+    ("Service", INT),
+    ("AssocNPC", INT),
+    ("RefItemID", INT),
+    ("BaseQuot", REAL),
+    ("Quot_LB", REAL),
+    ("Quot_UB", REAL),
+    ("BaseStockAmount", INT),
+    ("FluctuateAmount", INT),
+    ("CurStockAmount", INT),
+];
+
 fn utf16(text: &str) -> Vec<u8> {
     text.encode_utf16().flat_map(u16::to_le_bytes).collect()
 }
@@ -176,6 +189,42 @@ fn a_table_is_exported_whole() {
     let lines: Vec<_> = written.lines().take(2).collect();
     assert!(lines[0].starts_with("// dwHiveID\tbtKeepMonsterCountType\t"));
     assert_eq!(lines[1], "1\t1\t2\t2.5\t30\t80\t0\t1\t1\t\u{b124} A  B");
+}
+
+/// `Service` is not the first column here, so a row out of use comes out too.
+#[test]
+fn the_rates_of_the_trade_goods_are_exported() {
+    let row = |id: u32, service: u32| {
+        let rates = [2.5f32, 2.0, 3.0].map(f32::to_bits);
+        let numbers = [&[id, service, 7, 9][..], &rates, &[1000, 10, 990]].concat();
+        let fixed: Vec<u8> = numbers.into_iter().flat_map(u32::to_le_bytes).collect();
+        record(0, &fixed, 10, b"")
+    };
+    let backup = backup(
+        "_ItemQuotation",
+        QUOTATION,
+        &[vec![row(2, 0), row(1, 1)]],
+        0,
+    );
+
+    let folder = std::env::temp_dir().join(format!("shard_export_rates_{}", std::process::id()));
+    fs::create_dir_all(&folder).unwrap();
+    export::<ItemQuotation>(&backup, "_ItemQuotation", &folder).unwrap();
+    let table = Table::<ItemQuotation>::load(folder.as_path());
+    fs::remove_dir_all(&folder).unwrap();
+
+    let expected = [(1, 1), (2, 0)].map(|(id, service)| ItemQuotation {
+        id,
+        service,
+        npc: 7,
+        item: 9,
+        rate: 2.5,
+        lowest: 2.0,
+        highest: 3.0,
+        stock: 1000,
+        step: 10,
+    });
+    assert_eq!(table.unwrap().rows(), expected);
 }
 
 #[test]

@@ -8,7 +8,7 @@ use packets::Packet;
 use sro_textdata::teleport::TeleportTable;
 
 use crate::features::inventory::api::tell_gold;
-use crate::features::travel::api::{self as travel, NO_TARGET};
+use crate::features::travel::api::{self as travel, HAS_TRANSPORT, NO_TARGET};
 use crate::placed::{options, point, services};
 use crate::registrar::{Phases, Registrar};
 use crate::store::{Character, Position};
@@ -55,7 +55,9 @@ const RETURN_POINT_SERVICE: u8 = 0x07;
 ///   above level 20 (0x1C07 when the gold is short), within the link's level
 ///   floor (0x1C15). The table carries no ceiling, and every type-1 link of
 ///   the user's data allows up to 999. A fortress tax would add to the fee;
-///   no fortress has an owner here.
+///   no fortress has an owner here. A transport goes along if it stands in
+///   reach (else 0x1C13) and the link lets one through (else 0x1C10)
+///   [F OpenVSRO, e404152d5].
 /// - 3 needs a portal opened at the teleporter, which this server has none of
 ///   (2).
 /// - 5 goes back to a saved point [V original server], for nothing [U]:
@@ -63,6 +65,9 @@ const RETURN_POINT_SERVICE: u8 = 0x07;
 ///   An empty point or any other choice is 2; the original never sends
 ///   0x1C21, though its client has a text for it.
 /// - Any other kind is 0x1C0F.
+///
+/// Kinds 1 and 5 are not for who has a transport out (0x1C10)
+/// [F OpenVSRO, e404152d5].
 ///
 /// A point that the user's data does not place is 2, as a missing target is
 /// in the original.
@@ -77,8 +82,8 @@ const RETURN_POINT_SERVICE: u8 = 0x07;
 /// When the job comes back the original checks kind 5 once more
 /// [V original server]: past level 20 ([`travel::NEWBIE_LEVEL`]) 0x1C20 takes the
 /// place of the `01` and the teleport. Of its other checks there, a service
-/// of the character's own (3), a quest's flag (0x1C17) and a trade cart
-/// (0x1C10) have nothing to meet here.
+/// of the character's own (3) and a quest's flag (0x1C17) have nothing to meet
+/// here, and a transport is refused with the rest.
 fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
     let Some(teleporter) = teleporter(world, request.npc_unique_id) else {
@@ -89,6 +94,7 @@ fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> R
         .expect("a character in the game has a player")
         .character;
     let newbie = c.max_level <= travel::NEWBIE_LEVEL;
+    let transport = world.cargo(uid).map(|cargo| cargo.in_reach);
     let table = world.refdata().teleports();
     let found = match teleporter {
         None => Err(NO_TELEPORTER),
@@ -100,6 +106,7 @@ fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> R
             table,
             point(table, ref_id),
             c,
+            transport,
             request.kind,
             request.destination_id,
             request.extra,
@@ -203,20 +210,23 @@ fn teleporter(world: &World, uid: u32) -> Option<Option<(u32, Position, f32, Vec
 
 /// Where the teleporter that owns point `id` sends character `c` for `kind`
 /// (and its destination or choice), and for how much gold; or the original's
-/// refusal.
+/// refusal. If the character has a transport out, `transport` says whether that
+/// is in reach.
 fn route(
     table: &TeleportTable,
     id: Option<u32>,
     c: &Character,
+    transport: Option<bool>,
     kind: u8,
     destination: Option<u32>,
     choice: Option<u8>,
 ) -> Result<(Position, u64), u16> {
     match kind {
+        1 | 5 if transport.is_some() => Err(HAS_TRANSPORT),
         1 => Ok((travel::return_point(table, c).ok_or(NO_TARGET)?, 0)),
         2 => {
             let destination = destination.expect("kind 2 carries its destination");
-            travel::link(table, id.ok_or(NO_TARGET)?, destination, c)
+            travel::link(table, id.ok_or(NO_TARGET)?, destination, c, transport)
         }
         3 => Err(NO_TARGET),
         5 => {

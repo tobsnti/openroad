@@ -3,7 +3,7 @@
 // Extends the standard PBR fragment: after normal lighting, add a soft edge
 // glow that is bright where the surface faces away from the camera (the
 // silhouette) and fades toward the center, reading as a subtle outline. The
-// base material also carries a small emissive lighten (set CPU-side when the
+// base material also glows in its own colours (set CPU-side when the
 // highlight clone is built), so the whole model brightens slightly while the
 // rim traces its edge. Everything else (skinning, shadows, prepass, light
 // probes) stays the stock PBR pipeline via `pbr_input_from_standard_material`.

@@ -1676,7 +1676,7 @@ impl From<ObjectActionResponse> for Bytes {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DamageValue {
     /// Wire `kind` byte: 1 = standard, 2 = critical, either with 4 in berserk,
-    /// other = UNKNOWN outcome.
+    /// 1 with 0x10 for a hit that only brings states, other = UNKNOWN outcome.
     pub kind: u8,
     /// 24-bit on the wire; values above `0xFF_FFFF` cannot be encoded.
     pub amount: u32,
@@ -1691,25 +1691,31 @@ impl DamageValue {
     /// Joins either of the two when the attacker is in berserk
     /// `[F OpenVSRO, e404152d5]`.
     pub const BERSERK: u8 = 4;
+    /// Joins the ordinary one of a skill that deals no damage but brings states
+    /// `[F OpenVSRO, e404152d5]`.
+    pub const STATES_ALONE: u8 = 0x10;
 
     pub fn is_critical(&self) -> bool {
         self.kind & !Self::BERSERK == Self::KIND_CRITICAL
+    }
+
+    /// Whether it says of no damage at all, not even of 0.
+    pub fn is_states_alone(&self) -> bool {
+        self.kind & Self::STATES_ALONE != 0
     }
 
     /// True for a `kind` that is neither an ordinary nor a critical hit — an
     /// outcome the presentation layer must treat as log-only rather than as
     /// a plain hit.
     pub fn is_unknown_kind(&self) -> bool {
-        let kind = self.kind & !Self::BERSERK;
+        let kind = self.kind & !(Self::BERSERK | Self::STATES_ALONE);
         !matches!(kind, Self::KIND_NORMAL | Self::KIND_CRITICAL)
     }
 }
 
-/// The 14-byte position tail carried by hit arms 4 and 5
-/// [V original handler]: a region id plus three `i32`
-/// coordinates the original converts to floats at read time. Kept as the
-/// wire's integers — no capture of these arms exists yet, so any scaling
-/// would be a guess.
+/// Where a hit of arm 4 or 5 throws its target [V original handler]: a region id
+/// and the whole units of the place in it [F OpenVSRO, e404152d5]. No capture has
+/// one yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HitPosition {
     pub region: u16,
@@ -1732,10 +1738,9 @@ pub enum HitEffect {
     /// (zero in all 145 captured `0xb070` lines, kept so a non-zero value
     /// survives a round trip).
     Damage { value: DamageValue, unknown: u32 },
-    /// Arms 4 and 5 — arm 0 plus a position tail (knockback / knockdown).
-    /// The original stores the two arms in *different* record slots
-    /// [V original handler], so which arm it was is preserved; what
-    /// distinguishes them is UNKNOWN.
+    /// Arms 4 and 5 — arm 0 plus where the target slides to
+    /// [V original handler]: [`HIT_ARM_DOWN`] knocks it down, 5 only pushes it back
+    /// [F OpenVSRO, e404152d5].
     Displaced {
         arm: u8,
         value: DamageValue,
@@ -1824,7 +1829,12 @@ impl SkillPartDamage {
 /// presents it as BLOCK (`docs/combat-math-server-spec.md` §5).
 pub const HIT_ARM_AVOIDED: u8 = 2;
 
-/// Hit arm 8 — **no hit: the target was already dead**. Also payload-less.
+/// Hit arm 4 — the hit knocked its target down, which then lies until its client lets it get
+/// up by itself [F OpenVSRO, e404152d5].
+pub const HIT_ARM_DOWN: u8 = 4;
+
+/// Hit arm 8 — **no hit: the target was already dead**, or an earlier hit of the
+/// blow knocked it down [F OpenVSRO, e404152d5]. Also payload-less.
 ///
 /// `[V]` from the same dump: 28 records, **28 of 28** the second instance of a
 /// two-instance basic attack whose *first* instance carried the `0x80` killing
@@ -3546,7 +3556,9 @@ impl EntityStateUpdate {
 ///
 /// Two option values are now sourced:
 ///
-/// - `2` [V] present resurrection point — xBot `PacketBuilder.cs:498-503`.
+/// - `2` [V] present resurrection point — xBot `PacketBuilder.cs:498-503`. The
+///   server takes it only up to a level ([`Self::PRESENT_POINT_UP_TO`]) and after a
+///   death in free battle; else it does not answer.
 /// - `1` [U] return to the designated resurrection point (town) — the vSRO
 ///   clientless bot "Vsro Multi Tool" answers the post-death `0x30D2` push with
 ///   `new Packet(0x3053); WriteUInt8(1)` under the comment *"ress pvp or back
@@ -3554,8 +3566,7 @@ impl EntityStateUpdate {
 ///   Single source, behavioural rather than symbolic, hence [U] — but it
 ///   is the only always-available option, and it is what the present-point value
 ///   is not: `packet_dump/c2s/0x3053.log` shows five `02` sends on 2026-08-15
-///   at 10:50:00–10:50:11 that the live server answered with *nothing*, because
-///   vSRO gates present-point resurrect (level/scroll).
+///   at 10:50:00–10:50:11 that the live server answered with *nothing*.
 ///
 /// The "wait for other player's help" case sends no packet at all (it is the
 /// server's default: stay dead), so it has no option byte.
@@ -3574,6 +3585,10 @@ impl GetUpRequest {
 
     /// Free resurrect at the present resurrection point (xBot value `2`).
     pub const PRESENT_POINT: u8 = 2;
+
+    /// The highest level a character may ever have reached to be raised at the
+    /// present point [F OpenVSRO, e404152d5].
+    pub const PRESENT_POINT_UP_TO: u8 = 10;
 
     /// Resurrect at the designated resurrection point (the town return): the
     /// option a dead character always has, whatever its level.
@@ -3603,9 +3618,9 @@ pub struct EntityLevelUp {
 /// exactly one byte and stops, and all three `packet_dump/0x3011.log` samples
 /// are a single `04`.
 ///
-/// UNKNOWN: the value space of [`Self::death_cause`]. Only `0x04` has ever
-/// been observed, and the original's own comment merely guesses at it
-/// ("4 = Dead by mob?"), so the raw byte is exposed rather than branched on.
+/// The byte is the kind of the death: 1 at one's job, 2 in free battle, 3 by a
+/// character, 4 by a monster, 5 by a hostile guild, 6 in a fortress war
+/// [F OpenVSRO, e404152d5]; only `0x04` is captured.
 /// It is **not** the `LifeState` discriminator carried by spawn/state-update
 /// — do not conflate the two.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
@@ -3613,26 +3628,34 @@ pub struct CharacterDied {
     pub death_cause: u8,
 }
 
+impl CharacterDied {
+    /// In a fight of capes, in an arena or in a flag world.
+    pub const FREE_BATTLE: u8 = 2;
+    pub const MONSTER: u8 = 4;
+}
+
 /// 0x30D2 — server → client: the local character's state board, 32 slots.
 /// The original reads a u32 mask, then for each set bit, lowest first, the
 /// slot's u32, u16 and u16 [V original handler]. The vSRO server sent it
 /// empty, `00000000`, 0.02 s before its one captured teleport and 0.05 to
 /// 0.22 s after each of 7 deaths: 11 of 11 frames empty
-/// [V capture, peer vSRO]. What a slot holds is [U]; AegisCore reads the board
-/// as the abnormal-state vector [F aegiscore, 076c63663].
+/// [V capture, peer vSRO]. A slot is an abnormal state the character has, at the
+/// bit of its mask in 0x3057 [F OpenVSRO, e404152d5].
 #[derive(Message, Clone, Debug, Default, PartialEq)]
 pub struct StateBoard {
     /// The filled slots, in slot order.
     pub slots: Vec<StateSlot>,
 }
 
-/// A filled slot of the [`StateBoard`]: its index (0 to 31) and its values.
+/// A filled slot of the [`StateBoard`]: its index (0 to 31), how long the state lasts
+/// and how much of that is over, in tenths of a second, and its strength
+/// [F OpenVSRO, e404152d5].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StateSlot {
     pub index: u8,
-    pub value: u32,
-    pub first: u16,
-    pub second: u16,
+    pub lasts: u32,
+    pub elapsed: u16,
+    pub strength: u16,
 }
 
 impl TryFrom<Bytes> for StateBoard {
@@ -3644,9 +3667,9 @@ impl TryFrom<Bytes> for StateBoard {
         for index in (0..32u8).filter(|i| mask & (1 << i) != 0) {
             let slot = StateSlot {
                 index,
-                value: r.u32()?,
-                first: r.u16()?,
-                second: r.u16()?,
+                lasts: r.u32()?,
+                elapsed: r.u16()?,
+                strength: r.u16()?,
             };
             slots.push(slot);
         }
@@ -3662,9 +3685,9 @@ impl From<StateBoard> for Bytes {
         let mut buf = BytesMut::new();
         buf.put_u32_le(mask);
         for slot in slots {
-            buf.put_u32_le(slot.value);
-            buf.put_u16_le(slot.first);
-            buf.put_u16_le(slot.second);
+            buf.put_u32_le(slot.lasts);
+            buf.put_u16_le(slot.elapsed);
+            buf.put_u16_le(slot.strength);
         }
         buf.freeze()
     }
@@ -5881,9 +5904,7 @@ mod test {
     fn character_died_decodes_live_capture() {
         let body = Bytes::from_static(&[0x04]);
         let decoded: CharacterDied = body.try_into().unwrap();
-        assert_eq!(decoded.death_cause, 0x04);
-        // the byte is passed through, not interpreted - its value space is
-        // UNKNOWN, so any other cause must survive the round trip too
+        assert_eq!(decoded.death_cause, CharacterDied::MONSTER);
         for cause in [0x00u8, 0x01, 0x7F, 0xFF] {
             let raw = Bytes::copy_from_slice(&[cause]);
             let decoded: CharacterDied = raw.try_into().unwrap();
@@ -5978,11 +5999,11 @@ mod test {
     /// Bits 0 and 5 bring two slots, read lowest first.
     #[test]
     fn a_state_board_reads_its_slots_in_bit_order() {
-        let slot = |index, value, first, second| StateSlot {
+        let slot = |index, lasts, elapsed, strength| StateSlot {
             index,
-            value,
-            first,
-            second,
+            lasts,
+            elapsed,
+            strength,
         };
         let board = StateBoard {
             slots: vec![slot(0, 7, 1, 2), slot(5, 0x0102_0304, 3, 4)],

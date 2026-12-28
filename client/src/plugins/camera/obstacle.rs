@@ -12,6 +12,7 @@ use bevy::shape::Aabb3d;
 
 use crate::assets::o2::MapObject;
 use crate::plugins::cursor::pickable_mesh_picking::intersect_mesh;
+use crate::plugins::dungeon::{ActiveDungeon, DungeonBlock};
 use crate::plugins::nav::NavMeshRaycast;
 
 /// A part of a thing that does not stop the camera, as the leaves of a tree.
@@ -31,12 +32,15 @@ type Solid = (
     Without<SeeThrough>,
 );
 
-/// The things of the map and the ground, for a ray to the camera.
+/// The things of the map, the rooms of a dungeon and the ground, for a ray to the
+/// camera.
 #[derive(SystemParam)]
 pub struct Obstacles<'w, 's> {
     parts: Query<'w, 's, Part, Solid>,
     parents: Query<'w, 's, &'static ChildOf>,
     things: Query<'w, 's, (), With<MapObject>>,
+    rooms: Query<'w, 's, &'static DungeonBlock>,
+    dungeon: Option<Res<'w, ActiveDungeon>>,
     meshes: Res<'w, Assets<Mesh>>,
     ground: NavMeshRaycast<'w, 's>,
 }
@@ -89,9 +93,16 @@ impl Obstacles<'_, '_> {
         nearest
     }
 
+    /// In a dungeon only the room the character is in counts, not the rooms next to
+    /// it and not what stands in it [F OpenVSRO, e404152d5].
     fn is_of_the_map(&self, part: Entity) -> bool {
         let mut above = self.parents.iter_ancestors(part);
-        above.any(|entity| self.things.contains(entity))
+        let Some(dungeon) = &self.dungeon else {
+            return above.any(|entity| self.things.contains(entity));
+        };
+        // A part hangs under its resource, and that of a room under the block.
+        let room = above.nth(1).and_then(|entity| self.rooms.get(entity).ok());
+        room.is_some_and(|room| dungeon.current_block == Some(room.index))
     }
 }
 
@@ -108,30 +119,17 @@ mod tests {
     use crate::assets::bms::BmsAsset;
     use crate::assets::nvm::NvmAsset;
 
-    /// The way to a camera 100 ahead when a wall of the map stands 50 ahead, of
-    /// which `part` is a part.
-    fn past_a_wall(part: impl Bundle, of_the_map: bool) -> Vec3 {
+    /// The way to a camera 100 ahead when a wall stands 50 ahead. `part` is a part
+    /// of it, and hangs under what `thing` makes.
+    fn past_a_wall(part: impl Bundle, thing: impl FnOnce(&mut World) -> Entity) -> Vec3 {
         let mut world = World::new();
         world.init_resource::<Assets<NvmAsset>>();
         world.init_resource::<Assets<BmsAsset>>();
         let mut meshes = Assets::<Mesh>::default();
         let wall = meshes.add(Cuboid::new(30.0, 30.0, 2.0));
         world.insert_resource(meshes);
-        let mut thing = world.spawn_empty();
-        if of_the_map {
-            thing.insert(MapObject {
-                id: 0,
-                position: Vec3::ZERO,
-                is_static: true,
-                yaw: 0.0,
-                uid: 0,
-                short_0: 0,
-                is_big: false,
-                is_struct: false,
-                region_id: 0,
-            });
-        }
-        thing.with_child((
+        let thing = thing(&mut world);
+        world.entity_mut(thing).with_child((
             Mesh3d(wall),
             Aabb::from_min_max(Vec3::new(-15.0, -15.0, -1.0), Vec3::new(15.0, 15.0, 1.0)),
             GlobalTransform::from_xyz(0.0, 0.0, 51.0),
@@ -143,16 +141,56 @@ mod tests {
         obstacles.free(Vec3::ZERO, Vec3::Z * 100.0)
     }
 
+    fn of_the_map(world: &mut World) -> Entity {
+        let thing = world.spawn(MapObject {
+            id: 0,
+            position: Vec3::ZERO,
+            is_static: true,
+            yaw: 0.0,
+            uid: 0,
+            short_0: 0,
+            is_big: false,
+            is_struct: false,
+            region_id: 0,
+        });
+        thing.id()
+    }
+
+    /// The resource of room 4, while the character is in room `here`.
+    fn a_room(world: &mut World, here: usize) -> Entity {
+        world.insert_resource(ActiveDungeon {
+            region_id: 0x8001,
+            root: Entity::PLACEHOLDER,
+            dof: Handle::default(),
+            current_block: Some(here),
+        });
+        let block = world.spawn(DungeonBlock { index: 4 }).id();
+        world.spawn(ChildOf(block)).id()
+    }
+
     #[test]
     fn the_camera_sits_before_a_wall() {
-        let way = past_a_wall((), true);
+        let way = past_a_wall((), of_the_map);
         assert!(way.abs_diff_eq(Vec3::Z * 45.0, 1e-3), "{way}");
     }
 
     #[test]
     fn leaves_and_what_a_character_carries_do_not_stop_it() {
-        assert_eq!(past_a_wall(SeeThrough, true), Vec3::Z * 100.0);
-        assert_eq!(past_a_wall((), false), Vec3::Z * 100.0);
+        assert_eq!(past_a_wall(SeeThrough, of_the_map), Vec3::Z * 100.0);
+        let carried = |world: &mut World| world.spawn_empty().id();
+        assert_eq!(past_a_wall((), carried), Vec3::Z * 100.0);
+    }
+
+    #[test]
+    fn in_a_dungeon_only_the_room_of_the_character_stops_it() {
+        let way = past_a_wall((), |world| a_room(world, 4));
+        assert!(way.abs_diff_eq(Vec3::Z * 45.0, 1e-3), "{way}");
+        assert_eq!(past_a_wall((), |world| a_room(world, 3)), Vec3::Z * 100.0);
+        let lamp = |world: &mut World| {
+            let room = a_room(world, 4);
+            world.spawn(ChildOf(room)).id()
+        };
+        assert_eq!(past_a_wall((), lamp), Vec3::Z * 100.0);
     }
 
     #[test]

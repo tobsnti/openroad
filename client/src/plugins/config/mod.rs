@@ -19,7 +19,6 @@ use crate::plugins::config::chat::ChatSettings;
 use crate::plugins::config::dev_fast_login::DevFastLoginSettings;
 use crate::plugins::config::fonts::FontSettings;
 use crate::plugins::config::graphics::GraphicsSettings;
-use crate::plugins::config::guild::GuildSettings;
 use crate::plugins::config::hud::HudSettings;
 use crate::plugins::config::input::InputSettings;
 use crate::plugins::config::nameplates::NameplateSettings;
@@ -36,7 +35,6 @@ pub mod effects;
 pub mod fonts;
 pub mod gpu_probe;
 pub mod graphics;
-pub mod guild;
 pub mod hud;
 pub mod input;
 pub mod nameplates;
@@ -143,9 +141,6 @@ pub struct ClientConfig {
     /// Which particle effect an item plays when it is used.
     #[serde(default)]
     pub effects: effects::EffectSettings,
-    /// Guild-window knobs (which of the two co-anchored command buttons).
-    #[serde(default)]
-    pub guild: GuildSettings,
     /// Combat presentation (knockdown dwell).
     #[serde(default)]
     pub combat: combat::CombatSettings,

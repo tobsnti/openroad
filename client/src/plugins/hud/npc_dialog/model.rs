@@ -6,10 +6,11 @@
 //! captures (the reference server answers `02 0500` when too far and
 //! `02 0b1c` when it thinks a session is already open, while a stale session
 //! it never closed would otherwise lock the dialog shut). Only the storage of a
-//! guild waits for the ack. Deselecting the NPC (Esc, clicking another target) or
-//! walking away ends the session with a 0x704B close. The options for the store
-//! and the storages only emit messages like [`OpenStore`] — their windows consume
-//! them, keeping the dialog decoupled from what the options open.
+//! guild and the consigned goods wait for the ack. Deselecting the NPC (Esc,
+//! clicking another target) or walking away ends the session with a 0x704B close.
+//! The options for the store and the storages only emit messages like
+//! [`OpenStore`] — their windows consume them, keeping the dialog decoupled from
+//! what the options open.
 //!
 //! What an NPC has to talk about only the server knows: whether there is
 //! something, it says when the NPC is selected (0xB045), and each thing the NPC
@@ -35,8 +36,14 @@ const WALK_AWAY_DISTANCE: f32 = 80.0;
 /// The option of an NPC that has something to talk about
 /// [F OpenVSRO, e404152d5].
 pub const TALK: u8 = 2;
+/// The option of a stable, which buys transports [F OpenVSRO, e404152d5].
+pub const STABLE: u8 = 0x0B;
 /// The option of an NPC for guilds [F OpenVSRO, e404152d5].
 pub const GUILD: u8 = 0x0F;
+/// The option of a trader for the goods of other towns [F OpenVSRO, e404152d5].
+pub const TRADE: u8 = 0x0C;
+/// The option of an NPC that sells the goods of the players [F OpenVSRO, e404152d5].
+pub const CONSIGNMENT: u8 = 0x23;
 
 /// Which page of the dialog is showing.
 #[derive(Clone, Debug, PartialEq)]
@@ -69,12 +76,16 @@ impl NpcDialogState {
         }
     }
 
-    /// Whether what is showing depends on the player's guild.
-    pub fn shows_a_guild_line(&self) -> bool {
-        matches!(
-            self,
-            NpcDialogState::Open { page: DialogPage::Options, offers, .. } if offers.contains(&GUILD)
-        )
+    /// What the NPC offers, while the lines for it are showing.
+    pub fn listed_offers(&self) -> &[u8] {
+        match self {
+            NpcDialogState::Open {
+                page: DialogPage::Options,
+                offers,
+                ..
+            } => offers,
+            _ => &[],
+        }
     }
 }
 
@@ -94,6 +105,13 @@ pub struct OpenStorage {
 /// `hud::guild_storage`.
 #[derive(Message, Debug, PartialEq)]
 pub struct OpenGuildStorage {
+    pub npc: Entity,
+}
+
+/// The NPC agreed to a talk about the goods it sells for the players: consumed by
+/// `hud::consignment`.
+#[derive(Message, Debug, PartialEq)]
+pub struct OpenConsignment {
     pub npc: Entity,
 }
 
@@ -137,19 +155,27 @@ pub fn on_talk_menu(mut menus: MessageReader<TalkMenu>, mut state: ResMut<NpcDia
 
 /// 0xB046: whether the NPC agrees. The vSRO server answers `01 01` (the echoed option),
 /// `02 0500` (too far away) or `02 0b1c` (a talk is already open server-side)
-/// [V capture, peer vSRO]. Only the storage of the guild waits for it
-/// [F OpenVSRO, e404152d5].
+/// [V capture, peer vSRO]. Only the storage of the guild and the consigned goods
+/// wait for it [F OpenVSRO, e404152d5].
 pub fn on_talk_response(
     mut acks: MessageReader<TalkResponse>,
     state: Res<NpcDialogState>,
     mut guild_storage: MessageWriter<OpenGuildStorage>,
+    mut consignment: MessageWriter<OpenConsignment>,
 ) {
     for ack in acks.read() {
         match ack {
             TalkResponse::Success { talk_id, extra } => {
                 debug!("npc talk: 0xB046 success (option {talk_id:#04x}, extra {extra:?})");
-                let opens = state.npc().filter(|_| *talk_id == GUILD);
-                guild_storage.write_batch(opens.map(|npc| OpenGuildStorage { npc }));
+                match (state.npc(), *talk_id) {
+                    (Some(npc), GUILD) => {
+                        guild_storage.write(OpenGuildStorage { npc });
+                    }
+                    (Some(npc), CONSIGNMENT) => {
+                        consignment.write(OpenConsignment { npc });
+                    }
+                    _ => {}
+                }
             }
             TalkResponse::Failure(code) => {
                 debug!("npc talk: 0xB046 rejection (code {code:#06x})");
@@ -303,21 +329,27 @@ mod test {
         assert_eq!(*state, NpcDialogState::Closed);
     }
 
-    /// The NPC agrees to every option, and only the storage of a guild waits for that.
+    /// The NPC agrees to every option, and two of them wait for that.
     #[test]
-    fn the_storage_of_a_guild_opens_once_the_npc_agrees() {
+    fn what_the_npc_keeps_opens_once_it_agrees() {
         let mut app = app();
         app.add_message::<TalkResponse>()
             .add_message::<OpenGuildStorage>()
+            .add_message::<OpenConsignment>()
             .add_systems(Update, on_talk_response);
         let npc = app.world().resource::<NpcDialogState>().npc().unwrap();
-        for (talk_id, opens) in [(TALK, vec![]), (GUILD, vec![OpenGuildStorage { npc }])] {
+        for talk_id in [TALK, GUILD, CONSIGNMENT] {
             let extra = None;
             app.world_mut()
                 .write_message(TalkResponse::Success { talk_id, extra });
-            app.update();
-            let mut asked = app.world_mut().resource_mut::<Messages<OpenGuildStorage>>();
-            assert_eq!(asked.drain().collect::<Vec<_>>(), opens);
         }
+        app.update();
+        let mut asked = app.world_mut().resource_mut::<Messages<OpenGuildStorage>>();
+        assert_eq!(
+            asked.drain().collect::<Vec<_>>(),
+            [OpenGuildStorage { npc }]
+        );
+        let mut asked = app.world_mut().resource_mut::<Messages<OpenConsignment>>();
+        assert_eq!(asked.drain().collect::<Vec<_>>(), [OpenConsignment { npc }]);
     }
 }

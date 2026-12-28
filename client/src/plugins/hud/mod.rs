@@ -34,7 +34,9 @@ pub mod character_info;
 pub mod chat;
 pub mod chat_bubble;
 pub mod collection;
+pub mod combo_box;
 pub mod community;
+pub mod consignment;
 pub mod context_menu;
 pub mod cooldown;
 pub mod cos;
@@ -50,11 +52,13 @@ pub mod game_window;
 pub mod gauge;
 pub mod gold_amount;
 pub mod guild_storage;
+pub mod head;
 pub mod hide_all;
 pub mod hitcount;
 pub mod inventory;
 pub mod item_mall;
 pub use sro_ui::layout;
+pub use sro_ui::scroll_bar;
 pub mod layer;
 pub mod magic_state_board;
 pub mod main_popup;
@@ -63,6 +67,7 @@ pub mod minimap;
 pub mod modal_dialog;
 pub mod nameplates;
 pub mod npc_dialog;
+pub mod page_strip;
 pub mod party;
 pub mod party_matching;
 pub mod pet_mini_info;
@@ -208,6 +213,9 @@ impl Plugin for HudPlugin {
                 // The academy member panel. Group 4 for the same arity reason;
                 // the appraisal dialog stays in group 1 where it already sits.
                 academy::AcademyPlugin,
+                combo_box::ComboBoxPlugin,
+                consignment::ConsignmentPlugin,
+                page_strip::PageStripPlugin,
             ),
             (
                 // What serves all windows and is none itself.
@@ -216,6 +224,8 @@ impl Plugin for HudPlugin {
                 ui_parking::UiParkingPlugin,
                 // The number of pieces on every slot.
                 slot::SlotPlugin,
+                // How tall every character is, for what hangs over it.
+                head::HeadPlugin,
                 // Which windows are open, and in which order.
                 window_order::WindowOrderPlugin,
                 // The one reader that tells the player a control does nothing
@@ -228,6 +238,8 @@ impl Plugin for HudPlugin {
                 // Loads resinfo Interface Text layouts and resolves the art of
                 // controls spawned from them.
                 layout::HudLayoutPlugin,
+                // The bars of the lists that scroll.
+                scroll_bar::ScrollBarPlugin,
             ),
         ));
     }

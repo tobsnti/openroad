@@ -196,6 +196,12 @@ pub enum ItemTypeData {
         /// Gacha cards carry their own magic-param list.
         mag_params: Vec<MagicParam>,
     },
+    /// A trade good (`TID3 == 8`), with the alias of who bought it: the client reads
+    /// it so wherever it reads an item `[F OpenVSRO, e404152d5]`.
+    TradeGood {
+        stack_count: u16,
+        buyer: String,
+    },
     /// A *known-class* item whose sub-type falls outside go-sro's
     /// `WriteContainerItem` switch — the server writes NO body for those, so
     /// the zero-byte record is real. An *unresolvable class*
@@ -283,6 +289,10 @@ impl ItemTypeData {
             }
             ItemClass::Container { tid3: 3, .. } => ItemTypeData::MagicCube { elixir_count: 0 },
             ItemClass::Container { .. } => ItemTypeData::Unknown,
+            ItemClass::Expendable { tid3: 8, .. } => ItemTypeData::TradeGood {
+                stack_count: count,
+                buyer: String::new(),
+            },
             ItemClass::Expendable { tid3, tid4 } => ItemTypeData::Expendable {
                 stack_count: count,
                 assimilation_prob: (tid3 == 11 && matches!(tid4, 1 | 2)).then_some(0),
@@ -305,6 +315,26 @@ impl ItemTypeData {
     /// unusable until revived.
     pub fn cos_is_dead(&self) -> bool {
         self.cos_state() == Some(COS_STATE_DEAD)
+    }
+
+    /// How many pieces lie in the stack, `None` for an item that never stacks.
+    pub fn stack_count(&self) -> Option<u16> {
+        match self {
+            Self::Expendable { stack_count, .. } | Self::TradeGood { stack_count, .. } => {
+                Some(*stack_count)
+            }
+            _ => None,
+        }
+    }
+
+    /// [`Self::stack_count`], to change it.
+    pub fn stack_count_mut(&mut self) -> Option<&mut u16> {
+        match self {
+            Self::Expendable { stack_count, .. } | Self::TradeGood { stack_count, .. } => {
+                Some(stack_count)
+            }
+            _ => None,
+        }
     }
 
     /// Read the class-dependent body that follows an item's slot/rent/ref
@@ -358,6 +388,10 @@ impl ItemTypeData {
                 // go-sro's WriteContainerItem switch writes nothing for other
                 // TID3 values — a zero-byte body (see ItemTypeData::Unknown)
                 _ => ItemTypeData::Unknown,
+            },
+            ItemClass::Expendable { tid3: 8, .. } => ItemTypeData::TradeGood {
+                stack_count: u16::read_from(reader)?,
+                buyer: read_string(reader)?,
             },
             ItemClass::Expendable { tid3, tid4 } => {
                 let stack_count = u16::read_from(reader)?;
@@ -1683,6 +1717,13 @@ impl ItemTypeData {
             (ItemClass::Container { tid3, .. }, ItemTypeData::Unknown)
                 if !(1..=3).contains(&tid3) => {}
             (
+                ItemClass::Expendable { tid3: 8, .. },
+                ItemTypeData::TradeGood { stack_count, buyer },
+            ) => {
+                buf.put_u16_le(*stack_count);
+                write_string(buf, buyer);
+            }
+            (
                 ItemClass::Expendable { tid3, tid4 },
                 ItemTypeData::Expendable {
                     stack_count,
@@ -1691,7 +1732,8 @@ impl ItemTypeData {
                 },
             ) => {
                 let assimilates = tid3 == 11 && (tid4 == 1 || tid4 == 2);
-                if assimilates != assimilation_prob.is_some()
+                if tid3 == 8
+                    || assimilates != assimilation_prob.is_some()
                     || (tid3 != 14 && !mag_params.is_empty())
                 {
                     return None;
@@ -3371,5 +3413,20 @@ mod test {
         );
         let refused = write_character_info(&info, &resolver());
         assert_eq!(refused, Err(MissingSection("inventory")));
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_trade_good_says_who_bought_it() {
+        let class = ItemClass::Expendable { tid3: 8, tid4: 1 };
+        let good = ItemTypeData::TradeGood {
+            stack_count: 3,
+            buyer: "Kiro".to_owned(),
+        };
+        let mut body = BytesMut::new();
+        good.write_body(&mut body, class).unwrap();
+        assert_eq!(body[..], *b"\x03\0\x04\0Kiro");
+        let read = ItemTypeData::read_body(&mut &body[..], class, 2151);
+        assert_eq!(read.unwrap(), good);
     }
 }

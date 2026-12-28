@@ -12,10 +12,10 @@ use packets::agent::ingame::{
 };
 use packets::Packet;
 
+use crate::boosts::Value;
 use crate::durability::is_broken;
-use crate::refdata::{Cast, RefData};
+use crate::refdata::Cast;
 use crate::registrar::Registrar;
-use crate::store::Character;
 use crate::tick::steps;
 use crate::values::{self, weapon, WEAPON_SLOT};
 use crate::world::World;
@@ -81,8 +81,7 @@ pub(crate) fn refusal(world: &World, uid: u32, skill: &Cast) -> Option<u16> {
 /// what it wears does not do ([`unfit`]), or its MP falls short of the cost
 /// ([`cost`]).
 pub(crate) fn unable(world: &World, uid: u32, skill: &Cast) -> Option<u16> {
-    let c = &world.player(uid)?.character;
-    let short = c.mp < cost(c, skill, world.refdata());
+    let short = world.player(uid)?.character.mp < cost(world, uid, skill);
     unfit(world, uid, skill).or(short.then_some(NO_MP))
 }
 
@@ -131,12 +130,15 @@ pub(crate) fn weapon_broke(world: &World, uid: u32, skill: &Cast) -> bool {
     skill.weapons.is_some() && weapon.is_some_and(|item| is_broken(item, world.refdata()))
 }
 
-/// The MP `c` pays for `skill`: its Consume_MP, less for a light armour set
-/// ([`values::mp_percent`]). The original adds a share of the maximum MP
-/// (Consume_MPRatio) [V original server]; that share is 0 in all 30,661 rows
+/// The MP `uid` pays for `skill`: its Consume_MP, less for a light armour set
+/// ([`values::mp_percent`]) and by what saves MP. The original adds a share of the maximum
+/// MP (Consume_MPRatio) [V original server]; that share is 0 in all 30,661 rows
 /// of the user's skilldata, so it is left out.
-fn cost(c: &Character, skill: &Cast, refdata: &RefData) -> u32 {
-    skill.mp * values::mp_percent(&c.equipment, refdata) / 100
+fn cost(world: &World, uid: u32, skill: &Cast) -> u32 {
+    let c = &world.player(uid).expect("who casts is a player").character;
+    let percent = values::mp_percent(&c.equipment, world.refdata());
+    let saved = world.boosts(uid).on(Value::MpSaved, 0.0) as u32;
+    skill.mp * percent.saturating_sub(saved) / 100
 }
 
 /// What a cast cools down: the group of its skill, when it has one, or else
@@ -179,12 +181,14 @@ pub(crate) fn cool(world: &mut World, uid: u32, skill: &Cast) {
     cooldowns.or_default().insert(Cooling::of(skill), from);
 }
 
-/// `uid` pays the MP of `skill` ([`cost`]) as it takes effect, and its client
-/// alone is told what is left (0x3057): a client that saw 7 imbues of
-/// another character was told nothing of their MP [V capture, peer vSRO].
+/// `uid` pays the MP of `skill` ([`cost`]) as it takes effect.
 pub(crate) fn pay(world: &mut World, uid: u32, skill: &Cast) {
-    let c = &world.player(uid).expect("who casts is a player").character;
-    let mp = cost(c, skill, world.refdata());
+    spend(world, uid, cost(world, uid, skill));
+}
+
+/// `uid` has `mp` less, and its client alone is told what is left (0x3057): a client that
+/// saw 7 imbues of another character was told nothing of their MP [V capture, peer vSRO].
+pub(crate) fn spend(world: &mut World, uid: u32, mp: u32) {
     if mp == 0 {
         return;
     }

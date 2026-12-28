@@ -1,6 +1,7 @@
 //! Shortcuts whose targets the game already had: Community (`U`), Help (`H`),
 //! Academy (`L`), Sit/Stand (`N`), Reply Whisper (`R`), Auto Pickup (`G`), the
-//! last target (unbound) and the next sight mode (`F9`).
+//! last target and the camera to the target (both unbound) and the next sight
+//! mode (`F9`).
 //!
 //! Idea: a key here adds no behaviour of its own. It goes through the entry
 //! point its target already has — the window's `open` flag that the under-bar
@@ -8,6 +9,8 @@
 //! [`ActionOrder`] a slot of the action window gives; the whisper prefill a
 //! click on a sender's name runs — so a key and its button cannot drift apart.
 //! The three windows share one table rather than a toggle system each.
+
+use std::f32::consts::{PI, TAU};
 
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
@@ -22,11 +25,13 @@ use super::community::model::CommunityState;
 use super::game_guide::GameGuideWindowState;
 use super::system_message::model::SystemMessageLog;
 use super::toast::{ShowToast, ToastKind};
+use crate::plugins::camera::{sight_axes, CameraRig};
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::net::entities::RemoteEntity;
+use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::{
     text_field_focused, KEY_ACADEMY, KEY_AUTO_PICKUP, KEY_COMMUNITY, KEY_HELP, KEY_REPLY_WHISPER,
-    KEY_SIT_STAND, KEY_TARGET_RECENT,
+    KEY_SIT_STAND, KEY_TARGET_RECENT, KEY_TARGET_SEE,
 };
 use crate::plugins::settings::options::{GameOptions, SightMode};
 use crate::plugins::textdata::Tables;
@@ -106,7 +111,7 @@ pub fn reply_whisper(
 pub fn last_target(
     keys: Res<ButtonInput<KeyCode>>,
     options: Res<GameOptions>,
-    there: Query<(), With<RemoteEntity>>,
+    there: Query<(), Or<(With<RemoteEntity>, With<Player>)>>,
     mut selected: ResMut<SelectedEntity>,
     mut now: Local<Option<Entity>>,
     mut before: Local<Option<Entity>>,
@@ -121,6 +126,37 @@ pub fn last_target(
     if let Some(target) = before.filter(|target| there.contains(*target)) {
         selected.0 = Some(target);
     }
+}
+
+/// How fast the camera turns to the target, in radians a second. **Ours**: at once
+/// it would fly through the character.
+const TURN_SPEED: f32 = 8.0;
+
+/// Turn the camera to the target, the character in between [F OpenVSRO, e404152d5].
+#[allow(clippy::too_many_arguments)]
+pub fn see_target(
+    keys: Res<ButtonInput<KeyCode>>,
+    options: Res<GameOptions>,
+    time: Res<Time>,
+    selected: Res<SelectedEntity>,
+    player: Query<&GlobalTransform, With<Player>>,
+    places: Query<&GlobalTransform, Without<Player>>,
+    mut rig: ResMut<CameraRig>,
+    mut turning: Local<bool>,
+) {
+    *turning |= pressed(&options, &keys, KEY_TARGET_SEE);
+    // Fixed behind the character it stays there.
+    *turning &= sight_axes(options.camera.sight).yaw_is_free;
+    let target = selected.0.and_then(|target| places.get(target).ok());
+    let (true, Some(target), Ok(player)) = (*turning, target, player.single()) else {
+        *turning = false;
+        return;
+    };
+    let away = player.translation() - target.translation();
+    let left = (away.x.atan2(away.z) - rig.yaw + PI).rem_euclid(TAU) - PI;
+    let step = TURN_SPEED * time.delta_secs();
+    rig.yaw += left.clamp(-step, step);
+    *turning = left.abs() > step;
 }
 
 /// What the game says of a sight mode, in the order of [`SightMode::ALL`].
@@ -172,6 +208,7 @@ impl Plugin for ShortcutsPlugin {
                 order_actions,
                 reply_whisper,
                 last_target,
+                see_target,
                 next_sight,
             )
                 .run_if(not(text_field_focused))
@@ -182,6 +219,8 @@ impl Plugin for ShortcutsPlugin {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use bevy::input::ButtonState;
     use bevy::input_focus::FocusCause;
     use bevy::text::TextEdit;
@@ -193,7 +232,6 @@ mod tests {
     use crate::plugins::hud::underbar::cast::UseItemRequest;
     use crate::plugins::hud::underbar::model::{QuickSlots, SlotAction};
     use crate::plugins::hud::window_smoke::{hud_app, key};
-    use crate::plugins::player::Player;
 
     fn ordered(app: &mut App) -> Vec<ActionOrder> {
         let mut orders = app.world_mut().resource_mut::<Messages<ActionOrder>>();
@@ -299,6 +337,39 @@ mod tests {
         assert_eq!(again(&mut app), Some(second));
         app.world_mut().despawn(first);
         assert_eq!(again(&mut app), Some(second));
+    }
+
+    /// From 3 to -3 radians it is not far, over the back of the character.
+    #[test]
+    fn the_camera_turns_to_the_target_the_short_way() {
+        let mut world = World::new();
+        let mut options = GameOptions::default();
+        assert!(options.bind_key(KEY_TARGET_SEE, KeyCode::F5));
+        world.insert_resource(options);
+        let mut keys = ButtonInput::default();
+        keys.press(KeyCode::F5);
+        world.insert_resource(keys);
+        world.insert_resource(CameraRig {
+            yaw: 3.0,
+            ..default()
+        });
+        world.spawn((Player::new(), GlobalTransform::default()));
+        let away = Quat::from_rotation_y(-3.0) * Vec3::Z * 50.0;
+        let target = world.spawn(GlobalTransform::from_translation(-away)).id();
+        world.insert_resource(SelectedEntity(Some(target)));
+        let mut time = Time::<()>::default();
+        time.advance_by(Duration::from_millis(20));
+        world.insert_resource(time);
+
+        let see_target = world.register_system(see_target);
+        let mut yaw = || {
+            world.run_system(see_target).unwrap();
+            world.resource_mut::<ButtonInput<KeyCode>>().clear();
+            world.resource::<CameraRig>().yaw
+        };
+        for turned in [3.16, TAU - 3.0, TAU - 3.0] {
+            assert!((yaw() - turned).abs() < 1e-4);
+        }
     }
 
     /// Three times `F9` goes once around, and each is told.

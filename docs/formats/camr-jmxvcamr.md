@@ -47,7 +47,9 @@ roll. The basis is **left-handed (D3D)**, matching `D3DXMatrixLookAtLH`.
 (`client/src/plugins/camera.rs:104-106`): near 0.500 vs **1.0**, far 200000.0 vs
 **5500.0**, fov 1.0 rad (≈57.3°) vs **45°**. See EP-26 / #108.
 
-**What #108 adopted, and what it did not.** `near` and `fov` are taken verbatim.
+**What #108 adopted, and what it did not.** `near` is taken verbatim, and `fov`
+for the intro scenes only. The game itself has 60°, measured on a still of the
+original; the 45° are the editor's.
 `far` is **not**. By default our fog fades from 3840 to 5760, and Bevy's
 linear fog is `alpha = (d − start) / (end − start)`, so at 5500 terrain is only
 ~86 % opaque. A 5500 far plane would clip partially transparent geometry out of

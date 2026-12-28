@@ -85,6 +85,28 @@ pub const HANDED_OVER: Row = Row(
     "Leadership has been successfully transferred.",
 );
 
+/// The guild of this name came into the union.
+pub const ALLIED: Row = Row(
+    Shown::Line,
+    "UIIT_MSG_GUILD_ALLY_JOIN_RESULT",
+    "An alliance with [%s]guild has been formed.",
+);
+pub const UNION_LEFT: Row = Row(
+    Shown::Line,
+    "UIIT_MSG_GUILD_ALLY_EXIT_RESULT",
+    "[%s]guild has left the alliance.",
+);
+pub const UNION_EXPELLED: Row = Row(
+    Shown::Line,
+    "UIIT_MSG_GUILD_RESPECT_ALLY_EXPEL_RESULT",
+    "[%s]guild has been banned from the guild alliance.",
+);
+pub const DISSOLVED: Row = Row(
+    Shown::Line,
+    "UIIT_MSG_QUESTION_GUILD_RESPECT_ALLY_BREAKUP",
+    "Guild alliance has been broken.",
+);
+
 /// A row, and what stands in it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct News(pub Row, pub Vec<String>);

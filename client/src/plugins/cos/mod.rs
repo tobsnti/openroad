@@ -27,7 +27,7 @@ use crate::plugins::combat::{Dying, EntityDied, Slain};
 use crate::plugins::hud::death::player_is_dead;
 use crate::plugins::net::character_info::MovementSpeed;
 use crate::plugins::net::entities::{
-    DisplayName, EntityVitals, NetworkEntities, RemoteEntity, RemoteMovement,
+    DisplayName, EntityVitals, NetworkEntities, NetworkId, RemoteEntity, RemoteMovement,
 };
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
@@ -88,10 +88,7 @@ pub struct CosStatus {
     pub ref_id: u32,
     pub kind: CosKind,
     /// The name its owner gave it, and nothing else — `None` for an unnamed
-    /// pet and for the kinds that cannot be named at all. Deliberately not a
-    /// display string: its consumer feeds it back in as a spawn parameter, and
-    /// a resolved label ("No name", or a species) round-tripping through there
-    /// would become the pet's identity. Views resolve it with
+    /// pet and for the kinds that cannot be named at all. Views resolve it with
     /// [`spawn::pet_display_name`].
     pub name: Option<String>,
     /// HP seed from 0x30C8 (the live bar reads the entity's [`EntityVitals`],
@@ -159,6 +156,7 @@ impl Plugin for CosPlugin {
                         grab::send_for_loot.run_if(not(player_is_dead)),
                     )
                         .run_if(resource_exists::<Tables>),
+                    give_summoned_hp,
                     on_pet_mounted,
                     resolve_pending_mounts,
                     pet::handle_pet_commands,
@@ -221,7 +219,7 @@ fn on_pet_data(
     tables: Res<Tables>,
     index: Res<NetworkEntities>,
     mut list: ResMut<ActiveCosList>,
-    vitals: Query<&EntityVitals>,
+    mut vitals: Query<&mut EntityVitals>,
 ) {
     let item_data = &tables.item_data;
     let char_data = &tables.character_data;
@@ -261,18 +259,15 @@ fn on_pet_data(
         // an absent field, so the empty case has to be filtered explicitly —
         // `Option` alone does not answer "is it named?".
         let name = body.name.clone().filter(|name| !name.trim().is_empty());
-        // 0x30C8 carries no *current* HP field — the two leading u32s are
-        // `[U]` (`CosBody::unk_a/unk_b`), so seeding the bar from them would
-        // be an invented reading. Live HP comes from the entity's own vitals;
-        // the maximum is a plain characterdata lookup (`MaxHP`), which is a
-        // fact rather than a guess, and is what makes a pet's bar drawable
-        // before any vitals packet arrives.
-        let (hp, hp_max) = index
-            .get(data.unique_id)
-            .and_then(|entity| vitals.get(entity).ok())
-            .map(|v| (v.hp, v.max_hp))
-            .or_else(|| row.max_hp().map(|max| (max, max)))
-            .unwrap_or((1, 1));
+        // The packet has the HP it comes up with, the maximum is its model's: a pet
+        // that was hurt when it was put away comes back hurt.
+        let hp = body.hp;
+        let hp_max = row.max_hp().unwrap_or(1).max(hp);
+        if let Some(entity) = index.get(data.unique_id) {
+            if let Ok(mut vitals) = vitals.get_mut(entity) {
+                vitals.apply_server_hp(hp);
+            }
+        }
         list.remove(data.unique_id);
         list.0.push(CosStatus {
             unique_id: data.unique_id,
@@ -283,6 +278,19 @@ fn on_pet_data(
             hp_max,
             local_only: false,
         });
+    }
+}
+
+/// A COS that appears after its 0x30C8 has the HP from there: it is spawned with all
+/// that its model has.
+fn give_summoned_hp(
+    list: Res<ActiveCosList>,
+    mut spawned: Query<(&NetworkId, &mut EntityVitals), Added<CosEntity>>,
+) {
+    for (id, mut vitals) in &mut spawned {
+        if let Some(status) = list.get(id.0) {
+            vitals.apply_server_hp(status.hp);
+        }
     }
 }
 
@@ -341,7 +349,8 @@ fn on_pet_update(
                         info!("cos: uid {} was slain — dying", update.unique_id);
                         died.write(EntityDied(cos_entity));
                     } else if !dying.contains(cos_entity) {
-                        commands.entity(cos_entity).despawn();
+                        // 0x3016 often comes in the same frame.
+                        commands.entity(cos_entity).try_despawn();
                     }
                 }
             }
@@ -362,7 +371,7 @@ fn on_pet_update(
                     .and_then(|row| row.max_hp())
                 {
                     status.hp_max = max_hp;
-                    status.hp = status.hp.min(max_hp);
+                    status.hp = max_hp;
                 }
                 // The world entity is rebuilt by `respawn_grown_cos`, which
                 // needs the asset server this system does not borrow.
@@ -432,14 +441,14 @@ fn apply_cos_rename(
 ///
 /// Split from [`on_pet_update`] purely because it needs the asset server and
 /// the name table, which that system does not borrow.
-fn respawn_grown_cos(
+pub(super) fn respawn_grown_cos(
     mut reader: MessageReader<PetUpdate>,
     asset_server: Res<AssetServer>,
     tables: Res<Tables>,
     index: Res<NetworkEntities>,
-    list: Res<ActiveCosList>,
     existing: Query<(
         &CosEntity,
+        &DisplayName,
         &Transform,
         &RemoteMovement,
         &MovementSpeed,
@@ -458,19 +467,14 @@ fn respawn_grown_cos(
         let Some(old_entity) = index.get(update.unique_id) else {
             continue;
         };
-        let Ok((cos, transform, movement, speed, owner)) = existing.get(old_entity) else {
+        let Ok((cos, label, transform, movement, speed, owner)) = existing.get(old_entity) else {
             continue;
         };
         let params = spawn::CosSpawnParams {
             ref_id: *new_ref_obj_id,
             unique_id: update.unique_id,
             kind: cos.kind,
-            // The given name survives a growth stage — only the model changes.
-            // Read from the status list and nowhere else: the old entity's
-            // `DisplayName` used to be the fallback, but that is the *rendered*
-            // label, so a species name or a localized "No name" would come back
-            // in as the pet's identity.
-            pet_name: list.get(update.unique_id).and_then(|s| s.name.clone()),
+            pet_name: None,
             owner_name: owner.map(|o| o.0.clone()),
             owner_uid: cos.owner_uid,
             transform: *transform,
@@ -491,6 +495,9 @@ fn respawn_grown_cos(
             warn!("cos: grown ref {new_ref_obj_id} has no characterdata row");
             continue;
         };
+        // Only the model changes. The label stays as it is, for the pet of another
+        // player as well, which `ActiveCosList` does not know.
+        commands.entity(new_entity).insert(label.clone());
         // Whoever was riding the old body is riding the new one.
         for (rider_entity, rider_of) in riders.iter() {
             if rider_of.0 == old_entity {
@@ -628,12 +635,16 @@ fn resolve_pending_mounts(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::assets::bsr::resource::SroResource;
+    use crate::assets::textdata::characterdata::CharacterData;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::net::character_info::MovementSpeed;
-    use crate::plugins::net::entities::{NeedsGroundSnap, NetworkId, RemoteMovement};
+    use crate::plugins::net::entities::{CharacterRef, NeedsGroundSnap, NetworkId, RemoteMovement};
     use crate::plugins::player::{PlayerCommands, PlayerMoveOrder};
+    use crate::plugins::textdata::ClientCharacterData;
     use crate::plugins::world_origin::WorldOrigin;
-    use packets::agent::pet::{CosKind, PET_UPDATE_UNSUMMONED};
+    use bytes::Bytes;
+    use packets::agent::pet::{CosKind, PET_UPDATE_MODEL_CHANGED, PET_UPDATE_UNSUMMONED};
 
     const LOCAL_UID: u32 = 0x8000_0001;
     const PLAYER_UID: u32 = 42;
@@ -1265,6 +1276,98 @@ mod test {
         rename(&mut app, "");
         assert_eq!(app.world().resource::<ActiveCosList>().0[0].name, None);
         assert_eq!(app.world().get::<DisplayName>(pet).unwrap().0, "No name");
+    }
+
+    /// The pet of another player gets another body, under the name it had.
+    #[test]
+    fn a_pet_that_grows_keeps_its_name() {
+        let mut fields = vec![String::from("0"); 105];
+        for (column, value) in [(9, "1"), (10, "2"), (11, "3"), (12, "2"), (59, "441")] {
+            fields[column] = value.into();
+        }
+        let rows = CharacterData([(6107, crate::assets::textdata::test_row(fields))].into());
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+        ))
+        .init_asset::<SroResource>()
+        .init_resource::<NetworkEntities>()
+        .insert_resource(Tables {
+            character_data: ClientCharacterData::from_table(rows),
+            ..default()
+        })
+        .add_message::<PetUpdate>()
+        .add_systems(Update, respawn_grown_cos);
+        let wolf = CosEntity {
+            kind: CosKind::GrowthPet,
+            owner_uid: Some(PLAYER_UID),
+        };
+        app.world_mut().spawn((
+            NetworkId(LOCAL_UID),
+            wolf,
+            DisplayName("Rex".into()),
+            Transform::default(),
+            RemoteMovement::default(),
+            MovementSpeed::DEFAULT,
+        ));
+        app.world_mut().write_message(PetUpdate {
+            unique_id: LOCAL_UID,
+            update_type: PET_UPDATE_MODEL_CHANGED,
+            payload: PetUpdatePayload::ModelChanged {
+                new_ref_obj_id: 6107,
+            },
+        });
+        app.update();
+
+        let mut pets = app.world_mut().query::<(&CharacterRef, &DisplayName)>();
+        let grown: Vec<_> = pets.iter(app.world()).collect();
+        assert_eq!(grown.len(), 1);
+        assert_eq!((grown[0].0 .0, grown[0].1 .0.as_str()), (6107, "Rex"));
+    }
+
+    /// A COS that was hurt when it was put away comes back hurt, whether it appears
+    /// before its 0x30C8 or after.
+    #[test]
+    fn a_cos_comes_up_with_the_hp_of_its_packet() {
+        let mut fields = vec![String::from("0"); 105];
+        for (column, value) in [(9, "1"), (10, "2"), (11, "3"), (12, "1"), (59, "360")] {
+            fields[column] = value.into();
+        }
+        let rows = CharacterData([(1, crate::assets::textdata::test_row(fields))].into());
+        let mut app = App::new();
+        app.init_resource::<NetworkEntities>()
+            .init_resource::<ActiveCosList>()
+            .insert_resource(Tables {
+                character_data: ClientCharacterData::from_table(rows),
+                ..default()
+            })
+            .add_message::<PetData>()
+            .add_systems(Update, (on_pet_data, give_summoned_hp).chain());
+        let horse = CosEntity {
+            kind: CosKind::Vehicle,
+            owner_uid: None,
+        };
+        let data = |unique_id| PetData {
+            unique_id,
+            ref_obj_id: 1,
+            // 100 HP, the number behind them, no bag
+            tail: Bytes::from_static(&[100, 0, 0, 0, 0, 0, 0, 0, 0]),
+        };
+
+        let body = || (horse, EntityVitals::full(360));
+        let early = app.world_mut().spawn((NetworkId(11), body())).id();
+        app.update();
+        app.world_mut().write_message(data(11));
+        app.world_mut().write_message(data(12));
+        app.update();
+        let late = app.world_mut().spawn((NetworkId(12), body())).id();
+        app.update();
+
+        for cos in [early, late] {
+            let vitals = app.world().get::<EntityVitals>(cos).unwrap();
+            assert_eq!((vitals.hp, vitals.max_hp), (100, 360));
+        }
     }
 
     fn unsummon(app: &mut App) {

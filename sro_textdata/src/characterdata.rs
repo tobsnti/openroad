@@ -22,16 +22,6 @@ impl CharacterData {
     }
 }
 
-/// Ceiling on a knockdown's prone dwell, in seconds.
-///
-/// Not a gameplay value — a **sanity clamp** on an `[U]` column. If
-/// `KO_RecoverTime` turns out to be ticks or tenths rather than milliseconds,
-/// the raw number could pin a body to the floor for minutes; this bounds the
-/// damage from that misreading to something a player would call "a long
-/// knockdown" rather than "the game froze". Chosen as the longest dwell that
-/// still reads as one knockdown rather than a bug.
-pub const KNOCKDOWN_RECOVER_MAX_SECS: f32 = 5.0;
-
 /// One row of a `characterdata_*.txt` shard: the columns the game reads,
 /// named once here (RefObjCommon / RefObjChar names in the accessors).
 #[derive(Debug, Clone, Row)]
@@ -61,18 +51,30 @@ pub struct CharacterDataRow {
     /// RefObjCommon NameStrID: the `SN_*` key resolved against textdataname to a
     /// localized display name (shared column with itemdata, see `itemdata.rs`).
     name_str_id: String,
+    /// RefObjCommon DescStrID: for a growth pet the code name of its next level,
+    /// which is a row of its own, and `xxx` for the last.
+    desc_str_id: String,
+    /// RefObjCommon CashItem(7): 1 on the 24 transports that a scroll of the silk shop
+    /// calls, 0 on every other of the 13,685 rows.
+    cash_item: u8,
     /// TypeID1..4 (RefObjCommon schema, shared with itemdata): the character
     /// family and its subtype. TID1 == 1 is the bionic/character family.
-    #[row(skip = 3)]
+    #[row(skip = 1)]
     type_ids: [u32; 4],
     /// RefObjCommon: ... DecayTime(13), Country(14), Rarity(15)
     #[row(skip = 1)]
     country: u32,
     rarity: u8,
+    /// RefObjCommon CanSell(17) and SellPrice(31): a stable takes the 39 transports back,
+    /// 15 of them for gold; see [`CharacterDataRow::sell_price`].
+    #[row(skip = 1)]
+    can_sell: u8,
+    #[row(skip = 13)]
+    sell_price: u64,
     /// RefObjCommon MaxContain(40): on a monster the HP it regains every 4 s
     /// (101 of 108 regains, the others filled it up) [V capture, peer vSRO], 3 on
     /// MOB_CH_MANGNYANG; -1 on the players and some NPCs.
-    #[row(skip = 24)]
+    #[row(skip = 8)]
     max_contain: i32,
     /// RefObjChar Speed1/Speed2: walk/run speed in world units per second
     /// (players are 16/50; COS_C mounts run 90-150, COS_T transports 36-50).
@@ -147,22 +149,13 @@ pub struct CharacterDataRow {
     /// at 1, Yeoha 235 at 10, Chakji 470 at 20); col 80 is a packed value
     /// (0x14141414 for the Mangnyang), not EXP.
     exp_to_give: u32,
-    /// RefObjChar KO_RecoverTime (col 82; Knockdown is col 81). Both map 1:1 onto go-sro
-    /// `model/ref_char.go:13-36` (`… ExpToGive, Knockdown, KORecoveryTime, …`),
-    /// per docs/formats/textdata-characterdata.md §3.
-    ///
-    /// Read for the knockdown animation's prone dwell: the wire says a hit
-    /// knocked its target down (the displacement arms of 0xB070/0xB071) but
-    /// nowhere says for how long, and the original's timing is code-side. This
-    /// is the only *data* answer to that question, and it is per-victim — which
-    /// is the right granularity, since lying on the ground is a property of the
-    /// body that fell, not of the skill that felled it.
-    ///
-    /// The **unit is `[U]`**: the doc calls both columns "knockdown flags" and
-    /// no census of their value distribution exists. `ClientCharacterData::
-    /// knockdown_recover_secs` therefore refuses implausible values rather than
-    /// trusting the column blindly — see there.
-    #[row(skip = 2)]
+    /// RefObjChar Knockdown (col 81): whether a hit may knock the body down (bit 1) or
+    /// push it back (bit 2). 6,342 of the 7,261 monsters and all 26 characters have both.
+    #[row(skip = 1)]
+    knockdown: u32,
+    /// RefObjChar KO_RecoverTime (col 82): how long it lies then, in ms, which the original
+    /// adds to the duration of the skill [F OpenVSRO, e404152d5]. It is 3000 in all but one
+    /// of the 6,376 rows with the first bit.
     ko_recover_time: u32,
     /// RefObjChar DefaultSkill_1 to _10 (83 to 92): the skills a monster has of
     /// itself. All 12,623 entries of the 7,261 monster rows name a skilldata
@@ -264,6 +257,12 @@ impl CharacterDataRow {
     /// clone / variant), or `None` for a base object (`xxx`/blank).
     pub fn org_obj_code(&self) -> Option<&str> {
         let code = &self.org_obj_code;
+        (!code.is_empty() && code != "xxx").then_some(code.as_str())
+    }
+
+    /// The code name of what a growth pet is at its next level, or `None` at the last.
+    pub fn next_level(&self) -> Option<&str> {
+        let code = &self.desc_str_id;
         (!code.is_empty() && code != "xxx").then_some(code.as_str())
     }
 
@@ -370,31 +369,10 @@ impl CharacterDataRow {
         self.default_skills.iter().copied().filter(|id| *id != 0)
     }
 
-    /// How long this body stays prone after a knockdown (RefObjChar
-    /// `KO_RecoverTime`, col 82), in seconds — or `None` when the column is
-    /// zero or reads as something other than a duration.
-    ///
-    /// **The column's unit is `[U]`.** It maps 1:1 onto go-sro's
-    /// `KORecoveryTime`, but `docs/formats/textdata-characterdata.md` calls
-    /// it a "knockdown flag" and no census of its values exists, so this cannot
-    /// simply be trusted as milliseconds. Two guards make a wrong guess
-    /// harmless rather than absurd:
-    ///
-    /// - values of 0 or 1 are read as a **flag**, not a duration ("this body
-    ///   can be knocked down"), and yield `None`;
-    /// - the result is clamped to [`KNOCKDOWN_RECOVER_MAX_SECS`], so a column
-    ///   that turns out to be ticks or tenths cannot pin a body to the floor.
-    ///
-    /// `None` sends the caller to the animation's own authored length instead
-    /// (`player::play_knockdowns`), which is data-derived too. Either way no
-    /// number is invented here.
-    pub fn knockdown_recover_secs(&self) -> Option<f32> {
-        let raw = self.ko_recover_time;
-        // 0/1 is the flag reading, not a 1 ms recovery.
-        if raw <= 1 {
-            return None;
-        }
-        Some((raw as f32 / 1000.0).min(KNOCKDOWN_RECOVER_MAX_SECS))
+    /// How long this body lies once a hit knocked it down (`KO_RecoverTime`, col 82), in ms,
+    /// or `None` if none does (`Knockdown`, col 81).
+    pub fn knockdown_recover_ms(&self) -> Option<u32> {
+        (self.knockdown & 1 != 0).then_some(self.ko_recover_time)
     }
 
     /// The player character's sex (RefObjChar `CharGender`): `"Woman"` (0) or
@@ -464,6 +442,17 @@ impl CharacterDataRow {
     /// 5×9 player inventory) and two `MOB_SD_*` rows 255; every other row is 0.
     pub fn inventory_size(&self) -> Option<u8> {
         (self.inventory_size > 0).then_some(self.inventory_size)
+    }
+
+    /// Whether a scroll of the silk shop calls it.
+    pub fn is_sold_for_silk(&self) -> bool {
+        self.cash_item == 1
+    }
+
+    /// What a stable pays for it: `None` for what it does not take, 0 for what it takes
+    /// for nothing, as it does the transports of the silk shop.
+    pub fn sell_price(&self) -> Option<u64> {
+        (self.can_sell == 1).then_some(self.sell_price)
     }
 
     /// RefObjChar `CanBeVehicle` — whether players can board this character.
@@ -602,36 +591,17 @@ mod test {
         assert_eq!([0x10, 0x11, 0x14].map(hp_factor), [10, 20, 200]);
     }
 
-    fn recover_row(raw: &str) -> CharacterDataRow {
-        let mut fields = zeros();
-        fields[82] = raw.to_string();
-        parse_row(fields)
-    }
-
-    /// The plain reading: milliseconds into seconds.
+    /// 1 and 3 have the bit for a fall, 2 only the one for a push.
     #[test]
-    fn ko_recover_time_reads_as_milliseconds() {
-        assert_eq!(recover_row("1500").knockdown_recover_secs(), Some(1.5));
-    }
-
-    /// 0 and 1 are the *flag* reading the docs describe ("knockdown flags"),
-    /// not a 1 ms recovery. Treating them as durations would make every such
-    /// body snap upright the instant it landed.
-    #[test]
-    fn a_flag_valued_column_is_not_a_duration() {
-        assert_eq!(recover_row("0").knockdown_recover_secs(), None);
-        assert_eq!(recover_row("1").knockdown_recover_secs(), None);
-    }
-
-    /// The column's unit is unverified, so an absurd value is clamped rather
-    /// than trusted — a body pinned to the floor for minutes would read as a
-    /// freeze, not a knockdown.
-    #[test]
-    fn an_implausible_recovery_is_clamped() {
-        assert_eq!(
-            recover_row("600000").knockdown_recover_secs(),
-            Some(KNOCKDOWN_RECOVER_MAX_SECS)
-        );
+    fn a_body_falls_only_with_the_first_bit() {
+        let lies = |knockdown: &str| {
+            let mut fields = zeros();
+            fields[81] = knockdown.to_string();
+            fields[82] = "3000".to_string();
+            parse_row(fields).knockdown_recover_ms()
+        };
+        let lie = ["0", "1", "2", "3"].map(lies);
+        assert_eq!(lie, [None, Some(3000), None, Some(3000)]);
     }
 
     #[test]

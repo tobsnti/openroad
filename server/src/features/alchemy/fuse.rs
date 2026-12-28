@@ -3,17 +3,13 @@
 use std::ops::RangeInclusive;
 
 use packets::agent::alchemy::AlchemyReinforceResponse;
-use packets::agent::inventory::{
-    InventoryItemUpdate, InventoryOperationResponse, InventoryOperationResult,
-};
-use packets::Packet;
 use sro_textdata::itemdata::ItemDataRow;
 
-use super::answer;
+use super::answer::{changed, ran, refuse};
 use super::codes::{DEGREE_MISMATCH, ELIXIR_MISMATCH, ELIXIR_NOT_LOADED, EQUIPMENT_NOT_LOADED};
-use super::stuff::Stuff;
+use super::stuff::{find, Stuff};
+use super::Kind;
 use crate::durability::weaken;
-use crate::held::held_item;
 use crate::refdata::RefData;
 use crate::store::Item;
 use crate::world::{SessionId, World};
@@ -26,20 +22,14 @@ const RISKY: u8 = 5;
 /// `magicoption.txt:3`), but it draws that once in 32768 times.
 const WEAKER: RangeInclusive<u8> = 36..=49;
 
-/// The kind of 0xB034 for what alchemy used up or destroyed.
-const BY_ALCHEMY: u8 = 4;
-
 /// Runs the fuse of `stuff` for the character `uid`. It raises the plus of the
 /// equipment by one, or takes all of it. One elixir and one powder are used up
 /// either way, but not if the items do not go together.
-///
-/// The client is told of a stack that is smaller now, then of the equipment, and
-/// then of what is gone.
 pub(super) fn run(world: &mut World, session: SessionId, uid: u32, stuff: Stuff) {
     let bag = &world.player(uid).expect("in the game").character.bag;
     let fuse = match Fuse::of(stuff, bag, world.refdata()) {
         Ok(fuse) => fuse,
-        Err(code) => return answer(world, session, AlchemyReinforceResponse::refused(code)),
+        Err(code) => return refuse(world, session, Kind::Elixir, code),
     };
     let dice = world.chance();
     let succeeded = dice.u8(..100) < fuse.chance;
@@ -47,22 +37,6 @@ pub(super) fn run(world: &mut World, session: SessionId, uid: u32, stuff: Stuff)
     let weaker = (risky && dice.bool()).then(|| dice.u8(WEAKER));
     let breaks = risky && weaker.is_none() && !fuse.spared;
 
-    let mut gone = Vec::new();
-    let broken = stuff.equipment.filter(|_| breaks);
-    for used in [broken, stuff.elixir, stuff.powder].into_iter().flatten() {
-        let Item { slot, count, .. } = take_one(world, uid, used);
-        if count == 0 {
-            gone.push(slot);
-            continue;
-        }
-        let left = InventoryItemUpdate {
-            slot,
-            mask: InventoryItemUpdate::QUANTITY,
-            quantity: Some(count),
-            ..InventoryItemUpdate::default()
-        };
-        world.send(session, Packet::InventoryItemUpdate(left));
-    }
     let ack = if breaks {
         AlchemyReinforceResponse::broken(fuse.equipment.slot)
     } else {
@@ -71,25 +45,11 @@ pub(super) fn run(world: &mut World, session: SessionId, uid: u32, stuff: Stuff)
         if let Some(percent) = weaker {
             weaken(&mut equipment, percent, world.refdata());
         }
-        let bag = &mut world.player_mut(uid).expect("in the game").character.bag;
-        let at = place_of(bag, equipment.serial);
-        bag[at] = equipment;
-        let shown = held_item(&equipment, world).expect("it has a row");
-        let ack = AlchemyReinforceResponse::fused(succeeded, &shown, world.refdata().items());
-        ack.expect("its record is that of its class")
+        changed(world, uid, succeeded, equipment)
     };
-    answer(world, session, ack);
-    for slot in gone {
-        let gone = InventoryOperationResponse {
-            result: 1,
-            operation: Some(InventoryOperationResult::Removed {
-                slot,
-                kind: BY_ALCHEMY,
-            }),
-            error: None,
-        };
-        world.send(session, Packet::InventoryOperationResponse(gone));
-    }
+    let broken = stuff.equipment.filter(|_| breaks);
+    let used = [broken, stuff.elixir, stuff.powder].into_iter().flatten();
+    ran(world, session, uid, Kind::Elixir, used, ack);
 }
 
 /// A fuse whose items go together.
@@ -104,10 +64,7 @@ struct Fuse {
 impl Fuse {
     /// Of the items of `stuff` in `bag`, or the code of the refusal.
     fn of(stuff: Stuff, bag: &[Item], refdata: &RefData) -> Result<Fuse, u16> {
-        let find = |serial: Option<u64>| {
-            let item = bag.iter().find(|item| Some(item.serial) == serial)?;
-            Some((*item, refdata.item(item.ref_id)?))
-        };
+        let find = |serial| find(serial, bag, refdata);
         let (equipment, row) = find(stuff.equipment).ok_or(EQUIPMENT_NOT_LOADED)?;
         let (_, elixir) = find(stuff.elixir).ok_or(ELIXIR_NOT_LOADED)?;
         let powder = find(stuff.powder).map(|(_, powder)| powder);
@@ -145,22 +102,4 @@ fn share(row: &ItemDataRow, plus: u8) -> u8 {
 /// The four bytes in `Param<n>` of `row`, the highest first.
 fn packed(row: &ItemDataRow, n: usize) -> [u8; 4] {
     (row.param(n).unwrap_or(0) as u32).to_be_bytes()
-}
-
-/// Takes one piece off the item `serial` in the bag; what is left of it.
-fn take_one(world: &mut World, uid: u32, serial: u64) -> Item {
-    let bag = &mut world.player_mut(uid).expect("in the game").character.bag;
-    let at = place_of(bag, serial);
-    bag[at].count -= 1;
-    let left = bag[at];
-    if left.count == 0 {
-        bag.remove(at);
-    }
-    left
-}
-
-fn place_of(bag: &[Item], serial: u64) -> usize {
-    let mut serials = bag.iter().map(|item| item.serial);
-    let at = serials.position(|own| own == serial);
-    at.expect("it was found in the bag")
 }

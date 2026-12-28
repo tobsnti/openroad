@@ -2,9 +2,11 @@
 //! `sro_layout` become UI nodes. Level 2: Bevy yes, the client no.
 
 pub mod build;
+pub mod command;
 pub mod layout;
 pub mod loader;
 pub mod node;
 pub mod properties;
+pub mod scroll_bar;
 pub mod skin;
 pub mod strings;

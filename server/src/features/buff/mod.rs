@@ -3,6 +3,8 @@
 
 pub(crate) mod api;
 mod cast;
+mod ground;
+mod music;
 mod scroll;
 mod tables;
 #[cfg(test)]

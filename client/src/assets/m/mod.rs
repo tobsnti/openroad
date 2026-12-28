@@ -385,7 +385,7 @@ mod tests {
         );
     }
 
-    /// Diagnostic (same pattern as `probe_bsr_mod_palette` in `bsr.rs`):
+    /// Diagnostic (same pattern as `probe_envmap_moddata_census` in `bsr.rs`):
     /// histogram every vertex's 6-bit `splat_scale` code across all regions in
     /// Map.pk2, and print per-region cluster centroids in teleport form for
     /// the rarer codes. All five codes are now calibrated (the factor wraps

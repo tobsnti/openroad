@@ -13,6 +13,9 @@
 //! Everything [`hud_app`] adds must be something the game always has. A window
 //! that needs more than that is the finding, not a gap in this fixture.
 
+use std::io::Read;
+use std::net::TcpStream;
+
 use bevy::camera::{NormalizedRenderTarget, RenderTarget};
 use bevy::ecs::entity::EntityHashMap;
 use bevy::ecs::error::{BevyError, ErrorContext, FallbackErrorHandler, Severity};
@@ -30,7 +33,7 @@ use bevy::scene::ScenePlugin;
 use bevy::state::app::StatesPlugin;
 use bevy::text::EditableText;
 use bevy::ui::{RelativeCursorPosition, UiGlobalTransform};
-use bevy::ui_widgets::{Activate, Button, TextInput};
+use bevy::ui_widgets::{Activate, Button, ButtonPlugin, TextInput};
 use bevy::window::PrimaryWindow;
 use packets::agent::character_data::{InventoryItem, ItemTypeData};
 
@@ -48,6 +51,7 @@ use super::inventory::drop_item::{DropConfirm, DropPrompt};
 use super::inventory::model::InventoryState;
 use super::inventory::ui::InventoryRoot;
 use super::minimap::{spawn_minimap, MinimapState};
+use super::npc_dialog::model::{DialogPage, NpcDialogState};
 use super::party_matching::dialogs::MatchDialogRoot;
 use super::party_matching::model::{MatchDialog, PartyMatchState};
 use super::pet_mini_info::spawn_pet_mini_info;
@@ -57,6 +61,8 @@ use super::quest_reward::QuestRewardState;
 use super::quest_reward_confirm::QuestRewardConfirmState;
 use super::stall::model::{StallState, StallTradingState};
 use super::stall::stock::{StockModal, StockTarget};
+use super::store::model::{RepairConfirm, RepairOp, RepairPrompt, StoreSession, StoreState};
+use super::store::ui::RepairConfirmRoot;
 use super::system_message::model::{SystemMessageLog, SYSTEM_MESSAGE_HISTORY_CAP};
 use super::system_message::ui::{Chrome, LayoutPending, Lines, SystemMessageWindow};
 use super::target_window::{spawn_target_window, update_target_buff_row, TwBuffRow, TwRarityRow};
@@ -70,6 +76,7 @@ use crate::assets::resinfo::interface_text::{InterfaceText, InterfaceTextAsset};
 use crate::assets::twodt::TwoDtAsset;
 use crate::assets::FontAssets;
 use crate::net::connection::{AgentConnection, SilkroadConnection};
+use crate::plugins::camera::CameraRig;
 use crate::plugins::combat::{AttackOrder, DamagePopup, LocalAttackLanded, PickupOrder};
 use crate::plugins::config::ClientConfig;
 use crate::plugins::cos::{pet::PetCommand, ActiveCosList, CosCommand, CosStatus, RiderState};
@@ -77,7 +84,7 @@ use crate::plugins::cursor::interactions::entity_select::{HoveredEntity, Selecte
 use crate::plugins::cursor::interactions::npcs::TalkStarted;
 use crate::plugins::cursor::pointer_over_ui;
 use crate::plugins::gm::SlashCommand;
-use crate::plugins::net::entities::RemoteEntity;
+use crate::plugins::net::entities::{NetworkId, RemoteEntity};
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::net::plugin::NetworkCorePlugin;
 use crate::plugins::player::Player;
@@ -195,7 +202,8 @@ pub(super) fn hud_app() -> App {
         ScenePlugin,
     ));
     app.insert_resource(FallbackErrorHandler(panic_naming_the_system))
-        // ImagePlugin, MeshPlugin, TextPlugin and SroAssetStructsPlugin
+        // RenderPlugin, ImagePlugin, MeshPlugin, TextPlugin and SroAssetStructsPlugin
+        .init_asset::<bevy::shader::Shader>()
         .init_asset::<Image>()
         .init_asset::<Mesh>()
         .init_asset::<Font>()
@@ -224,6 +232,8 @@ pub(super) fn hud_app() -> App {
         .init_resource::<SelectedEntity>()
         .add_message::<TalkStarted>()
         .add_message::<SlashCommand>()
+        // CameraPlugin
+        .init_resource::<CameraRig>()
         // SkillsPlugin and CombatPlugin
         .init_resource::<SkillBook>()
         .init_resource::<SkillGroupIndex>()
@@ -239,6 +249,8 @@ pub(super) fn hud_app() -> App {
         .init_resource::<RiderState>()
         .add_message::<CosCommand>()
         .add_message::<PetCommand>()
+        // UiV2Plugin
+        .add_plugins(ButtonPlugin)
         // Both run headless already (the netcheck harness and the tables'
         // empty defaults), so they come in whole rather than copied out.
         .add_plugins((NetworkCorePlugin, TextdataPlugin, HudPlugin));
@@ -253,6 +265,26 @@ pub(super) fn hud_app() -> App {
         "entering GameWorld spawned no HUD at all"
     );
     app
+}
+
+/// Put a tree in the place of the player's own `file`, which a window has asked for. Its
+/// controls have a name and an `ID` and no more.
+pub(crate) fn plant_tree(app: &mut App, file: &str, controls: &[(&str, i32)]) {
+    let controls = controls.iter().map(|(name, id)| {
+        format!("{name}:CIFStatic\n{{\nID=INTEGER,\"{id}\"\nRect=RECT,\"0,0,9,9\"\n}}\n")
+    });
+    let controls: String = controls.collect();
+    let text = format!("Section = Create,\"0\",\"0\"\n{{\n{controls}}}");
+    let text = InterfaceText::from(text.lines().map(str::to_string).collect::<Vec<_>>());
+    let handle = app
+        .world()
+        .resource::<AssetServer>()
+        .get_handle::<InterfaceTextAsset>(format!("media://resinfo/{file}"))
+        .expect("the window asks for its file");
+    app.world_mut()
+        .resource_mut::<Assets<InterfaceTextAsset>>()
+        .insert(&handle, text.into())
+        .expect("the handle is alive");
 }
 
 /// A click of the left button on `entity`, as picking reports it: a frame with
@@ -288,6 +320,29 @@ pub(crate) fn click(app: &mut App, entity: Entity) {
         count: 1,
     });
     app.update();
+}
+
+/// The bodies of the `opcode` frames that have reached the server since the last
+/// look. The app sends a packet with the frame it was queued in, so a test that has
+/// run a frame finds it at the other end.
+pub(crate) fn reached(server: &mut TcpStream, opcode: u16) -> Vec<Vec<u8>> {
+    let wait = std::time::Duration::from_millis(50);
+    server.set_read_timeout(Some(wait)).expect("a timeout");
+    let mut wire = Vec::new();
+    // The timeout ends it: the connection stays open.
+    let _ = server.read_to_end(&mut wire);
+    let mut bodies = Vec::new();
+    let mut rest = wire.as_slice();
+    // size, opcode, count, crc, body
+    while let [low, high, code_low, code_high, _, _, tail @ ..] = rest {
+        let size = u16::from_le_bytes([*low, *high]);
+        let (body, tail) = tail.split_at(usize::from(size));
+        if u16::from_le_bytes([*code_low, *code_high]) == opcode {
+            bodies.push(body.to_vec());
+        }
+        rest = tail;
+    }
+    bodies
 }
 
 /// An app that runs bevy's text fields: what [`type_text`] types goes into the one
@@ -653,6 +708,38 @@ fn drop_confirm() {
         world.resource_mut::<DropConfirm>().prompt = open.then(|| DropPrompt {
             slot: 13,
             name: String::new(),
+        });
+    });
+}
+
+/// Whether to pay for the repair of all that is worn. It takes an open shop, and
+/// a shop takes a talk.
+#[test]
+fn repair_confirm() {
+    open_and_close_over::<RepairConfirmRoot>("repair_confirm", |world, open| {
+        if !open {
+            world.resource_mut::<RepairConfirm>().prompt = None;
+            return;
+        }
+        let npc = world.spawn(NetworkId(7)).id();
+        world.insert_resource(SelectedEntity(Some(npc)));
+        world.insert_resource(NpcDialogState::Open {
+            npc,
+            page: DialogPage::Options,
+            offers: Vec::new(),
+        });
+        world.resource_mut::<StoreState>().session = Some(StoreSession {
+            npc,
+            npc_id: 7,
+            title: String::new(),
+            layout: default(),
+            tab: 0,
+            page: 0,
+        });
+        world.resource_mut::<RepairConfirm>().prompt = Some(RepairPrompt {
+            op: RepairOp::All,
+            message: String::new(),
+            cost: 1,
         });
     });
 }

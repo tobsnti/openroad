@@ -69,7 +69,7 @@ fn an_npc_is_selected_talked_to_and_closed() {
     );
     assert_eq!(
         ask(select(warehouse)),
-        [selected(warehouse, &[0, 2, 1, 3, 0])]
+        [selected(warehouse, &[0, 3, 1, 3, 0x23, 0])]
     );
     let refused = |code| (0xB046, vec![2, code, 0]);
     assert_eq!(ask(talk(smith, 3)), [refused(5)]);
@@ -87,12 +87,12 @@ fn an_npc_offers_its_trade_in_every_town() {
         ("NPC_WC_SMITH", true, &[0x01, 0x04, 0x20][..]),
         ("NPC_KT_ARMOR_SILSAMO", false, &[0x04]),
         ("NPC_CA_POTION", true, &[0x01]),
-        ("NPC_EU_WAREHOUSE", false, &[0x01, 0x03]),
+        ("NPC_EU_WAREHOUSE", false, &[0x01, 0x03, 0x23]),
         ("NPC_SD_M_AREA_HORSE", false, &[0x01, 0x0B]),
         ("NPC_SD_T_AREA_GUILD2", false, &[0x01, 0x0F]),
         ("NPC_WC_GENARAL_SP", false, &[]),
         ("NPC_CH_FORTRESS_SMITH1", false, &[]),
-        ("NPC_WC_SPECIAL", true, &[]),
+        ("NPC_WC_SPECIAL", true, &[0x01, 0x0C]),
     ] {
         let mut refdata = RefData::default();
         refdata.add_characters(&npc_row(1, name, "xxx")).unwrap();

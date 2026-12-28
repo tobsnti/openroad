@@ -30,9 +30,6 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0xB203, "MasteryLevelDownResponse"),
     (0xB059, "TeleportRecallResponse"),
     (0x30D2, "StateBoard"),
-    (0xB0FB, "UnionInviteAck"),
-    (0xB0FC, "UnionLeaveAck"),
-    (0xB0FD, "UnionExpelAck"),
     (0xB105, "GuildElectionStartAck"),
     (0xB106, "GuildElectionRoster"),
     (0xB107, "GuildElectionVoteAck"),
@@ -47,12 +44,8 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0xB114, "GuildWarRewardAck"),
     (0x305C, "ItemUseEffect"),
     (0xB157, "AlchemyDismantleResponse"),
-    (0xB0E6, "JobNpcResponse"),
-    (0xB50E, "ConsignmentListResponse"),
-    (0xB508, "ConsignmentRegisterResponse"),
-    (0xB509, "ConsignmentUnregisterResponse"),
+    (0xB506, "ConsignmentItemResponse"),
     (0x30CA, "PetStateUpdate"),
-    (0xB0C7, "PetUnknownResponse"),
     // The client slows a body by the mask of its ailments in 0x3057.
     (0x3200, "EntityHwanSpeedUpdate"),
 ];

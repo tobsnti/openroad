@@ -12,7 +12,8 @@ use bevy::prelude::*;
 /// This is the single source of truth for that decision: reverse a mesh's
 /// winding iff its effective placement transform has a negative determinant.
 /// Non-mirrored placements (e.g. the water/ice plane, whose double `-1` scale
-/// cancels to a positive determinant) keep the source winding.
+/// cancels to a positive determinant) keep the source winding, and so does a
+/// two-sided part, which nothing culls (`commands::SpawnResource`).
 pub fn needs_winding_reversal(matrix: &Mat4) -> bool {
     matrix.determinant() < 0.0
 }

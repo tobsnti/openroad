@@ -8,9 +8,11 @@ use packets::agent::ingame::{
 use packets::agent::prelude::SelectEntityRequest;
 
 use super::{npc, npc_row};
+use crate::features::testing::transport::{add_transport, transport_is_out, SUITS};
 use crate::features::testing::{character, frames, opcodes, send, shard, wire};
+use crate::outfit::SUIT_SLOT;
 use crate::refdata::RefData;
-use crate::store::{Character, Position};
+use crate::store::{Character, Item, Position};
 use crate::world::{Event, Phase, Reason, SessionId, World};
 
 /// The user's teleporters (`teleportdata.txt:1,3,4,36-38`): Jangan's gate,
@@ -108,6 +110,7 @@ fn entered(hero: Character) -> (World, SessionId, u32) {
     refdata.add_fortresses(FORTRESSES).unwrap();
     refdata.add_npcs(NPCPOS).unwrap();
     refdata.add_teleports([TELEPORTERS, LINKS, ""]).unwrap();
+    add_transport(&mut refdata, "1");
     let (world, cast) = shard(refdata, |_| {}, vec![hero]);
     let (s, uid) = cast[0];
     (world, s, uid)
@@ -281,6 +284,42 @@ fn the_ferry_charges_its_fee_above_level_20() {
     let frames = ask(&mut world, s, ferry, 2, Some(4), None);
     assert_eq!(frames[..2], accepted());
     assert_eq!(world.player(uid).unwrap().character.gold, 100);
+}
+
+/// A trader at `at` with a transport beside it, in the game, and that one's unique id.
+fn with_transport(at: Position) -> (World, SessionId, u32, u32) {
+    let trader = Character {
+        equipment: vec![Item::one(SUIT_SLOT, SUITS[0])],
+        ..hero(20, 0, at)
+    };
+    let (mut world, s, uid) = entered(trader);
+    let transport = transport_is_out(&mut world, (s, uid), vec![]);
+    (world, s, uid, transport)
+}
+
+/// Ferries take a transport along that is in reach, and hardly any gate does
+/// [F OpenVSRO, e404152d5].
+#[test]
+fn a_transport_goes_along_where_the_link_lets_it() {
+    let (mut world, s, uid, transport) = with_transport(by_the_soldier());
+    let soldier = npc(&world, SOLDIER);
+    for (kind, to, choice) in [(1, None, None), (2, Some(44), None), (5, None, Some(2))] {
+        let told = ask(&mut world, s, soldier, kind, to, choice);
+        assert_eq!(told, refused(0x1C10), "kind {kind}");
+    }
+    world.companion_mut(transport).unwrap().position.x += 1001.0;
+    let told = ask(&mut world, s, soldier, 2, Some(44), None);
+    assert_eq!(told, refused(0x1C13));
+    assert_eq!(
+        world.player(uid).unwrap().character.position,
+        by_the_soldier()
+    );
+
+    let (mut world, s, uid, _) = with_transport(by_the_ferry());
+    let ferry = npc(&world, FERRY);
+    let told = ask(&mut world, s, ferry, 2, Some(4), None);
+    assert_eq!(told[..2], accepted());
+    assert_eq!(world.player(uid).unwrap().character.position.region, 25761);
 }
 
 /// The fee waiver goes by the highest level the character has reached, not

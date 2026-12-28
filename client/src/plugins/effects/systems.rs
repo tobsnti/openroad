@@ -233,8 +233,8 @@ pub fn tick_effect_nodes(
                         // dedicated ribbon mesh every particle lifetime,
                         // grinding the render mesh allocator (slab-allocator
                         // use-after-free error spam); the pooled entity
-                        // keeps its mesh and update_effect_trails clears
-                        // the parked ribbon.
+                        // keeps its mesh, and reset_pooled_particle starts
+                        // the ribbon anew.
                         //
                         // try_insert, NOT insert: under a one-shot wrapper
                         // the parent emitter is Once too, and its recursive
@@ -1436,8 +1436,8 @@ mod tests {
         // for an A/B against the exe-faithful default.
         let leaf_emit = std::env::var("EFP_LEAF").map_or(true, |v| v != "0");
         world.resource_mut::<LeafEmitPolicy>().global = leaf_emit;
-        // EFP_ROOT_SCALE emulates the BSR ModData wrapper scale (talisman
-        // authors 0.5) for a numeric A/B of how it propagates into spread.
+        // EFP_ROOT_SCALE emulates the scale of the model that the effect hangs
+        // on, for a numeric A/B of how it propagates into spread.
         let wrapper_scale: f32 = std::env::var("EFP_ROOT_SCALE")
             .ok()
             .and_then(|v| v.parse().ok())

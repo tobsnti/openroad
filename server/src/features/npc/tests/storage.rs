@@ -172,8 +172,11 @@ fn refused(code: u16) -> [(u16, Vec<u8>); 1] {
 /// modules hear of each.
 #[test]
 fn an_item_goes_in_for_a_fee_and_comes_out_again() {
-    let bag = vec![herbs(13, 10), Item::one(14, SWORD)];
-    let mut hero = Scene::new(bag).opened();
+    let sword = Item {
+        variance: 5,
+        ..Item::one(14, SWORD)
+    };
+    let mut hero = Scene::new(vec![herbs(13, 10), sword]).opened();
     let [herbs, sword] = hero.items().0[..] else {
         panic!("two items");
     };

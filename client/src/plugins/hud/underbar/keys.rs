@@ -1,14 +1,14 @@
 //! What uses the quickslots from the keyboard and the mouse, as in the original
 //! [F OpenVSRO, e404152d5].
 //!
-//! `1` to `0` use the slots of the page shown, and `F1` to `F4` show a page. The
-//! slot left of the bar is the mouse's: `X` uses it, and so does the mouse
-//! button that does not turn the camera.
+//! `1` to `0` use the slots of the page shown, with the space bar held the slots 41
+//! to 50, and `F1` to `F4` show a page. The slot left of the bar is the mouse's: `X`
+//! uses it, and so does the mouse button that does not turn the camera.
 
 use bevy::prelude::*;
 
 use super::cast::SlotUse;
-use super::model::{QuickSlots, PAGES, SLOTS_PER_PAGE};
+use super::model::{QuickSlots, PAGES};
 use crate::plugins::camera::mouse_camera_roles;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::chat::model::ChatState;
@@ -16,7 +16,19 @@ use crate::plugins::hud::store::ui::QuantityModal;
 use crate::plugins::settings::keymap::KEY_MOUSE_QUICK_SLOT;
 use crate::plugins::settings::options::GameOptions;
 
-/// Number keys 1-0 arm + activate the matching column of the visible page. With
+/// Shows the slots 41 to 50 while the space bar is held and writes no space.
+pub fn hold_space(
+    In(typing): In<bool>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut quickslots: ResMut<QuickSlots>,
+) {
+    let held = keys.pressed(KeyCode::Space) && !typing;
+    if quickslots.space != held {
+        quickslots.space = held;
+    }
+}
+
+/// Number keys 1-0 arm + activate the matching column of what shows. With
 /// Ctrl held they select a member of the party instead (`hud::quick_party`).
 pub fn handle_slot_keys(
     keys: Res<ButtonInput<KeyCode>>,
@@ -49,7 +61,7 @@ pub fn handle_slot_keys(
         if !keys.just_pressed(*key) {
             continue;
         }
-        let index = quickslots.page * SLOTS_PER_PAGE + column as u8;
+        let index = quickslots.slot_at(column as u8);
         let action = quickslots.visible(column as u8);
         // Re-arm even when this slot is already the armed one: the stamp is
         // what keeps the ring lit, so holding down a rotation must refresh it
@@ -108,6 +120,8 @@ pub fn use_mouse_slot(quickslots: Res<QuickSlots>, mut slot_use: SlotUse) {
 mod tests {
     use bevy::input::mouse::MouseButtonInput;
     use bevy::input::ButtonState;
+    use bevy::input_focus::{FocusCause, InputFocus};
+    use bevy::text::EditableText;
 
     use super::*;
     use crate::plugins::config::input::MouseScheme;
@@ -121,6 +135,30 @@ mod tests {
     fn used(app: &mut App) -> Vec<u32> {
         let mut uses = app.world_mut().resource_mut::<Messages<UseItemRequest>>();
         uses.drain().map(|used| used.ref_id).collect()
+    }
+
+    /// Space and a digit use the slots 41 to 50, but not while a text field has the focus.
+    #[test]
+    fn the_space_bar_brings_ten_more_slots() {
+        let mut app = hud_app();
+        let mut slots = app.world_mut().resource_mut::<QuickSlots>();
+        slots.slots[1] = Some(SlotAction::Item { ref_id: 2 });
+        slots.slots[41] = Some(SlotAction::Item { ref_id: 42 });
+        let two = |app: &mut App| {
+            key(app, KeyCode::Digit2, ButtonState::Pressed);
+            key(app, KeyCode::Digit2, ButtonState::Released);
+            used(app)
+        };
+        key(&mut app, KeyCode::Space, ButtonState::Pressed);
+        assert_eq!(two(&mut app), [42]);
+        key(&mut app, KeyCode::Space, ButtonState::Released);
+        assert_eq!(two(&mut app), [2]);
+
+        let field = app.world_mut().spawn(EditableText::default()).id();
+        let mut focus = app.world_mut().resource_mut::<InputFocus>();
+        focus.set(field, FocusCause::Navigated);
+        key(&mut app, KeyCode::Space, ButtonState::Pressed);
+        assert!(!app.world().resource::<QuickSlots>().space);
     }
 
     #[test]

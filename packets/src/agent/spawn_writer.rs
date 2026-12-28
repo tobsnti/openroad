@@ -11,7 +11,7 @@ use bytes::{BufMut, BytesMut};
 use sro_macro::Serialize;
 
 use crate::agent::entity_spawn::{
-    Interaction, Mask, RefResolver, RefType, SingleTail, SpawnKind, SpawnedEntity,
+    Interaction, Mask, RefResolver, RefType, SingleTail, SpawnKind, SpawnedEntity, NO_MODEL,
 };
 use crate::agent::pet::CosKind;
 
@@ -181,7 +181,7 @@ fn record(w: &mut Writer, e: &SpawnedEntity, resolver: &impl RefResolver) -> Opt
             w.mask(mask.as_ref(), resolver)?;
             w.character_head(e)?;
             w.string(e.name.as_deref()?);
-            w.bytes(&bytes.after_name);
+            w.bytes(&[bytes.job, bytes.job_level, bytes.after_job]);
             // The riding byte announces the mount's id, as the interaction's
             // flags announce its parts.
             w.u8(*riding);
@@ -194,9 +194,12 @@ fn record(w: &mut Writer, e: &SpawnedEntity, resolver: &impl RefResolver) -> Opt
             w.u8(bytes.around_mode[1]);
             let guild = e.guild.as_ref();
             w.string(guild.map_or("", |g| g.name.as_str()));
-            w.u32(*guild_after_name);
-            w.string(guild.map_or("", |g| g.granted_nick.as_str()));
-            w.bytes(guild_tail);
+            let mut worn = equipment.iter();
+            if !worn.any(|(ref_id, _)| resolver.item_is_suit(*ref_id)) {
+                w.u32(*guild_after_name);
+                w.string(guild.map_or("", |g| g.granted_nick.as_str()));
+                w.bytes(guild_tail);
+            }
             if *interact_mode == 4 {
                 let (title, value) = stall.as_ref()?;
                 w.string(title);
@@ -240,6 +243,12 @@ fn record(w: &mut Writer, e: &SpawnedEntity, resolver: &impl RefResolver) -> Opt
             w.u32(e.unique_id);
             e.position.serialize_to(&mut w.0);
             w.bytes(tail);
+        }
+        (SpawnKind::Skill { unknown, skill_id }, _) if e.ref_id == NO_MODEL => {
+            w.u16(*unknown);
+            w.u32(*skill_id);
+            w.u32(e.unique_id);
+            e.position.serialize_to(&mut w.0);
         }
         _ => return None,
     }

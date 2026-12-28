@@ -1,0 +1,98 @@
+//! The suit of a job, which it takes a while to put on or off. To those who come to
+//! see its wearer, that is a trader, a thief or a hunter with an alias for a name.
+//! In a fight neither the suit comes off nor its wearer out of the game.
+
+use packets::agent::entity_spawn::{SpawnKind, SpawnedEntity};
+use packets::agent::ingame::LOGOUT_ERROR_IN_BATTLE;
+use packets::agent::inventory::InventoryMoveRequest;
+use packets::agent::job::Job;
+use sro_textdata::itemdata::ItemDataRow;
+
+use super::{career, character};
+use crate::features::combat::api::fights;
+use crate::features::inventory::api::{exchange, finish_move, in_slot};
+use crate::outfit::{self, in_suit, SUIT_SLOT};
+use crate::registrar::Registrar;
+use crate::sight;
+use crate::world::World;
+
+const NOTHING_THERE: u16 = 0x1809;
+const NOT_A_SUIT: u16 = 0x180E;
+const WEARS_ONE: u16 = 0x1846;
+const FIGHTS: u16 = 0x1848;
+const OTHER_JOB: u16 = 0x189E;
+const NO_ALIAS: u16 = 0x189F;
+const IN_PARTY: u16 = 0x18A0;
+const ON_BATTLEFIELD: u16 = 0x18A2;
+const WEARS_CAPE: u16 = 0x18A3;
+const RIDES: u16 = 0x18CA;
+
+pub(super) fn register(r: &mut Registrar) {
+    r.worn_slot(SUIT_SLOT, change);
+    r.look(look);
+    r.bars_logout(|world, uid| {
+        let in_suit = in_suit(character(world, uid));
+        (in_suit && fights(world, uid)).then_some(LOGOUT_ERROR_IN_BATTLE)
+    });
+}
+
+/// The character `uid` begins to put its suit on or to take it off, unless
+/// something is in its way. When its time is up, that is looked at again.
+fn change(world: &mut World, uid: u32, request: InventoryMoveRequest) -> Result<(), u16> {
+    may_change(world, uid, &request)?;
+    outfit::begin(world, uid, outfit::SUIT, |world, uid| {
+        let may = may_change(world, uid, &request);
+        finish_move(world, uid, may.map(|()| request));
+    });
+    Ok(())
+}
+
+fn may_change(world: &World, uid: u32, request: &InventoryMoveRequest) -> Result<(), u16> {
+    let c = character(world, uid);
+    let rides = (world.rides(uid), RIDES);
+    let in_party = (world.comrades(uid).len() > 1, IN_PARTY);
+    let on_battlefield = world.refdata().is_battlefield(c.position.region);
+    let on_battlefield = (on_battlefield, ON_BATTLEFIELD);
+    if request.target == SUIT_SLOT {
+        let item = in_slot(&c.bag, request.source).ok_or(NOTHING_THERE)?;
+        let row = world.refdata().items().get(&(item.ref_id as i32));
+        let suit = row.and_then(ItemDataRow::suit).ok_or(NOT_A_SUIT)?;
+        let career = career(world, c.id);
+        unless(&[
+            (in_suit(c), WEARS_ONE),
+            rides,
+            (wears_cape(world, uid), WEARS_CAPE),
+            (career.job != Job::from_wire(suit), OTHER_JOB),
+            (career.alias.is_empty(), NO_ALIAS),
+            on_battlefield,
+            in_party,
+        ])?;
+    } else {
+        let fights = (fights(world, uid), FIGHTS);
+        unless(&[rides, fights, in_party, on_battlefield])?;
+    }
+    exchange(world, uid, request).map(|_| ())
+}
+
+/// The code of the first of `obstacles` that is there.
+fn unless(obstacles: &[(bool, u16)]) -> Result<(), u16> {
+    let first = obstacles.iter().find(|(is_there, _)| *is_there);
+    first.map_or(Ok(()), |(_, code)| Err(*code))
+}
+
+/// As the others are shown it.
+fn wears_cape(world: &World, uid: u32) -> bool {
+    let player = world.player(uid);
+    let player = player.expect("a character in the game has a player");
+    match sight::character(world, uid, player).kind {
+        SpawnKind::Player { bytes, .. } => bytes.pvp_cape != 0,
+        _ => false,
+    }
+}
+
+fn look(world: &World, uid: u32, shown: &mut SpawnedEntity) {
+    let c = character(world, uid);
+    if in_suit(c) {
+        shown.name = Some(career(world, c.id).alias);
+    }
+}

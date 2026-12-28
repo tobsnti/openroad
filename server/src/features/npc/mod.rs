@@ -1,28 +1,34 @@
 //! What an NPC and a gate building do for a character: they answer a click, buy
-//! and sell, repair, keep its storage, and send it to another place.
+//! and sell, trade in the goods of the towns, repair, keep its storage, and send
+//! it to another place.
 
 mod gate;
+mod market;
 mod price;
 mod repair;
 mod selling;
 mod shop;
 mod storage;
+mod tables;
 mod talk;
 mod teleporter;
 #[cfg(test)]
 mod tests;
+mod trade;
 
 use crate::registrar::Registrar;
 use crate::store::Character;
 use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
+    market::register(r);
     repair::register(r);
     selling::register(r);
     shop::register(r);
     storage::register(r);
     talk::register(r);
     teleporter::register(r);
+    trade::register(r);
 }
 
 /// The character `uid`, which is in the game.

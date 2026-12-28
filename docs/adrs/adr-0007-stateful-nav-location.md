@@ -194,6 +194,5 @@ profile.
   `NavMeshes`, without Bevy, so that the server can use the same ones.
   `NavMeshRaycast` answers the trait from the loaded assets
   (`plugins/nav/raycast.rs`).
-- Plain `Water` is still unmodelled: it is not lifted to a surface, so falling
-  off a bridge over open water still lands on the terrain height field rather
-  than a water plane.
+- Plain `Water` neither lifts a mover nor keeps one out: as in the original one
+  walks on its bed, also after falling off a bridge.

@@ -1,0 +1,119 @@
+//! Who takes hits: a monster, a companion, or a character, for which its mount takes them
+//! in the saddle. The uid of a target is its own, and that of the character then
+//! [F OpenVSRO, e404152d5].
+
+use super::ailment;
+use super::attack::{CHARACTER_RADIUS, NO_TARGET};
+use super::damage::{self, Guard};
+use super::death;
+use super::knockdown;
+use crate::refdata::AttackSkill;
+use crate::store::Position;
+use crate::world::{Player, World};
+
+/// One of the two is in a town.
+const TOWN: u16 = 0x3018;
+/// The target cannot be attacked now.
+const SPARED: u16 = 0x3020;
+const SAME_PARTY: u16 = 0x3022;
+
+/// Why the character `uid` may not attack `target`, if it may not: every monster it may,
+/// and of the characters its foes ([`World::foes`]) that live, if both are outside of the
+/// towns and in no party together. Around itself, which has no `target`, it may not strike
+/// in a town [F OpenVSRO, e404152d5]. In the original it may attack who wears no cape as well
+/// and becomes a murderer by it, and a swing at one in the same is refused with 0x3020
+/// [F OpenVSRO, e404152d5]; here none of them is a target (ADR-0009).
+pub(super) fn barred(world: &World, uid: u32, target: Option<u32>) -> Option<u16> {
+    let in_town = |p: &Player| {
+        let region = p.character.position.region;
+        !world.refdata().is_battlefield(region)
+    };
+    let own = world.player(uid)?;
+    let Some(target) = target else {
+        return in_town(own).then_some(TOWN);
+    };
+    let other = world.player(target)?;
+    if uid == target || other.dead {
+        Some(NO_TARGET)
+    } else if !death::attackable(world, target) {
+        Some(SPARED)
+    } else if in_town(own) || in_town(other) {
+        Some(TOWN)
+    } else if world.comrades(uid).contains(&target) {
+        Some(SAME_PARTY)
+    } else {
+        (!world.foes(uid, target)).then_some(NO_TARGET)
+    }
+}
+
+/// Where `target` is, and the radius of its body, if it lives, stands and the character
+/// `uid` may attack it. One that lies is out of the reach of all [F OpenVSRO, e404152d5]
+/// but the skills with `'da'`, which are not told apart yet.
+pub(super) fn aim(world: &World, uid: u32, target: u32) -> Option<(Position, f32)> {
+    if knockdown::lies(world, target) {
+        return None;
+    }
+    if let Some(monster) = world.monster(target) {
+        return (monster.hp > 0).then_some((monster.position, monster.data.radius));
+    }
+    let character = &world.player(target)?.character;
+    let free = barred(world, uid, Some(target)).is_none();
+    free.then_some((character.position, CHARACTER_RADIUS))
+}
+
+/// Whoever lives and the character `uid` may attack, each as [`aim`] has it.
+pub(super) fn all(world: &World, uid: u32) -> impl Iterator<Item = (u32, Position, f32)> + '_ {
+    let monsters = world.monsters().map(|(target, _)| target);
+    let characters = world.players().map(|(target, _)| target);
+    monsters.chain(characters).filter_map(move |target| {
+        let (at, radius) = aim(world, uid, target)?;
+        Some((target, at, radius))
+    })
+}
+
+/// The level of the monster or the character `uid`.
+pub(super) fn level(world: &World, uid: u32) -> u8 {
+    match world.monster(uid) {
+        Some(monster) => monster.data.level,
+        None => world.player(uid).map_or(0, |p| p.character.level),
+    }
+}
+
+/// How `uid` defends itself against `skill`.
+pub(super) fn guard(world: &World, uid: u32, skill: &AttackSkill) -> Guard {
+    let refdata = world.refdata();
+    if let Some(monster) = world.monster(uid) {
+        let mut guard = damage::monster_guard(&monster.data, skill);
+        guard.parry *= ailment::parry_left(world, uid);
+        return guard;
+    }
+    if let Some(companion) = world.companion(uid) {
+        return damage::monster_guard(&companion.data, skill);
+    }
+    if let Some(mount) = world.mount(uid) {
+        let row = refdata.mount(mount.ref_id).expect("a mount has its row");
+        return damage::monster_guard(&row, skill);
+    }
+    let player = world.player(uid).expect("it is there to be hit");
+    damage::guard(&player.character, &world.boosts(uid), skill, refdata)
+}
+
+/// The HP that hits on `uid` are taken off.
+pub(super) fn hp(world: &mut World, uid: u32) -> &mut u32 {
+    if world.rides(uid) {
+        return &mut world.mount_mut(uid).expect("it rides").hp;
+    }
+    own_hp(world, uid)
+}
+
+/// The HP of `uid` itself, in the saddle too.
+pub(super) fn own_hp(world: &mut World, uid: u32) -> &mut u32 {
+    if world.monster(uid).is_some() {
+        return &mut world.monster_mut(uid).expect("it is there").hp;
+    }
+    if world.companion(uid).is_some() {
+        return &mut world.companion_mut(uid).expect("it is there").hp;
+    }
+    let player = world.player_mut(uid).expect("it is there to be hit");
+    &mut player.character.hp
+}

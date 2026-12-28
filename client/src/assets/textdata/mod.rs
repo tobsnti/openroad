@@ -6,6 +6,7 @@ pub use sro_textdata::dungeoninfo;
 pub use sro_textdata::effectsound;
 pub use sro_textdata::gameguide;
 pub use sro_textdata::itemdata;
+pub use sro_textdata::itemkinds;
 pub mod job;
 pub use sro_textdata::leveldata;
 pub use sro_textdata::magicoption;

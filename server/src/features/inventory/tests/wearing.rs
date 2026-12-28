@@ -1,4 +1,5 @@
 use super::*;
+use crate::features::inventory::api::finish_move;
 use crate::features::testing::fight::{arena, armed, attack};
 
 /// The physical defence that the 0x303D among `frames` tell, in order.
@@ -188,11 +189,51 @@ fn an_attack_holds_the_weapon_and_the_shield() {
     let worn = [Item::one(0, HELMET), Item::one(7, SHIELD)];
     let hero = armed(character("Hero", 969.0, 1369.0));
     let worn = [&hero.equipment[..], &worn[..]].concat();
-    let mut s = Scene::within(refdata, 45, worn, vec![Item::one(13, SPEAR)]);
+    let mut s = Scene::within(refdata, |_| {}, 45, worn, vec![Item::one(13, SPEAR)]);
     let tiger = s.world.monsters().next().expect("it is placed").0;
     send(&mut s.world, s.hero, attack(tiger));
     for (source, target) in [(13, 6), (6, 14), (7, 14)] {
         assert_eq!(s.moved(source, target, 1), [2, 0x34, 0x18]);
     }
     assert_eq!(s.moved(0, 14, 1)[0], 1);
+}
+
+/// The moves that the module of this test has in hand.
+#[derive(Default)]
+struct InHand(Vec<InventoryMoveRequest>);
+
+/// A module has the slot of the helmet. What it has in hand is neither done nor
+/// answered until the module ends it, and then told as any other change. What it
+/// refuses is answered at once.
+#[test]
+fn a_module_decides_over_its_slot() {
+    const REFUSED: u16 = 7;
+    let register = |r: &mut Registrar| {
+        r.state::<InHand>();
+        r.worn_slot(0, |world, _, request| {
+            if request.source == 0 {
+                return Err(REFUSED);
+            }
+            world.state_mut::<InHand>().0.push(request);
+            Ok(())
+        });
+    };
+    let refdata = RefData::default();
+    let mut s = Scene::within(refdata, register, 45, vec![], vec![Item::one(13, HELMET)]);
+    let refusal = [(0xB034, vec![2, 7, 0])];
+
+    assert_eq!(s.ask(13, 0, 1), []);
+    assert_eq!(s.inventory(), [Item::one(13, HELMET)]);
+    let request = s.world.state_mut::<InHand>().0.pop().expect("the move");
+    finish_move(&mut s.world, s.uid, Ok(request));
+    let told = frames(&mut s.world, s.hero);
+    assert_eq!(opcodes(&told), [0x3038, 0x30D0, 0x303D, 0xB034]);
+    assert_eq!(told[3].1, [1, 0, 13, 0, 1, 0, 0]);
+    assert_eq!(frames(&mut s.world, s.kiro)[0], told[0]);
+    assert_eq!(s.inventory(), [Item::one(0, HELMET)]);
+
+    assert_eq!(s.ask(0, 13, 1), refusal);
+    finish_move(&mut s.world, s.uid, Err(REFUSED));
+    assert_eq!(frames(&mut s.world, s.hero), refusal);
+    assert_eq!(s.inventory(), [Item::one(0, HELMET)]);
 }

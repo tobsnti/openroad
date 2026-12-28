@@ -7,7 +7,8 @@
 //! logout handshake: the button sends a `LogoutRequest` (mode Exit/Restart), the
 //! server replies with a countdown, and the authoritative `LogoutSuccess`
 //! (0x300A) triggers the actual quit (`AppExit`) or restart (disconnect + back
-//! to the login scene). Esc during the countdown cancels the logout. Both
+//! to the login scene). Esc during the countdown cancels the logout. `F10` asks
+//! in a box of its own and with a yes takes the way of Exit. Both
 //! countdown texts are the vanilla `UIIT_MSG_LOGOUT_REMAIN_TIME*` strings, which
 //! are mode-agnostic — one message for Exit and Restart alike.
 //!
@@ -39,13 +40,15 @@ use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::game_window::{abs_node, box_ground};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{
-    modal_interior, modal_plate_node, modal_scrim_node, spawn_modal_frame,
+    modal_interior, modal_plate_node, modal_scrim_node, spawn_modal_frame, Area, BoxBuilder,
+    BoxButton, BoxPlan,
 };
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::net::plugin::AgentConnectionDisconnected;
 use crate::plugins::player::PlayerMoveOrder;
+use crate::plugins::settings::keymap::text_field_focused;
 use crate::plugins::small_popup::spawn_small_popup;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
@@ -144,6 +147,21 @@ pub(crate) struct LogoutPending {
     seconds_left: f32,
 }
 
+/// The box of `F10`.
+#[derive(Component)]
+struct QuitBox;
+
+/// **Ours**, places and words: the string table has the title and no question.
+const QUIT_PLAN: BoxPlan = BoxPlan {
+    size: (360.0, 130.0),
+    title: (99.0, 12.0, 162.0, 14.0),
+    title_text: ("UIIT_CTL_GAMEEXIT", "Exit"),
+    confirm: (98.0, 88.0, 76.0, 24.0),
+    cancel: Some((178.0, 88.0, 76.0, 24.0)),
+};
+const QUIT_LINE: Area = (30.0, 54.0, 300.0, 14.0);
+const QUIT_QUESTION: &str = "Do you want to leave the game?";
+
 pub struct SystemWindowPlugin;
 
 impl Plugin for SystemWindowPlugin {
@@ -158,6 +176,7 @@ impl Plugin for SystemWindowPlugin {
                 on_logout_success,
                 on_logout_cancel_response,
                 notify_lost_connection,
+                ask_to_quit.run_if(not(text_field_focused)),
             )
                 .run_if(in_state(SceneState::GameWorld)),
         )
@@ -353,6 +372,11 @@ fn on_quit(
     mut exit: MessageWriter<AppExit>,
     mut commands: Commands,
 ) {
+    quit(&out, &mut exit);
+    despawn_window(&mut commands, &window);
+}
+
+fn quit(out: &NetOut, exit: &mut MessageWriter<AppExit>) {
     let logout = LogoutRequest {
         mode: LOGOUT_MODE_EXIT,
     };
@@ -360,7 +384,41 @@ fn on_quit(
     if !out.send(logout) {
         exit.write(AppExit::Success);
     }
-    despawn_window(&mut commands, &window);
+}
+
+/// `F10` asks before it quits [F OpenVSRO, e404152d5]. The countdown that a yes
+/// starts is not asked about again.
+fn ask_to_quit(
+    keys: Res<ButtonInput<KeyCode>>,
+    asked: Query<(), With<QuitBox>>,
+    counting_down: Option<Res<LogoutPending>>,
+    boxes: BoxBuilder,
+    mut commands: Commands,
+) {
+    if !keys.just_pressed(KeyCode::F10) || !asked.is_empty() || counting_down.is_some() {
+        return;
+    }
+    let root = (Name::from("Quit Box"), QuitBox);
+    boxes.open(&mut commands, root, &QUIT_PLAN, answer_quit, |plate| {
+        let question = QUIT_QUESTION.to_string();
+        plate.spawn(boxes.label(QUIT_LINE, question, Color::WHITE, Justify::Center));
+    });
+}
+
+fn answer_quit(
+    press: On<Activate>,
+    buttons: Query<&BoxButton>,
+    out: NetOut,
+    mut exit: MessageWriter<AppExit>,
+    mut commands: Commands,
+) {
+    let Ok(button) = buttons.get(press.entity) else {
+        return;
+    };
+    commands.entity(button.root).despawn();
+    if button.confirms {
+        quit(&out, &mut exit);
+    }
 }
 
 fn on_restart(
@@ -763,7 +821,10 @@ fn quit_on_confirm(_activate: On<Activate>, mut exit: MessageWriter<AppExit>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::net::connection::SilkroadConnection;
     use crate::plugins::error_text::refusals_told;
+    use crate::plugins::hud::message_box::testing::box_app;
+    use crate::plugins::hud::modal_dialog::press;
     use bevy::state::app::StatesPlugin;
     use bevy::time::TimeUpdateStrategy;
     // The shell's own extent constants are only read here now: the window
@@ -869,6 +930,38 @@ mod tests {
             .map(|toast| toast.text)
             .collect();
         assert_eq!(toasts, [LOGOUT_CANCEL_FALLBACK]);
+    }
+
+    /// However often it is pressed there is one box, and its yes alone logs out.
+    #[test]
+    fn f10_asks_once_and_a_yes_logs_out() {
+        for (confirms, sent) in [
+            (true, vec![(0x7005, vec![LOGOUT_MODE_EXIT])]),
+            (false, vec![]),
+        ] {
+            let mut app = box_app();
+            let mut keys = ButtonInput::default();
+            keys.press(KeyCode::F10);
+            app.insert_resource(keys).add_systems(Update, ask_to_quit);
+            let (connection, _peer) = SilkroadConnection::loopback();
+            let server = app.world_mut().spawn((connection, AgentConnection)).id();
+            app.update();
+            app.update();
+
+            let world = app.world_mut();
+            press(world, confirms);
+            let connection = world.get::<SilkroadConnection>(server);
+            assert_eq!(connection.map(|server| server.queued()), Some(sent));
+            let open = |world: &mut World| world.query::<&QuitBox>().iter(world).count();
+            assert_eq!(open(world), 0);
+
+            world.insert_resource(LogoutPending {
+                mode: LOGOUT_MODE_EXIT,
+                seconds_left: 5.0,
+            });
+            app.update();
+            assert_eq!(open(app.world_mut()), 0, "it is quitting already");
+        }
     }
 
     #[test]

@@ -1,3 +1,4 @@
+use crate::plugins::capes::Foes;
 use crate::plugins::cos::{interacts_as_character, CosEntity};
 use crate::plugins::cursor::interactions::entity_select::HoveredEntity;
 use crate::plugins::net::entities::RemoteEntity;
@@ -116,6 +117,7 @@ fn update_cursor_icon(
     hovered: Res<HoveredEntity>,
     kinds: Query<&RemoteEntity>,
     cos: Query<(), With<CosEntity>>,
+    foes: Foes,
     armed: Option<Res<crate::plugins::hud::inventory::use_on_item::PendingItemUse>>,
     mut applied: Local<Option<CursorKind>>,
     mut commands: Commands,
@@ -128,7 +130,8 @@ fn update_cursor_icon(
     } else {
         match hovered.0 {
             Some(entity) => match kinds.get(entity) {
-                // Characters get the plain cursor — and a COS counts as one,
+                _ if foes.contains(entity) => CursorKind::Attack,
+                // Other characters get the plain cursor — and a COS counts as one,
                 // so the talk cursor no longer appears over somebody's pet
                 // promising a dialog that has no business existing.
                 Ok(kind) if interacts_as_character(kind, cos.contains(entity)) => {

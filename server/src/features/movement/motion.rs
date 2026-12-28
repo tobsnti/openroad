@@ -26,7 +26,9 @@ pub(crate) fn register(r: &mut Registrar) {
         if let Some(movement) = &mut shown.movement {
             movement.move_type = u8::from(!habit.walks);
         }
-        if let Some(state) = &mut shown.state {
+        // What holds it where it is goes before what it is at.
+        let state = shown.state.as_mut();
+        if let Some(state) = state.filter(|state| state.motion_state == 0) {
             // Who comes while it sits down is not told when it sits, so it is
             // shown sitting.
             state.motion_state = match motion(world, uid) {

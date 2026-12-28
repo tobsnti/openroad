@@ -45,9 +45,6 @@ pub struct ParticleModEntry {
     /// Only shows at night (street/building lamp glows). Spawned regardless
     /// until a day/night cycle exists; carried as a marker for it.
     pub night_only: bool,
-    /// Uniform scale on the spawned effect — offset AND geometry (see
-    /// [`crate::assets::bsr::RawParticleMod::scale`]).
-    pub scale: f32,
     /// How the effect is triggered, from the owning mod set's header.
     pub owner: EffectModOwner,
 }

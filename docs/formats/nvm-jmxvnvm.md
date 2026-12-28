@@ -65,8 +65,11 @@ Only the **ice** sheet is walkable, and it is the surface an actor stands *on*.
 the terrain where land pokes up through the ice (a shore). Ice cells are also
 walkable regardless of the terrain cell openness underneath (`is_ice_at`), so a
 frozen lake can be crossed even where its bed is deep, closed water. Plain
-`Water` is **not** lifted — it is not a standable surface, so a mover over open
-water still resolves to the terrain (lake bed) height.
+`Water` is **not** lifted and keeps nobody out: one walks on the lake bed. Of
+10,911 ways on which the vSRO server let a mover go, 5,776 touch water, at the
+height of the bed; 393 of them are ways of the recording player [V capture, peer
+vSRO]. Where the cells are open the plane of water says nothing: in the region
+before Jangan's south gate (`nv_60a8`) it covers 4,936 open tiles of 9,216.
 
 Measured example — the Karakoram region (`nv_5c81`): all 36 cells are `Ice`/
 `WaterIce` at a uniform `planeHeight` of 800, over a lake bed ranging 516–1173.

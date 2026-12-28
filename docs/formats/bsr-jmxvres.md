@@ -59,40 +59,28 @@ switches on the high word:
 |--|--|--|
 | `0x00000000` | Material | raw D3D render states (e.g. tree leaves: srcblend 5, dstblend 6, alphatest GREATEREQUAL 0x80) |
 | `0x00010000` | TexAni | continuous UV scroll (waterfalls, canal water — see below) |
-| `0x00030000` | Particle | .efp reference + bone/offset anchor, `night_only` byte (lamps), header Float0 = uniform effect scale |
+| `0x00030000` | Particle | .efp reference + bone/offset anchor, `night_only` byte (lamps) |
 | `0x00040000` | EnvMap | texture alpha = env/sheen mask (see below) |
 | `0x00070000` | ProgEquipPow | +N enhancement glow — never present in any .bsr; created at runtime from `resinfo/itemtypenumber.txt` |
 
 Every entry starts `tag u32, Float0 f32` — Float0 is a generic IModData
 header field (0.5 on every mod type in the census).
 
-**Verified (openroad, exe RE 2026-07-29, corrected 2026-07-30):** for
-Particle mods Float0 is a **uniform scale on the spawned effect geometry**.
-The client's effect-wrapper creator (0xc816c0) stores it at wrapper+0xc0
-and it reaches the effect's SetScale vfunc (0xcaa0b0), scaling every
-plate/instance. The effect-side base scale (+0x264) defaults to 1.0 and no
-bone/resource scale enters the path — Float0 is the factor between
-effect-local and world units (garment talisman ward glows would render 2×
-without it). **The attach offset is consumed unscaled**: the 2026-07-29
-reading of the pre-step (0xc81190) as multiplying the local offset by
-Float0 is contradicted by world data (2026-07-30 —
-`res/artifact/china/jangan/cj_lamp01.bsr` authors its flame at
-(0, 16.32, −0.107) on a 19.95-unit-tall lamp: only the unscaled offset
-lands in the lantern cage, halved by the ubiquitous Float0=0.5 it hangs
-mid-post; likewise `cj_weap_chimn.bsr`'s smoke (−5.73, 57.85, −36.47)
-would sit inside the roof).
+For a Particle mod Float0 is not the size of the effect, although this page
+said so until 2026-12-27. The effect and its offset take the scale of the
+**model** they hang on [F OpenVSRO, e404152d5]: 1 for a building, the size of
+the monster for a monster. A torch of the Donwhang cave in
+footage of the original has its flame as high and its glow on the wall as wide
+as the files of the two effects say (`frame5.efp`, `cj_pal_lamp_orange02_s.efp`);
+with half of that neither fits. The offset had already shown it:
+`res/artifact/china/jangan/cj_lamp01.bsr` puts its flame at (0, 16.32, −0.107)
+into the lantern cage of a 19.95-unit-tall lamp.
+
 Two header layouts follow the float. Ambient (system) sets carry a
 constant `0x30` block-size u32 (sometimes preceded by one extra u32) and a
 `0xFFFFFFFF` unset-sentinel before the entry list; animation-linked sets
 (e.g. isyutaru's death smoke) go **straight from the float to the entry
-payload** — no 0x30 block. Because the raw tag bytes also occur as data
-inside other palette structures, openroad validates a tag match either
-*structurally* — it sits at a validated mod-set header's first-mod
-position (`header + 16 + nameLen`, the position `scan_mod_set_headers`
-already range-checked; covers both layouts) — or, for later mods of a
-multi-mod set, via the 0x30 marker in one of the two u32 slots after the
-float. Requiring the 0x30 marker alone silently dropped the
-animation-layout scales back to 1.0.
+payload** — no 0x30 block.
 
 **Material** (tag `0x00000000`): raw D3D render states + an animated
 material-color gradient. Verified layout (census 2026-07-23: 478 entries

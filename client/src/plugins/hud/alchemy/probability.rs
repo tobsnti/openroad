@@ -47,10 +47,10 @@ pub const REINFORCE_LADDER_LEN: usize = 12;
 const TID_ELIXIR: (u32, u32, u32, u32) = (3, 3, 10, 1);
 /// TID of Lucky Powder (`3.3.10.2`, 24 rows).
 const TID_LUCKY_POWDER: (u32, u32, u32, u32) = (3, 3, 10, 2);
-/// TID of a magic stone (`3.3.11.1`, 176 rows). Its counterpart is the attribute
-/// stone (TID `3.3.11.2`, 168 rows), and the two are exactly the stone kinds the
-/// fuse request selects between.
-const TID_MAGIC_STONE: (u32, u32, u32, u32) = (3, 3, 11, 1);
+/// TIDs of the magic stones: `3.3.11.1`, 176 rows, and the few of `3.3.11.7`. Their
+/// counterpart is the attribute stone (TID `3.3.11.2`, 168 rows), and the two are the
+/// stone kinds the fuse request selects between `[F OpenVSRO, 3fd41c714]`.
+const TIDS_MAGIC_STONE: [(u32, u32, u32, u32); 2] = [(3, 3, 11, 1), (3, 3, 11, 7)];
 /// The three columns that hold the twelve ladder entries, in index order
 /// (`Desc` labels `"1,2,3,4"`, `"5,6,7,8"`, `"9,10,11,12"`).
 const LADDER_PARAMS: [usize; 3] = [2, 3, 4];
@@ -69,9 +69,8 @@ pub struct ReinforceChance {
     /// percent, straight out of its ladder.
     pub percent: u32,
     /// The matched Lucky Powder's bonus for the same step, in percentage
-    /// points. Kept as a second figure rather than folded into `percent`
-    /// because whether the server adds or multiplies is unresolved: no itemdata
-    /// column states the combination rule.
+    /// points, which the server adds `[F OpenVSRO, 3fd41c714]`. A second figure,
+    /// so that the player sees what the powder is worth.
     pub powder_bonus: Option<u32>,
 }
 
@@ -87,10 +86,32 @@ pub fn is_lucky_powder(row: &ItemDataRow) -> bool {
     row.type_ids() == Some(TID_LUCKY_POWDER)
 }
 
-/// A magic stone (TID `3.3.11.1`) rather than an attribute stone — the one bit
-/// the stone fuse request needs from the material's row.
+/// A magic stone rather than an attribute stone — the one bit the stone fuse
+/// request needs from the material's row.
 pub fn is_magic_stone(row: &ItemDataRow) -> bool {
-    row.type_ids() == Some(TID_MAGIC_STONE)
+    row.type_ids()
+        .is_some_and(|tid| TIDS_MAGIC_STONE.contains(&tid))
+}
+
+/// An attribute stone (TID `3.3.11.2`).
+pub fn is_attribute_stone(row: &ItemDataRow) -> bool {
+    row.type_ids() == Some((3, 3, 11, 2))
+}
+
+/// The chance that an attribute stone changes its white value of `equip`, out of
+/// the stone's row, or `None` for one that does not fit it: `Param1` is the degree
+/// it is for, `Param4` the chance, which the server keeps from 5 to 100
+/// `[F OpenVSRO, e404152d5]`.
+pub fn stone_chance(equip: &ItemDataRow, stone: &ItemDataRow) -> Option<ReinforceChance> {
+    let fits = stone.param(1)? == i64::from(equip.degree()?);
+    if !fits || equip.rolled_by(stone).is_none() {
+        return None;
+    }
+    let percent = u32::try_from(stone.param(4)?.clamp(5, 100)).ok()?;
+    Some(ReinforceChance {
+        percent,
+        powder_bonus: None,
+    })
 }
 
 /// The row's twelve ladder entries, or `None` when it carries none (an advanced
@@ -117,7 +138,7 @@ fn ladder_entry(row: &ItemDataRow, opt_level: u8) -> Option<u32> {
 }
 
 /// The `TypeID3` values an elixir accepts, from its two gate columns.
-fn type_gate(row: &ItemDataRow) -> Vec<u32> {
+pub fn type_gate(row: &ItemDataRow) -> Vec<u32> {
     let mut gate = Vec::new();
     for param in TYPE_GATE_PARAMS {
         if row.param(param).unwrap_or(-1) < 0 {

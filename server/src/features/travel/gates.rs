@@ -38,7 +38,8 @@ fn enter(world: &mut World, uid: u32, zone: &str) {
         let (code, tail) = (RIDING, Bytes::new());
         Packet::NoticeUpdate(NoticeUpdate::Raw { code, tail })
     } else {
-        match link(table, gate, leads.destination, &player.character) {
+        let transport = world.cargo(uid).map(|cargo| cargo.in_reach);
+        match link(table, gate, leads.destination, &player.character, transport) {
             Ok((to, _)) => {
                 start(world, uid, to);
                 return;

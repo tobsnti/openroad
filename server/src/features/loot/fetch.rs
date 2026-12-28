@@ -36,6 +36,8 @@ const PICKED_UP_BY_PET: u8 = 114;
 // Why a pet does not pick an item up (0xB0C5), next to why its owner would not.
 /// There is no straight way to it.
 const NO_WAY: u16 = 0x1899;
+/// It is of the goods that a transport carries.
+const NOT_FOR_A_PET: u16 = 0x18B1;
 const PET_HAS_NO_ROOM: u16 = 0x18B4;
 const OWNER_HAS_NO_ROOM: u16 = 0x18B5;
 /// The one of those that share it whose turn it is has no room for it.
@@ -49,15 +51,17 @@ fn step(world: &mut World) {
     });
     let sent: Vec<(u32, u32, u32)> = sent.collect();
     for (pet, owner, item) in sent {
-        let task = match fetch(world, pet, owner, item) {
-            Ok(true) => Task::Waits(world.steps() + WAIT),
+        let rests = match fetch(world, pet, owner, item) {
+            Ok(true) => WAIT,
             Ok(false) => continue,
             Err(code) => {
                 world.tell_fetched(pet, item, Err(code));
-                Task::Follows
+                0
             }
         };
-        world.companion_mut(pet).expect("it was sent").task = task;
+        let until = world.steps() + rests;
+        let companion = world.companion_mut(pet).expect("it was sent");
+        (companion.task, companion.rests_until) = (Task::Follows, until);
     }
 }
 
@@ -65,9 +69,14 @@ fn step(world: &mut World) {
 /// has it.
 fn fetch(world: &mut World, pet: u32, owner: u32, item: u32) -> Result<bool, u16> {
     let find = pickable(world, owner, item)?;
-    let shared = !is_for_one(world, find.what.ref_id());
+    let ref_id = find.what.ref_id();
+    let is_good = world.refdata().is_trade_good(ref_id);
+    let shared = !is_good && !is_for_one(world, ref_id);
     if is_kept_from(world, owner, find.owner, shared) {
         return Err(KEPT_FOR_ANOTHER);
+    }
+    if is_good {
+        return Err(NOT_FOR_A_PET);
     }
     let at = world.companion(pet).expect("it was sent").position;
     if distance(at, find.position) > PICK_REACH {

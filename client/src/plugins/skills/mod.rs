@@ -19,6 +19,7 @@ use crate::scenes::SceneState;
 
 pub mod book;
 pub mod cast;
+pub mod ground;
 pub mod status;
 
 /// Keeps skill projectile MODELS (bow arrows) loaded and cached, so a cast's
@@ -174,6 +175,10 @@ impl Plugin for SkillsPlugin {
             // Both are scene-agnostic: they work up a table once it is there,
             // and the previews of `SCENE=ui_testing` show the skills too.
             .add_systems(Update, (preload_skill_models, book::index_skill_groups))
+            .add_systems(
+                Update,
+                ground::show_skill_objects.run_if(in_state(SceneState::GameWorld)),
+            )
             // Its own registration, not the `in_skill_scenes` tuple below:
             // that tuple is at Bevy's 20-system limit, and this is
             // GameWorld-only anyway — the offline Skills scene sets the

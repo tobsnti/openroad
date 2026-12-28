@@ -1,5 +1,6 @@
-//! A character's recovery: its own regeneration and the potions for HP, for MP
-//! and for both that it drinks (studio slice 11).
+//! A character's recovery: its own regeneration, the potions for HP, for MP
+//! and for both that it drinks (studio slice 11), and the pills it takes
+//! against states ([`ailment::cure`]).
 //!
 //! Each character keeps a one-second timer of its own, from the step it
 //! joined. Every fourth beat it regains 8/1000 of its maximum HP and MP, as
@@ -21,12 +22,14 @@ use std::collections::BTreeMap;
 use packets::agent::ingame::BARS_SOURCE_REGEN;
 use packets::agent::prelude::ITEM_USE_ERROR_REUSE_DELAY;
 
+use super::ailment;
+use super::attack::held;
 use crate::boosts::{Boosts, Value};
 use crate::features::movement::api::{motion, Motion};
 use crate::registrar::Registrar;
 use crate::store::Character;
 use crate::tick::{fires, Stage, STEPS_PER_SECOND};
-use crate::values::{heal, maxima};
+use crate::values::{heal, maxima, stats};
 use crate::world::{Phase, World};
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -46,6 +49,11 @@ pub(crate) fn register(r: &mut Registrar) {
         |world, uid, _| may_drink(world, uid, VIGOR),
         |world, uid, potion| drink(world, uid, potion, VIGOR),
     );
+    r.item_use(
+        (3, 3, 2, 6),
+        |world, uid, _| may_drink(world, uid, PILL),
+        take_pill,
+    );
     r.timer(Stage::Timers, tend);
     r.on_leave(|world, uid| {
         world.state_mut::<Potions>().0.remove(&uid);
@@ -57,7 +65,7 @@ const REGEN_STEPS: u64 = 4 * STEPS_PER_SECOND;
 
 /// The 0x3057 source of a potion's heal (`0x3057.log:724`); `packets` names
 /// none for it yet.
-const SOURCE_POTION: u16 = 0x20;
+pub(crate) const SOURCE_POTION: u16 = 0x20;
 
 /// The parts a potion of a flat amount heals in.
 const PARTS: u32 = 5;
@@ -68,6 +76,8 @@ const PARTS: u32 = 5;
 const HP: usize = 0;
 const MP: usize = 1;
 const VIGOR: usize = 2;
+/// The pills against the states that hits bring.
+const PILL: usize = 3;
 
 /// The country of the European models (`RefData::country`).
 const EUROPE: u8 = 1;
@@ -94,7 +104,7 @@ struct Drunk {
     /// The potions at work, on HP and on MP.
     cures: [Cures; 2],
     /// The step from which the next potion of each kind may be drunk.
-    reuse_at: [u64; 3],
+    reuse_at: [u64; 4],
 }
 
 /// The potions at work on HP or on MP, of which only the first heals: what each of
@@ -142,6 +152,15 @@ impl Cures {
     }
 }
 
+/// The HP that the item `ref_id` gives by the values of the character `uid`, whoever
+/// takes it.
+pub(crate) fn potion_hp(world: &World, uid: u32, ref_id: u32) -> u32 {
+    let row = world.refdata().item(ref_id);
+    let param = |n| row.and_then(|row| row.param(n)).unwrap_or(0);
+    let c = &world.player(uid).expect("a user is a player").character;
+    whole(c, &world.boosts(uid), [param(1), param(2), 0, 0]).0
+}
+
 /// Whether `uid` may drink a potion of `kind` now, or the refusal.
 fn may_drink(world: &World, uid: u32, kind: usize) -> Result<(), u16> {
     match world.state::<Potions>().0.get(&uid) {
@@ -173,6 +192,17 @@ fn drink(world: &mut World, uid: u32, ref_id: u32, kind: usize) {
     heal(world, uid, (hp, mp), SOURCE_POTION);
 }
 
+/// Player `uid` took the pill `ref_id`, and the next waits 1.1 s [F OpenVSRO, e404152d5].
+fn take_pill(world: &mut World, uid: u32, ref_id: u32) {
+    let row = world.refdata().item(ref_id);
+    let param = |n| row.and_then(|row| u32::try_from(row.param(n)?).ok());
+    let points = [1, 2, 3, 4, 5].map(|n| param(n).unwrap_or(0));
+    let next = world.steps() + reuse_steps(false, false);
+    let drunk = world.state_mut::<Potions>().0.entry(uid).or_default();
+    drunk.reuse_at[PILL] = next;
+    ailment::cure(world, uid, points, points.len());
+}
+
 /// The potions at work on `uid` stop.
 pub(super) fn stop(world: &mut World, uid: u32) {
     if let Some(drunk) = world.state_mut::<Potions>().0.get_mut(&uid) {
@@ -191,7 +221,8 @@ fn whole(c: &Character, boosts: &Boosts, [hp, hp_percent, mp, mp_percent]: [i64;
         let grown = |base: i64, stat: u16| {
             (base.max(0) as f64 * (1.0 + f64::from(stat) / 416.0) * growth) as u32
         };
-        return (grown(hp, c.strength), grown(mp, c.intellect));
+        let (strength, intellect) = stats(c, boosts);
+        return (grown(hp, strength), grown(mp, intellect));
     }
     let (max_hp, max_mp) = maxima(c, boosts);
     let share = |max: u32, percent: i64| (i64::from(max) * percent.max(0) / 100) as u32;
@@ -214,6 +245,7 @@ fn tend(world: &mut World) {
         heal(world, uid, (hp, mp), SOURCE_POTION);
         if fires(age, REGEN_STEPS) {
             let thousandths = match motion(world, uid) {
+                _ if held(world, uid) => 0.0,
                 Motion::Stands => 8.0,
                 Motion::Sits => 80.0,
                 Motion::Walks | Motion::Runs | Motion::Changes => 0.0,

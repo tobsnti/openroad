@@ -9,7 +9,9 @@ use packets::agent::prelude::{ItemUseRequest, MovementRequest};
 use packets::Packet;
 
 use crate::features::combat::api::kill;
+use crate::features::testing::transport::{add_transport, transport_is_out, SUITS};
 use crate::features::testing::{character, frames, model_row, opcodes, send, shard, steps};
+use crate::outfit::SUIT_SLOT;
 use crate::refdata::RefData;
 use crate::store::{Character, Item, Position};
 use crate::world::{SessionId, World};
@@ -50,6 +52,7 @@ fn entered() -> (World, SessionId, u32) {
     refdata.add_npcs(NPCPOS).unwrap();
     refdata.add_teleports([TELEPORTERS, "", ""]).unwrap();
     refdata.add_items(&scroll_row()).unwrap();
+    add_transport(&mut refdata, "1");
     let hero = Character {
         position: Position {
             region: 25000,
@@ -113,6 +116,16 @@ fn who_sits_reads_no_scroll() {
     use_scroll(&mut world, s);
     assert_eq!(frames(&mut world, s), [(0xB04C, vec![2, 5, 0])]);
     assert_eq!(world.player(uid).unwrap().character.bag[0].count, 5);
+}
+
+#[test]
+fn who_has_a_transport_out_reads_no_scroll() {
+    let (mut world, s, uid) = entered();
+    let player = world.player_mut(uid).unwrap();
+    player.character.equipment = vec![Item::one(SUIT_SLOT, SUITS[0])];
+    transport_is_out(&mut world, (s, uid), vec![]);
+    use_scroll(&mut world, s);
+    assert_eq!(frames(&mut world, s), [(0xB04C, vec![2, 0x5E, 0x18])]);
 }
 
 /// The user keeps where it stood as the point it returned from, which kind 5

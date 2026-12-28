@@ -6,7 +6,8 @@
 //! 52 captured requests `01 05 <mode>` and sent 0x300A 4.04 to 5.15 s after
 //! 51 of them (`packet_dump/0xb005.log`, `0x300a.log`) [V capture, peer vSRO].
 //! A working return scroll refuses the request with the original's code for
-//! a character in a teleport.
+//! a character in a teleport, and a module may with its own
+//! ([`Registrar::bars_logout`]).
 
 use std::collections::BTreeMap;
 
@@ -52,12 +53,14 @@ struct Countdowns(BTreeMap<u32, u64>);
 /// `2b18` first) [V capture, peer vSRO].
 fn request(world: &mut World, session: SessionId, request: LogoutRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
-    let answer = if world.scroll_works(uid) {
+    let teleports = world.scroll_works(uid).then_some(LOGOUT_ERROR_IN_TELEPORT);
+    let error = world.logout_barred(uid).or(teleports);
+    let answer = if error.is_some() {
         LogoutResponse {
             result: 2,
             countdown: None,
             mode: None,
-            error: Some(LOGOUT_ERROR_IN_TELEPORT),
+            error,
         }
     } else {
         world.interrupt(uid);

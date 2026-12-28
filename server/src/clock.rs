@@ -4,8 +4,9 @@
 //! in UTC. The in-game clock advances one game minute every 36 steps (1.2 s),
 //! the rate of the captured vSRO server (117 consecutive 0x3027 pairs: 0.8334
 //! game minutes per second [V capture, peer vSRO]), so a game day lasts
-//! 28.8 minutes. It counts from the server's start: the original's epoch for
-//! its day counter is unknown.
+//! 28.8 minutes. It starts with the server, on day 0 at eight in the morning: the
+//! original's epoch is unknown, and from midnight on a world would first be dark
+//! for seven minutes.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -20,9 +21,12 @@ pub fn unix_now() -> u64 {
     since.map_or(0, |d| d.as_secs())
 }
 
+/// The game minutes of day 0 that are over at the server's start.
+const START: u64 = 8 * 60;
+
 /// Game day, hour and minute at `step`.
 pub fn game_time(step: u64) -> (u16, u8, u8) {
-    let minutes = step / GAME_MINUTE_STEPS;
+    let minutes = START + step / GAME_MINUTE_STEPS;
     let day = u16::try_from(minutes / 1440).unwrap_or(u16::MAX);
     (day, (minutes / 60 % 24) as u8, (minutes % 60) as u8)
 }
@@ -81,8 +85,8 @@ mod tests {
     }
 
     #[test]
-    fn a_game_day_is_1440_game_minutes() {
-        assert_eq!(game_time(0), (0, 0, 0));
-        assert_eq!(game_time(GAME_MINUTE_STEPS * (1440 + 61)), (1, 1, 1));
+    fn the_game_clock_starts_at_eight() {
+        assert_eq!(game_time(0), (0, 8, 0));
+        assert_eq!(game_time(GAME_MINUTE_STEPS * (1440 + 61)), (1, 9, 1));
     }
 }

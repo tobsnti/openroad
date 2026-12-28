@@ -1,14 +1,18 @@
+mod ailing;
 mod ailment;
 mod area;
 mod attack;
 mod blow;
 mod death;
+mod foes;
 mod kill;
+mod knockdown;
 mod recovery;
 mod revive;
 mod sight;
 mod skill;
 mod stance;
+mod stun;
 mod wear;
 
 use crate::features::testing::character;

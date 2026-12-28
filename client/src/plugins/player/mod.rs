@@ -3,7 +3,7 @@ use bevy::animation::transition::AnimationTransitions;
 use bevy::animation::ActiveAnimation;
 use bevy::prelude::*;
 
-use packets::agent::prelude::{EmoteUpdate, PlayerPickupAnimation};
+use packets::agent::prelude::{EmoteUpdate, HitPosition, PlayerPickupAnimation};
 
 use crate::assets::ban::BanAsset;
 use crate::assets::bsk::BskAsset;
@@ -26,17 +26,23 @@ use crate::plugins::map::objects::{SharedClips, SroAnimationClips};
 use crate::plugins::nav::{NavLocation, NavMeshRaycast, NavStep};
 use crate::plugins::net::character_info::MovementSpeed;
 use crate::plugins::net::entities::{NetworkEntities, RemoteEntity, RemoteMovement};
+use crate::plugins::settings::keymap::text_field_focused;
 use crate::plugins::skills::cast::{PendingHit, PendingHits, SkillSwing, SkillSwingStarted};
 use crate::plugins::skills::status::{Frozen, Stunned};
 use crate::plugins::textdata::Tables;
 use crate::plugins::world_origin::WorldOrigin;
+use crate::scenes::game_scene::server_position_to_sro;
 use crate::scenes::world_scene::SpawnPoints;
 use crate::scenes::{in_playable_world, SceneState};
 use crate::util::mesh::{mirrored, needs_winding_reversal};
 
+mod thrown;
+use thrown::{slide_thrown, Thrown};
+
 pub mod body_shape;
 pub mod collisions;
 pub mod motion_lock;
+mod steer;
 
 /// A player character's run speed as **characterdata** authors it
 /// (`CHAR_CH_MAN*` Speed2 = 50). Every other row shares this scale —
@@ -360,10 +366,11 @@ impl PlayerCommands {
 }
 
 /// A request to move the player to a render-space point, emitted on click-to-move
-/// (`nav::decal::place_decal_on_click`). It's always applied locally right away
-/// (optimistic prediction); in GameWorld the networked path additionally sends a
-/// movement request and reconciles against the server's response (see
-/// `game_scene::send_movement_request` / `on_movement_response`).
+/// (`nav::decal::place_decal_on_click`) and by the arrow keys ([`steer`]). It's
+/// always applied locally right away (optimistic prediction); in GameWorld the
+/// networked path additionally sends a movement request and reconciles against the
+/// server's response (see `game_scene::send_movement_request` /
+/// `on_movement_response`).
 #[derive(Message)]
 pub struct PlayerMoveOrder(pub Vec3);
 
@@ -408,6 +415,7 @@ impl Plugin for PlayerPlugin {
                     // Before the flinch: a body going down must not also play
                     // the standing hit reaction from the very same packet.
                     play_knockdowns,
+                    slide_thrown,
                     play_hit_reactions,
                     advance_knockdowns,
                     play_death_animations,
@@ -422,6 +430,14 @@ impl Plugin for PlayerPlugin {
             // Optimistic: start moving on the click; the server response
             // reconciles (or a rejection stops the player) in game_scene.
             .add_systems(Update, apply_local_move_order.run_if(in_playable_world))
+            .add_systems(
+                Update,
+                text_field_focused
+                    .pipe(steer::steer)
+                    .before(apply_local_move_order)
+                    .run_if(in_playable_world)
+                    .run_if(not(player_is_dead)),
+            )
             // A ground click made mid-cast is parked by the click emitter and
             // written here once the body is free (see `motion_lock`).
             .add_systems(
@@ -845,7 +861,7 @@ pub(crate) fn is_mid_one_shot(
 }
 
 /// Whether `owner`'s body is mid **cast** — a skill clip (its wind-up
-/// included), or anything ranked above one.
+/// included), or anything ranked above one, or lies [`KnockedDown`].
 ///
 /// The narrower sibling of [`is_mid_one_shot`], and the one to ask before
 /// holding back a NETWORK send. `is_mid_one_shot` is rank-blind: it also
@@ -863,8 +879,8 @@ pub(crate) fn is_mid_cast(
         .into_iter()
         .flat_map(|children| children.iter())
         .any(|child| match casting.get(child) {
-            Ok((running, charging)) => {
-                charging || running.is_some_and(|r| r.0 >= ClipPriority::Cast)
+            Ok((running, charging, down)) => {
+                charging || down || running.is_some_and(|r| r.0 >= ClipPriority::Cast)
             }
             Err(_) => false,
         })
@@ -873,8 +889,15 @@ pub(crate) fn is_mid_cast(
 /// Body wrappers with their one-shot rank, for [`is_mid_cast`]. Separate from
 /// [`BusyWrappers`] because that one only has to answer yes/no; this one has
 /// to read the rank.
-pub(crate) type CastingWrappers<'w, 's> =
-    Query<'w, 's, (Option<&'static OneShotAttack>, Has<ChargingCast>)>;
+pub(crate) type CastingWrappers<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Option<&'static OneShotAttack>,
+        Has<ChargingCast>,
+        Has<KnockedDown>,
+    ),
+>;
 
 /// Marks a dead body wrapper: the die clip owns the player, the movement path does
 /// not touch it until the root despawns (via `Dying`) or gets up (via `Fallen`).
@@ -2382,12 +2405,12 @@ fn reaction_delay(popup: &DamagePopup) -> Option<f32> {
 /// Tick every queued reaction by `dt` and take out the ones now due, in queue
 /// order. Same-frame duplicates stay duplicated on purpose — the play system
 /// decides what a second hit does to a body already flinching.
-fn drain_due_reactions(queue: &mut Vec<(Entity, f32)>, dt: f32) -> Vec<Entity> {
+fn drain_due_reactions<T: Copy>(queue: &mut Vec<(T, f32)>, dt: f32) -> Vec<T> {
     let mut due = Vec::new();
-    queue.retain_mut(|(entity, remaining)| {
+    queue.retain_mut(|(whose, remaining)| {
         *remaining -= dt;
         if *remaining <= 0.0 {
-            due.push(*entity);
+            due.push(*whose);
             false
         } else {
             true
@@ -2489,7 +2512,7 @@ enum DownPhase {
 /// [`play_death_animations`] reach `DOWN_DIE` without taking the whole clip
 /// resolution parameter set.
 #[derive(Component, Debug, Clone, Copy)]
-struct KnockedDown {
+pub(crate) struct KnockedDown {
     phase: DownPhase,
     /// Seconds of prone dwell left. Zero by default — see
     /// `config::combat::CombatSettings::knockdown_hold_seconds` for why the
@@ -2528,7 +2551,7 @@ fn clip_duration(
 ///
 /// 1. `combat.knockdown_hold_seconds` when the user set one (>= 0).
 /// 2. The victim's own characterdata `KO_RecoverTime`
-///    ([`CharacterDataRow::knockdown_recover_secs`]) — the only value in the
+///    ([`CharacterDataRow::knockdown_recover_ms`]) — the only value in the
 ///    game's data that answers this question.
 /// 3. The `DOWN_RM` clip's authored length: one loop of the animation made for
 ///    exactly this pose.
@@ -2545,15 +2568,16 @@ fn knockdown_hold_secs(
     if configured >= 0.0 {
         return configured;
     }
-    if let Some(secs) = row.and_then(|row| row.knockdown_recover_secs()) {
-        return secs;
+    if let Some(ms) = row.and_then(|row| row.knockdown_recover_ms()) {
+        return ms as f32 / 1000.0;
     }
     prone
         .and_then(|node| clip_duration(node, graph_handle, graphs, clips))
         .unwrap_or(0.0)
 }
 
-/// Knockdowns waiting out their popup's delay: `(victim, seconds left)`.
+/// Knockdowns waiting out their popup's delay: the victim, where the hit throws it, and the
+/// seconds left.
 ///
 /// The same shape and the same reason as [`PendingHitReactions`]: the body has
 /// to go down *when the blow lands*, not when the packet arrives. Auto-attack
@@ -2561,12 +2585,12 @@ fn knockdown_hold_secs(
 /// ([`play_attack_swings`]), so a knockdown played at message time dropped the
 /// victim a few hundred milliseconds before the sword reached it.
 #[derive(Resource, Default)]
-struct PendingKnockdowns(Vec<(Entity, f32)>);
+struct PendingKnockdowns(Vec<((Entity, HitPosition), f32)>);
 
 /// Start the knockdown sequence on whoever a displacement hit named, timed to
-/// that hit's popup delay.
+/// that hit's popup delay. The body slides to its new place over the fall ([`Thrown`]).
 ///
-/// Falls back to doing nothing when the victim's group ships no `DOWN` clip.
+/// It is there at once, and nothing plays, when the victim's group ships no `DOWN` clip.
 /// Note the flinch is already suppressed for these hits by [`reaction_delay`],
 /// so a model without the block plays *no* reaction rather than the standing
 /// one — the alternative would be a flinch that contradicts the knockdown the
@@ -2588,14 +2612,17 @@ fn play_knockdowns(
     ban_assets: Res<Assets<BanAsset>>,
     mut animation_clips: SharedClips,
     mut animation_graphs: ResMut<Assets<AnimationGraph>>,
+    origin: Res<WorldOrigin>,
 ) {
     let char_data = &tables.character_data;
     for popup in popups.read() {
-        if popup.knockdown.is_some() {
-            pending.0.push((popup.anchor, popup.delay.max(0.0)));
+        if let Some(hit) = popup.knockdown {
+            let whose = (popup.anchor, hit.position);
+            pending.0.push((whose, popup.delay.max(0.0)));
         }
     }
-    for owner in drain_due_reactions(&mut pending.0, time.delta_secs()) {
+    'bodies: for (owner, to) in drain_due_reactions(&mut pending.0, time.delta_secs()) {
+        let mut falls_for = 0.0;
         for child in children_query
             .get(owner)
             .into_iter()
@@ -2619,7 +2646,7 @@ fn play_knockdowns(
             };
             // A corpse does not get up again.
             if dead {
-                continue;
+                continue 'bodies;
             }
             // A knockdown takes the body from ANYTHING — flinch, swing, cast,
             // wind-up. This system anchors on the **victim**, not on the
@@ -2684,6 +2711,9 @@ fn play_knockdowns(
                 get_up,
                 die,
             };
+            let clips = animation_clips.assets();
+            falls_for =
+                clip_duration(enter, &graph_handle, &animation_graphs, clips).unwrap_or(0.0);
             anim_player.switch_to(enter);
             // Park the movement sentinel exactly like the one-shot path, so
             // `drive_character_animation` replays stand/run when this ends.
@@ -2702,6 +2732,11 @@ fn play_knockdowns(
                 .try_insert(down);
             break;
         }
+        let to = server_position_to_sro(to.region, to.x as f32, to.y as f32, to.z as f32);
+        commands.entity(owner).try_insert(Thrown {
+            to: origin.to_render(to),
+            left: falls_for,
+        });
     }
 }
 
@@ -3080,7 +3115,8 @@ mod test {
             // the body wrapper is a CHILD of the owner, as it is in the game
             let owner = world.spawn_empty().add_child(wrapper).id();
             let mut children = world.query::<&Children>();
-            let mut casting = world.query::<(Option<&OneShotAttack>, Has<ChargingCast>)>();
+            let mut casting =
+                world.query::<(Option<&OneShotAttack>, Has<ChargingCast>, Has<KnockedDown>)>();
             let (children, casting) = (children.query(&world), casting.query(&world));
             is_mid_cast(owner, &children, &casting)
         }

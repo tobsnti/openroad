@@ -8,6 +8,8 @@ use bevy::prelude::*;
 use bevy::text::{EditableText, EditableTextFilter, LineHeight, TextCursorStyle, TextEdit};
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Button, SelectAllOnFocus, TextInput};
+use sro_layout::tree::LayoutWindow;
+use sro_ui::build::spawn_window;
 
 use crate::assets::resinfo::interface_text::layout::{MissingRect, WindowResinfo};
 use crate::assets::resinfo::interface_text::{font_index_px, Element, Value};
@@ -17,7 +19,7 @@ use crate::plugins::hud::game_window::{abs_node, box_ground};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::layout::{control_by_id, spawn_controls, LayoutEntities};
 use crate::plugins::hud::modal_dialog::{
-    modal_interior, modal_plate_node, modal_scrim_node, spawn_modal_frame,
+    modal_interior, modal_plate_node, modal_scrim_node, plate_node, spawn_modal_frame,
 };
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::textdata::Tables;
@@ -138,11 +140,27 @@ impl MessageBoxes<'_, '_> {
         let strings = &self.tables.ui_strings;
         let server = &self.asset_server;
         let drawn = spawn_controls(&mut self.commands, server, strings, &font, shown, part, s);
+        self.on_one_line(&drawn);
+        drawn
+    }
+
+    /// Draw a window of a `.2dt` on the box.
+    pub fn draw_window(&mut self, on: &MessageBox, window: &LayoutWindow) -> LayoutEntities {
+        let s = hud_scale();
+        let font = self.font(font_index_px(0));
+        let strings = &self.tables.ui_strings;
+        let server = &self.asset_server;
+        let (part, drawn) = spawn_window(&mut self.commands, server, strings, &font, window, s);
+        self.commands.entity(part).insert(ChildOf(on.plate));
+        self.on_one_line(&drawn);
+        drawn
+    }
+
+    fn on_one_line(&mut self, drawn: &LayoutEntities) {
         for &text in drawn.text_by_id.values() {
             let one_line = (LineHeight::Px(text_size()), TextLayout::no_wrap());
             self.commands.entity(text).insert(one_line);
         }
-        drawn
     }
 
     /// A key in the player's language, or its English.
@@ -193,6 +211,16 @@ impl MessageBoxes<'_, '_> {
         let mut button = self.commands.entity(control);
         button.insert((Button, Hovered::default(), Pickable::default(), faces));
         button
+    }
+
+    /// The cross in the upper right corner of a box that is a window in the original
+    /// `[F OpenVSRO, e404152d5: CIFMainFrame::OnCreate]`.
+    pub fn cross(&mut self, on: &MessageBox) -> EntityCommands<'_> {
+        let node = plate_node((on.size.0 - 26.0, 10.0, 16.0, 16.0));
+        let cross = self.commands.spawn((node, ChildOf(on.plate))).id();
+        let art = "ifcommon/com_windowclose";
+        self.picture(cross, format!("media://interface/{art}.ddj"));
+        self.button(cross, art)
     }
 
     /// Enter gives the one answer, if any, and Escape the other.

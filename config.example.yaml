@@ -728,6 +728,7 @@ nameplates:
     local_player: "FFFFFFFF"    # your own character
     player: "FFB2D9FF"          # other players
     own_guild: "FFFEAD2E"       # the guild over a member of yours
+    allied_guild: "FFA0FE68"    # another guild of your union
     guild: "FF66B9FF"           # any other guild
     npc: "FFB2D9FF"
     monster: "FFFFFFFF"
@@ -744,7 +745,7 @@ selection:
     selected_rim: "FFFFD873"    # rim color while click-selected
     rim_strength: 0.4           # rim glow intensity
     rim_power: 3.0              # fresnel falloff (higher = thinner edge)
-    emissive_strength: 0.06     # whole-model lighten
+    glow_strength: 0.4          # the whole model glows in its own colours
     rim_boost: true             # selection rim also on sheen weapons/armor
   # Ground marker circle under the selected target (tint over the white ring).
   decal:

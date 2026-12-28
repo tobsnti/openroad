@@ -10,17 +10,19 @@ use crate::features::testing::gold::add_piles;
 use crate::features::testing::row;
 use crate::placed::Dropped;
 use crate::refdata::RefData;
+use crate::store::Item;
 
 /// MOB_CH_TIGERWOMAN_L3, whose ref id the monster of [`data`] has too.
 const MOB: u32 = 7551;
 
 /// The items of [`data`]: the id, the code name, the TypeIDs behind the first,
 /// the level and the class.
-const ITEMS: [[&str; 7]; 7] = [
+const ITEMS: [[&str; 7]; 8] = [
     ["11", "BLADE", "1", "6", "3", "18", "8"],
     ["12", "RING", "1", "5", "3", "18", "8"],
     ["13", "BETTER_BLADE", "1", "6", "3", "21", "9"],
     ["14", "BETTER_SPEAR", "1", "6", "4", "21", "9"],
+    ["15", "BEST_BLADE", "1", "6", "3", "18", "24"],
     ["4", "POTION", "3", "1", "1", "0", "1"],
     ["5", "PILL", "3", "2", "1", "0", "1"],
     ["2198", "ITEM_ETC_SCROLL_RETURN_02", "3", "3", "1", "0", "1"],
@@ -70,6 +72,17 @@ fn fallen(data: &RefData, kills: u64, level: u8) -> BTreeMap<u32, u32> {
         }
     }
     fallen
+}
+
+/// The items that fell in `kills` for a killer of the monster's level.
+fn items(data: &RefData, kills: u64) -> Vec<Item> {
+    let monster = data.monster(MOB).unwrap();
+    let found = |seed| loot(data, Rng::with_seed(seed), MOB, &monster, 20);
+    let items = (0..kills).flat_map(found).map(|what| match what {
+        Dropped::Item(item) => item,
+        gold => panic!("{gold:?}"),
+    });
+    items.collect()
 }
 
 /// A potion and a pill that are certain: a normal monster drops one round of
@@ -169,6 +182,125 @@ fn a_monster_drops_what_is_given_to_it() {
     let potions = |name| fallen(&data(name, "0", &tables), 1, 20);
     assert_eq!(potions("MOB"), BTreeMap::from([(4, 2)]));
     assert_eq!(potions("MOB_QT_01"), BTreeMap::new());
+}
+
+/// Each white value of a piece of equipment has a roll of its own, the lowest of
+/// three draws and so 7.26 of 31 on average. A blade has seven of them, a ring two
+/// and a pill none.
+#[test]
+fn the_white_values_of_equipment_are_rolled() {
+    let equip = only(8, "1", 36);
+    let pill = only(1, "1", 14);
+    let tables = [
+        CLASSES,
+        ("refdropclasssel_equip.tsv", equip.as_str()),
+        ("refdropclasssel_cure.tsv", pill.as_str()),
+    ];
+    let items = items(&data("MOB", "5", &tables), 500);
+    for (ref_id, values) in [(11, 7), (12, 2), (5, 0)] {
+        let these = items.iter().filter(|item| item.ref_id == ref_id);
+        let variances: Vec<u64> = these.map(|item| item.variance).collect();
+        for place in 0..values {
+            let rolls = variances
+                .iter()
+                .map(|variance| (variance >> (5 * place)) % 32);
+            let average = rolls.sum::<u64>() as f32 / variances.len() as f32;
+            assert!((average - 7.26).abs() < 0.3, "{ref_id} {place}: {average}");
+        }
+        let beyond = |variance: &u64| variance >> (5 * values) == 0;
+        assert!(variances.iter().all(beyond), "{ref_id}");
+    }
+}
+
+/// How many of the ref id `ref_id` fell with each plus.
+fn by_plus(items: &[Item], ref_id: u32) -> BTreeMap<u8, usize> {
+    let mut by_plus = BTreeMap::new();
+    for item in items.iter().filter(|item| item.ref_id == ref_id) {
+        *by_plus.entry(item.plus).or_default() += 1;
+    }
+    by_plus
+}
+
+/// Of the blades half have no plus, a quarter one and a quarter the most there is.
+#[test]
+fn equipment_falls_with_a_plus() {
+    let equip = only(8, "1", 36);
+    let tables = [
+        CLASSES,
+        ("refdropclasssel_equip.tsv", equip.as_str()),
+        (
+            "refdropoptlvlsel.tsv",
+            "0\t0.5\t0\n1\t0.75\t20\n9\t1\t390\n",
+        ),
+    ];
+    let items = items(&data("MOB", "5", &tables), 200);
+    let blades = by_plus(&items, 11);
+    let all: usize = blades.values().sum();
+    assert_eq!(Vec::from_iter(blades.keys()), [&0, &1, &7]);
+    assert!(blades[&0].abs_diff(all / 2) < all / 40, "{blades:?}");
+    assert!(blades[&1].abs_diff(all / 4) < all / 40, "{blades:?}");
+}
+
+/// A blade above class 23 falls without a plus only: the draws that give it one are
+/// lost.
+#[test]
+fn the_highest_classes_have_no_plus() {
+    let equip = only(8, "1", 36);
+    let tables = [
+        ("refdropitemassign.tsv", "1\t15\t1\t100\t8\t1\n"),
+        ("refdropclasssel_equip.tsv", equip.as_str()),
+        ("refdropoptlvlsel.tsv", "0\t0.5\t0\n1\t1\t20\n"),
+    ];
+    let fallen = by_plus(&items(&data("MOB", "0", &tables), 1000), 15);
+    let [(0, blades)] = Vec::from_iter(fallen)[..] else {
+        panic!("some have a plus");
+    };
+    assert!(blades.abs_diff(500) < 50, "{blades}");
+}
+
+/// What a unique drops before its rounds has the lower of two draws of +1 to +5.
+#[test]
+fn the_equipment_of_a_unique_has_a_plus() {
+    let equip = only(8, "0.0000001", 36);
+    let tables = [CLASSES, ("refdropclasssel_equip.tsv", equip.as_str())];
+    let items = items(&data("MOB", "3", &tables), 1000);
+    let blades = by_plus(&items, 11);
+    assert_eq!(Vec::from_iter(blades.keys()), [&1, &2, &3, &4, &5]);
+    let all: usize = blades.values().sum();
+    assert!(blades[&1].abs_diff(all * 9 / 25) < all / 25, "{blades:?}");
+    assert!(blades[&5].abs_diff(all / 25) < all / 50, "{blades:?}");
+}
+
+/// A single item that is given to the monster falls as its row has it, with its plus
+/// and the lowest white values. Those of a piece from a group are rolled.
+#[test]
+fn a_single_item_falls_as_its_row_has_it() {
+    let single = [
+        (0, "7551"),
+        (1, "12"),
+        (3, "5"),
+        (4, "1"),
+        (5, "1"),
+        (6, "1"),
+    ];
+    let single = row(26, &single);
+    let tables = [
+        ("refmonster_assigneditemdrop.tsv", single.as_str()),
+        (
+            "refmonster_assigneditemrnddrop.tsv",
+            "1\t7551\t2\tGROUP\t0\t1\t1\t1\t0\t0\n",
+        ),
+        ("refdropitemgroup.tsv", "1\t2\tGROUP\t11\t1\t0\n"),
+    ];
+    let items = items(&data("MOB", "0", &tables), 1);
+    let [blade, ring] = &items[..] else {
+        panic!("{items:?}");
+    };
+    assert_eq!(
+        (blade.ref_id, blade.plus, blade.variance > 0),
+        (11, 0, true)
+    );
+    assert_eq!((ring.ref_id, ring.plus, ring.variance), (12, 5, 0));
 }
 
 /// A unique for which the tables have numbers of its own drops by these: twice

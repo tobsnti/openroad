@@ -34,11 +34,11 @@ fn worn(world: &World, uid: u32) -> u32 {
 fn a_hit_in_fifty_costs_the_weapon_a_point() {
     let (mut world, _, uid, _) = with_a_sword(1000);
     for _ in 0..1000 {
-        wear::weapon(&mut world, uid, hits(0, 2));
+        wear::weapon(&mut world, uid, 0);
     }
     assert_eq!(worn(&world, uid), 0);
     for _ in 0..1000 {
-        wear::weapon(&mut world, uid, hits(2, 0));
+        wear::weapon(&mut world, uid, 2);
     }
     let lost = worn(&world, uid);
     assert!((22..=58).contains(&lost), "{lost}");

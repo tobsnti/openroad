@@ -1114,11 +1114,11 @@ pub struct CastLookups<'w, 's> {
 }
 
 /// Whom the server is told a cast of `row` is for. An attack is for what is
-/// `selected`; a skill that helps others is for the selected player, else for its
-/// `caster` if it may be. The original refuses that cast with nothing selected
-/// (0x3011) [F OpenVSRO, e404152d5]; here nobody can select their own character,
-/// so it goes to them (ADR-0009). What asks for no target gets none: a self-buff
-/// or an imbue aimed at the selected monster is plausibly refused.
+/// `selected`, but never for its `caster`; a skill that helps others is for the
+/// selected player, else for its caster if it may be. The original refuses that
+/// cast with nothing selected (0x3011) [F OpenVSRO, e404152d5]; here the caster
+/// need not select themselves first (ADR-0009). What asks for no target gets none:
+/// a self-buff or an imbue aimed at the selected monster is plausibly refused.
 fn wire_target(
     row: &SkillDataRow,
     selected: Option<Entity>,
@@ -1126,7 +1126,7 @@ fn wire_target(
     caster: Option<Entity>,
 ) -> Option<Entity> {
     if row.targets_enemy() {
-        return selected;
+        return selected.filter(|_| selected != caster);
     }
     if !row.target_required() || !row.targets_ally() {
         return None;
@@ -1228,7 +1228,7 @@ pub fn dispatch_casts(
                 if wire_target.is_some() && !row.targets_enemy() {
                     active.target = None;
                 }
-                if let Some(target) = request.target {
+                if let Some(target) = wire_target {
                     if row.targets_enemy() {
                         // engage the approach corrections (0xB021 projection
                         // + close_attack_gap) like an auto-attack; ranged
@@ -3132,18 +3132,29 @@ mod tests {
         assert!(app.world().resource::<Messages<SkillSwing>>().is_empty());
     }
 
-    /// A skill that helps others goes to the selected player. With a monster or
-    /// nothing selected it goes to its caster, if it may.
+    /// A skill that helps others goes to the selected player. With a monster, the
+    /// caster or nothing selected it goes to its caster, if it may.
     #[test]
     fn a_skill_that_helps_others_goes_to_a_player() {
         let mut world = World::new();
         let [caster, player, monster] = std::array::from_fn(|_| world.spawn_empty().id());
         for (own, otherwise) in [("1", Some(caster)), ("0", None)] {
             let row = skill_row(aid_columns(own));
-            let targets = [Some(player), Some(monster), None]
+            let targets = [Some(player), Some(monster), Some(caster), None]
                 .map(|selected| wire_target(&row, selected, |e| e == player, Some(caster)));
-            assert_eq!(targets, [Some(player), otherwise, otherwise]);
+            assert_eq!(targets, [Some(player), otherwise, otherwise, otherwise]);
         }
+    }
+
+    /// Nobody attacks themselves, whoever is selected.
+    #[test]
+    fn an_attack_never_goes_to_its_caster() {
+        let mut world = World::new();
+        let [caster, monster] = std::array::from_fn(|_| world.spawn_empty().id());
+        let row = skill_row(attack_columns());
+        let targets = [monster, caster]
+            .map(|selected| wire_target(&row, Some(selected), |_| false, Some(caster)));
+        assert_eq!(targets, [Some(monster), None]);
     }
 
     /// The server ends the attack for a cast on a player, so the client no longer

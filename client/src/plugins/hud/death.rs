@@ -1,29 +1,20 @@
 //! Local-player death window + resurrect (issues #141–#143).
 //!
-//! Idea: SRO has no dedicated "you died" packet — death is a 0x30BF life-state
-//! flip to Dead on the local player's own uid, which
-//! `combat::on_entity_state_update` turns into the [`PlayerDeath`] flag instead
-//! of routing the local player into the monster-corpse despawn pipeline (#141).
-//! This module owns the flag's UI side (#142/#143): a modal death window on the
-//! shared `game_window` chrome whose option buttons send the 0x3053 GetUp
-//! resurrect request, a fullscreen dimming scrim, and an input gate
-//! ([`player_is_dead`]) that keeps the world from being clicked while dead.
-//! All three of the original's options are offered: "Resurrect at the specified
-//! point." (option byte 1 — the town return, the one a normal character always
-//! has), "Resurrect at the present point." (byte 2, which vSRO gates on
-//! level/scroll and silently drops otherwise), and "Waiting for other player's
-//! help.", which sends nothing, dismisses the box locally and comes back when
-//! the own corpse is clicked. Revive (life-state → Alive) clears the flag; the
-//! window and scrim tear down and control returns.
+//! Idea: `combat` turns the own character's death (0x3011, and life state Dead
+//! in 0x30BF) into the [`PlayerDeath`] flag instead of routing the local player
+//! into the monster-corpse despawn pipeline (#141). This module owns the flag's
+//! UI side (#142/#143): a modal death window on the shared `game_window` chrome
+//! whose option buttons send the 0x3053 GetUp resurrect request, a fullscreen
+//! dimming scrim, and an input gate ([`player_is_dead`]) that keeps the world
+//! from being clicked while dead. The window offers the ways up that the server
+//! grants ([`ways_up`]) and "Waiting for other player's help.", which sends
+//! nothing, dismisses the box locally and comes back when the own corpse is
+//! clicked. Revive (life-state → Alive) clears the flag; the window and scrim
+//! tear down and control returns.
 //!
-//! **Deviation from the original (ADR 0009):** the original's rebirth box shows
-//! only *two* buttons — the decompiled builder (`sro_client.exe@00644c90`,
-//! msgbox case 3) picks *either* `REBIRTH_STANDING` (present point) *or*
-//! `REBIRTH_POINT` (specified point) for its first slot depending on a mode
-//! value the server hands it, then adds `REBIRTH_HELP`. We do not yet decode
-//! that mode, so we show all three and let the player choose rather than
-//! guessing which one the server would have allowed. Once the mode is decoded,
-//! collapse the first two back into one slot.
+//! **Deviation from the original (ADR 0009):** the original's rebirth box has
+//! one button for getting up, at the present *or* at the specified point, as
+//! the server says. Up to level 10 the server grants both, so we show both.
 //!
 //! **Chrome, and what is still drifting (#142).** The box now wears its own
 //! art — `msgbox_rebirth.ddj` as the header and `msgbox_rebirth_button*.ddj`
@@ -40,10 +31,8 @@
 //! read as modal on a desktop-sized window, and it doubles as the click sink
 //! the input gate would otherwise need.
 //!
-//! Needs-a-capture: the respawn packet set and death EXP-loss are SPEC-derived
-//! (docs/re/notes/death-resurrect.md). The revive keys off the documented
-//! 0x30BF life→Alive signal, and the window layout is not yet grounded in the
-//! PK2 death-window resinfo (flagged for a fidelity pass).
+//! The window layout is not yet grounded in the PK2 death-window resinfo
+//! (flagged for a fidelity pass).
 
 use bevy::camera::primitives::Aabb;
 use bevy::picking::hover::Hovered;
@@ -52,7 +41,7 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 use bevy::window::PrimaryWindow;
 
-use packets::agent::prelude::GetUpRequest;
+use packets::agent::prelude::{CharacterDied, GetUpRequest};
 
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
@@ -60,19 +49,21 @@ use crate::plugins::cursor::interactions::{ray_intersects_aabb, transform_aabb_t
 use crate::plugins::cursor::{pointer_over_ui, GameCursorCamera};
 use crate::plugins::hud::game_window;
 use crate::plugins::hud::layer;
+use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// Content area inside the mframe chrome (window units).
 const CONTENT_W: f32 = 240.0;
-/// Tall enough for the header art, the three option buttons, the status line
-/// and even spacing (52 + 3 × 24 + 12 + 4 × 7 window units). Not an original
-/// metric — the original's rebirth box is code-built and shows only two buttons
-/// (see the module doc's deviation note); the pieces inside it *are* at their
-/// native sizes ([`REBIRTH_BUTTON_SIZE`], [`REBIRTH_HEADER_SIZE`]).
-const CONTENT_H: f32 = 164.0;
+/// Tall enough for the header art, three option buttons and even spacing
+/// (52 + 3 × 24 + 4 × 7 window units). Not an original metric — the original's
+/// rebirth box is code-built and shows only two buttons (see the module doc's
+/// deviation note); the pieces inside it *are* at their native sizes
+/// ([`REBIRTH_BUTTON_SIZE`], [`REBIRTH_HEADER_SIZE`]).
+const CONTENT_H: f32 = 152.0;
 
 /// The rebirth box's own art. The original attaches these three in code — the
 /// decompiled builder (`sro_client.exe@00644c90`, msgbox case 3) names
@@ -107,17 +98,6 @@ const WAIT_FOR_HELP_LABEL: (&str, &str) = (
     "UIIT_MSG_MSGBOX_REBIRTH_HELP_BUTTON",
     "Waiting for other player's help.",
 );
-/// The town return — the original's `UIIT_MSG_MSGBOX_REBIRTH_POINT_BUTTON`.
-/// Its 0x3053 option byte (`1`) is sourced from the vSRO clientless bot, see
-/// [`GetUpRequest::RETURN_TO_TOWN`]; it used to be UNKNOWN, which is why this
-/// button did not exist and a dead player had no working way back (#143/#236).
-/// Shown when a sent request goes unanswered. **Invented copy, stated
-/// deviation:** the original never needs it (it offers only the option the
-/// server already allows), and no `UIIT_MSG_*` id in the v1.188
-/// `textuisystem.txt` covers it — inventing a *string id* would be the defect,
-/// so this is plain text with its rationale, not a fake id.
-const UNANSWERED_NOTICE: &str = "No answer — try the other option.";
-
 const SPECIFIED_POINT_LABEL: (&str, &str) = (
     "UIIT_MSG_MSGBOX_REBIRTH_POINT_BUTTON",
     "Resurrect at the specified point.",
@@ -128,6 +108,8 @@ const SPECIFIED_POINT_LABEL: (&str, &str) = (
 #[derive(Resource, Default)]
 pub struct PlayerDeath {
     pub dead: bool,
+    /// The kind of the death by 0x3011, 0 until that comes.
+    pub cause: u8,
     /// The player picked "Waiting for other player's help.": still dead and
     /// still input-locked, but the box is out of the way until the corpse is
     /// clicked again (#236). Reset by [`Self::set_dead`] on a fresh death.
@@ -147,8 +129,7 @@ impl PlayerDeath {
 
     /// Revive: leave the death state and re-arm the window for the next death.
     pub fn set_alive(&mut self) {
-        self.dead = false;
-        self.window_hidden = false;
+        *self = Self::default();
     }
 
     /// The window is on screen: dead, and not dismissed to wait for help.
@@ -157,25 +138,20 @@ impl PlayerDeath {
     }
 }
 
-/// How long a sent 0x3053 may go unanswered before the window admits it.
-///
-/// The refusal is invisible on the wire: `packet_dump/c2s/0x3053.log` shows
-/// five present-point sends the live server answered with no packet of any
-/// opcode. 3 s is comfortably above the ~150 ms the accepted path took in the
-/// captures (`docs/net-death-resurrect.md` §2: revive lands 1.45 s after death
-/// including the player's reaction time) — chosen so a slow-but-working server
-/// is never called a failure.
-const RESURRECT_TIMEOUT_SECS: f32 = 3.0;
-
-/// The in-flight 0x3053, so the window can say "no answer" instead of looking
-/// broken. **Deviation (ADR 0009):** the original has no such message — it only
-/// ever offers the option the server already chose (see the module doc), so it
-/// never has a refused one to report. We do offer both, so we owe the player
-/// the feedback. Deleting this is correct once the server's mode is decoded.
-#[derive(Resource, Default)]
-pub struct ResurrectRequest {
-    /// Seconds since the request went out, while still dead and unanswered.
-    pub waiting: Option<f32>,
+/// The ways up that the server grants, as the caption and the request of each:
+/// after a death in free battle at the present point; else at the specified one,
+/// and up to level 10, the highest ever reached, at the present one too
+/// [F OpenVSRO, e404152d5]. It answers no other request, so the box offers none.
+fn ways_up(cause: u8, highest_level: u8) -> Vec<((&'static str, &'static str), GetUpRequest)> {
+    let free_battle = cause == CharacterDied::FREE_BATTLE;
+    let mut ways = Vec::new();
+    if !free_battle {
+        ways.push((SPECIFIED_POINT_LABEL, GetUpRequest::return_to_town()));
+    }
+    if free_battle || highest_level <= GetUpRequest::PRESENT_POINT_UP_TO {
+        ways.push((PRESENT_POINT_LABEL, GetUpRequest::present_point()));
+    }
+    ways
 }
 
 /// Run condition: the local player is dead, so world input (move/select) is
@@ -192,12 +168,9 @@ pub struct DeathWindowRoot;
 #[derive(Component)]
 pub struct DeathScrim;
 
-/// The line under the option buttons that reports an unanswered request.
-#[derive(Component)]
-pub struct ResurrectStatusText;
-
 /// Spawn the death window + scrim when [`PlayerDeath`] flips to dead, tear both
-/// down when it clears. Rebuilds only on change (mirrors `sync_dialog_window`).
+/// down when it clears. Rebuilds on each change: the kind of the death may come
+/// after the death.
 #[allow(clippy::too_many_arguments)]
 pub fn sync_death_window(
     death: Res<PlayerDeath>,
@@ -205,6 +178,8 @@ pub fn sync_death_window(
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
     tables: Res<Tables>,
+    vitals: Res<PlayerVitals>,
+    records: Query<&CharacterInfo, With<Player>>,
     cam_query: Query<Entity, With<Camera2d>>,
     primary_window: Query<&Window, With<PrimaryWindow>>,
     mut commands: Commands,
@@ -213,14 +188,10 @@ pub fn sync_death_window(
     if !death.is_changed() {
         return;
     }
-    let showing = !existing.is_empty();
-    if !death.window_visible() {
-        for entity in existing.iter() {
-            commands.entity(entity).despawn();
-        }
-        return;
+    for entity in existing.iter() {
+        commands.entity(entity).despawn();
     }
-    if showing {
+    if !death.window_visible() {
         return;
     }
     let Ok(camera) = cam_query.single() else {
@@ -290,9 +261,9 @@ pub fn sync_death_window(
         ..Default::default()
     };
     // Markup-resolving read (#507): textuisystem rows may carry <sml2>/<br>.
-    let specified_point = ui_strings.get_plain_or(SPECIFIED_POINT_LABEL.0, SPECIFIED_POINT_LABEL.1);
-    let present_point = ui_strings.get_plain_or(PRESENT_POINT_LABEL.0, PRESENT_POINT_LABEL.1);
-    let wait_for_help = ui_strings.get_plain_or(WAIT_FOR_HELP_LABEL.0, WAIT_FOR_HELP_LABEL.1);
+    let caption = |(id, fallback): (&str, &str)| ui_strings.get_plain_or(id, fallback);
+    let record = records.single().ok().and_then(|info| info.stats);
+    let highest_level = record.map_or(0, |stats| stats.max_level).max(vitals.level);
     let font = fonts.two.clone();
     commands.entity(window.content).with_children(|content| {
         // The header art the original attaches to this box, at its native
@@ -354,98 +325,23 @@ pub fn sync_death_window(
                     })
                     .id()
                 };
-                let town = option(specified_point, button_style.clone());
-                let resurrect = option(present_point, button_style.clone());
-                let wait = option(wait_for_help, button_style);
-                col.commands()
-                    .entity(town)
-                    .observe(on_return_to_town_button);
-                col.commands()
-                    .entity(resurrect)
-                    .observe(on_resurrect_button);
+                let ways = ways_up(death.cause, highest_level).into_iter();
+                let ways = ways.map(|(label, request)| {
+                    (option(caption(label), button_style.clone()), request)
+                });
+                let ways: Vec<(Entity, GetUpRequest)> = ways.collect();
+                let wait = option(caption(WAIT_FOR_HELP_LABEL), button_style);
+                for (way, request) in ways {
+                    col.commands()
+                        .entity(way)
+                        .observe(move |_: On<Activate>, out: NetOut| {
+                            info!("death: resurrect request, option {}", request.option);
+                            out.send(request.clone());
+                        });
+                }
                 col.commands().entity(wait).observe(on_wait_for_help_button);
-                // Empty until a request goes unanswered (see
-                // [`notice_unanswered_resurrect`]).
-                col.spawn((
-                    ResurrectStatusText,
-                    Text::new(String::new()),
-                    TextFont {
-                        font: font.clone().into(),
-                        font_size: FontSize::Px(text_px(9.0, s)),
-                        ..default()
-                    },
-                    TextColor(Color::srgb(1.0, 0.75, 0.4)),
-                    Pickable::IGNORE,
-                ));
             });
     });
-}
-
-/// "Resurrect at the specified point.": the town return, option byte `1`.
-///
-/// This is the one that has to work. `packet_dump/c2s/0x3053.log` records five
-/// present-point (`02`) sends on 2026-08-15 at 10:50:00–10:50:11 that the live
-/// server answered with nothing at all — vSRO gates present-point resurrect
-/// (level/scroll), so for a normal character the only accepted option is the
-/// designated resurrection point. The byte is sourced, not guessed: see
-/// [`GetUpRequest::RETURN_TO_TOWN`].
-fn on_return_to_town_button(_: On<Activate>, out: NetOut, pending: ResMut<ResurrectRequest>) {
-    send_get_up(
-        GetUpRequest::return_to_town(),
-        "return to town",
-        out,
-        pending,
-    );
-}
-
-/// Send one 0x3053 and start the unanswered-request clock.
-fn send_get_up(
-    request: GetUpRequest,
-    what: &str,
-    out: NetOut,
-    mut pending: ResMut<ResurrectRequest>,
-) {
-    info!(
-        "death: sending resurrect request ({what}, option {})",
-        request.option
-    );
-    if out.send(request) {
-        pending.waiting = Some(0.0);
-    }
-}
-
-/// Report a request the server never answered. Only a *sent* request starts the
-/// clock, and a revive (life→Alive clears [`PlayerDeath::dead`]) stops it, so
-/// the line can only appear when the player really is still lying there.
-pub fn notice_unanswered_resurrect(
-    time: Res<Time>,
-    death: Res<PlayerDeath>,
-    mut pending: ResMut<ResurrectRequest>,
-    mut text: Query<&mut Text, With<ResurrectStatusText>>,
-) {
-    if !death.dead {
-        pending.waiting = None;
-        return;
-    }
-    let Some(waiting) = pending.waiting.as_mut() else {
-        return;
-    };
-    let before = *waiting;
-    *waiting += time.delta_secs();
-    if crossed_resurrect_timeout(before, *waiting) {
-        warn!("death: no answer to the resurrect request — try the other option");
-        for mut text in text.iter_mut() {
-            **text = UNANSWERED_NOTICE.to_string();
-        }
-    }
-}
-
-/// "Resurrect at the present point.": option byte `2`. The server answers with
-/// its respawn set (a life→Alive there clears the window); a server that
-/// refuses the option — vSRO gates it on level/scroll — simply leaves the
-/// window up, which is why the town return above exists next to it.
-fn on_resurrect_button(_: On<Activate>, out: NetOut, pending: ResMut<ResurrectRequest>) {
-    send_get_up(GetUpRequest::present_point(), "present point", out, pending);
 }
 
 /// "Waiting for other player's help.": the original's third-way option — stay
@@ -461,13 +357,6 @@ fn on_resurrect_button(_: On<Activate>, out: NetOut, pending: ResMut<ResurrectRe
 fn on_wait_for_help_button(_: On<Activate>, mut death: ResMut<PlayerDeath>) {
     info!("death: waiting for another player's resurrect (window dismissed)");
     death.window_hidden = true;
-}
-
-/// The notice fires on the *frame the clock crosses* the timeout, never again:
-/// a per-frame `>=` would re-write the text (and re-log) every frame for as
-/// long as the player stays dead.
-fn crossed_resurrect_timeout(before: f32, after: f32) -> bool {
-    before < RESURRECT_TIMEOUT_SECS && after >= RESURRECT_TIMEOUT_SECS
 }
 
 /// Does the cursor ray hit any of the corpse's parts?
@@ -580,38 +469,27 @@ mod tests {
             REBIRTH_BUTTON_SIZE.0 <= CONTENT_W,
             "buttons must fit across"
         );
-        let stacked = REBIRTH_HEADER_SIZE.1 + 3.0 * REBIRTH_BUTTON_SIZE.1 + 12.0;
+        let stacked = REBIRTH_HEADER_SIZE.1 + 3.0 * REBIRTH_BUTTON_SIZE.1;
         assert!(
             CONTENT_H >= stacked,
-            "content {CONTENT_H} must hold header + 3 options + status line ({stacked})"
+            "content {CONTENT_H} must hold header + 3 options ({stacked})"
         );
     }
 
-    /// The "no answer" line must appear exactly once per request, on the frame
-    /// the clock crosses the timeout — not every frame afterwards.
+    /// The box offers what the server grants, and a label may never disagree with
+    /// the byte its button sends: the D3 bug this window already shipped once
+    /// ("Return to the nearest town" wired to the present-point byte, #236).
     #[test]
-    fn unanswered_notice_fires_once_on_the_crossing_frame() {
-        assert!(!crossed_resurrect_timeout(0.0, 0.016));
-        assert!(crossed_resurrect_timeout(
-            RESURRECT_TIMEOUT_SECS - 0.01,
-            RESURRECT_TIMEOUT_SECS
-        ));
-        assert!(!crossed_resurrect_timeout(
-            RESURRECT_TIMEOUT_SECS,
-            RESURRECT_TIMEOUT_SECS + 0.016
-        ));
-    }
-
-    /// A label may never disagree with the byte its button sends — the D3 bug
-    /// this window already shipped once ("Return to the nearest town" wired to
-    /// the present-point byte, #236). The town button is the *specified* point
-    /// (byte 1), the present-point button is byte 2, and they are distinct.
-    #[test]
-    fn each_option_label_matches_the_byte_its_button_sends() {
-        assert_eq!(GetUpRequest::return_to_town().option, 1);
-        assert!(SPECIFIED_POINT_LABEL.1.contains("specified point"));
-        assert_eq!(GetUpRequest::present_point().option, 2);
-        assert!(PRESENT_POINT_LABEL.1.contains("present point"));
+    fn the_box_offers_the_ways_up_that_the_server_grants() {
+        let specified = ("Resurrect at the specified point.", 1);
+        let present = ("Resurrect at the present point.", 2);
+        let offered = |cause, highest_level| {
+            let ways = ways_up(cause, highest_level).into_iter();
+            Vec::from_iter(ways.map(|(label, request)| (label.1, request.option)))
+        };
+        assert_eq!(offered(CharacterDied::MONSTER, 11), [specified]);
+        assert_eq!(offered(CharacterDied::MONSTER, 10), [specified, present]);
+        assert_eq!(offered(CharacterDied::FREE_BATTLE, 110), [present]);
     }
 
     /// "Waiting for help" hides the box but must not end the death state: the
@@ -686,14 +564,12 @@ impl Plugin for DeathPlugin {
         use crate::scenes::SceneState;
 
         app.init_resource::<PlayerDeath>()
-            .init_resource::<ResurrectRequest>()
             .add_systems(OnExit(SceneState::GameWorld), cleanup_death_window)
             .add_systems(
                 Update,
                 (
                     sync_death_window,
                     reopen_death_window_on_corpse_click.run_if(not(pointer_over_ui)),
-                    notice_unanswered_resurrect,
                 )
                     .run_if(in_state(SceneState::GameWorld)),
             );

@@ -114,14 +114,6 @@ pub enum CameraLayers {
     Undefined,
 }
 
-#[allow(dead_code)]
-const CAMERA_ORIGIN: Vec3 = Vec3::new(577.938, 266.985, 467.280);
-#[allow(dead_code)]
-const CENTER_ORIGIN: Vec3 = Vec3::new(578.000, 259.430, 428.000);
-#[allow(dead_code)]
-const ROTATION_TO_CENTER: Vec3 = Vec3::new(0.190, 3.140, 0.000);
-#[allow(dead_code)]
-const DISTANCE: f32 = 40.0;
 /// Near plane, from `Map/config.ifo` — a `JMXVCAMR1002` record whose 111 bytes
 /// parse EOF-exact (`docs/formats/camr-jmxvcamr.md`). Replaces a magic 0.5.
 const NEAR: f32 = 1.0;
@@ -144,35 +136,27 @@ const NEAR: f32 = 1.0;
 /// for the water SSR raymarch, which reads the view uniforms.
 const FAR: f32 = 4.0 * REGION_SIZE;
 
-/// Vertical FOV. `config.ifo` stores 45°, which is also Bevy's own
-/// `PerspectiveProjection` default; the previous 1.0 rad (57.3°) was a magic
-/// number. The record carries no aspect ratio, so "vertical" is inferred from
-/// its left-handed D3D basis (`D3DXMatrixPerspectiveFovLH` takes a y-direction
-/// FOV) rather than proven.
-const FOV: f32 = std::f32::consts::FRAC_PI_4;
+/// Vertical field of view in the game: 60°, as in the original. In a still of
+/// its Donwhang Stone Cave three torches and two corners of the statue's niche
+/// lie within 3 pixels of 900 at 60°, but only within 30 at 45°
+/// [V original client].
+const FOV: f32 = std::f32::consts::FRAC_PI_3;
 
-#[allow(dead_code)]
-const VIEW_MATRIX: Mat4 = Mat4::from_cols_array(&[
-    -1.0, -0.0, 0.002, 0.0, 0.0, 0.982, -0.189, 0.0, -0.002, -0.189, -0.982, 0.0, 578.681,
-    -174.104, 508.389, 1.0,
-]);
-#[allow(dead_code)]
-const PROJECTION_MATRIX: Mat4 = Mat4::from_cols_array(&[
-    1.299, 0.0, 0.0, 0.0, 0.0, 1.732, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, -1.0, 0.0,
-]);
-#[allow(dead_code)]
-const UNKNOWN_MATRIX: Mat4 = Mat4::from_cols_array(&[
-    -1.0, 0.0, 0.002, 0.0, 0.0, 0.982, -0.189, 0.0, -0.002, -0.189, -0.982, 0.0, 0.0, 0.0, 40.0,
-    1.0,
-]);
+/// Vertical field of view of the intro scenes: the 45° of `config.ifo`, never
+/// measured against the original.
+const INTRO_FOV: f32 = std::f32::consts::FRAC_PI_4;
 
-const PROJECTION: Projection = Projection::Perspective(PerspectiveProjection {
-    fov: FOV,
-    near: NEAR,
-    far: FAR,
-    aspect_ratio: 1.0,
-    near_clip_plane: Vec4::new(0.0, 0.0, -1.0, -NEAR),
-});
+const PROJECTION: Projection = projection(FOV);
+
+const fn projection(fov: f32) -> Projection {
+    Projection::Perspective(PerspectiveProjection {
+        fov,
+        near: NEAR,
+        far: FAR,
+        aspect_ratio: 1.0,
+        near_clip_plane: Vec4::new(0.0, 0.0, -1.0, -NEAR),
+    })
+}
 
 impl CameraLayers {
     pub fn get_2d_layers() -> [Layer; 3] {
@@ -619,7 +603,7 @@ pub fn spawn_cinematic_camera<T>(
                 is_active: true,
                 ..default()
             },
-            PROJECTION,
+            projection(INTRO_FOV),
             Fxaa::default(),
             main_view_render_settings(&config),
             // the intro scenes render harbor water too — the high-quality water's
@@ -968,8 +952,9 @@ fn apply_render_scale(
 
 /// Far enough back that anything else drawn on the UI camera's 2d layers (the
 /// loading screen, debug sprites) composites over the 3D view rather than
-/// under it.
-const BLIT_Z: f32 = -1000.0;
+/// under it, and still inside what that camera sees: on its far plane, at
+/// -1000, the view is clipped and every scale but 1.0 shows an empty world.
+const BLIT_Z: f32 = -999.0;
 
 /// The offscreen colour target the scaled 3D view renders into.
 ///
@@ -1604,17 +1589,6 @@ mod test {
             FAR / NEAR
         );
     }
-
-    /// `config.ifo` stores 45°, matching Bevy's own `PerspectiveProjection`
-    /// default. Bevy's `fov` field is vertical radians.
-    #[test]
-    fn the_fov_matches_the_config_ifo_record() {
-        assert!(
-            (FOV.to_degrees() - 45.0).abs() < 1e-4,
-            "{}",
-            FOV.to_degrees()
-        );
-    }
 }
 
 #[cfg(test)]
@@ -1637,6 +1611,11 @@ mod render_scale_tests {
                 .expect("the example path is utf-8"),
         )
         .expect("config.example.yaml matches ClientConfig")
+    }
+
+    #[test]
+    fn the_scaled_view_lies_before_the_far_plane_of_the_ui_camera() {
+        assert!(BLIT_Z > -OrthographicProjection::default_2d().far);
     }
 
     /// The invariant the whole design rests on: scaling the image *and* the

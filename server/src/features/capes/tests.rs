@@ -1,6 +1,7 @@
 //! The capes, as the clients of Ada, who asks for them, and of Bela beside her are
 //! told of them.
 
+use packets::agent::ingame::LogoutRequest;
 use packets::agent::prelude::MovementRequest;
 
 use super::super::testing::{
@@ -11,6 +12,7 @@ use super::*;
 use crate::features::combat::api::engage;
 use crate::features::movement::api::mount;
 use crate::refdata::RefData;
+use crate::tick::STEPS_PER_SECOND;
 
 const TEN_SECONDS: u64 = 10 * STEPS_PER_SECOND;
 
@@ -86,6 +88,25 @@ fn a_cape_is_refused_by_what_was_asked_for() {
     world.act(|world| engage(world, uid));
     assert_eq!(ask(&mut world, ada, 2), refused(0x800A), "it fights");
     assert_eq!(ask(&mut world, ada, 0), refused(0x8008), "it fights");
+}
+
+/// In a fight nobody logs out in a cape (0x801) [F OpenVSRO, e404152d5].
+#[test]
+fn a_fight_in_a_cape_bars_the_logout() {
+    let (mut world, [(ada, uid), (bela, other)]) = world();
+    ask(&mut world, ada, 1);
+    steps(&mut world, TEN_SECONDS);
+    world.act(|world| {
+        engage(world, uid);
+        engage(world, other);
+    });
+    let answers = [ada, bela].map(|session| {
+        frames(&mut world, session);
+        send(&mut world, session, LogoutRequest { mode: 1 });
+        frames(&mut world, session)
+    });
+    let [barred, leaves] = [vec![2, 1, 8], vec![1, 5, 1]].map(|body| vec![(0xB005, body)]);
+    assert_eq!(answers, [barred, leaves]);
 }
 
 #[test]

@@ -105,13 +105,16 @@ pub struct DofBlockObject {
     /// Room prop resource, `*.bsr`. Corpus-verified order: Name first, Path
     /// second (the string ending in `.bsr`).
     pub path: String,
+    /// Counts from the dungeon's middle, not from the room that lists it, and
+    /// so does the rotation.
     pub position: Vec3,
     pub rotation: Vec3,
     pub scale: Vec3,
     /// 0 = none, 2 = collision object, 4 = water object (never combined in
     /// the corpus).
     pub flag: u32,
-    pub unk0: u32,
+    /// Which of the lights of its room shines on it.
+    pub light: u32,
     /// Collision circle radius is `sqrt(radius_sqrt)`.
     pub radius_sqrt: f32,
     /// Present when `flag & 4` (water object).
@@ -142,6 +145,7 @@ impl DofBlockObject {
 #[derive(Debug, Clone)]
 pub struct DofBlockLight {
     pub name: String,
+    /// Counts from the dungeon's middle, like that of a [`DofBlockObject`].
     pub position: Vec3,
     pub diffuse: Vec3,
     pub ambient: Vec3,
@@ -442,7 +446,7 @@ fn parse_block(cur: &mut Cur, layout: BlockLayout) -> Result<DofBlock, DofError>
         let rotation = cur.vec3("obj.Rotation")?;
         let scale = cur.vec3("obj.Scale")?;
         let flag = cur.u32("obj.Flag")?;
-        let unk0 = cur.u32("obj.Int0")?;
+        let light = cur.u32("obj.Light")?;
         let radius_sqrt = cur.f32("obj.RadiusSqrt")?;
         let water_color = if flag & DofBlockObject::FLAG_WATER != 0 {
             Some(cur.u32("obj.WaterColor")?)
@@ -456,7 +460,7 @@ fn parse_block(cur: &mut Cur, layout: BlockLayout) -> Result<DofBlock, DofError>
             rotation,
             scale,
             flag,
-            unk0,
+            light,
             radius_sqrt,
             water_color,
         });

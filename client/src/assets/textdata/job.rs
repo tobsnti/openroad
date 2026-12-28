@@ -66,9 +66,9 @@ impl JobType {
     }
 }
 
-/// Which of the two rank-name variants to use. The original picks it per world
-/// object (0 → the plain keys, 1 → the `_EU_` keys). Which state feeds that
-/// choice — character race or build region — is unknown.
+/// Which of the two rank-name variants to use. The original goes by the race of
+/// the character [F OpenVSRO, e404152d5]. All the player characters of our data
+/// are Chinese (the 26 `CHAR_*` rows of `characterdata_*.txt`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RankNameSet {
     Chinese,

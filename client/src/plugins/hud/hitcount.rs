@@ -18,7 +18,9 @@ use bevy::ui::{UiTransform, Val2};
 
 use crate::plugins::camera::PlayerCamera;
 use crate::plugins::combat::{DamagePopup, HitcountSet};
+use crate::plugins::hud::head::{Head, MAN};
 use crate::plugins::hud::layer;
+use crate::plugins::hud::nameplates::NAME_GAP;
 use crate::plugins::hud::world_anchor::{move_ui_node, spawn_world_anchor_root, WorldAnchorRoot};
 
 /// Concurrent popups; further hits while all slots are busy are dropped.
@@ -29,8 +31,8 @@ const MAX_DIGITS: usize = 6;
 const LIFETIME: f32 = 1.2;
 /// Total upward drift over the lifetime, in logical px.
 const RISE_PX: f32 = 40.0;
-/// Anchor height above the entity origin, just over the nameplate point.
-const HEAD_OFFSET: f32 = 26.0;
+/// How far over the top of a character its numbers start, just over its name.
+const HIT_GAP: f32 = NAME_GAP + 3.0;
 /// Popups farther than this from the camera are not shown.
 const MAX_DISTANCE: f32 = 600.0;
 /// Lifetime fraction after which the fade-out starts.
@@ -268,7 +270,7 @@ pub fn update_hitcounts(
     assets: Option<Res<HitcountAssets>>,
     mut popups: MessageReader<DamagePopup>,
     camera: Query<(&Camera, &GlobalTransform), With<PlayerCamera>>,
-    anchors: Query<&GlobalTransform>,
+    anchors: Query<Head>,
     mut slots: Query<
         (Entity, &ChildOf, &mut Visibility, Option<&mut ActivePopup>),
         With<HitcountSlot>,
@@ -318,10 +320,10 @@ pub fn update_hitcounts(
         };
         // Follow the anchor while it lives; a despawned anchor (killing
         // blows land after the corpse cleanup) falls back to the snapshot.
-        let base = anchors
+        let world = anchors
             .get(popup.anchor)
-            .map(|gt| gt.translation())
-            .unwrap_or(popup.world);
+            .map(|head| head.over(HIT_GAP))
+            .unwrap_or(popup.world + Vec3::Y * (MAN + HIT_GAP));
         let set = set_index(popup.set);
         let digits = digits_of(popup.amount, popup.blocked);
         let Ok(slot_children) = children.get(slot) else {
@@ -392,7 +394,7 @@ pub fn update_hitcounts(
         commands.entity(slot).insert(ActivePopup {
             age: 0.0,
             anchor: popup.anchor,
-            world: base + Vec3::Y * HEAD_OFFSET,
+            world,
             kind,
             lift: 0.0,
             lift_target: 0.0,
@@ -423,8 +425,8 @@ pub fn update_hitcounts(
             commands.entity(entity).remove::<ActivePopup>();
             continue;
         }
-        if let Ok(gt) = anchors.get(active.anchor) {
-            active.world = gt.translation() + Vec3::Y * HEAD_OFFSET;
+        if let Ok(head) = anchors.get(active.anchor) {
+            active.world = head.over(HIT_GAP);
         }
         let projected = cam.and_then(|(camera, cam_gt)| {
             if active.world.distance(cam_gt.translation()) > MAX_DISTANCE {

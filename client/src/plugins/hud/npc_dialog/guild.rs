@@ -122,10 +122,12 @@ pub fn close_guild_questions(
     for root in &boxes {
         commands.entity(root).despawn();
     }
-    let asks = matches!(
-        pending.0,
-        Some(Question::GuildName { .. } | Question::Guild(_))
-    );
+    let asks = match &pending.0 {
+        Some(Question::GuildName { .. }) => true,
+        Some(Question::Guild(action)) => action.npc().is_some(),
+        Some(Question::Job { .. }) => true,
+        _ => false,
+    };
     if asks {
         pending.0 = None;
     }
@@ -176,12 +178,35 @@ pub fn question(action: &GuildAction, roster: &GuildRoster, ui: &ClientUiStrings
                 vec![ask]
             }
         }
+        GuildAction::Kick(name) => {
+            let ask = ui.get_or(
+                "UIIT_MSG_GUILD_QUESTION_EXPULSION_ANYONE",
+                "Will you ban [%s]from the guild?",
+            );
+            vec![format_template(ask, &[name])]
+        }
         GuildAction::Leave { .. } => vec![row(
             "UIIT_MSG_GUILD_SECESSION_CONFIRM",
             "Sure about leaving guild?",
         )],
+        GuildAction::LeaveUnion => vec![row(
+            "UIIT_MSG_GUILD_QUESTION_ALLY_EXIT",
+            "Will you leave the guild alliance?",
+        )],
+        GuildAction::ExpelGuild(guild_id) => {
+            let ask = ui.get_or(
+                "UIIT_MSG_QUESTION_GUILD_RESPECT_ALLY_EXPEL",
+                "Will you ban [%s]guild from the guild alliance?",
+            );
+            let guilds = roster.allies().into_iter();
+            guilds
+                .filter(|guild| guild.guild_id == *guild_id)
+                .map(|guild| format_template(ask, &[guild.name.as_str()]))
+                .collect()
+        }
         GuildAction::Invite(_)
-        | GuildAction::Kick(_)
+        | GuildAction::Ally(_)
+        | GuildAction::Grant(_)
         | GuildAction::EditNotice { .. }
         | GuildAction::Promote { .. }
         | GuildAction::Donate(_) => Vec::new(),

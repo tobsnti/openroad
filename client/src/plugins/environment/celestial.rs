@@ -17,6 +17,7 @@ use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
 use super::TimeOfDay;
+use crate::plugins::dungeon::ActiveDungeon;
 use crate::GameState;
 
 // Map.pk2 keeps these under `sun/`: the sun is authored as lens-flare sprites
@@ -83,7 +84,11 @@ impl Plugin for CelestialPlugin {
         app.add_systems(OnEnter(GameState::Game), spawn_celestials)
             .add_systems(
                 Update,
-                (position_celestials, update_celestial_visibility)
+                (
+                    position_celestials,
+                    // A dungeon hides the sky and all that is in it.
+                    update_celestial_visibility.run_if(not(resource_exists::<ActiveDungeon>)),
+                )
                     .run_if(in_state(GameState::Game)),
             );
     }

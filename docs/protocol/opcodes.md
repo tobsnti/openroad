@@ -189,8 +189,8 @@ dispatcher.
 | `0x30BF` | EntityStateUpdate | S→C | wired |  |
 | `0x3054` | EntityLevelUp | S→C | wired |  |
 | `0x300C` | NoticeUpdate | S→C | wired | unique spawned/killed; subtype 5 capture-verified, others kept raw |
-| `0x3011` | CharacterDied | S→C | wired | 1-byte `death_cause` |
-| `0x30D2` | StateBoard | S→C | wired | the local character's 32-slot state board: a `u32` mask, then per set bit `u32`, `u16`, `u16` (original reader); all 11 captured frames are the empty board, before a teleport and after a death |
+| `0x3011` | CharacterDied | S→C | wired | 1-byte kind of the death, 2 = in free battle, 4 = by a monster [F OpenVSRO, e404152d5] |
+| `0x30D2` | StateBoard | S→C | wired | the abnormal states the local character has: a `u32` mask with the bits of `0x3057`, then per set bit how long the state lasts (`u32`) and how much of that is over (`u16`), in tenths of a second, and its strength (`u16`) `[F OpenVSRO, e404152d5]`; all 11 captured frames are the empty board, before a teleport and after a death |
 | `0x304D` | DropUnlocked | S→C | wired | drop `unique_id`: its owner's right to it is over, 30 s after it fell `[V capture, peer vSRO]` (2130 frames) |
 
 ## Progression & vitals
@@ -305,7 +305,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
 | `0x7025` | ChatRequest | C→S | wired | channel and a running index; a whisper (type 2) names its receiver before the text. Types 1 and 3 are the same request: the account says which of them the answer and the line are, 3 for a game master's [F OpenVSRO, e404152d5] [V capture, peer vSRO: 3 of 3] |
-| `0xB025` | ChatResponse | S→C | wired | the refusals [F OpenVSRO, e404152d5]: 3 no character of that very name is in the game, `0x2007` an empty whisper, `0x2008` a notice (type 7) of who is no game master, 5 no stall, `0x200A` no party, `0x200B` no guild, `0x200D` silenced (`0x302D`) |
+| `0xB025` | ChatResponse | S→C | wired | the refusals [F OpenVSRO, e404152d5]: 3 no character of that very name is in the game, `0x2007` an empty whisper, `0x2008` a notice (type 7) of who is no game master, 5 no stall, `0x200A` no party, `0x200B` no guild, `0x200C` the guild is in no union, `0x200D` silenced (`0x302D`), `0x200E` no right to talk to the union |
 | `0x3026` | ChatUpdate | S→C | wired |  |
 | `0x302D` | ChatRestriction | S→C | wired | `{10}` in place of the `0xB025` for the fourth line within 4 s or the sixth within 10 s in the local channel; nothing more is heard there for these 10 s [F OpenVSRO, e404152d5]. In no capture |
 | `0x730D` | WhisperBlockRequest | C→S | wired | `1` and a name to hear no more whispers from that character, `2` to hear them again. The original client's `{1, "Testmate"}` is captured (2026-09-29) |
@@ -366,8 +366,8 @@ Landed with `feat/ui-windows` (PR #81): NPC dialog, teleporter, storage, repair.
 | `0xB168` | StoreBuyBackResponse | S→C | wired | the refusal alone, `{u8 2, u16 code}`; a buy-back that went through is answered on `0xB034`, sub-op 34 `[F OpenVSRO, e404152d5]`; no capture |
 | `0x7150` | AlchemyReinforceRequest | C→S | wired | alchemy box elixir fuse, `{u8 tag = 2, u8 type, u8 count, u8[] slots}`, type 3 for an elixir and 8 for an advanced one `[F OpenVSRO, 3fd41c714]`; a bare `{u8 1}` cancels. The slot list leads with the equipment slot. **Capture-verified** (2026-10-26, proxy between an original client and a private 1.188 server): `02 03 02 32 34` for a fuse without Lucky Powder and `02 03 03 32 35 34` for the retry with it — byte for byte what our encoder emits. So the third byte is a count, Lucky Powder is the third entry of that list rather than an optional field, and type 3 is on the wire instead of inferred from the enum |
 | `0xB150` | AlchemyReinforceResponse | S→C | wired | `{u8 result, result == 2 ? u16 code : u8 action, action == 2 ? u8 A, u8 slot (+ u8 C when A == 0) + item record}`. The refusal, success and failure arms all have wire evidence now; **breakdown** (`C != 0`) and the cancel `01 01` have none, the client and the server's source agree on them `[F OpenVSRO, 3fd41c714]`. The two frames of the same shield differ by exactly the `C` byte — the failed one carries it, the successful one does not — which is where this layout put it while it was still a reading of the client alone. No level or durability delta: the client diffs the item it had, and the capture agrees (both acks carry the full record) |
-| `0x7151` | AlchemyStoneRequest | C→S | wired | alchemy box stone fuse, the same four fields with the stone kind (4 magic / 5 attribute) in the selector's place; the kind comes from the material's itemdata row |
-| `0xB151` | AlchemyStoneResponse | S→C | wired | the same body as `0xB150` minus the breakdown flag: a stone attach always returns a record, so it cannot destroy the item |
+| `0x7151` | AlchemyStoneRequest | C→S | wired | alchemy box stone fuse, the same four fields with the stone kind (4 magic / 5 attribute) in the selector's place; the kind comes from the material's itemdata row. Our server refuses a magic stone with `0x5410` until it has the blue values |
+| `0xB151` | AlchemyStoneResponse | S→C | wired | the same body as `0xB150` minus the breakdown flag: a stone attach always returns a record, so it cannot destroy the item. A stone that did not take is no failure arm but the refusal `0x5423` `[F OpenVSRO, e404152d5]` |
 | `0x7155` | Alchemy7155Request | C→S | wired | **four-tab window**, *Disjoint* and *Manufacture* — the opcode carries two verbs, which is why the type is named after it and not after one of them. The family's grammar: `{u8 action = 2, u8 AlchemyType, u8 count, u8[count] slots}`, `action = 1` is the window closing on an open operation; any other action, and a body that does not end on the last slot, is kept whole. The type byte is **[V]** — 1 disjoin (`@00821250`), 2 manufacture (`@008213b0`), two shape-identical builders differing in that byte alone. No frame of this opcode has been captured, so the body lengths (4 B for a one-slot *Disjoint*, 8 B for a five-slot *Manufacture*) follow from the grammar, not from the wire: neither button could be triggered on the original client and `packet_dump/` holds no `0x7155.log`. *Fuse* is the alchemy box's button and sends `0x7150`/`0x7151` instead |
 | `0x704F` | CharacterActionRequest | C→S | wired | posture/gait, one byte, from the action window's two toggle slots; sit/stand also from `KeySitStand` (`N`). `4` = sit/stand toggle is capture-verified (7 frames off the **original** client, `capture-orig/` proxy chain); `2` walk has two frames from an undocumented session, `3` run is in **no** capture; OpenVSRO takes both as that (see the type). No answer of its own: the change comes as `0x30BF` kind 1 |
 | `0x7157` | AlchemyDismantleRequest | C→S | wired | alchemy dismantle, `{u8 SlotCount, u8[] Slots}` — the family's **only** published body |
@@ -386,7 +386,7 @@ The record arrives chunked (BEGIN → DATA… → END) and is parsed once assemb
 | `0x3101` | GuildDataBody | S→C | experimental | one chunk, raw; assemble then `GuildData::parse` |
 | `0x34B4` | GuildDataEnd | S→C | experimental | marker |
 | `0x30FF` | EntityGuild | S→C | wired | the guild tag of a player, for all who see it: `u32 entity`, `u32 guild_id`, `u16+N guild name`, then **only if the name length ≠ 0** `u16+M grant name`, `u32 crest rev`, `u32 union id`, `u32 union crest rev`, `u8 fortress position` (a **bit-valued** enum: 1 commander, 2 sub-commander, 4 battle-manager, 8 product-manager, 0x10 trainer-manager, 0x20 engineer) and `u8 relation flag`. [V], and captured with `01 01` at the end for a master without a union |
-| `0x38F5` | GuildUpdate | S→C | wired | the first byte is the kind: 1 disbanded, 2 joined, 3 left, 5 guild fields by mask, 6 member fields by mask, 20 rights, 22 fields of several members by one mask; 5, 6, 20 and 22 are captured. Of the others (13, 14, 18 union; 25 to 31 war) only the kind is read |
+| `0x38F5` | GuildUpdate | S→C | wired | the first byte is the kind: 1 disbanded, 2 joined, 3 left, 5 guild fields by mask, 6 member fields by mask, 13, 14 and 18 a guild of the union came, changed or went, 20 rights, 22 fields of several members by one mask; 5, 6, 20 and 22 are captured. Of the others (25 to 31 war) only the kind is read |
 | `0xB0F0` | GuildCreatedData | S→C | experimental | success + the same record inline |
 | `0x70F9` | GuildNoticeEditRequest | C→S | wired | title + message |
 
@@ -423,17 +423,17 @@ original's reader *and* writer; no `packet_dump/` sample exists, so all are
 
 ### Guild union / alliance
 
-Requests and acks share the same handler
-cluster as the guild ack form above; details in
-. `0x3102` (union roster push) stays
-unwired — its record was never decoded. No `packet_dump/` sample exists.
+The acks have the guild ack form above. No request founds a union: it begins with
+the first yes to `0x70FB`. No `packet_dump/` sample exists; the meanings are
+`[F OpenVSRO, 3fd41c714]`, the record in `0x3102` is `[F OpenVSRO, e404152d5]`.
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
 | `0x70FB` | UnionInviteRequest | C→S | wired | target-addressed `u32`, like the guild invite |
 | `0x70FC` | UnionLeaveRequest | C→S | wired | **empty body** — a real layout, not a missing one |
-| `0x70FD` | UnionExpelRequest | C→S | wired | one `u32` ([U]: guild or its master) |
-| `0xB0FB` | UnionInviteAck | S→C | wired | shared guild ack form |
+| `0x70FD` | UnionExpelRequest | C→S | wired | `u32` number of the guild, not the id of its master |
+| `0x3102` | UnionData | S→C | wired | the whole union: its number, its crest, its master guild and a record per guild |
+| `0xB0FB` | UnionInviteAck | S→C | wired | shared guild ack form, only for a refusal |
 | `0xB0FC` | UnionLeaveAck | S→C | wired | shared guild ack form |
 | `0xB0FD` | UnionExpelAck | S→C | wired | shared guild ack form |
 
@@ -596,39 +596,71 @@ resolver-taking accessors — no derive list mode can express either half.
 | `0x30BB` | EntityStallTitleUpdate | S→C | wired | title edits arrive here, not on 0xB0BA |
 | `0xB0B3` | StallTalkResponse | S→C | experimental | the viewer's snapshot on entering a stall: header, the listing as raw rows, then the viewer id list (#759) |
 
-## Job league (wire only — no consumer yet)
+## Jobs
 
-The `0x_0E_` block belongs to the job league (merchant/hunter/thief). The client
-dispatches twelve of its opcodes; **two** are wired, because only one pair's body is
-readable from frames of our own — see `packets/src/agent/job.rs` for the measured
-inventory of the rest (`0x70E2`/`0xB0E2` have the same shapes but an unknown action,
-`0x70EA` turned out to be five forms rather than one constant and is now wired, `0x34D5` is
-92 frames of one constant, and
-`0x30E0`/`0x30E6` have no frame at all).
+The guilds of the traders, the thieves and the hunters (`packets/src/agent/job.rs`). The layouts
+are as the original client builds and reads them and the original server writes them
+`[F OpenVSRO, e404152d5]`. Captured are three refusals alone, all `020300`: two of `0x70E6`, one
+of `0x70E2`. The codes are in `job_error`.
+
+| opcode | type | dir | status | notes |
+|---|---|---|---|---|
+| `0x70E1` | JobJoinRequest | C→S | experimental | `u32` unique id of the master, `u8 job`: 1 trader, 2 thief, 3 hunter |
+| `0xB0E1` | JobJoinResponse | S→C | experimental | `01`, `u8 job`, `u8` level, `u32` experience; or `02`, `u16` code |
+| `0x70E2` | JobLeaveRequest | C→S | wired | `u32` unique id of the master, captured once (`00000000`) |
+| `0xB0E2` | JobLeaveResponse | S→C | wired | `01`; or `02`, `u16` code, captured once (`020300`) |
+| `0x70E3` | JobAliasRequest | C→S | experimental | `u32` unique id of the master, `u8 kind`: 0 asks whether the alias is free, 1 takes it; the alias |
+| `0xB0E3` | JobAliasResponse | S→C | experimental | `01`, `u8 kind`, the alias; or `02`, `u16` code, `u8 kind`, the alias |
+| `0x70E6` | JobHistoryRequest | C→S | wired | `u32` unique id of the master, captured twice (`00000000`, `57010000`) |
+| `0xB0E6` | JobHistoryResponse | S→C | wired | `01`, then `u8` level and `u32` experience of the trader, the thief and the hunter `[I]` for the order; or `02`, `u16` code, captured twice (`020300`) |
+
+## Trade between the towns
+
+What the traders of the towns pay for the goods of other towns (`packets/src/agent/market.rs`).
+The layouts are as the original server writes them and the original client reads them
+`[F OpenVSRO, e404152d5]`. Captured are one `0x74D4` and its answer alone. The goods lie in the
+bag of a transport pet: `0x7034`/`0xB034` sub-op 19 buys into it and 20 sells from it.
+
+| opcode | type | dir | status | notes |
+|---|---|---|---|---|
+| `0x30E0` | GoodsPricesUpdate | S→C | experimental | `u8` count, then `u32` good and `u32` price of one piece, at the trader the player is at |
+| `0x74D4` | GoodsRatesRequest | C→S | wired | `u32` row of the trader in the characterdata, captured once (`00000000`) |
+| `0xB4D4` | GoodsRatesResponse | S→C | wired | `u16` count, then `u32` good and `u16` percent of its price; captured once (`0000`) |
+
+## Game guide
 
 | opcode | type | dir | status | notes |
 |---|---|---|---|---|
 | `0x70EA` | GameGuideFlagRequest | C→S | wired | eight bytes written as one blob (`0081eda0`: `FUN_00508fe0(&stack0x00000004, 8)`), carrying one `u64` flag word (the `0xB0EA` handler `00881690` reads it with a single 8-byte read at `008816c3` and shifts it with `__allshr`; the upper half is zero in all 177 captured frames). **Nine** forms, and in every one the word has **exactly one bit set** — 2^0, 2^1, 2^4, 2^6, 2^8, 2^9, 2^16, 2^21 and 2^24, counted as **independent** observations rather than frames: 13/11/2/33/22/41/3/11/33 = 169 of 177. The four low bits were added 2026-10-29: this row used to say byte 0 is never non-zero, which was a property of the sample (all established characters), not of the field — a freshly created character sends them. **It wants an answer**: unanswered the client repeats the same bit (14x in one session), answered with `0xB0EA` every bit goes exactly once. Which bit means which topic is [U]: the caller supplies the mask and `0081eda0` has no caller in this binary |
-| `0x70E6` | JobNpcRequest | C→S | wired | one `u32`, captured twice (`00000000`, `57010000`); the same four bytes are the whole body of the selection request `0x7045`, and 343 resolves through `0x3019` to an NPC's `unique_id` (ref 2037). What it asks of the NPC is `[U]` — both captures were refused |
-| `0xB0E6` | JobNpcResponse | S→C | wired | `u8 result` + `u16` code on the error arm; both captured frames are `02 03 00`, 43–51 ms after their request. Code 3 is **not** "no target" (a real NPC's gid got it too) and the success tail is unknown, so nothing is decoded past the code |
 
-## Consignment (wire only — no consumer yet, see EP-17)
+## Consignment (`packets/src/agent/consignment.rs`)
 
-Spec-derived; **no `packet_dump/` sample exists for any of them**, so all are
-`experimental`. Byte layouts, per-field [V]/[S]/[U] tags and the resolving capture
-for each unknown: .
+A character leaves goods with a merchant, others search and buy them, and the seller
+fetches the gold. The empty request `0x750E` and its answer `01 00` are captured
+[V capture, peer vSRO]; all else is `[F OpenVSRO, e404152d5]`, whose name for it is
+"open market". Every answer is 1 and the content, or 2 and a `u16` code. The items in
+`0xB506`, `0xB509` and `0xB50A` need the itemdata to be read.
 
 | opcode | type | dir | status | notes |
 |---|---|---|---|---|
-| `0x750E` | ConsignmentListRequest | C→S | wired | empty body |
-| `0xB50E` | ConsignmentListResponse | S→C | experimental | the answer to `0x750E`; 41-byte rows in the original client's reading order, field meanings open; the vSRO server answered both captured requests with `01 00` |
-| `0xB508` | ConsignmentRegisterResponse | S→C | experimental | fixed 30-byte listing rows; `result == 2` carries a u16 error code |
-| `0xB509` | ConsignmentUnregisterResponse | S→C | experimental | records are variable-length and itemdata-dependent, so the list stays raw behind a resolver-taking accessor |
+| `0x750E` | ConsignmentListRequest | C→S | wired | empty; the original client sends it once, after the entry |
+| `0xB50E` | ConsignmentListResponse | S→C | experimental | the goods of the account, 41 bytes each: number, state, item, pieces, price, deposit, selling fee, end |
+| `0x350D` | ConsignmentUpdate | S→C | experimental | what became of goods of the account, unasked and without a result in front |
+| `0x7508` | ConsignmentRegisterRequest | C→S | experimental | goods from the bag: slot, pieces, item, kind, price |
+| `0xB508` | ConsignmentRegisterResponse | S→C | experimental | 30 bytes for each good that left the bag |
+| `0x7509` | ConsignmentUnregisterRequest | C→S | experimental | 1 and a number, or 0 for all that are expired |
+| `0xB509` | ConsignmentUnregisterResponse | S→C | experimental | the goods that are back in the bag, each with its item |
+| `0x750C` | ConsignmentSearchRequest | C→S | experimental | search, or turn the page of the last search |
+| `0xB50C` | ConsignmentSearchResponse | S→C | experimental | a page of goods, with the seller's name |
+| `0x7506` | ConsignmentItemRequest | C→S | experimental | the item of a found good (0) or an own one (1) |
+| `0xB506` | ConsignmentItemResponse | S→C | experimental | that item, without a slot in front |
+| `0x750A` | ConsignmentBuyRequest | C→S | experimental | seller, number, item |
+| `0xB50A` | ConsignmentBuyResponse | S→C | experimental | the good with its item, in the bag |
+| `0x750B` | ConsignmentSettleRequest | C→S | experimental | the numbers of the sold goods whose gold is fetched |
+| `0xB50B` | ConsignmentSettleResponse | S→C | experimental | those numbers |
 
-Deliberately **not** wired — both bodies are entirely unverified, so a layout
-would have to be invented: `0x7508 CLIENT_CONSIGNMENT_REGISTER_REQUEST` and `0x7509
-CLIENT_CONSIGNMENT_UNREGISTER_REQUEST` (enum-only, no builder). They need
-`packet_dump/0x7508.log` and `0x7509.log` respectively.
+The empty `0x7507` tells that the client closed its window. The original server has no reader
+for it, and neither has this one.
 
 ## Friends (`packets/src/agent/friend.rs`)
 
@@ -687,8 +719,13 @@ action 9), named (`0x7117`) and put away (`0x7116`). A grab pet carries items (`
 16, 26 and 27) and picks up what it is sent for (`0x70C5` action 8, answered with `0xB034` ops
 17 and 28 or with `0xB0C5`). The server keeps what a pet is set to (`0x7420`); it is the client
 that acts on it. A grab pet goes when its rent is over, and an item used on the one that calls
-it makes the rent longer (`0x704C` with its slot, `0x3040` mask `0xC0`). A pet does not fight
-yet.
+it makes the rent longer (`0x704C` with its slot, `0x3040` mask `0xC0`). A growth pet fights the
+monster it is sent for (`0x70C5` action 2) and whatever hits it. Its owner is told what it has
+left (`0x3057`), and heals it with a potion (`0x704C` with its unique id). One that dies (`0x30BF`)
+lies there for 5 s and does not come back before an item is used on the one that calls it
+(`0x704C` with its slot, `0x3040` mask `0x40`). It gains EXP by what its owner kills and loses
+some when it is struck dead (`0x30C9` arm 3). With a new level it is another model (arm 7, then
+`0x3054`). It gets hungry (arm 4), is weak then and dies in the end. It is fed as it is healed.
 
 | opcode | type | dir | status | notes |
 |---|---|---|---|---|
@@ -698,21 +735,21 @@ yet.
 | `0x30E7` | StuckDistanceWarning | S→C | wired | one reason byte; not COS-only (1 = job trade cart, 2 = quest monster). The distances the original prints are its own literals |
 | `0xB0C5` | PetActionResponse | S→C | experimental | 0x70C5 ack. The error code sits **between** the action echo and the uid, so the uid's offset moves with `result`; `item_gid` only on action 8 |
 | `0xB0C6` | PetTerminateResponse | S→C | wired | success body empty; the guard is `result != 1`, not `== 2` |
-| `0xB0C7` | PetUnknownResponse | S→C | experimental | 0x70C7 ack: `result` 1 + `u8`, 2 + `u16` COS error code, otherwise empty; purpose [U] |
+| `0xB0C7` | TransportSellResponse | S→C | experimental | 0x70C7 ack: `result` 1 + the request's kind [F OpenVSRO, e404152d5], 2 + `u16` COS error code, otherwise empty |
 | `0xB0CB` | PetPlayerMounted | S→C | experimental | mount/dismount ack. `riding_unique_id` is **unconditional** — a dismount is 10 bytes, and gating it on `is_mounting` (an xBot error) consumed 6 |
 | `0xB116` | PetUnsummonResponse | S→C | wired | success body empty; COS error category `0x0C` |
 | `0xB117` | PetRenameResponse | S→C | wired | success body empty — the new name arrives as `0x30C9` arm 5, so nothing is applied optimistically |
 | `0xB420` | PetSettingsChangeResponse | S→C | experimental | `settings` is present on **both** `settings_type` arms (1 = gold pet, 2 = cash pet), not just type 1 |
 | `0x70C5` | PetActionRequest | C→S | experimental | three builder shapes: `Movement`, `Turn` (`u16` heading), and the 9-byte `Attack`/`ItemPickUp`. Actions 2 and 8 are [V] from the server's own writer. `Follow` (9) is what the client sends to call a pet back; like 1 and 4 it gets no `0xB0C5` [F OpenVSRO, e404152d5]. Unknown codes keep a raw tail |
 | `0x70C6` | PetTerminateRequest | C→S | wired | `{u32}`. Dismisses a horse or a transport [F OpenVSRO, e404152d5] |
-| `0x70C7` | PetUnknownRequest | C→S | experimental | `{u32, u8}` from the original builder; purpose [U] |
+| `0x70C7` | TransportSellRequest | C→S | experimental | `{u32 npc_unique_id, u8 kind}`: a transport is sold to a stable, always as kind 3 [F OpenVSRO, e404152d5] |
 | `0x70CB` | PetMountRequest | C→S | wired | `{u8 mount_state, u32 cos_unique_id}` — **byte first**. Previously wired as a `[U]` 4-byte guess, which was wrong in both width and order; `packet_dump/c2s/0x70cb.log` recorded those probes. The vSRO server took their first byte, `6B`, for the state and let the rider off: any state but 1 dismounts |
 | `0x7116` | PetUnsummonRequest | C→S | wired | `{u32}`. Dismisses an attack or a pick pet. For the fifth kind (`tid4` 5) the original sends `0x725A` without a body, which is not modelled [F OpenVSRO, e404152d5] |
 | `0x7117` | PetRenameRequest | C→S | wired | `{u32, string}` (`IFCOSInfo.cpp`) |
 | `0x7420` | PetSettingsChangeRequest | C→S | wired | shape from the vSRO server's own reader (`u32, u8, u32`), not from a client builder |
 
-`0x30CA`, `0x70C7` and `0xB0C7` decode, but nothing uses them: their layouts are
-[V], what they mean is [U]. `0x70C0` stays unwired for the same reason.
+`0x30CA` decodes, but nothing uses it: its layout is [V], what it means is [U].
+`0x70C0` stays unwired for the same reason.
 `0x706C CLIENT_PET_DESTROY` shares its number with `PartyMatchListRequest` above,
 and one opcode maps to one type.
 

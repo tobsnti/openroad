@@ -21,7 +21,7 @@ const PLAN: BoxPlan = BoxPlan {
     title: (16.0, 11.0, 248.0, 13.0),
     title_text: ("UIIT_STT_INPUT_BOX", "Input window"),
     confirm: (55.0, 104.0, 76.0, 24.0),
-    cancel: (143.0, 104.0, 76.0, 24.0),
+    cancel: Some((143.0, 104.0, 76.0, 24.0)),
 };
 const PROMPT: Area = (27.0, 47.0, 225.0, 14.0);
 const FRAME: Area = (11.0, 68.0, 260.0, 28.0);

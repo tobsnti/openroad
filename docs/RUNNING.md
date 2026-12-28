@@ -3,13 +3,16 @@
 This is the path for someone who wants to *run* the client: download a build,
 point it at their own Silkroad files, start it. It assumes no git checkout, no
 Rust toolchain and no `make`. If you want to build from source instead, see
-**Getting Started** in [the README](https://github.com/ferdoran/openroad/blob/main/README.md).
+[Getting Started](../README.md#getting-started) in the README.
 
 openroad ships **no game content**. You supply your own Silkroad Online v1.188
 data files and the key that opens them; everything below is about connecting the
 binary to files you already have.
 
 ## 1. Download the right build
+
+> There is no release to download yet. Until there is one, build the client yourself:
+> [Getting Started](../README.md#getting-started), then `make build release`.
 
 Grab the zip for your platform from the repository's Releases page:
 
