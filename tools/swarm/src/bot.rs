@@ -104,7 +104,13 @@ fn send(link: &mut Link, packet: impl Into<Packet>) -> Result<(), String> {
 impl Bot {
     /// Logs in and joins the first character of the account; returns when the
     /// server has the bot's `GameReady`.
-    pub fn enter(gateway: SocketAddr, account: &Account, number: u64) -> Result<Bot, String> {
+    pub fn enter(
+        gateway: SocketAddr,
+        account: &Account,
+        number: usize,
+        scene: &Scene,
+    ) -> Result<Bot, String> {
+        let probe = Probe::new(probe::parse(&account.probe)?);
         let started = Instant::now();
         let mut link =
             Link::connect(gateway, private_value(number as u64, 1)).map_err(|e| e.to_string())?;
@@ -355,7 +361,8 @@ impl Bot {
                     self.toggle_sitting()?;
                 }
                 let x = scene.x + self.rng.between(-scene.radius, scene.radius);
-                let z = scene.z + self.rng.between(-scene.radius, scene.radius);
+                let radius_z = scene.radius_z.unwrap_or(scene.radius);
+                let z = scene.z + self.rng.between(-radius_z, radius_z);
                 let region = scene.region;
                 send(
                     &mut self.link,

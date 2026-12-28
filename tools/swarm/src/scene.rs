@@ -23,6 +23,8 @@ pub struct Scene {
     /// How far from the centre a bot walks at a beat, in the game's units.
     #[serde(default)]
     pub radius: i32,
+    /// The same along z; `radius` unless set, so a street can be long and narrow.
+    pub radius_z: Option<i32>,
     /// Milliseconds between two decisions of one bot (each varies by a third); 0 = no beat.
     #[serde(default)]
     pub beat_ms: u64,
@@ -119,7 +121,9 @@ impl Scene {
         if w.total() == 0 && scene.cue.is_empty() {
             return Err("the scene has no weights and no cues".to_owned());
         }
-        if w.total() > 0 && (scene.beat_ms == 0 || scene.radius < 0) {
+        if w.total() > 0
+            && (scene.beat_ms == 0 || scene.radius < 0 || scene.radius_z.is_some_and(|r| r < 0))
+        {
             return Err("with weights beat_ms must be above 0 and radius not below 0".to_owned());
         }
         if w.say > 0 && scene.say.is_empty() {

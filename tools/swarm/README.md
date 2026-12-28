@@ -22,7 +22,7 @@ swarm run --welt <fixture.json> --bots 50 --verhalten platz --port 4011
 
 ## Scene file
 Behaviour lives only there. `region`, `x`, `y`, `z` name the centre. Two things may stand in it, alone or together:
-- **Beat:** `radius`, `beat_ms`, `[weights]` (`stand`, `walk`, `sit`, `say`, `emote`; relative), `say` (lines), `emotes` (codes).
+- **Beat:** `radius` (and `radius_z`, the same along z, `radius` unless set), `beat_ms`, `[weights]` (`stand`, `walk`, `sit`, `say`, `emote`; relative), `say` (lines), `emotes` (codes).
 - **Cues:** `[[cue]]` entries with `at` (seconds after the start), `each` (bot *n* is `each * n` later), `who` (bot numbers) or `every`/`from`, and one of `emote`, `say` (lines; with `who`, the *k*-th line goes to the *k*-th of `who`), `sit`, `stand`. `start` is `"ready"` (the line `bereit`) or `"first_emote"` (the first `0x3091` a bot receives); `face_step` makes a bot take one step towards the centre once it is in the world, from where the world file's `steht` put it.
 
 Bot *n* is the *n*-th account (from 0) in name order. When every bot is in the world, or has given up, the program prints `bereit <bots in the world>`.

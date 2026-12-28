@@ -187,6 +187,7 @@ fn run(options: Options) {
     let stats = Arc::new(Stats::default());
     let options = Arc::new(options);
     let bots = options.accounts.len();
+    println!("scene {}: {bots} bots", options.scene.name);
     let until = Instant::now() + options.pause * bots as u32 + options.hold;
     let started = Instant::now();
     let report = {
@@ -204,12 +205,13 @@ fn run(options: Options) {
         })
     };
     let mut threads = Vec::new();
+    let pause = options.pause;
     for number in 0..bots {
         let (stats, options) = (Arc::clone(&stats), Arc::clone(&options));
         threads.push(std::thread::spawn(move || {
             run_bot(number, &options, &stats, until)
         }));
-        std::thread::sleep(options.pause);
+        std::thread::sleep(pause);
     }
     for thread in threads {
         let _ = thread.join();
