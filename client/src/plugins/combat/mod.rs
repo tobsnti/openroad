@@ -12,6 +12,7 @@
 use bevy::prelude::*;
 
 pub mod action_slot;
+mod afterimage;
 mod hit_effects;
 mod hit_sounds;
 mod leap;
@@ -61,6 +62,8 @@ pub struct PickupOrder(pub Entity);
 #[derive(Message)]
 pub struct AttackSwing {
     pub owner: Entity,
+    /// Ref id of the skill the blow is. Until its echo the predicted one has none.
+    pub skill: Option<u32>,
     pub popups: Vec<QueuedPopup>,
     /// Whether to actually (re)start the attack clip.
     ///
@@ -70,6 +73,18 @@ pub struct AttackSwing {
     /// need timing, so the swing is delivered either way — the animation layer
     /// reads the keytimes off the clip already playing instead of a fresh one.
     pub replay_clip: bool,
+    /// Whether it waited behind a cast (`PendingSwings`). Who is on the way by then
+    /// does not strike any more, and only the numbers of the blow are left.
+    pub waited: bool,
+}
+
+/// A blow has the body `wrapper`: its clip began, or the one that the click began has
+/// got the name of its skill.
+#[derive(Message)]
+pub struct AttackSwingStarted {
+    pub owner: Entity,
+    pub wrapper: Entity,
+    pub skill: Option<u32>,
 }
 
 /// The local player's own attack just landed, carrying how many damage
@@ -241,8 +256,14 @@ pub struct Dying {
 impl Dying {
     /// A fresh corpse, lingering for [`CORPSE_LINGER_SECS`].
     pub fn lingering() -> Self {
+        Self::for_at_least(0.0)
+    }
+
+    /// A fresh corpse whose fall takes `secs`.
+    pub fn for_at_least(secs: f32) -> Self {
+        let secs = secs.max(CORPSE_LINGER_SECS);
         Dying {
-            timer: Timer::from_seconds(CORPSE_LINGER_SECS, TimerMode::Once),
+            timer: Timer::from_seconds(secs, TimerMode::Once),
         }
     }
 }
@@ -327,13 +348,14 @@ pub struct CombatPlugin;
 
 impl Plugin for CombatPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(orbs::OrbsPlugin)
+        app.add_plugins((orbs::OrbsPlugin, afterimage::plugin))
             .init_resource::<ActiveAttack>()
             .init_resource::<action_slot::ActionSlot>()
             .add_message::<action_slot::ActionRefused>()
             .add_message::<AttackOrder>()
             .add_message::<PickupOrder>()
             .add_message::<AttackSwing>()
+            .add_message::<AttackSwingStarted>()
             .add_message::<LocalAttackLanded>()
             .add_message::<DamagePopup>()
             .add_message::<EntityDied>()
@@ -464,8 +486,10 @@ fn send_attack_request(
         ) {
             swings.write(AttackSwing {
                 owner: player,
+                skill: None,
                 popups: Vec::new(),
                 replay_clip: true,
+                waited: false,
             });
             predicted.record_auto_attack(time.elapsed_secs_f64());
         }
@@ -997,10 +1021,10 @@ fn on_object_action_update(
                         instance: Some(*instance),
                     };
                     // Queued rather than presented outright, so it cannot cut
-                    // a clip still playing on this body (the server restarts
+                    // a cast still playing on this body (the server restarts
                     // its auto-attack loop while a chain clip is still
                     // running). `advance_pending_swings` releases it as soon
-                    // as the body is free; a standalone cast on an idle body
+                    // as that is over; a standalone cast on an idle body
                     // goes out on the next frame.
                     if let Some(swing) =
                         pending_swings.offer(PendingSwing::Skill(Box::new(swing)), now)
@@ -1041,8 +1065,10 @@ fn on_object_action_update(
                     && predicted.claim_auto_attack_echo(time.elapsed_secs_f64());
                 let attack = AttackSwing {
                     owner,
+                    skill: Some(*skill_id),
                     popups: queued,
                     replay_clip: !echo,
+                    waited: false,
                 };
                 // Through the same per-caster gate as skill segments. The
                 // server restarts its auto-attack loop the instant a chain

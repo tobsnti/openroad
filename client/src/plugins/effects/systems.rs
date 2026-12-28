@@ -374,6 +374,7 @@ pub fn emit_particles(
             // hole + duplicate in the phase comb reads as a strong
             // once-per-loop pulse (probe: aggregate alpha swung 2.2..3.8).
             let initial_age = (node.age - frame as f32 / EFFECT_FPS).max(0.0);
+            let born = params.assets.birth_frame(initial_age);
             for (slot, &template) in templates.iter().enumerate() {
                 let spawns = emission_spawns(&emit, frame, max_alive, &mut emitter.acc[slot]);
                 for _ in 0..spawns {
@@ -440,6 +441,7 @@ pub fn emit_particles(
                             node.root,
                             transform,
                             initial_age,
+                            born,
                         )
                     });
                     if !reused {
@@ -1395,6 +1397,7 @@ mod tests {
         }
 
         let asset = JMXVEFF {
+            draw_slots: crate::assets::efp::draw_order::draw_slots(&parsed),
             effect: parsed,
             textures: Default::default(),
             meshes: Default::default(),
@@ -1877,6 +1880,7 @@ mod tests {
             &node,
             &JMXVEFF {
                 effect: EfStoredEffect::default(),
+                draw_slots: Vec::new(),
                 textures: Default::default(),
                 meshes: Default::default(),
                 animations: Default::default(),
@@ -1889,6 +1893,7 @@ mod tests {
                 root_scale: 1.0,
                 ..Default::default()
             },
+            draw_slots: Vec::new(),
             textures: Default::default(),
             meshes: Default::default(),
             animations: Default::default(),
@@ -1913,6 +1918,7 @@ mod tests {
                     handle,
                     node: 0,
                     age: 0.0, // frame 0: each command executes exactly once
+                    born: 0,
                     lifespan: Lifespan::Once(1.0),
                     root: wrapper,
                 },

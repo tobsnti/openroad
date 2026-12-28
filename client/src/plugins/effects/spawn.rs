@@ -95,6 +95,15 @@ pub struct EffectSpawnAssets<'w> {
     pub additive_intensity: Res<'w, crate::plugins::effects::EffectAdditiveIntensity>,
     pub ldr_additive: Res<'w, crate::plugins::effects::EffectLdrAdditive>,
     pub soft_fade: Res<'w, crate::plugins::effects::EffectSoftFade>,
+    pub time: Res<'w, Time>,
+}
+
+impl EffectSpawnAssets<'_> {
+    /// The effect frame a node that is already `age` seconds old was born on.
+    pub fn birth_frame(&self, age: f32) -> u32 {
+        let born = self.time.elapsed_secs_f64() - f64::from(age);
+        (born * f64::from(EFFECT_FPS)).round() as u32
+    }
 }
 
 pub trait EffectCommandsExt {
@@ -279,20 +288,6 @@ pub fn emit_params(node: &EfStoredObject) -> Option<EmitParams> {
             EffectCommand::StaticEmit(emit) => Some(emit.into()),
             _ => None,
         })
-}
-
-/// Render shape/resource of a node, falling back to its Shape controller.
-pub fn effective_shape(node: &EfStoredObject) -> (RenderShape, &EeResource) {
-    if node.render_shape != RenderShape::None {
-        return (node.render_shape, &node.resource);
-    }
-    node.controllers
-        .iter()
-        .find_map(|c| match c {
-            EfController::Shape { shape, resource } => Some((*shape, resource)),
-            _ => None,
-        })
-        .unwrap_or((RenderShape::None, &node.resource))
 }
 
 /// The node's program length in effect frames as authored by its baked
@@ -506,6 +501,7 @@ pub fn spawn_node_tree(
             handle: handle.clone(),
             node: node_idx,
             age: initial_age,
+            born: assets.birth_frame(initial_age),
             lifespan: lifespan_of(node, is_particle, is_emitter, one_shot),
             root,
         },
@@ -543,7 +539,7 @@ pub fn spawn_node_tree(
     }
     let entity = entity.id();
 
-    let (shape, resource) = effective_shape(node);
+    let (shape, resource) = node.shape();
     let texture = resource
         .texture_paths()
         .next()
@@ -626,7 +622,11 @@ pub fn spawn_node_tree(
             ));
         } else {
             commands.entity(entity).insert((
-                EffectInstanced { mesh, material },
+                EffectInstanced {
+                    mesh,
+                    material,
+                    slot: effect.draw_slots[node_idx],
+                },
                 MeshTag::new(0xFFFFFFFF),
                 visual,
             ));
@@ -678,6 +678,7 @@ pub fn reset_pooled_particle(
     root: Entity,
     transform: Transform,
     initial_age: f32,
+    born: u32,
 ) -> bool {
     let Ok(mut ec) = commands.get_entity(entity) else {
         return false;
@@ -688,6 +689,7 @@ pub fn reset_pooled_particle(
             handle: handle.clone(),
             node: node_idx,
             age: initial_age,
+            born,
             // pooled re-arms are always emitted leaf particles — `Once`
             // either way, so the one-shot flag is moot here
             lifespan: lifespan_of(node, true, false, false),

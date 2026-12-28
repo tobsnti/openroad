@@ -54,8 +54,15 @@ pub enum Value {
     HealMp,
     /// How many percent less MP its skills cost.
     MpSaved,
+    /// By how much the chance of an elixir is better, in a hundred.
+    Luck,
+    /// The percent of its hits on what is no character that its defense does nothing against.
+    Pierce,
     /// The gold of a monster that falls for it.
     Gold,
+    /// How many percent of the usual chance its kills have to give points for a berserk, 0
+    /// where nothing says so.
+    Berserk,
     /// The share of its damage that each hit of the character and each hit on it has,
     /// which counts last.
     Dealt,
@@ -108,10 +115,11 @@ enum Kind {
 /// that adds to [F OpenVSRO, e404152d5]. `'br'` and `'odar'` are not among them,
 /// since their first argument tells which hits their second one is for
 /// ([`Boosts::of`]).
-const KEYS: [(&str, usize, Value, Kind); 25] = [
+const KEYS: [(&str, usize, Value, Kind); 28] = [
     ("apau", 0, Value::PhyAttack, Kind::Fixed),
     ("apau", 1, Value::MagAttack, Kind::Fixed),
     ("dcmp", 0, Value::MpSaved, Kind::Fixed),
+    ("dcri", 0, Value::IgnoreCritical, Kind::Fixed),
     ("defp", 0, Value::PhyDefense, Kind::Fixed),
     ("defp", 1, Value::MagDefense, Kind::Fixed),
     ("dru", 0, Value::PhyDamage, Kind::Fixed),
@@ -124,7 +132,9 @@ const KEYS: [(&str, usize, Value, Kind); 25] = [
     ("hr", 0, Value::Hit, Kind::Fixed),
     ("hr", 1, Value::Hit, Kind::Percent),
     ("hst2", 0, Value::Speed, Kind::Percent),
+    ("hst3", 0, Value::Speed, Kind::Percent),
     ("hste", 0, Value::Speed, Kind::Percent),
+    ("hwir", 0, Value::Berserk, Kind::Fixed),
     ("inti", 0, Value::Intellect, Kind::Fixed),
     ("irgc", 0, Value::HpRegen, Kind::Percent),
     ("irgc", 1, Value::MpRegen, Kind::Percent),
@@ -142,7 +152,8 @@ const LESS: [(&str, Value); 2] = [("terd", Value::Parry), ("thrd", Value::Hit)];
 
 /// The blue values of worn items that boost a value, by the tags of their rows, and how
 /// [F OpenVSRO, e404152d5]. STR, INT, HP and MP were captured so [V capture, peer vSRO].
-const BLUE: [(&str, Value, Kind); 11] = [
+/// Those that only a costume has come last.
+const BLUE: [(&str, Value, Kind); 23] = [
     ("bri", Value::PhyBlock, Kind::Fixed),
     ("bri", Value::MagBlock, Kind::Fixed),
     ("cri", Value::Critical, Kind::Fixed),
@@ -154,7 +165,23 @@ const BLUE: [(&str, Value, Kind); 11] = [
     ("int", Value::Intellect, Kind::Fixed),
     ("mp", Value::MaxMp, Kind::Fixed),
     ("str", Value::Strength, Kind::Fixed),
+    ("drua", Value::PhyDamage, Kind::Fixed),
+    ("drua", Value::MagDamage, Kind::Fixed),
+    ("era", Value::Parry, Kind::Percent),
+    ("hpa", Value::MaxHp, Kind::Fixed),
+    ("hprg", Value::HpRegen, Kind::Percent),
+    ("hra", Value::Hit, Kind::Percent),
+    ("inta", Value::Intellect, Kind::Fixed),
+    ("luca", Value::Luck, Kind::Fixed),
+    ("mdia", Value::Pierce, Kind::Fixed),
+    ("mpa", Value::MaxMp, Kind::Fixed),
+    ("mprg", Value::MpRegen, Kind::Percent),
+    ("stra", Value::Strength, Kind::Fixed),
 ];
+
+/// The blue value of a costume by which each hit on its wearer loses so many percent of its
+/// damage [F OpenVSRO, e404152d5].
+const ABSORBS: &str = "dara";
 
 /// The states that a blue value of a worn item is against, by the tag of its row
 /// [F OpenVSRO, e404152d5]. Those of states that nothing brings here are not among them.
@@ -183,6 +210,11 @@ impl Boosts {
         }
         for (key, value) in LESS {
             boosts.add(value, Kind::Fixed, -arg(key, 0) as f32);
+        }
+        // An attack's own 'cr' is for its hits alone.
+        if row.activity() == 0 {
+            boosts.add(Value::Critical, Kind::Fixed, arg("cr", 0) as f32);
+            boosts.add(Value::Critical, Kind::Percent, arg("cr", 1) as f32);
         }
         for (at, (bit, block)) in HITS.into_iter().enumerate() {
             if arg("br", 0) & bit != 0 {
@@ -215,6 +247,9 @@ impl Boosts {
         }
         for (_, state) in RESISTS.into_iter().filter(|(tag, _)| row.is(tag)) {
             boosts.resists[state as usize] = u32::from(amount);
+        }
+        if row.is(ABSORBS) {
+            boosts.spared = [f32::from(amount); 2];
         }
         boosts
     }

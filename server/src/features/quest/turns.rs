@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use super::journal::open;
-use crate::quests::Goal;
+use crate::quests::{Goal, Quest, Text};
 use crate::registrar::Registrar;
 use crate::world::World;
 
@@ -41,7 +41,9 @@ pub(super) fn in_turn(
     let mut hunters = BTreeMap::<u32, Vec<u32>>::new();
     for uid in together {
         for (quest, _) in open(world, uid).filter(|(_, goal)| asks(goal)) {
-            hunters.entry(quest.id).or_default().push(uid);
+            if suits(world, killer, quest) {
+                hunters.entry(quest.id).or_default().push(uid);
+            }
         }
     }
     for (quest, hunters) in &mut hunters {
@@ -50,6 +52,13 @@ pub(super) fn in_turn(
         hunters.sort_by_key(|uid| turns?.iter().position(|turn| turn == uid));
     }
     hunters
+}
+
+/// Whether the character `uid` hunts in the company that `quest` asks for, which can be
+/// a party that shares its EXP and its items ([`Text::Alone`]).
+pub(super) fn suits(world: &World, uid: u32, quest: &Quest) -> bool {
+    let company = || world.hunters(uid).len() > 1 && world.sharers(uid).len() > 1;
+    quest.text(Text::Alone).is_empty() || company()
 }
 
 /// The character `uid` had its turn with the quest `quest`.

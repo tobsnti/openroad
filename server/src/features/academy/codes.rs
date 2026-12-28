@@ -10,6 +10,8 @@ pub(super) const APPLIES_ALREADY: u16 = 2;
 pub(super) const INVALID_TARGET: u16 = 3;
 /// The character has not selected that NPC, or it keeps no warehouse, or is not near.
 pub(super) const WRONG_NPC: u16 = 3;
+/// The leader does not graduate, and an apprentice has one of five opinions.
+pub(super) const LEADER_OR_NO_OPINION: u16 = 5;
 /// The target has an occupation: a trade, a stall, an NPC. The client has no text for
 /// it, nor for the next but two.
 pub(super) const TARGET_BUSY: u16 = 0x6806;
@@ -32,6 +34,8 @@ pub(super) const NO_SUCH_MEMBER: u16 = 0x6815;
 /// Only the leader may, or only the others.
 pub(super) const NOT_FOR_THIS_ROLE: u16 = 0x6816;
 pub(super) const INVALID_NOTICE: u16 = 0x6817;
+/// An apprentice graduates from level 40 on, and a guardian from 60 on.
+pub(super) const TOO_LOW_TO_GRADUATE: u16 = 0x681A;
 /// The target left an academy a day ago or less, or three as a guardian.
 pub(super) const LEFT_LATELY: u16 = 0x681E;
 /// The leader expelled an apprentice less than a day ago.
@@ -40,6 +44,8 @@ pub(super) const EXPELLED_LATELY: u16 = 0x681F;
 pub(super) const TOO_NEW_TO_EXPEL: u16 = 0x6820;
 /// Who wants to leave came less than a day ago.
 pub(super) const TOO_NEW_TO_LEAVE: u16 = 0x6821;
+/// The leader has nobody graduate who has just the level for it.
+pub(super) const MAY_DECIDE_ITSELF: u16 = 0x6822;
 /// Who puts up an entry wears the suit of a job.
 pub(super) const WEARS_A_SUIT: u16 = 0x6823;
 /// Who puts up, changes or takes down an entry is in no academy.

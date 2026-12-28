@@ -25,6 +25,7 @@ use bevy::text::LineHeight;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::ingame::TeleportRequest;
+use packets::agent::job::JOB_REWARD_TAKE;
 use packets::agent::quest::{TalkMenu, TalkMenuAnswer, TALK_FIRST_ENTRY};
 
 use crate::assets::resinfo::interface_text::font_index_px;
@@ -35,16 +36,17 @@ use crate::plugins::cursor::interactions::npcs::{request_talk, TalkOption};
 use crate::plugins::hud::game_window;
 use crate::plugins::hud::npc_dialog::academy::{self, FoundAcademy};
 use crate::plugins::hud::npc_dialog::guild::GuildLine;
-use crate::plugins::hud::npc_dialog::job::{guild_of, JobLine};
+use crate::plugins::hud::npc_dialog::job::{guild_of, reward_text, JobLine};
 use crate::plugins::hud::npc_dialog::model::{
-    end_talk, DialogPage, NpcDialogState, OpenStorage, OpenStore, CONSIGNMENT, GUILD, ROBBED_GOODS,
-    TALK, TRADE,
+    end_talk, DialogPage, NpcDialogState, OpenStorage, OpenStore, CONSIGNMENT, GUILD, MAGIC_OPTION,
+    ROBBED_GOODS, TALK, TRADE,
 };
 use crate::plugins::hud::npc_dialog::trade_info::{self, OpenTradeInfo};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::quest_reward::QuestRewardState;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::scroll_bar::spawn_scroll_list;
+use crate::plugins::hud::skill_window::withdrawal::Withdrawal;
 use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::hud::window_positions::Stand;
 use crate::plugins::net::academy::AcademyRoster;
@@ -212,11 +214,12 @@ pub fn sync_dialog_window(
         .unwrap_or("");
     // A key without a text is shown, so that a gap in the data is seen.
     let speech_text = match page {
-        DialogPage::Options | DialogPage::Teleport => greeting_text,
+        DialogPage::Options | DialogPage::Teleport => greeting_text.to_owned(),
         DialogPage::Menu(menu) => {
             let key = said(menu);
-            speech.get(key).unwrap_or(key)
+            speech.get(key).unwrap_or(key).to_owned()
         }
+        DialogPage::Reward(gold) => reward_text(*gold, &vitals.name, ui_strings),
     }
     .replace("\\n", "\n");
 
@@ -366,6 +369,14 @@ pub fn sync_dialog_window(
                             let (key, fallback) = academy::LABEL;
                             lines.push((ui(key, fallback), DialogAction::Academy, true));
                         }
+                        if offers.contains(&MAGIC_OPTION) {
+                            let (key, fallback) = (
+                                "UIIT_STT_AVATAR_MAGICOPTION_ENCHANT_MAGIC_PARAM",
+                                "Grant magic option on avatar item",
+                            );
+                            let action = DialogAction::Option(TalkOption::MagicOption);
+                            lines.push((ui(key, fallback), action, true));
+                        }
                         if offers.contains(&CONSIGNMENT) {
                             let label = speech
                                 .get("SN_NPC_OPEN_MARKET_START")
@@ -396,6 +407,12 @@ pub fn sync_dialog_window(
                             let label = label.unwrap_or_else(|| ui(key, fallback));
                             lines.push((label, DialogAction::Answer(answer), true));
                         }
+                    }
+                    DialogPage::Reward(0) => {}
+                    DialogPage::Reward(_) => {
+                        let line = JobLine::Reward(JOB_REWARD_TAKE);
+                        let (key, fallback) = line.label();
+                        lines.push((ui(&key, &fallback), DialogAction::Job(line), true));
                     }
                 }
                 if !matches!(page, DialogPage::Menu(_)) {
@@ -566,6 +583,11 @@ fn on_dialog_line(
                 request_talk(&out, id.0, CONSIGNMENT);
             }
         }
+        DialogAction::Option(TalkOption::MagicOption) => {
+            if let Ok(id) = ids.get(npc) {
+                request_talk(&out, id.0, MAGIC_OPTION);
+            }
+        }
         DialogAction::Guild(line) => {
             guild.write(line);
         }
@@ -599,7 +621,9 @@ pub fn hide_dialog_while_store_open(
     storage: Res<crate::plugins::hud::storage::model::StorageState>,
     guild_storage: Res<crate::plugins::hud::guild_storage::model::GuildStorageState>,
     consignment: Res<crate::plugins::hud::consignment::model::Consignment>,
+    grants: Query<(), With<crate::plugins::hud::alchemy::grant::GrantWindow>>,
     reward: Res<QuestRewardState>,
+    withdrawal: Res<Withdrawal>,
     dialog: Res<NpcDialogState>,
     mut dialogs: Query<&mut Visibility, With<NpcDialogRoot>>,
 ) {
@@ -620,7 +644,9 @@ pub fn hide_dialog_while_store_open(
             .as_ref()
             .is_some_and(|s| open_npc == Some(s.npc))
         || (consignment.npc.is_some() && consignment.npc == open_npc)
-        || reward.quest.is_some();
+        || !grants.is_empty()
+        || reward.quest.is_some()
+        || withdrawal.is_in_talk();
     let wanted = if hide {
         Visibility::Hidden
     } else {
@@ -774,6 +800,7 @@ mod test {
     fn a_trader_reads_how_many_safe_trades_it_began() {
         let mut app = hud_app();
         let npc = app.world_mut().spawn(NetworkId(7)).id();
+        app.insert_resource(SelectedEntity(Some(npc)));
         let mut notes = |offers| {
             let world = app.world_mut();
             world.resource_mut::<OwnTrade>().safe_trades = Some((3, 8));
@@ -792,19 +819,40 @@ mod test {
         assert!(notes(vec![TALK]).is_empty());
     }
 
+    /// The lines to click, and what they read.
+    fn lines(app: &mut App) -> (Vec<Entity>, Vec<String>) {
+        let world = app.world_mut();
+        let mut boxes = world.query_filtered::<&Children, With<NpcSpeechScroll>>();
+        let mut texts = world.query_filtered::<&Text, With<DialogLine>>();
+        let children = boxes.single(world).expect("one window").iter();
+        let lines =
+            children.filter_map(|line| Some((line, texts.get(world, line).ok()?.0.clone())));
+        lines.unzip()
+    }
+
+    #[test]
+    fn a_guild_that_owes_nothing_has_no_line_to_take_it() {
+        let mut app = hud_app();
+        let npc = app.world_mut().spawn(NetworkId(7)).id();
+        app.world_mut().insert_resource(SelectedEntity(Some(npc)));
+        let mut listed = |gold| {
+            app.world_mut().insert_resource(NpcDialogState::Open {
+                npc,
+                page: DialogPage::Reward(gold),
+                offers: Vec::new(),
+            });
+            app.update();
+            lines(&mut app).1
+        };
+        let take = "1. Collect this week's outcome";
+        assert_eq!(listed(1_234), [take, "2. End conversation."]);
+        assert_eq!(listed(0), ["1. End conversation."]);
+    }
+
     /// The places are lines of the window the NPC talks in, and one of them asks the
     /// server for the way there.
     #[test]
     fn a_teleporter_lists_where_it_leads() {
-        fn lines(app: &mut App) -> (Vec<Entity>, Vec<String>) {
-            let world = app.world_mut();
-            let mut boxes = world.query_filtered::<&Children, With<NpcSpeechScroll>>();
-            let mut texts = world.query_filtered::<&Text, With<DialogLine>>();
-            let children = boxes.single(world).expect("one window").iter();
-            let lines =
-                children.filter_map(|line| Some((line, texts.get(world, line).ok()?.0.clone())));
-            lines.unzip()
-        }
         let teleporter = |id, name, owner| {
             format!("1\t{id}\t{name}\t{owner}\tSN_ZONE\t25000\t0\t0\t0\t0\t0\t0\t1\n")
         };

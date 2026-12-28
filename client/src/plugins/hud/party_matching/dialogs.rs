@@ -34,7 +34,7 @@ use bevy::ui_widgets::{Activate, Button, TextInput};
 
 use packets::agent::party::{
     PartyMatchCreationRequest, PartyMatchEditedRequest, PartyMatchJoinResponse, PartySetup,
-    PARTY_PURPOSE_HUNTING, PARTY_PURPOSE_THIEF, PARTY_PURPOSE_TRADER,
+    PARTY_PURPOSE_HUNTING, PARTY_PURPOSE_QUEST, PARTY_PURPOSE_THIEF, PARTY_PURPOSE_TRADER,
 };
 
 use crate::assets::resinfo::interface_text::font_index_px;
@@ -48,10 +48,11 @@ use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{modal_plate_node, modal_scrim_node, spawn_modal_frame};
 use crate::plugins::hud::party::model::effective_setup;
 use crate::plugins::hud::party::ui::PartyWindowRequest;
-use crate::plugins::hud::party_matching::model::{MatchDialog, PartyMatchState};
+use crate::plugins::hud::party_matching::model::{MatchDialog, PartyMatchState, NO_TITLE};
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::unavailable::Unavailable;
-use crate::plugins::net::party::{PartyCreateSetup, PartyRoster};
+use crate::plugins::net::party::{report_of, PartyCreateSetup, PartyRoster};
 use crate::plugins::textdata::{ClientMasteryData, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::{ImageButtonStyle, TargetColor};
 
@@ -437,6 +438,23 @@ fn sharing_labels(setup: u8) -> [(&'static str, &'static str); 2] {
     ]
 }
 
+/// The title a new entry starts with, by its purpose. The numbers of the keys do not follow the
+/// order of the purposes [F OpenVSRO, e404152d5: CIFPartyMatchRegister::OnPurposeChanged]. The
+/// English is ours, for where no textdata is loaded.
+fn default_title(purpose: u8, ui_strings: &ClientUiStrings) -> String {
+    let (key, english) = match purpose {
+        PARTY_PURPOSE_HUNTING => ("UIIT_MSG_PARTYMATCH_RECORD_DEFAULT1", "Let's go hunting!"),
+        PARTY_PURPOSE_TRADER => (
+            "UIIT_MSG_PARTYMATCH_RECORD_DEFAULT2",
+            "Let's trade together!",
+        ),
+        PARTY_PURPOSE_QUEST => ("UIIT_MSG_PARTYMATCH_RECORD_DEFAULT3", "Let's do quests!"),
+        PARTY_PURPOSE_THIEF => ("UIIT_MSG_PARTYMATCH_RECORD_DEFAULT4", "Thieves, unite!"),
+        _ => return String::new(),
+    };
+    ui_strings.get_message_or(key, english)
+}
+
 fn build_register(
     plate: &mut RelatedSpawnerCommands<ChildOf>,
     asset_server: &AssetServer,
@@ -577,6 +595,12 @@ fn build_register(
         8.0,
         s,
     );
+    // A new entry starts with the title of its purpose, a change with the entry's own.
+    let title = if editing {
+        state.form.title.clone()
+    } else {
+        default_title(state.form.purpose, ui_strings)
+    };
     // A real input, not a readout. This was a plain `Text`, so the party title
     // could never be typed — which also made the Change-entry flow untestable,
     // since there was nothing to edit. The component set is the one
@@ -595,7 +619,7 @@ fn build_register(
         EditableText {
             visible_lines: Some(1.0),
             allow_newlines: false,
-            ..EditableText::new(state.form.title.clone())
+            ..EditableText::new(title)
         },
         text_font(fonts, s),
         LineHeight::Px(text_px(font_index_px(0), s)),
@@ -1145,6 +1169,7 @@ fn on_dialog_button(
     title: Query<&EditableText, With<PartyTitleInput>>,
     tables: Res<Tables>,
     mut unavailable: MessageWriter<Unavailable>,
+    mut log: Option<ResMut<SystemMessageLog>>,
 ) {
     let ui_strings = &tables.ui_strings;
     let Ok(button) = buttons.get(activate.entity) else {
@@ -1167,6 +1192,11 @@ fn on_dialog_button(
                 }
             }
             let form = state.form.clone();
+            // The dialog stays up, as in the original, and nothing goes out.
+            if form.title.is_empty() {
+                report_of(&mut log, Some(ui_strings), NO_TITLE, &[]);
+                return;
+            }
             let setup = effective_setup(
                 roster.as_deref(),
                 pending.map(|pending| pending.0).unwrap_or_default(),
@@ -1225,7 +1255,54 @@ fn on_dialog_button(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::net::connection::{AgentConnection, SilkroadConnection};
+    use crate::net::out::queued;
     use packets::agent::party::{PartyData, PartyMemberCore, PartyMemberMask};
+
+    /// The numbers of the keys do not follow the order of the purposes.
+    #[test]
+    fn each_purpose_starts_with_its_own_title() {
+        let strings = ClientUiStrings::from_rows(&[
+            ("UIIT_MSG_PARTYMATCH_RECORD_DEFAULT1", "one"),
+            ("UIIT_MSG_PARTYMATCH_RECORD_DEFAULT2", "two"),
+            ("UIIT_MSG_PARTYMATCH_RECORD_DEFAULT3", "three"),
+            ("UIIT_MSG_PARTYMATCH_RECORD_DEFAULT4", "four"),
+        ]);
+        let purposes = [
+            PARTY_PURPOSE_HUNTING,
+            PARTY_PURPOSE_TRADER,
+            PARTY_PURPOSE_QUEST,
+            PARTY_PURPOSE_THIEF,
+        ];
+        let titles = purposes.map(|purpose| default_title(purpose, &strings));
+        assert_eq!(titles, ["one", "two", "three", "four"]);
+    }
+
+    /// A party without a title is not put up: the player is told, and nothing goes out.
+    #[test]
+    fn a_party_without_a_title_is_not_put_up() {
+        let pressed = |typed: &str| {
+            let mut app = App::new();
+            app.init_resource::<PartyMatchState>()
+                .init_resource::<SystemMessageLog>()
+                .init_resource::<Tables>()
+                .add_message::<Unavailable>();
+            let (connection, _peer) = SilkroadConnection::loopback();
+            app.world_mut().spawn((connection, AgentConnection));
+            let field = (PartyTitleInput, EditableText::new(typed));
+            app.world_mut().spawn(field);
+            let ok = app
+                .world_mut()
+                .spawn(DialogButton::RegisterOk)
+                .observe(on_dialog_button)
+                .id();
+            app.world_mut().trigger(Activate { entity: ok });
+            let told = app.world().resource::<SystemMessageLog>().len();
+            (queued::<AgentConnection>(app.world_mut()).len(), told)
+        };
+        assert_eq!(pressed(" "), (0, 1));
+        assert_eq!(pressed("Hunt"), (1, 0));
+    }
 
     fn roster_with(setup: u8) -> PartyRoster {
         let mut roster = PartyRoster::default();

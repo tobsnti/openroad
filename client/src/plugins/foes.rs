@@ -16,7 +16,7 @@ use crate::plugins::net::entities::NetworkEntities;
 use crate::plugins::player::Player;
 
 /// The job whose suit a character wears. Who wears none has no such component. That of a
-/// pet is what its owner wore when it came into view.
+/// pet is what its owner wears (0x30CA).
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WornSuit(pub Job);
 

@@ -39,7 +39,8 @@ use bevy::text::EditableText;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::party::{
-    PartyMatchDeleteRequest, PartyMatchJoinRequest, PartyMatchListRequest, PartySetup,
+    PartyMatchDeleteRequest, PartyMatchJoinRequest, PartyMatchJoinResponse, PartyMatchListRequest,
+    PartySetup,
 };
 
 use crate::assets::FontAssets;
@@ -56,12 +57,12 @@ use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::chat::ui::ChatInputBox;
 use crate::plugins::hud::party_matching::dialogs::{AUTO_MATCH, PROGRESS_TIMEOUT_SECS};
 use crate::plugins::hud::party_matching::model::{
-    MatchDialog, MatchSort, PartyMatchState, ReloadMatchList, MATCH_ROWS,
+    member_of_other_party, MatchDialog, MatchSort, PartyMatchState, ReloadMatchList, IN_PARTY,
+    MATCH_ROWS, NO_REPLY,
 };
 use crate::plugins::hud::scale::hud_scale;
-use crate::plugins::hud::system_message::model::{
-    SystemMessageClass, SystemMessageLine, SystemMessageLog,
-};
+use crate::plugins::hud::system_message::model::SystemMessageLog;
+use crate::plugins::net::party::{report_of, PartyRoster};
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -938,6 +939,7 @@ fn on_page_step(
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn on_action_button(
     activate: On<Activate>,
     actions: Query<&MatchAction>,
@@ -946,6 +948,9 @@ fn on_action_button(
     mut focus: ResMut<InputFocus>,
     mut chat: ResMut<ChatState>,
     mut input: Query<(Entity, &mut EditableText), With<ChatInputBox>>,
+    roster: Option<Res<PartyRoster>>,
+    mut log: Option<ResMut<SystemMessageLog>>,
+    tables: Option<Res<Tables>>,
 ) {
     let Ok(action) = actions.get(activate.entity) else {
         return;
@@ -982,7 +987,16 @@ fn on_action_button(
             }
         }
         MatchAction::AutoMatch => state.dialog = MatchDialog::Auto,
-        MatchAction::Register => state.dialog = MatchDialog::Register { editing: None },
+        // A member of somebody else's party has no entry to put up
+        // [F OpenVSRO, e404152d5: CIFPartyMatch::OnRegisterButton].
+        MatchAction::Register => {
+            if roster.as_deref().is_some_and(member_of_other_party) {
+                let strings = tables.as_deref().map(|tables| &tables.ui_strings);
+                report_of(&mut log, strings, IN_PARTY, &[]);
+            } else {
+                state.dialog = MatchDialog::Register { editing: None };
+            }
+        }
         MatchAction::Modify => {
             // Snapshot before writing: the form and the entry live in the same
             // resource, so the read has to finish before the write starts.
@@ -1076,19 +1090,38 @@ pub fn tick_join_progress(
     // this outcome, which is the tell that it gives up too.
     if expired {
         state.dialog = MatchDialog::None;
-        const NO_REPLY: &str = "The party did not answer your request.";
-        let text = ui_strings
-            .as_ref()
-            .map(|strings| strings.get_plain_or("UIIT_MSG_PARTYMATCH_JOIN_NOREPLY", NO_REPLY))
-            .unwrap_or_else(|| NO_REPLY.to_string());
-        match log.as_mut() {
-            Some(log) => log.push(SystemMessageLine {
-                class: Some(SystemMessageClass::Party),
-                text,
-            }),
-            None => info!("party match: {text}"),
-        }
+        report_of(&mut log, ui_strings, NO_REPLY, &[]);
     }
+}
+
+/// How long the leader has to answer who wants to join, in seconds, and what goes out then
+/// [F OpenVSRO, e404152d5: CIFPartyMatchReqJoin::OnTimer].
+const LEADER_TIMEOUT_SECS: f32 = 10.0;
+const NO_ANSWER: u8 = 2;
+
+/// A leader that does not answer in time says so by it, and the question is gone.
+pub fn let_request_pass(
+    time: Res<Time>,
+    out: NetOut,
+    mut state: ResMut<PartyMatchState>,
+    mut asked: Local<(u32, f32)>,
+) {
+    let MatchDialog::ReqJoin(notify) = &state.dialog else {
+        return;
+    };
+    if asked.0 != notify.request_id {
+        *asked = (notify.request_id, 0.0);
+    }
+    asked.1 += time.delta_secs();
+    if asked.1 < LEADER_TIMEOUT_SECS {
+        return;
+    }
+    out.send(PartyMatchJoinResponse {
+        request_id: notify.request_id,
+        join_id: notify.join_id,
+        accept: NO_ANSWER,
+    });
+    state.dialog = MatchDialog::None;
 }
 
 /// Re-read the current page when the server confirms a registration or an edit.
@@ -1111,8 +1144,13 @@ pub fn reload_match_list(
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use packets::agent::party::{PartyMatchJoinNotify, PartyMemberCore};
+
     use super::*;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
+    use crate::net::out::queued;
     use crate::plugins::hud::party::ui::PartyWindowRequest;
 
     /// The original reaches the Type icon and the member cap from the **same**
@@ -1231,6 +1269,41 @@ mod tests {
             panic!("the dialog changed identity");
         };
         assert!(elapsed >= 0.0, "the bar must still be driven");
+    }
+
+    /// The question is gone then, and answered once.
+    #[test]
+    fn a_leader_that_says_nothing_lets_the_request_pass() {
+        let mut app = App::new();
+        app.init_resource::<PartyMatchState>()
+            .init_resource::<Time>()
+            .add_systems(Update, let_request_pass);
+        let (connection, _peer) = SilkroadConnection::loopback();
+        app.world_mut().spawn((connection, AgentConnection));
+        let notify = PartyMatchJoinNotify {
+            request_id: 7,
+            join_id: 9,
+            match_number: 1,
+            mastery_primary: 0,
+            mastery_secondary: 0,
+            job: 4,
+            applicant: PartyMemberCore::default(),
+        };
+        let asked = MatchDialog::ReqJoin(Box::new(notify));
+        app.world_mut().resource_mut::<PartyMatchState>().dialog = asked.clone();
+        let mut wait = |seconds| {
+            let mut time = app.world_mut().resource_mut::<Time>();
+            time.advance_by(Duration::from_secs(seconds));
+            app.update();
+            let sent = queued::<AgentConnection>(app.world_mut()).len();
+            (
+                sent,
+                app.world().resource::<PartyMatchState>().dialog.clone(),
+            )
+        };
+        assert_eq!(wait(9), (0, asked));
+        assert_eq!(wait(1), (1, MatchDialog::None));
+        assert_eq!(wait(1), (1, MatchDialog::None));
     }
 
     /// A malformed configured colour falls back instead of failing, and the

@@ -50,7 +50,7 @@ fn step(world: &mut World) {
         pet.hgp = pet.hgp.saturating_sub(1);
         let left = pet.hgp;
         if left == 0 {
-            pet.hp = 0;
+            (pet.hp, pet.hurt_by) = (0, 0);
         } else if left % TENTH == TENTH - 1 {
             set(world, uid, left);
         }

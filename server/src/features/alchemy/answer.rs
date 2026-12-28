@@ -2,12 +2,10 @@
 //! that ran what changed in the bag.
 
 use packets::agent::alchemy::{AlchemyReinforceResponse, AlchemyStoneResponse};
-use packets::agent::inventory::{
-    InventoryItemUpdate, InventoryOperationResponse, InventoryOperationResult,
-};
 use packets::Packet;
 
 use super::Kind;
+use crate::features::inventory::api as inventory;
 use crate::held::held_item;
 use crate::store::Item;
 use crate::world::{SessionId, World};
@@ -77,26 +75,9 @@ pub(super) fn ran(
     }
 }
 
-/// The client is told what is `left` of a stack: its new count, or that its slot is
-/// empty now.
+/// The client is told what alchemy `left` of a stack.
 pub(super) fn tell_left(world: &mut World, session: SessionId, left: &Item) {
-    let Item { slot, count, .. } = *left;
-    let told = if count > 0 {
-        Packet::InventoryItemUpdate(InventoryItemUpdate {
-            slot,
-            mask: InventoryItemUpdate::QUANTITY,
-            quantity: Some(count),
-            ..InventoryItemUpdate::default()
-        })
-    } else {
-        let kind = BY_ALCHEMY;
-        Packet::InventoryOperationResponse(InventoryOperationResponse {
-            result: 1,
-            operation: Some(InventoryOperationResult::Removed { slot, kind }),
-            error: None,
-        })
-    };
-    world.send(session, told);
+    inventory::tell_left(world, session, left, BY_ALCHEMY);
 }
 
 /// Takes `count` pieces off the item `serial` in the bag; what is left of it.

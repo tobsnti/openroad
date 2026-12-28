@@ -19,7 +19,7 @@ use bevy::prelude::*;
 
 use super::character_info_ui::mock_sheet;
 use crate::plugins::hud::character_info::model::PlayerStats;
-use crate::plugins::hud::skill_window::model::SkillWindowState;
+use crate::plugins::hud::skill_window::model::{SkillPage, SkillWindowState};
 use crate::plugins::hud::skill_window::ui::{spawn_skill_window, update_skill_tooltip, SkillCell};
 use crate::plugins::hud::underbar::model::PlayerProgress;
 use crate::plugins::skills::book::SkillBook;
@@ -77,14 +77,16 @@ fn seed_mock_stats(mut stats: ResMut<PlayerStats>, mut book: ResMut<SkillBook>) 
 /// after it rather than with the seed. It opens on the tab of the skill.
 fn open_skill_window(
     mut state: ResMut<SkillWindowState>,
+    mut pages: Query<&mut SkillPage>,
     previewed: Res<PreviewedSkill>,
     tables: Res<Tables>,
 ) {
     state.open = true;
     let skill = tables.skill_data.get(&previewed.0);
-    if let Some((mastery, _)) = skill.and_then(|skill| skill.mastery_req()) {
-        state.top_tab = tables.mastery_data.get(mastery).map_or(0, |info| info.tab);
-        state.mastery = Some(mastery);
+    let mastery = skill.and_then(|skill| skill.mastery_req());
+    if let (Some((mastery, _)), Ok(mut page)) = (mastery, pages.single_mut()) {
+        page.top_tab = tables.mastery_data.get(mastery).map_or(0, |info| info.tab);
+        page.mastery = Some(mastery);
     }
 }
 

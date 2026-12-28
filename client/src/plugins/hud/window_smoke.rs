@@ -358,7 +358,7 @@ pub(crate) fn reached(server: &mut TcpStream, opcode: u16) -> Vec<Vec<u8>> {
 pub(crate) fn typing_app() -> App {
     use bevy::app::TaskPoolPlugin;
     use bevy::clipboard::ClipboardPlugin;
-    use bevy::input_focus::InputDispatchPlugin;
+    use bevy::input_focus::{InputDispatchPlugin, InputFocusVisible};
     use bevy::picking::events::{PointerRelease, PointerState};
     use bevy::text::{apply_text_edits, FontCx, LayoutCx};
     use bevy::time::TimePlugin;
@@ -380,6 +380,7 @@ pub(crate) fn typing_app() -> App {
     .add_message::<Ime>()
     .add_message::<PointerRelease>()
     .init_resource::<InputFocus>()
+    .init_resource::<InputFocusVisible>()
     .init_resource::<PointerState>()
     .init_resource::<UiScale>()
     .init_resource::<FontCx>()
@@ -527,9 +528,8 @@ fn misset_words(app: &mut App, roots: &[(String, i32)]) -> Vec<String> {
 /// show something while open, or the test opened nothing. All it shows must lie
 /// over what stands on the screen all the time, or that takes its clicks. And
 /// nothing in it may be [`deaf`], [push a picture in](squeezed_picture) or
-/// [stretch its ground](stretches_a_ground), but for the appraisal, whose ground
-/// is a `CIFStatic`. A question that Enter answers is one Escape takes back, or
-/// the key closes the window behind it.
+/// [stretch its ground](stretches_a_ground). A question that Enter answers is one
+/// Escape takes back, or the key closes the window behind it.
 fn open_and_close(window: &str, set_open: impl Fn(&mut World, bool)) {
     let mut app = hud_app();
     app.update();
@@ -556,7 +556,7 @@ fn open_and_close(window: &str, set_open: impl Fn(&mut World, bool)) {
     let deaf = deaf(&mut app);
     assert!(deaf.is_empty(), "`{window}` is deaf there: {deaf:?}");
     assert!(
-        window == "academy_appraisal" || !stretches_a_ground(&mut app),
+        !stretches_a_ground(&mut app),
         "`{window}` stretches the ground of a box"
     );
     assert_eq!(squeezed_picture(&mut app), None, "`{window}` pushes it in");
@@ -607,10 +607,8 @@ macro_rules! open_flag {
 // of `message_box.rs` do too (`ifmessagebox.txt`) and have tests of their own.
 open_flag! {
     academy: super::academy::AcademyWindowState,
-    academy_appraisal: super::academy_appraisal::AcademyAppraisalState,
     action: super::action::ActionWindowState,
     alchemy: super::alchemy::model::AlchemyState,
-    alchemy_grant: super::alchemy::grant::GrantState,
     appearance_change: super::appearance_change::AppearanceChangeState,
     auto_potion: super::autopotion::model::AutoPotionState,
     character_info: super::character_info::model::CharacterInfoState,
@@ -620,7 +618,6 @@ open_flag! {
     game_guide: super::game_guide::GameGuideWindowState,
     inventory: super::inventory::model::InventoryState,
     item_mall: super::item_mall::ItemMallState,
-    item_mall_shop: super::item_mall::shop::MallShopState,
     party: super::party::model::PartyWindowState,
     party_matching: super::party_matching::model::PartyMatchState,
     quest: super::quest::model::QuestWindowState,

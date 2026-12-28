@@ -182,13 +182,7 @@ mod tests {
     use crate::walk::{in_region, span};
 
     fn inside(x: f32, z: f32) -> Position {
-        Position {
-            region: 0x8001,
-            x,
-            y: 0.0,
-            z,
-            heading: 0,
-        }
+        Position::at(0x8001, x, 0.0, z)
     }
 
     /// Three rooms of 40 by 40 units around a corner, and one apart from them.

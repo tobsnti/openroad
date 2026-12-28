@@ -610,7 +610,7 @@ impl SkillSwingTimings {
 #[derive(Message)]
 pub struct CancelSwing(pub Entity);
 
-/// Server-driven swings waiting for the caster's current one to finish.
+/// Server-driven swings waiting for the caster's current cast to finish.
 ///
 /// **Chain/combo skills are server-driven online.** One `CastSkill` request
 /// produces several 0xB070s with *consecutive* skill ids — the authored
@@ -658,10 +658,10 @@ impl PendingSwing {
 /// Anti-stall bound: how long a queued swing may wait for the body to free up
 /// before it is released anyway.
 ///
-/// Purely a safety valve — the real release condition is the body actually
-/// being free (see [`advance_pending_swings`]). It only has to be longer than
-/// any legitimate clip, and the longest authored chain animation in the corpus
-/// is `skill_ch_sword_chain_h.ban` at 5.1 s. Past this the wrapper is stuck
+/// Purely a safety valve — the real release condition is that no cast is on the
+/// body (see [`advance_pending_swings`]). It only has to be longer than any
+/// legitimate clip, and the longest authored chain animation in the corpus is
+/// `skill_ch_sword_chain_h.ban` at 5.1 s. Past this the wrapper is stuck
 /// (a lost `all_finished`, a body that never streamed in), and showing the
 /// swing late beats never showing it or its damage numbers.
 const MAX_SWING_QUEUE_LAG_SECS: f64 = 6.0;
@@ -707,30 +707,37 @@ impl PendingSwings {
                 let (swing, _) = queue.queued.pop_front().expect("checked by front()");
                 released.push(swing);
             }
+            for (swing, _) in &mut queue.queued {
+                if let PendingSwing::Attack(blow) = swing {
+                    blow.waited = true;
+                }
+            }
         }
         self.casters.retain(|_, q| !q.queued.is_empty());
         released
     }
 }
 
-/// Release a queued swing as soon as its caster's body is actually free.
+/// Release a queued swing as soon as no cast is on its caster's body any more.
 ///
 /// The release condition is the wrapper's own animation state, not a duration
 /// budget: the authored `Action_ActionDuration` is not the clip's length, and
-/// a chain's clip runs 2.4-5.1 s where the per-segment numbers are ~0.6 s. So
-/// "is the body still playing a one-shot" is the only honest test, and it is
-/// the same one `combat::send_attack_request` already uses to decide whether
-/// to predict.
+/// a chain's clip runs 2.4-5.1 s where the per-segment numbers are ~0.6 s.
+///
+/// **Stated deviation (ADR 0009):** whatever is no cast yields, the blow before as
+/// well. What the original shows then is not known. A character's blows play for 1.5 s
+/// on average and the server strikes every 1.27 s: when each waited for the one before
+/// it, the number of the first came after 0.5 s and that of the eighth after 2.3 s.
 pub fn advance_pending_swings(
     time: Res<Time>,
     mut pending: ResMut<PendingSwings>,
     children: Query<&Children>,
-    busy: crate::plugins::player::BusyWrappers,
+    casting: crate::plugins::player::CastingWrappers,
     mut swings: MessageWriter<SkillSwing>,
     mut attacks: MessageWriter<AttackSwing>,
 ) {
     let released = pending.drain_due(time.elapsed_secs_f64(), |owner| {
-        !crate::plugins::player::is_mid_one_shot(owner, &children, &busy)
+        !crate::plugins::player::is_mid_cast(owner, &children, &casting)
     });
     for swing in released {
         match swing {
@@ -2832,6 +2839,47 @@ mod tests {
             pending.drain_due(MAX_SWING_QUEUE_LAG_SECS, |_| false).len(),
             1
         );
+    }
+
+    /// A blow takes the place of the one before it, and waits only for a cast to end.
+    #[test]
+    fn a_blow_waits_for_a_cast_but_for_no_other_blow() {
+        use crate::plugins::player::{ClipPriority, OneShotAttack};
+
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<PendingSwings>()
+            .add_message::<SkillSwing>()
+            .add_message::<AttackSwing>()
+            .add_systems(Update, advance_pending_swings);
+        let body = app.world_mut().spawn_empty().id();
+        let owner = app.world_mut().spawn_empty().add_child(body).id();
+
+        // The blows that go out, by whether they waited, while the body plays a clip of
+        // that rank and the server tells of one more blow, or of none.
+        let mut go_out = |playing: ClipPriority, one_more: bool| {
+            let world = app.world_mut();
+            world.entity_mut(body).insert(OneShotAttack(playing));
+            if one_more {
+                let blow = AttackSwing {
+                    owner,
+                    skill: None,
+                    popups: Vec::new(),
+                    replay_clip: true,
+                    waited: false,
+                };
+                let mut pending = world.resource_mut::<PendingSwings>();
+                pending.offer(PendingSwing::Attack(blow), 0.0);
+            }
+            app.update();
+            let mut blows = app.world_mut().resource_mut::<Messages<AttackSwing>>();
+            blows.drain().map(|blow| blow.waited).collect::<Vec<_>>()
+        };
+        assert_eq!(go_out(ClipPriority::Action, true), [false]);
+        assert_eq!(go_out(ClipPriority::Reaction, true), [false]);
+        assert!(go_out(ClipPriority::Cast, true).is_empty());
+        assert!(go_out(ClipPriority::Cast, false).is_empty());
+        assert_eq!(go_out(ClipPriority::Action, false), [true]);
     }
 
     /// Two casters never block each other — the queue is per body.

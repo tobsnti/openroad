@@ -201,7 +201,7 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
                probe for `auto`) and its values are layered under the file \
                there, so it has no runtime consumer to re-apply. Also \
                restart-only, each read once by what it builds: \
-               `bindless_materials` (the wgpu \
+               `bindless_materials` and `indirect_drawing` (the wgpu \
                features requested in main.rs::render_plugin), `water.quality` \
                (map::setup_terrain_mesh at OnExit(Loading)), `shadows` \
                cascades/distance/map_size (map::setup_lighting; a \

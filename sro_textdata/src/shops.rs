@@ -32,10 +32,13 @@ use packets::agent::character_data::ItemClass;
 
 use crate::{LoadError, Row, Table};
 
-/// The package of what it takes to take equipment apart. The alchemy window's own hint says
-/// that the grocery shop sells it, but no shop in the game data has it. So each alchemy tab,
-/// and those are in the grocery shops, sells it: that is ours.
-const RONDO: &str = "PACKAGE_ITEM_ETC_ARCHEMY_RONDO_02";
+/// The packages of what it takes to take equipment and alchemy material apart. The alchemy
+/// window's own hints say that the grocery shop sells both, but no shop in the game data has
+/// either. So each alchemy tab, and those are in the grocery shops, sells them: that is ours.
+const RONDOS: [&str; 2] = [
+    "PACKAGE_ITEM_ETC_ARCHEMY_RONDO_02",
+    "PACKAGE_ITEM_ETC_ARCHEMY_RONDO_01",
+];
 
 const ALCHEMY_TAB: &str = "SN_TAB_ALCHEMY";
 
@@ -71,6 +74,12 @@ impl ShopLayout {
             .map(|group| group.tabs.len())
             .sum();
         (earlier + tab).min(u8::MAX as usize) as u8
+    }
+
+    /// The tab with this wire index ([`Self::wire_tab_index`]).
+    pub fn tab(&self, wire_index: u8) -> Option<&ShopTab> {
+        let mut tabs = self.pages.iter().flat_map(|page| &page.tabs);
+        tabs.nth(usize::from(wire_index))
     }
 }
 
@@ -150,10 +159,12 @@ impl ShopCurrency {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ShopGood {
     /// 0-based slot within the tab (6-wide grid rows).
     pub slot: u8,
+    /// Codename of the package that is sold (`PACKAGE_ITEM_*`).
+    pub package: String,
     /// itemdata codename of the sold item (`ITEM_*`).
     pub item_codename: String,
     /// Enhancement level the store sells the item at (usually 0).
@@ -170,7 +181,8 @@ pub struct ShopGood {
     /// The package row's Data (`refscrapofpackageitem` column 6). The original
     /// client reads a buy of a stack whose Data is 0 as one inventory slot and
     /// one rent block, of anything else as one of each per piece
-    /// [V original handler].
+    /// [V original handler]. Of a stack it is what one piece holds: 11 global
+    /// chats, or 15,000 potions.
     pub data: u32,
 }
 
@@ -183,6 +195,18 @@ impl ShopGood {
     /// stack whose [`Self::data`] is 0. `class` is that of the good's item.
     pub fn per_piece(&self, class: ItemClass) -> bool {
         !matches!(class, ItemClass::Expendable { .. }) || self.data != 0
+    }
+
+    /// How many slots a buy of `quantity` fills, and how many of the item lie in
+    /// each of them [F OpenVSRO, e404152d5]. `class` is that of the good's item.
+    pub fn stacks(&self, class: ItemClass, quantity: u16) -> (u16, u16) {
+        match (self.per_piece(class), class) {
+            (false, _) => (1, quantity),
+            (true, ItemClass::Expendable { .. }) => {
+                (quantity, u16::try_from(self.data).unwrap_or(u16::MAX))
+            }
+            (true, _) => (quantity, 1),
+        }
     }
 
     /// All that a buyer pays for one, [`Self::price`] first.
@@ -198,8 +222,9 @@ impl ShopGood {
 #[derive(Debug, Clone, Row)]
 #[row(files = ["refshopgroup.txt"], columns = 13, service)]
 pub struct ShopGroupRow {
-    #[row(skip = 2)]
-    group: String,
+    #[row(skip = 1)]
+    pub(crate) id: u16,
+    pub(crate) group: String,
     npc: String,
 }
 
@@ -208,8 +233,8 @@ pub struct ShopGroupRow {
 #[row(files = ["refmappingshopgroup.txt"], columns = 5, service)]
 pub struct ShopGroupStoreRow {
     #[row(skip = 1)]
-    group: String,
-    store: String,
+    pub(crate) group: String,
+    pub(crate) store: String,
 }
 
 /// `refmappingshopwithtab.txt`: a store's tab groups (its pages).
@@ -348,13 +373,16 @@ impl ShopTable {
                 .or_default()
                 .push((row.slot, row.package));
         }
-        let mut sold = goods_of_tab.values().flatten();
-        if !sold.any(|(_, package)| package == RONDO) {
+        for rondo in RONDOS {
+            let mut sold = goods_of_tab.values().flatten();
+            if sold.any(|(_, package)| package == rondo) {
+                continue;
+            }
             let tabs = tabs_of_group.values().flatten();
             for (_, tab, _) in tabs.filter(|(_, _, name_key)| name_key == ALCHEMY_TAB) {
                 let goods = goods_of_tab.entry(tab.clone()).or_default();
                 let free = goods.iter().map(|(slot, _)| slot + 1).max().unwrap_or(0);
-                goods.push((free, RONDO.to_owned()));
+                goods.push((free, rondo.to_owned()));
             }
         }
         let mut item_of_package: HashMap<String, (String, u8, u32)> = HashMap::new();
@@ -405,6 +433,7 @@ impl ShopTable {
                         let (currency, price) = prices.next().unwrap_or_default();
                         tab.goods.push(ShopGood {
                             slot: *slot,
+                            package: package.clone(),
                             item_codename: item_codename.clone(),
                             opt_level: *opt_level,
                             price,
@@ -648,8 +677,9 @@ mod test {
         table.get("NPC_X").unwrap().pages[0].tabs[0].goods[0].clone()
     }
 
-    /// No shop of the game data has rondo, so an alchemy tab sells it, behind its last
-    /// good and for the price the data give. It gets no second one if they have it.
+    /// No shop of the game data has rondo of either kind, so an alchemy tab sells both,
+    /// behind its last good and for the price the data give. It gets no second one of a
+    /// kind that they have.
     #[test]
     fn an_alchemy_tab_sells_rondo() {
         let powder = "1\t15\tTAB_X\tPACKAGE_X\t12\n";
@@ -662,26 +692,44 @@ mod test {
                 &format!("1\t15\t1\tTAB_X\tGROUP_X1\t{name_key}\n"),
                 goods,
                 "1\t15\tPACKAGE_X\tITEM_X\t0\t0\t1\n\
+                 1\t15\tPACKAGE_ITEM_ETC_ARCHEMY_RONDO_01\tITEM_ETC_ARCHEMY_RONDO_01\t0\t0\t0\n\
                  1\t15\tPACKAGE_ITEM_ETC_ARCHEMY_RONDO_02\tITEM_ETC_ARCHEMY_RONDO_02\t0\t0\t0\n",
-                "1\t15\tPACKAGE_ITEM_ETC_ARCHEMY_RONDO_02\t1\t0\t400\n",
+                "1\t15\tPACKAGE_ITEM_ETC_ARCHEMY_RONDO_01\t1\t0\t20\n\
+                 1\t15\tPACKAGE_ITEM_ETC_ARCHEMY_RONDO_02\t1\t0\t400\n",
             );
             let goods = &table.unwrap().by_npc["NPC_X"].pages[0].tabs[0].goods;
             let sold = goods.iter().filter(|good| good.item_codename != "ITEM_X");
             sold.map(|good| (good.slot, good.item_codename.clone(), good.price))
                 .collect::<Vec<_>>()
         };
-        let named = |slot| (slot, "ITEM_ETC_ARCHEMY_RONDO_02".to_owned(), 400);
-        assert_eq!(sold(powder, "SN_TAB_ALCHEMY"), [named(13)]);
+        let destroyer = |slot| (slot, "ITEM_ETC_ARCHEMY_RONDO_02".to_owned(), 400);
+        let void = |slot| (slot, "ITEM_ETC_ARCHEMY_RONDO_01".to_owned(), 20);
+        assert_eq!(sold(powder, "SN_TAB_ALCHEMY"), [destroyer(13), void(14)]);
         assert_eq!(sold(powder, "SN_TAB_WEAPON"), []);
         let both = [powder, rondo].concat();
-        assert_eq!(sold(&both, "SN_TAB_ALCHEMY"), [named(2)]);
+        assert_eq!(sold(&both, "SN_TAB_ALCHEMY"), [destroyer(2), void(13)]);
     }
 
     /// The package row's Data column (6) travels with the good: the helper's
     /// package row carries 1 there.
     #[test]
     fn a_goods_package_data_is_read() {
-        assert_eq!(assemble_one_good("1\t15\tPACKAGE_X\t1\t0\t890\n").data, 1);
+        let good = assemble_one_good("1\t15\tPACKAGE_X\t1\t0\t890\n");
+        assert_eq!((good.package.as_str(), good.data), ("PACKAGE_X", 1));
+    }
+
+    /// Three packages of 11 global chats (Data 11) are three stacks. Of a scroll
+    /// without Data three are one stack, and each dress has a slot of its own.
+    #[test]
+    fn a_package_of_several_lands_as_a_stack() {
+        let good = |data| ShopGood {
+            data,
+            ..ShopGood::default()
+        };
+        let chat = ItemClass::Expendable { tid3: 3, tid4: 5 };
+        assert_eq!(good(11).stacks(chat, 3), (3, 11));
+        assert_eq!(good(0).stacks(chat, 3), (1, 3));
+        assert_eq!(good(0).stacks(ItemClass::Equipment, 3), (3, 1));
     }
 
     /// refpricepolicyofitem col 3 is a currency bitflag, and a package carries
