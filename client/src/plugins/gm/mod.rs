@@ -47,6 +47,10 @@ const GHOST_ALPHA: f32 = 0.3;
 /// `/ban` is the original's block list (`UIIT_STT_CHAT_COMMAND_BLOCK`), and the
 /// original types its GM words in a console of their own, not in the chat
 /// [F OpenVSRO, e404152d5: `CIFChatViewer::ProcessChatCommand`].
+pub(crate) const GM_COMMAND: ChatCommand = ChatCommand {
+    words: GM_WORDS,
+    case: Case::Any,
+};
 const GM_WORDS: &[&str] = &[
     "/invisible",
     "/invincible",
@@ -92,10 +96,7 @@ pub struct GmPlugin;
 impl Plugin for GmPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<GmState>()
-            .add_chat_command(ChatCommand {
-                words: GM_WORDS,
-                case: Case::Any,
-            })
+            .add_chat_command(GM_COMMAND)
             .add_systems(
                 Update,
                 (
@@ -177,7 +178,7 @@ fn dispatch_slash_commands(
 /// `/makeitem`'s first argument (`0x005484xx`, `tid & 0x1C == 0x0C`).
 const ITEM_TYPE_ID1: u32 = 3;
 /// itemdata `TypeID2` of the stackable (ETC) family, which is the branch the
-/// original clamps the count on (`0x00538410`, `tid & 0x60 == 0x60`).
+/// original clamps the count on (`tid & 0x60 == 0x60`).
 const ETC_TYPE_ID2: u32 = 3;
 
 /// Which table a command's first argument names, for the error message.

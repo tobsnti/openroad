@@ -18,6 +18,7 @@ pub struct ChatPlugin;
 
 impl Plugin for ChatPlugin {
     fn build(&self, app: &mut App) {
+        use crate::core::chat::ChatAppExt;
         use crate::scenes::SceneState;
 
         app.init_resource::<crate::plugins::config::chat::ChatColors>()
@@ -29,13 +30,16 @@ impl Plugin for ChatPlugin {
             .init_resource::<model::ChatState>()
             .init_resource::<blocked::WhisperBlocks>()
             .add_message::<blocked::BlockOrder>()
+            .add_chat_command(blocked::BLOCK_COMMAND)
             .add_systems(OnEnter(SceneState::GameWorld), ui::spawn_chat_window)
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_chat_window)
             .add_systems(
                 Update,
                 (
                     blocked::seed_whisper_blocks,
-                    blocked::on_block_order.after(input::handle_chat_enter),
+                    (blocked::block_by_chat, blocked::on_block_order)
+                        .chain()
+                        .after(input::handle_chat_enter),
                 )
                     .run_if(in_state(SceneState::GameWorld)),
             )

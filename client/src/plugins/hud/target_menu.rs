@@ -45,6 +45,7 @@ use packets::agent::prelude::{
 };
 
 use crate::assets::FontAssets;
+use crate::core::chat::{Case, ChatAppExt, ChatCommand, ChatCommandUsed};
 use crate::core::context::{
     ContextAppExt, ContextChosen, ContextEntries, ContextEntry, TargetKind,
 };
@@ -63,7 +64,9 @@ use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::system_message::model::{
     format_template, SystemMessageClass, SystemMessageLine, SystemMessageLog,
 };
-use crate::plugins::net::entities::{DisplayName, NetworkId, RemoteEntity};
+use crate::plugins::net::entities::{
+    DisplayName, NetworkId, PlayersInSight, RemoteEntity, NO_SUCH_PLAYER_FALLBACK,
+};
 use crate::plugins::net::party::PartyAction;
 use crate::plugins::textdata::Tables;
 
@@ -341,6 +344,36 @@ pub fn send_target_menu_party_invite(
     }
 }
 
+/// The chat commands that ask a player in sight to trade, verbatim from
+/// textuisystem L664 `_TRADE` and L686 `_TRADE2`. They go the menu's way.
+pub(crate) const TRADE_COMMAND: ChatCommand = ChatCommand {
+    words: &["/Exchange", "/trade"],
+    case: Case::Exact,
+};
+
+/// A trade typed in the chat, as the menu's "Exchange" on the player of that
+/// name in sight.
+pub(crate) fn trade_by_chat(
+    mut used: MessageReader<ChatCommandUsed>,
+    players: PlayersInSight,
+    mut log: ResMut<SystemMessageLog>,
+    mut actions: MessageWriter<TargetMenuAction>,
+) {
+    for used in used.read().filter(|used| TRADE_COMMAND.owns(used)) {
+        let name = used.rest();
+        if name.is_empty() {
+            continue;
+        }
+        match players.named(&name) {
+            Some((target, _)) => {
+                let action = TargetAction::Exchange;
+                actions.write(TargetMenuAction { target, action });
+            }
+            None => log.tell(NO_SUCH_PLAYER_FALLBACK),
+        }
+    }
+}
+
 /// "Exchange" — the second row with a wire path.
 ///
 /// Same shape as the party funnel: the row names a screen entity, the wire
@@ -609,6 +642,7 @@ impl Plugin for TargetMenuPlugin {
         app.init_resource::<TargetMenuTarget>()
             .init_resource::<ContextMenuOwner>()
             .add_message::<TargetMenuAction>()
+            .add_chat_command(TRADE_COMMAND)
             .add_systems(OnExit(SceneState::GameWorld), cleanup_target_menu)
             // the ub_new_wnd_ popup, live game world only (it acts on a
             // selected remote player) (#448)
@@ -619,6 +653,7 @@ impl Plugin for TargetMenuPlugin {
                     activate_target_menu_row,
                     relay_target_menu_choice,
                     close_target_menu_on_deselect,
+                    trade_by_chat,
                     send_target_menu_party_invite,
                     send_target_menu_exchange_invite,
                     send_target_menu_trace,

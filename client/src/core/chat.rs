@@ -30,6 +30,11 @@ pub struct ChatCommand {
 }
 
 impl ChatCommand {
+    /// Whether `used` is the use of one of these words.
+    pub fn owns(&self, used: &ChatCommandUsed) -> bool {
+        self.words.iter().any(|word| used.is(word))
+    }
+
     /// The registered word `typed` stands for, if it is one of these.
     fn answers(&self, typed: &str) -> Option<&'static str> {
         self.words.iter().copied().find(|word| match self.case {
@@ -76,6 +81,33 @@ impl ChatCommandUsed {
     pub fn is(&self, word: &str) -> bool {
         self.word == word
     }
+
+    /// What `table` holds for this word, for an owner whose words each stand for
+    /// a value.
+    pub fn of<T: Copy>(&self, table: &[(&str, T)]) -> Option<T> {
+        table
+            .iter()
+            .find(|(word, _)| self.is(word))
+            .map(|(_, value)| *value)
+    }
+
+    /// What followed the word, as one text: a name or a title.
+    pub fn rest(&self) -> String {
+        self.args.join(" ")
+    }
+}
+
+/// The words of a table of (word, value), for its [`ChatCommand`].
+pub const fn words_of<T: Copy, const N: usize>(
+    table: &[(&'static str, T); N],
+) -> [&'static str; N] {
+    let mut words = [""; N];
+    let mut i = 0;
+    while i < N {
+        words[i] = table[i].0;
+        i += 1;
+    }
+    words
 }
 
 pub trait ChatAppExt {

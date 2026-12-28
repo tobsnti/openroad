@@ -29,6 +29,7 @@ use packets::agent::stall::{
     StallDestroyResponse, StallUpdateAck, StallUpdateRequest, StallUpdateResponse,
 };
 
+use crate::core::chat::{Case, ChatCommand, ChatCommandUsed};
 use crate::net::out::NetOut;
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
@@ -41,12 +42,29 @@ use crate::plugins::net::entities::NetworkId;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::{item_name, Tables};
 
-/// `/Stall [title]` was typed. Carried as a message so the chat module keeps
-/// knowing nothing about the stall wire.
+/// The stall is to open, from the menu or from `/Stall [title]`.
 #[derive(Message, Debug, Clone, PartialEq)]
 pub struct OpenStallCommand {
     /// Without one the player is asked for it first.
     pub title: Option<String>,
+}
+
+/// `UIIT_STT_CHAT_COMMAND_STREETSTORE`, textuisystem L669: `/Stall [title]`.
+pub(crate) const STALL_COMMAND: ChatCommand = ChatCommand {
+    words: &["/Stall"],
+    case: Case::Exact,
+};
+
+/// `/Stall` typed in the chat opens the stall as the menu does.
+pub(crate) fn stall_by_chat(
+    mut used: MessageReader<ChatCommandUsed>,
+    mut openings: MessageWriter<OpenStallCommand>,
+) {
+    for used in used.read().filter(|used| STALL_COMMAND.owns(used)) {
+        let title = used.rest();
+        let title = (!title.is_empty()).then_some(title);
+        openings.write(OpenStallCommand { title });
+    }
 }
 
 /// The title we asked for, held until `0xB0B1` accepts it. `0xB0B1` is

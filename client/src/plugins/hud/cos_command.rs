@@ -17,6 +17,7 @@ use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
+use crate::core::chat::{words_of, Case, ChatAppExt, ChatCommand, ChatCommandUsed};
 use crate::plugins::cos::pet::PetCommand;
 use crate::plugins::cos::{ActiveCosList, CosCommand, CosStatus, RiderState};
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
@@ -522,6 +523,35 @@ fn on_toggle(
     }
 }
 
+/// The commands for the summon whose bar is up, `UIIT_KEY_COS_*` in
+/// textuisystem. `/charm` (L2026) is not among them: it presses the key that
+/// tames, and we have none.
+const PET_COMMANDS: [(&str, CosOrder); 8] = [
+    ("/attack", CosOrder::Attack),              // L2025 _ATTACK
+    ("/unsummon", CosOrder::Recall),            // L2027 _RETURN
+    ("/board", CosOrder::Ride),                 // L2028 _RIDING
+    ("/dismount", CosOrder::Ride),              // L2029 _DISMOUNT
+    ("/vanish", CosOrder::Release),             // L2030 _LEAVEOUT
+    ("/follow", CosOrder::Follow),              // L2031 _FOLLOW
+    ("/offensive", CosOrder::Offensive(true)),  // L2032 _AGGRESSIVE
+    ("/defensive", CosOrder::Offensive(false)), // L2033 _DEFENSIVE
+];
+const PET_WORDS: [&str; 8] = words_of(&PET_COMMANDS);
+pub(crate) const PET_COMMAND: ChatCommand = ChatCommand {
+    words: &PET_WORDS,
+    case: Case::Exact,
+};
+
+/// A pet command typed in the chat, as the order it stands for.
+pub(crate) fn pet_by_chat(
+    mut used: MessageReader<ChatCommandUsed>,
+    mut orders: MessageWriter<CosOrder>,
+) {
+    for order in used.read().filter_map(|used| used.of(&PET_COMMANDS)) {
+        orders.write(order);
+    }
+}
+
 /// What a chat command tells the summon the bar shows.
 #[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CosOrder {
@@ -835,13 +865,14 @@ impl Plugin for CosCommandPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CosBarSubject>()
             .add_message::<CosOrder>()
+            .add_chat_command(PET_COMMAND)
             .add_systems(
                 Update,
                 (
                     sync_cos_command_bar,
                     update_cos_command_bar,
                     cos_command_hotkeys.run_if(not(text_field_focused)),
-                    on_cos_order,
+                    (pet_by_chat, on_cos_order).chain(),
                 )
                     .run_if(crate::scenes::in_playable_world),
             );

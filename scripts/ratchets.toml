@@ -251,7 +251,7 @@ gruppe = "ui"
 glob = "client/src/plugins/hud/chat/**/*.rs"
 regex = 'use crate::plugins::(?:gm|hud::(?:chat::blocked|cos_command|stall|target_menu)|net::(?:guild|party))\b'
 bis_testmodul = true
-grenze = 6
+grenze = 0
 ziel = 0
 herkunft = "PLAN M3.3b (Chat-Befehle); KONZEPT/06 6.4.6; 7 at 233e1d2d1, 6 after GM"
 pflanze = { datei = "client/src/plugins/hud/chat/x.rs", zeile = "use crate::plugins::gm::GmState;" }
