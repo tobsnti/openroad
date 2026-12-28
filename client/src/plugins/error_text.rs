@@ -144,6 +144,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Cannot equip because of gender difference.",
     },
     ErrorRow {
+        code: 0x1818,
+        shown: Shown::Line,
+        key: "UIIT_MSG_COLLECTION_WINDOW_RECORD_ERR",
+        fallback: "Which talisman is already registered",
+    },
+    ErrorRow {
         code: 0x181E,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_BUSY",

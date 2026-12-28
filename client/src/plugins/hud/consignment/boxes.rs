@@ -11,7 +11,7 @@ use packets::agent::consignment::{
     consignment_terms, ConsignmentBuyRequest, ConsignmentOffer, ConsignmentRegisterRequest,
     ConsignmentUnregisterRequest, FoundGood,
 };
-use sro_layout::tree::{LayoutDoc, LayoutNode, LayoutWindow};
+use sro_layout::tree::LayoutWindow;
 
 use super::model::{Consignment, Fate, Line, TakeBack, Which};
 use super::ui::{button, icon, name};
@@ -19,7 +19,7 @@ use crate::assets::twodt::TwoDtAsset;
 use crate::net::out::NetOut;
 use crate::plugins::hud::gold_amount::format_thousands;
 use crate::plugins::hud::layout::LayoutEntities;
-use crate::plugins::hud::message_box::{read_number, MessageBoxes};
+use crate::plugins::hud::message_box::{read_number, window_of, MessageBoxes};
 use crate::plugins::hud::system_message::model::{format_template, SystemMessageLog};
 use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
@@ -121,25 +121,10 @@ impl Question {
 }
 
 impl Form {
-    /// The window in the file, if it has all the controls.
     fn read(&self, file: &TwoDtAsset) -> Option<LayoutWindow> {
-        fn has(parts: &[LayoutNode], id: i32) -> bool {
-            let mut parts = parts.iter();
-            parts.any(|part| part.id == id || has(&part.children, id))
-        }
-        let layout = LayoutDoc::from_2dt(self.file, file);
-        let layout = layout.inspect_err(|error| error_once!("{}: {error}", self.file));
-        let mut window = layout.ok()?.windows.swap_remove(0);
-        (window.rect.x, window.rect.y) = (0, 0);
-        window.root = window.root.swap_remove(0).children;
-        window.root.retain(|part| !LEFT_OUT.contains(&part.id));
         let buttons = [self.confirm, self.cancel];
-        let mut needed = buttons.iter().chain(self.others);
-        if let Some(id) = needed.find(|id| !has(&window.root, **id)) {
-            error_once!("{}: there is no control {id}", self.file);
-            return None;
-        }
-        Some(window)
+        let needed = [buttons.as_slice(), self.others].concat();
+        window_of(self.file, file, &LEFT_OUT, &needed)
     }
 }
 
