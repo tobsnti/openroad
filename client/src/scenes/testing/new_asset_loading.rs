@@ -5,7 +5,7 @@ use bevy::asset::Assets;
 use bevy::input::ButtonInput;
 use bevy::prelude::{
     in_state, AnimationClip, AnimationGraph, Commands, Entity, Handle, IntoScheduleConfigs,
-    KeyCode, Name, OnEnter, Query, Res, ResMut, Resource, Transform, Update, With, Without,
+    KeyCode, OnEnter, Query, Res, ResMut, Resource, Transform, Update, With, Without,
 };
 use bevy_asset_loader::prelude::{
     AssetCollection, ConfigureLoadingState, LoadingStateAppExt, LoadingStateConfig,
