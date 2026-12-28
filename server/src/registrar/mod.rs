@@ -24,6 +24,7 @@ use std::collections::{BTreeMap, HashMap};
 use bytes::Bytes;
 use packets::agent::character_data::{InventoryItem, ParsedCharacterInfo};
 use packets::agent::entity_spawn::SpawnedEntity;
+use packets::agent::guild::GuildMember;
 use packets::agent::ingame::CharacterDied;
 use packets::agent::inventory::{InventoryMoveRequest, ItemUseRequest};
 use packets::agent::murder::Mark;
@@ -119,7 +120,7 @@ pub struct Registrar {
     gainers: Option<Gainers>,
     kill_bonuses: Vec<BonusOf>,
     gm_level: Option<GmLevel>,
-    guilds: Option<(GuildOf, KnownGuildOf)>,
+    guilds: Option<(GuildOf, KnownGuildOf, SetPost)>,
     structures: Option<(StructureBar, StructureStruck)>,
     /// What becomes of a used item, by its TypeIDs.
     item_uses: BTreeMap<(u32, u32, u32, u32), ItemUse>,
@@ -153,6 +154,7 @@ type Foes = fn(&World, u32, u32) -> bool;
 type GmLevel = fn(&World, AccountId) -> u8;
 type GuildOf = fn(&World, u32) -> Option<u32>;
 type KnownGuildOf = fn(&World, u32) -> Option<KnownGuild<'_>>;
+type SetPost = fn(&mut World, u32, u32, u8);
 type StructureBar = fn(&World, u32, u32) -> Option<u16>;
 type StructureStruck = fn(&mut World, u32, u32, u32);
 type WornSlot = fn(&mut World, u32, InventoryMoveRequest) -> Result<(), u16>;
@@ -173,6 +175,7 @@ pub struct KnownGuild<'a> {
     pub master: &'a str,
     /// The number of its union, 0 without one.
     pub union: u32,
+    pub members: &'a [GuildMember],
 }
 
 /// The bag of a transport pet that is in the game ([`Registrar::cargo`]).
@@ -799,9 +802,10 @@ impl Registrar {
 
     /// The guilds, for the modules that are not theirs: `of` gives the number of the guild that
     /// the character `uid` is in, and `known` what others know of the guild with a number, or
-    /// `None` if it is no more. One module says so.
-    pub fn guilds(&mut self, of: GuildOf, known: KnownGuildOf) {
-        let other = self.guilds.replace((of, known));
+    /// `None` if it is no more. `set_post` gives the member with a character id a post in the
+    /// war for a fortress, or 0, and tells the guild. One module says so.
+    pub fn guilds(&mut self, of: GuildOf, known: KnownGuildOf, set_post: SetPost) {
+        let other = self.guilds.replace((of, known, set_post));
         assert!(other.is_none(), "two modules have the guilds");
     }
 
@@ -1379,14 +1383,22 @@ impl World {
     /// The number of the guild that the character `uid` is in ([`Registrar::guilds`]). For the
     /// fortresses.
     pub(crate) fn guild_of(&self, uid: u32) -> Option<u32> {
-        let (of, _) = self.registrar().guilds?;
+        let (of, ..) = self.registrar().guilds?;
         of(self, uid)
     }
 
     /// What others know of the guild `number` ([`Registrar::guilds`]). For the fortresses.
     pub(crate) fn known_guild(&self, number: u32) -> Option<KnownGuild<'_>> {
-        let (_, known) = self.registrar().guilds?;
+        let (_, known, _) = self.registrar().guilds?;
         known(self, number)
+    }
+
+    /// The member `character` of the guild `number` has the `post` in the war for a fortress
+    /// from now on, none if 0 ([`Registrar::guilds`]). For the fortresses.
+    pub(crate) fn set_siege_post(&mut self, number: u32, character: u32, post: u8) {
+        if let Some((.., set_post)) = self.registrar().guilds {
+            set_post(self, number, character, post);
+        }
     }
 
     /// Why the character `uid` may not attack `structure`, if it may not

@@ -329,8 +329,7 @@ fn a_frostbitten_monster_goes_half_as_fast() {
         [wire(speeds), wire(acts)]
     };
     assert_eq!(frames(&mut world, session), told(0.5));
-    let ground = &world.refdata().ground;
-    let shown = entity(tiger, world.monster(tiger).unwrap(), ground);
+    let shown = entity(tiger, world.monster(tiger).unwrap(), &world);
     let shown = shown.state.unwrap();
     let shown = (shown.walk_speed, shown.run_speed, shown.hwan_speed);
     assert_eq!(shown, speeds(0.5));

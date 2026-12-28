@@ -37,7 +37,7 @@ fn war() -> (World, [(SessionId, u32); 4]) {
     war_in(structures::fortress())
 }
 
-fn war_in(refdata: RefData) -> (World, [(SessionId, u32); 4]) {
+pub(super) fn war_in(refdata: RefData) -> (World, [(SessionId, u32); 4]) {
     let (mut world, [hero, kiro, zoe, nemo]) = siege_in(refdata);
     assert!(begin(&mut world, 60));
     steps(&mut world, 6 * STEPS_PER_SECOND);

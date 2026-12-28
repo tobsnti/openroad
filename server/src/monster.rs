@@ -14,13 +14,13 @@ use packets::agent::ingame::{MOTION_STATE_RUN, MOTION_STATE_WALK};
 use packets::agent::prelude::SelectEntityResponse;
 use sro_textdata::characterdata::StructureKind;
 
-use crate::ground::Ground;
 use crate::nest::Tactics;
 use crate::refdata::MonsterRef;
 use crate::sight;
 use crate::store::Position;
 use crate::tick::STEPS_PER_SECOND;
 use crate::walk::Walk;
+use crate::world::World;
 
 /// How fast a body goes and acts.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -83,6 +83,8 @@ pub struct Structure {
     /// [`STRUCTURE_DESTROYED`]: packets::agent::entity_spawn::STRUCTURE_DESTROYED
     /// [`STRUCTURE_OPEN`]: packets::agent::entity_spawn::STRUCTURE_OPEN
     pub state: u16,
+    /// The number of the guild whose command post it is, else 0.
+    pub guild: u32,
 }
 
 impl Monster {
@@ -165,7 +167,7 @@ fn options(monster: &Monster) -> &'static [u8] {
 /// 3 when it runs (438 of 438 and 18 of 18 in 0x3015). Under a frostbite it
 /// goes at half its speeds, with Hwan speed 200 [F OpenVSRO, e404152d5]. A structure has
 /// neither the option nor its flag, and no rarity [F OpenVSRO, e404152d5].
-pub(crate) fn entity(uid: u32, monster: &Monster, ground: &Ground) -> SpawnedEntity {
+pub(crate) fn entity(uid: u32, monster: &Monster, world: &World) -> SpawnedEntity {
     let (walk_speed, run_speed) = monster.speeds();
     let motion_state = match monster.walk {
         None => 0,
@@ -178,11 +180,12 @@ pub(crate) fn entity(uid: u32, monster: &Monster, ground: &Ground) -> SpawnedEnt
     };
     let (spawn_rarity, kind) = match monster.structure {
         Some(structure) => {
+            let guild = world.known_guild(structure.guild);
             let kind = SpawnKind::SiegeStructure {
                 hp: monster.hp,
                 place: structure.place,
                 state: structure.state,
-                guild: None,
+                guild: guild.map(|guild| (structure.guild, guild.name.to_owned())),
             };
             (None, kind)
         }
@@ -196,7 +199,11 @@ pub(crate) fn entity(uid: u32, monster: &Monster, ground: &Ground) -> SpawnedEnt
     SpawnedEntity {
         ref_id: monster.ref_id,
         unique_id: uid,
-        position: ground.place(monster.walk, monster.position).into(),
+        position: world
+            .refdata()
+            .ground
+            .place(monster.walk, monster.position)
+            .into(),
         name: None,
         guild: None,
         movement: Some(movement),
