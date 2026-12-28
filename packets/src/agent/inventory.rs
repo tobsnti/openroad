@@ -17,6 +17,7 @@ use byteorder::ReadBytesExt;
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 
 use crate::agent::character_data::{InventoryItem, ItemClassResolver};
+use crate::agent::guild_crest::CrestPicture;
 use crate::agent::mall::MallBuyRequest;
 use crate::SubKind;
 
@@ -609,6 +610,7 @@ pub struct StoreBuyBackResponse {
 /// | [`Self::Simple`] | none | the general builder, no target or extra set |
 /// | [`Self::WithTarget`] | `target u32 LE` | the general builder, target set |
 /// | [`Self::WithName`] | `len u16 LE` + `len` ASCII bytes | the name builder (TypeID mask `0xf800 == 0x2800`) |
+/// | [`Self::WithCrest`] | 256 bytes | the general builder, for the items that register a crest |
 ///
 /// The name builder writes the string as a `u16` length and then that many
 /// bytes; the `type_id` writer emits exactly two bytes `[V original builder]`.
@@ -629,7 +631,8 @@ pub struct StoreBuyBackResponse {
 /// [`TryFrom`] therefore decides by length — 3 bytes `Simple`, 4 bytes `WithSlot`,
 /// 7 bytes `WithTarget`, otherwise a `WithName` whose `u16` length must account for
 /// exactly the rest of the body. Two letters make a name as long as a target: 7 bytes
-/// are a name if the type is that of a [`GLOBAL_CHAT`], a target for all others.
+/// are a name if the type is that of a [`GLOBAL_CHAT`], a target for all others. So are
+/// 259 bytes a `WithCrest` only for a [`CREST`].
 /// UNVERIFIED by capture — group C still has no `0x704C`/`0xB04C` line.
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum ItemUseRequest {
@@ -661,11 +664,21 @@ pub enum ItemUseRequest {
         type_id: u16,
         name: String,
     },
+    /// What gives a guild or a union its crest (TID `3,3,12,2`), with the picture. The items
+    /// of this type that take a crest away are `Simple` [F OpenVSRO, e404152d5].
+    WithCrest {
+        slot: u8,
+        type_id: u16,
+        picture: Box<CrestPicture>,
+    },
 }
 
 /// The TypeInfo word of the item that says something to all players (TID `3,3,3,5`), but for its
 /// two lowest bits, which tell the goods of the mall apart.
 const GLOBAL_CHAT: u16 = 0x29EC;
+
+/// The same of the items that register a crest or delete one (TID `3,3,12,2`).
+const CREST: u16 = 0x166C;
 
 impl ItemUseRequest {
     /// The wire slot (already `+0x0D`-biased — see the type docs).
@@ -674,7 +687,8 @@ impl ItemUseRequest {
             ItemUseRequest::Simple { slot, .. }
             | ItemUseRequest::WithTarget { slot, .. }
             | ItemUseRequest::WithSlot { slot, .. }
-            | ItemUseRequest::WithName { slot, .. } => *slot,
+            | ItemUseRequest::WithName { slot, .. }
+            | ItemUseRequest::WithCrest { slot, .. } => *slot,
         }
     }
 
@@ -684,7 +698,8 @@ impl ItemUseRequest {
             ItemUseRequest::Simple { type_id, .. }
             | ItemUseRequest::WithTarget { type_id, .. }
             | ItemUseRequest::WithSlot { type_id, .. }
-            | ItemUseRequest::WithName { type_id, .. } => *type_id,
+            | ItemUseRequest::WithName { type_id, .. }
+            | ItemUseRequest::WithCrest { type_id, .. } => *type_id,
         }
     }
 
@@ -730,6 +745,11 @@ impl TryFrom<Bytes> for ItemUseRequest {
                 type_id,
                 target: u32::from_le_bytes(value[3..7].try_into().unwrap()),
             }),
+            259 if type_id & !3 == CREST => Ok(ItemUseRequest::WithCrest {
+                slot,
+                type_id,
+                picture: Box::new(value[3..].try_into().unwrap()),
+            }),
             _ => {
                 let len = u16::from_le_bytes(
                     value
@@ -767,6 +787,7 @@ impl From<ItemUseRequest> for Bytes {
                 buf.put_u16_le(name.len() as u16);
                 buf.extend_from_slice(name.as_bytes());
             }
+            ItemUseRequest::WithCrest { picture, .. } => buf.extend_from_slice(&picture[..]),
         }
         buf.freeze()
     }
@@ -2792,6 +2813,26 @@ mod tests {
             };
             let bytes = Bytes::from(said.clone());
             assert_eq!(ItemUseRequest::try_from(bytes).unwrap(), said);
+        }
+    }
+
+    /// Nor are 254 letters the picture of a crest.
+    #[test]
+    fn a_crest_is_as_long_as_a_long_line_to_all_players() {
+        let crest = ItemUseRequest::WithCrest {
+            slot: 15,
+            type_id: CREST,
+            picture: Box::new([9; 256]),
+        };
+        let said = ItemUseRequest::WithName {
+            slot: 15,
+            type_id: GLOBAL_CHAT,
+            name: "a".repeat(254),
+        };
+        for request in [crest, said] {
+            let bytes = Bytes::from(request.clone());
+            assert_eq!(bytes.len(), 259);
+            assert_eq!(ItemUseRequest::try_from(bytes).unwrap(), request);
         }
     }
 

@@ -181,7 +181,7 @@ fn own_union(world: &World, uid: u32) -> Result<(u32, u32), u16> {
 
 /// The guild `number` goes out of its union, if it is in one, and `loss` says how.
 /// All its guilds hear it, this one too. Without its master guild, or with one
-/// guild left, the union is no more [F OpenVSRO, 3fd41c714].
+/// guild left, the union is no more [F OpenVSRO, 3fd41c714], nor its crest.
 pub(super) fn part(world: &mut World, number: u32, loss: UnionLoss) {
     let Some(union) = guild(world, number).union else {
         return;
@@ -195,7 +195,9 @@ pub(super) fn part(world: &mut World, number: u32, loss: UnionLoss) {
         tell(world, number, GuildUpdate::UnionLost { loss: loss.clone() });
     }
     for number in gone {
-        guild_mut(world, number).union = None;
+        let guild = guild_mut(world, number);
+        guild.union = None;
+        guild.union_crest.picture = None;
     }
 }
 
@@ -214,12 +216,12 @@ pub(super) fn tell_others(world: &mut World, change: UnionGuildChange) {
     }
 }
 
-/// The union `union` as the wire has it. No crest yet.
+/// The union `union` as the wire has it.
 pub(super) fn record(world: &World, union: u32) -> UnionData {
     let guilds = guilds(world, union).into_iter();
     UnionData {
         union_id: union,
-        crest: 0,
+        crest: guild(world, union).union_crest.revision(),
         master_guild: union,
         guilds: guilds
             .map(|number| guild(world, number).brief(number))
@@ -242,7 +244,7 @@ fn hearers(world: &World, uid: u32) -> Result<Vec<SessionId>, u16> {
 }
 
 /// The numbers of the guilds in the union `union`.
-fn guilds(world: &World, union: u32) -> Vec<u32> {
+pub(super) fn guilds(world: &World, union: u32) -> Vec<u32> {
     let open = world.state::<Guilds>().open.iter();
     let inside = open.filter(|(_, guild)| guild.union == Some(union));
     inside.map(|(number, _)| number).collect()
