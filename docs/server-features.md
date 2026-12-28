@@ -340,7 +340,9 @@ Whether two enemies may fight where they stand is a matter of the regions of bot
 `world.refdata().is_battlefield(region)`.
 
 A module that keeps a character in the game says so with `r.bars_logout(barred)`, which gives the
-code its logout is refused with, as the capes and the job suits do in a fight.
+code its logout is refused with, as the capes and the job suits do in a fight. One that keeps it
+from a place says so with `r.bars_gate(barred)`: no teleporter sends it to that teleport point
+(`server/src/features/jobs/den.rs`).
 
 ## Items for a quest or an event
 
