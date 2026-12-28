@@ -151,6 +151,22 @@ ziel = 1
 herkunft = "A4 §7 D3; PLAN M0.9"
 pflanze = { datei = "sro_net/src/x.rs", zeile = "pub enum Handshake {" }
 
+# Animation type ids beside `core::animation`, the one place that turns what a
+# body does into its clip (KONZEPT/06 6.6.1); the ids themselves stay in
+# assets/bsr/resource.rs. Left: plugins/player, skills/falcon.rs and the
+# library build of commands/mod.rs.
+[[ratsche]]
+name = "anim_type"
+gruppe = "welt"
+glob = "client/src/**/*.rs"
+regex = '\bANIM_TYPE_\w+'
+ohne = ["client/src/assets/bsr/resource.rs", "client/src/core/animation.rs"]
+bis_testmodul = true
+grenze = 78
+ziel = 0
+herkunft = "79 in 6 files on 9bbdafbe6 (fork/stamm/zug15), 58 in 3 on 233e1d2d1; KONZEPT/06 6.6.1 (66 there)"
+pflanze = { datei = "client/src/plugins/x.rs", zeile = "let typ = ANIM_TYPE_RUN;" }
+
 # Rows of the opcode table without identity columns (packets/src/identity.rs).
 [[ratsche]]
 name = "opcode_ohne_richtung"
