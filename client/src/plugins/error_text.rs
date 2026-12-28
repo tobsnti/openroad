@@ -34,6 +34,7 @@ pub enum Refusal {
     Cape(u16),
     Job(u16),
     Consignment(u16),
+    Academy(u16),
 }
 
 impl Refusal {
@@ -53,6 +54,7 @@ impl Refusal {
             Refusal::Cape(code) => (CAPE, code),
             Refusal::Job(code) => (JOB, code),
             Refusal::Consignment(code) => (CONSIGNMENT, code),
+            Refusal::Academy(code) => (ACADEMY, code),
         };
         rows.iter().find(|row| row.code == code)
     }
@@ -1339,6 +1341,127 @@ const CONSIGNMENT: &[ErrorRow] = &[
 ];
 
 /// What the systems of `app` refused.
+
+/// Category 29: an action of an academy refused, by the codes our server sends. A target that is
+/// busy (0x6806), a leader that is gone (0x680C) and an invitation that nobody answered (0x680E)
+/// have no text in the original either [F OpenVSRO, e404152d5].
+const ACADEMY: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x0003,
+        shown: Shown::Line,
+        key: "UIIT_STT_ERR_COMMON_INVALID_TARGET",
+        fallback: "Invalid object",
+    },
+    ErrorRow {
+        code: 0x6807,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_DIE_PASSING",
+        fallback: "Registration approval process cannot be proceeded when dead.",
+    },
+    ErrorRow {
+        code: 0x6809,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_OPEN_LEVEL",
+        fallback: "Academy cannot be established because you do not meet the level requirements.",
+    },
+    ErrorRow {
+        code: 0x680A,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_OPEN_GOLD",
+        fallback: "Academy cannot be established due to insufficient amound of gold.",
+    },
+    ErrorRow {
+        code: 0x680B,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_TRAININGCAMP_NOTHING",
+        fallback: "Academy does not exist.",
+    },
+    ErrorRow {
+        code: 0x680F,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_TRAININGCAMP_ALREADY_ENTRY",
+        fallback: "You are already registered to an Academy.",
+    },
+    ErrorRow {
+        code: 0x6810,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_SECOND_GUARDIAN_COUNT_OVER",
+        fallback: "You have exceeded maximum number of Assistants Guardian.",
+    },
+    ErrorRow {
+        code: 0x6811,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_INVITE_REJECTION",
+        fallback: "Invitation has been refused.",
+    },
+    ErrorRow {
+        code: 0x6812,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_OTHER_TRAININGCAMP_ENTRY",
+        fallback: "The user belongs to another Academy.",
+    },
+    ErrorRow {
+        code: 0x6815,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_ORDER_WORK",
+        fallback: "Requested operation has failed.",
+    },
+    ErrorRow {
+        code: 0x6816,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_ORDER_WORK",
+        fallback: "Requested operation has failed.",
+    },
+    ErrorRow {
+        code: 0x6817,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILD_COMMON_NOTEXIST",
+        fallback: "You have no notes.",
+    },
+    ErrorRow {
+        code: 0x681C,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_NOT_OPEN_7D",
+        fallback: "Academy establishment will not be allowed for next 7 days after Academy disbandment.",
+    },
+    ErrorRow {
+        code: 0x681D,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_NOT_DISORGANIZATION_7D",
+        fallback: "Academy disbandment will not be allowed for next 7 days after Academy establishment.",
+    },
+    ErrorRow {
+        code: 0x681E,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_NOT_ENTRY_24T",
+        fallback: "After leaving the Academy, Guardian Assistants will not be allowed to rejoin an Academy for 72 hours, and 24 hours for Apprentices.",
+    },
+    ErrorRow {
+        code: 0x681F,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_NOT_INVITE_24T",
+        fallback: "Recruitment is not allowed for 24 hours after ban.",
+    },
+    ErrorRow {
+        code: 0x6820,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_NOT_BAN_24T",
+        fallback: "Ban is not allowed for 24 hours after recruitment.",
+    },
+    ErrorRow {
+        code: 0x6821,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_NOT_OUT_24T",
+        fallback: "Leaving the Academy is not allowed for 24 hours after registration.",
+    },
+    ErrorRow {
+        code: 0x6828,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_STUDENT_COUNT_OVER",
+        fallback: "You have exceeded maximum number of Apprentice.",
+    },
+];
+
 #[cfg(test)]
 pub(crate) fn refusals_told(app: &mut App) -> Vec<Refusal> {
     app.world_mut()
