@@ -4,6 +4,7 @@
 pub mod bind;
 pub mod build;
 pub mod command;
+pub mod focus;
 pub mod gauge;
 pub mod lattice;
 pub mod layout;

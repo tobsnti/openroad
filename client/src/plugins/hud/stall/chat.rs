@@ -27,7 +27,7 @@ use crate::assets::resinfo::interface_text::{font_index_px, InterfaceTextAsset};
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::chat::model::ChatState;
-use crate::plugins::hud::focus::{enter_pressed, EnterConsumed, EscConsumed};
+use crate::plugins::hud::focus::{enter_pressed, esc_pressed, EnterConsumed, EscConsumed};
 use crate::plugins::hud::gold_amount::format_thousands;
 use crate::plugins::hud::layout::{
     art_of, control, control_rect, section_with, spawn_controls, Art, HudLayouts,
@@ -378,7 +378,7 @@ pub fn say(
     let Some(mut field) = focus.get().and_then(|at| fields.get_mut(at).ok()) else {
         return;
     };
-    if keys.just_pressed(KeyCode::Escape) && escape.claim() {
+    if esc_pressed(&keys) && escape.claim() {
         focus.clear();
         return;
     }
