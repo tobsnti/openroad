@@ -1,0 +1,19 @@
+Interface Text
+// Our places for the player's pscharactercreate*.txt (KONZEPT/06 §6.2.4): a
+// section names one of the original's, a block in it one of its controls.
+// A block with only a Rect moves the control, an empty block takes it as the
+// original has it. A section line is where the window stands; for a window
+// counted from the middle of the screen (WindowPlace::ScreenCenter) it is the
+// distance of its middle from the screen's.
+
+// The question before a character is created. Herkunft: [F OpenVSRO,
+// e404152d5] the original puts it in the middle of the screen, where our
+// modal stood.
+Section = WCreate,"0,0,248,128","0"
+{
+// pscharactercreate*.txt CreateChina/CreateEurope have it at 0,0,248,128
+// (warning_create.ddj).
+GDR_STA_WCREATE:CIFStatic
+{
+}
+}

@@ -11,12 +11,11 @@ use sro_ui::bind::{Bind, LayoutRef, WindowPlace, WindowSpec};
 use sro_ui::command::{UiCtl, WindowId};
 use sro_ui::windows::{WindowRoot, Windows};
 
-use crate::plugins::hud::layer;
-use crate::plugins::hud::modal_dialog::modal_scrim_node;
 use crate::plugins::textdata::ClientUiStrings;
 
 use super::character_select::on_delete_confirm_activate;
 use super::fill_placeholders;
+use super::scrim::cover_with_scrim;
 
 /// The controls of section `Warning`, by their NAME.
 const WARNING_NAME: &str = "GDR_STA_WNAME";
@@ -110,11 +109,6 @@ impl WindowSpec for CharRemainWindow {
     }
 }
 
-/// Dims the screen behind the warning and takes the clicks meant for the
-/// characters and the button row, as long as the warning is open.
-#[derive(Component)]
-pub struct DeleteScrim;
-
 /// Both windows go onto the intro's camera; the warning gets its scrim, and
 /// its buttons delete or close.
 pub fn wire_char_delete(
@@ -137,13 +131,7 @@ pub fn wire_char_delete(
     if *id != CharDeleteWindow::ID {
         return;
     }
-    // Two roots, so the order comes from the layers: the scrim below, the
-    // warning above it.
-    commands.entity(add.entity).insert(layer::NOTICE);
-    let mut scrim = commands.spawn((DeleteScrim, modal_scrim_node(), layer::QUESTION));
-    if let Some(camera) = camera {
-        scrim.insert(UiTargetCamera(camera));
-    }
+    cover_with_scrim(&mut commands, add.entity, *id, camera);
     for (entity, ctl) in &controls {
         if ctl.0.window != CharDeleteWindow::ID {
             continue;
@@ -161,21 +149,6 @@ pub fn wire_char_delete(
             }
             _ => {}
         }
-    }
-}
-
-/// The scrim goes with the warning.
-pub fn unwire_char_delete(
-    remove: On<Remove<WindowRoot>>,
-    roots: Query<&WindowRoot>,
-    scrims: Query<Entity, With<DeleteScrim>>,
-    mut commands: Commands,
-) {
-    if !matches!(roots.get(remove.entity), Ok(WindowRoot(id)) if *id == CharDeleteWindow::ID) {
-        return;
-    }
-    for scrim in &scrims {
-        commands.entity(scrim).despawn();
     }
 }
 

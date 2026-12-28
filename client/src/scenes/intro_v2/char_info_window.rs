@@ -113,11 +113,20 @@ pub(super) mod tests {
 
     /// Section `name` of our `or_charselect.txt`.
     pub(in crate::scenes::intro_v2) fn our_section(name: &str) -> sro_layout::resinfo::Section {
+        our_section_in("or_charselect.txt", name)
+    }
+
+    /// Section `name` of our layout file `file`.
+    pub(in crate::scenes::intro_v2) fn our_section_in(
+        file: &str,
+        name: &str,
+    ) -> sro_layout::resinfo::Section {
         use sro_layout::preprocess::Defines;
         use sro_layout::tree::read_resinfo_text;
 
         let ours = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../assets/ui/layout/or_charselect.txt");
+            .join("../assets/ui/layout")
+            .join(file);
         let ours = read_resinfo_text(&std::fs::read(ours).unwrap(), &Defines::default()).unwrap();
         ours.0.into_iter().find(|s| s.name == name).unwrap()
     }
@@ -125,6 +134,16 @@ pub(super) mod tests {
     /// Section `name` of the player's `pscharacterselect.txt` at the place
     /// of ours; every placement of ours must name a control of it.
     pub(in crate::scenes::intro_v2) fn placed_in_the_players_file(
+        name: &str,
+    ) -> sro_layout::tree::LayoutWindow {
+        placed_in("pscharacterselect.txt", "or_charselect.txt", name)
+    }
+
+    /// Section `name` of the player's `resinfo/<original>` at the place of
+    /// ours in `ours`.
+    pub(in crate::scenes::intro_v2) fn placed_in(
+        original: &str,
+        ours: &str,
         name: &str,
     ) -> sro_layout::tree::LayoutWindow {
         use sro_layout::places::place_window;
@@ -138,9 +157,9 @@ pub(super) mod tests {
         let defines = Defines::parse(&decode_textdata(
             &std::fs::read(media.join(DEFINE_FILE)).unwrap(),
         ));
-        let bytes = std::fs::read(media.join("resinfo/pscharacterselect.txt")).unwrap();
-        let original = read_resinfo("pscharacterselect.txt", &bytes, &defines).unwrap();
-        let (window, missing) = place_window(&original, name, &our_section(name));
+        let bytes = std::fs::read(media.join("resinfo").join(original)).unwrap();
+        let file = read_resinfo(original, &bytes, &defines).unwrap();
+        let (window, missing) = place_window(&file, name, &our_section_in(ours, name));
         assert!(missing.is_empty(), "{missing:?}");
         window
     }

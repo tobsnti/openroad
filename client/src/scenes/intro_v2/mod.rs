@@ -32,6 +32,7 @@ use sro_ui::windows::{UiAppExt, WindowLook};
 pub mod assets;
 pub mod captcha;
 pub mod char_buttons_window;
+pub mod char_create_confirm_window;
 pub mod char_delete_window;
 pub mod char_info_window;
 pub mod char_loading_window;
@@ -47,6 +48,7 @@ pub mod net;
 pub mod open_options;
 pub mod region_select;
 pub mod scene_data;
+pub mod scrim;
 pub mod server_select;
 pub mod splash;
 
@@ -131,7 +133,7 @@ impl Plugin for IntroV2ScenePlugin {
             .add_window::<char_delete_window::CharDeleteWindow>()
             .add_window::<char_delete_window::CharRemainWindow>()
             .add_observer(char_delete_window::wire_char_delete)
-            .add_observer(char_delete_window::unwire_char_delete)
+            .add_observer(scrim::remove_scrim)
             // the button row of the selection (`char_buttons_window`)
             .init_resource::<char_buttons_window::CharButtons>()
             .add_window::<char_buttons_window::CharButtonsWindow>()
@@ -140,6 +142,10 @@ impl Plugin for IntroV2ScenePlugin {
             .init_resource::<char_loading_window::CharLoading>()
             .add_window::<char_loading_window::CharLoadingWindow>()
             .add_observer(char_loading_window::wire_char_loading)
+            // the question before a character is created (`char_create_confirm_window`)
+            .init_resource::<char_create_confirm_window::CreateConfirm>()
+            .add_window::<char_create_confirm_window::CharCreateConfirmWindow>()
+            .add_observer(char_create_confirm_window::wire_char_create_confirm)
             .add_systems(
                 OnEnter(SceneState::IntroV2),
                 (
