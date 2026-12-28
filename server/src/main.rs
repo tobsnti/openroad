@@ -380,7 +380,7 @@ fn answer(command: &str, running: &Running) -> Value {
             }
         }
         Some("silk") => {
-            let numbers = command.split_whitespace().skip(1).map(str::parse);
+            let numbers = command.split_whitespace().skip(1).map(str::parse::<u32>);
             let numbers: Vec<u32> = numbers.collect::<Result<_, _>>().unwrap_or_default();
             let [uid, own, gift, points] = numbers[..] else {
                 return json!({"ok": false, "error": "usage: silk <uid> <own> <gift> <points>"});

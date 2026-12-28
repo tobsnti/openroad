@@ -75,7 +75,7 @@ pub fn grant(world: &mut World, uid: u32, silk: [u32; 3]) -> bool {
         return false;
     };
     let mut purse = purse(world, account);
-    for (kind, amount) in (0..).zip(silk).filter(|(_, amount)| *amount > 0) {
+    for (kind, amount) in (0_u8..).zip(silk).filter(|(_, amount)| *amount > 0) {
         let held = &mut purse.0[usize::from(kind)];
         *held = held.saturating_add(amount);
         let number = world.next_number("mall");
