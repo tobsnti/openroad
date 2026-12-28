@@ -16,6 +16,8 @@ use bevy::prelude::*;
 use bevy::text::LineHeight;
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
+use sro_ui::bind::WindowSpec;
+use sro_ui::windows::Windows;
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
@@ -36,7 +38,7 @@ use crate::plugins::hud::underbar::model::{
 };
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
-use crate::plugins::system_window::{spawn_system_window, SystemWindow};
+use crate::plugins::system_window::SystemMenu;
 use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -813,22 +815,8 @@ fn on_menu_button(
     );
 }
 
-fn on_option_button(
-    _: On<Activate>,
-    window: Query<Entity, With<SystemWindow>>,
-    cameras: Query<Entity, With<Camera2d>>,
-    asset_server: Res<AssetServer>,
-    tables: Res<Tables>,
-    mut commands: Commands,
-) {
-    let ui_strings = &tables.ui_strings;
-    if let Ok(open) = window.single() {
-        commands.entity(open).despawn();
-    } else if let Some(camera) = cameras.iter().next() {
-        spawn_system_window(&mut commands, &asset_server, &ui_strings, camera);
-    } else {
-        warn!("underbar: no 2d camera for the system window");
-    }
+fn on_option_button(_: On<Activate>, mut windows: Windows) {
+    windows.toggle(SystemMenu::ID);
 }
 
 // --- Refresh ----------------------------------------------------------------
