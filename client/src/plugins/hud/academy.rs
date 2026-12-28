@@ -26,12 +26,11 @@
 
 use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::prelude::*;
-use bevy::text::LineHeight;
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::FontAssets;
-use crate::plugins::hud::game_window::{abs_node, box_ground, spawn_game_window, tiles};
-use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::game_window::{abs_node, box_ground, spawn_game_window, text_line, tiles};
+use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::textdata::Tables;
 
 /// `GDR_APPRENTICESHIP_FRAMEL` (`ifapprenticeship.txt:422`) is 364x303; the
@@ -89,9 +88,6 @@ const NOTICE_BOARD: (f32, f32, f32, f32) = (0.0, 304.0, 364.0, 36.0);
 const BTN_INVITE: (f32, f32) = (56.0, 339.0);
 const BTN_MATCH: (f32, f32) = (230.0, 339.0);
 const BTN_SIZE: (f32, f32) = (76.0, 24.0);
-
-const LABEL_FONT: f32 = 9.0;
-const ROW_FONT: f32 = 9.0;
 
 const NAME_COLOR: Color = Color::srgb(0.93, 0.89, 0.78);
 const DIM_COLOR: Color = Color::srgb(0.65, 0.63, 0.57);
@@ -203,16 +199,6 @@ pub fn refresh_academy_window(
         return;
     };
     let s = hud_scale();
-    let font = |size: f32| {
-        (
-            TextFont {
-                font: fonts.two.clone().into(),
-                font_size: FontSize::Px(text_px(size, s)),
-                ..default()
-            },
-            LineHeight::Px(text_px(size, s)),
-        )
-    };
     // `&'static str` rather than `&str`: `AssetServer::load` wants a path
     // that outlives the call, and every caller here passes a literal.
     let tile = |path: &'static str| ImageNode {
@@ -246,7 +232,7 @@ pub fn refresh_academy_window(
                 content,
                 &leader,
                 s,
-                &font,
+                &fonts,
                 &lv_caption,
                 (
                     LEADER_RANK_MARK,
@@ -255,7 +241,6 @@ pub fn refresh_academy_window(
                     LEADER_LEVEL_DATA,
                     LEADER_RANK_NAME,
                 ),
-                LABEL_FONT,
             );
             for index in 0..SLOT_COUNT {
                 let (x, y, w, h) = slot_rect(index);
@@ -278,7 +263,7 @@ pub fn refresh_academy_window(
                             row,
                             member,
                             s,
-                            &font,
+                            &fonts,
                             &lv_caption,
                             (
                                 ROW_RANK_MARK,
@@ -287,7 +272,6 @@ pub fn refresh_academy_window(
                                 ROW_LEVEL_DATA,
                                 ROW_RANK_NAME,
                             ),
-                            ROW_FONT,
                         );
                     });
             }
@@ -297,18 +281,14 @@ pub fn refresh_academy_window(
                 tile("media://interface/party/pt_msg.ddj"),
                 Pickable::IGNORE,
             ));
-            let (tf, lh) = font(LABEL_FONT);
             content.spawn((
                 Text::new(
                     ui_strings
                         .get_or("UIIT_CTL_TC_COMMON", "Notice")
                         .to_string(),
                 ),
-                tf,
-                lh,
                 TextColor(DIM_COLOR),
-                abs_node(NOTICE_CAPTION, s),
-                Pickable::IGNORE,
+                text_line(&fonts, 0, Justify::Left, NOTICE_CAPTION),
             ));
 
             for (pos, key, fallback) in [
@@ -322,15 +302,10 @@ pub fn refresh_academy_window(
                         tile("media://interface/ifcommon/com_button.ddj"),
                     ))
                     .with_children(|button| {
-                        let (tf, lh) = font(LABEL_FONT);
                         button.spawn((
                             Text::new(ui_strings.get_or(key, fallback).to_string()),
-                            tf,
-                            lh,
                             TextColor(NAME_COLOR),
-                            TextLayout::justify(Justify::Center),
-                            abs_node((0.0, 5.0, BTN_SIZE.0, 14.0), s),
-                            Pickable::IGNORE,
+                            text_line(&fonts, 0, Justify::Center, (0.0, 5.0, BTN_SIZE.0, 14.0)),
                         ));
                     });
             }
@@ -344,7 +319,7 @@ fn spawn_band(
     parent: &mut RelatedSpawnerCommands<ChildOf>,
     member: &AcademyMember,
     s: f32,
-    font: &impl Fn(f32) -> (TextFont, LineHeight),
+    fonts: &FontAssets,
     lv_caption: &str,
     rects: (
         (f32, f32, f32, f32),
@@ -353,7 +328,6 @@ fn spawn_band(
         (f32, f32, f32, f32),
         (f32, f32, f32, f32),
     ),
-    size: f32,
 ) {
     let (rank_mark, name, lv, level, rank_name) = rects;
     parent.spawn((
@@ -370,14 +344,10 @@ fn spawn_band(
         if text.is_empty() {
             continue;
         }
-        let (tf, lh) = font(size);
         parent.spawn((
             Text::new(text),
-            tf,
-            lh,
             TextColor(color),
-            abs_node(rect, s),
-            Pickable::IGNORE,
+            text_line(fonts, 0, Justify::Left, rect),
         ));
     }
 }
