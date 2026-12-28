@@ -7,7 +7,7 @@
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
 
-use crate::assets::resinfo::interface_text::InterfaceTextAsset;
+use crate::assets::resinfo::interface_text::InterfaceText;
 use crate::plugins::hud::community::ui::tab_art;
 use crate::plugins::hud::layout::{section_with, spawn_controls};
 use crate::plugins::hud::modal_dialog::plate_node;
@@ -48,7 +48,7 @@ impl RelationsHalf {
         self,
         commands: &mut Commands,
         (asset_server, ui_strings, font): (&AssetServer, &ClientUiStrings, &TextFont),
-        (page, tree): (Entity, &InterfaceTextAsset),
+        (page, tree): (Entity, &InterfaceText),
         s: f32,
     ) -> Option<Entity> {
         let parts = &section_with(tree, self.place())?.structs;
