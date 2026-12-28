@@ -17,6 +17,9 @@ use crate::command::WindowId;
 pub trait WindowSpec: Send + Sync + 'static {
     const ID: WindowId;
     const LAYOUT: LayoutRef;
+    /// A layout file of our own (`or_login.txt`) whose section of the same name
+    /// places controls of the original's file ([`sro_layout::places`]).
+    const PLACES: Option<&'static str> = None;
     /// The feature's model; a window has no view type of its own.
     type Zustand: Resource;
     /// Pure: reads only `z`, writes only `b`.
@@ -28,6 +31,13 @@ pub trait WindowSpec: Send + Sync + 'static {
 pub enum LayoutRef {
     /// A row of `assets/ui/class_layouts.tsv` (`"CIFExchange"`).
     Class(&'static str),
+    /// A section of the file a row of `class_layouts.tsv` names, for a class
+    /// whose file holds several windows (`CPSTitle`, `pstitle.txt`: `Login`,
+    /// `Server`, …), where the row has no section.
+    ClassSection {
+        class: &'static str,
+        section: &'static str,
+    },
     /// A section of a layout file (`("or_login.txt", "Create")`).
     File {
         file: &'static str,

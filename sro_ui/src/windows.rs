@@ -53,7 +53,7 @@ impl Default for WindowLook {
 
 /// The windows that can be opened, by name.
 #[derive(Resource, Default)]
-pub struct WindowRegister(HashMap<WindowId, LayoutRef>);
+pub struct WindowRegister(HashMap<WindowId, (LayoutRef, Option<&'static str>)>);
 
 /// Which windows are wanted open, and the root of each one built.
 #[derive(Resource, Default)]
@@ -105,7 +105,7 @@ pub trait UiAppExt {
 impl UiAppExt for App {
     fn add_window<W: WindowSpec>(&mut self) -> &mut Self {
         let mut register = self.world_mut().resource_mut::<WindowRegister>();
-        register.0.insert(W::ID, W::LAYOUT);
+        register.0.insert(W::ID, (W::LAYOUT, W::PLACES));
         self.add_systems(Update, crate::apply::apply_bind::<W>)
     }
 }
@@ -158,6 +158,11 @@ fn resolve(layout: LayoutRef) -> Option<(String, String, Option<&'static str>)> 
             let row = rows.into_iter().find(|row| row.class == class)?;
             Some((row.file?, row.section?, Some(class)))
         }
+        LayoutRef::ClassSection { class, section } => {
+            let rows = read_class_layouts(CLASS_LAYOUTS).ok()?;
+            let row = rows.into_iter().find(|row| row.class == class)?;
+            Some((row.file?, section.into(), Some(class)))
+        }
     }
 }
 
@@ -188,7 +193,8 @@ fn build_windows<S: UiStringsSource>(
         .copied()
         .collect();
     for id in waiting {
-        let Some((file, section, class)) = resolve(register.0[&id]) else {
+        let (layout, places) = register.0[&id];
+        let Some((file, section, class)) = resolve(layout) else {
             warn!("window {:?}: its layout is not in class_layouts.tsv", id.0);
             stack.wanted.remove(&id);
             continue;
@@ -221,7 +227,29 @@ fn build_windows<S: UiStringsSource>(
             }
         };
         let doc = LayoutDoc::from_resinfo(&file, text);
-        let Some(window) = doc.windows.into_iter().find(|w| w.section == section) else {
+        let found = match places {
+            None => doc.windows.into_iter().find(|w| w.section == section),
+            Some(places) => {
+                layouts.request(&asset_server, places);
+                if layouts.failed(places, &asset_server) {
+                    warn!("window {:?}: {places} did not load", id.0);
+                    stack.wanted.remove(&id);
+                    continue;
+                }
+                let Some(ours) = layouts.get(places, &texts) else {
+                    continue;
+                };
+                let ours = ours.0.iter().find(|s| s.name == section);
+                ours.and_then(|ours| sro_layout::places::place_window(&doc, &section, ours))
+                    .map(|(window, missing)| {
+                        if !missing.is_empty() {
+                            warn!("window {:?}: {file} has no {missing:?}", id.0);
+                        }
+                        window
+                    })
+            }
+        };
+        let Some(window) = found else {
             warn!("window {:?}: {file} has no section {section}", id.0);
             stack.wanted.remove(&id);
             continue;
@@ -281,6 +309,17 @@ mod tests {
             ))
         );
         assert_eq!(resolve(LayoutRef::Class("CNoSuchWindow")), None);
+        assert_eq!(
+            resolve(LayoutRef::ClassSection {
+                class: "CPSTitle",
+                section: "Login"
+            }),
+            Some((
+                String::from("pstitle.txt"),
+                String::from("Login"),
+                Some("CPSTitle")
+            ))
+        );
     }
 
     #[derive(Resource, Default)]

@@ -1,0 +1,142 @@
+//! Placement by name (KONZEPT/06 §6.1.6, §6.4.9, C Nachtrag 44): a layout of
+//! our own that names blocks of the original's file and gives only their rect.
+//!
+//! Idea: the player's file has a window's controls, their art and their text
+//! keys; what it lacks is where the original's program put those it leaves at
+//! `0,0` (61 of the 90 register blocks do). A block of our file that has
+//! nothing but `Rect` is such a placement: its NAME must stand in the
+//! original's file, and the control comes from there at our rect. Every other
+//! block of our file is a full block of its own. So we copy nothing and write
+//! down only what is ours.
+
+use crate::resinfo::{Element, Section, Value};
+use crate::tree::{IRect, LayoutDoc, LayoutNode, LayoutWindow};
+
+fn rect_of(element: &Element) -> Option<IRect> {
+    match element.entries.get("Rect")? {
+        &Value::Rect {
+            x,
+            y,
+            width,
+            height,
+        } => Some(IRect {
+            x,
+            y,
+            w: width,
+            h: height,
+        }),
+        _ => None,
+    }
+}
+
+/// Whether `element` of our file is a placement: a block with only its rect.
+pub fn is_placement(element: &Element) -> bool {
+    element.entries.len() == 1 && rect_of(element).is_some()
+}
+
+/// The window `section` of `original`, at the place of `ours` (a section of
+/// our file): each placement moves the original's control of that name to its
+/// rect, taking it from another section when this one lacks it; each full
+/// block is added as it is. The placements whose name the original's file does
+/// not have come back in the second value.
+pub fn place_window(
+    original: &LayoutDoc,
+    section: &str,
+    ours: &Section,
+) -> Option<(LayoutWindow, Vec<String>)> {
+    let window = original.windows.iter().find(|w| w.section == section)?;
+    let mut root = window.root.clone();
+    let mut missing = Vec::new();
+    for element in &ours.structs {
+        let Some(rect) = rect_of(element).filter(|_| is_placement(element)) else {
+            root.push(LayoutNode::from_element(element));
+            continue;
+        };
+        if let Some(node) = root.iter_mut().find(|n| n.name == element.name) {
+            node.rect = rect;
+            continue;
+        }
+        let elsewhere = original
+            .windows
+            .iter()
+            .find_map(|w| w.root.iter().find(|n| n.name == element.name));
+        match elsewhere {
+            Some(node) => root.push(LayoutNode {
+                rect,
+                ..node.clone()
+            }),
+            None => missing.push(element.name.clone()),
+        }
+    }
+    let [x, y, w, h] = ours.rect;
+    let placed = LayoutWindow {
+        section: window.section.clone(),
+        rect: IRect { x, y, w, h },
+        root,
+    };
+    Some((placed, missing))
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::preprocess::Defines;
+    use crate::tree::{read_resinfo, read_resinfo_text, Art};
+
+    const ORIGINAL: &str = "Interface Text\nSection = Form,\"0,0,0,0\",\"0\"\n{\n\
+        GDR_EDIT:CIFEdit\n{\nRect=RECT,\"110,32,135,20\"\n}\n}\n\
+        Section = Parts,\"0,0,0,0\",\"0\"\n{\n\
+        GDR_OK:CIFButton\n{\nRect=RECT,\"0,0,91,41\"\nDDJ=STRING,\"interface\\\\x\\\\ok.ddj\"\n}\n}\n";
+
+    /// The section's own controls keep their data; a placement moves one or
+    /// brings one of another section in at its rect; a full block is ours; a
+    /// placement of a name the original lacks is reported.
+    #[test]
+    fn our_file_places_the_originals_controls() {
+        let original =
+            read_resinfo("original.txt", ORIGINAL.as_bytes(), &Defines::default()).unwrap();
+        let ours = read_resinfo_text(
+            "Interface Text\nSection = Form,\"368,314,288,190\",\"0\"\n{\n\
+             GDR_OK:CIFButton\n{\nRect=RECT,\"50,145,91,41\"\n}\n\
+             ORW_FORM_NOTE:CIFStatic\n{\nRect=RECT,\"10,170,100,15\"\nText=STRING,\"ORUI_NOTE\"\n}\n\
+             GDR_GONE:CIFButton\n{\nRect=RECT,\"0,0,1,1\"\n}\n}\n"
+                .as_bytes(),
+            &Defines::default(),
+        )
+        .unwrap();
+        let (window, missing) = place_window(&original, "Form", &ours.0[0]).unwrap();
+        assert_eq!(
+            window.rect,
+            IRect {
+                x: 368,
+                y: 314,
+                w: 288,
+                h: 190
+            }
+        );
+        let at = |name: &str| window.root.iter().find(|n| n.name == name).unwrap();
+        assert_eq!(
+            at("GDR_EDIT").rect,
+            IRect {
+                x: 110,
+                y: 32,
+                w: 135,
+                h: 20
+            }
+        );
+        let ok = at("GDR_OK");
+        assert_eq!(
+            ok.rect,
+            IRect {
+                x: 50,
+                y: 145,
+                w: 91,
+                h: 41
+            }
+        );
+        assert!(matches!(&ok.art, Art::Image(path) if path.ends_with("ok.ddj")));
+        assert_eq!(at("ORW_FORM_NOTE").text_key.as_deref(), Some("ORUI_NOTE"));
+        assert_eq!(missing, ["GDR_GONE"]);
+        assert!(place_window(&original, "Nowhere", &ours.0[0]).is_none());
+    }
+}

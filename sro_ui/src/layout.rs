@@ -97,6 +97,11 @@ impl Plugin for HudLayoutPlugin {
     }
 }
 
+/// The name of a layout file of our own begins so (KONZEPT/06 §6.1.6).
+pub const OWN_LAYOUT_PREFIX: &str = "or_";
+/// Where our layout files lie, under the repository's `assets/`.
+pub const OWN_LAYOUT_DIR: &str = "ui/layout";
+
 /// The resinfo files windows have asked for, by file name (`ifskill.txt`).
 ///
 /// Loading is asynchronous like every other PK2 read, so a window requests
@@ -108,11 +113,16 @@ pub struct HudLayouts {
 }
 
 impl HudLayouts {
-    /// Start loading `file` from `Media.pk2\resinfo\` (idempotent).
+    /// Start loading `file` (idempotent): from `Media.pk2\resinfo\`, or a
+    /// layout of our own (`or_…`, KONZEPT/06 §6.1.6) from `assets/ui/layout/`.
     pub fn request(&mut self, asset_server: &AssetServer, file: &str) {
+        let path = match file.starts_with(OWN_LAYOUT_PREFIX) {
+            true => format!("{OWN_LAYOUT_DIR}/{file}"),
+            false => format!("media://resinfo/{file}"),
+        };
         self.files
             .entry(file.to_string())
-            .or_insert_with(|| asset_server.load(format!("media://resinfo/{file}")));
+            .or_insert_with(|| asset_server.load(path));
     }
 
     /// The parsed file, once loaded.
