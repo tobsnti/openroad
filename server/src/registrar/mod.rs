@@ -991,7 +991,7 @@ impl World {
     /// What the character with this id in the store is in `group`
     /// ([`Registrar::member_class`]). For the lobby.
     pub(crate) fn member_class(&self, group: Group, character: u32) -> u8 {
-        let class = self.registrar().member_classes.get(&group);
+        let class = self.registrar().member_classes.get(&group).copied();
         class.map_or(0, |class| class(self, character))
     }
 
