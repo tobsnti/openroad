@@ -466,6 +466,12 @@ fn a_job_outlives_the_server_and_goes_with_the_character() {
         most: 8,
     });
     assert!(frames(&mut world, hero).contains(&goes_on));
+    // It came without a transport, which is told in the next step.
+    world.step();
+    let over = wire(SafeTradeUpdate::Off {
+        why: safe_trade::NONE,
+    });
+    assert!(frames(&mut world, hero).contains(&over));
     let uid = world.uid(hero).unwrap();
     let shown = record(&mut world, kiro, uid);
     assert_eq!(shown.name.as_deref(), Some("Fox"));

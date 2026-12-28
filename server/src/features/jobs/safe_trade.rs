@@ -79,16 +79,15 @@ fn weigh(world: &mut World) {
     let players = world.players();
     let now: Vec<(u32, u8)> = players.map(|(uid, _)| (uid, stars(world, uid))).collect();
     for (uid, stage) in now {
-        let told = &mut world.state_mut::<Stars>().0;
-        if told.insert(uid, stage).unwrap_or(0) == stage {
-            continue;
+        let before = world.state_mut::<Stars>().0.insert(uid, stage);
+        let changed = before.unwrap_or(0) != stage;
+        if changed {
+            let news = TradeStageUpdate { stage };
+            send(world, uid, Packet::TradeStageUpdate(news));
         }
-        send(
-            world,
-            uid,
-            Packet::TradeStageUpdate(TradeStageUpdate { stage }),
-        );
-        if stage != 1 {
+        // A trader that leaves dead comes back without its transport.
+        let lost = before.is_none() && of_trader(world, uid).is_some_and(|safe| safe.on);
+        if stage != 1 && (changed || lost) {
             end(world, uid);
         }
     }
