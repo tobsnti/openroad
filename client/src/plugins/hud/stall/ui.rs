@@ -226,7 +226,7 @@ pub fn track_stall_hover(
     tooltip.tell(row.map(|row| &row.item));
 }
 
-/// The edit button of row `index` (`GDR_STALLSLOT_MODIFY`), owner only.
+/// The edit button of row `index` (`GDR_STALLSLOT_MODIFY`).
 #[derive(Component)]
 pub struct StallModifyButton(pub usize);
 
@@ -520,13 +520,15 @@ pub fn refresh_stall_window(
                         NUMBER_ALIGN,
                         gold_color(row.price),
                     ));
-                    // a visitor has nothing to modify
-                    if state.owner {
-                        let (dx, dy, w, h) = MODIFY_BUTTON;
-                        let place = (x + dx, y + dy, w, h);
-                        window
-                            .spawn((StallModifyButton(index), button(place, MODIFY_BUTTON_ART)))
-                            .observe(on_stall_modify_button);
+                    // Every listed row has the button, and only the owner of a stall that is not on
+                    // sale may use it [F OpenVSRO, e404152d5: CIFStall::SetRowItem, SetTrading].
+                    let (dx, dy, w, h) = MODIFY_BUTTON;
+                    let place = (x + dx, y + dy, w, h);
+                    let mut edit =
+                        window.spawn((StallModifyButton(index), button(place, MODIFY_BUTTON_ART)));
+                    edit.observe(on_stall_modify_button);
+                    if !(state.owner && state.trading == StallTradingState::Modifying) {
+                        edit.insert(InteractionDisabled);
                     }
                 }
             }
@@ -547,11 +549,14 @@ pub fn refresh_stall_window(
                 .observe(on_text_button)
                 .id();
 
-            // A visitor sees the owner's buttons locked.
+            // A visitor sees the owner's buttons locked, and the owner cannot rename a stall that
+            // is on sale [F OpenVSRO, e404152d5: CIFStall::SetOwner, SetTrading].
             if !state.owner {
                 for button in [trading, title, greeting] {
                     window.commands().entity(button).insert(InteractionDisabled);
                 }
+            } else if state.trading == StallTradingState::Open {
+                window.commands().entity(title).insert(InteractionDisabled);
             }
         });
     }
@@ -760,6 +765,41 @@ mod test {
         app.world_mut().resource_mut::<InventoryState>().open = false;
         app.update();
         assert!(!app.world().resource::<InventoryState>().open);
+    }
+
+    /// The owner of a stall that is not on sale may rename it and change a price. In a stall that
+    /// is on sale, or in another's, those two buttons are there and locked.
+    #[test]
+    fn the_buttons_are_locked_but_for_the_owner_of_a_stall_that_is_not_on_sale() {
+        let off_sale = StallTradingState::Modifying;
+        let on_sale = StallTradingState::Open;
+        for (owner, trading, locked) in [
+            (true, off_sale, false),
+            (true, on_sale, true),
+            (false, off_sale, true),
+            (false, on_sale, true),
+        ] {
+            let (mut app, _peer) = board(owner);
+            let world = app.world_mut();
+            let mut state = world.resource_mut::<StallState>();
+            state.trading = trading;
+            state.slots[0] = Some(model::test_row("Potion", 5, 70));
+            world
+                .run_system_cached(refresh_stall_window)
+                .expect("refresh_stall_window failed");
+            let mut edits = world.query::<(&StallModifyButton, Has<InteractionDisabled>)>();
+            let edits: Vec<(usize, bool)> = edits
+                .iter(world)
+                .map(|(edit, locked)| (edit.0, locked))
+                .collect();
+            assert_eq!(edits, [(0, locked)], "{owner} {trading:?}");
+            let mut texts = world.query::<(&StallText, Has<InteractionDisabled>)>();
+            let title = texts
+                .iter(world)
+                .find(|(text, _)| **text == StallText::Title);
+            let title = title.map(|(_, locked)| locked);
+            assert_eq!(title, Some(locked), "{owner} {trading:?}");
+        }
     }
 
     /// A row that holds an item has one plate, one that holds none has the other.
