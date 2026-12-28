@@ -197,10 +197,6 @@ pub struct IntroV2Assets {
     #[asset(path = "media://interface/outer/zoomout_press.ddj")]
     pub zoomout_press: Handle<Image>,
 
-    // World join loading overlay
-    #[asset(path = "media://interface/loading/loading_default.ddj")]
-    pub loading_background: Handle<Image>,
-
     // Captcha
     #[asset(path = "media://interface/outer/imagecode_window.ddj")]
     pub captcha_window: Handle<Image>,
