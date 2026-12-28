@@ -220,14 +220,14 @@ fn build_windows<S: UiStringsSource>(
             }
         };
         let doc = LayoutDoc::from_resinfo(&file, text);
-        let Some(window) = doc.windows.iter().find(|w| w.section == section) else {
+        let Some(window) = doc.windows.into_iter().find(|w| w.section == section) else {
             warn!("window {:?}: {file} has no section {section}", id.0);
             stack.wanted.remove(&id);
             continue;
         };
         let window = LayoutWindow {
             rect: place(register_place, window.rect),
-            ..window.clone()
+            ..window
         };
         let (root, controls) = spawn_window(
             &mut commands,
