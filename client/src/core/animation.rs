@@ -8,7 +8,7 @@
 //! type the preferred group (the class of the weapon) lacks comes from the
 //! group "default", the rule of `SroResource::find_animation`.
 
-use crate::assets::bsr::resource::ANIM_TYPE_STAND;
+use crate::assets::bsr::resource::{ANIM_TYPE_RUN, ANIM_TYPE_STAND, ANIM_TYPE_WALK};
 use crate::commands::{AnimationLibrary, AnimationLibraryEntry};
 
 /// What a body does, as far as the choice of its clip goes.
@@ -43,12 +43,38 @@ pub fn resolve_clip<'l>(
     input.group.and_then(of).or_else(|| of("default"))
 }
 
+/// Which locomotion clip an entity should be playing, decided by its owner
+/// (input for the local player, the server's motion state for remotes) and
+/// resolved to an animation type by [`Gait::anim_type`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Gait {
+    Standing,
+    /// The server put this entity in the walking motion state
+    /// (`MOTION_STATE_WALK`).
+    Walking,
+    Running,
+}
+
+impl Gait {
+    /// The animation type to play. `has_walk` is whether the resource's group
+    /// actually resolves a WALK clip: only 958 of the corpus's groups do
+    /// (`docs/re/formats/anim-state-coverage.md`), and a walking entity
+    /// without one keeps the run clip it used before this existed rather than
+    /// freezing on stand.
+    pub(crate) fn anim_type(self, has_walk: bool) -> u32 {
+        match self {
+            Gait::Standing => ANIM_TYPE_STAND,
+            Gait::Walking if has_walk => ANIM_TYPE_WALK,
+            Gait::Walking | Gait::Running => ANIM_TYPE_RUN,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use bevy::animation::graph::AnimationNodeIndex;
 
     use super::*;
-    use crate::assets::bsr::resource::ANIM_TYPE_RUN;
 
     fn library_of(clips: &[(&str, u32)]) -> AnimationLibrary {
         let entries = clips.iter().enumerate();
@@ -91,5 +117,19 @@ mod tests {
                 resolve_clip(&body, &input).map(|clip| (clip.group.as_str(), clip.anim_type));
             assert_eq!(clip, played, "{group:?} over {clips:?}");
         }
+    }
+
+    /// The gait -> animation-type mapping is the whole of #275's walk wiring:
+    /// a walking entity plays WALK only when its resource group actually has
+    /// one, and otherwise keeps the RUN clip it played before — never stand,
+    /// which would look like it froze mid-stroll.
+    #[test]
+    fn gait_picks_walk_only_when_the_group_has_one() {
+        assert_eq!(Gait::Standing.anim_type(true), ANIM_TYPE_STAND);
+        assert_eq!(Gait::Standing.anim_type(false), ANIM_TYPE_STAND);
+        assert_eq!(Gait::Walking.anim_type(true), ANIM_TYPE_WALK);
+        assert_eq!(Gait::Walking.anim_type(false), ANIM_TYPE_RUN);
+        assert_eq!(Gait::Running.anim_type(true), ANIM_TYPE_RUN);
+        assert_eq!(Gait::Running.anim_type(false), ANIM_TYPE_RUN);
     }
 }

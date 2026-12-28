@@ -163,7 +163,7 @@ glob = "client/src/**/*.rs"
 regex = '\bANIM_TYPE_\w+'
 ohne = ["client/src/assets/bsr/resource.rs", "client/src/core/animation.rs"]
 bis_testmodul = true
-grenze = 78
+grenze = 75
 ziel = 0
 herkunft = "79 in 6 files on 9bbdafbe6 (fork/stamm/zug15), 58 in 3 on 233e1d2d1; KONZEPT/06 6.6.1 (66 there)"
 pflanze = { datei = "client/src/plugins/x.rs", zeile = "let typ = ANIM_TYPE_RUN;" }
