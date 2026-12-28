@@ -25,6 +25,7 @@ use crate::store::{Character, Item};
 use crate::values::{self, maxima};
 use crate::world::{Event, Reason, SessionId, World};
 
+mod earned;
 mod ground;
 mod music;
 mod others;

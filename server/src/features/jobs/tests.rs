@@ -16,8 +16,9 @@ use packets::agent::prelude::{CharacterPointsUpdate, MovementRequest};
 use packets::Packet;
 
 use super::experience::gain;
-use super::safe_trade::{today, SafeTrade};
+use super::safe_trade::SafeTrade;
 use super::{career, has_job, set_career, Career, Careers, BEGINNER};
+use crate::clock::today;
 use crate::features::combat::api::engage;
 use crate::features::testing::scene::TRADE_GOOD;
 use crate::features::testing::transport::{add_transport, SUITS};

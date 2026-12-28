@@ -544,16 +544,19 @@ pub(crate) fn take(world: &mut World, uid: u32, amount: u32) {
 }
 
 /// `uid` asks to end its buff of the skill `id` (0x7074 `01 05`), of its links that with
-/// `instance`, whichever end of it that is [F OpenVSRO, e404152d5].
+/// `instance`, whichever end of it that is, but not one that [`Buff::stays`]
+/// [F OpenVSRO, e404152d5].
 pub(crate) fn cancel(world: &mut World, uid: u32, id: u32, instance: Option<u32>) {
     let asked = |b: &Active| instance.is_none_or(|instance| instance == b.instance);
-    end(world, uid, |b| b.buff.cast.skill == id && asked(b));
+    end(world, uid, |b| {
+        b.buff.cast.skill == id && !b.buff.stays && asked(b)
+    });
 }
 
-/// `uid` dies, and its buffs end but for those that are [`Buff::kept`]
-/// [F OpenVSRO, e404152d5].
+/// `uid` dies, and its buffs end but for those that are [`Buff::kept`] or
+/// [`Buff::stays`] [F OpenVSRO, e404152d5].
 pub(crate) fn died(world: &mut World, uid: u32) {
-    end(world, uid, |b| !b.buff.kept);
+    end(world, uid, |b| !b.buff.kept && !b.buff.stays);
 }
 
 /// The buffs of `uid` that `ends` picks end, if any does, and who knows `uid` is

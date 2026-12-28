@@ -10,7 +10,6 @@ use packets::Packet;
 
 use super::codes::{FULL, FULL_SHARED};
 use super::member::Member;
-use crate::features::guild::api as guild;
 use crate::registrar::Registrar;
 use crate::tick::Stage;
 use crate::world::{Player, SessionId, World};
@@ -138,7 +137,7 @@ pub(super) fn join(world: &mut World, number: u32, uid: u32) {
 /// The character `uid` as a member, with its session.
 pub(super) fn coming(world: &World, uid: u32) -> Option<(SessionId, Member)> {
     let (player, jid) = (world.player(uid)?, world.jid(uid)?);
-    let guild = guild::name_of(world, player.character.id);
+    let guild = world.guild_name(player.character.id);
     let member = Member::new(player, &world.boosts(uid), jid, guild);
     Some((player.session, member))
 }
@@ -329,7 +328,7 @@ impl Party {
             let Some(&(uid, player)) = players.get(&member.character) else {
                 continue;
             };
-            let guild = guild::name_of(world, member.character);
+            let guild = world.guild_name(member.character);
             for part in member.catch_up(player, &world.boosts(uid), guild) {
                 let others = present.iter().filter(|(jid, _)| *jid != member.jid);
                 let change = PartyUpdate {
