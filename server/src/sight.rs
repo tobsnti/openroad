@@ -395,6 +395,14 @@ pub(crate) fn walking(walk: Walk, move_type: u8) -> EntityMovement {
     }
 }
 
+/// What the others read over the head of the character `uid`, which is in the game: its
+/// alias in the suit of a job.
+pub(crate) fn shown_name(world: &World, uid: u32) -> String {
+    let player = world.player(uid);
+    let player = player.expect("a character in the game has a player");
+    character(world, uid, player).name.unwrap_or_default()
+}
+
 /// The record of a character, with the items it wears as
 /// [`crate::store::Character::shown_equipment`] lists them, and with what the
 /// modules know of it ([`crate::registrar::Registrar::look`]). The interact

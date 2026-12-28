@@ -102,6 +102,7 @@ pub struct Registrar {
     foes: Vec<Foes>,
     attack_bars: Vec<fn(&World, u32, u32) -> Option<u16>>,
     logout_bars: Vec<fn(&World, u32) -> Option<u16>>,
+    suit_bars: Vec<fn(&World, u32) -> Option<u16>>,
     gate_bars: Vec<fn(&World, u32, &TeleportInfo) -> Option<u16>>,
     login_bars: Vec<fn(&World, AccountId) -> Option<BanInfo>>,
     /// By the type of the request, each a [`RequestBar`] of it.
@@ -620,6 +621,12 @@ impl Registrar {
         self.logout_bars.push(barred);
     }
 
+    /// `barred` says why the character `uid` may not put the suit of its job on or take it off
+    /// now, if it may not: the code its request is refused with.
+    pub fn bars_suit(&mut self, barred: fn(&World, uid: u32) -> Option<u16>) {
+        self.suit_bars.push(barred);
+    }
+
     /// `barred` says why no teleporter may send the character `uid` to the teleport point
     /// `to`, if none may: the code its request is refused with.
     pub fn bars_gate(&mut self, barred: fn(&World, uid: u32, to: &TeleportInfo) -> Option<u16>) {
@@ -1101,6 +1108,14 @@ impl World {
     pub(crate) fn logout_barred(&self, uid: u32) -> Option<u16> {
         let registrar = self.registrar();
         let mut bars = registrar.logout_bars.iter();
+        bars.find_map(|barred| barred(self, uid))
+    }
+
+    /// Why the character `uid` may not change the suit of its job now, if a module minds
+    /// ([`Registrar::bars_suit`]).
+    pub(crate) fn suit_barred(&self, uid: u32) -> Option<u16> {
+        let registrar = self.registrar();
+        let mut bars = registrar.suit_bars.iter();
         bars.find_map(|barred| barred(self, uid))
     }
 

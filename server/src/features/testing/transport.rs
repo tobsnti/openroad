@@ -19,14 +19,18 @@ pub(crate) const COW_SCROLL: u32 = 3906;
 /// first two for a transport.
 pub(crate) const SUITS: [u32; 3] = [201, 202, 203];
 
-/// Adds these all to `refdata`, with a bag of `slots` slots for an owner of level 10 or 20.
-pub(crate) fn add_transport(refdata: &mut RefData, slots: &str) {
+pub(crate) fn add_suits(refdata: &mut RefData) {
     for (suit, job) in SUITS.into_iter().zip(["1", "2", "3"]) {
         let type_ids = [(9, "3"), (10, "1"), (11, "7"), (12, job)];
         let suit = suit.to_string();
         let suit = [&[(1, &*suit)][..], &type_ids].concat();
         refdata.add_items(&row(161, &suit)).unwrap();
     }
+}
+
+/// Adds these all to `refdata`, with a bag of `slots` slots for an owner of level 10 or 20.
+pub(crate) fn add_transport(refdata: &mut RefData, slots: &str) {
+    add_suits(refdata);
     let is = [(1, "3915"), (2, "COS_T_COW1"), (15, "2")];
     let type_ids = [(9, "1"), (10, "2"), (11, "3"), (12, "2")];
     let sells = [(17, "1"), (31, "1080")];

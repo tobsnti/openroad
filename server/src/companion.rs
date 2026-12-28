@@ -17,7 +17,7 @@ use packets::agent::ingame::{
 use packets::agent::pet::{CosKind, PetActionResponse, PetStateUpdate, PET_ACTION_ITEM_PICKUP};
 use packets::Packet;
 
-use crate::outfit::worn_suit;
+use crate::outfit::{job_of, job_state};
 use crate::refdata::MonsterRef;
 use crate::registrar::Registrar;
 use crate::sight;
@@ -291,16 +291,6 @@ fn walk_on(world: &mut World) {
     }
 }
 
-/// The job of who wears no suit, even if it has one.
-const NO_JOB: u8 = 4;
-
-/// The job whose suit the character `uid` wears, as a COS of its has it.
-fn job_of(world: &World, uid: u32) -> u8 {
-    let player = world.player(uid);
-    let job = player.and_then(|player| worn_suit(world.refdata(), &player.character));
-    job.map_or(NO_JOB, |job| job as u8)
-}
-
 /// What the record of a COS says of its owner, the character `uid`: its name, which is
 /// its alias in the suit of a job, that job, whether it is a murderer, which the record
 /// of a grab pet leaves out, and its unique id [F OpenVSRO, e404152d5].
@@ -315,7 +305,7 @@ pub(crate) fn owned(
         kind,
         pet_name: None,
         owner_name: owner.and_then(|owner| owner.name.clone()),
-        owner_bytes: Some((job_of(world, uid), murderer, None)),
+        owner_bytes: Some((job_state(job_of(world, uid)), murderer, None)),
         owner_uid: Some(uid),
     }
 }
@@ -333,7 +323,7 @@ pub(crate) fn entity(uid: u32, companion: &Companion, world: &World) -> SpawnedE
     let owner = owner.map(|owner| sight::character(world, companion.owner, owner));
     let mut kind = owned(world, companion.kind, companion.owner, owner.as_ref());
     if let SpawnKind::Cos { pet_name, .. } = &mut kind {
-        let open = job_of(world, companion.owner) == NO_JOB;
+        let open = job_of(world, companion.owner).is_none();
         *pet_name = open.then(|| companion.name.clone());
     }
     SpawnedEntity {
