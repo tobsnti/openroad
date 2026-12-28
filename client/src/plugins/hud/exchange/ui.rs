@@ -349,11 +349,6 @@ pub fn sync_exchange_window(
                 disable: asset_server.load("media://interface/ifcommon/com_button_disable.ddj"),
             };
 
-            // The one action button. `ifexchange.txt:754` labels it
-            // UIIT_CTL_CONFIRM statically and textdata ships no "approve"
-            // caption at all, so the text does not change between the two
-            // phases — only which opcode the press sends, and whether it is
-            // enabled.
             let action_enabled = session.can_confirm() || session.can_approve();
             let mut action = body.spawn((
                 ExchangeActionButton,

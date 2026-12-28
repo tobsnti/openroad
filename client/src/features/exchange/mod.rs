@@ -3,6 +3,7 @@
 
 pub mod model;
 pub mod net;
+pub mod windows;
 
 use bevy::prelude::*;
 
