@@ -37,7 +37,7 @@ use sro_textdata::shops::{
 };
 use sro_textdata::siegefortress::{BattleRank, Fortress, FortressRewardRow};
 use sro_textdata::skilldata::SkillDataRow;
-use sro_textdata::skilleffect::{SkillAniSetRow, SkillEffectSetRow};
+use sro_textdata::skilleffect::{CharacterInfoRow, SkillAniSetRow, SkillEffectSetRow};
 use sro_textdata::skillgroup::SkillGroupRow;
 use sro_textdata::teleport::{TeleportDataRow, TeleportLinkRow};
 use sro_textdata::teleportbuilding::GateBuildingRow;
@@ -130,6 +130,7 @@ fn every_textdata_file_reads() {
         check::<WorldMapRow>,
         check::<DungeonMapRow>,
         check::<LocalInfoRow>,
+        check::<CharacterInfoRow>,
         check::<SkillAniSetRow>,
         check::<SkillEffectSetRow>,
     ];

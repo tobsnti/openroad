@@ -1,13 +1,22 @@
-# textdata: skilleffect.txt (skillaniset2 + skilleffectset)
+# textdata: skilleffect.txt (characterInfo + skillaniset2 + skilleffectset)
 
 Location: `Media.pk2/server_dep/silkroad/textdata/skilleffect.txt`. UTF-16LE,
-tab-separated, split into `#section` blocks; the two the client consumes are
-`skillaniset2` (one row per skill: animations + the aniset effect slots) and
-`skilleffectset` (zero or more emission rows per skill, joined by codename).
+tab-separated, split into three `#section` blocks: `characterInfo` (one row per
+character), `skillaniset2` (one row per skill: animations + the aniset effect
+slots) and `skilleffectset` (zero or more emission rows per skill, joined by
+codename).
 Parser: `parse_skilleffect` in `client/src/assets/textdata/skilleffect.rs`;
 consumed by the cast pipeline (`client/src/plugins/skills/cast.rs`).
 
 Headers recovered from real v1.188 data (0-based indices; ✔ = parsed).
+
+## #section characterInfo (16 cols)
+
+| col | field | notes |
+|-----|-------|-------|
+| 0 | ResourceFileID | ✔ codename of a character, or of a run of them: `COS_P_WOLF_001~039` (26 rows) |
+| 1 | ResourceTypeName | ✔ the `object` of its rows in `effectsound.txt`; 353 of them for 1,296 rows. A character without a row has that of the one it is a copy of (`characterdata` col 4) |
+| 2–12 | Size, Ride Type, ride, Die Bsr, Die Effect, DamageBone, DamagePos, BloodType, Dead Effect, … | |
 
 ## #section skillaniset2 (27 cols)
 
