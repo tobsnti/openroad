@@ -8,6 +8,8 @@
 //! vSRO]. The frame names the monster as the origin (142 of 142 EXP frames
 //! after a kill) [V capture, peer vSRO].
 
+use packets::agent::ingame::CharacterDied;
+
 use super::level::gain;
 use crate::features::combat::api as combat;
 use crate::refdata::MonsterRef;
@@ -16,6 +18,7 @@ use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
     r.on_kill(|world, _, uid| killed(world, uid));
+    r.on_death(beaten);
 }
 
 /// What a character has a right to of the EXP of a dead monster.
@@ -77,6 +80,25 @@ fn killed(world: &mut World, uid: u32) {
             combat::engage(world, gainer);
         }
         gain(world, gainer, uid, exp, sp_exp);
+    }
+}
+
+/// The character `by` killed the character `uid` in a guild war, and gains EXP as by a
+/// monster of its level that gives what one of the lower level of the two does. Its
+/// masteries and its party count for nothing there [F OpenVSRO, e404152d5].
+fn beaten(world: &mut World, uid: u32, by: u32, cause: u8) {
+    let level = |uid| world.player(uid).map(|player| player.character.level);
+    let (Some(own), Some(level)) = (level(by), level(uid)) else {
+        return;
+    };
+    if cause == CharacterDied::GUILD_WAR {
+        let of_lower = world.refdata().levels().mob_exp(own.min(level));
+        let as_monster = MonsterRef {
+            level,
+            exp: of_lower.unwrap_or(0),
+            ..MonsterRef::default()
+        };
+        gain(world, by, uid, exp(&as_monster, 1.0, own, 1.0), 0);
     }
 }
 

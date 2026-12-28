@@ -1,7 +1,7 @@
-//! What it costs a character that a monster or a foe of its job kills it: EXP, and at
-//! worst a level [F OpenVSRO, e404152d5]. To a monster it was 3,235 EXP at level 17 (3 of
-//! 3), at levels 1 and 2 nothing (4 of 4) [V capture, peer vSRO]. What it may lose from
-//! its bag is in `features/loot`.
+//! What it costs a character that a monster, a foe of its job or an enemy in a guild war
+//! kills it: EXP, and at worst a level [F OpenVSRO, e404152d5]. To a monster it was 3,235
+//! EXP at level 17 (3 of 3), at levels 1 and 2 nothing (4 of 4) [V capture, peer vSRO].
+//! What it may lose from its bag is in `features/loot`.
 //!
 //! This is not in `features/progress`, where a character rises: that one uses
 //! the party and by way of it the fight, and the uses must not go round in a
@@ -29,15 +29,24 @@ pub(crate) fn register(r: &mut Registrar) {
 #[derive(Default)]
 struct Lost(BTreeMap<u32, u64>);
 
-/// Up to this level a death by a monster costs nothing.
+/// Up to this level a death by a monster or in a guild war costs nothing.
 pub(crate) const SPARED_LEVEL: u8 = 10;
 
 /// What a monster takes from a character of `level`: the EXP of 100 monsters of that level,
 /// at least 1 and at most 2 % of what the level takes.
 fn to_monster(levels: &LevelData, level: u8) -> Option<u64> {
+    share(levels, level, 100, 0.02)
+}
+
+/// What an enemy in a guild war takes: a fifth of that.
+fn to_enemy(levels: &LevelData, level: u8) -> Option<u64> {
+    share(levels, level, 20, 0.004)
+}
+
+fn share(levels: &LevelData, level: u8, monsters: u64, most: f32) -> Option<u64> {
     let (need, mob_exp) = (levels.max_exp(level)?, levels.mob_exp(level)?);
-    let most = (need as f64 * f64::from(0.02_f32)) as u64;
-    let loss = (100 * u64::from(mob_exp)).max(1).min(most);
+    let most = (need as f64 * f64::from(most)) as u64;
+    let loss = (monsters * u64::from(mob_exp)).max(1).min(most);
     (level > SPARED_LEVEL && loss > 0).then_some(loss)
 }
 
@@ -52,8 +61,8 @@ fn after(levels: &LevelData, loss: u64, level: u8, exp: u64) -> (u8, u64) {
 }
 
 /// Character `uid`, which `by` killed, loses EXP for the `cause` that 0x3011 names: to a
-/// monster [`to_monster`], to a foe of its job that of 6 monsters of the lower level of the
-/// two, and in free battle none [F OpenVSRO, e404152d5]. Its client is sent the loss as a
+/// monster [`to_monster`], in a guild war [`to_enemy`], to a foe of its job that of 6
+/// monsters of the lower level of the two, and in free battle none [F OpenVSRO, e404152d5]. Its client is sent the loss as a
 /// negative gain from itself (0x3056), and after a fall the new values (0x303D).
 pub(super) fn lose(world: &mut World, uid: u32, by: u32, cause: u8) {
     let Some(player) = world.player(uid) else {
@@ -63,6 +72,7 @@ pub(super) fn lose(world: &mut World, uid: u32, by: u32, cause: u8) {
     let levels = world.refdata().levels();
     let loss = match cause {
         CharacterDied::MONSTER => to_monster(levels, before),
+        CharacterDied::GUILD_WAR => to_enemy(levels, before),
         CharacterDied::JOB => {
             let lower = target::level(world, by).min(before);
             levels.mob_exp(lower).map(|exp| 6 * u64::from(exp))
@@ -113,7 +123,8 @@ mod test {
 
     /// At level 17 a monster takes 2 % of 161,798; with less than that the
     /// character falls to level 16. At level 60 it takes 100 times a monster's
-    /// EXP, which is less than 2 %, and at level 10 nothing.
+    /// EXP, which is less than 2 %, and at level 10 nothing. An enemy in a guild war
+    /// takes 0.4 % and 20 times.
     #[test]
     fn a_death_costs_exp_and_at_worst_a_level() {
         let rows = ["10\t23500\t1\t0\t0\t235", "16\t127840\t1\t0\t0\t376"];
@@ -122,6 +133,8 @@ mod test {
         assert_eq!(to_monster(&levels, 17), Some(3_235));
         assert_eq!(to_monster(&levels, 60), Some(286_300));
         assert_eq!(to_monster(&levels, 10), None);
+        let to_enemy = [17, 60, 10].map(|level| to_enemy(&levels, level));
+        assert_eq!(to_enemy, [Some(647), Some(57_260), None]);
         assert_eq!(after(&levels, 3_235, 17, 3_235), (17, 0));
         assert_eq!(after(&levels, 3_235, 17, 35), (16, 124_640));
     }

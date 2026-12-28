@@ -9,11 +9,13 @@ use crate::features::testing::fight::{lair, MANGNYANG};
 use crate::features::testing::{character, frames, item_log, opcodes, shard};
 use crate::persist::rows::Value;
 use crate::store::{Character, Item};
+use crate::world::World;
 
 /// Hero, level 17, dies of the Mangnyang's blow again and again, until one of her
 /// deaths costs her the potions in her bag. Her client is told so after the
 /// death, as if she had thrown them away, Second is shown them, and they are
-/// kept for nobody. The item log has them as thrown away.
+/// kept for nobody. The item log has them as thrown away. An enemy in a guild war may
+/// cost her as much, but not a foe of her job or in free battle.
 #[test]
 fn a_blow_that_kills_may_cost_a_stack_of_the_bag() {
     let mut data = lair(MANGNYANG, "0");
@@ -32,12 +34,15 @@ fn a_blow_that_kills_may_cost_a_stack_of_the_bag() {
     };
     let mob = world.monsters().next().unwrap().0;
     let bite = world.refdata().monster_attacks(1933, 0)[0];
-    for cause in [CharacterDied::JOB, CharacterDied::FREE_BATTLE] {
+    let dies = |world: &mut World, cause| {
         for _ in 0..200 {
             world.act(|world| world.died(hero, mob, cause));
         }
+    };
+    for cause in [CharacterDied::JOB, CharacterDied::FREE_BATTLE] {
+        dies(&mut world, cause);
     }
-    assert!(!bag(&world, hero).is_empty(), "no foe takes any of it");
+    assert!(!bag(&world, hero).is_empty());
     let mut told = Vec::new();
     for _ in 0..200 {
         let player = world.player_mut(hero).unwrap();
@@ -59,8 +64,12 @@ fn a_blow_that_kills_may_cost_a_stack_of_the_bag() {
     let died = codes.iter().position(|code| *code == 0x3011);
     assert!(died.is_some(), "{codes:x?}");
     assert_eq!(opcodes(&frames(&mut world, other)).last(), Some(&0x3015));
+
+    world.player_mut(hero).unwrap().character.bag = vec![Item::new(14, POTION, 30)];
+    dies(&mut world, CharacterDied::GUILD_WAR);
+    assert!(bag(&world, hero).is_empty());
     let log = item_log(world);
-    assert_eq!((log.len(), &log[0][0]), (1, &Value::from(31_u8)));
+    assert_eq!((log.len(), &log[0][0]), (2, &Value::from(31_u8)));
 }
 
 /// In 101,000 deaths a slot is drawn about 6,000 times, each of the four 1,500

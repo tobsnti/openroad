@@ -26,8 +26,8 @@ fn foes(world: &World, a: u32, b: u32) -> bool {
     both.is_some_and(|(a, b)| are_enemies(world, a, b))
 }
 
-/// The character `by` killed the character `uid`. In the original a killed companion
-/// counts as its owner here, by its own level.
+/// The character `by` killed the character `uid`, which counts with the level its death
+/// left it. In the original a killed companion counts as its owner, with its own level.
 fn killed(world: &mut World, uid: u32, by: u32, cause: u8) {
     if cause != CharacterDied::GUILD_WAR {
         return;

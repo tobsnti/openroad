@@ -14,11 +14,12 @@ use crate::tick::STEPS_PER_SECOND;
 
 type Cast = [(SessionId, u32); 3];
 
-/// Hero kills Kiro, whom one blow is enough for.
+/// Hero kills Kiro, whom one blow is enough for and who has 2,000 EXP.
 fn blow(world: &mut World, [(hero, uid), (_, kiro), _]: Cast) {
     let own = &mut world.player_mut(uid).unwrap().character;
     *own = armed(own.clone());
-    world.player_mut(kiro).unwrap().character.hp = 1;
+    let other = &mut world.player_mut(kiro).unwrap().character;
+    (other.hp, other.exp) = (1, 2_000);
     send(world, hero, attack(kiro));
     steps(world, STEPS_PER_SECOND);
 }
@@ -50,6 +51,16 @@ fn who_kills_an_enemy_brings_its_guild_points() {
         (member.contribution, member.war_kills, member.war_deaths)
     });
     assert_eq!(did, [(100, 1, 0), (0, 0, 1)]);
+}
+
+/// Hero gains by Kiro as by a monster of level 20, and Kiro loses 0.4 % of what that
+/// level takes [F OpenVSRO, e404152d5].
+#[test]
+fn a_death_in_a_war_costs_exp_and_brings_some() {
+    let (mut world, cast, _) = at_war(FREE);
+    blow(&mut world, cast);
+    let exp = [0, 1].map(|at: usize| world.player(cast[at].1).unwrap().character.exp);
+    assert_eq!(exp, [512, 2_000 - 1_128]);
 }
 
 /// Kiro is in the suit of a job, whose alias it does not have yet.
