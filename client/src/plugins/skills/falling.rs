@@ -112,6 +112,7 @@ mod tests {
             mov_delay_ms: 500,
             mov_speed: speed,
             arrival_sound: None,
+            arrival_shake: None,
             mover: false,
         }
     }

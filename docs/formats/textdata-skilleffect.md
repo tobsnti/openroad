@@ -106,7 +106,7 @@ The one row with a `Length` of 800 lasts 32 there, as the number is kept in a by
 | 22 | TargetOffset | ✔ where at the target something lands or stands |
 | 23 | ObjName2 | ✔ `.efp` that a flying object bursts into where it lands; one that stands has none |
 | 24 | Rotate | degrees; 90 on the nocked READY arrow, 0 on the flying one (unparsed) |
-| 25 | Script | `SCT_ARROW` on the nocked arrow (unparsed) |
+| 25 | Script | ✔ `SCT_SHAKECAM0` to `3` shake the view when the row begins, `SCT_SHAKECAM_MOV0` to `3` where its object lands: 0.5, 2, 3 or 4 units to either side [F OpenVSRO, e404152d5: `CGInterface`]; `SCT_MOVER` on the falcon. Unparsed: `SCT_ARROW` on the nocked arrow, `SCT_RUT` (a turn, in degrees), `SCT_EFFECT_SCALE`, `SCT_CHAR_SCALE`, `SCT_MAT` |
 | 26 | SndBegin | ✔ sound of the beginning, below `Data.pk2:prim/snd/`; after the delay of col 14. 910 rows, 54 of them show nothing |
 | 27 | SndEnd | ✔ sound of the arrival of what flies, 113 rows |
 

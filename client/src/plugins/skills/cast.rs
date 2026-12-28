@@ -21,6 +21,7 @@ use crate::assets::textdata::skilleffect::{
     slot_to_anim_type, EffectPhase, SkillAniSet, SkillEmission,
 };
 use crate::commands::SkeletonBinding;
+use crate::plugins::camera::shake::shake_in;
 use crate::plugins::combat::action_slot::{Action, ActionRefused, ActionSlot};
 use crate::plugins::combat::{
     ActiveAttack, AttackOrder, AttackSwing, FaceTarget, HitcountSet, QueuedPopup, TimedEffect,
@@ -1899,6 +1900,7 @@ pub fn spawn_cast_effects(
     tables: Res<Tables>,
     skeletons: Query<&SkeletonBinding>,
     transforms: Query<&GlobalTransform>,
+    others: Query<&RemoteEntity>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
@@ -1946,10 +1948,22 @@ pub fn spawn_cast_effects(
             }
         }
 
-        // What a flying object does where it lands: its sound, and what it bursts into.
+        // The skills of other players do not shake the view.
+        let shakes_view = others.get(swing.owner) != Ok(&RemoteEntity::Player);
+        for shake in entry.shakes.iter().filter(|_| shakes_view) {
+            if let Some(delay) = begins_at(swing, shake.phase, shake.start_event) {
+                shake_in(delay, swing.wrapper, shake.shake, &mut commands);
+            }
+        }
+
+        // What a flying object does where it lands: its sound, its shake, and what it
+        // bursts into.
         let land = |emission: &SkillEmission, secs: f32, at: Vec3, commands: &mut Commands| {
             if let Some(sound) = &emission.arrival_sound {
                 sound_in(secs, swing.wrapper, sound, commands);
+            }
+            if let Some(shake) = emission.arrival_shake.filter(|_| shakes_view) {
+                shake_in(secs, swing.wrapper, shake, commands);
             }
             if let Some(impact) = &emission.impact_efp {
                 spawn_impact_effect(commands, &asset_server, impact, caster_pos, at, secs);

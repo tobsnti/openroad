@@ -123,6 +123,9 @@ pub struct SkillEmission {
     pub mov_speed: f32,
     /// Sound of the arrival of a projectile (col 27), a path inside Data.pk2.
     pub arrival_sound: Option<String>,
+    /// How it shakes the view where what it sends flying lands (`SCT_SHAKECAM_MOV0` to
+    /// `SCT_SHAKECAM_MOV3` in column 25).
+    pub arrival_shake: Option<Shake>,
     /// Its object is a model that moves by itself (`SCT_MOVER` in column 25): the
     /// falcon of an archer, in 3 rows.
     pub mover: bool,
@@ -141,6 +144,25 @@ pub struct SkillSound {
     pub path: String,
 }
 
+/// How hard the view shakes, from `SCT_SHAKECAM0` to `SCT_SHAKECAM3`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Shake {
+    Light,
+    Strong,
+    Stronger,
+    Strongest,
+}
+
+/// The shake that a `skilleffectset` row begins with (col 25). A row can have one and show
+/// nothing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SkillShake {
+    pub phase: EffectPhase,
+    /// As in [`SkillEmission::start_event`].
+    pub start_event: u32,
+    pub shake: Shake,
+}
+
 /// A skill with its animation binding and all its emissions.
 #[derive(Debug, Clone)]
 pub struct SkillEntry {
@@ -148,6 +170,7 @@ pub struct SkillEntry {
     pub emissions: Vec<SkillEmission>,
     /// No two of them are alike: a skill whose rows all name one sound makes it once.
     pub sounds: Vec<SkillSound>,
+    pub shakes: Vec<SkillShake>,
 }
 
 /// Parsed skilleffect.txt. `skills` preserves file order for UI listings.
@@ -291,6 +314,18 @@ fn sound_path(value: &str) -> Option<String> {
     (!is_none(value)).then(|| format!("prim/snd/{file}"))
 }
 
+/// How a row shakes the view, if its script column has one of the four commands that begin
+/// with `command`.
+fn parse_shake(script: &str, command: &str) -> Option<Shake> {
+    Some(match script.strip_prefix(command)? {
+        "0" => Shake::Light,
+        "1" => Shake::Strong,
+        "2" => Shake::Stronger,
+        "3" => Shake::Strongest,
+        _ => return None,
+    })
+}
+
 /// The asset path of a model column's file.
 fn model_path(value: &str) -> Option<String> {
     let file = value.trim().replace('\\', "/").to_lowercase();
@@ -378,6 +413,7 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             },
             emissions: Vec::new(),
             sounds: Vec::new(),
+            shakes: Vec::new(),
         });
     }
     for effectset in Table::<SkillEffectSetRow>::parse(content)?.rows() {
@@ -411,6 +447,14 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             if !skill.sounds.contains(&sound) {
                 skill.sounds.push(sound);
             }
+        }
+        let script = field(&row, 25);
+        if let Some(shake) = parse_shake(script, "SCT_SHAKECAM") {
+            skill.shakes.push(SkillShake {
+                phase,
+                start_event,
+                shake,
+            });
         }
         let obj_name = field(&row, 18);
         if is_none(obj_name) {
@@ -446,7 +490,8 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             mov_delay_ms,
             mov_speed: mov_num(2),
             arrival_sound: sound_path(field(&row, 27)),
-            mover: field(&row, 25) == "SCT_MOVER",
+            arrival_shake: parse_shake(script, "SCT_SHAKECAM_MOV"),
+            mover: script == "SCT_MOVER",
         });
     }
     if orphaned > 0 {
@@ -628,6 +673,33 @@ mod tests {
 
         let too_long = streak("800", "200,255,128,0", "mirage_texture_fire.ddj");
         assert_eq!(too_long.unwrap().life_ms, 32);
+    }
+
+    #[test]
+    fn a_row_shakes_the_view_when_it_begins_or_when_its_object_lands() {
+        let aniset = row(&[(0, "1"), (2, "SKILL_TEST_A")], 27);
+        let of = |phase, file, script| {
+            let cells = [(1, "SKILL_TEST_A"), (2, phase), (18, file), (25, script)];
+            row(&cells, 28)
+        };
+        let content = [
+            "#section\tskillaniset2",
+            &aniset,
+            "#section\tskilleffectset",
+            &of("READY", "none", "SCT_SHAKECAM0"),
+            &of("SHOT", "rock.bsr", "SCT_SHAKECAM_MOV3"),
+            &of("SHOT", "bow.bsr", "SCT_ARROW"),
+        ];
+        let table = parse_skilleffect(&content.join("\n")).unwrap();
+        let skill = &table.skills[0];
+        let begins = SkillShake {
+            phase: EffectPhase::Ready,
+            start_event: 0,
+            shake: Shake::Light,
+        };
+        assert_eq!(skill.shakes, [begins]);
+        let [rock, bow] = [0, 1].map(|at| skill.emissions[at].arrival_shake);
+        assert_eq!((rock, bow), (Some(Shake::Strongest), None));
     }
 
     /// A row can have a sound and show nothing, and what several rows name is one sound.

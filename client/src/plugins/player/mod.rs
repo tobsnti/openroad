@@ -15,6 +15,7 @@ use crate::assets::bsr::resource::{
 };
 use crate::commands::outfit::CostumeClips;
 use crate::commands::{animation_events, AnimEvent, SpawnedFromResource};
+use crate::plugins::camera::shake::DelayedShake;
 use crate::plugins::combat::{
     AttackSwing, AttackSwingStarted, Blow, DamagePopup, EntityDied, Fallen, HitcountSet,
     KnockdownHit,
@@ -2311,8 +2312,8 @@ fn resolve_or_add_clip(
     )
 }
 
-/// What a skill has yet to show or to sound like.
-type NotYetBegun = Or<(With<DelayedEffect>, With<DelayedSound>)>;
+/// What a skill has yet to do: to show, to sound like, to shake.
+type NotYetBegun = Or<(With<DelayedEffect>, With<DelayedSound>, With<DelayedShake>)>;
 
 /// A freshly stunned/frozen entity loses its in-flight one-shot cast: the
 /// wrapper snaps back to stand and every not-yet-started skill emission
