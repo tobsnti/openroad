@@ -111,38 +111,32 @@ pub struct SroBindPoses(
     pub HashMap<(AssetId<BmsAsset>, AssetId<BskAsset>), AssetId<SkinnedMeshInverseBindposes>>,
 );
 
-/// Caches retargeted animation clips by (`.ban`, skeleton, wrapper name) —
-/// together these fully determine the clip `BanAsset::to_animation_clip`
-/// builds (the name roots every bone's `AnimationTargetId`). Converting a clip
-/// builds a curve per animated bone, and a resource carries dozens of `.ban`s,
-/// so building them per *instance* made every spawn of a common monster or NPC
-/// re-convert its whole animation set, and every gait/skill change rebuild one.
-/// Clips are never mutated after creation, so instances can share them.
-/// Weak `AssetId` entries, same lifetime scheme as [`SroMeshes`].
+/// Caches animation clips by (`.ban`, skeleton), which fully determine what
+/// `BanAsset::to_animation_clip` builds. Converting a clip builds two curves per
+/// bone, and a resource carries dozens of `.ban`s, 166 for a player's body.
+/// Clips are never mutated after creation, so all bodies share them.
+///
+/// Strong handles, unlike [`SroMeshes`]: a clip lives as long as its `.ban` is
+/// loaded. A character drops the graph with all its clips for one with those of
+/// its stance (`drive_character_animation`), so the next body to come would find
+/// most of them gone and convert them again.
 #[derive(Resource, Default)]
 pub struct SroAnimationClips(
-    pub HashMap<(AssetId<BanAsset>, AssetId<BskAsset>, String), AssetId<AnimationClip>>,
+    pub HashMap<(AssetId<BanAsset>, AssetId<BskAsset>), Handle<AnimationClip>>,
 );
 
 impl SroAnimationClips {
-    /// The shared clip for `ban` retargeted onto `skeleton` under
-    /// `wrapper_name`, converting it only on a cache miss (or once the last
-    /// user dropped it). Inserts through `Assets::add` so a second lookup in
-    /// the same frame already hits.
+    /// The shared clip for `ban` on `skeleton`, converting it on first use.
     pub fn get_or_build(
         &mut self,
         clips: &mut Assets<AnimationClip>,
         (ban_id, ban): (AssetId<BanAsset>, &BanAsset),
         (skeleton_id, skeleton): (AssetId<BskAsset>, &BskAsset),
-        wrapper_name: &String,
     ) -> Handle<AnimationClip> {
-        let key = (ban_id, skeleton_id, wrapper_name.clone());
-        if let Some(handle) = self.0.get(&key).and_then(|id| clips.get_strong_handle(*id)) {
-            return handle;
-        }
-        let handle = clips.add(ban.to_animation_clip(skeleton, wrapper_name));
-        self.0.insert(key, handle.id());
-        handle
+        self.0
+            .entry((ban_id, skeleton_id))
+            .or_insert_with(|| clips.add(ban.to_animation_clip(skeleton)))
+            .clone()
     }
 }
 
@@ -342,10 +336,8 @@ impl SharedClips<'_> {
         &mut self,
         ban: (AssetId<BanAsset>, &BanAsset),
         skeleton: (AssetId<BskAsset>, &BskAsset),
-        wrapper_name: &String,
     ) -> Handle<AnimationClip> {
-        self.cache
-            .get_or_build(&mut self.clips, ban, skeleton, wrapper_name)
+        self.cache.get_or_build(&mut self.clips, ban, skeleton)
     }
 
     pub fn assets(&self) -> &Assets<AnimationClip> {
@@ -379,7 +371,8 @@ pub struct UnknownObjectIds(pub std::collections::HashSet<u32>);
 /// Periodic sweep of the spawn caches: they store weak ids (see
 /// [`SroMeshes`]) so region unloads free the assets, but the map entries
 /// themselves — and [`SpawnedMapObjects`]' dead `Entity` ids — would still
-/// grow forever without it. Timer-driven rather than on-miss because a
+/// grow forever without it. The clips of [`SroAnimationClips`] go here once
+/// their `.ban` has. Timer-driven rather than on-miss because a
 /// player always moving into *new* areas never revisits a key.
 pub fn prune_spawn_caches(
     meshes: Res<Assets<Mesh>>,
@@ -388,7 +381,7 @@ pub fn prune_spawn_caches(
     mut mesh_cache: ResMut<SroMeshes>,
     mut bind_pose_cache: ResMut<SroBindPoses>,
     mut spawned: ResMut<SpawnedMapObjects>,
-    clips: Res<Assets<AnimationClip>>,
+    animations: Res<Assets<BanAsset>>,
     mut clip_cache: ResMut<SroAnimationClips>,
     variants: Res<SroMaterialVariants>,
     asset_server: Res<AssetServer>,
@@ -398,7 +391,9 @@ pub fn prune_spawn_caches(
     bind_pose_cache
         .0
         .retain(|_, id| inverse_bindposes.contains(*id));
-    clip_cache.0.retain(|_, id| clips.contains(*id));
+    clip_cache
+        .0
+        .retain(|(animation, _), _| animations.contains(*animation));
     spawned.0.retain(|_, e| entities.contains(*e));
 }
 
@@ -871,6 +866,8 @@ pub fn rearm_object_passes_on_region_unload(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assets::ban::{AnimationType, JMXVBAN};
+    use crate::assets::bsk::JMXVBSK;
     use crate::assets::ifo::object::ObjectInfo;
     use crate::plugins::map::terrain::TerrainId;
     use std::path::PathBuf;
@@ -1123,5 +1120,67 @@ mod tests {
             ids.is_empty(),
             "nothing cached for a material that never built"
         );
+    }
+
+    /// The next body of a kind finds the clips the last one gave up, and they
+    /// go when nobody has the `.ban` any more.
+    #[test]
+    fn a_clip_is_converted_once_and_goes_with_its_file() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<SkinnedMeshInverseBindposes>()
+            .init_asset::<AnimationClip>()
+            .init_asset::<BanAsset>()
+            .init_resource::<SroMeshes>()
+            .init_resource::<SroBindPoses>()
+            .init_resource::<SpawnedMapObjects>()
+            .init_resource::<SroAnimationClips>()
+            .init_resource::<SroMaterialVariants>()
+            .add_systems(Update, prune_spawn_caches);
+        let animation = JMXVBAN {
+            int0: 0,
+            int1: 0,
+            name: String::new(),
+            duration: std::time::Duration::ZERO,
+            frames_per_second: 30,
+            animation_type: AnimationType::Cyclic,
+            key_frame_times: Vec::new(),
+            animated_bones: Vec::new(),
+        };
+        let animation = app
+            .world_mut()
+            .resource_mut::<Assets<BanAsset>>()
+            .add(BanAsset(animation));
+        let skeleton = BskAsset(JMXVBSK {
+            int0: 0,
+            int1: 0,
+            bones: Vec::new(),
+        });
+        let id = animation.id();
+        // the handle goes at once, as with the graph of a body
+        let clip = |app: &mut App| {
+            app.world_mut()
+                .resource_scope(|world, mut cache: Mut<SroAnimationClips>| {
+                    world.resource_scope(|world, mut clips: Mut<Assets<AnimationClip>>| {
+                        let animation = world.resource::<Assets<BanAsset>>().get(id).unwrap();
+                        let skeleton = (AssetId::default(), &skeleton);
+                        cache
+                            .get_or_build(&mut clips, (id, animation), skeleton)
+                            .id()
+                    })
+                })
+        };
+        let first = clip(&mut app);
+        app.update();
+        app.update();
+        assert_eq!(clip(&mut app), first);
+
+        drop(animation);
+        for _ in 0..3 {
+            app.update();
+        }
+        let clips = app.world().resource::<Assets<AnimationClip>>();
+        assert!(!clips.contains(first));
     }
 }

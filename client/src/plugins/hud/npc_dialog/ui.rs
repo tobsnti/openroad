@@ -34,7 +34,8 @@ use crate::plugins::hud::game_window;
 use crate::plugins::hud::npc_dialog::guild::GuildLine;
 use crate::plugins::hud::npc_dialog::job::{guild_of, JobLine};
 use crate::plugins::hud::npc_dialog::model::{
-    end_talk, DialogPage, NpcDialogState, OpenStorage, OpenStore, CONSIGNMENT, GUILD, TALK, TRADE,
+    end_talk, DialogPage, NpcDialogState, OpenStorage, OpenStore, CONSIGNMENT, GUILD, ROBBED_GOODS,
+    TALK, TRADE,
 };
 use crate::plugins::hud::npc_dialog::trade_info::{self, OpenTradeInfo};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
@@ -292,11 +293,12 @@ pub fn sync_dialog_window(
                         // The store of an NPC for guilds is for their members
                         // [F OpenVSRO, e404152d5].
                         if has_shop && !guild_lines.contains(&GuildLine::Found) {
-                            lines.push((
-                                ui("UIIT_STT_NPC_CHATTING_WND_SHOP", "Trade in the shop."),
-                                DialogAction::Option(TalkOption::Store),
-                                true,
-                            ));
+                            let (key, fallback) = match offers.contains(&ROBBED_GOODS) {
+                                true => ("UIIT_STT_STOLEN_GOODS_SELL", "Sell stolen items"),
+                                false => ("UIIT_STT_NPC_CHATTING_WND_SHOP", "Trade in the shop."),
+                            };
+                            let action = DialogAction::Option(TalkOption::Store);
+                            lines.push((ui(key, fallback), action, true));
                         }
                         if teleporter.is_some() {
                             let label = if is_ferry {

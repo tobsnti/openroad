@@ -14,7 +14,7 @@ use crate::refdata::RefData;
 use crate::store::{Item, BAG_START};
 
 /// The slots alchemy takes its items from, whatever the size of the bag.
-const SLOTS: RangeInclusive<u8> = BAG_START..=111;
+pub(super) const SLOTS: RangeInclusive<u8> = BAG_START..=111;
 
 /// The highest plus there is.
 const HIGHEST_PLUS: u8 = 250;

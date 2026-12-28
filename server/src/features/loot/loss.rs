@@ -1,11 +1,12 @@
-//! What a death costs a character from its bag. Of 101 it dies of a blow, from
-//! level 11 on, 6 cost it what lies in one of its slots, a stack as a whole. It
+//! What a death costs a character from its bag. Of 101 by a monster that is no robber of
+//! its, from level 11 on, 6 cost it what lies in one of its slots, a stack as a whole. It
 //! lands beside the character, and whoever comes first may have it
 //! [F OpenVSRO, e404152d5].
 //!
 //! At the original a murderer loses more often, and first what it wears. Nobody
 //! can be one here yet.
 
+use packets::agent::ingame::CharacterDied;
 use sro_textdata::itemdata::ItemDataRow;
 
 use super::throw::let_go;
@@ -20,9 +21,12 @@ pub(super) fn register(r: &mut Registrar) {
     r.on_death(died);
 }
 
-/// The character `uid` died and loses what [`lost`] says. Its client is told as
-/// if it had thrown it away.
-fn died(world: &mut World, uid: u32) {
+/// The character `uid` died and loses what [`lost`] says, unless a foe of its job killed it
+/// or one in free battle. Its client is told as if it had thrown it away.
+fn died(world: &mut World, uid: u32, _by: u32, cause: u8) {
+    if cause != CharacterDied::MONSTER {
+        return;
+    }
     let mut chance = world.chance().fork();
     let player = world.player(uid).expect("who died is in the world");
     let session = player.session;

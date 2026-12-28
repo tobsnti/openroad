@@ -12,6 +12,7 @@
 use bevy::prelude::*;
 
 pub mod action_slot;
+mod leap;
 mod orbs;
 
 use packets::agent::prelude::{
@@ -336,6 +337,7 @@ impl Plugin for CombatPlugin {
                     // server's absolute values or the prediction stacks on a
                     // number that already contains it — see `VitalsSet`.
                     on_object_action_update.in_set(VitalsSet::Predicted),
+                    leap::run_leaps.after(on_object_action_update),
                     tell_refused_actions,
                     on_entity_state_update,
                     on_character_died,
@@ -859,9 +861,9 @@ fn on_object_action_update(
         let damage = match kind {
             ActionKind::Attack { damage } => damage.as_ref(),
             // kind-None cast starts (and self-buffs): skill presentation
-            // only, the damage follows in 0xB071
-            ActionKind::None => None,
-            ActionKind::Teleport => continue,
+            // only, the damage follows in 0xB071. A leap has none
+            // ([`leap::run_leaps`]).
+            ActionKind::None | ActionKind::Teleport { .. } => None,
         };
         // Our own attack: say how many instances it delivered, so the ammo
         // prediction can spend one arrow per arrow actually loosed. Taken here,

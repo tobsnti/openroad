@@ -589,7 +589,7 @@ fn take(world: &mut World, uid: u32, state: &Running) {
     let told: Vec<_> = told.filter_map(|uid| world.session_of(uid)).collect();
     world.broadcast(&told, Packet::AilmentDamage(number));
     if on_character {
-        blow::bled(world, uid, None, BARS_SOURCE_AILMENT);
+        blow::bled(world, uid, state.by, BARS_SOURCE_AILMENT);
     } else if counts {
         lost(world, state.by, uid, damage, BARS_SOURCE_AILMENT);
     } else {

@@ -16,6 +16,9 @@ use packets::agent::character_data::{ItemClass, ItemClassResolver};
 
 use crate::{LoadError, Row, Table};
 
+/// What equipment is taken apart with, the newer rondo of the two there are.
+pub const RONDO: &str = "ITEM_ETC_ARCHEMY_RONDO_02";
+
 #[cfg_attr(feature = "bevy", derive(Asset, TypePath))]
 #[derive(Debug, Clone)]
 pub struct ItemData(pub HashMap<i32, ItemDataRow>);
@@ -137,6 +140,9 @@ pub struct ItemDataRow {
 
     /// How many blue values it can have [F OpenVSRO, 3fd41c714].
     pub most_magic_options: u8,
+    /// `ChildItemCount`: 1 on a dress of the avatar that takes wings or the like
+    /// [F OpenVSRO, e404152d5].
+    pub child_item_count: u8,
 }
 
 /// The column of `ItemDataRow::stats[0]`.
@@ -363,6 +369,12 @@ impl ItemDataRow {
     /// RefObjCommon `Price` (col 26), the authored buy price.
     pub fn price(&self) -> u64 {
         self.price
+    }
+
+    /// How much [`RONDO`] it takes to take this equipment apart: one for this much of
+    /// its price, begun or full [F OpenVSRO, e404152d5].
+    pub fn rondo(&self) -> u64 {
+        self.price / 20_000 + 1
     }
 
     /// UI icon of the item as an asset path (`media://icon/...`), or `None`

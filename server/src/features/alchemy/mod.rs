@@ -1,11 +1,11 @@
 //! Alchemy: an elixir strengthens equipment (0x7150), an attribute stone gives one
-//! of its white values another roll, and a magic stone gives it a blue value
-//! (0x7151). The checks, their order and their codes, the chance, the price of a
-//! failure and the order of the packets are the original's [F OpenVSRO, 3fd41c714],
-//! as far as this server has what they read: its items carry no stones that help a
-//! fuse or soften its failure and are not rented, and an advanced elixir is refused
-//! as no stuff for alchemy. So is, which is ours, a magic stone whose value comes to
-//! nothing here yet.
+//! of its white values another roll, a magic stone gives it a blue value (0x7151), and
+//! equipment can be taken apart (0x7157, [`apart`]). The checks, their order and their
+//! codes, the chance, the price of a failure and the order of the packets are the
+//! original's [F OpenVSRO, 3fd41c714], as far as this server has what they read: its
+//! items carry no stones that help a fuse or soften its failure and are not rented,
+//! and an advanced elixir is refused as no stuff for alchemy. So is, which is ours, a
+//! magic stone whose value comes to nothing here yet.
 //!
 //! Idea: the request only names the items. The alchemy runs on the fourth beat of
 //! the character's own one-second timer, and until then the `alchemy` dimension
@@ -14,6 +14,7 @@
 //! nothing.
 
 mod answer;
+mod apart;
 mod attribute;
 mod codes;
 mod fuse;
@@ -42,6 +43,7 @@ pub(crate) fn register(r: &mut Registrar) {
     r.state::<Works>();
     r.handle(with_elixir, Phases::GAME);
     r.handle(with_stone, Phases::GAME);
+    r.handle(apart::take_apart, Phases::GAME);
     r.timer(Stage::Timers, tend);
     r.on_interrupt(interrupted);
     r.dimension("alchemy", |world, uid| {

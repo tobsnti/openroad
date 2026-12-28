@@ -43,7 +43,6 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0xB112, "GuildWarEndAck"),
     (0xB114, "GuildWarRewardAck"),
     (0x305C, "ItemUseEffect"),
-    (0xB157, "AlchemyDismantleResponse"),
     (0x30CA, "PetStateUpdate"),
     (0x30E6, "JobProgressUpdate"),
     (0x30E8, "TradeStageUpdate"),

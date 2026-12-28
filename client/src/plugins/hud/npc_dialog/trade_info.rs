@@ -338,7 +338,7 @@ mod tests {
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
     use crate::plugins::hud::store::ui::testing::store;
-    use crate::plugins::hud::window_smoke::{hud_app, plant_tree};
+    use crate::plugins::hud::window_smoke::{hud_app, plant_tree, reached};
     use crate::plugins::textdata::{
         ClientCharacterData, ClientItemData, ClientShops, ClientTextNames,
     };
@@ -439,21 +439,17 @@ mod tests {
 
     #[test]
     fn refresh_asks_about_the_picked_trader_and_rests() {
-        let (mut app, _peer) = window();
+        let (mut app, mut server) = window();
         assert_eq!(texts::<TraderList>(&mut app), ["Jangan", "Donwhang"]);
         let world = app.world_mut();
         let mut named = world.query::<(Entity, &Name)>();
         let mut named = named.iter(world);
         let refresh = named.find(|(_, name)| name.as_str() == "REFRESH");
         let refresh = refresh.expect("the button").0;
-        let asked = |app: &mut App| {
+        let mut asked = |app: &mut App| {
             press(app, refresh);
-            let world = app.world_mut();
-            let mut connections = world.query::<&SilkroadConnection>();
-            let queued = connections.single(world).expect("one").queued();
-            let asked = queued.into_iter().filter(|(opcode, _)| *opcode == 0x74D4);
-            let asked: Vec<_> = asked.map(|(_, body)| body).collect();
-            (asked, world.get::<InteractionDisabled>(refresh).is_some())
+            let rests = app.world().get::<InteractionDisabled>(refresh).is_some();
+            (reached(&mut server, 0x74D4), rests)
         };
         assert_eq!(asked(&mut app), (vec![], false), "nobody is picked");
 

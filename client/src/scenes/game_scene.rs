@@ -49,12 +49,13 @@ use crate::plugins::cursor::interactions::GameCursorTarget;
 use crate::plugins::dungeon::spawn::{begin_enter_dungeon, PendingArrivalSnap};
 use crate::plugins::dungeon::{ActiveDungeon, EnterDungeon, LeaveDungeon};
 use crate::plugins::dynamic_resource_loader::{
-    AttachmentRareAura, AttachmentShine, MirroredResource, PendingItemAttachment,
-    PreferredAnimationGroup, UnloadedResource,
+    hang_item, AttachmentRareAura, AttachmentShine, MirroredResource, PreferredAnimationGroup,
+    UnloadedResource,
 };
 use crate::plugins::effects::{rare, EffectCommandsExt};
 use crate::plugins::environment::TimeOfDay;
 use crate::plugins::error_text::Refusal;
+use crate::plugins::foes::WornSuit;
 use crate::plugins::hud::layer;
 use crate::plugins::map::objects::ComingModels;
 use crate::plugins::map::terrain::{RegionUnloading, Terrain, TerrainLoadState};
@@ -74,7 +75,7 @@ use crate::plugins::player::{
 };
 use crate::plugins::skills::ground::SkillObject;
 use crate::plugins::skills::EquippedWeapon;
-use crate::plugins::textdata::{ClientItemData, ClientRareEffects, Tables, TextdataResolver};
+use crate::plugins::textdata::{Tables, TextdataResolver};
 use crate::plugins::world_origin::{set_dungeon_origin, set_world_origin, WorldOrigin};
 use crate::scenes::ground_item;
 use crate::scenes::intro_v2::character_select::{JoiningCharacter, PendingWorldJoin};
@@ -85,6 +86,7 @@ use crate::scenes::SceneState;
 use crate::util::mesh::{mirrored, needs_winding_reversal};
 use crate::util::region::{region_id, RegionIdExt, REGION_SIZE};
 use packets::agent::entity_spawn::{parse_group_spawn, SpawnKind, SpawnedEntity};
+use packets::agent::job::Job;
 
 /// How far past the engagement's own reach a server destination may land and
 /// still count as an attack approach — one that gets projected onto our direct
@@ -242,9 +244,7 @@ fn spawn_selected_player(
     origin: Res<WorldOrigin>,
     mut tree_race: ResMut<crate::plugins::hud::skill_window::model::SkillTreeRace>,
 ) {
-    let item_data = &tables.item_data;
     let char_data = &tables.character_data;
-    let rare_effects = &tables.rare_effects;
     // Spawn on the world's start point (jangan), where the terrain and the
     // follow camera live. This is the fallback position;
     // `apply_pending_character_data` repositions the player to the server-given
@@ -308,8 +308,7 @@ fn spawn_selected_player(
     attach_character_equipment(
         &mut commands,
         &asset_server,
-        &item_data,
-        &rare_effects,
+        &tables,
         player_entity,
         char.char_items
             .iter()
@@ -323,19 +322,18 @@ fn spawn_selected_player(
 
 /// Attach a character's equipped/avatar items to its body: for each item ref id,
 /// let a weapon override the parent's [`PreferredAnimationGroup`] (weapons decide
-/// the animation stance) and spawn a [`PendingItemAttachment`] child for anything
-/// with a 3d resource. Shared by the local player ([`spawn_selected_player`]) and
-/// remote players ([`on_group_spawn_data`]).
+/// the animation stance) and hang the item's models on the parent ([`hang_item`]).
+/// Shared by the local player ([`spawn_selected_player`]) and remote players
+/// ([`on_group_spawn_data`]).
 fn attach_character_equipment(
     commands: &mut Commands,
     asset_server: &AssetServer,
-    item_data: &ClientItemData,
-    rare_effects: &ClientRareEffects,
+    tables: &Tables,
     parent: Entity,
     items: impl Iterator<Item = (u32, u8)>,
 ) {
     for (id, opt_level) in items {
-        let Some(item_row) = item_data.get(&(id as i32)) else {
+        let Some(item_row) = tables.item_data.get(&(id as i32)) else {
             warn!("no itemdata entry for equipped item: {}", id);
             continue;
         };
@@ -345,15 +343,13 @@ fn attach_character_equipment(
                 .entity(parent)
                 .insert(PreferredAnimationGroup(group.to_string()));
         }
+        if let Some(job) = item_row.suit().and_then(Job::from_wire) {
+            commands.entity(parent).insert(WornSuit(job));
+        }
         // items without a 3d resource (e.g. pure stat items) cannot be rendered
-        let Some(item_path) = item_row.resource_path() else {
+        let Some(mut item) = hang_item(commands, asset_server, tables, parent, item_row) else {
             continue;
         };
-        let mut item = commands.spawn((
-            PendingItemAttachment(asset_server.load(item_path)),
-            ChildOf(parent),
-            Name::from(format!("item {}", item_row.code_name())),
-        ));
         // +N enhancement glow (only weapons carry a skeleton and get it)
         if let Some(color) = ShineColor::for_opt_level(opt_level) {
             item.insert(AttachmentShine(color));
@@ -368,7 +364,8 @@ fn attach_character_equipment(
         // items only, regardless of enhancement; ItemOptionEfp.txt rows
         // (min_opt, uniformly 8 in the 1.188 data) are the +8 enchant
         // flare — ANY item at that enhancement, plain or rare.
-        let auras: Vec<_> = rare_effects
+        let auras: Vec<_> = tables
+            .rare_effects
             .get(item_row.code_name())
             .iter()
             .filter(|a| match a.min_opt {
@@ -672,6 +669,18 @@ fn dungeon_to_server_position(
     (region, -sro.x, sro.y, sro.z)
 }
 
+/// A render-space point as the server counts it: in the `dungeon` one is in, else on the land.
+pub(crate) fn to_server_position(
+    render: Vec3,
+    origin: &WorldOrigin,
+    dungeon: Option<&ActiveDungeon>,
+) -> (u16, f32, f32, f32) {
+    match dungeon {
+        Some(dungeon) => dungeon_to_server_position(dungeon.region_id, render, origin),
+        None => render_to_server_position(render, origin),
+    }
+}
+
 /// Whether the server lets one at `here` set out for `goal`: for a place in its own
 /// region or one of the eight around it. It does not answer for one further off.
 fn in_reach(here: Vec3, goal: Vec3, origin: &WorldOrigin) -> bool {
@@ -715,13 +724,10 @@ fn send_movement_request(
                     angle,
                 }),
                 None => out.send(MovementRequest::ToAngle { angle }),
-            }
+            };
             continue;
         }
-        let (region, x, y, z) = match &dungeon {
-            Some(dungeon) => dungeon_to_server_position(dungeon.region_id, order.0, &origin),
-            None => render_to_server_position(order.0, &origin),
-        };
+        let (region, x, y, z) = to_server_position(order.0, &origin, dungeon.as_deref());
         let (x, y, z) = (x.round() as i32, y.round() as i32, z.round() as i32);
         debug!(
             "network: walk to render={} region={region:#06X} local=({x},{y},{z}) mount={:?}",
@@ -736,7 +742,7 @@ fn send_movement_request(
                 z,
             }),
             None => out.send(MovementRequest::ToLocation { region, x, y, z }),
-        }
+        };
     }
 }
 
@@ -1525,7 +1531,6 @@ fn spawn_remote_entity(
     let Tables {
         character_data: char_data,
         item_data,
-        rare_effects,
         text_names: names,
         ui_strings,
         teleport,
@@ -1657,8 +1662,7 @@ fn spawn_remote_entity(
             attach_character_equipment(
                 commands,
                 asset_server,
-                item_data,
-                rare_effects,
+                tables,
                 parent,
                 equipment.iter().chain(avatar).copied(),
             );
@@ -1812,14 +1816,7 @@ fn spawn_remote_entity(
                 cmd.insert(PreferredAnimationGroup("sword".to_string()));
                 let robber = cmd.id();
                 let wears = dress.wears.into_iter().map(|item| (item, 0));
-                attach_character_equipment(
-                    commands,
-                    asset_server,
-                    item_data,
-                    rare_effects,
-                    robber,
-                    wears,
-                );
+                attach_character_equipment(commands, asset_server, tables, robber, wears);
             }
         }
         SpawnKind::Cos {
@@ -1827,9 +1824,9 @@ fn spawn_remote_entity(
             pet_name,
             owner_name,
             owner_uid,
-            ..
+            owner_bytes,
         } => {
-            if crate::plugins::cos::spawn::spawn_cos_entity(
+            let cos = crate::plugins::cos::spawn::spawn_cos_entity(
                 commands,
                 asset_server,
                 char_data,
@@ -1846,10 +1843,14 @@ fn spawn_remote_entity(
                     movement,
                     speed,
                 },
-            )
-            .is_none()
-            {
-                warn!("network: no characterdata for COS ref {}", entity.ref_id);
+            );
+            let job = owner_bytes.and_then(|(job, ..)| Job::from_wire(job));
+            match (cos, job) {
+                (Some(cos), Some(job)) => {
+                    commands.entity(cos).insert(WornSuit(job));
+                }
+                (Some(_), None) => {}
+                _ => warn!("network: no characterdata for COS ref {}", entity.ref_id),
             }
         }
         SpawnKind::Item {

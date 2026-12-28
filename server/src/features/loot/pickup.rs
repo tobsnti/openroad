@@ -16,7 +16,7 @@ use crate::features::movement::api::{approach, halt};
 use crate::held::held_item;
 use crate::placed::{Dropped, GroundItem, Owner};
 use crate::registrar::Registrar;
-use crate::store::{Item, Position, BAG_START};
+use crate::store::{Item, Position};
 use crate::tick::Stage;
 use crate::walk::{distance, in_world, on_one_floor, span, Walk};
 use crate::world::World;
@@ -231,19 +231,13 @@ pub(super) const PICKED_UP: u8 = 30;
 pub(super) fn stow(
     world: &mut World,
     uid: u32,
-    mut found: Item,
+    found: Item,
     operation: u8,
 ) -> Result<InventoryOperationResult, u16> {
-    world.number(&mut found);
-    let most = world.refdata().max_stack(found.ref_id);
-    let player = world.player_mut(uid).expect("who gets an item is a player");
-    let slots = BAG_START..player.character.inventory_size;
-    let held = inventory::add(&mut player.character.bag, slots, most, found)?;
-    world.log_item(operation, (uid, None), &mut found);
-    world.items_changed(uid, found.ref_id, found.count.into());
-    let refdata = world.refdata();
+    let held = inventory::stow(world, uid, found, operation)?;
     let record = held_item(&held, world);
-    let told = record.and_then(|item| InventoryOperationResult::pickup(&item, refdata.items()));
+    let items = world.refdata().items();
+    let told = record.and_then(|item| InventoryOperationResult::pickup(&item, items));
     Ok(told.expect("every item of the itemdata has a record"))
 }
 

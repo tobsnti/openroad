@@ -190,7 +190,7 @@ dispatcher.
 | `0x30BF` | EntityStateUpdate | S→C | wired |  |
 | `0x3054` | EntityLevelUp | S→C | wired |  |
 | `0x300C` | NoticeUpdate | S→C | wired | unique spawned/killed; subtype 5 capture-verified, others kept raw |
-| `0x3011` | CharacterDied | S→C | wired | 1-byte kind of the death, 2 = in free battle, 4 = by a monster [F OpenVSRO, e404152d5] |
+| `0x3011` | CharacterDied | S→C | wired | 1-byte kind of the death, 1 = by a foe of its job, 2 = in free battle, 4 = by a monster [F OpenVSRO, e404152d5] |
 | `0x30D2` | StateBoard | S→C | wired | the abnormal states the local character has: a `u32` mask with the bits of `0x3057`, then per set bit how long the state lasts (`u32`) and how much of that is over (`u16`), in tenths of a second, and its strength (`u16`) `[F OpenVSRO, e404152d5]`; all 11 captured frames are the empty board, before a teleport and after a death |
 | `0x304D` | DropUnlocked | S→C | wired | drop `unique_id`: its owner's right to it is over, 30 s after it fell `[V capture, peer vSRO]` (2130 frames) |
 
@@ -316,11 +316,11 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
-| `0x7034` | InventoryOperationRequest | C→S | wired |  |
-| `0xB034` | InventoryOperationResponse | S→C | wired |  |
+| `0x7034` | InventoryOperationRequest | C→S | wired | sub-ops 36 and 35 put a costume on and take it off, both `{u8 from, u8 to}`: 36 from the bag to an avatar slot, 0 to 4, and 35 back, where the server picks the slot of the bag itself `[F OpenVSRO, e404152d5]`; no capture of either |
+| `0xB034` | InventoryOperationResponse | S→C | wired | for sub-ops 35 and 36 `{u8 1, u8 op, u8 from, u8 to, u16 0, u8 count}` and `count` more moves `{u8 op, u8 from, u8 to, u16 0}`: a dress takes along what is attached to it `[F OpenVSRO, e404152d5]`; no capture |
 | `0x3036` | PlayerPickupAnimation | S→C | wired |  |
-| `0x3038` | EntityEquip | S→C | wired | 9 or **10** bytes: the last one is the item's enhancement (+N), and the original reads it only when `ref_id` is TypeID 3.1.x. 24 captured frames carry 0, 1, 2, 3 and 5; 13 of them could be checked against an inventory or spawn record, and all 13 agree `[V capture, peer vSRO]` |
-| `0x3039` | EntityUnequip | S→C | wired |  |
+| `0x3038` | EntityEquip | S→C | wired | 9 or **10** bytes: the last one is the item's enhancement (+N), and the original reads it only when `ref_id` is TypeID 3.1.x. A swap sends this alone, for the item put on: between two equips into slot 1 (22:15:10 and 22:15:25) is no `0x3039` `[V capture, peer vSRO]`. 24 captured frames carry 0, 1, 2, 3 and 5; 13 of them could be checked against an inventory or spawn record, and all 13 agree `[V capture, peer vSRO]` |
+| `0x3039` | EntityUnequip | S→C | wired | `{u32 uid, u8 slot, u32 ref_id}`. For a costume the slot here and in `0x3038` is that of the avatar, 0 to 4 `[F OpenVSRO, e404152d5]` |
 | `0x3052` | InventoryItemDurabilityUpdate | S→C | wired | `{u8 slot, u32 left}`, to the owner alone: between the hits that cost a point (`0xB070`, `0xB071`) and the HP they leave (`0x3057`), and for each item an NPC repairs, before the `0x304E`. A worn item that breaks or is whole again comes with a `0x303D` before it `[V capture, peer vSRO]` |
 | `0x3040` | InventoryItemUpdate | S→C | wired | **byte 1 is a bitmask, not an updateType** — 8 bit-gated blocks [V]. The server sends `0x40` (what became of the pet of an item) and `0x80` (the seconds it is rented for) |
 | `0x3092` | InventoryCapacityUpdate | S→C | wired | fixed 2 bytes, source-verified from : byte 0 is a **target kind** (1 inventory / 2 storage), not a success flag — there is no failure tail |
@@ -371,8 +371,8 @@ Landed with `feat/ui-windows` (PR #81): NPC dialog, teleporter, storage, repair.
 | `0xB151` | AlchemyStoneResponse | S→C | wired | the same body as `0xB150` minus the breakdown flag: a stone attach always returns a record, so it cannot destroy the item. A stone that did not take is no failure arm but the refusal `0x5423` `[F OpenVSRO, e404152d5]` |
 | `0x7155` | Alchemy7155Request | C→S | wired | **four-tab window**, *Disjoint* and *Manufacture* — the opcode carries two verbs, which is why the type is named after it and not after one of them. The family's grammar: `{u8 action = 2, u8 AlchemyType, u8 count, u8[count] slots}`, `action = 1` is the window closing on an open operation; any other action, and a body that does not end on the last slot, is kept whole. The type byte is **[V]** — 1 disjoin (`@00821250`), 2 manufacture (`@008213b0`), two shape-identical builders differing in that byte alone. No frame of this opcode has been captured, so the body lengths (4 B for a one-slot *Disjoint*, 8 B for a five-slot *Manufacture*) follow from the grammar, not from the wire: neither button could be triggered on the original client and `packet_dump/` holds no `0x7155.log`. *Fuse* is the alchemy box's button and sends `0x7150`/`0x7151` instead |
 | `0x704F` | CharacterActionRequest | C→S | wired | posture/gait, one byte, from the action window's two toggle slots; sit/stand also from `KeySitStand` (`N`). `4` = sit/stand toggle is capture-verified (7 frames off the **original** client, `capture-orig/` proxy chain); `2` walk has two frames from an undocumented session, `3` run is in **no** capture; OpenVSRO takes both as that (see the type). No answer of its own: the change comes as `0x30BF` kind 1 |
-| `0x7157` | AlchemyDismantleRequest | C→S | wired | alchemy dismantle, `{u8 SlotCount, u8[] Slots}` — the family's **only** published body |
-| `0xB157` | AlchemyDismantleResponse | S→C | wired | `{u8 result, if result == 2 u16 errorCode}`; the error-code table is a dead page, so the code stays unnamed |
+| `0x7157` | AlchemyDismantleRequest | C→S | wired | take equipment apart, `{u8 SlotCount, u8[] Slots}` — the family's **only** published body. The slots name one piece of equipment and not the rondo it takes, which the server finds in the bag `[F OpenVSRO, e404152d5]`; no capture |
+| `0xB157` | AlchemyDismantleResponse | S→C | wired | `{u8 result, if result == 2 u16 errorCode}`. It comes last: each element and stone is told before it with an `0xB034` of sub-op 14, then the rondo and the equipment that are gone. Our server refuses with codes 2 and 3 and `0x5806` to `0x5817`, which it takes from the original `[F OpenVSRO, e404152d5]`; no capture |
 
 ## Guild (wire only — see EP-15)
 

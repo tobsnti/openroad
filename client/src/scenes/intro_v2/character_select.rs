@@ -21,14 +21,13 @@ use crate::plugins::cursor::interactions::entity_select::{
     merged_subtree_bounds, HitProxyVolume, HIT_PROXY_MIN_EXTENT, HIT_PROXY_PADDING,
 };
 use crate::plugins::dynamic_resource_loader::{
-    AttachmentShine, MirroredResource, PendingItemAttachment, PreferredAnimationGroup,
-    UnloadedResource,
+    hang_item, AttachmentShine, MirroredResource, PreferredAnimationGroup, UnloadedResource,
 };
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{modal_plate, modal_scrim};
 use crate::plugins::map::terrain::Terrain;
 use crate::plugins::player::body_shape::BodyShape;
-use crate::plugins::textdata::{ClientItemData, ClientLevelData, ClientUiStrings, Tables};
+use crate::plugins::textdata::{ClientLevelData, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::{ButtonSound, ImageButtonStyle};
 use crate::plugins::ui_v2::widgets::{image_button, label};
 use crate::plugins::world_origin::{set_world_origin, WorldOrigin};
@@ -385,7 +384,6 @@ pub fn on_char_selection_action_response(
     origin: Res<WorldOrigin>,
     existing_characters: Query<Entity, With<SelectableCharacterV2>>,
 ) {
-    let item_data = &tables.item_data;
     let char_data = &tables.character_data;
     for res in reader.read() {
         if let Some(err) = res.error_code {
@@ -447,7 +445,7 @@ pub fn on_char_selection_action_response(
                 attach_equipment(
                     &mut commands,
                     &asset_server,
-                    &item_data,
+                    &tables,
                     char_entity,
                     char.char_items
                         .iter()
@@ -467,12 +465,12 @@ pub fn on_char_selection_action_response(
 pub(super) fn attach_equipment(
     commands: &mut Commands,
     asset_server: &AssetServer,
-    item_data: &ClientItemData,
+    tables: &Tables,
     char_entity: Entity,
     items: impl Iterator<Item = (u32, Option<u8>)>,
 ) {
     for (id, plus) in items {
-        let Some(item_row) = item_data.get(&(id as i32)) else {
+        let Some(item_row) = tables.item_data.get(&(id as i32)) else {
             warn!("no itemdata entry for equipped item: {}", id);
             continue;
         };
@@ -484,14 +482,10 @@ pub(super) fn attach_equipment(
                 .insert(PreferredAnimationGroup(group.to_string()));
         }
         // items without a 3d resource (e.g. pure stat items) cannot be rendered
-        let Some(item_path) = item_row.resource_path() else {
+        let Some(mut attachment) = hang_item(commands, asset_server, tables, char_entity, item_row)
+        else {
             continue;
         };
-        let mut attachment = commands.spawn((
-            PendingItemAttachment(asset_server.load(item_path)),
-            ChildOf(char_entity),
-            Name::from(format!("item {}", item_row.code_name())),
-        ));
         if let Some(color) = plus.and_then(ShineColor::for_opt_level) {
             attachment.insert(AttachmentShine(color));
         }
@@ -1042,6 +1036,13 @@ const DELETE_MODAL_HEIGHT: f32 = 192.0;
 const WARNING_BUTTON_Y: f32 = 145.0;
 const WARNING_BUTTON_WIDTH: f32 = 76.0;
 const WARNING_BUTTON_HEIGHT: f32 = 32.0;
+/// `GDR_STA_WNAME` `0,24,344,15`, FontIndex 2: the name of the character.
+const DELETE_NAME_Y: f32 = 24.0;
+const DELETE_NAME_HEIGHT: f32 = 15.0;
+const DELETE_NAME_COLOR: Color = Color::srgb(1.0, 239.0 / 255.0, 153.0 / 255.0);
+/// `GDR_TB_INFO` `16,48,316,90`, FontIndex 0: six lines, all above the buttons.
+const DELETE_TEXT_Y: f32 = 48.0;
+const DELETE_TEXT_HEIGHT: f32 = 90.0;
 
 /// Deletion confirmation modal, following the captcha modal's template: a
 /// dimming fullscreen scrim (which deliberately blocks clicks on the
@@ -1058,6 +1059,7 @@ fn delete_modal(
     ui_strings: &ClientUiStrings,
 ) -> impl Scene {
     let window = assets.warning_delete_window.clone();
+    let name_font = fonts.nine.clone();
     let text_font = fonts.nine.clone();
     let confirm_font = fonts.nine.clone();
     let cancel_font = fonts.nine.clone();
@@ -1071,7 +1073,6 @@ fn delete_modal(
             .get("UIO_STT_CHAR_DEL_CONFIRM")
             .unwrap_or("The character will be deleted."),
     );
-    let confirmation_text = format!("{character_name}\n\n{warning}");
     // The accept button reads "Delete" in the original, not "Confirm".
     let accept_label = ui_strings
         .get("UIO_SELCHAR_CTL_DELETE")
@@ -1090,15 +1091,26 @@ fn delete_modal(
             @modal_plate(window, DELETE_MODAL_WIDTH, DELETE_MODAL_HEIGHT)
             Children [
                     // @label() starts transparent for the fade systems,
-                    // which never run on this modal, so force it white.
-                @label(&confirmation_text, text_font, 12.0)
-                TextColor(Color::WHITE)
+                    // which never run on this modal, so each text names its colour.
+                @label(character_name, name_font, 16.0)
+                TextColor(DELETE_NAME_COLOR)
                 Node {
                     position_type: PositionType::Absolute,
-                    left: px(30),
-                    top: px(48),
-                    width: px(284),
-                    height: px(60),
+                    left: px(0),
+                    top: px(DELETE_NAME_Y),
+                    width: px(DELETE_MODAL_WIDTH),
+                    height: px(DELETE_NAME_HEIGHT),
+                }
+            --
+                @label(&warning, text_font, 12.0)
+                TextColor(Color::WHITE)
+                TextLayout::justify(Justify::Left)
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(16),
+                    top: px(DELETE_TEXT_Y),
+                    width: px(316),
+                    height: px(DELETE_TEXT_HEIGHT),
                 }
             --
                 @image_button(warning_button_style(assets), WARNING_BUTTON_WIDTH, WARNING_BUTTON_HEIGHT)
@@ -1523,6 +1535,13 @@ mod tests {
     fn delete_modal_buttons_match_the_resinfo_rects() {
         assert_eq!(WARNING_BUTTON_Y, 145.0);
         assert_eq!((WARNING_BUTTON_WIDTH, WARNING_BUTTON_HEIGHT), (76.0, 32.0));
+    }
+
+    /// The warning once ran over the buttons, for the name stood in the same narrow text.
+    #[test]
+    fn the_deletion_warning_ends_above_the_buttons() {
+        assert!(DELETE_NAME_Y + DELETE_NAME_HEIGHT <= DELETE_TEXT_Y);
+        assert!(DELETE_TEXT_Y + DELETE_TEXT_HEIGHT <= WARNING_BUTTON_Y);
     }
 
     /// `UIO_STT_CHAR_DEL_CONFIRM` stores its line breaks as the two characters

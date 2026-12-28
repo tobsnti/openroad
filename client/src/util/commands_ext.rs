@@ -1,5 +1,6 @@
 use crate::assets::bsr::resource::SroResource;
 use crate::commands::attach::{AttachResource, DetachResource};
+use crate::commands::outfit::{CostumeClips, Worn};
 use crate::commands::{MaterialVariant, SpawnResource};
 use bevy::asset::Handle;
 use bevy::prelude::{Commands, Entity, Transform};
@@ -15,7 +16,13 @@ pub trait CommandsExt {
         reverse_winding: bool,
         material_variant: MaterialVariant,
     );
-    fn attach_resource(&mut self, item: Handle<SroResource>, character_wrapper: Entity);
+    fn attach_resource(
+        &mut self,
+        item: Handle<SroResource>,
+        character_wrapper: Entity,
+        worn: Worn,
+        clips: Option<CostumeClips>,
+    );
     fn detach_resource(&mut self, item: Handle<SroResource>, character_wrapper: Entity);
 }
 
@@ -39,10 +46,18 @@ impl CommandsExt for Commands<'_, '_> {
         })
     }
 
-    fn attach_resource(&mut self, item: Handle<SroResource>, character_wrapper: Entity) {
+    fn attach_resource(
+        &mut self,
+        item: Handle<SroResource>,
+        character_wrapper: Entity,
+        worn: Worn,
+        clips: Option<CostumeClips>,
+    ) {
         self.queue(AttachResource {
             item,
             character_wrapper,
+            worn,
+            clips,
         })
     }
 

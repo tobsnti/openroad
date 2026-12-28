@@ -13,6 +13,7 @@ use crate::assets::bsr::resource::{
     ANIM_TYPE_DOWN_UP, ANIM_TYPE_EMOTE, ANIM_TYPE_PICKUP, ANIM_TYPE_RUN, ANIM_TYPE_STAND,
     ANIM_TYPE_STUN, ANIM_TYPE_WALK,
 };
+use crate::commands::outfit::CostumeClips;
 use crate::commands::{animation_events, AnimEvent, SpawnedFromResource};
 use crate::plugins::combat::{AttackSwing, DamagePopup, EntityDied, Fallen, HitcountSet};
 use crate::plugins::cursor::interactions::GameCursorTarget;
@@ -29,6 +30,7 @@ use crate::plugins::net::character_info::MovementSpeed;
 use crate::plugins::net::entities::{
     EntityAilments, NetworkEntities, RemoteEntity, RemoteMovement,
 };
+use crate::plugins::net::stall::StallOwner;
 use crate::plugins::settings::keymap::text_field_focused;
 use crate::plugins::skills::cast::{PendingHit, PendingHits, SkillSwing, SkillSwingStarted};
 use crate::plugins::skills::status::{Frozen, Stunned};
@@ -41,7 +43,9 @@ use crate::util::mesh::{mirrored, needs_winding_reversal};
 use crate::util::region::REGION_SIZE;
 
 mod thrown;
-use thrown::{slide_thrown, Thrown};
+mod wings;
+use thrown::slide_thrown;
+pub(crate) use thrown::Thrown;
 
 pub mod body_shape;
 pub mod collisions;
@@ -402,7 +406,7 @@ impl Plugin for PlayerPlugin {
             .init_resource::<SroAnimationClips>()
             .add_message::<PlayerMoveOrder>()
             .init_resource::<motion_lock::HeldMoveOrder>()
-            .add_plugins(body_shape::plugin)
+            .add_plugins((body_shape::plugin, wings::plugin))
             .add_systems(OnEnter(SceneState::WorldSandbox), setup_player)
             .add_systems(
                 Update,
@@ -761,7 +765,8 @@ struct MovementAnims {
     /// corpus's groups carry it. Held while the entity is `Stunned`/`Frozen`;
     /// a group without one keeps the stand pose it used before.
     stun: Option<AnimationNodeIndex>,
-    /// What it sits with ([`sit::CLIPS`]), by type. Empty for a body that never does.
+    /// What it sits and keeps a stall with ([`sit::CLIPS`]), by type. Empty for a body
+    /// that never does.
     sit: Vec<(u32, AnimationNodeIndex)>,
     /// Animation type id currently playing (see [`ANIM_TYPE_STAND`]/
     /// [`ANIM_TYPE_RUN`]); [`play_attack_swings`] parks it at `u32::MAX` so
@@ -778,6 +783,8 @@ struct MovementAnims {
     /// compared the built set against the stance the character now wants.
     /// [`rebuild_stance_on_weapon_change`] does that comparison.
     group: Option<String>,
+    /// The set of a costume that the run clip is from.
+    costume: Option<CostumeClips>,
 }
 
 /// The gait a remote entity is driven with: it only distinguishes walk from
@@ -949,11 +956,10 @@ fn build_movement_clip(
     let ban_handle = resource.animation.animations.get(idx)?;
     let ban = ban_assets.get(ban_handle)?;
     // Same cache key the spawn used (`SpawnResource::prepare_skeleton`), so this
-    // normally hands back the clip already built for the wrapper.
+    // hands back the clip already built for the wrapper.
     Some(animation_clips.get_or_build(
         (ban_handle.id(), ban),
         (resource.skeleton.as_ref()?.id(), skeleton),
-        &resource.object_info.name,
     ))
 }
 
@@ -1063,6 +1069,7 @@ fn drive_character_animation(
     posed: bool,
     stunned: bool,
     wrapper_query: &mut CharacterWrapperQuery,
+    costumes: &Query<&CostumeClips>,
     knocked: &Query<(), With<KnockedDown>>,
     sro_resources: &Assets<SroResource>,
     bsk_assets: &Assets<BskAsset>,
@@ -1126,7 +1133,7 @@ fn drive_character_animation(
                 }
             }
             // A rider's pose belongs to `play_mounted_pose` (the `cart` group),
-            // that of who sits to `sit::play_postures`.
+            // that of who sits or keeps a stall to `sit::play_postures`.
             // Note this skips only the stand/run *switch* — the graph build
             // below must still run for someone who is already mounted when
             // their body loads (relog in the saddle), or they would animate
@@ -1148,7 +1155,12 @@ fn drive_character_animation(
             continue;
         }
 
-        // First sight of the loaded body: build the combined stand/run graph.
+        // First sight of the loaded body: build the combined stand/run graph,
+        // for so many a frame. Who has to wait keeps `MovementAnims` absent and
+        // comes here again.
+        if *budget <= 0 {
+            continue;
+        }
         let Some(resource) = sro_resources.get(&spawned.0) else {
             continue;
         };
@@ -1206,16 +1218,6 @@ fn drive_character_animation(
             continue;
         }
 
-        // Budgeted: this entity's clips are all decoded and ready to build,
-        // but building spends real CPU on decoding into an AnimationClip —
-        // see ANIMATION_BUILDS_PER_FRAME. A skipped entity costs nothing to
-        // retry: it simply keeps `MovementAnims` absent, which is exactly
-        // the condition that routed it into this branch.
-        if *budget <= 0 {
-            continue;
-        }
-        *budget -= 1;
-
         let Some(stand_idx) = resource.find_animation(group, ANIM_TYPE_STAND) else {
             continue;
         };
@@ -1227,8 +1229,12 @@ fn drive_character_animation(
         // Fall back to the stand clip for weapon stances that have no run animation.
         // (Only stand/run are mapped today; movement uses the server's run speed
         // via `MovementSpeed` — selecting the walk *animation* is a follow-up.)
+        // The clips of a costume go before those of the weapon, and `avatar_wing`, the only set
+        // that costumes name, has this one.
+        let costume = costumes.get(entity).ok();
+        let run_group = costume.map(|clips| clips.0.as_str()).or(group);
         let run_clip = resource
-            .find_animation(group, ANIM_TYPE_RUN)
+            .find_animation(run_group, ANIM_TYPE_RUN)
             .and_then(|idx| {
                 build_movement_clip(resource, skeleton, idx, ban_assets, animation_clips)
             })
@@ -1241,6 +1247,7 @@ fn drive_character_animation(
                 build_movement_clip(resource, skeleton, idx, ban_assets, animation_clips)
             });
 
+        *budget -= 1;
         let mut graph = AnimationGraph::new();
         let stand = graph.add_clip(stand_clip, 1.0, graph.root);
         let run = graph.add_clip(run_clip, 1.0, graph.root);
@@ -1263,7 +1270,7 @@ fn drive_character_animation(
         // Locomotion entries were given an empty event list before #276, which
         // is precisely where the 741 type-2 (footstep-shaped) events live —
         // WALK and RUN. They reach the library now; nothing consumes them yet.
-        let movement_events = |typ: u32| {
+        let movement_events = |group: Option<&str>, typ: u32| {
             resource
                 .find_animation_entry(group, typ)
                 .map(animation_events)
@@ -1272,19 +1279,19 @@ fn drive_character_animation(
         library_entries.push(library_entry(
             ANIM_TYPE_STAND,
             stand,
-            movement_events(ANIM_TYPE_STAND),
+            movement_events(group, ANIM_TYPE_STAND),
         ));
-        library_entries.push(library_entry(
-            ANIM_TYPE_RUN,
-            run,
-            movement_events(ANIM_TYPE_RUN),
-        ));
+        let run_events = movement_events(run_group, ANIM_TYPE_RUN);
+        library_entries.push(crate::commands::AnimationLibraryEntry {
+            group: run_group.unwrap_or("default").to_string(),
+            ..library_entry(ANIM_TYPE_RUN, run, run_events)
+        });
         let walk = walk_clip.map(|clip| {
             let node = graph.add_clip(clip, 1.0, graph.root);
             library_entries.push(library_entry(
                 ANIM_TYPE_WALK,
                 node,
-                movement_events(ANIM_TYPE_WALK),
+                movement_events(group, ANIM_TYPE_WALK),
             ));
             node
         });
@@ -1397,6 +1404,7 @@ fn drive_character_animation(
                     sit,
                     current: desired,
                     group: group.map(str::to_owned),
+                    costume: costume.cloned(),
                 },
                 // replace the spawn-time library so animation-gated effects
                 // (death smoke) keep matching the new graph's nodes
@@ -1408,23 +1416,13 @@ fn drive_character_animation(
     }
 }
 
-/// First-sight AnimationGraph builds budgeted per frame, across every
-/// remote entity `update_character_animation` walks this call. A single
-/// build decodes every stand/run/walk/attack/damage/die/pickup/stun `.ban`
-/// clip a group resolves (`drive_character_animation`'s first-sight
-/// branch) — real CPU decode work, not just a spawn. Many `RemoteEntity`s
-/// can lose their `MovementAnims` at once (a region crossing into a
-/// crowded town/battlefield, or a batch of nearby-entity spawns landing
-/// together), which would otherwise build all of them in the same frame.
-/// Same idiom as the terrain budgets (`OBJECT_SPAWNS_PER_FRAME`,
-/// `GROUP_BUILDS_PER_FRAME`) that fixed the measured 208ms region-crossing
-/// hitch (`docs/perf-remote.md`). Unlike those, this value is **not**
-/// backed by a live capture yet — it's a conservative starting estimate
-/// (a build is multi-clip-decode work, closer in cost to
-/// `GROUP_BUILDS_PER_FRAME`'s per-unit cost than to the plain-spawn
-/// `OBJECT_SPAWNS_PER_FRAME`) and should be retuned once this is profiled
-/// live.
-const ANIMATION_BUILDS_PER_FRAME: i32 = 4;
+/// First-sight AnimationGraph builds budgeted per frame, across every remote
+/// entity `update_character_animation` walks this call. The clips are there
+/// already, from the spawn ([`SroAnimationClips`]); a build is the graph over
+/// them, what Bevy makes of it per bone, and the library. In a crowd that comes
+/// into view at once, those whose turn it is not yet glide without moving their
+/// legs. A starting value, not a measurement.
+const ANIMATION_BUILDS_PER_FRAME: i32 = 16;
 
 /// Whether the server says that a body is stunned ([`EntityAilments`]).
 fn is_stunned(ailments: Option<&EntityAilments>) -> bool {
@@ -1454,6 +1452,7 @@ fn update_character_animation(
             Has<Frozen>,
             Option<&EntityAilments>,
             Has<Posture>,
+            Has<StallOwner>,
         ),
         With<Player>,
     >,
@@ -1467,10 +1466,12 @@ fn update_character_animation(
             Has<Frozen>,
             Option<&EntityAilments>,
             Has<Posture>,
+            Has<StallOwner>,
         ),
         With<RemoteEntity>,
     >,
     mut wrapper_query: CharacterWrapperQuery,
+    costumes: Query<&CostumeClips>,
     knocked: Query<(), With<KnockedDown>>,
     sro_resources: Res<Assets<SroResource>>,
     bsk_assets: Res<Assets<BskAsset>>,
@@ -1478,7 +1479,9 @@ fn update_character_animation(
     mut animation_clips: SharedClips,
     mut animation_graphs: ResMut<Assets<AnimationGraph>>,
 ) {
-    if let Ok((children, group, mounted, stunned, frozen, ailments, sits)) = player_query.single() {
+    if let Ok((children, group, mounted, stunned, frozen, ailments, sits, keeps_stall)) =
+        player_query.single()
+    {
         let mut player_budget = i32::MAX;
         drive_character_animation(
             &mut commands,
@@ -1492,10 +1495,11 @@ fn update_character_animation(
             } else {
                 Gait::Standing
             },
-            mounted || sits,
+            mounted || sits || keeps_stall,
             // It is up before the dizzy loop has its body.
-            !sits && (stunned || frozen || is_stunned(ailments)),
+            !sits && !keeps_stall && (stunned || frozen || is_stunned(ailments)),
             &mut wrapper_query,
+            &costumes,
             &knocked,
             &sro_resources,
             &bsk_assets,
@@ -1507,17 +1511,19 @@ fn update_character_animation(
     }
 
     let mut budget = ANIMATION_BUILDS_PER_FRAME;
-    for (children, group, movement, mounted, stunned, frozen, ailments, sits) in remote_query.iter()
+    for (children, group, movement, mounted, stunned, frozen, ailments, sits, keeps_stall) in
+        remote_query.iter()
     {
         drive_character_animation(
             &mut commands,
             children,
             group.map(|g| g.0.as_str()),
             remote_gait(movement.target.is_some(), movement.walking),
-            mounted || sits,
+            mounted || sits || keeps_stall,
             // It is up before the dizzy loop has its body.
-            !sits && (stunned || frozen || is_stunned(ailments)),
+            !sits && !keeps_stall && (stunned || frozen || is_stunned(ailments)),
             &mut wrapper_query,
+            &costumes,
             &knocked,
             &sro_resources,
             &bsk_assets,
@@ -1556,15 +1562,17 @@ fn rebuild_stance_on_weapon_change(
         &PreferredAnimationGroup,
         Has<crate::plugins::cos::RiderOf>,
     )>,
-    wrappers: Query<(&MovementAnims, Has<DeadWrapper>)>,
+    wrappers: Query<(&MovementAnims, Option<&CostumeClips>, Has<DeadWrapper>)>,
     mut commands: Commands,
 ) {
     for (children, wanted, mounted) in owners.iter() {
         for child in children.iter() {
-            let Ok((anims, dead)) = wrappers.get(child) else {
+            let Ok((anims, costume, dead)) = wrappers.get(child) else {
                 continue;
             };
-            if !stance_is_stale(anims.group.as_deref(), &wanted.0, mounted, dead) {
+            let built = (anims.group.as_deref(), anims.costume.as_ref());
+            let wanted_now = (Some(wanted.0.as_str()), costume);
+            if !stance_is_stale(built, wanted_now, mounted, dead) {
                 continue;
             }
             debug!(
@@ -1578,11 +1586,14 @@ fn rebuild_stance_on_weapon_change(
     }
 }
 
+/// The group of the weapon and the set of the costume.
+type Stance<'a> = (Option<&'a str>, Option<&'a CostumeClips>);
+
 /// Whether a built clip set must be thrown away — the decision
 /// [`rebuild_stance_on_weapon_change`] makes, split out so it can be pinned
 /// without standing up an animation graph.
-fn stance_is_stale(built: Option<&str>, wanted: &str, mounted: bool, dead: bool) -> bool {
-    !mounted && !dead && built != Some(wanted)
+fn stance_is_stale(built: Stance, wanted: Stance, mounted: bool, dead: bool) -> bool {
+    !mounted && !dead && built != wanted
 }
 
 /// The riding clip a wrapper is currently playing.
@@ -2992,12 +3003,18 @@ mod test {
     /// so a swordsman who drew a bow kept swinging a sword all session.
     #[test]
     fn a_stance_the_character_no_longer_wants_is_stale() {
-        assert!(stance_is_stale(Some("sword"), "bow", false, false));
+        let sword = (Some("sword"), None);
+        let bow = (Some("bow"), None);
+        assert!(stance_is_stale(sword, bow, false, false));
         // ...and one that still matches is left alone, or the set would be
         // rebuilt every single frame
-        assert!(!stance_is_stale(Some("bow"), "bow", false, false));
+        assert!(!stance_is_stale(bow, bow, false, false));
         // a wrapper whose set predates any stance at all still needs building
-        assert!(stance_is_stale(None, "sword", false, false));
+        assert!(stance_is_stale((None, None), sword, false, false));
+        // so does one that has put on wings
+        let wings = CostumeClips("avatar_wing".into());
+        let flying = (Some("sword"), Some(&wings));
+        assert!(stance_is_stale(sword, flying, false, false));
     }
 
     /// Riders and corpses are skipped: `play_mounted_pose` and
@@ -3005,8 +3022,9 @@ mod test {
     /// them drops the saddle pose or restarts a death clip mid-animation.
     #[test]
     fn a_rider_or_a_corpse_keeps_its_stance_however_stale() {
-        assert!(!stance_is_stale(Some("sword"), "bow", true, false));
-        assert!(!stance_is_stale(Some("sword"), "bow", false, true));
+        let (sword, bow) = ((Some("sword"), None), (Some("bow"), None));
+        assert!(!stance_is_stale(sword, bow, true, false));
+        assert!(!stance_is_stale(sword, bow, false, true));
     }
 
     /// The gait -> animation-type mapping is the whole of #275's walk wiring:
@@ -3288,6 +3306,7 @@ mod test {
             sit: Vec::new(),
             current: ANIM_TYPE_STAND,
             group: None,
+            costume: None,
         };
         let body = (
             anims,

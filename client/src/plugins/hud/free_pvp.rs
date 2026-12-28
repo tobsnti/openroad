@@ -43,6 +43,7 @@ use bevy::ui::{InteractionDisabled, UiTargetCamera};
 use bevy::ui_widgets::{Activate, Button};
 use packets::agent::cape::Cape;
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::twodt::{EntryExt, Jmxv2dtType, TwoDtAsset, TwoDtExt, JMXV2DT};
 use crate::assets::FontAssets;
 use crate::plugins::capes::{CapeOrder, CapeWish, WornCape};
@@ -55,7 +56,8 @@ use crate::scenes::SceneState;
 /// The descriptor, as the exe spells it (`FUN_00786f30`'s
 /// `res_ui\<file>.2dt` literal).
 const DESCRIPTOR: &str = "media://res_ui/frpvp.2dt";
-const CAPTION_FONT: f32 = 9.0;
+/// A descriptor cannot name a font (`docs/formats/newinterface-2dt.md`, "No font field").
+const CAPTION_FONT: f32 = font_index_px(0);
 
 /// From the right edge of the screen to the left side of the panel, and from the
 /// top of the screen to its top [F OpenVSRO, e404152d5].

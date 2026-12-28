@@ -1255,7 +1255,6 @@ pub fn update_preview(
     mut commands: Commands,
 ) {
     let item_index = &tables.item_index;
-    let item_data = &tables.item_data;
     let char_data = &tables.character_data;
     // Resolve before despawning: an unresolvable selection (e.g. European on
     // a corpus without EU rows) keeps the previous preview on stage and
@@ -1308,7 +1307,7 @@ pub fn update_preview(
     character_select::attach_equipment(
         &mut commands,
         &asset_server,
-        &item_data,
+        &tables,
         char_entity,
         gear.into_iter().map(|id| (id, None)),
     );

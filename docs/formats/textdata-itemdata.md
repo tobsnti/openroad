@@ -39,6 +39,7 @@ at HEAD, still absent from the table below. A doc gap on a live path.
 | 62 | **SetID** | 0 = not a set item; else 1…42 → `refsetitemgroup` col 1 (set-bonus ladder). Corpus-verified across all 10 `itemdata*.txt` (12 079 rows): nonzero values are exactly 1–42, none out of range. **Not parsed today** |
 | 94 | Range | weapon attack reach in **world units**, measured past the bodies rather than centre-to-centre. Corpus-verified, one value per TypeID4: dagger 3; sword/blade/axe/rod/staff/**harp** 6; spear/glaive/2h-sword 18; **bow and crossbow 180**. `ItemDataRow::attack_reach` returns it verbatim (what combat's approach consumes, floored by `EquippedWeapon::engagement_reach`); `attack_distance` divides by 10 for the tooltip's "m" (a display unit is 10 world units, `worldmap.md`) |
 | 158 | how many blue values the item can have | 9 on 7928 of the 8650 equipment rows, 0 on 140, otherwise 1, 2 or 4; 0 on everything else |
+| 159 | ChildItemCount | 1 on the 182 of 184 avatar dresses (`3/1/13/2`) that take an attachment, and on 16 of the 131 attachments (`3/1/13/3`); 0 on everything else |
 
 ## White-stat columns (variance-rolled ranges)
 

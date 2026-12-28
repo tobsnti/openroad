@@ -1,6 +1,6 @@
-use crate::plugins::capes::Foes;
 use crate::plugins::cos::{interacts_as_character, CosEntity};
 use crate::plugins::cursor::interactions::entity_select::HoveredEntity;
+use crate::plugins::foes::Foes;
 use crate::plugins::net::entities::RemoteEntity;
 use bevy::asset::LoadState;
 use bevy::picking::hover::HoverMap;

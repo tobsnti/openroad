@@ -64,6 +64,7 @@ use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::textdata::itemdata::ItemDataRow;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
+use crate::plugins::hud::alchemy::elementation;
 use crate::plugins::hud::alchemy::fits;
 use crate::plugins::hud::alchemy::glow;
 use crate::plugins::hud::alchemy::model::{
@@ -73,7 +74,7 @@ use crate::plugins::hud::alchemy::outcome;
 use crate::plugins::hud::alchemy::probability::{
     is_elixir, is_lucky_powder, is_magic_stone, reinforce_chance, stone_chance, ReinforceChance,
 };
-use crate::plugins::hud::game_window::{self, abs_node};
+use crate::plugins::hud::game_window::{self, abs_node, art_piece};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::DragGhost;
 use crate::plugins::hud::scale::{hud_scale, text_px};
@@ -103,7 +104,7 @@ const PML_RECT: (f32, f32, f32, f32) = (39.0, 97.0 - TITLE_STRIP, 300.0, 48.0);
 /// Origin of the page host all three pages share. Its **height** is the page's
 /// own ([`AlchemyPage::host_height`]), so this carries only the origin and the
 /// tallest extent.
-const PAGE_RECT: (f32, f32, f32, f32) = (0.0, PAGE_TOP - TITLE_STRIP, 376.0, 228.0);
+pub(super) const PAGE_RECT: (f32, f32, f32, f32) = (0.0, PAGE_TOP - TITLE_STRIP, 376.0, 228.0);
 
 /// The window plate: `interface/frame/mframe_alc_` has seven 4x4 stubs and one
 /// real image, `mframe_alc_right_up.ddj` at 376x376 — the whole plate in one
@@ -119,7 +120,7 @@ fn plate_crop() -> Rect {
 const PLATE_RECT: (f32, f32, f32, f32) = (0.0, 0.0, WINDOW_W, PLATE_DRAWN_H - TITLE_STRIP);
 /// `GDR_AB_REINFORCE_SLOT_EQUIP` `58,74,32,32`, page-local
 /// (`ifnewalchemyreinforce.txt`, the body the loaded shell's reinforce host uses).
-const EQUIP_RECT: (f32, f32, f32, f32) = (58.0, PAGE_RECT.1 + 74.0, SLOT, SLOT);
+pub(super) const EQUIP_RECT: (f32, f32, f32, f32) = (58.0, PAGE_RECT.1 + 74.0, SLOT, SLOT);
 /// `_SLOT_01..04` `164/212/260/308,74,32,32`, page-local, pitch 48.
 const STONE_XS: [f32; STONE_SLOTS] = [164.0, 212.0, 260.0, 308.0];
 const STONE_Y: f32 = PAGE_RECT.1 + 74.0;
@@ -128,8 +129,8 @@ const GLOW_RECT: (f32, f32, f32, f32) = (13.0, PAGE_RECT.1 + 27.0, 128.0, 128.0)
 /// `_BUTTON_PROCESS` `136,178,0,0` page-local, on `alcm_button_01.ddj`. The rect's
 /// `0,0` extent means "take the size from the art", and that art measures
 /// **104x28** — eight units narrower than the one this file used before.
-const BUTTON_RECT: (f32, f32, f32, f32) = (136.0, PAGE_RECT.1 + 178.0, 104.0, 28.0);
-const SLOT: f32 = 32.0;
+pub(super) const BUTTON_RECT: (f32, f32, f32, f32) = (136.0, PAGE_RECT.1 + 178.0, 104.0, 28.0);
+pub(super) const SLOT: f32 = 32.0;
 /// **Ours, not vanilla's** — the success-chance line (see `probability.rs`), and
 /// it belongs to the **Equip Enhance** page, the one whose ladder it reads.
 /// Neither page body declares a text control for it: their seven controls are
@@ -146,68 +147,17 @@ const SLOT: f32 = 32.0;
 /// it is ours.
 const CHANCE_RECT: (f32, f32, f32, f32) = (164.0, PAGE_RECT.1 + 120.0, 200.0, 14.0);
 
-/// Page-selector row — **our rect, the data's art and words** (module doc).
-/// The lamp extent is the DDJ's own: all six `alcm_lamp_*_{on,off}.ddj` measure
-/// 20x24 in their DDS header. `x` is the description block's `39` so the two
-/// align; `y` sits in the band the shell leaves between the caption strip
-/// (ends at the vanilla `y=42`, i.e. content `0`) and that block (vanilla
-/// `y=89`, content `47`).
+/// Page-selector row — **our rect, the data's art and words** (module doc). It lies over the
+/// description and is as wide, in the band the shell leaves between the caption strip (ends at
+/// the vanilla `y=42`, i.e. content `0`) and that block (vanilla `y=97`, content `55`).
+const SELECTOR_TOP: f32 = 10.0;
+/// The DDJ's own extent: all six `alcm_lamp_*_{on,off}.ddj` measure 20x24 in their DDS header.
 const LAMP: (f32, f32) = (20.0, 24.0);
-const SELECTOR_ORIGIN: (f32, f32) = (39.0, 10.0);
-/// The entries share the band equally, so the pitch is the width divided by
-/// their own count rather than a hand-picked number: the row is inset by its
-/// origin on both sides.
-const SELECTOR_PITCH: f32 = (CONTENT_W - 2.0 * SELECTOR_ORIGIN.0) / AlchemyPage::ALL.len() as f32;
-/// Gap between a lamp and its caption, and the caption box.
-const SELECTOR_LABEL: (f32, f32, f32) = (4.0, SELECTOR_PITCH - LAMP.0 - 4.0 - 6.0, 12.0);
-// --- Elementation page (`resinfo/ifalchemyprocess.txt`) ------------------------
-//
-// The third page of the loaded shell had art, a caption and a description and
-// nothing else; its own body declares sixteen controls, and these are them. The
-// page cannot act — no opcode carries a material-processing request
-// (`AlchemyPage::can_act`) — so it is drawn and then **says so**, with the
-// archive's own refusal line, instead of offering controls that would promise a
-// request this client cannot send.
-//
-// Every rect is page-local, as the two neighbour pages are: `PAGE_RECT.1` is the
-// shell's page origin minus the title strip the chrome replaces.
+/// Between a lamp and its word.
+const LAMP_GAP: f32 = 4.0;
 
-/// `_SLOT_EQUIP` `58,74,32,32` (`:193`) — the same page-local rect the reinforce
-/// page's equipment slot has, which is why [`EQUIP_RECT`] is reused.
-const ELEM_EQUIP: (f32, f32, f32, f32) = EQUIP_RECT;
-/// `_SLOT_01..08` (`:172,:151,:130,:109` and `:88,:67,:46,:25`): two rows of
-/// four, `x = 164/212/260/308` (pitch 48) at `y = 51` and `y = 98`.
-const ELEM_MATERIAL_XS: [f32; 4] = [164.0, 212.0, 260.0, 308.0];
-const ELEM_MATERIAL_YS: [f32; 2] = [PAGE_RECT.1 + 51.0, PAGE_RECT.1 + 98.0];
-/// `_EDIT_COUNT` `156,183,65,20` (`:214`).
-const ELEM_COUNT: (f32, f32, f32, f32) = (156.0, PAGE_RECT.1 + 183.0, 65.0, 20.0);
-/// `_BUTTON_LEFT` `140,182,0,0` (`:252`) and `_BUTTON_RIGHT` `215,182,0,0`
-/// (`:233`). Both carry a `0,0` extent, so the size is the art's own: both
-/// `interface/ifcommon/com_{left,right}_bigarrow.ddj` measure **24x24** in
-/// their DDS headers (read off the files, as `alcm_button_01.ddj`'s 104x28 was).
-const ELEM_ARROW: f32 = 24.0;
-const ELEM_ARROW_Y: f32 = PAGE_RECT.1 + 182.0;
-const ELEM_ARROW_XS: (f32, f32) = (140.0, 215.0);
-const ELEM_ARROW_DDJ: (&str, &str) = (
-    "media://interface/ifcommon/com_left_bigarrow.ddj",
-    "media://interface/ifcommon/com_right_bigarrow.ddj",
-);
-/// `_BUTTON_ALL_PROCESS` `20,179,0,0` (`:271`) and `_BUTTON_PROCESS`
-/// `253,179,0,0` (`:290`), both on `alcm_button_01.ddj` — the same 104x28 face
-/// [`BUTTON_RECT`] already measured. `_BUTTON_CANCEL` (`:309`) shares the
-/// process button's rect exactly, i.e. the original swaps the two on the same
-/// spot; with no request to run, only the process caption is drawn.
-const ELEM_BUTTON_XS: (f32, f32) = (20.0, 253.0);
-const ELEM_BUTTON_Y: f32 = PAGE_RECT.1 + 179.0;
-/// The refusal the page shows in place of a working action, in the band the
-/// body leaves free between the lower material row (`98 + 32 = 130`) and the
-/// button row (`y = 179`). The line is the archive's own — the same key the
-/// fuse button uses when alchemy cannot be used at all — not a sentence of
-/// ours, and it is why none of the controls above takes a press.
-const ELEM_NOTE: (f32, f32, f32, f32) = (20.0, PAGE_RECT.1 + 140.0, 336.0, 28.0);
-
-/// 32x32 in its DDS header — the exact slot extent.
-const SLOT_DDJ: &str = "media://interface/alchemy/alcm_slot_closed.ddj";
+/// The lid of a slot, 32x32 in its DDS header — the exact slot extent.
+pub(super) const SLOT_DDJ: &str = "media://interface/alchemy/alcm_slot_closed.ddj";
 /// The face of `_BUTTON_PROCESS`, named by that control's own `DDJ` field, and
 /// **the only face this button ever wears**. The archive does ship an
 /// `alcm_button_01_disable.ddj`, but the original does not use it for an empty
@@ -355,22 +305,7 @@ fn chance_line(ui_strings: &ClientUiStrings, chance: ReinforceChance) -> String 
 }
 
 /// Content-space rect — `(x, y, w, h)`, the shape [`abs_node`] takes.
-type LayoutRect = (f32, f32, f32, f32);
-
-/// Selector entry rect for the `nth` page, and its caption rect beside it.
-fn selector_rects(nth: usize) -> (LayoutRect, LayoutRect) {
-    let x = SELECTOR_ORIGIN.0 + SELECTOR_PITCH * nth as f32;
-    let (gap, label_w, label_h) = SELECTOR_LABEL;
-    (
-        (x, SELECTOR_ORIGIN.1, LAMP.0, LAMP.1),
-        (
-            x + LAMP.0 + gap,
-            SELECTOR_ORIGIN.1 + (LAMP.1 - label_h) / 2.0,
-            label_w,
-            label_h,
-        ),
-    )
-}
+pub(super) type LayoutRect = (f32, f32, f32, f32);
 
 /// `_BUTTON_PROCESS` `FontColor="255,255,245,218"` (resinfo COLOR is A,R,G,B) —
 /// the button's caption, undimmed, because the button is never disabled.
@@ -399,11 +334,11 @@ const PML_TEXT_COLOR: Color = Color::srgb_u8(24, 20, 14);
 /// `GDR_ALCHEMYBOX_TITLE` (`:120`, `:126`), the same block the captions already
 /// take their colour from ([`CAPTION_ACTIVE_COLOR`]).
 ///
-/// Three boxes agree with the result: the title is `355x12`, the description
-/// `300x48` (three 12 px lines at Bevy's 1.2 line height) and our own caption
-/// box is 12 tall. The 9 px and 8 px this replaced were the ladder's **point**
-/// column written as pixels.
-const TEXT_FONT_SIZE: f32 = font_index_px(0);
+/// Two boxes agree with the result: the title is `355x12` and the description
+/// `300x48`, which is the four lines of the longest one, set without a space
+/// between them [F OpenVSRO, e404152d5]. The 9 px and 8 px this replaced were
+/// the ladder's **point** column written as pixels.
+pub(super) const TEXT_FONT_SIZE: f32 = font_index_px(0);
 
 /// The chance row is **ours** — the number is the itemdata's, showing it is not
 /// (see [`CHANCE_RECT`]) — so no block names its size, and 8.5 px is on no
@@ -417,7 +352,7 @@ const CHANCE_FONT_SIZE: f32 = 8.5;
 /// The chance line does **not** sit on the parchment — it sits on the page art,
 /// which is dark. So it keeps the HUD's off-white and must not follow
 /// [`PML_TEXT_COLOR`]: the two differ because their backgrounds differ.
-const PAGE_TEXT_COLOR: Color = Color::srgb_u8(230, 226, 214);
+pub(super) const PAGE_TEXT_COLOR: Color = Color::srgb_u8(230, 226, 214);
 
 /// Default position: the registry's `595,262` on the vanilla 1024x768 screen,
 /// expressed as our right/top anchor — `1024 - (595 + 376) = 53`.
@@ -442,18 +377,19 @@ pub struct AlchemySlotCell {
 #[derive(Component)]
 pub struct AlchemyFuseButton;
 
-/// A page-selector lamp.
+/// A page of the selector: its lamp and its word.
 #[derive(Component)]
 pub struct AlchemyPageTab {
     pub page: AlchemyPage,
 }
 
-/// Rebuild the alchemy window whenever its state changes.
+/// Rebuild the alchemy window whenever its state changes, and with the bag as long as the page
+/// is up that counts the rondo in it.
 #[allow(clippy::too_many_arguments)]
 pub fn sync_alchemy_window(
     state: Res<AlchemyState>,
     existing: Query<(Entity, &Node), With<AlchemyWindowRoot>>,
-    inventories: Query<&Inventory, With<Player>>,
+    inventories: Query<Ref<Inventory>, With<Player>>,
     tables: Res<Tables>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
@@ -463,7 +399,10 @@ pub fn sync_alchemy_window(
 ) {
     let ui_strings = &tables.ui_strings;
     let item_data = &tables.item_data;
-    if !state.is_changed() {
+    let inventory = inventories.single().ok();
+    let counts = state.open && state.page == AlchemyPage::Elementation;
+    let recount = counts && inventory.as_ref().is_some_and(|bag| bag.is_changed());
+    if !state.is_changed() && !recount {
         return;
     }
     // a placement rebuilds the window — keep a dragged position
@@ -498,7 +437,7 @@ pub fn sync_alchemy_window(
         .entity(window.expect_close_button())
         .observe(on_close_button);
 
-    let inventory = inventories.single().ok();
+    let inventory = inventory.as_deref();
     let icon_of = |page_slot: usize| -> Option<String> {
         let wire = state.slot(page_slot)?;
         let item = inventory?.get(wire)?;
@@ -542,38 +481,58 @@ pub fn sync_alchemy_window(
         ));
 
         // the page selector: one gem lamp plus the page's shipped caption
-        for (nth, page) in AlchemyPage::ALL.into_iter().enumerate() {
-            let (lamp_rect, label_rect) = selector_rects(nth);
-            let active = page == state.page;
-            let mut lamp = content.spawn((
-                AlchemyPageTab { page },
-                Hovered::default(),
-                abs_node(lamp_rect, s),
-                ImageNode {
-                    image: asset_server.load(page_lamp(page, active)),
-                    image_mode: NodeImageMode::Stretch,
-                    ..default()
-                },
-            ));
-            lamp.observe(on_page_tab_press);
-            let (key, fallback) = page_caption(page);
-            content.spawn((
-                Text::new(ui_strings.get_or(key, fallback).to_string()),
-                TextFont {
-                    font: fonts.two.clone().into(),
-                    font_size: FontSize::Px(text_px(TEXT_FONT_SIZE, s)),
-                    ..default()
-                },
-                TextColor(if active {
-                    CAPTION_ACTIVE_COLOR
-                } else {
-                    CAPTION_IDLE_COLOR
-                }),
-                TextLayout::justify(Justify::Left),
-                abs_node(label_rect, s),
-                Pickable::IGNORE,
-            ));
-        }
+        let row = (PML_RECT.0, SELECTOR_TOP, PML_RECT.2, LAMP.1);
+        let mut row = content.spawn((
+            Node {
+                justify_content: JustifyContent::SpaceBetween,
+                ..abs_node(row, s)
+            },
+            Pickable::IGNORE,
+        ));
+        row.with_children(|row| {
+            for page in AlchemyPage::ALL {
+                let active = page == state.page;
+                let mut tab = row.spawn((
+                    AlchemyPageTab { page },
+                    Hovered::default(),
+                    Node {
+                        align_items: AlignItems::Center,
+                        column_gap: px(LAMP_GAP * s),
+                        ..default()
+                    },
+                ));
+                tab.observe(on_page_tab_press);
+                tab.with_children(|tab| {
+                    tab.spawn((
+                        ImageNode {
+                            image: asset_server.load(page_lamp(page, active)),
+                            image_mode: NodeImageMode::Stretch,
+                            ..default()
+                        },
+                        Node {
+                            width: px(LAMP.0 * s),
+                            height: px(LAMP.1 * s),
+                            ..default()
+                        },
+                    ));
+                    let (key, fallback) = page_caption(page);
+                    tab.spawn((
+                        Text::new(ui_strings.get_or(key, fallback).to_string()),
+                        TextFont {
+                            font: fonts.two.clone().into(),
+                            font_size: FontSize::Px(text_px(TEXT_FONT_SIZE, s)),
+                            ..default()
+                        },
+                        TextColor(if active {
+                            CAPTION_ACTIVE_COLOR
+                        } else {
+                            CAPTION_IDLE_COLOR
+                        }),
+                        TextLayout::new(Justify::Left, LineBreak::NoWrap),
+                    ));
+                });
+            }
+        });
 
         // the page description the vanilla PML control carries — one shipped
         // key per page, [S] by their names (see `page_description`).
@@ -587,53 +546,50 @@ pub fn sync_alchemy_window(
                 font_size: FontSize::Px(text_px(TEXT_FONT_SIZE, s)),
                 ..default()
             },
+            LineHeight::Px(text_px(TEXT_FONT_SIZE, s)),
             TextColor(PML_TEXT_COLOR),
             TextLayout::justify(Justify::Left),
             abs_node(PML_RECT, s),
             Pickable::IGNORE,
         ));
 
-        // The element page draws its own body (`ifalchemyprocess.txt`) and then
-        // names the reason it cannot act, rather than offering controls that
-        // would promise a request this client has no opcode for.
-        if !state.page.can_act() {
-            spawn_elementation_page(content, &asset_server, &ui_strings, &fonts, s);
-            return;
-        }
+        if state.page == AlchemyPage::Elementation {
+            if let Some(bag) = inventory {
+                elementation::spawn_page(content, &state, bag, &tables, &asset_server, &fonts, s);
+            }
+        } else {
+            // the five item slots (equipment + four stones)
+            for index in 0..=STONE_SLOTS {
+                let (slot, icon) = ((index, slot_rect(index)), icon_of(index));
+                spawn_slot(content, &asset_server, slot, state.is_open(index), icon, s);
+            }
 
-        // the five item slots (equipment + four stones)
-        for index in 0..=STONE_SLOTS {
-            let rect = slot_rect(index);
-            let mut cell = content.spawn((
-                AlchemySlotCell { index },
-                Hovered::default(),
-                abs_node(rect, s),
-                ImageNode {
-                    image: asset_server.load(SLOT_DDJ),
-                    image_mode: NodeImageMode::Stretch,
-                    ..default()
-                },
-            ));
-            cell.observe(on_alchemy_slot_press);
-            let Some(icon) = icon_of(index) else {
-                continue;
-            };
-            cell.with_children(|slot| {
-                slot.spawn((
-                    Node {
-                        position_type: PositionType::Absolute,
-                        width: Val::Px(SLOT * s),
-                        height: Val::Px(SLOT * s),
+            // The success chance the itemdata states for what is in the slots. No
+            // line at all when the data does not answer — never a `0 %`.
+            if let Some(chance) = chance {
+                content.spawn((
+                    Text::new(chance_line(&ui_strings, chance)),
+                    TextFont {
+                        font: fonts.two.clone().into(),
+                        font_size: FontSize::Px(text_px(CHANCE_FONT_SIZE, s)),
                         ..default()
                     },
-                    ImageNode {
-                        image: asset_server.load(icon),
-                        image_mode: NodeImageMode::Stretch,
-                        ..default()
-                    },
+                    TextColor(PAGE_TEXT_COLOR),
+                    TextLayout::justify(Justify::Left),
+                    abs_node(CHANCE_RECT, s),
                     Pickable::IGNORE,
                 ));
-            });
+            }
+
+            let (key, fallback) = if state.pending {
+                ("UIO_COMMON_CTL_CANCEL", "Cancel")
+            } else {
+                ("UIIT_STT_ALCHEMYBOX_COMPOUND", "Fuse")
+            };
+            let word = ui_strings.get_or(key, fallback);
+            spawn_button(content, &asset_server, &fonts, BUTTON_RECT, word, s)
+                .insert(AlchemyFuseButton)
+                .observe(on_fuse_button);
         }
 
         // Over the slots, as in the original `[F OpenVSRO, e404152d5]`.
@@ -641,194 +597,69 @@ pub fn sync_alchemy_window(
             glow::place(&asset_server, &mut glows),
             abs_node(GLOW_RECT, s),
         ));
-
-        // The success chance the itemdata states for what is in the slots. No
-        // line at all when the data does not answer — never a `0 %`.
-        if let Some(chance) = chance {
-            content.spawn((
-                Text::new(chance_line(&ui_strings, chance)),
-                TextFont {
-                    font: fonts.two.clone().into(),
-                    font_size: FontSize::Px(text_px(CHANCE_FONT_SIZE, s)),
-                    ..default()
-                },
-                TextColor(PAGE_TEXT_COLOR),
-                TextLayout::justify(Justify::Left),
-                abs_node(CHANCE_RECT, s),
-                Pickable::IGNORE,
-            ));
-        }
-
-        // Fuse — one face, always pressable. The original does not grey this
-        // button out for an empty page, so neither does this: a press with
-        // nothing placed answers with the archive's own refusal line instead.
-        content
-            .spawn((
-                AlchemyFuseButton,
-                Hovered::default(),
-                abs_node(BUTTON_RECT, s),
-                ImageNode {
-                    image: asset_server.load(BUTTON_DDJ),
-                    image_mode: NodeImageMode::Stretch,
-                    ..default()
-                },
-            ))
-            .observe(on_fuse_button)
-            .with_children(|button| {
-                let (key, fallback) = if state.pending {
-                    ("UIO_COMMON_CTL_CANCEL", "Cancel")
-                } else {
-                    ("UIIT_STT_ALCHEMYBOX_COMPOUND", "Fuse")
-                };
-                button.spawn((
-                    Text::new(ui_strings.get_or(key, fallback)),
-                    TextFont {
-                        font: fonts.two.clone().into(),
-                        font_size: FontSize::Px(text_px(TEXT_FONT_SIZE, s)),
-                        ..default()
-                    },
-                    TextColor(BUTTON_TEXT_COLOR),
-                    TextLayout::justify(Justify::Center),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        top: Val::Px(9.0 * s),
-                        width: Val::Percent(100.0),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ));
-            });
     });
 }
 
-/// The Elementation page's own body: one equipment field, eight material
-/// slots, the count stepper and the two action buttons, all from
-/// `resinfo/ifalchemyprocess.txt` (rect citations on the constants above).
-///
-/// **Display only, and said so on screen.** The page cannot form a request —
-/// no registered opcode carries a material-processing action
-/// (`AlchemyPage::can_act`) — so no slot takes a press, no slot accepts a
-/// carried item, and the note in the middle carries the archive's own
-/// "cannot use alchemy" line. A slot that swallowed an item here would be the
-/// worse lie: the player would place materials for a fuse that never goes out.
-fn spawn_elementation_page(
-    content: &mut ChildSpawnerCommands,
+/// A slot of a page with the picture of what lies in it. The art of the page has the
+/// hollow, and a slot that takes nothing now has its lid on, as in the original
+/// `[F OpenVSRO, e404152d5]`.
+pub(super) fn spawn_slot<'a>(
+    content: &'a mut ChildSpawnerCommands,
     asset_server: &AssetServer,
-    ui_strings: &ClientUiStrings,
-    fonts: &FontAssets,
+    (index, rect): (usize, LayoutRect),
+    open: bool,
+    icon: Option<String>,
     s: f32,
-) {
-    let slot_art = asset_server.load(SLOT_DDJ);
-    let text_font = || {
-        (
-            TextFont {
-                font: fonts.two.clone().into(),
-                font_size: FontSize::Px(text_px(TEXT_FONT_SIZE, s)),
-                ..default()
-            },
-            LineHeight::Px(text_px(TEXT_FONT_SIZE, s)),
-        )
-    };
-
-    // The equipment slot and the eight material slots, in the file's order.
-    for rect in std::iter::once(ELEM_EQUIP).chain(
-        ELEM_MATERIAL_YS
-            .into_iter()
-            .flat_map(|y| ELEM_MATERIAL_XS.map(move |x| (x, y, SLOT, SLOT))),
-    ) {
-        content.spawn((
-            abs_node(rect, s),
-            ImageNode {
-                image: slot_art.clone(),
-                image_mode: NodeImageMode::Stretch,
-                ..default()
-            },
-            Pickable::IGNORE,
-        ));
+) -> EntityCommands<'a> {
+    let cell = (AlchemySlotCell { index }, Hovered::default());
+    let mut slot = content.spawn((cell, abs_node(rect, s)));
+    slot.observe(on_alchemy_slot_press);
+    let lid = (!open).then(|| SLOT_DDJ.to_owned());
+    for path in lid.into_iter().chain(icon) {
+        let art = asset_server.load(path);
+        let over_it = (0.0, 0.0, SLOT, SLOT);
+        slot.with_child(art_piece(art, NodeImageMode::Stretch, over_it, s));
     }
+    slot
+}
 
-    // The count stepper: the two arrows and the edit plate between them. The
-    // plate is drawn, not editable — the count it would carry belongs to the
-    // request that does not exist.
-    for (x, art) in [
-        (ELEM_ARROW_XS.0, ELEM_ARROW_DDJ.0),
-        (ELEM_ARROW_XS.1, ELEM_ARROW_DDJ.1),
-    ] {
-        content.spawn((
-            abs_node((x, ELEM_ARROW_Y, ELEM_ARROW, ELEM_ARROW), s),
-            ImageNode {
-                image: asset_server.load(art),
-                image_mode: NodeImageMode::Stretch,
-                ..default()
-            },
-            Pickable::IGNORE,
-        ));
-    }
-    content.spawn((
-        abs_node(ELEM_COUNT, s),
-        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.35)),
+/// The button of a page. It has one face, whatever lies on the page: the original does not
+/// grey it out, and a press that cannot do anything tells why.
+pub(super) fn spawn_button<'a>(
+    content: &'a mut ChildSpawnerCommands,
+    asset_server: &AssetServer,
+    fonts: &FontAssets,
+    rect: LayoutRect,
+    word: &str,
+    s: f32,
+) -> EntityCommands<'a> {
+    let mut button = content.spawn((
+        Hovered::default(),
+        abs_node(rect, s),
+        ImageNode {
+            image: asset_server.load(BUTTON_DDJ),
+            image_mode: NodeImageMode::Stretch,
+            ..default()
+        },
+    ));
+    button.with_child((
+        Text::new(word),
+        TextFont {
+            font: fonts.two.clone().into(),
+            font_size: FontSize::Px(text_px(TEXT_FONT_SIZE, s)),
+            ..default()
+        },
+        TextColor(BUTTON_TEXT_COLOR),
+        TextLayout::justify(Justify::Center),
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(9.0 * s),
+            width: Val::Percent(100.0),
+            ..default()
+        },
         Pickable::IGNORE,
     ));
-
-    // `_BUTTON_ALL_PROCESS` and `_BUTTON_PROCESS`, with the captions their own
-    // `Text` fields name. Both keys are absent from this player's
-    // `textuisystem.txt` (the table carries no `ALCHEMY*` row at all), so the
-    // fallbacks are the archive's English wording, exactly as `page_caption`
-    // and `page_description` already do for this page.
-    for (x, key, fallback) in [
-        (
-            ELEM_BUTTON_XS.0,
-            "UIIT_STT_ALCHEMYBOX_ALL_COMPOUND",
-            "Process All",
-        ),
-        (ELEM_BUTTON_XS.1, "UIIT_STT_ALCHEMYBOX_COMPOUND", "Process"),
-    ] {
-        content
-            .spawn((
-                abs_node((x, ELEM_BUTTON_Y, BUTTON_RECT.2, BUTTON_RECT.3), s),
-                ImageNode {
-                    image: asset_server.load(BUTTON_DDJ),
-                    image_mode: NodeImageMode::Stretch,
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ))
-            .with_children(|button| {
-                button.spawn((
-                    Text::new(ui_strings.get_or(key, fallback).to_string()),
-                    text_font(),
-                    // Dimmed like every other control of this page: the caption
-                    // is the original's, the greyed face is our statement that
-                    // nothing happens on a press.
-                    TextColor(CAPTION_IDLE_COLOR),
-                    TextLayout::justify(Justify::Center),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        top: Val::Px(8.0 * s),
-                        width: Val::Percent(100.0),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ));
-            });
-    }
-
-    // Why all of the above is inert, in the archive's own words.
-    content.spawn((
-        Text::new(
-            ui_strings
-                .get_or(
-                    "UIIT_MSG_REINFORCERR_CANNOT_USE_ALCHEMY",
-                    "You cannot use alchemy.",
-                )
-                .to_string(),
-        ),
-        text_font(),
-        TextColor(CAPTION_IDLE_COLOR),
-        TextLayout::new(Justify::Center, LineBreak::WordBoundary),
-        abs_node(ELEM_NOTE, s),
-        Pickable::IGNORE,
-    ));
+    button
 }
 
 /// Page-slot rect in content space: index 0 is the equipment slot, 1..=4 the
@@ -882,10 +713,7 @@ fn on_fuse_button(
             let stone_type = stone_type_in_page(&state, inventories.single().ok(), &item_data);
             AlchemyStoneRequest::fuse(stone_type, slots).map(|request| out.send(request))
         }
-        // No opcode carries this page's action, so it draws no button at all and
-        // a press cannot reach here. Leaving the arm as a silent return keeps the
-        // decision in one place — the page's own `can_act` — instead of a second
-        // copy of it, and says nothing to the player about slots.
+        // It has a button of its own (`elementation`).
         AlchemyPage::Elementation => return,
     };
     let (key, fallback) = match sent {
@@ -927,7 +755,7 @@ fn stone_type_of<'a>(rows: impl Iterator<Item = &'a ItemDataRow>) -> u8 {
     }
 }
 
-/// A lamp press raises its page, but not while a fuse of the front one is out.
+/// A press on a tab raises its page, but not while a fuse of the front one is out.
 /// Nothing is sent: which page a client shows is not something the server is told
 /// about — the whole placement path is client-only for the same reason (model.rs).
 fn on_page_tab_press(
@@ -997,6 +825,11 @@ pub fn place_drop_on_alchemy(
     else {
         return;
     };
+    // That page has one slot to fill, wherever on it the item is dropped.
+    let index = match state.page {
+        AlchemyPage::Elementation => elementation::PIECE,
+        _ => index,
+    };
     inv_state.drag = None;
     for ghost in ghosts.iter() {
         commands.entity(ghost).despawn();
@@ -1046,94 +879,11 @@ pub fn cleanup_alchemy(
 pub(super) mod test {
     use super::*;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
-    use crate::plugins::hud::window_smoke::{click, hud_app};
+    use crate::plugins::hud::window_smoke::{click, hud_app, reached};
 
     /// The shared shell's content origin — the layout constants are rebased on
     /// it (the #310 lesson: derive it from `game_window`, never hand-tune).
     const ORIGIN_Y: f32 = game_window::CONTENT_TOP;
-
-    /// Every rect of the Elementation body is the data's, page-local like the
-    /// two neighbour pages: `ifalchemyprocess.txt` places the equipment field at
-    /// `58,74`, the eight material slots in two rows of four
-    /// (`x = 164/212/260/308`, pitch 48; `y = 51` and `98`), the count plate at
-    /// `156,183,65,20` and the two action buttons at `x = 20` and `253`,
-    /// `y = 179`.
-    #[test]
-    fn the_elementation_body_is_the_files_own_geometry() {
-        let local = |rect: (f32, f32, f32, f32)| (rect.0, rect.1 - PAGE_RECT.1, rect.2, rect.3);
-        assert_eq!(local(ELEM_EQUIP), (58.0, 74.0, 32.0, 32.0));
-        assert_eq!(ELEM_MATERIAL_XS, [164.0, 212.0, 260.0, 308.0]);
-        for pair in ELEM_MATERIAL_XS.windows(2) {
-            assert_eq!(pair[1] - pair[0], 48.0, "the file's own pitch");
-        }
-        assert_eq!(
-            ELEM_MATERIAL_YS.map(|y| y - PAGE_RECT.1),
-            [51.0, 98.0],
-            "two rows, 47 apart"
-        );
-        assert_eq!(local(ELEM_COUNT), (156.0, 183.0, 65.0, 20.0));
-        assert_eq!(ELEM_ARROW_XS, (140.0, 215.0));
-        assert_eq!(ELEM_ARROW_Y - PAGE_RECT.1, 182.0);
-        assert_eq!(ELEM_BUTTON_XS, (20.0, 253.0));
-        assert_eq!(ELEM_BUTTON_Y - PAGE_RECT.1, 179.0);
-    }
-
-    /// Nine slots, not five: this page's body declares `_SLOT_EQUIP` plus
-    /// `_SLOT_01..08`, where the two acting pages declare four material slots.
-    /// The count is the data's, so it is asserted rather than remembered.
-    #[test]
-    fn the_elementation_page_has_nine_slots() {
-        let materials = ELEM_MATERIAL_XS.len() * ELEM_MATERIAL_YS.len();
-        assert_eq!(materials, 8);
-        assert_eq!(1 + materials, 9);
-        assert_eq!(STONE_SLOTS, 4, "the acting pages keep their own four");
-    }
-
-    /// The note band sits between the lower material row and the buttons, so
-    /// the refusal cannot overlap either. Both edges come from the file.
-    #[test]
-    fn the_refusal_note_sits_in_the_bodys_own_free_band() {
-        let lower_row_bottom = ELEM_MATERIAL_YS[1] + SLOT;
-        assert!(
-            ELEM_NOTE.1 >= lower_row_bottom,
-            "the note starts below the material rows"
-        );
-        assert!(
-            ELEM_NOTE.1 + ELEM_NOTE.3 <= ELEM_BUTTON_Y,
-            "and ends above the button row"
-        );
-    }
-
-    /// The page is drawn and inert, and `cargo test` cannot see an observer —
-    /// so the gate is the source text, as `hud/context_menu.rs` gates its own
-    /// consumer. A slot that gained a press or a drop target here would
-    /// promise a request no opcode carries (`AlchemyPage::can_act`).
-    #[test]
-    fn the_elementation_body_takes_no_press_and_no_drop() {
-        let source = include_str!("ui.rs");
-        let body = source
-            .split("fn spawn_elementation_page")
-            .nth(1)
-            .expect("the builder exists")
-            .split("\nfn ")
-            .next()
-            .expect("its body ends at the next item");
-        for promise in [
-            "observe(",
-            "AlchemySlotCell",
-            "Hovered::default()",
-            "Button,",
-        ] {
-            assert!(
-                !body.contains(promise),
-                "the inert page grew a {promise} — it would promise a fuse it cannot send"
-            );
-        }
-        assert!(
-            body.contains("UIIT_MSG_REINFORCERR_CANNOT_USE_ALCHEMY"),
-            "the page has to name why it is inert, in the archive's own words"
-        );
-    }
 
     /// The composed window is the page host's `y=150` plus the tallest page:
     /// `150 + 228 = 378`. Our content is that minus the 42-unit title strip the
@@ -1153,17 +903,15 @@ pub(super) mod test {
     }
 
     /// Three of the four texts are their blocks' size, and the authored boxes
-    /// agree: the title is one 12 px line, the description holds three, and the
+    /// agree: the title is one 12 px line, the description holds four, and the
     /// button is 28 tall. The chance row is the exception and must stay one —
     /// it is our row, its size is on no ladder, and pinning that apart keeps it
     /// from reading as a sourced number.
     #[test]
     fn three_texts_are_their_blocks_size_and_the_chance_row_is_ours() {
         assert_eq!(TEXT_FONT_SIZE, 12.0);
-        assert!(PML_RECT.3 >= TEXT_FONT_SIZE * 1.2 * 3.0);
+        assert_eq!(PML_RECT.3, TEXT_FONT_SIZE * 4.0);
         assert!(BUTTON_RECT.3 > TEXT_FONT_SIZE * 1.2);
-        // our own caption box is authored to hold exactly that line
-        assert_eq!(SELECTOR_LABEL.2, TEXT_FONT_SIZE);
         assert_ne!(
             CHANCE_FONT_SIZE, TEXT_FONT_SIZE,
             "the chance row is ours and off the ladder"
@@ -1228,22 +976,15 @@ pub(super) mod test {
         assert!(lum(BUTTON_TEXT_COLOR) > lum(CAPTION_IDLE_COLOR));
     }
 
-    /// The element page is shown and cannot act, and the two text colours differ
-    /// because their backgrounds do: the description is dark on parchment, the
-    /// chance line light on the page art.
+    /// The two text colours differ because their backgrounds do: the description is dark on
+    /// parchment, what the pages say is light on their art.
     #[test]
-    fn the_element_page_is_shown_but_cannot_act() {
-        assert!(!AlchemyPage::Elementation.can_act());
-        assert!(AlchemyPage::EquipEnhance.can_act() && AlchemyPage::AttGrant.can_act());
-        assert_ne!(PML_TEXT_COLOR, PAGE_TEXT_COLOR);
+    fn the_description_is_dark_and_the_pages_text_light() {
         let lum = |c: Color| {
             let s = c.to_srgba();
             s.red + s.green + s.blue
         };
-        assert!(
-            lum(PML_TEXT_COLOR) < lum(PAGE_TEXT_COLOR),
-            "dark on parchment"
-        );
+        assert!(lum(PML_TEXT_COLOR) < lum(PAGE_TEXT_COLOR));
     }
 
     /// Declared rects, rebased. Window-space controls lose the title strip;
@@ -1500,12 +1241,8 @@ pub(super) mod test {
     #[test]
     fn a_fuse_that_is_out_can_be_cancelled() {
         let mut app = hud_app();
-        let (connection, _peer) = SilkroadConnection::loopback();
-        let server = app.world_mut().spawn((connection, AgentConnection)).id();
-        let sent = |app: &App| {
-            let connection = app.world().get::<SilkroadConnection>(server);
-            connection.expect("connected").queued()
-        };
+        let (connection, mut server) = SilkroadConnection::loopback();
+        app.world_mut().spawn((connection, AgentConnection));
         let mut lights = app
             .world_mut()
             .query_filtered::<&Visibility, With<glow::GlowPlace>>();
@@ -1523,14 +1260,13 @@ pub(super) mod test {
             .world_mut()
             .query_filtered::<Entity, With<AlchemyFuseButton>>();
         let button = buttons.single(app.world()).expect("one button");
-        let cancel = (0x7151, vec![1]);
         click(&mut app, button);
-        assert_eq!(sent(&app), [cancel.clone()]);
+        assert_eq!(reached(&mut server, 0x7151), [[1]]);
 
         app.world_mut().resource_mut::<AlchemyState>().open = false;
         app.update();
         app.update();
-        assert_eq!(sent(&app), [cancel.clone(), cancel]);
+        assert_eq!(reached(&mut server, 0x7151), [[1]]);
     }
 
     /// The stone kind comes from the material's row, not from a player choice,
@@ -1585,42 +1321,20 @@ pub(super) mod test {
         }
     }
 
-    /// The selector row sits in the band the shell leaves free above the
-    /// description block, one entry per declared page, and the entries divide
-    /// that band instead of landing on hand-picked x values.
+    /// A press on the word beside a lamp raises its page, as one on the lamp does.
     #[test]
-    fn the_page_selector_has_one_entry_per_page_above_the_description() {
-        assert_eq!(
-            AlchemyPage::ALL.len(),
-            3,
-            "the loaded shell hosts three pages"
-        );
-        let mut previous_right = 0.0_f32;
-        for (nth, _) in AlchemyPage::ALL.into_iter().enumerate() {
-            let (lamp, label) = selector_rects(nth);
-            // the lamp is the DDJ's own 20x24, never rescaled
-            assert_eq!((lamp.2, lamp.3), LAMP);
-            // the row clears the caption band and ends above the PML block
-            assert!(lamp.1 >= 0.0, "entry {nth} starts below the caption band");
-            assert!(
-                lamp.1 + lamp.3 <= PML_RECT.1,
-                "entry {nth} overlaps the description block"
-            );
-            // left-aligned with that block, and inset by the same amount on the right
-            assert!(lamp.0 >= SELECTOR_ORIGIN.0);
-            assert!(label.0 + label.2 <= CONTENT_W - SELECTOR_ORIGIN.0);
-            // no entry overlaps the one before it
-            assert!(
-                lamp.0 >= previous_right,
-                "entry {nth} overlaps its left neighbour"
-            );
-            previous_right = label.0 + label.2;
+    fn a_press_on_the_word_of_a_page_raises_it() {
+        let mut app = hud_app();
+        app.world_mut().resource_mut::<AlchemyState>().open = true;
+        app.update();
+        for page in [AlchemyPage::Elementation, AlchemyPage::AttGrant] {
+            let mut words = app.world_mut().query::<(Entity, &Text)>();
+            let mut words = words.iter(app.world());
+            let word = words.find(|(_, word)| word.0 == page_caption(page).1);
+            let (word, _) = word.expect("a word for each page");
+            click(&mut app, word);
+            assert_eq!(app.world().resource::<AlchemyState>().page, page);
         }
-        assert_eq!(
-            selector_rects(0).0 .0,
-            PML_RECT.0,
-            "aligned with the PML block"
-        );
     }
 
     /// Each page names its own backdrop, its own lamp pair and its own two

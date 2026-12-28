@@ -173,20 +173,24 @@ const TRADES: [(&str, &[u8]); 11] = [
 /// not.
 const GUILDS_IN_JANGAN: &str = "NPC_CH_GENARAL_SP";
 
-/// The master of the thieves in their den. `NPC_TD_THIEF_BUY` and `_A` to `_D`
+/// The master of the thieves in their den. [`FENCE`] and `NPC_TD_THIEF_A` to `_D`
 /// beside it are none.
 const THIEVES_IN_THE_DEN: &str = "NPC_TD_THIEF_SELL";
+
+/// Who buys robbed goods, in the den of the thieves.
+const FENCE: &str = "NPC_TD_THIEF_BUY";
 
 /// The guides, 2031 and 19497 in the user's data [V original server].
 const GUIDES: [&str; 2] = ["NPC_CH_SOLDIER_EM1", "NPC_EU_ADVICE3"];
 
 /// The options of a store, of a talk, of a warehouse, of a stable, of the trade
-/// between the towns, of a guide and of the consignment.
+/// between the towns, of the one with robbed goods, of a guide and of the consignment.
 const STORE: u8 = 0x01;
 pub(crate) const TALK: u8 = 0x02;
 const WAREHOUSE: u8 = 0x03;
 pub(crate) const STABLE: u8 = 0x0B;
 pub(crate) const TRADE: u8 = 0x0C;
+pub(crate) const ROBBED_GOODS: u8 = 0x0D;
 const GUIDE: u8 = 0x1E;
 pub(crate) const CONSIGNMENT: u8 = 0x23;
 
@@ -205,7 +209,7 @@ const TALKERS: [u32; 7] = [2003, 2004, 2005, 2008, 2009, 2021, 3861];
 /// user's data.
 ///
 /// Who sells trade goods is a `SPECIAL` by name. What the original adds for the
-/// buyers of robbed goods, the fortresses and the arena is left out.
+/// fortresses and the arena is left out.
 pub(crate) fn options(refdata: &RefData, ref_id: u32) -> Vec<u8> {
     let name = refdata.code_name(ref_id).unwrap_or_default();
     let mut options = services(refdata.teleports(), ref_id);
@@ -215,6 +219,9 @@ pub(crate) fn options(refdata: &RefData, ref_id: u32) -> Vec<u8> {
     }
     if name.contains("SPECIAL") {
         options.push(TRADE);
+    }
+    if name == FENCE {
+        options.extend([TRADE, ROBBED_GOODS]);
     }
     if name.contains("WAREHOUSE") {
         options.extend([STORE, WAREHOUSE, CONSIGNMENT]);

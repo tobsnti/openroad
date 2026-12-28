@@ -62,6 +62,7 @@ and for the material this repository deliberately does not publish.
 - `sroptionset.md`
 - `resinfo.md` (the classic UI grammar itself — read blocks by key name, not by line offset)
 - `textdata-characterdata.md`
+- `textdata-charactervisualchange.md` (which of the worn pieces appear on a character)
 - `textdata-itemdata.md` (itemdata columns + magicoption.txt, verified against v1.188)
 - `textdata-skilldata.md` (skilldata columns + fourcc parameter stream, verified against v1.188)
 - `textdata-skilleffect.md` (skillaniset2 + skilleffectset columns, verified against v1.188)

@@ -1,3 +1,4 @@
+mod elementation;
 pub mod enchant;
 mod fits;
 mod glow;
@@ -39,6 +40,7 @@ impl Plugin for AlchemyPlugin {
                     // messages and reads the box's page state), so it is gated on
                     // the world scene like the rest of this module.
                     outcome::apply_fuse_response,
+                    elementation::tell_refusal,
                     model::release_what_left,
                     model::cancel_when_closed,
                     ui::sync_alchemy_window,

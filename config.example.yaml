@@ -331,6 +331,8 @@ graphics:
     # animate: true
   # How often far characters and props are re-posed. Within full_rate_distance
   # every frame, up to half_rate_distance every 2nd frame, beyond it every 4th.
+  # In a crowd only the 46 players nearest to the camera or to your character
+  # are posed every frame, the 93 behind them every 2nd and the rest every 4th.
   # Their animation clocks run every frame either way, so nothing plays late;
   # only the pose of a far rig is a frame or three old. full_rate_distance 600
   # is the range labels and hit numbers are drawn to (an openroad choice, not a
@@ -730,6 +732,7 @@ nameplates:
     own_guild: "FFFEAD2E"       # the guild over a member of yours
     allied_guild: "FFA0FE68"    # another guild of your union
     guild: "FF66B9FF"           # any other guild
+    stall: "FFFEB5FF"           # the title of an open stall
     npc: "FFB2D9FF"
     monster: "FFFFFFFF"
     unique_monster: "FFFF8C1A"  # unique / world-boss monsters

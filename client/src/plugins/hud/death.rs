@@ -1,95 +1,64 @@
-//! Local-player death window + resurrect (issues #141–#143).
+//! The death of the own character: the box with its ways up, and the lock of the
+//! world while it is dead.
 //!
-//! Idea: `combat` turns the own character's death (0x3011, and life state Dead
-//! in 0x30BF) into the [`PlayerDeath`] flag instead of routing the local player
-//! into the monster-corpse despawn pipeline (#141). This module owns the flag's
-//! UI side (#142/#143): a modal death window on the shared `game_window` chrome
-//! whose option buttons send the 0x3053 GetUp resurrect request, a fullscreen
-//! dimming scrim, and an input gate ([`player_is_dead`]) that keeps the world
-//! from being clicked while dead. The window offers the ways up that the server
-//! grants ([`ways_up`]) and "Waiting for other player's help.", which sends
-//! nothing, dismisses the box locally and comes back when the own corpse is
-//! clicked. Revive (life-state → Alive) clears the flag; the window and scrim
-//! tear down and control returns.
+//! `combat` sets [`PlayerDeath`] when the server tells of the death (0x3011, and
+//! the life state in 0x30BF) and clears it when the character lives again.
+//! [`player_is_dead`] keeps the world from being clicked until then.
 //!
-//! **Deviation from the original (ADR 0009):** the original's rebirth box has
-//! one button for getting up, at the present *or* at the specified point, as
-//! the server says. Up to level 10 the server grants both, so we show both.
-//!
-//! **Chrome, and what is still drifting (#142).** The box now wears its own
-//! art — `msgbox_rebirth.ddj` as the header and `msgbox_rebirth_button*.ddj`
-//! for the options, both at their PK2-native extents, both named by the
-//! original's own builder. What it still borrows is the *shell*: the mframe
-//! `game_window` chrome with a title band, where the original uses the
-//! title-band-less `msgbox2_window_*` 9-slice family. That shell does not exist
-//! in this tree yet; it belongs to the shared message-box unit
-//! (`docs/re/ui/hud-death-window.md` §6 D1), so it is deliberately left for
-//! that work rather than forked here.
-//!
-//! The fullscreen scrim is **ours** (D5): the original dims the world by other
-//! means, if at all. It is kept because it is the only thing that makes the box
-//! read as modal on a desktop-sized window, and it doubles as the click sink
-//! the input gate would otherwise need.
-//!
-//! The window layout is not yet grounded in the PK2 death-window resinfo
-//! (flagged for a fidelity pass).
+//! The box is one of the original's message boxes, with its places, pictures and
+//! words [F OpenVSRO, e404152d5: CIFMessageBox]. Any answer closes it, and a click
+//! on the own corpse brings it back (#236).
 
 use bevy::camera::primitives::Aabb;
-use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::UiTargetCamera;
-use bevy::ui_widgets::{Activate, Button};
-use bevy::window::PrimaryWindow;
+use bevy::ui_widgets::Activate;
 
 use packets::agent::prelude::{CharacterDied, GetUpRequest};
 
-use crate::assets::FontAssets;
+use crate::assets::resinfo::interface_text::Value;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::{ray_intersects_aabb, transform_aabb_to_world};
 use crate::plugins::cursor::{pointer_over_ui, GameCursorCamera};
-use crate::plugins::hud::game_window;
-use crate::plugins::hud::layer;
+use crate::plugins::hud::message_box::{change, MessageBoxes};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::Tables;
-use crate::plugins::ui_v2::style::ImageButtonStyle;
 
-/// Content area inside the mframe chrome (window units).
-const CONTENT_W: f32 = 240.0;
-/// Tall enough for the header art, three option buttons and even spacing
-/// (52 + 3 × 24 + 4 × 7 window units). Not an original metric — the original's
-/// rebirth box is code-built and shows only two buttons (see the module doc's
-/// deviation note); the pieces inside it *are* at their native sizes
-/// ([`REBIRTH_BUTTON_SIZE`], [`REBIRTH_HEADER_SIZE`]).
-const CONTENT_H: f32 = 152.0;
+/// The section of `ifmessagebox.txt`, and the `ID`s of the controls in it.
+const SECTION: &str = "MsgBoxINIF";
+const PICTURE: i32 = 1;
+const FALLEN: i32 = 9;
+const CHOOSE: i32 = 2;
+const LEFT: i32 = 200;
+const RIGHT: i32 = 201;
+const SHOWN: [i32; 5] = [PICTURE, FALLEN, CHOOSE, LEFT, RIGHT];
 
-/// The rebirth box's own art. The original attaches these three in code — the
-/// decompiled builder (`sro_client.exe@00644c90`, msgbox case 3) names
-/// `interface\\messagebox\\msgbox_rebirth_button.ddj` for *both* of its option
-/// buttons, and no resinfo tree references them, which is why a resinfo grep
-/// finds no death window at all (`docs/re/ui/hud-death-window.md` §3).
-const REBIRTH_BUTTON_DDJ: &str = "media://interface/messagebox/msgbox_rebirth_button.ddj";
-const REBIRTH_BUTTON_FOCUS_DDJ: &str =
-    "media://interface/messagebox/msgbox_rebirth_button_focus.ddj";
-const REBIRTH_BUTTON_PRESS_DDJ: &str =
-    "media://interface/messagebox/msgbox_rebirth_button_press.ddj";
-/// The box's header art, same provenance (string `00d9d674` in that builder).
-const REBIRTH_HEADER_DDJ: &str = "media://interface/messagebox/msgbox_rebirth.ddj";
+/// The original draws this box larger than the file has it, and moves the
+/// controls.
+const SIZE: (f32, f32) = (400.0, 210.0);
+const PLACES: [(i32, [i32; 4]); 5] = [
+    (PICTURE, [128, 43, 148, 52]),
+    (FALLEN, [0, 117, 400, 16]),
+    (CHOOSE, [0, 134, 400, 20]),
+    (LEFT, [22, 168, 176, 24]),
+    (RIGHT, [202, 168, 176, 24]),
+];
 
-/// Native extents from the DDS headers of the user's own PK2: the option art is
-/// 176×24 and the header art 148×52. Drawing them at anything else is a rescale,
-/// which is precisely the drift this pass removes (the buttons used to be
-/// `system/sys_button.ddj`, native 152×24, stretched to 190×26).
-const REBIRTH_BUTTON_SIZE: (f32, f32) = (176.0, 24.0);
-const REBIRTH_HEADER_SIZE: (f32, f32) = (148.0, 52.0);
+const PICTURE_DDJ: &str = "media://interface/messagebox/msgbox_rebirth.ddj";
+const BUTTON_ART: &str = "messagebox/msgbox_rebirth_button";
+/// The original writes the captions of the buttons with 12 px. Our letters are
+/// wider, and the longest caption would lie on the frame.
+const CAPTION_PX: f32 = 11.0;
 
-/// The option captions, as `(textuisystem.txt id, English fallback)`. Both ids
-/// were read out of the user's own v1.188 PK2 (`docs/re/ui/hud-death-window.md`
-/// §3); the pair they replaced (`UIIT_MSG_DIE_TITLE`,
-/// `UIIT_MSG_RETURN_TO_TOWN`) exists in no PK2 file and was invented, so pin
-/// these against a repeat (see the test at the bottom of this file).
+const FALLEN_LINE: (&str, &str) = (
+    "UIIT_MSG_MSGBOX_ASK_SELF_REBIRTH_1",
+    "the character is now paralyzed.",
+);
+const CHOOSE_LINE: (&str, &str) = (
+    "UIIT_MSG_MSGBOX_ASK_SELF_REBIRTH_2",
+    "Choose a method to resurrect yourself.",
+);
 const PRESENT_POINT_LABEL: (&str, &str) = (
     "UIIT_MSG_MSGBOX_REBIRTH_STANDING_BUTTON",
     "Resurrect at the present point.",
@@ -110,9 +79,9 @@ pub struct PlayerDeath {
     pub dead: bool,
     /// The kind of the death by 0x3011, 0 until that comes.
     pub cause: u8,
-    /// The player picked "Waiting for other player's help.": still dead and
-    /// still input-locked, but the box is out of the way until the corpse is
-    /// clicked again (#236). Reset by [`Self::set_dead`] on a fresh death.
+    /// The box has its answer: still dead and still input-locked, but the box is
+    /// out of the way until the corpse is clicked again (#236). Reset by
+    /// [`Self::set_dead`] on a fresh death.
     pub window_hidden: bool,
 }
 
@@ -138,20 +107,23 @@ impl PlayerDeath {
     }
 }
 
-/// The ways up that the server grants, as the caption and the request of each:
-/// after a death in free battle at the present point; else at the specified one,
-/// and up to level 10, the highest ever reached, at the present one too
-/// [F OpenVSRO, e404152d5]. It answers no other request, so the box offers none.
-fn ways_up(cause: u8, highest_level: u8) -> Vec<((&'static str, &'static str), GetUpRequest)> {
-    let free_battle = cause == CharacterDied::FREE_BATTLE;
-    let mut ways = Vec::new();
-    if !free_battle {
-        ways.push((SPECIFIED_POINT_LABEL, GetUpRequest::return_to_town()));
-    }
-    if free_battle || highest_level <= GetUpRequest::PRESENT_POINT_UP_TO {
-        ways.push((PRESENT_POINT_LABEL, GetUpRequest::present_point()));
-    }
-    ways
+/// What the two buttons say, and what each asks of the server. The left one always
+/// asks for the return point: after a death in free battle the server raises the
+/// character on the spot all the same.
+fn ways_up(
+    cause: u8,
+    highest_level: u8,
+) -> [((&'static str, &'static str), Option<GetUpRequest>); 2] {
+    let left = match cause {
+        CharacterDied::FREE_BATTLE => PRESENT_POINT_LABEL,
+        _ => SPECIFIED_POINT_LABEL,
+    };
+    let right = if highest_level <= GetUpRequest::PRESENT_POINT_UP_TO {
+        (PRESENT_POINT_LABEL, Some(GetUpRequest::present_point()))
+    } else {
+        (WAIT_FOR_HELP_LABEL, None)
+    };
+    [(left, Some(GetUpRequest::return_to_town())), right]
 }
 
 /// Run condition: the local player is dead, so world input (move/select) is
@@ -160,203 +132,82 @@ pub fn player_is_dead(death: Res<PlayerDeath>) -> bool {
     death.dead
 }
 
-/// The whole death window (mframe chrome + resurrect button).
 #[derive(Component)]
 pub struct DeathWindowRoot;
 
-/// The fullscreen dimming scrim behind the window.
-#[derive(Component)]
-pub struct DeathScrim;
-
-/// Spawn the death window + scrim when [`PlayerDeath`] flips to dead, tear both
-/// down when it clears. Rebuilds on each change: the kind of the death may come
-/// after the death.
-#[allow(clippy::too_many_arguments)]
+/// Draw the box while the character is dead and has not answered. The kind of the
+/// death may come after the death, and the file of the layout may still be loading.
 pub fn sync_death_window(
     death: Res<PlayerDeath>,
-    existing: Query<Entity, Or<(With<DeathWindowRoot>, With<DeathScrim>)>>,
-    fonts: Res<FontAssets>,
-    asset_server: Res<AssetServer>,
-    tables: Res<Tables>,
+    open: Query<Entity, With<DeathWindowRoot>>,
     vitals: Res<PlayerVitals>,
     records: Query<&CharacterInfo, With<Player>>,
-    cam_query: Query<Entity, With<Camera2d>>,
-    primary_window: Query<&Window, With<PrimaryWindow>>,
-    mut commands: Commands,
+    mut boxes: MessageBoxes,
 ) {
-    let ui_strings = &tables.ui_strings;
-    if !death.is_changed() {
+    if death.is_changed() {
+        for entity in &open {
+            boxes.commands.entity(entity).despawn();
+        }
+    } else if !open.is_empty() {
         return;
-    }
-    for entity in existing.iter() {
-        commands.entity(entity).despawn();
     }
     if !death.window_visible() {
         return;
     }
-    let Ok(camera) = cam_query.single() else {
-        warn!("death window: no 2d camera to attach to");
+    let Some(mut controls) = boxes.controls(SECTION, &SHOWN) else {
+        return;
+    };
+    let root = (DeathWindowRoot, Name::from("Death Window"));
+    let title = ("UIIT_STT_CONFIRM_BOX", "Confirmation window");
+    let Some(asked) = boxes.open(root, SIZE, title) else {
         return;
     };
 
-    // Fullscreen dimming scrim: the modal cue (and a bevy_ui click sink); the
-    // input gate on the world systems is the real lock.
-    commands.spawn((
-        DeathScrim,
-        Name::from("Death Scrim"),
-        Node {
-            position_type: PositionType::Absolute,
-            width: Val::Percent(100.0),
-            height: Val::Percent(100.0),
-            ..default()
-        },
-        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.45)),
-        layer::DEATH,
-        UiTargetCamera(camera),
-    ));
+    for (id, [x, y, width, height]) in PLACES {
+        let place = Value::Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        change(&mut controls, id, "Rect", place);
+    }
+    let drawn = boxes.draw(&asked, 0.0, &controls, |id| SHOWN.contains(&id));
+    boxes.picture(drawn.by_id[&PICTURE], PICTURE_DDJ.into());
 
-    let s = hud_scale();
-    let (outer_w, outer_h) = game_window::outer_size((CONTENT_W, CONTENT_H));
-    let (screen_w, screen_h) = primary_window
-        .single()
-        .map(|w| (w.width(), w.height()))
-        .unwrap_or((1280.0, 720.0));
-    // Centered — the game_window root is right/top-anchored.
-    let anchor = (
-        ((screen_w - outer_w * s) / 2.0).max(0.0),
-        ((screen_h - outer_h * s) / 2.0).max(0.0),
-    );
-
-    let title = ui_strings
-        .get_or(
-            "UIIT_MSG_MSGBOX_ASK_SELF_REBIRTH_2",
-            "Choose a method to resurrect yourself.",
-        )
-        .to_string();
-    // No close (X): resurrect is the only way out of the death state. The
-    // shell is asked not to spawn one rather than spawning and despawning it,
-    // so `close_button` is honestly `None` for this window.
-    let window = game_window::spawn_game_window_styled(
-        &mut commands,
-        &asset_server,
-        &fonts,
-        camera,
-        &title,
-        (CONTENT_W, CONTENT_H),
-        anchor,
-        s,
-        game_window::GameWindowStyle {
-            close_button: false,
-            ..default()
-        },
-    );
-    commands
-        .entity(window.root)
-        .insert((DeathWindowRoot, layer::DEATH_BOX));
-
-    let button_style = ImageButtonStyle {
-        normal: asset_server.load(REBIRTH_BUTTON_DDJ),
-        hover: asset_server.load(REBIRTH_BUTTON_FOCUS_DDJ),
-        press: asset_server.load(REBIRTH_BUTTON_PRESS_DDJ),
-        ..Default::default()
-    };
-    // Markup-resolving read (#507): textuisystem rows may carry <sml2>/<br>.
-    let caption = |(id, fallback): (&str, &str)| ui_strings.get_plain_or(id, fallback);
     let record = records.single().ok().and_then(|info| info.stats);
     let highest_level = record.map_or(0, |stats| stats.max_level).max(vitals.level);
-    let font = fonts.two.clone();
-    commands.entity(window.content).with_children(|content| {
-        // The header art the original attaches to this box, at its native
-        // 148×52 (see [`REBIRTH_HEADER_SIZE`]).
-        content.spawn((
-            ImageNode::new(asset_server.load(REBIRTH_HEADER_DDJ)),
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px((CONTENT_W * s - REBIRTH_HEADER_SIZE.0 * s) / 2.0),
-                top: Val::Px(2.0 * s),
-                width: Val::Px(REBIRTH_HEADER_SIZE.0 * s),
-                height: Val::Px(REBIRTH_HEADER_SIZE.1 * s),
-                ..default()
-            },
-            Pickable::IGNORE,
-        ));
-        // The option stack, centered in the content area. SpaceEvenly rather
-        // than a padding constant so the row count decides the spacing.
-        content
-            .spawn((
-                Node {
-                    width: Val::Px(CONTENT_W * s),
-                    height: Val::Px(CONTENT_H * s),
-                    // Below the header art, which sits absolutely at the top.
-                    padding: UiRect::top(Val::Px((REBIRTH_HEADER_SIZE.1 + 4.0) * s)),
-                    flex_direction: FlexDirection::Column,
-                    justify_content: JustifyContent::SpaceEvenly,
-                    align_items: AlignItems::Center,
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ))
-            .with_children(|col| {
-                let mut option = |label: String, style: ImageButtonStyle| {
-                    col.spawn((
-                        Button,
-                        Hovered::default(),
-                        Node {
-                            width: Val::Px(REBIRTH_BUTTON_SIZE.0 * s),
-                            height: Val::Px(REBIRTH_BUTTON_SIZE.1 * s),
-                            justify_content: JustifyContent::Center,
-                            align_items: AlignItems::Center,
-                            ..default()
-                        },
-                        ImageNode::new(style.normal.clone()),
-                        style,
-                    ))
-                    .with_children(|b| {
-                        b.spawn((
-                            Text::new(label),
-                            TextFont {
-                                font: font.clone().into(),
-                                font_size: FontSize::Px(text_px(9.5, s)),
-                                ..default()
-                            },
-                            TextColor(Color::WHITE),
-                            Pickable::IGNORE,
-                        ));
-                    })
-                    .id()
-                };
-                let ways = ways_up(death.cause, highest_level).into_iter();
-                let ways = ways.map(|(label, request)| {
-                    (option(caption(label), button_style.clone()), request)
-                });
-                let ways: Vec<(Entity, GetUpRequest)> = ways.collect();
-                let wait = option(caption(WAIT_FOR_HELP_LABEL), button_style);
-                for (way, request) in ways {
-                    col.commands()
-                        .entity(way)
-                        .observe(move |_: On<Activate>, out: NetOut| {
-                            info!("death: resurrect request, option {}", request.option);
-                            out.send(request.clone());
-                        });
+    let [left, right] = ways_up(death.cause, highest_level);
+    let lines = [
+        (FALLEN, FALLEN_LINE),
+        (CHOOSE, CHOOSE_LINE),
+        (LEFT, left.0),
+        (RIGHT, right.0),
+    ];
+    for (id, (key, english)) in lines {
+        let words = boxes.tables.ui_strings.get_plain_or(key, english);
+        boxes.write(&drawn, id, words);
+    }
+    for (id, request) in [(LEFT, left.1), (RIGHT, right.1)] {
+        if let Some(&caption) = drawn.text_by_id.get(&id) {
+            let size = FontSize::Px(text_px(CAPTION_PX, hud_scale()));
+            let mut caption = boxes.commands.entity(caption);
+            let mut font = caption.entry::<TextFont>();
+            font.and_modify(move |mut font| font.font_size = size);
+        }
+        boxes.button(drawn.by_id[&id], BUTTON_ART).observe(
+            move |_: On<Activate>, out: NetOut, mut death: ResMut<PlayerDeath>| {
+                if let Some(request) = &request {
+                    out.send(request.clone());
                 }
-                col.commands().entity(wait).observe(on_wait_for_help_button);
-            });
-    });
-}
-
-/// "Waiting for other player's help.": the original's third-way option — stay
-/// dead and let a party member's resurrect skill do it. It sends **nothing**.
-///
-/// That is a deliberate choice, not a guess dressed up as one: no outbound
-/// opcode for "I am waiting" is evidenced anywhere (0x3053's non-present-point
-/// option bytes are UNKNOWN, and 0x3053 does not appear in the recovered
-/// original-client builder set at all), while the observable behaviour — the
-/// player stays dead until someone revives them — is the server's default with
-/// no request at all. So the button is purely local: hide the box, keep the
-/// death state and the input lock, and let the corpse click bring it back.
-fn on_wait_for_help_button(_: On<Activate>, mut death: ResMut<PlayerDeath>) {
-    info!("death: waiting for another player's resurrect (window dismissed)");
-    death.window_hidden = true;
+                death.window_hidden = true;
+            },
+        );
+    }
+    // Enter too gives the answer on the right, not the one on the left
+    // [F OpenVSRO, e404152d5: CIFMessageBox::HandleMessageBoxKey].
+    let right = drawn.by_id[&RIGHT];
+    boxes.answers(&asked, right, right);
 }
 
 /// Does the cursor ray hit any of the corpse's parts?
@@ -407,10 +258,10 @@ pub fn reopen_death_window_on_corpse_click(
     }
 }
 
-/// OnExit(GameWorld): drop the window/scrim and reset the flag so a re-entry
+/// OnExit(GameWorld): drop the window and reset the flag so a re-entry
 /// starts alive.
 pub fn cleanup_death_window(
-    existing: Query<Entity, Or<(With<DeathWindowRoot>, With<DeathScrim>)>>,
+    existing: Query<Entity, With<DeathWindowRoot>>,
     mut death: ResMut<PlayerDeath>,
     mut commands: Commands,
 ) {
@@ -423,6 +274,10 @@ pub fn cleanup_death_window(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::net::connection::{AgentConnection, SilkroadConnection};
+    use crate::net::out::queued;
+    use crate::plugins::hud::focus::{HudDialog, HudWindow};
+    use crate::plugins::hud::message_box::testing::{box_app, control, file_comes, text_on};
     use crate::plugins::textdata::ClientUiStrings;
 
     /// The ids the buttons render must stay the ones that actually exist in the
@@ -457,39 +312,63 @@ mod tests {
         );
     }
 
-    /// The rebirth art is drawn at the native extents of the user's own PK2
-    /// DDJs (176×24 buttons, 148×52 header) and the box is big enough to hold
-    /// all of it — the drift this replaced stretched `system/sys_button.ddj`
-    /// (native 152×24) to 190×26 (`docs/re/ui/hud-death-window.md` §6 D7).
-    #[test]
-    fn rebirth_art_is_drawn_at_its_native_size() {
-        assert_eq!(REBIRTH_BUTTON_SIZE, (176.0, 24.0));
-        assert_eq!(REBIRTH_HEADER_SIZE, (148.0, 52.0));
-        assert!(
-            REBIRTH_BUTTON_SIZE.0 <= CONTENT_W,
-            "buttons must fit across"
-        );
-        let stacked = REBIRTH_HEADER_SIZE.1 + 3.0 * REBIRTH_BUTTON_SIZE.1;
-        assert!(
-            CONTENT_H >= stacked,
-            "content {CONTENT_H} must hold header + 3 options ({stacked})"
-        );
+    /// The box of a character that was `highest_level` at most and died of `cause`.
+    fn dead(cause: u8, highest_level: u8) -> App {
+        let mut app = box_app();
+        app.insert_resource(PlayerVitals {
+            level: highest_level,
+            ..default()
+        })
+        .insert_resource(PlayerDeath {
+            dead: true,
+            cause,
+            ..default()
+        })
+        .add_systems(Update, sync_death_window);
+        app.update();
+        file_comes(&mut app, SECTION, SHOWN);
+        app
     }
 
-    /// The box offers what the server grants, and a label may never disagree with
-    /// the byte its button sends: the D3 bug this window already shipped once
-    /// ("Return to the nearest town" wired to the present-point byte, #236).
+    /// [F OpenVSRO, e404152d5: CIFMessageBox, CGInterface::OnMessageBoxResult]
     #[test]
-    fn the_box_offers_the_ways_up_that_the_server_grants() {
-        let specified = ("Resurrect at the specified point.", 1);
-        let present = ("Resurrect at the present point.", 2);
-        let offered = |cause, highest_level| {
-            let ways = ways_up(cause, highest_level).into_iter();
-            Vec::from_iter(ways.map(|(label, request)| (label.1, request.option)))
-        };
-        assert_eq!(offered(CharacterDied::MONSTER, 11), [specified]);
-        assert_eq!(offered(CharacterDied::MONSTER, 10), [specified, present]);
-        assert_eq!(offered(CharacterDied::FREE_BATTLE, 110), [present]);
+    fn an_answer_closes_the_box_and_a_way_up_goes_to_the_server() {
+        let specified = "Resurrect at the specified point.";
+        let present = "Resurrect at the present point.";
+        let help = "Waiting for other player's help.";
+        let get_up = |option: u8| vec![(0x3053u16, vec![option])];
+        for (cause, highest_level, button, caption, want) in [
+            (CharacterDied::MONSTER, 11, LEFT, specified, get_up(1)),
+            (CharacterDied::MONSTER, 11, RIGHT, help, Vec::new()),
+            (CharacterDied::MONSTER, 10, LEFT, specified, get_up(1)),
+            (CharacterDied::MONSTER, 10, RIGHT, present, get_up(2)),
+            (CharacterDied::FREE_BATTLE, 11, LEFT, present, get_up(1)),
+        ] {
+            let mut app = dead(cause, highest_level);
+            let (connection, _peer) = SilkroadConnection::loopback();
+            let world = app.world_mut();
+            world.spawn((connection, AgentConnection));
+            assert_eq!(text_on(world, button).as_deref(), Some(caption));
+
+            let entity = control(world, button).expect("the box is drawn");
+            world.trigger(Activate { entity });
+            assert_eq!(queued::<AgentConnection>(world), want, "{caption}");
+            app.update();
+            let world = app.world_mut();
+            let mut boxes = world.query::<&DeathWindowRoot>();
+            assert_eq!(boxes.iter(world).count(), 0, "{caption}");
+            assert!(world.resource::<PlayerDeath>().dead, "still locked");
+        }
+    }
+
+    #[test]
+    fn enter_and_escape_press_the_button_on_the_right() {
+        let mut app = dead(CharacterDied::MONSTER, 11);
+        let world = app.world_mut();
+        let mut boxes = world.query::<(&HudDialog, &HudWindow)>();
+        let (enter, escape) = boxes.single(world).expect("one box");
+        let pressed = [enter.confirm_button, escape.close_button].map(Some);
+        assert_eq!(pressed, [control(world, RIGHT); 2]);
     }
 
     /// "Waiting for help" hides the box but must not end the death state: the

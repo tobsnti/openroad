@@ -28,6 +28,10 @@ const OTHER_KIND: Row = (
     "UIIT_STRGERR_CANNOT_BE_USED_TO_TARGET",
     "The type does not suit the corresponding item.",
 );
+const NOT_TAKEN_APART: Row = (
+    "UIIT_MSG_ENCHANTERR_RONDO2_DISSOLVE_EQUIPITEM",
+    "Destroyer rondo is used to disjoint equipment items.",
+);
 
 /// Why `item` cannot lie in slot `index` of `page`, or `None` if it can. `equip` lies
 /// in the slot for the equipment and `stuff` in the others.
@@ -39,6 +43,12 @@ pub fn refused(
     stuff: &[&ItemDataRow],
     magic_options: &ClientMagicOptions,
 ) -> Option<Row> {
+    if page == AlchemyPage::Elementation {
+        // No suit of a job, no avatar and no Devil's Spirit.
+        let taken_apart =
+            matches!(item.type_ids(), Some((3, 1, kind, _)) if !matches!(kind, 7 | 13 | 14));
+        return (!taken_apart).then_some(NOT_TAKEN_APART);
+    }
     if index == EQUIP_SLOT {
         // The suits of the jobs and the avatars cannot be made better.
         return item.white_values().is_empty().then_some(EQUIPMENT_FIRST);
@@ -112,5 +122,13 @@ mod test {
             |equip: &ItemDataRow| refused(enhance, 2, &powder, Some(equip), &[&elixir], &options);
         assert_eq!(after_elixir(&blade), None);
         assert_eq!(after_elixir(&old_blade), refusal(0x540A));
+
+        let apart =
+            |item: &ItemDataRow| refused(AlchemyPage::Elementation, 1, item, None, &[], &options);
+        assert_eq!(apart(&blade), None);
+        let suits_and_spirits = [7, 13, 14].map(|kind| fixture::equipment(kind, 1));
+        for item in suits_and_spirits.iter().chain([&stone]) {
+            assert_eq!(apart(item), Some(NOT_TAKEN_APART));
+        }
     }
 }

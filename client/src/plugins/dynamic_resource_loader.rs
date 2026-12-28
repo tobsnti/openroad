@@ -2,10 +2,11 @@ use std::time::Duration;
 
 use bevy::app::App;
 use bevy::ecs::hierarchy::ChildOf;
+use bevy::ecs::system::EntityCommands;
 use bevy::prelude::{
     trace, warn, AssetServer, Assets, Camera, Camera3d, Children, Commands, Component, Entity,
-    GlobalTransform, Handle, Has, Image, MeshMaterial3d, Plugin, Query, Res, ResMut, Resource,
-    Startup, Time, Timer, TimerMode, Transform, Update, With,
+    GlobalTransform, Handle, Has, Image, MeshMaterial3d, Name, Plugin, Query, Res, ResMut,
+    Resource, Startup, Time, Timer, TimerMode, Transform, Update, With,
 };
 
 use crate::assets::bmt::material::sheen_probe_textures;
@@ -13,9 +14,12 @@ use crate::assets::bmt::sheen::{set_shine, ShineColor, SroSheenMaterial};
 use crate::assets::bsk::BskAsset;
 use crate::assets::bsr::resource::SroResource;
 use crate::assets::resinfo::item_rare::RareEffect;
+use crate::assets::textdata::itemdata::ItemDataRow;
+use crate::commands::outfit::{CostumeClips, Worn};
 use crate::commands::{MaterialVariant, SkeletonBinding, SpawnedFromResource};
 use crate::plugins::effects::EffectCommandsExt;
 use crate::plugins::player::Player;
+use crate::plugins::textdata::Tables;
 use crate::util::commands_ext::CommandsExt;
 
 #[derive(Default)]
@@ -42,7 +46,36 @@ pub struct PreferredAnimationGroup(pub String);
 /// skeleton (waiting for both the character's and the item's resources to be
 /// ready). Spawned as a `ChildOf` the character entity.
 #[derive(Component)]
+#[require(Worn)]
 pub struct PendingItemAttachment(pub Handle<SroResource>);
+
+/// Hangs the models of an item on a character ([`Tables::models`]). Returned is the
+/// item's own, for a glow, or `None` if it has none, as a ring.
+pub fn hang_item<'a>(
+    commands: &'a mut Commands,
+    asset_server: &AssetServer,
+    tables: &Tables,
+    character: Entity,
+    item: &ItemDataRow,
+) -> Option<EntityCommands<'a>> {
+    let mut models = tables.models(item).into_iter().map(|model| {
+        (
+            PendingItemAttachment(asset_server.load(model)),
+            Worn::of(item.type_ids()),
+            ChildOf(character),
+            Name::from(format!("item {}", item.code_name())),
+        )
+    });
+    let own = models.next()?;
+    for added in models {
+        commands.spawn(added);
+    }
+    let mut own = commands.spawn(own);
+    if let Some(clips) = tables.added_models.clips(item.code_name()) {
+        own.insert(CostumeClips(clips.to_owned()));
+    }
+    Some(own)
+}
 
 /// Optional companion to [`PendingItemAttachment`]: the alchemy-enhancement
 /// glow tier for a (skeleton'd) item once attached. Kept separate so the many
@@ -248,6 +281,7 @@ fn attach_pending_items(
     pending: Query<(
         Entity,
         &PendingItemAttachment,
+        (&Worn, Option<&CostumeClips>),
         &ChildOf,
         Option<&AttachmentShine>,
         Option<&AttachmentRareAura>,
@@ -256,7 +290,8 @@ fn attach_pending_items(
     wrappers: Query<(), With<SkeletonBinding>>,
     mut commands: Commands,
 ) {
-    for (pending_entity, pending_item, child_of, shine, rare_aura) in pending.iter() {
+    for (pending_entity, pending_item, (worn, clips), child_of, shine, rare_aura) in pending.iter()
+    {
         // the wrapper (and its bones) only exists once the character's
         // resource has been spawned
         let Ok(siblings) = children_query.get(child_of.parent()) else {
@@ -278,7 +313,7 @@ fn attach_pending_items(
             }
         }
 
-        commands.attach_resource(pending_item.0.clone(), *wrapper);
+        commands.attach_resource(pending_item.0.clone(), *wrapper, *worn, clips.cloned());
         // Enhanced weapons (skeleton'd items) get their glow scheduled: the
         // meshes spawn a frame or two later, so a deferred resolver applies
         // the shine once they exist. Non-sheen / skeleton-less items are

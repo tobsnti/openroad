@@ -69,7 +69,7 @@ pub struct Character {
     pub returned_from: Option<Position>,
     pub died_at: Option<Position>,
     /// The items the character wears, in the inventory slots 0 to 12, and the
-    /// avatar items it wears, in the avatar slots; nothing moves these yet.
+    /// avatar items it wears, in the avatar slots.
     pub equipment: Vec<Item>,
     pub avatar: Vec<Item>,
     /// What the bag holds.
@@ -256,12 +256,13 @@ impl Character {
     }
 
     /// The worn items the lobby list (0xB007) and the spawn (0x3015) show, with
-    /// their plus: the inventory slots 0 to 7 in slot order, as the vSRO server
-    /// lists them (323 lobby characters and 117 player spawns, 6 to 8 items
-    /// each, none from slot 8 or above) [V capture, peer vSRO].
+    /// their plus: the inventory slots 0 to 8 in slot order, the last that of the
+    /// suit of a job [F OpenVSRO, e404152d5]. The captured 323 lobby characters and
+    /// 117 player spawns have 6 to 8 items each, and nobody wears a suit
+    /// [V capture, peer vSRO].
     pub fn shown_equipment(&self) -> Vec<(u32, u8)> {
         let mut worn = self.equipment.clone();
-        worn.retain(|item| item.slot < 8);
+        worn.retain(|item| item.slot < 9);
         shown(worn)
     }
 

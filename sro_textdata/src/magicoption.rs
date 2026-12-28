@@ -17,6 +17,9 @@ use crate::{LoadError, Row, Table};
 /// The name of the option of an item that nobody can repair.
 pub const NOT_REPARABLE: &str = "MATTR_NOT_REPARABLE";
 
+/// The name of the option that the client shows as "Reinforcement".
+pub const REPAIR: &str = "MATTR_REPAIR";
+
 /// One magic option ("blue" stat): what it is on equipment of one degree. Column 0
 /// is `1` in every row and not read.
 #[derive(Debug, Clone, PartialEq, Row)]

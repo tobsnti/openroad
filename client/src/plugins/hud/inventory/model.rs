@@ -12,6 +12,7 @@
 
 use bevy::prelude::*;
 
+use packets::agent::job::Job;
 use packets::agent::prelude::{
     CharacterPointsUpdate, EntityEquip, EntityUnequip, InventoryCapacityUpdate,
     InventoryItemDurabilityUpdate, InventoryItemUpdate, InventoryOperationResponse,
@@ -20,13 +21,16 @@ use packets::agent::prelude::{
 
 use crate::assets::bmt::sheen::ShineColor;
 use crate::assets::bsr::resource::SroResource;
+use crate::commands::outfit::{MakeRoom, Worn};
 use crate::commands::SkeletonBinding;
 use crate::plugins::dynamic_resource_loader::{
-    AttachmentRareAura, AttachmentShine, PendingItemAttachment, PendingRareAura,
+    hang_item, AttachmentRareAura, AttachmentShine, PendingItemAttachment, PendingRareAura,
     PendingWeaponShine, PreferredAnimationGroup,
 };
 use crate::plugins::error_text::Refusal;
+use crate::plugins::foes::WornSuit;
 use crate::plugins::hud::chat::model::ChatState;
+use crate::plugins::hud::inventory::avatar::CostumeKind;
 use crate::plugins::hud::system_message::lines;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
@@ -44,6 +48,8 @@ pub struct InventoryState {
     pub active_page: u8,
     /// Wire slot currently hovered (tooltip anchor), equipment or bag.
     pub hovered_slot: Option<u8>,
+    /// The cell of the avatar view that is hovered.
+    pub hovered_costume: Option<CostumeKind>,
     /// Wire slot an in-progress drag started from (ghost icon in ui.rs).
     pub drag: Option<u8>,
     /// Equipment panel shows the avatar slots instead of the gear slots
@@ -325,31 +331,26 @@ pub fn on_inventory_operation_response(
                     }
                 }
             }
-            // The two avatar-container acks (ops 35/36). Whole-slot, no
-            // quantity, and they move between two different bands — see
-            // `Inventory::apply_avatar_move`.
+            (Some(InventoryOperationResult::InventoryToAvatar { source, target, .. }), _) => {
+                for mut inventory in inventories.iter_mut() {
+                    inventory.apply_avatar_move(*source, *target, true);
+                }
+            }
+            // A dress takes along what is attached to it.
             (
-                Some(
-                    op @ (InventoryOperationResult::AvatarToInventory { .. }
-                    | InventoryOperationResult::InventoryToAvatar { .. }),
-                ),
+                Some(InventoryOperationResult::AvatarToInventory {
+                    source,
+                    target,
+                    chained,
+                    ..
+                }),
                 _,
             ) => {
-                let (source, target, to_avatar) = match op {
-                    InventoryOperationResult::AvatarToInventory { source, target } => {
-                        (*source, *target, false)
-                    }
-                    InventoryOperationResult::InventoryToAvatar { source, target } => {
-                        (*source, *target, true)
-                    }
-                    _ => unreachable!("the arm above matches exactly these two"),
-                };
-                debug!(
-                    "inventory: avatar move {source} -> {target} ({})",
-                    if to_avatar { "on" } else { "off" }
-                );
                 for mut inventory in inventories.iter_mut() {
-                    inventory.apply_avatar_move(source, target, to_avatar);
+                    inventory.apply_avatar_move(*source, *target, false);
+                    for along in chained {
+                        inventory.apply_avatar_move(along.source, along.target, false);
+                    }
                 }
             }
             // Behind a used-up stack this names a slot that 0xB04C has already
@@ -524,27 +525,13 @@ pub(crate) fn body_wrapper(
         .find(|child| wrappers.get(*child).is_ok())
 }
 
-/// Apply 0x3038 for the local player: attach the newly equipped item's 3d
-/// resource to the body (same recipe as the spawn-time attachment in
-/// `game_scene::attach_character_equipment`) and let weapons switch the
-/// animation stance.
-///
-/// **A swap removes the outgoing piece here**, because the wire never mentions
-/// it: moving a bag item onto an occupied equipment slot produces a second
-/// 0x3038 for that slot and no 0x3039 at all (capture-verified — two equips
-/// into slot 1 at 22:15:10 and 22:15:25 in `packet_dump/0x3038.log` with
-/// nothing between them in `0x3039.log`, while an explicit unequip at 22:36
-/// does send one). Attaching without removing left the old armor on the body
-/// underneath the new one.
-#[allow(clippy::too_many_arguments)]
+/// Apply 0x3038: attach the newly equipped item's 3d resource to the body (same recipe as the
+/// spawn-time attachment in `game_scene::attach_character_equipment`) in the place of what the
+/// character wore there, and let weapons switch the animation stance.
 pub fn on_entity_equip(
     mut reader: MessageReader<EntityEquip>,
     player: Query<(Entity, &NetworkId), With<Player>>,
     remote_players: Query<(Entity, &NetworkId, &RemoteEntity), Without<Player>>,
-    inventories: Query<&Inventory, With<Player>>,
-    children: Query<&Children>,
-    wrappers: Query<(), With<SkeletonBinding>>,
-    pending: Query<(Entity, &PendingItemAttachment, &ChildOf)>,
     tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
@@ -558,16 +545,16 @@ pub fn on_entity_equip(
             .single()
             .ok()
             .filter(|(_, NetworkId(uid))| msg.unique_id == *uid)
-            .map(|(entity, _)| (entity, true));
+            .map(|(entity, _)| entity);
         let remote = || {
             remote_players
                 .iter()
                 .find(|(_, NetworkId(uid), kind)| {
                     msg.unique_id == *uid && matches!(kind, RemoteEntity::Player)
                 })
-                .map(|(entity, ..)| (entity, false))
+                .map(|(entity, ..)| entity)
         };
-        let Some((entity, is_local)) = local.or_else(remote) else {
+        let Some(entity) = local.or_else(remote) else {
             continue;
         };
         let Some(item_row) = item_data.get(&(msg.ref_id as i32)) else {
@@ -579,49 +566,14 @@ pub fn on_entity_equip(
                 .entity(entity)
                 .insert(PreferredAnimationGroup(group.to_string()));
         }
-        // Detach whatever this equip replaces, BEFORE attaching the new piece:
-        // `DetachResource` re-shows the default body meshes the outgoing item
-        // had hidden, so running it afterwards would undo the incoming item's
-        // own hiding and leave a bare torso under fresh armor.
-        //
-        // The outgoing item is read from the local player's `Inventory`, which
-        // still holds it at this moment — the 0x3038 equip precedes the 0xB034
-        // move that fills the slot. That is why this needs no separate
-        // slot->attachment bookkeeping.
-        //
-        // Remote players have no `Inventory`, so their swaps keep the old piece
-        // until they respawn into view. The wire gives us nothing to identify it
-        // with, so that gap is UNKNOWN by construction rather than unhandled.
-        if is_local {
-            let outgoing = inventories
-                .single()
-                .ok()
-                .and_then(|inventory| inventory.get(msg.slot))
-                .filter(|item| item.ref_id != msg.ref_id)
-                .and_then(|item| item_data.get(&(item.ref_id as i32)))
-                .and_then(|row| row.resource_path());
-            if let (Some(path), Some(wrapper)) =
-                (outgoing, body_wrapper(&children, &wrappers, entity))
-            {
-                debug!(
-                    "inventory: slot {} swap — detaching the outgoing piece",
-                    msg.slot
-                );
-                remove_attached_item(
-                    &mut commands,
-                    &pending,
-                    entity,
-                    wrapper,
-                    asset_server.load(path),
-                );
-            }
+        if let Some(job) = item_row.suit().and_then(Job::from_wire) {
+            commands.entity(entity).insert(WornSuit(job));
         }
-        if let Some(item_path) = item_row.resource_path() {
-            let mut item = commands.spawn((
-                PendingItemAttachment(asset_server.load(item_path)),
-                ChildOf(entity),
-                Name::from(format!("item {}", item_row.code_name())),
-            ));
+        commands.queue(MakeRoom {
+            character: entity,
+            worn: Worn::of(item_row.type_ids()),
+        });
+        if let Some(mut item) = hang_item(&mut commands, &asset_server, &tables, entity, item_row) {
             // +N glow, rare ("Seal of …") aura and +8 enchant flare, by the
             // rules of the spawn-time attach
             // (`game_scene::attach_character_equipment`).
@@ -695,6 +647,9 @@ pub fn on_entity_unequip(
             );
             continue;
         };
+        if item_row.suit().is_some() {
+            commands.entity(entity).remove::<WornSuit>();
+        }
         // Taking a weapon off returns the character to the unarmed stance.
         //
         // `"default"` is not a guess: it is the group `SroResource::
@@ -714,9 +669,10 @@ pub fn on_entity_unequip(
         }
         // Nothing was ever attached for an item with no 3d resource, so there
         // is nothing to take off either.
-        let Some(item_path) = item_row.resource_path() else {
+        let models = tables.models(item_row);
+        if models.is_empty() {
             continue;
-        };
+        }
         let Some(wrapper) = body_wrapper(&children, &wrappers, entity) else {
             warn!(
                 "inventory: unequip of {} found no skeleton wrapper on the character — \
@@ -725,21 +681,23 @@ pub fn on_entity_unequip(
             );
             continue;
         };
-        let handle: Handle<SroResource> = asset_server.load(item_path);
-        // Stale-pending guard: a queued shine/aura for this item would
-        // otherwise ride its 5s timer and could land on a same-model item
-        // re-equipped during a fast swap.
-        for (marker, shine) in pending_shines.iter() {
-            if shine.wrapper == wrapper && shine.item.id() == handle.id() {
-                commands.entity(marker).despawn();
+        for model in models {
+            let handle: Handle<SroResource> = asset_server.load(model);
+            // Stale-pending guard: a queued shine/aura for this item would
+            // otherwise ride its 5s timer and could land on a same-model item
+            // re-equipped during a fast swap.
+            for (marker, shine) in pending_shines.iter() {
+                if shine.wrapper == wrapper && shine.item.id() == handle.id() {
+                    commands.entity(marker).despawn();
+                }
             }
-        }
-        for (marker, aura) in pending_auras.iter() {
-            if aura.wrapper == wrapper && aura.item.id() == handle.id() {
-                commands.entity(marker).despawn();
+            for (marker, aura) in pending_auras.iter() {
+                if aura.wrapper == wrapper && aura.item.id() == handle.id() {
+                    commands.entity(marker).despawn();
+                }
             }
+            remove_attached_item(&mut commands, &pending, entity, wrapper, handle);
         }
-        remove_attached_item(&mut commands, &pending, entity, wrapper, handle);
     }
 }
 

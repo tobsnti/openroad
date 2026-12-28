@@ -4,7 +4,7 @@ use sro_textdata::itemdata::ItemDataRow;
 
 use super::codes::{CANT_BE_REINFORCED, ELIXIR_MISMATCH, NO_REINFORCE_STUFF, NO_ROOM};
 use super::stone::takes;
-use crate::blue::{counts, BlueValue, BlueValues};
+use crate::blue::{counts, places_taken, BlueValue, BlueValues};
 use crate::durability::keep_left;
 use crate::refdata::RefData;
 use crate::store::Item;
@@ -41,9 +41,7 @@ pub(super) fn give(
     if let Some(value) = values.iter_mut().find(is_the_same) {
         value.amount = amount;
     } else {
-        // What the item lost for good of its durability takes the room of one.
-        let taken = values.len() + usize::from(equipment.max_durability_cut > 0);
-        if taken >= row.most_magic_options.into() {
+        if places_taken(&equipment) >= row.most_magic_options.into() {
             return Err(NO_ROOM);
         }
         let option = option.id;

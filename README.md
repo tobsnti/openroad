@@ -27,19 +27,19 @@ names the commit they show.
 | | |
 |---|---|
 | **World** | Streamed terrain and buildings, walls that stop you, bridges to walk under, day and night, rain and snow, minimap and world map |
-| **Dungeons** | On foot through the gate and back out, room by room, with monsters that walk, hunt and go home |
-| **Characters** | Login, creation with height and build, equipment, stats, masteries and skills, a hotkey bar with automatic potions |
-| **Combat** | Weapons and skills, buffs, healing, area attacks, burning, freezing, poison and shock, levelling up, death and resurrection |
+| **Dungeons** | On foot through the gate and back out, room by room, lit by their torches, with monsters that find you through the doors |
+| **Characters** | Login, creation with height and build, deletion with seven days to think again, equipment, stats, masteries and skills, fifty quick slots and automatic potions |
+| **Combat** | Weapons and nearly all Chinese skills, buffs, healing, area attacks, burning, freezing, poison, shock and knock-downs, fights between players with capes, levelling up, death and resurrection |
 | **Monsters** | Nests, champions and giants, party monsters, unique monsters, loot from the drop tables |
 | **Quests** | 194 of them, with log, counters, rewards and shared progress in a party |
-| **Items** | Inventory, storage, shops, repair, wear, alchemy with elixirs, attribute stones and magic stones |
-| **Players** | Chat, parties, friends, letters, exchange, market stalls, guilds with points, five levels and a shared storage |
-| **Companions** | Horse, wolf and a pet that picks up loot |
+| **Items** | Inventory, storage, shops, repair, wear, consignment, costumes, loot with values of its own, alchemy with elixirs, attribute and magic stones, taking gear apart |
+| **Players** | Chat, parties, friends, letters, exchange, market stalls, guilds with points, five levels and a shared storage, unions of guilds |
+| **Jobs** | Traders, thieves and hunters with their guilds, trade between the towns with a transport, robbers on the road, and thieves who take the load |
+| **Companions** | Horse, a wolf that fights and grows, a transport and a pet that picks up loot |
 | **Game masters** | Commands for rights, travel, monsters, items and announcements, with a console in the client |
 
-**Not there yet:** fights between players and guild unions (both come with the next merge),
-the trader, hunter and thief jobs, the academy, consignment, resistances on equipment and
-fortress war. Dungeons are still too dark. This is early development: expect rough edges.
+**Not there yet:** the academy and fortress war. European skills are mostly missing. This is
+early development: expect rough edges.
 
 The client is not tied to our server. Against a real vSRO server, login, character select,
 world streaming, movement, combat and a good part of the windows work as well.
@@ -168,7 +168,11 @@ make run launcher
 
 Launcher environment (optional):
 - `DISCORD_URL` and `YOUTUBE_URL` for the footer buttons.
-- `NEWS_JSON_URL` base HTTP URL where `news.json` and `posts/*.md` live.
+- `NEWS_JSON_URL` base HTTP URL (or a local folder) where `news.json` and `posts/*.md` live.
+- `OPENROAD_CLIENT` the client program Start runs; by default `client` next to
+  the launcher program.
+- `OPENROAD_FILM=<dir>` records the launcher frame by frame for a film; see
+  [docs/launcher-film.md](docs/launcher-film.md).
 
 Run a specific scene:
 ```bash

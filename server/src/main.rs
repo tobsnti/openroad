@@ -12,11 +12,13 @@
 //!   As the fixture's own rule says, a suffixed entry names only what differs:
 //!   it is laid over its unsuffixed one. A character wears the items its
 //!   `ausruestung` and `avatar` name by itemdata code name. The `abnutzung` of
-//!   a piece of equipment is what is gone of its durability. Each of the
-//!   `mobs` stands as a monster of its `ref` at its `region`, `x`, `y` and
-//!   `z`; its uid and HP are the server's (decision 0019), so the entry's
-//!   `uid` and `hp` are left to the frozen stub.
-//! - `BENCH_START_POS`: `<region> <x> <y> <z>`, where the character stands.
+//!   a piece of equipment is what is gone of its durability. The character
+//!   stands at the `region`, `x`, `y` and `z` of its `steht`, if it has one.
+//!   Each of the `mobs` stands as a monster of its `ref` at its `region`, `x`,
+//!   `y` and `z`; its uid and HP are the server's (decision 0019), so the
+//!   entry's `uid` and `hp` are left to the frozen stub.
+//! - `BENCH_START_POS`: `<region> <x> <y> <z>`, where a character without a
+//!   `steht` stands.
 //! - `BENCH_EVENTS`: a file the events go to, one JSON line each: `ready`,
 //!   `player.joined`, `c2s.rejected`, `session.opened` (a handshake's seeds)
 //!   and `session.ended` (why the server ended a connection, or the client
@@ -38,6 +40,12 @@
 //! - `BENCH_WORLD_SEED`: the seed of the world's chance (a `u64`), so that a
 //!   run repeats; drawn from the system unless set. The log names the seed in
 //!   force either way.
+//! - `BENCH_PER_ADDRESS`: how many connections one address may hold, 1 or
+//!   more (`runtime::PER_ADDRESS`, 64, unless set), so that a swarm of bots
+//!   from 127.0.0.1 can pass the 64 a real address never needs.
+//! - `BENCH_STEP_TIMES`: every how many seconds, 1 or more, stderr gets a line
+//!   about what the steps take, how busy their thread is, who is in the game and
+//!   what goes out (`busy`); never unless set.
 //! - `BENCH_GOLD_DROP_PERMILLE`: 0 to 1000, the chance of the one pile of
 //!   gold a kill then drops (the contract's test knob); unset, a kill drops
 //!   gold as measured on the vSRO server.
@@ -167,7 +175,8 @@ fn run() -> Result<(), String> {
         handshake: HANDSHAKE,
         gateway_idle: GATEWAY_IDLE,
         agent_idle: AGENT_IDLE,
-        per_address: PER_ADDRESS,
+        per_address: per_address()?,
+        step_times: step_times()?,
     };
     let mut world = World::seeded(store, refdata, world_seed()?);
     if let Some(bytes) = group_part()? {
@@ -530,16 +539,20 @@ fn gateway(agent: SocketAddr) -> Gateway {
 /// the captured vSRO records carry (243 records) [V capture, peer vSRO]: height
 /// and build 0x22 for this model, 109 inventory slots, the seven Chinese
 /// masteries at level 0 but those of `meisterschaften` ([`masteries`]), and no
-/// skill points but its `sp`. It wears its `ausruestung` and `avatar`
-/// ([`worn`]), carries its `tasche` ([`bag`]) and returns to the first
-/// return point.
+/// skill points but its `sp`. It stands at its `steht` ([`place`]), or at
+/// `start`, wears its `ausruestung` and `avatar` ([`worn`]), carries its
+/// `tasche` ([`bag`]) and returns to the first return point.
 fn character(
     c: &Value,
     key: &str,
-    position: Position,
+    start: Position,
     refdata: &RefData,
 ) -> Result<Character, String> {
     let level = number(c, key, "level")?;
+    let position = match c.get("steht") {
+        Some(at) => place(at, &format!("{key}.steht"))?,
+        None => start,
+    };
     let new = Character::new(
         text(c, key, "name")?,
         number(c, key, "ref")?,
@@ -561,7 +574,7 @@ fn character(
         hp: number(c, key, "hp")?,
         mp: number(c, key, "mp")?,
         masteries: masteries(c, key)?,
-        equipment: worn(c, key, "ausruestung", refdata, 0..=7)?,
+        equipment: worn(c, key, "ausruestung", refdata, 0..=8)?,
         avatar: worn(c, key, "avatar", refdata, 0..=4)?,
         bag: bag(c, key, refdata)?,
         ..new
@@ -692,9 +705,9 @@ fn held(entry: &Value, at: &str, refdata: &RefData, slot: u8) -> Result<Item, St
 /// (`platz`) and an itemdata code name (`codename`). No list wears nothing. A
 /// code name the user's itemdata does not hold, an item that is no equipment,
 /// or a slot out of `slots` or taken twice ends the server, naming the entry.
-/// Inventory slots end at 7, the last the lobby and the spawn show
-/// [V capture, peer vSRO], so that each item worn can be seen; avatar slots at
-/// 4, the last of the five the record announces.
+/// Inventory slots end at 8, that of the suit of a job and the last the lobby and
+/// the spawn show [F OpenVSRO, e404152d5], so that each item worn can be seen;
+/// avatar slots at 4, the last of the five the record announces.
 fn worn(
     c: &Value,
     key: &str,
@@ -752,23 +765,28 @@ fn place_mobs(fixture: &Value, world: &mut World) -> Result<(), String> {
     let mobs = mobs.as_array().ok_or("BENCH_FIXTURE mobs is not a list")?;
     for (i, entry) in mobs.iter().enumerate() {
         let key = format!("mobs[{i}]");
-        let coordinate = |field: &str| {
-            let value = entry[field].as_f64().map(|v| v as f32);
-            value.ok_or(format!("BENCH_FIXTURE {key}.{field} is not a number"))
-        };
-        let at = Position {
-            region: number(entry, &key, "region")?,
-            x: coordinate("x")?,
-            y: coordinate("y")?,
-            z: coordinate("z")?,
-            heading: 0,
-        };
+        let at = place(entry, &key)?;
         let ref_id = number(entry, &key, "ref")?;
         world.place_monster(ref_id, at).ok_or(format!(
             "BENCH_FIXTURE {key}.ref {ref_id} is no monster model in characterdata"
         ))?;
     }
     Ok(())
+}
+
+/// Where the fixture's entry `key` stands: its `region`, `x`, `y` and `z`.
+fn place(entry: &Value, key: &str) -> Result<Position, String> {
+    let coordinate = |field: &str| {
+        let value = entry[field].as_f64().map(|v| v as f32);
+        value.ok_or(format!("BENCH_FIXTURE {key}.{field} is not a number"))
+    };
+    Ok(Position {
+        region: number(entry, key, "region")?,
+        x: coordinate("x")?,
+        y: coordinate("y")?,
+        z: coordinate("z")?,
+        heading: 0,
+    })
 }
 
 fn start_position(text: &str) -> Result<Position, String> {
@@ -815,6 +833,27 @@ fn world_seed() -> Result<u64, String> {
     };
     eprintln!("world seed: {seed} ({from})");
     Ok(seed)
+}
+
+/// `BENCH_PER_ADDRESS`, when set; the log names it. Unset it is [`PER_ADDRESS`].
+fn per_address() -> Result<usize, String> {
+    let Ok(value) = std::env::var("BENCH_PER_ADDRESS") else {
+        return Ok(PER_ADDRESS);
+    };
+    let count = value.parse().ok().filter(|n| *n >= 1);
+    let count = count.ok_or(format!("BENCH_PER_ADDRESS is not 1 or more: {value}"))?;
+    eprintln!("connections per address: {count} (BENCH_PER_ADDRESS)");
+    Ok(count)
+}
+
+/// `BENCH_STEP_TIMES`, when set.
+fn step_times() -> Result<Option<u32>, String> {
+    let Ok(value) = std::env::var("BENCH_STEP_TIMES") else {
+        return Ok(None);
+    };
+    let seconds = value.parse().ok().filter(|n| *n >= 1);
+    let named = || format!("BENCH_STEP_TIMES is not 1 or more: {value}");
+    seconds.map(Some).ok_or_else(named)
 }
 
 /// `BENCH_GOLD_DROP_PERMILLE`, when set; the log names it.
@@ -914,12 +953,34 @@ mod tests {
     }
 
     #[test]
+    fn a_character_stands_at_its_own_place_or_at_the_start() {
+        let at = |x, z| Position {
+            region: 25000,
+            x,
+            y: 0.0,
+            z,
+            heading: 0,
+        };
+        let mut entry = serde_json::json!({ "name": "Ann", "ref": 1907, "level": 1, "exp": 0,
+            "gold": 0, "str": 20, "int": 20, "statuspunkte": 0, "hp": 200, "mp": 200 });
+        let stands = |entry: &Value| {
+            let character = character(entry, "charakter", at(100.0, 200.0), &RefData::default());
+            character.map(|character| character.position)
+        };
+        assert_eq!(stands(&entry), Ok(at(100.0, 200.0)));
+        entry["steht"] = serde_json::json!({ "region": 25000, "x": 900.5, "y": 0, "z": 1400 });
+        assert_eq!(stands(&entry), Ok(at(900.5, 1400.0)));
+        entry["steht"]["z"] = "far".into();
+        assert!(stands(&entry).is_err());
+    }
+
+    #[test]
     fn what_a_character_wears_can_be_worn_down() {
         let sword = |wear: Value| {
             let mut entry = serde_json::json!({ "platz": 6, "codename": "ITEM_CH_SWORD_01_A" });
             entry["abnutzung"] = wear;
             let c = serde_json::json!({ "ausruestung": [entry] });
-            worn(&c, "charakter", "ausruestung", &potion_and_sword(), 0..=7)
+            worn(&c, "charakter", "ausruestung", &potion_and_sword(), 0..=8)
         };
         let mut expected = Item::one(6, 71);
         expected.wear = 40;

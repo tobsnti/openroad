@@ -10,12 +10,17 @@
 //! component, set at spawn for players (packet name) and NPCs/monsters
 //! (localized characterdata name).
 //!
+//! In a crowd larger than the pool the own name, the target's and the nearest ones
+//! are shown. Who is shown keeps his node, whoever comes and goes.
+//!
 //! A player's guild stands over the name. For the others it is the
-//! [`GuildTag`] on them, for the own character the [`GuildRoster`].
+//! [`GuildTag`] on them, for the own character the [`GuildRoster`]. Over both
+//! stands the title of an open stall ([`StallOwner`]), which stays when the names
+//! are switched off [F OpenVSRO, e404152d5].
 
+use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::ecs::system::SystemParam;
 use bevy::light::NotShadowCaster;
-use bevy::log::warn_once;
 use bevy::mesh::skinning::SkinnedMesh;
 use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings};
 use bevy::prelude::*;
@@ -40,8 +45,12 @@ use crate::plugins::settings::keymap::KEY_VIEW_DROP_ITEM;
 use crate::plugins::settings::options::GameOptions;
 use packets::agent::spawn_reader::GuildTag;
 
-/// Pooled nameplate nodes; labels beyond this many on screen at once are dropped.
+/// Pooled nameplate nodes: this many labels are on screen at once, see
+/// [`Label::rank`] for who has one in a larger crowd.
 const POOL_SIZE: usize = 96;
+/// Who has a slot counts as this much nearer than he is. Two who run side by
+/// side would otherwise take it from each other every frame.
+const KEEPS_SLOT: f32 = 0.9;
 /// How far over the top of a character its name hangs, in world units. **Ours**.
 pub(super) const NAME_GAP: f32 = 5.0;
 /// Label anchor above a ground item (a small pile, not a standing body).
@@ -55,12 +64,11 @@ const MAX_DISTANCE: f32 = 600.0;
 /// client can least afford it. A label reacting to cover ~0.15 s late is not
 /// perceptible; a stutter in a crowded town is.
 const OCCLUSION_REFRESH_SECS: f32 = 0.15;
+/// Most line-of-sight checks in one frame. A full pool at 60 frames a second
+/// is checked every 0.2 s with it, and a larger crowd costs no more.
+const CHECKS_PER_FRAME: usize = 8;
 
 /// Per-entity line-of-sight verdicts and when each is next due for a re-cast.
-///
-/// Refreshes are staggered by entity index so a crowd that spawns together does
-/// not then re-cast together on one frame, which would just move the spike
-/// rather than remove it.
 #[derive(Default)]
 pub struct OcclusionCache {
     /// entity -> (occluded, earliest time to cast again)
@@ -72,21 +80,56 @@ pub struct OcclusionCache {
 #[derive(SystemParam)]
 pub struct Occlusion<'w, 's> {
     raycast: MeshRayCast<'w, 's>,
-    /// Characters (skinned meshes) and non-solid art (decals, effects, skybox —
-    /// all `NotShadowCaster`) never hide a label.
-    non_occluders: Query<'w, 's, (), Or<(With<NotShadowCaster>, With<SkinnedMesh>)>>,
+    occluders: Occluders<'w, 's>,
     cache: Local<'s, OcclusionCache>,
 }
 
+/// What hides a label behind it.
+#[derive(SystemParam)]
+pub struct Occluders<'w, 's> {
+    /// Characters (skinned meshes) and non-solid art (decals, effects, skybox —
+    /// all `NotShadowCaster`) never do.
+    non_occluders: Query<'w, 's, (), Or<(With<NotShadowCaster>, With<SkinnedMesh>)>>,
+    parents: Query<'w, 's, &'static ChildOf>,
+    named: Query<'w, 's, (), With<DisplayName>>,
+}
+
+impl Occluders<'_, '_> {
+    /// What stands with a character, as the sign of a stall, hides no more than he does.
+    fn contains(&self, part: Entity) -> bool {
+        let mut above = self.parents.iter_ancestors(part);
+        !self.non_occluders.contains(part) && !above.any(|entity| self.named.contains(entity))
+    }
+}
+
 impl OcclusionCache {
-    /// Spread of the refresh deadline across the interval, from the entity id.
-    fn stagger(entity: Entity) -> f32 {
-        (entity.to_bits() % 16) as f32 / 16.0 * OCCLUSION_REFRESH_SECS
+    /// Whose line of sight is checked at `now`: of those who may get a slot,
+    /// who has waited longest. `labels` stand in the order of their rank.
+    fn due(&self, labels: &[Label], now: f32) -> Vec<(Entity, Vec3)> {
+        let mut slots = POOL_SIZE;
+        let mut due = Vec::new();
+        for label in labels {
+            let verdict = self.verdicts.get(&label.entity).copied();
+            let (occluded, since) = verdict.unwrap_or((false, f32::MIN));
+            if since <= now {
+                due.push((since, label.entity, label.head));
+            }
+            slots -= usize::from(!occluded);
+            if slots == 0 {
+                break;
+            }
+        }
+        due.sort_by(|(a, ..), (b, ..)| a.total_cmp(b));
+        due.truncate(CHECKS_PER_FRAME);
+        due.into_iter()
+            .map(|(_, entity, head)| (entity, head))
+            .collect()
     }
 }
 const FONT_SIZE: f32 = 13.0;
-/// How far the guild stands over the name [F OpenVSRO, e404152d5].
-const GUILD_RISE: f32 = 20.0;
+/// How far a line over the name stands over the one below it, which is what the
+/// original has for the guild [F OpenVSRO, e404152d5].
+const LINE_RISE: f32 = 20.0;
 
 /// `SROptionSet` display toggles that gate the plates (docs/formats/sroptionset.md,
 /// `UIIT_STT_*_SIGN`): own name, other players, monsters, NPCs — and the guild
@@ -101,25 +144,33 @@ const OPT_GUILD_NAME: u16 = 2014;
 /// One slot of the nameplate pool: the text with the name.
 #[derive(Component)]
 pub struct Nameplate {
+    /// Whose name it is. He keeps the slot while his name is shown: one that
+    /// changes hands has to lay out its texts again.
+    of: Option<Entity>,
     /// What moves with the head.
     anchor: Entity,
-    /// The text over the name.
-    guild: Entity,
+    /// The texts over the name, the lowest first.
+    above: [Entity; 2],
 }
 
-/// The text of a plate that shows the guild. It is a text of its own because
-/// it has its own colour and stays when the name is switched off.
+/// A text of a plate over the name. It is a text of its own because it has its
+/// own colour and stays when the name is switched off.
 #[derive(Component)]
-pub struct NameplateGuild;
+pub struct NameplateAbove;
 
-/// Marks the sub-line span child of a pooled plate: the lines *under* the
-/// name, like the stall title of a player running a stall (#782). One span, so
-/// a plate has one of them instead of one per possible line.
+/// Marks the sub-line span child of a pooled plate: what stands *under* the
+/// name.
 #[derive(Component)]
 pub struct NameplateSubLines;
 
 /// What a slot shows this frame.
 struct Label {
+    entity: Entity,
+    /// How far it is from the camera, and 0 for the own name, the target's and
+    /// the one under the cursor. The lowest ranks have the slots.
+    rank: f32,
+    /// The point in the world it hangs at.
+    head: Vec3,
     /// In pixels of the viewport.
     at: Vec2,
     name: String,
@@ -127,8 +178,8 @@ struct Label {
     underlined: bool,
     /// See [`sub_lines_text`].
     below: String,
-    /// See [`guild_line`]; empty over who is in none.
-    guild: (String, Color),
+    /// The lines over the name, the lowest first: [`guild_line`], [`stall_line`].
+    above: Vec<(String, Color)>,
 }
 
 /// Whether a display toggle is on. Ids we have never been told about default to
@@ -166,12 +217,12 @@ pub struct NameplateInput<'w> {
 pub struct NameplateLines<'w, 's> {
     children: Query<'w, 's, &'static Children>,
     below: Query<'w, 's, (&'static mut TextSpan, &'static mut TextColor), With<NameplateSubLines>>,
-    guild: Query<
+    above: Query<
         'w,
         's,
         (&'static mut Text, &'static mut TextColor),
         (
-            With<NameplateGuild>,
+            With<NameplateAbove>,
             Without<Nameplate>,
             Without<NameplateSubLines>,
         ),
@@ -193,14 +244,18 @@ impl NameplateLines<'_, '_> {
         span_color.set_if_neq(TextColor(color));
     }
 
-    fn show_guild(&mut self, text: Entity, (line, color): (String, Color)) {
-        let Ok((mut text, mut text_color)) = self.guild.get_mut(text) else {
-            return;
-        };
-        if text.0 != line {
-            text.0 = line;
+    fn show_above(&mut self, texts: [Entity; 2], lines: Vec<(String, Color)>) {
+        let mut lines = lines.into_iter();
+        for text in texts {
+            let (line, color) = lines.next().unwrap_or_default();
+            let Ok((mut text, mut text_color)) = self.above.get_mut(text) else {
+                continue;
+            };
+            if text.0 != line {
+                text.0 = line;
+            }
+            text_color.set_if_neq(TextColor(color));
         }
-        text_color.set_if_neq(TextColor(color));
     }
 }
 
@@ -245,30 +300,24 @@ fn guild_line(tag: &GuildTag, roster: &GuildRoster, colors: &NameplateColors) ->
     (line, color)
 }
 
-/// The lines under an entity's name, newline-prefixed so they append to the
-/// name span: the stall title of a player running a stall (#782), then the
-/// summoner of a COS.
+/// The title over who keeps a stall, `[Title]`, and its colour [F OpenVSRO,
+/// e404152d5].
+fn stall_line(stall: &StallOwner, colors: &NameplateColors) -> Option<(String, Color)> {
+    let title = &stall.title;
+    (!title.trim().is_empty()).then(|| (format!("[{title}]"), colors.stall))
+}
+
+/// The line under an entity's name, newline-prefixed so it appends to the name
+/// span: the summoner of a COS.
 ///
-/// Both are one span, and plain text — the stall title reaches a screen
-/// reader as words for exactly that reason. **No stall toggle exists**: the
-/// NAMEVIEW tab has six rows and only five ids are known
-/// (`docs/re/ui/hud-nameplates.md` §9-U3), so gating this on an id would mean
-/// inventing one.
-///
-/// The COS owner is `[S]`: the spawn record carries `OwnerName` for every
+/// That is `[S]`: the spawn record carries `OwnerName` for every
 /// non-horse COS (`docs/re/systems/pet-growth-cos.md` §3) and nothing else
 /// consumes it, which is the whole of the evidence that vanilla draws it.
-fn sub_lines_text(stall: Option<&StallOwner>, cos_owner: Option<&CosOwner>) -> String {
-    let mut out = String::new();
-    if let Some(stall) = stall.filter(|s| !s.title.trim().is_empty()) {
-        out.push('\n');
-        out.push_str(&stall.title);
-    }
-    if let Some(owner) = cos_owner.filter(|o| !o.0.trim().is_empty()) {
-        out.push('\n');
-        out.push_str(&owner.0);
-    }
-    out
+fn sub_lines_text(cos_owner: Option<&CosOwner>) -> String {
+    let owner = cos_owner.filter(|owner| !owner.0.trim().is_empty());
+    owner
+        .map(|owner| format!("\n{}", owner.0))
+        .unwrap_or_default()
 }
 
 /// The label colour per entity kind, from the configurable [`NameplateColors`].
@@ -323,23 +372,28 @@ pub fn spawn_nameplate_pool(
     for _ in 0..POOL_SIZE {
         // moved by its UiTransform, never by its own Node (world_anchor)
         let anchor = spawn_world_anchor_root(&mut commands, camera);
-        let guild = commands
-            .spawn((
-                NameplateGuild,
+        let above: [Entity; 2] = std::array::from_fn(|_| {
+            let text = (
+                NameplateAbove,
                 Text::default(),
                 font.clone(),
                 layout,
                 shadow,
                 Node {
-                    height: Val::Px(GUILD_RISE),
+                    height: Val::Px(LINE_RISE),
                     ..default()
                 },
                 Pickable::IGNORE,
-            ))
-            .id();
+            );
+            commands.spawn(text).id()
+        });
         let name = commands
             .spawn((
-                Nameplate { anchor, guild },
+                Nameplate {
+                    of: None,
+                    anchor,
+                    above,
+                },
                 Text::default(),
                 font.clone(),
                 layout,
@@ -365,7 +419,7 @@ pub fn spawn_nameplate_pool(
                 layer::NAMEPLATE,
                 Pickable::IGNORE,
             ))
-            .add_children(&[guild, name]);
+            .add_children(&[above[1], above[0], name]);
     }
 }
 
@@ -377,7 +431,8 @@ pub fn cleanup_nameplates(mut commands: Commands, plates: Query<&Nameplate>) {
 }
 
 /// Project each labelled entity's head into the viewport and drive the pool:
-/// on-screen, in-range labels take a slot; the remainder are hidden.
+/// on-screen, in-range labels take a slot in the order of their rank; the
+/// remainder are hidden.
 pub fn update_nameplates(
     colors: Res<NameplateColors>,
     options: Res<GameOptions>,
@@ -398,7 +453,7 @@ pub fn update_nameplates(
         Option<&DropRarity>,
         Has<SealDrop>,
     )>,
-    local: Query<(Entity, Head, &DisplayName), With<Player>>,
+    local: Query<(Entity, Head, &DisplayName, Option<&StallOwner>), With<Player>>,
     // The mount the local player is sitting on, so it can be skipped below.
     rider: Query<&crate::plugins::cos::RiderOf, With<Player>>,
     mut lines: NameplateLines,
@@ -406,7 +461,7 @@ pub fn update_nameplates(
     mut plates: Query<
         (
             Entity,
-            &Nameplate,
+            &mut Nameplate,
             &mut Text,
             &mut TextFont,
             &mut TextColor,
@@ -445,10 +500,10 @@ pub fn update_nameplates(
     // first solid hit.
     let Occlusion {
         mut raycast,
-        non_occluders,
+        occluders,
         cache: mut occlusion,
     } = occlusion;
-    let occluder = |entity: Entity| !non_occluders.contains(entity);
+    let occluder = |entity: Entity| occluders.contains(entity);
     let now = input.time.elapsed_secs();
     // Entities that despawn are simply never queried again, so their entries go
     // stale rather than being removed at despawn time. Sweep whenever the map
@@ -459,34 +514,34 @@ pub fn update_nameplates(
             .verdicts
             .retain(|_, (_, due)| *due > now - OCCLUSION_REFRESH_SECS * 10.0);
     }
-    let mut occluded = |entity: Entity, world: Vec3| -> bool {
-        if let Some((verdict, due)) = occlusion.verdicts.get(&entity) {
-            if now < *due {
-                return *verdict;
-            }
-        }
+    let mut occluded = |world: Vec3| -> bool {
         let delta = world - cam_pos;
         let distance = delta.length();
         let Ok(direction) = Dir3::new(delta) else {
             return false;
         };
         let settings = MeshRayCastSettings::default().with_filter(&occluder);
-        let verdict = raycast
+        raycast
             .cast_ray(Ray3d::new(cam_pos, direction), &settings)
             .first()
-            .is_some_and(|(_, hit)| hit.distance + 1.0 < distance);
-        occlusion.verdicts.insert(
-            entity,
-            (
-                verdict,
-                now + OCCLUSION_REFRESH_SECS + OcclusionCache::stagger(entity),
-            ),
-        );
-        verdict
+            .is_some_and(|(_, hit)| hit.distance + 1.0 < distance)
     };
 
     // Underline the hovered and selected entities' labels.
     let underlined = |entity: Entity| hovered.0 == Some(entity) || selected.0 == Some(entity);
+
+    let have_slot: EntityHashSet = plates
+        .iter()
+        .filter_map(|(_, plate, ..)| plate.of)
+        .collect();
+    let rank = |entity: Entity, world: Vec3| {
+        let distance = world.distance(cam_pos);
+        match have_slot.contains(&entity) {
+            _ if underlined(entity) => 0.0,
+            true => distance * KEEPS_SLOT,
+            false => distance,
+        }
+    };
 
     let show_guild = toggle_on(&options, OPT_GUILD_NAME);
     let show_dropped_items = drop_item_names_held(&input.keys, &options, input.chat.input_open);
@@ -497,20 +552,21 @@ pub fn update_nameplates(
     // camera. Skipped before projection so it doesn't consume a pool slot.
     let ridden = rider.single().ok().map(|rider| rider.0);
 
-    let guild_over = |tag: Option<&GuildTag>| {
+    let lines_above = |tag: Option<&GuildTag>, stall: Option<&StallOwner>| -> Vec<_> {
         let tag = tag.filter(|_| show_guild);
-        tag.map(|tag| guild_line(tag, &input.roster, &colors))
-            .unwrap_or_default()
+        let guild = tag.map(|tag| guild_line(tag, &input.roster, &colors));
+        let stall = stall.and_then(|stall| stall_line(stall, &colors));
+        guild.into_iter().chain(stall).collect()
     };
 
-    let mut visible: Vec<Label> = Vec::new();
+    let mut labels: Vec<Label> = Vec::new();
     for (entity, head, name, kind, unique, guild, stall, cos_owner, drop, seal) in remotes.iter() {
         if Some(entity) == ridden {
             continue;
         }
         let shows_name = plate_toggle(*kind).is_none_or(|id| toggle_on(&options, id));
-        let guild = guild_over(guild);
-        if !shows_name && guild.0.is_empty() {
+        let above = lines_above(guild, stall);
+        if !shows_name && above.is_empty() {
             continue;
         }
         // Ground items label under the cursor, and — while the KeyViewDropItem
@@ -527,61 +583,77 @@ pub fn update_nameplates(
         let Some(at) = project(world) else {
             continue;
         };
-        if occluded(entity, world) {
-            continue;
-        }
         let (name, below) = if shows_name {
-            (name.0.clone(), sub_lines_text(stall, cos_owner))
+            (name.0.clone(), sub_lines_text(cos_owner))
         } else {
             default()
         };
-        visible.push(Label {
+        labels.push(Label {
+            entity,
+            rank: rank(entity, world),
+            head: world,
             at,
             name,
             color: label_color(&colors, *kind, unique, drop, seal),
             underlined: underlined(entity),
             below,
-            guild,
+            above,
         });
-        if visible.len() >= POOL_SIZE {
-            warn_once!("nameplates: more than {POOL_SIZE} labels in view, dropping overflow");
-            break;
-        }
     }
-    // our own character's plate, if there's still room (never a hover target)
-    if let (true, Ok((entity, head, name))) = (visible.len() < POOL_SIZE, local.single()) {
-        let guild = guild_over(input.roster.tag(&name.0).as_ref());
+    // our own character's plate (never a hover target)
+    if let Ok((entity, head, name, stall)) = local.single() {
+        let above = lines_above(input.roster.tag(&name.0).as_ref(), stall);
         let name = if toggle_on(&options, OPT_OWN_NAME) {
             name.0.clone()
         } else {
             String::new()
         };
         let world = head.over(NAME_GAP);
-        let at = project(world).filter(|_| !(name.is_empty() && guild.0.is_empty()));
-        if let Some(at) = at.filter(|_| !occluded(entity, world)) {
-            visible.push(Label {
+        let at = project(world).filter(|_| !(name.is_empty() && above.is_empty()));
+        if let Some(at) = at {
+            labels.push(Label {
+                entity,
+                rank: 0.0,
+                head: world,
                 at,
                 name,
                 color: colors.local_player,
                 underlined: false,
                 below: String::new(),
-                guild,
+                above,
             });
         }
     }
 
-    let mut pending = visible.into_iter();
-    for (slot, plate, mut text, mut font, mut color, mut visibility, has_underline) in
+    labels.sort_by(|a, b| a.rank.total_cmp(&b.rank));
+    for (entity, head) in occlusion.due(&labels, now) {
+        let verdict = (occluded(head), now + OCCLUSION_REFRESH_SECS);
+        occlusion.verdicts.insert(entity, verdict);
+    }
+    // who was never looked at waits for his turn
+    labels.retain(|label| matches!(occlusion.verdicts.get(&label.entity), Some((false, _))));
+    labels.truncate(POOL_SIZE);
+
+    let (kept, new): (Vec<_>, Vec<_>) = labels
+        .into_iter()
+        .map(|label| (label.entity, label))
+        .partition(|(entity, _)| have_slot.contains(entity));
+    let mut kept: EntityHashMap<Label> = kept.into_iter().collect();
+    let mut new = new.into_iter().map(|(_, label)| label);
+    for (slot, mut plate, mut text, mut font, mut color, mut visibility, has_underline) in
         plates.iter_mut()
     {
-        let Some(label) = pending.next() else {
+        let label = plate.of.and_then(|entity| kept.remove(&entity));
+        let label = label.or_else(|| new.next());
+        plate.of = label.as_ref().map(|label| label.entity);
+        let Some(label) = label else {
             visibility.set_if_neq(Visibility::Hidden);
             if has_underline {
                 commands.entity(slot).remove::<Underline>();
             }
             // a freed slot must not keep what else the previous entity had
             lines.show_below(slot, String::new(), Color::WHITE);
-            lines.show_guild(plate.guild, default());
+            lines.show_above(plate.above, Vec::new());
             continue;
         };
         if let Ok(mut transform) = roots.get_mut(plate.anchor) {
@@ -622,7 +694,7 @@ pub fn update_nameplates(
         }
         // same size and colour as the name (§9-U4)
         lines.show_below(slot, label.below, label.color);
-        lines.show_guild(plate.guild, label.guild);
+        lines.show_above(plate.above, label.above);
     }
 }
 
@@ -656,12 +728,169 @@ pub fn apply_nameplate_colors(
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use bevy::camera::primitives::Aabb;
+    use bevy::camera::{ComputedCameraValues, RenderTargetInfo};
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::math::proj;
+    use bevy::time::TimeUpdateStrategy;
     use packets::agent::guild_union::UnionData;
 
     use super::*;
     use crate::plugins::config::nameplates::NameplateSettings;
     use crate::plugins::hud::community::guild::test::record;
+    use crate::plugins::hud::window_smoke::hud_app;
     use crate::plugins::net::guild::union::tests::guild;
+
+    /// The HUD with a camera that looks along -z, 50 ms a frame.
+    fn app() -> App {
+        let mut app = hud_app();
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            50,
+        )));
+        app.world_mut().spawn((
+            PlayerCamera,
+            Camera {
+                computed: ComputedCameraValues {
+                    clip_from_view: proj::perspective_infinite_reverse(1.0, 1.0, 0.1),
+                    target_info: Some(RenderTargetInfo {
+                        physical_size: UVec2::splat(1000),
+                        scale_factor: 1.0,
+                    }),
+                    ..default()
+                },
+                ..default()
+            },
+            GlobalTransform::default(),
+        ));
+        app
+    }
+
+    /// Somebody this far in front of the camera.
+    fn stand(app: &mut App, name: &str, distance: usize) -> Entity {
+        let at = GlobalTransform::from_translation(Vec3::NEG_Z * distance as f32);
+        let who = (RemoteEntity::Player, DisplayName(name.into()), at);
+        app.world_mut().spawn(who).id()
+    }
+
+    /// The names on screen, and the slot each of them is in.
+    fn names(app: &mut App) -> std::collections::BTreeMap<String, Entity> {
+        let world = app.world_mut();
+        let mut plates = world.query_filtered::<(&Text, Entity, &Visibility), With<Nameplate>>();
+        let shown = plates
+            .iter(world)
+            .filter(|(.., visibility)| **visibility != Visibility::Hidden);
+        shown
+            .map(|(text, slot, _)| (text.0.clone(), slot))
+            .collect()
+    }
+
+    /// The sign of a stall hid the names behind it.
+    #[test]
+    fn what_stands_with_a_character_hides_no_name() {
+        let mut world = World::new();
+        let [wall, sign] = [(); 2].map(|()| world.spawn_empty().id());
+        let stall = world.spawn_empty().add_child(sign).id();
+        world.spawn(DisplayName("Jinhai".into())).add_child(stall);
+
+        let hides = world
+            .run_system_once(move |occluders: Occluders| {
+                [wall, sign].map(|part| occluders.contains(part))
+            })
+            .unwrap();
+        assert_eq!(hides, [true, false]);
+    }
+
+    #[test]
+    fn who_is_shown_keeps_his_plate() {
+        let mut app = app();
+        let first = stand(&mut app, "first", 100);
+        stand(&mut app, "second", 110);
+        app.update();
+        let plate = names(&mut app)["second"];
+
+        app.world_mut().entity_mut(first).despawn();
+        app.update();
+        let shown = names(&mut app);
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown["second"], plate);
+    }
+
+    #[test]
+    fn in_a_crowd_the_own_name_the_targets_and_the_nearest_are_shown() {
+        let mut app = app();
+        let crowd = POOL_SIZE + 4;
+        let everyone: Vec<Entity> = (0..crowd)
+            .map(|i| stand(&mut app, &format!("{i}"), 100 + i))
+            .collect();
+        let at = GlobalTransform::from_translation(Vec3::NEG_Z * 500.0);
+        let own = (Player, DisplayName("own".into()), at);
+        app.world_mut().spawn(own);
+        app.world_mut().resource_mut::<SelectedEntity>().0 = everyone.last().copied();
+
+        for _ in 0..crowd {
+            app.update();
+        }
+        let shown = names(&mut app);
+        assert_eq!(shown.len(), POOL_SIZE);
+        assert!(shown.contains_key("own"));
+        assert!(shown.contains_key(&format!("{}", crowd - 1)));
+        for nearest in 0..POOL_SIZE - 2 {
+            assert!(shown.contains_key(&format!("{nearest}")), "{nearest}");
+        }
+    }
+
+    /// Two who run side by side at the edge do not take the last slot from each
+    /// other in turn.
+    #[test]
+    fn a_step_ahead_does_not_take_the_slot() {
+        let mut app = app();
+        for i in 0..POOL_SIZE {
+            stand(&mut app, &format!("{i}"), 100 + i);
+        }
+        for _ in 0..POOL_SIZE {
+            app.update();
+        }
+        // nearer than two who have a slot: "much nearer" takes one of them
+        stand(&mut app, "a step ahead", 100 + POOL_SIZE - 3);
+        stand(&mut app, "much nearer", 50);
+        for _ in 0..POOL_SIZE {
+            app.update();
+        }
+        let shown = names(&mut app);
+        assert!(!shown.contains_key("a step ahead"));
+        assert!(shown.contains_key("much nearer"));
+    }
+
+    /// However many there are, a frame checks [`CHECKS_PER_FRAME`] of them, and
+    /// everyone gets his turn: behind a wall no name is left.
+    #[test]
+    fn a_crowd_is_checked_in_turns() {
+        let mut app = app();
+        let crowd = 5 * CHECKS_PER_FRAME;
+        for i in 0..crowd {
+            stand(&mut app, &format!("{i}"), 100 + i);
+        }
+        for turn in 1..=5 {
+            app.update();
+            assert_eq!(names(&mut app).len(), turn * CHECKS_PER_FRAME);
+        }
+
+        let wall = Cuboid::new(500.0, 500.0, 1.0);
+        let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(wall);
+        app.world_mut().spawn((
+            Mesh3d(mesh),
+            Aabb::from_min_max(-wall.half_size, wall.half_size),
+            GlobalTransform::from_translation(Vec3::NEG_Z * 50.0),
+            InheritedVisibility::VISIBLE,
+            ViewVisibility::VISIBLE,
+        ));
+        for _ in 0..2 * 5 {
+            app.update();
+        }
+        assert_eq!(names(&mut app).len(), 0);
+    }
 
     fn pressed(key: KeyCode) -> ButtonInput<KeyCode> {
         let mut input = ButtonInput::default();
@@ -746,16 +975,59 @@ mod tests {
         );
     }
 
-    /// The stall title is a line of the *existing* plate, not a second text
-    /// system (#782).
+    /// Every name on screen with the lines over it, the lowest first.
+    fn plates(app: &mut App) -> Vec<(String, [(String, Color); 2])> {
+        let shown = names(app);
+        let world = app.world();
+        let line = |text: Entity| {
+            let text = world.entity(text);
+            let color = text.get::<TextColor>().expect("a colour").0;
+            (text.get::<Text>().expect("a text").0.clone(), color)
+        };
+        let above = |slot| world.get::<Nameplate>(slot).expect("a plate").above;
+        shown
+            .into_iter()
+            .map(|(name, slot)| (name, above(slot).map(line)))
+            .collect()
+    }
+
     #[test]
-    fn a_stall_title_is_a_line_under_the_name() {
-        let stall = StallOwner {
-            title: "Cheap elixirs".to_string(),
+    fn the_title_of_a_stall_is_over_the_guild_and_stays_without_the_names() {
+        let mut app = app();
+        let stall = |title: &str| StallOwner {
+            title: title.to_owned(),
             decoration_id: 0,
         };
-        assert_eq!(sub_lines_text(None, None), "");
-        assert_eq!(sub_lines_text(Some(&stall), None), "\nCheap elixirs");
+        let guild = GuildTag {
+            name: "Dawn".to_owned(),
+            granted_nick: String::new(),
+        };
+        let trader = stand(&mut app, "trader", 100);
+        let of_the_trader = (guild, stall("Cheap elixirs"));
+        app.world_mut().entity_mut(trader).insert(of_the_trader);
+        let at = GlobalTransform::from_translation(Vec3::NEG_Z * 150.0);
+        let own = (Player, DisplayName("own".into()), at, stall("Bows"));
+        let own = app.world_mut().spawn(own).id();
+        app.update();
+
+        let colors = NameplateColors::default();
+        let none = (String::new(), Color::WHITE);
+        let bows = ("[Bows]".to_owned(), colors.stall);
+        let elixirs = ("[Cheap elixirs]".to_owned(), colors.stall);
+        let dawn = ("[Dawn]".to_owned(), colors.guild);
+        let expected = [
+            ("own".to_owned(), [bows, none.clone()]),
+            ("trader".to_owned(), [dawn, elixirs.clone()]),
+        ];
+        assert_eq!(plates(&mut app), expected);
+
+        let mut options = app.world_mut().resource_mut::<GameOptions>();
+        for id in [OPT_OWN_NAME, OPT_OTHER_NAME, OPT_GUILD_NAME] {
+            options.gameplay.toggles.insert(id, false);
+        }
+        app.world_mut().entity_mut(own).remove::<StallOwner>();
+        app.update();
+        assert_eq!(plates(&mut app), [(String::new(), [elixirs, none])]);
     }
 
     #[test]
@@ -790,15 +1062,13 @@ mod tests {
         }
     }
 
-    /// A stall whose title is empty (or blank) adds no line at all — an empty
-    /// second line would push the name up for no reason.
     #[test]
     fn a_blank_stall_title_adds_no_line() {
         let blank = StallOwner {
             title: "   ".to_string(),
             decoration_id: 3,
         };
-        assert_eq!(sub_lines_text(Some(&blank), None), "");
+        assert_eq!(stall_line(&blank, &NameplateColors::default()), None);
     }
 
     /// A COS carries its summoner's name under its own. Same blank rule as the
@@ -807,7 +1077,8 @@ mod tests {
     #[test]
     fn a_cos_shows_its_summoner_under_its_name() {
         let owner = CosOwner("Roland".to_string());
-        assert_eq!(sub_lines_text(None, Some(&owner)), "\nRoland");
-        assert_eq!(sub_lines_text(None, Some(&CosOwner(" ".into()))), "");
+        assert_eq!(sub_lines_text(None), "");
+        assert_eq!(sub_lines_text(Some(&owner)), "\nRoland");
+        assert_eq!(sub_lines_text(Some(&CosOwner(" ".into()))), "");
     }
 }

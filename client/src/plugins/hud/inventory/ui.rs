@@ -42,6 +42,7 @@ use crate::plugins::hud::flipbook::Flipbook;
 use crate::plugins::hud::game_window;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
+use crate::plugins::hud::inventory::avatar::{self, CostumeKind};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::out_of_reach::OutOfReach;
 use crate::plugins::hud::inventory::paperdoll::{
@@ -202,17 +203,15 @@ const PAPER_DOLL_RECT: (f32, f32, f32, f32) = (38.0, 16.0, 102.0, 300.0);
 const ROTATE_LEFT_RECT: (f32, f32, f32, f32) = (54.0, 327.0, 28.0, 16.0);
 const ROTATE_RESET_RECT: (f32, f32, f32, f32) = (81.0, 327.0, 16.0, 16.0);
 const ROTATE_RIGHT_RECT: (f32, f32, f32, f32) = (96.0, 327.0, 28.0, 16.0);
-/// GDR_AVATAR_SLOT_01..05 rects (the avatar inventory view); the
-/// index is the avatar wire slot. resinfo assigns no art (vanilla does it in
-/// code), so the placeholder stems are picked from the otherwise-unused
-/// equip_slot_* textures: hat/dress/attach/flag/special dress. If an avatar
-/// item lands in the wrong hole, fix only this table.
-const AVATAR_SLOTS: [(u8, f32, f32, &str); 5] = [
-    (0, 5.0, 86.0, "helm"),
-    (1, 5.0, 129.0, "cloth"),
-    (2, 141.0, 129.0, "pandernt"),
-    (3, 141.0, 86.0, "plag"),
-    (4, 5.0, 172.0, "specialdress"),
+/// GDR_AVATAR_SLOT_01..05 rects (the avatar inventory view), one cell for each
+/// kind of costume. resinfo assigns no art (vanilla does it in code), so the
+/// placeholder stems are picked from the otherwise-unused equip_slot_* textures.
+const AVATAR_SLOTS: [(CostumeKind, f32, f32, &str); 5] = [
+    (CostumeKind::Hat, 5.0, 86.0, "helm"),
+    (CostumeKind::Dress, 5.0, 129.0, "cloth"),
+    (CostumeKind::Attachment, 141.0, 129.0, "pandernt"),
+    (CostumeKind::Flag, 141.0, 86.0, "plag"),
+    (CostumeKind::DevilSpirit, 5.0, 172.0, "specialdress"),
 ];
 /// GDR_EQ_BTN_CHANGE_AVATAR/EQUIP_SLOT: one toggle at Rect "1,305,40,40"
 /// whose art depends on the active view.
@@ -294,10 +293,10 @@ pub struct EquipSlotCell {
     pub slot: u8,
 }
 
-/// One avatar slot cell; `slot` indexes the avatar inventory (not the bag).
+/// One cell of the avatar view.
 #[derive(Component)]
 pub struct AvatarSlotCell {
-    pub slot: u8,
+    pub kind: CostumeKind,
 }
 
 /// The equip-view/avatar-view toggle button on the equipment panel.
@@ -827,10 +826,10 @@ fn spawn_equipment_panel(
         // label: avatar items are cosmetics and never stack. The press observer
         // is `avatar::on_avatar_press` — these cells are a second container
         // with its own two ops (35/36), not five more equipment slots.
-        for (slot, x, y, stem) in AVATAR_SLOTS {
+        for (kind, x, y, stem) in AVATAR_SLOTS {
             panel
                 .spawn((
-                    AvatarSlotCell { slot },
+                    AvatarSlotCell { kind },
                     abs_node((x, y, EQ_SLOT_SIZE, EQ_SLOT_SIZE), s),
                     ImageNode {
                         image: asset_server.load(format!("{EQ_SLOT_DIR}{stem}.ddj")),
@@ -843,9 +842,9 @@ fn spawn_equipment_panel(
                     spawn_slot_icon(cell);
                     spawn_slot_icon_effect(cell);
                 })
-                .observe(tooltip::on_slot_over)
-                .observe(tooltip::on_slot_out)
-                .observe(super::avatar::on_avatar_press);
+                .observe(avatar::on_avatar_over)
+                .observe(avatar::on_avatar_out)
+                .observe(avatar::on_avatar_press);
         }
 
         // equip/avatar view toggle (vanilla shows the *other* view's art)
@@ -1192,8 +1191,10 @@ pub fn apply_inventory_visibility(
             node.display = display;
         }
     }
-    if !state.open && (state.hovered_slot.is_some() || state.drag.is_some()) {
+    let hovers = state.hovered_slot.is_some() || state.hovered_costume.is_some();
+    if !state.open && (hovers || state.drag.is_some()) {
         state.hovered_slot = None;
+        state.hovered_costume = None;
         state.drag = None;
         for ghost in ghosts.iter() {
             commands.entity(ghost).despawn();
@@ -1369,7 +1370,7 @@ pub fn refresh_inventory(
     }
 
     for (cell, children) in avatar_cells.iter() {
-        let item = inventory.get_avatar(cell.slot);
+        let item = avatar::worn(inventory, item_data, cell.kind);
         let row = item.and_then(|item| item_data.get(&(item.ref_id as i32)));
         let icon = row.and_then(|row| row.icon_path());
         let effect = icon.is_some().then(|| effects.select(row, item)).flatten();
@@ -1789,6 +1790,8 @@ enum RightClick {
     /// Move the item to this slot — equipping it from the bag, or unequipping
     /// it back into the bag.
     Move(u8),
+    /// Put this costume on (0x7034 op 36).
+    PutOn(CostumeKind),
     /// Use it (0x704C): a potion, a COS summon scroll, …
     Use,
     /// Arm it for a target item: the cursor changes and the next slot click
@@ -1818,6 +1821,9 @@ fn right_click_action(
     // A bag item with an equip slot is equipment.
     if let Some(target) = type_ids.and_then(|ids| equip_target_slot(ids, inventory)) {
         return RightClick::Move(target);
+    }
+    if let Some(kind) = CostumeKind::of(type_ids) {
+        return RightClick::PutOn(kind);
     }
     // The classes that act on a second inventory item arm instead of firing —
     // their 0x704C body needs that item's slot, which a right-click alone
@@ -1852,6 +1858,9 @@ fn right_click_slot(
         .and_then(|row| row.type_ids());
     match right_click_action(slot, type_ids, inventory) {
         RightClick::Move(target) => send_move(slot, target, inventories, out),
+        RightClick::PutOn(kind) => {
+            out.send(avatar::put_on(slot, Some(kind), inventory));
+        }
         RightClick::Use => {
             item_uses.write(crate::plugins::hud::underbar::cast::UseItemRequest {
                 ref_id: item.ref_id,
@@ -2718,6 +2727,11 @@ mod test {
         assert_eq!(
             right_click_action(BAG_FIRST_SLOT, Some((3, 3, 4, 1)), &inv),
             RightClick::Move(7),
+        );
+        // A costume has no equip slot, and is put on all the same.
+        assert_eq!(
+            right_click_action(BAG_FIRST_SLOT, Some((3, 1, 13, 2)), &inv),
+            RightClick::PutOn(CostumeKind::Dress),
         );
         // So is anything whose itemdata row is missing.
         assert_eq!(

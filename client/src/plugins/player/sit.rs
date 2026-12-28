@@ -1,4 +1,4 @@
-//! A character sits down, sits and gets up.
+//! A character sits down, sits and gets up, or keeps a stall.
 //!
 //! The server says when: 0x30BF kind 1 sits it down with a 4 and gets it up with a 0, and one that
 //! sits when it comes into view has the 4 in its spawn record [F OpenVSRO, e404152d5]. The body
@@ -7,6 +7,9 @@
 //!
 //! Who sits takes no step and starts no attack. A click that would send it off gets it up, and does
 //! no more than that [F OpenVSRO, e404152d5].
+//!
+//! Who keeps a stall is at a clip of its own (80) until the stall closes [F OpenVSRO, e404152d5].
+//! That is no [`Posture`]: the [`StallOwner`] on it says so, whatever the server tells of it besides.
 //!
 //! **Ours** are two things. The original plays `SIT_DOWN` over a `SIT` that runs already; a body
 //! here plays one clip at a time, so they follow each other. And here the character stays where it
@@ -24,12 +27,14 @@ use super::{
 use crate::net::out::NetOut;
 use crate::plugins::combat::{AttackOrder, PickupOrder};
 use crate::plugins::net::entities::NetworkEntities;
+use crate::plugins::net::stall::StallOwner;
 
 const SIT_DOWN: u32 = 13;
 const SIT: u32 = 14;
 const STAND_UP: u32 = 15;
-/// The clips it takes to sit, by their type.
-pub(super) const CLIPS: [u32; 3] = [SIT_DOWN, SIT, STAND_UP];
+const KEEP_STALL: u32 = 80;
+/// The clips it takes to sit and to keep a stall, by their type.
+pub(super) const CLIPS: [u32; 4] = [SIT_DOWN, SIT, STAND_UP, KEEP_STALL];
 
 /// How long it takes to sit down and to get up, in seconds. The server takes no step of the
 /// character for as long, while the clips last from 0.9 to 1.8 s.
@@ -127,7 +132,10 @@ pub(super) fn get_up_to_go(
 pub(super) fn play_postures(
     mut commands: Commands,
     time: Res<Time>,
-    mut characters: Query<(Entity, &Children, &mut Posture)>,
+    mut characters: Query<
+        (Entity, &Children, Option<&mut Posture>, Has<StallOwner>),
+        Or<(With<Posture>, With<StallOwner>)>,
+    >,
     mut bodies: Query<
         (BodyAnim, &mut MovementAnims),
         (
@@ -137,25 +145,35 @@ pub(super) fn play_postures(
         ),
     >,
 ) {
-    for (character, children, mut posture) in &mut characters {
-        let Some(at) = posture.after(time.delta_secs()) else {
-            commands.entity(character).try_remove::<Posture>();
-            continue;
+    for (character, children, posture, keeps_stall) in &mut characters {
+        let posture = posture.and_then(|mut posture| {
+            let after = posture.after(time.delta_secs());
+            match after {
+                Some(after) => *posture = after,
+                None => {
+                    commands.entity(character).try_remove::<Posture>();
+                }
+            }
+            after
+        });
+        let clip = match posture {
+            _ if keeps_stall => KEEP_STALL,
+            Some(posture) => posture.clip(),
+            None => continue,
         };
-        *posture = at;
         for child in children.iter() {
             let Ok((mut player, mut anims)) = bodies.get_mut(child) else {
                 continue;
             };
-            if anims.current == at.clip() {
+            if anims.current == clip {
                 continue;
             }
             let mut clips = anims.sit.iter();
-            let Some(&(clip, node)) = clips.find(|(clip, _)| *clip == at.clip()) else {
+            let Some(&(_, node)) = clips.find(|(of, _)| *of == clip) else {
                 continue;
             };
             let playing = player.switch_to(node);
-            if at == Posture::Sits {
+            if matches!(clip, SIT | KEEP_STALL) {
                 playing.repeat();
             }
             anims.current = clip;
@@ -173,10 +191,18 @@ mod tests {
     };
 
     use super::*;
+    use crate::assets::ban::BanAsset;
+    use crate::assets::bsk::BskAsset;
+    use crate::assets::bsr::resource::SroResource;
+    use crate::commands::SpawnedFromResource;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::net::out::queued;
+    use crate::plugins::dynamic_resource_loader::PreferredAnimationGroup;
+    use crate::plugins::map::objects::SroAnimationClips;
     use crate::plugins::net::entities::NetworkId;
-    use crate::plugins::player::{apply_local_move_order, PlayerCommands};
+    use crate::plugins::player::{
+        apply_local_move_order, update_character_animation, PlayerCommands,
+    };
 
     /// A body that stands, with the type of each clip for its node.
     fn body() -> impl Bundle {
@@ -193,6 +219,7 @@ mod tests {
             sit: CLIPS.map(|clip| (clip, node(clip))).to_vec(),
             current: 0,
             group: None,
+            costume: None,
         };
         (anims, AnimationPlayer::default())
     }
@@ -238,6 +265,47 @@ mod tests {
         );
         later(None, CHANGE);
         assert!(!app.world().entity(character).contains::<Posture>());
+    }
+
+    #[test]
+    fn who_keeps_a_stall_is_at_it_until_it_closes() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<PlayerCommands>()
+            .init_resource::<SroAnimationClips>()
+            .init_resource::<Assets<AnimationClip>>()
+            .init_resource::<Assets<AnimationGraph>>()
+            .init_resource::<Assets<SroResource>>()
+            .init_resource::<Assets<BskAsset>>()
+            .init_resource::<Assets<BanAsset>>()
+            .add_systems(Update, (update_character_animation, play_postures).chain());
+        let world = app.world_mut();
+        let model = SpawnedFromResource(Handle::default());
+        let body = (body(), model, AnimationGraphHandle::default());
+        let body = world.spawn(body).id();
+        let group = PreferredAnimationGroup("default".to_owned());
+        let stall = StallOwner {
+            title: "Cheap elixirs".to_owned(),
+            decoration_id: 0,
+        };
+        // The server gets one that sits up before it opens the stall.
+        let gets_up = Posture::GetsUp { left: 0.0 };
+        let character = (Player, group, gets_up, stall);
+        let character = world.spawn(character).add_child(body).id();
+        app.update();
+        app.update();
+        let kept = app.world().entity(body);
+        assert_eq!(kept.get::<MovementAnims>().unwrap().current, KEEP_STALL);
+        let player = kept.get::<AnimationPlayer>().unwrap();
+        let playing = player.animation(AnimationNodeIndex::new(KEEP_STALL as usize));
+        let repeats = playing.map(|clip| clip.repeat_mode());
+        assert_eq!(repeats, Some(RepeatAnimation::Forever));
+        assert!(!app.world().entity(character).contains::<Posture>());
+
+        app.world_mut().entity_mut(character).remove::<StallOwner>();
+        app.update();
+        let closed = app.world().entity(body);
+        assert_eq!(closed.get::<MovementAnims>().unwrap().current, 0);
     }
 
     #[test]

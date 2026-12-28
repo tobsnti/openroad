@@ -35,6 +35,7 @@ use crate::assets::textdata::skilleffect::{parse_skilleffect, SkillEffectTable, 
 use crate::assets::textdata::skillgroup::SkillGroupTable;
 use crate::assets::textdata::teleport::{GateBuilding, TeleportInfo, TeleportLink, TeleportTable};
 use crate::assets::textdata::uisystem::UiSystemText;
+use crate::assets::textdata::visualchange::AddedModels;
 use crate::assets::textdata::worldmap::WorldMapTable;
 use crate::assets::textdata::zonenames::ZoneNames;
 use crate::assets::textdata::zonesound::{ZoneSound, ZoneSoundTable};
@@ -548,6 +549,13 @@ impl ClientCollectionBook {
 #[derive(Default)]
 pub struct ClientUiStrings(Option<UiSystemText>);
 
+/// The window service looks its text keys up here.
+impl sro_ui::windows::UiStringsSource for Tables {
+    fn ui_strings(&self) -> &dyn sro_ui::strings::UiStrings {
+        &self.ui_strings
+    }
+}
+
 impl sro_ui::strings::UiStrings for ClientUiStrings {
     fn get(&self, key: &str) -> Option<&str> {
         ClientUiStrings::get(self, key)
@@ -670,6 +678,13 @@ pub fn plain_text(pml: &str) -> String {
             // the tag, 90 END with it, so an unconditional break would append a
             // trailing newline to all ninety.
             out.push('\n');
+        } else if tag.eq_ignore_ascii_case("/font") || tag.eq_ignore_ascii_case("/strong") {
+            // Ours: the shipped rows leave out the space where a word in another colour
+            // or in bold ends, and here nothing else tells the two words apart.
+            let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+            if word(out.chars().next_back()) && word(tail.chars().next()) {
+                out.push(' ');
+            }
         }
         rest = tail;
     }
@@ -1055,6 +1070,7 @@ impl ClientZoneNames {
 #[derive(Resource, Default)]
 pub struct Tables {
     pub action_commands: ClientActionCommands,
+    pub added_models: AddedModels,
     pub character_data: ClientCharacterData,
     pub character_index: ClientCharacterIndex,
     pub collection_book: ClientCollectionBook,
@@ -1134,12 +1150,28 @@ fn sharded<K: Eq + Hash, V>(
 }
 
 impl Tables {
+    /// The models of a worn item: its own, and what it brings on top, such as wings.
+    pub fn models(&self, item: &ItemDataRow) -> Vec<String> {
+        let own = item.resource_path();
+        let added = self.added_models.of(item.code_name());
+        let added = added.map(|path| format!("data://{path}"));
+        // Some rows only name the item's own model once more.
+        let added = added.filter(|added| {
+            let is_own = own.as_ref().map(|own| own.eq_ignore_ascii_case(added));
+            is_own != Some(true)
+        });
+        own.into_iter().chain(added).collect()
+    }
+
     /// Every table from the player's archives: `media` holds the textdata
     /// folder, `data` the two tables that sit outside it.
     pub fn read(media: &Archive, data: &Archive) -> Self {
         let textdata = |name: &str| text(media, &format!("server_dep/silkroad/textdata/{name}"));
         let action_commands = table("actionwnddata", || {
             Ok(ActionWndData::parse(&textdata("actionwnddata.txt")?)?)
+        });
+        let added_models = table("charactervisualchange", || {
+            Ok(AddedModels::parse(&textdata("charactervisualchange.txt")?)?)
         });
         let character_data = table("characterdata", || {
             Ok(CharacterData(sharded(
@@ -1312,6 +1344,7 @@ impl Tables {
 
         let tables = Tables {
             action_commands: ClientActionCommands(action_commands),
+            added_models: added_models.unwrap_or_default(),
             character_data: ClientCharacterData(character_data),
             character_index,
             collection_book: ClientCollectionBook(collection_book),
@@ -1611,6 +1644,16 @@ mod tests {
         );
         // the opening tag never breaks, and an unknown tag still just vanishes
         assert_eq!(plain_text("<sml2>a<font color=\"x\">b</font></sml2>"), "ab");
+    }
+
+    #[test]
+    fn plain_text_keeps_a_coloured_word_apart_from_the_next() {
+        assert_eq!(
+            plain_text("<strong><font color=\"x\">Equipment Enhance</strong></font>when equipment"),
+            "Equipment Enhance when equipment"
+        );
+        let punctuated = "<font color=\"x\">%d</font>%, <font color=\"x\">Silk</font><br>can";
+        assert_eq!(plain_text(punctuated), "%d%, Silk\ncan");
     }
 
     /// The two `UI / SND_BUTTON_CLICK` rows verbatim from the user's

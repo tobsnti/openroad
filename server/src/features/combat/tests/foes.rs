@@ -164,7 +164,11 @@ fn refusal(capes: [u8; 2], change: impl FnOnce(&mut World, &[(SessionId, u32)]))
 }
 
 /// The code that what the client of `session` asks for is refused with when it starts.
-fn refused(world: &mut World, session: SessionId, asked: ObjectActionRequest) -> Option<u16> {
+pub(super) fn refused(
+    world: &mut World,
+    session: SessionId,
+    asked: ObjectActionRequest,
+) -> Option<u16> {
     frames(world, session);
     send(world, session, asked);
     let seen = over(world, session, 2).into_iter();

@@ -7,10 +7,12 @@ use iced::widget::markdown;
 use serde::Deserialize;
 
 use std::env;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use bevy_pk2::prelude::Archive;
 
+mod film;
 mod news;
 mod pk2;
 mod ui;
@@ -66,9 +68,19 @@ pub fn main() -> iced::Result {
             ..Default::default()
         })
         .run_with(move || {
+            let film = film::Film::from_env();
+            let first_tick = if film.is_some() {
+                Task::done(Message::FilmTick)
+            } else {
+                Task::none()
+            };
             (
-                Launcher::default(),
+                Launcher {
+                    film,
+                    ..Launcher::default()
+                },
                 Task::batch(vec![
+                    first_tick,
                     Task::done(load_background_sync(&media_pk2)).map(Message::BackgroundLoaded),
                     Task::done(load_exit_image_sync(&media_pk2)).map(Message::ExitImageLoaded),
                     Task::done(load_launcher_buttons_sync(&media_pk2)).map(Message::ButtonsLoaded),
@@ -93,6 +105,7 @@ struct Launcher {
     pressed_button: Option<LauncherButtonKind>,
     error: Option<String>,
     news: Vec<NewsItem>,
+    film: Option<film::Film>,
 }
 
 impl Default for Launcher {
@@ -106,6 +119,7 @@ impl Default for Launcher {
             pressed_button: None,
             error: None,
             news: news::default(),
+            film: None,
         }
     }
 }
@@ -130,6 +144,8 @@ enum Message {
     ButtonRelease(LauncherButtonKind),
     NewsLoaded(Result<Vec<NewsItem>, String>),
     OpenNewsLink(markdown::Url),
+    FilmTick,
+    FilmFrame(u32, window::Screenshot),
 }
 
 const MAX_NEWS: usize = 6;
@@ -144,10 +160,7 @@ struct NewsIndexItem {
 fn update(state: &mut Launcher, message: Message) -> Task<Message> {
     let _ = state;
     match message {
-        Message::Start => {
-            // TODO: launch the game client process.
-            Task::none()
-        }
+        Message::Start => start_client(),
         Message::Exit => exit(),
         Message::OpenSite => {
             match utils::get_env_url("SITE_URL") {
@@ -236,9 +249,12 @@ fn update(state: &mut Launcher, message: Message) -> Task<Message> {
                     LauncherButtonKind::Exit => {
                         return exit();
                     }
-                    LauncherButtonKind::Start => {
-                        utils::show_error("Start is not implemented yet.");
+                    // The film hands over to the client here; a dialog would
+                    // stop the recording.
+                    LauncherButtonKind::Start if state.film.is_some() => {
+                        return exit();
                     }
+                    LauncherButtonKind::Start => return start_client(),
                 }
             }
             Task::none()
@@ -261,6 +277,39 @@ fn update(state: &mut Launcher, message: Message) -> Task<Message> {
         }
         Message::OpenNewsLink(url) => {
             utils::open_url(url.as_str());
+            Task::none()
+        }
+        Message::FilmTick => state
+            .film
+            .as_mut()
+            .map_or_else(Task::none, film::Film::tick),
+        Message::FilmFrame(n, shot) => {
+            if let Some(film) = &state.film {
+                film.save(n, &shot);
+            }
+            Task::none()
+        }
+    }
+}
+
+/// Starts the game and closes the launcher, as the original's does. The client
+/// is `OPENROAD_CLIENT`, or else the `client` program next to the launcher;
+/// it inherits the launcher's working directory and environment.
+fn start_client() -> Task<Message> {
+    let client = env::var_os("OPENROAD_CLIENT")
+        .map(PathBuf::from)
+        .or_else(|| {
+            let exe = env::current_exe().ok()?;
+            Some(exe.with_file_name(format!("client{}", env::consts::EXE_SUFFIX)))
+        });
+    let Some(client) = client else {
+        utils::show_error("Cannot find the client: set OPENROAD_CLIENT.");
+        return Task::none();
+    };
+    match Command::new(&client).spawn() {
+        Ok(_) => exit(),
+        Err(e) => {
+            utils::show_error(&format!("Cannot start {}: {e}", client.display()));
             Task::none()
         }
     }
