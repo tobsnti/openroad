@@ -28,7 +28,7 @@ const AHEAD: f32 = 500.0;
 
 /// What a leap is aimed with.
 #[derive(SystemParam)]
-pub(super) struct Aim<'w, 's> {
+pub struct Aim<'w, 's> {
     tables: Res<'w, Tables>,
     cameras: Query<'w, 's, &'static GameCursorCamera>,
     ground: NavMeshRaycast<'w, 's>,
