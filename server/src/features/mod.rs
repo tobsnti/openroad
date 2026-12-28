@@ -26,6 +26,7 @@ mod monster;
 pub(crate) mod movement;
 mod npc;
 pub(crate) mod party;
+pub(crate) mod penalty;
 mod posture;
 pub(crate) mod progress;
 mod quest;
@@ -74,6 +75,7 @@ fn register(r: &mut Registrar) {
     npc::register(r);
     outfit::register(r);
     party::register(r);
+    penalty::register(r);
     posture::register(r);
     progress::register(r);
     quest::register(r);
