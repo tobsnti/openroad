@@ -20,6 +20,7 @@ use crate::plugins::error_text::{Refusal, GUILD_HIGHEST_LEVEL};
 use crate::plugins::hud::modal_dialog::BoxBuilder;
 use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::system_message::model::format_template;
+use crate::plugins::net::academy::AcademyAction;
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::net::guild::level::GuildLevel;
 use crate::plugins::net::guild::{GuildAction, GuildRoster};
@@ -126,6 +127,7 @@ pub fn close_guild_questions(
         Some(Question::GuildName { .. }) => true,
         Some(Question::Guild(action)) => action.npc().is_some(),
         Some(Question::Job { .. }) => true,
+        Some(Question::Academy(AcademyAction::Found { .. })) => true,
         _ => false,
     };
     if asks {
