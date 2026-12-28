@@ -39,6 +39,11 @@ pub fn question(action: &AcademyAction, ui: &ClientUiStrings) -> Vec<String> {
              graduation.<br>Do you still want to force graduate [%s]?",
             name.as_str(),
         ),
+        AcademyAction::ShareSavings => (
+            "UIIT_CTL_TC_PASS_BUFF",
+            "Transfer cumulated experience points to Guardian?",
+            "",
+        ),
         AcademyAction::Invite(_) | AcademyAction::EditNotice { .. } => return Vec::new(),
     };
     lines(ui.get_or(key, english), name)

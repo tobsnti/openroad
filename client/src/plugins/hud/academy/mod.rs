@@ -16,6 +16,7 @@
 mod appraisal;
 mod circles;
 pub mod matching;
+pub mod points;
 pub mod questions;
 
 use bevy::picking::hover::Hovered;

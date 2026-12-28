@@ -37,6 +37,7 @@ use packets::agent::ingame::CharacterStatsUpdate;
 use crate::assets::resinfo::interface_text::{font_index_px, InterfaceTextAsset, Value};
 use crate::assets::textdata::skilldata::SkillData;
 use crate::assets::FontAssets;
+use crate::plugins::hud::academy::points as academy_points;
 use crate::plugins::hud::character_info::model::PlayerStats;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::game_window::spawn_game_window;
@@ -44,7 +45,7 @@ use crate::plugins::hud::layer;
 use crate::plugins::hud::layout::{
     control, control_by_id, control_rect, section_with, spawn_controls, HudLayouts,
 };
-use crate::plugins::hud::magic_state_board::BuffIcon;
+use crate::plugins::hud::magic_state_board::{BuffIcon, GaugeSource};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::scroll_bar::{turn_wheel, Lists};
 use crate::plugins::hud::skill_window::model::{
@@ -56,6 +57,8 @@ use crate::plugins::hud::skill_window::withdrawal::SkillWithdrawalState;
 use crate::plugins::hud::underbar::carry::Carry;
 use crate::plugins::hud::underbar::model::{PlayerProgress, QuickSlots, SlotAction};
 use crate::plugins::hud::underbar::ui::{UbSlotCell, UbSpecialSlotCell};
+use crate::plugins::net::academy::savings::AcademyPoints;
+use crate::plugins::net::academy::AcademyRoster;
 use crate::plugins::skills::book::{self, LearnBlock, LearnReq, SkillBook, SkillGroupIndex};
 use crate::plugins::skills::status::{ActiveBuffs, Frozen, Stunned};
 use crate::plugins::textdata::{
@@ -2004,7 +2007,7 @@ pub fn update_skill_tooltip(
             Without<SkillTooltipDesc>,
         ),
     >,
-    (reqs, ub_cells, ub_special, quickslots, buff_icons, player_status): (
+    (reqs, ub_cells, ub_special, quickslots, buff_icons, player_status, academy): (
         Query<Entity, With<SkillTooltipReqs>>,
         Query<(&UbSlotCell, &Hovered)>,
         Query<&Hovered, With<UbSpecialSlotCell>>,
@@ -2014,6 +2017,7 @@ pub fn update_skill_tooltip(
             (Option<&ActiveBuffs>, Option<&Stunned>, Option<&Frozen>),
             With<crate::plugins::player::Player>,
         >,
+        (Res<AcademyPoints>, Res<AcademyRoster>, Res<Time>),
     ),
     mut req_cache: Local<Vec<(String, bool)>>,
 ) {
@@ -2182,8 +2186,9 @@ pub fn update_skill_tooltip(
             // a hovered magic-state-board icon: buff name + remaining time
             // (whole seconds, so the panel diff rebuilds once per second) +
             // the buff's stat lines; debuffs show their state name
+            let (points, roster, time) = &academy;
             let (title, remaining, row) = match &icon.0 {
-                crate::plugins::hud::magic_state_board::GaugeSource::Buff(codename) => {
+                GaugeSource::Buff(codename) => {
                     let buff = player_status.single().ok().and_then(|(buffs, _, _)| {
                         buffs?.0.iter().find(|buff| &buff.codename == codename)
                     });
@@ -2206,7 +2211,7 @@ pub fn update_skill_tooltip(
                         .unwrap_or_else(|| codename.clone());
                     (title, remaining, row)
                 }
-                crate::plugins::hud::magic_state_board::GaugeSource::Stunned => (
+                GaugeSource::Stunned => (
                     "Stunned".to_string(),
                     player_status
                         .single()
@@ -2216,7 +2221,7 @@ pub fn update_skill_tooltip(
                         .unwrap_or(0.0),
                     None,
                 ),
-                crate::plugins::hud::magic_state_board::GaugeSource::Frozen => (
+                GaugeSource::Frozen => (
                     "Frozen".to_string(),
                     player_status
                         .single()
@@ -2228,13 +2233,16 @@ pub fn update_skill_tooltip(
                 ),
                 // A server-reported ailment: the wire names the state but
                 // carries no duration, so there is no remaining time to show.
-                crate::plugins::hud::magic_state_board::GaugeSource::Ailment(ailment) => {
-                    (format!("{ailment:?}"), f32::NAN, None)
-                }
-                crate::plugins::hud::magic_state_board::GaugeSource::SafeTrade => {
+                GaugeSource::Ailment(ailment) => (format!("{ailment:?}"), f32::NAN, None),
+                GaugeSource::SafeTrade => {
                     let key = "UIIT_STT_SAFETRADE_PROGRESS";
                     let text = ui_strings.get_or(key, "Safe trade is in progress.");
                     (text.to_string(), f32::NAN, None)
+                }
+                GaugeSource::Academy(from) => {
+                    let left = points.get(*from).map(|points| points.left(time.elapsed()));
+                    let left = left.unwrap_or_default().as_secs_f32();
+                    (academy_points::title(*from, ui_strings), left, None)
                 }
             };
             // NaN marks "no duration on the wire" — omit the line rather than
@@ -2247,6 +2255,11 @@ pub fn update_skill_tooltip(
             let mut lines = Vec::new();
             if !remaining.is_nan() {
                 lines.push((remaining_line(remaining.ceil() as u32, &ui_strings), true));
+            }
+            if let GaugeSource::Academy(from) = &icon.0 {
+                let points = points.get(*from).into_iter();
+                let of_points = points.flat_map(|p| academy_points::lines(p, roster, ui_strings));
+                lines.extend(of_points.map(|line| (line, true)));
             }
             lines.extend(
                 row.map(|r| r.stat_lines(skill, text))

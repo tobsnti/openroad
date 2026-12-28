@@ -1,8 +1,9 @@
 //! The academy of the player, as the server tells it: all of it in 0x3C81, and in the answer to a
-//! founding or an invitation, and what changes in 0x3C80 ([`update`]). [`news`] has what the player
-//! reads of it.
+//! founding or an invitation, and what changes in 0x3C80 ([`update`]). [`savings`] has the points
+//! that it brings, and [`news`] what the player reads of it.
 
 mod news;
+pub mod savings;
 mod update;
 
 use bevy::prelude::*;
@@ -14,6 +15,7 @@ use packets::agent::academy::{
     AcademyLeaveAck, AcademyLeaveRequest, AcademyMember, AcademyNoticeEditAck,
     AcademyNoticeEditRequest, ACADEMY_LEADER,
 };
+use packets::agent::academy_savings::AcademyPassRequest;
 use packets::agent::ingame::AcademyInviteRequest;
 
 use self::news::{ASKED, FOUNDED};
@@ -31,6 +33,11 @@ impl AcademyRoster {
     pub fn member(&self, name: &str) -> Option<&AcademyMember> {
         let members = &self.0.as_ref()?.members;
         members.iter().find(|member| member.name == name)
+    }
+
+    pub fn by_id(&self, member_id: u32) -> Option<&AcademyMember> {
+        let members = &self.0.as_ref()?.members;
+        members.iter().find(|member| member.member_id == member_id)
     }
 
     pub fn is_led_by(&self, name: &str) -> bool {
@@ -59,6 +66,8 @@ pub enum AcademyAction {
     HaveGraduate(String),
     /// 0x7477, the leader's alone.
     EditNotice { title: String, notice: String },
+    /// 0x7483, of an apprentice, with the leader.
+    ShareSavings,
 }
 
 fn send_academy_actions(
@@ -88,6 +97,7 @@ fn send_academy_actions(
             AcademyAction::EditNotice { title, notice } => {
                 out.send(AcademyNoticeEditRequest { title, notice })
             }
+            AcademyAction::ShareSavings => out.send(AcademyPassRequest),
         };
     }
 }
@@ -167,9 +177,12 @@ impl Plugin for AcademyPlugin {
             on_academy_data,
             on_academy_created,
             update::on_academy_update,
+            savings::end_with_members.run_if(resource_changed::<AcademyRoster>),
+            savings::on_academy_points,
         )
             .chain();
         app.init_resource::<AcademyRoster>()
+            .init_resource::<savings::AcademyPoints>()
             .add_message::<AcademyAction>()
             .add_message::<Refusal>()
             .add_systems(Update, (records, on_academy_acks, send_academy_actions));
@@ -179,6 +192,10 @@ impl Plugin for AcademyPlugin {
 #[cfg(test)]
 pub(crate) mod tests {
     use packets::agent::academy::{AcademyDate, AcademyPlace, AcademyUpdate};
+    use packets::agent::academy_savings::{
+        AcademyGiftTime, AcademyGifts, AcademySavings, AcademySavingsTime,
+    };
+    use packets::agent::ingame::ReceiveExperience;
 
     use super::*;
     use crate::plugins::hud::system_message::model::SystemMessageLog;
@@ -214,9 +231,10 @@ pub(crate) mod tests {
     }
 
     /// A client that knows an academy and nothing else.
-    fn academy_app() -> App {
+    pub(super) fn academy_app() -> App {
         let mut app = App::new();
         app.add_plugins(AcademyPlugin)
+            .init_resource::<Time>()
             .init_resource::<NetworkEntities>()
             .init_resource::<SystemMessageLog>()
             .add_message::<AcademyData>()
@@ -228,11 +246,16 @@ pub(crate) mod tests {
             .add_message::<AcademyGraduateAck>()
             .add_message::<AcademyForcedGraduationAck>()
             .add_message::<AcademyNoticeEditAck>()
-            .add_message::<AcademyUpdate>();
+            .add_message::<AcademyUpdate>()
+            .add_message::<AcademySavings>()
+            .add_message::<AcademySavingsTime>()
+            .add_message::<AcademyGifts>()
+            .add_message::<AcademyGiftTime>()
+            .add_message::<ReceiveExperience>();
         app
     }
 
-    fn told(app: &App) -> Vec<&str> {
+    pub(super) fn told(app: &App) -> Vec<&str> {
         let log = app.world().resource::<SystemMessageLog>();
         log.iter().map(|line| line.text.as_str()).collect()
     }
