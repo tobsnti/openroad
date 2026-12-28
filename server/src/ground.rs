@@ -8,6 +8,7 @@
 //! Where it knows no region, the world is flat and has no walls.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::f32::consts::TAU;
 #[cfg(test)]
 use std::io::Cursor;
 use std::ops::Range;
@@ -22,7 +23,7 @@ use sro_formats::cpd;
 use sro_formats::dof::{self, DofBlockObject};
 use sro_formats::nvm::height_map::HeightMap;
 use sro_formats::nvm::{JMXVNVM, REGION_SIZE};
-use sro_formats::object_ifo::ObjectInfo;
+use sro_formats::object_ifo::{NamedObject, ObjectInfo};
 use sro_formats::pk2::{Archive, Pk2Key};
 use sro_formats::xz_buckets::XzBuckets;
 use sro_nav::{ray_triangle_intersection, Circle, Location, NavMeshes, Step, Walk};
@@ -60,6 +61,8 @@ pub struct Ground {
     meshes: Vec<BmsNavMesh>,
     /// By the region one walks into them from or in.
     zones: BTreeMap<u16, Vec<Zone>>,
+    /// Where the objects of the map stand that have a name.
+    named: HashMap<String, Position>,
 }
 
 struct Region {
@@ -150,6 +153,12 @@ impl Ground {
         }
         ground.read_dungeons(&archive, regions)?;
         ground.zones = ground.find_zones();
+        let named = archive.read_file_bytes(Path::new("navmesh/objectstring.ifo"));
+        let named = decode_textdata(&named.ok_or("navmesh/objectstring.ifo is missing")?);
+        for object in named.lines().filter_map(NamedObject::parse) {
+            let at = place_of(&object);
+            ground.named.insert(object.name, at);
+        }
         Ok(ground)
     }
 
@@ -257,7 +266,7 @@ impl Ground {
                 x: local.x,
                 y: local.y,
                 z: local.z,
-                heading: at.heading,
+                ..at
             }
         };
         let way = self.way(at, there);
@@ -293,18 +302,18 @@ impl Ground {
             return at;
         };
         let (region, from) = in_region(walk.from);
-        let from = Position {
-            region,
-            x: from.x,
-            y: from.y,
-            z: from.z,
-            heading: 0,
-        };
+        let from = Position::at(region, from.x, from.y, from.z);
         let height = self.way(from, in_world(at));
         Position {
             y: height.unwrap_or_else(|stop| stop.y),
             ..at
         }
+    }
+
+    /// Where the object `name` of the map stands. The server puts there what the map leaves out,
+    /// such as the gate of a fortress.
+    pub(crate) fn named(&self, name: &str) -> Option<Position> {
+        self.named.get(name).copied()
     }
 
     /// The zone that the step from `from` to `to` on `walk` leads into. Who
@@ -646,6 +655,18 @@ impl NavMeshes for View<'_> {
     }
 }
 
+/// The place of `object`. What stands there faces as the map says [F OpenVSRO, e404152d5].
+fn place_of(object: &NamedObject) -> Position {
+    let [x, y, z] = object.position;
+    Position {
+        region: object.region,
+        x,
+        y,
+        z,
+        heading: (object.yaw / TAU * 65_536.0) as i32 as u16,
+    }
+}
+
 #[cfg(test)]
 impl Ground {
     /// `region` alone, flat at `height`, with `walls` in its own coordinates.
@@ -745,6 +766,12 @@ impl Ground {
         self
     }
 
+    /// With an object `name` at `at`.
+    pub(crate) fn with_named(mut self, name: &str, at: Position) -> Ground {
+        self.named.insert(name.to_owned(), at);
+        self
+    }
+
     /// With the last floor ([`Ground::with_floor`]) as the zone `name`.
     pub(crate) fn with_zone(mut self, name: &str) -> Ground {
         let floor = self.meshes.last_mut().unwrap();
@@ -771,13 +798,7 @@ mod tests {
     const REGION: u16 = 25000;
 
     fn at(x: f32, z: f32) -> Position {
-        Position {
-            region: REGION,
-            x,
-            y: 0.0,
-            z,
-            heading: 0,
-        }
+        Position::at(REGION, x, 0.0, z)
     }
 
     /// A region 40 units high with a wall along x = 500, up to z = 1000.
@@ -1013,13 +1034,7 @@ mod tests {
                 let corners = triangles.concat();
                 let middle = corners.iter().sum::<Vec3>() / corners.len() as f32;
                 let (region, middle) = in_region(View::from(&ground, *region).world(middle));
-                let middle = Position {
-                    region,
-                    x: middle.x,
-                    y: middle.y,
-                    z: middle.z,
-                    heading: 0,
-                };
+                let middle = Position::at(region, middle.x, middle.y, middle.z);
                 let ways_in = (0..8).filter(|eighth| {
                     let away = ground.beside(middle, *eighth as f32 * FRAC_PI_4, 40.0);
                     zones(&ground, away.unwrap_or_else(|stop| stop), middle) == [name]

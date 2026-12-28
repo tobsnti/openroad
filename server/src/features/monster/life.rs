@@ -302,13 +302,7 @@ mod tests {
     fn nest() -> Nest {
         Nest {
             ref_id: 1933,
-            position: Position {
-                region: 25000,
-                x: 10.0,
-                y: 0.0,
-                z: 900.0,
-                heading: 0,
-            },
+            position: Position::at(25000, 10.0, 0.0, 900.0),
             count: 1,
             spread: 600.0,
             delay: (8, 12),

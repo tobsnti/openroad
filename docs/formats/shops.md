@@ -36,16 +36,18 @@ goods would page at slot / 30, but nothing in this media reaches that: the slot
 histogram over all 1,166 goods rows is min 0, **max 29**, with zero rows ≥ 30,
 so the chunking always yields exactly one page.
 
-**Rondo is ours.** Taking equipment apart uses up `ITEM_ETC_ARCHEMY_RONDO_02`. The
-media have its package and its price (400 gold), but none of the 1,166 goods rows
-names it, so no NPC would sell it. `ShopTable` puts it behind the last good of each
-tab that is called `SN_TAB_ALCHEMY`: the accessory shops of Jangan, Donwhang, Hotan,
-Constantinople and Samarkand, and `STORE_SD_ACCESSORY`, which has no NPC. That is where
-the alchemy window sends the player: "Destroyer Rondo can be purchase at the Grocery
-shop." (`UIIT_STT_ALCHEMYBOX_TIP_DISMANTLING_MAIN_SLOT`). These NPCs are the grocery
-traders, but for Hotan's lapidary. Client and server read the same table, so they agree
-on its slot. Media that sell it somewhere are left alone. On a server that does not
-know it the client shows it too, and that server refuses to sell it.
+**Rondo is ours.** Taking equipment apart uses up `ITEM_ETC_ARCHEMY_RONDO_02`, and taking
+alchemy material apart `ITEM_ETC_ARCHEMY_RONDO_01`. The media have their packages and
+their prices (400 and 20 gold), but none of the 1,166 goods rows names either, so no NPC
+would sell them. `ShopTable` puts both behind the last good of each tab that is called
+`SN_TAB_ALCHEMY`: the accessory shops of Jangan, Donwhang, Hotan, Constantinople and
+Samarkand, and `STORE_SD_ACCESSORY`, which has no NPC. That is where the alchemy window
+sends the player: "Destroyer Rondo can be purchase at the Grocery shop."
+(`UIIT_STT_ALCHEMYBOX_TIP_DISMANTLING_MAIN_SLOT`) and "Void Rondo can be purchased at the
+Grocery shop." (`UIIT_STT_ALCHEMYBOX_TIP_DISJOINTING_MAIN_SLOT`). These NPCs are the
+grocery traders, but for Hotan's lapidary. Client and server read the same table, so they
+agree on the slots. Media that sell one somewhere are left alone with it. On a server that
+does not know them the client shows them too, and that server refuses to sell them.
 
 One NPC is mapped by TWO shop groups (`NPC_WC_WAREHOUSE_W`'s two honor shops)
 — the assembler MERGES its pages, iterating groups in sorted codename order for

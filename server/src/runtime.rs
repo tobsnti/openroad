@@ -30,7 +30,7 @@ use crate::persist::{self, ask_account, Order};
 use crate::store::{verify, AccountId};
 use crate::tick::STEP;
 use crate::transport::{frame, Broken, TooLong, Transport};
-use crate::world::{Event, SessionId, World};
+use crate::world::{Event, NotAdmitted, SessionId, World};
 
 /// The handshake is two round trips without user input: twice the 5 s our own
 /// client allows a handshake frame in flight (`client/src/net/handshake.rs`).
@@ -177,6 +177,14 @@ impl Running {
         self.commands.send(Command::Query(Box::new(change))).ok()?;
         answer.recv().ok()
     }
+
+    /// The account that `username` names.
+    pub fn account(&self, username: &str) -> Option<AccountId> {
+        let (question, answer) = ask_account(username);
+        self.act(|world| world.ask(question))?;
+        let (account, _) = answer.recv().ok()??;
+        Some(account)
+    }
 }
 
 /// The threads a server cannot be without, by their names.
@@ -291,7 +299,7 @@ enum Command {
     Admit {
         account: AccountId,
         username: String,
-        reply: Sender<Option<u32>>,
+        reply: Sender<Result<u32, NotAdmitted>>,
     },
     Query(Box<dyn FnOnce(&mut World) + Send>),
 }
@@ -729,14 +737,14 @@ impl Shard for Link {
         self.ask(Command::Online).unwrap_or(0)
     }
 
-    fn admit(&mut self, account: AccountId, username: &str) -> Option<u32> {
+    fn admit(&mut self, account: AccountId, username: &str) -> Result<u32, NotAdmitted> {
         let username = username.to_owned();
-        self.ask(|reply| Command::Admit {
+        let admitted = self.ask(|reply| Command::Admit {
             account,
             username,
             reply,
-        })
-        .flatten()
+        });
+        admitted.unwrap_or(Err(NotAdmitted::Connected))
     }
 }
 

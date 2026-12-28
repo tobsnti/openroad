@@ -67,8 +67,9 @@ use crate::net::out::NetOut;
 use crate::plugins::hud::alchemy::elementation;
 use crate::plugins::hud::alchemy::fits;
 use crate::plugins::hud::alchemy::glow;
+use crate::plugins::hud::alchemy::material::is_material;
 use crate::plugins::hud::alchemy::model::{
-    AlchemyPage, AlchemyState, EQUIP_SLOT, STONE_SLOTS, TALLEST_HOST_H,
+    AlchemyPage, AlchemyState, EQUIP_SLOT, PLACES, STONE_SLOTS, TALLEST_HOST_H,
 };
 use crate::plugins::hud::alchemy::outcome;
 use crate::plugins::hud::alchemy::probability::{
@@ -835,11 +836,6 @@ pub fn place_drop_on_alchemy(
     else {
         return;
     };
-    // That page has one slot to fill, wherever on it the item is dropped.
-    let index = match state.page {
-        AlchemyPage::Elementation => elementation::PIECE,
-        _ => index,
-    };
     inv_state.drag = None;
     for ghost in ghosts.iter() {
         commands.entity(ghost).despawn();
@@ -853,13 +849,20 @@ pub fn place_drop_on_alchemy(
     };
     let on_page = |index: usize| row_of(state.slot(index)?);
     let equip = on_page(EQUIP_SLOT);
-    let stuff: Vec<_> = (1..=STONE_SLOTS).filter_map(on_page).collect();
-    let refused = row_of(source).and_then(|item| {
+    let stuff: Vec<_> = (1..=PLACES).filter_map(on_page).collect();
+    let item = row_of(source);
+    let refused = item.and_then(|item| {
         let magic_options = &tables.magic_options;
         fits::refused(state.page, index, item, equip, &stuff, magic_options)
     });
     match refused {
         Some(why) => log.tell(outcome::fill(&tables.ui_strings, why, &[])),
+        // Wherever on that page it is dropped: material lies beside material, and
+        // whatever else there is alone.
+        None if state.page == AlchemyPage::Elementation => {
+            let beside = stuff.into_iter().chain(item).all(is_material);
+            state.lay(source, beside);
+        }
         None => state.place(index, source),
     }
 }

@@ -31,6 +31,7 @@ pub mod options_video;
 pub mod options_window;
 pub mod player;
 pub mod player_place;
+pub mod print_screen;
 pub mod screenshot;
 pub mod settings;
 pub mod skills;

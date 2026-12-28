@@ -3,8 +3,9 @@
 
 use packets::agent::consignment::{
     consignment_page, consignment_search, ConsignmentBuyRequest, ConsignmentBuyResponse,
-    ConsignmentItemRequest, ConsignmentItemResponse, ConsignmentSearchRequest,
-    ConsignmentSearchResponse, ConsignmentSettleRequest, ConsignmentSettleResponse, FoundGood,
+    ConsignmentCloseRequest, ConsignmentCloseResponse, ConsignmentItemRequest,
+    ConsignmentItemResponse, ConsignmentSearchRequest, ConsignmentSearchResponse,
+    ConsignmentSettleRequest, ConsignmentSettleResponse, FoundGood,
 };
 
 use super::*;
@@ -170,6 +171,19 @@ fn a_search_without_a_kind_and_a_page_without_a_search_are_refused() {
         let answer = ask(&mut world, kiro, request);
         assert_eq!(answer, [wire(ConsignmentSearchResponse::Refused { code })]);
     }
+}
+
+/// Then there is no other page either.
+#[test]
+fn a_search_is_done_with_when_the_window_closes() {
+    let (mut world, [_, (kiro, _)]) = market();
+    search_blades(&mut world, kiro);
+    let answer = ask(&mut world, kiro, ConsignmentCloseRequest);
+    assert_eq!(answer, [wire(ConsignmentCloseResponse::Closed)]);
+    let turn = search(consignment_search::PAGE, 0, BLADES);
+    let answer = ask(&mut world, kiro, turn);
+    let code = 0x701B;
+    assert_eq!(answer, [wire(ConsignmentSearchResponse::Refused { code })]);
 }
 
 /// Kiro has the blade for his gold. Hero hears of it, and fetches the price and his

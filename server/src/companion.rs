@@ -14,7 +14,7 @@ use packets::agent::ingame::{
     EntityBarsUpdate, EntitySpeedUpdate, BARS_FLAG_BAD_STATUS, BARS_FLAG_HP, LIFE_STATE_ALIVE,
     LIFE_STATE_DEAD, MOTION_STATE_RUN,
 };
-use packets::agent::pet::{CosKind, PetActionResponse, PET_ACTION_ITEM_PICKUP};
+use packets::agent::pet::{CosKind, PetActionResponse, PetStateUpdate, PET_ACTION_ITEM_PICKUP};
 use packets::Packet;
 
 use crate::outfit::worn_suit;
@@ -66,6 +66,8 @@ pub(crate) struct Companion {
     pub hgp: u16,
     /// The step until which it cannot be hurt.
     pub spared_until: u64,
+    /// The unique id of who took HP from it last, 0 if that was nobody or its hunger.
+    pub hurt_by: u32,
     pub position: Position,
     pub walk: Option<Walk>,
     /// How fast it runs, in world units per second: it never walks [F OpenVSRO,
@@ -240,6 +242,26 @@ impl World {
         }
     }
 
+    /// The character `owner` put the suit of a job on, or took it off: whoever sees what
+    /// belongs to it is told (0x30CA), but not of its grab pet, which nobody can attack
+    /// [F OpenVSRO, e404152d5]. The original also says it right after the record that has
+    /// said so.
+    pub(crate) fn tell_owner_job(&mut self, owner: u32) {
+        let job = job_of(self, owner);
+        let own = self.companions_of(owner);
+        let own = own.filter(|(_, companion)| companion.kind != CosKind::GrabPet);
+        for uid in own.map(|(uid, _)| uid).collect::<Vec<_>>() {
+            let state = PetStateUpdate {
+                unique_id: uid,
+                mask: 1,
+                state_bit0: Some(job),
+                state_bit1: None,
+            };
+            let observers = self.observers(uid);
+            self.broadcast(&observers, Packet::PetStateUpdate(state));
+        }
+    }
+
     /// The companion `uid` is at `place` at once. Whoever sees that place is shown
     /// it, or told where it stands (0xB023).
     pub(crate) fn bring_companion(&mut self, uid: u32, place: Position) {
@@ -269,6 +291,16 @@ fn walk_on(world: &mut World) {
     }
 }
 
+/// The job of who wears no suit, even if it has one.
+const NO_JOB: u8 = 4;
+
+/// The job whose suit the character `uid` wears, as a COS of its has it.
+fn job_of(world: &World, uid: u32) -> u8 {
+    let player = world.player(uid);
+    let job = player.and_then(|player| worn_suit(world.refdata(), &player.character));
+    job.map_or(NO_JOB, |job| job as u8)
+}
+
 /// What the record of a COS says of its owner, the character `uid`: its name, which is
 /// its alias in the suit of a job, that job, whether it is a murderer, which the record
 /// of a grab pet leaves out, and its unique id [F OpenVSRO, e404152d5].
@@ -278,22 +310,19 @@ pub(crate) fn owned(
     uid: u32,
     owner: Option<&SpawnedEntity>,
 ) -> SpawnKind {
-    /// The job of who wears no suit, one with a job too.
-    const NO_JOB: u8 = 4;
-    let player = world.player(uid);
-    let job = player.and_then(|player| worn_suit(world.refdata(), &player.character));
     let murderer = (kind != CosKind::GrabPet).then_some(0);
     SpawnKind::Cos {
         kind,
         pet_name: None,
         owner_name: owner.and_then(|owner| owner.name.clone()),
-        owner_bytes: Some((job.map_or(NO_JOB, |job| job as u8), murderer, None)),
+        owner_bytes: Some((job_of(world, uid), murderer, None)),
         owner_uid: Some(uid),
     }
 }
 
 /// The record of the companion `uid`: an NPC's without an offer, then its name, and
-/// its owner ([`owned`]).
+/// its owner ([`owned`]). In the suit of a job an owner goes by its alias, and the name of
+/// its pet, which would give it away, is left out [F OpenVSRO, e404152d5].
 pub(crate) fn entity(uid: u32, companion: &Companion, world: &World) -> SpawnedEntity {
     let (motion_state, movement) = match companion.walk {
         Some(walk) => (MOTION_STATE_RUN, sight::walking(walk, 1)),
@@ -304,7 +333,8 @@ pub(crate) fn entity(uid: u32, companion: &Companion, world: &World) -> SpawnedE
     let owner = owner.map(|owner| sight::character(world, companion.owner, owner));
     let mut kind = owned(world, companion.kind, companion.owner, owner.as_ref());
     if let SpawnKind::Cos { pet_name, .. } = &mut kind {
-        *pet_name = Some(companion.name.clone());
+        let open = job_of(world, companion.owner) == NO_JOB;
+        *pet_name = open.then(|| companion.name.clone());
     }
     SpawnedEntity {
         ref_id: companion.ref_id,
@@ -339,9 +369,11 @@ mod tests {
     use packets::region::{region_id, sector};
 
     use super::*;
+    use crate::features::testing::transport::{add_transport, SUITS};
     use crate::features::testing::{
         character, frames, opcodes, pet_rows, record, shard, steps, REGION, WOLF,
     };
+    use crate::outfit::SUIT_SLOT;
     use crate::refdata::RefData;
     use crate::world::SessionId;
 
@@ -350,6 +382,7 @@ mod tests {
     fn scene() -> (World, [(SessionId, u32); 2], u32) {
         let mut refdata = RefData::default();
         refdata.add_characters(&pet_rows()).unwrap();
+        add_transport(&mut refdata, "99");
         let mut ada = character("Ada", 400.0, 1419.0);
         let (x, z) = sector(REGION);
         ada.position.region = region_id(x + 1, z);
@@ -367,6 +400,7 @@ mod tests {
             // The pets do not know this one, and look it up whenever a tenth is gone.
             hgp: COS_HGP_FULL / 20,
             spared_until: 0,
+            hurt_by: 0,
             position: character("", 1910.0, 1419.0).position,
             walk: None,
             speed: data.run_speed,
@@ -402,6 +436,18 @@ mod tests {
         let gone = (0x3016, wolf.to_le_bytes().to_vec());
         assert_eq!(frames(&mut world, hero), [gone]);
         assert_eq!(world.companions().count(), 0);
+    }
+
+    #[test]
+    fn who_wears_a_suit_does_not_show_the_name_of_its_pet() {
+        let (mut world, [(_, uid), _], wolf) = scene();
+        let hero = &mut world.player_mut(uid).unwrap().character;
+        hero.equipment = vec![Item::one(SUIT_SLOT, SUITS[0])];
+        let shown = entity(wolf, world.companion(wolf).unwrap(), &world);
+        let SpawnKind::Cos { pet_name, .. } = shown.kind else {
+            panic!("{shown:?} is no companion");
+        };
+        assert_eq!(pet_name, None);
     }
 
     #[test]

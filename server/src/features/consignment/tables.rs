@@ -1,9 +1,10 @@
-//! The table of the goods, and how they are read when the server starts. Their
-//! items lie in the table that all items lie in.
+//! The tables of the goods and of the tickets, and how they are read when the server
+//! starts. The items of the goods lie in the table that all items lie in.
 
 use packets::agent::consignment::consignment_state;
 
 use super::goods::{Good, Goods};
+use super::ticket::{Ticket, Tickets};
 use crate::persist::rows::{Reader, Rows, Table};
 use crate::persist::tables::{add_items, read_items, CONSIGNMENT};
 use crate::persist::{Persist, Record};
@@ -24,6 +25,13 @@ static GOODS: Table = Table {
         "state",
         "ends",
     ],
+    unique: &[],
+};
+
+static TICKETS: Table = Table {
+    name: "consignment_tickets",
+    key: 1,
+    columns: &["character_id", "ref_id", "ends"],
     unique: &[],
 };
 
@@ -70,6 +78,30 @@ impl Persist for Goods {
             goods.push((number, good));
         }
         Ok(Self(goods.into_iter().collect()))
+    }
+
+    fn changed(&mut self, before: &mut Rows, after: &mut Rows) {
+        self.0.changed(before, after);
+    }
+}
+
+impl Record for Ticket {
+    fn add_rows(&self, character: u32, rows: &mut Rows) {
+        let row = vec![character.into(), self.ref_id.into(), self.ends.into()];
+        rows.add(&TICKETS, row);
+    }
+}
+
+impl Persist for Tickets {
+    fn load(store: &dyn Store) -> Result<Self, String> {
+        let mut tickets = Vec::new();
+        for row in store.read(&TICKETS, &[])? {
+            let mut row = Reader::new(&TICKETS, &row);
+            let character = row.take()?;
+            let (ref_id, ends) = (row.take()?, row.take()?);
+            tickets.push((character, Ticket { ref_id, ends }));
+        }
+        Ok(Self(tickets.into_iter().collect()))
     }
 
     fn changed(&mut self, before: &mut Rows, after: &mut Rows) {

@@ -6,7 +6,7 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
 use packets::agent::character_data::InventoryItem;
-use packets::agent::consignment::{consignment_terms, ConsignmentOffer, ConsignmentSettleRequest};
+use packets::agent::consignment::{ConsignmentOffer, ConsignmentSettleRequest};
 
 use super::boxes::Question;
 use super::model::{Consignment, Page};
@@ -16,7 +16,7 @@ use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::inventory::drop_item::let_go;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{end_carry, DragGhost};
-use crate::plugins::hud::page_strip::PageStrip;
+use crate::plugins::hud::page_strip::{PageStrip, TurnTo};
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
@@ -24,6 +24,9 @@ use crate::plugins::textdata::Tables;
 
 /// The original asks again only after so long.
 const SETTLE_REST: u64 = 1;
+
+#[derive(Component)]
+pub struct OwnPages;
 
 /// Tell the control at `path`, which counts from the window inward, what it does.
 pub fn bind(commands: &mut Commands, path: &[i32], control: Entity) {
@@ -38,18 +41,52 @@ pub fn bind(commands: &mut Commands, path: &[i32], control: Entity) {
         [193, 7, 55] => {
             entity.insert(button()).observe(on_settle);
         }
-        // An account has no more goods than one page shows.
         [192, 61] | [193, 62] => {
-            entity.insert(PageStrip { pages: 1, page: 0 });
+            entity
+                .insert((OwnPages, PageStrip::default()))
+                .observe(on_turn);
         }
         _ => {}
+    }
+}
+
+/// The merchant takes goods page by page.
+fn on_turn(
+    turn: On<TurnTo>,
+    tables: Res<Tables>,
+    mut state: ResMut<Consignment>,
+    mut log: ResMut<SystemMessageLog>,
+) {
+    if !state.turn_to(turn.page) {
+        log.tell(tables.ui_strings.get_or(
+            "UIIT_STT_OPEN_MARKET_ENTER_PAGE_ERROR",
+            "Item registration is done by page.  Please register your items from a previous page \
+             first.",
+        ));
+    }
+}
+
+/// Only the goods of a ticket need more than one page, and a single one has no number
+/// `[F OpenVSRO, e404152d5: CNIFOpenMarketRegistrationWnd::OnBindControls]`.
+pub fn show_pages(
+    state: Res<Consignment>,
+    windows: Query<(), Added<ConsignmentWindow>>,
+    mut strips: Query<&mut PageStrip, With<OwnPages>>,
+) {
+    if !state.is_changed() && windows.is_empty() {
+        return;
+    }
+    let (pages, page) = state.pages();
+    let pages = if pages > 1 { pages } else { 0 };
+    for mut strip in &mut strips {
+        strip.set_if_neq(PageStrip { pages, page });
     }
 }
 
 /// Why the merchant is not asked to take an item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum No {
-    /// The account has as many goods as it can.
+    /// The page has as many goods as it can, or the account.
     Full,
     /// Players cannot trade it with each other.
     Untradable,
@@ -64,7 +101,7 @@ fn offer_of(
     tables: &Tables,
 ) -> Result<ConsignmentOffer, No> {
     let row = tables.item_data.get(&(item.ref_id as i32));
-    if state.count() >= consignment_terms::MOST_GOODS {
+    if state.is_full() {
         Err(No::Full)
     } else if !row.is_some_and(|row| row.can_trade()) {
         Err(No::Untradable)
@@ -152,6 +189,7 @@ mod tests {
 
     use packets::agent::character_data::{ItemTypeData, RentInfo};
 
+    use super::super::model::ROWS;
     use super::*;
     use crate::assets::textdata::itemdata::ItemData;
     use crate::assets::textdata::test_row;
@@ -180,13 +218,13 @@ mod tests {
             offer_of(&item, state, &tables)
         };
         let mut state = Consignment::default();
+        state.show(Page::Register);
         let sword = of(1, &state).expect("players trade it");
         assert_eq!((sword.slot, sword.pieces, sword.ref_id), (13, 1, 1));
         assert_eq!(of(2, &state), Err(No::Untradable));
         assert_eq!(of(3, &state), Err(No::FromTheMall));
 
-        let all = std::iter::repeat_n(sword, consignment_terms::MOST_GOODS);
-        state.waiting.extend(all);
+        state.waiting.extend(std::iter::repeat_n(sword, ROWS));
         assert_eq!(of(1, &state), Err(No::Full));
     }
 }
