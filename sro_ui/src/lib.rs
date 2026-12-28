@@ -3,6 +3,7 @@
 
 pub mod build;
 pub mod command;
+pub mod lattice;
 pub mod layout;
 pub mod loader;
 pub mod node;

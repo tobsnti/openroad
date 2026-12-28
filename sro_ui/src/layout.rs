@@ -29,6 +29,8 @@
 //!   art, and `mid` between them. Its text is in the middle, whatever the
 //!   data says [F OpenVSRO, e404152d5: `CIFBarWnd::OnCreate`].
 //! - **Tiles.** `CIFNormalTile` repeats its art instead of stretching it.
+//! - **Slot grids.** A `CIFLattice`'s prefix names cell images, not a
+//!   frame ([`crate::lattice`]).
 //! - **Buttons.** A `CIFButton` gets its state images, found next to its
 //!   base image by name ending ([`crate::skin`]).
 //! - **Atlas cut-outs.** `UV_LT`/`UV_RB` other than the full `0,0`-`1,1`
@@ -59,6 +61,7 @@ use bevy::prelude::*;
 use sro_layout::resinfo::{Element, InterfaceText, Section, Value};
 use sro_layout::tree::{self, CtlKey, IRect, LayoutNode};
 
+use crate::lattice::{resolve_layout_lattices, LayoutLattice, CELL_PIECES};
 use crate::loader::InterfaceTextAsset;
 use crate::node::{abs_node, quarter_turned, text_px};
 use crate::properties::Properties;
@@ -66,7 +69,7 @@ use crate::skin::{drawable, update_image_button_visuals, ImageButtonStyle};
 use crate::strings::UiStrings;
 
 /// Registers the layout cache, the systems that finish art-size-dependent
-/// controls (atlas cut-outs and frames) once their images have loaded, and
+/// controls (atlas cut-outs, frames, slot grids) once their images have loaded, and
 /// the one system that shows each button's state image, in every scene.
 pub struct HudLayoutPlugin;
 
@@ -77,6 +80,7 @@ impl Plugin for HudLayoutPlugin {
             (
                 resolve_layout_art,
                 resolve_layout_frames,
+                resolve_layout_lattices,
                 update_image_button_visuals,
             ),
         );
@@ -433,6 +437,13 @@ pub fn spawn_node(
                         ));
                     }
                 });
+            });
+        }
+        Art::Frame { prefix } if node.class == "CIFLattice" => {
+            entity.insert(LayoutLattice {
+                pieces: CELL_PIECES.map(|p| asset_server.load(format!("{prefix}{p}.ddj"))),
+                size: IVec2::new(node.rect.w, node.rect.h),
+                scale: s,
             });
         }
         Art::Frame { prefix } => {
