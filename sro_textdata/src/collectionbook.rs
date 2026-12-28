@@ -1,9 +1,9 @@
 //! Collection-book tables (`collectionbook_theme.txt` + `collectionbook_item.txt`).
 //!
-//! Idea: the talisman collection book has no server-side content at all — the
-//! whole book ships in two textdata tables that the original's own loader reads
-//! together, so they are parsed together here (the theme file is the entry
-//! point and pulls its item sibling in, the way the shop/teleport chains do).
+//! Idea: the whole talisman collection book ships in two textdata tables that the
+//! original's own loader reads together, so they are parsed together here (the
+//! theme file is the entry point and pulls its item sibling in, the way the
+//! shop/teleport chains do).
 //!
 //! ```text
 //! theme: 1  1  THEME_GOD_TOGUI_RED_BLOOD  <KR>  SN_…  SN_…_TT_DESC  8
@@ -20,9 +20,10 @@
 //! question: 4 themes × 8 items = 32 rows exactly, so the window's 4×2 grid of
 //! 88×128 slots is *one theme's complete set*, not a scrolled view.
 //!
-//! Codes are the tables' own **strings** — the original has no numeric theme id,
-//! so none is invented here. All display strings resolve through the `SN_*` keys
-//! against `textdata_object.txt`, which openroad already loads as part of the
+//! A talisman names its theme by its code and by its number; the number and the slot
+//! say on the wire (`0x3013`) which talismans a character has [F OpenVSRO,
+//! e404152d5]. All display strings resolve through the `SN_*` keys against
+//! `textdata_object.txt`, which openroad already loads as part of the
 //! `textdataname.txt` shard set.
 
 use crate::{LoadError, Row, Table};
@@ -31,7 +32,7 @@ use crate::{LoadError, Row, Table};
 #[derive(Debug, Clone, PartialEq, Eq, Row)]
 #[row(files = ["collectionbook_theme.txt"], columns = 7, service)]
 pub struct CollectionTheme {
-    /// 1-based authored order.
+    /// The number of the theme, from 1.
     pub index: u32,
     /// `THEME_*` code — the identity the item rows join on.
     pub code: String,
@@ -77,6 +78,16 @@ impl CollectionBookTable {
         Ok(Self { themes, items })
     }
 
+    /// The theme of the talisman with the code name `code`, by its number, and its
+    /// slot there; `None` where the theme has no such slot.
+    pub fn place_of(&self, code: &str) -> Option<(u32, u32)> {
+        let item = self.items.iter().find(|item| item.code == code)?;
+        let mut themes = self.themes.iter();
+        let theme = themes.find(|theme| theme.code == item.theme_code)?;
+        let place = (theme.index, item.slot);
+        (1..=theme.item_count).contains(&item.slot).then_some(place)
+    }
+
     /// The theme's items in authored slot order (1-based slots, so index 0 is
     /// slot 1). Missing slots stay `None` rather than shifting the grid.
     pub fn theme_items(&self, theme: &CollectionTheme) -> Vec<Option<&CollectionItem>> {
@@ -117,6 +128,18 @@ mod test {
             table.items[0].icon,
             "icon/item/etc/talisman_togui_red_te.ddj"
         );
+    }
+
+    /// A slot that its theme does not have is no place.
+    #[test]
+    fn a_talisman_has_its_place_by_its_code() {
+        let outside = "1\tITEM_X\tX\tTHEME_GOD_FLAME_BURNING_ABYSS\t2\t9\tSN_X\tx.ddj";
+        let table = CollectionBookTable::parse(THEMES, &format!("{ITEMS}\r\n{outside}")).unwrap();
+        let place = |code| table.place_of(code);
+        assert_eq!(place("ITEM_TALISMAN_TOGUI_TOGUI_MASK"), Some((1, 3)));
+        assert_eq!(place("ITEM_TALISMAN_FLAME_X"), Some((2, 1)));
+        assert_eq!(place("ITEM_X"), None);
+        assert_eq!(place("ITEM_ETC_HP_POTION_01"), None);
     }
 
     /// Slots are 1-based and a theme's grid is `item_count` long: a gap must
