@@ -609,6 +609,7 @@ pub struct StoreBuyBackResponse {
 /// | [`Self::Simple`] | none | the general builder, no target or extra set |
 /// | [`Self::WithTarget`] | `target u32 LE` | the general builder, target set |
 /// | [`Self::WithName`] | `len u16 LE` + `len` ASCII bytes | the name builder (TypeID mask `0xf800 == 0x2800`) |
+/// | [`Self::WithLooks`] | `model u32 LE` + `scale u8` | the window for other looks |
 ///
 /// The name builder writes the string as a `u16` length and then that many
 /// bytes; the `type_id` writer emits exactly two bytes `[V original builder]`.
@@ -629,7 +630,9 @@ pub struct StoreBuyBackResponse {
 /// [`TryFrom`] therefore decides by length — 3 bytes `Simple`, 4 bytes `WithSlot`,
 /// 7 bytes `WithTarget`, otherwise a `WithName` whose `u16` length must account for
 /// exactly the rest of the body. Two letters make a name as long as a target: 7 bytes
-/// are a name if the type is that of a [`GLOBAL_CHAT`], a target for all others.
+/// are a name if the type is that of a [`GLOBAL_CHAT`], a target for all others. Three
+/// letters make one as long as looks: 8 bytes are looks if the type is that of the
+/// item for [`OTHER_LOOKS`], a name for all others.
 /// UNVERIFIED by capture — group C still has no `0x704C`/`0xB04C` line.
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum ItemUseRequest {
@@ -661,11 +664,22 @@ pub enum ItemUseRequest {
         type_id: u16,
         name: String,
     },
+    /// The item that gives the character other looks (TID `3,3,13,9`): the characterdata row
+    /// of its new model, and its volume in the low half of a byte with its height in the high
+    /// one, as the lobby makes one [F OpenVSRO, e404152d5].
+    WithLooks {
+        slot: u8,
+        type_id: u16,
+        model: u32,
+        scale: u8,
+    },
 }
 
 /// The TypeInfo word of the item that says something to all players (TID `3,3,3,5`), but for its
 /// two lowest bits, which tell the goods of the mall apart.
 const GLOBAL_CHAT: u16 = 0x29EC;
+/// The same of the item for [`ItemUseRequest::WithLooks`].
+const OTHER_LOOKS: u16 = 0x4EEC;
 
 impl ItemUseRequest {
     /// The wire slot (already `+0x0D`-biased — see the type docs).
@@ -674,7 +688,8 @@ impl ItemUseRequest {
             ItemUseRequest::Simple { slot, .. }
             | ItemUseRequest::WithTarget { slot, .. }
             | ItemUseRequest::WithSlot { slot, .. }
-            | ItemUseRequest::WithName { slot, .. } => *slot,
+            | ItemUseRequest::WithName { slot, .. }
+            | ItemUseRequest::WithLooks { slot, .. } => *slot,
         }
     }
 
@@ -684,7 +699,8 @@ impl ItemUseRequest {
             ItemUseRequest::Simple { type_id, .. }
             | ItemUseRequest::WithTarget { type_id, .. }
             | ItemUseRequest::WithSlot { type_id, .. }
-            | ItemUseRequest::WithName { type_id, .. } => *type_id,
+            | ItemUseRequest::WithName { type_id, .. }
+            | ItemUseRequest::WithLooks { type_id, .. } => *type_id,
         }
     }
 
@@ -730,6 +746,12 @@ impl TryFrom<Bytes> for ItemUseRequest {
                 type_id,
                 target: u32::from_le_bytes(value[3..7].try_into().unwrap()),
             }),
+            8 if type_id & !3 == OTHER_LOOKS => Ok(ItemUseRequest::WithLooks {
+                slot,
+                type_id,
+                model: u32::from_le_bytes(value[3..7].try_into().unwrap()),
+                scale: value[7],
+            }),
             _ => {
                 let len = u16::from_le_bytes(
                     value
@@ -766,6 +788,10 @@ impl From<ItemUseRequest> for Bytes {
             ItemUseRequest::WithName { name, .. } => {
                 buf.put_u16_le(name.len() as u16);
                 buf.extend_from_slice(name.as_bytes());
+            }
+            ItemUseRequest::WithLooks { model, scale, .. } => {
+                buf.put_u32_le(model);
+                buf.put_u8(scale);
             }
         }
         buf.freeze()
@@ -2793,6 +2819,25 @@ mod tests {
             let bytes = Bytes::from(said.clone());
             assert_eq!(ItemUseRequest::try_from(bytes).unwrap(), said);
         }
+    }
+
+    /// Three letters behind another type are still a name.
+    #[test]
+    fn other_looks_are_a_model_and_a_shape() {
+        let looks = ItemUseRequest::WithLooks {
+            slot: 15,
+            type_id: OTHER_LOOKS | 1,
+            model: 1907,
+            scale: 0x31,
+        };
+        let bytes = Bytes::from(looks.clone());
+        assert_eq!(bytes.as_ref(), &[15, 0xED, 0x4E, 0x73, 0x07, 0, 0, 0x31]);
+        assert_eq!(ItemUseRequest::try_from(bytes).unwrap(), looks);
+        let named = Bytes::from_static(b"\x0F\xEC\x09\x03\0Jan");
+        assert!(matches!(
+            ItemUseRequest::try_from(named).unwrap(),
+            ItemUseRequest::WithName { .. }
+        ));
     }
 
     /// A truncated or over-long name must not silently become a short packet —
