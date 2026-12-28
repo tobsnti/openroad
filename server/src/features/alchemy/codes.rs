@@ -22,6 +22,12 @@ pub(super) const NO_ITEM_LOADED: u16 = 0x5413;
 pub(super) const INVALID_SLOT: u16 = 0x5414;
 /// The stone is for equipment of another degree or another kind.
 pub(super) const STONE_MISMATCH: u16 = 0x5421;
+/// The item has as much of the value as a stone can give it.
+pub(super) const MAGIC_STONE_MAX: u16 = 0x5422;
+/// The item needs more of "Immortal" than it has of "Astral".
+pub(super) const ASTRAL_ABOVE_IMMORTAL: u16 = 0x5424;
+/// Only an honor item can be repaired once more.
+pub(super) const NO_HONOR_ITEM: u16 = 0x5425;
 
 /// The codes of taking apart (0xB157) and of making a stone (0xB155) [F OpenVSRO,
 /// e404152d5]. No slot is named.

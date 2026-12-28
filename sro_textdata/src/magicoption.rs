@@ -151,6 +151,11 @@ impl MagicOptionRow {
         COUNTED.into_iter().find(|(tag, _)| self.is(tag))
     }
 
+    /// Whether it does what `other` does. An item has only one of the two by its stones.
+    pub fn does_as(&self, other: &MagicOptionRow) -> bool {
+        self.tag == other.tag
+    }
+
     /// Whether `item` can have it.
     pub fn fits(&self, item: &ItemDataRow) -> bool {
         let Some((3, 1, tid3, tid4)) = item.type_ids() else {
