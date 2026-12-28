@@ -6,12 +6,14 @@
 //! the one binding (the 32 actions of `OptionSet.csv`, their defaults and what
 //! the player rebound), and one system here asks it which key each added action
 //! has. A feature names its action by the `OptionSet.csv` id and never reads a
-//! `KeyCode`; nothing fires while a text field has the focus.
+//! `KeyCode`; nothing fires while a field has the keyboard ([`FieldFocus`]).
 
 use bevy::app::{RunFixedMainLoop, RunFixedMainLoopSystems};
 use bevy::prelude::*;
 
-use crate::plugins::settings::keymap::{action, text_field_focused};
+use sro_ui::focus::FieldFocus;
+
+use crate::plugins::settings::keymap::action;
 use crate::plugins::settings::options::GameOptions;
 
 /// A KeyMap action a feature carries out.
@@ -60,7 +62,7 @@ impl KeyAppExt for App {
                 .add_systems(
                     RunFixedMainLoop,
                     press_key_actions
-                        .run_if(not(text_field_focused))
+                        .run_if(|field: FieldFocus| !field.holds_keys())
                         .in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
                 );
         }
@@ -97,6 +99,7 @@ fn press_key_actions(
 
 #[cfg(test)]
 mod tests {
+    use bevy::input_focus::tab_navigation::TabGroup;
     use bevy::input_focus::InputFocus;
     use bevy::text::EditableText;
 
@@ -177,6 +180,23 @@ mod tests {
             .insert_resource(InputFocus::from_entity(field));
         press(&mut app, KeyCode::KeyI);
         assert!(app.world().resource::<Got>().0.is_empty());
+    }
+
+    /// Nor is a key pressed inside an open modal window, such as a letter;
+    /// once it closes, the key is a shortcut again.
+    #[test]
+    fn nothing_fires_while_a_modal_window_has_the_focus() {
+        let mut app = app();
+        let window = app.world_mut().spawn(TabGroup::modal()).id();
+        let button = app.world_mut().spawn(ChildOf(window)).id();
+        app.world_mut()
+            .insert_resource(InputFocus::from_entity(button));
+        press(&mut app, KeyCode::KeyI);
+        assert!(app.world().resource::<Got>().0.is_empty());
+        // the focus still names the despawned button until Bevy clears it
+        app.world_mut().despawn(window);
+        press(&mut app, KeyCode::KeyI);
+        assert_eq!(app.world().resource::<Got>().0, [KEY_INVENTORY]);
     }
 
     /// An action that ships unbound has no key to press.
