@@ -5,7 +5,7 @@
 //! shows is made anew when it changes. The first two rows are of those who help the leader, the
 //! other five of those who learn. The leader sees a button in each row, and everybody else one in
 //! the own [F OpenVSRO, e404152d5]. An apprentice that graduates says what it thinks of the academy
-//! ([`appraisal`]).
+//! ([`appraisal`]). Some of it the client does by itself ([`newcomers`]).
 //!
 //! The string table calls an academy `TC`, a training camp, and the files an apprenticeship.
 //!
@@ -16,6 +16,7 @@
 mod appraisal;
 mod circles;
 pub mod matching;
+mod newcomers;
 pub mod points;
 pub mod questions;
 
@@ -530,6 +531,12 @@ impl Plugin for AcademyPlugin {
                 (
                     (apply_academy_window_visibility, update_academy_window).chain(),
                     circles::mark_circle,
+                    (
+                        newcomers::on_membership,
+                        newcomers::light_mark,
+                        newcomers::hint_at_window,
+                    )
+                        .chain(),
                 )
                     .run_if(in_state(SceneState::GameWorld)),
             );
