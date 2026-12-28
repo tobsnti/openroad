@@ -1,6 +1,8 @@
 pub mod gold;
 pub mod model;
 pub mod ui;
+pub mod view;
+pub mod windows;
 
 use bevy::prelude::*;
 
@@ -48,6 +50,7 @@ impl Plugin for StoragePlugin {
                 )
                     .run_if(super::hud_scenes),
             )
+            .add_systems(Update, view::refresh_shown.run_if(super::hud_scenes))
             .add_systems(
                 Update,
                 gold::keep_enter_from_throwing

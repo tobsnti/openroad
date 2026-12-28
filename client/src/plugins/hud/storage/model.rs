@@ -28,6 +28,7 @@ use packets::agent::storage::{
 };
 use packets::hexdump;
 
+use super::view::ShownItem;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::Carried;
 use crate::plugins::hud::npc_dialog::model::{NpcDialogState, OpenStorage};
@@ -89,6 +90,9 @@ pub struct StorageState {
     /// dimmed until then.
     pub synced: bool,
     pub active_page: u8,
+    /// What the cells of the page in view show, ready to show: a copy of `items` seen through the
+    /// item tables, so that the window's `bind` needs none. Only `view::refresh_shown` writes it.
+    pub cells: Vec<Option<ShownItem>>,
 }
 
 impl StorageState {
