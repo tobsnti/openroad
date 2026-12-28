@@ -171,7 +171,7 @@ struct Label {
     rank: f32,
     /// The point in the world it hangs at.
     head: Vec3,
-    /// In pixels of the viewport.
+    /// In UI pixels (`sro_ui::screen`).
     at: Vec2,
     name: String,
     color: Color,
@@ -474,6 +474,7 @@ pub fn update_nameplates(
     >,
     mut roots: Query<&mut UiTransform, With<WorldAnchorRoot>>,
     mut commands: Commands,
+    screen: sro_ui::screen::UiScreen,
 ) {
     // The World dev sandbox spawns both PlayerCamera and DebugCamera; only one
     // is active, so project with whichever is currently rendering.
@@ -483,14 +484,15 @@ pub fn update_nameplates(
     let cam_pos = cam_gt.translation();
     let viewport = camera.logical_viewport_size().unwrap_or(Vec2::ZERO);
 
-    // World head point → viewport px, or None if too far, behind the camera, or
-    // off-screen.
+    // World head point → UI px, or None if too far, behind the camera, or
+    // off-screen (checked in viewport px).
     let project = |world: Vec3| -> Option<Vec2> {
         if world.distance(cam_pos) > MAX_DISTANCE {
             return None;
         }
         let px = camera.world_to_viewport(cam_gt, world).ok()?;
-        (px.x >= 0.0 && px.x <= viewport.x && px.y >= 0.0 && px.y <= viewport.y).then_some(px)
+        (px.x >= 0.0 && px.x <= viewport.x && px.y >= 0.0 && px.y <= viewport.y)
+            .then(|| screen.ui(px))
     };
 
     // Line-of-sight test against the static world (terrain, buildings, walls).
