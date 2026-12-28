@@ -23,7 +23,7 @@ use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare, tiles};
 use crate::plugins::hud::layout::{art_of, spawn_controls, Art, LayoutEntities};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::scroll_bar::{turn_wheel, Lists};
-use crate::plugins::net::entities::{NetworkId, RemoteEntity};
+use crate::plugins::net::entities::{DisplayName, NetworkId, RemoteEntity};
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -121,6 +121,7 @@ pub(super) fn text_font(fonts: &FontAssets, s: f32) -> TextFont {
 pub(super) struct SelectedPlayer<'w, 's> {
     selected: Res<'w, SelectedEntity>,
     others: Query<'w, 's, (&'static NetworkId, &'static RemoteEntity)>,
+    names: Query<'w, 's, &'static DisplayName>,
 }
 
 impl SelectedPlayer<'_, '_> {
@@ -129,6 +130,12 @@ impl SelectedPlayer<'_, '_> {
             Ok((id, RemoteEntity::Player)) => Some(id.0),
             _ => None,
         }
+    }
+
+    pub(super) fn name(&self) -> Option<&str> {
+        self.id()?;
+        let name = self.names.get(self.selected.0?).ok()?;
+        Some(&name.0)
     }
 }
 

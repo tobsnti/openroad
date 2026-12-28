@@ -14,8 +14,8 @@
 //! This is the owning shell mail needs (`docs/re/ui/mail-letter-window.md` §8
 //! step 1) and the one `docs/re/ui/hud-guild-window.md:382` prescribes; it
 //! replaces the underbar's "community window not implemented yet" stub. The
-//! guild, the union, the friend and the letter page have a body; the war state and
-//! the blocking page stay empty containers.
+//! guild, the union, the friend, the letter and the blocking page have a body; the
+//! war state stays an empty container.
 //!
 //! `ifcommunity.txt` declares **no tab strip** for the pages. The trees the
 //! original goes by do, in `res_ui`: one for the guild and one for the community
@@ -31,7 +31,7 @@ use crate::plugins::hud::community::guild::spawn_guild_page;
 use crate::plugins::hud::community::letter::spawn_letter_page;
 use crate::plugins::hud::community::letter_guild;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState};
-use crate::plugins::hud::community::{members, rights, union};
+use crate::plugins::hud::community::{blocking, members, rights, union};
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::layout::HudLayouts;
 use crate::plugins::hud::scale::hud_scale;
@@ -53,9 +53,9 @@ const PAGE_RECT_WINDOW: (f32, f32, f32, f32) = (13.0, 61.0, 451.0, 320.0);
 
 /// The tabs: page, art and window rect. The art is that of `guild.2dt` 72 and 73
 /// and of `cumunity_friend.2dt` 72 and 74. In both files the three records 72 to 74
-/// stand 12, 89 and 165 right of the page frame's corner and 22 above it. The fourth
-/// goes on from there (**ours**).
-const TABS: [(CommunityPage, &str, (f32, f32, f32, f32)); 4] = [
+/// stand 12, 89 and 165 right of the page frame's corner and 22 above it. The last two
+/// go on from there (**ours**).
+const TABS: [(CommunityPage, &str, (f32, f32, f32, f32)); 5] = [
     (
         CommunityPage::Guild,
         "gil_info_tab",
@@ -75,6 +75,11 @@ const TABS: [(CommunityPage, &str, (f32, f32, f32, f32)); 4] = [
         CommunityPage::Letter,
         "gil_note_tab",
         (261.0, 45.0, 72.0, 24.0),
+    ),
+    (
+        CommunityPage::Blocking,
+        "gil_cut_tab",
+        (337.0, 45.0, 72.0, 24.0),
     ),
 ];
 
@@ -140,6 +145,9 @@ pub fn spawn_community_window(
     };
     let s = hud_scale();
     for file in [
+        blocking::PAGE_FILE,
+        blocking::LIST_FILE,
+        blocking::ROW_FILE,
         letter_guild::LIST_FILE,
         letter_guild::ROW_FILE,
         members::PAGE_FILE,
@@ -208,6 +216,9 @@ pub fn spawn_community_window(
                 entity.with_children(|guild| {
                     spawn_guild_page(guild, &asset_server, &fonts, &ui_strings, s);
                 });
+            }
+            if page == CommunityPage::Blocking {
+                entity.insert(blocking::BlockingHost);
             }
         }
     });
