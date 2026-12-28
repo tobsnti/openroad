@@ -157,15 +157,25 @@ fn sell(
     let good = good.ok_or(NOTHING_THERE)?;
     let paid = selling::offer(world, uid, trader, &good, quantity)?;
     market::stock_up(world, npc, good.ref_id, quantity);
+    selling::pay(world, uid, good.ref_id, quantity, paid);
     let cargo = world.cargo_mut(uid).expect("it was just looked into");
     let sold = selling::take(cargo, slot, quantity);
-    let number = selling::pay(world, uid, sold, paid);
+    let number = selling::keep(world, uid, sold, paid);
     Ok(InventoryOperationResult::SellFromPet {
         cos_unique_id: pet,
         slot,
         quantity,
         npc_unique_id: npc,
         number,
+    })
+}
+
+/// How much more than their price `quantity` pieces of `good` brought, 0 for what is no trade
+/// good.
+pub(super) fn profit(refdata: &RefData, good: u32, quantity: u16, gold: u64) -> u64 {
+    let row = refdata.item(good).filter(|_| refdata.is_trade_good(good));
+    row.map_or(0, |row| {
+        gold.saturating_sub(row.price() * u64::from(quantity))
     })
 }
 

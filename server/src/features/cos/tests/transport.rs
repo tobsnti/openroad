@@ -286,7 +286,7 @@ fn goods_count_by_their_number_and_the_level_of_the_owner() {
     assert_eq!(counts(10, 0), (0, 0));
     assert_eq!(counts(10, 1), (3, 1));
     assert_eq!(counts(10, 200), (696, 2));
-    assert_eq!(counts(20, 200), (442, 2));
+    assert_eq!(counts(20, 200), (442, 1));
     assert_eq!(counts(20, 1000), (2211, 5));
 }
 

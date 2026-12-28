@@ -9,12 +9,13 @@ use packets::agent::inventory::{InventoryMoveRequest, InventoryOperationRequest}
 use packets::agent::job::{
     job_error, Job, JobAliasRequest, JobAliasResponse, JobHistoryRequest, JobHistoryResponse,
     JobJoinRequest, JobJoinResponse, JobLeaveRequest, JobLeaveResponse, JobProgress,
-    JOB_ALIAS_CHECK, JOB_ALIAS_TAKE,
+    JobProgressUpdate, JOB_ALIAS_CHECK, JOB_ALIAS_TAKE,
 };
 use packets::agent::prelude::{CharacterPointsUpdate, MovementRequest};
 use packets::Packet;
 
-use super::{Careers, BEGINNER};
+use super::experience::gain;
+use super::{has_job, Careers, BEGINNER};
 use crate::features::combat::api::engage;
 use crate::features::testing::scene::TRADE_GOOD;
 use crate::features::testing::{
@@ -38,6 +39,12 @@ const HUNTERS_SUIT: u32 = 2170;
 const SUIT: u8 = 8;
 const TEN_SECONDS: u64 = 10 * STEPS_PER_SECOND;
 
+/// What the levels 1, 2 and 7 of a job need stands in the last column.
+const LEVELS: &str = "\
+    1\t118\t1\t0\t0\t24\t10\r\n\
+    2\t470\t1\t0\t0\t24\t20\r\n\
+    7\t9999\t5\t0\t0\t24\t30\r\n";
+
 fn refdata() -> RefData {
     let mut refdata = RefData::default();
     for (id, name) in [(TRADERS, "NPC_CH_DOCTOR"), (HUNTERS, "NPC_CH_GENARAL_SW")] {
@@ -55,6 +62,7 @@ fn refdata() -> RefData {
         let columns = [type_ids, for_all].concat();
         refdata.add_items(&row(160, &columns)).unwrap();
     }
+    refdata.add_levels(LEVELS).unwrap();
     refdata
 }
 
@@ -413,4 +421,33 @@ fn a_job_outlives_the_server_and_goes_with_the_character() {
     world.disconnect(hero);
     world.act(|world| world.erase_character(AccountId(1), &character));
     assert_eq!(world.state::<Careers>().0.iter().count(), 0);
+}
+
+/// The rest stays, even where it is enough for one more level. Nobody rises above the last
+/// level, and who has no job learns nothing.
+#[test]
+fn who_learns_enough_rises_by_one_level() {
+    let (mut world, hero, kiro) = town();
+    let [thief, idle] = [hero, kiro].map(|session| world.uid(session).unwrap());
+    let mut after = |level, experience, amount| {
+        world.act(|world| {
+            let before = JobProgress { level, experience };
+            has_job(world, thief, Job::Thief, before);
+            gain(world, thief, amount);
+        });
+        frames(&mut world, hero)
+    };
+    let told = |level, experience| {
+        vec![wire(JobProgressUpdate {
+            job: Job::Thief as u8,
+            progress: JobProgress { level, experience },
+        })]
+    };
+    assert_eq!(after(1, 3, 6), told(1, 9));
+    assert_eq!(after(1, 3, 7), told(2, 0));
+    assert_eq!(after(1, 3, 100), told(2, 93));
+    assert_eq!(after(7, 29, 5), told(7, 34));
+
+    world.act(|world| gain(world, idle, 100));
+    assert!(frames(&mut world, kiro).is_empty());
 }

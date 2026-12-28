@@ -80,9 +80,10 @@ fn sell(
     let held = in_slot(&c.bag, slot).ok_or(NOTHING_THERE)?;
     let paid = offer(world, uid, store, &held, quantity)?;
     market::stock_up(world, npc, held.ref_id, quantity);
+    pay(world, uid, held.ref_id, quantity, paid);
     let c = &mut world.player_mut(uid).expect("found above").character;
     let item = take(&mut c.bag, slot, quantity);
-    let number = pay(world, uid, item, paid);
+    let number = keep(world, uid, item, paid);
     world.items_changed(uid, item.ref_id, -i32::from(quantity));
     Ok(InventoryOperationResult::sell(slot, quantity, npc, number))
 }
@@ -122,13 +123,21 @@ pub(super) fn take(items: &mut Vec<Item>, slot: u8, quantity: u16) -> Item {
     }
 }
 
-/// The character `uid` gets the gold for `item`, and can buy it back from now on if the
-/// item is not sold for good. Its number in the list of what the character can.
-pub(super) fn pay(world: &mut World, uid: u32, item: Item, paid: u64) -> u8 {
+/// The character `uid` gets the gold for `quantity` of the item `ref_id`, which it still has.
+pub(super) fn pay(world: &mut World, uid: u32, ref_id: u32, quantity: u16, paid: u64) {
     let c = &mut world.player_mut(uid).expect("it sells something").character;
     c.gold += paid;
-    let id = c.id;
     tell_gold(world, uid, 0);
+    let profit = trade::profit(world.refdata(), ref_id, quantity, paid);
+    if profit > 0 {
+        world.profited(uid, profit);
+    }
+}
+
+/// The character `uid` can buy `item` back for what was `paid` from now on, if the item is not
+/// sold for good. Its number in the list of what the character can.
+pub(super) fn keep(world: &mut World, uid: u32, item: Item, paid: u64) -> u8 {
+    let id = character(world, uid).id;
     let row = world.refdata().item(item.ref_id);
     if !row.is_some_and(|row| row.can_be_bought_back()) {
         return BUYBACK_SLOT_NONE;

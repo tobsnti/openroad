@@ -64,6 +64,7 @@ pub struct Registrar {
     deaths: Vec<Hook>,
     earns: Vec<fn(&mut World, u32, u32)>,
     regains: Vec<fn(&mut World, u32, u32)>,
+    profits: Vec<fn(&mut World, u32, u64)>,
     zones: Vec<fn(&mut World, u32, &str)>,
     drops: Vec<Drops>,
     wants: Vec<Wants>,
@@ -139,9 +140,10 @@ pub struct Cargo<'a> {
 }
 
 impl Cargo<'_> {
-    /// 0 without trade goods, and up to 5 the more they are [F OpenVSRO, e404152d5].
+    /// 0 without trade goods, and up to 5 the more they are [F OpenVSRO, e404152d5], at the
+    /// steps of the original's data [V Shard, _RefShardContentConfig.Value].
     pub(crate) fn stage(&self) -> u8 {
-        const ABOVE: [u32; 5] = [0, 408, 918, 1428, 2142];
+        const ABOVE: [u32; 5] = [0, 510, 918, 1428, 2142];
         ABOVE.map(|below| u8::from(self.scale > below)).iter().sum()
     }
 }
@@ -446,6 +448,13 @@ impl Registrar {
     /// EXP it gets back of what the death took. Who sees it was told that it lives.
     pub fn on_regain(&mut self, hook: fn(&mut World, uid: u32, exp: u32)) {
         self.regains.push(hook);
+    }
+
+    /// Calls `hook` with the unique id of a character that sells trade goods for more than
+    /// they cost, and with how much more. It has the gold by then, and the goods still lie
+    /// where they were.
+    pub fn on_profit(&mut self, hook: fn(&mut World, uid: u32, gold: u64)) {
+        self.profits.push(hook);
     }
 
     /// Calls `hook` with the unique id of a character that walked into a zone,
@@ -823,6 +832,14 @@ impl World {
     pub(crate) fn regained(&mut self, uid: u32, exp: u32) {
         for hook in &self.registrar().regains {
             hook(self, uid, exp);
+        }
+    }
+
+    /// Tells the modules that the character `uid` earns `gold` with the trade goods it sells
+    /// ([`Registrar::on_profit`]).
+    pub(crate) fn profited(&mut self, uid: u32, gold: u64) {
+        for hook in &self.registrar().profits {
+            hook(self, uid, gold);
         }
     }
 
