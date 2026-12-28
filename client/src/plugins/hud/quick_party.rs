@@ -61,10 +61,13 @@ use crate::plugins::hud::party::model::{
     member_vitals, quick_party_rows, we_lead, QUICK_PARTY_ROWS,
 };
 use crate::plugins::hud::scale::hud_scale;
-use crate::plugins::net::entities::{DisplayName, EntityVitals, RemoteEntity};
+use crate::plugins::net::entities::{DisplayName, EntityAilments, EntityVitals, RemoteEntity};
 use crate::plugins::net::party::{PartyAction, PartyRoster};
+use crate::plugins::options_game::toggle_on;
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::text_field_focused;
+use crate::plugins::settings::options::GameOptions;
+use crate::plugins::skills::status::ActiveBuffs;
 use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -119,6 +122,15 @@ const CAUTION: Flipbook = Flipbook {
     sheet: (256.0, 64.0),
 };
 
+// --- What a member wears ----------------------------------------------------
+
+/// `QuickPartyViewBuffStatusCheckbox` of the options (`SROptionSet` id 2009). It is on when
+/// shipped [F OpenVSRO, e404152d5: CIFOption_Game::ResetDefaults].
+const BUFFS_OPTION: u16 = 2009;
+/// Icons in a row. A slot holds one row of buffs and one of ailments
+/// [F OpenVSRO, e404152d5: CIFQuickPartySlot::ShowBuffs].
+const EFFECT_COLUMNS: usize = 6;
+
 // --- State ------------------------------------------------------------------
 
 /// The board's own state. Deliberately **not** persisted: `GDR_QUICKPARTYBOARD`
@@ -170,6 +182,10 @@ struct SlotView {
     far_away: bool,
     low_hp: bool,
     low_mp: bool,
+    /// The icons of the skill buffs and of the ailments of a member in sight, none out of
+    /// sight or with the switch off.
+    buffs: Vec<String>,
+    ailments: Vec<String>,
 }
 
 #[derive(Resource, Default)]
@@ -382,16 +398,26 @@ pub fn cleanup_quick_party_board(
 /// Resolve the roster into one view per slot.
 ///
 /// The board shows exactly what vanilla's slot template declares: portrait,
-/// status tint, race mark, crown, name and the two bars. It carries **no level
-/// and no guild** — there is no control for either in the 11-block template,
-/// and at 122x40 with the name row 12 px tall there is nowhere to put them that
-/// does not cover something. The roster page (P) is where those live.
+/// status tint, race mark, crown, name, the two bars and the buff viewer. It
+/// carries **no level and no guild** — there is no control for either in the
+/// 11-block template, and at 122x40 with the name row 12 px tall there is
+/// nowhere to put them that does not cover something. The roster page (P) is
+/// where those live.
 pub fn compute_quick_party_views(
     roster: Option<Res<PartyRoster>>,
     config: Res<ClientConfig>,
+    options: Res<GameOptions>,
     tables: Res<Tables>,
     local: Query<&DisplayName, With<Player>>,
-    nearby: Query<(&DisplayName, Option<&EntityVitals>), (With<RemoteEntity>, Without<Player>)>,
+    nearby: Query<
+        (
+            &DisplayName,
+            Option<&EntityVitals>,
+            Option<&ActiveBuffs>,
+            Option<&EntityAilments>,
+        ),
+        (With<RemoteEntity>, Without<Player>),
+    >,
     mut views: ResMut<QuickPartyViews>,
 ) {
     let char_data = &tables.character_data;
@@ -402,6 +428,7 @@ pub fn compute_quick_party_views(
     let settings = &config.hud.party;
     let caution = config.hud.low_vitals_caution_percent as f32 / 100.0;
     let local_name = local.single().ok().map(|name| name.0.as_str());
+    let shows_effects = toggle_on(&options, BUFFS_OPTION);
 
     // Index the spawned entities by name once. The lookup below used to scan
     // every `RemoteEntity`'s `DisplayName` with string equality *per member*, so
@@ -409,9 +436,16 @@ pub fn compute_quick_party_views(
     // every frame — this system has no needs-refresh gate because the smooth HP
     // bars have to stay live, which makes the inner loop's shape the thing that
     // matters.
-    let spawned_by_name: HashMap<&str, Option<&EntityVitals>> = nearby
+    let spawned_by_name: HashMap<&str, Seen<'_>> = nearby
         .iter()
-        .map(|(display, vitals)| (display.0.as_str(), vitals))
+        .map(|(display, vitals, buffs, ailments)| {
+            let seen = Seen {
+                vitals,
+                buffs,
+                ailments,
+            };
+            (display.0.as_str(), seen)
+        })
         .collect();
 
     views.0 = quick_party_rows(&roster, local_name)
@@ -425,11 +459,15 @@ pub fn compute_quick_party_views(
                 // minimap's party signs already use.
                 let spawned = spawned_by_name.get(name.as_str()).copied();
                 let precise_hp = spawned
-                    .flatten()
+                    .and_then(|seen| seen.vitals)
                     .map(|vitals| vitals.fill())
                     .filter(|_| settings.smooth_vitals);
                 let (hp, mp) = member_vitals(member, precise_hp, settings.smooth_vitals);
                 let row_char = member.model_id.and_then(|id| char_data.get(&(id as i32)));
+                let (buffs, ailments) = spawned
+                    .filter(|_| shows_effects)
+                    .map(|seen| effect_icons(seen.buffs, seen.ailments))
+                    .unwrap_or_default();
                 SlotView {
                     member_id: member.member_id,
                     crown: member.member_id.is_some_and(|id| roster.is_leader(id)),
@@ -448,10 +486,44 @@ pub fn compute_quick_party_views(
                     },
                     european: row_char.is_some_and(|row| row.code_name().starts_with("CHAR_EU")),
                     name,
+                    buffs,
+                    ailments,
                 }
             })
         })
         .collect();
+}
+
+/// What a spawned entity tells about the member of its name.
+#[derive(Clone, Copy)]
+struct Seen<'a> {
+    vitals: Option<&'a EntityVitals>,
+    buffs: Option<&'a ActiveBuffs>,
+    ailments: Option<&'a EntityAilments>,
+}
+
+/// What a character wears, as the icons of the two rows of the original's buff viewer: the
+/// skill buffs in the order the entity holds them, and the ailments the server reports,
+/// lowest bit first [F OpenVSRO, e404152d5: CIFQuickPartySlot::ShowBuffs]. The icons are
+/// those of the player's own board of effects, so a buff without one is left out. A row
+/// holds [`EFFECT_COLUMNS`].
+fn effect_icons(
+    buffs: Option<&ActiveBuffs>,
+    ailments: Option<&EntityAilments>,
+) -> (Vec<String>, Vec<String>) {
+    let buffs: Vec<String> = buffs
+        .into_iter()
+        .flat_map(|active| active.0.iter())
+        .filter_map(|buff| buff.icon.clone())
+        .take(EFFECT_COLUMNS)
+        .collect();
+    let ailments: Vec<String> = ailments
+        .into_iter()
+        .flat_map(|ailing| ailing.0.ailments())
+        .map(|ailment| ailment.icon_path())
+        .take(EFFECT_COLUMNS)
+        .collect();
+    (buffs, ailments)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -788,6 +860,9 @@ impl Plugin for QuickPartyPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::skills::status::BuffInstance;
+    use packets::agent::party::PartyMemberCore;
+    use packets::agent::prelude::{Ailment, BadStatus};
 
     /// Same headless guard the roster page carries, for the same reason: this
     /// painter holds six `&mut Visibility` queries, and Bevy proves them
@@ -890,5 +965,90 @@ mod tests {
     #[test]
     fn the_status_overlay_sits_on_the_portrait() {
         assert_eq!(Q_STATUS, Q_PORTRAIT);
+    }
+
+    fn a_buff(icon: Option<String>) -> BuffInstance {
+        BuffInstance {
+            codename: String::new(),
+            timer: Timer::default(),
+            loop_effects: Vec::new(),
+            icon,
+            instance_id: None,
+            skill_id: None,
+            partner: None,
+        }
+    }
+
+    /// The buffs keep the order the entity holds them in, one without an icon is left out,
+    /// and a row stops at six. The ailments follow their bits, lowest first.
+    #[test]
+    fn a_character_wears_six_buffs_and_six_ailments_at_most() {
+        let held = (0..8).map(|n| a_buff((n != 1).then(|| format!("buff{n}"))));
+        let buffs = ActiveBuffs(held.collect());
+        let ailing = EntityAilments(BadStatus(Ailment::Stun.bit() | Ailment::Burn.bit()));
+        let (shown, ailments) = effect_icons(Some(&buffs), Some(&ailing));
+        assert_eq!(
+            shown,
+            ["buff0", "buff2", "buff3", "buff4", "buff5", "buff6"]
+        );
+        assert_eq!(
+            ailments,
+            [Ailment::Burn.icon_path(), Ailment::Stun.icon_path()]
+        );
+
+        let ailing = EntityAilments(BadStatus(0xFF));
+        let (_, ailments) = effect_icons(None, Some(&ailing));
+        assert_eq!(ailments.len(), EFFECT_COLUMNS);
+        assert_eq!(ailments[0], Ailment::Freezing.icon_path());
+        assert_eq!(effect_icons(None, None), (vec![], vec![]));
+    }
+
+    /// The party of Me, Anna and Bert, with Anna in sight under a buff and a burn.
+    fn party_world() -> World {
+        let mut world = World::new();
+        let config = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../config.example");
+        let config = ClientConfig::from_file(config.to_str().expect("the example path is utf-8"));
+        world.insert_resource(config.expect("config.example.yaml matches ClientConfig"));
+        world.init_resource::<GameOptions>();
+        world.init_resource::<Tables>();
+        world.init_resource::<QuickPartyViews>();
+        let members = ["Me", "Anna", "Bert"].map(|name| PartyMemberCore {
+            name: Some(name.to_string()),
+            ..default()
+        });
+        world.insert_resource(PartyRoster {
+            members: members.into(),
+            ..default()
+        });
+        world.spawn((Player, DisplayName("Me".to_string())));
+        world.spawn((
+            RemoteEntity::Player,
+            DisplayName("Anna".to_string()),
+            ActiveBuffs(vec![a_buff(Some("buff".to_string()))]),
+            EntityAilments(BadStatus(Ailment::Burn.bit())),
+        ));
+        world
+    }
+
+    /// A member shows what he wears when he is in sight and the switch of the options is on.
+    #[test]
+    fn a_member_in_sight_shows_what_he_wears_unless_the_switch_is_off() {
+        let worn = |world: &mut World| {
+            world
+                .run_system_cached(compute_quick_party_views)
+                .expect("it runs");
+            let views = &world.resource::<QuickPartyViews>().0;
+            let worn = views.iter().flatten();
+            let worn = worn.map(|view| (view.name.clone(), view.buffs.len(), view.ailments.len()));
+            worn.collect::<Vec<_>>()
+        };
+        let mut world = party_world();
+        let both = [("Anna".to_string(), 1, 1), ("Bert".to_string(), 0, 0)];
+        assert_eq!(worn(&mut world), both);
+
+        let mut options = world.resource_mut::<GameOptions>();
+        options.gameplay.toggles.insert(BUFFS_OPTION, false);
+        let none = [("Anna".to_string(), 0, 0), ("Bert".to_string(), 0, 0)];
+        assert_eq!(worn(&mut world), none);
     }
 }
