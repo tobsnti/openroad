@@ -78,6 +78,11 @@ impl Cos {
             .map(|hgp| (hgp as f32 / HGP_FULL as f32).clamp(0.0, 1.0))
     }
 
+    /// Hungry enough to be weak: `UIIT_MSG_COSPETERR_HGP_30LOW`.
+    pub fn is_weak(&self) -> bool {
+        self.hgp.is_some_and(|hgp| hgp <= HGP_FULL / 10 * 3)
+    }
+
     /// The pet's own name, which only the two named kinds carry.
     ///
     /// An unnamed pet sends a **zero-length string**, not an absent field
