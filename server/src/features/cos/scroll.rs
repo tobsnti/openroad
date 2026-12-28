@@ -5,7 +5,6 @@ use packets::region::is_dungeon;
 
 use super::{first_of, transport};
 use crate::features::combat::api as combat;
-use crate::features::login::api::counts_down;
 use crate::features::movement::api::{motion, mount, Motion};
 use crate::features::travel::api::scroll_holds;
 use crate::outfit::worn_suit;
@@ -26,11 +25,11 @@ const IN_A_DUNGEON: u16 = 0x1879;
 const HAS_ONE: u16 = 0x185C;
 const NO_TRADER_OR_THIEF: u16 = 0x1849;
 const FIGHTS: u16 = 0x1878;
+const MURDERER: u16 = 0x1876;
 
 /// Whether the scroll `ref_id` calls a mount or a transport for the character `uid` now.
 /// The questions stand in the original's order. What counts is the level the scroll
-/// asks for, not the mount's own [F OpenVSRO, 3fd41c714]. One of its refusals is
-/// missing: to a murderer (0x1876), which this server does not know.
+/// asks for, not the mount's own [F OpenVSRO, 3fd41c714].
 pub(super) fn may_call(world: &World, uid: u32, ref_id: u32) -> Result<(), u16> {
     let player = world.player(uid).expect("who uses an item is a player");
     let (level, at) = (player.character.level, player.character.position);
@@ -47,7 +46,7 @@ pub(super) fn may_call(world: &World, uid: u32, ref_id: u32) -> Result<(), u16> 
     let off_the_battlefield = !world.refdata().is_battlefield(at.region);
     first_of([
         (too_low, LEVEL_TOO_LOW),
-        (counts_down(world, uid), LOGS_OUT),
+        (world.logs_out(uid), LOGS_OUT),
         (scroll_holds(world, uid), TELEPORTS),
         (sits || model.is_none(), NOT_NOW),
         (
@@ -58,6 +57,7 @@ pub(super) fn may_call(world: &World, uid: u32, ref_id: u32) -> Result<(), u16> 
         (combat::casts(world, uid), NOT_NOW),
         (has_one, HAS_ONE),
         (is_transport && !may_trade, NO_TRADER_OR_THIEF),
+        (!is_transport && world.is_murderer(uid), MURDERER),
         (combat::fights(world, uid), FIGHTS),
     ])
 }

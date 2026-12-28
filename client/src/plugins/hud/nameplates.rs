@@ -32,10 +32,12 @@ use crate::plugins::camera::PlayerCamera;
 use crate::plugins::config::nameplates::NameplateColors;
 use crate::plugins::cos::CosOwner;
 use crate::plugins::cursor::interactions::entity_select::{HoveredEntity, SelectedEntity};
+use crate::plugins::foes::{Foes, Standing};
 use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::head::Head;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::world_anchor::{move_ui_node, spawn_world_anchor_root, WorldAnchorRoot};
+use crate::plugins::murder::Marked;
 use crate::plugins::net::entities::{
     DisplayName, DropRarity, RemoteEntity, SealDrop, UniqueMonster,
 };
@@ -44,6 +46,7 @@ use crate::plugins::net::stall::StallOwner;
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_VIEW_DROP_ITEM;
 use crate::plugins::settings::options::GameOptions;
+use packets::agent::murder::Mark;
 use packets::agent::spawn_reader::GuildTag;
 
 /// Pooled nameplate nodes: this many labels are on screen at once, see
@@ -204,12 +207,13 @@ fn plate_toggle(kind: RemoteEntity) -> Option<u16> {
 /// Resources [`update_nameplates`] reads, bundled into one `SystemParam`: as
 /// loose arguments they would exceed Bevy's 16.
 #[derive(SystemParam)]
-pub struct NameplateInput<'w> {
+pub struct NameplateInput<'w, 's> {
     keys: Res<'w, ButtonInput<KeyCode>>,
     chat: Res<'w, ChatState>,
     config: Res<'w, crate::plugins::config::ClientConfig>,
     time: Res<'w, Time>,
     roster: Res<'w, GuildRoster>,
+    foes: Foes<'w, 's>,
 }
 
 /// The texts of a plate besides the name. The filters keep them apart from the
@@ -283,7 +287,8 @@ fn drop_item_names_held(
 }
 
 /// The guild over a head, `[Guild]` or `[Guild * Nickname]`, and its colour, which says
-/// whether it is that of the player or one of its union [F OpenVSRO, e404152d5].
+/// whether it is that of the player, one of its union or an enemy
+/// [F OpenVSRO, e404152d5].
 fn guild_line(tag: &GuildTag, roster: &GuildRoster, colors: &NameplateColors) -> (String, Color) {
     let line = match tag.granted_nick.as_str() {
         "" => format!("[{}]", tag.name),
@@ -295,6 +300,8 @@ fn guild_line(tag: &GuildTag, roster: &GuildRoster, colors: &NameplateColors) ->
         colors.own_guild
     } else if allies.any(|guild| guild.name == tag.name) {
         colors.allied_guild
+    } else if roster.is_enemy(&tag.name) {
+        colors.enemy_guild
     } else {
         colors.guild
     };
@@ -334,6 +341,7 @@ fn label_color(
     colors: &NameplateColors,
     kind: RemoteEntity,
     unique: bool,
+    standing: Standing,
     drop: Option<&DropRarity>,
     seal: bool,
 ) -> Color {
@@ -341,10 +349,22 @@ fn label_color(
         RemoteEntity::Monster if unique => colors.unique_monster,
         RemoteEntity::Monster => colors.monster,
         RemoteEntity::Npc => colors.npc,
-        RemoteEntity::Player => colors.player,
+        RemoteEntity::Player => match standing {
+            Standing::Foe => colors.enemy,
+            Standing::Outlaw(mark) => mark_color(colors, mark),
+            Standing::Friend | Standing::Stranger => colors.player,
+        },
         RemoteEntity::Item if seal => colors.item_rare,
         RemoteEntity::Item if drop.is_some_and(DropRarity::has_options) => colors.item_magic,
         RemoteEntity::Item => colors.item,
+    }
+}
+
+/// The colour of who struck or killed somebody that did nothing [F OpenVSRO, e404152d5].
+fn mark_color(colors: &NameplateColors, mark: Mark) -> Color {
+    match mark {
+        Mark::Murderer => colors.enemy,
+        Mark::Assaulter | Mark::None => colors.assaulter,
     }
 }
 
@@ -454,7 +474,16 @@ pub fn update_nameplates(
         Option<&DropRarity>,
         Has<SealDrop>,
     )>,
-    local: Query<(Entity, Head, &DisplayName, Option<&StallOwner>), With<Player>>,
+    local: Query<
+        (
+            Entity,
+            Head,
+            &DisplayName,
+            Option<&StallOwner>,
+            Option<&Marked>,
+        ),
+        With<Player>,
+    >,
     // The mount the local player is sitting on, so it can be skipped below.
     rider: Query<&crate::plugins::cos::RiderOf, With<Player>>,
     mut lines: NameplateLines,
@@ -594,20 +623,21 @@ pub fn update_nameplates(
         } else {
             default()
         };
+        let standing = input.foes.standing(entity);
         labels.push(Label {
             entity,
             rank: rank(entity, world),
             head: world,
             at,
             name,
-            color: label_color(&colors, *kind, unique, drop, seal),
+            color: label_color(&colors, *kind, unique, standing, drop, seal),
             underlined: underlined(entity),
             below,
             above,
         });
     }
     // our own character's plate (never a hover target)
-    if let Ok((entity, head, name, stall)) = local.single() {
+    if let Ok((entity, head, name, stall, marked)) = local.single() {
         let above = lines_above(input.roster.tag(&name.0).as_ref(), stall);
         let name = if toggle_on(&options, OPT_OWN_NAME) {
             name.0.clone()
@@ -623,7 +653,7 @@ pub fn update_nameplates(
                 head: world,
                 at,
                 name,
-                color: colors.local_player,
+                color: marked.map_or(colors.local_player, |marked| mark_color(&colors, marked.0)),
                 underlined: false,
                 below: String::new(),
                 above,
@@ -754,6 +784,7 @@ mod tests {
     use crate::plugins::hud::community::guild::test::record;
     use crate::plugins::hud::window_smoke::hud_app;
     use crate::plugins::net::guild::union::tests::guild;
+    use crate::plugins::net::guild::war::War;
 
     /// The HUD with a camera that looks along -z, 50 ms a frame.
     fn app() -> App {
@@ -1061,6 +1092,11 @@ mod tests {
             master_guild: 7,
             guilds: vec![guild(7, "Roadmen", 3), guild(8, "Dawn", 2)],
         });
+        let wolves = War {
+            enemy: "Wolves".into(),
+            ..default()
+        };
+        roster.wars.insert(1, wolves);
         for (roster, name, nickname, line, color) in [
             (&GuildRoster::default(), "Dawn", "", "[Dawn]", colors.guild),
             (&roster, "Roadmen", "", "[Roadmen]", colors.own_guild),
@@ -1071,6 +1107,7 @@ mod tests {
                 "[Dawn * Smith]",
                 colors.allied_guild,
             ),
+            (&roster, "Wolves", "", "[Wolves]", colors.enemy_guild),
             (&roster, "Dusk", "", "[Dusk]", colors.guild),
         ] {
             let tag = GuildTag {
@@ -1079,6 +1116,21 @@ mod tests {
             };
             let shown = guild_line(&tag, roster, &colors);
             assert_eq!(shown, (line.to_string(), color));
+        }
+    }
+
+    #[test]
+    fn a_name_says_what_its_bearer_is_to_the_player() {
+        let colors = NameplateColors::default();
+        let [assaulter, murderer] = [Mark::Assaulter, Mark::Murderer].map(Standing::Outlaw);
+        for (standing, color) in [
+            (Standing::Stranger, colors.player),
+            (Standing::Foe, colors.enemy),
+            (assaulter, colors.assaulter),
+            (murderer, colors.enemy),
+        ] {
+            let shown = label_color(&colors, RemoteEntity::Player, false, standing, None, false);
+            assert_eq!(shown, color, "{standing:?}");
         }
     }
 

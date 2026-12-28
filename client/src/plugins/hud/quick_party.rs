@@ -54,13 +54,13 @@ use crate::plugins::hud::context_menu::{
     ContextMenuRow,
 };
 use crate::plugins::hud::flipbook::Flipbook;
-use crate::plugins::hud::game_window::abs_node;
+use crate::plugins::hud::game_window::{abs_node, text_line};
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::party::model::{
     member_vitals, quick_party_rows, we_lead, QUICK_PARTY_ROWS,
 };
-use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::net::entities::{DisplayName, EntityVitals, RemoteEntity};
 use crate::plugins::net::party::{PartyAction, PartyRoster};
 use crate::plugins::player::Player;
@@ -298,15 +298,9 @@ fn spawn_slot_children(
     ));
     slot.spawn((
         QuickName(row),
-        Text::new(""),
-        TextFont {
-            font: fonts.two.clone().into(),
-            font_size: FontSize::Px(text_px(8.0, s)),
-            ..default()
-        },
+        Text::default(),
         TextColor(Color::WHITE),
-        abs_node(Q_NAME, s),
-        Pickable::IGNORE,
+        text_line(fonts, 0, Justify::Left, Q_NAME),
     ));
 
     for (marker_hp, rect, art) in [

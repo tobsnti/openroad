@@ -10,7 +10,7 @@ use bevy::asset::Asset;
 #[cfg(feature = "bevy")]
 use bevy::prelude::TypePath;
 use std::collections::HashMap;
-use std::ops::Deref;
+use std::ops::{Deref, RangeInclusive};
 
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use packets::agent::consignment::consignment_terms::{Terms, COMMON};
@@ -150,6 +150,9 @@ pub struct ItemDataRow {
 
 /// The column of `ItemDataRow::stats[0]`.
 const FIRST_STAT_COLUMN: usize = 63;
+
+/// The kinds of a requirement that are the level of a trader, a thief and a hunter.
+const JOB_KINDS: RangeInclusive<u32> = 2..=4;
 
 /// A text column trimmed, `None` when empty or the `xxx` / `0` placeholder.
 fn authored(value: &str) -> Option<&str> {
@@ -408,10 +411,24 @@ impl ItemDataRow {
             .filter(|level| *level > 0)
     }
 
-    /// What wearing the item takes: pairs of a kind and the least level of it.
-    /// Kind 1 is the character's level, 0x201 to 0x206 are the ids of the
-    /// European masteries, and 2 to 4 stand on job suits only.
+    /// What wearing the item takes of anybody: pairs of a kind and the least
+    /// level of it. Kind 1 is the character's level, and 0x201 to 0x206 are the
+    /// ids of the European masteries. What a suit takes besides is
+    /// [`Self::job_level`].
     pub fn requirements(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
+        let pairs = self.requirement_pairs();
+        pairs.filter(|(kind, _)| !JOB_KINDS.contains(kind))
+    }
+
+    /// The least level of its job that a suit takes, behind whose suit it is as
+    /// in [`Self::suit`] [F OpenVSRO, e404152d5]. Nothing else takes one.
+    pub fn job_level(&self) -> Option<(u8, u32)> {
+        let mut pairs = self.requirement_pairs();
+        let (kind, level) = pairs.find(|(kind, _)| JOB_KINDS.contains(kind))?;
+        Some((kind as u8 - 1, level))
+    }
+
+    fn requirement_pairs(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
         self.requirements.chunks_exact(2).filter_map(|pair| {
             let kind = u32::try_from(pair[0]).ok().filter(|kind| *kind > 0)?;
             Some((kind, u32::try_from(pair[1]).ok()?))
@@ -867,6 +884,22 @@ mod test {
             parse_row(fields).decay_time_ms()
         };
         assert_eq!((decay("180000"), decay("0")), (Some(180000), None));
+    }
+
+    /// The first two pairs of `ITEM_EU_M_TRADE_THIEF_03`, for level 40 and thieves of level 3,
+    /// and of a sword for a wizard of level 20.
+    #[test]
+    fn a_suit_takes_a_level_of_its_job_besides() {
+        let of = |pairs: [i32; 4]| {
+            let mut fields = zeros();
+            for (field, value) in fields[32..36].iter_mut().zip(pairs) {
+                *field = value.to_string();
+            }
+            let row = parse_row(fields);
+            (row.requirements().collect::<Vec<_>>(), row.job_level())
+        };
+        assert_eq!(of([1, 40, 3, 3]), (vec![(1, 40)], Some((2, 3))));
+        assert_eq!(of([1, 20, 0x202, 20]), (vec![(1, 20), (0x202, 20)], None));
     }
 
     #[test]

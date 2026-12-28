@@ -81,10 +81,8 @@ fn invite(
 /// The question of `kind` that the character `asker` asks.
 fn petition(kind: u8, asker: u32, setup: u8) -> InvitePetition {
     InvitePetition {
-        petition: kind,
-        unique_id: asker,
         setup: Some(setup),
-        academy_text: None,
+        ..InvitePetition::new(kind, asker)
     }
 }
 

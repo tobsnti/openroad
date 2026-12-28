@@ -13,6 +13,7 @@
 
 mod bag;
 mod battle;
+mod border;
 mod cure;
 mod fetch;
 mod follow;
@@ -41,6 +42,7 @@ use crate::world::{Reason, SessionId, World};
 pub(crate) fn register(r: &mut Registrar) {
     bag::register(r);
     battle::register(r);
+    border::register(r);
     cure::register(r);
     follow::register(r);
     growth::register(r);

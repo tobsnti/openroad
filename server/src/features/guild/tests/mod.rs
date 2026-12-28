@@ -2,15 +2,19 @@
 //! clients send and get.
 
 mod founding;
+mod history;
 mod letters;
 mod master;
 mod members;
+mod nickname;
 mod notice;
 mod points;
 mod presence;
 mod storage;
 mod stored;
 mod union;
+mod war;
+mod war_fight;
 
 use bytes::Bytes;
 use packets::agent::guild::{
@@ -22,7 +26,8 @@ use crate::features::guild::roster;
 use crate::features::testing::client::{
     answer, chat, drop_frames, erase, gold, refusal, say, select, text,
 };
-use crate::features::testing::{self, character, npc_row, on_store, send, shard};
+use crate::features::testing::fight::arena;
+use crate::features::testing::{self, character, npc_row, on_store, send, shard, REGION};
 use crate::refdata::RefData;
 use crate::store::Character;
 use crate::world::{SessionId, World};
@@ -30,8 +35,14 @@ use crate::world::{SessionId, World};
 /// The general of Jangan, who is there for guilds, by the characters.
 const NPCPOS: &str = "2021\t25000\t990.0\t0.0\t1419.0\r\n";
 
+/// The first six columns of `leveldata.txt:20`.
+const OF_20: &str = "20\t282000\t53\t0\t0\t470";
+
+/// With the sword of [`arena`], and characters may fight where the general stands.
 fn refdata() -> RefData {
-    let mut refdata = RefData::default();
+    let mut refdata = arena("");
+    refdata.add_regions(&format!("{REGION}\t0\t0\tx\tx\t1\t1\t-1\n"));
+    refdata.add_levels(OF_20).unwrap();
     refdata
         .add_characters(&npc_row(2021, "NPC_CH_GENARAL_SP"))
         .unwrap();
@@ -131,9 +142,9 @@ fn restart(mut world: World) -> World {
 fn told(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
     let mut frames = testing::frames(world, session);
     let ours = [
-        0x304E, 0x3080, 0x30FF, 0x3100, 0x3101, 0x3102, 0x34B3, 0x34B4, 0x38F5, 0xB0F0, 0xB0F1,
-        0xB0F2, 0xB0F3, 0xB0F4, 0xB0F8, 0xB0F9, 0xB0FA, 0xB0FB, 0xB0FC, 0xB0FD, 0xB103, 0xB104,
-        0xB258,
+        0x304E, 0x3080, 0x30EF, 0x30FF, 0x3100, 0x3101, 0x3102, 0x3109, 0x3256, 0x34B3, 0x34B4,
+        0x38F5, 0xB0F0, 0xB0F1, 0xB0F2, 0xB0F3, 0xB0F4, 0xB0F8, 0xB0F9, 0xB0FA, 0xB0FB, 0xB0FC,
+        0xB0FD, 0xB103, 0xB104, 0xB110, 0xB112, 0xB113, 0xB114, 0xB256, 0xB258, 0xB501,
     ];
     frames.retain(|(opcode, _)| ours.contains(opcode));
     frames

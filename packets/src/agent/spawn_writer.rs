@@ -181,7 +181,7 @@ fn record(w: &mut Writer, e: &SpawnedEntity, resolver: &impl RefResolver) -> Opt
             w.mask(mask.as_ref(), resolver)?;
             w.character_head(e)?;
             w.string(e.name.as_deref()?);
-            w.bytes(&[bytes.job, bytes.job_level, bytes.after_job]);
+            w.bytes(&[bytes.job, bytes.job_level, bytes.mark]);
             // The riding byte announces the mount's id, as the interaction's
             // flags announce its parts.
             w.u8(*riding);
