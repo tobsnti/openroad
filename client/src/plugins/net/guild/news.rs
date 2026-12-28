@@ -1,18 +1,7 @@
-//! What the player reads of its guild, where the original tells it: as a line,
-//! as a notice over the world, or as both [F OpenVSRO, e404152d5].
-
-use bevy::ecs::system::SystemParam;
-use bevy::prelude::*;
+//! What the player reads of its guild [F OpenVSRO, e404152d5].
 
 use crate::plugins::error_text::Shown;
-use crate::plugins::hud::system_message::model::{format_template, SystemMessageLog};
-use crate::plugins::hud::toast::{ShowToast, ToastKind};
-use crate::plugins::textdata::Tables;
-
-/// A row of the player's `textuisystem.txt`: where it is shown, its key, and
-/// the English text for where no textdata is loaded.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Row(Shown, &'static str, &'static str);
+use crate::plugins::net::news::Row;
 
 pub const FOUNDED: Row = Row(
     Shown::Both,
@@ -106,34 +95,3 @@ pub const DISSOLVED: Row = Row(
     "UIIT_MSG_QUESTION_GUILD_RESPECT_ALLY_BREAKUP",
     "Guild alliance has been broken.",
 );
-
-/// A row, and what stands in it.
-#[derive(Debug, PartialEq, Eq)]
-pub struct News(pub Row, pub Vec<String>);
-
-/// Tells the player what happened in the guild. A client without a window has
-/// nowhere to, and logs it.
-#[derive(SystemParam)]
-pub struct GuildNews<'w> {
-    log: Option<ResMut<'w, SystemMessageLog>>,
-    toasts: Option<MessageWriter<'w, ShowToast>>,
-    tables: Option<Res<'w, Tables>>,
-}
-
-impl GuildNews<'_> {
-    pub fn tell(&mut self, News(Row(shown, key, english), values): News) {
-        let template = match &self.tables {
-            Some(tables) => tables.ui_strings.get_or(key, english),
-            None => english,
-        };
-        let values: Vec<&str> = values.iter().map(String::as_str).collect();
-        let text = format_template(template, &values);
-        info!("guild: {text}");
-        if let (Shown::Notice | Shown::Both, Some(toasts)) = (shown, &mut self.toasts) {
-            toasts.write(ShowToast::new(ToastKind::Warning, text.clone()));
-        }
-        if let (Shown::Line | Shown::Both, Some(log)) = (shown, &mut self.log) {
-            log.tell(text);
-        }
-    }
-}

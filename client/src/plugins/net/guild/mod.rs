@@ -33,10 +33,11 @@ use packets::agent::guild_union::{
 use packets::agent::ingame::GuildInviteRequest;
 use packets::agent::spawn_reader::GuildTag;
 
-use self::news::{GuildNews, News, FOUNDED, GIVEN, HANDED_OVER, NOT_YET};
+use self::news::{FOUNDED, GIVEN, HANDED_OVER, NOT_YET};
 use crate::net::out::NetOut;
 use crate::plugins::error_text::{Refusal, GUILD_QUESTION_EXPIRED};
 use crate::plugins::net::entities::NetworkEntities;
+use crate::plugins::net::news::{News, NewsTeller};
 
 /// The local player's guild, as the server last pushed it.
 #[derive(Resource, Default, Debug)]
@@ -161,7 +162,7 @@ pub fn on_guild_created(
     mut reader: MessageReader<GuildCreatedData>,
     mut roster: ResMut<GuildRoster>,
     mut refusals: MessageWriter<Refusal>,
-    mut news: GuildNews,
+    mut news: NewsTeller,
 ) {
     for msg in reader.read() {
         if let Some(data) = &msg.data {
@@ -341,7 +342,7 @@ pub fn on_guild_master_acks(
     mut transfers: MessageReader<GuildMasterTransferAck>,
     mut rights: MessageReader<GuildPermissionUpdateAck>,
     mut refusals: MessageWriter<Refusal>,
-    mut news: GuildNews,
+    mut news: NewsTeller,
 ) {
     for code in notices.read().filter_map(|ack| ack.error_code) {
         refuse("change the notice", code, &mut refusals);
@@ -365,7 +366,7 @@ pub fn on_guild_level_acks(
     mut levels: MessageReader<GuildPromoteAck>,
     mut gifts: MessageReader<GuildDonateAck>,
     mut refusals: MessageWriter<Refusal>,
-    mut news: GuildNews,
+    mut news: NewsTeller,
 ) {
     for code in levels.read().filter_map(|ack| ack.error_code) {
         refuse("buy the next level", code, &mut refusals);
