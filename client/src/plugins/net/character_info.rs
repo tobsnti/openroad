@@ -116,6 +116,19 @@ impl MovementSpeed {
         }
     }
 
+    /// 0x3200, by the same rule.
+    pub fn apply_action_speed(&mut self, hwan: f32) {
+        if hwan.is_finite() && hwan > 0.0 {
+            self.hwan = hwan;
+        }
+    }
+
+    /// How many times as long as usual its blows and casts last: the third speed says it in
+    /// percent [F OpenVSRO, e404152d5].
+    pub fn action_lasts(&self) -> f32 {
+        self.hwan / Self::DEFAULT.hwan
+    }
+
     /// The speed movement currently happens at. SRO characters run by default;
     /// a walk/run toggle is a follow-up.
     pub fn current(&self) -> f32 {

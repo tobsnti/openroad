@@ -33,7 +33,7 @@ use crate::assets::bmt::sheen::SroSheenMaterial;
 use crate::assets::textdata::skilldata::SkillDataRow;
 use crate::assets::textdata::skilleffect::{EffectPhase, SkillEmission, SkillEntry};
 use crate::commands::{SkeletonBinding, SpawnedFromResource};
-use crate::plugins::combat::{Dying, FaceTarget, TimedEffect};
+use crate::plugins::combat::{FaceTarget, TimedEffect};
 use crate::plugins::effects::spawn::DelayedEffect;
 use crate::plugins::effects::OneShotEffect;
 use crate::plugins::net::entities::RemoteMovement;
@@ -773,42 +773,6 @@ pub fn sync_ailment_effects(
     }
 }
 
-/// A frozen body keeps its pose, one with a frostbite moves at half its tempo and
-/// a slow one at three quarters of it, while the server's mask names them
-/// [F OpenVSRO, e404152d5]; a corpse falls at full tempo. This runs each frame, as
-/// every clip starts at full tempo. That a frozen entity stands is told by the server
-/// (0xB023).
-pub fn pace_ailing_bodies(
-    ailing: Query<(&EntityAilments, &Children, Has<Dying>)>,
-    mut bodies: Query<&mut AnimationPlayer, With<SpawnedFromResource>>,
-) {
-    for (ailments, children, dying) in &ailing {
-        let suffers = |ailment: Ailment| !dying && ailments.0 .0 & ailment.bit() != 0;
-        let tempo = if suffers(Ailment::Freezing) {
-            0.0
-        } else if suffers(Ailment::Frostbite) {
-            0.5
-        } else if suffers(Ailment::Dull) {
-            0.75
-        } else {
-            1.0
-        };
-        for child in children.iter() {
-            let Ok(mut body) = bodies.get_mut(child) else {
-                continue;
-            };
-            if body
-                .playing_animations()
-                .any(|(_, clip)| clip.speed() != tempo)
-            {
-                for (_, clip) in body.playing_animations_mut() {
-                    clip.set_speed(tempo);
-                }
-            }
-        }
-    }
-}
-
 /// The two colours a body pulses between under `ailment`, for those that have
 /// some [F OpenVSRO, e404152d5].
 fn ailment_colors(ailment: Ailment) -> Option<[[u8; 3]; 2]> {
@@ -877,30 +841,6 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
     use packets::agent::character_data::ActiveBuff;
     use packets::agent::prelude::{BuffAdd, BuffRemove, LinkAdd};
-
-    #[test]
-    fn a_body_moves_at_the_tempo_of_its_ailments() {
-        let mut world = World::new();
-        let clip = AnimationNodeIndex::new(0);
-        let mut clips = AnimationPlayer::default();
-        clips.play(clip);
-        let body = world.spawn((clips, SpawnedFromResource(Handle::default())));
-        let body = body.id();
-        let root = world.spawn_empty().add_child(body).id();
-        let tempo = |world: &mut World, bits| {
-            let ailments = EntityAilments(BadStatus(bits));
-            world.entity_mut(root).insert(ailments);
-            world.run_system_once(pace_ailing_bodies).unwrap();
-            let clips = world.get::<AnimationPlayer>(body).unwrap();
-            clips.animation(clip).unwrap().speed()
-        };
-        let (frozen, frostbitten, slow) = (0x1, 0x2, 0x100);
-        let masks = [frozen, frostbitten, slow, slow | 0x3, slow | 0x2, 0];
-        let tempos = masks.map(|bits| tempo(&mut world, bits));
-        assert_eq!(tempos, [0.0, 0.5, 0.75, 0.0, 0.5, 1.0]);
-        world.entity_mut(root).insert(Dying::lingering());
-        assert_eq!(tempo(&mut world, frozen), 1.0);
-    }
 
     /// A burning body goes from one of its colours to the other and back, a
     /// second each way. An effect on it keeps its own.
