@@ -253,11 +253,7 @@ fn add_accounts(
         let account = laid_over(entries, "konto", key)?;
         let name = format!("charakter{suffix}");
         let entry = laid_over(entries, "charakter", &name)?;
-        let at = match entry.get("steht") {
-            Some(at) => place(at, &format!("{name}.steht"))?,
-            None => start,
-        };
-        let character = character(&entry, &name, at, refdata)?;
+        let character = character(&entry, &name, start, refdata)?;
         let user = text(&account, key, "name")?;
         let password = text(&account, key, "passwort")?;
         let storage = storage(entries, suffix, refdata)?;
@@ -539,16 +535,20 @@ fn gateway(agent: SocketAddr) -> Gateway {
 /// the captured vSRO records carry (243 records) [V capture, peer vSRO]: height
 /// and build 0x22 for this model, 109 inventory slots, the seven Chinese
 /// masteries at level 0 but those of `meisterschaften` ([`masteries`]), and no
-/// skill points but its `sp`. It wears its `ausruestung` and `avatar`
-/// ([`worn`]), carries its `tasche` ([`bag`]) and returns to the first
-/// return point.
+/// skill points but its `sp`. It stands at its `steht` ([`place`]), or at
+/// `start`, wears its `ausruestung` and `avatar` ([`worn`]), carries its
+/// `tasche` ([`bag`]) and returns to the first return point.
 fn character(
     c: &Value,
     key: &str,
-    position: Position,
+    start: Position,
     refdata: &RefData,
 ) -> Result<Character, String> {
     let level = number(c, key, "level")?;
+    let position = match c.get("steht") {
+        Some(at) => place(at, &format!("{key}.steht"))?,
+        None => start,
+    };
     let new = Character::new(
         text(c, key, "name")?,
         number(c, key, "ref")?,
@@ -940,14 +940,6 @@ mod tests {
 
     #[test]
     fn a_character_stands_at_its_own_place_or_at_the_start() {
-        let fixture = serde_json::json!({
-            "konto": { "name": "a", "passwort": "a" },
-            "konto_b": { "name": "b" },
-            "charakter": { "name": "Ann", "ref": 1907, "level": 1, "exp": 0, "gold": 0, "str": 20,
-                "int": 20, "statuspunkte": 0, "hp": 200, "mp": 200 },
-            "charakter_b": { "name": "Bob",
-                "steht": { "region": 25000, "x": 900.5, "y": 0, "z": 1400 } }
-        });
         let at = |x, z| Position {
             region: 25000,
             x,
@@ -955,12 +947,17 @@ mod tests {
             z,
             heading: 0,
         };
-        let store = MemoryStore::default();
-        add_accounts(&store, &fixture, at(100.0, 200.0), &RefData::default()).unwrap();
-        for (account, place) in [("a", at(100.0, 200.0)), ("b", at(900.5, 1400.0))] {
-            let (id, _) = store.account(account).unwrap().unwrap();
-            assert_eq!(store.characters(id).unwrap()[0].position, place);
-        }
+        let mut entry = serde_json::json!({ "name": "Ann", "ref": 1907, "level": 1, "exp": 0,
+            "gold": 0, "str": 20, "int": 20, "statuspunkte": 0, "hp": 200, "mp": 200 });
+        let stands = |entry: &Value| {
+            let character = character(entry, "charakter", at(100.0, 200.0), &RefData::default());
+            character.map(|character| character.position)
+        };
+        assert_eq!(stands(&entry), Ok(at(100.0, 200.0)));
+        entry["steht"] = serde_json::json!({ "region": 25000, "x": 900.5, "y": 0, "z": 1400 });
+        assert_eq!(stands(&entry), Ok(at(900.5, 1400.0)));
+        entry["steht"]["z"] = "far".into();
+        assert!(stands(&entry).is_err());
     }
 
     #[test]
