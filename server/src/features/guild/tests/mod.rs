@@ -17,9 +17,11 @@ use packets::agent::guild::{
     GuildCreateRequest, GuildDisbandRequest, GuildKickRequest, GuildMember, GUILD_CLASS_MEMBER,
 };
 use packets::agent::ingame::GuildInviteRequest;
-use packets::agent::prelude::{ChatRequest, SelectEntityRequest};
 
 use crate::features::guild::roster;
+use crate::features::testing::client::{
+    answer, chat, drop_frames, erase, gold, refusal, say, select, text,
+};
 use crate::features::testing::{self, character, npc_row, on_store, send, shard};
 use crate::refdata::RefData;
 use crate::store::Character;
@@ -58,13 +60,8 @@ fn general(world: &World) -> u32 {
     world.npcs().next().unwrap().0
 }
 
-/// 0x7045 from `session`: select `npc`. The original client asks the NPC for
-/// nothing more before it founds or disbands a guild [F OpenVSRO, e404152d5].
-fn select(world: &mut World, session: SessionId, npc: u32) {
-    send(world, session, SelectEntityRequest { unique_id: npc });
-}
-
-/// 0x70F0 from `session`: found the guild `name` at `npc`.
+/// 0x70F0 from `session`: found the guild `name` at `npc`. The original client only
+/// selects the NPC before [F OpenVSRO, e404152d5].
 fn found(world: &mut World, session: SessionId, npc: u32, name: &str) {
     let name = name.to_owned();
     let request = GuildCreateRequest {
@@ -90,46 +87,15 @@ fn guild() -> (World, [(SessionId, u32); 3], u32) {
     (world, cast, npc)
 }
 
-/// What the clients were sent so far is dropped.
-fn drop_frames(world: &mut World, cast: &[(SessionId, u32)]) {
-    for (session, _) in cast {
-        world.take_frames(*session);
-    }
-}
-
 /// 0x70F3 from `session`: ask `target` into the guild.
 fn invite(world: &mut World, session: SessionId, target: u32) {
     send(world, session, GuildInviteRequest { unique_id: target });
-}
-
-/// 0x3080 from `session`: the answer `body`.
-fn answer(world: &mut World, session: SessionId, body: &[u8]) {
-    world.receive(session, 0x3080, Bytes::copy_from_slice(body));
 }
 
 /// 0x70F4 from `session`: throw `name` out.
 fn expel(world: &mut World, session: SessionId, name: &str) {
     let member_name = name.to_owned();
     send(world, session, GuildKickRequest { member_name });
-}
-
-/// 0x7025 from `session`: `message` to the channel `chat_type`, the client's third
-/// line.
-fn say(world: &mut World, session: SessionId, chat_type: u8, message: &str) {
-    let line = ChatRequest {
-        chat_type,
-        chat_index: 3,
-        receiver: None,
-        message: message.to_owned(),
-    };
-    send(world, session, line);
-}
-
-/// The chat frames `session` was sent.
-fn chat(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
-    let mut frames = testing::frames(world, session);
-    frames.retain(|(opcode, _)| [0xB025, 0x3026].contains(opcode));
-    frames
 }
 
 /// [`guild`] with Kiro as the second member.
@@ -171,22 +137,6 @@ fn told(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
     ];
     frames.retain(|(opcode, _)| ours.contains(opcode));
     frames
-}
-
-/// 0x304E: the gold the character has now.
-fn gold(amount: u64) -> (u16, Vec<u8>) {
-    let amount = amount.to_le_bytes();
-    (0x304E, [&[1][..], &amount, &[0]].concat())
-}
-
-/// The body of an answer that refuses with `code`.
-fn refusal(code: u16) -> Vec<u8> {
-    [&[2][..], &code.to_le_bytes()].concat()
-}
-
-fn text(text: &str) -> Vec<u8> {
-    let length = (text.len() as u16).to_le_bytes();
-    [&length, text.as_bytes()].concat()
 }
 
 /// The record of the character with the id `id` as a member at level 20: Hero, 1,

@@ -3,7 +3,6 @@
 use super::*;
 use crate::features::guild::penalty::Penalties;
 use crate::features::testing::{choosing, enter};
-use crate::store::AccountId;
 
 /// The guild is there, and Hero has paid for it once.
 #[test]
@@ -43,14 +42,6 @@ fn a_disbanded_guild_is_gone_for_good() {
     found(&mut world, kiro, npc, "OpenRoad");
     let answer = &told(&mut world, kiro)[1];
     assert_eq!((answer.0, &answer.1[..5]), (0xB0F0, &[1, 2, 0, 0, 0][..]));
-}
-
-/// The character `uid` logs out, and is erased as 7 days after its deletion.
-fn erase(world: &mut World, session: SessionId, uid: u32) {
-    let character = world.player(uid).unwrap().character.clone();
-    world.disconnect(session);
-    let account = AccountId(character.id);
-    world.act(|world| world.erase_character(account, &character));
 }
 
 /// Kiro is a member, and Rin was thrown out. The store would refuse to erase
