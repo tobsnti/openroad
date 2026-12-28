@@ -2511,28 +2511,37 @@ impl From<MasteryLearnResponse> for Bytes {
 // `05 0c 43 95 00 00` is six bytes, so u16 `0x0C05` + u32 ref id, and a u32
 // discriminator would leave two bytes and read the id as 0.
 //
-// Only the two codes with a recorded meaning are modelled — `0x0C05` (unique
-// appeared) and `0x0C06` (unique killed) — plus `0x0C18`, whose two leading
-// bytes the capture pins, and `0x0C1A`. The other fourteen codes decode to `Raw`: the original's
-// `default:` arm reads nothing either, so raw is the faithful behaviour and
-// inventing widths for them is exactly the defect ADR-0009 names. See
-// docs/net-misc-0x2113.md §0x300C.
-//
-// The `pos == len` guard is the same one the learn/level acks use: a code whose
-// assumed shape does not consume the body exactly falls through to `Raw` rather
-// than being misread.
+// What follows each of them is [F OpenVSRO, e404152d5]; `0x0C05` and `0x0C18` are
+// captured besides. A code whose fields do not fill the body falls through to `Raw`
+// rather than being misread, and so does every other code: most of them come alone.
 
-/// `0x0C05` — a unique monster appeared. Capture-verified.
+/// `0x0C05` — a unique monster appeared.
 pub const NOTICE_UNIQUE_APPEARED: u16 = 0x0C05;
-/// `0x0C06` — a unique monster was killed. Stated by the original's parser
-/// (one scalar + one string), never captured.
+/// `0x0C06` — a unique monster was killed.
 pub const NOTICE_UNIQUE_KILLED: u16 = 0x0C06;
-/// `0x0C18` — meaning unknown; its two leading bytes are capture-pinned.
-pub const NOTICE_0C18: u16 = 0x0C18;
-/// `0x0C1A` — the copy of a world that one is in ends soon [F OpenVSRO, e404152d5].
+/// `0x0C14` — the Roc goes berserk.
+pub const NOTICE_ROC_RAGES: u16 = 0x0C14;
+/// `0x0C15` — the Roc leaves.
+pub const NOTICE_ROC_LEAVES: u16 = 0x0C15;
+/// `0x0C16` — a text of the user's data.
+pub const NOTICE_TEXT: u16 = 0x0C16;
+/// `0x0C17` — a shrine of the war of the job guilds closes.
+pub const NOTICE_SHRINE_CLOSES: u16 = 0x0C17;
+/// `0x0C18` — it opens for one side of the jobs.
+pub const NOTICE_SHRINE_OPENS: u16 = 0x0C18;
+/// `0x0C19` — whom it is open for now, which the original shows without a word.
+pub const NOTICE_SHRINE_SIDE: u16 = 0x0C19;
+/// `0x0C1A` — the copy of a world that one is in ends soon.
 pub const NOTICE_WORLD_ENDS: u16 = 0x0C1A;
+/// `0x0C1B` — the leader of the party chose a world.
+pub const NOTICE_WORLD_CHOSEN: u16 = 0x0C1B;
+/// `0x0C1C` — a text of the user's data, and where it goes.
+pub const NOTICE_TEXT_AT: u16 = 0x0C1C;
 
 /// 0x300C — server → client notice push.
+///
+/// The three shrines go by 0 to 2. Whom one is open for, its `side`, is 0 nobody, 1 the
+/// traders and the hunters, 2 the thieves and 3 all of them.
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum NoticeUpdate {
     /// [`NOTICE_UNIQUE_APPEARED`] — `ref_id` is a ref-data object id, not a
@@ -2541,15 +2550,39 @@ pub enum NoticeUpdate {
     UniqueAppeared { ref_id: u32 },
     /// [`NOTICE_UNIQUE_KILLED`] — same lookup plus the killer's name.
     UniqueKilled { ref_id: u32, player: String },
-    /// [`NOTICE_0C18`] — two bytes the capture pins (`18 0c 02 03` → 2, 3) and
-    /// then, on a condition the decompile lost, eight more. Since the gate is
-    /// [U], whatever follows is kept verbatim rather than gated on a guess.
-    Code0C18 { a: u8, b: u8, tail: Bytes },
+    /// [`NOTICE_ROC_RAGES`] — in how many minutes, 0 for now and 0xFF for once more.
+    RocRages { minutes: u8 },
+    /// [`NOTICE_ROC_LEAVES`] — in how many minutes.
+    RocLeaves { minutes: u8 },
+    /// [`NOTICE_TEXT`]
+    Text { key: String },
+    /// [`NOTICE_SHRINE_CLOSES`] — in how many minutes nobody gets in any more.
+    ShrineCloses { shrine: u8, minutes: u8 },
+    /// [`NOTICE_SHRINE_OPENS`] — the first two shrines have `times`, the third has none
+    /// (`18 0c 02 03`, packet_dump/0x300c.log).
+    ShrineOpens {
+        shrine: u8,
+        side: u8,
+        times: Option<ShrineTimes>,
+    },
+    /// [`NOTICE_SHRINE_SIDE`]
+    ShrineSide { shrine: u8, side: u8 },
     /// [`NOTICE_WORLD_ENDS`] — in how many minutes.
     WorldEnds { minutes: u8 },
-    /// Any other code — kept whole, code included, because no source records
-    /// its field widths.
+    /// [`NOTICE_WORLD_CHOSEN`] — its number in `gameworlddata.txt`.
+    WorldChosen { world: u16 },
+    /// [`NOTICE_TEXT_AT`] — `place` is 1 for a toast and 2 for the system messages.
+    TextAt { place: u8, key: String },
+    /// Any other code — kept whole, code included.
     Raw { code: u16, tail: Bytes },
+}
+
+/// Since when a shrine counts for its side and when it opens, each by month, day, hour and
+/// minute.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShrineTimes {
+    pub since: [u8; 4],
+    pub opens: [u8; 4],
 }
 
 impl NoticeUpdate {
@@ -2558,50 +2591,76 @@ impl NoticeUpdate {
         match self {
             NoticeUpdate::UniqueAppeared { .. } => NOTICE_UNIQUE_APPEARED,
             NoticeUpdate::UniqueKilled { .. } => NOTICE_UNIQUE_KILLED,
-            NoticeUpdate::Code0C18 { .. } => NOTICE_0C18,
+            NoticeUpdate::RocRages { .. } => NOTICE_ROC_RAGES,
+            NoticeUpdate::RocLeaves { .. } => NOTICE_ROC_LEAVES,
+            NoticeUpdate::Text { .. } => NOTICE_TEXT,
+            NoticeUpdate::ShrineCloses { .. } => NOTICE_SHRINE_CLOSES,
+            NoticeUpdate::ShrineOpens { .. } => NOTICE_SHRINE_OPENS,
+            NoticeUpdate::ShrineSide { .. } => NOTICE_SHRINE_SIDE,
             NoticeUpdate::WorldEnds { .. } => NOTICE_WORLD_ENDS,
+            NoticeUpdate::WorldChosen { .. } => NOTICE_WORLD_CHOSEN,
+            NoticeUpdate::TextAt { .. } => NOTICE_TEXT_AT,
             NoticeUpdate::Raw { code, .. } => *code,
         }
+    }
+
+    /// What follows `code`, or `None` for a code without fields of its own.
+    fn read(code: u16, c: &mut Cursor) -> Result<Option<Self>, SerializationError> {
+        Ok(Some(match code {
+            NOTICE_UNIQUE_APPEARED => NoticeUpdate::UniqueAppeared { ref_id: c.u32()? },
+            NOTICE_UNIQUE_KILLED => NoticeUpdate::UniqueKilled {
+                ref_id: c.u32()?,
+                player: c.string()?,
+            },
+            NOTICE_ROC_RAGES => NoticeUpdate::RocRages { minutes: c.u8()? },
+            NOTICE_ROC_LEAVES => NoticeUpdate::RocLeaves { minutes: c.u8()? },
+            NOTICE_TEXT => NoticeUpdate::Text { key: c.string()? },
+            NOTICE_SHRINE_CLOSES => NoticeUpdate::ShrineCloses {
+                shrine: c.u8()?,
+                minutes: c.u8()?,
+            },
+            NOTICE_SHRINE_OPENS => {
+                let (shrine, side) = (c.u8()?, c.u8()?);
+                let times = match c.at_end() {
+                    true => None,
+                    false => Some(ShrineTimes {
+                        since: c.take(4)?.try_into().unwrap(),
+                        opens: c.take(4)?.try_into().unwrap(),
+                    }),
+                };
+                NoticeUpdate::ShrineOpens {
+                    shrine,
+                    side,
+                    times,
+                }
+            }
+            NOTICE_SHRINE_SIDE => NoticeUpdate::ShrineSide {
+                shrine: c.u8()?,
+                side: c.u8()?,
+            },
+            NOTICE_WORLD_ENDS => NoticeUpdate::WorldEnds { minutes: c.u8()? },
+            NOTICE_WORLD_CHOSEN => NoticeUpdate::WorldChosen { world: c.u16()? },
+            NOTICE_TEXT_AT => NoticeUpdate::TextAt {
+                place: c.u8()?,
+                key: c.string()?,
+            },
+            _ => return Ok(None),
+        }))
     }
 }
 
 impl TryFrom<Bytes> for NoticeUpdate {
     type Error = SerializationError;
     fn try_from(value: Bytes) -> Result<Self, SerializationError> {
-        let mut r = Reader::new(&value);
-        let code = r.u16()?;
-        let parsed = (|| -> Option<NoticeUpdate> {
-            match code {
-                NOTICE_UNIQUE_APPEARED => Some(NoticeUpdate::UniqueAppeared {
-                    ref_id: r.u32().ok()?,
-                }),
-                NOTICE_UNIQUE_KILLED => {
-                    let ref_id = r.u32().ok()?;
-                    let len = r.u16().ok()? as usize;
-                    let name = r.take(len).ok()?;
-                    Some(NoticeUpdate::UniqueKilled {
-                        ref_id,
-                        player: String::from_utf8_lossy(name).into_owned(),
-                    })
-                }
-                NOTICE_0C18 => {
-                    let a = r.u8().ok()?;
-                    let b = r.u8().ok()?;
-                    let tail = value.slice(r.pos..);
-                    r.pos = value.len();
-                    Some(NoticeUpdate::Code0C18 { a, b, tail })
-                }
-                NOTICE_WORLD_ENDS => Some(NoticeUpdate::WorldEnds {
-                    minutes: r.u8().ok()?,
-                }),
-                _ => None,
-            }
-        })()
-        .filter(|_| r.pos == value.len());
-        Ok(parsed.unwrap_or_else(|| NoticeUpdate::Raw {
-            code,
-            tail: value.slice(2.min(value.len())..),
-        }))
+        let mut c = Cursor::new(&value, "notice");
+        let code = c.u16()?;
+        let known = NoticeUpdate::read(code, &mut c).ok().flatten();
+        Ok(known
+            .filter(|_| c.at_end())
+            .unwrap_or_else(|| NoticeUpdate::Raw {
+                code,
+                tail: value.slice(2..),
+            }))
     }
 }
 
@@ -2613,15 +2672,32 @@ impl From<NoticeUpdate> for Bytes {
             NoticeUpdate::UniqueAppeared { ref_id } => buf.put_u32_le(ref_id),
             NoticeUpdate::UniqueKilled { ref_id, player } => {
                 buf.put_u32_le(ref_id);
-                buf.put_u16_le(player.len() as u16);
-                buf.extend_from_slice(player.as_bytes());
+                put_string(&mut buf, &player);
             }
-            NoticeUpdate::Code0C18 { a, b, tail } => {
-                buf.put_u8(a);
-                buf.put_u8(b);
-                buf.extend_from_slice(&tail);
+            NoticeUpdate::RocRages { minutes }
+            | NoticeUpdate::RocLeaves { minutes }
+            | NoticeUpdate::WorldEnds { minutes } => buf.put_u8(minutes),
+            NoticeUpdate::Text { key } => put_string(&mut buf, &key),
+            NoticeUpdate::ShrineCloses { shrine, minutes } => {
+                buf.extend_from_slice(&[shrine, minutes]);
             }
-            NoticeUpdate::WorldEnds { minutes } => buf.put_u8(minutes),
+            NoticeUpdate::ShrineOpens {
+                shrine,
+                side,
+                times,
+            } => {
+                buf.extend_from_slice(&[shrine, side]);
+                if let Some(ShrineTimes { since, opens }) = times {
+                    buf.extend_from_slice(&since);
+                    buf.extend_from_slice(&opens);
+                }
+            }
+            NoticeUpdate::ShrineSide { shrine, side } => buf.extend_from_slice(&[shrine, side]),
+            NoticeUpdate::WorldChosen { world } => buf.put_u16_le(world),
+            NoticeUpdate::TextAt { place, key } => {
+                buf.put_u8(place);
+                put_string(&mut buf, &key);
+            }
             NoticeUpdate::Raw { tail, .. } => buf.extend_from_slice(&tail),
         }
         buf.freeze()
@@ -6976,51 +7052,75 @@ mod test {
         );
     }
 
-    /// packet_dump/0x300c.log line 1: `18 0c 02 03` — code 0x0C18 with the two
-    /// bytes the capture pins, and no tail (both are >= 2, so the conditional
-    /// 8-byte run is absent).
+    /// The shrine that opens for all is packet_dump/0x300c.log line 1, the others are
+    /// [F OpenVSRO, e404152d5].
     #[test]
-    fn notice_update_decodes_the_captured_0c18_code() {
-        let body = Bytes::from_static(&[0x18, 0x0c, 0x02, 0x03]);
-
-        let decoded = NoticeUpdate::try_from(body.clone()).unwrap();
-
-        assert_eq!(
-            decoded,
-            NoticeUpdate::Code0C18 {
-                a: 2,
-                b: 3,
-                tail: Bytes::new(),
-            }
-        );
-        let back: Bytes = decoded.into();
-        assert_eq!(back, body);
-    }
-
-    /// The code and one byte [F OpenVSRO, e404152d5].
-    #[test]
-    fn a_world_ends_in_so_many_minutes() {
-        let body = Bytes::from_static(&[0x1A, 0x0C, 10]);
-
-        let decoded = NoticeUpdate::try_from(body.clone()).unwrap();
-
-        assert_eq!(decoded, NoticeUpdate::WorldEnds { minutes: 10 });
-        let back: Bytes = decoded.into();
-        assert_eq!(back, body);
+    fn a_notice_reads_what_follows_its_code() {
+        let times = ShrineTimes {
+            since: [12, 28, 0, 0],
+            opens: [12, 31, 20, 30],
+        };
+        let shrine = |shrine, side, times| NoticeUpdate::ShrineOpens {
+            shrine,
+            side,
+            times,
+        };
+        let key = || "SN_ZONE_1".to_string();
+        let notices: [(&[u8], NoticeUpdate); 10] = [
+            (&[0x18, 0x0C, 2, 3], shrine(2, 3, None)),
+            (
+                &[0x18, 0x0C, 0, 1, 12, 28, 0, 0, 12, 31, 20, 30],
+                shrine(0, 1, Some(times)),
+            ),
+            (&[0x14, 0x0C, 5], NoticeUpdate::RocRages { minutes: 5 }),
+            (&[0x15, 0x0C, 5], NoticeUpdate::RocLeaves { minutes: 5 }),
+            (
+                b"\x16\x0C\x09\0SN_ZONE_1",
+                NoticeUpdate::Text { key: key() },
+            ),
+            (
+                &[0x17, 0x0C, 1, 5],
+                NoticeUpdate::ShrineCloses {
+                    shrine: 1,
+                    minutes: 5,
+                },
+            ),
+            (
+                &[0x19, 0x0C, 1, 2],
+                NoticeUpdate::ShrineSide { shrine: 1, side: 2 },
+            ),
+            (&[0x1A, 0x0C, 10], NoticeUpdate::WorldEnds { minutes: 10 }),
+            (
+                &[0x1B, 0x0C, 57, 0],
+                NoticeUpdate::WorldChosen { world: 57 },
+            ),
+            (
+                b"\x1C\x0C\x02\x09\0SN_ZONE_1",
+                NoticeUpdate::TextAt {
+                    place: 2,
+                    key: key(),
+                },
+            ),
+        ];
+        for (body, notice) in notices {
+            let body = Bytes::from_static(body);
+            assert_eq!(NoticeUpdate::try_from(body.clone()).unwrap(), notice);
+            assert_eq!(Bytes::from(notice), body);
+        }
     }
 
     /// A code no source decodes keeps its whole body — including the code — so
     /// nothing is invented and nothing is lost.
     #[test]
     fn an_unrecorded_notice_code_is_kept_raw() {
-        let body = Bytes::from_static(&[0x16, 0x0c, 0xAA, 0xBB]);
+        let body = Bytes::from_static(&[0x0B, 0x0c, 0xAA, 0xBB]);
 
         let decoded = NoticeUpdate::try_from(body.clone()).unwrap();
 
         assert_eq!(
             decoded,
             NoticeUpdate::Raw {
-                code: 0x0C16,
+                code: 0x0C0B,
                 tail: Bytes::from_static(&[0xAA, 0xBB]),
             }
         );
