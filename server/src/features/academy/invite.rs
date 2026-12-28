@@ -57,10 +57,8 @@ fn ask(world: &mut World, uid: u32, target: u32) -> Result<(), u16> {
     }
     may_join(world, number, target)?;
     let petition = InvitePetition {
-        petition: PETITION_ACADEMY,
-        unique_id: uid,
-        setup: None,
         academy_text: Some(leader.who.name.clone()),
+        ..InvitePetition::new(PETITION_ACADEMY, uid)
     };
     question::ask(world, target, petition, answered)
 }

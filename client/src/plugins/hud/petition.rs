@@ -874,10 +874,8 @@ mod test {
 
     fn petition(kind: u8, setup: Option<u8>) -> InvitePetition {
         InvitePetition {
-            petition: kind,
-            unique_id: 0x1234,
             setup,
-            academy_text: None,
+            ..InvitePetition::new(kind, 0x1234)
         }
     }
 
