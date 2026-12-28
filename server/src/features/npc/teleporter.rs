@@ -51,13 +51,13 @@ const RETURN_POINT_SERVICE: u8 = 0x07;
 /// an NPC or a gate building is 3, one out of reach 4, one without a teleport
 /// service ([`TELEPORT_SERVICES`]) 3. Then the kind:
 /// - 1 goes to the character's return point ([`designate`]), for nothing.
-/// - 2 goes to a teleporter linked from this one (else 2), for the link's fee
-///   above level 20 (0x1C07 when the gold is short), within the link's level
-///   floor (0x1C15). The table carries no ceiling, and every type-1 link of
-///   the user's data allows up to 999. A fortress tax would add to the fee;
-///   no fortress has an owner here. A transport goes along if it stands in
-///   reach (else 0x1C13) and the link lets one through (else 0x1C10)
-///   [F OpenVSRO, e404152d5].
+/// - 2 goes to a teleporter linked from this one (else 2), unless a module
+///   minds ([`World::gate_barred`]), for the link's fee above level 20 (0x1C07
+///   when the gold is short), within the link's level floor (0x1C15). The table
+///   carries no ceiling, and every type-1 link of the user's data allows up to
+///   999. A fortress tax would add to the fee; no fortress has an owner here. A
+///   transport goes along if it stands in reach (else 0x1C13) and the link lets
+///   one through (else 0x1C10) [F OpenVSRO, e404152d5].
 /// - 3 needs a portal opened at the teleporter, which this server has none of
 ///   (2).
 /// - 5 goes back to a saved point [V original server], for nothing [U]:
@@ -95,6 +95,8 @@ fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> R
         .character;
     let newbie = c.max_level <= travel::NEWBIE_LEVEL;
     let transport = world.cargo(uid).map(|cargo| cargo.in_reach);
+    let to = request.destination_id;
+    let barred = to.and_then(|to| world.gate_barred(uid, to));
     let table = world.refdata().teleports();
     let found = match teleporter {
         None => Err(NO_TELEPORTER),
@@ -102,15 +104,10 @@ fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> R
         Some((.., services)) if !services.iter().any(|s| TELEPORT_SERVICES.contains(s)) => {
             Err(NO_TELEPORTER)
         }
-        Some((ref_id, ..)) => route(
-            table,
-            point(table, ref_id),
-            c,
-            transport,
-            request.kind,
-            request.destination_id,
-            request.extra,
-        ),
+        Some((ref_id, ..)) => {
+            let from = point(table, ref_id);
+            route(table, from, c, transport, barred, &request)
+        }
     };
     let (to, fee) = match found {
         Ok(found) => found,
@@ -208,29 +205,30 @@ fn teleporter(world: &World, uid: u32) -> Option<Option<(u32, Position, f32, Vec
     named.then_some(None)
 }
 
-/// Where the teleporter that owns point `id` sends character `c` for `kind`
-/// (and its destination or choice), and for how much gold; or the original's
-/// refusal. If the character has a transport out, `transport` says whether that
-/// is in reach.
+/// Where the teleporter that owns point `id` sends character `c` for `request`,
+/// and for how much gold; or the original's refusal. If the character has a
+/// transport out, `transport` says whether that is in reach; `barred` is why the
+/// character may not go to the destination it asks for, if a module minds.
 fn route(
     table: &TeleportTable,
     id: Option<u32>,
     c: &Character,
     transport: Option<bool>,
-    kind: u8,
-    destination: Option<u32>,
-    choice: Option<u8>,
+    barred: Option<u16>,
+    request: &TeleportRequest,
 ) -> Result<(Position, u64), u16> {
-    match kind {
+    match request.kind {
         1 | 5 if transport.is_some() => Err(HAS_TRANSPORT),
         1 => Ok((travel::return_point(table, c).ok_or(NO_TARGET)?, 0)),
         2 => {
-            let destination = destination.expect("kind 2 carries its destination");
-            travel::link(table, id.ok_or(NO_TARGET)?, destination, c, transport)
+            let from = id.ok_or(NO_TARGET)?;
+            let to = request.destination_id;
+            let to = to.expect("kind 2 carries its destination");
+            travel::link(table, from, to, c, transport, barred)
         }
         3 => Err(NO_TARGET),
         5 => {
-            let saved = match choice {
+            let saved = match request.extra {
                 Some(2) => c.returned_from,
                 Some(3) => c.died_at,
                 _ => None,

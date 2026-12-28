@@ -112,20 +112,25 @@ pub(crate) fn return_point(table: &TeleportTable, c: &Character) -> Option<Posit
 }
 
 /// Where the link from teleport point `from` to point `to` takes character `c`,
-/// and for how much gold; or the original's refusal. If the character has a
-/// transport out, `transport` says whether that is in reach.
+/// and for how much gold; or the original's refusal, `barred` if a module has
+/// one ([`World::gate_barred`]). If the character has a transport out,
+/// `transport` says whether that is in reach.
 pub(crate) fn link(
     table: &TeleportTable,
     from: u32,
     to: u32,
     c: &Character,
     transport: Option<bool>,
+    barred: Option<u16>,
 ) -> Result<(Position, u64), u16> {
     let links = table.links.get(&from);
     let link = links
         .and_then(|links| links.iter().find(|link| link.destination == to))
         .ok_or(NO_TARGET)?;
     let place = arrival(table, to).ok_or(NO_TARGET)?;
+    if let Some(code) = barred {
+        return Err(code);
+    }
     let fee = if c.max_level <= NEWBIE_LEVEL {
         0
     } else {
