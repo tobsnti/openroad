@@ -4,6 +4,7 @@ use bevy::asset::{io::Reader, AssetLoader, LoadContext};
 use bevy::reflect::TypePath;
 use thiserror::Error;
 
+use super::draw_order::draw_slots;
 use super::format::{self, EeParameter, EfController};
 use super::{normalize_effect_path, JMXVEFF};
 
@@ -79,6 +80,7 @@ impl AssetLoader for EfpLoader {
         }
 
         Ok(JMXVEFF {
+            draw_slots: draw_slots(&effect),
             effect,
             textures,
             meshes,
