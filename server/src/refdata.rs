@@ -225,6 +225,19 @@ pub struct AttackSkill {
     pub leaps: Option<f32>,
     /// Where it hits others than its target.
     pub area: Option<Area>,
+    /// How its hits come again and again, if they do.
+    pub curse: Option<Curse>,
+}
+
+/// How an attack goes on that ties its caster to each of its targets: the cast hits nobody,
+/// and from then on each turn is a whole hit (`'lnks'` with `'lks2'`, `'puls'` and `'dura'`)
+/// [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Curse {
+    pub every_ms: u32,
+    pub lasts_ms: u32,
+    /// How many different ones a caster may have on one target.
+    pub most: usize,
 }
 
 /// The monsters an attack hits besides its target, or the characters a heal is on.
@@ -1465,6 +1478,16 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
         targeted: row.target_required() && leaps.is_none(),
         leaps,
         area: area(row, 1),
+        curse: curse(row),
+    })
+}
+
+fn curse(row: &SkillDataRow) -> Option<Curse> {
+    row.param("lks2")?;
+    Some(Curse {
+        every_ms: u32::try_from(row.param_after("puls")?).ok()?,
+        lasts_ms: row.duration_ms()?,
+        most: usize::try_from(row.param_arg("lnks", 2)?).ok()?,
     })
 }
 

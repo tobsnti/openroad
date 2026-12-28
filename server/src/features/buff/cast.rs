@@ -90,7 +90,7 @@ pub(super) struct Active {
     /// Whom its caster tied to them with it. This end of a link only says that it runs:
     /// it holds no place, adds nothing, and is shown to nobody who comes later
     /// [F OpenVSRO, e404152d5].
-    to: Option<u32>,
+    pub to: Option<u32>,
     /// What it still takes, if it is a wall ([`wall`]).
     pub left: Option<u32>,
 }
