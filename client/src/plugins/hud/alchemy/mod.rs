@@ -6,6 +6,7 @@ pub mod grant;
 pub mod model;
 pub mod outcome;
 pub mod probability;
+mod tablet;
 pub mod ui;
 
 use bevy::prelude::*;

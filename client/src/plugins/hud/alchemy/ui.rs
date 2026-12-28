@@ -265,7 +265,12 @@ fn slot_chance(
     };
     let stones: Vec<_> = (1..=STONE_SLOTS).filter_map(row_of).collect();
     let level = equipment.opt_level;
-    page_chance(state.page, equip, level, &stones, &tables.magic_options)
+    let magic_options = &tables.magic_options;
+    let chance = page_chance(state.page, equip, level, &stones, magic_options)?;
+    Some(match state.page {
+        AlchemyPage::EquipEnhance => chance.with_luck(&equipment.mag_params, magic_options),
+        _ => chance,
+    })
 }
 
 /// The chance of what lies on the page: on **Equip Enhance** the elixir's, a step of
@@ -296,16 +301,15 @@ fn page_chance(
     reinforce_chance(equip, opt_level, elixir, powder)
 }
 
-/// `Probability: 25 %`, or `Probability: 25 % + 50 %` with a matched Lucky
-/// Powder. The label is the shipped `UIIT_STT_PROBABILITY`
+/// `Probability: 25 %`, or `Probability: 25 % + 50 % + 5 %` with a matched Lucky
+/// Powder and the equipment's own luck. The label is the shipped `UIIT_STT_PROBABILITY`
 /// (`textuisystem.txt:1932` = *"Probability"*); the archive ships **no** key that
 /// formats a success percentage, so the composition is ours.
 fn chance_line(ui_strings: &ClientUiStrings, chance: ReinforceChance) -> String {
     let label = ui_strings.get_or("UIIT_STT_PROBABILITY", "Probability");
-    match chance.powder_bonus {
-        Some(bonus) => format!("{label}: {} % + {bonus} %", chance.percent),
-        None => format!("{label}: {} %", chance.percent),
-    }
+    let more = [chance.powder_bonus, chance.luck].into_iter().flatten();
+    let more: String = more.map(|bonus| format!(" + {bonus} %")).collect();
+    format!("{label}: {} %{more}", chance.percent)
 }
 
 /// Content-space rect — `(x, y, w, h)`, the shape [`abs_node`] takes.
@@ -1107,6 +1111,11 @@ pub(super) mod test {
             row((3, 3, 10, 2), (1, [840832008, 134678022, 101057538]))
         }
 
+        /// What the third page works with, TID `3.3.11.kind`.
+        pub fn stuff(kind: u32) -> ItemDataRow {
+            row((3, 3, 11, kind), (0, [0; 3]))
+        }
+
         /// `ITEM_ETC_ARCHEMY_MAGICSTONE_STR_01`, id 6679 — TID `3.3.11.1`.
         pub fn magic_stone() -> ItemDataRow {
             stone("1", "MATTR_STR")
@@ -1162,28 +1171,18 @@ pub(super) mod test {
     /// `get_or` falls back to the English of `textuisystem.txt:1932`.
     #[test]
     fn the_chance_line_is_a_shipped_label_plus_the_data_value() {
-        let strings = ClientUiStrings::default();
-        assert_eq!(
-            chance_line(
-                &strings,
-                ReinforceChance {
-                    percent: 25,
-                    powder_bonus: None,
-                }
-            ),
-            "Probability: 25 %"
-        );
-        // a matched Lucky Powder's points stay their own figure
-        assert_eq!(
-            chance_line(
-                &strings,
-                ReinforceChance {
-                    percent: 25,
-                    powder_bonus: Some(50),
-                }
-            ),
-            "Probability: 25 % + 50 %"
-        );
+        let line = |powder_bonus, luck| {
+            let chance = ReinforceChance {
+                percent: 25,
+                powder_bonus,
+                luck,
+            };
+            chance_line(&ClientUiStrings::default(), chance)
+        };
+        assert_eq!(line(None, None), "Probability: 25 %");
+        // the points of a matched Lucky Powder and of luck stay figures of their own
+        assert_eq!(line(Some(50), None), "Probability: 25 % + 50 %");
+        assert_eq!(line(Some(50), Some(5)), "Probability: 25 % + 50 % + 5 %");
     }
 
     /// Our own control: the chance line lives in the page's empty band between
@@ -1361,6 +1360,7 @@ pub(super) mod test {
         let expected = Some(ReinforceChance {
             percent: 25,
             powder_bonus: Some(50),
+            luck: None,
         });
         for stones in [
             vec![&elixir, &powder],

@@ -10,6 +10,7 @@ use crate::plugins::hud::alchemy::outcome::{refusal, Row};
 use crate::plugins::hud::alchemy::probability::{
     is_attribute_stone, is_elixir, is_for, is_lucky_powder, is_magic_stone, type_gate,
 };
+use crate::plugins::hud::alchemy::tablet::{is_element, is_tablet, NO_ELEMENTS};
 use crate::plugins::textdata::ClientMagicOptions;
 
 const EQUIPMENT_FIRST: Row = (
@@ -32,6 +33,10 @@ const NOT_TAKEN_APART: Row = (
     "UIIT_MSG_ENCHANTERR_RONDO2_DISSOLVE_EQUIPITEM",
     "Destroyer rondo is used to disjoint equipment items.",
 );
+const TABLET_FIRST: Row = (
+    "UIIT_MSG_ENCHANT_LOAD_TABLET_FIRST",
+    "You have to put tablet first.",
+);
 
 /// Why `item` cannot lie in slot `index` of `page`, or `None` if it can. `equip` lies
 /// in the slot for the equipment and `stuff` in the others.
@@ -44,10 +49,14 @@ pub fn refused(
     magic_options: &ClientMagicOptions,
 ) -> Option<Row> {
     if page == AlchemyPage::Elementation {
+        if is_element(item) {
+            let tablet = stuff.iter().any(|row| is_tablet(row));
+            return Some(if tablet { NO_ELEMENTS } else { TABLET_FIRST });
+        }
         // No suit of a job, no avatar and no Devil's Spirit.
         let taken_apart =
             matches!(item.type_ids(), Some((3, 1, kind, _)) if !matches!(kind, 7 | 13 | 14));
-        return (!taken_apart).then_some(NOT_TAKEN_APART);
+        return (!taken_apart && !is_tablet(item)).then_some(NOT_TAKEN_APART);
     }
     if index == EQUIP_SLOT {
         // The suits of the jobs and the avatars cannot be made better.
@@ -130,5 +139,12 @@ mod test {
         for item in suits_and_spirits.iter().chain([&stone]) {
             assert_eq!(apart(item), Some(NOT_TAKEN_APART));
         }
+
+        let [tablet, element] = [3, 5].map(fixture::stuff);
+        assert_eq!(apart(&tablet), None);
+        assert_eq!(apart(&element), Some(TABLET_FIRST));
+        let page = AlchemyPage::Elementation;
+        let beside = refused(page, 1, &element, None, &[&tablet], &options);
+        assert_eq!(beside, Some(NO_ELEMENTS));
     }
 }
