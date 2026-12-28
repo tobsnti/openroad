@@ -118,11 +118,13 @@ impl AttachResource {
         if has_skeleton {
             // items with their own skeleton (e.g. weapons) hang onto a single
             // bone of the character and bring their own bones/meshes
-            let Some(bone_name) = attachment_bone else {
-                warn!("item {} has a skeleton but no attachment bone", name);
-                return;
+            let bone_name = attachment_bone.unwrap_or_default();
+            let hung_on = if bone_name.is_empty() {
+                Some(self.character_wrapper)
+            } else {
+                binding.bones.get(&bone_name).copied()
             };
-            let Some(bone_entity) = binding.bones.get(&bone_name).copied() else {
+            let Some(bone_entity) = hung_on else {
                 warn!(
                     "attachment bone {} of item {} not found in character skeleton",
                     bone_name, name
@@ -220,6 +222,10 @@ impl AttachResource {
                     rotation *= Quat::from_rotation_x(std::f32::consts::PI);
                 }
                 root_transform.rotation = rotation;
+            } else if bone_name.is_empty() {
+                // The demon of the Saytan Dress names no bone: its model has it where it belongs,
+                // behind the shoulders of a body.
+                root_transform = Transform::IDENTITY;
             } else {
                 // Wings on the back and hats on the head: the root bone of the piece lies on the
                 // bone it hangs on. That of the Fairy Dress is at y 12.7 of its own model, which
