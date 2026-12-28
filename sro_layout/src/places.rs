@@ -5,9 +5,10 @@
 //! keys; what it lacks is where the original's program put those it leaves at
 //! `0,0` (61 of the 90 register blocks do). A block of our file that has
 //! nothing but `Rect` is such a placement: its NAME must stand in the
-//! original's file, and the control comes from there at our rect. Every other
-//! block of our file is a full block of its own. So we copy nothing and write
-//! down only what is ours.
+//! original's file, and the control comes from there at our rect. A block with
+//! nothing in it takes the control as the original has it, rect and all, for
+//! the controls it does place. Every other block of our file is a full block
+//! of its own. So we copy nothing and write down only what is ours.
 
 use crate::resinfo::{Element, Section, Value};
 use crate::tree::{IRect, LayoutDoc, LayoutNode, LayoutWindow};
@@ -29,9 +30,14 @@ fn rect_of(element: &Element) -> Option<IRect> {
     }
 }
 
-/// Whether `element` of our file is a placement: a block with only its rect.
+/// Whether `element` of our file is a placement: a block with only its rect,
+/// or with nothing.
 pub fn is_placement(element: &Element) -> bool {
-    element.entries.len() == 1 && rect_of(element).is_some()
+    match element.entries.len() {
+        0 => true,
+        1 => rect_of(element).is_some(),
+        _ => false,
+    }
 }
 
 /// The window `section` of `original`, at the place of `ours` (a section of
@@ -51,12 +57,13 @@ pub fn place_window(
         .unwrap_or_default();
     let mut missing = Vec::new();
     for element in &ours.structs {
-        let Some(rect) = rect_of(element).filter(|_| is_placement(element)) else {
+        if !is_placement(element) {
             root.push(LayoutNode::from_element(element));
             continue;
-        };
+        }
+        let rect = rect_of(element);
         if let Some(node) = root.iter_mut().find(|n| n.name == element.name) {
-            node.rect = rect;
+            node.rect = rect.unwrap_or(node.rect);
             continue;
         }
         let elsewhere = original
@@ -65,7 +72,7 @@ pub fn place_window(
             .find_map(|w| w.root.iter().find(|n| n.name == element.name));
         match elsewhere {
             Some(node) => root.push(LayoutNode {
-                rect,
+                rect: rect.unwrap_or(node.rect),
                 ..node.clone()
             }),
             None => missing.push(element.name.clone()),
@@ -159,6 +166,33 @@ mod test {
         let names: Vec<&str> = window.root.iter().map(|n| n.name.as_str()).collect();
         assert_eq!(names, ["GDR_OK"]);
         assert_eq!(window.root[0].rect.x, 104);
+        assert!(missing.is_empty());
+    }
+
+    /// An empty block takes the original's control with its own rect.
+    #[test]
+    fn an_empty_block_keeps_the_originals_rect() {
+        let original =
+            read_resinfo("original.txt", ORIGINAL.as_bytes(), &Defines::default()).unwrap();
+        let ours = read_resinfo_text(
+            "Interface Text\nSection = Bar,\"0,0,1600,1200\",\"0\"\n{\n\
+             GDR_EDIT:CIFEdit\n{\n}\n}\n"
+                .as_bytes(),
+            &Defines::default(),
+        )
+        .unwrap();
+        assert!(ours.0[0].structs.iter().all(is_placement));
+        let (window, missing) = place_window(&original, "Bar", &ours.0[0]);
+        let rects: Vec<IRect> = window.root.iter().map(|n| n.rect).collect();
+        assert_eq!(
+            rects,
+            [IRect {
+                x: 110,
+                y: 32,
+                w: 135,
+                h: 20
+            }]
+        );
         assert!(missing.is_empty());
     }
 }

@@ -74,3 +74,20 @@ GDR_BTN_BACK:CIFButton
 Rect=RECT,"208,0,92,41"
 }
 }
+
+// The loading screen while the world join is in flight. The original has the loading
+// screen in Select with its own rects on its 1600x1200 screen, so the
+// blocks are empty: each takes its control as it is. The gauge stays out,
+// the join has no progress to show [U].
+Section = Loading,"0,0,1600,1200","0"
+{
+GDR_LOADING_EUROPE:CIFStatic
+{
+}
+GDR_LOADINGFRAME:CIFStatic
+{
+}
+GDR_LOADING_STA:CIFStatic
+{
+}
+}

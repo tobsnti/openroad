@@ -13,7 +13,6 @@ use packets::agent::prelude::*;
 use sro_ui::windows::Windows;
 
 use crate::assets::bmt::sheen::ShineColor;
-use crate::assets::FontAssets;
 use crate::net::connection::AgentConnection;
 use crate::net::out::NetOut;
 use crate::plugins::camera::CinematicCamera2;
@@ -23,12 +22,10 @@ use crate::plugins::cursor::interactions::entity_select::{
 use crate::plugins::dynamic_resource_loader::{
     hang_item, AttachmentShine, MirroredResource, PreferredAnimationGroup, UnloadedResource,
 };
-use crate::plugins::hud::layer;
 use crate::plugins::map::terrain::Terrain;
 use crate::plugins::player::body_shape::BodyShape;
 use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
-use crate::plugins::ui_v2::widgets::label;
 use crate::plugins::world_origin::{set_world_origin, WorldOrigin};
 use crate::scenes::SceneState;
 use crate::util::mesh::mirrored;
@@ -38,11 +35,12 @@ use super::assets::IntroV2Assets;
 use super::char_buttons_window::{CharButtons, CharButtonsWindow};
 use super::char_delete_window::{CharDeleteWindow, CharRemainWindow, DeleteRemain, DeleteWarning};
 use super::char_info_window::{CharInfo, CharInfoWindow, Shown};
+use super::char_loading_window::CharLoadingWindow;
 use super::chrome::InfoTextV2Update;
 use super::error_text::lobby_failure_line;
 use super::fade::{FadeToBlack, FadeToBlackTimer};
 use super::scene_data::ActiveCharSelectSceneV2;
-use super::{IntroV2State, IntroV2Ui};
+use super::IntroV2State;
 
 /// Root marker of the button row window, for its fade-in.
 #[derive(Component, Default, Clone)]
@@ -51,11 +49,6 @@ pub struct CharSelectControls;
 /// Marker on the Start button, used to re-enable it when a join fails.
 #[derive(Component, Default, Clone)]
 pub struct StartButton;
-
-/// Root marker of the fullscreen loading overlay shown while joining the
-/// world.
-#[derive(Component, Default, Clone)]
-pub struct JoinLoadingOverlay;
 
 /// A 3d character preview spawned from the character list response.
 #[derive(Component, Default, Copy, Clone)]
@@ -723,39 +716,8 @@ pub fn on_character_delete_response(
     }
 }
 
-/// Fullscreen overlay shown while the world join is in flight, reusing the
-/// vanilla loading artwork.
-fn join_loading_overlay(assets: &IntroV2Assets, fonts: &FontAssets) -> impl Scene {
-    let background = assets.loading_background.clone();
-    let font = fonts.nine.clone();
-
-    bsn! {
-        JoinLoadingOverlay
-        Name("Join Loading Overlay V2")
-        Node {
-            position_type: PositionType::Absolute,
-            width: percent(100),
-            height: percent(100),
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
-        }
-        BackgroundColor(Color::BLACK)
-        layer::LOADING
-        Pickable::IGNORE
-        Children [
-            ImageNode { image: {background} }
-            Node { max_width: percent(100), max_height: percent(100) }
-            Pickable::IGNORE
-        --
-            @label("Joining world...", font, 16.0)
-            TextColor(Color::WHITE)
-            Node { position_type: PositionType::Absolute, bottom: percent(10) }
-    ]
-    }
-}
-
 /// `Activate` observer of the Start button: sends the join request and
-/// covers the screen with the loading overlay right away — deliberately no
+/// covers the screen with the loading screen right away — deliberately no
 /// fade animation.
 pub fn on_start_activate(
     activate: On<Activate>,
@@ -763,9 +725,7 @@ pub fn on_start_activate(
     selected: Option<Res<SelectedCharacterV2>>,
     info_query: Query<&CharacterInfoV2>,
     out: NetOut,
-    assets: Res<IntroV2Assets>,
-    fonts: Res<FontAssets>,
-    cam_query: Query<Entity, With<Camera2d>>,
+    mut windows: Windows,
     mut commands: Commands,
 ) {
     if pending.is_some() {
@@ -775,10 +735,6 @@ pub fn on_start_activate(
         return;
     };
     let Ok(info) = info_query.get(selected.0) else {
-        return;
-    };
-    let Some(camera) = cam_query.iter().next() else {
-        warn!("no 2d camera found");
         return;
     };
     let join = CharacterJoinRequest {
@@ -801,20 +757,18 @@ pub fn on_start_activate(
     // Carry the picked character into the game scene, which assembles the
     // real model + equipment from it (see game_scene::spawn_selected_player).
     commands.insert_resource(JoiningCharacter(info.0.clone()));
-    commands
-        .spawn_scene(join_loading_overlay(&assets, &fonts))
-        .insert((UiTargetCamera(camera), IntroV2Ui));
+    windows.open(CharLoadingWindow::ID);
 }
 
 /// Handles the join response: enters the world scene on success, otherwise
-/// tears the loading overlay down again and re-enables the Start button.
+/// closes the loading screen again and re-enables the Start button.
 pub fn on_character_join_response(
     mut reader: MessageReader<CharacterJoinResponse>,
     mut info_text_writer: MessageWriter<InfoTextV2Update>,
     mut next_scene: ResMut<NextState<SceneState>>,
-    overlay_query: Query<Entity, With<JoinLoadingOverlay>>,
     start_buttons: Query<Entity, (With<StartButton>, With<InteractionDisabled>)>,
     tables: Res<Tables>,
+    mut windows: Windows,
     mut commands: Commands,
 ) {
     let ui_strings = &tables.ui_strings;
@@ -832,9 +786,7 @@ pub fn on_character_join_response(
             if let Some(line) = lobby_failure_line(&ui_strings, code) {
                 info_text_writer.write(InfoTextV2Update(line));
             }
-            for entity in overlay_query.iter() {
-                commands.entity(entity).despawn();
-            }
+            windows.close(CharLoadingWindow::ID);
             for entity in start_buttons.iter() {
                 commands.entity(entity).remove::<InteractionDisabled>();
             }
@@ -843,12 +795,13 @@ pub fn on_character_join_response(
     }
 }
 
-/// Closes the windows of the selection (button row, info box, delete warning,
-/// remaining time) and drops the selection when the character list state is
+/// Closes the windows of the selection (button row, loading screen, info box,
+/// delete warning, remaining time) and drops the selection when the character list state is
 /// left.
 pub fn despawn_selection_ui(mut windows: Windows, mut commands: Commands) {
     for id in [
         CharButtonsWindow::ID,
+        CharLoadingWindow::ID,
         CharInfoWindow::ID,
         CharDeleteWindow::ID,
         CharRemainWindow::ID,
