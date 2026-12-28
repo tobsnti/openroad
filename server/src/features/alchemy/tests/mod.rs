@@ -5,6 +5,7 @@
 mod apart;
 mod assimilation;
 mod charges;
+mod costume;
 mod disjoin;
 mod magic;
 mod stones;
@@ -22,7 +23,7 @@ use crate::features::testing::scene::{item, with_bag, Scene};
 use crate::features::testing::{enter, frames, on_store, row, send, shard, steps, unnumbered};
 use crate::refdata::RefData;
 use crate::store::Item;
-use crate::world::{Event, Reason};
+use crate::world::{Event, Reason, World};
 
 const POTION: u32 = 4;
 const BLADE: u32 = 107;
@@ -206,7 +207,7 @@ fn the_chance_falls_with_the_plus() {
     let refdata = refdata();
     let row = |ref_id| refdata.item(ref_id).unwrap();
     let chances = |elixir, powder: Option<u32>, luck| -> Vec<u8> {
-        let chance = |plus| chance(row(elixir), powder.map(row), plus, || luck);
+        let chance = |plus| chance(row(elixir), powder.map(row), plus, || luck, 0);
         (0..=12).chain([249]).map(chance).collect()
     };
     let alone = [50, 40, 30, 19, 17, 17, 17, 17, 17, 12, 12, 12, 12, 12];

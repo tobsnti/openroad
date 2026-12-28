@@ -762,6 +762,8 @@ packets! {
     0x3156 => Alchemy7155Stopped { s2c },
     0x7157 => AlchemyDismantleRequest { c2s, rate: Action },
     0xB157 => AlchemyDismantleResponse { s2c },
+    0x34A9 => MagicOptionGrantRequest { c2s, rate: Action },
+    0x34AA => MagicOptionGrantResponse { s2c },
 
     // Battle Arena scheduler broadcast (agent/barena.rs,
     // docs/re/systems/battle-arena.md §3a). Capture-verified for ops
