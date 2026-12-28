@@ -14,7 +14,10 @@ pub struct SkillWindowPlugin;
 
 impl Plugin for SkillWindowPlugin {
     fn build(&self, app: &mut App) {
+        use crate::core::keys::KeyAppExt;
         use crate::scenes::SceneState;
+
+        app.add_key_action(model::SKILL_KEY);
 
         app.init_resource::<model::SkillWindowState>()
             .init_resource::<withdrawal::SkillWithdrawalState>()
@@ -28,8 +31,7 @@ impl Plugin for SkillWindowPlugin {
             .add_systems(
                 Update,
                 (
-                    model::toggle_skill_window
-                        .run_if(not(crate::plugins::settings::keymap::text_field_focused)),
+                    model::toggle_skill_window,
                     model::sync_quickslots_with_book,
                     ui::apply_skill_window_visibility,
                     practice::sync_practice_box,

@@ -3,11 +3,10 @@
 
 use bevy::prelude::*;
 
+use crate::core::keys::{KeyAction, KeyActionPressed};
 use crate::plugins::hud::character_info::model::PlayerStats;
-use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::underbar::model::{PlayerProgress, QuickSlots, SlotAction};
 use crate::plugins::settings::keymap::KEY_SKILL;
-use crate::plugins::settings::options::GameOptions;
 use crate::plugins::skills::book::{SkillBook, SkillGroupIndex};
 use crate::plugins::textdata::Tables;
 
@@ -111,18 +110,15 @@ pub struct SkillWindowState {
     pub scroll_y: f32,
 }
 
-/// The `KeySkill` shortcut toggles the window (unless the chat input is capturing
-/// keys). Rebindable via the Key Map tab; S by default.
+/// The `KeySkill` shortcut, `S` unless the player rebound it.
+pub(crate) const SKILL_KEY: KeyAction = KeyAction { option: KEY_SKILL };
+
+/// The skill shortcut toggles the window.
 pub fn toggle_skill_window(
-    keys: Res<ButtonInput<KeyCode>>,
-    chat: Res<ChatState>,
-    options: Res<GameOptions>,
+    mut pressed: MessageReader<KeyActionPressed>,
     mut state: ResMut<SkillWindowState>,
 ) {
-    let Some(key) = options.key_for(KEY_SKILL) else {
-        return;
-    };
-    if keys.just_pressed(key) && !chat.input_open {
+    for _ in pressed.read().filter(|press| press.is(SKILL_KEY)) {
         state.open = !state.open;
         if !state.open {
             state.prompt = None;
