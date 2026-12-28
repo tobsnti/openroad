@@ -6,7 +6,7 @@ use packets::region::is_dungeon;
 use super::{first_of, transport};
 use crate::features::combat::api as combat;
 use crate::features::movement::api::{motion, mount, Motion};
-use crate::features::travel::api::scroll_works;
+use crate::features::travel::api::scroll_holds;
 use crate::outfit::worn_suit;
 use crate::registrar::Registrar;
 use crate::world::World;
@@ -43,7 +43,7 @@ pub(super) fn may_call(world: &World, uid: u32, ref_id: u32) -> Result<(), u16> 
     let may_trade = matches!(suit, Some(Job::Trader | Job::Thief));
     first_of([
         (too_low, LEVEL_TOO_LOW),
-        (scroll_works(world, uid), TELEPORTS),
+        (scroll_holds(world, uid), TELEPORTS),
         (sits || model.is_none(), NOT_NOW),
         (is_dungeon(at.region), IN_A_DUNGEON),
         (combat::casts(world, uid), NOT_NOW),

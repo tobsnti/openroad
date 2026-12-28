@@ -5,6 +5,7 @@
 //! that has its kind ([`Registrar::item_use`]). A return scroll is used here
 //! ([`travel::start_scroll`]): it alone works before the answer.
 
+use packets::agent::job::Job;
 use packets::agent::prelude::{
     InventoryOperationResponse, InventoryOperationResult, ItemUseEffect, ItemUseRequest,
     ItemUseResponse, ITEM_USE_ERROR_ITEM_GONE,
@@ -13,6 +14,7 @@ use packets::Packet;
 
 use crate::features::movement::api::{motion, Motion};
 use crate::features::travel::api as travel;
+use crate::outfit::worn_suit;
 use crate::registrar::{ItemUse, Phases, Registrar};
 use crate::store::{Item, BAG_START};
 use crate::world::{Reason, SessionId, World};
@@ -34,10 +36,16 @@ const CANNOT_BE_USED: u16 = 0x183E;
 /// [F OpenVSRO, e404152d5].
 const SITS: u16 = 5;
 
-/// The refusal of a return scroll for who has a transport out. The original lets
-/// a thief go to the thieves' den with one [F OpenVSRO, e404152d5]; that scroll
-/// (2128) is not told apart here.
+/// The refusal of a return scroll while one works [F OpenVSRO, e404152d5].
+const SCROLL_WORKS: u16 = 0x185D;
+
+/// The refusal of a return scroll for who has a transport out. The one to the
+/// thieves' den takes it along [F OpenVSRO, e404152d5].
 const HAS_TRANSPORT: u16 = 0x185E;
+
+/// The refusal of the scroll to the thieves' den for who does not wear the suit
+/// of a thief [F OpenVSRO, e404152d5].
+const NO_THIEF: u16 = 0x186A;
 
 /// The dead use no item. The original leaves them one, which raises them
 /// (TypeID 3/3/13/6) [F OpenVSRO, 3fd41c714]; it is missing here.
@@ -46,8 +54,9 @@ const DEAD: u16 = 0x1889;
 /// What a used item does.
 #[derive(Clone, Copy)]
 enum Use {
-    /// A return scroll, working its `Param1` in milliseconds.
-    Scroll(u64),
+    /// A return scroll, working its `Param1` in milliseconds, and the teleport
+    /// point it leads to, unless it is the return point.
+    Scroll(u64, Option<u32>),
     /// What the module does with it that has its kind.
     Module(fn(&mut World, u32, u32)),
     /// The same for an item that stays in the bag.
@@ -68,8 +77,8 @@ fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> R
     let (slot, type_id) = (request.slot(), request.type_id());
     match take(world, uid, slot, request.target()) {
         Ok((ref_id, remaining, usage)) => {
-            if let Use::Scroll(ms) = usage {
-                travel::start_scroll(world, uid, ms);
+            if let Use::Scroll(ms, to) = usage {
+                travel::start_scroll(world, uid, ms, to);
             }
             let used = ItemUseResponse::Success {
                 slot,
@@ -92,7 +101,7 @@ fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> R
                 world.send(session, Packet::InventoryOperationResponse(gone));
             }
             match usage {
-                Use::Scroll(_) => {}
+                Use::Scroll(..) => {}
                 Use::Module(used) => used(world, uid, ref_id),
                 Use::Stays(used, item) => used(world, uid, item),
                 Use::On(used, on) => used(world, uid, ref_id, on),
@@ -106,11 +115,27 @@ fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> R
     Ok(())
 }
 
+/// Where the return scroll leads that the character `uid` reads: that to the thieves'
+/// `den` to the gate with this code name, any other to the return point (`None`).
+fn leads_to(world: &World, uid: u32, den: Option<&str>) -> Result<Option<u32>, u16> {
+    let refdata = world.refdata();
+    let player = world.player(uid);
+    let suit = player.and_then(|player| worn_suit(refdata, &player.character));
+    match den {
+        None if world.cargo(uid).is_some() => Err(HAS_TRANSPORT),
+        None => Ok(None),
+        Some(_) if suit != Some(Job::Thief) => Err(NO_THIEF),
+        Some(gate) => {
+            let gate = travel::gate_named(refdata.teleports(), gate);
+            gate.ok_or(travel::NO_TARGET).map(Some)
+        }
+    }
+}
+
 /// Takes one from the stack in `slot` of `uid`'s bag if its module lets it be
-/// used now, or if it is a return scroll while none works and the character does
-/// not sit and has no transport out: the item's ref, what is left, the slot
-/// emptied at 0, and what it does; or the code of the refusal. An item that
-/// stays loses none. A second return scroll while one works is refused [U].
+/// used now, or if it is a return scroll that the character may read: the item's
+/// ref, what is left, the slot emptied at 0, and what it does; or the code of the
+/// refusal. An item that stays loses none.
 fn take(world: &mut World, uid: u32, slot: u8, on: Option<u32>) -> Result<(u32, u16, Use), u16> {
     let player = world.player(uid).ok_or(NOT_IN_BAG)?;
     let character = &player.character;
@@ -124,14 +149,14 @@ fn take(world: &mut World, uid: u32, slot: u8, on: Option<u32>) -> Result<(u32, 
         return Err(DEAD);
     }
     let row = world.refdata().item(ref_id);
+    let den = row.and_then(|row| row.den_gate());
     let scroll = row
-        .filter(|row| row.is_return_scroll())
+        .filter(|row| row.is_return_scroll() || den.is_some())
         .and_then(|row| u64::try_from(row.param(1)?).ok());
     let usage = match scroll {
         Some(_) if motion(world, uid) == Motion::Sits => return Err(SITS),
-        Some(_) if travel::scroll_works(world, uid) => return Err(CANNOT_BE_USED),
-        Some(_) if world.cargo(uid).is_some() => return Err(HAS_TRANSPORT),
-        Some(ms) => Use::Scroll(ms),
+        Some(_) if travel::scroll_works(world, uid) => return Err(SCROLL_WORKS),
+        Some(ms) => Use::Scroll(ms, leads_to(world, uid, den)?),
         None => match world.item_use(ref_id).ok_or(CANNOT_BE_USED)? {
             ItemUse::Up { may, used } => {
                 may(world, uid, ref_id)?;

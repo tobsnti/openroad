@@ -149,6 +149,13 @@ pub(crate) fn link(
     Ok((place, fee))
 }
 
+/// The teleport point of the gate building with the code name `name`.
+pub(crate) fn gate_named(table: &TeleportTable, name: &str) -> Option<u32> {
+    let mut gates = table.buildings.iter();
+    let (owner, _) = gates.find(|(_, gate)| gate.codename == name)?;
+    table.by_owner_ref.get(owner).copied()
+}
+
 /// Where teleport point `id` puts a character, by the user's data; `start`
 /// keeps the character's heading.
 pub(crate) fn arrival(table: &TeleportTable, id: u32) -> Option<Position> {

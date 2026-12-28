@@ -10,8 +10,9 @@
 //! with 0xB05B `01` and the state back at 0, and the scroll stays used [U].
 //!
 //! This state is the original's teleport state, and while it is 1 hardly any
-//! request passes [F OpenVSRO, e404152d5]. The scroll to the thieves' den
-//! (2128) alone sets 2, which bars less; it is not told apart here.
+//! request passes. The scroll to the thieves' den (2128) alone sets 2, which
+//! bars nothing: a thief works off its five minutes on the way
+//! [F OpenVSRO, e404152d5].
 
 use std::collections::BTreeMap;
 
@@ -31,22 +32,43 @@ pub(crate) fn register(r: &mut Registrar) {
     r.handle(cancel, Phases::GAME);
     r.timer(Stage::Timers, tend);
     r.on_interrupt(stop);
-    r.dimension("teleport", |world, uid| u8::from(scroll_works(world, uid)));
+    r.dimension("teleport", held);
 }
 
-/// The step on which the scroll takes a character away, by the unique id of who
-/// has read one that works.
+/// The scrolls that work, by the unique id of who has read them.
 #[derive(Default)]
-struct Scrolls(BTreeMap<u32, u64>);
+struct Scrolls(BTreeMap<u32, Scroll>);
+
+struct Scroll {
+    /// The step it takes the character away.
+    due: u64,
+    /// The teleport point it leads to; without one it is the return point.
+    to: Option<u32>,
+}
 
 /// The state kind a working return scroll sets (`packet_dump/0x30bf.log:292`);
 /// AegisCore and skrillax both name it the scroll's
 /// [F skrillax, 881ab28fd].
 const STATE_KIND_SCROLL: u8 = 11;
 
+/// The scroll state of the character `uid`.
+fn held(world: &World, uid: u32) -> u8 {
+    match world.state::<Scrolls>().0.get(&uid) {
+        None => 0,
+        Some(Scroll { to: None, .. }) => 1,
+        Some(Scroll { to: Some(_), .. }) => 2,
+    }
+}
+
 /// Whether a return scroll works on the character `uid`.
 pub(crate) fn scroll_works(world: &World, uid: u32) -> bool {
-    world.state::<Scrolls>().0.contains_key(&uid)
+    held(world, uid) != 0
+}
+
+/// Whether the return scroll that works on the character `uid` lets it do hardly
+/// anything else: that to the thieves' den does not hold it.
+pub(crate) fn scroll_holds(world: &World, uid: u32) -> bool {
+    held(world, uid) == 1
 }
 
 fn state(uid: u32, value: u8) -> Packet {
@@ -58,35 +80,41 @@ fn state(uid: u32, value: u8) -> Packet {
     })
 }
 
-/// Player `uid` used a return scroll that works `ms`: the character keeps
-/// where it stands as the point it returned from (kind 5 of 0x705A). The
-/// original writes that point [V original server]; that the scroll does it,
-/// after its checks and before it works, is [U]. Whoever sees the character
-/// is told its scroll state is 1.
-pub(crate) fn start(world: &mut World, uid: u32, ms: u64) {
+/// Player `uid` used a return scroll that works `ms` and leads `to` a teleport
+/// point, or to the return point: the character keeps where it stands as the
+/// point it returned from (kind 5 of 0x705A), as the original does after the
+/// checks of the scroll [F OpenVSRO, e404152d5]. Whoever sees the character is
+/// told its scroll state.
+pub(crate) fn start(world: &mut World, uid: u32, ms: u64, to: Option<u32>) {
     let due = world.steps() + (ms * STEPS_PER_SECOND).div_ceil(1000);
-    world.state_mut::<Scrolls>().0.insert(uid, due);
+    let scrolls = &mut world.state_mut::<Scrolls>().0;
+    scrolls.insert(uid, Scroll { due, to });
     let player = world.player_mut(uid).expect("a user is a player");
     let at = player.character.position;
     player.character.returned_from = Some(Position { heading: 0, ..at });
     let observers = world.observers(uid);
-    world.broadcast(&observers, state(uid, 1));
+    let held = held(world, uid);
+    world.broadcast(&observers, state(uid, held));
 }
 
-/// Sends each character whose scroll has worked to its return point, unless it
-/// left the game before.
+/// Sends each character whose scroll has worked to where it leads, unless it left
+/// the game before.
 fn tend(world: &mut World) {
     let now = world.steps();
     let scrolls = &mut world.state_mut::<Scrolls>().0;
-    let due = scrolls.extract_if(.., |_, due| *due <= now);
-    let due: Vec<u32> = due.map(|(uid, _)| uid).collect();
-    for uid in due {
+    let due = scrolls.extract_if(.., |_, scroll| scroll.due <= now);
+    let due: Vec<_> = due.collect();
+    for (uid, Scroll { to, .. }) in due {
         let Some(player) = world.player(uid) else {
             continue;
         };
         let table = world.refdata().teleports();
-        if let Some(to) = teleport::return_point(table, &player.character) {
-            teleport::start(world, uid, to);
+        let place = match to {
+            Some(point) => teleport::arrival(table, point),
+            None => teleport::return_point(table, &player.character),
+        };
+        if let Some(place) = place {
+            teleport::start(world, uid, place);
         }
     }
 }

@@ -28,6 +28,7 @@ const NO_OBJECT: u16 = 0;
 const NO_TELEPORTER: u16 = 3;
 const TOO_FAR: u16 = 4;
 const UNKNOWN_KIND: u16 = 0x1C0F;
+const SCROLL_WORKS: u16 = 0x1C14;
 const OVER_LEVEL_20: u16 = 0x1C20;
 
 /// How far a character may stand from an NPC teleporter [V original server].
@@ -47,9 +48,10 @@ const TELEPORT_SERVICES: [u8; 4] = [0x08, 0x09, 0x1C, 0x1E];
 const RETURN_POINT_SERVICE: u8 = 0x07;
 
 /// 0x705A at an NPC or a gate building, checked in the original's order
-/// [V original server]: an id that names nothing is not answered; anything but
-/// an NPC or a gate building is 3, one out of reach 4, one without a teleport
-/// service ([`TELEPORT_SERVICES`]) 3. Then the kind:
+/// [V original server]: an id that names nothing is not answered; while a return
+/// scroll works that lets the request through, 0x1C14 [F OpenVSRO, e404152d5];
+/// anything but an NPC or a gate building is 3, one out of reach 4, one without
+/// a teleport service ([`TELEPORT_SERVICES`]) 3. Then the kind:
 /// - 1 goes to the character's return point ([`designate`]), for nothing.
 /// - 2 goes to a teleporter linked from this one (else 2), for the link's fee
 ///   above level 20 (0x1C07 when the gold is short), within the link's level
@@ -97,6 +99,7 @@ fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> R
     let transport = world.cargo(uid).map(|cargo| cargo.in_reach);
     let table = world.refdata().teleports();
     let found = match teleporter {
+        _ if travel::scroll_works(world, uid) => Err(SCROLL_WORKS),
         None => Err(NO_TELEPORTER),
         Some((_, at, reach, _)) if distance(c.position, at) > reach => Err(TOO_FAR),
         Some((.., services)) if !services.iter().any(|s| TELEPORT_SERVICES.contains(s)) => {
