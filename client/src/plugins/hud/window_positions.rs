@@ -32,7 +32,7 @@
 //! the original's file, so its legal negative offsets never reach this code.
 
 use bevy::prelude::*;
-use bevy::ui::UiSystems;
+use bevy::ui::{UiScale, UiSystems};
 use bevy::window::PrimaryWindow;
 
 use crate::plugins::hud::game_window::{anchor_of, ChromeDragTarget};
@@ -116,20 +116,26 @@ pub fn clamp_anchor(anchor: (f32, f32), size: (f32, f32), viewport: (f32, f32)) 
     (right.clamp(right_min, right_max), top.clamp(0.0, top_max))
 }
 
-fn viewport_size(primary: &Query<&Window, With<PrimaryWindow>>) -> (f32, f32) {
-    primary
+/// The screen in the units of `Val::Px`. Bevy's layout multiplies those by
+/// `UiScale` (`bevy_ui` `update.rs`: scale factor = target scale x `UiScale`),
+/// so the screen is that much smaller in them than in the window's logical
+/// pixels; measured in those, a window at UiScale 1.5 stood 435 px too low.
+fn viewport_size(primary: &Query<&Window, With<PrimaryWindow>>, ui_scale: &UiScale) -> (f32, f32) {
+    let (w, h) = primary
         .single()
         .map(|w| (w.width(), w.height()))
-        .unwrap_or((1280.0, 720.0))
+        .unwrap_or((1280.0, 720.0));
+    (w / ui_scale.0, h / ui_scale.0)
 }
 
 /// Put the windows nobody has dragged where they stand.
 fn stand_windows(
     primary: Query<&Window, With<PrimaryWindow>>,
+    ui_scale: Res<UiScale>,
     mut windows: Query<(Ref<Stand>, &mut Node)>,
     mut last: Local<(f32, f32)>,
 ) {
-    let viewport = viewport_size(&primary);
+    let viewport = viewport_size(&primary, &ui_scale);
     let resized = std::mem::replace(&mut *last, viewport) != viewport;
     for (stand, mut node) in windows.iter_mut() {
         if !resized && !stand.is_added() {
@@ -148,13 +154,14 @@ fn stand_windows(
 fn restore_window_positions(
     options: Res<GameOptions>,
     primary: Query<&Window, With<PrimaryWindow>>,
+    ui_scale: Res<UiScale>,
     mut windows: Query<(Entity, &PersistedWindow, &mut Node), Added<PersistedWindow>>,
     mut commands: Commands,
 ) {
     if windows.is_empty() {
         return;
     }
-    let viewport = viewport_size(&primary);
+    let viewport = viewport_size(&primary, &ui_scale);
     for (root, persisted, mut node) in windows.iter_mut() {
         let Some(anchor) = options.windows.get(persisted.0) else {
             continue;
@@ -224,7 +231,8 @@ mod test {
     #[test]
     fn a_dragged_window_keeps_its_place() {
         let mut app = App::new();
-        app.add_systems(Update, stand_windows);
+        app.init_resource::<UiScale>()
+            .add_systems(Update, stand_windows);
         let screen = app
             .world_mut()
             .spawn((
@@ -254,6 +262,38 @@ mod test {
         app.update();
         assert_eq!(anchor(&app, dragged), before);
         assert_ne!(anchor(&app, still), before);
+    }
+
+    /// A window in the middle stays in the middle at UiScale 1.5. Bevy draws
+    /// `Val::Px` times `UiScale`, so the drawn window is its node's rect times
+    /// 1.5 in a 1440 x 900 window, measured from the right and top edges.
+    #[test]
+    fn a_window_in_the_middle_stays_there_under_ui_scale() {
+        let mut app = App::new();
+        app.insert_resource(UiScale(1.5))
+            .add_systems(Update, stand_windows);
+        app.world_mut().spawn((
+            Window {
+                resolution: (1440, 900).into(),
+                ..default()
+            },
+            PrimaryWindow,
+        ));
+        let size = Vec2::new(300.0, 200.0);
+        let window = Node {
+            width: Val::Px(size.x),
+            height: Val::Px(size.y),
+            ..default()
+        };
+        let root = app.world_mut().spawn((window, Stand::Middle)).id();
+        app.update();
+        let (right, top) = anchor_of(app.world().get::<Node>(root).unwrap()).unwrap();
+        let drawn = 1.5 * size;
+        let centre = Vec2::new(
+            1440.0 - 1.5 * right - drawn.x / 2.0,
+            1.5 * top + drawn.y / 2.0,
+        );
+        assert_eq!(centre, Vec2::new(720.0, 450.0));
     }
 
     /// A window saved at a sane position is restored verbatim.
