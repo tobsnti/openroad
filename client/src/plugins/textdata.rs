@@ -192,12 +192,13 @@ impl ClientSkillData {
         }
     }
 
-    /// The row that says what a skill looks and sounds like: that of the skill it
-    /// is a copy of, else its own.
-    pub fn original(&self, id: u32) -> Option<&SkillDataRow> {
+    /// The code name that `skilleffect.txt` has the look and the sound of a skill under:
+    /// that of the skill it is a copy of, else its own [F OpenVSRO, e404152d5].
+    pub fn look(&self, id: u32) -> Option<&str> {
         let row = self.get(&(id as i32))?;
         let original = row.original().and_then(|id| self.get(&(id as i32)));
-        Some(original.unwrap_or(row))
+        let row = original.unwrap_or(row);
+        Some(row.basic_group().unwrap_or(row.code_name()))
     }
 
     /// Whether the table has arrived (distinguishes "unknown skill id" from
