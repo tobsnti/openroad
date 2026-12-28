@@ -24,6 +24,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
 use bevy::ui::Pressed;
 
+use crate::assets::textdata::characterdata::CharacterDataRow;
 use crate::plugins::animation_culling::AnimationHeld;
 use crate::plugins::camera::CameraLayers;
 use crate::plugins::dynamic_resource_loader::{
