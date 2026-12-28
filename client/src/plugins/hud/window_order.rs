@@ -99,7 +99,7 @@ impl WindowOrder {
             .count()
     }
 
-    fn raise(&mut self, window: WindowAnchor) {
+    pub(super) fn raise(&mut self, window: WindowAnchor) {
         if let Some(place) = self.open.iter().position(|open| *open == window) {
             self.open[place..].rotate_left(1);
         }

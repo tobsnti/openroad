@@ -7,8 +7,8 @@
 use bevy::prelude::*;
 
 use packets::agent::character_data::{
-    ActiveQuest, CharacterStats, EntityState, InventoryItem, JobInfo, KnownSkill, Mastery,
-    ParsedCharacterInfo, PlayerExtras,
+    ActiveQuest, CharacterStats, CollectedTalismans, EntityState, InventoryItem, JobInfo,
+    KnownSkill, Mastery, ParsedCharacterInfo, PlayerExtras,
 };
 
 /// The character record the server sent for this entity. Sections the parser
@@ -29,6 +29,7 @@ pub struct CharacterInfo {
     /// record did not parse that far, so "no quests" and "not known" stay
     /// apart in the quest window.
     pub active_quests: Option<Vec<ActiveQuest>>,
+    pub collection: Vec<CollectedTalismans>,
     pub job: Option<JobInfo>,
     pub extras: Option<PlayerExtras>,
     /// The character's body state at login (invisibility/stealth/berserk), from
@@ -48,6 +49,11 @@ impl From<&ParsedCharacterInfo> for CharacterInfo {
             skills: info.skills.clone().unwrap_or_default(),
             completed_quests: info.completed_quests.clone().unwrap_or_default(),
             active_quests: info.active_quests.clone(),
+            collection: info
+                .collection
+                .as_ref()
+                .map(|book| book.themes.clone())
+                .unwrap_or_default(),
             job: info.job.clone(),
             extras: info.extras.clone(),
             body_state: info.state.as_ref().map(|s| s.body_state),

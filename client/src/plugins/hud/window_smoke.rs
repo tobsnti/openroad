@@ -502,7 +502,7 @@ pub(crate) fn squeezed_picture(app: &mut App) -> Option<String> {
 }
 
 /// Windows that still write smaller than the original.
-const SMALL_WORDS: [&str; 4] = ["collection", "party", "party_form", "party_matching"];
+const SMALL_WORDS: [&str; 3] = ["party", "party_form", "party_matching"];
 
 /// The words under `roots` that a player cannot read or that do not stand where they were put. The
 /// original writes in 12 and in 11, never smaller. And a line that may not break is as wide as its
