@@ -21,11 +21,10 @@ use bevy::math::Vec3A;
 use bevy::prelude::*;
 use bevy::ui::Pressed;
 
-use crate::commands::outfit::Worn;
 use crate::plugins::animation_culling::AnimationHeld;
 use crate::plugins::camera::CameraLayers;
 use crate::plugins::dynamic_resource_loader::{
-    MirroredResource, PendingItemAttachment, PreferredAnimationGroup, UnloadedResource,
+    hang_item, MirroredResource, PreferredAnimationGroup, UnloadedResource,
 };
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::net::character_info::CharacterInfo;
@@ -172,15 +171,7 @@ pub fn maintain_paperdoll_clone(
                 .entity(clone)
                 .insert(PreferredAnimationGroup(group.to_string()));
         }
-        let Some(item_path) = item_row.resource_path() else {
-            continue;
-        };
-        commands.spawn((
-            PendingItemAttachment(asset_server.load(item_path)),
-            Worn::of(item_row.type_ids()),
-            ChildOf(clone),
-            Name::from(format!("doll item {}", item_row.code_name())),
-        ));
+        hang_item(&mut commands, &asset_server, &tables, clone, item_row);
     }
     // the camera rig hangs off the clone and dies with it on rebuilds
     let camera = commands

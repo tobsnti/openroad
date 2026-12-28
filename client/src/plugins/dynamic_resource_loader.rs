@@ -2,10 +2,11 @@ use std::time::Duration;
 
 use bevy::app::App;
 use bevy::ecs::hierarchy::ChildOf;
+use bevy::ecs::system::EntityCommands;
 use bevy::prelude::{
     trace, warn, AssetServer, Assets, Camera, Camera3d, Children, Commands, Component, Entity,
-    GlobalTransform, Handle, Has, Image, MeshMaterial3d, Plugin, Query, Res, ResMut, Resource,
-    Startup, Time, Timer, TimerMode, Transform, Update, With,
+    GlobalTransform, Handle, Has, Image, MeshMaterial3d, Name, Plugin, Query, Res, ResMut,
+    Resource, Startup, Time, Timer, TimerMode, Transform, Update, With,
 };
 
 use crate::assets::bmt::material::sheen_probe_textures;
@@ -13,10 +14,12 @@ use crate::assets::bmt::sheen::{set_shine, ShineColor, SroSheenMaterial};
 use crate::assets::bsk::BskAsset;
 use crate::assets::bsr::resource::SroResource;
 use crate::assets::resinfo::item_rare::RareEffect;
+use crate::assets::textdata::itemdata::ItemDataRow;
 use crate::commands::outfit::Worn;
 use crate::commands::{MaterialVariant, SkeletonBinding, SpawnedFromResource};
 use crate::plugins::effects::EffectCommandsExt;
 use crate::plugins::player::Player;
+use crate::plugins::textdata::Tables;
 use crate::util::commands_ext::CommandsExt;
 
 #[derive(Default)]
@@ -45,6 +48,30 @@ pub struct PreferredAnimationGroup(pub String);
 #[derive(Component)]
 #[require(Worn)]
 pub struct PendingItemAttachment(pub Handle<SroResource>);
+
+/// Hangs the models of an item on a character ([`Tables::models`]). Returned is the
+/// item's own, for a glow, or `None` if it has none, as a ring.
+pub fn hang_item<'a>(
+    commands: &'a mut Commands,
+    asset_server: &AssetServer,
+    tables: &Tables,
+    character: Entity,
+    item: &ItemDataRow,
+) -> Option<EntityCommands<'a>> {
+    let mut models = tables.models(item).into_iter().map(|model| {
+        (
+            PendingItemAttachment(asset_server.load(model)),
+            Worn::of(item.type_ids()),
+            ChildOf(character),
+            Name::from(format!("item {}", item.code_name())),
+        )
+    });
+    let own = models.next()?;
+    for added in models {
+        commands.spawn(added);
+    }
+    Some(commands.spawn(own))
+}
 
 /// Optional companion to [`PendingItemAttachment`]: the alchemy-enhancement
 /// glow tier for a (skeleton'd) item once attached. Kept separate so the many

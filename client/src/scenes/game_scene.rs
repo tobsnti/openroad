@@ -32,7 +32,6 @@ use packets::agent::prelude::{
 };
 use packets::Packet;
 
-use crate::commands::outfit::Worn;
 use crate::commands::SpawnedFromResource;
 use packets::agent::character_data::{parse_character_info, EntityMovement, ItemClass};
 use packets::hexdump;
@@ -50,8 +49,8 @@ use crate::plugins::cursor::interactions::GameCursorTarget;
 use crate::plugins::dungeon::spawn::{begin_enter_dungeon, PendingArrivalSnap};
 use crate::plugins::dungeon::{ActiveDungeon, EnterDungeon, LeaveDungeon};
 use crate::plugins::dynamic_resource_loader::{
-    AttachmentRareAura, AttachmentShine, MirroredResource, PendingItemAttachment,
-    PreferredAnimationGroup, UnloadedResource,
+    hang_item, AttachmentRareAura, AttachmentShine, MirroredResource, PreferredAnimationGroup,
+    UnloadedResource,
 };
 use crate::plugins::effects::{rare, EffectCommandsExt};
 use crate::plugins::environment::TimeOfDay;
@@ -75,7 +74,7 @@ use crate::plugins::player::{
 };
 use crate::plugins::skills::ground::SkillObject;
 use crate::plugins::skills::EquippedWeapon;
-use crate::plugins::textdata::{ClientItemData, ClientRareEffects, Tables, TextdataResolver};
+use crate::plugins::textdata::{Tables, TextdataResolver};
 use crate::plugins::world_origin::{set_dungeon_origin, set_world_origin, WorldOrigin};
 use crate::scenes::ground_item;
 use crate::scenes::intro_v2::character_select::{JoiningCharacter, PendingWorldJoin};
@@ -243,9 +242,7 @@ fn spawn_selected_player(
     origin: Res<WorldOrigin>,
     mut tree_race: ResMut<crate::plugins::hud::skill_window::model::SkillTreeRace>,
 ) {
-    let item_data = &tables.item_data;
     let char_data = &tables.character_data;
-    let rare_effects = &tables.rare_effects;
     // Spawn on the world's start point (jangan), where the terrain and the
     // follow camera live. This is the fallback position;
     // `apply_pending_character_data` repositions the player to the server-given
@@ -309,8 +306,7 @@ fn spawn_selected_player(
     attach_character_equipment(
         &mut commands,
         &asset_server,
-        &item_data,
-        &rare_effects,
+        &tables,
         player_entity,
         char.char_items
             .iter()
@@ -324,19 +320,18 @@ fn spawn_selected_player(
 
 /// Attach a character's equipped/avatar items to its body: for each item ref id,
 /// let a weapon override the parent's [`PreferredAnimationGroup`] (weapons decide
-/// the animation stance) and spawn a [`PendingItemAttachment`] child for anything
-/// with a 3d resource. Shared by the local player ([`spawn_selected_player`]) and
-/// remote players ([`on_group_spawn_data`]).
+/// the animation stance) and hang the item's models on the parent ([`hang_item`]).
+/// Shared by the local player ([`spawn_selected_player`]) and remote players
+/// ([`on_group_spawn_data`]).
 fn attach_character_equipment(
     commands: &mut Commands,
     asset_server: &AssetServer,
-    item_data: &ClientItemData,
-    rare_effects: &ClientRareEffects,
+    tables: &Tables,
     parent: Entity,
     items: impl Iterator<Item = (u32, u8)>,
 ) {
     for (id, opt_level) in items {
-        let Some(item_row) = item_data.get(&(id as i32)) else {
+        let Some(item_row) = tables.item_data.get(&(id as i32)) else {
             warn!("no itemdata entry for equipped item: {}", id);
             continue;
         };
@@ -347,15 +342,9 @@ fn attach_character_equipment(
                 .insert(PreferredAnimationGroup(group.to_string()));
         }
         // items without a 3d resource (e.g. pure stat items) cannot be rendered
-        let Some(item_path) = item_row.resource_path() else {
+        let Some(mut item) = hang_item(commands, asset_server, tables, parent, item_row) else {
             continue;
         };
-        let mut item = commands.spawn((
-            PendingItemAttachment(asset_server.load(item_path)),
-            Worn::of(item_row.type_ids()),
-            ChildOf(parent),
-            Name::from(format!("item {}", item_row.code_name())),
-        ));
         // +N enhancement glow (only weapons carry a skeleton and get it)
         if let Some(color) = ShineColor::for_opt_level(opt_level) {
             item.insert(AttachmentShine(color));
@@ -370,7 +359,8 @@ fn attach_character_equipment(
         // items only, regardless of enhancement; ItemOptionEfp.txt rows
         // (min_opt, uniformly 8 in the 1.188 data) are the +8 enchant
         // flare — ANY item at that enhancement, plain or rare.
-        let auras: Vec<_> = rare_effects
+        let auras: Vec<_> = tables
+            .rare_effects
             .get(item_row.code_name())
             .iter()
             .filter(|a| match a.min_opt {
@@ -1536,7 +1526,6 @@ fn spawn_remote_entity(
     let Tables {
         character_data: char_data,
         item_data,
-        rare_effects,
         text_names: names,
         ui_strings,
         teleport,
@@ -1668,8 +1657,7 @@ fn spawn_remote_entity(
             attach_character_equipment(
                 commands,
                 asset_server,
-                item_data,
-                rare_effects,
+                tables,
                 parent,
                 equipment.iter().chain(avatar).copied(),
             );
@@ -1823,14 +1811,7 @@ fn spawn_remote_entity(
                 cmd.insert(PreferredAnimationGroup("sword".to_string()));
                 let robber = cmd.id();
                 let wears = dress.wears.into_iter().map(|item| (item, 0));
-                attach_character_equipment(
-                    commands,
-                    asset_server,
-                    item_data,
-                    rare_effects,
-                    robber,
-                    wears,
-                );
+                attach_character_equipment(commands, asset_server, tables, robber, wears);
             }
         }
         SpawnKind::Cos {
