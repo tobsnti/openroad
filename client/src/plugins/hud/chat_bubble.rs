@@ -29,6 +29,7 @@ use crate::plugins::hud::world_anchor::{
     move_ui_node, project_world_anchor, spawn_world_anchor_root, WorldAnchorRoot,
 };
 use crate::plugins::net::entities::NetworkEntities;
+use crate::plugins::net::stall::StallOwner;
 
 /// Concurrent bubbles; further speakers while all slots are busy are dropped.
 const POOL_SIZE: usize = 16;
@@ -90,7 +91,8 @@ pub struct BubbleLabel;
 #[derive(Component)]
 pub struct ActiveBubble {
     age: f32,
-    /// The speaker; the bubble follows it and ends when it despawns.
+    /// The speaker; the bubble follows it and ends when it despawns or opens a
+    /// stall.
     anchor: Entity,
 }
 
@@ -287,7 +289,8 @@ pub fn update_chat_bubbles(
     entities: Res<NetworkEntities>,
     mut updates: MessageReader<ChatUpdate>,
     camera: Query<(&Camera, &GlobalTransform), With<PlayerCamera>>,
-    anchors: Query<Head>,
+    // over a stall stands its title, and no bubble [F OpenVSRO, e404152d5]
+    anchors: Query<Head, Without<StallOwner>>,
     mut slots: Query<
         (
             Entity,
@@ -359,7 +362,7 @@ pub fn update_chat_bubbles(
         };
         active.age += time.delta_secs();
         let expired = active.age >= LIFETIME;
-        // the speaker walking out of the world takes its bubble with it
+        // a speaker that is gone or keeps a stall takes its bubble with it
         let world = anchors.get(active.anchor).map(|head| head.over(BUBBLE_GAP));
         let Ok(world) = world else {
             *visibility = Visibility::Hidden;
@@ -432,7 +435,8 @@ pub fn update_chat_bubbles(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plugins::hud::window_smoke::layout_app;
+    use crate::plugins::hud::window_smoke::{hud_app, layout_app};
+    use crate::plugins::net::entities::NetworkId;
 
     /// The two art heights, from the DDS headers of
     /// `Media/interface/chat/chatwindow_{small,big}_middle.ddj` (4x28 and
@@ -489,6 +493,29 @@ mod tests {
             bubble_lines(laid_out.size.y)
         });
         assert_eq!(lines, [1, 2]);
+    }
+
+    #[test]
+    fn who_opens_a_stall_has_no_bubble() {
+        let mut app = hud_app();
+        let speaker = (NetworkId(7), GlobalTransform::default());
+        let speaker = app.world_mut().spawn(speaker).id();
+        app.world_mut().write_message(ChatUpdate::All {
+            sender_id: 7,
+            message: "Come and buy!".to_owned(),
+        });
+        let bubbles = |app: &mut App| {
+            app.update();
+            let mut bubbles = app.world_mut().query::<&ActiveBubble>();
+            bubbles.iter(app.world()).count()
+        };
+        assert_eq!(bubbles(&mut app), 1);
+
+        app.world_mut().entity_mut(speaker).insert(StallOwner {
+            title: "Cheap elixirs".to_owned(),
+            decoration_id: 0,
+        });
+        assert_eq!(bubbles(&mut app), 0);
     }
 
     /// The art's 20px height difference is one line of text, which is what

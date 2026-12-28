@@ -7,10 +7,9 @@
 //! unique id, so this module resolves it through [`NetworkEntities`] and
 //! attaches, edits or removes one [`StallOwner`] component. An owner that comes
 //! into view later has it from its spawn record (`scenes/game_scene.rs`), and a
-//! click on one visits the stall (`cursor/interactions`). Rendering is the
-//! nameplate pipeline's job (`plugins::hud::nameplates`): the title becomes a
-//! second line over the owner's head, exactly the way the guild tag already
-//! does, rather than a second floating-text system.
+//! click on one visits the stall (`cursor/interactions`). The title is a line of
+//! the owner's nameplate (`plugins::hud::nameplates`), and how he sits there is
+//! with the other postures (`plugins::player::sit`).
 //!
 //! What stands there is the model of the owner's race ([`StallModel`]), as a
 //! child of the owner. `decoration_id` names an item whose model stands there
