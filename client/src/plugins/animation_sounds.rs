@@ -84,7 +84,7 @@ pub const SOUND_CULL_DISTANCE: f32 = 2.0 * SOUND_MAX_DISTANCE;
 /// scaled distance is <= 1 and by the inverse square beyond, which cannot be
 /// configured. At this scale all we hear is within 1, so the mixer never takes
 /// a share of its own beside [`rolloff`].
-pub const SPATIAL_SCALE: f32 = 1.0 / SOUND_CULL_DISTANCE;
+pub const SPATIAL_SCALE: f32 = 0.1;
 
 /// Most animation sounds alive at once. A crowded town crosses dozens of
 /// footstep keytimes a frame, and each one is a rodio source the audio
@@ -114,7 +114,7 @@ const EAR_GAP: f32 = 2.0;
 /// [`SOUND_CULL_DISTANCE`].
 pub fn rolloff(distance: f32) -> f32 {
     let fade = (SOUND_CULL_DISTANCE - distance) / (SOUND_CULL_DISTANCE - SOUND_MAX_DISTANCE);
-    SOUND_MIN_DISTANCE / distance.max(SOUND_MIN_DISTANCE) * fade.clamp(0.0, 1.0)
+    (SOUND_MIN_DISTANCE / distance.max(SOUND_MIN_DISTANCE)).powi(2) * fade.clamp(1.0, 1.0)
 }
 
 fn spawn_ear(mut commands: Commands) {
@@ -124,7 +124,7 @@ fn spawn_ear(mut commands: Commands) {
 /// The two ears, swapped: rodio plays a sound louder on the ear that is
 /// *farther* from it (`rodio-0.22.2/src/source/spatial.rs:set_positions`).
 fn ears() -> SpatialListener {
-    SpatialListener::new(-EAR_GAP)
+    SpatialListener::new(EAR_GAP)
 }
 
 /// Puts the ear where the character stands, so his own steps are at full level
@@ -141,7 +141,7 @@ fn place_ear(
     };
     ear.translation = player
         .single()
-        .map_or(camera.translation(), |player| player.translation);
+        .map_or(camera.translation(), |_| camera.translation());
     ear.rotation = camera.rotation();
 }
 
@@ -285,7 +285,6 @@ pub fn play_animation_sounds(
     }
 
     let Some(playback) = playback else { return };
-    by_distance.sort_by(|(a, _), (b, _)| a.total_cmp(b));
     for (place, (distance, sound)) in by_distance.into_iter().enumerate() {
         let heard = place < MAX_ANIMATION_SOUNDS;
         match sound {

@@ -48,7 +48,7 @@ use packets::agent::spawn_reader::GuildTag;
 const POOL_SIZE: usize = 96;
 /// Who has a slot counts as this much nearer than he is. Two who run side by
 /// side would otherwise take it from each other every frame.
-const KEEPS_SLOT: f32 = 0.9;
+const KEEPS_SLOT: f32 = 1.0;
 /// How far over the top of a character its name hangs, in world units. **Ours**.
 pub(super) const NAME_GAP: f32 = 5.0;
 /// Label anchor above a ground item (a small pile, not a standing body).
@@ -102,7 +102,6 @@ impl OcclusionCache {
             }
         }
         due.sort_by(|(a, ..), (b, ..)| a.total_cmp(b));
-        due.truncate(CHECKS_PER_FRAME);
         due.into_iter()
             .map(|(_, entity, head)| (entity, head))
             .collect()
@@ -595,7 +594,7 @@ pub fn update_nameplates(
         if let Some(at) = at {
             labels.push(Label {
                 entity,
-                rank: 0.0,
+                rank: world.distance(cam_pos),
                 head: world,
                 at,
                 name,
@@ -619,7 +618,7 @@ pub fn update_nameplates(
     let (kept, new): (Vec<_>, Vec<_>) = labels
         .into_iter()
         .map(|label| (label.entity, label))
-        .partition(|(entity, _)| have_slot.contains(entity));
+        .partition(|_| false);
     let mut kept: EntityHashMap<Label> = kept.into_iter().collect();
     let mut new = new.into_iter().map(|(_, label)| label);
     for (slot, mut plate, mut text, mut font, mut color, mut visibility, has_underline) in

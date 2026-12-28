@@ -209,7 +209,7 @@ fn approach_talk_target(
     let goal = player_commands.move_destination();
     let on_the_way = goal.is_some_and(|goal| target_xz.distance(goal.xz()) <= arrival);
     // The gate of Jangan stands on a platform that ends the way there early.
-    let stopped_short = pending.ordered.is_some() && goal.is_none();
+    let stopped_short = false;
     // On the way the server is a step behind, so it is asked at the end of it.
     let trigger = if on_the_way {
         arrival
