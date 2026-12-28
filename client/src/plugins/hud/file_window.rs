@@ -11,6 +11,7 @@ use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::spawn_game_window;
 use crate::plugins::hud::layout::spawn_node;
 use crate::plugins::hud::scale;
+use crate::plugins::hud::scroll_bar::spawn_scroll_list;
 use crate::plugins::hud::window_positions::Stand;
 use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
@@ -80,6 +81,21 @@ impl FileWindows<'_, '_> {
             parent,
             scale::hud_scale(),
         )
+    }
+
+    /// Spawn a `list` that scrolls at `place`, and its bar with the `Rect` `bar`. The caller fills it.
+    pub fn spawn_list(
+        &mut self,
+        place: (f32, f32, f32, f32),
+        bar: (f32, f32, f32, f32),
+        step: f32,
+        list: impl Component,
+        window: Entity,
+    ) {
+        let server = &self.asset_server;
+        self.commands.entity(window).with_children(|window| {
+            spawn_scroll_list(window, server, place, bar, step, scale::hud_scale()).insert(list);
+        });
     }
 
     /// That of the words.

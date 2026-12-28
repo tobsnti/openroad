@@ -543,10 +543,7 @@ pub fn write_rows(
     if !(passed || state.is_changed() || rows.is_changed() || !windows.is_empty()) {
         return;
     }
-    let before = match state.page {
-        Page::Search => usize::from(state.search.page) * ROWS,
-        Page::Register | Page::Settle => 0,
-    };
+    let before = usize::from(state.pages().1) * ROWS;
     for (Cell(row, column), mut text, mut color) in &mut cells {
         text.0 = match rows.good(row) {
             Some((at, line)) => words(&tables, before + at + 1, line, *column),

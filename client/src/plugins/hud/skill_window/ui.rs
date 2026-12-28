@@ -38,6 +38,7 @@ use crate::assets::resinfo::interface_text::{font_index_px, InterfaceTextAsset, 
 use crate::assets::textdata::skilldata::SkillData;
 use crate::assets::FontAssets;
 use crate::plugins::hud::character_info::model::PlayerStats;
+use crate::plugins::hud::consignment::model::Consignment;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::game_window::spawn_game_window;
 use crate::plugins::hud::layer;
@@ -59,7 +60,7 @@ use crate::plugins::hud::underbar::ui::{UbSlotCell, UbSpecialSlotCell};
 use crate::plugins::skills::book::{self, LearnBlock, LearnReq, SkillBook, SkillGroupIndex};
 use crate::plugins::skills::status::{ActiveBuffs, Frozen, Stunned};
 use crate::plugins::textdata::{
-    ClientSkillData, ClientSkillGroups, ClientTextNames, ClientUiStrings, Tables,
+    item_name, ClientSkillData, ClientSkillGroups, ClientTextNames, ClientUiStrings, Tables,
 };
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -2004,7 +2005,7 @@ pub fn update_skill_tooltip(
             Without<SkillTooltipDesc>,
         ),
     >,
-    (reqs, ub_cells, ub_special, quickslots, buff_icons, player_status): (
+    (reqs, ub_cells, ub_special, quickslots, buff_icons, player_status, consignment): (
         Query<Entity, With<SkillTooltipReqs>>,
         Query<(&UbSlotCell, &Hovered)>,
         Query<&Hovered, With<UbSpecialSlotCell>>,
@@ -2014,6 +2015,7 @@ pub fn update_skill_tooltip(
             (Option<&ActiveBuffs>, Option<&Stunned>, Option<&Frozen>),
             With<crate::plugins::player::Player>,
         >,
+        Res<Consignment>,
     ),
     mut req_cache: Local<Vec<(String, bool)>>,
 ) {
@@ -2235,6 +2237,13 @@ pub fn update_skill_tooltip(
                     let key = "UIIT_STT_SAFETRADE_PROGRESS";
                     let text = ui_strings.get_or(key, "Safe trade is in progress.");
                     (text.to_string(), f32::NAN, None)
+                }
+                crate::plugins::hud::magic_state_board::GaugeSource::ConsignmentTicket => {
+                    let ticket = consignment.ticket;
+                    let name = |id| item_name(&tables.item_data, names, id);
+                    let title = ticket.map(|ticket| name(ticket.ref_id));
+                    let left = ticket.map_or(0.0, |ticket| ticket.left() as f32);
+                    (title.unwrap_or_default(), left, None)
                 }
             };
             // NaN marks "no duration on the wire" — omit the line rather than
