@@ -6,7 +6,7 @@
 
 use bevy::prelude::*;
 
-use crate::plugins::hud::item_mall::{window, ItemMallState};
+use crate::plugins::hud::item_mall::{buy, menu, window, ItemMallState};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::net::silk::{SilkBalance, SilkCounters};
 use crate::scenes::SceneState;
@@ -17,7 +17,12 @@ impl Plugin for ItemMallUiPreviewPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             OnEnter(SceneState::UiTesting),
-            (window::request_layouts, open_mall),
+            (
+                window::request_layouts,
+                menu::request_layouts,
+                buy::request_layouts,
+                open_mall,
+            ),
         );
     }
 }
