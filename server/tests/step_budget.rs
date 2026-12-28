@@ -390,6 +390,15 @@ fn a_battle_is_measured() {
             assert!(came.iter().any(|f| f.opcode == 0x3065), "{n} is a member");
         }
         world.take_store();
+        // With FOES=1 every other one wears the other cape, and they fight each other.
+        let foes = knob("FOES", &[0])[0] > 0;
+        for (n, &session) in sessions.iter().enumerate().filter(|_| foes) {
+            world.receive(session, 0x7516, vec![[1, 3][n % 2]].into());
+        }
+        for _ in (0..330).filter(|_| foes) {
+            world.step();
+            sessions.iter().for_each(|&s| drop(world.take_frames(s)));
+        }
         eprintln!("== battle of {many}, {} monsters", world.monsters().count());
         let (mut heard, mut steps, mut taken, mut frames) = (vec![], vec![], vec![], vec![]);
         let mut kinds = std::collections::BTreeMap::<u16, u64>::new();
@@ -405,7 +414,20 @@ fn a_battle_is_measured() {
                     .monsters()
                     .filter(|(_, m)| m.hp > 0 && m.position.region == here.region);
                 let near = near.min_by(|a, b| far(a.1.position).total_cmp(&far(b.1.position)));
-                let Some((target, _)) = near else { continue };
+                let foe = |(m, s): (usize, &SessionId)| match world.phase(*s) {
+                    Some(Phase::Game { uid, .. }) if (m + n) % 2 == 1 => Some(uid),
+                    _ => None,
+                };
+                let others = sessions.iter().enumerate().filter_map(foe);
+                let others = others.map(|uid| (uid, &world.player(uid).unwrap().character));
+                let near_foe = others
+                    .filter(|(_, c)| foes && c.hp > 0)
+                    .min_by(|a, b| far(a.1.position).total_cmp(&far(b.1.position)));
+                let target = match foes {
+                    true => near_foe.map(|(uid, _)| uid),
+                    false => near.map(|(uid, _)| uid),
+                };
+                let Some(target) = target else { continue };
                 let mut ask = vec![1, 4];
                 ask.extend([53_u32, 47][(step / 60) % 2].to_le_bytes());
                 ask.push(1);
@@ -430,6 +452,8 @@ fn a_battle_is_measured() {
         spread("step us", steps);
         spread("take us", taken);
         spread("frames", frames);
+        let alive = world.players().filter(|(_, p)| p.character.hp > 0);
+        eprintln!("  alive at the end: {}", alive.count());
         let mut kinds: Vec<_> = kinds
             .into_iter()
             .map(|(op, n)| (n, format!("{op:04X}")))
