@@ -26,10 +26,12 @@ use packets::agent::alchemy::{
     AlchemyOutcome, AlchemyReinforceResponse, AlchemyStoneResponse, ALCHEMY_ACTION_CANCEL_ACK,
     ALCHEMY_ERROR_STONE_FAILED,
 };
-use packets::agent::character_data::{EquipmentData, InventoryItem, ItemTypeData};
+use packets::agent::character_data::{EquipmentData, InventoryItem, ItemTypeData, MagicParam};
 
-use crate::assets::textdata::magicoption::mattr_display;
-use crate::plugins::hud::alchemy::model::AlchemyState;
+use crate::assets::textdata::itemdata::ItemDataRow;
+use crate::assets::textdata::magicoption::{mattr_display, MagicOptionRow, ASSIMILATION_GUARD};
+use crate::plugins::hud::alchemy::model::{AlchemyState, STONE_SLOTS};
+use crate::plugins::hud::alchemy::probability::{is_attribute_stone, is_magic_stone};
 use crate::plugins::hud::inventory::white_values::{white_texts, WhiteText};
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::inventory::Inventory;
@@ -86,6 +88,16 @@ const MSG_CHANGED: Row = (
 const MSG_GRANTED: Row = (
     "UIIT_MSG_ALCHEMY_APPEND_ATTR",
     "[%s]attribute has been granted on %s.",
+);
+/// What a stone changed that it is not for, filled like [`MSG_CHANGED`].
+const MSG_ASSIMILATED: Row = (
+    "UIIT_MSG_ALCHEMY_ATTR_ASSIMILATION",
+    "[Attribute Assimilation][%s]attribute of %s has been changed to [%s].",
+);
+/// A stone would have done so, but for a blue value that guards against it.
+const MSG_GUARDED: Row = (
+    "UIIT_MSG_ALCHEMY_ASSIMILATION_PREVENTION_SUCCESS",
+    "Property Assimilation has been prevented.",
 );
 /// A stone that took and changed nothing that can be read.
 const MSG_FUSED: Row = ("UIIT_MSG_ENCHANT_SUCCEED", "Fusing is successful.");
@@ -146,6 +158,19 @@ pub fn refusal(code: u16) -> Option<Row> {
             "UIIT_MSG_ENCHANT_EQUIPCLASS_MISMATCH",
             "The degree does not match the corresponding item.",
         ),
+        0x5422 => (
+            "UIIT_MSG_STRGERR_MAGICSTONE2_MAX",
+            "The maximum value that this stat can increase to is 6.",
+        ),
+        0x5424 => (
+            "UIIT_MSG_STRGERR_ASTRAL",
+            "Can only be used when number of astral is lower than immortal.",
+        ),
+        0x5425 => (
+            "UIIT_MSG_TC_ERROR_ENCHANT_HONOR_ITEM",
+            "This is not an honor item. Available Repair Frequency magic option can only be \
+             enchanted on an honor item.",
+        ),
         ALCHEMY_ERROR_STONE_FAILED => MSG_NOT_FUSED,
         _ => return None,
     };
@@ -204,10 +229,34 @@ fn elixir_lines(
     }
 }
 
-/// What a stone that took did to the item `ref_id`: each value that it changed or
-/// gave, or that it took if there is none.
+/// The blue values that differ, each with its amount before and after, 0 for one that is
+/// not there: first those that were there, then the new ones.
+fn blue_changes<'a>(
+    tables: &'a Tables,
+    before: Option<&EquipmentData>,
+    after: Option<&EquipmentData>,
+) -> Vec<(&'a MagicOptionRow, u32, u32)> {
+    let blue = |of: Option<&EquipmentData>| of.map_or(vec![], |of| of.mag_params.clone());
+    let (had, has) = (blue(before), blue(after));
+    let amount = |values: &[MagicParam], kind| {
+        let value = values.iter().find(|value| value.kind == kind);
+        value.map_or(0, |value| value.value)
+    };
+    let new = has.iter().filter(|value| amount(&had, value.kind) == 0);
+    let kinds = had.iter().chain(new).map(|value| value.kind);
+    kinds
+        .map(|kind| (kind, amount(&had, kind), amount(&has, kind)))
+        .filter(|(_, old, new)| old != new)
+        .filter_map(|(kind, old, new)| Some((tables.magic_options.get(kind)?, old, new)))
+        .collect()
+}
+
+/// What the `stone` that took did to the item `ref_id`: each value that it changed or
+/// gave, or that it took if there is none. What it is not for was assimilated
+/// [F OpenVSRO, e404152d5].
 fn stone_lines(
     tables: &Tables,
+    stone: Option<&ItemDataRow>,
     ref_id: u32,
     before: Option<&EquipmentData>,
     after: Option<&EquipmentData>,
@@ -220,39 +269,67 @@ fn stone_lines(
         })
     };
     let name = item_name(&tables.item_data, &tables.text_names, ref_id);
+    // an attribute stone names the white value that it is for, a magic stone the blue one
+    let named = stone.and_then(|stone| stone.param_desc(1));
+    let changed = |is_named: bool, label: &str, change: &str| {
+        let row = if is_named {
+            MSG_CHANGED
+        } else {
+            MSG_ASSIMILATED
+        };
+        fill(ui_strings, row, &[&label, &name, &change])
+    };
     let mut lines: Vec<String> = texts(before)
         .into_iter()
         .zip(texts(after))
         .filter(|(before, after)| before.value != after.value)
         .map(|(before, after)| {
             let change = format!("{} -> {}", before.value, after.value);
-            fill(ui_strings, MSG_CHANGED, &[&after.label, &name, &change])
+            let is_named = named.is_none_or(|named| after.stone == named);
+            changed(is_named, &after.label, &change)
         })
         .collect();
-    let had = before.map_or(&[][..], |before| &before.mag_params[..]);
-    let has = after.map_or(&[][..], |after| &after.mag_params[..]);
-    for blue in has {
-        let Some(option) = tables.magic_options.get(blue.kind) else {
-            continue;
-        };
-        match had.iter().find(|old| old.kind == blue.kind) {
-            None => {
-                let given = option.format(blue.value);
-                lines.push(fill(ui_strings, MSG_GRANTED, &[&given, &name]));
-            }
-            Some(old) if old.value != blue.value => {
-                let unit = if option.is_percent() { "%" } else { "" };
-                let change = format!("{}{unit} -> {}{unit}", old.value, blue.value);
-                let label = mattr_display(&option.codename);
-                lines.push(fill(ui_strings, MSG_CHANGED, &[&label, &name, &change]));
-            }
-            Some(_) => {}
-        }
+    for (option, old, new) in blue_changes(tables, before, after) {
+        lines.push(if old == 0 {
+            fill(ui_strings, MSG_GRANTED, &[&option.format(new), &name])
+        } else if option.is(ASSIMILATION_GUARD) && new < old {
+            fill(ui_strings, MSG_GUARDED, &[])
+        } else {
+            // that of a set, too
+            let is_named = named.is_none_or(|named| option.codename.starts_with(named));
+            let label = mattr_display(&option.codename);
+            changed(is_named, &label, &amounts(option, old, new))
+        });
     }
     if lines.is_empty() {
         lines.push(fill(ui_strings, MSG_FUSED, &[]));
     }
     lines
+}
+
+/// How much there was of a blue value and is now.
+fn amounts(option: &MagicOptionRow, old: u32, new: u32) -> String {
+    let unit = if option.is_percent() { "%" } else { "" };
+    format!("{old}{unit} -> {new}{unit}")
+}
+
+/// What an elixir used up of the blue values that help it. The original does not tell.
+fn help_lines(
+    tables: &Tables,
+    ref_id: u32,
+    before: Option<&EquipmentData>,
+    after: &EquipmentData,
+) -> Vec<String> {
+    let name = item_name(&tables.item_data, &tables.text_names, ref_id);
+    let changes = blue_changes(tables, before, Some(after)).into_iter();
+    changes
+        .filter(|(_, old, new)| new < old)
+        .map(|(option, old, new)| {
+            let label = mattr_display(&option.codename);
+            let change = amounts(option, old, new);
+            fill(&tables.ui_strings, MSG_CHANGED, &[&label, &name, &change])
+        })
+        .collect()
 }
 
 /// Apply one decoded fuse ack: say what happened and store the item the server
@@ -287,11 +364,21 @@ fn apply_ack(
     let before = old.as_ref().and_then(equipment);
     let item = ack.item(&tables.item_data);
     let after = item.as_ref().and_then(equipment);
+    let ref_id = item.as_ref().map_or(0, |item| item.ref_id);
     let lines = match (by_stone, outcome) {
-        (false, _) => elixir_lines(ui_strings, outcome, before, after),
+        (false, _) => {
+            let mut lines = elixir_lines(ui_strings, outcome, before, after);
+            lines.extend(after.map_or(vec![], |after| help_lines(tables, ref_id, before, after)));
+            lines
+        }
         (true, AlchemyOutcome::Success) => {
-            let ref_id = item.as_ref().map_or(0, |item| item.ref_id);
-            stone_lines(tables, ref_id, before, after)
+            // the stone leaves the bag after this
+            let on_page = (1..=STONE_SLOTS).filter_map(|index| {
+                let item = inventory.get(state.slot(index)?)?;
+                tables.item_data.get(&(item.ref_id as i32))
+            });
+            let mut stones = on_page.filter(|row| is_magic_stone(row) || is_attribute_stone(row));
+            stone_lines(tables, stones.next(), ref_id, before, after)
         }
         (true, _) => vec![fill(ui_strings, MSG_NOT_FUSED, &[])],
     };
@@ -340,8 +427,8 @@ mod test {
     use crate::plugins::hud::alchemy::model::{release_what_left, EQUIP_SLOT};
     use crate::plugins::hud::alchemy::ui::test::fixture;
     use crate::plugins::hud::inventory::white_values::test::armour;
-    use crate::plugins::textdata::ClientItemData;
-    use packets::agent::character_data::{MagicParam, RentInfo};
+    use crate::plugins::textdata::{ClientItemData, ClientMagicOptions};
+    use packets::agent::character_data::RentInfo;
 
     fn piece(opt_level: u8, durability: u32) -> Option<EquipmentData> {
         let armour = armour().1;
@@ -531,6 +618,75 @@ mod test {
                 "Fusing is successful."
             ]
         );
+    }
+
+    /// [`app_with_a_fuse`] of a stone for STR, whose armour has these blue values.
+    fn app_with_blue(values: &[(u32, u32)]) -> App {
+        let mut app = app_with_a_fuse();
+        let (mut items, _) = armour();
+        items.0.insert(5, fixture::magic_stone());
+        let mut tables = app.world_mut().resource_mut::<Tables>();
+        tables.item_data = ClientItemData::from_data(items);
+        tables.magic_options = ClientMagicOptions::of(&[
+            (11, "MATTR_STR", *b"\0str"),
+            (12, "MATTR_INT", *b"\0int"),
+            (59, "MATTR_LUCK", *b"luck"),
+            (377, "MATTR_APE", *b"\0ape"),
+        ]);
+        let mut armour = bag(&mut app).get(13).unwrap().clone();
+        let ItemTypeData::Equipment(equipment) = &mut armour.data else {
+            unreachable!("armour is equipment");
+        };
+        equipment.mag_params = blue(values);
+        bag(&mut app).gain_item(armour);
+        app
+    }
+
+    fn blue(values: &[(u32, u32)]) -> Vec<MagicParam> {
+        let values = values.iter().copied();
+        let values = values.map(|(kind, value)| MagicParam { kind, value });
+        values.collect()
+    }
+
+    /// What the stone is not for is told apart, and so is what kept it from changing more.
+    #[test]
+    fn a_stone_tells_what_it_assimilated() {
+        let mut app = app_with_blue(&[(11, 2), (12, 3), (377, 1)]);
+        a_stone_took(&mut app, |armour| {
+            armour.variance = with_roll(armour.variance, 3, 31);
+            armour.mag_params = blue(&[(11, 4), (12, 1), (377, 1)]);
+        });
+        a_stone_took(&mut app, |armour| {
+            armour.mag_params = blue(&[(11, 5), (12, 1)]);
+        });
+        let expected = [
+            "[Attribute Assimilation][Phy. def. pwr.]attribute of #1403 has been changed to \
+             [2.6 -> 3.1].",
+            "[STR]attribute of #1403 has been changed to [2 -> 4].",
+            "[Attribute Assimilation][INT]attribute of #1403 has been changed to [3 -> 1].",
+            "[STR]attribute of #1403 has been changed to [4 -> 5].",
+            "Property Assimilation has been prevented.",
+        ];
+        assert_eq!(told(&app), expected);
+    }
+
+    #[test]
+    fn an_elixir_tells_what_it_used_up() {
+        let mut app = app_with_blue(&[(11, 2), (59, 1)]);
+        let mut made = bag(&mut app).get(13).unwrap().clone();
+        let ItemTypeData::Equipment(equipment) = &mut made.data else {
+            unreachable!("armour is equipment");
+        };
+        (equipment.opt_level, equipment.mag_params) = (2, blue(&[(11, 2)]));
+        let item_data = &app.world().resource::<Tables>().item_data;
+        let ack = AlchemyReinforceResponse::fused(true, &made, item_data).unwrap();
+        app.world_mut().write_message(ack);
+        app.update();
+        let expected = [
+            "Success! Endurability has been changed to [2].",
+            "[Lucky]attribute of #1403 has been changed to [1 -> 0].",
+        ];
+        assert_eq!(told(&app), expected);
     }
 
     /// A refusal is told with the original's line for its code, one without a line

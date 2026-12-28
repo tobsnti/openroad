@@ -160,6 +160,84 @@ pub struct JobProgressUpdate {
     pub progress: JobProgress,
 }
 
+/// Lists the best of a job by how far they came in it…
+pub const JOB_RANKING_LEVEL: u8 = 0;
+/// … or by what they earned.
+pub const JOB_RANKING_EARNINGS: u8 = 1;
+
+/// 0x70E4 — client → server: the player asks at a master who the best of a job are.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct JobRankingRequest {
+    pub npc_unique_id: u32,
+    pub job: u8,
+    /// [`JOB_RANKING_LEVEL`] or [`JOB_RANKING_EARNINGS`].
+    pub kind: u8,
+}
+
+/// 0xB0E4 — server → client. The original client opens the window of the list on it.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub enum JobRankingResponse {
+    #[sro_packet(value = 1)]
+    Known { job: u8, ranking: JobRanking },
+    /// The request is refused ([`job_error`]).
+    #[sro_packet(value = 2)]
+    Refused { code: u16, job: u8, kind: u8 },
+}
+
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub enum JobRanking {
+    #[sro_packet(value = 0)]
+    Level {
+        #[sro_packet(max = none, reason = "s2c: only the server builds it")]
+        rows: Vec<JobLevelRow>,
+    },
+    #[sro_packet(value = 1)]
+    Earnings {
+        #[sro_packet(max = none, reason = "s2c: only the server builds it")]
+        rows: Vec<JobEarningsRow>,
+    },
+}
+
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct JobLevelRow {
+    pub rank: u8,
+    pub alias: String,
+    pub progress: JobProgress,
+    /// 0 Chinese, 1 European: the title of a level is another one there.
+    pub origin: u8,
+}
+
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct JobEarningsRow {
+    pub rank: u8,
+    pub alias: String,
+    pub level: u8,
+    pub earnings: u32,
+}
+
+/// Shows what a thief or a hunter has earned…
+pub const JOB_REWARD_ASK: u8 = 0;
+/// … and pays it out.
+pub const JOB_REWARD_TAKE: u8 = 1;
+
+/// 0x70E5 — client → server.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct JobRewardRequest {
+    pub npc_unique_id: u32,
+    /// [`JOB_REWARD_ASK`] or [`JOB_REWARD_TAKE`].
+    pub kind: u8,
+}
+
+/// 0xB0E5 — server → client.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub enum JobRewardResponse {
+    #[sro_packet(value = 1)]
+    Known { kind: u8, gold: u32 },
+    /// The request is refused ([`job_error`]).
+    #[sro_packet(value = 2)]
+    Refused { code: u16, kind: u8 },
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,6 +297,65 @@ mod tests {
             alias,
         };
         both_ways(refused, b"\x02\x25\x48\x01\x03\0Fox");
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_ranking_has_a_row_for_each_of_the_best() {
+        let (npc_unique_id, job) = (NPC, Job::Thief as u8);
+        let kind = JOB_RANKING_EARNINGS;
+        let asked = JobRankingRequest {
+            npc_unique_id,
+            job,
+            kind,
+        };
+        both_ways(asked, &[0x57, 1, 0, 0, 2, 1]);
+        let alias = || String::from("Fox");
+        let (rank, level) = (1, 3);
+        let progress = JobProgress {
+            level,
+            experience: 48,
+        };
+        let row = JobLevelRow {
+            rank,
+            alias: alias(),
+            progress,
+            origin: 1,
+        };
+        let ranking = JobRanking::Level { rows: vec![row] };
+        let known = JobRankingResponse::Known { job, ranking };
+        both_ways(known, b"\x01\x02\0\x01\x01\x03\0Fox\x03\x30\0\0\0\x01");
+        let row = JobEarningsRow {
+            rank,
+            alias: alias(),
+            level,
+            earnings: 0x0102,
+        };
+        let ranking = JobRanking::Earnings { rows: vec![row] };
+        let known = JobRankingResponse::Known { job, ranking };
+        both_ways(known, b"\x01\x02\x01\x01\x01\x03\0Fox\x03\x02\x01\0\0");
+        let code = job_error::NOT_NEAR;
+        both_ways(
+            JobRankingResponse::Refused { code, job, kind },
+            &[2, 3, 0, 2, 1],
+        );
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_reward_is_asked_for_and_taken() {
+        let (npc_unique_id, kind) = (NPC, JOB_REWARD_TAKE);
+        let asked = JobRewardRequest {
+            npc_unique_id,
+            kind,
+        };
+        both_ways(asked, &[0x57, 1, 0, 0, 1]);
+        both_ways(
+            JobRewardResponse::Known { kind, gold: 0x0102 },
+            &[1, 1, 2, 1, 0, 0],
+        );
+        let code = job_error::NOT_NEAR;
+        both_ways(JobRewardResponse::Refused { code, kind }, &[2, 3, 0, 1]);
     }
 
     /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.

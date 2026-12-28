@@ -187,7 +187,7 @@ const GUIDES: [&str; 2] = ["NPC_CH_SOLDIER_EM1", "NPC_EU_ADVICE3"];
 /// between the towns, of the one with robbed goods, of a guide and of the consignment.
 const STORE: u8 = 0x01;
 pub(crate) const TALK: u8 = 0x02;
-const WAREHOUSE: u8 = 0x03;
+pub(crate) const WAREHOUSE: u8 = 0x03;
 pub(crate) const STABLE: u8 = 0x0B;
 pub(crate) const TRADE: u8 = 0x0C;
 pub(crate) const ROBBED_GOODS: u8 = 0x0D;

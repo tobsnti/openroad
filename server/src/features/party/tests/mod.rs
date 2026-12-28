@@ -12,6 +12,7 @@ use bytes::Bytes;
 use packets::agent::ingame::PartyInviteRequest;
 use packets::agent::party::PartyCreationRequest;
 
+use crate::features::testing::client::{answer, refusal};
 use crate::features::testing::{self, character, depart, send, shard, REGION};
 use crate::refdata::RefData;
 use crate::store::Character;
@@ -84,11 +85,6 @@ fn ask_with(world: &mut World, session: SessionId, target: u32, setup: u8) {
 /// 0x7062 from `session`: ask `target` into the party.
 fn invite(world: &mut World, session: SessionId, target: u32) {
     send(world, session, PartyInviteRequest { unique_id: target });
-}
-
-/// 0x3080 from `session`: the answer `body`.
-fn answer(world: &mut World, session: SessionId, body: &[u8]) {
-    world.receive(session, 0x3080, Bytes::copy_from_slice(body));
 }
 
 /// Hero and Kiro found party 1.

@@ -1,14 +1,10 @@
-//! "Destroy the loaded transport?" — the confirm in front of an unsummon that
-//! would drop cargo on the ground.
+//! "Will you destroy the selected transport?" — the confirm in front of letting
+//! a transport go, which drops its goods on the ground.
 //!
-//! Idea: unsummoning a transport that carries goods is destructive and
-//! irreversible, and the original says so in its own words first. Our command
-//! bar sent `CosCommand::Unsummon` straight from the click
-//! (`hud/cos_command.rs`), so a mis-click emptied a full cart onto the floor.
-//! This module is the gate: with cargo aboard the cell opens this dialog and
-//! only its Yes writes the command. An **empty** COS is unaffected — vanilla
-//! asks nothing there either, and a dialog in front of every dismissal would be
-//! our invention rather than the original's.
+//! Idea: that is destructive and irreversible, and the original says so in its
+//! own words first. The bar opens this box for every transport, loaded or not,
+//! and only its Yes writes the command; a horse and a pet go at once
+//! [F OpenVSRO, e404152d5: CIFCOSCommand::ExecuteCommand].
 //!
 //! Every value's origin. The sentences are the player's own rows of
 //! `textdata/textuisystem.txt`, cited with their line:
@@ -45,7 +41,6 @@ use crate::assets::resinfo::interface_text::layout::{MissingRect, WindowResinfo}
 use crate::assets::resinfo::interface_text::{font_index_px, InterfaceText};
 use crate::assets::FontAssets;
 use crate::plugins::cos::{ActiveCosList, CosCommand};
-use crate::plugins::hud::cos::state::Cos;
 use crate::plugins::hud::game_window::box_ground;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{
@@ -122,13 +117,6 @@ pub struct CosUnsummonConfirm {
 
 #[derive(Component)]
 pub struct CosUnsummonDialog;
-
-/// Whether this COS has anything aboard — the one condition that puts a dialog
-/// in front of the dismissal. The wire sends the bag as a list of slot-tagged
-/// records, so this is "the list is not empty" and needs no capacity scan.
-pub fn carries_cargo(cos: &Cos) -> bool {
-    !cos.body.items.is_empty()
-}
 
 /// Spawn/despawn the dialog to match [`CosUnsummonConfirm`]. A box that should
 /// be up but is not is retried each frame: on its first opening the player's
@@ -252,7 +240,7 @@ fn on_yes(
     mut commands_out: MessageWriter<CosCommand>,
 ) {
     if let Some(uid) = confirm.pending.take() {
-        info!("cos: unsummon of loaded transport {uid} confirmed");
+        info!("cos: unsummon of transport {uid} confirmed");
         commands_out.write(CosCommand::Unsummon(uid));
     }
 }
@@ -300,8 +288,7 @@ mod test {
     use crate::assets::resinfo::interface_text::InterfaceTextAsset;
     use crate::plugins::cos::CosStatus;
     use crate::plugins::hud::modal_dialog::modal_interior;
-    use packets::agent::character_data::{InventoryItem, ItemTypeData, RentInfo};
-    use packets::agent::pet::{CosBody, CosKind};
+    use packets::agent::pet::CosKind;
 
     /// What the player's `ifmessagebox.txt` states for the four blocks (`:15`,
     /// `:76`, `:57`, `:38`). The box drew these from constants until it read
@@ -531,52 +518,6 @@ mod test {
         assert!(YES_RECT.0 + YES_RECT.2 <= NO_RECT.0);
         // the message sits above both buttons rather than into them
         assert!(MESSAGE_RECT.1 + MESSAGE_RECT.3 * MESSAGE_LINES <= YES_RECT.1);
-    }
-
-    /// `CosBody` has no `Default`, so every field is named — same shape as
-    /// `state.rs`'s own `pick_pet` fixture.
-    fn transport_with(items: Vec<InventoryItem>) -> Cos {
-        Cos {
-            unique_id: 7,
-            ref_obj_id: 1,
-            kind: CosKind::Transport,
-            body: CosBody {
-                hp: 1,
-                unk_b: 0,
-                growth: None,
-                unk_f: None,
-                name: None,
-                inventory_size: 8,
-                items,
-                unk_g: None,
-                unk_h: None,
-            },
-            hgp: None,
-            exp: 0,
-            level: None,
-        }
-    }
-
-    fn cargo(slot: u8) -> InventoryItem {
-        InventoryItem {
-            slot,
-            rent: RentInfo::default(),
-            ref_id: 1,
-            data: ItemTypeData::Expendable {
-                stack_count: 1,
-                assimilation_prob: None,
-                mag_params: Vec::new(),
-            },
-        }
-    }
-
-    /// The gate condition, which is the whole point: a loaded transport asks,
-    /// an empty one must not — vanilla asks nothing there, and a dialog in
-    /// front of every dismissal would be ours.
-    #[test]
-    fn only_a_loaded_transport_asks() {
-        assert!(!carries_cargo(&transport_with(Vec::new())));
-        assert!(carries_cargo(&transport_with(vec![cargo(3)])));
     }
 
     /// A COS that vanished while the dialog was up takes it along, or Yes

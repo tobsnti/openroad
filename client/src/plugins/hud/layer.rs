@@ -46,8 +46,11 @@ pub const TOOLTIP: GlobalZIndex = above(NOTICE);
 pub const DRAGGED: GlobalZIndex = above(TOOLTIP);
 /// What belongs to the program and not to the game: menu, options, leaving.
 pub const SYSTEM: GlobalZIndex = above(DRAGGED);
+/// The one tooltip (`sro_ui::tooltip`). A help bubble lies over every window it
+/// describes, the system windows too.
+pub const HELP: GlobalZIndex = above(SYSTEM);
 /// The box of a lost connection. Nothing under it can be used any more.
-pub const DISCONNECTED: GlobalZIndex = above(SYSTEM);
+pub const DISCONNECTED: GlobalZIndex = above(HELP);
 /// The black between two scenes before the game.
 pub const FADE: GlobalZIndex = above(DISCONNECTED);
 /// A loading screen covers everything.

@@ -317,16 +317,6 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
                toggles mid-session. Revisit if a font picker is ever built",
     },
     SettingsGroup {
-        field: "effects",
-        liveness: Liveness::Live,
-        note: "the item_use table is read from Res<ClientConfig> at the moment \
-               an item-use ack arrives (hud/underbar/cast.rs::play_item_use_effect), \
-               so an edited path takes effect on the very next use — which is \
-               the point: the table ships empty because no archive data maps an \
-               item to an .efp, and filling it in is a look-and-try loop that \
-               would be miserable behind a restart",
-    },
-    SettingsGroup {
         field: "combat",
         liveness: Liveness::Live,
         note: "live: `knockdown_hold_seconds` is read from Res<ClientConfig> in \

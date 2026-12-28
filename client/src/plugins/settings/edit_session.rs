@@ -54,8 +54,8 @@ impl OptionsEditSession {
     /// was nothing to restore.
     ///
     /// Only the groups this window edits are restored. `GameOptions` also
-    /// carries `windows` (window positions),
-    /// which is written by an entirely different screen *while the options
+    /// carries `windows` (window positions) and `blocked_names`,
+    /// which are written by entirely different screens *while the options
     /// window may be open* — a whole-struct assignment would make Cancel undo a
     /// window drag, which no button in `ifoption.txt` claims to do.
     pub fn revert(&self, live: &mut GameOptions) -> bool {

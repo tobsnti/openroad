@@ -29,9 +29,9 @@ use crate::assets::textdata::job::{rank_name_key, JobType, RankNameSet};
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::character_info::model::{balance_text, CharacterInfoState, PlayerStats};
-use crate::plugins::hud::game_window::{self, abs_node};
+use crate::plugins::hud::game_window::{self, abs_node, text_line};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
-use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::underbar::model::PlayerProgress;
 use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
 use crate::plugins::net::character_info::CharacterInfo;
@@ -126,10 +126,6 @@ const JOB_TITLE_X: f32 = 122.0;
 const JOB_TITLE_W: f32 = 89.0;
 /// `GDR_PI_TEXT_<JOB>_EXP` `232,y,120,14` (`:234`, `:367`, `:101`) — sits on
 /// the `chr_stat_window02` plate, so it is spawned after it.
-///
-/// Its authored `FontIndex=1` (11 px) is not used: this window still draws
-/// every cell at its own unsourced 8.0, and one cell in the authored size
-/// inside an off-ladder window would look like a defect rather than a fix.
 const JOB_EXP_X: f32 = 220.0;
 const JOB_EXP_W: f32 = 120.0;
 
@@ -239,12 +235,6 @@ pub fn spawn_character_info_window(
         .entity(window.expect_close_button())
         .observe(on_close_button);
 
-    let text_font = |size: f32| TextFont {
-        font: fonts.two.clone().into(),
-        font_size: FontSize::Px(text_px(size, s)),
-        ..default()
-    };
-
     // Level readout, right-aligned on the title band — vanilla's
     // `GDR_PI_TEXT_LEVEL` (`resinfo/ifplayerinfo.txt`: `Rect="9,8,346,12"`,
     // `HAlign=2`).
@@ -261,11 +251,8 @@ pub fn spawn_character_info_window(
         root.spawn((
             CiLevelText,
             Text::new(""),
-            text_font(8.5),
             TextColor(TITLE_GOLD),
-            TextLayout::justify(Justify::Right),
-            abs_node((LEVEL_X, 8.0, level_w, 12.0), s),
-            Pickable::IGNORE,
+            text_line(&fonts, 0, Justify::Right, (LEVEL_X, 12.0, level_w, 12.0)),
         ));
     });
 
@@ -291,22 +278,21 @@ pub fn spawn_character_info_window(
         let label = |rect, text: String, color: Color, justify: Justify| {
             (
                 Text::new(text),
-                text_font(8.0),
                 TextColor(color),
-                TextLayout::justify(justify),
-                abs_node(rect, s),
-                Pickable::IGNORE,
+                text_line(&fonts, 0, justify, rect),
             )
         };
         let value = |rect, field: CiValue, color: Color, justify: Justify| {
+            // the numbers on the art of a gauge or a plate are the smaller ones
+            let font_index = match field {
+                CiValue::Hp | CiValue::Mp | CiValue::JobExp(_) => 1,
+                _ => 0,
+            };
             (
                 field,
                 Text::new("-"),
-                text_font(8.0),
                 TextColor(color),
-                TextLayout::justify(justify),
-                abs_node(rect, s),
-                Pickable::IGNORE,
+                text_line(&fonts, font_index, justify, rect),
             )
         };
         let ui = |key: &str, fallback: &str| ui_strings.get_or(key, fallback).to_string();
@@ -406,11 +392,10 @@ pub fn spawn_character_info_window(
             VALUE_COLOR,
             Justify::Center,
         ));
-        content.spawn(label(
-            HP_LABEL_RECT,
-            ui("PARAM_HP", "HP"),
-            VALUE_COLOR,
-            Justify::Left,
+        content.spawn((
+            Text::new(ui("PARAM_HP", "HP")),
+            TextColor(VALUE_COLOR),
+            text_line(&fonts, 1, Justify::Left, HP_LABEL_RECT),
         ));
         // gauge: clipping wrapper, fill becomes a percentage width
         let mut hp_gauge_node = abs_node(HP_GAUGE_RECT, s);
@@ -476,11 +461,10 @@ pub fn spawn_character_info_window(
             VALUE_COLOR,
             Justify::Center,
         ));
-        content.spawn(label(
-            MP_LABEL_RECT,
-            ui("PARAM_MP", "MP"),
-            VALUE_COLOR,
-            Justify::Left,
+        content.spawn((
+            Text::new(ui("PARAM_MP", "MP")),
+            TextColor(VALUE_COLOR),
+            text_line(&fonts, 1, Justify::Left, MP_LABEL_RECT),
         ));
         let mut mp_gauge_node = abs_node(MP_GAUGE_RECT, s);
         mp_gauge_node.overflow = Overflow::clip();

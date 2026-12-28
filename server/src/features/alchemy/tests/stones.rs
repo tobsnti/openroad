@@ -13,9 +13,9 @@ const ATTACK: u32 = 6895;
 const ATTACK_2: u32 = 6896;
 /// For the defence of a garment or a shield.
 const DEFENCE: u32 = 6967;
-const MAGIC_STONE: u32 = 6691;
+pub(super) const MAGIC_STONE: u32 = 6691;
 /// Made up: they always take, and as seldom as there is.
-const SURE: u32 = 1;
+pub(super) const SURE: u32 = 1;
 const UNSURE: u32 = 2;
 
 /// The place of the attack among the rolls of a weapon.
@@ -31,7 +31,7 @@ const STONES: &str = "
     2     2  1 NATTR_PA   0
 ";
 
-fn refdata() -> RefData {
+pub(super) fn refdata() -> RefData {
     with_stones(super::refdata(), STONES)
 }
 
@@ -43,7 +43,7 @@ fn scene(bag: &[Item]) -> Scene {
 /// first.
 const USE: &str = "A> 7151 02 05 02 0D 0E";
 
-fn stone(slots: Vec<u8>) -> AlchemyStoneRequest {
+pub(super) fn stone(slots: Vec<u8>) -> AlchemyStoneRequest {
     AlchemyStoneRequest::Fuse {
         stone_type: ALCHEMY_TYPE_ATTRIBUTE_STONE,
         slots,
@@ -51,7 +51,7 @@ fn stone(slots: Vec<u8>) -> AlchemyStoneRequest {
 }
 
 /// A blade all of whose white values are the best they can be.
-fn best_blade() -> Item {
+pub(super) fn best_blade() -> Item {
     Item {
         variance: (0..7).fold(0, |rolls, place| with_roll(rolls, place, HIGHEST_ROLL)),
         ..item(13, BLADE, 1)

@@ -1,3 +1,4 @@
+pub mod blocking;
 pub mod friend;
 pub mod guild;
 pub mod guild_points;
@@ -26,6 +27,7 @@ impl Plugin for CommunityPlugin {
         use crate::scenes::SceneState;
 
         app.init_resource::<model::CommunityState>()
+            .init_resource::<blocking::BlockingView>()
             .init_resource::<friend::FriendSelection>()
             .init_resource::<guild::GuildPane>()
             .init_resource::<letter_guild::GuildLetter>()
@@ -97,6 +99,7 @@ impl Plugin for CommunityPlugin {
             .add_systems(
                 Update,
                 (
+                    blocking::update_blocking_page,
                     friend::update_friend_list,
                     guild::update_guild_info,
                     guild::update_guild_notice,

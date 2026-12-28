@@ -60,9 +60,6 @@ use crate::scenes::SceneState;
 
 /// `media://` + the descriptor's own path, like every other `.2dt` consumer.
 const DESCRIPTOR: &str = "media://res_ui/questminilist.2dt";
-/// The row static is 16 units tall; 9 is the size the other descriptor-driven
-/// rows use for a one-line caption (`hud::free_pvp`).
-const LABEL_FONT: f32 = 9.0;
 const FOLD_BUTTON: i32 = 56;
 const TITLE: i32 = 57;
 /// The button of a folded row. The descriptor has the other one.
@@ -189,11 +186,7 @@ fn rebuild_quest_strip(
     let s = hud_scale();
     let ui_strings = &tables.ui_strings;
     let speech = |key: &str| tables.speech_text.get(key);
-    let font = TextFont {
-        font: fonts.nine.clone().into(),
-        font_size: FontSize::Px(LABEL_FONT),
-        ..default()
-    };
+    let font = TextFont::from(fonts.nine.clone());
     let strip = commands
         .spawn((
             QuestStrip,

@@ -18,6 +18,7 @@
 //! by unique id rather than the single slot it started as; every consumer that
 //! wants "the pet" asks for a kind.
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use packets::agent::character_data::InventoryItem;
@@ -26,6 +27,8 @@ use packets::agent::pet::{
     CosBody, CosGrowth, CosKind, PetData, PetUpdate, PetUpdatePayload, PET_UPDATE_UNSUMMONED,
 };
 
+use crate::plugins::cos::{ActiveCosList, RiderState};
+use crate::plugins::hud::cos_command::{bar_subject, CosBarSubject};
 use crate::plugins::hud::system_message::lines;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::inventory::{came_in, merged, set_stack, stack_count, Inventory};
@@ -131,6 +134,37 @@ impl CosState {
     pub fn active_pet(&self) -> Option<&Cos> {
         self.first_of_kind(CosKind::GrowthPet)
             .or_else(|| self.first_of_kind(CosKind::GrabPet))
+    }
+}
+
+/// The summon that the pet window is about: the one of the command bar.
+#[derive(SystemParam)]
+pub struct ShownCos<'w> {
+    pub state: Res<'w, CosState>,
+    subject: Res<'w, CosBarSubject>,
+    summons: Res<'w, ActiveCosList>,
+    rider: Res<'w, RiderState>,
+}
+
+impl ShownCos<'_> {
+    pub fn get(&self) -> Option<&Cos> {
+        self.state.get(self.id()?)
+    }
+
+    /// Its id. The bar has it before the record of it is there.
+    pub fn id(&self) -> Option<u32> {
+        bar_subject(&self.subject, &self.summons, &self.rider).map(|cos| cos.unique_id)
+    }
+
+    pub fn is_out(&self, unique_id: u32) -> bool {
+        self.summons.get(unique_id).is_some()
+    }
+
+    pub fn is_changed(&self) -> bool {
+        self.state.is_changed()
+            || self.subject.is_changed()
+            || self.summons.is_changed()
+            || self.rider.is_changed()
     }
 }
 

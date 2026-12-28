@@ -237,11 +237,15 @@ pub struct PoiDef {
     /// `0,0,0` here and are not styled by it, so only `PoiKind::Label` reads
     /// this.
     pub color: [u8; 3],
+    /// A label's face, columns 18 to 20: the map writes a "blurred" label
+    /// with the same shadow as a shadowed one.
+    pub bold: bool,
+    pub shadow: bool,
 }
 
 impl PoiDef {
-    /// The POI's position on its map image, in map pixels (the icon/label
-    /// anchor point — vanilla draws from here, not centered).
+    /// The POI's position on its map image, in map pixels: the upper left
+    /// corner of an icon, the middle of a label's upper edge.
     pub fn map_px(&self, map: &MapDef) -> Vec2 {
         match self.region {
             Some((rx, rz)) => {
@@ -382,6 +386,8 @@ impl WorldMapTable {
                 w: row.w.unwrap_or(0.0),
                 h: row.h.unwrap_or(0.0),
                 color: row.color.map(|channel| channel.unwrap_or(255)),
+                bold: row.bold == Some(true),
+                shadow: row.shadow == Some(true) || row.blur == Some(true),
             });
         }
         Ok(table)
@@ -469,6 +475,9 @@ pub struct LocalInfoRow {
     pub w: Option<f32>,
     pub h: Option<f32>,
     pub color: [Option<u8>; 3],
+    pub shadow: Option<bool>,
+    pub bold: Option<bool>,
+    pub blur: Option<bool>,
 }
 
 #[cfg(test)]
@@ -580,6 +589,33 @@ mod test {
         assert_ne!(table.pois[0].color, table.pois[1].color);
         // Truncated row: white, the file's own dominant value.
         assert_eq!(table.pois[2].color, [255, 255, 255]);
+    }
+
+    /// The name of a capital belongs on the plate at the foot of its button,
+    /// and its point is the middle of that plate.
+    #[test]
+    fn a_label_hangs_from_the_middle_of_its_upper_edge() {
+        let rows = format!("{LOCALINFO}{LOCALINFO_COLOURS}");
+        let table = WorldMapTable::parse(MAPINFO, &rows).unwrap();
+        let world = table.map(0).unwrap();
+        let (button, name) = (&table.pois[1], &table.pois[2]);
+        assert_eq!((button.w, button.h), (64.0, 64.0));
+        let inside = name.map_px(world) - button.map_px(world);
+        assert_eq!(inside, Vec2::new(31.0, 40.0));
+    }
+
+    #[test]
+    fn label_face_comes_from_the_row() {
+        let table = WorldMapTable::parse(MAPINFO, LOCALINFO_COLOURS).unwrap();
+        let faces: Vec<_> = table
+            .pois
+            .iter()
+            .map(|poi| (poi.bold, poi.shadow))
+            .collect();
+        assert_eq!(faces, [(true, true), (true, true), (false, false)]);
+        // Smith's third flag alone gives the shadow.
+        let table = WorldMapTable::parse(MAPINFO, LOCALINFO).unwrap();
+        assert_eq!((table.pois[0].bold, table.pois[0].shadow), (false, true));
     }
 
     #[test]

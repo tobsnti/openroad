@@ -92,6 +92,13 @@ region id is the decimal `u16` (dungeon ids appear negative, i.e. high bit
 set); the display name is the last non-empty column (English in this data).
 Example: `1 \t 25000 \t … \t Jangan` (25000 = 0x61A8 = region 168×97).
 
+What comes up in the middle of the screen when the player comes into another
+part of the world is not that name. `regioncode.txt` (`service \t region-id \t
+key \t Korean name`) has the key of a region's part, `xxx` for none, and the rows
+`<key>_01`, `<key>_02` and `<key>_03` of `textzonename.txt` are its name, a
+sentence about it and the levels of its monsters, `xxx` again for none
+[F OpenVSRO, e404152d5]. Of the 122 parts 66 have levels.
+
 ## Monster rarity — characterdata column 15
 
 RefObjCommon column 15 (`…, DecayTime(13), Country(14), Rarity(15), …`) is the

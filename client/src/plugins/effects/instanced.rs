@@ -27,7 +27,6 @@ use std::ops::Range;
 
 use bevy::asset::AssetId;
 use bevy::camera::visibility::{RenderLayers, VisibilitySystems};
-use bevy::camera::RenderTarget;
 use bevy::core_pipeline::core_3d::{Transparent3d, TransparentSortingInfo3d};
 use bevy::ecs::entity::EntityHashMap;
 use bevy::ecs::system::{lifetimeless::SRes, SystemParamItem};
@@ -55,9 +54,9 @@ use bevy::transform::TransformSystems;
 use bevy::utils::Parallel;
 use bytemuck::{Pod, Zeroable};
 
+use crate::plugins::camera::{main_world_camera, WorldCameras};
 use crate::plugins::effects::components::{EffectNode, EffectVisual};
 use crate::plugins::effects::material::{apply_effect_render_state, SroEffectMaterial};
-use crate::plugins::effects::systems::main_world_camera;
 
 const SHADER_PATH: &str = "shaders/sro_effect_instanced.wesl";
 
@@ -175,7 +174,7 @@ fn gather_effect_instances(
     mut frame: ResMut<EffectInstanceFrame>,
     mut gathered: Local<Vec<GatheredInstance>>,
     mut per_thread: Local<Parallel<Vec<GatheredInstance>>>,
-    cameras: Query<(&Camera, &RenderTarget, &GlobalTransform), With<Camera3d>>,
+    cameras: WorldCameras,
     nodes: Query<(
         &EffectInstanced,
         &EffectNode,

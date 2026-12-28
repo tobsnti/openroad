@@ -117,6 +117,9 @@ pub struct ChatRestriction {
     pub seconds: u8,
 }
 
+/// How many names a character can block the whispers of [F OpenVSRO, e404152d5].
+pub const MOST_BLOCKED_WHISPERS: usize = 20;
+
 /// 0x730D — client → server: whose whispers to hear no more, or to hear again.
 /// The list of them comes with the character record
 /// ([`PlayerExtras::blocked_whispers`](super::character_data::PlayerExtras)).

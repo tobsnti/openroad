@@ -17,7 +17,7 @@ const DEFENCE: u32 = 6974;
 const STRENGTH: u32 = 6686;
 
 /// Rows of the user's itemdata: the ref, the code name, the type ids, the price, the
-/// most in one slot and the class.
+/// most in one slot, the class and, of a stone, `Param2` and `Param3`.
 const THINGS: &str = "
     4      ITEM_ETC_HP_POTION_01               3 3 1 1    60       50    0
     107    ITEM_CH_BLADE_01_A                  3 1 6 3    890      1     1
@@ -34,9 +34,9 @@ const THINGS: &str = "
     6266   ITEM_ETC_ARCHEMY_ELEMENT_WATER_08   3 3 11 5   660      5000  8
     6278   ITEM_ETC_ARCHEMY_ELEMENT_FIRE_08    3 3 11 5   660      5000  8
     6290   ITEM_ETC_ARCHEMY_ELEMENT_WIND_08    3 3 11 5   660      5000  8
-    6686   ITEM_ETC_ARCHEMY_MAGICSTONE_STR_08  3 3 11 1   285510   50    8
-    6902   ITEM_ETC_ARCHEMY_ATTRSTONE_PA_08    3 3 11 2   271920   50    8
-    6974   ITEM_ETC_ARCHEMY_ATTRSTONE_PD_08    3 3 11 2   271920   50    8
+    6686   ITEM_ETC_ARCHEMY_MAGICSTONE_STR_08  3 3 11 1   285510   50    8  169090560 86179840
+    6902   ITEM_ETC_ARCHEMY_ATTRSTONE_PA_08    3 3 11 2   271920   50    8  169090560 86179840
+    6974   ITEM_ETC_ARCHEMY_ATTRSTONE_PD_08    3 3 11 2   271920   50    8  169090560 86179840
     7492   ITEM_ETC_ARCHEMY_RONDO_02           3 3 11 6   400      5000  1
 ";
 
@@ -50,7 +50,7 @@ const REINFORCEMENT: u32 = 234;
 const STR: u32 = 11;
 
 fn things() -> RefData {
-    let columns = [1, 2, 9, 10, 11, 12, 26, 57, 61];
+    let columns = [1, 2, 9, 10, 11, 12, 26, 57, 61, 120, 122];
     let mut refdata = with_items(RefData::default(), THINGS, &columns, &[(158, "9")]);
     let stones = |file: &str| match file {
         "refdropitemassign.tsv" => STONES,
@@ -190,6 +190,19 @@ fn dear_equipment_gives_stones_too() {
         let share = attack as f32 / (attack + defence) as f32;
         assert!((0.7..0.8).contains(&share), "{share}");
     }
+}
+
+/// The elements have none.
+#[test]
+fn the_stones_that_come_of_it_have_a_plus() {
+    let made = all_made(&things(), blue(13, DAGGER, &[(STR, 1)]));
+    let (elements, stones): (Vec<Item>, Vec<Item>) = made
+        .into_iter()
+        .flatten()
+        .partition(|item| item.ref_id < STRENGTH);
+    let pluses = |items: Vec<Item>| BTreeSet::from_iter(items.iter().map(|item| item.plus));
+    assert_eq!(pluses(elements), BTreeSet::from([0]));
+    assert_eq!(pluses(stones), BTreeSet::from([5, 10, 20, 30, 35]));
 }
 
 /// A rondo for each 20,000 of the price and one more, from the first stacks.

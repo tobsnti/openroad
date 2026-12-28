@@ -22,6 +22,7 @@ use packets::agent::chat::ChatUpdate;
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::camera::PlayerCamera;
+use crate::plugins::hud::chat::blocked::Unheard;
 use crate::plugins::hud::head::Head;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::nameplates::NAME_GAP;
@@ -287,7 +288,7 @@ pub fn update_chat_bubbles(
     time: Res<Time>,
     assets: Option<Res<ChatBubbleAssets>>,
     entities: Res<NetworkEntities>,
-    mut updates: MessageReader<ChatUpdate>,
+    (mut updates, unheard): (MessageReader<ChatUpdate>, Unheard),
     camera: Query<(&Camera, &GlobalTransform), With<PlayerCamera>>,
     // over a stall stands its title, and no bubble [F OpenVSRO, e404152d5]
     anchors: Query<Head, Without<StallOwner>>,
@@ -326,6 +327,9 @@ pub fn update_chat_bubbles(
         else {
             continue;
         };
+        if unheard.says(update) {
+            continue;
+        }
         let Some(anchor) = entities.get(*sender_id) else {
             continue;
         };

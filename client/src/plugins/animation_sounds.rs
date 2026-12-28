@@ -52,17 +52,16 @@ use bevy::audio::{
     AudioPlayer, AudioSinkPlayback, PlaybackSettings, SpatialAudioSink, SpatialListener,
     SpatialScale, Volume,
 };
-use bevy::camera::RenderTarget;
 use bevy::ecs::hierarchy::ChildOf;
 use bevy::prelude::{
-    Camera, Camera3d, Commands, Component, Entity, GlobalTransform, IntoScheduleConfigs, Name, Or,
-    Query, Res, Single, Transform, With, Without,
+    Commands, Component, Entity, GlobalTransform, IntoScheduleConfigs, Message, MessageReader,
+    Name, Or, Query, Res, Single, Transform, With, Without,
 };
 use bevy::transform::TransformSystems;
 
 use crate::commands::{AnimationLibrary, AnimationSounds};
 use crate::plugins::animation_culling::PausedAnimationGraph;
-use crate::plugins::effects::systems::main_world_camera;
+use crate::plugins::camera::{main_world_camera, WorldCameras};
 use crate::plugins::player::Player;
 use crate::plugins::settings::options::GameOptions;
 
@@ -133,7 +132,7 @@ fn ears() -> SpatialListener {
 /// character (login, character selection) it is at the camera.
 fn place_ear(
     player: Query<&Transform, (With<Player>, Without<SpatialListener>)>,
-    cameras: Query<(&Camera, &RenderTarget, &GlobalTransform), With<Camera3d>>,
+    cameras: WorldCameras,
     mut ear: Single<&mut Transform, With<SpatialListener>>,
 ) {
     let Some(camera) = main_world_camera(&cameras) else {
@@ -188,17 +187,38 @@ pub fn sound_track_is_due(previous_ms: Option<u32>, now_ms: u32, key_time_ms: u3
     }
 }
 
+/// A sound that something in the world makes now and that none of its
+/// animations holds: that of a skill or of a blow. It wants a voice like the
+/// others.
+#[derive(Message, Clone)]
+pub struct WorldSound {
+    pub emitter: Entity,
+    /// Path inside Data.pk2.
+    pub path: String,
+    /// 1.0 is as loud as the file.
+    pub volume: f32,
+}
+
 /// A sound that wants one of the [`MAX_ANIMATION_SOUNDS`] voices.
 enum Sound<'a> {
     Playing(Entity),
-    /// Due this frame: the emitter, whether it has a place, and the file.
-    Due(Entity, bool, &'a str),
+    Due(Due<'a>),
+}
+
+/// A sound that begins this frame.
+struct Due<'a> {
+    emitter: Entity,
+    /// Whether the emitter has a place.
+    spatial: bool,
+    path: &'a str,
+    volume: f32,
 }
 
 /// Fires the tracks of the playing animation whose keytime the playhead
 /// crossed this frame. When there are more sounds than voices, the nearest are
 /// heard, and so always his own: he is where the ear is. The others do not
 /// start, or stop.
+#[allow(clippy::too_many_arguments)]
 pub fn play_animation_sounds(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
@@ -222,6 +242,8 @@ pub fn play_animation_sounds(
         ),
         Without<PausedAnimationGraph>,
     >,
+    mut made: MessageReader<WorldSound>,
+    places: Query<&GlobalTransform>,
     listeners: Query<&GlobalTransform, With<SpatialListener>>,
     // only voices actually playing: a sound whose file failed to load never
     // gets a sink, and must not hold a voice forever
@@ -278,9 +300,31 @@ pub fn play_animation_sounds(
         }
         for track in tracks {
             if sound_track_is_due(previous_ms, now_ms, track.key_time_ms) {
-                let sound = Sound::Due(entity, emitter_transform.is_some(), &track.path);
-                by_distance.push((distance, sound));
+                let due = Due {
+                    emitter: entity,
+                    spatial: emitter_transform.is_some(),
+                    path: &track.path,
+                    volume: 1.0,
+                };
+                by_distance.push((distance, Sound::Due(due)));
             }
+        }
+    }
+
+    for sound in made.read() {
+        // Who is gone makes no sound.
+        let Ok(place) = places.get(sound.emitter) else {
+            continue;
+        };
+        let distance = distance(Some(place));
+        if distance < SOUND_CULL_DISTANCE {
+            let due = Due {
+                emitter: sound.emitter,
+                spatial: true,
+                path: &sound.path,
+                volume: sound.volume,
+            };
+            by_distance.push((distance, Sound::Due(due)));
         }
     }
 
@@ -290,14 +334,16 @@ pub fn play_animation_sounds(
         let heard = place < MAX_ANIMATION_SOUNDS;
         match sound {
             Sound::Playing(voice) if !heard => commands.entity(voice).try_despawn(),
-            Sound::Due(emitter, spatial, path) if heard => {
+            Sound::Due(due) if heard => {
+                let volume = playback.volume * Volume::Linear(due.volume);
+                let path = due.path;
                 // Positional only when the emitter has a transform to inherit; the
                 // sound entity needs its own `Transform` for propagation to give it a
                 // `GlobalTransform` at all, and rodio warns and plays from the origin
                 // when a spatial source has none.
                 let settings = PlaybackSettings {
-                    volume: playback.volume * Volume::Linear(rolloff(distance)),
-                    spatial,
+                    volume: volume * Volume::Linear(rolloff(distance)),
+                    spatial: due.spatial,
                     spatial_scale: Some(SpatialScale::new(SPATIAL_SCALE)),
                     ..playback
                 };
@@ -306,8 +352,8 @@ pub fn play_animation_sounds(
                     settings,
                     Transform::default(),
                     Name::new(format!("anim sound: {path}")),
-                    ChildOf(emitter),
-                    AnimationSoundVoice(playback.volume),
+                    ChildOf(due.emitter),
+                    AnimationSoundVoice(volume),
                 ));
             }
             _ => {}
@@ -324,7 +370,8 @@ pub struct AnimationSoundsPlugin;
 
 impl Plugin for AnimationSoundsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_ear)
+        app.add_message::<WorldSound>()
+            .add_systems(Startup, spawn_ear)
             .add_systems(Update, (play_animation_sounds, follow_distance))
             // with the character where he is this frame, as the camera follows him
             .add_systems(PostUpdate, place_ear.before(TransformSystems::Propagate));
@@ -337,6 +384,7 @@ mod test {
     use crate::assets::bsr::resource::SoundModEntry;
     use crate::commands::AnimationLibraryEntry;
     use bevy::audio::{AudioSink, AudioSource};
+    use bevy::camera::{Camera, Camera3d, RenderTarget};
     use bevy::prelude::{AssetApp, AssetPlugin, MinimalPlugins, Vec3, World};
     use bevy::window::WindowRef;
     use rodio::buffer::SamplesBuffer;
@@ -490,17 +538,48 @@ mod test {
         ));
     }
 
-    /// With every voice taken he still hears his own step, and the farthest
-    /// sound stops for it. A step behind them all does not start.
-    #[test]
-    fn the_nearest_sounds_have_the_voices() {
+    /// An app with an ear in it.
+    fn app() -> App {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<AudioSource>()
             .init_resource::<GameOptions>()
+            .add_message::<WorldSound>()
             .add_systems(Update, play_animation_sounds);
+        app.world_mut().spawn((ears(), GlobalTransform::default()));
+        app
+    }
+
+    /// The sounds that began.
+    fn started(app: &mut App) -> Vec<String> {
         let world = app.world_mut();
-        world.spawn((ears(), GlobalTransform::default()));
+        let mut started = world.query_filtered::<&Name, With<AnimationSoundVoice>>();
+        started.iter(world).map(Name::to_string).collect()
+    }
+
+    #[test]
+    fn a_skill_has_a_voice_as_long_as_who_uses_it_is_there() {
+        let mut app = app();
+        let world = app.world_mut();
+        let [here, gone] = [(); 2].map(|()| world.spawn(GlobalTransform::default()).id());
+        world.despawn(gone);
+        for (emitter, path) in [(here, "fire"), (gone, "ice")] {
+            world.write_message(WorldSound {
+                emitter,
+                path: path.to_string(),
+                volume: 1.0,
+            });
+        }
+        app.update();
+        assert_eq!(started(&mut app), ["anim sound: fire"]);
+    }
+
+    /// With every voice taken he still hears his own step, and the farthest
+    /// sound stops for it. A step behind them all does not start.
+    #[test]
+    fn the_nearest_sounds_have_the_voices() {
+        let mut app = app();
+        let world = app.world_mut();
         let playing: Vec<Entity> = (0..MAX_ANIMATION_SOUNDS)
             .map(|i| {
                 let at = GlobalTransform::from_translation(Vec3::X * (20 + i) as f32);
@@ -513,11 +592,7 @@ mod test {
         step(world, "far", Vec3::X * 90.0);
         app.update();
 
-        let mut started = app
-            .world_mut()
-            .query_filtered::<&Name, With<AnimationSoundVoice>>();
-        let started: Vec<&str> = started.iter(app.world()).map(Name::as_str).collect();
-        assert_eq!(started, ["anim sound: own"]);
+        assert_eq!(started(&mut app), ["anim sound: own"]);
         let stopped = playing
             .iter()
             .filter(|voice| app.world().get_entity(**voice).is_err());

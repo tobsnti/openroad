@@ -69,9 +69,8 @@ pub enum MarkerKind {
     /// there is no roster to feed this from.
     #[allow(dead_code)]
     UnionParty,
-    /// Academy — the academy roster packet (0x3C81,
-    /// `docs/net-academy-0x3C81.md`) has no `packets` model yet, so there are
-    /// no member positions to place.
+    /// Academy. The places of its members come with 0x3C81 and 0x3C80
+    /// (`packets::agent::academy`), which nothing here reads yet.
     #[allow(dead_code)]
     Academy,
 }

@@ -46,7 +46,7 @@ pub struct SkillDataRow {
     code_name: String,
     #[row(skip = 1)]
     basic_group: String,
-    #[row(skip = 1)]
+    original: i64,
     basic_level: i64,
     activity: i64,
     chain_code: i64,
@@ -156,6 +156,12 @@ impl SkillDataRow {
     /// the join key into skilleffect.txt's aniset table.
     pub fn basic_group(&self) -> Option<&str> {
         authored(&self.basic_group)
+    }
+
+    /// The id of the skill that this one is a copy of (col 6), as most of the skills of
+    /// monsters are: it is what the copy looks and sounds like [F OpenVSRO, e404152d5].
+    pub fn original(&self) -> Option<u32> {
+        u32::try_from(self.original).ok().filter(|id| *id != 0)
     }
 
     /// Skill level within its group ladder (1-based).
