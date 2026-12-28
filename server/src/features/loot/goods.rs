@@ -6,6 +6,7 @@ use packets::agent::job::Job;
 
 use super::pickup::PICKED_UP;
 use crate::features::inventory::api as inventory;
+use crate::features::travel::api::scroll_works;
 use crate::held::held_item;
 use crate::outfit::worn_suit;
 use crate::store::Item;
@@ -17,6 +18,8 @@ const NO_TRANSPORT: u16 = 0x1861;
 /// A trader takes only what it bought itself, and a hunter nothing.
 const NOT_ITS_OWN: u16 = 0x1863;
 const WITHOUT_A_SUIT: u16 = 0x1864;
+/// Who has read the scroll to the thieves' den takes nothing more on the way.
+const ON_ITS_WAY: u16 = 0x186E;
 /// A thief takes only what others bought.
 const NOT_STOLEN: u16 = 0x186F;
 
@@ -39,6 +42,9 @@ pub(super) fn load(
     let cargo = world.cargo(uid).ok_or(NO_TRANSPORT)?;
     if !cargo.in_reach {
         return Err(TOO_FAR);
+    }
+    if scroll_works(world, uid) {
+        return Err(ON_ITS_WAY);
     }
     let (transport, slots) = (cargo.pet, 0..cargo.size);
     let most = world.refdata().max_stack(found.ref_id);
