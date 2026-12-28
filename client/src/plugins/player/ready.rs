@@ -127,7 +127,7 @@ mod tests {
     use packets::agent::pet::CosKind;
     use packets::agent::prelude::EmoteUpdate;
 
-    use super::super::tests::test_popup;
+    use super::super::test::test_popup;
     use super::super::{play_emotes, PlayerCommands};
     use super::*;
     use crate::assets::bsr::resource::{ANIM_TYPE_EMOTE, ANIM_TYPE_RUN, ANIM_TYPE_STAND};
