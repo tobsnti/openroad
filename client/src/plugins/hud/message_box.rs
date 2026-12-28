@@ -245,7 +245,7 @@ impl MessageBoxes<'_, '_> {
         size: (f32, f32),
         entries: Vec<String>,
     ) -> EntityCommands<'_> {
-        let font = self.font(text_size());
+        let font = self.font();
         spawn_combo_box(&mut self.commands, &self.asset_server, font, control, size);
         let mut combo = self.commands.entity(control);
         combo.insert(ComboBox { entries, chosen: 0 });
