@@ -34,7 +34,7 @@ use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::ingame::CharacterStatsUpdate;
 
-use crate::assets::resinfo::interface_text::{InterfaceTextAsset, Value};
+use crate::assets::resinfo::interface_text::{font_index_px, InterfaceTextAsset, Value};
 use crate::assets::textdata::skilldata::SkillData;
 use crate::assets::FontAssets;
 use crate::plugins::hud::character_info::model::PlayerStats;
@@ -337,14 +337,14 @@ pub fn spawn_skill_window(
             tip.spawn((
                 SkillTooltipTitle,
                 Text::new(""),
-                text_font(9.0),
+                text_font(font_index_px(0)),
                 TextColor(Color::srgb(1.0, 0.95, 0.75)),
                 Pickable::IGNORE,
             ));
             tip.spawn((
                 SkillTooltipDesc,
                 Text::new(""),
-                text_font(8.0),
+                text_font(font_index_px(0)),
                 TextColor(Color::srgb(0.85, 0.85, 0.8)),
                 Pickable::IGNORE,
             ));
@@ -360,7 +360,7 @@ pub fn spawn_skill_window(
             tip.spawn((
                 SkillTooltipCost,
                 Text::new(""),
-                text_font(8.0),
+                text_font(font_index_px(0)),
                 TextColor(Color::srgb(1.0, 0.85, 0.33)),
                 Pickable::IGNORE,
             ));
@@ -445,11 +445,7 @@ pub fn spawn_skill_layout(
     }
     commands.entity(page).remove::<SkillLayoutPending>();
     let s = hud_scale();
-    let font = |size: f32| TextFont {
-        font: fonts.two.clone().into(),
-        font_size: FontSize::Px(size),
-        ..default()
-    };
+    let font = TextFont::from(fonts.two.clone());
 
     // page chrome + board frame (`Create`)
     let Some(create) = section_with(file, BOARD) else {
@@ -461,7 +457,7 @@ pub fn spawn_skill_layout(
         &mut commands,
         &asset_server,
         ui_strings,
-        &font(8.0),
+        &font,
         create.structs.iter(),
         page,
         s,
@@ -481,7 +477,7 @@ pub fn spawn_skill_layout(
             &mut commands,
             &asset_server,
             ui_strings,
-            &font(8.0),
+            &font,
             controls.collect::<Vec<_>>().into_iter(),
             page,
             s,
@@ -526,7 +522,7 @@ pub fn spawn_skill_layout(
         &mut commands,
         &asset_server,
         ui_strings,
-        &font(9.0),
+        &font,
         header.collect::<Vec<_>>().into_iter(),
         board,
         s,
@@ -1196,26 +1192,27 @@ pub fn refresh_skill_window(
             let variant = if on { "on" } else { "off" };
             format!("{ART}skl_mastery_tab_{variant}.ddj")
         };
-        // (left, width, top) place the label clear of any baked-in icon
+        // the rect places the label clear of any baked-in icon; a name longer
+        // than it stands over on both sides
         let tab_label =
-            |tab: &mut ChildSpawnerCommands, label: &str, on: bool, region: (f32, f32, f32)| {
-                let (x, w, y) = region;
+            |tab: &mut ChildSpawnerCommands, label: &str, on: bool, rect: (f32, f32, f32, f32)| {
                 tab.spawn((
+                    Node {
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        ..abs_node(rect, s)
+                    },
+                    Pickable::IGNORE,
+                ))
+                .with_child((
                     Text::new(label.to_string()),
-                    text_font(8.0),
+                    text_font(font_index_px(0)),
                     TextColor(if on {
                         Color::srgb(1.0, 0.95, 0.75)
                     } else {
                         Color::srgb(0.7, 0.7, 0.65)
                     }),
-                    TextLayout::justify(Justify::Center),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: Val::Px(x * s),
-                        top: Val::Px(y * s),
-                        width: Val::Px(w * s),
-                        ..default()
-                    },
+                    TextLayout::no_wrap(),
                     Pickable::IGNORE,
                 ));
             };
@@ -1245,7 +1242,7 @@ pub fn refresh_skill_window(
                     },
                 ))
                 .observe(on_top_tab_press)
-                .with_children(|tab| tab_label(tab, label, on, (0.0, TOP_TAB_W, 7.0)));
+                .with_children(|tab| tab_label(tab, label, on, (0.0, 0.0, TOP_TAB_W, TOP_TAB_H)));
         }
 
         // per-mastery tabs
@@ -1272,12 +1269,10 @@ pub fn refresh_skill_window(
                 ))
                 .observe(on_mastery_tab_press)
                 .with_children(|tab| {
-                    tab_label(
-                        tab,
-                        mastery_name(mastery.id, &masteries, &ui_strings),
-                        on,
-                        (area.tab_title.0, area.tab_title.2, area.tab_title.1),
-                    )
+                    // `VAlign=0`: the line starts at the top of its box
+                    let (x, y, w, _) = area.tab_title;
+                    let name = mastery_name(mastery.id, &masteries, &ui_strings);
+                    tab_label(tab, name, on, (x, y, w, font_index_px(0)));
                 });
         }
 
@@ -1710,7 +1705,7 @@ fn spawn_skill_cell(
         if level > 0 {
             icon.spawn((
                 Text::new(level.to_string()),
-                text_font(7.0),
+                text_font(font_index_px(1)),
                 TextColor(Color::srgb(1.0, 0.9, 0.3)),
                 Node {
                     position_type: PositionType::Absolute,
@@ -1743,7 +1738,7 @@ fn spawn_skill_cell(
                 overlay.spawn((
                     crate::plugins::hud::cooldown::CooldownText,
                     Text::new(""),
-                    text_font(9.0),
+                    text_font(font_index_px(0)),
                     TextColor(Color::WHITE),
                     Pickable::IGNORE,
                 ));
@@ -2312,7 +2307,7 @@ pub fn update_skill_tooltip(
                             Text::new(line),
                             TextFont {
                                 font: fonts.two.clone().into(),
-                                font_size: FontSize::Px(text_px(8.0, hud_scale())),
+                                font_size: FontSize::Px(text_px(font_index_px(0), hud_scale())),
                                 ..default()
                             },
                             TextColor(if met {

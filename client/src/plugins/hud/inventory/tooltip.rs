@@ -24,6 +24,7 @@ use packets::agent::character_data::{
 };
 
 use crate::assets::textdata::itemdata::{ItemDataRow, SealTier};
+use crate::assets::textdata::magicoption::{MagicOptionRow, REPAIRS};
 use crate::assets::FontAssets;
 use crate::plugins::hud::consignment::details::PointedGood;
 use crate::plugins::hud::cos::info::rent_text;
@@ -148,9 +149,10 @@ pub fn on_slot_out(
 /// Rebuild the tooltip lines when the hovered slot changes; hidden when
 /// nothing (or an empty slot) is hovered, or while dragging.
 ///
-/// Serves four windows: the inventory publishes its hovered slot in
-/// [`InventoryState`], the storage window publishes the hovered item itself in
-/// [`StorageHoveredItem`], the NPC shop publishes a good or a sold item in
+/// Serves many windows: the inventory publishes its hovered slot in
+/// [`InventoryState`]; the storages, the bag of a COS, a trade and a stall
+/// publish the hovered item itself in [`StorageHoveredItem`] (through
+/// `HoverTeller`), the NPC shop publishes a good or a sold item in
 /// [`StoreHover`], and the window of the consigned goods one of those in
 /// [`PointedGood`] (none of the latter three has Over/Out observers — all poll
 /// `Hovered`). The inventory wins when several are hovered, since it draws on
@@ -506,6 +508,15 @@ fn tooltip_lines(
         | ItemTypeData::TradeGood { stack_count, .. } => {
             let max = row.max_stack().unwrap_or(*stack_count as u32);
             lines.push((format!("Stack: {stack_count} / {max}"), TEXT_COLOR));
+            if let ItemTypeData::Expendable {
+                assimilation_prob: Some(percent),
+                ..
+            } = item.data
+            {
+                let what = ui_strings.get_or("PARAM_ATTR_ASSIMILATION", "Attribute Assimilation");
+                let probability = ui_strings.get_or("UIIT_STT_PROBABILITY", "Probability");
+                lines.push((format!("{what} {probability}: {percent}%"), TEXT_COLOR));
+            }
         }
         ItemTypeData::MagicCube { elixir_count } => {
             lines.push((format!("Contains {elixir_count} elixirs"), TEXT_COLOR));
@@ -715,6 +726,18 @@ fn white_lines(
     }
 }
 
+/// The line of a blue value. One that helps in alchemy tells how often it still does; of
+/// the repairs the original shows one less [F OpenVSRO, e404152d5].
+fn blue_line(option: &MagicOptionRow, value: u32, ui_strings: &ClientUiStrings) -> String {
+    let line = option.format(value);
+    let Some((tag, _)) = option.counted() else {
+        return line;
+    };
+    let left = value.saturating_sub((tag == REPAIRS).into());
+    let times = ui_strings.get_or("UIIT_STT_COUNT", "times");
+    format!("{line} ({left} {times})")
+}
+
 fn equipment_lines(
     lines: &mut Vec<(String, Color)>,
     row: &ItemDataRow,
@@ -737,7 +760,7 @@ fn equipment_lines(
     for param in &eq.mag_params {
         let (text, color) = match magic_options.get(param.kind) {
             Some(info) => (
-                info.format(param.value),
+                blue_line(info, param.value, ui_strings),
                 if info.is_penalty() {
                     WARN_COLOR
                 } else {
@@ -1024,6 +1047,35 @@ mod test {
         assert!(lines > 0);
     }
 
+    /// How often a stone changes a value that it is not for.
+    #[test]
+    fn a_stone_tells_how_likely_it_assimilates() {
+        let (mut app, root) = tooltip_app(None);
+        let mut columns = vec![String::from("0"); 161];
+        for (column, value) in [(9, 3), (10, 3), (11, 11), (12, 1)] {
+            columns[column] = value.to_string();
+        }
+        let stone = crate::assets::textdata::test_row(columns);
+        let items = crate::assets::textdata::itemdata::ItemData([(4, stone)].into());
+        let mut tables = app.world_mut().resource_mut::<Tables>();
+        tables.item_data = ClientItemData::from_data(items);
+        app.world_mut().resource_mut::<StorageHoveredItem>().0 = Some(InventoryItem {
+            slot: 0,
+            rent: RentInfo::default(),
+            ref_id: 4,
+            data: ItemTypeData::Expendable {
+                stack_count: 1,
+                assimilation_prob: Some(20),
+                mag_params: vec![],
+            },
+        });
+        app.update();
+        let world = app.world();
+        let mut lines = world.get::<Children>(root).unwrap()[..].iter();
+        let told = "Attribute Assimilation Probability: 20%";
+        assert!(lines.any(|line| world.get::<Text>(*line).unwrap().0 == told));
+    }
+
     /// The panel stays up while the merchant tells all of a good that so far
     /// had only a kind, and it goes with the pointer.
     #[test]
@@ -1126,6 +1178,22 @@ mod test {
         );
         let durability = "Durability 44/48 (+6%)";
         assert!(lines.iter().any(|(line, _)| line == durability));
+    }
+
+    #[test]
+    fn what_helps_in_alchemy_tells_how_often_it_still_does() {
+        let options = ClientMagicOptions::of(&[
+            (11, "MATTR_STR", *b"\0str"),
+            (53, "MATTR_SOLID", *b"soli"),
+            (234, "MATTR_REPAIR", *b"\0rep"),
+        ]);
+        let line = |id| {
+            let option = options.get(id).unwrap();
+            blue_line(option, 3, &ClientUiStrings::default())
+        };
+        assert_eq!(line(11), "STR +3");
+        assert_eq!(line(53), "Steady (3 times)");
+        assert_eq!(line(234), "Available Number of Repair (2 times)");
     }
 
     #[test]

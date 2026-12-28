@@ -39,7 +39,7 @@ use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::plugins::settings::options::{GameOptions, SightMode};
-use crate::plugins::settings::tooltip::{attach_tooltip, spawn_tooltip_line};
+use crate::plugins::settings::tooltip::attach_tooltip;
 use crate::plugins::textdata::ClientUiStrings;
 
 /// `com_radiobutton_off.ddj` / `_on.ddj`, 16x16 (`ifoption_camera.txt` names
@@ -274,13 +274,6 @@ pub(crate) fn spawn_camera_pane(
             }
         });
     }
-
-    // Hover-help footer. On this pane (212 px, the shortest of the five) it
-    // overlaps the third mode's description lines while it is visible — the
-    // View pane has no spare rows below its content, and covering a caption the
-    // player is not pointing at is the lesser evil against a bubble whose
-    // original placement is unknown (see `settings::tooltip`).
-    spawn_tooltip_line(pane, font, CAPTION_XY[0].0 - RADIO_SIZE, CAPTION_W);
 }
 
 /// Line pitch inside a caption. Vanilla's `CIFPML` is 282x30 for a single

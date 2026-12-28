@@ -9,6 +9,7 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::hud::modal_dialog::plate_node;
 use crate::plugins::hud::scale::{hud_scale, text_px};
@@ -75,7 +76,7 @@ fn draw_strips(
 ) {
     let font = TextFont {
         font: fonts.two.clone().into(),
-        font_size: FontSize::Px(text_px(8.0, hud_scale())),
+        font_size: FontSize::Px(text_px(font_index_px(0), hud_scale())),
         ..default()
     };
     let (width, height) = SIZE;

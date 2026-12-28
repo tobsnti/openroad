@@ -228,9 +228,9 @@ The measurements behind the presets, and how to take your own, are in
 
 What you change in the in-game options window lands in `user_settings.yaml`,
 written next to the client in the directory you start it from. It holds the
-Video / Audio / Setting / KeyMap / Camera options and the window positions;
-`config.yaml` stays the authority for everything the player cannot change in
-game.
+Video / Audio / Setting / KeyMap / Camera options, the window positions and the
+names whose chat you have blocked; `config.yaml` stays the authority for
+everything the player cannot change in game.
 
 Two environment variables belong to it:
 

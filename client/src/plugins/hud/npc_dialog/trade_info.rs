@@ -26,13 +26,11 @@ use super::model::NpcDialogState;
 use crate::assets::resinfo::interface_text::{Element, InterfaceTextAsset, Value};
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
-use crate::plugins::hud::community::page::{
-    caption, small_font, spawn_row, spawn_tree, ROW_PITCH, SMALL_FONT,
-};
+use crate::plugins::hud::community::page::{caption, spawn_row, spawn_tree, text_font, ROW_PITCH};
 use crate::plugins::hud::game_window::{spawn_game_window_with, GameWindowStyle, WindowGeometry};
 use crate::plugins::hud::layout::{art_of, Art, HudLayouts};
 use crate::plugins::hud::modal_dialog::Area;
-use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::scroll_bar::spawn_scroll_list;
 use crate::plugins::hud::window_positions::Stand;
 use crate::plugins::net::entities::NetworkId;
@@ -189,7 +187,7 @@ pub fn open_trade_info(
         &mut commands,
         &asset_server,
         &tables.ui_strings,
-        &small_font(&fonts),
+        &TextFont::from(fonts.two.clone()),
         controls.filter(|control| !is_of_a_list(control)),
         window.content,
         s,
@@ -222,10 +220,7 @@ pub fn fill_traders(
         return;
     };
     let s = hud_scale();
-    let font = TextFont {
-        font_size: FontSize::Px(text_px(SMALL_FONT, s)),
-        ..small_font(&fonts)
-    };
+    let font = text_font(&fonts, s);
     let traders = traders(&tables);
     commands.entity(list).despawn_related::<Children>();
     for row in 0..traders.len().max(ROWS) {
@@ -262,7 +257,7 @@ pub fn fill_rates(
         return;
     };
     let s = hud_scale();
-    let font = small_font(&fonts);
+    let font = TextFont::from(fonts.two.clone());
     let traders = traders(&tables);
     let sellers = sellers(&traders, &tables);
     let cells = tree.0.iter().flat_map(|section| &section.structs);
@@ -292,8 +287,7 @@ pub fn fill_rates(
             (PERCENT, format!("{}%", rate.percent)),
         ] {
             if let Some(cell) = cells.text_by_id.get(&id) {
-                let text = (Text::new(text), TextLayout::no_wrap());
-                commands.entity(*cell).insert(text);
+                commands.entity(*cell).insert(Text::new(text));
             }
         }
     }

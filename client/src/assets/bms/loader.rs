@@ -12,7 +12,11 @@ use bevy::prelude::{Component, Mesh};
 use bevy::reflect::TypePath;
 
 use crate::assets::bms::mesh::JMXVBMS;
+use crate::assets::bms::skeleton::BoneData;
 use crate::assets::bms::{parse_bms, BmsLoaderError};
+
+/// What [`BmsAsset::joints`] calls the model itself. No bone goes without a name.
+pub const MODEL_JOINT: &str = "";
 
 /// A parsed `.bms` as a Bevy asset.
 #[derive(Asset, TypePath)]
@@ -75,6 +79,23 @@ impl AssetLoader for BmsLoader {
 }
 
 impl BmsAsset {
+    /// The bones that the joint indices of [`Self::to_mesh`] count.
+    ///
+    /// A vertex that hangs on no bone keeps its place in the model [F OpenVSRO, e404152d5:
+    /// `BlendBoneVertexPositions`], as the feet of the reeds in `w_cd_reeds_l.bms` do. Where a
+    /// mesh has one, [`MODEL_JOINT`] follows the bones: without any joint Bevy would put it at
+    /// the origin of the world.
+    pub fn joints(&self) -> Vec<String> {
+        let Some(skin) = &self.bone_data else {
+            return Vec::new();
+        };
+        let mut joints = skin.bones.clone();
+        if skin.bone_data.iter().any(BoneData::is_free) {
+            joints.push(MODEL_JOINT.to_owned());
+        }
+        joints
+    }
+
     /// Builds a Bevy mesh from this `.bms`.
     ///
     /// `reverse_winding` flips the triangle winding order. Every SRO resource —
@@ -145,7 +166,13 @@ impl BmsAsset {
             let mut joint_indices: Vec<[u16; 4]> = Vec::with_capacity(bone_data.bone_data.len());
             let mut joint_weights: Vec<[f32; 4]> = Vec::with_capacity(bone_data.bone_data.len());
 
+            let model = bone_data.bones.len() as u16;
             for b in &bone_data.bone_data {
+                if b.is_free() {
+                    joint_indices.push([model, 0, 0, 0]);
+                    joint_weights.push([1.0, 0.0, 0.0, 0.0]);
+                    continue;
+                }
                 let (b1, mut w1) = if b.index1 == 0xFF {
                     (0, 0.0)
                 } else {
@@ -159,22 +186,8 @@ impl BmsAsset {
                 };
 
                 // there are some outliers which are not normalized
-                //
-                // `w_sum > 0.0` is the half this was missing. A vertex whose
-                // two influences are both unused (`0xFF`, or a stored weight of
-                // zero) sums to zero, and the normalization below then divides
-                // `0.0 / 0.0` and writes **NaN** into `ATTRIBUTE_JOINT_WEIGHT`
-                // — the skinning shader cannot place such a vertex, so its
-                // triangles collapse and the mesh disappears. Measured over the
-                // user's own install (2026-10-26, census in the report): **164
-                // of 9,900,184 vertices in 6 of 20,281 `.bms`**, worst
-                // `nature/china/dunghuang/reed/w_cd_reeds_l.bms` with **69 of
-                // 136**. With no influence at all the honest value is the zero
-                // weight the file states, not a rescaled one. SroPk2Studio
-                // (MIT) guards the same division with `tot > 0.0f` — the guard
-                // here is ours, their code only confirms the reading.
                 let w_sum = w1 + w2;
-                if w_sum > 0.0 && w_sum != 1.0 {
+                if w_sum != 1.0 {
                     let diff = 1.0 - (w_sum);
                     let f1 = w1 / w_sum;
                     let f2 = w2 / w_sum;
@@ -208,7 +221,7 @@ mod tests {
     use bevy::math::{Vec2, Vec3};
 
     use super::*;
-    use crate::assets::bms::skeleton::{BoneData, MeshBones};
+    use crate::assets::bms::skeleton::MeshBones;
     use crate::assets::bms::vertex::{Vertex, VertexData};
 
     fn fixture(with_bones: bool) -> JMXVBMS {
@@ -251,42 +264,27 @@ mod tests {
         }
     }
 
-    /// Both influences unused is a real shape in the data — 69 of the 136
-    /// vertices of `w_cd_reeds_l.bms` carry `0xFF/0xFF`. The weights have to
-    /// stay the zeros the file states; before the `w_sum > 0.0` guard the
-    /// normalization turned them into NaN, and a NaN-weighted vertex takes its
-    /// triangles out of the picture.
     #[test]
-    fn a_vertex_with_no_influence_keeps_finite_weights() {
+    fn a_vertex_on_no_bone_moves_with_the_model() {
+        assert_eq!(BmsAsset::from(fixture(true)).joints(), ["Bone01"]);
         let mut bms = fixture(true);
-        let vertex_count = bms.vertex_data.vertices.len();
-        bms.bone_data = Some(MeshBones {
-            bones: vec!["Bone01".into()],
-            bone_data: vec![
-                BoneData {
-                    index1: 0xFF,
-                    weight1: 0,
-                    index2: 0xFF,
-                    weight2: 0,
-                };
-                vertex_count
-            ],
-        });
+        let skin = bms.bone_data.as_mut().unwrap();
+        skin.bone_data[1].index1 = 0xFF;
+        skin.bone_data[2].weight1 = 0;
+        let bms = BmsAsset::from(bms);
+        assert_eq!(bms.joints(), ["Bone01", MODEL_JOINT]);
 
-        let mesh = BmsAsset::from(bms).to_mesh(false, true, RenderAssetUsages::default());
-        let Some(VertexAttributeValues::Float32x4(weights)) =
-            mesh.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT)
-        else {
-            panic!("a skinned mesh carries joint weights");
+        let mesh = bms.to_mesh(false, true, RenderAssetUsages::default());
+        let joints = mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX);
+        let Some(VertexAttributeValues::Uint16x4(joints)) = joints else {
+            panic!("no joints")
         };
-        assert_eq!(weights.len(), vertex_count);
-        for weight in weights {
-            assert!(
-                weight.iter().all(|w| w.is_finite()),
-                "NaN weight written: {weight:?}"
-            );
-            assert_eq!(*weight, [0.0; 4]);
-        }
+        assert_eq!(joints[..], [[0; 4], [1, 0, 0, 0], [1, 0, 0, 0]]);
+        let weights = mesh.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT);
+        let Some(VertexAttributeValues::Float32x4(weights)) = weights else {
+            panic!("no weights")
+        };
+        assert_eq!(weights[..], [[1.0, 0.0, 0.0, 0.0]; 3]);
     }
 
     #[test]

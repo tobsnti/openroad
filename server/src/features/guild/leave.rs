@@ -10,7 +10,7 @@ use packets::Packet;
 use super::codes::*;
 use super::penalty;
 use super::roster::{self, guild, guild_of, place_of};
-use crate::registrar::{Phases, Registrar};
+use crate::registrar::{Group, Phases, Registrar};
 use crate::store::Character;
 use crate::talk;
 use crate::world::{Reason, SessionId, World};
@@ -18,7 +18,7 @@ use crate::world::{Reason, SessionId, World};
 pub(super) fn register(r: &mut Registrar) {
     r.handle(leave, Phases::GAME);
     r.handle(expel, Phases::GAME);
-    r.keep(roster::is_master);
+    r.member_class(Group::Guild, roster::class);
     r.on_erase(erased);
 }
 
@@ -68,10 +68,10 @@ fn expel(world: &mut World, session: SessionId, request: GuildKickRequest) -> Re
     Ok(())
 }
 
-/// The character is gone for good, 7 days after it was deleted in the lobby. Its
-/// guild hears that it left [F OpenVSRO, e404152d5]; the reason in the frame is
-/// ours [U]. The lobby deletes no master, but a master can hand its guild over
-/// to a character that is deleted already. Such a guild ends, which is ours.
+/// The character is gone for good, 7 days after it was deleted in the lobby. That
+/// deletes no member, but a store can have one from before it asked. Its guild hears
+/// that it left [F OpenVSRO, e404152d5]; the reason in the frame is ours [U]. The
+/// guild of a master ends, which is ours.
 fn erased(world: &mut World, character: &Character) {
     if let Some((number, place)) = place_of(world, character.id) {
         if guild(world, number).is_master(place) {

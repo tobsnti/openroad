@@ -33,6 +33,7 @@ pub mod optionalteleport;
 pub mod quest;
 pub mod questreward;
 pub mod quotation;
+pub mod regiontitles;
 pub mod shops;
 pub mod siegefortress;
 pub mod skilldata;

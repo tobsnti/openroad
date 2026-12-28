@@ -3,8 +3,8 @@
 //! the checks, their codes, the numbers, the chances and the order of the packets are
 //! the original's [F OpenVSRO, e404152d5].
 //!
-//! Two things are missing here: the stones come without a plus, and nothing comes of
-//! the original's grade of an item, whose table the game data do not have.
+//! One thing is missing here: nothing comes of the original's grade of an item, whose
+//! table the game data do not have.
 
 use fastrand::Rng;
 use packets::agent::alchemy::{
@@ -15,11 +15,12 @@ use sro_textdata::itemdata::{ItemDataRow, RONDO};
 use sro_textdata::magicoption::{NOT_REPARABLE, REPAIR};
 
 use super::answer::{take, tell_left};
+use super::assimilation::new_stone;
 use super::codes::{
-    AVATAR, MORE_THAN_ONE, NASRUN, NOTHING_THERE, NOTHING_TO_TAKE_APART, NOT_ENOUGH_RONDO,
-    NOT_EQUIPMENT, NOT_POSSIBLE, NO_BAG_SLOT, NO_ROOM_IN_THE_BAG, REINFORCED, UNREPAIRABLE,
+    AVATAR, MORE_THAN_ONE, NASRUN, NOTHING_NAMED, NOT_ENOUGH_RONDO, NOT_POSSIBLE,
+    NO_ROOM_IN_THE_BAG, REINFORCED, UNREPAIRABLE, WRONG_KIND,
 };
-use super::stuff::SLOTS;
+use super::stuff::in_bag;
 use crate::blue;
 use crate::drops::{weighted, Kind};
 use crate::features::inventory::api as inventory;
@@ -90,16 +91,13 @@ fn loaded<'a>(
 ) -> Result<(Item, &'a ItemDataRow), u16> {
     let mut loaded = None;
     for slot in slots {
-        if !SLOTS.contains(slot) {
-            return Err(NO_BAG_SLOT);
-        }
-        let item = inventory::in_slot(bag, *slot).ok_or(NOTHING_THERE)?;
-        let row = refdata.item(item.ref_id).ok_or(NOT_EQUIPMENT)?;
+        let item = in_bag(*slot, bag)?;
+        let row = refdata.item(item.ref_id).ok_or(WRONG_KIND)?;
         match row.type_ids() {
             Some((3, 1, 13, _)) => return Err(AVATAR),
             Some((3, 1, 14, _)) => return Err(NASRUN),
             Some((3, 1, tid3, _)) if tid3 != 7 => {}
-            _ => return Err(NOT_EQUIPMENT),
+            _ => return Err(WRONG_KIND),
         }
         if blue::has(&item, NOT_REPARABLE, refdata) {
             return Err(UNREPAIRABLE);
@@ -111,7 +109,7 @@ fn loaded<'a>(
             return Err(MORE_THAN_ONE);
         }
     }
-    loaded.ok_or(NOTHING_TO_TAKE_APART)
+    loaded.ok_or(NOTHING_NAMED)
 }
 
 /// The stacks that `needed` pieces of rondo come from, by their serial numbers, and how
@@ -165,7 +163,7 @@ pub(super) fn made(
         let stones = refdata.drops().items(kind, 0, degree);
         for _ in 0..count.min(MOST_STONES) {
             let at = weighted(stones.iter().map(|stone| stone.weight as f32), dice);
-            made.extend(at.map(|at| Item::new(0, stones[at].item, 1)));
+            made.extend(at.map(|at| new_stone(stones[at].item, &[2, 3], refdata, dice)));
         }
     }
     Some(made)

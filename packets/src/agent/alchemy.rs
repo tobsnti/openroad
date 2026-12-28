@@ -14,8 +14,8 @@
 //! `packets!` block's own comment (`lib.rs`). Inventing a missing body is the
 //! one defect this whole effort exists to avoid, so the requests below carry
 //! their byte layout in a test. The two fuse requests have their answers here
-//! ([`AlchemyReinforceResponse`], [`AlchemyStoneResponse`]); nothing has been
-//! seen to answer `0x7155`.
+//! ([`AlchemyReinforceResponse`], [`AlchemyStoneResponse`]); that to `0x7155`
+//! ([`Alchemy7155Response`]) is known from the server's source alone.
 //!
 //! `character_data::EquipmentData` is byte-for-byte the original's item blob,
 //! and every `0xB15x` ack re-emits the mutated item (`alchemy.md:135-137`) —
@@ -145,6 +145,30 @@ impl From<Alchemy7155Request> for Bytes {
         }
         buf.freeze()
     }
+}
+
+/// 0xB155 — server → client: what came of an [`Alchemy7155Request`]
+/// `[F OpenVSRO, e404152d5]`.
+///
+/// `[U]` on the wire, as the request is.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub enum Alchemy7155Response {
+    #[sro_packet(value = 1)]
+    Accepted(Alchemy7155Step),
+    #[sro_packet(value = 2)]
+    Refused { code: u16 },
+}
+
+/// What an accepted [`Alchemy7155Request`] did.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub enum Alchemy7155Step {
+    /// No operation is open any more.
+    #[sro_packet(value = 1)]
+    Closed,
+    /// `count` pieces of what lay in `slot`, the material or the recipe, were used
+    /// up. What came of them was told before.
+    #[sro_packet(value = 2)]
+    Ran { slot: u8, count: u32 },
 }
 
 /// The `result` value that means "refused, an error code follows".
@@ -1027,6 +1051,28 @@ mod tests {
         }
         // Without the leading byte there is not even an operation to keep.
         assert!(Alchemy7155Request::try_from(Bytes::new()).is_err());
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`.
+    #[test]
+    fn the_7155_response_says_what_was_used_up_or_why_not() {
+        let accepted = Alchemy7155Response::Accepted;
+        for (wire, response) in [
+            (&[1, 1][..], accepted(Alchemy7155Step::Closed)),
+            (
+                &[1, 2, 0x12, 1, 0, 0, 0],
+                accepted(Alchemy7155Step::Ran { slot: 18, count: 1 }),
+            ),
+            (
+                &[2, 0x09, 0x58],
+                Alchemy7155Response::Refused { code: 0x5809 },
+            ),
+        ] {
+            let wire = Bytes::from_static(wire);
+            let read = Alchemy7155Response::try_from(wire.clone()).unwrap();
+            assert_eq!(read, response);
+            assert_eq!(Bytes::from(read), wire);
+        }
     }
 
     /// `{u8 result, if result == 2 u16 errorCode}` — success is one byte, a

@@ -5,6 +5,7 @@ pub mod guild_name;
 pub mod job;
 pub mod job_alias;
 pub mod model;
+pub mod ranking;
 pub mod trade_info;
 pub mod ui;
 
@@ -26,7 +27,10 @@ impl Plugin for NpcDialogPlugin {
             .add_message::<guild::GuildLine>()
             .add_message::<job::JobLine>()
             .add_message::<trade_info::OpenTradeInfo>()
-            .add_systems(OnEnter(SceneState::GameWorld), trade_info::request_layouts)
+            .add_systems(
+                OnEnter(SceneState::GameWorld),
+                (trade_info::request_layouts, ranking::request_layouts),
+            )
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_npc_dialog)
             .add_systems(
                 Update,
@@ -62,6 +66,7 @@ impl Plugin for NpcDialogPlugin {
                         trade_info::end_rest,
                     )
                         .chain(),
+                    (ranking::open_ranking, ranking::fill_ranking).chain(),
                 )
                     .run_if(super::hud_scenes),
             );

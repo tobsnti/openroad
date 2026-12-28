@@ -9,7 +9,8 @@ use packets::agent::character_data::JobInfo;
 use packets::agent::job::{
     safe_trade, Job, JobAliasRequest, JobAliasResponse, JobHistoryRequest, JobHistoryResponse,
     JobJoinRequest, JobJoinResponse, JobLeaveRequest, JobLeaveResponse, JobProgress,
-    JobProgressUpdate, SafeTradeUpdate, TradeStageUpdate, JOB_ALIAS_CHECK, JOB_ALIAS_TAKE,
+    JobProgressUpdate, JobRankingRequest, JobRankingResponse, SafeTradeUpdate, TradeStageUpdate,
+    JOB_ALIAS_CHECK, JOB_ALIAS_TAKE, JOB_RANKING_LEVEL,
 };
 
 use crate::assets::textdata::job::{rank_name_key, JobType, RankNameSet};
@@ -35,6 +36,8 @@ pub enum JobAction {
     CheckAlias { npc: u32, alias: String },
     /// 0x70E3.
     TakeAlias { npc: u32, alias: String },
+    /// 0x70E4.
+    AskRanking { npc: u32, job: Job },
     /// 0x70E6.
     AskFormerJobs { npc: u32 },
 }
@@ -100,14 +103,19 @@ fn send_actions(mut actions: MessageReader<JobAction>, out: NetOut) {
                 kind: JOB_ALIAS_TAKE,
                 alias,
             }),
+            JobAction::AskRanking { npc, job } => out.send(JobRankingRequest {
+                npc_unique_id: npc,
+                job: job as u8,
+                kind: JOB_RANKING_LEVEL,
+            }),
             JobAction::AskFormerJobs { npc } => out.send(JobHistoryRequest { npc_unique_id: npc }),
         };
     }
 }
 
 /// The answers change what the client knows of the player's job, and the player reads
-/// what became of it. That an alias is free, and what its former jobs are, the boxes
-/// read themselves.
+/// what became of it. That an alias is free, who the best of a job are, and what the
+/// player was before, the boxes read themselves.
 ///
 /// The message log and the texts are the HUD's, without which this plugin runs too.
 #[allow(clippy::too_many_arguments)]
@@ -116,6 +124,7 @@ fn on_answers(
     mut leaves: MessageReader<JobLeaveResponse>,
     mut aliases: MessageReader<JobAliasResponse>,
     mut histories: MessageReader<JobHistoryResponse>,
+    mut rankings: MessageReader<JobRankingResponse>,
     mut player: Query<&mut CharacterInfo, With<Player>>,
     tables: Option<Res<Tables>>,
     mut log: Option<ResMut<SystemMessageLog>>,
@@ -179,6 +188,11 @@ fn on_answers(
             JobAliasResponse::Refused { code, .. } => {
                 refusals.write(Refusal::Job(*code));
             }
+        }
+    }
+    for answer in rankings.read() {
+        if let JobRankingResponse::Refused { code, .. } = *answer {
+            refusals.write(Refusal::Job(code));
         }
     }
     for answer in histories.read() {
@@ -302,6 +316,7 @@ mod tests {
             .add_message::<JobJoinResponse>()
             .add_message::<JobLeaveResponse>()
             .add_message::<JobAliasResponse>()
+            .add_message::<JobRankingResponse>()
             .add_message::<JobHistoryResponse>()
             .add_message::<JobProgressUpdate>()
             .add_message::<TradeStageUpdate>()

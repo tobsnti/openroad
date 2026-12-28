@@ -14,9 +14,9 @@ const STEPS: [u32; 6] = [0, 23, 43, 63, 83, 100];
 /// The `Rarity` of a sealed item.
 const SEALED: u8 = 2;
 
-/// The white value that `stone` is for gets another roll, better or worse.
+/// The white value that `stone` is for gets another roll.
 pub(super) fn roll_anew(
-    mut equipment: Item,
+    equipment: Item,
     row: &ItemDataRow,
     stone: &ItemDataRow,
     refdata: &RefData,
@@ -29,11 +29,22 @@ pub(super) fn roll_anew(
     if !takes(stone, dice) {
         return Ok(None);
     }
+    Ok(Some(roll_white(equipment, row, place, refdata, dice)))
+}
+
+/// `equipment` with another roll of its white value at `place`, better or worse.
+pub(super) fn roll_white(
+    mut equipment: Item,
+    row: &ItemDataRow,
+    place: usize,
+    refdata: &RefData,
+    dice: &mut fastrand::Rng,
+) -> Item {
     let roll = new_roll(dice, row.rarity() == SEALED);
     keep_left(&mut equipment, refdata, |item| {
         item.variance = with_roll(item.variance, place, roll);
     });
-    Ok(Some(equipment))
+    equipment
 }
 
 /// The lowest of four draws, or of five for a `sealed` item, makes the roll. In the

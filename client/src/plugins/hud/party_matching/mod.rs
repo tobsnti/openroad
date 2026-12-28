@@ -49,9 +49,9 @@ impl Plugin for PartyMatchingPlugin {
                         ui::apply_match_visibility,
                         ui::refresh_match_board.run_if(ui::match_needs_refresh),
                         dialogs::sync_match_dialogs,
-                        // After the builder, so a bar spawned this frame is
+                        // After the builder, so what it spawned this frame is
                         // painted this frame rather than one frame late.
-                        dialogs::refresh_join_progress,
+                        (dialogs::refresh_join_progress, dialogs::show_sharing_mode),
                     )
                         .chain(),
                 )

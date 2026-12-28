@@ -8,7 +8,10 @@ use bevy::camera::{ClearColorConfig, Hdr, ImageRenderTarget, RenderTarget};
 use bevy::camera_controller::free_camera::{FreeCamera, FreeCameraPlugin};
 use bevy::input::mouse::{MouseMotion, MouseScrollPixelsPerLine, MouseWheel};
 use bevy::pbr::ScreenSpaceTransmission;
+use bevy::picking::backend::ray::{RayId, RayMap};
 use bevy::picking::hover::HoverMap;
+use bevy::picking::pointer::{PointerId, PointerLocation};
+use bevy::picking::PickingSystems;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
 use bevy::transform::TransformSystems;
@@ -54,6 +57,8 @@ const CAMERA_START_PITCH: f32 = 0.5;
 const CAMERA_MIN_PITCH: f32 = 0.1;
 const CAMERA_MAX_PITCH: f32 = 1.45;
 /// How quickly the camera catches up to the character, as a lerp fraction/second.
+/// The height it aims at takes a third of a second into a saddle and out of it,
+/// which is our choice (ADR 0009): what the original does there is unknown.
 const CAMERA_FOLLOW_SPEED: f32 = 8.0;
 /// Fixed pitch of [`SightMode::Quarter`], radians above the horizontal plane.
 ///
@@ -286,6 +291,12 @@ impl Plugin for CameraPlugin {
             .add_systems(
                 Update,
                 (apply_window_camera_msaa, apply_render_scale).chain(),
+            )
+            .add_systems(
+                PreUpdate,
+                point_into_the_scaled_view
+                    .after(RayMap::repopulate)
+                    .in_set(PickingSystems::ProcessInput),
             )
             .init_resource::<ViewRange>()
             .add_systems(Update, apply_view_far)
@@ -736,6 +747,37 @@ fn retarget_notify(projection: &mut Mut<Projection>) {
 #[derive(Component)]
 pub struct RenderScaled;
 
+/// Whether a 3D camera shows the world: it draws into the window, or into the
+/// image [`apply_render_scale`] lays under the HUD. The HUD portrait and the
+/// inventory paper doll are `Camera3d`s too, and draw into images of their own.
+pub(crate) fn shows_the_world(target: &RenderTarget, scaled: bool) -> bool {
+    scaled || matches!(target, RenderTarget::Window(_))
+}
+
+/// Among these [`main_world_camera`] finds the one the player looks through.
+pub(crate) type WorldCameras<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static Camera,
+        &'static RenderTarget,
+        Has<RenderScaled>,
+        &'static GlobalTransform,
+    ),
+    With<Camera3d>,
+>;
+
+/// The camera the player looks through: the active one that shows the world.
+/// An unfiltered `iter().next()` could return the portrait's or the paper
+/// doll's, which made every billboard face the *portrait* camera (flat/edge-on
+/// glows whenever the view direction diverged from it).
+pub(crate) fn main_world_camera<'a>(cameras: &'a WorldCameras) -> Option<&'a GlobalTransform> {
+    cameras
+        .iter()
+        .find(|(camera, target, scaled, _)| camera.is_active && shows_the_world(target, *scaled))
+        .map(|(.., transform)| transform)
+}
+
 /// Marks the full-screen sprite that composites the scaled 3D image back under
 /// the HUD.
 #[derive(Component)]
@@ -940,6 +982,26 @@ fn apply_render_scale(
         window_scale_factor,
         scale,
     });
+}
+
+/// The rays of the pointer into a view that [`apply_render_scale`] took off the
+/// window, whose coordinates it has ([`render_scale_target`]). Bevy makes them only
+/// for a camera that draws where the pointer is, and without one nobody in the world
+/// can be clicked.
+fn point_into_the_scaled_view(
+    cameras: Query<(Entity, &Camera, &GlobalTransform), With<RenderScaled>>,
+    pointers: Query<(&PointerId, &PointerLocation)>,
+    mut rays: ResMut<RayMap>,
+) {
+    for (camera, view, transform) in cameras.iter().filter(|(_, view, _)| view.is_active) {
+        for (&pointer, place) in &pointers {
+            let place = place.location();
+            let ray = place.and_then(|at| view.viewport_to_world(transform, at.position).ok());
+            if let Some(ray) = ray {
+                rays.map.insert(RayId::new(camera, pointer), ray);
+            }
+        }
+    }
 }
 
 /// Far enough back that anything else drawn on the UI camera's 2d layers (the
@@ -1258,6 +1320,7 @@ fn follow_player_camera(
         With<crate::plugins::hud::system_message::ui::SystemMessageWindow>,
     >,
     obstacles: Obstacles,
+    mut aimed_at: Local<Option<f32>>,
 ) {
     let roles = mouse_camera_roles(
         config.input.mouse_scheme,
@@ -1313,12 +1376,17 @@ fn follow_player_camera(
         return;
     };
 
-    let target = player.translation + Vec3::Y * CAMERA_TARGET_HEIGHT;
+    let t = (CAMERA_FOLLOW_SPEED * time.delta_secs()).min(1.0);
+    // The height follows like the camera itself: a saddle lifts the character by
+    // about his own height within one frame.
+    let height = player.translation.y + CAMERA_TARGET_HEIGHT;
+    let height = aimed_at.map_or(height, |last| last.lerp(height, t));
+    *aimed_at = Some(height);
+    let target = player.translation.with_y(height);
     // Offset direction on the orbit sphere: yaw around Y, pitch above the plane.
     let offset = Quat::from_rotation_y(rig.yaw) * Vec3::new(0.0, rig.pitch.sin(), rig.pitch.cos());
     let desired = target + offset * rig.distance;
 
-    let t = (CAMERA_FOLLOW_SPEED * time.delta_secs()).min(1.0);
     let seat = camera.translation.lerp(desired, t);
     // Closer at once when something comes between, out again at the follow speed.
     camera.translation = target + obstacles.free(target, seat - target);
@@ -1573,6 +1641,58 @@ mod test {
             FAR / NEAR
         );
     }
+
+    /// Who gets into a saddle, or out of it, is there from one frame to the next.
+    /// The view gets there in a third of a second.
+    #[test]
+    fn the_view_glides_into_the_saddle_and_out_of_it() {
+        use crate::assets::{bms::BmsAsset, nvm::NvmAsset};
+
+        const SADDLE: f32 = 18.0;
+        let frame = std::time::Duration::from_secs_f32(1.0 / 60.0);
+        let mut app = App::new();
+        app.insert_resource(super::render_scale_tests::test_config())
+            .init_resource::<Time>()
+            .init_resource::<MouseScrollPixelsPerLine>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<HoverMap>()
+            .init_resource::<GameOptions>()
+            .init_resource::<CameraRig>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<NvmAsset>>()
+            .init_resource::<Assets<BmsAsset>>()
+            .add_message::<MouseWheel>()
+            .add_message::<MouseMotion>()
+            .add_systems(Update, follow_player_camera);
+        let world = app.world_mut();
+        let player = world.spawn((Player, Transform::default())).id();
+        let camera = world.spawn((PlayerCamera, Transform::default())).id();
+        // Where the middle of the picture meets the line he stands on.
+        let mut aim = |feet: f32| {
+            let world = app.world_mut();
+            world.resource_mut::<Time>().advance_by(frame);
+            world.get_mut::<Transform>(player).unwrap().translation.y = feet;
+            app.update();
+            let view = app.world().get::<Transform>(camera).unwrap();
+            let ahead = view.forward();
+            view.translation.y + ahead.y * view.translation.xz().length() / ahead.xz().length()
+        };
+
+        let mut last = 0.0;
+        for _ in 0..60 {
+            last = aim(0.0);
+        }
+        assert!((last - CAMERA_TARGET_HEIGHT).abs() < 0.1, "{last}");
+        for feet in [SADDLE, 0.0] {
+            for _ in 0..20 {
+                let now = aim(feet);
+                assert!((now - last).abs() < 0.2 * SADDLE, "from {last} to {now}");
+                last = now;
+            }
+            let there = feet + CAMERA_TARGET_HEIGHT;
+            assert!((last - there).abs() < 0.1 * SADDLE, "{last} for {there}");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1581,13 +1701,16 @@ mod render_scale_tests {
     // Named only by the sharpening assertions below; `to_cas` is what the
     // non-test code calls, so a top-level import would be unused.
     use bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening;
+    use bevy::camera::{ComputedCameraValues, NormalizedRenderTarget, RenderTargetInfo};
+    use bevy::picking::pointer::Location;
+    use bevy::window::{PrimaryWindow, WindowRef};
 
     use crate::plugins::config::graphics::RenderScale;
 
     /// The shipped example, as everywhere else in the tree: `ClientConfig` has
     /// no `Default`, and the example is the only config whose values are
     /// reviewed.
-    fn test_config() -> ClientConfig {
+    pub(super) fn test_config() -> ClientConfig {
         ClientConfig::from_file(
             std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("../config.example")
@@ -1799,6 +1922,92 @@ mod render_scale_tests {
             other => panic!("late camera left on {other:?}"),
         }
         assert!(world.get::<RenderScaled>(late).is_some());
+    }
+
+    /// What is under the pointer in the world, picking asks with a ray, which Bevy
+    /// makes for the cameras of the window alone. A scaled view has the same one.
+    #[test]
+    fn the_pointer_reaches_into_a_scaled_view() {
+        let window_size = UVec2::new(1600, 900);
+        let mut app = App::new();
+        app.init_resource::<RayMap>().add_systems(
+            Update,
+            (RayMap::repopulate, point_into_the_scaled_view).chain(),
+        );
+        let world = app.world_mut();
+        let window = world.spawn((Window::default(), PrimaryWindow)).id();
+        let mut view = |(physical_size, scale_factor), target: RenderTarget| {
+            let computed = ComputedCameraValues {
+                clip_from_view: Projection::default().get_clip_from_view(),
+                target_info: Some(RenderTargetInfo {
+                    physical_size,
+                    scale_factor,
+                }),
+                ..default()
+            };
+            let camera = Camera {
+                computed,
+                ..default()
+            };
+            world.spawn((camera, target)).id()
+        };
+        let native = view((window_size, 1.0), RenderTarget::default());
+        let finer = view(
+            render_scale_target(window_size, 1.0, 1.5),
+            RenderTarget::Image(Handle::<Image>::default().into()),
+        );
+        world.entity_mut(finer).insert(RenderScaled);
+        let target = WindowRef::Primary.normalize(Some(window)).unwrap();
+        let place = Location {
+            target: NormalizedRenderTarget::Window(target),
+            position: Vec2::new(400.0, 300.0),
+        };
+        world.spawn((PointerId::Mouse, PointerLocation::new(place)));
+
+        app.update();
+
+        let rays = &app.world().resource::<RayMap>().map;
+        let ray = |camera| rays.get(&RayId::new(camera, PointerId::Mouse));
+        assert!(ray(native).is_some());
+        assert_eq!(ray(finer), ray(native));
+    }
+
+    /// The ear, the billboards and all that is saved by distance go by the
+    /// camera the player looks through. They find it when its view is scaled,
+    /// and take no other camera with an image for it.
+    #[test]
+    fn the_world_camera_is_found_in_a_scaled_view() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut config = test_config();
+        config.graphics.render_scale = RenderScale(0.75);
+        let mut world = World::new();
+        world.insert_resource(config);
+        world.init_resource::<Assets<Image>>();
+        world.spawn((Window::default(), bevy::window::PrimaryWindow));
+        world.spawn((
+            Camera3d::default(),
+            RenderTarget::Image(Handle::<Image>::default().into()),
+            GlobalTransform::from_xyz(-10.0, 0.0, 0.0),
+        ));
+        let eye = Vec3::new(1.0, 2.0, 3.0);
+        let view = world
+            .spawn((
+                Camera3d::default(),
+                RenderTarget::Window(bevy::window::WindowRef::Primary),
+                GlobalTransform::from_translation(eye),
+            ))
+            .id();
+        let found =
+            |cameras: WorldCameras| main_world_camera(&cameras).map(GlobalTransform::translation);
+
+        assert_eq!(world.run_system_once(found).unwrap(), Some(eye));
+
+        world.run_system_once(apply_render_scale).unwrap();
+
+        let target = world.get::<RenderTarget>(view).unwrap();
+        assert!(matches!(target, RenderTarget::Image(_)), "{target:?}");
+        assert_eq!(world.run_system_once(found).unwrap(), Some(eye));
     }
 
     /// Bloom requires `Hdr`, and an 8-bit target would clip exactly the

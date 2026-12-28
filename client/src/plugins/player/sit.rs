@@ -218,6 +218,7 @@ mod tests {
             stun: None,
             sit: CLIPS.map(|clip| (clip, node(clip))).to_vec(),
             current: 0,
+            stood: true,
             group: None,
             costume: None,
         };

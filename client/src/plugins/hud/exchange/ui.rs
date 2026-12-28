@@ -54,11 +54,12 @@ use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::exchange::carry::on_offered_press;
 use crate::plugins::hud::exchange::model::{ExchangeSession, ExchangeState};
-use crate::plugins::hud::game_window::{self, abs_node, art_piece, tiles};
+use crate::plugins::hud::game_window::{self, abs_node, art_piece, text_line, tiles};
 use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
 use crate::plugins::hud::storage::gold::{GoldModal, GoldMove};
+use crate::plugins::hud::storage::model::HoverTeller;
 use crate::plugins::net::entities::{DisplayName, NetworkEntities};
 use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::player::Player;
@@ -202,8 +203,28 @@ impl ExchangeSide {
 
 #[derive(Component)]
 pub struct ExchangeSlotCell {
+    /// Whose offer it is in.
+    side: ExchangeSide,
     /// The number in the offer of the item it shows.
     pub index: usize,
+}
+
+/// Tell the tooltip which item of the two offers is under the pointer: a slot is a
+/// `CIFSlotWithHelp` [F OpenVSRO, e404152d5: CIFExchange].
+pub fn track_exchange_hover(
+    state: Res<ExchangeState>,
+    cells: Query<(&ExchangeSlotCell, &Hovered)>,
+    mut tooltip: HoverTeller,
+) {
+    let pointed = cells.iter().find(|(_, hovered)| hovered.get());
+    let pointed = pointed.zip(state.session.as_ref());
+    tooltip.tell(pointed.and_then(|((cell, _), session)| {
+        let is_here = |item: &&InventoryItem| usize::from(item.slot) == cell.index;
+        match cell.side {
+            ExchangeSide::Partner => session.partner_items.iter().find(is_here),
+            ExchangeSide::Own => session.own_items.iter().map(|own| &own.item).find(is_here),
+        }
+    }));
 }
 
 /// The single action button — confirm while our offer is open, approve once
@@ -356,15 +377,10 @@ pub fn sync_exchange_window(
                     ExchangeSide::Partner => OTHER_SUBFRAME,
                     ExchangeSide::Own => MY_SUBFRAME,
                 };
-                let line = font_index_px(0);
                 body.spawn((
                     Text(traders.line(side, session.partner_unique_id, ui_strings)),
-                    text_font(line),
-                    LineHeight::Px(text_px(line, s)),
                     TextColor(Color::WHITE),
-                    TextLayout::justify(Justify::Center).with_no_wrap(),
-                    abs_node(title_of(subframe), s),
-                    Pickable::IGNORE,
+                    text_line(&fonts, 0, Justify::Center, title_of(subframe)),
                 ));
             }
 
@@ -403,12 +419,12 @@ pub fn sync_exchange_window(
             action.with_children(|button| {
                 button.spawn((
                     Text::new(ui_strings.get_or("UIIT_CTL_CONFIRM", "Confirm").to_string()),
-                    text_font(8.0),
+                    text_font(font_index_px(0)),
                     TextColor(BUTTON_TEXT),
                     TextLayout::justify(Justify::Center),
                     Node {
                         position_type: PositionType::Absolute,
-                        top: Val::Px(6.0 * s),
+                        top: Val::Px(5.0 * s),
                         width: Val::Percent(100.0),
                         ..default()
                     },
@@ -432,12 +448,12 @@ pub fn sync_exchange_window(
             cancel.with_children(|button| {
                 button.spawn((
                     Text::new(ui_strings.get_or("UIIT_CTL_CANCEL", "Cancel").to_string()),
-                    text_font(8.0),
+                    text_font(font_index_px(0)),
                     TextColor(BUTTON_TEXT),
                     TextLayout::justify(Justify::Center),
                     Node {
                         position_type: PositionType::Absolute,
-                        top: Val::Px(6.0 * s),
+                        top: Val::Px(5.0 * s),
                         width: Val::Percent(100.0),
                         ..default()
                     },
@@ -454,11 +470,8 @@ pub fn sync_exchange_window(
                         "UIIT_MSG_EXCHANGE_AGREEMENT_WAIT",
                         "Waiting for other player's approval.",
                     )),
-                    text_font(7.0),
                     TextColor(GOLD_TEXT),
-                    TextLayout::justify(Justify::Center),
-                    abs_node((9.0, 312.0, 236.0, 12.0), s),
-                    Pickable::IGNORE,
+                    text_line(&fonts, 0, Justify::Center, (9.0, 312.0, 236.0, 12.0)),
                 ));
             }
         });
@@ -508,7 +521,7 @@ fn spawn_pane(
     // slots at their exact vanilla rects, over the lattice chrome
     for index in 0..(SLOT_COLS * SLOT_ROWS) {
         let mut cell = body.spawn((
-            ExchangeSlotCell { index },
+            ExchangeSlotCell { side, index },
             Hovered::default(),
             abs_node(slot_rect(side, index), s),
             // the vanilla control id, so the two panes stay tellable apart in
@@ -546,7 +559,7 @@ fn spawn_pane(
             if opt_level > 0 {
                 slot.spawn((
                     Text::new(format!("+{opt_level}")),
-                    text_font(7.0),
+                    text_font(font_index_px(1)),
                     TextColor(BUTTON_TEXT),
                     Node {
                         position_type: PositionType::Absolute,
@@ -605,13 +618,13 @@ fn spawn_pane(
         // HAlign=2 on both amount statics (`:637`, `:656`) — right aligned.
         box_node.spawn((
             Text::new(format_thousands(gold)),
-            text_font(8.0),
+            text_font(font_index_px(0)),
             TextColor(gold_color(gold)),
             TextLayout::justify(Justify::Right),
             Node {
                 position_type: PositionType::Absolute,
                 right: Val::Px(6.0 * s),
-                top: Val::Px(4.0 * s),
+                top: Val::Px(3.0 * s),
                 ..default()
             },
             Pickable::IGNORE,
@@ -619,7 +632,8 @@ fn spawn_pane(
     });
     body.spawn((
         Text::new(ui_strings.get_or("UIIT_STT_GOLD", "Gold").to_string()),
-        text_font(8.0),
+        text_font(font_index_px(0)),
+        LineHeight::Px(text_px(font_index_px(0), s)),
         TextColor(GOLD_TEXT),
         abs_node(gold_label, s),
         Pickable::IGNORE,
@@ -815,7 +829,40 @@ pub fn cleanup_exchange(
 
 #[cfg(test)]
 mod test {
+    use bevy::ecs::system::RunSystemOnce;
+    use packets::agent::exchange::StagedItem;
+
+    use super::super::model::test::item;
     use super::*;
+    use crate::plugins::hud::storage::model::StorageHoveredItem;
+
+    #[test]
+    fn the_tooltip_is_about_the_offered_item_under_the_pointer() {
+        for (side, index, told) in [
+            (ExchangeSide::Partner, 2, Some(7)),
+            (ExchangeSide::Own, 1, Some(8)),
+            (ExchangeSide::Own, 2, None),
+        ] {
+            let mut world = World::new();
+            world.init_resource::<StorageHoveredItem>();
+            world.insert_resource(ExchangeState {
+                session: Some(ExchangeSession {
+                    partner_items: vec![item(2, 7)],
+                    own_items: vec![StagedItem {
+                        bag_slot: 20,
+                        item: item(1, 8),
+                    }],
+                    ..default()
+                }),
+            });
+            world.spawn((ExchangeSlotCell { side, index }, Hovered(true)));
+            world
+                .run_system_once(track_exchange_hover)
+                .expect("the system runs");
+            let shown = world.resource::<StorageHoveredItem>().0.as_ref();
+            assert_eq!(shown.map(|item| item.ref_id), told, "{side:?} {index}");
+        }
+    }
 
     #[test]
     fn a_pane_names_its_owner_and_the_guild() {

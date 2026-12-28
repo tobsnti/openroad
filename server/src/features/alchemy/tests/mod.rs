@@ -3,8 +3,11 @@
 //! is the original's [F OpenVSRO, 3fd41c714].
 
 mod apart;
+mod assimilation;
+mod charges;
 mod magic;
 mod stones;
+mod tablet;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -201,18 +204,21 @@ fn an_elixir_and_powder_strengthen_a_blade() {
 fn the_chance_falls_with_the_plus() {
     let refdata = refdata();
     let row = |ref_id| refdata.item(ref_id).unwrap();
-    let chances = |elixir, powder: Option<u32>| -> Vec<u8> {
-        let chance = |plus| chance(row(elixir), powder.map(row), plus);
+    let chances = |elixir, powder: Option<u32>, luck| -> Vec<u8> {
+        let chance = |plus| chance(row(elixir), powder.map(row), plus, || luck);
         (0..=12).chain([249]).map(chance).collect()
     };
     let alone = [50, 40, 30, 19, 17, 17, 17, 17, 17, 12, 12, 12, 12, 12];
-    assert_eq!(chances(ELIXIR, None), alone);
+    assert_eq!(chances(ELIXIR, None, false), alone);
     let with_powder = [100, 70, 50, 27, 25, 24, 23, 23, 23, 18, 16, 14, 14, 14];
-    assert_eq!(chances(ELIXIR, Some(POWDER)), with_powder);
+    assert_eq!(chances(ELIXIR, Some(POWDER), false), with_powder);
+    let with_luck = [100, 75, 55, 32, 30, 29, 28, 28, 28, 23, 21, 19, 19, 19];
+    assert_eq!(chances(ELIXIR, Some(POWDER), true), with_luck);
     // The weak elixir has 5 from +9 on, but no chance is below 10. The Nasrun
     // one has 80 at +0 and the powder 50.
-    assert_eq!(chances(WEAK_ELIXIR, None)[7..], [10; 7]);
-    assert_eq!(chances(NASRUN_ELIXIR, Some(POWDER))[0], 100);
+    assert_eq!(chances(WEAK_ELIXIR, None, false)[7..], [10; 7]);
+    assert_eq!(chances(WEAK_ELIXIR, None, true)[9..], [10; 5]);
+    assert_eq!(chances(NASRUN_ELIXIR, Some(POWDER), false)[0], 100);
 }
 
 /// A failure takes all of the plus. From +5 on half of the failures take the item

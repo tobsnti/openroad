@@ -10,8 +10,10 @@ use bevy::text::EditableText;
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button};
 
+use packets::agent::pet::CosKind;
+
 use crate::plugins::error_text::{Refusal, PET_NAME_NOT_ALLOWED};
-use crate::plugins::hud::cos::state::CosState;
+use crate::plugins::hud::cos::state::ShownCos;
 use crate::plugins::hud::game_window::spawn_nine_slice;
 use crate::plugins::hud::modal_dialog::{plate_node, Area, BoxBuilder, BoxButton, BoxPlan};
 use crate::plugins::hud::petition::{PendingPetition, Question};
@@ -80,31 +82,32 @@ pub fn spawn_name_button(
     .observe(open_name_box);
 }
 
-/// The pet that is out and has no name yet.
-fn unnamed_pet(state: &CosState) -> Option<u32> {
-    let pet = state.active_pet()?;
-    pet.name().is_none().then_some(pet.unique_id)
+/// The summon that the window is about, if it is a pet and has no name yet.
+fn unnamed_pet(shown: &ShownCos) -> Option<u32> {
+    let pet = shown.get()?;
+    let can_have_one = matches!(pet.kind, CosKind::GrowthPet | CosKind::GrabPet);
+    (can_have_one && pet.name().is_none()).then_some(pet.unique_id)
 }
 
 pub fn enable_name_button(
-    state: Res<CosState>,
+    shown: ShownCos,
     buttons: Query<Entity, With<PetNameButton>>,
     mut commands: Commands,
 ) {
-    if !state.is_changed() {
+    if !shown.is_changed() {
         return;
     }
     for button in &buttons {
         let mut button = commands.entity(button);
-        match unnamed_pet(&state) {
+        match unnamed_pet(&shown) {
             Some(_) => button.remove::<InteractionDisabled>(),
             None => button.insert(InteractionDisabled),
         };
     }
 }
 
-fn open_name_box(_: On<Activate>, state: Res<CosState>, boxes: BoxBuilder, mut commands: Commands) {
-    let Some(pet) = unnamed_pet(&state) else {
+fn open_name_box(_: On<Activate>, shown: ShownCos, boxes: BoxBuilder, mut commands: Commands) {
+    let Some(pet) = unnamed_pet(&shown) else {
         return;
     };
     let root = Name::from("Pet Name");
@@ -160,7 +163,10 @@ fn on_name_button(
 mod test {
     use super::*;
     use crate::assets::FontAssets;
+    use crate::plugins::cos::{ActiveCosList, CosStatus, RiderState};
     use crate::plugins::hud::cos::info::test::wolf;
+    use crate::plugins::hud::cos::state::CosState;
+    use crate::plugins::hud::cos_command::CosBarSubject;
     use crate::plugins::hud::focus::{HudDialog, HudWindow};
     use crate::plugins::textdata::Tables;
 
@@ -168,6 +174,15 @@ mod test {
     fn name_app(name: &str) -> (App, Entity) {
         let mut wolf = wolf(0, None, None);
         wolf.body.name = Some(name.into());
+        let summon = CosStatus {
+            unique_id: wolf.unique_id,
+            ref_id: wolf.ref_obj_id,
+            kind: wolf.kind,
+            name: None,
+            hp: 1,
+            hp_max: 1,
+            local_only: true,
+        };
         let mut app = App::new();
         app.add_plugins((
             bevy::app::TaskPoolPlugin::default(),
@@ -178,6 +193,9 @@ mod test {
         .init_resource::<PendingPetition>()
         .init_resource::<Tables>()
         .insert_resource(CosState { cos: vec![wolf] })
+        .insert_resource(ActiveCosList(vec![summon]))
+        .init_resource::<CosBarSubject>()
+        .init_resource::<RiderState>()
         .insert_resource(FontAssets {
             one: Handle::default(),
             two: Handle::default(),

@@ -72,7 +72,6 @@ pub struct Registrar {
     items: Vec<fn(&mut World, u32, u32, i32)>,
     topics: Vec<Topics>,
     greetings: Vec<fn(&World, u32, u32) -> Vec<u8>>,
-    keeps: Vec<fn(&World, u32) -> bool>,
     erases: Vec<fn(&mut World, &Character)>,
     states: Vec<Load>,
     /// Of the states that outlive the process.
@@ -103,6 +102,7 @@ pub struct Registrar {
     item_uses: BTreeMap<(u32, u32, u32, u32), ItemUse>,
     /// The worn slots that are not the inventory's own.
     worn_slots: BTreeMap<u8, WornSlot>,
+    member_classes: BTreeMap<Group, MemberClass>,
 }
 
 type Run = dyn Fn(&mut World, SessionId, &[u8]) -> Outcome + Send + Sync;
@@ -126,6 +126,7 @@ type Gainers = fn(&World, u32, Position) -> Option<Vec<(u32, f32)>>;
 type Foes = fn(&World, u32, u32) -> bool;
 type GmLevel = fn(&World, AccountId) -> u8;
 type WornSlot = fn(&mut World, u32, InventoryMoveRequest) -> Result<(), u16>;
+type MemberClass = fn(&World, u32) -> u8;
 type CargoOf = fn(&World, u32) -> Option<Cargo<'_>>;
 type CargoMut = fn(&mut World, u32) -> Option<&mut Vec<Item>>;
 
@@ -149,6 +150,13 @@ impl Cargo<'_> {
         const ABOVE: [u32; 5] = [0, 510, 918, 1428, 2142];
         ABOVE.map(|below| u8::from(self.scale > below)).iter().sum()
     }
+}
+
+/// What a character belongs to until it leaves ([`Registrar::member_class`]).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Group {
+    Guild,
+    Academy,
 }
 
 /// What a module has said of the use of an item.
@@ -654,11 +662,12 @@ impl Registrar {
         assert!(other.is_none(), "two modules have the worn slot {slot}");
     }
 
-    /// Keeps the lobby from deleting a character for as long as `needed` is true
-    /// for its id in the store: its guild would have no master. Of several
-    /// modules one is enough.
-    pub fn keep(&mut self, needed: fn(&World, character: u32) -> bool) {
-        self.keeps.push(needed);
+    /// Says what a character, given by its id in the store, is in `group`: 0 nothing, 1 one
+    /// of its members, 2 who leads it. The lobby's list has it for the client (0xB007), and
+    /// the lobby deletes nobody who is in a group.
+    pub fn member_class(&mut self, group: Group, class: fn(&World, character: u32) -> u8) {
+        let other = self.member_classes.insert(group, class);
+        assert!(other.is_none(), "two modules have the group {group:?}");
     }
 
     /// Calls `hook` with a character that is gone for good after this action.
@@ -1024,12 +1033,11 @@ impl World {
         self.registrar().worn_slots.get(&slot).copied()
     }
 
-    /// Whether a module needs the character with this id in the store, so that it
-    /// must not be deleted ([`Registrar::keep`]). For the lobby.
-    pub(crate) fn is_needed(&self, character: u32) -> bool {
-        let registrar = self.registrar();
-        let mut keeps = registrar.keeps.iter();
-        keeps.any(|needed| needed(self, character))
+    /// What the character with this id in the store is in `group`
+    /// ([`Registrar::member_class`]). For the lobby.
+    pub(crate) fn member_class(&self, group: Group, character: u32) -> u8 {
+        let class = self.registrar().member_classes.get(&group).copied();
+        class.map_or(0, |class| class(self, character))
     }
 
     /// Tells the modules that `character` is gone for good

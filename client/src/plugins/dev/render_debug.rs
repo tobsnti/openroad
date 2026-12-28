@@ -10,6 +10,7 @@ use bevy_inspector_egui::quick::ResourceInspectorPlugin;
 use bevy_inspector_egui::InspectorOptions;
 
 use crate::assets::o2::MapObject;
+use crate::plugins::camera::{shows_the_world, RenderScaled};
 use crate::plugins::config::ClientConfig;
 use crate::plugins::effects::material::SroEffectMaterial;
 use crate::plugins::effects::{
@@ -533,7 +534,7 @@ fn on_settings_changed(
         Assets<crate::assets::m::block_splat_material::TerrainBlockSplatMaterial>,
     >,
     camera_query: Query<Entity, With<Camera>>,
-    main_cameras: Query<(Entity, &RenderTarget), With<Camera3d>>,
+    main_cameras: Query<(Entity, &RenderTarget, Has<RenderScaled>), With<Camera3d>>,
     ui_camera: Query<Entity, With<Camera2d>>,
     // tupled: this system is at the 16-parameter ceiling
     (config, view): (
@@ -585,11 +586,11 @@ fn on_settings_changed(
 
     if config.graphics.bloom.enabled {
         let bloom_on = settings.enable_bloom;
-        // Only the cameras that draw to the window: the HUD portrait and
+        // Only the cameras that show the world: the HUD portrait and
         // paper-doll cameras render into their own Rgba8 images and must stay
         // LDR (see `plugins::camera::attach_bloom`).
-        for (camera_entity, target) in main_cameras.iter() {
-            if !matches!(target, RenderTarget::Window(_)) {
+        for (camera_entity, target, scaled) in main_cameras.iter() {
+            if !shows_the_world(target, scaled) {
                 continue;
             }
             if bloom_on {

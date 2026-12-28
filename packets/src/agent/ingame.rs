@@ -183,6 +183,8 @@ macro_rules! empty_packet {
     };
 }
 
+pub(crate) use empty_packet;
+
 empty_packet!(CharacterDataBegin);
 empty_packet!(CharacterDataEnd);
 empty_packet!(GameReady);

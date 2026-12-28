@@ -28,6 +28,7 @@ use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::focus::{HudDialog, HudWindow};
@@ -145,7 +146,7 @@ pub fn sync_quest_reward_confirm(
     let s = hud_scale();
     let text_font = TextFont {
         font: fonts.nine.clone().into(),
-        font_size: FontSize::Px(text_px(9.0, s)),
+        font_size: FontSize::Px(text_px(font_index_px(0), s)),
         ..default()
     };
     let img = |rect: (f32, f32, f32, f32), path: String| {

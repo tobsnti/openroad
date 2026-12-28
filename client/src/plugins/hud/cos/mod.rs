@@ -43,8 +43,7 @@ impl Plugin for CosPlugin {
             .add_systems(
                 Update,
                 (
-                    model::toggle_cos_window
-                        .run_if(not(crate::plugins::settings::keymap::text_field_focused)),
+                    ui::follow_summon.before(ui::apply_cos_visibility),
                     ui::apply_cos_visibility,
                     // 0x30C8/0x30C9 -> CosState -> the info page's statics
                     state::on_pet_data,

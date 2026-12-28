@@ -30,18 +30,18 @@ pub(crate) fn stow(
     Ok(held)
 }
 
-/// The character `uid` gets `count` pieces of the item `ref_id`, which one slot
-/// holds. They go into the first free slot of its bag, never onto a stack there
-/// [F OpenVSRO, e404152d5]; without a free one it gets nothing.
-pub(crate) fn give(world: &mut World, uid: u32, ref_id: u32, count: u16) -> Result<(), u16> {
+/// The character `uid` gets `found`, which one slot holds. It goes into the first
+/// free slot of its bag, never onto a stack there [F OpenVSRO, e404152d5]; without a
+/// free one it gets nothing.
+pub(crate) fn give(world: &mut World, uid: u32, found: Item) -> Result<(), u16> {
     let player = world.player(uid).ok_or(NO_ROOM)?;
     let session = player.session;
     let slot = player.character.free_slots().next().ok_or(NO_ROOM)?;
-    let mut item = Item::new(slot, ref_id, count);
+    let mut item = Item { slot, ..found };
     world.log_item(GIVEN, (uid, None), &mut item);
     let player = world.player_mut(uid).expect("found above");
     player.character.bag.push(item);
-    world.items_changed(uid, ref_id, count.into());
+    world.items_changed(uid, item.ref_id, item.count.into());
     tell_given(world, session, &item);
     Ok(())
 }
