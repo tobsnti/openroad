@@ -2,26 +2,30 @@
 //! still do.
 
 use packets::agent::ingame::{
-    AilmentDamage, EntityHwanSpeedUpdate, EntitySpeedUpdate, ObjectActionRequest,
-    ObjectActionUpdate, StateBoard, StateSlot,
+    Ailment, AilmentDamage, CharacterDied, EntityHwanSpeedUpdate, EntitySpeedUpdate,
+    ObjectActionRequest, ObjectActionUpdate, StateBoard, StateSlot,
 };
 use packets::agent::prelude::{ItemUseRequest, MovementRequest};
 use packets::Packet;
 
-use super::super::ailment::{bring, helpless, still};
+use super::super::ailment::{bring, helpless, news, still};
 use super::ailment::{FIRE, FROST, FROSTBITE, OUT, SHOCK};
 use super::bleed::BLEEDING;
+use super::blow::bite;
 use super::foes::{crowd, heard, hp, BLUE, OF_17, RED};
-use super::kill::levels;
+use super::kill::{levels, novice};
 use super::skill::cast as cast_on;
 use super::stun::STUN;
 use crate::blue::tests::{blue as with, with_rows};
 use crate::features::buff::api as buff;
 use crate::features::movement::api::mount;
-use crate::features::testing::fight::{attack, cast, learn, learn_aid, learn_one, over};
+use crate::features::testing::fight::{
+    against, attack, cast, lair, learn, learn_aid, learn_one, over, MANGNYANG,
+};
 use crate::features::testing::{
     horse_row, of, opcodes, record, row, send, steps, teleport, wire, HORSE, REGION,
 };
+use crate::refdata::RefData;
 use crate::store::Item;
 use crate::values;
 use crate::world::{SessionId, World};
@@ -76,6 +80,42 @@ const PILL: ItemUseRequest = ItemUseRequest::Simple {
     slot: 13,
     type_id: 0x316C,
 };
+
+/// The Mangnyang with the fire of MOB_EU_BAROI in every hit of its first attack, instead of in
+/// 20 of 100.
+pub(super) fn fiery() -> RefData {
+    let mut refdata = lair(MANGNYANG, "0");
+    let times = [(13, "2400"), (14, "3000")];
+    let kind = [(1, "160"), (8, "2"), (21, "10"), (66, "100"), (67, "80")];
+    let hits = ["6386804", "5", "200", "17", "19", "100"];
+    let fire = ["25205", "38", "100", "9"];
+    let params: Vec<_> = (69..).zip([&hits[..], &fire].concat()).collect();
+    let bite = row(119, &[&times[..], &kind, &params].concat());
+    refdata.add_skills(&bite).unwrap();
+    refdata
+}
+
+/// The hits of a monster bring the states of its skill. Hero dies of its fire as of its hits,
+/// but of nobody once the monster is gone [F OpenVSRO, e404152d5].
+#[test]
+fn a_monster_brings_its_states() {
+    let causes = [CharacterDied::MONSTER, CharacterDied::NOBODY];
+    for cause in causes {
+        let (mut world, session, hero, mob) = against(fiery(), novice());
+        bite(&mut world, hero, 1.0, false);
+        assert_eq!(news(&mut world, hero).0, Ailment::Burn.bit());
+        world.player_mut(hero).unwrap().character.hp = 1;
+        if cause == CharacterDied::NOBODY {
+            world.remove_monster(mob);
+        }
+        let mut told = over(&mut world, session, 3).into_iter();
+        let died = told.find_map(|(_, packet)| match packet {
+            Packet::CharacterDied(died) => Some(died.death_cause),
+            _ => None,
+        });
+        assert_eq!(died, Some(cause));
+    }
+}
 
 /// Red's blow lights a fire on Blue, whose client is told how long it lasts and how strong
 /// it is, and both clients what it takes. Who burns to death loses no EXP and burns no
