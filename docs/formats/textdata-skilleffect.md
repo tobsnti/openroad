@@ -71,7 +71,8 @@ Headers recovered from real v1.188 data (0-based indices; ✔ = parsed).
 | 23 | ObjName2 | ✔ impact `.efp` at the target/arrival |
 | 24 | Rotate | degrees; 90 on the nocked READY arrow, 0 on the flying one (unparsed) |
 | 25 | Script | `SCT_ARROW` on the nocked arrow (unparsed) |
-| 26–27 | SndBegin, SndEnd | |
+| 26 | SndBegin | ✔ sound of the beginning, below `Data.pk2:prim/snd/`; after the delay of col 14. 910 rows, 54 of them show nothing |
+| 27 | SndEnd | ✔ sound of the arrival of what flies, 113 rows |
 
 ## Orientation conventions (why the parsed columns are enough)
 
@@ -137,7 +138,7 @@ with `pitched_shot_rotation` (`cast.rs`).
   as the fallback when a row authors no `MovTypeSpeed`.
   Still simplified: a **ramped** row (`250,300`; `230,0`) keeps only its start
   speed, and the `MovTypeSpeed` delay arg is unused outside the AT_TARGET
-  stagger. Flight time is still not added to the damage schedule.
+  stagger and the sound of a row. Flight time is still not added to the damage schedule.
 - Effectset col 24 `Rotate` (static extra rotation) and col 13 `DefenseEfp`
   (played on the defender) are parsed-but-unused / unparsed.
 - The tooltip stat walker (`skilldata.rs::stat_lines`) still stops at ~35

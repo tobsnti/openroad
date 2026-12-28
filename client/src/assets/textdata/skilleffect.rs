@@ -105,6 +105,21 @@ pub struct SkillEmission {
     /// `MovTypeSpeed` arg 2: authored projectile speed in units/s (0 when
     /// unauthored).
     pub mov_speed: f32,
+    /// Sound of the arrival of a projectile (col 27), a path inside Data.pk2.
+    pub arrival_sound: Option<String>,
+}
+
+/// The sound that a `skilleffectset` row begins with (col 26). A row can have
+/// one and show nothing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SkillSound {
+    pub phase: EffectPhase,
+    /// As in [`SkillEmission::start_event`].
+    pub start_event: u32,
+    /// `MovTypeSpeed` arg 1: how long the sound waits, in ms.
+    pub delay_ms: u32,
+    /// Path inside Data.pk2, forward slashes.
+    pub path: String,
 }
 
 /// A skill with its animation binding and all its emissions.
@@ -112,6 +127,8 @@ pub struct SkillEmission {
 pub struct SkillEntry {
     pub aniset: SkillAniSet,
     pub emissions: Vec<SkillEmission>,
+    /// No two of them are alike: a skill whose rows all name one sound makes it once.
+    pub sounds: Vec<SkillSound>,
 }
 
 /// Parsed skilleffect.txt. `skills` preserves file order for UI listings.
@@ -194,6 +211,12 @@ fn is_none(value: &str) -> bool {
     value.is_empty() || value.eq_ignore_ascii_case("none")
 }
 
+/// The path inside Data.pk2 of a sound column's file. All sounds lie in one folder.
+fn sound_path(value: &str) -> Option<String> {
+    let file = value.replace('\\', "/").to_lowercase();
+    (!is_none(value)).then(|| format!("prim/snd/{file}"))
+}
+
 fn parse_vec3(value: &str) -> Vec3 {
     let mut parts = value.split(',').map(|p| p.trim().parse::<f32>());
     match (parts.next(), parts.next(), parts.next()) {
@@ -250,6 +273,7 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
                 on_ground: efp_field(23).filter(|path| path.ends_with(".efp")),
             },
             emissions: Vec::new(),
+            sounds: Vec::new(),
         });
     }
     for effectset in Table::<SkillEffectSetRow>::parse(content)?.rows() {
@@ -259,6 +283,32 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             orphaned += 1;
             continue;
         };
+        // corpus: 479 MOV_STRAIGHT / 116 MOV_UPR / 1 "MOV_MOV_UPR"
+        // typo among AT_MOV rows, hence contains() not equality
+        let mov_parts: Vec<&str> = field(&row, 14).split(',').collect();
+        let mov_type = mov_parts.first().map(|ty| ty.trim()).unwrap_or("");
+        let mov = mov_type.starts_with("MOV_") && mov_type != "MOV_NONE";
+        let mov_num = |idx: usize| {
+            mov_parts
+                .get(idx)
+                .and_then(|v| v.trim().parse::<f32>().ok())
+                .unwrap_or(0.0)
+        };
+        let phase = parse_phase(field(&row, 2));
+        let start_event = field(&row, 3).parse().unwrap_or(0);
+        let mov_delay_ms = mov_num(1) as u32;
+        let skill = &mut table.skills[idx];
+        if let Some(path) = sound_path(field(&row, 26)) {
+            let sound = SkillSound {
+                phase,
+                start_event,
+                delay_ms: mov_delay_ms,
+                path,
+            };
+            if !skill.sounds.contains(&sound) {
+                skill.sounds.push(sound);
+            }
+        }
         let obj_name = field(&row, 18);
         if is_none(obj_name) {
             continue;
@@ -271,17 +321,6 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
         };
         let start_bone = field(&row, 19);
         let obj_name2 = field(&row, 23);
-        // corpus: 479 MOV_STRAIGHT / 116 MOV_UPR / 1 "MOV_MOV_UPR"
-        // typo among AT_MOV rows, hence contains() not equality
-        let mov_parts: Vec<&str> = field(&row, 14).split(',').collect();
-        let mov_type = mov_parts.first().map(|ty| ty.trim()).unwrap_or("");
-        let mov = mov_type.starts_with("MOV_") && mov_type != "MOV_NONE";
-        let mov_num = |idx: usize| {
-            mov_parts
-                .get(idx)
-                .and_then(|v| v.trim().parse::<f32>().ok())
-                .unwrap_or(0.0)
-        };
         let arced = mov_type.contains("UPR");
         let arc = arced.then(|| {
             field(&row, 15)
@@ -290,9 +329,9 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
                 .and_then(|h| h.trim().parse::<f32>().ok())
                 .unwrap_or(0.0)
         });
-        table.skills[idx].emissions.push(SkillEmission {
-            phase: parse_phase(field(&row, 2)),
-            start_event: field(&row, 3).parse().unwrap_or(0),
+        skill.emissions.push(SkillEmission {
+            phase,
+            start_event,
             act_type: field(&row, 13).to_string(),
             efp_path: format!("{obj_path}{separator}{obj_name}").replace('\\', "/"),
             start_bone: (!is_none(start_bone)).then(|| start_bone.to_string()),
@@ -302,8 +341,9 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             target_offset: parse_vec3(field(&row, 22)),
             arc,
             mov,
-            mov_delay_ms: mov_num(1) as u32,
+            mov_delay_ms,
             mov_speed: mov_num(2),
+            arrival_sound: sound_path(field(&row, 27)),
         });
     }
     if orphaned > 0 {
@@ -459,6 +499,46 @@ mod tests {
         assert_eq!(keep.start_bone, None);
         assert_eq!(keep.start_offset, Vec3::ZERO);
         assert_eq!(keep.impact_efp, None);
+    }
+
+    /// A row can have a sound and show nothing, and what several rows name is one sound.
+    #[test]
+    fn a_skill_has_the_sounds_of_its_rows() {
+        let aniset = row(&[(0, "1"), (2, "SKILL_TEST_A")], 27);
+        let shot = |effect| {
+            let cells = [
+                (1, "SKILL_TEST_A"),
+                (2, "SHOT"),
+                (3, "1"),
+                (14, "MOV_NONE,300"),
+                (18, effect),
+                (26, "Skill\\Fire.wav"),
+                (27, "hit.wav"),
+            ];
+            row(&cells, 28)
+        };
+        let content = [
+            "#section\tskillaniset2",
+            &aniset,
+            "#section\tskilleffectset",
+            &shot("fire.efp"),
+            &shot("none"),
+        ];
+
+        let table = parse_skilleffect(&content.join("\n")).unwrap();
+        let skill = &table.skills[0];
+        let fire = SkillSound {
+            phase: EffectPhase::Shot,
+            start_event: 1,
+            delay_ms: 300,
+            path: "prim/snd/skill/fire.wav".to_string(),
+        };
+        assert_eq!(skill.sounds, [fire]);
+        let [emission] = &skill.emissions[..] else {
+            panic!("one of the rows shows something");
+        };
+        let hit = emission.arrival_sound.as_deref();
+        assert_eq!(hit, Some("prim/snd/hit.wav"));
     }
 
     /// End-to-end check of the skill table load path against the real

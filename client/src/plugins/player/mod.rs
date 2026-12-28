@@ -33,6 +33,7 @@ use crate::plugins::net::entities::{
 use crate::plugins::net::stall::StallOwner;
 use crate::plugins::settings::keymap::text_field_focused;
 use crate::plugins::skills::cast::{PendingHit, PendingHits, SkillSwing, SkillSwingStarted};
+use crate::plugins::skills::sounds::DelayedSound;
 use crate::plugins::skills::status::{Frozen, Stunned};
 use crate::plugins::textdata::Tables;
 use crate::plugins::world_origin::WorldOrigin;
@@ -2266,6 +2267,9 @@ fn resolve_or_add_clip(
     )
 }
 
+/// What a skill has yet to show or to sound like.
+type NotYetBegun = Or<(With<DelayedEffect>, With<DelayedSound>)>;
+
 /// A freshly stunned/frozen entity loses its in-flight one-shot cast: the
 /// wrapper snaps back to stand and every not-yet-started skill emission
 /// anchored under the entity is cancelled.
@@ -2273,7 +2277,7 @@ fn interrupt_incapacitated_casts(
     stunned_roots: Query<Entity, Or<(Added<Stunned>, Added<Frozen>)>>,
     children_query: Query<&Children>,
     mut wrapper_query: CharacterWrapperQuery,
-    pending_effects: Query<(Entity, &ChildOf), With<DelayedEffect>>,
+    pending_effects: Query<(Entity, &ChildOf), NotYetBegun>,
     parents: Query<&ChildOf>,
     mut commands: Commands,
 ) {
@@ -3370,7 +3374,7 @@ fn cancel_swings(
     mut cancels: MessageReader<crate::plugins::skills::cast::CancelSwing>,
     children_query: Query<&Children>,
     mut wrapper_query: CharacterWrapperQuery,
-    pending_effects: Query<(Entity, &ChildOf), With<DelayedEffect>>,
+    pending_effects: Query<(Entity, &ChildOf), NotYetBegun>,
     parents: Query<&ChildOf>,
     mut commands: Commands,
 ) {
