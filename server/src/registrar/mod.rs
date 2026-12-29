@@ -42,6 +42,7 @@ use crate::filter::{Answer, Filter};
 use crate::layer::Layer;
 use crate::persist::rows::Rows;
 use crate::persist::{Migrations, Persist};
+use crate::refdata::RefData;
 use crate::store::{AccountId, Character, Item, Position, Store};
 use crate::talk::Entry;
 use crate::tick::Stage;
@@ -204,6 +205,12 @@ impl Cargo<'_> {
     pub(crate) fn stage(&self) -> u8 {
         const ABOVE: [u32; 5] = [0, 510, 918, 1428, 2142];
         ABOVE.map(|below| u8::from(self.scale > below)).iter().sum()
+    }
+
+    /// Whether special goods (3-3-8-2) are among the goods in it.
+    pub(crate) fn has_special_goods(&self, refdata: &RefData) -> bool {
+        let mut items = self.items.iter();
+        items.any(|item| refdata.is_special_good(item.ref_id))
     }
 }
 

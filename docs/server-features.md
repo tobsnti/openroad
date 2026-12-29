@@ -594,10 +594,12 @@ where its rider is.
   without HP is gone. `movement::api::tell_mount_hp` tells the rider what is left.
 - `world.cargo(uid)` is the bag of a character's transport, ridden or not. Its `scale` says how
   much the trade goods in it count for that character, and `stage()` makes 0 to 5 of that.
+  `has_special_goods(refdata)` says whether goods of the special sale are among them.
 
 Who has trade goods on a transport is robbed (`server/src/features/monster/raid.rs`). Robbers
 are monsters with a side (`MonsterRef::side`), and `outfit::is_robbed_by` is the one rule for
-whom they go for and who may strike them.
+whom they go for and who may strike them. Special goods bring more of them, and no safe trade
+goes with them (`server/src/features/jobs/safe_trade.rs`).
 
 ## What runs beside a character
 

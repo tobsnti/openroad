@@ -300,6 +300,15 @@ fn silk(slot: u8, count: u16) -> Item {
     }
 }
 
+/// Pearls that Hero bought, which are goods of the special sale.
+fn pearl(slot: u8, count: u16) -> Item {
+    let bought_by = 1;
+    Item {
+        bought_by,
+        ..Item::new(slot, PEARL, count)
+    }
+}
+
 fn has(amount: u64) -> Frame {
     wire(CharacterPointsUpdate::Gold { amount, display: 0 })
 }
@@ -525,6 +534,30 @@ fn a_trader_has_a_few_safe_trades_a_day() {
         panic!("one answer");
     };
     assert!(answer.ends_with(&[0, 8, 8]));
+}
+
+/// Special goods are no safe trade: with some on its transport a trader has none from the end of
+/// its talk on, and one that it has ends when it picks some up [F OpenVSRO, e404152d5].
+#[test]
+fn special_goods_are_no_safe_trade() {
+    let mut town = Town::new();
+    town.has_job(Job::Trader);
+    let none = unsafe_now(safe_trade::NONE);
+    town.load(&[silk(0, 1), pearl(1, 1)]);
+    assert_eq!(town.step(), [weigh(1)]);
+    assert_eq!(town.leave(BUYER), [none.clone()]);
+    town.load(&[silk(0, 1)]);
+    town.step();
+    let begins = wire(SafeTradeUpdate::On {
+        why: safe_trade::BEGINS,
+        count: 1,
+        most: 8,
+    });
+    assert_eq!(town.leave(BUYER), [begins]);
+    town.load(&[silk(0, 1), pearl(1, 1)]);
+    let mut told = town.step();
+    told.retain(|(opcode, _)| *opcode == 0x34D5);
+    assert_eq!(told, [none]);
 }
 
 /// More goods than one star allows end a safe trade, and so does none at all.
