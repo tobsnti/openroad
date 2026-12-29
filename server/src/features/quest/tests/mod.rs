@@ -3,6 +3,7 @@
 mod abandon;
 mod gather;
 mod gifts;
+mod hearts;
 mod party;
 mod visits;
 
