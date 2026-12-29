@@ -181,7 +181,8 @@ pub struct Trial {
     pub open: u32,
     /// What the character answers its NPC to go there.
     pub enter: String,
-    /// What the player reads who comes in a job suit, if the character cannot.
+    /// What the player reads who comes in a job suit or with a transport, if the character
+    /// cannot.
     pub suit: Option<String>,
     /// How many seconds the character is there before the foe comes up.
     pub waits: u32,
