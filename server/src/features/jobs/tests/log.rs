@@ -5,18 +5,32 @@ use packets::agent::job::Job;
 
 use super::super::experience::change;
 use super::super::tables::LOG;
-use super::super::Careers;
+use super::super::{has_job, Careers, BEGINNER};
 use super::rival::suited;
-use super::{fox, leave, TRADERS};
+use super::{fox, leave, refdata, TRADERS};
 use crate::features::testing::fight::died;
+use crate::features::testing::scene::TRADE_GOOD;
+use crate::features::testing::transport::{add_transport, load, transport_is_out};
+use crate::features::testing::{character, npc, npc_row, shard};
 use crate::persist::rows::{Row, Value};
+use crate::store::Item;
 use crate::world::World;
+
+/// A dealer in goods of Jangan (`characterdata_5000.txt`).
+const DEALER: u32 = 2010;
 
 /// The lines of the log without their numbers. The store goes with them, so this is the end of
 /// `world`.
 fn lines(mut world: World) -> Vec<Row> {
     let lines = world.take_store().read(&LOG, &[]).unwrap();
     lines.into_iter().map(|line| line[1..].to_vec()).collect()
+}
+
+/// What each of the [`lines`] begins with: the event, what more there is to it, the character and
+/// its job.
+fn events(world: World) -> Vec<Row> {
+    let lines = lines(world).into_iter();
+    lines.map(|line| line[..4].to_vec()).collect()
 }
 
 /// A line on Hero, the trader called Fox: the event, what more there is to it, and the level and
@@ -56,8 +70,27 @@ fn the_log_tells_who_killed_whom() {
     let (mut world, who) = suited(&[(Job::Hunter, 10), (Job::Thief, 10)]);
     let [hunter, thief] = [who[0].1, who[1].1];
     world.act(|world| died(world, thief, hunter, CharacterDied::JOB));
-    let lines = lines(world);
-    let [first, second, killed, a_hunter] = [1_u8, 2, 19, 3].map(Value::from);
-    assert_eq!(lines.len(), 1);
-    assert_eq!(lines[0][..4], [killed, second, first, a_hunter]);
+    assert_eq!(events(world), [[19_u8, 2, 1, 3].map(Value::from)]);
+}
+
+/// Nobody does without goods, nor at a master of its guild.
+#[test]
+fn the_log_tells_who_sets_off_with_goods() {
+    let mut refdata = refdata();
+    add_transport(&mut refdata, "1");
+    let dealer = npc_row(DEALER, "NPC_CH_SPECIAL");
+    refdata.add_characters(&dealer).unwrap();
+    let place = format!("{DEALER}\t25000\t980.0\t0.0\t1419.0\r\n");
+    refdata.add_npcs(&place).unwrap();
+    let (mut world, who) = shard(refdata, |_| {}, vec![character("Hero", 969.0, 1419.0)]);
+    let hero = who[0];
+    world.act(|world| has_job(world, hero.1, Job::Trader, BEGINNER));
+    let [master, dealer] = [TRADERS, DEALER].map(|model| npc(&world, model));
+    transport_is_out(&mut world, hero, vec![]);
+    world.act(|world| world.talk_ends(hero.1, dealer));
+    load(&mut world, hero.1, &[Item::one(0, TRADE_GOOD)]);
+    for npc in [master, dealer] {
+        world.act(|world| world.talk_ends(hero.1, npc));
+    }
+    assert_eq!(events(world), [[98_u8, 1, 1, 1].map(Value::from)]);
 }
