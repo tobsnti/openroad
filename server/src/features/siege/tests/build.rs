@@ -12,12 +12,12 @@ use crate::store::Item;
 
 /// `ITEM_FORT_MANUAL_BATTLECAMP` and `ITEM_FORT_MANUAL_BARRICADE` in the itemdata.
 pub(super) const CAMP: u32 = 10590;
-const BARS: u32 = 10591;
+pub(super) const BARS: u32 = 10591;
 
 /// The numbers of the places for them, and of the gate.
 pub(super) const CAMP_PLACE: u32 = 127;
-const BARS_PLACE: u32 = 109;
-const GATE_PLACE: u32 = 88;
+pub(super) const BARS_PLACE: u32 = 109;
+pub(super) const GATE_PLACE: u32 = 88;
 
 /// A return scroll.
 pub(super) const SCROLL: u32 = 61;
@@ -77,7 +77,7 @@ fn refusal(world: &mut World, who: (SessionId, u32), item: u32, at: (u32, u32)) 
 }
 
 /// What stands at the place: its model, its HP and its guild.
-fn stands(world: &World, place: u32) -> Option<(u32, u32, u32)> {
+pub(super) fn stands(world: &World, place: u32) -> Option<(u32, u32, u32)> {
     let mut there = of(world, 1).filter(|(.., structure)| structure.place == place);
     let (_, monster, structure) = there.next()?;
     Some((monster.ref_id, monster.hp, structure.guild))
@@ -132,7 +132,8 @@ fn a_guild_that_holds_a_fortress_builds_barricades() {
         place: BARS_PLACE,
     };
     assert_eq!(answers.last(), Some(&wire(SiegeResponse::Done(done))));
-    let whole = Some((BARRICADE, 80_000, 0));
+    let reds = world.guild_of(hero.1).unwrap();
+    let whole = Some((BARRICADE, 80_000, reds));
     assert_eq!(stands(&world, BARS_PLACE), whole);
     assert_eq!(refusal(&mut world, hero, BARS, (1, BARS_PLACE)), 0x18F4);
     let bars = structure(&world, BARRICADE);

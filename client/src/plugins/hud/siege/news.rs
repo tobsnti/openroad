@@ -5,8 +5,9 @@
 
 use bevy::prelude::*;
 use packets::agent::siege::{LastName, SiegeUpdate};
+use packets::agent::siege_request::{SiegeDone, SiegeResponse};
 
-use crate::assets::textdata::characterdata::StructureKind;
+use crate::assets::textdata::characterdata::{CharacterDataRow, StructureKind};
 use crate::plugins::error_text::Shown;
 use crate::plugins::net::news::{News, NewsTeller, Row};
 use crate::plugins::net::siege::FortressWar;
@@ -44,6 +45,11 @@ const STRUCTURE_DESTROYED: Row = Row(
     Shown::Both,
     "UIIT_MSG_FORT_STRUCTURE_STATUS_DESTROY",
     "[%s] is destroyed.",
+);
+const REMOVED: Row = Row(
+    Shown::Both,
+    "UIIT_MSG_FORT_STRUCTURE_DELETE_COMPLETE",
+    "[%s] is removed.",
 );
 const CAMP_DESTROYED: Row = Row(
     Shown::Both,
@@ -94,6 +100,35 @@ pub(super) fn tell_war_news(
     }
 }
 
+/// The barricade that the player took down is told to it alone.
+pub(super) fn tell_removals(
+    mut answers: MessageReader<SiegeResponse>,
+    tables: Res<Tables>,
+    mut news: NewsTeller,
+) {
+    for answer in answers.read() {
+        if let SiegeResponse::Done(SiegeDone::BarricadeRemoved { place }) = answer {
+            if let Some(told) = removal_news(&tables, *place) {
+                news.tell(told);
+            }
+        }
+    }
+}
+
+fn removal_news(tables: &Tables, place: u32) -> Option<News> {
+    let mut places = tables.fortress_places.of_kind(StructureKind::Barricade);
+    let shows = &places.find(|known| known.id == place)?.shows;
+    let (_, name) = structure(tables, tables.character_index.id(shows)?)?;
+    Some(News(REMOVED, vec![name.to_owned()]))
+}
+
+/// The row of a structure, and its name.
+fn structure(tables: &Tables, ref_id: i32) -> Option<(&CharacterDataRow, &str)> {
+    let row = tables.character_data.get(&ref_id)?;
+    let name = row.name_key().and_then(|key| tables.text_names.name(key));
+    Some((row, name.unwrap_or(row.code_name().as_str())))
+}
+
 /// What the player is told of an announcement, if anything. A gate that opens or shuts is seen,
 /// not told [F OpenVSRO, e404152d5].
 fn news_of(update: &SiegeUpdate, war: &FortressWar, tables: &Tables) -> Option<News> {
@@ -137,10 +172,8 @@ fn application_news(tables: &Tables, fortress_id: u32, side: u8, rows: [Row; 2])
 /// A structure that is destroyed. A command post is told by its state 0, and with the name of its
 /// guild, as the original's client does [F OpenVSRO, e404152d5].
 fn structure_news(tables: &Tables, ref_id: u32, state: u16, guild: &LastName) -> Option<News> {
-    let row = tables.character_data.get(&i32::try_from(ref_id).ok()?)?;
-    let key = row.name_key();
-    let name = key.and_then(|key| tables.text_names.name(key));
-    let name = name.unwrap_or(row.code_name().as_str()).to_owned();
+    let (row, name) = structure(tables, i32::try_from(ref_id).ok()?)?;
+    let name = name.to_owned();
     let is_camp = row.structure_kind() == Some(StructureKind::CommandPost);
     if is_camp && state == 0 {
         let guild = guild.0.clone().unwrap_or_default();
@@ -155,11 +188,12 @@ mod tests {
     use sro_textdata::Table;
 
     use super::*;
-    use crate::assets::textdata::characterdata::{CharacterData, CharacterDataRow};
+    use crate::assets::textdata::characterdata::CharacterData;
+    use crate::assets::textdata::siegeplaces::{BuildPlace, FortressPlaces};
     use crate::assets::textdata::test_row;
     use crate::plugins::hud::system_message::model::SystemMessageLog;
     use crate::plugins::hud::toast::ShowToast;
-    use crate::plugins::textdata::{ClientCharacterData, ClientTextNames};
+    use crate::plugins::textdata::{ClientCharacterData, ClientCharacterIndex, ClientTextNames};
 
     const GATE: u32 = 70;
     const POST: u32 = 71;
@@ -240,6 +274,28 @@ mod tests {
         let guild_and_post = vec!["Reds".to_owned(), "POST_ONE".to_owned()];
         let post = News(CAMP_DESTROYED, guild_and_post);
         assert_eq!(told(changed(4, 0, Some("Reds"))), Some(post));
+    }
+
+    /// A barricade that was taken down is told by the name of what stood on its place.
+    #[test]
+    fn a_barricade_that_was_taken_down_is_told_by_its_name() {
+        let place = BuildPlace {
+            id: 42,
+            fortress_id: 1,
+            kind: StructureKind::Barricade,
+            shows: "GATE_ONE".to_owned(),
+            region: 0x4548,
+            at: [0.0; 3],
+        };
+        let index = [("GATE_ONE".to_owned(), GATE as i32)];
+        let tables = Tables {
+            fortress_places: FortressPlaces::default().with(place),
+            character_index: ClientCharacterIndex::from_pairs(index),
+            ..tables()
+        };
+        let removed = News(REMOVED, vec!["GATE_ONE".to_owned()]);
+        assert_eq!(removal_news(&tables, 42), Some(removed));
+        assert_eq!(removal_news(&tables, 43), None);
     }
 
     /// An application is told by the name of its fortress, in the words of its side.

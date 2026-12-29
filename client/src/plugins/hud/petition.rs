@@ -266,8 +266,8 @@ pub enum Question {
     Unfriend { char_id: u32, name: String },
     /// The player's own wish to take a name off a block list.
     Unblock(BlockOrder),
-    /// The player's own wish to apply for the war for a fortress or to take the application
-    /// back, before the request goes out, and what the box says of it.
+    /// The player's own wish about a fortress, before the request goes out, and what the box says
+    /// of it.
     Fortress {
         request: SiegeRequest,
         lines: Vec<String>,

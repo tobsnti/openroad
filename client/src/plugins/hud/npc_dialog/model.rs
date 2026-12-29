@@ -27,6 +27,7 @@ use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::cursor::interactions::npcs::TalkStarted;
 use crate::plugins::error_text::Refusal;
+use crate::plugins::hud::npc_dialog::winch::WinchGate;
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::net::job::OwnTrade;
 use crate::plugins::player::Player;
@@ -156,6 +157,7 @@ pub fn on_select_answer(
     ids: Query<&NetworkId>,
     mut state: ResMut<NpcDialogState>,
     mut trade: ResMut<OwnTrade>,
+    mut gate: ResMut<WinchGate>,
 ) {
     for answer in answers.read() {
         let mut open = state.clone();
@@ -163,6 +165,7 @@ pub fn on_select_answer(
             if ids.get(*npc).is_ok_and(|id| id.0 == answer.unique_id) {
                 *offers = answer.talk_options().to_vec();
                 trade.safe_trades = answer.safe_trades();
+                gate.0 = answer.gate_state();
             }
         }
         state.set_if_neq(open);
@@ -316,6 +319,7 @@ mod test {
         );
         app.init_resource::<NpcDialogState>()
             .init_resource::<OwnTrade>()
+            .init_resource::<WinchGate>()
             .add_message::<TalkStarted>()
             .add_message::<SelectEntityResponse>()
             .add_message::<CloseTalkResponse>()
