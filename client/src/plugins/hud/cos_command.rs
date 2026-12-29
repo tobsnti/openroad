@@ -8,6 +8,12 @@
 //!
 //! The bar acts on one summon at a time: [`CosBarSubject`], switched by clicking a
 //! slot in the status stack.
+//!
+//! A cell can also be dragged to a quickslot ([`SlotAction::Companion`]). The slot keeps
+//! the cell's number and no summon: it does what that cell does for the summon the bar
+//! acts on, and shows the face the cell has for it, grayed where the summon lacks it
+//! [F OpenVSRO, e404152d5: CNIFUnderMenuBar::UseShortcutSlot,
+//! CIFSlotWithHelp::RefreshSlotIconFromPlayer].
 
 use bevy::ecs::system::SystemParam;
 use bevy::picking::hover::Hovered;
@@ -363,6 +369,25 @@ fn cell_state(
     let cos = status.and_then(|status| state?.get(status.unique_id));
     let offensive = cos.is_some_and(|cos| AttackPetSettings(cos.settings()).is_offensive());
     (mounted, offensive)
+}
+
+/// The summon the bar acts on, for what only needs to know how its cells look.
+#[derive(SystemParam)]
+pub struct BarLook<'w> {
+    subject: Res<'w, CosBarSubject>,
+    list: Res<'w, ActiveCosList>,
+    rider: Res<'w, RiderState>,
+    state: Option<Res<'w, CosState>>,
+}
+
+impl BarLook<'_> {
+    /// The kind of that summon, whether it is ridden, whether it is offensive.
+    fn shown(&self) -> Option<(CosKind, bool, bool)> {
+        let status = bar_subject(&self.subject, &self.list, &self.rider)?;
+        let state = self.state.as_deref();
+        let (mounted, offensive) = cell_state(Some(&status), &self.rider, state);
+        Some((status.kind, mounted, offensive))
+    }
 }
 
 #[derive(Component, Clone, Default)]
@@ -978,21 +1003,14 @@ pub fn update_cos_command_bar(
 /// known which summon is out.
 pub fn show_companion_slots(
     quickslots: Res<QuickSlots>,
-    subject: Res<CosBarSubject>,
-    list: Res<ActiveCosList>,
-    rider: Res<RiderState>,
-    state: Option<Res<CosState>>,
-    options: Res<GameOptions>,
-    tables: Res<Tables>,
-    asset_server: Res<AssetServer>,
+    look: BarLook,
+    (options, tables, asset_server): (Res<GameOptions>, Res<Tables>, Res<AssetServer>),
     cells: Query<(Entity, &UbSlotCell, &Children, Option<&TooltipSource>)>,
     special: Query<(Entity, &Children, Option<&TooltipSource>), With<UbSpecialSlotCell>>,
     mut icons: Query<&mut ImageNode, With<UbSlotIcon>>,
     mut commands: Commands,
 ) {
-    let status = bar_subject(&subject, &list, &rider);
-    let (mounted, offensive) = cell_state(status.as_ref(), &rider, state.as_deref());
-    let shown = status.map(|status| (status.kind, mounted, offensive));
+    let shown = look.shown();
     let on_cells = cells
         .iter()
         .map(|(cell, column, children, tip)| (cell, quickslots.visible(column.0), children, tip));
