@@ -84,6 +84,7 @@ pub mod quest_mini;
 pub mod quest_reward;
 pub mod quest_reward_confirm;
 pub mod quick_party;
+pub mod quick_state;
 pub mod region_banner;
 pub mod scale;
 pub mod shortcuts;
@@ -230,6 +231,8 @@ impl Plugin for HudPlugin {
                 worn_gear::WornGearPlugin,
             ),
             (
+                // The bars over the heads of the characters the player asked to watch.
+                quick_state::QuickStatePlugin,
                 // What the war for the fortresses tells the player. A group of its own: the
                 // others are full.
                 siege::SiegeHudPlugin,
