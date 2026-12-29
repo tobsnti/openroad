@@ -251,15 +251,18 @@ pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "GlobalZIndex(50)," }
 # owners with the call sites. Also not counted: the options pane, which reads
 # any key to bind it (the keymap's other half); the input watchdog, which
 # releases the modifiers macOS never reports as let go (it writes the input,
-# it reads no shortcut); and the test scenes.
+# it reads no shortcut); the test scenes; Print Screen, which takes a picture
+# while the player types too and which Windows reports only when it is let go;
+# and Enter on the login form, where a focused button takes Enter itself and
+# only Numpad Enter is left to it, which `FocusKeys::enter()` does not tell apart.
 [[ratsche]]
 name = "tasten_direkt"
 gruppe = "ui"
 glob = "client/src/**/*.rs"
 regex = 'ButtonInput<KeyCode>'
-ohne = ["client/src/core/keys.rs", "client/src/plugins/settings/keymap.rs", "client/src/plugins/dev/**", "client/src/plugins/options_input_tab.rs", "client/src/plugins/input_watchdog.rs", "client/src/scenes/testing/**"]
+ohne = ["client/src/core/keys.rs", "client/src/plugins/settings/keymap.rs", "client/src/plugins/dev/**", "client/src/plugins/options_input_tab.rs", "client/src/plugins/input_watchdog.rs", "client/src/scenes/testing/**", "client/src/plugins/print_screen.rs", "client/src/scenes/intro_v2/net.rs"]
 bis_testmodul = true
-grenze = 4
+grenze = 2
 ziel = 0
 herkunft = "A3 §4 (>= 21 Direktleser); PLAN M3.3b; 54 in 40 files at 233e1d2d1, 51 after inventory, character, map, 42 after action, autopotion, shortcuts, mouse slot"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "fn toggle(keys: Res<ButtonInput<KeyCode>>) {}" }
