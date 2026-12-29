@@ -21,6 +21,7 @@ mod tables;
 #[cfg(test)]
 mod tests;
 mod war;
+mod winch;
 
 use packets::agent::siege::{FortressStatus, SiegeUpdate};
 use packets::Packet;
