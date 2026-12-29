@@ -1355,11 +1355,13 @@ impl Default for PackFoliageSettings {
 /// (`RenderMode::Vanilla` disables the Sun's shadow maps entirely — gap #9 in
 /// `docs/rendering-mobile-shader-comparison.md`; acceptance per backlog
 /// EP-28.10 is a measured `make perf` budget). Besides its baked terrain
-/// lightmap, the original has a shadow row with three steps where this switch
-/// has two: no shadow, shadows simplified to circles, and detailed ones
-/// (`UIIT_STT_NONE`, `_CIRCLE` and `_DETAIL` in `textuisystem.txt`). The
-/// render-debug panel's `enable_shadows` toggles them live on top of this
-/// master switch, still PBR-mode only.
+/// lightmap, the original has a shadow row with three steps: no shadow,
+/// shadows simplified to circles, and detailed ones (`UIIT_STT_NONE`,
+/// `_CIRCLE` and `_DETAIL` in `textuisystem.txt`). `circle` and `enabled` give
+/// the same three: both off, `circle` alone, and both on, where in PBR mode
+/// the Sun's shadow maps replace the circles. The render-debug panel's
+/// `enable_shadows` toggles the shadow maps live on top of `enabled`, still
+/// PBR-mode only.
 #[derive(Deserialize, Debug, Clone)]
 #[serde(default)]
 pub struct ShadowSettings {
