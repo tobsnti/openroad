@@ -763,6 +763,25 @@ pub mod tests {
         stage.wait(5.0 / EFFECT_FPS);
         assert!(stage.ages(0).is_empty());
         assert_eq!(stage.ages(1), [4]);
+        // Nor does one that is already over keep the place of the next.
+        let mut stage = Stage::once(effect([node([0, 20, 1, 1], 2, &[])]));
+        stage.wait(5.0 / EFFECT_FPS);
+        stage.frames(1);
+        assert_eq!(stage.ages(0), [0]);
+    }
+
+    #[test]
+    fn the_scale_of_an_effect_counts_once() {
+        let along = EffectCommand::SetPosition(Vec3::X);
+        let one = |children: &[usize]| with([along.clone()], node([0, 1, 1, 1], 20, children));
+        let mut stage = Stage::new(EfStoredEffect {
+            root_scale: 2.0,
+            ..effect([one(&[1]), one(&[2]), one(&[])])
+        });
+        for (node, x) in [(0, 1.0), (1, 3.0), (2, 5.0)] {
+            let particle = stage.only(node);
+            assert!(stage.is_at(particle, Vec3::X * x), "{node}");
+        }
     }
 
     /// An effect can go in the very frame in which it emits.
