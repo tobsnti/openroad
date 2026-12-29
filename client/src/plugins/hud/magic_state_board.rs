@@ -472,6 +472,7 @@ mod test {
     use crate::net::out::tests::queued;
     use crate::plugins::hud::consignment::model::Ticket;
     use crate::plugins::hud::message_box::testing::{box_app, control, file_comes};
+    use crate::plugins::hud::store::for_good::{NO, SECTION, SHOWN, YES};
     use crate::plugins::hud::window_smoke::hud_app;
     use crate::plugins::skills::status::BuffInstance;
     use crate::plugins::textdata::ClientSkillData;
@@ -602,7 +603,7 @@ mod test {
     fn asked() -> App {
         let mut app = box_app();
         app.init_resource::<Question>()
-            .add_systems(Update, question::ask);
+            .add_systems(Update, question::draw);
         let (connection, _peer) = SilkroadConnection::loopback();
         let world = app.world_mut();
         let rows = [(5, skill(&[b"cbuf"]))];
@@ -635,14 +636,14 @@ mod test {
             count: 1,
         });
         app.update();
-        file_comes(&mut app, "MsgBoxINIF", [1, 2, 200, 201]);
+        file_comes(&mut app, SECTION, SHOWN);
         app
     }
 
     #[test]
     fn a_buff_that_outlives_a_death_ends_after_a_yes_alone() {
         let end = (0x7074, vec![1, 5, 5, 0, 0, 0, 0]);
-        for (answer, sent) in [(200, vec![end]), (201, vec![])] {
+        for (answer, sent) in [(YES, vec![end]), (NO, vec![])] {
             let mut app = asked();
             let world = app.world_mut();
             assert!(queued::<AgentConnection>(world).is_empty(), "not before");
@@ -672,7 +673,7 @@ impl Plugin for MagicStateBoardPlugin {
             .init_resource::<Question>()
             .add_systems(
                 Update,
-                question::ask.run_if(in_state(SceneState::GameWorld)),
+                question::draw.run_if(in_state(SceneState::GameWorld)),
             )
             .add_systems(
                 OnExit(SceneState::GameWorld),
