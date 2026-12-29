@@ -69,6 +69,9 @@ At who is hit, in the place of `DamagePos`, turned like who strikes [F OpenVSRO,
 
 The rows of `skilleffectset` play besides, once per cast.
 
+Our client shows this for every hit the player has a part in, or that lands on the
+player's target. Of the hits among others it shows some 32 in a second, the nearest first.
+
 ### The streak behind a blade
 
 While a skill runs, from the wind-up to the end of its clip [F OpenVSRO, e404152d5]:
