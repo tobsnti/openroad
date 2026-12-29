@@ -3,6 +3,8 @@
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
+use packets::agent::job::Job;
+
 use super::read::{means, times};
 use super::*;
 use crate::features::testing::row;
@@ -337,6 +339,16 @@ pub(crate) fn given_with(said: &str, instead: &str) -> RefData {
     refdata(tables().map(|table| table.replace(said, instead))).unwrap()
 }
 
+/// The three where the soldier asks for traders and hunters instead of weasels.
+pub(crate) fn given_a_war() -> RefData {
+    let mut tables = tables();
+    let line = "Executing 20 Hunters at Level 105 and Higher (%d)";
+    tables[4] = tables[4].replace("Hunt 14 Weasel (%d)", line);
+    let foes = "Trader and Hunter Union Members at Level 105 and Higher";
+    tables[6] = tables[6].replace("Old Weasel/ Weasel", foes);
+    refdata(tables).unwrap()
+}
+
 /// The three quests and [`HEARTS`], as the user's data has it.
 pub(crate) fn given_hearts() -> RefData {
     let mut tables = tables();
@@ -374,6 +386,20 @@ fn refdata(tables: [String; 8]) -> Result<RefData, String> {
 /// The quests of `lists`, which are like [`LISTS`], in `tables`, over the monsters, NPCs
 /// and items that they name. The wolf of an event has the name of the ordinary one.
 fn listed(lists: [&str; 6], tables: [String; 8]) -> Result<RefData, String> {
+    with_quests(known(), lists, tables)
+}
+
+fn with_quests(
+    mut data: RefData,
+    lists: [&str; 6],
+    tables: [String; 8],
+) -> Result<RefData, String> {
+    data.add_quests(lists, tables.each_ref().map(String::as_str))?;
+    Ok(data)
+}
+
+/// The items, the NPCs and the monsters of the quests. None of them stands anywhere.
+fn known() -> RefData {
     let mut data = RefData::default();
     for (id, code) in [
         ("4", "ITEM_ETC_HP_POTION_01"),
@@ -415,8 +441,7 @@ fn listed(lists: [&str; 6], tables: [String; 8]) -> Result<RefData, String> {
         data.add_characters(&row(105, &values)).unwrap();
     }
     data.add_characters(&captive_row()).unwrap();
-    data.add_quests(lists, tables.each_ref().map(String::as_str))?;
-    Ok(data)
+    data
 }
 
 fn hunt(line: &str, monsters: &[u32], count: u32) -> Goal {
@@ -464,6 +489,7 @@ fn the_three() -> [Quest; 3] {
             level: 3,
             from: 0,
             country: None,
+            suit: None,
             times: 1,
             once: false,
             after: BTreeSet::new(),
@@ -483,6 +509,7 @@ fn the_three() -> [Quest; 3] {
             level: 13,
             from: 3,
             country: None,
+            suit: None,
             times: 1,
             once: false,
             after: BTreeSet::new(),
@@ -502,6 +529,7 @@ fn the_three() -> [Quest; 3] {
             level: 5,
             from: 0,
             country: None,
+            suit: None,
             times: 1,
             once: false,
             after: BTreeSet::new(),
@@ -551,6 +579,7 @@ fn the_users_quests_can_be_given() {
             let (monsters, rarity) = match &goal.task {
                 Task::Hunt { monsters, rarity } => (monsters, rarity.unwrap_or(0)),
                 Task::Gather { monsters, .. } => (monsters, 0),
+                Task::Slay { .. } => continue,
                 Task::Visit(visit) => {
                     assert!(placed(&visit.npc), "{code} sends to nobody");
                     continue;
@@ -708,6 +737,26 @@ fn a_quest_whose_texts_leave_something_open_is_an_error() {
     }
 }
 
+/// The suit of one job, or anything but that.
+#[test]
+fn the_list_says_what_to_wear_for_a_quest() {
+    let read = |column: &str| {
+        let takers = format!("{WEASELS}\t5\t-\t{column}\n");
+        let data = listed([THREE, "", "", &takers, "", ""], tables())?;
+        Ok::<_, String>(data.quests()[0].suit)
+    };
+    for (column, suit) in [
+        ("-", None),
+        ("trader", Some(Suit::Of(Job::Trader))),
+        ("thief", Some(Suit::Of(Job::Thief))),
+        ("hunter", Some(Suit::Of(Job::Hunter))),
+        ("!thief", Some(Suit::NotOf(Job::Thief))),
+    ] {
+        assert_eq!(read(column), Ok(suit), "{column}");
+    }
+    assert!(read("smith").is_err());
+}
+
 /// Its NPC, its monsters, and which of its texts is for what. What the list names
 /// has to be there.
 #[test]
@@ -748,6 +797,37 @@ fn the_list_says_what_the_texts_leave_open() {
     ] {
         assert!(read(npc, monsters, texts).is_err());
     }
+}
+
+/// The line has the level of the characters too, behind how many have to die.
+#[test]
+fn a_quest_can_be_for_kills_of_characters() {
+    let goal = Goal {
+        line: format!("SN_CON_{WEASELS}"),
+        task: Task::Slay {
+            jobs: vec![Job::Trader, Job::Hunter],
+            level: 105,
+        },
+        count: 20,
+    };
+    assert_eq!(given_a_war().quests()[0].goals, [goal]);
+}
+
+/// Which monsters are in the shrines is in no text. It follows from where they stand.
+#[test]
+fn a_quest_can_be_for_all_monsters_of_the_shrines() {
+    let mut data = known();
+    let (tiger, weasel, soldier) = (1946, 1937, 2033);
+    for (model, region) in [(tiger, 0x800A), (weasel, 25000), (soldier, 0x8010)] {
+        let region = u16::cast_signed(region);
+        let row = format!("{model}\t{region}\t0\t0\t0");
+        data.add_npcs(&row).unwrap();
+    }
+    let all = "All Monsters in the Shrine";
+    let tables = tables().map(|table| table.replace("Old Weasel/ Weasel", all));
+    let data = with_quests(data, [THREE, "", "", "", "", ""], tables).unwrap();
+    let goal = hunt(&format!("SN_CON_{WEASELS}"), &[tiger], 14);
+    assert_eq!(data.quests()[0].goals, [goal]);
 }
 
 #[test]

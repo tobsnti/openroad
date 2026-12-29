@@ -630,8 +630,8 @@ r.on_npcs(on_npcs); // fn(&mut World, uid: u32)
 
 What a quest asks and gives stands in the user's own files. `server/src/quests/read.rs` reads it,
 and `server/src/features/quest/` plays every quest by the same rules: no quest has code of its own.
-A line of its journal is a `Task`: kills, pieces of what monsters drop or of what the use of an item
-gives, a visit to an NPC, or a trial.
+A line of its journal is a `Task`: kills of monsters or of characters, pieces of what monsters drop
+or of what the use of an item gives, a visit to an NPC, or a trial.
 
 To give another quest that asks for one of these:
 
@@ -665,9 +665,16 @@ monster, a champion or a giant matters only where the list tells them apart. Wit
 asks for falls from its monsters (`gather.rs`), for the same character and only as long as it needs
 more. How often is our own choice (`CHANCE`). The NPC takes every piece of it before it pays.
 
+The quests of the job guilds hunt in the shrines of Egypt. "All Monsters in the Shrine" are those
+that the user's data puts there (`gameworld::SHRINES`). Where the description names members of the
+guilds instead of monsters, the quest is for kills of characters: a dead one counts by the suit it
+wears and by its level, in the shrines and in the hall in front of them, whatever job who killed it
+has (`slain` in `hunt.rs`). The regions are our choice, since the original has them in its scripts.
+
 An NPC gives a quest from ten levels below that of the quest on (`EARLY` in `read.rs`). For some
-`server/data/quest_takers.tsv` has another level, or a country that the character has to be from.
-Nobody gets one who has 33 already (`MOST` in `journal.rs`).
+`server/data/quest_takers.tsv` has another level, a country that the character has to be from, or
+the job whose suit it has to wear. The guild that the character is in does not matter, and it may
+take the suit off once it has the quest. Nobody gets one who has 33 already (`MOST` in `journal.rs`).
 
 What an NPC has to do with the quests of a character stands over its head in the client (0x30D6,
 0x30D7): it pays for one, gives one or is to be seen for one, waits for one to be done, or has one
