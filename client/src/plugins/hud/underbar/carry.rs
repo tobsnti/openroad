@@ -70,7 +70,7 @@ impl Carry<'_, '_> {
 /// click-carry otherwise survives until an underbar slot consumes it.
 pub fn cancel_slot_drag(
     mouse: Res<ButtonInput<MouseButton>>,
-    keys: Res<ButtonInput<KeyCode>>,
+    keys: crate::plugins::hud::focus::FocusKeys,
     mut drag: ResMut<SlotDrag>,
     ghosts: Query<Entity, With<DragGhost>>,
     mut pending_discard: Local<bool>,
@@ -91,7 +91,7 @@ pub fn cancel_slot_drag(
     let discard = *pending_discard
         || mouse.just_pressed(MouseButton::Right)
         // a transient of the Escape chain: it takes the press (`sro_ui::focus`)
-        || (crate::plugins::hud::focus::esc_pressed(&keys) && escape.claim())
+        || (keys.esc() && escape.claim())
         || (mouse.just_pressed(MouseButton::Left) && !drag.is_changed());
     if discard {
         *drag = SlotDrag::default();

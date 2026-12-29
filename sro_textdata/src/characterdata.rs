@@ -253,19 +253,12 @@ impl CharacterDataRow {
 
     /// The object's own UI icon as an asset path (`media://icon/...`), or
     /// `None` when the column is blank or a placeholder.
-    ///
-    /// Same shape as the client's `ItemDataRow::icon_path`
-    /// — both columns hold a backslashed, mixed-case path under `icon/`, and
-    /// `bevy_pk2` is case-insensitive, so lowercasing is only for consistency.
     pub fn icon_path(&self) -> Option<String> {
         let path = self.assoc_file_icon.trim();
         if path.is_empty() || path == "xxx" {
             return None;
         }
-        Some(format!(
-            "media://icon/{}",
-            path.replace('\\', "/").to_lowercase()
-        ))
+        Some(crate::media_path(&format!("icon/{path}")))
     }
 
     /// Code name of the base object this row reuses the model of (a summon

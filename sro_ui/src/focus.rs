@@ -156,15 +156,23 @@ impl FieldFocus<'_, '_> {
     }
 }
 
-/// True on the frame Escape went down. The one place that names the key, so a
-/// reader cannot step outside the chain unseen (ratchet `esc_leser`).
-pub fn esc_pressed(keys: &ButtonInput<KeyCode>) -> bool {
-    keys.just_pressed(KeyCode::Escape)
+/// Escape and Enter on the frame they went down, for the systems of the chain.
+/// The one place that names the two keys, so a reader cannot step outside the
+/// chain unseen (ratchet `esc_leser`), and no caller reads the keyboard itself.
+#[derive(SystemParam)]
+pub struct FocusKeys<'w> {
+    keys: Res<'w, ButtonInput<KeyCode>>,
 }
 
-/// True on the frame Enter (either one) went down.
-pub fn enter_pressed(keys: &ButtonInput<KeyCode>) -> bool {
-    keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter)
+impl FocusKeys<'_> {
+    pub fn esc(&self) -> bool {
+        self.keys.just_pressed(KeyCode::Escape)
+    }
+
+    /// Either Enter.
+    pub fn enter(&self) -> bool {
+        self.keys.just_pressed(KeyCode::Enter) || self.keys.just_pressed(KeyCode::NumpadEnter)
+    }
 }
 
 /// The chain: the per-frame claims, the two stages, and focus for text fields.
@@ -205,12 +213,12 @@ fn clear_enter_consumed(mut consumed: ResMut<EnterConsumed>) {
 
 /// Escape closes the focused window, if one is open.
 pub fn close_focused_window_on_esc(
-    keys: Res<ButtonInput<KeyCode>>,
+    keys: FocusKeys,
     windows: Query<(&HudWindow, &ComputedStackIndex, &Node, &Visibility)>,
     mut consumed: ResMut<EscConsumed>,
     mut commands: Commands,
 ) {
-    if !esc_pressed(&keys) {
+    if !keys.esc() {
         return;
     }
     let Some((window, ..)) = windows
@@ -234,12 +242,12 @@ pub fn close_focused_window_on_esc(
 /// the chat box and opening the chat box underneath the
 /// dialog the player just dismissed.
 pub fn confirm_focused_dialog_on_enter(
-    keys: Res<ButtonInput<KeyCode>>,
+    keys: FocusKeys,
     dialogs: Query<(&HudDialog, &ComputedStackIndex, &Node, &Visibility)>,
     mut consumed: ResMut<EnterConsumed>,
     mut commands: Commands,
 ) {
-    if !enter_pressed(&keys) {
+    if !keys.enter() {
         return;
     }
     let Some((dialog, ..)) = dialogs

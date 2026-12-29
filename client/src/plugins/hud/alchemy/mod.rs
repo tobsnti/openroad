@@ -18,7 +18,10 @@ pub struct AlchemyPlugin;
 
 impl Plugin for AlchemyPlugin {
     fn build(&self, app: &mut App) {
+        use crate::core::keys::KeyAppExt;
         use crate::scenes::SceneState;
+
+        app.add_key_action(model::ALCHEMY_KEY);
 
         app.add_plugins(enchant::EnchantPlugin)
             .add_plugins(UiMaterialPlugin::<glow::GlowMaterial>::default())
@@ -30,8 +33,7 @@ impl Plugin for AlchemyPlugin {
             .add_systems(
                 Update,
                 (
-                    model::toggle_alchemy_window
-                        .run_if(not(crate::plugins::settings::keymap::text_field_focused)),
+                    model::toggle_alchemy_window,
                     // The fuse ack presenter is a HUD system (it writes system
                     // messages and reads the box's page state), so it is gated on
                     // the world scene like the rest of this module.

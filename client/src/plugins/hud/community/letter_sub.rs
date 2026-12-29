@@ -43,7 +43,7 @@ use crate::plugins::hud::community::model::{
     CommunityPage, CommunityState, LetterSubWindow, Receivers,
 };
 use crate::plugins::hud::community::page::{caption, label_static, scroll_by_wheel, text_font};
-use crate::plugins::hud::focus::{enter_pressed, EnterConsumed, HudWindow};
+use crate::plugins::hud::focus::{EnterConsumed, FocusKeys, HudWindow};
 use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare, tiles, BLACKSQUARE_PIECE};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{spawn_modal_frame, MODAL_SCRIM};
@@ -539,7 +539,7 @@ fn refusal(to: &Receivers, text: &str) -> Option<(Shown, &'static str, &'static 
 /// text it breaks the line, which the field does itself. Neither press may reach
 /// the chat or a question that came up meanwhile.
 pub fn handle_letter_enter(
-    keys: Res<ButtonInput<KeyCode>>,
+    keys: FocusKeys,
     receivers: Query<(), With<LetterReceiverInput>>,
     contents: Query<Entity, With<LetterContentsInput>>,
     mut focus: ResMut<InputFocus>,
@@ -549,7 +549,7 @@ pub fn handle_letter_enter(
         return;
     };
     let in_name = receivers.contains(field);
-    if !(in_name || field == contents) || !enter_pressed(&keys) {
+    if !(in_name || field == contents) || !keys.enter() {
         return;
     }
     consumed.claim();

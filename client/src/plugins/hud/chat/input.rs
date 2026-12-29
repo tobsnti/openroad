@@ -368,7 +368,7 @@ pub struct Orders<'w> {
 /// Enter/Esc handling for the input row (vanilla toggle behavior).
 #[allow(clippy::too_many_arguments)]
 pub fn handle_chat_enter(
-    keys: Res<ButtonInput<KeyCode>>,
+    keys: crate::plugins::hud::focus::FocusKeys,
     enter_consumed: Res<crate::plugins::hud::focus::EnterConsumed>,
     time: Res<Time>,
     mut focus: ResMut<InputFocus>,
@@ -400,8 +400,8 @@ pub fn handle_chat_enter(
     // (`hud::focus::confirm_focused_dialog_on_enter`, ordered before this).
     // Without the check, one Enter would both dismiss the dialog and drop the
     // player into the chat input underneath it.
-    let enter = crate::plugins::hud::focus::enter_pressed(&keys) && !enter_consumed.0;
-    let escape = crate::plugins::hud::focus::esc_pressed(&keys);
+    let enter = keys.enter() && !enter_consumed.0;
+    let escape = keys.esc();
     if !enter && !escape {
         return;
     }

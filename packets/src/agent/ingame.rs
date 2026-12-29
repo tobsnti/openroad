@@ -937,11 +937,6 @@ impl Ailment {
             Ailment::Division => "s_dissociation_icon",
         }
     }
-
-    /// Asset path of [`Self::icon_name`].
-    pub fn icon_path(self) -> String {
-        format!("media://icon/stateodd/{}.ddj", self.icon_name())
-    }
 }
 
 impl BadStatus {
