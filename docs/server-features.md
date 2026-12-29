@@ -406,12 +406,17 @@ The operator of the server writes a line to the admin socket (`BENCH_ADMIN`):
 
 ```text
 notice <text>
+say <character> <text key>
 festival [<name> <on|off|calendar>]
 mission <number> <uid>
 penalty <account> <login|trade|speech> <minutes> [<reason>]
 ```
 
 `notice` is read by everyone in the game, as a game master's notice is.
+
+`say` has every NPC and monster of that number in `characterdata` say a text of the players' own
+files. Whoever sees one reads it in the chat and over its head, such as the Tiger Girl's
+`say 1954 SN_TALK_QNO_RM_OLDWOMAN_6_17`.
 
 `festival` begins and ends what goes on only at some time of the year. Alone it names all festivals
 and says which of them go on.
@@ -429,8 +434,9 @@ With `calendar` a festival begins and ends by itself on its days, which are thos
 begins by itself, as in the original. A module adds one with `r.festival(..)`: a name, its days and
 what it does when it begins and when it ends (`server/src/features/sky/mod.rs`).
 
-While `snowmen` goes on, all players have four missions together. The client is told of them (0x34F2),
-but it does not show them yet.
+While `snowmen` goes on, all players have four missions together. The client is told of them (0x34F2).
+It tells when one begins, is done or ends. A small window at the top right counts the snowmen, and a mark
+at the edge of the screen closes it and opens it again. More experience has a sign next to the buffs.
 
 | Number | What counts | How many it takes | What it brings |
 |---|---|---|---|
@@ -666,14 +672,21 @@ client shows as a bar (0x30DA) and the player can stop (0x70DB), or it calls the
 the piece. The player reads why it cannot be used: at another place, or with all the pieces in the
 bag. The tool is gone when it is used, unless the NPC hands it over only once.
 
+Some quests want a monster alive (`catch.rs`, `server/data/quest_catches.tsv`). The NPC hands over
+traps, and the character throws one at the monster that it has selected. The trap is gone then,
+whether it holds or not (0x30DC). A caught monster follows the character, which has some minutes to
+bring it to the NPC. When the time is up, or one of the two dies, it is gone, and the character can
+catch another. It does not come along to another place. Who has no traps left gets new ones, with
+some quests only once a day of the world.
+
 In a party that shares its EXP and its items, the members near the killer take turns, for each quest
 on its own (`turns.rs`). A turn is over once a kill counted or a piece fell. Who needs nothing more
 is passed over. Some quests are only for such a party: their NPC says so (`Text::Alone`).
 
 An NPC pays for a quest once each time it is done (`reward.rs`). Items take slots of
 their own in the bag. If it has too few free slots for all of them, the NPC says so and pays
-nothing, and the character can come back later. A quest that lets the character choose between
-items cannot be given yet.
+nothing, and the character can come back later. With some quests the character chooses one of the
+items, and gets nothing without a choice.
 
 A character can give up a quest (`abandon.rs`). What it did for it is forgotten, and what it has for
 it goes out of the bag.

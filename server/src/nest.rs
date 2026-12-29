@@ -92,20 +92,28 @@ pub enum Calls {
     ByStage,
     /// The same with two rows of them, one of which it draws.
     ByStageOfTwo,
+    /// It draws them like its attacks, each that reaches as likely as the others.
+    Evenly,
 }
 
 impl Calls {
     /// The original has these uniques in its code [F OpenVSRO, e404152d5]: Tiger Girl,
     /// Uruchi, Cerberus, Captain Ivy and the six of the Temple; Isyutaru, Lord Yarkan and
-    /// Demon Shaitan.
+    /// Demon Shaitan; Haroeris and Seth.
     fn of(tactics: u32) -> Calls {
         match tactics {
             33 | 63 | 229 | 26_600 | 32_900 | 33_000 | 33_100 | 33_200 | 33_300 | 33_500 => {
                 Calls::ByStage
             }
             113 | 154 | 185 => Calls::ByStageOfTwo,
+            38_670 | 38_690 => Calls::Evenly,
             _ => Calls::ByLot,
         }
+    }
+
+    /// Whether what it lost of its HP brings it to call.
+    pub fn is_by_stage(self) -> bool {
+        matches!(self, Calls::ByStage | Calls::ByStageOfTwo)
     }
 }
 

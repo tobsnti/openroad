@@ -118,13 +118,32 @@ fn tables() -> [String; 8] {
 /// its NPC can say that the bag is full.
 fn tables_with_potions() -> [String; 8] {
     let mut tables = tables();
-    for count in [200, 130] {
-        let item = "ITEM_ETC_HP_POTION_01\txxx\txxx";
-        let row = format!("5\t{WEASELS}\t0\t{item}\t0\t{count}\t0\txxx\t0\txxx\t\n");
-        tables[3] += &row;
-    }
+    tables[3] += &gift("ITEM_ETC_HP_POTION_01", 200);
+    tables[3] += &gift("ITEM_ETC_HP_POTION_01", 130);
     tables[5] += &talk(WEASELS, 7..=7);
     tables
+}
+
+/// The row that has the hunt for weasels give `count` pieces of `item`.
+fn gift(item: &str, count: u32) -> String {
+    format!("5\t{WEASELS}\t0\t{item}\txxx\txxx\t0\t{count}\t0\txxx\t0\txxx\t\n")
+}
+
+/// What the row of the reward for the hunt for weasels begins with when the character
+/// chooses `items` of its items.
+fn chooses(items: u8) -> String {
+    format!("5\t{WEASELS}\t1\t1\t0\t0\t0\t{items}\t0\t0\t1000")
+}
+
+/// The quests that are given where the hero chooses one of two items for the hunt for
+/// weasels.
+pub(crate) fn given_a_choice() -> RefData {
+    let mut tables = tables();
+    tables[2] = tables[2].replace(&chooses(0), &chooses(1));
+    tables[3] += &gift("ITEM_ETC_HP_POTION_01", 1);
+    tables[3] += &gift("ITEM_QNO_CH_SOLDIER_EA1_1_02", 1);
+    tables[5] += &talk(WEASELS, 7..=7);
+    refdata(tables).unwrap()
 }
 
 /// The quests that are given, with their NPCs and monsters.
@@ -155,7 +174,7 @@ pub(crate) fn given_to_parties() -> RefData {
 fn with_seven_texts(mut tables: [String; 8], texts: &str) -> RefData {
     tables[5] += &talk(WEASELS, 7..=7);
     let list = THREE.replacen("\t-\n", &format!("\t{texts}\n"), 1);
-    listed([&list, "", "", "", ""], tables).unwrap()
+    listed([&list, "", "", "", "", ""], tables).unwrap()
 }
 
 /// The same where the hunt for weasels asks for ordinary ones, and in a second
@@ -171,7 +190,7 @@ fn with_a_second_line(monsters: &str) -> Result<RefData, String> {
     tables[1] = tables[1].replace(&format!("{first}\txxx"), &format!("{first}\t{second}"));
     tables[4] += &text(&second, "Hunt 5 Champion Weasels (%d)");
     let list = THREE.replacen("\t-\t-\t-\n", &format!("\t-\t{monsters}\t-\n"), 1);
-    listed([&list, "", "", "", ""], tables)
+    listed([&list, "", "", "", "", ""], tables)
 }
 
 /// The three where the soldier sends to the trader Tina with a letter and a parcel
@@ -240,7 +259,7 @@ fn with_ways(mut tables: [String; 8], texts: &str, ways: &[String]) -> RefData {
     let list = THREE.replacen("\t-\n", &format!("\t{texts}\n"), 1);
     let visits = (1..).zip(ways);
     let visits = visits.map(|(line, way)| format!("{WEASELS}\t{line}\t{way}\n"));
-    listed([&list, &visits.collect::<String>(), "", "", ""], tables).unwrap()
+    listed([&list, &visits.collect::<String>(), "", "", "", ""], tables).unwrap()
 }
 
 /// A trial for the quest of the soldier, as the list has it: the wolf comes up after two
@@ -259,7 +278,7 @@ fn with_trial(trial: &str) -> Result<RefData, String> {
     let mut tables = errand("Pass the test");
     tables[5] += &talk(WEASELS, 7..=11);
     let list = THREE.replacen("\t-\n", "\t1,1,2,3,4,5,6,7,0,0\n", 1);
-    listed([&list, "", trial, "", ""], tables)
+    listed([&list, "", trial, "", "", ""], tables)
 }
 
 /// A tool for the quest of the soldier, as the list has it: weasels drop it, and a hero that
@@ -285,13 +304,32 @@ fn with_tool(tool: &str) -> Result<RefData, String> {
     tables[5] += &talk(WEASELS, 7..=13);
     let list = THREE.replacen("\t-\n", "\t1,1,2,3,4,5,6,7,0,0\n", 1);
     let tools = format!("{WEASELS}\t1\t{tool}\n");
-    listed([&list, "", "", "", &tools], tables)
+    listed([&list, "", "", "", &tools, ""], tables)
+}
+
+/// A trap for the quest of the soldier, as the list has it: he hands three over for a weasel,
+/// and once more on another day.
+pub(crate) const TRAP: &str =
+    "ITEM_QNO_CH_SOLDIER_EA1_1_01=3\tMOB_CH_GYO\tMOB_QT_01_DOWB_COS\t20\t\
+    8,9,10,11,12,13,14,15\t16\t17\t18";
+
+/// The three where the soldier wants a weasel alive, which the hero catches with the `trap`.
+pub(crate) fn given_catch(trap: &str) -> RefData {
+    with_trap(trap).unwrap()
+}
+
+fn with_trap(trap: &str) -> Result<RefData, String> {
+    let mut tables = errand("Capture Weasel");
+    tables[5] += &talk(WEASELS, 7..=18);
+    let list = THREE.replacen("\t-\n", "\t1,1,2,3,4,5,6,7,0,0\n", 1);
+    let catches = format!("{WEASELS}\t1\t{trap}\n");
+    listed([&list, "", "", "", "", &catches], tables)
 }
 
 /// The three where the soldier gives his quest to who the list has as `taker`.
 pub(crate) fn given_to(taker: &str) -> RefData {
     let takers = format!("{WEASELS}\t{taker}\n");
-    listed([THREE, "", "", &takers, ""], tables()).unwrap()
+    listed([THREE, "", "", &takers, "", ""], tables()).unwrap()
 }
 
 /// The same where the tables have `instead` for `said`.
@@ -309,6 +347,14 @@ pub(crate) fn given_hearts() -> RefData {
     refdata(tables).unwrap()
 }
 
+/// The row of what a trap turns a monster into, a companion of level 12.
+fn captive_row() -> String {
+    let model = [(1, "14903"), (2, "MOB_QT_01_DOWB_COS"), (9, "1"), (10, "2")];
+    let kind = [(11, "3"), (12, "6"), (57, "12"), (59, "359"), (50, "20")];
+    let speeds = [(46, "37"), (47, "55")];
+    row(105, &[&model[..], &kind[..], &speeds[..]].concat())
+}
+
 /// The row of an item of which a slot holds 250.
 fn item(id: &str, code: &str) -> String {
     item_by(id, code, "250")
@@ -322,12 +368,12 @@ fn item_by(id: &str, code: &str, most: &str) -> String {
 }
 
 fn refdata(tables: [String; 8]) -> Result<RefData, String> {
-    listed([THREE, "", "", "", ""], tables)
+    listed([THREE, "", "", "", "", ""], tables)
 }
 
 /// The quests of `lists`, which are like [`LISTS`], in `tables`, over the monsters, NPCs
 /// and items that they name. The wolf of an event has the name of the ordinary one.
-fn listed(lists: [&str; 5], tables: [String; 8]) -> Result<RefData, String> {
+fn listed(lists: [&str; 6], tables: [String; 8]) -> Result<RefData, String> {
     let mut data = RefData::default();
     for (id, code) in [
         ("4", "ITEM_ETC_HP_POTION_01"),
@@ -368,6 +414,7 @@ fn listed(lists: [&str; 5], tables: [String; 8]) -> Result<RefData, String> {
         ];
         data.add_characters(&row(105, &values)).unwrap();
     }
+    data.add_characters(&captive_row()).unwrap();
     data.add_quests(lists, tables.each_ref().map(String::as_str))?;
     Ok(data)
 }
@@ -515,10 +562,15 @@ fn the_users_quests_can_be_given() {
                     continue;
                 }
                 Task::Tool(tool) if tool.monsters.is_empty() => {
-                    assert!(!tool.given.is_empty(), "{code} has no tool");
+                    assert!(!tool.supply.things.is_empty(), "{code} has no tool");
                     continue;
                 }
                 Task::Tool(tool) => (&tool.monsters, 0),
+                Task::Catch(trap) => {
+                    assert!(placed(&trap.monster), "{code} has no monster");
+                    assert!(data.companion(trap.captive).is_some(), "{code}");
+                    continue;
+                }
             };
             assert!(monsters.iter().any(placed), "{code} has no monsters");
             let nests = data.nests.iter();
@@ -566,7 +618,7 @@ fn a_monster_can_drop_something_for_each_line() {
     data.add_items(&item("3956", "ITEM_QNO_CH_SPECIAL_1_02"))
         .unwrap();
     data.add_quests(
-        [THREE, "", "", "", ""],
+        [THREE, "", "", "", "", ""],
         tables.each_ref().map(String::as_str),
     )
     .unwrap();
@@ -580,7 +632,7 @@ fn a_monster_can_drop_something_for_each_line() {
     tables[1] = tables[1].replace("SPECIAL_1_2\txxx", "SPECIAL_1_2\txxx\txxx");
     tables[4] = tables[4].replace("2 Tiger's Claw", "Tiger's Claw");
     data.add_quests(
-        [THREE, "", "", "", ""],
+        [THREE, "", "", "", "", ""],
         tables.each_ref().map(String::as_str),
     )
     .unwrap();
@@ -596,7 +648,7 @@ fn the_list_says_what_a_monster_drops() {
         "QNO_CH_SPECIAL_1\t-\tMOB_CH_TIGER>ITEM_QNO_EU_SPECIAL_1_01\t-\n",
         1,
     );
-    let read = |list: &str| listed([list, "", "", "", ""], tables());
+    let read = |list: &str| listed([list, "", "", "", "", ""], tables());
     let data = read(&list).unwrap();
     let claw = pieces("SN_CON_QNO_CH_SPECIAL_1", &[1947], 7, 3952);
     assert_eq!(data.quests()[1].goals, [claw]);
@@ -612,13 +664,22 @@ fn a_quest_can_give_items() {
     assert_eq!(items.collect::<Vec<_>>(), [potions, &[], &[]]);
 }
 
+#[test]
+fn a_quest_can_leave_its_items_to_choose_from() {
+    let data = given_a_choice();
+    let quest = &data.quests()[0];
+    assert!(quest.items.is_empty());
+    assert_eq!(quest.choice, [(4, 1), (3951, 1)]);
+    assert_eq!(quest.slots(), 1);
+}
+
 /// Without a number, with a monster nobody is called or an item there is not,
 /// with one monster for two lines, with an NPC that is not there or does not say
 /// all, or for more times than the client can be told. A quest that gives items
-/// needs a text for the full bag, too, and they must not be to choose from.
+/// needs a text for the full bag, too, and lets the character choose one of them at
+/// most.
 #[test]
 fn a_quest_whose_texts_leave_something_open_is_an_error() {
-    let chosen = |of| format!("5\t{WEASELS}\t1\t1\t0\t0\t0\t{of}\t0\t0\t1000");
     for (said, instead) in [
         ("Hunt 14 Weasel (%d)", "Hunt Weasels (%d)"),
         ("Old Weasel/ Weasel", "Old Weasel/ Marten"),
@@ -638,7 +699,7 @@ fn a_quest_whose_texts_leave_something_open_is_an_error() {
             "SN_TALK_QNO_CH_SOLDIER_EA1_1_07",
             "SN_TALK_QNO_CH_SOLDIER_EA1_2_07",
         ),
-        (&chosen(0), &chosen(1)),
+        (&chooses(0), &chooses(2)),
     ] {
         let tables = tables_with_potions();
         assert!(tables.concat().contains(said), "{said}");
@@ -655,7 +716,7 @@ fn the_list_says_what_the_texts_leave_open() {
     tables[5] += &talk(WEASELS, 7..=9);
     let read = |npc: &str, monsters: &str, texts: &str| {
         let list = format!("{WEASELS}\t{npc}\t{monsters}\t{texts}\n");
-        listed([&list, "", "", "", ""], tables.clone())
+        listed([&list, "", "", "", "", ""], tables.clone())
     };
     assert!(read("-", "-", "-").is_err());
 
@@ -810,7 +871,7 @@ fn the_list_says_where_a_quest_sends() {
     ] {
         let visits = format!("{WEASELS}\t{row}\n");
         let list = THREE.replacen("\t-\n", "\t1,1,2,3,4,5,6,0,0,0\n", 1);
-        let read = listed([&list, &visits, "", "", ""], errand("Letter Delivery"));
+        let read = listed([&list, &visits, "", "", "", ""], errand("Letter Delivery"));
         assert!(read.is_err(), "{row}");
     }
 }
@@ -865,7 +926,7 @@ fn the_list_says_what_a_tool_does() {
     let knife = Tool {
         item: 3950,
         monsters: vec![1936, 1937],
-        given: vec![],
+        supply: Supply::default(),
         places: vec![(place, 100.0), (Position::at(25001, 1.0, 2.0, 3.0), 40.0)],
         calls: vec![],
         piece: 3951,
@@ -876,12 +937,15 @@ fn the_list_says_what_a_tool_does() {
         enough: text(9),
         failed: text(10),
         no_room: text(11),
-        again: vec![],
-        full: vec![],
     };
     let horn = Tool {
         monsters: vec![],
-        given: vec![(3950, 1)],
+        supply: Supply {
+            things: vec![(3950, 1)],
+            again: speech(WEASELS, &[12]),
+            full: speech(WEASELS, &[13]),
+            tomorrow: vec![],
+        },
         places: vec![],
         calls: vec![(5854, 2)],
         chance: 100,
@@ -890,14 +954,12 @@ fn the_list_says_what_a_tool_does() {
         elsewhere: None,
         failed: None,
         no_room: None,
-        again: speech(WEASELS, &[12]),
-        full: speech(WEASELS, &[13]),
         ..knife.clone()
     };
     for (row, tool) in [(KNIFE, knife), (HORN, horn)] {
         let data = given_tool(row);
         let quest = &data.quests()[0];
-        assert_eq!(quest.parcel(), tool.given);
+        assert_eq!(quest.parcel(), tool.supply.things);
         let of_it = [Some(tool.item), Some(tool.piece), tool.bad];
         assert!(of_it.into_iter().flatten().all(|item| quest.owns(item)));
         let goal = &quest.goals[0];
@@ -915,6 +977,50 @@ fn the_list_says_what_a_tool_does() {
     ] {
         assert!(KNIFE.contains(said), "{said}");
         let read = with_tool(&KNIFE.replace(said, instead));
+        assert!(read.is_err(), "{instead}");
+    }
+}
+
+/// The traps come with the quest and go with it.
+#[test]
+fn the_list_says_what_a_trap_does() {
+    let data = given_catch(TRAP);
+    let quest = &data.quests()[0];
+    assert_eq!(quest.parcel(), [(3950, 3)]);
+    assert!(quest.owns(3950));
+    let text = |number| speech(WEASELS, &[number]).concat();
+    let trap = Trap {
+        supply: Supply {
+            things: vec![(3950, 3)],
+            again: speech(WEASELS, &[16]),
+            full: speech(WEASELS, &[17]),
+            tomorrow: speech(WEASELS, &[18]),
+        },
+        monster: 1937,
+        captive: 14903,
+        minutes: 20,
+        escaped: text(8),
+        has_one: text(9),
+        other: text(10),
+        ten: text(11),
+        five: text(12),
+        over: text(13),
+        died: text(14),
+        owner_died: text(15),
+    };
+    let goal = &quest.goals[0];
+    assert_eq!((goal.count, goal.trap()), (1, Some(&trap)));
+
+    for (said, instead) in [
+        ("MOB_CH_GYO", "MOB_CH_NOBODY"),
+        ("DOWB_COS", "NOBODY_COS"),
+        ("\t20\t", "\t-\t"),
+        ("14,15", "14"),
+        ("14,15", "14,19"),
+        ("\t17\t", "\t-\t"),
+    ] {
+        assert!(TRAP.contains(said), "{said}");
+        let read = with_trap(&TRAP.replace(said, instead));
         assert!(read.is_err(), "{instead}");
     }
 }

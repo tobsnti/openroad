@@ -340,16 +340,21 @@ fn gifts_bring_everybody_more_exp() {
             skill_exp: 0.5,
         },
     };
-    assert_eq!(told(&mut world, ada), [done]);
+    assert_eq!(told(&mut world, ada), [done.clone()]);
+    assert_eq!(for_a_hundred(&world, hers), [150.0, 150.0]);
+
+    // it is done again: the one that runs ends first
+    let over = ServerMission::RewardEnds {
+        mission: 30001,
+        reward: 30001,
+    };
+    fulfil(&mut world, 30001, hers);
+    assert_eq!(told(&mut world, ada), [over.clone(), done]);
     assert_eq!(for_a_hundred(&world, hers), [150.0, 150.0]);
 
     let missions = &mut world.state_mut::<Missions>().0;
     missions.get_mut(&30001).unwrap().ends = Some(1);
     steps(&mut world, STEPS_PER_SECOND);
-    let over = ServerMission::RewardEnds {
-        mission: 30001,
-        reward: 30001,
-    };
     assert_eq!(told(&mut world, ada), [over]);
     assert_eq!(for_a_hundred(&world, hers), [100.0, 100.0]);
 }

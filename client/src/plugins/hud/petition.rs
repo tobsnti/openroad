@@ -37,12 +37,11 @@
 //! Two questions about friends share the slot and the box: whether to become
 //! one (0x7302) and whether to part with one (0x7304). The first carries its own
 //! number, so the wire would let it stand beside a petition, and the original
-//! has a box of its own for it; one question at a time is ours. One that a newer
-//! one replaces ends at the server without an answer. Whether to delete a letter
-//! (0x730A) and whether to give a quest up (0x70D9) is asked here too, as in the
-//! original [F OpenVSRO, e404152d5], and what the player wants of an NPC for guilds
-//! (`hud::npc_dialog::guild`) and of an academy (`hud::academy::questions`). The
-//! original's boxes have a title, these have none.
+//! has a box of its own for it; one question at a time is ours, so whichever comes
+//! second waits ([`WaitingQuestions`]). Whether to delete a letter (0x730A) and
+//! whether to give a quest up (0x70D9) is asked here too, as in the original
+//! [F OpenVSRO, e404152d5], and what the player wants of an NPC for guilds
+//! (`hud::npc_dialog::guild`) and of an academy (`hud::academy::questions`).
 //!
 //! **Chrome and geometry** come from the user's own PK2, not from this file's
 //! judgement: `resinfo/ifmessagebox.txt` `Section = MsgBoxSimple` authors Yes
@@ -61,6 +60,9 @@
 //! for the extra lines the party arm needs. The y, the height per line and both
 //! button rects are verbatim.
 
+use std::mem::discriminant;
+
+use bevy::ecs::system::SystemParam;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
@@ -141,14 +143,20 @@ const ACADEMY_WIDER: f32 = 120.0;
 const ABANDON_WIDER: f32 = 200.0;
 /// And the one about the war for a fortress. **Ours**, for the longest of its lines.
 const FORTRESS_WIDER: f32 = 150.0;
-/// Nothing says that the question into a union ran out, so its box goes by itself
-/// after this many seconds, and so does that of the question into an academy
-/// [F OpenVSRO, e404152d5].
+/// The box of what somebody else asks goes by itself after this many seconds, and the
+/// question ends without an answer [F OpenVSRO, e404152d5].
 const RUNS_OUT_SECS: f32 = 30.0;
 
-/// `UIIT_CTL_YES` / `UIIT_CTL_NO`, textuisystem L434/L435.
-const YES_LABEL: (&str, &str) = ("UIIT_CTL_YES", "Yes");
-const NO_LABEL: (&str, &str) = ("UIIT_CTL_NO", "No");
+/// Where the title stands [F OpenVSRO, e404152d5].
+const TITLE_TOP: f32 = 11.0;
+const CONFIRMATION: (&str, &str) = ("UIIT_STT_CONFIRM_BOX", "Confirmation window");
+const AGREEMENT: (&str, &str) = ("UIIT_STT_AGREEMENT_BOX", "Agreement window");
+const INTO_A_UNION: (&str, &str) = ("UIIT_STT_GUILD_RESPECT_ALLY_JOIN", "Apply ");
+
+/// The captions of the two buttons.
+type Captions = [(&'static str, &'static str); 2];
+const YES_OR_NO: Captions = [("UIIT_CTL_YES", "Yes"), ("UIIT_CTL_NO", "No")];
+const ACCEPT_OR_REFUSE: Captions = [("UIIT_STT_ACCEPT", "Accept"), ("UIIT_STT_REFUSE", "Refuse")];
 /// L2074 `[%s] sent you  party invite.` (the double space is the data's) and
 /// L2075 `Accept party invitation?`.
 const PARTY_WHO: (&str, &str) = ("UIIT_STT_PARTY_SOMEUSER", "[%s] sent you  party invite.");
@@ -309,16 +317,71 @@ impl Question {
         }
     }
 
-    /// Whether its box goes by itself.
+    /// The title of its box and the captions of its buttons [F OpenVSRO, e404152d5].
+    fn head(&self) -> ((&'static str, &'static str), Captions) {
+        match self {
+            Question::Friend(_) => (AGREEMENT, ACCEPT_OR_REFUSE),
+            Question::Guild(GuildAction::Disband { .. }) => (AGREEMENT, YES_OR_NO),
+            Question::Invite(petition) => match petition.petition {
+                PETITION_PARTY_CREATION | PETITION_PARTY_INVITATION => {
+                    (CONFIRMATION, ACCEPT_OR_REFUSE)
+                }
+                PETITION_RESURRECTION | PETITION_GUILD => (AGREEMENT, YES_OR_NO),
+                PETITION_UNION => (INTO_A_UNION, YES_OR_NO),
+                _ => (CONFIRMATION, YES_OR_NO),
+            },
+            _ => (CONFIRMATION, YES_OR_NO),
+        }
+    }
+
+    /// Whether its box goes by itself. The one about a trade waits for 0x3088.
     fn runs_out(&self) -> bool {
-        let kinds = [PETITION_UNION, PETITION_ACADEMY];
-        matches!(self, Question::Invite(petition) if kinds.contains(&petition.petition))
+        match self {
+            Question::Friend(_) => true,
+            Question::Invite(petition) => petition.petition != PETITION_EXCHANGE,
+            _ => false,
+        }
     }
 }
 
 /// The one open question. See the module doc for why exactly one.
 #[derive(Resource, Default, Debug)]
 pub struct PendingPetition(pub Option<Question>);
+
+/// What somebody else asked while a question of another kind was open, and how long each may
+/// still wait.
+#[derive(Resource, Default, Debug)]
+pub struct WaitingQuestions(Vec<(Question, Timer)>);
+
+/// The open question and those behind it.
+#[derive(SystemParam)]
+pub struct Questions<'w> {
+    open: ResMut<'w, PendingPetition>,
+    waiting: ResMut<'w, WaitingQuestions>,
+}
+
+impl Questions<'_> {
+    /// Somebody else asks. It takes the place of an older question of its kind, which the server
+    /// has dropped, and waits behind one of another kind.
+    fn ask(&mut self, question: Question) {
+        let same = |other: &Question| discriminant(other) == discriminant(&question);
+        self.waiting.0.retain(|(other, _)| !same(other));
+        if self.open.0.as_ref().is_some_and(|open| !same(open)) {
+            let left = Timer::from_seconds(RUNS_OUT_SECS, TimerMode::Once);
+            self.waiting.0.push((question, left));
+        } else {
+            self.open.0 = Some(question);
+        }
+    }
+
+    /// The questions that are `gone` at the server go here too, without an answer.
+    fn drop_where(&mut self, gone: impl Fn(&Question) -> bool) {
+        self.waiting.0.retain(|(question, _)| !gone(question));
+        if self.open.0.as_ref().is_some_and(gone) {
+            self.open.0 = None;
+        }
+    }
+}
 
 #[derive(Component)]
 pub struct PetitionDialog;
@@ -395,7 +458,8 @@ fn auto_refused_notice(petition: u8) -> &'static str {
 /// A second petition **replaces** the first. Overlap behaviour is unknown, but
 /// the answer correlates by session, so the box must
 /// describe whatever the server currently considers pending — and the newest
-/// arrival is the only candidate for that. Never two boxes.
+/// arrival is the only candidate for that. Never two boxes: behind a question of
+/// another kind it waits.
 ///
 /// Who asks into a guild or a union has to be in sight with its guild: without the
 /// name of that the original opens no box either [F OpenVSRO, e404152d5]. A war is
@@ -403,7 +467,7 @@ fn auto_refused_notice(petition: u8) -> &'static str {
 #[allow(clippy::too_many_arguments)]
 pub fn on_petition(
     mut reader: MessageReader<InvitePetition>,
-    mut pending: ResMut<PendingPetition>,
+    mut questions: Questions,
     mut log: ResMut<SystemMessageLog>,
     entities: Res<NetworkEntities>,
     guilds: Query<(), With<GuildTag>>,
@@ -439,20 +503,28 @@ pub fn on_petition(
             warn!("petition: who asks into a guild or a union shows no guild");
             continue;
         }
-        if pending.0.is_some() {
-            warn!("petition: a second petition replaced the pending one (overlap is [U])");
-        }
-        pending.0 = Some(Question::Invite(petition.clone()));
+        questions.ask(Question::Invite(petition.clone()));
     }
 }
 
 /// 0x7302 S->C: somebody wants to become a friend.
-pub fn on_friend_question(
-    mut reader: MessageReader<FriendQuestion>,
-    mut pending: ResMut<PendingPetition>,
-) {
+pub fn on_friend_question(mut reader: MessageReader<FriendQuestion>, mut questions: Questions) {
     for question in reader.read() {
-        pending.0 = Some(Question::Friend(question.clone()));
+        questions.ask(Question::Friend(question.clone()));
+    }
+}
+
+/// A question that waits comes up once no other is open.
+pub fn next_question(time: Res<Time>, mut questions: Questions) {
+    let Questions { open, waiting } = &mut questions;
+    if waiting.0.is_empty() {
+        return;
+    }
+    waiting
+        .0
+        .retain_mut(|(_, left)| !left.tick(time.delta()).is_finished());
+    if open.0.is_none() && !waiting.0.is_empty() {
+        open.0 = Some(waiting.0.remove(0).0);
     }
 }
 
@@ -595,6 +667,7 @@ pub fn sync_petition_dialog(
             rows(&[ask], ui_strings)
         }
     };
+    let (title, [yes, no]) = asked.head();
     let wider = asked.wider();
     let width = PLATE.0 + wider;
     let (bg_x, bg_y, bg_w, bg_h) = BG_RECT;
@@ -632,9 +705,16 @@ pub fn sync_petition_dialog(
                         ));
                     }
 
+                    let line = (0.0, TITLE_TOP, width, MESSAGE_LINE_H);
+                    plate.spawn((
+                        Text::new(ui_strings.get_or(title.0, title.1).to_string()),
+                        TextColor(Color::WHITE),
+                        text_line(&fonts, 0, Justify::Center, line),
+                    ));
+
                     for (rect, label, answer) in [
-                        (YES_RECT, YES_LABEL, PetitionAnswer::Accept),
-                        (NO_RECT, NO_LABEL, PetitionAnswer::Decline),
+                        (YES_RECT, yes, PetitionAnswer::Accept),
+                        (NO_RECT, no, PetitionAnswer::Decline),
                     ] {
                         let is_accept = matches!(answer, PetitionAnswer::Accept);
                         let (x, y, w, h) = rect;
@@ -827,27 +907,20 @@ pub fn petition_response(petition: u8, accept: bool) -> InviteResponse {
 /// petition the server already dropped.
 pub fn close_exchange_petition(
     mut cancels: MessageReader<ExchangeCanceled>,
-    mut pending: ResMut<PendingPetition>,
+    mut questions: Questions,
 ) {
-    if cancels.read().count() == 0 {
-        return;
-    }
-    if matches!(&pending.0, Some(Question::Invite(p)) if p.petition == PETITION_EXCHANGE) {
-        pending.0 = None;
+    if cancels.read().count() > 0 {
+        questions
+            .drop_where(|q| matches!(q, Question::Invite(p) if p.petition == PETITION_EXCHANGE));
     }
 }
 
 /// 0xB0F8 says that the question into a guild ran out: its box goes without a
 /// word [F OpenVSRO, e404152d5].
-pub fn close_guild_petition(
-    mut acks: MessageReader<GuildJoinAck>,
-    mut pending: ResMut<PendingPetition>,
-) {
+pub fn close_guild_petition(mut acks: MessageReader<GuildJoinAck>, mut questions: Questions) {
     let mut codes = acks.read().map(|ack| ack.error_code);
-    let ran_out = codes.any(|code| code == Some(GUILD_QUESTION_EXPIRED));
-    let asked = |p: &InvitePetition| p.petition == PETITION_GUILD;
-    if ran_out && matches!(&pending.0, Some(Question::Invite(p)) if asked(p)) {
-        pending.0 = None;
+    if codes.any(|code| code == Some(GUILD_QUESTION_EXPIRED)) {
+        questions.drop_where(|q| matches!(q, Question::Invite(p) if p.petition == PETITION_GUILD));
     }
 }
 
@@ -869,14 +942,12 @@ pub fn close_run_out(
 pub fn close_friend_question(
     mut responses: MessageReader<FriendAddResponse>,
     vitals: Res<PlayerVitals>,
-    mut pending: ResMut<PendingPetition>,
+    mut questions: Questions,
 ) {
     for response in responses.read() {
-        if response.answer == Some(FRIEND_EXPIRED)
-            && response.asked.as_ref() == Some(&vitals.name)
-            && matches!(pending.0, Some(Question::Friend(_)))
+        if response.answer == Some(FRIEND_EXPIRED) && response.asked.as_ref() == Some(&vitals.name)
         {
-            pending.0 = None;
+            questions.drop_where(|question| matches!(question, Question::Friend(_)));
         }
     }
 }
@@ -886,12 +957,12 @@ pub fn close_friend_question(
 pub fn cleanup_petitions(
     mut commands: Commands,
     open: Query<Entity, With<PetitionDialog>>,
-    mut pending: ResMut<PendingPetition>,
+    mut questions: Questions,
 ) {
     for entity in open.iter() {
         commands.entity(entity).despawn();
     }
-    pending.0 = None;
+    questions.drop_where(|_| true);
 }
 
 /// Self-registration for the shared petition popup (#558).
@@ -902,6 +973,7 @@ impl Plugin for PetitionPlugin {
         use crate::scenes::SceneState;
 
         app.init_resource::<PendingPetition>()
+            .init_resource::<WaitingQuestions>()
             .add_systems(OnExit(SceneState::GameWorld), cleanup_petitions)
             .add_systems(
                 Update,
@@ -912,6 +984,7 @@ impl Plugin for PetitionPlugin {
                     close_run_out,
                     close_friend_question,
                     on_friend_question,
+                    next_question,
                     sync_petition_dialog,
                 )
                     .chain()
@@ -934,6 +1007,7 @@ mod test {
     use packets::agent::friend::FRIEND_DECLINED;
     use packets::agent::party::PartySetup;
     use packets::Packet;
+    use std::time::Duration;
 
     fn petition(kind: u8, setup: Option<u8>) -> InvitePetition {
         InvitePetition {
@@ -1043,6 +1117,7 @@ mod test {
             app.insert_resource(options)
                 .init_resource::<NetworkEntities>()
                 .init_resource::<PendingPetition>()
+                .init_resource::<WaitingQuestions>()
                 .init_resource::<SystemMessageLog>()
                 .add_message::<InvitePetition>()
                 .add_message::<Unavailable>()
@@ -1215,6 +1290,8 @@ mod test {
         ))
         .init_asset::<Image>()
         .init_resource::<PendingPetition>()
+        .init_resource::<WaitingQuestions>()
+        .init_resource::<Time>()
         .init_resource::<PickedLetter>()
         .init_resource::<SystemMessageLog>()
         .init_resource::<crate::plugins::textdata::Tables>()
@@ -1250,8 +1327,10 @@ mod test {
                 on_petition,
                 close_exchange_petition,
                 close_guild_petition,
+                close_run_out,
                 close_friend_question,
                 on_friend_question,
+                next_question,
                 sync_petition_dialog,
             )
                 .chain(),
@@ -1555,6 +1634,54 @@ mod test {
         app.world_mut().write_message(ran_out("Me"));
         app.update();
         assert_eq!(open_dialogs(&mut app), 0, "the box outlived its question");
+    }
+
+    /// Nobody's question takes the place of one of another kind: it comes up behind it, unless
+    /// it ran out before.
+    #[test]
+    fn a_question_waits_behind_one_of_another_kind() {
+        let asked = |app: &App| match &app.world().resource::<PendingPetition>().0 {
+            Some(Question::Friend(_)) => "friend",
+            Some(Question::Invite(_)) => "invitation",
+            Some(_) => "own",
+            None => "none",
+        };
+        let mut app = petition_app();
+        app.world_mut().resource_mut::<PendingPetition>().0 = Some(Question::DeleteLetter);
+        app.world_mut().write_message(ann_asks());
+        app.update();
+        assert_eq!(asked(&app), "own");
+        press(&mut app, PetitionAnswer::Decline);
+        assert_eq!(asked(&app), "friend");
+
+        app.world_mut()
+            .write_message(petition(PETITION_EXCHANGE, None));
+        app.update();
+        assert_eq!(asked(&app), "friend");
+        press(&mut app, PetitionAnswer::Accept);
+        assert_eq!(asked(&app), "invitation");
+
+        app.world_mut().write_message(ann_asks());
+        app.update();
+        let mut time = app.world_mut().resource_mut::<Time>();
+        time.advance_by(Duration::from_secs_f32(RUNS_OUT_SECS));
+        app.update();
+        press(&mut app, PetitionAnswer::Accept);
+        assert_eq!(asked(&app), "none");
+    }
+
+    /// The boxes of what somebody else asks go by themselves, but not that of a trade.
+    #[test]
+    fn an_unanswered_question_runs_out() {
+        for (kind, left) in [(PETITION_RESURRECTION, 0), (PETITION_EXCHANGE, 1)] {
+            let mut app = petition_app();
+            app.world_mut().write_message(petition(kind, None));
+            app.update();
+            let mut time = app.world_mut().resource_mut::<Time>();
+            time.advance_by(Duration::from_secs_f32(RUNS_OUT_SECS));
+            app.update();
+            assert_eq!(open_dialogs(&mut app), left, "{kind}");
+        }
     }
 
     /// The answer carries the numbers of its question, not those of who answers.

@@ -10,7 +10,6 @@ use super::*;
 use crate::features::testing::{arrive, depart};
 use crate::quests::tests::{given_tool, HORN, KNIFE};
 use crate::store::{Item, BAG_START};
-use crate::tick::STEPS_PER_SECOND;
 use crate::walk::distance;
 
 const TOOL: u32 = 3950;
@@ -34,20 +33,20 @@ fn skinner(tool: &str, held: &[(u32, u16)]) -> (World, SessionId, u32) {
     (world, s, uid)
 }
 
-fn fill(world: &mut World, uid: u32, held: &[(u32, u16)]) {
+pub(super) fn fill(world: &mut World, uid: u32, held: &[(u32, u16)]) {
     let held = (BAG_START..).zip(held);
     let bag = held.map(|(slot, &(item, count))| Item::new(slot, item, count));
     world.player_mut(uid).unwrap().character.bag = bag.collect();
 }
 
 /// What is in the bag of the character `uid`, and how many of it.
-fn bag(world: &World, uid: u32) -> Vec<(u32, u16)> {
+pub(super) fn bag(world: &World, uid: u32) -> Vec<(u32, u16)> {
     let bag = world.player(uid).unwrap().character.bag.iter();
     bag.map(|item| (item.ref_id, item.count)).collect()
 }
 
 /// What the client of `session` is sent when its character uses the first item in the bag.
-fn uses(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
+pub(super) fn uses(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
     let request = ItemUseRequest::Simple {
         slot: BAG_START,
         type_id: 0x04EC,
@@ -58,7 +57,7 @@ fn uses(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
 }
 
 /// The item is not used, and the client shows `why`.
-fn refused(why: (u16, Vec<u8>)) -> [(u16, Vec<u8>); 2] {
+pub(super) fn refused(why: (u16, Vec<u8>)) -> [(u16, Vec<u8>); 2] {
     let code = ITEM_USE_ERROR_QUEST;
     [why, wire(ItemUseResponse::Error { code })]
 }

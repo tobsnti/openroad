@@ -1,3 +1,3 @@
 //! What the program may use of this feature (ADR 0016).
 
-pub use super::announce;
+pub use super::{announce, have_say};

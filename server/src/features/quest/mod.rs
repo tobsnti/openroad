@@ -1,5 +1,6 @@
 //! Quests: an NPC gives one, and the character hunts or gathers what it asks for, uses
-//! the tools for that, goes to other NPCs, or fights in a world of its own.
+//! the tools for that, catches a monster alive, goes to other NPCs, or fights in a world of
+//! its own.
 //!
 //! Idea: what a quest asks and gives is in the reference data
 //! ([`crate::quests`]), and one set of rules plays all of them. Kept is only
@@ -9,6 +10,7 @@
 //! and what is not has its mark.
 
 mod abandon;
+mod catch;
 mod foe;
 mod gather;
 mod hearts;
@@ -32,6 +34,7 @@ use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
     abandon::register(r);
+    catch::register(r);
     gather::register(r);
     hearts::register(r);
     hunt::register(r);

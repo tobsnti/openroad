@@ -640,10 +640,10 @@ has `0x30CA` for its companions. Only its own client is sent the three:
 ## Quests
 
 Only the two rows of the marks are **capture-verified**. The talk (`0x30D4`), the notice
-(`0x30EC`), the reward (`0x3514`, `0x7515`, `0xB515`), the giving up (`0x70D9`, `0xB0D9`) and the
-gathering (`0x30DA`, `0x70DB`, `0xB0DB`) are as the original client reads and builds them
-[F OpenVSRO, e404152d5]; no frame of them is captured. `0x30D0`, `0x30D2`, `0x30D3`
-and `0x30DF` are not quest opcodes at all.
+(`0x30EC`), the reward (`0x3514`, `0x7515`, `0xB515`), the giving up (`0x70D9`, `0xB0D9`), the
+gathering (`0x30DA`, `0x70DB`, `0xB0DB`) and the catching (`0x30DC`) are as the original client
+reads and builds them [F OpenVSRO, e404152d5]; no frame of them is captured. `0x30D0`, `0x30D2`,
+`0x30D3` and `0x30DF` are not quest opcodes at all.
 
 | opcode | type | dir | status | notes |
 |---|---|---|---|---|
@@ -659,6 +659,7 @@ and `0x30DF` are not quest opcodes at all.
 | `0x70D9` | QuestAbandonRequest | C→S | wired | the player gives up a quest it has taken: `u32` quest |
 | `0xB0D9` | QuestAbandonResponse | S→C | wired | `01` and the `u32` quest, which leaves the journal with the `0x30D5` of kind 4 behind it; or `02` and a `u8`: 5 while the character talks to an NPC. The original client has a text for 4, too: this quest cannot be given up |
 | `0x30DA` | QuestGatheringBegin | S→C | wired | the character gathers something for a quest: `u32` quest, `u8` seconds for the gauge `[F OpenVSRO, e404152d5]` |
+| `0x30DC` | QuestCatchResult | S→C | experimental | what became of a trap that the character threw at a monster: `u32` quest, `u8` 1 when it holds it, 2 when the monster got away. At 1 the original client shows an effect on what is selected; ours does not read it yet `[F OpenVSRO, e404152d5]` |
 | `0x70DB` | QuestGatheringCancelRequest | C→S | wired | the button of that gauge: `u32` quest |
 | `0xB0DB` | QuestGatheringCancelResponse | S→C | wired | `01` and the `u32` quest: it is off; or `02` and a `u8`: 1 for a quest there is not, 2 for one that does not run |
 

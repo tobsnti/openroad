@@ -30,7 +30,7 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::{EditableText, LineHeight, TextCursorStyle};
 use bevy::ui::{InteractionDisabled, UiTargetCamera};
-use bevy::ui_widgets::{Button, TextInput};
+use bevy::ui_widgets::{Activate, Button, TextInput};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
@@ -294,6 +294,13 @@ pub struct BoxButton {
     pub confirms: bool,
 }
 
+/// The answer to a box that only tells something.
+pub fn close_box(activate: On<Activate>, buttons: Query<&BoxButton>, mut commands: Commands) {
+    if let Ok(button) = buttons.get(activate.entity) {
+        commands.entity(button.root).despawn();
+    }
+}
+
 /// Builds the boxes on this plate that have a title and a button or two.
 #[derive(SystemParam)]
 pub struct BoxBuilder<'w, 's> {
@@ -492,7 +499,7 @@ pub fn press(world: &mut World, confirms: bool) {
         .iter(world)
         .find(|(_, button)| button.confirms == confirms)
         .expect("a box is open");
-    world.trigger(bevy::ui_widgets::Activate { entity });
+    world.trigger(Activate { entity });
     world.flush();
 }
 

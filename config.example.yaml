@@ -730,14 +730,14 @@ chat:
   # client has no idle fade (it ships a manual transparency slider), so this
   # is off by default and opt-in as non-original behaviour.
   idle_fade: false
-  # No per-channel colour table exists in the PK2 — the original's values are
-  # compiled into the client — so these are our own defaults, not vanilla.
+  # The defaults are the original's.
   colors:
-    normal: "FFFFFFFF"     # local/All chat (and NPC lines)
-    whisper: "FF00FFFF"
-    party: "FF00FF00"
+    normal: "FFFFFFFF"     # local/All chat
+    npc: "FFDBADF8"        # what an NPC or a monster says
+    whisper: "FF9FFFFE"
+    party: "FF9AFFD0"
     guild: "FFFFB541"
-    gm_notice: "FFFF00FF"  # GM chat, notices, client info lines
+    gm_notice: "FFFFAEC3"  # GM chat, notices, client info lines
     union: "FFC2F573"
     academy: "FF64C7FF"
     global: "FFFFFF00"

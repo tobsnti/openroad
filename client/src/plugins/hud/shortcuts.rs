@@ -57,16 +57,18 @@ fn pressed(presses: &mut MessageReader<KeyActionPressed>, option: u16) -> bool {
 
 /// Flip the window whose key went down. `map_unchanged` lends out each flag
 /// without marking its window changed, so the windows not pressed do not
-/// rebuild.
+/// rebuild. The community window opens on the guild's page.
 pub fn toggle_windows(
     mut presses: MessageReader<KeyActionPressed>,
-    community: ResMut<CommunityState>,
+    mut community: ResMut<CommunityState>,
     guide: ResMut<GameGuideWindowState>,
     academy: ResMut<AcademyWindowState>,
 ) {
     let presses: Vec<u16> = presses.read().map(|press| press.option).collect();
+    if presses.contains(&KEY_COMMUNITY) {
+        community.toggle_guild();
+    }
     for (id, mut open) in [
-        (KEY_COMMUNITY, community.map_unchanged(|w| &mut w.open)),
         (KEY_HELP, guide.map_unchanged(|w| &mut w.open)),
         (KEY_ACADEMY, academy.map_unchanged(|w| &mut w.open)),
     ] {

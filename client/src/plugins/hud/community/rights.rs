@@ -6,15 +6,14 @@
 //! [`GuildPane::Rights`]: "Confirm" sends the members whose rights are others now, in
 //! one packet, and both buttons close the table [F OpenVSRO, e404152d5].
 //!
-//! **Two stated deviations (ADR 0009).** The list scrolls by the mouse wheel and draws
-//! no scroll bar. And no tooltip counts who speaks to the union: a box that would be one
-//! too many stays empty.
+//! **Stated deviation (ADR 0009).** No tooltip counts who speaks to the union: a box that
+//! would be one too many stays empty.
 
 use std::collections::BTreeMap;
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::{Overflow, ScrollPosition};
+use bevy::ui::ScrollPosition;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::guild::{GuildMember, GuildPermissions};
@@ -23,8 +22,8 @@ use crate::assets::resinfo::interface_text::InterfaceTextAsset;
 use crate::assets::FontAssets;
 use crate::plugins::hud::community::guild::GuildPane;
 use crate::plugins::hud::community::members::PAGE_FILE;
-use crate::plugins::hud::community::page::{race_mark, scroll_by_wheel, spawn_row, spawn_tree};
-use crate::plugins::hud::layout::{control, control_rect, section_with, HudLayouts};
+use crate::plugins::hud::community::page::{race_mark, spawn_row, spawn_tree, spawn_tree_list};
+use crate::plugins::hud::layout::{section_with, HudLayouts};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::net::guild::{GuildAction, GuildRoster};
@@ -36,9 +35,7 @@ pub(super) const ROW_FILE: &str = "ifguildgrantpowerslot.txt";
 
 /// The place of the table in the tree of the page.
 const TABLE: &str = "GDR_GUILD_GRANT_POWER";
-/// What scrolls, and how wide its rows are: the tree leaves the scroll bar a gutter.
 const LIST: &str = "GDR_GUILD_GRANT_POWER_SCROLLMGR";
-const ROWS: &str = "GDR_GUILD_GRANT_POWER_HOLD_STA";
 
 /// The tree has the word for a name over the right to speak to the union.
 const UNION_HEAD: i32 = 14;
@@ -139,10 +136,7 @@ pub fn update_guild_rights(
     else {
         return;
     };
-    let (Some(back), Some(section)) = (
-        section_with(page_tree, TABLE),
-        section_with(table_tree, LIST),
-    ) else {
+    let Some(back) = section_with(page_tree, TABLE) else {
         return;
     };
 
@@ -187,14 +181,11 @@ pub fn update_guild_rights(
         }
     }
 
-    let list = parts.by_name[LIST];
-    commands
-        .entity(list)
-        .insert((RightsList, scrolled, Pickable::default()))
-        .observe(scroll_by_wheel)
-        .entry::<Node>()
-        .and_modify(|mut node| node.overflow = Overflow::scroll_y());
-    let width = control(section, ROWS).map_or(0.0, |rows| control_rect(rows).2);
+    let list = spawn_tree_list(&mut commands, &asset_server, (table_tree, LIST), place, s);
+    let Some((list, width)) = list else {
+        return;
+    };
+    commands.entity(list).insert((RightsList, scrolled));
     let mut members = roster.members();
     members.retain(|member| !member.is_master());
     members.sort_by(|one, other| one.name.cmp(&other.name));
@@ -299,7 +290,7 @@ mod test {
         let mut app = hud_app();
         plant_tree(&mut app, PAGE_FILE, &[(TABLE, 150)]);
         let buttons = BUTTONS.map(|(id, _)| ("BUTTON", id));
-        let parts: Vec<_> = buttons.into_iter().chain([(LIST, 6), (ROWS, 8)]).collect();
+        let parts: Vec<_> = buttons.into_iter().chain([(LIST, 6)]).collect();
         plant_tree(&mut app, TABLE_FILE, &parts);
         plant_tree(&mut app, ROW_FILE, &BOXES.map(|(id, _)| ("BOX", id)));
         let world = app.world_mut();

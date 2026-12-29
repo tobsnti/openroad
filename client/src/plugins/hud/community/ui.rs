@@ -28,6 +28,7 @@ use crate::plugins::hud::community::guild::spawn_guild_page;
 use crate::plugins::hud::community::letter::spawn_letter_page;
 use crate::plugins::hud::community::letter_guild;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState};
+use crate::plugins::hud::community::page::tip;
 use crate::plugins::hud::community::{
     blocking, combat, hostile, members, relations, rights, union,
 };
@@ -50,15 +51,39 @@ const CONTENT_H: f32 = WINDOW_SIZE.1
 /// The rect all six page controls share (`ifcommunity.txt`), window space.
 const PAGE_RECT_WINDOW: (f32, f32, f32, f32) = (13.0, 61.0, 451.0, 320.0);
 
-/// The tabs: page and art. The art is that of `guild.2dt` 72 to 74 and of
-/// `cumunity_friend.2dt` 72 and 74.
-const TABS: [(CommunityPage, &str); 6] = [
-    (CommunityPage::Guild, "gil_info_tab"),
-    (CommunityPage::GuildRelations, "gil_relationship_tab"),
-    (CommunityPage::WarState, "gil_war_tab"),
-    (CommunityPage::Friend, "gil_friend_tab"),
-    (CommunityPage::Letter, "gil_note_tab"),
-    (CommunityPage::Blocking, "gil_cut_tab"),
+/// The tabs: page, art and tooltip. Three are those of `guild.2dt` (72 to 74), and
+/// three those of `cumunity_friend.2dt`.
+const TABS: [(CommunityPage, &str, (&str, &str)); 6] = [
+    (
+        CommunityPage::Guild,
+        "gil_info_tab",
+        ("UIIT_STT_GUILD_INFO", "Guild info"),
+    ),
+    (
+        CommunityPage::GuildRelations,
+        "gil_relationship_tab",
+        ("UIIT_CTL_GUILD_RESPECT", "Guild rel."),
+    ),
+    (
+        CommunityPage::WarState,
+        "gil_war_tab",
+        ("UIIT_CTL_WARSIT_WARSITUATION", "Combat"),
+    ),
+    (
+        CommunityPage::Friend,
+        "gil_friend_tab",
+        ("UIIT_CTL_FRIEND", "Friend"),
+    ),
+    (
+        CommunityPage::Blocking,
+        "gil_cut_tab",
+        ("UIIT_STT_BLOCKMAN_BLOCK", "Block"),
+    ),
+    (
+        CommunityPage::Letter,
+        "gil_note_tab",
+        ("UIIT_CTL_LETTER", "Msg box"),
+    ),
 ];
 
 /// Where tab number `index` stands. In both files the tabs are 77 apart and stand 22 above the
@@ -172,11 +197,12 @@ pub fn spawn_community_window(
 
     commands.entity(window.content).with_children(|content| {
         // Before the pages, whose frame covers the foot of the strip.
-        for (index, (page, art)) in TABS.into_iter().enumerate() {
+        for (index, (page, art, about)) in TABS.into_iter().enumerate() {
             content
                 .spawn((
                     CommunityTab { page, art },
                     Button,
+                    tip(ui_strings, about),
                     abs_node(in_content(tab_rect(index)), s),
                     ImageNode {
                         image: tab_art(&asset_server, art, state.page == page),

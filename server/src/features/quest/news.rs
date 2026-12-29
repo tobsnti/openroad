@@ -66,9 +66,9 @@ pub(super) fn news(quest: &Quest, times: u32, before: &[u32], after: &[u32]) -> 
 }
 
 /// What the client is told when the character, which finished `quest` `times` before, has
-/// `minutes` left for it, less than an hour.
-pub(super) fn time_left(quest: &Quest, times: u32, minutes: u32) -> Packet {
-    let packed = minutes << 20;
+/// `minutes` left for it, less than an hour, or has no such limit any more.
+pub(super) fn time_left(quest: &Quest, times: u32, minutes: Option<u32>) -> Packet {
+    let packed = minutes.map_or(u32::MAX, |minutes| minutes << 20);
     let time = ActiveQuest {
         time_remain: Some(ServerTime { packed }),
         ..Default::default()
