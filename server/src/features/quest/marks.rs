@@ -120,7 +120,7 @@ fn kind(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option<u8> {
         // Whoever comes back alone from a quest that is no hunt is done with it.
         Matter::Alone if !quest.is_hunt() => QUEST_MARK_COMPLETE,
         Matter::Visit { .. } => QUEST_MARK_NEW,
-        Matter::Running | Matter::Visited(_) => QUEST_MARK_OPEN,
+        Matter::Running | Matter::Refill(_) | Matter::Visited(_) => QUEST_MARK_OPEN,
         Matter::Offer { .. } | Matter::Alone if level < quest.level => QUEST_MARK_HARD,
         Matter::Offer { .. } | Matter::Alone if level > quest.level + EASY => return None,
         Matter::Offer { .. } | Matter::Alone => QUEST_MARK_NEW,

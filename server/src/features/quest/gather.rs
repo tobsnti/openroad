@@ -26,7 +26,7 @@ const CHANCE: u8 = 50;
 
 /// What the monsters of the model `monster` drop for the `goal`, if they do, and how many
 /// of 100. Those that a tool calls have what there is with it.
-fn drop(goal: &Goal, monster: u32) -> Option<(u32, u8)> {
+fn dropped(goal: &Goal, monster: u32) -> Option<(u32, u8)> {
     match &goal.task {
         Task::Gather { monsters, item } => monsters.contains(&monster).then_some((*item, CHANCE)),
         Task::Tool(tool) if tool.monsters.contains(&monster) => Some((tool.item, CHANCE)),
@@ -47,10 +47,12 @@ fn drops(world: &mut World, killer: u32, monster: u32) -> Vec<(u32, Item)> {
     };
     let monster = monster.ref_id;
     let mut drops = Vec::new();
-    for (quest, hunters) in turns::in_turn(world, killer, |goal| drop(goal, monster).is_some()) {
+    for (quest, hunters) in turns::in_turn(world, killer, |goal| dropped(goal, monster).is_some()) {
         let uid = hunters[0];
         let goals = open(world, uid).filter(|(open, _)| open.id == quest);
-        let mut items: Vec<_> = goals.filter_map(|(_, goal)| drop(goal, monster)).collect();
+        let mut items: Vec<_> = goals
+            .filter_map(|(_, goal)| dropped(goal, monster))
+            .collect();
         items.retain(|(_, chance)| world.chance().u8(..100) < *chance);
         if !items.is_empty() {
             turns::had_turn(world, quest, uid);
