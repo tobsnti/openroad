@@ -49,8 +49,8 @@ use crate::plugins::cursor::interactions::GameCursorTarget;
 use crate::plugins::dungeon::spawn::{begin_enter_dungeon, PendingArrivalSnap};
 use crate::plugins::dungeon::{ActiveDungeon, EnterDungeon, LeaveDungeon};
 use crate::plugins::dynamic_resource_loader::{
-    hang_item, AttachmentRareAura, AttachmentShine, MirroredResource, PreferredAnimationGroup,
-    UnloadedResource,
+    hang_item, load_creature, AttachmentRareAura, AttachmentShine, MirroredResource,
+    PreferredAnimationGroup, UnloadedResource,
 };
 use crate::plugins::effects::{rare, EffectCommandsExt};
 use crate::plugins::environment::TimeOfDay;
@@ -1879,7 +1879,7 @@ fn spawn_remote_entity(
             }
             let body = dress.as_ref().map_or(row, |dress| dress.body);
             if let Some(path) = char_data.model_path(body) {
-                cmd.insert(UnloadedResource(asset_server.load(path)));
+                load_creature(&mut cmd, asset_server, path);
             }
             // Buffs the entity already carries when it comes into view. The
             // spawn record has always parsed them (`net/reader.rs`'s
