@@ -1711,13 +1711,13 @@ const GUILD: &[ErrorRow] = &[
         fallback: "Cannot promote the guild anymore",
     },
     ErrorRow {
-        code: 0x4C22,
+        code: GUILD_NO_NOTICE_TITLE,
         shown: Shown::Line,
         key: "UIIT_MSG_GUILDERR_INVALID_MASTER_COMMENT_TITLE",
         fallback: "The title has no entry.",
     },
     ErrorRow {
-        code: 0x4C23,
+        code: GUILD_NO_NOTICE_TEXT,
         shown: Shown::Line,
         key: "UIIT_MSG_GUILDERR_INVALID_MASTER_COMMENT",
         fallback: "The title has no entry.",
@@ -2008,9 +2008,13 @@ pub const GUILD_NAME_LENGTH: u16 = 0x4C18;
 pub const GUILD_NAME_NOT_ALLOWED: u16 = 0x4C19;
 pub const GUILD_NOT_PERMITTED: u16 = 0x4C1E;
 pub const GUILD_HIGHEST_LEVEL: u16 = 0x4C21;
+pub const GUILD_NO_NOTICE_TITLE: u16 = 0x4C22;
+pub const GUILD_NO_NOTICE_TEXT: u16 = 0x4C23;
 /// The master that declares a war has not the gold it wants to lay down, which a
 /// box tells it in two lines (`net::guild::war`).
 pub const GUILD_NO_STAKE: u16 = 0x4C43;
+/// The notice of an academy has no title or no text.
+pub const ACADEMY_NO_NOTICE: u16 = 0x6817;
 /// A nickname has more than 12 letters, or some that no name may have.
 pub const GUILD_NICKNAME_NOT_ALLOWED: u16 = 0x4C4D;
 /// A guild below level 4 gives its mercenaries no abilities.
@@ -2505,7 +2509,7 @@ const ACADEMY: &[ErrorRow] = &[
         fallback: "Requested operation has failed.",
     },
     ErrorRow {
-        code: 0x6817,
+        code: ACADEMY_NO_NOTICE,
         shown: Shown::Line,
         key: "UIIT_MSG_GUILD_COMMON_NOTEXIST",
         fallback: "You have no notes.",
