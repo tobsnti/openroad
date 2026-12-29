@@ -1,0 +1,209 @@
+//! Values of `config.yaml` that a row of the options window steps for the player.
+//!
+//! Idea: `config.yaml` is the author's file and nothing writes it back; the
+//! player's own file is `user_settings.yaml` ([`GameOptions`]). A row that steps
+//! a config value therefore keeps the player's *choice* in the options, and
+//! [`apply_extras`] lays it over [`ClientConfig`] the way `settings::live`
+//! describes an `apply_*` system: in `PreUpdate`, on every change of the
+//! options, so also on the first frame. No choice leaves the file's own value;
+//! a choice taken back (Cancel, Default) puts that value back.
+//!
+//! The choice is saved under the value's path in `config.yaml`, in the map
+//! `extras` at the top of `user_settings.yaml`: rows of any tab may step a value,
+//! so it belongs to no tab's group. A key this build does not know, from a build
+//! with more rows, is ignored rather than refused.
+
+use std::collections::BTreeMap;
+
+use bevy::prelude::*;
+
+use crate::plugins::config::ClientConfig;
+
+use super::options::GameOptions;
+
+/// One `config.yaml` value the options window may step.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Extra {
+    /// `hud.low_vitals_caution_percent`: the share of HP or MP at or below which
+    /// the mini-info and the party list warn; 0 is off. The original's own
+    /// level is not in its data, so the player picks one and no step is the
+    /// game's.
+    CautionPercent,
+}
+
+impl Extra {
+    pub const ALL: [Extra; 1] = [Extra::CautionPercent];
+
+    /// The value's path in `config.yaml`, which is also its key in the saved file.
+    pub fn key(self) -> &'static str {
+        match self {
+            Extra::CautionPercent => "hud.low_vitals_caution_percent",
+        }
+    }
+
+    /// What a click steps through, in order. Tens up to half: above half the
+    /// warning would light most of the time.
+    pub fn steps(self) -> &'static [f32] {
+        match self {
+            Extra::CautionPercent => &[0.0, 10.0, 20.0, 30.0, 40.0, 50.0],
+        }
+    }
+
+    /// What the row writes after the number.
+    pub fn unit(self) -> &'static str {
+        match self {
+            Extra::CautionPercent => "%",
+        }
+    }
+
+    /// The value in effect.
+    pub fn get(self, config: &ClientConfig) -> f32 {
+        match self {
+            Extra::CautionPercent => f32::from(config.hud.low_vitals_caution_percent),
+        }
+    }
+
+    fn set(self, config: &mut ClientConfig, value: f32) {
+        match self {
+            Extra::CautionPercent => config.hud.low_vitals_caution_percent = value as u8,
+        }
+    }
+
+    fn choice(self, options: &GameOptions) -> Option<f32> {
+        options.extras.get(self.key()).copied()
+    }
+
+    /// The step after `value`: the next larger one, and the first after the
+    /// last. A value between two steps (`config.yaml` takes any) goes up to the
+    /// step above it.
+    pub fn next(self, value: f32) -> f32 {
+        let steps = self.steps();
+        steps
+            .iter()
+            .copied()
+            .find(|step| *step > value)
+            .unwrap_or(steps[0])
+    }
+
+    /// A click on the row: save the next step, counted from the value in effect.
+    pub fn step(self, options: &mut GameOptions, config: &ClientConfig) {
+        let next = self.next(self.get(config));
+        options.extras.insert(self.key().to_string(), next);
+    }
+}
+
+/// Lays the saved choices over `config`. `file` remembers what `config.yaml`
+/// said before the first choice, for the day the choice is taken back.
+pub fn apply_extras(
+    options: Res<GameOptions>,
+    mut config: ResMut<ClientConfig>,
+    mut file: Local<BTreeMap<&'static str, f32>>,
+) {
+    for extra in Extra::ALL {
+        let wanted = match extra.choice(&options) {
+            Some(choice) => {
+                file.entry(extra.key())
+                    .or_insert_with(|| extra.get(&config));
+                choice
+            }
+            None => match file.remove(extra.key()) {
+                Some(from_file) => from_file,
+                None => continue,
+            },
+        };
+        // read first: a write through `ResMut` marks the config changed, and
+        // every change of it re-runs the config's apply systems
+        if extra.get(&config) != wanted {
+            extra.set(&mut config, wanted);
+        }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    /// `config.example.yaml` through the loader `main()` uses: `ClientConfig` has
+    /// no `Default`, and the example is the only config whose values are reviewed.
+    fn test_config() -> ClientConfig {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../config.example.yaml")
+            .with_extension("");
+        ClientConfig::from_file(path.to_str().expect("the example path is utf-8"))
+            .expect("config.example.yaml matches ClientConfig")
+    }
+
+    fn percent(app: &App) -> u8 {
+        app.world()
+            .resource::<ClientConfig>()
+            .hud
+            .low_vitals_caution_percent
+    }
+
+    /// A click goes to the next larger step and wraps to off after the last; a
+    /// value the file has between two steps is not skipped.
+    #[test]
+    fn a_click_goes_up_one_step_and_wraps_to_off() {
+        let extra = Extra::CautionPercent;
+        for pair in extra.steps().windows(2) {
+            assert_eq!(extra.next(pair[0]), pair[1]);
+        }
+        assert_eq!(extra.next(50.0), 0.0);
+        assert_eq!(extra.next(25.0), 30.0);
+        assert_eq!(extra.next(70.0), 0.0);
+    }
+
+    /// The click counts from what is in effect, `config.yaml`'s value included,
+    /// and saves the step as the player's choice.
+    #[test]
+    fn a_click_saves_the_step_after_the_value_in_effect() {
+        let mut config = test_config();
+        config.hud.low_vitals_caution_percent = 25;
+        let mut options = GameOptions::default();
+        Extra::CautionPercent.step(&mut options, &config);
+        assert_eq!(options.extras.get(Extra::CautionPercent.key()), Some(&30.0));
+    }
+
+    /// The choice goes over the file's value on the first frame and stays;
+    /// taken back, the file's value returns.
+    #[test]
+    fn a_choice_outranks_the_file_and_taking_it_back_restores_the_file() {
+        let mut config = test_config();
+        config.hud.low_vitals_caution_percent = 25;
+        let mut app = App::new();
+        app.insert_resource(GameOptions::default())
+            .insert_resource(config)
+            .add_systems(Update, apply_extras);
+        app.update();
+        assert_eq!(percent(&app), 25, "no choice leaves the file alone");
+
+        app.world_mut()
+            .resource_mut::<GameOptions>()
+            .extras
+            .insert(Extra::CautionPercent.key().to_string(), 40.0);
+        app.update();
+        assert_eq!(percent(&app), 40);
+
+        app.world_mut().resource_mut::<GameOptions>().extras.clear();
+        app.update();
+        assert_eq!(percent(&app), 25, "Cancel and Default give the file back");
+    }
+
+    /// The choice survives the round trip through `user_settings.yaml`, and a
+    /// file written before the field existed still reads.
+    #[test]
+    fn the_choice_is_saved_and_an_older_file_still_reads() {
+        let mut options = GameOptions::default();
+        options
+            .extras
+            .insert(Extra::CautionPercent.key().to_string(), 10.0);
+        let yaml = serde_yaml::to_string(&options).expect("the options serialize");
+        assert!(yaml.contains("\nextras:\n"), "at the top, not under a tab");
+        let back: GameOptions = serde_yaml::from_str(&yaml).expect("and read back");
+        assert_eq!(back.extras, options.extras);
+
+        let older: GameOptions =
+            serde_yaml::from_str("gameplay:\n  toggles: {}\n").expect("an older file reads");
+        assert!(older.extras.is_empty());
+    }
+}

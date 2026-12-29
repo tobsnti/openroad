@@ -29,13 +29,14 @@ use crate::plugins::options_beginner_mark::{
     default_beginner_mark, refresh_beginner_mark, save_beginner_mark,
 };
 use crate::plugins::options_camera::{refresh_sight_radios, spawn_camera_pane};
-use crate::plugins::options_game::{refresh_game_toggles, spawn_game_pane};
+use crate::plugins::options_game::{refresh_game_extras, refresh_game_toggles, spawn_game_pane};
 use crate::plugins::options_input_tab::{build_input_pane, reset_all_bindings};
 use crate::plugins::options_video::{
     apply_bloom_option, apply_brightness_option, apply_config_rows, apply_profile_tab,
     refresh_config_rows, refresh_extra_rows, refresh_row_values, spawn_video_pane, VideoPane,
 };
 use crate::plugins::settings::edit_session::OptionsEditSession;
+use crate::plugins::settings::extras::apply_extras;
 use crate::plugins::settings::options::{
     AudioOptions, CameraOptions, GameOptions, GameplayOptions, VideoOptions,
 };
@@ -180,7 +181,10 @@ impl OptionsTab {
                 };
             }
             OptionsTab::Audio => options.audio = AudioOptions::default(),
-            OptionsTab::Game => options.gameplay = GameplayOptions::default(),
+            OptionsTab::Game => {
+                options.gameplay = GameplayOptions::default();
+                crate::plugins::options_game::reset_extras(options);
+            }
             // The keymap default is per-action (`reset_key` falls back to the
             // shipped binding), not an empty map, so it keeps its own reset.
             // `mouse_shortcut_swapped` (id 3101) is part of the same tab.
@@ -238,6 +242,7 @@ impl Plugin for OptionsWindowPlugin {
                 refresh_row_values,
                 refresh_extra_rows,
                 refresh_config_rows,
+                refresh_game_extras,
                 refresh_game_toggles,
                 refresh_beginner_mark,
                 refresh_sight_radios,
@@ -265,7 +270,8 @@ impl Plugin for OptionsWindowPlugin {
         // saved config-backed rows outrank config.yaml from the first frame
         .add_systems(
             PreUpdate,
-            apply_config_rows.run_if(crate::plugins::settings::live::options_changed),
+            (apply_config_rows, apply_extras)
+                .run_if(crate::plugins::settings::live::options_changed),
         );
     }
 }
@@ -625,6 +631,7 @@ fn on_close(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::settings::extras::Extra;
 
     /// The title and the footer take their size from the two blocks this file
     /// already transcribes: `GDR_OPTION:CIFOption` and
@@ -699,6 +706,9 @@ mod test {
         edited.video.graphic1.brightness = 4;
         edited.audio.bgm_volume = 99;
         edited.gameplay.toggles.insert(2001, false);
+        edited
+            .extras
+            .insert(Extra::CautionPercent.key().to_string(), 30.0);
         edited.keymap.mouse_shortcut_swapped = true;
         edited.camera.sight = crate::plugins::settings::options::SightMode::Quarter;
 
@@ -714,6 +724,9 @@ mod test {
                 tab == OptionsTab::Game,
                 "{tab:?}"
             );
+            // the Warning rows are on the Game tab, and keep their choice in
+            // `extras`, outside the group Default replaces
+            assert_eq!(opts.extras == d.extras, tab == OptionsTab::Game, "{tab:?}");
             assert_eq!(opts.keymap == d.keymap, tab == OptionsTab::Input, "{tab:?}");
             assert_eq!(
                 opts.camera == d.camera,
