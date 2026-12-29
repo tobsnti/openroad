@@ -284,8 +284,9 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
                settable: `video.preset_override` in user_settings.yaml, read \
                by main before ClientConfig::load so the chosen layer goes \
                under config.yaml — restart-only by construction, and the row \
-               says so. Brightness is the one control in the pane with no \
-               feature behind it, and it says so there",
+               says so. Brightness is not in the config: the step of the \
+               profile is laid over the exposure of the world cameras every \
+               frame (options_video::apply_brightness_option)",
     },
     SettingsGroup {
         field: "hud",
