@@ -848,6 +848,12 @@ const FORTRESS: &[ErrorRow] = &[
         key: "UIIT_MSG_FORT_MANAGER_TAX_ERROR_03",
         fallback: "You are not allowed to change the tax rate to an identical rate.",
     },
+    ErrorRow {
+        code: 0x2813,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_OFFICIAL_FORTWAR_APPLY_ERROR_01",
+        fallback: "There is no data of application for fortress war.",
+    },
 ];
 
 /// Category 31 — the way back to the fortress that the guild holds, refused by 0xB05D. The
