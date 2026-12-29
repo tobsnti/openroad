@@ -12,9 +12,11 @@
 //! The original keeps a trade byte per player. Here it follows from the stalls
 //! ([`occupation`]), so it cannot go stale.
 
+mod decoration;
 mod network;
 mod owner;
 mod state;
+mod tables;
 #[cfg(test)]
 mod tests;
 mod visitor;
@@ -34,6 +36,7 @@ use state::{Stall, Stalls};
 
 pub(crate) fn register(r: &mut Registrar) {
     r.state::<Stalls>();
+    decoration::register(r);
     r.dimension("occupation", occupation);
     r.look(look);
     r.on_leave(gone);
@@ -57,11 +60,6 @@ const OWNER_DIED: u16 = 0x3C0E;
 /// The owner logs out, or leaves the world or the place.
 const OWNER_LEFT: u16 = 0x3C15;
 
-/// The item whose model stands for the stall; 0 is the model of the owner's
-/// race. The original takes another from an item the owner used, which this
-/// server does not have.
-const DECORATION: u32 = 0;
-
 /// The original's trade byte: 4 for who has a stall, 2 for who is at one.
 fn occupation(world: &World, uid: u32) -> u8 {
     let stalls = world.state::<Stalls>();
@@ -80,7 +78,7 @@ fn look(world: &World, uid: u32, shown: &mut SpawnedEntity) {
         return;
     };
     if let SpawnKind::Player { stall, .. } = &mut shown.kind {
-        *stall = Some((mine.title().to_owned(), DECORATION));
+        *stall = Some((mine.title().to_owned(), decoration::of(world, uid)));
     }
 }
 

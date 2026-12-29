@@ -21,6 +21,7 @@
 //! What the owner asks for elsewhere is answered here too: the stock (`stock.rs`),
 //! the title and the greeting (`wording.rs`).
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
 
@@ -31,7 +32,10 @@ use packets::agent::stall::{
 use packets::agent::stall_network::stall_network_entry;
 
 use crate::net::out::NetOut;
+use crate::plugins::capes::OutfitChange;
 use crate::plugins::error_text::Refusal;
+use crate::plugins::foes::WornSuit;
+use crate::plugins::hud::alchemy::model::AlchemyState;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::stall::model::{StallRow, StallState, StallTradingState};
 use crate::plugins::hud::stall::net::{report_refusal, rows_to_slots};
@@ -70,6 +74,40 @@ pub fn default_stall_title(template: &str, owner_name: &str) -> String {
     template.replacen("%s", owner_name, 1)
 }
 
+/// The codes of what the client knows keeps the player from a stall, in the order in which the
+/// original asks for them before it asks for a title [F OpenVSRO, e404152d5: `CGInterface`]:
+/// the suit of a job, the box of alchemy, the change of what it wears.
+const IN_A_SUIT: u16 = 0x3C3B;
+const ALCHEMY_OPEN: u16 = 0x5416;
+const CHANGING: u16 = 0x1834;
+
+/// What the client knows that keeps the player from a stall, which it asks before it asks for
+/// a title; the server refuses the first alone.
+#[derive(SystemParam)]
+pub struct MayOpen<'w, 's> {
+    player: Query<'w, 's, (Has<WornSuit>, Has<OutfitChange>), With<Player>>,
+    alchemy: Res<'w, AlchemyState>,
+    refusals: MessageWriter<'w, Refusal>,
+}
+
+impl MayOpen<'_, '_> {
+    /// Whether the player may be asked for a title; if it may not, it is told why.
+    fn ask(&mut self) -> bool {
+        let (suit, changes) = self.player.single().unwrap_or_default();
+        let refused = if suit {
+            Refusal::Stall(IN_A_SUIT)
+        } else if self.alchemy.open {
+            Refusal::Stall(ALCHEMY_OPEN)
+        } else if changes {
+            Refusal::ItemOperation(CHANGING)
+        } else {
+            return true;
+        };
+        self.refusals.write(refused);
+        false
+    }
+}
+
 /// `0x70B1` — open a stall under this title. Without one, ask for it first; the
 /// answer comes back here (`wording.rs`).
 pub fn on_open_stall_command(
@@ -79,11 +117,15 @@ pub fn on_open_stall_command(
     mut requested: ResMut<RequestedStallTitle>,
     mut wording: ResMut<StallWording>,
     mut toasts: MessageWriter<ShowToast>,
+    mut may: MayOpen,
 ) {
     for command in reader.read() {
         if state.owner {
             warn!("stall: /Stall while a stall is already open — ignored");
             toasts.write(ShowToast::new(ToastKind::Warning, "Stall: already open"));
+            continue;
+        }
+        if !may.ask() {
             continue;
         }
         let Some(title) = command.title.clone() else {
@@ -336,6 +378,7 @@ mod test {
     use crate::plugins::error_text::refusals_told;
     use crate::plugins::hud::stall::model::test_row;
     use bytes::Bytes;
+    use packets::agent::job::Job;
 
     fn owned_stall() -> StallState {
         StallState {
@@ -356,6 +399,49 @@ mod test {
         );
         // a template without the placeholder is used as-is, never appended to
         assert_eq!(default_stall_title("My stall", "Foo"), "My stall");
+    }
+
+    /// What the client knows keeps the player from a stall is told before it is asked for a
+    /// title, the first of what the original asks for: a job suit, the box of alchemy, a change of
+    /// what it wears.
+    #[test]
+    fn a_stall_that_cannot_open_is_refused_before_it_asks_for_a_title() {
+        let cases = [
+            (false, false, false, None),
+            (true, true, true, Some(Refusal::Stall(0x3C3B))),
+            (false, true, true, Some(Refusal::Stall(0x5416))),
+            (false, false, true, Some(Refusal::ItemOperation(0x1834))),
+        ];
+        for (suit, alchemy, changing, told) in cases {
+            let (connection, _peer) = SilkroadConnection::loopback();
+            let mut app = App::new();
+            app.init_resource::<StallState>()
+                .init_resource::<RequestedStallTitle>()
+                .init_resource::<StallWording>()
+                .init_resource::<AlchemyState>()
+                .add_message::<OpenStallCommand>()
+                .add_message::<Refusal>()
+                .add_message::<ShowToast>()
+                .add_systems(Update, on_open_stall_command);
+            app.world_mut().resource_mut::<AlchemyState>().open = alchemy;
+            let agent = app.world_mut().spawn((connection, AgentConnection)).id();
+            let mut player = app.world_mut().spawn(Player);
+            if suit {
+                player.insert(WornSuit(Job::Trader));
+            }
+            if changing {
+                player.insert(OutfitChange::new(5, None));
+            }
+            let title = Some("Shop".to_owned());
+            app.world_mut().write_message(OpenStallCommand { title });
+
+            app.update();
+
+            let connection = app.world().get::<SilkroadConnection>(agent).unwrap();
+            let opens = told.is_none().then(|| (0x70B1, b"\x04\0Shop".to_vec()));
+            assert_eq!(connection.queued(), Vec::from_iter(opens), "{told:?}");
+            assert_eq!(refusals_told(&mut app), Vec::from_iter(told), "{told:?}");
+        }
     }
 
     /// The stall is ours with the ack, under the title we asked for, and its

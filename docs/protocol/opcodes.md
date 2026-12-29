@@ -300,7 +300,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
-| `0x7005` | LogoutRequest | C→S | wired |  |
+| `0x7005` | LogoutRequest | C→S | wired | Refused with `0x0801` in a fight as a murderer, in a cape or in the suit of a job, and with `0x0802` while a return scroll works. Who loses its connection in the game stands there for 5 beats, for 20 in such a fight as a murderer or in a suit, and for 60 with trade goods [F OpenVSRO, e404152d5]. |
 | `0xB005` | LogoutResponse | S→C | wired |  |
 | `0x7006` | LogoutCancelRequest | C→S | wired |  |
 | `0xB006` | LogoutCancelResponse | S→C | wired |  |
@@ -310,7 +310,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
-| `0x7025` | ChatRequest | C→S | wired | channel and a running index; a whisper (type 2) names its receiver before the text. Types 1 and 3 are the same request: the account says which of them the answer and the line are, 3 for a game master's [F OpenVSRO, e404152d5] [V capture, peer vSRO: 3 of 3] |
+| `0x7025` | ChatRequest | C→S | wired | channel and a running index; a whisper (type 2) names its receiver before the text. Types 1 and 3 are the same request: the account says which of them the answer and the line are, 3 for a game master's [F OpenVSRO, e404152d5] [V capture, peer vSRO: 3 of 3]. A line to the union (type 11) starts with `-<guild>): `, written by the client of the speaker [F OpenVSRO, e404152d5] |
 | `0xB025` | ChatResponse | S→C | wired | the refusals [F OpenVSRO, e404152d5]: 3 no character of that very name is in the game, `0x2007` an empty whisper, `0x2008` a notice (type 7) of who is no game master, 5 no stall, `0x200A` no party, `0x200B` no guild, `0x200C` the guild is in no union, `0x200D` silenced (`0x302D`), `0x200E` no right to talk to the union |
 | `0x3026` | ChatUpdate | S→C | wired |  |
 | `0x302D` | ChatRestriction | S→C | wired | `{10}` in place of the `0xB025` for the fourth line within 4 s or the sixth within 10 s in the local channel; nothing more is heard there for these 10 s [F OpenVSRO, e404152d5]. In no capture |
@@ -470,6 +470,9 @@ CRT's `_localtime32_s`.
 | `0xB103` | GuildMasterTransferAck | S→C | wired | shared ack form; carries no successor id |
 | `0xB256` | GuildNicknameAck | S→C | wired | on success the guild, the member and the nickname |
 | `0x3256` | GuildNicknameUpdate | S→C | wired | `u32 guild_id`, the member's name, the nickname; the guild hears it and who sees the member |
+| `0x3257` | CrestUpdate | S→C | wired | the crest of a guild (kind 1: number, name, revision) or a union (kind 2: number, `u8` count, the names of its guilds, revision) has changed; revision 0 is no crest. **Kinds 3 and 4 are ours**: number and the picture, 256 places in the palette of Windows, which the original gets by FTP; its client passes over them |
+| `0x7259` | GuildMercenaryAbilityRequest | C→S | wired | `{u32 npc, u8 ability}`. The master gives all mercenaries of the guild one ability more, of two at most: 1 defence, 2 attack, 4 hit and parry, 8 HP; 0 takes all away `[V original builder]` |
+| `0xB259` | GuildMercenaryAbilityAck | S→C | wired | on success a `u8` of bits that come on top, 0 for none any more `[V original handler]`. The original's server sends it only to refuse; what the mercenaries have now stands in a `0x38F5` for the whole guild `[F OpenVSRO, e404152d5]` |
 | `0xB105` | GuildElectionStartAck | S→C | wired | shared ack form; `0x4C33` = "not vote time" |
 | `0xB106` | GuildElectionRoster | S→C | experimental | `u32 election_id`, `u32` milliseconds left, then per candidate `u32 member_id`, `u8 votes` |
 | `0xB107` | GuildElectionVoteAck | S→C | wired | shared ack form (error category `0x15`); only a refusal is sent |
@@ -636,9 +639,9 @@ has `0x30CA` for its companions. Only its own client is sent the three:
 ## Quests
 
 Only the two rows of the marks are **capture-verified**. The talk (`0x30D4`), the notice
-(`0x30EC`), the reward (`0x3514`, `0x7515`, `0xB515`) and the giving up (`0x70D9`, `0xB0D9`) are
-as the original client reads and builds them [F OpenVSRO, e404152d5]; no frame of them is
-captured. `0x30D0`, `0x30D2`, `0x30D3`
+(`0x30EC`), the reward (`0x3514`, `0x7515`, `0xB515`), the giving up (`0x70D9`, `0xB0D9`) and the
+gathering (`0x30DA`, `0x70DB`, `0xB0DB`) are as the original client reads and builds them
+[F OpenVSRO, e404152d5]; no frame of them is captured. `0x30D0`, `0x30D2`, `0x30D3`
 and `0x30DF` are not quest opcodes at all.
 
 | opcode | type | dir | status | notes |
@@ -654,6 +657,9 @@ and `0x30DF` are not quest opcodes at all.
 | `0xB515` | QuestRewardResponse | S→C | wired | `01`, or `02` and a `u8`: 1 for a quest there is not, 2 for a wrong number of items, the only one the original client shows |
 | `0x70D9` | QuestAbandonRequest | C→S | wired | the player gives up a quest it has taken: `u32` quest |
 | `0xB0D9` | QuestAbandonResponse | S→C | wired | `01` and the `u32` quest, which leaves the journal with the `0x30D5` of kind 4 behind it; or `02` and a `u8`: 5 while the character talks to an NPC. The original client has a text for 4, too: this quest cannot be given up |
+| `0x30DA` | QuestGatheringBegin | S→C | wired | the character gathers something for a quest: `u32` quest, `u8` seconds for the gauge `[F OpenVSRO, e404152d5]` |
+| `0x70DB` | QuestGatheringCancelRequest | C→S | wired | the button of that gauge: `u32` quest |
+| `0xB0DB` | QuestGatheringCancelResponse | S→C | wired | `01` and the `u32` quest: it is off; or `02` and a `u8`: 1 for a quest there is not, 2 for one that does not run |
 
 ## Player stall / private shop
 

@@ -79,7 +79,7 @@ fn fallen(level: u8, exp: u64) -> (World, [SessionId; 2], [u32; 2]) {
         max_level: level,
         exp,
         hp: 1,
-        mp: 0,
+        mp: 1,
         ..character("Second", 989.0, 1419.0)
     };
     let (mut world, cast) = shard(refdata, |_| {}, vec![hero, second]);
@@ -278,7 +278,7 @@ fn a_scroll_gives_back_what_it_says() {
     let cases = [
         (SIXTY, (17, 1_940), None),
         (ALL, (17, 3_234), None),
-        (FIFTY, (16, 127_839), Some((51, 50))),
+        (FIFTY, (16, 127_839), Some((51, 51))),
     ];
     for (scroll, level_and_exp, hp_and_mp) in cases {
         let (mut world, [_, b], [_, second]) = fallen(17, 3_234);

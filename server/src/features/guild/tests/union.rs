@@ -36,7 +36,7 @@ fn ally(world: &mut World, cast: &[(SessionId, u32)]) {
 }
 
 /// [`masters`] of three guilds, with the first `count` in a union.
-fn union_of(count: usize) -> (World, [(SessionId, u32); 3], u32) {
+pub(super) fn union_of(count: usize) -> (World, [(SessionId, u32); 3], u32) {
     let (mut world, cast, npc) = masters(3);
     ally(&mut world, &cast[..count]);
     (world, cast, npc)

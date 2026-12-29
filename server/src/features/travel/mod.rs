@@ -3,10 +3,12 @@
 
 pub(crate) mod api;
 mod copies;
+mod entry;
 mod gates;
 mod loading;
 mod recall;
 mod scroll;
+mod tables;
 mod teleport;
 #[cfg(test)]
 mod tests;
@@ -15,6 +17,7 @@ use crate::registrar::Registrar;
 
 pub(crate) fn register(r: &mut Registrar) {
     copies::register(r);
+    entry::register(r);
     gates::register(r);
     loading::register(r);
     recall::register(r);

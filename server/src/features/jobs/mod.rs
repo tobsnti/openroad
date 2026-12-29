@@ -9,6 +9,7 @@ mod den;
 mod earnings;
 mod experience;
 mod guild;
+mod log;
 mod ranking;
 mod reward;
 mod rival;
@@ -54,6 +55,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.look(look);
     r.item_look(buyer);
     guild::register(r);
+    log::register(r);
     alias::register(r);
     ranking::register(r);
     reward::register(r);

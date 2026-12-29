@@ -20,7 +20,7 @@ use crate::store::{Character, Position};
 use crate::world::{SessionId, World};
 
 /// SKILL_CH_SWORD_KNOCKDOWN_A_01 without its casting time.
-const KNOCKDOWN: &str = "33 225 1 2 0 1100 0 0 0 att 5 187 42 51 187 ko 19 50";
+pub(super) const KNOCKDOWN: &str = "33 225 1 2 0 1100 0 0 0 att 5 187 42 51 187 ko 19 50";
 
 /// Like [`KNOCKDOWN`], but it always pushes 50 units back.
 const PUSH: &str = "36 228 1 2 0 1100 0 0 0 att 5 187 42 51 187 kb 100 50";

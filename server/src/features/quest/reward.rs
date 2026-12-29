@@ -7,10 +7,9 @@ use packets::agent::quest::{
 use super::gather::{hand_in, things};
 use super::talk::{matter_with, Matter};
 use super::visit::hand_over;
-use super::{journal, quest, text};
+use super::{hearts, journal, quest};
 use crate::features::inventory::api::tell_gold;
 use crate::features::progress::api::{gain, gain_skill_points};
-use crate::quests::Text;
 use crate::registrar::{Phases, Registrar};
 use crate::talk;
 use crate::world::{Reason, SessionId, World};
@@ -20,15 +19,15 @@ pub(super) fn register(r: &mut Registrar) {
 }
 
 /// The client of the character `uid` shows what the quest `id` gives, which it
-/// knows itself.
-pub(super) fn show(world: &mut World, uid: u32, id: u32) {
-    let (Some(session), Some(quest)) = (world.session_of(uid), quest(world, id)) else {
+/// knows itself, and what its NPC says to that.
+pub(super) fn show(world: &mut World, uid: u32, id: u32, words: Option<String>) {
+    let Some(session) = world.session_of(uid) else {
         return;
     };
     let offer = QuestRewardOffer {
         quest: id,
         unused: 4,
-        text: text(quest, Text::Reward).unwrap_or_default(),
+        text: words.unwrap_or_default(),
     };
     world.send(session, offer.into());
 }
@@ -60,7 +59,11 @@ pub(super) fn settle(world: &mut World, uid: u32, id: u32) {
 fn claim(world: &mut World, session: SessionId, request: QuestRewardRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
     let npc = talk::partner(world, uid).ok_or(Reason::NotHandled)?;
-    let answer = match pay(world, uid, npc, &request) {
+    let paid = match hearts::is_its(world, request.quest) {
+        true => hearts::trade(world, uid, npc),
+        false => pay(world, uid, npc, &request),
+    };
+    let answer = match paid {
         Ok(()) => QuestRewardResponse::Given,
         Err(code) => QuestRewardResponse::Refused { code },
     };
@@ -70,7 +73,7 @@ fn claim(world: &mut World, session: SessionId, request: QuestRewardRequest) -> 
 }
 
 // Why there is no reward, in the original's codes [F OpenVSRO, e404152d5].
-const NO_SUCH_QUEST: u8 = 1;
+pub(super) const NO_SUCH_QUEST: u8 = 1;
 const WRONG_CHOICE: u8 = 2;
 
 /// Pays the character `uid` for the quest it names, which is over with that. What

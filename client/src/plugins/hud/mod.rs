@@ -84,6 +84,7 @@ pub mod quest_mini;
 pub mod quest_reward;
 pub mod quest_reward_confirm;
 pub mod quick_party;
+pub mod recall;
 pub mod region_banner;
 pub mod scale;
 pub mod shortcuts;
@@ -230,8 +231,9 @@ impl Plugin for HudPlugin {
                 worn_gear::WornGearPlugin,
             ),
             (
-                // What the war for the fortresses tells the player. A group of its own: the
-                // others are full.
+                // These have a group of their own because the others are full.
+                recall::RecallPlugin,
+                // What the war for the fortresses tells the player.
                 siege::SiegeHudPlugin,
             ),
             (
@@ -397,7 +399,9 @@ mod test {
         // `gold_amount` writes an amount of gold and picks its color: two functions.
         // `market_search` is what the consignment and the stall network search goods with: each
         // of the two windows has a state of its own and runs its one system.
-        const HELPERS: [&str; 13] = [
+        // `file_window` and `layout_window` build a window from a file of the player for the module
+        // that owns it: a parameter for its systems and functions.
+        const HELPERS: [&str; 15] = [
             "art",
             "game_window",
             "modal_dialog",
@@ -411,6 +415,8 @@ mod test {
             "message_box",
             "gold_amount",
             "market_search",
+            "file_window",
+            "layout_window",
         ];
 
         let registry = registry();

@@ -6,6 +6,7 @@ mod gate;
 mod market;
 mod price;
 mod repair;
+mod room;
 mod selling;
 mod shop;
 mod special;
@@ -24,6 +25,7 @@ use crate::world::World;
 pub(crate) fn register(r: &mut Registrar) {
     market::register(r);
     repair::register(r);
+    room::register(r);
     selling::register(r);
     shop::register(r);
     special::register(r);

@@ -8,6 +8,7 @@ use packets::agent::job::{
 use packets::Packet;
 
 use super::earnings::Earnings;
+use super::log::{self, Event};
 use super::{career, character, master, pay, serves, set_career, BEGINNER};
 use crate::clock::unix_now;
 use crate::outfit::in_suit;
@@ -94,6 +95,7 @@ fn left(world: &mut World, uid: u32, npc: u32) -> Result<(), u16> {
     if in_suit {
         return Err(job_error::IN_SUIT);
     }
+    log::add(world, uid, Event::Left, career.reward);
     career.alias.clear();
     career.earnings = Earnings::default();
     career.reward = 0;

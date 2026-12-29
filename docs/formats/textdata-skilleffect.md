@@ -93,16 +93,18 @@ The one row with a `Length` of 800 lasts 32 there, as the number is kept in a by
 | 2 | AniType | ✔ phase: `READY` / `SHOT` (and numbered `SHOT` variants) |
 | 3 | StartEvent | ✔ which combat-hit keytime fires the row |
 | 4–6 | DMG Event, DamageType, Scale | |
-| 7–12 | ID, Attach, Trade, Kill, CreateCnt, Fade | |
+| 7–10 | ID, Attach, Trade, Kill | |
+| 11 | CreateCnt | ✔(fireworks) how many times the object is made. A firework goes off that often, one time every two seconds: 8 on the tadpole and the chain bomb. Of a skill it is how many fly, 2 to 5 on `SKILL_CH_BOW_SPECIAL_A` to `_D` (unparsed) [F OpenVSRO, e404152d5: `CIParticleObj`, `CIDecoSkill`] |
+| 12 | Fade | |
 | 13 | ActType | ✔ `AT_LOOP`, `AT_MOV_1TAR`/`AT_MOV_*` (projectile), `AT_TARGET`, `AT_TARGET_F`, `AT_DMG_POS`, … |
 | 14 | MovTypeSpeed | ✔(type) `MOV_<type>,<delay?>,<speed_start>,<speed_end>` — projectile motion. AT_MOV census: 479 `MOV_STRAIGHT`, 116 `MOV_UPR` (parabolic arc: Berserker Arrow `SKILL_CH_BOW_AREA_A`, the base bow shot, Arrow Combo, catapults; plus one `MOV_MOV_UPR` typo row), 6 `MOV_PIERCE`, 4 `MOV_ROUND`. Speeds unparsed; client hardcodes `PROJECTILE_FLIGHT_SECS` |
 | 15 | Param | ✔(arc) first number = the `MOV_UPR` arc size (player bows 40–60, catapults/bosses 200–500; straight rows are all `0,0,0`, a few UPR rows author 0 → client derives from distance). Playtest-calibrated reading: an initial vertical **speed** (units/s), apex = `Param·T/4` over flight time T (≈5 units for bows at T = 0.35 s) — direct height and height/4 both read far too steep; exact exe semantics unverified |
 | 16 | Act Option | |
 | 17 | Obj Path | ✔ directory of the emitted object |
 | 18 | ObjName | ✔ `.efp` particle or `.bsr` model (bow arrow: `cha_arrow_normal.bsr`) |
-| 19 | StartBone | ✔ caster bone anchor (`Bip01 R Hand`) |
+| 19 | StartBone | ✔ caster bone anchor (`Bip01 R Hand`): the effect is where the bone is and turns with it. After `@` or `#` it does not turn with it. `*` is no bone but the top of the character, in 191 rows [F OpenVSRO, e404152d5] |
 | 20 | StartOffset | ✔ `x,y,z` in SRO units |
-| 21 | TargetBone | (unparsed) |
+| 21 | TargetBone | ✔(`*`) the top of the target, in 6 rows; the names of bones in 171 rows are unparsed |
 | 22 | TargetOffset | ✔ where at the target something lands or stands |
 | 23 | ObjName2 | ✔ `.efp` that a flying object bursts into where it lands; one that stands has none |
 | 24 | Rotate | degrees; 90 on the nocked READY arrow, 0 on the flying one (unparsed) |

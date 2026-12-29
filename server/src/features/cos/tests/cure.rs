@@ -4,9 +4,10 @@ use super::pets::{call, called, play, scene_with, stored, FLUTE, SCROLL};
 use super::*;
 use crate::features::testing::scene::item;
 
-/// ITEM_ETC_COS_HP_POTION_01 and ITEM_COS_P_REVIVAL.
+/// ITEM_ETC_COS_HP_POTION_01, ITEM_COS_P_REVIVAL and ITEM_COS_P_CURE_ALL_01.
 const POTION: u32 = 2143;
 const GRASS: u32 = 7552;
+const PILL: u32 = 9226;
 
 /// In turn: a pet that is not there, a grab pet, and the wolf, with as much as its owner
 /// would get himself. He waits 1.1 s for the next one.
@@ -41,6 +42,31 @@ fn a_potion_heals_a_wolf() {
     scene.world.receive(hero, 0x704C, again.into());
     let told = frames(&mut scene.world, hero);
     assert_eq!(told[0], (0xB04C, vec![1, 13, 7, 0, 0xEC, 0x20]));
+}
+
+/// In turn: a pet that is not there, a grab pet, and the wolf. The next one need not wait.
+#[test]
+fn a_pill_is_for_a_wolf() {
+    let mut scene = scene_with(&[item(13, PILL, 9)]);
+    let [wolf, rabbit] = [FLUTE, SCROLL].map(|slot| called(&mut scene, slot));
+    let script = "
+        A> 704C 0D 6C39 01000000
+        A< B04C 02 0300
+        A> 704C 0D 6C39 {pet}
+        A< B04C 02 0300
+    ";
+    play(&mut scene, rabbit, script);
+    let script = "
+        A> 704C 0D 6C39 {pet}
+        A< B04C 01 0D 0800 6C39
+        A< 305C {A} 0A240000
+        B< 305C {A} 0A240000
+        A> 704C 0D 6C39 {pet}
+        A< B04C 01 0D 0700 6C39
+        A< 305C {A} 0A240000
+        B< 305C {A} 0A240000
+    ";
+    play(&mut scene, wolf, script);
 }
 
 /// In turn: one that lives, a flute that called none, a slot outside the bag, and a dead

@@ -50,13 +50,14 @@ pub(super) fn with_pets(mut refdata: RefData) -> RefData {
         row(161, &[&type_ids[..], &rest[..]].concat())
     });
     refdata.add_items(&summoners.join("\n")).unwrap();
-    // ITEM_COS_P_EXTENSION, ITEM_ETC_COS_HP_POTION_01, ITEM_COS_P_REVIVAL and
-    // ITEM_COS_P_HGP_POTION_01.
+    // ITEM_COS_P_EXTENSION, ITEM_ETC_COS_HP_POTION_01, ITEM_COS_P_REVIVAL,
+    // ITEM_COS_P_HGP_POTION_01 and ITEM_COS_P_CURE_ALL_01.
     let used_on_one = [
         ["8985", "13", "12", "40320"],
         ["2143", "1", "4", "360"],
         ["7552", "1", "6", "-1"],
         ["7553", "1", "9", "10"],
+        ["9226", "2", "7", "36"],
     ];
     let used_on_one = used_on_one.map(|[id, class, kind, param]| {
         let type_ids = [(9, "3"), (10, "3"), (11, class), (12, kind)];

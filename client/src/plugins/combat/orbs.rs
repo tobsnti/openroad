@@ -8,7 +8,6 @@
 
 use std::f32::consts::FRAC_PI_3;
 
-use bevy::audio::AudioPlayer;
 use bevy::ecs::entity::EntityHashMap;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -16,7 +15,9 @@ use packets::agent::prelude::{CharacterPointsUpdate, ReceiveExperience};
 use rand::Rng;
 
 use super::{Dying, TimedEffect};
+use crate::assets::textdata::effectsound::SoundAddress;
 use crate::commands::SkeletonBinding;
+use crate::plugins::audio_events;
 use crate::plugins::effects::{EffectCommandsExt, OneShotEffect};
 use crate::plugins::hud::player_mini_info::{on_points_update, PlayerVitals};
 use crate::plugins::net::entities::{NetworkEntities, RemoteEntity};
@@ -41,7 +42,11 @@ const EFFECTS: [[&str; 2]; 3] = [
     ],
 ];
 
-const ARRIVAL_SOUND: &str = "data://prim/snd/ui/hyanget.wav";
+/// What an orb sounds like when it arrives: `UI / SND_HYAN` -> `ui\HyanGet.wav`
+/// (80), described as the sound of gaining hwan (`…/textdata/effectsound.txt:61`;
+/// `resinfo/effectsound.txt:56` agrees). The original plays that row for each
+/// of the three kinds [F Silkroad-Reimagined, 0caa0d1ab].
+const ARRIVAL_SOUND: (&str, &str) = ("UI", "SND_HYAN");
 
 /// How long the wrapper of an arrival lives, which ends well within.
 const ARRIVAL_SECS: f32 = 2.0;
@@ -260,12 +265,14 @@ fn let_go(
 }
 
 /// The orbs fly, and those that arrive are drawn in.
+#[allow(clippy::too_many_arguments)]
 fn fly(
     time: Res<Time>,
     options: Res<GameOptions>,
     players: Query<Entity, With<Player>>,
     places: Places,
     mut orbs: Query<(Entity, &mut Orb, &mut Transform)>,
+    tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
@@ -282,10 +289,13 @@ fn fly(
         let arrival = commands.spawn_effect(effect, Transform::from_translation(chest), None);
         let once = (TimedEffect::new(ARRIVAL_SECS), OneShotEffect);
         commands.entity(arrival).insert(once);
-        if let Some(playback) = options.audio.fx_playback() {
-            let sound = AudioPlayer::new(asset_server.load(ARRIVAL_SOUND));
-            commands.spawn((sound, playback));
-        }
+        audio_events::play(
+            &mut commands,
+            &asset_server,
+            &tables.effect_sounds,
+            &options.audio,
+            &SoundAddress::new(ARRIVAL_SOUND.0, ARRIVAL_SOUND.1),
+        );
     }
 }
 

@@ -554,6 +554,9 @@ packets! {
     0xB515 => QuestRewardResponse { s2c },
     0x70D9 => QuestAbandonRequest { c2s, rate: Action },
     0xB0D9 => QuestAbandonResponse { s2c },
+    0x30DA => QuestGatheringBegin { s2c },
+    0x70DB => QuestGatheringCancelRequest { c2s, rate: Action },
+    0xB0DB => QuestGatheringCancelResponse { s2c },
 
     // Free battle (agent/cape.rs).
     0x7516 => CapeRequest { c2s, rate: Action },
@@ -674,6 +677,11 @@ packets! {
     0xB103 => GuildMasterTransferAck { s2c },
     0xB256 => GuildNicknameAck { s2c },
     0x3256 => GuildNicknameUpdate { s2c },
+    // What a guild's mercenaries are good at (see agent/guild_mercenary.rs).
+    0x7259 => GuildMercenaryAbilityRequest { c2s, rate: Rare },
+    0xB259 => GuildMercenaryAbilityAck { s2c },
+    // The crests of guilds and unions (see agent/guild_crest.rs).
+    0x3257 => CrestUpdate { s2c },
     0xB105 => GuildElectionStartAck { s2c },
     0xB106 => GuildElectionRoster { s2c },
     0xB107 => GuildElectionVoteAck { s2c },

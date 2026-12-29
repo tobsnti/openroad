@@ -25,7 +25,7 @@ use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::pet::CosKind;
 
-use crate::plugins::cos::ActiveCosList;
+use crate::plugins::cos::{ActiveCosList, CosStatus};
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::cos::state::CosState;
 use crate::plugins::hud::game_window::scaled;
@@ -131,6 +131,16 @@ pub fn cleanup_cos_status(
 
 // --- Sync ----------------------------------------------------------------------
 
+/// What the stack shows: every summon but the mercenaries after the first, which have the slot
+/// of that one [F OpenVSRO, e404152d5: CIFCOSManager::AddCOS].
+fn shown(list: &ActiveCosList) -> Vec<&CosStatus> {
+    let mut has_one = false;
+    let first = |status: &&CosStatus| {
+        status.kind != CosKind::Fellow || !std::mem::replace(&mut has_one, true)
+    };
+    list.0.iter().filter(first).collect()
+}
+
 /// Rebuild the slot children whenever the active list changes (a handful of
 /// nodes; not worth diffing). The command bar under the stack is built by
 /// `super::cos_command`.
@@ -147,7 +157,8 @@ pub fn sync_cos_status_slots(
     let item_data = tables.as_deref().map(|t| &t.item_data);
     let item_index = tables.as_deref().map(|t| &t.item_index);
     let Ok(root) = roots.single() else { return };
-    let uids: Vec<u32> = list.0.iter().map(|c| c.unique_id).collect();
+    let shown = shown(&list);
+    let uids: Vec<u32> = shown.iter().map(|c| c.unique_id).collect();
     if *last_uids == uids {
         return;
     }
@@ -155,7 +166,7 @@ pub fn sync_cos_status_slots(
 
     // Rebuild the stack.
     commands.entity(root).despawn_children();
-    for status in &list.0 {
+    for status in shown {
         // Slot icon: the COS's *own* characterdata icon (`AssocFileIcon_128`,
         // column 54), which 5,579 of the 5,587 COS rows carry. The summon
         // item's icon is the fallback and used to be the only source, which is
@@ -508,6 +519,23 @@ mod tests {
         assert_eq!(OUTLINE_RECT.0, -11.0);
         assert_eq!(OUTLINE_RECT.1, -11.0);
         assert!(OUTLINE_W >= SLOT_W && OUTLINE_H >= SLOT_H);
+    }
+
+    /// The mercenaries of a guild have one slot together, the first one's, and a summon of
+    /// another kind is not among them.
+    #[test]
+    fn the_mercenaries_have_one_slot_together() {
+        let mut app = app_with(vec![
+            summon(7, 9524, CosKind::Fellow),
+            summon(8, 6106, CosKind::GrowthPet),
+            summon(9, 9524, CosKind::Fellow),
+            summon(10, 9524, CosKind::Fellow),
+        ]);
+        app.update();
+        let mut slots = app.world_mut().query::<&CosSlot>();
+        let mut shown: Vec<u32> = slots.iter(app.world()).map(|slot| slot.0).collect();
+        shown.sort_unstable();
+        assert_eq!(shown, [7, 8]);
     }
 
     /// The hunger gauge is a pet's, not a vehicle's — vanilla's own exclusion,

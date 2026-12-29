@@ -280,6 +280,14 @@ impl Boosts {
         boosts
     }
 
+    /// Each hit loses `percent` of its damage.
+    pub fn sparing(percent: f32) -> Boosts {
+        Boosts {
+            spared: [percent; 2],
+            ..Boosts::default()
+        }
+    }
+
     /// Whether [`Boosts::of`] reads the parameter `key`.
     pub fn reads(key: &str) -> bool {
         let read = matches!(key, "br" | "odar" | "pola" | "bgra" | "dgmp");

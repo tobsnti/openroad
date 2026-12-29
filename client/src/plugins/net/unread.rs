@@ -25,9 +25,7 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0x3405, "PenaltyNotice"),
     (0xB05B, "TransitionCastingCancelResponse"),
     (0xB059, "TeleportRecallResponse"),
-    (0x7030, "RecallQuestion"),
     (0xB030, "RecallFailure"),
-    (0xB031, "RecallAnswerAck"),
     // Nothing that a player sees follows from it in the original: who is an enemy
     // comes in 0x3109 and 0x38F5 [F OpenVSRO, e404152d5].
     (0x30EF, "GuildRelationUpdate"),
@@ -35,8 +33,6 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0x7110, "GuildWarStartRequest"),
     (0xB0FF, "SiegeAuthorityUpdateAck"),
     (0x3103, "SiegeAuthorityUpdate"),
-    // The client slows a body by the mask of its ailments in 0x3057.
-    (0x3200, "EntityHwanSpeedUpdate"),
     // The window and the sign of the war for the shrines, which come next.
     (0xB4DF, "ShrineWarResponse"),
     (0xB4E0, "ShrinePointsResponse"),

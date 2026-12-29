@@ -3,6 +3,7 @@
 use packets::agent::job::{Job, JobProgress};
 
 use super::earnings::Earnings;
+use super::log::Log;
 use super::reward::{Pot, Pots};
 use super::safe_trade::SafeTrade;
 use super::{Career, Careers};
@@ -125,5 +126,35 @@ impl Persist for Pots {
 
     fn changed(&mut self, before: &mut Rows, after: &mut Rows) {
         self.0.changed(before, after);
+    }
+}
+
+pub(super) static LOG: Table = Table {
+    name: "job_log",
+    key: 1,
+    columns: &[
+        "line",
+        "event",
+        "more",
+        "character_id",
+        "job",
+        "alias",
+        "level",
+        "experience",
+        "earned",
+    ],
+    unique: &[],
+};
+
+impl Persist for Log {
+    /// Nothing in the game goes by the lines that are written.
+    fn load(_: &dyn Store) -> Result<Self, String> {
+        Ok(Self::default())
+    }
+
+    fn changed(&mut self, _: &mut Rows, after: &mut Rows) {
+        for line in self.0.drain(..) {
+            after.add(&LOG, line);
+        }
     }
 }
