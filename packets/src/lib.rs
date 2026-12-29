@@ -518,6 +518,9 @@ packets! {
     // The remaining-time refresh for a running buff. A u8 sub-type selects the
     // body; an unknown one is kept whole (see BuffRemainTime).
     0x3206 => BuffRemainTime { s2c },
+    // How long until a penalty is over, or until the next visit to a world
+    // that allows one every few hours (agent/wait.rs).
+    0x320C => WaitUpdate { s2c },
 
     // GM commands (e.g. /invisible).
     0x7010 => GmCommand { c2s, rate: Action },
@@ -866,7 +869,6 @@ packets! {
     0x30E6 => JobProgressUpdate { s2c },
     0x30E8 => TradeStageUpdate { s2c },
     0x34D5 => SafeTradeUpdate { s2c },
-    0x320C => WaitUpdate { s2c },
 
     // The trade between the towns (agent/market.rs).
     0x30E0 => GoodsPricesUpdate { s2c },

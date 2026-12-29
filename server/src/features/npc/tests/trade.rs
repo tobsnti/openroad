@@ -11,7 +11,7 @@ use packets::agent::inventory::{
     BUYBACK_SLOT_NONE,
 };
 use packets::agent::job::{
-    safe_trade, Job, JobProgress, JobProgressUpdate, SafeTradeUpdate, TradeStageUpdate, WaitUpdate,
+    safe_trade, Job, JobProgress, JobProgressUpdate, SafeTradeUpdate, TradeStageUpdate,
 };
 use packets::agent::market::{
     GoodsPrice, GoodsPricesUpdate, GoodsRate, GoodsRatesRequest, GoodsRatesResponse,
@@ -19,6 +19,7 @@ use packets::agent::market::{
 use packets::agent::prelude::{
     CharacterPointsUpdate, CloseTalkRequest, CloseTalkResponse, SelectEntityRequest, TalkRequest,
 };
+use packets::agent::wait::WaitUpdate;
 use packets::Packet;
 
 use super::{npc, npc_row};
@@ -775,7 +776,7 @@ fn who_bought_in_the_sale_waits_ten_minutes_from_the_end_of_its_talk() {
     town.buy(SPECIAL2, PEARLS, 1);
     town.buy(SPECIAL2, PEARLS, 1);
     assert_eq!((town.hero().gold, town.cargo().len()), (800, 2));
-    let lock = wire(WaitUpdate::BargainGoods { seconds: 600 });
+    let lock = wire(WaitUpdate::SpecialTrade { seconds: 600 });
     assert_eq!(town.close(SPECIAL2), [lock]);
     town.open(SPECIAL2);
     assert_eq!(town.buy(SPECIAL2, PEARLS, 1), refused(0x18D1));
@@ -806,7 +807,7 @@ fn the_lock_begins_with_the_next_trade_if_the_talk_did_not_end_it() {
     town.close(SPECIAL2);
     town.buy(SPECIAL2, PEARLS, 1);
     assert_eq!(town.hero().gold, 800);
-    let lock = wire(WaitUpdate::BargainGoods { seconds: 600 });
+    let lock = wire(WaitUpdate::SpecialTrade { seconds: 600 });
     assert!(town.open(SPECIAL2).contains(&lock));
     assert_eq!(town.buy(SPECIAL2, PEARLS, 1), refused(0x18D1));
 }
@@ -825,7 +826,7 @@ fn who_comes_into_the_game_in_its_lock_hears_for_how_long_it_lasts() {
     town.world.act(|world| world.entered(uid));
     let mut heard = frames(&mut town.world, town.hero.0);
     heard.retain(|(opcode, _)| *opcode == 0x320C);
-    assert_eq!(heard, [wire(WaitUpdate::BargainGoods { seconds: 598 })]);
+    assert_eq!(heard, [wire(WaitUpdate::SpecialTrade { seconds: 598 })]);
 }
 
 /// A period of the sale is only announced for half an hour, and then goods are sold until it is

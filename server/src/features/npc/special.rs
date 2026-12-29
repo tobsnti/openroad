@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 use bytes::Bytes;
 use packets::agent::ingame::NoticeUpdate;
-use packets::agent::job::WaitUpdate;
+use packets::agent::wait::WaitUpdate;
 use packets::Packet;
 
 use super::character;
@@ -187,7 +187,7 @@ fn announce(world: &mut World) {
 }
 
 /// How long who bought goods of the sale waits for more, in seconds and in steps.
-const LOCK_SECONDS: u32 = 10 * 60;
+const LOCK_SECONDS: i32 = 10 * 60;
 const LOCK: u64 = LOCK_SECONDS as u64 * STEPS_PER_SECOND;
 
 /// What keeps a character from the goods of the sale, by its id in the store.
@@ -236,13 +236,13 @@ fn resume(world: &mut World, uid: u32) {
     };
     if left > 0 {
         let seconds = left.div_ceil(STEPS_PER_SECOND);
-        tell_lock(world, uid, seconds as u32);
+        tell_lock(world, uid, seconds as i32);
     }
 }
 
-fn tell_lock(world: &mut World, uid: u32, seconds: u32) {
+fn tell_lock(world: &mut World, uid: u32, seconds: i32) {
     if let Some(session) = world.session_of(uid) {
-        let news = WaitUpdate::BargainGoods { seconds };
+        let news = WaitUpdate::SpecialTrade { seconds };
         world.send(session, Packet::WaitUpdate(news));
     }
 }
