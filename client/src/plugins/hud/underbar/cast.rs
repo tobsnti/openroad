@@ -37,6 +37,7 @@ use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::underbar::model::SlotAction;
 use crate::plugins::net::entities::EntityAilments;
 use crate::plugins::net::inventory::Inventory;
+use crate::plugins::player::placing::{FreePlaces, NO_PLACE};
 use crate::plugins::player::Player;
 use crate::plugins::skills::cast::CastRequest;
 use crate::plugins::textdata::Tables;
@@ -260,6 +261,8 @@ pub fn dispatch_item_use(
     time: Res<Time>,
     tables: Res<Tables>,
     summoned: Res<ActiveCosList>,
+    places: FreePlaces,
+    mut refusals: MessageWriter<Refusal>,
     mut uses: ItemUses,
 ) {
     let item_data = &tables.item_data;
@@ -305,10 +308,11 @@ pub fn dispatch_item_use(
         // Adding the bias here would land 13 slots past the item, and the same
         // holds for `target_slot`.
         //
-        // `WithTarget` for what a COS gets, `WithSlot` when the caller named a
-        // target item (the revival flow), else `Simple` — the no-tail class the
-        // underbar can drive (potions, pills, plain scrolls). `WithName` is sent
-        // by the box in which the player writes it (`hud::global_chat`).
+        // `WithTarget` for what a COS gets, `WithPlace` for what builds in a
+        // fortress, `WithSlot` when the caller named a target item (the revival
+        // flow), else `Simple` — the no-tail class the underbar can drive
+        // (potions, pills, plain scrolls). `WithName` is sent by the box in which
+        // the player writes it (`hud::global_chat`).
         let (t1, t2, t3, t4) = type_ids;
         let type_id = pack_type_id(t1, t2, t3, t4);
         let slot = item.slot;
@@ -321,6 +325,18 @@ pub fn dispatch_item_use(
                 },
                 Err(key) => {
                     uses.log.tell(tables.ui_strings.get_or(key, key));
+                    continue;
+                }
+            },
+            ((3, 3, 3, 8), _) => match places.for_item(&tables, row) {
+                Some((fortress, place)) => ItemUseRequest::WithPlace {
+                    slot,
+                    type_id,
+                    fortress,
+                    place,
+                },
+                None => {
+                    refusals.write(NO_PLACE);
                     continue;
                 }
             },
@@ -394,6 +410,7 @@ mod tests {
     use crate::plugins::cos::CosStatus;
     use crate::plugins::error_text::refusals_told;
     use crate::plugins::textdata::ClientItemData;
+    use crate::plugins::world_origin::WorldOrigin;
 
     const HP: u32 = 5;
     const MP: u32 = 12;
@@ -474,6 +491,7 @@ mod tests {
             .init_resource::<ItemUseGate>()
             .init_resource::<ActiveCosList>()
             .init_resource::<SystemMessageLog>()
+            .init_resource::<WorldOrigin>()
             .add_message::<UseItemRequest>()
             .add_message::<ItemUseResponse>()
             .add_message::<Refusal>()

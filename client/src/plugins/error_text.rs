@@ -626,10 +626,76 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Selected item cannot be purchased due to insufficient amount of honor points.",
     },
     ErrorRow {
+        code: 0x18D6,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_NOT_USE_ITEM",
+        fallback: "You are not allowed to use the items.",
+    },
+    ErrorRow {
+        code: 0x18D7,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_NOT_USE_ITEM",
+        fallback: "You are not allowed to use the items.",
+    },
+    ErrorRow {
+        code: 0x18D8,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_NOT_USE_ITEM",
+        fallback: "You are not allowed to use the items.",
+    },
+    ErrorRow {
         code: 0x18DA,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_PARTY_INVENTORY_FULL",
         fallback: "Inventory slot of the target to be distributed to is full, thus item distribution has failed.",
+    },
+    ErrorRow {
+        code: 0x18E2,
+        shown: Shown::Line,
+        key: "UIIT_STT_FORT_ITEMUSE_ERROR_FORTPERIOD",
+        fallback: "The items can be used only during the fortress war.",
+    },
+    ErrorRow {
+        code: 0x18E3,
+        shown: Shown::Line,
+        key: "UIIT_STT_FORT_ITEMUSE_ERROR_ONLY_ATTGUILD",
+        fallback: "Defending guild is not allowed to use this item.",
+    },
+    ErrorRow {
+        code: 0x18E5,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_POSITION_GRANT_FAIL_05",
+        fallback: "You don't own any fortress.",
+    },
+    ErrorRow {
+        code: 0x18E6,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_PERMISSION_DENIED",
+        fallback: "You are not authorized.",
+    },
+    ErrorRow {
+        code: 0x18E8,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_NOTBUILD",
+        fallback: "You are not allowed to install more structures.",
+    },
+    ErrorRow {
+        code: 0x18EF,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_ITEMUSE_ERR_NUMLIMIT",
+        fallback: "You are not allowed to assign the guards and the obstacles exceeding the defined quota.",
+    },
+    ErrorRow {
+        code: 0x18F1,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_ALREADY_BUILD",
+        fallback: "The structure has already been installed.",
+    },
+    ErrorRow {
+        code: 0x18F4,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_NOT_USE_ITEM",
+        fallback: "You are not allowed to use the items.",
     },
 ];
 
