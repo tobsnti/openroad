@@ -143,6 +143,7 @@ pub struct GraphicsSettings {
     /// material runs. Facing the Jangan West waterfall the opaque pass shaded
     /// ~10M fragments for a 2M-pixel screen (map objects stacked behind each
     /// other, drawn in no particular depth order) — ~3.5 ms of GPU time.
+    /// Bodies come and go at once with it (`plugins::player::fade`).
     #[serde(default)]
     pub depth_prepass: bool,
     /// Bevy's bindless material slabs (`StandardMaterial` and friends binding their textures
@@ -1354,15 +1355,21 @@ impl Default for PackFoliageSettings {
 /// (`RenderMode::Vanilla` disables the Sun's shadow maps entirely — gap #9 in
 /// `docs/rendering-mobile-shader-comparison.md`; acceptance per backlog
 /// EP-28.10 is a measured `make perf` budget). Besides its baked terrain
-/// lightmap, the original has a shadow row with three steps where this switch
-/// has two: no shadow, shadows simplified to circles, and detailed ones
-/// (`UIIT_STT_NONE`, `_CIRCLE` and `_DETAIL` in `textuisystem.txt`). The
-/// render-debug panel's `enable_shadows` toggles them live on top of this
-/// master switch, still PBR-mode only.
+/// lightmap, the original has a shadow row with three steps: no shadow,
+/// shadows simplified to circles, and detailed ones (`UIIT_STT_NONE`,
+/// `_CIRCLE` and `_DETAIL` in `textuisystem.txt`). `circle` and `enabled` give
+/// the same three: both off, `circle` alone, and both on, where in PBR mode
+/// the Sun's shadow maps replace the circles. The render-debug panel's
+/// `enable_shadows` toggles the shadow maps live on top of `enabled`, still
+/// PBR-mode only.
 #[derive(Deserialize, Debug, Clone)]
 #[serde(default)]
 pub struct ShadowSettings {
     pub enabled: bool,
+    /// The original's round shadow under the ten characters nearest to the
+    /// player (`plugins::shadow_circle`), drawn while no light casts shadow
+    /// maps. On by default, as in the original [F OpenVSRO, 4999d7a2b].
+    pub circle: bool,
     /// Shadow cascade count, **PBR mode only**. Bevy's default 4 over a huge
     /// range re-renders all loaded terrain/objects several times per frame;
     /// few short cascades keep the cost bounded.
@@ -1386,6 +1393,7 @@ impl Default for ShadowSettings {
     fn default() -> Self {
         Self {
             enabled: true,
+            circle: true,
             cascades: 2,
             distance: 120.0,
             map_size: 2048,

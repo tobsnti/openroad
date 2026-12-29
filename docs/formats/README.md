@@ -69,5 +69,6 @@ and for the material this repository deliberately does not publish.
 - `shops.md` (NPC shop inventory: refshopgroup chain, denormalized)
 - `minimap.md` (in-game minimap data: Media.pk2 tiles, dots, area names)
 - `worldmap.md` (M-key world map: worldmap_mapinfo/localinfo tables)
+- `quick-state.md` (the HP/MP bars over heads: two resinfo windows, art set in code, who has one)
 - `textdata-regioninfo-effectenvsnd.md` (zone sound tables: sectors → zone → BGM + day/night ambience)
 - `textdata-effectsound.md` (SFX registry: `(object, handle, skill_ID, event1..3)` → `.wav` + per-row volume)

@@ -3,7 +3,8 @@
 
 use packets::agent::ingame::{EntitySpeedUpdate, MovementRequest};
 use packets::agent::pet::{PetActionRequest, PetMountRequest};
-use packets::agent::prelude::{ItemUseRequest, BARS_FLAG_BAD_STATUS};
+use packets::agent::prelude::{ItemUseEffect, ItemUseRequest, BARS_FLAG_BAD_STATUS};
+use packets::Packet;
 
 use super::super::ailment::bring;
 use super::super::blow::{choose, strike};
@@ -140,7 +141,8 @@ fn a_transport_burns() {
     assert_eq!(his[..3], [empty.clone(), empty, dead]);
 }
 
-/// The pill takes 27 s off a fire, so that this one is out.
+/// The pill takes 27 s off a fire, so that this one is out. It is the transport that Ada sees it
+/// work on.
 #[test]
 fn a_pill_puts_out_a_burning_transport() {
     let mut scene = scene(FIRE, false);
@@ -153,7 +155,13 @@ fn a_pill_puts_out_a_burning_transport() {
         target: scene.cow,
     };
     send(&mut scene.world, scene.hero.0, given);
-    let seen = bars(&over(&mut scene.world, scene.ada.0, 1));
+    let told = over(&mut scene.world, scene.ada.0, 1);
+    let works = ItemUseEffect {
+        unique_id: scene.cow,
+        ref_id: PILL,
+    };
+    assert!(matches!(&told[0].1, Packet::ItemUseEffect(effect) if *effect == works));
+    let seen = bars(&told);
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0].1.bad_status, Some(0));
 }

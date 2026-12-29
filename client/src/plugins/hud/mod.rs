@@ -84,6 +84,7 @@ pub mod quest_mini;
 pub mod quest_reward;
 pub mod quest_reward_confirm;
 pub mod quick_party;
+pub mod quick_state;
 pub mod recall;
 pub mod region_banner;
 pub mod scale;
@@ -91,6 +92,7 @@ pub mod shortcuts;
 pub mod siege;
 pub mod skill_window;
 pub mod slot;
+pub mod splat;
 pub mod stall;
 pub mod stall_network;
 pub mod storage;
@@ -235,6 +237,9 @@ impl Plugin for HudPlugin {
                 recall::RecallPlugin,
                 // What the war for the fortresses tells the player.
                 siege::SiegeHudPlugin,
+                // The bars over the heads of the characters the player asked to watch.
+                quick_state::QuickStatePlugin,
+                splat::SplatPlugin,
             ),
             (
                 // What serves all windows and is none itself.

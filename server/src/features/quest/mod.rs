@@ -1,5 +1,5 @@
-//! Quests: an NPC gives one, and the character hunts or gathers what it asks for, or
-//! goes to other NPCs for it.
+//! Quests: an NPC gives one, and the character hunts or gathers what it asks for, uses
+//! the tools for that, goes to other NPCs, or fights in a world of its own.
 //!
 //! Idea: what a quest asks and gives is in the reference data
 //! ([`crate::quests`]), and one set of rules plays all of them. Kept is only
@@ -9,16 +9,20 @@
 //! and what is not has its mark.
 
 mod abandon;
+mod foe;
 mod gather;
 mod hearts;
 mod hunt;
 mod journal;
+mod marks;
 mod news;
 mod reward;
 mod tables;
 mod talk;
 #[cfg(test)]
 mod tests;
+mod tools;
+mod trial;
 mod turns;
 mod visit;
 
@@ -32,8 +36,11 @@ pub(crate) fn register(r: &mut Registrar) {
     hearts::register(r);
     hunt::register(r);
     journal::register(r);
+    marks::register(r);
     reward::register(r);
     talk::register(r);
+    tools::register(r);
+    trial::register(r);
     turns::register(r);
 }
 

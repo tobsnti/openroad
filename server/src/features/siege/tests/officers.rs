@@ -1,9 +1,10 @@
 //! The posts that Hero, the master of the Reds, gives to Kiro and Zoe, who are members.
 
-use packets::agent::guild::{GuildInviteRequest, GuildMemberChange, GuildUpdate};
+use packets::agent::guild::{GuildMemberChange, GuildUpdate};
 use packets::agent::guild_war::{
     SiegeAuthorityUpdate, SiegeAuthorityUpdateAck, SiegeAuthorityUpdateRequest, SiegePost,
 };
+use packets::agent::ingame::GuildInviteRequest;
 
 use super::*;
 use crate::features::siege::war::begin;

@@ -5,7 +5,8 @@
 use bevy::prelude::*;
 use bevy::ui::{InteractionDisabled, Pressed, RelativeCursorPosition};
 use bevy::ui_widgets::Activate;
-use packets::agent::prelude::{CharacterStats, ItemUseRequest};
+use packets::agent::character_data::CharacterStats;
+use packets::agent::prelude::ItemUseRequest;
 
 use crate::plugins::hud::inventory::paperdoll::{
     Looks, PaperDollTarget, PaperDollYaw, TriedLooks, TurnsPaperDoll, RT_H, RT_W,

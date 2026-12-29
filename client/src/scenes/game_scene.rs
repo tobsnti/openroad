@@ -73,6 +73,7 @@ use crate::plugins::net::inventory::Inventory;
 use crate::plugins::net::name_flags::NameFlags;
 use crate::plugins::net::stall::{StallModel, StallOwner};
 use crate::plugins::player::body_shape::BodyShape;
+use crate::plugins::player::fade::fade_away;
 use crate::plugins::player::sit::{player_sits, Posture};
 use crate::plugins::player::structure::SiegeStructure;
 use crate::plugins::player::{
@@ -1481,7 +1482,7 @@ fn on_group_spawn(
 /// exactly one group-spawn record, so it reuses [`parse_group_spawn`] with a
 /// count of one and the same [`spawn_remote_entity`] path as the batches.
 #[allow(clippy::too_many_arguments)]
-fn on_single_spawn(
+pub(crate) fn on_single_spawn(
     mut spawns: MessageReader<SingleEntitySpawn>,
     mut despawns: MessageReader<SingleEntityDespawn>,
     origin: Res<WorldOrigin>,
@@ -1572,8 +1573,8 @@ type DeathCheck<'w, 's> = Query<
 
 /// Route a server despawn: entities a killing blow was seen on (or whose
 /// optimistic HP hit zero) linger as corpses — [`EntityDied`] starts the
-/// death animation and the `Dying` timer despawns them later; everything
-/// else (walked out of range) vanishes immediately as before. So does a
+/// death animation and the `Dying` timer takes them later; everything else
+/// (walked out of range) leaves the world now, and its body fades. So does a
 /// player, dead or not: a dead one lies there until the server takes it away.
 ///
 /// `try_despawn` rather than `despawn` (#430): a live server sends overlapping
@@ -1605,7 +1606,7 @@ fn despawn_or_die(
     if dead && !matches!(kind, Some(RemoteEntity::Player)) {
         died.write(EntityDied(entity));
     } else {
-        commands.entity(entity).try_despawn();
+        commands.run_system_cached_with(fade_away, entity);
     }
 }
 

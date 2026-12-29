@@ -11,14 +11,12 @@ use std::collections::BTreeMap;
 
 use bytes::Bytes;
 use packets::agent::pet::{
-    CosBody, PetData, PetUpdatePayload, StuckDistanceWarning, PET_UPDATE_BAG,
-    PET_UPDATE_UNSUMMONED, STUCK_REASON_TRADE_CART,
+    CosBody, PetData, PetUpdatePayload, PET_UPDATE_BAG, PET_UPDATE_UNSUMMONED,
 };
-use packets::Packet;
 
 use super::pets::{falls, tell, updated, vanish};
 use crate::companion::{Companion, Task};
-use crate::features::movement::api::{dismount, get_off, get_on, halt};
+use crate::features::movement::api::{dismount, get_off, get_on};
 use crate::held::{held_item, report_unknown, report_unwritable};
 use crate::mount::Mount;
 use crate::persist::Kept;
@@ -27,7 +25,7 @@ use crate::registrar::{Cargo, Registrar};
 use crate::sight;
 use crate::store::{Item, Position};
 use crate::tick::Stage;
-use crate::walk::{advance, distance};
+use crate::walk::distance;
 use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
@@ -36,7 +34,6 @@ pub(super) fn register(r: &mut Registrar) {
     r.state::<Out>();
     r.cargo(cargo, cargo_mut);
     r.timer(Stage::World, bury);
-    r.timer(Stage::World, hold_back);
     r.on_enter(come_up);
     r.on_leave(leaves);
     r.on_rise(grow);
@@ -103,31 +100,7 @@ pub(super) fn rides(world: &World, uid: u32) -> bool {
 
 /// How far a character may get from its transport, and from how far away it still reaches
 /// into the bag of that [F OpenVSRO, e404152d5].
-const REACH: f32 = 1000.0;
-
-/// Who is further away from its transport than that gets no further: it stops, and its
-/// client is told why (0x30E7) [F OpenVSRO, e404152d5].
-fn hold_back(world: &mut World) {
-    let stray: Vec<u32> = owners(world).filter(|uid| strays(world, *uid)).collect();
-    for uid in stray {
-        let reason = STUCK_REASON_TRADE_CART;
-        let warning = Packet::StuckDistanceWarning(StuckDistanceWarning { reason });
-        tell(world, uid, warning);
-        halt(world, uid);
-    }
-}
-
-/// Whether the next step of the character `uid` takes it further from its transport, which
-/// is out of its reach.
-fn strays(world: &World, uid: u32) -> bool {
-    let Some((player, (_, there))) = world.player(uid).zip(out(world, uid)) else {
-        return false;
-    };
-    let (mut walk, mut at) = (player.walk, player.character.position);
-    let away = distance(at, there);
-    advance(&mut walk, &mut at);
-    away > REACH && distance(at, there) > away
-}
+pub(super) const REACH: f32 = 1000.0;
 
 /// The bag of the transport of the character `uid`.
 pub(super) fn cargo(world: &World, uid: u32) -> Option<Cargo<'_>> {

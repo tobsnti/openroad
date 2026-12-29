@@ -12,7 +12,7 @@ use std::f32::consts::TAU;
 
 use fastrand::Rng;
 
-use super::{fight, unique};
+use super::{fight, special, unique};
 use crate::features::combat::api as combat;
 use crate::layer::Layer;
 use crate::nest::{Nest, Tactics};
@@ -30,6 +30,7 @@ pub(crate) fn register(r: &mut Registrar) {
     r.on_open(settle);
     r.on_close(clear);
     r.on_kill(|world, _, uid| fell(world, uid));
+    r.on_dismiss(clear_away);
     r.timer(Stage::World, tend);
 }
 
@@ -181,11 +182,7 @@ fn tend(world: &mut World) {
         due.extend(nests.map(|(at, waited)| ((*layer, at), waited)));
     }
     for uid in bodies {
-        let nest = nest_of(world, uid);
-        take_away(world, uid);
-        if let Some(at) = nest {
-            vacate(world, at);
-        }
+        clear_away(world, uid);
     }
     for (at, waited) in due {
         hatch(world, at, waited);
@@ -195,11 +192,21 @@ fn tend(world: &mut World) {
 /// Monster `uid` is no more, dead or alive, and who knows it is told (0x3016).
 pub(super) fn take_away(world: &mut World, uid: u32) {
     fight::end(world, uid);
+    special::forget(world, uid);
     combat::forget(world, uid);
     for session in world.observers(uid) {
         world.hide(session, uid);
     }
     world.remove_monster(uid);
+}
+
+/// Monster `uid` is no more, and its nest has a place again.
+fn clear_away(world: &mut World, uid: u32) {
+    let nest = nest_of(world, uid);
+    take_away(world, uid);
+    if let Some(at) = nest {
+        vacate(world, at);
+    }
 }
 
 /// Nest `at` has a place again, if more than its first monsters come up there.
@@ -342,9 +349,19 @@ fn guest(world: &mut World, layer: Layer, champion: &MonsterRef) -> Option<(u32,
     Some((guest.ref_id, row.of_rarity(champion.rarity & 0xf0)))
 }
 
-/// Where a monster of `nest` comes up: in any direction, at 70 % in the outer
-/// third of the nest's spread, at 20 % in the middle one and at 10 % in the
-/// inner one. It faces anywhere, but a unique one as its nest does.
+/// How far from the middle of its place, which is `spread` wide, a monster comes up: at 70 %
+/// in the outer third, at 20 % in the middle one and at 10 % in the inner one.
+pub(super) fn away(spread: f32, chance: &mut Rng) -> f32 {
+    let third = match chance.u8(0..100) {
+        0..70 => 2.0,
+        70..90 => 1.0,
+        _ => 0.0,
+    };
+    spread * (third + chance.f32()) / 3.0
+}
+
+/// Where a monster of `nest` comes up: in any direction, [`away`] from the nest. It faces
+/// anywhere, but a unique one as its nest does.
 fn place(nest: &Nest, unique: bool, chance: &mut Rng) -> Position {
     let mut up = nest.position;
     if !unique {
@@ -353,12 +370,7 @@ fn place(nest: &Nest, unique: bool, chance: &mut Rng) -> Position {
     if nest.spread == 0.0 {
         return up;
     }
-    let third = match chance.u8(0..100) {
-        0..70 => 2.0,
-        70..90 => 1.0,
-        _ => 0.0,
-    };
-    let away = nest.spread * (third + chance.f32()) / 3.0;
+    let away = away(nest.spread, chance);
     let (sin, cos) = (chance.f32() * TAU).sin_cos();
     let there = in_world(up);
     let (region, at) = in_region(Point {

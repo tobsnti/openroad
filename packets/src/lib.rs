@@ -845,6 +845,7 @@ packets! {
     0x30C9 => PetUpdate { s2c },
     0x30CA => PetStateUpdate { s2c },
     0x30E7 => StuckDistanceWarning { s2c },
+    0x330F => MonsterCaught { s2c },
     0xB0C5 => PetActionResponse { s2c },
     0xB0C6 => PetTerminateResponse { s2c },
     0xB0C7 => TransportSellResponse { s2c },
@@ -877,6 +878,13 @@ packets! {
     0x30E6 => JobProgressUpdate { s2c },
     0x30E8 => TradeStageUpdate { s2c },
     0x34D5 => SafeTradeUpdate { s2c },
+
+    // The shrines of Egypt, for which those guilds are at war (agent/shrine.rs).
+    0x74DF => ShrineWarRequest { c2s, rate: Action },
+    0x74E0 => ShrinePointsRequest { c2s, rate: Action },
+    0xB4DF => ShrineWarResponse { s2c },
+    0xB4E0 => ShrinePointsResponse { s2c },
+    0x34E1 => ShrineSignUpdate { s2c },
 
     // The trade between the towns (agent/market.rs).
     0x30E0 => GoodsPricesUpdate { s2c },

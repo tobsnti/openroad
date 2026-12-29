@@ -353,10 +353,10 @@ pub struct GameplayOptions {
 /// more (2026 / 2028) ship *off*. This table is the source for those values,
 /// and [`default_toggle`] is the single place a missing id is answered from.
 ///
-/// Four of these have visible HUD consequences: 2021/2022/2023 and 2024 ship
-/// **off**, and nothing reads 2024 today. The shipped value stays as the file
-/// states it, so a rebuild inherits it. That is the shipped state, not a
-/// preference; the one place to flip it is the table below.
+/// Four of these have visible HUD consequences: the quick-state bars 2021 to
+/// 2024 ship **off**. The shipped value stays as the file states it, so a
+/// rebuild inherits it. That is the shipped state, not a preference; the one
+/// place to flip it is the table below.
 ///
 /// 2015 (`isWindowMode`, shipped `1`) is deliberately absent: openroad models
 /// it as [`VideoOptions::window_mode_override`], a session-only override whose
