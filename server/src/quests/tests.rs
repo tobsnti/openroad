@@ -724,7 +724,7 @@ fn the_list_tells_champions_and_giants_from_ordinary_monsters() {
 fn a_quest_for_champions_is_not_given_where_none_comes_up() {
     let mut data = given_apart();
     assert_eq!(data.quests().len(), 3);
-    data.add_nests([""; 3]).unwrap();
+    data.add_nests([""; 4]).unwrap();
     assert_eq!(data.quests().len(), 2);
 }
 
