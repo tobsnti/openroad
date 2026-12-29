@@ -3,10 +3,11 @@
 //! [F OpenVSRO, e404152d5].
 //!
 //! Idea: only the locks are kept. Whether the sale is on follows from the time of day and the
-//! periods in `server/data/special_goods_sale.tsv`, and whether a quest is done is for the
-//! module that has the quests to say ([`Registrar::quest_done`]). A lock is kept by character,
-//! as it outlasts the session. It is not stored: a restart of the server ends it. Everybody in
-//! the game hears when the sale enters a new part of a period.
+//! periods in `server/data/special_goods_sale.tsv`, and whether a quest is still to do is for
+//! the module that has the quests to say ([`Registrar::quest_to_do`]). A quest that this server
+//! does not give holds nobody up, so these traders deal with everybody until it gives theirs.
+//! A lock is kept by character, as it outlasts the session. It is not stored: a restart of the
+//! server ends it. Everybody in the game hears when the sale enters a new part of a period.
 
 use std::collections::BTreeMap;
 
@@ -28,7 +29,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.on_talk_end(|world, uid, _| renew(world, uid));
 }
 
-/// The quest of the trader is not done.
+/// The quest of the trader is still to do.
 const QUEST_NOT_DONE: u16 = 0x18B0;
 /// The goods are sold only in a sale, and none is on.
 const NO_SALE: u16 = 0x18AF;
@@ -72,7 +73,7 @@ fn quest_done(world: &World, uid: u32, trader: u32) -> Result<(), u16> {
     let name = world.refdata().code_name(trader);
     let asked = QUESTS.iter().find(|(npc, _)| Some(*npc) == name);
     match asked {
-        Some((_, quest)) if !world.finished_quest(uid, quest) => Err(QUEST_NOT_DONE),
+        Some((_, quest)) if world.has_quest_to_do(uid, quest) => Err(QUEST_NOT_DONE),
         _ => Ok(()),
     }
 }

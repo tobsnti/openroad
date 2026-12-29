@@ -121,8 +121,8 @@ struct Town {
 
 impl Town {
     /// Hero at level 20 and with 1000 gold has a transport with two slots, and Kiro one
-    /// with silk. Both are traders. Rin has nothing. No quest is done and no sale goes on, as
-    /// whoever tests the sale says so.
+    /// with silk. Both are traders. Rin has nothing. The server gives no quest and no sale goes
+    /// on, as whoever tests them says so.
     fn new() -> Town {
         Town::with(refdata())
     }
@@ -177,12 +177,19 @@ impl Town {
         assert_eq!(told.last(), Some(&wire(CloseTalkResponse::Success)));
     }
 
-    /// Hero has done the quest `quest`.
+    fn quests(&mut self) -> &mut Quests {
+        self.world.state_mut::<Quests>()
+    }
+
+    /// This server gives the quest `quest`.
+    fn give(&mut self, quest: &str) {
+        self.quests().given.insert(quest.to_owned());
+    }
+
+    /// This server gives the quest `quest`, and Hero did it.
     fn finish(&mut self, quest: &str) {
-        self.world
-            .state_mut::<Finished>()
-            .0
-            .insert(quest.to_owned());
+        self.give(quest);
+        self.quests().done.insert(quest.to_owned());
     }
 
     /// Hero deals with the trader of the model `trader`, and what he is told as he leaves it.
@@ -264,18 +271,22 @@ impl Town {
     }
 }
 
-/// What the quests say of who did them, in place of the module that has them: all that the
-/// test lets Hero have done.
+/// What the quests say in place of the module that has them: which of them this server gives,
+/// and which of those Hero did. A test makes the server give them and Hero do them.
 #[derive(Default)]
-struct Finished(BTreeSet<String>);
+struct Quests {
+    given: BTreeSet<String>,
+    done: BTreeSet<String>,
+}
 
-fn finished(world: &World, _: u32, quest: &str) -> bool {
-    world.state::<Finished>().0.contains(quest)
+fn to_do(world: &World, _: u32, quest: &str) -> bool {
+    let quests = world.state::<Quests>();
+    quests.given.contains(quest) && !quests.done.contains(quest)
 }
 
 fn stand_in(r: &mut Registrar) {
-    r.state::<Finished>();
-    r.quest_done(finished);
+    r.state::<Quests>();
+    r.quest_to_do(to_do);
 }
 
 /// Silk that Hero bought, whose id in the store is 1.
@@ -675,6 +686,7 @@ fn a_stock_shrinks_with_time_and_outlasts_the_server() {
 #[test]
 fn a_buy_of_special_goods_is_refused_for_the_first_of_its_reasons() {
     let mut town = Town::new();
+    town.give(QUEST);
     town.open(SPECIAL2);
     town.stands(1001.0);
     assert_eq!(town.buy(SPECIAL2, SILKS, 1), refused(0x18B0));
@@ -688,10 +700,23 @@ fn a_buy_of_special_goods_is_refused_for_the_first_of_its_reasons() {
     assert_eq!(town.buy(SPECIAL2, PEARLS, 1), refused(0x1865));
 }
 
+/// A quest that this server does not give holds nobody up, so a trader that asks for one deals
+/// with everybody until it is given.
+#[test]
+fn a_quest_that_the_server_does_not_give_holds_nobody_up() {
+    let mut town = Town::new();
+    town.open(SPECIAL2);
+    town.stands(1001.0);
+    assert_eq!(town.buy(SPECIAL2, SILKS, 1), refused(0x1865));
+    town.give(QUEST);
+    assert_eq!(town.buy(SPECIAL2, SILKS, 1), refused(0x18B0));
+}
+
 /// A trader of the sale takes goods from none who did not do its quest [F OpenVSRO, e404152d5].
 #[test]
 fn goods_are_sold_to_a_trader_of_the_sale_once_its_quest_is_done() {
     let mut town = Town::new();
+    town.give(QUEST);
     town.open(SPECIAL2);
     town.load(&[silk(0, 4)]);
     assert_eq!(town.sell(SPECIAL2, 0, 4), refused(0x18B0));

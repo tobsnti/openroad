@@ -405,8 +405,10 @@ bought some waits ten minutes from the end of its talk for more. Everybody in th
 a period begins, when the goods are on sale and when it is over (0x300C). Five of the traders ask for
 a quest to be done first, for every good they take or give (`server/src/features/npc/special.rs`).
 
-- The quest module says whether a quest is done: `r.quest_done(done)`, a function from the
-  character and the code name of the quest to a bool. Of several modules one is enough.
+- The quest module says whether a quest is still to do: `r.quest_to_do(to_do)`, a function from the
+  character and the code name of the quest to a bool, true for a quest that the module gives and
+  the character did not finish. Of several modules one is enough. A quest that none gives holds
+  nobody up. None of the five is given yet, so these traders deal with everybody.
 - The lock is kept in memory. A restart of the server ends it.
 
 ## Items for a quest or an event
