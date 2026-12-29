@@ -10,6 +10,7 @@
 //!   monsters" for a candy [V PK2]. How the ghosts come up, how many of them have a candy and
 //!   what the others are, is our own choice [S].
 
+mod bomb;
 #[cfg(test)]
 mod tests;
 
@@ -187,6 +188,7 @@ pub(crate) fn register(r: &mut Registrar) {
         left.any(|(item, _)| *item == ref_id)
     });
     r.topics(topics);
+    bomb::register(r);
 }
 
 /// Adds the hunt `N` of [`HUNTS`]. The registrar takes plain functions, so each hunt has its own.
