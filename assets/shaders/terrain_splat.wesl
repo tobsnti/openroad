@@ -316,12 +316,9 @@ fn fragment(
     // Lighting model A/B (`terrain_params[1].x`, uniform across the draw). Both the mobile
     // port and (probably) the original render ground as albedo × baked lightmap with no
     // dynamic response at all, so both variants stay selectable for the playtest
-    // (docs/rendering-mobile-shader-comparison.md, gap #6). A third one existed here
-    // ("flat baked": base_color × ambient tint × exposure, no N·L) and was removed — it
-    // scaled the whole ground by the ambient term alone, which in `render_mode: pbr` is
-    // 30x smaller than in vanilla (`pbr_ambient_brightness` 100 vs `ambient_brightness`
-    // 3000) and additionally arrives without the lightmap, so the ground went black
-    // (ferdoran/openroad#5).
+    // (docs/rendering-mobile-shader-comparison.md, gap #6). A third one ("flat baked":
+    // base_color × ambient tint × exposure, no N·L) turned the ground black in
+    // `render_mode: pbr` (ferdoran/openroad#5) and was removed.
     // Fog is unaffected: it lives in main_pass_post_lighting_processing below.
     let lighting_mode = terrain_params[1].x;
     var out: FragmentOutput;
