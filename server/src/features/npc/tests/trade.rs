@@ -11,7 +11,7 @@ use packets::agent::inventory::{
     BUYBACK_SLOT_NONE,
 };
 use packets::agent::job::{
-    safe_trade, Job, JobProgress, JobProgressUpdate, SafeTradeUpdate, TradeStageUpdate,
+    safe_trade, Job, JobProgress, JobProgressUpdate, SafeTradeUpdate, TradeStageUpdate, WaitUpdate,
 };
 use packets::agent::market::{
     GoodsPrice, GoodsPricesUpdate, GoodsRate, GoodsRatesRequest, GoodsRatesResponse,
@@ -170,11 +170,13 @@ impl Town {
         })
     }
 
-    /// Hero ends his talk with the trader of the model `trader`.
-    fn close(&mut self, trader: u32) {
+    /// Hero ends his talk with the trader of the model `trader`, and what he is told before its
+    /// answer.
+    fn close(&mut self, trader: u32) -> Vec<Frame> {
         let unique_id = npc(&self.world, trader);
-        let told = self.ask(CloseTalkRequest { unique_id });
-        assert_eq!(told.last(), Some(&wire(CloseTalkResponse::Success)));
+        let mut told = self.ask(CloseTalkRequest { unique_id });
+        assert_eq!(told.pop(), Some(wire(CloseTalkResponse::Success)));
+        told
     }
 
     fn quests(&mut self) -> &mut Quests {
@@ -740,7 +742,8 @@ fn who_bought_in_the_sale_waits_ten_minutes_from_the_end_of_its_talk() {
     town.buy(SPECIAL2, PEARLS, 1);
     town.buy(SPECIAL2, PEARLS, 1);
     assert_eq!((town.hero().gold, town.cargo().len()), (800, 2));
-    town.close(SPECIAL2);
+    let lock = wire(WaitUpdate::BargainGoods { seconds: 600 });
+    assert_eq!(town.close(SPECIAL2), [lock]);
     town.open(SPECIAL2);
     assert_eq!(town.buy(SPECIAL2, PEARLS, 1), refused(0x18D1));
     special::began(&mut town.world, 90);
@@ -770,8 +773,26 @@ fn the_lock_begins_with_the_next_trade_if_the_talk_did_not_end_it() {
     town.close(SPECIAL2);
     town.buy(SPECIAL2, PEARLS, 1);
     assert_eq!(town.hero().gold, 800);
-    town.open(SPECIAL2);
+    let lock = wire(WaitUpdate::BargainGoods { seconds: 600 });
+    assert!(town.open(SPECIAL2).contains(&lock));
     assert_eq!(town.buy(SPECIAL2, PEARLS, 1), refused(0x18D1));
+}
+
+/// A character that comes into the game while its lock goes on hears for how long still.
+#[test]
+fn who_comes_into_the_game_in_its_lock_hears_for_how_long_it_lasts() {
+    let mut town = Town::new();
+    town.finish(QUEST);
+    special::began(&mut town.world, 40);
+    town.open(SPECIAL2);
+    town.buy(SPECIAL2, PEARLS, 1);
+    town.open(SPECIAL2);
+    steps(&mut town.world, 2 * STEPS_PER_SECOND);
+    let uid = town.hero.1;
+    town.world.act(|world| world.entered(uid));
+    let mut heard = frames(&mut town.world, town.hero.0);
+    heard.retain(|(opcode, _)| *opcode == 0x320C);
+    assert_eq!(heard, [wire(WaitUpdate::BargainGoods { seconds: 598 })]);
 }
 
 /// A period of the sale is only announced for half an hour, and then goods are sold until it is

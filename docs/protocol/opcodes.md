@@ -726,7 +726,7 @@ and one of `0x70E2`, and the first form of `0x34D5`. The codes are in `job_error
 | `0x30E6` | JobProgressUpdate | S→C | wired | `u8` job, `u8` level, `u32` experience of the player in it, to that player alone |
 | `0x30E8` | TradeStageUpdate | S→C | wired | `u8`: how much the goods on the player's transport count, 0 to 5 stars, to that player alone |
 | `0x34D5` | SafeTradeUpdate | S→C | wired | `00`, `u8` why: `40` there is none, `41` no more today; or `01`, `u8` why: `50` it begins, `51` it goes on, `u8` how many today, `u8` how many a day. To a trader alone, also as it enters the game, which is captured 92 times, all `0040` `[V capture, peer vSRO]` |
-| `0x320C` | WaitUpdate | S→C | wired | for how many seconds something stays barred to the player: `07`, `u32` seconds: it buys no bargain goods; `02`, `u8` kind of penalty, `u32` seconds; `0C`, `u32` group of worlds, `u32` seconds. As it begins, and as the player enters the game in it `[F OpenVSRO, e404152d5]` |
+| `0x320C` | WaitUpdate | S→C | wired | for how many seconds something stays barred to the player: `07`, `u32` seconds: it buys no bargain goods; `02`, `u8` kind of penalty, `u32` seconds; `0C`, `u32` group of worlds, `u32` seconds. As it begins, and as the player enters the game in it `[F OpenVSRO, e404152d5]`. Our server sends `07`, with 600 as the lock of the special goods begins |
 
 ## Trade between the towns
 

@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 
 use bytes::Bytes;
 use packets::agent::ingame::NoticeUpdate;
+use packets::agent::job::WaitUpdate;
 use packets::Packet;
 
 use super::character;
@@ -27,6 +28,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.state::<Locks>();
     r.timer(Stage::Timers, announce);
     r.on_talk_end(|world, uid, _| renew(world, uid));
+    r.on_enter(resume);
 }
 
 /// The quest of the trader is still to do.
@@ -184,8 +186,9 @@ fn announce(world: &mut World) {
     world.broadcast(&everyone, Packet::NoticeUpdate(notice));
 }
 
-/// How long who bought goods of the sale waits for more, in steps.
-const LOCK: u64 = 10 * 60 * STEPS_PER_SECOND;
+/// How long who bought goods of the sale waits for more, in seconds and in steps.
+const LOCK_SECONDS: u32 = 10 * 60;
+const LOCK: u64 = LOCK_SECONDS as u64 * STEPS_PER_SECOND;
 
 /// What keeps a character from the goods of the sale, by its id in the store.
 #[derive(Default)]
@@ -211,13 +214,36 @@ pub(super) fn bought(world: &mut World, uid: u32) {
 }
 
 /// The lock of the character `uid`, if it bought goods of the sale in a talk, begins: when that
-/// talk ends, or if it did not, when the next one with a trader begins.
+/// talk ends, or if it did not, when the next one with a trader begins. Its client is told
+/// for how many seconds (0x320C).
 pub(super) fn renew(world: &mut World, uid: u32) {
     let id = character(world, uid).id;
     let end = world.steps() + LOCK;
     let locks = &mut world.state_mut::<Locks>().0;
     if matches!(locks.get(&id), Some(Hold::Bought)) {
         locks.insert(id, Hold::Until(end));
+        tell_lock(world, uid, LOCK_SECONDS);
+    }
+}
+
+/// A character that comes into the game while its lock goes on hears for how long still.
+fn resume(world: &mut World, uid: u32) {
+    let id = character(world, uid).id;
+    let hold = world.state::<Locks>().0.get(&id);
+    let left = match hold {
+        Some(Hold::Until(end)) => end.saturating_sub(world.steps()),
+        _ => 0,
+    };
+    if left > 0 {
+        let seconds = left.div_ceil(STEPS_PER_SECOND);
+        tell_lock(world, uid, seconds as u32);
+    }
+}
+
+fn tell_lock(world: &mut World, uid: u32, seconds: u32) {
+    if let Some(session) = world.session_of(uid) {
+        let news = WaitUpdate::BargainGoods { seconds };
+        world.send(session, Packet::WaitUpdate(news));
     }
 }
 
