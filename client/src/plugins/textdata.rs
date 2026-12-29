@@ -51,7 +51,7 @@ use crate::plugins::assets::sro::{DataArchive, MediaArchive};
 use crate::scenes::SceneState;
 use bevy_pk2::prelude::Archive;
 use packets::agent::entity_spawn::{RefResolver, RefType};
-use sro_textdata::siegefortress::Fortress;
+use sro_textdata::siegefortress::{Fortress, FortressFlag};
 use sro_textdata::spawn::SpawnTables;
 use sro_textdata::structeffect::StructEffects;
 use sro_textdata::{decode_textdata, Table};
@@ -1206,6 +1206,7 @@ pub struct Tables {
     pub collection_book: ClientCollectionBook,
     pub dungeon_info: ClientDungeonInfo,
     pub effect_sounds: ClientEffectSounds,
+    pub fortress_flags: Table<FortressFlag>,
     pub fortress_rewards: FortressRewardTable,
     pub fortresses: Table<Fortress>,
     pub game_guide: ClientGameGuide,
@@ -1292,9 +1293,12 @@ fn sharded<K: Eq + Hash, V>(
 impl Tables {
     /// The fortress whose town the part of the world `part` of `regioncode.txt` is.
     pub fn fortress_of_town(&self, part: &str) -> Option<&Fortress> {
-        let codename = &self.fortress_rewards.of_town(part)?.codename;
+        self.fortress(&self.fortress_rewards.of_town(part)?.codename)
+    }
+
+    pub fn fortress(&self, codename: &str) -> Option<&Fortress> {
         let mut fortresses = self.fortresses.rows().iter();
-        fortresses.find(|row| row.codename == *codename)
+        fortresses.find(|row| row.codename == codename)
     }
 
     /// The models of a worn item: its own, and what it brings on top, such as wings.
@@ -1495,6 +1499,9 @@ impl Tables {
         let fortresses = table("siegefortress", || {
             Ok(Table::parse(&textdata("siegefortress.txt")?)?)
         });
+        let fortress_flags = table("force_addobject", || {
+            Ok(Table::parse(&textdata("force_addobject.txt")?)?)
+        });
         let fortress_rewards = table("siegefortressreward", || {
             Ok(FortressRewardTable::parse(&textdata(
                 "siegefortressreward.txt",
@@ -1532,6 +1539,7 @@ impl Tables {
             collection_book: ClientCollectionBook(collection_book),
             dungeon_info: ClientDungeonInfo(dungeon_info),
             effect_sounds: ClientEffectSounds(effect_sounds),
+            fortress_flags: fortress_flags.unwrap_or_default(),
             fortress_rewards: fortress_rewards.unwrap_or_default(),
             fortresses: fortresses.unwrap_or_default(),
             game_guide: ClientGameGuide {
