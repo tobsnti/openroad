@@ -425,7 +425,7 @@ mod tests {
     use sro_textdata::Table;
 
     use super::*;
-    use crate::assets::textdata::characterdata::CharacterData;
+    use crate::assets::textdata::characterdata::{CharacterData, CharacterDataRow};
     use crate::assets::textdata::test_row;
     use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
     use crate::plugins::hud::community::guild::test::record;
@@ -460,7 +460,8 @@ mod tests {
         let mut columns = vec![String::from("0"); 105];
         columns[1] = OFFICIAL.to_string();
         columns[2] = "NPC_KT_FORTRESS_OFFICIAL".to_owned();
-        let official = [(OFFICIAL as i32, test_row(columns))];
+        let official: CharacterDataRow = test_row(columns);
+        let official = [(OFFICIAL as i32, official)];
         let names = [
             ("SN_FORTRESS_HOTAN", "Hotan Fortress"),
             ("SN_FORTRESS_BIJEOKDAN", "Bandit Fortress"),
