@@ -1,0 +1,20 @@
+# The tools of the quests in quests.tsv: an item that the character uses to get the pieces of another
+# one, which a line of the journal asks for. The tool is gone then.
+#
+# line: the line of the journal that asks for the pieces.
+# item: the tool, and after a = how many the NPC hands over with the quest, if it is not one.
+# monsters: who drops the tool, with a + between them, or - if the NPC hands it over.
+# places: where it works, with a / between them: the region, the place there and how far from it the
+#   character may be, or - for anywhere.
+# calls: the monsters that come up beside the character and drop the pieces, with a + between them and
+#   after a = how many of each, if it is not one. With - the character gets the piece at once.
+# piece: what the line asks for.
+# chance: how many of 100 times there is a piece.
+# bad: what there is the other times, or - for nothing.
+# seconds: how long the character works with the tool before that shows.
+# texts: what the player reads at another place, with all the pieces, when there is nothing, and
+#   without a free slot in the bag, by the numbers of the texts as in quests.tsv, 0 for none.
+# again: what the NPC says to give the tool once more to who has none left, as in quests.tsv, or -.
+# full: what it says then without a free slot in the bag.
+#
+# quest	line	item	monsters	places	calls	piece	chance	bad	seconds	texts	again	full

@@ -31,20 +31,21 @@ pub const QUEST_FILES: [&str; 8] = [
 ];
 
 /// The quests that are given; where some of them send the character, if their texts do
-/// not say all of it; the trials of some; and who can take those that are not for
-/// everybody from ten levels below. Each asks for kills, for what monsters drop, for a way
-/// to other NPCs or for a trial, pays in gold, experience, skill points and items, none
-/// of them to choose from, and follows only quests that are given, too: the user's files
-/// say so of every one.
-pub const LISTS: [&str; 4] = [
+/// not say all of it; the trials of some; who can take those that are not for everybody
+/// from ten levels below; and the tools of some. Each asks for kills, for what monsters
+/// drop or a tool gives, for a way to other NPCs or for a trial, pays in gold, experience,
+/// skill points and items, none of them to choose from, and follows only quests that are
+/// given, too: the user's files say so of every one.
+pub const LISTS: [&str; 5] = [
     include_str!("../data/quests.tsv"),
     include_str!("../data/quest_visits.tsv"),
     include_str!("../data/quest_trials.tsv"),
     include_str!("../data/quest_takers.tsv"),
+    include_str!("../data/quest_tools.tsv"),
 ];
 
-/// A quest that asks for kills, for what monsters drop, for a way to other NPCs or for a
-/// trial, and gives gold, experience, skill points and items.
+/// A quest that asks for kills, for what monsters drop or a tool gives, for a way to other
+/// NPCs or for a trial, and gives gold, experience, skill points and items.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Quest {
     pub id: u32,
@@ -136,6 +137,7 @@ pub enum Task {
     },
     Visit(Visit),
     Trial(Trial),
+    Tool(Tool),
 }
 
 /// The way to an NPC that has something to say, takes something from the character or
@@ -187,6 +189,40 @@ pub struct Trial {
     pub takes: Vec<Stack>,
 }
 
+/// Pieces of an item that the character gets when it uses another one, the tool, which is
+/// gone then. The tool calls monsters that drop them, or gives one by chance. Its texts go
+/// by their keys.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tool {
+    pub item: u32,
+    /// The monsters that drop it, as long as there are pieces to get.
+    pub monsters: Vec<u32>,
+    /// What the NPC hands over with the quest where no monster drops it.
+    pub given: Vec<Stack>,
+    /// The places where it works, and how far from there it does. It works anywhere if
+    /// there are none.
+    pub places: Vec<(Position, f32)>,
+    /// The monsters it calls, and how many of each.
+    pub calls: Vec<(u32, u8)>,
+    /// What the line asks for.
+    pub piece: u32,
+    /// How many of 100 times there is a piece, and what there is else.
+    pub chance: u8,
+    pub bad: Option<u32>,
+    /// How many seconds the character works with it before that shows.
+    pub seconds: u8,
+    /// What the player reads at any other place, with all the pieces, without a free slot
+    /// in the bag, and when there is nothing.
+    pub elsewhere: Option<String>,
+    pub enough: Option<String>,
+    pub no_room: Option<String>,
+    pub failed: Option<String>,
+    /// What the NPC says to give it once more to who has none left, and that the bag is
+    /// too full for it. It does so only if it says anything.
+    pub again: Speech,
+    pub full: Speech,
+}
+
 /// A monster of a trial, and where it comes up.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Foe {
@@ -197,10 +233,11 @@ pub struct Foe {
 }
 
 impl Goal {
-    /// What monsters drop for it.
+    /// What it asks for pieces of.
     pub fn item(&self) -> Option<u32> {
-        match self.task {
-            Task::Gather { item, .. } => Some(item),
+        match &self.task {
+            Task::Gather { item, .. } => Some(*item),
+            Task::Tool(tool) => Some(tool.piece),
             _ => None,
         }
     }
@@ -217,6 +254,20 @@ impl Goal {
             Task::Trial(trial) => Some(trial),
             _ => None,
         }
+    }
+
+    pub fn tool(&self) -> Option<&Tool> {
+        match &self.task {
+            Task::Tool(tool) => Some(tool),
+            _ => None,
+        }
+    }
+
+    /// Whether the character gets `item` for this goal alone.
+    fn owns(&self, item: u32) -> bool {
+        let tool = self.tool();
+        let tool = tool.is_some_and(|tool| tool.item == item || tool.bad == Some(item));
+        tool || self.item() == Some(item)
     }
 }
 
@@ -254,11 +305,14 @@ impl Quest {
         [self.npc, self.payer].contains(&model) || visits.any(|visit| visit.npc == model)
     }
 
-    /// What the character has to have with it, by the NPCs that take it and for its trial.
+    /// What the character has to have with it: what NPCs take, what goes with its trial,
+    /// and its tools that no monster drops.
     fn needs(&self) -> impl Iterator<Item = &Stack> {
         let taken = self.visits().flat_map(|visit| &visit.takes);
         let trial = self.goals.iter().filter_map(Goal::trial);
-        taken.chain(trial.flat_map(|trial| &trial.takes))
+        let tools = self.goals.iter().filter_map(Goal::tool);
+        let taken = taken.chain(trial.flat_map(|trial| &trial.takes));
+        taken.chain(tools.flat_map(|tool| &tool.given))
     }
 
     /// What its NPC hands over with it: whatever the character needs and no other gives.
@@ -270,7 +324,7 @@ impl Quest {
 
     /// Whether `item` is there for this quest alone, until it is over.
     pub fn owns(&self, item: u32) -> bool {
-        let gathered = self.goals.iter().any(|goal| goal.item() == Some(item));
+        let gathered = self.goals.iter().any(|goal| goal.owns(item));
         let given = self.visits().flat_map(|visit| &visit.gives);
         gathered || self.needs().chain(given).any(|(owned, _)| *owned == item)
     }
