@@ -6,10 +6,10 @@
 //!
 //! Idea: when a shrine opens follows from the time of day ([`openings`]). Kept are the points,
 //! and what they decided for the last opening. Its worlds are copies that are up while it is open,
-//! with gates in the hall that lead into them ([`worlds`]). The hall asks a suit of whoever comes
-//! from the desert ([`hall`]).
+//! with gates in the hall that lead into them ([`worlds`]). The boss of Haroeris opens the temple
+//! of Seth when it dies. The hall asks a suit of whoever comes from the desert ([`hall`]).
 //!
-//! **Not there yet:** what is in them besides their monsters, and the quests that bring points.
+//! **Not there yet:** the quests that bring points.
 
 mod hall;
 mod openings;

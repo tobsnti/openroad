@@ -6,6 +6,8 @@
 //! side of the gate, no mount and no cape, and that neither side fills it. That is turned down
 //! where a teleporter looks for a gate that is barred ([`Registrar::bars_gate`]).
 
+use bytes::BytesMut;
+use packets::agent::ingame::DesertGateUsers;
 use packets::agent::job::Job;
 use sro_textdata::teleport::TeleportInfo;
 
@@ -112,6 +114,12 @@ fn greeting(world: &World, _: u32, gate: u32) -> Vec<u8> {
         return Vec::new();
     }
     let (traders_and_hunters, thieves) = in_the_temples(world);
-    let number = |side: usize| u16::try_from(side).unwrap_or(u16::MAX).to_le_bytes();
-    [number(traders_and_hunters), number(thieves)].concat()
+    let number = |side: usize| u16::try_from(side).unwrap_or(u16::MAX);
+    let users = DesertGateUsers {
+        hunter_side: number(traders_and_hunters),
+        thief_side: number(thieves),
+    };
+    let mut tail = BytesMut::new();
+    users.write(&mut tail);
+    tail.to_vec()
 }

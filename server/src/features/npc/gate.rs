@@ -11,9 +11,10 @@ use crate::world::World;
 
 /// The teleport gates whose selection the original client reads with more
 /// fields that this server has no module for, picked by codename [V original handler]; what to
-/// send for them is [U], so their selection is not answered. What a module says of the others
-/// stands before their services ([`crate::registrar::Registrar::greeting`]).
-const SPECIAL: [&str; 2] = ["STORE_TOMB_GATE_IN", "INS_TEMPLE_SETH_TELEPORT"];
+/// send for them is [U], so their selection is not answered. The desert gates and the one to Seth
+/// are not of them: what a module says of them stands before their services
+/// ([`crate::registrar::Registrar::greeting`]).
+const SPECIAL: [&str; 1] = ["STORE_TOMB_GATE_IN"];
 
 /// The answer to selecting gate `uid`, as the vSRO server answered for the
 /// Jangan gate (`01 0c000000 02 07 08 0000`, 11 of 11): what the modules say of the

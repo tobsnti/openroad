@@ -13,6 +13,7 @@ use super::openings::{times, Openings, Seen};
 use super::{standing, Shrine, Standing, Standings, HALL};
 use crate::clock::unix_now;
 use crate::features::jobs::has_job;
+use crate::features::testing::fight::monster_row;
 use crate::features::testing::transport::{add_suits, SUITS};
 use crate::features::testing::{
     arrive, character, frames, npc, npc_row, send, shard, steps, teleport, wire,
@@ -124,8 +125,29 @@ fn gates(n: usize) -> Gates {
     }
 }
 
-/// The five temples, each with five copies for 500 and the gates of [`gates`], and the model
-/// that all gates have (`teleportbuilding.txt`).
+/// The temple of Seth, behind the one of Haroeris: its world, its region and the boss of Haroeris,
+/// whose fall opens it.
+const SETH: (u16, &str, u16) = (56, "INS_TEMPLE_SETH", 0x800F);
+const HAROERIS: u32 = 26736;
+
+/// The gates of the temple of Seth: the one in the temple of Haroeris, which leads in, and the
+/// one in the temple of Seth, which leads back to the hall.
+fn seth_gates() -> Gates {
+    let place = |region, x| Position::at(region, x, 41.0, 100.0);
+    Gates {
+        enter: GatePlace {
+            at: place(TEMPLES[4].2, 400.0),
+            to: place(SETH.2, 5.0),
+        },
+        leave: GatePlace {
+            at: place(SETH.2, 50.0),
+            to: place(HALL, 7696.0),
+        },
+    }
+}
+
+/// The five temples, each with five copies for 500 and the gates of [`gates`], the one of Seth for
+/// 32, the boss of Haroeris, and the models of the gates (`teleportbuilding.txt`).
 fn temples(refdata: &mut RefData) {
     for (n, (id, name, _)) in TEMPLES.into_iter().enumerate() {
         let temple = GameWorld {
@@ -138,8 +160,34 @@ fn temples(refdata: &mut RefData) {
         };
         refdata.worlds.insert(id, temple);
     }
+    let seth = GameWorld {
+        name: SETH.1.to_owned(),
+        copies: 5,
+        players: 32,
+        lasts_empty: 5_400_000,
+        gates: Some(seth_gates()),
+        ..GameWorld::default()
+    };
+    refdata.worlds.insert(SETH.0, seth);
+    let id = HAROERIS.to_string();
+    let boss = [
+        &id[..],
+        "0",
+        "8",
+        "22",
+        "6",
+        "1",
+        "54",
+        "7",
+        "1",
+        "27",
+        "24",
+    ];
+    let row = monster_row(boss, &[(2, "MOB_SD_HAROERIS")]);
+    refdata.add_characters(&row).unwrap();
     let buildings = [
         building("27760", "INS_TEMPLE_TELEPORT", ["0"; 4]),
+        building("27759", "INS_TEMPLE_SETH_TELEPORT", ["0"; 4]),
         building("27751", DESERT_GATE, ["25000", "980", "0", "1419"]),
     ];
     let buildings = buildings.join("\n");
@@ -560,10 +608,133 @@ fn a_gate_in_the_desert_says_how_many_of_each_side_are_in_the_temples() {
         assert!(start_teleport(&mut world, who[at].1, there));
         who[at].1 = arrive(&mut world, who[at].0);
     }
-    let ada = who[3].0;
-    frames(&mut world, ada);
-    send(&mut world, ada, SelectEntityRequest { unique_id: gate });
     let counts = [2u16, 1].map(u16::to_le_bytes).concat();
     let answer = [&[1][..], &gate.to_le_bytes(), &counts, &[1, 8]].concat();
-    assert_eq!(frames(&mut world, ada), [(0xB045, answer)]);
+    assert_eq!(selects(&mut world, who[3].0, gate), [(0xB045, answer)]);
+}
+
+/// What the client of `session` is told when it selects the gate `gate`.
+fn selects(world: &mut World, session: SessionId, gate: u32) -> Vec<Frame> {
+    frames(world, session);
+    send(world, session, SelectEntityRequest { unique_id: gate });
+    frames(world, session)
+}
+
+/// Haroeris opens for all, with its temple up.
+fn haroeris_opens(world: &mut World) {
+    began(world, Shrine::Haroeris, 40);
+    steps(world, STEPS_PER_SECOND);
+}
+
+/// The boss of Haroeris, if it stands.
+fn the_boss(world: &World) -> Option<u32> {
+    let mut monsters = world.monsters();
+    monsters.find_map(|(uid, monster)| (monster.ref_id == HAROERIS).then_some(uid))
+}
+
+/// The gate to the temple of Seth, if it stands.
+fn gate_to_seth(world: &World) -> Option<u32> {
+    let mut gates_up = world.gates();
+    gates_up.find_map(|(uid, gate)| (gate.ref_id == 27759).then_some(uid))
+}
+
+/// The boss of Haroeris stands in the temple of Haroeris, and in no other.
+#[test]
+fn the_temple_of_haroeris_has_its_boss() {
+    let (mut world, _) = war();
+    assert_eq!(the_boss(&world), None);
+    began(&mut world, Shrine::Anubis, 40);
+    steps(&mut world, STEPS_PER_SECOND);
+    assert_eq!(the_boss(&world), None);
+    haroeris_opens(&mut world);
+    let there = world
+        .monster(the_boss(&world).expect("it stands"))
+        .unwrap()
+        .position;
+    assert_eq!(there.layer, Layer::copy(55, 1));
+    assert_eq!(there.region, TEMPLES[4].2);
+}
+
+/// The character `killer` kills the boss of Haroeris with its last blow.
+fn kills_the_boss(world: &mut World, killer: u32) {
+    let boss = the_boss(world).expect("it stands");
+    world.monster_mut(boss).unwrap().hurt(killer, 1);
+    world.act(|world| world.killed(killer, boss));
+}
+
+/// What the gate `gate` to Seth tells whoever selects it, when `inside` are in the temple.
+fn told_by(gate: u32, inside: u8) -> Frame {
+    let to = seth_gates().enter.to;
+    let along = [to.x, to.y, to.z].map(|along| (along as i32).to_le_bytes());
+    let way = [&to.region.to_le_bytes()[..], &along.concat()].concat();
+    let services = [1, 0x1C, 1, 2];
+    let body = [
+        &[1][..],
+        &gate.to_le_bytes(),
+        &[inside, 32],
+        &services,
+        &way,
+    ];
+    (0xB045, body.concat())
+}
+
+/// A character in the hall goes through the gate into the temple of Haroeris, and through the gate
+/// `seth` there into the temple of Seth: its new unique id.
+fn into_seth(world: &mut World, who: &mut (SessionId, u32), seth: u32) -> u32 {
+    at_the_gate(world, std::slice::from_mut(who), 4);
+    let haroeris = gate_of(world, 4).expect("the gate stands");
+    assert_eq!(go_through(world, who.0, haroeris)[..2], accepted());
+    who.1 = arrive(world, who.0);
+    let beside = seth_gates().enter.at.in_layer(Layer::copy(55, 1));
+    assert!(start_teleport(world, who.1, beside));
+    who.1 = arrive(world, who.0);
+    assert_eq!(go_through(world, who.0, seth)[..2], accepted());
+    who.1 = arrive(world, who.0);
+    who.1
+}
+
+/// When the boss of Haroeris falls, a gate to the temple of Seth stands in the temple of
+/// Haroeris, for all. It tells how many are in the temple of Seth and how many may be, and leads
+/// into a copy of it, where a gate leads back to the hall.
+#[test]
+fn the_fall_of_the_boss_of_haroeris_opens_the_temple_of_seth() {
+    let (mut world, mut who) = war();
+    haroeris_opens(&mut world);
+    assert_eq!(gate_to_seth(&world), None);
+    kills_the_boss(&mut world, who[0].1);
+    let seth = gate_to_seth(&world).expect("the gate stands once the boss is dead");
+    let beside = seth_gates().enter.at.in_layer(Layer::copy(55, 1));
+    assert!(start_teleport(&mut world, who[2].1, beside));
+    arrive(&mut world, who[2].0);
+    assert_eq!(selects(&mut world, who[2].0, seth), [told_by(seth, 0)]);
+
+    let uid = into_seth(&mut world, &mut who[0], seth);
+    let there = world.player(uid).unwrap().character.position;
+    assert_eq!((there.layer, there.region), (Layer::copy(56, 1), SETH.2));
+    assert_eq!(selects(&mut world, who[2].0, seth), [told_by(seth, 1)]);
+
+    let back = seth_gates().leave.at.in_layer(Layer::copy(56, 1));
+    assert!(start_teleport(&mut world, uid, back));
+    arrive(&mut world, who[0].0);
+    let mut gates_up = world.gates();
+    let (out, _) = gates_up.find(|(_, gate)| gate.position == back).unwrap();
+    assert_eq!(go_through(&mut world, who[0].0, out)[..2], accepted());
+    let uid = arrive(&mut world, who[0].0);
+    let there = world.player(uid).unwrap().character.position;
+    assert_eq!((there.layer, there.region), (Layer::SHARED, HALL));
+}
+
+/// The temple of Seth ends with the shrine, with its gate, and sends back who is in it.
+#[test]
+fn the_temple_of_seth_ends_with_the_shrine() {
+    let (mut world, mut who) = war();
+    haroeris_opens(&mut world);
+    kills_the_boss(&mut world, who[0].1);
+    let seth = gate_to_seth(&world).expect("the gate stands");
+    let uid = into_seth(&mut world, &mut who[0], seth);
+    began(&mut world, Shrine::Haroeris, 130);
+    steps(&mut world, 3 * STEPS_PER_SECOND);
+    assert_eq!(gate_to_seth(&world), None);
+    let back = world.player(uid).unwrap().character.position;
+    assert_eq!((back.layer, back.region), (Layer::SHARED, HALL));
 }

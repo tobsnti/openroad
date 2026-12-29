@@ -485,8 +485,12 @@ like those of the sale above: 30 minutes of notice, then a shrine is open until 
   those in the hall and the temples, once they are 30 (0x1C2D). A gate in the desert tells whoever
   selects it how many of each side are there, in the two numbers that its client reads first
   (`server/src/features/jobs/shrines/hall.rs`, with `r.bars_gate` and `r.greeting`).
-- **Not there yet:** the boss Haroeris and the temple of Seth behind him, and the quests that
-  bring points (`server/src/features/jobs/shrines/`).
+- In the temple of Haroeris stands its boss, `MOB_SD_HAROERIS`, once for each opening. When it
+  dies, a copy of `INS_TEMPLE_SETH` opens, with a gate to it in the temple of Haroeris
+  (`INS_TEMPLE_SETH_TELEPORT`) for everybody, and one in it that leads back to the hall. The
+  gate tells whoever selects it how many are in the copy and how many may be, in the two numbers
+  that its client reads first. The copy ends with the opening, as the others do.
+- **Not there yet:** the quests that bring points (`server/src/features/jobs/shrines/`).
 
 ## Items for a quest or an event
 
