@@ -36,6 +36,7 @@ pub mod pet;
 pub mod quest;
 pub mod recall;
 pub mod shrine;
+pub mod server_mission;
 pub mod siege;
 pub mod siege_request;
 pub mod spawn_reader;
@@ -91,6 +92,7 @@ pub mod prelude {
     pub use crate::agent::quest::*;
     pub use crate::agent::recall::*;
     pub use crate::agent::shrine::*;
+    pub use crate::agent::server_mission::*;
     pub use crate::agent::siege::*;
     pub use crate::agent::siege_request::*;
     pub use crate::agent::stall::*;
