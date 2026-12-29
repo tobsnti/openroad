@@ -57,7 +57,7 @@ fn clear(world: &mut World, place: &SiegePlace) {
     }
 }
 
-/// The structure `model` stands at the place instead of what does, a command post for `guild`.
+/// The structure `model` of `guild` stands at the place instead of what does.
 fn put(world: &mut World, place: &SiegePlace, model: u32, guild: u32) {
     clear(world, place);
     let refdata = world.refdata();
@@ -88,7 +88,7 @@ pub(super) fn build(world: &mut World, place: &SiegePlace, guild: u32) {
         Some(StructureKind::CommandPost) => {
             put(world, place, place.next.unwrap_or(place.structure), guild);
         }
-        _ => put(world, place, place.structure, 0),
+        _ => put(world, place, place.structure, guild),
     }
     tell(world, place.fortress_id);
 }

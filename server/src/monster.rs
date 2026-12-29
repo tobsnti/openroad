@@ -71,6 +71,15 @@ pub struct Monster {
     pub structure: Option<Structure>,
 }
 
+/// The gate that the winch `ref_id` moves, with its unique id.
+pub(crate) fn gate_of(world: &World, ref_id: u32) -> Option<(u32, Structure)> {
+    let place = world.refdata().place_of_gate(ref_id)?.id;
+    let mut structures = world
+        .monsters()
+        .filter_map(|(uid, m)| Some((uid, m.structure?)));
+    structures.find(|(_, structure)| structure.place == place)
+}
+
 /// A gate, a tower or another structure of a fortress.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Structure {
@@ -83,7 +92,7 @@ pub struct Structure {
     /// [`STRUCTURE_DESTROYED`]: packets::agent::entity_spawn::STRUCTURE_DESTROYED
     /// [`STRUCTURE_OPEN`]: packets::agent::entity_spawn::STRUCTURE_OPEN
     pub state: u16,
-    /// The number of the guild whose command post it is, else 0.
+    /// The number of the guild whose command post or barricade it is, else 0.
     pub guild: u32,
 }
 
