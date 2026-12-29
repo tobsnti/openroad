@@ -194,21 +194,6 @@ pub mod safe_trade {
     pub const GOES_ON: u8 = 0x51;
 }
 
-/// 0x320C — server → client: for how many seconds something stays barred to the player. It
-/// comes as that begins, and again as the player enters the game in it [F OpenVSRO, e404152d5].
-#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
-pub enum WaitUpdate {
-    /// What a penalty keeps it from, by the kind of penalty.
-    #[sro_packet(value = 2)]
-    Penalty { kind: u8, seconds: u32 },
-    /// It buys no more bargain goods, for the talk in which it bought some is over.
-    #[sro_packet(value = 7)]
-    BargainGoods { seconds: u32 },
-    /// It enters none of the worlds of a group, by the group.
-    #[sro_packet(value = 12)]
-    WorldGroup { group: u32, seconds: u32 },
-}
-
 /// Lists the best of a job by how far they came in it…
 pub const JOB_RANKING_LEVEL: u8 = 0;
 /// … or by what they earned in the last week [V PK2, `UIIT_STT_JOBGUILD_CONTRIBUTERANK`].
@@ -318,17 +303,6 @@ mod tests {
             most: 8,
         };
         both_ways(begins, &[1, 0x50, 2, 8]);
-    }
-
-    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
-    #[test]
-    fn what_stays_barred_says_for_how_long() {
-        let seconds = 600;
-        both_ways(WaitUpdate::BargainGoods { seconds }, &[7, 0x58, 2, 0, 0]);
-        let penalty = WaitUpdate::Penalty { kind: 3, seconds };
-        both_ways(penalty, &[2, 3, 0x58, 2, 0, 0]);
-        let world = WaitUpdate::WorldGroup { group: 5, seconds };
-        both_ways(world, &[12, 5, 0, 0, 0, 0x58, 2, 0, 0]);
     }
 
     /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.

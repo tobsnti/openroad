@@ -12,9 +12,9 @@ use packets::agent::job::{
     safe_trade, Job, JobAliasRequest, JobAliasResponse, JobHistoryRequest, JobHistoryResponse,
     JobJoinRequest, JobJoinResponse, JobLeaveRequest, JobLeaveResponse, JobProgress,
     JobProgressUpdate, JobRankingRequest, JobRankingResponse, JobRewardRequest, JobRewardResponse,
-    SafeTradeUpdate, TradeStageUpdate, WaitUpdate, JOB_ALIAS_CHECK, JOB_ALIAS_TAKE,
-    JOB_REWARD_TAKE,
+    SafeTradeUpdate, TradeStageUpdate, JOB_ALIAS_CHECK, JOB_ALIAS_TAKE, JOB_REWARD_TAKE,
 };
+use packets::agent::wait::WaitUpdate;
 
 use crate::assets::textdata::job::{rank_name_key, JobType, RankNameSet};
 use crate::net::out::NetOut;
@@ -347,8 +347,9 @@ fn on_trade_news(
 /// 0x320C: how long the player buys no bargain goods.
 fn on_wait(mut waits: MessageReader<WaitUpdate>, time: Res<Time>, mut trade: ResMut<OwnTrade>) {
     for wait in waits.read() {
-        if let WaitUpdate::BargainGoods { seconds } = *wait {
-            trade.barred_until = time.elapsed() + Duration::from_secs(seconds.into());
+        if let WaitUpdate::SpecialTrade { seconds } = *wait {
+            let seconds = u64::try_from(seconds).unwrap_or_default();
+            trade.barred_until = time.elapsed() + Duration::from_secs(seconds);
         }
     }
 }
@@ -369,7 +370,7 @@ mod tests {
     fn bargain_goods_stay_barred_for_as_long_as_the_server_says() {
         let mut app = app(1, 1, 0);
         app.world_mut()
-            .write_message(WaitUpdate::BargainGoods { seconds: 90 });
+            .write_message(WaitUpdate::SpecialTrade { seconds: 90 });
         app.update();
         let mut left_after = |seconds| {
             let mut time = app.world_mut().resource_mut::<Time>();
