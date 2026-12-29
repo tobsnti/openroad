@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 
+use packets::agent::job::Job;
 use sro_textdata::characterdata::{CharacterData, CharacterDataRow};
 use sro_textdata::itemdata::{ItemData, ItemDataRow};
 use sro_textdata::names::TextdataNames;
@@ -11,7 +12,7 @@ use sro_textdata::questreward::{QuestRewardItems, QuestRewardRow};
 use sro_textdata::{LoadError, Table};
 
 use super::{
-    Foe, Goal, Quest, Speech, Stack, Supply, Task, Text, Tool, Trap, Trial, Visit, HEARTS,
+    Foe, Goal, Quest, Speech, Stack, Suit, Supply, Task, Text, Tool, Trap, Trial, Visit, HEARTS,
 };
 use crate::store::Position;
 use crate::tsv;
@@ -58,7 +59,7 @@ pub(crate) fn read(
         tables.trials.insert(quest, trial);
     }
     for line in tsv::lines(takers) {
-        let [quest, taker @ ..] = tsv::columns::<3>(line);
+        let [quest, taker @ ..] = tsv::columns::<4>(line);
         tables.takers.insert(quest, taker);
     }
     for line in tsv::lines(tools) {
@@ -144,7 +145,7 @@ struct Tables<'a> {
     /// names of the quests.
     visits: BTreeMap<&'a str, Vec<[&'a str; 8]>>,
     trials: BTreeMap<&'a str, [&'a str; 12]>,
-    takers: BTreeMap<&'a str, [&'a str; 2]>,
+    takers: BTreeMap<&'a str, [&'a str; 3]>,
     tools: BTreeMap<&'a str, Vec<[&'a str; 12]>>,
     catches: BTreeMap<&'a str, Vec<[&'a str; 9]>>,
 }
@@ -193,13 +194,14 @@ impl Tables<'_> {
         let texts = self.talk(code, entry.texts, way)?;
         let visits = visits.into_iter();
         tasks.extend(visits.map(|(line, visit)| (line, Task::Visit(visit))));
-        let (from, country) = self.taker(row)?;
+        let (from, country, suit) = self.taker(row)?;
         let quest = Quest {
             id,
             code: code.to_owned(),
             level: row.required_level,
             from,
             country,
+            suit,
             times: times.ok_or_else(|| format!("how often is {often:?}"))?,
             once: contents.once,
             npc,
@@ -468,17 +470,18 @@ impl Tables<'_> {
         Ok(supply)
     }
 
-    /// The level that a character needs to take the quest of `row`, and the country that
-    /// it has to be from, if not from any.
-    fn taker(&self, row: &QuestRow) -> Result<(u8, Option<u8>), String> {
-        let Some([level, country]) = self.takers.get(row.codename.as_str()) else {
-            return Ok((row.required_level.saturating_sub(EARLY), None));
+    /// The level that a character needs to take the quest of `row`, the country that it has
+    /// to be from, if not from any, and what it has to wear, if that matters.
+    fn taker(&self, row: &QuestRow) -> Result<(u8, Option<u8>, Option<Suit>), String> {
+        let Some([level, country, worn]) = self.takers.get(row.codename.as_str()) else {
+            return Ok((row.required_level.saturating_sub(EARLY), None, None));
         };
         let number = |column: &str| {
             let number: Result<u8, _> = column.parse();
             number.map_err(|_| format!("who takes it is {column}"))
         };
-        Ok((number(level)?, listed(country).map(number).transpose()?))
+        let country = listed(country).map(number).transpose()?;
+        Ok((number(level)?, country, listed(worn).map(suit).transpose()?))
     }
 
     /// The items in a `column` of a list, with a `/` between them and a
@@ -884,6 +887,25 @@ fn rarity(listed: &str) -> Result<(&str, Option<u8>), String> {
         "champion" => Ok((codes, Some(1))),
         "giant" => Ok((codes, Some(4))),
         _ => Err(format!("no monster is {rarity}")),
+    }
+}
+
+/// What one has to wear by a `column` of a list: the suit of a job, or after a `!` anything but
+/// that.
+fn suit(column: &str) -> Result<Suit, String> {
+    match column.strip_prefix('!') {
+        Some(name) => job(name).map(Suit::NotOf),
+        None => job(column).map(Suit::Of),
+    }
+}
+
+/// The job that a list calls `name`.
+fn job(name: &str) -> Result<Job, String> {
+    match name {
+        "trader" => Ok(Job::Trader),
+        "thief" => Ok(Job::Thief),
+        "hunter" => Ok(Job::Hunter),
+        _ => Err(format!("there is no job {name}")),
     }
 }
 

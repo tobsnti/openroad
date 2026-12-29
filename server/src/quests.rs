@@ -12,6 +12,8 @@ pub(crate) mod tests;
 
 use std::collections::BTreeSet;
 
+use packets::agent::job::Job;
+
 use crate::store::Position;
 
 pub(crate) use read::read;
@@ -65,6 +67,8 @@ pub struct Quest {
     /// The country that a character has to be from to take it, if not from any: 0 for
     /// China, 1 for Europe.
     pub country: Option<u8>,
+    /// The suit that it has to wear, or must not wear, to take it, if that matters.
+    pub suit: Option<Suit>,
     /// How often a character can do it, 0 for as often as it likes.
     pub times: u8,
     /// Whether a character that gives it up cannot take it again.
@@ -85,6 +89,26 @@ pub struct Quest {
     pub skill_points: u32,
     /// The items it gives, by the slots of the bag they take.
     pub items: Vec<Stack>,
+}
+
+/// What a character has to wear to take a quest. Which of the guilds of the jobs it is in does not
+/// matter, and once it has the quest, neither does the suit [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Suit {
+    /// The suit of this job.
+    Of(Job),
+    /// Anything but the suit of this job.
+    NotOf(Job),
+}
+
+impl Suit {
+    /// Whether it is right for a character to wear the suit of the job `worn`, or none.
+    pub fn fits(self, worn: Option<Job>) -> bool {
+        match self {
+            Self::Of(job) => worn == Some(job),
+            Self::NotOf(job) => worn != Some(job),
+        }
+    }
 }
 
 /// An item and how many pieces of it are in a slot.
