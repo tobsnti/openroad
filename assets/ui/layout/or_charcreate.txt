@@ -77,3 +77,17 @@ GDR_BTN_BACK:CIFButton
 Rect=RECT,"108,0,92,41"
 }
 }
+
+// The customize panel left of the preview. Herkunft: [U] Lage setzt im
+// Original das Programm. Our earlier place, 3 % of the screen from the left
+// edge and 22 % from the top, on the 800x600 client: its middle 244 px left
+// of and 10 px above the screen's (24 + 132 = 156, 132 + 158 = 290).
+Section = Custom,"-244,-10,264,316","0"
+{
+// pscharactercreatechina.txt CreateChina has it at 0,0,264,316
+// (customize_window.ddj), pscharactercreate_europe.txt CreateEurope too
+// (customize_window_europe.ddj).
+GDR_STA_CUSTOM:CIFStatic
+{
+}
+}
