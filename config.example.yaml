@@ -51,7 +51,8 @@ window_settings:
   # of bevy's MonitorSelection cannot be written in this file: config-rs 0.14
   # cannot build a newtype enum variant from YAML (see #539).
   monitor: Primary
-  # How finished frames reach the display - this is the VSync switch.
+  # How finished frames reach the display - this is the VSync switch, and it
+  # applies live.
   #
   #   immediate     present as soon as a frame is ready; may tear. The default,
   #                 and the only mode that reports a true throughput number,
