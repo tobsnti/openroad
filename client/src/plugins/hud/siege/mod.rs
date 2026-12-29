@@ -7,7 +7,14 @@ mod news;
 
 use bevy::prelude::*;
 
+use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
+
+/// The name of a fortress, by its id in `siegefortress.txt`.
+fn fortress_name(tables: &Tables, fortress_id: u32) -> Option<&str> {
+    let fortress = tables.fortresses.get(fortress_id)?;
+    tables.text_names.name(&fortress.name_key)
+}
 
 pub struct SiegeHudPlugin;
 

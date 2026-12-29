@@ -102,8 +102,9 @@ fn strike(world: &mut World, uid: u32, target: u32, power: u32, instance: u32) {
     let both = seeing_both(world, uid, Some(target));
     world.broadcast(&both, Packet::FalconStrike(told));
     ailment::rouse(world, target, 1);
+    let toll = Toll::plain(dealt);
     if world.monster(target).is_some() {
-        return lost(world, uid, target, dealt, BARS_SOURCE_DAMAGE);
+        return lost(world, uid, target, &toll, BARS_SOURCE_DAMAGE);
     }
-    blow::hurt(world, target, 0, Toll::plain(dealt), uid);
+    blow::hurt(world, target, 0, toll, uid);
 }

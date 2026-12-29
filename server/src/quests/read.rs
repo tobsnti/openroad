@@ -10,7 +10,7 @@ use sro_textdata::quest::{QuestRow, QuestTable};
 use sro_textdata::questreward::{QuestRewardItems, QuestRewardRow};
 use sro_textdata::{LoadError, Table};
 
-use super::{Foe, Goal, Quest, Speech, Stack, Task, Text, Tool, Trial, Visit};
+use super::{Foe, Goal, Quest, Speech, Stack, Task, Text, Tool, Trial, Visit, HEARTS};
 use crate::store::Position;
 use crate::tsv;
 
@@ -19,9 +19,9 @@ use crate::tsv;
 /// them [F OpenVSRO, e404152d5].
 const EARLY: u8 = 10;
 
-/// The quests of `list` that the tables have, by their numbers, with what the other
-/// lists say of them. A quest whose texts leave something open is an error, like a row
-/// that does not read.
+/// The quests of `list` that the tables have, and [`HEARTS`], by their numbers, with what
+/// the other lists say of them. A quest whose texts leave something open is an error, like
+/// a row that does not read.
 pub(crate) fn read(
     [list, visits, trials, takers, tools]: [&str; 5],
     tables: [&str; 8],
@@ -70,6 +70,7 @@ pub(crate) fn read(
             given.push(quest.map_err(|why| format!("quest {}: {why}", row.codename))?);
         }
     }
+    given.extend(tables.hearts());
     given.sort_by_key(|quest| quest.id);
     Ok(given)
 }
@@ -216,6 +217,30 @@ impl Tables<'_> {
             return Err("its NPC never says that the bag is full".to_owned());
         }
         Ok(quest)
+    }
+
+    /// The quest [`HEARTS`]. Its items are the potion that it gives and the heart that it
+    /// takes.
+    fn hearts(&self) -> Option<Quest> {
+        let mut rows = self.quests.by_id.iter();
+        let (id, row) = rows.find(|(_, row)| row.codename == HEARTS)?;
+        let line = self.quests.contents(HEARTS)?.objective_keys.first()?;
+        let [(1, potion), (2, item)] = self.items(HEARTS)[..] else {
+            return None;
+        };
+        let monsters = Vec::new();
+        Some(Quest {
+            id: *id,
+            code: HEARTS.to_owned(),
+            level: row.required_level,
+            goals: vec![Goal {
+                line: line.clone(),
+                task: Task::Gather { monsters, item },
+                count: u32::MAX,
+            }],
+            items: vec![(potion, 1)],
+            ..Default::default()
+        })
     }
 
     /// [`Quest::items`] of the quest `id`. The pieces of an item count together,

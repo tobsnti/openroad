@@ -44,9 +44,13 @@ pub const LISTS: [&str; 5] = [
     include_str!("../data/quest_tools.tsv"),
 ];
 
+/// The quest that every herb dealer gives, for something that any monster can drop. It is not in
+/// the [`LISTS`], and it names no NPC and no monster.
+pub const HEARTS: &str = "QSP_ALL_POTION_1";
+
 /// A quest that asks for kills, for what monsters drop or a tool gives, for a way to other
 /// NPCs or for a trial, and gives gold, experience, skill points and items.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Quest {
     pub id: u32,
     /// Its code name, which the keys of its texts are made of.
@@ -118,7 +122,8 @@ pub struct Goal {
     /// The key of its text in the journal.
     pub line: String,
     pub task: Task,
-    /// How many kills or pieces it takes. One visit is enough, and so is one trial.
+    /// How many kills or pieces it takes, [`u32::MAX`] where one can always bring more. One
+    /// visit is enough, and so is one trial.
     pub count: u32,
 }
 

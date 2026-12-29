@@ -1335,7 +1335,7 @@ mod tests {
         };
         assert_eq!(wait(9), (0, asked));
         assert_eq!(wait(1), (1, MatchDialog::None));
-        assert_eq!(wait(1), (1, MatchDialog::None));
+        assert_eq!(wait(1), (0, MatchDialog::None));
     }
 
     /// A malformed configured colour falls back instead of failing, and the

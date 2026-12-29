@@ -32,7 +32,7 @@ pub struct Head {
 }
 
 impl HeadItem<'_, '_> {
-    /// How high over its feet a child of the character is on its top.
+    /// How far its top is over its feet, before the character's own scale.
     pub fn top(&self) -> f32 {
         self.height.map_or(MAN, |height| height.0)
     }

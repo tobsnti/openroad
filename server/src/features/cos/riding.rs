@@ -16,7 +16,7 @@ use packets::Packet;
 
 use super::{beside, first_of, transport};
 use crate::features::combat::api as combat;
-use crate::features::movement::api::{dismount, face, go, motion, mount, tell_mount_hp, Motion};
+use crate::features::movement::api::{dismount, face, go, motion, mount, Motion};
 use crate::mount::Mount;
 use crate::outfit::worn_suit;
 use crate::registrar::{Phases, Registrar};
@@ -42,11 +42,13 @@ struct UnderWay(BTreeMap<u32, Mount>);
 
 /// The mount walks or turns for its rider, as a character on foot does at 0x7021
 /// and 0x7024. Not for who trades, has or visits a stall or talks to an NPC
-/// [F OpenVSRO, 3fd41c714].
+/// [F OpenVSRO, 3fd41c714], and a frozen or stunned one does not walk
+/// [F OpenVSRO, e404152d5].
 pub(super) fn ride(world: &mut World, uid: u32, request: PetActionRequest) {
     let mount = world.mount(uid);
     let mount = mount.filter(|_| world.occupation(uid) == 0);
     let rides = |named| mount.is_some_and(|mount| mount.uid == named);
+    let goes = |named| rides(named) && !combat::held(world, named);
     match request {
         PetActionRequest::Movement {
             pet_unique_id,
@@ -54,13 +56,13 @@ pub(super) fn ride(world: &mut World, uid: u32, request: PetActionRequest) {
             x,
             y,
             z,
-        } if rides(pet_unique_id) => {
+        } if goes(pet_unique_id) => {
             go(world, uid, MovementRequest::ToLocation { region, x, y, z });
         }
         PetActionRequest::MovementToAngle {
             pet_unique_id,
             angle,
-        } if rides(pet_unique_id) => go(world, uid, MovementRequest::ToAngle { angle }),
+        } if goes(pet_unique_id) => go(world, uid, MovementRequest::ToAngle { angle }),
         PetActionRequest::Turn {
             pet_unique_id,
             heading,
@@ -177,7 +179,7 @@ fn recover(world: &mut World) {
         if mount.hp < max {
             let hp = max.min(mount.hp + max * 16 / 1000);
             world.mount_mut(uid).expect("listed above").hp = hp;
-            tell_mount_hp(world, uid, BARS_SOURCE_REGEN);
+            combat::tell_hp(world, mount.uid, BARS_SOURCE_REGEN);
         }
     }
 }

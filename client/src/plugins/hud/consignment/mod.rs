@@ -68,7 +68,6 @@ impl Plugin for ConsignmentPlugin {
                     (
                         alarm::notice_news,
                         alarm::show_mark,
-                        alarm::pulse_mark,
                         alarm::sync_window,
                         alarm::list_goods,
                     )

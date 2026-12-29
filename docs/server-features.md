@@ -194,6 +194,8 @@ all its timers, or the end of one session with what `on_leave` does.
   `world.log_item_of_guild(number, (uid, guild), &mut item)` or `world.log_gold_of_guild`. Where
   no number of the original is known, the module takes one that it gives to nothing and says so
   (`server/src/features/guild/storage.rs`).
+- A module with a log of its own keeps the lines of the running action as its state and hands
+  them out in `Persist::changed`, as the jobs do (`server/src/features/jobs/log.rs`).
 - A character's place, HP and MP are no reason to write. They go along with the next change
   that is, when the character leaves, and once a minute.
 - What a module keeps, such as a party, a countdown or an open question, ends with the process,
@@ -266,7 +268,11 @@ the character's unique id while `world.player(uid)` still has the character, and
 | `world.session_of(uid)` | The character | Its client |
 |---|---|---|
 | its session | teleports: it comes back under another unique id and keeps its `id` | gets what the function sends |
-| `None` | is gone: its session ended by a disconnect, a logout or an overflow | gets nothing any more |
+| `None` | is gone: its session has ended | gets nothing any more |
+
+Who loses its client in the game has its session for a while longer. It stands there like
+anybody else, and what is sent to it goes nowhere. The one module that says how long registers a
+function with `on_hang_up` and closes the session (`server/src/features/login/logout.rs`).
 
 What the function changes of the character is stored with it. A session can also end on
 the way into the game, so the function has to take a unique id it does not know. A party
@@ -351,7 +357,7 @@ Whether two enemies may fight where they stand is a matter of the regions of bot
 trader on a safe trade (`server/src/features/jobs/safe_trade.rs`).
 
 A module that keeps a character in the game says so with `r.bars_logout(barred)`, which gives the
-code its logout is refused with, as the capes and the job suits do in a fight. One that keeps it
+code its logout is refused with, as the capes do in a fight. One that keeps it
 from a place says so with `r.bars_gate(barred)`: no teleporter sends it to that teleport point
 (`server/src/features/jobs/den.rs`). One that keeps it from changing the suit of its job says so
 with `r.bars_suit(barred)`, as a party does (`server/src/features/party/mod.rs`). What the user's
@@ -369,8 +375,20 @@ state says that it is destroyed. The module that has the structures says so with
   it may. It is asked before every basic attack.
 - `struck` is called when a hit has taken HP of the structure, with how many.
 
-Nobody can strike one while there is no war. The admin command `war <minutes>` begins a war for all
-fortresses, and `war end` ends it before its time.
+Players build two of them with an item while there is war (`siege/build.rs`): a guild that holds a
+fortress a barricade, one that attacks its command post. A destroyed one is gone, and its place is
+free again.
+
+Nobody can strike one while there is no war. A war for all fortresses comes when its plan says
+(`server/data/fortress_plan.tsv`, or the file that `OPENROAD_FORTRESS_PLAN` names), for the guilds
+that have applied for it (0x705E). The admin command `war <minutes>` begins one at once, and
+`war end` ends it before its time. `applications <on|off>` lets guilds apply, and
+`apply <fortress> <uid>` has the guild of a character in the game apply whatever it lacks.
+
+Whoever dies in a fortress in the war comes back to its side (`siege/rise.rs`): the guild that holds
+it and its union by the gates in it, an attacker around the command post of its guild or else before
+the fortress. The module that has the war says so with `r.war_dead(in_war, comes_back)`. The dead
+lie for 15 s, and after 180 s they come back by themselves (`server/src/features/combat/death.rs`).
 
 ## What the operator can do
 
@@ -378,13 +396,28 @@ The operator of the server writes a line to the admin socket (`BENCH_ADMIN`):
 
 ```text
 notice <text>
-snow <on|off>
+festival [<name> <on|off|calendar>]
 penalty <account> <login|trade|speech> <minutes> [<reason>]
 ```
 
-`notice` is read by everyone in the game, as a game master's notice is. `snow` lets it snow
-everywhere until it is turned off or the server ends. `penalty` keeps an account from logging in,
-from trading or from speaking for a while:
+`notice` is read by everyone in the game, as a game master's notice is.
+
+`festival` begins and ends what goes on only at some time of the year. Alone it names all festivals
+and says which of them go on.
+
+| Name | Days | What it does |
+|---|---|---|
+| `snow` | 24 December to 1 January | It snows everywhere. `snow on` is short for `festival snow on`. |
+| `winter` | 1 December to 29 February | Where it rains, it snows, but not around Alexandria. |
+| `fireworks` | 31 December and 1 January | One monster in ten leaves a firework, which its owner can light (right click). |
+| `snowmen` | 15 December to 12 January | A snowman comes up in place of every other champion. Any hit takes 1 of his 11 HP. He may leave a snowflake or a pine, and So-Ok has a gift for ten flakes and a pine. |
+
+With `calendar` a festival begins and ends by itself on its days, which are those of UTC.
+`OPENROAD_FESTIVALS=snow,winter` does that from the start of the server. Without it no festival
+begins by itself, as in the original. A module adds one with `r.festival(..)`: a name, its days and
+what it does when it begins and when it ends (`server/src/features/sky/mod.rs`).
+
+`penalty` keeps an account from logging in, from trading or from speaking for a while:
 
 - It counts at once, and 0 minutes end it. Who may not log in is thrown out too, and the gateway
   tells its client the reason and the end (0xA102).
@@ -395,6 +428,22 @@ from trading or from speaking for a while:
 - `world.silenced(uid)` is for words that come along with something else. The stall opens with a
   title of the server's then (`server/src/features/stall/owner.rs`).
 - The sentences lie in the table `sentences` and outlast the process.
+
+## The sale of the special goods
+
+The goods 3-3-8-2, fifteen of them, are sold only in the periods of the day that
+`server/data/special_goods_sale.tsv` lists: each has a start in UTC and a length in seconds. A
+period is only announced for its first 30 minutes, and then the goods are on sale until it ends. Who
+bought some waits ten minutes from the end of its talk for more, and its client is told for how
+many seconds (0x320C), also as it comes into the game in the lock. Everybody in the game is told when
+a period begins, when the goods are on sale and when it is over (0x300C). Five of the traders ask for
+a quest to be done first, for every good they take or give (`server/src/features/npc/special.rs`).
+
+- The quest module says whether a quest is still to do: `r.quest_to_do(to_do)`, a function from the
+  character and the code name of the quest to a bool, true for a quest that the module gives and
+  the character did not finish. Of several modules one is enough. A quest that none gives holds
+  nobody up. None of the five is given yet, so these traders deal with everybody.
+- The lock is kept in memory. A restart of the server ends it.
 
 ## Items for a quest or an event
 
@@ -446,10 +495,12 @@ r.item_look(look); // fn(&World, &Item, &mut InventoryItem)
 ### Its guild
 
 A module that is not the guilds' own asks `world.guild_of(uid)` for the number of a character's
-guild and `world.known_guild(number)` for what others know of one: its name, its master and its
-union (`Registrar::guilds`). The fortresses do, which keep the number of the guild that holds
-each (`server/src/features/siege/`). The admin command `fortress <id> <uid>` gives a fortress to
-the guild of a character in the game, and all clients are told (0x385F).
+guild and `world.known_guild(number)` for what others know of one: its name, its master, its
+union, its members and the crests of both (`Registrar::guilds`). The fortresses do, which keep the
+number of the guild that holds each (`server/src/features/siege/`). The post that a member has in
+the war for one is kept by the guild, and `world.set_siege_post(guild, character, post)` changes
+it. The admin command `fortress <id> <uid>` gives a fortress to the guild of a character in the
+game, and all clients are told (0x385F).
 
 ## What a character's own client is told of it
 
@@ -609,10 +660,12 @@ where its rider is.
   without HP is gone. `movement::api::tell_mount_hp` tells the rider what is left.
 - `world.cargo(uid)` is the bag of a character's transport, ridden or not. Its `scale` says how
   much the trade goods in it count for that character, and `stage()` makes 0 to 5 of that.
+  `has_special_goods(refdata)` says whether goods of the special sale are among them.
 
 Who has trade goods on a transport is robbed (`server/src/features/monster/raid.rs`). Robbers
 are monsters with a side (`MonsterRef::side`), and `outfit::is_robbed_by` is the one rule for
-whom they go for and who may strike them.
+whom they go for and who may strike them. Special goods bring more of them, and no safe trade
+goes with them (`server/src/features/jobs/safe_trade.rs`).
 
 ## What runs beside a character
 
@@ -656,6 +709,12 @@ clients see it as they see a monster.
 - `Companion::summoner` is the serial number of the item that called it. As long as it is out,
   its owner cannot part with that item. So whoever takes an item from a character for good asks
   `world.is_out(&item)` first, as the exchange, the stall, the storage and the NPC do that buys.
+- The soldiers of a guild are companions of the kind `Fellow`
+  (`server/src/features/cos/mercenary.rs`). The master reads a scroll, and `r.mercenaries(allowed)`
+  is how its guild says how many may come (`server/src/features/guild/soldiers.rs`). They stay as
+  long as the scroll says, and no more may be called for 20 minutes after the call. Both outlast
+  a restart, in the table `cos_squads`. They strike the foe in their sight by the rules of the
+  pets, and `world.is_mercenary(uid)` is the one question by which a monster leaves them alone.
 
 ## The ground and its walls
 
@@ -727,13 +786,19 @@ these functions through `travel/api.rs`:
 - `open(world, id, lasts, lasts_empty)` opens the next free copy and gives its layer, or nothing
   if as many are open as there may be. Both times are in milliseconds. A dungeon has them in its
   row, `refdata().worlds[&id]`; an arena or a quest brings its own.
-- `has_room(world, layer)` says whether one more character may go in, and `way_in(world, layer)`
-  where it comes in.
+- `may_enter(world, uid, layer)` says whether the character may go in, or gives the code for its
+  client, and `way_in(world, layer)` where it comes in.
 - `close(world, layer)` ends a copy before its time is up.
 
 When its time is up, everybody in a copy goes back to where it was, and then the copy is gone with
 its monsters, its NPCs and what lies on its ground. A module that keeps something for each copy
 sets it up in `r.on_open(hook)` and drops it in `r.on_close(hook)`; both get the layer.
+
+Who may go in is in the world's data too (`entry` and `lock` in `server/src/gameworld.rs`), and
+`server/src/features/travel/entry.rs` holds everybody to it. Who came into a copy of a world with a
+`lock` waits for so long before it may go into another copy of the worlds of that group. Its
+client is told how long at every arrival (0x320C). The wait is stored, the copy is not: after a
+restart of the server nobody can go back into its old one.
 
 ### A gate that a character opens
 
@@ -773,8 +838,10 @@ r.item_use((3, 3, 1, 1), may, used);
   it: what makes the rent of a pet longer names the item that calls the pet, a potion for a pet
   the pet itself.
 - An item for which the player also chooses or writes something is registered with
-  `r.item_with`. Both functions get the whole request then: the words for all players are in it
-  (`server/src/features/chat/global.rs`).
+  `r.item_with`. Both functions get the whole request then, behind the item's number: the words
+  for all players are in it (`server/src/features/chat/global.rs`), the picture of a crest
+  (`server/src/features/guild/crest.rs`), or the looks that the character gets
+  (`server/src/features/lobby/looks.rs`).
 - An item whose module has its own words for why it cannot be used now is registered with
   `r.item_tells`. Its `may` gets the world to send them, and says besides whether one of the item is
   used up. The refusal is `ITEM_USE_ERROR_QUEST` then, for which the client shows no text of its own.

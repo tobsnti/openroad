@@ -12,7 +12,7 @@ use packets::Packet;
 
 use super::codes::NO_GUILD_TO_TALK_TO;
 use super::roster::{self, guild, guild_mut, guild_of, player, tell};
-use super::{union, war};
+use super::{crest, union, war};
 use crate::clock::unix_now;
 use crate::registrar::Registrar;
 use crate::tick::Stage;
@@ -59,6 +59,7 @@ pub(super) fn enters(world: &mut World, uid: u32) {
 /// It hears that of itself too [V capture, peer vSRO].
 pub(super) fn comes_in(world: &mut World, uid: u32, number: u32, place: usize) {
     let at_peace = war::at_peace(world, number);
+    let union_crest = crest::of_union(world, number);
     let guild = guild_mut(world, number);
     let member = &mut guild.members[place];
     let was_offline = std::mem::replace(&mut member.is_offline, false);
@@ -71,9 +72,9 @@ pub(super) fn comes_in(world: &mut World, uid: u32, number: u32, place: usize) {
         guild_id: number,
         name: guild.name.clone(),
         nickname: member.nickname.clone(),
-        crest: 0,
+        crest: guild.crest.revision(),
         union_id: guild.union.unwrap_or(0),
-        union_crest: 0,
+        union_crest,
         fortress_position: member.fortress_position,
         at_peace,
     };
@@ -145,8 +146,9 @@ fn look(world: &World, uid: u32, shown: &mut SpawnedEntity) {
     } = &mut shown.kind
     {
         *guild_after_name = number;
-        // The crest before the union and the union's own behind it stay 0.
+        guild_tail[..4].copy_from_slice(&guild.crest.revision().to_le_bytes());
         guild_tail[4..8].copy_from_slice(&guild.union.unwrap_or(0).to_le_bytes());
+        guild_tail[8..12].copy_from_slice(&crest::of_union(world, number).to_le_bytes());
         let at_peace = war::at_peace(world, number);
         guild_tail[12..].copy_from_slice(&[at_peace, member.fortress_position]);
     }

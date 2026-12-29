@@ -12,12 +12,11 @@
 // written here — the sun's illuminance scalar stays owned by `apply_render_mode`, and
 // `DistanceFog` presence (insert/remove) stays owned by `dev/render_debug.rs`. The graphs
 // drive both lighting models: `EnvironmentSettings.mode` (`RenderMode`, hotkey N) switches
-// the full vanilla/PBR render mode — the ambient-brightness model (SRO-faithful
-// `ambient_brightness` vs the PBR baseline `pbr_ambient_brightness`), the baked terrain
-// lightmap, and the Sun's directional light + shadow maps themselves (vanilla disables
-// both outright; PBR lights and shadows everything — see `apply_render_mode`) — while the
-// graph colors/fog/sky apply identically in both modes. The hardcoded defaults survive
-// only as the pre-load fallback (no envi asset / no active profile yet).
+// the full vanilla/PBR render mode — the baked terrain lightmap and the Sun's directional
+// light + shadow maps themselves (vanilla disables both outright; PBR lights and shadows
+// everything — see `apply_render_mode`) — while the graph colors/fog/sky and the ambient
+// brightness apply identically in both modes. The hardcoded defaults survive only as the
+// pre-load fallback (no envi asset / no active profile yet).
 
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
@@ -52,12 +51,14 @@ use crate::GameState;
 
 pub mod celestial;
 pub mod daylight;
+mod fireworks;
 pub mod lens_flare;
 pub mod light_visibility;
 pub mod options;
 mod precipitation;
 mod rain_rings;
 pub mod reflections;
+mod snow_cover;
 pub mod underwater;
 pub mod weather;
 
@@ -144,23 +145,27 @@ pub struct EnvironmentSettings {
     /// Vanilla/PBR render-mode switch. Seeded from `graphics.render_mode` at
     /// startup (`seed_environment_settings_from_config`); hotkey N flips it
     /// live for the session without touching config. `Vanilla` = SRO-faithful
-    /// — the `ambient_brightness` model, the baked terrain lightmap, the
-    /// Sun's directional light and shadow maps both off. `Pbr` = the
-    /// `pbr_ambient_brightness` baseline, lightmap off, the Sun lit and
-    /// casting cascaded shadows from everything (`apply_render_mode`). The
-    /// environment graphs (colors, fog, sky, sun animation) apply in both
-    /// modes.
+    /// — the baked terrain lightmap on, the Sun's directional light and
+    /// shadow maps both off. `Pbr` = lightmap off, the Sun lit and casting
+    /// cascaded shadows from everything (`apply_render_mode`). The environment
+    /// graphs (colors, fog, sky, sun animation) and `ambient_brightness` apply
+    /// in both modes.
     pub mode: RenderMode,
     /// -1 = follow the camera's region; otherwise forces this profile id.
     pub profile_override: i32,
     /// Rotate the sun's pitch with the time of day. While on, this overwrites the
     /// dev U/I light-rotation hotkeys every frame.
     pub animate_sun_direction: bool,
-    /// Ambient illuminance while the system is on. SRO's model is `diffuse * NdotL +
-    /// ambient` with *comparable* color magnitudes, so the ambient scale must be within
-    /// an order of magnitude of the sun's 10k lux — surfaces the sun never hits (its
-    /// azimuth stays locked to the Z axis while it arcs, so east/west-facing walls) are
-    /// lit by ambient alone and go black at the old default of 100.
+    /// Ambient illuminance, in both render modes. SRO lights a surface with
+    /// `ambient + diffuse * N·L` (the sum in `sro_daylight.wesl`), both colors
+    /// from the environment.ifo profile on one scale, so the data sets the
+    /// ratio of ambient to sun. Bevy's diffuse term (`Fd_Burley`) divides the
+    /// sun's illuminance E by π but leaves the ambient brightness as it is;
+    /// with brightness = E/π the PBR mode keeps the data's ratio. The default
+    /// takes E = `AMBIENT_DAYLIGHT`, the Sun's illuminance in
+    /// `apply_render_mode`. The sky-reflection `EnvironmentMapLight`
+    /// (`reflections.rs`) adds image-based light on top that this value does
+    /// not control.
     pub ambient_brightness: f32,
     /// Use the profile's fog planes — normalized [-1, 1] fractions of the view range,
     /// see `envi_fog_range` — instead of the streaming-derived defaults. Gives SRO's
@@ -175,15 +180,6 @@ pub struct EnvironmentSettings {
     pub fog_distance_scale: f32,
     /// Time constant for smoothing profile switches and scrubbing.
     pub transition_seconds: f32,
-    /// Ambient illuminance while the system is off (PBR mode) — the baseline
-    /// where the sun's N·L dominates and ambient only fills. Live like
-    /// `ambient_brightness`; note the sky-reflection `EnvironmentMapLight`
-    /// (intensity 1200, `reflections.rs`) adds image-based ambient on top
-    /// that this knob does not control, and at noon the 10k-lux sun
-    /// dominates sunlit surfaces in both modes — judge the knob on
-    /// sun-averted faces.
-    #[inspector(min = 0.0, max = 20_000.0)]
-    pub pbr_ambient_brightness: f32,
 }
 
 impl Default for EnvironmentSettings {
@@ -192,11 +188,10 @@ impl Default for EnvironmentSettings {
             mode: RenderMode::Vanilla,
             profile_override: -1,
             animate_sun_direction: true,
-            ambient_brightness: 3_000.0,
+            ambient_brightness: light_consts::lux::AMBIENT_DAYLIGHT / PI,
             use_envi_fog_distances: true,
             fog_distance_scale: 1.5,
             transition_seconds: 1.0,
-            pbr_ambient_brightness: 100.0,
         }
     }
 }
@@ -586,9 +581,11 @@ impl Plugin for EnvironmentPlugin {
             .add_plugins((
                 CelestialPlugin,
                 daylight::DaylightPlugin,
+                fireworks::FireworksPlugin,
                 lens_flare::LensFlarePlugin,
                 light_visibility::ShadowGatedLightVisibilityPlugin,
                 precipitation::PrecipitationPlugin,
+                snow_cover::SnowCoverPlugin,
             ))
             .add_systems(Startup, seed_environment_settings_from_config)
             // Ungated on purpose: the 0x3809 consumer touches no scene
@@ -744,7 +741,7 @@ pub fn sun_visibility(mode: RenderMode) -> Visibility {
 /// `shadow_maps_enabled = false`) — ambient-only, SRO-faithful lighting, no shadow-cascade
 /// pass at all. PBR: lightmap off, the Sun lit at `AMBIENT_DAYLIGHT` and casting into the
 /// config-scoped cascaded shadows (`graphics.shadows`) from every caster. The Sun's
-/// `CascadeShadowConfig` itself is built once at spawn (`map::setup_lighting`) and never
+/// `CascadeShadowConfig` itself belongs to `map` (`setup_lighting`) and is never
 /// touched here — vanilla no longer uses cascades at all, so there is nothing to rescope
 /// on a flip. Deliberately separate from `apply_environment`, which early-returns until
 /// environment.ifo resolves and is dungeon-gated. The lightmap rides the shared
@@ -801,7 +798,7 @@ fn apply_render_mode(
         RenderMode::Pbr => info!(
             "render mode: PBR (directional light + cascaded shadows, lightmap off, \
              ambient {})",
-            settings.pbr_ambient_brightness
+            settings.ambient_brightness
         ),
     }
 }
@@ -952,11 +949,7 @@ fn apply_environment(
         baked: settings.mode == RenderMode::Vanilla,
     });
     ambient.color = srgb(sample.ambient_color);
-    ambient.brightness = if settings.mode == RenderMode::Vanilla {
-        settings.ambient_brightness
-    } else {
-        settings.pbr_ambient_brightness
-    };
+    ambient.brightness = settings.ambient_brightness;
 
     for (mut light, mut transform) in &mut sun_query {
         light.color = srgb(sample.sun_color);

@@ -518,6 +518,9 @@ packets! {
     // The remaining-time refresh for a running buff. A u8 sub-type selects the
     // body; an unknown one is kept whole (see BuffRemainTime).
     0x3206 => BuffRemainTime { s2c },
+    // How long until a penalty is over, or until the next visit to a world
+    // that allows one every few hours (agent/wait.rs).
+    0x320C => WaitUpdate { s2c },
 
     // GM commands (e.g. /invisible).
     0x7010 => GmCommand { c2s, rate: Action },
@@ -674,6 +677,11 @@ packets! {
     0xB103 => GuildMasterTransferAck { s2c },
     0xB256 => GuildNicknameAck { s2c },
     0x3256 => GuildNicknameUpdate { s2c },
+    // What a guild's mercenaries are good at (see agent/guild_mercenary.rs).
+    0x7259 => GuildMercenaryAbilityRequest { c2s, rate: Rare },
+    0xB259 => GuildMercenaryAbilityAck { s2c },
+    // The crests of guilds and unions (see agent/guild_crest.rs).
+    0x3257 => CrestUpdate { s2c },
     0xB105 => GuildElectionStartAck { s2c },
     0xB106 => GuildElectionRoster { s2c },
     0xB107 => GuildElectionVoteAck { s2c },

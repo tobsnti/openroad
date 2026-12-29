@@ -34,6 +34,7 @@ impl Plugin for StoragePlugin {
                         model::on_storage_begin,
                         model::on_storage_chunk,
                         model::on_storage_end,
+                        model::on_storage_room,
                     )
                         .chain(),
                     model::on_storage_response,

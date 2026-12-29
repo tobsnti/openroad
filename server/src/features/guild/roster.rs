@@ -3,13 +3,14 @@
 use std::collections::BTreeMap;
 
 use packets::agent::guild::{
-    EntityGuildRemove, GuildData, GuildMember, GuildPermissions, GuildUpdate, GUILD_CLASS_MASTER,
-    GUILD_CLASS_MEMBER,
+    EntityGuildRemove, GuildData, GuildMember, GuildMemberChange, GuildPermissions, GuildUpdate,
+    GUILD_CLASS_MASTER, GUILD_CLASS_MEMBER,
 };
 use packets::agent::guild_union::{UnionGuildChange, UnionLoss};
 use packets::Packet;
 
 use super::codes::MEMBER_FULL;
+use super::crest::{self, Crest};
 use super::election::Election;
 use super::history::Spending;
 use super::level::Level;
@@ -34,9 +35,12 @@ pub(super) fn register(r: &mut Registrar) {
         include_str!("migrations/0008_wars.sql"),
         include_str!("migrations/0009_war_records.sql"),
         include_str!("migrations/0010_last_seen.sql"),
+        include_str!("migrations/0011_siege_posts.sql"),
+        include_str!("migrations/0012_crests.sql"),
+        include_str!("migrations/0013_mercenaries.sql"),
     ];
     r.persist::<Guilds>("guild", steps);
-    r.guilds(|world, uid| Some(guild_of(world, uid)?.0), shown);
+    r.guilds(|world, uid| Some(guild_of(world, uid)?.0), shown, set_post);
     r.guild_name(name_of);
 }
 
@@ -67,6 +71,8 @@ pub(super) struct Guild {
     /// The election of another master, if one runs ([`super::election`]). Not stored.
     pub election: Option<Election>,
     pub storage: Storage,
+    /// What the mercenaries are good at, bits of [`packets::agent::guild_mercenary`].
+    pub mercenaries: u8,
     /// What the points went for, the last at the end ([`super::history`]).
     pub spent: Vec<Spending>,
     /// Who has the storage open. Not stored.
@@ -76,6 +82,9 @@ pub(super) struct Guild {
     pub union: Option<u32>,
     /// The gold it has won in wars and its master has not fetched.
     pub prize: u32,
+    pub crest: Crest,
+    /// The crest of the union that it is the master guild of.
+    pub union_crest: Crest,
 }
 
 /// [`GuildMember::fortress_position`] of the master.
@@ -120,9 +129,25 @@ fn shown(world: &World, number: u32) -> Option<KnownGuild<'_>> {
     let master = guild.members.iter().find(|member| member.is_master())?;
     Some(KnownGuild {
         name: &guild.name,
+        level: guild.level,
         master: &master.name,
+        crest: guild.crest.revision(),
         union: guild.union.unwrap_or(0),
+        union_crest: crest::of_union(world, number),
+        members: &guild.members,
     })
+}
+
+/// For [`Registrar::guilds`]. The members in the game hear of it.
+fn set_post(world: &mut World, number: u32, character: u32, post: u8) {
+    let members = &mut guild_mut(world, number).members;
+    let Some(member) = members.iter_mut().find(|m| m.member_id == character) else {
+        return;
+    };
+    member.fortress_position = post;
+    let change = GuildMemberChange::post(post);
+    let member_id = character;
+    tell(world, number, GuildUpdate::Member { member_id, change });
 }
 
 /// For [`Registrar::guild_name`]. `character` is its id in the store.
@@ -157,10 +182,13 @@ pub(super) fn found(world: &mut World, uid: u32, name: String) -> u32 {
         seen: BTreeMap::new(),
         election: None,
         storage: Storage::default(),
+        mercenaries: 0,
         spent: Vec::new(),
         open_to: None,
         union: None,
         prize: 0,
+        crest: Crest::default(),
+        union_crest: Crest::default(),
     };
     guilds.open.insert(number, guild);
     number
@@ -329,7 +357,7 @@ impl Guild {
         (self.members.len() < room).then_some(()).ok_or(MEMBER_FULL)
     }
 
-    /// The whole guild as the wire has it at `step`. No crest or mercenaries yet.
+    /// The whole guild as the wire has it at `step`. No mercenaries yet.
     pub fn record(&self, number: u32, step: u64) -> GuildData {
         let election = self.election.iter();
         GuildData {
@@ -339,8 +367,8 @@ impl Guild {
             guild_points: self.points,
             notice: self.notice.clone(),
             message: self.message.clone(),
-            crest: 0,
-            mercenary_attr: 0,
+            crest: self.crest.revision(),
+            mercenary_attr: self.mercenaries,
             member_count: self.members.len() as u8,
             members: self.members.clone(),
             elections: election.map(|e| e.shown(number, step)).collect(),

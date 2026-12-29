@@ -69,12 +69,12 @@ pub(crate) fn close(world: &mut World, layer: Layer) {
     }
 }
 
-/// Whether the copy `layer` is open and takes one more character.
-pub(crate) fn has_room(world: &World, layer: Layer) -> bool {
-    let times = world.state::<Copies>().0.get(&layer);
-    let most = world.refdata().world_of(layer).map_or(0, |of| of.players);
-    times.is_some_and(|times| times.ends > world.steps())
-        && world.characters_in(layer).len() < usize::from(most)
+/// How many more characters the copy `layer` takes, if it is open.
+pub(super) fn room(world: &World, layer: Layer) -> Option<usize> {
+    let times = world.state::<Copies>().0.get(&layer)?;
+    let most = world.refdata().world_of(layer)?.players;
+    let room = usize::from(most).saturating_sub(world.characters_in(layer).len());
+    (times.ends > world.steps()).then_some(room)
 }
 
 /// Where characters come into the copy `layer`, if the user's data says it.

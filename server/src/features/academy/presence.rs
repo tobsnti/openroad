@@ -77,21 +77,22 @@ fn leaves(world: &mut World, uid: u32) {
     tell(world, number, AcademyUpdate::Member { member_id, change });
 }
 
-/// Tells the academies which of their members have another level since the last step, and the
-/// others which are in another block of 320 by 320: as often as the original tells a party
+/// Tells the academies which of their members have another level or model since the last step, and
+/// the others which are in another block of 320 by 320: as often as the original tells a party
 /// [F OpenVSRO, e404152d5: CGObjPC::NotifyRelations].
 fn tell_changes(world: &mut World) {
     let changed = |(uid, player): (u32, &Player)| {
         let (number, place) = academy_of(world, uid)?;
         let (member, c) = (&academy(world, number).members[place], &player.character);
-        let has_risen = (member.who.level, member.who.max_level) != (c.level, c.max_level);
+        let who = &member.who;
+        let is_other = (who.ref_id, who.level, who.max_level) != (c.ref_id, c.level, c.max_level);
         let has_moved = member.position.map(square) != Some(square(c.position));
-        (has_risen || has_moved).then_some((uid, has_risen, has_moved))
+        (is_other || has_moved).then_some((uid, is_other, has_moved))
     };
     let changed: Vec<(u32, bool, bool)> = world.players().filter_map(changed).collect();
-    for (uid, has_risen, has_moved) in changed {
-        if has_risen {
-            tell_levels(world, uid);
+    for (uid, is_other, has_moved) in changed {
+        if is_other {
+            tell_other(world, uid);
         }
         if has_moved {
             is_at(world, uid);
@@ -100,21 +101,23 @@ fn tell_changes(world: &mut World) {
     }
 }
 
-/// The level first, then the highest one where it is another
+/// The level first, then the highest one where it is another, and the model
 /// [F OpenVSRO, e404152d5: CTrainingCamp::SendMemberChanged].
-fn tell_levels(world: &mut World, uid: u32) {
+fn tell_other(world: &mut World, uid: u32) {
     let c = &player(world, uid).character;
-    let (member_id, level, highest) = (c.id, c.level, c.max_level);
+    let (member_id, ref_id, level, highest) = (c.id, c.ref_id, c.level, c.max_level);
     let Some((number, place)) = academy_of(world, uid) else {
         return;
     };
     let who = &mut academy_mut(world, number).members[place].who;
     let was = std::mem::replace(&mut who.level, level);
     let was_highest = std::mem::replace(&mut who.max_level, highest);
+    let was_model = std::mem::replace(&mut who.ref_id, ref_id);
     let level = (was != level).then_some(AcademyMemberChange::Level { level });
     let highest = AcademyMemberChange::HighestLevel { level: highest };
     let highest = (was_highest != who.max_level).then_some(highest);
-    for change in level.into_iter().chain(highest) {
+    let model = (was_model != ref_id).then_some(AcademyMemberChange::Model { ref_id });
+    for change in level.into_iter().chain(highest).chain(model) {
         tell(world, number, AcademyUpdate::Member { member_id, change });
     }
     savings::has_risen(world, uid);

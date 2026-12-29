@@ -40,13 +40,12 @@ pub struct PartySettings {
     /// levels. Smoothing looks better and is strictly more information than the
     /// party packet carries, which is why it is opt-in rather than the default.
     pub smooth_vitals: bool,
-    /// Show each member's two mastery icons in the roster and the quick board.
+    /// Show each member's two mastery icons in the roster of the party window.
     ///
-    /// The original shows masteries **nowhere** in either surface — there is no
-    /// mastery control in any of the 70 blocks of the party trees
-    /// (`docs/re/ui/hud-party-window.md` §3i); only the match-board's
-    /// join-request dialog draws them. The ids are on the wire regardless
-    /// (0x3065's records carry both), so this is an addition, not an invention.
+    /// The original's party window has no control for them; its quick board and
+    /// the match-board's join-request dialog draw them, and ours do so whatever
+    /// this says. The ids are on the wire (0x3065's records carry both), so this
+    /// is an addition, not an invention.
     pub show_masteries: bool,
     /// Which portrait source to use. See [`PartyPortraitSource`].
     pub portrait_source: PartyPortraitSource,
@@ -86,6 +85,12 @@ pub struct HudSettings {
     /// (`docs/re/ui/hud-player-mini-info.md` §9), so this is a knob, not a
     /// constant; `0` (the default) keeps the overlays off entirely.
     pub low_vitals_caution_percent: u8,
+    /// Beep (`UI / SND_WARNING`) when HP or MP falls to
+    /// [`Self::low_vitals_caution_percent`], once per drop. That threshold is
+    /// `0` by default and switches the warning off entirely; this switch only
+    /// turns off the sound, for whoever wants the overlays. The original's
+    /// default is [U].
+    pub low_vitals_caution_sound: bool,
     /// Seconds the name of a part of the world stays up when the player comes
     /// into it, 3 in the original [F OpenVSRO, e404152d5]; `0` disables it.
     pub region_banner_seconds: f32,
@@ -160,6 +165,7 @@ impl Default for HudSettings {
         Self {
             skill_window_native_grid: true,
             low_vitals_caution_percent: 0,
+            low_vitals_caution_sound: true,
             region_banner_seconds: 3.0,
             toast_seconds: 4.0,
             hud_scale: crate::plugins::hud::scale::DEFAULT_HUD_SCALE,

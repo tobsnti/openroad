@@ -149,7 +149,7 @@ fn open(world: &mut World, uid: u32, about: u32) {
             };
             vec![first, Entry::new("SN_TALK_COMMON_DENY", deny, id)]
         }
-        Matter::Reward if room && pays => return reward::show(world, uid, id),
+        Matter::Reward if room && pays => return reward::show(world, uid, id, words),
         // There is nothing to show, and it may have nothing to say either.
         Matter::Reward if room && words.is_none() => return reward::settle(world, uid, id),
         Matter::Reward if room => vec![Entry::new("SN_TALK_COMMON_OK", reward::settle, id)],
@@ -219,7 +219,7 @@ pub(super) fn last_word(world: &mut World, uid: u32, words: Option<String>) {
 
 /// The NPC says `words`, to which the character can answer with one of the `entries`.
 /// Without words the talk is over.
-fn say(world: &mut World, uid: u32, words: Option<String>, entries: Vec<Entry>) {
+pub(super) fn say(world: &mut World, uid: u32, words: Option<String>, entries: Vec<Entry>) {
     match words {
         Some(words) => talk::say(world, uid, words, entries),
         None => talk::dismiss(world, uid),
