@@ -540,11 +540,12 @@ more. How often is our own choice (`CHANCE`). The NPC takes every piece of it be
 An NPC gives a quest from ten levels below that of the quest on (`EARLY` in `talk.rs`), and to nobody
 who has 33 already (`MOST` in `journal.rs`).
 
-What an NPC has to do with the quests of a character stands over it and on the maps of the client
-(0x30D6, 0x30D7): it pays for one, gives one or is to be seen for one, waits for one to be done, or
-has one that is still too hard. `marks.rs` works the mark out from `matter`, one for each NPC, and
-sends what changed at the end of a step. Whatever changes what `matter` says of a character calls
-`marks::look_again`.
+What an NPC has to do with the quests of a character stands over its head in the client (0x30D6,
+0x30D7): it pays for one, gives one or is to be seen for one, waits for one to be done, or has one
+that is still too hard. `marks.rs` works the mark out from `matter`, one for each NPC, and sends what
+changed at the end of a step. Whatever changes what `matter` says of a character calls
+`marks::look_again`. The maps of the client show the NPCs that the journal names for the quest which
+the player has selected (`target_npcs` in `journal::record`).
 
 An NPC that a quest sends to has nothing to say without what it is to be brought (`visit.rs`). What
 it takes makes room in the bag for what it gives. Whoever has too little room keeps all of it and

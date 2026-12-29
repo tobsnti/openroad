@@ -1,12 +1,11 @@
 //! The marks over the NPCs that have to do with the quests of a character (0x30D6, 0x30D7):
-//! who has one to give, who pays for one, and to whom one sends. The client has them on its
-//! maps, too.
+//! who has one to give, who pays for one, and to whom one sends.
 //!
 //! Idea: the mark of an NPC follows from what it has to say ([`talk::matter`]). Whatever can
 //! change that only notes the character ([`look_again`]), and at the end of the step its client
 //! is told of the marks that are others by then.
 //!
-//! The original marks an NPC once for each quest, of which its client shows any one, and looks
+//! The original marks an NPC once for each quest, of which its client shows the first, and looks
 //! again only when the character comes near or has talked to it. Here an NPC has one mark, that
 //! of what matters most ([`RANKS`]), and it is up to date also far away.
 

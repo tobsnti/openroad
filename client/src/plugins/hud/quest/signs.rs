@@ -94,7 +94,8 @@ pub struct QuestSignsPlugin;
 
 impl Plugin for QuestSignsPlugin {
     fn build(&self, app: &mut App) {
-        let news = resource_changed::<QuestMarks>.or(any_match_filter::<Added<NetworkId>>);
+        let someone_new = any_match_filter::<Added<NetworkId>>;
+        let news = resource_changed::<QuestMarks>.or_eager(someone_new);
         app.add_systems(
             Update,
             (show_signs.run_if(news), place_signs)
