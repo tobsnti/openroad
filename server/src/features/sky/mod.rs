@@ -8,19 +8,22 @@
 //! another climate and when the weather changes. The original also repeats it in
 //! every region a character walks into [F OpenVSRO, e404152d5]. Without the
 //! user's `refclimate.tsv` there is no weather, and the clients' sky is clear.
+//!
+//! Two festivals change it: `snow` lets it snow everywhere, and in `winter` rain falls as snow.
 
-pub(crate) mod api;
 mod climate;
 #[cfg(test)]
 mod tests;
 
 use std::collections::BTreeMap;
 
-use packets::agent::ingame::{CelestialUpdate, ServerEventUpdate, WeatherUpdate, SNOW_EVENT};
+use packets::agent::ingame::{
+    CelestialUpdate, ServerEventUpdate, WeatherUpdate, SNOW_EVENT, WEATHER_RAIN, WEATHER_SNOW,
+};
 use packets::Packet;
 
 use crate::clock::{game_time, server_time, unix_now};
-use crate::registrar::Registrar;
+use crate::registrar::{Festival, Registrar};
 use crate::tick::{fires, Stage, STEPS_PER_SECOND};
 use crate::world::World;
 use climate::Climate;
@@ -38,6 +41,9 @@ const TIMES: u64 = 24 * 60 * STEPS_PER_SECOND;
 /// ends: six in a row came ten minutes apart [V capture, peer vSRO].
 const CLOCKS: u64 = 10 * 60 * STEPS_PER_SECOND;
 
+/// The climate around Alexandria, too warm for snow.
+const NILE_DELTA: u32 = 4001;
+
 pub(crate) fn register(r: &mut Registrar) {
     r.state::<Weather>();
     r.on_start(begin);
@@ -51,6 +57,16 @@ pub(crate) fn register(r: &mut Registrar) {
     r.on_leave(|world, uid| {
         world.state_mut::<Weather>().told.remove(&uid);
     });
+    r.festival(Festival {
+        name: "snow",
+        days: [(12, 24), (1, 1)],
+        turn: snow,
+    });
+    r.festival(Festival {
+        name: "winter",
+        days: [(12, 1), (2, 29)],
+        turn: |world, begins| world.state_mut::<Weather>().winter = begins,
+    });
 }
 
 #[derive(Default)]
@@ -61,8 +77,10 @@ struct Weather {
     told: BTreeMap<u32, WeatherUpdate>,
     /// Its own, so that no draw of the others changes with the weather.
     chance: fastrand::Rng,
-    /// Whether the operator lets it snow everywhere ([`snow`]).
+    /// Whether it snows everywhere ([`snow`]).
     snows: bool,
+    /// Whether rain falls as snow ([`in_winter`]).
+    winter: bool,
 }
 
 fn begin(world: &mut World) {
@@ -101,11 +119,9 @@ fn pass(world: &mut World) {
 /// Lets it snow everywhere, whatever the climates are at, or ends that. The clients hear it
 /// as an event (0x34BA), also who comes in later, whom the original leaves out
 /// [F OpenVSRO, e404152d5].
-pub fn snow(world: &mut World, falls: bool) {
-    let fell = std::mem::replace(&mut world.state_mut::<Weather>().snows, falls);
-    if fell != falls {
-        tell_everybody(world, snow_event(falls));
-    }
+fn snow(world: &mut World, falls: bool) {
+    world.state_mut::<Weather>().snows = falls;
+    tell_everybody(world, snow_event(falls));
 }
 
 fn snow_event(falls: bool) -> Packet {
@@ -120,13 +136,34 @@ fn tell_everybody(world: &mut World, packet: Packet) {
     world.broadcast(&everybody, packet);
 }
 
+/// The weather `now` of the climate `id` as it is in winter. A little snow is much: the one
+/// climate that has snow in the user's data goes up to 10, those that have rain up to 190.
+fn in_winter(id: u32, now: WeatherUpdate) -> WeatherUpdate {
+    if now.weather_type != WEATHER_RAIN || id == NILE_DELTA {
+        return now;
+    }
+    WeatherUpdate {
+        weather_type: WEATHER_SNOW,
+        intensity: now.intensity.div_ceil(10),
+    }
+}
+
 /// Whoever is under another weather than its client knows is told.
 fn tell(world: &mut World) {
-    let Weather { climates, told, .. } = world.state();
+    let Weather {
+        climates,
+        told,
+        winter,
+        ..
+    } = world.state();
     let news = world.players().filter_map(|(uid, player)| {
-        let region = player.character.position.region;
-        let climate = climates.get(&world.refdata().climate_of(region)?)?;
-        let over = climate.weather();
+        let id = world
+            .refdata()
+            .climate_of(player.character.position.region)?;
+        let mut over = climates.get(&id)?.weather();
+        if *winter {
+            over = in_winter(id, over);
+        }
         (told.get(&uid) != Some(&over)).then_some((uid, player.session, over))
     });
     let news: Vec<_> = news.collect();

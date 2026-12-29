@@ -49,6 +49,9 @@
 //! - `BENCH_GOLD_DROP_PERMILLE`: 0 to 1000, the chance of the one pile of
 //!   gold a kill then drops (the contract's test knob); unset, a kill drops
 //!   gold as measured on the vSRO server.
+//! - `OPENROAD_FESTIVALS`: the festivals that begin and end by the calendar,
+//!   separated by commas (`festival` on the admin socket names them all); unset,
+//!   none does, as on the original.
 //! - `BENCH_GROUP_PART_BYTES`: 1 to 32767, the most record bytes one 0x3019
 //!   of a group carries, so that a small world sends a group over several
 //!   (the contract's test knob); unset, a group is split only past one frame.
@@ -78,7 +81,7 @@ use server::store::{
 };
 use server::transport::{Broken, MAX_BODY};
 use server::world::{Event, Phase, Reason, World};
-use server::Penalty;
+use server::{Held, Penalty};
 use sro_textdata::manifest;
 
 fn main() -> ExitCode {
@@ -204,6 +207,7 @@ fn run() -> Result<(), String> {
     )
     .map_err(|e| format!("the listeners: {e}"))?;
     eprintln!("gateway on {}, agent on {}", running.gateway, running.agent);
+    hold_festivals(&running)?;
 
     let admin = var("BENCH_ADMIN")?;
     // A socket file an earlier run left behind would make the bind fail.
@@ -216,6 +220,20 @@ fn run() -> Result<(), String> {
         let mut command = String::new();
         if BufReader::new(&stream).read_line(&mut command).is_ok() {
             let _ = writeln!(&stream, "{}", answer(command.trim(), &running));
+        }
+    }
+    Ok(())
+}
+
+/// Has the festivals that `OPENROAD_FESTIVALS` names, separated by commas, held on their days.
+fn hold_festivals(running: &Running) -> Result<(), String> {
+    let names = std::env::var("OPENROAD_FESTIVALS").unwrap_or_default();
+    let names = names.split(',').map(|name| name.trim().to_owned());
+    for name in names.filter(|name| !name.is_empty()) {
+        let held = name.clone();
+        let held = running.act(move |world| server::hold_festival(world, &held, Held::OnItsDays));
+        if held != Some(true) {
+            return Err(format!("OPENROAD_FESTIVALS: there is no festival `{name}`"));
         }
     }
     Ok(())
@@ -435,14 +453,28 @@ fn answer(command: &str, running: &Running) -> Value {
             running.act(move |world| server::announce(world, text));
             json!({"ok": true})
         }
-        Some("snow") => {
-            let falls = match command.split_whitespace().skip(1).collect::<Vec<_>>()[..] {
-                ["on"] => true,
-                ["off"] => false,
-                _ => return json!({"ok": false, "error": "usage: snow <on|off>"}),
+        Some("festival" | "snow") => {
+            let words = command.split_whitespace();
+            let words: Vec<_> = words.skip_while(|word| *word == "festival").collect();
+            let (name, held) = match words[..] {
+                [] => {
+                    let all = running.act(|world| server::festivals(world));
+                    let all = all.unwrap_or_default().into_iter();
+                    let all: Map<_, _> = all.map(|(name, on)| (name.into(), on.into())).collect();
+                    return json!({"ok": true, "festivals": all});
+                }
+                [name, "on"] => (name.to_owned(), Held::Now),
+                [name, "off"] => (name.to_owned(), Held::Never),
+                [name, "calendar"] => (name.to_owned(), Held::OnItsDays),
+                _ => {
+                    return json!({"ok": false, "error":
+                        "usage: festival [<name> <on|off|calendar>]"})
+                }
             };
-            running.act(move |world| server::snow(world, falls));
-            json!({"ok": true})
+            match running.act(move |world| server::hold_festival(world, &name, held)) {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "no such festival"}),
+            }
         }
         Some("penalty") => {
             let mut args = command.split_whitespace().skip(1);

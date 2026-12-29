@@ -117,6 +117,7 @@ pub struct Registrar {
     /// By the type of the request, each a [`RequestBar`] of it.
     request_bars: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
     silences: Vec<fn(&World, u32) -> Option<Packet>>,
+    festivals: Vec<Festival>,
     gainers: Option<Gainers>,
     kill_bonuses: Vec<BonusOf>,
     gm_level: Option<GmLevel>,
@@ -174,6 +175,16 @@ type RequestBar<P> = fn(&World, u32, &P) -> Option<Vec<Packet>>;
 /// The value of the dimension `logout` while a character counts down to it
 /// (`server/data/msgfilter.tsv`).
 pub(crate) const COUNTS_DOWN: u8 = 4;
+
+/// What goes on only on some days of the year ([`Registrar::festival`]).
+pub struct Festival {
+    pub name: &'static str,
+    /// The first and the last of its days, each a month and a day of it. The last may lie in
+    /// the next year.
+    pub days: [(u32, u32); 2],
+    /// Begins it, or ends it.
+    pub turn: fn(&mut World, bool),
+}
 
 /// What others know of a guild ([`Registrar::guilds`]).
 pub struct KnownGuild<'a> {
@@ -748,6 +759,19 @@ impl Registrar {
     /// to refuse it, such as the title of a stall.
     pub fn silences(&mut self, silenced: fn(&World, uid: u32) -> Option<Packet>) {
         self.silences.push(silenced);
+    }
+
+    /// The operator can have `festival` held, at once or on its days
+    /// (`server/src/features/festival/`).
+    pub fn festival(&mut self, festival: Festival) {
+        let name = festival.name;
+        let other = self.festivals.iter().any(|other| other.name == name);
+        assert!(!other, "two festivals are called {name}");
+        self.festivals.push(festival);
+    }
+
+    pub(crate) fn festivals(&self) -> &[Festival] {
+        &self.festivals
     }
 
     /// Who shares what it picks up: `sharers` gives the unique ids of the
