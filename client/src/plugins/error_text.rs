@@ -194,6 +194,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Cannot add the selected item because the exchange window is full.",
     },
     ErrorRow {
+        code: 0x1823,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_DEAL_FAIL_NON_ITEM",
+        fallback: "Trade cannot be carried out because there is no item to be traded.",
+    },
+    ErrorRow {
         code: 0x1826,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_TIMEOUT",
@@ -626,10 +632,42 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "The selected item is unusable.",
     },
     ErrorRow {
+        code: 0x18BB,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_ITEM_RIGHT_LIMIT",
+        fallback: "You are not qualified to use the item.",
+    },
+    ErrorRow {
+        code: 0x18BC,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_ITEM_RIGHT_LIMIT",
+        fallback: "You are not qualified to use the item.",
+    },
+    ErrorRow {
+        code: 0x18BD,
+        shown: Shown::Line,
+        key: "UIIT_MSG_UNION_NOT_ERROR",
+        fallback: "The command cannot be carried out because you are not under union state.",
+    },
+    ErrorRow {
         code: 0x18BF,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_WAIT_FOR_REUSE_DELAY",
         fallback: "Still have time to reuse the item.",
+    },
+    ErrorRow {
+        code: 0x18C1,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILD_RECALL_ERROR",
+        fallback:
+            "Currently guild member recall will not work, or guild members are unable to return.",
+    },
+    ErrorRow {
+        code: 0x18C2,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILD_RECALL_ERROR",
+        fallback:
+            "Currently guild member recall will not work, or guild members are unable to return.",
     },
     ErrorRow {
         code: 0x18C4,
@@ -642,6 +680,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_GUILD_LACK_GP",
         fallback: "Item cannot be purchased due to lack of guild points.",
+    },
+    ErrorRow {
+        code: 0x18C7,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_RECALL_LIMIT",
+        fallback: "Guild member recall scroll can only be used at towns.",
     },
     ErrorRow {
         code: 0x18C9,
@@ -1710,16 +1754,53 @@ const GUILD: &[ErrorRow] = &[
         fallback: "Max allowed number of union chatting privileges is full.",
     },
     ErrorRow {
+        code: 0x4C4C,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_WAREHOUSE_USE_ING",
+        fallback:
+            "At the moment corresponding guild member is using guild storage, so authority cannot be changed.",
+    },
+    ErrorRow {
         code: GUILD_NICKNAME_NOT_ALLOWED,
         shown: Shown::Both,
         key: "UIIT_MSG_GUILD_ERROR_NAME_GRANT_SPECIAL_LETTER",
         fallback: "The current name is invalid because it includes special or invalid letters",
     },
     ErrorRow {
+        code: GUILD_TOO_LOW_FOR_ABILITIES,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILDERR_PERMISSION_DENIED",
+        fallback: "You are not authorized.",
+    },
+    ErrorRow {
+        code: GUILD_TWO_ABILITIES,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_SOLDIER_ABILITY_OVER",
+        fallback: "Only 2 abilities can be added to a mercenary, so no more can be added.",
+    },
+    ErrorRow {
+        code: GUILD_HAS_THE_ABILITY,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_SOLDIER_ABILITY_SELECT_ERROR",
+        fallback: "The ability has already been added. Choose another ability.",
+    },
+    ErrorRow {
         code: 0x4C55,
         shown: Shown::Both,
         key: "UIIT_MSG_GUILD_SOLDIER_LEAVE_MASTER_ERROR",
         fallback: "When guild mercenary is summoned, guild master cannot pass its authority.",
+    },
+    ErrorRow {
+        code: 0x4C56,
+        shown: Shown::Both,
+        key: "UIIT_CTL_GUILD_JOIN_JOB_ERROR",
+        fallback: "Guild registration cannot be proceeded when job item is equipped.",
+    },
+    ErrorRow {
+        code: 0x4C57,
+        shown: Shown::Both,
+        key: "UIIT_CTL_GUILD_CREATE_JOB_ERROR",
+        fallback: "Guild creation cannot be proceeded when job item is equipped.",
     },
     ErrorRow {
         code: 0x4C60,
@@ -1749,6 +1830,10 @@ pub const GUILD_HIGHEST_LEVEL: u16 = 0x4C21;
 pub const GUILD_NO_STAKE: u16 = 0x4C43;
 /// A nickname has more than 12 letters, or some that no name may have.
 pub const GUILD_NICKNAME_NOT_ALLOWED: u16 = 0x4C4D;
+/// A guild below level 4 gives its mercenaries no abilities.
+pub const GUILD_TOO_LOW_FOR_ABILITIES: u16 = 0x4C52;
+pub const GUILD_TWO_ABILITIES: u16 = 0x4C53;
+pub const GUILD_HAS_THE_ABILITY: u16 = 0x4C54;
 
 /// Category 25 — an object action refused by a failed 0xB074. The original's
 /// client lets the player follow while a transport is out; the server refuses
@@ -2289,10 +2374,40 @@ const ACADEMY: &[ErrorRow] = &[
         fallback: "Forced graduation is possible from level 41.",
     },
     ErrorRow {
+        code: 0x6823,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_JOB_DRESS",
+        fallback: "Registration is not possible during equipment and unequipment of job items.",
+    },
+    ErrorRow {
+        code: 0x6825,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_ALREADY_OPEN",
+        fallback: "Academy has already been established.",
+    },
+    ErrorRow {
+        code: 0x6826,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_NOT_INFORMATION",
+        fallback: "No Academy information has been registered.",
+    },
+    ErrorRow {
         code: 0x6828,
         shown: Shown::Line,
         key: "UIIT_MSG_TC_ERROR_STUDENT_COUNT_OVER",
         fallback: "You have exceeded maximum number of Apprentice.",
+    },
+    ErrorRow {
+        code: 0x6829,
+        shown: Shown::Line,
+        key: "UIIT_STT_TC_BAN_MACHING_ERROR",
+        fallback: "To ban, you must first delete your matching registration.",
+    },
+    ErrorRow {
+        code: 0x682A,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_INVITE_TYPE_DIFFERENT",
+        fallback: "Cannot join due to different recruitment type.",
     },
 ];
 

@@ -64,6 +64,8 @@ pub enum DialogPage {
     Menu(TalkMenu),
     /// How much gold a job guild owes the player.
     Reward(u32),
+    /// What the mercenaries of the player's guild are good at.
+    Mercenaries,
 }
 
 #[derive(Resource, Default, Clone, Debug, PartialEq)]
@@ -90,7 +92,7 @@ impl NpcDialogState {
     pub fn listed_offers(&self) -> &[u8] {
         match self {
             NpcDialogState::Open {
-                page: DialogPage::Options,
+                page: DialogPage::Options | DialogPage::Mercenaries,
                 offers,
                 ..
             } => offers,

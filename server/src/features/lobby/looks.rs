@@ -20,7 +20,7 @@ pub(super) fn register(r: &mut Registrar) {
 
 /// Any model of its own country, but the other sex only with neither armour nor a suit nor an
 /// avatar on [F OpenVSRO, e404152d5]. The height and the volume are those the lobby takes.
-fn may_change(world: &World, uid: u32, request: &ItemUseRequest) -> Result<(), u16> {
+fn may_change(world: &World, uid: u32, _: u32, request: &ItemUseRequest) -> Result<(), u16> {
     let (Some(player), &ItemUseRequest::WithLooks { model, scale, .. }) =
         (world.player(uid), request)
     else {
@@ -43,7 +43,7 @@ fn may_change(world: &World, uid: u32, request: &ItemUseRequest) -> Result<(), u
 
 /// The character comes into the world anew where it stands, for whoever sees it reads its looks
 /// only as it appears.
-fn change(world: &mut World, uid: u32, request: ItemUseRequest) {
+fn change(world: &mut World, uid: u32, _: u32, request: ItemUseRequest) {
     let (Some(player), ItemUseRequest::WithLooks { model, scale, .. }) =
         (world.player_mut(uid), request)
     else {

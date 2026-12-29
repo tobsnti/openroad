@@ -68,6 +68,7 @@ use crate::plugins::net::entities::{
     NeedsGroundSnap, NetworkEntities, NetworkId, RemoteEntity, RemoteMovement, SealDrop,
     UniqueMonster,
 };
+use crate::plugins::net::guild::crest::Crests;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::net::name_flags::NameFlags;
 use crate::plugins::net::stall::{StallModel, StallOwner};
@@ -1688,6 +1689,8 @@ fn spawn_remote_entity(
             riding_uid,
             bytes,
             stall,
+            guild_after_name,
+            guild_tail,
             ..
         } => {
             let Some(row) = char_data.get(&(entity.ref_id as i32)) else {
@@ -1727,7 +1730,8 @@ fn spawn_remote_entity(
             }
             // guilded players only — the nameplate's guild line
             if let Some(guild) = entity.guild.clone() {
-                parent_cmd.insert(guild);
+                let crests = Crests::of_record(*guild_after_name, guild_tail);
+                parent_cmd.insert((guild, crests));
             }
             parent_cmd.insert((StallModel::of(row), CapeCut::of(row)));
             parent_cmd.insert(NameFlags(bytes.name_flags));

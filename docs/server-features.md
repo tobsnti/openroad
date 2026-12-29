@@ -496,11 +496,11 @@ r.item_look(look); // fn(&World, &Item, &mut InventoryItem)
 
 A module that is not the guilds' own asks `world.guild_of(uid)` for the number of a character's
 guild and `world.known_guild(number)` for what others know of one: its name, its master, its
-union and its members (`Registrar::guilds`). The fortresses do, which keep the number of the guild
-that holds each (`server/src/features/siege/`). The post that a member has in the war for one is
-kept by the guild, and `world.set_siege_post(guild, character, post)` changes it. The admin
-command `fortress <id> <uid>` gives a fortress to the guild of a character in the game, and all
-clients are told (0x385F).
+union, its members and the crests of both (`Registrar::guilds`). The fortresses do, which keep the
+number of the guild that holds each (`server/src/features/siege/`). The post that a member has in
+the war for one is kept by the guild, and `world.set_siege_post(guild, character, post)` changes
+it. The admin command `fortress <id> <uid>` gives a fortress to the guild of a character in the
+game, and all clients are told (0x385F).
 
 ## What a character's own client is told of it
 
@@ -807,8 +807,9 @@ r.item_use((3, 3, 1, 1), may, used);
   it: what makes the rent of a pet longer names the item that calls the pet, a potion for a pet
   the pet itself.
 - An item for which the player also chooses or writes something is registered with
-  `r.item_with`. Both functions get the whole request then: the words for all players are in it
-  (`server/src/features/chat/global.rs`), or the looks that the character gets
+  `r.item_with`. Both functions get the whole request then, behind the item's number: the words
+  for all players are in it (`server/src/features/chat/global.rs`), the picture of a crest
+  (`server/src/features/guild/crest.rs`), or the looks that the character gets
   (`server/src/features/lobby/looks.rs`).
 - Every kind has one module. An item of a kind that no module has cannot be used. Return
   scrolls do not go this way: they start working before the answer.

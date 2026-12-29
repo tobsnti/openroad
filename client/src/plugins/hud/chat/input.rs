@@ -523,11 +523,12 @@ pub fn handle_chat_enter(
         parse_outgoing(&text, state.mode)
     };
     let outgoing = outgoing.filter(|line| listeners.hear(line.chat_type, ui_strings, &mut log));
-    let Some(outgoing) = outgoing else {
+    let Some(mut outgoing) = outgoing else {
         editable.clear();
         close(&mut state, &mut focus);
         return;
     };
+    listeners.sign(&mut outgoing);
 
     // whispering yourself is a no-op (and go-sro would happily deliver it)
     if outgoing.chat_type == chat_type::PM

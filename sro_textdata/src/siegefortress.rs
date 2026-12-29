@@ -13,7 +13,8 @@
 //! family that names its own columns, and it names different ones.
 //!
 //! `siegefortressbattlerank.txt` is here too: the client reads the ladder
-//! behind the rank byte of `0x385F` from it.
+//! behind the rank byte of `0x385F` from it. So is `force_addobject.txt`, the
+//! flags that show whose fortress it is.
 
 use std::collections::BTreeMap;
 
@@ -104,6 +105,32 @@ pub struct FortressRewardRow {
     pub pos_y: u32,
 }
 
+/// A row of `force_addobject.txt`: a flag at a gate of a fortress, or of the town next to it. The
+/// file's own header names the columns.
+#[derive(Debug, Clone, PartialEq, Row)]
+#[row(files = ["force_addobject.txt"], columns = 12, service)]
+pub struct FortressFlag {
+    /// `res\artifact\guild\flag\fortress_flag.bsr`.
+    pub model: String,
+    pub region_x: u8,
+    pub region_z: u8,
+    /// In the region; the second is the height.
+    pub position: [f32; 3],
+    /// Around the vertical axis, in radians.
+    pub turn: f32,
+    /// Whether it shows the crest of the union that holds the fortress, and not the guild's.
+    #[row(skip = 1)]
+    pub of_union: bool,
+    /// The codename of its [`Fortress`].
+    pub fortress: String,
+}
+
+impl FortressFlag {
+    pub fn model_path(&self) -> String {
+        format!("data://{}", self.model.replace('\\', "/"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -185,6 +212,25 @@ mod tests {
             vec![21234, 21235, 21236, 21237, 21238, 21239]
         );
         assert_eq!(table.0[&3].icon, "etc\\rank_centurion.ddj");
+    }
+
+    /// Two rows of `textdata/force_addobject.txt`, its comments left out.
+    const FLAG_ROWS: &str = "1\tres\\artifact\\guild\\flag\\fortress_flag.bsr\t168\t96\t800\t218\t1620\t0\t0\t0\tFORTRESS_JANGAN\t\n\
+         1\tres\\artifact\\guild\\flag\\fortress_flag.bsr\t169\t98\t1720\t218\t60\t1.5707959\t0\t1\tFORTRESS_JANGAN\t";
+
+    #[test]
+    fn a_flag_has_a_place_and_shows_the_crest_of_the_guild_or_of_the_union() {
+        let table = Table::<FortressFlag>::parse(FLAG_ROWS).unwrap();
+        let [guild, union] = table.rows() else {
+            panic!("two flags");
+        };
+        assert_eq!((guild.region_x, guild.region_z), (168, 96));
+        assert_eq!(guild.position, [800.0, 218.0, 1620.0]);
+        assert_eq!(guild.fortress, "FORTRESS_JANGAN");
+        assert_eq!([guild.of_union, union.of_union], [false, true]);
+        assert!((union.turn - std::f32::consts::FRAC_PI_2).abs() < 0.001);
+        let model = "data://res/artifact/guild/flag/fortress_flag.bsr";
+        assert_eq!(guild.model_path(), model);
     }
 
     /// Below the first threshold there is no rank at all — the ladder starts at
