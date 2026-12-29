@@ -3,12 +3,16 @@
 
 use packets::agent::entity_spawn::SpawnKind;
 use packets::agent::guild::GuildCreateRequest;
+use packets::agent::guild_mercenary::{
+    MERCENARY_ATTACK, MERCENARY_DEFENCE, MERCENARY_HEALTH, MERCENARY_HIT,
+};
 use packets::agent::pet::{CosKind, MercenariesReleaseRequest};
 use packets::agent::prelude::{ItemUseRequest, ItemUseResponse};
 
 use super::super::mercenary::squad_mut;
+use crate::boosts::Value;
 use crate::clock::unix_now;
-use crate::features::guild::soldiers::raise_to;
+use crate::features::guild::soldiers::{raise_to, train_to};
 use crate::features::testing::client::select;
 use crate::features::testing::scene::itemdata;
 use crate::features::testing::{
@@ -282,4 +286,35 @@ fn the_soldiers_come_along_through_a_teleport_and_a_logout() {
     let mut hp: Vec<u32> = soldiers(&world, uid).iter().map(|(_, hp)| *hp).collect();
     hp.sort_unstable();
     assert_eq!(hp, [7, LEVEL_20_HP]);
+}
+
+/// All soldiers that are out have what the guild has given them, and lose it with it.
+#[test]
+fn the_abilities_that_the_guild_gives_count_for_the_soldiers_that_are_out() {
+    let (mut world, [(hero, uid), ..]) = scene(4);
+    let hp = |world: &World| -> Vec<u32> {
+        let soldiers = soldiers(world, uid).into_iter();
+        soldiers.map(|(_, hp)| hp).collect()
+    };
+    train_to(&mut world, uid, MERCENARY_HEALTH);
+    read(&mut world, hero, SLOT);
+    assert_eq!(hp(&world), [40_500; 3]);
+
+    let soldier = soldiers(&world, uid)[0].0;
+    let cases = [
+        (0, [1.0, 0.0, 100.0, 100.0]),
+        (MERCENARY_DEFENCE, [0.65, 0.0, 100.0, 100.0]),
+        (MERCENARY_ATTACK | MERCENARY_HIT, [1.0, 35.0, 135.0, 135.0]),
+    ];
+    for (abilities, expected) in cases {
+        train_to(&mut world, uid, abilities);
+        let boosts = world.boosts(soldier);
+        let [hit, parry] = [Value::Hit, Value::Parry].map(|value| boosts.on(value, 100.0));
+        let bonus = boosts.on(Value::PhyDamage, 0.0);
+        let values = [boosts.taken(false), bonus, hit, parry];
+        assert_eq!(values, expected, "abilities {abilities}");
+    }
+
+    steps(&mut world, STEPS_PER_SECOND);
+    assert_eq!(hp(&world), [LEVEL_20_HP; 3]);
 }

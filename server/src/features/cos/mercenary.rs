@@ -14,7 +14,9 @@ use std::collections::BTreeMap;
 use std::f32::consts::TAU;
 use std::mem;
 
-use packets::agent::guild_mercenary::{MERCENARY_HEALTH, MERCENARY_HIT};
+use packets::agent::guild_mercenary::{
+    MERCENARY_ATTACK, MERCENARY_DEFENCE, MERCENARY_HEALTH, MERCENARY_HIT,
+};
 use packets::agent::pet::{
     CosBody, CosKind, MercenariesReleaseRequest, PetData, PetUpdatePayload, PET_UPDATE_UNSUMMONED,
 };
@@ -22,6 +24,7 @@ use packets::Packet;
 
 use super::first_of;
 use super::pets::{falls, tell, updated, vanish};
+use crate::boosts::{Boosts, Value};
 use crate::clock::unix_now;
 use crate::companion::{Companion, Task};
 use crate::features::combat::api as combat;
@@ -39,6 +42,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.timer(Stage::Timers, tend);
     r.on_enter(arrives);
     r.on_leave(leaves);
+    r.boosts(abilities);
 }
 
 /// What the characters have called, by their ids in the store.
@@ -176,25 +180,47 @@ fn model_of(world: &World, ref_id: u32) -> Option<MonsterRef> {
     })
 }
 
-/// The soldier `ref_id` with the abilities that the guild of the character `uid` has given all
-/// of them [F OpenVSRO, e404152d5: CGObjCOS_Mercenary::ApplyOwnerGuildBonus].
-fn trained(world: &World, uid: u32, ref_id: u32) -> Option<MonsterRef> {
-    const MORE: f32 = 1.35;
+/// How much better each ability of a guild's mercenaries makes them, in percent [F OpenVSRO,
+/// e404152d5: CGObjCOS_Mercenary::ApplyOwnerGuildBonus].
+const BETTER: f32 = 35.0;
 
-    let mut data = model_of(world, ref_id)?;
-    let abilities = world.mercenary_abilities(uid);
-    if abilities & MERCENARY_HIT != 0 {
-        data.hit *= MORE;
-        data.parry *= MORE;
+/// What its guild has made better at the companion `uid`, if it is a soldier, but for its HP
+/// ([`trained`]).
+///
+/// The original's server keeps parameters for the defence and reads them nowhere, so a guild
+/// pays there for nothing. Here each hit on the soldier loses that much of its damage [U].
+fn abilities(world: &World, uid: u32) -> Boosts {
+    let soldier = world.companion(uid);
+    let soldier = soldier.filter(|companion| companion.kind == CosKind::Fellow);
+    let has = soldier.map_or(0, |soldier| world.mercenary_abilities(soldier.owner));
+    if has == 0 {
+        return Boosts::default();
     }
-    if abilities & MERCENARY_HEALTH != 0 {
-        data.max_hp = (data.max_hp as f32 * MORE) as u32;
+    let mut attack = Boosts::default();
+    attack.more(Value::PhyDamage, BETTER);
+    attack.more(Value::MagDamage, BETTER);
+    let all = [
+        (MERCENARY_DEFENCE, Boosts::sparing(BETTER)),
+        (MERCENARY_ATTACK, attack),
+        (MERCENARY_HIT, Boosts::percent(Value::Hit, BETTER)),
+        (MERCENARY_HIT, Boosts::percent(Value::Parry, BETTER)),
+    ];
+    let given = all.into_iter().filter(|(ability, _)| has & ability != 0);
+    given.map(|(_, boosts)| boosts).sum()
+}
+
+/// The soldier `ref_id` with the HP that the guild of the character `uid` has given all of them.
+fn trained(world: &World, uid: u32, ref_id: u32) -> Option<MonsterRef> {
+    let mut data = model_of(world, ref_id)?;
+    if world.mercenary_abilities(uid) & MERCENARY_HEALTH != 0 {
+        let more = Boosts::percent(Value::MaxHp, BETTER);
+        data.max_hp = more.on(Value::MaxHp, data.max_hp as f32) as u32;
     }
     Some(data)
 }
 
-/// Every second the soldiers that are out have what their guild has given them since, or has
-/// taken away. Their HP stay, if they may have as many.
+/// Every second the soldiers that are out may have as many HP as their guild lets them by then.
+/// Those they have stay, if they are not too many.
 fn train(world: &mut World) {
     let all = world.companions();
     let soldiers = all.filter(|(_, companion)| companion.kind == CosKind::Fellow);
@@ -303,8 +329,8 @@ pub(super) fn dies(world: &mut World, soldier: u32) {
 }
 
 /// Every second the soldiers whose time is over go, those that stay are [`train`]ed, and a squad
-/// that has nothing left to say
-/// is forgotten [F OpenVSRO, e404152d5: CGObjCOS_Mercenary::OnTick30s].
+/// that has nothing left to say is forgotten [F OpenVSRO, e404152d5:
+/// CGObjCOS_Mercenary::OnTick30s].
 fn tend(world: &mut World) {
     if !fires(world.steps(), STEPS_PER_SECOND) {
         return;

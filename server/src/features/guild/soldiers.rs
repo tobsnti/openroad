@@ -70,6 +70,13 @@ pub(crate) fn raise_to(world: &mut World, uid: u32, level: u8) {
     guild_mut(world, number).level = level;
 }
 
+/// And its mercenaries have `abilities`.
+#[cfg(test)]
+pub(crate) fn train_to(world: &mut World, uid: u32, abilities: u8) {
+    let (number, _) = guild_of(world, uid).expect("it is in a guild");
+    guild_mut(world, number).mercenaries = abilities;
+}
+
 /// Whether the character `uid` can pay `cost` guild points: its guild pays them, for the master's
 /// purchase, which the master's gold does not.
 fn may_pay(world: &World, uid: u32, cost: u64) -> Result<(), u16> {
