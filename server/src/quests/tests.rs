@@ -3,6 +3,8 @@
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
+use packets::agent::job::Job;
+
 use super::read::{means, times};
 use super::*;
 use crate::features::testing::row;
@@ -445,6 +447,7 @@ fn the_three() -> [Quest; 3] {
             level: 3,
             from: 0,
             country: None,
+            suit: None,
             times: 1,
             once: false,
             after: BTreeSet::new(),
@@ -464,6 +467,7 @@ fn the_three() -> [Quest; 3] {
             level: 13,
             from: 3,
             country: None,
+            suit: None,
             times: 1,
             once: false,
             after: BTreeSet::new(),
@@ -483,6 +487,7 @@ fn the_three() -> [Quest; 3] {
             level: 5,
             from: 0,
             country: None,
+            suit: None,
             times: 1,
             once: false,
             after: BTreeSet::new(),
@@ -678,6 +683,26 @@ fn a_quest_whose_texts_leave_something_open_is_an_error() {
         let tables = tables.map(|table| table.replace(said, instead));
         assert!(refdata(tables).is_err(), "{instead}");
     }
+}
+
+/// The suit of one job, or anything but that.
+#[test]
+fn the_list_says_what_to_wear_for_a_quest() {
+    let read = |column: &str| {
+        let takers = format!("{WEASELS}\t5\t-\t{column}\n");
+        let data = listed([THREE, "", "", &takers, "", ""], tables())?;
+        Ok::<_, String>(data.quests()[0].suit)
+    };
+    for (column, suit) in [
+        ("-", None),
+        ("trader", Some(Suit::Of(Job::Trader))),
+        ("thief", Some(Suit::Of(Job::Thief))),
+        ("hunter", Some(Suit::Of(Job::Hunter))),
+        ("!thief", Some(Suit::NotOf(Job::Thief))),
+    ] {
+        assert_eq!(read(column), Ok(suit), "{column}");
+    }
+    assert!(read("smith").is_err());
 }
 
 /// Its NPC, its monsters, and which of its texts is for what. What the list names

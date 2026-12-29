@@ -85,6 +85,7 @@ pub struct Registrar {
     zones: Vec<fn(&mut World, u32, &str)>,
     npcs: Vec<fn(&mut World, u32)>,
     rises: Vec<fn(&mut World, u32, u8)>,
+    suits: Vec<fn(&mut World, u32)>,
     drops: Vec<Drops>,
     wants: Vec<Wants>,
     quests_to_do: Vec<QuestToDo>,
@@ -688,6 +689,12 @@ impl Registrar {
     /// had, and that level. It has what the new one gives, and its client was told.
     pub fn on_rise(&mut self, hook: fn(&mut World, uid: u32, from: u8)) {
         self.rises.push(hook);
+    }
+
+    /// Calls `hook` with the unique id of a character that put the suit of a job on, or took
+    /// it off. Who sees it was told.
+    pub fn on_suit(&mut self, hook: fn(&mut World, uid: u32)) {
+        self.suits.push(hook);
     }
 
     /// Calls `hook` with the unique id of a character that stood up where it died, and the
@@ -1378,6 +1385,14 @@ impl World {
     pub(crate) fn rose(&mut self, uid: u32, from: u8) {
         for hook in &self.registrar().rises {
             hook(self, uid, from);
+        }
+    }
+
+    /// Tells the modules that the character `uid` changed the suit of its job
+    /// ([`Registrar::on_suit`]).
+    pub(crate) fn changed_suit(&mut self, uid: u32) {
+        for hook in &self.registrar().suits {
+            hook(self, uid);
         }
     }
 

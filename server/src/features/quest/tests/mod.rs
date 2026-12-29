@@ -23,12 +23,14 @@ use packets::agent::quest::{
 use packets::Packet;
 
 use super::journal::Journals;
+use crate::features::testing::transport::{add_suits, SUITS};
 use crate::features::testing::{
     self, character, enter, loading, npc, on_store, opcodes, own_record, send, shard, steps, wire,
 };
+use crate::outfit::SUIT_SLOT;
 use crate::quests::tests::{given, given_again, given_apart, given_to, given_with};
 use crate::refdata::{RefData, PARTY};
-use crate::store::{AccountId, Character};
+use crate::store::{AccountId, Character, Item};
 use crate::tick::STEPS_PER_SECOND;
 use crate::world::{SessionId, World};
 
@@ -181,10 +183,35 @@ fn an_npc_offers_its_quest_from_ten_levels_below_it_on() {
 /// The list has another level or a country for some. The hero is a Chinese of level 5.
 #[test]
 fn a_quest_can_be_for_a_level_and_a_country() {
-    for (taker, gives) in [("5\t0", true), ("6\t-", false), ("5\t1", false)] {
+    for (taker, gives) in [("5\t0\t-", true), ("6\t-\t-", false), ("5\t1\t-", false)] {
         let (mut world, s, _) = hero_among(with_givers(given_to(taker)), 5);
         let answered = talk(&mut world, s);
         assert_eq!(answered != [nothing()], gives, "{taker}");
+    }
+}
+
+/// The list has the suit of a job for some, or one that they are not given in.
+#[test]
+fn a_quest_can_be_for_a_suit() {
+    let [trader, thief, _] = SUITS.map(Some);
+    for (taker, suit, gives) in [
+        ("trader", trader, true),
+        ("trader", thief, false),
+        ("trader", None, false),
+        ("!trader", trader, false),
+        ("!trader", thief, true),
+        ("!trader", None, true),
+    ] {
+        let mut refdata = with_givers(given_to(&format!("5\t-\t{taker}")));
+        add_suits(&mut refdata);
+        let (mut world, s, uid) = hero_among(refdata, 5);
+        let hero = &mut world.player_mut(uid).unwrap().character;
+        hero.equipment = suit
+            .map(|suit| Item::one(SUIT_SLOT, suit))
+            .into_iter()
+            .collect();
+        let answered = talk(&mut world, s);
+        assert_eq!(answered != [nothing()], gives, "{taker} {suit:?}");
     }
 }
 

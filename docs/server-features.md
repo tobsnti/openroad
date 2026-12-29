@@ -618,8 +618,9 @@ asks for falls from its monsters (`gather.rs`), for the same character and only 
 more. How often is our own choice (`CHANCE`). The NPC takes every piece of it before it pays.
 
 An NPC gives a quest from ten levels below that of the quest on (`EARLY` in `read.rs`). For some
-`server/data/quest_takers.tsv` has another level, or a country that the character has to be from.
-Nobody gets one who has 33 already (`MOST` in `journal.rs`).
+`server/data/quest_takers.tsv` has another level, a country that the character has to be from, or
+the job whose suit it has to wear. The guild that the character is in does not matter, and it may
+take the suit off once it has the quest. Nobody gets one who has 33 already (`MOST` in `journal.rs`).
 
 What an NPC has to do with the quests of a character stands over its head in the client (0x30D6,
 0x30D7): it pays for one, gives one or is to be seen for one, waits for one to be done, or has one

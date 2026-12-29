@@ -2,23 +2,46 @@
 #
 # level: the level that a character needs.
 # country: the country that it has to be from, 0 for China and 1 for Europe, `-` for any.
+# suit: the job whose suit it has to wear, `trader`, `thief` or `hunter`, or after a `!` must not
+#   wear. `-` if that does not matter.
 #
-# quest	level	country
-QNO_CA_THIEF_4	21	-
-QNO_CA_THIEF_5	21	-
-QNO_CA_TREASURE_4	23	-
-QNO_EU_EASTEU_11	5	-
-QNO_EU_EASTEU_14	6	-
-QNO_EU_EASTEU_11_1	5	-
-QNO_EU_EASTEU_17_1	7	-
-QNO_WC_SOLDIER_EA2_3	13	-
-QNO_CH_HWAN_1_1	95	0
-QNO_CH_HWAN_1_2	95	-
-QNO_CH_HWAN_1_3	95	-
-QNO_CH_HWAN_1_3_1	95	-
-QNO_CH_HWAN_1_4	95	-
-QNO_EU_HWAN_1_1	95	1
-QNO_EU_HWAN_1_2	95	-
-QNO_EU_HWAN_1_3	95	-
-QNO_EU_HWAN_1_3_1	95	-
-QNO_EU_HWAN_1_4	95	-
+# quest	level	country	suit
+QNO_CA_THIEF_4	21	-	-
+QNO_CA_THIEF_5	21	-	-
+QNO_CA_TREASURE_4	23	-	-
+QNO_EU_EASTEU_11	5	-	-
+QNO_EU_EASTEU_14	6	-	-
+QNO_EU_EASTEU_11_1	5	-	-
+QNO_EU_EASTEU_17_1	7	-	-
+QNO_WC_SOLDIER_EA2_3	13	-	-
+QNO_CH_HWAN_1_1	95	0	-
+QNO_CH_HWAN_1_2	95	-	-
+QNO_CH_HWAN_1_3	95	-	-
+QNO_CH_HWAN_1_3_1	95	-	-
+QNO_CH_HWAN_1_4	95	-	-
+QNO_EU_HWAN_1_1	95	1	-
+QNO_EU_HWAN_1_2	95	-	-
+QNO_EU_HWAN_1_3	95	-	-
+QNO_EU_HWAN_1_3_1	95	-	-
+QNO_EU_HWAN_1_4	95	-	-
+QNO_SD_GU_001	105	-	trader
+QNO_SD_GU_002	105	-	hunter
+QNO_SD_GU_003	105	-	thief
+QNO_SD_GU_004	105	-	trader
+QNO_SD_GU_005	105	-	trader
+QNO_SD_GU_010	105	-	hunter
+QNO_SD_GU_011	105	-	hunter
+QNO_SD_GU_016	105	-	thief
+QNO_SD_GU_017	105	-	thief
+QNO_SD_GU_022	105	-	trader
+QNO_SD_GU_023	105	-	trader
+QNO_SD_GU_024	105	-	trader
+QNO_SD_GU_025	105	-	trader
+QNO_SD_GU_028	105	-	hunter
+QNO_SD_GU_029	105	-	hunter
+QNO_SD_GU_030	105	-	hunter
+QNO_SD_GU_031	105	-	hunter
+QNO_SD_GU_034	105	-	thief
+QNO_SD_GU_035	105	-	thief
+QNO_SD_GU_036	105	-	thief
+QNO_SD_GU_037	105	-	thief

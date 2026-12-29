@@ -26,6 +26,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.state::<Marks>();
     r.on_npcs(look_again);
     r.on_rise(|world, uid, _| look_again(world, uid));
+    r.on_suit(look_again);
     r.on_leave(|world, uid| {
         let marks = world.state_mut::<Marks>();
         marks.old.remove(&uid);
