@@ -30,6 +30,19 @@ use crate::scenes::SceneState;
 /// How often the open window asks for the points.
 const POINTS_EVERY: Duration = Duration::from_secs(10);
 
+/// The title of the window, and the line of the menu of a master that asks for it
+/// [F OpenVSRO, e404152d5].
+pub(in crate::plugins::hud) const TITLE: (&str, &str) =
+    ("UIIT_PAG_EGYPT_SHRINE_REPUTATION", "Temple area Point");
+
+/// The code names of the masters of the guilds that have that line in their menu, for the traders,
+/// the hunters and the thieves [F OpenVSRO, e404152d5].
+const MASTERS: [&str; 3] = [
+    "NPC_SD_M_AREA_MERCHANT",
+    "NPC_SD_M_AREA_HUNTER",
+    "NPC_SD_T_AREA_THIEF",
+];
+
 /// The text of message 7206 of the original's category 13: only members of the side may ask.
 const OTHER_SIDE_TEXT: u16 = 0x1C26;
 
@@ -41,6 +54,12 @@ pub struct ShrineWar {
     open: bool,
     /// Whether the server shows the sign.
     sign: bool,
+}
+
+/// Whether the NPC of this code name has the line in its menu. It hangs on the code name, and on
+/// nothing that the server offers.
+pub(in crate::plugins::hud) fn is_asked_at(code_name: Option<&str>) -> bool {
+    code_name.is_some_and(|code_name| MASTERS.contains(&code_name))
 }
 
 pub struct ShrineWarPlugin;

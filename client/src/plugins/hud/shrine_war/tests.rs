@@ -13,14 +13,20 @@ use super::window::{
     TRADERS_AND_HUNTERS, UNION,
 };
 use super::*;
+use crate::assets::textdata::characterdata::CharacterData;
 use crate::assets::textdata::names::TextdataNames;
+use crate::assets::textdata::test_row;
 use crate::assets::twodt::testing::{record, window as twodt_file};
 use crate::assets::twodt::{Jmxv2dtType, TwoDtAsset};
 use crate::net::connection::{AgentConnection, SilkroadConnection};
+use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::error_text::refusals_told;
 use crate::plugins::hud::focus::HudWindow;
+use crate::plugins::hud::npc_dialog::model::{DialogPage, NpcDialogState};
+use crate::plugins::hud::npc_dialog::ui::{DialogLine, NpcSpeechScroll};
 use crate::plugins::hud::window_smoke::{hud_app, reached};
-use crate::plugins::textdata::{ClientTextNames, ClientUiStrings, Tables};
+use crate::plugins::net::entities::{CharacterRef, NetworkId};
+use crate::plugins::textdata::{ClientCharacterData, ClientTextNames, ClientUiStrings, Tables};
 
 const GREEN: &str = "interface\\ifcommon\\com_green_grad_gage.ddj";
 
@@ -140,6 +146,30 @@ fn signs(app: &mut App) -> Vec<Entity> {
     let world = app.world_mut();
     let mut signs = world.query_filtered::<Entity, With<ShrineSign>>();
     signs.iter(world).collect()
+}
+
+/// The player talks to the NPC 7, which has this code name in the data.
+fn talk_to(app: &mut App, code_name: &str) {
+    let mut fields = vec![String::from("0"); 105];
+    fields[2] = code_name.into();
+    let rows = CharacterData([(26800, test_row(fields))].into());
+    let world = app.world_mut();
+    world.resource_mut::<Tables>().character_data = ClientCharacterData::from_table(rows);
+    let npc = world.spawn((NetworkId(7), CharacterRef(26800))).id();
+    world.insert_resource(SelectedEntity(Some(npc)));
+    let (page, offers) = (DialogPage::Options, Vec::new());
+    world.insert_resource(NpcDialogState::Open { npc, page, offers });
+    app.update();
+}
+
+/// The lines of the talk to press, and what they read.
+fn talk_lines(app: &mut App) -> (Vec<Entity>, Vec<String>) {
+    let world = app.world_mut();
+    let mut boxes = world.query_filtered::<&Children, With<NpcSpeechScroll>>();
+    let mut texts = world.query_filtered::<&Text, With<DialogLine>>();
+    let children = boxes.single(world).expect("one window").iter();
+    let lines = children.filter_map(|line| Some((line, texts.get(world, line).ok()?.0.clone())));
+    lines.unzip()
 }
 
 fn windows(app: &mut App) -> usize {
@@ -382,4 +412,25 @@ fn the_sign_says_what_it_is_for_in_the_words_of_the_data() {
     let sign = signs(&mut app)[0];
     let tip = app.world().entity(sign).get::<TooltipSource>().cloned();
     assert_eq!(tip, Some(TooltipSource(Tooltip::plain("Confirm"))));
+}
+
+#[test]
+fn the_menu_of_a_master_has_the_line_that_asks_how_both_sides_stand() {
+    let (mut app, mut server) = game();
+    for master in MASTERS {
+        talk_to(&mut app, master);
+        let texts = talk_lines(&mut app).1;
+        assert_eq!(texts, ["1. Temple area Point", "2. End conversation."]);
+    }
+    let (lines, _) = talk_lines(&mut app);
+    app.world_mut().trigger(Activate { entity: lines[0] });
+    app.update();
+    assert_eq!(reached(&mut server, 0x74DF), vec![vec![0_u8, 7, 0, 0, 0]]);
+}
+
+#[test]
+fn the_menu_of_another_npc_has_not() {
+    let (mut app, _server) = game();
+    talk_to(&mut app, "NPC_CH_DOCTOR");
+    assert_eq!(talk_lines(&mut app).1, ["1. End conversation."]);
 }

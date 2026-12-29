@@ -738,9 +738,10 @@ and one of `0x70E2`, and the first form of `0x34D5`. The codes are in `job_error
 
 Both sides of the job guilds fight for them, the traders and the hunters on one, the thieves on
 the other (`packets/src/agent/shrine.rs`). What everyone is told of it comes with `0x300C`. The
-client shows how both sides stand in the window of `res_ui/reputation.2dt`, and a sign at the edge
-of the screen asks for it (`client/src/plugins/hud/shrine_war/`). No capture has one of these
-`[F OpenVSRO, e404152d5]`.
+client shows how both sides stand in the window of `res_ui/reputation.2dt`. A line in the menu of
+the three masters (`NPC_SD_M_AREA_MERCHANT`, `NPC_SD_M_AREA_HUNTER`, `NPC_SD_T_AREA_THIEF`) and a
+sign at the edge of the screen ask for it (`client/src/plugins/hud/shrine_war/`). No capture has one
+of these `[F OpenVSRO, e404152d5]`.
 
 | opcode | type | dir | status | notes |
 |---|---|---|---|---|

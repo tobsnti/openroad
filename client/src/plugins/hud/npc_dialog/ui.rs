@@ -28,6 +28,7 @@ use packets::agent::academy::AcademyRankingRequest;
 use packets::agent::ingame::TeleportRequest;
 use packets::agent::job::JOB_REWARD_TAKE;
 use packets::agent::quest::{TalkMenu, TalkMenuAnswer, TALK_FIRST_ENTRY};
+use packets::agent::shrine::ShrineWarRequest;
 use packets::agent::siege_request::{SiegeAsk, SiegeRequest};
 
 use crate::assets::resinfo::interface_text::font_index_px;
@@ -49,6 +50,7 @@ use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::quest_reward::QuestRewardState;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::scroll_bar::spawn_scroll_list;
+use crate::plugins::hud::shrine_war;
 use crate::plugins::hud::skill_window::withdrawal::Withdrawal;
 use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::hud::window_positions::Stand;
@@ -129,6 +131,8 @@ enum DialogAction {
     TradeInfo,
     /// Asks the official of a fortress for the plan and for the application of the guild.
     FortressApplication,
+    /// Asks how both sides stand in the war for the shrines.
+    ShrineWar,
     /// Answers what the NPC says, by the number of the answer.
     Answer(u8),
     EndConversation,
@@ -424,6 +428,10 @@ pub fn sync_dialog_window(
                             let (key, fallback) = line.label();
                             lines.push((ui(&key, &fallback), DialogAction::Job(*line), true));
                         }
+                        if shrine_war::is_asked_at(codename) {
+                            let (key, fallback) = shrine_war::TITLE;
+                            lines.push((ui(key, fallback), DialogAction::ShrineWar, true));
+                        }
                         if offers.contains(&TRADE) {
                             let (key, fallback) = trade_info::TITLE;
                             lines.push((ui(key, fallback), DialogAction::TradeInfo, true));
@@ -655,6 +663,11 @@ fn on_dialog_line(
             if let Ok(id) = ids.get(npc) {
                 let ask = SiegeAsk::Application;
                 out.send(SiegeRequest { target: id.0, ask });
+            }
+        }
+        DialogAction::ShrineWar => {
+            if let Ok(id) = ids.get(npc) {
+                out.send(ShrineWarRequest::Npc { unique_id: id.0 });
             }
         }
         // The NPC takes one answer to what it says.

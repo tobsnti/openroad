@@ -13,7 +13,7 @@ use packets::agent::shrine::{ShrinePoints, ShrineStand};
 use sro_layout::tree::{Art, LayoutNode};
 use sro_ui::gauge::Gauge;
 
-use super::ShrineWar;
+use super::{ShrineWar, TITLE};
 use crate::assets::twodt::Jmxv2dtType;
 use crate::plugins::hud::chat::notice::side_name;
 use crate::plugins::hud::file_window::FileWindows;
@@ -78,8 +78,7 @@ pub(super) fn sync_window(
         return;
     }
     let close = |_: On<Activate>, mut war: ResMut<ShrineWar>| war.open = false;
-    let title = ("UIIT_PAG_EGYPT_SHRINE_REPUTATION", "Temple area Point");
-    let opened = files.open(ShrineWindow, LAYOUT, CONTENT_SIZE, title, close);
+    let opened = files.open(ShrineWindow, LAYOUT, CONTENT_SIZE, TITLE, close);
     let Some((window, parts)) = opened else {
         return;
     };
