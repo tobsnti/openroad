@@ -1,7 +1,7 @@
 //! What the player hears and reads of the war for the fortresses: the notices of its plan, of a
 //! seal that falls, of a structure that is destroyed and of an application ([`news`]), the two
-//! counters of the war in the window of the player ([`countdown`]), and the window of the official
-//! with whom the master of a guild applies for it ([`apply`]).
+//! counters of the war in the window of the player ([`countdown`]), and the window in which the
+//! master of a guild applies for it ([`apply`]).
 
 mod apply;
 mod countdown;
@@ -28,15 +28,13 @@ impl Plugin for SiegeHudPlugin {
             countdown::spawn_icon,
             countdown::show_icon,
         );
+        let window = (apply::show_window, apply::show_contents).chain();
         app.add_systems(
             OnEnter(SceneState::GameWorld),
             (countdown::request_layout, apply::request_layouts),
         )
         .add_systems(OnExit(SceneState::GameWorld), apply::close)
         .add_systems(Update, told.run_if(in_state(SceneState::GameWorld)))
-        .add_systems(
-            Update,
-            apply::show_window.run_if(in_state(SceneState::GameWorld)),
-        );
+        .add_systems(Update, window.run_if(in_state(SceneState::GameWorld)));
     }
 }
