@@ -5,27 +5,27 @@ use bevy::animation::graph::AnimationNodeIndex;
 use bevy::animation::AnimationPlayer;
 use bevy::asset::{AssetId, AssetServer, Assets, Handle, RenderAssetUsages};
 use bevy::ecs::hierarchy::ChildOf;
-use bevy::ecs::system::SystemParam;
+use bevy::ecs::system::{EntityCommands, SystemParam};
 use bevy::image::Image;
-use bevy::light::NotShadowCaster;
-use bevy::mesh::{Mesh, Mesh3d, MeshTag};
-use bevy::pbr::MeshMaterial3d;
+use bevy::mesh::{Mesh, MeshTag};
 use bevy::prelude::{
-    Commands, Component, Entity, FromWorld, Has, Name, Query, Rectangle, Res, ResMut, Resource,
-    Time, Timer, TimerMode, Transform, Visibility, With, World,
+    Commands, Component, Entity, FromWorld, Name, Query, Rectangle, Res, ResMut, Resource, Time,
+    Timer, TimerMode, Transform, Visibility, World,
 };
 
 use crate::commands::{AnimationEffects, AnimationLibrary, SkeletonBinding};
 
+use crate::assets::ban::BanAsset;
 use crate::assets::bms::BmsAsset;
 use crate::assets::efp::format::{
-    EeResource, EfController, EfStaticEmit, EfStoredObject, EffectCommand, RenderShape, ViewMode,
+    EeResource, EfController, EfStaticEmit, EfStoredEffect, EfStoredObject, EffectCommand,
+    RenderShape, ViewMode,
 };
 use crate::assets::efp::{normalize_effect_path, JMXVEFF};
 use crate::plugins::effects::components::*;
 use crate::plugins::effects::instanced::EffectInstanced;
 use crate::plugins::effects::material::SroEffectMaterial;
-use crate::plugins::effects::trail::{empty_trail_mesh, EffectTrail, TRAIL_MAX_AGE};
+use crate::plugins::effects::trail::BandPoint;
 
 /// Shared 1x1 quad in the XY plane used by every RenderPlate node.
 #[derive(Resource)]
@@ -50,17 +50,16 @@ pub struct EffectMeshes(pub HashMap<AssetId<BmsAsset>, AssetId<Mesh>>);
 
 /// Shared immutable materials, cached per (texture, src_blend, dst_blend).
 /// Nodes animate their tint via `MeshTag`, so every node with the same
-/// texture and blend state can render with one material (and batch);
-/// TextureSlide nodes bypass the cache with a private instance.
+/// texture and blend state can render with one material (and batch).
 /// Weak `AssetId` entries, same lifetime scheme as [`EffectMeshes`] — the
 /// materials transitively pin their textures, so releasing them matters.
-/// Key: (texture, src_blend, dst_blend, color_op, alpha_op) — the color/alpha
+/// Key: (texture, src_blend, dst_blend, color_op, alpha_op, band) — the color/alpha
 /// texture-stage ops select the material's brightness multiplier (MODULATE2X
 /// etc.), so nodes sharing a texture+blend but a different op must not share a
-/// material.
+/// material. Bands draw last, so theirs is another.
 #[derive(Resource, Default)]
 pub struct EffectMaterials(
-    pub HashMap<(Option<AssetId<Image>>, u32, u32, u32, u32), AssetId<SroEffectMaterial>>,
+    pub HashMap<(Option<AssetId<Image>>, u32, u32, u32, u32, bool), AssetId<SroEffectMaterial>>,
 );
 
 /// Periodic sweep of the effect caches' dead entries (see [`EffectMeshes`]);
@@ -75,9 +74,8 @@ pub fn prune_effect_caches(
     material_cache.0.retain(|_, id| materials.contains(*id));
 }
 
-/// Everything the node-tree instantiation needs, bundled so the spawn path
-/// can be called from multiple systems. `effects` is separate from the
-/// mutable `assets` so a borrowed `&JMXVEFF` can outlive `&mut assets`.
+/// Everything a birth needs. `effects` is separate from the mutable `assets` so
+/// a borrowed `&JMXVEFF` can outlive `&mut assets`.
 #[derive(SystemParam)]
 pub struct EffectSpawnParams<'w> {
     pub effects: Res<'w, Assets<JMXVEFF>>,
@@ -89,6 +87,7 @@ pub struct EffectSpawnAssets<'w> {
     pub materials: ResMut<'w, Assets<SroEffectMaterial>>,
     pub meshes: ResMut<'w, Assets<Mesh>>,
     pub bms_assets: Res<'w, Assets<BmsAsset>>,
+    pub bans: Res<'w, Assets<BanAsset>>,
     pub mesh_cache: ResMut<'w, EffectMeshes>,
     pub material_cache: ResMut<'w, EffectMaterials>,
     pub quad: Res<'w, EffectQuad>,
@@ -250,12 +249,10 @@ impl EffectCommandsExt for Commands<'_, '_> {
     }
 }
 
-/// Resolved emission parameters, exe-RE confirmed (worker 0xc84e70):
-/// `ints = [start_frame, window_frames, period_frames, max_alive]` and
-/// `spawn_rate` = particles added per emission tick (fractional part
-/// accumulates). Emission runs on frames `start..start+window` whenever
-/// `(frame - start) % period == 0`. See docs/formats/efp-jmxveff.md
-/// § EFStaticEmit.
+/// When a node is emitted and how much of it, exe-RE confirmed (worker
+/// 0xc84e70): `ints = [start_frame, window_frames, period_frames, max_alive]`
+/// and `spawn_rate`. The frames are those of the particle that emits.
+/// See docs/formats/efp-jmxveff.md § Emission.
 #[derive(Clone, Copy)]
 pub struct EmitParams {
     pub start_frame: u32,
@@ -266,13 +263,32 @@ pub struct EmitParams {
     pub rate: f32,
 }
 
+impl EmitParams {
+    /// How many particles come on a frame of their source: inside the window
+    /// `start..start+window`, on frames where `(frame - start) % period == 0`,
+    /// the credit gains `rate`, clamped at the cap, and the whole numbers it
+    /// crosses are the particles. `quality` is the share of the cap to use.
+    pub fn burst(&self, frame: u32, quality: f32, credit: &mut f32) -> u32 {
+        let Some(elapsed) = frame.checked_sub(self.start_frame) else {
+            return 0;
+        };
+        if elapsed >= self.window || elapsed.checked_rem(self.period) != Some(0) {
+            return 0;
+        }
+        let before = *credit;
+        *credit = (before + self.rate).min((self.max_alive as f32 * quality).ceil());
+        (credit.trunc() - before.trunc()).max(0.0) as u32
+    }
+}
+
 impl From<&EfStaticEmit> for EmitParams {
     fn from(emit: &EfStaticEmit) -> Self {
+        let [start_frame, window, period, max_alive] = emit.ints;
         Self {
-            start_frame: emit.ints[0],
-            window: emit.ints[1].max(1),
-            period: emit.ints[2].max(1),
-            max_alive: emit.ints[3].max(1),
+            start_frame,
+            window,
+            period,
+            max_alive,
             rate: emit.spawn_rate.max(0.0),
         }
     }
@@ -332,83 +348,57 @@ pub fn node_program_len(node: &EfStoredObject) -> u32 {
     program_frames(node).max((DEFAULT_PARTICLE_LIFE * EFFECT_FPS) as u32)
 }
 
-/// One authored playthrough of a whole effect, in seconds: the longest node
-/// program cycle across the tree divided by the effect frame rate. Callers
-/// that want an effect to play *once* (one-shot skill casts) despawn it
-/// after this — our runtime otherwise loops every node forever.
-pub fn effect_oneshot_secs(effect: &crate::assets::efp::JMXVEFF) -> f32 {
-    let frames = effect
-        .effect
-        .nodes
-        .iter()
-        .map(node_program_len)
-        .max()
-        .unwrap_or((EFFECT_FPS) as u32);
+/// How long an effect that plays once is to be seen, in seconds: until all is
+/// gone that came of its first root particles. Callers despawn it after this,
+/// before its root node may be emitted anew.
+pub fn effect_oneshot_secs(effect: &JMXVEFF) -> f32 {
+    let effect = &effect.effect;
+    let root = &effect.nodes[effect.root];
+    let start = emit_params(root).map_or(0, |emit| emit.start_frame);
+    let first_round = start + node_program_len(root);
+    let frames = frames_until_gone(effect, effect.root, first_round);
     (frames as f32 / EFFECT_FPS).clamp(0.3, 4.0)
 }
 
-/// Lifespan from the node's authored program length + lifetime command
-/// (exe: NormalTimeLoop wraps age modulo the length, NormalTimeExtinct
-/// kills at it, NeverExtinct — also the default — lives on):
-/// - authored loops keep their state across wraps;
-/// - emitted leaf particles die at the length (pooled, refunding emission
-///   credit — the emitter's steady stream re-fills);
-/// - emitted sub-emitters and static extinct nodes loop-respawn at the
-///   length instead: the original replays the whole effect composition
-///   when it ends, and the per-node replay is our approximation of that —
-///   a Once here would leave ambient cascades dark, and WhileRootLives let
-///   force-driven nodes integrate velocity forever. EXCEPT under a
-///   [`OneShotEffect`] wrapper (`one_shot`): a skill burst must play once,
-///   so those nodes get `Once` and despawn at their program end instead of
-///   replaying inside the wrapper's (tree-max) lifetime.
-fn lifespan_of(
-    node: &EfStoredObject,
-    is_particle: bool,
-    is_emitter: bool,
-    one_shot: bool,
-) -> Lifespan {
-    let window = node_program_len(node) as f32 / EFFECT_FPS;
-
-    let loops = node
-        .controllers
-        .iter()
-        .any(|c| matches!(c, EfController::NormalTimeLoopLife))
-        || node
-            .lifetime
-            .as_ref()
-            .is_some_and(|l| matches!(l.command, EffectCommand::NormalTimeLoop));
-    if loops {
-        return Lifespan::Loop {
-            period: window,
-            respawn: false,
-        };
-    }
-    let extinct = node
-        .lifetime
-        .as_ref()
-        .is_some_and(|l| matches!(l.command, EffectCommand::NormalTimeExtinct));
-    if !extinct {
-        // NeverExtinct, explicit or the serialized default.
-        return Lifespan::WhileRootLives;
-    }
-    if (is_particle && !is_emitter) || one_shot {
-        Lifespan::Once(window)
-    } else {
-        Lifespan::Loop {
-            period: window,
-            respawn: true,
+/// Frames from the birth of a source until the last particle of a node it
+/// emits in its first `source_frames` is gone, and all that came of that one.
+/// What never dies counts for one round of its program.
+fn frames_until_gone(effect: &EfStoredEffect, node: usize, source_frames: u32) -> u32 {
+    let stored = &effect.nodes[node];
+    let Some(emit) = emit_params(stored) else {
+        return 0;
+    };
+    let length = node_program_len(stored);
+    let dies = matches!(lifespan_of(stored, false), Lifespan::Once(_));
+    let mut credit = 0.0;
+    let mut births: Vec<u32> = Vec::new();
+    for frame in 0..source_frames {
+        if let Some(born) = frame.checked_sub(length).filter(|_| dies) {
+            credit -= births[born as usize] as f32;
         }
+        births.push(emit.burst(frame, 1.0, &mut credit));
     }
+    let Some(last) = births.iter().rposition(|&count| count > 0) else {
+        return 0;
+    };
+    let children = stored.children.iter();
+    let after = children.map(|&child| frames_until_gone(effect, child, length));
+    last as u32 + after.fold(length, u32::max)
 }
 
-/// How long a trail node's ribbon samples live: the node's program length
-/// (the trail exists exactly as long as the node animates), clamped to a
-/// sane range.
-fn trail_max_age(node: &EfStoredObject) -> f32 {
-    if node.program_len == 0 {
-        return TRAIL_MAX_AGE;
+/// The lifespan of a particle by the lifetime command of its node.
+/// `starts_over` is the root node of an effect that plays on and on: it comes
+/// anew instead of dying. No node that emits is NeverExtinct (3,730 files).
+///
+/// [F OpenVSRO, e404152d5]
+pub fn lifespan_of(node: &EfStoredObject, starts_over: bool) -> Lifespan {
+    let length = node_program_len(node);
+    let lifetime = node.lifetime.as_ref().map(|lifetime| &lifetime.command);
+    if starts_over || matches!(lifetime, Some(EffectCommand::NormalTimeLoop)) {
+        Lifespan::Loop(length)
+    } else {
+        Lifespan::Once(length)
     }
-    (node.program_len as f32 / EFFECT_FPS).clamp(0.05, 5.0)
 }
 
 fn resolve_render_mesh(
@@ -436,353 +426,168 @@ fn resolve_render_mesh(
     Some(mesh)
 }
 
-/// Instantiate the node `node_idx` of `effect` (and, for non-emitters, its
-/// static children) under `parent`. Returns the spawned entity.
-#[allow(clippy::too_many_arguments)]
-pub fn spawn_node_tree(
-    commands: &mut Commands,
+/// The shared material of a node's particles, or of the bands through them.
+/// Their tint and TextureSlide UV travel per instance.
+fn effect_material(
     assets: &mut EffectSpawnAssets,
-    handle: &Handle<JMXVEFF>,
+    resource: &EeResource,
+    texture: Option<Handle<Image>>,
+    band: bool,
+) -> Handle<SroEffectMaterial> {
+    // weak cache, resolve-or-rebuild (see EffectMaterials)
+    let key = (
+        texture.as_ref().map(Handle::id),
+        resource.src_blend,
+        resource.dst_blend,
+        resource.texture_stage[2], // color op
+        resource.texture_stage[5], // alpha op
+        band,
+    );
+    let cached = assets.material_cache.0.get(&key).copied();
+    if let Some(material) = cached.and_then(|id| assets.materials.get_strong_handle(id)) {
+        return material;
+    }
+    let mut material = SroEffectMaterial::from_resource(resource, texture);
+    if material.dst_blend == 2 {
+        material.params.x = material.base_color_scale * assets.additive_intensity.0;
+    }
+    material.set_ldr_additive(assets.ldr_additive.0);
+    material.set_soft_fade(assets.soft_fade.0);
+    material.last = band;
+    let material = assets.materials.add(material);
+    assets.material_cache.0.insert(key, material.id());
+    material
+}
+
+/// Gives a new particle its looks: a plate or a mesh of its own (instanced.rs)
+/// or a place in a band (trail.rs).
+pub fn dress(
+    particle: &mut EntityCommands,
+    assets: &mut EffectSpawnAssets,
     effect: &JMXVEFF,
-    node_idx: usize,
-    parent: Entity,
-    root: Entity,
-    transform: Transform,
-    emitted_by: Option<EmittedBy>,
-    // When true this is a self-emitted leaf particle (a copy of a leaf emitter);
-    // it must render but never re-emit, or it would recurse forever.
-    particle_only: bool,
-    // Whether leaf self-emission is enabled (see `LeafEmitPolicy`).
-    allow_leaf_emit: bool,
-    // Age the node starts at. Emitted particles are pre-aged to their
-    // emitter's 50 ms effect-frame grid (the spawn command runs at render
-    // rate, up to one effect frame after the emission tick it belongs to);
-    // without the alignment a particle's death drifts off the tick its
-    // replacement spawns on, and the slipped phase becomes a hole +
-    // duplicate pair in the phase comb — a strong once-per-loop pulse in
-    // effects that should twinkle steadily.
-    initial_age: f32,
-    // The wrapper carries `OneShotEffect` — nodes play their program once
-    // instead of loop-respawning (see `lifespan_of`).
-    one_shot: bool,
-) -> Entity {
-    let node = &effect.effect.nodes[node_idx];
-    let is_particle = emitted_by.is_some();
-    let mut cache = EffectProgramCache::build(node, effect);
-    let uv_animated = cache.uv.is_some();
-
-    // A node with a StaticEmit is an emitter. Group emitters (with children)
-    // emit their children; a leaf emitter emits copies of *itself*, but only
-    // when its effect opted into leaf self-emission. A self-emitted particle
-    // (`particle_only`) never re-emits — it is a plain particle, NOT an
-    // emitter, and dies at its program length like any other.
-    let emit = (!particle_only)
-        .then(|| {
-            if node.children.is_empty() && !allow_leaf_emit {
-                None // leaf self-emission disabled: render as a single plate
-            } else {
-                emit_params(node)
-            }
-        })
-        .flatten();
-    let is_emitter = emit.is_some();
-    // A leaf emitter is only an emission ANCHOR: it must not render (its
-    // emitted copies carry the visual) and, like the original where only
-    // emitted instances run the node's program, it must not run the motion
-    // commands either — the attached copies would inherit its drift on top
-    // of their own.
-    let self_emitter = is_emitter && node.children.is_empty();
-    if self_emitter {
-        cache.motion.clear();
-    }
-
-    let mut entity = commands.spawn((
-        EffectNode {
-            handle: handle.clone(),
-            node: node_idx,
-            age: initial_age,
-            born: assets.birth_frame(initial_age),
-            lifespan: lifespan_of(node, is_particle, is_emitter, one_shot),
-            root,
-        },
-        EffectMotion {
-            origin: transform.translation,
-            origin_rotation: transform.rotation,
-            ..Default::default()
-        },
-        cache,
-        transform,
-        Visibility::default(),
-        Name::new(if node.name.is_empty() {
-            "effect node".to_string()
-        } else {
-            node.name.clone()
-        }),
-        ChildOf(parent),
-    ));
-    if let Some(emitted_by) = emitted_by {
-        entity.insert(emitted_by);
-    }
-
-    // Emission is evaluated per effect frame starting at frame 0, so
-    // cascades fire their first particles immediately (hit effects are 3
-    // levels deep and must not lag their animation keytime).
-    if let Some(emit) = emit {
-        let slots = node.children.len().max(1);
-        entity.insert(EffectEmitter {
-            frame: 0,
-            params: emit,
-            alive: vec![0; slots],
-            acc: vec![0.0; slots],
-            pool: Vec::new(),
-        });
-    }
-    let entity = entity.id();
-
-    let (shape, resource) = node.shape();
-    let texture = resource
-        .texture_paths()
-        .next()
-        .and_then(|path| effect.textures.get(&normalize_effect_path(path)))
-        .cloned();
-
-    let render_mesh = match shape {
+    node: usize,
+) {
+    let stored = &effect.effect.nodes[node];
+    let (shape, resource) = stored.shape();
+    let mesh = match shape {
+        RenderShape::None => return,
         RenderShape::Plate => Some(assets.quad.0.clone()),
-        RenderShape::Mesh => resolve_render_mesh(assets, effect, resource),
-        RenderShape::LinkPipe | RenderShape::LinkDPipe => {
-            let mesh = assets.meshes.add(empty_trail_mesh());
-            // The Aabb is rewritten on every ribbon rebuild, so trails
-            // frustum-cull normally (they used to carry NoFrustumCulling
-            // because the bounds went stale).
-            commands.entity(entity).insert((
-                EffectTrail::new(mesh.clone(), trail_max_age(node)),
-                bevy::camera::primitives::Aabb::default(),
-            ));
+        RenderShape::Mesh => {
+            let Some(mesh) = resolve_render_mesh(assets, effect, resource) else {
+                return;
+            };
             Some(mesh)
         }
-        // LinkObj positions its (already instantiated) children; None is a
-        // pure emitter/group node.
-        RenderShape::LinkObj | RenderShape::None => None,
+        RenderShape::LinkPipe | RenderShape::LinkDPipe | RenderShape::LinkObj => None,
     };
-
-    if let Some(mesh) = render_mesh.filter(|_| !self_emitter) {
-        // Plates and meshes render instanced (instanced.rs): their tint and
-        // TextureSlide UV travel per instance, so they all share one
-        // immutable material per (texture, blend). Trails stay on the
-        // Material path, where TextureSlide animates a private material's
-        // uv uniform.
-        let is_trail = matches!(shape, RenderShape::LinkPipe | RenderShape::LinkDPipe);
-        let uv_animated = uv_animated && is_trail;
-        let build = |assets: &EffectSpawnAssets| {
-            let mut material = SroEffectMaterial::from_resource(resource, texture.clone());
-            if material.dst_blend == 2 {
-                material.params.x = material.base_color_scale * assets.additive_intensity.0;
-            }
-            material.set_ldr_additive(assets.ldr_additive.0);
-            material.set_soft_fade(assets.soft_fade.0);
-            material
-        };
-        let material = if uv_animated {
-            let material = build(assets);
-            assets.materials.add(material)
-        } else {
-            // weak cache, resolve-or-rebuild (see EffectMaterials)
-            let key = (
-                texture.as_ref().map(Handle::id),
-                resource.src_blend,
-                resource.dst_blend,
-                resource.texture_stage[2], // color op
-                resource.texture_stage[5], // alpha op
-            );
-            let cached = assets
-                .material_cache
-                .0
-                .get(&key)
-                .copied()
-                .and_then(|id| assets.materials.get_strong_handle(id));
-            cached.unwrap_or_else(|| {
-                let material = build(assets);
-                let handle = assets.materials.add(material);
-                assets.material_cache.0.insert(key, handle.id());
-                handle
-            })
-        };
-        let visual = EffectVisual {
-            uv_material: uv_animated.then(|| material.clone()),
-            last_argb: 0xFFFFFFFF,
-            last_uv: bevy::math::Vec4::new(0.0, 0.0, 1.0, 1.0),
-        };
-        if is_trail {
-            commands.entity(entity).insert((
-                Mesh3d(mesh),
-                MeshMaterial3d(material),
-                MeshTag::new(0xFFFFFFFF),
-                visual,
-                NotShadowCaster,
-            ));
-        } else {
-            commands.entity(entity).insert((
-                EffectInstanced {
-                    mesh,
-                    material,
-                    slot: effect.draw_slots[node_idx],
-                },
-                MeshTag::new(0xFFFFFFFF),
-                visual,
-            ));
-        }
-        if shape == RenderShape::Plate && node.view_mode != ViewMode::None {
-            commands
-                .entity(entity)
-                .insert(EffectBillboard(node.view_mode));
-        }
-    }
-
-    if !is_emitter {
-        for &child in &node.children {
-            spawn_node_tree(
-                commands,
-                assets,
-                handle,
-                effect,
-                child,
-                entity,
-                root,
-                Transform::IDENTITY,
-                None,
-                false,
-                allow_leaf_emit,
-                initial_age,
-                one_shot,
-            );
-        }
-    }
-
-    entity
-}
-
-/// Re-arms a pooled leaf particle in place of a fresh `spawn_node_tree`:
-/// the same components are re-initialized (grid-aligned age, fresh
-/// motion/parenting) while the entity, mesh, material, and `EffectVisual`
-/// are reused as-is —
-/// `sample_graphs` re-syncs color/UV from the new age on the next frame.
-/// Returns false if the entity is gone, so the caller falls back to a spawn.
-#[allow(clippy::too_many_arguments)]
-pub fn reset_pooled_particle(
-    commands: &mut Commands,
-    handle: &Handle<JMXVEFF>,
-    effect: &JMXVEFF,
-    node_idx: usize,
-    entity: Entity,
-    parent: Entity,
-    root: Entity,
-    transform: Transform,
-    initial_age: f32,
-    born: u32,
-) -> bool {
-    let Ok(mut ec) = commands.get_entity(entity) else {
-        return false;
+    let path = resource.texture_paths().next();
+    let texture = path.and_then(|path| effect.textures.get(&normalize_effect_path(path)));
+    let material = effect_material(assets, resource, texture.cloned(), mesh.is_none());
+    particle.insert((MeshTag::new(u32::MAX), EffectVisual::default()));
+    match mesh {
+        Some(mesh) => particle.insert(EffectInstanced {
+            mesh,
+            material,
+            slot: effect.draw_slots[node],
+        }),
+        None => particle.insert(BandPoint {
+            material,
+            shape,
+            stays: stored.timeline.anchor_depth() == 0,
+            left: None,
+        }),
     };
-    let node = &effect.effect.nodes[node_idx];
-    ec.insert((
-        EffectNode {
-            handle: handle.clone(),
-            node: node_idx,
-            age: initial_age,
-            born,
-            // pooled re-arms are always emitted leaf particles — `Once`
-            // either way, so the one-shot flag is moot here
-            lifespan: lifespan_of(node, true, false, false),
-            root,
-        },
-        EffectMotion {
-            origin: transform.translation,
-            origin_rotation: transform.rotation,
-            ..Default::default()
-        },
-        // Strictly still valid (same handle + node index), but rebuilding
-        // on re-arm is cheap and closes the hot-reload edge where the
-        // template changed while the particle sat parked.
-        EffectProgramCache::build(node, effect),
-        transform,
-        Visibility::default(),
-        ChildOf(parent),
-    ))
-    .remove::<PooledParticle>()
-    .entry::<EffectTrail>()
-    .and_modify(|mut trail| trail.restart());
-    true
-}
-
-/// Instantiates pending effect wrappers once their asset (including
-/// dependencies) finished loading.
-pub fn instantiate_effects(
-    mut commands: Commands,
-    asset_server: Res<AssetServer>,
-    mut params: EffectSpawnParams,
-    pending: Query<(Entity, &EffectInstance, Has<OneShotEffect>), With<EffectPendingInit>>,
-    leaf_policy: Res<crate::plugins::effects::LeafEmitPolicy>,
-) {
-    for (entity, instance, one_shot) in &pending {
-        let allow_leaf_emit = leaf_policy.global;
-        // Missing files (dangling references in game data) or parse failures
-        // (the few odd-version .efp) must not leave pending wrappers around.
-        if matches!(
-            asset_server.get_load_state(&instance.handle),
-            Some(bevy::asset::LoadState::Failed(_))
-        ) || matches!(
-            asset_server.get_recursive_dependency_load_state(&instance.handle),
-            Some(bevy::asset::RecursiveDependencyLoadState::Failed(_))
-        ) {
-            bevy::log::warn!(
-                "effect failed to load, dropping instance: {:?}",
-                instance.handle.path()
-            );
-            commands.entity(entity).despawn();
-            continue;
-        }
-        if !asset_server.is_loaded_with_dependencies(&instance.handle) {
-            continue;
-        }
-        let Some(effect) = params.effects.get(&instance.handle) else {
-            continue;
-        };
-        let root_transform = Transform::from_scale(bevy::math::Vec3::splat(
-            effect.effect.root_scale.max(f32::EPSILON),
-        ));
-        spawn_node_tree(
-            &mut commands,
-            &mut params.assets,
-            &instance.handle,
-            effect,
-            effect.effect.root,
-            entity,
-            entity,
-            root_transform,
-            None,
-            false,
-            allow_leaf_emit,
-            0.0,
-            one_shot,
-        );
-        commands.entity(entity).remove::<EffectPendingInit>();
+    if shape == RenderShape::Plate && stored.view_mode != ViewMode::None {
+        particle.insert(EffectBillboard(stored.view_mode));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assets::efp::format::EeSourceData;
+
+    /// `[start, window, period, cap]` at one particle per tick.
+    fn emits(ints: [u32; 4]) -> EmitParams {
+        let spawn_rate = 1.0;
+        EmitParams::from(&EfStaticEmit { ints, spawn_rate })
+    }
+
+    /// The exe-traced emission model: a `[0, 20, 1, 20]` emitter is a steady
+    /// one-per-frame stream up to the cap, `[0, 30, 2, 15]` (the rare-aura
+    /// ribbons) emits every other frame, and 0 is never.
+    #[test]
+    fn emission_follows_the_frame_accumulator_model() {
+        let count = |ints, frames| -> u32 {
+            let mut credit = 0.0;
+            let bursts = 0..frames;
+            bursts
+                .map(|frame| emits(ints).burst(frame, 1.0, &mut credit))
+                .sum()
+        };
+        assert_eq!(count([0, 20, 1, 20], 10), 10);
+        assert_eq!(count([0, 20, 1, 7], 40), 7);
+        assert_eq!(count([5, 20, 1, 20], 10), 5);
+        assert_eq!(count([0, 1, 1, 1], 40), 1);
+        assert_eq!(count([0, 30, 2, 15], 40), 15);
+        for never in [[0, 0, 1, 9], [0, 9, 0, 9], [0, 9, 1, 0]] {
+            assert_eq!(count(never, 40), 0);
+        }
+    }
 
     #[test]
-    fn trail_age_follows_the_authored_program_length() {
-        let mut node = EfStoredObject::default();
-        node.program_len = 20; // 1s at EFFECT_FPS
-        assert_eq!(trail_max_age(&node), 1.0);
+    fn a_lower_quality_leaves_every_emitter_one_particle() {
+        let burst = |cap, quality| {
+            let mut credit = 0.0;
+            let emitter = EmitParams {
+                rate: 100.0,
+                ..emits([0, 1, 1, cap])
+            };
+            emitter.burst(0, quality, &mut credit)
+        };
+        assert_eq!([10, 3, 1, 0].map(|cap| burst(cap, 0.25)), [3, 1, 1, 0]);
+    }
 
-        node.program_len = 0; // defensive fallback
-        assert_eq!(trail_max_age(&node), TRAIL_MAX_AGE);
+    /// An effect of nodes that are each emitted by the one before them.
+    fn oneshot_secs(line: &[([u32; 4], u32)]) -> f32 {
+        let nodes = line.iter().enumerate().map(|(at, &(ints, program_len))| {
+            let spawn_rate = 1.0;
+            let emit = EfStaticEmit { ints, spawn_rate };
+            EfStoredObject {
+                program_len,
+                controllers: vec![EfController::StaticEmit(emit)],
+                lifetime: Some(EeSourceData {
+                    command: EffectCommand::NormalTimeExtinct,
+                    variant: 0,
+                    mode: 0,
+                    start: 0.0,
+                    step: 1.0,
+                    end: 0.0,
+                }),
+                children: (at + 1..line.len()).take(1).collect(),
+                ..Default::default()
+            }
+        });
+        effect_oneshot_secs(&JMXVEFF {
+            effect: EfStoredEffect {
+                nodes: nodes.collect(),
+                ..Default::default()
+            },
+            draw_slots: Vec::new(),
+            textures: HashMap::new(),
+            meshes: HashMap::new(),
+            animations: HashMap::new(),
+        })
+    }
 
-        node.program_len = 100_000; // absurd length clamps
-        assert_eq!(trail_max_age(&node), 5.0);
+    #[test]
+    fn an_effect_that_plays_once_lasts_until_its_last_particle_is_gone() {
+        let once = [0, 1, 1, 1];
+        // What is emitted last outlives the one that emitted it.
+        assert_eq!(oneshot_secs(&[(once, 20), ([15, 1, 1, 1], 10)]), 1.25);
+        // Its first node would be emitted anew after 20 frames.
+        assert_eq!(oneshot_secs(&[([0, 100, 1, 1], 20)]), 1.0);
+        // The last of these comes after the first is dead.
+        assert_eq!(oneshot_secs(&[(once, 20), ([0, 20, 6, 2], 8)]), 1.3);
     }
 }

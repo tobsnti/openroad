@@ -61,6 +61,7 @@ pub mod body_shape;
 pub mod collisions;
 pub mod motion_lock;
 pub(crate) mod placing;
+pub(crate) mod shapes;
 pub mod sit;
 pub(crate) mod steer;
 pub(crate) mod structure;
@@ -427,6 +428,7 @@ impl Plugin for PlayerPlugin {
                 idle::plugin,
                 ready::plugin,
                 ride::plugin,
+                shapes::plugin,
                 structure::plugin,
                 wings::plugin,
             ))

@@ -16,15 +16,15 @@ use sro_textdata::characterdata::{hp_factor, CharacterData, CharacterDataRow, St
 use sro_textdata::climate::RefClimate;
 use sro_textdata::collectionbook::CollectionBookTable;
 use sro_textdata::gameworld::{
-    fortress_areas, fortress_of_world, EventZone, RefGameWorld, RefStartPos, RefWorldGroup,
-    StructureUpgrade, WorldGroupSetting,
+    fortress_areas, fortress_of_world, EventZone, RefGameWorld, RefGameWorldNpc, RefStartPos,
+    RefWorldGroup, StructureUpgrade, WorldGroupSetting,
 };
 use sro_textdata::itemdata::{ItemData, ItemDataRow};
 use sro_textdata::leveldata::LevelData;
 use sro_textdata::magicoption::MagicOptionData;
 use sro_textdata::magicoptionassign::MagicOptionAssign;
 use sro_textdata::mall::MallTable;
-use sro_textdata::nest::{RefObjChar, RefObjCommon};
+use sro_textdata::nest::{RefObjChar, RefObjCharExtraSkill, RefObjCommon};
 use sro_textdata::npcpos::NpcPos;
 use sro_textdata::quotation::ItemQuotation;
 use sro_textdata::shops::{ShopCurrency, ShopLayout, ShopTab, ShopTable};
@@ -39,7 +39,7 @@ use crate::drops::Drops;
 use crate::gameworld::{self, GameWorld};
 use crate::ground::Ground;
 use crate::layer::Layer;
-use crate::nest::{self, Nest, NEST_FILES};
+use crate::nest::{self, Nest, OwnCast, NEST_FILES};
 use crate::original::Switches;
 use crate::quests::{self, Goal, Quest, Task, QUEST_FILES};
 use crate::store::Position;
@@ -271,6 +271,13 @@ pub struct AttackSkill {
     pub hits: u8,
     /// Whether its hits deal no damage, for it has no `'att'` [F OpenVSRO, e404152d5].
     pub harmless: bool,
+    /// Whether it calls helpers to the monster that casts it ([`SkillDataRow::helpers`]).
+    pub calls: bool,
+    /// Which shape a monster has to have to cast it: 0 the first, else one it turns into.
+    pub shape: u8,
+    /// The shape that it gives the monster that casts it: its `'msch'` of 5 and 6
+    /// [F OpenVSRO, e404152d5].
+    pub turns: Option<u8>,
     /// Whether they can leave a state ([`SkillDataRow::leaves_states`]).
     pub states: bool,
     pub taunt: Taunt,
@@ -307,6 +314,13 @@ pub struct AttackSkill {
     pub area: Option<Area>,
     /// How its hits come again and again, if they do.
     pub curse: Option<Curse>,
+}
+
+impl AttackSkill {
+    /// Whether it does something for its caster alone, so that no target has to be near.
+    pub fn is_for_itself(&self) -> bool {
+        self.calls || self.turns.is_some()
+    }
 }
 
 /// How much more an attack threatens a monster than its hits deal, by its `'tant'` or
@@ -576,6 +590,12 @@ pub struct RefData {
     /// Where the data puts NPCs and monsters in the world that all share, in the order of
     /// `npcpos.txt`.
     pub nests: Vec<Nest>,
+    /// By the number of the tactics.
+    own_casts: HashMap<u32, Vec<OwnCast>>,
+    /// The skills a monster has besides those of its row, by its model.
+    more_skills: HashMap<u32, Vec<u32>>,
+    /// Where the helpers of Haroeris and Seth come up, by its name.
+    pub(crate) helper_places: HashMap<String, RefGameWorldNpc>,
     /// The worlds of which there are copies, by their ids.
     pub(crate) worlds: HashMap<u16, GameWorld>,
     /// The regions of `refregion.txt`: nobody gets into another one [F OpenVSRO,
@@ -646,6 +666,9 @@ impl Default for RefData {
             fortress_regions: HashMap::new(),
             skills: SkillData(HashMap::new()),
             skill_names: HashMap::new(),
+            own_casts: HashMap::new(),
+            more_skills: HashMap::new(),
+            helper_places: HashMap::new(),
             basic_skills: HashMap::new(),
             passive_boosts: HashMap::new(),
             shops: ShopTable::default(),
@@ -758,6 +781,7 @@ impl RefData {
         .map_err(std::io::Error::other)?;
         data.add_nests(NEST_FILES.map(exported))
             .map_err(std::io::Error::other)?;
+        data.add_shapes(exported).map_err(std::io::Error::other)?;
         data.add_drops(exported).map_err(std::io::Error::other)?;
         data.add_resists(exported).map_err(std::io::Error::other)?;
         data.add_climates(exported(RefClimate::FILES[0]))
@@ -798,7 +822,7 @@ impl RefData {
     /// The quests of `lists`, [`quests::LISTS`] or others, from the eight tables of
     /// [`QUEST_FILES`] in that order. The rows of the monsters, the NPCs and the items
     /// come before ([`RefData::add_characters`], [`RefData::add_items`]).
-    pub fn add_quests(&mut self, lists: [&str; 5], tables: [&str; 8]) -> Result<(), String> {
+    pub fn add_quests(&mut self, lists: [&str; 6], tables: [&str; 8]) -> Result<(), String> {
         self.quests = quests::read(lists, tables, &self.characters, &self.items)?;
         Ok(())
     }
@@ -1206,6 +1230,8 @@ impl RefData {
     pub fn monster_attacks(&self, ref_id: u32, class: u8) -> Vec<AttackSkill> {
         let own = self.row(ref_id).into_iter();
         let own = own.flat_map(|row| row.default_skills());
+        let more = self.more_skills.get(&ref_id).into_iter().flatten().copied();
+        let own = own.chain(more);
         let chosen = |id: &u32| {
             let row = self.skill(*id);
             row.is_some_and(|row| {
@@ -1216,8 +1242,13 @@ impl RefData {
         };
         let own = own.filter(chosen);
         own.filter_map(|id| self.attack_skill(id, None, &Boosts::default()))
-            .filter(|skill| !skill.harmless)
+            .filter(|skill| !skill.harmless || skill.is_for_itself())
             .collect()
+    }
+
+    /// The skills that the monsters of `tactics` do not draw, but cast when it is time.
+    pub(crate) fn own_casts(&self, tactics: u32) -> &[OwnCast] {
+        self.own_casts.get(&tactics).map_or(&[], Vec::as_slice)
     }
 
     /// What the skill `id` does to a character's good: a cast skill that asks for
@@ -1526,8 +1557,9 @@ impl RefData {
     /// rows of the monsters come before ([`RefData::add_characters`]), and the
     /// quests ([`RefData::add_quests`]): without champions in the world none is
     /// given that asks for them.
-    pub fn add_nests(&mut self, tables: [&str; 3]) -> Result<(), LoadError> {
+    pub fn add_nests(&mut self, tables: [&str; 4]) -> Result<(), LoadError> {
         let tables = nest::Tables::parse(tables)?;
+        self.own_casts = tables.own_casts(|name| self.skill_named(name));
         let monsters = &self.monsters;
         let unique = |id| monsters.get(&id).is_some_and(MonsterRef::is_unique);
         tables.describe(&mut self.nests, unique);
@@ -1556,6 +1588,22 @@ impl RefData {
     /// before ([`RefData::add_items`]).
     pub fn add_drops<'a>(&mut self, text: impl Fn(&str) -> &'a str) -> Result<(), LoadError> {
         self.drops = Drops::read(text, &self.items)?;
+        Ok(())
+    }
+
+    /// What Haroeris and Seth, who change their shapes, have besides their rows: more skills
+    /// ([`RefObjCharExtraSkill`]) and places for their helpers ([`RefGameWorldNpc`]).
+    pub fn add_shapes<'a>(&mut self, text: impl Fn(&str) -> &'a str) -> Result<(), LoadError> {
+        let more = Table::<RefObjCharExtraSkill>::parse(text(RefObjCharExtraSkill::FILES[0]))?;
+        let skills = |row: &RefObjCharExtraSkill| {
+            let skills = row.skills.into_iter().filter(|skill| *skill != 0);
+            (row.character, skills.collect())
+        };
+        self.more_skills = more.rows().iter().map(skills).collect();
+        let places = Table::<RefGameWorldNpc>::parse(text(RefGameWorldNpc::FILES[0]))?;
+        let places = places.into_rows().into_iter();
+        let places = places.filter(|place| place.group == "INS_DEFAULT");
+        self.helper_places = places.map(|place| (place.name.clone(), place)).collect();
         Ok(())
     }
 
@@ -1742,6 +1790,13 @@ impl RefData {
         self.fortress_regions.get(&region).copied()
     }
 
+    /// The place of the gate that the winch `ref_id` moves: the winch has its name where other
+    /// models have that of the one they copy [F OpenVSRO, e404152d5].
+    pub(crate) fn place_of_gate(&self, winch: u32) -> Option<&SiegePlace> {
+        let name = self.row(winch)?.org_obj_code()?;
+        self.siege_places.iter().find(|place| place.name == name)
+    }
+
     /// The structure `ref_id` of a fortress (characterdata type ids 1/2/5); `None` for any
     /// other model. One that is a place to build at has no HP.
     pub(crate) fn structure(&self, ref_id: u32) -> Option<(StructureKind, MonsterRef)> {
@@ -1917,6 +1972,13 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
         chain: row.chain_code().and_then(|next| u32::try_from(next).ok()),
         hits: row.hit_count(),
         harmless: row.param("att").is_none(),
+        calls: row.helpers().next().is_some(),
+        shape: match row.ai_type() {
+            b'X' => 1,
+            b'Y' => 2,
+            _ => 0,
+        },
+        turns: row.turns_into(),
         states: row.leaves_states(),
         taunt: taunt(row),
         percent: u16::try_from(row.attack_percent().unwrap_or(0)).ok()?,

@@ -5,7 +5,6 @@ use packets::agent::pet::{
     CosKind, MonsterCaught, StuckDistanceWarning, STUCK_REASON_QUEST_MONSTER,
 };
 
-use super::super::api::{catch, leads, part_with, Catch};
 use crate::companion::Companion;
 use crate::features::combat::api::kill;
 use crate::features::testing::client::{drop_frames, select};
@@ -13,7 +12,7 @@ use crate::features::testing::fight::{lair, MANGNYANG};
 use crate::features::testing::{
     character, frames, of, opcodes, row, send, shard, steps, teleport, wire,
 };
-use crate::registrar::{CaptiveLost, Registrar};
+use crate::registrar::{CaptiveLost, Catch, Registrar};
 use crate::store::{Character, Position};
 use crate::tick::STEPS_PER_SECOND;
 use crate::world::{SessionId, World};
@@ -71,7 +70,7 @@ fn caught() -> (World, [(SessionId, u32); 2], u32) {
     let (hero, uid) = who[0];
     let prey = monster(&world, PREY);
     select(&mut world, hero, prey);
-    assert_eq!(catch(&mut world, uid, PREY, CAPTIVE), Catch::Caught);
+    assert_eq!(world.catch(uid, PREY, CAPTIVE), Catch::Caught);
     let captive = captives(&world, uid)[0].0;
     drop_frames(&mut world, &who);
     (world, who, captive)
@@ -86,7 +85,7 @@ fn a_caught_monster_goes_after_its_owner_from_where_it_stood() {
     let there = world.monster(prey).unwrap().position;
     select(&mut world, hero, prey);
     drop_frames(&mut world, &who);
-    assert_eq!(catch(&mut world, uid, PREY, CAPTIVE), Catch::Caught);
+    assert_eq!(world.catch(uid, PREY, CAPTIVE), Catch::Caught);
     let shown = wire(MonsterCaught {
         skill_object: 0,
         monster: prey,
@@ -117,7 +116,7 @@ fn a_throw_that_cannot_hit_is_told_why() {
     let far = "1933\t25000\t1279.0\t0.0\t1419.0\r\n";
     let near = "1954\t25001\t979.0\t0.0\t1419.0\r\n";
     let (mut world, [(hero, uid), (_, ada)]) = scene(&[far, near].concat());
-    let throw = |world: &mut World| catch(world, uid, PREY, CAPTIVE);
+    let throw = |world: &mut World| world.catch(uid, PREY, CAPTIVE);
     assert_eq!(throw(&mut world), Catch::NoTarget);
     let prey = monster(&world, PREY);
     select(&mut world, hero, prey);
@@ -143,7 +142,7 @@ fn a_monster_that_escapes_stays() {
     world.player_mut(uid).unwrap().character.level = 1;
     let prey = monster(&world, PREY);
     select(&mut world, hero, prey);
-    let throws = (0..100).map(|_| catch(&mut world, uid, PREY, CAPTIVE));
+    let throws = (0..100).map(|_| world.catch(uid, PREY, CAPTIVE));
     let throws: Vec<Catch> = throws.take_while(|c| *c != Catch::HasOne).collect();
     let (last, missed) = throws.split_last().expect("Hero threw");
     assert_eq!(*last, Catch::Caught);
@@ -196,7 +195,7 @@ fn a_captive_that_is_killed_is_lost() {
     assert_eq!(of_it[0].1, of(captive, &[1]));
     let seen = frames(&mut world, ada);
     assert!(seen.contains(&(0x3016, of(captive, &[]))));
-    assert!(!leads(&world, uid, CAPTIVE));
+    assert!(!world.leads(uid, CAPTIVE));
     let lost = &world.state::<Lost>().0;
     assert_eq!(lost[..], [(uid, CAPTIVE, CaptiveLost::Died)]);
 }
@@ -216,7 +215,7 @@ fn a_captive_stays_behind_for_good_when_its_owner_leaves_the_place() {
     let (mut world, [(hero, _), _], captive) = caught();
     let uid = teleport(&mut world, hero, 969.0, 1419.0);
     assert!(world.companion(captive).is_none());
-    assert!(!leads(&world, uid, CAPTIVE));
+    assert!(!world.leads(uid, CAPTIVE));
     assert!(world.state::<Lost>().0.is_empty());
 }
 
@@ -224,9 +223,9 @@ fn a_captive_stays_behind_for_good_when_its_owner_leaves_the_place() {
 #[test]
 fn a_captive_that_is_let_go_is_gone_without_a_loss() {
     let (mut world, [(hero, uid), _], captive) = caught();
-    part_with(&mut world, uid, CAPTIVE + 1);
-    assert!(leads(&world, uid, CAPTIVE));
-    part_with(&mut world, uid, CAPTIVE);
+    world.part_with(uid, CAPTIVE + 1);
+    assert!(world.leads(uid, CAPTIVE));
+    world.part_with(uid, CAPTIVE);
     assert_eq!(
         frames(&mut world, hero),
         [(0x30C9, of(captive, &[1])), (0x3016, of(captive, &[]))]

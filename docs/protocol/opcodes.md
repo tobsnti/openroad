@@ -230,6 +230,7 @@ unverified (see the struct docs in `agent/ingame.rs`).
 | `0x3153` | SilkUpdate | S→C | wired | account silks `{own, gift, point}` (u32×3); capture-verified; kept in `net::silk::SilkBalance`, and the item mall shows the first two (`resinfo/ifnewitemmallmyinfo.txt`) |
 | `0x3809` | WeatherUpdate | S→C | experimental | `{weather_type, intensity}` (u8×2); EP-27 (environment/weather) |
 | `0x34BA` | ServerEventUpdate | S→C | wired | `{u32 event, u8 state}`: an event of the whole server runs (1) or is over (0); event 1 makes it snow everywhere [F OpenVSRO, e404152d5]. In no capture |
+| `0x34F2` | ServerMission | S→C | wired | the missions that all players work on together: how far they are, what all get for one, and which rewards run (`agent/server_mission.rs`) [F OpenVSRO, e404152d5]. In no capture |
 | `0x3077` | CharacterFinished | S→C | wired | join-time cooldown replay (item + skill lists); captured empty; EP-07 |
 
 ## Invites & petitions
@@ -283,7 +284,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 | `0xB072` | BuffRemove | S→C | wired |  |
 | `0xB0BE` | LinkAdd | S→C | wired | the caster's end of a link, told to it alone: skill, instance id, the partner and its name; from OpenVSRO, no capture |
 | `0xB0BC` | SkillEvent | S→C | wired | after `1` the part an entity takes of the hits on another: skill, `0x80` if it dies, entity, then a u24 for each hit; any other kind is kept whole; from OpenVSRO, no capture |
-| `0x3206` | BuffRemainTime | S→C | wired | `u8` sub-type: 0 = the player's own character, 8 = a named entity ([U], no body seen); any other sub-type, and any body that does not end where its fields do, is kept whole |
+| `0x3206` | BuffRemainTime | S→C | wired | `u8` sub-type: 0 = the player's own character, 8 = a pet of the player's, whose id comes first; no capture has the second [F OpenVSRO, e404152d5]; any other sub-type, and any body that does not end where its fields do, is kept whole |
 | `0x320C` | WaitUpdate | S→C | experimental | how many seconds the character still has to wait (`i32`, at the end). The first byte says for what: 2 = a penalty, whose number follows (`u8`: 5 for the way back to the fortress of its guild), 7 = the next special trade, 12 = the next visit to the worlds of a group, whose number follows (`u32`). No capture [F OpenVSRO, e404152d5] |
 | `0x325F` | ItemParamStarted | S→C | wired | an item's parameter starts: `u32` unique id of the character (the client does nothing with it), `u32` item behind it, `u32` code (four characters: `urep` EXP, `ursp` and `ures` SP-EXP), `u32` value in percent, `i32` seconds left. The server sends it with the use of the item and again at the login and after a teleport; the client shows a sign for the item if its `Param4` is 1 and the seconds are above 0. No capture [F OpenVSRO, e404152d5] |
 | `0x3261` | ItemParamEnded | S→C | wired | an item's parameter is over: `u32` unique id, `u32` item, `u32` code. The client takes the sign off for `urep` and `ursp`. No capture [F OpenVSRO, e404152d5] |
@@ -639,10 +640,10 @@ has `0x30CA` for its companions. Only its own client is sent the three:
 ## Quests
 
 Only the two rows of the marks are **capture-verified**. The talk (`0x30D4`), the notice
-(`0x30EC`), the reward (`0x3514`, `0x7515`, `0xB515`), the giving up (`0x70D9`, `0xB0D9`) and the
-gathering (`0x30DA`, `0x70DB`, `0xB0DB`) are as the original client reads and builds them
-[F OpenVSRO, e404152d5]; no frame of them is captured. `0x30D0`, `0x30D2`, `0x30D3`
-and `0x30DF` are not quest opcodes at all.
+(`0x30EC`), the reward (`0x3514`, `0x7515`, `0xB515`), the giving up (`0x70D9`, `0xB0D9`), the
+gathering (`0x30DA`, `0x70DB`, `0xB0DB`) and the catching (`0x30DC`) are as the original client
+reads and builds them [F OpenVSRO, e404152d5]; no frame of them is captured. `0x30D0`, `0x30D2`,
+`0x30D3` and `0x30DF` are not quest opcodes at all.
 
 | opcode | type | dir | status | notes |
 |---|---|---|---|---|
@@ -658,6 +659,7 @@ and `0x30DF` are not quest opcodes at all.
 | `0x70D9` | QuestAbandonRequest | C→S | wired | the player gives up a quest it has taken: `u32` quest |
 | `0xB0D9` | QuestAbandonResponse | S→C | wired | `01` and the `u32` quest, which leaves the journal with the `0x30D5` of kind 4 behind it; or `02` and a `u8`: 5 while the character talks to an NPC. The original client has a text for 4, too: this quest cannot be given up |
 | `0x30DA` | QuestGatheringBegin | S→C | wired | the character gathers something for a quest: `u32` quest, `u8` seconds for the gauge `[F OpenVSRO, e404152d5]` |
+| `0x30DC` | QuestCatchResult | S→C | experimental | what became of a trap that the character threw at a monster: `u32` quest, `u8` 1 when it holds it, 2 when the monster got away. At 1 the original client shows an effect on what is selected; ours does not read it yet `[F OpenVSRO, e404152d5]` |
 | `0x70DB` | QuestGatheringCancelRequest | C→S | wired | the button of that gauge: `u32` quest |
 | `0xB0DB` | QuestGatheringCancelResponse | S→C | wired | `01` and the `u32` quest: it is off; or `02` and a `u8`: 1 for a quest there is not, 2 for one that does not run |
 

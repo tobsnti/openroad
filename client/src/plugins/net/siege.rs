@@ -14,6 +14,7 @@ use packets::agent::siege_request::{
 };
 
 use super::guild::crest::{worn, Crests};
+use super::guild::GuildRoster;
 use crate::plugins::error_text::Refusal;
 
 /// The bit of the war in the phases of the list.
@@ -22,6 +23,10 @@ const WAR: u8 = 1;
 /// How long the heart of a fortress stays shut once the towers of its seal have fallen
 /// [F OpenVSRO, e404152d5].
 const SEAL_SECONDS: u64 = 180;
+
+/// The posts for the battle, a bit each: the master, the deputy and the administrator of the
+/// battle.
+const BATTLE_POSTS: u8 = 1 | 2 | 4;
 
 /// By the ids of `siegefortress.txt`.
 #[derive(Resource, Default, Clone, Debug, PartialEq)]
@@ -46,6 +51,16 @@ impl FortressHolders {
         let mut all = self.0.iter();
         all.find(|(_, holder)| holder.guild == guild)
             .map(|(id, _)| *id)
+    }
+
+    /// Whether the player `name` has a post for the battle: the master, the deputy or the
+    /// administrator of the battle [F OpenVSRO, e404152d5]. `None` if its guild does not hold
+    /// the fortress.
+    pub fn battle_post(&self, fortress_id: u32, roster: &GuildRoster, name: &str) -> Option<bool> {
+        let guild = roster.data.as_ref()?;
+        let holds = self.of(fortress_id)?.guild == guild.name;
+        let post = roster.member(name).map_or(0, |own| own.fortress_position);
+        holds.then_some(post & BATTLE_POSTS != 0)
     }
 
     #[cfg(test)]

@@ -10,7 +10,9 @@ use std::ops::RangeInclusive;
 use bytes::{BufMut, BytesMut};
 use packets::agent::character_data::EntityState;
 use packets::agent::entity_spawn::{Interaction, SpawnKind, SpawnedEntity};
-use packets::agent::ingame::{MOTION_STATE_RUN, MOTION_STATE_WALK};
+use packets::agent::ingame::{
+    BODY_STATE_NONE, BODY_STATE_UNTOUCHABLE, MOTION_STATE_RUN, MOTION_STATE_WALK,
+};
 use packets::agent::prelude::SelectEntityResponse;
 use sro_textdata::characterdata::StructureKind;
 
@@ -64,11 +66,24 @@ pub struct Monster {
     pub new_until: u64,
     /// The step until which it rests, if it is calm.
     pub rest_until: u64,
+    /// Which of its shapes it has ([`crate::refdata::AttackSkill::turns`]): 0 the first.
+    pub shape: u8,
+    /// Whether nobody can strike it.
+    pub untouchable: bool,
     /// The players that hurt it and their damage, in the order of their first
     /// hit; each gains for its share when it dies (`features/progress`).
     pub hurt_by: Vec<(u32, u32)>,
     /// What it is besides, if it is a structure of a fortress.
     pub structure: Option<Structure>,
+}
+
+/// The gate that the winch `ref_id` moves, with its unique id.
+pub(crate) fn gate_of(world: &World, ref_id: u32) -> Option<(u32, Structure)> {
+    let place = world.refdata().place_of_gate(ref_id)?.id;
+    let mut structures = world
+        .monsters()
+        .filter_map(|(uid, m)| Some((uid, m.structure?)));
+    structures.find(|(_, structure)| structure.place == place)
 }
 
 /// A gate, a tower or another structure of a fortress.
@@ -83,7 +98,7 @@ pub struct Structure {
     /// [`STRUCTURE_DESTROYED`]: packets::agent::entity_spawn::STRUCTURE_DESTROYED
     /// [`STRUCTURE_OPEN`]: packets::agent::entity_spawn::STRUCTURE_OPEN
     pub state: u16,
-    /// The number of the guild whose command post it is, else 0.
+    /// The number of the guild whose command post or barricade it is, else 0.
     pub guild: u32,
 }
 
@@ -104,6 +119,8 @@ impl Monster {
             still_until: 0,
             new_until: 0,
             rest_until: 0,
+            shape: 0,
+            untouchable: false,
             hurt_by: Vec::new(),
             structure: None,
         }
@@ -196,6 +213,8 @@ pub(crate) fn entity(uid: u32, monster: &Monster, world: &World) -> SpawnedEntit
         }
     };
     let options = options(monster);
+    // A shape but the first is told as the number that the skill has which gave it.
+    let shape = (monster.shape > 0).then(|| (2, u32::from(monster.shape) + 4));
     SpawnedEntity {
         ref_id: monster.ref_id,
         unique_id: uid,
@@ -211,7 +230,10 @@ pub(crate) fn entity(uid: u32, monster: &Monster, world: &World) -> SpawnedEntit
             life_state: 1,
             unk: 0,
             motion_state,
-            body_state: 0,
+            body_state: match monster.untouchable {
+                true => BODY_STATE_UNTOUCHABLE,
+                false => BODY_STATE_NONE,
+            },
             walk_speed,
             run_speed,
             hwan_speed: 100.0 * monster.pace.lasts,
@@ -220,7 +242,8 @@ pub(crate) fn entity(uid: u32, monster: &Monster, world: &World) -> SpawnedEntit
         spawn_rarity,
         talk_options: options.to_vec(),
         interaction: Some(Interaction {
-            flags: if options.is_empty() { 0 } else { 2 },
+            flags: 2 * u8::from(!options.is_empty()) | 4 * u8::from(shape.is_some()),
+            typed_value: shape,
             ..Interaction::default()
         }),
         kind,

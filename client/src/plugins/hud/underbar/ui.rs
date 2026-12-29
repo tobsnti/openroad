@@ -21,6 +21,7 @@ use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::community::model::CommunityState;
+use crate::plugins::hud::cos_command::companion_art;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
 use crate::plugins::hud::inventory::model::InventoryState;
@@ -398,11 +399,8 @@ fn spawn_bar_content(
     // Option and Mall all open their windows; nothing here logs a stub any
     // more.
     spawn_image_button(bar, asset_server, MENU_BTN_RECT, "ub_menu_button").observe(on_menu_button);
-    spawn_image_button(bar, asset_server, COMMUNITY_BTN_RECT, "ub_community_button").observe(
-        |_: On<Activate>, mut community: ResMut<CommunityState>| {
-            community.open = !community.open;
-        },
-    );
+    spawn_image_button(bar, asset_server, COMMUNITY_BTN_RECT, "ub_community_button")
+        .observe(|_: On<Activate>, mut community: ResMut<CommunityState>| community.toggle_guild());
     spawn_image_button(bar, asset_server, OPTION_BTN_RECT, "ub_option_button")
         .observe(on_option_button);
     spawn_image_button(bar, asset_server, MALL_BTN_RECT, "ub_mall_button").observe(
@@ -849,6 +847,7 @@ pub(super) fn icon_path(action: SlotAction, tables: &Tables) -> Option<String> {
             let command = tables.action_commands.get(command)?;
             Some(sro_textdata::media_path(&command.icon))
         }
+        SlotAction::Companion { command } => companion_art(command),
     }
 }
 

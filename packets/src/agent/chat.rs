@@ -95,6 +95,8 @@ pub enum ChatUpdate {
     Stall { sender: String, message: String },
     #[sro_packet(value = 11)]
     Union { sender: String, message: String },
+    /// `message` is the key of a text that the player's own files have
+    /// [F OpenVSRO, e404152d5: CNetProcessIn::OnChatMessage].
     #[sro_packet(value = 13)]
     Npc { sender_id: u32, message: String },
     #[sro_packet(value = 16)]

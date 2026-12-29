@@ -16,15 +16,15 @@ use bevy::prelude::*;
 
 use packets::agent::friend::FriendUpdate;
 use packets::agent::letter::{
-    LetterDeleteResponse, LetterEntry, LetterGroupResponse, LetterListRequest, LetterListResponse,
-    LetterReadResponse, LetterSendResponse,
+    LetterDeleteResponse, LetterEntry, LetterFailure, LetterGroupResponse, LetterListRequest,
+    LetterListResponse, LetterReadResponse, LetterSendResponse,
 };
 
 use crate::net::out::NetOut;
-use crate::plugins::error_text::Refusal;
-use crate::plugins::hud::community::letter_sub::LetterSubRoot;
+use crate::plugins::error_text::{Refusal, LETTER_BOX_FULL};
+use crate::plugins::hud::community::letter_sub::{LetterSubRoot, SendPause};
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState, LetterSubWindow};
-use crate::plugins::hud::system_message::model::SystemMessageLog;
+use crate::plugins::hud::system_message::model::{format_template, SystemMessageLog};
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 
@@ -194,13 +194,15 @@ pub fn on_letter_sent(
 }
 
 /// Apply 0xB30C, which answers a letter to many: the same notice when everybody
-/// has it, or else a line for each one who has not.
+/// has it, or else a line for each one who has not. "Send" can be pressed again at
+/// once, unless somebody has not got the letter [F OpenVSRO, e404152d5].
 pub fn on_group_letter_sent(
     mut reader: MessageReader<LetterGroupResponse>,
     tables: Res<Tables>,
     mut log: ResMut<SystemMessageLog>,
     mut toasts: MessageWriter<ShowToast>,
     mut refusals: MessageWriter<Refusal>,
+    mut pause: ResMut<SendPause>,
 ) {
     let ui_strings = &tables.ui_strings;
     for msg in reader.read() {
@@ -209,19 +211,34 @@ pub fn on_group_letter_sent(
                 toasts.write(sent_notice(ui_strings));
             }
             LetterGroupResponse::Sent { failed } => {
-                for failure in failed {
-                    let Some(row) = Refusal::Letter(failure.code).row() else {
-                        continue;
-                    };
-                    let why = ui_strings.get_message_or(row.key, row.fallback);
-                    log.tell(format!("{}: {why}", failure.receiver));
+                for line in failed
+                    .iter()
+                    .filter_map(|one| not_delivered(one, ui_strings))
+                {
+                    log.tell(line);
                 }
+                continue;
             }
             LetterGroupResponse::Refused { code } => {
                 refusals.write(Refusal::Letter(*code));
             }
         }
+        *pause = default();
     }
+}
+
+/// Why one of many has not got the letter.
+fn not_delivered(failure: &LetterFailure, ui_strings: &ClientUiStrings) -> Option<String> {
+    let LetterFailure { receiver, code } = failure;
+    if *code == LETTER_BOX_FULL {
+        let key = "UIIT_MSG_LETTERERR_GUILD_FULLLETTERBOX";
+        let full = "Message box of [%s]is full, so sending message has failed.";
+        let full = ui_strings.get_message_or(key, full);
+        return Some(format_template(&full, &[receiver.as_str()]));
+    }
+    let row = Refusal::Letter(*code).row()?;
+    let why = ui_strings.get_message_or(row.key, row.fallback);
+    Some(format!("{receiver}: {why}"))
 }
 
 fn sent_notice(ui_strings: &ClientUiStrings) -> ShowToast {
@@ -248,14 +265,12 @@ pub fn cleanup_letters(
 
 #[cfg(test)]
 mod tests {
-    use packets::agent::ingame::ServerTime;
-    use packets::agent::letter::LetterFailure;
-
     use super::*;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::hud::community::letter::LetterRow;
     use crate::plugins::hud::community::model::Receivers;
     use crate::plugins::hud::window_smoke::hud_app;
+    use packets::agent::ingame::ServerTime;
 
     fn letter(sender: &str) -> LetterEntry {
         LetterEntry {
@@ -292,7 +307,10 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<crate::plugins::textdata::Tables>()
             .init_resource::<SystemMessageLog>()
-            .init_resource::<CommunityState>()
+            .insert_resource(CommunityState {
+                page: CommunityPage::Letter,
+                ..default()
+            })
             .init_resource::<Letters>()
             .add_message::<FriendUpdate>()
             .add_systems(Update, (on_letter_news, ask_for_letters).chain());
@@ -344,7 +362,8 @@ mod tests {
     #[test]
     fn the_page_follows_the_answers() {
         let mut app = hud_app();
-        app.world_mut().resource_mut::<CommunityState>().open = true;
+        let mut state = app.world_mut().resource_mut::<CommunityState>();
+        state.open_on(CommunityPage::Letter);
         app.world_mut().write_message(LetterListResponse::Letters {
             letters: ["Devi", "Arun"].map(letter).into(),
         });
@@ -449,7 +468,12 @@ mod tests {
         );
         let log = app.world().resource::<SystemMessageLog>();
         let lines: Vec<_> = log.iter().map(|line| line.text.clone()).collect();
-        let line = |name, code| format!("{name}: {}", why(code));
-        assert_eq!(lines, [line("Abel", unknown), line("Rina", full)]);
+        assert_eq!(
+            lines,
+            [
+                format!("Abel: {}", why(unknown)),
+                "Message box of [Rina]is full, so sending message has failed.".into(),
+            ]
+        );
     }
 }

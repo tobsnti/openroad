@@ -42,6 +42,7 @@ use sro_textdata::media_path;
 use crate::assets::resinfo::interface_text::{font_index_px, InterfaceTextAsset, Value};
 use crate::assets::textdata::skilldata::SkillData;
 use crate::assets::FontAssets;
+use crate::features::missions::{self, Missions};
 use crate::plugins::hud::academy::points as academy_points;
 use crate::plugins::hud::character_info::model::PlayerStats;
 use crate::plugins::hud::consignment::model::Consignment;
@@ -1958,7 +1959,7 @@ pub fn update_skill_tooltip(
         (consignment, trade),
         (points, roster),
         ailments,
-        effects,
+        (effects, missions),
         time,
     ): (
         Query<Entity, With<SkillTooltipReqs>>,
@@ -1973,7 +1974,7 @@ pub fn update_skill_tooltip(
         (Res<Consignment>, Res<OwnTrade>),
         (Res<AcademyPoints>, Res<AcademyRoster>),
         Res<OwnAilments>,
-        Res<ItemEffects>,
+        (Res<ItemEffects>, Res<Missions>),
         Res<Time>,
     ),
     mut req_cache: Local<Vec<(String, bool)>>,
@@ -2143,7 +2144,7 @@ pub fn update_skill_tooltip(
             // a hovered magic-state-board icon: buff name + remaining time
             // (whole seconds, so the panel diff rebuilds once per second) +
             // the buff's stat lines; an ailment says what it does
-            let (mut effect, mut power) = (None, None);
+            let (mut effect, mut power) = (None, vec![]);
             let (title, remaining, row) = match &icon.0 {
                 GaugeSource::Buff(codename) => {
                     let buff = player_status.single().ok().and_then(|(buffs, _, _)| {
@@ -2192,7 +2193,7 @@ pub fn update_skill_tooltip(
                     let own = ailments.get(*ailment);
                     let left = own.map_or(f32::NAN, |own| own.left(time.elapsed()).as_secs_f32());
                     let tip = own_ailments::tip(*ailment, own, ui_strings);
-                    (effect, power) = (Some(tip.effect), tip.power);
+                    (effect, power) = (Some(tip.effect), Vec::from_iter(tip.power));
                     (tip.title, left, None)
                 }
                 GaugeSource::SafeTrade => {
@@ -2222,6 +2223,18 @@ pub fn update_skill_tooltip(
                     let left = effects.get(*item).map(|one| one.left(time.elapsed()));
                     let left = left.unwrap_or_default().as_secs_f32();
                     (item_name(&tables.item_data, names, *item), left, None)
+                }
+                GaugeSource::MissionReward(number) => {
+                    let reward = missions.reward(*number);
+                    let name = reward.map(|reward| missions::name_key(reward.mission));
+                    let name = ui_strings.get_or(&name.unwrap_or_default(), "Mission");
+                    let left = reward.map(|reward| reward.left(time.elapsed()));
+                    let words = reward
+                        .map(|reward| reward.words(|key, english| ui_strings.get_or(key, english)));
+                    let words = words.into_iter().flatten();
+                    power = words.map(|more| format!("{more}%")).collect();
+                    let left = left.unwrap_or_default().as_secs_f32();
+                    (name.to_string(), left, None)
                 }
             };
             // NaN marks "no duration on the wire" — omit the line rather than

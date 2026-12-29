@@ -1,4 +1,5 @@
-//! Whom in the guild a letter goes to: the list that "Guild msg" brings up.
+//! Whom a letter to many goes to: the list that "Guild msg" and "Union msg" bring up. The one has
+//! the members of the guild in it, the other the guilds of its union, whose masters get the letter.
 //!
 //! `ifletter.txt`'s `MultiLetter` section (`GDR_GUILD_LETTER:CIFMultiLetter`, id
 //! 60) is only a host, which lies exactly over the list of letters. What is in it
@@ -9,26 +10,26 @@
 //! and with none it writes an ordinary letter. Reading or deleting a letter takes
 //! the list away, and so does leaving the page [F OpenVSRO, e404152d5].
 //!
-//! **Three stated deviations (ADR 0009).** "Select" ticks everybody, and nobody
-//! once everybody is ticked; the original alternates whatever the ticks are. The
-//! list scrolls by the mouse wheel and draws no scroll bar. And there is no union
-//! yet, to whose masters the original writes in the same way.
+//! **Stated deviation (ADR 0009).** "Select" ticks everybody, and nobody once
+//! everybody is ticked; the original alternates whatever the ticks are.
 
 use std::collections::BTreeSet;
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::{InteractionDisabled, Overflow, ScrollPosition};
+use bevy::ui::{InteractionDisabled, ScrollPosition};
 use bevy::ui_widgets::{Activate, Button};
 
-use packets::agent::guild::GuildMember;
+use packets::agent::guild::{GuildMember, UnionGuild};
 
 use crate::assets::resinfo::interface_text::InterfaceTextAsset;
 use crate::assets::FontAssets;
-use crate::plugins::hud::community::model::{CommunityPage, CommunityState, Receivers};
+use crate::plugins::hud::community::model::{
+    CommunityPage, CommunityState, LetterGroup, Receivers,
+};
 use crate::plugins::hud::community::page::{
-    caption, image, race_mark, scroll_by_wheel, spawn_list_plate, spawn_row, text_font, value,
-    LIST_RECT, VALUE_COLOR,
+    caption, image, race_mark, set_locked, spawn_list_on, spawn_list_plate, spawn_row, text_font,
+    value, ROW_WIDTH, VALUE_COLOR,
 };
 use crate::plugins::hud::layout::{
     control, control_rect, section_with, spawn_controls, HudLayouts,
@@ -37,8 +38,13 @@ use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::textdata::Tables;
 
-/// A guild below this level writes to one at a time [F OpenVSRO, e404152d5].
-const LOWEST_LEVEL: u8 = 3;
+/// From which level of the guild on one letter can go to the group [F OpenVSRO, e404152d5].
+fn lowest_level(group: LetterGroup) -> u8 {
+    match group {
+        LetterGroup::Guild => 3,
+        LetterGroup::Union => 4,
+    }
+}
 
 /// The trees of the list and of one row in it.
 pub(super) const LIST_FILE: &str = "ifmultiletter.txt";
@@ -58,36 +64,67 @@ const TICK_SIZE: f32 = 16.0;
 const TICK_ON_DDJ: &str = "media://interface/ifcommon/com_checkbutton_on.ddj";
 const TICK_OFF_DDJ: &str = "media://interface/ifcommon/com_checkbutton_off.ddj";
 
-/// The members that are ticked, by their number in the guild. `None` while the
-/// list is away.
+/// Whom the list has, and the numbers of those that are ticked. `None` while the list is away.
 #[derive(Resource, Default, Debug, PartialEq)]
-pub struct GuildLetter(pub Option<BTreeSet<u32>>);
+pub struct GuildLetter(pub Option<(LetterGroup, BTreeSet<u32>)>);
 
 impl GuildLetter {
     /// Whom the next letter goes to: those that are ticked, or else one whose name
     /// is still to be typed.
     pub fn receivers(&self, roster: &GuildRoster) -> Receivers {
-        let names: Vec<_> = roster
-            .members()
-            .into_iter()
-            .filter(|member| self.is_ticked(member))
-            .map(|member| member.name.clone())
-            .collect();
+        let one = Receivers::One(String::new());
+        let Some((group, ticked)) = &self.0 else {
+            return one;
+        };
+        let rows = rows_of(*group, roster).into_iter();
+        let rows = rows.filter(|row| ticked.contains(&row.id));
+        let names: Vec<_> = rows.map(|row| row.receiver).collect();
         match names.is_empty() {
-            true => Receivers::One(String::new()),
-            false => Receivers::Guild(names),
+            true => one,
+            false => Receivers::Many(*group, names),
         }
-    }
-
-    fn is_ticked(&self, member: &GuildMember) -> bool {
-        let ticked = self.0.as_ref();
-        ticked.is_some_and(|ticked| ticked.contains(&member.member_id))
     }
 }
 
-/// The page's "Guild msg".
+/// One row of the list.
+struct Row {
+    /// The number of the member, or of the guild.
+    id: u32,
+    name: String,
+    receiver: String,
+    /// The character model of a member, which a guild has not.
+    model_id: Option<u32>,
+}
+
+/// The rows of a group, in the order of their numbers.
+fn rows_of(group: LetterGroup, roster: &GuildRoster) -> Vec<Row> {
+    match group {
+        LetterGroup::Guild => {
+            let member = |member: &GuildMember| Row {
+                id: member.member_id,
+                name: member.name.clone(),
+                receiver: member.name.clone(),
+                model_id: Some(member.model_id),
+            };
+            roster.members().into_iter().map(member).collect()
+        }
+        LetterGroup::Union => {
+            let mut guilds = roster.allies();
+            guilds.sort_by_key(|guild| guild.guild_id);
+            let guild = |guild: UnionGuild| Row {
+                id: guild.guild_id,
+                name: guild.name,
+                receiver: guild.master,
+                model_id: None,
+            };
+            guilds.into_iter().map(guild).collect()
+        }
+    }
+}
+
+/// "Guild msg" and "Union msg" on the page.
 #[derive(Component)]
-pub struct GuildLetterButton;
+pub struct GuildLetterButton(pub LetterGroup);
 
 /// The host.
 #[derive(Component)]
@@ -97,7 +134,11 @@ pub struct GuildLetterHost;
 #[derive(Component)]
 pub struct GuildLetterRows;
 
-/// The box of a row, by its member's number.
+/// What stands over the names.
+#[derive(Component)]
+pub struct GuildLetterHead;
+
+/// The box of a row, by the row's number.
 #[derive(Component)]
 pub struct GuildLetterTick(pub u32);
 
@@ -148,25 +189,23 @@ pub fn build_guild_letter(
             .observe(tick_everybody);
     }
     if let Some(&head) = parts.get(HEAD) {
-        let text = ui_strings.get_or("UIIT_MSG_LETTERERR_GUILD", "Guild member");
-        let text = caption(text, &text_font(&fonts, s), VALUE_COLOR, s);
-        commands.entity(head).with_child(text);
+        let text = caption("", &text_font(&fonts, s), VALUE_COLOR, s);
+        commands.entity(head).with_child((GuildLetterHead, text));
     }
-    commands
-        .entity(parts[ROWS])
-        .insert((
-            GuildLetterRows,
-            ScrollPosition::default(),
-            Pickable::default(),
-        ))
-        .observe(scroll_by_wheel)
-        .entry::<Node>()
-        .and_modify(|mut node| node.overflow = Overflow::scroll_y());
+    let rows = control(list, ROWS).map(control_rect).unwrap_or_default();
+    let (rows, _) = spawn_list_on(&mut commands, &asset_server, rows, host, s);
+    commands.entity(rows).insert(GuildLetterRows);
 }
 
-/// "Guild msg" — brings the list up, or takes the ticks off it.
-pub(super) fn open_guild_letter(_: On<Activate>, mut guild_letter: ResMut<GuildLetter>) {
-    guild_letter.0 = Some(default());
+/// "Guild msg" and "Union msg" bring the list up, or take the ticks off it.
+pub(super) fn open_guild_letter(
+    press: On<Activate>,
+    buttons: Query<&GuildLetterButton>,
+    mut guild_letter: ResMut<GuildLetter>,
+) {
+    if let Ok(button) = buttons.get(press.entity) {
+        guild_letter.0 = Some((button.0, default()));
+    }
 }
 
 fn tick_everybody(
@@ -174,20 +213,23 @@ fn tick_everybody(
     roster: Res<GuildRoster>,
     mut guild_letter: ResMut<GuildLetter>,
 ) {
-    let members = roster.members();
-    let ticked = match members.iter().all(|member| guild_letter.is_ticked(member)) {
-        true => default(),
-        false => members.iter().map(|member| member.member_id).collect(),
+    let Some((group, ticked)) = &mut guild_letter.0 else {
+        return;
     };
-    guild_letter.0 = Some(ticked);
+    let rows = rows_of(*group, &roster);
+    let all: BTreeSet<_> = rows.iter().map(|row| row.id).collect();
+    *ticked = match all.is_subset(ticked) {
+        true => default(),
+        false => all,
+    };
 }
 
-fn tick_member(
+fn tick_one(
     press: On<Activate>,
     ticks: Query<&GuildLetterTick>,
     mut guild_letter: ResMut<GuildLetter>,
 ) {
-    let (Ok(tick), Some(ticked)) = (ticks.get(press.entity), &mut guild_letter.0) else {
+    let (Ok(tick), Some((_, ticked))) = (ticks.get(press.entity), &mut guild_letter.0) else {
         return;
     };
     if !ticked.remove(&tick.0) {
@@ -195,18 +237,16 @@ fn tick_member(
     }
 }
 
-/// "Guild msg" can be pressed once the guild has the level for it.
+/// Each of the buttons can be pressed once the guild has the level for it.
 pub fn lock_guild_letter(
     roster: Res<GuildRoster>,
-    buttons: Query<(Entity, Has<InteractionDisabled>), With<GuildLetterButton>>,
+    buttons: Query<(Entity, &GuildLetterButton, Has<InteractionDisabled>)>,
     mut commands: Commands,
 ) {
-    let locks = roster.level() < Some(LOWEST_LEVEL);
-    for (button, locked) in &buttons {
-        if locks && !locked {
-            commands.entity(button).insert(InteractionDisabled);
-        } else if locked && !locks {
-            commands.entity(button).remove::<InteractionDisabled>();
+    for (button, group, locked) in &buttons {
+        let locks = roster.level() < Some(lowest_level(group.0));
+        if locks != locked {
+            set_locked(&mut commands, button, locks);
         }
     }
 }
@@ -225,7 +265,10 @@ pub fn update_guild_letter(
     roster: Res<GuildRoster>,
     (layouts, files): (Res<HudLayouts>, Res<Assets<InterfaceTextAsset>>),
     (asset_server, fonts, tables): (Res<AssetServer>, Res<FontAssets>, Res<Tables>),
-    mut hosts: Query<&mut Visibility, With<GuildLetterHost>>,
+    (mut hosts, mut heads): (
+        Query<&mut Visibility, With<GuildLetterHost>>,
+        Query<&mut Text, With<GuildLetterHead>>,
+    ),
     mut rows: Query<(Entity, &mut ScrollPosition), With<GuildLetterRows>>,
     mut commands: Commands,
 ) {
@@ -235,11 +278,11 @@ pub fn update_guild_letter(
     let (Ok(mut host), Ok((rows, mut scrolled))) = (hosts.single_mut(), rows.single_mut()) else {
         return;
     };
-    if guild_letter.0.is_none() {
+    let Some((group, ticked)) = &guild_letter.0 else {
         *host = Visibility::Hidden;
         **scrolled = Vec2::ZERO;
         return;
-    }
+    };
     let file = layouts.get(ROW_FILE, &files);
     let Some(slot) = file.and_then(|file| section_with(file, NAME)) else {
         return;
@@ -247,43 +290,56 @@ pub fn update_guild_letter(
     let place = |name| control(slot, name).map(control_rect).unwrap_or_default();
     let (tick_x, tick_y, ..) = place(TICK);
     *host = Visibility::Inherited;
+    let (key, fallback) = match group {
+        LetterGroup::Guild => ("UIIT_MSG_LETTERERR_GUILD", "Guild member"),
+        LetterGroup::Union => (
+            "UIIT_STT_GUILD_RESPECT_ALLY_NAME",
+            "Name of the allied guild",
+        ),
+    };
+    for mut head in &mut heads {
+        head.0 = tables.ui_strings.get_or(key, fallback).to_string();
+    }
     let s = hud_scale();
     let font = text_font(&fonts, s);
     commands.entity(rows).despawn_related::<Children>();
-    for (row, member) in roster.members().into_iter().enumerate() {
-        let tick = match guild_letter.is_ticked(member) {
+    for (at, one) in rows_of(*group, &roster).into_iter().enumerate() {
+        let tick = match ticked.contains(&one.id) {
             true => TICK_ON_DDJ,
             false => TICK_OFF_DDJ,
         };
-        let list = (rows, LIST_RECT.2);
-        spawn_row(&mut commands, &asset_server, list, row, false, s).with_children(|row| {
+        let list = (rows, ROW_WIDTH);
+        spawn_row(&mut commands, &asset_server, list, at, false, s).with_children(|row| {
             let image = |rect, path: &str| image(&asset_server, rect, s, path.to_string());
             row.spawn(image((tick_x, tick_y, TICK_SIZE, TICK_SIZE), tick))
                 .insert((
-                    GuildLetterTick(member.member_id),
+                    GuildLetterTick(one.id),
                     Button,
                     Hovered::default(),
                     Pickable::default(),
                 ))
-                .observe(tick_member);
-            let mark = race_mark(&tables, member.model_id);
-            row.spawn(image(place(RACE_MARK), mark));
-            row.spawn(value(place(NAME), member.name.clone(), &font, s));
+                .observe(tick_one);
+            if let Some(model_id) = one.model_id {
+                let mark = race_mark(&tables, model_id);
+                row.spawn(image(place(RACE_MARK), mark));
+            }
+            row.spawn(value(place(NAME), one.name, &font, s));
         });
     }
 }
 
 #[cfg(test)]
 mod test {
-    use packets::agent::guild::GuildData;
+    use packets::agent::guild::{GuildData, UnionData};
 
     use super::*;
     use crate::plugins::hud::community::guild::test::{member, record};
     use crate::plugins::hud::community::model::LetterSubWindow;
     use crate::plugins::hud::window_smoke::{hud_app, plant_tree};
+    use crate::plugins::net::guild::union::tests::guild as ally;
 
-    /// The page of letters in the whole HUD, in a guild of three. The player's own
-    /// files are not here, so the two trees name their controls and no more.
+    /// The page of letters in the whole HUD, in a guild of three with two others in its union.
+    /// The player's own files are not here, so the two trees name their controls and no more.
     fn letter_page() -> App {
         let mut app = hud_app();
         plant_tree(&mut app, LIST_FILE, &[(SELECT, 1), (HEAD, 2), (ROWS, 3)]);
@@ -293,9 +349,15 @@ mod test {
             ..member(name, false)
         };
         app.world_mut().resource_mut::<GuildRoster>().data = Some(GuildData {
-            level: LOWEST_LEVEL,
+            level: lowest_level(LetterGroup::Union),
             members: vec![member(3, "Abel"), member(1, "Rina"), member(2, "Devi")],
             ..record()
+        });
+        app.world_mut().resource_mut::<GuildRoster>().union = Some(UnionData {
+            union_id: 8,
+            crest: 0,
+            master_guild: 8,
+            guilds: vec![ally(9, "Bears", 4), ally(7, "Own", 4), ally(8, "Wolves", 4)],
         });
         show_letters(&mut app);
         app
@@ -313,15 +375,16 @@ mod test {
         app.update();
     }
 
-    /// "Send msg", "Read msg", "Delete msg" and "Guild msg".
-    fn page_buttons(app: &mut App) -> [Entity; 4] {
-        let mut guild = app
-            .world_mut()
-            .query_filtered::<(Entity, &ChildOf), With<GuildLetterButton>>();
-        let (guild, page) = guild.single(app.world()).unwrap();
-        let parts = app.world().get::<Children>(page.parent()).unwrap();
-        let last = parts.iter().position(|part| part == guild).unwrap();
-        parts[last - 3..=last].try_into().unwrap()
+    /// The five commands of the page, "Guild msg" and "Union msg" the last of them.
+    fn page_buttons(app: &mut App) -> [Entity; 5] {
+        let world = app.world_mut();
+        let mut buttons = world.query::<(Entity, &GuildLetterButton, &ChildOf)>();
+        let mut buttons = buttons.iter(world);
+        let union = buttons.find(|(_, button, _)| button.0 == LetterGroup::Union);
+        let (union, _, page) = union.unwrap();
+        let parts = world.get::<Children>(page.parent()).unwrap();
+        let last = parts.iter().position(|part| part == union).unwrap();
+        parts[last - 4..=last].try_into().unwrap()
     }
 
     fn press_select(app: &mut App) {
@@ -331,10 +394,10 @@ mod test {
         press(app, select);
     }
 
-    fn press_tick(app: &mut App, member_id: u32) {
+    fn press_tick(app: &mut App, id: u32) {
         let mut ticks = app.world_mut().query::<(Entity, &GuildLetterTick)>();
         let mut ticks = ticks.iter(app.world());
-        let (tick, _) = ticks.find(|(_, tick)| tick.0 == member_id).unwrap();
+        let (tick, _) = ticks.find(|(_, tick)| tick.0 == id).unwrap();
         press(app, tick);
     }
 
@@ -358,39 +421,64 @@ mod test {
         )
     }
 
+    /// Whom "Send msg" would write to.
+    fn receivers(app: &mut App, send: Entity) -> Receivers {
+        press(app, send);
+        match &app.world().resource::<CommunityState>().letter_sub {
+            LetterSubWindow::Write { to, .. } => to.clone(),
+            other => panic!("{other:?} is no window to write in"),
+        }
+    }
+
     /// "Send msg" writes to the ticked members in the order of their numbers, and
     /// with none to one whose name is still to be typed.
     #[test]
     fn a_letter_goes_to_the_ticked_members() {
         let mut app = letter_page();
-        let [send, _, _, guild] = page_buttons(&mut app);
-        let receivers = |app: &mut App| {
-            press(app, send);
-            match &app.world().resource::<CommunityState>().letter_sub {
-                LetterSubWindow::Write { to, .. } => to.clone(),
-                other => panic!("{other:?} is no window to write in"),
-            }
-        };
+        let [send, _, _, guild, _] = page_buttons(&mut app);
         press(&mut app, guild);
         assert_eq!(
             drawn(&mut app).unwrap(),
             [(1, false), (2, false), (3, false)]
         );
-        assert_eq!(receivers(&mut app), Receivers::One(String::new()));
+        assert_eq!(receivers(&mut app, send), Receivers::One(String::new()));
         press_tick(&mut app, 3);
         press_tick(&mut app, 1);
         assert_eq!(drawn(&mut app).unwrap(), [(1, true), (2, false), (3, true)]);
-        let both = ["Rina", "Abel"].map(String::from).into();
-        assert_eq!(receivers(&mut app), Receivers::Guild(both));
+        let members = |names: &[&str]| {
+            let names = names.iter().map(|name| name.to_string());
+            Receivers::Many(LetterGroup::Guild, names.collect())
+        };
+        assert_eq!(receivers(&mut app, send), members(&["Rina", "Abel"]));
         press_tick(&mut app, 1);
-        let one = vec!["Abel".to_string()];
-        assert_eq!(receivers(&mut app), Receivers::Guild(one));
+        assert_eq!(receivers(&mut app, send), members(&["Abel"]));
+    }
+
+    /// "Union msg" has the guilds of the union in the list, and the letter goes to their
+    /// masters. No tick goes over from the one list to the other.
+    #[test]
+    fn a_letter_to_the_union_goes_to_the_masters() {
+        let mut app = letter_page();
+        let [send, _, _, guild, union] = page_buttons(&mut app);
+        press(&mut app, guild);
+        press_tick(&mut app, 3);
+        press(&mut app, union);
+        assert_eq!(
+            drawn(&mut app).unwrap(),
+            [(7, false), (8, false), (9, false)]
+        );
+        press_tick(&mut app, 9);
+        let master = vec!["BearsMaster".to_string()];
+        assert_eq!(
+            receivers(&mut app, send),
+            Receivers::Many(LetterGroup::Union, master)
+        );
     }
 
     #[test]
     fn select_ticks_everybody_and_then_nobody() {
         let mut app = letter_page();
-        let [.., guild] = page_buttons(&mut app);
+        let [.., guild, _] = page_buttons(&mut app);
         let all = |ticked| Some(vec![(1, ticked), (2, ticked), (3, ticked)]);
         press(&mut app, guild);
         press_tick(&mut app, 2);
@@ -405,7 +493,7 @@ mod test {
     #[test]
     fn another_command_or_page_takes_the_list_away() {
         let mut app = letter_page();
-        let [_, read, delete, guild] = page_buttons(&mut app);
+        let [_, read, delete, guild, _] = page_buttons(&mut app);
         assert_eq!(drawn(&mut app), None);
         let ways: [&dyn Fn(&mut App); 4] = [
             &|app| press(app, read),
@@ -424,17 +512,18 @@ mod test {
     }
 
     #[test]
-    fn only_a_guild_of_the_level_writes_to_all() {
+    fn only_a_guild_of_the_level_writes_to_a_group() {
         let mut app = letter_page();
-        let [.., guild] = page_buttons(&mut app);
-        let mut is_locked = |level: Option<u8>| {
+        let [.., guild, union] = page_buttons(&mut app);
+        let mut locked = |level: Option<u8>| {
             let mut roster = app.world_mut().resource_mut::<GuildRoster>();
             roster.data = level.map(|level| GuildData { level, ..record() });
             app.update();
-            app.world().get::<InteractionDisabled>(guild).is_some()
+            [guild, union].map(|button| app.world().get::<InteractionDisabled>(button).is_some())
         };
-        assert!(is_locked(None));
-        assert!(!is_locked(Some(LOWEST_LEVEL)));
-        assert!(is_locked(Some(LOWEST_LEVEL - 1)));
+        assert_eq!(locked(None), [true, true]);
+        assert_eq!(locked(Some(2)), [true, true]);
+        assert_eq!(locked(Some(3)), [false, true]);
+        assert_eq!(locked(Some(4)), [false, false]);
     }
 }

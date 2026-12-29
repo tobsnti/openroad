@@ -35,6 +35,7 @@ use crate::plugins::foes::Foes;
 use crate::plugins::hud::head::Head;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::net::entities::{EntityVitals, RemoteEntity};
+use crate::plugins::player::shapes::Turning;
 use crate::plugins::player::Player;
 use crate::plugins::skills::book::SkillBook;
 use crate::plugins::skills::falling::Fall;
@@ -742,11 +743,12 @@ pub fn advance_pending_swings(
     mut pending: ResMut<PendingSwings>,
     children: Query<&Children>,
     casting: crate::plugins::player::CastingWrappers,
+    turning: Query<(), With<Turning>>,
     mut swings: MessageWriter<SkillSwing>,
     mut attacks: MessageWriter<AttackSwing>,
 ) {
     let released = pending.drain_due(time.elapsed_secs_f64(), |owner| {
-        !crate::plugins::player::is_mid_cast(owner, &children, &casting)
+        !turning.contains(owner) && !crate::plugins::player::is_mid_cast(owner, &children, &casting)
     });
     for swing in released {
         match swing {

@@ -106,6 +106,11 @@ fn disband(
     let (number, place) = guild_of(world, uid).ok_or(Reason::NotHandled)?;
     let outcome = if !guild(world, number).is_master(place) {
         Err(PERMISSION_DENIED)
+    } else if let Some(part) = world.war_part(number) {
+        Err(match part.holds {
+            true => CANT_DISBAND_WITH_FORTRESS,
+            false => CANT_DISBAND_APPLICANT,
+        })
     } else if counter(world, uid, request.npc_unique_id, GUILD_OPTION).is_err() {
         Err(WRONG_NPC)
     } else if war::is_at_war(world, number) {

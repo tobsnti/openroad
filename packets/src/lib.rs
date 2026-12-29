@@ -371,6 +371,7 @@ packets! {
     0x3153 => SilkUpdate { s2c },
     0x3809 => WeatherUpdate { s2c },
     0x34BA => ServerEventUpdate { s2c },
+    0x34F2 => ServerMission { s2c },
     0x3077 => CharacterFinished { s2c },
     // The fortresses and the war for them (agent/siege.rs, agent/siege_request.rs).
     0x385F => SiegeUpdate { s2c },
@@ -555,6 +556,7 @@ packets! {
     0x70D9 => QuestAbandonRequest { c2s, rate: Action },
     0xB0D9 => QuestAbandonResponse { s2c },
     0x30DA => QuestGatheringBegin { s2c },
+    0x30DC => QuestCatchResult { s2c },
     0x70DB => QuestGatheringCancelRequest { c2s, rate: Action },
     0xB0DB => QuestGatheringCancelResponse { s2c },
 

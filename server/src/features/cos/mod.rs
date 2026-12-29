@@ -13,7 +13,6 @@
 //! [`Companion`]: crate::companion::Companion
 //! [`Mount`]: crate::mount::Mount
 
-pub(crate) mod api;
 mod bag;
 mod battle;
 mod border;
@@ -27,6 +26,7 @@ mod leash;
 mod mercenary;
 mod name;
 mod pets;
+mod potion;
 mod rent;
 mod riding;
 mod scroll;
@@ -58,6 +58,7 @@ pub(crate) fn register(r: &mut Registrar) {
     mercenary::register(r);
     name::register(r);
     pets::register(r);
+    potion::register(r);
     rent::register(r);
     riding::register(r);
     scroll::register(r);

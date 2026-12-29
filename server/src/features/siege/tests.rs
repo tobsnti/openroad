@@ -1,14 +1,16 @@
 //! Who hears of the holders of the fortresses, with two characters by the NPC for guilds.
 
 mod applications;
+mod bound;
 mod build;
 mod officers;
 mod portal;
 mod rise;
 mod structures;
 mod war;
+mod winch;
 
-use packets::agent::guild::{GuildCreateRequest, GuildDisbandRequest};
+use packets::agent::guild::GuildCreateRequest;
 use packets::Packet;
 
 use super::applications::apply;
@@ -189,13 +191,13 @@ fn a_fortress_stays_with_its_guild_when_the_server_starts_again() {
     assert_eq!(told(&mut world, kiro), [list(true, 0)]);
 }
 
-/// That a guild can be disbanded while it holds a fortress is ours: the original refuses it.
+/// Its master cannot disband it, but is gone for good.
 #[test]
 fn a_guild_that_is_no_more_holds_nothing() {
-    let (mut world, [(hero, hero_uid), (kiro, _)]) = town();
+    let (mut world, [(_, hero_uid), (kiro, _)]) = town();
     give(&mut world, 1, hero_uid);
-    let npc_unique_id = npc(&world, GENERAL);
-    send(&mut world, hero, GuildDisbandRequest { npc_unique_id });
+    let hero = world.player(hero_uid).unwrap().character.clone();
+    world.erased(&hero);
     world.take_frames(kiro);
     teleport(&mut world, kiro, 975.0, 1419.0);
     assert_eq!(told(&mut world, kiro), [list(false, 0)]);

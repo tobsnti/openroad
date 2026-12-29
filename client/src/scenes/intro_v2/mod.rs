@@ -406,6 +406,8 @@ impl Plugin for IntroV2ScenePlugin {
                 Update,
                 dev_fast_login::send_login
                     .run_if(in_state(IntroV2State::LoginForm))
+                    // The answer of the gateway is lost before the login window is there.
+                    .run_if(any_with_component::<login_form::ConnectButton>)
                     .run_if(dev_fast_login::enabled),
             )
             .add_systems(

@@ -388,8 +388,13 @@ do at any time by that plan. The admin command `war <minutes>` begins a war at o
 
 Whoever dies in a fortress in the war comes back to its side (`siege/rise.rs`): the guild that holds
 it and its union by the gates in it, an attacker around the command post of its guild or else before
-the fortress. The module that has the war says so with `r.war_dead(in_war, comes_back)`. The dead
-lie for 15 s, and after 180 s they come back by themselves (`server/src/features/combat/death.rs`).
+the fortress. The module that has the war says so with `r.fortress_war(in_war, comes_back, part)`.
+The dead lie for 15 s, and after 180 s they come back by themselves
+(`server/src/features/combat/death.rs`).
+
+`part` is what a guild has to do with the war: it holds a fortress or has applied for one. As long
+as the war is on, such a guild takes nobody in, loses nobody, keeps its master and stays in its
+union or out of one. In peace too it is not disbanded (`server/src/features/guild/`).
 
 In the war nobody in a fortress uses a return scroll, logs out or changes its cape. Whose connection
 ends there is at its return point when it comes back. A member of the guild that holds a fortress
@@ -401,11 +406,17 @@ The operator of the server writes a line to the admin socket (`BENCH_ADMIN`):
 
 ```text
 notice <text>
+say <character> <text key>
 festival [<name> <on|off|calendar>]
+mission <number> <uid>
 penalty <account> <login|trade|speech> <minutes> [<reason>]
 ```
 
 `notice` is read by everyone in the game, as a game master's notice is.
+
+`say` has every NPC and monster of that number in `characterdata` say a text of the players' own
+files. Whoever sees one reads it in the chat and over its head, such as the Tiger Girl's
+`say 1954 SN_TALK_QNO_RM_OLDWOMAN_6_17`.
 
 `festival` begins and ends what goes on only at some time of the year. Alone it names all festivals
 and says which of them go on.
@@ -422,6 +433,21 @@ With `calendar` a festival begins and ends by itself on its days, which are thos
 `OPENROAD_FESTIVALS=snow,winter` does that from the start of the server. Without it no festival
 begins by itself, as in the original. A module adds one with `r.festival(..)`: a name, its days and
 what it does when it begins and when it ends (`server/src/features/sky/mod.rs`).
+
+While `snowmen` goes on, all players have four missions together. The client is told of them (0x34F2).
+It tells when one begins, is done or ends. A small window at the top right counts the snowmen, and a mark
+at the edge of the screen closes it and opens it again. More experience has a sign next to the buffs.
+
+| Number | What counts | How many it takes | What it brings |
+|---|---|---|---|
+| 30001 | gifts of So-Ok | 1, and 1 more for each player | half as much EXP and SP-EXP again for everybody, for 30 minutes |
+| 30002 | snowmen that fell | 10, and 10 more for each player | the same, along with that of 30001 |
+| 30003 | that 30002 was done | 2 | the White Knight |
+| 30004 | that 30003 was done | 3 | the Princess |
+
+The two come up near who did the last of it, for the level of that character, and attack nobody of
+themselves. Each goes when the next one comes, or with the festival. `mission` ends the wait: the
+mission `<number>` is done, as if the character `<uid>` had done the rest (`players` names them).
 
 `penalty` keeps an account from logging in, from trading or from speaking for a while:
 
@@ -667,14 +693,21 @@ client shows as a bar (0x30DA) and the player can stop (0x70DB), or it calls the
 the piece. The player reads why it cannot be used: at another place, or with all the pieces in the
 bag. The tool is gone when it is used, unless the NPC hands it over only once.
 
+Some quests want a monster alive (`catch.rs`, `server/data/quest_catches.tsv`). The NPC hands over
+traps, and the character throws one at the monster that it has selected. The trap is gone then,
+whether it holds or not (0x30DC). A caught monster follows the character, which has some minutes to
+bring it to the NPC. When the time is up, or one of the two dies, it is gone, and the character can
+catch another. It does not come along to another place. Who has no traps left gets new ones, with
+some quests only once a day of the world.
+
 In a party that shares its EXP and its items, the members near the killer take turns, for each quest
 on its own (`turns.rs`). A turn is over once a kill counted or a piece fell. Who needs nothing more
 is passed over. Some quests are only for such a party: their NPC says so (`Text::Alone`).
 
 An NPC pays for a quest once each time it is done (`reward.rs`). Items take slots of
 their own in the bag. If it has too few free slots for all of them, the NPC says so and pays
-nothing, and the character can come back later. A quest that lets the character choose between
-items cannot be given yet.
+nothing, and the character can come back later. With some quests the character chooses one of the
+items, and gets nothing without a choice.
 
 A character can give up a quest (`abandon.rs`). What it did for it is forgotten, and what it has for
 it goes out of the bag.
@@ -889,8 +922,8 @@ r.item_use((3, 3, 1, 1), may, used);
   one companion.
 - An item that is used on another one, or on somebody, is registered with `r.item_on`. Both
   functions get the number that the client names, a slot or a unique id, whatever there is with
-  it: what makes the rent of a pet longer names the item that calls the pet, a potion for a pet
-  the pet itself.
+  it: what makes the rent of a pet longer names the item that calls the pet, as the potion of
+  growth does, and what heals a pet the pet itself.
 - An item for which the player also chooses or writes something is registered with
   `r.item_with`. Both functions get the whole request then, behind the item's number: the words
   for all players are in it (`server/src/features/chat/global.rs`), the picture of a crest

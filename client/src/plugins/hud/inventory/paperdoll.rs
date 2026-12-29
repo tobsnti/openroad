@@ -295,13 +295,10 @@ pub fn mark_dressed_paperdoll(
 pub fn tag_paperdoll_meshes(
     clones: Query<Entity, With<PaperDollClone>>,
     children: Query<&Children>,
-    // instanced effect particles (item glows) render by layer too
+    // effect particles (item glows) render by layer too
     meshes: Query<
         Option<&RenderLayers>,
-        Or<(
-            With<Mesh3d>,
-            With<crate::plugins::effects::instanced::EffectInstanced>,
-        )>,
+        Or<(With<Mesh3d>, With<crate::plugins::effects::EffectVisual>)>,
     >,
     mut commands: Commands,
 ) {
@@ -311,7 +308,8 @@ pub fn tag_paperdoll_meshes(
             match meshes.get(entity) {
                 Ok(Some(layers)) if *layers == doll_layer => {}
                 Ok(_) => {
-                    commands.entity(entity).insert(doll_layer.clone());
+                    // try_insert: a particle may go in the same frame
+                    commands.entity(entity).try_insert(doll_layer.clone());
                 }
                 Err(_) => {}
             }

@@ -102,8 +102,32 @@ In this order:
 A position of `0,0` in the register means "placed by the window service": 61
 of its 90 blocks say so before the `#ifdef` pass. 1024 × 768 is the
 original's design space, which almost all `.2dt` records lie in. The size is
-always the section's. A window that remembers its position starts where the
-player left it; the client keeps that position, not the window service.
+the section's; a side it leaves at `0` (all 476 sections of the original do) is
+the register's. A window that remembers its position starts where the player
+left it; the client keeps that position, not the window service.
+
+## Frame, title and layer
+
+The register block of a window's class gives it more than its place:
+
+- **A frame**, when the block's art is a frame (`mframe_wnd_`,
+  `msgbox2_window_`): one `CIFFrame` over the whole window, behind its controls.
+  It takes the pointer like every frame. A block with an image or no art adds
+  nothing.
+- **A title**, when the block has a text key: a label in the top band of the
+  frame. The band is measured on `mframe_wnd_`; it is `[U]` for the other
+  frames.
+
+A class with several blocks (`CIFStorageRoom`: the warehouse and the guild's)
+says which one is its own, with `const REGISTER: Option<&str> =
+Some("GDR_GUILDSTORAGEROOM")`. Without it the window gets neither size, frame
+nor title, and a warning names it. The root carries a `UiCtl` addressed by the
+block's name.
+
+The layer comes from the `ebene` column of `class_layouts.tsv`: the name of a
+constant of `hud::layer` in lower case (`system`); empty is a window.
+`WindowGluePlugin` (`client/src/core/window_glue.rs`) puts every built root on
+the UI camera and on its layer.
 
 ## Building blocks
 
