@@ -204,13 +204,24 @@ fn drink(world: &mut World, uid: u32, ref_id: u32, kind: usize) {
 
 /// Player `uid` took the pill `ref_id`, and the next waits 1.1 s [F OpenVSRO, e404152d5].
 fn take_pill(world: &mut World, uid: u32, ref_id: u32) {
+    let cure = pill(world, ref_id);
+    swallow(world, uid, (PILL, reuse_steps(false, false)), cure);
+}
+
+/// The COS `uid` was given the pill `ref_id`.
+pub(crate) fn cure(world: &mut World, uid: u32, ref_id: u32) {
+    let cure = pill(world, ref_id);
+    ailment::cure(world, uid, &cure);
+}
+
+/// What the pill `ref_id` does.
+fn pill(world: &World, ref_id: u32) -> Cure {
     let points = params(world, ref_id);
-    let cure = Cure {
+    Cure {
         points,
         most: points.len(),
         ..Cure::default()
-    };
-    swallow(world, uid, (PILL, reuse_steps(false, false)), cure);
+    }
 }
 
 /// Player `uid` took the purification pill `ref_id`: it is for one state, and the next waits

@@ -11,61 +11,31 @@ use sro_textdata::levelgold::Restoration;
 
 use super::level::gain_skill_points;
 use crate::features::inventory::api::{held, take, tell_gold, tell_left};
-use crate::placed::HERB_DEALERS;
 use crate::refdata::RefData;
 use crate::registrar::{Phases, Registrar};
 use crate::store::Character;
-use crate::talk::{self, Entry};
 use crate::values;
 use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
-    r.topics(topics);
     r.handle(withdraw_skill, Phases::GAME);
     r.handle(withdraw_mastery, Phases::GAME);
 }
 
-/// The number of what each of the [`HERB_DEALERS`] says to who has no potion.
-const REFUSALS: [u32; 5] = [5, 5, 17, 22, 22];
-
-/// The level from which they talk about it.
-const FROM_LEVEL: u8 = 20;
-
-fn topics(world: &World, uid: u32, npc: u32) -> Vec<Entry> {
-    let level = world.player(uid).map_or(0, |player| player.character.level);
-    let npc = world.npc(npc);
-    let name = npc.and_then(|npc| world.refdata().code_name(npc.ref_id));
-    let dealers = HERB_DEALERS.into_iter().zip(REFUSALS);
-    let mut dealers = dealers.filter(|_| level >= FROM_LEVEL);
-    let dealer = dealers.find(|(dealer, _)| name == Some(*dealer));
-    let entry = |(_, refusal)| Entry::new("SN_QSP_ALL_POTION_1", explain, refusal);
-    dealer.map(entry).into_iter().collect()
-}
-
-/// The dealer says what the potion does.
-fn explain(world: &mut World, uid: u32, refusal: u32) {
-    let entries = vec![Entry::new("SN_TALK_QSP_ALL_POTION_1_07", offer, refusal)];
-    let text = "SN_TALK_QSP_ALL_POTION_1_00".to_owned();
-    talk::say(world, uid, text, entries);
-}
-
-/// The client of who has such a potion opens its window for it. To anyone else the dealer says
-/// the text with the number `refusal`.
-fn offer(world: &mut World, uid: u32, refusal: u32) {
+/// The client of the character `uid` opens its window for a potion that takes gold as well, if the
+/// character has one. Whether it has.
+pub(crate) fn offer(world: &mut World, uid: u32) -> bool {
     let Some(player) = world.player(uid) else {
-        return;
+        return false;
     };
     let session = player.session;
     let mut bag = player.character.bag.iter();
     let paid = Some(Restoration::Paid);
-    if bag.any(|item| kind(world.refdata(), item.ref_id) == paid) {
-        let offer = Packet::SkillWithdrawalOffer(SkillWithdrawalOffer);
-        world.send(session, offer);
-        return;
+    let has_one = bag.any(|item| kind(world.refdata(), item.ref_id) == paid);
+    if has_one {
+        world.send(session, Packet::SkillWithdrawalOffer(SkillWithdrawalOffer));
     }
-    let entries = vec![Entry::new("SN_TALK_COMMON_OK", explain, refusal)];
-    let text = format!("SN_TALK_QSP_ALL_POTION_1_{refusal:02}");
-    talk::say(world, uid, text, entries);
+    has_one
 }
 
 /// Why a potion is gone, as 0xB034 tells it.

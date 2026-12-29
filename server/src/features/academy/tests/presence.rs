@@ -85,6 +85,15 @@ fn the_members_hear_of_a_new_level() {
     }
 }
 
+#[test]
+fn the_members_hear_of_a_new_model() {
+    let (mut world, [(hero, _), (_, kiro_uid), _], _) = two();
+    world.player_mut(kiro_uid).unwrap().character.ref_id = 1908;
+    steps(&mut world, 2);
+    let news = update(5, &[2, 0, 0, 0, 7, 0x74, 0x07, 0, 0]);
+    assert_eq!(told(&mut world, hero), [news]);
+}
+
 /// Kiro's line reaches Hero and Kiro, whose client gets the acknowledgement before it. Rin,
 /// who stands by, hears nothing, and has no academy to talk to.
 #[test]

@@ -69,6 +69,7 @@ use crate::plugins::hud::underbar::ui::{UbSlotCell, UbSpecialSlotCell};
 use crate::plugins::net::academy::savings::AcademyPoints;
 use crate::plugins::net::academy::AcademyRoster;
 use crate::plugins::net::item_effects::ItemEffects;
+use crate::plugins::net::job::OwnTrade;
 use crate::plugins::net::own_ailments::{self, OwnAilments};
 use crate::plugins::skills::book::{self, LearnBlock, LearnReq, SkillBook, SkillGroupIndex};
 use crate::plugins::skills::status::{ActiveBuffs, Frozen, Stunned};
@@ -1954,7 +1955,7 @@ pub fn update_skill_tooltip(
         quickslots,
         buff_icons,
         player_status,
-        consignment,
+        (consignment, trade),
         (points, roster),
         ailments,
         effects,
@@ -1969,7 +1970,7 @@ pub fn update_skill_tooltip(
             (Option<&ActiveBuffs>, Option<&Stunned>, Option<&Frozen>),
             With<crate::plugins::player::Player>,
         >,
-        Res<Consignment>,
+        (Res<Consignment>, Res<OwnTrade>),
         (Res<AcademyPoints>, Res<AcademyRoster>),
         Res<OwnAilments>,
         Res<ItemEffects>,
@@ -2198,6 +2199,12 @@ pub fn update_skill_tooltip(
                     let key = "UIIT_STT_SAFETRADE_PROGRESS";
                     let text = ui_strings.get_or(key, "Safe trade is in progress.");
                     (text.to_string(), f32::NAN, None)
+                }
+                GaugeSource::BargainWait => {
+                    let key = "UIIT_STT_ICON_SPECIALITY_TIME";
+                    let text = ui_strings.get_or(key, "Repurchase Time For Bargain Goods");
+                    let left = trade.bargain_wait(time.elapsed()).unwrap_or_default();
+                    (text.to_string(), left.as_secs_f32(), None)
                 }
                 GaugeSource::ConsignmentTicket => {
                     let ticket = consignment.ticket;

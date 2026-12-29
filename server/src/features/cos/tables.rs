@@ -1,9 +1,10 @@
-//! The tables of the pets and the transports, and how they are read when the server
-//! starts. What these carry is in the table of all items.
+//! The tables of the pets, the transports and the mercenaries, and how they are read when the
+//! server starts. What the pets and the transports carry is in the table of all items.
 
+use super::mercenary::{Squad, Squads};
 use super::pets::{Pet, Pets};
 use super::transport::{Transport, Transports};
-use crate::persist::rows::{Reader, Rows, Table};
+use crate::persist::rows::{Reader, Rows, Table, Value};
 use crate::persist::tables::{add_items, read_items, PET_BAG, TRANSPORT_BAG};
 use crate::persist::{Persist, Record};
 use crate::store::Store;
@@ -94,6 +95,56 @@ impl Persist for Transports {
             Ok((owner, transport))
         });
         transports.collect::<Result<_, String>>().map(Transports)
+    }
+
+    fn changed(&mut self, before: &mut Rows, after: &mut Rows) {
+        self.0.changed(before, after);
+    }
+}
+
+static SQUADS: Table = Table {
+    name: "cos_squads",
+    key: 1,
+    columns: &["character_id", "ref_id", "ends", "locked_until", "away"],
+    unique: &[],
+};
+
+impl Record<u32> for Squad {
+    fn add_rows(&self, owner: u32, rows: &mut Rows) {
+        let away = self.away.iter().map(|hp| i64::from(*hp)).collect();
+        let row = vec![
+            owner.into(),
+            self.ref_id.into(),
+            self.ends.unwrap_or(0).into(),
+            self.locked_until.into(),
+            Value::Ints(away),
+        ];
+        rows.add(&SQUADS, row);
+    }
+}
+
+impl Persist for Squads {
+    fn load(store: &dyn Store) -> Result<Self, String> {
+        let rows = store.read(&SQUADS, &[])?;
+        let squads = rows.iter().map(|row| {
+            let mut fields = Reader::new(&SQUADS, row);
+            let owner: u32 = fields.take()?;
+            let ref_id = fields.take()?;
+            let ends: u64 = fields.take()?;
+            let locked_until = fields.take()?;
+            let Some(Value::Ints(away)) = row.get(4) else {
+                return Err(format!("{}: the soldiers away are no list", SQUADS.name));
+            };
+            let away: Result<Vec<u32>, _> = away.iter().map(|hp| u32::try_from(*hp)).collect();
+            let squad = Squad {
+                ref_id,
+                ends: Some(ends).filter(|ends| *ends > 0),
+                locked_until,
+                away: away.map_err(|_| format!("{}: a soldier has no HP", SQUADS.name))?,
+            };
+            Ok((owner, squad))
+        });
+        squads.collect::<Result<_, String>>().map(Squads)
     }
 
     fn changed(&mut self, before: &mut Rows, after: &mut Rows) {

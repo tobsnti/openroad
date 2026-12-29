@@ -1,0 +1,7 @@
+# When the wars for the fortresses are, and when guilds apply for them: every week, by the
+# server's clock (UTC). The original keeps these times in its database, so these are ours [U].
+# Each war has the last time for applications that begins before it.
+#
+# kind	day	from	minutes
+applications	Tue	00:00	7200
+war	Sun	19:00	120

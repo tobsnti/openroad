@@ -472,6 +472,7 @@ mod test {
     use crate::assets::textdata::test_row;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::hud::alchemy::model::AlchemyPage;
+    use crate::plugins::hud::alchemy::ui::AlchemyWindowRoot;
     use crate::plugins::hud::modal_dialog;
     use crate::plugins::hud::store::ui::testing::stack;
     use crate::plugins::hud::window_smoke::{click, hud_app, reached};
@@ -536,6 +537,20 @@ mod test {
         let mut texts = texts.iter(app.world());
         let (_, on) = texts.find(|(shown, _)| shown.0 == text)?;
         Some(on.parent())
+    }
+
+    /// The button with this word in the window of the alchemy. Other windows of the HUD, open or
+    /// not, have a Cancel as well.
+    fn button_of_the_page(app: &mut App, word: &str) -> Option<Entity> {
+        let mut texts = app.world_mut().query::<(&Text, &ChildOf)>();
+        let world = app.world();
+        let words = texts.iter(world).filter(|(text, _)| text.0 == word);
+        let mut buttons = words.map(|(_, on)| on.parent());
+        buttons.find(|&button| {
+            let above = |&part: &Entity| world.get::<ChildOf>(part).map(ChildOf::parent);
+            std::iter::successors(Some(button), above)
+                .any(|part| world.get::<AlchemyWindowRoot>(part).is_some())
+        })
     }
 
     /// The page counts the rondo in the bag, and asks only when there is enough. A yes sends the
@@ -670,7 +685,7 @@ mod test {
         let (connection, mut server) = SilkroadConnection::loopback();
         app.world_mut().spawn((connection, AgentConnection));
         let mut press = |app: &mut App, word: &str| {
-            let button = shown(app, word).expect("a button");
+            let button = button_of_the_page(app, word).expect("a button");
             click(app, button);
             reached(&mut server, 0x7155)
         };
@@ -697,6 +712,6 @@ mod test {
         assert_eq!(press(&mut app, "Cancel"), [[1]]);
         ran(&mut app, 21, 1);
         assert!(!app.world().resource::<AlchemyState>().pending);
-        assert!(shown(&mut app, "Cancel").is_none());
+        assert!(button_of_the_page(&mut app, "Cancel").is_none());
     }
 }

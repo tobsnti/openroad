@@ -10,7 +10,7 @@ use packets::agent::ingame::{
 use crate::features::combat::api::{engage, kill, strike};
 use crate::features::testing::fight::lair;
 use crate::features::testing::{
-    character, frames, of, opcodes, record, send, shard, steps, teleport,
+    character, enter, frames, of, opcodes, record, send, shard, steps, teleport,
 };
 use crate::refdata::RefData;
 use crate::store::{Character, Position};
@@ -242,11 +242,27 @@ fn the_death_window_raises_on_the_spot_up_to_level_10() {
 }
 
 /// A character that enters with HP 0 is alive, as in the original (atlas
-/// 8.12b) [V original server]: it has no death window, and it can die.
+/// 8.12b) [V original server]: it has no death window and 40 % of its 239 HP, and it can die.
 #[test]
 fn a_character_entering_with_no_hp_is_alive() {
     let (mut world, a, _, hero) = entered_with(0);
+    assert_eq!(world.player(hero).unwrap().character.hp, 95);
     send(&mut world, a, GetUpRequest { option: 1 });
     assert!(frames(&mut world, a).is_empty());
     assert!(kill(&mut world, hero));
+}
+
+/// Hero stood 50 units from the return point.
+#[test]
+fn who_leaves_dead_comes_back_alive_at_its_return_point() {
+    let (mut world, a, _, hero) = entered();
+    kill(&mut world, hero);
+    world.disconnect(a);
+    let (_, hero) = enter(&mut world, "Hero");
+    let c = &world.player(hero).unwrap().character;
+    assert_eq!(
+        (c.position.region, c.position.x, c.position.z),
+        (25000, 969.0, 1369.0)
+    );
+    assert_eq!((c.hp, c.mp), (95, 50));
 }

@@ -80,7 +80,7 @@ pub(super) fn rise(world: &mut World, uid: u32) {
 }
 
 /// How a hit of the character `by` with `skill` may throw `uid`: nobody in the saddle or
-/// sitting, and no model whose `Knockdown` does not have the bit for it. The first argument
+/// sitting, no mount under its rider, and no model whose `Knockdown` does not have the bit for it. The first argument
 /// of `'ko'` is the level at which the chance is the second, in percent; those of `'kb'` are
 /// the chance and how far. The original slides through walls, where here one ends the way,
 /// and it pushes back who rides or sits as well.
@@ -89,19 +89,17 @@ pub(super) fn fall(world: &World, by: u32, uid: u32, skill: u32) -> Option<Fall>
     let row = refdata.skill(skill)?;
     let (down, back) = (row.param("ko"), row.param("kb"));
     down.or(back)?;
-    let (model, at) = match world.monster(uid) {
-        Some(monster) => {
-            let at = refdata.ground.place(monster.walk, monster.position);
-            (monster.ref_id, at)
-        }
-        None => {
-            let sits = matches!(motion(world, uid), Motion::Sits | Motion::Changes);
-            let player = world.player(uid).filter(|_| !sits && !world.rides(uid))?;
-            let c = &player.character;
-            let at = refdata.ground.place(player.walk, c.position);
-            (c.ref_id, at)
-        }
+    let (model, walk, at) = if let Some(monster) = world.monster(uid) {
+        (monster.ref_id, monster.walk, monster.position)
+    } else if let Some(companion) = world.companion(uid) {
+        (companion.ref_id, companion.walk, companion.position)
+    } else {
+        let sits = matches!(motion(world, uid), Motion::Sits | Motion::Changes);
+        let player = world.player(uid).filter(|_| !sits && !world.rides(uid))?;
+        let character = &player.character;
+        (character.ref_id, player.walk, character.position)
     };
+    let at = refdata.ground.place(walk, at);
     let body = refdata.row(model)?;
     let (arm, chance, far, lasts_ms) = match (down, back) {
         (Some(&[level, percent]), _) => {

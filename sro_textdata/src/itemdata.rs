@@ -98,8 +98,10 @@ pub struct ItemDataRow {
     can_repair: u8,
     /// 1 = even when it is broken.
     can_revive: u8,
+    /// 0 = nobody can use the item.
+    can_use: u8,
     /// RefObjCommon `Price`: the authored buy price the price-policy table mirrors.
-    #[row(skip = 2)]
+    #[row(skip = 1)]
     price: u64,
     /// Full repair cost (authored; the confirm dialog prorates it by lost
     /// durability — an estimate, the server's deduction is authoritative).
@@ -554,6 +556,12 @@ impl ItemDataRow {
     /// 11,913 of the user's 12,061 items.
     pub fn can_pick(&self) -> bool {
         self.can_pick != 0
+    }
+
+    /// Whether the item can be used at all (col 24 `CanUse`): 695 of the user's 12,061
+    /// items, eight of the ten fireworks among them.
+    pub fn can_be_used(&self) -> bool {
+        self.can_use != 0
     }
 
     /// The rarity its record on the ground names (col 15 `Rarity`): 0 on 7,297

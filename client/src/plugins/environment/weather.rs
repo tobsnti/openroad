@@ -8,8 +8,9 @@
 //!   the old kind fades out in steps of about 30 every 10 s and the kind turns at
 //!   0, in 264 of 264 captured changes [V capture, peer vSRO].
 //!
-//! While the winter event runs (`0x34BA`) it snows everywhere, and the player reads
-//! when it begins and ends [F OpenVSRO, e404152d5].
+//! While the winter event runs (`0x34BA`, and in the own record `0x3013` for who comes in
+//! later) it snows everywhere, and the player reads when it begins and ends
+//! [F OpenVSRO, e404152d5].
 //!
 //! Not gated on `GameState::Game`: a packet that arrives on the same frame as the
 //! change of state is kept. Leaving the world drops the weather.
@@ -22,7 +23,9 @@ use packets::agent::ingame::{
 };
 
 use crate::plugins::error_text::Shown;
+use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::news::{News, NewsTeller, Row};
+use crate::plugins::player::Player;
 
 /// The weather over the character.
 #[derive(Resource, Reflect, InspectorOptions, Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,17 +69,20 @@ const EVENT_SNOW: Weather = Weather {
 
 const EVENT_BEGINS: Row = Row(Shown::Both, "UIIT_MSG_EVENT_START", "Event has started.");
 const EVENT_ENDS: Row = Row(Shown::Both, "UIIT_MSG_EVENT_END", "Event has ended.");
+/// For who comes in while it runs.
+const EVENT_RUNS: Row = Row(Shown::Line, EVENT_BEGINS.1, EVENT_BEGINS.2);
 
-/// Applies `0x3809` and `0x34BA` to [`Weather`]. It writes only a change: a server may
-/// repeat the first every 10 s.
+/// Applies `0x3809`, `0x34BA` and the events of a fresh `0x3013` to [`Weather`]. It writes
+/// only a change: a server may repeat the first every 10 s.
 pub fn apply_weather_update(
     mut updates: MessageReader<WeatherUpdate>,
     mut events: MessageReader<ServerEventUpdate>,
+    entries: Query<&CharacterInfo, (With<Player>, Added<CharacterInfo>)>,
     mut event: ResMut<WinterEvent>,
     mut weather: ResMut<Weather>,
     mut news: NewsTeller,
 ) {
-    if updates.is_empty() && events.is_empty() {
+    if updates.is_empty() && events.is_empty() && entries.is_empty() {
         return;
     }
     for update in updates.read() {
@@ -88,6 +94,11 @@ pub fn apply_weather_update(
             kind,
             intensity: update.intensity,
         };
+    }
+    let mut entries = entries.iter().filter_map(|info| info.extras.as_ref());
+    if entries.any(|extras| extras.events.contains(&SNOW_EVENT)) {
+        event.runs = true;
+        news.tell(News(EVENT_RUNS, Vec::new()));
     }
     for update in events.read().filter(|update| update.event == SNOW_EVENT) {
         let runs = update.state == 1;
@@ -109,6 +120,8 @@ pub fn reset_weather(mut weather: ResMut<Weather>, mut event: ResMut<WinterEvent
 
 #[cfg(test)]
 mod tests {
+    use packets::agent::character_data::PlayerExtras;
+
     use super::*;
 
     fn app() -> App {
@@ -166,6 +179,23 @@ mod tests {
             intensity: 60,
         };
         assert_eq!(event(&mut app, 0), clear);
+    }
+
+    #[test]
+    fn who_comes_in_later_finds_the_winter_event_in_the_own_record() {
+        let mut app = app();
+        send(&mut app, WEATHER_RAIN, 90);
+        let extras = PlayerExtras {
+            events: vec![SNOW_EVENT],
+            ..default()
+        };
+        let info = CharacterInfo {
+            extras: Some(extras),
+            ..default()
+        };
+        app.world_mut().spawn((Player, info));
+        app.update();
+        assert_eq!(*app.world().resource::<Weather>(), EVENT_SNOW);
     }
 
     #[test]

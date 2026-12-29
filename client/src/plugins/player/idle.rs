@@ -7,8 +7,9 @@ use rand::Rng;
 use super::{play_emotes, play_knockdowns, resolve_or_add_clip, CharacterWrapperQuery};
 use crate::assets::ban::BanAsset;
 use crate::assets::bsk::BskAsset;
-use crate::assets::bsr::resource::{SroResource, ANIM_TYPE_IDLE, ANIM_TYPE_STAND};
+use crate::assets::bsr::resource::{SroResource, ANIM_TYPE_STAND};
 use crate::commands::AnimationLibrary;
+use crate::core::animation::{Act, IDLE_MOVES};
 use crate::plugins::cos::RiderOf;
 use crate::plugins::map::objects::SharedClips;
 use crate::scenes::in_playable_world;
@@ -86,7 +87,7 @@ fn play_idle_moves(
             continue;
         }
         let group = anims.group.clone();
-        let mut find = |typ| {
+        let find = |typ| {
             let found = resolve_or_add_clip(
                 typ,
                 group.as_deref(),
@@ -103,8 +104,8 @@ fn play_idle_moves(
             );
             found.map(|(node, _)| (typ, node))
         };
-        let picked = ANIM_TYPE_IDLE[rand::rng().random_range(0..ANIM_TYPE_IDLE.len())];
-        if let Some((typ, node)) = find(picked).or_else(|| find(ANIM_TYPE_IDLE[0])) {
+        let picked = Act::Idle(rand::rng().random_range(0..IDLE_MOVES));
+        if let Some((typ, node)) = picked.anim_types().find_map(find) {
             player.switch_to(node);
             anims.current = typ;
         }
@@ -119,7 +120,7 @@ mod tests {
 
     use super::super::{update_character_animation, MovementAnims, Player, PlayerCommands};
     use super::*;
-    use crate::assets::bsr::resource::{ANIM_TYPE_EMOTE, ANIM_TYPE_RUN};
+    use crate::assets::bsr::resource::{ANIM_TYPE_EMOTE, ANIM_TYPE_IDLE, ANIM_TYPE_RUN};
     use crate::commands::{AnimationLibraryEntry, SpawnedFromResource};
     use crate::plugins::dynamic_resource_loader::PreferredAnimationGroup;
     use crate::plugins::map::objects::SroAnimationClips;

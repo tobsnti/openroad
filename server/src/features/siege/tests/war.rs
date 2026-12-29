@@ -6,7 +6,7 @@ use packets::agent::ingame::{
 };
 use packets::agent::siege::LastName;
 
-use super::structures::{built, structure, GATE, HEART, INSIDE, TOWER};
+use super::structures::{built, structure, GATE, HEART, INSIDE, OUTSIDE, TOWER};
 use super::*;
 use crate::features::siege::war::{begin, end};
 use crate::features::testing::fight::{attack, over, refused};
@@ -17,10 +17,10 @@ use crate::tick::STEPS_PER_SECOND;
 use crate::values;
 
 /// The teleporter in the fortress.
-const INNER_GATE: u32 = 49;
+pub(super) const INNER_GATE: u32 = 49;
 
 /// What the client of `session` was told of the fortresses since the last time, read.
-fn heard(world: &mut World, session: SessionId) -> Vec<SiegeUpdate> {
+pub(super) fn heard(world: &mut World, session: SessionId) -> Vec<SiegeUpdate> {
     let frames = world.take_frames(session).into_iter();
     let frames = frames.filter(|f| f.opcode == 0x385F);
     let packets = frames.map(|f| Packet::deserialize(f.opcode, f.body).unwrap());
@@ -37,7 +37,7 @@ fn war() -> (World, [(SessionId, u32); 4]) {
     war_in(structures::fortress())
 }
 
-fn war_in(refdata: RefData) -> (World, [(SessionId, u32); 4]) {
+pub(super) fn war_in(refdata: RefData) -> (World, [(SessionId, u32); 4]) {
     let (mut world, [hero, kiro, zoe, nemo]) = siege_in(refdata);
     assert!(begin(&mut world, 60));
     steps(&mut world, 6 * STEPS_PER_SECOND);
@@ -87,7 +87,8 @@ fn everybody_hears_of_a_war_and_who_is_in_a_fortress_of_its_structures() {
     assert_eq!(places, whole);
     assert_eq!(heard(&mut world, kiro), [SiegeUpdate::WarBegins]);
     steps(&mut world, 60 * STEPS_PER_SECOND);
-    assert_eq!(heard(&mut world, hero).len(), 3, "twice of its structures");
+    let hears = heard(&mut world, hero).len();
+    assert_eq!(hears, 4, "twice of its structures, and who defends it");
     let ends_soon = SiegeUpdate::WarEndsInOneMinute;
     assert_eq!(heard(&mut world, kiro), [ends_soon]);
     steps(&mut world, 60 * STEPS_PER_SECOND);
@@ -208,7 +209,7 @@ fn a_fortress_falls_to_the_guild_that_did_the_most_to_its_heart() {
         assert_eq!(whole.hp, whole.data.max_hp);
     }
     let hero = (hero.0, arrive(&mut world, hero.0));
-    assert_eq!(region(&world, hero.0), REGION);
+    assert_eq!(region(&world, hero.0), OUTSIDE);
     assert_eq!(region(&world, zoe.0), INSIDE);
     let barred = |world: &World| [hero, zoe].map(|who| world.gate_barred(who.1, INNER_GATE));
     assert_eq!(barred(&world), [Some(0x1C1E), None]);

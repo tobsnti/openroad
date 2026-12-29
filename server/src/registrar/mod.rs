@@ -24,6 +24,7 @@ use std::collections::{BTreeMap, HashMap};
 use bytes::Bytes;
 use packets::agent::character_data::{InventoryItem, ParsedCharacterInfo};
 use packets::agent::entity_spawn::SpawnedEntity;
+use packets::agent::guild::GuildMember;
 use packets::agent::ingame::CharacterDied;
 use packets::agent::inventory::{InventoryMoveRequest, ItemUseRequest};
 use packets::agent::murder::Mark;
@@ -42,6 +43,7 @@ use crate::filter::{Answer, Filter};
 use crate::layer::Layer;
 use crate::persist::rows::Rows;
 use crate::persist::{Migrations, Persist};
+use crate::refdata::RefData;
 use crate::store::{AccountId, Character, Item, Position, Store};
 use crate::talk::Entry;
 use crate::tick::Stage;
@@ -82,6 +84,7 @@ pub struct Registrar {
     rises: Vec<fn(&mut World, u32, u8)>,
     drops: Vec<Drops>,
     wants: Vec<Wants>,
+    quests_to_do: Vec<QuestToDo>,
     items: Vec<fn(&mut World, u32, u32, i32)>,
     topics: Vec<Topics>,
     greetings: Vec<fn(&World, u32, u32) -> Vec<u8>>,
@@ -111,17 +114,21 @@ pub struct Registrar {
     guilt: Option<fn(&World, u32) -> Guilt>,
     attack_bars: Vec<fn(&World, u32, u32) -> Option<u16>>,
     logout_bars: Vec<fn(&World, u32) -> Option<u16>>,
+    hang_up: Option<fn(&mut World, u32)>,
     suit_bars: Vec<fn(&World, u32) -> Option<u16>>,
     gate_bars: Vec<fn(&World, u32, &TeleportInfo) -> Option<u16>>,
     login_bars: Vec<fn(&World, AccountId) -> Option<BanInfo>>,
     /// By the type of the request, each a [`RequestBar`] of it.
     request_bars: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
     silences: Vec<fn(&World, u32) -> Option<Packet>>,
+    festivals: Vec<Festival>,
+    guests: Vec<Guest>,
     gainers: Option<Gainers>,
     kill_bonuses: Vec<BonusOf>,
     gm_level: Option<GmLevel>,
-    guilds: Option<(GuildOf, KnownGuildOf)>,
+    guilds: Option<(GuildOf, KnownGuildOf, SetPost)>,
     structures: Option<(StructureBar, StructureStruck)>,
+    war_dead: Option<(InWar, WarReturn)>,
     /// What becomes of a used item, by its TypeIDs.
     item_uses: BTreeMap<(u32, u32, u32, u32), ItemUse>,
     /// The worn slots that are not the inventory's own.
@@ -140,6 +147,7 @@ type Timer = fn(&mut World);
 type Hook = fn(&mut World, u32);
 type Drops = fn(&mut World, u32, u32) -> Vec<(u32, Item)>;
 type Wants = fn(&World, u32, u32) -> bool;
+type QuestToDo = fn(&World, u32, &str) -> bool;
 type Topics = fn(&World, u32, u32) -> Vec<Entry>;
 type Dimension = fn(&World, u32) -> u8;
 type Refusal = fn(&World, u32) -> Packet;
@@ -156,8 +164,11 @@ type Foes = fn(&World, u32, u32) -> bool;
 type GmLevel = fn(&World, AccountId) -> u8;
 type GuildOf = fn(&World, u32) -> Option<u32>;
 type KnownGuildOf = fn(&World, u32) -> Option<KnownGuild<'_>>;
+type SetPost = fn(&mut World, u32, u32, u8);
 type StructureBar = fn(&World, u32, u32) -> Option<u16>;
 type StructureStruck = fn(&mut World, u32, u32, u32);
+type InWar = fn(&World, u32) -> bool;
+type WarReturn = fn(&mut World, u32) -> Option<Position>;
 type WornSlot = fn(&mut World, u32, InventoryMoveRequest) -> Result<(), u16>;
 type MemberClass = fn(&World, u32) -> u8;
 type GuildName = fn(&World, u32) -> &str;
@@ -175,12 +186,31 @@ type RequestBar<P> = fn(&World, u32, &P) -> Option<Vec<Packet>>;
 /// (`server/data/msgfilter.tsv`).
 pub(crate) const COUNTS_DOWN: u8 = 4;
 
+/// What goes on only on some days of the year ([`Registrar::festival`]).
+pub struct Festival {
+    pub name: &'static str,
+    /// The first and the last of its days, each a month and a day of it. The last may lie in
+    /// the next year.
+    pub days: [(u32, u32); 2],
+    /// Begins it, or ends it.
+    pub turn: fn(&mut World, bool),
+}
+
+/// A monster that comes up in place of others ([`Registrar::guest`]).
+pub struct Guest {
+    pub ref_id: u32,
+    /// Whether it comes at the moment.
+    pub comes: fn(&World) -> bool,
+}
+
 /// What others know of a guild ([`Registrar::guilds`]).
 pub struct KnownGuild<'a> {
     pub name: &'a str,
+    pub level: u8,
     pub master: &'a str,
     /// The number of its union, 0 without one.
     pub union: u32,
+    pub members: &'a [GuildMember],
 }
 
 /// The bag of a transport pet that is in the game ([`Registrar::cargo`]).
@@ -202,6 +232,12 @@ impl Cargo<'_> {
     pub(crate) fn stage(&self) -> u8 {
         const ABOVE: [u32; 5] = [0, 510, 918, 1428, 2142];
         ABOVE.map(|below| u8::from(self.scale > below)).iter().sum()
+    }
+
+    /// Whether special goods (3-3-8-2) are among the goods in it.
+    pub(crate) fn has_special_goods(&self, refdata: &RefData) -> bool {
+        let mut items = self.items.iter();
+        items.any(|item| refdata.is_special_good(item.ref_id))
     }
 }
 
@@ -635,6 +671,14 @@ impl Registrar {
         self.wants.push(wants);
     }
 
+    /// Whether the character `uid` still has the quest with the code name `quest` to do: `to_do`
+    /// says so of a quest that its module gives and the character did not finish. Of several
+    /// modules one is enough. A quest that none gives holds nobody up. The traders of the special
+    /// goods ask for it.
+    pub fn quest_to_do(&mut self, to_do: fn(&World, uid: u32, quest: &str) -> bool) {
+        self.quests_to_do.push(to_do);
+    }
+
     /// Calls `hook` when the character `uid` has `more` of the item `ref_id` in
     /// its bag, or fewer where `more` is negative: it picked it up, sold it,
     /// bought it back, or moved it into its storage or out of it. Its client is
@@ -711,6 +755,13 @@ impl Registrar {
         self.logout_bars.push(barred);
     }
 
+    /// `hook` hears that the client of the character `uid`, in the game, is gone. The
+    /// character stays until that module closes its session. One module does so.
+    pub fn on_hang_up(&mut self, hook: fn(&mut World, uid: u32)) {
+        let other = self.hang_up.replace(hook);
+        assert!(other.is_none(), "two modules keep who has no client");
+    }
+
     /// `barred` says why the character `uid` may not put the suit of its job on or take it off
     /// now, if it may not: the code its request is refused with.
     pub fn bars_suit(&mut self, barred: fn(&World, uid: u32) -> Option<u16>) {
@@ -748,6 +799,29 @@ impl Registrar {
     /// to refuse it, such as the title of a stall.
     pub fn silences(&mut self, silenced: fn(&World, uid: u32) -> Option<Packet>) {
         self.silences.push(silenced);
+    }
+
+    /// The operator can have `festival` held, at once or on its days
+    /// (`server/src/features/festival/`).
+    pub fn festival(&mut self, festival: Festival) {
+        let name = festival.name;
+        let other = self.festivals.iter().any(|other| other.name == name);
+        assert!(!other, "two festivals are called {name}");
+        self.festivals.push(festival);
+    }
+
+    /// `guest` comes up in place of every other champion. Any hit takes one HP off it, and it has
+    /// no loot but what [`Self::drops`] gives [F OpenVSRO, e404152d5].
+    pub fn guest(&mut self, guest: Guest) {
+        self.guests.push(guest);
+    }
+
+    pub(crate) fn guests(&self) -> &[Guest] {
+        &self.guests
+    }
+
+    pub(crate) fn festivals(&self) -> &[Festival] {
+        &self.festivals
     }
 
     /// Who shares what it picks up: `sharers` gives the unique ids of the
@@ -807,9 +881,10 @@ impl Registrar {
 
     /// The guilds, for the modules that are not theirs: `of` gives the number of the guild that
     /// the character `uid` is in, and `known` what others know of the guild with a number, or
-    /// `None` if it is no more. One module says so.
-    pub fn guilds(&mut self, of: GuildOf, known: KnownGuildOf) {
-        let other = self.guilds.replace((of, known));
+    /// `None` if it is no more. `set_post` gives the member with a character id a post in the
+    /// war for a fortress, or 0, and tells the guild. One module says so.
+    pub fn guilds(&mut self, of: GuildOf, known: KnownGuildOf, set_post: SetPost) {
+        let other = self.guilds.replace((of, known, set_post));
         assert!(other.is_none(), "two modules have the guilds");
     }
 
@@ -820,6 +895,14 @@ impl Registrar {
     pub fn structures(&mut self, barred: StructureBar, struck: StructureStruck) {
         let other = self.structures.replace((barred, struck));
         assert!(other.is_none(), "two modules have the structures");
+    }
+
+    /// The war for the fortresses, for whoever dies in it: `in_war` says whether the character
+    /// `uid` is in a fortress while there is war, and `comes_back` where it comes back to from
+    /// its death there. One module says so.
+    pub fn war_dead(&mut self, in_war: InWar, comes_back: WarReturn) {
+        let other = self.war_dead.replace((in_war, comes_back));
+        assert!(other.is_none(), "two modules have the war");
     }
 
     /// The use of the items with the TypeIDs `kind` (0x704C): `may` says whether
@@ -1072,6 +1155,16 @@ impl World {
         }
     }
 
+    /// Tells the module that keeps characters without a client, if there is one, that `uid`
+    /// is one now ([`Registrar::on_hang_up`]). Whether there is one.
+    pub(crate) fn keep(&mut self, uid: u32) -> bool {
+        let hook = self.registrar().hang_up;
+        if let Some(hook) = hook {
+            hook(self, uid);
+        }
+        hook.is_some()
+    }
+
     /// Tells the modules that the character `uid` has to drop what it is at
     /// ([`Registrar::on_interrupt`]).
     pub(crate) fn interrupt(&mut self, uid: u32) {
@@ -1205,6 +1298,13 @@ impl World {
         for hook in &self.registrar().zones {
             hook(self, uid, zone);
         }
+    }
+
+    /// Whether the monsters `ref_id` are guests ([`Registrar::guest`]).
+    pub(crate) fn is_guest(&self, ref_id: u32) -> bool {
+        let registrar = self.registrar();
+        let mut guests = registrar.guests.iter();
+        guests.any(|guest| guest.ref_id == ref_id)
     }
 
     /// What the character `uid` can talk about with the NPC `npc`
@@ -1409,14 +1509,22 @@ impl World {
     /// The number of the guild that the character `uid` is in ([`Registrar::guilds`]). For the
     /// fortresses.
     pub(crate) fn guild_of(&self, uid: u32) -> Option<u32> {
-        let (of, _) = self.registrar().guilds?;
+        let (of, ..) = self.registrar().guilds?;
         of(self, uid)
     }
 
     /// What others know of the guild `number` ([`Registrar::guilds`]). For the fortresses.
     pub(crate) fn known_guild(&self, number: u32) -> Option<KnownGuild<'_>> {
-        let (_, known) = self.registrar().guilds?;
+        let (_, known, _) = self.registrar().guilds?;
         known(self, number)
+    }
+
+    /// The member `character` of the guild `number` has the `post` in the war for a fortress
+    /// from now on, none if 0 ([`Registrar::guilds`]). For the fortresses.
+    pub(crate) fn set_siege_post(&mut self, number: u32, character: u32, post: u8) {
+        if let Some((.., set_post)) = self.registrar().guilds {
+            set_post(self, number, character, post);
+        }
     }
 
     /// Why the character `uid` may not attack `structure`, if it may not
@@ -1431,6 +1539,19 @@ impl World {
         if let Some((_, struck)) = self.registrar().structures {
             struck(self, by, structure, damage);
         }
+    }
+
+    /// Whether the character `uid` is in the war for a fortress ([`Registrar::war_dead`]).
+    pub(crate) fn in_war(&self, uid: u32) -> bool {
+        let war = self.registrar().war_dead;
+        war.is_some_and(|(in_war, _)| in_war(self, uid))
+    }
+
+    /// Where the character `uid` comes back to from a death in the war for a fortress, if it is
+    /// in one ([`Registrar::war_dead`]).
+    pub(crate) fn war_return(&mut self, uid: u32) -> Option<Position> {
+        let (_, comes_back) = self.registrar().war_dead?;
+        self.in_war(uid).then(|| comes_back(self, uid)).flatten()
     }
 
     /// What falls from `monster`, which the character `killer` killed, besides its
@@ -1449,6 +1570,14 @@ impl World {
         let registrar = self.registrar();
         let mut modules = registrar.wants.iter();
         modules.any(|wants| wants(self, uid, ref_id))
+    }
+
+    /// Whether a module says that the character `uid` still has the quest with the code name
+    /// `quest` to do ([`Registrar::quest_to_do`]). For the traders of the special goods.
+    pub(crate) fn has_quest_to_do(&self, uid: u32, quest: &str) -> bool {
+        let registrar = self.registrar();
+        let mut modules = registrar.quests_to_do.iter();
+        modules.any(|to_do| to_do(self, uid, quest))
     }
 
     /// Tells the modules that the character `uid` has `more` of the item `ref_id`

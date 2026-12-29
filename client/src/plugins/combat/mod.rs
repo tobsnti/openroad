@@ -713,9 +713,9 @@ fn queue_damage_popups(
                 }
                 continue;
             }
-            // every other payload-less arm carries no popup (#547), nor does a hit that
-            // brings states alone: a 0 would say that it did nothing [assumed].
-            let value = hit.value().filter(|value| !value.is_states_alone());
+            // every other payload-less arm carries no popup (#547), nor does a hit that took
+            // nothing: the original draws no digit for a 0 [F OpenVSRO, e404152d5].
+            let value = hit.value().filter(|value| value.amount > 0);
             let Some(value) = value else { continue };
             let killing_blow = hit.killing_blow;
             total += value.amount;

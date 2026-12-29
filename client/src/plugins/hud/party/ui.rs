@@ -48,7 +48,8 @@ use crate::plugins::hud::game_window::{self, abs_node, text_line};
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
 use crate::plugins::hud::layout::{section_with, spawn_controls, HudLayouts};
 use crate::plugins::hud::party::model::{
-    effective_setup, member_vitals, mode_keys, roster_rows, we_lead, PartyWindowState, PARTY_ROWS,
+    effective_setup, mastery_icons, member_vitals, mode_keys, roster_rows, we_lead,
+    PartyWindowState, PARTY_ROWS,
 };
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::net::entities::DisplayName;
@@ -731,7 +732,6 @@ pub fn compute_party_views(
     mut views: ResMut<PartyRowViews>,
 ) {
     let char_data = &tables.character_data;
-    let mastery_data = &tables.mastery_data;
     let Some(roster) = roster else {
         views.rows.clear();
         return;
@@ -744,11 +744,6 @@ pub fn compute_party_views(
         .map(|member| {
             member.map(|member| {
                 let row_char = member.model_id.and_then(|id| char_data.get(&(id as i32)));
-                let mastery_icon = |id: Option<u32>| {
-                    id.filter(|id| *id != 0)
-                        .and_then(|id| mastery_data.get(id))
-                        .and_then(|info| info.icon.clone())
-                };
                 let name = member.name.clone().unwrap_or_default();
                 // Smoothing has no nearby reading to prefer yet — the roster is
                 // the only source wired here — so this is the wire's own 10 %
@@ -775,10 +770,7 @@ pub fn compute_party_views(
                         PartyPortraitSource::None => None,
                     },
                     european: row_char.is_some_and(|row| row.code_name().starts_with("CHAR_EU")),
-                    masteries: [
-                        mastery_icon(member.mastery_primary),
-                        mastery_icon(member.mastery_secondary),
-                    ],
+                    masteries: mastery_icons(member, &tables.mastery_data),
                     name,
                 }
             })
