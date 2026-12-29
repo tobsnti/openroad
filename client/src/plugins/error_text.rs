@@ -194,6 +194,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Cannot add the selected item because the exchange window is full.",
     },
     ErrorRow {
+        code: 0x1823,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_DEAL_FAIL_NON_ITEM",
+        fallback: "Trade cannot be carried out because there is no item to be traded.",
+    },
+    ErrorRow {
         code: 0x1826,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_TIMEOUT",
@@ -1602,6 +1608,13 @@ const GUILD: &[ErrorRow] = &[
         fallback: "Max allowed number of union chatting privileges is full.",
     },
     ErrorRow {
+        code: 0x4C4C,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_WAREHOUSE_USE_ING",
+        fallback:
+            "At the moment corresponding guild member is using guild storage, so authority cannot be changed.",
+    },
+    ErrorRow {
         code: GUILD_NICKNAME_NOT_ALLOWED,
         shown: Shown::Both,
         key: "UIIT_MSG_GUILD_ERROR_NAME_GRANT_SPECIAL_LETTER",
@@ -1624,6 +1637,18 @@ const GUILD: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_MSG_GUILD_SOLDIER_ABILITY_SELECT_ERROR",
         fallback: "The ability has already been added. Choose another ability.",
+    },
+    ErrorRow {
+        code: 0x4C56,
+        shown: Shown::Both,
+        key: "UIIT_CTL_GUILD_JOIN_JOB_ERROR",
+        fallback: "Guild registration cannot be proceeded when job item is equipped.",
+    },
+    ErrorRow {
+        code: 0x4C57,
+        shown: Shown::Both,
+        key: "UIIT_CTL_GUILD_CREATE_JOB_ERROR",
+        fallback: "Guild creation cannot be proceeded when job item is equipped.",
     },
     ErrorRow {
         code: 0x4C60,
@@ -2197,10 +2222,40 @@ const ACADEMY: &[ErrorRow] = &[
         fallback: "Forced graduation is possible from level 41.",
     },
     ErrorRow {
+        code: 0x6823,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_JOB_DRESS",
+        fallback: "Registration is not possible during equipment and unequipment of job items.",
+    },
+    ErrorRow {
+        code: 0x6825,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_ALREADY_OPEN",
+        fallback: "Academy has already been established.",
+    },
+    ErrorRow {
+        code: 0x6826,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_NOT_INFORMATION",
+        fallback: "No Academy information has been registered.",
+    },
+    ErrorRow {
         code: 0x6828,
         shown: Shown::Line,
         key: "UIIT_MSG_TC_ERROR_STUDENT_COUNT_OVER",
         fallback: "You have exceeded maximum number of Apprentice.",
+    },
+    ErrorRow {
+        code: 0x6829,
+        shown: Shown::Line,
+        key: "UIIT_STT_TC_BAN_MACHING_ERROR",
+        fallback: "To ban, you must first delete your matching registration.",
+    },
+    ErrorRow {
+        code: 0x682A,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_INVITE_TYPE_DIFFERENT",
+        fallback: "Cannot join due to different recruitment type.",
     },
 ];
 
