@@ -18,7 +18,7 @@ use bevy::ui_widgets::{Activate, Button};
 use crate::assets::resinfo::interface_text::InterfaceTextAsset;
 use crate::assets::FontAssets;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState};
-use crate::plugins::hud::community::page::{spawn_row, spawn_tree, spawn_tree_list};
+use crate::plugins::hud::community::page::{pressed_row, spawn_row, spawn_tree, spawn_tree_list};
 use crate::plugins::hud::community::relations::{RelationsHalf, PAGE_FILE};
 use crate::plugins::hud::community::ui::CommunityPageRoot;
 use crate::plugins::hud::community::war_box::WarBox;
@@ -216,8 +216,7 @@ fn on_hostile_row(
     rows: Query<&HostileRow>,
     mut view: ResMut<HostileView>,
 ) {
-    press.propagate(false);
-    if let Ok(row) = rows.get(press.entity) {
+    if let Some(row) = pressed_row(&mut press, &rows) {
         view.picked = Some(row.0);
     }
 }

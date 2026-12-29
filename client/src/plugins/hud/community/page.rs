@@ -438,6 +438,17 @@ pub(in crate::plugins::hud) fn spawn_row<'a>(
     plate
 }
 
+/// The row that the left button went down on; the other buttons pick none
+/// [F OpenVSRO, e404152d5].
+pub(super) fn pressed_row<'a, Row: Component>(
+    press: &mut On<PointerPress>,
+    rows: &'a Query<&Row>,
+) -> Option<&'a Row> {
+    press.propagate(false);
+    let left = press.button == PointerButton::Primary;
+    rows.get(press.entity).ok().filter(|_| left)
+}
+
 /// The art of one piece of a row's plate.
 pub(super) fn bar_art(piece: &str, selected: bool) -> String {
     let dir = if selected {

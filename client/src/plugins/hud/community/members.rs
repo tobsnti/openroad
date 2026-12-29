@@ -24,7 +24,7 @@ use crate::plugins::hud::community::guild::GuildPane;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState};
 use crate::plugins::hud::community::nickname::{open_nickname_box, NicknameBox};
 use crate::plugins::hud::community::page::{
-    race_mark, spawn_row, spawn_tree, spawn_tree_list, SelectedPlayer,
+    pressed_row, race_mark, spawn_row, spawn_tree, spawn_tree_list, SelectedPlayer,
 };
 use crate::plugins::hud::gold_amount::format_thousands;
 use crate::plugins::hud::layout::{section_with, HudLayouts};
@@ -309,8 +309,7 @@ fn on_member_row(
     rows: Query<&MemberRow>,
     mut view: ResMut<MembersView>,
 ) {
-    press.propagate(false);
-    if let Ok(row) = rows.get(press.entity) {
+    if let Some(row) = pressed_row(&mut press, &rows) {
         view.picked = Some(row.0);
     }
 }

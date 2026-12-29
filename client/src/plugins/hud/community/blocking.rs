@@ -22,8 +22,8 @@ use crate::plugins::hud::chat::blocked::{BlockList, BlockOrder, WhisperBlocks};
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState};
 use crate::plugins::hud::community::name_box::{open_name_box, NameBox};
 use crate::plugins::hud::community::page::{
-    count_text, image, label_static, spawn_row, spawn_tree, spawn_tree_list, text_font, tip,
-    VALUE_COLOR,
+    count_text, image, label_static, pressed_row, spawn_row, spawn_tree, spawn_tree_list,
+    text_font, tip, VALUE_COLOR,
 };
 use crate::plugins::hud::layout::{control, section_with, HudLayouts};
 use crate::plugins::hud::modal_dialog::BoxBuilder;
@@ -287,8 +287,7 @@ fn on_blocked_row(
     rows: Query<&BlockedRow>,
     mut view: ResMut<BlockingView>,
 ) {
-    press.propagate(false);
-    if let Ok(row) = rows.get(press.entity) {
+    if let Some(row) = pressed_row(&mut press, &rows) {
         view.picked = Some(row.0.clone());
     }
 }

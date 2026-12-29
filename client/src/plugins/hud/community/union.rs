@@ -19,7 +19,7 @@ use crate::assets::resinfo::interface_text::InterfaceTextAsset;
 use crate::assets::FontAssets;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState};
 use crate::plugins::hud::community::page::{
-    race_mark, spawn_row, spawn_tree, spawn_tree_list, SelectedPlayer,
+    pressed_row, race_mark, spawn_row, spawn_tree, spawn_tree_list, SelectedPlayer,
 };
 use crate::plugins::hud::community::relations::{RelationsHalf, PAGE_FILE};
 use crate::plugins::hud::community::ui::CommunityPageRoot;
@@ -277,8 +277,7 @@ pub fn update_union_page(
 }
 
 fn on_union_row(mut press: On<PointerPress>, rows: Query<&UnionRow>, mut view: ResMut<UnionView>) {
-    press.propagate(false);
-    if let Ok(row) = rows.get(press.entity) {
+    if let Some(row) = pressed_row(&mut press, &rows) {
         view.picked = Some(row.0);
     }
 }

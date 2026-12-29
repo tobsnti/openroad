@@ -20,8 +20,8 @@ use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::chat::ui::ChatInputBox;
 use crate::plugins::hud::community::name_box::{open_name_box, NameBox};
 use crate::plugins::hud::community::page::{
-    caption, count_text, image, race_mark, spawn_base, spawn_button, spawn_command, spawn_count,
-    spawn_list, spawn_row, text_font, value, SelectedPlayer, HEADER_CAP_RIGHT,
+    caption, count_text, image, pressed_row, race_mark, spawn_base, spawn_button, spawn_command,
+    spawn_count, spawn_list, spawn_row, text_font, value, SelectedPlayer, HEADER_CAP_RIGHT,
     HEADER_CAP_RIGHT_DDJ, LIST_RECT, ROW_WIDTH, VALUE_COLOR,
 };
 use crate::plugins::hud::modal_dialog::{Area, BoxBuilder};
@@ -182,8 +182,7 @@ fn on_friend_row(
     rows: Query<&FriendRow>,
     mut view: ResMut<FriendView>,
 ) {
-    press.propagate(false);
-    if let Ok(row) = rows.get(press.entity) {
+    if let Some(row) = pressed_row(&mut press, &rows) {
         view.picked = Some(row.0);
     }
 }

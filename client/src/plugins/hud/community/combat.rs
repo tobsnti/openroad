@@ -22,7 +22,7 @@ use crate::assets::resinfo::interface_text::InterfaceTextAsset;
 use crate::assets::FontAssets;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState};
 use crate::plugins::hud::community::page::{
-    label_static, spawn_row, spawn_tree, spawn_tree_list, tip, VALUE_COLOR,
+    label_static, pressed_row, spawn_row, spawn_tree, spawn_tree_list, tip, VALUE_COLOR,
 };
 use crate::plugins::hud::community::ui::{tab_art, CommunityPageRoot};
 use crate::plugins::hud::community::war_box::{goal, UNLIMITED};
@@ -258,8 +258,7 @@ pub fn update_combat_page(
 }
 
 fn on_war_row(mut press: On<PointerPress>, rows: Query<&WarRow>, mut view: ResMut<CombatView>) {
-    press.propagate(false);
-    if let Ok(row) = rows.get(press.entity) {
+    if let Some(row) = pressed_row(&mut press, &rows) {
         view.picked = Some(row.0);
     }
 }

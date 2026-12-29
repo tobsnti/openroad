@@ -27,9 +27,9 @@ use crate::plugins::hud::community::letter_guild::{
 use crate::plugins::hud::community::mailbox::{Letters, PickedLetter};
 use crate::plugins::hud::community::model::{CommunityState, LetterGroup, LetterSubWindow};
 use crate::plugins::hud::community::page::{
-    bar, bar_art, caption, count_text, image, race_mark, spawn_base, spawn_command, spawn_count,
-    spawn_list, text_font, value, HEADER_CAP_RIGHT, HEADER_CAP_RIGHT_DDJ, LIST_RECT, ROW_HEIGHT,
-    ROW_PITCH, ROW_WIDTH, VALUE_COLOR,
+    bar, bar_art, caption, count_text, image, pressed_row, race_mark, spawn_base, spawn_command,
+    spawn_count, spawn_list, text_font, value, HEADER_CAP_RIGHT, HEADER_CAP_RIGHT_DDJ, LIST_RECT,
+    ROW_HEIGHT, ROW_PITCH, ROW_WIDTH, VALUE_COLOR,
 };
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::petition::{PendingPetition, Question};
@@ -192,11 +192,7 @@ fn on_letter_row_press(
     mut picked: ResMut<PickedLetter>,
     out: NetOut,
 ) {
-    press.propagate(false);
-    if press.button != PointerButton::Primary {
-        return;
-    }
-    let Ok(row) = rows.get(press.entity) else {
+    let Some(row) = pressed_row(&mut press, &rows) else {
         return;
     };
     picked.0 = Some(row.0);
