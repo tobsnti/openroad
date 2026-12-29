@@ -299,7 +299,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
-| `0x7005` | LogoutRequest | C→S | wired |  |
+| `0x7005` | LogoutRequest | C→S | wired | Refused with `0x0801` in a fight as a murderer, in a cape or in the suit of a job, and with `0x0802` while a return scroll works. Who loses its connection in the game stands there for 5 beats, for 20 in such a fight as a murderer or in a suit, and for 60 with trade goods [F OpenVSRO, e404152d5]. |
 | `0xB005` | LogoutResponse | S→C | wired |  |
 | `0x7006` | LogoutCancelRequest | C→S | wired |  |
 | `0xB006` | LogoutCancelResponse | S→C | wired |  |
