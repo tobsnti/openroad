@@ -11,7 +11,6 @@
 //! `13,61,451,320`, which `community/ui.rs` spawns.
 
 use bevy::ecs::system::SystemParam;
-use bevy::picking::events::PointerScroll;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::LineHeight;
@@ -26,8 +25,8 @@ use crate::plugins::hud::layout::{
     art_of, control, control_rect, section_with, spawn_controls, Art, LayoutEntities,
 };
 use crate::plugins::hud::modal_dialog::Area;
-use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::scroll_bar::{spawn_scroll_list, turn_wheel, Lists};
+use crate::plugins::hud::scale::text_px;
+use crate::plugins::hud::scroll_bar::spawn_scroll_list;
 use crate::plugins::net::entities::{DisplayName, NetworkId, RemoteEntity};
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
@@ -74,13 +73,8 @@ pub(super) const HEADER_CAP_RIGHT_DDJ: &str = "media://interface/guild/gil_shape
 pub(in crate::plugins::hud) const ROW_PITCH: f32 = 23.0;
 pub(super) const ROW_HEIGHT: f32 = 24.0;
 
-/// The wheel moves what is in a box, one row for each notch.
-pub(super) fn scroll_by_wheel(mut wheel: On<PointerScroll>, mut boxes: Lists) {
-    turn_wheel(&mut wheel, &mut boxes, ROW_PITCH * hud_scale());
-}
-
 /// The race mark both slot prototypes name, **16x16**.
-pub(super) const RACE_MARK_DDJ: &str = "media://interface/ifcommon/com_kindred_china16.ddj";
+const RACE_MARK_DDJ: &str = "media://interface/ifcommon/com_kindred_china16.ddj";
 const EUROPE_MARK_DDJ: &str = "media://interface/ifcommon/com_kindred_europe16.ddj";
 
 /// Whether a character is of the European race, by its row in the reference data
@@ -379,8 +373,23 @@ pub(in crate::plugins::hud) fn spawn_list<'a>(
     spawn_scroll_list(page, asset_server, place, bar, ROW_PITCH, s)
 }
 
-/// [`spawn_list`] in the place that the scroll manager `name` has in a tree, whose controls are on
-/// `parent`. The answer says also how wide the rows are.
+/// [`spawn_list`] on a node that stands already. The answer says also how wide the rows are.
+pub(super) fn spawn_list_on(
+    commands: &mut Commands,
+    asset_server: &AssetServer,
+    place: Area,
+    parent: Entity,
+    s: f32,
+) -> (Entity, f32) {
+    let mut list = Entity::PLACEHOLDER;
+    commands.entity(parent).with_children(|parent| {
+        list = spawn_list(parent, asset_server, place, s).id();
+    });
+    (list, place.2 - SCROLL_BAR_WIDTH)
+}
+
+/// [`spawn_list_on`] in the place that the scroll manager `name` has in a tree, whose controls are
+/// on `parent`.
 pub(in crate::plugins::hud) fn spawn_tree_list(
     commands: &mut Commands,
     asset_server: &AssetServer,
@@ -390,11 +399,7 @@ pub(in crate::plugins::hud) fn spawn_tree_list(
 ) -> Option<(Entity, f32)> {
     let manager = section_with(tree, name).and_then(|section| control(section, name))?;
     let place = control_rect(manager);
-    let mut list = Entity::PLACEHOLDER;
-    commands.entity(parent).with_children(|parent| {
-        list = spawn_list(parent, asset_server, place, s).id();
-    });
-    Some((list, place.2 - SCROLL_BAR_WIDTH))
+    Some(spawn_list_on(commands, asset_server, place, parent, s))
 }
 
 /// Row number `row` of a list that is `width` wide; `picked` lights its plate.

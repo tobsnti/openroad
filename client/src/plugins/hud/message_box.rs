@@ -34,7 +34,7 @@ pub const MESSAGE_BOX_FILE: &str = "media://resinfo/ifmessagebox.txt";
 pub struct MessageBoxes<'w, 's> {
     pub commands: Commands<'w, 's>,
     pub tables: Res<'w, Tables>,
-    asset_server: Res<'w, AssetServer>,
+    pub asset_server: Res<'w, AssetServer>,
     fonts: Res<'w, FontAssets>,
     cameras: Query<'w, 's, Entity, With<Camera2d>>,
     resinfo: WindowResinfo<'w, 's>,

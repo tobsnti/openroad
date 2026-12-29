@@ -9,16 +9,15 @@
 //! and with none it writes an ordinary letter. Reading or deleting a letter takes
 //! the list away, and so does leaving the page [F OpenVSRO, e404152d5].
 //!
-//! **Three stated deviations (ADR 0009).** "Select" ticks everybody, and nobody
-//! once everybody is ticked; the original alternates whatever the ticks are. The
-//! list scrolls by the mouse wheel and draws no scroll bar. And there is no union
-//! yet, to whose masters the original writes in the same way.
+//! **Two stated deviations (ADR 0009).** "Select" ticks everybody, and nobody
+//! once everybody is ticked; the original alternates whatever the ticks are. And
+//! there is no union yet, to whose masters the original writes in the same way.
 
 use std::collections::BTreeSet;
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::{InteractionDisabled, Overflow, ScrollPosition};
+use bevy::ui::{InteractionDisabled, ScrollPosition};
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::guild::GuildMember;
@@ -27,8 +26,8 @@ use crate::assets::resinfo::interface_text::InterfaceTextAsset;
 use crate::assets::FontAssets;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState, Receivers};
 use crate::plugins::hud::community::page::{
-    caption, image, race_mark, scroll_by_wheel, spawn_list_plate, spawn_row, text_font, value,
-    LIST_RECT, VALUE_COLOR,
+    caption, image, race_mark, spawn_list_on, spawn_list_plate, spawn_row, text_font, value,
+    ROW_WIDTH, VALUE_COLOR,
 };
 use crate::plugins::hud::layout::{
     control, control_rect, section_with, spawn_controls, HudLayouts,
@@ -152,16 +151,9 @@ pub fn build_guild_letter(
         let text = caption(text, &text_font(&fonts, s), VALUE_COLOR, s);
         commands.entity(head).with_child(text);
     }
-    commands
-        .entity(parts[ROWS])
-        .insert((
-            GuildLetterRows,
-            ScrollPosition::default(),
-            Pickable::default(),
-        ))
-        .observe(scroll_by_wheel)
-        .entry::<Node>()
-        .and_modify(|mut node| node.overflow = Overflow::scroll_y());
+    let rows = control(list, ROWS).map(control_rect).unwrap_or_default();
+    let (rows, _) = spawn_list_on(&mut commands, &asset_server, rows, host, s);
+    commands.entity(rows).insert(GuildLetterRows);
 }
 
 /// "Guild msg" — brings the list up, or takes the ticks off it.
@@ -255,7 +247,7 @@ pub fn update_guild_letter(
             true => TICK_ON_DDJ,
             false => TICK_OFF_DDJ,
         };
-        let list = (rows, LIST_RECT.2);
+        let list = (rows, ROW_WIDTH);
         spawn_row(&mut commands, &asset_server, list, row, false, s).with_children(|row| {
             let image = |rect, path: &str| image(&asset_server, rect, s, path.to_string());
             row.spawn(image((tick_x, tick_y, TICK_SIZE, TICK_SIZE), tick))

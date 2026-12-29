@@ -8,13 +8,12 @@
 //! a row picks the member that "Withdraw" is about. A button is locked for as long as
 //! the player may not do what it does [F OpenVSRO, e404152d5].
 //!
-//! **Two stated deviations (ADR 0009).** The list scrolls by the mouse wheel and draws
-//! no scroll bar. And "Position allocating" stays locked, since the server does not
-//! answer it yet.
+//! **Stated deviation (ADR 0009).** "Position allocating" stays locked, since the server
+//! does not answer it yet.
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::{InteractionDisabled, Overflow, ScrollPosition};
+use bevy::ui::{InteractionDisabled, ScrollPosition};
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::guild::GuildMember;
@@ -25,10 +24,10 @@ use crate::plugins::hud::community::guild::GuildPane;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState};
 use crate::plugins::hud::community::nickname::{open_nickname_box, NicknameBox};
 use crate::plugins::hud::community::page::{
-    race_mark, scroll_by_wheel, spawn_row, spawn_tree, SelectedPlayer,
+    race_mark, spawn_row, spawn_tree, spawn_tree_list, SelectedPlayer,
 };
 use crate::plugins::hud::gold_amount::format_thousands;
-use crate::plugins::hud::layout::{control, control_rect, section_with, HudLayouts};
+use crate::plugins::hud::layout::{section_with, HudLayouts};
 use crate::plugins::hud::modal_dialog::BoxBuilder;
 use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
@@ -256,22 +255,14 @@ pub fn update_guild_members(
         }
     }
 
-    let (Some(list), Some(rect)) = (
-        parts.by_name.get(LIST),
-        section_with(page_tree, LIST).and_then(|section| control(section, LIST)),
-    ) else {
+    let list = spawn_tree_list(&mut commands, &asset_server, (page_tree, LIST), host, s);
+    let Some((list, width)) = list else {
         return;
     };
-    commands
-        .entity(*list)
-        .insert((MembersList, scrolled, Pickable::default()))
-        .observe(scroll_by_wheel)
-        .entry::<Node>()
-        .and_modify(|mut node| node.overflow = Overflow::scroll_y());
-    let (.., width, _) = control_rect(rect);
+    commands.entity(list).insert((MembersList, scrolled));
     for (row, member) in view.members(&roster).into_iter().enumerate() {
         let picked = view.picked == Some(member.member_id);
-        let row = spawn_row(&mut commands, &asset_server, (*list, width), row, picked, s)
+        let row = spawn_row(&mut commands, &asset_server, (list, width), row, picked, s)
             .insert(MemberRow(member.member_id))
             .observe(on_member_row)
             .id();

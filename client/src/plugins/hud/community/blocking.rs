@@ -176,8 +176,7 @@ pub fn update_blocking_page(
     let controls = sections
         .iter()
         .flatten()
-        .flat_map(|section| &section.structs)
-        .filter(|control| control.name != LIST);
+        .flat_map(|section| &section.structs);
     let (plates, controls): (Vec<_>, Vec<_>) =
         controls.partition(|control| control.name.contains(ROW_PLATE));
     let parts = spawn_tree(

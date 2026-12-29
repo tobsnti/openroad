@@ -27,6 +27,7 @@
 
 use bevy::input_focus::tab_navigation::{TabGroup, TabIndex};
 use bevy::input_focus::{AutoFocus, FocusCause, InputFocus};
+use bevy::picking::events::PointerScroll;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::{EditableText, TextCursorStyle};
@@ -42,13 +43,14 @@ use crate::plugins::hud::community::letter_guild::GuildLetter;
 use crate::plugins::hud::community::model::{
     CommunityPage, CommunityState, LetterSubWindow, Receivers,
 };
-use crate::plugins::hud::community::page::{caption, label_static, scroll_by_wheel, text_font};
+use crate::plugins::hud::community::page::{caption, label_static, text_font, ROW_PITCH};
 use crate::plugins::hud::focus::{EnterConsumed, FocusKeys, HudWindow};
 use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare, tiles, BLACKSQUARE_PIECE};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{spawn_modal_frame, MODAL_SCRIM};
 use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::hud::scroll_bar::{turn_wheel, Lists};
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::textdata::Tables;
@@ -348,6 +350,11 @@ fn field_node(rect: (f32, f32, f32, f32), s: f32) -> Node {
         padding: UiRect::all(Val::Px(2.0 * s)),
         ..abs_node(rect, s)
     }
+}
+
+/// A notch of the wheel moves a long letter by one row of a list.
+fn scroll_by_wheel(mut wheel: On<PointerScroll>, mut boxes: Lists) {
+    turn_wheel(&mut wheel, &mut boxes, ROW_PITCH * hud_scale());
 }
 
 /// The text of the read window.
