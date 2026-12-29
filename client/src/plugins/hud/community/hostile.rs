@@ -9,25 +9,20 @@
 //! A press on a row picks the war that the left box and "Request to end the war" are about.
 //! No packet says who leads the other guild and how many it has, nor its level
 //! [F OpenVSRO, e404152d5].
-//!
-//! **Stated deviation (ADR 0009).** The list scrolls by the mouse wheel and draws no scroll
-//! bar.
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::{InteractionDisabled, Overflow, ScrollPosition};
+use bevy::ui::{InteractionDisabled, ScrollPosition};
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::InterfaceTextAsset;
 use crate::assets::FontAssets;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState};
-use crate::plugins::hud::community::page::{scroll_by_wheel, spawn_row, spawn_tree};
+use crate::plugins::hud::community::page::{pressed_row, spawn_row, spawn_tree, spawn_tree_list};
 use crate::plugins::hud::community::relations::{RelationsHalf, PAGE_FILE};
 use crate::plugins::hud::community::ui::CommunityPageRoot;
 use crate::plugins::hud::community::war_box::WarBox;
-use crate::plugins::hud::layout::{
-    control, control_rect, section_with, spawn_controls, HudLayouts,
-};
+use crate::plugins::hud::layout::{spawn_controls, HudLayouts};
 use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::hud_scale;
@@ -184,26 +179,18 @@ pub fn update_hostile_guilds(
         }
     }
 
-    let (Some(list), Some(rect)) = (
-        parts.by_name.get(LIST),
-        section_with(tree, LIST).and_then(|section| control(section, LIST)),
-    ) else {
+    let list = spawn_tree_list(&mut commands, &asset_server, (tree, LIST), place, s);
+    let Some((list, width)) = list else {
         return;
     };
-    commands
-        .entity(*list)
-        .insert((HostileList, scrolled, Pickable::default()))
-        .observe(scroll_by_wheel)
-        .entry::<Node>()
-        .and_modify(|mut node| node.overflow = Overflow::scroll_y());
-    let (.., width, _) = control_rect(rect);
+    commands.entity(list).insert((HostileList, scrolled));
     let mut wars: Vec<_> = roster.wars.iter().collect();
     if view.by_name {
         wars.sort_by(|(_, one), (_, other)| one.enemy.cmp(&other.enemy));
     }
     for (row, (war_id, war)) in wars.into_iter().enumerate() {
         let picked = view.picked == Some(*war_id);
-        let row = spawn_row(&mut commands, &asset_server, (*list, width), row, picked, s)
+        let row = spawn_row(&mut commands, &asset_server, (list, width), row, picked, s)
             .insert(HostileRow(*war_id))
             .observe(on_hostile_row)
             .id();
@@ -229,8 +216,7 @@ fn on_hostile_row(
     rows: Query<&HostileRow>,
     mut view: ResMut<HostileView>,
 ) {
-    press.propagate(false);
-    if let Ok(row) = rows.get(press.entity) {
+    if let Some(row) = pressed_row(&mut press, &rows) {
         view.picked = Some(row.0);
     }
 }
