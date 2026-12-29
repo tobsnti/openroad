@@ -1236,7 +1236,8 @@ fn drive_character_animation(
         let stun_idx = resource.find_animation(group, ANIM_TYPE_STUN);
         let sit_entries: Vec<(u32, usize)> = sit::CLIPS
             .iter()
-            .filter_map(|&typ| Some((typ, resource.find_animation(group, typ)?)))
+            .flat_map(|act| act.anim_types())
+            .filter_map(|typ| Some((typ, resource.find_animation(group, typ)?)))
             .collect();
         if attack_entries
             .iter()
