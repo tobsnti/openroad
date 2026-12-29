@@ -154,8 +154,8 @@ const EFFECT_COLUMNS: usize = 6;
 const EFFECTS_LEFT: f32 = 32.0;
 const EFFECTS_TOP: f32 = 39.0;
 /// An icon is 12 px in a cell of 15 [F OpenVSRO, e404152d5: CIFQuickPartySlot::ShowBuffs].
-/// The row of ailments starts 2 px under the row of buffs, or at the top when there
-/// are no buffs [F OpenVSRO, e404152d5: CIFBuffViewer::ArrangeBuffSlots].
+/// The row of ailments starts 2 px under the row of buffs, and 2 px under the top when
+/// there are no buffs [F OpenVSRO, e404152d5: CIFBuffViewer::ArrangeBuffSlots].
 const EFFECT_ICON: f32 = 12.0;
 const EFFECT_CELL: f32 = 15.0;
 const EFFECT_ROW_GAP: f32 = 2.0;
@@ -320,17 +320,18 @@ fn spawn_slot_children(
     row: usize,
     s: f32,
 ) {
-    let img = |rect: (f32, f32, f32, f32), path: String| {
+    let picture = |rect: (f32, f32, f32, f32), image: Handle<Image>| {
         (
             abs_node(rect, s),
             ImageNode {
-                image: asset_server.load(path),
+                image,
                 image_mode: NodeImageMode::Stretch,
                 ..default()
             },
             Pickable::IGNORE,
         )
     };
+    let img = |rect, path: String| picture(rect, asset_server.load(path));
 
     // The buff viewer is the first control of the file.
     slot.spawn((
@@ -357,13 +358,8 @@ fn spawn_slot_children(
     for (index, rect) in Q_MASTERIES.into_iter().enumerate() {
         slot.spawn((
             QuickMastery(row, index),
-            abs_node(rect, s),
-            ImageNode {
-                image_mode: NodeImageMode::Stretch,
-                ..default()
-            },
+            picture(rect, default()),
             Visibility::Hidden,
-            Pickable::IGNORE,
         ));
     }
     slot.spawn((
@@ -460,9 +456,10 @@ pub fn cleanup_quick_party_board(
 
 /// Resolve the roster into one view per slot.
 ///
-/// The board shows exactly what vanilla's slot template declares: portrait,
-/// status tint, race mark, crown, name, the two bars and the buff viewer. It
-/// carries **no level and no guild** — there is no control for either in the
+/// The board shows what vanilla's slot template declares: portrait, status
+/// tint, race mark, crown, name, the two bars and the buff viewer. The marks of
+/// the masteries are the one thing that its code adds. The board carries **no
+/// level and no guild** — there is no control for either in the
 /// 11-block template, and at 122x40 with the name row 12 px tall there is
 /// nowhere to put them that does not cover something. The roster page (P) is
 /// where those live.
@@ -1299,7 +1296,7 @@ mod tests {
         assert_eq!(shown(None), [Visibility::Hidden; 2]);
     }
 
-    /// The ailments stand 2 px under the buffs, and in the first row when there are none.
+    /// The ailments stand 2 px under the row of the buffs, or under the top without buffs.
     #[test]
     fn the_ailments_stand_under_the_buffs() {
         let (mut app, [viewer, _]) = painter_app();
@@ -1343,7 +1340,7 @@ mod tests {
         app.update();
         let server = app.world().resource::<AssetServer>();
         let buff: Handle<Image> = server.load("media://icon/skill/buff.ddj");
-        let burn: Handle<Image> = server.load(Ailment::Burn.icon_path());
+        let burn: Handle<Image> = server.load(ailment_icon(Ailment::Burn));
         assert_eq!(arts(&app, under_anna), [buff.clone(), burn]);
         assert!(arts(&app, under_bert).is_empty());
 
