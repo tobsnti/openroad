@@ -190,7 +190,7 @@ dispatcher.
 | `0x3201` | AmmoLeft | S→C | wired | `u16`: how many arrows or bolts are left in the other hand, after each shot [F OpenVSRO, e404152d5] |
 | `0x30BF` | EntityStateUpdate | S→C | wired |  |
 | `0x3054` | EntityLevelUp | S→C | wired |  |
-| `0x300C` | NoticeUpdate | S→C | wired | `u16` code, then `[F OpenVSRO, e404152d5]`: `0x0C05` `u32` ref id, a unique monster appeared (captured); `0x0C06` `u32` ref id and a name, who killed it; `0x0C14` `u8` minutes until the Roc goes berserk (0 now, 0xFF once more); `0x0C15` `u8` minutes until it leaves; `0x0C16` the key of a text; `0x0C17` `u8` shrine, `u8` minutes until it closes; `0x0C18` `u8` shrine, `u8` side it opens for, and for the first two shrines `u8` month, day, hour and minute twice, since when it counts for the side and when it opens (the third is captured); `0x0C19` `u8` shrine, `u8` side, without a word; `0x0C1A` `u8` minutes until the copy of a world ends; `0x0C1B` `u16` world that the leader of the party chose; `0x0C1C` `u8` place (1 toast, 2 system messages) and the key of a text. Any other code comes alone and is told in the original's words. Our server sends `0x0C01`, a thief may not bring its transport into a town, `0x0C04`, who rides does not walk into a dungeon, `0x0C05`, `0x0C06` and `0x0C1A` |
+| `0x300C` | NoticeUpdate | S→C | wired | `u16` code, then `[F OpenVSRO, e404152d5]`: `0x0C05` `u32` ref id, a unique monster appeared (captured); `0x0C06` `u32` ref id and a name, who killed it; `0x0C14` `u8` minutes until the Roc goes berserk (0 now, 0xFF once more); `0x0C15` `u8` minutes until it leaves; `0x0C16` the key of a text; `0x0C17` `u8` shrine, `u8` minutes until it closes; `0x0C18` `u8` shrine, `u8` side it opens for, and for the first two shrines `u8` month, day, hour and minute twice, since when it counts for the side and when it opens (the third is captured); `0x0C19` `u8` shrine, `u8` side, without a word; `0x0C1A` `u8` minutes until the copy of a world ends; `0x0C1B` `u16` world that the leader of the party chose; `0x0C1C` `u8` place (1 toast, 2 system messages) and the key of a text. Any other code comes alone and is told in the original's words. Our server sends `0x0C01`, a thief may not bring its transport into a town, `0x0C04`, who rides does not walk into a dungeon, `0x0C05`, `0x0C06` and `0x0C1A`, and to everybody `0x0C08`, a period of the sale of the special goods begins, `0x0C09`, 30 minutes later the goods are on sale, and `0x0C0A`, the sale is over |
 | `0x3011` | CharacterDied | S→C | wired | 1-byte kind of the death, 1 = by a foe of its job, 2 = in free battle, 3 = by another character, 4 = by a monster [F OpenVSRO, e404152d5] |
 | `0x30D1` | FalconStrike | S→C | wired | the falcon of an archer strikes: `{u32 buff, u32 target, u16 damage}`, 0x8000 if the target dies [F OpenVSRO, e404152d5] |
 | `0x30D2` | StateBoard | S→C | wired | the abnormal states the local character has: a `u32` mask with the bits of `0x3057`, then per set bit how long the state lasts (`u32`) and how much of that is over (`u16`), in tenths of a second, and its strength (`u16`) `[F OpenVSRO, e404152d5]`; all 11 captured frames are the empty board, before a teleport and after a death |
@@ -284,6 +284,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 | `0xB0BE` | LinkAdd | S→C | wired | the caster's end of a link, told to it alone: skill, instance id, the partner and its name; from OpenVSRO, no capture |
 | `0xB0BC` | SkillEvent | S→C | wired | after `1` the part an entity takes of the hits on another: skill, `0x80` if it dies, entity, then a u24 for each hit; any other kind is kept whole; from OpenVSRO, no capture |
 | `0x3206` | BuffRemainTime | S→C | wired | `u8` sub-type: 0 = the player's own character, 8 = a named entity ([U], no body seen); any other sub-type, and any body that does not end where its fields do, is kept whole |
+| `0x320C` | WaitUpdate | S→C | experimental | how many seconds the character still has to wait (`i32`, at the end). The first byte says for what: 2 = a penalty, whose number follows (`u8`), 7 = the next special trade, 12 = the next visit to the worlds of a group, whose number follows (`u32`). No capture [F OpenVSRO, e404152d5] |
 | `0x325F` | ItemParamStarted | S→C | wired | an item's parameter starts: `u32` unique id of the character (the client does nothing with it), `u32` item behind it, `u32` code (four characters: `urep` EXP, `ursp` and `ures` SP-EXP), `u32` value in percent, `i32` seconds left. The server sends it with the use of the item and again at the login and after a teleport; the client shows a sign for the item if its `Param4` is 1 and the seconds are above 0. No capture [F OpenVSRO, e404152d5] |
 | `0x3261` | ItemParamEnded | S→C | wired | an item's parameter is over: `u32` unique id, `u32` item, `u32` code. The client takes the sign off for `urep` and `ursp`. No capture [F OpenVSRO, e404152d5] |
 
@@ -299,7 +300,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
-| `0x7005` | LogoutRequest | C→S | wired |  |
+| `0x7005` | LogoutRequest | C→S | wired | Refused with `0x0801` in a fight as a murderer, in a cape or in the suit of a job, and with `0x0802` while a return scroll works. Who loses its connection in the game stands there for 5 beats, for 20 in such a fight as a murderer or in a suit, and for 60 with trade goods [F OpenVSRO, e404152d5]. |
 | `0xB005` | LogoutResponse | S→C | wired |  |
 | `0x7006` | LogoutCancelRequest | C→S | wired |  |
 | `0xB006` | LogoutCancelResponse | S→C | wired |  |
@@ -309,7 +310,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
-| `0x7025` | ChatRequest | C→S | wired | channel and a running index; a whisper (type 2) names its receiver before the text. Types 1 and 3 are the same request: the account says which of them the answer and the line are, 3 for a game master's [F OpenVSRO, e404152d5] [V capture, peer vSRO: 3 of 3] |
+| `0x7025` | ChatRequest | C→S | wired | channel and a running index; a whisper (type 2) names its receiver before the text. Types 1 and 3 are the same request: the account says which of them the answer and the line are, 3 for a game master's [F OpenVSRO, e404152d5] [V capture, peer vSRO: 3 of 3]. A line to the union (type 11) starts with `-<guild>): `, written by the client of the speaker [F OpenVSRO, e404152d5] |
 | `0xB025` | ChatResponse | S→C | wired | the refusals [F OpenVSRO, e404152d5]: 3 no character of that very name is in the game, `0x2007` an empty whisper, `0x2008` a notice (type 7) of who is no game master, 5 no stall, `0x200A` no party, `0x200B` no guild, `0x200C` the guild is in no union, `0x200D` silenced (`0x302D`), `0x200E` no right to talk to the union |
 | `0x3026` | ChatUpdate | S→C | wired |  |
 | `0x302D` | ChatRestriction | S→C | wired | `{10}` in place of the `0xB025` for the fourth line within 4 s or the sixth within 10 s in the local channel; nothing more is heard there for these 10 s [F OpenVSRO, e404152d5]. In no capture |
@@ -321,7 +322,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
 | `0x7034` | InventoryOperationRequest | C→S | wired | sub-ops 36 and 35 put a costume on and take it off, both `{u8 from, u8 to}`: 36 from the bag to an avatar slot, 0 to 4, and 35 back, where the server picks the slot of the bag itself `[F OpenVSRO, e404152d5]`; no capture of either |
-| `0xB034` | InventoryOperationResponse | S→C | wired | for sub-ops 35 and 36 `{u8 1, u8 op, u8 from, u8 to, u16 0, u8 count}` and `count` more moves `{u8 op, u8 from, u8 to, u16 0}`: a dress takes along what is attached to it `[F OpenVSRO, e404152d5]`; no capture |
+| `0xB034` | InventoryOperationResponse | S→C | wired | for sub-ops 35 and 36 `{u8 1, u8 op, u8 from, u8 to, u16 0, u8 count}` and `count` more moves `{u8 op, u8 from, u8 to, u16 0}`: a dress takes along what is attached to it `[F OpenVSRO, e404152d5]`; no capture. A buy into a transport (op 19) or a sale out of it that is refused is `{u8 2, u16 code}`: 0x18B0 comes first if the trader wants a quest that is not done, for any goods; for the goods 3-3-8-2, bought, 0x18AF follows while no sale is on, and 0x18D1 for ten minutes from the end of the talk in which such goods were bought, all after 0x184E and before 0x1865 `[F OpenVSRO, e404152d5]`; no capture |
 | `0x3036` | PlayerPickupAnimation | S→C | wired |  |
 | `0x3038` | EntityEquip | S→C | wired | 9 or **10** bytes: the last one is the item's enhancement (+N), and the original reads it only when `ref_id` is TypeID 3.1.x. A swap sends this alone, for the item put on: between two equips into slot 1 (22:15:10 and 22:15:25) is no `0x3039` `[V capture, peer vSRO]`. 24 captured frames carry 0, 1, 2, 3 and 5; 13 of them could be checked against an inventory or spawn record, and all 13 agree `[V capture, peer vSRO]` |
 | `0x3039` | EntityUnequip | S→C | wired | `{u32 uid, u8 slot, u32 ref_id}`. For a costume the slot here and in `0x3038` is that of the avatar, 0 to 4 `[F OpenVSRO, e404152d5]` |
@@ -339,7 +340,7 @@ Landed with `feat/ui-windows` (PR #81): NPC dialog, teleporter, storage, repair.
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
 | `0x7046` | TalkRequest | C→S | wired |  |
-| `0xB046` | TalkResponse | S→C | wired | `01` + the talk option (+1 byte for option 0x0C only), `02` + u16 code, anything else alone; the dialog is not in it |
+| `0xB046` | TalkResponse | S→C | wired | `01` + the talk option (+1 byte for option 0x0C only: 1 while the special goods 3-3-8-2 are on sale, else 0 `[F OpenVSRO, e404152d5]`), `02` + u16 code, anything else alone; the dialog is not in it |
 | `0x704B` | CloseTalkRequest | C→S | wired |  |
 | `0xB04B` | CloseTalkResponse | S→C | wired |  |
 | `0x705A` | TeleportRequest | C→S | wired |  |
@@ -469,6 +470,9 @@ CRT's `_localtime32_s`.
 | `0xB103` | GuildMasterTransferAck | S→C | wired | shared ack form; carries no successor id |
 | `0xB256` | GuildNicknameAck | S→C | wired | on success the guild, the member and the nickname |
 | `0x3256` | GuildNicknameUpdate | S→C | wired | `u32 guild_id`, the member's name, the nickname; the guild hears it and who sees the member |
+| `0x3257` | CrestUpdate | S→C | wired | the crest of a guild (kind 1: number, name, revision) or a union (kind 2: number, `u8` count, the names of its guilds, revision) has changed; revision 0 is no crest. **Kinds 3 and 4 are ours**: number and the picture, 256 places in the palette of Windows, which the original gets by FTP; its client passes over them |
+| `0x7259` | GuildMercenaryAbilityRequest | C→S | wired | `{u32 npc, u8 ability}`. The master gives all mercenaries of the guild one ability more, of two at most: 1 defence, 2 attack, 4 hit and parry, 8 HP; 0 takes all away `[V original builder]` |
+| `0xB259` | GuildMercenaryAbilityAck | S→C | wired | on success a `u8` of bits that come on top, 0 for none any more `[V original handler]`. The original's server sends it only to refuse; what the mercenaries have now stands in a `0x38F5` for the whole guild `[F OpenVSRO, e404152d5]` |
 | `0xB105` | GuildElectionStartAck | S→C | wired | shared ack form; `0x4C33` = "not vote time" |
 | `0xB106` | GuildElectionRoster | S→C | experimental | `u32 election_id`, `u32` milliseconds left, then per candidate `u32 member_id`, `u8 votes` |
 | `0xB107` | GuildElectionVoteAck | S→C | wired | shared ack form (error category `0x15`); only a refusal is sent |
@@ -635,9 +639,9 @@ has `0x30CA` for its companions. Only its own client is sent the three:
 ## Quests
 
 Only the two rows of the marks are **capture-verified**. The talk (`0x30D4`), the notice
-(`0x30EC`), the reward (`0x3514`, `0x7515`, `0xB515`) and the giving up (`0x70D9`, `0xB0D9`) are
-as the original client reads and builds them [F OpenVSRO, e404152d5]; no frame of them is
-captured. `0x30D0`, `0x30D2`, `0x30D3`
+(`0x30EC`), the reward (`0x3514`, `0x7515`, `0xB515`), the giving up (`0x70D9`, `0xB0D9`) and the
+gathering (`0x30DA`, `0x70DB`, `0xB0DB`) are as the original client reads and builds them
+[F OpenVSRO, e404152d5]; no frame of them is captured. `0x30D0`, `0x30D2`, `0x30D3`
 and `0x30DF` are not quest opcodes at all.
 
 | opcode | type | dir | status | notes |
@@ -653,6 +657,9 @@ and `0x30DF` are not quest opcodes at all.
 | `0xB515` | QuestRewardResponse | S→C | wired | `01`, or `02` and a `u8`: 1 for a quest there is not, 2 for a wrong number of items, the only one the original client shows |
 | `0x70D9` | QuestAbandonRequest | C→S | wired | the player gives up a quest it has taken: `u32` quest |
 | `0xB0D9` | QuestAbandonResponse | S→C | wired | `01` and the `u32` quest, which leaves the journal with the `0x30D5` of kind 4 behind it; or `02` and a `u8`: 5 while the character talks to an NPC. The original client has a text for 4, too: this quest cannot be given up |
+| `0x30DA` | QuestGatheringBegin | S→C | wired | the character gathers something for a quest: `u32` quest, `u8` seconds for the gauge `[F OpenVSRO, e404152d5]` |
+| `0x70DB` | QuestGatheringCancelRequest | C→S | wired | the button of that gauge: `u32` quest |
+| `0xB0DB` | QuestGatheringCancelResponse | S→C | wired | `01` and the `u32` quest: it is off; or `02` and a `u8`: 1 for a quest there is not, 2 for one that does not run |
 
 ## Player stall / private shop
 
@@ -725,7 +732,7 @@ and one of `0x70E2`, and the first form of `0x34D5`. The codes are in `job_error
 | `0xB0E6` | JobHistoryResponse | S→C | wired | `01`, then `u8` level and `u32` experience of the trader, the thief and the hunter `[I]` for the order; or `02`, `u16` code, captured twice (`020300`) |
 | `0x30E6` | JobProgressUpdate | S→C | wired | `u8` job, `u8` level, `u32` experience of the player in it, to that player alone |
 | `0x30E8` | TradeStageUpdate | S→C | wired | `u8`: how much the goods on the player's transport count, 0 to 5 stars, to that player alone |
-| `0x34D5` | SafeTradeUpdate | S→C | wired | `00`, `u8` why: `40` there is none, `41` no more today; or `01`, `u8` why: `50` it begins, `51` it goes on, `u8` how many today, `u8` how many a day. To a trader alone, also as it enters the game, which is captured 92 times, all `0040` `[V capture, peer vSRO]` |
+| `0x34D5` | SafeTradeUpdate | S→C | wired | `00`, `u8` why: `40` there is none, `41` no more today; or `01`, `u8` why: `50` it begins, `51` it goes on, `u8` how many today, `u8` how many a day. To a trader alone, also as it enters the game, which is captured 92 times, all `0040` `[V capture, peer vSRO]`. With special goods on its transport it has none: `40` as its talk ends, and as it picks some up `[F OpenVSRO, e404152d5]` |
 
 ## Trade between the towns
 

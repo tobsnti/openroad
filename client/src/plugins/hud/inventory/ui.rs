@@ -23,6 +23,8 @@
 //! reaches entities hovered mid-drag and never the press target, which made
 //! short drags silently do nothing.
 
+use std::collections::HashMap;
+
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
@@ -63,6 +65,7 @@ use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::inventory::{wear, Inventory, Wear, BAG_FIRST_SLOT, SLOTS_PER_PAGE};
 use crate::plugins::player::Player;
 use crate::plugins::settings::window_positions::WndPosSlot;
+use crate::plugins::skills::book::SkillBook;
 use crate::plugins::textdata::{ClientItemData, ClientMagicOptions, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -1562,16 +1565,35 @@ pub struct Wearer<'w, 's> {
     progress: Res<'w, PlayerProgress>,
     players: Query<'w, 's, &'static CharacterInfo, With<Player>>,
     tables: Res<'w, Tables>,
+    book: Option<Res<'w, SkillBook>>,
+}
+
+/// The character as far as [`equip_criteria`] looks at it.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Profile<'a> {
+    pub level: u32,
+    /// The level it has come to in its job, 0 without one.
+    pub job_level: u32,
+    pub sex: Option<&'a str>,
+    /// The levels of the masteries it has learned, by id.
+    pub masteries: Option<&'a HashMap<u32, u32>>,
 }
 
 impl Wearer<'_, '_> {
-    /// The character's level as it is now — its [`CharacterInfo`] keeps the one
-    /// it came into the game with — and the sex of its `characterdata` row.
-    pub(super) fn level_and_sex(&self) -> (u32, Option<&'static str>) {
+    /// The character as it is now: its level — its [`CharacterInfo`] keeps the
+    /// one it came into the game with — the sex of its `characterdata` row, and
+    /// how far it has come in its job and its masteries.
+    pub(super) fn profile(&self) -> Profile<'_> {
         let info = self.players.single().ok();
         let stats = info.and_then(|info| info.stats.as_ref());
         let row = stats.and_then(|stats| self.tables.character_data.get(&(stats.ref_id as i32)));
-        (self.progress.level as u32, row.and_then(|row| row.gender()))
+        let job = info.and_then(|info| info.job.as_ref());
+        Profile {
+            level: u32::from(self.progress.level),
+            job_level: job.map_or(0, |job| u32::from(job.job_level)),
+            sex: row.and_then(|row| row.gender()),
+            masteries: self.book.as_ref().map(|book| &book.masteries),
+        }
     }
 
     /// The mark that `item` of `inventory` has on its slot. Only what the
@@ -1582,9 +1604,8 @@ impl Wearer<'_, '_> {
         let Some((item, row)) = item.zip(row) else {
             return SlotMark::None;
         };
-        let (level, sex) = self.level_and_sex();
         match wear(row, item, &self.tables.magic_options) {
-            _ if !can_equip(row, level, sex, items, inventory) => SlotMark::Unusable,
+            _ if !can_equip(row, self.profile(), items, inventory) => SlotMark::Unusable,
             Some(Wear::Broken) => SlotMark::Broken,
             Some(Wear::Low) => SlotMark::WornOut,
             None => SlotMark::None,
@@ -1608,6 +1629,19 @@ impl Wearer<'_, '_> {
 pub(super) struct EquipCriteria {
     /// `required_level()` against the character's level.
     pub level_ok: bool,
+    /// What a suit takes of the level of its job (`job_level()`) against the
+    /// character's. Anything but a suit passes.
+    pub job_ok: bool,
+    /// Of the [`MASTERIES`] the item names, in their order, whether the
+    /// character has learned it to the level asked: what the lines of the
+    /// tooltip are coloured by. One that is not learned is not met there, not
+    /// even at level 0 [F OpenVSRO, e404152d5].
+    pub masteries: [Option<bool>; 6],
+    /// Whether the masteries are no obstacle to wearing the item: it names
+    /// none, or the character has one of them to the level asked. One that is
+    /// not learned counts as level 0, as the server counts it, so the basic
+    /// armour of the Europeans is for anybody.
+    pub mastered: bool,
     /// The item's required sex against the character's. Universal items
     /// (`gender() == None`) always pass.
     pub sex_ok: bool,
@@ -1619,23 +1653,38 @@ impl EquipCriteria {
     /// Everything met — the answer for non-equipment and for a legal item.
     pub(super) const MET: Self = Self {
         level_ok: true,
+        job_ok: true,
+        masteries: [None; 6],
+        mastered: true,
         sex_ok: true,
         family_ok: true,
     };
 
     /// Whether the item can be equipped as things stand.
     pub fn all_met(self) -> bool {
-        self.level_ok && self.sex_ok && self.family_ok
+        self.level_ok && self.job_ok && self.mastered && self.sex_ok && self.family_ok
     }
 }
 
-/// Evaluate the vanilla equip conditions for `row`: required level, matching
-/// sex (universal items always pass), and the garment↔protector/armor mixing
-/// rule against the pieces already worn.
+/// The European masteries that an item can name: the id that itemdata gives
+/// it, the key of its name in the text data, and the English for where there
+/// is none [F OpenVSRO, e404152d5].
+pub(super) const MASTERIES: [(u32, &str, &str); 6] = [
+    (0x201, "UIIT_STT_WARRIOR", "Warrior"),
+    (0x202, "UIIT_STT_WIZARD", "Wizard"),
+    (0x203, "UIIT_STT_ROG", "Rogue"),
+    (0x204, "UIIT_STT_WARLOCK", "Warlock"),
+    (0x205, "UIIT_STT_BARD", "Bard"),
+    (0x206, "UIIT_STT_CLERIC", "Cleric"),
+];
+
+/// Evaluate the vanilla equip conditions for `row`: required level, the level
+/// of its job that a suit takes, the masteries it names, matching sex
+/// (universal items always pass), and the garment↔protector/armor mixing rule
+/// against the pieces already worn.
 pub(super) fn equip_criteria(
     row: &ItemDataRow,
-    player_level: u32,
-    player_gender: Option<&str>,
+    who: Profile,
     item_data: &ClientItemData,
     inventory: &Inventory,
 ) -> EquipCriteria {
@@ -1646,9 +1695,28 @@ pub(super) fn equip_criteria(
     if (tid1, tid2) != (3, 1) {
         return EquipCriteria::MET; // not equipment
     }
-    let level_ok = !row.required_level().is_some_and(|req| player_level < req);
+    let level_ok = !row.required_level().is_some_and(|req| who.level < req);
+    // As in the original, only the level of the character's own job is
+    // compared, not whose suit it is [F OpenVSRO, e404152d5].
+    let job_ok = !row
+        .job_level()
+        .is_some_and(|(_, least)| who.job_level < least);
+    let learned = |id: u32| who.masteries.and_then(|book| book.get(&id)).copied();
+    let asked = MASTERIES.map(|(id, ..)| {
+        let (_, least) = row.requirements().find(|(kind, _)| *kind == id)?;
+        Some((id, least))
+    });
+    // The line of a mastery that is not learned is red at any level, level 0 too, ...
+    let masteries = asked.map(|named| {
+        let (id, least) = named?;
+        Some(learned(id).is_some_and(|level| level >= least))
+    });
+    // ... but to wear the item it has level 0, and one of them is enough
+    // [F OpenVSRO, e404152d5].
+    let enough = |(id, least)| learned(id).unwrap_or(0) >= least;
+    let mastered = asked.iter().all(Option::is_none) || asked.iter().flatten().copied().any(enough);
     // Universal items (`gender() == None`) fit either sex.
-    let sex_ok = match (row.gender(), player_gender) {
+    let sex_ok = match (row.gender(), who.sex) {
         (Some(item_sex), Some(player_sex)) => item_sex == player_sex,
         _ => true,
     };
@@ -1676,6 +1744,9 @@ pub(super) fn equip_criteria(
     }
     EquipCriteria {
         level_ok,
+        job_ok,
+        masteries,
+        mastered,
         sex_ok,
         family_ok,
     }
@@ -1686,12 +1757,11 @@ pub(super) fn equip_criteria(
 /// "equippable" (never marked).
 fn can_equip(
     row: &ItemDataRow,
-    player_level: u32,
-    player_gender: Option<&str>,
+    who: Profile,
     item_data: &ClientItemData,
     inventory: &Inventory,
 ) -> bool {
-    equip_criteria(row, player_level, player_gender, item_data, inventory).all_met()
+    equip_criteria(row, who, item_data, inventory).all_met()
 }
 
 /// Pick up the item in `slot`: remember it in `InventoryState.drag` and spawn
@@ -2420,11 +2490,14 @@ mod test {
         let inventory = Inventory::default();
         // a man's level-20 garment, seen by a level-10 woman: two failures
         let row = criteria_row((3, 1, 1, 1), 20, Some(1));
-        let c = equip_criteria(&row, 10, Some("Woman"), &item_data, &inventory);
+        let c = equip_criteria(&row, who(10, Some("Woman")), &item_data, &inventory);
         assert_eq!(
             c,
             EquipCriteria {
                 level_ok: false,
+                job_ok: true,
+                masteries: [None; 6],
+                mastered: true,
                 sex_ok: false,
                 family_ok: true
             }
@@ -2432,13 +2505,74 @@ mod test {
         assert!(!c.all_met());
 
         // the same item at level 20 on a man: everything met
-        let c = equip_criteria(&row, 20, Some("Man"), &item_data, &inventory);
+        let c = equip_criteria(&row, who(20, Some("Man")), &item_data, &inventory);
         assert_eq!(c, EquipCriteria::MET);
         assert!(c.all_met());
 
         // a universal item (sex column 2) fits either character
         let universal = criteria_row((3, 1, 6, 2), 0, None);
-        assert!(equip_criteria(&universal, 1, Some("Woman"), &item_data, &inventory).sex_ok);
+        assert!(equip_criteria(&universal, who(1, Some("Woman")), &item_data, &inventory).sex_ok);
+    }
+
+    fn who(level: u32, sex: Option<&str>) -> Profile<'_> {
+        Profile {
+            level,
+            sex,
+            ..default()
+        }
+    }
+
+    /// A thief's suit for level 3 of the job, which the character's own level does not make up for.
+    #[test]
+    fn a_suit_takes_the_level_of_its_job() {
+        let item_data = ClientItemData::default();
+        let inventory = Inventory::default();
+        let mut fields = criteria_fields((3, 1, 7, 2), 20, None);
+        (fields[34], fields[35]) = ("3".into(), "3".into());
+        let suit: ItemDataRow = crate::assets::textdata::test_row(fields);
+        let met = |job_level| {
+            let who = Profile {
+                job_level,
+                ..who(99, None)
+            };
+            equip_criteria(&suit, who, &item_data, &inventory).all_met()
+        };
+        assert_eq!([0, 2, 3, 4].map(met), [false, false, true, true]);
+    }
+
+    /// Armour of the Europeans for warriors or rogues of mastery level 20, and the basic one of
+    /// the same classes, which asks level 0. One of the masteries is enough. One that is not
+    /// learned counts as level 0 for wearing it, as the server counts it, and is not met in its line.
+    #[test]
+    fn of_the_masteries_an_item_names_one_is_enough() {
+        let item_data = ClientItemData::default();
+        let inventory = Inventory::default();
+        let armour = |least: u32| {
+            let mut fields = criteria_fields((3, 1, 10, 3), 0, None);
+            for (place, id) in [(34, 513), (36, 515)] {
+                (fields[place], fields[place + 1]) = (id.to_string(), least.to_string());
+            }
+            crate::assets::textdata::test_row::<ItemDataRow>(fields)
+        };
+        let by = |armour: &ItemDataRow, learned: &[(u32, u32)]| {
+            let learned: HashMap<u32, u32> = learned.iter().copied().collect();
+            let who = Profile {
+                masteries: Some(&learned),
+                ..who(50, None)
+            };
+            equip_criteria(armour, who, &item_data, &inventory)
+        };
+
+        let basic = by(&armour(0), &[]);
+        let red = [Some(false), None, Some(false), None, None, None];
+        assert_eq!((basic.masteries, basic.all_met()), (red, true));
+
+        let trained = armour(20);
+        let rogue = by(&trained, &[(515, 20)]);
+        let one = [Some(false), None, Some(true), None, None, None];
+        assert_eq!((rogue.masteries, rogue.all_met()), (one, true));
+        assert!(!by(&trained, &[]).all_met());
+        assert!(!by(&trained, &[(515, 19), (514, 90)]).all_met());
     }
 
     /// A sword of 42 points for level 20.
@@ -2473,6 +2607,38 @@ mod test {
         assert_eq!(mark(19, 0), SlotMark::Unusable);
     }
 
+    /// The basic armour of the Europeans names its masteries at level 0, and the server counts one
+    /// that is not learned as level 0: who has learned none may wear it, and the slot says so. For
+    /// an armour of level 20 he needs the mastery.
+    #[test]
+    fn the_slot_of_a_basic_armour_is_not_marked_for_who_has_learned_no_mastery() {
+        let mut app = inventory_app();
+        app.init_resource::<PlayerProgress>();
+        let armour = |least: u32| {
+            let mut fields = criteria_fields((3, 1, 10, 3), 0, None);
+            (fields[34], fields[35]) = ("515".into(), least.to_string());
+            crate::assets::textdata::test_row::<ItemDataRow>(fields)
+        };
+        let items = [(7, armour(0)), (8, armour(20))].into();
+        let items = crate::assets::textdata::itemdata::ItemData(items);
+        app.world_mut().resource_mut::<Tables>().item_data = ClientItemData::from_data(items);
+        let marks = |app: &mut App| {
+            [7, 8].map(|ref_id| {
+                let piece = item(BAG_FIRST_SLOT, ref_id);
+                let marked = move |wearer: Wearer| wearer.mark(Some(&piece), &default());
+                app.world_mut().run_system_once(marked).unwrap()
+            })
+        };
+        assert_eq!(marks(&mut app), [SlotMark::None, SlotMark::Unusable]);
+
+        let book = SkillBook {
+            masteries: [(515, 20)].into(),
+            ..default()
+        };
+        app.insert_resource(book);
+        assert_eq!(marks(&mut app), [SlotMark::None, SlotMark::None]);
+    }
+
     /// Non-equipment meets everything by construction — that is what keeps the
     /// mark off potions and scrolls without a special case per caller.
     #[test]
@@ -2482,7 +2648,7 @@ mod test {
         // an HP potion with a required level the character does not have
         let potion = criteria_row((3, 3, 1, 1), 99, None);
         assert_eq!(
-            equip_criteria(&potion, 1, Some("Man"), &item_data, &inventory),
+            equip_criteria(&potion, who(1, Some("Man")), &item_data, &inventory),
             EquipCriteria::MET
         );
     }
@@ -2496,8 +2662,8 @@ mod test {
         for (level, sex) in [(1u32, Some("Man")), (99, Some("Woman")), (20, None)] {
             let row = criteria_row((3, 1, 1, 1), 20, Some(1));
             assert_eq!(
-                can_equip(&row, level, sex, &item_data, &inventory),
-                equip_criteria(&row, level, sex, &item_data, &inventory).all_met()
+                can_equip(&row, who(level, sex), &item_data, &inventory),
+                equip_criteria(&row, who(level, sex), &item_data, &inventory).all_met()
             );
         }
     }

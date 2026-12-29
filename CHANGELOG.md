@@ -3,6 +3,24 @@
 One entry for each merge to `main`, the newest first. The pull request has the details,
 in German.
 
+## 2026-12-29 · [#598](https://github.com/tobsnti/openroad/pull/598) Academies, the stall network, and blows that land
+
+- **Combat:** monsters and players strike the moment they attack, and hundreds of monsters that stood still
+  use their own moves. Every hit shows on the body that takes it: blood, stone, metal, sand.
+- **Skills:** some blows reach those who lie on the ground, some push back. A swordsman turns the shield into
+  attack, the curses of a warlock hit again and again, hits slow and bleed, monsters bring their states. A
+  falcon strikes whom its archer fights, and a bow needs arrows. The passive skills of the Europeans count.
+- **Academy:** found one, invite, see its members on the maps, write its notice, and look for members or a
+  leader on its board.
+- **Trade:** the stall network finds the goods of all stalls in a town and buys them from afar. Traders see
+  their stars and may drive in safety, a party shares what a sale brings. Thieves have a way into their den.
+- **Items:** the book of talismans. The merchant's blessing brings more gold for half an hour.
+- **Characters:** who stands moves now and then, players, monsters and townsfolk. Clothes change at once.
+- **Windows:** the window of a pet names its attack and defense. Who deletes a character in a guild is told
+  first what to leave. Escape and Enter do one thing at a time.
+- **Crowds:** a faster way to draw on a Mac. With 300 players it gave 57 pictures a second instead of 44 in
+  one measured view, and 27 instead of 18 in another. In a crowd the nearest players have a name.
+
 ## 2026-12-28 · [#592](https://github.com/tobsnti/openroad/pull/592) Fights you can hear, windows you can read
 
 - **Sound:** every skill has its sound, when it starts and when it lands. Hits, critical hits, blocks and

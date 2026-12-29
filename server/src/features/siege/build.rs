@@ -32,15 +32,12 @@ pub(super) fn register(r: &mut Registrar) {
     r.item_with((3, 3, 3, 8), may_build, build);
 }
 
-fn may_build(world: &World, uid: u32, request: &ItemUseRequest) -> Result<(), u16> {
+fn may_build(world: &World, uid: u32, ref_id: u32, request: &ItemUseRequest) -> Result<(), u16> {
     if !war::is_on(world) {
         return Err(NO_WAR);
     }
     let ItemUseRequest::WithPlace {
-        slot,
-        fortress,
-        place,
-        ..
+        fortress, place, ..
     } = *request
     else {
         return Err(NOT_THERE);
@@ -48,10 +45,8 @@ fn may_build(world: &World, uid: u32, request: &ItemUseRequest) -> Result<(), u1
     let place = place_of(world, place).ok_or(NOT_THERE)?;
     let refdata = world.refdata();
     let character = &world.player(uid).ok_or(NOT_THERE)?.character;
-    let item = character.bag.iter().find(|item| item.slot == slot);
-    let item = item.and_then(|item| refdata.item(item.ref_id));
     let there = refdata.ground.named(&place.name);
-    let (item, there) = item.zip(there).ok_or(NOT_THERE)?;
+    let (item, there) = refdata.item(ref_id).zip(there).ok_or(NOT_THERE)?;
     if distance(character.position, there) > item.attack_reach().unwrap_or(0.0) {
         return Err(TOO_FAR);
     }
@@ -122,7 +117,7 @@ fn room_for_post(world: &World, place: &SiegePlace, guild: u32) -> Result<(), u1
 
 /// The structure stands at once. Its builder hears of it as of an answer to a request
 /// ([`SiegeResponse`]).
-fn build(world: &mut World, uid: u32, request: ItemUseRequest) {
+fn build(world: &mut World, uid: u32, _: u32, request: ItemUseRequest) {
     let ItemUseRequest::WithPlace { place, .. } = request else {
         return;
     };

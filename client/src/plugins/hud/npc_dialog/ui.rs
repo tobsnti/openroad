@@ -39,6 +39,7 @@ use crate::plugins::hud::game_window;
 use crate::plugins::hud::npc_dialog::academy::{self, FoundAcademy, KeeperLines};
 use crate::plugins::hud::npc_dialog::guild::GuildLine;
 use crate::plugins::hud::npc_dialog::job::{guild_of, reward_text, JobLine};
+use crate::plugins::hud::npc_dialog::mercenaries;
 use crate::plugins::hud::npc_dialog::model::{
     end_talk, DialogPage, NpcDialogState, OpenStorage, OpenStore, CONSIGNMENT, FORTRESS_OFFICIAL,
     GUILD, MAGIC_OPTION, ROBBED_GOODS, TALK, TRADE,
@@ -92,7 +93,7 @@ const SCROLL_STEP: f32 = 2.0 * ROW;
 const SPEECH_COLOR: Color = Color::WHITE;
 const OPTION_COLOR: Color = Color::srgb_u8(0xEF, 0xDA, 0xA4);
 const OPTION_HOVER_COLOR: Color = Color::srgb_u8(0xFF, 0x8A, 0x00);
-/// A line this character may not take.
+/// A line this character may not take. A click tells it why.
 const OPTION_DISABLED_COLOR: Color = Color::srgb_u8(0xFF, 0x4A, 0x4A);
 /// **Ours**: the answers, once one is given.
 const ANSWERED_COLOR: Color = Color::srgb_u8(0x96, 0x96, 0x96);
@@ -141,6 +142,8 @@ struct SafeTradesNote;
 #[derive(Component)]
 pub struct DialogLine {
     enabled: bool,
+    /// While nothing hovers over it.
+    color: Color,
 }
 
 /// Rebuild the dialog window whenever the session state changes, or the guild, the job or the
@@ -230,6 +233,10 @@ pub fn sync_dialog_window(
             speech.get(key).unwrap_or(key).to_owned()
         }
         DialogPage::Reward(gold) => reward_text(*gold, &vitals.name, ui_strings),
+        DialogPage::Mercenaries => {
+            let guild = roster.data.as_ref();
+            mercenaries::speech(guild.map_or(0, |guild| guild.mercenary_attr), ui_strings)
+        }
     }
     .replace("\\n", "\n");
 
@@ -410,7 +417,8 @@ pub fn sync_dialog_window(
                         }
                         for line in guild_lines {
                             let (key, fallback) = line.label();
-                            lines.push((ui(key, fallback), DialogAction::Guild(*line), true));
+                            let is_open = line.is_open_to(&roster);
+                            lines.push((ui(key, fallback), DialogAction::Guild(*line), is_open));
                         }
                         for line in &job_lines {
                             let (key, fallback) = line.label();
@@ -438,6 +446,12 @@ pub fn sync_dialog_window(
                         let (key, fallback) = line.label();
                         lines.push((ui(&key, &fallback), DialogAction::Job(line), true));
                     }
+                    DialogPage::Mercenaries => {
+                        for line in mercenaries::LINES {
+                            let (key, fallback) = line.label();
+                            lines.push((ui(key, fallback), DialogAction::Guild(line), true));
+                        }
+                    }
                 }
                 if !matches!(page, DialogPage::Menu(_)) {
                     lines.push((
@@ -447,14 +461,17 @@ pub fn sync_dialog_window(
                     ));
                 }
 
-                for (at, (label, action, enabled)) in lines.into_iter().enumerate() {
-                    let color = if enabled {
+                for (at, (label, action, is_open)) in lines.into_iter().enumerate() {
+                    let color = if is_open {
                         OPTION_COLOR
                     } else {
                         OPTION_DISABLED_COLOR
                     };
                     let mut line = content.spawn((
-                        DialogLine { enabled },
+                        DialogLine {
+                            enabled: true,
+                            color,
+                        },
                         action,
                         Button,
                         Hovered::default(),
@@ -463,9 +480,7 @@ pub fn sync_dialog_window(
                         TextColor(color),
                         Node::default(),
                     ));
-                    if enabled {
-                        line.observe(on_dialog_line);
-                    }
+                    line.observe(on_dialog_line);
                 }
             });
     });
@@ -544,7 +559,7 @@ pub fn tint_dialog_lines(
         color.0 = if hovered.get() {
             OPTION_HOVER_COLOR
         } else {
-            OPTION_COLOR
+            line.color
         };
     }
 }
@@ -564,7 +579,7 @@ fn on_dialog_line(
     mut academy: MessageWriter<FoundAcademy>,
     mut trade_info: MessageWriter<OpenTradeInfo>,
 ) {
-    let Ok((action, DialogLine { enabled: true }, _)) = lines.get(activate.entity) else {
+    let Ok((action, DialogLine { enabled: true, .. }, _)) = lines.get(activate.entity) else {
         return;
     };
     let Some(npc) = state.npc() else {
@@ -578,11 +593,16 @@ fn on_dialog_line(
             }
         }
         DialogAction::Option(TalkOption::Store) => {
-            // A trader of goods names its prices to who asks for the trade.
-            if let (Ok(id), true) = (ids.get(npc), state.listed_offers().contains(&TRADE)) {
-                request_talk(&out, id.0, TRADE);
+            // A trader of goods names its prices to who asks for the trade, and its store opens
+            // with the answer.
+            if state.listed_offers().contains(&TRADE) {
+                if let Ok(id) = ids.get(npc) {
+                    request_talk(&out, id.0, TRADE);
+                }
+            } else {
+                let bargains = None;
+                store.write(OpenStore { npc, bargains });
             }
-            store.write(OpenStore { npc });
         }
         DialogAction::Option(TalkOption::Teleport) => {
             if let NpcDialogState::Open { page, .. } = &mut *state {
@@ -797,7 +817,10 @@ mod test {
         let npc = world.spawn(NetworkId(7)).id();
         world.insert_resource(NpcDialogState::Open { npc, page, offers });
         let lines = lines.iter().map(|&action| {
-            let enabled = DialogLine { enabled: true };
+            let enabled = DialogLine {
+                enabled: true,
+                color: OPTION_COLOR,
+            };
             let line = (action, enabled, TextColor(OPTION_COLOR));
             world.spawn(line).observe(on_dialog_line).id()
         });

@@ -38,7 +38,7 @@ use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::net::academy::savings::{AcademyPoints, PointsFrom};
 use crate::plugins::net::entities::EntityAilments;
 use crate::plugins::net::item_effects::ItemEffects;
-use crate::plugins::net::job::OwnTrade;
+use crate::plugins::net::job::{OwnTrade, BARGAIN_WAIT};
 use crate::plugins::net::own_ailments::OwnAilments;
 use crate::plugins::player::Player;
 use crate::plugins::skills::status::{self, ActiveBuffs, Frozen, Stunned};
@@ -65,6 +65,8 @@ const STUN_ICON: &str = "media://icon/stateodd/s_stun_icon.ddj";
 const FREEZE_ICON: &str = "media://icon/stateodd/s_freeze_icon.ddj";
 /// [F OpenVSRO, e404152d5]
 const SAFE_TRADE_ICON: &str = "media://icon/etc/icon_safetrade_progress.ddj";
+/// [F OpenVSRO, e404152d5]
+const BARGAIN_WAIT_ICON: &str = "media://icon/etc/icon_trade_timer.ddj";
 
 #[derive(Component)]
 pub struct MagicStateBoardRoot;
@@ -80,6 +82,8 @@ pub enum GaugeSource {
     Ailment(Ailment),
     /// The safe trade of the player (0x34D5), which has no end of its own.
     SafeTrade,
+    /// The time in which the player buys no bargain goods (0x320C).
+    BargainWait,
     /// The ticket for better terms of the consignment (0x3530).
     ConsignmentTicket,
     /// Points of the player's academy.
@@ -103,6 +107,7 @@ pub struct BoardSignature {
     /// ailment source, as against the two skilldata-inferred flags above.
     ailments: u32,
     safe_trade: bool,
+    bargain_wait: bool,
     /// By its item.
     consignment_ticket: Option<u32>,
     academy: Vec<PointsFrom>,
@@ -160,6 +165,7 @@ pub fn update_magic_state_board(
         frozen: !frozen.is_empty(),
         ailments: ailing.single().map(|a| a.0 .0).unwrap_or(0),
         safe_trade: trade.is_safe,
+        bargain_wait: trade.bargain_wait(time.elapsed()).is_some(),
         consignment_ticket: consignment.ticket.map(|ticket| ticket.ref_id),
         academy: points.0.iter().map(|points| points.from).collect(),
         item_effects: effects.running(time.elapsed()).take(SLOTS).collect(),
@@ -201,6 +207,10 @@ pub fn update_magic_state_board(
     if current.safe_trade && slots.len() < SLOTS {
         let icon = Some(SAFE_TRADE_ICON.into());
         slots.push((slots.len(), 0.0, icon, GaugeSource::SafeTrade));
+    }
+    if current.bargain_wait && slots.len() < SLOTS {
+        let icon = Some(BARGAIN_WAIT_ICON.into());
+        slots.push((slots.len(), 0.0, icon, GaugeSource::BargainWait));
     }
     if let Some(ref_id) = current.consignment_ticket.filter(|_| slots.len() < SLOTS) {
         let icon = icon(&tables, ref_id);
@@ -373,7 +383,7 @@ pub fn update_state_gauges(
     buffs: Query<&ActiveBuffs, With<Player>>,
     stunned: Query<&Stunned, With<Player>>,
     frozen: Query<&Frozen, With<Player>>,
-    consignment: Res<Consignment>,
+    (consignment, trade): (Res<Consignment>, Res<OwnTrade>),
     points: Res<AcademyPoints>,
     ailments: Res<OwnAilments>,
     effects: Res<ItemEffects>,
@@ -390,6 +400,9 @@ pub fn update_state_gauges(
             GaugeSource::Stunned => stunned.single().ok().map(|s| s.0.fraction_remaining()),
             GaugeSource::Frozen => frozen.single().ok().map(|f| f.0.fraction_remaining()),
             GaugeSource::ConsignmentTicket => consignment.ticket.map(|ticket| ticket.fraction()),
+            GaugeSource::BargainWait => trade
+                .bargain_wait(time.elapsed())
+                .map(|left| left.div_duration_f32(BARGAIN_WAIT)),
             GaugeSource::Academy(from) => points
                 .get(*from)
                 .map(|points| points.part_left(time.elapsed())),
@@ -469,6 +482,23 @@ mod test {
         assert!(!on_the_board(None));
         assert!(on_the_board(Some(ticket)));
         assert!(!on_the_board(None));
+    }
+
+    /// Through the whole HUD.
+    #[test]
+    fn the_wait_for_bargain_goods_has_a_place_on_the_board() {
+        let mut app = hud_app();
+        let mut on_the_board = |barred_until| {
+            app.world_mut().resource_mut::<OwnTrade>().barred_until = barred_until;
+            app.update();
+            app.update();
+            let mut icons = app.world_mut().query::<&BuffIcon>();
+            let mut icons = icons.iter(app.world());
+            icons.any(|icon| icon.0 == GaugeSource::BargainWait)
+        };
+        assert!(!on_the_board(std::time::Duration::ZERO));
+        assert!(on_the_board(BARGAIN_WAIT));
+        assert!(!on_the_board(std::time::Duration::ZERO));
     }
 
     /// Through the whole HUD: a scroll of experience that runs for an hour.

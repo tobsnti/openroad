@@ -37,6 +37,7 @@ pub(super) struct Member {
 impl Member {
     /// The character `uid`, which comes in. As long as it is a member, it changes
     /// neither its name nor its job, for a party keeps it from changing its suit.
+    /// A new model it can get [F OpenVSRO, e404152d5].
     /// Its HP and MP are tenths of their maxima, truncated: full is 0xAA
     /// [F OpenVSRO, 3fd41c714] [V capture, peer vSRO: 35 of 35].
     pub fn new(world: &World, uid: u32) -> Option<Self> {
@@ -72,6 +73,10 @@ impl Member {
         let bars = hp | mp << 4;
         let (place, masteries) = (Place::of(c.position), masteries(c));
         let mut parts = Vec::new();
+        if self.model != c.ref_id {
+            self.model = c.ref_id;
+            parts.push(PartyMemberMask::NAME);
+        }
         if self.level != c.level {
             self.level = c.level;
             parts.push(PartyMemberMask::LEVEL);

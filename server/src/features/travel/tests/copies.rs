@@ -1,6 +1,6 @@
 //! The copies of a world: what is in one, who may go in, and how it ends.
 
-use super::super::copies::{close, has_room, open, way_in};
+use super::super::copies::{close, open, room, way_in};
 use crate::features::testing::fight::{lair, MANGNYANG};
 use crate::features::testing::{arrive, character, frames, opcodes, shard, steps, teleport};
 use crate::features::travel::api::start_teleport;
@@ -29,7 +29,7 @@ fn two() -> (World, [(SessionId, u32); 2]) {
 }
 
 /// The character `uid` leaves for the copy `layer`; its client has not loaded it yet.
-fn go_in(world: &mut World, uid: u32, layer: Layer) {
+pub(super) fn go_in(world: &mut World, uid: u32, layer: Layer) {
     let there = way_in(world, layer).expect("the data says it");
     assert!(start_teleport(world, uid, there));
 }
@@ -134,10 +134,13 @@ fn a_copy_that_nobody_is_in_goes_after_a_while() {
 #[test]
 fn a_copy_takes_so_many_characters_and_none_when_its_time_is_up() {
     let (mut world, [(_, hero), _]) = two();
-    assert!(!has_room(&world, Layer::copy(63, 1)));
+    assert_eq!(room(&world, Layer::copy(63, 1)), None);
     let [full, ended] = [(); 2].map(|()| open(&mut world, 63, 60_000, 60_000).unwrap());
-    assert!(has_room(&world, full) && has_room(&world, ended));
+    assert_eq!([full, ended].map(|copy| room(&world, copy)), [Some(1); 2]);
     go_in(&mut world, hero, full);
     close(&mut world, ended);
-    assert!(!has_room(&world, full) && !has_room(&world, ended));
+    assert_eq!(
+        [full, ended].map(|copy| room(&world, copy)),
+        [Some(0), None]
+    );
 }

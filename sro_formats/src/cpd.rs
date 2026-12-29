@@ -18,7 +18,7 @@ const HEADER_TAIL_LEN: usize = 2 * 4;
 /// Smallest possible resource entry: a `u32` length prefix and nothing else.
 const MIN_RESOURCE_LEN: usize = 4;
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct JMXVCPD {
     pub header: Header,
     /// Per-compound collision geometry, present on `Type == 2` compounds only
@@ -28,7 +28,7 @@ pub struct JMXVCPD {
     pub resources: Vec<PathBuf>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Header {
     pub collision_offset: u32,
     pub resource_offset: u32,

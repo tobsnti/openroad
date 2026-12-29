@@ -10,6 +10,7 @@
 
 mod abandon;
 mod gather;
+mod hearts;
 mod hunt;
 mod journal;
 mod news;
@@ -28,6 +29,7 @@ use crate::world::World;
 pub(crate) fn register(r: &mut Registrar) {
     abandon::register(r);
     gather::register(r);
+    hearts::register(r);
     hunt::register(r);
     journal::register(r);
     reward::register(r);

@@ -1,6 +1,6 @@
-//! What an item does for a COS: a potion gives a growth pet or a horse HP back, and grass
-//! of life wakes a dead pet, which its own item can call again then. All of this is the
-//! original's [F OpenVSRO, e404152d5].
+//! What an item does for a COS: a potion gives a growth pet or a horse HP back, a pill
+//! takes its states off it, and grass of life wakes a dead pet, which its own item can call
+//! again then. All of this is the original's [F OpenVSRO, e404152d5].
 
 use std::collections::HashMap;
 
@@ -12,7 +12,6 @@ use super::pets::{stored_mut, tell_state, Pets};
 use super::rent::{in_bag, summoner};
 use super::{beside, first_of};
 use crate::features::combat::api as combat;
-use crate::features::movement::api::tell_mount_hp;
 use crate::registrar::Registrar;
 use crate::tick::STEPS_PER_SECOND;
 use crate::world::World;
@@ -21,6 +20,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.state::<Potions>();
     r.item_on((3, 3, 1, 4), may_heal, heal);
     r.item_on((3, 3, 1, 6), may_wake, wake);
+    r.item_on((3, 3, 2, 7), may_cure, cure);
     r.on_leave(|world, uid| {
         world.state_mut::<Potions>().0.remove(&uid);
     });
@@ -63,13 +63,25 @@ fn heal(world: &mut World, uid: u32, ref_id: u32, target: u32) {
     let healed = combat::potion_hp(world, uid, ref_id);
     if let Some(pet) = world.companion_mut(target) {
         pet.hp = pet.data.max_hp.min(pet.hp + healed);
-        return world.tell_companion_hp(target, combat::SOURCE_POTION);
+    } else {
+        let mount = world.mount(uid).expect("it was asked for");
+        let row = world.refdata().mount(mount.ref_id);
+        let max = row.expect("a mount has its row").max_hp;
+        world.mount_mut(uid).expect("just seen").hp = max.min(mount.hp + healed);
     }
-    let mount = world.mount(uid).expect("it was asked for");
-    let row = world.refdata().mount(mount.ref_id);
-    let max = row.expect("a mount has its row").max_hp;
-    world.mount_mut(uid).expect("just seen").hp = max.min(mount.hp + healed);
-    tell_mount_hp(world, uid, combat::SOURCE_POTION);
+    combat::tell_hp(world, target, combat::SOURCE_POTION);
+}
+
+/// Whether the character `uid` can give the COS `target` a pill. It need not wait for the
+/// next.
+fn may_cure(world: &World, uid: u32, _: u32, target: u32) -> Result<(), u16> {
+    let on_foot = beside(world, uid, target).is_some_and(|cos| cos.kind != CosKind::GrabPet);
+    let ridden = world.mount(uid).is_some_and(|mount| mount.uid == target);
+    first_of([(!on_foot && !ridden, NOT_THIS_PET)])
+}
+
+fn cure(world: &mut World, _: u32, ref_id: u32, target: u32) {
+    combat::cure(world, target, ref_id);
 }
 
 /// Whether the item in `slot` of the character `uid` has called a pet that is dead now.

@@ -35,6 +35,7 @@ use crate::assets::textdata::questreward::{
 use crate::assets::textdata::regiontitles::RegionTitles;
 use crate::assets::textdata::shops::{ShopLayout, ShopTable};
 use crate::assets::textdata::siegefortressreward::FortressRewardTable;
+use crate::assets::textdata::siegeplaces::FortressPlaces;
 use crate::assets::textdata::skilldata::{SkillData, SkillDataRow};
 use crate::assets::textdata::skilleffect::{
     parse_skilleffect, CharacterEffects, SkillEffectTable, SkillEntry,
@@ -51,7 +52,7 @@ use crate::plugins::assets::sro::{DataArchive, MediaArchive};
 use crate::scenes::SceneState;
 use bevy_pk2::prelude::Archive;
 use packets::agent::entity_spawn::{RefResolver, RefType};
-use sro_textdata::siegefortress::Fortress;
+use sro_textdata::siegefortress::{Fortress, FortressFlag};
 use sro_textdata::spawn::SpawnTables;
 use sro_textdata::structeffect::StructEffects;
 use sro_textdata::{decode_textdata, Table};
@@ -82,26 +83,9 @@ impl ClientCharacterData {
         self.0.as_ref()
     }
 
-    /// The `.bsr` model path for a row, following the `OrgObjCode` reference
-    /// when the row has no own model (`xxx`): summon clones/variants reuse
-    /// their base object's model (e.g. the water ghost slave renders the
-    /// water ghost model). Bounded chase guards against a reference cycle.
+    /// See [`CharacterData::model_path`].
     pub fn model_path(&self, row: &CharacterDataRow) -> Option<String> {
-        if let Some(path) = row.resource_path() {
-            return Some(path);
-        }
-        let Some(cd) = &self.0 else {
-            return None;
-        };
-        let mut base_code = row.org_obj_code()?.to_string();
-        for _ in 0..4 {
-            let base = cd.values().find(|r| r.code_name() == &base_code)?;
-            if let Some(path) = base.resource_path() {
-                return Some(path);
-            }
-            base_code = base.org_obj_code()?.to_string();
-        }
-        None
+        self.0.as_ref()?.model_path(row)
     }
 }
 
@@ -240,6 +224,7 @@ impl ClientSkillEffects {
     }
 
     /// A sheet with these emissions, each by its code name, its phase, its file and its bone.
+    /// Those that a character keeps, `EFFECT_AM_<codename>`, come with its row.
     #[cfg(test)]
     pub(crate) fn from_emissions(emissions: &[[&str; 4]]) -> Self {
         let row = |width: usize, cells: &[(usize, &str)]| {
@@ -249,7 +234,10 @@ impl ClientSkillEffects {
             }
             row.join("\t")
         };
-        let mut sheet = vec!["#section\tskillaniset2".to_string()];
+        let mut sheet = vec!["#section\tcharacterInfo".to_string()];
+        let keep = |[of, ..]: &[&str; 4]| Some(row(16, &[(0, of.strip_prefix("EFFECT_AM_")?)]));
+        sheet.extend(emissions.iter().filter_map(keep));
+        sheet.push("#section\tskillaniset2".to_string());
         sheet.extend(
             emissions
                 .iter()
@@ -1206,6 +1194,8 @@ pub struct Tables {
     pub collection_book: ClientCollectionBook,
     pub dungeon_info: ClientDungeonInfo,
     pub effect_sounds: ClientEffectSounds,
+    pub fortress_flags: Table<FortressFlag>,
+    pub fortress_places: FortressPlaces,
     pub fortress_rewards: FortressRewardTable,
     pub fortresses: Table<Fortress>,
     pub game_guide: ClientGameGuide,
@@ -1292,9 +1282,12 @@ fn sharded<K: Eq + Hash, V>(
 impl Tables {
     /// The fortress whose town the part of the world `part` of `regioncode.txt` is.
     pub fn fortress_of_town(&self, part: &str) -> Option<&Fortress> {
-        let codename = &self.fortress_rewards.of_town(part)?.codename;
+        self.fortress(&self.fortress_rewards.of_town(part)?.codename)
+    }
+
+    pub fn fortress(&self, codename: &str) -> Option<&Fortress> {
         let mut fortresses = self.fortresses.rows().iter();
-        fortresses.find(|row| row.codename == *codename)
+        fortresses.find(|row| row.codename == codename)
     }
 
     /// The models of a worn item: its own, and what it brings on top, such as wings.
@@ -1495,10 +1488,29 @@ impl Tables {
         let fortresses = table("siegefortress", || {
             Ok(Table::parse(&textdata("siegefortress.txt")?)?)
         });
+        let fortress_flags = table("force_addobject", || {
+            Ok(Table::parse(&textdata("force_addobject.txt")?)?)
+        });
         let fortress_rewards = table("siegefortressreward", || {
             Ok(FortressRewardTable::parse(&textdata(
                 "siegefortressreward.txt",
             )?)?)
+        });
+        // The places of the structures that a player builds, with where the map has them.
+        let fortress_places = table("siegeplaces", || {
+            let known = fortresses
+                .as_ref()
+                .ok_or("siegefortress.txt did not read")?;
+            Ok(FortressPlaces::parse(
+                [
+                    &textdata("eventzonedata.txt")?,
+                    &textdata("gameworlddata.txt")?,
+                    &textdata("gameworldconfigdata.txt")?,
+                    &textdata("siegestructupgradedata.txt")?,
+                ],
+                &text(data, "navmesh/objectstring.ifo")?,
+                known,
+            )?)
         });
         // regioninfo names the zones and their sectors at the root of
         // Data.pk2; effectenvsnd keys its sounds off the same names (EP-22.1).
@@ -1532,6 +1544,8 @@ impl Tables {
             collection_book: ClientCollectionBook(collection_book),
             dungeon_info: ClientDungeonInfo(dungeon_info),
             effect_sounds: ClientEffectSounds(effect_sounds),
+            fortress_flags: fortress_flags.unwrap_or_default(),
+            fortress_places: fortress_places.unwrap_or_default(),
             fortress_rewards: fortress_rewards.unwrap_or_default(),
             fortresses: fortresses.unwrap_or_default(),
             game_guide: ClientGameGuide {

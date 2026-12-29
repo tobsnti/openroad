@@ -228,7 +228,7 @@ fn record(
         auto_potion_delay: 0,
         blocked_whispers: Vec::new(),
         world: at.layer.told(),
-        unk_list: Vec::new(), // 243 of 243 carry none
+        events: Vec::new(), // `features/sky`
     };
     let masteries = c.masteries.iter();
     let shown = |mut items: Vec<Item>| -> Vec<InventoryItem> {

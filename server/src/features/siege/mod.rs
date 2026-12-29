@@ -6,13 +6,15 @@
 //! and its union are asked for whenever a client is told ([`World::known_guild`]). So they are
 //! never out of date, and a guild that is no more holds nothing. A fortress changes hands in
 //! the war for them ([`war`]), or by the admin command `fortress`. The war comes when its plan
-//! says ([`calendar`]), for the guilds that applied for it ([`applications`]).
+//! says ([`calendar`]), for the guilds that applied for it ([`applications`]), and whoever dies in
+//! it comes back to its side ([`rise`]).
 
 pub(crate) mod api;
 mod applications;
 mod build;
 mod calendar;
 mod officers;
+mod rise;
 mod structures;
 mod tables;
 #[cfg(test)]
@@ -33,6 +35,7 @@ pub(crate) fn register(r: &mut Registrar) {
     build::register(r);
     calendar::register(r);
     officers::register(r);
+    rise::register(r);
     structures::register(r);
     war::register(r);
 }
@@ -45,9 +48,9 @@ struct Holders(Kept<Holder>);
 struct Holder(u32);
 
 /// The client is told of all fortresses, with the one that the character's own guild holds, or
-/// has applied for, behind them: when it comes into the world, and when somebody has taken one in the war, as only this says
-/// how long that one is shut [F OpenVSRO, e404152d5] [V capture, peer vSRO: 117 times, held by
-/// nobody].
+/// has applied for, behind them: when it comes into the world, and when somebody has taken one in
+/// the war, as only this says how long that one is shut [F OpenVSRO, e404152d5] [V capture, peer
+/// vSRO: 117 times, held by nobody].
 fn tell_all(world: &mut World, uid: u32) {
     let ids = world.refdata().fortresses().iter().map(|row| row.id);
     let fortresses: Vec<FortressStatus> = ids.map(|id| status(world, id)).collect();
@@ -166,7 +169,7 @@ fn kin(world: &World, a: u32, b: u32) -> bool {
     a == b || union(a).is_some_and(|of| union(b) == Some(of))
 }
 
-/// The fortress and who holds it. No guild has a crest here yet, and none can write a greeting.
+/// The fortress and who holds it. No guild can write a greeting here yet.
 fn status(world: &World, fortress_id: u32) -> FortressStatus {
     let [closed_for, heart_guarded_for] = war::waits(world, fortress_id);
     let nobodys = FortressStatus {
@@ -184,8 +187,10 @@ fn status(world: &World, fortress_id: u32) -> FortressStatus {
     FortressStatus {
         guild: guild.name.to_owned(),
         guild_id,
+        crest: guild.crest,
         master: guild.master.to_owned(),
         union_id: guild.union,
+        union_crest: guild.union_crest,
         ..nobodys
     }
 }

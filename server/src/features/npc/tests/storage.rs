@@ -1,15 +1,16 @@
 //! Putting items and gold into the storage at a warehouse, and taking them out.
 
 use packets::agent::prelude::{
-    InventoryOperationRequest, SelectEntityRequest, StorageDataRequest, StorageGoldPutRequest,
-    StorageGoldTakeRequest, StorageMoveRequest, StoragePutRequest, StorageTakeRequest, TalkRequest,
+    InventoryOperationRequest, ItemUseRequest, SelectEntityRequest, StorageDataRequest,
+    StorageGoldPutRequest, StorageGoldTakeRequest, StorageMoveRequest, StoragePutRequest,
+    StorageTakeRequest, TalkRequest,
 };
 
 use super::{npc, npc_row};
 use crate::blue::tests::blue;
 use crate::features::testing::{
-    character, frames, note_items, pet_is_out, pet_rows, send, shard, teleport, unnumbered,
-    NotedItems,
+    character, enter, frames, note_items, on_store, pet_is_out, pet_rows, send, shard, teleport,
+    unnumbered, NotedItems,
 };
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
@@ -20,6 +21,36 @@ use crate::world::{SessionId, World};
 const HERB: u32 = 5;
 const SWORD: u32 = 107;
 const KEEPSAKE: u32 = 200;
+/// ITEM_MALL_WAREHOUSE_ADDITION and ITEM_MALL_INVENTORY_ADDITION.
+const MORE_STORAGE: u32 = 24366;
+const MORE_BAG: u32 = 24365;
+
+/// The items, a warehouse and a potion seller.
+fn data() -> RefData {
+    let mut refdata = RefData::default();
+    refdata.add_characters(&pet_rows()).unwrap();
+    for (id, name) in [(2005, "NPC_CH_POTION"), (2013, "NPC_CH_WAREHOUSE_M")] {
+        refdata.add_characters(&npc_row(id, name, "xxx")).unwrap();
+        let place = format!("{id}\t25000\t990.0\t0.0\t1419.0\r\n");
+        refdata.add_npcs(&place).unwrap();
+    }
+    for (id, kind, most, stored, fee, params) in [
+        (HERB, [3, 6, 2], 50, 0x80, 3, [0, 0]),
+        (SWORD, [1, 6, 2], 1, 0xFF, 0, [0, 0]),
+        (KEEPSAKE, [1, 6, 2], 1, 0x7F, 0, [0, 0]),
+        (MORE_STORAGE, [3, 13, 17], 1, 0xFF, 0, [30, 1]),
+        (MORE_BAG, [3, 13, 17], 1, 0xFF, 0, [32, 0]),
+    ] {
+        let mut row = vec![0; 161];
+        (row[1], row[9]) = (id, 3);
+        row[10..13].copy_from_slice(&kind);
+        (row[19], row[30], row[57]) = (stored, fee, most);
+        [row[118], row[120]] = params;
+        let row: Vec<String> = row.iter().map(u32::to_string).collect();
+        refdata.add_items(&row.join("\t")).unwrap();
+    }
+    refdata
+}
 
 struct Scene {
     world: World,
@@ -30,39 +61,24 @@ struct Scene {
 
 impl Scene {
     /// Hero with 1000 gold and `bag` in a bag of the slots 13 to 17, at a
-    /// warehouse, whose keeper his client selected. A potion seller is there,
-    /// too.
+    /// warehouse, whose keeper his client selected.
     fn new(bag: Vec<Item>) -> Scene {
-        let mut refdata = RefData::default();
-        refdata.add_characters(&pet_rows()).unwrap();
-        for (id, name) in [(2005, "NPC_CH_POTION"), (2013, "NPC_CH_WAREHOUSE_M")] {
-            refdata.add_characters(&npc_row(id, name, "xxx")).unwrap();
-            let place = format!("{id}\t25000\t990.0\t0.0\t1419.0\r\n");
-            refdata.add_npcs(&place).unwrap();
-        }
-        for (id, group, most, stored, fee) in [
-            (HERB, 3, 50, 0x80, 3),
-            (SWORD, 1, 1, 0xFF, 0),
-            (KEEPSAKE, 1, 1, 0x7F, 0),
-        ] {
-            let mut row = vec![0; 161];
-            (row[1], row[9], row[10], row[11], row[12]) = (id, 3, group, 6, 2);
-            (row[19], row[30], row[57]) = (stored, fee, most);
-            let row: Vec<String> = row.iter().map(u32::to_string).collect();
-            refdata.add_items(&row.join("\t")).unwrap();
-        }
         let hero = Character {
             gold: 1000,
             bag,
             inventory_size: 18,
             ..character("Hero", 969.0, 1419.0)
         };
-        let (world, cast) = shard(refdata, note_items, vec![hero]);
+        let (world, cast) = shard(data(), note_items, vec![hero]);
+        Scene::at_warehouse(world, cast[0])
+    }
+
+    fn at_warehouse(world: World, (s, uid): (SessionId, u32)) -> Scene {
         let mut scene = Scene {
             keeper: npc(&world, 2013),
             world,
-            s: cast[0].0,
-            uid: cast[0].1,
+            s,
+            uid,
         };
         scene.select();
         scene
@@ -93,6 +109,14 @@ impl Scene {
         send(&mut self.world, self.s, menu);
         frames(&mut self.world, self.s);
         self
+    }
+
+    /// He uses the item for more slots that lies in `slot`.
+    fn add_slots(&mut self, slot: u8) -> Vec<(u16, Vec<u8>)> {
+        let type_id = 0x8EEC;
+        let used = ItemUseRequest::Simple { slot, type_id };
+        send(&mut self.world, self.s, used);
+        frames(&mut self.world, self.s)
     }
 
     fn ask(&mut self, request: InventoryOperationRequest) -> Vec<(u16, Vec<u8>)> {
@@ -276,4 +300,32 @@ fn what_cannot_be_stored_is_refused_with_its_code() {
     let c = &mut hero.world.player_mut(hero.uid).unwrap().character;
     c.bag.push(herbs(17, 1));
     assert_eq!(hero.take(0, 13), refused(0x1807), "the bag is full");
+}
+
+/// The storage of an account grows by 30 slots with each item, to 210, and stays that
+/// large. The bag does not grow.
+#[test]
+fn a_storage_gets_more_slots() {
+    let mut bag: Vec<Item> = (13..16).map(|slot| Item::one(slot, MORE_STORAGE)).collect();
+    bag.extend([Item::one(16, MORE_BAG), herbs(17, 1)]);
+    let mut hero = Scene::new(bag).opened();
+    assert_eq!(hero.put(17, 179), refused(3));
+    assert!(hero.add_slots(13).contains(&(0x3092, vec![2, 180])));
+    let put = (0xB034, vec![1, 2, 17, 179]);
+    assert_eq!(hero.put(17, 179), [gold(997), put]);
+    assert!(hero.add_slots(14).contains(&(0x3092, vec![2, 210])));
+
+    let no_more = [(0xB04C, vec![2, 0xFE, 0x18])];
+    assert_eq!(hero.add_slots(15), no_more);
+    assert_eq!(hero.add_slots(16), no_more);
+    let left = [Item::one(15, MORE_STORAGE), Item::one(16, MORE_BAG)];
+    assert_eq!(unnumbered(&hero.items().0), left);
+
+    hero.world.disconnect(hero.s);
+    let mut world = on_store(hero.world.take_store(), data(), |_| {});
+    let entered = enter(&mut world, "Hero");
+    let mut hero = Scene::at_warehouse(world, entered);
+    let opened = hero.open(hero.keeper);
+    let slots = opened.iter().find(|(opcode, _)| *opcode == 0x3049);
+    assert_eq!(slots.map(|(_, body)| body[0]), Some(210));
 }

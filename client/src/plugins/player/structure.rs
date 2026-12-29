@@ -67,6 +67,11 @@ impl SiegeStructure {
         self.kind
     }
 
+    /// Its number in `eventzonedata.txt`.
+    pub fn place(&self) -> u32 {
+        self.place
+    }
+
     /// Whether it bars the way: a gate or a barricade only in state 0, any other structure
     /// always.
     pub fn is_shut(&self) -> bool {

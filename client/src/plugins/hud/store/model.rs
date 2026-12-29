@@ -22,6 +22,7 @@ use packets::agent::inventory::{
     BUYBACK_SLOT_NONE,
 };
 
+use super::closing::BargainSale;
 use super::goods::is_for_a_sale;
 use crate::assets::textdata::shops::{ShopCurrency, ShopLayout};
 use crate::plugins::error_text::Refusal;
@@ -213,17 +214,19 @@ pub fn clear_repair_mode_with_store(
 /// Vanilla flow: the shop swaps in for the dialog (hidden by the dialog ui
 /// while a session is open — NOT state-closed, that would end the store via
 /// [`close_store_with_dialog`]) and the inventory opens alongside, ready
-/// for the drag-to-buy/sell carries.
+/// for the drag-to-buy/sell carries. At a trader that is the bag of the
+/// transport (see [`super::goods::open_transport_bag`]).
 pub fn open_store(
     mut requests: MessageReader<OpenStore>,
     npcs: Query<(&CharacterRef, &NetworkId, Option<&DisplayName>)>,
     tables: Res<Tables>,
     mut state: ResMut<StoreState>,
     mut inventory: ResMut<crate::plugins::hud::inventory::model::InventoryState>,
+    mut sale: ResMut<BargainSale>,
 ) {
     let char_data = &tables.character_data;
     let shops = &tables.shops;
-    for OpenStore { npc } in requests.read() {
+    for OpenStore { npc, bargains } in requests.read() {
         let Ok((char_ref, network_id, display_name)) = npcs.get(*npc) else {
             warn!("store: OpenStore for an entity without NPC identity");
             continue;
@@ -240,12 +243,16 @@ pub fn open_store(
             continue;
         };
         let mut layout = layout.clone();
-        for tab in layout.pages.iter_mut().flat_map(|page| &mut page.tabs) {
-            tab.goods.retain(|good| {
-                let ref_id = tables.item_index.id(&good.item_codename);
-                !ref_id.is_some_and(|ref_id| is_for_a_sale(&tables.item_data, ref_id as u32))
-            });
+        let has_sale = *bargains == Some(true);
+        if !has_sale {
+            for tab in layout.pages.iter_mut().flat_map(|page| &mut page.tabs) {
+                tab.goods.retain(|good| {
+                    let ref_id = tables.item_index.id(&good.item_codename);
+                    !ref_id.is_some_and(|ref_id| is_for_a_sale(&tables.item_data, ref_id as u32))
+                });
+            }
         }
+        *sale = BargainSale::of_store(has_sale);
         state.session = Some(StoreSession {
             npc: *npc,
             npc_id: network_id.0,
@@ -254,7 +261,7 @@ pub fn open_store(
             tab: 0,
             page: 0,
         });
-        inventory.open = true;
+        inventory.open = bargains.is_none();
     }
 }
 
@@ -424,6 +431,7 @@ mod tests {
     const BLADE: u32 = 107;
     const POTION: u32 = 4;
 
+    /// The player's own bag opens too, but not at a trader, who trades with the transport.
     #[test]
     fn the_goods_of_a_sale_are_not_in_the_store_without_one() {
         let good = |tid4: &str| {
@@ -456,15 +464,23 @@ mod tests {
         });
         world.init_resource::<StoreState>();
         world.init_resource::<InventoryState>();
-        world.init_resource::<Messages<OpenStore>>();
+        world.init_resource::<BargainSale>();
         let npc = world.spawn((CharacterRef(3), NetworkId(7))).id();
-        world.write_message(OpenStore { npc });
+        for (bargains, goods, own_bag) in [
+            (None, &["ITEM_SILK"][..], true),
+            (Some(false), &["ITEM_SILK"], false),
+            (Some(true), &["ITEM_SILK", "ITEM_SALE"], false),
+        ] {
+            world.insert_resource(Messages::<OpenStore>::default());
+            world.write_message(OpenStore { npc, bargains });
 
-        world.run_system_once(open_store).expect("the system runs");
-        let session = world.resource::<StoreState>().session.as_ref();
-        let goods = &session.expect("the store").layout.pages[0].tabs[0].goods;
-        let goods = goods.iter().map(|good| good.item_codename.as_str());
-        assert_eq!(goods.collect::<Vec<_>>(), ["ITEM_SILK"]);
+            world.run_system_once(open_store).expect("the system runs");
+            let session = world.resource::<StoreState>().session.as_ref();
+            let shown = &session.expect("the store").layout.pages[0].tabs[0].goods;
+            let shown = shown.iter().map(|good| good.item_codename.as_str());
+            assert_eq!(shown.collect::<Vec<_>>(), goods);
+            assert_eq!(world.resource::<InventoryState>().open, own_bag);
+        }
     }
 
     /// A blade of 42 durability that costs 198 gold to repair and 297 on top
