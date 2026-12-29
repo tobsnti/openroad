@@ -26,6 +26,8 @@ use crate::plugins::hud::cos::state::CosState;
 use crate::plugins::hud::cos::unsummon_confirm::CosUnsummonConfirm;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::underbar::carry::Carry;
+use crate::plugins::hud::underbar::model::SlotAction;
 use crate::plugins::hud::underbar::ui::BAR_W as UNDERBAR_W;
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::options_input_tab::key_caption;
@@ -451,7 +453,8 @@ fn spawn_cells(
                         },
                         abs((x + plate.icon_x, ICON_Y, ICON, ICON), s),
                     ))
-                    .observe(on_bar_button);
+                    .observe(on_bar_button)
+                    .observe(on_cell_drag);
                 x += plate.advance;
             }
         });
@@ -660,6 +663,29 @@ fn on_bar_button(activate: On<Activate>, cells: Query<&CosBarCell>, mut bar: Cos
     if let Ok(cell) = cells.get(activate.entity) {
         bar.press(cell.0.action);
     }
+}
+
+/// A cell dragged off the bar is carried to a quickslot, where it is the command for whichever
+/// summon is out [F OpenVSRO, e404152d5: CNIFUnderMenuBar::DefaultReject]. It stays while the
+/// pointer is on the cell, so that a click may move a little.
+fn on_cell_drag(
+    mut drag: On<PointerDrag>,
+    cells: Query<(&CosBarCell, &Hovered)>,
+    mut carry: Carry,
+) {
+    drag.propagate(false);
+    let Ok((cell, hovered)) = cells.get(drag.entity) else {
+        return;
+    };
+    if drag.button != PointerButton::Primary || hovered.get() || carry.holds_something() {
+        return;
+    }
+    let command = cell.0.command;
+    carry.lift(
+        SlotAction::Companion { command },
+        None,
+        drag.pointer.position,
+    );
 }
 
 /// Everything a cell needs to act.
@@ -1242,6 +1268,55 @@ mod tests {
             assert!(companion_art(command).is_some(), "{command}");
         }
         assert_eq!(companion_art(7), None);
+    }
+
+    /// A cell dragged off the bar goes with the pointer as the command it has, once the pointer
+    /// has left it: until then it is a click that moved a little.
+    #[test]
+    fn a_cell_leaves_the_bar_with_the_pointer_as_its_command() {
+        use crate::plugins::hud::inventory::ui::DragGhost;
+        use crate::plugins::hud::underbar::carry::SlotDrag;
+        use bevy::camera::{ImageRenderTarget, NormalizedRenderTarget};
+        use bevy::picking::pointer::{Location, PointerId};
+
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+        ))
+        .init_asset::<Image>()
+        .init_resource::<Tables>()
+        .init_resource::<SlotDrag>();
+        app.world_mut().spawn(Camera2d);
+        let cell = app
+            .world_mut()
+            .spawn(CosBarCell(&FOLLOW))
+            .observe(on_cell_drag)
+            .id();
+        let mut drag = |hovered| {
+            let target = ImageRenderTarget {
+                handle: Handle::default(),
+                scale_factor: 1.0,
+            };
+            let location = Location {
+                target: NormalizedRenderTarget::Image(target),
+                position: Vec2::ZERO,
+            };
+            app.world_mut().entity_mut(cell).insert(Hovered(hovered));
+            app.world_mut().trigger(PointerDrag {
+                entity: cell,
+                pointer: Pointer::new(PointerId::Mouse, location),
+                button: PointerButton::Primary,
+                distance: Vec2::X,
+                delta: Vec2::X,
+            });
+            app.world_mut().flush();
+            let mut ghosts = app.world_mut().query::<&DragGhost>();
+            let ghosts = ghosts.iter(app.world()).count();
+            (app.world().resource::<SlotDrag>().action, ghosts)
+        };
+        assert_eq!(drag(true), (None, 0), "still a click");
+        assert_eq!(drag(false), (Some(SlotAction::Companion { command: 3 }), 1));
     }
 
     /// The hint names the key. Query disjointness is only proven at system init,
