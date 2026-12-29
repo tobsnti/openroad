@@ -9,7 +9,8 @@
 //! from the group "default", the rule of `SroResource::find_animation`.
 
 use crate::assets::bsr::resource::{
-    ANIM_TYPE_ATTACKS, ANIM_TYPE_IDLE, ANIM_TYPE_RUN, ANIM_TYPE_STAND, ANIM_TYPE_WALK,
+    ANIM_TYPE_ATTACKS, ANIM_TYPE_IDLE, ANIM_TYPE_RUN, ANIM_TYPE_SIT, ANIM_TYPE_SIT_DOWN,
+    ANIM_TYPE_STAND, ANIM_TYPE_STAND_UP, ANIM_TYPE_VENDOR, ANIM_TYPE_WALK,
 };
 use crate::commands::{AnimationLibrary, AnimationLibraryEntry};
 
@@ -31,6 +32,15 @@ pub enum Act {
     /// A move now and then while standing: the one the caller drew, an index
     /// below [`IDLE_MOVES`], and else the first (`plugins/player/idle.rs`).
     Idle(usize),
+    /// Sitting down on the ground (`plugins/player/sit.rs`). Nothing stands
+    /// in for it, nor for the three that follow.
+    SitDown,
+    /// Sitting there, for as long as it sits.
+    Sit,
+    /// Getting up from the ground.
+    StandUp,
+    /// Keeping a stall, until it closes.
+    KeepStall,
 }
 
 /// How many idle moves [`Act::Idle`] draws from.
@@ -46,6 +56,10 @@ impl Act {
             Act::Strike => (ANIM_TYPE_ATTACKS[0], None),
             Act::Follow(theirs) => (theirs, Some(ANIM_TYPE_STAND)),
             Act::Idle(pick) => (ANIM_TYPE_IDLE[pick % IDLE_MOVES], Some(ANIM_TYPE_IDLE[0])),
+            Act::SitDown => (ANIM_TYPE_SIT_DOWN, None),
+            Act::Sit => (ANIM_TYPE_SIT, None),
+            Act::StandUp => (ANIM_TYPE_STAND_UP, None),
+            Act::KeepStall => (ANIM_TYPE_VENDOR, None),
         };
         std::iter::once(first).chain(instead)
     }
