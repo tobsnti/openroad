@@ -158,6 +158,8 @@ control, one bubble shows the lines:
   windows too. The client sets this layer, the font and the colour
   (`TooltipLook`).
 - It shows at once: the original's delay is not known.
+- It follows the tooltip: one that the control gets, changes or loses while
+  the pointer rests on it shows, changes or goes at once.
 
 The options window is the first user. The item and skill tooltips still have
 their own way and move to this one in later steps.
@@ -184,7 +186,7 @@ window service's windows too, not through `UiSound`.
 | `sro_ui::bind` | A window's `bind` on an empty, a full and a broken state. `missing_keys` finds every key the layout does not have. |
 | `sro_ui::command` | A control's NAME becomes its `UiRef`; a sequence of widget events becomes the same sequence of commands; a window reads only its own. |
 | `sro_ui::windows` | Open, toggle and close; the place rule; a class finds its file and section. |
-| `sro_ui::tooltip` | The bubble's place at the screen edge; keys are looked up; one bubble for the control under the pointer, none once it has left. |
+| `sro_ui::tooltip` | The bubble's place at the screen edge; keys are looked up; one bubble for the control under the pointer, none once it has left; it follows a tooltip that comes, changes or goes under the pointer. |
 | `sro_ui::sound` | A layout's button, activated, asks for the button family's row, and that row is in a small table of the two button rows. |
 | `sro_ui::build`, `lattice`, `gauge`, `widget`, `skin` | The renderer lays out each control at its rect; grids, gauges, buttons and their state images. |
 
