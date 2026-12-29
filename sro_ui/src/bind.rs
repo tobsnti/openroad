@@ -20,6 +20,11 @@ pub trait WindowSpec: Send + Sync + 'static {
     /// A layout file of our own (`or_login.txt`) whose section of the same name
     /// places controls of the original's file ([`sro_layout::places`]).
     const PLACES: Option<&'static str> = None;
+    /// The block of `ginterface.txt` that gives the window its frame, size and
+    /// title, by name (`GDR_GUILDSTORAGEROOM`). A class with one block needs
+    /// none; a class with several (`CIFStorageRoom`: the warehouse and the
+    /// guild's) has to name its own.
+    const REGISTER: Option<&'static str> = None;
     /// What the window's place counts from.
     const PLACE: WindowPlace = WindowPlace::Design;
     /// The feature's model; a window has no view type of its own.
