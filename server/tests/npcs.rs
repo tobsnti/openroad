@@ -1055,7 +1055,7 @@ fn a_bought_pet_scroll_is_carried_through_a_teleport_and_a_new_login() {
         cos_ref_id: None,
         name: None,
         rent_seconds: None,
-        unk: None,
+        extras: None,
     };
     assert_eq!(carried, vec![(13, 7488, no_pet)]);
 

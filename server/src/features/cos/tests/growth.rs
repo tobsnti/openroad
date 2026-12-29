@@ -2,8 +2,11 @@
 
 use packets::agent::ingame::CharacterDied;
 
+use super::super::potion::Potion;
 use super::battle::{kills, scene, sends, SPARED};
 use super::pets::{stored, FLUTE};
+use super::potion::{EVENT_EXP, GROWTH};
+use crate::clock::unix_now;
 use crate::features::testing::fight::died;
 use crate::features::testing::transport::SUITS;
 use crate::features::testing::{frames, steps, WOLF};
@@ -56,6 +59,23 @@ fn a_wolf_grows_by_what_its_owner_kills() {
     assert_eq!(now, (WOLF + 1, 441, 10_000));
     let pet = stored(&mut world, hero.1, FLUTE);
     assert_eq!((pet.ref_id, pet.exp), (WOLF + 1, 8));
+}
+
+/// Its potion gives it the 26 EXP once more. The item that gives Hero 30 % more EXP has
+/// it gain 33 of them.
+#[test]
+fn a_wolf_gains_more_by_a_potion_and_by_what_its_owner_used() {
+    let (mut world, [hero, _], wolf, mob) = scene(969.0);
+    stored(&mut world, hero.1, FLUTE).potion = Some(Potion {
+        skill: GROWTH,
+        ends: unix_now() + 1800,
+        instance: 1,
+    });
+    let bag = &mut world.player_mut(hero.1).unwrap().character.bag;
+    bag.push(Item::one(13, EVENT_EXP));
+    world.receive(hero.0, 0x704C, vec![13, 0xEC, 0x51].into());
+    slays(&mut world, hero, wolf, mob);
+    assert_eq!(growth(&mut world, hero.0), [gained(wolf, 33 + 26, mob)]);
 }
 
 /// At the level of its owner a wolf stops 1 EXP before the next one.
