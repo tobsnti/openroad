@@ -286,7 +286,7 @@ impl AudioOptions {
     /// Looping settings for a zone-ambience bed, always produced: like BGM
     /// (#647) a muted environment channel is a *paused* sink, so turning the
     /// Environment row back on starts the bed that was already there
-    /// (`plugins::zone_ambience::apply_zone_ambience_options`).
+    /// (`plugins::audio_events::follow_sound_pane`).
     pub fn env_playback_settings(&self) -> PlaybackSettings {
         PlaybackSettings {
             paused: !self.env_enabled,
