@@ -240,12 +240,15 @@ fn update(state: &mut Launcher, message: Message) -> Task<Message> {
                     LauncherButtonKind::Option => {
                         return start_client(Some(("OPENROAD_OPEN", "options")));
                     }
-                    LauncherButtonKind::Guide => {
-                        utils::show_error("Guide is not implemented yet.");
-                    }
-                    LauncherButtonKind::Movie => {
-                        utils::show_error("Movie is not implemented yet.");
-                    }
+                    // links, as in the original launcher (a wiki and a video page)
+                    LauncherButtonKind::Guide => match utils::get_env_url("GUIDE_URL") {
+                        Some(url) => utils::open_url(url.as_str()),
+                        None => utils::show_error("GUIDE_URL is not set."),
+                    },
+                    LauncherButtonKind::Movie => match utils::get_env_url("YOUTUBE_URL") {
+                        Some(url) => utils::open_url(url.as_str()),
+                        None => utils::show_error("YOUTUBE_URL is not set."),
+                    },
                     LauncherButtonKind::Exit => {
                         return exit();
                     }
