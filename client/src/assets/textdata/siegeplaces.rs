@@ -108,6 +108,12 @@ impl FortressPlaces {
         self.places.iter().filter(move |place| place.kind == kind)
     }
 
+    #[cfg(test)]
+    pub fn with(mut self, place: BuildPlace) -> Self {
+        self.places.push(place);
+        self
+    }
+
     /// The fortress whose gate this NPC moves, if it is a winch: it has the name of the place of
     /// the gate where other models have that of the one they copy [F OpenVSRO, e404152d5].
     pub fn of_winch(&self, npc: &CharacterDataRow) -> Option<u32> {
