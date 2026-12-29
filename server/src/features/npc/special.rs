@@ -5,19 +5,26 @@
 //! Idea: only the locks are kept. Whether the sale is on follows from the time of day and the
 //! periods in `server/data/special_goods_sale.tsv`, and whether a quest is done is for the
 //! module that has the quests to say ([`Registrar::quest_done`]). A lock is kept by character,
-//! as it outlasts the session. It is not stored: a restart of the server ends it.
+//! as it outlasts the session. It is not stored: a restart of the server ends it. Everybody in
+//! the game hears when the sale enters a new part of a period.
 
 use std::collections::BTreeMap;
+
+use bytes::Bytes;
+use packets::agent::ingame::NoticeUpdate;
+use packets::Packet;
 
 use super::character;
 use crate::clock::unix_now;
 use crate::registrar::Registrar;
-use crate::tick::STEPS_PER_SECOND;
-use crate::world::World;
+use crate::tick::{fires, Stage, STEPS_PER_SECOND};
+use crate::world::{SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
     r.state::<Sale>();
+    r.state::<Announced>();
     r.state::<Locks>();
+    r.timer(Stage::Timers, announce);
     r.on_talk_end(|world, uid, _| renew(world, uid));
 }
 
@@ -142,6 +149,38 @@ impl Sale {
 /// Whether the goods are on sale now.
 pub(super) fn selling(world: &World) -> bool {
     world.state::<Sale>().phase(unix_now()) == Phase::Selling
+}
+
+/// 0x300C, each alone: a period of the sale begins, the goods go on sale 30 minutes later, and
+/// the sale is over [F OpenVSRO, e404152d5].
+const SALE_READY: u16 = 0x0C08;
+const SALE_ON: u16 = 0x0C09;
+const SALE_OVER: u16 = 0x0C0A;
+
+/// The phase of the sale that everybody was told of, once a step has seen one.
+#[derive(Default)]
+struct Announced(Option<Phase>);
+
+/// Once a second: everybody in the game hears of a phase that begins. A server that starts in
+/// the middle of a period says nothing of it.
+fn announce(world: &mut World) {
+    if !fires(world.steps(), STEPS_PER_SECOND) {
+        return;
+    }
+    let phase = world.state::<Sale>().phase(unix_now());
+    let before = world.state_mut::<Announced>().0.replace(phase);
+    if before.is_none_or(|before| before == phase) {
+        return;
+    }
+    let code = match phase {
+        Phase::Ready => SALE_READY,
+        Phase::Selling => SALE_ON,
+        Phase::Closed => SALE_OVER,
+    };
+    let everyone: Vec<SessionId> = world.players().map(|(_, player)| player.session).collect();
+    let tail = Bytes::new();
+    let notice = NoticeUpdate::Raw { code, tail };
+    world.broadcast(&everyone, Packet::NoticeUpdate(notice));
 }
 
 /// How long who bought goods of the sale waits for more, in steps.

@@ -3,6 +3,8 @@
 
 use std::collections::BTreeSet;
 
+use bytes::Bytes;
+use packets::agent::ingame::NoticeUpdate;
 use packets::agent::inventory::{
     CargoBuyRequest, CargoSellRequest, InventoryOperationRequest, InventoryOperationResult,
     StoreBuyBackRequest, StoreBuyBackResponse, StoreBuyRequest, StoreSellRequest,
@@ -772,5 +774,26 @@ fn the_sale_goes_through_its_periods_every_day() {
         (at(6, 0, 30), Phase::Closed),
     ] {
         assert_eq!(sale.phase(when), phase, "at {when}");
+    }
+}
+
+/// Everybody in the game hears that a period of the sale begins, that the goods are on sale 30
+/// minutes later, and that the sale is over [F OpenVSRO, e404152d5].
+#[test]
+fn everybody_hears_of_the_sale_when_it_begins_opens_and_ends() {
+    let mut town = Town::new();
+    steps(&mut town.world, STEPS_PER_SECOND);
+    for (minutes, code) in [(10, 0x0C08), (40, 0x0C09), (90, 0x0C0A)] {
+        special::began(&mut town.world, minutes);
+        steps(&mut town.world, STEPS_PER_SECOND);
+        let told = wire(NoticeUpdate::Raw {
+            code,
+            tail: Bytes::new(),
+        });
+        for session in [town.hero.0, town.kiro.0, town.rin.0] {
+            let mut heard = frames(&mut town.world, session);
+            heard.retain(|(opcode, _)| *opcode == 0x300C);
+            assert_eq!(heard, [told.clone()]);
+        }
     }
 }

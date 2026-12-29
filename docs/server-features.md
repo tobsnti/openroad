@@ -401,8 +401,9 @@ from trading or from speaking for a while:
 The goods 3-3-8-2, fifteen of them, are sold only in the periods of the day that
 `server/data/special_goods_sale.tsv` lists: each has a start in UTC and a length in seconds. A
 period is only announced for its first 30 minutes, and then the goods are on sale until it ends. Who
-bought some waits ten minutes from the end of its talk for more. Five of the traders ask for a quest
-to be done first, for every good they take or give (`server/src/features/npc/special.rs`).
+bought some waits ten minutes from the end of its talk for more. Everybody in the game is told when
+a period begins, when the goods are on sale and when it is over (0x300C). Five of the traders ask for
+a quest to be done first, for every good they take or give (`server/src/features/npc/special.rs`).
 
 - The quest module says whether a quest is done: `r.quest_done(done)`, a function from the
   character and the code name of the quest to a bool. Of several modules one is enough.
